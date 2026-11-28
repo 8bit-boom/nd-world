@@ -116,6 +116,21 @@ async fn private_interactions_replay_queue_audit_and_presence() {
     assert_eq!(secret_answer["kind"], "secret_roll");
     assert_eq!(secret_answer["body"]["audience"], "private");
     assert!(secret_answer["body"]["total"].is_i64());
+    let first_secret_total = secret_answer["body"]["total"].clone();
+    let first_secret_breakdown = secret_answer["body"]["breakdown"].clone();
+
+    let (status, _, replay) = request(
+        &app,
+        "POST",
+        "/api/direct-interactions/secret-roll",
+        cookie,
+        serde_json::to_vec(&secret).unwrap(),
+    ).await;
+    assert_eq!(status, StatusCode::OK);
+    let replay: Value = serde_json::from_slice(&replay).unwrap();
+    assert_eq!(replay["replayed"], true);
+    assert_eq!(replay["body"]["total"], first_secret_total);
+    assert_eq!(replay["body"]["breakdown"], first_secret_breakdown);
 
     let (status, _, body) = request(&app, "GET", "/api/direct-interactions/gm/queue", cookie, vec![]).await;
     assert_eq!(status, StatusCode::OK);
