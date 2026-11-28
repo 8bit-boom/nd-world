@@ -44,6 +44,10 @@ async fn private_interactions_replay_queue_audit_and_presence() {
     assert_eq!(status, StatusCode::OK);
     let cookie = headers.get(header::SET_COOKIE).unwrap().to_str().unwrap().split(';').next().unwrap();
 
+    let (status, _, body) = request(&app, "GET", "/direct-interactions", cookie, vec![]).await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(String::from_utf8_lossy(&body).contains("direct-interactions-page"));
+
     let whisper = json!({
         "kind": "whisper",
         "operation_id": "whisper-op-1",

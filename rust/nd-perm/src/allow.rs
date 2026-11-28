@@ -81,6 +81,9 @@ pub fn is_player_safe(method: &str, path: &str) -> bool {
     if matches!(path, "/dice" | "/api/dice/roll" | "/api/dice/record" | "/api/dice/history") {
         return true;
     }
+    if path == "/direct-interactions" {
+        return true;
+    }
     let direct_ok = m(re!(r"^/api/(direct-interactions|interactions)(/(presence|audit|gm/queue|queue|whisper|whispers|trade|trades|secret-roll|secret_roll|secret-rolls|direct))?$"), path)
         || m(re!(r"^/api/(direct-interactions|interactions)/\d{1,15}/(read|ack|respond|cancel|accept|decline)$"), path)
         || m(re!(r"^/api/(direct-interactions|interactions)/(gm/queue|queue)/\d{1,15}/(claim|release|resolve)$"), path);
@@ -194,6 +197,9 @@ pub fn is_player_safe(method: &str, path: &str) -> bool {
 pub fn is_assistant_safe(method: &str, path: &str) -> bool {
     let sw = |p: &str| path.starts_with(p);
     let post = method == "POST";
+    if path == "/direct-interactions" {
+        return true;
+    }
     let direct_ok = m(re!(r"^/api/(direct-interactions|interactions)(/(presence|audit|gm/queue|queue|whisper|whispers|trade|trades|secret-roll|secret_roll|secret-rolls|direct))?$"), path)
         || m(re!(r"^/api/(direct-interactions|interactions)/\d{1,15}/(read|ack|respond|cancel|accept|decline)$"), path)
         || m(re!(r"^/api/(direct-interactions|interactions)/(gm/queue|queue)/\d{1,15}/(claim|release|resolve)$"), path);
@@ -353,6 +359,9 @@ pub fn is_assistant_safe(method: &str, path: &str) -> bool {
 }
 
 pub fn is_owner_safe(method: &str, path: &str, world_id: i64) -> bool {
+    if path == "/direct-interactions" {
+        return true;
+    }
     let direct_ok = m(re!(r"^/api/(direct-interactions|interactions)(/(presence|audit|gm/queue|queue|whisper|whispers|trade|trades|secret-roll|secret_roll|secret-rolls|direct))?$"), path)
         || m(re!(r"^/api/(direct-interactions|interactions)/\d{1,15}/(read|ack|respond|cancel|accept|decline)$"), path)
         || m(re!(r"^/api/(direct-interactions|interactions)/(gm/queue|queue)/\d{1,15}/(claim|release|resolve)$"), path);

@@ -209,6 +209,7 @@ fn android_url(db: &rusqlite::Connection, ctx: &mut serde_json::Map<String, serd
 
 pub const SIMPLE: &[Simple] = &[
     Simple { path: "/chronicler", template: "chronicler.html", section: Some("chronicler"), needs_world: false, gm_only: false, edit: false, lists: &[], extra: None },
+    Simple { path: "/direct-interactions", template: "direct_interactions.html", section: None, needs_world: true, gm_only: false, edit: false, lists: &[], extra: None },
     Simple { path: "/background-jobs", template: "background_jobs.html", section: Some("background_jobs"), needs_world: true, gm_only: false, edit: false, lists: &[], extra: None },
     Simple { path: "/tools/bulk-edit", template: "bulk_edit.html", section: Some("bulk_edit"), needs_world: false, gm_only: false, edit: false, lists: &[], extra: None },
     Simple { path: "/system", template: "system_monitor.html", section: None, needs_world: false, gm_only: true, edit: false, lists: &[], extra: None },

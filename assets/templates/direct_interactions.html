@@ -1,0 +1,91 @@
+{% extends "base.html" %}
+{% block title %}Direct Interactions — {{ world.name if world else 'N&D World' }}{% endblock %}
+{% block content %}
+<div id="direct-interactions-page" style="max-width:980px;margin:0 auto;padding:1.25rem 1rem">
+  <div style="display:flex;align-items:center;justify-content:space-between;gap:.7rem;flex-wrap:wrap;margin-bottom:1rem">
+    <h1 style="color:var(--neon);font-size:1.35rem;margin:0">💬 Direct Interactions</h1>
+    <div style="display:flex;align-items:center;gap:.45rem">
+      <label for="di-presence-status" style="font-size:.8rem;color:var(--text-dim)">Presence</label>
+      <select id="di-presence-status" aria-label="Presence status">
+        <option value="online">Online</option>
+        <option value="away">Away</option>
+        <option value="offline">Offline</option>
+      </select>
+    </div>
+  </div>
+
+  <div id="di-error" role="alert" style="display:none;background:var(--bg2);border:1px solid #a33;border-radius:6px;padding:.75rem 1rem;margin-bottom:.8rem;color:#e88"></div>
+
+  <section style="display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:.8rem;margin-bottom:.8rem">
+    <form id="di-whisper-form" style="background:var(--bg2);border:1px solid var(--border);border-radius:6px;padding:.9rem">
+      <h2 style="color:var(--neon);font-size:.95rem;margin:0 0 .7rem">Whisper</h2>
+      <label>Target user ID
+        <input name="target_user_id" inputmode="numeric" pattern="[0-9]*" placeholder="Leave blank for GM" autocomplete="off"/>
+      </label>
+      <label><input name="to_gm" type="checkbox"/> Send to GM queue</label>
+      <label>Message
+        <textarea name="text" maxlength="2000" rows="3" required></textarea>
+      </label>
+      <button type="submit" class="btn-primary">Send whisper</button>
+    </form>
+
+    <form id="di-secret-roll-form" style="background:var(--bg2);border:1px solid var(--border);border-radius:6px;padding:.9rem">
+      <h2 style="color:var(--neon);font-size:.95rem;margin:0 0 .7rem">Secret roll</h2>
+      <label>Target user ID
+        <input name="target_user_id" inputmode="numeric" pattern="[0-9]*" placeholder="Leave blank for GM" autocomplete="off"/>
+      </label>
+      <label><input name="to_gm" type="checkbox"/> Send to GM queue</label>
+      <label>Notation
+        <input name="notation" value="d20" maxlength="120" required style="font-family:monospace"/>
+      </label>
+      <label>Label
+        <input name="label" maxlength="80" placeholder="Perception"/>
+      </label>
+      <button type="submit" class="btn-primary">Roll privately</button>
+    </form>
+
+    <form id="di-trade-form" style="background:var(--bg2);border:1px solid var(--border);border-radius:6px;padding:.9rem">
+      <h2 style="color:var(--neon);font-size:.95rem;margin:0 0 .7rem">Trade</h2>
+      <label>Party ID
+        <input name="party_id" inputmode="numeric" pattern="[0-9]*" required/>
+      </label>
+      <label>Target user ID
+        <input name="target_user_id" inputmode="numeric" pattern="[0-9]*" required/>
+      </label>
+      <label>From character ID
+        <input name="from_character_id" inputmode="numeric" pattern="[0-9]*" required/>
+      </label>
+      <label>To character ID
+        <input name="to_character_id" inputmode="numeric" pattern="[0-9]*" required/>
+      </label>
+      <label>Offered items JSON
+        <textarea name="offered_items" rows="2" placeholder='[{"lid":"sword-1","qty":1}]' required></textarea>
+      </label>
+      <label>Requested items JSON
+        <textarea name="requested_items" rows="2" placeholder='[{"name":"Medkit","qty":2}]' required></textarea>
+      </label>
+      <button type="submit" class="btn-primary">Propose trade</button>
+    </form>
+  </section>
+
+  <section style="display:grid;grid-template-columns:minmax(0,2fr) minmax(220px,1fr);gap:.8rem">
+    <div style="background:var(--bg2);border:1px solid var(--border);border-radius:6px;padding:.9rem">
+      <h2 style="color:var(--neon);font-size:.95rem;margin:0 0 .7rem">Interactions</h2>
+      <div id="di-list" aria-live="polite" style="display:flex;flex-direction:column;gap:.45rem"></div>
+    </div>
+    <aside>
+      <div style="background:var(--bg2);border:1px solid var(--border);border-radius:6px;padding:.9rem;margin-bottom:.8rem">
+        <h2 style="color:var(--neon);font-size:.95rem;margin:0 0 .7rem">Presence</h2>
+        <div id="di-presence" aria-live="polite" style="display:flex;flex-direction:column;gap:.35rem"></div>
+      </div>
+      {% if request.state.user and (request.state.user.is_gm or request.state.role in ['assistant','owner']) %}
+      <div style="background:var(--bg2);border:1px solid var(--border);border-radius:6px;padding:.9rem">
+        <h2 style="color:var(--neon);font-size:.95rem;margin:0 0 .7rem">GM queue</h2>
+        <div id="di-gm-queue" aria-live="polite" style="display:flex;flex-direction:column;gap:.35rem"></div>
+      </div>
+      {% endif %}
+    </aside>
+  </section>
+</div>
+<script src="/static/js/direct-interactions.js?v={{ asset_v('js/direct-interactions.js') }}"></script>
+{% endblock %}

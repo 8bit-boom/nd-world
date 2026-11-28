@@ -180,8 +180,11 @@
     {% if world and request.state.user and not request.state.user.is_gm %}
     <a href="/worlds/{{ world.id }}/notes/{{ request.state.user.id }}"
        class="nav-kind {% if request.url.path.startswith('/worlds/'+world.id|string+'/notes/') %}active{% endif %}" title="My Notes" data-nav-id="my_notes"><span class="nav-ic">🔒</span> <span class="nav-lb">My Notes</span></a>
+    <a href="/direct-interactions"
+       class="nav-kind {% if request.url.path == '/direct-interactions' %}active{% endif %}" title="Direct Interactions" data-nav-id="direct_interactions"><span class="nav-ic">💬</span> <span class="nav-lb">Direct</span></a>
     {% endif %}
     {% if request.state.user and request.state.user.is_gm %}
+    <a href="/direct-interactions" class="nav-kind {% if request.url.path == '/direct-interactions' %}active{% endif %}" title="Direct Interactions" data-nav-id="direct_interactions"><span class="nav-ic">💬</span> <span class="nav-lb">Direct</span></a>
     <a href="{{ '/settings'|wq }}" draggable="true" data-ql-ref="/settings"     class="nav-kind {% if request.url.path == '/settings' %}active{% endif %}" title="Settings" data-nav-id="settings"><span class="nav-ic">⚙</span> <span class="nav-lb">Settings</span></a>
     {% endif %}
     {% if can_edit(request) %}

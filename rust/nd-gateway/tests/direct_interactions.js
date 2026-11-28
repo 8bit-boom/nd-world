@@ -43,4 +43,19 @@ assert.equal(privateHeaders['cache-control'], 'private, no-store');
 assert.notEqual('direct_interactions', 'dice');
 assert.notEqual('secret_roll', 'dice');
 
+const fs = require('fs');
+const ui = fs.readFileSync('static/js/direct-interactions.js', 'utf8');
+for (const fixed of [
+  '/api/direct-interactions/whisper',
+  '/api/direct-interactions/secret-roll',
+  '/api/direct-interactions/trade',
+  '/api/direct-interactions/presence',
+  '/api/direct-interactions/gm/queue',
+]) {
+  assert(ui.includes(fixed), `UI route ${fixed}`);
+}
+assert(ui.includes("cache: 'no-store'"));
+assert(!/\beval\s*\(/.test(ui));
+assert(!/innerHTML\s*=/.test(ui));
+
 console.log('direct interactions node contracts pass');
