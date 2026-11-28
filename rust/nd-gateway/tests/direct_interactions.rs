@@ -203,3 +203,151 @@ async fn private_interactions_replay_queue_audit_and_presence() {
     ).unwrap();
     assert_eq!(secret_count, 1);
 }
+
+#[tokio::test]
+async fn atomic_trade_moves_party_equipment_and_replays_accept() {
+    let dir = tempfile::tempdir().unwrap();
+    let repo = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    std::env::set_var("ND_PYTHON_FREE", "1");
+    std::env::set_var("GM_EMAIL", "gm@example.test");
+    std::env::set_var("GM_PASSWORD", "isolated-test-password");
+    let cfg = nd_gateway::Config {
+        listen: "127.0.0.1:8000".into(),
+        static_dir: repo.join("static"),
+        templates_dir: repo.join("assets/templates"),
+        accel_root: dir.path().to_path_buf(),
+        db_path: dir.path().join("trade.db"),
+        accel_token: String::new(),
+        trust_proxy: false,
+        rust_routes: ["login", "dice_roll", "live", "pages", "writes", "ai", "mcp", "fans", "auth"]
+            .iter().map(|s| s.to_string()).collect(),
+        secret_key: Some("isolated-trade-key".into()),
+    };
+    nd_gateway::startup::init_db(&cfg);
+
+    let db = rusqlite::Connection::open(&cfg.db_path).unwrap();
+    let gm_id: i64 = db.query_row(
+        "SELECT id FROM users WHERE email = 'gm@example.test'",
+        [],
+        |r| r.get(0),
+    ).unwrap_or(1);
+    db.execute(
+        "INSERT INTO main.parties
+         (id, world_id, name, member_pc_ids_json, loot_json)
+         VALUES (100, 1, 'Trade Party', '[10,11]', '[]')",
+        [],
+    ).unwrap();
+    db.execute(
+        "INSERT INTO main.player_characters
+         (id, world_id, name, owner_user_id, equipment_json)
+         VALUES (10, 1, 'Sword Bearer', ?1, '[{\"lid\":\"sword-1\",\"name\":\"Sword\",\"qty\":1,\"weight\":2,\"equipped\":false,\"notes\":\"\"}]')",
+        [gm_id],
+    ).unwrap();
+    db.execute(
+        "INSERT INTO main.player_characters
+         (id, world_id, name, owner_user_id, equipment_json)
+         VALUES (11, 1, 'Medkit Bearer', ?1, '[{\"lid\":\"medkit-1\",\"name\":\"Medkit\",\"qty\":2,\"weight\":1,\"equipped\":false,\"notes\":\"\"}]')",
+        [gm_id],
+    ).unwrap();
+    drop(db);
+
+    let app = nd_gateway::router(std::sync::Arc::new(cfg.clone()));
+    let (status, headers, _) = request(
+        &app,
+        "POST",
+        "/api/login",
+        "",
+        br#"{"email":"gm@example.test","password":"isolated-test-password"}"#.to_vec(),
+    ).await;
+    assert_eq!(status, StatusCode::OK);
+    let cookie = headers.get(header::SET_COOKIE).unwrap().to_str().unwrap().split(';').next().unwrap();
+
+    let trade = json!({
+        "kind": "trade",
+        "operation_id": "trade-op-1",
+        "revision": 0,
+        "target_user_id": gm_id,
+        "party_id": 100,
+        "from_character_id": 10,
+        "to_character_id": 11,
+        "offered_items": [{"lid": "sword-1", "qty": 1}],
+        "requested_items": [{"lid": "medkit-1", "name": "Medkit", "qty": 2}],
+    });
+    let (status, headers, body) = request(
+        &app,
+        "POST",
+        "/api/direct-interactions/trade",
+        cookie,
+        serde_json::to_vec(&trade).unwrap(),
+    ).await;
+    assert_eq!(status, StatusCode::CREATED, "{}", String::from_utf8_lossy(&body));
+    assert_eq!(headers.get(header::CACHE_CONTROL).unwrap(), "private, no-store");
+    let created: Value = serde_json::from_slice(&body).unwrap();
+    let id = created["id"].as_i64().unwrap();
+
+    let accept = json!({
+        "revision": 1,
+        "operation_id": "trade-accept-op-1",
+    });
+    let (status, headers, body) = request(
+        &app,
+        "POST",
+        &format!("/api/direct-interactions/{id}/accept"),
+        cookie,
+        serde_json::to_vec(&accept).unwrap(),
+    ).await;
+    assert_eq!(status, StatusCode::OK, "{}", String::from_utf8_lossy(&body));
+    assert_eq!(headers.get(header::CACHE_CONTROL).unwrap(), "private, no-store");
+
+    let db = rusqlite::Connection::open(&cfg.db_path).unwrap();
+    let sword_bearer: String = db.query_row(
+        "SELECT equipment_json FROM player_characters WHERE id = 10",
+        [],
+        |r| r.get(0),
+    ).unwrap();
+    let medkit_bearer: String = db.query_row(
+        "SELECT equipment_json FROM player_characters WHERE id = 11",
+        [],
+        |r| r.get(0),
+    ).unwrap();
+    let sword_bearer: Value = serde_json::from_str(&sword_bearer).unwrap();
+    let medkit_bearer: Value = serde_json::from_str(&medkit_bearer).unwrap();
+    assert_eq!(
+        sword_bearer.as_array().unwrap().iter().any(|item| item["lid"] == "medkit-1" && item["qty"] == 2),
+        true,
+    );
+    assert_eq!(
+        medkit_bearer.as_array().unwrap().iter().any(|item| item["lid"] == "sword-1" && item["qty"] == 1),
+        true,
+    );
+    let trade_status: String = db.query_row(
+        "SELECT status FROM direct_interactions WHERE id = ?1",
+        [id],
+        |r| r.get(0),
+    ).unwrap();
+    assert_eq!(trade_status, "completed");
+
+    let (status, _, replay) = request(
+        &app,
+        "POST",
+        &format!("/api/direct-interactions/{id}/accept"),
+        cookie,
+        serde_json::to_vec(&accept).unwrap(),
+    ).await;
+    assert_eq!(status, StatusCode::OK);
+    let replay: Value = serde_json::from_slice(&replay).unwrap();
+    assert_eq!(replay["replayed"], true);
+
+    let stale = json!({
+        "revision": 3,
+        "operation_id": "trade-accept-op-stale",
+    });
+    let (status, _, _) = request(
+        &app,
+        "POST",
+        &format!("/api/direct-interactions/{id}/accept"),
+        cookie,
+        serde_json::to_vec(&stale).unwrap(),
+    ).await;
+    assert_eq!(status, StatusCode::CONFLICT);
+}

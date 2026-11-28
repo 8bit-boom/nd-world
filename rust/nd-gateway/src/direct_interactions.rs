@@ -1907,13 +1907,6 @@ fn mutation_blocking(db: &Connection, actor: &writes::Actor, gm: bool, group: Op
         None => return Some(detail(StatusCode::CONFLICT, "Interaction state is invalid")),
     };
     let current_revision = row.get("revision").and_then(Value::as_i64).unwrap_or(0);
-    if stale_revision(Some(sent_revision), current_revision) {
-        return Some(conflict("Interaction changed while you were editing it", current_revision));
-    }
-    let next = match allowed_transition(kind, status, action) {
-        Some(next) => next,
-        None => return Some(detail(StatusCode::CONFLICT, "This action is not allowed in the current state")),
-    };
     let sender = row.get("from_user_id").and_then(Value::as_i64).unwrap_or(0);
     let target = row.get("target_user_id").and_then(Value::as_i64);
     let is_sender = sender == actor.user_id;
@@ -1944,6 +1937,14 @@ fn mutation_blocking(db: &Connection, actor: &writes::Actor, gm: bool, group: Op
             }
         }
     }
+
+    if stale_revision(Some(sent_revision), current_revision) {
+        return Some(conflict("Interaction changed while you were editing it", current_revision));
+    }
+    let next = match allowed_transition(kind, status, action) {
+        Some(next) => next,
+        None => return Some(detail(StatusCode::CONFLICT, "This action is not allowed in the current state")),
+    };
 
     match action {
         Action::Read | Action::Ack => {
@@ -2303,13 +2304,6 @@ fn queue_mutation(db: &Connection, actor: &writes::Actor, gm: bool, group: Optio
     let kind = row.get("kind").and_then(Value::as_str).and_then(Kind::parse)?;
     let status = row.get("status").and_then(Value::as_str).and_then(Status::parse)?;
     let current = row.get("revision").and_then(Value::as_i64).unwrap_or(0);
-    if stale_revision(Some(sent_revision), current) {
-        return Some(conflict("GM queue item changed while you were editing it", current));
-    }
-    let next = match allowed_transition(kind, status, action) {
-        Some(next) => next,
-        None => return Some(detail(StatusCode::CONFLICT, "This GM queue action is not allowed")),
-    };
 
     let operation_id = operation_id_from(&map);
     if operation_id.is_none() {
@@ -2333,6 +2327,14 @@ fn queue_mutation(db: &Connection, actor: &writes::Actor, gm: bool, group: Optio
             return Some(detail(StatusCode::CONFLICT, "Operation id was reused for another queue mutation"));
         }
     }
+
+    if stale_revision(Some(sent_revision), current) {
+        return Some(conflict("GM queue item changed while you were editing it", current));
+    }
+    let next = match allowed_transition(kind, status, action) {
+        Some(next) => next,
+        None => return Some(detail(StatusCode::CONFLICT, "This GM queue action is not allowed")),
+    };
 
     match action {
         Action::Claim => {
