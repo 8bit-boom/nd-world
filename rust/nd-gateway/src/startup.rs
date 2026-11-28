@@ -45,6 +45,7 @@ fn run_schema(db: &rusqlite::Connection) -> Option<()> {
     let _ = ensure_schematic_physics(db);
     ensure_schematic_floors(db).ok()?;
     ensure_schematic_interactions(db).ok()?;
+    ensure_direct_interactions(db).ok()?;
     ensure_cartographer_links(db).ok()?;
     ensure_cartographer_object_bindings(db).ok()?;
     ensure_cartographer_publications(db).ok()?;
@@ -426,6 +427,209 @@ pub(crate) fn ensure_schematic_interactions(db: &rusqlite::Connection) -> Result
     Ok(before == 0)
 }
 
+/// Private player/player and player/GM interaction state.
+///
+/// The interaction and audience tables hold private bodies and recipients.
+/// The audit table deliberately has no body/result columns: it is metadata
+/// for GM audit, never P2P text, trade details or secret-dice answers.
+pub(crate) fn ensure_direct_interactions(db: &rusqlite::Connection) -> Result<bool, String> {
+    let before: i64 = db.query_row(
+        "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name IN (
+            'direct_interactions','direct_interaction_audience',
+            'direct_interaction_audit','direct_interaction_presence',
+            'direct_interaction_queue')",
+        [],
+        |r| r.get(0),
+    ).map_err(|e| e.to_string())?;
+
+    db.execute_batch(
+        "CREATE TABLE IF NOT EXISTS direct_interactions (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            world_id INTEGER NOT NULL,
+            group_id INTEGER,
+            kind TEXT NOT NULL,
+            status TEXT NOT NULL DEFAULT 'pending',
+            revision INTEGER NOT NULL DEFAULT 1,
+            operation_id TEXT NOT NULL,
+            from_user_id INTEGER NOT NULL,
+            target_user_id INTEGER,
+            party_id INTEGER,
+            body_json TEXT NOT NULL DEFAULT '{}',
+            payload_hash TEXT NOT NULL DEFAULT '',
+            gm_queue INTEGER NOT NULL DEFAULT 0,
+            claimed_by_user_id INTEGER,
+            created_at TEXT NOT NULL DEFAULT '',
+            updated_at TEXT NOT NULL DEFAULT ''
+        );
+        CREATE UNIQUE INDEX IF NOT EXISTS ux_direct_interactions_world_operation
+            ON direct_interactions(world_id, operation_id);
+        CREATE INDEX IF NOT EXISTS ix_direct_interactions_world_status
+            ON direct_interactions(world_id, status, updated_at);
+        CREATE INDEX IF NOT EXISTS ix_direct_interactions_world_group
+            ON direct_interactions(world_id, group_id, id);
+
+        CREATE TABLE IF NOT EXISTS direct_interaction_audience (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            world_id INTEGER NOT NULL,
+            interaction_id INTEGER NOT NULL,
+            user_id INTEGER NOT NULL,
+            role TEXT NOT NULL,
+            can_read_body INTEGER NOT NULL DEFAULT 0,
+            read_at TEXT,
+            created_at TEXT NOT NULL DEFAULT ''
+        );
+        CREATE UNIQUE INDEX IF NOT EXISTS ux_direct_interaction_audience
+            ON direct_interaction_audience(interaction_id, user_id, role);
+        CREATE INDEX IF NOT EXISTS ix_direct_interaction_audience_user
+            ON direct_interaction_audience(world_id, user_id, interaction_id);
+
+        CREATE TABLE IF NOT EXISTS direct_interaction_audit (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            world_id INTEGER NOT NULL,
+            interaction_id INTEGER NOT NULL,
+            actor_user_id INTEGER NOT NULL,
+            target_user_id INTEGER,
+            kind TEXT NOT NULL,
+            action TEXT NOT NULL,
+            operation_id TEXT NOT NULL,
+            payload_hash TEXT NOT NULL DEFAULT '',
+            status TEXT NOT NULL,
+            http_status INTEGER NOT NULL,
+            result_status TEXT NOT NULL DEFAULT '',
+            created_at TEXT NOT NULL DEFAULT ''
+        );
+        CREATE UNIQUE INDEX IF NOT EXISTS ux_direct_interaction_audit_operation
+            ON direct_interaction_audit(world_id, operation_id);
+        CREATE INDEX IF NOT EXISTS ix_direct_interaction_audit_world
+            ON direct_interaction_audit(world_id, id);
+
+        CREATE TABLE IF NOT EXISTS direct_interaction_presence (
+            world_id INTEGER NOT NULL,
+            user_id INTEGER NOT NULL,
+            group_id INTEGER,
+            status TEXT NOT NULL DEFAULT 'offline',
+            pc_id INTEGER,
+            party_id INTEGER,
+            revision INTEGER NOT NULL DEFAULT 1,
+            last_seen_at TEXT NOT NULL DEFAULT '',
+            updated_at TEXT NOT NULL DEFAULT '',
+            PRIMARY KEY(world_id, user_id)
+        );
+        CREATE INDEX IF NOT EXISTS ix_direct_interaction_presence_world_group
+            ON direct_interaction_presence(world_id, group_id, status, last_seen_at);
+
+        CREATE TABLE IF NOT EXISTS direct_interaction_queue (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            world_id INTEGER NOT NULL,
+            group_id INTEGER,
+            interaction_id INTEGER NOT NULL,
+            queued_by_user_id INTEGER NOT NULL,
+            gm_user_id INTEGER,
+            status TEXT NOT NULL DEFAULT 'queued',
+            revision INTEGER NOT NULL DEFAULT 1,
+            created_at TEXT NOT NULL DEFAULT '',
+            claimed_at TEXT,
+            resolved_at TEXT,
+            updated_at TEXT NOT NULL DEFAULT ''
+        );
+        CREATE UNIQUE INDEX IF NOT EXISTS ux_direct_interaction_queue_interaction
+            ON direct_interaction_queue(interaction_id);
+        CREATE INDEX IF NOT EXISTS ix_direct_interaction_queue_world_status
+            ON direct_interaction_queue(world_id, status, id);",
+    ).map_err(|e| e.to_string())?;
+
+    // Partial older builds may have one of these tables.  Add columns only;
+    // never rebuild or discard private interaction history.
+    let tables = [
+        ("direct_interactions", [
+            ("world_id", "INTEGER NOT NULL DEFAULT 0"),
+            ("group_id", "INTEGER"),
+            ("kind", "TEXT NOT NULL DEFAULT ''"),
+            ("status", "TEXT NOT NULL DEFAULT 'pending'"),
+            ("revision", "INTEGER NOT NULL DEFAULT 1"),
+            ("operation_id", "TEXT NOT NULL DEFAULT ''"),
+            ("from_user_id", "INTEGER NOT NULL DEFAULT 0"),
+            ("target_user_id", "INTEGER"),
+            ("party_id", "INTEGER"),
+            ("body_json", "TEXT NOT NULL DEFAULT '{}'"),
+            ("payload_hash", "TEXT NOT NULL DEFAULT ''"),
+            ("gm_queue", "INTEGER NOT NULL DEFAULT 0"),
+            ("claimed_by_user_id", "INTEGER"),
+            ("created_at", "TEXT NOT NULL DEFAULT ''"),
+            ("updated_at", "TEXT NOT NULL DEFAULT ''"),
+        ].as_slice()),
+        ("direct_interaction_audience", [
+            ("world_id", "INTEGER NOT NULL DEFAULT 0"),
+            ("interaction_id", "INTEGER NOT NULL DEFAULT 0"),
+            ("user_id", "INTEGER NOT NULL DEFAULT 0"),
+            ("role", "TEXT NOT NULL DEFAULT 'audience'"),
+            ("can_read_body", "INTEGER NOT NULL DEFAULT 0"),
+            ("read_at", "TEXT"),
+            ("created_at", "TEXT NOT NULL DEFAULT ''"),
+        ].as_slice()),
+        ("direct_interaction_audit", [
+            ("world_id", "INTEGER NOT NULL DEFAULT 0"),
+            ("interaction_id", "INTEGER NOT NULL DEFAULT 0"),
+            ("actor_user_id", "INTEGER NOT NULL DEFAULT 0"),
+            ("target_user_id", "INTEGER"),
+            ("kind", "TEXT NOT NULL DEFAULT ''"),
+            ("action", "TEXT NOT NULL DEFAULT ''"),
+            ("operation_id", "TEXT NOT NULL DEFAULT ''"),
+            ("payload_hash", "TEXT NOT NULL DEFAULT ''"),
+            ("status", "TEXT NOT NULL DEFAULT ''"),
+            ("http_status", "INTEGER NOT NULL DEFAULT 200"),
+            ("result_status", "TEXT NOT NULL DEFAULT ''"),
+            ("created_at", "TEXT NOT NULL DEFAULT ''"),
+        ].as_slice()),
+        ("direct_interaction_presence", [
+            ("world_id", "INTEGER NOT NULL DEFAULT 0"),
+            ("user_id", "INTEGER NOT NULL DEFAULT 0"),
+            ("group_id", "INTEGER"),
+            ("status", "TEXT NOT NULL DEFAULT 'offline'"),
+            ("pc_id", "INTEGER"),
+            ("party_id", "INTEGER"),
+            ("revision", "INTEGER NOT NULL DEFAULT 1"),
+            ("last_seen_at", "TEXT NOT NULL DEFAULT ''"),
+            ("updated_at", "TEXT NOT NULL DEFAULT ''"),
+        ].as_slice()),
+        ("direct_interaction_queue", [
+            ("world_id", "INTEGER NOT NULL DEFAULT 0"),
+            ("group_id", "INTEGER"),
+            ("interaction_id", "INTEGER NOT NULL DEFAULT 0"),
+            ("queued_by_user_id", "INTEGER NOT NULL DEFAULT 0"),
+            ("gm_user_id", "INTEGER"),
+            ("status", "TEXT NOT NULL DEFAULT 'queued'"),
+            ("revision", "INTEGER NOT NULL DEFAULT 1"),
+            ("created_at", "TEXT NOT NULL DEFAULT ''"),
+            ("claimed_at", "TEXT"),
+            ("resolved_at", "TEXT"),
+            ("updated_at", "TEXT NOT NULL DEFAULT ''"),
+        ].as_slice()),
+    ];
+    for (table, columns) in tables {
+        let mut st = db.prepare(&format!("PRAGMA table_info({table})")).map_err(|e| e.to_string())?;
+        let found: Vec<String> = st.query_map([], |r| r.get::<_, String>(1))
+            .map_err(|e| e.to_string())?
+            .flatten().collect();
+        drop(st);
+        for (column, definition) in columns {
+            if !found.contains(&column.to_string()) {
+                db.execute_batch(&format!("ALTER TABLE {table} ADD COLUMN {column} {definition}"))
+                    .map_err(|e| e.to_string())?;
+            }
+        }
+    }
+    let after: i64 = db.query_row(
+        "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name IN (
+            'direct_interactions','direct_interaction_audience',
+            'direct_interaction_audit','direct_interaction_presence',
+            'direct_interaction_queue')",
+        [],
+        |r| r.get(0),
+    ).map_err(|e| e.to_string())?;
+    Ok(before != after)
+}
+
 pub(crate) fn ensure_schematic_floors(db: &rusqlite::Connection) -> Result<bool, String> {
     let before: i64 = db
         .query_row(
@@ -676,6 +880,11 @@ pub(crate) fn heal_schema(db: &rusqlite::Connection) -> Result<Vec<String>, Stri
     }
     match ensure_schematic_interactions(db) {
         Ok(true) => done.push("created table schematic_interactions".into()),
+        Ok(false) => {}
+        Err(e) => return Err(e),
+    }
+    match ensure_direct_interactions(db) {
+        Ok(true) => done.push("created private direct interaction tables".into()),
         Ok(false) => {}
         Err(e) => return Err(e),
     }
@@ -1118,6 +1327,28 @@ mod tests {
             "success", "status", "request_json", "result_json", "created_at",
         ] {
             assert!(columns.iter().any(|column| column == name), "{name} missing");
+        }
+    }
+
+    #[test]
+    fn direct_interaction_tables_migrate_idempotently() {
+        let db = rusqlite::Connection::open_in_memory().unwrap();
+        assert!(ensure_direct_interactions(&db).unwrap());
+        assert!(!ensure_direct_interactions(&db).unwrap());
+        for (table, names) in [
+            ("direct_interactions", ["world_id", "group_id", "kind", "status", "revision", "operation_id", "from_user_id", "target_user_id", "party_id", "body_json", "payload_hash", "gm_queue", "claimed_by_user_id", "created_at", "updated_at"].as_slice()),
+            ("direct_interaction_audience", ["world_id", "interaction_id", "user_id", "role", "can_read_body", "read_at", "created_at"].as_slice()),
+            ("direct_interaction_audit", ["world_id", "interaction_id", "actor_user_id", "target_user_id", "kind", "action", "operation_id", "payload_hash", "status", "http_status", "result_status", "created_at"].as_slice()),
+            ("direct_interaction_presence", ["world_id", "user_id", "group_id", "status", "pc_id", "party_id", "revision", "last_seen_at", "updated_at"].as_slice()),
+            ("direct_interaction_queue", ["world_id", "group_id", "interaction_id", "queued_by_user_id", "gm_user_id", "status", "revision", "created_at", "claimed_at", "resolved_at", "updated_at"].as_slice()),
+        ] {
+            let mut st = db.prepare(&format!("PRAGMA table_info({table})")).unwrap();
+            let columns: Vec<String> = st.query_map([], |r| r.get::<_, String>(1))
+                .unwrap().flatten().collect();
+            drop(st);
+            for name in names {
+                assert!(columns.iter().any(|column| column == name), "{table}.{name} missing");
+            }
         }
     }
 }

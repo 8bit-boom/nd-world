@@ -81,6 +81,12 @@ pub fn is_player_safe(method: &str, path: &str) -> bool {
     if matches!(path, "/dice" | "/api/dice/roll" | "/api/dice/record" | "/api/dice/history") {
         return true;
     }
+    let direct_ok = m(re!(r"^/api/(direct-interactions|interactions)(/(presence|audit|gm/queue|queue|whisper|whispers|trade|trades|secret-roll|secret_roll|secret-rolls|direct))?$"), path)
+        || m(re!(r"^/api/(direct-interactions|interactions)/\d{1,15}/(read|ack|respond|cancel|accept|decline)$"), path)
+        || m(re!(r"^/api/(direct-interactions|interactions)/(gm/queue|queue)/\d{1,15}/(claim|release|resolve)$"), path);
+    if direct_ok {
+        return true;
+    }
     if method == "GET" && (path == "/api/ai/world-summary" || path == "/api/ai/models") {
         return true;
     }
@@ -188,6 +194,12 @@ pub fn is_player_safe(method: &str, path: &str) -> bool {
 pub fn is_assistant_safe(method: &str, path: &str) -> bool {
     let sw = |p: &str| path.starts_with(p);
     let post = method == "POST";
+    let direct_ok = m(re!(r"^/api/(direct-interactions|interactions)(/(presence|audit|gm/queue|queue|whisper|whispers|trade|trades|secret-roll|secret_roll|secret-rolls|direct))?$"), path)
+        || m(re!(r"^/api/(direct-interactions|interactions)/\d{1,15}/(read|ack|respond|cancel|accept|decline)$"), path)
+        || m(re!(r"^/api/(direct-interactions|interactions)/(gm/queue|queue)/\d{1,15}/(claim|release|resolve)$"), path);
+    if direct_ok {
+        return true;
+    }
     if sw("/entity/") && (post || m(re!(r"^/entity/\d+/edit$"), path)) {
         return true;
     }
@@ -341,6 +353,12 @@ pub fn is_assistant_safe(method: &str, path: &str) -> bool {
 }
 
 pub fn is_owner_safe(method: &str, path: &str, world_id: i64) -> bool {
+    let direct_ok = m(re!(r"^/api/(direct-interactions|interactions)(/(presence|audit|gm/queue|queue|whisper|whispers|trade|trades|secret-roll|secret_roll|secret-rolls|direct))?$"), path)
+        || m(re!(r"^/api/(direct-interactions|interactions)/\d{1,15}/(read|ack|respond|cancel|accept|decline)$"), path)
+        || m(re!(r"^/api/(direct-interactions|interactions)/(gm/queue|queue)/\d{1,15}/(claim|release|resolve)$"), path);
+    if direct_ok {
+        return true;
+    }
     let prefix = format!("/worlds/{world_id}");
     let get = method == "GET";
     let post = method == "POST";
@@ -435,5 +453,21 @@ mod tests {
         assert!(is_assistant_safe("GET", "/maps/schematic/test/interactions"));
         assert!(!is_player_safe("GET", "/api/maps/schematic/test/interactions"));
         assert!(!is_player_safe("GET", "/maps/schematic/test/interactions"));
+    }
+
+    #[test]
+    fn direct_interaction_routes_are_allowed_by_role_tier() {
+        for path in [
+            "/api/direct-interactions",
+            "/api/direct-interactions/presence",
+            "/api/direct-interactions/gm/queue",
+            "/api/direct-interactions/42/ack",
+            "/api/interactions/secret-roll",
+        ] {
+            assert!(is_player_safe("POST", path) || is_player_safe("GET", path), "{path}");
+            assert!(is_assistant_safe("POST", path) || is_assistant_safe("GET", path), "{path}");
+            assert!(is_owner_safe("POST", path, 1) || is_owner_safe("GET", path, 1), "{path}");
+        }
+        assert!(!is_player_safe("POST", "/api/direct-interactions/eval/plugin"));
     }
 }

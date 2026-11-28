@@ -21,6 +21,7 @@ pub mod strict;
 pub mod rooms;
 pub mod map_physics;
 pub mod interactions;
+pub mod direct_interactions;
 pub mod sheets;
 pub mod retrieval;
 pub mod ai;
@@ -244,6 +245,15 @@ async fn handle_inner(State(app): State<App>, req: Request<Body>) -> Response {
             Some(Err(())) => return idpages::refusal(404),
             None => {}
         }
+    }
+    if direct_interactions::handles(req.method(), req.uri().path()) {
+        return direct_interactions::serve(app.cfg.clone(), req).await.unwrap_or_else(|| {
+            axum::http::Response::builder()
+                .status(axum::http::StatusCode::NOT_IMPLEMENTED)
+                .header(axum::http::header::CACHE_CONTROL, "private, no-store")
+                .body(axum::body::Body::empty())
+                .unwrap()
+        });
     }
     if req.method() == axum::http::Method::POST && req.uri().path() == "/api/dice/roll" && app.cfg.rust_routes.iter().any(|r| r == "dice_roll") {
         return writes::dice_roll(app.cfg.clone(), &app.proxy, req, peer).await;
