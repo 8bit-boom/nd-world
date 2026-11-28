@@ -67,6 +67,7 @@ worlds they've been invited into (`WorldMembership`).
 - [Facts & Chronicler](#facts--chronicler)
 - [Combat](#combat)
 - [Dice](#dice)
+- [Private Direct Interactions](#private-direct-interactions)
 - [Parties](#parties)
 - [Calendar](#calendar)
 - [Session schedule](#session-schedule)
@@ -548,6 +549,42 @@ worlds they've been invited into (`WorldMembership`).
 | POST | `/api/dice/roll` | Player | Rolls a notation string and appends the result to the world's roll log; returns the stored roll (per-die breakdown included). Optional `label` (<= 80 printable chars) says what the roll was for - set by tap-to-roll on a character sheet ("Intellect check — Mirabel") and shown in the log. |
 | POST | `/api/dice/record` | Player | Logs a roll thrown on the 3D physics tray: `{notation, values}` where `values` are the faces the dice showed, in notation order (a d100 is one value, 1-100). Checked against the notation (right number of dice, each within its range) and stored exactly like a server roll; 400 otherwise. |
 | GET | `/api/dice/history` | Player | The world's latest 50 rolls as JSON (newest first). |
+
+## Private Direct Interactions
+
+`rust/nd-gateway/src/direct_interactions.rs` — fixed `whisper`, `trade`, and `secret_roll`
+kinds only.  World, group, membership and character ownership are checked server-side;
+operation IDs are replay keys and mutations require the interaction's current revision.
+Every direct-interaction response carries `Cache-Control: private, no-store`,
+`Pragma: no-cache`, and `Vary: Cookie`.  GM audit exposes metadata only and never P2P
+text, trade details or secret-dice answers.
+
+| Method | Path | Access | Description |
+|---|---|---|---|
+| GET | `/direct-interactions` | Player | Direct-interactions UI: whispers, trade proposals, secret rolls, presence and (for a GM) the queue. |
+| POST | `/api/direct-interactions` | Player | Generic fixed-kind creator: body requires `kind`, `operation_id`, and the kind-specific strict payload. |
+| POST | `/api/direct-interactions/whisper` | Player | Creates a private whisper (or a GM-queue whisper with `to_gm=true`). |
+| POST | `/api/direct-interactions/trade` | Player | Creates a player/party equipment trade proposal; acceptance moves party loot/equipment atomically. |
+| POST | `/api/direct-interactions/secret-roll` | Player | Creates a private secret dice roll using the existing dice grammar; never adds to `/api/dice/history`. |
+| GET | `/api/direct-interactions` | Player | Lists only interactions visible to the caller. |
+| GET | `/api/direct-interactions/{id}` | Participant | Reads one private interaction if the caller is sender, recipient or queued GM. |
+| POST | `/api/direct-interactions/{id}/read` | Audience | Marks an interaction read and advances its fixed state machine. |
+| POST | `/api/direct-interactions/{id}/ack` | Audience | Alias action for read/ack. |
+| POST | `/api/direct-interactions/{id}/respond` | Sender / Recipient | Adds private response text; requires `operation_id` and `revision`. |
+| POST | `/api/direct-interactions/{id}/cancel` | Sender / GM Queue | Cancels a pending or queued interaction; requires `operation_id` and `revision`. |
+| POST | `/api/direct-interactions/{id}/accept` | Recipient / GM | Atomically accepts a trade; stale revision or changed equipment returns `409`. |
+| POST | `/api/direct-interactions/{id}/decline` | Recipient / GM | Declines a trade. |
+| GET | `/api/direct-interactions/presence` | Player | Presence rows for the caller's active world/group. |
+| POST | `/api/direct-interactions/presence` | Player | Updates presence status (`online` / `away` / `offline`) with an operation ID and optional revision. |
+| GET | `/api/direct-interactions/gm/queue` | GM / Assistant / Owner | Lists GM-queue items for the active world/group. |
+| POST | `/api/direct-interactions/gm/queue/{id}/claim` | GM / Assistant / Owner | Claims a queue item; requires `operation_id` and `revision`. |
+| POST | `/api/direct-interactions/gm/queue/{id}/release` | GM / Assistant / Owner | Releases a claimed queue item. |
+| POST | `/api/direct-interactions/gm/queue/{id}/resolve` | GM / Assistant / Owner | Resolves, declines or cancels a queue item. |
+| GET | `/api/direct-interactions/audit` | GM / Assistant / Owner | Metadata-only audit: interaction ID, actor, kind/action, status and timestamps — no P2P body or trade/dice details. |
+
+The `/api/interactions` and `/api/interactions/direct` forms are compatibility aliases
+for the exact direct-interaction routes above; unknown kinds and catch-all plugin/action
+paths are rejected.
 
 ## Parties
 
@@ -1228,6 +1265,16 @@ Every tool resolves the calling user from the bearer token and applies the exact
 | Tool | Access | Description |
 |---|---|---|
 | `list_worlds()` | Player | Worlds the token's user can access. |
+| `send_direct_whisper(world_id, text, operation_id, target_user_id?, to_gm?, party_id?, character_id?)` | Player | Sends a fixed-kind private whisper to one player or the GM queue. |
+| `send_direct_trade(world_id, target_user_id, party_id, from_character_id, to_character_id, offered_items, requested_items, operation_id, revision?)` | Player | Proposes an atomic party-equipment trade. |
+| `send_secret_roll(world_id, notation, operation_id, target_user_id?, to_gm?, label?, character_id?, party_id?, revision?)` | Player | Makes an existing-dice-grammar roll that stays private and never enters the public dice log. |
+| `list_direct_interactions(world_id)` | Player | Lists only private interactions visible to the MCP token's user. |
+| `respond_direct_interaction(interaction_id, text, operation_id, revision)` | Participant | Adds private response text with strict replay/revision checks. |
+| `accept_direct_trade(interaction_id, operation_id, revision)` | Recipient / GM | Atomically accepts equipment/party-loot transfer and returns replay metadata. |
+| `list_gm_direct_queue(world_id)` | GM / Owner / Assistant | Lists fixed-kind GM-queue items. |
+| `claim_gm_direct_interaction(world_id, interaction_id, operation_id, revision)` | GM / Owner / Assistant | Claims a queue item. |
+| `resolve_gm_direct_interaction(world_id, interaction_id, operation_id, revision, status?)` | GM / Owner / Assistant | Resolves, declines or cancels a queue item. |
+| `get_direct_audit(world_id)` | GM / Owner / Assistant | Metadata-only audit list; P2P bodies, trade details and secret-dice results are never returned. |
 | `create_fact(world_id, content, visible_to_players, game_session_id?)` | GM | Creates a `Fact`. |
 | `list_facts(world_id, game_session_id?)` | Player | Lists facts, filtered to `visible_to_players` for a non-GM token. |
 | `update_fact(fact_id, content?, visible_to_players?)` | GM | Edits a fact. |

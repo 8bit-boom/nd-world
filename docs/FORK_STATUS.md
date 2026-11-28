@@ -50,6 +50,11 @@ list is dominated by invalid/test-only probes and the explicit exceptions above,
       body/self visibility and drop routes reuse `walls_json`/`elements_json`, own PCs and party loot, while strict
       secrecy and stale scene/combat revisions remain server-enforced. Existing move/pick-up/buy and linked token
       patches will keep one scene bump/live signal for one state change and replay exact operation IDs.
+- [x] Private player/player and player/GM direct interactions (Rust-only implementation complete):
+      `direct_interactions.rs` has fixed `whisper`, `trade`, and `secret_roll` kinds, strict payload/revision/operation
+      validation, private audience/audit/presence/GM-queue tables, replay-safe HTTP routes and an in-app UI.
+      Secret rolls reuse the existing dice grammar without public dice history; trade acceptance transfers party
+      equipment/loot in one SQLite transaction. MCP tools and API documentation are being added from the same rules.
 
 ## Measured starting point (main at 3f217ee)
 - 90% of the app's parameterless GET routes work with no Python (crawl); about 54% of routes are answered only by the gateway, 37% mixed, 9% Python only

@@ -2493,6 +2493,114 @@ fn audit_get(db: &Connection, actor: &writes::Actor, gm: bool, group: Option<i64
     })))
 }
 
+/// MCP trade acceptance uses the exact same atomic equipment transfer and
+/// operation/revision rules as the HTTP route.  It never stores trade details
+/// in the audit table.
+pub fn mcp_accept_trade(
+    db: &Connection,
+    user_id: i64,
+    is_gm: bool,
+    world_id: i64,
+    interaction_id: i64,
+    operation_id: &str,
+    revision: i64,
+) -> Result<Value, String> {
+    if !validate_operation_id(operation_id) {
+        return Err("operation_id is invalid".into());
+    }
+    if revision < 0 {
+        return Err("revision is invalid".into());
+    }
+    let _ = crate::startup::ensure_direct_interactions(db);
+    let row = direct_row(db, interaction_id, world_id)
+        .ok_or_else(|| "Interaction not found".to_string())?;
+    let kind = row.get("kind").and_then(Value::as_str).and_then(Kind::parse)
+        .ok_or_else(|| "Interaction kind is invalid".to_string())?;
+    if kind != Kind::Trade {
+        return Err("Only trade interactions can be accepted".into());
+    }
+    let status = row.get("status").and_then(Value::as_str).and_then(Status::parse)
+        .ok_or_else(|| "Interaction state is invalid".to_string())?;
+    let current = row.get("revision").and_then(Value::as_i64).unwrap_or(0);
+    let hash = mutation_operation_hash(interaction_id, Action::Accept, revision);
+
+    if let Some(Some(replay)) =
+        ensure_audit_operation(db, world_id, operation_id, interaction_id, kind, Action::Accept, &hash)
+    {
+        match replay {
+            (Replay::Reused, _, status) => {
+                return Ok(json!({
+                    "ok": true,
+                    "replayed": true,
+                    "interaction_id": interaction_id,
+                    "status": status.as_str(),
+                    "revision": current,
+                }));
+            }
+            (Replay::Conflict, _, _) => {
+                return Err("Operation id was reused for another mutation".into());
+            }
+            _ => {}
+        }
+    }
+    if stale_revision(Some(revision), current) {
+        return Err(format!("Revision conflict: current revision is {current}"));
+    }
+    if allowed_transition(kind, status, Action::Accept) != Some(Status::Completed) {
+        return Err("This trade cannot be accepted in its current state".into());
+    }
+    let sender = row.get("from_user_id").and_then(Value::as_i64).unwrap_or(0);
+    let target = row.get("target_user_id").and_then(Value::as_i64);
+    let is_target = target == Some(user_id);
+    let gm_queue = row.get("gm_queue").and_then(Value::as_bool).unwrap_or(false);
+    let gm_admin = is_gm || actor_queue_admin(db, world_id, user_id);
+    if !is_target && !(gm_queue && gm_admin) {
+        return Err("Only the recipient or GM may accept this trade".into());
+    }
+
+    let actor = writes::Actor {
+        user_id,
+        display_name: String::new(),
+        world_id,
+    };
+    match trade_accept(db, &actor, is_gm, None, &row, current) {
+        Some(None) => {}
+        Some(Some(response)) => {
+            let status = response.status();
+            if status == StatusCode::CONFLICT
+                || status == StatusCode::FORBIDDEN
+                || status == StatusCode::INTERNAL_SERVER_ERROR
+            {
+                return Err(format!("Trade acceptance failed with HTTP {}", status.as_u16()));
+            }
+        }
+        None => return Err("Trade acceptance could not be completed".into()),
+    }
+    insert_audit(
+        db,
+        world_id,
+        interaction_id,
+        user_id,
+        target,
+        Kind::Trade,
+        Action::Accept,
+        operation_id,
+        &hash,
+        "ok",
+        StatusCode::OK,
+        "completed",
+    ).ok_or_else(|| "Could not write trade audit".to_string())?;
+    let _ = orm::touch(db, world_id);
+    let _ = orm::signal(db, world_id, "direct_interactions");
+    Ok(json!({
+        "ok": true,
+        "replayed": false,
+        "interaction_id": interaction_id,
+        "status": "completed",
+        "revision": current + 1,
+    }))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

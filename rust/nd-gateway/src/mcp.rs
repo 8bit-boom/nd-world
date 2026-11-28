@@ -79,6 +79,48 @@ fn sse(id: &Value, result: &str) -> Response<Body> {
         .body(Body::from(format!("event: message\r\ndata: {msg}\r\n\r\n"))).unwrap()
 }
 
+fn sse_private(id: &Value, result: &str) -> Response<Body> {
+    let msg = format!("{{\"jsonrpc\":\"2.0\",\"id\":{},\"result\":{result}}}", serde_json::to_string(id).unwrap_or_default());
+    Response::builder().status(StatusCode::OK)
+        .header("cache-control", "private, no-store")
+        .header("pragma", "no-cache")
+        .header("vary", "Cookie")
+        .header("content-type", "text/event-stream")
+        .header("x-accel-buffering", "no")
+        .header("x-nd-served-by", "gateway")
+        .body(Body::from(format!("event: message\r\ndata: {msg}\r\n\r\n")))
+        .unwrap()
+}
+
+fn direct_tool_definitions() -> Vec<Value> {
+    vec![
+        json!({"name":"send_direct_whisper","description":"Send a private fixed-kind whisper to one player or the GM queue","inputSchema":{"type":"object","required":["world_id","text","operation_id"],"properties":{"world_id":{"type":"integer"},"target_user_id":{"type":"integer"},"to_gm":{"type":"boolean"},"text":{"type":"string","maxLength":2000},"party_id":{"type":"integer"},"character_id":{"type":"integer"},"operation_id":{"type":"string","maxLength":96}}}}),
+        json!({"name":"send_direct_trade","description":"Propose a fixed-kind atomic party equipment trade","inputSchema":{"type":"object","required":["world_id","target_user_id","party_id","from_character_id","to_character_id","offered_items","requested_items","operation_id"],"properties":{"world_id":{"type":"integer"},"target_user_id":{"type":"integer"},"party_id":{"type":"integer"},"from_character_id":{"type":"integer"},"to_character_id":{"type":"integer"},"offered_items":{"type":"array","maxItems":32},"requested_items":{"type":"array","maxItems":32},"operation_id":{"type":"string","maxLength":96},"revision":{"type":"integer","minimum":0}}}}),
+        json!({"name":"send_secret_roll","description":"Roll private dice without adding them to public dice history","inputSchema":{"type":"object","required":["world_id","notation","operation_id"],"properties":{"world_id":{"type":"integer"},"target_user_id":{"type":"integer"},"to_gm":{"type":"boolean"},"notation":{"type":"string","maxLength":120},"label":{"type":"string","maxLength":80},"character_id":{"type":"integer"},"party_id":{"type":"integer"},"operation_id":{"type":"string","maxLength":96},"revision":{"type":"integer","minimum":0}}}}),
+        json!({"name":"list_direct_interactions","description":"List private interactions visible to this token","inputSchema":{"type":"object","required":["world_id"],"properties":{"world_id":{"type":"integer"}}}}),
+        json!({"name":"respond_direct_interaction","description":"Add a private text response to an interaction","inputSchema":{"type":"object","required":["interaction_id","text","operation_id","revision"],"properties":{"interaction_id":{"type":"integer"},"text":{"type":"string","maxLength":2000},"operation_id":{"type":"string","maxLength":96},"revision":{"type":"integer","minimum":0}}}}),
+        json!({"name":"accept_direct_trade","description":"Atomically accept a trade using operation and revision replay checks","inputSchema":{"type":"object","required":["interaction_id","operation_id","revision"],"properties":{"interaction_id":{"type":"integer"},"operation_id":{"type":"string","maxLength":96},"revision":{"type":"integer","minimum":0}}}}),
+        json!({"name":"list_gm_direct_queue","description":"GM/owner-only direct interaction queue","inputSchema":{"type":"object","required":["world_id"],"properties":{"world_id":{"type":"integer"}}}}),
+        json!({"name":"claim_gm_direct_interaction","description":"Claim a queued GM interaction","inputSchema":{"type":"object","required":["world_id","interaction_id","operation_id","revision"],"properties":{"world_id":{"type":"integer"},"interaction_id":{"type":"integer"},"operation_id":{"type":"string","maxLength":96},"revision":{"type":"integer","minimum":0}}}}),
+        json!({"name":"resolve_gm_direct_interaction","description":"Resolve or decline a queued GM interaction","inputSchema":{"type":"object","required":["world_id","interaction_id","operation_id","revision"],"properties":{"world_id":{"type":"integer"},"interaction_id":{"type":"integer"},"operation_id":{"type":"string","maxLength":96},"revision":{"type":"integer","minimum":0},"status":{"type":"string","enum":["resolved","declined","cancelled"]}}}}),
+        json!({"name":"get_direct_audit","description":"GM-only metadata audit: never P2P text, trade details or secret dice results","inputSchema":{"type":"object","required":["world_id"],"properties":{"world_id":{"type":"integer"}}}}),
+    ]
+}
+
+fn with_direct_tools(static_json: &str) -> String {
+    let mut root = serde_json::from_str::<Value>(static_json).unwrap_or(json!({"tools":[]}));
+    if let Some(tools) = root.get_mut("tools").and_then(Value::as_array_mut) {
+        for tool in direct_tool_definitions() {
+            if !tools.iter().any(|existing| existing.get("name") == tool.get("name")) {
+                tools.push(tool);
+            }
+        }
+    } else if root.is_object() {
+        root["tools"] = json!(direct_tool_definitions());
+    }
+    serde_json::to_string(&root).unwrap_or_else(|_| static_json.to_string())
+}
+
 /// `pydantic_core.to_json(x, indent=2)`: what a tool's result reads as in a text block
 fn pretty(v: &Value) -> String {
     match v {
@@ -145,7 +187,8 @@ pub async fn handle(cfg: Arc<Config>, headers: HeaderMap, body: Bytes) -> Option
             }
             ("tools/list", Some(id)) if params.is_empty() => {
                 touch(&db)?;
-                Some(Ok(sse(id, data()["tools_list_json"].as_str()?)))
+                let tool_json = with_direct_tools(data()["tools_list_json"].as_str()?);
+                Some(Ok(sse(id, &tool_json)))
             }
             ("initialize", Some(id)) => {
                 let asked = params.get("protocolVersion")?.as_str()?;
@@ -177,7 +220,26 @@ pub async fn handle(cfg: Arc<Config>, headers: HeaderMap, body: Bytes) -> Option
                 if let Ok(ask @ Out::Ask(..)) = out {
                     return Some(Err((id.clone(), ask)));
                 }
-                Some(Ok(sse(id, &call_result(out, &name))))
+                let result = call_result(out, &name);
+                let private = name.starts_with("send_direct")
+                    || name.starts_with("send_secret")
+                    || name == "whisper_player"
+                    || name == "trade_players"
+                    || name == "secret_roll"
+                    || name == "list_interactions"
+                    || name == "gm_interaction_queue"
+                    || name.starts_with("list_direct")
+                    || name.starts_with("respond_direct")
+                    || name.starts_with("accept_direct")
+                    || name.starts_with("list_gm_direct")
+                    || name.starts_with("claim_gm_direct")
+                    || name.starts_with("resolve_gm_direct")
+                    || name.starts_with("get_direct");
+                if private {
+                    Some(Ok(sse_private(id, &result)))
+                } else {
+                    Some(Ok(sse(id, &result)))
+                }
             }
             _ => None,
         }
@@ -287,6 +349,67 @@ fn call(db: &Connection, user: User, name: &str, args: &Map<String, Value>) -> O
         "award_character_xp" => { let a = args_of(args, &[("character_id", Int), ("amount", Int)])?; award_character_xp(db, user, &a) }
         "rest_party" => { let a = args_of(args, &[("party_id", Int), ("kind", StrOr("long"))])?; rest_party(db, user, &a) }
         "ask_chronicler" => { let a = args_of(args, &[("world_id", Int), ("question", Str)])?; ask_chronicler(db, user, &a) }
+        "send_direct_whisper" => {
+            let a = args_of(args, &[("world_id", Int), ("target_user_id", OptInt), ("to_gm", BoolOr(false)), ("text", Str),
+                                    ("party_id", OptInt), ("character_id", OptInt), ("operation_id", Str)])?;
+            send_direct_whisper(db, user, &a)
+        }
+        "send_direct_trade" => send_direct_trade(db, user, args),
+        "send_secret_roll" => {
+            let a = args_of(args, &[("world_id", Int), ("target_user_id", OptInt), ("to_gm", BoolOr(false)),
+                                    ("notation", Str), ("label", StrOr("")), ("character_id", OptInt),
+                                    ("party_id", OptInt), ("operation_id", Str), ("revision", IntOr(0))])?;
+            send_secret_roll(db, user, &a)
+        }
+        "list_direct_interactions" => {
+            let a = args_of(args, &[("world_id", Int)])?;
+            list_direct_interactions(db, user, &a)
+        }
+        "respond_direct_interaction" => {
+            let a = args_of(args, &[("interaction_id", Int), ("text", Str), ("operation_id", Str), ("revision", Int)])?;
+            respond_direct_interaction(db, user, &a)
+        }
+        "accept_direct_trade" => {
+            let a = args_of(args, &[("interaction_id", Int), ("operation_id", Str), ("revision", Int)])?;
+            accept_direct_trade(db, user, &a)
+        }
+        "list_gm_direct_queue" => {
+            let a = args_of(args, &[("world_id", Int)])?;
+            list_gm_direct_queue(db, user, &a)
+        }
+        "claim_gm_direct_interaction" => {
+            let a = args_of(args, &[("world_id", Int), ("interaction_id", Int), ("operation_id", Str), ("revision", Int)])?;
+            claim_gm_direct_interaction(db, user, &a)
+        }
+        "resolve_gm_direct_interaction" => {
+            let a = args_of(args, &[("world_id", Int), ("interaction_id", Int), ("operation_id", Str),
+                                    ("revision", Int), ("status", StrOr("resolved"))])?;
+            resolve_gm_direct_interaction(db, user, &a)
+        }
+        "get_direct_audit" => {
+            let a = args_of(args, &[("world_id", Int)])?;
+            get_direct_audit(db, user, &a)
+        }
+        "whisper_player" => {
+            let a = args_of(args, &[("world_id", Int), ("target_user_id", OptInt), ("to_gm", BoolOr(false)), ("text", Str),
+                                    ("party_id", OptInt), ("character_id", OptInt), ("operation_id", Str)])?;
+            send_direct_whisper(db, user, &a)
+        }
+        "trade_players" => send_direct_trade(db, user, args),
+        "secret_roll" => {
+            let a = args_of(args, &[("world_id", Int), ("target_user_id", OptInt), ("to_gm", BoolOr(false)),
+                                    ("notation", Str), ("label", StrOr("")), ("character_id", OptInt),
+                                    ("party_id", OptInt), ("operation_id", Str), ("revision", IntOr(0))])?;
+            send_secret_roll(db, user, &a)
+        }
+        "list_interactions" => {
+            let a = args_of(args, &[("world_id", Int)])?;
+            list_direct_interactions(db, user, &a)
+        }
+        "gm_interaction_queue" => {
+            let a = args_of(args, &[("world_id", Int)])?;
+            list_gm_direct_queue(db, user, &a)
+        }
         "list_sheet_templates" => { let a = args_of(args, &[("world_id", Int)])?; list_sheet_templates(db, user, &a) }
         "get_sheet_template" => { let a = args_of(args, &[("template_id", Int)])?; get_sheet_template(db, user, &a) }
         "create_sheet_template" => {
@@ -389,6 +512,584 @@ macro_rules! try_some {
             None => return Ok(None),
         }
     };
+}
+
+// ── fixed private direct interactions ───────────────────────────────────
+
+fn direct_world_ok(db: &Connection, user: User, world_id: i64) -> Result<Option<()>, Fail> {
+    match load_world(db, world_id, user) {
+        Ok(Some(_)) => Ok(Some(())),
+        Ok(None) => Ok(None),
+        Err(e) => Err(e),
+    }
+}
+
+fn direct_target_ok(db: &Connection, world_id: i64, target_user_id: i64) -> bool {
+    if db.query_row("SELECT 1 FROM users WHERE id = ?1 AND is_gm IS NOT 0", [target_user_id], |_| Ok(())).is_ok() {
+        return true;
+    }
+    db.query_row(
+        "SELECT 1 FROM world_memberships WHERE world_id = ?1 AND user_id = ?2",
+        [world_id, target_user_id],
+        |_| Ok(()),
+    ).is_ok()
+}
+
+fn direct_is_gm_admin(db: &Connection, user: User, world_id: i64) -> bool {
+    if user.gm {
+        return true;
+    }
+    db.query_row(
+        "SELECT 1 FROM world_memberships WHERE world_id = ?1 AND user_id = ?2 AND role IN ('owner','assistant')",
+        [world_id, user.id],
+        |_| Ok(()),
+    ).is_ok()
+}
+
+fn direct_payload_hash(kind: crate::direct_interactions::Kind, payload: &Value) -> String {
+    crate::direct_interactions::payload_hash(kind, payload)
+}
+
+fn direct_audit(db: &Connection, world_id: i64, interaction_id: i64, actor: i64,
+                target: Option<i64>, kind: &str, action: &str, operation_id: &str,
+                payload_hash: &str, status: &str, http_status: i64, result_status: &str) -> Option<()> {
+    db.execute(
+        "INSERT INTO main.direct_interaction_audit
+         (world_id, interaction_id, actor_user_id, target_user_id, kind, action,
+          operation_id, payload_hash, status, http_status, result_status, created_at)
+         VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12)",
+        rusqlite::params![
+            world_id, interaction_id, actor, target, kind, action, operation_id,
+            payload_hash, status, http_status, result_status, crate::orm::now_stamp()
+        ],
+    ).ok()?;
+    Some(())
+}
+
+fn direct_audience(db: &Connection, world_id: i64, interaction_id: i64,
+                   user_id: i64, role: &str, can_read: bool) -> Option<()> {
+    db.execute(
+        "INSERT OR IGNORE INTO main.direct_interaction_audience
+         (world_id, interaction_id, user_id, role, can_read_body, created_at)
+         VALUES (?1,?2,?3,?4,?5,?6)",
+        rusqlite::params![world_id, interaction_id, user_id, role, can_read as i64, crate::orm::now_stamp()],
+    ).ok()?;
+    Some(())
+}
+
+fn send_direct_whisper(db: &Connection, user: User, a: &Map<String, Value>) -> ToolResult {
+    let wid = int(a, "world_id");
+    try_some!(direct_world_ok(db, user, wid));
+    let to_gm = a.get("to_gm").and_then(|v| v.as_i64()).map_or(false, |v| v != 0)
+        || a.get("to_gm").and_then(Value::as_bool).unwrap_or(false);
+    let target = a.get("target_user_id").and_then(Value::as_i64).filter(|v| *v > 0);
+    if !to_gm && target.is_none_or(|id| !direct_target_ok(db, wid, id)) {
+        return Err("Target user is not in this world".into());
+    }
+    let text = match a.get("text").and_then(Value::as_str) {
+        Some(t) => t.trim(),
+        None => return Err("text is required".into()),
+    };
+    if text.is_empty() || text.chars().count() > 2000 {
+        return Err("text must contain 1 to 2000 characters".into());
+    }
+    let op = match a.get("operation_id").and_then(Value::as_str) {
+        Some(op) if crate::direct_interactions::validate_operation_id(op) => op,
+        _ => return Err("operation_id is required and invalid".into()),
+    };
+    let party_id = a.get("party_id").and_then(Value::as_i64).filter(|v| *v > 0);
+    if let Some(party_id) = party_id {
+        if db.query_row("SELECT 1 FROM main.parties WHERE id = ?1 AND world_id = ?2", [party_id, wid], |_| Ok(())).is_err() {
+            return Err("Party not found".into());
+        }
+    }
+    let character_id = a.get("character_id").and_then(Value::as_i64).filter(|v| *v > 0);
+    if let Some(character_id) = character_id {
+        let owner: Option<Option<i64>> = db.query_row(
+            "SELECT owner_user_id FROM main.player_characters WHERE id = ?1 AND world_id = ?2",
+            [character_id, wid],
+            |r| r.get(0),
+        ).ok();
+        if owner.is_none() || (!user.gm && owner.flatten() != Some(user.id)) {
+            return Err("Character is not yours or is outside this world".into());
+        }
+        if let Some(party_id) = party_id {
+            let member_raw: Option<String> = db.query_row(
+                "SELECT member_pc_ids_json FROM main.parties WHERE id = ?1 AND world_id = ?2",
+                [party_id, wid],
+                |r| r.get(0),
+            ).ok().flatten();
+            let members: Vec<i64> = serde_json::from_str::<Value>(&member_raw.unwrap_or_else(|| "[]".into()))
+                .ok().and_then(|v| v.as_array().cloned()).unwrap_or_default()
+                .iter().filter_map(|v| v.as_i64()).collect();
+            if !members.contains(&character_id) {
+                return Err("Character is not in this party".into());
+            }
+        }
+    }
+    let payload = json!({"text": text, "character_id": character_id});
+    let hash = direct_payload_hash(crate::direct_interactions::Kind::Whisper, &payload);
+    let replay: Option<(i64, String, i64, Option<i64>, Option<i64>, String)> = db.query_row(
+        "SELECT id, kind, revision, from_user_id, target_user_id, payload_hash
+         FROM main.direct_interactions WHERE world_id = ?1 AND operation_id = ?2",
+        rusqlite::params![wid, op],
+        |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?,
+            r.get::<_, i64>(3).ok(), r.get::<_, Option<i64>>(4)?, r.get(5)?)),
+    ).ok();
+    if let Some((id, kind, revision, from, stored_target, old_hash)) = replay {
+        if kind == "whisper" && old_hash == hash && from == Some(user.id) && stored_target == if to_gm { None } else { target } {
+            return Ok(Some(Out::Dict(json!({"ok":true,"replayed":true,"interaction_id":id,"revision":revision}))));
+        }
+        return Err("Operation id was reused for another direct interaction".into());
+    }
+    let gm_ids = if to_gm {
+        let mut st = match db.prepare_cached("SELECT id FROM users WHERE is_gm IS NOT 0") {
+            Ok(st) => st,
+            Err(_) => return Err("Could not resolve GM users".into()),
+        };
+        st.query_map([], |r| r.get::<_, i64>(0)).ok()
+            .map(|rows| rows.flatten().collect::<Vec<_>>())
+            .unwrap_or_default()
+    } else {
+        vec![]
+    };
+    let status = if to_gm { "queued" } else { "pending" };
+    let tx = match db.unchecked_transaction() { Ok(tx) => tx, Err(_) => return Err("Could not start direct interaction".into()) };
+    tx.execute(
+        "INSERT INTO main.direct_interactions
+         (world_id, group_id, kind, status, revision, operation_id, from_user_id,
+          target_user_id, party_id, body_json, payload_hash, gm_queue,
+          claimed_by_user_id, created_at, updated_at)
+         VALUES (?1,NULL,?2,?3,1,?4,?5,?6,?7,?8,?9,?10,NULL,?11,?12)",
+        rusqlite::params![wid, "whisper", status, op, user.id,
+            if to_gm { None } else { target }, party_id,
+            nd_render::py_dumps(&payload), hash, to_gm as i64,
+            crate::orm::now_stamp(), crate::orm::now_stamp()],
+    ).ok();
+    let id = tx.last_insert_rowid();
+    if direct_audience(&tx, wid, id, user.id, "sender", true).is_none() {
+        let _ = tx.rollback();
+        return Err("Could not create direct interaction audience".into());
+    }
+    if let Some(target) = target.filter(|_| !to_gm) {
+        if direct_audience(&tx, wid, id, target, "recipient", true).is_none() {
+            let _ = tx.rollback();
+            return Err("Could not create direct interaction audience".into());
+        }
+    }
+    if to_gm {
+        for gm_id in gm_ids {
+            if direct_audience(&tx, wid, id, gm_id, "gm", true).is_none() {
+                let _ = tx.rollback();
+                return Err("Could not create GM audience".into());
+            }
+        }
+        tx.execute(
+            "INSERT INTO main.direct_interaction_queue
+             (world_id, group_id, interaction_id, queued_by_user_id, gm_user_id,
+              status, revision, created_at, updated_at)
+             VALUES (?1,NULL,?2,?3,NULL,'queued',1,?4,?5)",
+            rusqlite::params![wid, id, user.id, crate::orm::now_stamp(), crate::orm::now_stamp()],
+        ).ok();
+    }
+    direct_audit(&tx, wid, id, user.id, if to_gm { None } else { target }, "whisper", "create",
+                 op, &hash, "ok", 201, status);
+    let _ = crate::orm::touch(&tx, wid);
+    let _ = crate::orm::signal(&tx, wid, "direct_interactions");
+    tx.commit().ok();
+    Ok(Some(Out::Dict(json!({"ok":true,"replayed":false,"interaction_id":id,"kind":"whisper","status":status,"revision":1,"body":payload}))))
+}
+
+fn send_secret_roll(db: &Connection, user: User, a: &Map<String, Value>) -> ToolResult {
+    let wid = int(a, "world_id");
+    try_some!(direct_world_ok(db, user, wid));
+    let to_gm = a.get("to_gm").and_then(Value::as_bool).unwrap_or(false);
+    let target = a.get("target_user_id").and_then(Value::as_i64).filter(|v| *v > 0);
+    if !to_gm && target.is_none_or(|id| !direct_target_ok(db, wid, id)) {
+        return Err("Target user is not in this world".into());
+    }
+    let notation = match a.get("notation").and_then(Value::as_str) { Some(v) => v.trim(), None => return Err("notation is required".into()) };
+    let label = a.get("label").and_then(Value::as_str).unwrap_or("").trim().to_string();
+    let op = match a.get("operation_id").and_then(Value::as_str) {
+        Some(op) if crate::direct_interactions::validate_operation_id(op) => op,
+        _ => return Err("operation_id is required and invalid".into()),
+    };
+    let character_id = a.get("character_id").and_then(Value::as_i64).filter(|v| *v > 0);
+    if let Some(character_id) = character_id {
+        let owner: Option<Option<i64>> = db.query_row(
+            "SELECT owner_user_id FROM main.player_characters WHERE id = ?1 AND world_id = ?2",
+            [character_id, wid],
+            |r| r.get(0),
+        ).ok();
+        if owner.is_none() || (!user.gm && owner.flatten() != Some(user.id)) {
+            return Err("Character is not yours or is outside this world".into());
+        }
+    }
+    let mut payload = json!({
+        "notation": notation,
+        "label": label,
+        "character_id": a.get("character_id").and_then(Value::as_i64).filter(|v| *v > 0),
+        "party_id": a.get("party_id").and_then(Value::as_i64).filter(|v| *v > 0),
+    });
+    let replay: Option<(i64, i64, String, Option<i64>, String)> = db.query_row(
+        "SELECT id, revision, payload_hash, target_user_id, kind
+         FROM main.direct_interactions WHERE world_id = ?1 AND operation_id = ?2",
+        rusqlite::params![wid, op],
+        |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)),
+    ).ok();
+    let body_payload = payload.clone();
+    let hash = direct_payload_hash(crate::direct_interactions::Kind::SecretRoll, &body_payload);
+    if let Some((id, revision, old_hash, old_target, kind)) = replay {
+        if kind == "secret_roll" && old_hash == hash && old_target == if to_gm { None } else { target } {
+            let body: Option<String> = db.query_row("SELECT body_json FROM main.direct_interactions WHERE id = ?1", [id], |r| r.get(0)).ok();
+            let body = body.and_then(|raw| serde_json::from_str::<Value>(&raw).ok()).unwrap_or(json!({}));
+            return Ok(Some(Out::Dict(json!({"ok":true,"replayed":true,"interaction_id":id,"revision":revision,"kind":"secret_roll","body":body}))));
+        }
+        return Err("Operation id was reused for another direct interaction".into());
+    }
+    let rolled = crate::writes::roll(notation, &mut rand::thread_rng())
+        .ok_or_else(|| "Invalid secret dice notation".to_string())?;
+    let breakdown = serde_json::from_str::<Value>(&rolled.breakdown_json).unwrap_or(json!([]));
+    if let Some(object) = payload.as_object_mut() {
+        object.insert("breakdown".into(), breakdown);
+        object.insert("total".into(), json!(rolled.total));
+        object.insert("audience".into(), json!("private"));
+    }
+    let status = if to_gm { "queued" } else { "delivered" };
+    let tx = db.unchecked_transaction().ok();
+    let tx = match tx { Some(tx) => tx, None => return Err("Could not start secret roll".into()) };
+    tx.execute(
+        "INSERT INTO main.direct_interactions
+         (world_id, group_id, kind, status, revision, operation_id, from_user_id,
+          target_user_id, party_id, body_json, payload_hash, gm_queue,
+          claimed_by_user_id, created_at, updated_at)
+         VALUES (?1,NULL,'secret_roll',?2,1,?3,?4,?5,?6,?7,?8,?9,NULL,?10,?11)",
+        rusqlite::params![wid, status, op, user.id, if to_gm { None } else { target },
+            a.get("party_id").and_then(Value::as_i64).filter(|v| *v > 0),
+            nd_render::py_dumps(&payload), hash, to_gm as i64,
+            crate::orm::now_stamp(), crate::orm::now_stamp()],
+    ).ok();
+    let id = tx.last_insert_rowid();
+    if direct_audience(&tx, wid, id, user.id, "sender", true).is_none() {
+        let _=tx.rollback(); return Err("Could not create secret roll audience".into());
+    }
+    if let Some(target) = target.filter(|_| !to_gm) {
+        if direct_audience(&tx, wid, id, target, "recipient", true).is_none() {
+            let _=tx.rollback(); return Err("Could not create secret roll audience".into());
+        }
+    }
+    if to_gm {
+        let mut st = tx.prepare_cached("SELECT id FROM users WHERE is_gm IS NOT 0").ok();
+        if let Some(mut st) = st.take() {
+            let ids = st.query_map([], |r| r.get::<_, i64>(0)).ok().map(|rows| rows.flatten().collect::<Vec<_>>()).unwrap_or_default();
+            drop(st);
+            for gm_id in ids {
+                let _ = direct_audience(&tx, wid, id, gm_id, "gm", true);
+            }
+        }
+        tx.execute(
+            "INSERT INTO main.direct_interaction_queue
+             (world_id, group_id, interaction_id, queued_by_user_id, gm_user_id,
+              status, revision, created_at, updated_at)
+             VALUES (?1,NULL,?2,?3,NULL,'queued',1,?4,?5)",
+            rusqlite::params![wid, id, user.id, crate::orm::now_stamp(), crate::orm::now_stamp()],
+        ).ok();
+    }
+    direct_audit(&tx, wid, id, user.id, if to_gm { None } else { target }, "secret_roll", "create",
+                 op, &hash, "ok", 201, status);
+    let _=crate::orm::touch(&tx,wid);
+    tx.commit().ok();
+    Ok(Some(Out::Dict(json!({"ok":true,"replayed":false,"interaction_id":id,"kind":"secret_roll","status":status,"revision":1,"body":payload}))))
+}
+
+fn send_direct_trade(db: &Connection, user: User, args: &Map<String, Value>) -> ToolResult {
+    let wid = int(args, "world_id");
+    try_some!(direct_world_ok(db, user, wid));
+    let target = args.get("target_user_id").and_then(Value::as_i64).filter(|v| *v > 0)
+        .ok_or_else(|| "target_user_id is required".to_string())?;
+    if !direct_target_ok(db, wid, target) {
+        return Err("Target user is not in this world".into());
+    }
+    let op = match args.get("operation_id").and_then(Value::as_str) {
+        Some(op) if crate::direct_interactions::validate_operation_id(op) => op,
+        _ => return Err("operation_id is required and invalid".into()),
+    };
+    let mut map = Map::new();
+    map.insert("kind".into(), json!("trade"));
+    map.insert("operation_id".into(), json!(op));
+    for key in ["revision","target_user_id","party_id","from_character_id","to_character_id","offered_items","requested_items"] {
+        if let Some(value) = args.get(key) {
+            map.insert(key.into(), value.clone());
+        }
+    }
+    let validated = crate::direct_interactions::validate_create(&map)
+        .ok_or_else(|| "Invalid direct trade payload".to_string())?;
+    let payload = match &validated.payload {
+        crate::direct_interactions::Payload::Trade { party_id, from_character_id, to_character_id, offered, requested } => json!({
+            "party_id": party_id,
+            "from_character_id": from_character_id,
+            "to_character_id": to_character_id,
+            "offered": offered.iter().map(crate::direct_interactions::TradeItem::to_value).collect::<Vec<_>>(),
+            "requested": requested.iter().map(crate::direct_interactions::TradeItem::to_value).collect::<Vec<_>>(),
+        }),
+        _ => return Err("Trade payload is invalid".into()),
+    };
+    let party_id = payload.get("party_id").and_then(Value::as_i64)
+        .ok_or_else(|| "party_id is required".to_string())?;
+    let party_exists = db.query_row("SELECT 1 FROM main.parties WHERE id = ?1 AND world_id = ?2", [party_id,wid], |_| Ok(())).is_ok();
+    if !party_exists {
+        return Err("Party not found".into());
+    }
+    let member_raw: Option<String> = db.query_row(
+        "SELECT member_pc_ids_json FROM main.parties WHERE id = ?1 AND world_id = ?2",
+        [party_id, wid],
+        |r| r.get(0),
+    ).ok().flatten();
+    let members: Vec<i64> = serde_json::from_str::<Value>(&member_raw.unwrap_or_else(|| "[]".into()))
+        .ok()
+        .and_then(|v| v.as_array().cloned())
+        .unwrap_or_default()
+        .iter().filter_map(|v| v.as_i64()).collect();
+    let from_id = payload.get("from_character_id").and_then(Value::as_i64)
+        .ok_or_else(|| "from_character_id is required".to_string())?;
+    let to_id = payload.get("to_character_id").and_then(Value::as_i64)
+        .ok_or_else(|| "to_character_id is required".to_string())?;
+    if !members.contains(&from_id) || !members.contains(&to_id) {
+        return Err("Both characters must be members of this party".into());
+    }
+    let from_owner: Option<Option<i64>> = db.query_row(
+        "SELECT owner_user_id FROM main.player_characters WHERE id = ?1 AND world_id = ?2",
+        [from_id, wid],
+        |r| r.get(0),
+    ).ok();
+    let to_owner: Option<Option<i64>> = db.query_row(
+        "SELECT owner_user_id FROM main.player_characters WHERE id = ?1 AND world_id = ?2",
+        [to_id, wid],
+        |r| r.get(0),
+    ).ok();
+    if from_owner.is_none() || to_owner.is_none() {
+        return Err("A trade character was not found".into());
+    }
+    if !user.gm && from_owner.flatten() != Some(user.id) {
+        return Err("The from character is not yours".into());
+    }
+    if to_owner.flatten() != Some(target) {
+        return Err("The to character is not owned by the target user".into());
+    }
+    let hash = direct_payload_hash(crate::direct_interactions::Kind::Trade, &payload);
+    let replay: Option<(i64, i64, Option<i64>, String, String)> = db.query_row(
+        "SELECT id, revision, target_user_id, payload_hash, kind FROM main.direct_interactions
+         WHERE world_id = ?1 AND operation_id = ?2",
+        rusqlite::params![wid, op],
+        |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)),
+    ).ok();
+    if let Some((id, revision, old_target, old_hash, kind)) = replay {
+        if kind == "trade" && old_target == Some(target) && old_hash == hash {
+            return Ok(Some(Out::Dict(json!({"ok":true,"replayed":true,"interaction_id":id,"kind":"trade","status":"pending","revision":revision}))));
+        }
+        return Err("Operation id was reused for another direct interaction".into());
+    }
+    let tx = db.unchecked_transaction().ok().ok_or_else(|| "Could not start trade".to_string())?;
+    tx.execute(
+        "INSERT INTO main.direct_interactions
+         (world_id, group_id, kind, status, revision, operation_id, from_user_id,
+          target_user_id, party_id, body_json, payload_hash, gm_queue,
+          claimed_by_user_id, created_at, updated_at)
+         VALUES (?1,NULL,'trade','pending',1,?2,?3,?4,?5,?6,?7,0,NULL,?8,?9)",
+        rusqlite::params![wid, op, user.id, target, party_id,
+            nd_render::py_dumps(&payload), hash,
+            crate::orm::now_stamp(), crate::orm::now_stamp()],
+    ).ok();
+    let id = tx.last_insert_rowid();
+    direct_audience(&tx,wid,id,user.id,"sender",true);
+    direct_audience(&tx,wid,id,target,"recipient",true);
+    direct_audit(&tx,wid,id,user.id,Some(target),"trade","create",op,&hash,"ok",201,"pending");
+    let _=crate::orm::touch(&tx,wid);
+    tx.commit().ok();
+    Ok(Some(Out::Dict(json!({"ok":true,"replayed":false,"interaction_id":id,"kind":"trade","status":"pending","revision":1,"body":payload}))))
+}
+
+fn list_direct_interactions(db: &Connection, user: User, a: &Map<String, Value>) -> ToolResult {
+    let wid = int(a, "world_id");
+    try_some!(direct_world_ok(db, user, wid));
+    let mut st = db.prepare_cached(
+        "SELECT d.id,d.kind,d.status,d.revision,d.operation_id,d.from_user_id,d.target_user_id,d.party_id,d.body_json,d.created_at,d.updated_at
+         FROM main.direct_interactions d
+         WHERE d.world_id = ?1
+           AND (d.from_user_id = ?2 OR d.target_user_id = ?2 OR EXISTS (
+             SELECT 1 FROM main.direct_interaction_audience a
+             WHERE a.interaction_id = d.id AND a.user_id = ?2
+           ))
+         ORDER BY d.id DESC LIMIT 200",
+    ).ok();
+    let mut st = match st.take() { Some(st) => st, None => return Ok(None) };
+    let mapped = match st.query_map([wid,user.id], |r| {
+        let body_raw: String = r.get(8)?;
+        let body = serde_json::from_str::<Value>(&body_raw).unwrap_or(json!({}));
+        Ok(json!({
+            "id":r.get::<_,i64>(0)?,"kind":r.get::<_,String>(1)?,"status":r.get::<_,String>(2)?,
+            "revision":r.get::<_,i64>(3)?,"operation_id":r.get::<_,String>(4)?,
+            "from_user_id":r.get::<_,i64>(5)?,
+            "target_user_id":r.get::<_,Option<i64>>(6)?.map_or(json!(null), |v|json!(v)),
+            "party_id":r.get::<_,Option<i64>>(7)?.map_or(json!(null), |v|json!(v)),
+            "body":body,"created_at":r.get::<_,String>(9)?,"updated_at":r.get::<_,String>(10)?
+        }))
+    }) {
+        Ok(rows) => rows.collect::<Result<Vec<_>, _>>(),
+        Err(_) => return Ok(None),
+    };
+    let rows = match mapped { Ok(rows) => rows, Err(_) => return Ok(None) };
+    Ok(Some(Out::List(rows)))
+}
+
+fn respond_direct_interaction(db: &Connection, user: User, a: &Map<String, Value>) -> ToolResult {
+    let id = int(a, "interaction_id");
+    let op = a.get("operation_id").and_then(Value::as_str).ok_or_else(|| "operation_id is required".to_string())?;
+    if !crate::direct_interactions::validate_operation_id(op) {
+        return Err("operation_id is invalid".into());
+    }
+    let revision = int(a, "revision");
+    let text = a.get("text").and_then(Value::as_str).map(str::trim).filter(|t| !t.is_empty()).ok_or_else(|| String::from("text is required"))?;
+    if text.chars().count() > 2000 { return Err("text must contain at most 2000 characters".into()); }
+    let row: Option<(i64,i64,String,i64,Option<i64>,String,String)> = db.query_row(
+        "SELECT world_id,from_user_id,kind,revision,target_user_id,status,body_json
+         FROM main.direct_interactions WHERE id = ?1",
+        [id],
+        |r| Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?,
+            r.get::<_, Option<i64>>(4)?,
+            r.get(5)?,r.get(6)?)),
+    ).ok();
+    let Some((wid,from,kind,rev,target,status,raw)) = row else { return Err("Interaction not found".into()); };
+    if revision != rev { return Err(format!("Revision conflict: current revision is {rev}")); }
+    if !user.gm && from != user.id && target != Some(user.id) {
+        let audience = db.query_row("SELECT 1 FROM direct_interaction_audience WHERE interaction_id=?1 AND user_id=?2", [id,user.id], |_|Ok(())).is_ok();
+        if !audience { return Err("This interaction is private".into()); }
+    }
+    let mut body = serde_json::from_str::<Value>(&raw).unwrap_or(json!({}));
+    let responses = body.as_object_mut().ok_or_else(|| "Interaction body is invalid".to_string())?
+        .entry("responses".to_string()).or_insert(json!([]));
+    if let Value::Array(list) = responses {
+        list.push(json!({"from_user_id":user.id,"text":text,"created_at":crate::orm::now_stamp()}));
+    }
+    db.execute(
+        "UPDATE main.direct_interactions SET body_json=?1,status='responded',revision=?2,updated_at=?3 WHERE id=?4",
+        rusqlite::params![nd_render::py_dumps(&body),rev+1,crate::orm::now_stamp(),id],
+    ).ok();
+    direct_audit(db,wid,id,user.id,target,&kind,"respond",op,"",&status,200,"responded");
+    let _=crate::orm::touch(db,wid);
+    Ok(Some(Out::Dict(json!({"ok":true,"replayed":false,"interaction_id":id,"status":"responded","revision":rev+1,"body":body}))))
+}
+
+fn accept_direct_trade(db: &Connection, user: User, a: &Map<String, Value>) -> ToolResult {
+    let id = int(a, "interaction_id");
+    let op = a.get("operation_id").and_then(Value::as_str).ok_or_else(|| "operation_id is required".to_string())?;
+    let revision = int(a, "revision");
+    let wid: i64 = db.query_row("SELECT world_id FROM main.direct_interactions WHERE id=?1",[id],|r|r.get(0)).ok().ok_or_else(|| "Interaction not found".to_string())?;
+    match crate::direct_interactions::mcp_accept_trade(db,user.id,user.gm,wid,id,op,revision) {
+        Ok(value) => Ok(Some(Out::Dict(value))),
+        Err(e) => Err(e),
+    }
+}
+
+fn list_gm_direct_queue(db: &Connection, user: User, a: &Map<String, Value>) -> ToolResult {
+    let wid=int(a,"world_id");
+    try_some!(direct_world_ok(db,user,wid));
+    if !direct_is_gm_admin(db,user,wid) { return Err("GM queue is GM-only".into()); }
+    let mut st=db.prepare_cached(
+        "SELECT interaction_id,queued_by_user_id,gm_user_id,status,revision,created_at,claimed_at,resolved_at
+         FROM main.direct_interaction_queue WHERE world_id=?1 ORDER BY id DESC LIMIT 300",
+    ).ok();
+    let mut st=match st.take(){Some(st)=>st,None=>return Ok(None)};
+    let mapped=match st.query_map([wid],|r|Ok(json!({
+        "interaction_id":r.get::<_,i64>(0)?,"queued_by_user_id":r.get::<_,i64>(1)?,
+        "gm_user_id":r.get::<_,Option<i64>>(2)?.map_or(json!(null),|v|json!(v)),
+        "status":r.get::<_,String>(3)?,"revision":r.get::<_,i64>(4)?,
+        "created_at":r.get::<_,String>(5)?,"claimed_at":r.get::<_,Option<String>>(6)?.map_or(json!(null),|v|json!(v)),
+        "resolved_at":r.get::<_,Option<String>>(7)?.map_or(json!(null),|v|json!(v)),
+    }))) {
+        Ok(rows) => rows.collect::<Result<Vec<_>, _>>(),
+        Err(_) => return Ok(None),
+    };
+    let rows=match mapped{Ok(rows)=>rows,Err(_)=>return Ok(None)};
+    Ok(Some(Out::List(rows)))
+}
+
+fn claim_gm_direct_interaction(db: &Connection, user: User, a: &Map<String, Value>) -> ToolResult {
+    let wid=int(a,"world_id");
+    try_some!(direct_world_ok(db,user,wid));
+    if !direct_is_gm_admin(db,user,wid) { return Err("GM queue is GM-only".into()); }
+    let id=int(a,"interaction_id");
+    let rev=int(a,"revision");
+    let op=a.get("operation_id").and_then(Value::as_str).ok_or_else(||"operation_id is required".to_string())?;
+    if !crate::direct_interactions::validate_operation_id(op) { return Err("operation_id is invalid".into()); }
+    let current: (i64,String,i64) = db.query_row(
+        "SELECT q.revision,q.status,d.status FROM main.direct_interaction_queue q JOIN main.direct_interactions d ON d.id=q.interaction_id
+         WHERE q.world_id=?1 AND q.interaction_id=?2",
+        [wid,id],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?)),
+    ).ok().ok_or_else(||"Queue item not found".to_string())?;
+    if rev != current.0 { return Err(format!("Revision conflict: current revision is {}",current.0)); }
+    if current.1 != "queued" { return Err("Queue item is not queued".into()); }
+    db.execute(
+        "UPDATE main.direct_interaction_queue SET gm_user_id=?1,status='claimed',revision=?2,claimed_at=?3,updated_at=?4 WHERE interaction_id=?5",
+        rusqlite::params![user.id,rev+1,crate::orm::now_stamp(),crate::orm::now_stamp(),id],
+    ).ok();
+    db.execute(
+        "UPDATE main.direct_interactions SET status='claimed',claimed_by_user_id=?1,revision=?2,updated_at=?3 WHERE id=?4",
+        rusqlite::params![user.id,rev+1,crate::orm::now_stamp(),id],
+    ).ok();
+    direct_audit(db,wid,id,user.id,None,"interaction","claim",op,"","ok",200,"claimed");
+    let _=crate::orm::touch(db,wid);
+    Ok(Some(Out::Dict(json!({"ok":true,"replayed":false,"interaction_id":id,"status":"claimed","revision":rev+1}))))
+}
+
+fn resolve_gm_direct_interaction(db: &Connection, user: User, a: &Map<String, Value>) -> ToolResult {
+    let wid=int(a,"world_id");
+    try_some!(direct_world_ok(db,user,wid));
+    if !direct_is_gm_admin(db,user,wid) { return Err("GM queue is GM-only".into()); }
+    let id=int(a,"interaction_id");
+    let rev=int(a,"revision");
+    let op=a.get("operation_id").and_then(Value::as_str).ok_or_else(||"operation_id is required".to_string())?;
+    if !crate::direct_interactions::validate_operation_id(op) { return Err("operation_id is invalid".into()); }
+    let status=a.get("status").and_then(Value::as_str).unwrap_or("resolved");
+    if !matches!(status,"resolved"|"declined"|"cancelled") { return Err("status is invalid".into()); }
+    let current:i64=db.query_row(
+        "SELECT revision FROM main.direct_interaction_queue WHERE world_id=?1 AND interaction_id=?2",
+        [wid,id],|r|r.get(0),
+    ).ok().ok_or_else(||"Queue item not found".to_string())?;
+    if rev != current { return Err(format!("Revision conflict: current revision is {current}")); }
+    db.execute(
+        "UPDATE main.direct_interaction_queue SET status='resolved',revision=?1,resolved_at=?2,updated_at=?3 WHERE interaction_id=?4",
+        rusqlite::params![rev+1,crate::orm::now_stamp(),crate::orm::now_stamp(),id],
+    ).ok();
+    db.execute(
+        "UPDATE main.direct_interactions SET status=?1,claimed_by_user_id=?2,revision=?3,updated_at=?4 WHERE id=?5",
+        rusqlite::params![status,user.id,rev+1,crate::orm::now_stamp(),id],
+    ).ok();
+    direct_audit(db,wid,id,user.id,None,"interaction","resolve",op,"","ok",200,status);
+    let _=crate::orm::touch(db,wid);
+    Ok(Some(Out::Dict(json!({"ok":true,"replayed":false,"interaction_id":id,"status":status,"revision":rev+1}))))
+}
+
+fn get_direct_audit(db: &Connection, user: User, a: &Map<String, Value>) -> ToolResult {
+    let wid=int(a,"world_id");
+    try_some!(direct_world_ok(db,user,wid));
+    if !direct_is_gm_admin(db,user,wid) { return Err("GM audit is GM-only".into()); }
+    let mut st=db.prepare_cached(
+        "SELECT id,interaction_id,actor_user_id,target_user_id,kind,action,status,http_status,result_status,created_at
+         FROM main.direct_interaction_audit WHERE world_id=?1 ORDER BY id DESC LIMIT 300",
+    ).ok();
+    let mut st=match st.take(){Some(st)=>st,None=>return Ok(None)};
+    let mapped=match st.query_map([wid],|r|Ok(json!({
+        "id":r.get::<_,i64>(0)?,"interaction_id":r.get::<_,i64>(1)?,"actor_user_id":r.get::<_,i64>(2)?,
+        "target_user_id":r.get::<_,Option<i64>>(3)?.map_or(json!(null),|v|json!(v)),
+        "kind":r.get::<_,String>(4)?,"action":r.get::<_,String>(5)?,"status":r.get::<_,String>(6)?,
+        "http_status":r.get::<_,i64>(7)?,"result_status":r.get::<_,String>(8)?,"created_at":r.get::<_,String>(9)?,
+    }))) {
+        Ok(rows) => rows.collect::<Result<Vec<_>, _>>(),
+        Err(_) => return Ok(None),
+    };
+    let rows=match mapped{Ok(rows)=>rows,Err(_)=>return Ok(None)};
+    Ok(Some(Out::List(rows)))
 }
 
 // ── the tools ─────────────────────────────────────────────────────────────────────────────────────────────
@@ -1518,4 +2219,41 @@ fn update_sheet_template(db: &Connection, user: User, a: &Map<String, Value>, fi
         return Ok(None);
     }
     summary_after(db, tid, warnings)
+}
+
+#[cfg(test)]
+mod direct_interaction_tests {
+    use super::*;
+
+    #[test]
+    fn direct_tools_extend_the_mcp_tool_list() {
+        let tool_json = with_direct_tools(r#"{"tools":[]}"#);
+        let parsed: Value = serde_json::from_str(&tool_json).unwrap();
+        let names: Vec<&str> = parsed["tools"].as_array().unwrap()
+            .iter().filter_map(|tool| tool["name"].as_str()).collect();
+        for name in [
+            "send_direct_whisper",
+            "send_direct_trade",
+            "send_secret_roll",
+            "list_direct_interactions",
+            "respond_direct_interaction",
+            "accept_direct_trade",
+            "list_gm_direct_queue",
+            "claim_gm_direct_interaction",
+            "resolve_gm_direct_interaction",
+            "get_direct_audit",
+        ] {
+            assert!(names.contains(&name), "{name} missing");
+        }
+    }
+
+    #[test]
+    fn private_mcp_response_disables_caching() {
+        let response = sse_private(
+            &json!(1),
+            r#"{"ok":true,"interaction_id":7}"#,
+        );
+        assert_eq!(response.headers().get("cache-control").unwrap(), "private, no-store");
+        assert_eq!(response.headers().get("pragma").unwrap(), "no-cache");
+    }
 }

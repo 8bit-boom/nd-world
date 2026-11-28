@@ -1,13 +1,20 @@
 use axum::body::{to_bytes, Body};
 use axum::http::{header, HeaderMap, Request, StatusCode};
 use serde_json::{json, Value};
+use sha2::Digest;
 use tower::ServiceExt;
 
 async fn request(app: &axum::Router, method: &str, path: &str, cookie: &str, body: Vec<u8>) -> (StatusCode, HeaderMap, Vec<u8>) {
-    let response = app.clone().oneshot(Request::builder()
+    let mut builder = Request::builder()
         .method(method)
-        .uri(path)
-        .header(header::COOKIE, cookie)
+        .uri(path);
+    if let Some(auth) = cookie.strip_prefix("Authorization: ") {
+        builder = builder.header(header::AUTHORIZATION, format!("Bearer {}", auth));
+    } else {
+        builder = builder.header(header::COOKIE, cookie);
+    }
+    let response = app.clone().oneshot(builder
+        .header(header::ACCEPT, "application/json, text/event-stream")
         .header(header::CONTENT_TYPE, "application/json")
         .header(header::CONTENT_LENGTH, body.len())
         .body(Body::from(body))
@@ -197,6 +204,43 @@ async fn private_interactions_replay_queue_audit_and_presence() {
     }
 
     let db = rusqlite::Connection::open(&cfg.db_path).unwrap();
+    let gm_id: i64 = db.query_row("SELECT id FROM users WHERE is_gm IS NOT 0 ORDER BY id LIMIT 1", [], |r| r.get(0)).unwrap();
+    let token = "direct-mcp-test-token";
+    let token_hash = format!("{:x}", sha2::Sha256::digest(token.as_bytes()));
+    db.execute(
+        "INSERT INTO main.api_tokens (user_id, token_hash) VALUES (?1, ?2)",
+        rusqlite::params![gm_id, token_hash],
+    ).ok();
+    drop(db);
+
+    let mcp = json!({
+        "jsonrpc": "2.0",
+        "id": 91,
+        "method": "tools/call",
+        "params": {
+            "name": "send_secret_roll",
+            "arguments": {
+                "world_id": 1,
+                "to_gm": true,
+                "notation": "d20",
+                "label": "MCP private",
+                "operation_id": "mcp-secret-op-1"
+            }
+        }
+    });
+    let (status, headers, body) = request(
+        &app,
+        "POST",
+        "/mcp",
+        &format!("Authorization: {}", token),
+        serde_json::to_vec(&mcp).unwrap(),
+    ).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(headers.get(header::CACHE_CONTROL).unwrap(), "private, no-store");
+    let mcp_text = String::from_utf8_lossy(&body);
+    assert!(mcp_text.contains("secret_roll"));
+
+    let db = rusqlite::Connection::open(&cfg.db_path).unwrap();
     let dice_count: i64 = db.query_row("SELECT COUNT(*) FROM dice_rolls", [], |r| r.get(0)).unwrap();
     assert_eq!(dice_count, 0);
 
@@ -205,7 +249,7 @@ async fn private_interactions_replay_queue_audit_and_presence() {
         [],
         |r| r.get(0),
     ).unwrap();
-    assert_eq!(secret_count, 1);
+    assert_eq!(secret_count, 2);
 }
 
 #[tokio::test]
