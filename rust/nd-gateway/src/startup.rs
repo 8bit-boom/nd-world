@@ -44,6 +44,7 @@ fn run_schema(db: &rusqlite::Connection) -> Option<()> {
     let _ = ensure_scene_rev(db);
     let _ = ensure_schematic_physics(db);
     ensure_schematic_floors(db).ok()?;
+    ensure_schematic_interactions(db).ok()?;
     ensure_cartographer_links(db).ok()?;
     ensure_cartographer_object_bindings(db).ok()?;
     ensure_cartographer_publications(db).ok()?;
@@ -362,6 +363,69 @@ pub(crate) fn ensure_schematic_physics(db: &rusqlite::Connection) -> Result<bool
     Ok(true)
 }
 
+pub(crate) fn ensure_schematic_interactions(db: &rusqlite::Connection) -> Result<bool, String> {
+    let before: i64 = db.query_row(
+        "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='schematic_interactions'",
+        [],
+        |r| r.get(0),
+    ).map_err(|e| e.to_string())?;
+    db.execute_batch(
+        "CREATE TABLE IF NOT EXISTS schematic_interactions (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            world_id INTEGER NOT NULL,
+            schematic_id INTEGER NOT NULL,
+            actor_user_id INTEGER NOT NULL,
+            operation_id TEXT NOT NULL,
+            action TEXT NOT NULL,
+            target_kind TEXT NOT NULL,
+            target_id TEXT NOT NULL,
+            scene_rev INTEGER NOT NULL DEFAULT 0,
+            combat_rev INTEGER NOT NULL DEFAULT 0,
+            http_status INTEGER NOT NULL DEFAULT 200,
+            success INTEGER NOT NULL DEFAULT 1,
+            status TEXT NOT NULL DEFAULT 'ok',
+            request_json TEXT NOT NULL DEFAULT '{}',
+            result_json TEXT NOT NULL DEFAULT '{}',
+            created_at TEXT NOT NULL DEFAULT ''
+        );
+        CREATE UNIQUE INDEX IF NOT EXISTS ix_schematic_interactions_operation
+            ON schematic_interactions(schematic_id, operation_id);
+        CREATE INDEX IF NOT EXISTS ix_schematic_interactions_world_scene
+            ON schematic_interactions(world_id, schematic_id, id);",
+    ).map_err(|e| e.to_string())?;
+
+    // An interrupted or older build may have created a partial copy of the audit table.
+    // Add only additive columns; never rebuild or discard audit history.
+    let mut st = db.prepare("PRAGMA table_info(schematic_interactions)").map_err(|e| e.to_string())?;
+    let columns: Vec<String> = st.query_map([], |r| r.get::<_, String>(1))
+        .map_err(|e| e.to_string())?
+        .flatten().collect();
+    drop(st);
+    for (column, definition) in [
+        ("world_id", "INTEGER NOT NULL DEFAULT 0"),
+        ("schematic_id", "INTEGER NOT NULL DEFAULT 0"),
+        ("actor_user_id", "INTEGER NOT NULL DEFAULT 0"),
+        ("operation_id", "TEXT NOT NULL DEFAULT ''"),
+        ("action", "TEXT NOT NULL DEFAULT ''"),
+        ("target_kind", "TEXT NOT NULL DEFAULT ''"),
+        ("target_id", "TEXT NOT NULL DEFAULT ''"),
+        ("scene_rev", "INTEGER NOT NULL DEFAULT 0"),
+        ("combat_rev", "INTEGER NOT NULL DEFAULT 0"),
+        ("http_status", "INTEGER NOT NULL DEFAULT 200"),
+        ("success", "INTEGER NOT NULL DEFAULT 1"),
+        ("status", "TEXT NOT NULL DEFAULT 'ok'"),
+        ("request_json", "TEXT NOT NULL DEFAULT '{}'"),
+        ("result_json", "TEXT NOT NULL DEFAULT '{}'"),
+        ("created_at", "TEXT NOT NULL DEFAULT ''"),
+    ] {
+        if !columns.contains(&column.to_string()) {
+            db.execute_batch(&format!("ALTER TABLE schematic_interactions ADD COLUMN {column} {definition}"))
+                .map_err(|e| e.to_string())?;
+        }
+    }
+    Ok(before == 0)
+}
+
 pub(crate) fn ensure_schematic_floors(db: &rusqlite::Connection) -> Result<bool, String> {
     let before: i64 = db
         .query_row(
@@ -607,6 +671,11 @@ pub(crate) fn heal_schema(db: &rusqlite::Connection) -> Result<Vec<String>, Stri
     }
     match ensure_schematic_floors(db) {
         Ok(true) => done.push("created table schematic_floors".into()),
+        Ok(false) => {}
+        Err(e) => return Err(e),
+    }
+    match ensure_schematic_interactions(db) {
+        Ok(true) => done.push("created table schematic_interactions".into()),
         Ok(false) => {}
         Err(e) => return Err(e),
     }
@@ -1032,5 +1101,23 @@ mod tests {
             |r| r.get(0),
         ).unwrap();
         assert_eq!(found, 1);
+    }
+
+    #[test]
+    fn schematic_interactions_table_migrates_idempotently() {
+        let db = rusqlite::Connection::open_in_memory().unwrap();
+        assert!(ensure_schematic_interactions(&db).unwrap());
+        assert!(!ensure_schematic_interactions(&db).unwrap());
+        let columns: Vec<String> = {
+            let mut st = db.prepare("PRAGMA table_info(schematic_interactions)").unwrap();
+            st.query_map([], |r| r.get(1)).unwrap().flatten().collect()
+        };
+        for name in [
+            "world_id", "schematic_id", "actor_user_id", "operation_id", "action",
+            "target_kind", "target_id", "scene_rev", "combat_rev", "http_status",
+            "success", "status", "request_json", "result_json", "created_at",
+        ] {
+            assert!(columns.iter().any(|column| column == name), "{name} missing");
+        }
     }
 }

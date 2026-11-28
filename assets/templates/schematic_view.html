@@ -12,6 +12,8 @@
       <button type="button" id="sv-zoom-fit" title="Show the whole map" aria-label="Fit the whole map">⤢</button>
       <button type="button" id="sv-zoom-in" title="Zoom in" aria-label="Zoom in">+</button>
     </span>
+    <button type="button" id="sv-self-visible" title="Toggle visibility of your own token">👁 Hide self</button>
+    <button type="button" id="sv-drop-item" title="Drop an item from your character onto the map">📦 Drop item</button>
     <button type="button" class="nd-float-btn" title="Float this map — it stays open while you browse other pages"
             onclick="ndFloat('{{ ('/maps/schematic/' + schematic.slug + '/view')|wq }}', {title:{{ ('🗺 ' + schematic.name)|tojson }}, w:760, h:600})">⇱ Float</button>
     <button type="button" class="nd-float-btn" title="Always on top (Chromium) — closes when this page is closed or you navigate away"
@@ -47,6 +49,8 @@
 #sv-zoom { display:inline-flex; gap:.25rem; }
 #sv-zoom button { min-width:2.2rem; min-height:2.2rem; background:var(--bg3,#222); border:1px solid var(--border,#333); color:var(--text,#eee); border-radius:4px; cursor:pointer; font-size:1rem; }
 #sv-zoom button:hover { border-color:var(--neon,#00f0ff); color:var(--neon,#00f0ff); }
+#sv-toolbar>button:not(.nd-float-btn) { min-height:2.2rem; background:var(--bg3,#222); border:1px solid var(--border,#333); color:var(--text,#eee); border-radius:4px; cursor:pointer; font-family:var(--font); }
+#sv-toolbar>button:not(.nd-float-btn):hover { border-color:var(--neon,#00f0ff); color:var(--neon,#00f0ff); }
 .own-token { cursor:grab; }
 .own-token:active { cursor:grabbing; }
 .clickable-token { cursor:pointer; }
@@ -66,6 +70,7 @@
 
 <script src="/static/js/schematic-render.js?v={{ asset_v('js/schematic-render.js') }}"></script>
 <script src="/static/js/schematic-physics.js?v={{ asset_v('js/schematic-physics.js') }}"></script>
+<script src="/static/js/schematic-interactions.js?v={{ asset_v('js/schematic-interactions.js') }}"></script>
 <script src="/static/js/map-viewport.js?v={{ asset_v('js/map-viewport.js') }}"></script>
 <script src="/static/js/map-geom.js?v={{ asset_v('js/map-geom.js') }}"></script>
 <script src="/static/js/map-vision.js?v={{ asset_v('js/map-vision.js') }}"></script>
@@ -86,6 +91,8 @@ const OWN_PC_IDS = {{ own_pc_ids | default([]) | tojson }};   // every character
 let ownPcCurrency = JSON.parse({{ own_pc_currency_json | default('[]') | tojson }});
 let activeCombatantId = {{ combat_active_combatant_id | default(none) | tojson }};
 let combatRound = {{ combat_round | default(none) | tojson }};
+let sceneRev = {{ scene_rev | default(0) }};
+let combatRev = {{ combat_rev | default(0) }};
 let physicsState = JSON.parse({{ physics_json | default('{}') | tojson }});
 const layerState = {};
 const FOG_STATE = JSON.parse({{ fog_json | default('{"fog":{"enabled":false,"range":0,"epoch":0,"darkness":0,"personal":2},"walls":[],"lights":[]}') | tojson }});   // {fog, walls, lights}: walls only while fog or darkness is on
@@ -108,13 +115,43 @@ const fog = ndFogGlue.create({
 async function breakMapTarget(kind, id) {
   if (!confirm(kind === 'wall' ? 'Break this door or window?' : 'Break this container?')) return;
   const body = kind === 'wall' ? { kind:'wall', wall_id:id } : { kind:'element', element_id:id };
+  const payload = window.ndSchematicInteractions.requestBody('break', Object.assign(body, { actor_pc_id: OWN_PC_ID, scene_rev: sceneRev, combat_rev: combatRev }));
   try {
     const r = await fetch(`/maps/schematic/${SLUG}/break`, {
-      method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(body),
+      method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(payload),
     });
-    if (!r.ok) throw new Error((await r.json().catch(()=>'')).detail || 'Could not break it.');
+    const data = await r.json();
+    if (!r.ok) throw new Error(data.detail || 'Could not break it.');
+    if (data.scene_rev != null) sceneRev = data.scene_rev;
+    if (data.combat_rev != null) combatRev = data.combat_rev;
+    const self = elements.find(el => el.type === 'token' && OWN_PC_IDS.includes(el.pc_id));
+    const selfBtn = document.getElementById('sv-self-visible');
+    if (selfBtn) selfBtn.textContent = self && elVisible(self) ? '👁 Hide self' : '👁 Show self';
   } catch (e) {
     alert(e.message || 'Could not break it.');
+  }
+  await poll();
+}
+
+async function doorMapTarget(w) {
+  if (!w || !w.id) return;
+  const desired = w.state === 'open' ? 'closed' : 'open';
+  const payload = window.ndSchematicInteractions.requestBody('door', {
+    wall_id: w.id,
+    state: desired,
+    actor_pc_id: OWN_PC_ID,
+    scene_rev: sceneRev,
+    combat_rev: combatRev,
+  });
+  try {
+    const r = await fetch(`/maps/schematic/${SLUG}/door`, {
+      method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(payload),
+    });
+    const data = await r.json();
+    if (!r.ok) throw new Error(data.detail || 'Could not use this door.');
+    if (data.scene_rev != null) sceneRev = data.scene_rev;
+  } catch (e) {
+    alert(e.message || 'Could not use this door.');
   }
   await poll();
 }
@@ -129,15 +166,22 @@ function renderLiveWalls() {
   }
   layer.innerHTML = '';
   (liveWalls || []).forEach(w => {
-    if (!w.breakable || w.state === 'broken') return;
     const pts = w.pts || [];
+    const kind = w.kind || '';
+    const isDoor = kind === 'door' || kind === 'window' || kind === 'secret';
+    const isBreakable = w.breakable && w.state !== 'broken';
+    if (!isBreakable && !isDoor) return;
     for (let i=0;i+1<pts.length;i++) {
       const a=pts[i], b=pts[i+1];
       const hit = document.createElementNS('http://www.w3.org/2000/svg','line');
       hit.setAttribute('x1',a[0]); hit.setAttribute('y1',a[1]); hit.setAttribute('x2',b[0]); hit.setAttribute('y2',b[1]);
       hit.setAttribute('stroke','transparent'); hit.setAttribute('stroke-width','18'); hit.setAttribute('pointer-events','stroke');
       hit.style.cursor='crosshair';
-      hit.addEventListener('click', e => { e.stopPropagation(); breakMapTarget('wall',w.id); });
+      hit.addEventListener('click', e => {
+        e.stopPropagation();
+        if (isBreakable) breakMapTarget('wall', w.id);
+        else doorMapTarget(w);
+      });
       layer.appendChild(hit);
       const marker = document.createElementNS('http://www.w3.org/2000/svg','circle');
       marker.setAttribute('cx',(a[0]+b[0])/2); marker.setAttribute('cy',(a[1]+b[1])/2);
@@ -166,12 +210,21 @@ function redraw() {
       } else if (el.source === 'merchant') {
         g.classList.add('clickable-token');
         g.addEventListener('click', e => { e.stopPropagation(); showMerchantPopup(e, el); });
+      } else if (el.body || el.corpse || el.source === 'body' || el.source === 'corpse') {
+        g.classList.add('clickable-token');
+        g.addEventListener('click', e => { e.stopPropagation(); toggleBodyVisibility(el); });
       }
       tokenLayer.appendChild(g);
     } else {
       if (el.breakable && el.broken !== true) {
         g.classList.add('clickable-token');
         g.addEventListener('click', e => { e.stopPropagation(); breakMapTarget('element',el.id); });
+      } else if (el.body || el.corpse || el.source === 'body' || el.source === 'corpse') {
+        g.classList.add('clickable-token');
+        g.addEventListener('click', e => { e.stopPropagation(); toggleBodyVisibility(el); });
+      } else if (el.movable_by_players || el.player_movable || el.movable) {
+        g.classList.add('own-token');
+        wireElementDrag(g, el);
       }
       elLayer.appendChild(g);
     }
@@ -184,6 +237,95 @@ function redraw() {
   }
   fog.apply();
   if (window.ndSchematicPhysics) ndSchematicPhysics.applyOverlay(svg, physicsState, { player: true });
+}
+
+async function toggleSelfVisibility() {
+  const token = elements.find(el => el.type === 'token' && OWN_PC_IDS.includes(el.pc_id));
+  if (!token) { showStatus('No own character token on this map'); return; }
+  const visible = elVisible(token) === false;
+  const payload = window.ndSchematicInteractions.requestBody('self-visibility', {
+    token_id: token.id,
+    visible_to_players: visible,
+    actor_pc_id: OWN_PC_ID,
+    scene_rev: sceneRev,
+    combat_rev: combatRev,
+  });
+  try {
+    const r = await fetch(`/maps/schematic/${SLUG}/self-visibility`, {
+      method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(payload),
+    });
+    const data = await r.json();
+    if (!r.ok) throw new Error(data.detail || 'Could not change self visibility');
+    if (data.scene_rev != null) sceneRev = data.scene_rev;
+    if (data.combat_rev != null) combatRev = data.combat_rev;
+    token.visible_to_players = visible;
+    redraw();
+  } catch (e) {
+    showStatus(e.message || 'Could not change self visibility');
+  }
+}
+
+function elVisible(el) {
+  return el.visible_to_players !== false && el.hidden !== true;
+}
+
+async function toggleBodyVisibility(el) {
+  if (!el || !el.id) return;
+  const visible = elVisible(el) === false;
+  const payload = window.ndSchematicInteractions.requestBody('body-visibility', {
+    element_id: el.id,
+    visible_to_players: visible,
+    actor_pc_id: OWN_PC_ID,
+    scene_rev: sceneRev,
+    combat_rev: combatRev,
+  });
+  try {
+    const r = await fetch(`/maps/schematic/${SLUG}/body-visibility`, {
+      method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(payload),
+    });
+    const data = await r.json();
+    if (!r.ok) throw new Error(data.detail || 'Could not change body visibility');
+    if (data.scene_rev != null) sceneRev = data.scene_rev;
+    if (data.combat_rev != null) combatRev = data.combat_rev;
+    el.visible_to_players = visible;
+    redraw();
+  } catch (e) {
+    showStatus(e.message || 'Could not change body visibility');
+  }
+}
+
+async function dropOwnItem() {
+  if (!OWN_PC_ID) { showStatus('You need a character to drop an item'); return; }
+  const name = window.prompt('Item name to drop');
+  if (!name || !name.trim()) return;
+  const qtyText = window.prompt('Quantity', '1');
+  const qty = Number(qtyText);
+  if (!Number.isInteger(qty) || qty < 1 || qty > 9999) { showStatus('Invalid item quantity'); return; }
+  const token = elements.find(el => el.type === 'token' && el.pc_id === OWN_PC_ID);
+  const x = token ? (token.x || 0) : 0;
+  const y = token ? (token.y || 0) : 0;
+  const payload = window.ndSchematicInteractions.requestBody('drop-item', {
+    pc_id: OWN_PC_ID,
+    actor_pc_id: OWN_PC_ID,
+    name: name.trim(),
+    qty,
+    x,
+    y,
+    scene_rev: sceneRev,
+    combat_rev: combatRev,
+  });
+  try {
+    const r = await fetch(`/maps/schematic/${SLUG}/drop-item`, {
+      method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(payload),
+    });
+    const data = await r.json();
+    if (!r.ok) throw new Error(data.detail || 'Could not drop item');
+    if (data.scene_rev != null) sceneRev = data.scene_rev;
+    showStatus(`Dropped ${data.qty}× ${data.name}`);
+    await poll();
+  } catch (e) {
+    showStatus(e.message || 'Could not drop item');
+  }
 }
 
 // ── Popup scaffold (shared by item pickup and merchant shop) ─────────────────
@@ -219,12 +361,20 @@ function showItemPopup(e, el) {
 async function confirmPickup(tokenId, btn) {
   btn.disabled = true;
   try {
+    const payload = window.ndSchematicInteractions.requestBody('pickup-item', {
+      token_id: tokenId,
+      pc_id: OWN_PC_ID,
+      actor_pc_id: OWN_PC_ID,
+      scene_rev: sceneRev,
+      combat_rev: combatRev,
+    });
     const r = await fetch(`/api/maps/schematic/${SLUG}/pickup-item`, {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ token_id: tokenId }),
+      body: JSON.stringify(payload),
     });
     const data = await r.json();
     if (!r.ok) { showStatus(data.detail || 'Could not pick up item'); return; }
+    if (data.scene_rev != null) sceneRev = data.scene_rev;
     elements = elements.filter(x => x.id !== tokenId);
     hidePopup();
     redraw();
@@ -266,9 +416,17 @@ function showMerchantPopup(e, el) {
 async function confirmBuy(tokenId, stockId, btn) {
   btn.disabled = true;
   try {
+    const payload = window.ndSchematicInteractions.requestBody('buy-item', {
+      token_id: tokenId,
+      stock_id: stockId,
+      pc_id: OWN_PC_ID,
+      actor_pc_id: OWN_PC_ID,
+      scene_rev: sceneRev,
+      combat_rev: combatRev,
+    });
     const r = await fetch(`/api/maps/schematic/${SLUG}/buy-item`, {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ token_id: tokenId, stock_id: stockId }),
+      body: JSON.stringify(payload),
     });
     const data = await r.json();
     if (!r.ok) {
@@ -277,6 +435,7 @@ async function confirmBuy(tokenId, stockId, btn) {
       btn.disabled = false;
       return;
     }
+    if (data.scene_rev != null) sceneRev = data.scene_rev;
     const merchant = elements.find(x => x.id === tokenId);
     if (merchant) {
       const stock = (merchant.inventory || []).find(s => s.id === stockId);
@@ -325,7 +484,7 @@ svg.addEventListener('wheel', e => {
 const pointers = new Map();   // pointerId -> {x, y} for the background gesture (pan with one, pinch with two)
 let lastPair = null;
 svg.addEventListener('pointerdown', e => {
-  if (dragEl) return;                         // a token drag owns this pointer
+  if (dragEl || elementDragEl) return;        // a token or element drag owns this pointer
   pointers.set(e.pointerId, localPt(e));
   if (pointers.size === 1) svg.classList.add('panning');
   lastPair = pointers.size === 2 ? [...pointers.values()] : null;
@@ -381,12 +540,69 @@ svg.addEventListener('pointerup', async e => {
   const el = dragEl; dragEl = null;
   const r = await fetch(`/api/maps/schematic/${SLUG}/move-token`, {
     method: 'POST', headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ token_id: el.id, x: el.x, y: el.y }),
+    body: JSON.stringify(window.ndSchematicInteractions.requestBody('move-token', {
+      token_id: el.id, x: el.x, y: el.y,
+      actor_pc_id: OWN_PC_ID,
+      scene_rev: sceneRev, combat_rev: combatRev,
+    })),
   });
   if (!r.ok) return;
   const data = await r.json();
+  if (data.scene_rev != null) sceneRev = data.scene_rev;
+  if (data.combat_rev != null) combatRev = data.combat_rev;
   if (data.transition && data.transition.url) window.location.assign(data.transition.url);
 });
+
+let elementDragEl = null;
+function wireElementDrag(g, el) {
+  g.addEventListener('pointerdown', e => {
+    e.preventDefault();
+    elementDragEl = el;
+    g.setPointerCapture(e.pointerId);
+  });
+}
+svg.addEventListener('pointermove', e => {
+  if (!elementDragEl) return;
+  const pt = svgPt(e);
+  const snapped = gridType === 'none' ? pt : snapToGrid(pt.x, pt.y);
+  if (elementDragEl.x != null) elementDragEl.x = snapped.x;
+  if (elementDragEl.y != null) elementDragEl.y = snapped.y;
+  if (elementDragEl.cx != null) elementDragEl.cx = snapped.x;
+  if (elementDragEl.cy != null) elementDragEl.cy = snapped.y;
+  redraw();
+});
+svg.addEventListener('pointerup', async e => {
+  if (!elementDragEl) return;
+  const el = elementDragEl; elementDragEl = null;
+  const x = el.x != null ? el.x : (el.cx != null ? el.cx : null);
+  const y = el.y != null ? el.y : (el.cy != null ? el.cy : null);
+  if (x == null || y == null) return;
+  const payload = window.ndSchematicInteractions.requestBody('move-element', {
+    element_id: el.id,
+    x, y,
+    actor_pc_id: OWN_PC_ID,
+    scene_rev: sceneRev,
+    combat_rev: combatRev,
+  });
+  try {
+    const r = await fetch(`/maps/schematic/${SLUG}/move-element`, {
+      method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(payload),
+    });
+    const data = await r.json();
+    if (r.ok) {
+      if (data.scene_rev != null) sceneRev = data.scene_rev;
+      if (data.combat_rev != null) combatRev = data.combat_rev;
+    } else {
+      showStatus(data.detail || 'Could not move element');
+      await poll();
+    }
+  } catch (_) {
+    showStatus('Could not move element');
+  }
+});
+
+document.getElementById('sv-self-visible').onclick = toggleSelfVisibility;
+document.getElementById('sv-drop-item').onclick = dropOwnItem;
 
 // ── Poll for live updates ─────────────────────────────────────────────────────
 async function poll() {
@@ -396,6 +612,8 @@ async function poll() {
     const data = await r.json();
     if (dragEl) return; // don't clobber an in-progress drag
     elements = data.elements;
+    if (data.scene_rev != null) sceneRev = data.scene_rev;
+    if (data.combat_rev != null) combatRev = data.combat_rev;
     partyPins = data.party_pins;
     ownPcCurrency = data.own_pc_currency || [];
     activeCombatantId = data.combat_active_combatant_id;

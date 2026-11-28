@@ -20,6 +20,7 @@ pub mod config;
 pub mod strict;
 pub mod rooms;
 pub mod map_physics;
+pub mod interactions;
 pub mod sheets;
 pub mod retrieval;
 pub mod ai;

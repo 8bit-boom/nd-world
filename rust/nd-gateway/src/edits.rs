@@ -18,6 +18,7 @@ use crate::form::{content_type, parse_multipart, py_int, Form};
 use crate::layout::PageCtx;
 use crate::orm;
 use crate::proxy::Proxy;
+use crate::strict;
 
 const MAX_BODY: usize = 256 * 1024;
 
@@ -542,9 +543,14 @@ type SlugHandler = fn(&mut Ctx, &str) -> Option<Response<Body>>;
 /// (prefix, suffix, handler) for paths addressed by a slug: `<prefix><slug><suffix>`, the slug plain letters, digits, `-` and `_`
 const SLUG_ROUTES: &[(&str, &str, SlugHandler)] = &[("/api/maps/schematic/", "/move-token", sc_move_token), ("/api/maps/schematic/", "/pickup-item", sc_pickup),
     ("/api/maps/schematic/", "/buy-item", sc_buy),
+    ("/api/maps/schematic/", "/door", sc_door), ("/api/maps/schematic/", "/break", sc_break),
+    ("/api/maps/schematic/", "/move-element", sc_move_element), ("/api/maps/schematic/", "/body-visibility", sc_body_visibility),
+    ("/api/maps/schematic/", "/self-visibility", sc_self_visibility), ("/api/maps/schematic/", "/drop-item", sc_drop_item),
     ("/api/maps/schematic/", "/play-manifest", sc_play_manifest), ("/api/maps/schematic/", "/play", sc_play),
     ("/maps/schematic/", "/add-floor", sc_add_floor), ("/maps/schematic/", "/portal", sc_floor_portal),
     ("/maps/schematic/", "/door", sc_door), ("/maps/schematic/", "/break", sc_break), ("/maps/schematic/", "/physics", sc_physics),
+    ("/maps/schematic/", "/move-element", sc_move_element), ("/maps/schematic/", "/body-visibility", sc_body_visibility),
+    ("/maps/schematic/", "/self-visibility", sc_self_visibility), ("/maps/schematic/", "/drop-item", sc_drop_item),
     ("/maps/schematic/", "/physics/set", sc_physics), ("/maps/schematic/", "/physics/tick", sc_physics), ("/maps/schematic/", "/physics/reset", sc_physics),
     ("/maps/schematic/", "/fog", sc_fog),
     ("/maps/schematic/", "/rooms", sc_rooms), ("/maps/schematic/", "/rooms/detect", sc_rooms_detect), ("/maps/schematic/", "/lights", sc_lights), ("/maps/schematic/", "/walls", sc_walls),
@@ -635,6 +641,13 @@ fn view_route(method: &Method, path: &str) -> Option<(SlugHandler, String)> {
     }
     // the schematic editor's reads: walls / fog / lights and the room-drawing state, and the list card's SVG preview
     if *method == Method::GET {
+        for prefix in ["/api/maps/schematic/", "/maps/schematic/"] {
+            if let Some(rest) = path.strip_prefix(prefix) {
+                if let Some(sl) = rest.strip_suffix("/interactions").filter(|s| !s.is_empty() && s.len() <= 80 && s.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')) {
+                    return Some((sc_interactions_audit as SlugHandler, sl.to_string()));
+                }
+            }
+        }
         if let Some(rest) = path.strip_prefix("/maps/schematic/") {
             let slug_ok = |s: &str| !s.is_empty() && !s.contains('/');
             if let Some(sl) = rest.strip_suffix("/walls.json").filter(|s| slug_ok(s)) {
@@ -12959,6 +12972,12 @@ fn display_clear(c: &mut Ctx, _: &[i64]) -> Option<Response<Body>> {
 fn sc_for_player(c: &Ctx, slug: &str) -> Option<(Map<String, Value>, Vec<Value>)> {
     let sc = c.db.query_row("SELECT * FROM schematics WHERE slug = ?1 LIMIT 1", [slug], |r| crate::layout::row_map(r)).ok()?;
     let wid = sc.get("world_id")?.as_i64()?;
+    if c.world_id()? != wid {
+        return None;
+    }
+    if py_truthy(sc.get("is_html")) && py_truthy(sc.get("html_file")) {
+        return None;
+    }
     if !c.p.is_gm {
         let member: Option<i64> = c.db.query_row("SELECT id FROM world_memberships WHERE world_id = ?1 AND user_id = ?2 LIMIT 1", [wid, c.p.user_id], |r| r.get(0)).ok();
         member?;
@@ -12969,6 +12988,299 @@ fn sc_for_player(c: &Ctx, slug: &str) -> Option<(Map<String, Value>, Vec<Value>)
         return None;
     }
     Some((sc, elements))
+}
+
+fn sc_interaction_revisions(c: &Ctx, sc: &Map<String, Value>, body: &Map<String, Value>) -> Option<Result<crate::interactions::Revisions, Response<Body>>> {
+    match crate::interactions::revisions(body) {
+        Some(revisions) => {
+            if revisions.operation_id.is_none() {
+                return Some(Err(bad400("operation_id is required")));
+            }
+            if revisions.scene_rev.is_none() {
+                return Some(Err(bad400("scene_rev is required")));
+            }
+            if !c.p.is_gm {
+                let actor_pc_id = body.get("actor_pc_id").and_then(Value::as_i64)
+                    .or_else(|| body.get("pc_id").and_then(Value::as_i64));
+                let Some(actor_pc_id) = actor_pc_id.filter(|id| *id > 0) else {
+                    return Some(Err(bad400("actor_pc_id is required")));
+                };
+                let wid = sc.get("world_id").and_then(|v| v.as_i64()).unwrap_or(0);
+                let owned = c.db.query_row(
+                    "SELECT 1 FROM player_characters WHERE id = ?1 AND world_id = ?2 AND owner_user_id = ?3",
+                    rusqlite::params![actor_pc_id, wid, c.p.user_id],
+                    |_| Ok(()),
+                ).is_ok();
+                if !owned {
+                    return Some(Err(crate::ai_more::detail(StatusCode::FORBIDDEN, "That character is not yours")));
+                }
+            }
+            Some(Ok(revisions))
+        },
+        None => Some(Err(bad400("scene_rev, combat_rev and operation_id must use supported integer/text types"))),
+    }
+}
+
+fn sc_interaction_replay(c: &Ctx, sc: &Map<String, Value>, action: crate::interactions::Action,
+                         target: &crate::interactions::Target, revisions: &crate::interactions::Revisions) -> Option<Option<Response<Body>>> {
+    let Some(operation_id) = revisions.operation_id.as_deref() else { return Some(None) };
+    let _ = crate::startup::ensure_schematic_interactions(&c.db);
+    let sid = sc.get("id")?.as_i64()?;
+    let stored: Option<(String, String, String, i64, i64, String)> = c.db.query_row(
+        "SELECT action, target_kind, target_id, http_status, success, result_json
+         FROM schematic_interactions WHERE schematic_id = ?1 AND operation_id = ?2 LIMIT 1",
+        rusqlite::params![sid, operation_id],
+        |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?)),
+    ).ok();
+    let Some((stored_action, stored_kind, stored_target, status, success, result_json)) = stored else { return Some(None) };
+    if stored_action != action.as_str()
+        || stored_kind != target.kind.as_str()
+        || stored_target != target.id {
+        let response = crate::ai_more::detail(
+            StatusCode::CONFLICT,
+            "Operation id was reused for another interaction".to_string(),
+        );
+        return Some(Some(response));
+    }
+    let result = match serde_json::from_str::<Value>(&result_json) {
+        Ok(value) => value,
+        Err(_) => json!({"ok": success != 0}),
+    };
+    let status = StatusCode::from_u16(status as u16).unwrap_or(StatusCode::OK);
+    let mut response = Response::builder()
+        .status(status)
+        .header(header::CONTENT_TYPE, "application/json")
+        .header("x-nd-served-by", "gateway");
+    if result.is_object() {
+        response = response.header(header::VARY, "Cookie");
+    }
+    Some(Some(response.body(Body::from(nd_render::py_dumps_compact(&result))).ok()?))
+}
+
+fn sc_interaction_audit(c: &Ctx, sc: &Map<String, Value>, action: crate::interactions::Action,
+                        target: &crate::interactions::Target, revisions: &crate::interactions::Revisions,
+                        status: StatusCode, result: &Value) -> Option<()> {
+    let _ = crate::startup::ensure_schematic_interactions(&c.db);
+    let sid = sc.get("id")?.as_i64()?;
+    let wid = sc.get("world_id")?.as_i64()?;
+    let operation_id = revisions.operation_id.clone().unwrap_or_else(|| {
+        format!("auto-{:08x}-{:08x}-{}", c.p.user_id, sid, rand::random::<u32>())
+    });
+    let combat_rev = sc.get("combat_session_id").and_then(|v| v.as_i64()).filter(|id| *id != 0)
+        .and_then(|id| row(&c.db, "SELECT rev FROM combat_sessions WHERE id = ?1", id))
+        .and_then(|combat| combat.get("rev").and_then(|v| v.as_i64()))
+        .unwrap_or(revisions.combat_rev.unwrap_or(0));
+    let scene_rev = scene_rev(sc);
+    c.db.execute(
+        "INSERT INTO main.schematic_interactions (
+            world_id, schematic_id, actor_user_id, operation_id, action, target_kind, target_id,
+            scene_rev, combat_rev, http_status, success, status, request_json, result_json, created_at
+        ) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15)",
+        rusqlite::params![
+            wid,
+            sid,
+            c.p.user_id,
+            operation_id,
+            action.as_str(),
+            target.kind.as_str(),
+            target.id,
+            scene_rev,
+            combat_rev,
+            status.as_u16() as i64,
+            status.is_success() as i64,
+            if status.is_success() { "ok" } else { "error" },
+            nd_render::py_dumps(&json!({
+            "action": action.as_str(),
+            "target_kind": target.kind.as_str(),
+            "target_id": target.id
+        })),
+            nd_render::py_dumps(result),
+            orm::now_stamp()
+        ],
+    ).ok()?;
+    Some(())
+}
+
+fn sc_interaction_stale(c: &Ctx, sc: &Map<String, Value>, revisions: &crate::interactions::Revisions,
+                        combat_detail: bool) -> Option<Option<Response<Body>>> {
+    if combat_detail && revisions.combat_rev.is_none() {
+        return Some(Some(bad400("combat_rev is required")));
+    }
+    let current_scene = scene_rev(sc);
+    if crate::interactions::stale_scene(revisions.scene_rev, current_scene) {
+        let mut current = stale_scene_payload(c, sc, None);
+        current.insert("detail".into(), json!("This scene changed while you were editing it."));
+        return Some(Some(stale_conflict_response(&current)));
+    }
+    if let Some(sent_combat) = revisions.combat_rev {
+        if let Some(cid) = sc.get("combat_session_id").and_then(|v| v.as_i64()).filter(|id| *id != 0) {
+            if let Some(combat) = row(&c.db, "SELECT * FROM combat_sessions WHERE id = ?1", cid) {
+                let current_combat = combat.get("rev").and_then(|v| v.as_i64()).unwrap_or(0);
+                if crate::interactions::stale_combat(Some(sent_combat), current_combat) {
+                    let mut current = stale_scene_payload(c, sc, Some(&combat));
+                    current.insert("detail".into(), json!(if combat_detail {
+                        "This encounter changed while you were editing it."
+                    } else {
+                        "This scene changed while you were editing it."
+                    }));
+                    return Some(Some(stale_conflict_response(&current)));
+                }
+            }
+        }
+    }
+    Some(None)
+}
+
+fn stale_scene_payload(c: &Ctx, sc: &Map<String, Value>, combat: Option<&Map<String, Value>>) -> Map<String, Value> {
+    let raw = sc.get("elements_json").and_then(|v| v.as_str()).unwrap_or("[]");
+    let mut elements = serde_json::from_str::<Value>(raw).unwrap_or(json!([]));
+    let mut walls = sc.get("walls_json").and_then(|v| v.as_str()).and_then(|raw| serde_json::from_str::<Value>(raw).ok()).unwrap_or(json!([]));
+    let mut combatants = combat.and_then(|c| c.get("combatants_json").and_then(|v| v.as_str()))
+        .and_then(|raw| serde_json::from_str::<Value>(raw).ok()).unwrap_or(json!([]));
+    if !c.p.is_gm {
+        if let Value::Array(list) = &elements {
+            let public_elements: Vec<Value> = list.iter().filter(|element| {
+                let Some(element) = element.as_object() else { return false };
+                if py_truthy(element.get("hidden")) || py_truthy(element.get("locked")) {
+                    return false;
+                }
+                element.get("visible_to_players").is_none_or(|v| py_truthy(Some(v)))
+            }).cloned().collect();
+            match sc_strict_view(sc, list) {
+                Some(Some(view)) => elements = json!(crate::strict::filter_elements(public_elements, &view)),
+                Some(None) => elements = json!(public_elements),
+                None => elements = json!([]),
+            }
+        }
+        if let Value::Array(list) = &walls {
+            let public_walls: Vec<Value> = list.iter().filter_map(|wall| {
+                let wall = wall.as_object()?;
+                let kind = wall.get("kind").and_then(|v| v.as_str()).unwrap_or("");
+                let state = wall.get("state").and_then(|v| v.as_str()).unwrap_or("closed");
+                if kind == "secret" && state == "closed" {
+                    None
+                } else {
+                    Some(Value::Object(wall.clone()))
+                }
+            }).collect();
+            match sc_strict_view(sc, list) {
+                Some(Some(view)) => walls = json!(crate::strict::filter_walls(public_walls, &view).unwrap_or_default()),
+                Some(None) => walls = json!(public_walls),
+                None => walls = json!([]),
+            }
+        }
+        if let Some(combat) = combat {
+            combatants = combat_player_state(combat).unwrap_or(json!([]));
+        }
+    }
+    let cs_rev = combat.and_then(|c| c.get("rev").and_then(|v| v.as_i64())).unwrap_or(0);
+    let mut current = Map::new();
+    current.insert("scene_rev".into(), json!(scene_rev(sc)));
+    current.insert("combat_rev".into(), json!(cs_rev));
+    current.insert("elements".into(), elements);
+    current.insert("walls".into(), walls);
+    current.insert("combatants".into(), combatants);
+    current
+}
+
+fn stale_conflict_response(current: &Map<String, Value>) -> Response<Body> {
+    Response::builder().status(StatusCode::CONFLICT).header(header::CONTENT_TYPE, "application/json")
+        .header("x-nd-served-by", "gateway")
+        .body(Body::from(nd_render::py_dumps_compact(&Value::Object(current.clone())))).unwrap_or_else(|_| crate::idpages::refusal(409))
+}
+
+fn sc_strict_view(sc: &Map<String, Value>, elements: &[Value]) -> Option<Option<strict::View>> {
+    let fog = clean_fog(sc_load(sc, "fog_json", false)?.as_object()?)?;
+    if fog["enabled"] != json!(true) || fog["strict"] != json!(true) {
+        return Some(None);
+    }
+    let (view, _) = crate::strict::compute(sc, elements, &fog)?;
+    Some(Some(view))
+}
+
+fn sc_interaction_element_visible(c: &Ctx, sc: &Map<String, Value>, elements: &[Value], element: &Map<String, Value>) -> bool {
+    if c.p.is_gm {
+        return true;
+    }
+    if py_truthy(element.get("hidden")) || py_truthy(element.get("locked")) {
+        return false;
+    }
+    if element.get("visible_to_players").is_some_and(|v| !py_truthy(Some(v))) {
+        return false;
+    }
+    match sc_strict_view(sc, elements) {
+        Some(Some(view)) => strict::filter_elements(vec![Value::Object(element.clone())], &view).len() == 1,
+        Some(None) => true,
+        None => false,
+    }
+}
+
+fn sc_interaction_wall_visible(c: &Ctx, sc: &Map<String, Value>, elements: &[Value], wall: &Map<String, Value>) -> bool {
+    if c.p.is_gm {
+        return true;
+    }
+    let kind = wall.get("kind").and_then(|v| v.as_str()).unwrap_or("");
+    let state = wall.get("state").and_then(|v| v.as_str()).unwrap_or("closed");
+    if kind == "secret" && state == "closed" {
+        return false;
+    }
+    if wall.get("locked").is_some_and(|v| py_truthy(Some(v))) {
+        return false;
+    }
+    match sc_strict_view(sc, elements) {
+        Some(Some(view)) => strict::filter_walls(vec![Value::Object(wall.clone())], &view).is_some_and(|v| !v.is_empty()),
+        Some(None) => true,
+        None => false,
+    }
+}
+
+fn sc_interaction_position_visible(c: &Ctx, sc: &Map<String, Value>, elements: &[Value], x: f64, y: f64) -> bool {
+    if c.p.is_gm {
+        return true;
+    }
+    match sc_strict_view(sc, elements) {
+        Some(Some(view)) => view.touches(x, y, x, y, true),
+        Some(None) => true,
+        None => false,
+    }
+}
+
+fn sc_interactions_audit(c: &mut Ctx, slug: &str) -> Option<Response<Body>> {
+    let sc = sc_for_manager(c, slug)?;
+    let _ = crate::startup::ensure_schematic_interactions(&c.db);
+    let sid = sc.get("id")?.as_i64()?;
+    let mut st = c.db.prepare_cached(
+        "SELECT id, world_id, schematic_id, actor_user_id, operation_id, action, target_kind, target_id,
+                scene_rev, combat_rev, http_status, success, status, request_json, result_json, created_at
+         FROM schematic_interactions WHERE schematic_id = ?1 ORDER BY id DESC LIMIT 200",
+    ).ok()?;
+    let rows = st.query_map([sid], |r| {
+        Ok(json!({
+            "id": r.get::<_, i64>(0)?,
+            "world_id": r.get::<_, i64>(1)?,
+            "schematic_id": r.get::<_, i64>(2)?,
+            "actor_user_id": r.get::<_, i64>(3)?,
+            "operation_id": r.get::<_, String>(4)?,
+            "action": r.get::<_, String>(5)?,
+            "target_kind": r.get::<_, String>(6)?,
+            "target_id": r.get::<_, String>(7)?,
+            "scene_rev": r.get::<_, i64>(8)?,
+            "combat_rev": r.get::<_, i64>(9)?,
+            "http_status": r.get::<_, i64>(10)?,
+            "success": r.get::<_, i64>(11)? != 0,
+            "status": r.get::<_, String>(12)?,
+            "request": serde_json::from_str::<Value>(&r.get::<_, String>(13)?).unwrap_or(json!({})),
+            "result": serde_json::from_str::<Value>(&r.get::<_, String>(14)?).unwrap_or(json!({})),
+            "created_at": r.get::<_, String>(15)?
+        }))
+    }).ok()?.collect::<Result<Vec<_>, _>>().ok()?;
+    json_response(&json!({
+        "ok": true,
+        "count": rows.len(),
+        "interactions": rows.clone(),
+        "audit": rows.clone(),
+        "rows": rows
+    }))
 }
 
 /// `map_walls._map_for_edit`: the active world's schematic (not an uploaded HTML map), when the viewer may edit Maps
@@ -14555,41 +14867,90 @@ fn sc_physics(c: &mut Ctx, slug: &str) -> Option<Response<Body>> {
 }
 
 fn sc_door(c: &mut Ctx, slug: &str) -> Option<Response<Body>> {
-    let sc = match sc_gate(c, slug)? { Ok(sc) => sc, Err(r) => return Some(r) };
-    let body = match sc_body(c)? { Ok(b) => b, Err(r) => return Some(r) };
-    let Some(wid) = body.get("wall_id").and_then(|v| v.as_str()).map(str::to_string) else { return Some(bad400("wall_id required")) };
-    let Value::Object(body) = body else { return None };
-    let want = body.get("state").and_then(|v| v.as_str()).filter(|v| *v == "open" || *v == "closed" || *v == "broken").map(str::to_string);
+    let (mut sc, elements) = sc_for_player(c, slug)?;
+    let body = match sc_body(c)? { Ok(body) => body, Err(response) => return Some(response) };
+    let body = body.as_object()?;
+    let revisions = match sc_interaction_revisions(c, &sc, body)? {
+        Ok(revisions) => revisions,
+        Err(response) => return Some(response),
+    };
+    let target = match crate::interactions::target_for(crate::interactions::Action::Door, body) {
+        Some(target) => target,
+        None => return Some(bad400("wall_id required")),
+    };
+    if let Some(response) = sc_interaction_replay(c, &sc, crate::interactions::Action::Door, &target, &revisions)? {
+        return Some(response);
+    }
+    if let Some(response) = sc_interaction_stale(c, &sc, &revisions, false)? {
+        return Some(response);
+    }
+
+    let wall_id = target.id.clone();
     let unlock = body.get("unlock").and_then(Value::as_bool).unwrap_or(false);
+    if body.contains_key("unlock") && body.get("unlock").is_some_and(|v| !v.is_boolean()) {
+        return Some(bad400("unlock must be true or false"));
+    }
+    let want = match body.get("state") {
+        None => None,
+        Some(Value::String(state)) if matches!(state.as_str(), "open" | "closed") => Some(state.clone()),
+        Some(Value::String(state)) if state == "broken" && c.p.is_gm => Some("broken".to_string()),
+        Some(Value::String(_)) => return Some(bad400("state must be open, closed or broken")),
+        Some(_) => return Some(bad400("state must be open, closed or broken")),
+    };
     let Value::Array(mut walls) = sc_load(&sc, "walls_json", true)? else { return None };
-    for w in walls.iter_mut() {
-        let w = w.as_object_mut()?; // a non-object wall: Python's error
-        if w.get("id").and_then(|v| v.as_str()) == Some(wid.as_str()) && matches!(w.get("kind").and_then(|v| v.as_str()), Some("door" | "window" | "secret")) {
-            let kind = w.get("kind").and_then(|v| v.as_str()).unwrap_or("");
-            let state = want.clone().unwrap_or_else(|| match (kind, w.get("state").and_then(|v| v.as_str())) {
-                ("window", _) => "closed".into(),
-                (_, Some("open")) => "closed".into(),
-                (_, Some("broken")) => "broken".into(),
-                _ => "open".into(),
-            });
-            if state == "open" && w.get("locked") == Some(&Value::Bool(true)) && !unlock {
+    for wall in walls.iter_mut() {
+        let wall = wall.as_object_mut()?;
+        if wall.get("id").and_then(|v| v.as_str()) != Some(wall_id.as_str()) {
+            continue;
+        }
+        let kind = wall.get("kind").and_then(|v| v.as_str()).unwrap_or("");
+        if !matches!(kind, "door" | "window" | "secret") {
+            return Some(crate::idpages::refusal(404));
+        }
+        if !sc_interaction_wall_visible(c, &sc, &elements, wall) {
+            return Some(crate::ai_more::detail(StatusCode::FORBIDDEN, "That door is not visible"));
+        }
+        let state = want.clone().unwrap_or_else(|| {
+            let old = wall.get("state").and_then(|v| v.as_str()).unwrap_or("closed");
+            match (kind, old) {
+                ("window", _) => "closed".to_string(),
+                (_, "open") => "closed".to_string(),
+                (_, "broken") => "broken".to_string(),
+                _ => "open".to_string(),
+            }
+        });
+        if state == "broken" && !c.p.is_gm {
+            return Some(bad400("Use the break interaction to break a door"));
+        }
+        if state == "open" && wall.get("locked").is_some_and(|v| py_truthy(Some(v))) {
+            if !unlock {
                 return Some(crate::ai_more::detail(StatusCode::CONFLICT, "Door is locked"));
             }
-            if unlock {
-                w.remove("locked");
+            if c.p.is_gm {
+                wall.remove("locked");
+            } else {
+                return Some(crate::ai_more::detail(StatusCode::CONFLICT, "Door is locked"));
             }
-            let old_state = w.get("state").and_then(|v| v.as_str()).unwrap_or("closed").to_string();
-            if state == "broken" && w.get("breakable") != Some(&Value::Bool(true)) {
-                w.insert("breakable".into(), json!(true));
-            }
-            w.insert("state".into(), json!(state));
-            orm::update(&c.db, "schematics", sc.get("id")?.as_i64()?, &[("walls_json", s(&nd_render::py_dumps(&Value::Array(walls.clone()))))])?;
-            if old_state != state {
-                sc_auto_physics_tick(c, &sc, Some(&Value::Array(walls.clone())));
-                orm::bump_scene(&c.db, sc.get("id")?.as_i64()?, sc.get("world_id")?.as_i64()?);
-            }
-            return json_response(&json!({"wall_id": wid, "state": state}));
         }
+        if unlock && c.p.is_gm {
+            wall.remove("locked");
+        }
+        let old_state = wall.get("state").and_then(|v| v.as_str()).unwrap_or("closed").to_string();
+        wall.insert("state".into(), json!(state));
+        let sid = sc.get("id")?.as_i64()?;
+        let walls_value = Value::Array(walls.clone());
+        orm::update(&c.db, "schematics", sid, &[("walls_json", s(&nd_render::py_dumps(&walls_value)))])?;
+        let mut new_rev = scene_rev(&sc);
+        if old_state != state {
+            sc_auto_physics_tick(c, &sc, Some(&walls_value));
+            if let Some(rev) = orm::bump_scene(&c.db, sid, sc.get("world_id")?.as_i64()?) {
+                new_rev = rev;
+            }
+        }
+        sc.insert("scene_rev".into(), json!(new_rev));
+        let result = json!({"wall_id": wall_id, "state": state, "scene_rev": new_rev, "ok": true});
+        sc_interaction_audit(c, &sc, crate::interactions::Action::Door, &target, &revisions, StatusCode::OK, &result);
+        return json_response(&result);
     }
     Some(crate::ai_more::detail(StatusCode::NOT_FOUND, "No such door"))
 }
@@ -14598,22 +14959,43 @@ fn sc_door(c: &mut Ctx, slug: &str) -> Option<Response<Body>> {
 /// container element. It is idempotent: breaking an already-broken target
 /// returns the same result and never drops loot or entity data.
 fn sc_break(c: &mut Ctx, slug: &str) -> Option<Response<Body>> {
-    let (sc, mut elements) = sc_for_player(c, slug)?;
+    let (mut sc, mut elements) = sc_for_player(c, slug)?;
     let wid = sc.get("world_id")?.as_i64()?;
     let body = match sc_body(c)? { Ok(body) => body, Err(r) => return Some(r) };
     let body = body.as_object()?;
+    let revisions = match sc_interaction_revisions(c, &sc, body)? {
+        Ok(revisions) => revisions,
+        Err(response) => return Some(response),
+    };
     let kind = body.get("kind").and_then(|v| v.as_str()).unwrap_or("");
 
     if kind == "wall" || kind == "door" || kind == "window" {
         let target = body.get("wall_id").and_then(|v| v.as_str()).map(str::to_string)?;
+        let target = crate::interactions::Target {
+            kind: crate::interactions::TargetKind::Wall,
+            id: target,
+        };
+        if let Some(response) = sc_interaction_replay(c, &sc, crate::interactions::Action::Break, &target, &revisions)? {
+            return Some(response);
+        }
+        if let Some(response) = sc_interaction_stale(c, &sc, &revisions, false)? {
+            return Some(response);
+        }
         let Value::Array(mut walls) = sc_load(&sc, "walls_json", true)? else { return None };
         let mut found = false;
+        let mut changed = false;
         for wall in walls.iter_mut() {
             let Some(w) = wall.as_object_mut() else { continue };
-            if w.get("id").and_then(|v| v.as_str()) == Some(target.as_str()) {
+            if w.get("id").and_then(|v| v.as_str()) == Some(target.id.as_str()) {
                 let wall_kind = w.get("kind").and_then(|v| v.as_str()).unwrap_or("");
                 if !matches!(wall_kind, "door" | "window" | "secret") {
                     return Some(bad400("Only doors and windows can be broken"));
+                }
+                if w.get("breakable") != Some(&Value::Bool(true)) {
+                    return Some(bad400("That door or window is not breakable"));
+                }
+                if !sc_interaction_wall_visible(c, &sc, &elements, w) {
+                    return Some(crate::ai_more::detail(StatusCode::FORBIDDEN, "That door or window is not visible"));
                 }
                 let old_state = w.get("state").and_then(|v| v.as_str()).unwrap_or("closed").to_string();
                 w.insert("state".into(), json!("broken"));
@@ -14621,6 +15003,7 @@ fn sc_break(c: &mut Ctx, slug: &str) -> Option<Response<Body>> {
                 w.remove("locked");
                 found = true;
                 if old_state != "broken" {
+                    changed = true;
                     // The caller below bumps scene once; the physics helper updates
                     // physics_json in the same transaction when it is enabled.
                     sc_auto_physics_tick(c, &sc, Some(&Value::Array(walls.clone())));
@@ -14631,18 +15014,38 @@ fn sc_break(c: &mut Ctx, slug: &str) -> Option<Response<Body>> {
         if !found {
             return Some(crate::ai_more::detail(StatusCode::NOT_FOUND, "No such door or window"));
         }
-        orm::update(&c.db, "schematics", sc.get("id")?.as_i64()?, &[("walls_json", s(&nd_render::py_dumps(&Value::Array(walls))))])?;
-        orm::touch(&c.db, wid)?;
-        orm::bump_scene(&c.db, sc.get("id")?.as_i64()?, wid)?;
-        return json_response(&json!({"kind":"wall","wall_id":target,"state":"broken","ok":true}));
+        let sid = sc.get("id")?.as_i64()?;
+        orm::update(&c.db, "schematics", sid, &[("walls_json", s(&nd_render::py_dumps(&Value::Array(walls.clone()))))])?;
+        let mut new_rev = scene_rev(&sc);
+        if changed {
+            if let Some(rev) = orm::bump_scene(&c.db, sid, wid) {
+                new_rev = rev;
+            }
+        }
+        sc.insert("scene_rev".into(), json!(new_rev));
+        let result = json!({"kind":"wall","wall_id":target.id,"state":"broken","scene_rev":new_rev,"ok":true});
+        sc_interaction_audit(c, &sc, crate::interactions::Action::Break, &target, &revisions, StatusCode::OK, &result);
+        return json_response(&result);
     }
 
     if kind == "element" || kind == "container" {
         let target = body.get("element_id").and_then(|v| v.as_str()).map(str::to_string)?;
+        let target = crate::interactions::Target {
+            kind: crate::interactions::TargetKind::Element,
+            id: target,
+        };
+        if let Some(response) = sc_interaction_replay(c, &sc, crate::interactions::Action::Break, &target, &revisions)? {
+            return Some(response);
+        }
+        if let Some(response) = sc_interaction_stale(c, &sc, &revisions, false)? {
+            return Some(response);
+        }
         let mut found = false;
+        let mut changed = false;
+        let strict_elements = elements.clone();
         for element in elements.iter_mut() {
             let Some(el) = element.as_object_mut() else { continue };
-            if el.get("id").and_then(|v| v.as_str()) != Some(target.as_str()) {
+            if el.get("id").and_then(|v| v.as_str()) != Some(target.id.as_str()) {
                 continue;
             }
             let label = el.get("label").and_then(|v| v.as_str()).unwrap_or("").to_lowercase();
@@ -14653,12 +15056,16 @@ fn sc_break(c: &mut Ctx, slug: &str) -> Option<Response<Body>> {
             if !container {
                 return Some(bad400("Only breakable containers can be broken"));
             }
+            if !sc_interaction_element_visible(c, &sc, &strict_elements, el) {
+                return Some(crate::ai_more::detail(StatusCode::FORBIDDEN, "That container is not visible"));
+            }
             let was_broken = el.get("broken").and_then(|v| v.as_bool()) == Some(true)
                 || el.get("state").and_then(|v| v.as_str()) == Some("broken");
             el.insert("broken".into(), json!(true));
             el.insert("breakable".into(), json!(true));
             el.insert("hp".into(), json!(0));
             if !was_broken {
+                changed = true;
                 sc_auto_physics_tick(c, &sc, None);
             }
             found = true;
@@ -14668,13 +15075,590 @@ fn sc_break(c: &mut Ctx, slug: &str) -> Option<Response<Body>> {
             return Some(crate::idpages::refusal(404));
         }
         let text = nd_render::py_dumps(&Value::Array(elements));
-        orm::update(&c.db, "schematics", sc.get("id")?.as_i64()?, &[("elements_json", s(&text))])?;
-        orm::touch(&c.db, wid)?;
-        orm::bump_scene(&c.db, sc.get("id")?.as_i64()?, wid)?;
-        return json_response(&json!({"kind":"element","element_id":target,"broken":true,"ok":true}));
+        let sid = sc.get("id")?.as_i64()?;
+        orm::update(&c.db, "schematics", sid, &[("elements_json", s(&text))])?;
+        let mut new_rev = scene_rev(&sc);
+        if changed {
+            if let Some(rev) = orm::bump_scene(&c.db, sid, wid) {
+                new_rev = rev;
+            }
+        }
+        sc.insert("scene_rev".into(), json!(new_rev));
+        let result = json!({"kind":"element","element_id":target.id,"broken":true,"scene_rev":new_rev,"ok":true});
+        sc_interaction_audit(c, &sc, crate::interactions::Action::Break, &target, &revisions, StatusCode::OK, &result);
+        return json_response(&result);
     }
 
     Some(bad400("kind must be wall, door, window, element or container"))
+}
+
+fn sc_interaction_sync_combat(c: &Ctx, sc: &Map<String, Value>, elements: &[Value]) -> Option<i64> {
+    let wid = sc.get("world_id")?.as_i64()?;
+    let cs_id = sc.get("combat_session_id").and_then(|v| v.as_i64()).filter(|id| *id != 0)?;
+    let mut combat = row(&c.db, "SELECT * FROM combat_sessions WHERE id = ?1", cs_id)?;
+    let (changed, combat_text) = scene_sync_tokens_to_combat(c, sc, elements, &combat)?;
+    if changed {
+        orm::update(&c.db, "combat_sessions", cs_id, &[("combatants_json", s(&combat_text))])?;
+        let rev = combat_touch(c, &combat)?;
+        combat = row(&c.db, "SELECT * FROM combat_sessions WHERE id = ?1", cs_id)?;
+        let _ = orm::touch(&c.db, wid);
+        return Some(combat.get("rev").and_then(|v| v.as_i64()).unwrap_or(rev));
+    }
+    Some(combat.get("rev").and_then(|v| v.as_i64()).unwrap_or(0))
+}
+
+fn sc_move_element(c: &mut Ctx, slug: &str) -> Option<Response<Body>> {
+    let (mut sc, mut elements) = sc_for_player(c, slug)?;
+    let body = match sc_body(c)? { Ok(body) => body, Err(response) => return Some(response) };
+    let body = body.as_object()?;
+    let revisions = match sc_interaction_revisions(c, &sc, body)? {
+        Ok(revisions) => revisions,
+        Err(response) => return Some(response),
+    };
+    let target = match crate::interactions::target_for(crate::interactions::Action::MoveElement, body) {
+        Some(target) => target,
+        None => return Some(bad400("element_id required")),
+    };
+    if let Some(response) = sc_interaction_replay(c, &sc, crate::interactions::Action::MoveElement, &target, &revisions)? {
+        return Some(response);
+    }
+    if let Some(response) = sc_interaction_stale(c, &sc, &revisions, true)? {
+        return Some(response);
+    }
+    let (x, y) = match crate::interactions::finite_target_position(body) {
+        Some(position) => position,
+        None => return Some(bad400("x and y must be finite JSON numbers")),
+    };
+    let cw = sc.get("canvas_width").and_then(|v| v.as_i64()).filter(|v| *v != 0).unwrap_or(2000) as f64;
+    let ch = sc.get("canvas_height").and_then(|v| v.as_i64()).filter(|v| *v != 0).unwrap_or(1500) as f64;
+    let (x, y) = (x.max(0.0).min(cw), y.max(0.0).min(ch));
+    if !sc_interaction_position_visible(c, &sc, &elements, x, y) {
+        return Some(crate::ai_more::detail(StatusCode::FORBIDDEN, "That position is not visible"));
+    }
+    let wid = sc.get("world_id")?.as_i64()?;
+    let own: Vec<i64> = sc_own_pcs(c, wid)?.iter().filter_map(|pc| pc.get("id").and_then(|v| v.as_i64())).collect();
+    let mut found = false;
+    let mut changed = false;
+    let strict_elements = elements.clone();
+    for element in elements.iter_mut() {
+        let Some(el) = element.as_object_mut() else { continue };
+        if el.get("id").and_then(|v| v.as_str()) != Some(target.id.as_str()) {
+            continue;
+        }
+        let own_token = el.get("type").and_then(|v| v.as_str()) == Some("token")
+            && el.get("pc_id").and_then(|v| v.as_i64()).is_some_and(|pc| own.contains(&pc));
+        if !c.p.is_gm && !own_token && !sc_interaction_element_visible(c, &sc, &strict_elements, el) {
+            return Some(crate::ai_more::detail(StatusCode::FORBIDDEN, "That element is not visible"));
+        }
+        if py_truthy(el.get("locked")) {
+            return Some(crate::ai_more::detail(StatusCode::FORBIDDEN, "This element is locked"));
+        }
+        if !c.p.is_gm {
+            let own_token = el.get("type").and_then(|v| v.as_str()) == Some("token")
+                && el.get("pc_id").and_then(|v| v.as_i64()).is_some_and(|pc| own.contains(&pc));
+            let player_movable = el.get("movable_by_players").and_then(|v| v.as_bool()).unwrap_or(false)
+                || el.get("player_movable").and_then(|v| v.as_bool()).unwrap_or(false)
+                || el.get("movable").and_then(|v| v.as_bool()).unwrap_or(false);
+            if !own_token && !player_movable {
+                return Some(crate::ai_more::detail(StatusCode::FORBIDDEN, "You cannot move that element"));
+            }
+        }
+        if let Some(old) = el.get("x").and_then(Value::as_f64) {
+            if old != x {
+                changed = true;
+            }
+            el.insert("x".into(), json!(x));
+        } else if el.get("x").is_some() {
+            el.insert("x".into(), json!(x));
+            changed = true;
+        }
+        if let Some(old) = el.get("y").and_then(Value::as_f64) {
+            if old != y {
+                changed = true;
+            }
+            el.insert("y".into(), json!(y));
+        } else if el.get("y").is_some() {
+            el.insert("y".into(), json!(y));
+            changed = true;
+        }
+        if el.get("x").is_none() && el.get("cx").is_some() {
+            let old = el.get("cx").and_then(Value::as_f64).unwrap_or(x);
+            if old != x {
+                changed = true;
+            }
+            el.insert("cx".into(), json!(x));
+        }
+        if el.get("y").is_none() && el.get("cy").is_some() {
+            let old = el.get("cy").and_then(Value::as_f64).unwrap_or(y);
+            if old != y {
+                changed = true;
+            }
+            el.insert("cy".into(), json!(y));
+        }
+        if el.get("x").is_none() && el.get("cx").is_none() && el.get("x1").is_some() && el.get("y1").is_some() {
+            let old_x = el.get("x1").and_then(Value::as_f64).unwrap_or(x);
+            let old_y = el.get("y1").and_then(Value::as_f64).unwrap_or(y);
+            let dx = x - old_x;
+            let dy = y - old_y;
+            if dx != 0.0 || dy != 0.0 {
+                changed = true;
+            }
+            for key_x in ["x1", "x2"] {
+                if let Some(Value::Number(n)) = el.get(key_x) {
+                    if let Some(v) = n.as_f64() {
+                        el.insert(key_x.into(), json!(v + dx));
+                    }
+                }
+            }
+            for key_y in ["y1", "y2"] {
+                if let Some(Value::Number(n)) = el.get(key_y) {
+                    if let Some(v) = n.as_f64() {
+                        el.insert(key_y.into(), json!(v + dy));
+                    }
+                }
+            }
+        }
+        found = true;
+        break;
+    }
+    if !found {
+        return Some(crate::idpages::refusal(404));
+    }
+    let sid = sc.get("id")?.as_i64()?;
+    let element_text = nd_render::py_dumps(&Value::Array(elements.clone()));
+    orm::update(&c.db, "schematics", sid, &[("elements_json", s(&element_text))])?;
+    let mut new_rev = scene_rev(&sc);
+    if changed {
+        if let Some(rev) = orm::bump_scene(&c.db, sid, wid) {
+            new_rev = rev;
+        }
+    }
+    let combat_rev = sc_interaction_sync_combat(c, &sc, &elements);
+    sc.insert("scene_rev".into(), json!(new_rev));
+    let result = json!({
+        "ok": true,
+        "element_id": target.id,
+        "x": x,
+        "y": y,
+        "scene_rev": new_rev,
+        "combat_rev": combat_rev.unwrap_or(0)
+    });
+    sc_interaction_audit(c, &sc, crate::interactions::Action::MoveElement, &target, &revisions, StatusCode::OK, &result);
+    json_response(&result)
+}
+
+fn sc_visibility_value(body: &Map<String, Value>) -> Option<Option<bool>> {
+    for key in ["visible_to_players", "visible", "self_visible"] {
+        if let Some(value) = body.get(key) {
+            return match value {
+                Value::Bool(value) => Some(Some(*value)),
+                _ => Some(None),
+            };
+        }
+    }
+    if let Some(value) = body.get("hidden") {
+        return match value {
+            Value::Bool(hidden) => Some(Some(!*hidden)),
+            _ => Some(None),
+        };
+    }
+    Some(None)
+}
+
+fn sc_sync_element_visibility(c: &Ctx, sc: &Map<String, Value>, element: &Map<String, Value>, visible: bool) -> Option<i64> {
+    let wid = sc.get("world_id")?.as_i64()?;
+    let cid = element.get("combatant_id").and_then(|v| v.as_str())?.to_string();
+    let cs_id = sc.get("combat_session_id").and_then(|v| v.as_i64()).filter(|id| *id != 0)?;
+    let mut combat = row(&c.db, "SELECT * FROM combat_sessions WHERE id = ?1", cs_id)?;
+    let mut combatants = obj_list(combat.get("combatants_json"))?;
+    let mut counts = std::collections::HashMap::<String, usize>::new();
+    for combatant in &combatants {
+        if let Some(id) = combatant.get("id").and_then(|v| v.as_str()) {
+            *counts.entry(id.to_string()).or_insert(0) += 1;
+        }
+    }
+    if counts.get(&cid).copied().unwrap_or(0) != 1 {
+        return combat.get("rev").and_then(|v| v.as_i64());
+    }
+    let mut changed = false;
+    for combatant in &mut combatants {
+        if combatant.get("id").and_then(|v| v.as_str()) == Some(cid.as_str()) {
+            if combatant.get("visible").and_then(|v| v.as_bool()) != Some(visible) {
+                combatant.insert("visible".into(), json!(visible));
+                changed = true;
+            }
+            break;
+        }
+    }
+    if changed {
+        let text = nd_render::py_dumps(&Value::Array(combatants.into_iter().map(Value::Object).collect()));
+        orm::update(&c.db, "combat_sessions", cs_id, &[("combatants_json", s(&text))])?;
+        let rev = combat_touch(c, &combat)?;
+        let _ = orm::touch(&c.db, wid);
+        return Some(rev);
+    }
+    combat.get("rev").and_then(|v| v.as_i64())
+}
+
+fn sc_body_visibility(c: &mut Ctx, slug: &str) -> Option<Response<Body>> {
+    let (mut sc, mut elements) = sc_for_player(c, slug)?;
+    let body = match sc_body(c)? { Ok(body) => body, Err(response) => return Some(response) };
+    let body = body.as_object()?;
+    let revisions = match sc_interaction_revisions(c, &sc, body)? {
+        Ok(revisions) => revisions,
+        Err(response) => return Some(response),
+    };
+    let target = match crate::interactions::target_for(crate::interactions::Action::BodyVisibility, body) {
+        Some(target) => target,
+        None => return Some(bad400("element_id required")),
+    };
+    if let Some(response) = sc_interaction_replay(c, &sc, crate::interactions::Action::BodyVisibility, &target, &revisions)? {
+        return Some(response);
+    }
+    if let Some(response) = sc_interaction_stale(c, &sc, &revisions, true)? {
+        return Some(response);
+    }
+    let visible = match sc_visibility_value(body)? {
+        Some(value) => value,
+        None => return Some(bad400("visible_to_players, visible or hidden must be true or false")),
+    };
+    let wid = sc.get("world_id")?.as_i64()?;
+    let own: Vec<i64> = sc_own_pcs(c, wid)?.iter().filter_map(|pc| pc.get("id").and_then(|v| v.as_i64())).collect();
+    let strict_elements = elements.clone();
+    let mut found = false;
+    let mut changed = false;
+    let mut combat_rev = 0i64;
+    for element in elements.iter_mut() {
+        let Some(el) = element.as_object_mut() else { continue };
+        if el.get("id").and_then(|v| v.as_str()) != Some(target.id.as_str()) {
+            continue;
+        }
+        if !sc_interaction_element_visible(c, &sc, &strict_elements, el) {
+            return Some(crate::ai_more::detail(StatusCode::FORBIDDEN, "That element is not visible"));
+        }
+        if !c.p.is_gm {
+            let own_token = el.get("type").and_then(|v| v.as_str()) == Some("token")
+                && el.get("pc_id").and_then(|v| v.as_i64()).is_some_and(|pc| own.contains(&pc));
+            let body_marker = el.get("body").and_then(|v| v.as_bool()).unwrap_or(false)
+                || el.get("corpse").and_then(|v| v.as_bool()).unwrap_or(false)
+                || matches!(el.get("source").and_then(|v| v.as_str()), Some("body" | "corpse"));
+            if !own_token && body_marker {
+                let Some(cid) = el.get("combatant_id").and_then(|v| v.as_str()).map(str::to_string)
+                    .or_else(|| el.get("combatant_id").and_then(|v| v.as_i64()).map(|id| id.to_string()))
+                    else { return Some(crate::ai_more::detail(StatusCode::FORBIDDEN, "That body is not linked to a combatant")); };
+                let eligible = sc.get("combat_session_id").and_then(|v| v.as_i64()).filter(|id| *id != 0)
+                    .and_then(|combat_id| row(&c.db, "SELECT * FROM combat_sessions WHERE id = ?1", combat_id))
+                    .and_then(|combat| combat.get("combatants_json").and_then(|v| v.as_str()).map(str::to_string))
+                    .and_then(|raw| serde_json::from_str::<Value>(&raw).ok())
+                    .and_then(|value| value.as_array().cloned())
+                    .is_some_and(|combatants| combatants.iter().any(|combatant| {
+                        let id = combatant.get("id").and_then(|v| v.as_str()).map(str::to_string)
+                            .or_else(|| combatant.get("id").and_then(|v| v.as_i64()).map(|id| id.to_string()))
+                            .unwrap_or_default();
+                        if id != cid { return false; }
+                        let status_dead = combatant.get("status").and_then(|v| v.as_str()) == Some("dead");
+                        let max_hp = combatant.get("max_hp").and_then(|v| v.as_i64()).unwrap_or(0);
+                        let hp = combatant.get("hp").and_then(|v| v.as_i64()).unwrap_or(max_hp);
+                        let stunned = combatant.get("conditions").and_then(|v| v.as_array())
+                            .is_some_and(|conditions| conditions.iter().any(|condition| condition.as_str()
+                                .is_some_and(|value| value.to_ascii_lowercase().contains("stun"))));
+                        status_dead || (max_hp > 0 && hp <= 0) || stunned
+                    }));
+                if !eligible {
+                    return Some(crate::ai_more::detail(StatusCode::FORBIDDEN, "That body is not dead or stunned"));
+                }
+            } else if !own_token && !body_marker {
+                return Some(crate::ai_more::detail(StatusCode::FORBIDDEN, "You cannot change that element's visibility"));
+            }
+        }
+        let old = el.get("visible_to_players").and_then(|v| v.as_bool()).unwrap_or(true);
+        if old != visible {
+            el.insert("visible_to_players".into(), json!(visible));
+            changed = true;
+        } else if !el.contains_key("visible_to_players") {
+            el.insert("visible_to_players".into(), json!(visible));
+            changed = true;
+        }
+        found = true;
+        combat_rev = sc_sync_element_visibility(c, &sc, el, visible).unwrap_or(combat_rev);
+        break;
+    }
+    if !found {
+        return Some(crate::idpages::refusal(404));
+    }
+    let sid = sc.get("id")?.as_i64()?;
+    let element_text = nd_render::py_dumps(&Value::Array(elements.clone()));
+    orm::update(&c.db, "schematics", sid, &[("elements_json", s(&element_text))])?;
+    let mut new_rev = scene_rev(&sc);
+    if changed {
+        if let Some(rev) = orm::bump_scene(&c.db, sid, wid) {
+            new_rev = rev;
+        }
+    }
+    sc.insert("scene_rev".into(), json!(new_rev));
+    let result = json!({
+        "ok": true,
+        "element_id": target.id,
+        "visible_to_players": visible,
+        "scene_rev": new_rev,
+        "combat_rev": combat_rev
+    });
+    sc_interaction_audit(c, &sc, crate::interactions::Action::BodyVisibility, &target, &revisions, StatusCode::OK, &result);
+    json_response(&result)
+}
+
+fn sc_self_visibility(c: &mut Ctx, slug: &str) -> Option<Response<Body>> {
+    let (mut sc, mut elements) = sc_for_player(c, slug)?;
+    let body = match sc_body(c)? { Ok(body) => body, Err(response) => return Some(response) };
+    let body = body.as_object()?;
+    let revisions = match sc_interaction_revisions(c, &sc, body)? {
+        Ok(revisions) => revisions,
+        Err(response) => return Some(response),
+    };
+    let wid = sc.get("world_id")?.as_i64()?;
+    let own = sc_own_pcs(c, wid)?;
+    let requested_pc = body.get("pc_id").and_then(Value::as_i64);
+    let active = sc_active_pc(c, wid, &elements)??;
+    let pc_id = requested_pc.unwrap_or_else(|| active.get("id").and_then(|v| v.as_i64()).unwrap_or(0));
+    if !own.iter().any(|pc| pc.get("id").and_then(|v| v.as_i64()) == Some(pc_id)) {
+        return Some(crate::ai_more::detail(StatusCode::FORBIDDEN, "That character is not yours"));
+    }
+    let token_id = body.get("token_id").and_then(Value::as_str).map(str::to_string);
+    let mut target_id = token_id.clone();
+    if target_id.is_none() {
+        target_id = elements.iter().find_map(|element| {
+            let el = element.as_object()?;
+            if el.get("type").and_then(|v| v.as_str()) == Some("token")
+                && el.get("pc_id").and_then(|v| v.as_i64()) == Some(pc_id) {
+                el.get("id").and_then(|v| v.as_str()).map(str::to_string)
+            } else {
+                None
+            }
+        });
+    }
+    let target_id = match target_id {
+        Some(id) => id,
+        None => return Some(crate::idpages::refusal(404)),
+    };
+    let target = crate::interactions::Target {
+        kind: crate::interactions::TargetKind::Token,
+        id: target_id,
+    };
+    if let Some(response) = sc_interaction_replay(c, &sc, crate::interactions::Action::SelfVisibility, &target, &revisions)? {
+        return Some(response);
+    }
+    if let Some(response) = sc_interaction_stale(c, &sc, &revisions, true)? {
+        return Some(response);
+    }
+    let visible = match sc_visibility_value(body)? {
+        Some(value) => value,
+        None => return Some(bad400("visible_to_players, visible or hidden must be true or false")),
+    };
+    let strict_elements = elements.clone();
+    let mut found = false;
+    let mut changed = false;
+    let mut combat_rev = 0i64;
+    for element in elements.iter_mut() {
+        let Some(el) = element.as_object_mut() else { continue };
+        if el.get("id").and_then(|v| v.as_str()) != Some(target.id.as_str()) {
+            continue;
+        }
+        if el.get("pc_id").and_then(|v| v.as_i64()) != Some(pc_id) && !c.p.is_gm {
+            return Some(crate::ai_more::detail(StatusCode::FORBIDDEN, "That token is not yours"));
+        }
+        if c.p.is_gm {
+            // GM always may reveal or hide.
+        } else if el.get("pc_id").and_then(|v| v.as_i64()) == Some(pc_id) {
+            // The owner may reveal or conceal their own token even if it is
+            // currently hidden from other players.
+        } else if !sc_interaction_element_visible(c, &sc, &strict_elements, el) {
+            return Some(crate::ai_more::detail(StatusCode::FORBIDDEN, "That token is not visible"));
+        }
+        let old = el.get("visible_to_players").and_then(|v| v.as_bool()).unwrap_or(true);
+        if old != visible {
+            el.insert("visible_to_players".into(), json!(visible));
+            changed = true;
+        } else if !el.contains_key("visible_to_players") {
+            el.insert("visible_to_players".into(), json!(visible));
+            changed = true;
+        }
+        found = true;
+        combat_rev = sc_sync_element_visibility(c, &sc, el, visible).unwrap_or(combat_rev);
+        break;
+    }
+    if !found {
+        return Some(crate::idpages::refusal(404));
+    }
+    let sid = sc.get("id")?.as_i64()?;
+    orm::update(&c.db, "schematics", sid, &[("elements_json", s(&nd_render::py_dumps(&Value::Array(elements.clone()))))])?;
+    let mut new_rev = scene_rev(&sc);
+    if changed {
+        if let Some(rev) = orm::bump_scene(&c.db, sid, wid) {
+            new_rev = rev;
+        }
+    }
+    sc.insert("scene_rev".into(), json!(new_rev));
+    let result = json!({
+        "ok": true,
+        "token_id": target.id,
+        "visible_to_players": visible,
+        "scene_rev": new_rev,
+        "combat_rev": combat_rev
+    });
+    sc_interaction_audit(c, &sc, crate::interactions::Action::SelfVisibility, &target, &revisions, StatusCode::OK, &result);
+    json_response(&result)
+}
+
+fn sc_drop_item(c: &mut Ctx, slug: &str) -> Option<Response<Body>> {
+    let (mut sc, mut elements) = sc_for_player(c, slug)?;
+    let body = match sc_body(c)? { Ok(body) => body, Err(response) => return Some(response) };
+    let body = body.as_object()?;
+    let revisions = match sc_interaction_revisions(c, &sc, body)? {
+        Ok(revisions) => revisions,
+        Err(response) => return Some(response),
+    };
+    let target = match crate::interactions::target_for(crate::interactions::Action::DropItem, body) {
+        Some(target) => target,
+        None => return Some(bad400("lid, loot_id or name required")),
+    };
+    if let Some(response) = sc_interaction_replay(c, &sc, crate::interactions::Action::DropItem, &target, &revisions)? {
+        return Some(response);
+    }
+    if let Some(response) = sc_interaction_stale(c, &sc, &revisions, false)? {
+        return Some(response);
+    }
+    let wid = sc.get("world_id")?.as_i64()?;
+    let pc = sc_active_pc(c, wid, &elements)??;
+    if let Some(requested) = body.get("pc_id").and_then(Value::as_i64) {
+        if pc.get("id").and_then(|v| v.as_i64()) != Some(requested) {
+            return Some(crate::ai_more::detail(StatusCode::FORBIDDEN, "That character is not yours"));
+        }
+    }
+    let qty = match body.get("qty") {
+        None | Some(Value::Null) => 1,
+        Some(Value::Number(n)) if n.is_i64() => n.as_i64()?.max(1).min(9999),
+        _ => return Some(bad400("qty must be a whole number")),
+    };
+    let (x, y) = match crate::interactions::finite_target_position(body) {
+        Some(position) => position,
+        None => return Some(bad400("x and y must be finite JSON numbers")),
+    };
+    let cw = sc.get("canvas_width").and_then(|v| v.as_i64()).filter(|v| *v != 0).unwrap_or(2000) as f64;
+    let ch = sc.get("canvas_height").and_then(|v| v.as_i64()).filter(|v| *v != 0).unwrap_or(1500) as f64;
+    let (x, y) = (x.max(0.0).min(cw), y.max(0.0).min(ch));
+    if !sc_interaction_position_visible(c, &sc, &elements, x, y) {
+        return Some(crate::ai_more::detail(StatusCode::FORBIDDEN, "That position is not visible"));
+    }
+
+    let mut name = String::new();
+    let mut removed_from = "equipment".to_string();
+    if let Some(lid) = body.get("lid").and_then(Value::as_str).or_else(|| body.get("loot_id").and_then(Value::as_str)) {
+        let mut found_party = None;
+        for party_id in pc_party_ids(c, &pc)? {
+            let party = row(&c.db, "SELECT * FROM parties WHERE id = ?1", party_id)?;
+            let loot = load_loot(&party)?;
+            if let Some(index) = loot.iter().position(|item| item.get("lid").and_then(|v| v.as_str()) == Some(lid)) {
+                let mut loot = loot;
+                let have = loot[index].get("qty").and_then(|v| v.as_i64()).unwrap_or(1);
+                if qty > have {
+                    return Some(crate::ai_more::detail(StatusCode::BAD_REQUEST, format!("Only {have} available")));
+                }
+                name = loot[index].get("name").and_then(|v| v.as_str()).unwrap_or("Item").to_string();
+                if qty >= have {
+                    loot.remove(index);
+                } else {
+                    loot[index].insert("qty".into(), json!(have - qty));
+                }
+                let loot_text = nd_render::py_dumps(&Value::Array(
+                    loot.into_iter().map(Value::Object).collect()
+                ));
+                orm::update(&c.db, "parties", party_id, &[("loot_json", s(&loot_text))])?;
+                found_party = Some(party_id);
+                removed_from = "party-loot".to_string();
+                break;
+            }
+        }
+        if found_party.is_none() {
+            return Some(crate::ai_more::detail(StatusCode::CONFLICT, "That loot item no longer exists"));
+        }
+    } else {
+        let requested_name = body.get("name").and_then(Value::as_str)
+            .map(str::trim).filter(|value| !value.is_empty())
+            .map(str::to_string);
+        let raw = pc.get("equipment_json").and_then(|v| v.as_str()).filter(|value| !value.is_empty()).unwrap_or("[]");
+        let Value::Array(mut equipment) = canonical_json(&raw)? else { return None };
+        let mut found = false;
+        let mut name_match = requested_name.clone();
+        let mut match_index = None;
+        for (index, item) in equipment.iter().enumerate() {
+            let item_name = item.get("name").and_then(|v| v.as_str()).unwrap_or("");
+            let matches = name_match.as_ref().is_some_and(|wanted| strip(wanted).to_ascii_lowercase() == strip(item_name).to_ascii_lowercase());
+            if !matches {
+                continue;
+            }
+            match_index = Some(index);
+            break;
+        }
+        if let Some(index) = match_index {
+            let item_name = equipment[index].get("name").and_then(|v| v.as_str()).unwrap_or("").to_string();
+            let have = equipment[index].get("qty").and_then(|v| v.as_i64()).unwrap_or(1).max(1);
+            if qty > have {
+                return Some(crate::ai_more::detail(StatusCode::BAD_REQUEST, format!("Only {have} available")));
+            }
+            name = item_name.to_string();
+            if qty >= have {
+                equipment.remove(index);
+            } else {
+                equipment[index].as_object_mut()?.insert("qty".into(), json!(have - qty));
+            }
+            found = true;
+        }
+        if !found {
+            return Some(crate::ai_more::detail(StatusCode::NOT_FOUND, "That item is not in your equipment"));
+        }
+        let pc_id = pc.get("id")?.as_i64()?;
+        orm::update(&c.db, "player_characters", pc_id, &[("equipment_json", s(&nd_render::py_dumps(&Value::Array(equipment))))])?;
+    }
+    if name.is_empty() {
+        name = body.get("name").and_then(|v| v.as_str()).unwrap_or("Item").to_string();
+    }
+    name = take_chars(&strip(&name), 120);
+    let mut item_id = format!("drop-{:08x}", rand::random::<u32>());
+    while elements.iter().any(|element| element.get("id").and_then(|v| v.as_str()) == Some(item_id.as_str())) {
+        item_id = format!("drop-{:08x}", rand::random::<u32>());
+    }
+    elements.push(json!({
+        "id": item_id,
+        "type": "token",
+        "source": "item",
+        "name": name,
+        "qty": qty,
+        "x": x,
+        "y": y,
+        "r": 16,
+        "color": "#f0c040",
+        "visible_to_players": true
+    }));
+    let sid = sc.get("id")?.as_i64()?;
+    orm::update(&c.db, "schematics", sid, &[("elements_json", s(&nd_render::py_dumps(&Value::Array(elements.clone()))))])?;
+    let mut new_rev = scene_rev(&sc);
+    if let Some(rev) = orm::bump_scene(&c.db, sid, wid) {
+        new_rev = rev;
+    }
+    orm::touch(&c.db, wid);
+    sc.insert("scene_rev".into(), json!(new_rev));
+    let result = json!({
+        "ok": true,
+        "item_id": item_id,
+        "name": name,
+        "qty": qty,
+        "removed_from": removed_from,
+        "x": x,
+        "y": y,
+        "scene_rev": new_rev
+    });
+    sc_interaction_audit(c, &sc, crate::interactions::Action::DropItem, &target, &revisions, StatusCode::OK, &result);
+    json_response(&result)
 }
 
 /// The viewer's characters in the map's world, oldest first
@@ -14747,7 +15731,7 @@ fn sc_patch_token(c: &mut Ctx, key: &str) -> Option<Response<Body>> {
     if found.is_err() {
         return Some(crate::idpages::refusal(404));
     }
-    let sc = if c.p.is_gm || c.is_assistant() {
+    let mut sc = if c.p.is_gm || c.is_assistant() {
         sc_for_manager(c, slug)?
     } else {
         sc_for_player(c, slug)?.0
@@ -14755,24 +15739,38 @@ fn sc_patch_token(c: &mut Ctx, key: &str) -> Option<Response<Body>> {
     let raw = sc.get("elements_json").and_then(|v| v.as_str()).unwrap_or("[]");
     let Value::Array(mut elements) = canonical_json(raw)? else { return None };
     let b = c.json()?;
-    let (sc_rev, combat_rev) = (
-        exact_rev(&b, &["scene_rev", "rev", "scene_revision"])?,
-        exact_rev(&b, &["combat_rev", "combat_revision"])?,
-    );
-    if let Some(sent) = sc_rev {
-        if sent != scene_rev(&sc) {
-            let cs = sc.get("combat_session_id").and_then(|v| v.as_i64()).filter(|id| *id != 0)
-                .and_then(|id| row(&c.db, "SELECT * FROM combat_sessions WHERE id = ?1", id));
-            return stale_scene_response(&sc, cs.as_ref(), "This scene changed while you were editing it.");
-        }
+    let revisions = match sc_interaction_revisions(c, &sc, &b)? {
+        Ok(revisions) => revisions,
+        Err(response) => return Some(response),
+    };
+    let target = crate::interactions::Target {
+        kind: crate::interactions::TargetKind::Token,
+        id: token_id.to_string(),
+    };
+    if let Some(response) = sc_interaction_replay(c, &sc, crate::interactions::Action::MoveToken, &target, &revisions)? {
+        return Some(response);
     }
+    if let Some(response) = sc_interaction_stale(c, &sc, &revisions, true)? {
+        return Some(response);
+    }
+    let combat_rev = revisions.combat_rev;
+    let strict_elements = elements.clone();
     let el = sc_find(&mut elements, token_id, None)?;
     let wid = sc.get("world_id")?.as_i64()?;
+    let is_gm = c.p.is_gm;
+    let own: Vec<i64> = if is_gm {
+        vec![]
+    } else {
+        sc_own_pcs(c, wid)?.iter().filter_map(|p| p.get("id").and_then(|i| i.as_i64())).collect()
+    };
     if !c.p.is_gm {
-        let own: Vec<i64> = sc_own_pcs(c, wid)?.iter().filter_map(|p| p.get("id").and_then(|i| i.as_i64())).collect();
         if el.get("pc_id").and_then(|v| v.as_i64()).is_none_or(|p| !own.contains(&p)) || sc_closed(el) {
             return None;
         }
+    }
+    let own_token = el.get("pc_id").and_then(|v| v.as_i64()).is_some_and(|pc| own.contains(&pc));
+    if !is_gm && !own_token && !sc_interaction_element_visible(c, &sc, &strict_elements, el) {
+        return Some(crate::ai_more::detail(StatusCode::FORBIDDEN, "That token is not visible"));
     }
     if let Some(x) = b.get("x") {
         let n = match x { Value::Number(n) => n.as_f64(), _ => None }?;
@@ -14784,17 +15782,26 @@ fn sc_patch_token(c: &mut Ctx, key: &str) -> Option<Response<Body>> {
         if !n.is_finite() { return None; }
         el.insert("y".into(), json!(n.max(0.0).min(sc.get("canvas_height").and_then(|v| v.as_i64()).unwrap_or(1500) as f64)));
     }
+    if let (Some(x), Some(y)) = (el.get("x").and_then(Value::as_f64), el.get("y").and_then(Value::as_f64)) {
+        if !sc_interaction_position_visible(c, &sc, &strict_elements, x, y) {
+            return Some(crate::ai_more::detail(StatusCode::FORBIDDEN, "That position is not visible"));
+        }
+    }
     if let Some(v) = b.get("name") {
+        if !c.p.is_gm { return Some(bad400("Only GM may change token names")); }
         if let Some(s) = v.as_str() { el.insert("name".into(), json!(take_chars(&nd_render::text::py_split_join(s), 120))); }
         else { return None; }
     }
     if let Some(v) = b.get("hp") {
+        if !c.p.is_gm { return Some(bad400("Only GM may change token HP")); }
         if v.is_i64() || v.is_u64() { el.insert("hp".into(), v.clone()); } else { return None; }
     }
     if let Some(v) = b.get("max_hp") {
+        if !c.p.is_gm { return Some(bad400("Only GM may change token HP")); }
         if v.is_i64() || v.is_u64() { el.insert("max_hp".into(), v.clone()); } else { return None; }
     }
     if let Some(v) = b.get("conditions") {
+        if !c.p.is_gm { return Some(bad400("Only GM may change token conditions")); }
         if let Value::Array(a) = v {
             let clean: Vec<Value> = a.iter().filter_map(|v| v.as_str().map(|s| json!(s))).collect();
             el.insert("conditions".into(), Value::Array(clean));
@@ -14828,31 +15835,60 @@ fn sc_patch_token(c: &mut Ctx, key: &str) -> Option<Response<Body>> {
         out.insert("combat_rev".into(), json!(combat.get("rev").and_then(|v| v.as_i64()).unwrap_or(0)));
     }
     out.insert("scene_changed".into(), json!(true));
+    sc.insert("scene_rev".into(), json!(rev));
+    sc_interaction_audit(c, &sc, crate::interactions::Action::MoveToken, &target, &revisions, StatusCode::OK, &Value::Object(out.clone()));
     json_response(&Value::Object(out))
 }
 
 fn sc_move_token(c: &mut Ctx, slug: &str) -> Option<Response<Body>> {
     let b = c.json()?;
-    let (sc, mut elements) = sc_for_player(c, slug)?;
-    let token = b.get("token_id")?.as_str()?.to_string(); // a number id compares by value in Python: Python's
-    let num = |k: &str| match b.get(k) {
-        Some(Value::Number(n)) => n.as_f64().filter(|f| f.is_finite()),
-        _ => None, // text float() reads, a bool, a missing value: Python's
+    let (mut sc, mut elements) = sc_for_player(c, slug)?;
+    let revisions = match sc_interaction_revisions(c, &sc, &b)? {
+        Ok(revisions) => revisions,
+        Err(response) => return Some(response),
     };
-    let (x, y) = (num("x")?, num("y")?);
+    let target = match crate::interactions::target_for(crate::interactions::Action::MoveToken, &b) {
+        Some(target) => target,
+        None => return Some(bad400("token_id required")),
+    };
+    if let Some(response) = sc_interaction_replay(c, &sc, crate::interactions::Action::MoveToken, &target, &revisions)? {
+        return Some(response);
+    }
+    if let Some(response) = sc_interaction_stale(c, &sc, &revisions, true)? {
+        return Some(response);
+    }
+    let token = match b.get("token_id") {
+        Some(Value::String(t)) if !t.is_empty() => t.clone(),
+        _ => return Some(bad400("token_id required")),
+    };
+    let num = |k: &str| -> Option<f64> {
+        match b.get(k) {
+            Some(Value::Number(n)) => n.as_f64().filter(|f| f.is_finite()),
+            _ => None,
+        }
+    };
+    let x = match num("x") { Some(v) => v, None => return Some(bad400("x must be a finite JSON number")) };
+    let y = match num("y") { Some(v) => v, None => return Some(bad400("y must be a finite JSON number")) };
     let cw = sc.get("canvas_width").and_then(|v| v.as_i64()).filter(|v| *v != 0).unwrap_or(2000) as f64;
     let ch = sc.get("canvas_height").and_then(|v| v.as_i64()).filter(|v| *v != 0).unwrap_or(1500) as f64;
     if x == 0.0 || y == 0.0 {
         if x.is_sign_negative() || y.is_sign_negative() {
-            return None; // max(-0.0, 0.0) keeps the -0.0 in Python
+            return Some(bad400("Coordinates must not be negative"));
         }
     }
     let fx = x.max(0.0).min(cw);
     let fy = y.max(0.0).min(ch);
+    if !sc_interaction_position_visible(c, &sc, &elements, fx, fy) {
+        return Some(crate::ai_more::detail(StatusCode::FORBIDDEN, "That position is not visible"));
+    }
     let wid = sc.get("world_id")?.as_i64()?;
     let own: Vec<i64> = if c.p.is_gm { vec![] } else { sc_own_pcs(c, wid)?.iter().filter_map(|p| p.get("id").and_then(|i| i.as_i64())).collect() };
     let is_gm = c.p.is_gm;
+    let strict_elements = elements.clone();
     let el = sc_find(&mut elements, &token, None)?;
+    if !sc_interaction_element_visible(c, &sc, &strict_elements, el) {
+        return Some(crate::ai_more::detail(StatusCode::FORBIDDEN, "That token is not visible"));
+    }
     if !is_gm {
         let mine = el.get("pc_id").and_then(|v| v.as_i64()).is_some_and(|p| own.contains(&p)) && !el.get("pc_id").is_some_and(|v| v.is_f64());
         if !mine || sc_closed(el) {
@@ -14907,17 +15943,21 @@ fn sc_move_token(c: &mut Ctx, slug: &str) -> Option<Response<Body>> {
                                 }
                             }
                         }
-                        orm::bump_scene(&c.db, sid, wid)?;
+                        let source_rev = orm::bump_scene(&c.db, sid, wid).unwrap_or_else(|| scene_rev(&sc) + 1);
                         orm::bump_scene(&c.db, destination_id, wid)?;
-                        return json_response(&json!({
+                        sc.insert("scene_rev".into(), json!(source_rev));
+                        let result = json!({
                             "ok": true,
                             "transition": {
                                 "slug": destination_slug,
                                 "url": format!("/maps/schematic/{destination_slug}/view"),
                                 "x": destination_x,
                                 "y": destination_y
-                            }
-                        }));
+                            },
+                            "scene_rev": source_rev
+                        });
+                        sc_interaction_audit(c, &sc, crate::interactions::Action::MoveToken, &target, &revisions, StatusCode::OK, &result);
+                        return json_response(&result);
                     }
                 }
             }
@@ -14937,20 +15977,51 @@ fn sc_move_token(c: &mut Ctx, slug: &str) -> Option<Response<Body>> {
             }
         }
     }
-    orm::bump_scene(&c.db, sid, wid)?;
-    json_response(&json!({"ok": true}))
+    let new_rev = orm::bump_scene(&c.db, sid, wid).unwrap_or_else(|| scene_rev(&sc) + 1);
+    sc.insert("scene_rev".into(), json!(new_rev));
+    let result = json!({"ok": true, "scene_rev": new_rev});
+    sc_interaction_audit(c, &sc, crate::interactions::Action::MoveToken, &target, &revisions, StatusCode::OK, &result);
+    json_response(&result)
 }
 
 fn sc_pickup(c: &mut Ctx, slug: &str) -> Option<Response<Body>> {
     let b = c.json()?;
-    let (sc, mut elements) = sc_for_player(c, slug)?;
-    let token = b.get("token_id").filter(|v| py_truthy(Some(v)))?.as_str()?.to_string();
+    let (mut sc, mut elements) = sc_for_player(c, slug)?;
+    let revisions = match sc_interaction_revisions(c, &sc, &b)? {
+        Ok(revisions) => revisions,
+        Err(response) => return Some(response),
+    };
+    let target = match crate::interactions::target_for(crate::interactions::Action::PickupItem, &b) {
+        Some(target) => target,
+        None => return Some(bad400("token_id required")),
+    };
+    if let Some(response) = sc_interaction_replay(c, &sc, crate::interactions::Action::PickupItem, &target, &revisions)? {
+        return Some(response);
+    }
+    if let Some(response) = sc_interaction_stale(c, &sc, &revisions, false)? {
+        return Some(response);
+    }
+    let token = target.id.clone();
     let wid = sc.get("world_id")?.as_i64()?;
     let pc = sc_active_pc(c, wid, &elements)??;
+    if let Some(requested) = b.get("pc_id").and_then(Value::as_i64) {
+        if pc.get("id").and_then(|v| v.as_i64()) != Some(requested) {
+            return Some(crate::ai_more::detail(StatusCode::FORBIDDEN, "That character is not yours"));
+        }
+    }
+    let strict_elements = elements.clone();
     let el = match sc_find(&mut elements, &token, Some("item")) {
         Some(e) => e,
         None => return Some(crate::idpages::refusal(404)),
     };
+    if !sc_interaction_element_visible(c, &sc, &strict_elements, el) {
+        return Some(crate::ai_more::detail(StatusCode::FORBIDDEN, "That item is not visible"));
+    }
+    if let (Some(x), Some(y)) = (el.get("x").and_then(Value::as_f64), el.get("y").and_then(Value::as_f64)) {
+        if !sc_interaction_position_visible(c, &sc, &strict_elements, x, y) {
+            return Some(crate::ai_more::detail(StatusCode::FORBIDDEN, "That item is not visible"));
+        }
+    }
     if el.get("visible_to_players").map(|v| crate::edits::py_truthy_pub(Some(v))).unwrap_or(true) == false {
         return Some(crate::idpages::refusal(403));
     }
@@ -14961,8 +16032,11 @@ fn sc_pickup(c: &mut Ctx, slug: &str) -> Option<Response<Body>> {
         None | Some(Value::Null) | Some(Value::Bool(false)) => 1,
         Some(Value::Number(n)) if n.as_i64() == Some(0) => 1,
         Some(Value::Number(n)) if n.is_i64() => n.as_i64()?,
-        _ => return None,
+        _ => return Some(bad400("Item quantity must be a whole number")),
     };
+    if qty < 1 || qty > 9999 {
+        return Some(bad400("Item quantity is out of range"));
+    }
     let name = match el.get("name") {
         None | Some(Value::Null) => "Item".to_string(),
         Some(Value::String(t)) if t.is_empty() => "Item".to_string(),
@@ -14976,8 +16050,11 @@ fn sc_pickup(c: &mut Ctx, slug: &str) -> Option<Response<Body>> {
     elements.retain(|e| e.get("id").and_then(|i| i.as_str()) != Some(token.as_str()));
     orm::update(&c.db, "player_characters", pc.get("id")?.as_i64()?, &[("equipment_json", s(&eq))])?;
     orm::update(&c.db, "schematics", sc.get("id")?.as_i64()?, &[("elements_json", s(&nd_render::py_dumps(&Value::Array(elements))))])?;
-    orm::touch(&c.db, wid)?;
-    json_response(&json!({"ok": true, "name": name, "qty": qty}))
+    let new_rev = orm::bump_scene(&c.db, sc.get("id")?.as_i64()?, wid).unwrap_or_else(|| scene_rev(&sc) + 1);
+    sc.insert("scene_rev".into(), json!(new_rev));
+    let result = json!({"ok": true, "name": name, "qty": qty, "scene_rev": new_rev});
+    sc_interaction_audit(c, &sc, crate::interactions::Action::PickupItem, &target, &revisions, StatusCode::OK, &result);
+    json_response(&result)
 }
 
 /// `float(v or 0)` for a JSON number (text float() reads: Python's)
@@ -14992,15 +16069,43 @@ fn py_float_or0(v: Option<&Value>) -> Option<f64> {
 
 fn sc_buy(c: &mut Ctx, slug: &str) -> Option<Response<Body>> {
     let b = c.json()?;
-    let (sc, mut elements) = sc_for_player(c, slug)?;
+    let (mut sc, mut elements) = sc_for_player(c, slug)?;
+    let revisions = match sc_interaction_revisions(c, &sc, &b)? {
+        Ok(revisions) => revisions,
+        Err(response) => return Some(response),
+    };
+    let target = match crate::interactions::target_for(crate::interactions::Action::BuyItem, &b) {
+        Some(target) => target,
+        None => return Some(bad400("token_id and stock_id required")),
+    };
+    if let Some(response) = sc_interaction_replay(c, &sc, crate::interactions::Action::BuyItem, &target, &revisions)? {
+        return Some(response);
+    }
+    if let Some(response) = sc_interaction_stale(c, &sc, &revisions, false)? {
+        return Some(response);
+    }
     let token = b.get("token_id").filter(|v| py_truthy(Some(v)))?.as_str()?.to_string();
     let stock_id = b.get("stock_id").filter(|v| py_truthy(Some(v)))?.as_str()?.to_string();
     let wid = sc.get("world_id")?.as_i64()?;
     let pc = sc_active_pc(c, wid, &elements)??;
+    if let Some(requested) = b.get("pc_id").and_then(Value::as_i64) {
+        if pc.get("id").and_then(|v| v.as_i64()) != Some(requested) {
+            return Some(crate::ai_more::detail(StatusCode::FORBIDDEN, "That character is not yours"));
+        }
+    }
+    let strict_elements = elements.clone();
     let el = match sc_find(&mut elements, &token, Some("merchant")) {
         Some(e) => e,
         None => return Some(crate::idpages::refusal(404)),
     };
+    if !sc_interaction_element_visible(c, &sc, &strict_elements, el) {
+        return Some(crate::ai_more::detail(StatusCode::FORBIDDEN, "That merchant is not visible"));
+    }
+    if let (Some(x), Some(y)) = (el.get("x").and_then(Value::as_f64), el.get("y").and_then(Value::as_f64)) {
+        if !sc_interaction_position_visible(c, &sc, &strict_elements, x, y) {
+            return Some(crate::ai_more::detail(StatusCode::FORBIDDEN, "That merchant is not visible"));
+        }
+    }
     if el.get("visible_to_players").map(|v| crate::edits::py_truthy_pub(Some(v))).unwrap_or(true) == false {
         return Some(crate::idpages::refusal(403));
     }
@@ -15022,7 +16127,7 @@ fn sc_buy(c: &mut Ctx, slug: &str) -> Option<Response<Body>> {
         None => -1,
         Some(Value::Number(n)) if n.is_i64() => n.as_i64()?,
         Some(Value::Bool(false)) | Some(Value::Null) => -1, // qty or -1: falsy is -1, "endless"
-        _ => return None,
+        _ => return Some(bad400("Stock quantity must be a whole number or -1")),
     };
     if qty != -1 && qty <= 0 {
         return Some(crate::ai_more::detail(StatusCode::NOT_FOUND, "That item is out of stock"));
@@ -15040,6 +16145,9 @@ fn sc_buy(c: &mut Ctx, slug: &str) -> Option<Response<Body>> {
         },
         Some(_) => return None,
     };
+    if price < 0.0 {
+        return Some(bad400("Price must not be negative"));
+    }
     let abbr_raw = match stock.get("currency_abbr") {
         None | Some(Value::Null) => "CR".to_string(),
         Some(Value::String(t)) if t.is_empty() => "CR".to_string(),
@@ -15093,8 +16201,11 @@ fn sc_buy(c: &mut Ctx, slug: &str) -> Option<Response<Body>> {
     let eq = sc_merge_item(&pc2, &merge_name, 1)?;
     orm::update(&c.db, "player_characters", pc.get("id")?.as_i64()?, &[("currency_json", s(&cur_text)), ("equipment_json", s(&eq))])?;
     orm::update(&c.db, "schematics", sc.get("id")?.as_i64()?, &[("elements_json", s(&nd_render::py_dumps(&Value::Array(elements))))])?;
-    orm::touch(&c.db, wid)?;
-    json_response(&json!({"ok": true, "item": {"name": item_name, "qty": 1}, "currency": {"abbr": entry_abbr, "value": left}}))
+    let new_rev = orm::bump_scene(&c.db, sc.get("id")?.as_i64()?, wid).unwrap_or_else(|| scene_rev(&sc) + 1);
+    sc.insert("scene_rev".into(), json!(new_rev));
+    let result = json!({"ok": true, "item": {"name": item_name, "qty": 1}, "currency": {"abbr": entry_abbr, "value": left}, "scene_rev": new_rev});
+    sc_interaction_audit(c, &sc, crate::interactions::Action::BuyItem, &target, &revisions, StatusCode::OK, &result);
+    json_response(&result)
 }
 
 // ── the character hub's turn controls (app/routers/character_hub.py, app/combat_turns.py) ──

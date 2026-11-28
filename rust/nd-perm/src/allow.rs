@@ -37,9 +37,9 @@ pub fn is_player_safe(method: &str, path: &str) -> bool {
     if m(re!(r"^/api/saved-views/[a-z_]{1,32}(/\d+)?$"), path)
         || m(re!(r"^/api/worlds/\d+/characters/sync$"), path)
         || m(re!(r"^/api/worlds/\d+/content-pack$"), path)
-        || m(re!(r"^/api/maps/schematic/[^/]+/move-token$"), path)
-        || m(re!(r"^/api/maps/schematic/[^/]+/pickup-item$"), path)
-        || m(re!(r"^/api/maps/schematic/[^/]+/buy-item$"), path)
+        || (method == "POST" && m(re!(r"^/api/maps/schematic/[^/]+/(move-token|pickup-item|buy-item|door|break|move-element|body-visibility|self-visibility|drop-item)$"), path))
+        || (method == "POST" && m(re!(r"^/maps/schematic/[^/]+/(door|break|move-element|body-visibility|self-visibility|drop-item)$"), path))
+        || (method == "PATCH" && m(re!(r"^/api/maps/schematic/[^/]+/tokens/[^/]+$"), path))
     {
         return true;
     }
@@ -252,6 +252,9 @@ pub fn is_assistant_safe(method: &str, path: &str) -> bool {
     if method == "GET" && (m(re!(r"^/maps/schematic/[^/]+$"), path) || m(re!(r"^/maps/schematic/[^/]+/(walls|rooms)\.json$"), path)) {
         return true;
     }
+    if method == "GET" && m(re!(r"^/(api/)?maps/schematic/[^/]+/interactions$"), path) {
+        return true;
+    }
     if post && sw("/maps/schematic/") {
         return true;
     }
@@ -399,4 +402,38 @@ pub fn gate_allows(v: &Viewer, method: &str, path: &str) -> bool {
     let assistant_ok = is_assistant && is_assistant_safe(method, path);
     let owner_ok = is_owner && v.active_world_id.map_or(false, |w| is_owner_safe(method, path, w));
     assistant_ok || owner_ok
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn fixed_player_interaction_routes_are_exact() {
+        for path in [
+            "/maps/schematic/test/door",
+            "/maps/schematic/test/break",
+            "/maps/schematic/test/move-element",
+            "/maps/schematic/test/body-visibility",
+            "/maps/schematic/test/self-visibility",
+            "/maps/schematic/test/drop-item",
+            "/api/maps/schematic/test/move-token",
+            "/api/maps/schematic/test/pickup-item",
+            "/api/maps/schematic/test/buy-item",
+        ] {
+            assert!(is_player_safe("POST", path), "{path}");
+        }
+        assert!(is_player_safe("PATCH", "/api/maps/schematic/test/tokens/token-a"));
+        assert!(!is_player_safe("GET", "/api/maps/schematic/test/interactions"));
+        assert!(!is_player_safe("POST", "/maps/schematic/test/arbitrary"));
+        assert!(!is_player_safe("POST", "/api/maps/schematic/test/eval"));
+    }
+
+    #[test]
+    fn audit_is_assistant_read_but_not_a_player_read() {
+        assert!(is_assistant_safe("GET", "/api/maps/schematic/test/interactions"));
+        assert!(is_assistant_safe("GET", "/maps/schematic/test/interactions"));
+        assert!(!is_player_safe("GET", "/api/maps/schematic/test/interactions"));
+        assert!(!is_player_safe("GET", "/maps/schematic/test/interactions"));
+    }
 }

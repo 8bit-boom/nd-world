@@ -44,6 +44,12 @@ list is dominated by invalid/test-only probes and the explicit exceptions above,
       ticks to 1–16 simultaneous steps.  GM/Assistant set/tick/reset routes and stale-revision 409 responses live under
       `/maps/schematic/{slug}/physics`; door and break actions tick enabled maps and bump the scene.  Player/TV view
       payloads carry strictly filtered overlays and the GM/player/TV SVGs share `schematic-physics.js`.
+- [ ] Fixed schematic player interactions (Rust-only vertical slice in progress): `interactions.rs` defines the closed
+      action/target protocol, replay keys and revision checks; `schematic_interactions` stores an audit trail and
+      `/api/maps/schematic/{slug}/interactions` exposes it to GM/Assistant readers. Fixed door, break, element,
+      body/self visibility and drop routes reuse `walls_json`/`elements_json`, own PCs and party loot, while strict
+      secrecy and stale scene/combat revisions remain server-enforced. Existing move/pick-up/buy and linked token
+      patches will keep one scene bump/live signal for one state change and replay exact operation IDs.
 
 ## Measured starting point (main at 3f217ee)
 - 90% of the app's parameterless GET routes work with no Python (crawl); about 54% of routes are answered only by the gateway, 37% mixed, 9% Python only
