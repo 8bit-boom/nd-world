@@ -592,6 +592,13 @@ fn finish(tx: &Connection, actor: &writes::Actor, scene: &Scene, pc: Option<&Map
                 }
                 save_elements(tx, actor.world_id, scene.id, &fresh.elements)?;
             }
+            ev::Effect::TellGm(text) => {
+                let who = pc.and_then(|p| p.get("name")).and_then(Value::as_str).filter(|n| !n.is_empty()).unwrap_or(&actor.display_name);
+                let line = format!("[{} - {}] {}", who, scene_name(tx, scene.id), text);
+                if di::queue_whisper_to_gm(tx, actor.world_id, actor.user_id, &line).is_some() {
+                    notes.push("The GM has been told.".to_string());
+                }
+            }
             ev::Effect::Quest { status, title } => {
                 let id: Option<i64> = tx.query_row(
                     "SELECT id FROM main.quests WHERE world_id = ?1 AND lower(title) = lower(?2) ORDER BY id LIMIT 1",
@@ -665,6 +672,10 @@ fn work_door(tx: &Connection, actor: &writes::Actor, scene: &Scene, wall_id: &st
         crate::orm::bump_scene(tx, scene.id, actor.world_id).ok_or("could not change the door")?;
     }
     Ok(note)
+}
+
+fn scene_name(db: &Connection, scene_id: i64) -> String {
+    db.query_row("SELECT name FROM main.schematics WHERE id = ?1", [scene_id], |r| r.get(0)).unwrap_or_default()
 }
 
 fn scene_slug(db: &Connection, scene_id: i64) -> String {

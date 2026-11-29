@@ -309,16 +309,22 @@ async fn touch_traps_show_hide_log_counters_and_floor_teleport() {
         db.execute("INSERT INTO quests (id, world_id, title, status, visible_to_players) VALUES (901, 1, 'The Missing Cat', 'secret', 0)", []).unwrap();
         db.execute("INSERT INTO quests (id, world_id, title, status, visible_to_players) VALUES (902, 1, 'Old Debt', 'active', 1)", []).unwrap();
     }
-    let board = "quest active the missing cat\nquest complete Old Debt\nquest failed No Such Quest\nsay Pinned up.";
+    let board = "quest active the missing cat\nquest complete Old Debt\nquest failed No Such Quest\ntell_gm The cat quest was taken.\nsay Pinned up.";
     let (status, _) = call(&app, "POST", &format!("{base}/events/board"), &gm, json!({"script": board})).await;
     assert_eq!(status, StatusCode::OK);
     let (_, posted) = call(&app, "POST", &format!("{base}/events/board/start"), &player, json!({"character_id": 10})).await;
-    assert_eq!(posted["notes"], json!(["New quest: the missing cat", "Quest complete: Old Debt", "(no quest called No Such Quest)"]), "{posted}");
+    assert_eq!(posted["notes"], json!(["New quest: the missing cat", "Quest complete: Old Debt", "(no quest called No Such Quest)", "The GM has been told."]), "{posted}");
     let db = rusqlite::Connection::open(&cfg.db_path).unwrap();
     let state = |id: i64| -> (String, i64) { db.query_row("SELECT status, visible_to_players FROM quests WHERE id = ?1", [id], |r| Ok((r.get(0)?, r.get(1)?))).unwrap() };
     assert_eq!(state(901), ("active".to_string(), 1), "the cat quest is now in the players' log");
     assert_eq!(state(902), ("complete".to_string(), 1));
     drop(db);
+    // The GM's queue got the line, with who and where; the player can read it too, nobody else.
+    let (_, queue) = call(&app, "GET", "/api/direct-interactions", &gm, Value::Null).await;
+    let line = queue["interactions"].as_array().unwrap().iter().find(|i| i["body"]["text"].as_str().is_some_and(|t| t.contains("The cat quest was taken."))).expect("in the GM queue");
+    assert_eq!(line["status"], "queued");
+    assert_eq!(line["gm_queue"], true);
+    assert!(line["body"]["text"].as_str().unwrap().starts_with("[Pia the Bold - Ground]"), "{line}");
 
     // Teleport: refused during a fight, otherwise the token changes floors.
     set_ground(pc_at(100.0, 140.0));

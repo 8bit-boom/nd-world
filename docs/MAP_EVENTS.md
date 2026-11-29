@@ -41,6 +41,7 @@ say Guard: Back again? Make it quick.
 | `log text` | A line in the GM's event log (Events panel), with who did it. The last 200 per map are kept. |
 | `pay 5 gp` / `gain 10 gp` | Coins on the acting character (the coin's abbreviation, as on the sheet; amounts up to two decimals). `pay` without enough just says so and charges nothing, so guard it with `money:`. `gain` adds a coin the character lacks. |
 | `quest active\|complete\|failed\|secret Quest title` | Changes a quest of this world (found by title, any capitalisation). `active`, `complete` and `failed` also put it in the players' quest log and tell the player ("New quest: ..."); `secret` hides it again. A title that does not match says so and changes nothing. |
+| `tell_gm text` | A private line in the GM's queue (the Direct Interactions page and the map's 💬 Private drawer), headed with the character and the map. The player is told "The GM has been told." It is a queued whisper from the player: they can read it, the GMs can read and resolve it, nobody else sees it. Use `log` for a quiet note that needs no action. |
 | `give Item [xN]` / `take Item [xN]` | Moves items on the player's own character. `take` of something they do not have just says so. |
 | `end` | Stops. |
 
@@ -98,4 +99,4 @@ Code: `rust/nd-gateway/src/map_events.rs` (parser, compiler, interpreter), `map_
 
 ## Next
 
-Starting an encounter, a whisper to the GM, and authoring in the Map Maker studio (the nd-cartographer repo) once the format settles.
+Starting an encounter, and authoring in the Map Maker studio (the nd-cartographer repo) once the format settles.

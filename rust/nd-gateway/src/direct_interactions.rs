@@ -1614,6 +1614,40 @@ fn create_blocking(db: &Connection, cfg: &Config, actor: &writes::Actor,
     Some(success(StatusCode::CREATED, Value::Object(answer)))
 }
 
+/// A line for the GM's queue from something that happened on a map (a map event's `tell_gm`): a queued whisper
+/// from `from_user_id`, readable by the sender and every GM, with the usual audit row and live signals.
+pub(crate) fn queue_whisper_to_gm(db: &Connection, world_id: i64, from_user_id: i64, text: &str) -> Option<i64> {
+    let group = active_group(db);
+    let operation_id = format!("evt-{:032x}", rand::thread_rng().gen::<u128>());
+    let payload = json!({"text": text, "audience": "gm", "from_map_event": true});
+    let hash = payload_hash(Kind::Whisper, &json!({"text": text}));
+    db.execute(
+        "INSERT INTO main.direct_interactions
+         (world_id, group_id, kind, status, revision, operation_id, from_user_id, target_user_id, party_id, body_json,
+          payload_hash, gm_queue, claimed_by_user_id, created_at, updated_at)
+         VALUES (?1,?2,'whisper','queued',1,?3,?4,NULL,NULL,?5,?6,1,NULL,?7,?8)",
+        params![world_id, group, operation_id, from_user_id, nd_render::py_dumps(&payload), hash, now_stamp(), now_stamp()],
+    ).ok()?;
+    let id = db.last_insert_rowid();
+    insert_audience(db, world_id, id, from_user_id, "sender", true)?;
+    for gm_id in gm_user_ids(db, world_id) {
+        if gm_id != from_user_id {
+            insert_audience(db, world_id, id, gm_id, "gm", true)?;
+        }
+    }
+    db.execute(
+        "INSERT INTO main.direct_interaction_queue
+         (world_id, group_id, interaction_id, queued_by_user_id, gm_user_id, status, revision, created_at, updated_at)
+         VALUES (?1,?2,?3,?4,NULL,'queued',1,?5,?6)",
+        params![world_id, group, id, from_user_id, now_stamp(), now_stamp()],
+    ).ok()?;
+    insert_audit(db, world_id, id, from_user_id, None, Kind::Whisper, Action::Create, &operation_id, &hash, "ok", StatusCode::CREATED, "queued")?;
+    let _ = orm::touch(db, world_id);
+    let _ = orm::signal(db, world_id, "direct_interactions");
+    let _ = orm::signal(db, world_id, "gm_interactions");
+    Some(id)
+}
+
 fn list_blocking(db: &Connection, actor: &writes::Actor, gm: bool, group: Option<i64>) -> Option<Response<Body>> {
     let mut rows = Vec::new();
     let mut st = db.prepare_cached(
