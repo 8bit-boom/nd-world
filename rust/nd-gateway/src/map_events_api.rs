@@ -610,6 +610,7 @@ fn finish(tx: &Connection, actor: &writes::Actor, scene: &Scene, pc: Option<&Map
     }
     let mut transition = None;
     let mut spawned = 0i64;
+    let mut fights: Vec<(String, i64)> = Vec::new();
     let character_id = pc.and_then(|p| p.get("id")).and_then(Value::as_i64);
     for effect in effects {
         match effect {
@@ -644,34 +645,13 @@ fn finish(tx: &Connection, actor: &writes::Actor, scene: &Scene, pc: Option<&Map
                     notes.push("(the map is too crowded for more)".to_string());
                     continue;
                 }
-                let (ax, ay) = element(&fresh, element_id).and_then(center_of).unwrap_or((1000.0, 750.0));
-                // Known creatures bring their sheet's hit points; anything else is a plain 10-hp token.
-                let found = crate::edits::find_creature_entity(tx, actor.world_id, name);
-                let cb = found.as_ref().and_then(crate::edits::entity_combatant).unwrap_or_else(|| crate::edits::manual_combatant(name));
-                for i in 0..*count {
-                    // A ring around the element, wide enough that tokens do not sit on each other.
-                    let angle = (i as f64) * std::f64::consts::TAU / (*count as f64).max(1.0);
-                    let ring = 45.0 + 30.0 * (*count as f64 / 6.0).floor();
-                    let mut t = Map::new();
-                    t.insert("id".into(), json!(format!("{:08x}", rand::random::<u32>())));
-                    t.insert("type".into(), json!("token"));
-                    t.insert("x".into(), json!((ax + ring * angle.cos()).round()));
-                    t.insert("y".into(), json!((ay + ring * angle.sin()).round()));
-                    t.insert("r".into(), json!(20));
-                    t.insert("layer".into(), json!("Tracks"));
-                    t.insert("source".into(), json!(if found.is_some() { "entity" } else { "manual" }));
-                    t.insert("pc_id".into(), Value::Null);
-                    t.insert("entity_id".into(), cb.get("entity_id").cloned().unwrap_or(Value::Null));
-                    let label = if *count > 1 { format!("{name} {}", i + 1) } else { name.clone() };
-                    t.insert("name".into(), json!(label));
-                    t.insert("color".into(), json!("#e63946"));
-                    t.insert("hp".into(), cb.get("hp").cloned().unwrap_or(json!(10)));
-                    t.insert("max_hp".into(), cb.get("max_hp").cloned().unwrap_or(json!(10)));
-                    t.insert("conditions".into(), json!([]));
-                    t.insert("visible_to_players".into(), json!(true));
-                    fresh.elements.push(Value::Object(t));
-                }
+                let at = element(&fresh, element_id).and_then(center_of).unwrap_or((1000.0, 750.0));
+                let (tokens, _) = creature_tokens(tx, actor.world_id, name, *count, at);
+                fresh.elements.extend(tokens);
                 save_elements(tx, actor.world_id, scene.id, &fresh.elements)?;
+            }
+            ev::Effect::Fight { name, count } => {
+                fights.push((name.clone(), *count));
             }
             ev::Effect::TellGm(text) => {
                 let who = pc.and_then(|p| p.get("name")).and_then(Value::as_str).filter(|n| !n.is_empty()).unwrap_or(&actor.display_name);
@@ -715,7 +695,126 @@ fn finish(tx: &Connection, actor: &writes::Actor, scene: &Scene, pc: Option<&Map
             }
         }
     }
+    if !fights.is_empty() {
+        match start_fight(tx, actor, scene, element_id, &fights) {
+            Ok(()) => notes.push("A fight breaks out!".to_string()),
+            Err(why) => notes.push(format!("({why})")),
+        }
+    }
     Ok(transition)
+}
+
+/// Creature tokens in a ring around `at`, with a matching combatant for each. A creature the world knows
+/// (an entity of that name) brings its sheet's numbers; any other name is a plain 10-hp creature.
+fn creature_tokens(tx: &Connection, world_id: i64, name: &str, count: i64, at: (f64, f64)) -> (Vec<Value>, Vec<Value>) {
+    let found = crate::edits::find_creature_entity(tx, world_id, name);
+    let mut tokens = Vec::new();
+    let mut combatants = Vec::new();
+    for i in 0..count {
+        let cb = found.as_ref().and_then(crate::edits::entity_combatant).unwrap_or_else(|| crate::edits::manual_combatant(name));
+        // A ring around the element, wide enough that tokens do not sit on each other.
+        let angle = (i as f64) * std::f64::consts::TAU / (count as f64).max(1.0);
+        let ring = 45.0 + 30.0 * (count as f64 / 6.0).floor();
+        let label = if count > 1 { format!("{name} {}", i + 1) } else { name.to_string() };
+        let mut t = Map::new();
+        t.insert("id".into(), json!(format!("{:08x}", rand::random::<u32>())));
+        t.insert("type".into(), json!("token"));
+        t.insert("x".into(), json!((at.0 + ring * angle.cos()).round()));
+        t.insert("y".into(), json!((at.1 + ring * angle.sin()).round()));
+        t.insert("r".into(), json!(20));
+        t.insert("layer".into(), json!("Tracks"));
+        t.insert("source".into(), json!(if found.is_some() { "entity" } else { "manual" }));
+        t.insert("pc_id".into(), Value::Null);
+        t.insert("entity_id".into(), cb.get("entity_id").cloned().unwrap_or(Value::Null));
+        t.insert("name".into(), json!(label));
+        t.insert("color".into(), json!("#e63946"));
+        t.insert("hp".into(), cb.get("hp").cloned().unwrap_or(json!(10)));
+        t.insert("max_hp".into(), cb.get("max_hp").cloned().unwrap_or(json!(10)));
+        t.insert("conditions".into(), json!([]));
+        t.insert("visible_to_players".into(), json!(true));
+        let mut cb = cb;
+        if let Some(o) = cb.as_object_mut() {
+            o.insert("name".into(), json!(label));
+        }
+        tokens.push(Value::Object(t));
+        combatants.push(cb);
+    }
+    (tokens, combatants)
+}
+
+/// Begin a combat on this map from an event: every character with a token here, plus the creatures, linked to
+/// the map and its tokens (the same shape the one-click Play builds). Initiative is not rolled: the GM runs
+/// the rounds from the combat tracker. Refused when the map already has a fight.
+fn start_fight(tx: &Connection, actor: &writes::Actor, scene: &Scene, element_id: &str, fights: &[(String, i64)]) -> Result<(), String> {
+    let row = tx.query_row("SELECT * FROM main.schematics WHERE id = ?1", [scene.id], |r| crate::layout::row_map(r)).map_err(|_| "the map is gone".to_string())?;
+    if row.get("combat_session_id").and_then(Value::as_i64).is_some_and(|c| c != 0) {
+        return Err("a fight is already going on".into());
+    }
+    let total: i64 = fights.iter().map(|f| f.1).sum();
+    if total > 40 {
+        return Err("too many creatures for one fight".into());
+    }
+    let Some(mut fresh) = load_scene(tx, actor.world_id, &scene_slug(tx, scene.id)) else { return Err("the map is gone".into()) };
+    if fresh.elements.len() + total as usize > 800 {
+        return Err("the map is too crowded for more".into());
+    }
+    // The characters standing on this map.
+    let mut combatants: Vec<Value> = Vec::new();
+    let mut pc_slots: Vec<(usize, usize)> = Vec::new(); // (element index, combatant index)
+    for (i, el) in fresh.elements.iter().enumerate() {
+        if el.get("type").and_then(Value::as_str) != Some("token") {
+            continue;
+        }
+        let Some(pcid) = el.get("pc_id").and_then(Value::as_i64) else { continue };
+        let Ok(pc) = tx.query_row("SELECT * FROM main.player_characters WHERE id = ?1 AND world_id = ?2", params![pcid, actor.world_id],
+                                  |r| crate::layout::row_map(r)) else { continue };
+        if let Some(cb) = crate::edits::pc_combatant_db(tx, &pc) {
+            pc_slots.push((i, combatants.len()));
+            combatants.push(cb);
+        }
+    }
+    let at = element(&fresh, element_id).and_then(center_of).unwrap_or((1000.0, 750.0));
+    let mut tokens = Vec::new();
+    let mut creature_start = combatants.len();
+    for (name, count) in fights {
+        let (t, c) = creature_tokens(tx, actor.world_id, name, *count, at);
+        tokens.extend(t);
+        combatants.extend(c);
+    }
+    if combatants.len() == creature_start {
+        creature_start = 0;
+        let _ = creature_start;
+        return Err("nobody to fight".into());
+    }
+    let mut state = Map::new();
+    state.insert("combatants".into(), Value::Array(combatants));
+    let normalized = crate::edits::cs_normalize(&state).map_err(|_| "could not build the fight".to_string())?;
+    let list = normalized.get("combatants").and_then(Value::as_array).cloned().unwrap_or_default();
+    let ruleset = crate::edits::world_default_ruleset(tx, actor.world_id).unwrap_or_else(|| "nd".into());
+    let name: String = format!("{} - fight", row.get("name").and_then(Value::as_str).unwrap_or("Map")).chars().take(256).collect();
+    let combat_id = crate::orm::insert(tx, "combat_sessions", &[
+        ("world_id", rusqlite::types::Value::Integer(actor.world_id)),
+        ("name", rusqlite::types::Value::Text(name)),
+        ("ruleset", rusqlite::types::Value::Text(ruleset)),
+        ("combatants_json", rusqlite::types::Value::Text(nd_render::py_dumps(&Value::Array(list.clone())))),
+    ]).ok_or("could not start the fight")?;
+    // Link the tokens to their combatants.
+    for (el_idx, cb_idx) in pc_slots {
+        if let (Some(o), Some(cb)) = (fresh.elements[el_idx].as_object_mut(), list.get(cb_idx)) {
+            o.insert("combatant_id".into(), cb.get("id").cloned().unwrap_or(Value::Null));
+        }
+    }
+    let first_creature = list.len() - tokens.len();
+    for (j, mut t) in tokens.into_iter().enumerate() {
+        if let (Some(o), Some(cb)) = (t.as_object_mut(), list.get(first_creature + j)) {
+            o.insert("combatant_id".into(), cb.get("id").cloned().unwrap_or(Value::Null));
+        }
+        fresh.elements.push(t);
+    }
+    tx.execute("UPDATE main.schematics SET combat_session_id = ?1 WHERE id = ?2", params![combat_id, scene.id]).map_err(|_| "could not link the fight".to_string())?;
+    save_elements(tx, actor.world_id, scene.id, &fresh.elements).map_err(|_| "could not place the creatures".to_string())?;
+    let _ = crate::orm::signal(tx, actor.world_id, "combat");
+    Ok(())
 }
 
 /// Open, close, lock or unlock a door or window of this map the way the GM wrote it. A broken one stays broken.

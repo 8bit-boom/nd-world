@@ -11917,7 +11917,7 @@ fn cs_combatant(c: &Map<String, Value>) -> Result<Map<String, Value>, ()> {
 }
 
 /// `normalize_state(body)`: Err(()) both for a body Python refuses (its 400 / 422) and one this port leaves to it
-fn cs_normalize(body: &Map<String, Value>) -> Result<Map<String, Value>, ()> {
+pub(crate) fn cs_normalize(body: &Map<String, Value>) -> Result<Map<String, Value>, ()> {
     let raw = body.get("combatants").and_then(|v| v.as_array()).ok_or(())?;
     if raw.len() > 60 {
         return Err(());
@@ -12428,7 +12428,7 @@ fn combat_run_template(c: &mut Ctx, ids: &[i64]) -> Option<Response<Body>> {
 // ── nd-cartographer integration: encounter templates + one-click "play this map" ──
 
 /// `default_ruleset(db, world_id)`: Hunt / Asterion if a character's sheet plays one, else Neon & Dragons.
-fn world_default_ruleset(db: &Connection, wid: i64) -> Option<String> {
+pub(crate) fn world_default_ruleset(db: &Connection, wid: i64) -> Option<String> {
     let by_slug = nd_render::app::data().get("combat_template_rulesets")?.as_object()?.clone();
     let mut st = db.prepare_cached("SELECT t.slug FROM player_characters p LEFT JOIN sheet_templates t ON t.id = p.sheet_template_id WHERE p.world_id = ?1 ORDER BY p.id").ok()?;
     let slugs: Vec<Option<String>> = st.query_map([wid], |r| r.get(0)).ok()?.collect::<Result<_, _>>().ok()?;

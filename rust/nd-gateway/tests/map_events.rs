@@ -179,6 +179,7 @@ async fn touch_traps_show_hide_log_counters_and_floor_teleport() {
         {"id": "trap", "type": "pin", "x": 800.0, "y": 800.0, "hidden": true},
         {"id": "chest", "type": "pin", "x": 300.0, "y": 900.0, "hidden": true, "label": "Chest"},
         {"id": "stairs", "type": "pin", "x": 100.0, "y": 100.0, "label": "Stairs"},
+        {"id": "pit", "type": "pin", "x": 600.0, "y": 600.0, "hidden": true},
         {"id": "ambush", "type": "pin", "x": 160.0, "y": 140.0, "hidden": true},
         {"id": "board", "type": "pin", "x": 100.0, "y": 260.0, "label": "Notice board"},
         {"id": "vendor", "type": "pin", "x": 100.0, "y": 200.0, "label": "Vendor"},
@@ -347,6 +348,37 @@ async fn touch_traps_show_hide_log_counters_and_floor_teleport() {
     drop(db);
     set_ground(pc_at(2.0, 2.0));
     call(&app, "POST", &format!("{base}/events/touch"), &player, json!({"character_id": 10})).await;
+    set_ground(pc_at(100.0, 140.0));
+
+    // A fight: the characters on the map and the creatures become a combat linked to the map and its tokens.
+    let (status, _) = call(&app, "POST", &format!("{base}/events/pit"), &gm, json!({"script": "fight Goblin x2\nsay Roll initiative!", "trigger": "touch"})).await;
+    assert_eq!(status, StatusCode::OK);
+    set_ground(pc_at(600.0, 600.0));
+    let (_, melee) = call(&app, "POST", &format!("{base}/events/touch"), &player, json!({"character_id": 10})).await;
+    assert_eq!(melee["type"], "say", "{melee}");
+    assert_eq!(melee["notes"], json!(["A fight breaks out!"]), "{melee}");
+    let db = rusqlite::Connection::open(&cfg.db_path).unwrap();
+    let combat_id: i64 = db.query_row("SELECT combat_session_id FROM schematics WHERE id = ?1", [gid], |r| r.get(0)).unwrap();
+    assert!(combat_id > 0);
+    let combatants: Vec<Value> = serde_json::from_str(&db.query_row("SELECT combatants_json FROM combat_sessions WHERE id = ?1", [combat_id], |r| r.get::<_, String>(0)).unwrap()).unwrap();
+    let who: Vec<&str> = combatants.iter().map(|c| c["name"].as_str().unwrap()).collect();
+    assert_eq!(who.len(), 3, "{who:?}");
+    assert!(who.contains(&"Goblin 1") && who.contains(&"Goblin 2"), "{who:?}");
+    let raw: String = db.query_row("SELECT elements_json FROM schematics WHERE id = ?1", [gid], |r| r.get(0)).unwrap();
+    let els: Vec<Value> = serde_json::from_str(&raw).unwrap();
+    let pc_token = els.iter().find(|e| e["pc_id"] == 10).unwrap();
+    assert!(combatants.iter().any(|c| c["id"] == pc_token["combatant_id"]), "the character's token is linked to its combatant: {pc_token}");
+    for goblin in els.iter().filter(|e| e["name"].as_str().is_some_and(|n| n.starts_with("Goblin ") && e["combatant_id"].is_string())) {
+        assert!(combatants.iter().any(|c| c["id"] == goblin["combatant_id"]));
+    }
+    drop(db);
+    // A second fight on a map that already has one is refused, politely.
+    set_ground(pc_at(2.0, 2.0));
+    call(&app, "POST", &format!("{base}/events/touch"), &player, json!({"character_id": 10})).await;
+    set_ground(pc_at(600.0, 600.0));
+    let (_, again) = call(&app, "POST", &format!("{base}/events/touch"), &player, json!({"character_id": 10})).await;
+    assert_eq!(again["notes"], json!(["(a fight is already going on)"]), "{again}");
+    rusqlite::Connection::open(&cfg.db_path).unwrap().execute("UPDATE schematics SET combat_session_id = NULL WHERE id = ?1", [gid]).unwrap();
     set_ground(pc_at(100.0, 140.0));
 
     // The GM's test run: nothing is saved, a mistake names its line, pretend coins open the shop's option.

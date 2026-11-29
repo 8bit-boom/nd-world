@@ -53,6 +53,7 @@ say Guard: Back again? Make it quick.
 | `quest active\|complete\|failed\|secret Quest title` | Changes a quest of this world (found by title, any capitalisation). `active`, `complete` and `failed` also put it in the players' quest log and tell the player ("New quest: ..."); `secret` hides it again. A title that does not match says so and changes nothing. |
 | `tell_gm text` | A private line in the GM's queue (the Direct Interactions page and the map's 💬 Private drawer), headed with the character and the map. The player is told "The GM has been told." It is a queued whisper from the player: they can read it, the GMs can read and resolve it, nobody else sees it. Use `log` for a quiet note that needs no action. |
 | `spawn Name [xN]` | Creature tokens appear in a ring around the element (up to 20 a step, 40 a run), visible to the players, red. A creature that exists in the world's entities brings its sheet's hit points; any other name is a plain 10-hp token. This puts the monsters on the map; it does **not** start a combat, so you roll initiative with the usual combat tools (or **Play**) when you are ready. Pair it with a hidden element and a walk-up trigger for an ambush. |
+| `fight Name [xN]` | Like `spawn`, and a **combat starts**: every character with a token on the map plus the creatures become a combat session linked to the map, and every token is linked to its combatant (the same shape the one-click Play builds). Several `fight` lines in one run make one fight. Initiative is not rolled: you run the rounds from the combat tracker. Refused with a note when the map already has a fight. |
 | `give Item [xN]` / `take Item [xN]` | Moves items on the player's own character. `take` of something they do not have just says so. |
 | `end` | Stops. |
 
@@ -110,4 +111,4 @@ Code: `rust/nd-gateway/src/map_events.rs` (parser, compiler, interpreter), `map_
 
 ## Next
 
-Starting the combat itself from an event, and authoring in the Map Maker studio (the nd-cartographer repo) once the format settles.
+Authoring in the Map Maker studio (the nd-cartographer repo) once the format settles.
