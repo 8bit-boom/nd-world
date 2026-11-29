@@ -6,6 +6,7 @@
 //! * `GET  /api/entities/{id}/maps`            the links of one entity (the GM sees all; others the visible ones)
 //! * `POST /api/entities/{id}/maps`            GM: `{kind, ref, floor?, label?, visible?}` add or change a link
 //! * `POST /api/entities/{id}/maps/delete`     GM: `{kind, ref, floor?}`
+//! * `GET  /api/entities/{id}/brief`           name, kind and a short summary of an entity this person may open (a marker's popup)
 //! * `GET  /api/map-links/choices`             GM: what can be linked (maps, schematics, Map Maker projects, locations)
 //! * `GET  /api/map-links/for?kind=&ref=&floor=`  the Locations linked to one map, as that viewer may see them
 
@@ -24,6 +25,7 @@ enum Route {
     Entity(i64),
     EntityAdd(i64),
     EntityDelete(i64),
+    Brief(i64),
     Choices,
     For,
 }
@@ -36,6 +38,7 @@ fn parse_route(method: &Method, path: &str) -> Option<Route> {
             ("GET", [id, "maps"]) => Some(Route::Entity(num(id)?)),
             ("POST", [id, "maps"]) => Some(Route::EntityAdd(num(id)?)),
             ("POST", [id, "maps", "delete"]) => Some(Route::EntityDelete(num(id)?)),
+            ("GET", [id, "brief"]) => Some(Route::Brief(num(id)?)),
             _ => None,
         };
     }
@@ -151,6 +154,20 @@ fn route_blocking(cfg: &Config, route: Route, method: &Method, uri: &Uri, header
             }
             let rows = links_of(&db, "entity_id = ?1", params![id], actor.world_id);
             reply(StatusCode::OK, &json!({"ok": true, "links": present(&db, cfg, actor.world_id, &world_slug, rows, gm)}))
+        }
+        Route::Brief(id) => {
+            // A few words about a Location a marker points at: its name and where to open it, if this person may open it.
+            let found = db.query_row(
+                "SELECT name, kind, COALESCE(summary, '') FROM main.entities WHERE id = ?1 AND world_id = ?2
+                   AND (?4 != 0 OR visible_to_players IS NOT 0 OR id IN (SELECT entity_id FROM main.entity_player_access WHERE user_id = ?3))",
+                params![id, actor.world_id, actor.user_id, gm as i64], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?))).optional().ok().flatten();
+            match found {
+                Some((name, kind, summary)) => reply(StatusCode::OK, &json!({
+                    "ok": true, "id": id, "name": name, "kind": kind,
+                    "summary": summary.chars().filter(|c| !c.is_control()).take(200).collect::<String>(), "url": format!("/entity/{id}"),
+                })),
+                None => detail(StatusCode::NOT_FOUND, "Not found"),
+            }
         }
         Route::For => {
             let query = uri.query().unwrap_or("");

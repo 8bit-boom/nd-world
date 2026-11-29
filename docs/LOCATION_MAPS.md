@@ -19,6 +19,13 @@ A Location (an entity of kind *location*) can be linked to the maps that show it
   project from the address (`?project=doc_...`).
 - A link to a whole project counts for every floor of it; a link to one floor appears only for that floor.
 
+## Markers that open a Location
+
+On a drawn map, the GM's marker dialog has **Opens a Location (optional)**. Clicking that pin then shows **📍 Tavern →** and the
+Location's summary in its popup, for anyone who may open that Location (nobody else sees anything: a Location hidden from players
+leaves the popup as it was). This is independent of the **players can see** switch above, which controls the Location page's own maps list.
+`GET /api/entities/{id}/brief` returns the name, kind, a 200-character summary and the page URL of a Location this person may open.
+
 ## Rules the server keeps
 
 - Only the GM links, unlinks or lists what can be linked; only **Locations** take map links, and only maps that exist in the world.

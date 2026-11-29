@@ -67,6 +67,12 @@
     <select id="dlg-m-link">
       <option value="">— none —</option>
     </select>
+    <div id="dlg-m-entity-row" style="display:none">
+      <label>Opens a Location (optional)</label>
+      <select id="dlg-m-entity">
+        <option value="">— none —</option>
+      </select>
+    </div>
     <div class="dlg-actions">
       <button class="btn-primary" onclick="confirmMarker()">OK</button>
       <button class="btn-cancel" onclick="closeDlg('dlg-marker')">Cancel</button>
@@ -253,6 +259,35 @@ let partyPins = JSON.parse({{ party_pins_json | tojson }});
   });
 })();
 
+// The GM can point a marker at a Location: clicking the pin then offers "open the Location". (The list is the GM's to read.)
+(function () {
+  if (!IS_GM) return;
+  fetch('/api/map-links/choices', { credentials: 'same-origin' }).then(r => r.ok ? r.json() : null).then(d => {
+    if (!d || !Array.isArray(d.locations) || !d.locations.length) return;
+    const sel = document.getElementById('dlg-m-entity');
+    d.locations.forEach(l => { const o = document.createElement('option'); o.value = String(l.id); o.textContent = l.name; sel.appendChild(o); });
+    document.getElementById('dlg-m-entity-row').style.display = '';
+  }).catch(() => {});
+})();
+
+// What a marker's Location looks like in its popup: fetched when the popup opens, for whoever may open that Location.
+const locationBriefs = {};
+function fillLocationBrief(box) {
+  const id = parseInt(box.dataset.ent, 10);
+  if (!id) return;
+  const show = b => {
+    box.textContent = '';
+    if (!b) return;
+    const a = document.createElement('a');
+    a.href = `/entity/${b.id}?w=${encodeURIComponent(WORLD_SLUG)}`;
+    a.textContent = '📍 ' + b.name + ' →';
+    box.appendChild(a);
+    if (b.summary) { const d = document.createElement('div'); d.className = 'pop-desc'; d.textContent = b.summary; box.appendChild(d); }
+  };
+  if (id in locationBriefs) { show(locationBriefs[id]); return; }
+  fetch(`/api/entities/${id}/brief`, { credentials: 'same-origin' }).then(r => r.ok ? r.json() : null).then(b => { locationBriefs[id] = b; show(b); }).catch(() => {});
+}
+
 // ── Leaflet setup ──────────────────────────────────────────────────────────────
 const map = L.map('map', {
   crs: L.CRS.Simple, minZoom: -3, maxZoom: 4,
@@ -341,7 +376,9 @@ function renderCustomMarkers() {
     const note = m.note ? `<div class="pop-desc">${esc(m.note)}</div>` : '';
     const schem = SCHEMATICS.find(s => s.slug === m.link_schematic);
     const link = (schem && CAN_EDIT) ? `<br><a href="/maps/schematic/${schem.slug}?w=${encodeURIComponent(WORLD_SLUG)}">🔗 Open ${esc(schem.name)} →</a>` : '';
-    lm.bindPopup(`<div class="map-popup"><b>${esc(m.label || '?')}</b>${note}${link}</div>`);
+    const locBox = m.link_entity ? `<div class="pop-loc" data-ent="${parseInt(m.link_entity, 10) || 0}"></div>` : '';
+    lm.bindPopup(`<div class="map-popup"><b>${esc(m.label || '?')}</b>${note}${link}${locBox}</div>`);
+    lm.on('popupopen', e => { const b = e.popup.getElement().querySelector('.pop-loc'); if (b) fillLocationBrief(b); });
     lm.bindTooltip(esc(m.label || ''), {direction:'right', opacity:.9});
     lm.on('click', e => { if (editMode && tool === 'delete') { L.DomEvent.stop(e); removeCustomMarker(i); } else if (editMode && (tool === 'marker' || tool === 'move')) { L.DomEvent.stop(e); editCustomMarker(i); } });
     // The Move tool's whole purpose is repositioning a placed marker by drag —
@@ -507,12 +544,14 @@ function openMarkerDlg(edit) {
     document.getElementById('dlg-m-label').value = m.label;
     document.getElementById('dlg-m-note').value = m.note || '';
     document.getElementById('dlg-m-link').value = m.link_schematic || '';
+    document.getElementById('dlg-m-entity').value = m.link_entity ? String(m.link_entity) : '';
     pickMColor(m.color || '#ff4466');
     document.getElementById('dlg-m-del').style.display = '';
   } else {
     document.getElementById('dlg-m-label').value = '';
     document.getElementById('dlg-m-note').value = '';
     document.getElementById('dlg-m-link').value = '';
+    document.getElementById('dlg-m-entity').value = '';
     pickMColor('#ff4466');
     document.getElementById('dlg-m-del').style.display = 'none';
   }
@@ -535,10 +574,15 @@ function confirmMarker() {
   const label = document.getElementById('dlg-m-label').value.trim();
   const note = document.getElementById('dlg-m-note').value.trim();
   const link_schematic = document.getElementById('dlg-m-link').value;
+  const entityRow = document.getElementById('dlg-m-entity-row');
+  const entityPick = parseInt(document.getElementById('dlg-m-entity').value, 10);
   if (editingMarkerIdx !== null) {
-    customMarkers[editingMarkerIdx] = { ...customMarkers[editingMarkerIdx], label, note, color: mColor, link_schematic };
+    const old = customMarkers[editingMarkerIdx];
+    // Only the GM's picker can change the Location (an assistant without the list leaves it as it was).
+    const link_entity = entityRow.style.display === 'none' ? old.link_entity : (entityPick > 0 ? entityPick : null);
+    customMarkers[editingMarkerIdx] = { ...old, label, note, color: mColor, link_schematic, link_entity };
   } else if (pendingLL) {
-    customMarkers.push({ lat: pendingLL.lat, lng: pendingLL.lng, label, note, color: mColor, link_schematic });
+    customMarkers.push({ lat: pendingLL.lat, lng: pendingLL.lng, label, note, color: mColor, link_schematic, link_entity: entityPick > 0 ? entityPick : null });
   }
   closeDlg('dlg-marker'); pendingLL = null; editingMarkerIdx = null;
   renderCustomMarkers();

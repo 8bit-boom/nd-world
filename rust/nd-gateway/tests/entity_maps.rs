@@ -148,6 +148,20 @@ async fn locations_and_maps_know_each_other() {
     let (_, html) = page(&app, "/cartographer", &gm).await;
     assert!(html.contains(r#"id="map-location""#) && html.contains(r#"data-kind="project""#), "Map Maker page");
 
+    // A marker on a drawn map can point at a Location: the popup asks for a few words about it, and only gets them for a Location
+    // this person may open.
+    let (status, brief) = call(&app, "GET", "/api/entities/701/brief", &player, Value::Null).await;
+    assert_eq!(status, StatusCode::OK, "{brief}");
+    assert_eq!((brief["name"].as_str(), brief["url"].as_str()), (Some("Tavern"), Some("/entity/701")));
+    let (status, _) = call(&app, "GET", "/api/entities/702/brief", &player, Value::Null).await;
+    assert_eq!(status, StatusCode::NOT_FOUND, "a hidden Location is not described to a player");
+    let (status, brief) = call(&app, "GET", "/api/entities/702/brief", &gm, Value::Null).await;
+    assert_eq!((status, brief["name"].as_str()), (StatusCode::OK, Some("Dungeon")));
+    // (The viewer only draws its marker dialog for a map with a picture, so read the template itself.)
+    let template = std::fs::read_to_string(repo.join("assets/templates/map_viewer.html")).unwrap();
+    assert!(template.contains(r#"id="dlg-m-entity""#) && template.contains("fillLocationBrief") && template.contains("link_entity"),
+        "the marker dialog and popup know about Locations");
+
     // Removing a link, and deleting a map, take the links with them.
     let (_, out) = call(&app, "POST", "/api/entities/701/maps/delete", &gm, json!({"kind": "map", "ref": "city", "floor": ""})).await;
     assert!(!titles(&out).contains(&"The City".to_string()));
