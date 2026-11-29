@@ -205,6 +205,7 @@ pub struct ValidatedCreate {
     pub world_revision: Option<i64>,
     pub group_revision: Option<i64>,
     pub combat_revision: Option<i64>,
+    pub allow_queued: bool,
     pub target_user_id: Option<i64>,
     pub to_gm: bool,
     pub party_id: Option<i64>,
@@ -390,7 +391,7 @@ fn allowed_create_keys() -> BTreeSet<&'static str> {
         "world_rev", "world_revision", "group_rev", "group_revision",
         "combat_rev", "combat_revision",
         "target_user_id", "recipient_user_id", "to_user_id", "recipient_id",
-        "to_gm", "target",
+        "to_gm", "allow_queued", "target",
         "party_id", "character_id", "actor_character_id", "pc_id",
         "from_character_id", "from_pc_id", "to_character_id", "to_pc_id",
         "text", "message", "body",
@@ -427,6 +428,11 @@ pub fn validate_create(body: &Map<String, Value>) -> Option<ValidatedCreate> {
     };
     let target_user_id = positive_i64(body, &["target_user_id", "recipient_user_id", "to_user_id", "recipient_id"])?
         .filter(|_| !to_gm);
+    let allow_queued = match body.get("allow_queued") {
+        None => true,
+        Some(Value::Bool(value)) => *value,
+        _ => return None,
+    };
 
     let party_id = positive_i64(body, &["party_id"])?.or(None);
     let character_id = positive_i64(body, &["character_id", "actor_character_id", "pc_id"])?.or(None);
@@ -443,6 +449,12 @@ pub fn validate_create(body: &Map<String, Value>) -> Option<ValidatedCreate> {
             Payload::Whisper { text, character_id }
         }
         Kind::SecretRoll => {
+            if !to_gm {
+                return None;
+            }
+            if target_user_id.is_some() {
+                return None;
+            }
             let notation = match body.get("notation").and_then(Value::as_str) {
                 Some(text) => text.trim().to_string(),
                 None => return None,
@@ -461,6 +473,9 @@ pub fn validate_create(body: &Map<String, Value>) -> Option<ValidatedCreate> {
             Payload::SecretRoll { notation, label, character_id }
         }
         Kind::Trade => {
+            if to_gm {
+                return None;
+            }
             let from_character_id = positive_i64(body, &["from_character_id", "from_pc_id"])?.or(None);
             let to_character_id = positive_i64(body, &["to_character_id", "to_pc_id"])?.or(None);
             if from_character_id.is_none() && to_character_id.is_none() {
@@ -503,6 +518,7 @@ pub fn validate_create(body: &Map<String, Value>) -> Option<ValidatedCreate> {
         world_revision,
         group_revision,
         combat_revision,
+        allow_queued,
         target_user_id,
         to_gm,
         party_id,
@@ -769,6 +785,33 @@ fn target_in_world_and_group(db: &Connection, world_id: i64, actor_group: Option
         (Some(_), None) => true,
         (None, _) => false,
     }
+}
+
+pub fn gm_present(db: &Connection, world_id: i64, group: Option<i64>) -> bool {
+    let ids = gm_user_ids(db, world_id);
+    let threshold = orm::stamp_after(-(PRESENCE_SECONDS as i64));
+    for gm_id in ids {
+        let row: Option<(String, Option<i64>, i64)> = db.query_row(
+            "SELECT status, group_id,
+                    CASE WHEN updated_at >= ?3 THEN 1 ELSE 0 END
+             FROM main.direct_interaction_presence
+             WHERE world_id = ?1 AND user_id = ?2",
+            params![world_id, gm_id, threshold],
+            |r| Ok((r.get::<_, String>(0)?, r.get::<_, Option<i64>>(1)?, r.get::<_, i64>(2)?)),
+        ).ok();
+        if let Some((status, gm_group, recent)) = row {
+            let recent = recent != 0;
+            if status == "online"
+                && recent
+                && (group.is_none()
+                    || gm_group.is_none()
+                    || gm_group == group)
+            {
+                return true;
+            }
+        }
+    }
+    false
 }
 
 fn gm_user_ids(db: &Connection, world_id: i64) -> Vec<i64> {
@@ -1294,6 +1337,22 @@ fn create_blocking(db: &Connection, cfg: &Config, actor: &writes::Actor,
             return Some(detail(StatusCode::BAD_REQUEST, "Kind does not match this route"));
         }
     }
+    // Replay/reuse checks run before full payload validation so an operation
+    // ID cannot be reassigned to a different kind or route and return 400.
+    if let Some(operation_id) = operation_id_from(&map) {
+        let replay_kind: Option<String> = db.query_row(
+            "SELECT kind FROM main.direct_interactions
+             WHERE world_id = ?1 AND operation_id = ?2",
+            params![actor.world_id, operation_id],
+            |r| r.get(0),
+        ).ok();
+        if let Some(stored_kind) = replay_kind {
+            let sent_kind = map.get("kind").and_then(Value::as_str).unwrap_or("");
+            if sent_kind != stored_kind {
+                return Some(detail(StatusCode::CONFLICT, "Operation id was reused for another direct interaction"));
+            }
+        }
+    }
     let validated = match validate_create(&map) {
         Some(v) => v,
         None => return Some(detail(StatusCode::BAD_REQUEST, "Invalid direct interaction payload")),
@@ -1363,6 +1422,9 @@ fn create_blocking(db: &Connection, cfg: &Config, actor: &writes::Actor,
     if validated.to_gm {
         target_user_id = None;
     } else if let Some(target) = target_user_id {
+        if target == actor.user_id && !gm {
+            return Some(detail(StatusCode::BAD_REQUEST, "You cannot send a direct interaction to yourself"));
+        }
         if !target_in_world_and_group(db, actor.world_id, group, target) {
             return Some(detail(StatusCode::FORBIDDEN, "Target user is not in this world and group"));
         }
@@ -1511,12 +1573,32 @@ fn create_blocking(db: &Connection, cfg: &Config, actor: &writes::Actor,
         Payload::Trade { .. } => {}
     }
 
+    let gm_available = validated.to_gm && !gm && gm_present(db, actor.world_id, group);
+    let mut gm_queue = validated.to_gm;
+    if validated.to_gm {
+        match validated.kind {
+            Kind::SecretRoll => {
+                if !gm_available && !gm {
+                    return Some(detail(StatusCode::CONFLICT, "GM is not present for a secret roll"));
+                }
+            }
+            Kind::Whisper => {
+                if gm_available {
+                    gm_queue = false;
+                } else if !validated.allow_queued {
+                    return Some(detail(StatusCode::CONFLICT, "GM is not present; queue explicitly to allow later delivery"));
+                }
+            }
+            Kind::Trade => {
+                return Some(detail(StatusCode::BAD_REQUEST, "Trade interactions do not use GM queue"));
+            }
+        }
+    }
     let status = match validated.kind {
-        Kind::Whisper => if validated.to_gm { Status::Queued } else { Status::Pending },
-        Kind::Trade => if validated.to_gm { Status::Queued } else { Status::Pending },
-        Kind::SecretRoll => if validated.to_gm { Status::Queued } else { Status::Delivered },
+        Kind::Whisper => if gm_queue { Status::Queued } else if validated.to_gm { Status::Delivered } else { Status::Pending },
+        Kind::Trade => Status::Pending,
+        Kind::SecretRoll => if gm_queue { Status::Queued } else if validated.to_gm { Status::Delivered } else { Status::Delivered },
     };
-    let gm_queue = validated.to_gm;
     let body_text = nd_render::py_dumps(&body_for_db);
 
     let tx = match db.unchecked_transaction() {

@@ -94,7 +94,7 @@ fn sse_private(id: &Value, result: &str) -> Response<Body> {
 
 fn direct_tool_definitions() -> Vec<Value> {
     vec![
-        json!({"name":"send_direct_whisper","description":"Send a private fixed-kind whisper to one player or the GM queue","inputSchema":{"type":"object","required":["world_id","text","operation_id"],"properties":{"world_id":{"type":"integer"},"target_user_id":{"type":"integer"},"to_gm":{"type":"boolean"},"text":{"type":"string","maxLength":2000},"party_id":{"type":"integer"},"character_id":{"type":"integer"},"operation_id":{"type":"string","maxLength":96}}}}),
+        json!({"name":"send_direct_whisper","description":"Send a private fixed-kind whisper to one player or the GM queue","inputSchema":{"type":"object","required":["world_id","text","operation_id"],"properties":{"world_id":{"type":"integer"},"target_user_id":{"type":"integer"},"to_gm":{"type":"boolean"},"allow_queued":{"type":"boolean"},"text":{"type":"string","maxLength":2000},"party_id":{"type":"integer"},"character_id":{"type":"integer"},"operation_id":{"type":"string","maxLength":96}}}}),
         json!({"name":"send_direct_trade","description":"Propose a fixed-kind atomic party equipment trade","inputSchema":{"type":"object","required":["world_id","target_user_id","party_id","from_character_id","to_character_id","offered_items","requested_items","operation_id"],"properties":{"world_id":{"type":"integer"},"target_user_id":{"type":"integer"},"party_id":{"type":"integer"},"from_character_id":{"type":"integer"},"to_character_id":{"type":"integer"},"offered_items":{"type":"array","maxItems":32},"requested_items":{"type":"array","maxItems":32},"operation_id":{"type":"string","maxLength":96},"revision":{"type":"integer","minimum":0}}}}),
         json!({"name":"send_secret_roll","description":"Roll private dice without adding them to public dice history","inputSchema":{"type":"object","required":["world_id","notation","operation_id"],"properties":{"world_id":{"type":"integer"},"target_user_id":{"type":"integer"},"to_gm":{"type":"boolean"},"notation":{"type":"string","maxLength":120},"label":{"type":"string","maxLength":80},"character_id":{"type":"integer"},"party_id":{"type":"integer"},"operation_id":{"type":"string","maxLength":96},"revision":{"type":"integer","minimum":0}}}}),
         json!({"name":"list_direct_interactions","description":"List private interactions visible to this token","inputSchema":{"type":"object","required":["world_id"],"properties":{"world_id":{"type":"integer"}}}}),
@@ -586,6 +586,14 @@ fn send_direct_whisper(db: &Connection, user: User, a: &Map<String, Value>) -> T
     if !to_gm && target.is_none_or(|id| !direct_target_ok(db, wid, id)) {
         return Err("Target user is not in this world".into());
     }
+    if target == Some(user.id) {
+        return Err("You cannot send a direct interaction to yourself".into());
+    }
+    if target == Some(user.id) {
+        return Err("You cannot send a direct interaction to yourself".into());
+    }
+    let allow_queued = a.get("allow_queued").and_then(Value::as_bool).unwrap_or(false);
+    let gm_available = to_gm && (user.gm || crate::direct_interactions::gm_present(db, wid, None));
     let text = match a.get("text").and_then(Value::as_str) {
         Some(t) => t.trim(),
         None => return Err("text is required".into()),
@@ -597,6 +605,7 @@ fn send_direct_whisper(db: &Connection, user: User, a: &Map<String, Value>) -> T
         Some(op) if crate::direct_interactions::validate_operation_id(op) => op,
         _ => return Err("operation_id is required and invalid".into()),
     };
+    let allow_queued = a.get("allow_queued").and_then(Value::as_bool).unwrap_or(false);
     let party_id = a.get("party_id").and_then(Value::as_i64).filter(|v| *v > 0);
     if let Some(party_id) = party_id {
         if db.query_row("SELECT 1 FROM main.parties WHERE id = ?1 AND world_id = ?2", [party_id, wid], |_| Ok(())).is_err() {
@@ -653,7 +662,12 @@ fn send_direct_whisper(db: &Connection, user: User, a: &Map<String, Value>) -> T
     } else {
         vec![]
     };
-    let status = if to_gm { "queued" } else { "pending" };
+    let gm_available = to_gm && crate::direct_interactions::gm_present(db, wid, None);
+    let status = if to_gm {
+        if gm_available { "delivered" }
+        else if allow_queued { "queued" }
+        else { return Err("GM is not present; set allow_queued true to queue".into()) }
+    } else { "pending" };
     let tx = match db.unchecked_transaction() { Ok(tx) => tx, Err(_) => return Err("Could not start direct interaction".into()) };
     tx.execute(
         "INSERT INTO main.direct_interactions
@@ -705,8 +719,14 @@ fn send_secret_roll(db: &Connection, user: User, a: &Map<String, Value>) -> Tool
     try_some!(direct_world_ok(db, user, wid));
     let to_gm = a.get("to_gm").and_then(Value::as_bool).unwrap_or(false);
     let target = a.get("target_user_id").and_then(Value::as_i64).filter(|v| *v > 0);
-    if !to_gm && target.is_none_or(|id| !direct_target_ok(db, wid, id)) {
-        return Err("Target user is not in this world".into());
+    if !to_gm {
+        return Err("Secret rolls are GM-private; set to_gm true".into());
+    }
+    if target.is_some() {
+        return Err("Secret rolls are GM-private and cannot be sent to another player".into());
+    }
+    if to_gm && !user.gm && !crate::direct_interactions::gm_present(db, wid, None) {
+        return Err("GM is not present for a secret roll".into());
     }
     let notation = match a.get("notation").and_then(Value::as_str) { Some(v) => v.trim(), None => return Err("notation is required".into()) };
     let label = a.get("label").and_then(Value::as_str).unwrap_or("").trim().to_string();
@@ -755,7 +775,7 @@ fn send_secret_roll(db: &Connection, user: User, a: &Map<String, Value>) -> Tool
         object.insert("total".into(), json!(rolled.total));
         object.insert("audience".into(), json!("private"));
     }
-    let status = if to_gm { "queued" } else { "delivered" };
+    let status = "delivered";
     let tx = db.unchecked_transaction().ok();
     let tx = match tx { Some(tx) => tx, None => return Err("Could not start secret roll".into()) };
     tx.execute(

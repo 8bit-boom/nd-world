@@ -202,6 +202,7 @@
         text: whisper.elements.text.value.trim(),
       };
       if (whisper.elements.to_gm.checked) body.to_gm = true;
+      if (whisper.elements.allow_queued.checked) body.allow_queued = true;
       else if (target) body.target_user_id = target;
       else throw new Error('Choose a target or GM queue');
       await request('POST', '/api/direct-interactions/whisper', body);
@@ -217,17 +218,14 @@
     event.preventDefault();
     try {
       clearError();
-      var target = positiveId(secret, 'target_user_id', false);
       var body = {
         kind: 'secret_roll',
         operation_id: operationId('secret-roll'),
         revision: 0,
         notation: secret.elements.notation.value.trim(),
         label: secret.elements.label.value.trim(),
+        to_gm: true,
       };
-      if (secret.elements.to_gm.checked) body.to_gm = true;
-      else if (target) body.target_user_id = target;
-      else throw new Error('Choose a target or GM queue');
       await request('POST', '/api/direct-interactions/secret-roll', body);
       await refresh();
     } catch (e) {

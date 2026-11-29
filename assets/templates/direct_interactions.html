@@ -19,10 +19,7 @@
   <section style="display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:.8rem;margin-bottom:.8rem">
     <form id="di-whisper-form" style="background:var(--bg2);border:1px solid var(--border);border-radius:6px;padding:.9rem">
       <h2 style="color:var(--neon);font-size:.95rem;margin:0 0 .7rem">Whisper</h2>
-      <label>Target user ID
-        <input name="target_user_id" inputmode="numeric" pattern="[0-9]*" placeholder="Leave blank for GM" autocomplete="off"/>
-      </label>
-      <label><input name="to_gm" type="checkbox"/> Send to GM queue</label>
+      <label><input name="allow_queued" type="checkbox"/> Queue if GM is absent</label>
       <label>Message
         <textarea name="text" maxlength="2000" rows="3" required></textarea>
       </label>
