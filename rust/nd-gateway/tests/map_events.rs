@@ -150,3 +150,134 @@ async fn a_player_runs_a_gm_authored_event_with_reach_ownership_replay_and_items
     assert_eq!(status, StatusCode::OK);
     assert!(cleared["flags"].as_object().unwrap().is_empty());
 }
+
+#[tokio::test]
+async fn touch_traps_show_hide_log_counters_and_floor_teleport() {
+    let dir = tempfile::tempdir().unwrap();
+    let repo = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    std::env::set_var("ND_PYTHON_FREE", "1");
+    std::env::set_var("GM_EMAIL", "gm@example.test");
+    std::env::set_var("GM_PASSWORD", "isolated-test-password");
+    let cfg = nd_gateway::Config {
+        listen: "127.0.0.1:8000".into(),
+        static_dir: repo.join("static"),
+        templates_dir: repo.join("assets/templates"),
+        accel_root: dir.path().to_path_buf(),
+        db_path: dir.path().join("touch.db"),
+        accel_token: String::new(),
+        trust_proxy: false,
+        rust_routes: ["login", "dice_roll", "live", "pages", "writes", "ai", "mcp", "fans", "auth"].iter().map(|s| s.to_string()).collect(),
+        secret_key: Some("isolated-touch-key".into()),
+    };
+    nd_gateway::startup::init_db(&cfg);
+    let db = rusqlite::Connection::open(&cfg.db_path).unwrap();
+    db.execute("INSERT INTO users (id, email, password_hash, display_name, is_gm, session_version, totp_enabled) VALUES (50, 'p@example.test', 'x', 'Pia', 0, 0, 0)", []).unwrap();
+    db.execute("INSERT INTO world_memberships (world_id, user_id, role) VALUES (1, 50, 'player')", []).unwrap();
+    db.execute("INSERT INTO player_characters (id, world_id, name, owner_user_id, equipment_json) VALUES (10, 1, 'Pia the Bold', 50, '[]')", []).unwrap();
+    let pc_at = |x: f64, y: f64| json!({"id": "pc10", "type": "token", "pc_id": 10, "x": x, "y": y, "r": 20.0});
+    let ground = |pc: Value| json!([
+        {"id": "trap", "type": "pin", "x": 800.0, "y": 800.0, "hidden": true},
+        {"id": "chest", "type": "pin", "x": 300.0, "y": 900.0, "hidden": true, "label": "Chest"},
+        {"id": "stairs", "type": "pin", "x": 100.0, "y": 100.0, "label": "Stairs"},
+        pc,
+    ]);
+    db.execute("INSERT INTO schematics (world_id, name, slug, is_html, canvas_width, canvas_height, canvas_bg, elements_json, grid_type, grid_config_json)
+                VALUES (1, 'Ground', 'ground', 0, 2000, 1500, 'dark', ?1, 'none', '{}')", [ground(pc_at(100.0, 140.0)).to_string()]).unwrap();
+    db.execute("INSERT INTO schematics (world_id, name, slug, is_html, canvas_width, canvas_height, canvas_bg, elements_json, grid_type, grid_config_json)
+                VALUES (1, 'Upper', 'upper', 0, 2000, 1500, 'dark', '[]', 'none', '{}')", []).unwrap();
+    let gid: i64 = db.query_row("SELECT id FROM schematics WHERE slug = 'ground'", [], |r| r.get(0)).unwrap();
+    let uid: i64 = db.query_row("SELECT id FROM schematics WHERE slug = 'upper'", [], |r| r.get(0)).unwrap();
+    db.execute("INSERT INTO schematic_floors (schematic_id, world_id, group_id, floor_order, label) VALUES (?1, 1, 'ground', 1, 'Ground')", [gid]).unwrap();
+    db.execute("INSERT INTO schematic_floors (schematic_id, world_id, group_id, floor_order, label) VALUES (?1, 1, 'ground', 2, 'Upper')", [uid]).unwrap();
+    // Moving the player's token changes only the token: what an event did to the map (show chest) must survive.
+    let set_ground = |pc: Value| {
+        let db = rusqlite::Connection::open(&cfg.db_path).unwrap();
+        let raw: String = db.query_row("SELECT elements_json FROM schematics WHERE id = ?1", [gid], |r| r.get(0)).unwrap();
+        let mut elements: Vec<Value> = serde_json::from_str(&raw).unwrap();
+        elements.retain(|e| e["pc_id"] != 10);
+        elements.push(pc);
+        db.execute("UPDATE schematics SET elements_json = ?1 WHERE id = ?2", rusqlite::params![Value::Array(elements).to_string(), gid]).unwrap();
+    };
+
+    let app = nd_gateway::router(std::sync::Arc::new(cfg.clone()));
+    let login = Request::builder().method("POST").uri("/api/login").header(header::CONTENT_TYPE, "application/json")
+        .body(Body::from(r#"{"email":"gm@example.test","password":"isolated-test-password"}"#)).unwrap();
+    let resp = app.clone().oneshot(login).await.unwrap();
+    let gm = resp.headers().get(header::SET_COOKIE).unwrap().to_str().unwrap().split(';').next().unwrap().to_string();
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs();
+    let player = format!("session={}", nd_gateway::session::sign(r#"{"user_id":50,"session_version":0}"#, "isolated-touch-key", now));
+    let base = "/api/maps/schematic/ground";
+
+    // A script that uses the new steps is checked like any other.
+    let trap = "page\nlog Pia tripped the wire\nadd traps\nshow chest\nsay Click! Something clicked open nearby.\n\npage if flag:traps>=1\nsay The wire is already cut.";
+    let (status, _) = call(&app, "POST", &format!("{base}/events/trap"), &gm, json!({"script": trap, "trigger": "touch"})).await;
+    assert_eq!(status, StatusCode::OK);
+    let (status, _) = call(&app, "POST", &format!("{base}/events/chest"), &gm, json!({"script": "say Chest: Locked tight."})).await;
+    assert_eq!(status, StatusCode::OK);
+    let (status, _) = call(&app, "POST", &format!("{base}/events/stairs"), &gm, json!({"script": "teleport upper 300 300"})).await;
+    assert_eq!(status, StatusCode::OK);
+    let (status, _) = call(&app, "POST", &format!("{base}/events/trap"), &gm, json!({"script": "say x", "trigger": "bogus"})).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+
+    // The trap is a secret: not offered to the player, and clicking is no way to spring it.
+    let (_, targets) = call(&app, "GET", &format!("{base}/event-targets"), &player, Value::Null).await;
+    let ids: Vec<&str> = targets["targets"].as_array().unwrap().iter().map(|t| t["element_id"].as_str().unwrap()).collect();
+    assert_eq!(ids, ["stairs"], "no trap, and the chest is still hidden: {targets}");
+    let (status, _) = call(&app, "POST", &format!("{base}/events/trap/start"), &player, json!({"character_id": 10})).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+
+    // Far from the trap: nothing happens. Walk into it: it springs once, and not again while standing there.
+    let (_, none) = call(&app, "POST", &format!("{base}/events/touch"), &player, json!({"character_id": 10})).await;
+    assert_eq!(none["triggered"], false);
+    set_ground(pc_at(790.0, 800.0));
+    let (status, hit) = call(&app, "POST", &format!("{base}/events/touch"), &player, json!({"character_id": 10})).await;
+    assert_eq!(status, StatusCode::OK, "{hit}");
+    assert_eq!(hit["type"], "say", "{hit}");
+    assert!(hit["text"].as_str().unwrap().contains("Click"));
+    let (_, again) = call(&app, "POST", &format!("{base}/events/touch"), &player, json!({"character_id": 10})).await;
+    assert_eq!(again["triggered"], false, "still standing on it");
+    // Away and back: the second page (flag traps>=1) runs.
+    set_ground(pc_at(100.0, 140.0));
+    call(&app, "POST", &format!("{base}/events/touch"), &player, json!({"character_id": 10})).await;
+    set_ground(pc_at(795.0, 805.0));
+    let (_, second) = call(&app, "POST", &format!("{base}/events/touch"), &player, json!({"character_id": 10})).await;
+    assert!(second["text"].as_str().unwrap().contains("already cut"), "{second}");
+    // Someone else's character cannot be walked into a trap.
+    let (status, _) = call(&app, "POST", &format!("{base}/events/touch"), &player, json!({"character_id": 999})).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+
+    // Its effects: the log (GM only), the counter, the chest now visible.
+    let (_, listing) = call(&app, "GET", &format!("{base}/events"), &gm, Value::Null).await;
+    assert_eq!(listing["flags"]["traps"], 1);
+    assert_eq!(listing["log"][0]["text"], "Pia tripped the wire");
+    assert_eq!(listing["log"][0]["character"], "Pia the Bold");
+    let (_, targets) = call(&app, "GET", &format!("{base}/event-targets"), &player, Value::Null).await;
+    let ids: Vec<&str> = targets["targets"].as_array().unwrap().iter().map(|t| t["element_id"].as_str().unwrap()).collect();
+    assert_eq!(ids, ["chest", "stairs"], "{targets}");
+
+    // Teleport: refused during a fight, otherwise the token changes floors.
+    set_ground(pc_at(100.0, 140.0));
+    {
+        // Only the "a fight is on" flag matters here, so skip the check that the combat row exists.
+        let db = rusqlite::Connection::open(&cfg.db_path).unwrap();
+        db.execute_batch("PRAGMA foreign_keys = OFF").unwrap();
+        db.execute("UPDATE schematics SET combat_session_id = 1 WHERE id = ?1", [gid]).unwrap();
+    }
+    let (status, blocked) = call(&app, "POST", &format!("{base}/events/stairs/start"), &player, json!({"character_id": 10})).await;
+    assert_eq!(status, StatusCode::OK, "{blocked}");
+    assert!(blocked["transition"].is_null());
+    assert!(blocked["notes"][0].as_str().unwrap().contains("fight"), "{blocked}");
+    rusqlite::Connection::open(&cfg.db_path).unwrap().execute("UPDATE schematics SET combat_session_id = NULL WHERE id = ?1", [gid]).unwrap();
+    let (status, moved) = call(&app, "POST", &format!("{base}/events/stairs/start"), &player, json!({"character_id": 10})).await;
+    assert_eq!(status, StatusCode::OK, "{moved}");
+    assert_eq!(moved["type"], "end");
+    assert_eq!(moved["transition"]["slug"], "upper");
+    let db = rusqlite::Connection::open(&cfg.db_path).unwrap();
+    let load = |id: i64| -> Vec<Value> {
+        serde_json::from_str(&db.query_row("SELECT elements_json FROM schematics WHERE id = ?1", [id], |r| r.get::<_, String>(0)).unwrap()).unwrap()
+    };
+    assert!(!load(gid).iter().any(|e| e["pc_id"] == 10), "left the ground floor");
+    let upper = load(uid);
+    let token = upper.iter().find(|e| e["pc_id"] == 10).expect("arrived upstairs");
+    assert_eq!((token["x"].as_f64(), token["y"].as_f64()), (Some(300.0), Some(300.0)));
+}

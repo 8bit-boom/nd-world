@@ -34,15 +34,29 @@ say Guard: Back again? Make it quick.
 | `choice prompt` | Then indented `option label [if conditions]` lines (up to 8), each with its own steps. Options whose condition fails are not shown. |
 | `check d20+2 vs 12 Label` | Rolls the dice notation (the normal dice grammar) against the difficulty, shows the roll, then runs the indented `success` or `failure` block. |
 | `set flag` / `set flag=3` | A flag on this map (`a-z 0-9 _`). |
+| `add counter` / `add counter=-2` | A counter: adds to a flag (default 1). Test it with `flag:counter>=3` (also `<=`, `>`, `<`). |
+| `show id` / `hide id` | Reveals or hides another element of this map by its id (shown under the Events panel): a stash, a door, a monster. Players see it appear on their next refresh. |
+| `teleport map-slug x y` | Moves the acting character's token to another floor of this map group (the floors of **Add floor**). Refused, with a reason shown, while either map is in a fight. The player's view follows. |
+| `log text` | A line in the GM's event log (Events panel), with who did it. The last 200 per map are kept. |
 | `give Item [xN]` / `take Item [xN]` | Moves items on the player's own character. `take` of something they do not have just says so. |
 | `end` | Stops. |
 
 Conditions (`page if ...`, `option ... if ...`, joined with `and`): `flag:name`, `!flag:name`, `flag:name=3`,
-`has:Item name`. Pages are tried **last to first** and the last whose conditions hold runs, so put the default page
+`flag:name>=3` (also `<=`, `>`, `<`), `has:Item name`. Pages are tried **last to first** and the last whose conditions hold runs, so put the default page
 first. Indent with two spaces; `#` starts a comment line. Limits: 400 steps, 12 pages, 600 characters a line,
 nesting 6 deep, 16 KB.
 
 Flags belong to the map and are listed (with a **clear** button) under the Events panel.
+
+## Triggers
+
+Each event starts **when a player clicks the gold !** (the default) or **when a player walks up** (a secret trigger,
+for traps, tripwires and "you enter the throne room" moments). Pick it under **Starts when** in the Events panel.
+
+A walk-up trigger is judged by the server, never the browser: players are not told where the triggers are, and a
+hidden element can carry one. After the player's own token moves, the page asks the server "did that trip anything?";
+the answer is only the event itself. It springs once per entry (walk out of its reach and back in to spring it again) and
+only when one of its pages applies, so a one-time trap is a page with a `flag:` condition that follows the first.
 
 ## What the server enforces
 
@@ -60,13 +74,14 @@ Flags belong to the map and are listed (with a **clear** button) under the Event
 
 `GET /api/maps/schematic/{slug}/events` (GM), `GET .../event-targets`, `POST .../events/{element}` (GM, `{script}`),
 `POST .../events/{element}/delete` (GM), `POST .../events/{element}/start` (`{character_id}`),
-`POST .../events/session/{id}/advance` (`{seq, choice?}`), `POST .../events/flags/reset` (GM, `{flag?}`).
+`POST .../events/session/{id}/advance` (`{seq, choice?}`), `POST .../events/touch` (`{character_id}`, after a move),
+`POST .../events/flags/reset` (GM, `{flag?}`).
 
 Code: `rust/nd-gateway/src/map_events.rs` (parser, compiler, interpreter), `map_events_api.rs` (routes), tables in
-`startup.rs` (`map_events`, `map_event_flags`, `map_event_sessions`); UI in `static/js/map-events.js` (players) and
+`startup.rs` (`map_events`, `map_event_flags`, `map_event_sessions`, `map_event_touch`, `map_event_log`); UI in `static/js/map-events.js` (players) and
 `static/js/map-events-editor.js` (GM). Tests: unit tests in `map_events.rs`, `rust/nd-gateway/tests/map_events.rs`.
 
 ## Next
 
-Touch and region triggers, moving to another floor, opening or locking doors, starting an encounter, a whisper to the GM,
-shops, and authoring in the Map Maker studio (the nd-cartographer repo) once the format settles.
+Region triggers (a whole room), opening and locking doors, starting an encounter, a whisper to the GM, shops and
+quest hooks, and authoring in the Map Maker studio (the nd-cartographer repo) once the format settles.

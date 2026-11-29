@@ -345,7 +345,7 @@ pub(crate) fn ensure_scene_rev(db: &rusqlite::Connection) -> Result<bool, String
 /// Map events (`map_events`): the GM's scripts, the flags they set on a map, and the open conversations.
 pub(crate) fn ensure_map_events(db: &rusqlite::Connection) -> Result<bool, String> {
     let before: i64 = db.query_row(
-        "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name IN ('map_events','map_event_flags','map_event_sessions')",
+        "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name IN ('map_events','map_event_flags','map_event_sessions','map_event_touch','map_event_log')",
         [], |r| r.get(0),
     ).map_err(|e| e.to_string())?;
     db.execute_batch(
@@ -381,9 +381,27 @@ pub(crate) fn ensure_map_events(db: &rusqlite::Connection) -> Result<bool, Strin
             last_json TEXT NOT NULL DEFAULT '{}',
             created_at INTEGER NOT NULL DEFAULT 0
         );
-        CREATE INDEX IF NOT EXISTS ix_map_event_sessions_scene ON map_event_sessions(schematic_id, element_id);",
+        CREATE INDEX IF NOT EXISTS ix_map_event_sessions_scene ON map_event_sessions(schematic_id, element_id);
+        CREATE TABLE IF NOT EXISTS map_event_touch (
+            schematic_id INTEGER NOT NULL,
+            element_id TEXT NOT NULL,
+            character_id INTEGER NOT NULL,
+            inside INTEGER NOT NULL DEFAULT 0,
+            PRIMARY KEY (schematic_id, element_id, character_id)
+        );
+        CREATE TABLE IF NOT EXISTS map_event_log (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            world_id INTEGER NOT NULL,
+            schematic_id INTEGER NOT NULL,
+            element_id TEXT NOT NULL,
+            user_id INTEGER,
+            character_id INTEGER,
+            text TEXT NOT NULL,
+            created_at INTEGER NOT NULL DEFAULT 0
+        );
+        CREATE INDEX IF NOT EXISTS ix_map_event_log_scene ON map_event_log(schematic_id, id);",
     ).map_err(|e| e.to_string())?;
-    Ok(before < 3)
+    Ok(before < 5)
 }
 
 pub(crate) fn ensure_schematic_physics(db: &rusqlite::Connection) -> Result<bool, String> {

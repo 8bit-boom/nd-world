@@ -16,6 +16,9 @@
   var saveBtn = document.getElementById('events-save');
   var delBtn = document.getElementById('events-delete');
   var flagsEl = document.getElementById('events-flags');
+  var triggerEl = document.getElementById('events-trigger');
+  var logEl = document.getElementById('events-log');
+  var triggers = {};    // element id -> 'action' | 'touch'
   var current = null;   // the selected element id
   var saved = {};       // element id -> saved script
 
@@ -35,8 +38,10 @@
     api('GET', '/events').then(function (res) {
       if (!res.ok) { say('Could not load events', true); return; }
       saved = {};
-      (res.data.events || []).forEach(function (e) { saved[e.element_id] = e.script; });
+      triggers = {};
+      (res.data.events || []).forEach(function (e) { saved[e.element_id] = e.script; triggers[e.element_id] = e.trigger; });
       showFlags(res.data.flags || {});
+      showLog(res.data.log || []);
       fill();
     }).catch(function () { say('Could not load events', true); });
   }
@@ -58,11 +63,24 @@
     });
   }
 
+  function showLog(entries) {
+    logEl.textContent = '';
+    if (!entries.length) { logEl.textContent = 'Nothing logged yet.'; return; }
+    entries.forEach(function (e) {
+      var row = document.createElement('div');
+      var when = new Date(e.at * 1000);
+      row.textContent = when.toLocaleTimeString() + ' ' + (e.character || e.user || '?') + ': ' + e.text;
+      logEl.appendChild(row);
+    });
+  }
+
   function fill() {
     var has = current != null;
     area.disabled = !has; saveBtn.disabled = !has; delBtn.disabled = !has || saved[current] === undefined;
-    who.textContent = has ? 'Element: ' + current : 'Select one element on the map to give it an event.';
+    who.textContent = has ? 'Element id: ' + current + ' (use it in show / hide)' : 'Select one element on the map to give it an event.';
     area.value = has && saved[current] !== undefined ? saved[current] : '';
+    triggerEl.disabled = !has;
+    triggerEl.value = has && triggers[current] ? triggers[current] : 'action';
   }
 
   header.addEventListener('click', function () {
@@ -75,9 +93,9 @@
   saveBtn.addEventListener('click', function () {
     if (current == null) return;
     saveBtn.disabled = true;
-    api('POST', '/events/' + encodeURIComponent(current), { script: area.value, trigger: 'action' }).then(function (res) {
+    api('POST', '/events/' + encodeURIComponent(current), { script: area.value, trigger: triggerEl.value }).then(function (res) {
       saveBtn.disabled = false;
-      if (res.ok) { saved[current] = area.value; say('Saved (' + (res.data.pages || 1) + ' page' + (res.data.pages === 1 ? '' : 's') + ').'); fill(); }
+      if (res.ok) { saved[current] = area.value; triggers[current] = triggerEl.value; say('Saved (' + (res.data.pages || 1) + ' page' + (res.data.pages === 1 ? '' : 's') + ').'); fill(); }
       else if (res.status === 404 && /not on this map/.test(res.data.detail || '')) say('Save the map first, then add the event.', true);
       else say(res.data.detail || 'Could not save', true);
     }).catch(function () { saveBtn.disabled = false; say('Could not save', true); });

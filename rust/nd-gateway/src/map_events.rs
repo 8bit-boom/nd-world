@@ -50,6 +50,8 @@ pub enum Cond {
     Flag { name: String, eq: Option<i64>, not: bool },
     /// `has:Item name`: the character carries at least one.
     Has { item: String },
+    /// `flag:name>=3` (also `<=`, `>`, `<`).
+    Compare { name: String, op: String, value: i64 },
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -69,7 +71,25 @@ pub enum Op {
     Set { flag: String, value: i64 },
     Give { item: String, qty: i64 },
     Take { item: String, qty: i64 },
+    /// `add flag` / `add flag=-2`: a counter.
+    Add { flag: String, delta: i64 },
+    /// `show id` / `hide id`: reveal or hide another element of this map (a stash, a door, a monster).
+    Show { element: String },
+    Hide { element: String },
+    /// `teleport slug x y`: move the acting character's token to another floor of this map group.
+    Teleport { slug: String, x: f64, y: f64 },
+    /// `log text`: a line for the GM's event log.
+    Log { text: String },
     End,
+}
+
+/// What a run asks the server to do beyond flags and items; the server checks and applies each.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Effect {
+    Show(String),
+    Hide(String),
+    Teleport { slug: String, x: f64, y: f64 },
+    Log(String),
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -99,6 +119,11 @@ enum Node {
     Set(String, i64),
     Give(String, i64),
     Take(String, i64),
+    Add(String, i64),
+    Show(String),
+    Hide(String),
+    Teleport(String, f64, f64),
+    Log(String),
     End,
 }
 
@@ -128,6 +153,14 @@ fn flag_name(no: usize, s: &str) -> Result<String, String> {
     Ok(s.to_string())
 }
 
+fn element_id(no: usize, s: &str) -> Result<String, String> {
+    let s = s.trim();
+    if s.is_empty() || s.len() > 64 || !s.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_') {
+        return err(no, "an element id is 1-64 characters: letters, digits, - and _ (the editor shows it under Events)");
+    }
+    Ok(s.to_string())
+}
+
 fn parse_conds(no: usize, src: &str) -> Result<Vec<Cond>, String> {
     let mut out = Vec::new();
     for part in src.split(" and ") {
@@ -140,6 +173,17 @@ fn parse_conds(no: usize, src: &str) -> Result<Vec<Cond>, String> {
         } else if let Some(rest) = part.strip_prefix("!flag:") {
             out.push(Cond::Flag { name: flag_name(no, rest)?, eq: None, not: true });
         } else if let Some(rest) = part.strip_prefix("flag:") {
+            if let Some(pos) = rest.find(['<', '>']) {
+                let name = flag_name(no, &rest[..pos])?;
+                let tail = &rest[pos..];
+                let (op, num) = if let Some(n) = tail.strip_prefix(">=") { (">=", n) }
+                    else if let Some(n) = tail.strip_prefix("<=") { ("<=", n) }
+                    else if let Some(n) = tail.strip_prefix('>') { (">", n) }
+                    else { ("<", &tail[1..]) };
+                let value: i64 = num.trim().parse().map_err(|_| format!("line {no}: the number after {op} must be whole"))?;
+                out.push(Cond::Compare { name, op: op.to_string(), value });
+                continue;
+            }
             match rest.split_once('=') {
                 Some((name, value)) => {
                     let v: i64 = value.trim().parse().map_err(|_| format!("line {no}: flag value must be a whole number"))?;
@@ -148,7 +192,7 @@ fn parse_conds(no: usize, src: &str) -> Result<Vec<Cond>, String> {
                 None => out.push(Cond::Flag { name: flag_name(no, rest)?, eq: None, not: false }),
             }
         } else {
-            return err(no, "a condition is flag:name, !flag:name, flag:name=3 or has:Item (join with 'and')");
+            return err(no, "a condition is flag:name, !flag:name, flag:name=3, flag:name>=3 (also <=, >, <) or has:Item (join with 'and')");
         }
     }
     Ok(out)
@@ -330,10 +374,38 @@ fn parse_block(lines: &[Line], i: &mut usize, indent: usize, depth: usize, count
                 let (item, qty) = item_and_qty(no, rest)?;
                 nodes.push(Node::Take(item, qty));
             }
+            "add" => {
+                let (name, delta) = match rest.split_once('=') {
+                    Some((n, v)) => (n, v.trim().parse::<i64>().map_err(|_| format!("line {no}: the amount must be a whole number"))?),
+                    None => (rest, 1),
+                };
+                if delta.abs() > MAX_FLAG_VALUE {
+                    return err(no, "the amount is too large");
+                }
+                nodes.push(Node::Add(flag_name(no, name)?, delta));
+            }
+            "show" => nodes.push(Node::Show(element_id(no, rest)?)),
+            "hide" => nodes.push(Node::Hide(element_id(no, rest)?)),
+            "teleport" => {
+                let parts: Vec<&str> = rest.split_whitespace().collect();
+                if parts.len() != 3 {
+                    return err(no, "write: teleport <map slug> <x> <y>");
+                }
+                let slug = element_id(no, parts[0])?;
+                let (x, y): (f64, f64) = match (parts[1].parse(), parts[2].parse()) {
+                    (Ok(x), Ok(y)) => (x, y),
+                    _ => return err(no, "x and y must be numbers"),
+                };
+                if !(x.is_finite() && y.is_finite() && (0.0..=20000.0).contains(&x) && (0.0..=20000.0).contains(&y)) {
+                    return err(no, "x and y must be between 0 and 20000");
+                }
+                nodes.push(Node::Teleport(slug, x, y));
+            }
+            "log" => nodes.push(Node::Log(clean_text(no, rest, 200)?)),
             "end" => nodes.push(Node::End),
             "option" | "success" | "failure" => return err(no, &format!("'{kw}' belongs under a choice or a check")),
             "page" => return err(no, "'page' must start at the left edge"),
-            other => return err(no, &format!("unknown step '{other}' (say, choice, check, set, give, take, end)")),
+            other => return err(no, &format!("unknown step '{other}' (say, choice, check, set, add, give, take, show, hide, teleport, log, end)")),
         }
     }
     Ok(nodes)
@@ -346,6 +418,11 @@ fn compile(nodes: &[Node], ops: &mut Vec<Op>) -> Result<(), String> {
             Node::Set(flag, value) => ops.push(Op::Set { flag: flag.clone(), value: *value }),
             Node::Give(item, qty) => ops.push(Op::Give { item: item.clone(), qty: *qty }),
             Node::Take(item, qty) => ops.push(Op::Take { item: item.clone(), qty: *qty }),
+            Node::Add(flag, delta) => ops.push(Op::Add { flag: flag.clone(), delta: *delta }),
+            Node::Show(element) => ops.push(Op::Show { element: element.clone() }),
+            Node::Hide(element) => ops.push(Op::Hide { element: element.clone() }),
+            Node::Teleport(slug, x, y) => ops.push(Op::Teleport { slug: slug.clone(), x: *x, y: *y }),
+            Node::Log(text) => ops.push(Op::Log { text: text.clone() }),
             Node::End => ops.push(Op::End),
             Node::Choice(prompt, options) => {
                 let at = ops.len();
@@ -440,6 +517,8 @@ pub struct Ctx<'a> {
     pub flags: &'a mut BTreeMap<String, i64>,
     pub items: &'a mut Vec<Value>,
     pub has_character: bool,
+    /// Show / hide / teleport / log requests, applied by the server after the run.
+    pub effects: &'a mut Vec<Effect>,
     /// Rolls a dice notation to a total.
     pub roll: &'a mut dyn FnMut(&str) -> Option<i64>,
 }
@@ -463,6 +542,15 @@ pub fn cond_holds(cond: &Cond, flags: &BTreeMap<String, i64>, items: &[Value]) -
             }
         }
         Cond::Has { item } => item_count(items, item) > 0,
+        Cond::Compare { name, op, value } => {
+            let v = flags.get(name).copied().unwrap_or(0);
+            match op.as_str() {
+                ">=" => v >= *value,
+                "<=" => v <= *value,
+                ">" => v > *value,
+                _ => v < *value,
+            }
+        }
     }
 }
 
@@ -564,6 +652,27 @@ pub fn run(ops: &[Op], pc: &mut usize, ctx: &mut Ctx, started: bool, answer: Opt
                 ctx.flags.insert(flag.clone(), *value);
                 *pc += 1;
             }
+            Op::Add { flag, delta } => {
+                let v = ctx.flags.get(flag).copied().unwrap_or(0).saturating_add(*delta).clamp(-MAX_FLAG_VALUE, MAX_FLAG_VALUE);
+                ctx.flags.insert(flag.clone(), v);
+                *pc += 1;
+            }
+            Op::Show { element } => {
+                ctx.effects.push(Effect::Show(element.clone()));
+                *pc += 1;
+            }
+            Op::Hide { element } => {
+                ctx.effects.push(Effect::Hide(element.clone()));
+                *pc += 1;
+            }
+            Op::Teleport { slug, x, y } => {
+                ctx.effects.push(Effect::Teleport { slug: slug.clone(), x: *x, y: *y });
+                *pc += 1;
+            }
+            Op::Log { text } => {
+                ctx.effects.push(Effect::Log(text.clone()));
+                *pc += 1;
+            }
             Op::Give { item, qty } => {
                 if ctx.has_character {
                     add_items(ctx.items, item, *qty);
@@ -620,7 +729,8 @@ say Guard: Back again? Make it quick.
     fn step(program: &Program, page: usize, pc: &mut usize, started: bool, answer: Option<usize>, flags: &mut BTreeMap<String, i64>,
             items: &mut Vec<Value>, roll: i64) -> Result<(Stop, Vec<String>), String> {
         let mut r = move |_: &str| Some(roll);
-        let mut ctx = Ctx { flags, items, has_character: true, roll: &mut r };
+        let mut effects = Vec::new();
+        let mut ctx = Ctx { flags, items, has_character: true, effects: &mut effects, roll: &mut r };
         run(&program.pages[page].ops, pc, &mut ctx, started, answer)
     }
 
@@ -729,6 +839,46 @@ say Guard: Back again? Make it quick.
         assert!(matches!(&p.pages[0].ops[0], Op::Say { who: None, .. }));
         let p = parse_script("say Mira: Be careful").unwrap();
         assert!(matches!(&p.pages[0].ops[0], Op::Say { who: Some(w), .. } if w == "Mira"));
+    }
+
+    #[test]
+    fn counters_comparisons_and_effects() {
+        let program = parse_script("add visits\nadd visits\nadd gold=-5\nshow stash\nhide trap\nteleport upper-floor 340 210.5\nlog Found the key\nsay ok").unwrap();
+        let (mut flags, mut items) = (BTreeMap::new(), vec![]);
+        let mut effects = Vec::new();
+        let mut pc = 0;
+        let mut r = |_: &str| Some(1);
+        let mut ctx = Ctx { flags: &mut flags, items: &mut items, has_character: false, effects: &mut effects, roll: &mut r };
+        let (stop, _) = run(&program.pages[0].ops, &mut pc, &mut ctx, false, None).unwrap();
+        assert!(matches!(stop, Stop::Say { .. }));
+        assert_eq!(flags.get("visits"), Some(&2));
+        assert_eq!(flags.get("gold"), Some(&-5));
+        assert_eq!(effects, [
+            Effect::Show("stash".into()), Effect::Hide("trap".into()),
+            Effect::Teleport { slug: "upper-floor".into(), x: 340.0, y: 210.5 }, Effect::Log("Found the key".into()),
+        ]);
+        for (cond, want) in [("flag:visits>=2", true), ("flag:visits>2", false), ("flag:visits<=2", true), ("flag:gold<0", true), ("flag:visits<2", false)] {
+            let conds = parse_conds(1, cond).unwrap();
+            assert_eq!(conds.iter().all(|c| cond_holds(c, &flags, &[])), want, "{cond}");
+        }
+    }
+
+    #[test]
+    fn new_steps_reject_bad_input() {
+        for (src, want) in [
+            ("teleport upper 1", "line 1: write: teleport"),
+            ("teleport upper x y", "line 1: x and y must be numbers"),
+            ("teleport upper 99999 1", "line 1: x and y must be between"),
+            ("show bad id", "line 1: an element id is"),
+            ("hide ../x", "line 1: an element id is"),
+            ("add Bad", "line 1: a flag name is"),
+            ("add n=lots", "line 1: the amount must be a whole number"),
+            ("log", "line 1: text is empty"),
+            ("page if flag:n>=x\nsay hi", "line 1: the number after >= must be whole"),
+        ] {
+            let e = parse_script(src).unwrap_err();
+            assert!(e.contains(want), "{src:?} -> {e}");
+        }
     }
 
     #[test]

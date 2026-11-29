@@ -44,6 +44,7 @@ pub fn is_player_safe(method: &str, path: &str) -> bool {
         || (method == "GET" && m(re!(r"^/api/maps/schematic/[^/]+/event-targets$"), path))
         || (method == "POST" && m(re!(r"^/api/maps/schematic/[^/]+/events/[A-Za-z0-9_-]{1,64}/start$"), path))
         || (method == "POST" && m(re!(r"^/api/maps/schematic/[^/]+/events/session/[A-Za-z0-9_-]{1,64}/advance$"), path))
+        || (method == "POST" && m(re!(r"^/api/maps/schematic/[^/]+/events/touch$"), path))
     {
         return true;
     }

@@ -233,17 +233,28 @@
         <textarea id="events-script" rows="9" spellcheck="false" disabled style="width:100%;font-family:monospace;font-size:.72rem;background:var(--bg3,#222);color:var(--text,#eee);border:1px solid var(--border,#444);border-radius:4px"
           placeholder="say Guard: Halt! Who goes there?&#10;choice What do you do?&#10;  option Sneak past&#10;    check d20+2 vs 12 Stealth&#10;      success&#10;        say You slip by.&#10;      failure&#10;        say Guard: Hey!"></textarea>
         <div class="props-row">
+          <label>Starts when <select id="events-trigger" disabled>
+            <option value="action">a player clicks the !</option>
+            <option value="touch">a player walks up (secret trigger)</option>
+          </select></label>
+        </div>
+        <div class="props-row">
           <button type="button" class="props-mini" id="events-save" disabled>Save event</button>
           <button type="button" class="props-mini" id="events-delete" disabled>Remove</button>
         </div>
         <div id="events-msg" role="status" style="font-size:.72rem;min-height:1em"></div>
         <details style="font-size:.68rem;line-height:1.4;opacity:.85"><summary>Steps</summary>
           <code>say Name: text</code> · <code>choice prompt</code> + indented <code>option label [if has:Item]</code> · <code>check d20+2 vs 12 Label</code> + <code>success</code>/<code>failure</code> ·
-          <code>set flag[=n]</code> · <code>give Item [xN]</code> · <code>take Item [xN]</code> · <code>end</code>.
+          <code>set flag[=n]</code> · <code>add counter[=n]</code> · <code>give Item [xN]</code> · <code>take Item [xN]</code> ·
+          <code>show id</code> / <code>hide id</code> (another element of this map) · <code>teleport map-slug x y</code> (another floor of this map) ·
+          <code>log text</code> (a line in the GM log below) · <code>end</code>.
+          Conditions: <code>flag:n</code>, <code>!flag:n</code>, <code>flag:n=3</code>, <code>flag:n&gt;=3</code>, <code>has:Item</code>.
           <code>page if flag:name</code> starts a page that replaces the default one while the flag is set. Two spaces to indent. Players click the gold ! next to the element.
         </details>
         <div style="font-size:.7rem;margin-top:.3rem;opacity:.9"><b>Flags</b></div>
         <div id="events-flags" style="font-size:.7rem"></div>
+        <div style="font-size:.7rem;margin-top:.3rem;opacity:.9"><b>Event log</b> (open this panel to refresh)</div>
+        <div id="events-log" style="font-size:.68rem;max-height:7rem;overflow:auto"></div>
       </div>
       <div class="panel-hdr panel-hdr-toggle" onclick="togglePhysicsPanel()">
         Physics <span id="physics-toggle">▸</span>

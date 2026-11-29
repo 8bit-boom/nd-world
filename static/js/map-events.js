@@ -14,6 +14,9 @@
   var session = null;      // { id, seq }
   var node = null;
   var busy = false;
+  var lastPos = null;      // the player's own token last time we looked; null until the first look
+  var touchBusy = false;
+  var pendingGo = null;    // a teleport to follow once the text box is closed
 
   function api(method, path, body) {
     return fetch(path, {
@@ -128,10 +131,15 @@
     return b;
   }
 
+  function go(transition) {
+    if (transition && transition.url) window.location.href = transition.url;
+  }
+
   function close() {
     if (box) box.style.display = 'none';
     session = null;
     node = null;
+    if (pendingGo) { var t = pendingGo; pendingGo = null; go(t); return; }
     refresh(true);
   }
 
@@ -193,6 +201,16 @@
     }
     node = res.data;
     session = node.type === 'end' ? null : { id: node.session, seq: node.seq };
+    if (node.transition) {
+      pendingGo = node.transition;
+      // A conversation that only moves you: show what happened, then follow it.
+      if (node.type === 'end') {
+        show();
+        var t = pendingGo;
+        window.setTimeout(function () { if (pendingGo === t) { pendingGo = null; go(t); } }, node.notes && node.notes.length ? 1600 : 250);
+        return;
+      }
+    }
     show();
   }
 
@@ -219,6 +237,25 @@
     });
   }
 
+  // Walking: ask the server whether the move tripped anything. It alone knows where the triggers are.
+  function checkTouch() {
+    var cid = characterId();
+    if (!cid || touchBusy || busy || (box && box.style.display !== 'none')) return;
+    var own = ctx.getElements().filter(function (e) { return e.type === 'token' && e.pc_id === cid; })[0];
+    if (!own || own.x == null) return;
+    var pos = own.x + ',' + own.y;
+    if (lastPos === null) { lastPos = pos; return; }   // arriving on the map is not a move
+    if (pos === lastPos) return;
+    lastPos = pos;
+    touchBusy = true;
+    api('POST', base() + '/events/touch', { character_id: cid }).then(function (res) {
+      touchBusy = false;
+      if (res.ok && res.data && res.data.ok !== false && res.data.triggered === false) return;
+      busy = true;           // take() clears it
+      take(res);
+    }).catch(function () { touchBusy = false; });
+  }
+
   window.ndMapEvents = {
     // Called after every redraw of the map with what the page knows.
     update: function (opts) {
@@ -226,6 +263,7 @@
       if (!ctx || !ctx.svg) return;
       draw();
       refresh(false);
+      checkTouch();
     },
     refresh: function () { if (ctx) refresh(true); }
   };

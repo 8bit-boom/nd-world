@@ -36,6 +36,7 @@ enum Route {
     Start(String, String),
     Advance(String, String),
     ResetFlags(String),
+    Touch(String),
 }
 
 fn plain(s: &str, max: usize) -> bool {
@@ -50,8 +51,9 @@ fn parse_route(method: &Method, path: &str) -> Option<Route> {
         ("GET", [_, "events"]) => Some(Route::List(slug)),
         ("GET", [_, "event-targets"]) => Some(Route::Targets(slug)),
         ("POST", [_, "events", "flags", "reset"]) => Some(Route::ResetFlags(slug)),
+        ("POST", [_, "events", "touch"]) => Some(Route::Touch(slug)),
         ("POST", [_, "events", "session", id, "advance"]) if plain(id, 64) => Some(Route::Advance(slug, id.to_string())),
-        ("POST", [_, "events", el]) if plain(el, 64) && !matches!(*el, "flags" | "session") => Some(Route::Save(slug, el.to_string())),
+        ("POST", [_, "events", el]) if plain(el, 64) && !matches!(*el, "flags" | "session" | "touch") => Some(Route::Save(slug, el.to_string())),
         ("POST", [_, "events", el, "delete"]) if plain(el, 64) => Some(Route::Delete(slug, el.to_string())),
         ("POST", [_, "events", el, "start"]) if plain(el, 64) => Some(Route::Start(slug, el.to_string())),
         _ => None,
@@ -235,7 +237,7 @@ fn route_blocking(cfg: &Config, route: Route, method: &Method, uri: &Uri, header
     };
     let gm = di::actor_is_gm(&db, actor.user_id);
     let slug = match &route {
-        Route::List(s) | Route::Targets(s) | Route::Save(s, _) | Route::Delete(s, _) | Route::Start(s, _) | Route::Advance(s, _) | Route::ResetFlags(s) => s.clone(),
+        Route::List(s) | Route::Targets(s) | Route::Save(s, _) | Route::Delete(s, _) | Route::Start(s, _) | Route::Advance(s, _) | Route::ResetFlags(s) | Route::Touch(s) => s.clone(),
     };
     let Some(scene) = load_scene(&db, actor.world_id, &slug) else { return detail(StatusCode::NOT_FOUND, "Map not found") };
     let input = match json_body(body) {
@@ -258,7 +260,19 @@ fn route_blocking(cfg: &Config, route: Route, method: &Method, uri: &Uri, header
                     events.extend(rows.flatten());
                 }
             }
-            reply(StatusCode::OK, &json!({"ok": true, "events": events, "flags": load_flags(&db, scene.id)}))
+            let mut log = Vec::new();
+            if let Ok(mut st) = db.prepare(
+                "SELECT l.element_id, l.text, l.created_at, COALESCE(u.display_name, ''), COALESCE(c.name, '')
+                 FROM main.map_event_log l LEFT JOIN main.users u ON u.id = l.user_id LEFT JOIN main.player_characters c ON c.id = l.character_id
+                 WHERE l.schematic_id = ?1 ORDER BY l.id DESC LIMIT 40") {
+                if let Ok(rows) = st.query_map([scene.id], |r| Ok(json!({
+                    "element_id": r.get::<_, String>(0)?, "text": r.get::<_, String>(1)?, "at": r.get::<_, i64>(2)?,
+                    "user": r.get::<_, String>(3)?, "character": r.get::<_, String>(4)?,
+                }))) {
+                    log.extend(rows.flatten());
+                }
+            }
+            reply(StatusCode::OK, &json!({"ok": true, "events": events, "flags": load_flags(&db, scene.id), "log": log}))
         }
         Route::Targets(_) => {
             let flags = load_flags(&db, scene.id);
@@ -267,6 +281,10 @@ fn route_blocking(cfg: &Config, route: Route, method: &Method, uri: &Uri, header
                 let rows: Vec<(String, String, String)> = st.query_map([scene.id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
                     .map(|rows| rows.flatten().collect()).unwrap_or_default();
                 for (element_id, trigger, program) in rows {
+                    // A touch trigger is a trap or tripwire: players never get to see where, the server springs it.
+                    if trigger == "touch" {
+                        continue;
+                    }
                     let Some(el) = element(&scene, &element_id) else { continue };
                     if hidden(el) && !gm {
                         continue;
@@ -300,7 +318,8 @@ fn route_blocking(cfg: &Config, route: Route, method: &Method, uri: &Uri, header
             };
             let trigger = match input.get("trigger").and_then(Value::as_str).unwrap_or("action") {
                 "action" => "action",
-                _ => return detail(StatusCode::BAD_REQUEST, "Only the 'action' trigger exists so far"),
+                "touch" => "touch",
+                _ => return detail(StatusCode::BAD_REQUEST, "The trigger is 'action' (the player clicks) or 'touch' (the player walks up)"),
             };
             let now = now_secs();
             let program_json = serde_json::to_string(&program).unwrap_or_default();
@@ -341,6 +360,7 @@ fn route_blocking(cfg: &Config, route: Route, method: &Method, uri: &Uri, header
             reply(StatusCode::OK, &json!({"ok": true, "flags": load_flags(&db, scene.id)}))
         }
         Route::Start(_, element_id) => start(&db, &scene, &actor, gm, &element_id, &input),
+        Route::Touch(_) => touch(&db, &scene, &actor, gm, &input),
         Route::Advance(_, session) => advance(&db, &scene, &actor, gm, &session, &input),
     }
 }
@@ -351,12 +371,20 @@ fn start(db: &Connection, scene: &Scene, actor: &writes::Actor, gm: bool, elemen
         return detail(StatusCode::NOT_FOUND, "Nothing to interact with here");
     }
     let Some(event) = load_event(db, scene.id, element_id) else { return detail(StatusCode::NOT_FOUND, "Nothing to interact with here") };
-    let _ = event.trigger;
+    if event.trigger != "action" && !gm {
+        return detail(StatusCode::NOT_FOUND, "Nothing to interact with here");
+    }
     let character_id = input.get("character_id").and_then(Value::as_i64).filter(|id| *id > 0);
     let character = match authorise_character(db, scene, el, actor.world_id, actor.user_id, gm, character_id) {
         Ok(c) => c,
         Err(r) => return r,
     };
+    begin(db, scene, actor, element_id, &event, character_id, character)
+}
+
+/// Run an event from its first step and, if it stops for the player, remember where.
+fn begin(db: &Connection, scene: &Scene, actor: &writes::Actor, element_id: &str, event: &StoredEvent, character_id: Option<i64>,
+         character: Option<(Map<String, Value>, Vec<Value>)>) -> Response<Body> {
     let tx = match rusqlite::Transaction::new_unchecked(db, TransactionBehavior::Immediate) {
         Ok(tx) => tx,
         Err(_) => return detail(StatusCode::SERVICE_UNAVAILABLE, "The map is busy; try again"),
@@ -371,19 +399,24 @@ fn start(db: &Connection, scene: &Scene, actor: &writes::Actor, gm: bool, elemen
     let mut rng = rand::thread_rng();
     let mut roll = rolling(&mut rng);
     let mut pc = 0usize;
+    let mut effects = Vec::new();
     let result = {
-        let mut ctx = ev::Ctx { flags: &mut flags, items: &mut items, has_character: character.is_some(), roll: &mut roll };
+        let mut ctx = ev::Ctx { flags: &mut flags, items: &mut items, has_character: character.is_some(), effects: &mut effects, roll: &mut roll };
         ev::run(&event.program.pages[page].ops, &mut pc, &mut ctx, false, None)
     };
-    let (stop, notes) = match result {
+    let (stop, mut notes) = match result {
         Ok(r) => r,
         Err(e) => return detail(StatusCode::CONFLICT, &e),
     };
-    if finish(&tx, actor, scene, character.as_ref().map(|(p, _)| p), &items, &before, &flags).is_err() {
-        return detail(StatusCode::INTERNAL_SERVER_ERROR, "Could not save the result");
-    }
+    let transition = match finish(&tx, actor, scene, character.as_ref().map(|(p, _)| p), &items, &before, &flags, &effects, element_id, &mut notes) {
+        Ok(t) => t,
+        Err(_) => return detail(StatusCode::INTERNAL_SERVER_ERROR, "Could not save the result"),
+    };
     let session = format!("s{:032x}", rand::thread_rng().gen::<u128>());
-    let answer = node_json(&stop, &notes, 1, if matches!(stop, ev::Stop::End) { None } else { Some(&session) });
+    let mut answer = node_json(&stop, &notes, 1, if matches!(stop, ev::Stop::End) { None } else { Some(&session) });
+    if let (Some(t), Some(o)) = (transition, answer.as_object_mut()) {
+        o.insert("transition".into(), t);
+    }
     if !matches!(stop, ev::Stop::End) {
         let stored = tx.execute(
             "INSERT INTO main.map_event_sessions (id, world_id, schematic_id, element_id, user_id, character_id, revision, page, pc, seq, last_json, created_at)
@@ -401,9 +434,61 @@ fn start(db: &Connection, scene: &Scene, actor: &writes::Actor, gm: bool, elemen
     reply(StatusCode::OK, &answer)
 }
 
-/// Write back what a run changed: the flags, and the character's equipment if it differs.
+/// How near a token must come to a "touch" element to spring it: their edges meet, plus a little.
+const TOUCH_SLACK: f64 = 30.0;
+
+/// The player moved: spring any touch event the character has just walked into (once per entry).
+/// The client never learns where the triggers are; it only asks "did I trip anything?".
+fn touch(db: &Connection, scene: &Scene, actor: &writes::Actor, gm: bool, input: &Map<String, Value>) -> Response<Body> {
+    let Some(cid) = input.get("character_id").and_then(Value::as_i64).filter(|id| *id > 0) else {
+        return reply(StatusCode::OK, &json!({"ok": true, "triggered": false}));
+    };
+    let Some((pc, items)) = character_equipment(db, actor.world_id, cid) else { return detail(StatusCode::NOT_FOUND, "Character not found") };
+    if !gm && pc.get("owner_user_id").and_then(Value::as_i64) != Some(actor.user_id) {
+        return detail(StatusCode::FORBIDDEN, "That is not your character");
+    }
+    let token = scene.elements.iter().find(|e| e.get("type").and_then(Value::as_str) == Some("token") && e.get("pc_id").and_then(Value::as_i64) == Some(cid));
+    let Some(token) = token else { return reply(StatusCode::OK, &json!({"ok": true, "triggered": false})) };
+    let at = |v: &Value, k: &str| v.get(k).and_then(Value::as_f64);
+    let (Some(tx_), Some(ty), tr) = (at(token, "x"), at(token, "y"), at(token, "r").unwrap_or(20.0)) else {
+        return reply(StatusCode::OK, &json!({"ok": true, "triggered": false}));
+    };
+    let ids: Vec<String> = db.prepare("SELECT element_id FROM main.map_events WHERE schematic_id = ?1 AND trigger = 'touch' ORDER BY element_id")
+        .and_then(|mut st| st.query_map([scene.id], |r| r.get::<_, String>(0)).map(|rows| rows.flatten().collect()))
+        .unwrap_or_default();
+    let mut sprung: Option<(String, StoredEvent)> = None;
+    for id in ids {
+        let Some(el) = element(scene, &id) else { continue };
+        let (Some(ex), Some(ey)) = (at(el, "x"), at(el, "y")) else { continue };
+        let inside = (tx_ - ex).hypot(ty - ey) <= tr + at(el, "r").unwrap_or(12.0) + TOUCH_SLACK;
+        let was: Option<i64> = db.query_row(
+            "SELECT inside FROM main.map_event_touch WHERE schematic_id = ?1 AND element_id = ?2 AND character_id = ?3",
+            params![scene.id, id, cid], |r| r.get(0)).optional().ok().flatten();
+        if was != Some(inside as i64) {
+            let _ = db.execute(
+                "INSERT INTO main.map_event_touch (schematic_id, element_id, character_id, inside) VALUES (?1, ?2, ?3, ?4)
+                 ON CONFLICT(schematic_id, element_id, character_id) DO UPDATE SET inside = excluded.inside",
+                params![scene.id, id, cid, inside as i64]);
+        }
+        if inside && was != Some(1) && sprung.is_none() {
+            if let Some(event) = load_event(db, scene.id, &id) {
+                if ev::pick_page(&event.program, &load_flags(db, scene.id), &items).is_some() {
+                    sprung = Some((id, event));
+                }
+            }
+        }
+    }
+    match sprung {
+        Some((id, event)) => begin(db, scene, actor, &id, &event, Some(cid), Some((pc, items))),
+        None => reply(StatusCode::OK, &json!({"ok": true, "triggered": false})),
+    }
+}
+
+/// Write back what a run changed: flags, the character's equipment, and the effects it asked for.
+/// Returns the map the player should now be shown, when a teleport happened.
 fn finish(tx: &Connection, actor: &writes::Actor, scene: &Scene, pc: Option<&Map<String, Value>>, items: &[Value],
-          before: &BTreeMap<String, i64>, after: &BTreeMap<String, i64>) -> Result<(), ()> {
+          before: &BTreeMap<String, i64>, after: &BTreeMap<String, i64>, effects: &[ev::Effect], element_id: &str,
+          notes: &mut Vec<String>) -> Result<Option<Value>, ()> {
     save_flags(tx, actor.world_id, scene.id, before, after).map_err(|_| ())?;
     if let Some(pc) = pc {
         let id = pc.get("id").and_then(Value::as_i64).ok_or(())?;
@@ -413,7 +498,93 @@ fn finish(tx: &Connection, actor: &writes::Actor, scene: &Scene, pc: Option<&Map
             let _ = crate::orm::touch(tx, actor.world_id);
         }
     }
+    let mut transition = None;
+    let character_id = pc.and_then(|p| p.get("id")).and_then(Value::as_i64);
+    for effect in effects {
+        match effect {
+            ev::Effect::Log(text) => {
+                tx.execute(
+                    "INSERT INTO main.map_event_log (world_id, schematic_id, element_id, user_id, character_id, text, created_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+                    params![actor.world_id, scene.id, element_id, actor.user_id, character_id, text, now_secs()]).map_err(|_| ())?;
+                let _ = tx.execute("DELETE FROM main.map_event_log WHERE schematic_id = ?1 AND id NOT IN
+                    (SELECT id FROM main.map_event_log WHERE schematic_id = ?1 ORDER BY id DESC LIMIT 200)", [scene.id]);
+            }
+            ev::Effect::Show(target) | ev::Effect::Hide(target) => {
+                let show = matches!(effect, ev::Effect::Show(_));
+                // Re-read the map: an earlier step of this run (or another player) may have changed it.
+                let Some(mut fresh) = load_scene(tx, actor.world_id, &scene_slug(tx, scene.id)) else { continue };
+                let Some(el) = fresh.elements.iter_mut().find(|e| e.get("id").and_then(Value::as_str) == Some(target.as_str())) else {
+                    notes.push(format!("(nothing named {target} on this map)"));
+                    continue;
+                };
+                if let Some(o) = el.as_object_mut() {
+                    if show { o.remove("hidden"); } else { o.insert("hidden".into(), json!(true)); }
+                }
+                save_elements(tx, actor.world_id, scene.id, &fresh.elements)?;
+            }
+            ev::Effect::Teleport { slug, x, y } => {
+                match teleport(tx, actor, scene, character_id, slug, *x, *y) {
+                    Ok(t) => transition = Some(t),
+                    Err(why) => notes.push(format!("({why})")),
+                }
+            }
+        }
+    }
+    Ok(transition)
+}
+
+fn scene_slug(db: &Connection, scene_id: i64) -> String {
+    db.query_row("SELECT slug FROM main.schematics WHERE id = ?1", [scene_id], |r| r.get(0)).unwrap_or_default()
+}
+
+fn save_elements(tx: &Connection, world_id: i64, scene_id: i64, elements: &[Value]) -> Result<(), ()> {
+    tx.execute("UPDATE main.schematics SET elements_json = ?1 WHERE id = ?2",
+               params![nd_render::py_dumps(&Value::Array(elements.to_vec())), scene_id]).map_err(|_| ())?;
+    crate::orm::bump_scene(tx, scene_id, world_id).ok_or(())?;
     Ok(())
+}
+
+/// Move the acting character's token to another floor of the same map group. Refused (with a reason the
+/// player is shown) while either map is running a combat, so initiative and positions never disagree.
+fn teleport(tx: &Connection, actor: &writes::Actor, scene: &Scene, character_id: Option<i64>, slug: &str, x: f64, y: f64) -> Result<Value, String> {
+    let Some(cid) = character_id else { return Err("only a character can be taken elsewhere".into()) };
+    let group_of = |id: i64| -> Option<String> {
+        tx.query_row("SELECT group_id FROM main.schematic_floors WHERE schematic_id = ?1", [id], |r| r.get(0)).ok()
+    };
+    let Some(group) = group_of(scene.id) else { return Err("this map has no other floors".into()) };
+    let dest: Option<(i64, Option<String>, Option<i64>, Option<i64>, Option<i64>)> = tx.query_row(
+        "SELECT id, elements_json, canvas_width, canvas_height, combat_session_id FROM main.schematics
+         WHERE slug = ?1 AND world_id = ?2 AND COALESCE(is_html, 0) = 0",
+        params![slug, actor.world_id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?))).optional().ok().flatten();
+    let Some((dest_id, dest_raw, w, h, dest_combat)) = dest else { return Err("that place does not exist".into()) };
+    if dest_id == scene.id || group_of(dest_id).as_deref() != Some(group.as_str()) {
+        return Err("that place is not another floor of this map".into());
+    }
+    let source_combat: Option<i64> = tx.query_row("SELECT combat_session_id FROM main.schematics WHERE id = ?1", [scene.id], |r| r.get(0)).ok().flatten();
+    if source_combat.is_some_and(|c| c != 0) || dest_combat.is_some_and(|c| c != 0) {
+        return Err("you cannot leave while a fight is going on".into());
+    }
+    if x > w.unwrap_or(2000) as f64 || y > h.unwrap_or(1500) as f64 {
+        return Err("that spot is outside the other map".into());
+    }
+    let source = load_scene(tx, actor.world_id, &scene_slug(tx, scene.id)).ok_or("the map is gone")?;
+    let Some(token) = source.elements.iter().find(|e| e.get("type").and_then(Value::as_str) == Some("token") && e.get("pc_id").and_then(Value::as_i64) == Some(cid)).cloned()
+        else { return Err("your token is not on this map".into()) };
+    let token_id = token.get("id").and_then(Value::as_str).unwrap_or("").to_string();
+    let mut moved = token;
+    moved["x"] = json!(x);
+    moved["y"] = json!(y);
+    let mut source_elements = source.elements;
+    crate::map_floors::remove_pc_tokens(&mut source_elements, cid, &token_id);
+    let mut dest_elements = match serde_json::from_str::<Value>(dest_raw.as_deref().unwrap_or("[]")) {
+        Ok(Value::Array(a)) => a,
+        _ => return Err("the other map could not be read".into()),
+    };
+    crate::map_floors::remove_pc_tokens(&mut dest_elements, cid, &token_id);
+    dest_elements.push(moved);
+    save_elements(tx, actor.world_id, scene.id, &source_elements).map_err(|_| "could not move you".to_string())?;
+    save_elements(tx, actor.world_id, dest_id, &dest_elements).map_err(|_| "could not move you".to_string())?;
+    Ok(json!({"slug": slug, "url": format!("/maps/schematic/{slug}/view"), "x": x, "y": y}))
 }
 
 fn advance(db: &Connection, scene: &Scene, actor: &writes::Actor, gm: bool, session_id: &str, input: &Map<String, Value>) -> Response<Body> {
@@ -467,19 +638,24 @@ fn advance(db: &Connection, scene: &Scene, actor: &writes::Actor, gm: bool, sess
     let mut rng = rand::thread_rng();
     let mut roll = rolling(&mut rng);
     let mut cursor = pc as usize;
+    let mut effects = Vec::new();
     let result = {
-        let mut ctx = ev::Ctx { flags: &mut flags, items: &mut items, has_character: character.is_some(), roll: &mut roll };
+        let mut ctx = ev::Ctx { flags: &mut flags, items: &mut items, has_character: character.is_some(), effects: &mut effects, roll: &mut roll };
         ev::run(ops, &mut cursor, &mut ctx, true, choice)
     };
-    let (stop, notes) = match result {
+    let (stop, mut notes) = match result {
         Ok(r) => r,
         Err(e) => return detail(StatusCode::BAD_REQUEST, &e),
     };
-    if finish(&tx, actor, scene, character.as_ref().map(|(p, _)| p), &items, &before, &flags).is_err() {
-        return detail(StatusCode::INTERNAL_SERVER_ERROR, "Could not save the result");
-    }
+    let transition = match finish(&tx, actor, scene, character.as_ref().map(|(p, _)| p), &items, &before, &flags, &effects, &element_id, &mut notes) {
+        Ok(t) => t,
+        Err(_) => return detail(StatusCode::INTERNAL_SERVER_ERROR, "Could not save the result"),
+    };
     let ended = matches!(stop, ev::Stop::End);
-    let answer = node_json(&stop, &notes, seq + 1, if ended { None } else { Some(session_id) });
+    let mut answer = node_json(&stop, &notes, seq + 1, if ended { None } else { Some(session_id) });
+    if let (Some(t), Some(o)) = (transition, answer.as_object_mut()) {
+        o.insert("transition".into(), t);
+    }
     let stored = if ended {
         tx.execute("DELETE FROM main.map_event_sessions WHERE id = ?1", [session_id])
     } else {
