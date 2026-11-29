@@ -365,6 +365,48 @@ test('creates a new playable schematic from the selected player-filtered floor',
   assert.match(status.textContent, /created/);
 });
 
+test('events written in the studio follow a new playable copy, in the copy’s pixels', async () => {
+  const handlers = {};
+  const button = { addEventListener: (_, fn) => { handlers.click = fn; } };
+  const link = { hidden: true };
+  const status = { hidden: true };
+  const picker = { value: 'doc_one', selectedOptions: [{ textContent: 'Crypt' }] };
+  const floor = { dataset: { floor: 'f1' }, textContent: 'Ground' };
+  const frame = { contentDocument: { getElementById: () => picker, querySelector: () => floor } };
+  const elements = { 'carto-playable-copy': button, 'carto-playable-link': link,
+    'carto-workspace-status': status, 'carto-studio-frame': frame, 'carto-studio-wrap': {} };
+  const requests = [];
+  class FormData { constructor() { this.parts = []; } append(...args) { this.parts.push(args); } }
+  const fetch = async (url, options) => {
+    requests.push({ url, options });
+    if (url.includes('/export/uvtt')) return { ok: true, blob: async () => 'uvtt' };
+    if (url === '/cartographer/studio/api/docs/doc_one') return { ok: true, json: async () => ({ rev: 1, floors: [{ id: 'f1', name: 'Ground', markers: [
+      { id: 'ev_altar', x: 12.5, y: 4, label: 'Altar', note: 'NDWORLD-EVENT:' + JSON.stringify({ script: 'say hum', trigger: 'action' }) },
+      { id: 'ev_trap', x: 20, y: 10, label: 'Trap', note: 'NDWORLD-EVENT:' + JSON.stringify({ script: 'say click', trigger: 'touch', hidden: true }) },
+      { id: 'ev_broken', x: 1, y: 1, note: 'NDWORLD-EVENT:not-json' },
+      { id: 'mk_plain', x: 2, y: 2, note: 'just a note' },
+    ] }] }) };
+    if (url.startsWith('/maps/schematic/import-uvtt')) return { ok: true, json: async () => ({ slug: 'crypt-ground', warnings: [] }) };
+    if (url.startsWith('/api/cartographer/events-sync')) return { ok: true, json: async () => ({ ok: true, synced: 2, removed: 0, errors: [{ id: 'ev_x', detail: 'line 2: unexpected indent' }] }) };
+    return { ok: true };
+  };
+  vm.runInNewContext(script, {
+    document: { getElementById: id => elements[id] || null },
+    window: { location: { search: '?w=test-world', origin: 'http://example.test' }, confirm: () => true },
+    URLSearchParams, URL, FormData, fetch,
+  });
+  await handlers.click();
+  const sync = requests.find(r => r.url.startsWith('/api/cartographer/events-sync'));
+  assert.ok(sync, 'the events were sent after the copy was made');
+  assert.equal(sync.url, '/api/cartographer/events-sync?w=test-world');
+  assert.deepEqual(JSON.parse(sync.options.body), { project: 'doc_one', floor: 'f1', events: [
+    { id: 'ev_altar', x: 400, y: 128, label: 'Altar', script: 'say hum', trigger: 'action', hidden: null },
+    { id: 'ev_trap', x: 640, y: 320, label: 'Trap', script: 'say click', trigger: 'touch', hidden: true },
+  ] });
+  assert.match(status.textContent, /2 events synced/);
+  assert.match(status.textContent, /Skipped: ev_x \(line 2: unexpected indent\)/);
+});
+
 test('does not import a playable copy when export fails', async () => {
   let handler;
   const status = {};

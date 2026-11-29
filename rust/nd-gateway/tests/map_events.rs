@@ -431,3 +431,92 @@ async fn touch_traps_show_hide_log_counters_and_floor_teleport() {
         assert_eq!(n, 0, "{table} should be empty after the map is deleted");
     }
 }
+
+#[tokio::test]
+async fn events_written_in_the_studio_reach_the_playable_copy() {
+    let dir = tempfile::tempdir().unwrap();
+    let repo = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    std::env::set_var("ND_PYTHON_FREE", "1");
+    std::env::set_var("GM_EMAIL", "gm@example.test");
+    std::env::set_var("GM_PASSWORD", "isolated-test-password");
+    let cfg = nd_gateway::Config {
+        listen: "127.0.0.1:8000".into(),
+        static_dir: repo.join("static"),
+        templates_dir: repo.join("assets/templates"),
+        accel_root: dir.path().to_path_buf(),
+        db_path: dir.path().join("studio.db"),
+        accel_token: String::new(),
+        trust_proxy: false,
+        rust_routes: ["login", "dice_roll", "live", "pages", "writes", "ai", "mcp", "fans", "auth"].iter().map(|s| s.to_string()).collect(),
+        secret_key: Some("isolated-studio-key".into()),
+    };
+    nd_gateway::startup::init_db(&cfg);
+    let db = rusqlite::Connection::open(&cfg.db_path).unwrap();
+    db.execute("INSERT INTO users (id, email, password_hash, display_name, is_gm, session_version, totp_enabled) VALUES (50, 'p@example.test', 'x', 'Pia', 0, 0, 0)", []).unwrap();
+    db.execute("INSERT INTO world_memberships (world_id, user_id, role) VALUES (1, 50, 'player')", []).unwrap();
+    let elements = json!([{"id": "own-torch", "type": "pin", "x": 50.0, "y": 50.0, "label": "Torch"}]);
+    db.execute("INSERT INTO schematics (world_id, name, slug, is_html, canvas_width, canvas_height, canvas_bg, elements_json, grid_type, grid_config_json)
+                VALUES (1, 'Crypt', 'crypt', 0, 1600, 1200, 'dark', ?1, 'square', '{}')", [elements.to_string()]).unwrap();
+    let sid: i64 = db.query_row("SELECT id FROM schematics WHERE slug = 'crypt'", [], |r| r.get(0)).unwrap();
+    db.execute("INSERT INTO cartographer_playable (project_id, floor_id, world_id, schematic_id, image_url) VALUES ('doc_crypt', 'f1', 1, ?1, '/uploads/schematics/crypt.webp')", [sid]).unwrap();
+    drop(db);
+
+    let app = nd_gateway::router(std::sync::Arc::new(cfg.clone()));
+    let login = Request::builder().method("POST").uri("/api/login").header(header::CONTENT_TYPE, "application/json")
+        .body(Body::from(r#"{"email":"gm@example.test","password":"isolated-test-password"}"#)).unwrap();
+    let gm = app.clone().oneshot(login).await.unwrap().headers().get(header::SET_COOKIE).unwrap().to_str().unwrap().split(';').next().unwrap().to_string();
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs();
+    let player = format!("session={}", nd_gateway::session::sign(r#"{"user_id":50,"session_version":0}"#, "isolated-studio-key", now));
+    let sync = "/api/cartographer/events-sync";
+    let body = |events: Value| json!({"project": "doc_crypt", "floor": "f1", "events": events});
+
+    // Only the GM syncs; a floor without a playable copy is a 404.
+    let (status, _) = call(&app, "POST", sync, &player, body(json!([]))).await;
+    assert!(matches!(status, StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN), "{status}");
+    let (status, _) = call(&app, "POST", sync, &gm, json!({"project": "doc_crypt", "floor": "nope", "events": []})).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+
+    let events = json!([
+        {"id": "ev_altar", "x": 400.0, "y": 300.0, "label": "Altar", "script": "say The altar hums.\nset hummed", "trigger": "action"},
+        {"id": "ev_trap", "x": 800.0, "y": 600.0, "label": "Trap", "script": "log tripped\nsay Click!", "trigger": "touch"},
+        {"id": "ev_bad", "x": 100.0, "y": 100.0, "label": "Bad", "script": "say hi\n  say no", "trigger": "action"},
+        {"id": "own-torch", "x": 60.0, "y": 60.0, "label": "Clash", "script": "say hi", "trigger": "action"},
+        {"id": "ev_far", "x": 5000.0, "y": 100.0, "label": "Far", "script": "say hi", "trigger": "action"},
+    ]);
+    let (status, out) = call(&app, "POST", sync, &gm, body(events)).await;
+    assert_eq!(status, StatusCode::OK, "{out}");
+    assert_eq!((out["synced"].as_i64(), out["changed"].as_i64(), out["removed"].as_i64()), (Some(2), Some(2), Some(0)), "{out}");
+    let errs: Vec<(&str, &str)> = out["errors"].as_array().unwrap().iter().map(|e| (e["id"].as_str().unwrap(), e["detail"].as_str().unwrap())).collect();
+    assert_eq!(errs.len(), 3, "{errs:?}");
+    assert!(errs.iter().any(|(id, d)| *id == "ev_bad" && d.contains("line 2")));
+    assert!(errs.iter().any(|(id, d)| *id == "own-torch" && d.contains("did not create")));
+    assert!(errs.iter().any(|(id, d)| *id == "ev_far" && d.contains("outside")));
+
+    let db = rusqlite::Connection::open(&cfg.db_path).unwrap();
+    let els: Vec<Value> = serde_json::from_str(&db.query_row("SELECT elements_json FROM schematics WHERE id = ?1", [sid], |r| r.get::<_, String>(0)).unwrap()).unwrap();
+    assert!(els.iter().any(|e| e["id"] == "own-torch" && e["label"] == "Torch"), "the GM's own pin is untouched");
+    let altar = els.iter().find(|e| e["id"] == "ev_altar").unwrap();
+    assert_eq!((altar["x"].as_f64(), altar["y"].as_f64(), altar["studio_event"].as_bool()), (Some(400.0), Some(300.0), Some(true)));
+    assert!(altar.get("hidden").is_none(), "a click event is visible");
+    assert_eq!(els.iter().find(|e| e["id"] == "ev_trap").unwrap()["hidden"], true, "a walk-up trigger is secret");
+    drop(db);
+
+    // The player can use the altar; it was written to the same tables as an event made in the editor.
+    let (_, listing) = call(&app, "GET", "/api/maps/schematic/crypt/events", &gm, Value::Null).await;
+    let ids: Vec<&str> = listing["events"].as_array().unwrap().iter().map(|e| e["element_id"].as_str().unwrap()).collect();
+    assert_eq!(ids, ["ev_altar", "ev_trap"], "{listing}");
+    let (_, targets) = call(&app, "GET", "/api/maps/schematic/crypt/event-targets", &player, Value::Null).await;
+    assert_eq!(targets["targets"][0]["element_id"], "ev_altar", "{targets}");
+
+    // Syncing again: an unchanged event costs nothing, an edited one changes, a removed marker takes its pin and event.
+    let events = json!([{"id": "ev_altar", "x": 410.0, "y": 300.0, "label": "Altar", "script": "say The altar hums.\nset hummed\nsay Louder.", "trigger": "action"}]);
+    let (_, out) = call(&app, "POST", sync, &gm, body(events)).await;
+    assert_eq!((out["synced"].as_i64(), out["changed"].as_i64(), out["removed"].as_i64()), (Some(1), Some(1), Some(1)), "{out}");
+    let (_, again) = call(&app, "POST", sync, &gm, body(json!([{"id": "ev_altar", "x": 410.0, "y": 300.0, "label": "Altar", "script": "say The altar hums.\nset hummed\nsay Louder.", "trigger": "action"}]))).await;
+    assert_eq!(again["changed"], 0, "{again}");
+    let db = rusqlite::Connection::open(&cfg.db_path).unwrap();
+    let left: i64 = db.query_row("SELECT COUNT(*) FROM map_events WHERE schematic_id = ?1", [sid], |r| r.get(0)).unwrap();
+    assert_eq!(left, 1);
+    let els: Vec<Value> = serde_json::from_str(&db.query_row("SELECT elements_json FROM schematics WHERE id = ?1", [sid], |r| r.get::<_, String>(0)).unwrap()).unwrap();
+    assert!(els.iter().any(|e| e["id"] == "own-torch") && !els.iter().any(|e| e["id"] == "ev_trap"));
+}

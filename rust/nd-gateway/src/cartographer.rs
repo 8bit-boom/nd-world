@@ -934,6 +934,128 @@ pub fn update_run(cfg: &Config, uri: &Uri, headers: &HeaderMap, body: &[u8]) -> 
     }
 }
 
+/// `POST /api/cartographer/events-sync` (GM): events written in the Map Maker studio reach the playable copy.
+/// The studio keeps an event on a marker (its note is `NDWORLD-EVENT:` and a JSON `{script, trigger, hidden}`); the
+/// workspace page reads them and posts `{project, floor, events: [{id, x, y, label, script, trigger, hidden}]}` with
+/// positions already in the playable copy's pixels. Each valid event becomes a pin on the copy plus a map event
+/// (see `map_events`); a bad script is reported by id and skipped. Pins this sync made earlier (`studio_event`) whose marker is gone are
+/// removed with their events, and nothing else on the map is touched.
+pub fn events_sync(cfg: &Config, uri: &Uri, headers: &HeaderMap, body: &[u8]) -> Response<Body> {
+    use rusqlite::{params, OptionalExtension, TransactionBehavior};
+    let Some((db, page)) = gm_ctx(cfg, "POST", uri, headers) else {
+        return reply(StatusCode::FORBIDDEN, json!({"error":"GM access required"}));
+    };
+    let Some(world) = page.world.as_ref().and_then(|w| w.get("id")).and_then(Value::as_i64) else {
+        return reply(StatusCode::FORBIDDEN, json!({"error":"Active world required"}));
+    };
+    let Ok(data) = serde_json::from_slice::<Value>(body) else {
+        return reply(StatusCode::BAD_REQUEST, json!({"error":"Invalid request"}));
+    };
+    let ok_id = |s: &str, max: usize| !s.is_empty() && s.len() <= max && s.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-');
+    let (Some(project), Some(floor)) = (data["project"].as_str().filter(|p| p.starts_with("doc_") && ok_id(p, 64)), data["floor"].as_str().filter(|f| ok_id(f, 64))) else {
+        return reply(StatusCode::BAD_REQUEST, json!({"error":"Invalid project or floor"}));
+    };
+    let Some(incoming) = data["events"].as_array().filter(|a| a.len() <= 200) else {
+        return reply(StatusCode::BAD_REQUEST, json!({"error":"events must be a list of at most 200"}));
+    };
+    let _ = crate::startup::ensure_map_events(&db);
+    let target: Option<(i64, Option<String>, Option<i64>, Option<i64>)> = db.query_row(
+        "SELECT s.id, s.elements_json, s.canvas_width, s.canvas_height FROM cartographer_playable p JOIN schematics s ON s.id = p.schematic_id
+         WHERE p.world_id = ?1 AND s.world_id = ?1 AND p.project_id = ?2 AND p.floor_id = ?3",
+        params![world, project, floor], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?))).optional().ok().flatten();
+    let Some((sid, raw, width, height)) = target else {
+        return reply(StatusCode::NOT_FOUND, json!({"error":"This floor has no playable copy yet; create it first"}));
+    };
+    let (width, height) = (width.unwrap_or(2000) as f64, height.unwrap_or(1500) as f64);
+    let mut elements = match serde_json::from_str::<Value>(raw.as_deref().unwrap_or("[]")) {
+        Ok(Value::Array(a)) => a,
+        _ => return reply(StatusCode::INTERNAL_SERVER_ERROR, json!({"error":"The playable copy's elements could not be read"})),
+    };
+    let Ok(tx) = rusqlite::Transaction::new_unchecked(&db, TransactionBehavior::Immediate) else {
+        return reply(StatusCode::SERVICE_UNAVAILABLE, json!({"error":"The map is busy; try again"}));
+    };
+    let managed = |e: &Value| e.get("studio_event").and_then(Value::as_bool) == Some(true);
+    let mut errors: Vec<Value> = Vec::new();
+    let mut keep: Vec<String> = Vec::new();
+    let (mut synced, mut changed_events) = (0usize, 0usize);
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs() as i64).unwrap_or(0);
+    for ev in incoming {
+        let id = ev["id"].as_str().unwrap_or("");
+        let fail = |errors: &mut Vec<Value>, why: &str| errors.push(json!({"id": id, "detail": why}));
+        if !ok_id(id, 40) {
+            fail(&mut errors, "the marker id is not usable");
+            continue;
+        }
+        let (Some(x), Some(y)) = (ev["x"].as_f64().filter(|n| n.is_finite()), ev["y"].as_f64().filter(|n| n.is_finite())) else {
+            fail(&mut errors, "the marker has no position");
+            continue;
+        };
+        if x < 0.0 || y < 0.0 || x > width || y > height {
+            fail(&mut errors, "the marker is outside the playable map");
+            continue;
+        }
+        let script = ev["script"].as_str().unwrap_or("");
+        let program = match crate::map_events::parse_script(script) {
+            Ok(p) => p,
+            Err(e) => {
+                fail(&mut errors, &e);
+                continue;
+            }
+        };
+        let trigger = match ev["trigger"].as_str().unwrap_or("action") { "touch" => "touch", _ => "action" };
+        let label: String = ev["label"].as_str().unwrap_or("").chars().filter(|c| !c.is_control()).take(80).collect();
+        if let Some(existing) = elements.iter().find(|e| e.get("id").and_then(Value::as_str) == Some(id)) {
+            if !managed(existing) {
+                fail(&mut errors, "that id belongs to an element the studio did not create");
+                continue;
+            }
+        }
+        let mut pin = json!({"id": id, "type": "pin", "x": x.round(), "y": y.round(), "label": label, "stroke": "#ffc857", "studio_event": true});
+        if ev["hidden"].as_bool() == Some(true) || trigger == "touch" && ev["hidden"].is_null() {
+            pin["hidden"] = json!(true);
+        }
+        match elements.iter_mut().find(|e| e.get("id").and_then(Value::as_str) == Some(id)) {
+            Some(slot) => *slot = pin,
+            None => elements.push(pin),
+        }
+        let same: bool = tx.query_row("SELECT script = ?3 AND trigger = ?4 FROM main.map_events WHERE schematic_id = ?1 AND element_id = ?2",
+            params![sid, id, script, trigger], |r| r.get(0)).optional().ok().flatten().unwrap_or(false);
+        if !same {
+            changed_events += 1;
+            let program_json = serde_json::to_string(&program).unwrap_or_default();
+            if tx.execute(
+                "INSERT INTO main.map_events (schematic_id, element_id, world_id, trigger, script, program_json, revision, updated_at)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, 1, ?7)
+                 ON CONFLICT(schematic_id, element_id) DO UPDATE SET trigger = excluded.trigger, script = excluded.script,
+                   program_json = excluded.program_json, revision = revision + 1, updated_at = excluded.updated_at",
+                params![sid, id, world, trigger, script, program_json, now]).is_err() {
+                return reply(StatusCode::INTERNAL_SERVER_ERROR, json!({"error":"Could not save an event"}));
+            }
+        }
+        keep.push(id.to_string());
+        synced += 1;
+    }
+    // Pins this sync made before whose marker is gone (or whose script is now invalid) leave with their events.
+    let mut removed = 0usize;
+    let gone: Vec<String> = elements.iter().filter(|e| managed(e))
+        .filter_map(|e| e.get("id").and_then(Value::as_str)).filter(|id| !keep.iter().any(|k| k == id)).map(str::to_string).collect();
+    for id in &gone {
+        elements.retain(|e| e.get("id").and_then(Value::as_str) != Some(id.as_str()));
+        let _ = tx.execute("DELETE FROM main.map_events WHERE schematic_id = ?1 AND element_id = ?2", params![sid, id]);
+        let _ = tx.execute("DELETE FROM main.map_event_sessions WHERE schematic_id = ?1 AND element_id = ?2", params![sid, id]);
+        removed += 1;
+    }
+    if tx.execute("UPDATE main.schematics SET elements_json = ?1 WHERE id = ?2", params![nd_render::py_dumps(&Value::Array(elements)), sid]).is_err()
+        || crate::orm::bump_scene(&tx, sid, world).is_none() {
+        return reply(StatusCode::INTERNAL_SERVER_ERROR, json!({"error":"Could not update the playable copy"}));
+    }
+    let _ = crate::orm::touch(&tx, world);
+    if tx.commit().is_err() {
+        return reply(StatusCode::INTERNAL_SERVER_ERROR, json!({"error":"Could not save"}));
+    }
+    reply(StatusCode::OK, json!({"ok": true, "synced": synced, "changed": changed_events, "removed": removed, "errors": errors}))
+}
+
 pub fn playable_preview(cfg: &Config, uri: &Uri, headers: &HeaderMap, body: &[u8]) -> Response<Body> {
     use rusqlite::OptionalExtension;
     let Some((db, page)) = gm_ctx(cfg, "POST", uri, headers) else {

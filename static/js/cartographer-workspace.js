@@ -15,6 +15,40 @@
       })
       .filter(value => value && typeof value === 'object' && !Array.isArray(value));
   }
+  // Events written in the studio (a marker whose note is NDWORLD-EVENT: and {script, trigger, hidden}) become events on the
+  // playable copy. The studio keeps cells; the playable copy is exported at 32 pixels a cell.
+  const EVENT_PPC = 32;
+  function studioEventMarkers(source, floorId) {
+    const floor = source && Array.isArray(source.floors) ? source.floors.find(item => item && item.id === floorId) : null;
+    if (!floor || !Array.isArray(floor.markers)) return [];
+    const out = [];
+    floor.markers.forEach(marker => {
+      if (typeof marker.note !== 'string' || !marker.note.startsWith('NDWORLD-EVENT:')) return;
+      let data;
+      try { data = JSON.parse(marker.note.slice('NDWORLD-EVENT:'.length)); } catch (_) { return; }
+      if (!data || typeof data !== 'object' || typeof data.script !== 'string') return;
+      out.push({ id: marker.id, x: marker.x * EVENT_PPC, y: marker.y * EVENT_PPC, label: marker.label || '',
+        script: data.script, trigger: data.trigger === 'touch' ? 'touch' : 'action', hidden: data.hidden === true ? true : null });
+    });
+    return out;
+  }
+  // Returns a short line for the status area: what was synced and what was skipped.
+  async function syncStudioEvents(projectId, floorId, source) {
+    const events = studioEventMarkers(source, floorId);
+    const url = new URL('/api/cartographer/events-sync', window.location.origin);
+    if (params.get('w')) url.searchParams.set('w', params.get('w'));
+    const response = await fetch(url.pathname + url.search, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ project: projectId, floor: floorId, events }),
+    });
+    if (!response.ok) throw new Error((await response.text()) || 'HTTP ' + response.status);
+    const out = await response.json();
+    let line = out.synced + ' event' + (out.synced === 1 ? '' : 's') + ' synced' + (out.removed ? ', ' + out.removed + ' removed' : '') + '.';
+    if (Array.isArray(out.errors) && out.errors.length) {
+      line += ' Skipped: ' + out.errors.map(e => (e.id || '?') + ' (' + e.detail + ')').join('; ');
+    }
+    return line;
+  }
   function setWorkflowStage(stage) {
     const stages = ['build', 'prepare', 'run'];
     stages.forEach(name => {
@@ -286,10 +320,12 @@
       const exported = await request(base + '/export/uvtt?floor=' + encodeURIComponent(floor) + '&ppc=32&audience=player');
       const data = await exported.blob();
       let richElements = [];
+      let studioSource = null;
       if (mode === 'create' || mode === 'ensure') {
         const sourceResponse = await request(base);
         const source = typeof sourceResponse.json === 'function' ? await sourceResponse.json() : null;
         richElements = richTokenElements(source, floor);
+        studioSource = source;
       }
       const form = new FormData();
       form.append('file', data, 'map-maker-floor.dd2vtt');
@@ -311,7 +347,15 @@
       link.href = destination.pathname + destination.search;
       link.hidden = false;
       setRunTarget(imported.slug);
-      status.textContent = (mode === 'create' ? (imported.existing ? 'This floor already has a playable copy.' : 'Playable copy created.') : mode === 'geometry' ? 'Playable walls and lights refreshed.' : 'Playable artwork refreshed.') + (imported.warnings?.length ? ' ' + imported.warnings.join(' ') : '');
+      // Events written in the studio follow a new (or already linked) copy; refreshes of artwork or walls leave them
+      // alone, and the "Sync events" button sends them on demand.
+      let eventsLine = '';
+      try {
+        if (studioSource && studioEventMarkers(studioSource, floor).length) eventsLine = ' ' + await syncStudioEvents(id, floor, studioSource);
+      } catch (eventError) {
+        eventsLine = ' Events were not synced: ' + eventError.message;
+      }
+      status.textContent = (mode === 'create' ? (imported.existing ? 'This floor already has a playable copy.' : 'Playable copy created.') : mode === 'geometry' ? 'Playable walls and lights refreshed.' : 'Playable artwork refreshed.') + (imported.warnings?.length ? ' ' + imported.warnings.join(' ') : '') + eventsLine;
     } catch (error) {
       status.textContent = 'Could not ' + (mode === 'create' ? 'create playable copy: ' : mode === 'geometry' ? 'refresh walls and lights: ' : 'refresh playable artwork: ') + error.message + ' Check Maps before retrying if the connection was interrupted.';
     } finally {
@@ -321,6 +365,28 @@
       if (playableFloors) playableFloors.disabled = false;
     }
   }
+  // Send just the events to the existing playable copy of the current floor (no artwork or walls change).
+  const syncEvents = document.getElementById('carto-sync-events');
+  if (syncEvents) syncEvents.addEventListener('click', async () => {
+    const status = document.getElementById('carto-workspace-status');
+    const studioDoc = document.getElementById('carto-studio-frame').contentDocument;
+    const picker = studioDoc && studioDoc.getElementById('doc-select');
+    const activeFloor = studioDoc && studioDoc.querySelector('#floor-tabs [role="tab"][aria-selected="true"]');
+    const id = picker && picker.value, floor = activeFloor && activeFloor.dataset.floor;
+    status.hidden = false;
+    if (!id || !floor) { status.textContent = 'Wait for Map Maker to finish loading a project and floor.'; return; }
+    syncEvents.disabled = true;
+    try {
+      const base = '/cartographer/studio/api/docs/' + encodeURIComponent(id);
+      await fetch(base + '/save', { method: 'POST' });
+      const source = await (await fetch(base)).json();
+      status.textContent = await syncStudioEvents(id, floor, source);
+    } catch (error) {
+      status.textContent = 'Could not sync events: ' + error.message;
+    } finally {
+      syncEvents.disabled = false;
+    }
+  });
   if (playable) playable.addEventListener('click', () => updatePlayable('create'));
   if (refresh) refresh.addEventListener('click', () => updatePlayable('refresh'));
   if (geometry) geometry.addEventListener('click', () => updatePlayable('geometry'));
