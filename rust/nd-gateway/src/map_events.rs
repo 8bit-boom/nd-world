@@ -821,9 +821,113 @@ pub fn run(ops: &[Op], pc: &mut usize, ctx: &mut Ctx, started: bool, answer: Opt
     Err("the event ran too long".into())
 }
 
+// ---- the GM's test run -----------------------------------------------------------------------
+
+fn describe(effect: &Effect) -> String {
+    match effect {
+        Effect::Show(id) => format!("show {id}"),
+        Effect::Hide(id) => format!("hide {id}"),
+        Effect::Teleport { slug, x, y } => format!("teleport the character to {slug} ({x}, {y})"),
+        Effect::Log(t) => format!("log: {t}"),
+        Effect::Door { wall, action } => format!("{action} door {wall}"),
+        Effect::Quest { status, title } => format!("quest \"{title}\" becomes {status}"),
+        Effect::TellGm(t) => format!("tell the GM: {t}"),
+    }
+}
+
+/// Play a script without saving anything: `answers` are the choices picked so far (the offered option's index),
+/// `seed` makes the dice repeat, `has` and `coins` pretend what the player carries. Flags are the map's real ones,
+/// changes to them stay in the test. Returns the conversation so far, what is waiting, and what the run would do.
+pub fn preview(src: &str, flags: &BTreeMap<String, i64>, has: &[String], coins: &[(String, f64)], answers: &[usize], seed: u64) -> Result<Value, String> {
+    let program = parse_script(src)?;
+    let mut flags = flags.clone();
+    let mut items: Vec<Value> = has.iter().map(|n| serde_json::json!({"name": n, "qty": 99})).collect();
+    let mut coin_list: Vec<Value> = coins.iter().map(|(a, v)| serde_json::json!({"abbr": a, "name": a.to_uppercase(), "value": v})).collect();
+    let Some(page) = pick_page(&program, &flags, &items, &coin_list) else {
+        return Err("no page applies with the map's current flags".into());
+    };
+    let ops = &program.pages[page].ops;
+    let mut rng = <rand::rngs::StdRng as rand::SeedableRng>::seed_from_u64(seed);
+    let mut roll = |n: &str| crate::writes::roll(n, &mut rng).map(|r| r.total);
+    let mut effects = Vec::new();
+    let mut transcript = Vec::new();
+    let mut pc = 0usize;
+    let mut started = false;
+    let mut answer: Option<usize> = None;
+    let mut next_answer = 0usize;
+    for _ in 0..MAX_OPS {
+        let (stop, notes) = {
+            let mut ctx = Ctx { flags: &mut flags, items: &mut items, coins: &mut coin_list, has_character: true, effects: &mut effects, roll: &mut roll };
+            run(ops, &mut pc, &mut ctx, started, answer.take())?
+        };
+        for n in notes {
+            transcript.push(serde_json::json!({"type": "note", "text": n}));
+        }
+        match stop {
+            Stop::Say { who, text } => {
+                transcript.push(serde_json::json!({"type": "say", "who": who, "text": text}));
+                started = true;
+            }
+            Stop::Choice { prompt, options } => {
+                let Some(pick) = answers.get(next_answer).copied() else {
+                    return Ok(serde_json::json!({
+                        "ok": true, "page": page, "pages": program.pages.len(), "transcript": transcript,
+                        "waiting": {"prompt": prompt, "options": options}, "ended": false,
+                        "effects": effects.iter().map(describe).collect::<Vec<_>>(),
+                    }));
+                };
+                next_answer += 1;
+                let label = options.iter().find(|o| o.index == pick).map(|o| o.label.clone());
+                transcript.push(serde_json::json!({"type": "chose", "prompt": prompt, "label": label}));
+                answer = Some(pick);
+                started = true;
+            }
+            Stop::End => {
+                return Ok(serde_json::json!({
+                    "ok": true, "page": page, "pages": program.pages.len(), "transcript": transcript,
+                    "waiting": null, "ended": true, "effects": effects.iter().map(describe).collect::<Vec<_>>(),
+                    "flags": flags,
+                }));
+            }
+        }
+    }
+    Err("the test run went on too long".into())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_preview_replays_the_picked_path_with_repeatable_dice() {
+        let src = "choice Well?\n  option Wait\n    say Nothing.\n  option Search\n    check d20 vs 10 Search\n      success\n        give Key\n        log found it\n      failure\n        say Dust.\nsay Done.";
+        let flags = BTreeMap::new();
+        let first = preview(src, &flags, &[], &[], &[], 7).unwrap();
+        assert_eq!(first["waiting"]["options"].as_array().unwrap().len(), 2);
+        assert!(first["transcript"].as_array().unwrap().is_empty());
+        let a = preview(src, &flags, &[], &[], &[1], 7).unwrap();
+        let b = preview(src, &flags, &[], &[], &[1], 7).unwrap();
+        assert_eq!(a, b, "the same seed gives the same roll");
+        assert_eq!(a["ended"], true);
+        assert_eq!(a["transcript"][0]["label"], "Search");
+        assert!(a["transcript"][1]["text"].as_str().unwrap().starts_with("Search: rolled"));
+        let waited = preview(src, &flags, &[], &[], &[0], 7).unwrap();
+        assert_eq!(waited["transcript"][1]["text"], "Nothing.");
+        // Mistakes come back with their line, and a page needing a flag that is not set is explained.
+        assert!(preview("say hi\n  say no", &flags, &[], &[], &[], 1).unwrap_err().contains("line 2"));
+        assert!(preview("page if flag:x\nsay hi", &flags, &[], &[], &[], 1).unwrap_err().contains("no page applies"));
+    }
+
+    #[test]
+    fn a_preview_can_pretend_items_and_coins() {
+        let src = "choice Shop\n  option Buy if money:5 gp and has:Coupon\n    pay 5 gp\n    say Bought.\n  option Leave\n    say Bye.";
+        let none = preview(src, &BTreeMap::new(), &[], &[], &[], 1).unwrap();
+        assert_eq!(none["waiting"]["options"].as_array().unwrap().len(), 1);
+        let rich = preview(src, &BTreeMap::new(), &["Coupon".into()], &[("gp".into(), 9.0)], &[], 1).unwrap();
+        assert_eq!(rich["waiting"]["options"].as_array().unwrap().len(), 2);
+        let bought = preview(src, &BTreeMap::new(), &["Coupon".into()], &[("gp".into(), 9.0)], &[0], 1).unwrap();
+        assert_eq!(bought["transcript"][1]["text"], "You pay 5 gp");
+    }
 
     const GUARD: &str = "\
 page

@@ -37,6 +37,7 @@ enum Route {
     Advance(String, String),
     ResetFlags(String),
     Touch(String),
+    Preview(String),
 }
 
 fn plain(s: &str, max: usize) -> bool {
@@ -52,8 +53,9 @@ fn parse_route(method: &Method, path: &str) -> Option<Route> {
         ("GET", [_, "event-targets"]) => Some(Route::Targets(slug)),
         ("POST", [_, "events", "flags", "reset"]) => Some(Route::ResetFlags(slug)),
         ("POST", [_, "events", "touch"]) => Some(Route::Touch(slug)),
+        ("POST", [_, "events", "preview"]) => Some(Route::Preview(slug)),
         ("POST", [_, "events", "session", id, "advance"]) if plain(id, 64) => Some(Route::Advance(slug, id.to_string())),
-        ("POST", [_, "events", el]) if plain(el, 64) && !matches!(*el, "flags" | "session" | "touch") => Some(Route::Save(slug, el.to_string())),
+        ("POST", [_, "events", el]) if plain(el, 64) && !matches!(*el, "flags" | "session" | "touch" | "preview") => Some(Route::Save(slug, el.to_string())),
         ("POST", [_, "events", el, "delete"]) if plain(el, 64) => Some(Route::Delete(slug, el.to_string())),
         ("POST", [_, "events", el, "start"]) if plain(el, 64) => Some(Route::Start(slug, el.to_string())),
         _ => None,
@@ -290,7 +292,7 @@ fn route_blocking(cfg: &Config, route: Route, method: &Method, uri: &Uri, header
     };
     let gm = di::actor_is_gm(&db, actor.user_id);
     let slug = match &route {
-        Route::List(s) | Route::Targets(s) | Route::Save(s, _) | Route::Delete(s, _) | Route::Start(s, _) | Route::Advance(s, _) | Route::ResetFlags(s) | Route::Touch(s) => s.clone(),
+        Route::List(s) | Route::Targets(s) | Route::Save(s, _) | Route::Delete(s, _) | Route::Start(s, _) | Route::Advance(s, _) | Route::ResetFlags(s) | Route::Touch(s) | Route::Preview(s) => s.clone(),
     };
     let Some(scene) = load_scene(&db, actor.world_id, &slug) else { return detail(StatusCode::NOT_FOUND, "Map not found") };
     let input = match json_body(body) {
@@ -424,6 +426,27 @@ fn route_blocking(cfg: &Config, route: Route, method: &Method, uri: &Uri, header
         }
         Route::Start(_, element_id) => start(&db, &scene, &actor, gm, &element_id, &input),
         Route::Touch(_) => touch(&db, &scene, &actor, gm, &input),
+        Route::Preview(_) => {
+            if !gm {
+                return detail(StatusCode::FORBIDDEN, "GM access required");
+            }
+            let text_list = |key: &str| -> Vec<String> {
+                input.get(key).and_then(Value::as_str).unwrap_or("").split(',').map(|s| s.trim().to_string()).filter(|s| !s.is_empty()).take(20).collect()
+            };
+            let coins: Vec<(String, f64)> = text_list("coins").iter().filter_map(|c| {
+                let (n, a) = c.split_once(char::is_whitespace)?;
+                let v: f64 = n.parse().ok()?;
+                (v.is_finite() && v >= 0.0).then(|| (a.trim().to_ascii_lowercase(), v))
+            }).collect();
+            let answers: Vec<usize> = input.get("answers").and_then(Value::as_array)
+                .map(|a| a.iter().filter_map(Value::as_u64).map(|n| n as usize).take(60).collect()).unwrap_or_default();
+            let seed = input.get("seed").and_then(Value::as_u64).unwrap_or(1);
+            let script = input.get("script").and_then(Value::as_str).unwrap_or("");
+            match ev::preview(script, &load_flags(&db, scene.id), &text_list("has"), &coins, &answers, seed) {
+                Ok(v) => reply(StatusCode::OK, &v),
+                Err(e) => reply(StatusCode::BAD_REQUEST, &json!({"ok": false, "detail": e})),
+            }
+        }
         Route::Advance(_, session) => advance(&db, &scene, &actor, gm, &session, &input),
     }
 }

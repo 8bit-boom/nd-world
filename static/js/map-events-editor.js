@@ -19,6 +19,14 @@
   var triggerEl = document.getElementById('events-trigger');
   var logEl = document.getElementById('events-log');
   var doorsEl = document.getElementById('events-doors');
+  var checkEl = document.getElementById('events-check');
+  var runEl = document.getElementById('events-run');
+  var testBtn = document.getElementById('events-test');
+  var hasEl = document.getElementById('events-t-has');
+  var coinsEl = document.getElementById('events-t-coins');
+  var answers = [];
+  var seed = 1;
+  var checkTimer = null;
   var triggers = {};    // element id -> 'action' | 'touch'
   var current = null;   // the selected element id
   var saved = {};       // element id -> saved script
@@ -101,8 +109,110 @@
     who.textContent = has ? 'Element id: ' + current + ' (use it in show / hide)' : 'Select one element on the map to give it an event.';
     area.value = has && saved[current] !== undefined ? saved[current] : '';
     triggerEl.disabled = !has;
+    testBtn.disabled = !has;
+    resetRun();
+    scheduleCheck();
     triggerEl.value = has && triggers[current] ? triggers[current] : 'action';
   }
+
+  // ---- live check and test run (nothing here saves or touches a character) ----
+
+  function resetRun() {
+    answers = [];
+    seed = 1 + Math.floor(Math.random() * 1000000);
+    runEl.style.display = 'none';
+    runEl.textContent = '';
+  }
+
+  function scheduleCheck() {
+    clearTimeout(checkTimer);
+    if (current == null || !area.value.trim()) { checkEl.textContent = ''; return; }
+    checkTimer = setTimeout(function () {
+      api('POST', '/events/preview', { script: area.value, answers: [], seed: 1, has: hasEl.value, coins: coinsEl.value }).then(function (res) {
+        if (area.disabled) return;
+        if (res.ok) {
+          checkEl.style.color = '#7fd88a';
+          checkEl.textContent = 'Script OK: ' + res.data.pages + ' page' + (res.data.pages === 1 ? '' : 's') + '.';
+        } else {
+          checkEl.style.color = '#ff7766';
+          checkEl.textContent = res.data.detail || 'Script problem';
+          var m = /^line (\d+):/.exec(res.data.detail || '');
+          checkEl.dataset.line = m ? m[1] : '';
+        }
+      }).catch(function () {});
+    }, 500);
+  }
+
+  // Clicking the message jumps to the line it names.
+  checkEl.addEventListener('click', function () {
+    var n = parseInt(checkEl.dataset.line || '', 10);
+    if (!n) return;
+    var lines = area.value.split('\n');
+    var start = 0;
+    for (var i = 0; i < n - 1 && i < lines.length; i++) start += lines[i].length + 1;
+    area.focus();
+    area.setSelectionRange(start, start + (lines[n - 1] || '').length);
+  });
+
+  area.addEventListener('input', scheduleCheck);
+
+  Array.prototype.forEach.call(document.querySelectorAll('#events-snippets [data-snip]'), function (b) {
+    b.addEventListener('click', function () {
+      if (area.disabled) return;
+      var text = b.getAttribute('data-snip');
+      var before = area.value;
+      area.value = before + (before && !/\n$/.test(before) ? '\n' : '') + text;
+      area.focus();
+      scheduleCheck();
+    });
+  });
+
+  function line(text, css) {
+    var d = document.createElement('div');
+    d.textContent = text;
+    if (css) d.style.cssText = css;
+    return d;
+  }
+
+  function renderRun(data) {
+    runEl.textContent = '';
+    runEl.style.display = 'block';
+    (data.transcript || []).forEach(function (t) {
+      if (t.type === 'say') runEl.appendChild(line((t.who ? t.who + ': ' : '') + t.text));
+      else if (t.type === 'note') runEl.appendChild(line(t.text, 'color:#9ad;font-style:italic'));
+      else if (t.type === 'chose') runEl.appendChild(line('> ' + (t.label || '?'), 'color:#ffc857'));
+    });
+    if (data.waiting) {
+      if (data.waiting.prompt) runEl.appendChild(line(data.waiting.prompt, 'margin-top:.2rem'));
+      data.waiting.options.forEach(function (o) {
+        var b = document.createElement('button');
+        b.type = 'button'; b.className = 'props-mini'; b.style.display = 'block'; b.textContent = o.label;
+        b.addEventListener('click', function () { answers.push(o.index); test(); });
+        runEl.appendChild(b);
+      });
+    }
+    if (data.ended) {
+      runEl.appendChild(line('- end -', 'opacity:.6'));
+      var again = document.createElement('button');
+      again.type = 'button'; again.className = 'props-mini'; again.textContent = 'Run again';
+      again.addEventListener('click', function () { resetRun(); test(); });
+      runEl.appendChild(again);
+    }
+    if (data.effects && data.effects.length) {
+      runEl.appendChild(line('Would also: ' + data.effects.join('; '), 'margin-top:.3rem;color:#ffb066'));
+    }
+  }
+
+  function test() {
+    api('POST', '/events/preview', { script: area.value, answers: answers, seed: seed, has: hasEl.value, coins: coinsEl.value }).then(function (res) {
+      if (!res.ok) { runEl.style.display = 'block'; runEl.textContent = res.data.detail || 'Could not run'; return; }
+      renderRun(res.data);
+    }).catch(function () { runEl.style.display = 'block'; runEl.textContent = 'Could not run'; });
+  }
+
+  testBtn.addEventListener('click', function () { resetRun(); test(); });
+  hasEl.addEventListener('input', scheduleCheck);
+  coinsEl.addEventListener('input', scheduleCheck);
 
   header.addEventListener('click', function () {
     var open = !body.classList.contains('open');

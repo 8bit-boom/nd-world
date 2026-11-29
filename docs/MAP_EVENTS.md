@@ -6,8 +6,14 @@ There is no scripting: a script is a short text in a closed set of steps, parsed
 
 ## Writing an event (GM, map editor, **Events** panel)
 
-Select one element, write the script, **Save event**. A mistake is refused with its line number. The element must
-already be saved on the map.
+Select one element, write the script, **Save event**. The element must already be saved on the map.
+
+While you type, the panel checks the script and shows `Script OK: 2 pages` or the first mistake with its line (click
+the message to select that line). The **+ say / choice / check / give / flag / page** buttons add a ready-made step.
+**Test run** plays the script right there, without saving anything or touching a character: pick the options,
+see the rolls (the dice repeat for one run; **Run again** rolls anew), and read what it *would also* do (show a
+chest, tell the GM, change a quest). *Test with items* and *coins* pretend what the player carries, so `has:` and
+`money:` options can be tried. Flags are the map's real ones; changes to them stay in the test.
 
 ```text
 page
@@ -90,7 +96,7 @@ only when one of its pages applies, so a one-time trap is a page with a `flag:` 
 
 `GET /api/maps/schematic/{slug}/events` (GM; scripts, flags, log, doors), `GET .../event-targets`, `POST .../events/{element}` (GM, `{script}`),
 `POST .../events/{element}/delete` (GM), `POST .../events/{element}/start` (`{character_id}`),
-`POST .../events/session/{id}/advance` (`{seq, choice?}`), `POST .../events/touch` (`{character_id}`, after a move),
+`POST .../events/session/{id}/advance` (`{seq, choice?}`), `POST .../events/touch` (`{character_id}`, after a move), `POST .../events/preview` (GM, the test run: `{script, answers, seed, has, coins}`),
 `POST .../events/flags/reset` (GM, `{flag?}`).
 
 Code: `rust/nd-gateway/src/map_events.rs` (parser, compiler, interpreter), `map_events_api.rs` (routes), tables in

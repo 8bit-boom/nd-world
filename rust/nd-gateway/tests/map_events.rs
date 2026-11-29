@@ -326,6 +326,21 @@ async fn touch_traps_show_hide_log_counters_and_floor_teleport() {
     assert_eq!(line["gm_queue"], true);
     assert!(line["body"]["text"].as_str().unwrap().starts_with("[Pia the Bold - Ground]"), "{line}");
 
+    // The GM's test run: nothing is saved, a mistake names its line, pretend coins open the shop's option.
+    let (status, bad) = call(&app, "POST", &format!("{base}/events/preview"), &gm, json!({"script": "say hi\n  say no"})).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert!(bad["detail"].as_str().unwrap().contains("line 2"), "{bad}");
+    let (status, run) = call(&app, "POST", &format!("{base}/events/preview"), &gm, json!({"script": shop, "coins": "9 gp", "answers": [0], "seed": 5})).await;
+    assert_eq!(status, StatusCode::OK, "{run}");
+    assert_eq!(run["ended"], true);
+    assert_eq!(run["transcript"][1]["text"], "You pay 5 gp");
+    let (status, _) = call(&app, "POST", &format!("{base}/events/preview"), &player, json!({"script": shop})).await;
+    assert!(matches!(status, StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN), "{status}");
+    let db = rusqlite::Connection::open(&cfg.db_path).unwrap();
+    let gold: String = db.query_row("SELECT currency_json FROM player_characters WHERE id = 10", [], |r| r.get(0)).unwrap();
+    assert!(gold.contains("1.0") || gold.contains(":1"), "the test run did not touch the real character: {gold}");
+    drop(db);
+
     // Teleport: refused during a fight, otherwise the token changes floors.
     set_ground(pc_at(100.0, 140.0));
     {

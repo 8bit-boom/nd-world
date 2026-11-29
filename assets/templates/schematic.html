@@ -232,6 +232,21 @@
         <div id="events-target" style="font-size:.72rem;opacity:.8;margin-bottom:.3rem"></div>
         <textarea id="events-script" rows="9" spellcheck="false" disabled style="width:100%;font-family:monospace;font-size:.72rem;background:var(--bg3,#222);color:var(--text,#eee);border:1px solid var(--border,#444);border-radius:4px"
           placeholder="say Guard: Halt! Who goes there?&#10;choice What do you do?&#10;  option Sneak past&#10;    check d20+2 vs 12 Stealth&#10;      success&#10;        say You slip by.&#10;      failure&#10;        say Guard: Hey!"></textarea>
+        <div class="props-row" id="events-snippets" style="flex-wrap:wrap;gap:.2rem">
+          <button type="button" class="props-mini" data-snip="say Name: Hello there.&#10;">+ say</button>
+          <button type="button" class="props-mini" data-snip="choice What do you do?&#10;  option First&#10;    say You chose the first.&#10;  option Second&#10;    say You chose the second.&#10;">+ choice</button>
+          <button type="button" class="props-mini" data-snip="check d20+2 vs 12 Skill&#10;  success&#10;    say It works.&#10;  failure&#10;    say It does not.&#10;">+ check</button>
+          <button type="button" class="props-mini" data-snip="give Item x1&#10;">+ give</button>
+          <button type="button" class="props-mini" data-snip="set flag_name&#10;">+ flag</button>
+          <button type="button" class="props-mini" data-snip="page if flag:flag_name&#10;say Another page.&#10;">+ page</button>
+        </div>
+        <div id="events-check" role="status" style="font-size:.7rem;min-height:1em"></div>
+        <div class="props-row">
+          <label>Test with items <input type="text" id="events-t-has" placeholder="Gold coin, Key" style="width:8rem"/></label>
+          <label>coins <input type="text" id="events-t-coins" placeholder="10 gp" style="width:5rem"/></label>
+          <button type="button" class="props-mini" id="events-test" disabled>Test run</button>
+        </div>
+        <div id="events-run" style="display:none;font-size:.72rem;border:1px solid var(--border,#444);border-radius:4px;padding:.3rem;margin:.3rem 0;max-height:12rem;overflow:auto"></div>
         <div class="props-row">
           <label>Starts when <select id="events-trigger" disabled>
             <option value="action">a player clicks the !</option>
