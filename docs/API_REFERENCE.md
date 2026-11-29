@@ -564,7 +564,7 @@ text, trade details or secret-dice answers.
 | GET | `/direct-interactions` | Player | Direct-interactions UI: whispers, trade proposals, secret rolls, presence and (for a GM) the queue. |
 | POST | `/api/direct-interactions` | Player | Generic fixed-kind creator: body requires `kind`, `operation_id`, and the kind-specific strict payload. |
 | POST | `/api/direct-interactions/whisper` | Player | Creates a private whisper (or a GM-queue whisper with `to_gm=true`). |
-| POST | `/api/direct-interactions/trade` | Player | Creates a player/party equipment trade proposal; acceptance moves party loot/equipment atomically. |
+| POST | `/api/direct-interactions/trade` | Player | Creates a player/party equipment trade proposal; acceptance swaps the two characters' equipment atomically (the party stash is never touched). |
 | POST | `/api/direct-interactions/secret-roll` | Player | Creates a private secret dice roll using the existing dice grammar; never adds to `/api/dice/history`. |
 | GET | `/api/direct-interactions` | Player | Lists only interactions visible to the caller. |
 | GET | `/api/direct-interactions/{id}` | Participant | Reads one private interaction if the caller is sender, recipient or queued GM. |
@@ -1270,7 +1270,7 @@ Every tool resolves the calling user from the bearer token and applies the exact
 | `send_secret_roll(world_id, notation, operation_id, target_user_id?, to_gm?, label?, character_id?, party_id?, revision?)` | Player | Makes an existing-dice-grammar roll that stays private and never enters the public dice log. |
 | `list_direct_interactions(world_id)` | Player | Lists only private interactions visible to the MCP token's user. |
 | `respond_direct_interaction(interaction_id, text, operation_id, revision)` | Participant | Adds private response text with strict replay/revision checks. |
-| `accept_direct_trade(interaction_id, operation_id, revision)` | Recipient / GM | Atomically accepts equipment/party-loot transfer and returns replay metadata. |
+| `accept_direct_trade(interaction_id, operation_id, revision)` | Recipient / GM | Atomically accepts a character-to-character equipment swap and returns replay metadata. |
 | `list_gm_direct_queue(world_id)` | GM / Owner / Assistant | Lists fixed-kind GM-queue items. |
 | `claim_gm_direct_interaction(world_id, interaction_id, operation_id, revision)` | GM / Owner / Assistant | Claims a queue item. |
 | `resolve_gm_direct_interaction(world_id, interaction_id, operation_id, revision, status?)` | GM / Owner / Assistant | Resolves, declines or cancels a queue item. |

@@ -399,3 +399,84 @@ async fn atomic_trade_moves_party_equipment_and_replays_accept() {
     ).await;
     assert_eq!(status, StatusCode::CONFLICT);
 }
+
+#[tokio::test]
+async fn a_trade_never_spends_the_party_stash() {
+    let dir = tempfile::tempdir().unwrap();
+    let repo = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    std::env::set_var("ND_PYTHON_FREE", "1");
+    std::env::set_var("GM_EMAIL", "gm@example.test");
+    std::env::set_var("GM_PASSWORD", "isolated-test-password");
+    let cfg = nd_gateway::Config {
+        listen: "127.0.0.1:8000".into(),
+        static_dir: repo.join("static"),
+        templates_dir: repo.join("assets/templates"),
+        accel_root: dir.path().to_path_buf(),
+        db_path: dir.path().join("stash.db"),
+        accel_token: String::new(),
+        trust_proxy: false,
+        rust_routes: ["login", "dice_roll", "live", "pages", "writes", "ai", "mcp", "fans", "auth"]
+            .iter().map(|s| s.to_string()).collect(),
+        secret_key: Some("isolated-stash-key".into()),
+    };
+    nd_gateway::startup::init_db(&cfg);
+    let db = rusqlite::Connection::open(&cfg.db_path).unwrap();
+    let gm_id: i64 = db.query_row("SELECT id FROM users WHERE email = 'gm@example.test'", [], |r| r.get(0)).unwrap_or(1);
+    // The stash holds a Sword and a Torch; character 10 carries its own Sword; character 11 carries nothing.
+    db.execute(
+        "INSERT INTO main.parties (id, world_id, name, member_pc_ids_json, loot_json)
+         VALUES (100, 1, 'Stash Party', '[10,11]',
+                 '[{\"lid\":\"loot-sword\",\"name\":\"Sword\",\"qty\":1},{\"lid\":\"loot-torch\",\"name\":\"Torch\",\"qty\":1}]')",
+        [],
+    ).unwrap();
+    db.execute(
+        "INSERT INTO main.player_characters (id, world_id, name, owner_user_id, equipment_json)
+         VALUES (10, 1, 'Carrier', ?1, '[{\"lid\":\"sword-1\",\"name\":\"Sword\",\"qty\":1,\"weight\":2,\"equipped\":false,\"notes\":\"\"}]')",
+        [gm_id],
+    ).unwrap();
+    db.execute(
+        "INSERT INTO main.player_characters (id, world_id, name, owner_user_id, equipment_json)
+         VALUES (11, 1, 'Empty', ?1, '[]')",
+        [gm_id],
+    ).unwrap();
+    drop(db);
+
+    let app = nd_gateway::router(std::sync::Arc::new(cfg.clone()));
+    let (status, headers, _) = request(&app, "POST", "/api/login", "",
+        br#"{"email":"gm@example.test","password":"isolated-test-password"}"#.to_vec()).await;
+    assert_eq!(status, StatusCode::OK);
+    let cookie = headers.get(header::SET_COOKIE).unwrap().to_str().unwrap().split(';').next().unwrap();
+    let trade = |op: &str, item: Value| json!({
+        "kind": "trade", "operation_id": op, "revision": 0, "target_user_id": gm_id, "party_id": 100,
+        "from_character_id": 10, "to_character_id": 11, "offered_items": [item], "requested_items": [],
+    });
+
+    // An item that only the stash holds cannot be offered.
+    let (status, _, _) = request(&app, "POST", "/api/direct-interactions/trade", cookie,
+        serde_json::to_vec(&trade("stash-op-1", json!({"lid": "loot-torch", "qty": 1}))).unwrap()).await;
+    assert_eq!(status, StatusCode::CONFLICT);
+    // More than the character carries cannot be offered either.
+    let (status, _, _) = request(&app, "POST", "/api/direct-interactions/trade", cookie,
+        serde_json::to_vec(&trade("stash-op-2", json!({"lid": "sword-1", "qty": 2}))).unwrap()).await;
+    assert_eq!(status, StatusCode::CONFLICT);
+
+    // A Sword the sender owns moves from the sender; the stash's Sword stays put.
+    let (status, _, body) = request(&app, "POST", "/api/direct-interactions/trade", cookie,
+        serde_json::to_vec(&trade("stash-op-3", json!({"name": "Sword", "qty": 1}))).unwrap()).await;
+    assert_eq!(status, StatusCode::CREATED, "{}", String::from_utf8_lossy(&body));
+    let id = serde_json::from_slice::<Value>(&body).unwrap()["id"].as_i64().unwrap();
+    let (status, _, body) = request(&app, "POST", &format!("/api/direct-interactions/{id}/accept"), cookie,
+        serde_json::to_vec(&json!({"revision": 1, "operation_id": "stash-accept-1"})).unwrap()).await;
+    assert_eq!(status, StatusCode::OK, "{}", String::from_utf8_lossy(&body));
+
+    let db = rusqlite::Connection::open(&cfg.db_path).unwrap();
+    let loot: String = db.query_row("SELECT loot_json FROM parties WHERE id = 100", [], |r| r.get(0)).unwrap();
+    let loot: Value = serde_json::from_str(&loot).unwrap();
+    assert_eq!(loot.as_array().unwrap().len(), 2, "the stash must be untouched: {loot}");
+    let carrier: Value = serde_json::from_str(&db.query_row(
+        "SELECT equipment_json FROM player_characters WHERE id = 10", [], |r| r.get::<_, String>(0)).unwrap()).unwrap();
+    let empty: Value = serde_json::from_str(&db.query_row(
+        "SELECT equipment_json FROM player_characters WHERE id = 11", [], |r| r.get::<_, String>(0)).unwrap()).unwrap();
+    assert!(carrier.as_array().unwrap().is_empty(), "the sender gave away its own Sword: {carrier}");
+    assert!(empty.as_array().unwrap().iter().any(|i| i["lid"] == "sword-1"), "the recipient got the sender's Sword: {empty}");
+}

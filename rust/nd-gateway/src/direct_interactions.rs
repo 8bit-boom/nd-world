@@ -998,77 +998,6 @@ fn equipment_add(items: &mut Vec<Value>, incoming: &TradeItem, full: Option<Valu
     }
 }
 
-fn loot_list(party: &Map<String, Value>) -> Option<Vec<Value>> {
-    let raw = party.get("loot_json").and_then(Value::as_str).unwrap_or("[]");
-    match serde_json::from_str::<Value>(raw) {
-        Ok(Value::Array(items)) => Some(items),
-        _ => Some(vec![]),
-    }
-}
-
-fn loot_take(items: &mut Vec<Value>, desired: &TradeItem) -> Option<Value> {
-    let i = items.iter().position(|item| {
-        let object = match item.as_object() { Some(v) => v, None => return false };
-        if let Some(lid) = &desired.lid {
-            if object.get("lid").and_then(Value::as_str) == Some(lid.as_str()) {
-                return true;
-            }
-        }
-        if let Some(name) = &desired.name {
-            if item_name(item).is_some_and(|n| n.to_lowercase() == name.to_lowercase()) {
-                return true;
-            }
-        }
-        false
-    })?;
-    let object = items[i].as_object()?.clone();
-    let have = object.get("qty").and_then(Value::as_i64).unwrap_or(1).clamp(0, 9999);
-    if have < desired.qty {
-        return None;
-    }
-    let mut taken = object.clone();
-    taken.insert("qty".into(), json!(desired.qty));
-    if have == desired.qty {
-        items.remove(i);
-    } else {
-        let mut left = object;
-        left.insert("qty".into(), json!(have - desired.qty));
-        items[i] = Value::Object(left);
-    }
-    Some(Value::Object(taken))
-}
-
-fn loot_add(items: &mut Vec<Value>, incoming: &TradeItem, full: Value) {
-    let mut object = full.as_object().cloned().unwrap_or_else(|| {
-        let mut m = Map::new();
-        if let Some(name) = &incoming.name {
-            m.insert("name".into(), json!(name));
-        }
-        m.insert("qty".into(), json!(incoming.qty));
-        m
-    });
-    object.insert("qty".into(), json!(incoming.qty));
-    if let Some(i) = items.iter().position(|item| {
-        object.get("lid").and_then(Value::as_str).is_some_and(|lid| item.as_object().and_then(|m| m.get("lid")).and_then(Value::as_str) == Some(lid))
-            || incoming.name.as_deref().is_some_and(|name| item_name(item).is_some_and(|n| n.to_lowercase() == name.to_lowercase()))
-    }) {
-        let have = item_qty(&items[i]);
-        object.insert("qty".into(), json!(have + incoming.qty));
-        items[i] = Value::Object(object);
-    } else {
-        items.push(Value::Object(object));
-    }
-}
-
-fn party_loot_update(db: &Connection, party_id: i64, loot: &[Value]) -> Option<()> {
-    let text = nd_render::py_dumps(&Value::Array(loot.to_vec()));
-    db.execute(
-        "UPDATE main.parties SET loot_json = ?1, updated_at = ?2 WHERE id = ?3",
-        params![text, now_stamp(), party_id],
-    ).ok()?;
-    Some(())
-}
-
 fn character_equipment_update(db: &Connection, character_id: i64, equipment: &[Value]) -> Option<()> {
     let text = nd_render::py_dumps(&Value::Array(equipment.to_vec()));
     db.execute(
@@ -1493,20 +1422,11 @@ fn create_blocking(db: &Connection, cfg: &Config, actor: &writes::Actor,
                 Some(pc) => pc,
                 None => return Some(detail(StatusCode::FORBIDDEN, "From character is not yours or is outside this world/group")),
             };
+            // Only what a character carries can be traded (never the shared party stash), and the
+            // amount must be there now; accepting re-checks all of it.
             let mut available_from = equipment_list(&from_pc).unwrap_or_default();
-            let mut loot = loot_list(&party).unwrap_or_default();
-
             for item in offered {
-                let has_equipment = find_equipment_index(&available_from, item).is_some();
-                let has_loot = loot.iter().position(|loot_item| {
-                    if let Some(lid) = &item.lid {
-                        if loot_item.as_object().and_then(|m| m.get("lid")).and_then(Value::as_str) == Some(lid.as_str()) {
-                            return true;
-                        }
-                    }
-                    item.name.as_deref().is_some_and(|name| item_name(loot_item).is_some_and(|n| n.to_lowercase() == name.to_lowercase()))
-                }).is_some();
-                if !has_equipment && !has_loot {
+                if equipment_take(&mut available_from, item).is_none() {
                     return Some(detail(StatusCode::CONFLICT, "Offered item is no longer available"));
                 }
             }
@@ -1537,16 +1457,7 @@ fn create_blocking(db: &Connection, cfg: &Config, actor: &writes::Actor,
                 }
                 let mut available_to = equipment_list(&to_pc).unwrap_or_default();
                 for item in requested {
-                    let has_equipment = find_equipment_index(&available_to, item).is_some();
-                    let has_loot = loot.iter().position(|loot_item| {
-                        if let Some(lid) = &item.lid {
-                            if loot_item.as_object().and_then(|m| m.get("lid")).and_then(Value::as_str) == Some(lid.as_str()) {
-                                return true;
-                            }
-                        }
-                        item.name.as_deref().is_some_and(|name| item_name(loot_item).is_some_and(|n| n.to_lowercase() == name.to_lowercase()))
-                    }).is_some();
-                    if !has_equipment && !has_loot {
+                    if equipment_take(&mut available_to, item).is_none() {
                         return Some(detail(StatusCode::CONFLICT, "Requested item is no longer available"));
                     }
                 }
@@ -1749,7 +1660,8 @@ fn get_blocking(db: &Connection, actor: &writes::Actor, gm: bool, group: Option<
     let is_target = row.get("target_user_id").and_then(Value::as_i64) == Some(actor.user_id);
     let is_audience = user_audience(db, id, actor.user_id);
     if !is_sender && !is_target && !is_audience {
-        return Some(detail(StatusCode::FORBIDDEN, "This interaction is private"));
+        // Not a participant: answer exactly as for an id that does not exist, so ids cannot be probed.
+        return Some(detail(StatusCode::NOT_FOUND, "Interaction not found"));
     }
     let mut answer = direct_public_row(db, &row, actor.user_id).as_object().cloned().unwrap_or_default();
     answer.insert("ok".into(), json!(true));
@@ -1843,8 +1755,14 @@ fn trade_accept(db: &Connection, actor: &writes::Actor, gm: bool, group: Option<
         return Some(Some(detail(StatusCode::FORBIDDEN, "From character is outside this group")));
     }
 
+    // The proposer must still own the character the items leave (a GM may trade for anyone).
+    if let Some(proposer) = row.get("from_user_id").and_then(Value::as_i64) {
+        if from_pc.get("owner_user_id").and_then(Value::as_i64) != Some(proposer) && !actor_is_gm(&tx, proposer) {
+            let _ = tx.rollback();
+            return Some(Some(detail(StatusCode::CONFLICT, "The proposer no longer owns the offering character")));
+        }
+    }
     let mut from_eq = equipment_list(&from_pc).unwrap_or_default();
-    let mut loot = loot_list(&party).unwrap_or_default();
 
     let offered = body.get("offered").and_then(Value::as_array).cloned().unwrap_or_default();
     let requested = body.get("requested").and_then(Value::as_array).cloned().unwrap_or_default();
@@ -1886,11 +1804,12 @@ fn trade_accept(db: &Connection, actor: &writes::Actor, gm: bool, group: Option<
         vec![]
     };
 
-    // Move the offered items: party loot first, then character equipment.
+    // A trade moves only what each character carries: the offered items leave the sender's own
+    // equipment, the requested items leave the recipient's. The shared party stash is never touched
+    // here (a player may only claim from it for their own character, and a trade must not spend the
+    // stash in place of the sender's own item).
     for item in &offered_items {
-        if let Some(full) = loot_take(&mut loot, item) {
-            equipment_add(&mut to_eq, item, Some(full));
-        } else if let Some(full) = equipment_take(&mut from_eq, item) {
+        if let Some(full) = equipment_take(&mut from_eq, item) {
             equipment_add(&mut to_eq, item, Some(full));
         } else {
             let _ = tx.rollback();
@@ -1898,11 +1817,9 @@ fn trade_accept(db: &Connection, actor: &writes::Actor, gm: bool, group: Option<
         }
     }
 
-    // Move the requested items back in the opposite direction.
+    // The requested items come back the other way.
     for item in &requested_items {
-        if let Some(full) = loot_take(&mut loot, item) {
-            equipment_add(&mut from_eq, item, Some(full));
-        } else if let Some(full) = equipment_take(&mut to_eq, item) {
+        if let Some(full) = equipment_take(&mut to_eq, item) {
             equipment_add(&mut from_eq, item, Some(full));
         } else {
             let _ = tx.rollback();
@@ -1930,11 +1847,6 @@ fn trade_accept(db: &Connection, actor: &writes::Actor, gm: bool, group: Option<
         let _ = tx.rollback();
         return Some(Some(detail(StatusCode::INTERNAL_SERVER_ERROR, "Could not update from character")));
     }
-    if party_loot_update(&tx, party_id, &loot).is_none() {
-        let _ = tx.rollback();
-        return Some(Some(detail(StatusCode::INTERNAL_SERVER_ERROR, "Could not update party loot")));
-    }
-
     let id = row.get("id").and_then(Value::as_i64)?;
     tx.execute(
         "UPDATE main.direct_interactions SET status = 'completed', revision = ?1, updated_at = ?2
@@ -2031,7 +1943,7 @@ fn mutation_blocking(db: &Connection, actor: &writes::Actor, gm: bool, group: Op
     match action {
         Action::Read | Action::Ack => {
             if !is_sender && !is_target && !user_audience(db, id, actor.user_id) {
-                return Some(detail(StatusCode::FORBIDDEN, "This interaction is private"));
+                return Some(detail(StatusCode::NOT_FOUND, "Interaction not found"));
             }
             db.execute(
                 "UPDATE main.direct_interaction_audience SET read_at = ?1
@@ -2061,7 +1973,7 @@ fn mutation_blocking(db: &Connection, actor: &writes::Actor, gm: bool, group: Op
         }
         Action::Respond => {
             if !is_sender && !is_target && !user_audience(db, id, actor.user_id) {
-                return Some(detail(StatusCode::FORBIDDEN, "This interaction is private"));
+                return Some(detail(StatusCode::NOT_FOUND, "Interaction not found"));
             }
             let text = match map.get("text").or_else(|| map.get("message")).and_then(Value::as_str) {
                 Some(text) => safe_private_text(text, MAX_TEXT)?,

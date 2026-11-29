@@ -28,9 +28,14 @@ payload returns the original success status and `replayed: true`.
 ## Kinds
 
 - `whisper`: private text for a recipient or the GM queue.
-- `trade`: player-party equipment/loot transfer proposed by one player and
-  accepted atomically. It uses the existing party and character equipment data;
-  no partial transfer is committed.
+- `trade`: an equipment swap between two characters of one party, proposed by
+  one player and accepted atomically. Offered items leave the sender's own
+  equipment and requested items leave the recipient's; the shared party stash
+  is never touched (use the stash's own claim/give for that). Amounts are
+  checked when proposing and again when accepting, and the proposer must still
+  own the offering character. No partial transfer is committed.
+- A non-participant asking for an interaction gets the same 404 as for an id
+  that does not exist.
 - `secret_roll`: existing dice notation grammar, private breakdown/total and no
   public `dice_rolls` row or public dice SSE signal.
 
