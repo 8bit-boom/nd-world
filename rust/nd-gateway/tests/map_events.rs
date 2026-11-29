@@ -345,4 +345,13 @@ async fn touch_traps_show_hide_log_counters_and_floor_teleport() {
     let upper = load(uid);
     let token = upper.iter().find(|e| e["pc_id"] == 10).expect("arrived upstairs");
     assert_eq!((token["x"].as_f64(), token["y"].as_f64()), (Some(300.0), Some(300.0)));
+
+    // Deleting the map takes its events, flags, log and open conversations with it (the id may be reused).
+    let (status, _) = call(&app, "POST", "/maps/schematic/ground/delete", &gm, json!({})).await;
+    assert!(status.is_redirection() || status.is_success(), "{status}");
+    let db = rusqlite::Connection::open(&cfg.db_path).unwrap();
+    for table in ["map_events", "map_event_flags", "map_event_sessions", "map_event_touch", "map_event_log"] {
+        let n: i64 = db.query_row(&format!("SELECT COUNT(*) FROM {table} WHERE schematic_id = ?1"), [gid], |r| r.get(0)).unwrap();
+        assert_eq!(n, 0, "{table} should be empty after the map is deleted");
+    }
 }

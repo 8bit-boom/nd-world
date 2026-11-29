@@ -14252,6 +14252,10 @@ fn sc_delete(c: &mut Ctx, slug: &str) -> Option<Response<Body>> {
     c.db.execute("DELETE FROM cartographer_links WHERE world_id = ?1 AND kind = 'schematic' AND slug = ?2",
         rusqlite::params![sc.get("world_id")?.as_i64()?, slug]).ok()?;
     c.db.execute("DELETE FROM cartographer_playable WHERE schematic_id = ?1", [schematic_id]).ok()?;
+    // Map events belong to the map: SQLite may hand this id to the next map, which must not inherit them.
+    for table in ["map_events", "map_event_flags", "map_event_sessions", "map_event_touch", "map_event_log"] {
+        let _ = c.db.execute(&format!("DELETE FROM main.{table} WHERE schematic_id = ?1"), [schematic_id]);
+    }
     c.db.execute("DELETE FROM main.schematics WHERE id = ?1", [schematic_id]).ok()?;
     redirect("/maps")
 }
