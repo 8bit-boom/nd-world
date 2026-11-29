@@ -8,6 +8,10 @@ There is no scripting: a script is a short text in a closed set of steps, parsed
 
 Select one element, write the script, **Save event**. The element must already be saved on the map.
 
+Every element with an event wears a small mark in the editor: a gold **!** (a player clicks it) or a dark **▶** (a secret
+walk-up trigger; players never see these). The panel's **Events on this map** list shows them all; click a row to select that
+element.
+
 While you type, the panel checks the script and shows `Script OK: 2 pages` or the first mistake with its line (click
 the message to select that line). The **+ say / choice / check / give / flag / page** buttons add a ready-made step.
 **Test run** plays the script right there, without saving anything or touching a character: pick the options,

@@ -19,6 +19,8 @@
   var triggerEl = document.getElementById('events-trigger');
   var logEl = document.getElementById('events-log');
   var doorsEl = document.getElementById('events-doors');
+  var listEl = document.getElementById('events-list');
+  var badges = document.getElementById('events-badges');
   var checkEl = document.getElementById('events-check');
   var runEl = document.getElementById('events-run');
   var testBtn = document.getElementById('events-test');
@@ -52,6 +54,8 @@
       showFlags(res.data.flags || {});
       showLog(res.data.log || []);
       showDoors(res.data.doors || []);
+      showList();
+      drawBadges();
       fill();
     }).catch(function () { say('Could not load events', true); });
   }
@@ -89,6 +93,70 @@
       });
       row.appendChild(b);
       doorsEl.appendChild(row);
+    });
+  }
+
+  // The editor's own globals (elements, selIds, redraw, showProps) are in scope here: they are top-level
+  // declarations of the page's main script, which has run by the time anything below is clicked.
+  function elementById(id) {
+    try { return elements.filter(function (e) { return e.id === id; })[0] || null; } catch (_) { return null; }
+  }
+
+  function describeEl(id) {
+    var el = elementById(id);
+    if (!el) return id + ' (not on the map any more)';
+    return (el.label || el.text || el.name || el.type) + ' (' + el.type + ')';
+  }
+
+  function showList() {
+    listEl.textContent = '';
+    var ids = Object.keys(saved);
+    if (!ids.length) { listEl.textContent = 'None yet.'; return; }
+    ids.forEach(function (id) {
+      var row = document.createElement('div');
+      row.style.cssText = 'cursor:pointer;padding:.1rem 0;border-bottom:1px dotted rgba(255,255,255,.1)';
+      row.textContent = (triggers[id] === 'touch' ? '▶ ' : '! ') + describeEl(id) + ' - ' + (saved[id].split('\n')[0] || '').slice(0, 40);
+      row.addEventListener('click', function () {
+        var el = elementById(id);
+        if (!el) return;
+        try { selIds = new Set([id]); redraw(); showProps(true, el); } catch (_) {}
+      });
+      listEl.appendChild(row);
+    });
+  }
+
+  // A small mark over every element that has an event: gold ! to click, ▶ for a secret walk-up trigger.
+  function anchorOf(el) {
+    if (el.type === 'rect' && el.w != null) return { x: el.x + el.w / 2, y: el.y };
+    if (el.type === 'circle' && el.cx != null) return { x: el.cx, y: el.cy - Math.max(el.rx || 0, el.ry || 0) };
+    var pts = el.points || el.pts;
+    if ((el.type === 'poly' || el.type === 'path') && pts && pts.length) {
+      var xs = pts.map(function (p) { return p[0]; }), ys = pts.map(function (p) { return p[1]; });
+      return { x: (Math.min.apply(null, xs) + Math.max.apply(null, xs)) / 2, y: Math.min.apply(null, ys) };
+    }
+    return { x: el.x, y: (el.y == null ? null : el.y - (el.r || 12)) };
+  }
+
+  function drawBadges() {
+    if (!badges) return;
+    while (badges.firstChild) badges.removeChild(badges.firstChild);
+    Object.keys(saved).forEach(function (id) {
+      var el = elementById(id);
+      if (!el) return;
+      var a = anchorOf(el);
+      if (a.x == null || a.y == null) return;
+      var touch = triggers[id] === 'touch';
+      var g = document.createElementNS('http://www.w3.org/2000/svg', 'g');
+      g.setAttribute('transform', 'translate(' + a.x + ',' + (a.y - 14) + ')');
+      var c = document.createElementNS('http://www.w3.org/2000/svg', 'circle');
+      c.setAttribute('r', '9'); c.setAttribute('fill', touch ? '#1a1a2e' : '#ffc857');
+      c.setAttribute('stroke', '#ffc857'); c.setAttribute('stroke-width', '2');
+      var t = document.createElementNS('http://www.w3.org/2000/svg', 'text');
+      t.setAttribute('text-anchor', 'middle'); t.setAttribute('dy', '0.36em'); t.setAttribute('font-size', '12'); t.setAttribute('font-weight', '700');
+      t.setAttribute('fill', touch ? '#ffc857' : '#1a1a2e');
+      t.textContent = touch ? '▶' : '!';
+      g.appendChild(c); g.appendChild(t);
+      badges.appendChild(g);
     });
   }
 
@@ -226,7 +294,7 @@
     saveBtn.disabled = true;
     api('POST', '/events/' + encodeURIComponent(current), { script: area.value, trigger: triggerEl.value }).then(function (res) {
       saveBtn.disabled = false;
-      if (res.ok) { saved[current] = area.value; triggers[current] = triggerEl.value; say('Saved (' + (res.data.pages || 1) + ' page' + (res.data.pages === 1 ? '' : 's') + ').'); fill(); }
+      if (res.ok) { saved[current] = area.value; triggers[current] = triggerEl.value; showList(); drawBadges(); say('Saved (' + (res.data.pages || 1) + ' page' + (res.data.pages === 1 ? '' : 's') + ').'); fill(); }
       else if (res.status === 404 && /not on this map/.test(res.data.detail || '')) say('Save the map first, then add the event.', true);
       else say(res.data.detail || 'Could not save', true);
     }).catch(function () { saveBtn.disabled = false; say('Could not save', true); });
@@ -235,8 +303,17 @@
   delBtn.addEventListener('click', function () {
     if (current == null || saved[current] === undefined) return;
     api('POST', '/events/' + encodeURIComponent(current) + '/delete', {}).then(function (res) {
-      if (res.ok) { delete saved[current]; say('Event removed.'); fill(); } else say(res.data.detail || 'Could not remove', true);
+      if (res.ok) { delete saved[current]; delete triggers[current]; showList(); drawBadges(); say('Event removed.'); fill(); } else say(res.data.detail || 'Could not remove', true);
     });
+  });
+
+  // Load once when the page is ready and keep the marks on the map through every redraw.
+  window.addEventListener('load', function () {
+    var original = window.redraw;
+    if (typeof original === 'function') {
+      window.redraw = function () { var r = original.apply(this, arguments); drawBadges(); return r; };
+    }
+    load();
   });
 
   window.ndMapEventsEditor = {
