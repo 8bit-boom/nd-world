@@ -80,6 +80,23 @@ choice A healing potion, 5 gp.
   option Walk away
 ```
 
+## Writing events in Map Maker
+
+On a battle map, the studio's **❗ Event** tool (key **J**) puts an event on the map without leaving it: click a spot, give
+it a name, pick *a player clicks the !* or *walks up to it (secret trigger)*, tick *Players do not see the marker* if you
+want a hidden trigger, and write the script in the same format as above. Click the event again to edit or delete it. The
+studio only stores the script (in the marker's note, as `NDWORLD-EVENT:` and a small JSON); it does not check it.
+
+nd-world reads those markers in the **Prepare** step. **Create playable copy** sends the floor's events along; for a copy that
+already exists, **Sync events to playable copy** sends them on demand (artwork and wall refreshes leave events alone).
+Each event becomes a pin on the copy (gold ! unless hidden or secret) with the event attached, in the copy's own pixels. The
+script is checked then: a mistake is reported by marker id with its line and that event is skipped, the others go through.
+
+The sync only ever manages the pins it made itself (they carry `studio_event`): it never touches your own elements, refuses
+an id that clashes with one, and removes a pin and its event when you delete the marker in the studio. Edit a studio event
+in the studio and sync again; an event you edit in the nd-world editor is replaced by the studio's version on the next sync.
+`POST /api/cartographer/events-sync` (GM) is the route behind both buttons.
+
 ## Triggers
 
 Each event starts **when a player clicks the gold !** (the default) or **when a player walks up** (a secret trigger,
@@ -116,4 +133,4 @@ Code: `rust/nd-gateway/src/map_events.rs` (parser, compiler, interpreter), `map_
 
 ## Next
 
-Authoring in the Map Maker studio (the nd-cartographer repo) once the format settles.
+Walk-up triggers on the studio's own drawn regions, and checking the script inside the studio.

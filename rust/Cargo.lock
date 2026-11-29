@@ -1572,7 +1572,7 @@ dependencies = [
 [[package]]
 name = "ndcart-bridge"
 version = "0.1.0"
-source = "git+https://github.com/8bit-boom/nd-cartographer?rev=33bd61e079ab05187e109382b38e85ccbfefd4d8#33bd61e079ab05187e109382b38e85ccbfefd4d8"
+source = "git+https://github.com/8bit-boom/nd-cartographer?rev=73c2a0b01f617eb72fd537edad68410a5050bc92#73c2a0b01f617eb72fd537edad68410a5050bc92"
 dependencies = [
  "ndcart-core",
  "reqwest",
@@ -1584,7 +1584,7 @@ dependencies = [
 [[package]]
 name = "ndcart-core"
 version = "0.1.0"
-source = "git+https://github.com/8bit-boom/nd-cartographer?rev=33bd61e079ab05187e109382b38e85ccbfefd4d8#33bd61e079ab05187e109382b38e85ccbfefd4d8"
+source = "git+https://github.com/8bit-boom/nd-cartographer?rev=73c2a0b01f617eb72fd537edad68410a5050bc92#73c2a0b01f617eb72fd537edad68410a5050bc92"
 dependencies = [
  "serde",
  "serde_json",
@@ -1593,7 +1593,7 @@ dependencies = [
 [[package]]
 name = "ndcart-formats"
 version = "0.1.0"
-source = "git+https://github.com/8bit-boom/nd-cartographer?rev=33bd61e079ab05187e109382b38e85ccbfefd4d8#33bd61e079ab05187e109382b38e85ccbfefd4d8"
+source = "git+https://github.com/8bit-boom/nd-cartographer?rev=73c2a0b01f617eb72fd537edad68410a5050bc92#73c2a0b01f617eb72fd537edad68410a5050bc92"
 dependencies = [
  "ndcart-core",
  "serde",
@@ -1603,7 +1603,7 @@ dependencies = [
 [[package]]
 name = "ndcart-paint"
 version = "0.1.0"
-source = "git+https://github.com/8bit-boom/nd-cartographer?rev=33bd61e079ab05187e109382b38e85ccbfefd4d8#33bd61e079ab05187e109382b38e85ccbfefd4d8"
+source = "git+https://github.com/8bit-boom/nd-cartographer?rev=73c2a0b01f617eb72fd537edad68410a5050bc92#73c2a0b01f617eb72fd537edad68410a5050bc92"
 dependencies = [
  "ndcart-core",
 ]
@@ -1611,7 +1611,7 @@ dependencies = [
 [[package]]
 name = "ndcart-server"
 version = "0.1.0"
-source = "git+https://github.com/8bit-boom/nd-cartographer?rev=33bd61e079ab05187e109382b38e85ccbfefd4d8#33bd61e079ab05187e109382b38e85ccbfefd4d8"
+source = "git+https://github.com/8bit-boom/nd-cartographer?rev=73c2a0b01f617eb72fd537edad68410a5050bc92#73c2a0b01f617eb72fd537edad68410a5050bc92"
 dependencies = [
  "ab_glyph",
  "axum",
@@ -1635,7 +1635,7 @@ dependencies = [
 [[package]]
 name = "ndcart-terrain"
 version = "0.1.0"
-source = "git+https://github.com/8bit-boom/nd-cartographer?rev=33bd61e079ab05187e109382b38e85ccbfefd4d8#33bd61e079ab05187e109382b38e85ccbfefd4d8"
+source = "git+https://github.com/8bit-boom/nd-cartographer?rev=73c2a0b01f617eb72fd537edad68410a5050bc92#73c2a0b01f617eb72fd537edad68410a5050bc92"
 dependencies = [
  "ndcart-core",
  "ndcart-paint",
