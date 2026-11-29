@@ -52,6 +52,8 @@ pub enum Cond {
     Has { item: String },
     /// `flag:name>=3` (also `<=`, `>`, `<`).
     Compare { name: String, op: String, value: i64 },
+    /// `money:5 gp`: the character carries at least that much of that coin.
+    Money { abbr: String, amount: f64 },
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -82,6 +84,9 @@ pub enum Op {
     Log { text: String },
     /// `door wall-id open|close|lock|unlock`: work a door or window of this map.
     Door { wall: String, action: String },
+    /// `pay 5 gp` / `gain 10 gp`: coins on the acting character.
+    Pay { abbr: String, amount: f64 },
+    Gain { abbr: String, amount: f64 },
     End,
 }
 
@@ -128,6 +133,8 @@ enum Node {
     Teleport(String, f64, f64),
     Log(String),
     Door(String, String),
+    Pay(String, f64),
+    Gain(String, f64),
     End,
 }
 
@@ -157,6 +164,23 @@ fn flag_name(no: usize, s: &str) -> Result<String, String> {
     Ok(s.to_string())
 }
 
+/// `5 gp` / `2.5 sp` -> (amount, "gp")
+fn coin_amount(no: usize, src: &str) -> Result<(f64, String), String> {
+    let parts: Vec<&str> = src.split_whitespace().collect();
+    if parts.len() != 2 {
+        return err(no, "write an amount and a coin, like 5 gp");
+    }
+    let amount: f64 = parts[0].parse().map_err(|_| format!("line {no}: the amount must be a number"))?;
+    if !amount.is_finite() || amount <= 0.0 || amount > 1_000_000.0 {
+        return err(no, "the amount must be more than 0 and at most 1000000");
+    }
+    let abbr = parts[1].to_ascii_lowercase();
+    if abbr.is_empty() || abbr.len() > 8 || !abbr.bytes().all(|b| b.is_ascii_lowercase()) {
+        return err(no, "a coin is 1-8 letters, like gp");
+    }
+    Ok((amount, abbr))
+}
+
 fn element_id(no: usize, s: &str) -> Result<String, String> {
     let s = s.trim();
     if s.is_empty() || s.len() > 64 || !s.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_') {
@@ -172,7 +196,10 @@ fn parse_conds(no: usize, src: &str) -> Result<Vec<Cond>, String> {
         if part.is_empty() {
             return err(no, "empty condition");
         }
-        if let Some(rest) = part.strip_prefix("has:") {
+        if let Some(rest) = part.strip_prefix("money:") {
+            let (amount, abbr) = coin_amount(no, rest)?;
+            out.push(Cond::Money { abbr, amount });
+        } else if let Some(rest) = part.strip_prefix("has:") {
             out.push(Cond::Has { item: clean_text(no, rest, 80)? });
         } else if let Some(rest) = part.strip_prefix("!flag:") {
             out.push(Cond::Flag { name: flag_name(no, rest)?, eq: None, not: true });
@@ -405,6 +432,14 @@ fn parse_block(lines: &[Line], i: &mut usize, indent: usize, depth: usize, count
                 }
                 nodes.push(Node::Teleport(slug, x, y));
             }
+            "pay" => {
+                let (amount, abbr) = coin_amount(no, rest)?;
+                nodes.push(Node::Pay(abbr, amount));
+            }
+            "gain" => {
+                let (amount, abbr) = coin_amount(no, rest)?;
+                nodes.push(Node::Gain(abbr, amount));
+            }
             "log" => nodes.push(Node::Log(clean_text(no, rest, 200)?)),
             "door" => {
                 let parts: Vec<&str> = rest.split_whitespace().collect();
@@ -416,7 +451,7 @@ fn parse_block(lines: &[Line], i: &mut usize, indent: usize, depth: usize, count
             "end" => nodes.push(Node::End),
             "option" | "success" | "failure" => return err(no, &format!("'{kw}' belongs under a choice or a check")),
             "page" => return err(no, "'page' must start at the left edge"),
-            other => return err(no, &format!("unknown step '{other}' (say, choice, check, set, add, give, take, show, hide, door, teleport, log, end)")),
+            other => return err(no, &format!("unknown step '{other}' (say, choice, check, set, add, give, take, pay, gain, show, hide, door, teleport, log, end)")),
         }
     }
     Ok(nodes)
@@ -435,6 +470,8 @@ fn compile(nodes: &[Node], ops: &mut Vec<Op>) -> Result<(), String> {
             Node::Teleport(slug, x, y) => ops.push(Op::Teleport { slug: slug.clone(), x: *x, y: *y }),
             Node::Log(text) => ops.push(Op::Log { text: text.clone() }),
             Node::Door(wall, action) => ops.push(Op::Door { wall: wall.clone(), action: action.clone() }),
+            Node::Pay(abbr, amount) => ops.push(Op::Pay { abbr: abbr.clone(), amount: *amount }),
+            Node::Gain(abbr, amount) => ops.push(Op::Gain { abbr: abbr.clone(), amount: *amount }),
             Node::End => ops.push(Op::End),
             Node::Choice(prompt, options) => {
                 let at = ops.len();
@@ -528,6 +565,8 @@ pub fn parse_script(src: &str) -> Result<Program, String> {
 pub struct Ctx<'a> {
     pub flags: &'a mut BTreeMap<String, i64>,
     pub items: &'a mut Vec<Value>,
+    /// The character's coins: `[{"abbr": "gp", "name": "Gold", "value": 12}]`.
+    pub coins: &'a mut Vec<Value>,
     pub has_character: bool,
     /// Show / hide / teleport / log requests, applied by the server after the run.
     pub effects: &'a mut Vec<Effect>,
@@ -544,7 +583,7 @@ fn item_count(items: &[Value], name: &str) -> i64 {
         .map(|i| i.get("qty").and_then(Value::as_i64).unwrap_or(1).max(0)).sum()
 }
 
-pub fn cond_holds(cond: &Cond, flags: &BTreeMap<String, i64>, items: &[Value]) -> bool {
+pub fn cond_holds(cond: &Cond, flags: &BTreeMap<String, i64>, items: &[Value], coins: &[Value]) -> bool {
     match cond {
         Cond::Flag { name, eq, not } => {
             let v = flags.get(name).copied().unwrap_or(0);
@@ -554,6 +593,7 @@ pub fn cond_holds(cond: &Cond, flags: &BTreeMap<String, i64>, items: &[Value]) -
             }
         }
         Cond::Has { item } => item_count(items, item) > 0,
+        Cond::Money { abbr, amount } => coin_value(coins, abbr) + 1e-9 >= *amount,
         Cond::Compare { name, op, value } => {
             let v = flags.get(name).copied().unwrap_or(0);
             match op.as_str() {
@@ -567,8 +607,8 @@ pub fn cond_holds(cond: &Cond, flags: &BTreeMap<String, i64>, items: &[Value]) -
 }
 
 /// The page that runs: the last whose conditions all hold.
-pub fn pick_page(program: &Program, flags: &BTreeMap<String, i64>, items: &[Value]) -> Option<usize> {
-    program.pages.iter().rposition(|p| p.when.iter().all(|c| cond_holds(c, flags, items)))
+pub fn pick_page(program: &Program, flags: &BTreeMap<String, i64>, items: &[Value], coins: &[Value]) -> Option<usize> {
+    program.pages.iter().rposition(|p| p.when.iter().all(|c| cond_holds(c, flags, items, coins)))
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
@@ -585,11 +625,23 @@ pub struct ChoiceView {
     pub label: String,
 }
 
-fn eligible(options: &[ChoiceOpt], flags: &BTreeMap<String, i64>, items: &[Value]) -> Vec<ChoiceView> {
+fn eligible(options: &[ChoiceOpt], flags: &BTreeMap<String, i64>, items: &[Value], coins: &[Value]) -> Vec<ChoiceView> {
     options.iter().enumerate()
-        .filter(|(_, o)| o.when.iter().all(|c| cond_holds(c, flags, items)))
+        .filter(|(_, o)| o.when.iter().all(|c| cond_holds(c, flags, items, coins)))
         .map(|(index, o)| ChoiceView { index, label: o.label.clone() })
         .collect()
+}
+
+fn coin_matches(coin: &Value, abbr: &str) -> bool {
+    coin.get("abbr").and_then(Value::as_str).is_some_and(|a| a.trim().eq_ignore_ascii_case(abbr))
+}
+
+pub fn coin_value(coins: &[Value], abbr: &str) -> f64 {
+    coins.iter().filter(|c| coin_matches(c, abbr)).map(|c| c.get("value").and_then(Value::as_f64).unwrap_or(0.0)).sum()
+}
+
+fn round2(v: f64) -> f64 {
+    (v * 100.0).round() / 100.0
 }
 
 fn remove_items(items: &mut Vec<Value>, name: &str, mut qty: i64) -> bool {
@@ -631,7 +683,7 @@ pub fn run(ops: &[Op], pc: &mut usize, ctx: &mut Ctx, started: bool, answer: Opt
         match ops.get(*pc) {
             Some(Op::Say { .. }) => *pc += 1,
             Some(Op::Choice { options, .. }) => {
-                let ok = eligible(options, ctx.flags, ctx.items);
+                let ok = eligible(options, ctx.flags, ctx.items, ctx.coins);
                 let Some(a) = answer.filter(|a| ok.iter().any(|v| v.index == *a)) else {
                     return Err("pick one of the offered options".into());
                 };
@@ -645,7 +697,7 @@ pub fn run(ops: &[Op], pc: &mut usize, ctx: &mut Ctx, started: bool, answer: Opt
         match op {
             Op::Say { who, text } => return Ok((Stop::Say { who: who.clone(), text: text.clone() }, notes)),
             Op::Choice { prompt, options } => {
-                let ok = eligible(options, ctx.flags, ctx.items);
+                let ok = eligible(options, ctx.flags, ctx.items, ctx.coins);
                 if ok.is_empty() {
                     *pc += 1;
                     continue;
@@ -687,6 +739,35 @@ pub fn run(ops: &[Op], pc: &mut usize, ctx: &mut Ctx, started: bool, answer: Opt
             }
             Op::Door { wall, action } => {
                 ctx.effects.push(Effect::Door { wall: wall.clone(), action: action.clone() });
+                *pc += 1;
+            }
+            Op::Pay { abbr, amount } => {
+                if ctx.has_character && coin_value(ctx.coins, abbr) + 1e-9 >= *amount {
+                    let mut left = *amount;
+                    for coin in ctx.coins.iter_mut().filter(|c| coin_matches(c, abbr)) {
+                        let have = coin.get("value").and_then(Value::as_f64).unwrap_or(0.0);
+                        let take = have.min(left).max(0.0);
+                        coin["value"] = Value::from(round2(have - take));
+                        left -= take;
+                    }
+                    notes.push(format!("You pay {} {abbr}", round2(*amount)));
+                } else {
+                    notes.push(format!("You cannot afford {} {abbr}", round2(*amount)));
+                }
+                *pc += 1;
+            }
+            Op::Gain { abbr, amount } => {
+                if ctx.has_character {
+                    if let Some(coin) = ctx.coins.iter_mut().find(|c| coin_matches(c, abbr)) {
+                        let have = coin.get("value").and_then(Value::as_f64).unwrap_or(0.0);
+                        coin["value"] = Value::from(round2(have + *amount));
+                    } else {
+                        ctx.coins.push(serde_json::json!({"abbr": abbr, "name": abbr.to_uppercase(), "value": round2(*amount)}));
+                    }
+                    notes.push(format!("You receive {} {abbr}", round2(*amount)));
+                } else {
+                    notes.push(format!("({} {abbr} could not be given: no character)", round2(*amount)));
+                }
                 *pc += 1;
             }
             Op::Give { item, qty } => {
@@ -737,7 +818,7 @@ say Guard: Back again? Make it quick.
 
     fn session(flags: &mut BTreeMap<String, i64>, items: &mut Vec<Value>, rolls: i64) -> (Program, usize) {
         let program = parse_script(GUARD).unwrap();
-        let page = pick_page(&program, flags, items).unwrap();
+        let page = pick_page(&program, flags, items, &[]).unwrap();
         let _ = rolls;
         (program, page)
     }
@@ -746,7 +827,8 @@ say Guard: Back again? Make it quick.
             items: &mut Vec<Value>, roll: i64) -> Result<(Stop, Vec<String>), String> {
         let mut r = move |_: &str| Some(roll);
         let mut effects = Vec::new();
-        let mut ctx = Ctx { flags, items, has_character: true, effects: &mut effects, roll: &mut r };
+        let mut coins = Vec::new();
+        let mut ctx = Ctx { flags, items, coins: &mut coins, has_character: true, effects: &mut effects, roll: &mut r };
         run(&program.pages[page].ops, pc, &mut ctx, started, answer)
     }
 
@@ -756,7 +838,7 @@ say Guard: Back again? Make it quick.
         let (program, page) = session(&mut flags, &mut items, 0);
         assert_eq!(page, 0);
         flags.insert("met_guard".into(), 1);
-        assert_eq!(pick_page(&program, &flags, &items), Some(1));
+        assert_eq!(pick_page(&program, &flags, &items, &[]), Some(1));
     }
 
     #[test]
@@ -864,7 +946,8 @@ say Guard: Back again? Make it quick.
         let mut effects = Vec::new();
         let mut pc = 0;
         let mut r = |_: &str| Some(1);
-        let mut ctx = Ctx { flags: &mut flags, items: &mut items, has_character: false, effects: &mut effects, roll: &mut r };
+        let mut coins = Vec::new();
+        let mut ctx = Ctx { flags: &mut flags, items: &mut items, coins: &mut coins, has_character: false, effects: &mut effects, roll: &mut r };
         let (stop, _) = run(&program.pages[0].ops, &mut pc, &mut ctx, false, None).unwrap();
         assert!(matches!(stop, Stop::Say { .. }));
         assert_eq!(flags.get("visits"), Some(&2));
@@ -875,7 +958,39 @@ say Guard: Back again? Make it quick.
         ]);
         for (cond, want) in [("flag:visits>=2", true), ("flag:visits>2", false), ("flag:visits<=2", true), ("flag:gold<0", true), ("flag:visits<2", false)] {
             let conds = parse_conds(1, cond).unwrap();
-            assert_eq!(conds.iter().all(|c| cond_holds(c, &flags, &[])), want, "{cond}");
+            assert_eq!(conds.iter().all(|c| cond_holds(c, &flags, &[], &[])), want, "{cond}");
+        }
+    }
+
+    #[test]
+    fn coins_are_paid_and_gained_and_checked() {
+        let program = parse_script("page\nchoice A potion is 5 gp.\n  option Buy it if money:5 gp\n    pay 5 gp\n    give Potion\n    say Pleasure.\n  option Walk away\n    say Hm.\n").unwrap();
+        let mut flags = BTreeMap::new();
+        let mut items = vec![];
+        let mut coins = vec![serde_json::json!({"abbr": "GP", "name": "Gold", "value": 7.5})];
+        let mut effects = Vec::new();
+        let mut r = |_: &str| Some(1);
+        let mut pc = 0;
+        {
+            let mut ctx = Ctx { flags: &mut flags, items: &mut items, coins: &mut coins, has_character: true, effects: &mut effects, roll: &mut r };
+            let (stop, _) = run(&program.pages[0].ops, &mut pc, &mut ctx, false, None).unwrap();
+            let Stop::Choice { options, .. } = stop else { panic!("choice") };
+            assert_eq!(options.len(), 2);
+            let (_, notes) = run(&program.pages[0].ops, &mut pc, &mut ctx, true, Some(0)).unwrap();
+            assert_eq!(notes, ["You pay 5 gp", "You receive Potion"]);
+        }
+        assert_eq!(coins[0]["value"], 2.5);
+        // 2.5 gp left: the purchase is no longer offered, and a second pay is refused without charging
+        assert!(!cond_holds(&Cond::Money { abbr: "gp".into(), amount: 5.0 }, &flags, &[], &coins));
+        let program = parse_script("pay 5 gp\ngain 3 sp\nsay ok").unwrap();
+        let mut pc = 0;
+        let mut ctx = Ctx { flags: &mut flags, items: &mut items, coins: &mut coins, has_character: true, effects: &mut effects, roll: &mut r };
+        let (_, notes) = run(&program.pages[0].ops, &mut pc, &mut ctx, false, None).unwrap();
+        assert_eq!(notes, ["You cannot afford 5 gp", "You receive 3 sp"]);
+        assert_eq!(coins[0]["value"], 2.5);
+        assert_eq!(coins[1], serde_json::json!({"abbr": "sp", "name": "SP", "value": 3.0}));
+        for bad in ["pay 5", "pay five gp", "pay -1 gp", "pay 5 g p", "gain 5 gold-piece", "page if money:x gp\nsay hi"] {
+            assert!(parse_script(bad).is_err(), "{bad}");
         }
     }
 
@@ -886,7 +1001,8 @@ say Guard: Back again? Make it quick.
         let mut effects = Vec::new();
         let mut pc = 0;
         let mut r = |_: &str| Some(1);
-        let mut ctx = Ctx { flags: &mut flags, items: &mut items, has_character: false, effects: &mut effects, roll: &mut r };
+        let mut coins = Vec::new();
+        let mut ctx = Ctx { flags: &mut flags, items: &mut items, coins: &mut coins, has_character: false, effects: &mut effects, roll: &mut r };
         run(&program.pages[0].ops, &mut pc, &mut ctx, false, None).unwrap();
         assert_eq!(effects, [
             Effect::Door { wall: "w_12".into(), action: "unlock".into() },

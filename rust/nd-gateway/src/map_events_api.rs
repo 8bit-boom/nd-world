@@ -258,6 +258,13 @@ fn authorise_character(db: &Connection, scene: &Scene, el: &Value, world_id: i64
     Ok(Some((pc, items)))
 }
 
+fn coins_of(pc: &Map<String, Value>) -> Vec<Value> {
+    match serde_json::from_str::<Value>(pc.get("currency_json").and_then(Value::as_str).unwrap_or("[]")) {
+        Ok(Value::Array(a)) => a.into_iter().filter(Value::is_object).collect(),
+        _ => Vec::new(),
+    }
+}
+
 fn rolling(rng: &mut impl Rng) -> impl FnMut(&str) -> Option<i64> + '_ {
     move |notation| writes::roll(notation, rng).map(|r| r.total)
 }
@@ -348,8 +355,8 @@ fn route_blocking(cfg: &Config, route: Route, method: &Method, uri: &Uri, header
                     let Ok(program) = serde_json::from_str::<ev::Program>(&program) else { continue };
                     // Whether a page can run is judged on flags only here; `has:` is decided when the player starts.
                     let available = program.pages.iter().any(|p| p.when.iter().all(|c| match c {
-                        ev::Cond::Has { .. } => true,
-                        other => ev::cond_holds(other, &flags, &[]),
+                        ev::Cond::Has { .. } | ev::Cond::Money { .. } => true,
+                        other => ev::cond_holds(other, &flags, &[], &[]),
                     }));
                     targets.push(json!({
                         "element_id": element_id, "trigger": trigger, "available": available,
@@ -449,7 +456,8 @@ fn begin(db: &Connection, scene: &Scene, actor: &writes::Actor, element_id: &str
     let before = load_flags(&tx, scene.id);
     let mut flags = before.clone();
     let mut items = character.as_ref().map(|(_, i)| i.clone()).unwrap_or_default();
-    let Some(page) = ev::pick_page(&event.program, &flags, &items) else {
+    let mut coins = character.as_ref().map(|(p, _)| coins_of(p)).unwrap_or_default();
+    let Some(page) = ev::pick_page(&event.program, &flags, &items, &coins) else {
         return detail(StatusCode::CONFLICT, "There is nothing to do here right now");
     };
     let mut rng = rand::thread_rng();
@@ -457,14 +465,14 @@ fn begin(db: &Connection, scene: &Scene, actor: &writes::Actor, element_id: &str
     let mut pc = 0usize;
     let mut effects = Vec::new();
     let result = {
-        let mut ctx = ev::Ctx { flags: &mut flags, items: &mut items, has_character: character.is_some(), effects: &mut effects, roll: &mut roll };
+        let mut ctx = ev::Ctx { flags: &mut flags, items: &mut items, coins: &mut coins, has_character: character.is_some(), effects: &mut effects, roll: &mut roll };
         ev::run(&event.program.pages[page].ops, &mut pc, &mut ctx, false, None)
     };
     let (stop, mut notes) = match result {
         Ok(r) => r,
         Err(e) => return detail(StatusCode::CONFLICT, &e),
     };
-    let transition = match finish(&tx, actor, scene, character.as_ref().map(|(p, _)| p), &items, &before, &flags, &effects, element_id, &mut notes) {
+    let transition = match finish(&tx, actor, scene, character.as_ref().map(|(p, _)| p), &items, &coins, &before, &flags, &effects, element_id, &mut notes) {
         Ok(t) => t,
         Err(_) => return detail(StatusCode::INTERNAL_SERVER_ERROR, "Could not save the result"),
     };
@@ -529,7 +537,7 @@ fn touch(db: &Connection, scene: &Scene, actor: &writes::Actor, gm: bool, input:
         }
         if inside && was != Some(1) && sprung.is_none() {
             if let Some(event) = load_event(db, scene.id, &id) {
-                if ev::pick_page(&event.program, &load_flags(db, scene.id), &items).is_some() {
+                if ev::pick_page(&event.program, &load_flags(db, scene.id), &items, &coins_of(&pc)).is_some() {
                     sprung = Some((id, event));
                 }
             }
@@ -543,7 +551,7 @@ fn touch(db: &Connection, scene: &Scene, actor: &writes::Actor, gm: bool, input:
 
 /// Write back what a run changed: flags, the character's equipment, and the effects it asked for.
 /// Returns the map the player should now be shown, when a teleport happened.
-fn finish(tx: &Connection, actor: &writes::Actor, scene: &Scene, pc: Option<&Map<String, Value>>, items: &[Value],
+fn finish(tx: &Connection, actor: &writes::Actor, scene: &Scene, pc: Option<&Map<String, Value>>, items: &[Value], coins: &[Value],
           before: &BTreeMap<String, i64>, after: &BTreeMap<String, i64>, effects: &[ev::Effect], element_id: &str,
           notes: &mut Vec<String>) -> Result<Option<Value>, ()> {
     save_flags(tx, actor.world_id, scene.id, before, after).map_err(|_| ())?;
@@ -552,6 +560,11 @@ fn finish(tx: &Connection, actor: &writes::Actor, scene: &Scene, pc: Option<&Map
         let old = di::equipment_list(pc).unwrap_or_default();
         if old != items {
             di::character_equipment_update(tx, id, items).ok_or(())?;
+            let _ = crate::orm::touch(tx, actor.world_id);
+        }
+        if coins_of(pc) != coins {
+            tx.execute("UPDATE main.player_characters SET currency_json = ?1 WHERE id = ?2",
+                       params![nd_render::py_dumps(&Value::Array(coins.to_vec())), id]).map_err(|_| ())?;
             let _ = crate::orm::touch(tx, actor.world_id);
         }
     }
@@ -735,20 +748,21 @@ fn advance(db: &Connection, scene: &Scene, actor: &writes::Actor, gm: bool, sess
     let before = load_flags(&tx, scene.id);
     let mut flags = before.clone();
     let mut items = character.as_ref().map(|(_, i)| i.clone()).unwrap_or_default();
+    let mut coins = character.as_ref().map(|(p, _)| coins_of(p)).unwrap_or_default();
     let choice = input.get("choice").and_then(Value::as_i64).filter(|c| *c >= 0).map(|c| c as usize);
     let mut rng = rand::thread_rng();
     let mut roll = rolling(&mut rng);
     let mut cursor = pc as usize;
     let mut effects = Vec::new();
     let result = {
-        let mut ctx = ev::Ctx { flags: &mut flags, items: &mut items, has_character: character.is_some(), effects: &mut effects, roll: &mut roll };
+        let mut ctx = ev::Ctx { flags: &mut flags, items: &mut items, coins: &mut coins, has_character: character.is_some(), effects: &mut effects, roll: &mut roll };
         ev::run(ops, &mut cursor, &mut ctx, true, choice)
     };
     let (stop, mut notes) = match result {
         Ok(r) => r,
         Err(e) => return detail(StatusCode::BAD_REQUEST, &e),
     };
-    let transition = match finish(&tx, actor, scene, character.as_ref().map(|(p, _)| p), &items, &before, &flags, &effects, &element_id, &mut notes) {
+    let transition = match finish(&tx, actor, scene, character.as_ref().map(|(p, _)| p), &items, &coins, &before, &flags, &effects, &element_id, &mut notes) {
         Ok(t) => t,
         Err(_) => return detail(StatusCode::INTERNAL_SERVER_ERROR, "Could not save the result"),
     };

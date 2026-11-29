@@ -39,15 +39,27 @@ say Guard: Back again? Make it quick.
 | `door wall-id open\|close\|lock\|unlock` | Works a door or window of this map (the Events panel lists the ids, with an **insert** button). `open` on a locked door says it is locked, so unlock it first; `lock` closes and locks; a broken door stays broken. The map's physics ticks as for any door change. |
 | `teleport map-slug x y` | Moves the acting character's token to another floor of this map group (the floors of **Add floor**). Refused, with a reason shown, while either map is in a fight. The player's view follows. |
 | `log text` | A line in the GM's event log (Events panel), with who did it. The last 200 per map are kept. |
+| `pay 5 gp` / `gain 10 gp` | Coins on the acting character (the coin's abbreviation, as on the sheet; amounts up to two decimals). `pay` without enough just says so and charges nothing, so guard it with `money:`. `gain` adds a coin the character lacks. |
 | `give Item [xN]` / `take Item [xN]` | Moves items on the player's own character. `take` of something they do not have just says so. |
 | `end` | Stops. |
 
 Conditions (`page if ...`, `option ... if ...`, joined with `and`): `flag:name`, `!flag:name`, `flag:name=3`,
-`flag:name>=3` (also `<=`, `>`, `<`), `has:Item name`. Pages are tried **last to first** and the last whose conditions hold runs, so put the default page
+`flag:name>=3` (also `<=`, `>`, `<`), `has:Item name`, `money:5 gp` (carries at least that much). Pages are tried **last to first** and the last whose conditions hold runs, so put the default page
 first. Indent with two spaces; `#` starts a comment line. Limits: 400 steps, 12 pages, 600 characters a line,
 nesting 6 deep, 16 KB.
 
 Flags belong to the map and are listed (with a **clear** button) under the Events panel.
+
+## A shop in six lines
+
+```text
+choice A healing potion, 5 gp.
+  option Buy it if money:5 gp
+    pay 5 gp
+    give Potion
+    say Vendor: Pleasure doing business.
+  option Walk away
+```
 
 ## Triggers
 
@@ -85,5 +97,4 @@ Code: `rust/nd-gateway/src/map_events.rs` (parser, compiler, interpreter), `map_
 
 ## Next
 
-Starting an encounter, a whisper to the GM, shops and
-quest hooks, and authoring in the Map Maker studio (the nd-cartographer repo) once the format settles.
+Starting an encounter, a whisper to the GM, quest hooks, and authoring in the Map Maker studio (the nd-cartographer repo) once the format settles.

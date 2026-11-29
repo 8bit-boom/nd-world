@@ -885,7 +885,7 @@ fn member_ids(raw: Option<&Value>) -> Option<Vec<i64>> {
 
 pub(crate) fn character_row(db: &Connection, character_id: i64, world_id: i64) -> Option<Map<String, Value>> {
     let mut st = db.prepare_cached(
-        "SELECT id, world_id, owner_user_id, name, equipment_json, group_id
+        "SELECT id, world_id, owner_user_id, name, equipment_json, group_id, currency_json
          FROM main.player_characters WHERE id = ?1 AND world_id = ?2",
     ).ok()?;
     st.query_row([character_id, world_id], |r| {
@@ -896,6 +896,7 @@ pub(crate) fn character_row(db: &Connection, character_id: i64, world_id: i64) -
         m.insert("name".into(), json!(r.get::<_, Option<String>>(3)?.unwrap_or_default()));
         m.insert("equipment_json".into(), json!(r.get::<_, Option<String>>(4)?.unwrap_or_else(|| "[]".into())));
         m.insert("group_id".into(), match r.get::<_, Option<i64>>(5)? { Some(v) => json!(v), None => Value::Null });
+        m.insert("currency_json".into(), json!(r.get::<_, Option<String>>(6)?.unwrap_or_else(|| "[]".into())));
         Ok(m)
     }).ok()
 }
