@@ -1,0 +1,104 @@
+'use strict';
+
+// GM side of map events, in the map editor: pick an element, write what happens when a player
+// interacts with it (see docs/MAP_EVENTS.md for the format), save. The server checks the script and names
+// the line of any mistake.
+(function () {
+  var body = document.getElementById('events-body');
+  // The editor lives at /maps/schematic/<slug>.
+  var slug = (location.pathname.match(/^\/maps\/schematic\/([^/]+)/) || [])[1];
+  if (!body || !slug) return;
+  var header = document.getElementById('events-header');
+  var toggle = document.getElementById('events-toggle');
+  var area = document.getElementById('events-script');
+  var who = document.getElementById('events-target');
+  var msg = document.getElementById('events-msg');
+  var saveBtn = document.getElementById('events-save');
+  var delBtn = document.getElementById('events-delete');
+  var flagsEl = document.getElementById('events-flags');
+  var current = null;   // the selected element id
+  var saved = {};       // element id -> saved script
+
+  function api(method, path, data) {
+    return fetch('/api/maps/schematic/' + encodeURIComponent(slug) + path, {
+      method: method, headers: { 'Content-Type': 'application/json' }, credentials: 'same-origin',
+      body: data === undefined ? undefined : JSON.stringify(data)
+    }).then(function (r) { return r.json().catch(function () { return {}; }).then(function (d) { return { ok: r.ok, status: r.status, data: d }; }); });
+  }
+
+  function say(text, bad) {
+    msg.textContent = text || '';
+    msg.style.color = bad ? '#ff7766' : '#7fd88a';
+  }
+
+  function load() {
+    api('GET', '/events').then(function (res) {
+      if (!res.ok) { say('Could not load events', true); return; }
+      saved = {};
+      (res.data.events || []).forEach(function (e) { saved[e.element_id] = e.script; });
+      showFlags(res.data.flags || {});
+      fill();
+    }).catch(function () { say('Could not load events', true); });
+  }
+
+  function showFlags(flags) {
+    flagsEl.textContent = '';
+    var names = Object.keys(flags);
+    if (!names.length) { flagsEl.textContent = 'No flags set on this map.'; return; }
+    names.forEach(function (n) {
+      var row = document.createElement('div');
+      row.textContent = n + ' = ' + flags[n] + ' ';
+      var b = document.createElement('button');
+      b.type = 'button'; b.className = 'props-mini'; b.textContent = 'clear';
+      b.addEventListener('click', function () {
+        api('POST', '/events/flags/reset', { flag: n }).then(function (r) { if (r.ok) showFlags(r.data.flags || {}); });
+      });
+      row.appendChild(b);
+      flagsEl.appendChild(row);
+    });
+  }
+
+  function fill() {
+    var has = current != null;
+    area.disabled = !has; saveBtn.disabled = !has; delBtn.disabled = !has || saved[current] === undefined;
+    who.textContent = has ? 'Element: ' + current : 'Select one element on the map to give it an event.';
+    area.value = has && saved[current] !== undefined ? saved[current] : '';
+  }
+
+  header.addEventListener('click', function () {
+    var open = !body.classList.contains('open');
+    body.classList.toggle('open', open);
+    toggle.textContent = open ? '▾' : '▸';
+    if (open) load();
+  });
+
+  saveBtn.addEventListener('click', function () {
+    if (current == null) return;
+    saveBtn.disabled = true;
+    api('POST', '/events/' + encodeURIComponent(current), { script: area.value, trigger: 'action' }).then(function (res) {
+      saveBtn.disabled = false;
+      if (res.ok) { saved[current] = area.value; say('Saved (' + (res.data.pages || 1) + ' page' + (res.data.pages === 1 ? '' : 's') + ').'); fill(); }
+      else if (res.status === 404 && /not on this map/.test(res.data.detail || '')) say('Save the map first, then add the event.', true);
+      else say(res.data.detail || 'Could not save', true);
+    }).catch(function () { saveBtn.disabled = false; say('Could not save', true); });
+  });
+
+  delBtn.addEventListener('click', function () {
+    if (current == null || saved[current] === undefined) return;
+    api('POST', '/events/' + encodeURIComponent(current) + '/delete', {}).then(function (res) {
+      if (res.ok) { delete saved[current]; say('Event removed.'); fill(); } else say(res.data.detail || 'Could not remove', true);
+    });
+  });
+
+  window.ndMapEventsEditor = {
+    // Called by the editor whenever the selection changes: `els` are the selected elements.
+    select: function (els) {
+      var one = els && els.length === 1 ? els[0] : null;
+      var id = one && one.id ? one.id : null;
+      if (id === current) return;
+      current = id;
+      say('');
+      fill();
+    }
+  };
+})();

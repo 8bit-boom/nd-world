@@ -19,6 +19,8 @@ pub mod catalog;
 pub mod config;
 pub mod strict;
 pub mod rooms;
+pub mod map_events;
+pub mod map_events_api;
 pub mod map_physics;
 pub mod interactions;
 pub mod direct_interactions;
@@ -245,6 +247,15 @@ async fn handle_inner(State(app): State<App>, req: Request<Body>) -> Response {
             Some(Err(())) => return idpages::refusal(404),
             None => {}
         }
+    }
+    if map_events_api::handles(req.method(), req.uri().path()) {
+        return map_events_api::serve(app.cfg.clone(), req).await.unwrap_or_else(|| {
+            axum::http::Response::builder()
+                .status(axum::http::StatusCode::NOT_IMPLEMENTED)
+                .header(axum::http::header::CACHE_CONTROL, "private, no-store")
+                .body(axum::body::Body::empty())
+                .unwrap()
+        });
     }
     if direct_interactions::handles(req.method(), req.uri().path()) {
         return direct_interactions::serve(app.cfg.clone(), req).await.unwrap_or_else(|| {

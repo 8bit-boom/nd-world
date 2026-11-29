@@ -46,6 +46,7 @@ fn run_schema(db: &rusqlite::Connection) -> Option<()> {
     ensure_schematic_floors(db).ok()?;
     ensure_schematic_interactions(db).ok()?;
     ensure_direct_interactions(db).ok()?;
+    ensure_map_events(db).ok()?;
     ensure_cartographer_links(db).ok()?;
     ensure_cartographer_object_bindings(db).ok()?;
     ensure_cartographer_publications(db).ok()?;
@@ -339,6 +340,50 @@ pub(crate) fn ensure_scene_rev(db: &rusqlite::Connection) -> Result<bool, String
     db.execute_batch("ALTER TABLE schematics ADD COLUMN scene_rev INTEGER NOT NULL DEFAULT 0")
         .map_err(|e| e.to_string())?;
     Ok(true)
+}
+
+/// Map events (`map_events`): the GM's scripts, the flags they set on a map, and the open conversations.
+pub(crate) fn ensure_map_events(db: &rusqlite::Connection) -> Result<bool, String> {
+    let before: i64 = db.query_row(
+        "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name IN ('map_events','map_event_flags','map_event_sessions')",
+        [], |r| r.get(0),
+    ).map_err(|e| e.to_string())?;
+    db.execute_batch(
+        "CREATE TABLE IF NOT EXISTS map_events (
+            schematic_id INTEGER NOT NULL,
+            element_id TEXT NOT NULL,
+            world_id INTEGER NOT NULL,
+            trigger TEXT NOT NULL DEFAULT 'action',
+            script TEXT NOT NULL DEFAULT '',
+            program_json TEXT NOT NULL DEFAULT '{}',
+            revision INTEGER NOT NULL DEFAULT 1,
+            updated_at INTEGER NOT NULL DEFAULT 0,
+            PRIMARY KEY (schematic_id, element_id)
+        );
+        CREATE TABLE IF NOT EXISTS map_event_flags (
+            schematic_id INTEGER NOT NULL,
+            world_id INTEGER NOT NULL,
+            flag TEXT NOT NULL,
+            value INTEGER NOT NULL DEFAULT 0,
+            PRIMARY KEY (schematic_id, flag)
+        );
+        CREATE TABLE IF NOT EXISTS map_event_sessions (
+            id TEXT PRIMARY KEY NOT NULL,
+            world_id INTEGER NOT NULL,
+            schematic_id INTEGER NOT NULL,
+            element_id TEXT NOT NULL,
+            user_id INTEGER NOT NULL,
+            character_id INTEGER,
+            revision INTEGER NOT NULL DEFAULT 1,
+            page INTEGER NOT NULL DEFAULT 0,
+            pc INTEGER NOT NULL DEFAULT 0,
+            seq INTEGER NOT NULL DEFAULT 1,
+            last_json TEXT NOT NULL DEFAULT '{}',
+            created_at INTEGER NOT NULL DEFAULT 0
+        );
+        CREATE INDEX IF NOT EXISTS ix_map_event_sessions_scene ON map_event_sessions(schematic_id, element_id);",
+    ).map_err(|e| e.to_string())?;
+    Ok(before < 3)
 }
 
 pub(crate) fn ensure_schematic_physics(db: &rusqlite::Connection) -> Result<bool, String> {
@@ -885,6 +930,11 @@ pub(crate) fn heal_schema(db: &rusqlite::Connection) -> Result<Vec<String>, Stri
     }
     match ensure_direct_interactions(db) {
         Ok(true) => done.push("created private direct interaction tables".into()),
+        Ok(false) => {}
+        Err(e) => return Err(e),
+    }
+    match ensure_map_events(db) {
+        Ok(true) => done.push("created map event tables".into()),
         Ok(false) => {}
         Err(e) => return Err(e),
     }

@@ -1,0 +1,740 @@
+//! Map events: RPGMaker-style interactions for the map runner, without scripting.
+//!
+//! A GM attaches an *event* to a map element (an NPC token, a prop, a pin). A player walks up and
+//! interacts; the server runs the event step by step. The steps are a closed set (say, choice, check,
+//! set, give, take, end) written in a small indented text format, parsed and bounded here, then
+//! compiled to a flat list of ops with jumps so a run is just a program counter. There is no
+//! expression language, no loops and no way to name a route or a table: a script can only talk, ask,
+//! roll, flip a flag on this map, and move items on the player's own character.
+//!
+//! ```text
+//! page
+//! say Guard: Halt! Who goes there?
+//! choice What do you do?
+//!   option Offer a bribe if has:Gold coin
+//!     take Gold coin x1
+//!     set met_guard
+//!     say Guard: Hm. I never saw you.
+//!   option Sneak past
+//!     check d20+2 vs 12 Stealth
+//!       success
+//!         say You slip by.
+//!       failure
+//!         say Guard: Hey! Stop!
+//!
+//! page if flag:met_guard
+//! say Guard: Back again? Make it quick.
+//! ```
+//!
+//! Pages are tried from the last to the first, like RPGMaker: the last page whose conditions hold
+//! is the one that runs, so put the default page first and the conditional ones after it. Lines
+//! before the first `page` form a page with no conditions.
+
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use std::collections::BTreeMap;
+
+pub const MAX_OPS: usize = 400;
+pub const MAX_PAGES: usize = 12;
+pub const MAX_TEXT: usize = 600;
+pub const MAX_SCRIPT: usize = 16 * 1024;
+const MAX_DEPTH: usize = 6;
+const MAX_RUN_STEPS: usize = 2000;
+const MAX_QTY: i64 = 999;
+const MAX_FLAG_VALUE: i64 = 1_000_000;
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "k", rename_all = "snake_case")]
+pub enum Cond {
+    /// `flag:name` (non-zero), `!flag:name` (zero or unset), `flag:name=3`.
+    Flag { name: String, eq: Option<i64>, not: bool },
+    /// `has:Item name`: the character carries at least one.
+    Has { item: String },
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct ChoiceOpt {
+    pub label: String,
+    pub when: Vec<Cond>,
+    pub target: usize,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "t", rename_all = "snake_case")]
+pub enum Op {
+    Say { who: Option<String>, text: String },
+    Choice { prompt: Option<String>, options: Vec<ChoiceOpt> },
+    Check { notation: String, dc: i64, label: Option<String>, fail: usize },
+    Jump { to: usize },
+    Set { flag: String, value: i64 },
+    Give { item: String, qty: i64 },
+    Take { item: String, qty: i64 },
+    End,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Page {
+    pub when: Vec<Cond>,
+    pub ops: Vec<Op>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Program {
+    pub pages: Vec<Page>,
+}
+
+// ---- parsing ----------------------------------------------------------------------------------
+
+#[derive(Debug)]
+struct Line {
+    no: usize,
+    indent: usize,
+    text: String,
+}
+
+enum Node {
+    Say(Option<String>, String),
+    Choice(Option<String>, Vec<(String, Vec<Cond>, Vec<Node>)>),
+    Check { notation: String, dc: i64, label: Option<String>, success: Vec<Node>, failure: Vec<Node> },
+    Set(String, i64),
+    Give(String, i64),
+    Take(String, i64),
+    End,
+}
+
+fn err<T>(no: usize, msg: &str) -> Result<T, String> {
+    Err(format!("line {no}: {msg}"))
+}
+
+fn clean_text(no: usize, text: &str, max: usize) -> Result<String, String> {
+    let t = text.trim();
+    if t.is_empty() {
+        return err(no, "text is empty");
+    }
+    if t.chars().count() > max {
+        return err(no, &format!("text is longer than {max} characters"));
+    }
+    if t.chars().any(|c| c.is_control()) {
+        return err(no, "control characters are not allowed");
+    }
+    Ok(t.to_string())
+}
+
+fn flag_name(no: usize, s: &str) -> Result<String, String> {
+    let s = s.trim();
+    if s.is_empty() || s.len() > 40 || !s.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_') {
+        return err(no, "a flag name is 1-40 characters: a-z, 0-9 and _");
+    }
+    Ok(s.to_string())
+}
+
+fn parse_conds(no: usize, src: &str) -> Result<Vec<Cond>, String> {
+    let mut out = Vec::new();
+    for part in src.split(" and ") {
+        let part = part.trim();
+        if part.is_empty() {
+            return err(no, "empty condition");
+        }
+        if let Some(rest) = part.strip_prefix("has:") {
+            out.push(Cond::Has { item: clean_text(no, rest, 80)? });
+        } else if let Some(rest) = part.strip_prefix("!flag:") {
+            out.push(Cond::Flag { name: flag_name(no, rest)?, eq: None, not: true });
+        } else if let Some(rest) = part.strip_prefix("flag:") {
+            match rest.split_once('=') {
+                Some((name, value)) => {
+                    let v: i64 = value.trim().parse().map_err(|_| format!("line {no}: flag value must be a whole number"))?;
+                    out.push(Cond::Flag { name: flag_name(no, name)?, eq: Some(v), not: false });
+                }
+                None => out.push(Cond::Flag { name: flag_name(no, rest)?, eq: None, not: false }),
+            }
+        } else {
+            return err(no, "a condition is flag:name, !flag:name, flag:name=3 or has:Item (join with 'and')");
+        }
+    }
+    Ok(out)
+}
+
+/// `text if conds` -> (text, conds)
+fn split_if(no: usize, src: &str) -> Result<(String, Vec<Cond>), String> {
+    match src.rsplit_once(" if ") {
+        Some((head, conds)) => Ok((head.trim().to_string(), parse_conds(no, conds)?)),
+        None => Ok((src.trim().to_string(), Vec::new())),
+    }
+}
+
+fn item_and_qty(no: usize, src: &str) -> Result<(String, i64), String> {
+    let src = src.trim();
+    let (name, qty) = match src.rsplit_once(" x") {
+        Some((name, q)) if !q.is_empty() && q.bytes().all(|b| b.is_ascii_digit()) => {
+            (name, q.parse::<i64>().map_err(|_| format!("line {no}: bad quantity"))?)
+        }
+        _ => (src, 1),
+    };
+    if qty < 1 || qty > MAX_QTY {
+        return err(no, &format!("quantity must be 1-{MAX_QTY}"));
+    }
+    Ok((clean_text(no, name, 80)?, qty))
+}
+
+fn lines_of(src: &str) -> Result<Vec<Line>, String> {
+    if src.len() > MAX_SCRIPT {
+        return Err(format!("the script is longer than {MAX_SCRIPT} bytes"));
+    }
+    let mut out = Vec::new();
+    for (i, raw) in src.lines().enumerate() {
+        let no = i + 1;
+        if raw.trim().is_empty() || raw.trim_start().starts_with('#') {
+            continue;
+        }
+        if raw.contains('\t') {
+            return err(no, "use two spaces to indent, not tabs");
+        }
+        let spaces = raw.len() - raw.trim_start_matches(' ').len();
+        if spaces % 2 != 0 {
+            return err(no, "indent in steps of two spaces");
+        }
+        out.push(Line { no, indent: spaces / 2, text: raw.trim().to_string() });
+    }
+    Ok(out)
+}
+
+fn keyword(text: &str) -> (&str, &str) {
+    match text.split_once(char::is_whitespace) {
+        Some((k, rest)) => (k, rest.trim()),
+        None => (text, ""),
+    }
+}
+
+/// A speaker is one to three capitalised words ("Guard", "Captain Mira"), so a colon inside a sentence
+/// ("Be careful: the floor is wet") does not turn its first words into a name.
+fn is_speaker(who: &str) -> bool {
+    let words: Vec<&str> = who.split_whitespace().collect();
+    !words.is_empty() && words.len() <= 3 && who.chars().count() <= 30
+        && words.iter().all(|w| w.chars().next().is_some_and(|c| c.is_uppercase() || c.is_ascii_digit())
+            && !w.contains(['.', '!', '?', ',', ';']))
+}
+
+fn parse_block(lines: &[Line], i: &mut usize, indent: usize, depth: usize, count: &mut usize) -> Result<Vec<Node>, String> {
+    if depth > MAX_DEPTH {
+        return err(lines[*i].no, &format!("steps are nested more than {MAX_DEPTH} deep"));
+    }
+    let mut nodes = Vec::new();
+    while *i < lines.len() {
+        let line = &lines[*i];
+        if line.indent < indent {
+            break;
+        }
+        if line.indent > indent {
+            return err(line.no, "unexpected indent");
+        }
+        *count += 1;
+        if *count > MAX_OPS {
+            return err(line.no, &format!("more than {MAX_OPS} steps"));
+        }
+        let (kw, rest) = keyword(&line.text);
+        let no = line.no;
+        *i += 1;
+        match kw {
+            "say" => {
+                let rest = clean_text(no, rest, MAX_TEXT)?;
+                // "Speaker: words" names the speaker; a colon later in the sentence does not.
+                let node = match rest.split_once(": ") {
+                    Some((who, words)) if is_speaker(who) =>
+                        Node::Say(Some(who.trim().to_string()), clean_text(no, words, MAX_TEXT)?),
+                    _ => Node::Say(None, rest),
+                };
+                nodes.push(node);
+            }
+            "choice" => {
+                let prompt = if rest.is_empty() { None } else { Some(clean_text(no, rest, 200)?) };
+                let mut options = Vec::new();
+                while *i < lines.len() && lines[*i].indent == indent + 1 {
+                    let ol = &lines[*i];
+                    let (okw, orest) = keyword(&ol.text);
+                    if okw != "option" {
+                        return err(ol.no, "inside a choice only 'option' lines are allowed");
+                    }
+                    let (label, when) = split_if(ol.no, orest)?;
+                    let label = clean_text(ol.no, &label, 120)?;
+                    *i += 1;
+                    let body = parse_block(lines, i, indent + 2, depth + 1, count)?;
+                    options.push((label, when, body));
+                    if options.len() > 8 {
+                        return err(ol.no, "a choice has at most 8 options");
+                    }
+                }
+                if options.is_empty() {
+                    return err(no, "a choice needs at least one 'option' line, indented under it");
+                }
+                nodes.push(Node::Choice(prompt, options));
+            }
+            "check" => {
+                // check d20+2 vs 12 Stealth
+                let Some((notation, tail)) = rest.split_once(" vs ") else {
+                    return err(no, "write: check d20+2 vs 12 Label");
+                };
+                let notation = notation.trim().to_string();
+                if notation.is_empty() || notation.len() > 60 {
+                    return err(no, "bad dice notation");
+                }
+                let mut probe_rng = <rand::rngs::StdRng as rand::SeedableRng>::seed_from_u64(1);
+                if crate::writes::roll(&notation, &mut probe_rng).is_none() {
+                    return err(no, "that dice notation is not valid");
+                }
+                let (dc_text, label) = match tail.trim().split_once(char::is_whitespace) {
+                    Some((d, l)) => (d, Some(clean_text(no, l, 60)?)),
+                    None => (tail.trim(), None),
+                };
+                let dc: i64 = dc_text.parse().map_err(|_| format!("line {no}: the difficulty must be a whole number"))?;
+                if !(-100..=1000).contains(&dc) {
+                    return err(no, "the difficulty must be between -100 and 1000");
+                }
+                let (mut success, mut failure) = (Vec::new(), Vec::new());
+                let (mut seen_s, mut seen_f) = (false, false);
+                while *i < lines.len() && lines[*i].indent == indent + 1 {
+                    let bl = &lines[*i];
+                    match bl.text.as_str() {
+                        "success" if !seen_s => {
+                            seen_s = true;
+                            *i += 1;
+                            success = parse_block(lines, i, indent + 2, depth + 1, count)?;
+                        }
+                        "failure" if !seen_f => {
+                            seen_f = true;
+                            *i += 1;
+                            failure = parse_block(lines, i, indent + 2, depth + 1, count)?;
+                        }
+                        _ => return err(bl.no, "inside a check only one 'success' and one 'failure' line are allowed"),
+                    }
+                }
+                nodes.push(Node::Check { notation, dc, label, success, failure });
+            }
+            "set" => {
+                let (name, value) = match rest.split_once('=') {
+                    Some((n, v)) => {
+                        let v: i64 = v.trim().parse().map_err(|_| format!("line {no}: the value must be a whole number"))?;
+                        if v.abs() > MAX_FLAG_VALUE {
+                            return err(no, "the value is too large");
+                        }
+                        (n, v)
+                    }
+                    None => (rest, 1),
+                };
+                nodes.push(Node::Set(flag_name(no, name)?, value));
+            }
+            "give" => {
+                let (item, qty) = item_and_qty(no, rest)?;
+                nodes.push(Node::Give(item, qty));
+            }
+            "take" => {
+                let (item, qty) = item_and_qty(no, rest)?;
+                nodes.push(Node::Take(item, qty));
+            }
+            "end" => nodes.push(Node::End),
+            "option" | "success" | "failure" => return err(no, &format!("'{kw}' belongs under a choice or a check")),
+            "page" => return err(no, "'page' must start at the left edge"),
+            other => return err(no, &format!("unknown step '{other}' (say, choice, check, set, give, take, end)")),
+        }
+    }
+    Ok(nodes)
+}
+
+fn compile(nodes: &[Node], ops: &mut Vec<Op>) -> Result<(), String> {
+    for node in nodes {
+        match node {
+            Node::Say(who, text) => ops.push(Op::Say { who: who.clone(), text: text.clone() }),
+            Node::Set(flag, value) => ops.push(Op::Set { flag: flag.clone(), value: *value }),
+            Node::Give(item, qty) => ops.push(Op::Give { item: item.clone(), qty: *qty }),
+            Node::Take(item, qty) => ops.push(Op::Take { item: item.clone(), qty: *qty }),
+            Node::End => ops.push(Op::End),
+            Node::Choice(prompt, options) => {
+                let at = ops.len();
+                ops.push(Op::Choice { prompt: prompt.clone(), options: Vec::new() });
+                let mut opts = Vec::new();
+                let mut jumps = Vec::new();
+                for (label, when, body) in options {
+                    let target = ops.len();
+                    compile(body, ops)?;
+                    jumps.push(ops.len());
+                    ops.push(Op::Jump { to: 0 });
+                    opts.push(ChoiceOpt { label: label.clone(), when: when.clone(), target });
+                }
+                let end = ops.len();
+                for j in jumps {
+                    ops[j] = Op::Jump { to: end };
+                }
+                ops[at] = Op::Choice { prompt: prompt.clone(), options: opts };
+            }
+            Node::Check { notation, dc, label, success, failure } => {
+                let at = ops.len();
+                ops.push(Op::Check { notation: notation.clone(), dc: *dc, label: label.clone(), fail: 0 });
+                compile(success, ops)?;
+                let jump = ops.len();
+                ops.push(Op::Jump { to: 0 });
+                let fail = ops.len();
+                compile(failure, ops)?;
+                let end = ops.len();
+                ops[jump] = Op::Jump { to: end };
+                ops[at] = Op::Check { notation: notation.clone(), dc: *dc, label: label.clone(), fail };
+            }
+        }
+        if ops.len() > MAX_OPS * 2 {
+            return Err("the script is too large".into());
+        }
+    }
+    Ok(())
+}
+
+/// Parse and compile a script. The error names the line.
+pub fn parse_script(src: &str) -> Result<Program, String> {
+    let lines = lines_of(src)?;
+    if lines.is_empty() {
+        return Err("the script is empty".into());
+    }
+    // Split at `page` lines on the left edge.
+    let mut segments: Vec<(usize, Vec<Cond>, Vec<Line>)> = Vec::new();
+    for line in lines {
+        let (kw, rest) = keyword(&line.text);
+        if line.indent == 0 && kw == "page" {
+            let conds = match rest.strip_prefix("if ") {
+                Some(c) => parse_conds(line.no, c)?,
+                None if rest.is_empty() => Vec::new(),
+                None => return err(line.no, "write 'page' or 'page if flag:name'"),
+            };
+            segments.push((line.no, conds, Vec::new()));
+        } else {
+            if segments.is_empty() {
+                segments.push((line.no, Vec::new(), Vec::new()));
+            }
+            segments.last_mut().unwrap().2.push(line);
+        }
+    }
+    if segments.len() > MAX_PAGES {
+        return Err(format!("more than {MAX_PAGES} pages"));
+    }
+    let mut pages = Vec::new();
+    let mut total = 0usize;
+    for (no, when, body) in segments {
+        if body.is_empty() {
+            return err(no, "this page has no steps");
+        }
+        let mut i = 0;
+        let mut count = 0usize;
+        let nodes = parse_block(&body, &mut i, 0, 0, &mut count)?;
+        total += count;
+        if total > MAX_OPS {
+            return Err(format!("more than {MAX_OPS} steps in all"));
+        }
+        let mut ops = Vec::new();
+        compile(&nodes, &mut ops)?;
+        ops.push(Op::End);
+        pages.push(Page { when, ops });
+    }
+    Ok(Program { pages })
+}
+
+// ---- running ----------------------------------------------------------------------------------
+
+/// What a run can touch: this map's flags and one character's equipment.
+pub struct Ctx<'a> {
+    pub flags: &'a mut BTreeMap<String, i64>,
+    pub items: &'a mut Vec<Value>,
+    pub has_character: bool,
+    /// Rolls a dice notation to a total.
+    pub roll: &'a mut dyn FnMut(&str) -> Option<i64>,
+}
+
+fn item_name_matches(item: &Value, name: &str) -> bool {
+    item.get("name").and_then(Value::as_str).is_some_and(|n| n.trim().to_lowercase() == name.to_lowercase())
+}
+
+fn item_count(items: &[Value], name: &str) -> i64 {
+    items.iter().filter(|i| item_name_matches(i, name))
+        .map(|i| i.get("qty").and_then(Value::as_i64).unwrap_or(1).max(0)).sum()
+}
+
+pub fn cond_holds(cond: &Cond, flags: &BTreeMap<String, i64>, items: &[Value]) -> bool {
+    match cond {
+        Cond::Flag { name, eq, not } => {
+            let v = flags.get(name).copied().unwrap_or(0);
+            match eq {
+                Some(n) => (v == *n) != *not,
+                None => (v != 0) != *not,
+            }
+        }
+        Cond::Has { item } => item_count(items, item) > 0,
+    }
+}
+
+/// The page that runs: the last whose conditions all hold.
+pub fn pick_page(program: &Program, flags: &BTreeMap<String, i64>, items: &[Value]) -> Option<usize> {
+    program.pages.iter().rposition(|p| p.when.iter().all(|c| cond_holds(c, flags, items)))
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum Stop {
+    Say { who: Option<String>, text: String },
+    Choice { prompt: Option<String>, options: Vec<ChoiceView> },
+    End,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct ChoiceView {
+    pub index: usize,
+    pub label: String,
+}
+
+fn eligible(options: &[ChoiceOpt], flags: &BTreeMap<String, i64>, items: &[Value]) -> Vec<ChoiceView> {
+    options.iter().enumerate()
+        .filter(|(_, o)| o.when.iter().all(|c| cond_holds(c, flags, items)))
+        .map(|(index, o)| ChoiceView { index, label: o.label.clone() })
+        .collect()
+}
+
+fn remove_items(items: &mut Vec<Value>, name: &str, mut qty: i64) -> bool {
+    if item_count(items, name) < qty {
+        return false;
+    }
+    let mut i = 0;
+    while i < items.len() && qty > 0 {
+        if item_name_matches(&items[i], name) {
+            let have = items[i].get("qty").and_then(Value::as_i64).unwrap_or(1).max(0);
+            if have <= qty {
+                qty -= have;
+                items.remove(i);
+                continue;
+            }
+            items[i]["qty"] = Value::from(have - qty);
+            qty = 0;
+        }
+        i += 1;
+    }
+    true
+}
+
+fn add_items(items: &mut Vec<Value>, name: &str, qty: i64) {
+    if let Some(i) = items.iter().position(|i| item_name_matches(i, name)) {
+        let have = items[i].get("qty").and_then(Value::as_i64).unwrap_or(1).max(0);
+        items[i]["qty"] = Value::from((have + qty).min(9999));
+    } else {
+        items.push(serde_json::json!({"name": name, "qty": qty, "weight": 0, "equipped": false, "notes": ""}));
+    }
+}
+
+/// Run from `*pc` (the op the last run stopped at, or 0 to begin) until the next point that needs the
+/// player. `answer` is the chosen option index when the run stopped at a choice. Returns the stop and
+/// the messages the player should see (roll results, items gained or lost).
+pub fn run(ops: &[Op], pc: &mut usize, ctx: &mut Ctx, started: bool, answer: Option<usize>) -> Result<(Stop, Vec<String>), String> {
+    let mut notes = Vec::new();
+    if started {
+        match ops.get(*pc) {
+            Some(Op::Say { .. }) => *pc += 1,
+            Some(Op::Choice { options, .. }) => {
+                let ok = eligible(options, ctx.flags, ctx.items);
+                let Some(a) = answer.filter(|a| ok.iter().any(|v| v.index == *a)) else {
+                    return Err("pick one of the offered options".into());
+                };
+                *pc = options[a].target;
+            }
+            _ => return Err("this event is not waiting for an answer".into()),
+        }
+    }
+    for _ in 0..MAX_RUN_STEPS {
+        let Some(op) = ops.get(*pc) else { return Ok((Stop::End, notes)) };
+        match op {
+            Op::Say { who, text } => return Ok((Stop::Say { who: who.clone(), text: text.clone() }, notes)),
+            Op::Choice { prompt, options } => {
+                let ok = eligible(options, ctx.flags, ctx.items);
+                if ok.is_empty() {
+                    *pc += 1;
+                    continue;
+                }
+                return Ok((Stop::Choice { prompt: prompt.clone(), options: ok }, notes));
+            }
+            Op::Check { notation, dc, label, fail } => {
+                let total = (ctx.roll)(notation).ok_or_else(|| "the dice notation could not be rolled".to_string())?;
+                let passed = total >= *dc;
+                let what = label.as_deref().unwrap_or("Check");
+                notes.push(format!("{what}: rolled {total} against {dc} - {}", if passed { "success" } else { "failure" }));
+                *pc = if passed { *pc + 1 } else { *fail };
+            }
+            Op::Jump { to } => *pc = *to,
+            Op::Set { flag, value } => {
+                ctx.flags.insert(flag.clone(), *value);
+                *pc += 1;
+            }
+            Op::Give { item, qty } => {
+                if ctx.has_character {
+                    add_items(ctx.items, item, *qty);
+                    notes.push(format!("You receive {item}{}", if *qty > 1 { format!(" x{qty}") } else { String::new() }));
+                } else {
+                    notes.push(format!("({item} could not be given: no character)"));
+                }
+                *pc += 1;
+            }
+            Op::Take { item, qty } => {
+                if ctx.has_character && remove_items(ctx.items, item, *qty) {
+                    notes.push(format!("You hand over {item}{}", if *qty > 1 { format!(" x{qty}") } else { String::new() }));
+                } else {
+                    notes.push(format!("You do not have {item}"));
+                }
+                *pc += 1;
+            }
+            Op::End => return Ok((Stop::End, notes)),
+        }
+    }
+    Err("the event ran too long".into())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const GUARD: &str = "\
+page
+say Guard: Halt! Who goes there?
+choice What do you do?
+  option Offer a bribe if has:Gold coin
+    take Gold coin x1
+    set bribed
+    say Guard: Hm. I never saw you.
+  option Sneak past
+    check d20+2 vs 12 Stealth
+      success
+        say You slip by.
+      failure
+        say Guard: Hey! Stop!
+
+page if flag:met_guard
+say Guard: Back again? Make it quick.
+";
+
+    fn session(flags: &mut BTreeMap<String, i64>, items: &mut Vec<Value>, rolls: i64) -> (Program, usize) {
+        let program = parse_script(GUARD).unwrap();
+        let page = pick_page(&program, flags, items).unwrap();
+        let _ = rolls;
+        (program, page)
+    }
+
+    fn step(program: &Program, page: usize, pc: &mut usize, started: bool, answer: Option<usize>, flags: &mut BTreeMap<String, i64>,
+            items: &mut Vec<Value>, roll: i64) -> Result<(Stop, Vec<String>), String> {
+        let mut r = move |_: &str| Some(roll);
+        let mut ctx = Ctx { flags, items, has_character: true, roll: &mut r };
+        run(&program.pages[page].ops, pc, &mut ctx, started, answer)
+    }
+
+    #[test]
+    fn the_last_page_whose_conditions_hold_runs() {
+        let (mut flags, mut items) = (BTreeMap::new(), vec![]);
+        let (program, page) = session(&mut flags, &mut items, 0);
+        assert_eq!(page, 0);
+        flags.insert("met_guard".into(), 1);
+        assert_eq!(pick_page(&program, &flags, &items), Some(1));
+    }
+
+    #[test]
+    fn a_choice_option_hidden_without_its_item_and_the_bribe_path() {
+        let (mut flags, mut items) = (BTreeMap::new(), vec![]);
+        let (program, page) = session(&mut flags, &mut items, 0);
+        let mut pc = 0;
+        let (stop, _) = step(&program, page, &mut pc, false, None, &mut flags, &mut items, 0).unwrap();
+        assert!(matches!(stop, Stop::Say { ref who, .. } if who.as_deref() == Some("Guard")));
+        let (stop, _) = step(&program, page, &mut pc, true, None, &mut flags, &mut items, 0).unwrap();
+        let Stop::Choice { options, .. } = stop else { panic!("a choice") };
+        assert_eq!(options.iter().map(|o| o.label.as_str()).collect::<Vec<_>>(), ["Sneak past"]);
+
+        items.push(serde_json::json!({"name": "Gold coin", "qty": 2}));
+        let mut pc = 1;
+        let (stop, _) = step(&program, page, &mut pc, false, None, &mut flags, &mut items, 0).unwrap();
+        let Stop::Choice { options, .. } = stop else { panic!("a choice") };
+        assert_eq!(options.len(), 2);
+        let (stop, notes) = step(&program, page, &mut pc, true, Some(0), &mut flags, &mut items, 0).unwrap();
+        assert!(matches!(stop, Stop::Say { ref text, .. } if text.contains("never saw you")));
+        assert_eq!(notes, ["You hand over Gold coin"]);
+        assert_eq!(flags.get("bribed"), Some(&1));
+        assert_eq!(items[0]["qty"], 1);
+    }
+
+    #[test]
+    fn a_check_follows_success_or_failure_and_reports_the_roll() {
+        for (roll, expect) in [(14, "You slip by."), (9, "Hey! Stop!")] {
+            let (mut flags, mut items) = (BTreeMap::new(), vec![]);
+            let (program, page) = session(&mut flags, &mut items, roll);
+            let mut pc = 1;
+            step(&program, page, &mut pc, false, None, &mut flags, &mut items, roll).unwrap();
+            // option 0 (the bribe) is hidden without a coin, so "Sneak past" is the offered index 1
+            let (stop, notes) = step(&program, page, &mut pc, true, Some(1), &mut flags, &mut items, roll).unwrap();
+            assert!(matches!(stop, Stop::Say { ref text, .. } if text.contains(expect)), "{stop:?}");
+            assert!(notes[0].starts_with("Stealth: rolled"));
+        }
+    }
+
+    #[test]
+    fn an_answer_that_was_not_offered_is_refused() {
+        let (mut flags, mut items) = (BTreeMap::new(), vec![]);
+        let (program, page) = session(&mut flags, &mut items, 0);
+        let mut pc = 1;
+        step(&program, page, &mut pc, false, None, &mut flags, &mut items, 0).unwrap();
+        // option 0 needs a Gold coin that is not carried
+        assert!(step(&program, page, &mut pc, true, Some(0), &mut flags, &mut items, 0).is_err());
+        assert!(step(&program, page, &mut pc, true, Some(9), &mut flags, &mut items, 0).is_err());
+        assert!(step(&program, page, &mut pc, true, None, &mut flags, &mut items, 0).is_err());
+    }
+
+    #[test]
+    fn give_and_take_move_items_on_the_character_only() {
+        let program = parse_script("give Rope x2\ntake Torch\nsay done").unwrap();
+        let (mut flags, mut items) = (BTreeMap::new(), vec![]);
+        let mut pc = 0;
+        let (_, notes) = step(&program, 0, &mut pc, false, None, &mut flags, &mut items, 0).unwrap();
+        assert_eq!(notes, ["You receive Rope x2", "You do not have Torch"]);
+        assert_eq!(items[0]["qty"], 2);
+    }
+
+    #[test]
+    fn errors_name_the_line() {
+        for (src, want) in [
+            ("say hi\n  say nested", "line 2: unexpected indent"),
+            ("shout loudly", "line 1: unknown step 'shout'"),
+            ("choice pick\n  say nope", "line 2: inside a choice only 'option' lines"),
+            ("check d20 vs high", "line 1: the difficulty must be a whole number"),
+            ("check zz vs 10", "line 1: that dice notation is not valid"),
+            ("set Bad-Flag", "line 1: a flag name is"),
+            ("say hi\n\tsay tab", "line 2: use two spaces"),
+            ("option x", "line 1: 'option' belongs under"),
+            ("page when x", "line 1: write 'page'"),
+            ("", "the script is empty"),
+        ] {
+            let e = parse_script(src).unwrap_err();
+            assert!(e.contains(want), "{src:?} -> {e}");
+        }
+    }
+
+    #[test]
+    fn limits_hold() {
+        let long = "say ".to_string() + &"x".repeat(MAX_TEXT + 1);
+        assert!(parse_script(&long).is_err());
+        let many = (0..MAX_OPS + 1).map(|i| format!("set f{i}")).collect::<Vec<_>>().join("\n");
+        assert!(parse_script(&many).unwrap_err().contains("steps"));
+        let deep = (0..8).map(|d| format!("{}choice\n{}option a", "    ".repeat(d), "    ".repeat(d) + "  ")).collect::<Vec<_>>().join("\n");
+        assert!(parse_script(&deep).is_err());
+        let pages = (0..=MAX_PAGES).map(|_| "page\nsay hi").collect::<Vec<_>>().join("\n");
+        assert!(parse_script(&pages).unwrap_err().contains("pages"));
+    }
+
+    #[test]
+    fn a_say_colon_in_a_sentence_is_not_a_speaker() {
+        let p = parse_script("say Be careful: the floor is wet").unwrap();
+        assert!(matches!(&p.pages[0].ops[0], Op::Say { who: None, .. }));
+        let p = parse_script("say Mira: Be careful").unwrap();
+        assert!(matches!(&p.pages[0].ops[0], Op::Say { who: Some(w), .. } if w == "Mira"));
+    }
+
+    #[test]
+    fn the_program_round_trips_through_json() {
+        let p = parse_script(GUARD).unwrap();
+        let again: Program = serde_json::from_str(&serde_json::to_string(&p).unwrap()).unwrap();
+        assert_eq!(p, again);
+    }
+}

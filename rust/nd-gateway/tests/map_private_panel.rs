@@ -18,3 +18,12 @@ fn live_map_and_editor_open_direct_interactions_beside_the_map() {
     // The shared TV screen never gets private controls.
     assert!(!repo("assets/templates/schematic_tv.html").contains("map-private"));
 }
+
+#[test]
+fn map_pages_load_the_event_scripts() {
+    assert!(repo("assets/templates/schematic_view.html").contains("/static/js/map-events.js"));
+    let editor = repo("assets/templates/schematic.html");
+    assert!(editor.contains("/static/js/map-events-editor.js") && editor.contains("id=\"events-script\""));
+    // The shared TV screen never runs events.
+    assert!(!repo("assets/templates/schematic_tv.html").contains("map-events"));
+}

@@ -743,7 +743,7 @@ fn active_group(db: &Connection) -> Option<i64> {
     .flatten()
 }
 
-fn actor_is_gm(db: &Connection, user_id: i64) -> bool {
+pub(crate) fn actor_is_gm(db: &Connection, user_id: i64) -> bool {
     db.query_row("SELECT is_gm FROM users WHERE id = ?1", [user_id], |r| {
         r.get::<_, Option<bool>>(0)
     })
@@ -883,7 +883,7 @@ fn member_ids(raw: Option<&Value>) -> Option<Vec<i64>> {
     }
 }
 
-fn character_row(db: &Connection, character_id: i64, world_id: i64) -> Option<Map<String, Value>> {
+pub(crate) fn character_row(db: &Connection, character_id: i64, world_id: i64) -> Option<Map<String, Value>> {
     let mut st = db.prepare_cached(
         "SELECT id, world_id, owner_user_id, name, equipment_json, group_id
          FROM main.player_characters WHERE id = ?1 AND world_id = ?2",
@@ -917,7 +917,7 @@ fn party_group_ok(party: &Map<String, Value>, actor_group: Option<i64>) -> bool 
     }
 }
 
-fn equipment_list(pc: &Map<String, Value>) -> Option<Vec<Value>> {
+pub(crate) fn equipment_list(pc: &Map<String, Value>) -> Option<Vec<Value>> {
     let raw = pc.get("equipment_json").and_then(Value::as_str).unwrap_or("[]");
     match serde_json::from_str::<Value>(raw) {
         Ok(Value::Array(items)) => Some(items),
@@ -957,7 +957,7 @@ fn find_equipment_index(items: &[Value], desired: &TradeItem) -> Option<usize> {
     })
 }
 
-fn equipment_take(items: &mut Vec<Value>, desired: &TradeItem) -> Option<Value> {
+pub(crate) fn equipment_take(items: &mut Vec<Value>, desired: &TradeItem) -> Option<Value> {
     let i = find_equipment_index(items, desired)?;
     let object = items[i].as_object()?.clone();
     let have = item_qty(&items[i]);
@@ -976,7 +976,7 @@ fn equipment_take(items: &mut Vec<Value>, desired: &TradeItem) -> Option<Value> 
     Some(Value::Object(taken))
 }
 
-fn equipment_add(items: &mut Vec<Value>, incoming: &TradeItem, full: Option<Value>) {
+pub(crate) fn equipment_add(items: &mut Vec<Value>, incoming: &TradeItem, full: Option<Value>) {
     let mut object = full.and_then(|v| v.as_object().cloned()).unwrap_or_else(|| {
         let mut m = Map::new();
         if let Some(name) = &incoming.name {
@@ -998,7 +998,7 @@ fn equipment_add(items: &mut Vec<Value>, incoming: &TradeItem, full: Option<Valu
     }
 }
 
-fn character_equipment_update(db: &Connection, character_id: i64, equipment: &[Value]) -> Option<()> {
+pub(crate) fn character_equipment_update(db: &Connection, character_id: i64, equipment: &[Value]) -> Option<()> {
     let text = nd_render::py_dumps(&Value::Array(equipment.to_vec()));
     db.execute(
         "UPDATE main.player_characters SET equipment_json = ?1, updated_at = ?2 WHERE id = ?3",

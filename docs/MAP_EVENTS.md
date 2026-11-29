@@ -1,0 +1,72 @@
+# Map events: RPGMaker-style interactions
+
+A GM attaches an **event** to any element of a schematic map (an NPC token, a prop, a pin). Players see a gold **!**
+over it on the live map; clicking it opens a text box that runs the event: dialogue, choices, skill checks, items.
+There is no scripting: a script is a short text in a closed set of steps, parsed and bounded by `map_events.rs`.
+
+## Writing an event (GM, map editor, **Events** panel)
+
+Select one element, write the script, **Save event**. A mistake is refused with its line number. The element must
+already be saved on the map.
+
+```text
+page
+say Guard: Halt! Who goes there?
+choice What do you do?
+  option Offer a bribe if has:Gold coin
+    take Gold coin x1
+    set met_guard
+    say Guard: Hm. I never saw you.
+  option Sneak past
+    check d20+2 vs 12 Stealth
+      success
+        say You slip by.
+      failure
+        say Guard: Hey! Stop!
+
+page if flag:met_guard
+say Guard: Back again? Make it quick.
+```
+
+| Step | Meaning |
+| --- | --- |
+| `say Name: text` | A line of dialogue. The name is one to three capitalised words; without one it is narration. |
+| `choice prompt` | Then indented `option label [if conditions]` lines (up to 8), each with its own steps. Options whose condition fails are not shown. |
+| `check d20+2 vs 12 Label` | Rolls the dice notation (the normal dice grammar) against the difficulty, shows the roll, then runs the indented `success` or `failure` block. |
+| `set flag` / `set flag=3` | A flag on this map (`a-z 0-9 _`). |
+| `give Item [xN]` / `take Item [xN]` | Moves items on the player's own character. `take` of something they do not have just says so. |
+| `end` | Stops. |
+
+Conditions (`page if ...`, `option ... if ...`, joined with `and`): `flag:name`, `!flag:name`, `flag:name=3`,
+`has:Item name`. Pages are tried **last to first** and the last whose conditions hold runs, so put the default page
+first. Indent with two spaces; `#` starts a comment line. Limits: 400 steps, 12 pages, 600 characters a line,
+nesting 6 deep, 16 KB.
+
+Flags belong to the map and are listed (with a **clear** button) under the Events panel.
+
+## What the server enforces
+
+- Only the GM writes, lists scripts or clears flags. Players get `event-targets` (which elements have a usable event;
+  hidden elements are left out) and can start and answer.
+- A player acts through a character they own and must have a token on the map within reach of the element
+  (at least 120 px, or four token radii); a GM may act for any character from anywhere.
+- The server keeps the place in the conversation. Each answer carries a sequence number: an out-of-step answer is a 409,
+  the same answer sent twice returns the first result (a roll is never repeated), and a choice that was not offered is refused.
+  A conversation belongs to the user who started it and expires after an hour; editing the event ends open ones politely.
+- A run can only: talk, ask, roll, set this map's flags, give or take items on the acting character. It cannot name a
+  route, table or other character.
+
+## Routes
+
+`GET /api/maps/schematic/{slug}/events` (GM), `GET .../event-targets`, `POST .../events/{element}` (GM, `{script}`),
+`POST .../events/{element}/delete` (GM), `POST .../events/{element}/start` (`{character_id}`),
+`POST .../events/session/{id}/advance` (`{seq, choice?}`), `POST .../events/flags/reset` (GM, `{flag?}`).
+
+Code: `rust/nd-gateway/src/map_events.rs` (parser, compiler, interpreter), `map_events_api.rs` (routes), tables in
+`startup.rs` (`map_events`, `map_event_flags`, `map_event_sessions`); UI in `static/js/map-events.js` (players) and
+`static/js/map-events-editor.js` (GM). Tests: unit tests in `map_events.rs`, `rust/nd-gateway/tests/map_events.rs`.
+
+## Next
+
+Touch and region triggers, moving to another floor, opening or locking doors, starting an encounter, a whisper to the GM,
+shops, and authoring in the Map Maker studio (the nd-cartographer repo) once the format settles.

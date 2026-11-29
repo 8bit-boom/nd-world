@@ -73,6 +73,7 @@
 <script src="/static/js/schematic-physics.js?v={{ asset_v('js/schematic-physics.js') }}"></script>
 <script src="/static/js/schematic-interactions.js?v={{ asset_v('js/schematic-interactions.js') }}"></script>
 <script src="/static/js/map-private-panel.js?v={{ asset_v('js/map-private-panel.js') }}"></script>
+<script src="/static/js/map-events.js?v={{ asset_v('js/map-events.js') }}"></script>
 <script src="/static/js/map-viewport.js?v={{ asset_v('js/map-viewport.js') }}"></script>
 <script src="/static/js/map-geom.js?v={{ asset_v('js/map-geom.js') }}"></script>
 <script src="/static/js/map-vision.js?v={{ asset_v('js/map-vision.js') }}"></script>
@@ -239,6 +240,8 @@ function redraw() {
   }
   fog.apply();
   if (window.ndSchematicPhysics) ndSchematicPhysics.applyOverlay(svg, physicsState, { player: true });
+  // The "!" over anything the GM gave an event (talk to an NPC, search a crate, read a sign ...).
+  if (window.ndMapEvents) ndMapEvents.update({ slug: SLUG, svg: svg, getElements: () => elements, ownPcId: OWN_PC_ID, ownPcIds: OWN_PC_IDS });
 }
 
 async function toggleSelfVisibility() {
