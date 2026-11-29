@@ -35,6 +35,7 @@
   }
 
   var EPS = 1e-6;
+  var ON_WALL = 1e-7;       // a hit closer than this means the origin lies on the wall
 
   // A polygon depends only on the origin, the range, the bounds and the walls, so it is remembered per wall list (the SAME array,
   // see ndFogGlue's cache): when one character steps, the others' (and every light's) polygons are reused, not swept again.
@@ -91,8 +92,10 @@
     var pts = angles.map(function (a) {
       var dx = Math.cos(a), dy = Math.sin(a), best = Infinity;
       for (var k = 0; k < cand.length; k++) {
+        // A ray cannot be stopped by a wall it starts on: a torch set exactly on a wall (or a token standing on a wall line) used
+        // to find that wall at distance 0 in every direction and see nothing at all.
         var c = cand[k], t = hit(ox, oy, dx, dy, c.x1, c.y1, c.x2, c.y2);
-        if (t < best) best = t;
+        if (t > ON_WALL && t < best) best = t;
       }
       if (isFinite(range) && best > range) best = range;     // a round view of radius `range`
       return { a: a, x: ox + dx * best, y: oy + dy * best };

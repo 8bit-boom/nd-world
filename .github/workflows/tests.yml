@@ -22,3 +22,5 @@ jobs:
       - name: Rust tests
         working-directory: rust
         run: cargo test --locked
+      - name: Browser-side logic (Node tests)
+        run: node --test rust/nd-gateway/tests/*.js

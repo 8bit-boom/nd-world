@@ -459,36 +459,32 @@ pub fn derive_graph(rooms: &Value, walls: &Value) -> PhysicsGraph {
     let Some((cell, ox, oy, cols, rows, ids, spaces)) = unpack_rooms(rooms) else {
         return graph;
     };
-    let used: BTreeSet<i64> = ids.iter().copied().filter(|id| *id != 0).collect();
-    for id in &used {
-        let (name, kind) = spaces.get(id).cloned().unwrap_or_else(|| (format!("Room {id}"), "other".to_string()));
-        let mut min_c = cols;
-        let mut max_c = -1;
-        let mut min_r = rows;
-        let mut max_r = -1;
-        for y in 0..rows {
-            for x in 0..cols {
-                if ids[(y * cols + x) as usize] == *id {
-                    min_c = min_c.min(x);
-                    max_c = max_c.max(x);
-                    min_r = min_r.min(y);
-                    max_r = max_r.max(y);
-                }
+    // One pass over the grid for every room's bounding box (it used to scan the whole grid once per room).
+    let mut boxes: BTreeMap<i64, (i64, i64, i64, i64)> = BTreeMap::new(); // id -> (min col, max col, min row, max row)
+    for y in 0..rows {
+        for x in 0..cols {
+            let id = ids[(y * cols + x) as usize];
+            if id == 0 {
+                continue;
             }
+            let b = boxes.entry(id).or_insert((x, x, y, y));
+            b.0 = b.0.min(x);
+            b.1 = b.1.max(x);
+            b.2 = b.2.min(y);
+            b.3 = b.3.max(y);
         }
-        if max_c >= min_c && max_r >= min_r {
-            let x = ox + min_c as f64 * cell;
-            let y = oy + min_r as f64 * cell;
-            graph.nodes.push(PhysicsNode {
-                id: id.to_string(),
-                name,
-                kind,
-                x,
-                y,
-                w: (max_c - min_c + 1) as f64 * cell,
-                h: (max_r - min_r + 1) as f64 * cell,
-            });
-        }
+    }
+    for (id, (min_c, max_c, min_r, max_r)) in &boxes {
+        let (name, kind) = spaces.get(id).cloned().unwrap_or_else(|| (format!("Room {id}"), "other".to_string()));
+        graph.nodes.push(PhysicsNode {
+            id: id.to_string(),
+            name,
+            kind,
+            x: ox + *min_c as f64 * cell,
+            y: oy + *min_r as f64 * cell,
+            w: (max_c - min_c + 1) as f64 * cell,
+            h: (max_r - min_r + 1) as f64 * cell,
+        });
     }
     graph.nodes.sort_by(|a, b| a.id.cmp(&b.id));
 
@@ -607,18 +603,35 @@ fn set_field(room: &mut RoomPhysics, field: &str, value: i64) {
 fn tick_field(state: &mut PhysicsState, graph: &PhysicsGraph, field: &str) {
     let mut diff: BTreeMap<String, i64> = state.rooms.keys().map(|id| (id.clone(), 0)).collect();
     let divisor = if field == "fire" { 6 } else { 4 };
+    // What each open edge wants to move this tick, from the start-of-tick values (so the tick is simultaneous).
+    let mut transfers: Vec<(&str, &str, i64)> = Vec::new();
     for edge in &graph.edges {
         if !edge.open {
             continue;
         }
         let (Some(a), Some(b)) = (state.rooms.get(&edge.a), state.rooms.get(&edge.b)) else { continue };
-        let va = field_at(a, field);
-        let vb = field_at(b, field);
-        let delta = trunc_div(va - vb, divisor);
-        if delta != 0 {
-            *diff.entry(edge.a.clone()).or_insert(0) -= delta;
-            *diff.entry(edge.b.clone()).or_insert(0) += delta;
+        let delta = trunc_div(field_at(a, field) - field_at(b, field), divisor);
+        if delta > 0 {
+            transfers.push((edge.a.as_str(), edge.b.as_str(), delta));
+        } else if delta < 0 {
+            transfers.push((edge.b.as_str(), edge.a.as_str(), -delta));
         }
+    }
+    // A room can only give what it holds: a hub with many open doors used to hand out more than it had, and the clamp at zero
+    // then made the difference out of nothing. The giving is first come, first served in the (sorted) edge order, so it is
+    // deterministic and the total is kept (apart from the cap of 100 a full room imposes on what it receives).
+    let mut remaining: BTreeMap<&str, i64> = state.rooms.iter().map(|(id, room)| (id.as_str(), field_at(room, field))).collect();
+    for (from, to, wanted) in transfers {
+        let have = remaining.get_mut(from).map(|r| *r).unwrap_or(0);
+        let give = wanted.min(have).max(0);
+        if give == 0 {
+            continue;
+        }
+        if let Some(r) = remaining.get_mut(from) {
+            *r -= give;
+        }
+        *diff.entry(from.to_string()).or_insert(0) -= give;
+        *diff.entry(to.to_string()).or_insert(0) += give;
     }
     if field == "fire" {
         for (id, room) in &state.rooms {
@@ -722,6 +735,75 @@ mod tests {
         json!([{
             "id":"rm-m1_0_v","pts":[[50,0],[50,50]],"kind":"door","state":open
         }])
+    }
+
+    /// A hub (id "0") joined to `n` leaves, every door open.
+    fn star(n: usize) -> PhysicsGraph {
+        let mut graph = PhysicsGraph::default();
+        let node = |id: String| PhysicsNode { id, name: String::new(), kind: "other".into(), x: 0.0, y: 0.0, w: 50.0, h: 50.0 };
+        graph.nodes.push(node("0".into()));
+        for i in 1..=n {
+            graph.nodes.push(node(i.to_string()));
+            graph.edges.push(PhysicsEdge { a: "0".into(), b: i.to_string(), kind: "door".into(), open: true });
+        }
+        graph
+    }
+
+    fn total(state: &PhysicsState, field: &str) -> i64 {
+        state.rooms.values().map(|r| field_at(r, field)).sum()
+    }
+
+    #[test]
+    fn a_room_with_many_open_doors_never_gives_more_than_it_has() {
+        // Hub holds 4, six empty neighbours: each edge wants to move 1, which is 6 in all. The old tick took 6 out of a room
+        // holding 4 (clamped at 0) and put 6 into the neighbours: two units made out of nothing, every tick.
+        let graph = star(6);
+        for field in ["water", "gas", "heat", "pressure"] {
+            let mut state = PhysicsState::default();
+            state.synchronize_rooms(&graph);
+            set_field(state.rooms.get_mut("0").unwrap(), field, 4);
+            for _ in 0..8 {
+                tick(&mut state, &graph, 1).unwrap();
+                assert_eq!(total(&state, field), 4, "{field} is neither created nor lost");
+                assert!(state.rooms.values().all(|r| (0..=100).contains(&field_at(r, field))));
+            }
+        }
+    }
+
+    #[test]
+    fn spreading_keeps_the_total_across_a_ring_of_rooms() {
+        let mut graph = star(0);
+        let node = |id: &str| PhysicsNode { id: id.into(), name: String::new(), kind: "other".into(), x: 0.0, y: 0.0, w: 50.0, h: 50.0 };
+        graph.nodes = ["a", "b", "c", "d", "e"].iter().map(|id| node(id)).collect();
+        for (x, y) in [("a", "b"), ("b", "c"), ("c", "d"), ("d", "e"), ("a", "e"), ("a", "c")] {
+            graph.edges.push(PhysicsEdge { a: x.into(), b: y.into(), kind: "door".into(), open: true });
+        }
+        let mut state = PhysicsState::default();
+        state.synchronize_rooms(&graph);
+        set_field(state.rooms.get_mut("a").unwrap(), "water", 60);
+        set_field(state.rooms.get_mut("c").unwrap(), "water", 7);
+        for _ in 0..16 {
+            tick(&mut state, &graph, 1).unwrap();
+            assert_eq!(total(&state, "water"), 67);
+        }
+        // it evens out as far as whole numbers allow (neighbours within 3 of each other do not move)
+        let values: Vec<i64> = state.rooms.values().map(|r| r.water).collect();
+        assert!(values.iter().max().unwrap() - values.iter().min().unwrap() <= 3 * 2, "{values:?}");
+    }
+
+    #[test]
+    fn room_boxes_come_from_one_pass_and_cover_irregular_rooms() {
+        // an L-shaped room 1 and a square room 2:   1 1 2
+        //                                           1 0 2
+        let rooms = json!({"cell":50,"ox":10,"oy":20,"cols":3,"rows":2,"cells":[1,2,2,1,1,1,0,1,2,1],
+                           "spaces":[{"id":1,"name":"Ell","kind":"hall"},{"id":2,"name":"Box","kind":"other"}],"marks":[]});
+        let graph = derive_graph(&rooms, &json!([]));
+        let find = |id: &str| graph.nodes.iter().find(|n| n.id == id).unwrap();
+        let (one, two) = (find("1"), find("2"));
+        assert_eq!((one.x, one.y, one.w, one.h), (10.0, 20.0, 100.0, 100.0));
+        assert_eq!((two.x, two.y, two.w, two.h), (110.0, 20.0, 50.0, 100.0));
+        assert_eq!(one.name, "Ell");
+        assert_eq!(graph.nodes.iter().map(|n| n.id.as_str()).collect::<Vec<_>>(), ["1", "2"]);
     }
 
     #[test]

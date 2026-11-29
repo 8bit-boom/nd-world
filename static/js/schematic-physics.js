@@ -57,18 +57,27 @@
     for (let repeat = 0; repeat < bounded; repeat++) {
       FIELDS.forEach(function (field) {
         const diff = {};
-        Object.keys(state.rooms).forEach(function (id) { diff[id] = 0; });
+        const remaining = {};
+        Object.keys(state.rooms).forEach(function (id) { diff[id] = 0; remaining[id] = state.rooms[id][field]; });
         const divisor = field === "fire" ? 6 : 4;
+        // What each open edge wants to move, from the start-of-tick values; then each room gives at most what it holds,
+        // first come first served in edge order (the same rule as the server's tick, which owns the real state).
+        const transfers = [];
         graph.edges.forEach(function (edge) {
           if (!edge || edge.open === false) return;
           const a = edge.a || edge.from;
           const b = edge.b || edge.to;
           if (!state.rooms[a] || !state.rooms[b]) return;
           const delta = Math.trunc((state.rooms[a][field] - state.rooms[b][field]) / divisor);
-          if (delta) {
-            diff[a] -= delta;
-            diff[b] += delta;
-          }
+          if (delta > 0) transfers.push([a, b, delta]);
+          else if (delta < 0) transfers.push([b, a, -delta]);
+        });
+        transfers.forEach(function (t) {
+          const give = Math.min(t[2], remaining[t[0]]);
+          if (give <= 0) return;
+          remaining[t[0]] -= give;
+          diff[t[0]] -= give;
+          diff[t[1]] += give;
         });
         if (field === "fire") {
           Object.keys(state.rooms).forEach(function (id) {
