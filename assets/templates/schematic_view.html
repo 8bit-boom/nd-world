@@ -14,6 +14,7 @@
     </span>
     <button type="button" id="sv-self-visible" title="Toggle visibility of your own token">👁 Hide self</button>
     <button type="button" id="sv-drop-item" title="Drop an item from your character onto the map">📦 Drop item</button>
+    <button type="button" id="sv-private" data-map-private title="Whisper, trade or roll in secret without leaving the map" aria-pressed="false">💬 Private</button>
     <button type="button" class="nd-float-btn" title="Float this map — it stays open while you browse other pages"
             onclick="ndFloat('{{ ('/maps/schematic/' + schematic.slug + '/view')|wq }}', {title:{{ ('🗺 ' + schematic.name)|tojson }}, w:760, h:600})">⇱ Float</button>
     <button type="button" class="nd-float-btn" title="Always on top (Chromium) — closes when this page is closed or you navigate away"
@@ -71,6 +72,7 @@
 <script src="/static/js/schematic-render.js?v={{ asset_v('js/schematic-render.js') }}"></script>
 <script src="/static/js/schematic-physics.js?v={{ asset_v('js/schematic-physics.js') }}"></script>
 <script src="/static/js/schematic-interactions.js?v={{ asset_v('js/schematic-interactions.js') }}"></script>
+<script src="/static/js/map-private-panel.js?v={{ asset_v('js/map-private-panel.js') }}"></script>
 <script src="/static/js/map-viewport.js?v={{ asset_v('js/map-viewport.js') }}"></script>
 <script src="/static/js/map-geom.js?v={{ asset_v('js/map-geom.js') }}"></script>
 <script src="/static/js/map-vision.js?v={{ asset_v('js/map-vision.js') }}"></script>

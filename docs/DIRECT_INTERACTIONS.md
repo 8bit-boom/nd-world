@@ -59,3 +59,10 @@ The MCP server exposes fixed tools for the same operations, including
 `send_direct_whisper`, `send_direct_trade`, `send_secret_roll`,
 `list_direct_interactions`, `respond_direct_interaction`,
 `accept_direct_trade`, the GM queue tools and `get_direct_audit`.
+
+## From the map
+
+The live map (`/maps/schematic/{slug}/view`, also inside the editor's Play mode) and the GM map editor have a
+**💬 Private** button. It opens this page in a drawer beside the map (`/direct-interactions?embed=1`, loaded on first
+open, Esc closes), so whispers, trades, secret rolls, presence and the GM queue work without leaving the map.
+The shared TV screen never shows it. Script: `static/js/map-private-panel.js`.

@@ -82,6 +82,7 @@
     <button class="tb" id="bar2-toggle" onclick="toggleBar2()" title="More tools (edit/align/export)">⋯ More</button>
     <div style="flex:1"></div>
     <button class="tb" id="save-btn" onclick="save()" style="border-color:#44ff88;color:#44ff88">💾 Save</button>
+    <button class="tb" data-map-private aria-pressed="false" title="Whispers, trades, secret rolls and the GM queue, beside the map">💬 Private</button>
     <button class="tb" id="scene-play-btn" onclick="setSceneMode(true)" style="border-color:#ff8844;color:#ff8844" title="Switch to the live player view while keeping this editor one click away">▶ Play</button>
     <button class="tb" onclick="aiBuildOpen()" style="border-color:var(--neon,#0ff);color:var(--neon,#0ff)" title="AI-build a layout from a description (and optional sketch images)">✨ AI Build</button>
   </div>
@@ -734,6 +735,7 @@
 
 <script src="/static/js/schematic-render.js?v={{ asset_v('js/schematic-render.js') }}"></script>
 <script src="/static/js/schematic-physics.js?v={{ asset_v('js/schematic-physics.js') }}"></script>
+<script src="/static/js/map-private-panel.js?v={{ asset_v('js/map-private-panel.js') }}"></script>
 
 <!-- ✨ AI Build dialog -->
 <div id="ai-build-overlay" style="display:none;position:fixed;inset:0;background:rgba(0,0,0,.7);z-index:400;align-items:center;justify-content:center">
