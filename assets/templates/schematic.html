@@ -260,7 +260,7 @@
         <div id="events-msg" role="status" style="font-size:.72rem;min-height:1em"></div>
         <details style="font-size:.68rem;line-height:1.4;opacity:.85"><summary>Steps</summary>
           <code>say Name: text</code> · <code>choice prompt</code> + indented <code>option label [if has:Item]</code> · <code>check d20+2 vs 12 Label</code> + <code>success</code>/<code>failure</code> ·
-          <code>set flag[=n]</code> · <code>add counter[=n]</code> · <code>give Item [xN]</code> · <code>take Item [xN]</code> · <code>pay 5 gp</code> / <code>gain 10 gp</code> (coins on the character) · <code>quest active|complete|failed|secret Title</code> · <code>tell_gm text</code> (a private line in your GM queue) ·
+          <code>set flag[=n]</code> · <code>add counter[=n]</code> · <code>give Item [xN]</code> · <code>take Item [xN]</code> · <code>pay 5 gp</code> / <code>gain 10 gp</code> (coins on the character) · <code>quest active|complete|failed|secret Title</code> · <code>tell_gm text</code> (a private line in your GM queue) · <code>spawn Goblin x3</code> (creature tokens appear around the element) ·
           <code>show id</code> / <code>hide id</code> (another element of this map) · <code>door wall-id open|close|lock|unlock</code> (ids below) · <code>teleport map-slug x y</code> (another floor of this map) ·
           <code>log text</code> (a line in the GM log below) · <code>end</code>.
           Conditions: <code>flag:n</code>, <code>!flag:n</code>, <code>flag:n=3</code>, <code>flag:n&gt;=3</code>, <code>has:Item</code>, <code>money:5 gp</code>.

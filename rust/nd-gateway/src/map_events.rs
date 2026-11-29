@@ -88,6 +88,8 @@ pub enum Op {
     Quest { status: String, title: String },
     /// `tell_gm text`: a line in the GM's private queue.
     TellGm { text: String },
+    /// `spawn Goblin x3`: creature tokens appear around the element (an ambush, a summoned guard).
+    Spawn { name: String, count: i64 },
     /// `pay 5 gp` / `gain 10 gp`: coins on the acting character.
     Pay { abbr: String, amount: f64 },
     Gain { abbr: String, amount: f64 },
@@ -104,6 +106,7 @@ pub enum Effect {
     Door { wall: String, action: String },
     Quest { status: String, title: String },
     TellGm(String),
+    Spawn { name: String, count: i64 },
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -143,6 +146,7 @@ enum Node {
     Gain(String, f64),
     Quest(String, String),
     TellGm(String),
+    Spawn(String, i64),
     End,
 }
 
@@ -440,6 +444,13 @@ fn parse_block(lines: &[Line], i: &mut usize, indent: usize, depth: usize, count
                 }
                 nodes.push(Node::Teleport(slug, x, y));
             }
+            "spawn" => {
+                let (name, count) = item_and_qty(no, rest)?;
+                if count > 20 {
+                    return err(no, "spawn at most 20 at a time");
+                }
+                nodes.push(Node::Spawn(name, count));
+            }
             "tell_gm" => nodes.push(Node::TellGm(clean_text(no, rest, 300)?)),
             "quest" => {
                 let Some((status, title)) = rest.split_once(char::is_whitespace) else {
@@ -469,7 +480,7 @@ fn parse_block(lines: &[Line], i: &mut usize, indent: usize, depth: usize, count
             "end" => nodes.push(Node::End),
             "option" | "success" | "failure" => return err(no, &format!("'{kw}' belongs under a choice or a check")),
             "page" => return err(no, "'page' must start at the left edge"),
-            other => return err(no, &format!("unknown step '{other}' (say, choice, check, set, add, give, take, pay, gain, quest, tell_gm, show, hide, door, teleport, log, end)")),
+            other => return err(no, &format!("unknown step '{other}' (say, choice, check, set, add, give, take, pay, gain, quest, tell_gm, spawn, show, hide, door, teleport, log, end)")),
         }
     }
     Ok(nodes)
@@ -488,6 +499,7 @@ fn compile(nodes: &[Node], ops: &mut Vec<Op>) -> Result<(), String> {
             Node::Teleport(slug, x, y) => ops.push(Op::Teleport { slug: slug.clone(), x: *x, y: *y }),
             Node::Log(text) => ops.push(Op::Log { text: text.clone() }),
             Node::Door(wall, action) => ops.push(Op::Door { wall: wall.clone(), action: action.clone() }),
+            Node::Spawn(name, count) => ops.push(Op::Spawn { name: name.clone(), count: *count }),
             Node::TellGm(text) => ops.push(Op::TellGm { text: text.clone() }),
             Node::Quest(status, title) => ops.push(Op::Quest { status: status.clone(), title: title.clone() }),
             Node::Pay(abbr, amount) => ops.push(Op::Pay { abbr: abbr.clone(), amount: *amount }),
@@ -761,6 +773,10 @@ pub fn run(ops: &[Op], pc: &mut usize, ctx: &mut Ctx, started: bool, answer: Opt
                 ctx.effects.push(Effect::Door { wall: wall.clone(), action: action.clone() });
                 *pc += 1;
             }
+            Op::Spawn { name, count } => {
+                ctx.effects.push(Effect::Spawn { name: name.clone(), count: *count });
+                *pc += 1;
+            }
             Op::TellGm { text } => {
                 ctx.effects.push(Effect::TellGm(text.clone()));
                 *pc += 1;
@@ -832,6 +848,7 @@ fn describe(effect: &Effect) -> String {
         Effect::Door { wall, action } => format!("{action} door {wall}"),
         Effect::Quest { status, title } => format!("quest \"{title}\" becomes {status}"),
         Effect::TellGm(t) => format!("tell the GM: {t}"),
+        Effect::Spawn { name, count } => format!("spawn {count} x {name}"),
     }
 }
 
@@ -1092,6 +1109,19 @@ say Guard: Back again? Make it quick.
             let conds = parse_conds(1, cond).unwrap();
             assert_eq!(conds.iter().all(|c| cond_holds(c, &flags, &[], &[])), want, "{cond}");
         }
+    }
+
+    #[test]
+    fn spawn_becomes_an_effect_and_is_bounded() {
+        let program = parse_script("spawn Goblin x3\nspawn Ogre\nsay Ambush!").unwrap();
+        let (mut flags, mut items, mut coins, mut effects) = (BTreeMap::new(), vec![], vec![], Vec::new());
+        let mut r = |_: &str| Some(1);
+        let mut pc = 0;
+        let mut ctx = Ctx { flags: &mut flags, items: &mut items, coins: &mut coins, has_character: false, effects: &mut effects, roll: &mut r };
+        run(&program.pages[0].ops, &mut pc, &mut ctx, false, None).unwrap();
+        assert_eq!(effects, [Effect::Spawn { name: "Goblin".into(), count: 3 }, Effect::Spawn { name: "Ogre".into(), count: 1 }]);
+        assert!(parse_script("spawn Rat x21").unwrap_err().contains("at most 20"));
+        assert!(parse_script("spawn").is_err());
     }
 
     #[test]

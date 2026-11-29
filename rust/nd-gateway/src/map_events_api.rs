@@ -225,6 +225,23 @@ pub fn shape_distance(el: &Value, px: f64, py: f64) -> Option<f64> {
     }
 }
 
+/// The middle of an element: a drawn area's centre, otherwise its own spot.
+fn center_of(el: &Value) -> Option<(f64, f64)> {
+    let num = |k: &str| el.get(k).and_then(Value::as_f64);
+    match el.get("type").and_then(Value::as_str).unwrap_or("") {
+        "rect" => Some((num("x")? + num("w")? / 2.0, num("y")? + num("h")? / 2.0)),
+        "circle" => Some((num("cx")?, num("cy")?)),
+        "poly" | "path" => {
+            let pts: Vec<(f64, f64)> = el.get("points").or_else(|| el.get("pts")).and_then(Value::as_array)?
+                .iter().filter_map(|p| Some((p.get(0)?.as_f64()?, p.get(1)?.as_f64()?))).collect();
+            if pts.is_empty() { return None; }
+            let n = pts.len() as f64;
+            Some((pts.iter().map(|p| p.0).sum::<f64>() / n, pts.iter().map(|p| p.1).sum::<f64>() / n))
+        }
+        _ => Some((num("x")?, num("y")?)),
+    }
+}
+
 fn is_area(el: &Value) -> bool {
     matches!(el.get("type").and_then(Value::as_str), Some("rect" | "circle" | "poly" | "path"))
 }
@@ -592,6 +609,7 @@ fn finish(tx: &Connection, actor: &writes::Actor, scene: &Scene, pc: Option<&Map
         }
     }
     let mut transition = None;
+    let mut spawned = 0i64;
     let character_id = pc.and_then(|p| p.get("id")).and_then(Value::as_i64);
     for effect in effects {
         match effect {
@@ -612,6 +630,46 @@ fn finish(tx: &Connection, actor: &writes::Actor, scene: &Scene, pc: Option<&Map
                 };
                 if let Some(o) = el.as_object_mut() {
                     if show { o.remove("hidden"); } else { o.insert("hidden".into(), json!(true)); }
+                }
+                save_elements(tx, actor.world_id, scene.id, &fresh.elements)?;
+            }
+            ev::Effect::Spawn { name, count } => {
+                spawned += *count;
+                if spawned > 40 {
+                    notes.push("(too many creatures at once)".to_string());
+                    continue;
+                }
+                let Some(mut fresh) = load_scene(tx, actor.world_id, &scene_slug(tx, scene.id)) else { continue };
+                if fresh.elements.len() + (*count as usize) > 800 {
+                    notes.push("(the map is too crowded for more)".to_string());
+                    continue;
+                }
+                let (ax, ay) = element(&fresh, element_id).and_then(center_of).unwrap_or((1000.0, 750.0));
+                // Known creatures bring their sheet's hit points; anything else is a plain 10-hp token.
+                let found = crate::edits::find_creature_entity(tx, actor.world_id, name);
+                let cb = found.as_ref().and_then(crate::edits::entity_combatant).unwrap_or_else(|| crate::edits::manual_combatant(name));
+                for i in 0..*count {
+                    // A ring around the element, wide enough that tokens do not sit on each other.
+                    let angle = (i as f64) * std::f64::consts::TAU / (*count as f64).max(1.0);
+                    let ring = 45.0 + 30.0 * (*count as f64 / 6.0).floor();
+                    let mut t = Map::new();
+                    t.insert("id".into(), json!(format!("{:08x}", rand::random::<u32>())));
+                    t.insert("type".into(), json!("token"));
+                    t.insert("x".into(), json!((ax + ring * angle.cos()).round()));
+                    t.insert("y".into(), json!((ay + ring * angle.sin()).round()));
+                    t.insert("r".into(), json!(20));
+                    t.insert("layer".into(), json!("Tracks"));
+                    t.insert("source".into(), json!(if found.is_some() { "entity" } else { "manual" }));
+                    t.insert("pc_id".into(), Value::Null);
+                    t.insert("entity_id".into(), cb.get("entity_id").cloned().unwrap_or(Value::Null));
+                    let label = if *count > 1 { format!("{name} {}", i + 1) } else { name.clone() };
+                    t.insert("name".into(), json!(label));
+                    t.insert("color".into(), json!("#e63946"));
+                    t.insert("hp".into(), cb.get("hp").cloned().unwrap_or(json!(10)));
+                    t.insert("max_hp".into(), cb.get("max_hp").cloned().unwrap_or(json!(10)));
+                    t.insert("conditions".into(), json!([]));
+                    t.insert("visible_to_players".into(), json!(true));
+                    fresh.elements.push(Value::Object(t));
                 }
                 save_elements(tx, actor.world_id, scene.id, &fresh.elements)?;
             }

@@ -179,6 +179,7 @@ async fn touch_traps_show_hide_log_counters_and_floor_teleport() {
         {"id": "trap", "type": "pin", "x": 800.0, "y": 800.0, "hidden": true},
         {"id": "chest", "type": "pin", "x": 300.0, "y": 900.0, "hidden": true, "label": "Chest"},
         {"id": "stairs", "type": "pin", "x": 100.0, "y": 100.0, "label": "Stairs"},
+        {"id": "ambush", "type": "pin", "x": 160.0, "y": 140.0, "hidden": true},
         {"id": "board", "type": "pin", "x": 100.0, "y": 260.0, "label": "Notice board"},
         {"id": "vendor", "type": "pin", "x": 100.0, "y": 200.0, "label": "Vendor"},
         {"id": "hall", "type": "rect", "x": 1200.0, "y": 200.0, "w": 300.0, "h": 200.0},
@@ -325,6 +326,28 @@ async fn touch_traps_show_hide_log_counters_and_floor_teleport() {
     assert_eq!(line["status"], "queued");
     assert_eq!(line["gm_queue"], true);
     assert!(line["body"]["text"].as_str().unwrap().starts_with("[Pia the Bold - Ground]"), "{line}");
+
+    // An ambush: creature tokens appear around the trigger, visible to the players, never beyond the cap.
+    let (status, _) = call(&app, "POST", &format!("{base}/events/ambush"), &gm, json!({"script": "spawn Goblin x3\nspawn Ogre\nsay Ambush!", "trigger": "touch"})).await;
+    assert_eq!(status, StatusCode::OK);
+    set_ground(pc_at(100.0, 140.0));
+    let (_, ambushed) = call(&app, "POST", &format!("{base}/events/touch"), &player, json!({"character_id": 10})).await;
+    assert_eq!(ambushed["type"], "say", "{ambushed}");
+    let db = rusqlite::Connection::open(&cfg.db_path).unwrap();
+    let raw: String = db.query_row("SELECT elements_json FROM schematics WHERE id = ?1", [gid], |r| r.get(0)).unwrap();
+    let els: Vec<Value> = serde_json::from_str(&raw).unwrap();
+    let mut names: Vec<&str> = els.iter().filter(|e| e["color"] == "#e63946").map(|e| e["name"].as_str().unwrap()).collect();
+    names.sort();
+    assert_eq!(names, ["Goblin 1", "Goblin 2", "Goblin 3", "Ogre"], "{raw}");
+    for e in els.iter().filter(|e| e["color"] == "#e63946") {
+        assert_eq!(e["visible_to_players"], true);
+        assert!(e["x"].as_f64().unwrap().hypot(e["y"].as_f64().unwrap() - 140.0) < 400.0);
+        assert_eq!(e["hp"], 10);
+    }
+    drop(db);
+    set_ground(pc_at(2.0, 2.0));
+    call(&app, "POST", &format!("{base}/events/touch"), &player, json!({"character_id": 10})).await;
+    set_ground(pc_at(100.0, 140.0));
 
     // The GM's test run: nothing is saved, a mistake names its line, pretend coins open the shop's option.
     let (status, bad) = call(&app, "POST", &format!("{base}/events/preview"), &gm, json!({"script": "say hi\n  say no"})).await;

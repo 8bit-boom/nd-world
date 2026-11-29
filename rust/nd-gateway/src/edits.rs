@@ -12313,7 +12313,7 @@ pub(crate) fn pc_combatant_db(db: &Connection, pc: &Map<String, Value>) -> Optio
 }
 
 /// `entity_to_combatant`: health / armor / speed read from the entity's fields the way the creature templates name them
-fn entity_combatant(e: &Map<String, Value>) -> Option<Value> {
+pub(crate) fn entity_combatant(e: &Map<String, Value>) -> Option<Value> {
     let raw = e.get("custom_fields_json").and_then(|v| v.as_str()).filter(|t| !t.is_empty()).unwrap_or("{}");
     let Value::Object(fields) = canonical_json(raw)? else { return None }; // not an object: Python's error
     let int_or = |v: Option<&Value>, d: i64| -> Option<i64> {
@@ -12437,7 +12437,7 @@ fn world_default_ruleset(db: &Connection, wid: i64) -> Option<String> {
 }
 
 /// `manual_combatant(name)`: a creature the world has no entity for yet (10 hp, no tracks).
-fn manual_combatant(name: &str) -> Value {
+pub(crate) fn manual_combatant(name: &str) -> Value {
     json!({"id": new_cid(), "name": if name.is_empty() { "Combatant" } else { name }, "source": "manual",
            "pc_id": null, "entity_id": null, "initiative": 0, "max_hp": 10, "hp": 10, "max_shock": 0,
            "shock": 0, "armor": 0, "conditions": [], "notes": ""})
@@ -12569,7 +12569,7 @@ fn room_centers(sc: &Map<String, Value>) -> std::collections::HashMap<String, (f
 }
 
 /// Resolve a creature name to a world entity (character / creature), case-insensitive.
-fn find_creature_entity(db: &Connection, wid: i64, name: &str) -> Option<Map<String, Value>> {
+pub(crate) fn find_creature_entity(db: &Connection, wid: i64, name: &str) -> Option<Map<String, Value>> {
     let mut st = db.prepare_cached("SELECT * FROM entities WHERE world_id = ?1 AND kind IN ('character','creature') ORDER BY id").ok()?;
     let rows: Vec<Map<String, Value>> = st.query_map([wid], |r| crate::layout::row_map(r)).ok()?.collect::<Result<_, _>>().ok()?;
     rows.into_iter().find(|e| e.get("name").and_then(|v| v.as_str()).map(|n| n.eq_ignore_ascii_case(name)).unwrap_or(false))
