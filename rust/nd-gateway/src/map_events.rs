@@ -84,6 +84,8 @@ pub enum Op {
     Log { text: String },
     /// `door wall-id open|close|lock|unlock`: work a door or window of this map.
     Door { wall: String, action: String },
+    /// `quest active|complete|failed|secret Title`: change a quest of this world.
+    Quest { status: String, title: String },
     /// `pay 5 gp` / `gain 10 gp`: coins on the acting character.
     Pay { abbr: String, amount: f64 },
     Gain { abbr: String, amount: f64 },
@@ -98,6 +100,7 @@ pub enum Effect {
     Teleport { slug: String, x: f64, y: f64 },
     Log(String),
     Door { wall: String, action: String },
+    Quest { status: String, title: String },
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -135,6 +138,7 @@ enum Node {
     Door(String, String),
     Pay(String, f64),
     Gain(String, f64),
+    Quest(String, String),
     End,
 }
 
@@ -432,6 +436,15 @@ fn parse_block(lines: &[Line], i: &mut usize, indent: usize, depth: usize, count
                 }
                 nodes.push(Node::Teleport(slug, x, y));
             }
+            "quest" => {
+                let Some((status, title)) = rest.split_once(char::is_whitespace) else {
+                    return err(no, "write: quest active|complete|failed|secret <quest title>");
+                };
+                if !matches!(status, "active" | "complete" | "failed" | "secret") {
+                    return err(no, "a quest becomes active, complete, failed or secret");
+                }
+                nodes.push(Node::Quest(status.to_string(), clean_text(no, title, 120)?));
+            }
             "pay" => {
                 let (amount, abbr) = coin_amount(no, rest)?;
                 nodes.push(Node::Pay(abbr, amount));
@@ -451,7 +464,7 @@ fn parse_block(lines: &[Line], i: &mut usize, indent: usize, depth: usize, count
             "end" => nodes.push(Node::End),
             "option" | "success" | "failure" => return err(no, &format!("'{kw}' belongs under a choice or a check")),
             "page" => return err(no, "'page' must start at the left edge"),
-            other => return err(no, &format!("unknown step '{other}' (say, choice, check, set, add, give, take, pay, gain, show, hide, door, teleport, log, end)")),
+            other => return err(no, &format!("unknown step '{other}' (say, choice, check, set, add, give, take, pay, gain, quest, show, hide, door, teleport, log, end)")),
         }
     }
     Ok(nodes)
@@ -470,6 +483,7 @@ fn compile(nodes: &[Node], ops: &mut Vec<Op>) -> Result<(), String> {
             Node::Teleport(slug, x, y) => ops.push(Op::Teleport { slug: slug.clone(), x: *x, y: *y }),
             Node::Log(text) => ops.push(Op::Log { text: text.clone() }),
             Node::Door(wall, action) => ops.push(Op::Door { wall: wall.clone(), action: action.clone() }),
+            Node::Quest(status, title) => ops.push(Op::Quest { status: status.clone(), title: title.clone() }),
             Node::Pay(abbr, amount) => ops.push(Op::Pay { abbr: abbr.clone(), amount: *amount }),
             Node::Gain(abbr, amount) => ops.push(Op::Gain { abbr: abbr.clone(), amount: *amount }),
             Node::End => ops.push(Op::End),
@@ -741,6 +755,10 @@ pub fn run(ops: &[Op], pc: &mut usize, ctx: &mut Ctx, started: bool, answer: Opt
                 ctx.effects.push(Effect::Door { wall: wall.clone(), action: action.clone() });
                 *pc += 1;
             }
+            Op::Quest { status, title } => {
+                ctx.effects.push(Effect::Quest { status: status.clone(), title: title.clone() });
+                *pc += 1;
+            }
             Op::Pay { abbr, amount } => {
                 if ctx.has_character && coin_value(ctx.coins, abbr) + 1e-9 >= *amount {
                     let mut left = *amount;
@@ -959,6 +977,20 @@ say Guard: Back again? Make it quick.
         for (cond, want) in [("flag:visits>=2", true), ("flag:visits>2", false), ("flag:visits<=2", true), ("flag:gold<0", true), ("flag:visits<2", false)] {
             let conds = parse_conds(1, cond).unwrap();
             assert_eq!(conds.iter().all(|c| cond_holds(c, &flags, &[], &[])), want, "{cond}");
+        }
+    }
+
+    #[test]
+    fn quest_steps_become_effects_and_validate() {
+        let program = parse_script("quest active The Missing Cat\nsay ok").unwrap();
+        let (mut flags, mut items, mut coins, mut effects) = (BTreeMap::new(), vec![], vec![], Vec::new());
+        let mut r = |_: &str| Some(1);
+        let mut pc = 0;
+        let mut ctx = Ctx { flags: &mut flags, items: &mut items, coins: &mut coins, has_character: false, effects: &mut effects, roll: &mut r };
+        run(&program.pages[0].ops, &mut pc, &mut ctx, false, None).unwrap();
+        assert_eq!(effects, [Effect::Quest { status: "active".into(), title: "The Missing Cat".into() }]);
+        for bad in ["quest", "quest active", "quest done Cat", "quest complete  "] {
+            assert!(parse_script(bad).is_err(), "{bad}");
         }
     }
 

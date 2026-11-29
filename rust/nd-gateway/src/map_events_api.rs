@@ -592,6 +592,26 @@ fn finish(tx: &Connection, actor: &writes::Actor, scene: &Scene, pc: Option<&Map
                 }
                 save_elements(tx, actor.world_id, scene.id, &fresh.elements)?;
             }
+            ev::Effect::Quest { status, title } => {
+                let id: Option<i64> = tx.query_row(
+                    "SELECT id FROM main.quests WHERE world_id = ?1 AND lower(title) = lower(?2) ORDER BY id LIMIT 1",
+                    params![actor.world_id, title], |r| r.get(0)).optional().ok().flatten();
+                let Some(id) = id else {
+                    notes.push(format!("(no quest called {title})"));
+                    continue;
+                };
+                // The three player-facing states also put the quest in the players' log; "secret" hides it again.
+                let visible: i64 = if status == "secret" { 0 } else { 1 };
+                tx.execute("UPDATE main.quests SET status = ?1, visible_to_players = ?2, updated_at = ?3 WHERE id = ?4",
+                           params![status, visible, crate::orm::now_stamp(), id]).map_err(|_| ())?;
+                let _ = crate::orm::touch(tx, actor.world_id);
+                match status.as_str() {
+                    "active" => notes.push(format!("New quest: {title}")),
+                    "complete" => notes.push(format!("Quest complete: {title}")),
+                    "failed" => notes.push(format!("Quest failed: {title}")),
+                    _ => {}
+                }
+            }
             ev::Effect::Door { wall, action } => {
                 match work_door(tx, actor, scene, wall, action) {
                     Ok(Some(note)) => notes.push(note),

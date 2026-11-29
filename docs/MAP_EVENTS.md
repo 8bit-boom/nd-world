@@ -40,6 +40,7 @@ say Guard: Back again? Make it quick.
 | `teleport map-slug x y` | Moves the acting character's token to another floor of this map group (the floors of **Add floor**). Refused, with a reason shown, while either map is in a fight. The player's view follows. |
 | `log text` | A line in the GM's event log (Events panel), with who did it. The last 200 per map are kept. |
 | `pay 5 gp` / `gain 10 gp` | Coins on the acting character (the coin's abbreviation, as on the sheet; amounts up to two decimals). `pay` without enough just says so and charges nothing, so guard it with `money:`. `gain` adds a coin the character lacks. |
+| `quest active\|complete\|failed\|secret Quest title` | Changes a quest of this world (found by title, any capitalisation). `active`, `complete` and `failed` also put it in the players' quest log and tell the player ("New quest: ..."); `secret` hides it again. A title that does not match says so and changes nothing. |
 | `give Item [xN]` / `take Item [xN]` | Moves items on the player's own character. `take` of something they do not have just says so. |
 | `end` | Stops. |
 
@@ -97,4 +98,4 @@ Code: `rust/nd-gateway/src/map_events.rs` (parser, compiler, interpreter), `map_
 
 ## Next
 
-Starting an encounter, a whisper to the GM, quest hooks, and authoring in the Map Maker studio (the nd-cartographer repo) once the format settles.
+Starting an encounter, a whisper to the GM, and authoring in the Map Maker studio (the nd-cartographer repo) once the format settles.

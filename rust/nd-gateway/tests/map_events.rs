@@ -179,6 +179,7 @@ async fn touch_traps_show_hide_log_counters_and_floor_teleport() {
         {"id": "trap", "type": "pin", "x": 800.0, "y": 800.0, "hidden": true},
         {"id": "chest", "type": "pin", "x": 300.0, "y": 900.0, "hidden": true, "label": "Chest"},
         {"id": "stairs", "type": "pin", "x": 100.0, "y": 100.0, "label": "Stairs"},
+        {"id": "board", "type": "pin", "x": 100.0, "y": 260.0, "label": "Notice board"},
         {"id": "vendor", "type": "pin", "x": 100.0, "y": 200.0, "label": "Vendor"},
         {"id": "hall", "type": "rect", "x": 1200.0, "y": 200.0, "w": 300.0, "h": 200.0},
         pc,
@@ -301,6 +302,23 @@ async fn touch_traps_show_hide_log_counters_and_floor_teleport() {
     let (_, broke) = call(&app, "POST", &format!("{base}/events/vendor/start"), &player, json!({"character_id": 10})).await;
     let labels: Vec<&str> = broke["options"].as_array().unwrap().iter().map(|o| o["label"].as_str().unwrap()).collect();
     assert_eq!(labels, ["Walk away"], "no coins for it now: {broke}");
+
+    // Quest hooks: a notice board hands out one quest, closes another, and tolerates a typo.
+    {
+        let db = rusqlite::Connection::open(&cfg.db_path).unwrap();
+        db.execute("INSERT INTO quests (id, world_id, title, status, visible_to_players) VALUES (901, 1, 'The Missing Cat', 'secret', 0)", []).unwrap();
+        db.execute("INSERT INTO quests (id, world_id, title, status, visible_to_players) VALUES (902, 1, 'Old Debt', 'active', 1)", []).unwrap();
+    }
+    let board = "quest active the missing cat\nquest complete Old Debt\nquest failed No Such Quest\nsay Pinned up.";
+    let (status, _) = call(&app, "POST", &format!("{base}/events/board"), &gm, json!({"script": board})).await;
+    assert_eq!(status, StatusCode::OK);
+    let (_, posted) = call(&app, "POST", &format!("{base}/events/board/start"), &player, json!({"character_id": 10})).await;
+    assert_eq!(posted["notes"], json!(["New quest: the missing cat", "Quest complete: Old Debt", "(no quest called No Such Quest)"]), "{posted}");
+    let db = rusqlite::Connection::open(&cfg.db_path).unwrap();
+    let state = |id: i64| -> (String, i64) { db.query_row("SELECT status, visible_to_players FROM quests WHERE id = ?1", [id], |r| Ok((r.get(0)?, r.get(1)?))).unwrap() };
+    assert_eq!(state(901), ("active".to_string(), 1), "the cat quest is now in the players' log");
+    assert_eq!(state(902), ("complete".to_string(), 1));
+    drop(db);
 
     // Teleport: refused during a fight, otherwise the token changes floors.
     set_ground(pc_at(100.0, 140.0));
