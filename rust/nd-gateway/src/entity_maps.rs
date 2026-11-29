@@ -153,7 +153,7 @@ fn route_blocking(cfg: &Config, route: Route, method: &Method, uri: &Uri, header
                 return detail(StatusCode::NOT_FOUND, "Not found");
             }
             let rows = links_of(&db, "entity_id = ?1", params![id], actor.world_id);
-            reply(StatusCode::OK, &json!({"ok": true, "links": present(&db, cfg, actor.world_id, &world_slug, rows, gm)}))
+            reply(StatusCode::OK, &json!({"ok": true, "links": present(&db, cfg, actor.world_id, &world_slug, rows, gm), "pins": pins_of(&db, cfg, actor.world_id, id)}))
         }
         Route::Brief(id) => {
             // A few words about a Location a marker points at: its name and where to open it, if this person may open it.
@@ -299,4 +299,22 @@ fn present(db: &Connection, cfg: &Config, world_id: i64, world_slug: &str, rows:
         let shown = if !r.label.is_empty() { r.label.clone() } else if floor_name.is_empty() { name.clone() } else { format!("{name} - {floor_name}") };
         Some(json!({"kind": r.kind, "ref": r.reference, "floor": r.floor, "label": r.label, "title": shown, "map_name": name, "url": url, "visible": r.visible}))
     }).collect()
+}
+
+/// The markers on drawn maps that open this Location (the GM set "Opens a Location" on them), as `{map, map_name, label, url}`.
+/// Only maps this person can open are scanned (`world_maps` already applies the group rule), so a pin never reveals a hidden map.
+fn pins_of(db: &Connection, cfg: &Config, world_id: i64, entity_id: i64) -> Vec<Value> {
+    let mut out = Vec::new();
+    for (slug, data) in crate::maps::world_maps(db, cfg, world_id).unwrap_or_default() {
+        let raw: Option<String> = db.query_row("SELECT custom_markers_json FROM main.map_overlays WHERE slug = ?1 ORDER BY id LIMIT 1", [&slug], |r| r.get(0)).optional().ok().flatten().flatten();
+        let Some(Value::Array(markers)) = raw.and_then(|t| serde_json::from_str::<Value>(&t).ok()) else { continue };
+        let map_name = data.get("name").and_then(Value::as_str).unwrap_or(&slug).to_string();
+        for (i, m) in markers.iter().enumerate() {
+            if m.get("link_entity").and_then(Value::as_i64) == Some(entity_id) {
+                let label = m.get("label").and_then(Value::as_str).unwrap_or("").chars().filter(|c| !c.is_control()).take(80).collect::<String>();
+                out.push(json!({"map": slug, "map_name": map_name, "label": label, "url": format!("/maps/{slug}?marker={i}")}));
+            }
+        }
+    }
+    out
 }

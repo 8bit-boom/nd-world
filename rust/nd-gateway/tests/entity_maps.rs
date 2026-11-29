@@ -162,6 +162,22 @@ async fn locations_and_maps_know_each_other() {
     assert!(template.contains(r#"id="dlg-m-entity""#) && template.contains("fillLocationBrief") && template.contains("link_entity"),
         "the marker dialog and popup know about Locations");
 
+    // The Location page also lists the pins that open it, with a link that lands on the pin.
+    {
+        let db = rusqlite::Connection::open(&cfg.db_path).unwrap();
+        let markers = json!([{"lat": 1, "lng": 2, "label": "Elsewhere"}, {"lat": 3, "lng": 4, "label": "Old Tavern", "link_entity": 701}]);
+        db.execute("INSERT INTO map_overlays (slug, custom_markers_json, custom_regions_json) VALUES ('city', ?1, '[]')
+                                  ON CONFLICT(slug) DO UPDATE SET custom_markers_json = excluded.custom_markers_json", [markers.to_string()]).unwrap();
+    }
+    for who in [&gm, &player] {
+        let (_, out) = call(&app, "GET", "/api/entities/701/maps", who, Value::Null).await;
+        let pins = out["pins"].as_array().unwrap();
+        assert_eq!(pins.len(), 1, "{out}");
+        assert_eq!((pins[0]["label"].as_str(), pins[0]["map_name"].as_str(), pins[0]["url"].as_str()), (Some("Old Tavern"), Some("The City"), Some("/maps/city?marker=1")));
+    }
+    let (_, out) = call(&app, "GET", "/api/entities/702/maps", &gm, Value::Null).await;
+    assert!(out["pins"].as_array().unwrap().is_empty());
+
     // Removing a link, and deleting a map, take the links with them.
     let (_, out) = call(&app, "POST", "/api/entities/701/maps/delete", &gm, json!({"kind": "map", "ref": "city", "floor": ""})).await;
     assert!(!titles(&out).contains(&"The City".to_string()));

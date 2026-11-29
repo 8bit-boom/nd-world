@@ -310,6 +310,7 @@ function toLL(kLat, kLng) { return L.latLng(MAP_H - kLat, kLng); }
 // ── Layers ─────────────────────────────────────────────────────────────────────
 const kankaLayer = L.layerGroup().addTo(map);
 const customMarkersLayer = L.layerGroup().addTo(map);
+const customMarkerLayers = [];
 const customRegionsLayer = L.layerGroup().addTo(map);
 
 // ── Edit mode state ────────────────────────────────────────────────────────────
@@ -368,11 +369,13 @@ function makeCustomIcon(color) {
 
 function renderCustomMarkers() {
   customMarkersLayer.clearLayers();
+  customMarkerLayers.length = 0;
   const draggable = editMode && tool === 'move';
   customMarkers.forEach((m, i) => {
     const ll = L.latLng(m.lat, m.lng);
     const lm = L.marker(ll, {icon: makeCustomIcon(m.color || '#ff4466'), draggable})
       .addTo(customMarkersLayer);
+    customMarkerLayers[i] = lm;
     const note = m.note ? `<div class="pop-desc">${esc(m.note)}</div>` : '';
     const schem = SCHEMATICS.find(s => s.slug === m.link_schematic);
     const link = (schem && CAN_EDIT) ? `<br><a href="/maps/schematic/${schem.slug}?w=${encodeURIComponent(WORLD_SLUG)}">🔗 Open ${esc(schem.name)} →</a>` : '';
@@ -392,6 +395,14 @@ function renderCustomMarkers() {
   });
 }
 renderCustomMarkers();
+// A link from a Location (?marker=3) lands on that pin with its popup open.
+(function () {
+  const want = parseInt(new URLSearchParams(window.location.search).get('marker'), 10);
+  const lm = want >= 0 ? customMarkerLayers[want] : null;
+  if (!lm) return;
+  map.setView(lm.getLatLng(), Math.max(map.getZoom(), 1));
+  lm.openPopup();
+})();
 
 // ── Party pins ────────────────────────────────────────────────────────────────
 const partyPinsLayer = L.layerGroup().addTo(map);

@@ -15,8 +15,9 @@ A Location (an entity of kind *location*) can be linked to the maps that show it
   and ✕ to remove it. Players see the section only when at least one link is switched on for them.
 - **On a map page** (the drawn map's toolbar, the battle map editor and live view, the Map Maker page) the Locations linked to that map
   appear as chips (📍 Tavern) that open the Location. In the GM's views a **Link a Location…** picker adds one and ✕ unlinks; a chip
-  marked *(hidden from players)* is not shown to players. The live player view shows the chips only. The Map Maker page names its
-  project from the address (`?project=doc_...`).
+  marked *(hidden from players)* is not shown to players. The live player view shows the chips only. The Map Maker page follows the studio itself: it reads the project from the studio's picker
+  (or `?project=doc_...`) and the active floor from its floor tabs, and changes when you switch either. Its picker has a **this floor only**
+  tick (on by default) for new links.
 - A link to a whole project counts for every floor of it; a link to one floor appears only for that floor.
 
 ## Markers that open a Location
@@ -24,7 +25,8 @@ A Location (an entity of kind *location*) can be linked to the maps that show it
 On a drawn map, the GM's marker dialog has **Opens a Location (optional)**. Clicking that pin then shows **📍 Tavern →** and the
 Location's summary in its popup, for anyone who may open that Location (nobody else sees anything: a Location hidden from players
 leaves the popup as it was). This is independent of the **players can see** switch above, which controls the Location page's own maps list.
-`GET /api/entities/{id}/brief` returns the name, kind, a 200-character summary and the page URL of a Location this person may open.
+The Location's own page lists these pins too (**📍 Old Tavern on The City**, marked *pin*): the link lands on the map with that pin's popup open
+(`/maps/{slug}?marker=N`). `GET /api/entities/{id}/maps` returns them as `pins`. `GET /api/entities/{id}/brief` returns the name, kind, a 200-character summary and the page URL of a Location this person may open.
 
 ## Rules the server keeps
 

@@ -50,12 +50,21 @@
     root.appendChild(linksBox);
     if (gm) root.appendChild(addBox);
 
+    var pins = [];
     function draw(links) {
       linksBox.textContent = '';
       var section = document.getElementById('entity-maps-section');
-      if (section && !gm) section.style.display = links.length ? '' : 'none';
+      if (section && !gm) section.style.display = links.length || pins.length ? '' : 'none';
+      pins.forEach(function (p) {
+        var row = el('div', 'display:flex;flex-wrap:wrap;gap:.5rem;align-items:center');
+        var a = el('a', '', '📍 ' + (p.label || 'Pin') + ' on ' + p.map_name);
+        a.href = p.url;
+        row.appendChild(a);
+        row.appendChild(el('span', 'opacity:.6;font-size:.8rem', 'pin'));
+        linksBox.appendChild(row);
+      });
       if (!links.length) {
-        linksBox.appendChild(el('div', 'opacity:.7', gm ? 'No maps linked yet.' : ''));
+        if (!pins.length) linksBox.appendChild(el('div', 'opacity:.7', gm ? 'No maps linked yet.' : ''));
         return;
       }
       links.forEach(function (l) {
@@ -126,7 +135,7 @@
       [kind, target, floor, vis, add, msg].forEach(function (n) { addBox.appendChild(n); });
     }
 
-    api('GET', '/api/entities/' + id + '/maps').then(function (r) { draw(r.ok ? r.data.links : []); });
+    api('GET', '/api/entities/' + id + '/maps').then(function (r) { pins = r.ok && Array.isArray(r.data.pins) ? r.data.pins : []; draw(r.ok ? r.data.links : []); });
     if (gm) {
       api('GET', '/api/map-links/choices').then(function (r) { if (r.ok) { choices = r.data; buildAdd(); } });
     }
@@ -138,9 +147,8 @@
     var kind = root.getAttribute('data-kind');
     var ref = root.getAttribute('data-ref');
     if (!ref && kind === 'project') {
-      // The studio's page names its project in the address (?project=doc_...); without one there is nothing to show.
+      // The studio's page names its project in the address (?project=doc_...) or in its own picker (read below).
       ref = new URLSearchParams(window.location.search).get('project') || '';
-      if (!ref) { var row = document.getElementById('carto-locations-row'); if (row) row.hidden = true; return; }
     }
     var floor = root.getAttribute('data-floor') || '';
     var gm = root.getAttribute('data-gm') === '1';
@@ -149,6 +157,7 @@
     var editor = null;
 
     function query() {
+      if (!ref) return null;
       return '/api/map-links/for?kind=' + encodeURIComponent(kind) + '&ref=' + encodeURIComponent(ref) + (floor ? '&floor=' + encodeURIComponent(floor) : '');
     }
 
@@ -170,7 +179,9 @@
     }
 
     function load() {
-      api('GET', query()).then(function (r) { if (r.ok) draw(r.data.locations || []); });
+      var q = query();
+      if (!q) { draw([]); return; }
+      api('GET', q).then(function (r) { if (r.ok) draw(r.data.locations || []); });
     }
 
     function buildEditor(locations) {
@@ -180,18 +191,55 @@
       visBox.type = 'checkbox';
       vis.appendChild(visBox);
       vis.appendChild(document.createTextNode('players can see'));
+      var onlyFloor = null;
+      if (kind === 'project') {
+        onlyFloor = el('label', 'font-size:.8rem;display:inline-flex;gap:.25rem;align-items:center');
+        var onlyBox = el('input');
+        onlyBox.type = 'checkbox';
+        onlyBox.checked = true;
+        onlyFloor.appendChild(onlyBox);
+        onlyFloor.appendChild(document.createTextNode('this floor only'));
+        onlyFloor.onlyBox = onlyBox;
+      }
       var add = button('Link', 'Link the chosen Location to this map', function () {
-        if (!pick.value) return;
-        api('POST', '/api/entities/' + pick.value + '/maps', { kind: kind, ref: ref, floor: floor, visible: visBox.checked }).then(function (r) {
+        if (!pick.value || !ref) return;
+        var scope = kind === 'project' ? (onlyFloor.onlyBox.checked ? floor : '') : floor;
+        api('POST', '/api/entities/' + pick.value + '/maps', { kind: kind, ref: ref, floor: scope, visible: visBox.checked }).then(function (r) {
           if (r.ok) { pick.value = ''; load(); }
         });
       });
       editor = el('span', 'display:inline-flex;gap:.35rem;align-items:center;margin-left:.4rem');
-      [pick, vis, add].forEach(function (n) { editor.appendChild(n); });
+      [pick, onlyFloor, vis, add].filter(Boolean).forEach(function (n) { editor.appendChild(n); });
       root.appendChild(editor);
     }
 
+    // The Map Maker page: follow the studio's own picker and floor tabs (same origin, so the frame is readable).
+    function watchStudio() {
+      var frame = document.getElementById('carto-studio-frame');
+      if (!frame) return;
+      var tries = 0;
+      var attach = function () {
+        var doc = null;
+        try { doc = frame.contentDocument; } catch (_) { doc = null; }
+        var tabs = doc && doc.getElementById('floor-tabs');
+        var picker = doc && doc.getElementById('doc-select');
+        if (!tabs || !picker) { if (tries++ < 40) window.setTimeout(attach, 500); return; }
+        var read = function () {
+          var tab = tabs.querySelector('[role="tab"][aria-selected="true"]');
+          floor = (tab && tab.dataset.floor) || '';
+          if (picker.value) ref = picker.value;
+          load();
+        };
+        new MutationObserver(read).observe(tabs, { subtree: true, childList: true, attributes: true, attributeFilter: ['aria-selected'] });
+        picker.addEventListener('change', read);
+        read();
+      };
+      frame.addEventListener('load', function () { tries = 0; attach(); });
+      attach();
+    }
+
     load();
+    if (kind === 'project') watchStudio();
     if (gm) api('GET', '/api/map-links/choices').then(function (r) { if (r.ok) buildEditor(r.data.locations || []); });
     // A page whose map changes without a reload (the Map Maker studio's floors) can ask for a new look.
     root.addEventListener('location-links-refresh', function (e) {
