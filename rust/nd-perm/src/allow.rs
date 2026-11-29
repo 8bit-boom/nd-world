@@ -45,6 +45,9 @@ pub fn is_player_safe(method: &str, path: &str) -> bool {
         || (method == "POST" && m(re!(r"^/api/maps/schematic/[^/]+/events/[A-Za-z0-9_-]{1,64}/start$"), path))
         || (method == "POST" && m(re!(r"^/api/maps/schematic/[^/]+/events/session/[A-Za-z0-9_-]{1,64}/advance$"), path))
         || (method == "POST" && m(re!(r"^/api/maps/schematic/[^/]+/events/touch$"), path))
+        // Locations and their maps: anyone may read the links they are allowed to see (the GM writes)
+        || (method == "GET" && m(re!(r"^/api/entities/\d{1,15}/maps$"), path))
+        || (method == "GET" && path == "/api/map-links/for")
     {
         return true;
     }

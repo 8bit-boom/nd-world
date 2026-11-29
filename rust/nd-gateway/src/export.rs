@@ -299,7 +299,7 @@ pub fn admin_backup(pages: &crate::pages::Pages, cfg: &Config, uri: &Uri, header
               "quests", "parties", "game_sessions", "schematics", "schematic_floors", "schematic_interactions", "map_overlays", "invest_boards", "private_notes",
               "entity_notes", "entity_templates", "cartographer_links", "cartographer_object_bindings",
               "cartographer_publications", "cartographer_scene_instances", "cartographer_discoveries",
-              "cartographer_regions", "cartographer_interactables", "cartographer_encounter_instances", "cartographer_playable", "map_events", "map_event_flags", "map_event_log"] {
+              "cartographer_regions", "cartographer_interactables", "cartographer_encounter_instances", "cartographer_playable", "map_events", "map_event_flags", "map_event_log", "entity_map_links"] {
         tables.insert(t.into(), json!(count(t)?));
     }
     manifest.insert("tables".into(), Value::Object(tables));

@@ -47,6 +47,7 @@ fn run_schema(db: &rusqlite::Connection) -> Option<()> {
     ensure_schematic_interactions(db).ok()?;
     ensure_direct_interactions(db).ok()?;
     ensure_map_events(db).ok()?;
+    ensure_entity_map_links(db).ok()?;
     ensure_cartographer_links(db).ok()?;
     ensure_cartographer_object_bindings(db).ok()?;
     ensure_cartographer_publications(db).ok()?;
@@ -340,6 +341,27 @@ pub(crate) fn ensure_scene_rev(db: &rusqlite::Connection) -> Result<bool, String
     db.execute_batch("ALTER TABLE schematics ADD COLUMN scene_rev INTEGER NOT NULL DEFAULT 0")
         .map_err(|e| e.to_string())?;
     Ok(true)
+}
+
+/// Location <-> map links (`entity_maps`).
+pub(crate) fn ensure_entity_map_links(db: &rusqlite::Connection) -> Result<bool, String> {
+    let before: i64 = db.query_row(
+        "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='entity_map_links'", [], |r| r.get(0)).map_err(|e| e.to_string())?;
+    db.execute_batch(
+        "CREATE TABLE IF NOT EXISTS entity_map_links (
+            world_id INTEGER NOT NULL,
+            entity_id INTEGER NOT NULL,
+            kind TEXT NOT NULL,
+            ref TEXT NOT NULL,
+            floor_id TEXT NOT NULL DEFAULT '',
+            label TEXT NOT NULL DEFAULT '',
+            visible INTEGER NOT NULL DEFAULT 0,
+            created_at INTEGER NOT NULL DEFAULT 0,
+            PRIMARY KEY (entity_id, kind, ref, floor_id)
+        );
+        CREATE INDEX IF NOT EXISTS ix_entity_map_links_ref ON entity_map_links(world_id, kind, ref);",
+    ).map_err(|e| e.to_string())?;
+    Ok(before == 0)
 }
 
 /// Map events (`map_events`): the GM's scripts, the flags they set on a map, and the open conversations.
@@ -948,6 +970,11 @@ pub(crate) fn heal_schema(db: &rusqlite::Connection) -> Result<Vec<String>, Stri
     }
     match ensure_direct_interactions(db) {
         Ok(true) => done.push("created private direct interaction tables".into()),
+        Ok(false) => {}
+        Err(e) => return Err(e),
+    }
+    match ensure_entity_map_links(db) {
+        Ok(true) => done.push("created table entity_map_links".into()),
         Ok(false) => {}
         Err(e) => return Err(e),
     }

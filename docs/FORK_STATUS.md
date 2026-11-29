@@ -50,6 +50,8 @@ list is dominated by invalid/test-only probes and the explicit exceptions above,
       body/self visibility and drop routes reuse `walls_json`/`elements_json`, own PCs and party loot, while strict
       secrecy and stale scene/combat revisions remain server-enforced. Existing move/pick-up/buy and linked token
       patches will keep one scene bump/live signal for one state change and replay exact operation IDs.
+- [x] Locations <-> maps: a Location links to drawn maps, battle maps and Map Maker projects/floors (GM, hidden from players until switched on);
+      every map page names its Locations. See `docs/LOCATION_MAPS.md`.
 - [x] Map events (RPGMaker-style, no scripting): a GM writes a short script on any map element (say / choice / check / set / give / take, pages with
       conditions); players click the gold ! on the live map and a server-run text box plays it. See `docs/MAP_EVENTS.md`.
 - [x] Private player/player and player/GM direct interactions (Rust-only implementation complete):

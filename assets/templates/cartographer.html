@@ -149,9 +149,11 @@
     <iframe class="carto-frame" id="carto-existing-frame" title="Existing map editor" loading="lazy"></iframe>
   </div>
   {% endif %}
+  <p class="carto-note" id="carto-locations-row">Locations: <span id="map-location" data-kind="project" data-ref="" data-gm="1"></span></p>
   <p id="carto-workspace-status" class="carto-note" role="status" hidden></p>
   <script type="application/json" id="carto-links">{{ cartographer_links|tojson }}</script>
   <script src="/static/js/cartographer-workspace.js?v={{ asset_v('js/cartographer-workspace.js') }}" defer></script>
+  <script src="/static/js/location-links.js?v={{ asset_v('js/location-links.js') }}" defer></script>
   <p class="carto-note">Paint battle maps and generate dungeons and worlds. The studio is built into nd-world — no separate install; projects are kept in <code>{{ cartographer.dir }}/data</code>.</p>
   <p class="carto-note"><strong>Full Backup includes Map Maker project files, playable schematics and their links.</strong> Restore replaces or merges the project folder and database associations as one Full Backup.</p>
   <p class="carto-note"><strong>Existing maps and schematics open in their original editors.</strong> Copy to Map Maker creates a separate project with the background, image-map pins and regions, or schematic floors, walls, lights, visible pins, visible tokens, floor links and solid lines and pencil paths. Lines and paths become approximate paint strokes: their width, ends and stacking can differ. Visible token names become informational Map Maker markers, not playable combat tokens. Hidden elements, dashed lines, entity links, fog, combat, and other gameplay data stay in the original unless a separate playable copy is linked. Character travel still uses the original map unless a linked playable floor group is created. Changes to copies are independent. Republishing a Map Maker project can replace a schematic's manually edited elements, including tokens.</p>

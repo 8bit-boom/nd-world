@@ -14,6 +14,7 @@
   <div id="sch-bar">
     <a href="{{ '/maps'|wq }}" class="tb">← Maps</a>
     <span class="tb-title">{{ schematic.name }}</span>
+    <span id="map-location" data-kind="schematic" data-ref="{{ schematic.slug }}" data-gm="1"></span>
     <select id="floor-select" class="tb" aria-label="Map floor" title="Switch floor"></select>
     <button class="tb" type="button" onclick="addFloor()">＋ Floor</button>
     <span id="dirty-dot" style="display:none;color:#ff8844;font-size:.8rem" title="Unsaved changes">●</span>
@@ -795,6 +796,7 @@
 <script src="/static/js/schematic-physics.js?v={{ asset_v('js/schematic-physics.js') }}"></script>
 <script src="/static/js/map-private-panel.js?v={{ asset_v('js/map-private-panel.js') }}"></script>
 <script src="/static/js/map-events-editor.js?v={{ asset_v('js/map-events-editor.js') }}"></script>
+<script src="/static/js/location-links.js?v={{ asset_v('js/location-links.js') }}" defer></script>
 <script src="/static/js/map-events-form.js?v={{ asset_v('js/map-events-form.js') }}"></script>
 
 <!-- ✨ AI Build dialog -->

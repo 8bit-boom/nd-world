@@ -2290,6 +2290,7 @@ fn entity_delete(c: &mut Ctx, ids: &[i64]) -> Option<Response<Body>> {
         "DELETE FROM entity_player_access WHERE entity_id = ?1",
         "DELETE FROM entity_notes WHERE entity_id = ?1",
         "DELETE FROM entity_voice_hints WHERE entity_id = ?1",
+        "DELETE FROM entity_map_links WHERE entity_id = ?1",
         "DELETE FROM entity_relations WHERE source_id = ?1 OR target_id = ?1",
         "UPDATE audio_clips SET entity_id = NULL WHERE entity_id = ?1",
         "UPDATE video_clips SET entity_id = NULL WHERE entity_id = ?1",
@@ -2396,6 +2397,7 @@ fn bulk_delete(c: &mut Ctx, kind: &str) -> Option<Response<Body>> {
             "DELETE FROM entity_links WHERE source_id = ?1 OR target_id = ?1",
             "DELETE FROM entity_player_access WHERE entity_id = ?1",
             "DELETE FROM entity_notes WHERE entity_id = ?1",
+            "DELETE FROM entity_map_links WHERE entity_id = ?1",
             "DELETE FROM entity_relations WHERE source_id = ?1 OR target_id = ?1",
             "UPDATE audio_clips SET entity_id = NULL WHERE entity_id = ?1",
             "UPDATE video_clips SET entity_id = NULL WHERE entity_id = ?1",
@@ -7826,6 +7828,7 @@ fn lore_entry_delete(c: &mut Ctx, id: i64, kind: &str, back: &str) -> Option<Res
         return None;
     }
     c.db.execute("DELETE FROM entity_relations WHERE source_id = ?1 OR target_id = ?1", [id]).ok()?;
+    let _ = c.db.execute("DELETE FROM entity_map_links WHERE entity_id = ?1", [id]);
     c.db.execute("DELETE FROM entities WHERE id = ?1", [id]).ok()?;
     redirect(back)
 }
@@ -10514,6 +10517,7 @@ fn map_delete(c: &mut Ctx, slug: &str) -> Option<Response<Body>> {
     let (jf, _) = own_map(c, slug)?;
     c.db.execute("DELETE FROM cartographer_links WHERE world_id = ?1 AND kind = 'map' AND slug = ?2",
         rusqlite::params![c.world_id()?, slug]).ok()?;
+    let _ = c.db.execute("DELETE FROM entity_map_links WHERE world_id = ?1 AND kind = 'map' AND ref = ?2", rusqlite::params![c.world_id()?, slug]);
     c.db.execute("DELETE FROM map_overlays WHERE id = (SELECT id FROM map_overlays WHERE slug = ?1 ORDER BY id LIMIT 1)", [slug]).ok()?;
     c.removals.push(jf);
     let dir = c.cfg.db_path.parent()?.join("uploads").join("maps");
@@ -14253,6 +14257,8 @@ fn sc_delete(c: &mut Ctx, slug: &str) -> Option<Response<Body>> {
         rusqlite::params![sc.get("world_id")?.as_i64()?, slug]).ok()?;
     c.db.execute("DELETE FROM cartographer_playable WHERE schematic_id = ?1", [schematic_id]).ok()?;
     // Map events belong to the map: SQLite may hand this id to the next map, which must not inherit them.
+    let _ = c.db.execute("DELETE FROM main.entity_map_links WHERE world_id = ?1 AND kind = 'schematic' AND ref = ?2",
+        rusqlite::params![sc.get("world_id")?.as_i64()?, slug]);
     for table in ["map_events", "map_event_flags", "map_event_sessions", "map_event_touch", "map_event_log"] {
         let _ = c.db.execute(&format!("DELETE FROM main.{table} WHERE schematic_id = ?1"), [schematic_id]);
     }

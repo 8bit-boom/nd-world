@@ -9,6 +9,7 @@
   <div id="map-toolbar">
     <a href="{{ '/maps'|wq }}" class="tb-btn" title="Back">← Maps</a>
     <span id="map-title">{{ map_data.name }}</span>
+    <span id="map-location" data-kind="map" data-ref="{{ slug }}" data-gm="{{ '1' if is_gm else '0' }}"></span>
     <div class="tb-spacer"></div>
     {% if image_url %}{{ pl_bar("map_viewer") }}{% endif %}
     <button id="btn-toggle-kanka" class="tb-btn active" onclick="toggleLayer('kanka')" title="Toggle imported pins">📍 Pins</button>
@@ -801,4 +802,5 @@ function closeDlg(id) { document.getElementById(id).style.display = 'none'; }
 })();
 </script>
 {% endif %}
+<script src="/static/js/location-links.js?v={{ asset_v('js/location-links.js') }}" defer></script>
 {% endblock %}

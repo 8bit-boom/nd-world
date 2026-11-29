@@ -407,6 +407,14 @@
   </section>
   {% endif %}
 
+  {% if entity.kind == 'location' %}
+  <section class="relations" id="entity-maps-section" data-ep="links">
+    <h2>// MAPS</h2>
+    <div id="entity-maps" data-entity-id="{{ entity.id }}" data-gm="{{ '1' if is_gm else '0' }}"></div>
+    <script src="/static/js/location-links.js?v={{ asset_v('js/location-links.js') }}" defer></script>
+  </section>
+  {% endif %}
+
   <section class="relations" data-ep="links">
     <h2>// CONNECTIONS</h2>
     {% if visible_related or backlinks %}

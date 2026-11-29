@@ -4,6 +4,7 @@
 <div id="sv-wrap">
   <div id="sv-toolbar">
     <span id="sv-title">🔴 {{ schematic.name }}</span>
+    <span id="map-location" data-kind="schematic" data-ref="{{ schematic.slug }}" data-gm="0"></span>
     <span id="sv-round" style="display:none">Round <span id="sv-round-num"></span></span>
     <div style="flex:1"></div>
     <span id="sv-status" style="opacity:.5;font-size:.75rem">live</span>
@@ -74,6 +75,7 @@
 <script src="/static/js/schematic-interactions.js?v={{ asset_v('js/schematic-interactions.js') }}"></script>
 <script src="/static/js/map-private-panel.js?v={{ asset_v('js/map-private-panel.js') }}"></script>
 <script src="/static/js/map-events.js?v={{ asset_v('js/map-events.js') }}"></script>
+<script src="/static/js/location-links.js?v={{ asset_v('js/location-links.js') }}" defer></script>
 <script src="/static/js/map-viewport.js?v={{ asset_v('js/map-viewport.js') }}"></script>
 <script src="/static/js/map-geom.js?v={{ asset_v('js/map-geom.js') }}"></script>
 <script src="/static/js/map-vision.js?v={{ asset_v('js/map-vision.js') }}"></script>
