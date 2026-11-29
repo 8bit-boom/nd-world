@@ -233,6 +233,11 @@
         <div style="font-size:.7rem;opacity:.9"><b>Events on this map</b> (click to select)</div>
         <div id="events-list" style="font-size:.7rem;max-height:6rem;overflow:auto;margin-bottom:.4rem"></div>
         <div id="events-target" style="font-size:.72rem;opacity:.8;margin-bottom:.3rem"></div>
+        <div class="props-row">
+          <button type="button" class="props-mini" id="events-mode-text" disabled>Text</button>
+          <button type="button" class="props-mini" id="events-mode-form" disabled>Form</button>
+        </div>
+        <div id="events-form" style="display:none;font-size:.7rem;max-height:22rem;overflow:auto"></div>
         <textarea id="events-script" rows="9" spellcheck="false" disabled style="width:100%;font-family:monospace;font-size:.72rem;background:var(--bg3,#222);color:var(--text,#eee);border:1px solid var(--border,#444);border-radius:4px"
           placeholder="say Guard: Halt! Who goes there?&#10;choice What do you do?&#10;  option Sneak past&#10;    check d20+2 vs 12 Stealth&#10;      success&#10;        say You slip by.&#10;      failure&#10;        say Guard: Hey!"></textarea>
         <div class="props-row" id="events-snippets" style="flex-wrap:wrap;gap:.2rem">
@@ -790,6 +795,7 @@
 <script src="/static/js/schematic-physics.js?v={{ asset_v('js/schematic-physics.js') }}"></script>
 <script src="/static/js/map-private-panel.js?v={{ asset_v('js/map-private-panel.js') }}"></script>
 <script src="/static/js/map-events-editor.js?v={{ asset_v('js/map-events-editor.js') }}"></script>
+<script src="/static/js/map-events-form.js?v={{ asset_v('js/map-events-form.js') }}"></script>
 
 <!-- ✨ AI Build dialog -->
 <div id="ai-build-overlay" style="display:none;position:fixed;inset:0;background:rgba(0,0,0,.7);z-index:400;align-items:center;justify-content:center">

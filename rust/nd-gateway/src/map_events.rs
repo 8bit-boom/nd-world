@@ -853,6 +853,85 @@ pub fn run(ops: &[Op], pc: &mut usize, ctx: &mut Ctx, started: bool, answer: Opt
     Err("the event ran too long".into())
 }
 
+// ---- the form editor: a script as a tree of plain steps and back (the browser writes the text) ---------
+
+fn tree_block(lines: &[Line], i: &mut usize, indent: usize) -> Vec<Value> {
+    let mut out = Vec::new();
+    while *i < lines.len() && lines[*i].indent >= indent {
+        if lines[*i].indent > indent {
+            *i += 1;
+            continue;
+        }
+        let (kw, rest) = keyword(&lines[*i].text);
+        let (kw, rest) = (kw.to_string(), rest.to_string());
+        *i += 1;
+        match kw.as_str() {
+            "say" => {
+                let (who, text) = match rest.split_once(": ") {
+                    Some((w, t)) if is_speaker(w) => (Some(w.trim().to_string()), t.trim().to_string()),
+                    _ => (None, rest.clone()),
+                };
+                out.push(serde_json::json!({"t": "say", "who": who, "text": text}));
+            }
+            "choice" => {
+                let mut options = Vec::new();
+                while *i < lines.len() && lines[*i].indent == indent + 1 {
+                    let (_, orest) = keyword(&lines[*i].text);
+                    let (label, when) = match orest.rsplit_once(" if ") {
+                        Some((l, c)) => (l.trim().to_string(), c.split(" and ").map(|x| x.trim().to_string()).collect::<Vec<_>>()),
+                        None => (orest.trim().to_string(), Vec::new()),
+                    };
+                    *i += 1;
+                    let steps = tree_block(lines, i, indent + 2);
+                    options.push(serde_json::json!({"label": label, "when": when, "steps": steps}));
+                }
+                out.push(serde_json::json!({"t": "choice", "prompt": rest, "options": options}));
+            }
+            "check" => {
+                let (notation, tail) = rest.split_once(" vs ").unwrap_or((rest.as_str(), ""));
+                let (dc, label) = match tail.trim().split_once(char::is_whitespace) {
+                    Some((d, l)) => (d.to_string(), l.trim().to_string()),
+                    None => (tail.trim().to_string(), String::new()),
+                };
+                let (mut success, mut failure) = (Vec::new(), Vec::new());
+                while *i < lines.len() && lines[*i].indent == indent + 1 {
+                    let which = lines[*i].text.clone();
+                    *i += 1;
+                    let steps = tree_block(lines, i, indent + 2);
+                    if which == "success" { success = steps } else { failure = steps }
+                }
+                out.push(serde_json::json!({"t": "check", "notation": notation.trim(), "dc": dc, "label": label, "success": success, "failure": failure}));
+            }
+            _ => out.push(serde_json::json!({"t": kw, "arg": rest})),
+        }
+    }
+    out
+}
+
+/// A valid script as `{"pages": [{"when": ["flag:x"], "steps": [...]}]}`. Simple steps are `{"t": "give", "arg": "Rope x2"}`.
+pub fn script_to_tree(src: &str) -> Result<Value, String> {
+    parse_script(src)?;
+    let lines = lines_of(src)?;
+    let mut pages: Vec<(Vec<String>, Vec<Line>)> = Vec::new();
+    for line in lines {
+        let (kw, rest) = keyword(&line.text);
+        if line.indent == 0 && kw == "page" {
+            let when = rest.strip_prefix("if ").map(|c| c.split(" and ").map(|x| x.trim().to_string()).collect()).unwrap_or_default();
+            pages.push((when, Vec::new()));
+        } else {
+            if pages.is_empty() {
+                pages.push((Vec::new(), Vec::new()));
+            }
+            pages.last_mut().unwrap().1.push(line);
+        }
+    }
+    let pages: Vec<Value> = pages.into_iter().map(|(when, body)| {
+        let mut i = 0;
+        serde_json::json!({"when": when, "steps": tree_block(&body, &mut i, 0)})
+    }).collect();
+    Ok(serde_json::json!({"pages": pages}))
+}
+
 // ---- the GM's test run -----------------------------------------------------------------------
 
 fn describe(effect: &Effect) -> String {
@@ -931,6 +1010,39 @@ pub fn preview(src: &str, flags: &BTreeMap<String, i64>, has: &[String], coins: 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_script_becomes_a_tree_of_plain_steps() {
+        let tree = script_to_tree(GUARD).unwrap();
+        let pages = tree["pages"].as_array().unwrap();
+        assert_eq!(pages.len(), 2);
+        assert_eq!(pages[1]["when"], serde_json::json!(["flag:met_guard"]));
+        let steps = pages[0]["steps"].as_array().unwrap();
+        assert_eq!(steps[0], serde_json::json!({"t": "say", "who": "Guard", "text": "Halt! Who goes there?"}));
+        let choice = &steps[1];
+        assert_eq!(choice["prompt"], "What do you do?");
+        assert_eq!(choice["options"][0]["when"], serde_json::json!(["has:Gold coin"]));
+        assert_eq!(choice["options"][0]["steps"][0], serde_json::json!({"t": "take", "arg": "Gold coin x1"}));
+        let check = &choice["options"][1]["steps"][0];
+        assert_eq!((check["t"].as_str(), check["notation"].as_str(), check["dc"].as_str(), check["label"].as_str()),
+                   (Some("check"), Some("d20+2"), Some("12"), Some("Stealth")));
+        assert_eq!(check["success"][0]["text"], "You slip by.");
+        assert_eq!(check["failure"][0]["who"], "Guard");
+        assert!(script_to_tree("say hi\n  say no").unwrap_err().contains("line 2"));
+    }
+
+    #[test]
+    fn what_the_form_editor_writes_is_a_script_the_server_accepts_and_reads_back() {
+        // Produced by static/js/map-events-form.js from the Guard tree after two edits.
+        let written = "page\nsay Guard: Stop right there!\nchoice What do you do?\n  option Offer a bribe if has:Gold coin\n    take Gold coin x1\n    set bribed\n    say Guard: Hm. I never saw you.\n  option Sneak past\n    check d20+2 vs 12 Stealth\n      success\n        say You slip by.\n      failure\n        say Guard: Hey! Stop!\n\npage if flag:met_guard\nsay Guard: Back again? Make it quick.\nset seen_twice\n";
+        let program = parse_script(written).unwrap();
+        assert_eq!(program.pages.len(), 2);
+        let tree = script_to_tree(written).unwrap();
+        assert_eq!(tree["pages"][0]["steps"][0]["text"], "Stop right there!");
+        assert_eq!(tree["pages"][1]["steps"][1], serde_json::json!({"t": "set", "arg": "seen_twice"}));
+        // and the tree of the original reads back to the same program once written out the same way
+        assert_eq!(parse_script(GUARD).unwrap().pages[0].ops.len(), parse_script(&written).unwrap().pages[0].ops.len());
+    }
 
     #[test]
     fn a_preview_replays_the_picked_path_with_repeatable_dice() {

@@ -177,6 +177,9 @@
     who.textContent = has ? 'Element id: ' + current + ' (use it in show / hide)' : 'Select one element on the map to give it an event.';
     area.value = has && saved[current] !== undefined ? saved[current] : '';
     triggerEl.disabled = !has;
+    var modeForm = document.getElementById('events-mode-form');
+    if (modeForm) modeForm.disabled = !has;
+    area.dispatchEvent(new CustomEvent('events-filled'));
     testBtn.disabled = !has;
     resetRun();
     scheduleCheck();

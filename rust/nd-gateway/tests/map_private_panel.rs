@@ -24,6 +24,7 @@ fn map_pages_load_the_event_scripts() {
     assert!(repo("assets/templates/schematic_view.html").contains("/static/js/map-events.js"));
     let editor = repo("assets/templates/schematic.html");
     assert!(editor.contains("/static/js/map-events-editor.js") && editor.contains("id=\"events-script\""));
+    assert!(editor.contains("/static/js/map-events-form.js") && editor.contains("id=\"events-form\""), "the form view is wired in");
     // The shared TV screen never runs events.
     assert!(!repo("assets/templates/schematic_tv.html").contains("map-events"));
 }

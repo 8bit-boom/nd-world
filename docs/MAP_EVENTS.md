@@ -8,6 +8,11 @@ There is no scripting: a script is a short text in a closed set of steps, parsed
 
 Select one element, write the script, **Save event**. The element must already be saved on the map.
 
+The panel has a **Text** and a **Form** view of the same script. The form shows pages, steps, choices and checks as
+fields you fill in (with ↑ ↓ ✕ buttons and an *add a step* menu for every kind of step); it writes the script text back
+after each change, so the live check, test run and save work the same in either view. The form opens only for a script that
+checks out (the text view tells you what to fix); `POST .../events/tree` turns a script into the steps it shows.
+
 Every element with an event wears a small mark in the editor: a gold **!** (a player clicks it) or a dark **▶** (a secret
 walk-up trigger; players never see these). The panel's **Events on this map** list shows them all; click a row to select that
 element.
@@ -102,12 +107,12 @@ only when one of its pages applies, so a one-time trap is a page with a `flag:` 
 
 `GET /api/maps/schematic/{slug}/events` (GM; scripts, flags, log, doors), `GET .../event-targets`, `POST .../events/{element}` (GM, `{script}`),
 `POST .../events/{element}/delete` (GM), `POST .../events/{element}/start` (`{character_id}`),
-`POST .../events/session/{id}/advance` (`{seq, choice?}`), `POST .../events/touch` (`{character_id}`, after a move), `POST .../events/preview` (GM, the test run: `{script, answers, seed, has, coins}`),
+`POST .../events/session/{id}/advance` (`{seq, choice?}`), `POST .../events/touch` (`{character_id}`, after a move), `POST .../events/preview` (GM, the test run: `{script, answers, seed, has, coins}`), `POST .../events/tree` (GM, `{script}` -> the steps for the form),
 `POST .../events/flags/reset` (GM, `{flag?}`).
 
 Code: `rust/nd-gateway/src/map_events.rs` (parser, compiler, interpreter), `map_events_api.rs` (routes), tables in
 `startup.rs` (`map_events`, `map_event_flags`, `map_event_sessions`, `map_event_touch`, `map_event_log`); UI in `static/js/map-events.js` (players) and
-`static/js/map-events-editor.js` (GM). Tests: unit tests in `map_events.rs`, `rust/nd-gateway/tests/map_events.rs`.
+`static/js/map-events-editor.js` and `map-events-form.js` (GM). Tests: unit tests in `map_events.rs`, `rust/nd-gateway/tests/map_events.rs`.
 
 ## Next
 

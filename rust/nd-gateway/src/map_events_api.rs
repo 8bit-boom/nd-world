@@ -38,6 +38,7 @@ enum Route {
     ResetFlags(String),
     Touch(String),
     Preview(String),
+    Tree(String),
 }
 
 fn plain(s: &str, max: usize) -> bool {
@@ -54,8 +55,9 @@ fn parse_route(method: &Method, path: &str) -> Option<Route> {
         ("POST", [_, "events", "flags", "reset"]) => Some(Route::ResetFlags(slug)),
         ("POST", [_, "events", "touch"]) => Some(Route::Touch(slug)),
         ("POST", [_, "events", "preview"]) => Some(Route::Preview(slug)),
+        ("POST", [_, "events", "tree"]) => Some(Route::Tree(slug)),
         ("POST", [_, "events", "session", id, "advance"]) if plain(id, 64) => Some(Route::Advance(slug, id.to_string())),
-        ("POST", [_, "events", el]) if plain(el, 64) && !matches!(*el, "flags" | "session" | "touch" | "preview") => Some(Route::Save(slug, el.to_string())),
+        ("POST", [_, "events", el]) if plain(el, 64) && !matches!(*el, "flags" | "session" | "touch" | "preview" | "tree") => Some(Route::Save(slug, el.to_string())),
         ("POST", [_, "events", el, "delete"]) if plain(el, 64) => Some(Route::Delete(slug, el.to_string())),
         ("POST", [_, "events", el, "start"]) if plain(el, 64) => Some(Route::Start(slug, el.to_string())),
         _ => None,
@@ -309,7 +311,7 @@ fn route_blocking(cfg: &Config, route: Route, method: &Method, uri: &Uri, header
     };
     let gm = di::actor_is_gm(&db, actor.user_id);
     let slug = match &route {
-        Route::List(s) | Route::Targets(s) | Route::Save(s, _) | Route::Delete(s, _) | Route::Start(s, _) | Route::Advance(s, _) | Route::ResetFlags(s) | Route::Touch(s) | Route::Preview(s) => s.clone(),
+        Route::List(s) | Route::Targets(s) | Route::Save(s, _) | Route::Delete(s, _) | Route::Start(s, _) | Route::Advance(s, _) | Route::ResetFlags(s) | Route::Touch(s) | Route::Preview(s) | Route::Tree(s) => s.clone(),
     };
     let Some(scene) = load_scene(&db, actor.world_id, &slug) else { return detail(StatusCode::NOT_FOUND, "Map not found") };
     let input = match json_body(body) {
@@ -443,6 +445,15 @@ fn route_blocking(cfg: &Config, route: Route, method: &Method, uri: &Uri, header
         }
         Route::Start(_, element_id) => start(&db, &scene, &actor, gm, &element_id, &input),
         Route::Touch(_) => touch(&db, &scene, &actor, gm, &input),
+        Route::Tree(_) => {
+            if !gm {
+                return detail(StatusCode::FORBIDDEN, "GM access required");
+            }
+            match ev::script_to_tree(input.get("script").and_then(Value::as_str).unwrap_or("")) {
+                Ok(tree) => reply(StatusCode::OK, &json!({"ok": true, "tree": tree})),
+                Err(e) => reply(StatusCode::BAD_REQUEST, &json!({"ok": false, "detail": e})),
+            }
+        }
         Route::Preview(_) => {
             if !gm {
                 return detail(StatusCode::FORBIDDEN, "GM access required");
