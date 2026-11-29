@@ -18,6 +18,7 @@
   var flagsEl = document.getElementById('events-flags');
   var triggerEl = document.getElementById('events-trigger');
   var logEl = document.getElementById('events-log');
+  var doorsEl = document.getElementById('events-doors');
   var triggers = {};    // element id -> 'action' | 'touch'
   var current = null;   // the selected element id
   var saved = {};       // element id -> saved script
@@ -42,6 +43,7 @@
       (res.data.events || []).forEach(function (e) { saved[e.element_id] = e.script; triggers[e.element_id] = e.trigger; });
       showFlags(res.data.flags || {});
       showLog(res.data.log || []);
+      showDoors(res.data.doors || []);
       fill();
     }).catch(function () { say('Could not load events', true); });
   }
@@ -60,6 +62,25 @@
       });
       row.appendChild(b);
       flagsEl.appendChild(row);
+    });
+  }
+
+  function showDoors(doors) {
+    doorsEl.textContent = '';
+    if (!doors.length) { doorsEl.textContent = 'No doors or windows on this map.'; return; }
+    doors.forEach(function (d) {
+      var row = document.createElement('div');
+      row.textContent = d.id + ' - ' + d.kind + ', ' + d.state + (d.locked ? ', locked' : '') + ' ';
+      var b = document.createElement('button');
+      b.type = 'button'; b.className = 'props-mini'; b.textContent = 'insert';
+      b.title = 'Add a "door ... open" step to the script';
+      b.addEventListener('click', function () {
+        if (area.disabled) return;
+        area.value += (area.value && !/\n$/.test(area.value) ? '\n' : '') + 'door ' + d.id + ' open\n';
+        area.focus();
+      });
+      row.appendChild(b);
+      doorsEl.appendChild(row);
     });
   }
 

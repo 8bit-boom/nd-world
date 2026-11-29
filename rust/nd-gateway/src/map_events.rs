@@ -80,6 +80,8 @@ pub enum Op {
     Teleport { slug: String, x: f64, y: f64 },
     /// `log text`: a line for the GM's event log.
     Log { text: String },
+    /// `door wall-id open|close|lock|unlock`: work a door or window of this map.
+    Door { wall: String, action: String },
     End,
 }
 
@@ -90,6 +92,7 @@ pub enum Effect {
     Hide(String),
     Teleport { slug: String, x: f64, y: f64 },
     Log(String),
+    Door { wall: String, action: String },
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -124,6 +127,7 @@ enum Node {
     Hide(String),
     Teleport(String, f64, f64),
     Log(String),
+    Door(String, String),
     End,
 }
 
@@ -402,10 +406,17 @@ fn parse_block(lines: &[Line], i: &mut usize, indent: usize, depth: usize, count
                 nodes.push(Node::Teleport(slug, x, y));
             }
             "log" => nodes.push(Node::Log(clean_text(no, rest, 200)?)),
+            "door" => {
+                let parts: Vec<&str> = rest.split_whitespace().collect();
+                if parts.len() != 2 || !matches!(parts[1], "open" | "close" | "lock" | "unlock") {
+                    return err(no, "write: door <wall id> open|close|lock|unlock (the ids are listed under Events)");
+                }
+                nodes.push(Node::Door(element_id(no, parts[0])?, parts[1].to_string()));
+            }
             "end" => nodes.push(Node::End),
             "option" | "success" | "failure" => return err(no, &format!("'{kw}' belongs under a choice or a check")),
             "page" => return err(no, "'page' must start at the left edge"),
-            other => return err(no, &format!("unknown step '{other}' (say, choice, check, set, add, give, take, show, hide, teleport, log, end)")),
+            other => return err(no, &format!("unknown step '{other}' (say, choice, check, set, add, give, take, show, hide, door, teleport, log, end)")),
         }
     }
     Ok(nodes)
@@ -423,6 +434,7 @@ fn compile(nodes: &[Node], ops: &mut Vec<Op>) -> Result<(), String> {
             Node::Hide(element) => ops.push(Op::Hide { element: element.clone() }),
             Node::Teleport(slug, x, y) => ops.push(Op::Teleport { slug: slug.clone(), x: *x, y: *y }),
             Node::Log(text) => ops.push(Op::Log { text: text.clone() }),
+            Node::Door(wall, action) => ops.push(Op::Door { wall: wall.clone(), action: action.clone() }),
             Node::End => ops.push(Op::End),
             Node::Choice(prompt, options) => {
                 let at = ops.len();
@@ -673,6 +685,10 @@ pub fn run(ops: &[Op], pc: &mut usize, ctx: &mut Ctx, started: bool, answer: Opt
                 ctx.effects.push(Effect::Log(text.clone()));
                 *pc += 1;
             }
+            Op::Door { wall, action } => {
+                ctx.effects.push(Effect::Door { wall: wall.clone(), action: action.clone() });
+                *pc += 1;
+            }
             Op::Give { item, qty } => {
                 if ctx.has_character {
                     add_items(ctx.items, item, *qty);
@@ -860,6 +876,24 @@ say Guard: Back again? Make it quick.
         for (cond, want) in [("flag:visits>=2", true), ("flag:visits>2", false), ("flag:visits<=2", true), ("flag:gold<0", true), ("flag:visits<2", false)] {
             let conds = parse_conds(1, cond).unwrap();
             assert_eq!(conds.iter().all(|c| cond_holds(c, &flags, &[])), want, "{cond}");
+        }
+    }
+
+    #[test]
+    fn door_steps_become_effects() {
+        let program = parse_script("door w_12 unlock\ndoor w_12 open\nsay ok").unwrap();
+        let (mut flags, mut items) = (BTreeMap::new(), vec![]);
+        let mut effects = Vec::new();
+        let mut pc = 0;
+        let mut r = |_: &str| Some(1);
+        let mut ctx = Ctx { flags: &mut flags, items: &mut items, has_character: false, effects: &mut effects, roll: &mut r };
+        run(&program.pages[0].ops, &mut pc, &mut ctx, false, None).unwrap();
+        assert_eq!(effects, [
+            Effect::Door { wall: "w_12".into(), action: "unlock".into() },
+            Effect::Door { wall: "w_12".into(), action: "open".into() },
+        ]);
+        for bad in ["door w_12", "door w_12 kick", "door ../x open", "door"] {
+            assert!(parse_script(bad).unwrap_err().contains("line 1"), "{bad}");
         }
     }
 

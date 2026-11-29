@@ -181,6 +181,52 @@ fn character_equipment(db: &Connection, world_id: i64, id: i64) -> Option<(Map<S
     Some((pc, items))
 }
 
+/// How far a point is from an element: 0 inside a drawn rectangle, circle or polygon, else the gap to its edge;
+/// for a pin, token or other point, the gap to its rim. None if the element has no usable position.
+pub fn shape_distance(el: &Value, px: f64, py: f64) -> Option<f64> {
+    let num = |k: &str| el.get(k).and_then(Value::as_f64);
+    match el.get("type").and_then(Value::as_str).unwrap_or("") {
+        "rect" => {
+            let (x, y, w, h) = (num("x")?, num("y")?, num("w")?, num("h")?);
+            let dx = (x - px).max(0.0).max(px - (x + w));
+            let dy = (y - py).max(0.0).max(py - (y + h));
+            Some(dx.hypot(dy))
+        }
+        "circle" => {
+            let (cx, cy, rx, ry) = (num("cx")?, num("cy")?, num("rx")?, num("ry").or_else(|| num("rx"))?);
+            Some(((px - cx).hypot(py - cy) - rx.max(ry)).max(0.0))
+        }
+        "poly" | "path" => {
+            let pts: Vec<(f64, f64)> = el.get("points").or_else(|| el.get("pts")).and_then(Value::as_array)?
+                .iter().filter_map(|p| Some((p.get(0)?.as_f64()?, p.get(1)?.as_f64()?))).collect();
+            if pts.len() < 3 {
+                return None;
+            }
+            let mut inside = false;
+            let mut best = f64::MAX;
+            for i in 0..pts.len() {
+                let (a, b) = (pts[i], pts[(i + 1) % pts.len()]);
+                if (a.1 > py) != (b.1 > py) && px < (b.0 - a.0) * (py - a.1) / (b.1 - a.1) + a.0 {
+                    inside = !inside;
+                }
+                let (vx, vy) = (b.0 - a.0, b.1 - a.1);
+                let len2 = vx * vx + vy * vy;
+                let t = if len2 == 0.0 { 0.0 } else { (((px - a.0) * vx + (py - a.1) * vy) / len2).clamp(0.0, 1.0) };
+                best = best.min((px - (a.0 + t * vx)).hypot(py - (a.1 + t * vy)));
+            }
+            Some(if inside { 0.0 } else { best })
+        }
+        _ => {
+            let (x, y) = (num("x")?, num("y")?);
+            Some(((px - x).hypot(py - y) - num("r").unwrap_or(12.0)).max(0.0))
+        }
+    }
+}
+
+fn is_area(el: &Value) -> bool {
+    matches!(el.get("type").and_then(Value::as_str), Some("rect" | "circle" | "poly" | "path"))
+}
+
 /// A player may act only through a character they own (a GM through any), and only from near the element.
 fn authorise_character(db: &Connection, scene: &Scene, el: &Value, world_id: i64, user_id: i64, gm: bool, character_id: Option<i64>)
     -> Result<Option<(Map<String, Value>, Vec<Value>)>, Response<Body>> {
@@ -201,10 +247,10 @@ fn authorise_character(db: &Connection, scene: &Scene, el: &Value, world_id: i64
             return Err(detail(StatusCode::CONFLICT, "Put your token on this map first"));
         };
         let at = |v: &Value, k: &str| v.get(k).and_then(Value::as_f64);
-        if let (Some(tx), Some(ty), Some(ex), Some(ey)) = (at(token, "x"), at(token, "y"), at(el, "x"), at(el, "y")) {
+        if let (Some(tx), Some(ty)) = (at(token, "x"), at(token, "y")) {
             let radius = at(token, "r").unwrap_or(20.0);
             let reach = REACH_MIN.max(radius * 4.0);
-            if (tx - ex).hypot(ty - ey) > reach {
+            if shape_distance(el, tx, ty).is_some_and(|d| d > reach) {
                 return Err(detail(StatusCode::CONFLICT, "You are too far away. Move closer."));
             }
         }
@@ -272,7 +318,17 @@ fn route_blocking(cfg: &Config, route: Route, method: &Method, uri: &Uri, header
                     log.extend(rows.flatten());
                 }
             }
-            reply(StatusCode::OK, &json!({"ok": true, "events": events, "flags": load_flags(&db, scene.id), "log": log}))
+            // The doors and windows of this map, so a script can name them.
+            let walls: Vec<Value> = db.query_row("SELECT walls_json FROM main.schematics WHERE id = ?1", [scene.id], |r| r.get::<_, Option<String>>(0))
+                .ok().flatten().and_then(|raw| serde_json::from_str::<Vec<Value>>(&raw).ok()).unwrap_or_default();
+            let doors: Vec<Value> = walls.iter().filter(|w| matches!(w.get("kind").and_then(Value::as_str), Some("door" | "window" | "secret")))
+                .filter_map(|w| Some(json!({
+                    "id": w.get("id")?.as_str()?, "kind": w.get("kind"), "state": w.get("state").and_then(Value::as_str).unwrap_or("closed"),
+                    "locked": w.get("locked").and_then(Value::as_bool).unwrap_or(false),
+                    "x": w.get("pts").and_then(|p| p.get(0)).and_then(|p| p.get(0)),
+                    "y": w.get("pts").and_then(|p| p.get(0)).and_then(|p| p.get(1)),
+                }))).collect();
+            reply(StatusCode::OK, &json!({"ok": true, "events": events, "flags": load_flags(&db, scene.id), "log": log, "doors": doors}))
         }
         Route::Targets(_) => {
             let flags = load_flags(&db, scene.id);
@@ -459,8 +515,9 @@ fn touch(db: &Connection, scene: &Scene, actor: &writes::Actor, gm: bool, input:
     let mut sprung: Option<(String, StoredEvent)> = None;
     for id in ids {
         let Some(el) = element(scene, &id) else { continue };
-        let (Some(ex), Some(ey)) = (at(el, "x"), at(el, "y")) else { continue };
-        let inside = (tx_ - ex).hypot(ty - ey) <= tr + at(el, "r").unwrap_or(12.0) + TOUCH_SLACK;
+        let Some(distance) = shape_distance(el, tx_, ty) else { continue };
+        // A drawn area is entered when the token's centre is inside it; a point is touched when their edges meet.
+        let inside = if is_area(el) { distance <= 0.0 } else { distance <= tr + TOUCH_SLACK };
         let was: Option<i64> = db.query_row(
             "SELECT inside FROM main.map_event_touch WHERE schematic_id = ?1 AND element_id = ?2 AND character_id = ?3",
             params![scene.id, id, cid], |r| r.get(0)).optional().ok().flatten();
@@ -522,6 +579,13 @@ fn finish(tx: &Connection, actor: &writes::Actor, scene: &Scene, pc: Option<&Map
                 }
                 save_elements(tx, actor.world_id, scene.id, &fresh.elements)?;
             }
+            ev::Effect::Door { wall, action } => {
+                match work_door(tx, actor, scene, wall, action) {
+                    Ok(Some(note)) => notes.push(note),
+                    Ok(None) => {}
+                    Err(why) => notes.push(format!("({why})")),
+                }
+            }
             ev::Effect::Teleport { slug, x, y } => {
                 match teleport(tx, actor, scene, character_id, slug, *x, *y) {
                     Ok(t) => transition = Some(t),
@@ -531,6 +595,43 @@ fn finish(tx: &Connection, actor: &writes::Actor, scene: &Scene, pc: Option<&Map
         }
     }
     Ok(transition)
+}
+
+/// Open, close, lock or unlock a door or window of this map the way the GM wrote it. A broken one stays broken.
+fn work_door(tx: &Connection, actor: &writes::Actor, scene: &Scene, wall_id: &str, action: &str) -> Result<Option<String>, String> {
+    let row = tx.query_row("SELECT * FROM main.schematics WHERE id = ?1", [scene.id], |r| crate::layout::row_map(r)).map_err(|_| "the map is gone".to_string())?;
+    let raw = row.get("walls_json").and_then(Value::as_str).unwrap_or("[]");
+    let Ok(Value::Array(mut walls)) = serde_json::from_str::<Value>(raw) else { return Err("the map's walls could not be read".into()) };
+    let Some(wall) = walls.iter_mut().find(|w| w.get("id").and_then(Value::as_str) == Some(wall_id)) else {
+        return Err(format!("no door named {wall_id} on this map"));
+    };
+    let kind = wall.get("kind").and_then(Value::as_str).unwrap_or("").to_string();
+    if !matches!(kind.as_str(), "door" | "window" | "secret") {
+        return Err(format!("{wall_id} is not a door or window"));
+    }
+    let old_state = wall.get("state").and_then(Value::as_str).unwrap_or("closed").to_string();
+    if old_state == "broken" {
+        return Ok(Some("The door is broken.".to_string()));
+    }
+    let locked = wall.get("locked").and_then(Value::as_bool).unwrap_or(false);
+    let w = wall.as_object_mut().ok_or("bad wall")?;
+    let mut note = None;
+    let new_state = match action {
+        "open" if locked => { note = Some("It is locked.".to_string()); old_state.clone() }
+        "open" => "open".to_string(),
+        "close" => "closed".to_string(),
+        "lock" => { w.insert("locked".into(), json!(true)); "closed".to_string() }
+        "unlock" => { w.remove("locked"); old_state.clone() }
+        _ => return Err("unknown door action".into()),
+    };
+    w.insert("state".into(), json!(new_state));
+    let walls_value = Value::Array(walls);
+    tx.execute("UPDATE main.schematics SET walls_json = ?1 WHERE id = ?2", params![nd_render::py_dumps(&walls_value), scene.id]).map_err(|_| "could not change the door".to_string())?;
+    if old_state != new_state || action == "lock" || action == "unlock" {
+        let _ = crate::edits::auto_physics_tick_db(tx, &row, Some(&walls_value));
+        crate::orm::bump_scene(tx, scene.id, actor.world_id).ok_or("could not change the door")?;
+    }
+    Ok(note)
 }
 
 fn scene_slug(db: &Connection, scene_id: i64) -> String {
@@ -666,4 +767,38 @@ fn advance(db: &Connection, scene: &Scene, actor: &writes::Actor, gm: bool, sess
         return detail(StatusCode::INTERNAL_SERVER_ERROR, "Could not save the result");
     }
     reply(StatusCode::OK, &answer)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn distance_to_drawn_areas_and_points() {
+        let rect = json!({"type": "rect", "x": 100.0, "y": 100.0, "w": 200.0, "h": 100.0});
+        assert_eq!(shape_distance(&rect, 150.0, 150.0), Some(0.0));
+        assert_eq!(shape_distance(&rect, 50.0, 150.0), Some(50.0));
+        assert_eq!(shape_distance(&rect, 330.0, 240.0), Some(50.0));
+        let circle = json!({"type": "circle", "cx": 500.0, "cy": 500.0, "rx": 50.0, "ry": 50.0});
+        assert_eq!(shape_distance(&circle, 520.0, 500.0), Some(0.0));
+        assert_eq!(shape_distance(&circle, 600.0, 500.0), Some(50.0));
+        let poly = json!({"type": "poly", "points": [[0.0, 0.0], [100.0, 0.0], [100.0, 100.0], [0.0, 100.0]]});
+        assert_eq!(shape_distance(&poly, 50.0, 50.0), Some(0.0));
+        assert_eq!(shape_distance(&poly, 130.0, 50.0), Some(30.0));
+        let pin = json!({"type": "pin", "x": 10.0, "y": 10.0, "r": 5.0});
+        assert_eq!(shape_distance(&pin, 10.0, 25.0), Some(10.0));
+        assert_eq!(shape_distance(&json!({"type": "text"}), 0.0, 0.0), None);
+        assert!(is_area(&rect) && !is_area(&pin));
+    }
+
+    #[test]
+    fn routes_are_closed() {
+        let post = Method::POST;
+        assert!(handles(&post, "/api/maps/schematic/gate/events/touch"));
+        assert!(handles(&post, "/api/maps/schematic/gate/events/guard/start"));
+        assert!(!handles(&post, "/api/maps/schematic/gate/events/a/b/c"));
+        assert!(!handles(&Method::GET, "/api/maps/schematic/gate/events/guard/start"));
+        // reserved words are not element ids
+        assert!(matches!(parse_route(&post, "/api/maps/schematic/gate/events/touch"), Some(Route::Touch(_))));
+    }
 }

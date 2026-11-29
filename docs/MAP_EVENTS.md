@@ -36,6 +36,7 @@ say Guard: Back again? Make it quick.
 | `set flag` / `set flag=3` | A flag on this map (`a-z 0-9 _`). |
 | `add counter` / `add counter=-2` | A counter: adds to a flag (default 1). Test it with `flag:counter>=3` (also `<=`, `>`, `<`). |
 | `show id` / `hide id` | Reveals or hides another element of this map by its id (shown under the Events panel): a stash, a door, a monster. Players see it appear on their next refresh. |
+| `door wall-id open\|close\|lock\|unlock` | Works a door or window of this map (the Events panel lists the ids, with an **insert** button). `open` on a locked door says it is locked, so unlock it first; `lock` closes and locks; a broken door stays broken. The map's physics ticks as for any door change. |
 | `teleport map-slug x y` | Moves the acting character's token to another floor of this map group (the floors of **Add floor**). Refused, with a reason shown, while either map is in a fight. The player's view follows. |
 | `log text` | A line in the GM's event log (Events panel), with who did it. The last 200 per map are kept. |
 | `give Item [xN]` / `take Item [xN]` | Moves items on the player's own character. `take` of something they do not have just says so. |
@@ -53,7 +54,8 @@ Flags belong to the map and are listed (with a **clear** button) under the Event
 Each event starts **when a player clicks the gold !** (the default) or **when a player walks up** (a secret trigger,
 for traps, tripwires and "you enter the throne room" moments). Pick it under **Starts when** in the Events panel.
 
-A walk-up trigger is judged by the server, never the browser: players are not told where the triggers are, and a
+A walk-up trigger on a **drawn rectangle, circle or polygon** is a *region*: it fires when the token's centre steps inside
+(a room, a doorway, a tripwire strip). On a pin, token or prop it fires when their edges meet. Either way it is judged by the server, never the browser: players are not told where the triggers are, and a
 hidden element can carry one. After the player's own token moves, the page asks the server "did that trip anything?";
 the answer is only the event itself. It springs once per entry (walk out of its reach and back in to spring it again) and
 only when one of its pages applies, so a one-time trap is a page with a `flag:` condition that follows the first.
@@ -72,7 +74,7 @@ only when one of its pages applies, so a one-time trap is a page with a `flag:` 
 
 ## Routes
 
-`GET /api/maps/schematic/{slug}/events` (GM), `GET .../event-targets`, `POST .../events/{element}` (GM, `{script}`),
+`GET /api/maps/schematic/{slug}/events` (GM; scripts, flags, log, doors), `GET .../event-targets`, `POST .../events/{element}` (GM, `{script}`),
 `POST .../events/{element}/delete` (GM), `POST .../events/{element}/start` (`{character_id}`),
 `POST .../events/session/{id}/advance` (`{seq, choice?}`), `POST .../events/touch` (`{character_id}`, after a move),
 `POST .../events/flags/reset` (GM, `{flag?}`).
@@ -83,5 +85,5 @@ Code: `rust/nd-gateway/src/map_events.rs` (parser, compiler, interpreter), `map_
 
 ## Next
 
-Region triggers (a whole room), opening and locking doors, starting an encounter, a whisper to the GM, shops and
+Starting an encounter, a whisper to the GM, shops and
 quest hooks, and authoring in the Map Maker studio (the nd-cartographer repo) once the format settles.

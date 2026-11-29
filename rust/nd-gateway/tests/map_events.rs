@@ -179,6 +179,7 @@ async fn touch_traps_show_hide_log_counters_and_floor_teleport() {
         {"id": "trap", "type": "pin", "x": 800.0, "y": 800.0, "hidden": true},
         {"id": "chest", "type": "pin", "x": 300.0, "y": 900.0, "hidden": true, "label": "Chest"},
         {"id": "stairs", "type": "pin", "x": 100.0, "y": 100.0, "label": "Stairs"},
+        {"id": "hall", "type": "rect", "x": 1200.0, "y": 200.0, "w": 300.0, "h": 200.0},
         pc,
     ]);
     db.execute("INSERT INTO schematics (world_id, name, slug, is_html, canvas_width, canvas_height, canvas_bg, elements_json, grid_type, grid_config_json)
@@ -254,6 +255,29 @@ async fn touch_traps_show_hide_log_counters_and_floor_teleport() {
     let (_, targets) = call(&app, "GET", &format!("{base}/event-targets"), &player, Value::Null).await;
     let ids: Vec<&str> = targets["targets"].as_array().unwrap().iter().map(|t| t["element_id"].as_str().unwrap()).collect();
     assert_eq!(ids, ["chest", "stairs"], "{targets}");
+
+    // A drawn area is a region trigger: entered when the token's centre is inside it, and it works a locked door.
+    rusqlite::Connection::open(&cfg.db_path).unwrap().execute(
+        "UPDATE schematics SET walls_json = ?1 WHERE id = ?2",
+        rusqlite::params![json!([{"id": "w1", "kind": "door", "state": "closed", "locked": true, "pts": [[1200, 150], [1300, 150]]}]).to_string(), gid]).unwrap();
+    let (_, listing) = call(&app, "GET", &format!("{base}/events"), &gm, Value::Null).await;
+    assert_eq!(listing["doors"][0]["id"], "w1");
+    assert_eq!(listing["doors"][0]["locked"], true);
+    let (status, _) = call(&app, "POST", &format!("{base}/events/hall"), &gm, json!({"script": "door w1 open\ndoor w1 unlock\ndoor w1 open\ndoor nope open\nsay The hall door swings open.", "trigger": "touch"})).await;
+    assert_eq!(status, StatusCode::OK);
+    set_ground(pc_at(1190.0, 300.0));   // beside the area, not in it
+    let (_, edge) = call(&app, "POST", &format!("{base}/events/touch"), &player, json!({"character_id": 10})).await;
+    assert_eq!(edge["triggered"], false, "{edge}");
+    set_ground(pc_at(1300.0, 300.0));   // inside
+    let (_, region) = call(&app, "POST", &format!("{base}/events/touch"), &player, json!({"character_id": 10})).await;
+    assert_eq!(region["type"], "say", "{region}");
+    let notes: Vec<&str> = region["notes"].as_array().unwrap().iter().map(|n| n.as_str().unwrap()).collect();
+    assert_eq!(notes, ["It is locked.", "(no door named nope on this map)"], "{region}");
+    let db = rusqlite::Connection::open(&cfg.db_path).unwrap();
+    let walls: Vec<Value> = serde_json::from_str(&db.query_row("SELECT walls_json FROM schematics WHERE id = ?1", [gid], |r| r.get::<_, String>(0)).unwrap()).unwrap();
+    assert_eq!(walls[0]["state"], "open");
+    assert!(walls[0].get("locked").is_none(), "unlocked: {}", walls[0]);
+    drop(db);
 
     // Teleport: refused during a fight, otherwise the token changes floors.
     set_ground(pc_at(100.0, 140.0));

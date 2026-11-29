@@ -14698,13 +14698,18 @@ fn sc_physics_state(sc: &Map<String, Value>) -> crate::map_physics::PhysicsState
 /// It is called only while the stored state is enabled; its revision and tick still
 /// participate in stale-write checks for later GM requests.
 fn sc_auto_physics_tick(c: &mut Ctx, sc: &Map<String, Value>, walls_override: Option<&Value>) -> Option<()> {
+    auto_physics_tick_db(&c.db, sc, walls_override)
+}
+
+/// The same tick for callers that have a connection but no request context (map events opening a door).
+pub(crate) fn auto_physics_tick_db(db: &Connection, sc: &Map<String, Value>, walls_override: Option<&Value>) -> Option<()> {
     let mut state = sc_physics_state(sc);
     let graph = sc_physics_graph(sc, walls_override)?;
     state.synchronize_rooms(&graph);
     if state.enabled {
         crate::map_physics::tick(&mut state, &graph, 1).ok()?;
         let json = nd_render::py_dumps(&state.to_value());
-        orm::update(&c.db, "schematics", sc.get("id")?.as_i64()?, &[("physics_json", s(&json))])?;
+        orm::update(db, "schematics", sc.get("id")?.as_i64()?, &[("physics_json", s(&json))])?;
     }
     Some(())
 }

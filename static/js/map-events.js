@@ -48,11 +48,24 @@
     return g;
   }
 
+  // Where to put the "!" on an element: its centre for a drawn area, its own spot otherwise.
+  function anchor(el) {
+    if (el.type === 'rect' && el.w != null) return { x: el.x + el.w / 2, y: el.y, r: 0 };
+    if (el.type === 'circle' && el.cx != null) return { x: el.cx, y: el.cy - Math.max(el.rx || 0, el.ry || 0), r: 0 };
+    var pts = el.points || el.pts;
+    if ((el.type === 'poly' || el.type === 'path') && pts && pts.length) {
+      var xs = pts.map(function (p) { return p[0]; }), ys = pts.map(function (p) { return p[1]; });
+      return { x: (Math.min.apply(null, xs) + Math.max.apply(null, xs)) / 2, y: Math.min.apply(null, ys), r: 0 };
+    }
+    return { x: el.x, y: el.y, r: el.r || 20 };
+  }
+
   function nearOwnToken(el) {
     var own = ctx.getElements().filter(function (e) { return e.type === 'token' && (ctx.ownPcIds || []).indexOf(e.pc_id) >= 0; })[0];
-    if (!own || own.x == null || el.x == null) return true;
+    var a = anchor(el);
+    if (!own || own.x == null || a.x == null) return true;
     var reach = Math.max(120, (own.r || 20) * 4);
-    return Math.hypot(own.x - el.x, own.y - el.y) <= reach;
+    return Math.hypot(own.x - a.x, own.y - a.y) <= reach + (el.type === 'rect' ? (el.w || 0) / 2 : 0);
   }
 
   function draw() {
@@ -62,11 +75,12 @@
     targets.forEach(function (t) {
       if (!t.available) return;
       var el = els.filter(function (e) { return e.id === t.element_id; })[0];
-      if (!el || el.x == null || el.y == null) return;
-      var r = el.r || 20;
+      if (!el) return;
+      var a = anchor(el);
+      if (a.x == null || a.y == null) return;
       var near = nearOwnToken(el);
       var mark = document.createElementNS(NS, 'g');
-      mark.setAttribute('transform', 'translate(' + el.x + ',' + (el.y - r - 16) + ')');
+      mark.setAttribute('transform', 'translate(' + a.x + ',' + (a.y - a.r - 16) + ')');
       mark.setAttribute('style', 'cursor:pointer');
       mark.setAttribute('opacity', near ? '1' : '0.45');
       mark.setAttribute('role', 'button');
