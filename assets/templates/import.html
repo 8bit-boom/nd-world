@@ -70,6 +70,34 @@
   </div>
 
   <div style="background:var(--bg2);border:1px solid var(--border);border-radius:6px;padding:1.25rem;margin-top:1.5rem">
+    <h2 style="color:var(--neon);font-size:.9rem;margin:0 0 .4rem">📚 Import a Markdown Catalogue (no AI)</h2>
+    <p style="color:var(--text-dim);font-size:.82rem;margin:0 0 .8rem">
+      For a file where every entry has its own heading, such as <code>### SC-01. Smoked-Glass Night Eye</code>:
+      each heading becomes one entity, exactly as written — fast, and the same result every time. Chapters
+      without an ID in their heading (rules, contents, notes) are skipped. If an ID appears twice, the
+      <strong>last</strong> version wins. The first draft line (<em>Benefit</em>, <em>Governing principle</em>…)
+      becomes the summary; the section and ID become tags. Review and untick anything before creating.
+    </p>
+    <div style="display:flex;flex-wrap:wrap;gap:.75rem;align-items:flex-end;margin-bottom:.6rem">
+      <label style="font-size:.78rem;color:var(--text-dim);display:flex;flex-direction:column;gap:.25rem">Markdown file
+        <input type="file" id="mdcat-file" accept=".md,.markdown,.txt,text/markdown,text/plain"></label>
+      <label style="font-size:.78rem;color:var(--text-dim);display:flex;flex-direction:column;gap:.25rem">Kind
+        <select id="mdcat-kind" style="background:var(--bg3);border:1px solid var(--border);color:var(--text);padding:.35rem .5rem;border-radius:3px"></select></label>
+      <label style="font-size:.78rem;color:var(--text-dim);display:flex;flex-direction:column;gap:.25rem">Folder (optional)
+        <input type="text" id="mdcat-folder" maxlength="120" placeholder="e.g. Body modifications"
+          style="background:var(--bg3);border:1px solid var(--border);color:var(--text);padding:.35rem .5rem;border-radius:3px"></label>
+      <label style="font-size:.82rem;color:var(--text-dim);display:flex;gap:.4rem;align-items:center"><input type="checkbox" id="mdcat-visible" checked> Visible to players</label>
+    </div>
+    <textarea id="mdcat-text" rows="5" placeholder="…or paste the Markdown here"
+      style="width:100%;box-sizing:border-box;background:var(--bg3);border:1px solid var(--border);color:var(--text);padding:.6rem .75rem;font-family:monospace;font-size:.8rem;border-radius:3px"></textarea>
+    <div style="display:flex;gap:.75rem;margin-top:.75rem;align-items:center">
+      <button type="button" id="mdcat-btn" style="background:var(--neon);color:#000;border:none;padding:.5rem 1.3rem;font-size:.85rem;font-weight:bold;border-radius:3px;cursor:pointer">📚 Read Catalogue</button>
+      <span id="mdcat-result" aria-live="polite" style="font-size:.85rem;color:var(--text-dim)"></span>
+    </div>
+    <div id="mdcat-draft-area" style="margin-top:1rem"></div>
+  </div>
+
+  <div style="background:var(--bg2);border:1px solid var(--border);border-radius:6px;padding:1.25rem;margin-top:1.5rem">
     <h2 style="color:var(--neon);font-size:.9rem;margin:0 0 .4rem">📝 Generate Entities from Text (AI)</h2>
     <p style="color:var(--text-dim);font-size:.82rem;margin:0 0 .8rem">
       Paste a whole document — session notes, a homebrew page, a wiki dump,
@@ -1500,5 +1528,53 @@ function renderBatchList() {
 
   return wrap;
 }
+
+// ── Markdown catalogue (no AI) ──────────────────────────────────────────
+// POST /api/import/md-catalogue splits the file on its "### ID. Name" headings into entity drafts; they are reviewed and
+// created through the same list and /api/import/execute path as the AI batch above.
+(function () {
+  const kindSel = document.getElementById('mdcat-kind');
+  ENTITY_KIND_OPTIONS.forEach((k) => {
+    const o = document.createElement('option');
+    o.value = k; o.textContent = k;
+    if (k === 'item') o.selected = true;
+    kindSel.appendChild(o);
+  });
+  const textEl = document.getElementById('mdcat-text');
+  document.getElementById('mdcat-file').addEventListener('change', async (ev) => {
+    const f = ev.target.files && ev.target.files[0];
+    if (f) textEl.value = await f.text();
+  });
+  document.getElementById('mdcat-btn').addEventListener('click', async () => {
+    const btn = document.getElementById('mdcat-btn');
+    const resEl = document.getElementById('mdcat-result');
+    const area = document.getElementById('mdcat-draft-area');
+    const text = textEl.value.trim();
+    if (!text) { alert('Choose a file or paste some Markdown first.'); return; }
+    btn.disabled = true;
+    resEl.style.color = 'var(--text-dim)';
+    resEl.textContent = 'Reading…';
+    area.innerHTML = '';
+    try {
+      const res = await fetch('/api/import/md-catalogue', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ text, kind: kindSel.value, folder: document.getElementById('mdcat-folder').value,
+                               visible_to_players: document.getElementById('mdcat-visible').checked }),
+      });
+      if (!res.ok) throw await ndApiErrorFrom(res);
+      const data = await res.json();
+      batchItems = (data.entities || []).map(d => ({ kind: 'entity', data: d }));
+      const rep = (data.replaced || []).length;
+      resEl.textContent = `Found ${data.count} entries` + (rep ? ` (${rep} repeated ID${rep > 1 ? 's' : ''}: the last version kept — ${data.replaced.join(', ')})` : '') + ' — review below.';
+      area.appendChild(renderBatchList());
+    } catch (e) {
+      resEl.style.color = '#c44';
+      resEl.textContent = 'Failed: ' + (e.message || e);
+    } finally {
+      btn.disabled = false;
+    }
+  });
+})();
 </script>
 {% endblock %}

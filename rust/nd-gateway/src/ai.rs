@@ -5348,10 +5348,53 @@ async fn entity_from_text(b: &Backend, text: &str, hint: &str, batch: bool) -> R
         "required": ["name"]});
     let schema = json!({"type": "object", "properties": {"entities": {"type": "array", "items": entity}, "player_characters": {"type": "array", "items": pc}},
         "required": ["entities", "player_characters"]});
-    let text: String = text.chars().take(20000).collect();
-    let reply = chat_with_schema(b, &model, &[json!({"role": "system", "content": recap_text("_ENTITIES_BATCH_SYSTEM")}), json!({"role": "user", "content": text})], false, &schema).await?;
+    // A long document is read in pieces: one reply cannot hold a hundred entities, and a small model loses the thread of a long input.
+    // Each piece is a separate call; a piece the model cannot answer is skipped, and only when every piece fails is that an error.
+    let chunks = split_doc_chunks(&text, BATCH_CHUNK_CHARS, BATCH_MAX_CHUNKS);
     let unusable = || "Could not extract anything usable from that text — try a shorter passage, or a different model.".to_string();
-    let parsed: Value = serde_json::from_str(&reply).map_err(|_| unusable())?;
+    let mut entities: Vec<Value> = Vec::new();
+    let mut pcs: Vec<Value> = Vec::new();
+    let mut seen: std::collections::HashSet<String> = std::collections::HashSet::new();
+    let (mut answered, mut failed_chunks) = (0usize, 0usize);
+    let mut last_err = unusable();
+    for chunk in &chunks {
+        let reply = match chat_with_schema(b, &model, &[json!({"role": "system", "content": recap_text("_ENTITIES_BATCH_SYSTEM")}), json!({"role": "user", "content": chunk})], false, &schema).await {
+            Ok(r) => r,
+            Err(e) => { failed_chunks += 1; last_err = e; continue; }
+        };
+        match batch_reply(&reply, &kinds) {
+            Ok((es, ps)) => {
+                answered += 1;
+                for e in es {
+                    let key = format!("{}|{}", e["kind"].as_str().unwrap_or(""), e["name"].as_str().unwrap_or("").to_lowercase());
+                    if entities.len() < BATCH_MAX_ENTITIES && seen.insert(key) { entities.push(e); }
+                }
+                for p in ps {
+                    let key = format!("pc|{}", p["name"].as_str().unwrap_or("").to_lowercase());
+                    if pcs.len() < BATCH_MAX_ENTITIES && seen.insert(key) { pcs.push(p); }
+                }
+            }
+            Err(e) => { failed_chunks += 1; last_err = e; }
+        }
+    }
+    if answered == 0 {
+        return Err(if chunks.len() > 1 { format!("{} (all {} pieces failed; last: {last_err})", unusable(), chunks.len()) } else { last_err });
+    }
+    let mut out = json!({"entities": entities, "player_characters": pcs, "chunks": chunks.len()});
+    if failed_chunks > 0 {
+        out["skipped_chunks"] = json!(failed_chunks);
+    }
+    Ok(out)
+}
+
+const BATCH_CHUNK_CHARS: usize = 6000;
+const BATCH_MAX_CHUNKS: usize = 80;
+const BATCH_MAX_ENTITIES: usize = 600;
+
+/// One piece's reply: its entity and character drafts (Err: not a usable reply)
+fn batch_reply(reply: &str, kinds: &[String]) -> Result<(Vec<Value>, Vec<Value>), String> {
+    let unusable = || "Could not extract anything usable from that text — try a shorter passage, or a different model.".to_string();
+    let parsed: Value = serde_json::from_str(reply).map_err(|_| unusable())?;
     let o = parsed.as_object().ok_or_else(unusable)?;
     let list = |k: &str| -> Result<Vec<Value>, String> {
         match o.get(k) {
@@ -5360,14 +5403,97 @@ async fn entity_from_text(b: &Backend, text: &str, hint: &str, batch: bool) -> R
             _ => Err(unusable()),
         }
     };
-    let entities: Vec<Value> = list("entities")?.iter().filter_map(|i| entity_draft(i, &kinds)).collect();
+    let entities: Vec<Value> = list("entities")?.iter().filter_map(|i| entity_draft(i, kinds)).collect();
     let mut pcs = vec![];
     for item in list("player_characters")? {
         if let Some(d) = pc_draft(&item).map_err(|_| unusable())? {
             pcs.push(d);
         }
     }
-    Ok(json!({"entities": entities, "player_characters": pcs}))
+    Ok((entities, pcs))
+}
+
+/// Cut a long text into pieces of at most `max` characters at the nicest boundary there is: before a heading, else at a blank line,
+/// else at a line break (a single over-long line is cut hard). At most `limit` pieces; the rest of the text is dropped.
+pub(crate) fn split_doc_chunks(text: &str, max: usize, limit: usize) -> Vec<String> {
+    let text = text.trim();
+    if text.chars().count() <= max {
+        return if text.is_empty() { vec![] } else { vec![text.to_string()] };
+    }
+    // atoms: a heading starts a new atom; a blank line ends one
+    let mut atoms: Vec<String> = Vec::new();
+    let mut cur = String::new();
+    for line in text.lines() {
+        let heading = line.starts_with('#');
+        if (heading || (line.trim().is_empty() && !cur.trim().is_empty())) && !cur.trim().is_empty() && (heading || cur.chars().count() > max / 8) {
+            atoms.push(std::mem::take(&mut cur));
+        }
+        cur.push_str(line);
+        cur.push('\n');
+    }
+    if !cur.trim().is_empty() {
+        atoms.push(cur);
+    }
+    let mut chunks: Vec<String> = Vec::new();
+    let mut piece = String::new();
+    let mut push = |piece: &mut String, chunks: &mut Vec<String>| {
+        let t = piece.trim();
+        if !t.is_empty() { chunks.push(t.to_string()); }
+        piece.clear();
+    };
+    for atom in atoms {
+        let n = atom.chars().count();
+        if n > max {
+            push(&mut piece, &mut chunks);
+            let chars: Vec<char> = atom.chars().collect();
+            for part in chars.chunks(max) {
+                let mut p: String = part.iter().collect();
+                push(&mut p, &mut chunks);
+            }
+            continue;
+        }
+        if piece.chars().count() + n > max {
+            push(&mut piece, &mut chunks);
+        }
+        piece.push_str(&atom);
+    }
+    push(&mut piece, &mut chunks);
+    chunks.truncate(limit);
+    chunks
+}
+
+#[cfg(test)]
+mod chunk_tests {
+    use super::split_doc_chunks;
+
+    #[test]
+    fn short_text_is_one_piece() {
+        assert_eq!(split_doc_chunks("  hello  ", 100, 10), ["hello"]);
+        assert!(split_doc_chunks("   ", 100, 10).is_empty());
+    }
+
+    #[test]
+    fn pieces_stay_within_the_size_and_cut_at_headings() {
+        let entry = |n: usize| format!("### Item {n}\n\n{}\n\n", "word ".repeat(30));
+        let text: String = (0..40).map(entry).collect();
+        let chunks = split_doc_chunks(&text, 1000, 100);
+        assert!(chunks.len() > 5);
+        for c in &chunks {
+            assert!(c.chars().count() <= 1000, "{}", c.chars().count());
+            assert!(c.starts_with("### Item"), "a piece starts at a heading: {}", &c[..20]);
+        }
+        let joined = chunks.join("\n");
+        for n in 0..40 {
+            assert!(joined.contains(&format!("### Item {n}\n")), "nothing is lost: {n}");
+        }
+    }
+
+    #[test]
+    fn a_single_huge_line_is_cut_and_the_limit_applies() {
+        let chunks = split_doc_chunks(&"x".repeat(2500), 1000, 100);
+        assert_eq!(chunks.iter().map(|c| c.len()).collect::<Vec<_>>(), [1000, 1000, 500]);
+        assert_eq!(split_doc_chunks(&"x".repeat(2500), 1000, 2).len(), 2);
+    }
 }
 
 /// One player-character draft from a model's JSON (Ok(None): skipped; Err: a number Python's int() refuses)

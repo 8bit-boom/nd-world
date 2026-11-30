@@ -6,6 +6,7 @@
 pub mod boards;
 pub mod cartographer;
 pub mod grp;
+pub mod md_catalogue;
 pub mod calendar;
 pub mod misc_apis;
 pub mod tiles;
@@ -248,6 +249,11 @@ async fn handle_inner(State(app): State<App>, req: Request<Body>) -> Response {
             Some(Err(())) => return idpages::refusal(404),
             None => {}
         }
+    }
+    if md_catalogue::handles(req.method(), req.uri().path()) {
+        return md_catalogue::serve(app.cfg.clone(), req).await.unwrap_or_else(|| {
+            axum::http::Response::builder().status(axum::http::StatusCode::NOT_IMPLEMENTED).body(axum::body::Body::empty()).unwrap()
+        });
     }
     if entity_maps::handles(req.method(), req.uri().path()) {
         return entity_maps::serve(app.cfg.clone(), req).await.unwrap_or_else(|| {

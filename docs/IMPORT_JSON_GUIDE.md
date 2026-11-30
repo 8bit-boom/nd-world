@@ -248,6 +248,36 @@ batch and sends it to `POST /api/import/execute` (`kind=batch`) — the same
 best-effort, per-item-result batch path documented above, so one bad item
 never blocks the rest.
 
+### Long documents are read in pieces
+
+`POST /api/ai/entities-from-text-batch` no longer stops at 20,000 characters. The text is cut into pieces of about 6,000
+characters (at a heading, else a blank line), each piece is a separate call to the model, and the drafts are merged
+(the same kind and name twice keeps the first). A piece the model cannot answer is skipped and counted in
+`skipped_chunks`; only when every piece fails is the whole request an error. `chunks` in the reply says how many pieces
+were read. At most 80 pieces (about 480,000 characters) and 600 drafts per request. Send the request in the background
+(`X-ND-Background`, as the page does) for a long document: every piece is one model call.
+
+## Importing a Markdown catalogue without AI: "📚 Import a Markdown Catalogue"
+
+For a file where every entry has its own heading (`### SC-01. Smoked-Glass Night Eye`), the `/import` page reads it with
+no model: `POST /api/import/md-catalogue` with `{"text", "kind"?: "item", "folder"?, "visible_to_players"?: true}` (GM
+only) returns `{"entities": [...], "count", "replaced": [...], "ignored"}` in the same draft shape as the AI route,
+and nothing is written until the checked drafts go to `/api/import/execute` as a `batch`.
+
+* A heading with an ID (`AB-01.`, one to five letters, a dash, digits) is an entry; its text runs to the next heading
+  and the `---` rules are dropped. When no heading has an ID, every `###` heading is an entry.
+* Chapters whose headings carry no ID (rules, contents, notes, indexes) are skipped.
+* An ID that appears twice keeps its **last** appearance and is listed in `replaced`: a later revision of the same
+  file wins.
+* `summary` is the first of `Benefit:`, `Governing principle:`, the text after `Starting ability … —`, else the first line.
+  `tags` are the ID, the section (SC/NB/EC/BB/UC/UB are named; else the `##` heading), and `Site:` / `Tradition:`.
+  `subtype` is the section. Typographic quotes and dashes in names are written plainly (names are stored as ASCII).
+
+### `batch` results
+
+`POST /api/import/execute` with `"kind": "batch"` answers `{"ok": true, "results": [{"ok", "kind", "message", "redirect"?}]}`,
+one per item in order. Every item is its own savepoint: a bad item is rolled back alone and reported.
+
 > **Custom sheets and default stats.** A `player_character` whose `sheet_template_id` (an id, slug such as
 > `"hunt-in-the-moonlight"`, or name) resolves to a **custom-mode** template does *not* get the standard N&D
 > stat spread and currency stamped on it when `stats` / `currency` are omitted — its `custom_fields` are the

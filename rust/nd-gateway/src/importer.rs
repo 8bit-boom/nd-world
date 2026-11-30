@@ -339,6 +339,9 @@ fn execute_sync(cfg: &Config, uri: &Uri, headers: &HeaderMap, body: &[u8]) -> Op
         Some(Value::Object(m)) => m.clone(),
         _ => return None, // params.get on a non-dict: Python's own AttributeError
     };
+    if kind == "batch" {
+        return execute_batch(&db, cfg, &p, wid, &world, &data, &kinds);
+    }
     // one transaction, like edits::run: a decline rolls back everything
     db.execute_batch("BEGIN IMMEDIATE").ok()?;
     let answer = execute_import(&db, cfg, &p, wid, &world, &data, &kind, &params, &kinds);
@@ -358,6 +361,58 @@ fn execute_sync(cfg: &Config, uri: &Uri, headers: &HeaderMap, body: &[u8]) -> Op
             None // a branch this port does not carry (or input it reads differently): Python's
         }
     }
+}
+
+/// `kind=batch`: `{"imports": [...]}`, each item an explicit `{"kind","data","params"}` or a bare blob that is sniffed. Best-effort: every item is
+/// its own savepoint, so one bad item is rolled back alone and reported, and the rest still land. Answers `{"ok": true, "results": [{ok, kind, message}]}`.
+fn execute_batch(db: &rusqlite::Connection, cfg: &Config, p: &crate::layout::PageCtx, wid: i64, world: &Map<String, Value>, data: &Value,
+                 kinds: &[String]) -> Option<Response<Body>> {
+    let items = match data.get("imports") {
+        Some(Value::Array(a)) if !a.is_empty() => a,
+        _ => return Some(crate::ai_more::detail(axum::http::StatusCode::BAD_REQUEST, "Expected {\"imports\": [ ... ]}".to_string())),
+    };
+    if items.len() > 2000 {
+        return Some(crate::ai_more::detail(axum::http::StatusCode::BAD_REQUEST, "Too many items in one batch (2000 at most)".to_string()));
+    }
+    db.execute_batch("BEGIN IMMEDIATE").ok()?;
+    let mut results: Vec<Value> = Vec::with_capacity(items.len());
+    for item in items {
+        let Some((kind, blob)) = resolve_batch_item(item, kinds) else {
+            results.push(json!({"ok": false, "kind": Value::Null, "message": "Could not tell what this item is"}));
+            continue;
+        };
+        if kind == "batch" {
+            results.push(json!({"ok": false, "kind": kind, "message": "A batch cannot contain another batch"}));
+            continue;
+        }
+        let params = match item.get("params") {
+            Some(Value::Object(m)) if item.get("kind").is_some() => m.clone(),
+            _ => Map::new(),
+        };
+        if db.execute_batch("SAVEPOINT batch_item").is_err() {
+            let _ = db.execute_batch("ROLLBACK");
+            return None;
+        }
+        match execute_import(db, cfg, p, wid, world, blob, &kind, &params, kinds) {
+            Some(Ok(redirect)) => {
+                let _ = db.execute_batch("RELEASE batch_item");
+                results.push(json!({"ok": true, "kind": kind, "message": "imported", "redirect": redirect}));
+            }
+            Some(Err(msg)) => {
+                let _ = db.execute_batch("ROLLBACK TO batch_item; RELEASE batch_item");
+                results.push(json!({"ok": false, "kind": kind, "message": msg}));
+            }
+            None => {
+                let _ = db.execute_batch("ROLLBACK TO batch_item; RELEASE batch_item");
+                results.push(json!({"ok": false, "kind": kind, "message": "This item could not be imported here (a name or value this server does not store as given, such as non-ASCII text in a name)"}));
+            }
+        }
+    }
+    if db.execute_batch("COMMIT").is_err() {
+        let _ = db.execute_batch("ROLLBACK");
+        return None;
+    }
+    crate::edits::json_response(&json!({"ok": true, "results": results}))
 }
 
 /// `execute_import`'s branches this port carries; Some(Err) is Python's own 400 message, None declines
