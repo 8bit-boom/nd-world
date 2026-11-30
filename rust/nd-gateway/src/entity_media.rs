@@ -22,7 +22,7 @@ pub fn new_uid() -> String {
 }
 
 /// `_kept_url`: a file of this app, or a web address
-fn kept_url(url: &Value) -> bool {
+pub(crate) fn kept_url(url: &Value) -> bool {
     match url.as_str() {
         Some(u) => !u.is_empty() && u.chars().count() <= 512 && (u.starts_with("/uploads/") || u.starts_with("/static/") || u.starts_with("http://") || u.starts_with("https://")),
         None => false,

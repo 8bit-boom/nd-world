@@ -7,6 +7,7 @@ pub mod boards;
 pub mod cartographer;
 pub mod grp;
 pub mod md_catalogue;
+pub mod entity_media_text;
 pub mod calendar;
 pub mod misc_apis;
 pub mod tiles;

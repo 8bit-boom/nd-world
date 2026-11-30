@@ -34,7 +34,7 @@ pub(crate) const STYLE_PRESETS: [(&str, &str); 5] = [
     ("sfx", "For ambience and sound effects name what the sound IS and where it fits, e.g. 'Tavern Crowd Murmur', 'Door Creak'."),
 ];
 
-const SYSTEM: &str = "You rename media files in a tabletop-RPG game master's library so they can be found again. For each item you get what is known about it: its current name, its file name, tags read from inside the file, lyrics or a transcript excerpt, where it is used, and sometimes a picture.\nPropose ONE better name per item: specific, short (two to six words, at most 60 characters), no file extension, no quotes, no emoji, no leading list number. Name music by its title (from the tags or the lyrics); name ambience and sound effects by what they ARE; name videos by what happens in them; name pictures by what they show - a person, place, creature, scene or handout - and if the picture contains readable text (a sign, a map title, a document heading) use it. If the current name is already good, return it unchanged. Never invent facts that no clue supports: with nothing to go on, return the current name. Write in the language of the clues.\nReply ONLY with JSON: {\"names\":[{\"id\":\"<the number in brackets>\",\"name\":\"<new name>\"}]}";
+const SYSTEM: &str = "You rename media files in a tabletop-RPG game master's library so they can be found again. For each item you get what is known about it: its current name, its file name, tags read from inside the file, lyrics or a transcript excerpt, where it is used, what the page it belongs to says about it, and sometimes a picture. When the page says what a file is (a caption, the sentence around it, who or what the page is about), that is the most important clue: name it the way the page does. The file's own details (file name, tags inside the file, lyrics, transcript, picture) still count, but they rank below the page: use them to add detail or to decide when the page says nothing about the file, and never let them override what the page says.\nPropose ONE better name per item: specific, short (two to six words, at most 60 characters), no file extension, no quotes, no emoji, no leading list number. Name music by its title (from the tags or the lyrics); name ambience and sound effects by what they ARE; name videos by what happens in them; name pictures by what they show - a person, place, creature, scene or handout - and if the picture contains readable text (a sign, a map title, a document heading) use it. If the current name is already good, return it unchanged. Never invent facts that no clue supports: with nothing to go on, return the current name. Write in the language of the clues.\nReply ONLY with JSON: {\"names\":[{\"id\":\"<the number in brackets>\",\"name\":\"<new name>\"}]}";
 
 const GENERIC_WORDS: [&str; 48] = [
     "img", "image", "images", "dsc", "dscn", "dcim", "pxl", "pic", "picture", "photo", "screenshot", "screen shot", "screen capture", "capture",
@@ -244,6 +244,8 @@ pub struct Sig {
     thumb: Option<String>,
     /// an audio clip to listen to first (the `listen` option)
     listen_path: Option<PathBuf>,
+    /// what the entity page says about this file (only with an `entity_id`)
+    page: String,
 }
 
 /// `_clock`
@@ -263,7 +265,8 @@ fn take(s: &str, n: usize) -> String {
 /// `describe_item`
 fn describe_item(sig: &Sig, label: usize) -> String {
     let mut lines = vec![format!("[{label}] {}", sig.kind), format!("current name: {}", if sig.name.is_empty() { "(none)" } else { &sig.name })];
-    if !sig.filename.is_empty() { lines.push(format!("file name: {}", sig.filename)); }
+    if !sig.page.is_empty() { lines.push(format!("on the page (most important clue): {}", take(&sig.page, 400))); }
+    if !sig.filename.is_empty() { lines.push(format!("file name (lesser clue): {}", sig.filename)); }
     if !sig.album.is_empty() { lines.push(format!("folder: {}", sig.album)); }
     if !sig.albums.is_empty() { lines.push(format!("in albums: {}", sig.albums.iter().take(5).cloned().collect::<Vec<_>>().join(", "))); }
     if !sig.attached.is_empty() { lines.push(format!("attached to: {}", sig.attached)); }
@@ -289,8 +292,12 @@ fn describe_item(sig: &Sig, label: usize) -> String {
 }
 
 /// `build_prompt`: the user message for `sigs`
-fn build_prompt(sigs: &[Sig], style: &str, world_name: &str, about: &str) -> String {
+fn build_prompt(sigs: &[Sig], style: &str, world_name: &str, about: &str, entity: &str) -> String {
     let mut all = vec![];
+    if !entity.is_empty() {
+        all.push(format!("{entity}\nName each item for what THIS page says it is: use the page's own names and terms."));
+        all.push(String::new());
+    }
     if !world_name.is_empty() {
         all.push(if about.is_empty() { format!("Setting: {world_name}") } else { format!("Setting: {world_name} - {}", take(about, 300)) });
     }
@@ -401,7 +408,7 @@ fn gather(cfg: &Config, db: &rusqlite::Connection, wid: i64, item: &Map<String, 
         return Some(Sig {
             kind: kind.into(), id: Some(id), url: None, name: s("name"), filename: readable_filename(&s("file_url")), album, attached: entity,
             description: s("description"), meta, transcript, listened: false, uses: vec![], albums: vec![],
-            picture: if pictures { picture_b64(poster_path.as_deref()) } else { None }, thumb: poster.as_deref().and_then(nd_render::thumb_url), listen_path,
+            picture: if pictures { picture_b64(poster_path.as_deref()) } else { None }, thumb: poster.as_deref().and_then(nd_render::thumb_url), listen_path, page: String::new(),
         });
     }
     if kind == "image" {
@@ -411,24 +418,54 @@ fn gather(cfg: &Config, db: &rusqlite::Connection, wid: i64, item: &Map<String, 
         return Some(Sig {
             kind: "image".into(), id: None, url: Some(url.clone()), name, filename: readable_filename(&url), album: String::new(), attached: String::new(),
             description: String::new(), meta: crate::media_meta::read_metadata(&path, "image"), transcript: String::new(), listened: false, uses, albums,
-            picture: if pictures { picture_b64(Some(&path)) } else { None }, thumb: nd_render::thumb_url(&url), listen_path: None,
+            picture: if pictures { picture_b64(Some(&path)) } else { None }, thumb: nd_render::thumb_url(&url), listen_path: None, page: String::new(),
         });
     }
     None
 }
 
+/// What the entity page says about one file: the caption it is kept under and the words around where it is embedded
+fn page_note(db: &rusqlite::Connection, entity: &Map<String, Value>, sources: &[crate::entity_media_text::Source], sig: &Sig) -> String {
+    let mut parts: Vec<String> = vec![];
+    if sig.kind == "image" {
+        let url = sig.url.clone().unwrap_or_default();
+        let kept = crate::entity_media::load_pictures(entity.get("media_images_json").and_then(|v| v.as_str())).unwrap_or_default();
+        if let Some(c) = kept.iter().find(|p| p["url"].as_str() == Some(url.as_str())).and_then(|p| p["caption"].as_str()).filter(|c| !c.is_empty()) {
+            parts.push(format!("kept under the caption \"{c}\""));
+        }
+        let sn = crate::entity_media_text::snippet(sources, &url);
+        if !sn.is_empty() {
+            parts.push(sn);
+        }
+        if entity.get("image_url").and_then(Value::as_str) == Some(url.as_str()) {
+            parts.push("it is this page's portrait".into());
+        }
+    } else if let Some(id) = sig.id {
+        let table = if sig.kind == "audio" { "audio_clips" } else { "video_clips" };
+        if let Ok(Some(file)) = db.query_row(&format!("SELECT file_url FROM {table} WHERE id = ?1"), [id], |r| r.get::<_, Option<String>>(0)) {
+            let sn = crate::entity_media_text::snippet(sources, &file);
+            if !sn.is_empty() {
+                parts.push(sn);
+            }
+        }
+    }
+    parts.join("; ")
+}
+
 /// The signals for some items, and the errors for the ones that are not media of this world (`suggest`'s first half)
 pub struct Gathered {
+    entity: String,
     sigs: Vec<Sig>,
     errors: Vec<String>,
     world_name: String,
     about: String,
 }
 
-fn gather_all(cfg: &Config, db: &rusqlite::Connection, wid: i64, items: &[Value], pictures: bool, listen: bool) -> Option<Gathered> {
+fn gather_all(cfg: &Config, db: &rusqlite::Connection, wid: i64, items: &[Value], pictures: bool, listen: bool, entity: Option<&Map<String, Value>>) -> Option<Gathered> {
     let world = db.query_row("SELECT name, description FROM worlds WHERE id = ?1", [wid], |r| Ok((r.get::<_, Option<String>>(0)?, r.get::<_, Option<String>>(1)?))).ok()?;
     let needs_usage = items.iter().any(|i| i.get("kind").and_then(|k| k.as_str()) == Some("image"));
     let usage = if needs_usage { Some(image_usage(db, wid)?) } else { None };
+    let page_sources = entity.map(|e| crate::entity_media_text::sources(db, e)).unwrap_or_default();
     let (mut sigs, mut errors) = (vec![], vec![]);
     for item in items {
         let ok_kind = item.get("kind").and_then(|k| k.as_str()).is_some_and(|k| matches!(k, "audio" | "video" | "image"));
@@ -437,14 +474,19 @@ fn gather_all(cfg: &Config, db: &rusqlite::Connection, wid: i64, items: &[Value]
             continue;
         };
         match gather(cfg, db, wid, it, usage.as_ref(), pictures, listen) {
-            Some(s) => sigs.push(s),
+            Some(mut s) => {
+                if let Some(e) = entity {
+                    s.page = page_note(db, e, &page_sources, &s);
+                }
+                sigs.push(s)
+            }
             None => {
                 let which = match it.get("id") { Some(v) if crate::edits::py_truthy_pub(Some(v)) => v.clone(), _ => it.get("url").cloned().unwrap_or(Value::Null) };
                 errors.push(format!("Could not find {} {} in this world.", it["kind"].as_str().unwrap_or(""), py_str(&which)));
             }
         }
     }
-    Some(Gathered { sigs, errors, world_name: world.0.unwrap_or_default(), about: strip(&world.1.unwrap_or_default()) })
+    Some(Gathered { entity: entity.map(|e| crate::entity_media_text::page_block(e, &page_sources)).unwrap_or_default(), sigs, errors, world_name: world.0.unwrap_or_default(), about: strip(&world.1.unwrap_or_default()) })
 }
 
 /// `suggest`'s second half: listening, the model calls, the proposals {"results", "errors"}
@@ -475,7 +517,7 @@ async fn suggest(b: &Backend, stt_model: &str, mut g: Gathered, style: &str, pre
     opts.insert("num_predict".into(), json!(900));
     for group in groups {
         let sigs: Vec<Sig> = group.iter().map(|&i| g.sigs[i].clone()).collect();
-        let user = build_prompt(&sigs, &guidance, &g.world_name, &g.about);
+        let user = build_prompt(&sigs, &guidance, &g.world_name, &g.about, &g.entity);
         let pics: Vec<&String> = sigs.iter().filter_map(|s| s.picture.as_ref()).collect();
         let content = if pics.is_empty() { json!(user) } else {
             let mut parts = vec![json!({"type": "text", "text": user})];
@@ -543,7 +585,21 @@ pub fn plan(cfg: Arc<Config>, db: &rusqlite::Connection, p: &PageCtx, path: &str
     let text = |k: &str| match data.get(k) { v if !crate::edits::py_truthy_pub(v) => String::new(), Some(v) => py_str(v), None => String::new() };
     let flag = |k: &str| crate::edits::py_truthy_pub(data.get(k));
     if suggesting {
-        let g = gather_all(&cfg, db, wid, &items, flag("pictures"), flag("listen"))?;
+        // `entity_id`: the media of one entity page is named from what that page says
+        let entity: Option<Map<String, Value>> = match data.get("entity_id") {
+            None | Some(Value::Null) => None,
+            Some(v) => {
+                let Some(eid) = v.as_i64() else { return answer(detail(StatusCode::BAD_REQUEST, "entity_id must be a number.")) };
+                if !(p.is_gm || p.role.as_deref() == Some("assistant")) {
+                    return None;
+                }
+                match db.query_row("SELECT * FROM entities WHERE id = ?1", [eid], |r| crate::layout::row_map(r)).ok().filter(|e| e.get("world_id").and_then(Value::as_i64) == Some(wid)) {
+                    Some(e) => Some(e),
+                    None => return answer(detail(StatusCode::NOT_FOUND, "No such page in this world.")),
+                }
+            }
+        };
+        let g = gather_all(&cfg, db, wid, &items, flag("pictures"), flag("listen"), entity.as_ref())?;
         let (style, preset, stt) = (text("style"), text("preset"), crate::stt::stt_model(&cfg));
         return Some(Box::pin(async move { crate::edits::json_response(&suggest(&b, &stt, g, &style, &preset).await).unwrap_or_else(crash) }));
     }
@@ -604,7 +660,7 @@ pub fn start_run(cfg: Arc<Config>, id: i64) {
                         return Some(None);
                     }
                     let flag = |k: &str| crate::edits::py_truthy_pub(o.get(k));
-                    Some(Some((backend(&db)?, gather_all(&c, &db, wid, &ch, flag("pictures"), flag("listen"))?, crate::stt::stt_model(&c))))
+                    Some(Some((backend(&db)?, gather_all(&c, &db, wid, &ch, flag("pictures"), flag("listen"), None)?, crate::stt::stt_model(&c))))
                 }).await.ok().flatten();
                 match prepared {
                     None => {
@@ -694,4 +750,32 @@ pub fn cancel(cfg: &Config, p: &PageCtx, id: i64) -> Option<Response<Body>> {
     use rusqlite::types::Value as Sql;
     crate::orm::update(&db, "media_rename_runs", id, &[("status", Sql::Text("cancelled".into())), ("error", Sql::Text("Cancelled.".into()))]);
     crate::edits::json_response(&json!({"ok": true}))
+}
+
+#[cfg(test)]
+mod page_prompt_tests {
+    use super::*;
+
+    fn sig(page: &str) -> Sig {
+        Sig { kind: "image".into(), id: None, url: Some("/uploads/a.png".into()), name: "IMG_0042".into(), filename: "IMG_0042.png".into(), album: String::new(),
+              attached: String::new(), description: String::new(), meta: Map::new(), transcript: String::new(), listened: false, uses: vec![], albums: vec![],
+              picture: None, thumb: None, listen_path: None, page: page.into() }
+    }
+
+    #[test]
+    fn the_page_text_comes_before_the_file_details_and_is_marked_as_the_stronger_clue() {
+        let d = describe_item(&sig("embedded as \"Warded door\""), 1);
+        let (page, file) = (d.find("on the page (most important clue)").unwrap(), d.find("file name (lesser clue)").unwrap());
+        assert!(page < file, "{d}");
+        assert!(d.contains("Warded door"));
+        assert!(!describe_item(&sig(""), 1).contains("on the page"));
+    }
+
+    #[test]
+    fn the_prompt_names_the_page_and_the_rules_rank_it_above_the_file() {
+        let p = build_prompt(&[sig("")], "", "Neon", "", "The media belongs to the page of the location \"Vault\".");
+        assert!(p.starts_with("The media belongs to the page of the location \"Vault\"."), "{p}");
+        assert!(p.contains("what THIS page says"));
+        assert!(SYSTEM.contains("rank below the page"));
+    }
 }

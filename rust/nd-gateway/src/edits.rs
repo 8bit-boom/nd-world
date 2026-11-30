@@ -415,6 +415,7 @@ const ROUTES: &[(&str, Handler)] = &[
     ("/entity/{}/notes/{}/delete", note_delete),
     ("/entity/{}/notes/{}/edit", note_edit),
     ("/api/entity/{}/media/attach", em_attach),
+    ("/api/entity/{}/media/collect", em_collect),
     ("/api/entity/{}/media/upload/complete", em_complete),
 ];
 
@@ -20194,6 +20195,102 @@ fn em_attach(c: &mut Ctx, ids: &[i64]) -> Option<Response<Body>> {
         return em_bad("kind must be image, audio or video");
     }
     em_state(c, entity["id"].as_i64()?)
+}
+
+/// `POST /api/entity/<id>/media/collect`: `{dry_run?}` - every picture, audio clip and video written INTO the overview, the summary and the
+/// notes moves onto the Media tab and is taken out of the text. A picture becomes a kept picture (its alt text the caption; shown to players
+/// only if players could see it where it was); an audio / video file that is a clip of this world's library is attached to the entity. What
+/// cannot move (not a file of this app, a clip that is not in the library or belongs to another page, a full tab) stays where it is and is
+/// listed in `skipped`. With `dry_run` nothing changes and the answer says what would.
+fn em_collect(c: &mut Ctx, ids: &[i64]) -> Option<Response<Body>> {
+    use crate::entity_media_text as emt;
+    let entity = em_entity(c, ids[0])?;
+    let (eid, wid) = (ids[0], entity["world_id"].as_i64()?);
+    let b = sm_body(c)?;
+    let dry = b.get("dry_run").and_then(|v| v.as_bool()).unwrap_or(false);
+    let sources = emt::sources(&c.db, &entity);
+    let mut items = crate::entity_media::load_pictures(entity.get("media_images_json").and_then(|v| v.as_str()))?;
+    let gallery = crate::gallery::all_world_image_urls(&c.db, wid)?;
+    let (can_audio, can_video) = (c.can_edit_section("audio")? , c.can_edit_section("video")?);
+    let (mut pictures, mut audio, mut video, mut already) = (0, 0, 0, 0);
+    let mut skipped: Vec<Value> = vec![];
+    let mut writes: Vec<(&'static str, Option<i64>, String)> = vec![];
+    for src in &sources {
+        let mut gone: Vec<(usize, usize)> = vec![];
+        let seen_by_players: Vec<String> = emt::player_text(src).map(|t| emt::embeds(&t).into_iter().map(|e| e.url).collect()).unwrap_or_default();
+        for e in emt::embeds(&src.text) {
+            let skip = |skipped: &mut Vec<Value>, why: &str| skipped.push(json!({"where": src.place, "kind": e.kind.name(), "url": e.url, "reason": why}));
+            match e.kind {
+                emt::Kind::Image => {
+                    if !crate::entity_media::kept_url(&json!(e.url)) {
+                        skip(&mut skipped, "not a file of this app");
+                    } else if let Some(at) = items.iter().position(|i| i["url"].as_str() == Some(e.url.as_str())) {
+                        let _ = at; // already kept on the tab (its own visibility stays as the GM set it): only the copy in the text goes
+                        already += 1;
+                        gone.push((e.start, e.end));
+                    } else if items.len() >= crate::entity_media::MAX_PICTURES {
+                        skip(&mut skipped, "the Media tab is full");
+                    } else {
+                        let name = gallery.iter().find(|g| g["url"].as_str() == Some(e.url.as_str())).and_then(|g| g["name"].as_str()).unwrap_or("");
+                        let caption = if e.alt.trim().is_empty() { name } else { e.alt.trim() };
+                        let mut m = Map::new();
+                        m.insert("uid".into(), json!(crate::entity_media::new_uid()));
+                        m.insert("url".into(), json!(e.url));
+                        m.insert("caption".into(), json!(take_chars(caption, 200)));
+                        m.insert("visible".into(), json!(src.visible && seen_by_players.contains(&e.url)));
+                        items.push(m);
+                        pictures += 1;
+                        gone.push((e.start, e.end));
+                    }
+                }
+                emt::Kind::Audio | emt::Kind::Video => {
+                    let audio_kind = e.kind == emt::Kind::Audio;
+                    if !(if audio_kind { can_audio } else { can_video }) {
+                        skip(&mut skipped, "you cannot edit that library");
+                        continue;
+                    }
+                    let table = if audio_kind { "audio_clips" } else { "video_clips" };
+                    let found: Option<(i64, Option<i64>)> = c.db.query_row(&format!("SELECT id, entity_id FROM {table} WHERE world_id = ?1 AND file_url = ?2 LIMIT 1"),
+                        rusqlite::params![wid, e.url], |r| Ok((r.get(0)?, r.get(1)?))).ok();
+                    match found {
+                        None => skip(&mut skipped, "not a clip of this world's library"),
+                        Some((_, Some(other))) if other != eid => skip(&mut skipped, "already on another page"),
+                        Some((cid, _)) => {
+                            if !dry {
+                                orm::update(&c.db, table, cid, &[("entity_id", Sql::Integer(eid))])?;
+                            }
+                            if audio_kind { audio += 1 } else { video += 1 }
+                            gone.push((e.start, e.end));
+                        }
+                    }
+                }
+            }
+        }
+        if !gone.is_empty() {
+            writes.push((src.place, src.note_id, emt::remove(&src.text, &gone)));
+        }
+    }
+    if !dry {
+        for (place, note, text) in &writes {
+            match (*place, note) {
+                ("overview", _) => { orm::update(&c.db, "entities", eid, &[("body", s(text))])?; }
+                ("summary", _) => { orm::update(&c.db, "entities", eid, &[("summary", s(text))])?; }
+                (_, Some(n)) => { orm::update(&c.db, "entity_notes", *n, &[("content", s(text))])?; }
+                _ => {}
+            }
+        }
+        if pictures > 0 {
+            crate::entity_media::store_pictures(&c.db, eid, &items)?;
+        }
+    }
+    let fresh = row(&c.db, "SELECT * FROM entities WHERE id = ?1", eid)?;
+    let mut out = Map::new();
+    out.insert("ok".into(), json!(true));
+    out.insert("dry_run".into(), json!(dry));
+    out.insert("moved".into(), json!({"pictures": pictures, "audio": audio, "video": video, "already_on_tab": already}));
+    out.insert("skipped".into(), Value::Array(skipped));
+    out.insert("state".into(), crate::entity_media::state(&c.db, &fresh, c.p.is_gm, false)?);
+    json_response(&Value::Object(out))
 }
 
 /// Where a file for the tab comes from: the request's own file part, or the parts of a chunked upload

@@ -34,7 +34,32 @@
     };
   }
 
-  const core = { kindOf, plan };
+  // The items of the tab the AI can name, as the renamer wants them: a kept picture by its address, a clip by its id. `rows` are
+  // {key, url, caption}: the tab's own keys (pic:<uid>, aud:<id>, vid:<id>); a picture only written in the text (url:<address>) has no name to change.
+  function renameItems(rows) {
+    const out = [];
+    rows.forEach((r) => {
+      const [tag, ...rest] = String(r.key || '').split(':');
+      const ref = rest.join(':');
+      if (tag === 'pic' && r.url) out.push({ key: r.key, kind: 'image', ref, current: r.caption || '', ask: { kind: 'image', url: r.url } });
+      else if ((tag === 'aud' || tag === 'vid') && /^\d+$/.test(ref)) out.push({ key: r.key, kind: tag === 'aud' ? 'audio' : 'video', ref, current: r.caption || '', ask: { kind: tag === 'aud' ? 'audio' : 'video', id: Number(ref) } });
+    });
+    return out;
+  }
+
+  // Which proposals are worth showing: a new name, different from what the tab has now, once each; keyed like the items.
+  function proposals(items, results) {
+    const out = [];
+    (results || []).forEach((res) => {
+      const it = items.find((i) => i.kind === res.kind && (res.kind === 'image' ? i.ask.url === res.url : i.ask.id === res.id));
+      const next = String((res && res.new) || '').trim();
+      if (!it || !next || next === it.current.trim() || out.some((o) => o.key === it.key)) return;
+      out.push({ key: it.key, kind: it.kind, ref: it.ref, old: it.current, next, basis: (res.basis || []).slice() });
+    });
+    return out;
+  }
+
+  const core = { kindOf, plan, renameItems, proposals };
   if (typeof module !== 'undefined' && module.exports) module.exports = core;
   root.entityMediaCore = core;
   if (typeof document === 'undefined') return;
@@ -345,4 +370,131 @@
     q.focus();
   }
   document.getElementById('em-pick').addEventListener('click', openPicker);
+
+  // ── Move the media written in the overview and the notes onto the tab ──
+  const collectBtn = document.getElementById('em-collect');
+  if (collectBtn) collectBtn.addEventListener('click', async () => {
+    if (busy) return;
+    busy = true; collectBtn.disabled = true; say('Looking through the overview and the notes…');
+    try {
+      const look = await post(BASE + '/collect', { dry_run: true });
+      const m = look.moved || {};
+      const n = (m.pictures || 0) + (m.audio || 0) + (m.video || 0) + (m.already_on_tab || 0);
+      const skipped = look.skipped || [];
+      if (!n) { say(skipped.length ? 'Nothing can be moved: ' + skipped.length + ' item(s) are not files of this world.' : 'There is no picture, audio or video written in the overview or the notes.'); return; }
+      const parts = [];
+      if (m.pictures) parts.push(m.pictures + ' picture' + (m.pictures > 1 ? 's' : ''));
+      if (m.audio) parts.push(m.audio + ' audio');
+      if (m.video) parts.push(m.video + ' video');
+      if (m.already_on_tab) parts.push(m.already_on_tab + ' already on the tab (only its copy in the text goes)');
+      const rest = skipped.length ? '\n\n' + skipped.length + ' stay where they are (' + Array.from(new Set(skipped.map((x) => x.reason))).join('; ') + ').' : '';
+      if (!confirm('Move ' + parts.join(', ') + ' onto this tab?\nThey are taken out of the text.' + rest)) { say(''); return; }
+      say('Moving…');
+      await post(BASE + '/collect', {});
+      say('Moved. Reloading the page…');
+      window.setTimeout(() => window.location.reload(), 600);
+    } catch (e) { say('Failed: ' + e.message); }
+    finally { busy = false; collectBtn.disabled = false; }
+  });
+
+  // ── The AI names the tab's media from what the page says ──
+  function tabRows() {
+    const rows = [];
+    section.querySelectorAll('.em-item[data-em-key]').forEach((item) => {
+      const cap = ((item.querySelector('.em-caption') || {}).textContent || '').replace(/^[^ \w]+ /u, '').trim();
+      const img = item.querySelector('img');
+      rows.push({ key: item.getAttribute('data-em-key'), url: img ? (img.dataset.full || '') : '', caption: cap });
+    });
+    return rows;
+  }
+
+  function renameDialog(items) {
+    const root = el('div', 'emp'), card = el('div', 'emp-card');
+    root.setAttribute('role', 'dialog'); root.setAttribute('aria-modal', 'true');
+    const head = el('div', 'emp-head'), close = el('button', 'emp-x', '✕'); close.type = 'button'; close.setAttribute('aria-label', 'Close');
+    head.append(el('b', '', '✨ AI rename — ' + items.length + ' item' + (items.length > 1 ? 's' : '')), close);
+    const body = el('div', 'emp-body');
+    body.style.cssText = 'padding:.7rem .9rem;overflow:auto;display:flex;flex-direction:column;gap:.5rem';
+    const note = el('p', 'empty-small', 'Names come first from what this page says (its text, notes and where each file is written); the file\'s own details — file name, tags, lyrics, transcript — are a lesser clue. Only text players may read is used, so GM-only text never ends up in a name.');
+    const opts = el('div', '');
+    opts.style.cssText = 'display:flex;flex-wrap:wrap;gap:.9rem;align-items:center';
+    const mk = (label, checked, title) => { const l = el('label', 'em-check'); const c = document.createElement('input'); c.type = 'checkbox'; c.checked = checked; c.style.width = 'auto'; l.append(c, ' ' + label); if (title) l.title = title; opts.appendChild(l); return c; };
+    const pics = mk('Look at the pictures', false, 'Needs a vision model; slower');
+    const listen = mk('Listen to audio that has no transcript', false, 'Short clips only');
+    const style = document.createElement('select');
+    [['descriptive', 'Plain, descriptive'], ['short', 'Very short'], ['lore', 'Fits the setting'], ['sfx', 'Sound effects & ambience'], ['music', 'Music: Artist - Title']].forEach(([v, t]) => { const o = document.createElement('option'); o.value = v; o.textContent = t; style.appendChild(o); });
+    opts.appendChild(style);
+    const go = el('button', 'btn-add-attr', 'Suggest names'); go.type = 'button';
+    const status = el('div', 'em-progress'); status.setAttribute('aria-live', 'polite');
+    const list = el('div', '');
+    list.style.cssText = 'display:flex;flex-direction:column;gap:.4rem';
+    const apply = el('button', 'btn-add-attr', 'Apply the ticked names'); apply.type = 'button'; apply.hidden = true;
+    body.append(note, opts, go, status, list, apply);
+    card.append(head, body); root.appendChild(card); document.body.appendChild(root);
+    document.documentElement.style.overflow = 'hidden';
+    const shut = () => { root.remove(); document.documentElement.style.overflow = ''; document.removeEventListener('keydown', onKey); };
+    const onKey = (ev) => { if (ev.key === 'Escape') { ev.preventDefault(); shut(); } };
+    document.addEventListener('keydown', onKey);
+    close.addEventListener('click', shut);
+    root.addEventListener('mousedown', (ev) => { if (ev.target === root) shut(); });
+    let working = false, props = [];
+
+    go.addEventListener('click', async () => {
+      if (working) return;
+      working = true; go.disabled = true; apply.hidden = true; list.replaceChildren(); props = [];
+      const size = pics.checked ? 3 : 5, results = [], errors = [];
+      try {
+        for (let i = 0; i < items.length; i += size) {
+          status.textContent = 'Reading the page and naming… ' + Math.min(i, items.length) + ' / ' + items.length + ' (the AI takes one request at a time)';
+          const chunk = items.slice(i, i + size);
+          const res = await (window.ndAiFetch || fetch)('/api/media-rename/suggest', {
+            method: 'POST', headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ items: chunk.map((c) => c.ask), entity_id: Number(ENTITY_ID), preset: style.value, pictures: pics.checked, listen: listen.checked }),
+          });
+          const d = await res.json().catch(() => ({}));
+          if (!res.ok) throw new Error(typeof d.detail === 'string' ? d.detail : 'HTTP ' + res.status);
+          (d.results || []).forEach((r) => results.push(r));
+          (d.errors || []).forEach((e) => errors.push(e));
+        }
+        props = proposals(items, results);
+        status.textContent = props.length ? props.length + ' new name' + (props.length > 1 ? 's' : '') + ' proposed — untick or edit any, then apply.' : 'Every name already fits what the page says.';
+        if (errors.length) status.textContent += ' (' + errors.length + ' problem' + (errors.length > 1 ? 's' : '') + ': ' + errors[0] + ')';
+        props.forEach((p) => {
+          const row = el('label', ''); row.style.cssText = 'display:grid;grid-template-columns:auto 1fr;gap:.2rem .6rem;align-items:center;padding:.3rem .4rem;border:1px solid var(--border);border-radius:4px';
+          const c = document.createElement('input'); c.type = 'checkbox'; c.checked = true; c.style.width = 'auto';
+          const t = el('div', ''); t.append(el('small', 'em-where', (p.kind === 'image' ? '🖼 ' : p.kind === 'audio' ? '🎵 ' : '🎬 ') + (p.old || '(no name)') + (p.basis.length ? '  ·  from: ' + p.basis.join(', ') : '')));
+          const inp = document.createElement('input'); inp.type = 'text'; inp.value = p.next; inp.maxLength = 200; inp.style.width = '100%';
+          inp.addEventListener('input', () => { p.next = inp.value; });
+          c.addEventListener('change', () => { p.on = c.checked; }); p.on = true;
+          t.appendChild(inp); row.append(c, t); list.appendChild(row);
+        });
+        apply.hidden = !props.length;
+      } catch (e) { status.textContent = 'Failed: ' + e.message; }
+      finally { working = false; go.disabled = false; }
+    });
+
+    apply.addEventListener('click', async () => {
+      const todo = props.filter((p) => p.on && p.next.trim());
+      if (!todo.length || working) return;
+      working = true; apply.disabled = true; go.disabled = true;
+      let done = 0; const failed = [];
+      for (const p of todo) {
+        status.textContent = 'Renaming ' + (done + failed.length + 1) + ' of ' + todo.length + '…';
+        try { await post(BASE + '/' + p.kind + '/' + encodeURIComponent(p.ref) + '/rename', { name: p.next.trim() }); done++; }
+        catch (e) { failed.push(e.message); }
+      }
+      try { await refresh(); } catch (e) { /* the tab says so */ }
+      working = false; apply.disabled = false; go.disabled = false;
+      if (failed.length) { status.textContent = done + ' renamed, ' + failed.length + ' failed: ' + failed[0]; }
+      else { shut(); say(done + ' renamed.'); }
+    });
+    go.focus();
+  }
+
+  const renameBtn = document.getElementById('em-ai-rename');
+  if (renameBtn) renameBtn.addEventListener('click', () => {
+    const items = renameItems(tabRows());
+    if (!items.length) { say('There is nothing on this tab to rename yet. Pictures only written in the text can be moved onto the tab first.'); return; }
+    renameDialog(items);
+  });
 })(typeof window !== 'undefined' ? window : globalThis);
