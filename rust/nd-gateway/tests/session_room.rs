@@ -1,0 +1,142 @@
+//! The Session Room: the GM pins things for a session, arranges them, copies them to another session; nobody else can; the page opens.
+use axum::body::{to_bytes, Body};
+use axum::http::{header, Request, StatusCode};
+use serde_json::{json, Value};
+use tower::ServiceExt;
+
+async fn call(app: &axum::Router, method: &str, path: &str, cookie: &str, body: Value) -> (StatusCode, Value, Option<String>) {
+    let mut req = Request::builder().method(method).uri(path).header(header::CONTENT_TYPE, "application/json");
+    if !cookie.is_empty() {
+        req = req.header(header::COOKIE, cookie);
+    }
+    let response = app.clone().oneshot(req.body(if body.is_null() { Body::empty() } else { Body::from(serde_json::to_vec(&body).unwrap()) }).unwrap()).await.unwrap();
+    let (parts, body) = response.into_parts();
+    let location = parts.headers.get(header::LOCATION).and_then(|v| v.to_str().ok()).map(str::to_string);
+    let bytes = to_bytes(body, 8 * 1024 * 1024).await.unwrap();
+    let json = serde_json::from_slice(&bytes).unwrap_or_else(|_| Value::String(String::from_utf8_lossy(&bytes).to_string()));
+    (parts.status, json, location)
+}
+
+fn titles(v: &Value) -> Vec<String> {
+    v["items"].as_array().unwrap().iter().map(|i| i["title"].as_str().unwrap().to_string()).collect()
+}
+
+#[tokio::test]
+async fn the_gm_prepares_a_session_room() {
+    let dir = tempfile::tempdir().unwrap();
+    let repo = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    std::env::set_var("ND_PYTHON_FREE", "1");
+    std::env::set_var("GM_EMAIL", "gm@example.test");
+    std::env::set_var("GM_PASSWORD", "isolated-test-password");
+    let cfg = nd_gateway::Config {
+        listen: "127.0.0.1:8000".into(), static_dir: repo.join("static"), templates_dir: repo.join("assets/templates"), accel_root: dir.path().to_path_buf(),
+        db_path: dir.path().join("room.db"), accel_token: String::new(), trust_proxy: false,
+        rust_routes: ["login", "dice_roll", "live", "pages", "writes", "ai", "mcp", "fans", "auth"].iter().map(|s| s.to_string()).collect(),
+        secret_key: Some("isolated-room-key".into()),
+    };
+    nd_render::set_paths(repo.join("static"), dir.path().join("uploads"));
+    nd_gateway::startup::init_db(&cfg);
+    let db = rusqlite::Connection::open(&cfg.db_path).unwrap();
+    db.execute("INSERT INTO users (id, email, password_hash, display_name, is_gm, session_version, totp_enabled) VALUES (50, 'p@example.test', 'x', 'Pia', 0, 0, 0)", []).unwrap();
+    db.execute("INSERT INTO world_memberships (world_id, user_id, role) VALUES (1, 50, 'player')", []).unwrap();
+    for (id, num, title) in [(11, 1, "The Heist"), (12, 2, "The Aftermath")] {
+        db.execute("INSERT INTO game_sessions (id, world_id, title, session_num, created_at, updated_at) VALUES (?1, 1, ?2, ?3, '2026-12-01 10:00:00.000000', '2026-12-01 10:00:00.000000')", rusqlite::params![id, title, num]).unwrap();
+    }
+    db.execute("INSERT INTO entities (id, world_id, kind, name, summary, visible_to_players, created_at, updated_at) VALUES (701, 1, 'location', 'Ironhold Vault', 'A dwarven bank', 1, '2026-12-01 10:00:00.000000', '2026-12-01 10:00:00.000000')", []).unwrap();
+    db.execute("INSERT INTO entities (id, world_id, kind, name, visible_to_players, created_at, updated_at) VALUES (702, 1, 'creature', 'Vault Warden', 0, '2026-12-01 10:00:00.000000', '2026-12-01 10:00:00.000000')", []).unwrap();
+    db.execute("INSERT INTO quests (id, world_id, title, created_at, updated_at) VALUES (5, 1, 'Rob the vault', '2026-12-01 10:00:00.000000', '2026-12-01 10:00:00.000000')", []).unwrap();
+    db.execute("INSERT INTO audio_clips (id, world_id, name, file_url, visible_to_players, created_at) VALUES (9, 1, 'Heist theme', '/uploads/heist.mp3', 0, '2026-12-01 10:00:00.000000')", []).unwrap();
+    db.execute("INSERT INTO schematics (world_id, name, slug, is_html, canvas_width, canvas_height, canvas_bg, elements_json, grid_type, grid_config_json) VALUES (1, 'Vault floor', 'vault-floor', 0, 800, 600, 'dark', '[]', 'square', '{}')", []).unwrap();
+    drop(db);
+    let app = nd_gateway::router(std::sync::Arc::new(cfg.clone()));
+    let login = Request::builder().method("POST").uri("/api/login").header(header::CONTENT_TYPE, "application/json")
+        .body(Body::from(r#"{"email":"gm@example.test","password":"isolated-test-password"}"#)).unwrap();
+    let gm = app.clone().oneshot(login).await.unwrap().headers().get(header::SET_COOKIE).unwrap().to_str().unwrap().split(';').next().unwrap().to_string();
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs();
+    let player = format!("session={}", nd_gateway::session::sign(r#"{"user_id":50,"session_version":0}"#, "isolated-room-key", now));
+
+    // nobody but the GM
+    let (status, _, _) = call(&app, "GET", "/api/session-room/12", &player, Value::Null).await;
+    assert!(matches!(status, StatusCode::FORBIDDEN | StatusCode::UNAUTHORIZED), "{status}");
+    let (status, _, _) = call(&app, "GET", "/sessions/12/room", &player, Value::Null).await;
+    assert!(!status.is_success(), "players do not get the page: {status}");
+
+    // /room goes to the newest session's room
+    let (status, _, location) = call(&app, "GET", "/room", &gm, Value::Null).await;
+    assert_eq!(status, StatusCode::SEE_OTHER);
+    assert_eq!(location.as_deref(), Some("/sessions/12/room"));
+
+    // the page is a shell the script fills
+    let (status, page, _) = call(&app, "GET", "/sessions/12/room", &gm, Value::Null).await;
+    assert_eq!(status, StatusCode::OK, "{page}");
+    assert!(page.as_str().unwrap().contains("id=\"sr-board\"") && page.as_str().unwrap().contains("session-room.js"));
+    let (status, _, _) = call(&app, "GET", "/sessions/999/room", &gm, Value::Null).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+
+    // finding things
+    let (_, found, _) = call(&app, "GET", "/api/session-room/search?q=vault", &gm, Value::Null).await;
+    let kinds: Vec<(String, String)> = found["results"].as_array().unwrap().iter().map(|r| (r["kind"].as_str().unwrap().to_string(), r["title"].as_str().unwrap().to_string())).collect();
+    assert!(kinds.contains(&("entity".into(), "Ironhold Vault".into())) && kinds.contains(&("entity".into(), "Vault Warden".into())), "{kinds:?}");
+    assert!(kinds.contains(&("quest".into(), "Rob the vault".into())) && kinds.contains(&("schematic".into(), "Vault floor".into())), "{kinds:?}");
+    assert!(!kinds.iter().any(|(_, t)| t == "Heist theme"), "{kinds:?}");
+    let (_, found, _) = call(&app, "GET", "/api/session-room/search?q=heist&kind=audio", &gm, Value::Null).await;
+    assert_eq!(found["results"][0]["ref"], "9");
+
+    // pin things
+    let (status, room, _) = call(&app, "POST", "/api/session-room/11/items", &gm, json!({"kind": "entity", "ref": "701", "section": "Opening"})).await;
+    assert_eq!(status, StatusCode::OK, "{room}");
+    assert_eq!(room["items"][0]["title"], "Ironhold Vault");
+    assert_eq!(room["items"][0]["url"], "/entity/701");
+    assert_eq!(room["items"][0]["embed_url"], "/entity/701?embed=1&w=default".replace("default", room["world"].as_str().unwrap()));
+    assert_eq!(room["items"][0]["icon"], "📍");
+    let first = room["added"].as_i64().unwrap();
+    let (status, _, _) = call(&app, "POST", "/api/session-room/11/items", &gm, json!({"kind": "entity", "ref": "701"})).await;
+    assert_eq!(status, StatusCode::CONFLICT, "pinned once");
+    let (status, _, _) = call(&app, "POST", "/api/session-room/11/items", &gm, json!({"kind": "entity", "ref": "99999"})).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    let (status, _, _) = call(&app, "POST", "/api/session-room/11/items", &gm, json!({"kind": "nonsense", "ref": "1"})).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    for bad in ["https://evil.test/", "//evil.test", "/api/ai/x", "relative"] {
+        let (status, _, _) = call(&app, "POST", "/api/session-room/11/items", &gm, json!({"kind": "link", "ref": bad})).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{bad}");
+    }
+    let (_, room, _) = call(&app, "POST", "/api/session-room/11/items", &gm, json!({"kind": "audio", "ref": "9", "section": "Opening"})).await;
+    assert_eq!(room["items"][1]["media"], "/uploads/heist.mp3");
+    call(&app, "POST", "/api/session-room/11/items", &gm, json!({"kind": "quest", "ref": "5", "section": "Scenes"})).await;
+    call(&app, "POST", "/api/session-room/11/items", &gm, json!({"kind": "schematic", "ref": "vault-floor", "section": "Scenes"})).await;
+    let (_, room, _) = call(&app, "POST", "/api/session-room/11/items", &gm, json!({"kind": "link", "ref": "/tables/12", "label": "Loot table"})).await;
+    assert_eq!(room["items"][4]["title"], "Loot table");
+    let (_, room, _) = call(&app, "POST", "/api/session-room/11/items", &gm, json!({"kind": "note", "label": "Remember", "note": "The warden is bribed."})).await;
+    let note = room["added"].as_i64().unwrap();
+    assert_eq!(room["items"][5]["note"], "The warden is bribed.");
+    assert_eq!(titles(&room), ["Ironhold Vault", "Heist theme", "Rob the vault", "Vault floor", "Loot table", "Remember"]);
+
+    // change one, arrange all
+    let (_, room, _) = call(&app, "POST", &format!("/api/session-room/11/items/{note}"), &gm, json!({"section": "Scenes", "label": "Key fact"})).await;
+    let n = room["items"].as_array().unwrap().iter().find(|i| i["id"] == note).unwrap();
+    assert_eq!((n["section"].as_str().unwrap(), n["title"].as_str().unwrap()), ("Scenes", "Key fact"));
+    let ids: Vec<i64> = room["items"].as_array().unwrap().iter().map(|i| i["id"].as_i64().unwrap()).collect();
+    let reversed: Vec<Value> = ids.iter().rev().map(|id| json!({"id": id, "section": "All"})).collect();
+    let (_, room, _) = call(&app, "POST", "/api/session-room/11/order", &gm, json!({"order": reversed})).await;
+    assert_eq!(room["items"][0]["id"], *ids.last().unwrap());
+    assert!(room["items"].as_array().unwrap().iter().all(|i| i["section"] == "All"));
+
+    // a pin whose thing is gone stays, marked
+    rusqlite::Connection::open(&cfg.db_path).unwrap().execute("DELETE FROM quests WHERE id = 5", []).unwrap();
+    let (_, room, _) = call(&app, "GET", "/api/session-room/11", &gm, Value::Null).await;
+    assert!(room["items"].as_array().unwrap().iter().any(|i| i["missing"] == true && i["kind"] == "quest"));
+
+    // copy to the next session, then take one out
+    let (status, copied, _) = call(&app, "POST", "/api/session-room/12/copy-from", &gm, json!({"from": 11})).await;
+    assert_eq!(status, StatusCode::OK, "{copied}");
+    assert_eq!(copied["copied"], 6);
+    let (_, again, _) = call(&app, "POST", "/api/session-room/12/copy-from", &gm, json!({"from": 11})).await;
+    assert_eq!(again["copied"], 1, "only the note is new again (a note is never the same note)");
+    let (status, _, _) = call(&app, "POST", "/api/session-room/12/copy-from", &gm, json!({"from": 999})).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    let (_, room, _) = call(&app, "POST", &format!("/api/session-room/11/items/{first}/delete"), &gm, json!({})).await;
+    assert!(!titles(&room).contains(&"Ironhold Vault".to_string()));
+    let (_, other, _) = call(&app, "GET", "/api/session-room/12", &gm, Value::Null).await;
+    assert!(titles(&other).contains(&"Ironhold Vault".to_string()), "the copy is its own");
+    assert_eq!(other["sessions"][0]["id"], 12, "newest first");
+}

@@ -87,7 +87,7 @@ fn now_secs() -> i64 {
     SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs() as i64).unwrap_or(0)
 }
 
-fn plain(s: &str, max: usize) -> bool {
+pub(crate) fn plain(s: &str, max: usize) -> bool {
     !s.is_empty() && s.len() <= max && s.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
 }
 
@@ -112,7 +112,7 @@ fn target_name(db: &Connection, cfg: &Config, world_id: i64, kind: &str, referen
     }
 }
 
-fn project_manifest(cfg: &Config, project: &str) -> Option<Value> {
+pub(crate) fn project_manifest(cfg: &Config, project: &str) -> Option<Value> {
     if !project.starts_with("doc_") || !plain(project, 64) {
         return None;
     }

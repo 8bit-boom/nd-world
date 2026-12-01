@@ -1,0 +1,26 @@
+// The Session Room's pure parts: grouping cards, the order sent after a drag, the keys.
+const { test } = require('node:test');
+const assert = require('node:assert/strict');
+const core = require('../../../static/js/session-room.js');
+
+const it = (id, section) => ({ id, section });
+const room = [it(1, 'Opening'), it(2, 'Scenes'), it(3, 'Opening'), it(4, ''), it(5, 'Scenes')];
+
+test('cards are grouped by section, sections in the order they first appear', () => {
+  const g = core.groupBySection(room);
+  assert.deepEqual(g.map((x) => [x.name, x.items.map((i) => i.id)]), [['Opening', [1, 3]], ['Scenes', [2, 5]], ['', [4]]]);
+  assert.deepEqual(core.drawnOrder(room).map((i) => i.id), [1, 3, 2, 5, 4]);
+});
+
+test('dragging a card puts it before another, or at the end, of any section', () => {
+  assert.deepEqual(core.moveItem(room, 5, 'Opening', 3), [it(1, 'Opening'), it(5, 'Opening'), it(3, 'Opening'), it(2, 'Scenes'), it(4, '')]);
+  assert.deepEqual(core.moveItem(room, 1, 'Scenes', null).map((x) => x.id), [3, 2, 5, 1, 4]);
+  assert.deepEqual(core.moveItem(room, 4, 'New', null).slice(-1), [it(4, 'New')], 'a new section is made');
+  assert.deepEqual(core.moveItem(room, 99, 'Opening', null).length, 5, 'an unknown card changes nothing');
+});
+
+test('result selection wraps', () => {
+  assert.equal(core.step(0, 3, -1), 2);
+  assert.equal(core.step(2, 3, 1), 0);
+  assert.equal(core.step(0, 0, 1), -1);
+});

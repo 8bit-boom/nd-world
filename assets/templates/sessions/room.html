@@ -1,0 +1,87 @@
+{% extends "base.html" %}
+{% block title %}Session Room — {{ gsession.title }}{% endblock %}
+{% block content %}
+<div id="sr-wrap" data-session="{{ gsession.id }}">
+  <header id="sr-head">
+    <h1 id="sr-title">🗝 Session Room</h1>
+    <select id="sr-sessions" aria-label="Session"></select>
+    <div id="sr-add" role="search">
+      <input type="search" id="sr-q" placeholder="Add anything…   ( / )" autocomplete="off" aria-label="Find something to add to the room" aria-controls="sr-results">
+      <input type="text" id="sr-addsec" list="sr-seclist" placeholder="to section…" maxlength="60" aria-label="Section to add to">
+      <datalist id="sr-seclist"></datalist>
+      <div id="sr-results" role="listbox" hidden></div>
+    </div>
+    <button type="button" class="sr-btn" id="sr-note" title="A loose note card">＋ Note</button>
+    <button type="button" class="sr-btn" id="sr-link" title="A shortcut to any page of this site, e.g. /tables/12">＋ Link</button>
+    <button type="button" class="sr-btn" id="sr-copy" title="Pin what another session had pinned">⧉ Copy from…</button>
+    <a class="sr-btn" id="sr-open-session" href="/sessions/{{ gsession.id }}" title="The session page: recap, facts, prep checklist">📋 Session page</a>
+    <button type="button" class="sr-btn" id="sr-dock-toggle" aria-pressed="true" title="Show or hide the viewer (Esc)">▥ Viewer</button>
+  </header>
+  <div id="sr-status" aria-live="polite"></div>
+  <div id="sr-main">
+    <div id="sr-board" aria-label="Pinned for this session"></div>
+    <aside id="sr-dock" aria-label="Viewer">
+      <div id="sr-tabs" role="tablist"></div>
+      <div id="sr-view"><p class="sr-empty">Click a card to open it here. <kbd>Alt</kbd>+<kbd>1</kbd>…<kbd>9</kbd> open the first nine. <kbd>/</kbd> adds something.</p></div>
+    </aside>
+  </div>
+</div>
+<style>
+#sr-wrap { max-width: 1900px; margin: 0 auto; padding: .7rem .9rem 1.2rem; }
+#sr-head { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem .6rem; margin-bottom: .6rem; }
+#sr-title { font-size: 1.15rem; color: var(--neon); margin: 0 .3rem 0 0; }
+#sr-head select, #sr-head input { background: var(--bg3); border: 1px solid var(--border); color: var(--text); padding: .4rem .55rem; border-radius: 5px; font-size: .85rem; }
+#sr-add { position: relative; display: flex; gap: .3rem; flex: 1 1 22rem; min-width: 14rem; }
+#sr-q { flex: 1 1 auto; min-width: 8rem; }
+#sr-addsec { width: 9.5rem; }
+#sr-results { position: absolute; z-index: 30; top: 100%; left: 0; right: 0; margin-top: .2rem; max-height: 60vh; overflow: auto; background: var(--bg2); border: 1px solid var(--neon); border-radius: 6px; box-shadow: 0 8px 28px rgba(0,0,0,.55); }
+.sr-res { display: flex; align-items: center; gap: .55rem; padding: .45rem .65rem; cursor: pointer; font-size: .85rem; }
+.sr-res[aria-selected=true], .sr-res:hover { background: var(--bg3); }
+.sr-res small { color: var(--text-dim); margin-left: auto; font-size: .72rem; }
+.sr-res-h { padding: .3rem .65rem; font-size: .68rem; text-transform: uppercase; letter-spacing: .06em; color: var(--text-dim); }
+.sr-btn { background: var(--bg3); border: 1px solid var(--border); color: var(--text); padding: .4rem .7rem; border-radius: 5px; cursor: pointer; font-size: .82rem; text-decoration: none; }
+.sr-btn:hover, .sr-btn[aria-pressed=true] { border-color: var(--neon); }
+#sr-status { min-height: 1.1rem; font-size: .8rem; color: var(--text-dim); margin-bottom: .3rem; }
+#sr-main { display: grid; grid-template-columns: minmax(280px, 5fr) minmax(0, 7fr); gap: .8rem; align-items: start; }
+#sr-main.sr-nodock { grid-template-columns: 1fr; }
+#sr-main.sr-nodock #sr-dock { display: none; }
+#sr-board { display: flex; flex-direction: column; gap: .8rem; min-width: 0; }
+.sr-sec { background: var(--bg2); border: 1px solid var(--border); border-radius: 8px; padding: .5rem .6rem .6rem; }
+.sr-sec h2 { display: flex; align-items: center; gap: .4rem; margin: 0 0 .4rem; font-size: .78rem; text-transform: uppercase; letter-spacing: .07em; color: var(--text-dim); }
+.sr-sec h2 .sr-count { border: 1px solid var(--border); border-radius: 99px; padding: 0 .4rem; font-size: .68rem; }
+.sr-cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: .45rem; min-height: 2.2rem; }
+.sr-sec.sr-over { outline: 2px dashed var(--neon); }
+.sr-card { position: relative; display: flex; flex-direction: column; gap: .15rem; padding: .5rem .55rem; background: var(--bg3); border: 1px solid var(--border); border-radius: 6px; cursor: pointer; min-width: 0; }
+.sr-card:hover, .sr-card:focus-visible { border-color: var(--neon); outline: none; }
+.sr-card.sr-active { border-color: var(--neon); box-shadow: 0 0 0 1px var(--neon) inset; }
+.sr-card.sr-dragging { opacity: .4; }
+.sr-card.sr-gone { opacity: .6; border-style: dashed; }
+.sr-card .sr-t { font-size: .88rem; font-weight: 600; overflow-wrap: anywhere; }
+.sr-card .sr-s { font-size: .72rem; color: var(--text-dim); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sr-card .sr-n { font-size: .74rem; color: var(--text); white-space: pre-wrap; overflow-wrap: anywhere; max-height: 5.4em; overflow: hidden; }
+.sr-card .sr-k { position: absolute; top: .25rem; right: .3rem; display: none; gap: .2rem; }
+.sr-card:hover .sr-k, .sr-card:focus-within .sr-k { display: flex; }
+.sr-k button, .sr-k a { background: var(--bg2); border: 1px solid var(--border); color: var(--text); border-radius: 4px; padding: 0 .35rem; font-size: .76rem; cursor: pointer; text-decoration: none; line-height: 1.4; }
+.sr-num { position: absolute; bottom: .2rem; right: .35rem; font-size: .62rem; color: var(--text-dim); }
+#sr-dock { position: sticky; top: .5rem; display: flex; flex-direction: column; height: calc(100vh - 7.5rem); min-height: 360px; background: var(--bg2); border: 1px solid var(--border); border-radius: 8px; overflow: hidden; }
+#sr-tabs { display: flex; gap: .2rem; padding: .3rem .3rem 0; overflow-x: auto; border-bottom: 1px solid var(--border); flex: 0 0 auto; }
+#sr-tabs:empty { display: none; }
+.sr-tab { display: inline-flex; align-items: center; gap: .35rem; max-width: 13rem; padding: .3rem .55rem; border: 1px solid var(--border); border-bottom: 0; border-radius: 5px 5px 0 0; background: var(--bg3); color: var(--text-dim); cursor: pointer; font-size: .78rem; white-space: nowrap; }
+.sr-tab span { overflow: hidden; text-overflow: ellipsis; }
+.sr-tab[aria-selected=true] { color: var(--text); border-color: var(--neon); background: var(--bg2); }
+.sr-tab .sr-x { border: 0; background: none; color: inherit; cursor: pointer; padding: 0 .1rem; }
+#sr-view { flex: 1 1 auto; min-height: 0; overflow: auto; padding: 0; display: flex; flex-direction: column; }
+#sr-view iframe { flex: 1 1 auto; width: 100%; border: 0; background: var(--bg); }
+.sr-empty { padding: 1.2rem; color: var(--text-dim); font-size: .85rem; }
+.sr-media { padding: 1rem; display: flex; flex-direction: column; gap: .6rem; }
+.sr-media audio, .sr-media video { width: 100%; }
+.sr-notebody { padding: 1rem; white-space: pre-wrap; overflow-wrap: anywhere; font-size: .92rem; line-height: 1.5; }
+.sr-modal { position: fixed; inset: 0; z-index: 60; display: flex; align-items: center; justify-content: center; background: rgba(0,0,0,.55); }
+.sr-modal form { width: min(30rem, 94vw); background: var(--bg2); border: 1px solid var(--neon); border-radius: 8px; padding: 1rem; display: flex; flex-direction: column; gap: .55rem; }
+.sr-modal label { display: flex; flex-direction: column; gap: .2rem; font-size: .78rem; color: var(--text-dim); }
+.sr-modal input, .sr-modal textarea, .sr-modal select { background: var(--bg3); border: 1px solid var(--border); color: var(--text); padding: .4rem .5rem; border-radius: 4px; font: inherit; }
+.sr-modal .sr-row { display: flex; gap: .5rem; justify-content: flex-end; }
+@media (max-width: 1100px) { #sr-main { grid-template-columns: 1fr; } #sr-dock { position: static; height: 75vh; } }
+</style>
+<script src="/static/js/session-room.js?v={{ asset_v('js/session-room.js') }}"></script>
+{% endblock %}
