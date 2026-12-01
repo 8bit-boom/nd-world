@@ -24,3 +24,7 @@ test('result selection wraps', () => {
   assert.equal(core.step(2, 3, 1), 0);
   assert.equal(core.step(0, 0, 1), -1);
 });
+
+test('the viewer allows a larger open-tab limit', () => {
+  assert.equal(core.MAX_VIEWER_TABS, 16);
+});

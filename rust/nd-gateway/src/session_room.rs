@@ -37,7 +37,8 @@ pub const KINDS: [&str; 12] = [
     "note",
     "link",
 ];
-const MAX_ITEMS: i64 = 400;
+const MAX_ITEMS: i64 = 1000;
+const MAX_SEARCH_RESULTS: usize = 120;
 
 enum Route {
     Current,
@@ -314,7 +315,7 @@ fn room_json(db: &Connection, cfg: &Config, wid: i64, sid: i64) -> Option<Value>
     let slug: String = db
         .query_row("SELECT slug FROM worlds WHERE id = ?1", [wid], |r| r.get(0))
         .unwrap_or_default();
-    let sessions: Vec<Value> = db.prepare("SELECT id, title, session_num, session_date FROM game_sessions WHERE world_id = ?1 ORDER BY COALESCE(session_num, 0) DESC, id DESC LIMIT 60")
+    let sessions: Vec<Value> = db.prepare("SELECT id, title, session_num, session_date FROM game_sessions WHERE world_id = ?1 ORDER BY COALESCE(session_num, 0) DESC, id DESC LIMIT 200")
         .and_then(|mut st| st.query_map([wid], |r| Ok(json!({"id": r.get::<_, i64>(0)?, "title": r.get::<_, String>(1)?, "num": r.get::<_, Option<i64>>(2)?, "date": r.get::<_, Option<String>>(3)?}))).map(|r| r.flatten().collect()))
         .unwrap_or_default();
     let items: Vec<Value> = items_of(db, sid)
@@ -414,29 +415,29 @@ fn search(db: &Connection, cfg: &Config, wid: i64, q: &str, kind: &str) -> Vec<V
         }
     };
     if want("entity") {
-        run("SELECT CAST(id AS TEXT), name, kind FROM entities WHERE world_id = ?1 AND name LIKE ?2 ESCAPE '\\' ORDER BY (name LIKE ?3 ESCAPE '\\') DESC, name LIMIT 12",
+        run("SELECT CAST(id AS TEXT), name, kind FROM entities WHERE world_id = ?1 AND name LIKE ?2 ESCAPE '\\' ORDER BY (name LIKE ?3 ESCAPE '\\') DESC, name LIMIT 25",
             "entity", "📄", "entity", params![wid, like, format!("{}%", &like[1..like.len() - 1])]);
     }
     if want("schematic") {
-        run("SELECT slug, name, 'battle map' FROM schematics WHERE world_id = ?1 AND COALESCE(is_html, 0) = 0 AND name LIKE ?2 ESCAPE '\\' ORDER BY name LIMIT 8", "schematic", "⚔", "battle map", params![wid, like]);
+        run("SELECT slug, name, 'battle map' FROM schematics WHERE world_id = ?1 AND COALESCE(is_html, 0) = 0 AND name LIKE ?2 ESCAPE '\\' ORDER BY name LIMIT 15", "schematic", "⚔", "battle map", params![wid, like]);
     }
     if want("quest") {
-        run("SELECT CAST(id AS TEXT), title, 'quest' FROM quests WHERE world_id = ?1 AND title LIKE ?2 ESCAPE '\\' ORDER BY title LIMIT 8", "quest", "🎯", "quest", params![wid, like]);
+        run("SELECT CAST(id AS TEXT), title, 'quest' FROM quests WHERE world_id = ?1 AND title LIKE ?2 ESCAPE '\\' ORDER BY title LIMIT 15", "quest", "🎯", "quest", params![wid, like]);
     }
     if want("party") {
-        run("SELECT CAST(id AS TEXT), name, 'party' FROM parties WHERE world_id = ?1 AND name LIKE ?2 ESCAPE '\\' ORDER BY name LIMIT 6", "party", "👥", "party", params![wid, like]);
+        run("SELECT CAST(id AS TEXT), name, 'party' FROM parties WHERE world_id = ?1 AND name LIKE ?2 ESCAPE '\\' ORDER BY name LIMIT 12", "party", "👥", "party", params![wid, like]);
     }
     if want("fight") {
-        run("SELECT CAST(id AS TEXT), name, 'fight' FROM combat_sessions WHERE world_id = ?1 AND is_template IS NOT 1 AND name LIKE ?2 ESCAPE '\\' ORDER BY updated_at DESC LIMIT 6", "fight", "⚔", "fight", params![wid, like]);
+        run("SELECT CAST(id AS TEXT), name, 'fight' FROM combat_sessions WHERE world_id = ?1 AND is_template IS NOT 1 AND name LIKE ?2 ESCAPE '\\' ORDER BY updated_at DESC LIMIT 12", "fight", "⚔", "fight", params![wid, like]);
     }
     if want("page") {
-        run("SELECT CAST(id AS TEXT), title, 'page' FROM page_docs WHERE world_id = ?1 AND title LIKE ?2 ESCAPE '\\' ORDER BY title LIMIT 6", "page", "📜", "page", params![wid, like]);
+        run("SELECT CAST(id AS TEXT), title, 'page' FROM page_docs WHERE world_id = ?1 AND title LIKE ?2 ESCAPE '\\' ORDER BY title LIMIT 12", "page", "📜", "page", params![wid, like]);
     }
     if want("audio") {
-        run("SELECT CAST(id AS TEXT), name, 'audio' FROM audio_clips WHERE world_id = ?1 AND name LIKE ?2 ESCAPE '\\' ORDER BY name LIMIT 6", "audio", "🎵", "audio", params![wid, like]);
+        run("SELECT CAST(id AS TEXT), name, 'audio' FROM audio_clips WHERE world_id = ?1 AND name LIKE ?2 ESCAPE '\\' ORDER BY name LIMIT 12", "audio", "🎵", "audio", params![wid, like]);
     }
     if want("video") {
-        run("SELECT CAST(id AS TEXT), name, 'video' FROM video_clips WHERE world_id = ?1 AND name LIKE ?2 ESCAPE '\\' ORDER BY name LIMIT 6", "video", "🎬", "video", params![wid, like]);
+        run("SELECT CAST(id AS TEXT), name, 'video' FROM video_clips WHERE world_id = ?1 AND name LIKE ?2 ESCAPE '\\' ORDER BY name LIMIT 12", "video", "🎬", "video", params![wid, like]);
     }
     let ql = q.to_lowercase();
     if want("map") {
@@ -471,7 +472,7 @@ fn search(db: &Connection, cfg: &Config, wid: i64, q: &str, kind: &str) -> Vec<V
             }
         }
     }
-    out.truncate(60);
+    out.truncate(MAX_SEARCH_RESULTS);
     out
 }
 
@@ -572,7 +573,7 @@ fn blocking(
                 )
                 .unwrap_or(0);
             if count >= MAX_ITEMS {
-                return detail(StatusCode::BAD_REQUEST, "The room is full (400 items)");
+                return detail(StatusCode::BAD_REQUEST, "The room is full (1000 items)");
             }
             let section = clean_section(text("section").unwrap_or(""));
             let label = clean(text("label").unwrap_or(""), 120);
