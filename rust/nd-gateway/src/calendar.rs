@@ -67,7 +67,7 @@ fn chars(s: &str, n: usize) -> String {
     s.chars().take(n).collect()
 }
 
-fn clean_color(s: &str) -> String {
+pub(crate) fn clean_color(s: &str) -> String {
     let t = nd_render::text::py_strip(s);
     let hex = t.len() > 1 && t.starts_with('#') && t[1..].chars().all(|c| c.is_ascii_hexdigit());
     if hex && (t.len() == 4 || t.len() == 7) { t.to_string() } else { String::new() }
@@ -173,10 +173,13 @@ fn moon_phase(m: &Map<String, Value>, day: i64) -> Option<Value> {
     let waxing = t < 0.5;
     let dark = ((1.0 - illum) * 100.0).round_ties_even() as i64;
     let name = opt_str(m, "name")?;
-    let color = opt_str(m, "color")?;
+    // colours are written into a style attribute: only #rgb / #rrggbb get through
+    let color = clean_color(opt_str(m, "color")?);
+    let dark_hex = clean_color(opt_str(m, "dark_color")?);
     Some(json!({
         "name": if name.is_empty() { "Moon" } else { name },
-        "color": if color.is_empty() { DEFAULT_MOON_COLOR } else { color },
+        "color": if color.is_empty() { DEFAULT_MOON_COLOR.to_string() } else { color },
+        "dark_color": dark_hex,
         "phase_name": PHASES[phase],
         "illum_pct": (illum * 100.0).round_ties_even() as i64,
         "dark_pct": dark,
@@ -425,6 +428,13 @@ pub fn calendar_view(pages: &Pages, cfg: &Config, uri: &Uri, headers: &HeaderMap
         Some(Value::Array(a)) => a.iter().map(|m| m.as_object()).collect::<Option<_>>()?,
         _ => vec![],
     };
+    let moon_list: Vec<Value> = moons.iter().enumerate().map(|(i, m)| {
+        let name = m.get("name").and_then(Value::as_str).unwrap_or("");
+        let lit = clean_color(m.get("color").and_then(Value::as_str).unwrap_or(""));
+        let lit = if lit.is_empty() { DEFAULT_MOON_COLOR.to_string() } else { lit };
+        let dark = clean_color(m.get("dark_color").and_then(Value::as_str).unwrap_or(""));
+        json!({"index": i, "name": if name.is_empty() { "Moon" } else { name }, "color": lit, "dark_color": dark})
+    }).collect();
     let hols = holidays(c, &months)?;
     let mut days = vec![];
     for i in 0..months[idx].days {
@@ -498,6 +508,7 @@ pub fn calendar_view(pages: &Pages, cfg: &Config, uri: &Uri, headers: &HeaderMap
     ins("month_idx", json!(idx), ctx);
     ins("year", json!(year), ctx);
     ins("days", Value::Array(days), ctx);
+    ins("moon_list", Value::Array(moon_list), ctx);
     ins("era_name", era_name, ctx);
     ins("days_per_week", json!(dpw), ctx);
     ins("lead_pad", json!((0..lead_pad).collect::<Vec<_>>()), ctx);

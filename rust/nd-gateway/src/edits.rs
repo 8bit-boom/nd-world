@@ -223,6 +223,7 @@ const ROUTES: &[(&str, Handler)] = &[
     ("/api/calendar/icons/{}/delete", calendar_icon_delete),
     ("/api/calendar/days/{}/icons", calendar_icon_add),
     ("/api/calendar/set-date", calendar_set_date),
+    ("/api/calendar/moon-colors", calendar_moon_colors),
     ("/boards/new", board_create),
     ("/sessions/new", session_create),
     ("/sessions/{}/edit", session_edit),
@@ -1401,6 +1402,41 @@ fn calendar_advance(c: &mut Ctx, _: &[i64]) -> Option<Response<Body>> {
     save_calendar(&c.db, wid, &config)?;
     let (y, m, d) = crate::calendar::resolve(&days, day);
     json_response(&json!({"current_day": day, "year": y, "month_idx": m, "dom": d}))
+}
+
+/// `POST /api/calendar/moon-colors`: `{moons: [{index, color?, dark_color?}]}` - the colour a moon is lit in and the colour of its dark side, from the calendar
+/// itself. Colours are `#rgb` / `#rrggbb`; `dark_color: ""` goes back to the theme's. Whoever may manage the calendar.
+fn calendar_moon_colors(c: &mut Ctx, _: &[i64]) -> Option<Response<Body>> {
+    let body = c.json()?;
+    let wid = c.world_id()?;
+    if !can_manage_calendar(c)? {
+        return None;
+    }
+    let Some(Value::Array(changes)) = body.get("moons") else { return Some(crate::ai_more::detail(StatusCode::BAD_REQUEST, "moons must be a list of {index, color, dark_color}")) };
+    let (mut config, _, _) = crate::calendar::for_write(&c.db, wid)?;
+    let moons = config.as_object_mut()?.get_mut("moons").and_then(|m| m.as_array_mut());
+    let Some(moons) = moons else { return Some(crate::ai_more::detail(StatusCode::BAD_REQUEST, "This calendar has no moons")) };
+    for ch in changes {
+        let Some(i) = ch.get("index").and_then(|v| v.as_i64()).filter(|i| *i >= 0 && (*i as usize) < moons.len()) else {
+            return Some(crate::ai_more::detail(StatusCode::BAD_REQUEST, "No such moon"));
+        };
+        let moon = moons[i as usize].as_object_mut()?;
+        for key in ["color", "dark_color"] {
+            if let Some(v) = ch.get(key) {
+                let raw = v.as_str().unwrap_or("");
+                let ok = crate::calendar::clean_color(raw);
+                if !ok.is_empty() {
+                    moon.insert(key.into(), json!(ok));
+                } else if key == "dark_color" && raw.trim().is_empty() {
+                    moon.insert(key.into(), json!(""));
+                } else {
+                    return Some(crate::ai_more::detail(StatusCode::BAD_REQUEST, "A colour is #rgb or #rrggbb"));
+                }
+            }
+        }
+    }
+    save_calendar(&c.db, wid, &config)?;
+    json_response(&json!({"ok": true, "moons": config["moons"]}))
 }
 
 fn calendar_set_date(c: &mut Ctx, _: &[i64]) -> Option<Response<Body>> {
@@ -5302,6 +5338,7 @@ fn clean_moons(raw: &Value) -> Result<Vec<Value>, PyErr> {
             "cycle_days": py_int_or(m.get("cycle_days"), 29)?.max(1),
             "offset": py_int_or(m.get("offset"), 0)?,
             "color": take_chars(&py_str_or(m.get("color"), "#cccccc")?, 16),
+            "dark_color": crate::calendar::clean_color(m.get("dark_color").and_then(|v| v.as_str()).unwrap_or("")),
         }));
     }
     Ok(out)

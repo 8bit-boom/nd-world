@@ -105,7 +105,7 @@
   .hol-row .hol-month { grid-column:1 / 3; }
 }
 .month-del { background:none; border:none; color:#c44; font-size:1.1rem; cursor:pointer; padding:0 .1rem; line-height:1; }
-.moon-row { display:grid; grid-template-columns:2fr 90px 44px 90px 32px; gap:.4rem; align-items:center; background:var(--bg2); border:1px solid var(--border); border-radius:4px; padding:.5rem .65rem; }
+.moon-row { display:grid; grid-template-columns:2fr 90px 44px 44px 90px 32px; gap:.4rem; align-items:center; background:var(--bg2); border:1px solid var(--border); border-radius:4px; padding:.5rem .65rem; }
 .moon-row input[type="text"], .moon-row input[type="number"] { background:var(--bg3); border:1px solid var(--border); color:var(--text); padding:.3rem .5rem; font-family:var(--font); font-size:.82rem; border-radius:3px; width:100%; }
 .moon-row input[type="color"] { width:100%; height:28px; background:var(--bg3); border:1px solid var(--border); border-radius:3px; padding:2px; }
 .moon-del { background:none; border:none; color:#c44; font-size:1.1rem; cursor:pointer; padding:0 .1rem; line-height:1; }
@@ -273,6 +273,7 @@ function renderMoons() {
       <input type="text" placeholder="Moon name" value="${esc(m.name||'')}" oninput="updateMoon(${i},'name',this.value)"/>
       <input type="number" min="1" placeholder="Cycle (days)" value="${m.cycle_days ?? 29}" title="How many days from one full moon to the next" oninput="updateMoon(${i},'cycle_days',this.value)"/>
       <input type="color" value="${esc(m.color || '#cccccc')}" title="Moon color" oninput="updateMoon(${i},'color',this.value)"/>
+      <input type="color" value="${esc(m.dark_color || '#1a1a2e')}" title="Dark side color (the unlit part)" oninput="updateMoon(${i},'dark_color',this.value)"/>
       <input type="number" placeholder="Offset" value="${m.offset ?? 0}" title="Shifts which day counts as a new moon — lets you line up a specific campaign day with a full moon" oninput="updateMoon(${i},'offset',this.value)"/>
       <button type="button" class="moon-del" onclick="removeMoon(${i})" title="Remove">✕</button>
     `;

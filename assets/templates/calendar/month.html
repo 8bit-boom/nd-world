@@ -15,6 +15,9 @@
       <a href="{{ '/schedule'|wq }}" style="color:var(--text-dim);font-size:.82rem;text-decoration:none" title="Plan real-world game nights: propose times, everyone votes">📅 Plan sessions</a>
       <a href="{{ '/calendar/agenda'|wq }}" style="color:var(--text-dim);font-size:.82rem;text-decoration:none">📋 Agenda</a>
       <a href="{{ nav.year|wq }}" style="color:var(--text-dim);font-size:.82rem;text-decoration:none">🗓 Year view</a>
+      {% if can_manage and moon_list %}
+      <button type="button" id="moon-colors-btn" aria-haspopup="dialog" style="background:none;border:none;color:var(--text-dim);font-size:.82rem;cursor:pointer;padding:0;font-family:inherit" title="Change the colour of the moons">🌙 Moon colors</button>
+      {% endif %}
       {% if can_manage %}
       <a href="{{ '/calendar/config'|wq }}" style="color:var(--text-dim);font-size:.82rem;text-decoration:none">⚙ Configure</a>
       {% endif %}
@@ -158,7 +161,7 @@
         {% if d.moons %}
         <span class="cal-moons">
           {% for m in d.moons %}
-          <span class="cal-moon" title="{{ m.name }}: {{ m.phase_name }} ({{ m.illum_pct }}% lit)">
+          <span class="cal-moon" title="{{ m.name }}: {{ m.phase_name }} ({{ m.illum_pct }}% lit)"{% if m.dark_color %} style="background:{{ m.dark_color }}"{% endif %}>
             <span class="cal-moon-lit" style="background:{{ m.color }};transform:translateX({{ m.lit_offset_pct }}%)"></span>
           </span>
           {% endfor %}
@@ -515,5 +518,63 @@ if (CAN_MANAGE) {
   });
 })();
 </script>
-<script src="/static/js/calendar-week.js?v={{ asset_v('js/calendar-week.js') }}"></script>
+<script src="/static/js/calendar-week.js?v={{ asset_v('js/calendar-week.js') }}">
+{% if can_manage and moon_list %}
+// ── Moon colours: the lit colour and the dark side of each moon, changed from the calendar itself ──
+(function () {
+  const MOONS = {{ moon_list | tojson }};
+  const btn = document.getElementById('moon-colors-btn');
+  if (!btn) return;
+  const gridMoons = () => document.querySelectorAll('.cal-moons');
+  function paint(i, lit, dark) {
+    gridMoons().forEach(function (box) {
+      const m = box.children[i];
+      if (!m) return;
+      m.style.background = dark || '';
+      const l = m.querySelector('.cal-moon-lit'); if (l) l.style.background = lit;
+    });
+  }
+  btn.addEventListener('click', function () {
+    const old = document.getElementById('moon-colors-pop'); if (old) { old.remove(); return; }
+    const pop = document.createElement('div');
+    pop.id = 'moon-colors-pop'; pop.setAttribute('role', 'dialog'); pop.setAttribute('aria-label', 'Moon colors');
+    pop.style.cssText = 'position:fixed;z-index:70;top:5rem;right:1rem;width:min(22rem,calc(100vw - 2rem));background:var(--bg2);border:1px solid var(--neon);border-radius:8px;padding:.8rem .9rem;box-shadow:0 10px 30px rgba(0,0,0,.6);display:flex;flex-direction:column;gap:.55rem';
+    const head = document.createElement('div'); head.style.cssText = 'display:flex;justify-content:space-between;align-items:center';
+    const t = document.createElement('strong'); t.textContent = '🌙 Moon colors';
+    const x = document.createElement('button'); x.type = 'button'; x.textContent = '✕'; x.setAttribute('aria-label', 'Close'); x.style.cssText = 'background:none;border:none;color:var(--text-dim);cursor:pointer';
+    x.addEventListener('click', () => pop.remove()); head.append(t, x); pop.appendChild(head);
+    const status = document.createElement('small'); status.style.color = 'var(--text-dim)'; status.setAttribute('aria-live', 'polite');
+    let timer = null;
+    MOONS.forEach(function (m) {
+      const row = document.createElement('div'); row.style.cssText = 'display:grid;grid-template-columns:1fr auto auto auto;gap:.5rem;align-items:center;font-size:.82rem';
+      const name = document.createElement('span'); name.textContent = m.name;
+      const mk = function (title, value) { const i = document.createElement('input'); i.type = 'color'; i.value = value; i.title = title; i.style.cssText = 'width:2.4rem;height:1.7rem;padding:1px;background:var(--bg3);border:1px solid var(--border);border-radius:3px;cursor:pointer'; return i; };
+      const lit = mk('Lit part', m.color), dark = mk('Dark side', m.dark_color || '#1a1a2e');
+      let darkSet = !!m.dark_color;
+      const reset = document.createElement('button'); reset.type = 'button'; reset.textContent = '↺'; reset.title = 'Back to the default colors'; reset.style.cssText = 'background:none;border:1px solid var(--border);color:var(--text-dim);border-radius:3px;cursor:pointer';
+      const save = function () {
+        paint(m.index, lit.value, darkSet ? dark.value : '');
+        clearTimeout(timer);
+        timer = setTimeout(async function () {
+          status.textContent = 'Saving…';
+          try {
+            const res = await fetch('/api/calendar/moon-colors', { method: 'POST', headers: { 'Content-Type': 'application/json' }, credentials: 'same-origin',
+              body: JSON.stringify({ moons: [{ index: m.index, color: lit.value, dark_color: darkSet ? dark.value : '' }] }) });
+            status.textContent = res.ok ? 'Saved.' : 'Could not save (' + res.status + ').';
+          } catch (e) { status.textContent = 'Could not save.'; }
+        }, 350);
+      };
+      lit.addEventListener('input', save);
+      dark.addEventListener('input', function () { darkSet = true; save(); });
+      reset.addEventListener('click', function () { lit.value = '#cccccc'; darkSet = false; dark.value = '#1a1a2e'; save(); });
+      row.append(name, lit, dark, reset); pop.appendChild(row);
+    });
+    const hint = document.createElement('small'); hint.style.color = 'var(--text-dim)'; hint.textContent = 'Left: the lit part of the moon. Right: its dark side (untouched = the theme\'s). The calendar settings have the same colors.';
+    pop.append(hint, status);
+    document.body.appendChild(pop);
+    document.addEventListener('keydown', function esc(e) { if (e.key === 'Escape') { pop.remove(); document.removeEventListener('keydown', esc); } });
+  });
+})();
+{% endif %}
+</script>
 {% endblock %}
