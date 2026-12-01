@@ -9,7 +9,7 @@ loose **notes** (a card with text), and **links** to any page of this site (e.g.
 **Quick access**
 * `/` or `Ctrl+K` focuses the add box; type part of a name, `↑ ↓` and `Enter` pin it (a thing already pinned just opens). Results are grouped by kind.
 * Click a card to open it in the **viewer** beside the board: pages open chrome-less (`?embed=1`, as in the cockpit) and keep their place while you
-  switch tabs (up to 8); audio and video play in the viewer; notes show their text. `↗` on a card opens it in a new tab.
+  switch tabs (up to 16); audio and video play in the viewer; notes show their text. `↗` on a card opens it in a new tab.
 * `Alt+1` … `Alt+9` open the first nine cards. `Esc` hides the viewer.
 * Drag cards to rearrange or move them between sections; ✏ on a card edits label, section and note; ✕ removes it (with Undo).
 * **⧉ Copy from…** pins what an earlier session had pinned (what is already here is skipped; notes are copied as new notes).
@@ -21,6 +21,8 @@ loose **notes** (a card with text), and **links** to any page of this site (e.g.
 * The viewer has previous/next controls, keeps its open tabs, and uses touch-sized card actions on phones.
 * Sections can collapse and stay collapsed in this browser; collapsing is UI state, not session data.
 * Copy from another session shows a preview count of pins and duplicates before copying.
+
+**Limits:** 1,000 pins per room, 16 open viewer tabs, 200 sessions in the switcher, and 120 search results.
 
 **API** (all GM): `GET /api/session-room/<sid>`, `POST …/items` `{kind, ref?, section?, label?, note?}`, `POST …/items/<iid>`, `POST …/items/<iid>/delete`,
 `POST …/order` `{order:[{id, section}]}`, `POST …/copy-from` `{from}`, `GET /api/session-room/search?q=&kind=`. A link's address must be a path of

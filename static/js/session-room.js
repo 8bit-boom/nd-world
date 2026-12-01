@@ -4,6 +4,7 @@
 // whole room again. The pure parts (grouping, the order sent after a drag, the keys) are at the top; tests/session_room.js runs them under Node.
 (function (root) {
   const UNSORTED = '';
+  const MAX_VIEWER_TABS = 16;
 
   // Cards grouped by section, sections in the order they first appear in the room's own order.
   function groupBySection(items) {
@@ -37,7 +38,7 @@
   // Next / previous index in a list of `n` results, wrapping.
   function step(i, n, dir) { return n === 0 ? -1 : (i + dir + n) % n; }
 
-  const core = { groupBySection, moveItem, drawnOrder, step };
+  const core = { groupBySection, moveItem, drawnOrder, step, MAX_VIEWER_TABS };
   if (typeof module !== 'undefined' && module.exports) module.exports = core;
   root.sessionRoomCore = core;
   if (typeof document === 'undefined') return;
@@ -172,7 +173,7 @@
     if (!it) return;
     if (!it.url && !it.media && it.kind !== 'note') { say('That one has nothing to open.'); return; }
     if (!tabs.includes(id)) tabs.push(id);
-    if (tabs.length > 8) tabs.shift();
+    if (tabs.length > MAX_VIEWER_TABS) tabs.shift();
     active = id;
     if (!dockOn) toggleDock(true);
     draw();
