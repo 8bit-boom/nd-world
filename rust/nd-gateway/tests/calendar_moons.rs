@@ -48,6 +48,12 @@ async fn the_gm_recolours_the_moons() {
     assert_eq!(status, StatusCode::OK, "{page}");
     assert!(!page.contains("red;position:fixed"), "a style cannot be smuggled in through a moon's colour");
     assert!(page.contains("id=\"moon-colors-btn\""), "the GM has the editor");
+    // the editor's script must sit in an inline <script> (a script tag with a src ignores what is written inside it)
+    let at = page.find("const MOONS").expect("the editor script is on the page");
+    let tag_start = page[..at].rfind("<script").unwrap();
+    let tag = &page[tag_start..page[tag_start..].find('>').map(|i| tag_start + i).unwrap()];
+    assert!(!tag.contains("src="), "the moon colour script is inside a script tag that has a src: {tag}");
+    if let Ok(path) = std::env::var("DUMP_CALENDAR_PAGE") { std::fs::write(path, &page).unwrap(); }
 
     // players cannot change them
     let (status, _) = send(&app, "POST", "/api/calendar/moon-colors", &player, json!({"moons": [{"index": 0, "color": "#ff0000"}]})).await;

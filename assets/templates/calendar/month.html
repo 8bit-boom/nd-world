@@ -519,7 +519,10 @@ if (CAN_MANAGE) {
 })();
 </script>
 <script src="/static/js/calendar-week.js?v={{ asset_v('js/calendar-week.js') }}">
+</script>
+
 {% if can_manage and moon_list %}
+<script>
 // ── Moon colours: the lit colour and the dark side of each moon, changed from the calendar itself ──
 (function () {
   const MOONS = {{ moon_list | tojson }};
@@ -575,6 +578,7 @@ if (CAN_MANAGE) {
     document.addEventListener('keydown', function esc(e) { if (e.key === 'Escape') { pop.remove(); document.removeEventListener('keydown', esc); } });
   });
 })();
-{% endif %}
 </script>
+{% endif %}
+
 {% endblock %}

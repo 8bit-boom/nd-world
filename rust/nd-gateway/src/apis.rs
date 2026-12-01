@@ -1624,7 +1624,7 @@ pub(crate) fn pc_foundry_doc_as(db: &rusqlite::Connection, pc: &Map<String, Valu
     let tpl = crate::sheets::pc_template(db, pc)?;
     let doc = if let Some(t) = tpl.as_ref().filter(|t| allow_custom && t.custom()) {
         let mut body = vec![format!("<h1>{}</h1>", html_escape(&title))];
-        for (section, pairs) in pc_export_sections(db, pc)? {
+        for (section, pairs) in pc_export_sections_any(db, pc) {
             body.push(format!("<h2>{}</h2><ul>{}</ul>", html_escape(&section),
                 pairs.iter().map(|(l, v)| format!("<li><strong>{}:</strong> {}</li>", html_escape(l), html_escape(v))).collect::<String>()));
         }
@@ -2040,6 +2040,86 @@ fn field_value_lines(field: &Map<String, Value>, cf: &Map<String, Value>) -> Opt
     }
     Some(vec![(label, py_scalar(&value)?)])
 }
+/// The sections of a character's .md / .pdf: the exact ones where the sheet is one this port knows to the letter, else a plain listing of everything on
+/// it (never a refusal: a character with an unusual field must still download).
+pub(crate) fn pc_export_sections_any(db: &rusqlite::Connection, pc: &Map<String, Value>) -> Vec<(String, Vec<(String, String)>)> {
+    pc_export_sections(db, pc).unwrap_or_else(|| pc_export_sections_plain(pc))
+}
+
+/// A value as a reader would write it: text as it is, numbers plainly, a list as its items, an object as "key: value" pairs.
+fn plain_value(v: &Value) -> String {
+    match v {
+        Value::Null => String::new(),
+        Value::Bool(b) => if *b { "yes".into() } else { "no".into() },
+        Value::Number(n) => n.to_string(),
+        Value::String(s) => s.trim().to_string(),
+        Value::Array(a) => a.iter().map(plain_value).filter(|t| !t.is_empty()).collect::<Vec<_>>().join(", "),
+        Value::Object(o) => {
+            // a named thing ({name, qty, notes ...}) reads as its name first
+            let name = o.get("name").or_else(|| o.get("label")).map(plain_value).unwrap_or_default();
+            let rest: Vec<String> = o.iter().filter(|(k, v)| !matches!(k.as_str(), "name" | "label" | "id" | "uid") && !v.is_null())
+                .map(|(k, v)| (k, plain_value(v))).filter(|(_, t)| !t.is_empty()).map(|(k, t)| format!("{k}: {t}")).collect();
+            match (name.is_empty(), rest.is_empty()) {
+                (true, _) => rest.join("; "),
+                (false, true) => name,
+                (false, false) => format!("{name} ({})", rest.join("; ")),
+            }
+        }
+    }
+}
+
+fn pc_export_sections_plain(pc: &Map<String, Value>) -> Vec<(String, Vec<(String, String)>)> {
+    let text = |k: &str| pc.get(k).map(plain_value).unwrap_or_default();
+    let mut sections: Vec<(String, Vec<(String, String)>)> = vec![];
+    let mut basics = vec![];
+    for (label, key) in [("Player", "player_name"), ("Race", "race"), ("Class", "char_class"), ("Level", "level"), ("XP", "xp")] {
+        let t = text(key);
+        if !t.is_empty() && t != "0" {
+            basics.push((label.to_string(), t));
+        }
+    }
+    if !basics.is_empty() {
+        sections.push(("Basics".into(), basics));
+    }
+    let (cur, max) = (pc.get("current_hp").and_then(|v| v.as_i64()), pc.get("max_hp").and_then(|v| v.as_i64()));
+    if cur.is_some() || max.is_some() {
+        sections.push(("Resources".into(), vec![("HP".into(), format!("{}/{}", cur.unwrap_or(0), max.unwrap_or(0)))]));
+    }
+    for (title, key) in [("Ability Scores", "stats_json"), ("Skills", "skills_json"), ("Currency", "currency_json"), ("Equipment", "equipment_json"), ("Feats", "feats_json"),
+                         ("Attacks", "attacks_json"), ("Cyberware", "cyberware_json"), ("Conditions", "conditions_json"), ("Custom fields", "custom_fields_json")] {
+        let Some(raw) = pc.get(key).and_then(|v| v.as_str()).filter(|s| !s.trim().is_empty()) else { continue };
+        let Ok(v) = serde_json::from_str::<Value>(raw) else { continue };
+        let mut pairs: Vec<(String, String)> = vec![];
+        match &v {
+            Value::Object(o) => for (k, x) in o {
+                let t = plain_value(x);
+                if !t.is_empty() { pairs.push((k.clone(), t)); }
+            },
+            Value::Array(a) => for (i, x) in a.iter().enumerate() {
+                let t = plain_value(x);
+                if t.is_empty() { continue; }
+                match x.as_object().and_then(|o| o.get("name").or_else(|| o.get("label"))).map(plain_value).filter(|n| !n.is_empty()) {
+                    Some(n) => pairs.push((n.clone(), t.strip_prefix(&n).map(|r| r.trim().trim_matches(|c| c == '(' || c == ')').to_string()).unwrap_or(t))),
+                    None => pairs.push((format!("{}", i + 1), t)),
+                }
+            },
+            _ => {}
+        }
+        if !pairs.is_empty() {
+            sections.push((title.into(), pairs));
+        }
+    }
+    let mut personality = vec![];
+    for (label, key) in [("Personality Traits", "personality_traits"), ("Ideals", "ideals"), ("Bonds", "bonds"), ("Flaws", "flaws"), ("Backstory", "backstory"), ("Notes", "notes")] {
+        let t = text(key);
+        if !t.is_empty() { personality.push((label.to_string(), t)); }
+    }
+    if !personality.is_empty() {
+        sections.push(("Personality".into(), personality));
+    }
+    sections
+}
+
 
 /// `_pc_export_sections`: the flat (name, [(label, value)]) summary the .md export renders
 pub(crate) fn pc_export_sections(db: &rusqlite::Connection, pc: &Map<String, Value>) -> Option<Vec<(String, Vec<(String, String)>)>> {
@@ -2257,7 +2337,7 @@ fn pc_export_pdf(cfg: &Config, uri: &Uri, headers: &HeaderMap, id: i64) -> Optio
     if !subtitle.is_empty() {
         paras.push(para(words(&subtitle, Font::Italic), 10.0, 12.0, 0.0, 12.0, false));
     }
-    for (name, pairs) in pc_export_sections(&db, &pc)? {
+    for (name, pairs) in pc_export_sections_any(&db, &pc) {
         paras.push(para(words(&name, Font::Bold), 14.0, 18.0, 12.0, 6.0, false));
         let last = pairs.len();
         for (i, (label, value)) in pairs.into_iter().enumerate() {
@@ -2315,7 +2395,7 @@ fn pc_export_md(cfg: &Config, uri: &Uri, headers: &HeaderMap, id: i64) -> Option
         lines.push(format!("*{subtitle}*"));
     }
     lines.push(String::new());
-    for (name, pairs) in pc_export_sections(&db, &pc)? {
+    for (name, pairs) in pc_export_sections_any(&db, &pc) {
         lines.push(format!("## {name}"));
         for (label, value) in pairs {
             lines.push(format!("- **{label}:** {value}"));

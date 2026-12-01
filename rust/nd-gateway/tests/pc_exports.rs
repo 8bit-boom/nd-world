@@ -45,12 +45,25 @@ async fn characters_can_be_downloaded() {
     let id: i64 = db.query_row("SELECT id FROM player_characters ORDER BY id DESC LIMIT 1", [], |r| r.get(0)).unwrap();
     drop(db);
 
-    for round in ["plain", "non-ascii"] {
+    for round in ["plain", "non-ascii", "russian", "odd"] {
     if round == "non-ascii" {
         // what real players write: an em dash, accents, a curly apostrophe, an emoji
         let db = rusqlite::Connection::open(&cfg.db_path).unwrap();
         db.execute("UPDATE player_characters SET name = ?2, backstory = ?3, notes = 'caf\u{e9}', equipment_json = '[\"Corde \u{e9}paisse\"]' WHERE id = ?1",
             rusqlite::params![id, "Zo\u{eb} O'Neil, the Brave \u{1f319}", "A quiet exile \u{2014} it\u{2019}s complicated"]).unwrap();
+    }
+    if round == "russian" {
+        let db = rusqlite::Connection::open(&cfg.db_path).unwrap();
+        db.execute("UPDATE player_characters SET name = ?2, player_name = ?3, race = ?4, char_class = ?5, backstory = ?6, notes = ?7, equipment_json = ?8, skills_json = ?9, attacks_json = ?10 WHERE id = ?1",
+            rusqlite::params![id, "\u{410}\u{43d}\u{434}\u{440}\u{435}\u{439} \u{412}\u{430}\u{43b}\u{44c}\u{435}\u{440}", "\u{41f}\u{438}\u{44f}", "\u{427}\u{435}\u{43b}\u{43e}\u{432}\u{435}\u{43a}", "\u{41e}\u{445}\u{43e}\u{442}\u{43d}\u{438}\u{43a}",
+                "\u{422}\u{438}\u{445}\u{438}\u{439} \u{438}\u{437}\u{433}\u{43d}\u{430}\u{43d}\u{43d}\u{438}\u{43a} \u{2014} \u{43f}\u{440}\u{438}\u{432}\u{435}\u{442}", "\u{417}\u{430}\u{43c}\u{435}\u{442}\u{43a}\u{430}",
+                "[\"\u{412}\u{435}\u{440}\u{435}\u{432}\u{43a}\u{430}\", \"\u{424}\u{430}\u{43a}\u{435}\u{43b}\"]", "{\"\u{421}\u{43a}\u{440}\u{44b}\u{442}\u{43d}\u{43e}\u{441}\u{442}\u{44c}\": 2}",
+                "[{\"name\": \"\u{41d}\u{43e}\u{436}\", \"damage\": \"1d4\"}]"]).unwrap();
+    }
+    if round == "odd" {
+        // data no exact builder is sure of: a list where an object belongs, fractions, Russian labels
+        let db = rusqlite::Connection::open(&cfg.db_path).unwrap();
+        db.execute("UPDATE player_characters SET custom_fields_json = '[1, 2]', stats_json = '{\"STR\": 12.5}', currency_json = '{\"\u{437}\u{43e}\u{43b}\u{43e}\u{442}\u{43e}\": 5.5}', conditions_json = '{\"x\": 1}' WHERE id = ?1", [id]).unwrap();
     }
     for (who, cookie) in [("gm", &gm), ("owner", &player)] {
         for (ext, ctype) in [("json", "json"), ("md", "markdown"), ("pdf", "pdf")] {
@@ -61,7 +74,8 @@ async fn characters_can_be_downloaded() {
             if round == "non-ascii" { assert!(disp.contains("filename*=UTF-8''Zo%C3%AB%20ONeil%20the%20Brave"), "the saved file keeps the name: {disp}"); }
             assert!(!bytes.is_empty());
             if ext == "pdf" { assert!(bytes.starts_with(b"%PDF"), "{who} a real PDF"); }
-            if ext == "json" { let v: Value = serde_json::from_slice(&bytes).unwrap(); assert!(v["name"].as_str().unwrap().starts_with("Anders de Valli") || v["name"].as_str().unwrap().starts_with("Zo")); }
+            if ext == "json" { let v: Value = serde_json::from_slice(&bytes).unwrap(); assert!(!v["name"].as_str().unwrap().is_empty()); }
+            if ext == "md" && round == "odd" { let t = String::from_utf8_lossy(&bytes).to_string(); assert!(t.contains("## Custom fields") && t.contains("5.5"), "the plain listing has the data: {t}"); }
             if ext == "md" { assert!(String::from_utf8_lossy(&bytes).starts_with("# ")); }
             let _ = ctype;
         }
