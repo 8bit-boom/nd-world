@@ -295,7 +295,7 @@ fn describe_item(sig: &Sig, label: usize) -> String {
 fn build_prompt(sigs: &[Sig], style: &str, world_name: &str, about: &str, entity: &str) -> String {
     let mut all = vec![];
     if !entity.is_empty() {
-        all.push(format!("{entity}\nName each item for what THIS page says it is: use the page's own names and terms."));
+        all.push(format!("{entity}\nName each item for what it shows or is, in the page's own names and terms (its people, places, things). Give every item its own distinct name. If a picture is attached, what it actually shows decides which of the page's terms apply; never name a picture only after the page itself."));
         all.push(String::new());
     }
     if !world_name.is_empty() {
@@ -477,6 +477,14 @@ fn gather_all(cfg: &Config, db: &rusqlite::Connection, wid: i64, items: &[Value]
             Some(mut s) => {
                 if let Some(e) = entity {
                     s.page = page_note(db, e, &page_sources, &s);
+                    // on a page, a picture's name is the caption it is kept under (the gallery name is only where the file came from)
+                    if s.kind == "image" {
+                        let url = s.url.clone().unwrap_or_default();
+                        let kept = crate::entity_media::load_pictures(e.get("media_images_json").and_then(|v| v.as_str())).unwrap_or_default();
+                        if let Some(c) = kept.iter().find(|p| p["url"].as_str() == Some(url.as_str())).and_then(|p| p["caption"].as_str()) {
+                            s.name = c.to_string();
+                        }
+                    }
                 }
                 sigs.push(s)
             }

@@ -464,7 +464,7 @@
     const opts = el('div', '');
     opts.style.cssText = 'display:flex;flex-wrap:wrap;gap:.9rem;align-items:center';
     const mk = (label, checked, title) => { const l = el('label', 'em-check'); const c = document.createElement('input'); c.type = 'checkbox'; c.checked = checked; c.style.width = 'auto'; l.append(c, ' ' + label); if (title) l.title = title; opts.appendChild(l); return c; };
-    const pics = mk('Look at the pictures', false, 'Needs a vision model; slower');
+    const pics = mk('Look at the pictures (best results; needs a vision model)', true, 'The model sees each picture and names it with the words this page uses. Untick if your model cannot see images.');
     const listen = mk('Listen to audio that has no transcript', false, 'Short clips only');
     const style = document.createElement('select');
     [['descriptive', 'Plain, descriptive'], ['short', 'Very short'], ['lore', 'Fits the setting'], ['sfx', 'Sound effects & ambience'], ['music', 'Music: Artist - Title']].forEach(([v, t]) => { const o = document.createElement('option'); o.value = v; o.textContent = t; style.appendChild(o); });
