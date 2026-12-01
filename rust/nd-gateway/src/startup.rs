@@ -48,6 +48,8 @@ fn run_schema(db: &rusqlite::Connection) -> Option<()> {
     ensure_direct_interactions(db).ok()?;
     ensure_map_events(db).ok()?;
     ensure_entity_map_links(db).ok()?;
+    ensure_entity_media_meta(db).ok()?;
+    ensure_session_room(db).ok()?;
     ensure_cartographer_links(db).ok()?;
     ensure_cartographer_object_bindings(db).ok()?;
     ensure_cartographer_publications(db).ok()?;
@@ -360,6 +362,43 @@ pub(crate) fn ensure_entity_map_links(db: &rusqlite::Connection) -> Result<bool,
             PRIMARY KEY (entity_id, kind, ref, floor_id)
         );
         CREATE INDEX IF NOT EXISTS ix_entity_map_links_ref ON entity_map_links(world_id, kind, ref);",
+    ).map_err(|e| e.to_string())?;
+    Ok(before == 0)
+}
+
+/// The Media tab's own filing: a folder and tags for each picture / clip kept on an entity (`entity_media_meta`), and the Session Room's items.
+pub(crate) fn ensure_entity_media_meta(db: &rusqlite::Connection) -> Result<bool, String> {
+    let before: i64 = db.query_row("SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name = 'entity_media_meta'", [], |r| r.get(0)).map_err(|e| e.to_string())?;
+    db.execute_batch(
+        "CREATE TABLE IF NOT EXISTS entity_media_meta (
+            entity_id INTEGER NOT NULL,
+            kind TEXT NOT NULL,
+            ref TEXT NOT NULL,
+            folder TEXT NOT NULL DEFAULT '',
+            tags TEXT NOT NULL DEFAULT '',
+            PRIMARY KEY (entity_id, kind, ref)
+        );",
+    ).map_err(|e| e.to_string())?;
+    Ok(before == 0)
+}
+
+/// The Session Room: what the GM has pinned for one game session.
+pub(crate) fn ensure_session_room(db: &rusqlite::Connection) -> Result<bool, String> {
+    let before: i64 = db.query_row("SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name = 'session_room_items'", [], |r| r.get(0)).map_err(|e| e.to_string())?;
+    db.execute_batch(
+        "CREATE TABLE IF NOT EXISTS session_room_items (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            world_id INTEGER NOT NULL,
+            game_session_id INTEGER NOT NULL,
+            kind TEXT NOT NULL,
+            ref TEXT NOT NULL DEFAULT '',
+            section TEXT NOT NULL DEFAULT '',
+            label TEXT NOT NULL DEFAULT '',
+            note TEXT NOT NULL DEFAULT '',
+            sort INTEGER NOT NULL DEFAULT 0,
+            created_at INTEGER NOT NULL DEFAULT 0
+        );
+        CREATE INDEX IF NOT EXISTS ix_session_room_items_session ON session_room_items(game_session_id, section, sort);",
     ).map_err(|e| e.to_string())?;
     Ok(before == 0)
 }
@@ -975,6 +1014,16 @@ pub(crate) fn heal_schema(db: &rusqlite::Connection) -> Result<Vec<String>, Stri
     }
     match ensure_entity_map_links(db) {
         Ok(true) => done.push("created table entity_map_links".into()),
+        Ok(false) => {}
+        Err(e) => return Err(e),
+    }
+    match ensure_entity_media_meta(db) {
+        Ok(true) => done.push("created table entity_media_meta".into()),
+        Ok(false) => {}
+        Err(e) => return Err(e),
+    }
+    match ensure_session_room(db) {
+        Ok(true) => done.push("created table session_room_items".into()),
         Ok(false) => {}
         Err(e) => return Err(e),
     }

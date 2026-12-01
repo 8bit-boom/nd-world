@@ -158,7 +158,9 @@ fn video_dict(c: &Map<String, Value>) -> Value {
 /// `media_tab`: what the entity page's Media tab is given
 pub fn media_tab(db: &Connection, entity: &Map<String, Value>, body: &str, note_texts: &[String], gm: bool) -> Option<Value> {
     let (id, wid) = (entity["id"].as_i64()?, entity["world_id"].as_i64()?);
-    Some(json!({"pictures": page_pictures(entity, body, note_texts, gm)?, "audio": attached(db, "audio_clips", id, wid, gm)?, "video": attached(db, "video_clips", id, wid, gm)?}))
+    let mut tab = json!({"pictures": page_pictures(entity, body, note_texts, gm)?, "audio": attached(db, "audio_clips", id, wid, gm)?, "video": attached(db, "video_clips", id, wid, gm)?});
+    crate::entity_media_meta::decorate(db, id, &mut tab);
+    Some(tab)
 }
 
 /// `_state(db, request, world, entity, libraries)`: what is on the tab (everything for a GM, what players may see for an assistant), and with
@@ -174,6 +176,11 @@ pub fn state(db: &Connection, entity: &Map<String, Value>, gm: bool, libraries: 
     out.insert("audio".into(), Value::Array(audio.iter().map(|c| audio_dict(c)).collect()));
     out.insert("video".into(), Value::Array(video.iter().map(|c| video_dict(c)).collect()));
     out.insert("max_pictures".into(), json!(MAX_PICTURES));
+    {
+        let mut tab = Value::Object(out.clone());
+        crate::entity_media_meta::decorate(db, id, &mut tab);
+        if let Value::Object(o) = tab { out = o; }
+    }
     if !libraries {
         return Some(Value::Object(out));
     }

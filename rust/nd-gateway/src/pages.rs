@@ -136,6 +136,11 @@ pub fn render_with(pages: &Pages, template: &str, ctx: serde_json::Map<String, s
         Ok(p) => p,
         Err(e) => {
             eprintln!("nd-gateway: {template}: {e:#}");
+            let mut source = std::error::Error::source(&e);
+            while let Some(cause) = source {
+                eprintln!("nd-gateway:   caused by: {cause:#}");
+                source = cause.source();
+            }
             return None;
         }
     };

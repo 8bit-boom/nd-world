@@ -416,6 +416,7 @@ const ROUTES: &[(&str, Handler)] = &[
     ("/entity/{}/notes/{}/edit", note_edit),
     ("/api/entity/{}/media/attach", em_attach),
     ("/api/entity/{}/media/collect", em_collect),
+    ("/api/entity/{}/media/organize", em_organize),
     ("/api/entity/{}/media/upload/complete", em_complete),
 ];
 
@@ -20291,6 +20292,53 @@ fn em_collect(c: &mut Ctx, ids: &[i64]) -> Option<Response<Body>> {
     out.insert("skipped".into(), Value::Array(skipped));
     out.insert("state".into(), crate::entity_media::state(&c.db, &fresh, c.p.is_gm, false)?);
     json_response(&Value::Object(out))
+}
+
+/// `POST /api/entity/<id>/media/organize`: `{items: [{kind, ref}], folder?, set_tags?, add_tags?, remove_tags?}` - file pictures, audio and video of the
+/// Media tab: a folder (`""` takes them out of any; `/` nests) and tags (replaced, added to, removed from). Only items that are on this entity are touched.
+fn em_organize(c: &mut Ctx, ids: &[i64]) -> Option<Response<Body>> {
+    use crate::entity_media_meta as emm;
+    let entity = em_entity(c, ids[0])?;
+    let eid = ids[0];
+    let b = sm_body(c)?;
+    let Some(Value::Array(list)) = b.get("items") else { return em_bad("items must be a list of {kind, ref}") };
+    if list.is_empty() || list.len() > 500 {
+        return em_bad("Choose between 1 and 500 items");
+    }
+    let change = emm::Change {
+        folder: match b.get("folder") { None | Some(Value::Null) => None, Some(Value::String(f)) => Some(emm::clean_folder(f)), _ => return em_bad("folder must be text") },
+        set_tags: b.get("set_tags").map(emm::clean_tags),
+        add_tags: b.get("add_tags").map(emm::clean_tags).unwrap_or_default(),
+        remove_tags: b.get("remove_tags").map(emm::clean_tags).unwrap_or_default(),
+    };
+    if change.folder.is_none() && change.set_tags.is_none() && change.add_tags.is_empty() && change.remove_tags.is_empty() {
+        return em_bad("Nothing to change: send folder and/or tags");
+    }
+    let kept = crate::entity_media::load_pictures(entity.get("media_images_json").and_then(|v| v.as_str()))?;
+    let meta = emm::load(&c.db, eid);
+    let mut done = 0;
+    for it in list {
+        let (Some(kind), Some(r)) = (it.get("kind").and_then(Value::as_str), it.get("ref").and_then(|r| match r { Value::String(s) => Some(s.clone()), Value::Number(n) => Some(n.to_string()), _ => None })) else { continue };
+        let on_entity = match kind {
+            "image" => kept.iter().any(|p| p["uid"].as_str() == Some(r.as_str())),
+            "audio" | "video" => {
+                let table = if kind == "audio" { "audio_clips" } else { "video_clips" };
+                r.parse::<i64>().ok().is_some_and(|cid| c.db.query_row(&format!("SELECT 1 FROM {table} WHERE id = ?1 AND entity_id = ?2"), [cid, eid], |_| Ok(())).is_ok())
+            }
+            _ => false,
+        };
+        if !on_entity {
+            continue;
+        }
+        let (f0, t0) = meta.get(&(kind.to_string(), r.clone())).cloned().unwrap_or_default();
+        let (f, t) = emm::apply(&change, &f0, &t0);
+        emm::store(&c.db, eid, kind, &r, &f, &t)?;
+        done += 1;
+    }
+    let fresh = row(&c.db, "SELECT * FROM entities WHERE id = ?1", eid)?;
+    let mut state = crate::entity_media::state(&c.db, &fresh, c.p.is_gm, false)?;
+    state["changed"] = json!(done);
+    json_response(&state)
 }
 
 /// Where a file for the tab comes from: the request's own file part, or the parts of a chunked upload

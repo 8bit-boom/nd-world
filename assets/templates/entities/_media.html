@@ -28,22 +28,53 @@
   </div>
   {% endif %}
 
+  {% if pictures or audio or video %}
+  <div class="em-filter" id="em-filter" role="search" aria-label="Filter this entity's media">
+    <input type="search" id="em-q" placeholder="Filter by name, tag or folder…" aria-label="Filter media" autocomplete="off">
+    <span class="em-types" role="group" aria-label="Type">
+      <button type="button" data-em-type-btn="" aria-pressed="true">All</button>
+      <button type="button" data-em-type-btn="image" aria-pressed="false" title="Pictures">🖼</button>
+      <button type="button" data-em-type-btn="audio" aria-pressed="false" title="Audio">🎵</button>
+      <button type="button" data-em-type-btn="video" aria-pressed="false" title="Video">🎬</button>
+    </span>
+    <select id="em-folder" aria-label="Folder"><option value="">All folders</option></select>
+    {% if manage %}<select id="em-vis" aria-label="Who can see it"><option value="">Everyone / GM only</option><option value="players">Players can see</option><option value="gm">GM only</option></select>{% endif %}
+    <span class="em-shown" id="em-shown" aria-live="polite"></span>
+    <button type="button" class="en-btn" id="em-clear" hidden>Clear filters</button>
+    <div class="em-tagbar" id="em-tagbar" aria-label="Tags"></div>
+  </div>
+  {% if manage %}
+  <div class="em-bulk" id="em-bulk" hidden>
+    <b id="em-bulk-n"></b>
+    <button type="button" class="en-btn" data-em-bulk="folder">📁 Folder…</button>
+    <button type="button" class="en-btn" data-em-bulk="addtag">＋ Tag…</button>
+    <button type="button" class="en-btn" data-em-bulk="removetag">− Tag…</button>
+    <button type="button" class="en-btn" data-em-bulk="show">Players can see</button>
+    <button type="button" class="en-btn" data-em-bulk="hide">GM only</button>
+    <button type="button" class="en-btn" data-em-bulk="all">Select all shown</button>
+    <button type="button" class="en-btn" data-em-bulk="none">Clear</button>
+  </div>
+  {% endif %}
+  {% endif %}
+
   <div class="em-group" id="em-pictures" data-em-group="pictures">
     <h3>🖼 Pictures <span class="em-count" data-em-count>{{ pictures|length }}</span></h3>
     {% if pictures %}
     <div class="em-grid" data-em-items>
       {% for p in pictures %}
-      <figure class="em-item em-pic{% if not p.visible %} em-hidden{% endif %}" data-em-key="{% if p.kept %}pic:{{ p.uid }}{% else %}url:{{ p.url }}{% endif %}"{% if not p.visible %} data-em-hidden="1"{% endif %}>
+      <figure class="em-item em-pic{% if not p.visible %} em-hidden{% endif %}" data-em-key="{% if p.kept %}pic:{{ p.uid }}{% else %}url:{{ p.url }}{% endif %}" data-em-type="image" data-em-folder="{{ p.folder or '' }}" data-em-tags="{{ (p.tags or [])|join('|') }}"{% if not p.visible %} data-em-hidden="1"{% endif %}>
         {# The box is small: the thumbnail, and the original only in the lightbox. #}
         <img src="{{ p.url|thumb }}" data-full="{{ p.url }}" alt="{{ p.caption or entity.name }}" loading="lazy" onclick="openLightbox(this.dataset.full || this.src, this.alt)">
         <figcaption>
-          <span class="em-caption">{{ p.caption }}</span>
+          <span class="em-caption">{% if manage and p.kept %}<input type="checkbox" class="em-sel" data-em-sel aria-label="Select" style="width:auto;margin-right:.3rem">{% endif %}{{ p.caption }}</span>
+          {% if p.folder or p.tags %}<span class="em-filing">{% if p.folder %}<span class="em-folder-chip" title="Folder">📁 {{ p.folder }}</span>{% endif %}{% for t in (p.tags or []) %}<span class="em-tag" data-em-tag="{{ t }}">#{{ t }}</span>{% endfor %}</span>{% endif %}
           {% if p.label %}<span class="em-where">{{ p.label }}</span>{% endif %}
           {% if not p.visible %}<span class="em-badge">GM only</span>{% endif %}
           {% if manage and p.kept %}
           <span class="em-ctrl">
             <label class="em-switch" title="Players can see it on this page"><input type="checkbox" data-em-act="visibility" style="width:auto"{% if p.visible %} checked{% endif %}> players can see</label>
             <button type="button" class="en-btn" data-em-act="rename" title="Caption" aria-label="Caption">✏</button>
+            <button type="button" class="en-btn" data-em-act="organize" title="Folder and tags" aria-label="Folder and tags">🏷</button>
             <button type="button" class="en-btn en-btn-del" data-em-act="remove" title="Take it off this entity — the picture stays in the gallery" aria-label="Remove">✕</button>
           </span>
           {% endif %}
@@ -60,15 +91,18 @@
     {% if audio or manage %}<h3>🎵 Audio <span class="em-count" data-em-count>{{ audio|length }}</span></h3>{% endif %}
     <div class="em-list" data-em-items>
       {% for c in audio %}
-      <div class="em-item em-clip{% if not c.visible_to_players %} em-hidden{% endif %}" data-em-key="aud:{{ c.id }}"{% if not c.visible_to_players %} data-em-hidden="1"{% endif %}>
+      <div class="em-item em-clip{% if not c.visible_to_players %} em-hidden{% endif %}" data-em-key="aud:{{ c.id }}" data-em-type="audio" data-em-folder="{{ c.folder or '' }}" data-em-tags="{{ (c.tags or [])|join('|') }}"{% if not c.visible_to_players %} data-em-hidden="1"{% endif %}>
         <div class="em-head">
+          {% if manage %}<input type="checkbox" class="em-sel" data-em-sel aria-label="Select" style="width:auto">{% endif %}
           <strong class="em-caption">🎵 {{ c.name }}</strong>
+          {% if c.folder or c.tags %}<span class="em-filing">{% if c.folder %}<span class="em-folder-chip" title="Folder">📁 {{ c.folder }}</span>{% endif %}{% for t in (c.tags or []) %}<span class="em-tag" data-em-tag="{{ t }}">#{{ t }}</span>{% endfor %}</span>{% endif %}
           {% if not c.visible_to_players %}<span class="em-badge">GM only</span>{% endif %}
           {% if manage %}
           <span class="em-ctrl">
             {% if c.visible_to_players %}<button type="button" class="en-btn" data-em-act="play" title="Play it for the players now (the same as in the Audio library)">▶ for the table</button>{% endif %}
             <label class="em-switch" title="Players can hear it on this page (the same switch as in the Audio library)"><input type="checkbox" data-em-act="visibility" style="width:auto"{% if c.visible_to_players %} checked{% endif %}> players can hear</label>
             <button type="button" class="en-btn" data-em-act="rename" title="Name" aria-label="Name">✏</button>
+            <button type="button" class="en-btn" data-em-act="organize" title="Folder and tags" aria-label="Folder and tags">🏷</button>
             <button type="button" class="en-btn en-btn-del" data-em-act="remove" title="Take it off this entity — the clip stays in the Audio library" aria-label="Remove">✕</button>
           </span>
           {% endif %}
@@ -87,14 +121,17 @@
     {% if video or manage %}<h3>🎬 Video <span class="em-count" data-em-count>{{ video|length }}</span></h3>{% endif %}
     <div class="em-list" data-em-items>
       {% for v in video %}
-      <div class="em-item em-clip{% if not v.visible_to_players %} em-hidden{% endif %}" data-em-key="vid:{{ v.id }}"{% if not v.visible_to_players %} data-em-hidden="1"{% endif %}>
+      <div class="em-item em-clip{% if not v.visible_to_players %} em-hidden{% endif %}" data-em-key="vid:{{ v.id }}" data-em-type="video" data-em-folder="{{ v.folder or '' }}" data-em-tags="{{ (v.tags or [])|join('|') }}"{% if not v.visible_to_players %} data-em-hidden="1"{% endif %}>
         <div class="em-head">
+          {% if manage %}<input type="checkbox" class="em-sel" data-em-sel aria-label="Select" style="width:auto">{% endif %}
           <strong class="em-caption">🎬 {{ v.name }}</strong>
+          {% if v.folder or v.tags %}<span class="em-filing">{% if v.folder %}<span class="em-folder-chip" title="Folder">📁 {{ v.folder }}</span>{% endif %}{% for t in (v.tags or []) %}<span class="em-tag" data-em-tag="{{ t }}">#{{ t }}</span>{% endfor %}</span>{% endif %}
           {% if not v.visible_to_players %}<span class="em-badge">GM only</span>{% endif %}
           {% if manage %}
           <span class="em-ctrl">
             <label class="em-switch" title="Players can watch it on this page (the same switch as in the Video library)"><input type="checkbox" data-em-act="visibility" style="width:auto"{% if v.visible_to_players %} checked{% endif %}> players can watch</label>
             <button type="button" class="en-btn" data-em-act="rename" title="Name" aria-label="Name">✏</button>
+            <button type="button" class="en-btn" data-em-act="organize" title="Folder and tags" aria-label="Folder and tags">🏷</button>
             <button type="button" class="en-btn en-btn-del" data-em-act="remove" title="Take it off this entity — the video stays in the Video library" aria-label="Remove">✕</button>
           </span>
           {% endif %}
@@ -137,6 +174,23 @@
 .em-clip .em-ctrl { display: inline-flex; align-items: center; gap: .4rem; flex-wrap: wrap; margin-left: auto; }
 .em-text summary { cursor: pointer; font-size: .76rem; color: var(--text-dim); margin-top: .3rem; }
 .em-text pre { white-space: pre-wrap; word-break: break-word; font-family: var(--font); font-size: .82rem; margin: .3rem 0 0; color: var(--text-dim); background: var(--bg3); border: 1px solid var(--border); border-radius: 4px; padding: .5rem .6rem; max-height: 240px; overflow: auto; }
+.em-filter { display: flex; flex-wrap: wrap; align-items: center; gap: .45rem .6rem; margin: .8rem 0 .2rem; padding: .5rem .6rem; background: var(--bg2); border: 1px solid var(--border); border-radius: 6px; font-size: .8rem; }
+.em-filter input[type=search] { flex: 1 1 12rem; min-width: 9rem; background: var(--bg3); border: 1px solid var(--border); color: var(--text); padding: .3rem .5rem; border-radius: 4px; }
+.em-filter select { background: var(--bg3); border: 1px solid var(--border); color: var(--text); padding: .3rem .4rem; border-radius: 4px; max-width: 14rem; }
+.em-types button { background: var(--bg3); border: 1px solid var(--border); color: var(--text-dim); padding: .25rem .55rem; cursor: pointer; }
+.em-types button:first-child { border-radius: 4px 0 0 4px; } .em-types button:last-child { border-radius: 0 4px 4px 0; }
+.em-types button[aria-pressed=true] { background: var(--neon); color: #000; border-color: var(--neon); }
+.em-shown { color: var(--text-dim); font-size: .74rem; }
+.em-tagbar { flex-basis: 100%; display: flex; flex-wrap: wrap; gap: .3rem; }
+.em-tagbar:empty { display: none; }
+.em-tag { display: inline-block; font-size: .68rem; padding: .05rem .4rem; border: 1px solid var(--border); border-radius: 99px; color: var(--text-dim); }
+.em-tagbar .em-tag { cursor: pointer; font-size: .72rem; padding: .12rem .5rem; background: var(--bg3); }
+.em-tag[aria-pressed=true] { background: var(--neon); color: #000; border-color: var(--neon); }
+.em-filing { display: flex; flex-wrap: wrap; gap: .25rem; }
+.em-folder-chip { font-size: .68rem; color: var(--text-dim); }
+.em-bulk { position: sticky; top: 0; z-index: 5; display: flex; flex-wrap: wrap; align-items: center; gap: .4rem; margin: .4rem 0; padding: .45rem .6rem; background: var(--bg3); border: 1px solid var(--neon); border-radius: 6px; font-size: .8rem; }
+.em-item[data-em-filtered-out] { display: none !important; }
+.em-item.em-selected { outline: 2px solid var(--neon); }
 @media (max-width: 720px) { .em-grid { grid-template-columns: repeat(auto-fill, minmax(118px, 1fr)); } }
 /* the picker ("Choose from this world", static/js/entity-media.js) */
 .emp { position: fixed; inset: 0; z-index: 1200; display: flex; align-items: center; justify-content: center; background: rgba(0,0,0,.65); }

@@ -88,7 +88,7 @@
   const post = (url, body) => call(url, body === undefined ? { method: 'POST' } : { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
 
   // What a change comes to in the item's own markup: hidden or not, its caption, its controls (not what the browser changed in it since)
-  const signature = (item) => [item.hasAttribute('data-em-hidden') ? '1' : '', (item.querySelector('.em-caption') || {}).textContent, (item.querySelector('.em-ctrl') || {}).innerHTML].join('\u0001');
+  const signature = (item) => [item.hasAttribute('data-em-hidden') ? '1' : '', item.getAttribute('data-em-folder'), item.getAttribute('data-em-tags'), (item.querySelector('.em-caption') || {}).textContent, (item.querySelector('.em-ctrl') || {}).innerHTML].join('\u0001');
 
   // Make the live tab the one the server renders now
   async function refresh() {
@@ -156,6 +156,14 @@
       const next = prompt(t.kind === 'image' ? 'Caption' : 'Name', current);
       if (next === null || next.trim() === current.trim()) return;
       act(() => post(part + '/rename', { name: next }), 'Renamed.');
+    } else if (btn.getAttribute('data-em-act') === 'organize') {
+      const folder0 = t.item.getAttribute('data-em-folder') || '';
+      const tags0 = (t.item.getAttribute('data-em-tags') || '').split('|').filter(Boolean).join(', ');
+      const f = prompt('Folder (use / to nest, e.g. Maps/Handouts; empty = none)', folder0);
+      if (f === null) return;
+      const g = prompt('Tags (comma separated)', tags0);
+      if (g === null) return;
+      act(() => post(BASE + '/organize', { items: [{ kind: t.kind, ref: t.ref }], folder: f, set_tags: g }), 'Filed.');
     } else if (btn.getAttribute('data-em-act') === 'remove') {
       if (!confirm(t.kind === 'image' ? 'Take this picture off the entity? It stays in the gallery.' : 'Take this off the entity? It stays in its library.')) return;
       act(() => post(part + '/remove'), '');
@@ -370,6 +378,43 @@
     q.focus();
   }
   document.getElementById('em-pick').addEventListener('click', openPicker);
+
+  // ── Select several items and file or share them together ──
+  const bulk = document.getElementById('em-bulk');
+  const selected = () => Array.from(section.querySelectorAll('.em-item[data-em-key] .em-sel:checked')).map((b) => targetOf(b)).filter((t) => t && t.kind);
+  const shownItems = () => Array.from(section.querySelectorAll('.em-item[data-em-key]:not([data-em-filtered-out])'));
+  function syncBulk() {
+    if (!bulk) return;
+    section.querySelectorAll('.em-item').forEach((i) => i.classList.toggle('em-selected', !!(i.querySelector('.em-sel') || {}).checked));
+    const n = selected().length;
+    bulk.hidden = n === 0;
+    const label = document.getElementById('em-bulk-n');
+    if (label) label.textContent = n + ' selected';
+  }
+  if (bulk) {
+    section.addEventListener('change', (e) => { if (e.target.closest('[data-em-sel]')) syncBulk(); });
+    section.addEventListener('nd-media-change', syncBulk);
+    bulk.addEventListener('click', (e) => {
+      const b = e.target.closest('[data-em-bulk]');
+      if (!b) return;
+      const what = b.getAttribute('data-em-bulk');
+      if (what === 'none') { section.querySelectorAll('.em-sel').forEach((c) => { c.checked = false; }); syncBulk(); return; }
+      if (what === 'all') { shownItems().forEach((i) => { const c = i.querySelector('.em-sel'); if (c) c.checked = true; }); syncBulk(); return; }
+      const items = selected().map((t) => ({ kind: t.kind, ref: t.ref }));
+      if (!items.length) return;
+      if (what === 'folder') {
+        const f = prompt('Move ' + items.length + ' item(s) to folder (use / to nest; empty = take out of its folder)', '');
+        if (f === null) return;
+        act(() => post(BASE + '/organize', { items, folder: f }), 'Moved to the folder.');
+      } else if (what === 'addtag' || what === 'removetag') {
+        const g = prompt((what === 'addtag' ? 'Add' : 'Remove') + ' tag(s) on ' + items.length + ' item(s) — comma separated', '');
+        if (!g || !g.trim()) return;
+        act(() => post(BASE + '/organize', Object.assign({ items }, what === 'addtag' ? { add_tags: g } : { remove_tags: g })), what === 'addtag' ? 'Tagged.' : 'Tag removed.');
+      } else if (what === 'show' || what === 'hide') {
+        act(async () => { for (const t of selected()) await post(BASE + '/' + t.kind + '/' + encodeURIComponent(t.ref) + '/visibility', { visible_to_players: what === 'show' }); }, what === 'show' ? 'Players can see them.' : 'Hidden from players.');
+      }
+    });
+  }
 
   // ── Move the media written in the overview and the notes onto the tab ──
   const collectBtn = document.getElementById('em-collect');
