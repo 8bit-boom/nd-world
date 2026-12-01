@@ -1390,12 +1390,23 @@ pub(crate) fn py_json_or(text: Option<&str>, default: &str) -> Option<Value> {
 /// `_safe_export_filename`'s filter: an ASCII name (Python's Unicode-aware `isalnum` keeps more; a name with any of
 /// that stays Python's, file name included)
 fn export_name(name: Option<&str>) -> Option<String> {
+    // `_safe_export_filename`: letters and digits of any alphabet, space, `-` and `_` stay; everything else (apostrophes, commas, emoji ...) goes
     let raw = name.filter(|s| !s.is_empty()).unwrap_or("character");
-    if !raw.chars().all(|c| c.is_ascii_alphanumeric() || c == ' ' || c == '-' || c == '_') {
-        return None;
+    let filtered: String = raw.chars().filter(|c| c.is_alphanumeric() || *c == ' ' || *c == '-' || *c == '_').collect();
+    Some(if filtered.trim().is_empty() { "character".to_string() } else { filtered })
+}
+
+/// The `Content-Disposition` of a download named `<name>.<ext>`: an ASCII `filename` every browser takes and, when the name has other letters
+/// (accents, other alphabets), the real one as `filename*` (RFC 5987), so the saved file keeps the character's name.
+fn attachment_header(name: &str, ext: &str) -> Option<axum::http::HeaderValue> {
+    let ascii: String = name.chars().filter(|c| c.is_ascii_alphanumeric() || *c == ' ' || *c == '-' || *c == '_').collect();
+    let ascii = if ascii.trim().is_empty() { "character".to_string() } else { ascii };
+    let mut v = format!("attachment; filename=\"{ascii}.{ext}\"");
+    if ascii != name {
+        let enc = percent_encoding::utf8_percent_encode(&format!("{name}.{ext}"), percent_encoding::NON_ALPHANUMERIC).to_string();
+        v.push_str(&format!("; filename*=UTF-8''{enc}"));
     }
-    let filtered: String = raw.chars().filter(|c| c.is_ascii_alphanumeric() || *c == ' ' || *c == '-' || *c == '_').collect();
-    Some(if filtered.is_empty() { "character".to_string() } else { filtered })
+    v.parse().ok()
 }
 
 /// `_can_view_character` (app/routers/characters.py): the GM, the owner, or a member of the character's own world while it
@@ -1551,7 +1562,7 @@ fn pc_export_json(cfg: &Config, uri: &Uri, headers: &HeaderMap, id: i64) -> Opti
     let fname = export_name(pc.get("name").and_then(|v| v.as_str()))?;
     let body = nd_render::py_dumps_indent_as(&Value::Object(out), 2, false);
     let mut r = crate::edits::json_response_raw(&body, "application/json")?;
-    if let Ok(v) = format!("attachment; filename=\"{fname}.json\"").parse() {
+    if let Some(v) = attachment_header(&fname, "json") {
         r.headers_mut().insert("content-disposition", v);
     }
     Some(r)
@@ -1716,7 +1727,7 @@ fn pc_export_foundry(cfg: &Config, uri: &Uri, headers: &HeaderMap, id: i64) -> O
     let fname = export_name(pc.get("name").and_then(|v| v.as_str()))?;
     let body = nd_render::py_dumps_indent_as(&json!([doc]), 2, false);
     let mut r = crate::edits::json_response_raw(&body, "application/json")?;
-    if let Ok(v) = format!("attachment; filename=\"{fname}.foundry.json\"").parse() {
+    if let Some(v) = attachment_header(&fname, "foundry.json") {
         r.headers_mut().insert("content-disposition", v);
     }
     Some(r)
@@ -1768,13 +1779,10 @@ fn party_export_ndc(cfg: &Config, uri: &Uri, headers: &HeaderMap, id: i64) -> Op
         }
     }
     let name = party.get("name").and_then(|v| v.as_str()).filter(|s| !s.is_empty()).unwrap_or("party");
-    // _safe_export_filename: ASCII letters, digits, space, - and _ only here (Unicode letters: Python's)
-    if !name.chars().all(|c| c.is_ascii_alphanumeric() || c == ' ' || c == '-' || c == '_') {
-        return None;
-    }
+    let name = export_name(Some(name))?;
     let body = nd_render::py_dumps_indent_as(&Value::Array(docs), 2, false);
     let mut r = crate::edits::json_response_raw(&body, "application/json")?;
-    r.headers_mut().insert("content-disposition", format!("attachment; filename=\"{name}.ndc\"").parse().ok()?);
+    if let Some(v) = attachment_header(&name, "ndc") { r.headers_mut().insert("content-disposition", v); }
     if !skipped.is_empty() {
         let joined: String = skipped.join(", ").chars().filter(|c| c.is_ascii()).collect();
         r.headers_mut().insert("x-skipped-custom-sheets", if joined.is_empty() { "custom sheets".to_string() } else { joined }.parse().ok()?);
@@ -1933,7 +1941,7 @@ fn pc_export_ndc(cfg: &Config, uri: &Uri, headers: &HeaderMap, id: i64) -> Optio
     let fname = export_name(pc.get("name").and_then(|v| v.as_str()))?;
     let body = nd_render::py_dumps_indent_as(&json!([Value::Object(doc)]), 2, false);
     let mut r = crate::edits::json_response_raw(&body, "application/json")?;
-    if let Ok(v) = format!("attachment; filename=\"{fname}.ndc\"").parse() {
+    if let Some(v) = attachment_header(&fname, "ndc") {
         r.headers_mut().insert("content-disposition", v);
     }
     Some(r)
@@ -2220,7 +2228,7 @@ fn template_export(cfg: &Config, uri: &Uri, headers: &HeaderMap, id: i64) -> Opt
     let fname = export_name(t.get("name").and_then(|v| v.as_str()))?;
     let body = nd_render::py_dumps_indent_as(&payload, 2, false);
     let mut r = crate::edits::json_response_raw(&body, "application/json")?;
-    r.headers_mut().insert("content-disposition", format!("attachment; filename=\"{fname}.template.json\"").parse().ok()?);
+    if let Some(v) = attachment_header(&fname, "template.json") { r.headers_mut().insert("content-disposition", v); }
     Some(r)
 }
 
@@ -2279,7 +2287,7 @@ fn pc_export_pdf(cfg: &Config, uri: &Uri, headers: &HeaderMap, id: i64) -> Optio
     let fname = export_name(pc.get("name").and_then(|v| v.as_str()))?;
     let bytes = crate::minipdf::build(&paras);
     let mut r = Response::builder().status(axum::http::StatusCode::OK).header("content-type", "application/pdf").header("x-nd-served-by", "gateway").body(Body::from(bytes)).ok()?;
-    if let Ok(v) = format!("attachment; filename=\"{fname}.pdf\"").parse() {
+    if let Some(v) = attachment_header(&fname, "pdf") {
         r.headers_mut().insert("content-disposition", v);
     }
     Some(r)
@@ -2326,7 +2334,7 @@ fn pc_export_md(cfg: &Config, uri: &Uri, headers: &HeaderMap, id: i64) -> Option
     let fname = export_name(pc.get("name").and_then(|v| v.as_str()))?;
     let body = format!("{}\n", nd_render::text::py_strip(&lines.join("\n")));
     let mut r = crate::edits::json_response_raw(&body, "text/markdown; charset=utf-8")?;
-    if let Ok(v) = format!("attachment; filename=\"{fname}.md\"").parse() {
+    if let Some(v) = attachment_header(&fname, "md") {
         r.headers_mut().insert("content-disposition", v);
     }
     Some(r)
