@@ -906,7 +906,7 @@ mod page_prompt_tests {
     fn sig(page: &str) -> Sig {
         Sig { kind: "image".into(), id: None, url: Some("/uploads/a.png".into()), name: "IMG_0042".into(), filename: "IMG_0042.png".into(), album: String::new(),
               attached: String::new(), description: String::new(), meta: Map::new(), transcript: String::new(), listened: false, uses: vec![], albums: vec![],
-              picture: None, thumb: None, listen_path: None, page: page.into() }
+              picture: None, thumb: None, listen_path: None, page: page.into(), seen: String::new() }
     }
 
     #[test]
