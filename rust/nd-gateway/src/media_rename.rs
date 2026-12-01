@@ -783,7 +783,7 @@ mod page_prompt_tests {
     fn the_prompt_names_the_page_and_the_rules_rank_it_above_the_file() {
         let p = build_prompt(&[sig("")], "", "Neon", "", "The media belongs to the page of the location \"Vault\".");
         assert!(p.starts_with("The media belongs to the page of the location \"Vault\"."), "{p}");
-        assert!(p.contains("what THIS page says"));
+        assert!(p.contains("in the page's own names and terms") && p.contains("distinct name"));
         assert!(SYSTEM.contains("rank below the page"));
     }
 }
