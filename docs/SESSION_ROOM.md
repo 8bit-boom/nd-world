@@ -15,6 +15,13 @@ loose **notes** (a card with text), and **links** to any page of this site (e.g.
 * **⧉ Copy from…** pins what an earlier session had pinned (what is already here is skipped; notes are copied as new notes).
 * The session switcher at the top moves between sessions' rooms.
 
+**Prepared for a run**
+* **Prepare / Run** switches the page between editing and table-running layouts. Run mode emphasizes open targets and hides less-used preparation chrome.
+* Search has kind filters, loading/no-results feedback, and a section chooser; a duplicate result opens the existing pin instead of adding another.
+* The viewer has previous/next controls, keeps its open tabs, and uses touch-sized card actions on phones.
+* Sections can collapse and stay collapsed in this browser; collapsing is UI state, not session data.
+* Copy from another session shows a preview count of pins and duplicates before copying.
+
 **API** (all GM): `GET /api/session-room/<sid>`, `POST …/items` `{kind, ref?, section?, label?, note?}`, `POST …/items/<iid>`, `POST …/items/<iid>/delete`,
 `POST …/order` `{order:[{id, section}]}`, `POST …/copy-from` `{from}`, `GET /api/session-room/search?q=&kind=`. A link's address must be a path of
 this site (not `//…`, not `/api/…`). A pin whose thing was deleted stays, marked as gone. Data: table `session_room_items`.
