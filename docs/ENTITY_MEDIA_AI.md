@@ -31,3 +31,13 @@ alone) moves onto the tab and out of the text:
 * What cannot move stays where it is and is listed in `skipped` with a reason: not a file of this app (a pasted `data:` address), not a clip of the
   library, a clip that belongs to another page, the tab is full (100 pictures), or you cannot edit that library.
 * `dry_run` writes nothing; the page uses it to ask for confirmation first ("Move 3 pictures, 1 audio … onto this tab?").
+
+## Long pages are read in pieces
+
+A page longer than 2,500 characters (a whole region write-up, say) is not squeezed into the prompt. Before any picture is named the model reads it
+**piece by piece** (about 5,000 characters each, cut at headings and blank lines, at most 14 pieces): for every piece it lists the named people, places,
+creatures, plants, objects and scenes with a short description of what each looks like. The lists are merged (a thing named in two pieces appears once)
+into a glossary that goes into every rename prompt, with the page's headings and bold names, so a picture of a stag can be named for the page's
+"Charcoal-Stag". The glossary is kept in memory per page text and model, so naming many pictures in batches reads the page once; a piece the model
+cannot answer is skipped. A placeholder name ("Pasted picture", a date, a camera name) is always replaced; when the model returns no usable name the dialog
+says so and suggests a vision model.

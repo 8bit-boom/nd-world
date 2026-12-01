@@ -460,7 +460,7 @@
     head.append(el('b', '', '✨ AI rename — ' + items.length + ' item' + (items.length > 1 ? 's' : '')), close);
     const body = el('div', 'emp-body');
     body.style.cssText = 'padding:.7rem .9rem;overflow:auto;display:flex;flex-direction:column;gap:.5rem';
-    const note = el('p', 'empty-small', 'Names come first from what this page says (its text, notes and where each file is written); the file\'s own details — file name, tags, lyrics, transcript — are a lesser clue. Only text players may read is used, so GM-only text never ends up in a name.');
+    const note = el('p', 'empty-small', 'Names come first from what this page says (its text, notes and where each file is written); the file\'s own details — file name, tags, lyrics, transcript — are a lesser clue. A long page is read in pieces first (the first batch takes longer), so pictures can be matched to anything it describes. Only text players may read is used, so GM-only text never ends up in a name.');
     const opts = el('div', '');
     opts.style.cssText = 'display:flex;flex-wrap:wrap;gap:.9rem;align-items:center';
     const mk = (label, checked, title) => { const l = el('label', 'em-check'); const c = document.createElement('input'); c.type = 'checkbox'; c.checked = checked; c.style.width = 'auto'; l.append(c, ' ' + label); if (title) l.title = title; opts.appendChild(l); return c; };
@@ -502,7 +502,12 @@
           (d.errors || []).forEach((e) => errors.push(e));
         }
         props = proposals(items, results);
-        status.textContent = props.length ? props.length + ' new name' + (props.length > 1 ? 's' : '') + ' proposed — untick or edit any, then apply.' : 'Every name already fits what the page says.';
+        const silent = results.filter((r) => !String(r.new || '').trim()).length;
+        const same = results.length - silent - props.length;
+        status.textContent = props.length ? props.length + ' new name' + (props.length > 1 ? 's' : '') + ' proposed — untick or edit any, then apply.'
+          : (silent ? 'The model gave no usable name for ' + silent + ' item' + (silent > 1 ? 's' : '') + (pics.checked ? ' — check that the active model can see images, or try another model.' : '.')
+            : same ? 'The model kept all ' + same + ' current name' + (same > 1 ? 's' : '') + (pics.checked ? ' — a model that cannot see images may do this; try a vision model.' : ' — try ticking “Look at the pictures”.') : 'Nothing to rename.');
+        if (props.length && (silent || same)) status.textContent += ' (' + (silent + same) + ' kept as they are.)';
         if (errors.length) status.textContent += ' (' + errors.length + ' problem' + (errors.length > 1 ? 's' : '') + ': ' + errors[0] + ')';
         props.forEach((p) => {
           const row = el('label', ''); row.style.cssText = 'display:grid;grid-template-columns:auto 1fr;gap:.2rem .6rem;align-items:center;padding:.3rem .4rem;border:1px solid var(--border);border-radius:4px';

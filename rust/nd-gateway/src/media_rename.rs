@@ -34,7 +34,7 @@ pub(crate) const STYLE_PRESETS: [(&str, &str); 5] = [
     ("sfx", "For ambience and sound effects name what the sound IS and where it fits, e.g. 'Tavern Crowd Murmur', 'Door Creak'."),
 ];
 
-const SYSTEM: &str = "You rename media files in a tabletop-RPG game master's library so they can be found again. For each item you get what is known about it: its current name, its file name, tags read from inside the file, lyrics or a transcript excerpt, where it is used, what the page it belongs to says about it, and sometimes a picture. When the page says what a file is (a caption, the sentence around it, who or what the page is about), that is the most important clue: name it the way the page does. The file's own details (file name, tags inside the file, lyrics, transcript, picture) still count, but they rank below the page: use them to add detail or to decide when the page says nothing about the file, and never let them override what the page says.\nPropose ONE better name per item: specific, short (two to six words, at most 60 characters), no file extension, no quotes, no emoji, no leading list number. Name music by its title (from the tags or the lyrics); name ambience and sound effects by what they ARE; name videos by what happens in them; name pictures by what they show - a person, place, creature, scene or handout - and if the picture contains readable text (a sign, a map title, a document heading) use it. If the current name is already good, return it unchanged. Never invent facts that no clue supports: with nothing to go on, return the current name. Write in the language of the clues.\nReply ONLY with JSON: {\"names\":[{\"id\":\"<the number in brackets>\",\"name\":\"<new name>\"}]}";
+const SYSTEM: &str = "You rename media files in a tabletop-RPG game master's library so they can be found again. For each item you get what is known about it: its current name, its file name, tags read from inside the file, lyrics or a transcript excerpt, where it is used, what the page it belongs to says about it, and sometimes a picture. When the page says what a file is (a caption, the sentence around it, who or what the page is about), that is the most important clue: name it the way the page does. The file's own details (file name, tags inside the file, lyrics, transcript, picture) still count, but they rank below the page: use them to add detail or to decide when the page says nothing about the file, and never let them override what the page says.\nPropose ONE better name per item: specific, short (two to six words, at most 60 characters), no file extension, no quotes, no emoji, no leading list number. Name music by its title (from the tags or the lyrics); name ambience and sound effects by what they ARE; name videos by what happens in them; name pictures by what they show - a person, place, creature, scene or handout - and if the picture contains readable text (a sign, a map title, a document heading) use it. If the current name is already good, return it unchanged; but a placeholder name (a camera or paste name, a date, \"Pasted picture\", \"IMG 0042\") is never good: always replace it. Never invent facts that no clue supports: with nothing to go on, return the current name (but with a picture attached there is always something to go on: say what it shows, using the page's own terms where one fits). Write in the language of the clues.\nReply ONLY with JSON: {\"names\":[{\"id\":\"<the number in brackets>\",\"name\":\"<new name>\"}]}";
 
 const GENERIC_WORDS: [&str; 48] = [
     "img", "image", "images", "dsc", "dscn", "dcim", "pxl", "pic", "picture", "photo", "screenshot", "screen shot", "screen capture", "capture",
@@ -130,6 +130,14 @@ pub fn looks_generic(name: &str) -> bool {
         return true;
     }
     !n.contains(' ') && n.contains('_')
+}
+
+/// A name that says nothing: a generic or camera name, or just a date and time ("Pasted picture", "2026-11-30 23:28", "IMG_0042").
+pub fn looks_placeholder(name: &str) -> bool {
+    static DATEISH: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
+    let n = strip(&ws_sub(name));
+    let dateish = DATEISH.get_or_init(|| regex::Regex::new(r"^[\d\s:./_\-T]+$").unwrap());
+    looks_generic(&n) || dateish.is_match(&n) || n.to_lowercase().starts_with("pasted ")
 }
 
 /// `clean_suggestion`
@@ -265,6 +273,7 @@ fn take(s: &str, n: usize) -> String {
 /// `describe_item`
 fn describe_item(sig: &Sig, label: usize) -> String {
     let mut lines = vec![format!("[{label}] {}", sig.kind), format!("current name: {}", if sig.name.is_empty() { "(none)" } else { &sig.name })];
+    if looks_placeholder(&sig.name) { lines.push("(the current name is only a placeholder: it MUST be replaced with a real name)".into()); }
     if !sig.page.is_empty() { lines.push(format!("on the page (most important clue): {}", take(&sig.page, 400))); }
     if !sig.filename.is_empty() { lines.push(format!("file name (lesser clue): {}", sig.filename)); }
     if !sig.album.is_empty() { lines.push(format!("folder: {}", sig.album)); }
@@ -455,6 +464,9 @@ fn page_note(db: &rusqlite::Connection, entity: &Map<String, Value>, sources: &[
 /// The signals for some items, and the errors for the ones that are not media of this world (`suggest`'s first half)
 pub struct Gathered {
     entity: String,
+    /// the whole page text (players' view) when it is long enough to be read in pieces first, with the entity it belongs to
+    page_text: String,
+    entity_id: i64,
     sigs: Vec<Sig>,
     errors: Vec<String>,
     world_name: String,
@@ -494,10 +506,73 @@ fn gather_all(cfg: &Config, db: &rusqlite::Connection, wid: i64, items: &[Value]
             }
         }
     }
-    Some(Gathered { entity: entity.map(|e| crate::entity_media_text::page_block(e, &page_sources)).unwrap_or_default(), sigs, errors, world_name: world.0.unwrap_or_default(), about: strip(&world.1.unwrap_or_default()) })
+    Some(Gathered { page_text: entity.map(|_| crate::entity_media_text::readable(&page_sources)).filter(|t| t.chars().count() > PAGE_PIECES_FROM).unwrap_or_default(), entity_id: entity.and_then(|e| e.get("id").and_then(Value::as_i64)).unwrap_or(0), entity: entity.map(|e| crate::entity_media_text::page_block(e, &page_sources)).unwrap_or_default(), sigs, errors, world_name: world.0.unwrap_or_default(), about: strip(&world.1.unwrap_or_default()) })
 }
 
 /// `suggest`'s second half: listening, the model calls, the proposals {"results", "errors"}
+/// A page longer than this is read in pieces before any picture is named
+const PAGE_PIECES_FROM: usize = 2500;
+const PIECE_CHARS: usize = 5000;
+const MAX_PIECES: usize = 14;
+const GLOSSARY_CHARS: usize = 5200;
+
+fn glossary_cache() -> &'static std::sync::Mutex<std::collections::HashMap<u64, String>> {
+    static C: OnceLock<std::sync::Mutex<std::collections::HashMap<u64, String>>> = OnceLock::new();
+    C.get_or_init(Default::default)
+}
+
+const PIECE_SYSTEM: &str = "You read ONE piece of a tabletop-RPG world page so that pictures can be named later. List every named person, place, creature, plant, object, scene or faction in this piece, each with a short description of what it LOOKS like (at most 18 words, plain words, from the text only). Skip rules, prices and game mechanics. Reply ONLY with JSON: {\"things\":[{\"name\":\"<its name as the page writes it>\",\"looks\":\"<what it looks like>\"}]}";
+
+/// What a long page is about, read piece by piece: one model call per piece (each piece sees only its own text), the answers merged into
+/// "Name - what it looks like" lines. Kept in memory for a while per page text and model, so naming 50 pictures in batches reads the page once.
+async fn page_glossary(b: &Backend, text: &str, entity_id: i64, errors: &mut Vec<String>) -> String {
+    use std::hash::{Hash, Hasher};
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    (entity_id, &b.model, text).hash(&mut h);
+    let key = h.finish();
+    if let Some(hit) = glossary_cache().lock().ok().and_then(|c| c.get(&key).cloned()) {
+        return hit;
+    }
+    let schema = json!({"type": "object", "properties": {"things": {"type": "array", "items": {"type": "object", "properties": {"name": {"type": "string"}, "looks": {"type": "string"}}, "required": ["name"]}}}, "required": ["things"]});
+    let pieces = crate::ai::split_doc_chunks(text, PIECE_CHARS, MAX_PIECES);
+    let mut opts = Map::new();
+    opts.insert("num_predict".into(), json!(1200));
+    let mut lines: Vec<String> = vec![];
+    let mut seen: std::collections::HashSet<String> = std::collections::HashSet::new();
+    let (mut ok_pieces, mut chars) = (0usize, 0usize);
+    for piece in &pieces {
+        let raw = crate::ai::generate_chat_format(b, &b.model, PIECE_SYSTEM, &[json!({"role": "user", "content": piece})], false, &opts, Some(&schema)).await;
+        if failed(&raw) {
+            errors.push(format!("Reading a piece of the page: {}", take(&raw, 200)));
+            continue;
+        }
+        let Some(Value::Object(o)) = loads_loose(&raw) else { continue };
+        let Some(Value::Array(things)) = o.get("things") else { continue };
+        ok_pieces += 1;
+        for t in things {
+            let name = clean_suggestion(&py_str(t.get("name").unwrap_or(&Value::Null)));
+            if name.is_empty() || !seen.insert(name.to_lowercase()) {
+                continue;
+            }
+            let looks = take(&strip(&ws_sub(&py_str(t.get("looks").unwrap_or(&Value::Null)))), 160);
+            let line = if looks.is_empty() { name } else { format!("{name} - {looks}") };
+            chars += line.chars().count() + 1;
+            if chars > GLOSSARY_CHARS {
+                break;
+            }
+            lines.push(line);
+        }
+    }
+    let glossary = lines.join("\n");
+    if ok_pieces > 0 {
+        if let Ok(mut c) = glossary_cache().lock() {
+            if c.len() > 64 { c.clear(); }
+            c.insert(key, glossary.clone());
+        }
+    }
+    glossary
+}
+
 async fn suggest(b: &Backend, stt_model: &str, mut g: Gathered, style: &str, preset: &str) -> Value {
     for sig in g.sigs.iter_mut() {
         let Some(path) = sig.listen_path.take() else { continue };
@@ -511,6 +586,12 @@ async fn suggest(b: &Backend, stt_model: &str, mut g: Gathered, style: &str, pre
             let t = take(&strip(&ws_sub(&crate::stt::collapse_repeats(&text))), 1200);
             sig.listened = !t.is_empty();
             sig.transcript = t;
+        }
+    }
+    if !g.page_text.is_empty() {
+        let glossary = page_glossary(b, &g.page_text, g.entity_id, &mut g.errors).await;
+        if !glossary.is_empty() {
+            g.entity.push_str(&format!("\nWhat the page describes (read piece by piece; name each picture with the entry that matches what it shows):\n{glossary}"));
         }
     }
     let guidance = style_text(preset, style);
@@ -777,6 +858,10 @@ mod page_prompt_tests {
         assert!(page < file, "{d}");
         assert!(d.contains("Warded door"));
         assert!(!describe_item(&sig(""), 1).contains("on the page"));
+        let placeholder = |n: &str| { let mut x = sig(""); x.name = n.into(); describe_item(&x, 1) };
+        assert!(placeholder("Pasted picture").contains("MUST be replaced"));
+        assert!(placeholder("2026-11-30 23:28").contains("MUST be replaced"));
+        assert!(!placeholder("Warded Cellar Door").contains("MUST be replaced"));
     }
 
     #[test]

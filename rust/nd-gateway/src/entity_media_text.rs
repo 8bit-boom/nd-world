@@ -200,6 +200,55 @@ fn take(s: &str, n: usize) -> String {
     if s.chars().count() <= n { s.to_string() } else { format!("{}…", s.chars().take(n).collect::<String>().trim_end()) }
 }
 
+/// The whole page as a reader gets it, for the AI to read in pieces: the overview, the summary and the notes a player may read, pictures and
+/// GM-only text taken out.
+pub fn readable(sources: &[Source]) -> String {
+    let mut parts: Vec<String> = vec![];
+    for s in sources {
+        let Some(text) = player_text(s) else { continue };
+        let gone: Vec<(usize, usize)> = embeds(&text).iter().map(|e| (e.start, e.end)).collect();
+        let t = remove(&text, &gone);
+        if t.trim().is_empty() {
+            continue;
+        }
+        parts.push(if s.place == "note" { format!("Note:\n{t}") } else { t });
+    }
+    parts.join("\n\n")
+}
+
+/// The names and terms a page uses: its headings and the phrases it sets in bold (the things it is about), in order, each once.
+pub fn terms(sources: &[Source]) -> Vec<String> {
+    static BOLD: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
+    static HEAD: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
+    let bold = BOLD.get_or_init(|| regex::Regex::new(r"\*\*([^*\n]{2,60})\*\*|__([^_\n]{2,60})__").unwrap());
+    let head = HEAD.get_or_init(|| regex::Regex::new(r"(?m)^#{1,6}\s+(.{2,80}?)\s*#*\s*$").unwrap());
+    let mut out: Vec<String> = vec![];
+    let mut chars = 0usize;
+    for s in sources.iter().filter(|s| s.place != "summary") {
+        let Some(text) = player_text(s) else { continue };
+        let mut found: Vec<(usize, String)> = vec![];
+        for c in head.captures_iter(&text) { found.push((c.get(0).unwrap().start(), c[1].to_string())); }
+        for c in bold.captures_iter(&text) { found.push((c.get(0).unwrap().start(), c.get(1).or(c.get(2)).map(|m| m.as_str()).unwrap_or("").to_string())); }
+        found.sort_by_key(|f| f.0);
+        for (_, raw) in found {
+            let t = plain(&raw).trim().trim_matches(|c: char| c == ':' || c == '.').to_string();
+            // "Habitat:", "Use & Value:" are labels of a field, not names; bare numbers say nothing
+            if t.chars().count() < 3 || raw.trim_end().ends_with(':') || t.chars().all(|c| c.is_ascii_digit() || c.is_whitespace() || c == '.') {
+                continue;
+            }
+            if out.iter().any(|o| o.eq_ignore_ascii_case(&t)) {
+                continue;
+            }
+            chars += t.chars().count() + 2;
+            if out.len() >= 120 || chars > 2400 {
+                return out;
+            }
+            out.push(t);
+        }
+    }
+    out
+}
+
 /// What the AI renamer is told about the page: who the page is about, and what it says. Only what players may read, so GM-only text
 /// cannot end up in a name a player sees.
 pub fn page_block(entity: &Map<String, Value>, sources: &[Source]) -> String {
@@ -212,15 +261,19 @@ pub fn page_block(entity: &Map<String, Value>, sources: &[Source]) -> String {
     if let Some(tags) = entity.get("tags").and_then(Value::as_str).filter(|s| !s.is_empty()) {
         lines.push(format!("Tags: {}", take(tags, 200)));
     }
-    let mut room = 2400usize;
+    let mut room = 4200usize;
     for (label, place) in [("Summary", "summary"), ("Overview", "overview")] {
         for s in sources.iter().filter(|s| s.place == place) {
             if let Some(t) = player_text(s).map(|t| plain(&t)).filter(|t| !t.is_empty()) {
-                let t = take(&t, room.min(if place == "summary" { 500 } else { 1400 }));
+                let t = take(&t, room.min(if place == "summary" { 500 } else { 2600 }));
                 room = room.saturating_sub(t.chars().count());
                 lines.push(format!("{label}: {t}"));
             }
         }
+    }
+    let names = terms(sources);
+    if !names.is_empty() {
+        lines.push(format!("Names and terms this page uses (its headings and bold names; name a picture with the one that fits what it shows): {}", names.join("; ")));
     }
     for s in sources.iter().filter(|s| s.place == "note").take(6) {
         if room < 100 {
@@ -281,6 +334,17 @@ mod tests {
         let q = snippet(&s, "/uploads/d.png");
         assert!(q.contains("Warded door") && q.contains("cellar door is warded") && q.contains("Only the key"), "{q}");
         assert_eq!(snippet(&s, "/uploads/other.png"), "");
+    }
+
+    #[test]
+    fn terms_are_the_headings_and_bold_names_not_field_labels() {
+        let text = "# Region I: Blackwood\n\n## Fauna\n\n1. **Charcoal-Stag**\n   - **Behavior:** Massive stags.\n2. **Bark-Mimic Owl**\n3. **Charcoal-Stag** again\n[gmonly]**Secret Thing**[/gmonly]\n";
+        let s = vec![Source { place: "overview", note_id: None, text: text.into(), visible: true }];
+        assert_eq!(terms(&s), ["Region I: Blackwood", "Fauna", "Charcoal-Stag", "Bark-Mimic Owl"]);
+        let mut e = Map::new();
+        e.insert("name".into(), Value::String("Blackwood".into()));
+        e.insert("kind".into(), Value::String("location".into()));
+        assert!(page_block(&e, &s).contains("Charcoal-Stag; Bark-Mimic Owl"));
     }
 
     #[test]
