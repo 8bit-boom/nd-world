@@ -351,7 +351,9 @@ fn upload_path(cfg: &Config, url: &str) -> Option<PathBuf> {
 /// `picture_b64`: the picture as a JPEG of at most 768 px a side, in base64 (the pixels Pillow would send; not its exact bytes)
 fn picture_b64(path: Option<&Path>) -> Option<String> {
     use base64::Engine;
-    let img = image::ImageReader::open(path?).ok()?.with_guessed_format().ok()?.decode().ok()?;
+    let path = path?;
+    // AVIF (what pasted pictures are often stored as), GIF and animated pictures are read by ffmpeg, which the image crate cannot do
+    let img = image::ImageReader::open(path).ok().and_then(|r| r.with_guessed_format().ok()).and_then(|r| r.decode().ok()).or_else(|| crate::imaging::first_frame(path))?;
     let img = image::DynamicImage::ImageRgb8(img.to_rgb8());
     let img = if img.width() > PICTURE_MAX_SIDE || img.height() > PICTURE_MAX_SIDE {
         img.resize(PICTURE_MAX_SIDE, PICTURE_MAX_SIDE, image::imageops::FilterType::CatmullRom)
@@ -495,6 +497,9 @@ fn gather_all(cfg: &Config, db: &rusqlite::Connection, wid: i64, items: &[Value]
         };
         match gather(cfg, db, wid, it, usage.as_ref(), pictures, listen) {
             Some(mut s) => {
+                if pictures && s.kind == "image" && s.picture.is_none() {
+                    errors.push(format!("Could not read the picture file of \"{}\" ({}): it is named without being looked at.", s.name, s.filename));
+                }
                 if let Some(e) = entity {
                     s.page = page_note(db, e, &page_sources, &s);
                     // on a page, a picture's name is the caption it is kept under (the gallery name is only where the file came from)
