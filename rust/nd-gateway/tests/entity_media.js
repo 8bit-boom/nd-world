@@ -30,3 +30,14 @@ test('proposals keep the changed, non-empty, first-for-an-item names', () => {
   assert.deepEqual(props.map((p) => [p.key, p.next, p.old]), [['pic:abc', 'Warded Cellar Door', 'IMG_0042']]);
   assert.deepEqual(props[0].basis, ['usage']);
 });
+
+test('a name two items got is flagged on both', () => {
+  const items = core.renameItems(rows);
+  const props = core.proposals(items, [
+    { kind: 'image', url: '/uploads/a.png', new: 'Charcoal-Stag', seen: 'a stag' },
+    { kind: 'audio', id: 7, new: 'charcoal-stag' },
+    { kind: 'video', id: 9, new: 'Bark-Mimic Owl' },
+  ]);
+  assert.deepEqual(props.map((p) => [p.key, p.dup]), [['pic:abc', true], ['aud:7', true], ['vid:9', false]]);
+  assert.equal(props[0].seen, 'a stag');
+});

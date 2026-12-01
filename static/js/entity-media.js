@@ -54,8 +54,10 @@
       const it = items.find((i) => i.kind === res.kind && (res.kind === 'image' ? i.ask.url === res.url : i.ask.id === res.id));
       const next = String((res && res.new) || '').trim();
       if (!it || !next || next === it.current.trim() || out.some((o) => o.key === it.key)) return;
-      out.push({ key: it.key, kind: it.kind, ref: it.ref, old: it.current, next, basis: (res.basis || []).slice() });
+      out.push({ key: it.key, kind: it.kind, ref: it.ref, old: it.current, next, basis: (res.basis || []).slice(), seen: res.seen || '', dup: !!res.duplicate });
     });
+    // the same new name on two items is a mistake of the model: flag both (the dialog unticks them)
+    out.forEach((p) => { if (out.some((o) => o !== p && o.next.trim().toLowerCase() === p.next.trim().toLowerCase())) p.dup = true; });
     return out;
   }
 
@@ -453,7 +455,7 @@
     return rows;
   }
 
-  function renameDialog(items) {
+  function renameDialog(items, rows0) {
     const root = el('div', 'emp'), card = el('div', 'emp-card');
     root.setAttribute('role', 'dialog'); root.setAttribute('aria-modal', 'true');
     const head = el('div', 'emp-head'), close = el('button', 'emp-x', '✕'); close.type = 'button'; close.setAttribute('aria-label', 'Close');
@@ -494,7 +496,8 @@
           const chunk = items.slice(i, i + size);
           const res = await (window.ndAiFetch || fetch)('/api/media-rename/suggest', {
             method: 'POST', headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ items: chunk.map((c) => c.ask), entity_id: Number(ENTITY_ID), preset: style.value, pictures: pics.checked, listen: listen.checked }),
+            body: JSON.stringify({ items: chunk.map((c) => c.ask), entity_id: Number(ENTITY_ID), preset: style.value, pictures: pics.checked, listen: listen.checked,
+              taken: results.map((r) => r.new).filter(Boolean).concat(rows0.filter((r) => !items.some((i) => i.key === r.key)).map((r) => r.caption)) }),
           });
           const d = await res.json().catch(() => ({}));
           if (!res.ok) throw new Error(typeof d.detail === 'string' ? d.detail : 'HTTP ' + res.status);
@@ -511,11 +514,13 @@
         if (errors.length) status.textContent += ' (' + errors.length + ' problem' + (errors.length > 1 ? 's' : '') + ': ' + errors[0] + ')';
         props.forEach((p) => {
           const row = el('label', ''); row.style.cssText = 'display:grid;grid-template-columns:auto 1fr;gap:.2rem .6rem;align-items:center;padding:.3rem .4rem;border:1px solid var(--border);border-radius:4px';
-          const c = document.createElement('input'); c.type = 'checkbox'; c.checked = true; c.style.width = 'auto';
+          const c = document.createElement('input'); c.type = 'checkbox'; c.checked = !p.dup; c.style.width = 'auto';
           const t = el('div', ''); t.append(el('small', 'em-where', (p.kind === 'image' ? '🖼 ' : p.kind === 'audio' ? '🎵 ' : '🎬 ') + (p.old || '(no name)') + (p.basis.length ? '  ·  from: ' + p.basis.join(', ') : '')));
           const inp = document.createElement('input'); inp.type = 'text'; inp.value = p.next; inp.maxLength = 200; inp.style.width = '100%';
           inp.addEventListener('input', () => { p.next = inp.value; });
-          c.addEventListener('change', () => { p.on = c.checked; }); p.on = true;
+          c.addEventListener('change', () => { p.on = c.checked; }); p.on = !p.dup;
+          if (p.seen) { const sn = el('small', 'em-where', 'Looks like: ' + p.seen); sn.style.display = 'block'; t.appendChild(sn); }
+          if (p.dup) { const w = el('small', 'em-where', '⚠ the same name as another item — edit it, then tick it'); w.style.cssText = 'display:block;color:#e0b050'; t.appendChild(w); }
           t.appendChild(inp); row.append(c, t); list.appendChild(row);
         });
         apply.hidden = !props.length;
@@ -545,6 +550,6 @@
   if (renameBtn) renameBtn.addEventListener('click', () => {
     const items = renameItems(tabRows());
     if (!items.length) { say('There is nothing on this tab to rename yet. Pictures only written in the text can be moved onto the tab first.'); return; }
-    renameDialog(items);
+    renameDialog(items, tabRows());
   });
 })(typeof window !== 'undefined' ? window : globalThis);

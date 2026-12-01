@@ -41,3 +41,11 @@ into a glossary that goes into every rename prompt, with the page's headings and
 "Charcoal-Stag". The glossary is kept in memory per page text and model, so naming many pictures in batches reads the page once; a piece the model
 cannot answer is skipped. A placeholder name ("Pasted picture", a date, a camera name) is always replaced; when the model returns no usable name the dialog
 says so and suggests a vision model.
+
+## Describe first, then name; no name twice
+
+On an entity page each picture is handled in two steps: the model first **only looks** at it and describes what it shows in one sentence (shown in the dialog
+as "Looks like: …"), then a text-only call names it from that description, the page's glossary and the page text. The pictures are named one at a time, in order,
+and the prompt lists every name already given (earlier pictures of this run, earlier batches, and the names of items that are not being renamed): the model is
+told not to reuse them, and if it does it is asked again once. A name that still repeats is flagged in the dialog and left unticked. `POST /api/media-rename/suggest`
+takes `taken: [names]` for this and answers each result with `seen` and `duplicate`.

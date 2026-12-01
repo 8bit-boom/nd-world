@@ -254,6 +254,8 @@ pub struct Sig {
     listen_path: Option<PathBuf>,
     /// what the entity page says about this file (only with an `entity_id`)
     page: String,
+    /// what the model saw when it looked at the picture (entity mode: described first, then named from the page)
+    seen: String,
 }
 
 /// `_clock`
@@ -274,6 +276,7 @@ fn take(s: &str, n: usize) -> String {
 fn describe_item(sig: &Sig, label: usize) -> String {
     let mut lines = vec![format!("[{label}] {}", sig.kind), format!("current name: {}", if sig.name.is_empty() { "(none)" } else { &sig.name })];
     if looks_placeholder(&sig.name) { lines.push("(the current name is only a placeholder: it MUST be replaced with a real name)".into()); }
+    if !sig.seen.is_empty() { lines.push(format!("what the picture shows (seen by looking at it): {}", take(&sig.seen, 400))); }
     if !sig.page.is_empty() { lines.push(format!("on the page (most important clue): {}", take(&sig.page, 400))); }
     if !sig.filename.is_empty() { lines.push(format!("file name (lesser clue): {}", sig.filename)); }
     if !sig.album.is_empty() { lines.push(format!("folder: {}", sig.album)); }
@@ -301,7 +304,7 @@ fn describe_item(sig: &Sig, label: usize) -> String {
 }
 
 /// `build_prompt`: the user message for `sigs`
-fn build_prompt(sigs: &[Sig], style: &str, world_name: &str, about: &str, entity: &str) -> String {
+fn build_prompt(sigs: &[Sig], style: &str, world_name: &str, about: &str, entity: &str, taken: &[String]) -> String {
     let mut all = vec![];
     if !entity.is_empty() {
         all.push(format!("{entity}\nName each item for what it shows or is, in the page's own names and terms (its people, places, things). Give every item its own distinct name. If a picture is attached, what it actually shows decides which of the page's terms apply; never name a picture only after the page itself."));
@@ -312,6 +315,9 @@ fn build_prompt(sigs: &[Sig], style: &str, world_name: &str, about: &str, entity
     }
     if !style.is_empty() {
         all.push(format!("Naming style: {style}"));
+    }
+    if !taken.is_empty() {
+        all.push(format!("Names already given to other items of this page (do NOT reuse any of them; this item is a different picture, so find what makes it different): {}", taken.iter().take(60).cloned().collect::<Vec<_>>().join("; ")));
     }
     if !all.is_empty() {
         all.push(String::new());
@@ -417,7 +423,7 @@ fn gather(cfg: &Config, db: &rusqlite::Connection, wid: i64, item: &Map<String, 
         return Some(Sig {
             kind: kind.into(), id: Some(id), url: None, name: s("name"), filename: readable_filename(&s("file_url")), album, attached: entity,
             description: s("description"), meta, transcript, listened: false, uses: vec![], albums: vec![],
-            picture: if pictures { picture_b64(poster_path.as_deref()) } else { None }, thumb: poster.as_deref().and_then(nd_render::thumb_url), listen_path, page: String::new(),
+            picture: if pictures { picture_b64(poster_path.as_deref()) } else { None }, thumb: poster.as_deref().and_then(nd_render::thumb_url), listen_path, page: String::new(), seen: String::new(),
         });
     }
     if kind == "image" {
@@ -427,7 +433,7 @@ fn gather(cfg: &Config, db: &rusqlite::Connection, wid: i64, item: &Map<String, 
         return Some(Sig {
             kind: "image".into(), id: None, url: Some(url.clone()), name, filename: readable_filename(&url), album: String::new(), attached: String::new(),
             description: String::new(), meta: crate::media_meta::read_metadata(&path, "image"), transcript: String::new(), listened: false, uses, albums,
-            picture: if pictures { picture_b64(Some(&path)) } else { None }, thumb: nd_render::thumb_url(&url), listen_path: None, page: String::new(),
+            picture: if pictures { picture_b64(Some(&path)) } else { None }, thumb: nd_render::thumb_url(&url), listen_path: None, page: String::new(), seen: String::new(),
         });
     }
     None
@@ -463,6 +469,8 @@ fn page_note(db: &rusqlite::Connection, entity: &Map<String, Value>, sources: &[
 
 /// The signals for some items, and the errors for the ones that are not media of this world (`suggest`'s first half)
 pub struct Gathered {
+    /// names already used on the page (other pictures, earlier batches): none of them may be given again
+    taken: Vec<String>,
     entity: String,
     /// the whole page text (players' view) when it is long enough to be read in pieces first, with the entity it belongs to
     page_text: String,
@@ -506,7 +514,7 @@ fn gather_all(cfg: &Config, db: &rusqlite::Connection, wid: i64, items: &[Value]
             }
         }
     }
-    Some(Gathered { page_text: entity.map(|_| crate::entity_media_text::readable(&page_sources)).filter(|t| t.chars().count() > PAGE_PIECES_FROM).unwrap_or_default(), entity_id: entity.and_then(|e| e.get("id").and_then(Value::as_i64)).unwrap_or(0), entity: entity.map(|e| crate::entity_media_text::page_block(e, &page_sources)).unwrap_or_default(), sigs, errors, world_name: world.0.unwrap_or_default(), about: strip(&world.1.unwrap_or_default()) })
+    Some(Gathered { taken: vec![], page_text: entity.map(|_| crate::entity_media_text::readable(&page_sources)).filter(|t| t.chars().count() > PAGE_PIECES_FROM).unwrap_or_default(), entity_id: entity.and_then(|e| e.get("id").and_then(Value::as_i64)).unwrap_or(0), entity: entity.map(|e| crate::entity_media_text::page_block(e, &page_sources)).unwrap_or_default(), sigs, errors, world_name: world.0.unwrap_or_default(), about: strip(&world.1.unwrap_or_default()) })
 }
 
 /// `suggest`'s second half: listening, the model calls, the proposals {"results", "errors"}
@@ -597,36 +605,82 @@ async fn suggest(b: &Backend, stt_model: &str, mut g: Gathered, style: &str, pre
     let guidance = style_text(preset, style);
     let schema = json!({"type": "object", "properties": {"names": {"type": "array", "items": {"type": "object", "properties": {"id": {"type": "string"},
         "name": {"type": "string"}}, "required": ["id", "name"]}}}, "required": ["names"]});
-    let mut groups: Vec<Vec<usize>> = g.sigs.iter().enumerate().filter(|(_, s)| s.picture.is_some()).map(|(i, _)| vec![i]).collect();
-    let plain: Vec<usize> = g.sigs.iter().enumerate().filter(|(_, s)| s.picture.is_none()).map(|(i, _)| i).collect();
-    groups.extend(plain.chunks(TEXT_BATCH).map(|c| c.to_vec()));
-    let mut answers: Vec<String> = vec![String::new(); g.sigs.len()];
     let model = b.model.clone();
+    let entity_mode = !g.entity.is_empty();
     let mut opts = Map::new();
     opts.insert("num_predict".into(), json!(900));
-    for group in groups {
-        let sigs: Vec<Sig> = group.iter().map(|&i| g.sigs[i].clone()).collect();
-        let user = build_prompt(&sigs, &guidance, &g.world_name, &g.about, &g.entity);
-        let pics: Vec<&String> = sigs.iter().filter_map(|s| s.picture.as_ref()).collect();
-        let content = if pics.is_empty() { json!(user) } else {
-            let mut parts = vec![json!({"type": "text", "text": user})];
-            parts.extend(pics.iter().map(|p| json!({"type": "image_url", "image_url": {"url": format!("data:{};base64,{p}", if p.starts_with("/9j/") { "image/jpeg" } else { "image/png" })}})));
-            Value::Array(parts)
-        };
-        let raw = crate::ai::generate_chat_format(b, &model, SYSTEM, &[json!({"role": "user", "content": content})], false, &opts, Some(&schema)).await;
-        if failed(&raw) {
-            g.errors.push(take(&raw, 300));
-            continue;
-        }
-        let current: Vec<String> = sigs.iter().map(|s| s.name.clone()).collect();
-        for (n, name) in parse_names(&raw, sigs.len(), &current) {
-            answers[group[n - 1]] = name;
+    // On an entity page a picture is first DESCRIBED (the model only looks at it), then NAMED from the page's glossary by that description: a model that
+    // is asked to look and to choose among dozens of entries in one go tends to pick the first few entries for everything.
+    if entity_mode {
+        let mut dopts = Map::new();
+        dopts.insert("num_predict".into(), json!(160));
+        for sig in g.sigs.iter_mut() {
+            let Some(p) = sig.picture.take() else { continue };
+            let content = json!([{"type": "text", "text": "Describe what this picture shows in one plain sentence (at most 30 words): the main subject and how it looks, the setting, the mood. Do not guess names."},
+                {"type": "image_url", "image_url": {"url": format!("data:{};base64,{p}", if p.starts_with("/9j/") { "image/jpeg" } else { "image/png" })}}]);
+            let raw = crate::ai::generate_chat(b, &model, "You describe pictures accurately and briefly.", &[json!({"role": "user", "content": content})], false, &dopts).await;
+            let seen = take(&strip(&ws_sub(&raw)), 300);
+            if failed(&raw) || seen.is_empty() {
+                g.errors.push(format!("Looking at a picture: {}", take(&raw, 160)));
+                sig.picture = Some(p); // the naming call looks at it itself
+            } else {
+                sig.seen = seen;
+            }
         }
     }
-    let results: Vec<Value> = g.sigs.iter().zip(answers).map(|(sig, new)| {
+    let mut groups: Vec<Vec<usize>> = vec![];
+    if entity_mode {
+        groups.extend((0..g.sigs.len()).map(|i| vec![i]));
+    } else {
+        groups.extend(g.sigs.iter().enumerate().filter(|(_, s)| s.picture.is_some()).map(|(i, _)| vec![i]));
+        let plain: Vec<usize> = g.sigs.iter().enumerate().filter(|(_, s)| s.picture.is_none()).map(|(i, _)| i).collect();
+        groups.extend(plain.chunks(TEXT_BATCH).map(|c| c.to_vec()));
+    }
+    let mut answers: Vec<String> = vec![String::new(); g.sigs.len()];
+    let mut duplicate: Vec<bool> = vec![false; g.sigs.len()];
+    let mut taken: Vec<String> = g.taken.clone();
+    let is_taken = |taken: &[String], n: &str| taken.iter().any(|t| t.to_lowercase() == n.to_lowercase());
+    for group in groups {
+        let sigs: Vec<Sig> = group.iter().map(|&i| g.sigs[i].clone()).collect();
+        let mut tries = 0;
+        let mut retry_note = String::new();
+        loop {
+            let user = build_prompt(&sigs, &guidance, &g.world_name, &g.about, &g.entity, if entity_mode { &taken } else { &[] }) + &retry_note;
+            let pics: Vec<&String> = sigs.iter().filter_map(|s| s.picture.as_ref()).collect();
+            let content = if pics.is_empty() { json!(user) } else {
+                let mut parts = vec![json!({"type": "text", "text": user})];
+                parts.extend(pics.iter().map(|p| json!({"type": "image_url", "image_url": {"url": format!("data:{};base64,{p}", if p.starts_with("/9j/") { "image/jpeg" } else { "image/png" })}})));
+                Value::Array(parts)
+            };
+            let raw = crate::ai::generate_chat_format(b, &model, SYSTEM, &[json!({"role": "user", "content": content})], false, &opts, Some(&schema)).await;
+            if failed(&raw) {
+                g.errors.push(take(&raw, 300));
+                break;
+            }
+            let current: Vec<String> = sigs.iter().map(|s| s.name.clone()).collect();
+            let named = parse_names(&raw, sigs.len(), &current);
+            let again = entity_mode && tries == 0 && named.iter().any(|(_, n)| is_taken(&taken, n));
+            if again {
+                // the model reused a name: say so once, with the name, and ask again
+                tries += 1;
+                let reused: Vec<String> = named.iter().filter(|(_, n)| is_taken(&taken, n)).map(|(_, n)| n.clone()).collect();
+                retry_note = format!("\n\nYour last answer ({}) is ALREADY USED for another picture. Answer again with a different name that fits what THIS picture shows (pick another entry of the page's list, or describe it plainly in the page's words).", reused.join("; "));
+                continue;
+            }
+            for (n, name) in named {
+                if entity_mode {
+                    if is_taken(&taken, &name) { duplicate[group[n - 1]] = true; }
+                    taken.push(name.clone());
+                }
+                answers[group[n - 1]] = name;
+            }
+            break;
+        }
+    }
+    let results: Vec<Value> = g.sigs.iter().zip(answers).zip(duplicate).map(|((sig, new), dup)| {
         json!({"kind": sig.kind, "id": sig.id, "url": sig.url, "old": sig.name, "new": new, "changed": !new.is_empty() && new != sig.name,
             "basis": basis(sig), "generic": looks_generic(&sig.name), "note": if new.is_empty() { "The model gave no name for this one." } else { "" },
-            "thumb": sig.thumb})
+            "thumb": sig.thumb, "seen": sig.seen, "duplicate": dup})
     }).collect();
     json!({"results": results, "errors": g.errors})
 }
@@ -688,7 +742,11 @@ pub fn plan(cfg: Arc<Config>, db: &rusqlite::Connection, p: &PageCtx, path: &str
                 }
             }
         };
-        let g = gather_all(&cfg, db, wid, &items, flag("pictures"), flag("listen"), entity.as_ref())?;
+        let mut g = gather_all(&cfg, db, wid, &items, flag("pictures"), flag("listen"), entity.as_ref())?;
+        // names already used on the page (the other pictures, earlier batches of this run): not to be given again
+        if let Some(Value::Array(t)) = data.get("taken") {
+            g.taken = t.iter().filter_map(|x| x.as_str()).map(|x| take(&strip(&ws_sub(x)), 80)).filter(|x| !x.is_empty()).take(120).collect();
+        }
         let (style, preset, stt) = (text("style"), text("preset"), crate::stt::stt_model(&cfg));
         return Some(Box::pin(async move { crate::edits::json_response(&suggest(&b, &stt, g, &style, &preset).await).unwrap_or_else(crash) }));
     }
@@ -866,7 +924,7 @@ mod page_prompt_tests {
 
     #[test]
     fn the_prompt_names_the_page_and_the_rules_rank_it_above_the_file() {
-        let p = build_prompt(&[sig("")], "", "Neon", "", "The media belongs to the page of the location \"Vault\".");
+        let p = build_prompt(&[sig("")], "", "Neon", "", "The media belongs to the page of the location \"Vault\".", &[]);
         assert!(p.starts_with("The media belongs to the page of the location \"Vault\"."), "{p}");
         assert!(p.contains("in the page's own names and terms") && p.contains("distinct name"));
         assert!(SYSTEM.contains("rank below the page"));
