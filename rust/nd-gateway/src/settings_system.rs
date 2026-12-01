@@ -179,6 +179,10 @@ pub fn settings_system_save(pages: &Pages, cfg: &Config, uri: &Uri, headers: &He
         set.push((col, sv));
     }
     crate::orm::update(&db, "app_settings", sid, &set)?;
+    // the default thinking effort (not a column of the settings row: a small preferences table of this app)
+    let _ = crate::startup::ensure_entity_media_meta(&db);
+    let effort = crate::ai::clean_effort(form.get("thinking_effort").unwrap_or(""));
+    let _ = db.execute("INSERT INTO nd_prefs (key, value) VALUES ('thinking_effort', ?1) ON CONFLICT(key) DO UPDATE SET value = excluded.value", [&effort]);
 
     // the env file: written after the DB save; a failure surfaces as a 200 page warning, not a 500
     let config_dir = std::path::Path::new(&std::env::var("OLLAMA_CONFIG_DIR").unwrap_or_else(|_| "/data/ollama-config".into())).to_path_buf();

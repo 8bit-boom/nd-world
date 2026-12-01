@@ -155,6 +155,14 @@
              title="Uses the model's 'thinking'/reasoning mode for this reply — usually better quality, but slower and can leave a small/tight-context model with no room left to answer. On by default; remembered per-browser.">
         <input type="checkbox" id="ai-think-checkbox" checked onchange="ndSetThinkEnabled(this.checked)">🧠 Thinking
       </label>
+      <select id="ai-effort-select" onchange="ndSetThinkEffort(this.value)" aria-label="Thinking effort"
+              title="How hard the model thinks for this reply (the level the model's template knows). “Default” uses Settings: the model's own level, else the instance default.">
+        <option value="">Effort: default</option>
+        <option value="low">Effort: low</option>
+        <option value="medium">Effort: medium</option>
+        <option value="high">Effort: high</option>
+        <option value="max">Effort: max</option>
+      </select>
       <span id="ctx-usage" style="color:var(--text-dim)" title="Estimated size of the last message sent, including RAG lore and chat history"></span>
       <button id="ctx-compact-suggest" type="button" onclick="compactChat()"
               style="display:none;font-size:.7rem;background:none;border:1px solid #f55;color:#f55;border-radius:3px;padding:.1rem .4rem;cursor:pointer">Compact now?</button>

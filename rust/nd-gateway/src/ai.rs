@@ -81,6 +81,8 @@ pub struct Backend {
     pub options: Map<String, Value>,
     /// Settings' per-model overrides ({model: {"options": {...}}})
     pub per_model: Map<String, Value>,
+    /// Settings' default thinking effort ("" = the model's own, else low / medium / high / off / any level the model's template knows)
+    pub thinking_effort: String,
     /// `llm_context_tokens()`: Settings' context window, else LLM_CONTEXT_TOKENS (16,384)
     pub context_tokens: i64,
 }
@@ -116,6 +118,47 @@ impl Backend {
         }
         out
     }
+}
+
+/// A thinking-effort level as the settings and requests may spell it: lower case letters, digits, `-` and `_`, at most 24 characters ("" = none).
+pub(crate) fn clean_effort(s: &str) -> String {
+    let t = s.trim().to_lowercase();
+    if t.is_empty() || t.chars().count() > 24 || !t.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-' || c == '_') {
+        return String::new();
+    }
+    if t == "default" || t == "auto" { String::new() } else { t }
+}
+
+/// How hard the model thinks for this request: the request's own choice (`_effort` in `extra`), else the model's override, else Settings' default.
+pub(crate) fn effort_for(b: &Backend, model: &str, extra: &Map<String, Value>) -> String {
+    // a request's own level; "default" (or junk) leaves it to the model's override and Settings
+    if let Some(Value::String(e)) = extra.get("_effort") {
+        let e = clean_effort(e);
+        if !e.is_empty() {
+            return e;
+        }
+    }
+    if let Some(Value::String(e)) = b.per_model.get(model).and_then(|m| m.get("thinking_effort")) {
+        let e = clean_effort(e);
+        if !e.is_empty() {
+            return e;
+        }
+    }
+    b.thinking_effort.clone()
+}
+
+/// What a request sends to switch thinking on or off and set its level: the chat template's kwargs, and the OpenAI-style `reasoning_effort`.
+/// An effort of `off` is thinking off; no effort leaves the level to the model. Models whose template has no such setting ignore the extra field.
+pub(crate) fn thinking_params(b: &Backend, model: &str, think: bool, extra: &Map<String, Value>) -> (Value, Option<String>) {
+    let effort = effort_for(b, model, extra);
+    let on = think && effort != "off";
+    let mut kwargs = Map::new();
+    kwargs.insert("enable_thinking".into(), json!(on));
+    if on && !effort.is_empty() {
+        kwargs.insert("reasoning_effort".into(), json!(effort));
+        return (Value::Object(kwargs), Some(effort));
+    }
+    (Value::Object(kwargs), None)
 }
 
 fn env(k: &str) -> String {
@@ -167,7 +210,8 @@ pub fn backend(db: &rusqlite::Connection) -> Option<Backend> {
     }
     let context_tokens = st.get("llm_context_tokens").and_then(|v| v.as_i64()).filter(|n| *n > 0)
         .unwrap_or_else(|| env("LLM_CONTEXT_TOKENS").parse::<i64>().unwrap_or(16384).max(1024));
-    Some(Backend { scheme, host, base_path, key, model, options, per_model, context_tokens })
+    let thinking_effort = db.query_row("SELECT value FROM nd_prefs WHERE key = 'thinking_effort'", [], |r| r.get::<_, String>(0)).ok().map(|v| clean_effort(&v)).unwrap_or_default();
+    Some(Backend { scheme, host, base_path, key, model, options, per_model, thinking_effort, context_tokens })
 }
 
 /// `_translate_options`: ollama option names to the OpenAI body's (num_ctx dropped: fixed at model load; others unknown there dropped)
@@ -597,7 +641,9 @@ async fn stream_chat(b: &Backend, model: &str, system: &str, messages: &[Value],
     body.insert("messages".into(), Value::Array(full));
     body.insert("stream".into(), json!(true));
     body.extend(translate_options(&opts));
-    body.insert("chat_template_kwargs".into(), json!({"enable_thinking": think}));
+    let (kwargs, effort) = thinking_params(b, model, think, extra);
+    body.insert("chat_template_kwargs".into(), kwargs);
+    if let Some(e) = effort { body.insert("reasoning_effort".into(), json!(e)); }
     let Some(req) = backend_request(b, "POST", "/v1/chat/completions", Some(&Value::Object(body))) else { return false };
     let resp = match client().request(req).await {
         Ok(r) => r,
@@ -960,6 +1006,10 @@ fn stream_plan(cfg: &Config, uri: &Uri, headers: &HeaderMap, body: &[u8]) -> Opt
     }
     let backend = backend(&db)?;
     let mut extra = options;
+    // `effort`: this request's thinking level (low / medium / high / off / "default" for the Settings one)
+    if let Some(Value::String(e)) = b.get("effort") {
+        extra.insert("_effort".into(), json!(e.trim().chars().take(24).collect::<String>()));
+    }
     if think && !extra.contains_key("num_predict") {
         extra.extend(backend.thinking_predict());
     }
@@ -1253,6 +1303,7 @@ fn assist_options(backend: &Backend, think: bool) -> Map<String, Value> {
 
 /// An AssistBody as Pydantic reads it: the text fields, think, use_rag (None when Pydantic would reject or coerce something)
 struct AssistBody {
+    effort: String,
     op: String,
     fields: HashMap<&'static str, String>,
     think: bool,
@@ -1281,7 +1332,8 @@ fn assist_body(body: &[u8]) -> Option<AssistBody> {
         }
     }
     let flag = |k: &str| match b.get(k) { None => Some(false), Some(Value::Bool(t)) => Some(*t), _ => None };
-    Some(AssistBody { op: op.clone(), fields, think: flag("think")?, use_rag: flag("use_rag")?, rag: (rag[0], rag[1]) })
+    let effort = match b.get("effort") { Some(Value::String(e)) => e.trim().chars().take(24).collect(), _ => String::new() };
+    Some(AssistBody { effort, op: op.clone(), fields, think: flag("think")?, use_rag: flag("use_rag")?, rag: (rag[0], rag[1]) })
 }
 
 impl AssistBody {
@@ -1336,7 +1388,8 @@ fn assist_plan_for(cfg: &Config, db: &rusqlite::Connection, body: &[u8]) -> Opti
     let backend = backend(db)?;
     let model = if !b.f("model").is_empty() { b.f("model").to_string() } else { surface_default(cfg, "assist")? };
     let model = if model.is_empty() { backend.model.clone() } else { model };
-    let extra = assist_options(&backend, b.think);
+    let mut extra = assist_options(&backend, b.think);
+    if !b.effort.is_empty() { extra.insert("_effort".into(), json!(b.effort)); }
     Some(AssistPlan::Run(Assist { backend, op: b.op.clone(), model, system, user, think: b.think, extra }))
 }
 
@@ -1361,7 +1414,9 @@ pub(crate) async fn generate_chat_format(b: &Backend, model: &str, system: &str,
     body.insert("messages".into(), Value::Array(full.clone()));
     body.insert("stream".into(), json!(false));
     body.extend(translate_options(&opts));
-    body.insert("chat_template_kwargs".into(), json!({"enable_thinking": think}));
+    let (kwargs, effort) = thinking_params(b, model, think, extra);
+    body.insert("chat_template_kwargs".into(), kwargs);
+    if let Some(e) = effort { body.insert("reasoning_effort".into(), json!(e)); }
     if let Some(f) = format {
         body.insert("response_format".into(), json!({"type": "json_schema", "json_schema": {"name": "response", "schema": f}}));
     }
@@ -2848,7 +2903,9 @@ pub(crate) async fn chat_with_schema(b: &Backend, model: &str, messages: &[Value
         body.insert("stream".into(), json!(false));
         opts.remove("num_ctx");
         body.extend(translate_options(&opts));
-        body.insert("chat_template_kwargs".into(), json!({"enable_thinking": think}));
+        let (kwargs, effort) = thinking_params(b, model, think, &Map::new());
+        body.insert("chat_template_kwargs".into(), kwargs);
+        if let Some(e) = effort { body.insert("reasoning_effort".into(), json!(e)); }
         body.insert("response_format".into(), json!({"type": "json_schema", "json_schema": {"name": "response", "schema": schema}}));
         backend_request(b, "POST", "/v1/chat/completions", Some(&Value::Object(body)))
     };
@@ -5894,4 +5951,38 @@ pub async fn live_transcript_append(cfg: std::sync::Arc<Config>, uri: Uri, heade
     let c3 = cfg.clone();
     let answer = tokio::task::spawn_blocking(move || live_commit(&c3, &chunk, &chunk_text)).await.ok()??;
     crate::edits::json_response(&answer)
+}
+
+#[cfg(test)]
+mod effort_tests {
+    use super::*;
+
+    fn backend_with(global: &str, per: Value) -> Backend {
+        Backend { scheme: "http", host: "h".into(), base_path: String::new(), key: "k".into(), model: "m".into(), options: Map::new(),
+                  per_model: per.as_object().cloned().unwrap_or_default(), thinking_effort: global.into(), context_tokens: 16384 }
+    }
+    fn ask(extra: Value) -> Map<String, Value> { extra.as_object().cloned().unwrap_or_default() }
+
+    #[test]
+    fn effort_comes_from_the_request_then_the_model_then_settings() {
+        let b = backend_with("medium", json!({"qwen": {"thinking_effort": "high"}}));
+        assert_eq!(effort_for(&b, "other", &ask(json!({}))), "medium");
+        assert_eq!(effort_for(&b, "qwen", &ask(json!({}))), "high");
+        assert_eq!(effort_for(&b, "qwen", &ask(json!({"_effort": "low"}))), "low");
+        assert_eq!(effort_for(&b, "qwen", &ask(json!({"_effort": "Default"}))), "high", "default = what Settings says for the model");
+        assert_eq!(effort_for(&b, "qwen", &ask(json!({"_effort": "bad value!"}))), "high", "junk is ignored");
+    }
+
+    #[test]
+    fn the_request_carries_the_level_only_while_thinking() {
+        let b = backend_with("high", json!({}));
+        let (k, e) = thinking_params(&b, "m", true, &ask(json!({})));
+        assert_eq!((k, e), (json!({"enable_thinking": true, "reasoning_effort": "high"}), Some("high".to_string())));
+        let (k, e) = thinking_params(&b, "m", false, &ask(json!({})));
+        assert_eq!((k, e), (json!({"enable_thinking": false}), None), "thinking off sends no level");
+        let (k, e) = thinking_params(&b, "m", true, &ask(json!({"_effort": "off"})));
+        assert_eq!((k, e), (json!({"enable_thinking": false}), None), "an effort of off is thinking off");
+        let plain = backend_with("", json!({}));
+        assert_eq!(thinking_params(&plain, "m", true, &ask(json!({}))), (json!({"enable_thinking": true}), None), "no level: the model's own");
+    }
 }

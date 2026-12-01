@@ -82,13 +82,17 @@ fn model_override_save(pages: &Pages, cfg: &Config, uri: &Uri, headers: &HeaderM
     }
     let keep_alive: String = form.get("keep_alive").unwrap_or("").trim().chars().take(32).collect();
     let thinks = form.has("thinking");
+    let effort = crate::ai::clean_effort(form.get("thinking_effort").unwrap_or(""));
     let mut overrides = overrides_json(&db)?.as_object().cloned().unwrap_or_default();
-    if !options.is_empty() || !keep_alive.is_empty() || thinks {
+    if !options.is_empty() || !keep_alive.is_empty() || thinks || !effort.is_empty() {
         let mut entry = serde_json::Map::new();
         entry.insert("options".into(), Value::Object(options));
         entry.insert("keep_alive".into(), json!(keep_alive));
         if thinks {
             entry.insert("thinking".into(), json!(true));
+        }
+        if !effort.is_empty() {
+            entry.insert("thinking_effort".into(), json!(effort));
         }
         overrides.insert(model, Value::Object(entry));
     } else {

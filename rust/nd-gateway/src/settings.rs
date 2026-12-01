@@ -407,6 +407,7 @@ pub fn page_context(db: &Connection, cfg: &Config, method: &str, uri: &Uri, head
     c.insert("ollama_form_prefix".into(), json!("ollama_srv_"));
     c.insert("ollama_model_overrides".into(), overrides);
     c.insert("ollama_thinking_failures".into(), json!(crate::ai::thinking_failures()));
+    c.insert("thinking_effort".into(), json!(db.query_row("SELECT value FROM nd_prefs WHERE key = 'thinking_effort'", [], |r| r.get::<_, String>(0)).unwrap_or_default()));
     c.insert("gpu_presets".into(), crate::tuning::gpu_presets());
     c.insert("diag_status".into(), diag_status);
     c.insert("diag_events".into(), diag_events);

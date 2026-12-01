@@ -1354,6 +1354,15 @@ function ndSetThinkEnabled(enabled) {
   try { localStorage.setItem('nd_ai_think', enabled ? '1' : '0'); } catch (e) { /* ignore */ }
 }
 
+// The thinking effort the GM picked for chat replies ("" = default: Settings decides). Remembered per browser.
+function ndSetThinkEffort(level) {
+  try { localStorage.setItem('nd_ai_effort', level || ''); } catch (e) { /* ignore */ }
+}
+
+function ndGetThinkEffort() {
+  try { return localStorage.getItem('nd_ai_effort') || ''; } catch (e) { return ''; }
+}
+
 function ndGetThinkEnabled() {
   try { return localStorage.getItem('nd_ai_think') !== '0'; } catch (e) { return true; }
 }
@@ -1631,7 +1640,7 @@ async function sendMessage() {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         messages: messagesWithCtx, system: presetSystem, model: activeModel, surface: 'chat',
-        options: _chatPresetOptions, think: thinkCb ? thinkCb.checked : ndGetThinkEnabled(),
+        options: _chatPresetOptions, think: thinkCb ? thinkCb.checked : ndGetThinkEnabled(), effort: (document.getElementById('ai-effort-select') || {}).value || ndGetThinkEffort(),
       }),
       signal: _sendController.signal,
     });
@@ -2069,5 +2078,10 @@ function switchTab(tab) {
 (function () {
   const cb = document.getElementById('ai-think-checkbox');
   if (cb) cb.checked = ndGetThinkEnabled();
+})();
+
+(function () {
+  const sel = document.getElementById('ai-effort-select');
+  if (sel) sel.value = ndGetThinkEffort();
 })();
 

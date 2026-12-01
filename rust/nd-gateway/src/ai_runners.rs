@@ -1203,7 +1203,7 @@ fn character_draft_start(cfg: Arc<Config>, db: &rusqlite::Connection, p: &PageCt
             let b: &Backend = match bk.as_ref() {
                 Some(b) => b,
                 None => {
-                    dummy = Backend { scheme: "http", host: String::new(), base_path: String::new(), key: String::new(), model: String::new(), options: Map::new(), per_model: Map::new(), context_tokens: 16384 };
+                    dummy = Backend { scheme: "http", host: String::new(), base_path: String::new(), key: String::new(), model: String::new(), options: Map::new(), per_model: Map::new(), thinking_effort: String::new(), context_tokens: 16384 };
                     &dummy
                 }
             };

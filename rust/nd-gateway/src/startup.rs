@@ -370,7 +370,8 @@ pub(crate) fn ensure_entity_map_links(db: &rusqlite::Connection) -> Result<bool,
 pub(crate) fn ensure_entity_media_meta(db: &rusqlite::Connection) -> Result<bool, String> {
     let before: i64 = db.query_row("SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name = 'entity_media_meta'", [], |r| r.get(0)).map_err(|e| e.to_string())?;
     db.execute_batch(
-        "CREATE TABLE IF NOT EXISTS entity_media_meta (
+        "CREATE TABLE IF NOT EXISTS nd_prefs (key TEXT PRIMARY KEY, value TEXT NOT NULL DEFAULT '');
+        CREATE TABLE IF NOT EXISTS entity_media_meta (
             entity_id INTEGER NOT NULL,
             kind TEXT NOT NULL,
             ref TEXT NOT NULL,
