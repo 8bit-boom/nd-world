@@ -48,7 +48,22 @@
   const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
   let SID = Number(wrap.getAttribute('data-session'));
   let room = null, tabs = [], active = null, dockOn = true, undo = null;
+  let runMode = localStorage.getItem('nd_session_room_mode') === 'run';
+  let searchKind = '';
   const say = (t) => { $('sr-status').textContent = t || ''; };
+  function applyMode() {
+    $('sr-wrap').classList.toggle('sr-run', runMode);
+    const button = $('sr-mode');
+    button.textContent = runMode ? 'Run' : 'Prepare';
+    button.setAttribute('aria-pressed', String(runMode));
+    button.title = runMode ? 'Running view; switch to preparation' : 'Running view; switch to run mode';
+  }
+  applyMode();
+  $('sr-mode').addEventListener('click', () => {
+    runMode = !runMode;
+    localStorage.setItem('nd_session_room_mode', runMode ? 'run' : 'prepare');
+    applyMode();
+  });
 
   async function api(method, path, body) {
     const res = await fetch(path, { method, headers: { 'Content-Type': 'application/json' }, credentials: 'same-origin', body: body === undefined ? undefined : JSON.stringify(body) });
@@ -93,7 +108,19 @@
 
   function drawSection(g, numbered) {
     const sec = el('section', 'sr-sec'); sec.dataset.section = g.name;
+    const collapsedKey = 'nd_sr_collapsed:' + SID + ':' + g.name;
+    sec.classList.toggle('sr-collapsed', localStorage.getItem(collapsedKey) === '1');
     const h = el('h2'); h.append(el('span', '', g.name || 'Pinned'), el('span', 'sr-count', String(g.items.length)));
+    const collapse = el('button', 'sr-btn sr-collapse', sec.classList.contains('sr-collapsed') ? '▸' : '▾');
+    collapse.type = 'button'; collapse.title = sec.classList.contains('sr-collapsed') ? 'Expand section' : 'Collapse section';
+    collapse.addEventListener('click', () => {
+      const on = !sec.classList.contains('sr-collapsed');
+      sec.classList.toggle('sr-collapsed', on);
+      localStorage.setItem(collapsedKey, on ? '1' : '0');
+      collapse.textContent = on ? '▸' : '▾';
+      collapse.title = on ? 'Expand section' : 'Collapse section';
+    });
+    h.appendChild(collapse);
     const rename = el('button', 'sr-btn', '✏'); rename.type = 'button'; rename.title = 'Rename this section'; rename.style.cssText = 'padding:0 .35rem;font-size:.7rem';
     rename.addEventListener('click', () => editSection(g));
     h.appendChild(rename);
@@ -155,6 +182,12 @@
     if (active === id) active = tabs[tabs.length - 1] || null;
     draw();
   }
+  function stepViewer(dir) {
+    const cards = drawnOrder(room.items);
+    if (!cards.length) return;
+    const current = cards.findIndex((i) => i.id === active);
+    open(cards[step(current < 0 ? (dir > 0 ? -1 : 0) : current, cards.length, dir)].id);
+  }
   function drawTabs() {
     const bar = $('sr-tabs'); bar.replaceChildren();
     tabs.forEach((id) => {
@@ -166,6 +199,20 @@
       t.addEventListener('click', () => { active = id; draw(); });
       bar.appendChild(t);
     });
+    let nav = document.querySelector('.sr-view-nav');
+    if (!nav) {
+      nav = el('div', 'sr-view-nav');
+      const prev = el('button', 'sr-btn', '‹'); prev.type = 'button'; prev.title = 'Previous card'; prev.setAttribute('aria-label', 'Previous card');
+      const label = el('span', '', '');
+      const next = el('button', 'sr-btn', '›'); next.type = 'button'; next.title = 'Next card'; next.setAttribute('aria-label', 'Next card');
+      prev.addEventListener('click', () => stepViewer(-1));
+      next.addEventListener('click', () => stepViewer(1));
+      nav.append(prev, label, next); $('sr-dock').insertBefore(nav, $('sr-view'));
+    }
+    const navLabel = nav.querySelector('span');
+    const itNav = room.items.find((i) => i.id === active);
+    const navIndex = itNav ? drawnOrder(room.items).findIndex((i) => i.id === active) : -1;
+    navLabel.textContent = itNav ? ((navIndex + 1) + ' / ' + room.items.length + ' · ' + (itNav.section || 'Pinned')) : '';
     const view = $('sr-view');
     const it = room.items.find((i) => i.id === active);
     const shown = view.getAttribute('data-shown');
@@ -255,6 +302,16 @@
     if (!others.length) { say('There is no other session to copy from.'); return; }
     const back = el('div', 'sr-modal'); const f = el('form'); f.appendChild(el('strong', '', 'Pin what another session had pinned'));
     const l = el('label', '', 'From'); const s = document.createElement('select'); others.forEach((o) => { const x = el('option', '', (o.num != null ? '#' + o.num + ' · ' : '') + o.title); x.value = o.id; s.appendChild(x); }); l.appendChild(s); f.appendChild(l);
+    const preview = el('p', '', 'Loading preview…'); preview.style.cssText = 'font-size:.8rem;color:var(--text-dim);margin:.2rem 0'; f.appendChild(preview);
+    const refreshPreview = async () => {
+      preview.textContent = 'Loading preview…';
+      try {
+        const source = await api('GET', '/api/session-room/' + s.value);
+        const duplicates = source.items.filter((it) => room.items.some((x) => x.kind === it.kind && x.ref === it.ref)).length;
+        preview.textContent = source.items.length + ' pin' + (source.items.length === 1 ? '' : 's') + ' · ' + duplicates + ' duplicate' + (duplicates === 1 ? '' : 's') + ' will be skipped';
+      } catch (e) { preview.textContent = 'Preview unavailable'; }
+    };
+    s.addEventListener('change', refreshPreview); refreshPreview();
     const row = el('div', 'sr-row'); const cancel = el('button', 'sr-btn', 'Cancel'); cancel.type = 'button'; const ok = el('button', 'sr-btn', 'Copy'); ok.type = 'submit'; row.append(cancel, ok); f.appendChild(row); back.appendChild(f); document.body.appendChild(back);
     cancel.addEventListener('click', () => back.remove());
     f.addEventListener('submit', async (e) => { e.preventDefault(); back.remove(); try { const d = await change(() => api('POST', base() + '/copy-from', { from: Number(s.value) })); say(d.copied + ' pinned from that session.'); } catch (x) { /* said */ } });
@@ -284,11 +341,13 @@
     const my = ++seq;
     const text = q.value.trim();
     if (!text) { results = []; sel = -1; box.hidden = true; return; }
+    box.hidden = false;
+    box.replaceChildren(el('div', 'sr-res-h', 'Searching…'));
     try {
-      const d = await api('GET', '/api/session-room/search?q=' + encodeURIComponent(text));
+      const d = await api('GET', '/api/session-room/search?q=' + encodeURIComponent(text) + (searchKind ? '&kind=' + encodeURIComponent(searchKind) : ''));
       if (my !== seq) return;
       results = d.results; sel = results.length ? 0 : -1; drawResults();
-    } catch (e) { say('⚠ ' + e.message); }
+    } catch (e) { say('⚠ ' + e.message); if (my === seq) { results = []; box.replaceChildren(el('div', 'sr-res-h', 'Search unavailable — try again')); } }
   }
   async function pick(i) {
     const r = results[i]; if (!r) return;
@@ -297,6 +356,7 @@
     catch (e) { /* said */ }
   }
   q.addEventListener('input', () => { clearTimeout(timer); timer = setTimeout(find, 120); });
+  $('sr-kind').addEventListener('change', (e) => { searchKind = e.target.value; if (q.value.trim()) find(); });
   q.addEventListener('keydown', (e) => {
     if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); sel = step(sel, results.length, e.key === 'ArrowDown' ? 1 : -1); drawResults(); const s = box.querySelector('[aria-selected=true]'); if (s) s.scrollIntoView({ block: 'nearest' }); }
     else if (e.key === 'Enter') { e.preventDefault(); if (sel >= 0) pick(sel); }

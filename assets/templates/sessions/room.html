@@ -7,10 +7,24 @@
     <select id="sr-sessions" aria-label="Session"></select>
     <div id="sr-add" role="search">
       <input type="search" id="sr-q" placeholder="Add anything…   ( / )" autocomplete="off" aria-label="Find something to add to the room" aria-controls="sr-results">
+      <select id="sr-kind" aria-label="Filter search by kind">
+        <option value="">All kinds</option>
+        <option value="entity">Entities</option>
+        <option value="map">Maps</option>
+        <option value="schematic">Battle maps</option>
+        <option value="project">Map Maker</option>
+        <option value="quest">Quests</option>
+        <option value="party">Parties</option>
+        <option value="fight">Fights</option>
+        <option value="page">Pages</option>
+        <option value="audio">Audio</option>
+        <option value="video">Video</option>
+      </select>
       <input type="text" id="sr-addsec" list="sr-seclist" placeholder="to section…" maxlength="60" aria-label="Section to add to">
       <datalist id="sr-seclist"></datalist>
       <div id="sr-results" role="listbox" hidden></div>
     </div>
+    <button type="button" class="sr-btn" id="sr-mode" aria-pressed="false" title="Switch between preparation and running views">Prepare</button>
     <button type="button" class="sr-btn" id="sr-note" title="A loose note card">＋ Note</button>
     <button type="button" class="sr-btn" id="sr-link" title="A shortcut to any page of this site, e.g. /tables/12">＋ Link</button>
     <button type="button" class="sr-btn" id="sr-copy" title="Pin what another session had pinned">⧉ Copy from…</button>
@@ -33,6 +47,7 @@
 #sr-head select, #sr-head input { background: var(--bg3); border: 1px solid var(--border); color: var(--text); padding: .4rem .55rem; border-radius: 5px; font-size: .85rem; }
 #sr-add { position: relative; display: flex; gap: .3rem; flex: 1 1 22rem; min-width: 14rem; }
 #sr-q { flex: 1 1 auto; min-width: 8rem; }
+#sr-kind { width: 8.5rem; }
 #sr-addsec { width: 9.5rem; }
 #sr-results { position: absolute; z-index: 30; top: 100%; left: 0; right: 0; margin-top: .2rem; max-height: 60vh; overflow: auto; background: var(--bg2); border: 1px solid var(--neon); border-radius: 6px; box-shadow: 0 8px 28px rgba(0,0,0,.55); }
 .sr-res { display: flex; align-items: center; gap: .55rem; padding: .45rem .65rem; cursor: pointer; font-size: .85rem; }
@@ -49,6 +64,8 @@
 .sr-sec { background: var(--bg2); border: 1px solid var(--border); border-radius: 8px; padding: .5rem .6rem .6rem; }
 .sr-sec h2 { display: flex; align-items: center; gap: .4rem; margin: 0 0 .4rem; font-size: .78rem; text-transform: uppercase; letter-spacing: .07em; color: var(--text-dim); }
 .sr-sec h2 .sr-count { border: 1px solid var(--border); border-radius: 99px; padding: 0 .4rem; font-size: .68rem; }
+.sr-sec.sr-collapsed .sr-cards { display: none; }
+.sr-collapse { padding: 0 .35rem !important; }
 .sr-cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: .45rem; min-height: 2.2rem; }
 .sr-sec.sr-over { outline: 2px dashed var(--neon); }
 .sr-card { position: relative; display: flex; flex-direction: column; gap: .15rem; padding: .5rem .55rem; background: var(--bg3); border: 1px solid var(--border); border-radius: 6px; cursor: pointer; min-width: 0; }
@@ -66,6 +83,8 @@
 #sr-dock { position: sticky; top: .5rem; display: flex; flex-direction: column; height: calc(100vh - 7.5rem); min-height: 360px; background: var(--bg2); border: 1px solid var(--border); border-radius: 8px; overflow: hidden; }
 #sr-tabs { display: flex; gap: .2rem; padding: .3rem .3rem 0; overflow-x: auto; border-bottom: 1px solid var(--border); flex: 0 0 auto; }
 #sr-tabs:empty { display: none; }
+.sr-view-nav { display: flex; align-items: center; gap: .35rem; padding: .35rem; border-bottom: 1px solid var(--border); }
+.sr-view-nav span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: .78rem; }
 .sr-tab { display: inline-flex; align-items: center; gap: .35rem; max-width: 13rem; padding: .3rem .55rem; border: 1px solid var(--border); border-bottom: 0; border-radius: 5px 5px 0 0; background: var(--bg3); color: var(--text-dim); cursor: pointer; font-size: .78rem; white-space: nowrap; }
 .sr-tab span { overflow: hidden; text-overflow: ellipsis; }
 .sr-tab[aria-selected=true] { color: var(--text); border-color: var(--neon); background: var(--bg2); }
@@ -82,6 +101,25 @@
 .sr-modal input, .sr-modal textarea, .sr-modal select { background: var(--bg3); border: 1px solid var(--border); color: var(--text); padding: .4rem .5rem; border-radius: 4px; font: inherit; }
 .sr-modal .sr-row { display: flex; gap: .5rem; justify-content: flex-end; }
 @media (max-width: 1100px) { #sr-main { grid-template-columns: 1fr; } #sr-dock { position: static; height: 75vh; } }
+@media (max-width: 720px) {
+  #sr-wrap { padding: .5rem; }
+  #sr-head { align-items: stretch; }
+  #sr-title { width: 100%; }
+  #sr-add { flex-basis: 100%; flex-wrap: wrap; }
+  #sr-q { flex-basis: calc(100% - 9rem); }
+  #sr-kind { width: 8.5rem; }
+  #sr-addsec { width: 100%; }
+  #sr-main { gap: .5rem; }
+  #sr-dock { height: min(70vh, 620px); }
+  .sr-cards { grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); }
+  .sr-card .sr-k { display: flex; }
+  .sr-k button, .sr-k a { min-width: 44px; min-height: 44px; font-size: 1rem; }
+  .sr-btn { min-height: 44px; }
+}
+#sr-wrap.sr-run { --sr-card-bg: var(--bg3); }
+#sr-wrap.sr-run #sr-head { position: sticky; top: .25rem; z-index: 20; padding: .35rem; background: var(--bg); border: 1px solid var(--border); border-radius: 7px; }
+#sr-wrap.sr-run .sr-card { min-height: 72px; }
+#sr-wrap.sr-run .sr-n { max-height: 3.6em; }
 </style>
 <script src="/static/js/session-room.js?v={{ asset_v('js/session-room.js') }}"></script>
 {% endblock %}

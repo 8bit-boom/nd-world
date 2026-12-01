@@ -15,6 +15,7 @@ use axum::body::Body;
 use axum::http::{header, Method, Request, Response, StatusCode};
 use rusqlite::{params, Connection, OptionalExtension};
 use serde_json::{json, Map, Value};
+use std::collections::HashSet;
 use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -22,7 +23,20 @@ use crate::config::Config;
 use crate::direct_interactions as di;
 use crate::writes;
 
-pub const KINDS: [&str; 12] = ["entity", "map", "schematic", "project", "quest", "party", "fight", "page", "audio", "video", "note", "link"];
+pub const KINDS: [&str; 12] = [
+    "entity",
+    "map",
+    "schematic",
+    "project",
+    "quest",
+    "party",
+    "fight",
+    "page",
+    "audio",
+    "video",
+    "note",
+    "link",
+];
 const MAX_ITEMS: i64 = 400;
 
 enum Route {
@@ -37,7 +51,12 @@ enum Route {
 }
 
 fn parse_route(method: &Method, path: &str) -> Option<Route> {
-    let num = |s: &str| -> Option<i64> { (!s.is_empty() && s.len() <= 15 && s.bytes().all(|b| b.is_ascii_digit())).then(|| s.parse().ok()).flatten().filter(|n| *n > 0) };
+    let num = |s: &str| -> Option<i64> {
+        (!s.is_empty() && s.len() <= 15 && s.bytes().all(|b| b.is_ascii_digit()))
+            .then(|| s.parse().ok())
+            .flatten()
+            .filter(|n| *n > 0)
+    };
     if path == "/room" && method == Method::GET {
         return Some(Route::Current);
     }
@@ -60,8 +79,13 @@ pub fn handles(method: &Method, path: &str) -> bool {
 }
 
 fn reply(status: StatusCode, value: &Value) -> Response<Body> {
-    Response::builder().status(status).header(header::CONTENT_TYPE, "application/json").header(header::CACHE_CONTROL, "private, no-store")
-        .header(header::VARY, "Cookie").body(Body::from(nd_render::py_dumps_compact(value))).unwrap()
+    Response::builder()
+        .status(status)
+        .header(header::CONTENT_TYPE, "application/json")
+        .header(header::CACHE_CONTROL, "private, no-store")
+        .header(header::VARY, "Cookie")
+        .body(Body::from(nd_render::py_dumps_compact(value)))
+        .unwrap()
 }
 
 fn detail(status: StatusCode, msg: &str) -> Response<Body> {
@@ -69,7 +93,10 @@ fn detail(status: StatusCode, msg: &str) -> Response<Body> {
 }
 
 fn now_secs() -> i64 {
-    SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs() as i64).unwrap_or(0)
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs() as i64)
+        .unwrap_or(0)
 }
 
 pub async fn serve(cfg: Arc<Config>, req: Request<Body>) -> Option<Response<Body>> {
@@ -80,12 +107,19 @@ pub async fn serve(cfg: Arc<Config>, req: Request<Body>) -> Option<Response<Body
     let body = if method == Method::POST {
         match axum::body::to_bytes(req.into_body(), 64 * 1024).await {
             Ok(b) => b,
-            Err(_) => return Some(detail(StatusCode::PAYLOAD_TOO_LARGE, "Request body is too large")),
+            Err(_) => {
+                return Some(detail(
+                    StatusCode::PAYLOAD_TOO_LARGE,
+                    "Request body is too large",
+                ))
+            }
         }
     } else {
         bytes::Bytes::new()
     };
-    tokio::task::spawn_blocking(move || blocking(&cfg, route, &method, &uri, &headers, &body)).await.ok()
+    tokio::task::spawn_blocking(move || blocking(&cfg, route, &method, &uri, &headers, &body))
+        .await
+        .ok()
 }
 
 // ---- what a pin is ---------------------------------------------------------------------------------------------------------------------------
@@ -100,7 +134,12 @@ fn clean_section(s: &str) -> String {
 
 /// An in-app address a link may point at: a path of this site, nothing that leaves it.
 fn link_ok(r: &str) -> bool {
-    r.starts_with('/') && !r.starts_with("//") && !r.contains('\\') && !r.contains('\n') && r.len() <= 300 && !r.starts_with("/api/")
+    r.starts_with('/')
+        && !r.starts_with("//")
+        && !r.contains('\\')
+        && !r.contains('\n')
+        && r.len() <= 300
+        && !r.starts_with("/api/")
 }
 
 struct Item {
@@ -115,7 +154,19 @@ struct Item {
 
 fn items_of(db: &Connection, sid: i64) -> Vec<Item> {
     let Ok(mut st) = db.prepare_cached("SELECT id, kind, ref, section, label, note, sort FROM session_room_items WHERE game_session_id = ?1 ORDER BY sort, id") else { return vec![] };
-    let Ok(rows) = st.query_map([sid], |r| Ok(Item { id: r.get(0)?, kind: r.get(1)?, reference: r.get(2)?, section: r.get(3)?, label: r.get(4)?, note: r.get(5)?, sort: r.get(6)? })) else { return vec![] };
+    let Ok(rows) = st.query_map([sid], |r| {
+        Ok(Item {
+            id: r.get(0)?,
+            kind: r.get(1)?,
+            reference: r.get(2)?,
+            section: r.get(3)?,
+            label: r.get(4)?,
+            note: r.get(5)?,
+            sort: r.get(6)?,
+        })
+    }) else {
+        return vec![];
+    };
     rows.flatten().collect()
 }
 
@@ -139,7 +190,9 @@ fn with_embed(url: &str, world_slug: &str) -> String {
 /// A pin as the page shows it: its title, what it is, where it opens. `missing` when what it pointed at is gone.
 fn resolve(db: &Connection, cfg: &Config, wid: i64, world_slug: &str, it: &Item) -> Value {
     let mut v = Map::new();
-    let mut put = |k: &str, x: Value| { v.insert(k.into(), x); };
+    let mut put = |k: &str, x: Value| {
+        v.insert(k.into(), x);
+    };
     put("id", json!(it.id));
     put("kind", json!(it.kind));
     put("ref", json!(it.reference));
@@ -147,7 +200,13 @@ fn resolve(db: &Connection, cfg: &Config, wid: i64, world_slug: &str, it: &Item)
     put("label", json!(it.label));
     put("note", json!(it.note));
     put("sort", json!(it.sort));
-    let (mut title, mut subtitle, mut icon, mut url, mut media): (Option<String>, String, &str, String, Value) = (None, String::new(), "📌", String::new(), Value::Null);
+    let (mut title, mut subtitle, mut icon, mut url, mut media): (
+        Option<String>,
+        String,
+        &str,
+        String,
+        Value,
+    ) = (None, String::new(), "📌", String::new(), Value::Null);
     let id_ref = it.reference.parse::<i64>().unwrap_or(0);
     match it.kind.as_str() {
         "entity" => {
@@ -223,13 +282,24 @@ fn resolve(db: &Connection, cfg: &Config, wid: i64, world_slug: &str, it: &Item)
     }
     let missing = title.is_none();
     // a label the GM wrote wins over the name of the thing
-    let shown = if !it.label.is_empty() && it.kind != "note" { it.label.clone() } else { title.unwrap_or_else(|| format!("(gone: {} {})", it.kind, it.reference)) };
+    let shown = if !it.label.is_empty() && it.kind != "note" {
+        it.label.clone()
+    } else {
+        title.unwrap_or_else(|| format!("(gone: {} {})", it.kind, it.reference))
+    };
     put("title", json!(shown));
     put("subtitle", json!(subtitle));
     put("icon", json!(icon));
     put("missing", json!(missing));
     put("url", json!(url));
-    put("embed_url", json!(if url.is_empty() { String::new() } else { with_embed(&url, world_slug) }));
+    put(
+        "embed_url",
+        json!(if url.is_empty() {
+            String::new()
+        } else {
+            with_embed(&url, world_slug)
+        }),
+    );
     put("media", media);
     Value::Object(v)
 }
@@ -241,17 +311,29 @@ fn session_row(db: &Connection, wid: i64, sid: i64) -> Option<Value> {
 
 fn room_json(db: &Connection, cfg: &Config, wid: i64, sid: i64) -> Option<Value> {
     let session = session_row(db, wid, sid)?;
-    let slug: String = db.query_row("SELECT slug FROM worlds WHERE id = ?1", [wid], |r| r.get(0)).unwrap_or_default();
+    let slug: String = db
+        .query_row("SELECT slug FROM worlds WHERE id = ?1", [wid], |r| r.get(0))
+        .unwrap_or_default();
     let sessions: Vec<Value> = db.prepare("SELECT id, title, session_num, session_date FROM game_sessions WHERE world_id = ?1 ORDER BY COALESCE(session_num, 0) DESC, id DESC LIMIT 60")
         .and_then(|mut st| st.query_map([wid], |r| Ok(json!({"id": r.get::<_, i64>(0)?, "title": r.get::<_, String>(1)?, "num": r.get::<_, Option<i64>>(2)?, "date": r.get::<_, Option<String>>(3)?}))).map(|r| r.flatten().collect()))
         .unwrap_or_default();
-    let items: Vec<Value> = items_of(db, sid).iter().map(|i| resolve(db, cfg, wid, &slug, i)).collect();
-    Some(json!({"ok": true, "session": session, "sessions": sessions, "items": items, "kinds": KINDS, "world": slug}))
+    let items: Vec<Value> = items_of(db, sid)
+        .iter()
+        .map(|i| resolve(db, cfg, wid, &slug, i))
+        .collect();
+    Some(
+        json!({"ok": true, "session": session, "sessions": sessions, "items": items, "kinds": KINDS, "world": slug}),
+    )
 }
 
 /// A new pin goes to the end of the room (the page groups by section, so it lands at the end of its own section).
 fn next_sort(db: &Connection, sid: i64) -> i64 {
-    db.query_row("SELECT COALESCE(MAX(sort), 0) + 1 FROM session_room_items WHERE game_session_id = ?1", params![sid], |r| r.get(0)).unwrap_or(1)
+    db.query_row(
+        "SELECT COALESCE(MAX(sort), 0) + 1 FROM session_room_items WHERE game_session_id = ?1",
+        params![sid],
+        |r| r.get(0),
+    )
+    .unwrap_or(1)
 }
 
 /// Is `reference` something of this world that can be pinned as `kind`?
@@ -259,16 +341,41 @@ fn exists(db: &Connection, cfg: &Config, wid: i64, kind: &str, reference: &str) 
     let id = reference.parse::<i64>().unwrap_or(0);
     let has = |sql: &str, p: &[&dyn rusqlite::ToSql]| db.query_row(sql, p, |_| Ok(())).is_ok();
     match kind {
-        "entity" => has("SELECT 1 FROM entities WHERE id = ?1 AND world_id = ?2", params![id, wid]),
-        "map" => crate::maps::world_maps(db, cfg, wid).is_some_and(|m| m.iter().any(|(s, _)| s == reference)),
-        "schematic" => has("SELECT 1 FROM schematics WHERE slug = ?1 AND world_id = ?2", params![reference, wid]),
+        "entity" => has(
+            "SELECT 1 FROM entities WHERE id = ?1 AND world_id = ?2",
+            params![id, wid],
+        ),
+        "map" => crate::maps::world_maps(db, cfg, wid)
+            .is_some_and(|m| m.iter().any(|(s, _)| s == reference)),
+        "schematic" => has(
+            "SELECT 1 FROM schematics WHERE slug = ?1 AND world_id = ?2",
+            params![reference, wid],
+        ),
         "project" => crate::entity_maps::project_manifest(cfg, reference).is_some(),
-        "quest" => has("SELECT 1 FROM quests WHERE id = ?1 AND world_id = ?2", params![id, wid]),
-        "party" => has("SELECT 1 FROM parties WHERE id = ?1 AND world_id = ?2", params![id, wid]),
-        "fight" => has("SELECT 1 FROM combat_sessions WHERE id = ?1 AND world_id = ?2", params![id, wid]),
-        "page" => has("SELECT 1 FROM page_docs WHERE id = ?1 AND world_id = ?2", params![id, wid]),
-        "audio" => has("SELECT 1 FROM audio_clips WHERE id = ?1 AND world_id = ?2", params![id, wid]),
-        "video" => has("SELECT 1 FROM video_clips WHERE id = ?1 AND world_id = ?2", params![id, wid]),
+        "quest" => has(
+            "SELECT 1 FROM quests WHERE id = ?1 AND world_id = ?2",
+            params![id, wid],
+        ),
+        "party" => has(
+            "SELECT 1 FROM parties WHERE id = ?1 AND world_id = ?2",
+            params![id, wid],
+        ),
+        "fight" => has(
+            "SELECT 1 FROM combat_sessions WHERE id = ?1 AND world_id = ?2",
+            params![id, wid],
+        ),
+        "page" => has(
+            "SELECT 1 FROM page_docs WHERE id = ?1 AND world_id = ?2",
+            params![id, wid],
+        ),
+        "audio" => has(
+            "SELECT 1 FROM audio_clips WHERE id = ?1 AND world_id = ?2",
+            params![id, wid],
+        ),
+        "video" => has(
+            "SELECT 1 FROM video_clips WHERE id = ?1 AND world_id = ?2",
+            params![id, wid],
+        ),
         _ => false,
     }
 }
@@ -279,14 +386,28 @@ pub fn current_session(db: &Connection, wid: i64) -> Option<i64> {
 }
 
 fn search(db: &Connection, cfg: &Config, wid: i64, q: &str, kind: &str) -> Vec<Value> {
-    let like = format!("%{}%", q.replace('\\', "\\\\").replace('%', "\\%").replace('_', "\\_"));
+    let like = format!(
+        "%{}%",
+        q.replace('\\', "\\\\")
+            .replace('%', "\\%")
+            .replace('_', "\\_")
+    );
     let want = |k: &str| kind.is_empty() || kind == k;
     let mut out: Vec<Value> = vec![];
     let mut run = |sql: &str, kind: &str, icon: &str, sub: &str, p: &[&dyn rusqlite::ToSql]| {
         if let Ok(mut st) = db.prepare(sql) {
-            if let Ok(rows) = st.query_map(p, |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, Option<String>>(2)?))) {
+            if let Ok(rows) = st.query_map(p, |r| {
+                Ok((
+                    r.get::<_, String>(0)?,
+                    r.get::<_, String>(1)?,
+                    r.get::<_, Option<String>>(2)?,
+                ))
+            }) {
                 for (rf, title, extra) in rows.flatten() {
-                    let subtitle = match &extra { Some(e) if !e.is_empty() => e.clone(), _ => sub.to_string() };
+                    let subtitle = match &extra {
+                        Some(e) if !e.is_empty() => e.clone(),
+                        _ => sub.to_string(),
+                    };
                     out.push(json!({"kind": kind, "ref": rf, "title": title, "subtitle": subtitle, "icon": if kind == "entity" { icon_for_entity(&subtitle) } else { icon }}));
                 }
             }
@@ -320,7 +441,11 @@ fn search(db: &Connection, cfg: &Config, wid: i64, q: &str, kind: &str) -> Vec<V
     let ql = q.to_lowercase();
     if want("map") {
         for (slug, d) in crate::maps::world_maps(db, cfg, wid).unwrap_or_default() {
-            let name = d.get("name").and_then(Value::as_str).unwrap_or(&slug).to_string();
+            let name = d
+                .get("name")
+                .and_then(Value::as_str)
+                .unwrap_or(&slug)
+                .to_string();
             if ql.is_empty() || name.to_lowercase().contains(&ql) {
                 out.push(json!({"kind": "map", "ref": slug, "title": name, "subtitle": "map", "icon": "🗺"}));
             }
@@ -329,9 +454,17 @@ fn search(db: &Connection, cfg: &Config, wid: i64, q: &str, kind: &str) -> Vec<V
     if want("project") {
         if let Ok(rd) = std::fs::read_dir(cfg.accel_root.join("cartographer").join("data")) {
             for e in rd.flatten() {
-                let Some(id) = e.file_name().to_str().map(str::to_string) else { continue };
-                let Some(m) = crate::entity_maps::project_manifest(cfg, &id) else { continue };
-                let name = m.get("name").and_then(Value::as_str).unwrap_or(&id).to_string();
+                let Some(id) = e.file_name().to_str().map(str::to_string) else {
+                    continue;
+                };
+                let Some(m) = crate::entity_maps::project_manifest(cfg, &id) else {
+                    continue;
+                };
+                let name = m
+                    .get("name")
+                    .and_then(Value::as_str)
+                    .unwrap_or(&id)
+                    .to_string();
                 if ql.is_empty() || name.to_lowercase().contains(&ql) {
                     out.push(json!({"kind": "project", "ref": id, "title": name, "subtitle": "Map Maker", "icon": "🧭"}));
                 }
@@ -342,12 +475,33 @@ fn search(db: &Connection, cfg: &Config, wid: i64, q: &str, kind: &str) -> Vec<V
     out
 }
 
-fn blocking(cfg: &Config, route: Route, method: &Method, uri: &axum::http::Uri, headers: &axum::http::HeaderMap, body: &[u8]) -> Response<Body> {
-    let Some(db) = writes::open(cfg) else { return detail(StatusCode::SERVICE_UNAVAILABLE, "Database unavailable") };
+fn blocking(
+    cfg: &Config,
+    route: Route,
+    method: &Method,
+    uri: &axum::http::Uri,
+    headers: &axum::http::HeaderMap,
+    body: &[u8],
+) -> Response<Body> {
+    let Some(db) = writes::open(cfg) else {
+        return detail(StatusCode::SERVICE_UNAVAILABLE, "Database unavailable");
+    };
     let _ = crate::startup::ensure_session_room(&db);
-    let Some(actor) = writes::actor_for(&db, cfg, method.as_str(), uri, headers, now_secs() as u64, None) else {
+    let Some(actor) = writes::actor_for(
+        &db,
+        cfg,
+        method.as_str(),
+        uri,
+        headers,
+        now_secs() as u64,
+        None,
+    ) else {
         return if matches!(route, Route::Current) {
-            Response::builder().status(StatusCode::SEE_OTHER).header(header::LOCATION, "/login").body(Body::empty()).unwrap()
+            Response::builder()
+                .status(StatusCode::SEE_OTHER)
+                .header(header::LOCATION, "/login")
+                .body(Body::empty())
+                .unwrap()
         } else {
             detail(StatusCode::UNAUTHORIZED, "Authentication required")
         };
@@ -356,7 +510,9 @@ fn blocking(cfg: &Config, route: Route, method: &Method, uri: &axum::http::Uri, 
         return detail(StatusCode::FORBIDDEN, "GM access required");
     }
     let wid = actor.world_id;
-    let input: Map<String, Value> = if body.is_empty() { Map::new() } else {
+    let input: Map<String, Value> = if body.is_empty() {
+        Map::new()
+    } else {
         match serde_json::from_slice::<Value>(body) {
             Ok(Value::Object(m)) => m,
             _ => return detail(StatusCode::BAD_REQUEST, "Send a JSON object"),
@@ -372,14 +528,32 @@ fn blocking(cfg: &Config, route: Route, method: &Method, uri: &axum::http::Uri, 
     let not_found = || detail(StatusCode::NOT_FOUND, "No such session in this world");
     match route {
         Route::Current => {
-            let to = match current_session(&db, wid) { Some(s) => format!("/sessions/{s}/room"), None => "/sessions".to_string() };
-            Response::builder().status(StatusCode::SEE_OTHER).header(header::LOCATION, to).header(header::CACHE_CONTROL, "private, no-store").body(Body::empty()).unwrap()
+            let to = match current_session(&db, wid) {
+                Some(s) => format!("/sessions/{s}/room"),
+                None => "/sessions".to_string(),
+            };
+            Response::builder()
+                .status(StatusCode::SEE_OTHER)
+                .header(header::LOCATION, to)
+                .header(header::CACHE_CONTROL, "private, no-store")
+                .body(Body::empty())
+                .unwrap()
         }
         Route::Room(sid) => ok_room(sid),
         Route::Search => {
             let q = crate::pages::query_param(uri, "q").unwrap_or_default();
             let kind = crate::pages::query_param(uri, "kind").unwrap_or_default();
-            let results = search(&db, cfg, wid, q.trim(), if KINDS.contains(&kind.as_str()) { &kind } else { "" });
+            let results = search(
+                &db,
+                cfg,
+                wid,
+                q.trim(),
+                if KINDS.contains(&kind.as_str()) {
+                    &kind
+                } else {
+                    ""
+                },
+            );
             reply(StatusCode::OK, &json!({"ok": true, "results": results}))
         }
         Route::Add(sid) => {
@@ -390,7 +564,13 @@ fn blocking(cfg: &Config, route: Route, method: &Method, uri: &axum::http::Uri, 
             if !KINDS.contains(&kind) {
                 return detail(StatusCode::BAD_REQUEST, "Unknown kind of item");
             }
-            let count: i64 = db.query_row("SELECT COUNT(*) FROM session_room_items WHERE game_session_id = ?1", [sid], |r| r.get(0)).unwrap_or(0);
+            let count: i64 = db
+                .query_row(
+                    "SELECT COUNT(*) FROM session_room_items WHERE game_session_id = ?1",
+                    [sid],
+                    |r| r.get(0),
+                )
+                .unwrap_or(0);
             if count >= MAX_ITEMS {
                 return detail(StatusCode::BAD_REQUEST, "The room is full (400 items)");
             }
@@ -407,7 +587,15 @@ fn blocking(cfg: &Config, route: Route, method: &Method, uri: &axum::http::Uri, 
                     r
                 }
                 _ => {
-                    let r = text("ref").map(str::to_string).or_else(|| input.get("ref").and_then(Value::as_i64).map(|n| n.to_string())).unwrap_or_default();
+                    let r = text("ref")
+                        .map(str::to_string)
+                        .or_else(|| {
+                            input
+                                .get("ref")
+                                .and_then(Value::as_i64)
+                                .map(|n| n.to_string())
+                        })
+                        .unwrap_or_default();
                     if !exists(&db, cfg, wid, kind, &r) {
                         return detail(StatusCode::NOT_FOUND, "That is not part of this world");
                     }
@@ -432,22 +620,48 @@ fn blocking(cfg: &Config, route: Route, method: &Method, uri: &axum::http::Uri, 
             let Some(kind) = db.query_row("SELECT kind FROM session_room_items WHERE id = ?1 AND game_session_id = ?2 AND world_id = ?3", params![iid, sid, wid], |r| r.get::<_, String>(0)).optional().ok().flatten() else {
                 return detail(StatusCode::NOT_FOUND, "No such item");
             };
+            if let Some(r) = text("ref") {
+                if kind != "link" || !link_ok(r.trim()) {
+                    return detail(
+                        StatusCode::BAD_REQUEST,
+                        "Only a link's address can change, and it must be a page of this site",
+                    );
+                }
+                if db.query_row("SELECT 1 FROM session_room_items WHERE game_session_id = ?1 AND kind = 'link' AND ref = ?2 AND id <> ?3", params![sid, r.trim(), iid], |_| Ok(())).is_ok() {
+                    return detail(StatusCode::CONFLICT, "It is already in this room");
+                }
+            }
             if let Some(s) = text("section") {
                 let s = clean_section(s);
                 let sort = next_sort(&db, sid);
-                let _ = db.execute("UPDATE session_room_items SET section = ?1, sort = ?2 WHERE id = ?3", params![s, sort, iid]);
+                let _ = db.execute(
+                    "UPDATE session_room_items SET section = ?1, sort = ?2 WHERE id = ?3",
+                    params![s, sort, iid],
+                );
             }
             if let Some(l) = text("label") {
-                let _ = db.execute("UPDATE session_room_items SET label = ?1 WHERE id = ?2", params![clean(l, 120), iid]);
+                let _ = db.execute(
+                    "UPDATE session_room_items SET label = ?1 WHERE id = ?2",
+                    params![clean(l, 120), iid],
+                );
             }
             if let Some(n) = text("note") {
-                let _ = db.execute("UPDATE session_room_items SET note = ?1 WHERE id = ?2", params![clean(n, 4000), iid]);
+                let _ = db.execute(
+                    "UPDATE session_room_items SET note = ?1 WHERE id = ?2",
+                    params![clean(n, 4000), iid],
+                );
             }
             if let Some(r) = text("ref") {
                 if kind != "link" || !link_ok(r.trim()) {
-                    return detail(StatusCode::BAD_REQUEST, "Only a link's address can change, and it must be a page of this site");
+                    return detail(
+                        StatusCode::BAD_REQUEST,
+                        "Only a link's address can change, and it must be a page of this site",
+                    );
                 }
-                let _ = db.execute("UPDATE session_room_items SET ref = ?1 WHERE id = ?2", params![r.trim(), iid]);
+                let _ = db.execute(
+                    "UPDATE session_room_items SET ref = ?1 WHERE id = ?2",
+                    params![r.trim(), iid],
+                );
             }
             ok_room(sid)
         }
@@ -459,9 +673,47 @@ fn blocking(cfg: &Config, route: Route, method: &Method, uri: &axum::http::Uri, 
             if session_row(&db, wid, sid).is_none() {
                 return not_found();
             }
-            let Some(Value::Array(order)) = input.get("order") else { return detail(StatusCode::BAD_REQUEST, "order must be a list of {id, section}") };
+            let Some(Value::Array(order)) = input.get("order") else {
+                return detail(
+                    StatusCode::BAD_REQUEST,
+                    "order must be a list of {id, section}",
+                );
+            };
+            let ids: Vec<i64> = order
+                .iter()
+                .filter_map(|o| o.get("id").and_then(Value::as_i64))
+                .collect();
+            if ids.len() != order.len()
+                || ids.iter().copied().collect::<HashSet<_>>().len() != ids.len()
+            {
+                return detail(
+                    StatusCode::BAD_REQUEST,
+                    "The arrangement contains an invalid or repeated item id",
+                );
+            }
+            let item_count: i64 = db.query_row("SELECT COUNT(*) FROM session_room_items WHERE game_session_id = ?1 AND world_id = ?2", params![sid, wid], |r| r.get(0)).unwrap_or(-1);
+            if item_count < 0 || ids.len() as i64 != item_count {
+                return detail(
+                    StatusCode::BAD_REQUEST,
+                    "The arrangement must contain every item in this room",
+                );
+            }
+            for id in &ids {
+                let belongs = db.query_row("SELECT 1 FROM session_room_items WHERE id = ?1 AND game_session_id = ?2 AND world_id = ?3", params![id, sid, wid], |_| Ok(())).is_ok();
+                if !belongs {
+                    return detail(
+                        StatusCode::BAD_REQUEST,
+                        "The arrangement contains an item from another room",
+                    );
+                }
+            }
             for (n, o) in order.iter().take(MAX_ITEMS as usize).enumerate() {
-                let (Some(id), section) = (o.get("id").and_then(Value::as_i64), clean_section(o.get("section").and_then(Value::as_str).unwrap_or(""))) else { continue };
+                let (Some(id), section) = (
+                    o.get("id").and_then(Value::as_i64),
+                    clean_section(o.get("section").and_then(Value::as_str).unwrap_or("")),
+                ) else {
+                    continue;
+                };
                 let _ = db.execute("UPDATE session_room_items SET section = ?1, sort = ?2 WHERE id = ?3 AND game_session_id = ?4 AND world_id = ?5", params![section, n as i64 + 1, id, sid, wid]);
             }
             ok_room(sid)
@@ -477,7 +729,11 @@ fn blocking(cfg: &Config, route: Route, method: &Method, uri: &axum::http::Uri, 
                     continue;
                 }
                 let sort = next_sort(&db, sid);
-                let reference = if it.kind == "note" { format!("n{}", now_secs() * 1000 + copied) } else { it.reference.clone() };
+                let reference = if it.kind == "note" {
+                    format!("n{}", now_secs() * 1000 + copied)
+                } else {
+                    it.reference.clone()
+                };
                 if db.execute("INSERT INTO session_room_items (world_id, game_session_id, kind, ref, section, label, note, sort, created_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
                     params![wid, sid, it.kind, reference, it.section, it.label, it.note, sort, now_secs()]).is_ok() {
                     copied += 1;
