@@ -8,6 +8,8 @@ use axum::body::Body;
 use axum::http::{header, Method, Request, Response, StatusCode};
 use rusqlite::{params, Connection, OptionalExtension};
 use serde_json::{json, Map, Value};
+use std::collections::hash_map::DefaultHasher;
+use std::hash::{Hash, Hasher};
 use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -20,6 +22,10 @@ enum Route {
     Add(i64),
     Update(i64, i64),
     Delete(i64, i64),
+    Retrieve(i64),
+    ListArtifacts(i64),
+    AddArtifact(i64),
+    Audit(i64),
     ListChanges(i64),
     AddChange(i64),
     ApplyChange(i64, i64),
@@ -28,9 +34,12 @@ enum Route {
     RunPlaybook(i64, String),
     ListJobs(i64),
     CancelJob(i64, i64),
+    RestartJob(i64, i64),
     ListMedia(i64),
     AddMedia(i64),
     DeleteMedia(i64, i64),
+    RegenerateMedia(i64, i64),
+    AttachMedia(i64, i64),
 }
 
 fn num(s: &str) -> Option<i64> {
@@ -48,17 +57,28 @@ fn parse_route(method: &Method, path: &str) -> Option<Route> {
         ("POST", [pid, "sources"]) => Some(Route::Add(num(pid)?)),
         ("POST", [pid, "sources", sid]) => Some(Route::Update(num(pid)?, num(sid)?)),
         ("POST", [pid, "sources", sid, "delete"]) => Some(Route::Delete(num(pid)?, num(sid)?)),
+        ("POST", [pid, "evidence"]) => Some(Route::Retrieve(num(pid)?)),
+        ("GET", [pid, "artifacts"]) => Some(Route::ListArtifacts(num(pid)?)),
+        ("POST", [pid, "artifacts"]) => Some(Route::AddArtifact(num(pid)?)),
+        ("POST", [pid, "audit"]) => Some(Route::Audit(num(pid)?)),
         ("GET", [pid, "changes"]) => Some(Route::ListChanges(num(pid)?)),
         ("POST", [pid, "changes"]) => Some(Route::AddChange(num(pid)?)),
         ("POST", [pid, "changes", cid, "apply"]) => Some(Route::ApplyChange(num(pid)?, num(cid)?)),
         ("POST", [pid, "changes", cid, "undo"]) => Some(Route::UndoChange(num(pid)?, num(cid)?)),
         ("GET", [pid, "playbooks"]) => Some(Route::ListPlaybooks(num(pid)?)),
-        ("POST", [pid, "playbooks", name, "run"]) => Some(Route::RunPlaybook(num(pid)?, name.to_string())),
+        ("POST", [pid, "playbooks", name, "run"]) => {
+            Some(Route::RunPlaybook(num(pid)?, name.to_string()))
+        }
         ("GET", [pid, "jobs"]) => Some(Route::ListJobs(num(pid)?)),
         ("POST", [pid, "jobs", jid, "cancel"]) => Some(Route::CancelJob(num(pid)?, num(jid)?)),
+        ("POST", [pid, "jobs", jid, "restart"]) => Some(Route::RestartJob(num(pid)?, num(jid)?)),
         ("GET", [pid, "media"]) => Some(Route::ListMedia(num(pid)?)),
         ("POST", [pid, "media"]) => Some(Route::AddMedia(num(pid)?)),
         ("POST", [pid, "media", mid, "delete"]) => Some(Route::DeleteMedia(num(pid)?, num(mid)?)),
+        ("POST", [pid, "media", mid, "regenerate"]) => {
+            Some(Route::RegenerateMedia(num(pid)?, num(mid)?))
+        }
+        ("POST", [pid, "media", mid, "attach"]) => Some(Route::AttachMedia(num(pid)?, num(mid)?)),
         _ => None,
     }
 }
@@ -101,7 +121,18 @@ fn clean(text: &str, max: usize) -> String {
     text.trim().chars().take(max).collect()
 }
 
-fn resolve_source(db: &Connection, wid: i64, kind: &str, reference: &str) -> Option<(String, String, String)> {
+fn content_hash(text: &str) -> String {
+    let mut hasher = DefaultHasher::new();
+    text.hash(&mut hasher);
+    format!("{:016x}", hasher.finish())
+}
+
+fn resolve_source(
+    db: &Connection,
+    wid: i64,
+    kind: &str,
+    reference: &str,
+) -> Option<(String, String, String)> {
     match kind {
         "entity" => {
             let id = reference.parse::<i64>().unwrap_or(0);
@@ -177,7 +208,14 @@ fn resolve_source(db: &Connection, wid: i64, kind: &str, reference: &str) -> Opt
             .map(|(title, text)| (title, "project_file".to_string(), clean(&text, 1200)))
         }
         "web" => Some((
-            clean(if reference.is_empty() { "Web source" } else { reference }, 256),
+            clean(
+                if reference.is_empty() {
+                    "Web source"
+                } else {
+                    reference
+                },
+                256,
+            ),
             "web".to_string(),
             String::new(),
         )),
@@ -187,7 +225,8 @@ fn resolve_source(db: &Connection, wid: i64, kind: &str, reference: &str) -> Opt
 
 fn source_row(db: &Connection, wid: i64, pid: i64, sid: i64) -> Option<Value> {
     db.query_row(
-        "SELECT id, kind, ref, title, excerpt, snapshot_json, included, pinned, status, sort, updated_at
+        "SELECT id, kind, ref, title, excerpt, snapshot_json, included, pinned, status, sort, updated_at,
+                COALESCE(full_text,''), COALESCE(hash,''), COALESCE(retrieved_at,0)
          FROM ai_project_sources
          WHERE id=?1 AND project_id=?2 AND world_id=?3",
         params![sid, pid, wid],
@@ -203,7 +242,10 @@ fn source_row(db: &Connection, wid: i64, pid: i64, sid: i64) -> Option<Value> {
                 "pinned": r.get::<_, i64>(7)? != 0,
                 "status": r.get::<_, String>(8)?,
                 "sort": r.get::<_, i64>(9)?,
-                "updated_at": r.get::<_, i64>(10)?
+                "updated_at": r.get::<_, i64>(10)?,
+                "full_text": r.get::<_, String>(11)?,
+                "hash": r.get::<_, String>(12)?,
+                "retrieved_at": r.get::<_, i64>(13)?
             }))
         },
     )
@@ -222,7 +264,8 @@ fn list_sources(db: &Connection, wid: i64, pid: i64) -> Value {
         Ok(st) => st,
         Err(_) => return json!({"ok": true, "sources": rows}),
     };
-    let ids = st.query_map(params![pid, wid], |r| r.get::<_, i64>(0))
+    let ids = st
+        .query_map(params![pid, wid], |r| r.get::<_, i64>(0))
         .and_then(|it| Ok(it.flatten().collect::<Vec<_>>()))
         .unwrap_or_default();
     for sid in ids {
@@ -261,8 +304,12 @@ fn list_changes(db: &Connection, wid: i64, pid: i64) -> Value {
     let mut rows = Vec::new();
     let mut st = match db.prepare(
         "SELECT id FROM ai_project_changes WHERE project_id=?1 AND world_id=?2 ORDER BY id DESC",
-    ) { Ok(st) => st, Err(_) => return json!({"ok": true, "changes": rows}) };
-    let ids = st.query_map(params![pid, wid], |r| r.get::<_, i64>(0))
+    ) {
+        Ok(st) => st,
+        Err(_) => return json!({"ok": true, "changes": rows}),
+    };
+    let ids = st
+        .query_map(params![pid, wid], |r| r.get::<_, i64>(0))
         .and_then(|it| Ok(it.flatten().collect::<Vec<_>>()))
         .unwrap_or_default();
     for cid in ids {
@@ -278,7 +325,10 @@ fn list_jobs(db: &Connection, wid: i64, pid: i64) -> Value {
     let mut st = match db.prepare(
         "SELECT id, playbook, status, plan_json, result_json, error, created_at, updated_at
          FROM ai_project_jobs WHERE project_id=?1 AND world_id=?2 ORDER BY id DESC",
-    ) { Ok(st) => st, Err(_) => return json!({"ok": true, "jobs": out}) };
+    ) {
+        Ok(st) => st,
+        Err(_) => return json!({"ok": true, "jobs": out}),
+    };
     let mut rows = st.query_map(params![pid, wid], |r| {
         Ok(json!({
             "id": r.get::<_, i64>(0)?,
@@ -319,25 +369,32 @@ fn list_media(db: &Connection, wid: i64, pid: i64) -> Value {
         "SELECT id, kind, title, prompt, negative_prompt, source_ref, file_url, visible_to_players, status, created_at, updated_at
          FROM ai_project_media WHERE project_id=?1 AND world_id=?2 ORDER BY id DESC",
     ) { Ok(st) => st, Err(_) => return json!({"ok": true, "media": out}) };
-    let mut rows = st.query_map(params![pid, wid], |r| {
-        Ok(json!({
-            "id": r.get::<_, i64>(0)?,
-            "kind": r.get::<_, String>(1)?,
-            "title": r.get::<_, String>(2)?,
-            "prompt": r.get::<_, String>(3)?,
-            "negative_prompt": r.get::<_, String>(4)?,
-            "source_ref": r.get::<_, String>(5)?,
-            "file_url": r.get::<_, String>(6)?,
-            "visible_to_players": r.get::<_, i64>(7)? != 0,
-            "status": r.get::<_, String>(8)?,
-            "created_at": r.get::<_, i64>(9)?,
-            "updated_at": r.get::<_, i64>(10)?
-        }))
-    }).and_then(|it| Ok(it.flatten().collect::<Vec<_>>())).unwrap_or_default();
+    let mut rows = st
+        .query_map(params![pid, wid], |r| {
+            Ok(json!({
+                "id": r.get::<_, i64>(0)?,
+                "kind": r.get::<_, String>(1)?,
+                "title": r.get::<_, String>(2)?,
+                "prompt": r.get::<_, String>(3)?,
+                "negative_prompt": r.get::<_, String>(4)?,
+                "source_ref": r.get::<_, String>(5)?,
+                "file_url": r.get::<_, String>(6)?,
+                "visible_to_players": r.get::<_, i64>(7)? != 0,
+                "status": r.get::<_, String>(8)?,
+                "created_at": r.get::<_, i64>(9)?,
+                "updated_at": r.get::<_, i64>(10)?
+            }))
+        })
+        .and_then(|it| Ok(it.flatten().collect::<Vec<_>>()))
+        .unwrap_or_default();
     for mut row in rows.iter_mut() {
         let source_ref = row["source_ref"].as_str().unwrap_or("").to_string();
         if let Some(rest) = source_ref.strip_prefix("image-job:") {
-            let image_id = rest.split(':').next().and_then(|x| x.parse::<i64>().ok()).unwrap_or(0);
+            let image_id = rest
+                .split(':')
+                .next()
+                .and_then(|x| x.parse::<i64>().ok())
+                .unwrap_or(0);
             if image_id > 0 {
                 if let Ok((status,file_urls,error)) = db.query_row(
                     "SELECT status, COALESCE(result_urls_json,'[]'), COALESCE(error,'') FROM image_jobs WHERE id=?1 AND world_id=?2",
@@ -352,26 +409,30 @@ fn list_media(db: &Connection, wid: i64, pid: i64) -> Value {
                                 row["file_url"] = json!(url);
                             }
                         }
-                    } else if let Some(rest) = source_ref.strip_prefix("video-job:") {
-                        let video_id = rest.split(':').next().and_then(|x| x.parse::<i64>().ok()).unwrap_or(0);
-                        if video_id > 0 {
-                            if let Ok((status,clip_id,error)) = db.query_row(
-                                "SELECT status, clip_id, COALESCE(error,'') FROM video_jobs WHERE id=?1 AND world_id=?2",
-                                params![video_id,wid],
-                                |r| Ok((r.get::<_,String>(0)?,r.get::<_,Option<i64>>(1)?,r.get::<_,String>(2)?)),
-                            ) {
-                                row["status"] = json!(status);
-                                if !error.is_empty() { row["error"] = json!(error); }
-                                if let Some(clip_id) = clip_id {
-                                    if let Ok(url) = db.query_row(
-                                        "SELECT file_url FROM video_clips WHERE id=?1 AND world_id=?2",
-                                        params![clip_id,wid],
-                                        |r| r.get::<_,String>(0),
-                                    ) {
-                                        row["file_url"] = json!(url);
-                                    }
-                                }
-                            }
+                    }
+                }
+            }
+        } else if let Some(rest) = source_ref.strip_prefix("video-job:") {
+            let video_id = rest
+                .split(':')
+                .next()
+                .and_then(|x| x.parse::<i64>().ok())
+                .unwrap_or(0);
+            if video_id > 0 {
+                if let Ok((status,clip_id,error)) = db.query_row(
+                    "SELECT status, clip_id, COALESCE(error,'') FROM video_jobs WHERE id=?1 AND world_id=?2",
+                    params![video_id,wid],
+                    |r| Ok((r.get::<_,String>(0)?,r.get::<_,Option<i64>>(1)?,r.get::<_,String>(2)?)),
+                ) {
+                    row["status"] = json!(status);
+                    if !error.is_empty() { row["error"] = json!(error); }
+                    if let Some(clip_id) = clip_id {
+                        if let Ok(url) = db.query_row(
+                            "SELECT file_url FROM video_clips WHERE id=?1 AND world_id=?2",
+                            params![clip_id,wid],
+                            |r| r.get::<_,String>(0),
+                        ) {
+                            row["file_url"] = json!(url);
                         }
                     }
                 }
@@ -382,6 +443,118 @@ fn list_media(db: &Connection, wid: i64, pid: i64) -> Value {
     json!({"ok": true, "media": out})
 }
 
+fn evidence(db: &Connection, wid: i64, pid: i64, query: &str, limit: usize) -> Value {
+    let mut candidates: Vec<(i64, i64, String, String, i64)> = Vec::new();
+    let mut st = match db.prepare(
+        "SELECT id, included, pinned, title, kind, ref, COALESCE(full_text,''), COALESCE(excerpt,''), COALESCE(retrieved_at,0)
+         FROM ai_project_sources WHERE project_id=?1 AND world_id=?2",
+    ) {
+        Ok(st) => st,
+        Err(_) => return json!({"ok":true,"query":query,"matches":[],"citations":[]}),
+    };
+    let rows = st
+        .query_map(params![pid, wid], |r| {
+            Ok((
+                r.get::<_, i64>(0)?,
+                r.get::<_, i64>(1)?,
+                r.get::<_, i64>(2)?,
+                r.get::<_, String>(3)?,
+                r.get::<_, String>(4)?,
+                r.get::<_, String>(5)?,
+                r.get::<_, String>(6)?,
+                r.get::<_, String>(7)?,
+                r.get::<_, i64>(8)?,
+            ))
+        })
+        .and_then(|it| it.collect::<Result<Vec<_>, _>>())
+        .unwrap_or_default();
+    let terms: Vec<String> = query
+        .to_lowercase()
+        .split_whitespace()
+        .filter(|w| w.chars().count() >= 2)
+        .map(str::to_string)
+        .collect();
+    let now = now_secs();
+    for (sid, included, pinned, title, kind, reference, full, excerpt, retrieved) in rows {
+        if included == 0 {
+            continue;
+        }
+        let text = if full.is_empty() { excerpt } else { full };
+        if text.is_empty() {
+            continue;
+        }
+        let lower = text.to_lowercase();
+        let mut score = pinned * 100;
+        for term in &terms {
+            if lower.contains(term) {
+                score += 10;
+            }
+        }
+        if terms.is_empty() {
+            score += 1;
+        }
+        if score > 0 {
+            candidates.push((sid, score, title.clone(), text.clone(), retrieved));
+            let clean_text = clean(&text, 12000);
+            let _=db.execute("DELETE FROM ai_project_source_chunks WHERE source_id=?1 AND world_id=?2 AND project_id=?3",params![sid,wid,pid]);
+            let chars: Vec<char> = clean_text.chars().collect();
+            let mut start = 0i64;
+            let mut index = 0i64;
+            while start < chars.len() as i64 {
+                let end = ((start + 1200).min(chars.len() as i64)) as usize;
+                let piece = chars[start as usize..end].iter().collect::<String>();
+                let hash = content_hash(&piece);
+                let _=db.execute("INSERT INTO ai_project_source_chunks (world_id,project_id,source_id,chunk_index,heading,text,start_char,end_char,hash,created_at) VALUES (?1,?2,?3,?4,'',?5,?6,?7,?8,?9)",
+                    params![wid,pid,sid,index,piece,start,end as i64,hash,now]);
+                start = end as i64;
+                index += 1;
+            }
+        }
+    }
+    candidates.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| b.4.cmp(&a.4)));
+    let mut matches = Vec::new();
+    let mut citations = Vec::new();
+    for (n, (sid, score, title, text, _retrieved)) in candidates.into_iter().take(limit).enumerate()
+    {
+        let cid = format!("S{}", n + 1);
+        let excerpt = clean(&text, 1200);
+        matches.push(json!({"citation":cid,"source_id":sid,"title":title,"score":score,"excerpt":excerpt,"why":"Keyword/name coverage matched the project query"}));
+        citations.push(json!({"id":cid,"source_id":sid,"title":title,"excerpt":excerpt}));
+    }
+    json!({"ok":true,"query":query,"matches":matches,"citations":citations})
+}
+
+fn artifact_row(db: &Connection, wid: i64, pid: i64) -> Value {
+    let mut rows = Vec::new();
+    let mut st=match db.prepare("SELECT id,kind,title,body,citations_json,status,created_at,updated_at FROM ai_project_artifacts WHERE project_id=?1 AND world_id=?2 ORDER BY id DESC"){Ok(s)=>s,Err(_)=>return json!({"ok":true,"artifacts":rows})};
+    let _=st.query_map(params![pid,wid],|r|Ok(json!({"id":r.get::<_,i64>(0)?,"kind":r.get::<_,String>(1)?,"title":r.get::<_,String>(2)?,"body":r.get::<_,String>(3)?,"citations":serde_json::from_str::<Value>(&r.get::<_,String>(4)?).unwrap_or(json!([])),"status":r.get::<_,String>(5)?,"created_at":r.get::<_,i64>(6)?,"updated_at":r.get::<_,i64>(7)?})))
+        .and_then(|it|it.collect::<Result<Vec<_>,_>>()).map(|v|rows=v);
+    json!({"ok":true,"artifacts":rows})
+}
+
+fn audit(db: &Connection, wid: i64, pid: i64) -> Value {
+    let mut findings = Vec::new();
+    if let Ok(mut st)=db.prepare("SELECT lower(trim(name)),COUNT(*),GROUP_CONCAT(id) FROM entities WHERE world_id=?1 AND trim(name)<>'' GROUP BY lower(trim(name)) HAVING COUNT(*)>1"){
+        let _=st.query_map(params![wid],|r|Ok((r.get::<_,String>(0)?,r.get::<_,i64>(1)?,r.get::<_,String>(2)?))).and_then(|it|it.collect::<Result<Vec<_>,_>>()).map(|rows|{for(name,count,ids) in rows{findings.push(json!({"severity":"medium","kind":"duplicate_name","title":format!("Duplicate entity name: {name}"),"detail":format!("{count} entities share this name"),"entity_ids":ids,"suggested_repair":"Merge or rename the duplicate entities"}));}});
+    }
+    if let Ok(mut st)=db.prepare("SELECT id,name,COALESCE(summary,'') FROM entities WHERE world_id=?1 AND (trim(COALESCE(summary,''))='' OR trim(name)='') LIMIT 100"){
+        let _=st.query_map(params![wid],|r|Ok((r.get::<_,i64>(0)?,r.get::<_,String>(1)?,r.get::<_,String>(2)?))).and_then(|it|it.collect::<Result<Vec<_>,_>>()).map(|rows|{for(id,name,_summary) in rows{findings.push(json!({"severity":"low","kind":"missing_summary","title":format!("Incomplete entity: {name}"),"detail":"The entity has no summary","entity_id":id,"suggested_repair":"Add a concise canon summary"}));}});
+    }
+    if let Ok(mut st)=db.prepare("SELECT id,title FROM quests WHERE world_id=?1 AND (trim(COALESCE(summary,''))='' OR trim(COALESCE(body,''))='') LIMIT 100"){
+        let _=st.query_map(params![wid],|r|Ok((r.get::<_,i64>(0)?,r.get::<_,String>(1)?))).and_then(|it|it.collect::<Result<Vec<_>,_>>()).map(|rows|{for(id,title) in rows{findings.push(json!({"severity":"low","kind":"incomplete_quest","title":format!("Incomplete quest: {title}"),"detail":"The quest has no summary or body","quest_id":id,"suggested_repair":"Add a quest summary and GM/session notes"}));}});
+    }
+    let severity_rank = |v: &Value| match v["severity"].as_str() {
+        Some("high") => 3,
+        Some("medium") => 2,
+        _ => 1,
+    };
+    findings.sort_by(|a, b| severity_rank(b).cmp(&severity_rank(a)));
+    let now = now_secs();
+    let _=db.execute("INSERT INTO ai_project_artifacts (world_id,project_id,kind,title,body,citations_json,status,created_at,updated_at) VALUES (?1,?2,'audit','Continuity audit',?3,'[]','review',?4,?5)",
+        params![wid,pid,nd_render::py_dumps_compact(&Value::Array(findings.clone())),now,now]);
+    json!({"ok":true,"findings":findings,"applied":false})
+}
+
 pub async fn serve(cfg: Arc<Config>, req: Request<Body>) -> Option<Response<Body>> {
     let method = req.method().clone();
     let uri = req.uri().clone();
@@ -390,12 +563,19 @@ pub async fn serve(cfg: Arc<Config>, req: Request<Body>) -> Option<Response<Body
     let body = if method == Method::POST {
         match axum::body::to_bytes(req.into_body(), 64 * 1024).await {
             Ok(b) => b,
-            Err(_) => return Some(detail(StatusCode::PAYLOAD_TOO_LARGE, "Request body is too large")),
+            Err(_) => {
+                return Some(detail(
+                    StatusCode::PAYLOAD_TOO_LARGE,
+                    "Request body is too large",
+                ))
+            }
         }
     } else {
         bytes::Bytes::new()
     };
-    tokio::task::spawn_blocking(move || blocking(&cfg, route, &method, &uri, &headers, &body)).await.ok()
+    tokio::task::spawn_blocking(move || blocking(&cfg, route, &method, &uri, &headers, &body))
+        .await
+        .ok()
 }
 
 fn blocking(
@@ -410,7 +590,15 @@ fn blocking(
         return detail(StatusCode::SERVICE_UNAVAILABLE, "Database unavailable");
     };
     let _ = crate::startup::ensure_world_workbench(&db);
-    let Some(actor) = writes::actor_for(&db, cfg, method.as_str(), uri, headers, now_secs() as u64, None) else {
+    let Some(actor) = writes::actor_for(
+        &db,
+        cfg,
+        method.as_str(),
+        uri,
+        headers,
+        now_secs() as u64,
+        None,
+    ) else {
         return detail(StatusCode::UNAUTHORIZED, "Authentication required");
     };
     if !di::actor_is_gm(&db, actor.user_id) {
@@ -427,6 +615,68 @@ fn blocking(
     };
 
     match route {
+        Route::Retrieve(pid) => {
+            if !project_exists(&db, wid, pid) {
+                return detail(StatusCode::NOT_FOUND, "No such project in this world");
+            }
+            let query = input
+                .get("query")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .chars()
+                .take(500)
+                .collect::<String>();
+            let limit = input
+                .get("limit")
+                .and_then(Value::as_i64)
+                .unwrap_or(8)
+                .clamp(1, 20) as usize;
+            reply(StatusCode::OK, &evidence(&db, wid, pid, &query, limit))
+        }
+        Route::ListArtifacts(pid) => {
+            if !project_exists(&db, wid, pid) {
+                return detail(StatusCode::NOT_FOUND, "No such project in this world");
+            }
+            reply(StatusCode::OK, &artifact_row(&db, wid, pid))
+        }
+        Route::AddArtifact(pid) => {
+            if !project_exists(&db, wid, pid) {
+                return detail(StatusCode::NOT_FOUND, "No such project in this world");
+            }
+            let kind = clean(
+                input
+                    .get("kind")
+                    .and_then(Value::as_str)
+                    .unwrap_or("report"),
+                32,
+            );
+            let title = clean(
+                input
+                    .get("title")
+                    .and_then(Value::as_str)
+                    .unwrap_or("Untitled artifact"),
+                256,
+            );
+            let body = clean(
+                input.get("body").and_then(Value::as_str).unwrap_or(""),
+                60000,
+            );
+            let citations = input
+                .get("citations")
+                .and_then(Value::as_array)
+                .cloned()
+                .unwrap_or_default();
+            let now = now_secs();
+            let _=db.execute("INSERT INTO ai_project_artifacts (world_id,project_id,kind,title,body,citations_json,status,created_at,updated_at) VALUES (?1,?2,?3,?4,?5,?6,'draft',?7,?8)",
+                params![wid,pid,kind,title,body,nd_render::py_dumps_compact(&Value::Array(citations)),now,now]);
+            reply(StatusCode::OK, &artifact_row(&db, wid, pid))
+        }
+        Route::Audit(pid) => {
+            if !project_exists(&db, wid, pid) {
+                return detail(StatusCode::NOT_FOUND, "No such project in this world");
+            }
+            reply(StatusCode::OK, &audit(&db, wid, pid))
+        }
         Route::List(pid) => {
             if !project_exists(&db, wid, pid) {
                 return detail(StatusCode::NOT_FOUND, "No such project in this world");
@@ -440,20 +690,35 @@ fn blocking(
             let Some(kind) = input.get("kind").and_then(Value::as_str) else {
                 return detail(StatusCode::BAD_REQUEST, "kind is required");
             };
-            let reference = input.get("ref").and_then(Value::as_str).unwrap_or("").trim();
+            let reference = input
+                .get("ref")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .trim();
             let allowed = ["entity", "quest", "fact", "session", "project_file", "web"];
             if !allowed.contains(&kind) {
                 return detail(StatusCode::BAD_REQUEST, "Unknown source kind");
             }
-            let Some((resolved_title, _resolved_kind, excerpt)) = resolve_source(&db, wid, kind, reference) else {
+            let Some((resolved_title, _resolved_kind, excerpt)) =
+                resolve_source(&db, wid, kind, reference)
+            else {
                 return detail(StatusCode::NOT_FOUND, "That source is not in this world");
             };
             let title = clean(
-                input.get("title").and_then(Value::as_str).unwrap_or(&resolved_title),
+                input
+                    .get("title")
+                    .and_then(Value::as_str)
+                    .unwrap_or(&resolved_title),
                 256,
             );
-            let pinned = input.get("pinned").and_then(Value::as_bool).unwrap_or(false);
-            let included = input.get("included").and_then(Value::as_bool).unwrap_or(true);
+            let pinned = input
+                .get("pinned")
+                .and_then(Value::as_bool)
+                .unwrap_or(false);
+            let included = input
+                .get("included")
+                .and_then(Value::as_bool)
+                .unwrap_or(true);
             let status = if kind == "web" { "snapshot" } else { "live" };
             let snapshot = json!({
                 "kind": kind,
@@ -462,18 +727,19 @@ fn blocking(
                 "excerpt": excerpt,
                 "captured_at": now_secs()
             });
-            let sort: i64 = db.query_row(
-                "SELECT COALESCE(MAX(sort),0)+1 FROM ai_project_sources WHERE project_id=?1",
-                [pid],
-                |r| r.get(0),
-            )
-            .unwrap_or(1);
+            let sort: i64 = db
+                .query_row(
+                    "SELECT COALESCE(MAX(sort),0)+1 FROM ai_project_sources WHERE project_id=?1",
+                    [pid],
+                    |r| r.get(0),
+                )
+                .unwrap_or(1);
             let snapshot_text = nd_render::py_dumps_compact(&snapshot);
             let ok = db.execute(
                 "INSERT INTO ai_project_sources
-                 (world_id, project_id, kind, ref, title, excerpt, snapshot_json, included, pinned, status, sort, updated_at)
-                 VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12)",
-                params![wid, pid, kind, reference, title, excerpt, snapshot_text, included as i64, pinned as i64, status, sort, now_secs()],
+                 (world_id, project_id, kind, ref, title, excerpt, snapshot_json, included, pinned, status, sort, updated_at, full_text, hash, retrieved_at)
+                 VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15)",
+                params![wid, pid, kind, reference, title, excerpt, snapshot_text, included as i64, pinned as i64, status, sort, now_secs(), excerpt, content_hash(&excerpt), now_secs()],
             )
             .is_ok();
             if !ok {
@@ -511,6 +777,35 @@ fn blocking(
                     params![title, now_secs(), sid, pid, wid],
                 );
             }
+            if input
+                .get("refresh")
+                .and_then(Value::as_bool)
+                .unwrap_or(false)
+            {
+                if let Some(row) = exists {
+                    let kind = row["kind"].as_str().unwrap_or("");
+                    let reference = row["ref"].as_str().unwrap_or("");
+                    if let Some((title, _resolved_kind, excerpt)) =
+                        resolve_source(&db, wid, kind, reference)
+                    {
+                        let now = now_secs();
+                        let snapshot = json!({"kind":kind,"ref":reference,"title":title,"excerpt":excerpt,"captured_at":now});
+                        let snapshot_text = nd_render::py_dumps_compact(&snapshot);
+                        let hash = content_hash(&excerpt);
+                        let _ = db.execute(
+                            "UPDATE ai_project_sources SET title=?1, excerpt=?2, snapshot_json=?3, status='live', full_text=?4, hash=?5, retrieved_at=?6, updated_at=?7
+                             WHERE id=?8 AND project_id=?9 AND world_id=?10",
+                            params![title, excerpt, snapshot_text, excerpt, hash, now, now, sid, pid, wid],
+                        );
+                    } else {
+                        let now = now_secs();
+                        let _ = db.execute(
+                            "UPDATE ai_project_sources SET status='missing', updated_at=?1 WHERE id=?2 AND project_id=?3 AND world_id=?4",
+                            params![now, sid, pid, wid],
+                        );
+                    }
+                }
+            }
             reply(StatusCode::OK, &list_sources(&db, wid, pid))
         }
         Route::ListChanges(pid) => {
@@ -524,17 +819,34 @@ fn blocking(
                 return detail(StatusCode::NOT_FOUND, "No such project in this world");
             }
             let kind = input.get("kind").and_then(Value::as_str).unwrap_or("");
-            let action = input.get("action").and_then(Value::as_str).unwrap_or("create");
-            if !["entity", "quest", "fact"].contains(&kind) || !["create", "update"].contains(&action) {
-                return detail(StatusCode::BAD_REQUEST, "kind/action must be entity|quest|fact and create|update");
+            let action = input
+                .get("action")
+                .and_then(Value::as_str)
+                .unwrap_or("create");
+            if !["entity", "quest", "fact", "rule", "session", "random_table"].contains(&kind)
+                || !["create", "update"].contains(&action)
+            {
+                return detail(StatusCode::BAD_REQUEST, "Unknown staged change kind/action");
             }
             let payload = input.get("payload").and_then(Value::as_object).cloned();
             let Some(payload) = payload else {
                 return detail(StatusCode::BAD_REQUEST, "payload must be a JSON object");
             };
-            let title = clean(input.get("title").and_then(Value::as_str).unwrap_or("Untitled draft"), 256);
+            let title = clean(
+                input
+                    .get("title")
+                    .and_then(Value::as_str)
+                    .unwrap_or("Untitled draft"),
+                256,
+            );
             let reference = clean(input.get("ref").and_then(Value::as_str).unwrap_or(""), 64);
-            let operation_id = clean(input.get("operation_id").and_then(Value::as_str).unwrap_or(""), 128);
+            let operation_id = clean(
+                input
+                    .get("operation_id")
+                    .and_then(Value::as_str)
+                    .unwrap_or(""),
+                128,
+            );
             if !operation_id.is_empty() {
                 if let Some(existing) = db.query_row(
                     "SELECT id FROM ai_project_changes WHERE project_id=?1 AND world_id=?2 AND operation_id=?3",
@@ -549,11 +861,51 @@ fn blocking(
                 }
             }
             let payload_text = nd_render::py_dumps_compact(&Value::Object(payload));
+            let mut before = json!({});
+            if action == "update" {
+                let id = reference.parse::<i64>().unwrap_or(0);
+                before = match kind {
+                    "entity" => db.query_row(
+                        "SELECT name, COALESCE(summary,''), COALESCE(body,''), COALESCE(subtype,''), COALESCE(tags,''), COALESCE(folder,''), COALESCE(visible_to_players,1)
+                         FROM entities WHERE id=?1 AND world_id=?2",
+                        params![id,wid],
+                        |r| Ok(json!({"name":r.get::<_,String>(0)?,"summary":r.get::<_,String>(1)?,"body":r.get::<_,String>(2)?,"subtype":r.get::<_,String>(3)?,"tags":r.get::<_,String>(4)?,"folder":r.get::<_,String>(5)?,"visible_to_players":r.get::<_,i64>(6)?!=0}))
+                    ).optional().ok().flatten().unwrap_or(json!({})),
+                    "quest" => db.query_row(
+                        "SELECT title, COALESCE(summary,''), COALESCE(body,''), COALESCE(status,''), COALESCE(category,''), COALESCE(visible_to_players,1)
+                         FROM quests WHERE id=?1 AND world_id=?2",
+                        params![id,wid],
+                        |r| Ok(json!({"title":r.get::<_,String>(0)?,"summary":r.get::<_,String>(1)?,"body":r.get::<_,String>(2)?,"status":r.get::<_,String>(3)?,"category":r.get::<_,String>(4)?,"visible_to_players":r.get::<_,i64>(5)?!=0}))
+                    ).optional().ok().flatten().unwrap_or(json!({})),
+                    "fact" => db.query_row(
+                        "SELECT content, COALESCE(visible_to_players,1) FROM facts WHERE id=?1 AND world_id=?2",
+                        params![id,wid],
+                        |r| Ok(json!({"content":r.get::<_,String>(0)?,"visible_to_players":r.get::<_,i64>(1)?!=0}))
+                    ).optional().ok().flatten().unwrap_or(json!({})),
+                    "rule" => db.query_row(
+                        "SELECT COALESCE(rules_md,'') FROM worlds WHERE id=?1",
+                        params![wid],
+                        |r| Ok(json!({"rules_md":r.get::<_,String>(0)?}))
+                    ).optional().ok().flatten().unwrap_or(json!({})),
+                    "session" => db.query_row(
+                        "SELECT title,COALESCE(summary,''),COALESCE(prep_json,'{}') FROM game_sessions WHERE id=?1 AND world_id=?2",
+                        params![id,wid],
+                        |r| Ok(json!({"title":r.get::<_,String>(0)?,"summary":r.get::<_,String>(1)?,"prep":r.get::<_,String>(2)?}))
+                    ).optional().ok().flatten().unwrap_or(json!({})),
+                    "random_table" => db.query_row(
+                        "SELECT name,COALESCE(description,''),COALESCE(entries_json,'[]') FROM random_tables WHERE id=?1 AND (world_id=?2 OR world_id IS NULL)",
+                        params![id,wid],
+                        |r| Ok(json!({"name":r.get::<_,String>(0)?,"description":r.get::<_,String>(1)?,"entries":r.get::<_,String>(2)?}))
+                    ).optional().ok().flatten().unwrap_or(json!({})),
+                    _ => json!({}),
+                };
+            }
+            let before_text = nd_render::py_dumps_compact(&before);
             let ok = db.execute(
                 "INSERT INTO ai_project_changes
                  (world_id, project_id, operation_id, kind, action, ref, title, payload_json, before_json, status, created_at, updated_at)
-                 VALUES (?1,?2,?3,?4,?5,?6,?7,?8,'{}','draft',?9,?10)",
-                params![wid, pid, operation_id, kind, action, reference, title, payload_text, now_secs(), now_secs()],
+                 VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,'draft',?10,?11)",
+                params![wid, pid, operation_id, kind, action, reference, title, payload_text, before_text, now_secs(), now_secs()],
             ).is_ok();
             if !ok {
                 return detail(StatusCode::CONFLICT, "That operation id is already used");
@@ -579,15 +931,27 @@ fn blocking(
             let now = now_secs();
             let apply_result: Result<(), String> = match (kind, action) {
                 ("entity", "create") => {
-                    let name = payload.get("name").and_then(Value::as_str).unwrap_or("").trim();
-                    if name.is_empty() { return detail(StatusCode::BAD_REQUEST, "Entity name is required"); }
-                    let entity_kind = payload.get("kind").and_then(Value::as_str).unwrap_or("location");
+                    let name = payload
+                        .get("name")
+                        .and_then(Value::as_str)
+                        .unwrap_or("")
+                        .trim();
+                    if name.is_empty() {
+                        return detail(StatusCode::BAD_REQUEST, "Entity name is required");
+                    }
+                    let entity_kind = payload
+                        .get("kind")
+                        .and_then(Value::as_str)
+                        .unwrap_or("location");
                     let summary = payload.get("summary").and_then(Value::as_str).unwrap_or("");
                     let body = payload.get("body").and_then(Value::as_str).unwrap_or("");
                     let subtype = payload.get("subtype").and_then(Value::as_str).unwrap_or("");
                     let tags = payload.get("tags").and_then(Value::as_str).unwrap_or("");
                     let folder = payload.get("folder").and_then(Value::as_str).unwrap_or("");
-                    let visible = payload.get("visible_to_players").and_then(Value::as_bool).unwrap_or(true);
+                    let visible = payload
+                        .get("visible_to_players")
+                        .and_then(Value::as_bool)
+                        .unwrap_or(true);
                     match db.execute(
                         "INSERT INTO entities (world_id, kind, name, summary, body, subtype, tags, folder, visible_to_players, created_at, updated_at)
                          VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11)",
@@ -595,13 +959,28 @@ fn blocking(
                     ) { Ok(_) => { result_ref = db.last_insert_rowid().to_string(); Ok(()) }, Err(e) => Err(e.to_string()) }
                 }
                 ("quest", "create") => {
-                    let title = payload.get("title").and_then(Value::as_str).unwrap_or("").trim();
-                    if title.is_empty() { return detail(StatusCode::BAD_REQUEST, "Quest title is required"); }
+                    let title = payload
+                        .get("title")
+                        .and_then(Value::as_str)
+                        .unwrap_or("")
+                        .trim();
+                    if title.is_empty() {
+                        return detail(StatusCode::BAD_REQUEST, "Quest title is required");
+                    }
                     let summary = payload.get("summary").and_then(Value::as_str).unwrap_or("");
                     let body = payload.get("body").and_then(Value::as_str).unwrap_or("");
-                    let status = payload.get("status").and_then(Value::as_str).unwrap_or("active");
-                    let category = payload.get("category").and_then(Value::as_str).unwrap_or("main");
-                    let visible = payload.get("visible_to_players").and_then(Value::as_bool).unwrap_or(true);
+                    let status = payload
+                        .get("status")
+                        .and_then(Value::as_str)
+                        .unwrap_or("active");
+                    let category = payload
+                        .get("category")
+                        .and_then(Value::as_str)
+                        .unwrap_or("main");
+                    let visible = payload
+                        .get("visible_to_players")
+                        .and_then(Value::as_bool)
+                        .unwrap_or(true);
                     match db.execute(
                         "INSERT INTO quests (world_id, title, summary, body, status, category, visible_to_players, created_at, updated_at)
                          VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9)",
@@ -609,14 +988,160 @@ fn blocking(
                     ) { Ok(_) => { result_ref = db.last_insert_rowid().to_string(); Ok(()) }, Err(e) => Err(e.to_string()) }
                 }
                 ("fact", "create") => {
-                    let content = payload.get("content").and_then(Value::as_str).unwrap_or("").trim();
-                    if content.is_empty() { return detail(StatusCode::BAD_REQUEST, "Fact content is required"); }
-                    let visible = payload.get("visible_to_players").and_then(Value::as_bool).unwrap_or(true);
+                    let content = payload
+                        .get("content")
+                        .and_then(Value::as_str)
+                        .unwrap_or("")
+                        .trim();
+                    if content.is_empty() {
+                        return detail(StatusCode::BAD_REQUEST, "Fact content is required");
+                    }
+                    let visible = payload
+                        .get("visible_to_players")
+                        .and_then(Value::as_bool)
+                        .unwrap_or(true);
                     match db.execute(
                         "INSERT INTO facts (world_id, content, visible_to_players, created_at, updated_at)
                          VALUES (?1,?2,?3,?4,?5)",
                         params![wid, content, visible as i64, now, now],
                     ) { Ok(_) => { result_ref = db.last_insert_rowid().to_string(); Ok(()) }, Err(e) => Err(e.to_string()) }
+                }
+                ("rule", "create") => {
+                    let rules = payload
+                        .get("rules_md")
+                        .and_then(Value::as_str)
+                        .unwrap_or("")
+                        .chars()
+                        .take(20000)
+                        .collect::<String>();
+                    match db.execute(
+                        "UPDATE worlds SET rules_md=?1 WHERE id=?2",
+                        params![rules, wid],
+                    ) {
+                        Ok(n) if n > 0 => {
+                            result_ref = wid.to_string();
+                            Ok(())
+                        }
+                        Ok(_) => Err("No such world".into()),
+                        Err(e) => Err(e.to_string()),
+                    }
+                }
+                ("rule", "update") => {
+                    let old = db
+                        .query_row(
+                            "SELECT COALESCE(rules_md,'') FROM worlds WHERE id=?1",
+                            params![wid],
+                            |r| Ok(json!({"rules_md":r.get::<_,String>(0)?})),
+                        )
+                        .optional()
+                        .ok()
+                        .flatten();
+                    let Some(old) = old else {
+                        return detail(StatusCode::NOT_FOUND, "No such world");
+                    };
+                    before = old.clone();
+                    let rules = payload
+                        .get("rules_md")
+                        .and_then(Value::as_str)
+                        .unwrap_or(old["rules_md"].as_str().unwrap_or(""));
+                    match db.execute(
+                        "UPDATE worlds SET rules_md=?1 WHERE id=?2",
+                        params![rules, wid],
+                    ) {
+                        Ok(n) if n > 0 => {
+                            result_ref = wid.to_string();
+                            Ok(())
+                        }
+                        Ok(_) => Err("No such world".into()),
+                        Err(e) => Err(e.to_string()),
+                    }
+                }
+                ("session", "create") => {
+                    let title = payload
+                        .get("title")
+                        .and_then(Value::as_str)
+                        .unwrap_or("")
+                        .trim();
+                    if title.is_empty() {
+                        return detail(StatusCode::BAD_REQUEST, "Session title is required");
+                    }
+                    let summary = payload.get("summary").and_then(Value::as_str).unwrap_or("");
+                    let next=db.query_row("SELECT COALESCE(MAX(session_num),0)+1 FROM game_sessions WHERE world_id=?1",params![wid],|r|r.get::<_,i64>(0)).unwrap_or(1);
+                    match db.execute("INSERT INTO game_sessions (world_id,session_num,title,summary,created_at,updated_at) VALUES (?1,?2,?3,?4,?5,?6)",
+                        params![wid,next,title,summary,now,now]){
+                        Ok(_)=>{result_ref=db.last_insert_rowid().to_string();Ok(())},Err(e)=>Err(e.to_string())
+                    }
+                }
+                ("random_table", "create") => {
+                    let name = payload
+                        .get("name")
+                        .and_then(Value::as_str)
+                        .unwrap_or("")
+                        .trim();
+                    if name.is_empty() {
+                        return detail(StatusCode::BAD_REQUEST, "Table name is required");
+                    }
+                    let category = payload
+                        .get("category")
+                        .and_then(Value::as_str)
+                        .unwrap_or("General");
+                    let description = payload
+                        .get("description")
+                        .and_then(Value::as_str)
+                        .unwrap_or("");
+                    let entries = payload
+                        .get("entries")
+                        .and_then(Value::as_array)
+                        .cloned()
+                        .unwrap_or_default();
+                    let entries_text = nd_render::py_dumps_compact(&Value::Array(entries));
+                    match db.execute("INSERT INTO random_tables (world_id,name,category,description,entries_json) VALUES (?1,?2,?3,?4,?5)",
+                        params![wid,name,category,description,entries_text]){
+                        Ok(_)=>{result_ref=db.last_insert_rowid().to_string();Ok(())},Err(e)=>Err(e.to_string())
+                    }
+                }
+                ("session", "update") => {
+                    let id = reference.parse::<i64>().unwrap_or(0);
+                    let old=db.query_row("SELECT title,COALESCE(summary,'') FROM game_sessions WHERE id=?1 AND world_id=?2",params![id,wid],|r|Ok(json!({"title":r.get::<_,String>(0)?,"summary":r.get::<_,String>(1)?}))).optional().ok().flatten();
+                    let Some(old) = old else {
+                        return detail(StatusCode::NOT_FOUND, "No such session");
+                    };
+                    before = old.clone();
+                    let title = payload
+                        .get("title")
+                        .and_then(Value::as_str)
+                        .unwrap_or(old["title"].as_str().unwrap_or(""));
+                    let summary = payload
+                        .get("summary")
+                        .and_then(Value::as_str)
+                        .unwrap_or(old["summary"].as_str().unwrap_or(""));
+                    match db.execute("UPDATE game_sessions SET title=?1,summary=?2,updated_at=?3 WHERE id=?4 AND world_id=?5",params![title,summary,now,id,wid]){
+                        Ok(n) if n>0=>{result_ref=id.to_string();Ok(())},Ok(_)=>Err("No such session".into()),Err(e)=>Err(e.to_string())
+                    }
+                }
+                ("random_table", "update") => {
+                    let id = reference.parse::<i64>().unwrap_or(0);
+                    let old=db.query_row("SELECT name,COALESCE(description,''),COALESCE(entries_json,'[]') FROM random_tables WHERE id=?1 AND (world_id=?2 OR world_id IS NULL)",params![id,wid],|r|Ok(json!({"name":r.get::<_,String>(0)?,"description":r.get::<_,String>(1)?,"entries":r.get::<_,String>(2)?}))).optional().ok().flatten();
+                    let Some(old) = old else {
+                        return detail(StatusCode::NOT_FOUND, "No such random table");
+                    };
+                    before = old.clone();
+                    let name = payload
+                        .get("name")
+                        .and_then(Value::as_str)
+                        .unwrap_or(old["name"].as_str().unwrap_or(""));
+                    let description = payload
+                        .get("description")
+                        .and_then(Value::as_str)
+                        .unwrap_or(old["description"].as_str().unwrap_or(""));
+                    let entries = payload
+                        .get("entries")
+                        .and_then(Value::as_array)
+                        .map(|a| nd_render::py_dumps_compact(&Value::Array(a.clone())))
+                        .unwrap_or_else(|| old["entries"].as_str().unwrap_or("[]").to_string());
+                    match db.execute("UPDATE random_tables SET name=?1,description=?2,entries_json=?3 WHERE id=?4 AND (world_id=?5 OR world_id IS NULL)",params![name,description,entries,id,wid]){
+                        Ok(n) if n>0=>{result_ref=id.to_string();Ok(())},Ok(_)=>Err("No such random table".into()),Err(e)=>Err(e.to_string())
+                    }
                 }
                 ("entity", "update") => {
                     let id = reference.parse::<i64>().unwrap_or(0);
@@ -625,14 +1150,159 @@ fn blocking(
                         params![id, wid],
                         |r| Ok(json!({"name":r.get::<_,String>(0)?,"summary":r.get::<_,String>(1)?,"body":r.get::<_,String>(2)?,"subtype":r.get::<_,String>(3)?,"tags":r.get::<_,String>(4)?,"folder":r.get::<_,String>(5)?,"visible_to_players":r.get::<_,i64>(6)?!=0})),
                     ).optional().ok().flatten();
-                    let Some(old) = old else { return detail(StatusCode::NOT_FOUND, "No such entity"); };
+                    let Some(old) = old else {
+                        return detail(StatusCode::NOT_FOUND, "No such entity");
+                    };
+                    if let Some(expected) = change["before"].as_object() {
+                        if !expected.is_empty() {
+                            let fields_changed = [
+                                "name",
+                                "summary",
+                                "body",
+                                "subtype",
+                                "tags",
+                                "folder",
+                                "visible_to_players",
+                            ]
+                            .iter()
+                            .any(|field| expected.get(*field) != old.get(*field));
+                            if fields_changed {
+                                before = old.clone();
+                                return reply(
+                                    StatusCode::CONFLICT,
+                                    &json!({"ok":false,"detail":"The target changed since this draft was staged","current":old,"draft":change}),
+                                );
+                            }
+                        }
+                    }
                     before = old.clone();
-                    let name = payload.get("name").and_then(Value::as_str).unwrap_or(old["name"].as_str().unwrap_or(""));
-                    let summary = payload.get("summary").and_then(Value::as_str).unwrap_or(old["summary"].as_str().unwrap_or(""));
-                    let body = payload.get("body").and_then(Value::as_str).unwrap_or(old["body"].as_str().unwrap_or(""));
-                    match db.execute("UPDATE entities SET name=?1, summary=?2, body=?3, updated_at=?4 WHERE id=?5 AND world_id=?6",
-                        params![name, summary, body, now, id, wid]) {
+                    let name = payload
+                        .get("name")
+                        .and_then(Value::as_str)
+                        .unwrap_or(old["name"].as_str().unwrap_or(""));
+                    let summary = payload
+                        .get("summary")
+                        .and_then(Value::as_str)
+                        .unwrap_or(old["summary"].as_str().unwrap_or(""));
+                    let body = payload
+                        .get("body")
+                        .and_then(Value::as_str)
+                        .unwrap_or(old["body"].as_str().unwrap_or(""));
+                    let subtype = payload
+                        .get("subtype")
+                        .and_then(Value::as_str)
+                        .unwrap_or(old["subtype"].as_str().unwrap_or(""));
+                    let tags = payload
+                        .get("tags")
+                        .and_then(Value::as_str)
+                        .unwrap_or(old["tags"].as_str().unwrap_or(""));
+                    let folder = payload
+                        .get("folder")
+                        .and_then(Value::as_str)
+                        .unwrap_or(old["folder"].as_str().unwrap_or(""));
+                    let visible = payload
+                        .get("visible_to_players")
+                        .and_then(Value::as_bool)
+                        .unwrap_or(old["visible_to_players"].as_bool().unwrap_or(true));
+                    match db.execute("UPDATE entities SET name=?1, summary=?2, body=?3, subtype=?4, tags=?5, folder=?6, visible_to_players=?7, updated_at=?8 WHERE id=?9 AND world_id=?10",
+                        params![name, summary, body, subtype, tags, folder, visible as i64, now, id, wid]) {
                         Ok(n) if n > 0 => { result_ref = id.to_string(); Ok(()) }, Ok(_) => Err("No such entity".into()), Err(e) => Err(e.to_string())
+                    }
+                }
+                ("quest", "update") => {
+                    let id = reference.parse::<i64>().unwrap_or(0);
+                    let old = db.query_row(
+                        "SELECT title, COALESCE(summary,''), COALESCE(body,''), COALESCE(status,''), COALESCE(category,''), COALESCE(visible_to_players,1) FROM quests WHERE id=?1 AND world_id=?2",
+                        params![id,wid],
+                        |r| Ok(json!({"title":r.get::<_,String>(0)?,"summary":r.get::<_,String>(1)?,"body":r.get::<_,String>(2)?,"status":r.get::<_,String>(3)?,"category":r.get::<_,String>(4)?,"visible_to_players":r.get::<_,i64>(5)?!=0}))
+                    ).optional().ok().flatten();
+                    let Some(old) = old else {
+                        return detail(StatusCode::NOT_FOUND, "No such quest");
+                    };
+                    if let Some(expected) = change["before"].as_object() {
+                        if !expected.is_empty() {
+                            let fields_changed = [
+                                "title",
+                                "summary",
+                                "body",
+                                "status",
+                                "category",
+                                "visible_to_players",
+                            ]
+                            .iter()
+                            .any(|field| expected.get(*field) != old.get(*field));
+                            if fields_changed {
+                                before = old.clone();
+                                return reply(
+                                    StatusCode::CONFLICT,
+                                    &json!({"ok":false,"detail":"The target changed since this draft was staged","current":old,"draft":change}),
+                                );
+                            }
+                        }
+                    }
+                    before = old.clone();
+                    let title = payload
+                        .get("title")
+                        .and_then(Value::as_str)
+                        .unwrap_or(old["title"].as_str().unwrap_or(""));
+                    let summary = payload
+                        .get("summary")
+                        .and_then(Value::as_str)
+                        .unwrap_or(old["summary"].as_str().unwrap_or(""));
+                    let body = payload
+                        .get("body")
+                        .and_then(Value::as_str)
+                        .unwrap_or(old["body"].as_str().unwrap_or(""));
+                    let status = payload
+                        .get("status")
+                        .and_then(Value::as_str)
+                        .unwrap_or(old["status"].as_str().unwrap_or(""));
+                    let category = payload
+                        .get("category")
+                        .and_then(Value::as_str)
+                        .unwrap_or(old["category"].as_str().unwrap_or(""));
+                    let visible = payload
+                        .get("visible_to_players")
+                        .and_then(Value::as_bool)
+                        .unwrap_or(old["visible_to_players"].as_bool().unwrap_or(true));
+                    match db.execute("UPDATE quests SET title=?1,summary=?2,body=?3,status=?4,category=?5,visible_to_players=?6,updated_at=?7 WHERE id=?8 AND world_id=?9",
+                        params![title,summary,body,status,category,visible as i64,now,id,wid]) {
+                        Ok(n) if n>0 => {result_ref=id.to_string();Ok(())},Ok(_)=>Err("No such quest".into()),Err(e)=>Err(e.to_string())
+                    }
+                }
+                ("fact", "update") => {
+                    let id = reference.parse::<i64>().unwrap_or(0);
+                    let old=db.query_row("SELECT content,COALESCE(visible_to_players,1) FROM facts WHERE id=?1 AND world_id=?2",
+                        params![id,wid],|r|Ok(json!({"content":r.get::<_,String>(0)?,"visible_to_players":r.get::<_,i64>(1)?!=0}))).optional().ok().flatten();
+                    let Some(old) = old else {
+                        return detail(StatusCode::NOT_FOUND, "No such fact");
+                    };
+                    if let Some(expected) = change["before"].as_object() {
+                        if !expected.is_empty() {
+                            let fields_changed = ["content", "visible_to_players"]
+                                .iter()
+                                .any(|field| expected.get(*field) != old.get(*field));
+                            if fields_changed {
+                                before = old.clone();
+                                return reply(
+                                    StatusCode::CONFLICT,
+                                    &json!({"ok":false,"detail":"The target changed since this draft was staged","current":old,"draft":change}),
+                                );
+                            }
+                        }
+                    }
+                    before = old.clone();
+                    let content = payload
+                        .get("content")
+                        .and_then(Value::as_str)
+                        .unwrap_or(old["content"].as_str().unwrap_or(""));
+                    let visible = payload
+                        .get("visible_to_players")
+                        .and_then(Value::as_bool)
+                        .unwrap_or(old["visible_to_players"].as_bool().unwrap_or(true));
+                    match db.execute("UPDATE facts SET content=?1,visible_to_players=?2,updated_at=?3 WHERE id=?4 AND world_id=?5",
+                        params![content,visible as i64,now,id,wid]) {
+                        Ok(n) if n>0=>{result_ref=id.to_string();Ok(())},Ok(_)=>Err("No such fact".into()),Err(e)=>Err(e.to_string())
                     }
                 }
                 _ => Err("This draft kind/action is not applyable".into()),
@@ -671,9 +1341,12 @@ fn blocking(
             let id = result_ref.parse::<i64>().unwrap_or(0);
             let undone = if action == "create" {
                 match kind {
-                    "entity" => db.execute("DELETE FROM entities WHERE id=?1 AND world_id=?2", params![id, wid]).is_ok(),
-                    "quest" => db.execute("DELETE FROM quests WHERE id=?1 AND world_id=?2", params![id, wid]).is_ok(),
-                    "fact" => db.execute("DELETE FROM facts WHERE id=?1 AND world_id=?2", params![id, wid]).is_ok(),
+                    "entity" => db.execute("UPDATE entities SET name='[Deleted draft]', body='Undo: staged draft removed.', visible_to_players=0, updated_at=?1 WHERE id=?2 AND world_id=?3", params![now_secs(), id, wid]).is_ok(),
+                    "quest" => db.execute("UPDATE quests SET title='[Deleted draft]', body='Undo: staged draft removed.', status='cancelled', visible_to_players=0, updated_at=?1 WHERE id=?2 AND world_id=?3", params![now_secs(), id, wid]).is_ok(),
+                    "fact" => db.execute("UPDATE facts SET content='[Deleted draft]', visible_to_players=0, updated_at=?1 WHERE id=?2 AND world_id=?3", params![now_secs(), id, wid]).is_ok(),
+                    "session" => db.execute("UPDATE game_sessions SET title='[Deleted draft]', summary='Undo: staged draft removed.', updated_at=?1 WHERE id=?2 AND world_id=?3", params![now_secs(),id,wid]).is_ok(),
+                    "random_table" => db.execute("UPDATE random_tables SET name='[Deleted draft]', description='Undo: staged draft removed.', entries_json='[]' WHERE id=?1 AND world_id=?2", params![id,wid]).is_ok(),
+                    "rule" => db.execute("UPDATE worlds SET rules_md='' WHERE id=?1",params![wid]).is_ok(),
                     _ => false,
                 }
             } else if action == "update" && kind == "entity" {
@@ -683,42 +1356,134 @@ fn blocking(
                         "UPDATE entities SET name=?1, summary=?2, body=?3, updated_at=?4 WHERE id=?5 AND world_id=?6",
                         params![before.get("name").and_then(Value::as_str).unwrap_or(""), before.get("summary").and_then(Value::as_str).unwrap_or(""), before.get("body").and_then(Value::as_str).unwrap_or(""), now_secs(), id, wid],
                     ).is_ok()
-                } else { false }
-            } else { false };
+                } else {
+                    false
+                }
+            } else if action == "update" && kind == "quest" {
+                let before = change["before"].as_object();
+                if let Some(before) = before {
+                    db.execute("UPDATE quests SET title=?1,summary=?2,body=?3,status=?4,category=?5,visible_to_players=?6,updated_at=?7 WHERE id=?8 AND world_id=?9",
+                        params![before.get("title").and_then(Value::as_str).unwrap_or(""),before.get("summary").and_then(Value::as_str).unwrap_or(""),before.get("body").and_then(Value::as_str).unwrap_or(""),before.get("status").and_then(Value::as_str).unwrap_or(""),before.get("category").and_then(Value::as_str).unwrap_or(""),before.get("visible_to_players").and_then(Value::as_bool).unwrap_or(true) as i64,now_secs(),id,wid]).is_ok()
+                } else {
+                    false
+                }
+            } else if action == "update" && kind == "fact" {
+                let before = change["before"].as_object();
+                if let Some(before) = before {
+                    db.execute("UPDATE facts SET content=?1,visible_to_players=?2,updated_at=?3 WHERE id=?4 AND world_id=?5",
+                        params![before.get("content").and_then(Value::as_str).unwrap_or(""),before.get("visible_to_players").and_then(Value::as_bool).unwrap_or(true) as i64,now_secs(),id,wid]).is_ok()
+                } else {
+                    false
+                }
+            } else if action == "update" && kind == "rule" {
+                let before = change["before"].as_object();
+                if let Some(before) = before {
+                    db.execute(
+                        "UPDATE worlds SET rules_md=?1 WHERE id=?2",
+                        params![
+                            before.get("rules_md").and_then(Value::as_str).unwrap_or(""),
+                            wid
+                        ],
+                    )
+                    .is_ok()
+                } else {
+                    false
+                }
+            } else if action == "update" && kind == "session" {
+                let before = change["before"].as_object();
+                if let Some(before) = before {
+                    db.execute("UPDATE game_sessions SET title=?1,summary=?2,updated_at=?3 WHERE id=?4 AND world_id=?5",params![before.get("title").and_then(Value::as_str).unwrap_or(""),before.get("summary").and_then(Value::as_str).unwrap_or(""),now_secs(),id,wid]).is_ok()
+                } else {
+                    false
+                }
+            } else if action == "update" && kind == "random_table" {
+                let before = change["before"].as_object();
+                if let Some(before) = before {
+                    db.execute("UPDATE random_tables SET name=?1,description=?2,entries_json=?3 WHERE id=?4 AND (world_id=?5 OR world_id IS NULL)",params![before.get("name").and_then(Value::as_str).unwrap_or(""),before.get("description").and_then(Value::as_str).unwrap_or(""),before.get("entries").and_then(Value::as_str).unwrap_or("[]"),id,wid]).is_ok()
+                } else {
+                    false
+                }
+            } else {
+                false
+            };
             if !undone {
                 return detail(StatusCode::CONFLICT, "Could not undo this change");
             }
-            let _ = db.execute("UPDATE ai_project_changes SET status='undone', updated_at=?1 WHERE id=?2", params![now_secs(), cid]);
+            let _ = db.execute(
+                "UPDATE ai_project_changes SET status='undone', updated_at=?1 WHERE id=?2",
+                params![now_secs(), cid],
+            );
             reply(StatusCode::OK, &list_changes(&db, wid, pid))
         }
         Route::ListPlaybooks(pid) => {
             if !project_exists(&db, wid, pid) {
                 return detail(StatusCode::NOT_FOUND, "No such project in this world");
             }
-            reply(StatusCode::OK, &json!({"ok":true,"playbooks":[
-                {"id":"new_campaign","title":"New Campaign","description":"Build a campaign overview, factions, regions, opening quest and central threat."},
-                {"id":"prepare_session","title":"Prepare Next Session","description":"Combine prior sessions, party state, quests and pinned lore into a session plan."},
-                {"id":"lore_import","title":"Lore Import","description":"Extract candidates from project sources and stage entity imports."},
-                {"id":"rules_audit","title":"Rules Audit","description":"Find contradictions and produce a player-facing rules summary."},
-                {"id":"continuity_sweep","title":"Continuity Sweep","description":"Find contradictions, stale facts and dangling references."},
-                {"id":"deep_research","title":"Deep Research","description":"Plan cited research and stage canon/speculation separately."}
-            ]}))
+            reply(
+                StatusCode::OK,
+                &json!({"ok":true,"playbooks":[
+                    {"id":"new_campaign","title":"New Campaign","description":"Build a campaign overview, factions, regions, opening quest and central threat."},
+                    {"id":"prepare_session","title":"Prepare Next Session","description":"Combine prior sessions, party state, quests and pinned lore into a session plan."},
+                    {"id":"lore_import","title":"Lore Import","description":"Extract candidates from project sources and stage entity imports."},
+                    {"id":"rules_audit","title":"Rules Audit","description":"Find contradictions and produce a player-facing rules summary."},
+                    {"id":"continuity_sweep","title":"Continuity Sweep","description":"Find contradictions, stale facts and dangling references."},
+                    {"id":"deep_research","title":"Deep Research","description":"Plan cited research and stage canon/speculation separately."}
+                ]}),
+            )
         }
         Route::RunPlaybook(pid, name) => {
             if !project_exists(&db, wid, pid) {
                 return detail(StatusCode::NOT_FOUND, "No such project in this world");
             }
-            let allowed = ["new_campaign","prepare_session","lore_import","rules_audit","continuity_sweep","deep_research"];
+            let allowed = [
+                "new_campaign",
+                "prepare_session",
+                "lore_import",
+                "rules_audit",
+                "continuity_sweep",
+                "deep_research",
+            ];
             if !allowed.contains(&name.as_str()) {
                 return detail(StatusCode::BAD_REQUEST, "Unknown playbook");
             }
             let plan: Vec<Value> = match name.as_str() {
-                "prepare_session" => vec![json!({"step":"load","detail":"Load prior sessions and party state"}),json!({"step":"retrieve","detail":"Retrieve relevant quests, facts and evidence"}),json!({"step":"draft","detail":"Draft scenes, NPC briefs, clues and GM twists"}),json!({"step":"review","detail":"Review player-safe and GM-only sections"})],
-                "lore_import" => vec![json!({"step":"read","detail":"Read project source files"}),json!({"step":"extract","detail":"Extract named lore candidates"}),json!({"step":"deduplicate","detail":"Detect duplicate entities and facts"}),json!({"step":"stage","detail":"Stage entity/import drafts for approval"})],
-                "rules_audit" => vec![json!({"step":"index","detail":"Index world rules sections"}),json!({"step":"compare","detail":"Find ambiguous or contradictory rules"}),json!({"step":"draft","detail":"Draft clarifications and a player-facing summary"}),json!({"step":"review","detail":"Review with GM approval"})],
-                "continuity_sweep" => vec![json!({"step":"index","detail":"Index entities and facts"}),json!({"step":"scan","detail":"Detect timelines, factions and dangling references"}),json!({"step":"rank","detail":"Rank contradictions by severity"}),json!({"step":"stage","detail":"Stage repair drafts"})],
-                "deep_research" => vec![json!({"step":"scope","detail":"Create a source and claim scope"}),json!({"step":"research","detail":"Collect approved external/world sources"}),json!({"step":"cite","detail":"Rank and cite supporting claims"}),json!({"step":"separate","detail":"Separate canon, inference and speculation"}),json!({"step":"draft","detail":"Stage entity/fact drafts"})],
-                _ => vec![json!({"step":"scope","detail":"Define campaign tone and scope"}),json!({"step":"draft","detail":"Draft overview, factions and regions"}),json!({"step":"stage","detail":"Stage opening quest and central threat"}),json!({"step":"review","detail":"Review player-safe and GM-only content"})],
+                "prepare_session" => vec![
+                    json!({"step":"load","detail":"Load prior sessions and party state"}),
+                    json!({"step":"retrieve","detail":"Retrieve relevant quests, facts and evidence"}),
+                    json!({"step":"draft","detail":"Draft scenes, NPC briefs, clues and GM twists"}),
+                    json!({"step":"review","detail":"Review player-safe and GM-only sections"}),
+                ],
+                "lore_import" => vec![
+                    json!({"step":"read","detail":"Read project source files"}),
+                    json!({"step":"extract","detail":"Extract named lore candidates"}),
+                    json!({"step":"deduplicate","detail":"Detect duplicate entities and facts"}),
+                    json!({"step":"stage","detail":"Stage entity/import drafts for approval"}),
+                ],
+                "rules_audit" => vec![
+                    json!({"step":"index","detail":"Index world rules sections"}),
+                    json!({"step":"compare","detail":"Find ambiguous or contradictory rules"}),
+                    json!({"step":"draft","detail":"Draft clarifications and a player-facing summary"}),
+                    json!({"step":"review","detail":"Review with GM approval"}),
+                ],
+                "continuity_sweep" => vec![
+                    json!({"step":"index","detail":"Index entities and facts"}),
+                    json!({"step":"scan","detail":"Detect timelines, factions and dangling references"}),
+                    json!({"step":"rank","detail":"Rank contradictions by severity"}),
+                    json!({"step":"stage","detail":"Stage repair drafts"}),
+                ],
+                "deep_research" => vec![
+                    json!({"step":"scope","detail":"Create a source and claim scope"}),
+                    json!({"step":"research","detail":"Collect approved external/world sources"}),
+                    json!({"step":"cite","detail":"Rank and cite supporting claims"}),
+                    json!({"step":"separate","detail":"Separate canon, inference and speculation"}),
+                    json!({"step":"draft","detail":"Stage entity/fact drafts"}),
+                ],
+                _ => vec![
+                    json!({"step":"scope","detail":"Define campaign tone and scope"}),
+                    json!({"step":"draft","detail":"Draft overview, factions and regions"}),
+                    json!({"step":"stage","detail":"Stage opening quest and central threat"}),
+                    json!({"step":"review","detail":"Review player-safe and GM-only content"}),
+                ],
             };
             let plan_text = nd_render::py_dumps_compact(&Value::Array(plan.clone()));
             let source_context: String = db.prepare_cached(
@@ -738,7 +1503,11 @@ fn blocking(
             let prompt = format!(
                 "Run the {} playbook.\n\nEvidence sources:\n{}\n\nPlan steps:\n{}",
                 name,
-                if source_context.is_empty() { "(No evidence sources selected.)" } else { &source_context },
+                if source_context.is_empty() {
+                    "(No evidence sources selected.)"
+                } else {
+                    &source_context
+                },
                 nd_render::py_dumps_compact(&Value::Array(plan.clone()))
             );
             let messages = nd_render::py_dumps_compact(&json!([{"role":"user","content":prompt}]));
@@ -748,7 +1517,10 @@ fn blocking(
                 params![wid,actor.user_id,clean(&prompt,500),messages,system,now_secs(),now_secs()],
             ).is_ok().then(|| db.last_insert_rowid());
             let Some(chat_id) = chat_id else {
-                return detail(StatusCode::INTERNAL_SERVER_ERROR, "Could not start playbook AI job");
+                return detail(
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    "Could not start playbook AI job",
+                );
             };
             crate::ai::start_chat_job(chat_id);
             let result = json!({"ok":true,"chat_job_id":chat_id,"summary":"AI planning job started","next":"Review the generated plan and approved evidence"});
@@ -760,7 +1532,10 @@ fn blocking(
                 params![wid,pid,name,plan_text,result_text,now,now],
             ).is_ok();
             if !inserted {
-                return detail(StatusCode::INTERNAL_SERVER_ERROR, "Could not start playbook");
+                return detail(
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    "Could not start playbook",
+                );
             }
             reply(StatusCode::OK, &list_jobs(&db, wid, pid))
         }
@@ -771,9 +1546,51 @@ fn blocking(
             reply(StatusCode::OK, &list_jobs(&db, wid, pid))
         }
         Route::CancelJob(pid, jid) => {
+            if let Ok(result_text) = db.query_row(
+                "SELECT result_json FROM ai_project_jobs WHERE id=?1 AND project_id=?2 AND world_id=?3",
+                params![jid,pid,wid],
+                |r| r.get::<_,String>(0),
+            ) {
+                if let Ok(result) = serde_json::from_str::<Value>(&result_text) {
+                    if let Some(chat_id) = result.get("chat_job_id").and_then(Value::as_i64) {
+                        let status: Option<String> = db.query_row(
+                            "SELECT status FROM chat_jobs WHERE id=?1 AND world_id=?2",
+                            params![chat_id,wid],
+                            |r| r.get(0),
+                        ).ok();
+                        if matches!(status.as_deref(), Some("pending")|Some("generating")) {
+                            crate::jobs::abort("chat_jobs", chat_id);
+                            let _ = db.execute("UPDATE chat_jobs SET status='cancelled',error='Cancelled from World Workbench.',updated_at=?1 WHERE id=?2 AND world_id=?3",
+                                params![now_secs(),chat_id,wid]);
+                        }
+                    }
+                }
+            }
             let _ = db.execute("UPDATE ai_project_jobs SET status='cancelled',updated_at=?1 WHERE id=?2 AND project_id=?3 AND world_id=?4",
                 params![now_secs(),jid,pid,wid]);
             reply(StatusCode::OK, &list_jobs(&db, wid, pid))
+        }
+        Route::RestartJob(pid, jid) => {
+            let result_text = db.query_row(
+                "SELECT result_json FROM ai_project_jobs WHERE id=?1 AND project_id=?2 AND world_id=?3",
+                params![jid,pid,wid],
+                |r| r.get::<_,String>(0),
+            ).optional().ok().flatten();
+            if let Some(result_text) = result_text {
+                if let Ok(result) = serde_json::from_str::<Value>(&result_text) {
+                    if let Some(chat_id) = result.get("chat_job_id").and_then(Value::as_i64) {
+                        if crate::ai::restart_chat_job(&db, chat_id).is_some() {
+                            let _ = db.execute("UPDATE ai_project_jobs SET status='pending',error='',updated_at=?1 WHERE id=?2 AND project_id=?3 AND world_id=?4",
+                                params![now_secs(),jid,pid,wid]);
+                            return reply(StatusCode::OK, &list_jobs(&db, wid, pid));
+                        }
+                    }
+                }
+            }
+            detail(
+                StatusCode::CONFLICT,
+                "This playbook job cannot be restarted",
+            )
         }
         Route::ListMedia(pid) => {
             if !project_exists(&db, wid, pid) {
@@ -786,15 +1603,45 @@ fn blocking(
                 return detail(StatusCode::NOT_FOUND, "No such project in this world");
             }
             let kind = input.get("kind").and_then(Value::as_str).unwrap_or("");
-            if !["image","audio","video","storyboard"].contains(&kind) {
-                return detail(StatusCode::BAD_REQUEST, "kind must be image, audio, video or storyboard");
+            if !["image", "audio", "video", "storyboard"].contains(&kind) {
+                return detail(
+                    StatusCode::BAD_REQUEST,
+                    "kind must be image, audio, video or storyboard",
+                );
             }
-            let title = clean(input.get("title").and_then(Value::as_str).unwrap_or("Untitled media"), 256);
-            let prompt = clean(input.get("prompt").and_then(Value::as_str).unwrap_or(""), 8000);
-            let negative = clean(input.get("negative_prompt").and_then(Value::as_str).unwrap_or(""), 4000);
-            let source_ref = clean(input.get("source_ref").and_then(Value::as_str).unwrap_or(""), 128);
-            let file_url = clean(input.get("file_url").and_then(Value::as_str).unwrap_or(""), 500);
-            let visible = input.get("visible_to_players").and_then(Value::as_bool).unwrap_or(false);
+            let title = clean(
+                input
+                    .get("title")
+                    .and_then(Value::as_str)
+                    .unwrap_or("Untitled media"),
+                256,
+            );
+            let prompt = clean(
+                input.get("prompt").and_then(Value::as_str).unwrap_or(""),
+                8000,
+            );
+            let negative = clean(
+                input
+                    .get("negative_prompt")
+                    .and_then(Value::as_str)
+                    .unwrap_or(""),
+                4000,
+            );
+            let source_ref = clean(
+                input
+                    .get("source_ref")
+                    .and_then(Value::as_str)
+                    .unwrap_or(""),
+                128,
+            );
+            let file_url = clean(
+                input.get("file_url").and_then(Value::as_str).unwrap_or(""),
+                500,
+            );
+            let visible = input
+                .get("visible_to_players")
+                .and_then(Value::as_bool)
+                .unwrap_or(false);
             let status = if kind == "video" && file_url.is_empty() {
                 "needs_verified_backend"
             } else if kind == "image" {
@@ -809,7 +1656,10 @@ fn blocking(
                 params![wid,pid,kind,title,prompt,negative,source_ref,file_url,visible as i64,status,now,now],
             ).is_ok();
             if !ok {
-                return detail(StatusCode::INTERNAL_SERVER_ERROR, "Could not save media draft");
+                return detail(
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    "Could not save media draft",
+                );
             }
             if kind == "image" && prompt.len() > 0 {
                 let model = std::env::var("UNSLOTH_IMAGE_MODEL").unwrap_or_default();
@@ -834,38 +1684,91 @@ fn blocking(
                         ("world_id", rusqlite::types::Value::Integer(wid)),
                         ("prompt", rusqlite::types::Value::Text(prompt.clone())),
                         ("params_json", rusqlite::types::Value::Text(params_text)),
-                        ("created_by_user_id", rusqlite::types::Value::Integer(actor.user_id)),
+                        (
+                            "created_by_user_id",
+                            rusqlite::types::Value::Integer(actor.user_id),
+                        ),
                         ("status", rusqlite::types::Value::Text("pending".into())),
                     ],
                 ) {
                     let _ = db.execute(
                         "UPDATE ai_project_media SET source_ref=?1, updated_at=?2
                          WHERE project_id=?3 AND world_id=?4 AND kind='image' AND prompt=?5",
-                        params![format!("image-job:{}{}", image_id, if source_ref.is_empty() { String::new() } else { format!(":{}", source_ref) }), now_secs(), pid, wid, prompt],
+                        params![
+                            format!(
+                                "image-job:{}{}",
+                                image_id,
+                                if source_ref.is_empty() {
+                                    String::new()
+                                } else {
+                                    format!(":{}", source_ref)
+                                }
+                            ),
+                            now_secs(),
+                            pid,
+                            wid,
+                            prompt
+                        ],
                     );
                     crate::ai::start_image_job(image_id);
                 }
             }
             if kind == "video" && prompt.len() > 0 && file_url.is_empty() {
-                let seconds = input.get("seconds").and_then(Value::as_i64).unwrap_or(5).clamp(1, 60);
-                let size = input.get("size").and_then(Value::as_str).unwrap_or("1280x720").chars().take(32).collect::<String>();
-                let model = input.get("model").and_then(Value::as_str).unwrap_or("").chars().take(128).collect::<String>();
+                let seconds = input
+                    .get("seconds")
+                    .and_then(Value::as_i64)
+                    .unwrap_or(5)
+                    .clamp(1, 60);
+                let size = input
+                    .get("size")
+                    .and_then(Value::as_str)
+                    .unwrap_or("1280x720")
+                    .chars()
+                    .take(32)
+                    .collect::<String>();
+                let model = input
+                    .get("model")
+                    .and_then(Value::as_str)
+                    .unwrap_or("")
+                    .chars()
+                    .take(128)
+                    .collect::<String>();
                 let params = json!({"prompt":prompt,"name":title,"model":model,"seconds":seconds,"size":size});
                 if let Some(video_id) = crate::orm::insert(
                     &db,
                     "video_jobs",
                     &[
                         ("world_id", rusqlite::types::Value::Integer(wid)),
-                        ("created_by_user_id", rusqlite::types::Value::Integer(actor.user_id)),
+                        (
+                            "created_by_user_id",
+                            rusqlite::types::Value::Integer(actor.user_id),
+                        ),
                         ("prompt", rusqlite::types::Value::Text(prompt.clone())),
-                        ("params_json", rusqlite::types::Value::Text(nd_render::py_dumps_compact(&params))),
+                        (
+                            "params_json",
+                            rusqlite::types::Value::Text(nd_render::py_dumps_compact(&params)),
+                        ),
                         ("status", rusqlite::types::Value::Text("pending".into())),
                     ],
                 ) {
                     let _ = db.execute(
                         "UPDATE ai_project_media SET source_ref=?1, status='queued', updated_at=?2
                          WHERE project_id=?3 AND world_id=?4 AND kind='video' AND prompt=?5",
-                        params![format!("video-job:{}{}", video_id, if source_ref.is_empty() { String::new() } else { format!(":{}", source_ref) }), now_secs(), pid, wid, prompt],
+                        params![
+                            format!(
+                                "video-job:{}{}",
+                                video_id,
+                                if source_ref.is_empty() {
+                                    String::new()
+                                } else {
+                                    format!(":{}", source_ref)
+                                }
+                            ),
+                            now_secs(),
+                            pid,
+                            wid,
+                            prompt
+                        ],
                     );
                     crate::ai::start_video_job(video_id);
                 }
@@ -873,8 +1776,90 @@ fn blocking(
             reply(StatusCode::OK, &list_media(&db, wid, pid))
         }
         Route::DeleteMedia(pid, mid) => {
-            let _ = db.execute("DELETE FROM ai_project_media WHERE id=?1 AND project_id=?2 AND world_id=?3",
-                params![mid,pid,wid]);
+            let _ = db.execute(
+                "DELETE FROM ai_project_media WHERE id=?1 AND project_id=?2 AND world_id=?3",
+                params![mid, pid, wid],
+            );
+            reply(StatusCode::OK, &list_media(&db, wid, pid))
+        }
+        Route::RegenerateMedia(pid, mid) => {
+            if !project_exists(&db, wid, pid) {
+                return detail(StatusCode::NOT_FOUND, "No such project");
+            }
+            let row=db.query_row("SELECT kind,prompt,COALESCE(negative_prompt,''),source_ref FROM ai_project_media WHERE id=?1 AND project_id=?2 AND world_id=?3",params![mid,pid,wid],|r|Ok((r.get::<_,String>(0)?,r.get::<_,String>(1)?,r.get::<_,String>(2)?,r.get::<_,String>(3)?))).optional().ok().flatten();
+            let Some((kind, prompt, negative, source_ref)) = row else {
+                return detail(StatusCode::NOT_FOUND, "No such media artifact");
+            };
+            let now = now_secs();
+            let _ = db.execute(
+                "UPDATE ai_project_media SET status='queued',file_url='',updated_at=?1 WHERE id=?2",
+                params![now, mid],
+            );
+            if kind == "image" {
+                let image_params = json!({"prompt":prompt,"negative":negative,"model":std::env::var("UNSLOTH_IMAGE_MODEL").unwrap_or_default(),"width":512,"height":768,"steps":30,"cfg":7.0,"seed":-1,"sampler":"euler","scheduler":"normal","batch_size":1});
+                if let Some(image_id) = crate::orm::insert(
+                    &db,
+                    "image_jobs",
+                    &[
+                        ("world_id", rusqlite::types::Value::Integer(wid)),
+                        ("prompt", rusqlite::types::Value::Text(prompt)),
+                        (
+                            "params_json",
+                            rusqlite::types::Value::Text(nd_render::py_dumps_compact(
+                                &image_params,
+                            )),
+                        ),
+                        (
+                            "created_by_user_id",
+                            rusqlite::types::Value::Integer(actor.user_id),
+                        ),
+                        ("status", rusqlite::types::Value::Text("pending".into())),
+                    ],
+                ) {
+                    let new_ref = format!(
+                        "image-job:{}{}",
+                        image_id,
+                        if source_ref.is_empty() {
+                            String::new()
+                        } else {
+                            format!(":{}", source_ref)
+                        }
+                    );
+                    let _ = db.execute(
+                        "UPDATE ai_project_media SET source_ref=?1,updated_at=?2 WHERE id=?3",
+                        params![new_ref, now, mid],
+                    );
+                    crate::ai::start_image_job(image_id);
+                }
+            }
+            reply(StatusCode::OK, &list_media(&db, wid, pid))
+        }
+        Route::AttachMedia(pid, mid) => {
+            if !project_exists(&db, wid, pid) {
+                return detail(StatusCode::NOT_FOUND, "No such project");
+            }
+            let kind = clean(input.get("kind").and_then(Value::as_str).unwrap_or(""), 32);
+            let reference = clean(input.get("ref").and_then(Value::as_str).unwrap_or(""), 128);
+            if !["entity", "quest", "session", "fact", "gallery", "handout"]
+                .contains(&kind.as_str())
+                || reference.is_empty()
+            {
+                return detail(
+                    StatusCode::BAD_REQUEST,
+                    "A valid attachment kind/ref is required",
+                );
+            }
+            let old=db.query_row("SELECT COALESCE(source_ref,'') FROM ai_project_media WHERE id=?1 AND project_id=?2 AND world_id=?3",params![mid,pid,wid],|r|r.get::<_,String>(0)).unwrap_or_default();
+            let attachment = format!("attach:{}:{}", kind, reference);
+            let combined = if old.is_empty() {
+                attachment
+            } else {
+                format!("{}|{}", old, attachment)
+            };
+            let n=db.execute("UPDATE ai_project_media SET source_ref=?1,updated_at=?2 WHERE id=?3 AND project_id=?4 AND world_id=?5",params![combined,now_secs(),mid,pid,wid]).unwrap_or(0);
+            if n == 0 {
+                return detail(StatusCode::NOT_FOUND, "No such media artifact");
+            }
             reply(StatusCode::OK, &list_media(&db, wid, pid))
         }
         Route::Delete(pid, sid) => {

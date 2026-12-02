@@ -231,12 +231,52 @@
      channel as chat-preset system extras). Hidden by default. -->
 <div id="project-dialog-overlay" role="dialog" aria-modal="true" aria-label="Edit project"
      style="display:none;position:fixed;inset:0;background:rgba(0,0,0,.6);z-index:9999;align-items:center;justify-content:center">
-  <div style="background:var(--bg2);border:1px solid var(--border);border-radius:8px;padding:1.25rem;max-width:420px;width:92%">
+  <div style="background:var(--bg2);border:1px solid var(--border);border-radius:8px;padding:1.25rem;max-width:760px;width:92%;max-height:88vh;overflow:auto">
     <div id="project-dialog-title" style="font-size:1rem;margin-bottom:.75rem">New project</div>
     <input id="project-name-input" placeholder="Project name" maxlength="128"
            style="width:100%;box-sizing:border-box;background:var(--bg);border:1px solid var(--border);color:var(--text);border-radius:4px;padding:.45rem;margin-bottom:.6rem">
     <textarea id="project-notes-input" rows="6" placeholder="Notes for the AI — added to every chat in this project (rules, tone, ongoing plans…)"
               style="width:100%;box-sizing:border-box;background:var(--bg);border:1px solid var(--border);color:var(--text);border-radius:4px;padding:.45rem;font-family:inherit;resize:vertical"></textarea>
+    <div style="display:grid;grid-template-columns:1fr 1fr;gap:.45rem;margin-top:.55rem">
+      <select id="project-role-input" aria-label="Project role"
+              style="box-sizing:border-box;background:var(--bg);border:1px solid var(--border);color:var(--text);border-radius:4px;padding:.35rem">
+        <option value="">Role: automatic</option>
+        <option value="lore_architect">Lore architect</option>
+        <option value="rules_analyst">Rules analyst</option>
+        <option value="continuity_editor">Continuity editor</option>
+        <option value="session_designer">Session designer</option>
+      </select>
+      <select id="project-write-policy-input" aria-label="Project write policy"
+              style="box-sizing:border-box;background:var(--bg);border:1px solid var(--border);color:var(--text);border-radius:4px;padding:.35rem">
+        <option value="propose_only">Write policy: propose only</option>
+        <option value="draft_on_approval">Draft on approval</option>
+      </select>
+      <input id="project-goal-input" placeholder="Goal" maxlength="500"
+             style="box-sizing:border-box;background:var(--bg);border:1px solid var(--border);color:var(--text);border-radius:4px;padding:.35rem">
+      <input id="project-scope-input" placeholder="Scope" maxlength="500"
+             style="box-sizing:border-box;background:var(--bg);border:1px solid var(--border);color:var(--text);border-radius:4px;padding:.35rem">
+      <select id="project-source-policy-input" aria-label="Project source policy"
+              style="box-sizing:border-box;background:var(--bg);border:1px solid var(--border);color:var(--text);border-radius:4px;padding:.35rem">
+        <option value="world_plus_project">World + project files</option>
+        <option value="world_only">World only</option>
+        <option value="project_files_only">Project files only</option>
+        <option value="explicit_sources">Explicit sources only</option>
+      </select>
+      <select id="project-output-policy-input" aria-label="Project output policy"
+              style="box-sizing:border-box;background:var(--bg);border:1px solid var(--border);color:var(--text);border-radius:4px;padding:.35rem">
+        <option value="report">Output: report</option>
+        <option value="entities">Output: entities</option>
+        <option value="quests">Output: quests/facts/sessions</option>
+        <option value="media">Output: media brief</option>
+      </select>
+      <input id="project-style-input" placeholder="Style / tone / forbidden clichés" maxlength="500"
+             style="box-sizing:border-box;background:var(--bg);border:1px solid var(--border);color:var(--text);border-radius:4px;padding:.35rem">
+      <select id="project-player-boundary-input" aria-label="Player boundary"
+              style="box-sizing:border-box;background:var(--bg);border:1px solid var(--border);color:var(--text);border-radius:4px;padding:.35rem">
+        <option value="separate">Keep hidden lore separate</option>
+        <option value="player_safe">Generate player-safe draft</option>
+      </select>
+    </div>
     <div id="project-source-editor" style="display:none;margin-top:.75rem">
       <div class="ai-section-label">Evidence sources</div>
       <div id="project-source-list" style="display:flex;flex-direction:column;gap:.35rem;max-height:180px;overflow:auto;margin:.35rem 0"></div>
@@ -253,6 +293,8 @@
                style="box-sizing:border-box;background:var(--bg);border:1px solid var(--border);color:var(--text);border-radius:4px;padding:.35rem">
       </div>
       <button type="button" class="new-chat-btn" style="margin:.35rem 0 0" onclick="addProjectSource()">+ Add evidence source</button>
+      <button type="button" class="new-chat-btn" style="margin:.35rem 0 0" onclick="retrieveProjectEvidence()">Retrieve evidence</button>
+      <div id="project-evidence-list" style="font-size:.76rem;color:var(--text-dim);max-height:140px;overflow:auto"></div>
     </div>
     <div id="project-playbook-editor" style="display:none;margin-top:.75rem">
       <div class="ai-section-label">World Workbench playbooks</div>
@@ -260,12 +302,20 @@
         <button type="button" class="new-chat-btn" style="margin:0" onclick="runProjectPlaybook('prepare_session')">Prepare session</button>
         <button type="button" class="new-chat-btn" style="margin:0" onclick="runProjectPlaybook('continuity_sweep')">Continuity sweep</button>
         <button type="button" class="new-chat-btn" style="margin:0" onclick="runProjectPlaybook('lore_import')">Lore import</button>
+        <button type="button" class="new-chat-btn" style="margin:0" onclick="runProjectPlaybook('rules_audit')">Rules audit</button>
+        <button type="button" class="new-chat-btn" style="margin:0" onclick="runProjectPlaybook('deep_research')">Deep research</button>
+        <button type="button" class="new-chat-btn" style="margin:0" onclick="runProjectPlaybook('new_campaign')">New campaign</button>
       </div>
       <div id="project-job-list" style="font-size:.76rem;color:var(--text-dim);max-height:120px;overflow:auto"></div>
     </div>
     <div id="project-change-editor" style="display:none;margin-top:.75rem">
       <div class="ai-section-label">Staged world changes</div>
       <div id="project-change-list" style="font-size:.76rem;color:var(--text-dim);max-height:150px;overflow:auto"></div>
+    </div>
+    <div id="project-audit-editor" style="display:none;margin-top:.75rem">
+      <div class="ai-section-label">Audit</div>
+      <button type="button" class="new-chat-btn" style="margin:.25rem 0" onclick="runProjectAudit()">Run continuity audit</button>
+      <div id="project-audit-list" style="font-size:.76rem;color:var(--text-dim);max-height:160px;overflow:auto"></div>
     </div>
     <div id="project-media-editor" style="display:none;margin-top:.75rem">
       <div class="ai-section-label">Media artifacts</div>

@@ -3700,7 +3700,7 @@ fn ai_chat_projects(cfg: &Config, uri: &Uri, headers: &HeaderMap) -> Option<Resp
         return None;
     }
     let Some(wid) = world_id_of(&p) else { return Some(crate::idpages::refusal(404)) };
-    let projects = rows_of(&db, "SELECT id, name, notes FROM ai_projects WHERE world_id = ?1 ORDER BY created_at DESC, id DESC", &[&wid])?;
+    let projects = rows_of(&db, "SELECT id, name, notes, COALESCE(instructions_json,'{}') AS instructions_json FROM ai_projects WHERE world_id = ?1 ORDER BY created_at DESC, id DESC", &[&wid])?;
     let chats = rows_of(&db, "SELECT id, title, project_id FROM chat_sessions WHERE world_id = ?1 AND surface = 'chat' AND project_id IS NOT NULL ORDER BY updated_at DESC", &[&wid])?;
     let mut grouped: std::collections::HashMap<i64, Vec<Value>> = std::collections::HashMap::new();
     for c in &chats {
@@ -3717,7 +3717,8 @@ fn ai_chat_projects(cfg: &Config, uri: &Uri, headers: &HeaderMap) -> Option<Resp
         .iter()
         .map(|r| {
             let pid = r.get("id").and_then(|v| v.as_i64())?;
-            Some(json!({"id": r.get("id"), "name": r.get("name"), "notes": r.get("notes"), "chats": grouped.get(&pid).cloned().unwrap_or_default(),
+            let instructions=r.get("instructions_json").and_then(|v|v.as_str()).and_then(|s|serde_json::from_str::<Value>(s).ok()).unwrap_or(json!({}));
+            Some(json!({"id": r.get("id"), "name": r.get("name"), "notes": r.get("notes"), "instructions":instructions,"chats": grouped.get(&pid).cloned().unwrap_or_default(),
                 "files": files_of.get(&pid).cloned().unwrap_or_default()}))
         })
         .collect::<Option<Vec<_>>>()?;

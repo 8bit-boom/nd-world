@@ -6,6 +6,7 @@
 
 use std::time::{SystemTime, UNIX_EPOCH};
 
+use rusqlite::params;
 use rusqlite::types::Value as Sql;
 use serde_json::{json, Value};
 
@@ -118,6 +119,20 @@ pub(crate) fn ensure_cartographer_update_runs(db: &rusqlite::Connection) -> Resu
         CREATE INDEX IF NOT EXISTS ix_cartographer_update_runs_project
             ON cartographer_update_runs(world_id, project_id, updated_at);"
     ).map_err(|e| e.to_string())?;
+    for (table, column, definition) in [
+        ("ai_project_sources", "full_text", "TEXT NOT NULL DEFAULT ''"),
+        ("ai_project_sources", "hash", "TEXT NOT NULL DEFAULT ''"),
+        ("ai_project_sources", "retrieved_at", "INTEGER NOT NULL DEFAULT 0"),
+    ] {
+        let exists:i64=db.query_row("SELECT COUNT(*) FROM pragma_table_info(?1) WHERE name=?2",params![table,column],|r|r.get(0)).unwrap_or(1);
+        if exists==0 {
+            db.execute_batch(&format!("ALTER TABLE {table} ADD COLUMN {column} {definition}")).map_err(|e|e.to_string())?;
+        }
+    }
+    let instructions_exists:i64=db.query_row("SELECT COUNT(*) FROM pragma_table_info('ai_projects') WHERE name='instructions_json'",[],|r|r.get(0)).unwrap_or(1);
+    if instructions_exists==0 {
+        db.execute_batch("ALTER TABLE ai_projects ADD COLUMN instructions_json TEXT NOT NULL DEFAULT '{}'").map_err(|e|e.to_string())?;
+    }
     Ok(before == 0)
 }
 
@@ -455,7 +470,34 @@ pub(crate) fn ensure_world_workbench(db: &rusqlite::Connection) -> Result<bool, 
             created_at INTEGER NOT NULL DEFAULT 0,
             updated_at INTEGER NOT NULL DEFAULT 0
         );
-        CREATE INDEX IF NOT EXISTS ix_ai_project_media_project ON ai_project_media(project_id, kind, id);",
+        CREATE INDEX IF NOT EXISTS ix_ai_project_media_project ON ai_project_media(project_id, kind, id);
+        CREATE TABLE IF NOT EXISTS ai_project_source_chunks (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            world_id INTEGER NOT NULL,
+            project_id INTEGER NOT NULL,
+            source_id INTEGER NOT NULL,
+            chunk_index INTEGER NOT NULL DEFAULT 0,
+            heading TEXT NOT NULL DEFAULT '',
+            text TEXT NOT NULL DEFAULT '',
+            start_char INTEGER NOT NULL DEFAULT 0,
+            end_char INTEGER NOT NULL DEFAULT 0,
+            hash TEXT NOT NULL DEFAULT '',
+            created_at INTEGER NOT NULL DEFAULT 0
+        );
+        CREATE INDEX IF NOT EXISTS ix_ai_project_source_chunks_source ON ai_project_source_chunks(source_id, chunk_index);
+        CREATE TABLE IF NOT EXISTS ai_project_artifacts (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            world_id INTEGER NOT NULL,
+            project_id INTEGER NOT NULL,
+            kind TEXT NOT NULL,
+            title TEXT NOT NULL DEFAULT '',
+            body TEXT NOT NULL DEFAULT '',
+            citations_json TEXT NOT NULL DEFAULT '[]',
+            status TEXT NOT NULL DEFAULT 'draft',
+            created_at INTEGER NOT NULL DEFAULT 0,
+            updated_at INTEGER NOT NULL DEFAULT 0
+        );
+        CREATE INDEX IF NOT EXISTS ix_ai_project_artifacts_project ON ai_project_artifacts(project_id, kind, id);",
     ).map_err(|e| e.to_string())?;
     Ok(before == 0)
 }

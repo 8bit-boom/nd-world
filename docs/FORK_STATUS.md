@@ -10,6 +10,14 @@ pipeline. Python also remains temporarily as the parity-test oracle until the se
 The latest full gateway census recorded 781 gateway-only routes, 414 mixed routes and 145 Python-only routes; the Python-only
 list is dominated by invalid/test-only probes and the explicit exceptions above, rather than a remaining general port backlog.
 
+## World Workbench (Rust-only MVP)
+- [x] GM project evidence sources, source pin/include controls and live/project-file/web source resolution.
+- [x] Source snapshots with normalized text, content hash and retrieval time; live-source refresh and missing-state detection.
+- [x] Structured project instructions (role, goal, scope and write policy) in the AI Chat project editor.
+- [x] Staged entity/quest/fact creates and updates, operation-id replay, apply/undo and field-drift conflict checks.
+- [x] Playbook jobs, cancellation/restart, image and media artifacts, and verified video-job status polling.
+- [ ] Player-facing evidence/rAG integration, full source-ledger citations, scheduled audits and a separate browser-deep Workbench shell remain for later phases.
+
 ## nd-cartographer integration (map maker + one-click play)
 - [x] Map Maker semantic/workflow continuation (November 2026): Build → Prepare → Run stage transitions keep the studio mounted and remain usable;
       single/multi-floor rich markers use one decoder; GM binding inspector lists/saves/deletes entity placements; typed world-scoped bindings,

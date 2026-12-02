@@ -8486,8 +8486,10 @@ fn ai_chat_project_create(c: &mut Ctx, _ids: &[i64]) -> Option<Response<Body>> {
         name = "New project".to_string();
     }
     let notes: String = _project_text(body, "notes")?.chars().take(16000).collect();
+    let instructions = body.get("instructions").and_then(Value::as_object).cloned().unwrap_or_default();
+    let instructions_json = nd_render::py_dumps_compact(&Value::Object(instructions));
     let now = utc_now();
-    let id = orm::insert(&c.db, "ai_projects", &[("world_id", Sql::Integer(wid)), ("name", s(&name)), ("notes", s(&notes)),
+    let id = orm::insert(&c.db, "ai_projects", &[("world_id", Sql::Integer(wid)), ("name", s(&name)), ("notes", s(&notes)), ("instructions_json", s(&instructions_json)),
         ("created_at", s(&now)), ("updated_at", s(&now))])?;
     json_response(&json!({"id": id, "name": name}))
 }
@@ -8505,12 +8507,17 @@ fn ai_chat_project_edit(c: &mut Ctx, id: &str) -> Option<Response<Body>> {
         return None;
     }
     let notes: String = _project_text(body, "notes")?.chars().take(16000).collect();
+    let instructions = body.get("instructions").and_then(Value::as_object).cloned();
     let found: Option<String> = c.db.query_row("SELECT name FROM ai_projects WHERE id = ?1 AND world_id = ?2", rusqlite::params![id, wid], |r| r.get(0)).ok();
     let Some(old_name) = found else { return Some(crate::idpages::refusal(404)) };
     // Python keeps the stored name when the request's name trims to empty
     let trimmed: String = raw_name.trim().chars().take(128).collect();
     let name = if trimmed.is_empty() { old_name } else { trimmed };
-    orm::update(&c.db, "ai_projects", id, &[("name", s(&name)), ("notes", s(&notes)), ("updated_at", s(&utc_now()))])?;
+    let mut fields = vec![("name", s(&name)), ("notes", s(&notes)), ("updated_at", s(&utc_now()))];
+    if let Some(instructions) = instructions {
+        fields.push(("instructions_json", s(&nd_render::py_dumps_compact(&Value::Object(instructions)))));
+    }
+    orm::update(&c.db, "ai_projects", id, &fields)?;
     json_response(&json!({"ok": true}))
 }
 

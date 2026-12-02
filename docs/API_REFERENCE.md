@@ -1078,18 +1078,24 @@ Several tables in one world (see docs/FORK_STATUS.md). GM only; plain form POSTs
 | POST | `/api/ai/sessions/{id}/project` | GM | Moves a chat into a project (or out, `project_id: null`) — the only way an existing chat changes project. |
 | GET/POST | `/api/ai/projects` | GM | AI Chat Projects (the /ai sidebar's Projects section) — list the world's `AiProject`s each with its chats, or create one (blank name → "New project"; name capped 128, notes 16000 chars). |
 | POST/DELETE | `/api/ai/projects/{id}` | GM | Rename a project / edit its notes (blank name keeps the old one), or delete it — deleting ungroups its chats and never deletes them. |
-| GET/POST | `/api/ai/projects/{id}/sources` | GM | List evidence sources or add a live-world/project-file/web source to a World Workbench project. |
-| POST | `/api/ai/projects/{id}/sources/{source_id}` | GM | Pin, unpin, include or exclude a project evidence source and optionally relabel it. |
+| GET/POST | `/api/ai/projects/{id}/sources` | GM | List evidence sources or add a live-world/project-file/web source to a World Workbench project. Sources carry normalized text, content hash and retrieval time. |
+| POST | `/api/ai/projects/{id}/sources/{source_id}` | GM | Pin, unpin, include or exclude a project evidence source, relabel it, or refresh it with `{"refresh":true}`. |
 | POST | `/api/ai/projects/{id}/sources/{source_id}/delete` | GM | Remove a project evidence source. |
+| POST | `/api/ai/projects/{id}/evidence` | GM | Rank included project sources for a query and return `[S1]`-style citations with source chunks and match reasons. |
+| GET/POST | `/api/ai/projects/{id}/artifacts` | GM | List or create saved reports, drafts and cited research artifacts. |
+| POST | `/api/ai/projects/{id}/audit` | GM | Run a read-only continuity audit and store the ranked findings as a review artifact. |
 | GET/POST | `/api/ai/projects/{id}/changes` | GM | List or create a staged World Workbench entity/quest/fact change. |
 | POST | `/api/ai/projects/{id}/changes/{change_id}/apply` | GM | Apply an approved staged change once; replay is operation-id safe. |
 | POST | `/api/ai/projects/{id}/changes/{change_id}/undo` | GM | Undo an applied staged change with a compensating update/delete. |
 | GET/POST | `/api/ai/projects/{id}/playbooks` | GM | List available World Workbench playbooks or registry metadata. |
 | POST | `/api/ai/projects/{id}/playbooks/{name}/run` | GM | Create and start a real background Unsloth chat job for a named playbook; poll `/jobs` for result text. |
 | GET | `/api/ai/projects/{id}/jobs` | GM | List project playbook jobs and their plans/results. |
-| POST | `/api/ai/projects/{id}/jobs/{job_id}/cancel` | GM | Cancel a project playbook job. |
+| POST | `/api/ai/projects/{id}/jobs/{job_id}/cancel` | GM | Cancel a project playbook job and its underlying chat job. |
+| POST | `/api/ai/projects/{id}/jobs/{job_id}/restart` | GM | Restart a saved project playbook chat job where the stored request remains valid. |
 | GET/POST | `/api/ai/projects/{id}/media` | GM | List or create image/audio/video/storyboard media artifacts; image/video entries start the existing Unsloth image/video job engines. |
 | POST | `/api/ai/projects/{id}/media/{media_id}/delete` | GM | Delete a project media artifact. |
+| POST | `/api/ai/projects/{id}/media/{media_id}/regenerate` | GM | Queue a verified image regeneration or retain the media artifact for a separately verified video backend. |
+| POST | `/api/ai/projects/{id}/media/{media_id}/attach` | GM | Attach a media artifact to an entity, quest, session, fact, gallery or handout reference. |
 | POST | `/api/ai/attachments/upload` | GM* | Attaches an image/audio/document to a chat message — audio is transcribed through Unsloth Studio and documents text-extracted inline. |
 | POST | `/api/ai/attachments/upload/chunk`, `/api/ai/attachments/upload/complete` | GM* | Chunked variant of the above for an attachment over the direct-upload size threshold. |
 | POST | `/api/ai/attachments/audio-jobs`, `/api/ai/attachments/audio-jobs/chunk`, `/api/ai/attachments/audio-jobs/complete` | GM* | Transcribe a chat voice attachment as a durable background job instead of blocking the upload request. |

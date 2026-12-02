@@ -270,7 +270,7 @@ function renderProjectSources() {
     row.style.cssText = 'display:flex;align-items:center;gap:.35rem;font-size:.76rem';
     const text = document.createElement('span');
     text.style.cssText = 'flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap';
-    text.textContent = (s.pinned ? '📌 ' : '') + s.title + ' (' + s.kind + ')';
+    text.textContent = (s.pinned ? '📌 ' : '') + s.title + ' (' + s.kind + ', ' + (s.status || 'live') + ')';
     text.title = s.excerpt || s.title;
     const pin = document.createElement('button');
     pin.type = 'button'; pin.className = 'new-chat-btn'; pin.style.cssText = 'margin:0;padding:.15rem .35rem';
@@ -280,10 +280,14 @@ function renderProjectSources() {
     include.type = 'button'; include.className = 'new-chat-btn'; include.style.cssText = 'margin:0;padding:.15rem .35rem';
     include.textContent = s.included ? 'Exclude' : 'Include';
     include.onclick = () => updateProjectSource(s.id, { included: !s.included });
+    const refresh = document.createElement('button');
+    refresh.type = 'button'; refresh.className = 'new-chat-btn'; refresh.style.cssText = 'margin:0;padding:.15rem .35rem';
+    refresh.textContent = 'Refresh';
+    refresh.onclick = () => updateProjectSource(s.id, { refresh: true });
     const del = document.createElement('button');
     del.type = 'button'; del.className = 'session-del'; del.textContent = '✕'; del.title = 'Remove source';
     del.onclick = () => deleteProjectSource(s.id);
-    row.append(text, pin, include, del); list.appendChild(row);
+    row.append(text, pin, include, refresh, del); list.appendChild(row);
   });
 }
 
@@ -339,6 +343,51 @@ async function addProjectSource() {
   renderProjectSources();
 }
 
+async function retrieveProjectEvidence() {
+  if (!_projectSourcesCache) return;
+  const pid = _projectSourcesCache.id;
+  const box = document.getElementById('project-evidence-list');
+  const query = prompt('Evidence search');
+  if (!query) return;
+  box.textContent = 'Retrieving…';
+  const r = await fetch('/api/ai/projects/' + pid + '/evidence', {
+    method: 'POST',
+    headers: {'Content-Type':'application/json'},
+    credentials: 'same-origin',
+    body: JSON.stringify({query, limit: 12}),
+  });
+  const d = await r.json().catch(() => ({}));
+  box.replaceChildren();
+  if (!r.ok) { box.textContent = d.detail || 'Evidence retrieval failed'; return; }
+  (d.matches || []).forEach((match) => {
+    const row = document.createElement('div');
+    row.style.cssText = 'margin:.25rem 0';
+    row.textContent = '[' + match.citation + '] ' + match.title + ' — ' + match.excerpt;
+    box.appendChild(row);
+  });
+  if (!(d.matches || []).length) box.textContent = 'No matching evidence.';
+}
+
+async function runProjectAudit() {
+  if (!_projectSourcesCache) return;
+  const pid = _projectSourcesCache.id;
+  const box = document.getElementById('project-audit-list');
+  box.textContent = 'Auditing…';
+  const r = await fetch('/api/ai/projects/' + pid + '/audit', {
+    method:'POST', headers:{'Content-Type':'application/json'}, credentials:'same-origin', body:'{}'
+  });
+  const d = await r.json().catch(() => ({}));
+  box.replaceChildren();
+  if (!r.ok) { box.textContent = d.detail || 'Audit failed'; return; }
+  (d.findings || []).slice(0, 30).forEach((finding) => {
+    const row = document.createElement('div');
+    row.style.cssText = 'margin:.25rem 0';
+    row.textContent = finding.severity + ' · ' + finding.title + ' — ' + finding.suggested_repair;
+    box.appendChild(row);
+  });
+  if (!(d.findings || []).length) box.textContent = 'No continuity findings.';
+}
+
 async function loadProjectJobs(pid) {
   const box = document.getElementById('project-job-list');
   const editor = document.getElementById('project-playbook-editor');
@@ -356,7 +405,29 @@ async function loadProjectJobs(pid) {
     (d.jobs || []).slice(0, 8).forEach((job) => {
       const row = document.createElement('div');
       row.style.cssText = 'margin:.25rem 0';
-      row.textContent = job.status + ' · ' + job.playbook + (job.result && job.result.text ? ' — ' + job.result.text.slice(0, 160) : '');
+      const text = document.createElement('span');
+      text.textContent = job.status + ' · ' + job.playbook + (job.result && job.result.text ? ' — ' + job.result.text.slice(0, 160) : '');
+      row.appendChild(text);
+      if (job.status === 'pending' || job.status === 'generating') {
+        const cancel = document.createElement('button');
+        cancel.type = 'button'; cancel.className = 'new-chat-btn'; cancel.style.cssText = 'margin:0 0 0 .35rem;padding:.15rem .35rem';
+        cancel.textContent = 'Cancel';
+        cancel.onclick = async () => {
+          await fetch('/api/ai/projects/' + pid + '/jobs/' + job.id + '/cancel', {method:'POST',credentials:'same-origin'});
+          await loadProjectJobs(pid);
+        };
+        row.appendChild(cancel);
+      }
+      if (job.status === 'cancelled' || job.status === 'error') {
+        const restart = document.createElement('button');
+        restart.type = 'button'; restart.className = 'new-chat-btn'; restart.style.cssText = 'margin:0 0 0 .35rem;padding:.15rem .35rem';
+        restart.textContent = 'Restart';
+        restart.onclick = async () => {
+          await fetch('/api/ai/projects/' + pid + '/jobs/' + job.id + '/restart', {method:'POST',credentials:'same-origin'});
+          await loadProjectJobs(pid);
+        };
+        row.appendChild(restart);
+      }
       box.appendChild(row);
     });
     if (!(d.jobs || []).length) box.textContent = 'No playbook jobs yet.';
@@ -460,6 +531,32 @@ async function loadProjectMedia(pid) {
       del.type = 'button'; del.className = 'session-del'; del.textContent = '✕'; del.title = 'Delete media artifact';
       del.onclick = () => deleteProjectMedia(pid, item.id);
       row.appendChild(del);
+      if (item.kind === 'image' || item.kind === 'video') {
+        const regen = document.createElement('button');
+        regen.type = 'button'; regen.className = 'new-chat-btn'; regen.style.cssText = 'margin:0;padding:.15rem .35rem';
+        regen.textContent = 'Regenerate';
+        regen.onclick = async () => {
+          await fetch('/api/ai/projects/' + pid + '/media/' + item.id + '/regenerate', {
+            method:'POST', headers:{'Content-Type':'application/json'}, credentials:'same-origin', body:'{}'
+          });
+          await loadProjectMedia(pid);
+        };
+        row.appendChild(regen);
+      }
+      const attach = document.createElement('button');
+      attach.type = 'button'; attach.className = 'new-chat-btn'; attach.style.cssText = 'margin:0;padding:.15rem .35rem';
+      attach.textContent = 'Attach';
+      attach.onclick = async () => {
+        const kind = prompt('Attachment kind: entity, quest, session, fact, gallery or handout');
+        const ref = kind ? prompt(kind === 'gallery' || kind === 'handout' ? 'URL or identifier' : 'World object ID') : '';
+        if (!kind || !ref) return;
+        await fetch('/api/ai/projects/' + pid + '/media/' + item.id + '/attach', {
+          method:'POST', headers:{'Content-Type':'application/json'}, credentials:'same-origin',
+          body:JSON.stringify({kind,ref})
+        });
+        await loadProjectMedia(pid);
+      };
+      row.appendChild(attach);
       box.appendChild(row);
     });
     if (!(d.media || []).length) box.textContent = 'No media artifacts yet.';
@@ -645,10 +742,22 @@ function openProjectDialog(p) {
   document.getElementById('project-dialog-title').textContent = p ? 'Edit project' : 'New project';
   document.getElementById('project-name-input').value = p ? p.name : '';
   document.getElementById('project-notes-input').value = p ? (p.notes || '') : '';
+  const instructions = p && p.instructions ? p.instructions : {};
+  document.getElementById('project-role-input').value = instructions.role || '';
+  document.getElementById('project-write-policy-input').value = instructions.write_policy || 'propose_only';
+  document.getElementById('project-goal-input').value = instructions.goal || '';
+  document.getElementById('project-scope-input').value = instructions.scope || '';
+  document.getElementById('project-source-policy-input').value = instructions.source_policy || 'world_plus_project';
+  document.getElementById('project-output-policy-input').value = instructions.output_policy || 'report';
+  document.getElementById('project-style-input').value = instructions.style || '';
+  document.getElementById('project-player-boundary-input').value = instructions.player_boundary || 'separate';
   loadProjectSources(p ? p.id : null);
   loadProjectJobs(p ? p.id : null);
   loadProjectChanges(p ? p.id : null);
   loadProjectMedia(p ? p.id : null);
+  const auditEditor = document.getElementById('project-audit-editor');
+  auditEditor.style.display = p ? '' : 'none';
+  if (p) runProjectAudit();
   const ov = document.getElementById('project-dialog-overlay');
   ov.style.display = 'flex';
   document.getElementById('project-name-input').focus();
@@ -661,19 +770,29 @@ function closeProjectDialog() {
 async function saveProjectDialog() {
   const name = document.getElementById('project-name-input').value.trim();
   const notes = document.getElementById('project-notes-input').value;
+  const instructions = {
+    role: document.getElementById('project-role-input').value,
+    goal: document.getElementById('project-goal-input').value.trim(),
+    scope: document.getElementById('project-scope-input').value.trim(),
+    write_policy: document.getElementById('project-write-policy-input').value,
+    source_policy: document.getElementById('project-source-policy-input').value,
+    output_policy: document.getElementById('project-output-policy-input').value,
+    style: document.getElementById('project-style-input').value.trim(),
+    player_boundary: document.getElementById('project-player-boundary-input').value,
+  };
   closeProjectDialog();
   try {
     if (_projectDialogId) {
       await fetch('/api/ai/projects/' + _projectDialogId, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ name, notes }),
+        body: JSON.stringify({ name, notes, instructions }),
       });
     } else {
       const r = await fetch('/api/ai/projects', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ name, notes }),
+        body: JSON.stringify({ name, notes, instructions }),
       });
       const d = await r.json();
       _activeProjectId = d.id;

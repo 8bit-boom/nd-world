@@ -4,15 +4,36 @@ use axum::http::{header, Request, StatusCode};
 use serde_json::{json, Value};
 use tower::ServiceExt;
 
-async fn call(app: &axum::Router, method: &str, path: &str, cookie: &str, body: Value) -> (StatusCode, Value) {
-    let mut req = Request::builder().method(method).uri(path).header(header::CONTENT_TYPE, "application/json");
+async fn call(
+    app: &axum::Router,
+    method: &str,
+    path: &str,
+    cookie: &str,
+    body: Value,
+) -> (StatusCode, Value) {
+    let mut req = Request::builder()
+        .method(method)
+        .uri(path)
+        .header(header::CONTENT_TYPE, "application/json");
     if !cookie.is_empty() {
         req = req.header(header::COOKIE, cookie);
     }
-    let response = app.clone().oneshot(req.body(if body.is_null() { Body::empty() } else { Body::from(serde_json::to_vec(&body).unwrap()) }).unwrap()).await.unwrap();
+    let response = app
+        .clone()
+        .oneshot(
+            req.body(if body.is_null() {
+                Body::empty()
+            } else {
+                Body::from(serde_json::to_vec(&body).unwrap())
+            })
+            .unwrap(),
+        )
+        .await
+        .unwrap();
     let (parts, body) = response.into_parts();
     let bytes = to_bytes(body, 8 * 1024 * 1024).await.unwrap();
-    let json = serde_json::from_slice(&bytes).unwrap_or_else(|_| Value::String(String::from_utf8_lossy(&bytes).to_string()));
+    let json = serde_json::from_slice(&bytes)
+        .unwrap_or_else(|_| Value::String(String::from_utf8_lossy(&bytes).to_string()));
     (parts.status, json)
 }
 
@@ -31,35 +52,110 @@ async fn the_gm_manages_project_evidence() {
         db_path: dir.path().join("workbench.db"),
         accel_token: String::new(),
         trust_proxy: false,
-        rust_routes: ["login", "pages", "writes", "ai", "auth"].iter().map(|s| s.to_string()).collect(),
+        rust_routes: ["login", "pages", "writes", "ai", "auth"]
+            .iter()
+            .map(|s| s.to_string())
+            .collect(),
         secret_key: Some("isolated-workbench-key".into()),
     };
     nd_render::set_paths(repo.join("static"), dir.path().join("uploads"));
     nd_gateway::startup::init_db(&cfg);
     let db = rusqlite::Connection::open(&cfg.db_path).unwrap();
     db.execute("INSERT INTO users (id, email, password_hash, display_name, is_gm, session_version, totp_enabled) VALUES (50, 'p@example.test', 'x', 'Pia', 0, 0, 0)", []).unwrap();
-    db.execute("INSERT INTO world_memberships (world_id, user_id, role) VALUES (1, 50, 'player')", []).unwrap();
+    db.execute(
+        "INSERT INTO world_memberships (world_id, user_id, role) VALUES (1, 50, 'player')",
+        [],
+    )
+    .unwrap();
     db.execute("INSERT INTO ai_projects (id, world_id, name, notes, created_at, updated_at) VALUES (11, 1, 'Northern Campaign', 'Keep the tone bleak', '2026-12-02 10:00:00', '2026-12-02 10:00:00')", []).unwrap();
     db.execute("INSERT INTO entities (id, world_id, kind, name, summary, visible_to_players, created_at, updated_at) VALUES (701, 1, 'location', 'Ironhold Vault', 'A dwarven bank', 1, '2026-12-02 10:00:00', '2026-12-02 10:00:00')", []).unwrap();
     drop(db);
 
     let app = nd_gateway::router(std::sync::Arc::new(cfg.clone()));
-    let login = Request::builder().method("POST").uri("/api/login").header(header::CONTENT_TYPE, "application/json")
-        .body(Body::from(r#"{"email":"gm@example.test","password":"isolated-test-password"}"#)).unwrap();
-    let gm = app.clone().oneshot(login).await.unwrap().headers().get(header::SET_COOKIE).unwrap().to_str().unwrap().split(';').next().unwrap().to_string();
-    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs();
-    let player = format!("session={}", nd_gateway::session::sign(r#"{"user_id":50,"session_version":0}"#, "isolated-workbench-key", now));
+    let login = Request::builder()
+        .method("POST")
+        .uri("/api/login")
+        .header(header::CONTENT_TYPE, "application/json")
+        .body(Body::from(
+            r#"{"email":"gm@example.test","password":"isolated-test-password"}"#,
+        ))
+        .unwrap();
+    let gm = app
+        .clone()
+        .oneshot(login)
+        .await
+        .unwrap()
+        .headers()
+        .get(header::SET_COOKIE)
+        .unwrap()
+        .to_str()
+        .unwrap()
+        .split(';')
+        .next()
+        .unwrap()
+        .to_string();
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_secs();
+    let player = format!(
+        "session={}",
+        nd_gateway::session::sign(
+            r#"{"user_id":50,"session_version":0}"#,
+            "isolated-workbench-key",
+            now
+        )
+    );
 
-    let (status, _) = call(&app, "GET", "/api/ai/projects/11/sources", &player, Value::Null).await;
-    assert!(matches!(status, StatusCode::FORBIDDEN | StatusCode::UNAUTHORIZED), "{status}");
+    let (status, _) = call(
+        &app,
+        "GET",
+        "/api/ai/projects/11/sources",
+        &player,
+        Value::Null,
+    )
+    .await;
+    assert!(
+        matches!(status, StatusCode::FORBIDDEN | StatusCode::UNAUTHORIZED),
+        "{status}"
+    );
 
-    let (status, result) = call(&app, "POST", "/api/ai/projects/11/sources", &gm, json!({"kind":"entity","ref":"701","pinned":true})).await;
+    let (status, result) = call(
+        &app,
+        "POST",
+        "/api/ai/projects/11/sources",
+        &gm,
+        json!({"kind":"entity","ref":"701","pinned":true}),
+    )
+    .await;
     assert_eq!(status, StatusCode::OK, "{result}");
     assert_eq!(result["sources"][0]["title"], "Ironhold Vault");
     assert_eq!(result["sources"][0]["pinned"], true);
     let sid = result["sources"][0]["id"].as_i64().unwrap();
 
-    let (status, _) = call(&app, "POST", &format!("/api/ai/projects/11/sources/{sid}"), &gm, json!({"included":false,"title":"Vault canon"})).await;
+    let (status, refreshed) = call(
+        &app,
+        "POST",
+        &format!("/api/ai/projects/11/sources/{sid}"),
+        &gm,
+        json!({"refresh":true}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{refreshed}");
+    assert_eq!(refreshed["sources"][0]["status"], "live");
+    assert!(!refreshed["sources"][0]["hash"]
+        .as_str()
+        .unwrap_or("")
+        .is_empty());
+
+    let (status, _) = call(
+        &app,
+        "POST",
+        &format!("/api/ai/projects/11/sources/{sid}"),
+        &gm,
+        json!({"included":false,"title":"Vault canon"}),
+    )
+    .await;
     assert_eq!(status, StatusCode::OK);
 
     let (status, result) = call(&app, "GET", "/api/ai/projects/11/sources", &gm, Value::Null).await;
@@ -67,7 +163,45 @@ async fn the_gm_manages_project_evidence() {
     assert_eq!(result["sources"][0]["included"], false);
     assert_eq!(result["sources"][0]["title"], "Vault canon");
 
-    let (status, _) = call(&app, "POST", &format!("/api/ai/projects/11/sources/{sid}/delete"), &gm, json!({})).await;
+    let (status, conflict_draft) = call(
+        &app,
+        "POST",
+        "/api/ai/projects/11/changes",
+        &gm,
+        json!({
+            "operation_id":"conflict-ironhold",
+            "kind":"entity","action":"update","ref":"701","title":"Rename Ironhold",
+            "payload":{"name":"Ironhold Crown"}
+        }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{conflict_draft}");
+    let conflict_id = conflict_draft["changes"][0]["id"].as_i64().unwrap();
+    let db = rusqlite::Connection::open(dir.path().join("workbench.db")).unwrap();
+    db.execute(
+        "UPDATE entities SET summary='Changed outside the draft' WHERE id=701",
+        [],
+    )
+    .unwrap();
+    drop(db);
+    let (status, conflict) = call(
+        &app,
+        "POST",
+        &format!("/api/ai/projects/11/changes/{conflict_id}/apply"),
+        &gm,
+        json!({}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CONFLICT, "{conflict}");
+
+    let (status, _) = call(
+        &app,
+        "POST",
+        &format!("/api/ai/projects/11/sources/{sid}/delete"),
+        &gm,
+        json!({}),
+    )
+    .await;
     assert_eq!(status, StatusCode::OK);
     let (status, result) = call(&app, "GET", "/api/ai/projects/11/sources", &gm, Value::Null).await;
     assert_eq!(status, StatusCode::OK);
@@ -83,32 +217,77 @@ async fn the_gm_manages_project_evidence() {
     assert_eq!(status, StatusCode::OK, "{draft}");
     let cid = draft["changes"][0]["id"].as_i64().unwrap();
 
-    let (status, replay) = call(&app, "POST", "/api/ai/projects/11/changes", &gm, json!({
-        "operation_id":"draft-northern-npc",
-        "kind":"entity",
-        "action":"create",
-        "title":"Duplicate replay",
-        "payload":{"kind":"npc","name":"Duplicate Warden"}
-    })).await;
+    let (status, replay) = call(
+        &app,
+        "POST",
+        "/api/ai/projects/11/changes",
+        &gm,
+        json!({
+            "operation_id":"draft-northern-npc",
+            "kind":"entity",
+            "action":"create",
+            "title":"Duplicate replay",
+            "payload":{"kind":"npc","name":"Duplicate Warden"}
+        }),
+    )
+    .await;
     assert_eq!(status, StatusCode::OK);
     assert!(replay.get("replayed").is_some());
 
-    let (status, applied) = call(&app, "POST", &format!("/api/ai/projects/11/changes/{cid}/apply"), &gm, json!({})).await;
+    let (status, applied) = call(
+        &app,
+        "POST",
+        &format!("/api/ai/projects/11/changes/{cid}/apply"),
+        &gm,
+        json!({}),
+    )
+    .await;
     assert_eq!(status, StatusCode::OK, "{applied}");
-    let change = applied["changes"].as_array().unwrap().iter().find(|c| c["id"].as_i64() == Some(cid)).unwrap();
+    let change = applied["changes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|c| c["id"].as_i64() == Some(cid))
+        .unwrap();
     assert_eq!(change["status"], "applied");
     assert!(!change["result_ref"].as_str().unwrap_or("").is_empty());
 
-    let (status, _) = call(&app, "POST", &format!("/api/ai/projects/11/changes/{cid}/undo"), &gm, json!({})).await;
+    let (status, _) = call(
+        &app,
+        "POST",
+        &format!("/api/ai/projects/11/changes/{cid}/undo"),
+        &gm,
+        json!({}),
+    )
+    .await;
     assert_eq!(status, StatusCode::OK);
 
-    let (status, playbooks) = call(&app, "GET", "/api/ai/projects/11/playbooks", &gm, Value::Null).await;
+    let (status, playbooks) = call(
+        &app,
+        "GET",
+        "/api/ai/projects/11/playbooks",
+        &gm,
+        Value::Null,
+    )
+    .await;
     assert_eq!(status, StatusCode::OK);
-    assert!(playbooks["playbooks"].as_array().unwrap().iter().any(|p| p["id"] == "prepare_session"));
+    assert!(playbooks["playbooks"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|p| p["id"] == "prepare_session"));
 
-    let (status, jobs) = call(&app, "POST", "/api/ai/projects/11/playbooks/prepare_session/run", &gm, json!({})).await;
+    let (status, jobs) = call(
+        &app,
+        "POST",
+        "/api/ai/projects/11/playbooks/prepare_session/run",
+        &gm,
+        json!({}),
+    )
+    .await;
     assert_eq!(status, StatusCode::OK, "{jobs}");
-    assert!(["pending","generating","done","error"].contains(&jobs["jobs"][0]["status"].as_str().unwrap_or("")));
+    assert!(["pending", "generating", "done", "error"]
+        .contains(&jobs["jobs"][0]["status"].as_str().unwrap_or("")));
     assert!(!jobs["jobs"][0]["plan"].as_array().unwrap().is_empty());
 
     let (status, media) = call(&app, "POST", "/api/ai/projects/11/media", &gm, json!({
@@ -118,7 +297,33 @@ async fn the_gm_manages_project_evidence() {
     assert_eq!(media["media"][0]["kind"], "image");
 
     let mid = media["media"][0]["id"].as_i64().unwrap();
-    let (status, _) = call(&app, "POST", &format!("/api/ai/projects/11/media/{mid}/delete"), &gm, json!({})).await;
+    let (status, attached) = call(
+        &app,
+        "POST",
+        &format!("/api/ai/projects/11/media/{mid}/attach"),
+        &gm,
+        json!({"kind":"entity","ref":"701"}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{attached}");
+    let (status, regenerated) = call(
+        &app,
+        "POST",
+        &format!("/api/ai/projects/11/media/{mid}/regenerate"),
+        &gm,
+        json!({}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{regenerated}");
+
+    let (status, _) = call(
+        &app,
+        "POST",
+        &format!("/api/ai/projects/11/media/{mid}/delete"),
+        &gm,
+        json!({}),
+    )
+    .await;
     assert_eq!(status, StatusCode::OK);
 
     let (status, media) = call(&app, "POST", "/api/ai/projects/11/media", &gm, json!({
@@ -126,5 +331,36 @@ async fn the_gm_manages_project_evidence() {
     })).await;
     assert_eq!(status, StatusCode::OK, "{media}");
     assert_eq!(media["media"][0]["kind"], "video");
-    assert!(media["media"][0]["source_ref"].as_str().unwrap_or("").starts_with("video-job:"));
+    assert!(media["media"][0]["source_ref"]
+        .as_str()
+        .unwrap_or("")
+        .starts_with("video-job:"));
+
+    let (status, evidence) = call(
+        &app,
+        "POST",
+        "/api/ai/projects/11/evidence",
+        &gm,
+        json!({"query":"Ironhold vault","limit":8}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{evidence}");
+    assert!(
+        evidence["matches"].as_array().unwrap().is_empty()
+            || !evidence["citations"].as_array().unwrap().is_empty()
+    );
+
+    let (status, artifact) = call(&app, "POST", "/api/ai/projects/11/artifacts", &gm, json!({
+        "kind":"report","title":"Northern findings","body":"The vault is canon.","citations":[{"id":"S1","source_id":1}]
+    })).await;
+    assert_eq!(status, StatusCode::OK, "{artifact}");
+    assert!(artifact["artifacts"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|a| a["title"] == "Northern findings"));
+
+    let (status, audit) = call(&app, "POST", "/api/ai/projects/11/audit", &gm, json!({})).await;
+    assert_eq!(status, StatusCode::OK, "{audit}");
+    assert!(audit["findings"].is_array());
 }
