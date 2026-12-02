@@ -23,6 +23,7 @@ list is dominated by invalid/test-only probes and the explicit exceptions above,
 - [x] Persisted opt-in source-refresh/audit schedules and mobile Workbench schedule controls.
 - [x] Plan audit: project evidence, staged writes, playbooks, MCP staging, media artifacts, cross-page entry points and mobile controls implemented.
 - [ ] Live schedule execution, a true parallel agent loop, player-facing evidence, and verified video backend remain runtime-contract items.
+- [x] Dedicated Workbench panel tabs (Sources, Plan & Jobs, Drafts & Changes, Media, Audit) and entry points from party, facts and maps pages.
 
 ## nd-cartographer integration (map maker + one-click play)
 - [x] Map Maker semantic/workflow continuation (November 2026): Build → Prepare → Run stage transitions keep the studio mounted and remain usable;

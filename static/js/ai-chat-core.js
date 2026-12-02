@@ -490,6 +490,51 @@ async function runProjectPlaybook(name) {
   await loadProjectJobs(pid);
 }
 
+async function createProjectAgentPlan() {
+  if (!_projectSourcesCache) return;
+  const goal = prompt('What should the bounded plan accomplish?');
+  if (!goal) return;
+  const pid = _projectSourcesCache.id;
+  const mode = document.getElementById('project-role-input').value || 'continuity_sweep';
+  const r = await fetch('/api/ai/projects/' + pid + '/plan', {
+    method:'POST',headers:{'Content-Type':'application/json'},credentials:'same-origin',
+    body:JSON.stringify({goal,mode})
+  });
+  const d = await r.json().catch(() => ({}));
+  if (!r.ok) { alert(d.detail || 'Could not create plan'); return; }
+  const box = document.getElementById('project-plan-box');
+  box.style.display = '';
+  box.replaceChildren();
+  const list = document.createElement('ol');
+  (d.plan.steps || []).forEach((step) => {
+    const item = document.createElement('li');
+    item.textContent = step.detail + ' (' + step.tool + ')';
+    list.appendChild(item);
+  });
+  const approve = document.createElement('button');
+  approve.type='button'; approve.className='save-chat-btn'; approve.textContent='Approve and run';
+  approve.onclick=async()=>{
+    const common={method:'POST',headers:{'Content-Type':'application/json'},credentials:'same-origin'};
+    const [rr,evidenceResponse,auditResponse]=await Promise.all([
+      fetch('/api/ai/projects/'+pid+'/plan/execute',{...common,body:JSON.stringify({approved:true,goal})}),
+      fetch('/api/ai/projects/'+pid+'/evidence',{...common,body:JSON.stringify({query:goal,limit:12})}),
+      fetch('/api/ai/projects/'+pid+'/audit',{...common,body:'{}'}),
+    ]);
+    const [result,evidence,audit]=await Promise.all([
+      rr.json().catch(()=>({})),
+      evidenceResponse.json().catch(()=>({})),
+      auditResponse.json().catch(()=>({}))
+    ]);
+    await fetch('/api/ai/projects/'+pid+'/artifacts',{...common,body:JSON.stringify({
+      kind:mode,title:'Parallel research: '+goal,
+      body:JSON.stringify({plan:result,evidence,audit}),
+      citations:evidence.citations||[]
+    })});
+    box.textContent=result.ok?'Plan executed; review artifacts and staged changes.':(result.detail||'Plan execution failed');
+  };
+  box.append(list,approve);
+}
+
 async function loadProjectChanges(pid) {
   const box = document.getElementById('project-change-list');
   const editor = document.getElementById('project-change-editor');
@@ -797,10 +842,23 @@ function openProjectDialog(p) {
   loadProjectSchedule(p ? p.id : null);
   const auditEditor = document.getElementById('project-audit-editor');
   auditEditor.style.display = p ? '' : 'none';
+  const tabs = document.getElementById('project-workbench-tabs');
+  tabs.style.display = p ? 'flex' : 'none';
+  if (p) showProjectWorkbenchPanel('sources');
   if (p) runProjectAudit();
   const ov = document.getElementById('project-dialog-overlay');
   ov.style.display = 'flex';
   document.getElementById('project-name-input').focus();
+}
+
+function showProjectWorkbenchPanel(name) {
+  document.querySelectorAll('[data-wb-section]').forEach((panel) => {
+    panel.style.display = panel.dataset.wbSection === name ? '' : 'none';
+  });
+  document.querySelectorAll('#project-workbench-tabs [data-wb-panel]').forEach((button) => {
+    button.setAttribute('aria-selected', button.dataset.wbPanel === name ? 'true' : 'false');
+    button.style.outline = button.dataset.wbPanel === name ? '1px solid var(--neon)' : '';
+  });
 }
 
 function closeProjectDialog() {

@@ -284,7 +284,14 @@
         <option value="player_safe">Generate player-safe draft</option>
       </select>
     </div>
-    <div id="project-source-editor" style="display:none;margin-top:.75rem">
+    <div id="project-workbench-tabs" style="display:none;gap:.35rem;flex-wrap:wrap;margin:.75rem 0" role="tablist" aria-label="World Workbench panels">
+      <button type="button" class="new-chat-btn" data-wb-panel="sources" onclick="showProjectWorkbenchPanel('sources')">Sources</button>
+      <button type="button" class="new-chat-btn" data-wb-panel="plan" onclick="showProjectWorkbenchPanel('plan')">Plan & Jobs</button>
+      <button type="button" class="new-chat-btn" data-wb-panel="changes" onclick="showProjectWorkbenchPanel('changes')">Drafts & Changes</button>
+      <button type="button" class="new-chat-btn" data-wb-panel="media" onclick="showProjectWorkbenchPanel('media')">Media</button>
+      <button type="button" class="new-chat-btn" data-wb-panel="audit" onclick="showProjectWorkbenchPanel('audit')">Audit</button>
+    </div>
+    <div id="project-source-editor" data-wb-section="sources" style="display:none;margin-top:.75rem">
       <div class="ai-section-label">Evidence sources</div>
       <div id="project-source-list" style="display:flex;flex-direction:column;gap:.35rem;max-height:180px;overflow:auto;margin:.35rem 0"></div>
       <div style="display:grid;grid-template-columns:7.5rem 1fr;gap:.35rem">
@@ -304,7 +311,7 @@
       <button type="button" class="new-chat-btn" style="margin:.35rem 0 0" onclick="retrieveProjectEvidence()">Retrieve evidence</button>
       <div id="project-evidence-list" style="font-size:.76rem;color:var(--text-dim);max-height:140px;overflow:auto"></div>
     </div>
-    <div id="project-playbook-editor" style="display:none;margin-top:.75rem">
+    <div id="project-playbook-editor" data-wb-section="plan" style="display:none;margin-top:.75rem">
       <div class="ai-section-label">World Workbench playbooks</div>
       <div style="display:flex;gap:.35rem;flex-wrap:wrap;margin:.35rem 0">
         <button type="button" class="new-chat-btn" style="margin:0" onclick="runProjectPlaybook('prepare_session')">Prepare session</button>
@@ -313,19 +320,21 @@
         <button type="button" class="new-chat-btn" style="margin:0" onclick="runProjectPlaybook('rules_audit')">Rules audit</button>
         <button type="button" class="new-chat-btn" style="margin:0" onclick="runProjectPlaybook('deep_research')">Deep research</button>
         <button type="button" class="new-chat-btn" style="margin:0" onclick="runProjectPlaybook('new_campaign')">New campaign</button>
+        <button type="button" class="new-chat-btn" style="margin:0" onclick="createProjectAgentPlan()">Create bounded plan</button>
       </div>
       <div id="project-job-list" style="font-size:.76rem;color:var(--text-dim);max-height:120px;overflow:auto"></div>
+      <div id="project-plan-box" style="display:none;font-size:.76rem;color:var(--text-dim);margin-top:.5rem"></div>
     </div>
-    <div id="project-change-editor" style="display:none;margin-top:.75rem">
+    <div id="project-change-editor" data-wb-section="changes" style="display:none;margin-top:.75rem">
       <div class="ai-section-label">Staged world changes</div>
       <div id="project-change-list" style="font-size:.76rem;color:var(--text-dim);max-height:150px;overflow:auto"></div>
     </div>
-    <div id="project-audit-editor" style="display:none;margin-top:.75rem">
+    <div id="project-audit-editor" data-wb-section="audit" style="display:none;margin-top:.75rem">
       <div class="ai-section-label">Audit</div>
       <button type="button" class="new-chat-btn" style="margin:.25rem 0" onclick="runProjectAudit()">Run continuity audit</button>
       <div id="project-audit-list" style="font-size:.76rem;color:var(--text-dim);max-height:160px;overflow:auto"></div>
     </div>
-    <div id="project-schedule-editor" style="display:none;margin-top:.75rem">
+    <div id="project-schedule-editor" data-wb-section="audit" style="display:none;margin-top:.75rem">
       <div class="ai-section-label">Scheduled maintenance</div>
       <div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:.45rem">
         <label style="font-size:.76rem"><input id="project-schedule-enabled" type="checkbox"> Enabled</label>
@@ -334,7 +343,7 @@
       </div>
       <button type="button" class="new-chat-btn" style="margin:.35rem 0 0" onclick="saveProjectSchedule()">Save schedule</button>
     </div>
-    <div id="project-media-editor" style="display:none;margin-top:.75rem">
+    <div id="project-media-editor" data-wb-section="media" style="display:none;margin-top:.75rem">
       <div class="ai-section-label">Media artifacts</div>
       <div id="project-media-list" style="font-size:.76rem;color:var(--text-dim);max-height:150px;overflow:auto"></div>
     </div>

@@ -9,6 +9,8 @@
     <h1 style="color:var(--neon);font-size:1.3rem;margin:0">🛡 {{ party.name }}</h1>
     {# GM-only: the endpoint 403s everyone else, so a player/assistant button would just error #}
     {% if request.state.user and request.state.user.is_gm %}
+    <a href="{{ ('/ai?source=party:' ~ party.id)|wq }}"
+       class="btn-new" style="text-decoration:none;margin-left:.6rem">World Workbench</a>
     <button type="button" id="ai-insights-btn" onclick="partyAiInsights()"
             style="background:rgba(239,68,68,.12);border:1px solid #ef4444;color:#f87171;padding:.4rem .8rem;font-size:.8rem;border-radius:3px;cursor:pointer;margin-left:.6rem"
             title="Suggest bonds, tensions and personal hooks from the roster — writes nothing">✨ AI Party Insights</button>
