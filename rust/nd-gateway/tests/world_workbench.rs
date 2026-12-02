@@ -120,4 +120,11 @@ async fn the_gm_manages_project_evidence() {
     let mid = media["media"][0]["id"].as_i64().unwrap();
     let (status, _) = call(&app, "POST", &format!("/api/ai/projects/11/media/{mid}/delete"), &gm, json!({})).await;
     assert_eq!(status, StatusCode::OK);
+
+    let (status, media) = call(&app, "POST", "/api/ai/projects/11/media", &gm, json!({
+        "kind":"video","title":"Vault opening","prompt":"A cutscene of the vault opening","seconds":5,"size":"1280x720"
+    })).await;
+    assert_eq!(status, StatusCode::OK, "{media}");
+    assert_eq!(media["media"][0]["kind"], "video");
+    assert!(media["media"][0]["source_ref"].as_str().unwrap_or("").starts_with("video-job:"));
 }

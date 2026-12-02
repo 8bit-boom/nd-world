@@ -1088,7 +1088,7 @@ Several tables in one world (see docs/FORK_STATUS.md). GM only; plain form POSTs
 | POST | `/api/ai/projects/{id}/playbooks/{name}/run` | GM | Create and start a real background Unsloth chat job for a named playbook; poll `/jobs` for result text. |
 | GET | `/api/ai/projects/{id}/jobs` | GM | List project playbook jobs and their plans/results. |
 | POST | `/api/ai/projects/{id}/jobs/{job_id}/cancel` | GM | Cancel a project playbook job. |
-| GET/POST | `/api/ai/projects/{id}/media` | GM | List or create image/audio/video/storyboard media artifacts. |
+| GET/POST | `/api/ai/projects/{id}/media` | GM | List or create image/audio/video/storyboard media artifacts; image/video entries start the existing Unsloth image/video job engines. |
 | POST | `/api/ai/projects/{id}/media/{media_id}/delete` | GM | Delete a project media artifact. |
 | POST | `/api/ai/attachments/upload` | GM* | Attaches an image/audio/document to a chat message — audio is transcribed through Unsloth Studio and documents text-extracted inline. |
 | POST | `/api/ai/attachments/upload/chunk`, `/api/ai/attachments/upload/complete` | GM* | Chunked variant of the above for an attachment over the direct-upload size threshold. |

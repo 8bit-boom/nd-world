@@ -4147,7 +4147,7 @@ pub async fn video_job_create(cfg: std::sync::Arc<Config>, uri: Uri, headers: He
     crate::edits::json_response(&json!({"id": id, "job": job}))
 }
 
-fn start_video_job(id: i64) {
+pub(crate) fn start_video_job(id: i64) {
     crate::jobs::spawn("video_jobs", id, async move {
         run_video_job(id).await;
         crate::jobs::Ended::Final

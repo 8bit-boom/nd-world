@@ -335,7 +335,7 @@ fn list_media(db: &Connection, wid: i64, pid: i64) -> Value {
         }))
     }).and_then(|it| Ok(it.flatten().collect::<Vec<_>>())).unwrap_or_default();
     for mut row in rows.iter_mut() {
-        let source_ref = row["source_ref"].as_str().unwrap_or("");
+        let source_ref = row["source_ref"].as_str().unwrap_or("").to_string();
         if let Some(rest) = source_ref.strip_prefix("image-job:") {
             let image_id = rest.split(':').next().and_then(|x| x.parse::<i64>().ok()).unwrap_or(0);
             if image_id > 0 {
@@ -350,6 +350,27 @@ fn list_media(db: &Connection, wid: i64, pid: i64) -> Value {
                         if let Ok(urls) = serde_json::from_str::<Value>(&file_urls) {
                             if let Some(url) = urls.as_array().and_then(|a| a.first()).and_then(|v| v.as_str()) {
                                 row["file_url"] = json!(url);
+                            }
+                        }
+                    } else if let Some(rest) = source_ref.strip_prefix("video-job:") {
+                        let video_id = rest.split(':').next().and_then(|x| x.parse::<i64>().ok()).unwrap_or(0);
+                        if video_id > 0 {
+                            if let Ok((status,clip_id,error)) = db.query_row(
+                                "SELECT status, clip_id, COALESCE(error,'') FROM video_jobs WHERE id=?1 AND world_id=?2",
+                                params![video_id,wid],
+                                |r| Ok((r.get::<_,String>(0)?,r.get::<_,Option<i64>>(1)?,r.get::<_,String>(2)?)),
+                            ) {
+                                row["status"] = json!(status);
+                                if !error.is_empty() { row["error"] = json!(error); }
+                                if let Some(clip_id) = clip_id {
+                                    if let Ok(url) = db.query_row(
+                                        "SELECT file_url FROM video_clips WHERE id=?1 AND world_id=?2",
+                                        params![clip_id,wid],
+                                        |r| r.get::<_,String>(0),
+                                    ) {
+                                        row["file_url"] = json!(url);
+                                    }
+                                }
                             }
                         }
                     }
@@ -823,6 +844,30 @@ fn blocking(
                         params![format!("image-job:{}{}", image_id, if source_ref.is_empty() { String::new() } else { format!(":{}", source_ref) }), now_secs(), pid, wid, prompt],
                     );
                     crate::ai::start_image_job(image_id);
+                }
+            }
+            if kind == "video" && prompt.len() > 0 && file_url.is_empty() {
+                let seconds = input.get("seconds").and_then(Value::as_i64).unwrap_or(5).clamp(1, 60);
+                let size = input.get("size").and_then(Value::as_str).unwrap_or("1280x720").chars().take(32).collect::<String>();
+                let model = input.get("model").and_then(Value::as_str).unwrap_or("").chars().take(128).collect::<String>();
+                let params = json!({"prompt":prompt,"name":title,"model":model,"seconds":seconds,"size":size});
+                if let Some(video_id) = crate::orm::insert(
+                    &db,
+                    "video_jobs",
+                    &[
+                        ("world_id", rusqlite::types::Value::Integer(wid)),
+                        ("created_by_user_id", rusqlite::types::Value::Integer(actor.user_id)),
+                        ("prompt", rusqlite::types::Value::Text(prompt.clone())),
+                        ("params_json", rusqlite::types::Value::Text(nd_render::py_dumps_compact(&params))),
+                        ("status", rusqlite::types::Value::Text("pending".into())),
+                    ],
+                ) {
+                    let _ = db.execute(
+                        "UPDATE ai_project_media SET source_ref=?1, status='queued', updated_at=?2
+                         WHERE project_id=?3 AND world_id=?4 AND kind='video' AND prompt=?5",
+                        params![format!("video-job:{}{}", video_id, if source_ref.is_empty() { String::new() } else { format!(":{}", source_ref) }), now_secs(), pid, wid, prompt],
+                    );
+                    crate::ai::start_video_job(video_id);
                 }
             }
             reply(StatusCode::OK, &list_media(&db, wid, pid))
