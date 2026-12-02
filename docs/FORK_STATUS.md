@@ -21,6 +21,8 @@ list is dominated by invalid/test-only probes and the explicit exceptions above,
 - [x] Approval-gated agent plans, bounded plan execution with no silent writes, and purpose-specific playbook artifacts.
 - [x] MCP stage-world-change/stage-media-artifact tools reuse the same project tables and operation-id replay rules.
 - [x] Persisted opt-in source-refresh/audit schedules and mobile Workbench schedule controls.
+- [x] Plan audit: project evidence, staged writes, playbooks, MCP staging, media artifacts, cross-page entry points and mobile controls implemented.
+- [ ] Live schedule execution, a true parallel agent loop, player-facing evidence, and verified video backend remain runtime-contract items.
 
 ## nd-cartographer integration (map maker + one-click play)
 - [x] Map Maker semantic/workflow continuation (November 2026): Build → Prepare → Run stage transitions keep the studio mounted and remain usable;
