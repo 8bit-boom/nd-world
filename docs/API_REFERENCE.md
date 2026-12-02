@@ -1084,6 +1084,8 @@ Several tables in one world (see docs/FORK_STATUS.md). GM only; plain form POSTs
 | POST | `/api/ai/projects/{id}/evidence` | GM | Rank included project sources for a query and return `[S1]`-style citations with source chunks and match reasons. |
 | GET/POST | `/api/ai/projects/{id}/artifacts` | GM | List or create saved reports, drafts and cited research artifacts. |
 | POST | `/api/ai/projects/{id}/audit` | GM | Run a read-only continuity audit and store the ranked findings as a review artifact. |
+| GET | `/api/ai/projects/{id}/tools` | GM | List the bounded read/write-preview Workbench tool registry shared with MCP-compatible operation semantics. |
+| POST | `/api/ai/projects/{id}/refresh` | GM | Opt-in refresh of all included live-world/project sources, marking missing or changed sources. |
 | GET/POST | `/api/ai/projects/{id}/changes` | GM | List or create a staged World Workbench entity/quest/fact change. |
 | POST | `/api/ai/projects/{id}/changes/{change_id}/apply` | GM | Apply an approved staged change once; replay is operation-id safe. |
 | POST | `/api/ai/projects/{id}/changes/{change_id}/undo` | GM | Undo an applied staged change with a compensating update/delete. |

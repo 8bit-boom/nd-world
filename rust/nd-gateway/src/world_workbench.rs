@@ -40,6 +40,8 @@ enum Route {
     DeleteMedia(i64, i64),
     RegenerateMedia(i64, i64),
     AttachMedia(i64, i64),
+    Tools(i64),
+    Refresh(i64),
 }
 
 fn num(s: &str) -> Option<i64> {
@@ -61,6 +63,8 @@ fn parse_route(method: &Method, path: &str) -> Option<Route> {
         ("GET", [pid, "artifacts"]) => Some(Route::ListArtifacts(num(pid)?)),
         ("POST", [pid, "artifacts"]) => Some(Route::AddArtifact(num(pid)?)),
         ("POST", [pid, "audit"]) => Some(Route::Audit(num(pid)?)),
+        ("GET", [pid, "tools"]) => Some(Route::Tools(num(pid)?)),
+        ("POST", [pid, "refresh"]) => Some(Route::Refresh(num(pid)?)),
         ("GET", [pid, "changes"]) => Some(Route::ListChanges(num(pid)?)),
         ("POST", [pid, "changes"]) => Some(Route::AddChange(num(pid)?)),
         ("POST", [pid, "changes", cid, "apply"]) => Some(Route::ApplyChange(num(pid)?, num(cid)?)),
@@ -543,6 +547,9 @@ fn audit(db: &Connection, wid: i64, pid: i64) -> Value {
     if let Ok(mut st)=db.prepare("SELECT id,title FROM quests WHERE world_id=?1 AND (trim(COALESCE(summary,''))='' OR trim(COALESCE(body,''))='') LIMIT 100"){
         let _=st.query_map(params![wid],|r|Ok((r.get::<_,i64>(0)?,r.get::<_,String>(1)?))).and_then(|it|it.collect::<Result<Vec<_>,_>>()).map(|rows|{for(id,title) in rows{findings.push(json!({"severity":"low","kind":"incomplete_quest","title":format!("Incomplete quest: {title}"),"detail":"The quest has no summary or body","quest_id":id,"suggested_repair":"Add a quest summary and GM/session notes"}));}});
     }
+    if let Ok(mut st)=db.prepare("SELECT id,name,COALESCE(body,'') FROM entities WHERE world_id=?1 AND visible_to_players=1 AND (lower(COALESCE(body,'')) LIKE '%[gmonly]%' OR lower(COALESCE(body,'')) LIKE '%[for=%' OR lower(COALESCE(body,'')) LIKE '%[reveal=%') LIMIT 100"){
+        let _=st.query_map(params![wid],|r|Ok((r.get::<_,i64>(0)?,r.get::<_,String>(1)?))).and_then(|it|it.collect::<Result<Vec<_>,_>>()).map(|rows|{for(id,name) in rows{findings.push(json!({"severity":"high","kind":"visibility_boundary","title":format!("Visibility directive in player-visible entity: {name}"),"detail":"The entity is visible to players and contains GM/player/reveal directives","entity_id":id,"suggested_repair":"Keep the directive in GM-only text or set the entity visibility to GM-only"}));}});
+    }
     let severity_rank = |v: &Value| match v["severity"].as_str() {
         Some("high") => 3,
         Some("medium") => 2,
@@ -615,6 +622,53 @@ fn blocking(
     };
 
     match route {
+        Route::Refresh(pid) => {
+            if !project_exists(&db, wid, pid) {
+                return detail(StatusCode::NOT_FOUND, "No such project in this world");
+            }
+            let ids=db.prepare("SELECT id FROM ai_project_sources WHERE project_id=?1 AND world_id=?2 AND included=1").ok().and_then(|mut st|st.query_map(params![pid,wid],|r|r.get::<_,i64>(0)).ok().map(|rows|rows.flatten().collect::<Vec<_>>())).unwrap_or_default();
+            for sid in ids {
+                if let Some(row) = source_row(&db, wid, pid, sid) {
+                    let kind = row["kind"].as_str().unwrap_or("");
+                    let reference = row["ref"].as_str().unwrap_or("");
+                    if let Some((title, _resolved_kind, excerpt)) =
+                        resolve_source(&db, wid, kind, reference)
+                    {
+                        let now = now_secs();
+                        let snapshot = json!({"kind":kind,"ref":reference,"title":title,"excerpt":excerpt,"captured_at":now});
+                        let _=db.execute("UPDATE ai_project_sources SET title=?1,excerpt=?2,snapshot_json=?3,status='live',full_text=?4,hash=?5,retrieved_at=?6,updated_at=?7 WHERE id=?8 AND project_id=?9 AND world_id=?10",
+                            params![title,excerpt,nd_render::py_dumps_compact(&snapshot),excerpt,content_hash(&excerpt),now,now,sid,pid,wid]);
+                    } else {
+                        let _=db.execute("UPDATE ai_project_sources SET status='missing',updated_at=?1 WHERE id=?2 AND project_id=?3 AND world_id=?4",params![now_secs(),sid,pid,wid]);
+                    }
+                }
+            }
+            reply(StatusCode::OK, &list_sources(&db, wid, pid))
+        }
+        Route::Tools(pid) => {
+            if !project_exists(&db, wid, pid) {
+                return detail(StatusCode::NOT_FOUND, "No such project in this world");
+            }
+            reply(
+                StatusCode::OK,
+                &json!({"ok":true,"tools":[
+                    {"name":"search_entities","access":"read","world_scoped":true},
+                    {"name":"get_entity","access":"read","world_scoped":true},
+                    {"name":"search_facts","access":"read","world_scoped":true},
+                    {"name":"list_quests","access":"read","world_scoped":true},
+                    {"name":"get_rules","access":"read","world_scoped":true},
+                    {"name":"list_sessions","access":"read","world_scoped":true},
+                    {"name":"search_project_sources","access":"read","world_scoped":true},
+                    {"name":"stage_entity","access":"write_preview","world_scoped":true},
+                    {"name":"stage_quest","access":"write_preview","world_scoped":true},
+                    {"name":"stage_fact","access":"write_preview","world_scoped":true},
+                    {"name":"stage_rule","access":"write_preview","world_scoped":true},
+                    {"name":"stage_session","access":"write_preview","world_scoped":true},
+                    {"name":"stage_random_table","access":"write_preview","world_scoped":true},
+                    {"name":"create_media_artifact","access":"write_preview","world_scoped":true}
+                ]}),
+            )
+        }
         Route::Retrieve(pid) => {
             if !project_exists(&db, wid, pid) {
                 return detail(StatusCode::NOT_FOUND, "No such project in this world");

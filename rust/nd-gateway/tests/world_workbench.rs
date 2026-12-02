@@ -363,4 +363,16 @@ async fn the_gm_manages_project_evidence() {
     let (status, audit) = call(&app, "POST", "/api/ai/projects/11/audit", &gm, json!({})).await;
     assert_eq!(status, StatusCode::OK, "{audit}");
     assert!(audit["findings"].is_array());
+
+    let (status, tools) = call(&app, "GET", "/api/ai/projects/11/tools", &gm, Value::Null).await;
+    assert_eq!(status, StatusCode::OK, "{tools}");
+    assert!(tools["tools"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|tool| tool["name"] == "search_entities"));
+
+    let (status, refreshed) =
+        call(&app, "POST", "/api/ai/projects/11/refresh", &gm, json!({})).await;
+    assert_eq!(status, StatusCode::OK, "{refreshed}");
 }

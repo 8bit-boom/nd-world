@@ -17,6 +17,7 @@ list is dominated by invalid/test-only probes and the explicit exceptions above,
 - [x] Staged entity/quest/fact creates and updates, operation-id replay, apply/undo and field-drift conflict checks.
 - [x] Playbook jobs, cancellation/restart, image and media artifacts, and verified video-job status polling.
 - [ ] Player-facing evidence/rAG integration, full source-ledger citations, scheduled audits and a separate browser-deep Workbench shell remain for later phases.
+- [x] Bounded Workbench tool registry metadata, opt-in all-source refresh and player-visible visibility-directive audit findings.
 
 ## nd-cartographer integration (map maker + one-click play)
 - [x] Map Maker semantic/workflow continuation (November 2026): Build → Prepare → Run stage transitions keep the studio mounted and remain usable;
