@@ -417,4 +417,40 @@ async fn the_gm_manages_project_evidence() {
     .await;
     assert_eq!(status, StatusCode::OK, "{schedule}");
     assert_eq!(schedule["enabled"], true);
+
+    let cfg = nd_gateway::Config {
+        listen: "127.0.0.1:8000".into(),
+        static_dir: std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../..")
+            .join("static"),
+        templates_dir: std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../..")
+            .join("assets/templates"),
+        accel_root: dir.path().to_path_buf(),
+        db_path: dir.path().join("workbench.db"),
+        accel_token: String::new(),
+        trust_proxy: false,
+        rust_routes: ["login", "pages", "writes", "ai", "auth"]
+            .iter()
+            .map(|s| s.to_string())
+            .collect(),
+        secret_key: Some("isolated-workbench-key".into()),
+    };
+    let db = rusqlite::Connection::open(dir.path().join("workbench.db")).unwrap();
+    db.execute(
+        "UPDATE ai_project_schedules SET next_run_at=?1 WHERE project_id=11",
+        rusqlite::params![1],
+    )
+    .unwrap();
+    drop(db);
+    nd_gateway::world_workbench::run_due_schedules(&cfg);
+    let db = rusqlite::Connection::open(dir.path().join("workbench.db")).unwrap();
+    let last: i64 = db
+        .query_row(
+            "SELECT last_run_at FROM ai_project_schedules WHERE project_id=11",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert!(last > 0);
 }
