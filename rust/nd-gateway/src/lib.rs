@@ -32,6 +32,7 @@ pub mod direct_interactions;
 pub mod sheets;
 pub mod retrieval;
 pub mod ai;
+pub mod world_workbench;
 pub mod jobs;
 pub mod stt;
 pub mod tasks;
@@ -255,6 +256,11 @@ async fn handle_inner(State(app): State<App>, req: Request<Body>) -> Response {
     }
     if session_room::handles(req.method(), req.uri().path()) {
         return session_room::serve(app.cfg.clone(), req).await.unwrap_or_else(|| {
+            axum::http::Response::builder().status(axum::http::StatusCode::NOT_IMPLEMENTED).body(axum::body::Body::empty()).unwrap()
+        });
+    }
+    if world_workbench::handles(req.method(), req.uri().path()) {
+        return world_workbench::serve(app.cfg.clone(), req).await.unwrap_or_else(|| {
             axum::http::Response::builder().status(axum::http::StatusCode::NOT_IMPLEMENTED).body(axum::body::Body::empty()).unwrap()
         });
     }

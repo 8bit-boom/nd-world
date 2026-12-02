@@ -1,0 +1,582 @@
+//! World Workbench source/evidence records for AI projects.
+//!
+//! Sources link a GM's AI project to live world objects or attached project
+//! files.  A source is evidence metadata, never an independent copy of the
+//! world's player/GM visibility rules.
+
+use axum::body::Body;
+use axum::http::{header, Method, Request, Response, StatusCode};
+use rusqlite::{params, Connection, OptionalExtension};
+use serde_json::{json, Map, Value};
+use std::sync::Arc;
+use std::time::{SystemTime, UNIX_EPOCH};
+
+use crate::config::Config;
+use crate::direct_interactions as di;
+use crate::writes;
+
+enum Route {
+    List(i64),
+    Add(i64),
+    Update(i64, i64),
+    Delete(i64, i64),
+    ListChanges(i64),
+    AddChange(i64),
+    ApplyChange(i64, i64),
+    UndoChange(i64, i64),
+}
+
+fn num(s: &str) -> Option<i64> {
+    (!s.is_empty() && s.len() <= 15 && s.bytes().all(|b| b.is_ascii_digit()))
+        .then(|| s.parse().ok())
+        .flatten()
+        .filter(|n| *n > 0)
+}
+
+fn parse_route(method: &Method, path: &str) -> Option<Route> {
+    let rest = path.strip_prefix("/api/ai/projects/")?;
+    let parts: Vec<&str> = rest.split('/').collect();
+    match (method.as_str(), parts.as_slice()) {
+        ("GET", [pid, "sources"]) => Some(Route::List(num(pid)?)),
+        ("POST", [pid, "sources"]) => Some(Route::Add(num(pid)?)),
+        ("POST", [pid, "sources", sid]) => Some(Route::Update(num(pid)?, num(sid)?)),
+        ("POST", [pid, "sources", sid, "delete"]) => Some(Route::Delete(num(pid)?, num(sid)?)),
+        ("GET", [pid, "changes"]) => Some(Route::ListChanges(num(pid)?)),
+        ("POST", [pid, "changes"]) => Some(Route::AddChange(num(pid)?)),
+        ("POST", [pid, "changes", cid, "apply"]) => Some(Route::ApplyChange(num(pid)?, num(cid)?)),
+        ("POST", [pid, "changes", cid, "undo"]) => Some(Route::UndoChange(num(pid)?, num(cid)?)),
+        _ => None,
+    }
+}
+
+pub fn handles(method: &Method, path: &str) -> bool {
+    parse_route(method, path).is_some()
+}
+
+fn now_secs() -> i64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs() as i64)
+        .unwrap_or(0)
+}
+
+fn reply(status: StatusCode, value: &Value) -> Response<Body> {
+    Response::builder()
+        .status(status)
+        .header(header::CONTENT_TYPE, "application/json")
+        .header(header::CACHE_CONTROL, "private, no-store")
+        .header(header::VARY, "Cookie")
+        .body(Body::from(nd_render::py_dumps_compact(value)))
+        .unwrap()
+}
+
+fn detail(status: StatusCode, msg: &str) -> Response<Body> {
+    reply(status, &json!({"ok": false, "detail": msg}))
+}
+
+fn project_exists(db: &Connection, wid: i64, pid: i64) -> bool {
+    db.query_row(
+        "SELECT 1 FROM ai_projects WHERE id=?1 AND world_id=?2",
+        params![pid, wid],
+        |_| Ok(()),
+    )
+    .is_ok()
+}
+
+fn clean(text: &str, max: usize) -> String {
+    text.trim().chars().take(max).collect()
+}
+
+fn resolve_source(db: &Connection, wid: i64, kind: &str, reference: &str) -> Option<(String, String, String)> {
+    match kind {
+        "entity" => {
+            let id = reference.parse::<i64>().unwrap_or(0);
+            db.query_row(
+                "SELECT name, kind, COALESCE(summary, '') FROM entities WHERE id=?1 AND world_id=?2",
+                params![id, wid],
+                |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?)),
+            )
+            .optional()
+            .ok()
+            .flatten()
+            .map(|(title, entity_kind, summary)| {
+                let excerpt = clean(&summary, 1200);
+                (title, entity_kind, excerpt)
+            })
+        }
+        "quest" => {
+            let id = reference.parse::<i64>().unwrap_or(0);
+            db.query_row(
+                "SELECT title, COALESCE(summary, ''), COALESCE(body, '') FROM quests WHERE id=?1 AND world_id=?2",
+                params![id, wid],
+                |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?)),
+            )
+            .optional()
+            .ok()
+            .flatten()
+            .map(|(title, summary, body)| {
+                let excerpt = clean(if summary.is_empty() { &body } else { &summary }, 1200);
+                (title, "quest".to_string(), excerpt)
+            })
+        }
+        "fact" => {
+            let id = reference.parse::<i64>().unwrap_or(0);
+            db.query_row(
+                "SELECT content FROM facts WHERE id=?1 AND world_id=?2",
+                params![id, wid],
+                |r| r.get::<_, String>(0),
+            )
+            .optional()
+            .ok()
+            .flatten()
+            .map(|content| {
+                let title = clean(&content, 80);
+                let excerpt = clean(&content, 1200);
+                (title, "fact".to_string(), excerpt)
+            })
+        }
+        "session" => {
+            let id = reference.parse::<i64>().unwrap_or(0);
+            db.query_row(
+                "SELECT title, COALESCE(summary, '') FROM game_sessions WHERE id=?1 AND world_id=?2",
+                params![id, wid],
+                |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)),
+            )
+            .optional()
+            .ok()
+            .flatten()
+            .map(|(title, recap)| {
+                let excerpt = clean(&recap, 1200);
+                (title, "session".to_string(), excerpt)
+            })
+        }
+        "project_file" => {
+            let id = reference.parse::<i64>().unwrap_or(0);
+            db.query_row(
+                "SELECT name, text FROM ai_project_files WHERE id=?1 AND world_id=?2",
+                params![id, wid],
+                |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)),
+            )
+            .optional()
+            .ok()
+            .flatten()
+            .map(|(title, text)| (title, "project_file".to_string(), clean(&text, 1200)))
+        }
+        "web" => Some((
+            clean(if reference.is_empty() { "Web source" } else { reference }, 256),
+            "web".to_string(),
+            String::new(),
+        )),
+        _ => None,
+    }
+}
+
+fn source_row(db: &Connection, wid: i64, pid: i64, sid: i64) -> Option<Value> {
+    db.query_row(
+        "SELECT id, kind, ref, title, excerpt, snapshot_json, included, pinned, status, sort, updated_at
+         FROM ai_project_sources
+         WHERE id=?1 AND project_id=?2 AND world_id=?3",
+        params![sid, pid, wid],
+        |r| {
+            Ok(json!({
+                "id": r.get::<_, i64>(0)?,
+                "kind": r.get::<_, String>(1)?,
+                "ref": r.get::<_, String>(2)?,
+                "title": r.get::<_, String>(3)?,
+                "excerpt": r.get::<_, String>(4)?,
+                "snapshot": serde_json::from_str::<Value>(&r.get::<_, String>(5)?).unwrap_or(json!({})),
+                "included": r.get::<_, i64>(6)? != 0,
+                "pinned": r.get::<_, i64>(7)? != 0,
+                "status": r.get::<_, String>(8)?,
+                "sort": r.get::<_, i64>(9)?,
+                "updated_at": r.get::<_, i64>(10)?
+            }))
+        },
+    )
+    .optional()
+    .ok()
+    .flatten()
+}
+
+fn list_sources(db: &Connection, wid: i64, pid: i64) -> Value {
+    let mut rows = Vec::new();
+    let mut st = match db.prepare(
+        "SELECT id FROM ai_project_sources
+         WHERE project_id=?1 AND world_id=?2
+         ORDER BY pinned DESC, sort, id",
+    ) {
+        Ok(st) => st,
+        Err(_) => return json!({"ok": true, "sources": rows}),
+    };
+    let ids = st.query_map(params![pid, wid], |r| r.get::<_, i64>(0))
+        .and_then(|it| Ok(it.flatten().collect::<Vec<_>>()))
+        .unwrap_or_default();
+    for sid in ids {
+        if let Some(row) = source_row(db, wid, pid, sid) {
+            rows.push(row);
+        }
+    }
+    json!({"ok": true, "sources": rows})
+}
+
+fn change_row(db: &Connection, wid: i64, pid: i64, cid: i64) -> Option<Value> {
+    db.query_row(
+        "SELECT id, operation_id, kind, action, ref, title, payload_json, before_json, result_ref, status, error, created_at, updated_at
+         FROM ai_project_changes
+         WHERE id=?1 AND project_id=?2 AND world_id=?3",
+        params![cid, pid, wid],
+        |r| Ok(json!({
+            "id": r.get::<_, i64>(0)?,
+            "operation_id": r.get::<_, String>(1)?,
+            "kind": r.get::<_, String>(2)?,
+            "action": r.get::<_, String>(3)?,
+            "ref": r.get::<_, String>(4)?,
+            "title": r.get::<_, String>(5)?,
+            "payload": serde_json::from_str::<Value>(&r.get::<_, String>(6)?).unwrap_or(json!({})),
+            "before": serde_json::from_str::<Value>(&r.get::<_, String>(7)?).unwrap_or(json!({})),
+            "result_ref": r.get::<_, String>(8)?,
+            "status": r.get::<_, String>(9)?,
+            "error": r.get::<_, String>(10)?,
+            "created_at": r.get::<_, i64>(11)?,
+            "updated_at": r.get::<_, i64>(12)?
+        })),
+    ).optional().ok().flatten()
+}
+
+fn list_changes(db: &Connection, wid: i64, pid: i64) -> Value {
+    let mut rows = Vec::new();
+    let mut st = match db.prepare(
+        "SELECT id FROM ai_project_changes WHERE project_id=?1 AND world_id=?2 ORDER BY id DESC",
+    ) { Ok(st) => st, Err(_) => return json!({"ok": true, "changes": rows}) };
+    let ids = st.query_map(params![pid, wid], |r| r.get::<_, i64>(0))
+        .and_then(|it| Ok(it.flatten().collect::<Vec<_>>()))
+        .unwrap_or_default();
+    for cid in ids {
+        if let Some(row) = change_row(db, wid, pid, cid) {
+            rows.push(row);
+        }
+    }
+    json!({"ok": true, "changes": rows})
+}
+
+pub async fn serve(cfg: Arc<Config>, req: Request<Body>) -> Option<Response<Body>> {
+    let method = req.method().clone();
+    let uri = req.uri().clone();
+    let headers = req.headers().clone();
+    let route = parse_route(&method, uri.path())?;
+    let body = if method == Method::POST {
+        match axum::body::to_bytes(req.into_body(), 64 * 1024).await {
+            Ok(b) => b,
+            Err(_) => return Some(detail(StatusCode::PAYLOAD_TOO_LARGE, "Request body is too large")),
+        }
+    } else {
+        bytes::Bytes::new()
+    };
+    tokio::task::spawn_blocking(move || blocking(&cfg, route, &method, &uri, &headers, &body)).await.ok()
+}
+
+fn blocking(
+    cfg: &Config,
+    route: Route,
+    method: &Method,
+    uri: &axum::http::Uri,
+    headers: &axum::http::HeaderMap,
+    body: &[u8],
+) -> Response<Body> {
+    let Some(db) = writes::open(cfg) else {
+        return detail(StatusCode::SERVICE_UNAVAILABLE, "Database unavailable");
+    };
+    let _ = crate::startup::ensure_world_workbench(&db);
+    let Some(actor) = writes::actor_for(&db, cfg, method.as_str(), uri, headers, now_secs() as u64, None) else {
+        return detail(StatusCode::UNAUTHORIZED, "Authentication required");
+    };
+    if !di::actor_is_gm(&db, actor.user_id) {
+        return detail(StatusCode::FORBIDDEN, "GM access required");
+    }
+    let wid = actor.world_id;
+    let input: Map<String, Value> = if body.is_empty() {
+        Map::new()
+    } else {
+        match serde_json::from_slice::<Value>(body) {
+            Ok(Value::Object(m)) => m,
+            _ => return detail(StatusCode::BAD_REQUEST, "Send a JSON object"),
+        }
+    };
+
+    match route {
+        Route::List(pid) => {
+            if !project_exists(&db, wid, pid) {
+                return detail(StatusCode::NOT_FOUND, "No such project in this world");
+            }
+            reply(StatusCode::OK, &list_sources(&db, wid, pid))
+        }
+        Route::Add(pid) => {
+            if !project_exists(&db, wid, pid) {
+                return detail(StatusCode::NOT_FOUND, "No such project in this world");
+            }
+            let Some(kind) = input.get("kind").and_then(Value::as_str) else {
+                return detail(StatusCode::BAD_REQUEST, "kind is required");
+            };
+            let reference = input.get("ref").and_then(Value::as_str).unwrap_or("").trim();
+            let allowed = ["entity", "quest", "fact", "session", "project_file", "web"];
+            if !allowed.contains(&kind) {
+                return detail(StatusCode::BAD_REQUEST, "Unknown source kind");
+            }
+            let Some((resolved_title, _resolved_kind, excerpt)) = resolve_source(&db, wid, kind, reference) else {
+                return detail(StatusCode::NOT_FOUND, "That source is not in this world");
+            };
+            let title = clean(
+                input.get("title").and_then(Value::as_str).unwrap_or(&resolved_title),
+                256,
+            );
+            let pinned = input.get("pinned").and_then(Value::as_bool).unwrap_or(false);
+            let included = input.get("included").and_then(Value::as_bool).unwrap_or(true);
+            let status = if kind == "web" { "snapshot" } else { "live" };
+            let snapshot = json!({
+                "kind": kind,
+                "ref": reference,
+                "title": title,
+                "excerpt": excerpt,
+                "captured_at": now_secs()
+            });
+            let sort: i64 = db.query_row(
+                "SELECT COALESCE(MAX(sort),0)+1 FROM ai_project_sources WHERE project_id=?1",
+                [pid],
+                |r| r.get(0),
+            )
+            .unwrap_or(1);
+            let snapshot_text = nd_render::py_dumps_compact(&snapshot);
+            let ok = db.execute(
+                "INSERT INTO ai_project_sources
+                 (world_id, project_id, kind, ref, title, excerpt, snapshot_json, included, pinned, status, sort, updated_at)
+                 VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12)",
+                params![wid, pid, kind, reference, title, excerpt, snapshot_text, included as i64, pinned as i64, status, sort, now_secs()],
+            )
+            .is_ok();
+            if !ok {
+                return detail(StatusCode::INTERNAL_SERVER_ERROR, "Could not save source");
+            }
+            let sid = db.last_insert_rowid();
+            let mut value = list_sources(&db, wid, pid);
+            value["added"] = json!(sid);
+            reply(StatusCode::OK, &value)
+        }
+        Route::Update(pid, sid) => {
+            if !project_exists(&db, wid, pid) {
+                return detail(StatusCode::NOT_FOUND, "No such project in this world");
+            }
+            let exists = source_row(&db, wid, pid, sid);
+            if exists.is_none() {
+                return detail(StatusCode::NOT_FOUND, "No such source");
+            }
+            if let Some(v) = input.get("included").and_then(Value::as_bool) {
+                let _ = db.execute(
+                    "UPDATE ai_project_sources SET included=?1, updated_at=?2 WHERE id=?3 AND project_id=?4 AND world_id=?5",
+                    params![v as i64, now_secs(), sid, pid, wid],
+                );
+            }
+            if let Some(v) = input.get("pinned").and_then(Value::as_bool) {
+                let _ = db.execute(
+                    "UPDATE ai_project_sources SET pinned=?1, updated_at=?2 WHERE id=?3 AND project_id=?4 AND world_id=?5",
+                    params![v as i64, now_secs(), sid, pid, wid],
+                );
+            }
+            if let Some(title) = input.get("title").and_then(Value::as_str) {
+                let title = clean(title, 256);
+                let _ = db.execute(
+                    "UPDATE ai_project_sources SET title=?1, updated_at=?2 WHERE id=?3 AND project_id=?4 AND world_id=?5",
+                    params![title, now_secs(), sid, pid, wid],
+                );
+            }
+            reply(StatusCode::OK, &list_sources(&db, wid, pid))
+        }
+        Route::ListChanges(pid) => {
+            if !project_exists(&db, wid, pid) {
+                return detail(StatusCode::NOT_FOUND, "No such project in this world");
+            }
+            reply(StatusCode::OK, &list_changes(&db, wid, pid))
+        }
+        Route::AddChange(pid) => {
+            if !project_exists(&db, wid, pid) {
+                return detail(StatusCode::NOT_FOUND, "No such project in this world");
+            }
+            let kind = input.get("kind").and_then(Value::as_str).unwrap_or("");
+            let action = input.get("action").and_then(Value::as_str).unwrap_or("create");
+            if !["entity", "quest", "fact"].contains(&kind) || !["create", "update"].contains(&action) {
+                return detail(StatusCode::BAD_REQUEST, "kind/action must be entity|quest|fact and create|update");
+            }
+            let payload = input.get("payload").and_then(Value::as_object).cloned();
+            let Some(payload) = payload else {
+                return detail(StatusCode::BAD_REQUEST, "payload must be a JSON object");
+            };
+            let title = clean(input.get("title").and_then(Value::as_str).unwrap_or("Untitled draft"), 256);
+            let reference = clean(input.get("ref").and_then(Value::as_str).unwrap_or(""), 64);
+            let operation_id = clean(input.get("operation_id").and_then(Value::as_str).unwrap_or(""), 128);
+            if !operation_id.is_empty() {
+                if let Some(existing) = db.query_row(
+                    "SELECT id FROM ai_project_changes WHERE project_id=?1 AND world_id=?2 AND operation_id=?3",
+                    params![pid, wid, operation_id],
+                    |r| r.get::<_, i64>(0),
+                ).optional().ok().flatten() {
+                    if let Some(row) = change_row(&db, wid, pid, existing) {
+                        let mut value = list_changes(&db, wid, pid);
+                        value["replayed"] = row;
+                        return reply(StatusCode::OK, &value);
+                    }
+                }
+            }
+            let payload_text = nd_render::py_dumps_compact(&Value::Object(payload));
+            let ok = db.execute(
+                "INSERT INTO ai_project_changes
+                 (world_id, project_id, operation_id, kind, action, ref, title, payload_json, before_json, status, created_at, updated_at)
+                 VALUES (?1,?2,?3,?4,?5,?6,?7,?8,'{}','draft',?9,?10)",
+                params![wid, pid, operation_id, kind, action, reference, title, payload_text, now_secs(), now_secs()],
+            ).is_ok();
+            if !ok {
+                return detail(StatusCode::CONFLICT, "That operation id is already used");
+            }
+            reply(StatusCode::OK, &list_changes(&db, wid, pid))
+        }
+        Route::ApplyChange(pid, cid) => {
+            if !project_exists(&db, wid, pid) {
+                return detail(StatusCode::NOT_FOUND, "No such project in this world");
+            }
+            let Some(change) = change_row(&db, wid, pid, cid) else {
+                return detail(StatusCode::NOT_FOUND, "No such change");
+            };
+            if change["status"].as_str() == Some("applied") {
+                return reply(StatusCode::OK, &list_changes(&db, wid, pid));
+            }
+            let kind = change["kind"].as_str().unwrap_or("");
+            let action = change["action"].as_str().unwrap_or("");
+            let reference = change["ref"].as_str().unwrap_or("");
+            let payload = change["payload"].as_object().cloned().unwrap_or_default();
+            let mut result_ref = String::new();
+            let mut before = json!({});
+            let now = now_secs();
+            let apply_result: Result<(), String> = match (kind, action) {
+                ("entity", "create") => {
+                    let name = payload.get("name").and_then(Value::as_str).unwrap_or("").trim();
+                    if name.is_empty() { return detail(StatusCode::BAD_REQUEST, "Entity name is required"); }
+                    let entity_kind = payload.get("kind").and_then(Value::as_str).unwrap_or("location");
+                    let summary = payload.get("summary").and_then(Value::as_str).unwrap_or("");
+                    let body = payload.get("body").and_then(Value::as_str).unwrap_or("");
+                    let subtype = payload.get("subtype").and_then(Value::as_str).unwrap_or("");
+                    let tags = payload.get("tags").and_then(Value::as_str).unwrap_or("");
+                    let folder = payload.get("folder").and_then(Value::as_str).unwrap_or("");
+                    let visible = payload.get("visible_to_players").and_then(Value::as_bool).unwrap_or(true);
+                    match db.execute(
+                        "INSERT INTO entities (world_id, kind, name, summary, body, subtype, tags, folder, visible_to_players, created_at, updated_at)
+                         VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11)",
+                        params![wid, entity_kind, name, summary, body, subtype, tags, folder, visible as i64, now, now],
+                    ) { Ok(_) => { result_ref = db.last_insert_rowid().to_string(); Ok(()) }, Err(e) => Err(e.to_string()) }
+                }
+                ("quest", "create") => {
+                    let title = payload.get("title").and_then(Value::as_str).unwrap_or("").trim();
+                    if title.is_empty() { return detail(StatusCode::BAD_REQUEST, "Quest title is required"); }
+                    let summary = payload.get("summary").and_then(Value::as_str).unwrap_or("");
+                    let body = payload.get("body").and_then(Value::as_str).unwrap_or("");
+                    let status = payload.get("status").and_then(Value::as_str).unwrap_or("active");
+                    let category = payload.get("category").and_then(Value::as_str).unwrap_or("main");
+                    let visible = payload.get("visible_to_players").and_then(Value::as_bool).unwrap_or(true);
+                    match db.execute(
+                        "INSERT INTO quests (world_id, title, summary, body, status, category, visible_to_players, created_at, updated_at)
+                         VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9)",
+                        params![wid, title, summary, body, status, category, visible as i64, now, now],
+                    ) { Ok(_) => { result_ref = db.last_insert_rowid().to_string(); Ok(()) }, Err(e) => Err(e.to_string()) }
+                }
+                ("fact", "create") => {
+                    let content = payload.get("content").and_then(Value::as_str).unwrap_or("").trim();
+                    if content.is_empty() { return detail(StatusCode::BAD_REQUEST, "Fact content is required"); }
+                    let visible = payload.get("visible_to_players").and_then(Value::as_bool).unwrap_or(true);
+                    match db.execute(
+                        "INSERT INTO facts (world_id, content, visible_to_players, created_at, updated_at)
+                         VALUES (?1,?2,?3,?4,?5)",
+                        params![wid, content, visible as i64, now, now],
+                    ) { Ok(_) => { result_ref = db.last_insert_rowid().to_string(); Ok(()) }, Err(e) => Err(e.to_string()) }
+                }
+                ("entity", "update") => {
+                    let id = reference.parse::<i64>().unwrap_or(0);
+                    let old = db.query_row(
+                        "SELECT name, COALESCE(summary,''), COALESCE(body,''), COALESCE(subtype,''), COALESCE(tags,''), COALESCE(folder,''), COALESCE(visible_to_players,1) FROM entities WHERE id=?1 AND world_id=?2",
+                        params![id, wid],
+                        |r| Ok(json!({"name":r.get::<_,String>(0)?,"summary":r.get::<_,String>(1)?,"body":r.get::<_,String>(2)?,"subtype":r.get::<_,String>(3)?,"tags":r.get::<_,String>(4)?,"folder":r.get::<_,String>(5)?,"visible_to_players":r.get::<_,i64>(6)?!=0})),
+                    ).optional().ok().flatten();
+                    let Some(old) = old else { return detail(StatusCode::NOT_FOUND, "No such entity"); };
+                    before = old.clone();
+                    let name = payload.get("name").and_then(Value::as_str).unwrap_or(old["name"].as_str().unwrap_or(""));
+                    let summary = payload.get("summary").and_then(Value::as_str).unwrap_or(old["summary"].as_str().unwrap_or(""));
+                    let body = payload.get("body").and_then(Value::as_str).unwrap_or(old["body"].as_str().unwrap_or(""));
+                    match db.execute("UPDATE entities SET name=?1, summary=?2, body=?3, updated_at=?4 WHERE id=?5 AND world_id=?6",
+                        params![name, summary, body, now, id, wid]) {
+                        Ok(n) if n > 0 => { result_ref = id.to_string(); Ok(()) }, Ok(_) => Err("No such entity".into()), Err(e) => Err(e.to_string())
+                    }
+                }
+                _ => Err("This draft kind/action is not applyable".into()),
+            };
+            match apply_result {
+                Ok(()) => {
+                    let before_text = nd_render::py_dumps_compact(&before);
+                    let _ = db.execute(
+                        "UPDATE ai_project_changes SET before_json=?1, result_ref=?2, status='applied', error='', updated_at=?3 WHERE id=?4",
+                        params![before_text, result_ref, now, cid],
+                    );
+                    reply(StatusCode::OK, &list_changes(&db, wid, pid))
+                }
+                Err(error) => {
+                    let _ = db.execute(
+                        "UPDATE ai_project_changes SET status='error', error=?1, updated_at=?2 WHERE id=?3",
+                        params![error, now, cid],
+                    );
+                    detail(StatusCode::BAD_REQUEST, &error)
+                }
+            }
+        }
+        Route::UndoChange(pid, cid) => {
+            if !project_exists(&db, wid, pid) {
+                return detail(StatusCode::NOT_FOUND, "No such project in this world");
+            }
+            let Some(change) = change_row(&db, wid, pid, cid) else {
+                return detail(StatusCode::NOT_FOUND, "No such change");
+            };
+            if change["status"].as_str() != Some("applied") {
+                return detail(StatusCode::CONFLICT, "Only an applied change can be undone");
+            }
+            let kind = change["kind"].as_str().unwrap_or("");
+            let action = change["action"].as_str().unwrap_or("");
+            let result_ref = change["result_ref"].as_str().unwrap_or("");
+            let id = result_ref.parse::<i64>().unwrap_or(0);
+            let undone = if action == "create" {
+                match kind {
+                    "entity" => db.execute("DELETE FROM entities WHERE id=?1 AND world_id=?2", params![id, wid]).is_ok(),
+                    "quest" => db.execute("DELETE FROM quests WHERE id=?1 AND world_id=?2", params![id, wid]).is_ok(),
+                    "fact" => db.execute("DELETE FROM facts WHERE id=?1 AND world_id=?2", params![id, wid]).is_ok(),
+                    _ => false,
+                }
+            } else if action == "update" && kind == "entity" {
+                let before = change["before"].as_object();
+                if let Some(before) = before {
+                    db.execute(
+                        "UPDATE entities SET name=?1, summary=?2, body=?3, updated_at=?4 WHERE id=?5 AND world_id=?6",
+                        params![before.get("name").and_then(Value::as_str).unwrap_or(""), before.get("summary").and_then(Value::as_str).unwrap_or(""), before.get("body").and_then(Value::as_str).unwrap_or(""), now_secs(), id, wid],
+                    ).is_ok()
+                } else { false }
+            } else { false };
+            if !undone {
+                return detail(StatusCode::CONFLICT, "Could not undo this change");
+            }
+            let _ = db.execute("UPDATE ai_project_changes SET status='undone', updated_at=?1 WHERE id=?2", params![now_secs(), cid]);
+            reply(StatusCode::OK, &list_changes(&db, wid, pid))
+        }
+        Route::Delete(pid, sid) => {
+            if !project_exists(&db, wid, pid) {
+                return detail(StatusCode::NOT_FOUND, "No such project in this world");
+            }
+            let _ = db.execute(
+                "DELETE FROM ai_project_sources WHERE id=?1 AND project_id=?2 AND world_id=?3",
+                params![sid, pid, wid],
+            );
+            reply(StatusCode::OK, &list_sources(&db, wid, pid))
+        }
+    }
+}

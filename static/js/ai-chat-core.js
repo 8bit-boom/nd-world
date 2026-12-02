@@ -163,6 +163,7 @@ function setActiveProject(pid) {
   const p = _findProject(_activeProjectId);
   _activeProjectNotes = p ? (p.notes || '') : '';
   _projectFilesCache = null;   // the files' text is fetched again for the next message
+  _projectSourcesCache = null;
 }
 
 // ── Project files ─────────────────────────────────────────────────────────────
@@ -171,6 +172,7 @@ function setActiveProject(pid) {
 const PROJECT_FILES_BUDGET = 60000;
 const PROJECT_FILE_ACCEPT = '.txt,.md,.markdown,.html,.htm,.json,.jsonl,.csv,.tsv,.xml,.yaml,.yml,.toml,.ini,.log,.rst,.tex,.srt,.vtt,.pdf,.docx,text/*';
 let _projectFilesCache = null;   // { id, files: [{name, text}] } for the active project
+let _projectSourcesCache = null;
 
 async function _projectFilesContext(signal) {
   if (!_activeProjectId) return '';
@@ -230,6 +232,128 @@ async function addProjectFiles(p, fileList) {
   _projectFilesCache = null;
   await loadProjects();
   if (errors.length) alert(errors.join('\n'));
+}
+
+async function loadProjectSources(pid) {
+  const editor = document.getElementById('project-source-editor');
+  const list = document.getElementById('project-source-list');
+  if (!pid) {
+    editor.style.display = 'none';
+    list.replaceChildren();
+    return;
+  }
+  editor.style.display = '';
+  list.textContent = 'Loading…';
+  try {
+    const r = await fetch('/api/ai/projects/' + pid + '/sources', { credentials: 'same-origin' });
+    const d = await r.json();
+    if (!r.ok) throw new Error(d.detail || 'Could not load sources');
+    _projectSourcesCache = { id: pid, sources: d.sources || [] };
+    renderProjectSources();
+  } catch (e) {
+    list.textContent = 'Could not load sources';
+  }
+}
+
+function renderProjectSources() {
+  const list = document.getElementById('project-source-list');
+  list.replaceChildren();
+  if (!_projectSourcesCache) return;
+  const sources = _projectSourcesCache.sources;
+  if (!sources.length) {
+    list.textContent = 'No evidence sources yet.';
+    return;
+  }
+  sources.forEach((s) => {
+    const row = document.createElement('div');
+    row.style.cssText = 'display:flex;align-items:center;gap:.35rem;font-size:.76rem';
+    const text = document.createElement('span');
+    text.style.cssText = 'flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap';
+    text.textContent = (s.pinned ? '📌 ' : '') + s.title + ' (' + s.kind + ')';
+    text.title = s.excerpt || s.title;
+    const pin = document.createElement('button');
+    pin.type = 'button'; pin.className = 'new-chat-btn'; pin.style.cssText = 'margin:0;padding:.15rem .35rem';
+    pin.textContent = s.pinned ? 'Unpin' : 'Pin'; pin.title = s.pinned ? 'Remove pin' : 'Pin for every answer';
+    pin.onclick = () => updateProjectSource(s.id, { pinned: !s.pinned });
+    const include = document.createElement('button');
+    include.type = 'button'; include.className = 'new-chat-btn'; include.style.cssText = 'margin:0;padding:.15rem .35rem';
+    include.textContent = s.included ? 'Exclude' : 'Include';
+    include.onclick = () => updateProjectSource(s.id, { included: !s.included });
+    const del = document.createElement('button');
+    del.type = 'button'; del.className = 'session-del'; del.textContent = '✕'; del.title = 'Remove source';
+    del.onclick = () => deleteProjectSource(s.id);
+    row.append(text, pin, include, del); list.appendChild(row);
+  });
+}
+
+async function updateProjectSource(id, patch) {
+  if (!_projectSourcesCache) return;
+  const pid = _projectSourcesCache.id;
+  const r = await fetch('/api/ai/projects/' + pid + '/sources/' + id, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    credentials: 'same-origin',
+    body: JSON.stringify(patch),
+  });
+  if (r.ok) {
+    const d = await r.json();
+    _projectSourcesCache.sources = d.sources || [];
+    renderProjectSources();
+  }
+}
+
+async function deleteProjectSource(id) {
+  if (!_projectSourcesCache) return;
+  const pid = _projectSourcesCache.id;
+  const r = await fetch('/api/ai/projects/' + pid + '/sources/' + id + '/delete', {
+    method: 'POST',
+    credentials: 'same-origin',
+  });
+  if (r.ok) {
+    const d = await r.json();
+    _projectSourcesCache.sources = d.sources || [];
+    renderProjectSources();
+  }
+}
+
+async function addProjectSource() {
+  if (!_projectSourcesCache) return;
+  const kind = document.getElementById('project-source-kind').value;
+  const ref = document.getElementById('project-source-ref').value.trim();
+  if (!ref) return;
+  const pid = _projectSourcesCache.id;
+  const r = await fetch('/api/ai/projects/' + pid + '/sources', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    credentials: 'same-origin',
+    body: JSON.stringify({ kind, ref }),
+  });
+  const d = await r.json().catch(() => ({}));
+  if (!r.ok) {
+    alert(d.detail || 'Could not add source');
+    return;
+  }
+  document.getElementById('project-source-ref').value = '';
+  _projectSourcesCache.sources = d.sources || [];
+  renderProjectSources();
+}
+
+async function _projectSourcesContext(signal) {
+  if (!_activeProjectId) return '';
+  if (!_projectSourcesCache || _projectSourcesCache.id !== _activeProjectId) {
+    try {
+      const r = await fetch('/api/ai/projects/' + _activeProjectId + '/sources', { signal, credentials: 'same-origin' });
+      const d = await r.json();
+      _projectSourcesCache = { id: _activeProjectId, sources: d.sources || [] };
+    } catch (e) {
+      if (e.name === 'AbortError') throw e;
+      return '';
+    }
+  }
+  const selected = (_projectSourcesCache.sources || []).filter((s) => s.included);
+  if (!selected.length) return '';
+  const parts = selected.map((s) => '### [' + s.kind + '] ' + s.title + '\n' + (s.excerpt || '(no excerpt available)'));
+  return '\n\nPinned world evidence sources (cite [S1], [S2], etc. when used):\n\n' + parts.map((text, i) => '[S' + (i + 1) + '] ' + text).join('\n\n');
 }
 
 async function deleteProjectFile(p, f) {
@@ -383,6 +507,7 @@ function openProjectDialog(p) {
   document.getElementById('project-dialog-title').textContent = p ? 'Edit project' : 'New project';
   document.getElementById('project-name-input').value = p ? p.name : '';
   document.getElementById('project-notes-input').value = p ? (p.notes || '') : '';
+  loadProjectSources(p ? p.id : null);
   const ov = document.getElementById('project-dialog-overlay');
   ov.style.display = 'flex';
   document.getElementById('project-name-input').focus();
@@ -411,6 +536,8 @@ async function saveProjectDialog() {
       });
       const d = await r.json();
       _activeProjectId = d.id;
+      _projectSourcesCache = { id: d.id, sources: [] };
+      loadProjectSources(d.id);
     }
   } catch(_) {}
   loadProjects();
@@ -1601,6 +1728,7 @@ async function buildChatMessagesWithContext(extraUserMsg, signal) {
   let presetSystem = _chatPresetSystemExtra ? WORLD_SYSTEM + '\n\n' + _chatPresetSystemExtra : WORLD_SYSTEM;
   if (_activeProjectNotes) presetSystem += '\n\nProject notes:\n' + _activeProjectNotes;
   presetSystem += await _projectFilesContext(signal);
+  presetSystem += await _projectSourcesContext(signal);
   return { messages: messagesWithCtx, system: presetSystem };
 }
 

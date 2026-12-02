@@ -50,6 +50,7 @@ fn run_schema(db: &rusqlite::Connection) -> Option<()> {
     ensure_entity_map_links(db).ok()?;
     ensure_entity_media_meta(db).ok()?;
     ensure_session_room(db).ok()?;
+    ensure_world_workbench(db).ok()?;
     ensure_cartographer_links(db).ok()?;
     ensure_cartographer_object_bindings(db).ok()?;
     ensure_cartographer_publications(db).ok()?;
@@ -379,6 +380,53 @@ pub(crate) fn ensure_entity_media_meta(db: &rusqlite::Connection) -> Result<bool
             tags TEXT NOT NULL DEFAULT '',
             PRIMARY KEY (entity_id, kind, ref)
         );",
+    ).map_err(|e| e.to_string())?;
+    Ok(before == 0)
+}
+
+/// World Workbench source/evidence records for AI projects.
+pub(crate) fn ensure_world_workbench(db: &rusqlite::Connection) -> Result<bool, String> {
+    let before: i64 = db.query_row(
+        "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='ai_project_sources'",
+        [],
+        |r| r.get(0),
+    ).map_err(|e| e.to_string())?;
+    db.execute_batch(
+        "CREATE TABLE IF NOT EXISTS ai_project_sources (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            world_id INTEGER NOT NULL,
+            project_id INTEGER NOT NULL,
+            kind TEXT NOT NULL,
+            ref TEXT NOT NULL DEFAULT '',
+            title TEXT NOT NULL DEFAULT '',
+            excerpt TEXT NOT NULL DEFAULT '',
+            snapshot_json TEXT NOT NULL DEFAULT '{}',
+            included INTEGER NOT NULL DEFAULT 1,
+            pinned INTEGER NOT NULL DEFAULT 0,
+            status TEXT NOT NULL DEFAULT 'live',
+            sort INTEGER NOT NULL DEFAULT 0,
+            updated_at INTEGER NOT NULL DEFAULT 0
+        );
+        CREATE INDEX IF NOT EXISTS ix_ai_project_sources_project ON ai_project_sources(project_id, included, pinned, sort);
+        CREATE TABLE IF NOT EXISTS ai_project_changes (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            world_id INTEGER NOT NULL,
+            project_id INTEGER NOT NULL,
+            operation_id TEXT NOT NULL DEFAULT '',
+            kind TEXT NOT NULL,
+            action TEXT NOT NULL DEFAULT 'create',
+            ref TEXT NOT NULL DEFAULT '',
+            title TEXT NOT NULL DEFAULT '',
+            payload_json TEXT NOT NULL DEFAULT '{}',
+            before_json TEXT NOT NULL DEFAULT '{}',
+            result_ref TEXT NOT NULL DEFAULT '',
+            status TEXT NOT NULL DEFAULT 'draft',
+            error TEXT NOT NULL DEFAULT '',
+            created_at INTEGER NOT NULL DEFAULT 0,
+            updated_at INTEGER NOT NULL DEFAULT 0
+        );
+        CREATE UNIQUE INDEX IF NOT EXISTS ux_ai_project_changes_operation ON ai_project_changes(project_id, operation_id) WHERE operation_id <> '';
+        CREATE INDEX IF NOT EXISTS ix_ai_project_changes_project ON ai_project_changes(project_id, status, id);",
     ).map_err(|e| e.to_string())?;
     Ok(before == 0)
 }

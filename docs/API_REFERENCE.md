@@ -1078,6 +1078,12 @@ Several tables in one world (see docs/FORK_STATUS.md). GM only; plain form POSTs
 | POST | `/api/ai/sessions/{id}/project` | GM | Moves a chat into a project (or out, `project_id: null`) — the only way an existing chat changes project. |
 | GET/POST | `/api/ai/projects` | GM | AI Chat Projects (the /ai sidebar's Projects section) — list the world's `AiProject`s each with its chats, or create one (blank name → "New project"; name capped 128, notes 16000 chars). |
 | POST/DELETE | `/api/ai/projects/{id}` | GM | Rename a project / edit its notes (blank name keeps the old one), or delete it — deleting ungroups its chats and never deletes them. |
+| GET/POST | `/api/ai/projects/{id}/sources` | GM | List evidence sources or add a live-world/project-file/web source to a World Workbench project. |
+| POST | `/api/ai/projects/{id}/sources/{source_id}` | GM | Pin, unpin, include or exclude a project evidence source and optionally relabel it. |
+| POST | `/api/ai/projects/{id}/sources/{source_id}/delete` | GM | Remove a project evidence source. |
+| GET/POST | `/api/ai/projects/{id}/changes` | GM | List or create a staged World Workbench entity/quest/fact change. |
+| POST | `/api/ai/projects/{id}/changes/{change_id}/apply` | GM | Apply an approved staged change once; replay is operation-id safe. |
+| POST | `/api/ai/projects/{id}/changes/{change_id}/undo` | GM | Undo an applied staged change with a compensating update/delete. |
 | POST | `/api/ai/attachments/upload` | GM* | Attaches an image/audio/document to a chat message — audio is transcribed through Unsloth Studio and documents text-extracted inline. |
 | POST | `/api/ai/attachments/upload/chunk`, `/api/ai/attachments/upload/complete` | GM* | Chunked variant of the above for an attachment over the direct-upload size threshold. |
 | POST | `/api/ai/attachments/audio-jobs`, `/api/ai/attachments/audio-jobs/chunk`, `/api/ai/attachments/audio-jobs/complete` | GM* | Transcribe a chat voice attachment as a durable background job instead of blocking the upload request. |

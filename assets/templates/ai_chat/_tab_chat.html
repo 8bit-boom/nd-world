@@ -237,6 +237,23 @@
            style="width:100%;box-sizing:border-box;background:var(--bg);border:1px solid var(--border);color:var(--text);border-radius:4px;padding:.45rem;margin-bottom:.6rem">
     <textarea id="project-notes-input" rows="6" placeholder="Notes for the AI — added to every chat in this project (rules, tone, ongoing plans…)"
               style="width:100%;box-sizing:border-box;background:var(--bg);border:1px solid var(--border);color:var(--text);border-radius:4px;padding:.45rem;font-family:inherit;resize:vertical"></textarea>
+    <div id="project-source-editor" style="display:none;margin-top:.75rem">
+      <div class="ai-section-label">Evidence sources</div>
+      <div id="project-source-list" style="display:flex;flex-direction:column;gap:.35rem;max-height:180px;overflow:auto;margin:.35rem 0"></div>
+      <div style="display:grid;grid-template-columns:7.5rem 1fr;gap:.35rem">
+        <select id="project-source-kind" style="background:var(--bg);border:1px solid var(--border);color:var(--text);border-radius:4px;padding:.35rem">
+          <option value="entity">Entity</option>
+          <option value="quest">Quest</option>
+          <option value="fact">Fact</option>
+          <option value="session">Session</option>
+          <option value="project_file">Project file</option>
+          <option value="web">Web</option>
+        </select>
+        <input id="project-source-ref" placeholder="ID or web address" maxlength="300"
+               style="box-sizing:border-box;background:var(--bg);border:1px solid var(--border);color:var(--text);border-radius:4px;padding:.35rem">
+      </div>
+      <button type="button" class="new-chat-btn" style="margin:.35rem 0 0" onclick="addProjectSource()">+ Add evidence source</button>
+    </div>
     <div style="display:flex;gap:.5rem;justify-content:flex-end;margin-top:.75rem">
       <button class="new-chat-btn" style="margin:0" onclick="closeProjectDialog()">Cancel</button>
       <button class="save-chat-btn" style="margin:0" onclick="saveProjectDialog()">Save</button>
