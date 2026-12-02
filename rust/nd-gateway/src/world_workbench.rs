@@ -100,6 +100,89 @@ pub fn handles(method: &Method, path: &str) -> bool {
     parse_route(method, path).is_some()
 }
 
+pub fn run_due_schedules(cfg: &Config) {
+    let Some(db) = writes::open(cfg) else { return };
+    let _ = crate::startup::ensure_world_workbench(&db);
+    let now = now_secs();
+    let rows = db
+        .prepare(
+            "SELECT world_id,project_id,mode,interval_hours
+         FROM ai_project_schedules
+         WHERE enabled=1 AND next_run_at>0 AND next_run_at<=?1",
+        )
+        .ok()
+        .and_then(|mut st| {
+            st.query_map(params![now], |r| {
+                Ok((
+                    r.get::<_, i64>(0)?,
+                    r.get::<_, i64>(1)?,
+                    r.get::<_, String>(2)?,
+                    r.get::<_, i64>(3)?,
+                ))
+            })
+            .ok()
+            .map(|it| it.flatten().collect::<Vec<_>>())
+        })
+        .unwrap_or_default();
+    for (wid, pid, mode, interval) in rows {
+        if mode == "audit" {
+            let _ = audit(&db, wid, pid);
+        } else {
+            let ids = db
+                .prepare(
+                    "SELECT id FROM ai_project_sources
+                 WHERE project_id=?1 AND world_id=?2 AND included=1",
+                )
+                .ok()
+                .and_then(|mut st| {
+                    st.query_map(params![pid, wid], |r| r.get::<_, i64>(0))
+                        .ok()
+                        .map(|it| it.flatten().collect::<Vec<_>>())
+                })
+                .unwrap_or_default();
+            for sid in ids {
+                if let Some(row) = source_row(&db, wid, pid, sid) {
+                    let kind = row["kind"].as_str().unwrap_or("");
+                    let reference = row["ref"].as_str().unwrap_or("");
+                    if let Some((title, _resolved_kind, excerpt)) =
+                        resolve_source(&db, wid, kind, reference)
+                    {
+                        let snapshot = json!({"kind":kind,"ref":reference,"title":title,"excerpt":excerpt,"captured_at":now});
+                        let _=db.execute(
+                            "UPDATE ai_project_sources SET title=?1,excerpt=?2,snapshot_json=?3,status='live',full_text=?4,hash=?5,retrieved_at=?6,updated_at=?7
+                             WHERE id=?8 AND project_id=?9 AND world_id=?10",
+                            params![title,excerpt,nd_render::py_dumps_compact(&snapshot),excerpt,content_hash(&excerpt),now,now,sid,pid,wid],
+                        );
+                    } else {
+                        let _ = db.execute(
+                            "UPDATE ai_project_sources SET status='missing',updated_at=?1
+                             WHERE id=?2 AND project_id=?3 AND world_id=?4",
+                            params![now, sid, pid, wid],
+                        );
+                    }
+                }
+            }
+        }
+        let next = now + interval.clamp(1, 168) * 3600;
+        let _ = db.execute(
+            "UPDATE ai_project_schedules SET last_run_at=?1,next_run_at=?2,updated_at=?3
+             WHERE world_id=?4 AND project_id=?5",
+            params![now, next, now, wid, pid],
+        );
+    }
+}
+
+pub fn schedule_loop(cfg: &Config) {
+    static STARTED: std::sync::Once = std::sync::Once::new();
+    let cfg = cfg.clone();
+    STARTED.call_once(|| {
+        std::thread::spawn(move || loop {
+            std::thread::sleep(std::time::Duration::from_secs(60));
+            run_due_schedules(&cfg);
+        });
+    });
+}
+
 fn now_secs() -> i64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
