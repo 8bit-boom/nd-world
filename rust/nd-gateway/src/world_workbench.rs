@@ -42,6 +42,7 @@ enum Route {
     AttachMedia(i64, i64),
     Tools(i64),
     Refresh(i64),
+    RunTool(i64, String),
 }
 
 fn num(s: &str) -> Option<i64> {
@@ -65,6 +66,7 @@ fn parse_route(method: &Method, path: &str) -> Option<Route> {
         ("POST", [pid, "audit"]) => Some(Route::Audit(num(pid)?)),
         ("GET", [pid, "tools"]) => Some(Route::Tools(num(pid)?)),
         ("POST", [pid, "refresh"]) => Some(Route::Refresh(num(pid)?)),
+        ("POST", [pid, "tools", name, "run"]) => Some(Route::RunTool(num(pid)?, name.to_string())),
         ("GET", [pid, "changes"]) => Some(Route::ListChanges(num(pid)?)),
         ("POST", [pid, "changes"]) => Some(Route::AddChange(num(pid)?)),
         ("POST", [pid, "changes", cid, "apply"]) => Some(Route::ApplyChange(num(pid)?, num(cid)?)),
@@ -654,6 +656,80 @@ fn blocking(
                 }
             }
             reply(StatusCode::OK, &list_sources(&db, wid, pid))
+        }
+        Route::RunTool(pid, name) => {
+            if !project_exists(&db, wid, pid) {
+                return detail(StatusCode::NOT_FOUND, "No such project in this world");
+            }
+            let query = input
+                .get("query")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .chars()
+                .take(500)
+                .collect::<String>();
+            let limit = input
+                .get("limit")
+                .and_then(Value::as_i64)
+                .unwrap_or(20)
+                .clamp(1, 100) as usize;
+            let operation_id = input
+                .get("operation_id")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .chars()
+                .take(128)
+                .collect::<String>();
+            let result = match name.as_str() {
+                "search_entities" => {
+                    let mut st=db.prepare("SELECT id,name,kind,COALESCE(summary,'') FROM entities WHERE world_id=?1 AND (lower(name) LIKE lower(?2) OR lower(COALESCE(summary,'')) LIKE lower(?2)) LIMIT ?3").unwrap();
+                    let pattern = format!("%{}%", query);
+                    let rows=st.query_map(params![wid,pattern,limit],|r|Ok(json!({"id":r.get::<_,i64>(0)?,"name":r.get::<_,String>(1)?,"kind":r.get::<_,String>(2)?,"summary":r.get::<_,String>(3)?}))).and_then(|it|it.collect::<Result<Vec<_>,_>>()).unwrap_or_default();
+                    json!({"ok":true,"operation_id":operation_id,"entities":rows})
+                }
+                "get_entity" => {
+                    let id = input.get("entity_id").and_then(Value::as_i64).unwrap_or(0);
+                    match db.query_row("SELECT id,name,kind,COALESCE(summary,''),COALESCE(body,''),COALESCE(visible_to_players,1) FROM entities WHERE id=?1 AND world_id=?2",params![id,wid],|r|Ok(json!({"id":r.get::<_,i64>(0)?,"name":r.get::<_,String>(1)?,"kind":r.get::<_,String>(2)?,"summary":r.get::<_,String>(3)?,"body":r.get::<_,String>(4)?,"visible_to_players":r.get::<_,i64>(5)?!=0}))) {
+                        Ok(row)=>json!({"ok":true,"operation_id":operation_id,"entity":row}),
+                        Err(_)=>json!({"ok":false,"operation_id":operation_id,"detail":"No such entity"})
+                    }
+                }
+                "search_facts" => {
+                    let mut st=db.prepare("SELECT id,content,COALESCE(visible_to_players,1) FROM facts WHERE world_id=?1 AND lower(content) LIKE lower(?2) LIMIT ?3").unwrap();
+                    let pattern = format!("%{}%", query);
+                    let rows=st.query_map(params![wid,pattern,limit],|r|Ok(json!({"id":r.get::<_,i64>(0)?,"content":r.get::<_,String>(1)?,"visible_to_players":r.get::<_,i64>(2)?!=0}))).and_then(|it|it.collect::<Result<Vec<_>,_>>()).unwrap_or_default();
+                    json!({"ok":true,"operation_id":operation_id,"facts":rows})
+                }
+                "list_quests" => {
+                    let mut st=db.prepare("SELECT id,title,status,COALESCE(summary,'') FROM quests WHERE world_id=?1 AND (lower(title) LIKE lower(?2) OR lower(COALESCE(summary,'')) LIKE lower(?2)) LIMIT ?3").unwrap();
+                    let pattern = format!("%{}%", query);
+                    let rows=st.query_map(params![wid,pattern,limit],|r|Ok(json!({"id":r.get::<_,i64>(0)?,"title":r.get::<_,String>(1)?,"status":r.get::<_,String>(2)?,"summary":r.get::<_,String>(3)?}))).and_then(|it|it.collect::<Result<Vec<_>,_>>()).unwrap_or_default();
+                    json!({"ok":true,"operation_id":operation_id,"quests":rows})
+                }
+                "get_rules" => {
+                    match db.query_row(
+                        "SELECT COALESCE(rules_md,'') FROM worlds WHERE id=?1",
+                        params![wid],
+                        |r| r.get::<_, String>(0),
+                    ) {
+                        Ok(rules) => {
+                            json!({"ok":true,"operation_id":operation_id,"rules_md":rules})
+                        }
+                        Err(_) => {
+                            json!({"ok":false,"operation_id":operation_id,"detail":"No rules source"})
+                        }
+                    }
+                }
+                "list_sessions" => {
+                    let mut st=db.prepare("SELECT id,session_num,title,COALESCE(summary,'') FROM game_sessions WHERE world_id=?1 AND (lower(title) LIKE lower(?2) OR lower(COALESCE(summary,'')) LIKE lower(?2)) ORDER BY session_num DESC LIMIT ?3").unwrap();
+                    let pattern = format!("%{}%", query);
+                    let rows=st.query_map(params![wid,pattern,limit],|r|Ok(json!({"id":r.get::<_,i64>(0)?,"session_num":r.get::<_,i64>(1)?,"title":r.get::<_,String>(2)?,"summary":r.get::<_,String>(3)?}))).and_then(|it|it.collect::<Result<Vec<_>,_>>()).unwrap_or_default();
+                    json!({"ok":true,"operation_id":operation_id,"sessions":rows})
+                }
+                "search_project_sources" => evidence(&db, wid, pid, &query, limit),
+                _ => json!({"ok":false,"detail":"Unknown read tool"}),
+            };
+            reply(StatusCode::OK, &result)
         }
         Route::Tools(pid) => {
             if !project_exists(&db, wid, pid) {

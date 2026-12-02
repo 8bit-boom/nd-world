@@ -375,4 +375,15 @@ async fn the_gm_manages_project_evidence() {
     let (status, refreshed) =
         call(&app, "POST", "/api/ai/projects/11/refresh", &gm, json!({})).await;
     assert_eq!(status, StatusCode::OK, "{refreshed}");
+
+    let (status, tool) = call(
+        &app,
+        "POST",
+        "/api/ai/projects/11/tools/search_entities/run",
+        &gm,
+        json!({"query":"Ironhold","operation_id":"read-1","limit":10}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{tool}");
+    assert_eq!(tool["operation_id"], "read-1");
 }
