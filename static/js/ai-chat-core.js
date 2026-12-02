@@ -155,6 +155,7 @@ let _activeProjectId = null;
 let _activeProjectNotes = '';
 const _openProjects = new Set();
 let _projectsLoadedOnce = false;
+let _projectWorkbenchPoll = null;
 
 function _findProject(id) { return _projects.find((p) => p.id === id) || null; }
 
@@ -379,6 +380,102 @@ async function runProjectPlaybook(name) {
   await loadProjectJobs(pid);
 }
 
+async function loadProjectChanges(pid) {
+  const box = document.getElementById('project-change-list');
+  const editor = document.getElementById('project-change-editor');
+  if (!pid) { editor.style.display = 'none'; box.replaceChildren(); return; }
+  editor.style.display = '';
+  box.textContent = 'Loading…';
+  try {
+    const r = await fetch('/api/ai/projects/' + pid + '/changes', { credentials: 'same-origin' });
+    const d = await r.json();
+    box.replaceChildren();
+    (d.changes || []).slice(0, 12).forEach((change) => {
+      const row = document.createElement('div');
+      row.style.cssText = 'display:flex;align-items:flex-start;gap:.35rem;margin:.25rem 0';
+      const text = document.createElement('span');
+      text.style.cssText = 'flex:1';
+      text.textContent = change.status + ' · ' + change.action + ' ' + change.kind + ' · ' + change.title;
+      row.appendChild(text);
+      if (change.status === 'draft') {
+        const apply = document.createElement('button');
+        apply.type = 'button'; apply.className = 'new-chat-btn'; apply.style.cssText = 'margin:0;padding:.15rem .35rem';
+        apply.textContent = 'Apply';
+        apply.onclick = () => applyProjectChange(pid, change.id);
+        row.appendChild(apply);
+      }
+      if (change.status === 'applied') {
+        const undo = document.createElement('button');
+        undo.type = 'button'; undo.className = 'new-chat-btn'; undo.style.cssText = 'margin:0;padding:.15rem .35rem';
+        undo.textContent = 'Undo';
+        undo.onclick = () => undoProjectChange(pid, change.id);
+        row.appendChild(undo);
+      }
+      box.appendChild(row);
+    });
+    if (!(d.changes || []).length) box.textContent = 'No staged world changes.';
+  } catch (_) {
+    box.textContent = 'Could not load staged changes';
+  }
+}
+
+async function applyProjectChange(pid, cid) {
+  await fetch('/api/ai/projects/' + pid + '/changes/' + cid + '/apply', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    credentials: 'same-origin',
+    body: '{}',
+  });
+  await loadProjectChanges(pid);
+}
+
+async function undoProjectChange(pid, cid) {
+  await fetch('/api/ai/projects/' + pid + '/changes/' + cid + '/undo', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    credentials: 'same-origin',
+    body: '{}',
+  });
+  await loadProjectChanges(pid);
+}
+
+async function loadProjectMedia(pid) {
+  const box = document.getElementById('project-media-list');
+  const editor = document.getElementById('project-media-editor');
+  if (!pid) { editor.style.display = 'none'; box.replaceChildren(); return; }
+  editor.style.display = '';
+  box.textContent = 'Loading…';
+  try {
+    const r = await fetch('/api/ai/projects/' + pid + '/media', { credentials: 'same-origin' });
+    const d = await r.json();
+    box.replaceChildren();
+    (d.media || []).slice(0, 12).forEach((item) => {
+      const row = document.createElement('div');
+      row.style.cssText = 'display:flex;align-items:flex-start;gap:.35rem;margin:.25rem 0';
+      const text = document.createElement('span');
+      text.style.cssText = 'flex:1';
+      text.textContent = item.status + ' · ' + item.kind + ' · ' + item.title + (item.file_url ? ' — ' + item.file_url : '');
+      row.appendChild(text);
+      const del = document.createElement('button');
+      del.type = 'button'; del.className = 'session-del'; del.textContent = '✕'; del.title = 'Delete media artifact';
+      del.onclick = () => deleteProjectMedia(pid, item.id);
+      row.appendChild(del);
+      box.appendChild(row);
+    });
+    if (!(d.media || []).length) box.textContent = 'No media artifacts yet.';
+  } catch (_) {
+    box.textContent = 'Could not load media artifacts';
+  }
+}
+
+async function deleteProjectMedia(pid, mid) {
+  await fetch('/api/ai/projects/' + pid + '/media/' + mid + '/delete', {
+    method: 'POST',
+    credentials: 'same-origin',
+  });
+  await loadProjectMedia(pid);
+}
+
 async function _projectSourcesContext(signal) {
   if (!_activeProjectId) return '';
   if (!_projectSourcesCache || _projectSourcesCache.id !== _activeProjectId) {
@@ -550,6 +647,8 @@ function openProjectDialog(p) {
   document.getElementById('project-notes-input').value = p ? (p.notes || '') : '';
   loadProjectSources(p ? p.id : null);
   loadProjectJobs(p ? p.id : null);
+  loadProjectChanges(p ? p.id : null);
+  loadProjectMedia(p ? p.id : null);
   const ov = document.getElementById('project-dialog-overlay');
   ov.style.display = 'flex';
   document.getElementById('project-name-input').focus();
@@ -581,6 +680,8 @@ async function saveProjectDialog() {
       _projectSourcesCache = { id: d.id, sources: [] };
       loadProjectSources(d.id);
       loadProjectJobs(d.id);
+      loadProjectChanges(d.id);
+      loadProjectMedia(d.id);
     }
   } catch(_) {}
   loadProjects();
