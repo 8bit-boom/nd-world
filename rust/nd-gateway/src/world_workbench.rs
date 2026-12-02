@@ -43,6 +43,9 @@ enum Route {
     Tools(i64),
     Refresh(i64),
     RunTool(i64, String),
+    Plan(i64),
+    ExecutePlan(i64),
+    Schedule(i64),
 }
 
 fn num(s: &str) -> Option<i64> {
@@ -67,6 +70,10 @@ fn parse_route(method: &Method, path: &str) -> Option<Route> {
         ("GET", [pid, "tools"]) => Some(Route::Tools(num(pid)?)),
         ("POST", [pid, "refresh"]) => Some(Route::Refresh(num(pid)?)),
         ("POST", [pid, "tools", name, "run"]) => Some(Route::RunTool(num(pid)?, name.to_string())),
+        ("POST", [pid, "plan"]) => Some(Route::Plan(num(pid)?)),
+        ("POST", [pid, "plan", "execute"]) => Some(Route::ExecutePlan(num(pid)?)),
+        ("GET", [pid, "schedule"]) => Some(Route::Schedule(num(pid)?)),
+        ("POST", [pid, "schedule"]) => Some(Route::Schedule(num(pid)?)),
         ("GET", [pid, "changes"]) => Some(Route::ListChanges(num(pid)?)),
         ("POST", [pid, "changes"]) => Some(Route::AddChange(num(pid)?)),
         ("POST", [pid, "changes", cid, "apply"]) => Some(Route::ApplyChange(num(pid)?, num(cid)?)),
@@ -634,6 +641,126 @@ fn blocking(
     };
 
     match route {
+        Route::Schedule(pid) => {
+            if !project_exists(&db, wid, pid) {
+                return detail(StatusCode::NOT_FOUND, "No such project in this world");
+            }
+            if method == Method::GET {
+                match db.query_row("SELECT enabled,mode,interval_hours,next_run_at,last_run_at FROM ai_project_schedules WHERE project_id=?1 AND world_id=?2",params![pid,wid],|r|Ok(json!({"ok":true,"enabled":r.get::<_,i64>(0)?!=0,"mode":r.get::<_,String>(1)?,"interval_hours":r.get::<_,i64>(2)?,"next_run_at":r.get::<_,i64>(3)?,"last_run_at":r.get::<_,i64>(4)?}))).optional().ok().flatten(){
+                    Some(row)=>reply(StatusCode::OK,&row),
+                    None=>reply(StatusCode::OK,&json!({"ok":true,"enabled":false,"mode":"refresh","interval_hours":24,"next_run_at":0,"last_run_at":0}))
+                }
+            } else {
+                let enabled = input
+                    .get("enabled")
+                    .and_then(Value::as_bool)
+                    .unwrap_or(false);
+                let mode = input
+                    .get("mode")
+                    .and_then(Value::as_str)
+                    .unwrap_or("refresh");
+                let mode = if ["refresh", "audit"].contains(&mode) {
+                    mode
+                } else {
+                    "refresh"
+                };
+                let interval = input
+                    .get("interval_hours")
+                    .and_then(Value::as_i64)
+                    .unwrap_or(24)
+                    .clamp(1, 168);
+                let now = now_secs();
+                let next = if enabled { now + interval * 3600 } else { 0 };
+                let run_now = input
+                    .get("run_now")
+                    .and_then(Value::as_bool)
+                    .unwrap_or(false);
+                let _=db.execute("INSERT INTO ai_project_schedules (world_id,project_id,enabled,mode,interval_hours,next_run_at,last_run_at,created_at,updated_at) VALUES (?1,?2,?3,?4,?5,?6,0,?7,?8) ON CONFLICT(world_id,project_id) DO UPDATE SET enabled=excluded.enabled,mode=excluded.mode,interval_hours=excluded.interval_hours,next_run_at=excluded.next_run_at,updated_at=excluded.updated_at",
+                    params![wid,pid,enabled as i64,mode,interval,next,now,now]);
+                if run_now {
+                    let _=db.execute("UPDATE ai_project_schedules SET last_run_at=?1,updated_at=?2 WHERE project_id=?3 AND world_id=?4",params![now,now,pid,wid]);
+                    if mode == "audit" {
+                        let _ = audit(&db, wid, pid);
+                    }
+                }
+                match db.query_row("SELECT enabled,mode,interval_hours,next_run_at,last_run_at FROM ai_project_schedules WHERE project_id=?1 AND world_id=?2",params![pid,wid],|r|Ok(json!({"ok":true,"enabled":r.get::<_,i64>(0)?!=0,"mode":r.get::<_,String>(1)?,"interval_hours":r.get::<_,i64>(2)?,"next_run_at":r.get::<_,i64>(3)?,"last_run_at":r.get::<_,i64>(4)?}))) {
+                    Ok(row)=>reply(StatusCode::OK,&row),
+                    Err(_)=>reply(StatusCode::INTERNAL_SERVER_ERROR,&json!({"ok":false,"detail":"Could not save schedule"}))
+                }
+            }
+        }
+        Route::Plan(pid) => {
+            if !project_exists(&db, wid, pid) {
+                return detail(StatusCode::NOT_FOUND, "No such project in this world");
+            }
+            let goal = clean(
+                input
+                    .get("goal")
+                    .and_then(Value::as_str)
+                    .unwrap_or("Review and produce project work"),
+                500,
+            );
+            let mode = input
+                .get("mode")
+                .and_then(Value::as_str)
+                .unwrap_or("continuity_sweep");
+            let allowed = [
+                "lore_architect",
+                "rules_analyst",
+                "continuity_sweep",
+                "session_designer",
+                "deep_research",
+                "lore_import",
+                "new_campaign",
+            ];
+            let mode = if allowed.contains(&mode) {
+                mode
+            } else {
+                "continuity_sweep"
+            };
+            let plan = json!({
+                "goal":goal,
+                "mode":mode,
+                "status":"awaiting_approval",
+                "steps":[
+                    {"tool":"search_project_sources","status":"pending","detail":"Retrieve scoped evidence"},
+                    {"tool":"search_entities","status":"pending","detail":"Find related world entities"},
+                    {"tool":"get_rules","status":"pending","detail":"Check world rules when relevant"},
+                    {"tool":"stage_artifacts","status":"pending","detail":"Draft reviewable findings and media briefs"},
+                    {"tool":"review","status":"pending","detail":"Stop before all staged writes"}
+                ],
+                "max_steps":5
+            });
+            let now = now_secs();
+            let plan_text = nd_render::py_dumps_compact(&plan);
+            let _=db.execute("INSERT INTO ai_project_artifacts (world_id,project_id,kind,title,body,citations_json,status,created_at,updated_at) VALUES (?1,?2,'agent_plan',?3,?4,'[]','awaiting_approval',?5,?6)",
+                params![wid,pid,format!("Plan: {goal}"),plan_text,now,now]);
+            reply(
+                StatusCode::OK,
+                &json!({"ok":true,"plan":plan,"approved":false}),
+            )
+        }
+        Route::ExecutePlan(pid) => {
+            if !project_exists(&db, wid, pid) {
+                return detail(StatusCode::NOT_FOUND, "No such project in this world");
+            }
+            if input.get("approved").and_then(Value::as_bool) != Some(true) {
+                return detail(StatusCode::BAD_REQUEST, "Plan approval is required");
+            }
+            let evidence = evidence(
+                &db,
+                wid,
+                pid,
+                &clean(input.get("goal").and_then(Value::as_str).unwrap_or(""), 500),
+                8,
+            );
+            let audit = audit(&db, wid, pid);
+            let artifact = json!({"status":"executed","max_steps":5,"evidence":evidence,"audit":audit["findings"],"writes":[],"note":"No world writes were applied by the agent loop"});
+            let now = now_secs();
+            let _=db.execute("INSERT INTO ai_project_artifacts (world_id,project_id,kind,title,body,citations_json,status,created_at,updated_at) VALUES (?1,?2,'agent_result','Approved agent plan result',?3,?4,'executed',?5,?6)",
+                params![wid,pid,nd_render::py_dumps_compact(&artifact),nd_render::py_dumps_compact(&evidence["citations"]),now,now]);
+            reply(StatusCode::OK, &artifact)
+        }
         Route::Refresh(pid) => {
             if !project_exists(&db, wid, pid) {
                 return detail(StatusCode::NOT_FOUND, "No such project in this world");
@@ -1685,6 +1812,17 @@ fn blocking(
                     "Could not start playbook",
                 );
             }
+            let artifact_kind = match name.as_str() {
+                "prepare_session" => "session_designer",
+                "rules_audit" => "rules_analyst",
+                "continuity_sweep" => "continuity_auditor",
+                "deep_research" => "deep_research",
+                "lore_import" => "lore_import",
+                _ => "lore_architect",
+            };
+            let artifact_body = json!({"playbook":name,"status":"planned","plan":plan,"source_context":source_context});
+            let _=db.execute("INSERT INTO ai_project_artifacts (world_id,project_id,kind,title,body,citations_json,status,created_at,updated_at) VALUES (?1,?2,?3,?4,?5,'[]','planned',?6,?7)",
+                params![wid,pid,artifact_kind,format!("{} playbook",name),nd_render::py_dumps_compact(&artifact_body),now,now]);
             reply(StatusCode::OK, &list_jobs(&db, wid, pid))
         }
         Route::ListJobs(pid) => {
@@ -1861,7 +1999,13 @@ fn blocking(
                     crate::ai::start_image_job(image_id);
                 }
             }
-            if kind == "video" && prompt.len() > 0 && file_url.is_empty() {
+            if kind == "video"
+                && prompt.len() > 0
+                && file_url.is_empty()
+                && std::env::var("UNSLOTH_VIDEO_CONTRACT")
+                    .map(|v| v.eq_ignore_ascii_case("verified"))
+                    .unwrap_or(false)
+            {
                 let seconds = input
                     .get("seconds")
                     .and_then(Value::as_i64)
@@ -1938,6 +2082,17 @@ fn blocking(
             let Some((kind, prompt, negative, source_ref)) = row else {
                 return detail(StatusCode::NOT_FOUND, "No such media artifact");
             };
+            if kind == "video"
+                && !std::env::var("UNSLOTH_VIDEO_CONTRACT")
+                    .map(|v| v.eq_ignore_ascii_case("verified"))
+                    .unwrap_or(false)
+            {
+                let _=db.execute("UPDATE ai_project_media SET status='needs_verified_backend',updated_at=?1 WHERE id=?2",params![now_secs(),mid]);
+                return reply(
+                    StatusCode::CONFLICT,
+                    &json!({"ok":false,"detail":"Video generation is gated until a Studio video backend contract is verified"}),
+                );
+            }
             let now = now_secs();
             let _ = db.execute(
                 "UPDATE ai_project_media SET status='queued',file_url='',updated_at=?1 WHERE id=?2",

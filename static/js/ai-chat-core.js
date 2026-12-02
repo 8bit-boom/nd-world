@@ -355,6 +355,33 @@ async function addProjectSource() {
   renderProjectSources();
 }
 
+async function loadProjectSchedule(pid) {
+  const editor=document.getElementById('project-schedule-editor');
+  if(!pid){editor.style.display='none';return;}
+  editor.style.display='';
+  try{
+    const r=await fetch('/api/ai/projects/'+pid+'/schedule',{credentials:'same-origin'});
+    const d=await r.json();
+    document.getElementById('project-schedule-enabled').checked=!!d.enabled;
+    document.getElementById('project-schedule-mode').value=d.mode||'refresh';
+    document.getElementById('project-schedule-hours').value=d.interval_hours||24;
+  }catch(_){}
+}
+
+async function saveProjectSchedule(){
+  if(!_projectSourcesCache)return;
+  const pid=_projectSourcesCache.id;
+  await fetch('/api/ai/projects/'+pid+'/schedule',{
+    method:'POST',headers:{'Content-Type':'application/json'},credentials:'same-origin',
+    body:JSON.stringify({
+      enabled:document.getElementById('project-schedule-enabled').checked,
+      mode:document.getElementById('project-schedule-mode').value,
+      interval_hours:Number(document.getElementById('project-schedule-hours').value)||24
+    })
+  });
+  await loadProjectSchedule(pid);
+}
+
 async function retrieveProjectEvidence() {
   if (!_projectSourcesCache) return;
   const pid = _projectSourcesCache.id;
@@ -767,6 +794,7 @@ function openProjectDialog(p) {
   loadProjectJobs(p ? p.id : null);
   loadProjectChanges(p ? p.id : null);
   loadProjectMedia(p ? p.id : null);
+  loadProjectSchedule(p ? p.id : null);
   const auditEditor = document.getElementById('project-audit-editor');
   auditEditor.style.display = p ? '' : 'none';
   if (p) runProjectAudit();

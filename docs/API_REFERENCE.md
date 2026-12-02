@@ -1087,6 +1087,9 @@ Several tables in one world (see docs/FORK_STATUS.md). GM only; plain form POSTs
 | GET | `/api/ai/projects/{id}/tools` | GM | List the bounded read/write-preview Workbench tool registry shared with MCP-compatible operation semantics. |
 | POST | `/api/ai/projects/{id}/refresh` | GM | Opt-in refresh of all included live-world/project sources, marking missing or changed sources. |
 | POST | `/api/ai/projects/{id}/tools/{tool}/run` | GM | Execute a bounded, world-scoped read tool (`search_entities`, `get_entity`, `search_facts`, `list_quests`, `get_rules`, `list_sessions`, `search_project_sources`) with an optional operation id. |
+| POST | `/api/ai/projects/{id}/plan` | GM | Create an approval-gated bounded agent plan for lore, rules, continuity, session or deep-research work. |
+| POST | `/api/ai/projects/{id}/plan/execute` | GM | Execute an approved plan; evidence is collected and findings are staged as artifacts, never silently written. |
+| GET/POST | `/api/ai/projects/{id}/schedule` | GM | Read or opt into bounded 1–168 hour source-refresh/audit schedules. |
 | GET/POST | `/api/ai/projects/{id}/changes` | GM | List or create a staged World Workbench entity/quest/fact change. |
 | POST | `/api/ai/projects/{id}/changes/{change_id}/apply` | GM | Apply an approved staged change once; replay is operation-id safe. |
 | POST | `/api/ai/projects/{id}/changes/{change_id}/undo` | GM | Undo an applied staged change with a compensating update/delete. |

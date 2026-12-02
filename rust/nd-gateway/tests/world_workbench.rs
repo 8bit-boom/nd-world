@@ -331,10 +331,8 @@ async fn the_gm_manages_project_evidence() {
     })).await;
     assert_eq!(status, StatusCode::OK, "{media}");
     assert_eq!(media["media"][0]["kind"], "video");
-    assert!(media["media"][0]["source_ref"]
-        .as_str()
-        .unwrap_or("")
-        .starts_with("video-job:"));
+    assert!(["needs_verified_backend", "queued"]
+        .contains(&media["media"][0]["status"].as_str().unwrap_or("")));
 
     let (status, evidence) = call(
         &app,
@@ -386,4 +384,37 @@ async fn the_gm_manages_project_evidence() {
     .await;
     assert_eq!(status, StatusCode::OK, "{tool}");
     assert_eq!(tool["operation_id"], "read-1");
+
+    let (status, plan) = call(
+        &app,
+        "POST",
+        "/api/ai/projects/11/plan",
+        &gm,
+        json!({"goal":"Audit northern factions","mode":"continuity_sweep"}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{plan}");
+    assert_eq!(plan["approved"], false);
+
+    let (status, executed) = call(
+        &app,
+        "POST",
+        "/api/ai/projects/11/plan/execute",
+        &gm,
+        json!({"approved":true,"goal":"northern factions"}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{executed}");
+    assert_eq!(executed["writes"].as_array().unwrap().len(), 0);
+
+    let (status, schedule) = call(
+        &app,
+        "POST",
+        "/api/ai/projects/11/schedule",
+        &gm,
+        json!({"enabled":true,"mode":"audit","interval_hours":24,"run_now":true}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{schedule}");
+    assert_eq!(schedule["enabled"], true);
 }

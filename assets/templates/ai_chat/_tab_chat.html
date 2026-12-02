@@ -229,6 +229,13 @@
 <!-- Project editor — create/rename a project and edit the notes that every
      chat in it gets appended to its system prompt (ai-chat-core.js, same
      channel as chat-preset system extras). Hidden by default. -->
+<style>
+@media (max-width:720px){
+  #project-dialog-overlay>div{width:96%!important;max-height:92vh!important;padding:.85rem!important}
+  #project-dialog-overlay [style*="grid-template-columns"]{grid-template-columns:1fr!important}
+  #project-dialog-overlay button{min-height:44px}
+}
+</style>
 <div id="project-dialog-overlay" role="dialog" aria-modal="true" aria-label="Edit project"
      style="display:none;position:fixed;inset:0;background:rgba(0,0,0,.6);z-index:9999;align-items:center;justify-content:center">
   <div style="background:var(--bg2);border:1px solid var(--border);border-radius:8px;padding:1.25rem;max-width:760px;width:92%;max-height:88vh;overflow:auto">
@@ -317,6 +324,15 @@
       <div class="ai-section-label">Audit</div>
       <button type="button" class="new-chat-btn" style="margin:.25rem 0" onclick="runProjectAudit()">Run continuity audit</button>
       <div id="project-audit-list" style="font-size:.76rem;color:var(--text-dim);max-height:160px;overflow:auto"></div>
+    </div>
+    <div id="project-schedule-editor" style="display:none;margin-top:.75rem">
+      <div class="ai-section-label">Scheduled maintenance</div>
+      <div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:.45rem">
+        <label style="font-size:.76rem"><input id="project-schedule-enabled" type="checkbox"> Enabled</label>
+        <select id="project-schedule-mode" style="background:var(--bg);border:1px solid var(--border);color:var(--text);border-radius:4px;padding:.35rem"><option value="refresh">Refresh sources</option><option value="audit">Run audit</option></select>
+        <input id="project-schedule-hours" type="number" min="1" max="168" value="24" aria-label="Schedule interval hours" style="box-sizing:border-box;background:var(--bg);border:1px solid var(--border);color:var(--text);border-radius:4px;padding:.35rem">
+      </div>
+      <button type="button" class="new-chat-btn" style="margin:.35rem 0 0" onclick="saveProjectSchedule()">Save schedule</button>
     </div>
     <div id="project-media-editor" style="display:none;margin-top:.75rem">
       <div class="ai-section-label">Media artifacts</div>

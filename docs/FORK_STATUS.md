@@ -18,6 +18,9 @@ list is dominated by invalid/test-only probes and the explicit exceptions above,
 - [x] Playbook jobs, cancellation/restart, image and media artifacts, and verified video-job status polling.
 - [ ] Player-facing evidence/rAG integration, full source-ledger citations, scheduled audits and a separate browser-deep Workbench shell remain for later phases.
 - [x] Bounded Workbench tool registry metadata, opt-in all-source refresh and player-visible visibility-directive audit findings.
+- [x] Approval-gated agent plans, bounded plan execution with no silent writes, and purpose-specific playbook artifacts.
+- [x] MCP stage-world-change/stage-media-artifact tools reuse the same project tables and operation-id replay rules.
+- [x] Persisted opt-in source-refresh/audit schedules and mobile Workbench schedule controls.
 
 ## nd-cartographer integration (map maker + one-click play)
 - [x] Map Maker semantic/workflow continuation (November 2026): Build → Prepare → Run stage transitions keep the studio mounted and remain usable;
