@@ -101,4 +101,23 @@ async fn the_gm_manages_project_evidence() {
 
     let (status, _) = call(&app, "POST", &format!("/api/ai/projects/11/changes/{cid}/undo"), &gm, json!({})).await;
     assert_eq!(status, StatusCode::OK);
+
+    let (status, playbooks) = call(&app, "GET", "/api/ai/projects/11/playbooks", &gm, Value::Null).await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(playbooks["playbooks"].as_array().unwrap().iter().any(|p| p["id"] == "prepare_session"));
+
+    let (status, jobs) = call(&app, "POST", "/api/ai/projects/11/playbooks/prepare_session/run", &gm, json!({})).await;
+    assert_eq!(status, StatusCode::OK, "{jobs}");
+    assert_eq!(jobs["jobs"][0]["status"], "done");
+    assert!(!jobs["jobs"][0]["plan"].as_array().unwrap().is_empty());
+
+    let (status, media) = call(&app, "POST", "/api/ai/projects/11/media", &gm, json!({
+        "kind":"image","title":"Warden portrait","prompt":"A grim northern warden","source_ref":"701","visible_to_players":false
+    })).await;
+    assert_eq!(status, StatusCode::OK, "{media}");
+    assert_eq!(media["media"][0]["kind"], "image");
+
+    let mid = media["media"][0]["id"].as_i64().unwrap();
+    let (status, _) = call(&app, "POST", &format!("/api/ai/projects/11/media/{mid}/delete"), &gm, json!({})).await;
+    assert_eq!(status, StatusCode::OK);
 }

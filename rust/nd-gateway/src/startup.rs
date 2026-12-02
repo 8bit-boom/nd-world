@@ -426,7 +426,36 @@ pub(crate) fn ensure_world_workbench(db: &rusqlite::Connection) -> Result<bool, 
             updated_at INTEGER NOT NULL DEFAULT 0
         );
         CREATE UNIQUE INDEX IF NOT EXISTS ux_ai_project_changes_operation ON ai_project_changes(project_id, operation_id) WHERE operation_id <> '';
-        CREATE INDEX IF NOT EXISTS ix_ai_project_changes_project ON ai_project_changes(project_id, status, id);",
+        CREATE INDEX IF NOT EXISTS ix_ai_project_changes_project ON ai_project_changes(project_id, status, id);
+        CREATE TABLE IF NOT EXISTS ai_project_jobs (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            world_id INTEGER NOT NULL,
+            project_id INTEGER NOT NULL,
+            playbook TEXT NOT NULL,
+            status TEXT NOT NULL DEFAULT 'queued',
+            plan_json TEXT NOT NULL DEFAULT '[]',
+            result_json TEXT NOT NULL DEFAULT '{}',
+            error TEXT NOT NULL DEFAULT '',
+            created_at INTEGER NOT NULL DEFAULT 0,
+            updated_at INTEGER NOT NULL DEFAULT 0
+        );
+        CREATE INDEX IF NOT EXISTS ix_ai_project_jobs_project ON ai_project_jobs(project_id, status, id);
+        CREATE TABLE IF NOT EXISTS ai_project_media (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            world_id INTEGER NOT NULL,
+            project_id INTEGER NOT NULL,
+            kind TEXT NOT NULL,
+            title TEXT NOT NULL DEFAULT '',
+            prompt TEXT NOT NULL DEFAULT '',
+            negative_prompt TEXT NOT NULL DEFAULT '',
+            source_ref TEXT NOT NULL DEFAULT '',
+            file_url TEXT NOT NULL DEFAULT '',
+            visible_to_players INTEGER NOT NULL DEFAULT 0,
+            status TEXT NOT NULL DEFAULT 'draft',
+            created_at INTEGER NOT NULL DEFAULT 0,
+            updated_at INTEGER NOT NULL DEFAULT 0
+        );
+        CREATE INDEX IF NOT EXISTS ix_ai_project_media_project ON ai_project_media(project_id, kind, id);",
     ).map_err(|e| e.to_string())?;
     Ok(before == 0)
 }

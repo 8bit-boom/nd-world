@@ -254,6 +254,15 @@
       </div>
       <button type="button" class="new-chat-btn" style="margin:.35rem 0 0" onclick="addProjectSource()">+ Add evidence source</button>
     </div>
+    <div id="project-playbook-editor" style="display:none;margin-top:.75rem">
+      <div class="ai-section-label">World Workbench playbooks</div>
+      <div style="display:flex;gap:.35rem;flex-wrap:wrap;margin:.35rem 0">
+        <button type="button" class="new-chat-btn" style="margin:0" onclick="runProjectPlaybook('prepare_session')">Prepare session</button>
+        <button type="button" class="new-chat-btn" style="margin:0" onclick="runProjectPlaybook('continuity_sweep')">Continuity sweep</button>
+        <button type="button" class="new-chat-btn" style="margin:0" onclick="runProjectPlaybook('lore_import')">Lore import</button>
+      </div>
+      <div id="project-job-list" style="font-size:.76rem;color:var(--text-dim);max-height:120px;overflow:auto"></div>
+    </div>
     <div style="display:flex;gap:.5rem;justify-content:flex-end;margin-top:.75rem">
       <button class="new-chat-btn" style="margin:0" onclick="closeProjectDialog()">Cancel</button>
       <button class="save-chat-btn" style="margin:0" onclick="saveProjectDialog()">Save</button>

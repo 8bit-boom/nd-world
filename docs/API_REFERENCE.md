@@ -1084,6 +1084,12 @@ Several tables in one world (see docs/FORK_STATUS.md). GM only; plain form POSTs
 | GET/POST | `/api/ai/projects/{id}/changes` | GM | List or create a staged World Workbench entity/quest/fact change. |
 | POST | `/api/ai/projects/{id}/changes/{change_id}/apply` | GM | Apply an approved staged change once; replay is operation-id safe. |
 | POST | `/api/ai/projects/{id}/changes/{change_id}/undo` | GM | Undo an applied staged change with a compensating update/delete. |
+| GET/POST | `/api/ai/projects/{id}/playbooks` | GM | List available World Workbench playbooks or registry metadata. |
+| POST | `/api/ai/projects/{id}/playbooks/{name}/run` | GM | Create a durable planning job for a named playbook. |
+| GET | `/api/ai/projects/{id}/jobs` | GM | List project playbook jobs and their plans/results. |
+| POST | `/api/ai/projects/{id}/jobs/{job_id}/cancel` | GM | Cancel a project playbook job. |
+| GET/POST | `/api/ai/projects/{id}/media` | GM | List or create image/audio/video/storyboard media artifacts. |
+| POST | `/api/ai/projects/{id}/media/{media_id}/delete` | GM | Delete a project media artifact. |
 | POST | `/api/ai/attachments/upload` | GM* | Attaches an image/audio/document to a chat message — audio is transcribed through Unsloth Studio and documents text-extracted inline. |
 | POST | `/api/ai/attachments/upload/chunk`, `/api/ai/attachments/upload/complete` | GM* | Chunked variant of the above for an attachment over the direct-upload size threshold. |
 | POST | `/api/ai/attachments/audio-jobs`, `/api/ai/attachments/audio-jobs/chunk`, `/api/ai/attachments/audio-jobs/complete` | GM* | Transcribe a chat voice attachment as a durable background job instead of blocking the upload request. |

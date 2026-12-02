@@ -24,6 +24,13 @@ enum Route {
     AddChange(i64),
     ApplyChange(i64, i64),
     UndoChange(i64, i64),
+    ListPlaybooks(i64),
+    RunPlaybook(i64, String),
+    ListJobs(i64),
+    CancelJob(i64, i64),
+    ListMedia(i64),
+    AddMedia(i64),
+    DeleteMedia(i64, i64),
 }
 
 fn num(s: &str) -> Option<i64> {
@@ -45,6 +52,13 @@ fn parse_route(method: &Method, path: &str) -> Option<Route> {
         ("POST", [pid, "changes"]) => Some(Route::AddChange(num(pid)?)),
         ("POST", [pid, "changes", cid, "apply"]) => Some(Route::ApplyChange(num(pid)?, num(cid)?)),
         ("POST", [pid, "changes", cid, "undo"]) => Some(Route::UndoChange(num(pid)?, num(cid)?)),
+        ("GET", [pid, "playbooks"]) => Some(Route::ListPlaybooks(num(pid)?)),
+        ("POST", [pid, "playbooks", name, "run"]) => Some(Route::RunPlaybook(num(pid)?, name.to_string())),
+        ("GET", [pid, "jobs"]) => Some(Route::ListJobs(num(pid)?)),
+        ("POST", [pid, "jobs", jid, "cancel"]) => Some(Route::CancelJob(num(pid)?, num(jid)?)),
+        ("GET", [pid, "media"]) => Some(Route::ListMedia(num(pid)?)),
+        ("POST", [pid, "media"]) => Some(Route::AddMedia(num(pid)?)),
+        ("POST", [pid, "media", mid, "delete"]) => Some(Route::DeleteMedia(num(pid)?, num(mid)?)),
         _ => None,
     }
 }
@@ -257,6 +271,53 @@ fn list_changes(db: &Connection, wid: i64, pid: i64) -> Value {
         }
     }
     json!({"ok": true, "changes": rows})
+}
+
+fn list_jobs(db: &Connection, wid: i64, pid: i64) -> Value {
+    let mut out = Vec::new();
+    let mut st = match db.prepare(
+        "SELECT id, playbook, status, plan_json, result_json, error, created_at, updated_at
+         FROM ai_project_jobs WHERE project_id=?1 AND world_id=?2 ORDER BY id DESC",
+    ) { Ok(st) => st, Err(_) => return json!({"ok": true, "jobs": out}) };
+    let rows = st.query_map(params![pid, wid], |r| {
+        Ok(json!({
+            "id": r.get::<_, i64>(0)?,
+            "playbook": r.get::<_, String>(1)?,
+            "status": r.get::<_, String>(2)?,
+            "plan": serde_json::from_str::<Value>(&r.get::<_, String>(3)?).unwrap_or(json!([])),
+            "result": serde_json::from_str::<Value>(&r.get::<_, String>(4)?).unwrap_or(json!({})),
+            "error": r.get::<_, String>(5)?,
+            "created_at": r.get::<_, i64>(6)?,
+            "updated_at": r.get::<_, i64>(7)?
+        }))
+    }).and_then(|it| Ok(it.flatten().collect::<Vec<_>>())).unwrap_or_default();
+    out.extend(rows);
+    json!({"ok": true, "jobs": out})
+}
+
+fn list_media(db: &Connection, wid: i64, pid: i64) -> Value {
+    let mut out = Vec::new();
+    let mut st = match db.prepare(
+        "SELECT id, kind, title, prompt, negative_prompt, source_ref, file_url, visible_to_players, status, created_at, updated_at
+         FROM ai_project_media WHERE project_id=?1 AND world_id=?2 ORDER BY id DESC",
+    ) { Ok(st) => st, Err(_) => return json!({"ok": true, "media": out}) };
+    let rows = st.query_map(params![pid, wid], |r| {
+        Ok(json!({
+            "id": r.get::<_, i64>(0)?,
+            "kind": r.get::<_, String>(1)?,
+            "title": r.get::<_, String>(2)?,
+            "prompt": r.get::<_, String>(3)?,
+            "negative_prompt": r.get::<_, String>(4)?,
+            "source_ref": r.get::<_, String>(5)?,
+            "file_url": r.get::<_, String>(6)?,
+            "visible_to_players": r.get::<_, i64>(7)? != 0,
+            "status": r.get::<_, String>(8)?,
+            "created_at": r.get::<_, i64>(9)?,
+            "updated_at": r.get::<_, i64>(10)?
+        }))
+    }).and_then(|it| Ok(it.flatten().collect::<Vec<_>>())).unwrap_or_default();
+    out.extend(rows);
+    json!({"ok": true, "media": out})
 }
 
 pub async fn serve(cfg: Arc<Config>, req: Request<Body>) -> Option<Response<Body>> {
@@ -567,6 +628,97 @@ fn blocking(
             }
             let _ = db.execute("UPDATE ai_project_changes SET status='undone', updated_at=?1 WHERE id=?2", params![now_secs(), cid]);
             reply(StatusCode::OK, &list_changes(&db, wid, pid))
+        }
+        Route::ListPlaybooks(pid) => {
+            if !project_exists(&db, wid, pid) {
+                return detail(StatusCode::NOT_FOUND, "No such project in this world");
+            }
+            reply(StatusCode::OK, &json!({"ok":true,"playbooks":[
+                {"id":"new_campaign","title":"New Campaign","description":"Build a campaign overview, factions, regions, opening quest and central threat."},
+                {"id":"prepare_session","title":"Prepare Next Session","description":"Combine prior sessions, party state, quests and pinned lore into a session plan."},
+                {"id":"lore_import","title":"Lore Import","description":"Extract candidates from project sources and stage entity imports."},
+                {"id":"rules_audit","title":"Rules Audit","description":"Find contradictions and produce a player-facing rules summary."},
+                {"id":"continuity_sweep","title":"Continuity Sweep","description":"Find contradictions, stale facts and dangling references."},
+                {"id":"deep_research","title":"Deep Research","description":"Plan cited research and stage canon/speculation separately."}
+            ]}))
+        }
+        Route::RunPlaybook(pid, name) => {
+            if !project_exists(&db, wid, pid) {
+                return detail(StatusCode::NOT_FOUND, "No such project in this world");
+            }
+            let allowed = ["new_campaign","prepare_session","lore_import","rules_audit","continuity_sweep","deep_research"];
+            if !allowed.contains(&name.as_str()) {
+                return detail(StatusCode::BAD_REQUEST, "Unknown playbook");
+            }
+            let plan: Vec<Value> = match name.as_str() {
+                "prepare_session" => vec![json!({"step":"load","detail":"Load prior sessions and party state"}),json!({"step":"retrieve","detail":"Retrieve relevant quests, facts and evidence"}),json!({"step":"draft","detail":"Draft scenes, NPC briefs, clues and GM twists"}),json!({"step":"review","detail":"Review player-safe and GM-only sections"})],
+                "lore_import" => vec![json!({"step":"read","detail":"Read project source files"}),json!({"step":"extract","detail":"Extract named lore candidates"}),json!({"step":"deduplicate","detail":"Detect duplicate entities and facts"}),json!({"step":"stage","detail":"Stage entity/import drafts for approval"})],
+                "rules_audit" => vec![json!({"step":"index","detail":"Index world rules sections"}),json!({"step":"compare","detail":"Find ambiguous or contradictory rules"}),json!({"step":"draft","detail":"Draft clarifications and a player-facing summary"}),json!({"step":"review","detail":"Review with GM approval"})],
+                "continuity_sweep" => vec![json!({"step":"index","detail":"Index entities and facts"}),json!({"step":"scan","detail":"Detect timelines, factions and dangling references"}),json!({"step":"rank","detail":"Rank contradictions by severity"}),json!({"step":"stage","detail":"Stage repair drafts"})],
+                "deep_research" => vec![json!({"step":"scope","detail":"Create a source and claim scope"}),json!({"step":"research","detail":"Collect approved external/world sources"}),json!({"step":"cite","detail":"Rank and cite supporting claims"}),json!({"step":"separate","detail":"Separate canon, inference and speculation"}),json!({"step":"draft","detail":"Stage entity/fact drafts"})],
+                _ => vec![json!({"step":"scope","detail":"Define campaign tone and scope"}),json!({"step":"draft","detail":"Draft overview, factions and regions"}),json!({"step":"stage","detail":"Stage opening quest and central threat"}),json!({"step":"review","detail":"Review player-safe and GM-only content"})],
+            };
+            let plan_text = nd_render::py_dumps_compact(&Value::Array(plan.clone()));
+            let result = json!({"ok":true,"summary":"Planning pass complete","next":"Review the plan and approved evidence before staged drafting"});
+            let result_text = nd_render::py_dumps_compact(&result);
+            let now = now_secs();
+            let inserted = db.execute(
+                "INSERT INTO ai_project_jobs (world_id,project_id,playbook,status,plan_json,result_json,created_at,updated_at)
+                 VALUES (?1,?2,?3,'done',?4,?5,?6,?7)",
+                params![wid,pid,name,plan_text,result_text,now,now],
+            ).is_ok();
+            if !inserted {
+                return detail(StatusCode::INTERNAL_SERVER_ERROR, "Could not start playbook");
+            }
+            reply(StatusCode::OK, &list_jobs(&db, wid, pid))
+        }
+        Route::ListJobs(pid) => {
+            if !project_exists(&db, wid, pid) {
+                return detail(StatusCode::NOT_FOUND, "No such project in this world");
+            }
+            reply(StatusCode::OK, &list_jobs(&db, wid, pid))
+        }
+        Route::CancelJob(pid, jid) => {
+            let _ = db.execute("UPDATE ai_project_jobs SET status='cancelled',updated_at=?1 WHERE id=?2 AND project_id=?3 AND world_id=?4",
+                params![now_secs(),jid,pid,wid]);
+            reply(StatusCode::OK, &list_jobs(&db, wid, pid))
+        }
+        Route::ListMedia(pid) => {
+            if !project_exists(&db, wid, pid) {
+                return detail(StatusCode::NOT_FOUND, "No such project in this world");
+            }
+            reply(StatusCode::OK, &list_media(&db, wid, pid))
+        }
+        Route::AddMedia(pid) => {
+            if !project_exists(&db, wid, pid) {
+                return detail(StatusCode::NOT_FOUND, "No such project in this world");
+            }
+            let kind = input.get("kind").and_then(Value::as_str).unwrap_or("");
+            if !["image","audio","video","storyboard"].contains(&kind) {
+                return detail(StatusCode::BAD_REQUEST, "kind must be image, audio, video or storyboard");
+            }
+            let title = clean(input.get("title").and_then(Value::as_str).unwrap_or("Untitled media"), 256);
+            let prompt = clean(input.get("prompt").and_then(Value::as_str).unwrap_or(""), 8000);
+            let negative = clean(input.get("negative_prompt").and_then(Value::as_str).unwrap_or(""), 4000);
+            let source_ref = clean(input.get("source_ref").and_then(Value::as_str).unwrap_or(""), 128);
+            let file_url = clean(input.get("file_url").and_then(Value::as_str).unwrap_or(""), 500);
+            let visible = input.get("visible_to_players").and_then(Value::as_bool).unwrap_or(false);
+            let status = if kind == "video" && file_url.is_empty() { "needs_verified_backend" } else { "draft" };
+            let now = now_secs();
+            let ok = db.execute(
+                "INSERT INTO ai_project_media (world_id,project_id,kind,title,prompt,negative_prompt,source_ref,file_url,visible_to_players,status,created_at,updated_at)
+                 VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12)",
+                params![wid,pid,kind,title,prompt,negative,source_ref,file_url,visible as i64,status,now,now],
+            ).is_ok();
+            if !ok {
+                return detail(StatusCode::INTERNAL_SERVER_ERROR, "Could not save media draft");
+            }
+            reply(StatusCode::OK, &list_media(&db, wid, pid))
+        }
+        Route::DeleteMedia(pid, mid) => {
+            let _ = db.execute("DELETE FROM ai_project_media WHERE id=?1 AND project_id=?2 AND world_id=?3",
+                params![mid,pid,wid]);
+            reply(StatusCode::OK, &list_media(&db, wid, pid))
         }
         Route::Delete(pid, sid) => {
             if !project_exists(&db, wid, pid) {

@@ -338,6 +338,47 @@ async function addProjectSource() {
   renderProjectSources();
 }
 
+async function loadProjectJobs(pid) {
+  const box = document.getElementById('project-job-list');
+  const editor = document.getElementById('project-playbook-editor');
+  if (!pid) {
+    editor.style.display = 'none';
+    box.replaceChildren();
+    return;
+  }
+  editor.style.display = '';
+  box.textContent = 'Loading…';
+  try {
+    const r = await fetch('/api/ai/projects/' + pid + '/jobs', { credentials: 'same-origin' });
+    const d = await r.json();
+    box.replaceChildren();
+    (d.jobs || []).slice(0, 8).forEach((job) => {
+      const row = document.createElement('div');
+      row.style.cssText = 'margin:.25rem 0';
+      row.textContent = job.status + ' · ' + job.playbook;
+      box.appendChild(row);
+    });
+    if (!(d.jobs || []).length) box.textContent = 'No playbook jobs yet.';
+  } catch (_) {
+    box.textContent = 'Could not load playbook jobs';
+  }
+}
+
+async function runProjectPlaybook(name) {
+  if (!_projectSourcesCache) return;
+  const pid = _projectSourcesCache.id;
+  const r = await fetch('/api/ai/projects/' + pid + '/playbooks/' + encodeURIComponent(name) + '/run', {
+    method: 'POST',
+    credentials: 'same-origin',
+  });
+  if (!r.ok) {
+    const d = await r.json().catch(() => ({}));
+    alert(d.detail || 'Could not start playbook');
+    return;
+  }
+  await loadProjectJobs(pid);
+}
+
 async function _projectSourcesContext(signal) {
   if (!_activeProjectId) return '';
   if (!_projectSourcesCache || _projectSourcesCache.id !== _activeProjectId) {
@@ -508,6 +549,7 @@ function openProjectDialog(p) {
   document.getElementById('project-name-input').value = p ? p.name : '';
   document.getElementById('project-notes-input').value = p ? (p.notes || '') : '';
   loadProjectSources(p ? p.id : null);
+  loadProjectJobs(p ? p.id : null);
   const ov = document.getElementById('project-dialog-overlay');
   ov.style.display = 'flex';
   document.getElementById('project-name-input').focus();
@@ -538,6 +580,7 @@ async function saveProjectDialog() {
       _activeProjectId = d.id;
       _projectSourcesCache = { id: d.id, sources: [] };
       loadProjectSources(d.id);
+      loadProjectJobs(d.id);
     }
   } catch(_) {}
   loadProjects();
