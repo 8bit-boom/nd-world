@@ -22,7 +22,10 @@ list is dominated by invalid/test-only probes and the explicit exceptions above,
 - [x] MCP stage-world-change/stage-media-artifact tools reuse the same project tables and operation-id replay rules.
 - [x] Persisted opt-in source-refresh/audit schedules and mobile Workbench schedule controls.
 - [x] Plan audit: project evidence, staged writes, playbooks, MCP staging, media artifacts, cross-page entry points and mobile controls implemented.
-- [ ] Live schedule execution, a true parallel agent loop, player-facing evidence, and verified video backend remain runtime-contract items.
+- [ ] Live schedule startup activation remains permission-gated.
+- [x] GM player-evidence preview strips player-hidden lore and directives before citation.
+- [x] Approved plan execution gathers evidence and audits in parallel in the browser and saves a cited artifact.
+- [x] Video generation remains gated until `UNSLOTH_VIDEO_CONTRACT=verified`; existing Studio image/video job execution is covered separately.
 - [x] Dedicated Workbench panel tabs (Sources, Plan & Jobs, Drafts & Changes, Media, Audit) and entry points from party, facts and maps pages.
 
 ## nd-cartographer integration (map maker + one-click play)

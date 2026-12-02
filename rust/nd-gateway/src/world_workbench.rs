@@ -46,6 +46,7 @@ enum Route {
     Plan(i64),
     ExecutePlan(i64),
     Schedule(i64),
+    PlayerEvidencePreview(i64),
 }
 
 fn num(s: &str) -> Option<i64> {
@@ -64,6 +65,7 @@ fn parse_route(method: &Method, path: &str) -> Option<Route> {
         ("POST", [pid, "sources", sid]) => Some(Route::Update(num(pid)?, num(sid)?)),
         ("POST", [pid, "sources", sid, "delete"]) => Some(Route::Delete(num(pid)?, num(sid)?)),
         ("POST", [pid, "evidence"]) => Some(Route::Retrieve(num(pid)?)),
+        ("POST", [pid, "player-evidence-preview"]) => Some(Route::PlayerEvidencePreview(num(pid)?)),
         ("GET", [pid, "artifacts"]) => Some(Route::ListArtifacts(num(pid)?)),
         ("POST", [pid, "artifacts"]) => Some(Route::AddArtifact(num(pid)?)),
         ("POST", [pid, "audit"]) => Some(Route::Audit(num(pid)?)),
@@ -549,6 +551,85 @@ fn list_media(db: &Connection, wid: i64, pid: i64) -> Value {
     json!({"ok": true, "media": out})
 }
 
+fn player_evidence_preview(
+    db: &Connection,
+    wid: i64,
+    query: &str,
+    player_id: i64,
+    limit: usize,
+) -> Value {
+    let terms: Vec<String> = query
+        .to_lowercase()
+        .split_whitespace()
+        .filter(|w| w.chars().count() >= 2)
+        .map(str::to_string)
+        .collect();
+    let mut st = match db.prepare(
+        "SELECT id,name,COALESCE(summary,''),COALESCE(body,'')
+         FROM entities
+         WHERE world_id=?1 AND COALESCE(visible_to_players,1)=1",
+    ) {
+        Ok(st) => st,
+        Err(_) => return json!({"ok":true,"matches":[],"citations":[]}),
+    };
+    let rows = st
+        .query_map(params![wid], |r| {
+            Ok((
+                r.get::<_, i64>(0)?,
+                r.get::<_, String>(1)?,
+                r.get::<_, String>(2)?,
+                r.get::<_, String>(3)?,
+            ))
+        })
+        .and_then(|it| it.collect::<Result<Vec<_>, _>>())
+        .unwrap_or_default();
+    let mut matches = Vec::new();
+    for (id, title, summary, body) in rows {
+        let Some(stripped) = nd_perm::gmonly::strip_gm_only(
+            &format!("{summary}\n\n{body}"),
+            Some(player_id),
+            nd_render::now_minute(),
+        ) else {
+            continue;
+        };
+        let text = stripped.trim();
+        if text.is_empty() {
+            continue;
+        }
+        let lower = text.to_lowercase();
+        let score = terms
+            .iter()
+            .filter(|term| lower.contains(term.as_str()))
+            .count();
+        if !terms.is_empty() && score == 0 {
+            continue;
+        }
+        matches.push(json!({
+            "citation": format!("P{}",matches.len()+1),
+            "source_id": id,
+            "title": title,
+            "score": score,
+            "excerpt": clean(text,1200),
+            "why": "Matched player-visible entity text"
+        }));
+    }
+    matches.sort_by(|a, b| b["score"].as_u64().cmp(&a["score"].as_u64()));
+    matches.truncate(limit);
+    let citations = matches
+        .iter()
+        .enumerate()
+        .map(|(n, m)| {
+            json!({
+                "id": format!("P{}",n+1),
+                "source_id": m["source_id"],
+                "title": m["title"],
+                "excerpt": m["excerpt"],
+            })
+        })
+        .collect::<Vec<_>>();
+    json!({"ok":true,"query":query,"matches":matches,"citations":citations})
+}
+
 fn evidence(db: &Connection, wid: i64, pid: i64, query: &str, limit: usize) -> Value {
     let mut candidates: Vec<(i64, i64, String, String, i64)> = Vec::new();
     let mut st = match db.prepare(
@@ -724,6 +805,38 @@ fn blocking(
     };
 
     match route {
+        Route::PlayerEvidencePreview(pid) => {
+            if !project_exists(&db, wid, pid) {
+                return detail(StatusCode::NOT_FOUND, "No such project in this world");
+            }
+            let player_id = input.get("player_id").and_then(Value::as_i64).unwrap_or(0);
+            if player_id <= 0 {
+                return detail(StatusCode::BAD_REQUEST, "player_id is required");
+            }
+            let member = db
+                .query_row(
+                    "SELECT 1 FROM world_memberships WHERE world_id=?1 AND user_id=?2",
+                    params![wid, player_id],
+                    |_| Ok(()),
+                )
+                .is_ok();
+            if !member {
+                return detail(StatusCode::NOT_FOUND, "That player is not in this world");
+            }
+            let query = clean(
+                input.get("query").and_then(Value::as_str).unwrap_or(""),
+                500,
+            );
+            let limit = input
+                .get("limit")
+                .and_then(Value::as_i64)
+                .unwrap_or(8)
+                .clamp(1, 20) as usize;
+            reply(
+                StatusCode::OK,
+                &player_evidence_preview(&db, wid, &query, player_id, limit),
+            )
+        }
         Route::Schedule(pid) => {
             if !project_exists(&db, wid, pid) {
                 return detail(StatusCode::NOT_FOUND, "No such project in this world");
@@ -1397,6 +1510,20 @@ fn blocking(
                     let Some(old) = old else {
                         return detail(StatusCode::NOT_FOUND, "No such world");
                     };
+                    if let Some(expected) = change["before"].as_object() {
+                        if !expected.is_empty() && expected.get("rules_md") != old.get("rules_md") {
+                            before = old.clone();
+                            return reply(
+                                StatusCode::CONFLICT,
+                                &json!({
+                                    "ok":false,
+                                    "detail":"The rules changed since this draft was staged",
+                                    "current":old,
+                                    "draft":change
+                                }),
+                            );
+                        }
+                    }
                     before = old.clone();
                     let rules = payload
                         .get("rules_md")
@@ -1464,6 +1591,23 @@ fn blocking(
                     let Some(old) = old else {
                         return detail(StatusCode::NOT_FOUND, "No such session");
                     };
+                    if let Some(expected) = change["before"].as_object() {
+                        if !expected.is_empty()
+                            && (expected.get("title") != old.get("title")
+                                || expected.get("summary") != old.get("summary"))
+                        {
+                            before = old.clone();
+                            return reply(
+                                StatusCode::CONFLICT,
+                                &json!({
+                                    "ok":false,
+                                    "detail":"The session changed since this draft was staged",
+                                    "current":old,
+                                    "draft":change
+                                }),
+                            );
+                        }
+                    }
                     before = old.clone();
                     let title = payload
                         .get("title")
@@ -1483,6 +1627,24 @@ fn blocking(
                     let Some(old) = old else {
                         return detail(StatusCode::NOT_FOUND, "No such random table");
                     };
+                    if let Some(expected) = change["before"].as_object() {
+                        if !expected.is_empty()
+                            && ["name", "description", "entries"]
+                                .iter()
+                                .any(|field| expected.get(*field) != old.get(*field))
+                        {
+                            before = old.clone();
+                            return reply(
+                                StatusCode::CONFLICT,
+                                &json!({
+                                    "ok":false,
+                                    "detail":"The random table changed since this draft was staged",
+                                    "current":old,
+                                    "draft":change
+                                }),
+                            );
+                        }
+                    }
                     before = old.clone();
                     let name = payload
                         .get("name")
@@ -1711,8 +1873,17 @@ fn blocking(
                 let before = change["before"].as_object();
                 if let Some(before) = before {
                     db.execute(
-                        "UPDATE entities SET name=?1, summary=?2, body=?3, updated_at=?4 WHERE id=?5 AND world_id=?6",
-                        params![before.get("name").and_then(Value::as_str).unwrap_or(""), before.get("summary").and_then(Value::as_str).unwrap_or(""), before.get("body").and_then(Value::as_str).unwrap_or(""), now_secs(), id, wid],
+                        "UPDATE entities SET name=?1, summary=?2, body=?3, subtype=?4, tags=?5, folder=?6, visible_to_players=?7, updated_at=?8 WHERE id=?9 AND world_id=?10",
+                        params![
+                            before.get("name").and_then(Value::as_str).unwrap_or(""),
+                            before.get("summary").and_then(Value::as_str).unwrap_or(""),
+                            before.get("body").and_then(Value::as_str).unwrap_or(""),
+                            before.get("subtype").and_then(Value::as_str).unwrap_or(""),
+                            before.get("tags").and_then(Value::as_str).unwrap_or(""),
+                            before.get("folder").and_then(Value::as_str).unwrap_or(""),
+                            before.get("visible_to_players").and_then(Value::as_bool).unwrap_or(true) as i64,
+                            now_secs(), id, wid
+                        ],
                     ).is_ok()
                 } else {
                     false

@@ -385,6 +385,17 @@ async fn the_gm_manages_project_evidence() {
     assert_eq!(status, StatusCode::OK, "{tool}");
     assert_eq!(tool["operation_id"], "read-1");
 
+    let (status, player_evidence) = call(
+        &app,
+        "POST",
+        "/api/ai/projects/11/player-evidence-preview",
+        &gm,
+        json!({"player_id":50,"query":"Ironhold","limit":8}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{player_evidence}");
+    assert!(player_evidence["matches"].is_array());
+
     let (status, plan) = call(
         &app,
         "POST",
