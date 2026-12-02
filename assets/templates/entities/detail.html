@@ -59,6 +59,7 @@
     </div>
     <div class="detail-actions">
       {% if request.state.user and request.state.user.is_gm and not view_as_player %}
+      <a href="/ai?source=entity:{{ entity.id }}" class="btn-edit" style="background:var(--bg3);border:1px solid var(--border);color:var(--text-dim)" title="Open this entity in AI Chat / World Workbench">World Workbench</a>
       <a href="/entity/{{ entity.id }}?as=player" class="btn-edit" style="background:var(--bg3);border:1px solid var(--border);color:var(--text-dim)" title="Preview this page as a player sees it">👁 As players</a>
       {# Second screen: show this on the other monitor (its image if it has one, else its text). #}
       <button type="button" class="btn-edit" style="background:var(--bg3);border:1px solid var(--border);color:var(--text-dim)" onclick="ndStage.showEntity({{ entity.id }})" title="Show this on the second monitor">📺 Show</button>

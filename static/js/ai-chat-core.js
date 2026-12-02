@@ -165,6 +165,17 @@ function setActiveProject(pid) {
   _activeProjectNotes = p ? (p.notes || '') : '';
   _projectFilesCache = null;   // the files' text is fetched again for the next message
   _projectSourcesCache = null;
+  const source = new URLSearchParams(location.search).get('source');
+  if (pid && source && !_workbenchEntrySourcesAdded.has(pid + ':' + source)) {
+    _workbenchEntrySourcesAdded.add(pid + ':' + source);
+    const parts = source.split(':');
+    if (parts.length === 2 && ['entity','quest','fact','session','rule'].includes(parts[0]) && /^\d+$/.test(parts[1])) {
+      fetch('/api/ai/projects/' + pid + '/sources', {
+        method:'POST', headers:{'Content-Type':'application/json'}, credentials:'same-origin',
+        body:JSON.stringify({kind:parts[0],ref:parts[1],pinned:true})
+      }).catch(() => {});
+    }
+  }
 }
 
 // ── Project files ─────────────────────────────────────────────────────────────
@@ -174,6 +185,7 @@ const PROJECT_FILES_BUDGET = 60000;
 const PROJECT_FILE_ACCEPT = '.txt,.md,.markdown,.html,.htm,.json,.jsonl,.csv,.tsv,.xml,.yaml,.yml,.toml,.ini,.log,.rst,.tex,.srt,.vtt,.pdf,.docx,text/*';
 let _projectFilesCache = null;   // { id, files: [{name, text}] } for the active project
 let _projectSourcesCache = null;
+const _workbenchEntrySourcesAdded = new Set();
 
 async function _projectFilesContext(signal) {
   if (!_activeProjectId) return '';

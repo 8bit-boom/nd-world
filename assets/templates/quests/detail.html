@@ -5,7 +5,10 @@
 <div style="max-width:820px;margin:0 auto;padding:1.5rem 1rem">
   <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:1rem;flex-wrap:wrap;gap:.5rem">
     <h1 style="color:var(--neon);font-size:1.3rem;margin:0">{{ '📜 ' + quest.title if quest else '+ New Quest' }}</h1>
-    <a href="{{ '/quests'|wq }}" style="color:var(--text-dim);font-size:.82rem;text-decoration:none">← Quests</a>
+    <span style="display:flex;gap:.8rem;align-items:center">
+      {% if quest %}<a href="{{ ('/ai?source=quest:' ~ quest.id)|wq }}" style="background:var(--bg3);border:1px solid var(--neon);color:var(--neon);padding:.3rem .75rem;font-size:.82rem;border-radius:4px;text-decoration:none">World Workbench</a>{% endif %}
+      <a href="{{ '/quests'|wq }}" style="color:var(--text-dim);font-size:.82rem;text-decoration:none">← Quests</a>
+    </span>
   </div>
 
   {% if request.query_params.get('saved') %}

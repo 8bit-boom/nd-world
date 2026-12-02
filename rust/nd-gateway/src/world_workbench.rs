@@ -199,6 +199,16 @@ fn resolve_source(
                 (title, "session".to_string(), excerpt)
             })
         }
+        "rule" => db
+            .query_row(
+                "SELECT name, COALESCE(rules_md,'') FROM worlds WHERE id=?1",
+                params![wid],
+                |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)),
+            )
+            .optional()
+            .ok()
+            .flatten()
+            .map(|(title, rules)| (title, "rule".to_string(), clean(&rules, 1200))),
         "project_file" => {
             let id = reference.parse::<i64>().unwrap_or(0);
             db.query_row(
@@ -749,7 +759,15 @@ fn blocking(
                 .and_then(Value::as_str)
                 .unwrap_or("")
                 .trim();
-            let allowed = ["entity", "quest", "fact", "session", "project_file", "web"];
+            let allowed = [
+                "entity",
+                "quest",
+                "fact",
+                "session",
+                "rule",
+                "project_file",
+                "web",
+            ];
             if !allowed.contains(&kind) {
                 return detail(StatusCode::BAD_REQUEST, "Unknown source kind");
             }

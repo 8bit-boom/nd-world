@@ -10,6 +10,7 @@
   <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:1rem;flex-wrap:wrap;gap:.5rem">
     <h1 style="color:var(--neon);font-size:1.3rem;margin:0">{{ '📓 #' + gsession.session_num|string + ' ' + gsession.title if gsession else '+ New Session' }}</h1>
     <span style="display:flex;align-items:center;gap:.8rem">
+      {% if gsession and request.state.user and request.state.user.is_gm %}<a href="{{ ('/ai?source=session:' ~ gsession.id)|wq }}" title="Open this session in AI Chat / World Workbench" style="background:var(--bg3);border:1px solid var(--neon);color:var(--neon);padding:.3rem .75rem;font-size:.82rem;border-radius:4px;text-decoration:none">World Workbench</a>{% endif %}
       {% if gsession and request.state.user and request.state.user.is_gm %}<a href="{{ ('/sessions/' ~ gsession.id ~ '/room')|wq }}" title="Everything this session needs, pinned in one place" style="background:var(--bg3);border:1px solid var(--neon);color:var(--neon);padding:.3rem .75rem;font-size:.82rem;border-radius:4px;text-decoration:none">🗝 Session Room</a>{% endif %}
       <a href="{{ '/sessions'|wq }}" style="color:var(--text-dim);font-size:.82rem;text-decoration:none">← Sessions</a>
     </span>
