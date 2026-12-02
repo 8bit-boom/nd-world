@@ -1085,7 +1085,7 @@ Several tables in one world (see docs/FORK_STATUS.md). GM only; plain form POSTs
 | POST | `/api/ai/projects/{id}/changes/{change_id}/apply` | GM | Apply an approved staged change once; replay is operation-id safe. |
 | POST | `/api/ai/projects/{id}/changes/{change_id}/undo` | GM | Undo an applied staged change with a compensating update/delete. |
 | GET/POST | `/api/ai/projects/{id}/playbooks` | GM | List available World Workbench playbooks or registry metadata. |
-| POST | `/api/ai/projects/{id}/playbooks/{name}/run` | GM | Create a durable planning job for a named playbook. |
+| POST | `/api/ai/projects/{id}/playbooks/{name}/run` | GM | Create and start a real background Unsloth chat job for a named playbook; poll `/jobs` for result text. |
 | GET | `/api/ai/projects/{id}/jobs` | GM | List project playbook jobs and their plans/results. |
 | POST | `/api/ai/projects/{id}/jobs/{job_id}/cancel` | GM | Cancel a project playbook job. |
 | GET/POST | `/api/ai/projects/{id}/media` | GM | List or create image/audio/video/storyboard media artifacts. |

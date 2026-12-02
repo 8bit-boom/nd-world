@@ -279,7 +279,7 @@ fn list_jobs(db: &Connection, wid: i64, pid: i64) -> Value {
         "SELECT id, playbook, status, plan_json, result_json, error, created_at, updated_at
          FROM ai_project_jobs WHERE project_id=?1 AND world_id=?2 ORDER BY id DESC",
     ) { Ok(st) => st, Err(_) => return json!({"ok": true, "jobs": out}) };
-    let rows = st.query_map(params![pid, wid], |r| {
+    let mut rows = st.query_map(params![pid, wid], |r| {
         Ok(json!({
             "id": r.get::<_, i64>(0)?,
             "playbook": r.get::<_, String>(1)?,
@@ -291,6 +291,24 @@ fn list_jobs(db: &Connection, wid: i64, pid: i64) -> Value {
             "updated_at": r.get::<_, i64>(7)?
         }))
     }).and_then(|it| Ok(it.flatten().collect::<Vec<_>>())).unwrap_or_default();
+    for mut row in rows.iter_mut() {
+        if let Some(chat_id) = row["result"].get("chat_job_id").and_then(Value::as_i64) {
+            if let Ok((status, result, error)) = db.query_row(
+                "SELECT status, COALESCE(result,''), COALESCE(error,'') FROM chat_jobs WHERE id=?1 AND world_id=?2",
+                params![chat_id,wid],
+                |r| Ok((r.get::<_,String>(0)?,r.get::<_,String>(1)?,r.get::<_,String>(2)?)),
+            ) {
+                row["status"] = json!(status);
+                row["result"]["status"] = json!(status);
+                if status == "done" {
+                    row["result"]["text"] = json!(result);
+                }
+                if !error.is_empty() {
+                    row["error"] = json!(error);
+                }
+            }
+        }
+    }
     out.extend(rows);
     json!({"ok": true, "jobs": out})
 }
@@ -301,7 +319,7 @@ fn list_media(db: &Connection, wid: i64, pid: i64) -> Value {
         "SELECT id, kind, title, prompt, negative_prompt, source_ref, file_url, visible_to_players, status, created_at, updated_at
          FROM ai_project_media WHERE project_id=?1 AND world_id=?2 ORDER BY id DESC",
     ) { Ok(st) => st, Err(_) => return json!({"ok": true, "media": out}) };
-    let rows = st.query_map(params![pid, wid], |r| {
+    let mut rows = st.query_map(params![pid, wid], |r| {
         Ok(json!({
             "id": r.get::<_, i64>(0)?,
             "kind": r.get::<_, String>(1)?,
@@ -316,6 +334,29 @@ fn list_media(db: &Connection, wid: i64, pid: i64) -> Value {
             "updated_at": r.get::<_, i64>(10)?
         }))
     }).and_then(|it| Ok(it.flatten().collect::<Vec<_>>())).unwrap_or_default();
+    for mut row in rows.iter_mut() {
+        let source_ref = row["source_ref"].as_str().unwrap_or("");
+        if let Some(rest) = source_ref.strip_prefix("image-job:") {
+            let image_id = rest.split(':').next().and_then(|x| x.parse::<i64>().ok()).unwrap_or(0);
+            if image_id > 0 {
+                if let Ok((status,file_urls,error)) = db.query_row(
+                    "SELECT status, COALESCE(result_urls_json,'[]'), COALESCE(error,'') FROM image_jobs WHERE id=?1 AND world_id=?2",
+                    params![image_id,wid],
+                    |r| Ok((r.get::<_,String>(0)?,r.get::<_,String>(1)?,r.get::<_,String>(2)?)),
+                ) {
+                    row["status"] = json!(status);
+                    if !error.is_empty() { row["error"] = json!(error); }
+                    if status == "done" {
+                        if let Ok(urls) = serde_json::from_str::<Value>(&file_urls) {
+                            if let Some(url) = urls.as_array().and_then(|a| a.first()).and_then(|v| v.as_str()) {
+                                row["file_url"] = json!(url);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
     out.extend(rows);
     json!({"ok": true, "media": out})
 }
@@ -659,12 +700,42 @@ fn blocking(
                 _ => vec![json!({"step":"scope","detail":"Define campaign tone and scope"}),json!({"step":"draft","detail":"Draft overview, factions and regions"}),json!({"step":"stage","detail":"Stage opening quest and central threat"}),json!({"step":"review","detail":"Review player-safe and GM-only content"})],
             };
             let plan_text = nd_render::py_dumps_compact(&Value::Array(plan.clone()));
-            let result = json!({"ok":true,"summary":"Planning pass complete","next":"Review the plan and approved evidence before staged drafting"});
+            let source_context: String = db.prepare_cached(
+                "SELECT title, excerpt FROM ai_project_sources WHERE project_id=?1 AND world_id=?2 AND included=1 ORDER BY pinned DESC, sort, id",
+            ).and_then(|mut st| {
+                let rows = st.query_map(params![pid,wid], |r| Ok((r.get::<_,String>(0)?,r.get::<_,String>(1)?))).ok();
+                let mut parts=Vec::new();
+                if let Some(rows)=rows {
+                    for row in rows.flatten() { parts.push(format!("{}:\n{}",row.0,row.1)); }
+                }
+                Ok::<_, rusqlite::Error>(parts.join("\n\n"))
+            }).unwrap_or_default();
+            let system = format!(
+                "You are the nd-world World Workbench {}. Produce a practical, evidence-grounded, GM-reviewable plan. Mark unsupported claims as inference or unknown. Never invent canon beyond the evidence. Keep GM-only and player-visible content separated.",
+                name
+            );
+            let prompt = format!(
+                "Run the {} playbook.\n\nEvidence sources:\n{}\n\nPlan steps:\n{}",
+                name,
+                if source_context.is_empty() { "(No evidence sources selected.)" } else { &source_context },
+                nd_render::py_dumps_compact(&Value::Array(plan.clone()))
+            );
+            let messages = nd_render::py_dumps_compact(&json!([{"role":"user","content":prompt}]));
+            let chat_id = db.execute(
+                "INSERT INTO chat_jobs (world_id,created_by_user_id,prompt,messages_json,system,model,options_json,status,created_at,updated_at)
+                 VALUES (?1,?2,?3,?4,?5,'','{}','pending',?6,?7)",
+                params![wid,actor.user_id,clean(&prompt,500),messages,system,now_secs(),now_secs()],
+            ).is_ok().then(|| db.last_insert_rowid());
+            let Some(chat_id) = chat_id else {
+                return detail(StatusCode::INTERNAL_SERVER_ERROR, "Could not start playbook AI job");
+            };
+            crate::ai::start_chat_job(chat_id);
+            let result = json!({"ok":true,"chat_job_id":chat_id,"summary":"AI planning job started","next":"Review the generated plan and approved evidence"});
             let result_text = nd_render::py_dumps_compact(&result);
             let now = now_secs();
             let inserted = db.execute(
                 "INSERT INTO ai_project_jobs (world_id,project_id,playbook,status,plan_json,result_json,created_at,updated_at)
-                 VALUES (?1,?2,?3,'done',?4,?5,?6,?7)",
+                 VALUES (?1,?2,?3,'pending',?4,?5,?6,?7)",
                 params![wid,pid,name,plan_text,result_text,now,now],
             ).is_ok();
             if !inserted {
@@ -703,7 +774,13 @@ fn blocking(
             let source_ref = clean(input.get("source_ref").and_then(Value::as_str).unwrap_or(""), 128);
             let file_url = clean(input.get("file_url").and_then(Value::as_str).unwrap_or(""), 500);
             let visible = input.get("visible_to_players").and_then(Value::as_bool).unwrap_or(false);
-            let status = if kind == "video" && file_url.is_empty() { "needs_verified_backend" } else { "draft" };
+            let status = if kind == "video" && file_url.is_empty() {
+                "needs_verified_backend"
+            } else if kind == "image" {
+                "queued"
+            } else {
+                "draft"
+            };
             let now = now_secs();
             let ok = db.execute(
                 "INSERT INTO ai_project_media (world_id,project_id,kind,title,prompt,negative_prompt,source_ref,file_url,visible_to_players,status,created_at,updated_at)
@@ -712,6 +789,41 @@ fn blocking(
             ).is_ok();
             if !ok {
                 return detail(StatusCode::INTERNAL_SERVER_ERROR, "Could not save media draft");
+            }
+            if kind == "image" && prompt.len() > 0 {
+                let model = std::env::var("UNSLOTH_IMAGE_MODEL").unwrap_or_default();
+                let params = json!({
+                    "prompt": prompt,
+                    "negative": negative,
+                    "model": model,
+                    "width": 512,
+                    "height": 768,
+                    "steps": 30,
+                    "cfg": 7.0,
+                    "seed": -1,
+                    "sampler": "euler",
+                    "scheduler": "normal",
+                    "batch_size": 1
+                });
+                let params_text = nd_render::py_dumps_compact(&params);
+                if let Some(image_id) = crate::orm::insert(
+                    &db,
+                    "image_jobs",
+                    &[
+                        ("world_id", rusqlite::types::Value::Integer(wid)),
+                        ("prompt", rusqlite::types::Value::Text(prompt.clone())),
+                        ("params_json", rusqlite::types::Value::Text(params_text)),
+                        ("created_by_user_id", rusqlite::types::Value::Integer(actor.user_id)),
+                        ("status", rusqlite::types::Value::Text("pending".into())),
+                    ],
+                ) {
+                    let _ = db.execute(
+                        "UPDATE ai_project_media SET source_ref=?1, updated_at=?2
+                         WHERE project_id=?3 AND world_id=?4 AND kind='image' AND prompt=?5",
+                        params![format!("image-job:{}{}", image_id, if source_ref.is_empty() { String::new() } else { format!(":{}", source_ref) }), now_secs(), pid, wid, prompt],
+                    );
+                    crate::ai::start_image_job(image_id);
+                }
             }
             reply(StatusCode::OK, &list_media(&db, wid, pid))
         }

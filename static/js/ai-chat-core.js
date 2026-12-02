@@ -355,7 +355,7 @@ async function loadProjectJobs(pid) {
     (d.jobs || []).slice(0, 8).forEach((job) => {
       const row = document.createElement('div');
       row.style.cssText = 'margin:.25rem 0';
-      row.textContent = job.status + ' · ' + job.playbook;
+      row.textContent = job.status + ' · ' + job.playbook + (job.result && job.result.text ? ' — ' + job.result.text.slice(0, 160) : '');
       box.appendChild(row);
     });
     if (!(d.jobs || []).length) box.textContent = 'No playbook jobs yet.';

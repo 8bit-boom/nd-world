@@ -2010,7 +2010,7 @@ pub async fn chat_job_create(cfg: std::sync::Arc<Config>, uri: Uri, headers: Hea
     crate::edits::json_response(&json!({"job_id": id}))
 }
 
-fn start_chat_job(id: i64) {
+pub(crate) fn start_chat_job(id: i64) {
     crate::jobs::spawn("chat_jobs", id, async move {
         run_chat_job(id).await;
         crate::jobs::Ended::Final
@@ -3760,7 +3760,7 @@ pub async fn imagegen_job_create(cfg: std::sync::Arc<Config>, uri: Uri, headers:
     crate::edits::json_response(&json!({"job_id": id}))
 }
 
-fn start_image_job(id: i64) {
+pub(crate) fn start_image_job(id: i64) {
     crate::jobs::spawn("image_jobs", id, async move {
         run_image_job(id).await;
         crate::jobs::Ended::Final
