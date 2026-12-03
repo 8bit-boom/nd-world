@@ -205,7 +205,8 @@ async fn the_gm_manages_project_evidence() {
     assert_eq!(status, StatusCode::OK);
     let (status, result) = call(&app, "GET", "/api/ai/projects/11/sources", &gm, Value::Null).await;
     assert_eq!(status, StatusCode::OK);
-    assert!(result["sources"].as_array().unwrap().is_empty());
+    // only the built-in world groups are left (they cannot be removed)
+    assert!(result["sources"].as_array().unwrap().iter().all(|s| s["kind"] == "world"));
 
     let (status, draft) = call(&app, "POST", "/api/ai/projects/11/changes", &gm, json!({
         "operation_id":"draft-northern-npc",

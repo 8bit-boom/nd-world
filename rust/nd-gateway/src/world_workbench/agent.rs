@@ -106,15 +106,17 @@ impl Labels {
 }
 
 /// Relabel the `search_project_sources` result so that each source keeps one `[S#]` across the whole run.
-fn relabel_sources(result: &mut Value, source_labels: &mut Vec<i64>, labels: &mut Labels) {
+fn relabel_sources(result: &mut Value, source_labels: &mut Vec<String>, labels: &mut Labels) {
     for key in ["matches", "citations"] {
         let Some(list) = result.get_mut(key).and_then(Value::as_array_mut) else { continue };
         for item in list.iter_mut() {
             let sid = item.get("source_id").and_then(Value::as_i64).unwrap_or(0);
-            let n = match source_labels.iter().position(|x| *x == sid) {
+            // a built-in world item has no source row (id 0): it is told apart by what it is
+            let ident = format!("{sid}:{}:{}", item["kind"].as_str().unwrap_or(""), item["ref"].as_str().unwrap_or(""));
+            let n = match source_labels.iter().position(|x| *x == ident) {
                 Some(i) => i + 1,
                 None => {
-                    source_labels.push(sid);
+                    source_labels.push(ident.clone());
                     source_labels.len()
                 }
             };
@@ -135,7 +137,7 @@ async fn run_agent(cfg: Config, wid: i64, pid: i64, jid: i64, goal: String, max_
     let mut log: Vec<Value> = Vec::new();
     let mut staged: Vec<i64> = Vec::new();
     let mut labels = Labels::default();
-    let mut source_labels: Vec<i64> = Vec::new();
+    let mut source_labels: Vec<String> = Vec::new();
     let mut answer = String::new();
     let mut failure = String::new();
 

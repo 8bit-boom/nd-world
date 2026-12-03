@@ -346,3 +346,52 @@ async fn reports_can_be_deleted_and_web_sources_stay_off_private_addresses() {
     let card = &b["sources"][0];
     assert!(card["excerpt"].as_str().unwrap().contains("not a public web page"), "{card}");
 }
+
+#[tokio::test]
+async fn a_project_starts_with_the_whole_world_as_its_sources() {
+    let r = rig("world_src", vec![]).await;
+    let db = r.db();
+    db.execute("INSERT INTO entities (id, world_id, kind, name, summary, body, visible_to_players, created_at, updated_at) VALUES (501, 1, 'character', 'Captain Orlo', 'A smuggler', 'Orlo smuggles glowstone past the harbour toll.', 0, '2026-12-03 10:00:00.000000', '2026-12-03 10:00:00.000000')", []).unwrap();
+    db.execute("INSERT INTO facts (world_id, content, visible_to_players, created_at, updated_at) VALUES (1, 'Glowstone is outlawed in the harbour district.', 0, '2026-12-03 10:00:00.000000', '2026-12-03 10:00:00.000000')", []).unwrap();
+    db.execute("INSERT INTO ai_project_files (project_id, world_id, name, size, text) VALUES (11, 1, 'smugglers.md', 10, 'The glowstone ring is run from the old lighthouse.')", []).ok();
+    drop(db);
+
+    // nothing was added by hand: the built-in groups are there
+    let (s, b) = r.call("GET", "/api/ai/projects/11/sources", Value::Null).await;
+    assert_eq!(s, StatusCode::OK, "{b}");
+    let groups: Vec<&str> = b["sources"].as_array().unwrap().iter().filter(|x| x["kind"] == "world").map(|x| x["ref"].as_str().unwrap()).collect();
+    assert_eq!(groups, ["rules", "entities", "quests", "facts", "sessions", "files"], "{b}");
+    assert!(b["sources"].as_array().unwrap().iter().any(|x| x["title"].as_str().unwrap().starts_with("All world entities (")));
+    // listing again adds nothing
+    let (_, b2) = r.call("GET", "/api/ai/projects/11/sources", Value::Null).await;
+    assert_eq!(b2["sources"].as_array().unwrap().len(), 6);
+
+    // a question finds the world's own text, GM-only pages included (the Workbench is the GM's), with a label per hit
+    let (_, ev) = r.call("POST", "/api/ai/projects/11/evidence", json!({"query": "glowstone harbour", "limit": 8})).await;
+    let titles: Vec<String> = ev["citations"].as_array().unwrap().iter().map(|c| c["title"].as_str().unwrap().to_string()).collect();
+    assert!(titles.iter().any(|t| t.starts_with("Captain Orlo")), "{titles:?}");
+    assert!(titles.iter().any(|t| t.starts_with("Fact #")), "{titles:?}");
+    assert!(titles.iter().any(|t| t == "smugglers.md"), "project files are searched too: {titles:?}");
+    assert_eq!(ev["citations"][0]["id"], "S1");
+
+    // an entity also added by hand is not cited twice
+    r.call("POST", "/api/ai/projects/11/sources", json!({"kind": "entity", "ref": "501"})).await;
+    let (_, ev) = r.call("POST", "/api/ai/projects/11/evidence", json!({"query": "glowstone", "limit": 8})).await;
+    assert_eq!(ev["citations"].as_array().unwrap().iter().filter(|c| c["title"].as_str().unwrap().starts_with("Captain Orlo")).count(), 1);
+
+    // built-ins cannot be removed, only switched off
+    let (_, b) = r.call("GET", "/api/ai/projects/11/sources", Value::Null).await;
+    let ent = b["sources"].as_array().unwrap().iter().find(|x| x["ref"] == "entities" && x["kind"] == "world").unwrap()["id"].as_i64().unwrap();
+    let (s, _) = r.call("POST", &format!("/api/ai/projects/11/sources/{ent}/delete"), json!({})).await;
+    assert_eq!(s, StatusCode::BAD_REQUEST);
+    let (s, _) = r.call("POST", &format!("/api/ai/projects/11/sources/{ent}"), json!({"included": false})).await;
+    assert_eq!(s, StatusCode::OK);
+    let (_, ev) = r.call("POST", "/api/ai/projects/11/evidence", json!({"query": "glowstone", "limit": 8})).await;
+    let titles: Vec<String> = ev["citations"].as_array().unwrap().iter().map(|c| c["title"].as_str().unwrap().to_string()).collect();
+    assert!(titles.iter().any(|t| t.starts_with("Fact #")) && !titles.iter().any(|t| t.contains("(character)")), "entities are off, facts still on: {titles:?}");
+
+    // the project's source policy narrows it: explicit sources only = no built-ins
+    r.db().execute("UPDATE ai_projects SET instructions_json='{\"source_policy\":\"explicit_sources\"}' WHERE id=11", []).unwrap();
+    let (_, ev) = r.call("POST", "/api/ai/projects/11/evidence", json!({"query": "glowstone", "limit": 8})).await;
+    assert!(!ev["citations"].as_array().unwrap().iter().any(|c| c["title"].as_str().unwrap().starts_with("Fact #")), "{ev}");
+}

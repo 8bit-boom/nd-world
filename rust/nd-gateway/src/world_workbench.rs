@@ -518,6 +518,10 @@ fn resolve_source(
             .flatten()
             .map(|(title, text)| (title, "project_file".to_string(), clean(&text, 1200)))
         }
+        "world" => {
+            let (_, title, what) = WORLD_GROUPS.iter().find(|g| g.0 == reference).copied()?;
+            Some((title.to_string(), "world".to_string(), what.to_string()))
+        }
         "web" => {
             let url = reference.trim();
             let label = clean(if reference.is_empty() { "Web source" } else { reference }, 256);
@@ -537,6 +541,9 @@ fn resolve_source(
 /// What a source says, in full, for the AI to search and cite: an entity's summary AND body, a quest's summary and body, a session's recap, the world's rules, a
 /// project file's text - up to 12,000 characters (the excerpt on the card stays short). GM text: the project is the GM's; the player view is its own preview.
 fn full_text_for(db: &Connection, wid: i64, kind: &str, reference: &str) -> Option<String> {
+    if kind == "world" {
+        return None; // searched live, not copied
+    }
     if kind == "web" {
         return web::fetch_cached(reference.trim()).ok().map(|p| clean(&p.text, 12000));
     }
@@ -591,7 +598,115 @@ fn source_row(db: &Connection, wid: i64, pid: i64, sid: i64) -> Option<Value> {
     .flatten()
 }
 
+/// The built-in world sources every project starts with: the whole world's knowledge as switchable groups (not thousands of rows).
+/// (ref, title, what it covers)
+const WORLD_GROUPS: [(&str, &str, &str); 6] = [
+    ("rules", "World rules", "The world's rules text"),
+    ("entities", "All world entities", "Every character, location, organization, creature, item ... page: summary and body"),
+    ("quests", "All quests", "Every quest's summary and body"),
+    ("facts", "All facts", "Every fact in the world"),
+    ("sessions", "All sessions", "Every session's recap"),
+    ("files", "Project files", "The files attached to this project (text)"),
+];
+
+fn world_group_count(db: &Connection, wid: i64, pid: i64, group: &str) -> i64 {
+    let sql = match group {
+        "rules" => "SELECT CASE WHEN trim(COALESCE(rules_md,''))<>'' THEN 1 ELSE 0 END FROM worlds WHERE id=?1",
+        "entities" => "SELECT COUNT(*) FROM entities WHERE world_id=?1",
+        "quests" => "SELECT COUNT(*) FROM quests WHERE world_id=?1",
+        "facts" => "SELECT COUNT(*) FROM facts WHERE world_id=?1",
+        "sessions" => "SELECT COUNT(*) FROM game_sessions WHERE world_id=?1",
+        _ => return db.query_row("SELECT COUNT(*) FROM ai_project_files WHERE project_id=?1 AND world_id=?2", params![pid, wid], |r| r.get(0)).unwrap_or(0),
+    };
+    db.query_row(sql, params![wid], |r| r.get(0)).unwrap_or(0)
+}
+
+/// Make sure the project has its built-in world sources (idempotent: a missing group is added, an existing one keeps its include switch) and keep their counts current.
+fn ensure_world_groups(db: &Connection, wid: i64, pid: i64) {
+    for (n, (group, title, what)) in WORLD_GROUPS.iter().enumerate() {
+        let count = world_group_count(db, wid, pid, group);
+        let label = if *group == "rules" { title.to_string() } else { format!("{title} ({count})") };
+        let now = now_secs();
+        let have = db.query_row("SELECT id FROM ai_project_sources WHERE project_id=?1 AND world_id=?2 AND kind='world' AND ref=?3", params![pid, wid, group], |r| r.get::<_, i64>(0)).optional().ok().flatten();
+        match have {
+            Some(id) => { let _ = db.execute("UPDATE ai_project_sources SET title=?1 WHERE id=?2 AND title<>?1", params![label, id]); }
+            None => {
+                let snapshot = nd_render::py_dumps_compact(&json!({"kind":"world","ref":group,"title":label,"excerpt":what,"captured_at":now}));
+                let _ = db.execute(
+                    "INSERT INTO ai_project_sources (world_id, project_id, kind, ref, title, excerpt, snapshot_json, included, pinned, status, sort, updated_at, full_text, hash, retrieved_at)
+                     VALUES (?1,?2,'world',?3,?4,?5,?6,1,0,'live',?7,?8,'','',?8)",
+                    params![wid, pid, group, label, format!("{what}. Searched automatically for every question; switch it off here to leave it out."), snapshot, 1_000_000 + n as i64, now],
+                );
+            }
+        }
+    }
+}
+
+/// What a built-in group holds, as (kind, id, title, text) items for ranking.
+fn world_corpus(db: &Connection, wid: i64, pid: i64, group: &str) -> Vec<(&'static str, String, String, String)> {
+    let mut out: Vec<(&'static str, String, String, String)> = Vec::new();
+    match group {
+        "rules" => {
+            if let Ok(text) = db.query_row("SELECT COALESCE(rules_md,'') FROM worlds WHERE id=?1", params![wid], |r| r.get::<_, String>(0)) {
+                if !text.trim().is_empty() { out.push(("rule", wid.to_string(), "World rules".into(), text)); }
+            }
+        }
+        "entities" => {
+            if let Ok(mut st) = db.prepare("SELECT id, name, kind, COALESCE(summary,''), COALESCE(body,'') FROM entities WHERE world_id=?1") {
+                for (id, name, kind, sum, body) in st.query_map(params![wid], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?, r.get::<_, String>(3)?, r.get::<_, String>(4)?))).map(|it| it.flatten().collect::<Vec<_>>()).unwrap_or_default() {
+                    out.push(("entity", id.to_string(), format!("{name} ({kind})"), format!("{sum}\n\n{body}")));
+                }
+            }
+        }
+        "quests" => {
+            if let Ok(mut st) = db.prepare("SELECT id, title, COALESCE(summary,''), COALESCE(body,'') FROM quests WHERE world_id=?1") {
+                for (id, title, sum, body) in st.query_map(params![wid], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?, r.get::<_, String>(3)?))).map(|it| it.flatten().collect::<Vec<_>>()).unwrap_or_default() {
+                    out.push(("quest", id.to_string(), title, format!("{sum}\n\n{body}")));
+                }
+            }
+        }
+        "facts" => {
+            if let Ok(mut st) = db.prepare("SELECT id, content FROM facts WHERE world_id=?1") {
+                for (id, content) in st.query_map(params![wid], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?))).map(|it| it.flatten().collect::<Vec<_>>()).unwrap_or_default() {
+                    out.push(("fact", id.to_string(), format!("Fact #{id}"), content));
+                }
+            }
+        }
+        "sessions" => {
+            if let Ok(mut st) = db.prepare("SELECT id, session_num, title, COALESCE(summary,'') FROM game_sessions WHERE world_id=?1") {
+                for (id, num, title, sum) in st.query_map(params![wid], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, i64>(1)?, r.get::<_, String>(2)?, r.get::<_, String>(3)?))).map(|it| it.flatten().collect::<Vec<_>>()).unwrap_or_default() {
+                    out.push(("session", id.to_string(), format!("Session {num}: {title}"), sum));
+                }
+            }
+        }
+        "files" => {
+            if let Ok(mut st) = db.prepare("SELECT id, name, COALESCE(text,'') FROM ai_project_files WHERE project_id=?1 AND world_id=?2") {
+                for (id, name, text) in st.query_map(params![pid, wid], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?))).map(|it| it.flatten().collect::<Vec<_>>()).unwrap_or_default() {
+                    out.push(("project_file", id.to_string(), name, text));
+                }
+            }
+        }
+        _ => {}
+    }
+    out
+}
+
+/// Which built-in groups the project's source policy lets in: the default (world + project files) all of them; world only: not the files; project files only: just the
+/// files; explicit sources only: none.
+fn policy_allows(db: &Connection, wid: i64, pid: i64, group: &str) -> bool {
+    let raw: String = db.query_row("SELECT COALESCE(instructions_json,'{}') FROM ai_projects WHERE id=?1 AND world_id=?2", params![pid, wid], |r| r.get(0)).unwrap_or_default();
+    let policy = serde_json::from_str::<Value>(&raw).ok().and_then(|v| v.get("source_policy").and_then(Value::as_str).map(str::to_string)).unwrap_or_default();
+    match policy.as_str() {
+        "explicit_sources" => false,
+        "world_only" => group != "files",
+        "project_files_only" => group == "files",
+        _ => true,
+    }
+}
+
+
 fn list_sources(db: &Connection, wid: i64, pid: i64) -> Value {
+    ensure_world_groups(db, wid, pid);
     let mut rows = Vec::new();
     let mut st = match db.prepare(
         "SELECT id FROM ai_project_sources
@@ -905,6 +1020,7 @@ fn split_pieces(text: &str, size: usize) -> Vec<(usize, String)> {
 /// Ranked retrieval: every included source is cut into pieces, each piece is scored by how many of the question's words it holds (a title match and a pin
 /// weigh in), and only each source's best pieces are returned — as `[S#]` citations — so a long source costs its relevant paragraphs, not its whole text.
 fn evidence(db: &Connection, wid: i64, pid: i64, query: &str, limit: usize) -> Value {
+    ensure_world_groups(db, wid, pid);
     let mut st = match db.prepare(
         "SELECT id, included, pinned, title, kind, ref, COALESCE(full_text,''), COALESCE(excerpt,'')
          FROM ai_project_sources WHERE project_id=?1 AND world_id=?2",
@@ -931,8 +1047,11 @@ fn evidence(db: &Connection, wid: i64, pid: i64, query: &str, limit: usize) -> V
     let now = now_secs();
     type Cand = (i64, i64, String, String, String, Vec<(usize, String, i64)>);
     let mut candidates: Vec<Cand> = Vec::new();
+    // the built-in world groups switched on, and the (kind, ref) of the sources added by hand (those are not searched twice)
+    let groups_on: Vec<String> = rows.iter().filter(|r| r.1 != 0 && r.4 == "world").map(|r| r.5.clone()).collect();
+    let explicit: std::collections::HashSet<(String, String)> = rows.iter().filter(|r| r.1 != 0 && r.4 != "world").map(|r| (r.4.clone(), r.5.clone())).collect();
     for (sid, included, pinned, title, kind, reference, full, excerpt) in rows {
-        if included == 0 {
+        if included == 0 || kind == "world" {
             continue;
         }
         let text = if full.is_empty() { excerpt } else { full };
@@ -980,7 +1099,44 @@ fn evidence(db: &Connection, wid: i64, pid: i64, query: &str, limit: usize) -> V
         top.sort_by_key(|p| p.0);
         candidates.push((score, sid, title, kind, reference, top));
     }
-    candidates.sort_by(|a, b| b.0.cmp(&a.0).then(a.1.cmp(&b.1)));
+    // the whole world, ranked by passage like any source (only when the question has words: with none there is nothing to rank by)
+    if !terms.is_empty() {
+        for group in groups_on.iter().filter(|g| policy_allows(db, wid, pid, g)) {
+            for (kind, id, title, text) in world_corpus(db, wid, pid, group) {
+                if explicit.contains(&(kind.to_string(), id.clone())) {
+                    continue;
+                }
+                let lower = text.to_lowercase();
+                let title_lower = title.to_lowercase();
+                if !terms.iter().any(|t| lower.contains(t.as_str()) || title_lower.contains(t.as_str())) {
+                    continue;
+                }
+                let title_hits = terms.iter().filter(|t| title_lower.contains(t.as_str())).count() as i64;
+                let scored: Vec<(usize, String, i64)> = split_pieces(&clean(&text, 12000), 1200)
+                    .into_iter()
+                    .map(|(start, piece)| {
+                        let pl = piece.to_lowercase();
+                        let sc: i64 = terms.iter().map(|t| pl.matches(t.as_str()).count().min(3) as i64 * 10).sum();
+                        (start, piece, sc)
+                    })
+                    .collect();
+                let best = scored.iter().map(|p| p.2).max().unwrap_or(0);
+                let score = best + title_hits * 15;
+                if score <= 0 {
+                    continue;
+                }
+                let mut ranked = scored.clone();
+                ranked.sort_by(|a, b| b.2.cmp(&a.2).then(a.0.cmp(&b.0)));
+                let mut top: Vec<(usize, String, i64)> = ranked.into_iter().filter(|p| p.2 > 0).take(2).collect();
+                if top.is_empty() {
+                    top = scored.into_iter().take(1).collect();
+                }
+                top.sort_by_key(|p| p.0);
+                candidates.push((score, 0, title, kind.to_string(), id, top));
+            }
+        }
+    }
+    candidates.sort_by(|a, b| b.0.cmp(&a.0).then(a.1.cmp(&b.1)).then(a.4.cmp(&b.4)));
     let mut matches = Vec::new();
     let mut citations = Vec::new();
     for (n, (score, sid, title, kind, reference, pieces)) in candidates.into_iter().take(limit).enumerate() {
@@ -1497,7 +1653,7 @@ fn blocking(
             });
             let sort: i64 = db
                 .query_row(
-                    "SELECT COALESCE(MAX(sort),0)+1 FROM ai_project_sources WHERE project_id=?1",
+                    "SELECT COALESCE(MAX(sort),0)+1 FROM ai_project_sources WHERE project_id=?1 AND kind<>'world'",
                     [pid],
                     |r| r.get(0),
                 )
@@ -2634,6 +2790,10 @@ fn blocking(
         Route::Delete(pid, sid) => {
             if !project_exists(&db, wid, pid) {
                 return detail(StatusCode::NOT_FOUND, "No such project in this world");
+            }
+            let builtin: bool = db.query_row("SELECT kind='world' FROM ai_project_sources WHERE id=?1 AND project_id=?2 AND world_id=?3", params![sid, pid, wid], |r| r.get(0)).unwrap_or(false);
+            if builtin {
+                return detail(StatusCode::BAD_REQUEST, "The built-in world sources can be switched off (Exclude), not removed");
             }
             let _ = db.execute(
                 "DELETE FROM ai_project_sources WHERE id=?1 AND project_id=?2 AND world_id=?3",

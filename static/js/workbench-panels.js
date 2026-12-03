@@ -54,7 +54,15 @@ function renderProjectSources() {
     const del = document.createElement('button');
     del.type = 'button'; del.className = 'session-del'; del.textContent = '✕'; del.title = 'Remove source';
     del.onclick = () => deleteProjectSource(s.id);
-    row.append(text, pin, include, refresh, del); list.appendChild(row);
+    if (s.kind === 'world') {
+      // built-in: the whole world, searched live — only the switch applies
+      text.textContent = '🌐 ' + s.title + (s.included ? '' : ' — off');
+      text.style.opacity = s.included ? '1' : '.55';
+      row.append(text, include);
+    } else {
+      row.append(text, pin, include, refresh, del);
+    }
+    list.appendChild(row);
   });
 }
 
