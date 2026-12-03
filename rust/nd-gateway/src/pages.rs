@@ -2245,6 +2245,21 @@ pub fn characters_list(pages: &Pages, cfg: &Config, uri: &Uri, headers: &HeaderM
 const AI_GROUNDING: &str = "When asked whether something already exists in this world's rules or lore (a trait, an item, a price, a named NPC, a fact), answer only from what the retrieved world lore/Rules text actually says — never invent specific names, numbers, or details to fill a gap. If it isn't covered, say so plainly rather than presenting an invented answer as fact, and offer to help create it instead. When the retrieved text includes a markdown table relevant to the question, that table IS the answer: list its actual named rows verbatim (item names, prices, stats) rather than summarizing them into categories or ranges from surrounding overview prose — an overview paragraph is a summary of the table, not a substitute for it. If a table excerpt says more rows were truncated, list every row you were given and say the list continues in the full Rules text rather than treating the partial list as complete.";
 const AI_TABLES: &str = "When the provided lore or Rules text contains a table and the question asks to list, enumerate, or compare its entries, reproduce ALL of its rows in your answer — as a markdown table or a complete list. Never answer with a summary, a few examples, or 'the list includes...'. Mention missing rows only if the provided text itself is visibly cut off mid-table.";
 
+/// The World Workbench: its own page (projects, sources, agent, drafts, audits, reports). GM only; the panels talk to /api/ai/projects/....
+pub fn workbench_page(pages: &Pages, cfg: &Config, uri: &Uri, headers: &HeaderMap) -> Option<Response<Body>> {
+    let db = crate::writes::open(cfg)?;
+    let now = SystemTime::now().duration_since(UNIX_EPOCH).ok()?.as_secs();
+    let p = crate::layout::build(&db, cfg, "GET", uri, headers, now)?;
+    if !p.is_gm {
+        return Some(crate::idpages::refusal(403));
+    }
+    let world = p.world.clone();
+    if !section_ok(&p, world.as_ref(), "ai")? {
+        return Some(crate::idpages::refusal(403));
+    }
+    render_with(pages, "workbench.html", p.ctx, headers)
+}
+
 /// `GET /ai` (app/main.py `ai_chat_page`): the GM's AI chat, its system prompt built from the world's entity counts and the
 /// GM-authored instructions
 pub fn ai_page(pages: &Pages, cfg: &Config, uri: &Uri, headers: &HeaderMap) -> Option<Response<Body>> {

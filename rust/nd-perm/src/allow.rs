@@ -161,7 +161,7 @@ pub fn is_player_safe(method: &str, path: &str) -> bool {
     if matches!(
         path,
         "/facts" | "/facts/fragment" | "/images" | "/import" | "/tools/bulk-edit" | "/background-jobs" | "/export" | "/dreamlands" | "/king-in-yellow"
-            | "/ai" | "/imagestudio" | "/editor" | "/tools/code-assist"
+            | "/ai" | "/workbench" | "/imagestudio" | "/editor" | "/tools/code-assist"
     ) {
         return true;
     }

@@ -1,0 +1,27 @@
+.wb-page{display:grid;grid-template-columns:230px minmax(0,1fr);gap:1rem;padding:1rem 1.2rem;align-items:start}
+.wb-side{background:var(--bg2);border:1px solid var(--border);border-radius:8px;padding:.75rem;position:sticky;top:.5rem}
+.wb-side h2{font-size:.8rem;text-transform:uppercase;letter-spacing:.06em;color:var(--text-dim);margin:.2rem 0 .5rem}
+.wb-proj{display:block;width:100%;text-align:left;background:transparent;border:1px solid transparent;color:var(--text);border-radius:5px;padding:.4rem .5rem;margin:.1rem 0;cursor:pointer;font:inherit;font-size:.85rem}
+.wb-proj:hover{background:var(--bg3)}
+.wb-proj.active{border-color:var(--neon);color:var(--neon)}
+.wb-main{background:var(--bg2);border:1px solid var(--border);border-radius:8px;padding:1rem 1.2rem;min-width:0}
+.wb-head{display:flex;align-items:baseline;gap:.75rem;flex-wrap:wrap}
+.wb-head h1{font-size:1.2rem;margin:0}
+.wb-sub{color:var(--text-dim);font-size:.82rem}
+.wb-input{width:100%;box-sizing:border-box;background:var(--bg);border:1px solid var(--border);color:var(--text);border-radius:4px;padding:.45rem;margin-bottom:.5rem;font:inherit;font-size:.85rem}
+.wb-grid2{display:grid;grid-template-columns:1fr 1fr;gap:.45rem}
+.wb-grid2 .wb-input{margin-bottom:0}
+/* the panels were sized for a dialog: on their own page they get the room */
+.wb-main [data-wb-section] [id$="-list"]{max-height:65vh!important}
+.wb-main #project-workbench-tabs{position:sticky;top:0;background:var(--bg2);padding:.4rem 0;z-index:2;border-bottom:1px solid var(--border)}
+.wb-main #project-workbench-tabs button{margin:0}
+.wb-empty{text-align:center;padding:3rem 1rem;color:var(--text-dim)}
+@media (max-width:760px){
+  .wb-page{grid-template-columns:1fr;padding:.6rem}
+  .wb-side{position:static}
+  .wb-grid2{grid-template-columns:1fr}
+  .wb-main button{min-height:44px}
+}
+/* ai-chat.css makes .new-chat-btn a full-width block (sidebar style): the tabs and action buttons here sit inline */
+.wb-main .new-chat-btn,.wb-main .save-chat-btn{width:auto;display:inline-block;padding:.4rem .9rem}
+

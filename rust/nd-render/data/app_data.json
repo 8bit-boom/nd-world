@@ -46844,7 +46844,7 @@
    "condition": null,
    "exact": true,
    "gm_only": true,
-   "href": "/ai?workbench=1",
+   "href": "/workbench",
    "icon": "🧭",
    "id": "workbench",
    "label": "World Workbench",

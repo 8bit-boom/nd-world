@@ -278,14 +278,19 @@ async fn the_workbench_has_a_nav_entry_a_sidebar_button_and_a_reports_tab() {
             (status, String::from_utf8_lossy(&to_bytes(resp.into_body(), 8 << 20).await.unwrap()).to_string())
         }
     };
-    let (s, page) = get("/ai").await;
+    let (s, page) = get("/workbench").await;
+    assert_eq!(s, StatusCode::OK, "the Workbench has its own page");
+    for needle in ["project-source-list", "data-wb-panel=\"agent\"", "data-wb-panel=\"reports\"", "data-wb-panel=\"project\"", "project-change-list", "/static/js/workbench.js"] {
+        assert!(page.contains(needle), "the page holds {needle}");
+    }
+    // the chat page keeps its sidebar button, and points at the page instead of holding the panels
+    let (s, chat) = get("/ai").await;
     assert_eq!(s, StatusCode::OK);
-    assert!(page.contains("/ai?workbench=1"), "the top navigation links to the Workbench");
-    assert!(page.contains("onclick=\"openWorkbench()\""), "the AI sidebar has the Workbench button");
-    assert!(page.contains("data-wb-panel=\"reports\"") && page.contains("project-report-list"), "reports can be read in the Workbench");
+    assert!(chat.contains("onclick=\"openWorkbench()\"") && chat.contains("project-workbench-href"));
+    assert!(!chat.contains("project-report-list"), "the panels moved to the Workbench page");
     let (s, home) = get("/quests").await;
     assert_eq!(s, StatusCode::OK);
-    assert!(home.contains("/ai?workbench=1"), "the entry is on every page, not only /ai");
+    assert!(home.contains("/workbench"), "the entry is on every page, not only /ai");
 }
 
 #[tokio::test]

@@ -1,0 +1,27 @@
+{% extends "base.html" %}
+{% block title %}World Workbench — {{ world.name if world else 'N&D World' }}{% endblock %}
+{% block content %}
+<link rel="stylesheet" href="/static/css/ai-chat.css">
+<link rel="stylesheet" href="/static/css/workbench.css?v={{ asset_v('css/workbench.css') }}">
+<div class="wb-page">
+  <aside class="wb-side" aria-label="Workbench projects">
+    <h2>Projects</h2>
+    <div id="wb-project-list"></div>
+    <button type="button" class="new-chat-btn" style="margin-top:.6rem;width:100%" onclick="wbNewProject()">+ New project</button>
+    <div style="margin-top:.9rem;font-size:.78rem"><a id="wb-chat-link" href="/ai" style="color:var(--neon)">💬 Back to AI Chat</a></div>
+  </aside>
+  <main class="wb-main">
+    <div class="wb-head"><h1>🧭 World Workbench</h1><span class="wb-sub" id="wb-title"></span><span class="wb-sub">{{ world.name if world else '' }}</span></div>
+    <div class="wb-sub" style="margin:.3rem 0 .6rem">Work on {{ world.name if world else 'your world' }} with sources you choose: the AI reads cited evidence, an agent can look things up and stage drafts, and nothing changes until you apply it.</div>
+    <div id="wb-empty" class="wb-empty" style="display:none">
+      <p>A project is a workspace: its sources, drafts, audits and reports.</p>
+      <button type="button" class="save-chat-btn" onclick="wbNewProject()">Create your first project</button>
+    </div>
+    <div id="wb-work" style="display:none">
+{% include "workbench/_panels.html" %}
+    </div>
+  </main>
+</div>
+<script src="/static/js/workbench-panels.js?v={{ asset_v('js/workbench-panels.js') }}"></script>
+<script src="/static/js/workbench.js?v={{ asset_v('js/workbench.js') }}"></script>
+{% endblock %}

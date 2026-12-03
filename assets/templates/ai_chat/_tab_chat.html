@@ -285,79 +285,9 @@
         <option value="player_safe">Generate player-safe draft</option>
       </select>
     </div>
-    <div id="project-workbench-tabs" style="display:none;gap:.35rem;flex-wrap:wrap;margin:.75rem 0" role="tablist" aria-label="World Workbench panels">
-      <button type="button" class="new-chat-btn" data-wb-panel="sources" onclick="showProjectWorkbenchPanel('sources')">Sources</button>
-      <button type="button" class="new-chat-btn" data-wb-panel="plan" onclick="showProjectWorkbenchPanel('plan')">Plan & Jobs</button>
-      <button type="button" class="new-chat-btn" data-wb-panel="changes" onclick="showProjectWorkbenchPanel('changes')">Drafts & Changes</button>
-      <button type="button" class="new-chat-btn" data-wb-panel="media" onclick="showProjectWorkbenchPanel('media')">Media</button>
-      <button type="button" class="new-chat-btn" data-wb-panel="audit" onclick="showProjectWorkbenchPanel('audit')">Audit</button>
-      <button type="button" class="new-chat-btn" data-wb-panel="reports" onclick="showProjectWorkbenchPanel('reports')">Reports</button>
-    </div>
-    <div id="project-source-editor" data-wb-section="sources" style="display:none;margin-top:.75rem">
-      <div class="ai-section-label">Evidence sources</div>
-      <div id="project-source-list" style="display:flex;flex-direction:column;gap:.35rem;max-height:180px;overflow:auto;margin:.35rem 0"></div>
-      <div style="display:grid;grid-template-columns:7.5rem 1fr;gap:.35rem">
-        <select id="project-source-kind" style="background:var(--bg);border:1px solid var(--border);color:var(--text);border-radius:4px;padding:.35rem">
-          <option value="entity">Entity</option>
-          <option value="quest">Quest</option>
-          <option value="fact">Fact</option>
-          <option value="session">Session</option>
-          <option value="rule">World rules</option>
-          <option value="project_file">Project file</option>
-          <option value="web">Web</option>
-        </select>
-        <input id="project-source-ref" placeholder="ID or web address" maxlength="300"
-               style="box-sizing:border-box;background:var(--bg);border:1px solid var(--border);color:var(--text);border-radius:4px;padding:.35rem">
-      </div>
-      <button type="button" class="new-chat-btn" style="margin:.35rem 0 0" onclick="addProjectSource()">+ Add evidence source</button>
-      <button type="button" class="new-chat-btn" style="margin:.35rem 0 0" onclick="retrieveProjectEvidence()">Retrieve evidence</button>
-      <div id="project-evidence-list" style="font-size:.76rem;color:var(--text-dim);max-height:140px;overflow:auto"></div>
-    </div>
-    <div id="project-playbook-editor" data-wb-section="plan" style="display:none;margin-top:.75rem">
-      <div class="ai-section-label">World Workbench playbooks</div>
-      <div style="display:flex;gap:.35rem;flex-wrap:wrap;margin:.35rem 0">
-        <button type="button" class="new-chat-btn" style="margin:0" onclick="runProjectPlaybook('prepare_session')">Prepare session</button>
-        <button type="button" class="new-chat-btn" style="margin:0" onclick="runProjectPlaybook('continuity_sweep')">Continuity sweep</button>
-        <button type="button" class="new-chat-btn" style="margin:0" onclick="runProjectPlaybook('lore_import')">Lore import</button>
-        <button type="button" class="new-chat-btn" style="margin:0" onclick="runProjectPlaybook('rules_audit')">Rules audit</button>
-        <button type="button" class="new-chat-btn" style="margin:0" onclick="runProjectPlaybook('deep_research')">Deep research</button>
-        <button type="button" class="new-chat-btn" style="margin:0" onclick="runProjectPlaybook('new_campaign')">New campaign</button>
-        <button type="button" class="new-chat-btn" style="margin:0" onclick="createProjectAgentPlan()">Create bounded plan</button>
-      </div>
-      <div id="project-job-list" style="font-size:.76rem;color:var(--text-dim);max-height:120px;overflow:auto"></div>
-      <div id="project-plan-box" style="display:none;font-size:.76rem;color:var(--text-dim);margin-top:.5rem"></div>
-    </div>
-    <div id="project-change-editor" data-wb-section="changes" style="display:none;margin-top:.75rem">
-      <div class="ai-section-label">Staged world changes</div>
-      <div id="project-change-list" style="font-size:.76rem;color:var(--text-dim);max-height:150px;overflow:auto"></div>
-    </div>
-    <div id="project-report-editor" data-wb-section="reports" style="display:none;margin-top:.75rem">
-      <div class="ai-section-label">Reports</div>
-      <div style="font-size:.74rem;color:var(--text-dim);margin:.2rem 0">What the plans, agent runs and audits produced. Nothing here changes the world; drafts are applied from Drafts &amp; Changes.</div>
-      <div id="project-report-list" style="font-size:.78rem;display:flex;flex-direction:column;gap:.35rem;max-height:340px;overflow:auto"></div>
-    </div>
-    <div id="project-audit-editor" data-wb-section="audit" style="display:none;margin-top:.75rem">
-      <div class="ai-section-label">Audit</div>
-      <button type="button" class="new-chat-btn" style="margin:.25rem 0" onclick="runProjectAudit()">Run continuity audit</button>
-      <button type="button" class="new-chat-btn" style="margin:.25rem 0" onclick="runProjectDeepAudit()" title="Also reads the world's text in pieces for contradictions (timeline, factions, rules). Runs in the background; nothing is changed.">Deep audit (model reads the world)</button>
-      <div id="project-audit-list" style="font-size:.76rem;color:var(--text-dim);max-height:160px;overflow:auto"></div>
-      <div class="ai-section-label" style="margin-top:.5rem">Agent</div>
-      <textarea id="project-agent-goal" rows="2" placeholder="Goal, e.g. “Find everything the world says about the Iron Guild and draft a missing leader”" style="width:100%;background:var(--bg);border:1px solid var(--border);color:var(--text);border-radius:4px;padding:.35rem;font-size:.78rem"></textarea>
-      <button type="button" class="new-chat-btn" style="margin:.25rem 0" onclick="runProjectAgent()" title="The model looks things up with read tools and can only stage drafts for you to review. Bounded steps; cancel from the job list.">Run agent</button>
-      <div id="project-agent-status" style="font-size:.76rem;color:var(--text-dim)"></div>
-    </div>
-    <div id="project-schedule-editor" data-wb-section="audit" style="display:none;margin-top:.75rem">
-      <div class="ai-section-label">Scheduled maintenance</div>
-      <div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:.45rem">
-        <label style="font-size:.76rem"><input id="project-schedule-enabled" type="checkbox"> Enabled</label>
-        <select id="project-schedule-mode" style="background:var(--bg);border:1px solid var(--border);color:var(--text);border-radius:4px;padding:.35rem"><option value="refresh">Refresh sources</option><option value="audit">Run audit</option></select>
-        <input id="project-schedule-hours" type="number" min="1" max="168" value="24" aria-label="Schedule interval hours" style="box-sizing:border-box;background:var(--bg);border:1px solid var(--border);color:var(--text);border-radius:4px;padding:.35rem">
-      </div>
-      <button type="button" class="new-chat-btn" style="margin:.35rem 0 0" onclick="saveProjectSchedule()">Save schedule</button>
-    </div>
-    <div id="project-media-editor" data-wb-section="media" style="display:none;margin-top:.75rem">
-      <div class="ai-section-label">Media artifacts</div>
-      <div id="project-media-list" style="font-size:.76rem;color:var(--text-dim);max-height:150px;overflow:auto"></div>
+    <div id="project-workbench-link" style="display:none;margin:.75rem 0;font-size:.82rem">
+      <a id="project-workbench-href" href="/workbench" style="color:var(--neon)">🧭 Open this project in the World Workbench →</a>
+      <span style="color:var(--text-dim)"> (sources, agent, drafts, audits and reports have their own page now)</span>
     </div>
     <div style="display:flex;gap:.5rem;justify-content:flex-end;margin-top:.75rem">
       <button class="new-chat-btn" style="margin:0" onclick="closeProjectDialog()">Cancel</button>
