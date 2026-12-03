@@ -669,9 +669,23 @@ async function _projectSourcesContext(signal) {
       return '';
     }
   }
-  const selected = (_projectSourcesCache.sources || []).filter((s) => s.included);
+  // Pinned sources first, then the rest; each as much of its text as fits (a source's full text, not just the card's excerpt), all within one budget so a
+  // project with many sources cannot swamp the model's context.
+  const PER_SOURCE = 3500, BUDGET = 20000;
+  const selected = (_projectSourcesCache.sources || []).filter((s) => s.included).sort((a, b) => (b.pinned ? 1 : 0) - (a.pinned ? 1 : 0));
   if (!selected.length) return '';
-  const parts = selected.map((s) => '### [' + s.kind + '] ' + s.title + '\n' + (s.excerpt || '(no excerpt available)'));
+  let used = 0, left = 0;
+  const parts = [];
+  selected.forEach((s) => {
+    const text = (s.full_text || s.excerpt || '').trim();
+    const head = '### [' + s.kind + '] ' + s.title + '\n';
+    const room = Math.min(PER_SOURCE, BUDGET - used - head.length);
+    if (room < 200) { left++; return; }
+    const body = text ? (text.length > room ? text.slice(0, room) + '…' : text) : '(no text available)';
+    used += head.length + body.length;
+    parts.push(head + body);
+  });
+  if (left) parts.push('(' + left + ' more included source' + (left > 1 ? 's' : '') + ' did not fit; pin the ones that matter most)');
   return '\n\nPinned world evidence sources (cite [S1], [S2], etc. when used):\n\n' + parts.map((text, i) => '[S' + (i + 1) + '] ' + text).join('\n\n');
 }
 
