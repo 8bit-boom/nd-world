@@ -18,6 +18,7 @@ use crate::direct_interactions as di;
 use crate::writes;
 
 mod agent;
+mod web;
 
 enum Route {
     List(i64),
@@ -26,6 +27,7 @@ enum Route {
     Delete(i64, i64),
     Retrieve(i64),
     ListArtifacts(i64),
+    DeleteArtifact(i64, i64),
     AddArtifact(i64),
     Audit(i64),
     DeepAudit(i64),
@@ -72,6 +74,7 @@ fn parse_route(method: &Method, path: &str) -> Option<Route> {
         ("POST", [pid, "player-evidence-preview"]) => Some(Route::PlayerEvidencePreview(num(pid)?)),
         ("GET", [pid, "artifacts"]) => Some(Route::ListArtifacts(num(pid)?)),
         ("POST", [pid, "artifacts"]) => Some(Route::AddArtifact(num(pid)?)),
+        ("POST", [pid, "artifacts", aid, "delete"]) => Some(Route::DeleteArtifact(num(pid)?, num(aid)?)),
         ("POST", [pid, "audit"]) => Some(Route::Audit(num(pid)?)),
         ("POST", [pid, "audit", "deep"]) => Some(Route::DeepAudit(num(pid)?)),
         ("POST", [pid, "agent"]) => Some(Route::Agent(num(pid)?)),
@@ -152,6 +155,9 @@ pub fn run_due_schedules(cfg: &Config) {
                 if let Some(row) = source_row(&db, wid, pid, sid) {
                     let kind = row["kind"].as_str().unwrap_or("");
                     let reference = row["ref"].as_str().unwrap_or("");
+                    if kind == "web" {
+                        continue; // the schedule thread has no network access: a web source keeps the text it has until refreshed by hand
+                    }
                     if let Some((title, _resolved_kind, excerpt)) =
                         resolve_source(&db, wid, kind, reference)
                     {
@@ -512,18 +518,18 @@ fn resolve_source(
             .flatten()
             .map(|(title, text)| (title, "project_file".to_string(), clean(&text, 1200)))
         }
-        "web" => Some((
-            clean(
-                if reference.is_empty() {
-                    "Web source"
-                } else {
-                    reference
-                },
-                256,
-            ),
-            "web".to_string(),
-            String::new(),
-        )),
+        "web" => {
+            let url = reference.trim();
+            let label = clean(if reference.is_empty() { "Web source" } else { reference }, 256);
+            if !(url.starts_with("http://") || url.starts_with("https://")) {
+                return Some((label, "web".to_string(), String::new()));
+            }
+            // the page's text is fetched now (public pages only); a failure is shown on the card instead of an empty source
+            match web::fetch_cached(url) {
+                Ok(page) => Some((clean(if page.title.is_empty() { url } else { &page.title }, 256), "web".to_string(), clean(&page.text, 1200))),
+                Err(e) => Some((label, "web".to_string(), format!("Could not fetch this page: {e}"))),
+            }
+        }
         _ => None,
     }
 }
@@ -531,6 +537,9 @@ fn resolve_source(
 /// What a source says, in full, for the AI to search and cite: an entity's summary AND body, a quest's summary and body, a session's recap, the world's rules, a
 /// project file's text - up to 12,000 characters (the excerpt on the card stays short). GM text: the project is the GM's; the player view is its own preview.
 fn full_text_for(db: &Connection, wid: i64, kind: &str, reference: &str) -> Option<String> {
+    if kind == "web" {
+        return web::fetch_cached(reference.trim()).ok().map(|p| clean(&p.text, 12000));
+    }
     let id = reference.parse::<i64>().unwrap_or(0);
     let one = |sql: &str, p: &[&dyn rusqlite::ToSql]| -> Option<Vec<String>> {
         db.query_row(sql, p, |r| {
@@ -771,6 +780,8 @@ fn list_media(db: &Connection, wid: i64, pid: i64) -> Value {
     json!({"ok": true, "media": out})
 }
 
+/// What one player could be shown: the entities visible to players or shared with this player (`entity_player_access`), the quests and facts marked visible to
+/// players, each with the hiding blocks stripped for this viewer — ranked by passages like `evidence`, with labels `[P1]`... that match the order returned.
 fn player_evidence_preview(
     db: &Connection,
     wid: i64,
@@ -778,76 +789,74 @@ fn player_evidence_preview(
     player_id: i64,
     limit: usize,
 ) -> Value {
-    let terms: Vec<String> = query
-        .to_lowercase()
-        .split_whitespace()
-        .filter(|w| w.chars().count() >= 2)
-        .map(str::to_string)
-        .collect();
-    let mut st = match db.prepare(
-        "SELECT id,name,COALESCE(summary,''),COALESCE(body,'')
-         FROM entities
-         WHERE world_id=?1 AND COALESCE(visible_to_players,1)=1",
+    let terms = query_terms(query);
+    // (kind, id, title, text)
+    let mut items: Vec<(&str, i64, String, String)> = Vec::new();
+    if let Ok(mut st) = db.prepare(
+        "SELECT id,name,COALESCE(summary,''),COALESCE(body,'') FROM entities
+         WHERE world_id=?1 AND (visible_to_players IS NOT 0 OR id IN (SELECT entity_id FROM entity_player_access WHERE user_id=?2))",
     ) {
-        Ok(st) => st,
-        Err(_) => return json!({"ok":true,"matches":[],"citations":[]}),
-    };
-    let rows = st
-        .query_map(params![wid], |r| {
-            Ok((
-                r.get::<_, i64>(0)?,
-                r.get::<_, String>(1)?,
-                r.get::<_, String>(2)?,
-                r.get::<_, String>(3)?,
-            ))
-        })
-        .and_then(|it| it.collect::<Result<Vec<_>, _>>())
-        .unwrap_or_default();
-    let mut matches = Vec::new();
-    for (id, title, summary, body) in rows {
-        let Some(stripped) = nd_perm::gmonly::strip_gm_only(
-            &format!("{summary}\n\n{body}"),
-            Some(player_id),
-            nd_render::now_minute(),
-        ) else {
-            continue;
-        };
-        let text = stripped.trim();
+        for (id, name, sum, body) in st.query_map(params![wid, player_id], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?, r.get::<_, String>(3)?)))
+            .map(|it| it.flatten().collect::<Vec<_>>()).unwrap_or_default() {
+            items.push(("entity", id, name, format!("{sum}\n\n{body}")));
+        }
+    }
+    if let Ok(mut st) = db.prepare("SELECT id,title,COALESCE(summary,''),COALESCE(body,'') FROM quests WHERE world_id=?1 AND visible_to_players IS NOT 0") {
+        for (id, title, sum, body) in st.query_map(params![wid], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?, r.get::<_, String>(3)?)))
+            .map(|it| it.flatten().collect::<Vec<_>>()).unwrap_or_default() {
+            items.push(("quest", id, title, format!("{sum}\n\n{body}")));
+        }
+    }
+    if let Ok(mut st) = db.prepare("SELECT id,content FROM facts WHERE world_id=?1 AND visible_to_players IS NOT 0") {
+        for (id, content) in st.query_map(params![wid], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?))).map(|it| it.flatten().collect::<Vec<_>>()).unwrap_or_default() {
+            items.push(("fact", id, format!("Fact #{id}"), content));
+        }
+    }
+    let now = nd_render::now_minute();
+    let mut ranked: Vec<(i64, &str, i64, String, String)> = Vec::new();
+    for (kind, id, title, raw) in items {
+        // what the player's own view would show: hiding blocks removed for this viewer (None = the text cannot be filtered safely, so it is not shown)
+        let Some(stripped) = nd_perm::gmonly::strip_gm_only(&raw, Some(player_id), now) else { continue };
+        let text = clean(stripped.trim(), 12000);
         if text.is_empty() {
             continue;
         }
-        let lower = text.to_lowercase();
-        let score = terms
-            .iter()
-            .filter(|term| lower.contains(term.as_str()))
-            .count();
-        if !terms.is_empty() && score == 0 {
+        let title_lower = title.to_lowercase();
+        let title_hits = terms.iter().filter(|t| title_lower.contains(t.as_str())).count() as i64;
+        let mut pieces: Vec<(usize, String, i64)> = split_pieces(&text, 1200)
+            .into_iter()
+            .map(|(start, piece)| {
+                let lower = piece.to_lowercase();
+                let s: i64 = terms.iter().map(|t| lower.matches(t.as_str()).count().min(3) as i64 * 10).sum();
+                (start, piece, s)
+            })
+            .collect();
+        if terms.is_empty() {
+            pieces.truncate(1);
+            ranked.push((1, kind, id, title, pieces.iter().map(|p| p.1.trim().to_string()).collect::<Vec<_>>().join("\n\n")));
             continue;
         }
-        matches.push(json!({
-            "citation": format!("P{}",matches.len()+1),
-            "source_id": id,
-            "title": title,
-            "score": score,
-            "excerpt": clean(text,1200),
-            "why": "Matched player-visible entity text"
-        }));
+        let best = pieces.iter().map(|p| p.2).max().unwrap_or(0);
+        let score = best + title_hits * 15;
+        if score <= 0 {
+            continue;
+        }
+        pieces.sort_by(|a, b| b.2.cmp(&a.2).then(a.0.cmp(&b.0)));
+        let mut top: Vec<(usize, String, i64)> = pieces.into_iter().filter(|p| p.2 > 0).take(2).collect();
+        top.sort_by_key(|p| p.0);
+        let excerpt = top.iter().map(|(start, t, _)| if *start > 0 { format!("…{}", t.trim()) } else { t.trim().to_string() }).collect::<Vec<_>>().join("\n\n");
+        ranked.push((score, kind, id, title, excerpt));
     }
-    matches.sort_by(|a, b| b["score"].as_u64().cmp(&a["score"].as_u64()));
-    matches.truncate(limit);
-    let citations = matches
-        .iter()
-        .enumerate()
-        .map(|(n, m)| {
-            json!({
-                "id": format!("P{}",n+1),
-                "source_id": m["source_id"],
-                "title": m["title"],
-                "excerpt": m["excerpt"],
-            })
-        })
-        .collect::<Vec<_>>();
-    json!({"ok":true,"query":query,"matches":matches,"citations":citations})
+    ranked.sort_by(|a, b| b.0.cmp(&a.0).then(a.2.cmp(&b.2)));
+    ranked.truncate(limit);
+    let mut matches = Vec::new();
+    let mut citations = Vec::new();
+    for (n, (score, kind, id, title, excerpt)) in ranked.into_iter().enumerate() {
+        let cid = format!("P{}", n + 1);
+        matches.push(json!({"citation":cid,"kind":kind,"source_id":id,"title":title,"score":score,"excerpt":excerpt,"why":"Matched text this player may see"}));
+        citations.push(json!({"id":cid,"kind":kind,"source_id":id,"title":title,"excerpt":excerpt}));
+    }
+    json!({"ok":true,"query":query,"player_id":player_id,"matches":matches,"citations":citations})
 }
 
 /// The query's words: lower-case, at least two characters, punctuation stripped, no repeats.
@@ -1349,6 +1358,17 @@ fn blocking(
                 .unwrap_or(8)
                 .clamp(1, 20) as usize;
             reply(StatusCode::OK, &evidence(&db, wid, pid, &query, limit))
+        }
+        Route::DeleteArtifact(pid, aid) => {
+            if !project_exists(&db, wid, pid) {
+                return detail(StatusCode::NOT_FOUND, "No such project in this world");
+            }
+            // a report only: staged changes it mentions are separate rows and stay
+            let n = db.execute("DELETE FROM ai_project_artifacts WHERE id=?1 AND project_id=?2 AND world_id=?3", params![aid, pid, wid]).unwrap_or(0);
+            if n == 0 {
+                return detail(StatusCode::NOT_FOUND, "No such report in this project");
+            }
+            reply(StatusCode::OK, &artifact_row(&db, wid, pid))
         }
         Route::ListArtifacts(pid) => {
             if !project_exists(&db, wid, pid) {
@@ -2211,15 +2231,11 @@ fn blocking(
                 ],
             };
             let plan_text = nd_render::py_dumps_compact(&Value::Array(plan.clone()));
-            let source_context: String = db.prepare_cached(
-                "SELECT title, excerpt FROM ai_project_sources WHERE project_id=?1 AND world_id=?2 AND included=1 ORDER BY pinned DESC, sort, id",
-            ).and_then(|mut st| {
-                let rows = st.query_map(params![pid,wid], |r| Ok((r.get::<_,String>(0)?,r.get::<_,String>(1)?))).ok();
-                let mut parts=Vec::new();
-                if let Some(rows)=rows {
-                    for row in rows.flatten() { parts.push(format!("{}:\n{}",row.0,row.1)); }
-                }
-                Ok::<_, rusqlite::Error>(parts.join("\n\n"))
+            // the evidence the playbook reads: the project's included sources ranked against its notes (pinned first), as cited passages - not every source's card text
+            let notes: String = db.query_row("SELECT COALESCE(notes,'') FROM ai_projects WHERE id=?1 AND world_id=?2", params![pid, wid], |r| r.get(0)).unwrap_or_default();
+            let ev = evidence(&db, wid, pid, &clean(&notes, 300), 8);
+            let source_context: String = ev["citations"].as_array().map(|c| {
+                c.iter().map(|x| format!("[{}] {}:\n{}", x["id"].as_str().unwrap_or(""), x["title"].as_str().unwrap_or(""), x["excerpt"].as_str().unwrap_or(""))).collect::<Vec<_>>().join("\n\n")
             }).unwrap_or_default();
             let system = format!(
                 "You are the nd-world World Workbench {}. Produce a practical, evidence-grounded, GM-reviewable plan. Mark unsupported claims as inference or unknown. Never invent canon beyond the evidence. Keep GM-only and player-visible content separated.",

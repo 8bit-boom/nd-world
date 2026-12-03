@@ -491,6 +491,14 @@ async function loadProjectReports(pid) {
     const when = a.created_at ? new Date(a.created_at * 1000).toLocaleString() : '';
     sum.textContent = '[' + a.kind + '] ' + a.title + (when ? ' — ' + when : '');
     det.appendChild(sum);
+    const del = document.createElement('button');
+    del.type = 'button'; del.className = 'new-chat-btn'; del.style.cssText = 'margin:.3rem 0;float:right'; del.textContent = 'Delete report';
+    del.onclick = async () => {
+      if (!confirm('Delete this report? Drafts it staged stay in Drafts & Changes.')) return;
+      await fetch('/api/ai/projects/' + pid + '/artifacts/' + a.id + '/delete', { method: 'POST', credentials: 'same-origin' });
+      loadProjectReports(pid);
+    };
+    det.appendChild(del);
     let findings = null;
     if (a.kind === 'audit') { try { findings = JSON.parse(a.body); } catch (_) {} }
     if (Array.isArray(findings)) {

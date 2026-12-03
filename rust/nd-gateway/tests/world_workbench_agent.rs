@@ -287,3 +287,57 @@ async fn the_workbench_has_a_nav_entry_a_sidebar_button_and_a_reports_tab() {
     assert_eq!(s, StatusCode::OK);
     assert!(home.contains("/ai?workbench=1"), "the entry is on every page, not only /ai");
 }
+
+#[tokio::test]
+async fn the_player_preview_follows_shares_quests_facts_and_hiding_blocks() {
+    let r = rig("preview", vec![]).await;
+    let db = r.db();
+    // a player of world 1
+    db.execute("INSERT INTO users (id, email, password_hash, display_name, is_gm, session_version, totp_enabled) VALUES (77, 'p77@example.test', 'x', 'P77', 0, 0, 0)", []).unwrap();
+    db.execute("INSERT INTO world_memberships (world_id, user_id, role) VALUES (1, 77, 'player')", []).unwrap();
+    let member: i64 = db.query_row("SELECT COUNT(*) FROM world_memberships WHERE user_id=77", [], |x| x.get(0)).unwrap();
+    assert_eq!(member, 1, "test player exists");
+    let ins = |id: i64, name: &str, body: &str, vis: i64| {
+        db.execute("INSERT INTO entities (id, world_id, kind, name, summary, body, visible_to_players, created_at, updated_at) VALUES (?1, 1, 'location', ?2, '', ?3, ?4, '2026-12-03 10:00:00.000000', '2026-12-03 10:00:00.000000')", rusqlite::params![id, name, body, vis]).unwrap();
+    };
+    ins(601, "Open Hall", "The hall is open. [gmonly]The throne hides a trapdoor.[/gmonly] Dragons are rumoured.", 1);
+    ins(602, "Secret Vault", "The vault holds a dragon egg.", 0);
+    ins(603, "Shared Vault", "A vault shared with this player: a dragon scale.", 0);
+    db.execute("INSERT INTO entity_player_access (entity_id, user_id) VALUES (603, 77)", []).unwrap();
+    db.execute("INSERT INTO quests (world_id, title, summary, body, visible_to_players, created_at, updated_at) VALUES (1, 'Dragon hunt', 'Find the dragon', 'b', 1, '2026-12-03 10:00:00.000000', '2026-12-03 10:00:00.000000')", []).unwrap();
+    db.execute("INSERT INTO quests (world_id, title, summary, body, visible_to_players, created_at, updated_at) VALUES (1, 'Hidden dragon plot', 'GM dragon plan', 'b', 0, '2026-12-03 10:00:00.000000', '2026-12-03 10:00:00.000000')", []).unwrap();
+    db.execute("INSERT INTO facts (world_id, content, visible_to_players, created_at, updated_at) VALUES (1, 'Every dragon fears silver.', 1, '2026-12-03 10:00:00.000000', '2026-12-03 10:00:00.000000')", []).unwrap();
+    db.execute("INSERT INTO facts (world_id, content, visible_to_players, created_at, updated_at) VALUES (1, 'The dragon is the duke in disguise.', 0, '2026-12-03 10:00:00.000000', '2026-12-03 10:00:00.000000')", []).unwrap();
+    drop(db);
+    let (s, b) = r.call("POST", "/api/ai/projects/11/player-evidence-preview", json!({"player_id": 77, "query": "dragon"})).await;
+    assert_eq!(s, StatusCode::OK, "{b}");
+    let all = b.to_string();
+    let titles: Vec<&str> = b["matches"].as_array().unwrap().iter().map(|m| m["title"].as_str().unwrap()).collect();
+    assert!(titles.contains(&"Open Hall") && titles.contains(&"Shared Vault"), "visible and shared entities: {titles:?}");
+    assert!(titles.contains(&"Dragon hunt") && titles.iter().any(|t| t.starts_with("Fact #")), "visible quest and fact: {titles:?}");
+    assert!(!titles.contains(&"Secret Vault") && !titles.contains(&"Hidden dragon plot"), "hidden things stay out: {titles:?}");
+    assert!(!all.contains("trapdoor") && !all.contains("duke in disguise") && !all.contains("dragon egg"), "no GM text reaches the preview: {all}");
+    // labels match the order returned
+    for (n, m) in b["matches"].as_array().unwrap().iter().enumerate() {
+        assert_eq!(m["citation"], format!("P{}", n + 1));
+        assert_eq!(b["citations"][n]["id"], m["citation"]);
+    }
+}
+
+#[tokio::test]
+async fn reports_can_be_deleted_and_web_sources_stay_off_private_addresses() {
+    let r = rig("web", vec![]).await;
+    r.db().execute("INSERT INTO ai_project_artifacts (world_id, project_id, kind, title, body, citations_json, status, created_at, updated_at) VALUES (1, 11, 'report', 'Old', 'b', '[]', 'review', 1, 1)", []).unwrap();
+    let aid: i64 = r.db().query_row("SELECT id FROM ai_project_artifacts", [], |x| x.get(0)).unwrap();
+    let (s, _) = r.call("POST", &format!("/api/ai/projects/11/artifacts/{}/delete", aid + 50), json!({})).await;
+    assert_eq!(s, StatusCode::NOT_FOUND);
+    let (s, b) = r.call("POST", &format!("/api/ai/projects/11/artifacts/{aid}/delete"), json!({})).await;
+    assert_eq!(s, StatusCode::OK, "{b}");
+    assert!(b["artifacts"].as_array().unwrap().is_empty());
+
+    // the gateway never fetches an address inside the network: the card says why
+    let (s, b) = r.call("POST", "/api/ai/projects/11/sources", json!({"kind": "web", "ref": "http://127.0.0.1:9/secret"})).await;
+    assert_eq!(s, StatusCode::OK, "{b}");
+    let card = &b["sources"][0];
+    assert!(card["excerpt"].as_str().unwrap().contains("not a public web page"), "{card}");
+}
