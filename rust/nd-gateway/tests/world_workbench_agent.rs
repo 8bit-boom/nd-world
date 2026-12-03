@@ -265,3 +265,25 @@ async fn a_due_audit_schedule_runs_when_the_loop_ticks() {
     let next: i64 = r.db().query_row("SELECT next_run_at FROM ai_project_schedules WHERE project_id=11", [], |x| x.get(0)).unwrap();
     assert!(next > 1_700_000_000, "the next run is booked: {next}");
 }
+
+#[tokio::test]
+async fn the_workbench_has_a_nav_entry_a_sidebar_button_and_a_reports_tab() {
+    let r = rig("nav", vec![]).await;
+    let get = |path: &'static str| {
+        let (app, gm) = (r.app.clone(), r.gm.clone());
+        async move {
+            let req = Request::builder().method("GET").uri(path).header(header::COOKIE, &gm).body(Body::empty()).unwrap();
+            let resp = app.oneshot(req).await.unwrap();
+            let status = resp.status();
+            (status, String::from_utf8_lossy(&to_bytes(resp.into_body(), 8 << 20).await.unwrap()).to_string())
+        }
+    };
+    let (s, page) = get("/ai").await;
+    assert_eq!(s, StatusCode::OK);
+    assert!(page.contains("/ai?workbench=1"), "the top navigation links to the Workbench");
+    assert!(page.contains("onclick=\"openWorkbench()\""), "the AI sidebar has the Workbench button");
+    assert!(page.contains("data-wb-panel=\"reports\"") && page.contains("project-report-list"), "reports can be read in the Workbench");
+    let (s, home) = get("/quests").await;
+    assert_eq!(s, StatusCode::OK);
+    assert!(home.contains("/ai?workbench=1"), "the entry is on every page, not only /ai");
+}

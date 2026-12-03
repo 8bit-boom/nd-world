@@ -450,13 +450,14 @@ async function _runProjectJob(path, body, label, statusEl) {
       continue;
     }
     loadProjectJobs(pid);
+    loadProjectReports(pid);
     if (job.status === 'failed') { statusEl.textContent = label + ' failed: ' + (job.error || 'unknown error'); return; }
     if (job.status === 'cancelled') { statusEl.textContent = label + ' cancelled.'; return; }
     if (path === '/agent') {
-      statusEl.textContent = label + ' ' + job.status + ' in ' + (res.done || 0) + ' steps; ' + ((res.staged || []).length) + ' draft(s) staged for review (Changes). The report is in Artifacts.';
+      statusEl.textContent = label + ' ' + job.status + ' in ' + (res.done || 0) + ' steps; ' + ((res.staged || []).length) + ' draft(s) staged for review (Changes). The report is in Reports.';
       loadProjectChanges(pid);
     } else {
-      statusEl.textContent = label + ' done: ' + (res.findings || 0) + ' finding(s) (' + (res.rule_findings || 0) + ' rule-based, ' + (res.model_findings || 0) + ' by the model, to be checked)' + (res.model_note ? ' — ' + res.model_note : '') + '. See Artifacts.';
+      statusEl.textContent = label + ' done: ' + (res.findings || 0) + ' finding(s) (' + (res.rule_findings || 0) + ' rule-based, ' + (res.model_findings || 0) + ' by the model, to be checked)' + (res.model_note ? ' — ' + res.model_note : '') + '. See Reports.';
     }
     return;
   }
@@ -467,6 +468,77 @@ function runProjectAgent() {
   const el = document.getElementById('project-agent-status');
   if (!goal) { el.textContent = 'Write the agent a goal first.'; return; }
   _runProjectJob('/agent', { goal, max_steps: 6 }, 'Agent', el);
+}
+
+// The reports a project has produced (plans, agent runs, audits): newest first, each opens to its text, findings and citations.
+async function loadProjectReports(pid) {
+  const box = document.getElementById('project-report-list');
+  if (!box) return;
+  if (!pid) { box.replaceChildren(); return; }
+  box.textContent = 'Loading…';
+  let list = [];
+  try {
+    const r = await fetch('/api/ai/projects/' + pid + '/artifacts', { credentials: 'same-origin' });
+    list = (await r.json()).artifacts || [];
+  } catch (_) { box.textContent = 'Could not load reports'; return; }
+  box.replaceChildren();
+  if (!list.length) { box.textContent = 'No reports yet. Run the agent, a plan or an audit.'; return; }
+  list.forEach((a) => {
+    const det = document.createElement('details');
+    det.style.cssText = 'border:1px solid var(--border);border-radius:4px;padding:.3rem .5rem';
+    const sum = document.createElement('summary');
+    sum.style.cursor = 'pointer';
+    const when = a.created_at ? new Date(a.created_at * 1000).toLocaleString() : '';
+    sum.textContent = '[' + a.kind + '] ' + a.title + (when ? ' — ' + when : '');
+    det.appendChild(sum);
+    let findings = null;
+    if (a.kind === 'audit') { try { findings = JSON.parse(a.body); } catch (_) {} }
+    if (Array.isArray(findings)) {
+      if (!findings.length) { const e = document.createElement('div'); e.textContent = 'No findings.'; det.appendChild(e); }
+      findings.forEach((f) => {
+        const row = document.createElement('div');
+        row.style.cssText = 'margin:.3rem 0;padding-left:.4rem;border-left:3px solid ' + (f.severity === 'high' ? '#f55' : f.severity === 'medium' ? '#fa4' : 'var(--border)');
+        const head = document.createElement('div');
+        head.style.fontWeight = '600';
+        head.textContent = (f.severity || '') + ' · ' + (f.title || '') + (f.source === 'model' ? ' (model finding — check it)' : '');
+        row.appendChild(head);
+        if (f.detail) { const d = document.createElement('div'); d.textContent = f.detail; row.appendChild(d); }
+        (f.quotes || []).forEach((q) => { const d = document.createElement('div'); d.style.cssText = 'font-style:italic;color:var(--text-dim)'; d.textContent = '“' + q + '”'; row.appendChild(d); });
+        if (f.suggested_repair) { const d = document.createElement('div'); d.style.color = 'var(--text-dim)'; d.textContent = '→ ' + f.suggested_repair; row.appendChild(d); }
+        det.appendChild(row);
+      });
+    } else {
+      const body = document.createElement('div');
+      body.style.cssText = 'white-space:pre-wrap;margin:.3rem 0';
+      body.textContent = a.body || '';
+      det.appendChild(body);
+    }
+    const cites = a.citations || [];
+    if (cites.length) {
+      const c = document.createElement('div');
+      c.style.cssText = 'font-size:.72rem;color:var(--text-dim);margin-top:.3rem';
+      c.textContent = 'Evidence: ' + cites.map((x) => '[' + (x.id || '?') + '] ' + (x.title || '')).join(' · ');
+      det.appendChild(c);
+    }
+    box.appendChild(det);
+  });
+}
+
+// Open the Workbench for this world: the project in use (else the first, else a new "World Workbench" one).
+async function openWorkbench() {
+  if (!_projects.length) await loadProjects();
+  let p = _findProject(_activeProjectId) || _projects[0];
+  if (!p) {
+    try {
+      const r = await fetch('/api/ai/projects', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name: 'World Workbench', notes: '', instructions: {} }) });
+      const d = await r.json();
+      await loadProjects();
+      p = _findProject(d.id);
+    } catch (_) {}
+  }
+  if (!p) { alert('Could not open the World Workbench'); return; }
+  setActiveProject(p.id);
+  openProjectDialog(p);
 }
 
 async function loadProjectJobs(pid) {
@@ -910,7 +982,7 @@ function openProjectDialog(p) {
   const tabs = document.getElementById('project-workbench-tabs');
   tabs.style.display = p ? 'flex' : 'none';
   if (p) showProjectWorkbenchPanel('sources');
-  if (p) runProjectAudit();
+  if (p) loadProjectReports(p.id);
   const ov = document.getElementById('project-dialog-overlay');
   ov.style.display = 'flex';
   document.getElementById('project-name-input').focus();
@@ -1004,7 +1076,7 @@ function closeProjectMove() {
 }
 
 loadSessions(true);
-loadProjects();
+loadProjects().then(() => { if (new URLSearchParams(location.search).get('workbench')) openWorkbench(); });
 
 // ── Mobile sidebar drawer ────────────────────────────────────────────────────
 // Below 700px .ai-sidebar (History/New/Save/Compact/Clear, plus Quick

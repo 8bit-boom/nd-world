@@ -96,6 +96,7 @@
 
     <div style="border-top:1px solid var(--border);padding-top:.75rem">
       <div class="ai-section-label">Projects</div>
+      <button class="new-chat-btn" onclick="openWorkbench()" title="Evidence sources, plans, the agent, drafts to review, audits and reports for this world">🧭 World Workbench</button>
       <button class="new-chat-btn" onclick="openProjectDialog(null)">+ New project</button>
       <div id="project-list" class="session-list" style="font-size:.78rem;color:var(--text-dim);margin-top:.3rem"></div>
     </div>
@@ -290,6 +291,7 @@
       <button type="button" class="new-chat-btn" data-wb-panel="changes" onclick="showProjectWorkbenchPanel('changes')">Drafts & Changes</button>
       <button type="button" class="new-chat-btn" data-wb-panel="media" onclick="showProjectWorkbenchPanel('media')">Media</button>
       <button type="button" class="new-chat-btn" data-wb-panel="audit" onclick="showProjectWorkbenchPanel('audit')">Audit</button>
+      <button type="button" class="new-chat-btn" data-wb-panel="reports" onclick="showProjectWorkbenchPanel('reports')">Reports</button>
     </div>
     <div id="project-source-editor" data-wb-section="sources" style="display:none;margin-top:.75rem">
       <div class="ai-section-label">Evidence sources</div>
@@ -328,6 +330,11 @@
     <div id="project-change-editor" data-wb-section="changes" style="display:none;margin-top:.75rem">
       <div class="ai-section-label">Staged world changes</div>
       <div id="project-change-list" style="font-size:.76rem;color:var(--text-dim);max-height:150px;overflow:auto"></div>
+    </div>
+    <div id="project-report-editor" data-wb-section="reports" style="display:none;margin-top:.75rem">
+      <div class="ai-section-label">Reports</div>
+      <div style="font-size:.74rem;color:var(--text-dim);margin:.2rem 0">What the plans, agent runs and audits produced. Nothing here changes the world; drafts are applied from Drafts &amp; Changes.</div>
+      <div id="project-report-list" style="font-size:.78rem;display:flex;flex-direction:column;gap:.35rem;max-height:340px;overflow:auto"></div>
     </div>
     <div id="project-audit-editor" data-wb-section="audit" style="display:none;margin-top:.75rem">
       <div class="ai-section-label">Audit</div>

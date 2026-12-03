@@ -46558,6 +46558,7 @@
    "id": "menu_ai_tools",
    "item_ids": [
     "ai",
+    "workbench",
     "imagestudio",
     "editor",
     "cartographer",
@@ -46835,6 +46836,18 @@
    "icon": "🤖",
    "id": "ai",
    "label": "AI Chat",
+   "player_section": "ai",
+   "ql_ref": null,
+   "ql_type": null
+  },
+  {
+   "condition": null,
+   "exact": true,
+   "gm_only": true,
+   "href": "/ai?workbench=1",
+   "icon": "🧭",
+   "id": "workbench",
+   "label": "World Workbench",
    "player_section": "ai",
    "ql_ref": null,
    "ql_type": null
