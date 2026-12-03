@@ -22,3 +22,12 @@ test('the menu offers editing, case, link, translate and ask actions', () => {
   }
   assert.match(src, /ArrowDown/);
 });
+
+test('on a phone the menu is a bottom sheet opened from a chip, and scrolling inside it does not close it', () => {
+  assert.match(src, /fmt-ctx-sheet/);
+  assert.match(src, /fmt-chip/);
+  assert.match(src, /pointer: coarse/);
+  assert.match(src, /_ndFmtCtxMenu\.contains\(e\.target\)/, 'scrolling inside the menu is ignored');
+  const css = fs.readFileSync('static/style.css', 'utf8');
+  assert.match(css, /\.fmt-ctx-sheet button \{ min-height: 46px/);
+});

@@ -3031,3 +3031,16 @@ body.home-night-on .home-edit-link { display: none; }
 .grp-empty { color: var(--text-dim); font-size: .85rem; }
 
 .group-switch select { background: var(--bg3); border: 1px solid var(--border); color: var(--neon); padding: .3rem .4rem; font-family: var(--font); font-size: .78rem; border-radius: 3px; max-width: 11rem; }
+
+/* the text menu on a phone: a sheet at the bottom with big targets, and the "Text actions" chip that opens it */
+.fmt-ctx-backdrop { position: fixed; inset: 0; z-index: 100029; background: rgba(0,0,0,.35); }
+.fmt-ctx-menu.fmt-ctx-sheet {
+  position: fixed; left: 0; right: 0; bottom: 0; top: auto; width: 100%; max-width: none; min-width: 0; max-height: 78vh;
+  border-radius: 14px 14px 0 0; padding: .4rem .4rem calc(.7rem + env(safe-area-inset-bottom)); box-shadow: 0 -8px 30px rgba(0,0,0,.55); z-index: 100030;
+}
+.fmt-ctx-sheet button { min-height: 46px; font-size: .95rem; white-space: normal; }
+.fmt-ctx-sheet .fmt-ctx-ico { min-height: 42px; width: 2.8rem; }
+.fmt-ctx-sheet .fmt-swatch { width: 2.1rem; min-height: 2.1rem; }
+.fmt-ctx-sheet .fmt-ctx-h, .fmt-ctx-sheet .fmt-ctx-info { font-size: .75rem; }
+.fmt-chip { position: fixed; left: 50%; transform: translateX(-50%); bottom: calc(14px + env(safe-area-inset-bottom)); z-index: 100028; background: var(--neon, #0ff);
+  color: #000; border: 0; border-radius: 999px; padding: .7rem 1.2rem; font-size: .95rem; font-family: var(--font); box-shadow: 0 4px 18px rgba(0,0,0,.5); }

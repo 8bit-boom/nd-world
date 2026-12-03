@@ -654,10 +654,16 @@ function _ndFmtSetPref(key, value) {
 }
 // does this right-click belong to our menu (true) or to the browser (false)? Shift flips it, so the other menu is always one key away.
 function _ndFmtWantCustom(e) {
+  // a finger long-press already has the browser's selection tools: ours comes from the "Text actions" chip instead
+  if (_ndFmtCoarse()) return false;
   return (_ndFmtPref("menu", "custom") === "custom") !== !!e.shiftKey;
 }
 function _ndFmtWantBubble() {
   return _ndFmtPref("bubble", "on") === "on";
+}
+// the main pointer is a finger (a phone or tablet), whatever the window's width
+function _ndFmtCoarse() {
+  try { return window.matchMedia("(pointer: coarse)").matches; } catch (e) { return false; }
 }
 
 // translate the selected words with the AI backend (GM), shown for review: copy it, or put it in place of the selection
@@ -691,18 +697,37 @@ let _ndFmtCtxMenu = null;
 
 function _ndFmtCloseCtxMenu() {
   if (_ndFmtCtxMenu) {
+    if (_ndFmtCtxMenu._backdrop) _ndFmtCtxMenu._backdrop.remove();
     _ndFmtCtxMenu.remove();
     _ndFmtCtxMenu = null;
   }
 }
-document.addEventListener("mousedown", (e) => {
+// a touch screen (or a narrow window) gets the menu as a sheet at the bottom: big targets, nothing under a fingertip or the selection handles
+function _ndFmtTouch() {
+  try { return window.matchMedia("(pointer: coarse)").matches || window.innerWidth < 700; } catch (e) { return false; }
+}
+// put a menu on screen: next to the pointer (mouse) or as a bottom sheet with a dimmed backdrop (touch)
+function _ndFmtMount(menu, pageX, pageY) {
+  if (_ndFmtTouch()) {
+    menu.classList.add("fmt-ctx-sheet");
+    const back = document.createElement("div");
+    back.className = "fmt-ctx-backdrop";
+    document.body.appendChild(back);
+    menu._backdrop = back;
+  } else {
+    menu.style.left = pageX + "px";
+    menu.style.top = pageY + "px";
+  }
+}
+document.addEventListener("pointerdown", (e) => {
   if (_ndFmtCtxMenu && !_ndFmtCtxMenu.contains(e.target)) _ndFmtCloseCtxMenu();
-});
+}, true);
 document.addEventListener("keydown", (e) => {
   if (e.key === "Escape") _ndFmtCloseCtxMenu();
 });
-window.addEventListener("scroll", _ndFmtCloseCtxMenu, true);
-window.addEventListener("resize", _ndFmtCloseCtxMenu);
+// scrolling the page closes a floating menu; scrolling inside the menu (a long one on a small screen) does not
+window.addEventListener("scroll", (e) => { if (_ndFmtCtxMenu && !(e.target instanceof Node && _ndFmtCtxMenu.contains(e.target)) && !_ndFmtCtxMenu.classList.contains("fmt-ctx-sheet")) _ndFmtCloseCtxMenu(); }, true);
+window.addEventListener("resize", () => { if (_ndFmtCtxMenu && !_ndFmtCtxMenu.classList.contains("fmt-ctx-sheet")) _ndFmtCloseCtxMenu(); });
 
 const NDFMT_GMONLY_SHORTCUT_LABEL = /Mac/.test(navigator.platform || "") ? "⌘⇧G" : "Ctrl+Shift+G";
 
@@ -791,7 +816,7 @@ function _ndFmtListMenu(pageX, pageY, heading, choices) {
   const menu = document.createElement("div");
   menu.className = "fmt-ctx-menu";
   menu.setAttribute("role", "menu");
-  menu.style.left = pageX + "px"; menu.style.top = pageY + "px";
+  _ndFmtMount(menu, pageX, pageY);
   const h = document.createElement("div");
   h.className = "fmt-ctx-heading"; h.textContent = heading;
   menu.appendChild(h);
@@ -808,9 +833,11 @@ function _ndFmtListMenu(pageX, pageY, heading, choices) {
   });
   document.body.appendChild(menu);
   _ndFmtCtxMenu = menu;
-  const r = menu.getBoundingClientRect();
-  if (r.right > window.innerWidth) menu.style.left = Math.max(0, pageX - (r.right - window.innerWidth) - 8) + "px";
-  if (r.bottom > window.innerHeight) menu.style.top = Math.max(0, pageY - (r.bottom - window.innerHeight) - 8) + "px";
+  if (!menu.classList.contains("fmt-ctx-sheet")) {
+    const r = menu.getBoundingClientRect();
+    if (r.right > window.innerWidth) menu.style.left = Math.max(0, pageX - (r.right - window.innerWidth) - 8) + "px";
+    if (r.bottom > window.innerHeight) menu.style.top = Math.max(0, pageY - (r.bottom - window.innerHeight) - 8) + "px";
+  }
   const first = menu.querySelector("button");
   if (first) first.focus({ preventScroll: true });
 }
@@ -949,8 +976,10 @@ function ndFmtOpenMenu(pageX, pageY, ctx, compact) {
   const menu = document.createElement("div");
   menu.className = "fmt-ctx-menu" + (compact ? " fmt-ctx-compact" : "");
   menu.setAttribute("role", "menu");
-  menu.style.left = pageX + "px";
-  menu.style.top = pageY + "px";
+  // on a touch screen the small "bubble" is skipped: the whole menu opens as a sheet
+  if (compact && _ndFmtTouch()) compact = false;
+  menu.className = "fmt-ctx-menu" + (compact ? " fmt-ctx-compact" : "");
+  _ndFmtMount(menu, pageX, pageY);
   const close = () => _ndFmtCloseCtxMenu();
   const item = (label, title, run) => {
     const b = document.createElement("button");
@@ -1084,13 +1113,15 @@ function ndFmtOpenMenu(pageX, pageY, ctx, compact) {
   if (!menu.children.length) return;
   document.body.appendChild(menu);
   _ndFmtCtxMenu = menu;
-  // Nudge back on-screen near the right/bottom edge (and scroll inside the menu when the window is too short for it).
-  menu.style.maxHeight = Math.max(160, window.innerHeight - 16) + "px";
-  const rect = menu.getBoundingClientRect();
-  const overflowX = rect.right - window.innerWidth;
-  const overflowY = rect.bottom - window.innerHeight;
-  if (overflowX > 0) menu.style.left = Math.max(0, pageX - overflowX - 8) + "px";
-  if (overflowY > 0) menu.style.top = Math.max(window.scrollY + 4, pageY - overflowY - 8) + "px";
+  // Nudge back on-screen near the right/bottom edge (and scroll inside the menu when the window is too short for it). A sheet is pinned to the bottom.
+  if (!menu.classList.contains("fmt-ctx-sheet")) {
+    menu.style.maxHeight = Math.max(160, window.innerHeight - 16) + "px";
+    const rect = menu.getBoundingClientRect();
+    const overflowX = rect.right - window.innerWidth;
+    const overflowY = rect.bottom - window.innerHeight;
+    if (overflowX > 0) menu.style.left = Math.max(0, pageX - overflowX - 8) + "px";
+    if (overflowY > 0) menu.style.top = Math.max(window.scrollY + 4, pageY - overflowY - 8) + "px";
+  }
   // keyboard: arrows / Home / End move, Enter or Space picks (a button does that itself), Escape closes (document handler)
   menu.addEventListener("keydown", (e) => {
     const btns = Array.from(menu.querySelectorAll("button"));
@@ -1103,7 +1134,62 @@ function ndFmtOpenMenu(pageX, pageY, ctx, compact) {
     if (to) { e.preventDefault(); to.focus(); }
   });
   const first = menu.querySelector("button");
-  if (first && !compact) first.focus({ preventScroll: true });
+  if (first && !compact && !menu.classList.contains("fmt-ctx-sheet")) first.focus({ preventScroll: true });
+}
+
+// ── touch: a chip that appears while text is selected ──
+// There is no right-click on a phone: select words (long-press) and a "Text actions" chip appears at the bottom; tapping it opens the menu as a sheet.
+// The browser's own selection toolbar (copy / paste ...) is left alone.
+let _ndFmtChip = null;
+function _ndFmtHideChip() {
+  if (_ndFmtChip) { _ndFmtChip.remove(); _ndFmtChip = null; }
+}
+function _ndFmtPlaceChip() {
+  if (!_ndFmtChip) return;
+  // above the on-screen keyboard when there is one
+  const vv = window.visualViewport;
+  const lift = vv ? Math.max(0, window.innerHeight - vv.height - vv.offsetTop) : 0;
+  _ndFmtChip.style.bottom = "calc(" + (14 + lift) + "px + env(safe-area-inset-bottom))";
+}
+function _ndFmtShowChip(ctx) {
+  if (_ndFmtChip) { _ndFmtChip._ctx = ctx; return; }
+  const b = document.createElement("button");
+  b.type = "button"; b.className = "fmt-chip"; b.textContent = "✨ Text actions";
+  b._ctx = ctx;
+  // pressing the chip must not take the selection away from the text
+  b.addEventListener("pointerdown", (e) => e.preventDefault());
+  b.addEventListener("mousedown", (e) => e.preventDefault());
+  b.onclick = () => { const c = b._ctx; _ndFmtHideChip(); ndFmtOpenMenu(0, 0, c, false); };
+  document.body.appendChild(b);
+  _ndFmtChip = b;
+  _ndFmtPlaceChip();
+  if (window.ndI18n) window.ndI18n.pass(b);
+}
+function ndFmtSetupTouch() {
+  if (window._ndFmtTouchReady) return;
+  window._ndFmtTouchReady = true;
+  let timer = null;
+  const check = () => {
+    if (!_ndFmtCoarse() || !_ndFmtWantBubble() || _ndFmtCtxMenu) { _ndFmtHideChip(); return; }
+    const a = document.activeElement;
+    if (a && a.tagName === "TEXTAREA" && a.hasAttribute("data-fmt-gmonly") && a.selectionEnd - a.selectionStart >= 2) {
+      _ndFmtShowChip(_ndFmtEditorContext(a));
+      return;
+    }
+    if (document.querySelector("[data-markup-entity]")) {
+      const sel = _ndFmtReadSelection();
+      if (sel && sel.text.trim().length >= 2) { _ndFmtShowChip(_ndFmtReadContext(sel, null)); return; }
+    }
+    _ndFmtHideChip();
+  };
+  const later = () => { clearTimeout(timer); timer = setTimeout(check, 300); };
+  document.addEventListener("selectionchange", later);
+  document.addEventListener("touchend", later, { passive: true });
+  document.addEventListener("keyup", later);
+  if (window.visualViewport) {
+    window.visualViewport.addEventListener("resize", _ndFmtPlaceChip);
+    window.visualViewport.addEventListener("scroll", _ndFmtPlaceChip);
+  }
 }
 
 // ── in the editor ──
@@ -1197,7 +1283,7 @@ function ndFmtSetupGmOnlyShortcuts(ta) {
   });
   // Select with the mouse and let go: a small bubble at the pointer offers to hide it from players (no right-click needed).
   ta.addEventListener("mouseup", (e) => {
-    if (e.button !== 0 || !_ndFmtWantBubble()) return;
+    if (e.button !== 0 || !_ndFmtWantBubble() || _ndFmtCoarse()) return;
     setTimeout(() => {
       if (ta.selectionEnd - ta.selectionStart < 2) return;
       ndFmtOpenMenu(e.pageX + 6, e.pageY + 12, _ndFmtEditorContext(ta), true);
@@ -1489,7 +1575,7 @@ function ndFmtSetupReadMode() {
     ndFmtOpenMenu(e.pageX, e.pageY, ctx, false);
   });
   document.addEventListener("mouseup", (e) => {
-    if (e.button !== 0 || !_ndFmtWantBubble() || !e.target.closest || !e.target.closest("[data-markup-field]")) return;
+    if (e.button !== 0 || !_ndFmtWantBubble() || _ndFmtCoarse() || !e.target.closest || !e.target.closest("[data-markup-field]")) return;
     setTimeout(() => {
       const sel = _ndFmtReadSelection();
       if (!sel || sel.text.trim().length < 2) return;
@@ -1507,6 +1593,7 @@ function ndFmtSetupReadMode() {
 }
 
 function ndFmtInit() {
+  ndFmtSetupTouch();
   ndFmtSetupReadMode();
   document.querySelectorAll("textarea[data-fmt]").forEach((ta) => {
     if (ta.dataset.fmtReady) return;
