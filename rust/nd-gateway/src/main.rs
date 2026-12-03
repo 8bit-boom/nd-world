@@ -46,6 +46,10 @@ async fn main() {
     nd_gateway::startup::backups(&cfg);
     let ai_jobs = cfg.rust_routes.iter().any(|r| r == "ai");
     let fans = cfg.rust_routes.iter().any(|r| r == "fans").then(|| cfg.clone());
+    // World Workbench schedules (each project opts in, 1-168 h): refresh sources / run the audit when due. `ND_WORKBENCH_SCHEDULES=0` turns the loop off.
+    if ai_jobs && !matches!(std::env::var("ND_WORKBENCH_SCHEDULES").as_deref(), Ok("0") | Ok("off") | Ok("false")) {
+        nd_gateway::world_workbench::schedule_loop(&cfg);
+    }
     let app = router(cfg).into_make_service_with_connect_info::<SocketAddr>();
     if let Some(c) = &fans {
         // "follow the GPU temperature", when it was saved as on (docs/RUST_FANS.md)

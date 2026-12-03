@@ -17,6 +17,8 @@ use crate::config::Config;
 use crate::direct_interactions as di;
 use crate::writes;
 
+mod agent;
+
 enum Route {
     List(i64),
     Add(i64),
@@ -26,6 +28,8 @@ enum Route {
     ListArtifacts(i64),
     AddArtifact(i64),
     Audit(i64),
+    DeepAudit(i64),
+    Agent(i64),
     ListChanges(i64),
     AddChange(i64),
     ApplyChange(i64, i64),
@@ -69,6 +73,8 @@ fn parse_route(method: &Method, path: &str) -> Option<Route> {
         ("GET", [pid, "artifacts"]) => Some(Route::ListArtifacts(num(pid)?)),
         ("POST", [pid, "artifacts"]) => Some(Route::AddArtifact(num(pid)?)),
         ("POST", [pid, "audit"]) => Some(Route::Audit(num(pid)?)),
+        ("POST", [pid, "audit", "deep"]) => Some(Route::DeepAudit(num(pid)?)),
+        ("POST", [pid, "agent"]) => Some(Route::Agent(num(pid)?)),
         ("GET", [pid, "tools"]) => Some(Route::Tools(num(pid)?)),
         ("POST", [pid, "refresh"]) => Some(Route::Refresh(num(pid)?)),
         ("POST", [pid, "tools", name, "run"]) => Some(Route::RunTool(num(pid)?, name.to_string())),
@@ -173,6 +179,167 @@ pub fn run_due_schedules(cfg: &Config) {
             params![now, next, now, wid, pid],
         );
     }
+}
+
+/// The read tools the HTTP tool route and the agent share: world-scoped queries that change nothing. `input` carries query / limit / entity_id / operation_id.
+pub(crate) fn run_read_tool(db: &Connection, wid: i64, pid: i64, name: &str, input: &Value) -> Value {
+    let query = input.get("query").and_then(Value::as_str).unwrap_or("").chars().take(500).collect::<String>();
+    let limit = input.get("limit").and_then(Value::as_i64).unwrap_or(20).clamp(1, 100) as usize;
+    let operation_id = input.get("operation_id").and_then(Value::as_str).unwrap_or("").chars().take(128).collect::<String>();
+    match name {
+        "search_entities" => {
+            let mut st=db.prepare("SELECT id,name,kind,COALESCE(summary,'') FROM entities WHERE world_id=?1 AND (lower(name) LIKE lower(?2) OR lower(COALESCE(summary,'')) LIKE lower(?2)) LIMIT ?3").unwrap();
+            let pattern = format!("%{}%", query);
+            let rows=st.query_map(params![wid,pattern,limit],|r|Ok(json!({"id":r.get::<_,i64>(0)?,"name":r.get::<_,String>(1)?,"kind":r.get::<_,String>(2)?,"summary":r.get::<_,String>(3)?}))).and_then(|it|it.collect::<Result<Vec<_>,_>>()).unwrap_or_default();
+            json!({"ok":true,"operation_id":operation_id,"entities":rows})
+        }
+        "get_entity" => {
+            let id = input.get("entity_id").and_then(Value::as_i64).unwrap_or(0);
+            match db.query_row("SELECT id,name,kind,COALESCE(summary,''),COALESCE(body,''),COALESCE(visible_to_players,1) FROM entities WHERE id=?1 AND world_id=?2",params![id,wid],|r|Ok(json!({"id":r.get::<_,i64>(0)?,"name":r.get::<_,String>(1)?,"kind":r.get::<_,String>(2)?,"summary":r.get::<_,String>(3)?,"body":r.get::<_,String>(4)?,"visible_to_players":r.get::<_,i64>(5)?!=0}))) {
+                Ok(row)=>json!({"ok":true,"operation_id":operation_id,"entity":row}),
+                Err(_)=>json!({"ok":false,"operation_id":operation_id,"detail":"No such entity"})
+            }
+        }
+        "search_facts" => {
+            let mut st=db.prepare("SELECT id,content,COALESCE(visible_to_players,1) FROM facts WHERE world_id=?1 AND lower(content) LIKE lower(?2) LIMIT ?3").unwrap();
+            let pattern = format!("%{}%", query);
+            let rows=st.query_map(params![wid,pattern,limit],|r|Ok(json!({"id":r.get::<_,i64>(0)?,"content":r.get::<_,String>(1)?,"visible_to_players":r.get::<_,i64>(2)?!=0}))).and_then(|it|it.collect::<Result<Vec<_>,_>>()).unwrap_or_default();
+            json!({"ok":true,"operation_id":operation_id,"facts":rows})
+        }
+        "list_quests" => {
+            let mut st=db.prepare("SELECT id,title,status,COALESCE(summary,'') FROM quests WHERE world_id=?1 AND (lower(title) LIKE lower(?2) OR lower(COALESCE(summary,'')) LIKE lower(?2)) LIMIT ?3").unwrap();
+            let pattern = format!("%{}%", query);
+            let rows=st.query_map(params![wid,pattern,limit],|r|Ok(json!({"id":r.get::<_,i64>(0)?,"title":r.get::<_,String>(1)?,"status":r.get::<_,String>(2)?,"summary":r.get::<_,String>(3)?}))).and_then(|it|it.collect::<Result<Vec<_>,_>>()).unwrap_or_default();
+            json!({"ok":true,"operation_id":operation_id,"quests":rows})
+        }
+        "get_rules" => {
+            match db.query_row(
+                "SELECT COALESCE(rules_md,'') FROM worlds WHERE id=?1",
+                params![wid],
+                |r| r.get::<_, String>(0),
+            ) {
+                Ok(rules) => {
+                    json!({"ok":true,"operation_id":operation_id,"rules_md":rules})
+                }
+                Err(_) => {
+                    json!({"ok":false,"operation_id":operation_id,"detail":"No rules source"})
+                }
+            }
+        }
+        "list_sessions" => {
+            let mut st=db.prepare("SELECT id,session_num,title,COALESCE(summary,'') FROM game_sessions WHERE world_id=?1 AND (lower(title) LIKE lower(?2) OR lower(COALESCE(summary,'')) LIKE lower(?2)) ORDER BY session_num DESC LIMIT ?3").unwrap();
+            let pattern = format!("%{}%", query);
+            let rows=st.query_map(params![wid,pattern,limit],|r|Ok(json!({"id":r.get::<_,i64>(0)?,"session_num":r.get::<_,i64>(1)?,"title":r.get::<_,String>(2)?,"summary":r.get::<_,String>(3)?}))).and_then(|it|it.collect::<Result<Vec<_>,_>>()).unwrap_or_default();
+            json!({"ok":true,"operation_id":operation_id,"sessions":rows})
+        }
+        "search_project_sources" => evidence(db, wid, pid, &query, limit),
+        _ => json!({"ok":false,"detail":"Unknown read tool"}),
+    }
+}
+
+/// Stage one draft change (never applies it): the validation and the row `POST /changes` and the agent share. Err is the HTTP status and message.
+fn stage_change(db: &Connection, wid: i64, pid: i64, input: &Value) -> Result<Value, (StatusCode, String)> {
+    let kind = input.get("kind").and_then(Value::as_str).unwrap_or("");
+    let action = input
+        .get("action")
+        .and_then(Value::as_str)
+        .unwrap_or("create");
+    if !["entity", "quest", "fact", "rule", "session", "random_table"].contains(&kind)
+        || !["create", "update"].contains(&action)
+    {
+        return Err((StatusCode::BAD_REQUEST, ("Unknown staged change kind/action").to_string()));
+    }
+    let payload = input.get("payload").and_then(Value::as_object).cloned();
+    let Some(mut payload) = payload else {
+        return Err((StatusCode::BAD_REQUEST, ("payload must be a JSON object").to_string()));
+    };
+    // a new entity's kind must be one this world knows ("npc", "monster", "place" ... are mapped to the real ones)
+    if kind == "entity" && action == "create" {
+        let asked = payload.get("kind").and_then(Value::as_str).unwrap_or("location").to_string();
+        match normalize_entity_kind(db, wid, &asked) {
+            Some(k) => { payload.insert("kind".into(), json!(k)); }
+            None => return Err((StatusCode::BAD_REQUEST, (&format!("Unknown entity kind \"{asked}\": use one of this world's kinds (character, location, organization, creature, event, item ...)")).to_string())),
+        }
+    }
+    let title = clean(
+        input
+            .get("title")
+            .and_then(Value::as_str)
+            .unwrap_or("Untitled draft"),
+        256,
+    );
+    let reference = clean(input.get("ref").and_then(Value::as_str).unwrap_or(""), 64);
+    let operation_id = clean(
+        input
+            .get("operation_id")
+            .and_then(Value::as_str)
+            .unwrap_or(""),
+        128,
+    );
+    if !operation_id.is_empty() {
+        if let Some(existing) = db.query_row(
+            "SELECT id FROM ai_project_changes WHERE project_id=?1 AND world_id=?2 AND operation_id=?3",
+            params![pid, wid, operation_id],
+            |r| r.get::<_, i64>(0),
+        ).optional().ok().flatten() {
+            if let Some(row) = change_row(db, wid, pid, existing) {
+                let mut value = list_changes(db, wid, pid);
+                value["replayed"] = row;
+                return Ok(value);
+            }
+        }
+    }
+    let payload_text = nd_render::py_dumps_compact(&Value::Object(payload));
+    let mut before = json!({});
+    if action == "update" {
+        let id = reference.parse::<i64>().unwrap_or(0);
+        before = match kind {
+            "entity" => db.query_row(
+                "SELECT name, COALESCE(summary,''), COALESCE(body,''), COALESCE(subtype,''), COALESCE(tags,''), COALESCE(folder,''), COALESCE(visible_to_players,1)
+                 FROM entities WHERE id=?1 AND world_id=?2",
+                params![id,wid],
+                |r| Ok(json!({"name":r.get::<_,String>(0)?,"summary":r.get::<_,String>(1)?,"body":r.get::<_,String>(2)?,"subtype":r.get::<_,String>(3)?,"tags":r.get::<_,String>(4)?,"folder":r.get::<_,String>(5)?,"visible_to_players":r.get::<_,i64>(6)?!=0}))
+            ).optional().ok().flatten().unwrap_or(json!({})),
+            "quest" => db.query_row(
+                "SELECT title, COALESCE(summary,''), COALESCE(body,''), COALESCE(status,''), COALESCE(category,''), COALESCE(visible_to_players,1)
+                 FROM quests WHERE id=?1 AND world_id=?2",
+                params![id,wid],
+                |r| Ok(json!({"title":r.get::<_,String>(0)?,"summary":r.get::<_,String>(1)?,"body":r.get::<_,String>(2)?,"status":r.get::<_,String>(3)?,"category":r.get::<_,String>(4)?,"visible_to_players":r.get::<_,i64>(5)?!=0}))
+            ).optional().ok().flatten().unwrap_or(json!({})),
+            "fact" => db.query_row(
+                "SELECT content, COALESCE(visible_to_players,1) FROM facts WHERE id=?1 AND world_id=?2",
+                params![id,wid],
+                |r| Ok(json!({"content":r.get::<_,String>(0)?,"visible_to_players":r.get::<_,i64>(1)?!=0}))
+            ).optional().ok().flatten().unwrap_or(json!({})),
+            "rule" => db.query_row(
+                "SELECT COALESCE(rules_md,'') FROM worlds WHERE id=?1",
+                params![wid],
+                |r| Ok(json!({"rules_md":r.get::<_,String>(0)?}))
+            ).optional().ok().flatten().unwrap_or(json!({})),
+            "session" => db.query_row(
+                "SELECT title,COALESCE(summary,''),COALESCE(prep_json,'{}') FROM game_sessions WHERE id=?1 AND world_id=?2",
+                params![id,wid],
+                |r| Ok(json!({"title":r.get::<_,String>(0)?,"summary":r.get::<_,String>(1)?,"prep":r.get::<_,String>(2)?}))
+            ).optional().ok().flatten().unwrap_or(json!({})),
+            "random_table" => db.query_row(
+                "SELECT name,COALESCE(description,''),COALESCE(entries_json,'[]') FROM random_tables WHERE id=?1 AND (world_id=?2 OR world_id IS NULL)",
+                params![id,wid],
+                |r| Ok(json!({"name":r.get::<_,String>(0)?,"description":r.get::<_,String>(1)?,"entries":r.get::<_,String>(2)?}))
+            ).optional().ok().flatten().unwrap_or(json!({})),
+            _ => json!({}),
+        };
+    }
+    let before_text = nd_render::py_dumps_compact(&before);
+    let ok = db.execute(
+        "INSERT INTO ai_project_changes
+         (world_id, project_id, operation_id, kind, action, ref, title, payload_json, before_json, status, created_at, updated_at)
+         VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,'draft',?10,?11)",
+        params![wid, pid, operation_id, kind, action, reference, title, payload_text, before_text, now_secs(), now_secs()],
+    ).is_ok();
+    if !ok {
+        return Err((StatusCode::CONFLICT, ("That operation id is already used").to_string()));
+    }
+    Ok(list_changes(db, wid, pid))
 }
 
 pub fn schedule_loop(cfg: &Config) {
@@ -683,24 +850,54 @@ fn player_evidence_preview(
     json!({"ok":true,"query":query,"matches":matches,"citations":citations})
 }
 
-/// The part of a source worth quoting for these query words: a window of `max` characters that starts a little before the first match (the source's start when
-/// nothing matches), so a citation shows the sentence that matched, not whatever the source happens to begin with.
-fn best_excerpt(text: &str, terms: &[String], max: usize) -> String {
-    let lower = text.to_lowercase();
-    let at_bytes = terms.iter().filter_map(|t| lower.find(t.as_str())).min();
-    let Some(at) = at_bytes else { return clean(text, max) };
-    let char_at = lower[..at].chars().count();
-    let chars: Vec<char> = text.chars().collect();
-    let start = char_at.saturating_sub(150).min(chars.len());
-    let body: String = chars[start..].iter().take(max).collect();
-    let body = clean(&body, max);
-    if start > 0 { format!("…{body}") } else { body }
+/// The query's words: lower-case, at least two characters, punctuation stripped, no repeats.
+fn query_terms(query: &str) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    for w in query.to_lowercase().split(|c: char| !c.is_alphanumeric() && c != '\'' && c != '-') {
+        let w = w.trim_matches(|c: char| c == '\'' || c == '-');
+        const STOP: [&str; 34] = ["the", "an", "is", "of", "to", "and", "or", "in", "on", "at", "who", "what", "where", "when", "how", "why", "do", "does", "did", "are", "was", "were", "for", "with", "about", "tell", "me", "it", "its", "this", "that", "there", "his", "her"];
+        if w.chars().count() >= 2 && !STOP.contains(&w) && !out.iter().any(|x| x == w) {
+            out.push(w.to_string());
+        }
+    }
+    out
 }
 
+/// A source's text cut into pieces of about `size` characters at line breaks (a very long line is cut hard), each with its start offset in characters.
+fn split_pieces(text: &str, size: usize) -> Vec<(usize, String)> {
+    let mut out: Vec<(usize, String)> = Vec::new();
+    let mut cur = String::new();
+    let mut cur_start = 0usize;
+    let mut pos = 0usize;
+    for line in text.split_inclusive('\n') {
+        let len = line.chars().count();
+        if !cur.is_empty() && cur.chars().count() + len > size {
+            out.push((cur_start, std::mem::take(&mut cur)));
+        }
+        if len > size {
+            let chars: Vec<char> = line.chars().collect();
+            for (i, part) in chars.chunks(size).enumerate() {
+                out.push((pos + i * size, part.iter().collect()));
+            }
+        } else {
+            if cur.is_empty() {
+                cur_start = pos;
+            }
+            cur.push_str(line);
+        }
+        pos += len;
+    }
+    if !cur.trim().is_empty() {
+        out.push((cur_start, cur));
+    }
+    out.into_iter().filter(|(_, t)| !t.trim().is_empty()).collect()
+}
+
+/// Ranked retrieval: every included source is cut into pieces, each piece is scored by how many of the question's words it holds (a title match and a pin
+/// weigh in), and only each source's best pieces are returned — as `[S#]` citations — so a long source costs its relevant paragraphs, not its whole text.
 fn evidence(db: &Connection, wid: i64, pid: i64, query: &str, limit: usize) -> Value {
-    let mut candidates: Vec<(i64, i64, String, String, i64)> = Vec::new();
     let mut st = match db.prepare(
-        "SELECT id, included, pinned, title, kind, ref, COALESCE(full_text,''), COALESCE(excerpt,''), COALESCE(retrieved_at,0)
+        "SELECT id, included, pinned, title, kind, ref, COALESCE(full_text,''), COALESCE(excerpt,'')
          FROM ai_project_sources WHERE project_id=?1 AND world_id=?2",
     ) {
         Ok(st) => st,
@@ -717,66 +914,78 @@ fn evidence(db: &Connection, wid: i64, pid: i64, query: &str, limit: usize) -> V
                 r.get::<_, String>(5)?,
                 r.get::<_, String>(6)?,
                 r.get::<_, String>(7)?,
-                r.get::<_, i64>(8)?,
             ))
         })
         .and_then(|it| it.collect::<Result<Vec<_>, _>>())
         .unwrap_or_default();
-    let terms: Vec<String> = query
-        .to_lowercase()
-        .split_whitespace()
-        .filter(|w| w.chars().count() >= 2)
-        .map(str::to_string)
-        .collect();
+    let terms = query_terms(query);
     let now = now_secs();
-    for (sid, included, pinned, title, kind, reference, full, excerpt, retrieved) in rows {
+    type Cand = (i64, i64, String, String, String, Vec<(usize, String, i64)>);
+    let mut candidates: Vec<Cand> = Vec::new();
+    for (sid, included, pinned, title, kind, reference, full, excerpt) in rows {
         if included == 0 {
             continue;
         }
         let text = if full.is_empty() { excerpt } else { full };
-        if text.is_empty() {
+        if text.trim().is_empty() {
             continue;
         }
-        let lower = text.to_lowercase();
-        let mut score = pinned * 100;
-        for term in &terms {
-            if lower.contains(term) {
-                score += 10;
+        let clean_text = clean(&text, 12000);
+        let pieces = split_pieces(&clean_text, 1200);
+        // the chunk table is written once per source (a retrieval must not rewrite hundreds of rows every time)
+        let have: i64 = db.query_row("SELECT COUNT(*) FROM ai_project_source_chunks WHERE source_id=?1 AND world_id=?2 AND project_id=?3", params![sid,wid,pid], |r| r.get(0)).unwrap_or(0);
+        if have == 0 {
+            for (index, (start, piece)) in pieces.iter().enumerate() {
+                let end = start + piece.chars().count();
+                let _ = db.execute("INSERT INTO ai_project_source_chunks (world_id,project_id,source_id,chunk_index,heading,text,start_char,end_char,hash,created_at) VALUES (?1,?2,?3,?4,'',?5,?6,?7,?8,?9)",
+                    params![wid, pid, sid, index as i64, piece, *start as i64, end as i64, content_hash(piece), now]);
             }
         }
+        let title_lower = title.to_lowercase();
+        let title_hits = terms.iter().filter(|t| title_lower.contains(t.as_str())).count() as i64;
+        let scored: Vec<(usize, String, i64)> = pieces
+            .into_iter()
+            .map(|(start, piece)| {
+                let lower = piece.to_lowercase();
+                let s: i64 = terms.iter().map(|t| lower.matches(t.as_str()).count().min(3) as i64 * 10).sum();
+                (start, piece, s)
+            })
+            .collect();
         if terms.is_empty() {
-            score += 1;
+            // no question words: each source's opening stands in
+            candidates.push((pinned * 15 + 1, sid, title, kind, reference, scored.into_iter().take(1).collect()));
+            continue;
         }
-        if score > 0 {
-            candidates.push((sid, score, title.clone(), text.clone(), retrieved));
-            let clean_text = clean(&text, 12000);
-            // the chunk table is written once per source (nothing reads it yet): a retrieval must not rewrite hundreds of rows every time
-            let have: i64 = db.query_row("SELECT COUNT(*) FROM ai_project_source_chunks WHERE source_id=?1 AND world_id=?2 AND project_id=?3", params![sid,wid,pid], |r| r.get(0)).unwrap_or(0);
-            if have > 0 { /* kept */ } else {
-            let chars: Vec<char> = clean_text.chars().collect();
-            let mut start = 0i64;
-            let mut index = 0i64;
-            while start < chars.len() as i64 {
-                let end = ((start + 1200).min(chars.len() as i64)) as usize;
-                let piece = chars[start as usize..end].iter().collect::<String>();
-                let hash = content_hash(&piece);
-                let _=db.execute("INSERT INTO ai_project_source_chunks (world_id,project_id,source_id,chunk_index,heading,text,start_char,end_char,hash,created_at) VALUES (?1,?2,?3,?4,'',?5,?6,?7,?8,?9)",
-                    params![wid,pid,sid,index,piece,start,end as i64,hash,now]);
-                start = end as i64;
-                index += 1;
-            }
-            }
+        let best = scored.iter().map(|p| p.2).max().unwrap_or(0);
+        let score = pinned * 15 + best + title_hits * 15;
+        if score <= 0 {
+            continue;
         }
+        // the best two matching pieces, back in reading order; a pinned or title-matched source with no matching piece still shows its opening
+        let mut ranked = scored.clone();
+        ranked.sort_by(|a, b| b.2.cmp(&a.2).then(a.0.cmp(&b.0)));
+        let mut top: Vec<(usize, String, i64)> = ranked.into_iter().filter(|p| p.2 > 0).take(2).collect();
+        if top.is_empty() {
+            top = scored.into_iter().take(1).collect();
+        }
+        top.sort_by_key(|p| p.0);
+        candidates.push((score, sid, title, kind, reference, top));
     }
-    candidates.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| b.4.cmp(&a.4)));
+    candidates.sort_by(|a, b| b.0.cmp(&a.0).then(a.1.cmp(&b.1)));
     let mut matches = Vec::new();
     let mut citations = Vec::new();
-    for (n, (sid, score, title, text, _retrieved)) in candidates.into_iter().take(limit).enumerate()
-    {
+    for (n, (score, sid, title, kind, reference, pieces)) in candidates.into_iter().take(limit).enumerate() {
         let cid = format!("S{}", n + 1);
-        let excerpt = best_excerpt(&text, &terms, 1200);
-        matches.push(json!({"citation":cid,"source_id":sid,"title":title,"score":score,"excerpt":excerpt,"why":"Keyword/name coverage matched the project query"}));
-        citations.push(json!({"id":cid,"source_id":sid,"title":title,"excerpt":excerpt}));
+        let parts: Vec<String> = pieces
+            .iter()
+            .map(|(start, text, _)| {
+                let t = text.trim();
+                if *start > 0 { format!("…{t}") } else { t.to_string() }
+            })
+            .collect();
+        let excerpt = parts.join("\n\n");
+        matches.push(json!({"citation":cid,"source_id":sid,"title":title,"kind":kind,"ref":reference,"score":score,"excerpt":excerpt,"why":"Best-matching passages for the question's words"}));
+        citations.push(json!({"id":cid,"source_id":sid,"title":title,"kind":kind,"ref":reference,"excerpt":excerpt}));
     }
     json!({"ok":true,"query":query,"matches":matches,"citations":citations})
 }
@@ -796,7 +1005,8 @@ fn unclosed_directive(text: &str) -> Option<&'static str> {
         .find(|(_, open, close)| t.matches(open).count() > t.matches(close).count()).map(|(n, _, _)| n)
 }
 
-fn audit(db: &Connection, wid: i64, pid: i64) -> Value {
+/// The quick audit's findings (rule-based, no model), most severe first.
+fn audit_findings(db: &Connection, wid: i64) -> Vec<Value> {
     let mut findings = Vec::new();
     if let Ok(mut st)=db.prepare("SELECT lower(trim(name)),COUNT(*),GROUP_CONCAT(id) FROM entities WHERE world_id=?1 AND trim(name)<>'' GROUP BY lower(trim(name)) HAVING COUNT(*)>1"){
         let _=st.query_map(params![wid],|r|Ok((r.get::<_,String>(0)?,r.get::<_,i64>(1)?,r.get::<_,String>(2)?))).and_then(|it|it.collect::<Result<Vec<_>,_>>()).map(|rows|{for(name,count,ids) in rows{findings.push(json!({"severity":"medium","kind":"duplicate_name","title":format!("Duplicate entity name: {name}"),"detail":format!("{count} entities share this name"),"entity_ids":ids,"suggested_repair":"Merge or rename the duplicate entities"}));}});
@@ -825,6 +1035,11 @@ fn audit(db: &Connection, wid: i64, pid: i64) -> Value {
         _ => 1,
     };
     findings.sort_by(|a, b| severity_rank(b).cmp(&severity_rank(a)));
+    findings
+}
+
+fn audit(db: &Connection, wid: i64, pid: i64) -> Value {
+    let findings = audit_findings(db, wid);
     let now = now_secs();
     let _=db.execute("INSERT INTO ai_project_artifacts (world_id,project_id,kind,title,body,citations_json,status,created_at,updated_at) VALUES (?1,?2,'audit','Continuity audit',?3,'[]','review',?4,?5)",
         params![wid,pid,nd_render::py_dumps_compact(&Value::Array(findings.clone())),now,now]);
@@ -1090,55 +1305,7 @@ fn blocking(
                 .chars()
                 .take(128)
                 .collect::<String>();
-            let result = match name.as_str() {
-                "search_entities" => {
-                    let mut st=db.prepare("SELECT id,name,kind,COALESCE(summary,'') FROM entities WHERE world_id=?1 AND (lower(name) LIKE lower(?2) OR lower(COALESCE(summary,'')) LIKE lower(?2)) LIMIT ?3").unwrap();
-                    let pattern = format!("%{}%", query);
-                    let rows=st.query_map(params![wid,pattern,limit],|r|Ok(json!({"id":r.get::<_,i64>(0)?,"name":r.get::<_,String>(1)?,"kind":r.get::<_,String>(2)?,"summary":r.get::<_,String>(3)?}))).and_then(|it|it.collect::<Result<Vec<_>,_>>()).unwrap_or_default();
-                    json!({"ok":true,"operation_id":operation_id,"entities":rows})
-                }
-                "get_entity" => {
-                    let id = input.get("entity_id").and_then(Value::as_i64).unwrap_or(0);
-                    match db.query_row("SELECT id,name,kind,COALESCE(summary,''),COALESCE(body,''),COALESCE(visible_to_players,1) FROM entities WHERE id=?1 AND world_id=?2",params![id,wid],|r|Ok(json!({"id":r.get::<_,i64>(0)?,"name":r.get::<_,String>(1)?,"kind":r.get::<_,String>(2)?,"summary":r.get::<_,String>(3)?,"body":r.get::<_,String>(4)?,"visible_to_players":r.get::<_,i64>(5)?!=0}))) {
-                        Ok(row)=>json!({"ok":true,"operation_id":operation_id,"entity":row}),
-                        Err(_)=>json!({"ok":false,"operation_id":operation_id,"detail":"No such entity"})
-                    }
-                }
-                "search_facts" => {
-                    let mut st=db.prepare("SELECT id,content,COALESCE(visible_to_players,1) FROM facts WHERE world_id=?1 AND lower(content) LIKE lower(?2) LIMIT ?3").unwrap();
-                    let pattern = format!("%{}%", query);
-                    let rows=st.query_map(params![wid,pattern,limit],|r|Ok(json!({"id":r.get::<_,i64>(0)?,"content":r.get::<_,String>(1)?,"visible_to_players":r.get::<_,i64>(2)?!=0}))).and_then(|it|it.collect::<Result<Vec<_>,_>>()).unwrap_or_default();
-                    json!({"ok":true,"operation_id":operation_id,"facts":rows})
-                }
-                "list_quests" => {
-                    let mut st=db.prepare("SELECT id,title,status,COALESCE(summary,'') FROM quests WHERE world_id=?1 AND (lower(title) LIKE lower(?2) OR lower(COALESCE(summary,'')) LIKE lower(?2)) LIMIT ?3").unwrap();
-                    let pattern = format!("%{}%", query);
-                    let rows=st.query_map(params![wid,pattern,limit],|r|Ok(json!({"id":r.get::<_,i64>(0)?,"title":r.get::<_,String>(1)?,"status":r.get::<_,String>(2)?,"summary":r.get::<_,String>(3)?}))).and_then(|it|it.collect::<Result<Vec<_>,_>>()).unwrap_or_default();
-                    json!({"ok":true,"operation_id":operation_id,"quests":rows})
-                }
-                "get_rules" => {
-                    match db.query_row(
-                        "SELECT COALESCE(rules_md,'') FROM worlds WHERE id=?1",
-                        params![wid],
-                        |r| r.get::<_, String>(0),
-                    ) {
-                        Ok(rules) => {
-                            json!({"ok":true,"operation_id":operation_id,"rules_md":rules})
-                        }
-                        Err(_) => {
-                            json!({"ok":false,"operation_id":operation_id,"detail":"No rules source"})
-                        }
-                    }
-                }
-                "list_sessions" => {
-                    let mut st=db.prepare("SELECT id,session_num,title,COALESCE(summary,'') FROM game_sessions WHERE world_id=?1 AND (lower(title) LIKE lower(?2) OR lower(COALESCE(summary,'')) LIKE lower(?2)) ORDER BY session_num DESC LIMIT ?3").unwrap();
-                    let pattern = format!("%{}%", query);
-                    let rows=st.query_map(params![wid,pattern,limit],|r|Ok(json!({"id":r.get::<_,i64>(0)?,"session_num":r.get::<_,i64>(1)?,"title":r.get::<_,String>(2)?,"summary":r.get::<_,String>(3)?}))).and_then(|it|it.collect::<Result<Vec<_>,_>>()).unwrap_or_default();
-                    json!({"ok":true,"operation_id":operation_id,"sessions":rows})
-                }
-                "search_project_sources" => evidence(&db, wid, pid, &query, limit),
-                _ => json!({"ok":false,"detail":"Unknown read tool"}),
-            };
+            let result = run_read_tool(&db, wid, pid, &name, &Value::Object(input.clone()));
             reply(StatusCode::OK, &result)
         }
         Route::Tools(pid) => {
@@ -1220,6 +1387,29 @@ fn blocking(
             let _=db.execute("INSERT INTO ai_project_artifacts (world_id,project_id,kind,title,body,citations_json,status,created_at,updated_at) VALUES (?1,?2,?3,?4,?5,?6,'draft',?7,?8)",
                 params![wid,pid,kind,title,body,nd_render::py_dumps_compact(&Value::Array(citations)),now,now]);
             reply(StatusCode::OK, &artifact_row(&db, wid, pid))
+        }
+        Route::DeepAudit(pid) => {
+            if !project_exists(&db, wid, pid) {
+                return detail(StatusCode::NOT_FOUND, "No such project in this world");
+            }
+            match agent::start_deep_audit(cfg, &db, wid, pid) {
+                Some(job_id) => reply(StatusCode::OK, &json!({"ok":true,"job_id":job_id,"jobs":list_jobs(&db, wid, pid)["jobs"]})),
+                None => detail(StatusCode::INTERNAL_SERVER_ERROR, "Could not start the audit"),
+            }
+        }
+        Route::Agent(pid) => {
+            if !project_exists(&db, wid, pid) {
+                return detail(StatusCode::NOT_FOUND, "No such project in this world");
+            }
+            let goal = clean(input.get("goal").and_then(Value::as_str).unwrap_or(""), 1000);
+            if goal.is_empty() {
+                return detail(StatusCode::BAD_REQUEST, "Say what the agent should do (goal)");
+            }
+            let steps = input.get("max_steps").and_then(Value::as_i64).unwrap_or(6);
+            match agent::start_agent(cfg, &db, wid, pid, &goal, steps) {
+                Some(job_id) => reply(StatusCode::OK, &json!({"ok":true,"job_id":job_id,"jobs":list_jobs(&db, wid, pid)["jobs"]})),
+                None => detail(StatusCode::INTERNAL_SERVER_ERROR, "Could not start the agent"),
+            }
         }
         Route::Audit(pid) => {
             if !project_exists(&db, wid, pid) {
@@ -1378,107 +1568,10 @@ fn blocking(
             if !project_exists(&db, wid, pid) {
                 return detail(StatusCode::NOT_FOUND, "No such project in this world");
             }
-            let kind = input.get("kind").and_then(Value::as_str).unwrap_or("");
-            let action = input
-                .get("action")
-                .and_then(Value::as_str)
-                .unwrap_or("create");
-            if !["entity", "quest", "fact", "rule", "session", "random_table"].contains(&kind)
-                || !["create", "update"].contains(&action)
-            {
-                return detail(StatusCode::BAD_REQUEST, "Unknown staged change kind/action");
+            match stage_change(&db, wid, pid, &Value::Object(input.clone())) {
+                Ok(value) => reply(StatusCode::OK, &value),
+                Err((status, message)) => detail(status, &message),
             }
-            let payload = input.get("payload").and_then(Value::as_object).cloned();
-            let Some(mut payload) = payload else {
-                return detail(StatusCode::BAD_REQUEST, "payload must be a JSON object");
-            };
-            // a new entity's kind must be one this world knows ("npc", "monster", "place" ... are mapped to the real ones)
-            if kind == "entity" && action == "create" {
-                let asked = payload.get("kind").and_then(Value::as_str).unwrap_or("location").to_string();
-                match normalize_entity_kind(&db, wid, &asked) {
-                    Some(k) => { payload.insert("kind".into(), json!(k)); }
-                    None => return detail(StatusCode::BAD_REQUEST, &format!("Unknown entity kind \"{asked}\": use one of this world's kinds (character, location, organization, creature, event, item ...)")),
-                }
-            }
-            let title = clean(
-                input
-                    .get("title")
-                    .and_then(Value::as_str)
-                    .unwrap_or("Untitled draft"),
-                256,
-            );
-            let reference = clean(input.get("ref").and_then(Value::as_str).unwrap_or(""), 64);
-            let operation_id = clean(
-                input
-                    .get("operation_id")
-                    .and_then(Value::as_str)
-                    .unwrap_or(""),
-                128,
-            );
-            if !operation_id.is_empty() {
-                if let Some(existing) = db.query_row(
-                    "SELECT id FROM ai_project_changes WHERE project_id=?1 AND world_id=?2 AND operation_id=?3",
-                    params![pid, wid, operation_id],
-                    |r| r.get::<_, i64>(0),
-                ).optional().ok().flatten() {
-                    if let Some(row) = change_row(&db, wid, pid, existing) {
-                        let mut value = list_changes(&db, wid, pid);
-                        value["replayed"] = row;
-                        return reply(StatusCode::OK, &value);
-                    }
-                }
-            }
-            let payload_text = nd_render::py_dumps_compact(&Value::Object(payload));
-            let mut before = json!({});
-            if action == "update" {
-                let id = reference.parse::<i64>().unwrap_or(0);
-                before = match kind {
-                    "entity" => db.query_row(
-                        "SELECT name, COALESCE(summary,''), COALESCE(body,''), COALESCE(subtype,''), COALESCE(tags,''), COALESCE(folder,''), COALESCE(visible_to_players,1)
-                         FROM entities WHERE id=?1 AND world_id=?2",
-                        params![id,wid],
-                        |r| Ok(json!({"name":r.get::<_,String>(0)?,"summary":r.get::<_,String>(1)?,"body":r.get::<_,String>(2)?,"subtype":r.get::<_,String>(3)?,"tags":r.get::<_,String>(4)?,"folder":r.get::<_,String>(5)?,"visible_to_players":r.get::<_,i64>(6)?!=0}))
-                    ).optional().ok().flatten().unwrap_or(json!({})),
-                    "quest" => db.query_row(
-                        "SELECT title, COALESCE(summary,''), COALESCE(body,''), COALESCE(status,''), COALESCE(category,''), COALESCE(visible_to_players,1)
-                         FROM quests WHERE id=?1 AND world_id=?2",
-                        params![id,wid],
-                        |r| Ok(json!({"title":r.get::<_,String>(0)?,"summary":r.get::<_,String>(1)?,"body":r.get::<_,String>(2)?,"status":r.get::<_,String>(3)?,"category":r.get::<_,String>(4)?,"visible_to_players":r.get::<_,i64>(5)?!=0}))
-                    ).optional().ok().flatten().unwrap_or(json!({})),
-                    "fact" => db.query_row(
-                        "SELECT content, COALESCE(visible_to_players,1) FROM facts WHERE id=?1 AND world_id=?2",
-                        params![id,wid],
-                        |r| Ok(json!({"content":r.get::<_,String>(0)?,"visible_to_players":r.get::<_,i64>(1)?!=0}))
-                    ).optional().ok().flatten().unwrap_or(json!({})),
-                    "rule" => db.query_row(
-                        "SELECT COALESCE(rules_md,'') FROM worlds WHERE id=?1",
-                        params![wid],
-                        |r| Ok(json!({"rules_md":r.get::<_,String>(0)?}))
-                    ).optional().ok().flatten().unwrap_or(json!({})),
-                    "session" => db.query_row(
-                        "SELECT title,COALESCE(summary,''),COALESCE(prep_json,'{}') FROM game_sessions WHERE id=?1 AND world_id=?2",
-                        params![id,wid],
-                        |r| Ok(json!({"title":r.get::<_,String>(0)?,"summary":r.get::<_,String>(1)?,"prep":r.get::<_,String>(2)?}))
-                    ).optional().ok().flatten().unwrap_or(json!({})),
-                    "random_table" => db.query_row(
-                        "SELECT name,COALESCE(description,''),COALESCE(entries_json,'[]') FROM random_tables WHERE id=?1 AND (world_id=?2 OR world_id IS NULL)",
-                        params![id,wid],
-                        |r| Ok(json!({"name":r.get::<_,String>(0)?,"description":r.get::<_,String>(1)?,"entries":r.get::<_,String>(2)?}))
-                    ).optional().ok().flatten().unwrap_or(json!({})),
-                    _ => json!({}),
-                };
-            }
-            let before_text = nd_render::py_dumps_compact(&before);
-            let ok = db.execute(
-                "INSERT INTO ai_project_changes
-                 (world_id, project_id, operation_id, kind, action, ref, title, payload_json, before_json, status, created_at, updated_at)
-                 VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,'draft',?10,?11)",
-                params![wid, pid, operation_id, kind, action, reference, title, payload_text, before_text, now_secs(), now_secs()],
-            ).is_ok();
-            if !ok {
-                return detail(StatusCode::CONFLICT, "That operation id is already used");
-            }
-            reply(StatusCode::OK, &list_changes(&db, wid, pid))
         }
         Route::ApplyChange(pid, cid) => {
             if !project_exists(&db, wid, pid) {

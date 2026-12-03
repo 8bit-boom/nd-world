@@ -27,6 +27,7 @@ list is dominated by invalid/test-only probes and the explicit exceptions above,
 - [x] Approved plan execution gathers evidence and audits in parallel in the browser and saves a cited artifact.
 - [x] Video generation remains gated until `UNSLOTH_VIDEO_CONTRACT=verified`; existing Studio image/video job execution is covered separately.
 - [x] Dedicated Workbench panel tabs (Sources, Plan & Jobs, Drafts & Changes, Media, Audit) and entry points from party, facts and maps pages.
+- [x] Ranked passage retrieval for chat (`/evidence`), the bounded tool-loop agent (`/agent`, stages only), the deep continuity audit job (`/audit/deep`: dangling references + quoted model contradictions) and the schedule loop started at boot (`ND_WORKBENCH_SCHEDULES=0` turns it off). Tests: `tests/world_workbench_agent.rs`.
 
 ## nd-cartographer integration (map maker + one-click play)
 - [x] Map Maker semantic/workflow continuation (November 2026): Build → Prepare → Run stage transitions keep the studio mounted and remain usable;

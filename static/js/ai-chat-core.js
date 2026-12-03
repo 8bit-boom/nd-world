@@ -427,6 +427,48 @@ async function runProjectAudit() {
   if (!(d.findings || []).length) box.textContent = 'No continuity findings.';
 }
 
+// Start a background job (the deep audit or the agent), follow its progress in the job list, and say what it produced when it ends.
+async function _runProjectJob(path, body, label, statusEl) {
+  if (!_projectSourcesCache) return;
+  const pid = _projectSourcesCache.id;
+  statusEl.textContent = label + ' starting…';
+  const r = await fetch('/api/ai/projects/' + pid + path, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, credentials: 'same-origin', body: JSON.stringify(body),
+  });
+  const d = await r.json().catch(() => ({}));
+  if (!r.ok) { statusEl.textContent = d.detail || (label + ' failed to start'); return; }
+  loadProjectJobs(pid);
+  for (let i = 0; i < 900; i++) {
+    await new Promise((res) => setTimeout(res, 2000));
+    if (!_projectSourcesCache || _projectSourcesCache.id !== pid) return;
+    const jr = await fetch('/api/ai/projects/' + pid + '/jobs', { credentials: 'same-origin' }).then((x) => x.json()).catch(() => ({}));
+    const job = (jr.jobs || []).find((j) => j.id === d.job_id);
+    if (!job) return;
+    const res = job.result || {};
+    if (job.status === 'running') {
+      statusEl.textContent = label + ' running… ' + (res.done || 0) + '/' + (res.total || '?');
+      continue;
+    }
+    loadProjectJobs(pid);
+    if (job.status === 'failed') { statusEl.textContent = label + ' failed: ' + (job.error || 'unknown error'); return; }
+    if (job.status === 'cancelled') { statusEl.textContent = label + ' cancelled.'; return; }
+    if (path === '/agent') {
+      statusEl.textContent = label + ' ' + job.status + ' in ' + (res.done || 0) + ' steps; ' + ((res.staged || []).length) + ' draft(s) staged for review (Changes). The report is in Artifacts.';
+      loadProjectChanges(pid);
+    } else {
+      statusEl.textContent = label + ' done: ' + (res.findings || 0) + ' finding(s) (' + (res.rule_findings || 0) + ' rule-based, ' + (res.model_findings || 0) + ' by the model, to be checked)' + (res.model_note ? ' — ' + res.model_note : '') + '. See Artifacts.';
+    }
+    return;
+  }
+}
+function runProjectDeepAudit() { _runProjectJob('/audit/deep', {}, 'Deep audit', document.getElementById('project-audit-list')); }
+function runProjectAgent() {
+  const goal = (document.getElementById('project-agent-goal').value || '').trim();
+  const el = document.getElementById('project-agent-status');
+  if (!goal) { el.textContent = 'Write the agent a goal first.'; return; }
+  _runProjectJob('/agent', { goal, max_steps: 6 }, 'Agent', el);
+}
+
 async function loadProjectJobs(pid) {
   const box = document.getElementById('project-job-list');
   const editor = document.getElementById('project-playbook-editor');
@@ -657,37 +699,46 @@ async function deleteProjectMedia(pid, mid) {
   await loadProjectMedia(pid);
 }
 
-async function _projectSourcesContext(signal) {
+// The project's sources, ranked against this message: the server cuts every included source into passages, scores them by the question's words and sends
+// back only the best passages as [S1], [S2] ... citations, so a big project costs its relevant paragraphs instead of its whole text.
+async function _projectSourcesContext(signal, queryText) {
+  _lastProjectCitations = [];
   if (!_activeProjectId) return '';
-  if (!_projectSourcesCache || _projectSourcesCache.id !== _activeProjectId) {
-    try {
-      const r = await fetch('/api/ai/projects/' + _activeProjectId + '/sources', { signal, credentials: 'same-origin' });
-      const d = await r.json();
-      _projectSourcesCache = { id: _activeProjectId, sources: d.sources || [] };
-    } catch (e) {
-      if (e.name === 'AbortError') throw e;
-      return '';
-    }
+  const BUDGET = 20000;
+  let cites = null;
+  try {
+    const r = await fetch('/api/ai/projects/' + _activeProjectId + '/evidence', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, credentials: 'same-origin', signal,
+      body: JSON.stringify({ query: queryText || '', limit: 8 }),
+    });
+    if (r.ok) cites = (await r.json()).citations || [];
+  } catch (e) {
+    if (e.name === 'AbortError') throw e;
   }
-  // Pinned sources first, then the rest; each as much of its text as fits (a source's full text, not just the card's excerpt), all within one budget so a
-  // project with many sources cannot swamp the model's context.
-  const PER_SOURCE = 3500, BUDGET = 20000;
-  const selected = (_projectSourcesCache.sources || []).filter((s) => s.included).sort((a, b) => (b.pinned ? 1 : 0) - (a.pinned ? 1 : 0));
-  if (!selected.length) return '';
+  if (!cites || !cites.length) return '';
   let used = 0, left = 0;
   const parts = [];
-  selected.forEach((s) => {
-    const text = (s.full_text || s.excerpt || '').trim();
-    const head = '### [' + s.kind + '] ' + s.title + '\n';
-    const room = Math.min(PER_SOURCE, BUDGET - used - head.length);
+  cites.forEach((c) => {
+    const head = '### [' + (c.kind || 'source') + '] ' + c.title + '\n';
+    const room = BUDGET - used - head.length;
     if (room < 200) { left++; return; }
+    const text = (c.excerpt || '').trim();
     const body = text ? (text.length > room ? text.slice(0, room) + '…' : text) : '(no text available)';
     used += head.length + body.length;
-    parts.push(head + body);
+    parts.push({ id: c.id, source_id: c.source_id, title: c.title, text: head + body });
   });
-  if (left) parts.push('(' + left + ' more included source' + (left > 1 ? 's' : '') + ' did not fit; pin the ones that matter most)');
-  return '\n\nPinned world evidence sources (cite [S1], [S2], etc. when used):\n\n' + parts.map((text, i) => '[S' + (i + 1) + '] ' + text).join('\n\n');
+  _lastProjectCitations = parts.map((p) => ({ id: p.id, source_id: p.source_id, title: p.title }));
+  if (_lastProjectCitations.length) {
+    ['ctx-status', 'ctx-status-mob', 'ctx-status-mob2'].forEach((id) => {
+      const el = document.getElementById(id);
+      if (el && el.textContent && !el.textContent.includes('source')) el.textContent += ' · ' + parts.length + ' project passage' + (parts.length > 1 ? 's' : '') + ' (' + _lastProjectCitations.map((c) => c.id).join(' ') + ')';
+    });
+  }
+  let out = '\n\nProject evidence, the passages most relevant to this message (cite [S1], [S2], etc. when used):\n\n' + parts.map((p) => '[' + p.id + '] ' + p.text).join('\n\n');
+  if (left) out += '\n\n(' + left + ' more matching source' + (left > 1 ? 's' : '') + ' did not fit)';
+  return out;
 }
+let _lastProjectCitations = [];
 
 async function deleteProjectFile(p, f) {
   if (!confirm('Remove “' + f.name + '” from the project?')) return;
@@ -2103,7 +2154,7 @@ async function buildChatMessagesWithContext(extraUserMsg, signal) {
   let presetSystem = _chatPresetSystemExtra ? WORLD_SYSTEM + '\n\n' + _chatPresetSystemExtra : WORLD_SYSTEM;
   if (_activeProjectNotes) presetSystem += '\n\nProject notes:\n' + _activeProjectNotes;
   presetSystem += await _projectFilesContext(signal);
-  presetSystem += await _projectSourcesContext(signal);
+  presetSystem += await _projectSourcesContext(signal, queryText);
   return { messages: messagesWithCtx, system: presetSystem };
 }
 

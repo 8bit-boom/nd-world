@@ -332,7 +332,12 @@
     <div id="project-audit-editor" data-wb-section="audit" style="display:none;margin-top:.75rem">
       <div class="ai-section-label">Audit</div>
       <button type="button" class="new-chat-btn" style="margin:.25rem 0" onclick="runProjectAudit()">Run continuity audit</button>
+      <button type="button" class="new-chat-btn" style="margin:.25rem 0" onclick="runProjectDeepAudit()" title="Also reads the world's text in pieces for contradictions (timeline, factions, rules). Runs in the background; nothing is changed.">Deep audit (model reads the world)</button>
       <div id="project-audit-list" style="font-size:.76rem;color:var(--text-dim);max-height:160px;overflow:auto"></div>
+      <div class="ai-section-label" style="margin-top:.5rem">Agent</div>
+      <textarea id="project-agent-goal" rows="2" placeholder="Goal, e.g. “Find everything the world says about the Iron Guild and draft a missing leader”" style="width:100%;background:var(--bg);border:1px solid var(--border);color:var(--text);border-radius:4px;padding:.35rem;font-size:.78rem"></textarea>
+      <button type="button" class="new-chat-btn" style="margin:.25rem 0" onclick="runProjectAgent()" title="The model looks things up with read tools and can only stage drafts for you to review. Bounded steps; cancel from the job list.">Run agent</button>
+      <div id="project-agent-status" style="font-size:.76rem;color:var(--text-dim)"></div>
     </div>
     <div id="project-schedule-editor" data-wb-section="audit" style="display:none;margin-top:.75rem">
       <div class="ai-section-label">Scheduled maintenance</div>

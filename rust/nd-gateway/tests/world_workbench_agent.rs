@@ -1,0 +1,267 @@
+//! World Workbench: ranked retrieval, the tool-loop agent (reads, stages, never applies; bounded; cancellable), the deep continuity audit and the schedule loop.
+use axum::body::{to_bytes, Body};
+use axum::http::{header, Request, StatusCode};
+use serde_json::{json, Value};
+use std::sync::{Arc, Mutex};
+use tower::ServiceExt;
+
+struct Rig {
+    app: axum::Router,
+    gm: String,
+    cfg: nd_gateway::Config,
+    _dir: tempfile::TempDir,
+    seen: Arc<Mutex<Vec<Value>>>,
+}
+
+/// A gateway on a temp DB with one project (id 11) and a mock model that answers each request with the next scripted (delay in ms, reply text).
+async fn rig(name: &str, replies: Vec<(u64, String)>) -> Rig {
+    let dir = tempfile::tempdir().unwrap();
+    let repo = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let queue = Arc::new(Mutex::new(std::collections::VecDeque::from(replies)));
+    let seen: Arc<Mutex<Vec<Value>>> = Arc::new(Mutex::new(vec![]));
+    let (q2, s2) = (queue.clone(), seen.clone());
+    let mock = axum::Router::new().fallback(axum::routing::any(move |req: axum::extract::Request| {
+        let (q, s) = (q2.clone(), s2.clone());
+        async move {
+            if req.uri().path().ends_with("/models") {
+                return axum::response::Response::builder().header("content-type", "application/json").body(axum::body::Body::from(json!({"data": [{"id": "test-model"}]}).to_string())).unwrap();
+            }
+            let body = to_bytes(req.into_body(), 8 << 20).await.unwrap();
+            s.lock().unwrap().push(serde_json::from_slice(&body).unwrap_or(Value::Null));
+            let next = q.lock().unwrap().pop_front().unwrap_or((0, "{\"action\":\"finish\",\"args\":{\"answer\":\"(script ran out)\"}}".to_string()));
+            tokio::time::sleep(std::time::Duration::from_millis(next.0)).await;
+            axum::response::Response::builder().header("content-type", "application/json")
+                .body(axum::body::Body::from(json!({"choices": [{"message": {"role": "assistant", "content": next.1}}]}).to_string())).unwrap()
+        }
+    }));
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    tokio::spawn(async move { axum::serve(listener, mock).await.unwrap() });
+    std::env::set_var("ND_PYTHON_FREE", "1");
+    std::env::set_var("GM_EMAIL", "gm@example.test");
+    std::env::set_var("GM_PASSWORD", "isolated-test-password");
+    let cfg = nd_gateway::Config {
+        listen: "127.0.0.1:8000".into(), static_dir: repo.join("static"), templates_dir: repo.join("assets/templates"), accel_root: dir.path().to_path_buf(),
+        db_path: dir.path().join(format!("{name}.db")), accel_token: String::new(), trust_proxy: false,
+        rust_routes: ["login", "pages", "writes", "ai", "auth"].iter().map(|s| s.to_string()).collect(), secret_key: Some("k".into()),
+    };
+    nd_render::set_paths(repo.join("static"), dir.path().join("uploads"));
+    nd_gateway::startup::init_db(&cfg);
+    let db = rusqlite::Connection::open(&cfg.db_path).unwrap();
+    db.execute("INSERT INTO ai_projects (id, world_id, name, notes, created_at, updated_at) VALUES (11, 1, 'P', '', '2026-12-02 10:00:00', '2026-12-02 10:00:00')", []).unwrap();
+    // the mock model is configured on the settings row (not env vars: parallel tests would race)
+    let url = format!("http://127.0.0.1:{port}");
+    if db.execute("UPDATE app_settings SET llm_url = ?1, llm_api_key = 'k', llm_model = 'test-model'", [&url]).unwrap() == 0 {
+        db.execute("INSERT INTO app_settings (llm_url, llm_api_key, llm_model) VALUES (?1, 'k', 'test-model')", [&url]).unwrap();
+    }
+    drop(db);
+    let app = nd_gateway::router(Arc::new(cfg.clone()));
+    let login = Request::builder().method("POST").uri("/api/login").header(header::CONTENT_TYPE, "application/json")
+        .body(Body::from(r#"{"email":"gm@example.test","password":"isolated-test-password"}"#)).unwrap();
+    let gm = app.clone().oneshot(login).await.unwrap().headers().get(header::SET_COOKIE).unwrap().to_str().unwrap().split(';').next().unwrap().to_string();
+    Rig { app, gm, cfg, _dir: dir, seen }
+}
+
+impl Rig {
+    async fn call(&self, method: &str, path: &str, body: Value) -> (StatusCode, Value) {
+        let req = Request::builder().method(method).uri(path).header(header::CONTENT_TYPE, "application/json").header(header::COOKIE, &self.gm)
+            .body(if body.is_null() { Body::empty() } else { Body::from(serde_json::to_vec(&body).unwrap()) }).unwrap();
+        let response = self.app.clone().oneshot(req).await.unwrap();
+        let (parts, body) = response.into_parts();
+        let text = String::from_utf8_lossy(&to_bytes(body, 8 << 20).await.unwrap()).to_string();
+        (parts.status, serde_json::from_str(&text).unwrap_or(Value::String(text)))
+    }
+    fn db(&self) -> rusqlite::Connection {
+        rusqlite::Connection::open(&self.cfg.db_path).unwrap()
+    }
+    /// The job once it is no longer running (the agent and the audit run in the background).
+    async fn job_after(&self, job_id: i64) -> Value {
+        for _ in 0..200 {
+            let (_, jobs) = self.call("GET", "/api/ai/projects/11/jobs", Value::Null).await;
+            if let Some(j) = jobs["jobs"].as_array().and_then(|a| a.iter().find(|j| j["id"] == job_id)) {
+                if j["status"] != "running" {
+                    return j.clone();
+                }
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        }
+        panic!("job {job_id} never finished");
+    }
+}
+
+#[tokio::test]
+async fn retrieval_returns_the_passages_that_match_not_the_whole_source() {
+    let r = rig("rank", vec![]).await;
+    let long = format!(
+        "The dragon Vharr sleeps under the north mountain.\nIts hoard is guarded by ash golems.\n{}\nThe tax collector of Brindle takes one coin in ten from every farm.\nHe is hated, and he is never alone.\n{}\nThe harvest festival is in autumn.",
+        "Filler about roads and weather. ".repeat(60),
+        "More filler about roads and weather. ".repeat(60)
+    );
+    let db = r.db();
+    db.execute("INSERT INTO entities (id, world_id, kind, name, summary, body, visible_to_players, created_at, updated_at) VALUES (801, 1, 'location', 'Brindle', 'A farming town', ?1, 1, '2026-12-03 10:00:00.000000', '2026-12-03 10:00:00.000000')", [&long]).unwrap();
+    db.execute("INSERT INTO entities (id, world_id, kind, name, summary, body, visible_to_players, created_at, updated_at) VALUES (802, 1, 'location', 'Saltmere', 'A fishing port', 'Gulls and nets.', 1, '2026-12-03 10:00:00.000000', '2026-12-03 10:00:00.000000')", []).unwrap();
+    db.execute("INSERT INTO entities (id, world_id, kind, name, summary, body, visible_to_players, created_at, updated_at) VALUES (803, 1, 'location', 'Pinned Place', 'Always in view', 'Pinned text about nothing in particular.', 1, '2026-12-03 10:00:00.000000', '2026-12-03 10:00:00.000000')", []).unwrap();
+    drop(db);
+    for id in [801, 802, 803] {
+        let (s, b) = r.call("POST", "/api/ai/projects/11/sources", json!({"kind": "entity", "ref": id.to_string()})).await;
+        assert_eq!(s, StatusCode::OK, "{b}");
+    }
+    let sid: i64 = r.db().query_row("SELECT id FROM ai_project_sources WHERE ref='803'", [], |x| x.get(0)).unwrap();
+    r.db().execute("UPDATE ai_project_sources SET pinned=1 WHERE id=?1", [sid]).unwrap();
+
+    let (s, ev) = r.call("POST", "/api/ai/projects/11/evidence", json!({"query": "Who is the tax collector?", "limit": 5})).await;
+    assert_eq!(s, StatusCode::OK, "{ev}");
+    let cites = ev["citations"].as_array().unwrap();
+    assert_eq!(cites[0]["title"], "Brindle", "the pinned source does not outrank a strong match: {ev}");
+    let excerpt = cites[0]["excerpt"].as_str().unwrap();
+    assert!(excerpt.contains("tax collector of Brindle"), "the matching passage is quoted: {excerpt}");
+    assert!(!excerpt.contains("dragon Vharr"), "the unrelated passage of the same source is not sent: {excerpt}");
+    assert!(excerpt.chars().count() < 2600, "only the best passages, not the whole body ({} chars)", excerpt.chars().count());
+    assert!(cites.iter().any(|c| c["title"] == "Pinned Place"), "a pinned source stays in view");
+    assert!(!cites.iter().any(|c| c["title"] == "Saltmere"), "a source with no matching word is left out: {ev}");
+    let labels: Vec<&str> = cites.iter().map(|c| c["id"].as_str().unwrap()).collect();
+    assert_eq!(labels, ["S1", "S2"]);
+}
+
+#[tokio::test]
+async fn the_agent_looks_things_up_and_stages_but_never_applies() {
+    let script = vec![
+        (0, json!({"action": "search_entities", "args": {"query": "Rusk"}}).to_string()),
+        (0, json!({"action": "delete_everything", "args": {}}).to_string()),
+        (0, "I think I should look at Rusk".to_string()),
+        (0, json!({"action": "get_entity", "args": {"entity_id": 701}}).to_string()),
+        (0, json!({"action": "stage", "args": {"kind": "entity", "action": "create", "title": "Rusk's brother", "payload": {"kind": "npc", "name": "Agent Made", "summary": "Rusk's brother"}}}).to_string()),
+        (0, json!({"action": "stage", "args": {"kind": "bogus", "payload": {}}}).to_string()),
+        (0, json!({"action": "finish", "args": {"answer": "Warden Rusk [E701] has no brother on record; I staged one for review."}}).to_string()),
+    ];
+    let r = rig("agent", script).await;
+    r.db().execute("INSERT INTO entities (id, world_id, kind, name, summary, body, visible_to_players, created_at, updated_at) VALUES (701, 1, 'character', 'Warden Rusk', 'Keeps the gate', 'b', 1, '2026-12-03 10:00:00.000000', '2026-12-03 10:00:00.000000')", []).unwrap();
+
+    let (s, b) = r.call("POST", "/api/ai/projects/11/agent", json!({"goal": ""})).await;
+    assert_eq!(s, StatusCode::BAD_REQUEST, "{b}");
+    let (s, b) = r.call("POST", "/api/ai/projects/11/agent", json!({"goal": "Find Rusk's family", "max_steps": 8})).await;
+    assert_eq!(s, StatusCode::OK, "{b}");
+    let job = r.job_after(b["job_id"].as_i64().unwrap()).await;
+    assert_eq!(job["status"], "completed", "{job}");
+    let res = &job["result"];
+    assert_eq!(res["done"], 7);
+    let actions: Vec<&str> = res["log"].as_array().unwrap().iter().map(|l| l["action"].as_str().unwrap()).collect();
+    assert_eq!(actions, ["search_entities", "refused", "invalid", "get_entity", "stage", "stage", "finish"], "{res}");
+    assert_eq!(res["staged"].as_array().unwrap().len(), 1, "only the valid draft was staged: {res}");
+
+    let db = r.db();
+    let n: i64 = db.query_row("SELECT COUNT(*) FROM entities WHERE name='Agent Made'", [], |x| x.get(0)).unwrap();
+    assert_eq!(n, 0, "the agent never applies a change");
+    let (status, kind): (String, String) = db.query_row("SELECT status, kind FROM ai_project_changes", [], |x| Ok((x.get(0)?, x.get(1)?))).unwrap();
+    assert_eq!((status.as_str(), kind.as_str()), ("draft", "entity"));
+    let (akind, body, cites): (String, String, String) = db.query_row("SELECT kind, body, citations_json FROM ai_project_artifacts", [], |x| Ok((x.get(0)?, x.get(1)?, x.get(2)?))).unwrap();
+    assert_eq!(akind, "agent_report");
+    assert!(body.contains("has no brother on record") && body.contains("nothing is applied"), "{body}");
+    assert!(cites.contains("E701"), "the entity it read is cited: {cites}");
+    // the model was shown the observation of its lookup
+    let seen = r.seen.lock().unwrap();
+    assert!(seen.iter().any(|req| req.to_string().contains("Warden Rusk")), "the lookup result went back to the model");
+    assert!(seen.iter().any(|req| req.to_string().contains("is not a tool")), "an unknown tool was refused to the model, not run");
+}
+
+#[tokio::test]
+async fn the_agent_stops_at_its_step_limit_and_can_be_cancelled() {
+    // it never finishes: three steps, then it is stopped
+    let looping: Vec<(u64, String)> = (0..10).map(|_| (0, json!({"action": "get_rules", "args": {}}).to_string())).collect();
+    let r = rig("agent_limit", looping).await;
+    let (_, b) = r.call("POST", "/api/ai/projects/11/agent", json!({"goal": "Loop forever", "max_steps": 3})).await;
+    let job = r.job_after(b["job_id"].as_i64().unwrap()).await;
+    assert_eq!(job["status"], "incomplete", "{job}");
+    assert_eq!(job["result"]["done"], 3);
+    assert_eq!(r.seen.lock().unwrap().len(), 3, "the model was asked three times, no more");
+
+    // cancelled while the model is thinking: it stays cancelled and leaves no report
+    let slow = rig("agent_cancel", vec![(700, json!({"action": "get_rules", "args": {}}).to_string()); 5]).await;
+    let (_, b) = slow.call("POST", "/api/ai/projects/11/agent", json!({"goal": "Slow", "max_steps": 5})).await;
+    let jid = b["job_id"].as_i64().unwrap();
+    let (s, _) = slow.call("POST", &format!("/api/ai/projects/11/jobs/{jid}/cancel"), json!({})).await;
+    assert_eq!(s, StatusCode::OK);
+    tokio::time::sleep(std::time::Duration::from_millis(1800)).await;
+    let (status, artifacts): (String, i64) = {
+        let db = slow.db();
+        (db.query_row("SELECT status FROM ai_project_jobs WHERE id=?1", [jid], |x| x.get(0)).unwrap(), db.query_row("SELECT COUNT(*) FROM ai_project_artifacts", [], |x| x.get(0)).unwrap())
+    };
+    assert_eq!(status, "cancelled");
+    assert_eq!(artifacts, 0);
+    assert!(slow.seen.lock().unwrap().len() <= 2, "the loop stopped asking the model once cancelled");
+}
+
+#[tokio::test]
+async fn the_deep_audit_reports_dangling_references_and_only_quoted_contradictions() {
+    let piece_hit = "Duke Voss rules the Iron Guild from the capital";
+    let model_reply = json!({"findings": [
+        {"severity": "high", "kind": "faction", "title": "Who rules the Iron Guild", "detail": "Two pages disagree", "quote_a": piece_hit, "quote_b": "Duke Voss was exiled before the Iron Guild was founded", "refs": ["E901", "E902"]},
+        {"severity": "high", "kind": "timeline", "title": "Invented problem", "detail": "d", "quote_a": "This sentence is not in the world at all", "quote_b": "", "refs": []},
+    ]}).to_string();
+    let r = rig("deep", vec![(0, model_reply)]).await;
+    let db = r.db();
+    db.execute_batch("PRAGMA foreign_keys=OFF").unwrap(); // a link whose target was deleted outside the app
+    for (id, name, body) in [(901, "Duke Voss", format!("{piece_hit}.")), (902, "Iron Guild", "Duke Voss was exiled before the Iron Guild was founded.".to_string())] {
+        db.execute("INSERT INTO entities (id, world_id, kind, name, summary, body, visible_to_players, created_at, updated_at) VALUES (?1, 1, 'character', ?2, 'x', ?3, 1, '2026-12-03 10:00:00.000000', '2026-12-03 10:00:00.000000')", rusqlite::params![id, name, body]).unwrap();
+    }
+    db.execute("INSERT INTO entity_links (source_id, target_id) VALUES (901, 998)", []).unwrap();
+    db.execute("INSERT INTO entity_links (source_id, target_id) VALUES (901, 902)", []).unwrap();
+    db.execute("INSERT INTO game_sessions (world_id, session_num, title, summary, npcs_json, created_at, updated_at) VALUES (1, 1, 'The siege', 's', ?1, '2026-12-03 10:00:00.000000', '2026-12-03 10:00:00.000000')",
+        [json!([{"entity_id": 902, "name": "Iron Guild", "kind": "entity"}, {"entity_id": 999, "name": "Gone", "kind": "entity"}, {"pc_id": 5, "name": "A PC", "kind": "pc"}]).to_string()]).unwrap();
+    db.execute("INSERT INTO quests (world_id, title, summary, body, linked_entities_json, created_at, updated_at) VALUES (1, 'Find the duke', 's', 'b', '[901, 997]', '2026-12-03 10:00:00.000000', '2026-12-03 10:00:00.000000')", []).unwrap();
+    let before: (i64, i64, i64) = (
+        db.query_row("SELECT COUNT(*) FROM entities", [], |x| x.get(0)).unwrap(),
+        db.query_row("SELECT COUNT(*) FROM entity_links", [], |x| x.get(0)).unwrap(),
+        db.query_row("SELECT COUNT(*) FROM quests", [], |x| x.get(0)).unwrap(),
+    );
+    drop(db);
+
+    let (s, b) = r.call("POST", "/api/ai/projects/11/audit/deep", json!({})).await;
+    assert_eq!(s, StatusCode::OK, "{b}");
+    let job = r.job_after(b["job_id"].as_i64().unwrap()).await;
+    assert_eq!(job["status"], "completed", "{job}");
+    assert_eq!(job["result"]["model_findings"], 1, "the finding whose quote is not in the text is dropped: {job}");
+    assert_eq!(job["result"]["applied"], false);
+
+    let body: String = r.db().query_row("SELECT body FROM ai_project_artifacts WHERE kind='audit' AND title='Deep continuity audit'", [], |x| x.get(0)).unwrap();
+    let findings: Vec<Value> = serde_json::from_str(&body).unwrap();
+    let dangling: Vec<&Value> = findings.iter().filter(|f| f["kind"] == "dangling_reference").collect();
+    assert_eq!(dangling.len(), 3, "link, session NPC and quest link, each once (a PC and live ids are fine): {body}");
+    assert!(dangling.iter().any(|f| f["missing_entity_id"] == 998 && f["entity_id"] == 901));
+    assert!(dangling.iter().any(|f| f["missing_entity_id"] == 999 && f["session_id"].is_i64()));
+    assert!(dangling.iter().any(|f| f["missing_entity_id"] == 997 && f["quest_id"].is_i64()));
+    let model: Vec<&Value> = findings.iter().filter(|f| f["source"] == "model").collect();
+    assert_eq!(model.len(), 1);
+    assert_eq!(model[0]["verified"], false);
+    assert_eq!(model[0]["kind"], "contradiction_faction");
+    assert_eq!(model[0]["quotes"].as_array().unwrap().len(), 2);
+
+    // a report, not a repair
+    let db = r.db();
+    let after: (i64, i64, i64) = (
+        db.query_row("SELECT COUNT(*) FROM entities", [], |x| x.get(0)).unwrap(),
+        db.query_row("SELECT COUNT(*) FROM entity_links", [], |x| x.get(0)).unwrap(),
+        db.query_row("SELECT COUNT(*) FROM quests", [], |x| x.get(0)).unwrap(),
+    );
+    assert_eq!(before, after);
+}
+
+#[tokio::test]
+async fn a_due_audit_schedule_runs_when_the_loop_ticks() {
+    let r = rig("sched", vec![]).await;
+    let (s, b) = r.call("POST", "/api/ai/projects/11/schedule", json!({"enabled": true, "mode": "audit", "interval_hours": 6})).await;
+    assert_eq!(s, StatusCode::OK, "{b}");
+    // not due yet: nothing happens
+    let cfg = r.cfg.clone();
+    tokio::task::spawn_blocking(move || nd_gateway::world_workbench::run_due_schedules(&cfg)).await.unwrap();
+    let n: i64 = r.db().query_row("SELECT COUNT(*) FROM ai_project_artifacts", [], |x| x.get(0)).unwrap();
+    assert_eq!(n, 0);
+    // due: it runs once and books the next run
+    r.db().execute("UPDATE ai_project_schedules SET next_run_at=1 WHERE project_id=11", []).unwrap();
+    let cfg = r.cfg.clone();
+    tokio::task::spawn_blocking(move || nd_gateway::world_workbench::run_due_schedules(&cfg)).await.unwrap();
+    let n: i64 = r.db().query_row("SELECT COUNT(*) FROM ai_project_artifacts WHERE kind='audit'", [], |x| x.get(0)).unwrap();
+    assert_eq!(n, 1);
+    let next: i64 = r.db().query_row("SELECT next_run_at FROM ai_project_schedules WHERE project_id=11", [], |x| x.get(0)).unwrap();
+    assert!(next > 1_700_000_000, "the next run is booked: {next}");
+}
