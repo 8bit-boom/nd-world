@@ -462,6 +462,8 @@ async function undoProjectChange(pid, cid) {
   await loadProjectChanges(pid);
 }
 
+function im_is_image(u) { return /\.(jpe?g|png|webp|avif|gif)(\?|$)/i.test(u || ''); }
+
 async function loadProjectMedia(pid) {
   const box = document.getElementById('project-media-list');
   const editor = document.getElementById('project-media-editor');
@@ -475,9 +477,18 @@ async function loadProjectMedia(pid) {
     (d.media || []).slice(0, 12).forEach((item) => {
       const row = document.createElement('div');
       row.style.cssText = 'display:flex;align-items:flex-start;gap:.35rem;margin:.25rem 0';
+      // a picture shows as a thumbnail; a click opens it in the lightbox at full resolution
+      if (item.file_url && /\.(jpe?g|png|webp|avif|gif)(\?|$)/i.test(item.file_url)) {
+        const im = document.createElement('img');
+        im.src = item.file_url; im.alt = item.title || 'Generated image'; im.loading = 'lazy';
+        im.style.cssText = 'width:72px;height:72px;object-fit:cover;border-radius:4px;border:1px solid var(--border);cursor:zoom-in;flex:none';
+        im.title = 'Open full size';
+        im.onclick = () => { if (typeof openLightbox === 'function') openLightbox(item.file_url, item.title || ''); else window.open(item.file_url, '_blank'); };
+        row.appendChild(im);
+      }
       const text = document.createElement('span');
       text.style.cssText = 'flex:1';
-      text.textContent = item.status + ' · ' + item.kind + ' · ' + item.title + (item.file_url ? ' — ' + item.file_url : '');
+      text.textContent = item.status + ' · ' + item.kind + ' · ' + item.title + (item.file_url && !im_is_image(item.file_url) ? ' — ' + item.file_url : '');
       row.appendChild(text);
       const del = document.createElement('button');
       del.type = 'button'; del.className = 'session-del'; del.textContent = '✕'; del.title = 'Delete media artifact';

@@ -3,7 +3,7 @@
 //
 // A large upload opens as its display copy (2,560 px, ?display=1 - app/imaging.py) so opening a picture stays fast. The ORIGINAL - a 4K
 // upload, say - is only downloaded when it is asked for: the "Full size" button, a click / zoom past what the copy can show, or the
-// "Always open at full size" box (remembered in this browser only, so it changes nothing for anyone else). It replaces the copy in place,
+// "Always open at full size" box (on by default; unticking it is remembered in this browser only, so it changes nothing for anyone else). It replaces the copy in place,
 // same position and zoom, just sharper.
 //
 //   click the picture   fit <-> actual size (1 picture pixel = 1 screen pixel), at the point clicked
@@ -37,7 +37,8 @@
   if (typeof document === "undefined") return;
 
   const PREF = "nd_lightbox_full";
-  const pref = () => { try { return localStorage.getItem(PREF) === "1"; } catch (e) { return false; } };
+  // full resolution unless this browser opted out ("0"): a picture opens as the original, not the 2,560 px display copy
+  const pref = () => { try { return localStorage.getItem(PREF) !== "0"; } catch (e) { return true; } };
   const $ = (id) => document.getElementById(id);
 
   let st = null;            // {orig, big, full, loading, s, tx, ty, w, h}

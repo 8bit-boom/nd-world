@@ -37,16 +37,23 @@
       if (localOpen) localOpen(src, alt);
     };
 
-    // A thumbnail that carries its full size (data-full, the project's convention) but has no click handler of its own.
-    // Leave alone anything that already means something else: a link navigates, a button / a picker selects.
-    doc.addEventListener('click', function (e) {
-      var img = e.target;
-      if (!img || img.tagName !== 'IMG' || e.defaultPrevented) return;
-      if (!img.hasAttribute('data-full')) return;
-      if (img.closest && img.closest('a[href], button, [onclick], [data-nd-lightbox="off"], #lightbox-overlay')) return;
-      root.openLightbox(img.getAttribute('data-full'), img.alt || '');
-    });
   }
+
+  // A thumbnail that carries its full size (data-full, the project's convention) but has no click handler of its own.
+  // Leave alone anything that already means something else: a link navigates, a button / a picker selects.
+  doc.addEventListener('click', function (e) {
+    var img = e.target;
+    if (!img || img.tagName !== 'IMG' || e.defaultPrevented) return;
+    if (!img.hasAttribute('data-full')) return;
+    if (img.closest && img.closest('a[href], button, [onclick], [data-nd-lightbox="off"], #lightbox-overlay')) return;
+    var src = img.getAttribute('data-full'), alt = img.alt || '';
+    // a handler added with addEventListener may have opened it already: only open when nothing is showing
+    setTimeout(function () {
+      var ov = doc.getElementById('lightbox-overlay');
+      if (ov && ov.classList.contains('open')) return;
+      root.openLightbox(src, alt);
+    }, 0);
+  });
 
   // The receiving end — in every document, so the message climbs through nested frames to the top window.
   root.addEventListener('message', function (e) {
