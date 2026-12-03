@@ -974,14 +974,51 @@ fn player_evidence_preview(
     json!({"ok":true,"query":query,"player_id":player_id,"matches":matches,"citations":citations})
 }
 
-/// The query's words: lower-case, at least two characters, punctuation stripped, no repeats.
+/// Scripts written without spaces between words (Chinese, Japanese, Korean): matched by overlapping two-character groups, since a whole sentence is never a word.
+fn is_unspaced(c: char) -> bool {
+    matches!(c as u32, 0x3040..=0x30FF | 0x3400..=0x4DBF | 0x4E00..=0x9FFF | 0xAC00..=0xD7AF | 0xF900..=0xFAFF | 0x20000..=0x2FA1F)
+}
+
+/// The query's words: lower-case (any script), at least two characters, punctuation stripped, no repeats, common English question words dropped. Text in
+/// Chinese / Japanese / Korean (no spaces between words) becomes overlapping character pairs, so "光る石を運ぶ" finds "光る石".
 fn query_terms(query: &str) -> Vec<String> {
     let mut out: Vec<String> = Vec::new();
+    let mut push = |w: String| {
+        if !out.iter().any(|x| *x == w) {
+            out.push(w);
+        }
+    };
     for w in query.to_lowercase().split(|c: char| !c.is_alphanumeric() && c != '\'' && c != '-') {
         let w = w.trim_matches(|c: char| c == '\'' || c == '-');
-        const STOP: [&str; 34] = ["the", "an", "is", "of", "to", "and", "or", "in", "on", "at", "who", "what", "where", "when", "how", "why", "do", "does", "did", "are", "was", "were", "for", "with", "about", "tell", "me", "it", "its", "this", "that", "there", "his", "her"];
-        if w.chars().count() >= 2 && !STOP.contains(&w) && !out.iter().any(|x| x == w) {
-            out.push(w.to_string());
+        if w.is_empty() {
+            continue;
+        }
+        // split the word into runs of unspaced-script characters and everything else
+        let chars: Vec<char> = w.chars().collect();
+        let mut i = 0;
+        while i < chars.len() {
+            let cjk = is_unspaced(chars[i]);
+            let mut j = i;
+            while j < chars.len() && is_unspaced(chars[j]) == cjk {
+                j += 1;
+            }
+            let run: Vec<char> = chars[i..j].to_vec();
+            if cjk {
+                if run.len() == 1 {
+                    push(run[0].to_string());
+                } else {
+                    for pair in run.windows(2) {
+                        push(pair.iter().collect());
+                    }
+                }
+            } else {
+                let word: String = run.iter().collect();
+                const STOP: [&str; 34] = ["the", "an", "is", "of", "to", "and", "or", "in", "on", "at", "who", "what", "where", "when", "how", "why", "do", "does", "did", "are", "was", "were", "for", "with", "about", "tell", "me", "it", "its", "this", "that", "there", "his", "her"];
+                if word.chars().count() >= 2 && !STOP.contains(&word.as_str()) {
+                    push(word);
+                }
+            }
+            i = j;
         }
     }
     out
@@ -1568,7 +1605,7 @@ fn blocking(
             if !project_exists(&db, wid, pid) {
                 return detail(StatusCode::NOT_FOUND, "No such project in this world");
             }
-            match agent::start_deep_audit(cfg, &db, wid, pid) {
+            match agent::start_deep_audit(cfg, &db, wid, pid, crate::i18n::reply_language_line(headers)) {
                 Some(job_id) => reply(StatusCode::OK, &json!({"ok":true,"job_id":job_id,"jobs":list_jobs(&db, wid, pid)["jobs"]})),
                 None => detail(StatusCode::INTERNAL_SERVER_ERROR, "Could not start the audit"),
             }
@@ -1582,7 +1619,7 @@ fn blocking(
                 return detail(StatusCode::BAD_REQUEST, "Say what the agent should do (goal)");
             }
             let steps = input.get("max_steps").and_then(Value::as_i64).unwrap_or(6);
-            match agent::start_agent(cfg, &db, wid, pid, &goal, steps) {
+            match agent::start_agent(cfg, &db, wid, pid, &goal, steps, crate::i18n::reply_language_line(headers)) {
                 Some(job_id) => reply(StatusCode::OK, &json!({"ok":true,"job_id":job_id,"jobs":list_jobs(&db, wid, pid)["jobs"]})),
                 None => detail(StatusCode::INTERNAL_SERVER_ERROR, "Could not start the agent"),
             }
@@ -2394,8 +2431,9 @@ fn blocking(
                 c.iter().map(|x| format!("[{}] {}:\n{}", x["id"].as_str().unwrap_or(""), x["title"].as_str().unwrap_or(""), x["excerpt"].as_str().unwrap_or(""))).collect::<Vec<_>>().join("\n\n")
             }).unwrap_or_default();
             let system = format!(
-                "You are the nd-world World Workbench {}. Produce a practical, evidence-grounded, GM-reviewable plan. Mark unsupported claims as inference or unknown. Never invent canon beyond the evidence. Keep GM-only and player-visible content separated.",
-                name
+                "You are the nd-world World Workbench {}. Produce a practical, evidence-grounded, GM-reviewable plan. Mark unsupported claims as inference or unknown. Never invent canon beyond the evidence. Keep GM-only and player-visible content separated.{}",
+                name,
+                crate::i18n::reply_language_line(headers)
             );
             let prompt = format!(
                 "Run the {} playbook.\n\nEvidence sources:\n{}\n\nPlan steps:\n{}",
@@ -2801,5 +2839,20 @@ fn blocking(
             );
             reply(StatusCode::OK, &list_sources(&db, wid, pid))
         }
+    }
+}
+
+#[cfg(test)]
+mod term_tests {
+    use super::query_terms;
+
+    #[test]
+    fn terms_for_every_script() {
+        assert_eq!(query_terms("Who is the tax collector?"), ["tax", "collector"]);
+        assert_eq!(query_terms("Кто такой Орло?"), ["кто", "такой", "орло"]);
+        assert_eq!(query_terms("光る石を運ぶ"), ["光る", "る石", "石を", "を運", "運ぶ"]);
+        assert_eq!(query_terms("港口走私者"), ["港口", "口走", "走私", "私者"]);
+        assert_eq!(query_terms("Orlo 港口"), ["orlo", "港口"]);
+        assert_eq!(query_terms("石"), ["石"]);
     }
 }

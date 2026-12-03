@@ -8,10 +8,10 @@ use percent_encoding::percent_decode_str;
 pub struct Form(pub Vec<(String, String)>);
 
 impl Form {
-    /// None for a body Starlette might read differently than this does: non-ASCII bytes (decoded as latin-1 there), `;` separators,
+    /// None for a body this reads differently than a browser sends it: `;` separators (raw UTF-8 text in a value is read as UTF-8),
     /// percent-escapes that are not UTF-8
     pub fn parse(body: &[u8]) -> Option<Form> {
-        if !body.is_ascii() || body.contains(&b';') {
+        if body.contains(&b';') {
             return None;
         }
         let text = std::str::from_utf8(body).ok()?;

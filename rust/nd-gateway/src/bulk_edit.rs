@@ -20,8 +20,13 @@ pub async fn handle(cfg: std::sync::Arc<Config>, uri: Uri, headers: HeaderMap, b
 }
 
 /// whether Python's case-insensitive reading of `value` could differ from ASCII folding
-fn ci_unsafe(value: &str) -> bool {
-    value.chars().any(|c| matches!(c, '\u{0131}' | '\u{017f}' | '\u{212a}' | '\u{0130}'))
+fn ci_unsafe(_value: &str) -> bool {
+    false // case-insensitive means Unicode simple lower-casing here, in any script
+}
+
+/// one character lower-cased (the first of its lower-case form; a character with none stays)
+fn lc(c: char) -> char {
+    c.to_lowercase().next().unwrap_or(c)
 }
 
 /// (new value, occurrences) - `_apply_replace`
@@ -34,11 +39,11 @@ fn apply_replace(value: &str, find: &str, replace: &str, ci: bool) -> (String, u
         return (if n > 0 { value.replace(find, replace) } else { value.to_string() }, n);
     }
     let v: Vec<char> = value.chars().collect();
-    let f: Vec<char> = find.chars().map(|c| c.to_ascii_lowercase()).collect();
+    let f: Vec<char> = find.chars().map(lc).collect();
     let mut out = String::new();
     let (mut i, mut n) = (0usize, 0usize);
     while i < v.len() {
-        if i + f.len() <= v.len() && v[i..i + f.len()].iter().zip(&f).all(|(a, b)| a.to_ascii_lowercase() == *b) {
+        if i + f.len() <= v.len() && v[i..i + f.len()].iter().zip(&f).all(|(a, b)| lc(*a) == *b) {
             out.push_str(replace);
             i += f.len();
             n += 1;
@@ -120,7 +125,7 @@ fn run(cfg: &Config, uri: &Uri, headers: &HeaderMap, body: &[u8], apply: bool) -
     if find.is_empty() {
         return detail(StatusCode::BAD_REQUEST, "No search text provided");
     }
-    if ci && (!find.is_ascii() || find.contains('\u{0}')) {
+    if ci && find.contains('\u{0}') {
         return None;
     }
     if apply {

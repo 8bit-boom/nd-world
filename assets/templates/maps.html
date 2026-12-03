@@ -14,7 +14,7 @@
   <h1>🗺 MAPS</h1>
   {% if _can_edit %}
   <span style="display:flex;gap:.4rem;flex-wrap:wrap">
-    {% if _is_gm %}<a href="/ai?source=map:suggest" class="btn-new">World Workbench</a>{% endif %}
+    {% if _is_gm %}<a href="/workbench?source=map:suggest" class="btn-new">World Workbench</a>{% endif %}
     {% if _is_gm %}<a href="{{ '/cartographer'|wq }}" class="btn-new">🗺 Map Maker</a>{% endif %}
     <a href="{{ ('/maps/new' ~ ('?folder=' ~ (fold.current|urlencode) if fold.current else ''))|wq }}" class="btn-new">+ New Map</a>
     <a href="{{ ('/maps/schematic/new' ~ ('?folder=' ~ (fold.current|urlencode) if fold.current else ''))|wq }}" class="btn-new">+ New Schematic</a>

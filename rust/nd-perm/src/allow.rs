@@ -19,6 +19,9 @@ pub fn is_player_safe(method: &str, path: &str) -> bool {
     if sw("/characters") || sw("/api/characters/") {
         return true;
     }
+    if sw("/api/i18n/") {
+        return true;
+    }
     if path == "/api/me" || path == "/api/ai/tasks" || sw("/api/ai/tasks/") || path == "/api/hover-preview/config" || path == "/api/spotlight" {
         return true;
     }

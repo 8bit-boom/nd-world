@@ -59,7 +59,8 @@
     </div>
     <div class="detail-actions">
       {% if request.state.user and request.state.user.is_gm and not view_as_player %}
-      <a href="/ai?source=entity:{{ entity.id }}" class="btn-edit" style="background:var(--bg3);border:1px solid var(--border);color:var(--text-dim)" title="Open this entity in AI Chat / World Workbench">World Workbench</a>
+      <a href="/workbench?source=entity:{{ entity.id }}" class="btn-edit" style="background:var(--bg3);border:1px solid var(--border);color:var(--text-dim)" title="Open this entity in AI Chat / World Workbench">World Workbench</a>
+      <button type="button" class="btn-edit" style="background:var(--bg3);border:1px solid var(--border);color:var(--text-dim)" onclick="ndTranslateEntity({{ entity.id }})" title="Translate this page into another language with the AI (saved as a new page only if you ask)">🌐 Translate with AI</button>
       <a href="/entity/{{ entity.id }}?as=player" class="btn-edit" style="background:var(--bg3);border:1px solid var(--border);color:var(--text-dim)" title="Preview this page as a player sees it">👁 As players</a>
       {# Second screen: show this on the other monitor (its image if it has one, else its text). #}
       <button type="button" class="btn-edit" style="background:var(--bg3);border:1px solid var(--border);color:var(--text-dim)" onclick="ndStage.showEntity({{ entity.id }})" title="Show this on the second monitor">📺 Show</button>
@@ -1080,4 +1081,5 @@ ndAiAssist('entn', {
 });
 </script>
 <script src="/static/js/text-format-toolbar.js?v={{ asset_v('js/text-format-toolbar.js') }}"></script>
+<script src="/static/js/entity-translate.js?v={{ asset_v('js/entity-translate.js') }}"></script>
 {% endblock %}

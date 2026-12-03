@@ -104,7 +104,24 @@ async function deleteWorkbenchProject() {
   _wbProject = null;
   try { localStorage.removeItem('wb-project'); } catch (_) {}
   history.replaceState(null, '', location.pathname);
-  await wbLoadProjects();
+  await // ?source=entity:12 (from "World Workbench" buttons on pages): pin that page as a source of the project in use, then open the Sources tab
+async function wbAddSourceFromUrl() {
+  const params = new URLSearchParams(location.search);
+  const src = params.get('source');
+  if (!src || !_wbProject) return;
+  const parts = src.split(':');
+  if (parts.length === 2 && ['entity', 'quest', 'fact', 'session', 'rule'].includes(parts[0]) && /^\d+$/.test(parts[1])) {
+    await fetch('/api/ai/projects/' + _wbProject.id + '/sources', { method: 'POST', headers: { 'Content-Type': 'application/json' }, credentials: 'same-origin',
+      body: JSON.stringify({ kind: parts[0], ref: parts[1], pinned: true }) }).catch(() => {});
+    await loadProjectSources(_wbProject.id);
+    showProjectWorkbenchPanel('sources');
+  }
+  params.delete('source');
+  const q = params.toString();
+  history.replaceState(null, '', location.pathname + (q ? '?' + q : '') + location.hash);
+}
+
+wbLoadProjects().then(wbAddSourceFromUrl);
 }
 
 wbLoadProjects();

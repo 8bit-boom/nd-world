@@ -66,11 +66,11 @@ fn json_in(text: &str) -> Option<Value> {
 // ── the agent ───────────────────────────────────────────────────────────────────────────────────────────────────────
 
 /// Start the agent: the job row, then the loop in the background. Returns the job id.
-pub(super) fn start_agent(cfg: &Config, db: &Connection, wid: i64, pid: i64, goal: &str, max_steps: i64) -> Option<i64> {
+pub(super) fn start_agent(cfg: &Config, db: &Connection, wid: i64, pid: i64, goal: &str, max_steps: i64, lang: String) -> Option<i64> {
     let max_steps = max_steps.clamp(1, MAX_STEPS);
     let jid = insert_job(db, wid, pid, "agent", &json!([{"step":"goal","detail":clean(goal,300)}]), &json!({"goal":clean(goal,500),"done":0,"total":max_steps,"log":[]}))?;
     let (cfg, goal) = (cfg.clone(), goal.to_string());
-    tokio::runtime::Handle::try_current().ok()?.spawn(async move { run_agent(cfg, wid, pid, jid, goal, max_steps).await });
+    tokio::runtime::Handle::try_current().ok()?.spawn(async move { run_agent(cfg, wid, pid, jid, goal, max_steps, lang).await });
     Some(jid)
 }
 
@@ -133,7 +133,7 @@ fn relabel_sources(result: &mut Value, source_labels: &mut Vec<String>, labels: 
     }
 }
 
-async fn run_agent(cfg: Config, wid: i64, pid: i64, jid: i64, goal: String, max_steps: i64) {
+async fn run_agent(cfg: Config, wid: i64, pid: i64, jid: i64, goal: String, max_steps: i64, lang: String) {
     let mut log: Vec<Value> = Vec::new();
     let mut staged: Vec<i64> = Vec::new();
     let mut labels = Labels::default();
@@ -154,7 +154,7 @@ async fn run_agent(cfg: Config, wid: i64, pid: i64, jid: i64, goal: String, max_
         return;
     };
     let (model, _) = crate::ai::resolve_model(&backend, "").await;
-    let system = agent_system(max_steps);
+    let system = format!("{}{lang}", agent_system(max_steps));
     let mut messages: Vec<Value> = vec![json!({"role":"user","content":format!("Goal: {goal}\n\nProject notes: {}", if notes.trim().is_empty() { "(none)".to_string() } else { clean(&notes, 2000) })})];
     let schema = agent_schema();
 
@@ -390,10 +390,10 @@ fn audit_schema() -> Value {
 const MAX_PIECES: usize = 12;
 
 /// Start the deep audit job. Returns the job id.
-pub(super) fn start_deep_audit(cfg: &Config, db: &Connection, wid: i64, pid: i64) -> Option<i64> {
+pub(super) fn start_deep_audit(cfg: &Config, db: &Connection, wid: i64, pid: i64, lang: String) -> Option<i64> {
     let jid = insert_job(db, wid, pid, "deep_audit", &json!([{"step":"references","detail":"Check links and lists for missing entities"},{"step":"scan","detail":"Read the world in pieces for contradictions"},{"step":"report","detail":"Rank the findings into an audit artifact"}]), &json!({"done":0,"total":0,"phase":"references"}))?;
     let cfg = cfg.clone();
-    tokio::runtime::Handle::try_current().ok()?.spawn(async move { run_deep_audit(cfg, wid, pid, jid).await });
+    tokio::runtime::Handle::try_current().ok()?.spawn(async move { run_deep_audit(cfg, wid, pid, jid, lang).await });
     Some(jid)
 }
 
@@ -405,7 +405,7 @@ fn severity_rank(v: &Value) -> i32 {
     }
 }
 
-async fn run_deep_audit(cfg: Config, wid: i64, pid: i64, jid: i64) {
+async fn run_deep_audit(cfg: Config, wid: i64, pid: i64, jid: i64, lang: String) {
     let (mut findings, pieces, backend) = {
         let Some(db) = writes::open(&cfg) else { return };
         let mut f = audit_findings(&db, wid);
@@ -426,7 +426,7 @@ async fn run_deep_audit(cfg: Config, wid: i64, pid: i64, jid: i64) {
         }
         Some(b) => {
             let (model, _) = crate::ai::resolve_model(&b, "").await;
-            let system = "You are a continuity editor for a tabletop campaign world. You are given a piece of the world's text as lines like `[E12 Name (kind)] text`. Find places where the text CONTRADICTS itself: timeline (dates, order of events, ages), faction (who leads, who allies with whom, membership) and rules (a mechanic stated two ways). Report only real contradictions you can quote: `quote_a` and `quote_b` must be copied word for word from the text, `refs` are the bracket labels they come from. Do not report gaps, style, or things merely unmentioned. If there are none, answer {\"findings\": []}.";
+            let system = format!("{}{lang}", "You are a continuity editor for a tabletop campaign world. You are given a piece of the world's text as lines like `[E12 Name (kind)] text`. Find places where the text CONTRADICTS itself: timeline (dates, order of events, ages), faction (who leads, who allies with whom, membership) and rules (a mechanic stated two ways). Report only real contradictions you can quote: `quote_a` and `quote_b` must be copied word for word from the text, `refs` are the bracket labels they come from. Do not report gaps, style, or things merely unmentioned. If there are none, answer {\"findings\": []}. `quote_a` / `quote_b` stay word for word as in the text.");
             let schema = audit_schema();
             for (i, piece) in scan.iter().enumerate() {
                 {
@@ -436,7 +436,7 @@ async fn run_deep_audit(cfg: Config, wid: i64, pid: i64, jid: i64) {
                     }
                     job_progress(&db, jid, &json!({"phase":"scan","done":i,"total":scan.len(),"pieces_in_world":total_pieces,"findings":findings.len()}));
                 }
-                let reply = crate::ai::generate_chat_format(&b, &model, system, &[json!({"role":"user","content":piece})], false, &Map::new(), Some(&schema)).await;
+                let reply = crate::ai::generate_chat_format(&b, &model, &system, &[json!({"role":"user","content":piece})], false, &Map::new(), Some(&schema)).await;
                 scanned += 1;
                 if reply.starts_with("[AI unavailable") || reply.starts_with("[AI error") {
                     model_note = format!("Model scan stopped: {}", clean(&reply, 200));

@@ -316,6 +316,7 @@ fn open_at(path: &std::path::Path) -> Option<Pooled> {
     db.busy_timeout(std::time::Duration::from_millis(30_000)).ok()?;
     db.execute_batch("PRAGMA synchronous=NORMAL; PRAGMA foreign_keys=OFF; PRAGMA cache_size=-4000; PRAGMA temp_store=MEMORY; PRAGMA mmap_size=67108864;").ok()?;
     db.set_prepared_statement_cache_capacity(128);
+    crate::textfold::install_unicode_sql(&db);
     Some(Pooled { conn: Some(db), key })
 }
 

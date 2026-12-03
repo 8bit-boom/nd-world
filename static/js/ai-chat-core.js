@@ -1685,6 +1685,7 @@ async function buildChatMessagesWithContext(extraUserMsg, signal) {
 
   let presetSystem = _chatPresetSystemExtra ? WORLD_SYSTEM + '\n\n' + _chatPresetSystemExtra : WORLD_SYSTEM;
   if (_activeProjectNotes) presetSystem += '\n\nProject notes:\n' + _activeProjectNotes;
+  if (window.ndI18n) presetSystem += '\n\n' + ndI18n.aiInstruction();
   presetSystem += await _projectFilesContext(signal);
   presetSystem += await _projectSourcesContext(signal, queryText);
   return { messages: messagesWithCtx, system: presetSystem };

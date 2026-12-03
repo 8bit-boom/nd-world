@@ -44,7 +44,7 @@ mimalloc = { version = "0.1", default-features = false }
 dhat = { version = "0.3", optional = true }
 lopdf = { version = "0.34", default-features = false, features = ["nom_parser"] }
 
-rusqlite = { version = "0.32", features = ["bundled", "column_decltype"] }
+rusqlite = { version = "0.32", features = ["bundled", "column_decltype", "functions"] }
 rand = "0.8"
 fancy-regex = "0.14"
 regex = "1"

@@ -62,9 +62,6 @@ pub fn parse_reveal_at(v: &str) -> Option<Minute> {
 /// `strip_gm_only(text, viewer_id, now)` where `now` is the current UTC minute (Python compares to the second; a block revealed "at
 /// 10:00" is shown from 10:00:00 on both sides, so the minute is enough).
 pub fn strip_gm_only(text: &str, viewer_id: Option<i64>, now: Minute) -> Option<String> {
-    if text.chars().any(|c| c.is_numeric() && !c.is_ascii_digit()) {
-        return None;
-    }
     if text.is_empty() {
         return Some(String::new());
     }

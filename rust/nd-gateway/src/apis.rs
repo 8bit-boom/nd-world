@@ -3349,10 +3349,7 @@ fn media_rename_items(cfg: &Config, uri: &Uri, headers: &HeaderMap) -> Option<Re
     let Some(kind) = kind_q.as_deref().filter(|k| kinds.contains(k)) else { return Some(crate::idpages::refusal(403)) };
     let q_raw = crate::pages::query_param(uri, "q").unwrap_or_default();
     let q = nd_render::text::py_strip(&q_raw).to_string();
-    if !q.is_ascii() {
-        return None;
-    }
-    let q = q.to_ascii_lowercase();
+    let q = q.to_lowercase();
     let album = match crate::pages::query_param(uri, "album").unwrap_or_default().as_str() {
         "" => 0,
         t => match crate::form::py_int(t) {
@@ -3377,10 +3374,7 @@ fn media_rename_items(cfg: &Config, uri: &Uri, headers: &HeaderMap) -> Option<Re
             let fname = crate::media_rename::readable_filename(&text("file_url"));
             let name = text("name");
             if !q.is_empty() {
-                if !(name.is_ascii() && fname.is_ascii()) {
-                    return None;
-                }
-                if !name.to_ascii_lowercase().contains(&q) && !fname.to_ascii_lowercase().contains(&q) {
+                if !name.to_lowercase().contains(&q) && !fname.to_lowercase().contains(&q) {
                     continue;
                 }
             }
@@ -3415,10 +3409,7 @@ fn media_rename_items(cfg: &Config, uri: &Uri, headers: &HeaderMap) -> Option<Re
             }
             let fname = crate::media_rename::readable_filename(url);
             if !q.is_empty() {
-                if !(name.is_ascii() && fname.is_ascii()) {
-                    return None;
-                }
-                if !name.to_ascii_lowercase().contains(&q) && !fname.to_ascii_lowercase().contains(&q) {
+                if !name.to_lowercase().contains(&q) && !fname.to_lowercase().contains(&q) {
                     continue;
                 }
             }
@@ -3431,10 +3422,7 @@ fn media_rename_items(cfg: &Config, uri: &Uri, headers: &HeaderMap) -> Option<Re
         }
     }
     let mut album_list: Vec<(i64, String)> = labels;
-    if album_list.iter().any(|l| !l.1.is_ascii()) {
-        return None; // sorted(key=str.lower)
-    }
-    album_list.sort_by_key(|l| l.1.to_ascii_lowercase());
+    album_list.sort_by_key(|l| l.1.to_lowercase());
     let truncated = items.len() > MAX_LISTED;
     items.truncate(MAX_LISTED);
     generic_flags.truncate(MAX_LISTED);

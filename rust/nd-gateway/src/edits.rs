@@ -1092,12 +1092,9 @@ pub fn table_slug_pub(db: &Connection, name: &str) -> Option<String> {
 }
 
 fn table_slug(db: &Connection, name: &str) -> Option<String> {
-    if !name.is_ascii() {
-        return None;
-    }
     let mut slug = String::new();
     let mut dash = false;
-    for ch in name.to_ascii_lowercase().chars() {
+    for ch in crate::textfold::ascii_fold(name).chars() {
         if ch.is_ascii_lowercase() || ch.is_ascii_digit() {
             slug.push(ch);
             dash = false;
@@ -1472,12 +1469,9 @@ fn board_create(c: &mut Ctx, _: &[i64]) -> Option<Response<Body>> {
         return None;
     }
     let name = form_param(&f, "name", None)?.to_string();
-    if !name.is_ascii() {
-        return None; // the slug lowercases first: a non-ASCII letter may turn ASCII in Python
-    }
     let mut slug = String::new();
     let mut dash = false;
-    for ch in name.to_ascii_lowercase().chars() {
+    for ch in crate::textfold::ascii_fold(&name).chars() {
         if ch.is_ascii_lowercase() || ch.is_ascii_digit() {
             slug.push(ch);
             dash = false;
@@ -1881,7 +1875,7 @@ fn opt<'a>(f: &'a Form, name: &str, default: &'a str) -> &'a str {
     f.get(name).filter(|v| !v.is_empty()).unwrap_or(default)
 }
 
-/// `_normalize_aliases`; None when an alias is not ASCII (its casefold() is Python's)
+/// `_normalize_aliases`: aliases in any script, once each (compared lower-cased), at most 20
 fn normalize_aliases(raw: &str) -> Option<Option<String>> {
     let (mut seen, mut out): (Vec<String>, Vec<String>) = (vec![], vec![]);
     for part in raw.split(',') {
@@ -1889,11 +1883,8 @@ fn normalize_aliases(raw: &str) -> Option<Option<String>> {
         if alias.is_empty() {
             continue;
         }
-        if !alias.is_ascii() {
-            return None;
-        }
         let alias = take_chars(&alias, 64);
-        let key = alias.to_ascii_lowercase();
+        let key = alias.to_lowercase();
         if seen.contains(&key) {
             continue;
         }
@@ -2219,13 +2210,10 @@ fn generated_board_gate(c: &Ctx) -> Option<(i64, Option<String>)> {
 fn boards_generate_orgs(c: &mut Ctx, _ids: &[i64]) -> Option<Response<Body>> {
     let (wid, replace) = generated_board_gate(c)?;
     let world_name = c.p.world.as_ref()?.get("name")?.as_str()?.to_string();
-    if !world_name.is_ascii() {
-        return None; // the slug of a name with other letters is Python's regex
-    }
     let (nodes, edges) = crate::apis::faction_graph(&c.db, wid)?;
     let name = format!("Factions \u{2014} {world_name}");
     let mut base = String::new();
-    for ch in format!("factions-{}", world_name.to_ascii_lowercase()).chars() {
+    for ch in format!("factions-{}", crate::textfold::ascii_fold(&world_name)).chars() {
         if ch.is_ascii_lowercase() || ch.is_ascii_digit() {
             base.push(ch);
         } else if !base.ends_with('-') {
@@ -2402,11 +2390,11 @@ fn entity_alias(c: &mut Ctx, ids: &[i64]) -> Option<Response<Body>> {
     let e = world_entity(c, ids[0])?;
     let alias = take_chars(&nd_render::text::py_split_join(&alias.replace(',', " ")), 64);
     let name = e.get("name").and_then(|v| v.as_str()).unwrap_or("");
-    if alias.chars().count() < 2 || !alias.is_ascii() || !name.is_ascii() || alias.eq_ignore_ascii_case(name) {
-        return None; // the 422s, and casefold() beyond ASCII: Python's
+    if alias.chars().count() < 2 || alias.to_lowercase() == name.to_lowercase() {
+        return None; // the 422s
     }
     let existing: Vec<String> = e.get("aliases").and_then(|v| v.as_str()).unwrap_or("").split(',').map(strip).filter(|a| !a.is_empty()).collect();
-    if existing.iter().any(|a| !a.is_ascii() || a.eq_ignore_ascii_case(&alias)) {
+    if existing.iter().any(|a| a.to_lowercase() == alias.to_lowercase()) {
         return None;
     }
     let joined = existing.into_iter().chain([alias]).collect::<Vec<_>>().join(", ");
@@ -5641,12 +5629,9 @@ fn calendar_icon_delete(c: &mut Ctx, ids: &[i64]) -> Option<Response<Body>> {
     json_response(&json!({"ok": true}))
 }
 
-/// `_ai._normalized_fact_key` for ASCII text (Python's and Rust's lower() can part ways beyond it: None, Python's)
+/// `_ai._normalized_fact_key`: the fact's text lower-cased (any script), whitespace folded, trailing . ! ? dropped
 fn fact_key(content: &str) -> Option<String> {
-    if !content.is_ascii() {
-        return None;
-    }
-    let low = strip(content).to_ascii_lowercase();
+    let low = strip(content).to_lowercase();
     let collapsed: String = {
         let mut out = String::new();
         let mut ws = false;
@@ -7749,13 +7734,11 @@ fn sheet_template_new(c: &mut Ctx, _: &[i64]) -> Option<Response<Body>> {
     let f = c.form()?;
     let name = strip(f.get("name").unwrap_or(""));
     let name = if name.is_empty() { "Unnamed Template".to_string() } else { name };
-    if !name.is_ascii() {
-        return None; // str.lower() beyond ASCII: Python's
-    }
     let desc = strip(f.get("description").unwrap_or(""));
     let mode = if f.get("sheet_mode").unwrap_or("nd") == "custom" { "custom" } else { "nd" };
     let raw = sheet_fields_raw(&f)?;
-    let base: String = name.to_lowercase().replace(' ', "-").chars().take(50).collect();
+    let base: String = crate::textfold::ascii_fold(&name).split_whitespace().collect::<Vec<_>>().join("-").chars().take(50).collect();
+    let base = if base.is_empty() { "template".to_string() } else { base };
     let (mut slug, mut n) = (base.clone(), 1);
     while c.db.query_row("SELECT COUNT(*) FROM sheet_templates WHERE slug = ?1", [&slug], |r| r.get::<_, i64>(0)).ok()? > 0 {
         slug = format!("{base}-{n}");
@@ -9203,13 +9186,10 @@ fn api_world_create(c: &mut Ctx, _: &[i64]) -> Option<Response<Body>> {
     let body: Value = serde_json::from_slice(c.body).ok().filter(|_| plain_numbers(c.body))?;
     let body = body.as_object()?;
     let name = body.get("name")?.as_str()?.to_string();
-    if !name.is_ascii() {
+    if name.trim().is_empty() {
         return None;
     }
-    let slug: String = name.to_ascii_lowercase().replace(' ', "-").replace('&', "and").chars().filter(|ch| ch.is_ascii_alphanumeric() || *ch == '-').collect();
-    if slug.is_empty() {
-        return None;
-    }
+    let slug = world_slug_base(&name);
     if let Some(id) = c.db.query_row("SELECT id FROM worlds WHERE slug = ?1", [&slug], |r| r.get::<_, i64>(0)).ok() {
         return json_response(&json!({"id": id, "slug": slug, "created": false}));
     }
@@ -9364,17 +9344,41 @@ fn world_delete(c: &mut Ctx, ids: &[i64]) -> Option<Response<Body>> {
     Some(r)
 }
 
+/// A world's slug from its name, ASCII only: "My World" -> "my-world", "Мой мир" -> "moy-mir", a name with no ASCII form (CJK, Arabic) -> "world-<code>"
+/// where the code is stable for that name (the same name always gets the same slug).
+fn world_slug_base(name: &str) -> String {
+    let slug: String = crate::textfold::ascii_fold(name).split_whitespace().collect::<Vec<_>>().join("-").replace('&', "and").chars().filter(|ch| ch.is_ascii_alphanumeric() || *ch == '-').collect();
+    let slug = slug.trim_matches('-').to_string();
+    if !slug.is_empty() {
+        return slug;
+    }
+    // FNV-1a: stable across runs (std's hasher is not)
+    let mut h: u32 = 0x811c9dc5;
+    for b in name.trim().bytes() {
+        h = (h ^ b as u32).wrapping_mul(0x01000193);
+    }
+    format!("world-{:06x}", h & 0xff_ffff)
+}
+
+/// `world_slug_base`, made unique among the worlds ("-2", "-3" ...).
+fn world_slug(db: &Connection, name: &str) -> String {
+    let base = world_slug_base(name);
+    let (mut slug, mut n) = (base.clone(), 2);
+    while db.query_row("SELECT COUNT(*) FROM worlds WHERE slug = ?1", [&slug], |r| r.get::<_, i64>(0)).unwrap_or(0) > 0 {
+        slug = format!("{base}-{n}");
+        n += 1;
+    }
+    slug
+}
+
 fn world_create(c: &mut Ctx, _: &[i64]) -> Option<Response<Body>> {
     let f = c.form()?;
     let name = f.get("name")?.to_string();
-    // an empty or non-ASCII name (str.lower/isalnum over other scripts, a cookie value SimpleCookie quotes): Python's
-    if name.is_empty() || !name.is_ascii() {
+    if name.trim().is_empty() {
         return None;
     }
-    let slug: String = name.to_ascii_lowercase().replace(' ', "-").replace('&', "and").chars().filter(|ch| ch.is_ascii_alphanumeric() || *ch == '-').collect();
-    if slug.is_empty() {
-        return None;
-    }
+    // the slug is ASCII (it goes in URLs and a cookie): a name in another script is transliterated, or gets a short stable code
+    let slug = world_slug(&c.db, &name);
     let description = f.get("description").unwrap_or("");
     let accent = strip(f.get("accent").unwrap_or("#00f0ff"));
     let hex = regex::Regex::new(r"^#([0-9a-fA-F]{3}|[0-9a-fA-F]{6})$").ok()?;
@@ -10609,11 +10613,11 @@ fn map_new(c: &mut Ctx, _: &[i64]) -> Option<Response<Body>> {
     let name = f.get("name").filter(|n| !n.is_empty())?.to_string();
     let (width, height) = (form_plain_int(&f, "width", 3072)?, form_plain_int(&f, "height", 3072)?);
     let wid = c.world_id()?;
-    if !c.can_edit_section("maps")? || !name.is_ascii() {
+    if !c.can_edit_section("maps")? {
         return None;
     }
     let mut slug = String::new();
-    for ch in strip(&name.to_ascii_lowercase()).chars() {
+    for ch in strip(&crate::textfold::ascii_fold(&name)).chars() {
         if ch.is_ascii_lowercase() || ch.is_ascii_digit() {
             slug.push(ch);
         } else if !slug.ends_with('-') {
@@ -10621,9 +10625,7 @@ fn map_new(c: &mut Ctx, _: &[i64]) -> Option<Response<Body>> {
         }
     }
     let slug = slug.trim_matches('-').to_string();
-    if slug.is_empty() {
-        return None;
-    }
+    let slug = if slug.is_empty() { "map".to_string() } else { slug };
     let dir = crate::maps::maps_dir(c.cfg)?;
     std::fs::create_dir_all(&dir).ok()?;
     let (base, mut slug, mut i) = (slug.clone(), slug, 2);
@@ -11150,7 +11152,7 @@ fn feat_key(feat: &Map<String, Value>) -> Option<String> {
         None => String::new(),
         Some(v) => py_str_key(Some(v))?,
     };
-    k.is_ascii().then(|| k.to_ascii_lowercase())
+    Some(k.to_lowercase())
 }
 
 /// `_ability_cards(db, pc)`; None when a feat holds a value Python would read through str() or a non-ASCII lower()
@@ -11163,11 +11165,8 @@ fn ability_cards(c: &Ctx, pc: &Map<String, Value>) -> Option<Vec<Value>> {
         let Some(feat) = feat.as_object() else { continue };
         let id = py_str_key(feat.get("id"))?;
         let name = py_str_key(Some(feat.get("name").unwrap_or(&json!(""))))?;
-        if !name.is_ascii() {
-            return None;
-        }
         let empty = json!({});
-        let cat = look["by_id"].get(&id).or_else(|| look["by_name"].get(name.to_ascii_lowercase())).unwrap_or(&empty);
+        let cat = look["by_id"].get(&id).or_else(|| look["by_name"].get(name.to_lowercase())).unwrap_or(&empty);
         let desc = match py_or(&[cat.get("description"), feat.get("notes")]) {
             None => String::new(),
             Some(Value::String(t)) => t.clone(),
@@ -11311,7 +11310,7 @@ fn adv_rank(v: Option<&Value>) -> Option<i64> {
 fn adv_slug(v: Option<&Value>) -> Option<String> {
     let t = match py_or(&[v]) {
         None => String::new(),
-        Some(Value::String(t)) if t.is_ascii() => t.to_ascii_lowercase(),
+        Some(Value::String(t)) => crate::textfold::ascii_fold(t),
         _ => return None,
     };
     let mut out = String::new();
@@ -11331,7 +11330,7 @@ fn adv_key(v: Option<&Value>) -> Option<String> {
         None => String::new(),
         Some(x) => py_str_key(Some(x))?,
     };
-    t.is_ascii().then(|| t.to_ascii_lowercase())
+    Some(t.to_lowercase())
 }
 
 fn adv_unlocked(ranks: &[i64]) -> i64 {
@@ -11860,10 +11859,7 @@ fn cs_conditions(raw: Option<&Value>) -> Result<Vec<String>, ()> {
     for c in raw.and_then(|r| r.as_array()).map(|a| a.as_slice()).unwrap_or(&[]) {
         let Some(c) = c.as_str() else { continue };
         let name = take_chars(&nd_render::text::py_split_join(c), 40);
-        if !name.is_ascii() {
-            return Err(()); // casefold() beyond ASCII: Python's
-        }
-        let key = name.to_ascii_lowercase();
+        let key = name.to_lowercase();
         let n = count.iter().find(|(k, _)| *k == key).map_or(0, |(_, n)| *n);
         if !name.is_empty() && n < 9 {
             match count.iter_mut().find(|(k, _)| *k == key) {
@@ -11904,10 +11900,7 @@ fn cs_combatant(c: &Map<String, Value>) -> Result<Map<String, Value>, ()> {
     let mut durations = Map::new();
     if let Some(Value::Object(raw)) = c.get("cond_dur") {
         for (k, v) in raw {
-            if !k.is_ascii() {
-                return Err(());
-            }
-            if let Some(name) = conditions.iter().rev().find(|x| x.eq_ignore_ascii_case(k)) {
+            if let Some(name) = conditions.iter().rev().find(|x| x.to_lowercase() == k.to_lowercase()) {
                 let n = cs_int(Some(v), 0, 0, 99)?;
                 if n != 0 {
                     durations.insert(name.clone(), json!(n));
@@ -15742,15 +15735,15 @@ fn sc_active_pc(c: &Ctx, wid: i64, elements: &[Value]) -> Option<Option<Map<Stri
 fn sc_merge_item(pc: &Map<String, Value>, name: &str, qty: i64) -> Option<String> {
     let raw = pc.get("equipment_json").and_then(|v| v.as_str()).filter(|t| !t.is_empty()).unwrap_or("[]").to_string();
     let Value::Array(mut eq) = canonical_json(&raw)? else { return None };
-    if !name.is_ascii() || !eq.iter().all(|it| it.is_object()) {
+    if !eq.iter().all(|it| it.is_object()) {
         return None;
     }
-    let want = strip(name).to_ascii_lowercase();
+    let want = strip(name).to_lowercase();
     let mut hit = None;
     for (i, it) in eq.iter().enumerate() {
         let n = match it.get("name") {
             None | Some(Value::Null) => String::new(),
-            Some(Value::String(t)) if t.is_ascii() => strip(t).to_ascii_lowercase(),
+            Some(Value::String(t)) => strip(t).to_lowercase(),
             Some(Value::String(t)) if t.is_empty() => String::new(),
             _ => return None,
         };
@@ -16215,10 +16208,7 @@ fn sc_buy(c: &mut Ctx, slug: &str) -> Option<Response<Body>> {
         Some(Value::String(t)) => t.clone(),
         _ => return None,
     };
-    if !abbr_raw.is_ascii() {
-        return None;
-    }
-    let abbr = strip(&abbr_raw).to_ascii_lowercase();
+    let abbr = strip(&abbr_raw).to_lowercase();
     let raw_cur = pc.get("currency_json").and_then(|v| v.as_str()).filter(|t| !t.is_empty()).unwrap_or("[]").to_string();
     let Value::Array(mut currency) = canonical_json(&raw_cur)? else { return None };
     if !currency.iter().all(|e| e.is_object()) {
@@ -16228,7 +16218,7 @@ fn sc_buy(c: &mut Ctx, slug: &str) -> Option<Response<Body>> {
     for (i, e) in currency.iter().enumerate() {
         let a = match e.get("abbr") {
             None | Some(Value::Null) => String::new(),
-            Some(Value::String(t)) if t.is_ascii() => strip(t).to_ascii_lowercase(),
+            Some(Value::String(t)) => strip(t).to_lowercase(),
             _ => return None,
         };
         if a == abbr {
@@ -16793,9 +16783,6 @@ fn cockpit_panels(raw: Option<&Value>) -> Option<Vec<Value>> {
         };
         let ref_ = py_str_or_empty(p.get("ref"))?;
         if ptype == "page" {
-            if !ref_.is_ascii() {
-                return None;
-            }
             let ok = ref_.starts_with('/') && !ref_.starts_with("//") && ref_.len() <= 120 && !ref_.chars().any(|ch| re_space(ch) || ch == '\\');
             if !ok {
                 continue;
@@ -19144,13 +19131,12 @@ fn schematic_new(c: &mut Ctx, _: &[i64]) -> Option<Response<Body>> {
     let width = py_int_form(f.get("canvas_width"), 2000)?;
     let height = py_int_form(f.get("canvas_height"), 1500)?;
     let bg = f.get("canvas_bg").unwrap_or("dark").to_string();
-    if name.chars().any(|ch| !ch.is_ascii()) || description.chars().any(|ch| !ch.is_ascii()) || bg.chars().any(|ch| !ch.is_ascii()) {
-        return None; // the slug's lower() and the row's text: ASCII only here
+    if bg.chars().any(|ch| !ch.is_ascii()) {
+        return None;
     }
-    let slug = py_slug(&name, 256)?;
-    if slug.is_empty() {
-        return None; // the 400 "Name must contain at least one letter or number": Python's
-    }
+    // a name in another script is transliterated for the URL slug; one with no ASCII form (CJK, Arabic) gets "schematic"
+    let slug = py_slug(&crate::textfold::ascii_fold(&name), 256)?;
+    let slug = if slug.is_empty() { "schematic".to_string() } else { slug };
     if !(100..=20000).contains(&width) || !(100..=20000).contains(&height) {
         return None; // the 400 "Canvas width/height must be between 100 and 20000": Python's
     }
@@ -19223,9 +19209,6 @@ fn world_import(c: &mut Ctx, ids: &[i64]) -> Option<Response<Body>> {
         let kind = o.get("kind").and_then(|v| v.as_str()).unwrap_or("note").to_string();
         if name.is_empty() {
             continue;
-        }
-        if !name.is_ascii() || !kind.is_ascii() {
-            return None; // str() / the query beyond ASCII: Python's
         }
         // the embedded image: a data URI written back under a fresh uploads name
         let mut image_url = match o.get("image_url") {
@@ -19328,15 +19311,13 @@ fn resolve_entity_template(c: &Ctx, wid: i64, ent: &Map<String, Value>) -> Optio
         }
     }
     if let Some(nm) = ent.get("template").and_then(|v| v.as_str()).filter(|s| !s.is_empty()) {
-        if nm.is_ascii() {
-            let id: Option<i64> = c.db.query_row(
-                "SELECT id FROM entity_templates WHERE (world_id IS NULL OR world_id = ?1) AND lower(name) = lower(?2) ORDER BY id LIMIT 1",
-                rusqlite::params![wid, nm], |r| r.get(0)).ok();
-            if let Some(id) = id {
+        // compared lower-cased in any script (SQL lower() only folds ASCII)
+        let want = nm.to_lowercase();
+        if let Ok(mut st) = c.db.prepare("SELECT id, name FROM entity_templates WHERE (world_id IS NULL OR world_id = ?1) ORDER BY id") {
+            let rows = st.query_map(rusqlite::params![wid], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, Option<String>>(1)?))).ok()?.flatten().collect::<Vec<_>>();
+            if let Some((id, _)) = rows.into_iter().find(|(_, n)| n.as_deref().map(str::to_lowercase).as_deref() == Some(want.as_str())) {
                 return Some(id);
             }
-        } else {
-            return None; // ilike beyond ASCII: Python's
         }
     }
     None

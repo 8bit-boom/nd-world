@@ -23,9 +23,6 @@ pub(crate) const PC_JSON_ALIASES: [(&str, &str); 9] = [("stats", "stats_json"), 
 /// `_normkey`: the key folded to bare lowercase alphanumerics; None where Python's `str.lower()` of a non-ASCII key
 /// could read differently than Rust's
 fn normkey(k: &str) -> Option<String> {
-    if k.chars().any(|c| !c.is_ascii()) {
-        return None;
-    }
     Some(k.to_lowercase().chars().filter(|c| c.is_ascii_lowercase() || c.is_ascii_digit()).collect())
 }
 
@@ -441,9 +438,6 @@ fn execute_import(db: &rusqlite::Connection, cfg: &Config, _p: &crate::layout::P
                     Some(Value::String(s)) => s.trim().to_string(),
                     Some(_) => return None, // str() of a non-text name: Python's
                 };
-                if !name.is_ascii() {
-                    return None; // the slug's lower() beyond ASCII: Python's
-                }
                 let str_col = |v: Option<&Value>, default: &str| -> Option<String> {
                     match v {
                         None => Some(default.to_string()),
@@ -522,9 +516,6 @@ fn create_entity(db: &rusqlite::Connection, wid: i64, ent: &Value, kinds: &[Stri
     }
     let kind = kind.unwrap();
     // name: the row keeps it verbatim; str() beyond the ASCII this port spells: declined
-    if !name.is_ascii() || !kind.is_ascii() {
-        return Err(None); // beyond the ASCII this port spells: Python's
-    }
     let cf = match o.get("custom_fields_json").or_else(|| o.get("custom_fields")) {
         Some(v @ Value::Object(_)) => v.clone(),
         _ => json!({}),
@@ -541,9 +532,8 @@ fn create_entity(db: &rusqlite::Connection, wid: i64, ent: &Value, kinds: &[Stri
                 Some(slug) => by_slug("slug", slug),
                 None => match o.get("template").and_then(|s| s.as_str()) {
                     // ilike: lower() LIKE lower() - ASCII here
-                    Some(nm) if nm.is_ascii() => db.query_row("SELECT id FROM entity_templates WHERE (world_id IS NULL OR world_id = ?1) AND lower(name) = lower(?2) ORDER BY id LIMIT 1",
+                    Some(nm) => db.query_row("SELECT id FROM entity_templates WHERE (world_id IS NULL OR world_id = ?1) AND lower(name) = lower(?2) ORDER BY id LIMIT 1",
                         rusqlite::params![wid, nm], |r| r.get(0)).ok(),
-                    Some(_) => return Err(None),
                     None => None,
                 },
             }
@@ -593,12 +583,9 @@ fn map_world_id(cfg: &Config, slug: &str) -> Option<i64> {
 /// the importer's slug for a new schematic / template: lowercase, non-alphanumerics to dashes, 50 chars, uniquified
 /// -2, -3, ... (fallback "schematic" / "template" as each call site passes it)
 fn import_slug(db: &rusqlite::Connection, name: &str, table: &str, fallback: &str) -> Option<String> {
-    if !name.is_ascii() {
-        return None;
-    }
     let mut slug = String::new();
     let mut dash = false;
-    for ch in name.to_ascii_lowercase().chars() {
+    for ch in crate::textfold::ascii_fold(name).chars() {
         if ch.is_ascii_lowercase() || ch.is_ascii_digit() {
             slug.push(ch);
             dash = false;
@@ -694,9 +681,6 @@ fn resolve_sheet_template(db: &rusqlite::Connection, wid: i64, tpl_ref: Option<&
     if let Some(t) = r.as_str() {
         if !t.is_empty() && t.bytes().all(|b| b.is_ascii_digit()) {
             return Some(Some(t.to_string()));
-        }
-        if !t.is_ascii() {
-            return None; // ilike's lower() beyond ASCII: Python's
         }
         let id: Option<i64> = db.query_row(
             "SELECT id FROM sheet_templates WHERE (world_id IS NULL OR world_id = ?1) AND (lower(slug) = lower(?2) OR lower(name) = lower(?2)) ORDER BY id LIMIT 1",
@@ -872,8 +856,8 @@ fn branch_schematic_elements(db: &rusqlite::Connection, wid: i64, data: &Value, 
             return Some(Err("Canvas width/height must be between 100 and 20000".to_string()));
         }
         let bg = params.get("new_canvas_bg").and_then(|s| s.as_str()).unwrap_or("dark");
-        if !name.is_ascii() || !bg.is_ascii() {
-            return None; // the slug's lower() and the row's text: Python's
+        if !bg.is_ascii() {
+            return None;
         }
         let slug = import_slug(db, name, "schematics", "schematic")?;
         crate::orm::insert(db, "schematics", &[
@@ -938,9 +922,6 @@ fn branch_field_template(db: &rusqlite::Connection, wid: i64, data: &Value, para
         None => "Imported Template",
     };
     let description = params.get("description").and_then(|v| v.as_str()).filter(|s| !s.is_empty()).or(data_desc).unwrap_or("");
-    if !name.is_ascii() || !description.is_ascii() {
-        return None; // the slug's lower() and the rows' text: Python's
-    }
     let template_kind = params.get("template_kind").and_then(|v| v.as_str()).unwrap_or("entity");
     if template_kind == "sheet" {
         let sheet_mode = match params.get("sheet_mode").and_then(|v| v.as_str()) {

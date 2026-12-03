@@ -5,7 +5,7 @@
 <div style="max-width:860px;margin:0 auto;padding:1.5rem 1rem">
   <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:1rem;flex-wrap:wrap;gap:.5rem">
     <h1 style="color:var(--neon);font-size:1.3rem;margin:0">🗒 Facts</h1>
-    {% if request.state.user and request.state.user.is_gm %}<a href="/ai?source=fact:suggest" class="btn-new" style="text-decoration:none">World Workbench</a>{% endif %}
+    {% if request.state.user and request.state.user.is_gm %}<a href="/workbench?source=fact:suggest" class="btn-new" style="text-decoration:none">World Workbench</a>{% endif %}
   </div>
 
   <!-- Recap → Facts (local model) -->
