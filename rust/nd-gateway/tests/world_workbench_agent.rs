@@ -395,3 +395,38 @@ async fn a_project_starts_with_the_whole_world_as_its_sources() {
     let (_, ev) = r.call("POST", "/api/ai/projects/11/evidence", json!({"query": "glowstone", "limit": 8})).await;
     assert!(!ev["citations"].as_array().unwrap().iter().any(|c| c["title"].as_str().unwrap().starts_with("Fact #")), "{ev}");
 }
+
+#[tokio::test]
+async fn an_auto_applying_project_writes_the_agents_drafts_and_they_can_be_undone() {
+    let stage = |name: &str| json!({"action": "stage", "args": {"kind": "entity", "action": "create", "title": name, "payload": {"kind": "note", "name": name, "summary": "s", "body": "b"}}}).to_string();
+    let finish = json!({"action": "finish", "args": {"answer": "Done"}}).to_string();
+    let r = rig("auto", vec![(0, stage("Auto Note")), (0, finish.clone()), (0, stage("Held Note")), (0, finish)]).await;
+
+    // default policy: only a draft
+    let (_, b) = r.call("POST", "/api/ai/projects/11/agent", json!({"goal": "add a note"})).await;
+    let job = r.job_after(b["job_id"].as_i64().unwrap()).await;
+    assert_eq!(job["result"]["applied"], json!([]), "{job}");
+    let n: i64 = r.db().query_row("SELECT COUNT(*) FROM entities WHERE name='Auto Note'", [], |x| x.get(0)).unwrap();
+    assert_eq!(n, 0, "propose-only never writes");
+    r.db().execute("DELETE FROM ai_project_changes", []).unwrap();
+
+    // auto-apply: written at once, listed as applied, undoable
+    r.db().execute("UPDATE ai_projects SET instructions_json='{\"write_policy\":\"auto_apply\"}' WHERE id=11", []).unwrap();
+    let (_, b) = r.call("POST", "/api/ai/projects/11/agent", json!({"goal": "add a note"})).await;
+    let job = r.job_after(b["job_id"].as_i64().unwrap()).await;
+    assert_eq!(job["status"], "completed", "{job}");
+    let applied = job["result"]["applied"].as_array().unwrap().clone();
+    assert_eq!(applied.len(), 1, "{job}");
+    let (name, kind): (String, String) = r.db().query_row("SELECT name, kind FROM entities WHERE name='Held Note'", [], |x| Ok((x.get(0)?, x.get(1)?))).unwrap();
+    assert_eq!((name.as_str(), kind.as_str()), ("Held Note", "note"));
+    let status: String = r.db().query_row("SELECT status FROM ai_project_changes WHERE id=?1", [applied[0].as_i64().unwrap()], |x| x.get(0)).unwrap();
+    assert_eq!(status, "applied");
+    let body: String = r.db().query_row("SELECT body FROM ai_project_artifacts WHERE kind='agent_report' ORDER BY id DESC LIMIT 1", [], |x| x.get(0)).unwrap();
+    assert!(body.contains("Applied to the world automatically"), "{body}");
+    // the model was warned that its drafts are live
+    assert!(r.seen.lock().unwrap().iter().any(|q| q.to_string().contains("auto-applies")));
+    let (s, _) = r.call("POST", &format!("/api/ai/projects/11/changes/{}/undo", applied[0].as_i64().unwrap()), json!({})).await;
+    assert_eq!(s, StatusCode::OK);
+    let n: i64 = r.db().query_row("SELECT COUNT(*) FROM entities WHERE name='Held Note'", [], |x| x.get(0)).unwrap();
+    assert_eq!(n, 0, "undo removes what the agent added");
+}

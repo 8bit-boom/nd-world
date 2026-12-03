@@ -154,7 +154,10 @@ async fn run_agent(cfg: Config, wid: i64, pid: i64, jid: i64, goal: String, max_
         return;
     };
     let (model, _) = crate::ai::resolve_model(&backend, "").await;
-    let system = format!("{}{lang}", agent_system(max_steps));
+    let auto_apply = match writes::open(&cfg) { Some(db) => write_policy(&db, wid, pid) == "auto_apply", None => false };
+    let mut applied: Vec<i64> = Vec::new();
+    let system = format!("{}{}{lang}", agent_system(max_steps),
+        if auto_apply { " IMPORTANT: this project auto-applies: every draft you stage is written into the world at once (the GM can undo it afterwards), so stage only what the goal asks for, once, and correctly." } else { "" });
     let mut messages: Vec<Value> = vec![json!({"role":"user","content":format!("Goal: {goal}\n\nProject notes: {}", if notes.trim().is_empty() { "(none)".to_string() } else { clean(&notes, 2000) })})];
     let schema = agent_schema();
 
@@ -201,8 +204,19 @@ async fn run_agent(cfg: Config, wid: i64, pid: i64, jid: i64, goal: String, max_
                     if let Some(id) = id {
                         staged.push(id);
                     }
-                    log.push(json!({"step":step,"action":"stage","summary":format!("Staged draft #{} ({})", id.unwrap_or(0), input["title"].as_str().unwrap_or(""))}));
-                    observation = format!("Staged as draft change #{}. It is not applied; the GM reviews it.", id.unwrap_or(0));
+                    // an auto-applying project writes the draft at once (undo stays available in Drafts & Changes); a refusal (a conflict ...) leaves it a draft
+                    let did_apply = match (auto_apply, id) {
+                        (true, Some(id)) => apply_change_response(&db, wid, pid, id).status() == StatusCode::OK,
+                        _ => false,
+                    };
+                    if did_apply {
+                        applied.push(id.unwrap_or(0));
+                        log.push(json!({"step":step,"action":"stage","summary":format!("Applied #{} ({})", id.unwrap_or(0), input["title"].as_str().unwrap_or(""))}));
+                        observation = format!("Staged and applied as change #{} (the GM can undo it).", id.unwrap_or(0));
+                    } else {
+                        log.push(json!({"step":step,"action":"stage","summary":format!("Staged draft #{} ({})", id.unwrap_or(0), input["title"].as_str().unwrap_or(""))}));
+                        observation = if auto_apply { format!("Staged as draft change #{} but it could not be applied automatically; the GM reviews it.", id.unwrap_or(0)) } else { format!("Staged as draft change #{}. It is not applied; the GM reviews it.", id.unwrap_or(0)) };
+                    }
                 }
                 Err((_, message)) => {
                     log.push(json!({"step":step,"action":"stage","summary":format!("Refused: {message}")}));
@@ -231,7 +245,7 @@ async fn run_agent(cfg: Config, wid: i64, pid: i64, jid: i64, goal: String, max_
         }
         messages.push(json!({"role":"user","content":format!("Observation (step {step} of {max_steps}):\n{observation}")}));
         if let Some(db) = writes::open(&cfg) {
-            job_progress(&db, jid, &json!({"goal":clean(&goal,500),"done":step,"total":max_steps,"staged":staged,"log":log}));
+            job_progress(&db, jid, &json!({"goal":clean(&goal,500),"done":step,"total":max_steps,"staged":staged,"applied":applied,"log":log}));
         }
     }
 
@@ -247,10 +261,17 @@ async fn run_agent(cfg: Config, wid: i64, pid: i64, jid: i64, goal: String, max_
     if !finished {
         answer = "The agent stopped at its step limit without a final answer.".into();
     }
-    let staged_note = if staged.is_empty() { String::new() } else { format!("\n\nStaged for your review (nothing is applied): {}", staged.iter().map(|id| format!("change #{id}")).collect::<Vec<_>>().join(", ")) };
+    let pending: Vec<i64> = staged.iter().copied().filter(|id| !applied.contains(id)).collect();
+    let mut staged_note = String::new();
+    if !applied.is_empty() {
+        staged_note.push_str(&format!("\n\nApplied to the world automatically (this project auto-applies; undo them in Drafts & Changes): {}", applied.iter().map(|id| format!("change #{id}")).collect::<Vec<_>>().join(", ")));
+    }
+    if !pending.is_empty() {
+        staged_note.push_str(&format!("\n\nStaged for your review (nothing is applied): {}", pending.iter().map(|id| format!("change #{id}")).collect::<Vec<_>>().join(", ")));
+    }
     let body = format!("{answer}{staged_note}");
     let artifact = insert_artifact(&db, wid, pid, "agent_report", &format!("Agent: {}", clean(&goal, 80)), &body, &Value::Array(labels.cites.clone()));
-    let result = json!({"ok":true,"goal":clean(&goal,500),"done":steps_done,"total":max_steps,"finished":finished,"staged":staged,"artifact_id":artifact,"citations":labels.cites,"log":log});
+    let result = json!({"ok":true,"goal":clean(&goal,500),"done":steps_done,"total":max_steps,"finished":finished,"staged":staged,"applied":applied,"artifact_id":artifact,"citations":labels.cites,"log":log});
     job_finish(&db, jid, if finished { "completed" } else { "incomplete" }, &result, "");
 }
 

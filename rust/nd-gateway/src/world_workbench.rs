@@ -348,6 +348,483 @@ fn stage_change(db: &Connection, wid: i64, pid: i64, input: &Value) -> Result<Va
     Ok(list_changes(db, wid, pid))
 }
 
+/// The project's write policy from its instructions: "propose_only" (default), "draft_on_approval" or "auto_apply".
+pub(crate) fn write_policy(db: &Connection, wid: i64, pid: i64) -> String {
+    let raw: String = db.query_row("SELECT COALESCE(instructions_json,'{}') FROM ai_projects WHERE id=?1 AND world_id=?2", params![pid, wid], |r| r.get(0)).unwrap_or_default();
+    serde_json::from_str::<Value>(&raw).ok().and_then(|v| v.get("write_policy").and_then(Value::as_str).map(str::to_string)).unwrap_or_else(|| "propose_only".into())
+}
+
+/// Apply one staged change (the `POST /changes/{id}/apply` route's work, also used by the agent when the project auto-applies): a normal row of the right kind is
+/// written, the change is marked applied and keeps what it replaced (`before_json`) so it can be undone. The answer is the route's response.
+pub(crate) fn apply_change_response(db: &Connection, wid: i64, pid: i64, cid: i64) -> Response<Body> {
+    if !project_exists(&db, wid, pid) {
+        return detail(StatusCode::NOT_FOUND, "No such project in this world");
+    }
+    let Some(change) = change_row(&db, wid, pid, cid) else {
+        return detail(StatusCode::NOT_FOUND, "No such change");
+    };
+    if change["status"].as_str() == Some("applied") {
+        return reply(StatusCode::OK, &list_changes(&db, wid, pid));
+    }
+    let kind = change["kind"].as_str().unwrap_or("");
+    let action = change["action"].as_str().unwrap_or("");
+    let reference = change["ref"].as_str().unwrap_or("");
+    let payload = change["payload"].as_object().cloned().unwrap_or_default();
+    let mut result_ref = String::new();
+    let mut before = json!({});
+    let now = now_secs();
+    let now_text = crate::orm::now_stamp();
+    let apply_result: Result<(), String> = match (kind, action) {
+        ("entity", "create") => {
+            let name = payload
+                .get("name")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .trim();
+            if name.is_empty() {
+                return detail(StatusCode::BAD_REQUEST, "Entity name is required");
+            }
+            let entity_kind = payload
+                .get("kind")
+                .and_then(Value::as_str)
+                .unwrap_or("location");
+            let Some(entity_kind) = normalize_entity_kind(&db, wid, entity_kind) else {
+                return detail(StatusCode::BAD_REQUEST, "Unknown entity kind for this world");
+            };
+            let entity_kind = entity_kind.as_str();
+            let summary = payload.get("summary").and_then(Value::as_str).unwrap_or("");
+            let body = payload.get("body").and_then(Value::as_str).unwrap_or("");
+            let subtype = payload.get("subtype").and_then(Value::as_str).unwrap_or("");
+            let tags = payload.get("tags").and_then(Value::as_str).unwrap_or("");
+            let folder = payload.get("folder").and_then(Value::as_str).unwrap_or("");
+            let visible = payload
+                .get("visible_to_players")
+                .and_then(Value::as_bool)
+                .unwrap_or(true);
+            match db.execute(
+                "INSERT INTO entities (world_id, kind, name, summary, body, subtype, tags, folder, visible_to_players, created_at, updated_at)
+                 VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11)",
+                params![wid, entity_kind, name, summary, body, subtype, tags, folder, visible as i64, now_text, now_text],
+            ) { Ok(_) => { result_ref = db.last_insert_rowid().to_string(); Ok(()) }, Err(e) => Err(e.to_string()) }
+        }
+        ("quest", "create") => {
+            let title = payload
+                .get("title")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .trim();
+            if title.is_empty() {
+                return detail(StatusCode::BAD_REQUEST, "Quest title is required");
+            }
+            let summary = payload.get("summary").and_then(Value::as_str).unwrap_or("");
+            let body = payload.get("body").and_then(Value::as_str).unwrap_or("");
+            let status = payload
+                .get("status")
+                .and_then(Value::as_str)
+                .unwrap_or("active");
+            let category = payload
+                .get("category")
+                .and_then(Value::as_str)
+                .unwrap_or("main");
+            let visible = payload
+                .get("visible_to_players")
+                .and_then(Value::as_bool)
+                .unwrap_or(true);
+            match db.execute(
+                "INSERT INTO quests (world_id, title, summary, body, status, category, visible_to_players, created_at, updated_at)
+                 VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9)",
+                params![wid, title, summary, body, status, category, visible as i64, now_text, now_text],
+            ) { Ok(_) => { result_ref = db.last_insert_rowid().to_string(); Ok(()) }, Err(e) => Err(e.to_string()) }
+        }
+        ("fact", "create") => {
+            let content = payload
+                .get("content")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .trim();
+            if content.is_empty() {
+                return detail(StatusCode::BAD_REQUEST, "Fact content is required");
+            }
+            let visible = payload
+                .get("visible_to_players")
+                .and_then(Value::as_bool)
+                .unwrap_or(true);
+            match db.execute(
+                "INSERT INTO facts (world_id, content, visible_to_players, created_at, updated_at)
+                 VALUES (?1,?2,?3,?4,?5)",
+                params![wid, content, visible as i64, now_text, now_text],
+            ) { Ok(_) => { result_ref = db.last_insert_rowid().to_string(); Ok(()) }, Err(e) => Err(e.to_string()) }
+        }
+        ("rule", "create") => {
+            let rules = payload
+                .get("rules_md")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .chars()
+                .take(20000)
+                .collect::<String>();
+            match db.execute(
+                "UPDATE worlds SET rules_md=?1 WHERE id=?2",
+                params![rules, wid],
+            ) {
+                Ok(n) if n > 0 => {
+                    result_ref = wid.to_string();
+                    Ok(())
+                }
+                Ok(_) => Err("No such world".into()),
+                Err(e) => Err(e.to_string()),
+            }
+        }
+        ("rule", "update") => {
+            let old = db
+                .query_row(
+                    "SELECT COALESCE(rules_md,'') FROM worlds WHERE id=?1",
+                    params![wid],
+                    |r| Ok(json!({"rules_md":r.get::<_,String>(0)?})),
+                )
+                .optional()
+                .ok()
+                .flatten();
+            let Some(old) = old else {
+                return detail(StatusCode::NOT_FOUND, "No such world");
+            };
+            if let Some(expected) = change["before"].as_object() {
+                if !expected.is_empty() && expected.get("rules_md") != old.get("rules_md") {
+                    before = old.clone();
+                    return reply(
+                        StatusCode::CONFLICT,
+                        &json!({
+                            "ok":false,
+                            "detail":"The rules changed since this draft was staged",
+                            "current":old,
+                            "draft":change
+                        }),
+                    );
+                }
+            }
+            before = old.clone();
+            let rules = payload
+                .get("rules_md")
+                .and_then(Value::as_str)
+                .unwrap_or(old["rules_md"].as_str().unwrap_or(""));
+            match db.execute(
+                "UPDATE worlds SET rules_md=?1 WHERE id=?2",
+                params![rules, wid],
+            ) {
+                Ok(n) if n > 0 => {
+                    result_ref = wid.to_string();
+                    Ok(())
+                }
+                Ok(_) => Err("No such world".into()),
+                Err(e) => Err(e.to_string()),
+            }
+        }
+        ("session", "create") => {
+            let title = payload
+                .get("title")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .trim();
+            if title.is_empty() {
+                return detail(StatusCode::BAD_REQUEST, "Session title is required");
+            }
+            let summary = payload.get("summary").and_then(Value::as_str).unwrap_or("");
+            let next=db.query_row("SELECT COALESCE(MAX(session_num),0)+1 FROM game_sessions WHERE world_id=?1",params![wid],|r|r.get::<_,i64>(0)).unwrap_or(1);
+            match db.execute("INSERT INTO game_sessions (world_id,session_num,title,summary,created_at,updated_at) VALUES (?1,?2,?3,?4,?5,?6)",
+                params![wid,next,title,summary,now_text,now_text]){
+                Ok(_)=>{result_ref=db.last_insert_rowid().to_string();Ok(())},Err(e)=>Err(e.to_string())
+            }
+        }
+        ("random_table", "create") => {
+            let name = payload
+                .get("name")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .trim();
+            if name.is_empty() {
+                return detail(StatusCode::BAD_REQUEST, "Table name is required");
+            }
+            let category = payload
+                .get("category")
+                .and_then(Value::as_str)
+                .unwrap_or("General");
+            let description = payload
+                .get("description")
+                .and_then(Value::as_str)
+                .unwrap_or("");
+            let entries = payload
+                .get("entries")
+                .and_then(Value::as_array)
+                .cloned()
+                .unwrap_or_default();
+            let entries_text = nd_render::py_dumps_compact(&Value::Array(entries));
+            let slug = match crate::edits::table_slug_pub(&db, &name) { Some(s) => s, None => return detail(StatusCode::BAD_REQUEST, "Could not make a name for that table") };
+            match db.execute("INSERT INTO random_tables (world_id,name,slug,category,description,entries_json,is_builtin,created_at,updated_at) VALUES (?1,?2,?3,?4,?5,?6,0,?7,?7)",
+                params![wid,name,slug,category,description,entries_text,now_text]){
+                Ok(_)=>{result_ref=db.last_insert_rowid().to_string();Ok(())},Err(e)=>Err(e.to_string())
+            }
+        }
+        ("session", "update") => {
+            let id = reference.parse::<i64>().unwrap_or(0);
+            let old=db.query_row("SELECT title,COALESCE(summary,'') FROM game_sessions WHERE id=?1 AND world_id=?2",params![id,wid],|r|Ok(json!({"title":r.get::<_,String>(0)?,"summary":r.get::<_,String>(1)?}))).optional().ok().flatten();
+            let Some(old) = old else {
+                return detail(StatusCode::NOT_FOUND, "No such session");
+            };
+            if let Some(expected) = change["before"].as_object() {
+                if !expected.is_empty()
+                    && (expected.get("title") != old.get("title")
+                        || expected.get("summary") != old.get("summary"))
+                {
+                    before = old.clone();
+                    return reply(
+                        StatusCode::CONFLICT,
+                        &json!({
+                            "ok":false,
+                            "detail":"The session changed since this draft was staged",
+                            "current":old,
+                            "draft":change
+                        }),
+                    );
+                }
+            }
+            before = old.clone();
+            let title = payload
+                .get("title")
+                .and_then(Value::as_str)
+                .unwrap_or(old["title"].as_str().unwrap_or(""));
+            let summary = payload
+                .get("summary")
+                .and_then(Value::as_str)
+                .unwrap_or(old["summary"].as_str().unwrap_or(""));
+            match db.execute("UPDATE game_sessions SET title=?1,summary=?2,updated_at=?3 WHERE id=?4 AND world_id=?5",params![title,summary,now,id,wid]){
+                Ok(n) if n>0=>{result_ref=id.to_string();Ok(())},Ok(_)=>Err("No such session".into()),Err(e)=>Err(e.to_string())
+            }
+        }
+        ("random_table", "update") => {
+            let id = reference.parse::<i64>().unwrap_or(0);
+            let old=db.query_row("SELECT name,COALESCE(description,''),COALESCE(entries_json,'[]') FROM random_tables WHERE id=?1 AND (world_id=?2 OR world_id IS NULL)",params![id,wid],|r|Ok(json!({"name":r.get::<_,String>(0)?,"description":r.get::<_,String>(1)?,"entries":r.get::<_,String>(2)?}))).optional().ok().flatten();
+            let Some(old) = old else {
+                return detail(StatusCode::NOT_FOUND, "No such random table");
+            };
+            if let Some(expected) = change["before"].as_object() {
+                if !expected.is_empty()
+                    && ["name", "description", "entries"]
+                        .iter()
+                        .any(|field| expected.get(*field) != old.get(*field))
+                {
+                    before = old.clone();
+                    return reply(
+                        StatusCode::CONFLICT,
+                        &json!({
+                            "ok":false,
+                            "detail":"The random table changed since this draft was staged",
+                            "current":old,
+                            "draft":change
+                        }),
+                    );
+                }
+            }
+            before = old.clone();
+            let name = payload
+                .get("name")
+                .and_then(Value::as_str)
+                .unwrap_or(old["name"].as_str().unwrap_or(""));
+            let description = payload
+                .get("description")
+                .and_then(Value::as_str)
+                .unwrap_or(old["description"].as_str().unwrap_or(""));
+            let entries = payload
+                .get("entries")
+                .and_then(Value::as_array)
+                .map(|a| nd_render::py_dumps_compact(&Value::Array(a.clone())))
+                .unwrap_or_else(|| old["entries"].as_str().unwrap_or("[]").to_string());
+            match db.execute("UPDATE random_tables SET name=?1,description=?2,entries_json=?3 WHERE id=?4 AND (world_id=?5 OR world_id IS NULL)",params![name,description,entries,id,wid]){
+                Ok(n) if n>0=>{result_ref=id.to_string();Ok(())},Ok(_)=>Err("No such random table".into()),Err(e)=>Err(e.to_string())
+            }
+        }
+        ("entity", "update") => {
+            let id = reference.parse::<i64>().unwrap_or(0);
+            let old = db.query_row(
+                "SELECT name, COALESCE(summary,''), COALESCE(body,''), COALESCE(subtype,''), COALESCE(tags,''), COALESCE(folder,''), COALESCE(visible_to_players,1) FROM entities WHERE id=?1 AND world_id=?2",
+                params![id, wid],
+                |r| Ok(json!({"name":r.get::<_,String>(0)?,"summary":r.get::<_,String>(1)?,"body":r.get::<_,String>(2)?,"subtype":r.get::<_,String>(3)?,"tags":r.get::<_,String>(4)?,"folder":r.get::<_,String>(5)?,"visible_to_players":r.get::<_,i64>(6)?!=0})),
+            ).optional().ok().flatten();
+            let Some(old) = old else {
+                return detail(StatusCode::NOT_FOUND, "No such entity");
+            };
+            if let Some(expected) = change["before"].as_object() {
+                if !expected.is_empty() {
+                    let fields_changed = [
+                        "name",
+                        "summary",
+                        "body",
+                        "subtype",
+                        "tags",
+                        "folder",
+                        "visible_to_players",
+                    ]
+                    .iter()
+                    .any(|field| expected.get(*field) != old.get(*field));
+                    if fields_changed {
+                        before = old.clone();
+                        return reply(
+                            StatusCode::CONFLICT,
+                            &json!({"ok":false,"detail":"The target changed since this draft was staged","current":old,"draft":change}),
+                        );
+                    }
+                }
+            }
+            before = old.clone();
+            let name = payload
+                .get("name")
+                .and_then(Value::as_str)
+                .unwrap_or(old["name"].as_str().unwrap_or(""));
+            let summary = payload
+                .get("summary")
+                .and_then(Value::as_str)
+                .unwrap_or(old["summary"].as_str().unwrap_or(""));
+            let body = payload
+                .get("body")
+                .and_then(Value::as_str)
+                .unwrap_or(old["body"].as_str().unwrap_or(""));
+            let subtype = payload
+                .get("subtype")
+                .and_then(Value::as_str)
+                .unwrap_or(old["subtype"].as_str().unwrap_or(""));
+            let tags = payload
+                .get("tags")
+                .and_then(Value::as_str)
+                .unwrap_or(old["tags"].as_str().unwrap_or(""));
+            let folder = payload
+                .get("folder")
+                .and_then(Value::as_str)
+                .unwrap_or(old["folder"].as_str().unwrap_or(""));
+            let visible = payload
+                .get("visible_to_players")
+                .and_then(Value::as_bool)
+                .unwrap_or(old["visible_to_players"].as_bool().unwrap_or(true));
+            match db.execute("UPDATE entities SET name=?1, summary=?2, body=?3, subtype=?4, tags=?5, folder=?6, visible_to_players=?7, updated_at=?8 WHERE id=?9 AND world_id=?10",
+                params![name, summary, body, subtype, tags, folder, visible as i64, now_text, id, wid]) {
+                Ok(n) if n > 0 => { result_ref = id.to_string(); Ok(()) }, Ok(_) => Err("No such entity".into()), Err(e) => Err(e.to_string())
+            }
+        }
+        ("quest", "update") => {
+            let id = reference.parse::<i64>().unwrap_or(0);
+            let old = db.query_row(
+                "SELECT title, COALESCE(summary,''), COALESCE(body,''), COALESCE(status,''), COALESCE(category,''), COALESCE(visible_to_players,1) FROM quests WHERE id=?1 AND world_id=?2",
+                params![id,wid],
+                |r| Ok(json!({"title":r.get::<_,String>(0)?,"summary":r.get::<_,String>(1)?,"body":r.get::<_,String>(2)?,"status":r.get::<_,String>(3)?,"category":r.get::<_,String>(4)?,"visible_to_players":r.get::<_,i64>(5)?!=0}))
+            ).optional().ok().flatten();
+            let Some(old) = old else {
+                return detail(StatusCode::NOT_FOUND, "No such quest");
+            };
+            if let Some(expected) = change["before"].as_object() {
+                if !expected.is_empty() {
+                    let fields_changed = [
+                        "title",
+                        "summary",
+                        "body",
+                        "status",
+                        "category",
+                        "visible_to_players",
+                    ]
+                    .iter()
+                    .any(|field| expected.get(*field) != old.get(*field));
+                    if fields_changed {
+                        before = old.clone();
+                        return reply(
+                            StatusCode::CONFLICT,
+                            &json!({"ok":false,"detail":"The target changed since this draft was staged","current":old,"draft":change}),
+                        );
+                    }
+                }
+            }
+            before = old.clone();
+            let title = payload
+                .get("title")
+                .and_then(Value::as_str)
+                .unwrap_or(old["title"].as_str().unwrap_or(""));
+            let summary = payload
+                .get("summary")
+                .and_then(Value::as_str)
+                .unwrap_or(old["summary"].as_str().unwrap_or(""));
+            let body = payload
+                .get("body")
+                .and_then(Value::as_str)
+                .unwrap_or(old["body"].as_str().unwrap_or(""));
+            let status = payload
+                .get("status")
+                .and_then(Value::as_str)
+                .unwrap_or(old["status"].as_str().unwrap_or(""));
+            let category = payload
+                .get("category")
+                .and_then(Value::as_str)
+                .unwrap_or(old["category"].as_str().unwrap_or(""));
+            let visible = payload
+                .get("visible_to_players")
+                .and_then(Value::as_bool)
+                .unwrap_or(old["visible_to_players"].as_bool().unwrap_or(true));
+            match db.execute("UPDATE quests SET title=?1,summary=?2,body=?3,status=?4,category=?5,visible_to_players=?6,updated_at=?7 WHERE id=?8 AND world_id=?9",
+                params![title,summary,body,status,category,visible as i64,now_text,id,wid]) {
+                Ok(n) if n>0 => {result_ref=id.to_string();Ok(())},Ok(_)=>Err("No such quest".into()),Err(e)=>Err(e.to_string())
+            }
+        }
+        ("fact", "update") => {
+            let id = reference.parse::<i64>().unwrap_or(0);
+            let old=db.query_row("SELECT content,COALESCE(visible_to_players,1) FROM facts WHERE id=?1 AND world_id=?2",
+                params![id,wid],|r|Ok(json!({"content":r.get::<_,String>(0)?,"visible_to_players":r.get::<_,i64>(1)?!=0}))).optional().ok().flatten();
+            let Some(old) = old else {
+                return detail(StatusCode::NOT_FOUND, "No such fact");
+            };
+            if let Some(expected) = change["before"].as_object() {
+                if !expected.is_empty() {
+                    let fields_changed = ["content", "visible_to_players"]
+                        .iter()
+                        .any(|field| expected.get(*field) != old.get(*field));
+                    if fields_changed {
+                        before = old.clone();
+                        return reply(
+                            StatusCode::CONFLICT,
+                            &json!({"ok":false,"detail":"The target changed since this draft was staged","current":old,"draft":change}),
+                        );
+                    }
+                }
+            }
+            before = old.clone();
+            let content = payload
+                .get("content")
+                .and_then(Value::as_str)
+                .unwrap_or(old["content"].as_str().unwrap_or(""));
+            let visible = payload
+                .get("visible_to_players")
+                .and_then(Value::as_bool)
+                .unwrap_or(old["visible_to_players"].as_bool().unwrap_or(true));
+            match db.execute("UPDATE facts SET content=?1,visible_to_players=?2,updated_at=?3 WHERE id=?4 AND world_id=?5",
+                params![content,visible as i64,now_text,id,wid]) {
+                Ok(n) if n>0=>{result_ref=id.to_string();Ok(())},Ok(_)=>Err("No such fact".into()),Err(e)=>Err(e.to_string())
+            }
+        }
+        _ => Err("This draft kind/action is not applyable".into()),
+    };
+    match apply_result {
+        Ok(()) => {
+            let before_text = nd_render::py_dumps_compact(&before);
+            let _ = db.execute(
+                "UPDATE ai_project_changes SET before_json=?1, result_ref=?2, status='applied', error='', updated_at=?3 WHERE id=?4",
+                params![before_text, result_ref, now, cid],
+            );
+            reply(StatusCode::OK, &list_changes(&db, wid, pid))
+        }
+        Err(error) => {
+            let _ = db.execute(
+                "UPDATE ai_project_changes SET status='error', error=?1, updated_at=?2 WHERE id=?3",
+                params![error, now, cid],
+            );
+            detail(StatusCode::BAD_REQUEST, &error)
+        }
+    }
+}
+
 pub fn schedule_loop(cfg: &Config) {
     static STARTED: std::sync::Once = std::sync::Once::new();
     let cfg = cfg.clone();
@@ -1786,474 +2263,7 @@ fn blocking(
                 Err((status, message)) => detail(status, &message),
             }
         }
-        Route::ApplyChange(pid, cid) => {
-            if !project_exists(&db, wid, pid) {
-                return detail(StatusCode::NOT_FOUND, "No such project in this world");
-            }
-            let Some(change) = change_row(&db, wid, pid, cid) else {
-                return detail(StatusCode::NOT_FOUND, "No such change");
-            };
-            if change["status"].as_str() == Some("applied") {
-                return reply(StatusCode::OK, &list_changes(&db, wid, pid));
-            }
-            let kind = change["kind"].as_str().unwrap_or("");
-            let action = change["action"].as_str().unwrap_or("");
-            let reference = change["ref"].as_str().unwrap_or("");
-            let payload = change["payload"].as_object().cloned().unwrap_or_default();
-            let mut result_ref = String::new();
-            let mut before = json!({});
-            let now = now_secs();
-            let now_text = crate::orm::now_stamp();
-            let apply_result: Result<(), String> = match (kind, action) {
-                ("entity", "create") => {
-                    let name = payload
-                        .get("name")
-                        .and_then(Value::as_str)
-                        .unwrap_or("")
-                        .trim();
-                    if name.is_empty() {
-                        return detail(StatusCode::BAD_REQUEST, "Entity name is required");
-                    }
-                    let entity_kind = payload
-                        .get("kind")
-                        .and_then(Value::as_str)
-                        .unwrap_or("location");
-                    let Some(entity_kind) = normalize_entity_kind(&db, wid, entity_kind) else {
-                        return detail(StatusCode::BAD_REQUEST, "Unknown entity kind for this world");
-                    };
-                    let entity_kind = entity_kind.as_str();
-                    let summary = payload.get("summary").and_then(Value::as_str).unwrap_or("");
-                    let body = payload.get("body").and_then(Value::as_str).unwrap_or("");
-                    let subtype = payload.get("subtype").and_then(Value::as_str).unwrap_or("");
-                    let tags = payload.get("tags").and_then(Value::as_str).unwrap_or("");
-                    let folder = payload.get("folder").and_then(Value::as_str).unwrap_or("");
-                    let visible = payload
-                        .get("visible_to_players")
-                        .and_then(Value::as_bool)
-                        .unwrap_or(true);
-                    match db.execute(
-                        "INSERT INTO entities (world_id, kind, name, summary, body, subtype, tags, folder, visible_to_players, created_at, updated_at)
-                         VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11)",
-                        params![wid, entity_kind, name, summary, body, subtype, tags, folder, visible as i64, now_text, now_text],
-                    ) { Ok(_) => { result_ref = db.last_insert_rowid().to_string(); Ok(()) }, Err(e) => Err(e.to_string()) }
-                }
-                ("quest", "create") => {
-                    let title = payload
-                        .get("title")
-                        .and_then(Value::as_str)
-                        .unwrap_or("")
-                        .trim();
-                    if title.is_empty() {
-                        return detail(StatusCode::BAD_REQUEST, "Quest title is required");
-                    }
-                    let summary = payload.get("summary").and_then(Value::as_str).unwrap_or("");
-                    let body = payload.get("body").and_then(Value::as_str).unwrap_or("");
-                    let status = payload
-                        .get("status")
-                        .and_then(Value::as_str)
-                        .unwrap_or("active");
-                    let category = payload
-                        .get("category")
-                        .and_then(Value::as_str)
-                        .unwrap_or("main");
-                    let visible = payload
-                        .get("visible_to_players")
-                        .and_then(Value::as_bool)
-                        .unwrap_or(true);
-                    match db.execute(
-                        "INSERT INTO quests (world_id, title, summary, body, status, category, visible_to_players, created_at, updated_at)
-                         VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9)",
-                        params![wid, title, summary, body, status, category, visible as i64, now_text, now_text],
-                    ) { Ok(_) => { result_ref = db.last_insert_rowid().to_string(); Ok(()) }, Err(e) => Err(e.to_string()) }
-                }
-                ("fact", "create") => {
-                    let content = payload
-                        .get("content")
-                        .and_then(Value::as_str)
-                        .unwrap_or("")
-                        .trim();
-                    if content.is_empty() {
-                        return detail(StatusCode::BAD_REQUEST, "Fact content is required");
-                    }
-                    let visible = payload
-                        .get("visible_to_players")
-                        .and_then(Value::as_bool)
-                        .unwrap_or(true);
-                    match db.execute(
-                        "INSERT INTO facts (world_id, content, visible_to_players, created_at, updated_at)
-                         VALUES (?1,?2,?3,?4,?5)",
-                        params![wid, content, visible as i64, now_text, now_text],
-                    ) { Ok(_) => { result_ref = db.last_insert_rowid().to_string(); Ok(()) }, Err(e) => Err(e.to_string()) }
-                }
-                ("rule", "create") => {
-                    let rules = payload
-                        .get("rules_md")
-                        .and_then(Value::as_str)
-                        .unwrap_or("")
-                        .chars()
-                        .take(20000)
-                        .collect::<String>();
-                    match db.execute(
-                        "UPDATE worlds SET rules_md=?1 WHERE id=?2",
-                        params![rules, wid],
-                    ) {
-                        Ok(n) if n > 0 => {
-                            result_ref = wid.to_string();
-                            Ok(())
-                        }
-                        Ok(_) => Err("No such world".into()),
-                        Err(e) => Err(e.to_string()),
-                    }
-                }
-                ("rule", "update") => {
-                    let old = db
-                        .query_row(
-                            "SELECT COALESCE(rules_md,'') FROM worlds WHERE id=?1",
-                            params![wid],
-                            |r| Ok(json!({"rules_md":r.get::<_,String>(0)?})),
-                        )
-                        .optional()
-                        .ok()
-                        .flatten();
-                    let Some(old) = old else {
-                        return detail(StatusCode::NOT_FOUND, "No such world");
-                    };
-                    if let Some(expected) = change["before"].as_object() {
-                        if !expected.is_empty() && expected.get("rules_md") != old.get("rules_md") {
-                            before = old.clone();
-                            return reply(
-                                StatusCode::CONFLICT,
-                                &json!({
-                                    "ok":false,
-                                    "detail":"The rules changed since this draft was staged",
-                                    "current":old,
-                                    "draft":change
-                                }),
-                            );
-                        }
-                    }
-                    before = old.clone();
-                    let rules = payload
-                        .get("rules_md")
-                        .and_then(Value::as_str)
-                        .unwrap_or(old["rules_md"].as_str().unwrap_or(""));
-                    match db.execute(
-                        "UPDATE worlds SET rules_md=?1 WHERE id=?2",
-                        params![rules, wid],
-                    ) {
-                        Ok(n) if n > 0 => {
-                            result_ref = wid.to_string();
-                            Ok(())
-                        }
-                        Ok(_) => Err("No such world".into()),
-                        Err(e) => Err(e.to_string()),
-                    }
-                }
-                ("session", "create") => {
-                    let title = payload
-                        .get("title")
-                        .and_then(Value::as_str)
-                        .unwrap_or("")
-                        .trim();
-                    if title.is_empty() {
-                        return detail(StatusCode::BAD_REQUEST, "Session title is required");
-                    }
-                    let summary = payload.get("summary").and_then(Value::as_str).unwrap_or("");
-                    let next=db.query_row("SELECT COALESCE(MAX(session_num),0)+1 FROM game_sessions WHERE world_id=?1",params![wid],|r|r.get::<_,i64>(0)).unwrap_or(1);
-                    match db.execute("INSERT INTO game_sessions (world_id,session_num,title,summary,created_at,updated_at) VALUES (?1,?2,?3,?4,?5,?6)",
-                        params![wid,next,title,summary,now_text,now_text]){
-                        Ok(_)=>{result_ref=db.last_insert_rowid().to_string();Ok(())},Err(e)=>Err(e.to_string())
-                    }
-                }
-                ("random_table", "create") => {
-                    let name = payload
-                        .get("name")
-                        .and_then(Value::as_str)
-                        .unwrap_or("")
-                        .trim();
-                    if name.is_empty() {
-                        return detail(StatusCode::BAD_REQUEST, "Table name is required");
-                    }
-                    let category = payload
-                        .get("category")
-                        .and_then(Value::as_str)
-                        .unwrap_or("General");
-                    let description = payload
-                        .get("description")
-                        .and_then(Value::as_str)
-                        .unwrap_or("");
-                    let entries = payload
-                        .get("entries")
-                        .and_then(Value::as_array)
-                        .cloned()
-                        .unwrap_or_default();
-                    let entries_text = nd_render::py_dumps_compact(&Value::Array(entries));
-                    let slug = match crate::edits::table_slug_pub(&db, &name) { Some(s) => s, None => return detail(StatusCode::BAD_REQUEST, "Could not make a name for that table") };
-                    match db.execute("INSERT INTO random_tables (world_id,name,slug,category,description,entries_json,is_builtin,created_at,updated_at) VALUES (?1,?2,?3,?4,?5,?6,0,?7,?7)",
-                        params![wid,name,slug,category,description,entries_text,now_text]){
-                        Ok(_)=>{result_ref=db.last_insert_rowid().to_string();Ok(())},Err(e)=>Err(e.to_string())
-                    }
-                }
-                ("session", "update") => {
-                    let id = reference.parse::<i64>().unwrap_or(0);
-                    let old=db.query_row("SELECT title,COALESCE(summary,'') FROM game_sessions WHERE id=?1 AND world_id=?2",params![id,wid],|r|Ok(json!({"title":r.get::<_,String>(0)?,"summary":r.get::<_,String>(1)?}))).optional().ok().flatten();
-                    let Some(old) = old else {
-                        return detail(StatusCode::NOT_FOUND, "No such session");
-                    };
-                    if let Some(expected) = change["before"].as_object() {
-                        if !expected.is_empty()
-                            && (expected.get("title") != old.get("title")
-                                || expected.get("summary") != old.get("summary"))
-                        {
-                            before = old.clone();
-                            return reply(
-                                StatusCode::CONFLICT,
-                                &json!({
-                                    "ok":false,
-                                    "detail":"The session changed since this draft was staged",
-                                    "current":old,
-                                    "draft":change
-                                }),
-                            );
-                        }
-                    }
-                    before = old.clone();
-                    let title = payload
-                        .get("title")
-                        .and_then(Value::as_str)
-                        .unwrap_or(old["title"].as_str().unwrap_or(""));
-                    let summary = payload
-                        .get("summary")
-                        .and_then(Value::as_str)
-                        .unwrap_or(old["summary"].as_str().unwrap_or(""));
-                    match db.execute("UPDATE game_sessions SET title=?1,summary=?2,updated_at=?3 WHERE id=?4 AND world_id=?5",params![title,summary,now,id,wid]){
-                        Ok(n) if n>0=>{result_ref=id.to_string();Ok(())},Ok(_)=>Err("No such session".into()),Err(e)=>Err(e.to_string())
-                    }
-                }
-                ("random_table", "update") => {
-                    let id = reference.parse::<i64>().unwrap_or(0);
-                    let old=db.query_row("SELECT name,COALESCE(description,''),COALESCE(entries_json,'[]') FROM random_tables WHERE id=?1 AND (world_id=?2 OR world_id IS NULL)",params![id,wid],|r|Ok(json!({"name":r.get::<_,String>(0)?,"description":r.get::<_,String>(1)?,"entries":r.get::<_,String>(2)?}))).optional().ok().flatten();
-                    let Some(old) = old else {
-                        return detail(StatusCode::NOT_FOUND, "No such random table");
-                    };
-                    if let Some(expected) = change["before"].as_object() {
-                        if !expected.is_empty()
-                            && ["name", "description", "entries"]
-                                .iter()
-                                .any(|field| expected.get(*field) != old.get(*field))
-                        {
-                            before = old.clone();
-                            return reply(
-                                StatusCode::CONFLICT,
-                                &json!({
-                                    "ok":false,
-                                    "detail":"The random table changed since this draft was staged",
-                                    "current":old,
-                                    "draft":change
-                                }),
-                            );
-                        }
-                    }
-                    before = old.clone();
-                    let name = payload
-                        .get("name")
-                        .and_then(Value::as_str)
-                        .unwrap_or(old["name"].as_str().unwrap_or(""));
-                    let description = payload
-                        .get("description")
-                        .and_then(Value::as_str)
-                        .unwrap_or(old["description"].as_str().unwrap_or(""));
-                    let entries = payload
-                        .get("entries")
-                        .and_then(Value::as_array)
-                        .map(|a| nd_render::py_dumps_compact(&Value::Array(a.clone())))
-                        .unwrap_or_else(|| old["entries"].as_str().unwrap_or("[]").to_string());
-                    match db.execute("UPDATE random_tables SET name=?1,description=?2,entries_json=?3 WHERE id=?4 AND (world_id=?5 OR world_id IS NULL)",params![name,description,entries,id,wid]){
-                        Ok(n) if n>0=>{result_ref=id.to_string();Ok(())},Ok(_)=>Err("No such random table".into()),Err(e)=>Err(e.to_string())
-                    }
-                }
-                ("entity", "update") => {
-                    let id = reference.parse::<i64>().unwrap_or(0);
-                    let old = db.query_row(
-                        "SELECT name, COALESCE(summary,''), COALESCE(body,''), COALESCE(subtype,''), COALESCE(tags,''), COALESCE(folder,''), COALESCE(visible_to_players,1) FROM entities WHERE id=?1 AND world_id=?2",
-                        params![id, wid],
-                        |r| Ok(json!({"name":r.get::<_,String>(0)?,"summary":r.get::<_,String>(1)?,"body":r.get::<_,String>(2)?,"subtype":r.get::<_,String>(3)?,"tags":r.get::<_,String>(4)?,"folder":r.get::<_,String>(5)?,"visible_to_players":r.get::<_,i64>(6)?!=0})),
-                    ).optional().ok().flatten();
-                    let Some(old) = old else {
-                        return detail(StatusCode::NOT_FOUND, "No such entity");
-                    };
-                    if let Some(expected) = change["before"].as_object() {
-                        if !expected.is_empty() {
-                            let fields_changed = [
-                                "name",
-                                "summary",
-                                "body",
-                                "subtype",
-                                "tags",
-                                "folder",
-                                "visible_to_players",
-                            ]
-                            .iter()
-                            .any(|field| expected.get(*field) != old.get(*field));
-                            if fields_changed {
-                                before = old.clone();
-                                return reply(
-                                    StatusCode::CONFLICT,
-                                    &json!({"ok":false,"detail":"The target changed since this draft was staged","current":old,"draft":change}),
-                                );
-                            }
-                        }
-                    }
-                    before = old.clone();
-                    let name = payload
-                        .get("name")
-                        .and_then(Value::as_str)
-                        .unwrap_or(old["name"].as_str().unwrap_or(""));
-                    let summary = payload
-                        .get("summary")
-                        .and_then(Value::as_str)
-                        .unwrap_or(old["summary"].as_str().unwrap_or(""));
-                    let body = payload
-                        .get("body")
-                        .and_then(Value::as_str)
-                        .unwrap_or(old["body"].as_str().unwrap_or(""));
-                    let subtype = payload
-                        .get("subtype")
-                        .and_then(Value::as_str)
-                        .unwrap_or(old["subtype"].as_str().unwrap_or(""));
-                    let tags = payload
-                        .get("tags")
-                        .and_then(Value::as_str)
-                        .unwrap_or(old["tags"].as_str().unwrap_or(""));
-                    let folder = payload
-                        .get("folder")
-                        .and_then(Value::as_str)
-                        .unwrap_or(old["folder"].as_str().unwrap_or(""));
-                    let visible = payload
-                        .get("visible_to_players")
-                        .and_then(Value::as_bool)
-                        .unwrap_or(old["visible_to_players"].as_bool().unwrap_or(true));
-                    match db.execute("UPDATE entities SET name=?1, summary=?2, body=?3, subtype=?4, tags=?5, folder=?6, visible_to_players=?7, updated_at=?8 WHERE id=?9 AND world_id=?10",
-                        params![name, summary, body, subtype, tags, folder, visible as i64, now_text, id, wid]) {
-                        Ok(n) if n > 0 => { result_ref = id.to_string(); Ok(()) }, Ok(_) => Err("No such entity".into()), Err(e) => Err(e.to_string())
-                    }
-                }
-                ("quest", "update") => {
-                    let id = reference.parse::<i64>().unwrap_or(0);
-                    let old = db.query_row(
-                        "SELECT title, COALESCE(summary,''), COALESCE(body,''), COALESCE(status,''), COALESCE(category,''), COALESCE(visible_to_players,1) FROM quests WHERE id=?1 AND world_id=?2",
-                        params![id,wid],
-                        |r| Ok(json!({"title":r.get::<_,String>(0)?,"summary":r.get::<_,String>(1)?,"body":r.get::<_,String>(2)?,"status":r.get::<_,String>(3)?,"category":r.get::<_,String>(4)?,"visible_to_players":r.get::<_,i64>(5)?!=0}))
-                    ).optional().ok().flatten();
-                    let Some(old) = old else {
-                        return detail(StatusCode::NOT_FOUND, "No such quest");
-                    };
-                    if let Some(expected) = change["before"].as_object() {
-                        if !expected.is_empty() {
-                            let fields_changed = [
-                                "title",
-                                "summary",
-                                "body",
-                                "status",
-                                "category",
-                                "visible_to_players",
-                            ]
-                            .iter()
-                            .any(|field| expected.get(*field) != old.get(*field));
-                            if fields_changed {
-                                before = old.clone();
-                                return reply(
-                                    StatusCode::CONFLICT,
-                                    &json!({"ok":false,"detail":"The target changed since this draft was staged","current":old,"draft":change}),
-                                );
-                            }
-                        }
-                    }
-                    before = old.clone();
-                    let title = payload
-                        .get("title")
-                        .and_then(Value::as_str)
-                        .unwrap_or(old["title"].as_str().unwrap_or(""));
-                    let summary = payload
-                        .get("summary")
-                        .and_then(Value::as_str)
-                        .unwrap_or(old["summary"].as_str().unwrap_or(""));
-                    let body = payload
-                        .get("body")
-                        .and_then(Value::as_str)
-                        .unwrap_or(old["body"].as_str().unwrap_or(""));
-                    let status = payload
-                        .get("status")
-                        .and_then(Value::as_str)
-                        .unwrap_or(old["status"].as_str().unwrap_or(""));
-                    let category = payload
-                        .get("category")
-                        .and_then(Value::as_str)
-                        .unwrap_or(old["category"].as_str().unwrap_or(""));
-                    let visible = payload
-                        .get("visible_to_players")
-                        .and_then(Value::as_bool)
-                        .unwrap_or(old["visible_to_players"].as_bool().unwrap_or(true));
-                    match db.execute("UPDATE quests SET title=?1,summary=?2,body=?3,status=?4,category=?5,visible_to_players=?6,updated_at=?7 WHERE id=?8 AND world_id=?9",
-                        params![title,summary,body,status,category,visible as i64,now_text,id,wid]) {
-                        Ok(n) if n>0 => {result_ref=id.to_string();Ok(())},Ok(_)=>Err("No such quest".into()),Err(e)=>Err(e.to_string())
-                    }
-                }
-                ("fact", "update") => {
-                    let id = reference.parse::<i64>().unwrap_or(0);
-                    let old=db.query_row("SELECT content,COALESCE(visible_to_players,1) FROM facts WHERE id=?1 AND world_id=?2",
-                        params![id,wid],|r|Ok(json!({"content":r.get::<_,String>(0)?,"visible_to_players":r.get::<_,i64>(1)?!=0}))).optional().ok().flatten();
-                    let Some(old) = old else {
-                        return detail(StatusCode::NOT_FOUND, "No such fact");
-                    };
-                    if let Some(expected) = change["before"].as_object() {
-                        if !expected.is_empty() {
-                            let fields_changed = ["content", "visible_to_players"]
-                                .iter()
-                                .any(|field| expected.get(*field) != old.get(*field));
-                            if fields_changed {
-                                before = old.clone();
-                                return reply(
-                                    StatusCode::CONFLICT,
-                                    &json!({"ok":false,"detail":"The target changed since this draft was staged","current":old,"draft":change}),
-                                );
-                            }
-                        }
-                    }
-                    before = old.clone();
-                    let content = payload
-                        .get("content")
-                        .and_then(Value::as_str)
-                        .unwrap_or(old["content"].as_str().unwrap_or(""));
-                    let visible = payload
-                        .get("visible_to_players")
-                        .and_then(Value::as_bool)
-                        .unwrap_or(old["visible_to_players"].as_bool().unwrap_or(true));
-                    match db.execute("UPDATE facts SET content=?1,visible_to_players=?2,updated_at=?3 WHERE id=?4 AND world_id=?5",
-                        params![content,visible as i64,now_text,id,wid]) {
-                        Ok(n) if n>0=>{result_ref=id.to_string();Ok(())},Ok(_)=>Err("No such fact".into()),Err(e)=>Err(e.to_string())
-                    }
-                }
-                _ => Err("This draft kind/action is not applyable".into()),
-            };
-            match apply_result {
-                Ok(()) => {
-                    let before_text = nd_render::py_dumps_compact(&before);
-                    let _ = db.execute(
-                        "UPDATE ai_project_changes SET before_json=?1, result_ref=?2, status='applied', error='', updated_at=?3 WHERE id=?4",
-                        params![before_text, result_ref, now, cid],
-                    );
-                    reply(StatusCode::OK, &list_changes(&db, wid, pid))
-                }
-                Err(error) => {
-                    let _ = db.execute(
-                        "UPDATE ai_project_changes SET status='error', error=?1, updated_at=?2 WHERE id=?3",
-                        params![error, now, cid],
-                    );
-                    detail(StatusCode::BAD_REQUEST, &error)
-                }
-            }
-        }
+        Route::ApplyChange(pid, cid) => apply_change_response(&db, wid, pid, cid),
         Route::UndoChange(pid, cid) => {
             if !project_exists(&db, wid, pid) {
                 return detail(StatusCode::NOT_FOUND, "No such project in this world");

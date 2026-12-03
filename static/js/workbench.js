@@ -30,6 +30,8 @@ async function wbLoadProjects(selectId) {
 
 function wbFillSettings(p) {
   const ins = p.instructions || {};
+  const pol = _wbEl('project-agent-policy');
+  if (pol) pol.textContent = (ins.write_policy === 'auto_apply') ? '⚡ Auto-apply is ON for this project: what the agent stages is written into the world at once. Undo it in Drafts & Changes.' : '';
   _wbEl('project-name-input').value = p.name || '';
   _wbEl('project-notes-input').value = p.notes || '';
   _wbEl('project-role-input').value = ins.role || '';

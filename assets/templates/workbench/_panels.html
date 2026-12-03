@@ -54,7 +54,8 @@
     </div>
     <div id="project-agent-editor" data-wb-section="agent" style="display:none;margin-top:.75rem">
       <div class="ai-section-label">Agent</div>
-      <div style="font-size:.76rem;color:var(--text-dim);margin:.2rem 0">Give it a goal. It looks things up in your world with read tools (bounded steps) and can only <em>stage drafts</em> for you to review in Drafts &amp; Changes. Progress is in Plan &amp; Jobs; the answer, with citations, lands in Reports.</div>
+      <div style="font-size:.76rem;color:var(--text-dim);margin:.2rem 0">Give it a goal. It looks things up in your world with read tools (bounded steps) and can only <em>stage drafts</em> for you to review in Drafts &amp; Changes. Progress is in Plan &amp; Jobs; the answer, with citations, lands in Reports. (Project tab &rarr; Write policy &rarr; Auto-apply writes them into the world at once instead, with undo.)</div>
+      <div id="project-agent-policy" style="font-size:.78rem;margin:.2rem 0"></div>
       <textarea id="project-agent-goal" rows="2" placeholder="Goal, e.g. “Find everything the world says about the Iron Guild and draft a missing leader”" style="width:100%;background:var(--bg);border:1px solid var(--border);color:var(--text);border-radius:4px;padding:.35rem;font-size:.78rem"></textarea>
       <button type="button" class="new-chat-btn" style="margin:.25rem 0" onclick="runProjectAgent()" title="The model looks things up with read tools and can only stage drafts for you to review. Bounded steps; cancel from the job list.">Run agent</button>
       <div id="project-agent-status" style="font-size:.76rem;color:var(--text-dim)"></div>
@@ -65,7 +66,7 @@
       <textarea id="project-notes-input" rows="6" placeholder="Notes for the AI — added to every chat in this project (rules, tone, ongoing plans…)" class="wb-input"></textarea>
       <div class="wb-grid2">
         <select id="project-role-input" aria-label="Project role" class="wb-input"><option value="">Role: automatic</option><option value="lore_architect">Lore architect</option><option value="rules_analyst">Rules analyst</option><option value="continuity_editor">Continuity editor</option><option value="session_designer">Session designer</option></select>
-        <select id="project-write-policy-input" aria-label="Project write policy" class="wb-input"><option value="propose_only">Write policy: propose only</option><option value="draft_on_approval">Draft on approval</option></select>
+        <select id="project-write-policy-input" aria-label="Project write policy" class="wb-input"><option value="propose_only">Write policy: propose only</option><option value="draft_on_approval">Draft on approval</option><option value="auto_apply">Auto-apply (agent drafts are written at once; undo available)</option></select>
         <input id="project-goal-input" placeholder="Goal" maxlength="500" class="wb-input">
         <input id="project-scope-input" placeholder="Scope" maxlength="500" class="wb-input">
         <select id="project-source-policy-input" aria-label="Project source policy" class="wb-input"><option value="world_plus_project">World + project files</option><option value="world_only">World only</option><option value="project_files_only">Project files only</option><option value="explicit_sources">Explicit sources only</option></select>
