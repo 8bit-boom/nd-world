@@ -121,7 +121,20 @@ async function wbAddSourceFromUrl() {
   history.replaceState(null, '', location.pathname + (q ? '?' + q : '') + location.hash);
 }
 
-wbLoadProjects().then(wbAddSourceFromUrl);
+// ?ask=... (from "Ask the Workbench about this" in a page's right-click menu): the text becomes the agent's goal
+function wbAskFromUrl() {
+  const params = new URLSearchParams(location.search);
+  const ask = params.get('ask');
+  if (!ask || !_wbProject) return;
+  const goal = document.getElementById('project-agent-goal');
+  if (goal) goal.value = 'About this text from my world, find what the world says and what is missing or contradictory:\n\n' + ask;
+  showProjectWorkbenchPanel('agent');
+  params.delete('ask');
+  const q = params.toString();
+  history.replaceState(null, '', location.pathname + (q ? '?' + q : '') + '#agent');
+}
+
+wbLoadProjects().then(wbAddSourceFromUrl).then(wbAskFromUrl);
 }
 
 wbLoadProjects();

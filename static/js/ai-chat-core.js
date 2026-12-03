@@ -535,6 +535,12 @@ function closeProjectMove() {
   document.getElementById('project-move-overlay').style.display = 'none';
 }
 
+// ?ask=... (from "Ask the AI chat about this" in a page's right-click menu): the text is waiting in the message box
+(function () {
+  const ask = new URLSearchParams(location.search).get('ask');
+  const box = ask && document.getElementById('ai-input');
+  if (box) { box.value = ask; box.focus(); }
+})();
 loadSessions(true);
 loadProjects().then(() => { if (new URLSearchParams(location.search).get('workbench')) openWorkbench(); });
 

@@ -644,6 +644,49 @@ function ndFmtBuildToolbar(ta) {
 // choice is saved at once (POST /api/entity/{id}/markup finds the selection in the markdown it came from - app/markup_locator.py) and the
 // page reloads; in the editor it wraps the selection in the textarea as the toolbar does. Right-click inside a part that is already GM only
 // or a spoiler offers to undo it.
+// Menu preferences, kept in this browser. "menu": "custom" (default: right-click opens this menu; Shift+right-click the browser's own) or "native" (right-click
+// is the browser's own; Shift+right-click opens this menu). "bubble": the small bubble that appears when you let go of a mouse selection ("on"/"off").
+function _ndFmtPref(key, dflt) {
+  try { return localStorage.getItem("ndfmt_" + key) || dflt; } catch (e) { return dflt; }
+}
+function _ndFmtSetPref(key, value) {
+  try { localStorage.setItem("ndfmt_" + key, value); } catch (e) { /* this visit only */ }
+}
+// does this right-click belong to our menu (true) or to the browser (false)? Shift flips it, so the other menu is always one key away.
+function _ndFmtWantCustom(e) {
+  return (_ndFmtPref("menu", "custom") === "custom") !== !!e.shiftKey;
+}
+function _ndFmtWantBubble() {
+  return _ndFmtPref("bubble", "on") === "on";
+}
+
+// translate the selected words with the AI backend (GM), shown for review: copy it, or put it in place of the selection
+async function _ndFmtTranslateDialog(text, ctx, x, y) {
+  const langs = window.ndI18n ? window.ndI18n.languageList() : [["en", "English"]];
+  _ndFmtListMenu(x, y, "Translate into…", langs.map(([code, label]) => ({ label, run: async () => {
+    _ndFmtNotice("Translating…");
+    const d = await _ndFmtJson("/api/translate-text", { text: text.slice(0, 4000), language: code });
+    if (!d || !d.text) return;
+    const wrap = document.createElement("div");
+    wrap.className = "fmt-modal-wrap";
+    wrap.style.cssText = "position:fixed;inset:0;background:rgba(0,0,0,.6);z-index:100040;display:flex;align-items:center;justify-content:center";
+    const card = document.createElement("div");
+    card.style.cssText = "background:var(--bg2);border:1px solid var(--border);border-radius:8px;padding:1rem;width:min(620px,94vw);max-height:88vh;overflow:auto";
+    const h = document.createElement("div"); h.textContent = "Translation — " + label; h.style.marginBottom = ".5rem";
+    const ta = document.createElement("textarea"); ta.value = d.text; ta.rows = Math.min(14, Math.max(4, d.text.split("\n").length + 2)); ta.readOnly = true;
+    ta.style.cssText = "width:100%;box-sizing:border-box;background:var(--bg);border:1px solid var(--border);color:var(--text);border-radius:4px;padding:.45rem;font:inherit";
+    const row = document.createElement("div"); row.style.cssText = "display:flex;gap:.5rem;margin-top:.5rem;justify-content:flex-end";
+    const mk = (t, f) => { const b = document.createElement("button"); b.type = "button"; b.className = "new-chat-btn"; b.textContent = t; b.style.cssText = "margin:0;width:auto;display:inline-block;padding:.4rem .9rem"; b.onclick = f; return b; };
+    const closeIt = () => wrap.remove();
+    row.append(mk("Copy", () => _ndFmtCopy(d.text)));
+    if (ctx.replace) row.append(mk("Replace the selection", () => { closeIt(); ctx.replace(d.text); }));
+    row.append(mk("Close", closeIt));
+    wrap.addEventListener("mousedown", (e) => { if (e.target === wrap) closeIt(); });
+    card.append(h, ta, row); wrap.appendChild(card); document.body.appendChild(wrap);
+    if (window.ndI18n) window.ndI18n.pass(wrap);
+  } })));
+}
+
 let _ndFmtCtxMenu = null;
 
 function _ndFmtCloseCtxMenu() {
@@ -918,10 +961,21 @@ function ndFmtOpenMenu(pageX, pageY, ctx, compact) {
     return b;
   };
   const sep = () => { const h = document.createElement("hr"); menu.appendChild(h); };
+  const heading = (t) => { const h = document.createElement("div"); h.className = "fmt-ctx-h"; h.textContent = t; menu.appendChild(h); };
   const sel = (ctx.selected || "").trim();
+  const editor = ctx.kind === "editor";
+  const short = sel.length > 28 ? sel.slice(0, 27) + "…" : sel;
+  if (sel && !compact) {
+    const words = (sel.match(/\S+/g) || []).length;
+    const info = document.createElement("div");
+    info.className = "fmt-ctx-info";
+    info.textContent = words + (words === 1 ? " word" : " words") + " · " + sel.length + " characters";
+    menu.appendChild(info);
+  }
   (ctx.undo || []).forEach((u) => menu.appendChild(item(NDFMT_UNWRAP_LABELS[u.tag] || "Undo", "", u.run)));
   (ctx.blockItems || []).forEach((b) => menu.appendChild(item(b.label, b.title, b.run)));
   if (sel) {
+    if (!compact) heading("Players");
     menu.appendChild(item(`🔒 Hide from players - GM only (${NDFMT_GMONLY_SHORTCUT_LABEL})`,
       "Players never see it - stripped before they get the page or ask the AI about it", () => ctx.apply("gmonly")));
     menu.appendChild(item("🙈 Spoiler - hidden until clicked", "Players see it blurred until they click it", () => ctx.apply("spoiler")));
@@ -940,6 +994,7 @@ function ndFmtOpenMenu(pageX, pageY, ctx, compact) {
     if (sel) menu.appendChild(item("⋯ More", "", () => ndFmtOpenMenu(pageX, pageY, ctx, false)));
   } else if (sel) {
     sep();
+    heading("Format");
     const row = document.createElement("div");
     row.className = "fmt-ctx-row";
     [["B", "Bold", "bold"], ["I", "Italic", "italic"], ["U", "Underline", "underline"], ["S", "Strikethrough", "strike"], ["⬛", "Highlight", "mark"]]
@@ -972,8 +1027,16 @@ function ndFmtOpenMenu(pageX, pageY, ctx, compact) {
         });
       menu.appendChild(fr);
     }
+    if (ctx.replace) {
+      menu.appendChild(item("🔤 Change case…", "UPPERCASE, lowercase or Title Case", () => _ndFmtListMenu(pageX, pageY, "Change case", [
+        { label: "UPPERCASE", run: () => ctx.replace(sel.toUpperCase()) },
+        { label: "lowercase", run: () => ctx.replace(sel.toLowerCase()) },
+        { label: "Title Case", run: () => ctx.replace(sel.toLowerCase().replace(/(^|[\s\-"(\[])(\p{L})/gu, (m, a, b) => a + b.toUpperCase())) },
+      ])));
+      menu.appendChild(item("[[ ]] Link to a page", "Wraps it in [[double brackets]]: it becomes a link to the page of that name", () => ctx.replace("[[" + sel + "]]")));
+    }
     sep();
-    const short = sel.length > 28 ? sel.slice(0, 27) + "…" : sel;
+    heading("Do something with it");
     const diceMatch = sel.match(NDFMT_DICE_RE);
     const doing = [];
     if (diceMatch) doing.push(["🎲 Roll " + sel.replace(/\s+/g, ""), "Rolls it and logs it with the table's dice", () => _ndFmtRoll(sel.replace(/\s+/g, ""), ctx.entityName)]);
@@ -981,24 +1044,64 @@ function ndFmtOpenMenu(pageX, pageY, ctx, compact) {
     doing.push(["🎯 Make a quest from this", "Creates a quest with this text as its summary and opens it", () => _ndFmtMakeQuest(sel, ctx.entityName)]);
     doing.push(["📌 Save as a fact (GM only)", "Adds it to the Facts list, hidden from players", () => _ndFmtMakeFact(sel, ctx.entityName)]);
     if (ctx.replace) doing.push(["✨ Rewrite with AI…", "Shorter, longer, creepier… you see the result before anything changes", () => _ndFmtRewriteDialog(sel, ctx)]);
+    doing.push(["🌐 Translate…", "Into another language with the AI; you see it before anything changes", () => _ndFmtTranslateDialog(sel, ctx, pageX, pageY)]);
+    doing.push(["🧭 Ask the Workbench about this", "Opens the World Workbench with this as the agent's goal", () => window.open("/workbench?ask=" + encodeURIComponent(sel.slice(0, 1500)) + _ndFmtWorldParam() + "#agent", "_blank")]);
+    doing.push(["💬 Ask the AI chat about this", "Opens the AI chat with this in the message box", () => window.open("/ai?ask=" + encodeURIComponent(sel.slice(0, 1500)) + _ndFmtWorldParam(), "_blank")]);
     (ctx.extras || []).forEach((x) => doing.push([x.label, x.title, x.run(pageX, pageY)]));
     doing.forEach(([l, t, run]) => menu.appendChild(item(l, t, run)));
     sep();
-    menu.appendChild(item("📋 Copy", "", () => _ndFmtCopy(sel)));
+    heading("Edit");
+    if (editor) {
+      menu.appendChild(item("✂ Cut", "", () => ctx.cut()));
+      menu.appendChild(item("📋 Copy", "", () => _ndFmtCopy(ctx.selected)));
+      menu.appendChild(item("📥 Paste", "", () => ctx.paste()));
+      menu.appendChild(item("▦ Select all", "", () => ctx.selectAll()));
+    } else {
+      menu.appendChild(item("📋 Copy", "", () => _ndFmtCopy(sel)));
+    }
     menu.appendChild(item(`🔍 Search the world for “${short}”`, "Opens the search in a new tab",
       () => window.open("/search?q=" + encodeURIComponent(sel.slice(0, 120)) + _ndFmtWorldParam(), "_blank")));
     menu.appendChild(item(`➕ New entity named “${short}”`, "Opens the new-entity form in a new tab",
       () => window.open("/new?kind=note&name=" + encodeURIComponent(sel.slice(0, 120)) + _ndFmtWorldParam(), "_blank")));
   }
+  if (!compact && menu.children.length) {
+    sep();
+    menu.appendChild(item("⚙ Menu options…", "Use the browser's own menu on right-click, hide the selection bubble", () => {
+      const native = _ndFmtPref("menu", "custom") === "native";
+      const bubble = _ndFmtWantBubble();
+      _ndFmtListMenu(pageX, pageY, "Menu options", [
+        { label: native ? "✓ Right-click opens the browser's menu (Shift+right-click: this menu)" : "Right-click opens the browser's menu instead (Shift+right-click: this menu)",
+          run: () => { _ndFmtSetPref("menu", native ? "custom" : "native"); _ndFmtNotice(native ? "Right-click opens this menu. Shift+right-click opens the browser's." : "Right-click opens the browser's menu. Shift+right-click opens this one."); } },
+        { label: bubble ? "✓ Show the small bubble when I select text" : "Show the small bubble when I select text",
+          run: () => { _ndFmtSetPref("bubble", bubble ? "off" : "on"); _ndFmtNotice(bubble ? "Selection bubble off. Right-click still opens the menu." : "Selection bubble on."); } },
+      ]);
+    }));
+    const tip = document.createElement("div");
+    tip.className = "fmt-ctx-info";
+    tip.textContent = _ndFmtPref("menu", "custom") === "native" ? "Shift+right-click: this menu" : "Shift+right-click: the browser's menu";
+    menu.appendChild(tip);
+  }
   if (!menu.children.length) return;
   document.body.appendChild(menu);
   _ndFmtCtxMenu = menu;
-  // Nudge back on-screen near the right/bottom edge.
+  // Nudge back on-screen near the right/bottom edge (and scroll inside the menu when the window is too short for it).
+  menu.style.maxHeight = Math.max(160, window.innerHeight - 16) + "px";
   const rect = menu.getBoundingClientRect();
   const overflowX = rect.right - window.innerWidth;
   const overflowY = rect.bottom - window.innerHeight;
   if (overflowX > 0) menu.style.left = Math.max(0, pageX - overflowX - 8) + "px";
-  if (overflowY > 0) menu.style.top = Math.max(0, pageY - overflowY - 8) + "px";
+  if (overflowY > 0) menu.style.top = Math.max(window.scrollY + 4, pageY - overflowY - 8) + "px";
+  // keyboard: arrows / Home / End move, Enter or Space picks (a button does that itself), Escape closes (document handler)
+  menu.addEventListener("keydown", (e) => {
+    const btns = Array.from(menu.querySelectorAll("button"));
+    const i = btns.indexOf(document.activeElement);
+    let to = null;
+    if (e.key === "ArrowDown") to = btns[(i + 1) % btns.length];
+    else if (e.key === "ArrowUp") to = btns[(i - 1 + btns.length) % btns.length];
+    else if (e.key === "Home") to = btns[0];
+    else if (e.key === "End") to = btns[btns.length - 1];
+    if (to) { e.preventDefault(); to.focus(); }
+  });
   const first = menu.querySelector("button");
   if (first && !compact) first.focus({ preventScroll: true });
 }
@@ -1045,6 +1148,20 @@ function _ndFmtEditorContext(ta) {
       const t = NDFMT_ACTION_TAGS[action];
       if (t) ndFmtWrapSelection(ta, t[0], t[1]);
     },
+    cut() {
+      const text = ta.value.slice(start, end);
+      _ndFmtCopy(text);
+      ta.focus(); ta.setRangeText("", start, end, "end");
+      ta.dispatchEvent(new Event("input", { bubbles: true }));
+    },
+    async paste() {
+      // the clipboard can only be read when the browser allows it (a secure page, and you say yes): otherwise Ctrl+V does it
+      let text = "";
+      try { text = await navigator.clipboard.readText(); } catch (e) { _ndFmtNotice("The browser did not let the page read the clipboard: press Ctrl+V instead.", true); return; }
+      ta.focus(); ta.setRangeText(text, start, end, "end");
+      ta.dispatchEvent(new Event("input", { bubbles: true }));
+    },
+    selectAll() { ta.focus(); ta.select(); },
     undo: [],
   };
   // inside a [gmonly] / [spoiler] block already? offer to take it off
@@ -1072,6 +1189,7 @@ function ndFmtSetupGmOnlyShortcuts(ta) {
   // Right-click on a selection: the full menu. Nothing selected: the browser's own menu (paste, spellcheck) is left alone - unless the
   // caret is inside a GM-only part or a spoiler, where the menu offers to undo it.
   ta.addEventListener("contextmenu", (e) => {
+    if (!_ndFmtWantCustom(e)) return; // the browser's own menu (Shift+right-click, or your choice in Menu options)
     const ctx = _ndFmtEditorContext(ta);
     if (ta.selectionStart === ta.selectionEnd && !ctx.undo.length) return;
     e.preventDefault();
@@ -1079,7 +1197,7 @@ function ndFmtSetupGmOnlyShortcuts(ta) {
   });
   // Select with the mouse and let go: a small bubble at the pointer offers to hide it from players (no right-click needed).
   ta.addEventListener("mouseup", (e) => {
-    if (e.button !== 0) return;
+    if (e.button !== 0 || !_ndFmtWantBubble()) return;
     setTimeout(() => {
       if (ta.selectionEnd - ta.selectionStart < 2) return;
       ndFmtOpenMenu(e.pageX + 6, e.pageY + 12, _ndFmtEditorContext(ta), true);
@@ -1357,6 +1475,7 @@ function ndFmtSetupReadMode() {
   document.addEventListener("contextmenu", (e) => {
     const t = e.target;
     if (!t.closest || t.closest("textarea, input") || !t.closest("[data-markup-entity]")) return;
+    if (!_ndFmtWantCustom(e)) return; // the browser's own menu
     const field = t.closest("[data-markup-field]");
     const link = t.closest("a[href]");
     const linkItems = link ? _ndFmtLinkItems(link) : [];
@@ -1370,7 +1489,7 @@ function ndFmtSetupReadMode() {
     ndFmtOpenMenu(e.pageX, e.pageY, ctx, false);
   });
   document.addEventListener("mouseup", (e) => {
-    if (e.button !== 0 || !e.target.closest || !e.target.closest("[data-markup-field]")) return;
+    if (e.button !== 0 || !_ndFmtWantBubble() || !e.target.closest || !e.target.closest("[data-markup-field]")) return;
     setTimeout(() => {
       const sel = _ndFmtReadSelection();
       if (!sel || sel.text.trim().length < 2) return;

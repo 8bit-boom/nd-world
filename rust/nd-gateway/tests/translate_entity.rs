@@ -136,3 +136,19 @@ async fn the_workbench_agent_answers_in_the_chosen_language() {
     let first = r.seen.lock().unwrap()[0].to_string();
     assert!(first.contains("in Russian"), "the agent is told to answer in the interface language: {first}");
 }
+
+#[tokio::test]
+async fn a_selection_can_be_translated_for_review() {
+    let r = rig("tr_text", vec!["Ворота охраняются.".to_string()]).await;
+    let gm = r.gm.clone();
+    let (s, b) = r.post("/api/translate-text", json!({"text": "The gate is guarded.", "language": "ru"}), Some(&gm)).await;
+    assert_eq!(s, StatusCode::OK, "{b}");
+    assert_eq!(b["text"], "Ворота охраняются.");
+    assert!(r.seen.lock().unwrap()[0].to_string().contains("Russian"));
+    let (s, _) = r.post("/api/translate-text", json!({"text": "x", "language": "ru"}), None).await;
+    assert_eq!(s, StatusCode::UNAUTHORIZED);
+    let (s, _) = r.post("/api/translate-text", json!({"text": "  ", "language": "ru"}), Some(&gm)).await;
+    assert_eq!(s, StatusCode::BAD_REQUEST);
+    let (s, _) = r.post("/api/translate-text", json!({"text": "x", "language": "zz"}), Some(&gm)).await;
+    assert_eq!(s, StatusCode::BAD_REQUEST);
+}

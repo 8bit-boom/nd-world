@@ -26,7 +26,7 @@ fn entity_id(method: &Method, path: &str) -> Option<i64> {
 }
 
 pub fn handles(method: &Method, path: &str) -> bool {
-    entity_id(method, path).is_some()
+    entity_id(method, path).is_some() || (method == Method::POST && path == "/api/translate-text")
 }
 
 fn reply(status: StatusCode, v: &Value) -> Response<Body> {
@@ -52,7 +52,44 @@ fn clean_line(s: &str, max: usize) -> String {
     s.trim().trim_matches('"').replace(['\n', '\r'], " ").chars().take(max).collect()
 }
 
+/// `POST /api/translate-text` `{"text","language"}`: some words (a selection in a page) translated, for review (GM only; at most 4,000 characters).
+async fn serve_text(cfg: Arc<Config>, req: Request<Body>) -> Option<Response<Body>> {
+    let (uri, headers) = (req.uri().clone(), req.headers().clone());
+    let body = axum::body::to_bytes(req.into_body(), 64 * 1024).await.ok()?;
+    let input: Value = serde_json::from_slice(&body).unwrap_or(Value::Null);
+    let text: String = input.get("text").and_then(Value::as_str).unwrap_or("").chars().take(4000).collect();
+    let code = input.get("language").and_then(Value::as_str).unwrap_or("").to_string();
+    let Some(language) = crate::i18n::language_name(&code) else { return Some(detail(StatusCode::BAD_REQUEST, "Choose a language")) };
+    if text.trim().is_empty() {
+        return Some(detail(StatusCode::BAD_REQUEST, "Nothing to translate"));
+    }
+    let c2 = cfg.clone();
+    let gate = tokio::task::spawn_blocking(move || {
+        let db = writes::open(&c2)?;
+        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).ok()?.as_secs();
+        let actor = writes::actor_for(&db, &c2, "POST", &uri, &headers, now, None)?;
+        Some((di::actor_is_gm(&db, actor.user_id), crate::ai::backend(&db)))
+    }).await.ok().flatten();
+    let (is_gm, backend) = match gate {
+        None => return Some(detail(StatusCode::UNAUTHORIZED, "Authentication required")),
+        Some(v) => v,
+    };
+    if !is_gm {
+        return Some(detail(StatusCode::FORBIDDEN, "GM access required"));
+    }
+    let Some(b) = backend else { return Some(detail(StatusCode::SERVICE_UNAVAILABLE, "The AI backend is not configured (Settings > System)")) };
+    let (model, _) = crate::ai::resolve_model(&b, "").await;
+    let out = crate::ai::generate_chat_format(&b, &model, &system_for(language), &[json!({"role":"user","content":text})], false, &Map::new(), None).await;
+    if out.starts_with("[AI unavailable") || out.starts_with("[AI error") {
+        return Some(detail(StatusCode::BAD_GATEWAY, &out));
+    }
+    Some(reply(StatusCode::OK, &json!({"ok": true, "language": code, "text": out.trim()})))
+}
+
 pub async fn serve(cfg: Arc<Config>, req: Request<Body>) -> Option<Response<Body>> {
+    if req.method() == Method::POST && req.uri().path() == "/api/translate-text" {
+        return serve_text(cfg, req).await;
+    }
     let (method, uri, headers) = (req.method().clone(), req.uri().clone(), req.headers().clone());
     let id = entity_id(&method, uri.path())?;
     let body = match axum::body::to_bytes(req.into_body(), 64 * 1024).await {
