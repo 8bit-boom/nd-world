@@ -23,3 +23,15 @@ test('the Workbench media list shows pictures that open full size', () => {
   const src = fs.readFileSync('static/js/workbench-panels.js', 'utf8');
   assert.match(src, /openLightbox\(item\.file_url/);
 });
+
+test('a failing display copy falls back to the original and loading is shown', () => {
+  const src = fs.readFileSync('static/js/nd-base-lightbox.js', 'utf8');
+  assert.match(src, /img\.onerror = /);
+  assert.match(src, /lb-loading/);
+});
+
+test('pictures in written content open the lightbox on click', () => {
+  const src = fs.readFileSync('static/js/nd-lightbox-bridge.js', 'utf8');
+  assert.match(src, /\.rendered-md/);
+  assert.match(src, /naturalWidth \|\| 0\) < 120/, 'icons and avatars are left alone');
+});

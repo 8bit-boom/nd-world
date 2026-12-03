@@ -55,6 +55,25 @@
     }, 0);
   });
 
+  // Pictures inside written content (an entity's page, a quest, a note, a chat answer) have no handler of their own: a click opens them full size too.
+  // Not for icons or avatars (small), links, buttons, or anything marked data-nd-lightbox="off".
+  var CONTENT = '.prose, .rendered-md, .detail-body, .ai-msg, .en-note-content, [data-markup-field]';
+  doc.addEventListener('click', function (e) {
+    var img = e.target;
+    if (!img || img.tagName !== 'IMG' || e.defaultPrevented || img.hasAttribute('data-full')) return;
+    if (!img.closest || !img.closest(CONTENT)) return;
+    if (img.closest('a[href], button, [onclick], [data-nd-lightbox="off"], #lightbox-overlay')) return;
+    if ((img.naturalWidth || 0) < 120 && (img.clientWidth || 0) < 120) return;
+    var src = img.currentSrc || img.getAttribute('src') || '';
+    if (!imageAddress(src) && !imageAddress(img.getAttribute('src'))) return;
+    var path = img.getAttribute('src');
+    setTimeout(function () {
+      var ov = doc.getElementById('lightbox-overlay');
+      if (ov && ov.classList.contains('open')) return;
+      root.openLightbox(imageAddress(path) ? path : src, img.alt || '');
+    }, 0);
+  });
+
   // The receiving end — in every document, so the message climbs through nested frames to the top window.
   root.addEventListener('message', function (e) {
     if (e.origin !== root.location.origin) return;
