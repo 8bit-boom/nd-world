@@ -25,3 +25,7 @@
 /* ai-chat.css makes .new-chat-btn a full-width block (sidebar style): the tabs and action buttons here sit inline */
 .wb-main .new-chat-btn,.wb-main .save-chat-btn{width:auto;display:inline-block;padding:.4rem .9rem}
 
+/* ai-chat.css draws these buttons in #555 on near-black (sidebar style): readable here */
+.wb-page .new-chat-btn{color:var(--text);border-color:var(--neon3,#4a6a78);background:var(--bg3)}
+.wb-page .new-chat-btn:hover,.wb-page .new-chat-btn[aria-selected="true"]{border-color:var(--neon);color:var(--neon)}
+.wb-side .new-chat-btn{font-size:.85rem;padding:.45rem .6rem}
