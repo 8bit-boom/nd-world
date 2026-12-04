@@ -31,6 +31,8 @@
     </div>
     <div id="project-playbook-editor" data-wb-section="plan" style="display:none;margin-top:.75rem">
       <div class="ai-section-label">World Workbench playbooks</div>
+      <div style="font-size:.76rem;color:var(--text-dim);margin:.2rem 0">A playbook is one cited answer from the AI. Say what it should work on (or leave it empty to use the project's Goal, or the playbook's usual task), then pick one. Open a finished job to read it, copy it or save it to Reports.</div>
+      <input id="project-playbook-goal" class="wb-input" maxlength="1000" placeholder="What should it work on? e.g. “the Iron Guild’s rise and who funds it”" style="margin-bottom:.35rem">
       <div style="display:flex;gap:.35rem;flex-wrap:wrap;margin:.35rem 0">
         <button type="button" class="new-chat-btn" style="margin:0" onclick="runProjectPlaybook('prepare_session')">Prepare session</button>
         <button type="button" class="new-chat-btn" style="margin:0" onclick="runProjectPlaybook('continuity_sweep')">Continuity sweep</button>

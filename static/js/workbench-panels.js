@@ -346,7 +346,7 @@ function _jobLine(job) {
   const bits = [job.status, job.playbook === 'agent' ? 'agent' : job.playbook === 'deep_audit' ? 'deep audit' : job.playbook];
   if (r.goal) bits.push(r.goal.slice(0, 90));
   if (job.status === 'running' && r.total) bits.push((r.done || 0) + '/' + r.total);
-  if (r.text) bits.push(r.text.slice(0, 160));
+  if (r.text) bits.push(r.text.replace(/[*_`#>]/g, '').split('\n').map((x) => x.trim()).filter(Boolean)[0].slice(0, 120));
   return bits.join(' · ');
 }
 function _jobDetails(job) {
@@ -355,6 +355,27 @@ function _jobDetails(job) {
   box.style.cssText = 'margin:.2rem 0 .3rem 1rem;padding-left:.5rem;border-left:2px solid var(--border);font-size:.74rem;color:var(--text-dim)';
   const add = (t) => { const d = document.createElement('div'); d.textContent = t; box.appendChild(d); };
   if (job.error) add('Error: ' + job.error);
+  if (r.goal && job.playbook !== 'agent') add('Goal: ' + r.goal);
+  if (r.text) {
+    const body = document.createElement('div');
+    body.style.cssText = 'white-space:pre-wrap;margin:.3rem 0;padding:.4rem .5rem;border:1px solid var(--border);border-radius:4px;color:var(--text);max-height:340px;overflow:auto';
+    body.textContent = r.text;
+    box.appendChild(body);
+    const bar = document.createElement('div');
+    bar.style.cssText = 'display:flex;gap:.4rem;margin-bottom:.3rem';
+    const mk = (label, fn) => { const b = document.createElement('button'); b.type = 'button'; b.className = 'new-chat-btn'; b.style.cssText = 'margin:0;padding:.15rem .45rem'; b.textContent = label; b.onclick = fn; bar.appendChild(b); };
+    mk('Copy', () => { try { navigator.clipboard.writeText(r.text); } catch (e) { /* no clipboard */ } });
+    mk('Save to Reports', async (ev) => {
+      const pid = _projectSourcesCache && _projectSourcesCache.id;
+      if (!pid) return;
+      ev.target.disabled = true;
+      await fetch('/api/ai/projects/' + pid + '/artifacts', { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ kind: 'playbook', title: job.playbook.replace(/_/g, ' ') + (r.goal ? ': ' + r.goal.slice(0, 70) : ''), body: r.text, citations: r.citations || [] }) });
+      ev.target.textContent = 'Saved'; loadProjectReports(pid);
+    });
+    box.appendChild(bar);
+  }
+  if (r.citations && r.citations.length && r.text) add('Evidence: ' + r.citations.map((c) => '[' + c.id + '] ' + c.title).join(' · '));
   (r.log || []).forEach((l) => add(l.step + '. ' + l.action + (l.summary ? ' — ' + l.summary : '')));
   if (r.staged && r.staged.length) add('Staged drafts: ' + r.staged.map((id) => '#' + id).join(', ') + (r.applied && r.applied.length ? ' (applied: ' + r.applied.map((id) => '#' + id).join(', ') + ')' : ''));
   if (r.findings != null) add('Findings: ' + r.findings + ' (' + (r.rule_findings || 0) + ' by rules, ' + (r.model_findings || 0) + ' by the model)' + (r.model_note ? ' — ' + r.model_note : ''));
@@ -424,9 +445,12 @@ async function loadProjectJobs(pid) {
 async function runProjectPlaybook(name) {
   if (!_projectSourcesCache) return;
   const pid = _projectSourcesCache.id;
+  const goalBox = document.getElementById('project-playbook-goal');
   const r = await fetch('/api/ai/projects/' + pid + '/playbooks/' + encodeURIComponent(name) + '/run', {
     method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
     credentials: 'same-origin',
+    body: JSON.stringify({ goal: goalBox ? goalBox.value.trim() : '' }),
   });
   if (!r.ok) {
     const d = await r.json().catch(() => ({}));

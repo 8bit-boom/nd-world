@@ -472,3 +472,36 @@ async fn adding_the_same_source_twice_keeps_one() {
     let p: i64 = r.db().query_row("SELECT pinned FROM ai_project_sources WHERE kind='entity'", [], |x| x.get(0)).unwrap();
     assert_eq!(p, 1);
 }
+
+#[tokio::test]
+async fn a_playbook_always_has_a_task_and_the_projects_brief() {
+    let r = rig("playbook", vec![]).await;
+    r.db().execute("INSERT INTO entities (id, world_id, kind, name, summary, body, visible_to_players, created_at, updated_at) VALUES (51, 1, 'organization', 'Iron Guild', 's', 'The Iron Guild is funded by the salt barons of Brindle.', 1, '2026-12-03 10:00:00.000000', '2026-12-03 10:00:00.000000')", []).unwrap();
+    r.db().execute("UPDATE ai_projects SET notes='Grim tone.', instructions_json='{\"goal\":\"Map the guild politics\",\"style\":\"terse\"}' WHERE id=11", []).unwrap();
+    let last_prompt = |r: &Rig| -> (String, String) {
+        r.db().query_row("SELECT messages_json, system FROM chat_jobs ORDER BY id DESC LIMIT 1", [], |x| Ok((x.get(0)?, x.get(1)?))).unwrap()
+    };
+
+    // a goal typed for this run wins, and the evidence is searched for it
+    let (s, b) = r.call("POST", "/api/ai/projects/11/playbooks/deep_research/run", json!({"goal": "who funds the Iron Guild"})).await;
+    assert_eq!(s, StatusCode::OK, "{b}");
+    let (msgs, system) = last_prompt(&r);
+    assert!(msgs.contains("Goal: who funds the Iron Guild") && msgs.contains("salt barons"), "{msgs}");
+    assert!(msgs.contains("Style: terse") && msgs.contains("Project notes: Grim tone.") && msgs.contains("Write the result now"), "{msgs}");
+    assert!(system.contains("do not ask the GM for more input"), "the model is told to deliver, not to wait: {system}");
+    let job = &b["jobs"][0];
+    assert_eq!(job["result"]["goal"], "who funds the Iron Guild");
+    assert!(job["result"]["citations"].as_array().is_some_and(|c| !c.is_empty()), "the evidence is kept with the job: {job}");
+
+    // nothing typed: the project's own goal
+    r.call("POST", "/api/ai/projects/11/playbooks/rules_audit/run", json!({})).await;
+    assert!(last_prompt(&r).0.contains("Goal: Map the guild politics"));
+    // no goal anywhere: the playbook's usual task, never an empty request
+    r.db().execute("UPDATE ai_projects SET instructions_json='{}' WHERE id=11", []).unwrap();
+    r.call("POST", "/api/ai/projects/11/playbooks/continuity_sweep/run", json!({})).await;
+    let (msgs, _) = last_prompt(&r);
+    assert!(msgs.contains("Sweep the world for continuity problems"), "{msgs}");
+    // running a playbook no longer leaves a half-empty \"planned\" report behind
+    let n: i64 = r.db().query_row("SELECT COUNT(*) FROM ai_project_artifacts", [], |x| x.get(0)).unwrap();
+    assert_eq!(n, 0);
+}

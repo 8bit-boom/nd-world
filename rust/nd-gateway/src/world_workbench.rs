@@ -2456,26 +2456,44 @@ fn blocking(
                 ],
             };
             let plan_text = nd_render::py_dumps_compact(&Value::Array(plan.clone()));
-            // the evidence the playbook reads: the project's included sources ranked against its notes (pinned first), as cited passages - not every source's card text
-            let notes: String = db.query_row("SELECT COALESCE(notes,'') FROM ai_projects WHERE id=?1 AND world_id=?2", params![pid, wid], |r| r.get(0)).unwrap_or_default();
-            let ev = evidence(&db, wid, pid, &clean(&notes, 300), 8);
+            // what the playbook works on: the goal typed for this run, else the project's own goal, else the playbook's usual task - never nothing (the model would wait for input)
+            let (notes, instructions_raw): (String, String) = db.query_row("SELECT COALESCE(notes,''), COALESCE(instructions_json,'{}') FROM ai_projects WHERE id=?1 AND world_id=?2", params![pid, wid], |r| Ok((r.get(0)?, r.get(1)?))).unwrap_or_default();
+            let ins: Value = serde_json::from_str(&instructions_raw).unwrap_or(json!({}));
+            let ins_text = |k: &str| ins.get(k).and_then(Value::as_str).unwrap_or("").trim().to_string();
+            let asked_goal = clean(input.get("goal").and_then(Value::as_str).unwrap_or(""), 1000);
+            let default_task = match name.as_str() {
+                "prepare_session" => "Prepare the next game session for this world: where things stand, which quests and threads are open, what each faction and key NPC wants, then scenes, NPC notes, clues and a few GM twists.",
+                "continuity_sweep" => "Sweep the world for continuity problems: contradictions (dates, leaders, memberships, rules stated two ways), duplicate or near-duplicate pages, and loose threads. Quote the passages that clash.",
+                "lore_import" => "Find the named people, places, factions and items the sources mention that have no page of their own, and propose a draft page for each of the important ones using only what the sources say.",
+                "rules_audit" => "Review the world's rules text for ambiguous, contradictory or missing rules and suggest precise rewrites.",
+                "deep_research" => "Research this world's sources thoroughly: what they establish, how it fits together, what is uncertain or unknown, and the most interesting open questions.",
+                _ => "Outline a campaign for this world: its tone and scope, the central threat, the factions and regions involved, and a strong opening quest.",
+            };
+            let goal = if !asked_goal.is_empty() { asked_goal } else if !ins_text("goal").is_empty() { ins_text("goal") } else { default_task.to_string() };
+            // the evidence the playbook reads: the project's included sources ranked against the goal and notes (pinned first), as cited passages
+            let ev = evidence(&db, wid, pid, &clean(&format!("{goal} {notes}"), 400), 10);
             let source_context: String = ev["citations"].as_array().map(|c| {
                 c.iter().map(|x| format!("[{}] {}:\n{}", x["id"].as_str().unwrap_or(""), x["title"].as_str().unwrap_or(""), x["excerpt"].as_str().unwrap_or(""))).collect::<Vec<_>>().join("\n\n")
             }).unwrap_or_default();
+            let mut brief = String::new();
+            for (label, key) in [("Role", "role"), ("Scope", "scope"), ("Style", "style"), ("Output", "output_policy"), ("Players", "player_boundary")] {
+                let v = ins_text(key);
+                if !v.is_empty() {
+                    brief.push_str(&format!("{label}: {v}\n"));
+                }
+            }
+            if !notes.trim().is_empty() {
+                brief.push_str(&format!("Project notes: {}\n", clean(&notes, 1500)));
+            }
             let system = format!(
-                "You are the nd-world World Workbench {}. Produce a practical, evidence-grounded, GM-reviewable plan. Mark unsupported claims as inference or unknown. Never invent canon beyond the evidence. Keep GM-only and player-visible content separated.{}",
-                name,
+                "You are a careful analyst and writer working for the game master of a tabletop campaign world. Work only from the evidence you are given; mark anything the evidence does not support as inference or unknown, and never invent canon beyond it. Keep GM-only and player-visible material apart. Deliver the finished result in this reply: do not ask the GM for more input and do not describe your own status or protocol; if something is missing, say what you assumed and carry on.{}",
                 crate::i18n::reply_language_line(headers)
             );
             let prompt = format!(
-                "Run the {} playbook.\n\nEvidence sources:\n{}\n\nPlan steps:\n{}",
-                name,
-                if source_context.is_empty() {
-                    "(No evidence sources selected.)"
-                } else {
-                    &source_context
-                },
-                nd_render::py_dumps_compact(&Value::Array(plan.clone()))
+                "Playbook: {name}.\n\nGoal: {goal}\n\n{}Evidence sources (cite them as [S1], [S2] ... where you use them):\n{}\n\nSteps to follow:\n{}\n\nWrite the result now.",
+                if brief.is_empty() { String::new() } else { format!("{brief}\n") },
+                if source_context.is_empty() { "(No evidence matched; work from the goal and say what is unknown.)" } else { &source_context },
+                plan.iter().map(|st| format!("- {}", st["detail"].as_str().unwrap_or(""))).collect::<Vec<_>>().join("\n")
             );
             let messages = nd_render::py_dumps_compact(&json!([{"role":"user","content":prompt}]));
             let chat_id = db.execute(
@@ -2490,7 +2508,7 @@ fn blocking(
                 );
             };
             crate::ai::start_chat_job(chat_id);
-            let result = json!({"ok":true,"chat_job_id":chat_id,"summary":"AI planning job started","next":"Review the generated plan and approved evidence"});
+            let result = json!({"ok":true,"chat_job_id":chat_id,"goal":goal,"summary":"AI planning job started","citations":ev["citations"]});
             let result_text = nd_render::py_dumps_compact(&result);
             let now = now_secs();
             let inserted = db.execute(
@@ -2504,17 +2522,6 @@ fn blocking(
                     "Could not start playbook",
                 );
             }
-            let artifact_kind = match name.as_str() {
-                "prepare_session" => "session_designer",
-                "rules_audit" => "rules_analyst",
-                "continuity_sweep" => "continuity_auditor",
-                "deep_research" => "deep_research",
-                "lore_import" => "lore_import",
-                _ => "lore_architect",
-            };
-            let artifact_body = json!({"playbook":name,"status":"planned","plan":plan,"source_context":source_context});
-            let _=db.execute("INSERT INTO ai_project_artifacts (world_id,project_id,kind,title,body,citations_json,status,created_at,updated_at) VALUES (?1,?2,?3,?4,?5,'[]','planned',?6,?7)",
-                params![wid,pid,artifact_kind,format!("{} playbook",name),nd_render::py_dumps_compact(&artifact_body),now,now]);
             reply(StatusCode::OK, &list_jobs(&db, wid, pid))
         }
         Route::ListJobs(pid) => {
