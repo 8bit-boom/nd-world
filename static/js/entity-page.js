@@ -2,7 +2,8 @@
 // An entity page's own layouts (templates/entities/detail.html; the choice is the person's, section "entity_page" in app/view_prefs.py):
 //
 //   Long page (classic) - everything under each other, as it always was.
-//   Tabs               - Overview / Details / Notes / Connections / Media / Ask AI, one at a time; the last tab is remembered per kind.
+//   Tabs               - Overview / Details / Notes / Connections / Media / Ask AI, one at a time; each entity remembers its own last tab (and its own layout),
+//                        in this browser; an entity not opened before starts from the last tab used for its kind / the layout last chosen.
 //   Two columns        - the text and notes on the left, a sticky side (details, connections, media) on the right (a wide screen).
 //   Reader             - the text and notes in a narrow reading column; the rest tucked into one "Details, connections and media" fold.
 //
@@ -24,7 +25,20 @@
   // two columns need room; on a phone they are the long page
   function effectiveMode(mode, width) { return MODES.indexOf(mode) < 0 ? "classic" : (mode === "cols" && width < 900 ? "classic" : mode); }
 
-  const core = { ORDER, LABEL, MODES, tabsFor, pickTab, groupOfHash, columnsOf, effectiveMode };
+  // What each entity remembers: {id: {m: layout, t: tab, at: when}} - the most recently used MAX_MEMORY entities (older ones are forgotten).
+  const MAX_MEMORY = 400;
+  function recall(map, id) { const e = map && map[String(id)]; return e && typeof e === "object" ? e : {}; }
+  function remember(map, id, patch, now, max) {
+    const out = Object.assign({}, map || {});
+    out[String(id)] = Object.assign({}, recall(out, id), patch, { at: now });
+    const ids = Object.keys(out);
+    if (ids.length > (max || MAX_MEMORY)) {
+      ids.sort((a, b) => (out[b].at || 0) - (out[a].at || 0)).slice(max || MAX_MEMORY).forEach((k) => delete out[k]);
+    }
+    return out;
+  }
+
+  const core = { ORDER, LABEL, MODES, tabsFor, pickTab, groupOfHash, columnsOf, effectiveMode, recall, remember, MAX_MEMORY };
   if (typeof module !== "undefined" && module.exports) module.exports = core;
   root.entityPageCore = core;
   if (typeof document === "undefined") return;
@@ -33,6 +47,7 @@
   const bar = document.getElementById("ep-layoutbar");
   if (!article || !bar) return;
   const KIND = article.dataset.epKind, LS = "nd_view:entity_page", LS_TAB = "nd_ep_tab:" + KIND;
+  const ENTITY = article.dataset.entityId || "", LS_MEM = "nd_ep_entities";
   const original = Array.from(article.children);
   const blocks = (g) => Array.from(article.querySelectorAll('[data-ep="' + g + '"]'));
   const present = ORDER.filter((g) => blocks(g).length);
@@ -40,14 +55,20 @@
 
   const store = (k) => { try { return localStorage.getItem(k) || ""; } catch (e) { return ""; } };
   const put = (k, v) => { try { localStorage.setItem(k, v); } catch (e) { /* not remembered */ } };
+  // this entity's own memory (layout and tab), kept in this browser
+  function memory() { try { return JSON.parse(store(LS_MEM) || "{}") || {}; } catch (e) { return {}; } }
+  function mine() { return ENTITY ? recall(memory(), ENTITY) : {}; }
+  function rememberHere(patch) { if (ENTITY) put(LS_MEM, JSON.stringify(remember(memory(), ENTITY, patch, Date.now()))); }
   function startMode() {
     const q = new URLSearchParams(location.search).get("layout");
     if (MODES.indexOf(q) >= 0) return q;
+    if (MODES.indexOf(mine().m) >= 0) return mine().m;                                         // this entity's own choice
     if (MODES.indexOf(article.dataset.epSaved) >= 0) return article.dataset.epSaved;           // the account's
     try { const b = JSON.parse(store(LS) || "null"); if (b && MODES.indexOf(b.mode) >= 0) return b.mode; } catch (e) { /* none */ }
     return "classic";
   }
   function save() {
+    rememberHere({ m: mode });
     put(LS, JSON.stringify({ mode }));
     fetch("/api/view-prefs/entity_page", { method: "POST", keepalive: true, headers: { "Content-Type": "application/json" }, body: JSON.stringify({ mode }) }).catch(() => { /* the browser copy holds */ });
   }
@@ -73,7 +94,7 @@
     blocks("overview").concat(blocks("details"), blocks("notes"), blocks("links"), blocks("media"), blocks("ai")).forEach((e) => e.classList.add("ep-off"));
     blocks(tab).forEach((e) => e.classList.remove("ep-off"));
     article.querySelectorAll(".ep-tab").forEach((b) => b.setAttribute("aria-selected", String(b.dataset.tab === tab)));
-    if (remember) { put(LS_TAB, tab); try { history.replaceState(null, "", "#tab-" + tab); } catch (e) { /* ok */ } }
+    if (remember) { put(LS_TAB, tab); rememberHere({ t: tab }); try { history.replaceState(null, "", "#tab-" + tab); } catch (e) { /* ok */ } }
     window.dispatchEvent(new Event("resize"));                  // things measured while hidden (the notes' picture handles) measure again
   }
   function apply() {
@@ -91,7 +112,7 @@
         tabsEl.append(b);
       });
       anchor.after(tabsEl); injected.push(tabsEl);
-      showTab(pickTab(groupOfHash(location.hash), store(LS_TAB), list), false);
+      showTab(pickTab(groupOfHash(location.hash), list.indexOf(mine().t) >= 0 ? mine().t : store(LS_TAB), list), false);
     } else if (m === "cols" || m === "reader") {
       const cols = columnsOf(present), wrap = el("div", m === "cols" ? "ep-cols" : "ep-readcol");
       const main = el("div", "ep-main"), side = el(m === "cols" ? "aside" : "details", "ep-side");
