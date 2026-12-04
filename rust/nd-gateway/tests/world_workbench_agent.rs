@@ -505,3 +505,36 @@ async fn a_playbook_always_has_a_task_and_the_projects_brief() {
     let n: i64 = r.db().query_row("SELECT COUNT(*) FROM ai_project_artifacts", [], |x| x.get(0)).unwrap();
     assert_eq!(n, 0);
 }
+
+#[tokio::test]
+async fn project_chats_are_kept_listed_updated_and_deleted() {
+    let r = rig("chats", vec![]).await;
+    let (s, b) = r.call("GET", "/api/ai/projects/11/chats", Value::Null).await;
+    assert_eq!(s, StatusCode::OK);
+    assert_eq!(b["chats"], json!([]));
+    let msgs = json!([{"role": "user", "content": "Who funds the Iron Guild?"}, {"role": "assistant", "content": "The salt barons [S1].", "citations": [{"id": "S1", "title": "Iron Guild", "excerpt": "x"}]}, {"role": "system", "content": "ignored"}, {"role": "user", "content": ""}]);
+    let (s, b) = r.call("POST", "/api/ai/projects/11/chats", json!({"messages": msgs})).await;
+    assert_eq!(s, StatusCode::OK, "{b}");
+    let id = b["id"].as_i64().unwrap();
+    assert_eq!(b["chats"][0]["title"], "Who funds the Iron Guild?", "the title is the first question");
+    let (_, g) = r.call("GET", &format!("/api/ai/projects/11/chats/{id}"), Value::Null).await;
+    assert_eq!(g["messages"].as_array().unwrap().len(), 2, "only user and assistant turns with text are kept: {g}");
+    assert_eq!(g["messages"][1]["citations"][0]["id"], "S1");
+    // updating keeps the id and the title
+    let more = json!([{"role": "user", "content": "Who funds the Iron Guild?"}, {"role": "assistant", "content": "A"}, {"role": "user", "content": "And the Salt Guild?"}]);
+    let (_, b) = r.call("POST", "/api/ai/projects/11/chats", json!({"id": id, "messages": more})).await;
+    assert_eq!(b["id"], id);
+    assert_eq!(b["chats"].as_array().unwrap().len(), 1);
+    assert_eq!(b["chats"][0]["title"], "Who funds the Iron Guild?");
+    // another project's chat is not reachable through this one, and bad input is refused
+    r.db().execute("INSERT INTO ai_projects (id, world_id, name, notes, created_at, updated_at) VALUES (12, 1, 'Q', '', '2026-12-02 10:00:00', '2026-12-02 10:00:00')", []).unwrap();
+    let (s, _) = r.call("GET", &format!("/api/ai/projects/12/chats/{id}"), Value::Null).await;
+    assert_eq!(s, StatusCode::NOT_FOUND);
+    let (s, _) = r.call("POST", "/api/ai/projects/11/chats", json!({"messages": "no"})).await;
+    assert_eq!(s, StatusCode::BAD_REQUEST);
+    let (s, _) = r.call("POST", "/api/ai/projects/11/chats", json!({"id": 9999, "messages": []})).await;
+    assert_eq!(s, StatusCode::NOT_FOUND);
+    let (s, b) = r.call("POST", &format!("/api/ai/projects/11/chats/{id}/delete"), json!({})).await;
+    assert_eq!(s, StatusCode::OK);
+    assert_eq!(b["chats"], json!([]));
+}

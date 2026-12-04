@@ -1,0 +1,258 @@
+"use strict";
+// The Workbench's Chat tab: talk to the AI about the project's world. Every message first looks up the best-matching passages of the project's sources
+// (POST /api/ai/projects/{id}/evidence: the built-in world groups and the sources you added), sends them with your question as numbered evidence, and
+// the answer cites them as [S1], [S2] ... (hover a citation to read the passage; click it to open the page). Chats are kept per project on the server.
+(function (root) {
+  const $ = (id) => document.getElementById(id);
+  const API = (pid, path) => "/api/ai/projects/" + pid + path;
+  const HISTORY = 14;          // how many earlier messages go with each question
+  let pid = null, chatId = null, messages = [], controller = null, busy = false;
+
+  // ── a small, safe Markdown → HTML (everything is escaped first) ──
+  const esc = (s) => String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+  function inline(t, cites) {
+    let h = esc(t);
+    h = h.replace(/`([^`\n]+)`/g, "<code>$1</code>");
+    h = h.replace(/\*\*([^*\n]+)\*\*/g, "<strong>$1</strong>").replace(/(^|[^*])\*([^*\n]+)\*/g, "$1<em>$2</em>");
+    h = h.replace(/\[([^\]\n]+)\]\((https?:\/\/[^)\s]+|\/[^)\s]*)\)/g, (m, a, u) => '<a href="' + u + '" target="_blank" rel="noopener">' + a + "</a>");
+    // [S1] / [S2, S3] citations
+    h = h.replace(/\[((?:S\d+)(?:\s*,\s*S\d+)*)\]/g, (m, list) => list.split(/\s*,\s*/).map((id) => {
+      const c = (cites || []).find((x) => x.id === id);
+      return '<a class="wb-cite" data-cite="' + id + '"' + (c && c.url ? ' href="' + esc(c.url) + '" target="_blank" rel="noopener"' : "") + (c ? ' title="' + esc((c.title || "") + (c.excerpt ? ": " + c.excerpt.slice(0, 280) : "")) + '"' : "") + ">" + id + "</a>";
+    }).join(""));
+    return h;
+  }
+  function md(text, cites) {
+    const lines = String(text).replace(/\r/g, "").split("\n");
+    const out = [];
+    let list = null, code = null, para = [];
+    const flushPara = () => { if (para.length) { out.push("<p>" + inline(para.join(" "), cites) + "</p>"); para = []; } };
+    const flushList = () => { if (list) { out.push("<" + list.t + ">" + list.items.map((i) => "<li>" + inline(i, cites) + "</li>").join("") + "</" + list.t + ">"); list = null; } };
+    for (const line of lines) {
+      if (code) { if (/^```/.test(line)) { out.push("<pre><code>" + esc(code.join("\n")) + "</code></pre>"); code = null; } else code.push(line); continue; }
+      if (/^```/.test(line)) { flushPara(); flushList(); code = []; continue; }
+      let m;
+      if ((m = /^(#{1,4})\s+(.*)$/.exec(line))) { flushPara(); flushList(); out.push("<h" + (m[1].length + 2) + ">" + inline(m[2], cites) + "</h" + (m[1].length + 2) + ">"); continue; }
+      if ((m = /^\s*[-*•]\s+(.*)$/.exec(line))) { flushPara(); if (!list || list.t !== "ul") { flushList(); list = { t: "ul", items: [] }; } list.items.push(m[1]); continue; }
+      if ((m = /^\s*\d+[.)]\s+(.*)$/.exec(line))) { flushPara(); if (!list || list.t !== "ol") { flushList(); list = { t: "ol", items: [] }; } list.items.push(m[1]); continue; }
+      if ((m = /^>\s?(.*)$/.exec(line))) { flushPara(); flushList(); out.push("<blockquote>" + inline(m[1], cites) + "</blockquote>"); continue; }
+      if (!line.trim()) { flushPara(); flushList(); continue; }
+      flushList(); para.push(line.trim());
+    }
+    if (code) out.push("<pre><code>" + esc(code.join("\n")) + "</code></pre>");
+    flushPara(); flushList();
+    return out.join("");
+  }
+  root.wbChatMarkdown = md;
+
+  // where a cited source lives, for the chip's link
+  function urlFor(c) {
+    const ref = c.ref || "";
+    if (c.kind === "entity" && /^\d+$/.test(ref)) return "/entity/" + ref;
+    if (c.kind === "quest" && /^\d+$/.test(ref)) return "/quests/" + ref;
+    if (c.kind === "session" && /^\d+$/.test(ref)) return "/sessions/" + ref;
+    if (c.kind === "fact") return "/facts";
+    if (c.kind === "rule") return "/rules";
+    if (c.kind === "web" && /^https?:\/\//.test(ref)) return ref;
+    return "";
+  }
+
+  async function json(method, url, body) {
+    const r = await fetch(url, { method, credentials: "same-origin", headers: { "Content-Type": "application/json" }, body: body === undefined ? undefined : JSON.stringify(body) });
+    const d = await r.json().catch(() => ({}));
+    return { ok: r.ok, status: r.status, data: d };
+  }
+
+  // ── the conversation on screen ──
+  function bubble(m, i) {
+    const wrap = document.createElement("div");
+    wrap.className = "wb-msg wb-msg-" + m.role;
+    const body = document.createElement("div");
+    body.className = "wb-msg-body";
+    if (m.role === "assistant") body.innerHTML = md(m.content, m.citations); else body.textContent = m.content;
+    wrap.appendChild(body);
+    if (m.role === "assistant") {
+      const used = (m.citations || []).filter((c) => new RegExp("\\[[^\\]]*\\b" + c.id + "\\b").test(m.content));
+      if (used.length) {
+        const row = document.createElement("div");
+        row.className = "wb-msg-cites";
+        row.appendChild(document.createTextNode("Evidence: "));
+        used.forEach((c) => {
+          const a = document.createElement(c.url ? "a" : "span");
+          a.className = "wb-cite"; a.textContent = "[" + c.id + "] " + c.title;
+          if (c.url) { a.href = c.url; a.target = "_blank"; a.rel = "noopener"; }
+          a.title = (c.excerpt || "").slice(0, 400);
+          row.appendChild(a);
+        });
+        wrap.appendChild(row);
+      }
+      const bar = document.createElement("div");
+      bar.className = "wb-msg-actions";
+      const mk = (label, title, fn) => { const b = document.createElement("button"); b.type = "button"; b.textContent = label; b.title = title; b.onclick = fn; bar.appendChild(b); };
+      mk("Copy", "Copy the answer", () => { try { navigator.clipboard.writeText(m.content); } catch (e) { /* no clipboard */ } });
+      mk("Save to Reports", "Keep this answer, with its evidence, in the Reports tab", async (e) => {
+        e.target.disabled = true;
+        const q = messages.slice(0, i).reverse().find((x) => x.role === "user");
+        await json("POST", API(pid, "/artifacts"), { kind: "chat", title: "Chat: " + (q ? q.content.slice(0, 70) : "answer"), body: m.content, citations: (m.citations || []).map((c) => ({ id: c.id, title: c.title, excerpt: c.excerpt })) });
+        e.target.textContent = "Saved";
+        if (typeof loadProjectReports === "function") loadProjectReports(pid);
+      });
+      mk("Draft from this", "Give this to the agent as its goal, to stage drafts (entities, quests, facts ...) for you to review", () => {
+        const g = $("project-agent-goal");
+        if (g) g.value = "Using only what the world already says, stage drafts for what is described here (check the world first so nothing is duplicated):\n\n" + m.content.slice(0, 1500);
+        if (typeof showProjectWorkbenchPanel === "function") showProjectWorkbenchPanel("agent");
+      });
+      wrap.appendChild(bar);
+    }
+    return wrap;
+  }
+  function render() {
+    const log = $("wb-chat-log");
+    log.replaceChildren();
+    if (!messages.length) {
+      const hint = document.createElement("div");
+      hint.className = "wb-chat-empty";
+      hint.textContent = "Ask anything about your world: who rules the Iron Guild? what happened in session 4? which quests mention the lighthouse? Each answer cites the passages it used.";
+      log.appendChild(hint);
+    }
+    messages.forEach((m, i) => log.appendChild(bubble(m, i)));
+    log.scrollTop = log.scrollHeight;
+  }
+
+  // ── the saved chats of the project ──
+  async function loadList(selectId) {
+    const r = await json("GET", API(pid, "/chats"));
+    const sel = $("wb-chat-list");
+    sel.replaceChildren();
+    const fresh = document.createElement("option"); fresh.value = ""; fresh.textContent = "＋ New chat"; sel.appendChild(fresh);
+    ((r.data && r.data.chats) || []).forEach((c) => { const o = document.createElement("option"); o.value = c.id; o.textContent = c.title || "Chat " + c.id; sel.appendChild(o); });
+    const want = selectId != null ? selectId : ((r.data.chats || [])[0] || {}).id;
+    sel.value = want != null ? String(want) : "";
+    return want;
+  }
+  async function open(cid) {
+    chatId = cid || null; messages = [];
+    if (cid) {
+      const r = await json("GET", API(pid, "/chats/" + cid));
+      if (r.ok) messages = (r.data.messages || []).map((m) => ({ role: m.role, content: m.content, citations: m.citations || [] }));
+    }
+    render();
+  }
+  async function save() {
+    const r = await json("POST", API(pid, "/chats"), { id: chatId || undefined, messages });
+    if (r.ok) { chatId = r.data.id; await loadList(chatId); }
+  }
+
+  // ── asking ──
+  function project() { return (typeof _wbProject !== "undefined" && _wbProject) || {}; }
+  function systemPrompt(evidence) {
+    const p = project(), ins = p.instructions || {};
+    const world = (typeof WB_WORLD !== "undefined" && WB_WORLD) || "the campaign world";
+    let s = "You are the World Workbench assistant for the game master of " + world + ", a tabletop role-playing campaign. Answer from the EVIDENCE passages below and from what the GM tells you in the conversation. " +
+      "Cite the passages you use as [S1], [S2] (their numbers). If the evidence does not cover something, say so plainly and do not invent canon. " +
+      "Everything here is GM-side material: if the GM asks for something for the players, keep hidden information out of it. Be concise and practical; use short paragraphs or lists.";
+    const brief = [["Role", ins.role], ["Goal", ins.goal], ["Scope", ins.scope], ["Style", ins.style]].filter((x) => x[1]).map((x) => x[0] + ": " + x[1]).join("\n");
+    if (brief) s += "\n\nProject brief:\n" + brief;
+    if (p.notes) s += "\n\nProject notes:\n" + String(p.notes).slice(0, 1500);
+    s += "\n\nEVIDENCE for the latest question:\n" + (evidence.length ? evidence.map((c) => "[" + c.id + "] " + c.title + (c.kind ? " (" + c.kind + ")" : "") + ":\n" + c.excerpt).join("\n\n") : "(nothing in the sources matched this question)");
+    if (root.ndI18n) s += "\n\n" + root.ndI18n.aiInstruction();
+    return s;
+  }
+  function setBusy(on) {
+    busy = on;
+    const b = $("wb-chat-send");
+    b.textContent = on ? "Stop ■" : "Send";
+    b.classList.toggle("wb-stopping", on);
+    $("wb-chat-input").disabled = false;
+  }
+  async function send() {
+    if (busy) { if (controller) controller.abort(); return; }
+    const input = $("wb-chat-input");
+    const text = input.value.trim();
+    if (!text || !pid) return;
+    input.value = "";
+    messages.push({ role: "user", content: text });
+    const live = { role: "assistant", content: "", citations: [] };
+    messages.push(live);
+    render();
+    const log = $("wb-chat-log");
+    const holder = log.lastChild.querySelector(".wb-msg-body");
+    holder.innerHTML = '<span class="wb-dots"><span></span><span></span><span></span></span>';
+    controller = new AbortController();
+    setBusy(true);
+    const note = $("wb-chat-note"); note.textContent = "Looking through the sources…";
+    let streamError = "";
+    try {
+      // the passages for this question (and the one before it: a follow-up like "and his brother?" has no names)
+      const prevUser = messages.filter((m) => m.role === "user").slice(-2).map((m) => m.content).join(" ");
+      const ev = await json("POST", API(pid, "/evidence"), { query: prevUser.slice(0, 600), limit: 8 });
+      const cites = ((ev.data && ev.data.citations) || []).map((c) => ({ id: c.id, title: c.title, kind: c.kind, ref: c.ref, excerpt: c.excerpt || "", url: urlFor(c) }));
+      live.citations = cites;
+      note.textContent = cites.length ? "Read " + cites.length + " passage" + (cites.length === 1 ? "" : "s") + ". Writing…" : "Nothing in the sources matched. Writing…";
+      const history = messages.slice(0, -1).slice(-HISTORY).map((m) => ({ role: m.role, content: m.content }));
+      const res = await fetch("/api/ai/stream", {
+        method: "POST", credentials: "same-origin", headers: { "Content-Type": "application/json" }, signal: controller.signal,
+        body: JSON.stringify({ messages: history, system: systemPrompt(cites), model: "", surface: "chat", think: !!$("wb-chat-think").checked }),
+      });
+      if (!res.ok) throw new Error("The AI answered " + res.status);
+      const reader = res.body.getReader(), dec = new TextDecoder();
+      let buf = "", last = 0;
+      const paint = (force) => {
+        const now = Date.now();
+        if (!force && now - last < 80) return;
+        last = now;
+        holder.innerHTML = md(live.content, cites);
+        log.scrollTop = log.scrollHeight;
+      };
+      for (;;) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        buf += dec.decode(value, { stream: true });
+        const parts = buf.split("\n\n");
+        buf = parts.pop();
+        for (const part of parts) {
+          if (!part.startsWith("data: ")) continue;
+          const payload = part.slice(6);
+          if (payload === "[DONE]") continue;
+          let o; try { o = JSON.parse(payload); } catch (e) { continue; }
+          if (typeof o.error === "string") streamError = o.error;
+          else if (typeof o.token === "string") { live.content += o.token; paint(false); }
+        }
+      }
+      paint(true);
+    } catch (e) {
+      if (e.name !== "AbortError") streamError = e.message;
+    }
+    controller = null;
+    setBusy(false);
+    note.textContent = "";
+    if (streamError) { live.content += (live.content ? "\n\n" : "") + "⚠ " + streamError; }
+    if (!live.content) { messages.pop(); }
+    render();
+    if (messages.length) save();
+  }
+
+  // ── wiring ──
+  root.wbChatLoad = async function (projectId) {
+    pid = projectId; chatId = null; messages = [];
+    if (controller) controller.abort();
+    if (!pid) return;
+    const first = await loadList();
+    await open(first);
+  };
+  function init() {
+    const input = $("wb-chat-input");
+    if (!input) return;
+    $("wb-chat-send").onclick = send;
+    input.addEventListener("keydown", (e) => { if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); send(); } });
+    $("wb-chat-list").onchange = (e) => open(e.target.value ? +e.target.value : null);
+    $("wb-chat-new").onclick = () => { $("wb-chat-list").value = ""; open(null); input.focus(); };
+    $("wb-chat-delete").onclick = async () => {
+      if (!chatId || !confirm("Delete this chat?")) return;
+      await json("POST", API(pid, "/chats/" + chatId + "/delete"), {});
+      const next = await loadList();
+      await open(next);
+    };
+  }
+  if (typeof document !== "undefined") { if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", init); else init(); }
+})(typeof window !== "undefined" ? window : globalThis);

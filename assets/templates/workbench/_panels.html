@@ -1,4 +1,5 @@
     <div id="project-workbench-tabs" style="display:none;gap:.35rem;flex-wrap:wrap;margin:.75rem 0" role="tablist" aria-label="World Workbench panels">
+      <button type="button" class="new-chat-btn" data-wb-panel="chat" onclick="showProjectWorkbenchPanel('chat')">Chat</button>
       <button type="button" class="new-chat-btn" data-wb-panel="sources" onclick="showProjectWorkbenchPanel('sources')">Sources</button>
       <button type="button" class="new-chat-btn" data-wb-panel="agent" onclick="showProjectWorkbenchPanel('agent')">Agent</button>
       <button type="button" class="new-chat-btn" data-wb-panel="plan" onclick="showProjectWorkbenchPanel('plan')">Plan & Jobs</button>
@@ -7,6 +8,21 @@
       <button type="button" class="new-chat-btn" data-wb-panel="audit" onclick="showProjectWorkbenchPanel('audit')">Audit</button>
       <button type="button" class="new-chat-btn" data-wb-panel="reports" onclick="showProjectWorkbenchPanel('reports')">Reports</button>
       <button type="button" class="new-chat-btn" data-wb-panel="project" onclick="showProjectWorkbenchPanel('project')">Project</button>
+    </div>
+    <div id="project-chat-editor" data-wb-section="chat" style="display:none;margin-top:.75rem">
+      <div class="wb-chat-bar">
+        <select id="wb-chat-list" class="wb-input" aria-label="Chats of this project"></select>
+        <button type="button" class="new-chat-btn" id="wb-chat-new" style="margin:0">New chat</button>
+        <button type="button" class="new-chat-btn" id="wb-chat-delete" style="margin:0">Delete chat</button>
+        <label class="wb-chat-think"><input type="checkbox" id="wb-chat-think"> Think</label>
+      </div>
+      <div id="wb-chat-log" class="wb-chat-log" aria-live="polite"></div>
+      <div id="wb-chat-note" class="wb-chat-note"></div>
+      <div class="wb-chat-compose">
+        <textarea id="wb-chat-input" rows="3" class="wb-input" placeholder="Ask about your world… (Enter to send, Shift+Enter for a new line)"></textarea>
+        <button type="button" class="save-chat-btn" id="wb-chat-send" style="margin:0">Send</button>
+      </div>
+      <div class="wb-chat-foot">Answers use the passages of this project's sources that best match your question (Sources tab: the whole world is in by default) and cite them as [S1], [S2].</div>
     </div>
     <div id="project-source-editor" data-wb-section="sources" style="display:none;margin-top:.75rem">
       <div class="ai-section-label">Evidence sources</div>

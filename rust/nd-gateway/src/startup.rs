@@ -558,7 +558,17 @@ pub(crate) fn ensure_world_workbench(db: &rusqlite::Connection) -> Result<bool, 
             updated_at INTEGER NOT NULL DEFAULT 0,
             UNIQUE(world_id,project_id)
         );
-        CREATE INDEX IF NOT EXISTS ix_ai_project_schedules_due ON ai_project_schedules(enabled,next_run_at);",
+        CREATE INDEX IF NOT EXISTS ix_ai_project_schedules_due ON ai_project_schedules(enabled,next_run_at);
+        CREATE TABLE IF NOT EXISTS ai_project_chats (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            world_id INTEGER NOT NULL,
+            project_id INTEGER NOT NULL,
+            title TEXT NOT NULL DEFAULT '',
+            messages_json TEXT NOT NULL DEFAULT '[]',
+            created_at INTEGER NOT NULL DEFAULT 0,
+            updated_at INTEGER NOT NULL DEFAULT 0
+        );
+        CREATE INDEX IF NOT EXISTS ix_ai_project_chats_project ON ai_project_chats(project_id, updated_at);",
     ).map_err(|e| e.to_string())?;
     for (table, column, definition) in [
         (

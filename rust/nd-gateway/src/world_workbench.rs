@@ -43,6 +43,10 @@ enum Route {
     CancelJob(i64, i64),
     RestartJob(i64, i64),
     ListMedia(i64),
+    ListChats(i64),
+    GetChat(i64, i64),
+    SaveChat(i64),
+    DeleteChat(i64, i64),
     AddMedia(i64),
     DeleteMedia(i64, i64),
     RegenerateMedia(i64, i64),
@@ -98,6 +102,10 @@ fn parse_route(method: &Method, path: &str) -> Option<Route> {
         ("GET", [pid, "jobs"]) => Some(Route::ListJobs(num(pid)?)),
         ("POST", [pid, "jobs", jid, "cancel"]) => Some(Route::CancelJob(num(pid)?, num(jid)?)),
         ("POST", [pid, "jobs", jid, "restart"]) => Some(Route::RestartJob(num(pid)?, num(jid)?)),
+        ("GET", [pid, "chats"]) => Some(Route::ListChats(num(pid)?)),
+        ("GET", [pid, "chats", cid]) => Some(Route::GetChat(num(pid)?, num(cid)?)),
+        ("POST", [pid, "chats"]) => Some(Route::SaveChat(num(pid)?)),
+        ("POST", [pid, "chats", cid, "delete"]) => Some(Route::DeleteChat(num(pid)?, num(cid)?)),
         ("GET", [pid, "media"]) => Some(Route::ListMedia(num(pid)?)),
         ("POST", [pid, "media"]) => Some(Route::AddMedia(num(pid)?)),
         ("POST", [pid, "media", mid, "delete"]) => Some(Route::DeleteMedia(num(pid)?, num(mid)?)),
@@ -1249,6 +1257,14 @@ fn list_changes(db: &Connection, wid: i64, pid: i64) -> Value {
         }
     }
     json!({"ok": true, "changes": rows})
+}
+
+fn list_chats(db: &Connection, wid: i64, pid: i64) -> Value {
+    let mut out = Vec::new();
+    if let Ok(mut st) = db.prepare("SELECT id, title, updated_at FROM ai_project_chats WHERE project_id=?1 AND world_id=?2 ORDER BY updated_at DESC, id DESC LIMIT 100") {
+        out = st.query_map(params![pid, wid], |r| Ok(json!({"id": r.get::<_, i64>(0)?, "title": r.get::<_, String>(1)?, "updated_at": r.get::<_, i64>(2)?}))).map(|it| it.flatten().collect::<Vec<_>>()).unwrap_or_default();
+    }
+    json!({"ok": true, "chats": out})
 }
 
 fn list_jobs(db: &Connection, wid: i64, pid: i64) -> Value {
@@ -2576,6 +2592,71 @@ fn blocking(
                 StatusCode::CONFLICT,
                 "This playbook job cannot be restarted",
             )
+        }
+        Route::ListChats(pid) => {
+            if !project_exists(&db, wid, pid) {
+                return detail(StatusCode::NOT_FOUND, "No such project in this world");
+            }
+            reply(StatusCode::OK, &list_chats(&db, wid, pid))
+        }
+        Route::GetChat(pid, cid) => {
+            let row = db.query_row("SELECT id, title, messages_json, updated_at FROM ai_project_chats WHERE id=?1 AND project_id=?2 AND world_id=?3", params![cid, pid, wid],
+                |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?, r.get::<_, i64>(3)?))).optional().ok().flatten();
+            match row {
+                Some((id, title, msgs, at)) => reply(StatusCode::OK, &json!({"ok": true, "id": id, "title": title, "updated_at": at, "messages": serde_json::from_str::<Value>(&msgs).unwrap_or(json!([]))})),
+                None => detail(StatusCode::NOT_FOUND, "No such chat"),
+            }
+        }
+        Route::SaveChat(pid) => {
+            if !project_exists(&db, wid, pid) {
+                return detail(StatusCode::NOT_FOUND, "No such project in this world");
+            }
+            // messages: [{role: "user"|"assistant", content, citations?}] - kept as the page sent them, bounded
+            let Some(list) = input.get("messages").and_then(Value::as_array) else { return detail(StatusCode::BAD_REQUEST, "messages must be a list") };
+            let mut kept: Vec<Value> = Vec::new();
+            for m in list.iter().rev().take(200).collect::<Vec<_>>().into_iter().rev() {
+                let role = m.get("role").and_then(Value::as_str).unwrap_or("");
+                let content = m.get("content").and_then(Value::as_str).unwrap_or("");
+                if !["user", "assistant"].contains(&role) || content.is_empty() {
+                    continue;
+                }
+                let mut one = json!({"role": role, "content": clean(content, 60000)});
+                if let Some(c) = m.get("citations").filter(|c| c.is_array()) {
+                    one["citations"] = c.clone();
+                }
+                kept.push(one);
+            }
+            let text = nd_render::py_dumps_compact(&Value::Array(kept.clone()));
+            if text.len() > 600_000 {
+                return detail(StatusCode::PAYLOAD_TOO_LARGE, "This chat is too long to keep; start a new one");
+            }
+            let title = clean(input.get("title").and_then(Value::as_str).filter(|t| !t.trim().is_empty()).unwrap_or_else(|| kept.iter().find(|m| m["role"] == "user").and_then(|m| m["content"].as_str()).unwrap_or("New chat")), 80).replace('\n', " ");
+            let now = now_secs();
+            let id = match input.get("id").and_then(Value::as_i64) {
+                Some(cid) => {
+                    let n = db.execute("UPDATE ai_project_chats SET messages_json=?1, title=CASE WHEN ?2<>'' THEN ?2 ELSE title END, updated_at=?3 WHERE id=?4 AND project_id=?5 AND world_id=?6", params![text, if input.get("title").is_some() { title.clone() } else { String::new() }, now, cid, pid, wid]).unwrap_or(0);
+                    if n == 0 {
+                        return detail(StatusCode::NOT_FOUND, "No such chat");
+                    }
+                    cid
+                }
+                None => {
+                    if db.execute("INSERT INTO ai_project_chats (world_id, project_id, title, messages_json, created_at, updated_at) VALUES (?1,?2,?3,?4,?5,?5)", params![wid, pid, title, text, now]).is_err() {
+                        return detail(StatusCode::INTERNAL_SERVER_ERROR, "Could not save the chat");
+                    }
+                    db.last_insert_rowid()
+                }
+            };
+            let mut out = list_chats(&db, wid, pid);
+            out["id"] = json!(id);
+            reply(StatusCode::OK, &out)
+        }
+        Route::DeleteChat(pid, cid) => {
+            let n = db.execute("DELETE FROM ai_project_chats WHERE id=?1 AND project_id=?2 AND world_id=?3", params![cid, pid, wid]).unwrap_or(0);
+            if n == 0 {
+                return detail(StatusCode::NOT_FOUND, "No such chat");
+            }
+            reply(StatusCode::OK, &list_chats(&db, wid, pid))
         }
         Route::ListMedia(pid) => {
             if !project_exists(&db, wid, pid) {

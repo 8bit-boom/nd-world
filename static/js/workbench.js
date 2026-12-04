@@ -63,8 +63,9 @@ function wbSelect(id) {
   loadProjectMedia(id);
   loadProjectSchedule(id);
   loadProjectReports(id);
+  if (typeof wbChatLoad === 'function') wbChatLoad(id);
   const hash = (location.hash || '').replace('#', '');
-  showProjectWorkbenchPanel(document.querySelector('[data-wb-section="' + hash + '"]') ? hash : 'sources');
+  showProjectWorkbenchPanel(document.querySelector('[data-wb-section="' + hash + '"]') ? hash : 'chat');
 }
 
 async function wbNewProject() {
