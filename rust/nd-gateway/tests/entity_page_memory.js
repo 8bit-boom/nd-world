@@ -29,3 +29,10 @@ test('a remembered tab that is not on this page falls back, a saved one wins ove
   assert.equal(core.pickTab('', 'ai', tabs), 'overview');
   assert.equal(core.pickTab('notes', 'media', tabs), 'notes', 'an address wins');
 });
+
+test('a Location page has a Maps tab between Connections and Media', () => {
+  assert.deepEqual(core.ORDER, ['overview', 'details', 'notes', 'links', 'maps', 'media', 'ai']);
+  assert.equal(core.LABEL.maps, 'Maps');
+  assert.deepEqual(core.tabsFor(['overview', 'maps', 'media']), ['overview', 'maps', 'media']);
+  assert.ok(core.columnsOf(['overview', 'maps']).side.includes('maps'), 'in two columns / the reader, maps sit beside the text');
+});

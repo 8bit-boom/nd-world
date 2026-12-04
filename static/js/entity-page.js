@@ -11,10 +11,10 @@
 // first order when the layout changes), so forms, listeners and what is typed in them survive. Pure decisions are exported for tests/test_entity_page.py.
 
 (function (root) {
-  const ORDER = ["overview", "details", "notes", "links", "media", "ai"];
-  const LABEL = { overview: "Overview", details: "Details", notes: "Notes", links: "Connections", media: "Media", ai: "Ask AI" };
+  const ORDER = ["overview", "details", "notes", "links", "maps", "media", "ai"];
+  const LABEL = { overview: "Overview", details: "Details", notes: "Notes", links: "Connections", maps: "Maps", media: "Media", ai: "Ask AI" };
   const MODES = ["classic", "tabs", "cols", "reader"];
-  const SIDE = ["details", "links", "media"];                 // what goes beside the text in two columns / behind the fold in the reader
+  const SIDE = ["details", "links", "maps", "media"];                 // what goes beside the text in two columns / behind the fold in the reader
 
   const tabsFor = (present) => ORDER.filter((g) => present.indexOf(g) >= 0);
   // the tab to show: the one asked for (address), else the remembered one, else the first
@@ -78,6 +78,7 @@
     if (g === "notes") return article.querySelectorAll(".en-note").length;
     if (g === "links") return article.querySelectorAll("#conn-items > .nd-item").length;
     if (g === "media") return article.querySelectorAll('[data-ep="media"] .em-item').length;
+    if (g === "maps") return article.querySelectorAll('[data-ep="maps"] [data-map-link]').length;
     return 0;
   }
 
@@ -91,7 +92,7 @@
     article.removeAttribute("data-ep-mode");
   }
   function showTab(tab, remember) {
-    blocks("overview").concat(blocks("details"), blocks("notes"), blocks("links"), blocks("media"), blocks("ai")).forEach((e) => e.classList.add("ep-off"));
+    ORDER.reduce((all, g) => all.concat(blocks(g)), []).forEach((e) => e.classList.add("ep-off"));
     blocks(tab).forEach((e) => e.classList.remove("ep-off"));
     article.querySelectorAll(".ep-tab").forEach((b) => b.setAttribute("aria-selected", String(b.dataset.tab === tab)));
     if (remember) { put(LS_TAB, tab); rememberHere({ t: tab }); try { history.replaceState(null, "", "#tab-" + tab); } catch (e) { /* ok */ } }
@@ -133,6 +134,7 @@
     article.querySelectorAll(".ep-tab").forEach((b) => { const g = b.dataset.tab; b.textContent = LABEL[g] + (count(g) ? " (" + count(g) + ")" : ""); });
   }
   article.addEventListener("nd-media-change", paintTabs);
+  article.addEventListener("nd-maps-drawn", paintTabs);       // the Maps tab's count: the maps load after the page
   function paintBar() {
     bar.querySelectorAll("button").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.mode === mode)));
   }

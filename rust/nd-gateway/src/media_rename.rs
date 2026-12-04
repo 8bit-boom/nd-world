@@ -349,7 +349,7 @@ fn upload_path(cfg: &Config, url: &str) -> Option<PathBuf> {
 }
 
 /// `picture_b64`: the picture as a JPEG of at most 768 px a side, in base64 (the pixels Pillow would send; not its exact bytes)
-fn picture_b64(path: Option<&Path>) -> Option<String> {
+pub(crate) fn picture_b64(path: Option<&Path>) -> Option<String> {
     use base64::Engine;
     let path = path?;
     // AVIF (what pasted pictures are often stored as), GIF and animated pictures are read by ffmpeg, which the image crate cannot do

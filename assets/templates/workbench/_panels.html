@@ -56,6 +56,12 @@
       <div class="ai-section-label">Agent</div>
       <div style="font-size:.76rem;color:var(--text-dim);margin:.2rem 0">Give it a goal. It looks things up in your world with read tools (bounded steps) and can only <em>stage drafts</em> for you to review in Drafts &amp; Changes. Progress is in Plan &amp; Jobs; the answer, with citations, lands in Reports. (Project tab &rarr; Write policy &rarr; Auto-apply writes them into the world at once instead, with undo.)</div>
       <div id="project-agent-policy" style="font-size:.78rem;margin:.2rem 0"></div>
+      <div id="project-agent-presets" style="display:flex;flex-wrap:wrap;gap:.3rem;margin:.3rem 0">
+        <button type="button" class="new-chat-btn" style="margin:0;padding:.2rem .5rem" onclick="wbPreset('Find places where the world contradicts itself (dates, who leads which faction, rules stated two ways) and quote both sides.')">Find contradictions</button>
+        <button type="button" class="new-chat-btn" style="margin:0;padding:.2rem .5rem" onclick="wbPreset('List the locations and people the world mentions but has no page for, then stage a draft page for each of the most important ones, using only what the world already says.')">Missing pages</button>
+        <button type="button" class="new-chat-btn" style="margin:0;padding:.2rem .5rem" onclick="wbPreset('Prepare the next session: summarise where the party is, which quests are open and what each faction wants, then stage a session draft with scenes and NPC notes.')">Prepare next session</button>
+        <button type="button" class="new-chat-btn" style="margin:0;padding:.2rem .5rem" onclick="wbPreset('Find entities with an empty or very short summary and stage an improved summary for each, based only on their own text.')">Fill empty summaries</button>
+      </div>
       <textarea id="project-agent-goal" rows="2" placeholder="Goal, e.g. “Find everything the world says about the Iron Guild and draft a missing leader”" style="width:100%;background:var(--bg);border:1px solid var(--border);color:var(--text);border-radius:4px;padding:.35rem;font-size:.78rem"></textarea>
       <button type="button" class="new-chat-btn" style="margin:.25rem 0" onclick="runProjectAgent()" title="The model looks things up with read tools and can only stage drafts for you to review. Bounded steps; cancel from the job list.">Run agent</button>
       <div id="project-agent-status" style="font-size:.76rem;color:var(--text-dim)"></div>

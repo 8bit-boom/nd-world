@@ -391,7 +391,7 @@
   </script>
   {% endif %}
 
-  {% if map_placements and is_gm %}
+  {% if map_placements and (request.state.user and request.state.user.is_gm) %}
   <section class="relations" data-ep="links">
     <h2>// MAP PLACEMENTS</h2>
     <div class="card-grid small">
@@ -410,9 +410,13 @@
   {% endif %}
 
   {% if entity.kind == 'location' %}
-  <section class="relations" id="entity-maps-section" data-ep="links">
+  <section class="relations" id="entity-maps-section" data-ep="maps">
     <h2>// MAPS</h2>
-    <div id="entity-maps" data-entity-id="{{ entity.id }}" data-gm="{{ '1' if is_gm else '0' }}"></div>
+    <div id="entity-maps" data-entity-id="{{ entity.id }}" data-gm="{{ '1' if (request.state.user and request.state.user.is_gm) else '0' }}"></div>
+    {% if (request.state.user and request.state.user.is_gm) and not view_as_player %}
+    <div id="entity-map-ai" data-entity-id="{{ entity.id }}" data-entity-name="{{ entity.name }}"></div>
+    <script src="/static/js/location-map-ai.js?v={{ asset_v('js/location-map-ai.js') }}" defer></script>
+    {% endif %}
     <script src="/static/js/location-links.js?v={{ asset_v('js/location-links.js') }}" defer></script>
   </section>
   {% endif %}

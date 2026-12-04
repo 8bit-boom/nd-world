@@ -36,6 +36,7 @@ enum Route {
     AddChange(i64),
     ApplyChange(i64, i64),
     UndoChange(i64, i64),
+    DiscardChange(i64, i64),
     ListPlaybooks(i64),
     RunPlaybook(i64, String),
     ListJobs(i64),
@@ -89,6 +90,7 @@ fn parse_route(method: &Method, path: &str) -> Option<Route> {
         ("POST", [pid, "changes"]) => Some(Route::AddChange(num(pid)?)),
         ("POST", [pid, "changes", cid, "apply"]) => Some(Route::ApplyChange(num(pid)?, num(cid)?)),
         ("POST", [pid, "changes", cid, "undo"]) => Some(Route::UndoChange(num(pid)?, num(cid)?)),
+        ("POST", [pid, "changes", cid, "discard"]) => Some(Route::DiscardChange(num(pid)?, num(cid)?)),
         ("GET", [pid, "playbooks"]) => Some(Route::ListPlaybooks(num(pid)?)),
         ("POST", [pid, "playbooks", name, "run"]) => {
             Some(Route::RunPlaybook(num(pid)?, name.to_string()))
@@ -2157,6 +2159,13 @@ fn blocking(
                 .get("included")
                 .and_then(Value::as_bool)
                 .unwrap_or(true);
+            // the same thing added twice is one source (re-adding pins it when asked to)
+            if let Some(existing) = db.query_row("SELECT id FROM ai_project_sources WHERE project_id=?1 AND world_id=?2 AND kind=?3 AND ref=?4", params![pid, wid, kind, reference], |r| r.get::<_, i64>(0)).optional().ok().flatten() {
+                if input.get("pinned").and_then(Value::as_bool) == Some(true) {
+                    let _ = db.execute("UPDATE ai_project_sources SET pinned=1, included=1 WHERE id=?1", params![existing]);
+                }
+                return reply(StatusCode::OK, &list_sources(&db, wid, pid));
+            }
             let status = if kind == "web" { "snapshot" } else { "live" };
             let snapshot = json!({
                 "kind": kind,
@@ -2264,6 +2273,19 @@ fn blocking(
             }
         }
         Route::ApplyChange(pid, cid) => apply_change_response(&db, wid, pid, cid),
+        Route::DiscardChange(pid, cid) => {
+            if !project_exists(&db, wid, pid) {
+                return detail(StatusCode::NOT_FOUND, "No such project in this world");
+            }
+            let Some(change) = change_row(&db, wid, pid, cid) else {
+                return detail(StatusCode::NOT_FOUND, "No such change");
+            };
+            if change["status"].as_str() != Some("draft") {
+                return detail(StatusCode::CONFLICT, "Only a draft can be discarded (an applied change is undone instead)");
+            }
+            let _ = db.execute("UPDATE ai_project_changes SET status='discarded',updated_at=?1 WHERE id=?2 AND project_id=?3 AND world_id=?4", params![now_secs(), cid, pid, wid]);
+            reply(StatusCode::OK, &list_changes(&db, wid, pid))
+        }
         Route::UndoChange(pid, cid) => {
             if !project_exists(&db, wid, pid) {
                 return detail(StatusCode::NOT_FOUND, "No such project in this world");

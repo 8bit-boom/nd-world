@@ -96,6 +96,49 @@ async function deleteProjectSource(id) {
   }
 }
 
+// Adding a source by name: typing in the box searches the world (entities, quests, sessions, facts) and lists matches to click, instead of asking for an ID.
+(function () {
+  const TOOL = { entity: ['search_entities', 'entities', (x) => x.name + ' (' + x.kind + ')'], quest: ['list_quests', 'quests', (x) => x.title + ' (' + x.status + ')'],
+    session: ['list_sessions', 'sessions', (x) => 'Session ' + x.session_num + ': ' + x.title], fact: ['search_facts', 'facts', (x) => (x.content || '').slice(0, 90)] };
+  let timer = null, seq = 0;
+  function setup() {
+    const input = document.getElementById('project-source-ref'), kind = document.getElementById('project-source-kind');
+    if (!input || !kind || input.dataset.suggest) return;
+    input.dataset.suggest = '1';
+    const list = document.createElement('div');
+    list.id = 'project-source-suggest';
+    list.style.cssText = 'display:none;grid-column:1 / -1;max-height:220px;overflow:auto;border:1px solid var(--border);border-radius:4px;background:var(--bg2);font-size:.78rem';
+    input.parentNode.appendChild(list);
+    const hint = () => { input.placeholder = TOOL[kind.value] ? 'Search by name…' : kind.value === 'web' ? 'https://… (public page)' : 'ID'; };
+    kind.addEventListener('change', () => { hint(); list.style.display = 'none'; });
+    hint();
+    const search = async () => {
+      const t = TOOL[kind.value];
+      const q = input.value.trim();
+      if (!t || q.length < 2 || !_projectSourcesCache) { list.style.display = 'none'; return; }
+      const mine = ++seq;
+      const r = await fetch('/api/ai/projects/' + _projectSourcesCache.id + '/tools/' + t[0] + '/run', { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ query: q, limit: 12 }) }).catch(() => null);
+      if (!r || !r.ok || mine !== seq) return;
+      const d = await r.json().catch(() => ({}));
+      const rows = d[t[1]] || [];
+      list.replaceChildren();
+      rows.forEach((x) => {
+        const b = document.createElement('button');
+        b.type = 'button'; b.textContent = t[2](x);
+        b.style.cssText = 'display:block;width:100%;text-align:left;background:none;border:0;color:var(--text);padding:.3rem .5rem;cursor:pointer;font:inherit';
+        b.onmouseenter = () => { b.style.background = 'var(--bg3)'; }; b.onmouseleave = () => { b.style.background = 'none'; };
+        b.onclick = () => { input.value = String(x.id); list.style.display = 'none'; addProjectSource(); };
+        list.appendChild(b);
+      });
+      if (!rows.length) { const n = document.createElement('div'); n.style.cssText = 'padding:.3rem .5rem;color:var(--text-dim)'; n.textContent = 'Nothing matches “' + q + '”.'; list.appendChild(n); }
+      list.style.display = '';
+    };
+    input.addEventListener('input', () => { clearTimeout(timer); timer = setTimeout(search, 250); });
+    document.addEventListener('click', (e) => { if (!list.contains(e.target) && e.target !== input) list.style.display = 'none'; });
+  }
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', setup); else setup();
+})();
+
 async function addProjectSource() {
   if (!_projectSourcesCache) return;
   const kind = document.getElementById('project-source-kind').value;
@@ -225,6 +268,8 @@ async function _runProjectJob(path, body, label, statusEl) {
     return;
   }
 }
+// a ready-made goal for the agent: written into the box to read and change before running
+function wbPreset(text) { const g = document.getElementById('project-agent-goal'); if (g) { g.value = text; g.focus(); } }
 function runProjectDeepAudit() { _runProjectJob('/audit/deep', {}, 'Deep audit', document.getElementById('project-audit-list')); }
 function runProjectAgent() {
   const goal = (document.getElementById('project-agent-goal').value || '').trim();
@@ -295,51 +340,84 @@ async function loadProjectReports(pid) {
   });
 }
 
+let _jobPoll = null;
+function _jobLine(job) {
+  const r = job.result || {};
+  const bits = [job.status, job.playbook === 'agent' ? 'agent' : job.playbook === 'deep_audit' ? 'deep audit' : job.playbook];
+  if (r.goal) bits.push(r.goal.slice(0, 90));
+  if (job.status === 'running' && r.total) bits.push((r.done || 0) + '/' + r.total);
+  if (r.text) bits.push(r.text.slice(0, 160));
+  return bits.join(' · ');
+}
+function _jobDetails(job) {
+  const r = job.result || {};
+  const box = document.createElement('div');
+  box.style.cssText = 'margin:.2rem 0 .3rem 1rem;padding-left:.5rem;border-left:2px solid var(--border);font-size:.74rem;color:var(--text-dim)';
+  const add = (t) => { const d = document.createElement('div'); d.textContent = t; box.appendChild(d); };
+  if (job.error) add('Error: ' + job.error);
+  (r.log || []).forEach((l) => add(l.step + '. ' + l.action + (l.summary ? ' — ' + l.summary : '')));
+  if (r.staged && r.staged.length) add('Staged drafts: ' + r.staged.map((id) => '#' + id).join(', ') + (r.applied && r.applied.length ? ' (applied: ' + r.applied.map((id) => '#' + id).join(', ') + ')' : ''));
+  if (r.findings != null) add('Findings: ' + r.findings + ' (' + (r.rule_findings || 0) + ' by rules, ' + (r.model_findings || 0) + ' by the model)' + (r.model_note ? ' — ' + r.model_note : ''));
+  if (r.truncated) add('The world was larger than one run reads; only the first part was scanned.');
+  if (!box.childNodes.length) add('No details recorded.');
+  return box;
+}
 async function loadProjectJobs(pid) {
   const box = document.getElementById('project-job-list');
   const editor = document.getElementById('project-playbook-editor');
+  clearTimeout(_jobPoll);
   if (!pid) {
     editor.style.display = 'none';
     box.replaceChildren();
     return;
   }
   editor.style.display = '';
-  box.textContent = 'Loading…';
   try {
     const r = await fetch('/api/ai/projects/' + pid + '/jobs', { credentials: 'same-origin' });
     const d = await r.json();
+    // keep the details that were open across a refresh
+    const open = new Set(Array.from(box.querySelectorAll('[data-job][data-open="1"]')).map((e) => e.dataset.job));
     box.replaceChildren();
-    (d.jobs || []).slice(0, 8).forEach((job) => {
+    const jobs = d.jobs || [];
+    jobs.slice(0, 20).forEach((job) => {
+      const wrap = document.createElement('div');
+      wrap.dataset.job = job.id;
       const row = document.createElement('div');
-      row.style.cssText = 'margin:.25rem 0';
+      row.style.cssText = 'margin:.25rem 0;display:flex;align-items:flex-start;gap:.35rem';
       const text = document.createElement('span');
-      text.textContent = job.status + ' · ' + job.playbook + (job.result && job.result.text ? ' — ' + job.result.text.slice(0, 160) : '');
+      text.style.cssText = 'flex:1;cursor:pointer';
+      text.textContent = _jobLine(job);
+      text.title = 'Show or hide the details';
       row.appendChild(text);
-      if (job.status === 'pending' || job.status === 'generating') {
-        const cancel = document.createElement('button');
-        cancel.type = 'button'; cancel.className = 'new-chat-btn'; cancel.style.cssText = 'margin:0 0 0 .35rem;padding:.15rem .35rem';
-        cancel.textContent = 'Cancel';
-        cancel.onclick = async () => {
-          await fetch('/api/ai/projects/' + pid + '/jobs/' + job.id + '/cancel', {method:'POST',credentials:'same-origin'});
-          await loadProjectJobs(pid);
-        };
-        row.appendChild(cancel);
+      const btn = (label, fn) => {
+        const b = document.createElement('button');
+        b.type = 'button'; b.className = 'new-chat-btn'; b.style.cssText = 'margin:0;padding:.15rem .35rem';
+        b.textContent = label; b.onclick = fn; row.appendChild(b);
+      };
+      // an agent or audit job is 'running'; a playbook is 'pending' / 'generating': all of them can be stopped
+      if (['pending', 'generating', 'running'].includes(job.status)) {
+        btn('Cancel', async () => { await fetch('/api/ai/projects/' + pid + '/jobs/' + job.id + '/cancel', { method: 'POST', credentials: 'same-origin' }); await loadProjectJobs(pid); });
       }
-      if (job.status === 'cancelled' || job.status === 'error') {
-        const restart = document.createElement('button');
-        restart.type = 'button'; restart.className = 'new-chat-btn'; restart.style.cssText = 'margin:0 0 0 .35rem;padding:.15rem .35rem';
-        restart.textContent = 'Restart';
-        restart.onclick = async () => {
-          await fetch('/api/ai/projects/' + pid + '/jobs/' + job.id + '/restart', {method:'POST',credentials:'same-origin'});
-          await loadProjectJobs(pid);
-        };
-        row.appendChild(restart);
+      if ((job.status === 'cancelled' || job.status === 'error') && job.playbook !== 'agent' && job.playbook !== 'deep_audit') {
+        btn('Restart', async () => { await fetch('/api/ai/projects/' + pid + '/jobs/' + job.id + '/restart', { method: 'POST', credentials: 'same-origin' }); await loadProjectJobs(pid); });
       }
-      box.appendChild(row);
+      wrap.appendChild(row);
+      const toggle = () => {
+        const shown = wrap.querySelector('[data-details]');
+        if (shown) { shown.remove(); wrap.dataset.open = '0'; return; }
+        const det = _jobDetails(job); det.dataset.details = '1'; wrap.appendChild(det); wrap.dataset.open = '1';
+      };
+      text.onclick = toggle;
+      if (open.has(String(job.id))) toggle();
+      box.appendChild(wrap);
     });
-    if (!(d.jobs || []).length) box.textContent = 'No playbook jobs yet.';
+    if (!jobs.length) box.textContent = 'No jobs yet.';
+    // while something runs, look again every few seconds
+    if (jobs.some((j) => ['pending', 'generating', 'running'].includes(j.status))) {
+      _jobPoll = setTimeout(() => { if (document.getElementById('project-job-list') === box && _projectSourcesCache && _projectSourcesCache.id === pid) loadProjectJobs(pid); }, 3000);
+    }
   } catch (_) {
-    box.textContent = 'Could not load playbook jobs';
+    box.textContent = 'Could not load jobs';
   }
 }
 
@@ -403,6 +481,21 @@ async function createProjectAgentPlan() {
   box.append(list,approve);
 }
 
+function _changeDetails(change) {
+  const box = document.createElement('div');
+  box.style.cssText = 'margin:.2rem 0 .35rem 1rem;padding:.3rem .5rem;border-left:2px solid var(--border);font-size:.74rem;color:var(--text-dim);white-space:pre-wrap;max-height:260px;overflow:auto';
+  const p = change.payload || {};
+  const lines = [];
+  Object.keys(p).forEach((k) => {
+    const v = typeof p[k] === 'string' ? p[k] : JSON.stringify(p[k]);
+    const was = change.before && change.before[k] != null ? (typeof change.before[k] === 'string' ? change.before[k] : JSON.stringify(change.before[k])) : null;
+    lines.push(k + ': ' + v);
+    if (was != null && was !== v) lines.push('   was: ' + was);
+  });
+  box.textContent = lines.join('\n') || '(no fields)';
+  if (change.error) box.textContent += '\nError: ' + change.error;
+  return box;
+}
 async function loadProjectChanges(pid) {
   const box = document.getElementById('project-change-list');
   const editor = document.getElementById('project-change-editor');
@@ -413,30 +506,48 @@ async function loadProjectChanges(pid) {
     const r = await fetch('/api/ai/projects/' + pid + '/changes', { credentials: 'same-origin' });
     const d = await r.json();
     box.replaceChildren();
-    (d.changes || []).slice(0, 12).forEach((change) => {
+    const all = (d.changes || []).filter((c) => c.status !== 'discarded');
+    const drafts = all.filter((c) => c.status === 'draft');
+    const mk = (label, fn) => { const b = document.createElement('button'); b.type = 'button'; b.className = 'new-chat-btn'; b.style.cssText = 'margin:0;padding:.15rem .45rem'; b.textContent = label; b.onclick = fn; return b; };
+    if (drafts.length) {
+      const bar = document.createElement('div');
+      bar.style.cssText = 'display:flex;gap:.4rem;align-items:center;margin:.2rem 0 .4rem';
+      bar.appendChild(document.createTextNode(drafts.length + ' draft' + (drafts.length > 1 ? 's' : '') + ' waiting: '));
+      bar.appendChild(mk('Apply all', async () => {
+        if (!confirm('Apply all ' + drafts.length + ' drafts to the world? Each one can be undone afterwards.')) return;
+        for (const c of drafts.slice().reverse()) await fetch('/api/ai/projects/' + pid + '/changes/' + c.id + '/apply', { method: 'POST', credentials: 'same-origin' });
+        await loadProjectChanges(pid);
+      }));
+      bar.appendChild(mk('Discard all', async () => {
+        if (!confirm('Discard all ' + drafts.length + ' drafts? Nothing is changed in the world.')) return;
+        for (const c of drafts) await fetch('/api/ai/projects/' + pid + '/changes/' + c.id + '/discard', { method: 'POST', credentials: 'same-origin' });
+        await loadProjectChanges(pid);
+      }));
+      box.appendChild(bar);
+    }
+    all.forEach((change) => {
+      const wrap = document.createElement('div');
       const row = document.createElement('div');
       row.style.cssText = 'display:flex;align-items:flex-start;gap:.35rem;margin:.25rem 0';
       const text = document.createElement('span');
-      text.style.cssText = 'flex:1';
+      text.style.cssText = 'flex:1;cursor:pointer';
       text.textContent = change.status + ' · ' + change.action + ' ' + change.kind + ' · ' + change.title;
+      text.title = 'Show or hide what it contains';
+      text.onclick = () => {
+        const shown = wrap.querySelector('[data-details]');
+        if (shown) { shown.remove(); return; }
+        const det = _changeDetails(change); det.dataset.details = '1'; wrap.appendChild(det);
+      };
       row.appendChild(text);
       if (change.status === 'draft') {
-        const apply = document.createElement('button');
-        apply.type = 'button'; apply.className = 'new-chat-btn'; apply.style.cssText = 'margin:0;padding:.15rem .35rem';
-        apply.textContent = 'Apply';
-        apply.onclick = () => applyProjectChange(pid, change.id);
-        row.appendChild(apply);
+        row.appendChild(mk('Apply', () => applyProjectChange(pid, change.id)));
+        row.appendChild(mk('Discard', async () => { await fetch('/api/ai/projects/' + pid + '/changes/' + change.id + '/discard', { method: 'POST', credentials: 'same-origin' }); await loadProjectChanges(pid); }));
       }
-      if (change.status === 'applied') {
-        const undo = document.createElement('button');
-        undo.type = 'button'; undo.className = 'new-chat-btn'; undo.style.cssText = 'margin:0;padding:.15rem .35rem';
-        undo.textContent = 'Undo';
-        undo.onclick = () => undoProjectChange(pid, change.id);
-        row.appendChild(undo);
-      }
-      box.appendChild(row);
+      if (change.status === 'applied') row.appendChild(mk('Undo', () => undoProjectChange(pid, change.id)));
+      wrap.appendChild(row);
+      box.appendChild(wrap);
     });
-    if (!(d.changes || []).length) box.textContent = 'No staged world changes.';
+    if (!all.length) box.textContent = 'No staged world changes.';
   } catch (_) {
     box.textContent = 'Could not load staged changes';
   }

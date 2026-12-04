@@ -51,12 +51,18 @@
     if (gm) root.appendChild(addBox);
 
     var pins = [];
+    // the page's Maps tab shows how many maps there are: it hears about every redraw
     function draw(links) {
+      drawLinks(links);
+      root.dispatchEvent(new CustomEvent('nd-maps-drawn', { bubbles: true }));
+    }
+    function drawLinks(links) {
       linksBox.textContent = '';
       var section = document.getElementById('entity-maps-section');
       if (section && !gm) section.style.display = links.length || pins.length ? '' : 'none';
       pins.forEach(function (p) {
         var row = el('div', 'display:flex;flex-wrap:wrap;gap:.5rem;align-items:center');
+        row.setAttribute('data-map-link', '1');
         var a = el('a', '', '📍 ' + (p.label || 'Pin') + ' on ' + p.map_name);
         a.href = p.url;
         row.appendChild(a);
@@ -69,6 +75,7 @@
       }
       links.forEach(function (l) {
         var row = el('div', 'display:flex;flex-wrap:wrap;gap:.5rem;align-items:center');
+        row.setAttribute('data-map-link', '1');
         var a = el('a', '', (KIND_ICON[l.kind] || '🗺') + ' ' + l.title);
         a.href = l.url;
         row.appendChild(a);
@@ -135,7 +142,11 @@
       [kind, target, floor, vis, add, msg].forEach(function (n) { addBox.appendChild(n); });
     }
 
-    api('GET', '/api/entities/' + id + '/maps').then(function (r) { pins = r.ok && Array.isArray(r.data.pins) ? r.data.pins : []; draw(r.ok ? r.data.links : []); });
+    function reload() {
+      return api('GET', '/api/entities/' + id + '/maps').then(function (r) { pins = r.ok && Array.isArray(r.data.pins) ? r.data.pins : []; draw(r.ok ? r.data.links : []); });
+    }
+    reload();
+    root.addEventListener('entity-maps-refresh', reload);
     if (gm) {
       api('GET', '/api/map-links/choices').then(function (r) { if (r.ok) { choices = r.data; buildAdd(); } });
     }

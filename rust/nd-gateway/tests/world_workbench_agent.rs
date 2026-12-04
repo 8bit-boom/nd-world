@@ -430,3 +430,45 @@ async fn an_auto_applying_project_writes_the_agents_drafts_and_they_can_be_undon
     let n: i64 = r.db().query_row("SELECT COUNT(*) FROM entities WHERE name='Held Note'", [], |x| x.get(0)).unwrap();
     assert_eq!(n, 0, "undo removes what the agent added");
 }
+
+#[tokio::test]
+async fn a_draft_can_be_discarded_but_an_applied_change_cannot() {
+    let r = rig("discard", vec![]).await;
+    let stage = |op: &'static str, name: &'static str| {
+        let r = &r;
+        async move {
+            let (s, b) = r.call("POST", "/api/ai/projects/11/changes", json!({"operation_id": op, "kind": "entity", "action": "create", "title": name, "payload": {"kind": "note", "name": name, "summary": "s"}})).await;
+            assert_eq!(s, StatusCode::OK, "{b}");
+            b["changes"].as_array().unwrap().iter().find(|c| c["operation_id"] == op).unwrap()["id"].as_i64().unwrap()
+        }
+    };
+    let (a, b) = (stage("a", "Keep").await, stage("b", "Drop").await);
+    let (s, _) = r.call("POST", &format!("/api/ai/projects/11/changes/{b}/discard"), json!({})).await;
+    assert_eq!(s, StatusCode::OK);
+    let st: String = r.db().query_row("SELECT status FROM ai_project_changes WHERE id=?1", [b], |x| x.get(0)).unwrap();
+    assert_eq!(st, "discarded");
+    let n: i64 = r.db().query_row("SELECT COUNT(*) FROM entities WHERE name='Drop'", [], |x| x.get(0)).unwrap();
+    assert_eq!(n, 0, "discarding changes nothing in the world");
+    // a discarded draft cannot be applied by mistake
+    let (_, _) = r.call("POST", &format!("/api/ai/projects/11/changes/{a}/apply"), json!({})).await;
+    let (s, _) = r.call("POST", &format!("/api/ai/projects/11/changes/{a}/discard"), json!({})).await;
+    assert_eq!(s, StatusCode::CONFLICT, "an applied change is undone, not discarded");
+    let (s, _) = r.call("POST", "/api/ai/projects/11/changes/9999/discard", json!({})).await;
+    assert_eq!(s, StatusCode::NOT_FOUND);
+}
+
+#[tokio::test]
+async fn adding_the_same_source_twice_keeps_one() {
+    let r = rig("dupe", vec![]).await;
+    r.db().execute("INSERT INTO entities (id, world_id, kind, name, summary, body, visible_to_players, created_at, updated_at) VALUES (31, 1, 'location', 'Gate', 's', 'b', 1, '2026-12-03 10:00:00.000000', '2026-12-03 10:00:00.000000')", []).unwrap();
+    for _ in 0..3 {
+        let (s, _) = r.call("POST", "/api/ai/projects/11/sources", json!({"kind": "entity", "ref": "31"})).await;
+        assert_eq!(s, StatusCode::OK);
+    }
+    let n: i64 = r.db().query_row("SELECT COUNT(*) FROM ai_project_sources WHERE kind='entity'", [], |x| x.get(0)).unwrap();
+    assert_eq!(n, 1);
+    // adding it again as pinned pins the one that is there
+    r.call("POST", "/api/ai/projects/11/sources", json!({"kind": "entity", "ref": "31", "pinned": true})).await;
+    let p: i64 = r.db().query_row("SELECT pinned FROM ai_project_sources WHERE kind='entity'", [], |x| x.get(0)).unwrap();
+    assert_eq!(p, 1);
+}
