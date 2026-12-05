@@ -70,3 +70,12 @@ a.wb-cite[href]:hover{background:var(--bg3)}
 .wb-template{text-align:left;background:var(--bg3);border:1px solid var(--border);color:var(--text);border-radius:6px;padding:.45rem .6rem;cursor:pointer;font:inherit;font-size:.82rem}
 .wb-template[aria-pressed="true"]{border-color:var(--neon);color:var(--neon)}
 .wb-template small{display:block;color:var(--text-dim);font-size:.72rem}
+
+.wb-think { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem .7rem; margin: 0 0 .7rem; }
+.wb-think-label { font-size: .82rem; color: var(--neon); }
+.wb-think-seg { display: inline-flex; border: 1px solid var(--border); border-radius: 6px; overflow: hidden; }
+.wb-think-seg button { background: var(--bg3); border: 0; border-right: 1px solid var(--border); color: var(--text); padding: .3rem .8rem; cursor: pointer; font: inherit; font-size: .8rem; }
+.wb-think-seg button:last-child { border-right: 0; }
+.wb-think-seg button[aria-pressed=true] { background: var(--neon); color: #000; font-weight: 600; }
+.wb-think-hint { font-size: .76rem; color: var(--text-dim); }
+@media (max-width: 720px) { .wb-think-seg button { padding: .5rem .8rem; } }

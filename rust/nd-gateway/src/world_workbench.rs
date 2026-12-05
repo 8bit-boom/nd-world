@@ -358,6 +358,59 @@ fn stage_change(db: &Connection, wid: i64, pid: i64, input: &Value) -> Result<Va
     Ok(list_changes(db, wid, pid))
 }
 
+/// How hard the AI thinks for a Workbench job: `off`, `low`, `medium` or `high` (the model's reasoning effort). Asked per job (`think`), else the project's
+/// default (`instructions.think`), else off. A deeper level also reads more evidence and lets the agent take more steps.
+#[derive(Clone, Default, Debug, PartialEq)]
+pub(crate) struct Think {
+    pub on: bool,
+    pub effort: String,
+}
+
+impl Think {
+    pub(crate) fn level(s: &str) -> Option<Think> {
+        match s.trim().to_lowercase().as_str() {
+            "off" | "none" | "" => Some(Think::default()),
+            l @ ("low" | "medium" | "high") => Some(Think { on: true, effort: l.to_string() }),
+            _ => None,
+        }
+    }
+    /// The job's own choice (a level string, or true/false), if it made one.
+    pub(crate) fn asked(v: Option<&Value>) -> Option<Think> {
+        match v? {
+            Value::String(s) => Think::level(s),
+            Value::Bool(true) => Think::level("medium"),
+            Value::Bool(false) => Some(Think::default()),
+            _ => None,
+        }
+    }
+    pub(crate) fn for_project(db: &Connection, wid: i64, pid: i64, asked: Option<&Value>) -> Think {
+        if let Some(t) = Think::asked(asked) {
+            return t;
+        }
+        let raw: String = db.query_row("SELECT COALESCE(instructions_json,'{}') FROM ai_projects WHERE id=?1 AND world_id=?2", params![pid, wid], |r| r.get(0)).unwrap_or_default();
+        serde_json::from_str::<Value>(&raw).ok().and_then(|v| Think::asked(v.get("think"))).unwrap_or_default()
+    }
+    pub(crate) fn name(&self) -> &str {
+        if self.on { &self.effort } else { "off" }
+    }
+    /// The request options that switch thinking on (and its level), with the headroom for the reasoning.
+    pub(crate) fn extra(&self, b: &crate::ai::Backend) -> Map<String, Value> {
+        let mut m = Map::new();
+        if self.on {
+            m.extend(b.thinking_predict());
+            m.insert("_effort".into(), json!(self.effort));
+        }
+        m
+    }
+    /// More evidence for a deeper level.
+    pub(crate) fn evidence_limit(&self, base: usize) -> usize {
+        match self.name() { "low" => base + 2, "medium" => base + 6, "high" => base + 12, _ => base }
+    }
+    pub(crate) fn default_steps(&self) -> i64 {
+        match self.name() { "medium" => 8, "high" => 12, _ => 6 }
+    }
+}
+
 /// The project's write policy from its instructions: "propose_only" (default), "draft_on_approval" or "auto_apply".
 pub(crate) fn write_policy(db: &Connection, wid: i64, pid: i64) -> String {
     let raw: String = db.query_row("SELECT COALESCE(instructions_json,'{}') FROM ai_projects WHERE id=?1 AND world_id=?2", params![pid, wid], |r| r.get(0)).unwrap_or_default();
@@ -2100,7 +2153,8 @@ fn blocking(
             if !project_exists(&db, wid, pid) {
                 return detail(StatusCode::NOT_FOUND, "No such project in this world");
             }
-            match agent::start_deep_audit(cfg, &db, wid, pid, crate::i18n::reply_language_line(headers)) {
+            let think = Think::for_project(&db, wid, pid, input.get("think"));
+            match agent::start_deep_audit(cfg, &db, wid, pid, crate::i18n::reply_language_line(headers), think) {
                 Some(job_id) => reply(StatusCode::OK, &json!({"ok":true,"job_id":job_id,"jobs":list_jobs(&db, wid, pid)["jobs"]})),
                 None => detail(StatusCode::INTERNAL_SERVER_ERROR, "Could not start the audit"),
             }
@@ -2113,8 +2167,9 @@ fn blocking(
             if goal.is_empty() {
                 return detail(StatusCode::BAD_REQUEST, "Say what the agent should do (goal)");
             }
-            let steps = input.get("max_steps").and_then(Value::as_i64).unwrap_or(6);
-            match agent::start_agent(cfg, &db, wid, pid, &goal, steps, crate::i18n::reply_language_line(headers)) {
+            let think = Think::for_project(&db, wid, pid, input.get("think"));
+            let steps = input.get("max_steps").and_then(Value::as_i64).unwrap_or_else(|| think.default_steps());
+            match agent::start_agent(cfg, &db, wid, pid, &goal, steps, crate::i18n::reply_language_line(headers), think) {
                 Some(job_id) => reply(StatusCode::OK, &json!({"ok":true,"job_id":job_id,"jobs":list_jobs(&db, wid, pid)["jobs"]})),
                 None => detail(StatusCode::INTERNAL_SERVER_ERROR, "Could not start the agent"),
             }
@@ -2487,7 +2542,8 @@ fn blocking(
             };
             let goal = if !asked_goal.is_empty() { asked_goal } else if !ins_text("goal").is_empty() { ins_text("goal") } else { default_task.to_string() };
             // the evidence the playbook reads: the project's included sources ranked against the goal and notes (pinned first), as cited passages
-            let ev = evidence(&db, wid, pid, &clean(&format!("{goal} {notes}"), 400), 10);
+            let think = Think::for_project(&db, wid, pid, input.get("think"));
+            let ev = evidence(&db, wid, pid, &clean(&format!("{goal} {notes}"), 400), think.evidence_limit(10));
             let source_context: String = ev["citations"].as_array().map(|c| {
                 c.iter().map(|x| format!("[{}] {}:\n{}", x["id"].as_str().unwrap_or(""), x["title"].as_str().unwrap_or(""), x["excerpt"].as_str().unwrap_or(""))).collect::<Vec<_>>().join("\n\n")
             }).unwrap_or_default();
@@ -2514,8 +2570,9 @@ fn blocking(
             let messages = nd_render::py_dumps_compact(&json!([{"role":"user","content":prompt}]));
             let chat_id = db.execute(
                 "INSERT INTO chat_jobs (world_id,created_by_user_id,prompt,messages_json,system,model,options_json,status,created_at,updated_at)
-                 VALUES (?1,?2,?3,?4,?5,'','{}','pending',?6,?7)",
-                params![wid,actor.user_id,clean(&prompt,500),messages,system,now_secs(),now_secs()],
+                 VALUES (?1,?2,?3,?4,?5,'',?8,'pending',?6,?7)",
+                params![wid,actor.user_id,clean(&prompt,500),messages,system,now_secs(),now_secs(),
+                    if think.on { json!({"_think": true, "_effort": think.effort}).to_string() } else { "{}".to_string() }],
             ).is_ok().then(|| db.last_insert_rowid());
             let Some(chat_id) = chat_id else {
                 return detail(
@@ -2524,7 +2581,7 @@ fn blocking(
                 );
             };
             crate::ai::start_chat_job(chat_id);
-            let result = json!({"ok":true,"chat_job_id":chat_id,"goal":goal,"summary":"AI planning job started","citations":ev["citations"]});
+            let result = json!({"ok":true,"chat_job_id":chat_id,"goal":goal,"think":think.name(),"summary":"AI planning job started","citations":ev["citations"]});
             let result_text = nd_render::py_dumps_compact(&result);
             let now = now_secs();
             let inserted = db.execute(

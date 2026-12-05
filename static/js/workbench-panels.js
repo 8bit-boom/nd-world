@@ -319,12 +319,35 @@ async function _runProjectJob(path, body, label, statusEl) {
 }
 // a ready-made goal for the agent: written into the box to read and change before running
 function wbPreset(text) { const g = document.getElementById('project-agent-goal'); if (g) { g.value = text; g.focus(); } }
-function runProjectDeepAudit() { _runProjectJob('/audit/deep', {}, 'Deep audit', document.getElementById('project-audit-list')); }
+// How hard the AI thinks for what you start here (chat, agent, audits, playbooks). One choice per project, remembered in this browser; a project's
+// "Default think" (Project tab) is where it starts.
+const WB_THINK_HINTS = {
+  off: 'Fastest. No extra reasoning.',
+  low: 'A little reasoning before answering.',
+  medium: 'Careful reasoning. Reads more of your sources; the agent gets 8 steps.',
+  high: 'Deepest reasoning. Reads the most sources; the agent gets 12 steps. Slowest.',
+};
+let _wbThinkLevel = 'off';
+function wbThink() { return _wbThinkLevel; }
+function wbThinkSet(level, remember) {
+  if (!WB_THINK_HINTS[level]) level = 'off';
+  _wbThinkLevel = level;
+  document.querySelectorAll('#wb-think-seg [data-think]').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.think === level)));
+  const h = document.getElementById('wb-think-hint'); if (h) h.textContent = WB_THINK_HINTS[level];
+  if (remember && typeof _wbProject !== 'undefined' && _wbProject) { try { localStorage.setItem('wb_think:' + _wbProject.id, level); } catch (e) { /* ok */ } }
+}
+function wbThinkInit(project) {
+  let saved = null;
+  try { saved = localStorage.getItem('wb_think:' + project.id); } catch (e) { /* ok */ }
+  wbThinkSet(saved || (project.instructions && project.instructions.think) || 'off', false);
+}
+document.addEventListener('click', (e) => { const b = e.target.closest && e.target.closest('#wb-think-seg [data-think]'); if (b) wbThinkSet(b.dataset.think, true); });
+function runProjectDeepAudit() { _runProjectJob('/audit/deep', { think: wbThink() }, 'Deep audit', document.getElementById('project-audit-list')); }
 function runProjectAgent() {
   const goal = (document.getElementById('project-agent-goal').value || '').trim();
   const el = document.getElementById('project-agent-status');
   if (!goal) { el.textContent = 'Write the agent a goal first.'; return; }
-  _runProjectJob('/agent', { goal, max_steps: 6 }, 'Agent', el);
+  _runProjectJob('/agent', { goal, think: wbThink() }, 'Agent', el);
 }
 
 // The reports a project has produced (plans, agent runs, audits): newest first, each opens to its text, findings and citations.
@@ -409,6 +432,7 @@ let _jobPoll = null;
 function _jobLine(job) {
   const r = job.result || {};
   const bits = [job.status, job.playbook === 'agent' ? 'agent' : job.playbook === 'deep_audit' ? 'deep audit' : job.playbook];
+  if (job.result && job.result.think && job.result.think !== 'off') bits.push('🧠 ' + job.result.think);
   if (r.goal) bits.push(r.goal.slice(0, 90));
   if (job.status === 'running' && r.total) bits.push((r.done || 0) + '/' + r.total);
   if (r.text) bits.push(r.text.replace(/[*_`#>]/g, '').split('\n').map((x) => x.trim()).filter(Boolean)[0].slice(0, 120));
@@ -525,7 +549,7 @@ async function runProjectPlaybook(name) {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     credentials: 'same-origin',
-    body: JSON.stringify({ goal: goalBox ? goalBox.value.trim() : '' }),
+    body: JSON.stringify({ goal: goalBox ? goalBox.value.trim() : '', think: wbThink() }),
   });
   if (!r.ok) {
     const d = await r.json().catch(() => ({}));

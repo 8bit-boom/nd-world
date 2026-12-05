@@ -36,6 +36,7 @@ function wbFillSettings(p) {
   _wbEl('project-notes-input').value = p.notes || '';
   _wbEl('project-role-input').value = ins.role || '';
   _wbEl('project-write-policy-input').value = ins.write_policy || 'propose_only';
+  _wbEl('project-think-input').value = ins.think || 'off';
   _wbEl('project-goal-input').value = ins.goal || '';
   _wbEl('project-scope-input').value = ins.scope || '';
   _wbEl('project-source-policy-input').value = ins.source_policy || 'world_plus_project';
@@ -48,6 +49,7 @@ function wbSelect(id) {
   const p = _wbProjects.find((x) => x.id === id);
   if (!p) return;
   _wbProject = p;
+  if (typeof wbThinkInit === 'function') wbThinkInit(p);
   try { localStorage.setItem('wb-project', String(id)); } catch (_) {}
   document.querySelectorAll('#wb-project-list .wb-proj').forEach((b, i) => b.classList.toggle('active', _wbProjects[i].id === id));
   _wbEl('wb-title').textContent = p.name || ('Project ' + id);
@@ -128,6 +130,7 @@ async function saveWorkbenchProject() {
       goal: _wbEl('project-goal-input').value.trim(),
       scope: _wbEl('project-scope-input').value.trim(),
       write_policy: _wbEl('project-write-policy-input').value,
+      think: _wbEl('project-think-input').value,
       source_policy: _wbEl('project-source-policy-input').value,
       output_policy: _wbEl('project-output-policy-input').value,
       style: _wbEl('project-style-input').value.trim(),

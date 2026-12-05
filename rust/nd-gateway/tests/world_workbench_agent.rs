@@ -538,3 +538,47 @@ async fn project_chats_are_kept_listed_updated_and_deleted() {
     assert_eq!(s, StatusCode::OK);
     assert_eq!(b["chats"], json!([]));
 }
+
+#[tokio::test]
+async fn jobs_think_at_the_level_asked_or_the_projects_default() {
+    let finish = || (0, json!({"action": "finish", "args": {"answer": "done"}}).to_string());
+    let r = rig("think", vec![finish(), finish(), finish()]).await;
+    let run = |goal: &'static str, extra: Value| {
+        let r = &r;
+        async move {
+            let mut body = json!({"goal": goal});
+            if let Value::Object(m) = extra {
+                body.as_object_mut().unwrap().extend(m);
+            }
+            let (s, b) = r.call("POST", "/api/ai/projects/11/agent", body).await;
+            assert_eq!(s, StatusCode::OK, "{b}");
+            r.job_after(b["job_id"].as_i64().unwrap()).await
+        }
+    };
+    let last = |r: &Rig| r.seen.lock().unwrap().last().cloned().unwrap();
+
+    // nothing asked, nothing set: no thinking
+    let job = run("look", json!({})).await;
+    assert_eq!(job["result"]["think"], "off");
+    let req = last(&r);
+    assert_eq!(req["chat_template_kwargs"]["enable_thinking"], false, "{req}");
+    assert!(req.get("reasoning_effort").is_none(), "{req}");
+
+    // asked for a level: it reaches the model, and the agent gets more steps
+    let job = run("look", json!({"think": "high"})).await;
+    assert_eq!((job["result"]["think"].as_str(), job["result"]["total"].as_i64()), (Some("high"), Some(12)), "{job}");
+    let req = last(&r);
+    assert_eq!((req["chat_template_kwargs"]["enable_thinking"].as_bool(), req["reasoning_effort"].as_str()), (Some(true), Some("high")), "{req}");
+
+    // the project's default applies when the job names none; a bad level is ignored
+    r.db().execute("UPDATE ai_projects SET instructions_json='{\"think\":\"medium\"}' WHERE id=11", []).unwrap();
+    let job = run("look", json!({"think": "ludicrous"})).await;
+    assert_eq!(job["result"]["think"], "medium", "{job}");
+    assert_eq!(last(&r)["reasoning_effort"], "medium");
+
+    // a playbook asks its chat job to think at that level
+    let (s, _) = r.call("POST", "/api/ai/projects/11/playbooks/deep_research/run", json!({"think": "low"})).await;
+    assert_eq!(s, StatusCode::OK);
+    let options: String = r.db().query_row("SELECT options_json FROM chat_jobs ORDER BY id DESC LIMIT 1", [], |x| x.get(0)).unwrap();
+    assert!(options.contains("\"_think\":true") && options.contains("\"_effort\":\"low\""), "{options}");
+}

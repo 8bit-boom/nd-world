@@ -204,7 +204,7 @@
       const history = messages.slice(0, -1).slice(-HISTORY).map((m) => ({ role: m.role, content: m.content }));
       const res = await fetch("/api/ai/stream", {
         method: "POST", credentials: "same-origin", headers: { "Content-Type": "application/json" }, signal: controller.signal,
-        body: JSON.stringify({ messages: history, system: systemPrompt(cites), model: "", surface: "chat", think: !!$("wb-chat-think").checked }),
+        body: JSON.stringify({ messages: history, system: systemPrompt(cites), model: "", surface: "chat", think: wbThink() !== "off", effort: wbThink() }),
       });
       if (!res.ok) throw new Error("The AI answered " + res.status);
       const reader = res.body.getReader(), dec = new TextDecoder();

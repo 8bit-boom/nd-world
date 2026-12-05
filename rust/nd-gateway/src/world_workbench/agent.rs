@@ -10,7 +10,7 @@ use std::collections::HashSet;
 /// The tools the agent may name: the read tools and `stage`. Anything else is refused and the model is told so.
 const READ_TOOLS: [&str; 7] = ["search_entities", "get_entity", "search_facts", "list_quests", "get_rules", "list_sessions", "search_project_sources"];
 
-const MAX_STEPS: i64 = 10;
+const MAX_STEPS: i64 = 14;
 const OBSERVATION_CHARS: usize = 5000;
 
 fn job_status(db: &Connection, jid: i64) -> String {
@@ -66,11 +66,11 @@ fn json_in(text: &str) -> Option<Value> {
 // ── the agent ───────────────────────────────────────────────────────────────────────────────────────────────────────
 
 /// Start the agent: the job row, then the loop in the background. Returns the job id.
-pub(super) fn start_agent(cfg: &Config, db: &Connection, wid: i64, pid: i64, goal: &str, max_steps: i64, lang: String) -> Option<i64> {
+pub(super) fn start_agent(cfg: &Config, db: &Connection, wid: i64, pid: i64, goal: &str, max_steps: i64, lang: String, think: super::Think) -> Option<i64> {
     let max_steps = max_steps.clamp(1, MAX_STEPS);
-    let jid = insert_job(db, wid, pid, "agent", &json!([{"step":"goal","detail":clean(goal,300)}]), &json!({"goal":clean(goal,500),"done":0,"total":max_steps,"log":[]}))?;
+    let jid = insert_job(db, wid, pid, "agent", &json!([{"step":"goal","detail":clean(goal,300)}]), &json!({"goal":clean(goal,500),"done":0,"total":max_steps,"think":think.name(),"log":[]}))?;
     let (cfg, goal) = (cfg.clone(), goal.to_string());
-    tokio::runtime::Handle::try_current().ok()?.spawn(async move { run_agent(cfg, wid, pid, jid, goal, max_steps, lang).await });
+    tokio::runtime::Handle::try_current().ok()?.spawn(async move { run_agent(cfg, wid, pid, jid, goal, max_steps, lang, think).await });
     Some(jid)
 }
 
@@ -133,7 +133,7 @@ fn relabel_sources(result: &mut Value, source_labels: &mut Vec<String>, labels: 
     }
 }
 
-async fn run_agent(cfg: Config, wid: i64, pid: i64, jid: i64, goal: String, max_steps: i64, lang: String) {
+async fn run_agent(cfg: Config, wid: i64, pid: i64, jid: i64, goal: String, max_steps: i64, lang: String, think: super::Think) {
     let mut log: Vec<Value> = Vec::new();
     let mut staged: Vec<i64> = Vec::new();
     let mut labels = Labels::default();
@@ -169,7 +169,7 @@ async fn run_agent(cfg: Config, wid: i64, pid: i64, jid: i64, goal: String, max_
                 return; // cancelled from the Workbench (the cancel route has already set the status)
             }
         }
-        let reply = crate::ai::generate_chat_format(&backend, &model, &system, &messages, false, &Map::new(), Some(&schema)).await;
+        let reply = crate::ai::generate_chat_format(&backend, &model, &system, &messages, think.on, &think.extra(&backend), Some(&schema)).await;
         steps_done = step;
         messages.push(json!({"role":"assistant","content":clean(&reply, 4000)}));
         let Some(call) = json_in(&reply).filter(Value::is_object) else {
@@ -245,7 +245,7 @@ async fn run_agent(cfg: Config, wid: i64, pid: i64, jid: i64, goal: String, max_
         }
         messages.push(json!({"role":"user","content":format!("Observation (step {step} of {max_steps}):\n{observation}")}));
         if let Some(db) = writes::open(&cfg) {
-            job_progress(&db, jid, &json!({"goal":clean(&goal,500),"done":step,"total":max_steps,"staged":staged,"applied":applied,"log":log}));
+            job_progress(&db, jid, &json!({"goal":clean(&goal,500),"done":step,"total":max_steps,"think":think.name(),"staged":staged,"applied":applied,"log":log}));
         }
     }
 
@@ -254,7 +254,7 @@ async fn run_agent(cfg: Config, wid: i64, pid: i64, jid: i64, goal: String, max_
         return;
     }
     if !failure.is_empty() {
-        job_finish(&db, jid, "failed", &json!({"goal":clean(&goal,500),"done":steps_done,"total":max_steps,"staged":staged,"log":log}), &failure);
+        job_finish(&db, jid, "failed", &json!({"goal":clean(&goal,500),"done":steps_done,"total":max_steps,"think":think.name(),"staged":staged,"log":log}), &failure);
         return;
     }
     let finished = !answer.is_empty();
@@ -271,7 +271,7 @@ async fn run_agent(cfg: Config, wid: i64, pid: i64, jid: i64, goal: String, max_
     }
     let body = format!("{answer}{staged_note}");
     let artifact = insert_artifact(&db, wid, pid, "agent_report", &format!("Agent: {}", clean(&goal, 80)), &body, &Value::Array(labels.cites.clone()));
-    let result = json!({"ok":true,"goal":clean(&goal,500),"done":steps_done,"total":max_steps,"finished":finished,"staged":staged,"applied":applied,"artifact_id":artifact,"citations":labels.cites,"log":log});
+    let result = json!({"ok":true,"goal":clean(&goal,500),"done":steps_done,"total":max_steps,"think":think.name(),"finished":finished,"staged":staged,"applied":applied,"artifact_id":artifact,"citations":labels.cites,"log":log});
     job_finish(&db, jid, if finished { "completed" } else { "incomplete" }, &result, "");
 }
 
@@ -411,10 +411,10 @@ fn audit_schema() -> Value {
 const MAX_PIECES: usize = 12;
 
 /// Start the deep audit job. Returns the job id.
-pub(super) fn start_deep_audit(cfg: &Config, db: &Connection, wid: i64, pid: i64, lang: String) -> Option<i64> {
+pub(super) fn start_deep_audit(cfg: &Config, db: &Connection, wid: i64, pid: i64, lang: String, think: super::Think) -> Option<i64> {
     let jid = insert_job(db, wid, pid, "deep_audit", &json!([{"step":"references","detail":"Check links and lists for missing entities"},{"step":"scan","detail":"Read the world in pieces for contradictions"},{"step":"report","detail":"Rank the findings into an audit artifact"}]), &json!({"done":0,"total":0,"phase":"references"}))?;
     let cfg = cfg.clone();
-    tokio::runtime::Handle::try_current().ok()?.spawn(async move { run_deep_audit(cfg, wid, pid, jid, lang).await });
+    tokio::runtime::Handle::try_current().ok()?.spawn(async move { run_deep_audit(cfg, wid, pid, jid, lang, think).await });
     Some(jid)
 }
 
@@ -426,7 +426,7 @@ fn severity_rank(v: &Value) -> i32 {
     }
 }
 
-async fn run_deep_audit(cfg: Config, wid: i64, pid: i64, jid: i64, lang: String) {
+async fn run_deep_audit(cfg: Config, wid: i64, pid: i64, jid: i64, lang: String, think: super::Think) {
     let (mut findings, pieces, backend) = {
         let Some(db) = writes::open(&cfg) else { return };
         let mut f = audit_findings(&db, wid);
@@ -457,7 +457,7 @@ async fn run_deep_audit(cfg: Config, wid: i64, pid: i64, jid: i64, lang: String)
                     }
                     job_progress(&db, jid, &json!({"phase":"scan","done":i,"total":scan.len(),"pieces_in_world":total_pieces,"findings":findings.len()}));
                 }
-                let reply = crate::ai::generate_chat_format(&b, &model, &system, &[json!({"role":"user","content":piece})], false, &Map::new(), Some(&schema)).await;
+                let reply = crate::ai::generate_chat_format(&b, &model, &system, &[json!({"role":"user","content":piece})], think.on, &think.extra(&b), Some(&schema)).await;
                 scanned += 1;
                 if reply.starts_with("[AI unavailable") || reply.starts_with("[AI error") {
                     model_note = format!("Model scan stopped: {}", clean(&reply, 200));

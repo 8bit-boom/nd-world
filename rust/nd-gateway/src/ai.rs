@@ -110,7 +110,7 @@ impl Backend {
     }
 
     /// `_thinking_num_predict_override(True)`: the configured output cap plus the thinking headroom (nothing when unset or unbounded)
-    fn thinking_predict(&self) -> Map<String, Value> {
+    pub(crate) fn thinking_predict(&self) -> Map<String, Value> {
         let mut out = Map::new();
         if let Some(n) = self.options.get("num_predict").and_then(|v| v.as_i64()).filter(|n| *n > 0) {
             let headroom = std::env::var("THINKING_HEADROOM_TOKENS").ok().and_then(|v| v.parse::<i64>().ok()).unwrap_or(4096).max(0);
@@ -2033,7 +2033,7 @@ pub fn restart_chat_job(db: &rusqlite::Connection, id: i64) -> Option<()> {
     Some(())
 }
 
-/// chat_jobs' `_run_job`: the AI slot, then one generate_chat call (no Thinking); the row ends done (result) or error
+/// chat_jobs' `_run_job`: the AI slot, then one generate_chat call (Thinking only when the job's options ask for it); the row ends done (result) or error
 async fn run_chat_job(id: i64) {
     let Some(_slot) = crate::jobs::slot("chat job").await else { return };
     let Some(cfg) = crate::jobs::cfg() else { return };
@@ -2054,7 +2054,13 @@ async fn run_chat_job(id: i64) {
         None => return,
         Some(Err(e)) => vec![("status", Sql::Text("error".into())), ("error", Sql::Text(e))],
         Some(Ok((backend, model, system, messages, options))) => {
-            let text = generate_chat(&backend, &model, &system, &messages, false, &options).await;
+            // a Workbench playbook asks for thinking with `_think` (its level is `_effort`)
+            let think = options.get("_think").and_then(Value::as_bool).unwrap_or(false);
+            let mut options = options;
+            if think && !options.contains_key("num_predict") {
+                options.extend(backend.thinking_predict());
+            }
+            let text = generate_chat(&backend, &model, &system, &messages, think, &options).await;
             if text.starts_with("[AI ") || text.starts_with("[empty response") {
                 vec![("status", Sql::Text("error".into())), ("error", Sql::Text(text))]
             } else {

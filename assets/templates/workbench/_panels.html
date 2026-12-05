@@ -16,7 +16,6 @@
         <button type="button" class="new-chat-btn" id="wb-chat-rename" style="margin:0">Rename</button>
         <button type="button" class="new-chat-btn" id="wb-chat-download" style="margin:0">Download .md</button>
         <button type="button" class="new-chat-btn" id="wb-chat-delete" style="margin:0">Delete chat</button>
-        <label class="wb-chat-think"><input type="checkbox" id="wb-chat-think"> Think</label>
       </div>
       <div id="wb-chat-log" class="wb-chat-log" aria-live="polite"></div>
       <div id="wb-chat-note" class="wb-chat-note"></div>
@@ -93,6 +92,7 @@
       <textarea id="project-notes-input" rows="6" placeholder="Notes for the AI — added to every chat in this project (rules, tone, ongoing plans…)" class="wb-input"></textarea>
       <div class="wb-grid2">
         <select id="project-role-input" aria-label="Project role" class="wb-input"><option value="">Role: automatic</option><option value="lore_architect">Lore architect</option><option value="rules_analyst">Rules analyst</option><option value="continuity_editor">Continuity editor</option><option value="session_designer">Session designer</option></select>
+        <select id="project-think-input" aria-label="Default think level" class="wb-input"><option value="off">Default think: off</option><option value="low">Default think: low</option><option value="medium">Default think: medium</option><option value="high">Default think: high</option></select>
         <select id="project-write-policy-input" aria-label="Project write policy" class="wb-input"><option value="propose_only">Write policy: propose only</option><option value="draft_on_approval">Draft on approval</option><option value="auto_apply">Auto-apply (agent drafts are written at once; undo available)</option></select>
         <input id="project-goal-input" placeholder="Goal" maxlength="500" class="wb-input">
         <input id="project-scope-input" placeholder="Scope" maxlength="500" class="wb-input">
