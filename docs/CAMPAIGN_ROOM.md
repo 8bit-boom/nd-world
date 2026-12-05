@@ -12,11 +12,20 @@ unless you name a section; sections can be renamed and cards dragged between the
 click a card to open it in the viewer beside the board (up to 16 tabs); `Alt+1` ... `Alt+9` open the first nine; `Esc` hides the viewer;
 **Prepare / Run** switches layouts; sections collapse (browser-only state). The header links to the latest session.
 
-**Limits:** 1,000 pins, 16 viewer tabs, 120 search results.
+**Several campaigns:** a world can keep up to 30 campaigns, each with its own pins and its own **layout**, saved with the campaign. The switcher and the ⋯ menu
+create, rename, duplicate (notes are copied as new notes) and delete them (a world keeps at least one; deleting removes the pins, not the things).
+Layouts: **Board** (cards + viewer), **Compact links** (a name per pin; a click opens a draggable, resizable, foldable window; up to 8 at once;
+`Esc` closes the top one) and **Compact list + viewer**.
 
-**API** (all GM): `GET /api/campaign-room`, `POST /api/campaign-room/items` `{kind, ref?, section?, label?, note?}`,
-`POST …/items/<iid>`, `POST …/items/<iid>/delete`, `POST …/order` `{order:[{id, section}]}`, `GET …/search?q=&kind=` (`kind=entity:npc` narrows
-entities to a type). The same handlers answer `/api/session-room/<n>/…`. Data: table `session_room_items` (`game_session_id` 0 = the campaign).
+**In the GM Cockpit:** *Add panel → Campaign Room* shows the room as a compact window; clicking a name opens an entity or page as a Cockpit
+window of its own (an existing one is brought forward). `/campaign?c=<id>` opens a given campaign; the last one is remembered in the browser.
+
+**Limits:** 1,000 pins per campaign, 30 campaigns, 16 viewer tabs, 120 search results.
+
+**API** (all GM): `GET /api/campaign-room[/<cid>]` (no id = the world's first campaign), `POST …/<cid>/items` `{kind, ref?, section?, label?, note?}`,
+`POST …/<cid>/items/<iid>`, `POST …/<cid>/items/<iid>/delete`, `POST …/<cid>/order` `{order:[{id, section}]}`, `GET /api/campaign-room/search?q=&kind=`
+(`kind=entity:npc` narrows entities to a type), `GET|POST /api/campaign-room/campaigns` `{name, layout?}`, `POST …/campaigns/<cid>` `{name?, layout?}`,
+`POST …/campaigns/<cid>/delete`, `POST …/campaigns/<cid>/duplicate`. Data: tables `campaigns` and `session_room_items` (`game_session_id` is the campaign id).
 
 # Media tab: folders, tags and filtering
 

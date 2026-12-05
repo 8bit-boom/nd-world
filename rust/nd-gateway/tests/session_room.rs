@@ -165,7 +165,7 @@ async fn the_gm_prepares_the_campaign_room() {
     let (_, found, _) = call(
         &app,
         "GET",
-        "/api/session-room/search?q=vault",
+        "/api/campaign-room/search?q=vault",
         &gm,
         Value::Null,
     )
@@ -195,7 +195,7 @@ async fn the_gm_prepares_the_campaign_room() {
     let (_, found, _) = call(
         &app,
         "GET",
-        "/api/session-room/search?q=heist&kind=audio",
+        "/api/campaign-room/search?q=heist&kind=audio",
         &gm,
         Value::Null,
     )
@@ -392,7 +392,7 @@ async fn the_gm_prepares_the_campaign_room() {
     )
     .await;
     assert!(!titles(&room).contains(&"Ironhold Vault".to_string()));
-    assert_eq!(room["campaign"], true);
+    assert_eq!(room["campaign"]["name"], "Main campaign");
     assert_eq!(room["current_session"]["id"], 12, "the newest session is offered as a link");
 
     // with no section given, a pin lands in the section of its type
@@ -405,13 +405,34 @@ async fn the_gm_prepares_the_campaign_room() {
     assert_eq!(found["results"].as_array().unwrap().len(), 1, "{found}");
     assert_eq!(found["results"][0]["title"], "Vault Warden");
 
-    // pins that old per-session rooms held are merged into the campaign room, once
-    let db = rusqlite::Connection::open(&cfg.db_path).unwrap();
-    db.execute("INSERT INTO session_room_items (world_id, game_session_id, kind, ref, section, label, note, sort, created_at) VALUES (1, 12, 'entity', '702', 'Old', '', '', 1, 0)", []).unwrap();
-    db.execute("INSERT INTO session_room_items (world_id, game_session_id, kind, ref, section, label, note, sort, created_at) VALUES (1, 12, 'audio', '9', 'Old', '', '', 2, 0)", []).unwrap();
-    drop(db);
-    let (_, room, _) = call(&app, "GET", "/api/campaign-room", &gm, Value::Null).await;
-    let n = |k: &str, r: &str| room["items"].as_array().unwrap().iter().filter(|i| i["kind"] == k && i["ref"] == r).count();
-    assert_eq!(n("entity", "702"), 1, "already pinned: not repeated");
-    assert_eq!(n("audio", "9"), 1, "moved in");
+    // several campaigns: each has its own room and layout
+    let (status, made, _) = call(&app, "POST", "/api/campaign-room/campaigns", &gm, json!({"name": "Second arc", "layout": "compact"})).await;
+    assert_eq!(status, StatusCode::OK, "{made}");
+    let second = made["created"].as_i64().unwrap();
+    assert_eq!((made["campaign"]["layout"].as_str(), made["items"].as_array().unwrap().len()), (Some("compact"), 0));
+    let (status, _, _) = call(&app, "POST", "/api/campaign-room/campaigns", &gm, json!({"name": "  "})).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    let (_, room, _) = call(&app, "POST", &format!("/api/campaign-room/{second}/items"), &gm, json!({"kind": "entity", "ref": "701"})).await;
+    assert_eq!(room["items"].as_array().unwrap().len(), 1, "the same location may be pinned in another campaign");
+    let (_, main, _) = call(&app, "GET", "/api/campaign-room", &gm, Value::Null).await;
+    assert!(main["items"].as_array().unwrap().iter().filter(|i| i["ref"] == "701").count() == 1);
+    assert_eq!(main["campaigns"].as_array().unwrap().len(), 2);
+    let (_, room, _) = call(&app, "POST", &format!("/api/campaign-room/campaigns/{second}"), &gm, json!({"name": "Arc two", "layout": "focus"})).await;
+    assert_eq!((room["campaign"]["name"].as_str(), room["campaign"]["layout"].as_str()), (Some("Arc two"), Some("focus")));
+    let (status, _, _) = call(&app, "POST", &format!("/api/campaign-room/campaigns/{second}"), &gm, json!({"layout": "nonsense"})).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    let (_, dup, _) = call(&app, "POST", &format!("/api/campaign-room/campaigns/{second}/duplicate"), &gm, json!({})).await;
+    assert_eq!((dup["campaign"]["name"].as_str(), dup["items"].as_array().unwrap().len()), (Some("Arc two (copy)"), 1));
+    let copy = dup["created"].as_i64().unwrap();
+    let (_, after, _) = call(&app, "POST", &format!("/api/campaign-room/campaigns/{copy}/delete"), &gm, json!({})).await;
+    assert_eq!(after["campaigns"].as_array().unwrap().len(), 2, "deleted");
+    let (status, _, _) = call(&app, "GET", &format!("/api/campaign-room/{copy}"), &gm, Value::Null).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    let (status, _, _) = call(&app, "POST", "/api/campaign-room/campaigns", &player, json!({"name": "Sneaky"})).await;
+    assert!(matches!(status, StatusCode::FORBIDDEN | StatusCode::UNAUTHORIZED));
+    let (_, list, _) = call(&app, "GET", "/api/campaign-room/campaigns", &gm, Value::Null).await;
+    let first = list["campaigns"][0]["id"].as_i64().unwrap();
+    let (_, _, _) = call(&app, "POST", &format!("/api/campaign-room/campaigns/{second}/delete"), &gm, json!({})).await;
+    let (status, _, _) = call(&app, "POST", &format!("/api/campaign-room/campaigns/{first}/delete"), &gm, json!({})).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "the last campaign stays");
 }

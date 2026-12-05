@@ -637,14 +637,32 @@ pub(crate) fn ensure_session_room(db: &rusqlite::Connection) -> Result<bool, Str
         );
         CREATE INDEX IF NOT EXISTS ix_session_room_items_session ON session_room_items(game_session_id, section, sort);",
     ).map_err(|e| e.to_string())?;
-    // The rooms of single sessions became one Campaign Room (game_session_id 0): what a session had pinned is moved there, a thing pinned in
-    // several sessions once (notes always stay).
+    // Several campaigns per world: `session_room_items.game_session_id` is now a campaign id (campaigns.id). When the campaigns table is made, the
+    // older per-session rooms are first merged into one (a thing pinned in several sessions once; notes always stay), and every world's pins become
+    // its "Main campaign".
+    let had_campaigns: i64 = db
+        .query_row("SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name = 'campaigns'", [], |r| r.get(0))
+        .map_err(|e| e.to_string())?;
     db.execute_batch(
-        "DELETE FROM session_room_items WHERE game_session_id > 0 AND kind <> 'note' AND (
-            EXISTS (SELECT 1 FROM session_room_items c WHERE c.game_session_id = 0 AND c.world_id = session_room_items.world_id AND c.kind = session_room_items.kind AND c.ref = session_room_items.ref)
-            OR id > (SELECT MIN(o.id) FROM session_room_items o WHERE o.game_session_id > 0 AND o.world_id = session_room_items.world_id AND o.kind = session_room_items.kind AND o.ref = session_room_items.ref));
-         UPDATE session_room_items SET game_session_id = 0, sort = sort + 100000 + id WHERE game_session_id > 0;",
+        "CREATE TABLE IF NOT EXISTS campaigns (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            world_id INTEGER NOT NULL,
+            name TEXT NOT NULL DEFAULT 'Main campaign',
+            layout TEXT NOT NULL DEFAULT 'board',
+            created_at INTEGER NOT NULL DEFAULT 0
+        );
+        CREATE INDEX IF NOT EXISTS ix_campaigns_world ON campaigns(world_id);",
     ).map_err(|e| e.to_string())?;
+    if had_campaigns == 0 {
+        db.execute_batch(
+            "DELETE FROM session_room_items WHERE game_session_id > 0 AND kind <> 'note' AND (
+                EXISTS (SELECT 1 FROM session_room_items c WHERE c.game_session_id = 0 AND c.world_id = session_room_items.world_id AND c.kind = session_room_items.kind AND c.ref = session_room_items.ref)
+                OR id > (SELECT MIN(o.id) FROM session_room_items o WHERE o.game_session_id > 0 AND o.world_id = session_room_items.world_id AND o.kind = session_room_items.kind AND o.ref = session_room_items.ref));
+             UPDATE session_room_items SET game_session_id = 0, sort = sort + 100000 + id WHERE game_session_id > 0;
+             INSERT INTO campaigns (world_id, name, layout, created_at) SELECT DISTINCT world_id, 'Main campaign', 'board', 0 FROM session_room_items;
+             UPDATE session_room_items SET game_session_id = (SELECT MIN(c.id) FROM campaigns c WHERE c.world_id = session_room_items.world_id);",
+        ).map_err(|e| e.to_string())?;
+    }
     Ok(before == 0)
 }
 

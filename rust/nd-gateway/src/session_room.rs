@@ -48,8 +48,12 @@ enum Route {
     Update(i64, i64),
     Delete(i64, i64),
     Order(i64),
-    CopyFrom(i64),
     Search,
+    Campaigns,
+    CampaignNew,
+    CampaignEdit(i64),
+    CampaignDelete(i64),
+    CampaignDup(i64),
 }
 
 fn parse_route(method: &Method, path: &str) -> Option<Route> {
@@ -62,25 +66,29 @@ fn parse_route(method: &Method, path: &str) -> Option<Route> {
     if matches!(path, "/room" | "/sessions/room") && method == Method::GET {
         return Some(Route::Current);
     }
-    // `/api/campaign-room/...` is the campaign's room (room 0); `/api/session-room/<n>/...` is kept for the same handlers
-    let (rest, campaign) = if let Some(r) = path.strip_prefix("/api/campaign-room") {
-        (r.trim_start_matches('/'), true)
-    } else {
-        (path.strip_prefix("/api/session-room/")?, false)
-    };
+    // `/api/campaign-room[/<campaign>]/...`: no campaign id means the world's first campaign (room 0 stands for it until it is resolved)
+    let rest = path.strip_prefix("/api/campaign-room")?;
+    let rest = rest.trim_start_matches('/');
     let mut parts: Vec<&str> = if rest.is_empty() { vec![] } else { rest.split('/').collect() };
-    if campaign && parts.first() != Some(&"search") {
+    match (method.as_str(), parts.as_slice()) {
+        ("GET", ["search"]) => return Some(Route::Search),
+        ("GET", ["campaigns"]) => return Some(Route::Campaigns),
+        ("POST", ["campaigns"]) => return Some(Route::CampaignNew),
+        ("POST", ["campaigns", c]) => return Some(Route::CampaignEdit(num(c)?)),
+        ("POST", ["campaigns", c, "delete"]) => return Some(Route::CampaignDelete(num(c)?)),
+        ("POST", ["campaigns", c, "duplicate"]) => return Some(Route::CampaignDup(num(c)?)),
+        _ => {}
+    }
+    if parts.first().map_or(true, |f| !f.bytes().all(|b| b.is_ascii_digit())) {
         parts.insert(0, "0");
     }
-    let num = |s: &str| -> Option<i64> { if s == "0" && campaign { Some(0) } else { num(s) } };
+    let num = |s: &str| -> Option<i64> { if s == "0" { Some(0) } else { num(s) } };
     match (method.as_str(), parts.as_slice()) {
-        ("GET", ["search"]) => Some(Route::Search),
         ("GET", [sid]) => Some(Route::Room(num(sid)?)),
         ("POST", [sid, "items"]) => Some(Route::Add(num(sid)?)),
         ("POST", [sid, "items", iid]) => Some(Route::Update(num(sid)?, num(iid)?)),
         ("POST", [sid, "items", iid, "delete"]) => Some(Route::Delete(num(sid)?, num(iid)?)),
         ("POST", [sid, "order"]) => Some(Route::Order(num(sid)?)),
-        ("POST", [sid, "copy-from"]) => Some(Route::CopyFrom(num(sid)?)),
         _ => None,
     }
 }
@@ -315,30 +323,41 @@ fn resolve(db: &Connection, cfg: &Config, wid: i64, world_slug: &str, it: &Item)
     Value::Object(v)
 }
 
-fn session_row(db: &Connection, wid: i64, sid: i64) -> Option<Value> {
-    if sid == 0 {
-        return Some(json!({"id": 0, "title": "Campaign", "num": null, "date": null}));
+const LAYOUTS: [&str; 3] = ["board", "compact", "focus"];
+const MAX_CAMPAIGNS: i64 = 30;
+
+/// A campaign of this world: `{id, name, layout}`.
+fn campaign_row(db: &Connection, wid: i64, cid: i64) -> Option<Value> {
+    db.query_row("SELECT id, name, layout FROM campaigns WHERE id = ?1 AND world_id = ?2", params![cid, wid],
+        |r| Ok(json!({"id": r.get::<_, i64>(0)?, "name": r.get::<_, String>(1)?, "layout": r.get::<_, String>(2)?}))).optional().ok().flatten()
+}
+
+/// The world's first campaign (made on the spot for a world with none): what an address without a campaign means.
+fn default_campaign(db: &Connection, wid: i64) -> i64 {
+    if let Ok(Some(id)) = db.query_row("SELECT MIN(id) FROM campaigns WHERE world_id = ?1", [wid], |r| r.get::<_, Option<i64>>(0)) {
+        return id;
     }
-    db.query_row("SELECT id, title, session_num, session_date FROM game_sessions WHERE id = ?1 AND world_id = ?2", params![sid, wid],
-        |r| Ok(json!({"id": r.get::<_, i64>(0)?, "title": r.get::<_, String>(1)?, "num": r.get::<_, Option<i64>>(2)?, "date": r.get::<_, Option<String>>(3)?}))).optional().ok().flatten()
+    let _ = db.execute("INSERT INTO campaigns (world_id, name, layout, created_at) VALUES (?1, 'Main campaign', 'board', ?2)", params![wid, now_secs()]);
+    db.last_insert_rowid()
+}
+
+fn campaigns_of(db: &Connection, wid: i64) -> Vec<Value> {
+    db.prepare("SELECT c.id, c.name, c.layout, (SELECT COUNT(*) FROM session_room_items i WHERE i.game_session_id = c.id) FROM campaigns c WHERE c.world_id = ?1 ORDER BY c.id")
+        .and_then(|mut st| st.query_map([wid], |r| Ok(json!({"id": r.get::<_, i64>(0)?, "name": r.get::<_, String>(1)?, "layout": r.get::<_, String>(2)?, "items": r.get::<_, i64>(3)?}))).map(|r| r.flatten().collect()))
+        .unwrap_or_default()
 }
 
 fn room_json(db: &Connection, cfg: &Config, wid: i64, sid: i64) -> Option<Value> {
-    let session = session_row(db, wid, sid)?;
+    let campaign = campaign_row(db, wid, sid)?;
     let slug: String = db
         .query_row("SELECT slug FROM worlds WHERE id = ?1", [wid], |r| r.get(0))
-        .unwrap_or_default();
-    let sessions: Vec<Value> = db.prepare("SELECT id, title, session_num, session_date FROM game_sessions WHERE world_id = ?1 ORDER BY COALESCE(session_num, 0) DESC, id DESC LIMIT 200")
-        .and_then(|mut st| st.query_map([wid], |r| Ok(json!({"id": r.get::<_, i64>(0)?, "title": r.get::<_, String>(1)?, "num": r.get::<_, Option<i64>>(2)?, "date": r.get::<_, Option<String>>(3)?}))).map(|r| r.flatten().collect()))
         .unwrap_or_default();
     let items: Vec<Value> = items_of(db, sid)
         .iter()
         .map(|i| resolve(db, cfg, wid, &slug, i))
         .collect();
-    Some(
-        json!({"ok": true, "session": session, "sessions": sessions, "items": items, "kinds": KINDS, "world": slug, "campaign": sid == 0,
-            "current_session": current_session(db, wid).and_then(|c| session_row(db, wid, c))}),
-    )
+    Some(json!({"ok": true, "campaign": campaign, "campaigns": campaigns_of(db, wid), "layouts": LAYOUTS, "items": items, "kinds": KINDS, "world": slug,
+        "current_session": current_session(db, wid).and_then(|c| db.query_row("SELECT id, title, session_num FROM game_sessions WHERE id = ?1", [c], |r| Ok(json!({"id": r.get::<_, i64>(0)?, "title": r.get::<_, String>(1)?, "num": r.get::<_, Option<i64>>(2)?}))).optional().ok().flatten())}))
 }
 
 /// A new pin goes to the end of the room (the page groups by section, so it lands at the end of its own section).
@@ -566,13 +585,93 @@ fn blocking(
     let ok_room = |sid: i64| -> Response<Body> {
         match room_json(&db, cfg, wid, sid) {
             Some(v) => reply(StatusCode::OK, &v),
-            None => detail(StatusCode::NOT_FOUND, "No such session in this world"),
+            None => detail(StatusCode::NOT_FOUND, "No such campaign in this world"),
         }
     };
-    let not_found = || detail(StatusCode::NOT_FOUND, "No such session in this world");
+    let not_found = || detail(StatusCode::NOT_FOUND, "No such campaign in this world");
+    let dflt = default_campaign(&db, wid);
+    let route = match route {
+        Route::Room(0) => Route::Room(dflt),
+        Route::Add(0) => Route::Add(dflt),
+        Route::Update(0, i) => Route::Update(dflt, i),
+        Route::Delete(0, i) => Route::Delete(dflt, i),
+        Route::Order(0) => Route::Order(dflt),
+        other => other,
+    };
     match route {
+        Route::Campaigns => reply(StatusCode::OK, &json!({"ok": true, "campaigns": campaigns_of(&db, wid)})),
+        Route::CampaignNew => {
+            let name = clean(text("name").unwrap_or(""), 80);
+            if name.is_empty() {
+                return detail(StatusCode::BAD_REQUEST, "Give the campaign a name");
+            }
+            let n: i64 = db.query_row("SELECT COUNT(*) FROM campaigns WHERE world_id = ?1", [wid], |r| r.get(0)).unwrap_or(0);
+            if n >= MAX_CAMPAIGNS {
+                return detail(StatusCode::BAD_REQUEST, "That is the most campaigns a world can have (30)");
+            }
+            let layout = text("layout").filter(|l| LAYOUTS.contains(l)).unwrap_or("board");
+            if db.execute("INSERT INTO campaigns (world_id, name, layout, created_at) VALUES (?1, ?2, ?3, ?4)", params![wid, name, layout, now_secs()]).is_err() {
+                return detail(StatusCode::INTERNAL_SERVER_ERROR, "Could not save");
+            }
+            let id = db.last_insert_rowid();
+            let mut v = room_json(&db, cfg, wid, id).unwrap_or(Value::Null);
+            v["created"] = json!(id);
+            reply(StatusCode::OK, &v)
+        }
+        Route::CampaignEdit(cid) => {
+            if campaign_row(&db, wid, cid).is_none() {
+                return not_found();
+            }
+            if let Some(n) = text("name") {
+                let n = clean(n, 80);
+                if n.is_empty() {
+                    return detail(StatusCode::BAD_REQUEST, "Give the campaign a name");
+                }
+                let _ = db.execute("UPDATE campaigns SET name = ?1 WHERE id = ?2", params![n, cid]);
+            }
+            if let Some(l) = text("layout") {
+                if !LAYOUTS.contains(&l) {
+                    return detail(StatusCode::BAD_REQUEST, "Unknown layout");
+                }
+                let _ = db.execute("UPDATE campaigns SET layout = ?1 WHERE id = ?2", params![l, cid]);
+            }
+            ok_room(cid)
+        }
+        Route::CampaignDelete(cid) => {
+            if campaign_row(&db, wid, cid).is_none() {
+                return not_found();
+            }
+            let n: i64 = db.query_row("SELECT COUNT(*) FROM campaigns WHERE world_id = ?1", [wid], |r| r.get(0)).unwrap_or(0);
+            if n <= 1 {
+                return detail(StatusCode::BAD_REQUEST, "A world keeps at least one campaign");
+            }
+            let _ = db.execute("DELETE FROM session_room_items WHERE game_session_id = ?1 AND world_id = ?2", params![cid, wid]);
+            let _ = db.execute("DELETE FROM campaigns WHERE id = ?1 AND world_id = ?2", params![cid, wid]);
+            ok_room(default_campaign(&db, wid))
+        }
+        Route::CampaignDup(cid) => {
+            let Some(src) = campaign_row(&db, wid, cid) else { return not_found() };
+            let n: i64 = db.query_row("SELECT COUNT(*) FROM campaigns WHERE world_id = ?1", [wid], |r| r.get(0)).unwrap_or(0);
+            if n >= MAX_CAMPAIGNS {
+                return detail(StatusCode::BAD_REQUEST, "That is the most campaigns a world can have (30)");
+            }
+            let name = clean(&format!("{} (copy)", src["name"].as_str().unwrap_or("Campaign")), 80);
+            let layout = src["layout"].as_str().unwrap_or("board").to_string();
+            let _ = db.execute("INSERT INTO campaigns (world_id, name, layout, created_at) VALUES (?1, ?2, ?3, ?4)", params![wid, name, layout, now_secs()]);
+            let new = db.last_insert_rowid();
+            for (k, it) in items_of(&db, cid).into_iter().enumerate() {
+                // a note is copied as a new note (a note is never the same note), anything else points at the same thing
+                let reference = if it.kind == "note" { format!("n{}", now_secs() * 1000 + k as i64) } else { it.reference.clone() };
+                let _ = db.execute("INSERT INTO session_room_items (world_id, game_session_id, kind, ref, section, label, note, sort, created_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+                    params![wid, new, it.kind, reference, it.section, it.label, it.note, it.sort, now_secs()]);
+            }
+            let mut v = room_json(&db, cfg, wid, new).unwrap_or(Value::Null);
+            v["created"] = json!(new);
+            reply(StatusCode::OK, &v)
+        }
         Route::Current => {
             let to = "/campaign".to_string();
+            let _ = dflt;
             Response::builder()
                 .status(StatusCode::SEE_OTHER)
                 .header(header::LOCATION, to)
@@ -604,7 +703,7 @@ fn blocking(
             reply(StatusCode::OK, &json!({"ok": true, "results": results}))
         }
         Route::Add(sid) => {
-            if session_row(&db, wid, sid).is_none() {
+            if campaign_row(&db, wid, sid).is_none() {
                 return not_found();
             }
             let kind = text("kind").unwrap_or("");
@@ -720,7 +819,7 @@ fn blocking(
             ok_room(sid)
         }
         Route::Order(sid) => {
-            if session_row(&db, wid, sid).is_none() {
+            if campaign_row(&db, wid, sid).is_none() {
                 return not_found();
             }
             let Some(Value::Array(order)) = input.get("order") else {
@@ -767,31 +866,6 @@ fn blocking(
                 let _ = db.execute("UPDATE session_room_items SET section = ?1, sort = ?2 WHERE id = ?3 AND game_session_id = ?4 AND world_id = ?5", params![section, n as i64 + 1, id, sid, wid]);
             }
             ok_room(sid)
-        }
-        Route::CopyFrom(sid) => {
-            let from = input.get("from").and_then(Value::as_i64).unwrap_or(0);
-            if session_row(&db, wid, sid).is_none() || session_row(&db, wid, from).is_none() {
-                return not_found();
-            }
-            let mut copied = 0;
-            for it in items_of(&db, from) {
-                if it.kind != "note" && db.query_row("SELECT 1 FROM session_room_items WHERE game_session_id = ?1 AND kind = ?2 AND ref = ?3", params![sid, it.kind, it.reference], |_| Ok(())).is_ok() {
-                    continue;
-                }
-                let sort = next_sort(&db, sid);
-                let reference = if it.kind == "note" {
-                    format!("n{}", now_secs() * 1000 + copied)
-                } else {
-                    it.reference.clone()
-                };
-                if db.execute("INSERT INTO session_room_items (world_id, game_session_id, kind, ref, section, label, note, sort, created_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
-                    params![wid, sid, it.kind, reference, it.section, it.label, it.note, sort, now_secs()]).is_ok() {
-                    copied += 1;
-                }
-            }
-            let mut v = room_json(&db, cfg, wid, sid).unwrap_or(Value::Null);
-            v["copied"] = json!(copied);
-            reply(StatusCode::OK, &v)
         }
     }
 }

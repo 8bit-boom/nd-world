@@ -16771,8 +16771,8 @@ fn re_space(ch: char) -> bool {
 }
 
 fn cockpit_panels(raw: Option<&Value>) -> Option<Vec<Value>> {
-    const TYPES: [&str; 20] = ["map", "wmap", "dice", "party", "quests", "entity", "ecard", "notes", "ai", "ai_chat", "combat", "tables", "calendar",
-        "gallery", "audio", "video", "imagestudio", "find", "timer", "page"];
+    const TYPES: [&str; 21] = ["map", "wmap", "dice", "party", "quests", "entity", "ecard", "notes", "ai", "ai_chat", "combat", "tables", "calendar",
+        "gallery", "audio", "video", "imagestudio", "find", "timer", "page", "campaign"];
     let list = raw?.as_array()?;
     if list.len() > 24 {
         return None;

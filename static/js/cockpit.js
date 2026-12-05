@@ -183,6 +183,19 @@
     return path + glue + 'embed=1&w=' + encodeURIComponent(CK_WORLD);
   }
   // A "Page" window shows one page of this app: an absolute path on this site (one leading slash, no scheme, no spaces).
+  // The Campaign Room window asks the cockpit to open what you click in it (an entity, a map, a quest ...) as a window of its own.
+  window.addEventListener('message', function (ev) {
+    if (ev.origin !== location.origin || !ev.data || ev.data.nd !== 'campaign-open') return;
+    const d = ev.data;
+    const title = String(d.title || '').slice(0, 120);
+    if (d.kind === 'entity' && /^\d+$/.test(String(d.ref || ''))) {
+      const have = panels.filter(function (q) { return q.type === 'entity' && q.ref === String(d.ref); })[0];
+      if (have) { showPanel(have); raiseWin(have); } else addPanel('entity', String(d.ref), title);
+    } else if (validPagePath(d.url)) {
+      const have = panels.filter(function (q) { return q.type === 'page' && q.ref === d.url; })[0];
+      if (have) { showPanel(have); raiseWin(have); } else addPanel('page', d.url, title);
+    }
+  });
   function validPagePath(ref) { return typeof ref === 'string' && /^\/(?!\/)[^\s\\]{0,119}$/.test(ref); }
   function clone(v) { return JSON.parse(JSON.stringify(v)); }
   // Panel ids are "p<seq>"; restore seq from the saved ids' numeric part.
@@ -575,6 +588,7 @@
       case 'imagestudio': return '/imagestudio';
       case 'calendar': return '/calendar';
       case 'combat': return p.ref ? '/combat/' + ref : null;
+      case 'campaign': return '/campaign?cockpit=1' + (/^\d+$/.test(p.ref || '') ? '&c=' + p.ref : '');
       case 'page': return validPagePath(p.ref) ? p.ref : null;     // a saved layout is data, not trusted code: only a path on this site
       default: return null;
     }

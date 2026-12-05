@@ -4,6 +4,13 @@
 <div id="sr-wrap" data-session="0">
   <header id="sr-head">
     <h1 id="sr-title">🗝 Campaign Room</h1>
+    <select id="sr-campaign" aria-label="Campaign" title="Switch campaign"></select>
+    <button type="button" class="sr-btn" id="sr-camp-menu" aria-haspopup="menu" title="New, rename, duplicate or delete a campaign">⋯</button>
+    <select id="sr-layout" aria-label="Layout" title="How this campaign's room is laid out (saved with the campaign)">
+      <option value="board">▦ Board — cards + viewer</option>
+      <option value="compact">▤ Compact links — click opens windows</option>
+      <option value="focus">▥ Compact list + viewer</option>
+    </select>
     <div id="sr-add" role="search">
       <input type="search" id="sr-q" placeholder="Add anything…   ( / )" autocomplete="off" aria-label="Find something to add to the room" aria-controls="sr-results">
       <select id="sr-kind" aria-label="Filter search by kind">
@@ -37,6 +44,7 @@
     <button type="button" class="sr-btn" id="sr-dock-toggle" aria-pressed="true" title="Show or hide the viewer (Esc)">▥ Viewer</button>
   </header>
   <div id="sr-status" aria-live="polite"></div>
+<div id="sr-wins"></div>
   <div id="sr-main">
     <div id="sr-board" aria-label="Pinned for this campaign"></div>
     <aside id="sr-dock" aria-label="Viewer">
@@ -125,6 +133,32 @@
 #sr-wrap.sr-run #sr-head { position: sticky; top: .25rem; z-index: 20; padding: .35rem; background: var(--bg); border: 1px solid var(--border); border-radius: 7px; }
 #sr-wrap.sr-run .sr-card { min-height: 72px; }
 #sr-wrap.sr-run .sr-n { max-height: 3.6em; }
+.sr-campmenu { position: fixed; z-index: 70; background: var(--bg2); border: 1px solid var(--neon); border-radius: 6px; padding: .25rem; display: flex; flex-direction: column; min-width: 11rem; box-shadow: 0 8px 28px rgba(0,0,0,.55); }
+.sr-campmenu button { background: none; border: 0; color: var(--text); text-align: left; padding: .45rem .6rem; border-radius: 4px; cursor: pointer; font-size: .85rem; }
+.sr-campmenu button:hover { background: var(--bg3); }
+/* compact layouts: the cards shrink to links with the names */
+.sr-compact .sr-sec { padding: .35rem .5rem .45rem; }
+.sr-compact .sr-sec h2 { margin-bottom: .25rem; }
+.sr-compact .sr-cards { display: flex; flex-wrap: wrap; gap: .3rem; min-height: 1.6rem; }
+.sr-compact .sr-card { flex-direction: row; align-items: center; gap: .3rem; padding: .22rem .55rem; border-radius: 99px; }
+.sr-compact .sr-card .sr-t { font-size: .82rem; font-weight: 500; }
+.sr-compact .sr-card .sr-s, .sr-compact .sr-card .sr-n, .sr-compact .sr-card .sr-num { display: none; }
+.sr-compact .sr-card .sr-k { position: static; display: none; margin-left: .2rem; }
+.sr-compact .sr-card:hover .sr-k, .sr-compact .sr-card:focus-within .sr-k { display: flex; }
+#sr-main.sr-l-compact { grid-template-columns: 1fr; }
+#sr-main.sr-l-compact #sr-dock { display: none; }
+#sr-main.sr-l-focus { grid-template-columns: minmax(200px, 2fr) minmax(0, 7fr); }
+#sr-main.sr-l-focus .sr-cards { flex-direction: column; flex-wrap: nowrap; }
+#sr-main.sr-l-focus .sr-card { border-radius: 6px; }
+#sr-wins .sr-win { position: fixed; z-index: 50; display: flex; flex-direction: column; min-width: 260px; min-height: 160px; max-width: 98vw; max-height: 96vh; resize: both; overflow: hidden; background: var(--bg2); border: 1px solid var(--neon); border-radius: 8px; box-shadow: 0 10px 34px rgba(0,0,0,.6); }
+#sr-wins .sr-win.sr-min { height: auto !important; min-height: 0; resize: none; }
+#sr-wins .sr-win.sr-min .sr-win-body { display: none; }
+.sr-win-head { display: flex; align-items: center; gap: .3rem; padding: .3rem .4rem; background: var(--bg3); border-bottom: 1px solid var(--border); cursor: move; touch-action: none; user-select: none; }
+.sr-win-head strong { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: .82rem; }
+.sr-win-head button, .sr-win-head a { background: var(--bg2); border: 1px solid var(--border); color: var(--text); border-radius: 4px; padding: 0 .4rem; cursor: pointer; text-decoration: none; font-size: .78rem; line-height: 1.5; }
+.sr-win-body { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; overflow: auto; }
+.sr-win-body iframe { flex: 1 1 auto; width: 100%; border: 0; background: var(--bg); }
+@media (max-width: 720px) { #sr-wins .sr-win { left: .4rem !important; right: .4rem; top: 3rem !important; width: auto !important; height: 70vh !important; resize: none; } .sr-win-head button, .sr-win-head a { min-height: 40px; min-width: 40px; } }
 </style>
 <script src="/static/js/session-room.js?v={{ asset_v('js/session-room.js') }}"></script>
 {% endblock %}
