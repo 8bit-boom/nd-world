@@ -630,19 +630,12 @@ pub fn rules_page(pages: &Pages, cfg: &Config, uri: &Uri, headers: &HeaderMap) -
 /// `GET /sessions/<id>` (app/routers/sessions.py `session_detail`): the session page - its party, linked combats, featured entities and
 /// characters, the party's characters, the session's own facts (GM-only ones for a GM only) with their tag cloud, prep, loot, and the
 /// gallery picker for a GM
-/// `GET /sessions/<id>/room`: the Session Room, a shell the page fills from `/api/session-room/<id>` (GM only).
-fn session_room_page(pages: &Pages, db: &Connection, mut p: PageCtx, id: i64, headers: &HeaderMap) -> Option<Response<Body>> {
+/// `GET /sessions/<id>/room`: the per-session rooms became the one Campaign Room (`/campaign`), so this goes there (GM only).
+fn session_room_page(_pages: &Pages, _db: &Connection, p: PageCtx, _id: i64, _headers: &HeaderMap) -> Option<Response<Body>> {
     if !p.is_gm {
         return Some(refusal(404));
     }
-    let wid = p.world.as_ref().and_then(|w| w.get("id")).and_then(|v| v.as_i64())?;
-    let Some(gs) = row(db, "SELECT id, title, session_num, session_date, world_id FROM game_sessions WHERE id = ?1", id) else { return Some(refusal(404)) };
-    if gs.get("world_id").and_then(|v| v.as_i64()) != Some(wid) {
-        return Some(refusal(404));
-    }
-    let _ = crate::startup::ensure_session_room(db);
-    p.ctx.insert("gsession".into(), Value::Object(gs));
-    render_with(pages, "sessions/room.html", p.ctx, headers)
+    Some(Response::builder().status(303).header("location", "/campaign").body(Body::empty()).ok()?)
 }
 
 fn session_detail(pages: &Pages, db: &Connection, mut p: PageCtx, id: i64, headers: &HeaderMap) -> Option<Response<Body>> {

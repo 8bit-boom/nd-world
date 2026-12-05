@@ -52,7 +52,7 @@ fn titles(v: &Value) -> Vec<String> {
 }
 
 #[tokio::test]
-async fn the_gm_prepares_a_session_room() {
+async fn the_gm_prepares_the_campaign_room() {
     let dir = tempfile::tempdir().unwrap();
     let repo = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     std::env::set_var("ND_PYTHON_FREE", "1");
@@ -137,31 +137,29 @@ async fn the_gm_prepares_a_session_room() {
     );
 
     // nobody but the GM
-    let (status, _, _) = call(&app, "GET", "/api/session-room/12", &player, Value::Null).await;
+    let (status, _, _) = call(&app, "GET", "/api/campaign-room", &player, Value::Null).await;
     assert!(
         matches!(status, StatusCode::FORBIDDEN | StatusCode::UNAUTHORIZED),
         "{status}"
     );
-    let (status, _, _) = call(&app, "GET", "/sessions/12/room", &player, Value::Null).await;
-    assert!(
-        !status.is_success(),
-        "players do not get the page: {status}"
-    );
-
-    // /room goes to the newest session's room
+    // /room goes to the campaign room, as do the old per-session addresses
     let (status, _, location) = call(&app, "GET", "/room", &gm, Value::Null).await;
     assert_eq!(status, StatusCode::SEE_OTHER);
-    assert_eq!(location.as_deref(), Some("/sessions/12/room"));
+    assert_eq!(location.as_deref(), Some("/campaign"));
+    let (status, _, location) = call(&app, "GET", "/sessions/12/room", &gm, Value::Null).await;
+    assert_eq!(status, StatusCode::SEE_OTHER);
+    assert_eq!(location.as_deref(), Some("/campaign"));
 
     // the page is a shell the script fills
-    let (status, page, _) = call(&app, "GET", "/sessions/12/room", &gm, Value::Null).await;
+    let (status, page, _) = call(&app, "GET", "/campaign", &gm, Value::Null).await;
     assert_eq!(status, StatusCode::OK, "{page}");
     assert!(
         page.as_str().unwrap().contains("id=\"sr-board\"")
             && page.as_str().unwrap().contains("session-room.js")
+            && page.as_str().unwrap().contains("Campaign Room")
     );
-    let (status, _, _) = call(&app, "GET", "/sessions/999/room", &gm, Value::Null).await;
-    assert_eq!(status, StatusCode::NOT_FOUND);
+    let (status, _, _) = call(&app, "GET", "/campaign", &player, Value::Null).await;
+    assert!(!status.is_success(), "players do not get the page: {status}");
 
     // finding things
     let (_, found, _) = call(
@@ -208,7 +206,7 @@ async fn the_gm_prepares_a_session_room() {
     let (status, room, _) = call(
         &app,
         "POST",
-        "/api/session-room/11/items",
+        "/api/campaign-room/items",
         &gm,
         json!({"kind": "entity", "ref": "701", "section": "Opening"}),
     )
@@ -225,7 +223,7 @@ async fn the_gm_prepares_a_session_room() {
     let (status, _, _) = call(
         &app,
         "POST",
-        "/api/session-room/11/items",
+        "/api/campaign-room/items",
         &gm,
         json!({"kind": "entity", "ref": "701"}),
     )
@@ -234,7 +232,7 @@ async fn the_gm_prepares_a_session_room() {
     let (status, _, _) = call(
         &app,
         "POST",
-        "/api/session-room/11/items",
+        "/api/campaign-room/items",
         &gm,
         json!({"kind": "entity", "ref": "99999"}),
     )
@@ -243,7 +241,7 @@ async fn the_gm_prepares_a_session_room() {
     let (status, _, _) = call(
         &app,
         "POST",
-        "/api/session-room/11/items",
+        "/api/campaign-room/items",
         &gm,
         json!({"kind": "nonsense", "ref": "1"}),
     )
@@ -253,7 +251,7 @@ async fn the_gm_prepares_a_session_room() {
         let (status, _, _) = call(
             &app,
             "POST",
-            "/api/session-room/11/items",
+            "/api/campaign-room/items",
             &gm,
             json!({"kind": "link", "ref": bad}),
         )
@@ -263,7 +261,7 @@ async fn the_gm_prepares_a_session_room() {
     let (_, room, _) = call(
         &app,
         "POST",
-        "/api/session-room/11/items",
+        "/api/campaign-room/items",
         &gm,
         json!({"kind": "audio", "ref": "9", "section": "Opening"}),
     )
@@ -272,7 +270,7 @@ async fn the_gm_prepares_a_session_room() {
     call(
         &app,
         "POST",
-        "/api/session-room/11/items",
+        "/api/campaign-room/items",
         &gm,
         json!({"kind": "quest", "ref": "5", "section": "Scenes"}),
     )
@@ -280,7 +278,7 @@ async fn the_gm_prepares_a_session_room() {
     call(
         &app,
         "POST",
-        "/api/session-room/11/items",
+        "/api/campaign-room/items",
         &gm,
         json!({"kind": "schematic", "ref": "vault-floor", "section": "Scenes"}),
     )
@@ -288,7 +286,7 @@ async fn the_gm_prepares_a_session_room() {
     let (_, room, _) = call(
         &app,
         "POST",
-        "/api/session-room/11/items",
+        "/api/campaign-room/items",
         &gm,
         json!({"kind": "link", "ref": "/tables/12", "label": "Loot table"}),
     )
@@ -297,7 +295,7 @@ async fn the_gm_prepares_a_session_room() {
     let (_, room, _) = call(
         &app,
         "POST",
-        "/api/session-room/11/items",
+        "/api/campaign-room/items",
         &gm,
         json!({"kind": "note", "label": "Remember", "note": "The warden is bribed."}),
     )
@@ -320,7 +318,7 @@ async fn the_gm_prepares_a_session_room() {
     let (_, room, _) = call(
         &app,
         "POST",
-        &format!("/api/session-room/11/items/{note}"),
+        &format!("/api/campaign-room/items/{note}"),
         &gm,
         json!({"section": "Scenes", "label": "Key fact"}),
     )
@@ -349,7 +347,7 @@ async fn the_gm_prepares_a_session_room() {
     let (_, room, _) = call(
         &app,
         "POST",
-        "/api/session-room/11/order",
+        "/api/campaign-room/order",
         &gm,
         json!({"order": reversed}),
     )
@@ -365,7 +363,7 @@ async fn the_gm_prepares_a_session_room() {
     let (status, _, _) = call(
         &app,
         "POST",
-        "/api/session-room/11/order",
+        "/api/campaign-room/order",
         &gm,
         json!({"order": [{"id": 999999, "section": "All"}]}),
     )
@@ -377,58 +375,43 @@ async fn the_gm_prepares_a_session_room() {
         .unwrap()
         .execute("DELETE FROM quests WHERE id = 5", [])
         .unwrap();
-    let (_, room, _) = call(&app, "GET", "/api/session-room/11", &gm, Value::Null).await;
+    let (_, room, _) = call(&app, "GET", "/api/campaign-room", &gm, Value::Null).await;
     assert!(room["items"]
         .as_array()
         .unwrap()
         .iter()
         .any(|i| i["missing"] == true && i["kind"] == "quest"));
 
-    // copy to the next session, then take one out
-    let (status, copied, _) = call(
-        &app,
-        "POST",
-        "/api/session-room/12/copy-from",
-        &gm,
-        json!({"from": 11}),
-    )
-    .await;
-    assert_eq!(status, StatusCode::OK, "{copied}");
-    assert_eq!(copied["copied"], 6);
-    let (_, again, _) = call(
-        &app,
-        "POST",
-        "/api/session-room/12/copy-from",
-        &gm,
-        json!({"from": 11}),
-    )
-    .await;
-    assert_eq!(
-        again["copied"], 1,
-        "only the note is new again (a note is never the same note)"
-    );
-    let (status, _, _) = call(
-        &app,
-        "POST",
-        "/api/session-room/12/copy-from",
-        &gm,
-        json!({"from": 999}),
-    )
-    .await;
-    assert_eq!(status, StatusCode::NOT_FOUND);
+    // take one out
     let (_, room, _) = call(
         &app,
         "POST",
-        &format!("/api/session-room/11/items/{first}/delete"),
+        &format!("/api/campaign-room/items/{first}/delete"),
         &gm,
         json!({}),
     )
     .await;
     assert!(!titles(&room).contains(&"Ironhold Vault".to_string()));
-    let (_, other, _) = call(&app, "GET", "/api/session-room/12", &gm, Value::Null).await;
-    assert!(
-        titles(&other).contains(&"Ironhold Vault".to_string()),
-        "the copy is its own"
-    );
-    assert_eq!(other["sessions"][0]["id"], 12, "newest first");
+    assert_eq!(room["campaign"], true);
+    assert_eq!(room["current_session"]["id"], 12, "the newest session is offered as a link");
+
+    // with no section given, a pin lands in the section of its type
+    let (_, room, _) = call(&app, "POST", "/api/campaign-room/items", &gm, json!({"kind": "entity", "ref": "701"})).await;
+    assert_eq!(room["items"].as_array().unwrap().last().unwrap()["section"], "Locations");
+    let (_, room, _) = call(&app, "POST", "/api/campaign-room/items", &gm, json!({"kind": "entity", "ref": "702"})).await;
+    assert_eq!(room["items"].as_array().unwrap().last().unwrap()["section"], "Creatures");
+    // the type filter narrows a search to one kind of entity
+    let (_, found, _) = call(&app, "GET", "/api/campaign-room/search?q=vault&kind=entity%3Acreature", &gm, Value::Null).await;
+    assert_eq!(found["results"].as_array().unwrap().len(), 1, "{found}");
+    assert_eq!(found["results"][0]["title"], "Vault Warden");
+
+    // pins that old per-session rooms held are merged into the campaign room, once
+    let db = rusqlite::Connection::open(&cfg.db_path).unwrap();
+    db.execute("INSERT INTO session_room_items (world_id, game_session_id, kind, ref, section, label, note, sort, created_at) VALUES (1, 12, 'entity', '702', 'Old', '', '', 1, 0)", []).unwrap();
+    db.execute("INSERT INTO session_room_items (world_id, game_session_id, kind, ref, section, label, note, sort, created_at) VALUES (1, 12, 'audio', '9', 'Old', '', '', 2, 0)", []).unwrap();
+    drop(db);
+    let (_, room, _) = call(&app, "GET", "/api/campaign-room", &gm, Value::Null).await;
+    let n = |k: &str, r: &str| room["items"].as_array().unwrap().iter().filter(|i| i["kind"] == k && i["ref"] == r).count();
+    assert_eq!(n("entity", "702"), 1, "already pinned: not repeated");
+    assert_eq!(n("audio", "9"), 1, "moved in");
 }

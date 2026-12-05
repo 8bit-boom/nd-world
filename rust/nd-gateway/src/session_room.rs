@@ -1,6 +1,7 @@
-//! The Session Room: one place per game session where the GM pins everything the session needs - entities, maps, battle maps, Map Maker
+//! The Campaign Room: one place per world (stored as room 0 of `session_room_items`) where the GM pins everything the campaign needs - entities, maps, battle maps, Map Maker
 //! projects, quests, parties, fights, pages, audio and video, loose notes and any in-app link - to open at once while running the table.
-//! GM only. The page (`/sessions/<id>/room`, in idpages.rs) is a shell; everything on it travels through these routes.
+//! Pins sort themselves into sections by type (NPCs, Locations, Organizations, Creatures, Items ...). The old per-session rooms are merged in.
+//! GM only. The page (`/campaign`, in pages.rs) is a shell; everything on it travels through these routes.
 //!
 //! * `GET  /room`                                   to the current session's room (the newest session of the world)
 //! * `GET  /api/session-room/<sid>`                 the session, the world's sessions, and the pinned items resolved to titles and addresses
@@ -58,11 +59,20 @@ fn parse_route(method: &Method, path: &str) -> Option<Route> {
             .flatten()
             .filter(|n| *n > 0)
     };
-    if path == "/room" && method == Method::GET {
+    if matches!(path, "/room" | "/sessions/room") && method == Method::GET {
         return Some(Route::Current);
     }
-    let rest = path.strip_prefix("/api/session-room/")?;
-    let parts: Vec<&str> = rest.split('/').collect();
+    // `/api/campaign-room/...` is the campaign's room (room 0); `/api/session-room/<n>/...` is kept for the same handlers
+    let (rest, campaign) = if let Some(r) = path.strip_prefix("/api/campaign-room") {
+        (r.trim_start_matches('/'), true)
+    } else {
+        (path.strip_prefix("/api/session-room/")?, false)
+    };
+    let mut parts: Vec<&str> = if rest.is_empty() { vec![] } else { rest.split('/').collect() };
+    if campaign && parts.first() != Some(&"search") {
+        parts.insert(0, "0");
+    }
+    let num = |s: &str| -> Option<i64> { if s == "0" && campaign { Some(0) } else { num(s) } };
     match (method.as_str(), parts.as_slice()) {
         ("GET", ["search"]) => Some(Route::Search),
         ("GET", [sid]) => Some(Route::Room(num(sid)?)),
@@ -306,6 +316,9 @@ fn resolve(db: &Connection, cfg: &Config, wid: i64, world_slug: &str, it: &Item)
 }
 
 fn session_row(db: &Connection, wid: i64, sid: i64) -> Option<Value> {
+    if sid == 0 {
+        return Some(json!({"id": 0, "title": "Campaign", "num": null, "date": null}));
+    }
     db.query_row("SELECT id, title, session_num, session_date FROM game_sessions WHERE id = ?1 AND world_id = ?2", params![sid, wid],
         |r| Ok(json!({"id": r.get::<_, i64>(0)?, "title": r.get::<_, String>(1)?, "num": r.get::<_, Option<i64>>(2)?, "date": r.get::<_, Option<String>>(3)?}))).optional().ok().flatten()
 }
@@ -323,7 +336,8 @@ fn room_json(db: &Connection, cfg: &Config, wid: i64, sid: i64) -> Option<Value>
         .map(|i| resolve(db, cfg, wid, &slug, i))
         .collect();
     Some(
-        json!({"ok": true, "session": session, "sessions": sessions, "items": items, "kinds": KINDS, "world": slug}),
+        json!({"ok": true, "session": session, "sessions": sessions, "items": items, "kinds": KINDS, "world": slug, "campaign": sid == 0,
+            "current_session": current_session(db, wid).and_then(|c| session_row(db, wid, c))}),
     )
 }
 
@@ -381,12 +395,41 @@ fn exists(db: &Connection, cfg: &Config, wid: i64, kind: &str, reference: &str) 
     }
 }
 
+/// The section a new pin lands in when none is given: by what it is, so the room sorts itself into NPCs, Locations, Organizations ...
+fn default_section(db: &Connection, wid: i64, kind: &str, reference: &str) -> String {
+    let s = match kind {
+        "entity" => {
+            let k: String = db
+                .query_row("SELECT kind FROM entities WHERE id = ?1 AND world_id = ?2", params![reference.parse::<i64>().unwrap_or(0), wid], |r| r.get(0))
+                .unwrap_or_default();
+            match k.as_str() {
+                "npc" | "character" => "NPCs",
+                "location" => "Locations",
+                "organization" => "Organizations",
+                "creature" => "Creatures",
+                "item" => "Items",
+                "event" => "Events",
+                _ => "Other entities",
+            }
+        }
+        "map" | "schematic" | "project" => "Maps",
+        "quest" => "Quests",
+        "party" => "Parties",
+        "fight" => "Fights",
+        "page" => "Pages",
+        "audio" | "video" => "Music & sound",
+        "note" => "Notes",
+        _ => "Links",
+    };
+    s.to_string()
+}
+
 /// The newest session of the world: the one a GM is most likely running or preparing.
 pub fn current_session(db: &Connection, wid: i64) -> Option<i64> {
     db.query_row("SELECT id FROM game_sessions WHERE world_id = ?1 ORDER BY COALESCE(session_num, 0) DESC, id DESC LIMIT 1", [wid], |r| r.get(0)).optional().ok().flatten()
 }
 
-fn search(db: &Connection, cfg: &Config, wid: i64, q: &str, kind: &str) -> Vec<Value> {
+fn search(db: &Connection, cfg: &Config, wid: i64, q: &str, kind: &str, etype: &str) -> Vec<Value> {
     let like = format!(
         "%{}%",
         q.replace('\\', "\\\\")
@@ -415,8 +458,8 @@ fn search(db: &Connection, cfg: &Config, wid: i64, q: &str, kind: &str) -> Vec<V
         }
     };
     if want("entity") {
-        run("SELECT CAST(id AS TEXT), name, kind FROM entities WHERE world_id = ?1 AND name LIKE ?2 ESCAPE '\\' ORDER BY (name LIKE ?3 ESCAPE '\\') DESC, name LIMIT 25",
-            "entity", "📄", "entity", params![wid, like, format!("{}%", &like[1..like.len() - 1])]);
+        run("SELECT CAST(id AS TEXT), name, kind FROM entities WHERE world_id = ?1 AND name LIKE ?2 ESCAPE '\\' AND (?4 = '' OR kind = ?4) ORDER BY (name LIKE ?3 ESCAPE '\\') DESC, name LIMIT 25",
+            "entity", "📄", "entity", params![wid, like, format!("{}%", &like[1..like.len() - 1]), etype]);
     }
     if want("schematic") {
         run("SELECT slug, name, 'battle map' FROM schematics WHERE world_id = ?1 AND COALESCE(is_html, 0) = 0 AND name LIKE ?2 ESCAPE '\\' ORDER BY name LIMIT 15", "schematic", "⚔", "battle map", params![wid, like]);
@@ -529,10 +572,7 @@ fn blocking(
     let not_found = || detail(StatusCode::NOT_FOUND, "No such session in this world");
     match route {
         Route::Current => {
-            let to = match current_session(&db, wid) {
-                Some(s) => format!("/sessions/{s}/room"),
-                None => "/sessions".to_string(),
-            };
+            let to = "/campaign".to_string();
             Response::builder()
                 .status(StatusCode::SEE_OTHER)
                 .header(header::LOCATION, to)
@@ -544,6 +584,11 @@ fn blocking(
         Route::Search => {
             let q = crate::pages::query_param(uri, "q").unwrap_or_default();
             let kind = crate::pages::query_param(uri, "kind").unwrap_or_default();
+            // `entity:npc` narrows the entities to one type
+            let (kind, etype) = match kind.split_once(':') {
+                Some(("entity", t)) => ("entity".to_string(), t.to_string()),
+                _ => (kind, String::new()),
+            };
             let results = search(
                 &db,
                 cfg,
@@ -554,6 +599,7 @@ fn blocking(
                 } else {
                     ""
                 },
+                &etype,
             );
             reply(StatusCode::OK, &json!({"ok": true, "results": results}))
         }
@@ -575,7 +621,6 @@ fn blocking(
             if count >= MAX_ITEMS {
                 return detail(StatusCode::BAD_REQUEST, "The room is full (1000 items)");
             }
-            let section = clean_section(text("section").unwrap_or(""));
             let label = clean(text("label").unwrap_or(""), 120);
             let note = clean(text("note").unwrap_or(""), 4000);
             let reference = match kind {
@@ -605,6 +650,10 @@ fn blocking(
             };
             if kind != "note" && db.query_row("SELECT 1 FROM session_room_items WHERE game_session_id = ?1 AND kind = ?2 AND ref = ?3", params![sid, kind, reference], |_| Ok(())).is_ok() {
                 return detail(StatusCode::CONFLICT, "It is already in this room");
+            }
+            let mut section = clean_section(text("section").unwrap_or(""));
+            if section.is_empty() {
+                section = default_section(&db, wid, kind, &reference);
             }
             let sort = next_sort(&db, sid);
             let ok = db.execute("INSERT INTO session_room_items (world_id, game_session_id, kind, ref, section, label, note, sort, created_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",

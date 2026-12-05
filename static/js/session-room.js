@@ -1,5 +1,5 @@
 "use strict";
-// The Session Room page (templates/sessions/room.html): what the GM pinned for one session, as cards grouped in sections, with a viewer that opens a
+// The Campaign Room page (templates/campaign_room.html): what the GM pinned for the campaign, as cards grouped in sections, with a viewer that opens a
 // card beside the board. The server owns the data (/api/session-room/<id>); this file draws it, and every change is one request whose answer is the
 // whole room again. The pure parts (grouping, the order sent after a drag, the keys) are at the top; tests/session_room.js runs them under Node.
 (function (root) {
@@ -72,7 +72,7 @@
     if (!res.ok) throw new Error(data.detail || ('HTTP ' + res.status));
     return data;
   }
-  const base = () => '/api/session-room/' + SID;
+  const base = () => '/api/campaign-room';
 
   function take(data) {
     room = data;
@@ -89,18 +89,17 @@
   // ---- drawing -------------------------------------------------------------------------------------------------------------------------------
 
   function draw() {
-    const sel = $('sr-sessions');
-    sel.replaceChildren();
-    room.sessions.forEach((s) => { const o = el('option', '', (s.num != null ? '#' + s.num + ' · ' : '') + s.title + (s.date ? ' · ' + s.date : '')); o.value = s.id; if (s.id === SID) o.selected = true; sel.appendChild(o); });
-    $('sr-title').textContent = '🗝 Session Room — ' + room.session.title;
-    document.title = 'Session Room — ' + room.session.title;
-    $('sr-open-session').href = '/sessions/' + SID;
+    $('sr-title').textContent = '🗝 Campaign Room';
+    document.title = 'Campaign Room';
+    const cur = room.current_session;
+    $('sr-open-session').href = cur ? '/sessions/' + cur.id : '/sessions';
+    $('sr-open-session').textContent = cur ? '📋 ' + (cur.num != null ? 'Session #' + cur.num : cur.title) : '📋 Sessions';
     const secs = Array.from(new Set(room.items.map((i) => i.section).filter(Boolean)));
-    const dl = $('sr-seclist'); dl.replaceChildren(); secs.concat(['Opening', 'Scenes', 'NPCs', 'Locations', 'Maps', 'Handouts', 'Music & sound', 'If they go off-script'].filter((x) => !secs.includes(x))).forEach((s) => { const o = document.createElement('option'); o.value = s; dl.appendChild(o); });
+    const dl = $('sr-seclist'); dl.replaceChildren(); secs.concat(['NPCs', 'Locations', 'Organizations', 'Creatures', 'Items', 'Notes', 'Maps', 'Quests', 'Music & sound'].filter((x) => !secs.includes(x))).forEach((s) => { const o = document.createElement('option'); o.value = s; dl.appendChild(o); });
     const board = $('sr-board');
     board.replaceChildren();
     if (!room.items.length) {
-      board.appendChild(el('p', 'sr-empty', 'Nothing is pinned for this session yet. Press / and type a name: entities, maps, battle maps, quests, music, anything. Or ⧉ copy what an earlier session had.'));
+      board.appendChild(el('p', 'sr-empty', 'Nothing is pinned for the campaign yet. Press / and type a name: NPCs, locations, organizations, creatures, items, maps, quests, music, notes, anything. Pins sort themselves into sections by type.'));
     }
     const numbered = drawnOrder(room.items).map((i) => i.id);
     groupBySection(room.items).forEach((g) => board.appendChild(drawSection(g, numbered)));
@@ -109,7 +108,7 @@
 
   function drawSection(g, numbered) {
     const sec = el('section', 'sr-sec'); sec.dataset.section = g.name;
-    const collapsedKey = 'nd_sr_collapsed:' + SID + ':' + g.name;
+    const collapsedKey = 'nd_sr_collapsed:campaign:' + g.name;
     sec.classList.toggle('sr-collapsed', localStorage.getItem(collapsedKey) === '1');
     const h = el('h2'); h.append(el('span', '', g.name || 'Pinned'), el('span', 'sr-count', String(g.items.length)));
     const collapse = el('button', 'sr-btn sr-collapse', sec.classList.contains('sr-collapsed') ? '▸' : '▾');
@@ -298,27 +297,6 @@
     async (v) => { const d = await add({ kind: 'note', label: v.label, note: v.note }, 'Note added.'); if (d && d.added) open(d.added); }));
   $('sr-link').addEventListener('click', () => modal('Link to a page of this site', [{ name: 'ref', label: 'Address, e.g. /tables/12 or /handouts', placeholder: '/…', max: 300 }, { name: 'label', label: 'Label', max: 120 }],
     async (v) => { const d = await add({ kind: 'link', ref: v.ref.trim(), label: v.label }, 'Link added.'); if (d && d.added) open(d.added); }));
-  $('sr-copy').addEventListener('click', () => {
-    const others = room.sessions.filter((s) => s.id !== SID);
-    if (!others.length) { say('There is no other session to copy from.'); return; }
-    const back = el('div', 'sr-modal'); const f = el('form'); f.appendChild(el('strong', '', 'Pin what another session had pinned'));
-    const l = el('label', '', 'From'); const s = document.createElement('select'); others.forEach((o) => { const x = el('option', '', (o.num != null ? '#' + o.num + ' · ' : '') + o.title); x.value = o.id; s.appendChild(x); }); l.appendChild(s); f.appendChild(l);
-    const preview = el('p', '', 'Loading preview…'); preview.style.cssText = 'font-size:.8rem;color:var(--text-dim);margin:.2rem 0'; f.appendChild(preview);
-    const refreshPreview = async () => {
-      preview.textContent = 'Loading preview…';
-      try {
-        const source = await api('GET', '/api/session-room/' + s.value);
-        const duplicates = source.items.filter((it) => room.items.some((x) => x.kind === it.kind && x.ref === it.ref)).length;
-        preview.textContent = source.items.length + ' pin' + (source.items.length === 1 ? '' : 's') + ' · ' + duplicates + ' duplicate' + (duplicates === 1 ? '' : 's') + ' will be skipped';
-      } catch (e) { preview.textContent = 'Preview unavailable'; }
-    };
-    s.addEventListener('change', refreshPreview); refreshPreview();
-    const row = el('div', 'sr-row'); const cancel = el('button', 'sr-btn', 'Cancel'); cancel.type = 'button'; const ok = el('button', 'sr-btn', 'Copy'); ok.type = 'submit'; row.append(cancel, ok); f.appendChild(row); back.appendChild(f); document.body.appendChild(back);
-    cancel.addEventListener('click', () => back.remove());
-    f.addEventListener('submit', async (e) => { e.preventDefault(); back.remove(); try { const d = await change(() => api('POST', base() + '/copy-from', { from: Number(s.value) })); say(d.copied + ' pinned from that session.'); } catch (x) { /* said */ } });
-    s.focus();
-  });
-  $('sr-sessions').addEventListener('change', (e) => { window.location.href = '/sessions/' + e.target.value + '/room'; });
 
   // ---- finding things to add -----------------------------------------------------------------------------------------------------------------
 

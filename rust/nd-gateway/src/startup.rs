@@ -613,7 +613,7 @@ pub(crate) fn ensure_world_workbench(db: &rusqlite::Connection) -> Result<bool, 
     Ok(before == 0)
 }
 
-/// The Session Room: what the GM has pinned for one game session.
+/// The Campaign Room: what the GM has pinned for the whole campaign (room 0; older per-session rooms are merged in).
 pub(crate) fn ensure_session_room(db: &rusqlite::Connection) -> Result<bool, String> {
     let before: i64 = db
         .query_row(
@@ -636,6 +636,14 @@ pub(crate) fn ensure_session_room(db: &rusqlite::Connection) -> Result<bool, Str
             created_at INTEGER NOT NULL DEFAULT 0
         );
         CREATE INDEX IF NOT EXISTS ix_session_room_items_session ON session_room_items(game_session_id, section, sort);",
+    ).map_err(|e| e.to_string())?;
+    // The rooms of single sessions became one Campaign Room (game_session_id 0): what a session had pinned is moved there, a thing pinned in
+    // several sessions once (notes always stay).
+    db.execute_batch(
+        "DELETE FROM session_room_items WHERE game_session_id > 0 AND kind <> 'note' AND (
+            EXISTS (SELECT 1 FROM session_room_items c WHERE c.game_session_id = 0 AND c.world_id = session_room_items.world_id AND c.kind = session_room_items.kind AND c.ref = session_room_items.ref)
+            OR id > (SELECT MIN(o.id) FROM session_room_items o WHERE o.game_session_id > 0 AND o.world_id = session_room_items.world_id AND o.kind = session_room_items.kind AND o.ref = session_room_items.ref));
+         UPDATE session_room_items SET game_session_id = 0, sort = sort + 100000 + id WHERE game_session_id > 0;",
     ).map_err(|e| e.to_string())?;
     Ok(before == 0)
 }

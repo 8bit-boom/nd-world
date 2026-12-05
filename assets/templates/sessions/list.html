@@ -5,7 +5,7 @@
 <div class="list-header">
   <h1>📓 Sessions</h1>
   <div class="list-actions">
-    {% if request.state.user and request.state.user.is_gm %}<a href="{{ '/room'|wq }}" class="btn-new" title="Everything the newest session needs, pinned in one place">🗝 Session Room</a>{% endif %}
+    {% if request.state.user and request.state.user.is_gm %}<a href="{{ '/campaign'|wq }}" class="btn-new" title="Everything the campaign needs - NPCs, locations, organizations, creatures, items, notes - pinned in one place">🗝 Campaign Room</a>{% endif %}
     <a href="{{ '/sessions/new'|wq }}" class="btn-new">+ New Session</a>
   </div>
 </div>

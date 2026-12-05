@@ -232,6 +232,7 @@ pub const SIMPLE: &[Simple] = &[
              extra: Some(|_, c| { c.insert("tpl".into(), serde_json::Value::Null); c.insert("fields".into(), serde_json::json!([])); Some(()) }) },
     Simple { path: "/tables/new", template: "tables/form.html", section: Some("tables"), needs_world: false, gm_only: false, edit: true, lists: &[],
              extra: Some(|_, c| { c.insert("tbl".into(), serde_json::Value::Null); c.insert("entries".into(), serde_json::json!([])); Some(()) }) },
+    Simple { path: "/campaign", template: "campaign_room.html", section: None, needs_world: true, gm_only: true, edit: false, lists: &[], extra: None },
     Simple { path: "/display", template: "display.html", section: None, needs_world: true, gm_only: true, edit: false, lists: &[], extra: None },
     Simple { path: "/handouts", template: "handouts_gallery.html", section: None, needs_world: false, gm_only: false, edit: false,
              lists: &[("entities", "SELECT * FROM entities WHERE world_id = ?1 ORDER BY kind, name, id")], extra: None },

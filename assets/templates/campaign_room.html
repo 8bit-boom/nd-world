@@ -1,15 +1,21 @@
 {% extends "base.html" %}
-{% block title %}Session Room — {{ gsession.title }}{% endblock %}
+{% block title %}Campaign Room{% endblock %}
 {% block content %}
-<div id="sr-wrap" data-session="{{ gsession.id }}">
+<div id="sr-wrap" data-session="0">
   <header id="sr-head">
-    <h1 id="sr-title">🗝 Session Room</h1>
-    <select id="sr-sessions" aria-label="Session"></select>
+    <h1 id="sr-title">🗝 Campaign Room</h1>
     <div id="sr-add" role="search">
       <input type="search" id="sr-q" placeholder="Add anything…   ( / )" autocomplete="off" aria-label="Find something to add to the room" aria-controls="sr-results">
       <select id="sr-kind" aria-label="Filter search by kind">
         <option value="">All kinds</option>
-        <option value="entity">Entities</option>
+        <option value="entity">All entities</option>
+        <option value="entity:npc">NPCs</option>
+        <option value="entity:character">Characters</option>
+        <option value="entity:location">Locations</option>
+        <option value="entity:organization">Organizations</option>
+        <option value="entity:creature">Creatures</option>
+        <option value="entity:item">Items</option>
+        <option value="entity:event">Events</option>
         <option value="map">Maps</option>
         <option value="schematic">Battle maps</option>
         <option value="project">Map Maker</option>
@@ -27,13 +33,12 @@
     <button type="button" class="sr-btn" id="sr-mode" aria-pressed="false" title="Switch between preparation and running views">Prepare</button>
     <button type="button" class="sr-btn" id="sr-note" title="A loose note card">＋ Note</button>
     <button type="button" class="sr-btn" id="sr-link" title="A shortcut to any page of this site, e.g. /tables/12">＋ Link</button>
-    <button type="button" class="sr-btn" id="sr-copy" title="Pin what another session had pinned">⧉ Copy from…</button>
-    <a class="sr-btn" id="sr-open-session" href="/sessions/{{ gsession.id }}" title="The session page: recap, facts, prep checklist">📋 Session page</a>
+    <a class="sr-btn" id="sr-open-session" href="/sessions" title="The latest session: recap, facts, prep checklist">📋 Sessions</a>
     <button type="button" class="sr-btn" id="sr-dock-toggle" aria-pressed="true" title="Show or hide the viewer (Esc)">▥ Viewer</button>
   </header>
   <div id="sr-status" aria-live="polite"></div>
   <div id="sr-main">
-    <div id="sr-board" aria-label="Pinned for this session"></div>
+    <div id="sr-board" aria-label="Pinned for this campaign"></div>
     <aside id="sr-dock" aria-label="Viewer">
       <div id="sr-tabs" role="tablist"></div>
       <div id="sr-view"><p class="sr-empty">Click a card to open it here. <kbd>Alt</kbd>+<kbd>1</kbd>…<kbd>9</kbd> open the first nine. <kbd>/</kbd> adds something.</p></div>
