@@ -68,14 +68,54 @@ function wbSelect(id) {
   showProjectWorkbenchPanel(document.querySelector('[data-wb-section="' + hash + '"]') ? hash : 'chat');
 }
 
-async function wbNewProject() {
-  const name = (prompt('Name for the new project?', 'World Workbench') || '').trim();
-  if (!name) return;
-  const r = await fetch('/api/ai/projects', { method: 'POST', headers: { 'Content-Type': 'application/json' }, credentials: 'same-origin', body: JSON.stringify({ name, notes: '', instructions: {} }) });
-  const d = await r.json().catch(() => ({}));
-  if (!r.ok || !d.id) { alert(d.detail || 'Could not create the project'); return; }
-  await wbLoadProjects(d.id);
-  showProjectWorkbenchPanel('project');
+// what a new project can start as: its role, goal and style are filled in (all of it can be changed in the Project tab)
+const WB_TEMPLATES = [
+  { id: 'blank', label: 'Blank project', hint: 'Nothing preset; the whole world is already in as sources.', ins: {} },
+  { id: 'lore', label: 'Lore architect', hint: 'Develop and connect the world\'s lore; propose new pages that fit what exists.', ins: { role: 'lore_architect', goal: 'Develop and connect the lore of this world without contradicting what is established.', write_policy: 'propose_only', output_policy: 'entities' } },
+  { id: 'continuity', label: 'Continuity editor', hint: 'Find contradictions, duplicates and loose ends, and suggest fixes.', ins: { role: 'continuity_editor', goal: 'Keep the world consistent: find contradictions, duplicates and loose threads and say how to resolve them.', write_policy: 'propose_only', output_policy: 'report' } },
+  { id: 'session', label: 'Session designer', hint: 'Prepare sessions: scenes, NPC notes, clues and twists from what is established.', ins: { role: 'session_designer', goal: 'Prepare the next session from the open quests, factions and NPCs.', write_policy: 'propose_only', output_policy: 'quests' } },
+  { id: 'rules', label: 'Rules analyst', hint: 'Check the rules text for gaps and clashes and suggest precise wording.', ins: { role: 'rules_analyst', goal: 'Review the rules for ambiguity and contradiction and propose precise rewrites.', write_policy: 'propose_only', output_policy: 'report' } },
+];
+function wbNewProject() {
+  const back = document.createElement('div');
+  back.className = 'wb-dialog-back';
+  const dlg = document.createElement('div');
+  dlg.className = 'wb-dialog';
+  dlg.setAttribute('role', 'dialog'); dlg.setAttribute('aria-modal', 'true');
+  const h = document.createElement('h3'); h.textContent = 'New project';
+  const name = document.createElement('input'); name.className = 'wb-input'; name.placeholder = 'Project name'; name.maxLength = 128; name.value = 'World Workbench';
+  const list = document.createElement('div'); list.className = 'wb-templates';
+  let chosen = WB_TEMPLATES[0];
+  WB_TEMPLATES.forEach((t) => {
+    const b = document.createElement('button'); b.type = 'button'; b.className = 'wb-template'; b.setAttribute('aria-pressed', String(t === chosen));
+    b.textContent = t.label; const sm = document.createElement('small'); sm.textContent = t.hint; b.appendChild(sm);
+    b.onclick = () => { chosen = t; list.querySelectorAll('.wb-template').forEach((x) => x.setAttribute('aria-pressed', String(x === b))); if (name.value === 'World Workbench' || WB_TEMPLATES.some((x) => x.label === name.value)) name.value = t.id === 'blank' ? 'World Workbench' : t.label; };
+    list.appendChild(b);
+  });
+  const row = document.createElement('div'); row.style.cssText = 'display:flex;gap:.5rem;justify-content:flex-end;margin-top:.6rem';
+  const cancel = document.createElement('button'); cancel.type = 'button'; cancel.className = 'new-chat-btn'; cancel.style.cssText = 'margin:0;width:auto;display:inline-block'; cancel.textContent = 'Cancel';
+  const create = document.createElement('button'); create.type = 'button'; create.className = 'save-chat-btn'; create.style.margin = '0'; create.textContent = 'Create';
+  const close = () => back.remove();
+  cancel.onclick = close;
+  back.addEventListener('mousedown', (e) => { if (e.target === back) close(); });
+  back.addEventListener('keydown', (e) => { if (e.key === 'Escape') close(); if (e.key === 'Enter' && e.target === name) create.click(); });
+  create.onclick = async () => {
+    const nm = name.value.trim();
+    if (!nm) { name.focus(); return; }
+    create.disabled = true;
+    const r = await fetch('/api/ai/projects', { method: 'POST', headers: { 'Content-Type': 'application/json' }, credentials: 'same-origin', body: JSON.stringify({ name: nm, notes: '', instructions: chosen.ins }) });
+    const d = await r.json().catch(() => ({}));
+    if (!r.ok || !d.id) { create.disabled = false; wbToast(d.detail || 'Could not create the project', true); return; }
+    close();
+    await wbLoadProjects(d.id);
+    showProjectWorkbenchPanel(chosen.id === 'blank' ? 'project' : 'chat');
+  };
+  row.append(cancel, create);
+  dlg.append(h, name, list, row);
+  back.appendChild(dlg);
+  document.body.appendChild(back);
+  if (window.ndI18n) window.ndI18n.pass(back);
+  name.focus(); name.select();
 }
 
 async function saveWorkbenchProject() {

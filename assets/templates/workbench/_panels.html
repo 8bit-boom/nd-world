@@ -13,6 +13,8 @@
       <div class="wb-chat-bar">
         <select id="wb-chat-list" class="wb-input" aria-label="Chats of this project"></select>
         <button type="button" class="new-chat-btn" id="wb-chat-new" style="margin:0">New chat</button>
+        <button type="button" class="new-chat-btn" id="wb-chat-rename" style="margin:0">Rename</button>
+        <button type="button" class="new-chat-btn" id="wb-chat-download" style="margin:0">Download .md</button>
         <button type="button" class="new-chat-btn" id="wb-chat-delete" style="margin:0">Delete chat</button>
         <label class="wb-chat-think"><input type="checkbox" id="wb-chat-think"> Think</label>
       </div>
@@ -43,6 +45,7 @@
       </div>
       <button type="button" class="new-chat-btn" style="margin:.35rem 0 0" onclick="addProjectSource()">+ Add evidence source</button>
       <button type="button" class="new-chat-btn" style="margin:.35rem 0 0" onclick="retrieveProjectEvidence()">Retrieve evidence</button>
+      <button type="button" class="new-chat-btn" style="margin:.35rem 0 0 .35rem" onclick="refreshAllSources()" title="Read every source again, in case its page changed">Refresh all sources</button>
       <div id="project-evidence-list" style="font-size:.76rem;color:var(--text-dim);max-height:140px;overflow:auto"></div>
     </div>
     <div id="project-playbook-editor" data-wb-section="plan" style="display:none;margin-top:.75rem">

@@ -59,3 +59,14 @@ a.wb-cite[href]:hover{background:var(--bg3)}
 .wb-dots span:nth-child(2){animation-delay:.15s}.wb-dots span:nth-child(3){animation-delay:.3s}
 @keyframes wbdot{0%,80%,100%{opacity:.25}40%{opacity:1}}
 @media (max-width:760px){.wb-msg{max-width:100%}.wb-chat-log{height:50vh}.wb-chat-compose{flex-direction:column;align-items:stretch}}
+
+.wb-toast{position:fixed;left:50%;transform:translateX(-50%);bottom:1.2rem;z-index:100050;background:var(--bg2);border:1px solid var(--neon);color:var(--text);border-radius:8px;padding:.55rem .9rem;font-size:.85rem;box-shadow:0 6px 22px rgba(0,0,0,.5);max-width:90vw}
+.wb-toast-bad{border-color:#ff6b6b}
+.wb-src-preview{margin:.2rem 0 .4rem 1rem;padding:.4rem .55rem;border-left:2px solid var(--border);background:var(--bg);font-size:.74rem;color:var(--text-dim);white-space:pre-wrap;max-height:240px;overflow:auto}
+.wb-dialog-back{position:fixed;inset:0;background:rgba(0,0,0,.6);z-index:100040;display:flex;align-items:center;justify-content:center}
+.wb-dialog{background:var(--bg2);border:1px solid var(--border);border-radius:8px;padding:1rem 1.2rem;width:min(520px,94vw)}
+.wb-dialog h3{margin:0 0 .6rem;font-size:1rem}
+.wb-templates{display:grid;gap:.4rem;margin:.5rem 0}
+.wb-template{text-align:left;background:var(--bg3);border:1px solid var(--border);color:var(--text);border-radius:6px;padding:.45rem .6rem;cursor:pointer;font:inherit;font-size:.82rem}
+.wb-template[aria-pressed="true"]{border-color:var(--neon);color:var(--neon)}
+.wb-template small{display:block;color:var(--text-dim);font-size:.72rem}

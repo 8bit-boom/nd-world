@@ -2,6 +2,30 @@
 // /api/ai/projects/{id}/... and works on the project in `_projectSourcesCache.id` (set by loadProjectSources).
 let _projectSourcesCache = null;
 
+// a short message at the bottom of the page (a job finished, something was saved)
+function wbToast(msg, bad) {
+  const n = document.createElement('div');
+  n.className = 'wb-toast' + (bad ? ' wb-toast-bad' : '');
+  n.setAttribute('role', 'status');
+  n.textContent = msg;
+  document.body.appendChild(n);
+  setTimeout(() => n.remove(), bad ? 7000 : 4000);
+}
+// save text as a file (Markdown) in the browser
+function wbDownload(filename, text) {
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob([text], { type: 'text/markdown;charset=utf-8' }));
+  a.download = (filename || 'workbench').replace(/[\\/:*?"<>|\n]+/g, ' ').trim().slice(0, 80) + '.md';
+  document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+}
+// where a page the Workbench made or changed lives
+function wbPageLink(change) {
+  const id = change.action === 'create' ? change.result_ref : change.ref;
+  if (!id && ['entity', 'quest', 'session'].includes(change.kind)) return '';
+  return { entity: '/entity/' + id, quest: '/quests/' + id, session: '/sessions/' + id, fact: '/facts', rule: '/rules', random_table: '/tables' }[change.kind] || '';
+}
+
 async function loadProjectSources(pid) {
   const editor = document.getElementById('project-source-editor');
   const list = document.getElementById('project-source-list');
@@ -35,10 +59,22 @@ function renderProjectSources() {
   sources.forEach((s) => {
     const row = document.createElement('div');
     row.style.cssText = 'display:flex;align-items:center;gap:.35rem;font-size:.76rem';
+    const wrap = document.createElement('div');
     const text = document.createElement('span');
-    text.style.cssText = 'flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap';
+    text.style.cssText = 'flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;cursor:pointer';
     text.textContent = (s.pinned ? '📌 ' : '') + s.title + ' (' + s.kind + ', ' + (s.status || 'live') + ')';
-    text.title = s.excerpt || s.title;
+    text.title = 'Click to read what the AI reads from this source';
+    // what the AI reads from it: the text kept for the source (a built-in group is searched live, so it shows what it covers)
+    text.onclick = () => {
+      const open = wrap.querySelector('.wb-src-preview');
+      if (open) { open.remove(); return; }
+      const box = document.createElement('div');
+      box.className = 'wb-src-preview';
+      const body = (s.kind === 'world' ? (s.excerpt || '') : (s.full_text || s.excerpt || '')).trim();
+      const meta = s.kind === 'world' ? '' : (body.length + ' characters' + (s.retrieved_at ? ' · read ' + new Date(s.retrieved_at * 1000).toLocaleString() : '') + '\n\n');
+      box.textContent = meta + (body ? body.slice(0, 6000) + (body.length > 6000 ? '…' : '') : '(no text kept)');
+      wrap.appendChild(box);
+    };
     const pin = document.createElement('button');
     pin.type = 'button'; pin.className = 'new-chat-btn'; pin.style.cssText = 'margin:0;padding:.15rem .35rem';
     pin.textContent = s.pinned ? 'Unpin' : 'Pin'; pin.title = s.pinned ? 'Remove pin' : 'Pin for every answer';
@@ -62,8 +98,21 @@ function renderProjectSources() {
     } else {
       row.append(text, pin, include, refresh, del);
     }
-    list.appendChild(row);
+    wrap.prepend(row);
+    list.appendChild(wrap);
   });
+}
+
+// read every source again (a page that changed since it was added)
+async function refreshAllSources() {
+  if (!_projectSourcesCache) return;
+  const pid = _projectSourcesCache.id;
+  const r = await fetch('/api/ai/projects/' + pid + '/refresh', { method: 'POST', headers: { 'Content-Type': 'application/json' }, credentials: 'same-origin', body: '{}' });
+  const d = await r.json().catch(() => ({}));
+  if (!r.ok) { wbToast(d.detail || 'Could not refresh', true); return; }
+  _projectSourcesCache.sources = d.sources || _projectSourcesCache.sources;
+  renderProjectSources();
+  wbToast('Sources refreshed.');
 }
 
 async function updateProjectSource(id, patch) {
@@ -307,6 +356,22 @@ async function loadProjectReports(pid) {
       loadProjectReports(pid);
     };
     det.appendChild(del);
+    const dl = document.createElement('button');
+    dl.type = 'button'; dl.className = 'new-chat-btn'; dl.style.cssText = 'margin:.3rem .4rem;float:right'; dl.textContent = 'Download .md';
+    dl.onclick = () => {
+      let text = '# ' + a.title + '\n\n';
+      let findings = null;
+      if (a.kind === 'audit') { try { findings = JSON.parse(a.body); } catch (_) { /* plain text */ } }
+      if (Array.isArray(findings)) {
+        text += findings.map((f) => '## ' + (f.severity || '') + ': ' + (f.title || '') + '\n' + (f.detail ? f.detail + '\n' : '') + (f.quotes || []).map((q) => '> ' + q + '\n').join('') + (f.suggested_repair ? '\nSuggested: ' + f.suggested_repair + '\n' : '')).join('\n') || 'No findings.\n';
+      } else {
+        text += (a.body || '') + '\n';
+      }
+      const cites = a.citations || [];
+      if (cites.length) text += '\n## Evidence\n' + cites.map((x) => '- [' + (x.id || '?') + '] ' + (x.title || '')).join('\n') + '\n';
+      wbDownload(a.title, text);
+    };
+    det.appendChild(dl);
     let findings = null;
     if (a.kind === 'audit') { try { findings = JSON.parse(a.body); } catch (_) {} }
     if (Array.isArray(findings)) {
@@ -400,6 +465,16 @@ async function loadProjectJobs(pid) {
     const open = new Set(Array.from(box.querySelectorAll('[data-job][data-open="1"]')).map((e) => e.dataset.job));
     box.replaceChildren();
     const jobs = d.jobs || [];
+    // tell the person when something they started has finished
+    window._wbJobStates = window._wbJobStates || {};
+    jobs.forEach((j) => {
+      const was = window._wbJobStates[j.id];
+      if (was && ['pending', 'generating', 'running'].includes(was) && !['pending', 'generating', 'running'].includes(j.status)) {
+        const what = j.playbook === 'agent' ? 'The agent' : j.playbook === 'deep_audit' ? 'The deep audit' : 'The ' + j.playbook.replace(/_/g, ' ') + ' playbook';
+        wbToast(what + (['failed', 'error'].includes(j.status) ? ' failed.' : j.status === 'cancelled' ? ' was cancelled.' : ' finished.'), ['failed', 'error'].includes(j.status));
+      }
+      window._wbJobStates[j.id] = j.status;
+    });
     jobs.slice(0, 20).forEach((job) => {
       const wrap = document.createElement('div');
       wrap.dataset.job = job.id;
@@ -518,6 +593,8 @@ function _changeDetails(change) {
   });
   box.textContent = lines.join('\n') || '(no fields)';
   if (change.error) box.textContent += '\nError: ' + change.error;
+  const link = change.status === 'applied' ? wbPageLink(change) : '';
+  if (link) { box.appendChild(document.createTextNode('\n')); const a = document.createElement('a'); a.href = link; a.target = '_blank'; a.rel = 'noopener'; a.textContent = 'Open the page →'; a.style.color = 'var(--neon)'; box.appendChild(a); }
   return box;
 }
 async function loadProjectChanges(pid) {
@@ -567,7 +644,11 @@ async function loadProjectChanges(pid) {
         row.appendChild(mk('Apply', () => applyProjectChange(pid, change.id)));
         row.appendChild(mk('Discard', async () => { await fetch('/api/ai/projects/' + pid + '/changes/' + change.id + '/discard', { method: 'POST', credentials: 'same-origin' }); await loadProjectChanges(pid); }));
       }
-      if (change.status === 'applied') row.appendChild(mk('Undo', () => undoProjectChange(pid, change.id)));
+      if (change.status === 'applied') {
+        const link = wbPageLink(change);
+        if (link) { const a = document.createElement('a'); a.href = link; a.target = '_blank'; a.rel = 'noopener'; a.textContent = 'Open'; a.className = 'new-chat-btn'; a.style.cssText = 'margin:0;padding:.15rem .45rem;text-decoration:none;display:inline-block;width:auto'; row.appendChild(a); }
+        row.appendChild(mk('Undo', () => undoProjectChange(pid, change.id)));
+      }
       wrap.appendChild(row);
       box.appendChild(wrap);
     });

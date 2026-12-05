@@ -97,6 +97,7 @@
         e.target.textContent = "Saved";
         if (typeof loadProjectReports === "function") loadProjectReports(pid);
       });
+      if (i === messages.length - 1) mk("↻ Regenerate", "Ask the same question again", () => { if (!busy) regenerate(); });
       mk("Draft from this", "Give this to the agent as its goal, to stage drafts (entities, quests, facts ...) for you to review", () => {
         const g = $("project-agent-goal");
         if (g) g.value = "Using only what the world already says, stage drafts for what is described here (check the world first so nothing is duplicated):\n\n" + m.content.slice(0, 1500);
@@ -171,6 +172,17 @@
     const text = input.value.trim();
     if (!text || !pid) return;
     input.value = "";
+    return ask(text);
+  }
+  // the last answer again: it is dropped and its question asked anew (the sources may have changed since)
+  async function regenerate() {
+    const i = messages.length - 1;
+    if (i < 1 || messages[i].role !== "assistant" || messages[i - 1].role !== "user") return;
+    const q = messages[i - 1].content;
+    messages.splice(i - 1, 2);
+    return ask(q);
+  }
+  async function ask(text) {
     messages.push({ role: "user", content: text });
     const live = { role: "assistant", content: "", citations: [] };
     messages.push(live);
@@ -246,6 +258,19 @@
     $("wb-chat-send").onclick = send;
     input.addEventListener("keydown", (e) => { if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); send(); } });
     $("wb-chat-list").onchange = (e) => open(e.target.value ? +e.target.value : null);
+    $("wb-chat-rename").onclick = async () => {
+      if (!chatId) return;
+      const cur = ($("wb-chat-list").selectedOptions[0] || {}).textContent || "";
+      const t = (prompt("Name for this chat?", cur) || "").trim();
+      if (!t) return;
+      await json("POST", API(pid, "/chats"), { id: chatId, title: t, messages });
+      await loadList(chatId);
+    };
+    $("wb-chat-download").onclick = () => {
+      if (!messages.length || typeof wbDownload !== "function") return;
+      const title = ($("wb-chat-list").selectedOptions[0] || {}).textContent || "Chat";
+      wbDownload(title, "# " + title + "\n\n" + messages.map((m) => (m.role === "user" ? "**You:** " : "**Assistant:** ") + m.content + (m.citations && m.citations.length && m.role === "assistant" ? "\n\n_Evidence: " + m.citations.filter((c) => new RegExp("\\b" + c.id + "\\b").test(m.content)).map((c) => "[" + c.id + "] " + c.title).join("; ") + "_" : "")).join("\n\n---\n\n") + "\n");
+    };
     $("wb-chat-new").onclick = () => { $("wb-chat-list").value = ""; open(null); input.focus(); };
     $("wb-chat-delete").onclick = async () => {
       if (!chatId || !confirm("Delete this chat?")) return;
