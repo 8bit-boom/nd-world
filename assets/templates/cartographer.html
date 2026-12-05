@@ -149,10 +149,12 @@
     <iframe class="carto-frame" id="carto-existing-frame" title="Existing map editor" loading="lazy"></iframe>
   </div>
   {% endif %}
+  <div id="entity-map-ai" data-picker="1"></div>
   <p class="carto-note" id="carto-locations-row">Locations: <span id="map-location" data-kind="project" data-ref="" data-gm="1"></span></p>
   <p id="carto-workspace-status" class="carto-note" role="status" hidden></p>
   <script type="application/json" id="carto-links">{{ cartographer_links|tojson }}</script>
   <script src="/static/js/cartographer-workspace.js?v={{ asset_v('js/cartographer-workspace.js') }}" defer></script>
+  <script src="/static/js/location-map-ai.js?v={{ asset_v('js/location-map-ai.js') }}" defer></script>
   <script src="/static/js/location-links.js?v={{ asset_v('js/location-links.js') }}" defer></script>
   <p class="carto-note">Paint battle maps and generate dungeons and worlds. The studio is built into nd-world — no separate install; projects are kept in <code>{{ cartographer.dir }}/data</code>.</p>
   <p class="carto-note"><strong>Full Backup includes Map Maker project files, playable schematics and their links.</strong> Restore replaces or merges the project folder and database associations as one Full Backup.</p>

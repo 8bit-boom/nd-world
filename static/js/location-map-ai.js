@@ -6,7 +6,8 @@
 (function () {
   const root = document.getElementById("entity-map-ai");
   if (!root) return;
-  const id = root.dataset.entityId, name = root.dataset.entityName || "Location";
+  let id = root.dataset.entityId, name = root.dataset.entityName || "Location";
+  const picker = root.dataset.picker === "1"; // in the Map Maker: choose any entity first
   const STUDIO = "/cartographer/studio";
   const t = (s) => (window.ndI18n ? window.ndI18n.t(s) : s);
   const el = (tag, css, text) => { const e = document.createElement(tag); if (css) e.style.cssText = css; if (text != null) e.textContent = text; return e; };
@@ -24,6 +25,18 @@
   box.appendChild(el("div", "font-weight:600;margin-bottom:.2rem", "🪄 Make a map with AI"));
   box.appendChild(el("div", "font-size:.8rem;color:var(--text-dim);margin-bottom:.5rem",
     "Sends this location's name, summary, text and pictures to the Map Maker AI. You see a preview first; nothing is added until you accept it."));
+  let pick = null;
+  if (picker) {
+    pick = el("select", BOX + ";margin-bottom:.4rem"); pick.setAttribute("aria-label", "Entity to map");
+    const o = el("option", "", "Choose the location or entity to map…"); o.value = ""; pick.appendChild(o);
+    fetch("/api/entities/picker", { credentials: "same-origin" }).then((r) => r.json()).then((d) => {
+      (d.entities || []).slice().sort((a, b) => (a.kind === "location" ? 0 : 1) - (b.kind === "location" ? 0 : 1) || String(a.name).localeCompare(String(b.name))).forEach((e) => {
+        const op = el("option", "", (e.name || "Unnamed") + " · " + (e.kind || "entity")); op.value = e.id; op.dataset.name = e.name || ""; pick.appendChild(op);
+      });
+    }).catch(() => {});
+    pick.onchange = () => { id = pick.value; name = (pick.selectedOptions[0] && pick.selectedOptions[0].dataset.name) || "Location"; out.replaceChildren(); say(""); };
+    box.appendChild(pick);
+  }
   const notes = el("textarea", BOX + ";margin-bottom:.4rem");
   notes.rows = 2; notes.placeholder = "Anything the map should show? e.g. “a flooded cellar under the gatehouse, a secret door to the barracks”";
   const row = el("div", "display:flex;flex-wrap:wrap;gap:.6rem;align-items:center;margin-bottom:.4rem");
@@ -55,6 +68,7 @@
 
   async function generate() {
     if (busy) return;
+    if (picker && !id) { say("Choose the entity to map first.", true); return; }
     lock(true); out.replaceChildren(); accepted = false;
     await cleanup();
     try {

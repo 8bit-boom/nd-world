@@ -147,6 +147,7 @@ async fn locations_and_maps_know_each_other() {
     assert!(html.contains(r#"id="map-location""#) && html.contains(r#"data-gm="0""#), "live view");
     let (_, html) = page(&app, "/cartographer", &gm).await;
     assert!(html.contains(r#"id="map-location""#) && html.contains(r#"data-kind="project""#), "Map Maker page");
+    assert!(html.contains(r#"id="entity-map-ai" data-picker="1""#) && html.contains("/static/js/location-map-ai.js"), "Map Maker page lets the GM pick an entity for the AI to map");
 
     // A marker on a drawn map can point at a Location: the popup asks for a few words about it, and only gets them for a Location
     // this person may open.
