@@ -632,3 +632,71 @@ async fn a_model_with_its_own_thinking_levels_gets_exactly_those() {
     let job = r.job_after(b["job_id"].as_i64().unwrap()).await;
     assert_eq!(job["result"]["think"], "off", "{job}");
 }
+
+#[tokio::test]
+async fn projects_duplicate_chats_search_and_thinking_can_be_preserved() {
+    let finish = || (0, json!({"action": "finish", "args": {"answer": "done"}}).to_string());
+    let r = rig("dupe", (0..6).map(|_| finish()).collect()).await;
+    r.db().execute("UPDATE ai_projects SET name='Lore', notes='Grim.', instructions_json='{\"goal\":\"G\",\"think\":\"low\"}' WHERE id=11", []).unwrap();
+    // a source of its own, with a cut-up text
+    r.db().execute("INSERT INTO entities (id, world_id, kind, name, summary, body, visible_to_players, created_at, updated_at) VALUES (801, 1, 'organization', 'Salt Guild', 's', 'The salt barons of Brindle fund the guild.', 1, '2026-12-03 10:00:00.000000', '2026-12-03 10:00:00.000000')", []).unwrap();
+    let (s, b) = r.call("POST", "/api/ai/projects/11/sources", json!({"kind": "entity", "ref": "801"})).await;
+    assert_eq!(s, StatusCode::OK, "{b}");
+    let (_, src) = r.call("GET", "/api/ai/projects/11/sources", Value::Null).await;
+    let n_before = src["sources"].as_array().unwrap().len();
+    assert!(n_before > 0);
+
+    // duplicate: the settings and the sources come along (and their chunks), the chats do not
+    let (s, d) = r.call("POST", "/api/ai/projects/11/chats", json!({"messages": [{"role": "user", "content": "x"}]})).await;
+    assert_eq!(s, StatusCode::OK, "{d}");
+    let (s, d) = r.call("POST", "/api/ai/projects/11/duplicate", json!({})).await;
+    assert_eq!(s, StatusCode::OK, "{d}");
+    let new = d["id"].as_i64().unwrap();
+    assert_eq!(d["name"], "Lore (copy)");
+    let db = r.db();
+    let (notes, ins): (String, String) = db.query_row("SELECT notes, instructions_json FROM ai_projects WHERE id=?1", [new], |x| Ok((x.get(0)?, x.get(1)?))).unwrap();
+    assert_eq!(notes, "Grim.");
+    assert!(ins.contains("\"think\":\"low\""), "{ins}");
+    let copied: i64 = db.query_row("SELECT COUNT(*) FROM ai_project_sources WHERE project_id=?1", [new], |x| x.get(0)).unwrap();
+    assert_eq!(copied as usize, n_before, "every source is copied once");
+    let chunks_old: i64 = db.query_row("SELECT COUNT(*) FROM ai_project_source_chunks WHERE project_id=11", [], |x| x.get(0)).unwrap();
+    let chunks_new: i64 = db.query_row("SELECT COUNT(*) FROM ai_project_source_chunks WHERE project_id=?1", [new], |x| x.get(0)).unwrap();
+    assert_eq!(chunks_old, chunks_new, "the cut-up text is copied too");
+    let chats: i64 = db.query_row("SELECT COUNT(*) FROM ai_project_chats WHERE project_id=?1", [new], |x| x.get(0)).unwrap();
+    assert_eq!(chats, 0);
+    let (_, ev) = r.call("POST", &format!("/api/ai/projects/{new}/evidence"), json!({"query": "salt barons"})).await;
+    assert!(ev.to_string().contains("salt barons"), "the copy retrieves from the copied sources: {ev}");
+    let (s, _) = r.call("POST", "/api/ai/projects/9999/duplicate", json!({})).await;
+    assert_eq!(s, StatusCode::NOT_FOUND);
+
+    // chat search: title or text, accents and case ignored, with a snippet; the working notes and timing are kept
+    r.call("POST", "/api/ai/projects/11/chats", json!({"title": "Guild talk", "messages": [
+        {"role": "user", "content": "Who funds the Iron Guild?"},
+        {"role": "assistant", "content": "The salt barons of Brindle, per [S1]. Café owners too.", "notes": "1. facts", "think": "high", "ms": 4200}]})).await;
+    r.call("POST", "/api/ai/projects/11/chats", json!({"title": "Unrelated", "messages": [{"role": "user", "content": "hello there"}]})).await;
+    let (_, found) = r.call("GET", "/api/ai/projects/11/chats?q=SALT%20barons", Value::Null).await;
+    assert_eq!(found["chats"].as_array().unwrap().len(), 1, "{found}");
+    assert_eq!(found["chats"][0]["title"], "Guild talk");
+    assert!(found["chats"][0]["snippet"].as_str().unwrap().contains("salt barons"), "{found}");
+    let (_, found) = r.call("GET", "/api/ai/projects/11/chats?q=cafe", Value::Null).await;
+    assert_eq!(found["chats"].as_array().unwrap().len(), 1, "accent-insensitive: {found}");
+    let (_, found) = r.call("GET", "/api/ai/projects/11/chats?q=unrelated", Value::Null).await;
+    assert_eq!(found["chats"][0]["title"], "Unrelated", "title matches too");
+    let (_, all) = r.call("GET", "/api/ai/projects/11/chats", Value::Null).await;
+    assert!(all["chats"].as_array().unwrap().len() >= 3, "no query lists them all");
+    let id = found["chats"][0]["id"].as_i64().unwrap();
+    let guild = all["chats"].as_array().unwrap().iter().find(|c| c["title"] == "Guild talk").unwrap()["id"].as_i64().unwrap();
+    let _ = id;
+    let (_, chat) = r.call("GET", &format!("/api/ai/projects/11/chats/{guild}"), Value::Null).await;
+    assert_eq!((chat["messages"][1]["notes"].as_str(), chat["messages"][1]["think"].as_str(), chat["messages"][1]["ms"].as_i64()), (Some("1. facts"), Some("high"), Some(4200)), "{chat}");
+
+    // preserve thinking: sent to the template only when asked, and only when thinking is on
+    let (_, b) = r.call("POST", "/api/ai/projects/11/agent", json!({"goal": "look", "think": "high", "preserve_thinking": true})).await;
+    r.job_after(b["job_id"].as_i64().unwrap()).await;
+    let req = r.seen.lock().unwrap().last().cloned().unwrap();
+    assert_eq!(req["chat_template_kwargs"]["preserve_thinking"], true, "{req}");
+    let (_, b) = r.call("POST", "/api/ai/projects/11/agent", json!({"goal": "look", "think": "high"})).await;
+    r.job_after(b["job_id"].as_i64().unwrap()).await;
+    let req = r.seen.lock().unwrap().last().cloned().unwrap();
+    assert!(req["chat_template_kwargs"].get("preserve_thinking").is_none(), "{req}");
+}

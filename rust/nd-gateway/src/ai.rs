@@ -154,6 +154,10 @@ pub(crate) fn thinking_params(b: &Backend, model: &str, think: bool, extra: &Map
     let on = think && effort != "off";
     let mut kwargs = Map::new();
     kwargs.insert("enable_thinking".into(), json!(on));
+    // Qwen3.x templates: keep the earlier turns' reasoning in the history (Unsloth Studio's "Preserve thinking")
+    if on && extra.get("_preserve").and_then(Value::as_bool).unwrap_or(false) {
+        kwargs.insert("preserve_thinking".into(), json!(true));
+    }
     if on && !effort.is_empty() {
         kwargs.insert("reasoning_effort".into(), json!(effort));
         return (Value::Object(kwargs), Some(effort));
@@ -1009,6 +1013,9 @@ fn stream_plan(cfg: &Config, uri: &Uri, headers: &HeaderMap, body: &[u8]) -> Opt
     // `effort`: this request's thinking level (low / medium / high / off / "default" for the Settings one)
     if let Some(Value::String(e)) = b.get("effort") {
         extra.insert("_effort".into(), json!(e.trim().chars().take(24).collect::<String>()));
+    }
+    if crate::edits::py_truthy_pub(b.get("preserve_thinking")) {
+        extra.insert("_preserve".into(), json!(true));
     }
     if think && !extra.contains_key("num_predict") {
         extra.extend(backend.thinking_predict());
@@ -2061,7 +2068,8 @@ async fn run_chat_job(id: i64) {
                 options.extend(backend.thinking_predict());
             }
             // the level's own passes (working notes, review) for a Workbench playbook; the answer is then one call, as before
-            let level = options.get("_level").and_then(Value::as_str).and_then(|l| crate::world_workbench::Think::level(l, &crate::world_workbench::model_levels(&backend, &model)));
+            let level = options.get("_level").and_then(Value::as_str).and_then(|l| crate::world_workbench::Think::level(l, &crate::world_workbench::model_levels(&backend, &model)))
+                .map(|mut t| { t.preserve = options.get("_preserve").and_then(Value::as_bool).unwrap_or(false); t });
             let text = match level {
                 Some(t) if t.on => crate::world_workbench::think::deliberate(&backend, &model, &system, &messages, &t, None).await,
                 _ => generate_chat(&backend, &model, &system, &messages, think, &options).await,

@@ -23,6 +23,7 @@ mod web;
 
 enum Route {
     ThinkLevels(i64),
+    Duplicate(i64),
     List(i64),
     Add(i64),
     Update(i64, i64),
@@ -74,6 +75,7 @@ fn parse_route(method: &Method, path: &str) -> Option<Route> {
     let parts: Vec<&str> = rest.split('/').collect();
     match (method.as_str(), parts.as_slice()) {
         ("GET", [pid, "think-levels"]) => Some(Route::ThinkLevels(num(pid)?)),
+        ("POST", [pid, "duplicate"]) => Some(Route::Duplicate(num(pid)?)),
         ("GET", [pid, "sources"]) => Some(Route::List(num(pid)?)),
         ("POST", [pid, "sources"]) => Some(Route::Add(num(pid)?)),
         ("POST", [pid, "sources", sid]) => Some(Route::Update(num(pid)?, num(sid)?)),
@@ -370,12 +372,14 @@ pub(crate) struct Think {
     pub on: bool,
     /// the level as the model knows it ("" when off)
     pub effort: String,
+    /// keep earlier reasoning in the history (the template's `preserve_thinking`)
+    pub preserve: bool,
     tier: &'static str,
 }
 
 impl Default for Think {
     fn default() -> Self {
-        Think { on: false, effort: String::new(), tier: "off" }
+        Think { on: false, effort: String::new(), preserve: false, tier: "off" }
     }
 }
 
@@ -425,7 +429,7 @@ impl Think {
             (_, p) if p == n - 1 => "high",
             _ => "medium",
         };
-        Some(Think { on: true, effort: l, tier })
+        Some(Think { on: true, effort: l, preserve: false, tier })
     }
     /// The job's own choice (a level string, or true/false), if it made one.
     pub(crate) fn asked(v: Option<&Value>, levels: &[String]) -> Option<Think> {
@@ -436,13 +440,17 @@ impl Think {
             _ => None,
         }
     }
-    pub(crate) fn for_project(db: &Connection, wid: i64, pid: i64, asked: Option<&Value>) -> Think {
+    /// The job's level and preserve flag: what the request says (`think`, `preserve_thinking`), else the project's defaults.
+    pub(crate) fn for_project(db: &Connection, wid: i64, pid: i64, input: &Map<String, Value>) -> Think {
         let levels = current_levels(db);
-        if let Some(t) = Think::asked(asked, &levels) {
-            return t;
-        }
         let raw: String = db.query_row("SELECT COALESCE(instructions_json,'{}') FROM ai_projects WHERE id=?1 AND world_id=?2", params![pid, wid], |r| r.get(0)).unwrap_or_default();
-        serde_json::from_str::<Value>(&raw).ok().and_then(|v| Think::asked(v.get("think"), &levels)).unwrap_or_default()
+        let ins: Value = serde_json::from_str(&raw).unwrap_or(json!({}));
+        let mut t = Think::asked(input.get("think"), &levels).or_else(|| Think::asked(ins.get("think"), &levels)).unwrap_or_default();
+        t.preserve = match input.get("preserve_thinking") {
+            Some(Value::Bool(b)) => *b,
+            _ => ins.get("preserve_thinking").and_then(Value::as_bool).unwrap_or(false),
+        };
+        t
     }
     /// The tier that decides how much extra work is done: off / low / medium / high.
     pub(crate) fn name(&self) -> &str {
@@ -458,6 +466,9 @@ impl Think {
         if self.on {
             m.extend(b.thinking_predict());
             m.insert("_effort".into(), json!(self.effort));
+            if self.preserve {
+                m.insert("_preserve".into(), json!(true));
+            }
         }
         m
     }
@@ -1379,6 +1390,41 @@ fn list_changes(db: &Connection, wid: i64, pid: i64) -> Value {
     json!({"ok": true, "changes": rows})
 }
 
+/// The project's chats whose title or text holds `q` (accents and case ignored), each with a snippet around the first hit; everything when `q` is empty.
+fn search_chats(db: &Connection, wid: i64, pid: i64, q: &str) -> Value {
+    let needle = crate::textfold::ascii_fold(q.trim()).to_lowercase();
+    if needle.is_empty() {
+        return list_chats(db, wid, pid);
+    }
+    let mut out = Vec::new();
+    if let Ok(mut st) = db.prepare("SELECT id, title, updated_at, messages_json FROM ai_project_chats WHERE project_id=?1 AND world_id=?2 ORDER BY updated_at DESC, id DESC LIMIT 300") {
+        let rows = st.query_map(params![pid, wid], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?, r.get::<_, i64>(2)?, r.get::<_, String>(3)?))).map(|it| it.flatten().collect::<Vec<_>>()).unwrap_or_default();
+        for (id, title, at, msgs) in rows {
+            let mut snippet = String::new();
+            let mut hit = crate::textfold::ascii_fold(&title).to_lowercase().contains(&needle);
+            if let Ok(Value::Array(list)) = serde_json::from_str::<Value>(&msgs) {
+                for m in &list {
+                    let text = m.get("content").and_then(Value::as_str).unwrap_or("");
+                    let folded = crate::textfold::ascii_fold(text).to_lowercase();
+                    if let Some(at_byte) = folded.find(&needle) {
+                        // (the fold almost always keeps the character count, so the offset in it is a good place in the original)
+                        let at_char = folded[..at_byte].chars().count();
+                        let start = at_char.saturating_sub(40);
+                        snippet = text.chars().skip(start).take(120).collect::<String>().replace('\n', " ");
+                        if start > 0 { snippet.insert(0, '…'); }
+                        hit = true;
+                        break;
+                    }
+                }
+            }
+            if hit {
+                out.push(json!({"id": id, "title": title, "updated_at": at, "snippet": snippet}));
+            }
+        }
+    }
+    json!({"ok": true, "chats": out, "q": q.trim()})
+}
+
 fn list_chats(db: &Connection, wid: i64, pid: i64) -> Value {
     let mut out = Vec::new();
     if let Ok(mut st) = db.prepare("SELECT id, title, updated_at FROM ai_project_chats WHERE project_id=?1 AND world_id=?2 ORDER BY updated_at DESC, id DESC LIMIT 100") {
@@ -2216,6 +2262,36 @@ fn blocking(
                 params![wid,pid,kind,title,body,nd_render::py_dumps_compact(&Value::Array(citations)),now,now]);
             reply(StatusCode::OK, &artifact_row(&db, wid, pid))
         }
+        Route::Duplicate(pid) => {
+            if !project_exists(&db, wid, pid) {
+                return detail(StatusCode::NOT_FOUND, "No such project in this world");
+            }
+            let stamp = "strftime('%Y-%m-%d %H:%M:%S.000000','now')";
+            let made = db.execute(&format!("INSERT INTO ai_projects (world_id, name, notes, instructions_json, created_at, updated_at) SELECT world_id, substr(name,1,100) || ' (copy)', notes, instructions_json, {stamp}, {stamp} FROM ai_projects WHERE id=?1 AND world_id=?2"), params![pid, wid]).is_ok();
+            if !made {
+                return detail(StatusCode::INTERNAL_SERVER_ERROR, "Could not duplicate the project");
+            }
+            let new = db.last_insert_rowid();
+            // the sources (with what is included and pinned, and their cut-up text) come along; chats, reports, drafts and schedules stay with the original
+            let cols = |table: &str| -> Vec<String> {
+                db.prepare(&format!("PRAGMA table_info({table})")).and_then(|mut st| st.query_map([], |r| r.get::<_, String>(1)).map(|it| it.flatten().collect())).unwrap_or_default()
+            };
+            let src_cols: Vec<String> = cols("ai_project_sources").into_iter().filter(|c| c != "id").collect();
+            let chunk_cols: Vec<String> = cols("ai_project_source_chunks").into_iter().filter(|c| c != "id").collect();
+            let old_sources: Vec<i64> = db.prepare("SELECT id FROM ai_project_sources WHERE project_id=?1 AND world_id=?2 ORDER BY id").and_then(|mut st| st.query_map(params![pid, wid], |r| r.get(0)).map(|it| it.flatten().collect())).unwrap_or_default();
+            let sel_src: Vec<String> = src_cols.iter().map(|c| if c == "project_id" { new.to_string() } else { c.clone() }).collect();
+            for old in old_sources {
+                let ok = db.execute(&format!("INSERT INTO ai_project_sources ({}) SELECT {} FROM ai_project_sources WHERE id=?1", src_cols.join(","), sel_src.join(",")), [old]).is_ok();
+                if !ok {
+                    continue;
+                }
+                let new_src = db.last_insert_rowid();
+                let sel_chunk: Vec<String> = chunk_cols.iter().map(|c| match c.as_str() { "project_id" => new.to_string(), "source_id" => new_src.to_string(), other => other.to_string() }).collect();
+                let _ = db.execute(&format!("INSERT INTO ai_project_source_chunks ({}) SELECT {} FROM ai_project_source_chunks WHERE source_id=?1", chunk_cols.join(","), sel_chunk.join(",")), [old]);
+            }
+            let name: String = db.query_row("SELECT name FROM ai_projects WHERE id=?1", [new], |r| r.get(0)).unwrap_or_default();
+            reply(StatusCode::OK, &json!({"ok": true, "id": new, "name": name}))
+        }
         Route::ThinkLevels(pid) => {
             if !project_exists(&db, wid, pid) {
                 return detail(StatusCode::NOT_FOUND, "No such project in this world");
@@ -2228,7 +2304,7 @@ fn blocking(
             if !project_exists(&db, wid, pid) {
                 return detail(StatusCode::NOT_FOUND, "No such project in this world");
             }
-            let think = Think::for_project(&db, wid, pid, input.get("think"));
+            let think = Think::for_project(&db, wid, pid, &input);
             match agent::start_deep_audit(cfg, &db, wid, pid, crate::i18n::reply_language_line(headers), think) {
                 Some(job_id) => reply(StatusCode::OK, &json!({"ok":true,"job_id":job_id,"jobs":list_jobs(&db, wid, pid)["jobs"]})),
                 None => detail(StatusCode::INTERNAL_SERVER_ERROR, "Could not start the audit"),
@@ -2242,7 +2318,7 @@ fn blocking(
             if goal.is_empty() {
                 return detail(StatusCode::BAD_REQUEST, "Say what the agent should do (goal)");
             }
-            let think = Think::for_project(&db, wid, pid, input.get("think"));
+            let think = Think::for_project(&db, wid, pid, &input);
             let steps = input.get("max_steps").and_then(Value::as_i64).unwrap_or_else(|| think.default_steps());
             match agent::start_agent(cfg, &db, wid, pid, &goal, steps, crate::i18n::reply_language_line(headers), think) {
                 Some(job_id) => reply(StatusCode::OK, &json!({"ok":true,"job_id":job_id,"jobs":list_jobs(&db, wid, pid)["jobs"]})),
@@ -2617,7 +2693,7 @@ fn blocking(
             };
             let goal = if !asked_goal.is_empty() { asked_goal } else if !ins_text("goal").is_empty() { ins_text("goal") } else { default_task.to_string() };
             // the evidence the playbook reads: the project's included sources ranked against the goal and notes (pinned first), as cited passages
-            let think = Think::for_project(&db, wid, pid, input.get("think"));
+            let think = Think::for_project(&db, wid, pid, &input);
             let ev = evidence(&db, wid, pid, &clean(&format!("{goal} {notes}"), 400), think.evidence_limit(10));
             let source_context: String = ev["citations"].as_array().map(|c| {
                 c.iter().map(|x| format!("[{}] {}:\n{}", x["id"].as_str().unwrap_or(""), x["title"].as_str().unwrap_or(""), x["excerpt"].as_str().unwrap_or(""))).collect::<Vec<_>>().join("\n\n")
@@ -2648,7 +2724,7 @@ fn blocking(
                 "INSERT INTO chat_jobs (world_id,created_by_user_id,prompt,messages_json,system,model,options_json,status,created_at,updated_at)
                  VALUES (?1,?2,?3,?4,?5,'',?8,'pending',?6,?7)",
                 params![wid,actor.user_id,clean(&prompt,500),messages,system,now_secs(),now_secs(),
-                    if think.on { json!({"_think": true, "_effort": think.effort, "_level": think.effort}).to_string() } else { "{}".to_string() }],
+                    if think.on { json!({"_think": true, "_effort": think.effort, "_level": think.effort, "_preserve": think.preserve}).to_string() } else { "{}".to_string() }],
             ).is_ok().then(|| db.last_insert_rowid());
             let Some(chat_id) = chat_id else {
                 return detail(
@@ -2730,7 +2806,7 @@ fn blocking(
             if !project_exists(&db, wid, pid) {
                 return detail(StatusCode::NOT_FOUND, "No such project in this world");
             }
-            reply(StatusCode::OK, &list_chats(&db, wid, pid))
+            reply(StatusCode::OK, &search_chats(&db, wid, pid, &crate::pages::query_param(uri, "q").unwrap_or_default()))
         }
         Route::GetChat(pid, cid) => {
             let row = db.query_row("SELECT id, title, messages_json, updated_at FROM ai_project_chats WHERE id=?1 AND project_id=?2 AND world_id=?3", params![cid, pid, wid],
@@ -2756,6 +2832,18 @@ fn blocking(
                 let mut one = json!({"role": role, "content": clean(content, 60000)});
                 if let Some(c) = m.get("citations").filter(|c| c.is_array()) {
                     one["citations"] = c.clone();
+                }
+                // what the Think levels add to an answer: the working notes, the level, how long it took
+                if role == "assistant" {
+                    if let Some(n) = m.get("notes").and_then(Value::as_str).filter(|n| !n.is_empty()) {
+                        one["notes"] = json!(clean(n, 20000));
+                    }
+                    if let Some(t) = m.get("think").and_then(Value::as_str) {
+                        one["think"] = json!(clean(t, 24));
+                    }
+                    if let Some(ms) = m.get("ms").and_then(Value::as_i64).filter(|n| *n >= 0) {
+                        one["ms"] = json!(ms);
+                    }
                 }
                 kept.push(one);
             }

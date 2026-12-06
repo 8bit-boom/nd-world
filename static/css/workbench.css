@@ -99,3 +99,5 @@ a.wb-cite[href]:hover{background:var(--bg3)}
   .wb-think-seg button { flex: 1 1 auto; padding: .5rem .4rem; }
   .wb-chat-log { height: 42vh; }
 }
+.wb-think-keep { font-size: .78rem; color: var(--text-dim); display: inline-flex; align-items: center; gap: .3rem; cursor: pointer; }
+.wb-think-keep input { width: auto; }

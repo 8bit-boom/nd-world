@@ -143,6 +143,16 @@ async function saveWorkbenchProject() {
   if (r.ok) await wbLoadProjects(_wbProject.id);
 }
 
+async function duplicateWorkbenchProject() {
+  if (!_wbProject) return;
+  const st = _wbEl('project-settings-status');
+  const r = await fetch('/api/ai/projects/' + _wbProject.id + '/duplicate', { method: 'POST', credentials: 'same-origin' });
+  const d = await r.json().catch(() => ({}));
+  if (!r.ok || !d.id) { if (st) st.textContent = d.detail || 'Could not duplicate the project.'; return; }
+  await wbLoadProjects(d.id);
+  wbToast('Duplicated as “' + d.name + '”. Chats, reports and drafts stayed with the original.');
+}
+
 async function deleteWorkbenchProject() {
   if (!_wbProject) return;
   if (!confirm('Delete “' + (_wbProject.name || 'this project') + '”? Its chats are kept (ungrouped); its sources, drafts and reports are removed.')) return;

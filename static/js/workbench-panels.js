@@ -331,6 +331,7 @@ const WB_THINK_HINTS = {
 let _wbThinkLevel = 'off';
 let _wbLevels = ['off', 'low', 'medium', 'high'];
 function wbThink() { return _wbThinkLevel; }
+function wbPreserve() { const c = document.getElementById('wb-preserve'); return !!(c && c.checked && _wbThinkLevel !== 'off'); }
 function wbThinkTier(level) {
   if (!level || level === 'off') return 'off';
   const on = _wbLevels.filter((l) => l !== 'off'), i = on.indexOf(level), n = on.length;
@@ -356,6 +357,7 @@ function wbThinkSet(level, remember) {
   _wbThinkLevel = level;
   document.querySelectorAll('#wb-think-seg [data-think]').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.think === level)));
   const h = document.getElementById('wb-think-hint'); if (h) h.textContent = WB_THINK_HINTS[wbThinkTier(level)];
+  const keep = document.getElementById('wb-think-keep'); if (keep) keep.style.display = level === 'off' ? 'none' : '';
   if (remember && typeof _wbProject !== 'undefined' && _wbProject) { try { localStorage.setItem('wb_think:' + _wbProject.id, level); } catch (e) { /* ok */ } }
 }
 async function wbThinkInit(project) {
@@ -368,16 +370,18 @@ async function wbThinkInit(project) {
   try { saved = localStorage.getItem('wb_think:' + project.id); } catch (e) { /* ok */ }
   const want = [saved, project.instructions && project.instructions.think].find((l) => l && _wbLevels.includes(l)) || 'off';
   wbThinkDraw();
+  try { const c = document.getElementById('wb-preserve'); if (c) c.checked = localStorage.getItem('wb_preserve:' + project.id) === '1'; } catch (e) { /* ok */ }
   wbThinkSet(want, false);
   const sel = document.getElementById('project-think-input'); if (sel) sel.value = (project.instructions && _wbLevels.includes(project.instructions.think)) ? project.instructions.think : 'off';
 }
+document.addEventListener('change', (e) => { if (e.target && e.target.id === 'wb-preserve') { try { localStorage.setItem('wb_preserve:' + (_wbProject ? _wbProject.id : ''), e.target.checked ? '1' : ''); } catch (x) { /* ok */ } } });
 document.addEventListener('click', (e) => { const b = e.target.closest && e.target.closest('#wb-think-seg [data-think]'); if (b) wbThinkSet(b.dataset.think, true); });
-function runProjectDeepAudit() { _runProjectJob('/audit/deep', { think: wbThink() }, 'Deep audit', document.getElementById('project-audit-list')); }
+function runProjectDeepAudit() { _runProjectJob('/audit/deep', { think: wbThink(), preserve_thinking: wbPreserve() }, 'Deep audit', document.getElementById('project-audit-list')); }
 function runProjectAgent() {
   const goal = (document.getElementById('project-agent-goal').value || '').trim();
   const el = document.getElementById('project-agent-status');
   if (!goal) { el.textContent = 'Write the agent a goal first.'; return; }
-  _runProjectJob('/agent', { goal, think: wbThink() }, 'Agent', el);
+  _runProjectJob('/agent', { goal, think: wbThink(), preserve_thinking: wbPreserve() }, 'Agent', el);
 }
 
 // The reports a project has produced (plans, agent runs, audits): newest first, each opens to its text, findings and citations.
@@ -579,7 +583,7 @@ async function runProjectPlaybook(name) {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     credentials: 'same-origin',
-    body: JSON.stringify({ goal: goalBox ? goalBox.value.trim() : '', think: wbThink() }),
+    body: JSON.stringify({ goal: goalBox ? goalBox.value.trim() : '', think: wbThink(), preserve_thinking: wbPreserve() }),
   });
   if (!r.ok) {
     const d = await r.json().catch(() => ({}));

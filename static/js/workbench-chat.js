@@ -146,12 +146,13 @@
   }
 
   // ── the saved chats of the project ──
-  async function loadList(selectId) {
-    const r = await json("GET", API(pid, "/chats"));
+  async function loadList(selectId, q) {
+    const r = await json("GET", API(pid, "/chats" + (q ? "?q=" + encodeURIComponent(q) : "")));
     const sel = $("wb-chat-list");
     sel.replaceChildren();
     const fresh = document.createElement("option"); fresh.value = ""; fresh.textContent = "＋ New chat"; sel.appendChild(fresh);
-    ((r.data && r.data.chats) || []).forEach((c) => { const o = document.createElement("option"); o.value = c.id; o.textContent = c.title || "Chat " + c.id; sel.appendChild(o); });
+    ((r.data && r.data.chats) || []).forEach((c) => { const o = document.createElement("option"); o.value = c.id; o.textContent = (c.title || "Chat " + c.id) + (c.snippet ? " — " + c.snippet : ""); if (c.snippet) o.title = c.snippet; sel.appendChild(o); });
+    if (q && !((r.data && r.data.chats) || []).length) { const o = document.createElement("option"); o.disabled = true; o.textContent = "No chat mentions “" + q + "”"; sel.appendChild(o); }
     const want = selectId != null ? selectId : ((r.data.chats || [])[0] || {}).id;
     sel.value = want != null ? String(want) : "";
     return want;
@@ -160,7 +161,7 @@
     chatId = cid || null; messages = [];
     if (cid) {
       const r = await json("GET", API(pid, "/chats/" + cid));
-      if (r.ok) messages = (r.data.messages || []).map((m) => ({ role: m.role, content: m.content, citations: m.citations || [] }));
+      if (r.ok) messages = (r.data.messages || []).map((m) => ({ role: m.role, content: m.content, citations: m.citations || [], notes: m.notes, think: m.think, ms: m.ms }));
     }
     render();
   }
@@ -213,7 +214,7 @@
   const THINKING = "\n\nYou are in the THINKING phase: do not answer yet. Write your working notes for yourself, in short numbered points: (1) what exactly the question needs; (2) the relevant facts the evidence gives, with their [labels]; (3) what the evidence does NOT cover (unknowns, gaps); (4) contradictions, traps or things that must stay GM-only; (5) a plan for the answer (its parts, in order). Be specific. Do not write the answer itself.";
   async function collect(system, history, signal) {
     const res = await fetch("/api/ai/stream", { method: "POST", credentials: "same-origin", headers: { "Content-Type": "application/json" }, signal,
-      body: JSON.stringify({ messages: history, system, model: "", surface: "chat", think: true, effort: wbThink() }) });
+      body: JSON.stringify({ messages: history, system, model: "", surface: "chat", think: true, effort: wbThink(), preserve_thinking: wbPreserve() }) });
     if (!res.ok) throw new Error("The AI answered " + res.status);
     const reader = res.body.getReader(), dec = new TextDecoder();
     let buf = "", out = "";
@@ -270,7 +271,7 @@
       if (notes) { live.notes = notes; system += "\n\nYOUR WORKING NOTES (your own analysis of this question; use what is sound and drop anything the evidence does not support):\n" + notes; note.textContent = "Writing…"; }
       const res = await fetch("/api/ai/stream", {
         method: "POST", credentials: "same-origin", headers: { "Content-Type": "application/json" }, signal: controller.signal,
-        body: JSON.stringify({ messages: history, system, model: "", surface: "chat", think: wbThink() !== "off", effort: wbThink() }),
+        body: JSON.stringify({ messages: history, system, model: "", surface: "chat", think: wbThink() !== "off", effort: wbThink(), preserve_thinking: wbPreserve() }),
       });
       if (!res.ok) throw new Error("The AI answered " + res.status);
       const reader = res.body.getReader(), dec = new TextDecoder();
@@ -324,6 +325,12 @@
     if (!input) return;
     $("wb-chat-send").onclick = send;
     input.addEventListener("keydown", (e) => { if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); send(); } });
+    let searchTimer = null;
+    $("wb-chat-search").oninput = (e) => {
+      clearTimeout(searchTimer);
+      const q = e.target.value.trim();
+      searchTimer = setTimeout(async () => { const cur = chatId; await loadList(q ? undefined : cur, q); if (q) { const first = $("wb-chat-list").value; if (first) await open(+first); } }, 250);
+    };
     $("wb-chat-list").onchange = (e) => open(e.target.value ? +e.target.value : null);
     $("wb-chat-rename").onclick = async () => {
       if (!chatId) return;
