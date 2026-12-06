@@ -210,6 +210,8 @@ prompt is still sent only when the user runs the agent.
 The command palette now uses a shared modal-focus helper: Tab/Shift+Tab stay inside the dialog, Escape dismisses it, and focus returns to the launcher.
 Full Backup restore now has a read-only preflight on the Export page: it validates the zip and embedded database and reports entry count, uncompressed size,
 world count, and estimated additional disk use before the operator stages anything.
+The shared shell now promotes existing tooltip text on icon-only controls into `aria-label`, including controls added later by dynamic pages, without
+inventing labels or replacing visible/explicit names.
 
 ### Player groups (several tables in one world) - phase 1: entities
 `/groups` (GM only; linked from the world's edit page and the entity form): make groups ("Tuesday table", "The new party") and put each player in one (`WorldMembership.group_id`, new
