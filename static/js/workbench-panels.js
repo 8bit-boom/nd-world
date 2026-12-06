@@ -319,6 +319,20 @@ async function _runProjectJob(path, body, label, statusEl) {
 }
 // a ready-made goal for the agent: written into the box to read and change before running
 function wbPreset(text) { const g = document.getElementById('project-agent-goal'); if (g) { g.value = text; g.focus(); } }
+function wbAgentGoalUser() { return document.body.dataset.userId || ''; }
+function wbAgentGoalStorage() { try { return window.localStorage; } catch (e) { return null; } }
+function wbRestoreAgentGoal(projectId) {
+  const box = document.getElementById('project-agent-goal');
+  if (!box) return;
+  box.value = window.wbInputMemory ? window.wbInputMemory.read(wbAgentGoalStorage(), wbAgentGoalUser(), projectId) : '';
+}
+function clearProjectAgentGoal() {
+  const box = document.getElementById('project-agent-goal');
+  if (window.wbInputMemory && _wbProject) window.wbInputMemory.clear(wbAgentGoalStorage(), wbAgentGoalUser(), _wbProject.id);
+  if (box) { box.value = ''; box.focus(); }
+  const status = document.getElementById('project-agent-status');
+  if (status) status.textContent = 'Saved goal cleared.';
+}
 // How hard the AI thinks for what you start here (chat, agent, audits, playbooks). One choice per project, remembered in this browser; a project's
 // "Default think" (Project tab) is where it starts.
 const WB_THINK_HINTS = {
@@ -381,6 +395,7 @@ function runProjectAgent() {
   const goal = (document.getElementById('project-agent-goal').value || '').trim();
   const el = document.getElementById('project-agent-status');
   if (!goal) { el.textContent = 'Write the agent a goal first.'; return; }
+  if (window.wbInputMemory && _wbProject) window.wbInputMemory.save(wbAgentGoalStorage(), wbAgentGoalUser(), _wbProject.id, goal);
   _runProjectJob('/agent', { goal, think: wbThink(), preserve_thinking: wbPreserve() }, 'Agent', el);
 }
 

@@ -205,6 +205,8 @@ The Campaign Room now resolves its session action explicitly: **Continue** opens
 session** instead of sending the GM to a list with no next step.
 Player Home now asks **What do I do now?** using the character hub's existing live `now` data: active combat turn, new handouts, the next confirmed game,
 and unanswered schedule polls are visible before opening a character.
+The World Workbench remembers each user's last agent goal per project in this browser, restores it on project switch, and offers an explicit clear action; the
+prompt is still sent only when the user runs the agent.
 
 ### Player groups (several tables in one world) - phase 1: entities
 `/groups` (GM only; linked from the world's edit page and the entity form): make groups ("Tuesday table", "The new party") and put each player in one (`WorldMembership.group_id`, new

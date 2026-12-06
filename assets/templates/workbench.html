@@ -31,6 +31,7 @@
   </main>
 </div>
 <script>const WB_WORLD = {{ (world.name if world else "") | tojson }};</script>
+<script src="/static/js/workbench-input-memory.js?v={{ asset_v('js/workbench-input-memory.js') }}"></script>
 <script src="/static/js/workbench-panels.js?v={{ asset_v('js/workbench-panels.js') }}"></script>
 <script src="/static/js/workbench-chat.js?v={{ asset_v('js/workbench-chat.js') }}"></script>
 <script src="/static/js/workbench.js?v={{ asset_v('js/workbench.js') }}"></script>

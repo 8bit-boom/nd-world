@@ -50,6 +50,7 @@ function wbSelect(id) {
   if (!p) return;
   _wbProject = p;
   if (typeof wbThinkInit === 'function') wbThinkInit(p);
+  if (typeof wbRestoreAgentGoal === 'function') wbRestoreAgentGoal(id);
   try { localStorage.setItem('wb-project', String(id)); } catch (_) {}
   document.querySelectorAll('#wb-project-list .wb-proj').forEach((b, i) => b.classList.toggle('active', _wbProjects[i].id === id));
   _wbEl('wb-title').textContent = p.name || ('Project ' + id);
