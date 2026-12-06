@@ -199,6 +199,8 @@ Quick Links ("From your GM"), and the lore kinds with entries. Python and the ga
 Both home pages now have a bounded "Continue" block for this browser's most recently visited pages. It is isolated by user and world, and the same
 destinations appear at the top of Ctrl/Cmd-K; every destination still goes through its normal Rust route permission check. The shared shell also has a touch
 launcher for that palette; creation actions are supplied only to viewers who can edit, while GM-only tools such as the Campaign Room and cockpit remain GM-only.
+Entity creation and editing now share a **Save & Return** action that returns to the saved kind's list in the same folder, so a GM can move quickly through a
+single collection without a detour through each detail page.
 
 ### Player groups (several tables in one world) - phase 1: entities
 `/groups` (GM only; linked from the world's edit page and the entity form): make groups ("Tuesday table", "The new party") and put each player in one (`WorldMembership.group_id`, new

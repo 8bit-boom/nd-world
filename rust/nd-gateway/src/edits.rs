@@ -2254,6 +2254,9 @@ fn entity_new(c: &mut Ctx, _ids: &[i64]) -> Option<Response<Body>> {
     if let Some(g) = &e.groups {
         apply_group_access(&c.db, id, world, g)?;
     }
+    if !opt(&f, "save_and_return", "").is_empty() {
+        return entity_save_return(c, &f);
+    }
     if !opt(&f, "save_and_new", "").is_empty() {
         let q = |v: &str| utf8_percent_encode(v, QUOTE).to_string();
         let kind = required(&f, "kind")?;
@@ -2284,7 +2287,18 @@ fn entity_edit(c: &mut Ctx, ids: &[i64]) -> Option<Response<Body>> {
         let world = c.db.query_row("SELECT world_id FROM entities WHERE id = ?1", [ids[0]], |r| r.get::<_, i64>(0)).ok()?;
         apply_group_access(&c.db, ids[0], world, g)?;
     }
+    if !opt(&f, "save_and_return", "").is_empty() {
+        return entity_save_return(c, &f);
+    }
     redirect(&format!("/entity/{}", ids[0]))
+}
+
+fn entity_save_return(c: &Ctx, f: &Form) -> Option<Response<Body>> {
+    let q = |v: &str| utf8_percent_encode(v, QUOTE).to_string();
+    let kind = required(f, "kind")?;
+    let folder = strip(opt(f, "folder", ""));
+    let slug = c.p.world.as_ref()?.get("slug")?.as_str()?;
+    redirect(&format!("/kind/{}?folder={}&w={}", q(&kind), q(&folder), q(slug)))
 }
 
 fn entity_duplicate(c: &mut Ctx, ids: &[i64]) -> Option<Response<Body>> {
