@@ -181,37 +181,52 @@
   // ── files: dropped, chosen, or pasted ─────────────────────────────────────────────────────────────────────────────
   // One after another, each with its kind worked out here and checked again on the server. Big files go in parts (ndChunkedUpload), as
   // everywhere in the app.
+  // Files that arrive while others are still uploading (pasted or dropped one by one) wait in a queue and go up after them: nothing is dropped.
+  const queue = [];
+  let draining = false;
   async function addFiles(fileList) {
     const files = Array.from(fileList || []);
-    if (!files.length || busy) return;
+    if (!files.length) return;
+    if (!draining) say('');
+    const visible = document.getElementById('em-visible').checked;     // the box as it is when the file arrives
+    files.forEach((file) => {
+      const kind = kindOf(file);
+      if (!kind) { line('✕ ' + file.name + ' — not a picture, an audio or a video file.'); return; }
+      queue.push({ file, kind, visible, row: line('⏳ ' + file.name + ' — waiting…') });
+    });
+    if (queue.length && !draining) await drain();
+  }
+  async function drain() {
+    draining = true;
+    while (busy) await new Promise((r) => setTimeout(r, 200));         // another change on the tab is saving: go after it
     busy = true;
-    say('');
-    const visible = document.getElementById('em-visible').checked;
-    let added = 0;
+    let added = 0, anyHidden = false, lastVisible = false;
     try {
-      for (const file of files) {
-        const kind = kindOf(file);
-        if (!kind) { line('✕ ' + file.name + ' — not a picture, an audio or a video file.'); continue; }
-        const row = line('⬆ ' + file.name + ' …');
-        try {
-          await ndChunkedUpload(file, {
-            directUrl: BASE + '/upload', chunkUrl: BASE + '/upload/chunk', completeUrl: BASE + '/upload/complete',
-            extraFields: { name: file.name.replace(/\.[^.]+$/, ''), kind: kind, visible_to_players: visible ? '1' : '' },
-            onProgress: (p) => { row.textContent = '⬆ ' + file.name + (p.phase === 'upload' ? ' — ' + p.percent + '%' : ' — processing…'); },
-          });
-          row.textContent = '✓ ' + file.name;
-          added++;
-        } catch (err) {
-          row.textContent = '✕ ' + file.name + ' — ' + err.message;
+      while (queue.length) {
+        while (queue.length) {
+          const { file, kind, visible, row } = queue.shift();
+          row.textContent = '⬆ ' + file.name + ' …';
+          try {
+            await ndChunkedUpload(file, {
+              directUrl: BASE + '/upload', chunkUrl: BASE + '/upload/chunk', completeUrl: BASE + '/upload/complete',
+              extraFields: { name: file.name.replace(/\.[^.]+$/, ''), kind: kind, visible_to_players: visible ? '1' : '' },
+              onProgress: (p) => { row.textContent = '⬆ ' + file.name + (p.phase === 'upload' ? ' — ' + p.percent + '%' : ' — processing…') + (queue.length ? '  (' + queue.length + ' more waiting)' : ''); },
+            });
+            row.textContent = '✓ ' + file.name;
+            added++; lastVisible = visible; if (!visible) anyHidden = true;
+          } catch (err) {
+            row.textContent = '✕ ' + file.name + ' — ' + err.message;
+          }
         }
+        if (added) await refresh();                                      // (more may have been queued meanwhile: the outer loop goes on)
       }
-      if (added) await refresh();
     } catch (e) {
       say('The tab could not be refreshed: ' + e.message);
     } finally {
       busy = false;
+      draining = false;
     }
-    if (added) say(added + ' added' + (visible ? ' — players can see ' + (added === 1 ? 'it' : 'them') + '.' : ' — tick “players can see” on each to share ' + (added === 1 ? 'it' : 'them') + '.'));
+    if (added) say(added + ' added' + (!anyHidden && lastVisible ? ' — players can see ' + (added === 1 ? 'it' : 'them') + '.' : ' — tick “players can see” on each to share ' + (added === 1 ? 'it' : 'them') + '.'));
   }
 
   (function wireDropZone() {
