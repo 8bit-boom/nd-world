@@ -24,4 +24,7 @@ fn quick_access_is_wired_into_both_home_variants() {
             "{home} does not expose the Continue surface"
         );
     }
+    let player_home = fs::read_to_string(root.join("assets/templates/index_player.html")).unwrap();
+    assert!(player_home.contains("id=\"ps-now\""));
+    assert!(player_home.contains("/static/js/player-home-now.js"));
 }

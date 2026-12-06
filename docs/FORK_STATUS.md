@@ -203,6 +203,8 @@ Entity creation and editing now share a **Save & Return** action that returns to
 single collection without a detour through each detail page.
 The Campaign Room now resolves its session action explicitly: **Continue** opens the world's current session, while an empty world offers **Start first
 session** instead of sending the GM to a list with no next step.
+Player Home now asks **What do I do now?** using the character hub's existing live `now` data: active combat turn, new handouts, the next confirmed game,
+and unanswered schedule polls are visible before opening a character.
 
 ### Player groups (several tables in one world) - phase 1: entities
 `/groups` (GM only; linked from the world's edit page and the entity form): make groups ("Tuesday table", "The new party") and put each player in one (`WorldMembership.group_id`, new
