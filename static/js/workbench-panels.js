@@ -322,10 +322,10 @@ function wbPreset(text) { const g = document.getElementById('project-agent-goal'
 // How hard the AI thinks for what you start here (chat, agent, audits, playbooks). One choice per project, remembered in this browser; a project's
 // "Default think" (Project tab) is where it starts.
 const WB_THINK_HINTS = {
-  off: 'Fastest. No extra reasoning.',
-  low: 'A little reasoning before answering.',
-  medium: 'Careful reasoning. Reads more of your sources; the agent gets 8 steps.',
-  high: 'Deepest reasoning. Reads the most sources; the agent gets 12 steps. Slowest.',
+  off: 'The model is told to work through the task itself before answering: close to a thinking model\'s result, no model-side reasoning cost.',
+  low: 'A little model-side reasoning before answering.',
+  medium: 'Careful model-side reasoning.',
+  high: 'The deepest model-side reasoning; slowest. Every level reads the same sources and gets the same steps.',
 };
 let _wbThinkLevel = 'off';
 function wbThink() { return _wbThinkLevel; }

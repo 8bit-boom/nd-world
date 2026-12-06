@@ -156,6 +156,8 @@
     if (brief) s += "\n\nProject brief:\n" + brief;
     if (p.notes) s += "\n\nProject notes:\n" + String(p.notes).slice(0, 1500);
     s += "\n\nEVIDENCE for the latest question:\n" + (evidence.length ? evidence.map((c) => "[" + c.id + "] " + c.title + (c.kind ? " (" + c.kind + ")" : "") + ":\n" + c.excerpt).join("\n\n") : "(nothing in the sources matched this question)");
+    // with Think off the model is asked to do the reasoning in the open (a <think> block, which is shown apart and not kept in the answer)
+    if (typeof wbThink === "function" && wbThink() === "off") s += "\n\nMethod: before you answer, work through the question step by step inside <think>...</think>: what the evidence says, whether each claim you are about to make is supported by it, what is unknown. Then give only the finished answer after the closing tag.";
     if (root.ndI18n) s += "\n\n" + root.ndI18n.aiInstruction();
     return s;
   }

@@ -85,10 +85,11 @@ fn agent_system(max_steps: i64) -> String {
     )
 }
 
+/// `reasoning` comes first: a model that does not think on its own writes its working there before it picks the action.
 fn agent_schema() -> Value {
     let mut names: Vec<&str> = READ_TOOLS.to_vec();
     names.extend(["stage", "finish"]);
-    json!({"type":"object","properties":{"action":{"type":"string","enum":names},"args":{"type":"object"},"note":{"type":"string"}},"required":["action"]})
+    json!({"type":"object","properties":{"reasoning":{"type":"string"},"action":{"type":"string","enum":names},"args":{"type":"object"},"note":{"type":"string"}},"required":["action"]})
 }
 
 /// Citation labels shared by a whole run: `[S1]` for a project source, `[E12]` for an entity, the same label every time the same thing is seen again.
@@ -156,7 +157,8 @@ async fn run_agent(cfg: Config, wid: i64, pid: i64, jid: i64, goal: String, max_
     let (model, _) = crate::ai::resolve_model(&backend, "").await;
     let auto_apply = match writes::open(&cfg) { Some(db) => write_policy(&db, wid, pid) == "auto_apply", None => false };
     let mut applied: Vec<i64> = Vec::new();
-    let system = format!("{}{}{lang}", agent_system(max_steps),
+    let system = format!("{}{}{}{lang}", agent_system(max_steps),
+        if think.on { "" } else { " Method: in `reasoning`, first work through the step: what you know so far from the observations, what is still missing, and why this action is the right next one; check anything you are about to stage or claim against what you have actually read." },
         if auto_apply { " IMPORTANT: this project auto-applies: every draft you stage is written into the world at once (the GM can undo it afterwards), so stage only what the goal asks for, once, and correctly." } else { "" });
     let mut messages: Vec<Value> = vec![json!({"role":"user","content":format!("Goal: {goal}\n\nProject notes: {}", if notes.trim().is_empty() { "(none)".to_string() } else { clean(&notes, 2000) })})];
     let schema = agent_schema();
@@ -398,7 +400,7 @@ fn world_pieces(db: &Connection, wid: i64, size: usize) -> Vec<String> {
 }
 
 fn audit_schema() -> Value {
-    json!({"type":"object","properties":{"findings":{"type":"array","items":{"type":"object","properties":{
+    json!({"type":"object","properties":{"reasoning":{"type":"string"},"findings":{"type":"array","items":{"type":"object","properties":{
         "severity":{"type":"string","enum":["high","medium","low"]},
         "kind":{"type":"string","enum":["timeline","faction","rules","continuity"]},
         "title":{"type":"string"},"detail":{"type":"string"},
@@ -447,7 +449,8 @@ async fn run_deep_audit(cfg: Config, wid: i64, pid: i64, jid: i64, lang: String,
         }
         Some(b) => {
             let (model, _) = crate::ai::resolve_model(&b, "").await;
-            let system = format!("{}{lang}", "You are a continuity editor for a tabletop campaign world. You are given a piece of the world's text as lines like `[E12 Name (kind)] text`. Find places where the text CONTRADICTS itself: timeline (dates, order of events, ages), faction (who leads, who allies with whom, membership) and rules (a mechanic stated two ways). Report only real contradictions you can quote: `quote_a` and `quote_b` must be copied word for word from the text, `refs` are the bracket labels they come from. Do not report gaps, style, or things merely unmentioned. If there are none, answer {\"findings\": []}. `quote_a` / `quote_b` stay word for word as in the text.");
+            let system = format!("{}{}{lang}", "You are a continuity editor for a tabletop campaign world. You are given a piece of the world's text as lines like `[E12 Name (kind)] text`. Find places where the text CONTRADICTS itself: timeline (dates, order of events, ages), faction (who leads, who allies with whom, membership) and rules (a mechanic stated two ways). Report only real contradictions you can quote: `quote_a` and `quote_b` must be copied word for word from the text, `refs` are the bracket labels they come from. Do not report gaps, style, or things merely unmentioned. If there are none, answer {\"findings\": []}. `quote_a` / `quote_b` stay word for word as in the text.",
+                if think.on { "" } else { " Method: in `reasoning`, first go through the text, list the statements that could clash and check each pair; only then fill `findings`." });
             let schema = audit_schema();
             for (i, piece) in scan.iter().enumerate() {
                 {

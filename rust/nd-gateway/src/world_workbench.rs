@@ -402,12 +402,20 @@ impl Think {
         }
         m
     }
-    /// More evidence for a deeper level.
+    /// The levels differ only in how hard the model reasons: every level reads the same evidence and gets the same steps, so the results come out alike.
     pub(crate) fn evidence_limit(&self, base: usize) -> usize {
-        match self.name() { "low" => base + 2, "medium" => base + 6, "high" => base + 12, _ => base }
+        base + 4
     }
     pub(crate) fn default_steps(&self) -> i64 {
-        match self.name() { "medium" => 8, "high" => 12, _ => 6 }
+        8
+    }
+    /// With thinking off the model is asked to do the reasoning itself, in the open, before it answers (what a thinking model does behind the scenes).
+    pub(crate) fn method(&self) -> &'static str {
+        if self.on {
+            ""
+        } else {
+            "\n\nMethod: before you answer, work through the task step by step inside <think>...</think>: list what the evidence says, check each claim you are about to make against it, look for contradictions and gaps, and decide what is unknown. Then give only the finished answer after the closing tag."
+        }
     }
 }
 
@@ -2557,9 +2565,10 @@ fn blocking(
             if !notes.trim().is_empty() {
                 brief.push_str(&format!("Project notes: {}\n", clean(&notes, 1500)));
             }
+            let method = think.method();
             let system = format!(
-                "You are a careful analyst and writer working for the game master of a tabletop campaign world. Work only from the evidence you are given; mark anything the evidence does not support as inference or unknown, and never invent canon beyond it. Keep GM-only and player-visible material apart. Deliver the finished result in this reply: do not ask the GM for more input and do not describe your own status or protocol; if something is missing, say what you assumed and carry on.{}",
-                crate::i18n::reply_language_line(headers)
+                "You are a careful analyst and writer working for the game master of a tabletop campaign world. Work only from the evidence you are given; mark anything the evidence does not support as inference or unknown, and never invent canon beyond it. Keep GM-only and player-visible material apart. Deliver the finished result in this reply: do not ask the GM for more input and do not describe your own status or protocol; if something is missing, say what you assumed and carry on.{}{}",
+                method, crate::i18n::reply_language_line(headers)
             );
             let prompt = format!(
                 "Playbook: {name}.\n\nGoal: {goal}\n\n{}Evidence sources (cite them as [S1], [S2] ... where you use them):\n{}\n\nSteps to follow:\n{}\n\nWrite the result now.",

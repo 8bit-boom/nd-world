@@ -563,10 +563,12 @@ async fn jobs_think_at_the_level_asked_or_the_projects_default() {
     let req = last(&r);
     assert_eq!(req["chat_template_kwargs"]["enable_thinking"], false, "{req}");
     assert!(req.get("reasoning_effort").is_none(), "{req}");
+    assert!(req.to_string().contains("in `reasoning`, first work through"), "with thinking off the model reasons in the open: {req}");
+    assert_eq!(job["result"]["total"], 8);
 
     // asked for a level: it reaches the model, and the agent gets more steps
     let job = run("look", json!({"think": "high"})).await;
-    assert_eq!((job["result"]["think"].as_str(), job["result"]["total"].as_i64()), (Some("high"), Some(12)), "{job}");
+    assert_eq!((job["result"]["think"].as_str(), job["result"]["total"].as_i64()), (Some("high"), Some(8)), "same steps at every level: {job}");
     let req = last(&r);
     assert_eq!((req["chat_template_kwargs"]["enable_thinking"].as_bool(), req["reasoning_effort"].as_str()), (Some(true), Some("high")), "{req}");
 
@@ -575,10 +577,16 @@ async fn jobs_think_at_the_level_asked_or_the_projects_default() {
     let job = run("look", json!({"think": "ludicrous"})).await;
     assert_eq!(job["result"]["think"], "medium", "{job}");
     assert_eq!(last(&r)["reasoning_effort"], "medium");
+    assert!(!last(&r).to_string().contains("in `reasoning`, first work through"), "a thinking model is not asked to do it twice");
 
     // a playbook asks its chat job to think at that level
     let (s, _) = r.call("POST", "/api/ai/projects/11/playbooks/deep_research/run", json!({"think": "low"})).await;
     assert_eq!(s, StatusCode::OK);
     let options: String = r.db().query_row("SELECT options_json FROM chat_jobs ORDER BY id DESC LIMIT 1", [], |x| x.get(0)).unwrap();
     assert!(options.contains("\"_think\":true") && options.contains("\"_effort\":\"low\""), "{options}");
+    let system: String = r.db().query_row("SELECT system FROM chat_jobs ORDER BY id DESC LIMIT 1", [], |x| x.get(0)).unwrap();
+    assert!(!system.contains("<think>"), "a thinking model is not asked to reason in the open: {system}");
+    r.call("POST", "/api/ai/projects/11/playbooks/deep_research/run", json!({"think": "off"})).await;
+    let system: String = r.db().query_row("SELECT system FROM chat_jobs ORDER BY id DESC LIMIT 1", [], |x| x.get(0)).unwrap();
+    assert!(system.contains("<think>...</think>"), "with thinking off the playbook reasons in the open: {system}");
 }
