@@ -21,6 +21,18 @@ fn bad(msg: &str) -> Option<Response<Body>> {
     Some(crate::ai_more::detail(StatusCode::BAD_REQUEST, msg))
 }
 
+#[derive(Debug)]
+enum CheckError {
+    Message(String),
+    Decline,
+}
+
+struct BackupCheck {
+    names: Vec<String>,
+    uncompressed_bytes: u64,
+    world_count: i64,
+}
+
 /// The path an entry lands on inside the staging folder, as Python's `(STAGING / name).resolve()` + `is_relative_to` leave it
 /// (None: skipped because it would escape the folder, or because it names the folder itself)
 fn staged_rel(name: &str) -> Option<PathBuf> {
@@ -74,42 +86,31 @@ pub fn stage(c: &mut Ctx, _ids: &[i64]) -> Option<Response<Body>> {
     result
 }
 
-fn stage_zip(c: &Ctx, part: &crate::uploads::FileRef, scratch: &Path, tmp_db: &Path, staging: &Path) -> Option<Response<Body>> {
-    c.upload.as_ref()?.copy_part(part, scratch)?;
-    let file = std::fs::File::open(scratch).ok()?;
-    let mut zf = match zip::ZipArchive::new(file) {
-        Ok(z) => z,
-        Err(_) => {
-            // no end-of-central-directory record anywhere near the end is what Python calls BadZipFile; any other refusal is Python's to explain
-            let bytes = std::fs::read(scratch).ok()?;
-            let tail = &bytes[bytes.len().saturating_sub(65_557)..];
-            return if tail.windows(4).any(|w| w == b"PK\x05\x06") { None } else { bad("Not a valid zip file") };
-        }
-    };
+fn inspect_backup(zf: &mut zip::ZipArchive<std::fs::File>, tmp_db: &Path) -> Result<BackupCheck, CheckError> {
     if zf.len() > MAX_ENTRIES {
-        return bad(&format!("Backup zip has too many entries (>{MAX_ENTRIES})"));
+        return Err(CheckError::Message(format!("Backup zip has too many entries (>{MAX_ENTRIES})")));
     }
     let mut names: Vec<String> = Vec::with_capacity(zf.len());
     let mut total: u64 = 0;
     for i in 0..zf.len() {
-        let f = zf.by_index_raw(i).ok()?;
+        let f = zf.by_index_raw(i).map_err(|_| CheckError::Decline)?;
         total = total.saturating_add(f.size());
         names.push(f.name().to_string());
     }
     if total > MAX_UNCOMPRESSED {
-        return bad("Backup zip decompresses to more than 8 GiB \u{2014} not restorable in place");
+        return Err(CheckError::Message("Backup zip decompresses to more than 8 GiB \u{2014} not restorable in place".into()));
     }
     let mut seen = std::collections::HashSet::new();
     if !names.iter().all(|n| seen.insert(n.as_str())) || names.iter().any(|n| n.contains('\0')) {
-        return None; // duplicate entries: Python reads the last one, the zip reader the first
+        return Err(CheckError::Decline);
     }
     if !names.iter().any(|n| n == "world.db") || !names.iter().any(|n| n == "manifest.json") {
-        return bad("Doesn't look like a Full Backup \u{2014} missing world.db/manifest.json");
+        return Err(CheckError::Message("Doesn't look like a Full Backup \u{2014} missing world.db/manifest.json".into()));
     }
     {
-        let mut db_entry = zf.by_name("world.db").ok()?;
-        let mut out = std::fs::File::create(tmp_db).ok()?;
-        std::io::copy(&mut db_entry, &mut out).ok()?;
+        let mut db_entry = zf.by_name("world.db").map_err(|_| CheckError::Decline)?;
+        let mut out = std::fs::File::create(tmp_db).map_err(|_| CheckError::Decline)?;
+        std::io::copy(&mut db_entry, &mut out).map_err(|_| CheckError::Decline)?;
     }
     let verdict = (|| -> Result<bool, rusqlite::Error> {
         let t = rusqlite::Connection::open(tmp_db)?;
@@ -119,12 +120,44 @@ fn stage_zip(c: &Ctx, part: &crate::uploads::FileRef, scratch: &Path, tmp_db: &P
         Ok(cols.iter().any(|n| n == "aliases"))
     })();
     match verdict {
-        Err(_) => return bad("world.db inside the zip isn't a valid nd-world database"),
-        Ok(false) => {
-            return bad("That backup predates the current schema (no entities.aliases) \u{2014} restore it into an older nd-world release first.")
-        }
+        Err(_) => return Err(CheckError::Message("world.db inside the zip isn't a valid nd-world database".into())),
+        Ok(false) => return Err(CheckError::Message("That backup predates the current schema (no entities.aliases) \u{2014} restore it into an older nd-world release first.".into())),
         Ok(true) => {}
     }
+    let world_count = rusqlite::Connection::open(tmp_db)
+        .and_then(|db| db.query_row("SELECT COUNT(*) FROM worlds", [], |r| r.get::<_, i64>(0)))
+        .map_err(|_| CheckError::Decline)?;
+    Ok(BackupCheck { names, uncompressed_bytes: total, world_count })
+}
+
+fn check_failure(error: CheckError) -> Option<Response<Body>> {
+    match error {
+        CheckError::Message(message) => bad(&message),
+        CheckError::Decline => None,
+    }
+}
+
+fn open_zip(scratch: &Path) -> Result<zip::ZipArchive<std::fs::File>, Option<String>> {
+    let file = std::fs::File::open(scratch).map_err(|_| None)?;
+    zip::ZipArchive::new(file).map_err(|_| {
+        let bytes = std::fs::read(scratch).ok();
+        let tail = bytes.as_deref().map(|v| &v[v.len().saturating_sub(65_557)..]).unwrap_or(&[]);
+        if tail.windows(4).any(|w| w == b"PK\x05\x06") { None } else { Some("Not a valid zip file".into()) }
+    })
+}
+
+fn stage_zip(c: &Ctx, part: &crate::uploads::FileRef, scratch: &Path, tmp_db: &Path, staging: &Path) -> Option<Response<Body>> {
+    c.upload.as_ref()?.copy_part(part, scratch)?;
+    let mut zf = match open_zip(scratch) {
+        Ok(zip) => zip,
+        Err(Some(message)) => return bad(&message),
+        Err(None) => return None,
+    };
+    let checked = match inspect_backup(&mut zf, tmp_db) {
+        Ok(value) => value,
+        Err(error) => return check_failure(error),
+    };
+    let names = checked.names;
     // the staging itself: media first, world.db LAST (a staging folder without it is an incomplete stage the next start discards)
     let _ = std::fs::remove_dir_all(staging);
     std::fs::create_dir_all(staging).ok()?;
@@ -146,6 +179,52 @@ fn stage_zip(c: &Ctx, part: &crate::uploads::FileRef, scratch: &Path, tmp_db: &P
     zf.by_name("manifest.json").ok()?.read_to_end(&mut manifest).ok()?;
     std::fs::write(staging.join("manifest.json"), manifest).ok()?;
     redirect("/export?restore_staged=1")
+}
+
+/// `POST /admin/backup/restore/preview`: validate an uploaded backup without staging it.
+pub fn preview(c: &mut Ctx, _ids: &[i64]) -> Option<Response<Body>> {
+    if !c.p.is_gm {
+        return None;
+    }
+    let up = c.upload.as_ref()?;
+    let mut files = up.files.iter().filter(|p| p.name == "file");
+    let part = files.next()?;
+    if files.next().is_some() || up.form.has("file") || part.filename.is_empty() {
+        return None;
+    }
+    let scratch = c.uploads_scratch()?;
+    let tmp_db = scratch.with_extension("db");
+    up.copy_part(part, &scratch)?;
+    let archive_bytes = std::fs::metadata(&scratch).ok()?.len();
+    let result = (|| -> Option<Response<Body>> {
+        let mut zf = match open_zip(&scratch) {
+            Ok(zip) => zip,
+            Err(Some(message)) => return bad(&message),
+            Err(None) => return bad("Not a valid zip file"),
+        };
+        let checked = match inspect_backup(&mut zf, &tmp_db) {
+            Ok(value) => value,
+            Err(CheckError::Message(message)) => return bad(&message),
+            Err(CheckError::Decline) => return bad("Could not safely inspect this backup"),
+        };
+        let live_db_bytes = std::fs::metadata(&c.cfg.db_path).map(|m| m.len()).unwrap_or(0)
+            .saturating_add(std::fs::metadata(format!("{}-wal", c.cfg.db_path.display())).map(|m| m.len()).unwrap_or(0));
+        crate::edits::json_response(&serde_json::json!({
+            "ok": true,
+            "entry_count": checked.names.len(),
+            "uncompressed_bytes": checked.uncompressed_bytes,
+            "archive_bytes": archive_bytes,
+            "world_count": checked.world_count,
+            "estimated_additional_bytes": checked.uncompressed_bytes.saturating_add(live_db_bytes),
+            "schema": "current"
+        }))
+    })();
+    let _ = std::fs::remove_file(&scratch);
+    let _ = std::fs::remove_file(&tmp_db);
+    for ext in ["-wal", "-shm", "-journal"] {
+        let _ = std::fs::remove_file(format!("{}{ext}", tmp_db.display()));
+    }
+    result
 }
 
 /// `POST /admin/backup/restore/cancel`: the staged restore dropped
@@ -244,6 +323,51 @@ fn merge_dir(from: &Path, to: &Path) -> std::io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::io::Write;
+
+    fn backup_zip(dir: &Path, include_manifest: bool) -> PathBuf {
+        let db_path = dir.join("source.db");
+        let db = rusqlite::Connection::open(&db_path).unwrap();
+        db.execute("CREATE TABLE worlds (id INTEGER PRIMARY KEY)", []).unwrap();
+        db.execute("CREATE TABLE entities (id INTEGER PRIMARY KEY, aliases TEXT)", []).unwrap();
+        db.execute("INSERT INTO worlds DEFAULT VALUES", []).unwrap();
+        db.execute("INSERT INTO worlds DEFAULT VALUES", []).unwrap();
+        drop(db);
+        let zip_path = dir.join("backup.zip");
+        let file = std::fs::File::create(&zip_path).unwrap();
+        let mut zip = zip::ZipWriter::new(file);
+        let options = zip::write::SimpleFileOptions::default();
+        zip.start_file("world.db", options).unwrap();
+        zip.write_all(&std::fs::read(&db_path).unwrap()).unwrap();
+        if include_manifest {
+            zip.start_file("manifest.json", options).unwrap();
+            zip.write_all(br#"{"created_at":"2026-12-06"}"#).unwrap();
+        }
+        zip.start_file("uploads/example.txt", options).unwrap();
+        zip.write_all(b"example").unwrap();
+        zip.finish().unwrap();
+        zip_path
+    }
+
+    #[test]
+    fn preview_inspects_counts_schema_and_bytes() {
+        let dir = tempfile::tempdir().unwrap();
+        let archive = backup_zip(dir.path(), true);
+        let mut zip = open_zip(&archive).unwrap();
+        let check = inspect_backup(&mut zip, &dir.path().join("checked.db")).unwrap();
+        assert_eq!(check.names.len(), 3);
+        assert_eq!(check.world_count, 2);
+        assert!(check.uncompressed_bytes > std::fs::metadata(dir.path().join("source.db")).unwrap().len());
+    }
+
+    #[test]
+    fn preview_rejects_a_zip_without_the_manifest() {
+        let dir = tempfile::tempdir().unwrap();
+        let archive = backup_zip(dir.path(), false);
+        let mut zip = open_zip(&archive).unwrap();
+        let error = inspect_backup(&mut zip, &dir.path().join("checked.db")).err().unwrap();
+        assert!(matches!(error, CheckError::Message(message) if message.contains("manifest.json")));
+    }
 
     #[test]
     fn staged_restore_merges_cartographer_projects() {

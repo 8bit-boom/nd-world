@@ -208,6 +208,8 @@ and unanswered schedule polls are visible before opening a character.
 The World Workbench remembers each user's last agent goal per project in this browser, restores it on project switch, and offers an explicit clear action; the
 prompt is still sent only when the user runs the agent.
 The command palette now uses a shared modal-focus helper: Tab/Shift+Tab stay inside the dialog, Escape dismisses it, and focus returns to the launcher.
+Full Backup restore now has a read-only preflight on the Export page: it validates the zip and embedded database and reports entry count, uncompressed size,
+world count, and estimated additional disk use before the operator stages anything.
 
 ### Player groups (several tables in one world) - phase 1: entities
 `/groups` (GM only; linked from the world's edit page and the entity form): make groups ("Tuesday table", "The new party") and put each player in one (`WorldMembership.group_id`, new

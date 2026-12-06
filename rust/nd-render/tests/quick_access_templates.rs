@@ -14,6 +14,7 @@ fn quick_access_is_wired_into_both_home_variants() {
         "index_player.html",
         "workbench.html",
         "workbench/_panels.html",
+        "export_hub.html",
     ] {
         env.get_template(name)
             .unwrap_or_else(|err| panic!("{name} does not compile: {err}"));
@@ -36,4 +37,8 @@ fn quick_access_is_wired_into_both_home_variants() {
     assert!(player_home.contains("/static/js/player-home-now.js"));
     let workbench = fs::read_to_string(root.join("assets/templates/workbench.html")).unwrap();
     assert!(workbench.contains("/static/js/workbench-input-memory.js"));
+    let export = fs::read_to_string(root.join("assets/templates/export_hub.html")).unwrap();
+    assert!(
+        export.contains("/admin/backup/restore/preview") || export.contains("restore-preview.js")
+    );
 }

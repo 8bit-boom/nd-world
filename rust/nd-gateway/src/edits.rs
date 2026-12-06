@@ -444,6 +444,7 @@ const UPLOAD_ROUTES: &[(&str, Handler)] = &[
     ("/api/characters/{}/hub/keepsakes/upload", hub_keepsake_upload),
     ("/worlds/{}/import", world_import),
     ("/admin/backup/restore", crate::restore::stage),
+    ("/admin/backup/restore/preview", crate::restore::preview),
     ("/api/ai/attachments/audio-jobs", attach_audio_job_create),
     ("/api/ai/attachments/audio-jobs/chunk", attach_audio_job_chunk),
     ("/api/sessions/ai/audio-jobs/chunk", session_audio_job_chunk),
