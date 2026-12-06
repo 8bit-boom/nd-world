@@ -290,9 +290,9 @@ function _igRenderResultCards(urls, body, grid) {
     starBtn.textContent = '☆';
     starBtn.onclick = () => igToggleStar(url, body, starBtn);
     const i2iBtn = document.createElement('button');
-    i2iBtn.textContent = '→ Img2Img';
-    i2iBtn.title = 'Use as img2img source';
-    i2iBtn.onclick = () => igSendToImg2Img(url);
+    i2iBtn.textContent = '→ Use as source…';
+    i2iBtn.title = 'Use this picture as the source for Edit, Transform, Inpaint, Extend, Upscale or Reference';
+    i2iBtn.onclick = (e) => igSendToImg2Img(url, e);
     actions.appendChild(dlLink);
     actions.appendChild(i2iBtn);
     actions.appendChild(attachBtn);

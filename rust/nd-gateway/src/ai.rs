@@ -3619,6 +3619,9 @@ const IMAGEGEN_FIELDS: &[(&str, char, &str)] = &[
     ("variation_seed", 'i', "-1"), ("variation_strength", 'f', "0.0"), ("freeu_enabled", 'b', "false"), ("freeu_b1", 'f', "1.3"), ("freeu_b2", 'f', "1.4"),
     ("freeu_s1", 'f', "0.9"), ("freeu_s2", 'f', "0.2"), ("dynthresh_enabled", 'b', "false"), ("dynthresh_mimic_scale", 'f', "7.0"),
     ("dynthresh_percentile", 'f', "0.999"), ("cfg_rescale", 'f', "0.0"), ("ipadapter_image", 's', ""), ("ipadapter_strength", 'f', "0.6"), ("ipadapter_model", 's', ""),
+    // the Images workflows of Unsloth Studio (mode: create / edit / transform / inpaint / extend / upscale / reference; "" = by what is given)
+    ("mode", 's', ""), ("mask_image", 's', ""), ("reference_images", 's', ""), ("mask_blur", 'i', "0"), ("inpaint_only_masked", 'b', "false"),
+    ("inpaint_padding", 'i', "32"), ("extend_top", 'i', "0"), ("extend_right", 'i', "0"), ("extend_bottom", 'i', "0"), ("extend_left", 'i', "0"),
 ];
 
 /// `UNSLOTH_IMAGE_MODEL`: set (with a Studio key) = image generation runs on Studio (`_get_type() == "unsloth"`)
@@ -3932,6 +3935,64 @@ fn uuid_v4() -> String {
     format!("{}-{}-{}-{}-{}", h(0..4), h(4..6), v, var, h(10..16))
 }
 
+/// The bytes of a picture the page hands over: a data URL (what the page sends) or one of ours under /uploads.
+fn image_input(cfg: &Config, s: &str) -> Option<Vec<u8>> {
+    use base64::Engine;
+    let s = s.trim();
+    if s.is_empty() {
+        return None;
+    }
+    if let Some(rest) = s.strip_prefix("data:") {
+        return base64::engine::general_purpose::STANDARD.decode(rest.split_once(',')?.1.trim()).ok();
+    }
+    let rel = s.split_once("/uploads/").map(|x| x.1).unwrap_or(s);
+    if rel.contains("..") {
+        return None;
+    }
+    let uploads = cfg.db_path.parent()?.join("uploads");
+    let cand = uploads.join(rel).canonicalize().ok()?;
+    (cand.starts_with(uploads.canonicalize().ok()?) && cand.is_file()).then(|| std::fs::read(&cand).ok()).flatten()
+}
+
+fn png_of(img: &image::DynamicImage) -> Result<Vec<u8>, String> {
+    let mut out = Vec::new();
+    img.write_to(&mut std::io::Cursor::new(&mut out), image::ImageFormat::Png).map_err(|e| format!("could not encode the picture: {e}"))?;
+    Ok(out)
+}
+
+fn data_url_of(png: &[u8]) -> String {
+    use base64::Engine;
+    format!("data:image/png;base64,{}", base64::engine::general_purpose::STANDARD.encode(png))
+}
+
+/// Studio wants sizes in multiples of 16 (and at least 256).
+fn round16(n: u32) -> u32 {
+    (n.div_ceil(16) * 16).clamp(256, 4096)
+}
+
+/// The Extend workflow's input: the picture on a bigger canvas (the new margins filled with a blurred stretch of the picture itself, so the model has colours to
+/// continue from) and the mask over the new area (white = paint; the picture's own edge is repainted a little too, so the join blends). The canvas is
+/// rounded up to multiples of 16 on the right and bottom. (init PNG, mask PNG, width, height)
+fn extended_canvas(src: &image::DynamicImage, top: u32, right: u32, bottom: u32, left: u32) -> Result<(Vec<u8>, Vec<u8>, u32, u32), String> {
+    use image::{imageops, GenericImageView};
+    let (ow, oh) = src.dimensions();
+    let (w0, h0) = (ow + left + right, oh + top + bottom);
+    let (w, h) = (round16(w0), round16(h0));
+    if w > 4096 || h > 4096 {
+        return Err("The extended picture would be more than 4096 px on a side".into());
+    }
+    let mut canvas = imageops::blur(&src.resize_exact(w, h, imageops::FilterType::Triangle).to_rgba8(), 24.0);
+    imageops::overlay(&mut canvas, &src.to_rgba8(), left as i64, top as i64);
+    let inset = 12u32.min(ow / 4).min(oh / 4);
+    let mut mask = image::GrayImage::from_pixel(w, h, image::Luma([255]));
+    for y in (top + inset)..(top + oh).saturating_sub(inset) {
+        for x in (left + inset)..(left + ow).saturating_sub(inset) {
+            mask.put_pixel(x, y, image::Luma([0]));
+        }
+    }
+    Ok((png_of(&image::DynamicImage::ImageRgba8(canvas))?, png_of(&image::DynamicImage::ImageLuma8(mask))?, w, h))
+}
+
 /// The generated picture at a bigger size: the base picture is scaled up to `w` x `h` and sent back through Studio as the init image at `strength` (the
 /// Highres fix pass: more detail at the larger size), or only scaled up (`strength` None). PNG bytes.
 fn scaled_up(base: &[u8], w: u32, h: u32, sharpen: bool) -> Result<Vec<u8>, String> {
@@ -3987,16 +4048,98 @@ async fn imagegen_studio(cfg: &Config, b: &Backend, p: &Map<String, Value>) -> R
     if !s("negative").is_empty() { body["negative_prompt"] = json!(s("negative")); }
     if f("cfg") > 0.0 { body["guidance"] = json!(f("cfg")); }
     if i("seed") >= 0 { body["seed"] = json!(i("seed")); }
-    let uploads = cfg.db_path.parent().map(|d| d.join("uploads")).unwrap_or_default();
-    if !s("init_image").is_empty() {
-        let init = s("init_image");
-        let rel = init.split_once("/uploads/").map(|x| x.1.to_string()).unwrap_or(init.clone());
-        let cand = uploads.join(rel);
-        if let (Ok(c), Ok(root)) = (cand.canonicalize(), uploads.canonicalize()) {
-            if c.starts_with(&root) && c.is_file() {
-                use base64::Engine;
-                body["init_image"] = json!(format!("data:image/png;base64,{}", base64::engine::general_purpose::STANDARD.encode(std::fs::read(&c).unwrap_or_default())));
-                body["strength"] = json!(f("init_strength"));
+    // What the page asked for: Studio's own Images workflows. `mode` "" means by what is given (a source picture = Transform, else Create).
+    let mode = { let m = s("mode").to_lowercase(); if !m.is_empty() { m } else if !s("init_image").is_empty() { "transform".into() } else { "create".into() } };
+    let init = if mode == "create" { None } else { image_input(cfg, &s("init_image")) };
+    let source = match (&init, mode.as_str()) {
+        (None, "create") => None,
+        (None, _) if s("init_image").is_empty() => None,
+        (None, _) => return Err("Could not read the source picture".into()),
+        (Some(bytes), _) => Some(image::load_from_memory(bytes).map_err(|e| format!("Could not read the source picture: {e}"))?),
+    };
+    if source.is_none() && !matches!(mode.as_str(), "create" | "transform") {
+        return Err(format!("{} needs a source picture: choose or drop one first", match mode.as_str() { "edit" => "Edit", "inpaint" => "Inpaint", "extend" => "Extend", "upscale" => "Upscale", "reference" => "Reference", m => m }));
+    }
+    if let Some(src) = &source {
+        use image::GenericImageView;
+        let (sw, sh) = src.dimensions();
+        let strength = { let v = f("init_strength"); if v > 0.0 { v.min(1.0) } else { 0.6 } };
+        body["init_image"] = json!(data_url_of(&png_of(src)?));
+        match mode.as_str() {
+            "transform" => { body["strength"] = json!(strength); }
+            "edit" => {
+                body["workflow"] = json!("edit");
+                // an edit that names no size keeps Image 1's
+                body.as_object_mut().map(|o| { o.remove("width"); o.remove("height"); });
+            }
+            "reference" => { body["workflow"] = json!("reference"); }
+            "inpaint" => {
+                let mask_bytes = image_input(cfg, &s("mask_image")).ok_or("Inpaint needs a mask: paint the part to repaint")?;
+                let mask = image::load_from_memory(&mask_bytes).map_err(|e| format!("Could not read the mask: {e}"))?;
+                // the mask is the source's size (white = repaint, black = keep)
+                let mask = image::DynamicImage::ImageLuma8(mask.resize_exact(sw, sh, image::imageops::FilterType::Triangle).to_luma8());
+                body["mask_image"] = json!(data_url_of(&png_of(&mask)?));
+                body["strength"] = json!(strength);
+                body["width"] = json!(round16(sw)); body["height"] = json!(round16(sh));
+                if i("mask_blur") > 0 { body["mask_blur"] = json!(i("mask_blur").min(64)); }
+                if p.get("inpaint_only_masked").and_then(|v| v.as_bool()).unwrap_or(false) {
+                    body["inpaint_only_masked"] = json!(true);
+                    body["inpaint_padding"] = json!(i("inpaint_padding").clamp(0, 256));
+                }
+            }
+            "extend" => {
+                let (t, r, bt, l) = (i("extend_top").clamp(0, 2048) as u32, i("extend_right").clamp(0, 2048) as u32, i("extend_bottom").clamp(0, 2048) as u32, i("extend_left").clamp(0, 2048) as u32);
+                if t + r + bt + l == 0 {
+                    return Err("Extend needs at least one side to grow: set how many pixels to add".into());
+                }
+                let (init_png, mask_png, w, h) = extended_canvas(src, t, r, bt, l)?;
+                body["init_image"] = json!(data_url_of(&init_png));
+                body["mask_image"] = json!(data_url_of(&mask_png));
+                body["workflow"] = json!("outpaint");
+                body["strength"] = json!(strength);
+                body["width"] = json!(w); body["height"] = json!(h);
+                body["mask_blur"] = json!(if i("mask_blur") > 0 { i("mask_blur").min(64) } else { 8 });
+            }
+            "upscale" => {
+                let k = f("upscale_factor");
+                if k <= 1.0 {
+                    return Err("Upscale needs a factor above 1 (up to 4)".into());
+                }
+                body["upscale"] = json!(k.min(4.0));
+                if !s("upscale_model").is_empty() { body["upscale_model"] = json!(s("upscale_model")); }
+                body["width"] = json!(round16(sw)); body["height"] = json!(round16(sh));
+                if f("init_strength") > 0.0 { body["strength"] = json!(strength); }
+            }
+            _ => {}
+        }
+        // reference pictures (Edit and Reference): after the source, in this order
+        if matches!(mode.as_str(), "edit" | "reference") {
+            let mut refs = Vec::new();
+            for line in s("reference_images").lines().map(str::trim).filter(|l| !l.is_empty()).take(9) {
+                let bytes = image_input(cfg, line).ok_or("Could not read a reference picture")?;
+                let img = image::load_from_memory(&bytes).map_err(|e| format!("Could not read a reference picture: {e}"))?;
+                refs.push(json!(data_url_of(&png_of(&img)?)));
+            }
+            if mode == "reference" && refs.is_empty() {
+                return Err("Reference needs at least one reference picture besides the source".into());
+            }
+            if !refs.is_empty() { body["reference_images"] = json!(refs); }
+        }
+    }
+    // Create with the Highres fix: Studio does it natively (render, enlarge, refine) when the loaded model has the control
+    let (hw0, hh0) = (i("hireswidth").max(0) as u32, i("hiresheight").max(0) as u32);
+    let (bw0, bh0) = (i("width").max(1) as u32, i("height").max(1) as u32);
+    let want_hires = mode == "create" && p.get("hiresfix").map(|v| v.as_bool().unwrap_or_else(|| crate::edits::py_truthy_pub(Some(v)))).unwrap_or(false) && hw0 >= 64 && hh0 >= 64 && (hw0 > bw0 || hh0 > bh0);
+    let mut native_hires = false;
+    if want_hires {
+        if let Ok(st) = studio(b, "GET", "/api/inference/images/status", None).await {
+            if st.get("hires").map(Value::is_object).unwrap_or(false) {
+                let scale = ((hw0 as f64 / bw0 as f64).max(hh0 as f64 / bh0 as f64) * 100.0).round() / 100.0;
+                let denoise = { let d = f("hiresdenoisestrength"); if d > 0.0 { d.min(1.0) } else { 0.5 } };
+                let mut h = json!({"scale": scale.clamp(1.0, 4.0), "denoise": denoise});
+                if i("hiressteps") > 0 { h["steps"] = json!(i("hiressteps").min(100)); }
+                body["hires"] = h;
+                native_hires = true;
             }
         }
     }
@@ -4042,7 +4185,7 @@ async fn imagegen_studio(cfg: &Config, b: &Backend, p: &Map<String, Value>) -> R
                 let (hw, hh) = (i("hireswidth").max(0) as u32, i("hiresheight").max(0) as u32);
                 let mut out = bytes.to_vec();
                 let bool_of = |k: &str| p.get(k).map(|v| v.as_bool().unwrap_or_else(|| crate::edits::py_truthy_pub(Some(v)))).unwrap_or(false);
-                if bool_of("hiresfix") && hw >= 64 && hh >= 64 && (hw > bw || hh > bh) && hw <= 8192 && hh <= 8192 {
+                if !native_hires && mode == "create" && bool_of("hiresfix") && hw >= 64 && hh >= 64 && (hw > bw || hh > bh) && hw <= 8192 && hh <= 8192 {
                     out = match studio_hires_pass(b, &native_model, p, &out, hw, hh).await {
                         Ok(v) => v,
                         // a model family without img2img (Studio says "img2img is not supported for the '...' model family"): the picture is enlarged and sharpened
@@ -4053,7 +4196,7 @@ async fn imagegen_studio(cfg: &Config, b: &Backend, p: &Map<String, Value>) -> R
                         }
                         Err(e) => return Err(format!("Highres fix failed: {e}")),
                     };
-                } else if f("upscale_factor") > 1.0 {
+                } else if mode == "create" && !native_hires && f("upscale_factor") > 1.0 {
                     let k = f("upscale_factor").min(4.0);
                     let (w2, h2) = (((bw as f64) * k).round() as u32, ((bh as f64) * k).round() as u32);
                     if w2 <= 8192 && h2 <= 8192 {
