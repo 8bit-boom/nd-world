@@ -14,7 +14,7 @@
 // window) forwards Ctrl-K to the nearest ancestor page that has such providers, because a palette
 // confined to a 500px window is no use.
 (function () {
-  var overlay = null, input = null, listEl = null, items = [], selected = 0, prevFocus = null;
+  var overlay = null, input = null, listEl = null, items = [], selected = 0;
   var navIndex = null, entityIndex = null;
   var providers = [], entityOpener = null, pageOpener = null;
 
@@ -208,12 +208,12 @@
   function open() {
     ensureDom();
     navIndex = navIndex || buildNavIndex();
-    prevFocus = document.activeElement;
     loadEntities(function () {
       overlay.style.display = 'block';
       input.value = '';
       render();
-      input.focus();
+      if (window.ndModal) window.ndModal.open(overlay, input, { onEscape: close });
+      else input.focus();
     });
   }
 
@@ -221,8 +221,7 @@
     if (!overlay || overlay.style.display === 'none') return;
     overlay.style.display = 'none';
     // back to where the keys were going (a cockpit window's page is the document's active element: its frame)
-    if (prevFocus && prevFocus.focus && document.contains(prevFocus)) { try { prevFocus.focus(); } catch (e) { /* gone */ } }
-    prevFocus = null;
+    if (window.ndModal) window.ndModal.close(overlay);
   }
 
   function toggle() { if (isOpen()) close(); else open(); }
@@ -265,7 +264,7 @@
       // inside a frame with nothing of its own to offer: the palette that does (the cockpit's) opens up there instead
       var host = providers.length ? null : hostPalette();
       if (host) host.toggle(); else toggle();
-    } else if (e.key === 'Escape' && isOpen()) {
+    } else if (e.key === 'Escape' && isOpen() && !window.ndModal) {
       close();
     }
   });

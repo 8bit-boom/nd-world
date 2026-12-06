@@ -21,6 +21,7 @@ fn quick_access_is_wired_into_both_home_variants() {
 
     let base = fs::read_to_string(root.join("assets/templates/base.html")).unwrap();
     assert!(base.contains("/static/js/quick-access.js"));
+    assert!(base.contains("/static/js/nd-modal.js"));
     assert!(base.contains("nav-palette-launcher"));
     assert!(base.contains("data-user-id=") && base.contains("data-world-id="));
     for home in ["index.html", "index_player.html"] {
