@@ -40,3 +40,21 @@ test('sections can be dragged before another, sorted A-Z, and many pins moved at
 test('the viewer allows a larger open-tab limit', () => {
   assert.equal(core.MAX_VIEWER_TABS, 16);
 });
+
+test('the room continues the current session or starts the first one', () => {
+  assert.deepEqual(core.sessionAction(null), {
+    href: '/sessions/new',
+    label: '＋ Start first session',
+    title: 'Create the first session for this world'
+  });
+  assert.deepEqual(core.sessionAction({ id: 12, num: 2, title: 'The Aftermath' }), {
+    href: '/sessions/12',
+    label: '▶ Continue #2',
+    title: 'Continue session #2: The Aftermath'
+  });
+  assert.deepEqual(core.sessionAction({ id: 9, num: null, title: 'Pilot' }), {
+    href: '/sessions/9',
+    label: '▶ Continue session',
+    title: 'Continue session: Pilot'
+  });
+});

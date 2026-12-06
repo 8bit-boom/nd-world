@@ -201,6 +201,8 @@ destinations appear at the top of Ctrl/Cmd-K; every destination still goes throu
 launcher for that palette; creation actions are supplied only to viewers who can edit, while GM-only tools such as the Campaign Room and cockpit remain GM-only.
 Entity creation and editing now share a **Save & Return** action that returns to the saved kind's list in the same folder, so a GM can move quickly through a
 single collection without a detour through each detail page.
+The Campaign Room now resolves its session action explicitly: **Continue** opens the world's current session, while an empty world offers **Start first
+session** instead of sending the GM to a list with no next step.
 
 ### Player groups (several tables in one world) - phase 1: entities
 `/groups` (GM only; linked from the world's edit page and the entity form): make groups ("Tuesday table", "The new party") and put each player in one (`WorldMembership.group_id`, new

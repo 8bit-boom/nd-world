@@ -63,7 +63,20 @@
     return cur.map((i) => ({ id: i.id, section: i.section }));
   }
 
-  const core = { groupBySection, moveItem, drawnOrder, step, reorderSections, sortSection, moveMany, MAX_VIEWER_TABS };
+  function sessionAction(current) {
+    if (!current) {
+      return { href: '/sessions/new', label: '＋ Start first session', title: 'Create the first session for this world' };
+    }
+    const identity = current.num != null ? '#' + current.num : 'session';
+    const detail = current.num != null ? 'session ' + identity : 'session';
+    return {
+      href: '/sessions/' + current.id,
+      label: '▶ Continue ' + identity,
+      title: current.title ? 'Continue ' + detail + ': ' + current.title : 'Continue ' + detail
+    };
+  }
+
+  const core = { groupBySection, moveItem, drawnOrder, step, reorderSections, sortSection, moveMany, sessionAction, MAX_VIEWER_TABS };
   if (typeof module !== 'undefined' && module.exports) module.exports = core;
   root.sessionRoomCore = core;
   if (typeof document === 'undefined') return;
@@ -123,9 +136,10 @@
     $('sr-title').textContent = '🗝 Campaign Room';
     document.title = 'Campaign Room' + (room.campaign ? ' — ' + room.campaign.name : '');
     drawCampaigns();
-    const cur = room.current_session;
-    $('sr-open-session').href = cur ? '/sessions/' + cur.id : '/sessions';
-    $('sr-open-session').textContent = cur ? '📋 ' + (cur.num != null ? 'Session #' + cur.num : cur.title) : '📋 Sessions';
+    const session = sessionAction(room.current_session);
+    $('sr-open-session').href = session.href;
+    $('sr-open-session').textContent = session.label;
+    $('sr-open-session').title = session.title;
     const secs = Array.from(new Set(room.items.map((i) => i.section).filter(Boolean)));
     const dl = $('sr-seclist'); dl.replaceChildren(); secs.concat(['NPCs', 'Locations', 'Organizations', 'Creatures', 'Items', 'Notes', 'Maps', 'Quests', 'Music & sound'].filter((x) => !secs.includes(x))).forEach((s) => { const o = document.createElement('option'); o.value = s; dl.appendChild(o); });
     const layout = layoutNow();
