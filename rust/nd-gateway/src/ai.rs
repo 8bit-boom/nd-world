@@ -3934,9 +3934,13 @@ fn uuid_v4() -> String {
 
 /// The generated picture at a bigger size: the base picture is scaled up to `w` x `h` and sent back through Studio as the init image at `strength` (the
 /// Highres fix pass: more detail at the larger size), or only scaled up (`strength` None). PNG bytes.
-fn scaled_up(base: &[u8], w: u32, h: u32) -> Result<Vec<u8>, String> {
+fn scaled_up(base: &[u8], w: u32, h: u32, sharpen: bool) -> Result<Vec<u8>, String> {
     let img = image::load_from_memory(base).map_err(|e| format!("could not read the generated picture: {e}"))?;
-    let big = img.resize_exact(w, h, image::imageops::FilterType::Lanczos3);
+    let mut big = img.resize_exact(w, h, image::imageops::FilterType::Lanczos3);
+    if sharpen {
+        // a plain enlargement is soft: a light unsharp mask gives the edges back
+        big = image::DynamicImage::ImageRgba8(image::imageops::unsharpen(&big.to_rgba8(), 1.0, 2));
+    }
     let mut out = Vec::new();
     big.write_to(&mut std::io::Cursor::new(&mut out), image::ImageFormat::Png).map_err(|e| format!("could not scale the picture: {e}"))?;
     Ok(out)
@@ -3948,7 +3952,7 @@ async fn studio_hires_pass(b: &Backend, model: &str, p: &Map<String, Value>, bas
     let s = |k: &str| p.get(k).and_then(|v| v.as_str()).unwrap_or("").to_string();
     let i = |k: &str| p.get(k).and_then(|v| v.as_i64()).unwrap_or(0);
     let f = |k: &str| p.get(k).and_then(|v| v.as_f64()).unwrap_or(0.0);
-    let big = scaled_up(base, hw, hh)?;
+    let big = scaled_up(base, hw, hh, false)?;
     let steps = if i("hiressteps") > 0 { i("hiressteps") } else if i("steps") > 0 { i("steps") } else { 9 };
     let strength = { let d = f("hiresdenoisestrength"); if d > 0.0 { d.min(1.0) } else { 0.5 } };
     let mut body = json!({"model": model, "prompt": s("prompt"), "width": hw, "height": hh, "steps": steps, "batch_size": 1,
@@ -4039,12 +4043,21 @@ async fn imagegen_studio(cfg: &Config, b: &Backend, p: &Map<String, Value>) -> R
                 let mut out = bytes.to_vec();
                 let bool_of = |k: &str| p.get(k).map(|v| v.as_bool().unwrap_or_else(|| crate::edits::py_truthy_pub(Some(v)))).unwrap_or(false);
                 if bool_of("hiresfix") && hw >= 64 && hh >= 64 && (hw > bw || hh > bh) && hw <= 8192 && hh <= 8192 {
-                    out = studio_hires_pass(b, &native_model, p, &out, hw, hh).await.map_err(|e| format!("Highres fix failed: {e}"))?;
+                    out = match studio_hires_pass(b, &native_model, p, &out, hw, hh).await {
+                        Ok(v) => v,
+                        // a model family without img2img (Studio says "img2img is not supported for the '...' model family"): the picture is enlarged and sharpened
+                        // here instead, so the result is still the bigger version of the same picture
+                        Err(e) if e.to_lowercase().contains("not supported") || e.to_lowercase().contains("img2img") => {
+                            eprintln!("nd-gateway: Highres fix on Studio without img2img ({e}); enlarging the picture here instead");
+                            scaled_up(&out, hw, hh, true).map_err(|e| format!("Highres fix failed: {e}"))?
+                        }
+                        Err(e) => return Err(format!("Highres fix failed: {e}")),
+                    };
                 } else if f("upscale_factor") > 1.0 {
                     let k = f("upscale_factor").min(4.0);
                     let (w2, h2) = (((bw as f64) * k).round() as u32, ((bh as f64) * k).round() as u32);
                     if w2 <= 8192 && h2 <= 8192 {
-                        out = scaled_up(&out, w2, h2).map_err(|e| format!("Upscale failed: {e}"))?;
+                        out = scaled_up(&out, w2, h2, true).map_err(|e| format!("Upscale failed: {e}"))?;
                     }
                 }
                 urls.push(save_ai_image(cfg, &out).ok_or("could not save the picture")?);

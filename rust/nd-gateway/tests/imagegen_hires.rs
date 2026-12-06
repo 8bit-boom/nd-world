@@ -29,6 +29,11 @@ async fn highres_fix_and_upscale_factor_make_the_bigger_picture() {
             }
             if path == "/api/inference/images/generate" {
                 let body: Value = serde_json::from_slice(&to_bytes(req.into_body(), 64 << 20).await.unwrap()).unwrap_or(Value::Null);
+                // a model family without img2img (krea-2): Studio refuses any request with an init image
+                if body.get("init_image").is_some() && body["prompt"].as_str() == Some("a krea gate") {
+                    return axum::response::Response::builder().status(400).header("content-type", "application/json")
+                        .body(Body::from(json!({"detail": "img2img is not supported for the 'krea-2' model family."}).to_string())).unwrap();
+                }
                 let (w, h) = (body["width"].as_u64().unwrap_or(0) as u32, body["height"].as_u64().unwrap_or(0) as u32);
                 let mut light = body.clone();
                 if light.get("init_image").is_some() { light["init_image"] = json!("(data)"); }
@@ -111,10 +116,16 @@ async fn highres_fix_and_upscale_factor_make_the_bigger_picture() {
     assert_eq!(saved_size(&j), (64, 64), "{j}");
     assert_eq!(seen_len(&sizes), 3, "one more pass only");
 
+    // a model family that cannot do img2img: the picture is still enlarged to the target (not a failed job)
+    let j = run(json!({"prompt": "a krea gate", "width": 64, "height": 64, "model": "test-image-model", "hiresfix": true, "hireswidth": 128, "hiresheight": 96})).await;
+    assert_eq!(j["status"], "done", "{j}");
+    assert_eq!(saved_size(&j), (128, 96), "enlarged here when Studio has no img2img: {j}");
+    assert_eq!(seen_len(&sizes), 4, "only the base pass was generated (the img2img request was refused)");
+
     // a plain upscale factor scales the picture (no second pass)
     let j = run(json!({"prompt": "a gate", "width": 64, "height": 64, "model": "test-image-model", "upscale_factor": 2.0})).await;
     assert_eq!(saved_size(&j), (128, 128), "{j}");
-    assert_eq!(seen_len(&sizes), 4);
+    assert_eq!(seen_len(&sizes), 5, "the upscale factor needs no second pass: one generation");
 }
 
 fn seen_len(s: &Arc<Mutex<Vec<(u32, u32)>>>) -> usize {
