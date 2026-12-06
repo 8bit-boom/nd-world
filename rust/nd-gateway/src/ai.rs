@@ -3932,6 +3932,46 @@ fn uuid_v4() -> String {
     format!("{}-{}-{}-{}-{}", h(0..4), h(4..6), v, var, h(10..16))
 }
 
+/// The generated picture at a bigger size: the base picture is scaled up to `w` x `h` and sent back through Studio as the init image at `strength` (the
+/// Highres fix pass: more detail at the larger size), or only scaled up (`strength` None). PNG bytes.
+fn scaled_up(base: &[u8], w: u32, h: u32) -> Result<Vec<u8>, String> {
+    let img = image::load_from_memory(base).map_err(|e| format!("could not read the generated picture: {e}"))?;
+    let big = img.resize_exact(w, h, image::imageops::FilterType::Lanczos3);
+    let mut out = Vec::new();
+    big.write_to(&mut std::io::Cursor::new(&mut out), image::ImageFormat::Png).map_err(|e| format!("could not scale the picture: {e}"))?;
+    Ok(out)
+}
+
+/// One Highres-fix pass on Studio: the upscaled base picture as the init image, generated again at the target size with the Highres denoise strength and steps.
+async fn studio_hires_pass(b: &Backend, model: &str, p: &Map<String, Value>, base: &[u8], hw: u32, hh: u32) -> Result<Vec<u8>, String> {
+    use base64::Engine;
+    let s = |k: &str| p.get(k).and_then(|v| v.as_str()).unwrap_or("").to_string();
+    let i = |k: &str| p.get(k).and_then(|v| v.as_i64()).unwrap_or(0);
+    let f = |k: &str| p.get(k).and_then(|v| v.as_f64()).unwrap_or(0.0);
+    let big = scaled_up(base, hw, hh)?;
+    let steps = if i("hiressteps") > 0 { i("hiressteps") } else if i("steps") > 0 { i("steps") } else { 9 };
+    let strength = { let d = f("hiresdenoisestrength"); if d > 0.0 { d.min(1.0) } else { 0.5 } };
+    let mut body = json!({"model": model, "prompt": s("prompt"), "width": hw, "height": hh, "steps": steps, "batch_size": 1,
+        "init_image": format!("data:image/png;base64,{}", base64::engine::general_purpose::STANDARD.encode(&big)), "strength": strength});
+    if !s("negative").is_empty() { body["negative_prompt"] = json!(s("negative")); }
+    if f("cfg") > 0.0 { body["guidance"] = json!(f("cfg")); }
+    if i("seed") >= 0 { body["seed"] = json!(i("seed")); }
+    let v = studio(b, "POST", "/api/inference/images/generate", Some(&body)).await
+        .map_err(|e| match e { None => "Unsloth Studio unreachable".to_string(), Some((_, m)) => format!("Unsloth Studio: {m}") })?;
+    let rec = v.get("images").and_then(|x| x.as_array()).and_then(|a| a.first()).cloned().ok_or("Studio returned no picture for the Highres pass")?;
+    let url = match &rec { Value::String(s) => s.clone(), Value::Object(o) => o.get("url").and_then(|u| u.as_str()).unwrap_or("").to_string(), _ => String::new() };
+    if url.is_empty() {
+        return Err("Gallery record has no file url".into());
+    }
+    let path = if url.starts_with("http") { url.splitn(4, '/').nth(3).map(|p| format!("/{p}")).unwrap_or_default() } else { url };
+    let req = backend_request(b, "GET", &path, None).ok_or("request")?;
+    let resp = client().request(req).await.map_err(|e| format!("Unsloth Studio unreachable: ConnectError: {e}"))?;
+    if resp.status().as_u16() >= 400 {
+        return Err(format!("Fetching the Highres picture failed: HTTP {}", resp.status().as_u16()));
+    }
+    Ok(resp.into_body().collect().await.map_err(|e| format!("Unsloth Studio unreachable: ReadError: {e}"))?.to_bytes().to_vec())
+}
+
 /// `imagegen_generate` on Studio: the native endpoint (the /v1 one on an older Studio), the chosen model loaded once when none is
 async fn imagegen_studio(cfg: &Config, b: &Backend, p: &Map<String, Value>) -> Result<Vec<String>, String> {
     let s = |k: &str| p.get(k).and_then(|v| v.as_str()).unwrap_or("").to_string();
@@ -3993,7 +4033,21 @@ async fn imagegen_studio(cfg: &Config, b: &Backend, p: &Map<String, Value>) -> R
                     return Err(format!("Fetching generated image failed: HTTP {status}"));
                 }
                 let bytes = resp.into_body().collect().await.map_err(|e| format!("Unsloth Studio unreachable: ReadError: {e}"))?.to_bytes();
-                urls.push(save_ai_image(cfg, &bytes).ok_or("could not save the picture")?);
+                // Studio generates at the asked size only: the Highres fix (a second pass at the target size) and the upscale factor are done here
+                let (bw, bh) = (i("width").max(1) as u32, i("height").max(1) as u32);
+                let (hw, hh) = (i("hireswidth").max(0) as u32, i("hiresheight").max(0) as u32);
+                let mut out = bytes.to_vec();
+                let bool_of = |k: &str| p.get(k).map(|v| v.as_bool().unwrap_or_else(|| crate::edits::py_truthy_pub(Some(v)))).unwrap_or(false);
+                if bool_of("hiresfix") && hw >= 64 && hh >= 64 && (hw > bw || hh > bh) && hw <= 8192 && hh <= 8192 {
+                    out = studio_hires_pass(b, &native_model, p, &out, hw, hh).await.map_err(|e| format!("Highres fix failed: {e}"))?;
+                } else if f("upscale_factor") > 1.0 {
+                    let k = f("upscale_factor").min(4.0);
+                    let (w2, h2) = (((bw as f64) * k).round() as u32, ((bh as f64) * k).round() as u32);
+                    if w2 <= 8192 && h2 <= 8192 {
+                        out = scaled_up(&out, w2, h2).map_err(|e| format!("Upscale failed: {e}"))?;
+                    }
+                }
+                urls.push(save_ai_image(cfg, &out).ok_or("could not save the picture")?);
             }
         }
         None => {
