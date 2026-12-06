@@ -131,6 +131,7 @@ async function saveWorkbenchProject() {
       scope: _wbEl('project-scope-input').value.trim(),
       write_policy: _wbEl('project-write-policy-input').value,
       think: _wbEl('project-think-input').value,
+      prompts: ((_wbProject.instructions || {}).prompts) || [],
       source_policy: _wbEl('project-source-policy-input').value,
       output_policy: _wbEl('project-output-policy-input').value,
       style: _wbEl('project-style-input').value.trim(),

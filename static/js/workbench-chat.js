@@ -306,6 +306,7 @@
     controller = null;
     setBusy(false);
     note.textContent = "";
+    if (typeof wbNotify === "function") wbNotify("Your answer is ready.");
     if (streamError) { live.content += (live.content ? "\n\n" : "") + "⚠ " + streamError; }
     if (!live.content) { messages.pop(); }
     render();

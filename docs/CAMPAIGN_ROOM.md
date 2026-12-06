@@ -20,10 +20,16 @@ Layouts: **Board** (cards + viewer), **Compact links** (a name per pin; a click 
 **In the GM Cockpit:** *Add panel → Campaign Room* shows the room as a compact window; clicking a name opens an entity or page as a Cockpit
 window of its own (an existing one is brought forward). `/campaign?c=<id>` opens a given campaign; the last one is remembered in the browser.
 
+**Quality of life**
+* **Pin from anywhere (GM):** press `Alt+P` on an entity, quest, map, battle map, party, fight, page or Map Maker project; or right-click a link to one (or the title of an entity page) → *Add to Campaign Room*. It goes to the campaign you used last in the room.
+* **⋯ More:** *Add many…* (every entity of a type, or what a session features), *Select pins…* (move several to a section or remove them together), *Export as Markdown*, *Print the run-sheet*, collapse / expand all sections.
+* **Sections:** drag the ⠿ grip to reorder them, **A–Z** sorts one, ✏ renames.
+* **Compact windows** reopen where you left them (open set, position, size, folded), per campaign, in this browser.
+
 **Limits:** 1,000 pins per campaign, 30 campaigns, 16 viewer tabs, 120 search results.
 
 **API** (all GM): `GET /api/campaign-room[/<cid>]` (no id = the world's first campaign), `POST …/<cid>/items` `{kind, ref?, section?, label?, note?}`,
-`POST …/<cid>/items/<iid>`, `POST …/<cid>/items/<iid>/delete`, `POST …/<cid>/order` `{order:[{id, section}]}`, `GET /api/campaign-room/search?q=&kind=`
+`POST …/<cid>/items/<iid>`, `POST …/<cid>/items/<iid>/delete`, `POST …/<cid>/order` `{order:[{id, section}]}`, `POST …/<cid>/bulk` `{from: kind|session, kind|id, section?}`, `POST …/<cid>/bulk-delete` `{ids}`, `GET …/<cid>/export.md`, `GET /api/campaign-room/search?q=&kind=`
 (`kind=entity:npc` narrows entities to a type), `GET|POST /api/campaign-room/campaigns` `{name, layout?}`, `POST …/campaigns/<cid>` `{name?, layout?}`,
 `POST …/campaigns/<cid>/delete`, `POST …/campaigns/<cid>/duplicate`. Data: tables `campaigns` and `session_room_items` (`game_session_id` is the campaign id).
 

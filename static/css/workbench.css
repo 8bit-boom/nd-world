@@ -101,3 +101,21 @@ a.wb-cite[href]:hover{background:var(--bg3)}
 }
 .wb-think-keep { font-size: .78rem; color: var(--text-dim); display: inline-flex; align-items: center; gap: .3rem; cursor: pointer; }
 .wb-think-keep input { width: auto; }
+.wb-src-bar { display: flex; flex-wrap: wrap; align-items: center; gap: .4rem .6rem; margin: .4rem 0 .2rem; }
+.wb-src-bar .wb-input { width: auto; min-width: 9rem; }
+.wb-src-only, .wb-src-info { font-size: .74rem; color: var(--text-dim); }
+.wb-src-acts { display: flex; flex-wrap: wrap; gap: .3rem; }
+#project-source-list { max-height: 50vh !important; }
+.wb-cmp { display: grid; grid-template-columns: 1fr 1fr; gap: .8rem; max-height: 60vh; overflow: auto; margin: .6rem 0; font-size: .8rem; }
+.wb-cmp-col { min-width: 0; }
+.wb-cmp-col > div { padding: .1rem .3rem; overflow-wrap: anywhere; }
+.wb-cmp-new { background: rgba(0, 240, 255, .12); border-left: 2px solid var(--neon); }
+@media (max-width: 760px) { .wb-cmp { grid-template-columns: 1fr; } }
+.wb-pmenu { position: fixed; z-index: 100040; background: var(--bg2); border: 1px solid var(--neon); border-radius: 6px; padding: .3rem; min-width: 15rem; max-width: 22rem; max-height: 50vh; overflow: auto; box-shadow: 0 8px 28px rgba(0,0,0,.55); }
+.wb-prow { display: flex; align-items: center; }
+.wb-pick, .wb-psave { flex: 1; text-align: left; background: none; border: 0; color: var(--text); padding: .4rem .5rem; border-radius: 4px; cursor: pointer; font: inherit; font-size: .82rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.wb-pick:hover, .wb-psave:hover { background: var(--bg3); }
+.wb-pdel { background: none; border: 0; color: var(--text-dim); cursor: pointer; }
+.wb-quick-list { margin-top: .4rem; max-height: 50vh; overflow: auto; }
+.wb-quick-row { padding: .45rem .6rem; border-radius: 4px; cursor: pointer; font-size: .86rem; }
+.wb-quick-row.on, .wb-quick-row:hover { background: var(--bg3); color: var(--neon); }
