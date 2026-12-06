@@ -83,7 +83,7 @@
 
 <div class="wiz">
   <div style="display:flex;align-items:center;gap:1rem;margin-bottom:1rem;">
-    <a href="{{ '/characters'|wq }}" style="color:var(--text-dim);font-size:.85rem;">←</a>
+    <a href="{{ '/characters'|wq }}" aria-label="Back to player characters" style="color:var(--text-dim);font-size:.85rem;">←</a>
     <h1 style="color:var(--neon);font-size:1.3rem;">New Character</h1>
   </div>
 
@@ -476,8 +476,8 @@ function renderStatsStep() {
         <label>${s.label}</label>
         <span class="stat-total-disp">${locked ? '0' : statValue(s.id)}</span>
         ${locked ? '' : `
-        <button type="button" onclick="adjStat('${s.id}',-1)">−</button>
-        <button type="button" onclick="adjStat('${s.id}',1)">+</button>`}
+        <button type="button" onclick="adjStat('${s.id}',-1)" aria-label="Decrease ${s.label}">−</button>
+        <button type="button" onclick="adjStat('${s.id}',1)" aria-label="Increase ${s.label}">+</button>`}
       </div>`).join('');
   });
   updatePointsRemainDisplay();

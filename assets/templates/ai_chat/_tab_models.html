@@ -54,7 +54,7 @@
   <div style="border:1px solid var(--border);border-radius:6px;padding:.8rem 1rem;background:var(--bg2);margin-bottom:1.2rem">
     <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:.55rem">
       <span style="font-size:.75rem;color:var(--neon);text-transform:uppercase;letter-spacing:.08em">🧠 Resident in Memory</span>
-      <button class="ig-btn" onclick="mpLoadResident()" style="font-size:.7rem;padding:.15rem .5rem">↺</button>
+      <button class="ig-btn" onclick="mpLoadResident()" style="font-size:.7rem;padding:.15rem .5rem" aria-label="Refresh resident models" title="Refresh resident models">↺</button>
     </div>
     <div id="mp-resident-list" style="display:flex;flex-direction:column;gap:.4rem">
       <div style="color:var(--text-dim);font-size:.8rem">⏳ Loading…</div>
@@ -70,7 +70,7 @@
   <div id="mp-unsloth-hub" style="display:none;border:1px solid var(--border);border-radius:6px;padding:.8rem 1rem;background:var(--bg2);margin-bottom:1rem">
     <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:.55rem">
       <span style="font-size:.75rem;color:var(--neon);text-transform:uppercase;letter-spacing:.08em">🌐 Studio Model Hub</span>
-      <button class="ig-btn" onclick="mpUnslothLoad()" style="font-size:.7rem;padding:.15rem .5rem">↺</button>
+      <button class="ig-btn" onclick="mpUnslothLoad()" style="font-size:.7rem;padding:.15rem .5rem" aria-label="Refresh Studio model hub" title="Refresh Studio model hub">↺</button>
     </div>
     <p style="font-size:.72rem;color:var(--text-dim);margin:0 0 .6rem">
       Every model cached in the Studio server's hub — chat, image, and audio — with load

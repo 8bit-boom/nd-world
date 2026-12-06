@@ -74,6 +74,30 @@ async fn entity_forms_can_save_and_return_to_the_same_kind_and_folder() {
             .unwrap();
         app.clone().oneshot(request)
     };
+    let plain_form = |path: String, fields: &[(&str, &str)]| {
+        let body = fields
+            .iter()
+            .map(|(key, value)| {
+                format!(
+                    "{}={}",
+                    percent_encoding::utf8_percent_encode(key, percent_encoding::NON_ALPHANUMERIC),
+                    percent_encoding::utf8_percent_encode(value, percent_encoding::NON_ALPHANUMERIC)
+                )
+            })
+            .collect::<Vec<_>>()
+            .join("&");
+        Request::builder()
+            .method("POST")
+            .uri(path)
+            .header(
+                header::CONTENT_TYPE,
+                "application/x-www-form-urlencoded",
+            )
+            .header(header::COOKIE, &cookie)
+            .body(Body::from(body))
+            .map(|request| app.clone().oneshot(request))
+            .unwrap()
+    };
     let mut upload_headers = axum::http::HeaderMap::new();
     upload_headers.insert(
         header::CONTENT_TYPE,
@@ -173,4 +197,108 @@ async fn entity_forms_can_save_and_return_to_the_same_kind_and_folder() {
         response.headers().get(header::LOCATION).unwrap(),
         format!("/entity/{entity_id}").as_str()
     );
+
+    let response = plain_form(
+        format!("/entity/{entity_id}/duplicate"),
+        &[("folder", "Archive/Duplicates")],
+    )
+    .await
+    .unwrap();
+    assert_eq!(response.status(), StatusCode::SEE_OTHER);
+    let copy: (i64, Option<String>) = db
+        .query_row(
+            "SELECT id, folder FROM entities WHERE name = 'Ser Vance (copy)'",
+            [],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .unwrap();
+    assert_eq!(copy.1.as_deref(), Some("Archive/Duplicates"));
+
+    let request = Request::builder()
+        .method("POST")
+        .uri("/api/entities/bulk-tags")
+        .header(header::CONTENT_TYPE, "application/json")
+        .header(header::COOKIE, &cookie)
+        .body(Body::from(
+            serde_json::to_vec(&serde_json::json!({
+                "entity_ids": [entity_id, copy.0],
+                "tags": "Harbor, recurring",
+                "mode": "add"
+            }))
+            .unwrap(),
+        ))
+        .unwrap();
+    let response = app.clone().oneshot(request).await.unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    let changed: i64 = db
+        .query_row(
+            "SELECT count(*) FROM entities WHERE id IN (?1, ?2) AND tags LIKE '%Harbor%' AND tags LIKE '%recurring%'",
+            [entity_id, copy.0],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(changed, 2);
+
+    let response = form(
+        "/new".to_string(),
+        &[
+            ("kind", "character"),
+            ("name", "Dock Ledger"),
+            ("body", "Ser Vance paid the harbor crew."),
+            ("save_and_return", "1"),
+        ],
+    )
+    .await
+    .unwrap();
+    assert_eq!(response.status(), StatusCode::SEE_OTHER);
+    let ledger_id: i64 = db
+        .query_row(
+            "SELECT id FROM entities WHERE name = 'Dock Ledger'",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    let response = app
+        .clone()
+        .oneshot(page(&format!("/entity/{ledger_id}")))
+        .await
+        .unwrap();
+    let html = String::from_utf8_lossy(
+        &to_bytes(response.into_body(), 8 << 20).await.unwrap(),
+    )
+    .to_string();
+    assert!(html.contains("Mentioned here"));
+    assert!(html.contains(&format!(
+        "action=\"/entity/{ledger_id}/link/{entity_id}\""
+    )));
+
+    let response = form(
+        "/new".to_string(),
+        &[
+            ("kind", "note"),
+            ("name", "Short Mention"),
+            ("body", "Vance watched the gate."),
+            ("save_and_return", "1"),
+        ],
+    )
+    .await
+    .unwrap();
+    assert_eq!(response.status(), StatusCode::SEE_OTHER);
+    let short_id: i64 = db
+        .query_row(
+            "SELECT id FROM entities WHERE name = 'Short Mention'",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    let response = app
+        .clone()
+        .oneshot(page(&format!("/entity/{short_id}")))
+        .await
+        .unwrap();
+    let html = String::from_utf8_lossy(
+        &to_bytes(response.into_body(), 8 << 20).await.unwrap(),
+    )
+    .to_string();
+    assert!(!html.contains(&format!("action=\"/entity/{short_id}/link/{entity_id}\"")));
 }

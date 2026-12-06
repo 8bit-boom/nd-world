@@ -94,6 +94,11 @@ async fn the_gm_prepares_the_campaign_room() {
     for (id, num, title) in [(11, 1, "The Heist"), (12, 2, "The Aftermath")] {
         db.execute("INSERT INTO game_sessions (id, world_id, title, session_num, created_at, updated_at) VALUES (?1, 1, ?2, ?3, '2026-12-01 10:00:00.000000', '2026-12-01 10:00:00.000000')", rusqlite::params![id, title, num]).unwrap();
     }
+    db.execute(
+        "UPDATE game_sessions SET summary = 'GM secret', player_summary = 'The crew escaped safely. [gmonly]Spoiler route[/gmonly]', player_summary_published = 1, live_transcript = 'GM recording text' WHERE id = 12",
+        [],
+    )
+    .unwrap();
     db.execute("INSERT INTO entities (id, world_id, kind, name, summary, visible_to_players, created_at, updated_at) VALUES (701, 1, 'location', 'Ironhold Vault', 'A dwarven bank', 1, '2026-12-01 10:00:00.000000', '2026-12-01 10:00:00.000000')", []).unwrap();
     db.execute("INSERT INTO entities (id, world_id, kind, name, visible_to_players, created_at, updated_at) VALUES (702, 1, 'creature', 'Vault Warden', 0, '2026-12-01 10:00:00.000000', '2026-12-01 10:00:00.000000')", []).unwrap();
     db.execute("INSERT INTO quests (id, world_id, title, created_at, updated_at) VALUES (5, 1, 'Rob the vault', '2026-12-01 10:00:00.000000', '2026-12-01 10:00:00.000000')", []).unwrap();
@@ -394,6 +399,14 @@ async fn the_gm_prepares_the_campaign_room() {
     assert!(!titles(&room).contains(&"Ironhold Vault".to_string()));
     assert_eq!(room["campaign"]["name"], "Main campaign");
     assert_eq!(room["current_session"]["id"], 12, "the newest session is offered as a link");
+    let (status, log, _) = call(&app, "GET", "/session-log", &player, Value::Null).await;
+    assert_eq!(status, StatusCode::OK);
+    let html = log.as_str().unwrap();
+    assert!(html.contains("The crew escaped safely."));
+    assert!(!html.contains("GM secret"));
+    assert!(!html.contains("Spoiler route"));
+    assert!(!html.contains("GM recording text"));
+    assert!(html.contains("Recording captured"));
 
     // with no section given, a pin lands in the section of its type
     let (_, room, _) = call(&app, "POST", "/api/campaign-room/items", &gm, json!({"kind": "entity", "ref": "701"})).await;

@@ -1504,7 +1504,7 @@ function renderPrep() {
     row.style.cssText = 'display:flex;align-items:center;gap:.5rem;font-size:.85rem;padding:.15rem 0';
     row.innerHTML = `<input type="checkbox" ${item.done ? 'checked' : ''} data-i="${i}" style="width:auto"/>
       <span style="${item.done ? 'text-decoration:line-through;color:var(--text-dim)' : ''}">${esc(item.task)}</span>
-      <button type="button" data-i="${i}" style="margin-left:auto;background:none;border:none;color:#c44;cursor:pointer">✕</button>`;
+      <button type="button" data-i="${i}" aria-label="Remove prep task: ${esc(item.task)}" style="margin-left:auto;background:none;border:none;color:#c44;cursor:pointer">✕</button>`;
     row.querySelector('input').addEventListener('change', () => togglePrep(i));
     row.querySelector('button').addEventListener('click', () => deletePrep(i));
     list.appendChild(row);
@@ -1597,7 +1597,7 @@ function renderLoot() {
     row.style.cssText = 'display:flex;align-items:center;gap:.5rem;background:var(--bg3);border:1px solid var(--border);border-radius:3px;padding:.4rem .6rem;font-size:.85rem';
     row.innerHTML = `<span style="flex:1">${esc(item.name)} <span style="color:var(--text-dim)">×${item.qty}</span></span>
       ${ND_SESSION.party_id ? `<button type="button" data-i="${i}" data-action="transfer" style="background:none;border:1px solid var(--border);color:var(--text-dim);border-radius:3px;padding:.1rem .5rem;font-size:.72rem;cursor:pointer">→ party</button>` : ''}
-      <button type="button" data-i="${i}" data-action="remove" style="background:none;border:none;color:#c44;cursor:pointer">✕</button>`;
+      <button type="button" data-i="${i}" data-action="remove" aria-label="Remove loot: ${esc(item.name)}" style="background:none;border:none;color:#c44;cursor:pointer">✕</button>`;
     row.querySelectorAll('button').forEach(btn => btn.addEventListener('click', () => lootAction(i, btn.dataset.action)));
     list.appendChild(row);
   });

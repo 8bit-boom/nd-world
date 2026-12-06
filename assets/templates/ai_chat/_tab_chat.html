@@ -144,6 +144,7 @@
           attach an image, audio clip, or document (📎, or just drop it in here).
         </div>
       </div>
+      <div id="ai-chat-live-status" class="sr-only" role="status" aria-live="polite" aria-atomic="true"></div>
     </div>
 
     <div id="ai-bar"></div>
@@ -190,7 +191,7 @@
     <div id="mobile-rag-bar" style="display:none;padding:.45rem .9rem;background:var(--bg2);border-top:1px solid var(--border);flex-direction:column;gap:.35rem">
       <div style="display:flex;align-items:center;gap:.4rem">
         <span id="ctx-status-mob" role="status" aria-live="polite" style="font-size:.72rem;color:var(--text-dim);flex:1">○ Ready</span>
-        <button onclick="document.getElementById('mobile-rag-bar').style.display='none'" style="background:none;border:none;color:var(--text-dim);font-size:.85rem;cursor:pointer;padding:0 .2rem">✕</button>
+        <button type="button" aria-label="Close RAG settings" title="Close RAG settings" onclick="document.getElementById('mobile-rag-bar').style.display='none'" style="background:none;border:none;color:var(--text-dim);font-size:.85rem;cursor:pointer;padding:0 .2rem">✕</button>
       </div>
       <div style="display:flex;align-items:center;gap:.4rem">
         <label style="font-size:.72rem;color:var(--text-dim);white-space:nowrap;min-width:4rem" title="Max entities fetched per message">Entities:</label>

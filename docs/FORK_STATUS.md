@@ -212,6 +212,11 @@ Full Backup restore now has a read-only preflight on the Export page: it validat
 world count, and estimated additional disk use before the operator stages anything.
 The shared shell now promotes existing tooltip text on icon-only controls into `aria-label`, including controls added later by dynamic pages, without
 inventing labels or replacing visible/explicit names.
+Streaming AI Chat announces only milestones through a dedicated polite live region (lore lookup, model connection, reply start, completion or failure), not every
+token. A source-level sweep now requires static/generated icon buttons and links to carry an accessible label or useful visible text.
+Session Log cards include a bounded player-safe published-recap excerpt and paginate at 50 rows. Entity editors can duplicate directly into another folder and
+bulk-add/remove tags on selected entries. Entity details also show review-only suggestions for exact visible mentions; each directed connection is created only
+when its button is chosen.
 
 ### Player groups (several tables in one world) - phase 1: entities
 `/groups` (GM only; linked from the world's edit page and the entity form): make groups ("Tuesday table", "The new party") and put each player in one (`WorldMembership.group_id`, new

@@ -163,7 +163,7 @@
     <div class="race-card-actions">
       <a href="{{ ('/entity/' ~ e.id ~ '/edit')|wq }}" class="race-card-edit" title="Edit {{ e.name }}" onclick="event.stopPropagation()">✎</a>
       <form action="/races/{{ e.id }}/delete" method="post" onsubmit="event.stopPropagation();return confirm('Remove {{ e.name }} from this world?')">
-        <button type="submit" class="race-card-del" onclick="event.stopPropagation()">✕</button>
+        <button type="submit" class="race-card-del" onclick="event.stopPropagation()" aria-label="Remove race {{ e.name }}">✕</button>
       </form>
     </div>
     {% endif %}
@@ -232,7 +232,7 @@ const ENTITY_RACES = {
 <!-- Race detail modal -->
 <div id="race-modal" onclick="if(event.target===this)closeRace()">
   <div id="race-modal-inner">
-    <button id="race-modal-close" onclick="closeRace()">✕</button>
+    <button id="race-modal-close" onclick="closeRace()" aria-label="Close race details">✕</button>
     <div id="race-modal-header">
       <img id="race-modal-img" src="" alt="" style="display:none"/>
       <div id="race-modal-img-ph">🧬</div>
@@ -324,7 +324,7 @@ function _addRaceCardToGrid(entity) {
     <div class="race-card-actions">
       <a href="/entity/${entity.id}/edit?w=${encodeURIComponent(WORLD_SLUG)}" class="race-card-edit" title="Edit ${esc(entity.name)}" onclick="event.stopPropagation()">✎</a>
       <form action="/races/${entity.id}/delete" method="post" onsubmit="event.stopPropagation();return confirm('Remove ${esc(entity.name)} from this world?')">
-        <button type="submit" class="race-card-del" onclick="event.stopPropagation()">✕</button>
+        <button type="submit" class="race-card-del" onclick="event.stopPropagation()" aria-label="Remove race ${esc(entity.name)}">✕</button>
       </form>
     </div>
   `;

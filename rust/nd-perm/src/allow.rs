@@ -236,7 +236,10 @@ pub fn is_assistant_safe(method: &str, path: &str) -> bool {
     if post && (m(re!(r"^/api/entity/\d+/image$"), path) || m(re!(r"^/api/entity/\d+/(rename|field)$"), path) || m(re!(r"^/kind/[^/]+/bulk-delete$"), path)) {
         return true;
     }
-    if post && (path == "/api/entities/bulk-folder" || path == "/folders/rename") {
+    if post && matches!(path, "/api/entities/bulk-folder" | "/api/entities/bulk-tags") {
+        return true;
+    }
+    if post && path == "/folders/rename" {
         return true;
     }
     if path == "/sessions" || sw("/sessions/") || sw("/api/sessions/") {
@@ -473,6 +476,13 @@ mod tests {
         assert!(is_assistant_safe("GET", "/maps/schematic/test/interactions"));
         assert!(!is_player_safe("GET", "/api/maps/schematic/test/interactions"));
         assert!(!is_player_safe("GET", "/maps/schematic/test/interactions"));
+    }
+
+    #[test]
+    fn bulk_entity_tags_are_assistant_content_and_not_player_content() {
+        assert!(is_assistant_safe("POST", "/api/entities/bulk-tags"));
+        assert!(!is_player_safe("POST", "/api/entities/bulk-tags"));
+        assert!(!is_assistant_safe("GET", "/api/entities/bulk-tags"));
     }
 
     #[test]

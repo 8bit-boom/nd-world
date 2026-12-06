@@ -377,7 +377,7 @@ let _cyberware = JSON.parse(JSON.stringify(_existingCyberware));
 
 // ── Utility ───────────────────────────────────────────────────────────────────
 function escVal(s) { return String(s || '').replace(/"/g, '&quot;').replace(/</g, '&lt;'); }
-function delBtn(fn) { return `<button type="button" class="cf-del-btn" onclick="${fn}">✕</button>`; }
+function delBtn(fn) { return `<button type="button" class="cf-del-btn" onclick="${fn}" aria-label="Remove row">✕</button>`; }
 
 // ── Portrait preview ──────────────────────────────────────────────────────────
 function previewPortrait(input) {

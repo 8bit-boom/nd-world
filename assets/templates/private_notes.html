@@ -24,7 +24,7 @@
 
   <div class="pn-content">
     <div style="display:flex;align-items:center;gap:1rem;margin-bottom:1rem;">
-      <a href="{% if can_manage %}/worlds/{{ world.id }}/edit{% else %}/{% endif %}" style="color:var(--text-dim);font-size:.85rem;">←</a>
+      <a href="{% if can_manage %}/worlds/{{ world.id }}/edit{% else %}/{% endif %}" aria-label="Go back" style="color:var(--text-dim);font-size:.85rem;">←</a>
       <h1 style="color:var(--neon);font-size:1.3rem;">
         🔒 Private Notes {% if can_manage %}— {{ target_user.display_name }}{% endif %}
       </h1>

@@ -309,7 +309,7 @@ function renderDayIcons(dayNum) {
     chip.style.cssText = 'display:flex;align-items:center;gap:.3rem;background:var(--bg3);border:1px solid var(--border);border-radius:4px;padding:.2rem .4rem';
     chip.innerHTML = `<img src="${ic.image_url}" alt="${esc(ic.label)}" style="width:24px;height:24px;object-fit:cover;border-radius:3px"/>
       <span style="font-size:.76rem;color:var(--text-dim);max-width:100px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(ic.label)}</span>
-      ${CAN_MANAGE ? '<button type="button" style="background:none;border:none;color:#c44;cursor:pointer;font-size:.9rem;line-height:1">✕</button>' : ''}`;
+      ${CAN_MANAGE ? '<button type="button" aria-label="Remove calendar icon ' + esc(ic.label) + '" style="background:none;border:none;color:#c44;cursor:pointer;font-size:.9rem;line-height:1">✕</button>' : ''}`;
     if (CAN_MANAGE) {
       chip.querySelector('button').addEventListener('click', async () => {
         await fetch('/api/calendar/icons/' + ic.id + '/delete', { method: 'POST' });
@@ -348,7 +348,7 @@ function renderDayEvents(dayNum) {
     if (e.party_label) links.push(`<span style="color:var(--text-dim)">👥 ${esc(e.party_label)}</span>`);
     const linksHtml = links.length ? `<div style="display:flex;gap:.5rem;flex-wrap:wrap;font-size:.76rem;margin-top:.15rem">${links.join('')}</div>` : '';
     row.innerHTML = `<span style="flex:1">${esc(e.title)}${e.notes ? ' — <span style=\"color:var(--text-dim)\">'+esc(e.notes)+'</span>' : ''}${linksHtml}</span>
-      ${canDeleteEvent(e) ? '<button type="button" style="background:none;border:none;color:#c44;cursor:pointer">✕</button>' : ''}`;
+      ${canDeleteEvent(e) ? '<button type="button" aria-label="Delete event ' + esc(e.title) + '" style="background:none;border:none;color:#c44;cursor:pointer">✕</button>' : ''}`;
     if (canDeleteEvent(e)) {
       row.querySelector('button').addEventListener('click', async () => {
         await fetch('/api/calendar/events/' + e.id + '/delete', { method: 'POST' });

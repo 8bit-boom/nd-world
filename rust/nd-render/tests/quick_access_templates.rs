@@ -15,6 +15,14 @@ fn quick_access_is_wired_into_both_home_variants() {
         "workbench.html",
         "workbench/_panels.html",
         "export_hub.html",
+        "ai_chat/_tab_chat.html",
+        "entities/detail.html",
+        "entities/list.html",
+        "entities/form.html",
+        "sessions/player_list.html",
+        "board.html",
+        "schematic.html",
+        "schematic_view.html",
     ] {
         env.get_template(name)
             .unwrap_or_else(|err| panic!("{name} does not compile: {err}"));

@@ -210,6 +210,7 @@ worlds they've been invited into (`WorldMembership`).
 | POST | `/kind/{kind}/bulk-delete` | GM / Assistant | Deletes many entities of one kind at once (checkbox multi-select UI). |
 | POST | `/api/entities/bulk-visibility` | GM | Sets `visible_to_players` (and, for "specific players" mode, the per-player access list) across a selected batch of entities in one call — Settings > Visibility tab. |
 | POST | `/api/entities/bulk-folder` | GM / Assistant | Moves a selected batch of entities into a folder in one call (the list pages' bulk-action bar). |
+| POST | `/api/entities/bulk-tags` | GM / Assistant | Adds or removes comma-separated tags on selected entities in the active world; `{entity_ids, tags, mode:"add"|"remove"}`. Tags are trimmed and case-insensitively deduplicated. |
 | GET | `/api/entities/picker` | Player | Lightweight `{id, name, kind, folder}` listing for entity-picker UIs, filtered to what the caller may see. |
 | POST | `/entity/{entity_id}/link/{target_id}` | GM / Assistant | Creates a bidirectional relationship link between two entities. |
 | POST | `/entity/{entity_id}/unlink/{target_id}` | GM / Assistant | Removes a link. |

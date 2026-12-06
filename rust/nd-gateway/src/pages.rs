@@ -15,6 +15,23 @@ pub struct Pages {
     pub(crate) secret: Option<String>,
 }
 
+fn canonical_entity_names(db: &rusqlite::Connection, wid: i64, vis: &str) -> Option<Vec<(String, i64)>> {
+    let mut statement = db.prepare_cached(&format!(
+        "SELECT e.id, e.name FROM entities e WHERE e.world_id = ?1 AND {vis} ORDER BY e.id"
+    )).ok()?;
+    let rows = statement.query_map([wid], |row| {
+        Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?))
+    }).ok()?;
+    let mut names = vec![];
+    for row in rows {
+        let (id, name) = row.ok()?;
+        if !name.is_empty() {
+            names.push((name, id));
+        }
+    }
+    Some(names)
+}
+
 /// What Starlette keeps unescaped in a redirect's Location (`quote(url, safe=":/%#?=@[]!$&'()*+,;")`).
 pub(crate) const LOCATION_SAFE: &AsciiSet = &NON_ALPHANUMERIC.remove(b':').remove(b'/').remove(b'%').remove(b'#').remove(b'?').remove(b'=').remove(b'@').remove(b'[').remove(b']').remove(b'!').remove(b'$').remove(b'&').remove(b'\'').remove(b'(').remove(b')').remove(b'*').remove(b'+').remove(b',').remove(b';').remove(b'-').remove(b'.').remove(b'_').remove(b'~');
 
@@ -804,6 +821,34 @@ pub fn entity_detail(pages: &Pages, cfg: &Config, uri: &Uri, headers: &HeaderMap
         &format!("SELECT e.* FROM entities e WHERE e.id IN (SELECT target_id FROM entity_links WHERE source_id = ?1) AND {vis} ORDER BY e.kind, e.name"),
         &[&id],
     ).or_else(|| dtrace(762))?;
+    let related_ids: Vec<i64> = related.iter().filter_map(|e| e.get("id").and_then(|v| v.as_i64())).collect();
+    let mut connection_suggestions = vec![];
+    let may_suggest = !view_as_player && (p.is_gm || p.role.as_deref() == Some("assistant"));
+    if may_suggest {
+        let suggestion_names = canonical_entity_names(&db, ewid, &vis).or_else(|| dtrace(764))?;
+        let mut mentioned = safe_body.clone();
+        if let Some(summary) = safe_summary.as_str() {
+            mentioned.push_str("\n\n");
+            mentioned.push_str(summary);
+        }
+        for note in &note_texts {
+            mentioned.push_str("\n\n");
+            mentioned.push_str(note);
+        }
+        let linked_html = text::autolink_entities_excluding(&mentioned, &suggestion_names, Some(id)).or_else(|| dtrace(765))?;
+        for candidate in linked_entity_ids(&linked_html) {
+            if related_ids.contains(&candidate) {
+                continue;
+            }
+            let found = rows(
+                &format!("SELECT e.* FROM entities e WHERE e.id = ?1 AND e.world_id = ?2 AND {vis}"),
+                &[&candidate, &ewid],
+            ).or_else(|| dtrace(766))?;
+            if let Some(target) = found.into_iter().next() {
+                connection_suggestions.push(target);
+            }
+        }
+    }
     // retrieval.entity_extra_context
     let mut parts: Vec<String> = vec![];
     let mut field_lines: Vec<String> = vec![];
@@ -906,6 +951,7 @@ pub fn entity_detail(pages: &Pages, cfg: &Config, uri: &Uri, headers: &HeaderMap
     c.insert("safe_body".into(), Value::String(safe_body));
     c.insert("safe_summary".into(), safe_summary);
     c.insert("visible_related".into(), objs(related));
+    c.insert("connection_suggestions".into(), objs(connection_suggestions));
     c.insert("entity_ai_extra".into(), Value::String(ai_extra));
     // the Media tab (app/entity_media.py): the entity's pictures and the audio / video clips that belong to it, by the ENTITY's world
     c.insert("ai_custom_instructions".into(), Value::String(ai_custom));
@@ -925,6 +971,20 @@ fn page_param(uri: &Uri) -> Option<i64> {
         None => Some(1),
         Some(p) => p.trim().parse().ok(),
     }
+}
+
+fn linked_entity_ids(html: &str) -> Vec<i64> {
+    static LINKS: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
+    let regex = LINKS.get_or_init(|| regex::Regex::new(r#"href="/entity/(\d+)""#).unwrap());
+    let mut ids = vec![];
+    for capture in regex.captures_iter(html) {
+        if let Ok(id) = capture[1].parse() {
+            if !ids.contains(&id) {
+                ids.push(id);
+            }
+        }
+    }
+    ids
 }
 
 /// `GET /sessions` (app/routers/sessions.py `sessions_list`)
@@ -1009,8 +1069,12 @@ pub fn session_log_list(pages: &Pages, cfg: &Config, uri: &Uri, headers: &Header
         return Some(crate::idpages::refusal(403));
     }
     let wid = world.as_ref().and_then(|w| w.get("id")).and_then(|v| v.as_i64()).unwrap_or(1);
-    let mut st = db.prepare_cached("SELECT * FROM game_sessions WHERE world_id = ?1 ORDER BY session_num DESC").ok()?;
-    let sessions = st.query_map([wid], |r| crate::layout::row_map(r)).ok()?.collect::<Result<Vec<_>, _>>().ok()?;
+    let requested_page = page_param(uri)?;
+    let total: i64 = db.query_row("SELECT count(*) FROM game_sessions WHERE world_id = ?1", [wid], |r| r.get(0)).ok()?;
+    let total_pages = std::cmp::max(1, (total + 49) / 50);
+    let page = requested_page.max(1).min(total_pages);
+    let mut st = db.prepare_cached("SELECT * FROM game_sessions WHERE world_id = ?1 ORDER BY session_num DESC LIMIT 50 OFFSET ?2").ok()?;
+    let sessions = st.query_map([wid, (page - 1) * 50], |r| crate::layout::row_map(r)).ok()?.collect::<Result<Vec<_>, _>>().ok()?;
     let id_of = |s: &Map<String, Value>| s.get("id").and_then(|v| v.as_i64()).unwrap_or(0);
     let mut fact_ids: Vec<i64> = vec![];
     if !sessions.is_empty() {
@@ -1019,11 +1083,23 @@ pub fn session_log_list(pages: &Pages, cfg: &Config, uri: &Uri, headers: &Header
         fact_ids = st.query_map([wid], |r| r.get::<_, Option<i64>>(0)).ok()?.filter_map(|r| r.ok().flatten()).collect();
     }
     let mut markers = Map::new();
+    let mut excerpts = Map::new();
+    let mut transcripts = vec![];
     for s in &sessions {
+        if !nd_render::text::py_strip(s.get("live_transcript").and_then(|v| v.as_str()).unwrap_or("")).is_empty() {
+            transcripts.push(id_of(s));
+        }
         let published = crate::edits::py_truthy_pub(s.get("player_summary_published"))
             && !nd_render::text::py_strip(s.get("player_summary").and_then(|v| v.as_str()).unwrap_or("")).is_empty();
         let m = if published { json!("published") } else if fact_ids.contains(&id_of(s)) { json!("auto") } else { Value::Null };
         markers.insert(id_of(s).to_string(), m);
+        if published {
+            let raw = s.get("player_summary").and_then(|v| v.as_str()).unwrap_or("");
+            let audience_safe = nd_perm::gmonly::strip_gm_only(raw, Some(p.user_id), nd_render::now_minute()).unwrap_or_default();
+            let plain = nd_render::text::strip_md(&audience_safe);
+            let excerpt: String = plain.chars().take(220).collect();
+            excerpts.insert(id_of(s).to_string(), json!(if plain.chars().count() > 220 { format!("{excerpt}\u{2026}") } else { excerpt }));
+        }
     }
     let gm = p.is_gm;
     let visible_ids = |table: &str, ids: &[i64]| -> Option<Vec<i64>> {
@@ -1065,8 +1141,12 @@ pub fn session_log_list(pages: &Pages, cfg: &Config, uri: &Uri, headers: &Header
     }
     p.ctx.insert("sessions".into(), Value::Array(sessions.into_iter().map(Value::Object).collect()));
     p.ctx.insert("recap_markers".into(), json!({"__intkeys__": Value::Object(markers)}));
+    p.ctx.insert("recap_excerpts".into(), json!({"__intkeys__": Value::Object(excerpts)}));
+    p.ctx.insert("transcript_session_ids".into(), json!(transcripts));
     p.ctx.insert("audio_session_ids".into(), json!(audio));
     p.ctx.insert("media_session_ids".into(), json!(media));
+    p.ctx.insert("page".into(), json!(page));
+    p.ctx.insert("total_pages".into(), json!(total_pages));
     render_with(pages, "sessions/player_list.html", p.ctx, headers)
 }
 

@@ -464,7 +464,7 @@ function addAttrRow(key='', val='') {
     `<input class="attr-key" placeholder="e.g. Damage" value="${escHtml(key)}"/>` +
     `<span class="attr-sep">:</span>` +
     `<input class="attr-val" placeholder="e.g. 2d6+2" value="${escHtml(val)}"/>` +
-    `<button type="button" class="btn-rm-attr" onclick="this.parentElement.remove()">✕</button>`;
+    `<button type="button" class="btn-rm-attr" onclick="this.parentElement.remove()" aria-label="Remove attribute row">✕</button>`;
   container.appendChild(row);
 }
 
