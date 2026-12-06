@@ -435,4 +435,34 @@ async fn the_gm_prepares_the_campaign_room() {
     let (_, _, _) = call(&app, "POST", &format!("/api/campaign-room/campaigns/{second}/delete"), &gm, json!({})).await;
     let (status, _, _) = call(&app, "POST", &format!("/api/campaign-room/campaigns/{first}/delete"), &gm, json!({})).await;
     assert_eq!(status, StatusCode::BAD_REQUEST, "the last campaign stays");
+
+    // bulk: every entity of a type, or what a session features; what is pinned already is skipped; then bulk delete
+    let db = rusqlite::Connection::open(&cfg.db_path).unwrap();
+    db.execute("INSERT INTO entities (id, world_id, kind, name, summary, visible_to_players, created_at, updated_at) VALUES (703, 1, 'npc', 'Bard Tam', '', 1, '2026-12-01 10:00:00.000000', '2026-12-01 10:00:00.000000')", []).unwrap();
+    db.execute("INSERT INTO entities (id, world_id, kind, name, summary, visible_to_players, created_at, updated_at) VALUES (704, 1, 'npc', 'Cook Mo', '', 1, '2026-12-01 10:00:00.000000', '2026-12-01 10:00:00.000000')", []).unwrap();
+    db.execute("INSERT INTO entities (id, world_id, kind, name, summary, visible_to_players, created_at, updated_at) VALUES (705, 1, 'location', 'Gatehouse', '', 1, '2026-12-01 10:00:00.000000', '2026-12-01 10:00:00.000000')", []).unwrap();
+    db.execute("UPDATE game_sessions SET npcs_json = '[{\"entity_id\": 703}, {\"entity_id\": 705, \"kind\": \"entity\"}, {\"entity_id\": 9, \"kind\": \"player_character\"}]' WHERE id = 12", []).unwrap();
+    drop(db);
+    let (status, room, _) = call(&app, "POST", "/api/campaign-room/bulk", &gm, json!({"from": "kind", "kind": "npc"})).await;
+    assert_eq!(status, StatusCode::OK, "{room}");
+    assert_eq!(room["bulk_added"], 2, "{room}");
+    let (_, again, _) = call(&app, "POST", "/api/campaign-room/bulk", &gm, json!({"from": "kind", "kind": "npc"})).await;
+    assert_eq!(again["bulk_added"], 0, "nothing twice");
+    let (_, room, _) = call(&app, "POST", "/api/campaign-room/bulk", &gm, json!({"from": "session", "id": 12, "section": "Session 12"})).await;
+    assert_eq!(room["bulk_added"], 1, "the session's location (703 is pinned already, the player character is not an entity): {room}");
+    assert!(room["items"].as_array().unwrap().iter().any(|i| i["title"] == "Gatehouse" && i["section"] == "Session 12"), "{room}");
+    let (status, _, _) = call(&app, "POST", "/api/campaign-room/bulk", &gm, json!({"from": "session", "id": 99999})).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    let (status, _, _) = call(&app, "POST", "/api/campaign-room/bulk", &player, json!({"from": "kind", "kind": "npc"})).await;
+    assert!(matches!(status, StatusCode::FORBIDDEN | StatusCode::UNAUTHORIZED));
+    // export as Markdown
+    let (status, md, _) = call(&app, "GET", "/api/campaign-room/export.md", &gm, Value::Null).await;
+    assert_eq!(status, StatusCode::OK);
+    let md = md.as_str().map(str::to_string).unwrap_or_else(|| md.to_string());
+    assert!(md.starts_with("# Main campaign") && md.contains("## NPCs") && md.contains("[Bard Tam](/entity/703)") && md.contains("## Session 12"), "{md}");
+    // bulk delete
+    let ids: Vec<i64> = room["items"].as_array().unwrap().iter().filter(|i| i["section"] == "NPCs").map(|i| i["id"].as_i64().unwrap()).collect();
+    assert_eq!(ids.len(), 2);
+    let (_, room, _) = call(&app, "POST", "/api/campaign-room/bulk-delete", &gm, json!({"ids": ids})).await;
+    assert!(!room["items"].as_array().unwrap().iter().any(|i| i["section"] == "NPCs"), "{room}");
 }

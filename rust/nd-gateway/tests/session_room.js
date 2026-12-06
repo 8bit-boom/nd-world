@@ -25,6 +25,18 @@ test('result selection wraps', () => {
   assert.equal(core.step(0, 0, 1), -1);
 });
 
+test('sections can be dragged before another, sorted A-Z, and many pins moved at once', () => {
+  const t = (id, section, title) => ({ id, section, title });
+  const r = [t(1, 'NPCs', 'Zed'), t(2, 'Maps', 'Cave'), t(3, 'NPCs', 'Amy'), t(4, 'Items', 'Gem')];
+  assert.deepEqual(core.reorderSections(r, 'Items', 'NPCs').map((x) => x.id), [4, 1, 3, 2], 'Items goes before NPCs');
+  assert.deepEqual(core.reorderSections(r, 'NPCs', null).map((x) => x.id), [2, 4, 1, 3], 'to the end');
+  assert.deepEqual(core.reorderSections(r, 'Nope', 'NPCs').map((x) => x.id), [1, 2, 3, 4], 'an unknown section changes nothing');
+  assert.deepEqual(core.sortSection(r, 'NPCs').map((x) => x.id), [3, 1, 2, 4], 'only that section is sorted');
+  const moved = core.moveMany(r, [1, 4], 'Cast');
+  assert.deepEqual(moved.filter((x) => x.section === 'Cast').map((x) => x.id), [1, 4], 'both land in the new section, in their old order');
+  assert.equal(moved.length, 4);
+});
+
 test('the viewer allows a larger open-tab limit', () => {
   assert.equal(core.MAX_VIEWER_TABS, 16);
 });

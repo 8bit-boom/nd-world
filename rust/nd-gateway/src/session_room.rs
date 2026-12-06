@@ -48,6 +48,9 @@ enum Route {
     Update(i64, i64),
     Delete(i64, i64),
     Order(i64),
+    Bulk(i64),
+    BulkDelete(i64),
+    Export(i64),
     Search,
     Campaigns,
     CampaignNew,
@@ -89,6 +92,9 @@ fn parse_route(method: &Method, path: &str) -> Option<Route> {
         ("POST", [sid, "items", iid]) => Some(Route::Update(num(sid)?, num(iid)?)),
         ("POST", [sid, "items", iid, "delete"]) => Some(Route::Delete(num(sid)?, num(iid)?)),
         ("POST", [sid, "order"]) => Some(Route::Order(num(sid)?)),
+        ("POST", [sid, "bulk"]) => Some(Route::Bulk(num(sid)?)),
+        ("POST", [sid, "bulk-delete"]) => Some(Route::BulkDelete(num(sid)?)),
+        ("GET", [sid, "export.md"]) => Some(Route::Export(num(sid)?)),
         _ => None,
     }
 }
@@ -356,7 +362,11 @@ fn room_json(db: &Connection, cfg: &Config, wid: i64, sid: i64) -> Option<Value>
         .iter()
         .map(|i| resolve(db, cfg, wid, &slug, i))
         .collect();
-    Some(json!({"ok": true, "campaign": campaign, "campaigns": campaigns_of(db, wid), "layouts": LAYOUTS, "items": items, "kinds": KINDS, "world": slug,
+    // the world's sessions, newest first: "add what a session features" picks from them
+    let sessions: Vec<Value> = db.prepare("SELECT id, title, session_num FROM game_sessions WHERE world_id = ?1 ORDER BY COALESCE(session_num, 0) DESC, id DESC LIMIT 100")
+        .and_then(|mut st| st.query_map([wid], |r| Ok(json!({"id": r.get::<_, i64>(0)?, "title": r.get::<_, String>(1)?, "num": r.get::<_, Option<i64>>(2)?}))).map(|r| r.flatten().collect()))
+        .unwrap_or_default();
+    Some(json!({"ok": true, "campaign": campaign, "campaigns": campaigns_of(db, wid), "sessions": sessions, "layouts": LAYOUTS, "items": items, "kinds": KINDS, "world": slug,
         "current_session": current_session(db, wid).and_then(|c| db.query_row("SELECT id, title, session_num FROM game_sessions WHERE id = ?1", [c], |r| Ok(json!({"id": r.get::<_, i64>(0)?, "title": r.get::<_, String>(1)?, "num": r.get::<_, Option<i64>>(2)?}))).optional().ok().flatten())}))
 }
 
@@ -596,6 +606,9 @@ fn blocking(
         Route::Update(0, i) => Route::Update(dflt, i),
         Route::Delete(0, i) => Route::Delete(dflt, i),
         Route::Order(0) => Route::Order(dflt),
+        Route::Bulk(0) => Route::Bulk(dflt),
+        Route::BulkDelete(0) => Route::BulkDelete(dflt),
+        Route::Export(0) => Route::Export(dflt),
         other => other,
     };
     match route {
@@ -817,6 +830,96 @@ fn blocking(
         Route::Delete(sid, iid) => {
             let _ = db.execute("DELETE FROM session_room_items WHERE id = ?1 AND game_session_id = ?2 AND world_id = ?3", params![iid, sid, wid]);
             ok_room(sid)
+        }
+        Route::Bulk(sid) => {
+            if campaign_row(&db, wid, sid).is_none() {
+                return not_found();
+            }
+            // what to pin: every entity of a type (`{from: "kind", kind}`), or the entities a game session features (`{from: "session", id}`)
+            let from = text("from").unwrap_or("");
+            let refs: Vec<String> = match from {
+                "kind" => {
+                    let kind = text("kind").unwrap_or("");
+                    if kind.is_empty() {
+                        return detail(StatusCode::BAD_REQUEST, "Say which kind of entity");
+                    }
+                    db.prepare("SELECT CAST(id AS TEXT) FROM entities WHERE world_id = ?1 AND kind = ?2 ORDER BY name COLLATE NOCASE LIMIT 300")
+                        .and_then(|mut st| st.query_map(params![wid, kind], |r| r.get::<_, String>(0)).map(|it| it.flatten().collect()))
+                        .unwrap_or_default()
+                }
+                "session" => {
+                    let id = input.get("id").and_then(Value::as_i64).unwrap_or(0);
+                    let raw: Option<String> = db.query_row("SELECT npcs_json FROM game_sessions WHERE id = ?1 AND world_id = ?2", params![id, wid], |r| r.get::<_, Option<String>>(0)).optional().ok().flatten().flatten();
+                    let Some(raw) = raw else { return detail(StatusCode::NOT_FOUND, "No such session in this world") };
+                    serde_json::from_str::<Value>(&raw).ok().and_then(|v| v.as_array().cloned()).unwrap_or_default().iter()
+                        .filter(|n| n.get("kind").and_then(Value::as_str).map_or(true, |k| k == "entity"))
+                        .filter_map(|n| n.get("entity_id").and_then(Value::as_i64)).map(|n| n.to_string()).collect()
+                }
+                _ => return detail(StatusCode::BAD_REQUEST, "from must be kind or session"),
+            };
+            let section_name = clean_section(text("section").unwrap_or(""));
+            let mut added = 0;
+            let mut count: i64 = db.query_row("SELECT COUNT(*) FROM session_room_items WHERE game_session_id = ?1", [sid], |r| r.get(0)).unwrap_or(0);
+            for reference in refs {
+                if count >= MAX_ITEMS {
+                    break;
+                }
+                if !exists(&db, cfg, wid, "entity", &reference) || db.query_row("SELECT 1 FROM session_room_items WHERE game_session_id = ?1 AND kind = 'entity' AND ref = ?2", params![sid, reference], |_| Ok(())).is_ok() {
+                    continue;
+                }
+                let section = if section_name.is_empty() { default_section(&db, wid, "entity", &reference) } else { section_name.clone() };
+                let sort = next_sort(&db, sid);
+                if db.execute("INSERT INTO session_room_items (world_id, game_session_id, kind, ref, section, label, note, sort, created_at) VALUES (?1, ?2, 'entity', ?3, ?4, '', '', ?5, ?6)", params![wid, sid, reference, section, sort, now_secs()]).is_ok() {
+                    added += 1;
+                    count += 1;
+                }
+            }
+            let mut v = room_json(&db, cfg, wid, sid).unwrap_or(Value::Null);
+            v["bulk_added"] = json!(added);
+            reply(StatusCode::OK, &v)
+        }
+        Route::BulkDelete(sid) => {
+            let Some(Value::Array(ids)) = input.get("ids") else { return detail(StatusCode::BAD_REQUEST, "ids must be a list") };
+            for id in ids.iter().filter_map(Value::as_i64).take(1000) {
+                let _ = db.execute("DELETE FROM session_room_items WHERE id = ?1 AND game_session_id = ?2 AND world_id = ?3", params![id, sid, wid]);
+            }
+            ok_room(sid)
+        }
+        Route::Export(sid) => {
+            let Some(room) = room_json(&db, cfg, wid, sid) else { return not_found() };
+            let mut md = format!("# {}\n", room["campaign"]["name"].as_str().unwrap_or("Campaign"));
+            let mut sections: Vec<(String, Vec<&Value>)> = vec![];
+            let items: Vec<Value> = room["items"].as_array().cloned().unwrap_or_default();
+            for it in &items {
+                let sec = it["section"].as_str().unwrap_or("").to_string();
+                match sections.iter_mut().find(|(n, _)| *n == sec) {
+                    Some((_, v)) => v.push(it),
+                    None => sections.push((sec, vec![it])),
+                }
+            }
+            for (name, list) in sections {
+                md.push_str(&format!("\n## {}\n\n", if name.is_empty() { "Pinned" } else { &name }));
+                for it in list {
+                    let title = it["title"].as_str().unwrap_or("");
+                    let url = it["url"].as_str().unwrap_or("");
+                    let sub = it["subtitle"].as_str().unwrap_or("");
+                    md.push_str(&if url.is_empty() { format!("- **{title}**") } else { format!("- [{title}]({url})") });
+                    if !sub.is_empty() {
+                        md.push_str(&format!(" — {sub}"));
+                    }
+                    md.push('\n');
+                    for l in it["note"].as_str().unwrap_or("").lines() {
+                        md.push_str(&format!("  > {l}\n"));
+                    }
+                }
+            }
+            Response::builder()
+                .status(StatusCode::OK)
+                .header(header::CONTENT_TYPE, "text/markdown; charset=utf-8")
+                .header(header::CONTENT_DISPOSITION, "attachment; filename=\"campaign-room.md\"")
+                .header(header::CACHE_CONTROL, "private, no-store")
+                .body(Body::from(md))
+                .unwrap()
         }
         Route::Order(sid) => {
             if campaign_row(&db, wid, sid).is_none() {

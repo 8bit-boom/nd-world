@@ -38,7 +38,32 @@
   // Next / previous index in a list of `n` results, wrapping.
   function step(i, n, dir) { return n === 0 ? -1 : (i + dir + n) % n; }
 
-  const core = { groupBySection, moveItem, drawnOrder, step, MAX_VIEWER_TABS };
+  // The arrangement after a section is dragged before another (or to the end): the whole room, [{id, section}], sections in the new order.
+  function reorderSections(items, name, beforeName) {
+    const groups = groupBySection(items);
+    const from = groups.findIndex((g) => g.name === name);
+    if (from < 0) return items.map((i) => ({ id: i.id, section: i.section }));
+    const [moved] = groups.splice(from, 1);
+    const at = beforeName == null ? -1 : groups.findIndex((g) => g.name === beforeName);
+    if (at < 0) groups.push(moved); else groups.splice(at, 0, moved);
+    return [].concat.apply([], groups.map((g) => g.items)).map((i) => ({ id: i.id, section: i.section }));
+  }
+  // One section A-Z by title (the others keep their places).
+  function sortSection(items, name) {
+    const groups = groupBySection(items).map((g) => g.name === name ? { name: g.name, items: g.items.slice().sort((a, b) => String(a.title || '').localeCompare(String(b.title || ''), undefined, { sensitivity: 'base' })) } : g);
+    return [].concat.apply([], groups.map((g) => g.items)).map((i) => ({ id: i.id, section: i.section }));
+  }
+  // Several pins to one section, in the order they have now.
+  function moveMany(items, ids, section) {
+    let cur = items.map((i) => Object.assign({}, i));
+    items.filter((i) => ids.includes(i.id)).forEach((i) => {
+      const order = moveItem(cur, i.id, section, null);
+      cur = order.map((o) => Object.assign({}, cur.find((c) => c.id === o.id), { section: o.section }));
+    });
+    return cur.map((i) => ({ id: i.id, section: i.section }));
+  }
+
+  const core = { groupBySection, moveItem, drawnOrder, step, reorderSections, sortSection, moveMany, MAX_VIEWER_TABS };
   if (typeof module !== 'undefined' && module.exports) module.exports = core;
   root.sessionRoomCore = core;
   if (typeof document === 'undefined') return;
@@ -84,6 +109,7 @@
     tabs = tabs.filter((id) => room.items.some((i) => i.id === id));
     if (active != null && !tabs.includes(active)) active = tabs[tabs.length - 1] || null;
     draw();
+    restoreWindows();
     return data;
   }
   async function change(job, okText) {
@@ -121,7 +147,11 @@
     const sec = el('section', 'sr-sec'); sec.dataset.section = g.name;
     const collapsedKey = 'nd_sr_collapsed:campaign:' + g.name;
     sec.classList.toggle('sr-collapsed', localStorage.getItem(collapsedKey) === '1');
-    const h = el('h2'); h.append(el('span', '', g.name || 'Pinned'), el('span', 'sr-count', String(g.items.length)));
+    const h = el('h2');
+    const grip = el('span', 'sr-grip', '⠿'); grip.title = 'Drag to move this section'; grip.draggable = true;
+    grip.addEventListener('dragstart', (e) => { dragSec = g.name; e.dataTransfer.effectAllowed = 'move'; try { e.dataTransfer.setData('text/plain', 'section'); } catch (x) { /* ok */ } });
+    grip.addEventListener('dragend', () => { dragSec = null; document.querySelectorAll('.sr-sec-over').forEach((s) => s.classList.remove('sr-sec-over')); });
+    h.append(grip, el('span', '', g.name || 'Pinned'), el('span', 'sr-count', String(g.items.length)));
     const collapse = el('button', 'sr-btn sr-collapse', sec.classList.contains('sr-collapsed') ? '▸' : '▾');
     collapse.type = 'button'; collapse.title = sec.classList.contains('sr-collapsed') ? 'Expand section' : 'Collapse section';
     collapse.addEventListener('click', () => {
@@ -135,12 +165,23 @@
     const rename = el('button', 'sr-btn', '✏'); rename.type = 'button'; rename.title = 'Rename this section'; rename.style.cssText = 'padding:0 .35rem;font-size:.7rem';
     rename.addEventListener('click', () => editSection(g));
     h.appendChild(rename);
+    if (g.items.length > 1) {
+      const az = el('button', 'sr-btn', 'A–Z'); az.type = 'button'; az.title = 'Sort this section by name'; az.style.cssText = 'padding:0 .35rem;font-size:.7rem';
+      az.addEventListener('click', () => change(() => api('POST', base() + '/order', { order: sortSection(room.items, g.name) }), 'Sorted.').catch(() => {}));
+      h.appendChild(az);
+    }
     const cards = el('div', 'sr-cards');
     g.items.forEach((it) => cards.appendChild(drawCard(it, numbered.indexOf(it.id) + 1)));
     sec.append(h, cards);
-    sec.addEventListener('dragover', (e) => { if (dragId != null) { e.preventDefault(); sec.classList.add('sr-over'); } });
-    sec.addEventListener('dragleave', (e) => { if (!sec.contains(e.relatedTarget)) sec.classList.remove('sr-over'); });
+    sec.addEventListener('dragover', (e) => { if (dragSec != null && dragSec !== g.name) { e.preventDefault(); sec.classList.add('sr-sec-over'); } else if (dragId != null) { e.preventDefault(); sec.classList.add('sr-over'); } });
+    sec.addEventListener('dragleave', (e) => { if (!sec.contains(e.relatedTarget)) { sec.classList.remove('sr-over'); sec.classList.remove('sr-sec-over'); } });
     sec.addEventListener('drop', (e) => {
+      if (dragSec != null) {
+        e.preventDefault(); sec.classList.remove('sr-sec-over');
+        const name = dragSec; dragSec = null;
+        if (name !== g.name) change(() => api('POST', base() + '/order', { order: reorderSections(room.items, name, g.name) })).catch(() => {});
+        return;
+      }
       if (dragId == null) return;
       e.preventDefault(); sec.classList.remove('sr-over');
       const over = e.target.closest('.sr-card');
@@ -150,7 +191,7 @@
     return sec;
   }
 
-  let dragId = null;
+  let dragId = null, dragSec = null;
   async function dropOn(section, beforeId) {
     const id = dragId; dragId = null;
     const order = moveItem(room.items, id, section, beforeId);
@@ -169,8 +210,9 @@
     const ed = el('button', '', '✏'); ed.type = 'button'; ed.title = 'Label, section, note'; ed.addEventListener('click', (e) => { e.stopPropagation(); editItem(it); });
     const rm = el('button', '', '✕'); rm.type = 'button'; rm.title = 'Take it out of the room'; rm.addEventListener('click', (e) => { e.stopPropagation(); remove(it); });
     k.append(ed, rm); c.appendChild(k);
-    c.addEventListener('click', () => open(it.id));
-    c.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); open(it.id); } if (e.key === 'Delete') remove(it); });
+    if (picked.has(it.id)) c.classList.add('sr-picked');
+    c.addEventListener('click', () => { if (selecting) togglePick(it.id); else open(it.id); });
+    c.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); if (selecting) togglePick(it.id); else open(it.id); } if (e.key === 'Delete') remove(it); });
     c.addEventListener('dragstart', (e) => { dragId = it.id; c.classList.add('sr-dragging'); e.dataTransfer.effectAllowed = 'move'; try { e.dataTransfer.setData('text/plain', String(it.id)); } catch (x) { /* ok */ } });
     c.addEventListener('dragend', () => { dragId = null; c.classList.remove('sr-dragging'); document.querySelectorAll('.sr-over').forEach((s) => s.classList.remove('sr-over')); });
     return c;
@@ -235,14 +277,92 @@
   });
   document.addEventListener('click', closeCampMenu);
 
+  // ---- selecting several pins, the "More" menu: add many, export, print, fold ------------------------------------------------------------------
+
+  let selecting = false;
+  const picked = new Set();
+  function togglePick(id) { if (picked.has(id)) picked.delete(id); else picked.add(id); drawSelBar(); const c = document.querySelector('.sr-card[data-id="' + id + '"]'); if (c) c.classList.toggle('sr-picked', picked.has(id)); }
+  function setSelecting(on) { selecting = on; if (!on) picked.clear(); $('sr-board').classList.toggle('sr-selecting', on); drawSelBar(); if (room) draw(); }
+  function drawSelBar() {
+    const bar = $('sr-selbar'); bar.hidden = !selecting; bar.replaceChildren();
+    if (!selecting) return;
+    bar.appendChild(el('span', '', picked.size + ' selected'));
+    const all = el('button', 'sr-btn', 'All'); all.type = 'button'; all.onclick = () => { room.items.forEach((i) => picked.add(i.id)); draw(); drawSelBar(); };
+    const sec = document.createElement('input'); sec.setAttribute('list', 'sr-seclist'); sec.placeholder = 'Move to section…'; sec.maxLength = 60;
+    const mv = el('button', 'sr-btn', 'Move'); mv.type = 'button';
+    mv.onclick = async () => { if (!picked.size) return; try { await change(() => api('POST', base() + '/order', { order: moveMany(room.items, Array.from(picked), sec.value.trim()) }), 'Moved.'); picked.clear(); drawSelBar(); } catch (e) { /* said */ } };
+    const del = el('button', 'sr-btn', 'Remove'); del.type = 'button';
+    del.onclick = async () => { if (!picked.size) return; const ids = Array.from(picked); if (!confirm('Take ' + ids.length + ' pin' + (ids.length === 1 ? '' : 's') + ' out of the room?')) return; try { await change(() => api('POST', base() + '/bulk-delete', { ids }), ids.length + ' removed.'); picked.clear(); drawSelBar(); } catch (e) { /* said */ } };
+    const done = el('button', 'sr-btn', 'Done'); done.type = 'button'; done.onclick = () => setSelecting(false);
+    bar.append(all, sec, mv, del, done);
+  }
+  function addMany() {
+    const back = el('div', 'sr-modal'); const f = el('form'); f.appendChild(el('strong', '', 'Add many to the room'));
+    const mode = document.createElement('select');
+    [['kind', 'Every entity of a type'], ['session', 'What a session features']].forEach(([v, t]) => { const o = el('option', '', t); o.value = v; mode.appendChild(o); });
+    const what = document.createElement('select');
+    const secIn = document.createElement('input'); secIn.placeholder = 'Section (empty = by type)'; secIn.maxLength = 60; secIn.setAttribute('list', 'sr-seclist');
+    const fill = async () => {
+      what.replaceChildren();
+      if (mode.value === 'kind') { ['npc', 'character', 'location', 'organization', 'creature', 'item', 'event'].forEach((k) => { const o = el('option', '', k === 'npc' ? 'NPCs' : k.charAt(0).toUpperCase() + k.slice(1) + 's'); o.value = k; what.appendChild(o); }); return; }
+      try { (room.sessions || []).forEach((x) => { const o = el('option', '', (x.num != null ? '#' + x.num + ' · ' : '') + x.title); o.value = x.id; what.appendChild(o); }); } catch (e) { /* below */ }
+      if (!what.options.length) what.appendChild(el('option', '', 'No sessions found'));
+    };
+    mode.addEventListener('change', fill); fill();
+    const l1 = el('label', '', 'Add'); l1.appendChild(mode); const l2 = el('label', '', 'Which'); l2.appendChild(what); const l3 = el('label', '', 'Into section'); l3.appendChild(secIn);
+    const row = el('div', 'sr-row'); const cancel = el('button', 'sr-btn', 'Cancel'); cancel.type = 'button'; const ok = el('button', 'sr-btn', 'Add'); ok.type = 'submit'; row.append(cancel, ok);
+    f.append(l1, l2, l3, row); back.appendChild(f); document.body.appendChild(back);
+    cancel.addEventListener('click', () => back.remove());
+    f.addEventListener('submit', async (e) => {
+      e.preventDefault(); back.remove();
+      const body = mode.value === 'kind' ? { from: 'kind', kind: what.value } : { from: 'session', id: Number(what.value) };
+      body.section = secIn.value.trim();
+      try { const d = await change(() => api('POST', base() + '/bulk', body)); say(d.bulk_added + ' added' + (d.bulk_added ? '.' : ' (everything there is pinned already).')); } catch (x) { /* said */ }
+    });
+  }
+  function printRoom() {
+    const esc = (t) => String(t == null ? '' : t).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
+    const body = groupBySection(room.items).map((g) => '<h2>' + esc(g.name || 'Pinned') + '</h2><ul>' + g.items.map((i) => '<li><strong>' + esc(i.icon + ' ' + i.title) + '</strong>' + (i.subtitle ? ' <small>— ' + esc(i.subtitle) + '</small>' : '') + (i.note ? '<div class="n">' + esc(i.note) + '</div>' : '') + '</li>').join('') + '</ul>').join('');
+    const w = window.open('', '_blank');
+    if (!w) { say('Allow pop-ups to print.'); return; }
+    w.document.write('<!doctype html><meta charset="utf-8"><title>' + esc(room.campaign.name) + '</title><style>body{font:14px/1.45 system-ui,sans-serif;margin:1.5rem;color:#111}h1{font-size:1.4rem;margin:0 0 .6rem}h2{font-size:1rem;margin:1rem 0 .3rem;border-bottom:1px solid #999;text-transform:uppercase;letter-spacing:.05em}ul{margin:0;padding-left:1.1rem;columns:2}li{break-inside:avoid;margin:.15rem 0}small{color:#555}.n{white-space:pre-wrap;border-left:3px solid #999;padding-left:.5rem;margin:.15rem 0 .3rem;font-size:.9em}@media print{body{margin:0}}</style><h1>' + esc(room.campaign.name) + '</h1>' + body);
+    w.document.close(); w.focus(); setTimeout(() => w.print(), 300);
+  }
+  function setAllCollapsed(on) { groupBySection(room.items).forEach((g) => store.set('nd_sr_collapsed:campaign:' + g.name, on ? '1' : '0')); draw(); }
+  $('sr-more').addEventListener('click', (e) => {
+    e.stopPropagation();
+    if (campMenu) { closeCampMenu(); return; }
+    const m = el('div', 'sr-campmenu'); m.setAttribute('role', 'menu');
+    const item = (label, fn) => { const b = el('button', '', label); b.type = 'button'; b.setAttribute('role', 'menuitem'); b.addEventListener('click', () => { closeCampMenu(); fn(); }); m.appendChild(b); };
+    item('＋ Add many…', addMany);
+    item(selecting ? '☑ Stop selecting' : '☑ Select pins…', () => setSelecting(!selecting));
+    item('⬇ Export as Markdown', () => { window.location.href = base() + '/export.md'; });
+    item('🖨 Print the run-sheet', printRoom);
+    item('▸ Collapse all sections', () => setAllCollapsed(true));
+    item('▾ Expand all sections', () => setAllCollapsed(false));
+    const r = $('sr-more').getBoundingClientRect(); m.style.left = Math.max(4, Math.min(r.left, innerWidth - 200)) + 'px'; m.style.top = (r.bottom + 4) + 'px';
+    document.body.appendChild(m); campMenu = m;
+  });
+
   // ---- floating windows (the compact layout): a click on a name opens it in a window you can move, resize, fold and leave open together --------
 
   const wins = {};
-  let winZ = 50, winN = 0;
-  function closeWindow(id) { const w = wins[id]; if (w) { w.remove(); delete wins[id]; } }
-  function closeAllWindows() { Object.keys(wins).forEach((k) => closeWindow(Number(k))); }
+  let winZ = 9000, winN = 0;   // above the site's own header and menus
+  // Windows come back as you left them: which are open, and where (kept in this browser, per campaign).
+  const openKey = () => 'nd_cr_open:' + CID, geoKey = (id) => 'nd_cr_win:' + CID + ':' + id;
+  function rememberOpen() { store.set(openKey(), JSON.stringify(Object.keys(wins).map(Number))); }
+  function rememberGeo(id) { const w = wins[id]; if (w) store.set(geoKey(id), JSON.stringify({ l: w.offsetLeft, t: w.offsetTop, w: w.offsetWidth, h: w.offsetHeight, min: w.classList.contains('sr-min') })); }
+  function closeWindow(id, quiet) { const w = wins[id]; if (w) { w.remove(); delete wins[id]; if (!quiet) rememberOpen(); } }
+  function closeAllWindows() { Object.keys(wins).forEach((k) => closeWindow(Number(k), true)); }
+  let restoredFor = null;
+  function restoreWindows() {
+    if (IN_COCKPIT || layoutNow() !== 'compact' || restoredFor === CID) return;
+    restoredFor = CID;
+    let ids = []; try { ids = JSON.parse(store.get(openKey()) || '[]'); } catch (e) { ids = []; }
+    ids.forEach((id) => { const it = room.items.find((i) => i.id === id); if (it) openWindow(it, true); });
+  }
   function raise(w) { w.style.zIndex = ++winZ; }
-  function openWindow(it) {
+  function openWindow(it, restoring) {
     if (wins[it.id]) { wins[it.id].classList.remove('sr-min'); raise(wins[it.id]); return; }
     const ids = Object.keys(wins); if (ids.length >= 8) closeWindow(Number(ids[0]));
     const w = el('div', 'sr-win'); w.setAttribute('role', 'dialog'); w.setAttribute('aria-label', it.title);
@@ -263,9 +383,24 @@
     let drag = null;
     head.addEventListener('pointerdown', (e) => { if (e.button) return; drag = { dx: e.clientX - w.offsetLeft, dy: e.clientY - w.offsetTop }; head.setPointerCapture(e.pointerId); raise(w); });
     head.addEventListener('pointermove', (e) => { if (!drag) return; w.style.left = Math.max(0, Math.min(innerWidth - 80, e.clientX - drag.dx)) + 'px'; w.style.top = Math.max(0, Math.min(innerHeight - 40, e.clientY - drag.dy)) + 'px'; });
+    head.addEventListener('mousedown', (e) => { if (!e.target.closest('button, a')) e.preventDefault(); });   // no text selection / native drag while moving a window
     head.addEventListener('pointerup', () => { drag = null; });
     head.addEventListener('dblclick', () => w.classList.toggle('sr-min'));
     raise(w); $('sr-wins').appendChild(w); wins[it.id] = w;
+    // where it was last time (kept inside the screen), and remember every move, resize and fold from now on
+    try {
+      const g = JSON.parse(store.get(geoKey(it.id)) || 'null');
+      if (g && innerWidth > 720) {
+        w.style.width = Math.min(g.w, innerWidth - 16) + 'px'; w.style.height = Math.min(g.h, innerHeight - 16) + 'px';
+        w.style.left = Math.max(0, Math.min(g.l, innerWidth - 100)) + 'px'; w.style.top = Math.max(0, Math.min(g.t, innerHeight - 60)) + 'px';
+        w.classList.toggle('sr-min', !!g.min);
+      }
+    } catch (e) { /* default place */ }
+    let saveT = null; const later = () => { clearTimeout(saveT); saveT = setTimeout(() => rememberGeo(it.id), 250); };
+    head.addEventListener('pointerup', later); head.addEventListener('dblclick', later);
+    if (window.ResizeObserver) new ResizeObserver(later).observe(w);
+    w.querySelectorAll('.sr-win-head button').forEach((b) => b.addEventListener('click', later));
+    if (!restoring) rememberOpen();
   }
   document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && layoutNow() === 'compact') { const top = Object.keys(wins).map(Number).sort((a, b) => Number(wins[b].style.zIndex) - Number(wins[a].style.zIndex))[0]; if (top != null && !document.querySelector('.sr-modal')) closeWindow(top); } });
 

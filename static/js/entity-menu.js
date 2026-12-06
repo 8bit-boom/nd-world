@@ -143,9 +143,21 @@
         fetch("/api/display/show", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ kind: "entity", entity_id: target.id }) })
           .then(function (r) { notice(r.ok ? "Sent to the second screen." : "Could not send it.", !r.ok); });
       } });
+      var pinT = window.ndCampaignPin && window.ndCampaignPin.targetOf(link.getAttribute("href"));
+      if (pinT) items.push({ label: "🗝 Add to Campaign Room", title: "Pin it in your campaign (Alt+P pins the page you are on)", run: function () { window.ndCampaignPin.pin(pinT, name); } });
       items.push({ label: "📋 Copy link", run: function () { navigator.clipboard && navigator.clipboard.writeText(location.origin + target.url).then(function () { notice("Copied."); }); } });
       items.push({ label: "✏ Rename…", title: "Change this entity's name", run: function () { start(target.id, name); } });
       open(e.pageX, e.pageY, items);
+      return;
+    }
+    // a link to something else the Campaign Room can hold (quest, map, party, fight, page ...)
+    var other = link && window.ndCampaignPin && window.ndCampaignPin.targetOf(link.getAttribute("href"));
+    if (other && !t.closest("textarea, input, select")) {
+      e.preventDefault();
+      open(e.pageX, e.pageY, [
+        { label: "↗ Open in a new tab", run: function () { window.open(link.getAttribute("href"), "_blank"); } },
+        { label: "🗝 Add to Campaign Room", title: "Pin it in your campaign (Alt+P pins the page you are on)", run: function () { window.ndCampaignPin.pin(other, link.textContent.trim().slice(0, 60)); } },
+      ]);
       return;
     }
     // the title of an entity page
@@ -154,7 +166,9 @@
     if (art && !window.getSelection().toString().trim()) {
       var id = art.getAttribute("data-entity-id") || art.getAttribute("data-markup-entity");
       e.preventDefault();
-      open(e.pageX, e.pageY, [{ label: "✏ Rename this entity…", run: function () { start(+id, h1.textContent.trim()); } }]);
+      var titleItems = [{ label: "✏ Rename this entity…", run: function () { start(+id, h1.textContent.trim()); } }];
+      if (window.ndCampaignPin) titleItems.push({ label: "🗝 Add to Campaign Room", title: "Pin this entity (Alt+P does the same)", run: function () { window.ndCampaignPin.pin({ kind: "entity", ref: String(id) }, h1.textContent.trim().slice(0, 60)); } });
+      open(e.pageX, e.pageY, titleItems);
     }
   });
 })();
