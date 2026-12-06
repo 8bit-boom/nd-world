@@ -115,3 +115,26 @@ async fn map_specs_are_for_the_gm_and_must_be_usable() {
     assert_eq!(s, StatusCode::BAD_GATEWAY, "{b}");
     assert!(b["detail"].as_str().unwrap().contains("usable map"));
 }
+
+#[tokio::test]
+async fn a_map_can_be_revised_and_can_cover_several_places() {
+    let r = rig("mapai2", vec![SPEC.to_string(), SPEC.to_string(), SPEC.to_string()]).await;
+    let gm = r.gm.clone();
+    // a revision: the previous map goes back with the change that is asked for
+    let (s, b) = r.post("/api/entities/41/map-spec", json!({"previous_spec": {"name": "Iron Gate", "floors": [{"name": "Ground", "rooms": [{"id": "gate"}]}]}, "refine": "add a secret door from the cellar to the barracks"}), Some(&gm)).await;
+    assert_eq!(s, StatusCode::OK, "{b}");
+    let req = r.seen.lock().unwrap()[0].to_string();
+    assert!(req.contains("Revise this map as follows") && req.contains("secret door from the cellar") && req.contains("full JSON object"), "{req}");
+
+    // several places: one overview map, every place named
+    let (s, b) = r.post("/api/map-spec", json!({"entity_ids": [41, 999], "instructions": "a river runs through", "floors": 1}), Some(&gm)).await;
+    assert_eq!(s, StatusCode::OK, "{b}");
+    let req = r.seen.lock().unwrap()[1].to_string();
+    assert!(req.contains("ONE overview map") && req.contains("Iron Gate") && req.contains("a river runs through"), "{req}");
+    let (s, _) = r.post("/api/map-spec", json!({"entity_ids": []}), Some(&gm)).await;
+    assert_eq!(s, StatusCode::BAD_REQUEST);
+    let (s, _) = r.post("/api/map-spec", json!({"entity_ids": [999]}), Some(&gm)).await;
+    assert_eq!(s, StatusCode::NOT_FOUND, "no such entities");
+    let (s, _) = r.post("/api/map-spec", json!({"entity_ids": [41]}), None).await;
+    assert!(matches!(s, StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN));
+}

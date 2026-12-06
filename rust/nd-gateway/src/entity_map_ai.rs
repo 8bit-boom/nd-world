@@ -1,3 +1,4 @@
+//! `POST /api/map-spec` `{entity_ids: [..]}` is the same for SEVERAL entities at once: one overview map in which each place is an area of its own.
 //! `POST /api/entities/{id}/map-spec` — the AI's first draft of a MAP for a Location: its name, summary, text and pictures go to the model, which answers with a
 //! room-graph spec (the format the Map Maker studio lays out). GM only; nothing is saved here: the page hands the spec to the studio (`/cartographer/studio/api/docs/{id}/propose`),
 //! shows the proposal's preview, and the GM accepts or discards it. When the studio refuses a spec it names the broken rule; the page sends that back here
@@ -48,7 +49,32 @@ fn entity_id(method: &Method, path: &str) -> Option<i64> {
 }
 
 pub fn handles(method: &Method, path: &str) -> bool {
-    entity_id(method, path).is_some()
+    entity_id(method, path).is_some() || (method == Method::POST && path == "/api/map-spec")
+}
+
+/// The text for an overview of several places: each one is an area of the map.
+fn describe_many(list: &[Entity], instructions: &str, floors: i64) -> String {
+    let mut t = String::from("Design ONE overview map of a region of a tabletop game world. EVERY place below must appear on it as its own room of kind \"area\", with the room's name exactly the place's name, and the places connected by routes (links) that make sense for the world. Add small connecting areas or corridors where the routes need them. Every room must be reachable.\n\nPlaces:");
+    for e in list {
+        t.push_str(&format!("\n- {}", e.name));
+        if !e.subtype.is_empty() {
+            t.push_str(&format!(" ({})", e.subtype));
+        } else if !e.kind.is_empty() {
+            t.push_str(&format!(" ({})", e.kind));
+        }
+        if !e.summary.trim().is_empty() {
+            t.push_str(&format!(": {}", e.summary.trim()));
+        }
+        let body: String = e.body.trim().chars().take(700).collect();
+        if !body.is_empty() {
+            t.push_str(&format!("\n  {}", body.replace('\n', " ")));
+        }
+    }
+    if !instructions.trim().is_empty() {
+        t.push_str(&format!("\n\nThe GM's instructions for the map: {}", instructions.trim()));
+    }
+    t.push_str(&format!("\n\nUse about {floors} floor(s)."));
+    t
 }
 
 fn reply(status: StatusCode, v: &Value) -> Response<Body> {
@@ -137,7 +163,10 @@ fn describe(e: &Entity, instructions: &str, floors: i64, pictures: &[(String, St
 
 pub async fn serve(cfg: Arc<Config>, req: Request<Body>) -> Option<Response<Body>> {
     let (method, uri, headers) = (req.method().clone(), req.uri().clone(), req.headers().clone());
-    let id = entity_id(&method, uri.path())?;
+    let single = entity_id(&method, uri.path());
+    if single.is_none() && !(method == Method::POST && uri.path() == "/api/map-spec") {
+        return None;
+    }
     let body = match axum::body::to_bytes(req.into_body(), 256 * 1024).await {
         Ok(b) => b,
         Err(_) => return Some(detail(StatusCode::PAYLOAD_TOO_LARGE, "Too large")),
@@ -148,6 +177,12 @@ pub async fn serve(cfg: Arc<Config>, req: Request<Body>) -> Option<Response<Body
     let floors = input.get("floors").and_then(Value::as_i64).unwrap_or(1).clamp(1, 6);
     let use_images = input.get("use_images").and_then(Value::as_bool).unwrap_or(false);
     let previous = input.get("previous_spec").filter(|v| v.is_object()).cloned();
+    let refine: String = input.get("refine").and_then(Value::as_str).unwrap_or("").chars().take(1500).collect();
+    // several places at once: ids from the body (at most 8)
+    let many: Vec<i64> = if single.is_some() { vec![] } else { input.get("entity_ids").and_then(Value::as_array).map(|a| a.iter().filter_map(Value::as_i64).filter(|n| *n > 0).take(8).collect()).unwrap_or_default() };
+    if single.is_none() && many.is_empty() {
+        return Some(detail(StatusCode::BAD_REQUEST, "Choose at least one entity (entity_ids)"));
+    }
     let complaint: String = input.get("complaint").and_then(Value::as_str).unwrap_or("").chars().take(600).collect();
 
     let c2 = cfg.clone();
@@ -161,9 +196,25 @@ pub async fn serve(cfg: Arc<Config>, req: Request<Body>) -> Option<Response<Body
         use rusqlite::OptionalExtension;
         let row = db.query_row(
             "SELECT name, COALESCE(kind,''), COALESCE(subtype,''), COALESCE(summary,''), COALESCE(body,''), COALESCE(tags,''), COALESCE(image_url,'') FROM entities WHERE id=?1 AND world_id=?2",
-            rusqlite::params![id, actor.world_id],
+            rusqlite::params![single.unwrap_or(0), actor.world_id],
             |r| Ok(Entity { name: r.get(0)?, kind: r.get(1)?, subtype: r.get(2)?, summary: r.get(3)?, body: r.get(4)?, tags: r.get(5)?, image_url: r.get(6)? }),
         ).optional().ok().flatten();
+        if single.is_none() {
+            let mut list = Vec::new();
+            for eid in &many {
+                if let Some(e) = db.query_row(
+                    "SELECT name, COALESCE(kind,''), COALESCE(subtype,''), COALESCE(summary,''), COALESCE(body,''), COALESCE(tags,''), COALESCE(image_url,'') FROM entities WHERE id=?1 AND world_id=?2",
+                    rusqlite::params![eid, actor.world_id],
+                    |r| Ok(Entity { name: r.get(0)?, kind: r.get(1)?, subtype: r.get(2)?, summary: r.get(3)?, body: r.get(4)?, tags: r.get(5)?, image_url: r.get(6)? }),
+                ).optional().ok().flatten() {
+                    list.push(e);
+                }
+            }
+            if list.is_empty() {
+                return Some(Err(StatusCode::NOT_FOUND));
+            }
+            return Some(Ok((list, Vec::new(), crate::ai::backend(&db))));
+        }
         let Some(e) = row else { return Some(Err(StatusCode::NOT_FOUND)) };
         // the pictures: the page's own picture and the ones written into its text, as (alt text, JPEG base64 of at most 768 px a side)
         let uploads = c2.db_path.parent().map(|p| p.join("uploads"));
@@ -186,9 +237,9 @@ pub async fn serve(cfg: Arc<Config>, req: Request<Body>) -> Option<Response<Body
             };
             pics.push((alt, b64.unwrap_or_default()));
         }
-        Some(Ok((e, pics, crate::ai::backend(&db))))
+        Some(Ok((vec![e], pics, crate::ai::backend(&db))))
     }).await.ok().flatten();
-    let (entity, pics, backend) = match loaded {
+    let (entities, pics, backend) = match loaded {
         None => return Some(detail(StatusCode::UNAUTHORIZED, "Authentication required")),
         Some(Err(StatusCode::FORBIDDEN)) => return Some(detail(StatusCode::FORBIDDEN, "GM access required")),
         Some(Err(_)) => return Some(detail(StatusCode::NOT_FOUND, "No such entity in this world")),
@@ -198,7 +249,7 @@ pub async fn serve(cfg: Arc<Config>, req: Request<Body>) -> Option<Response<Body
     let (model, _) = crate::ai::resolve_model(&b, "").await;
 
     let system = format!("{SYSTEM_PROMPT}{lang_line}");
-    let text = describe(&entity, &instructions, floors, &pics);
+    let text = if entities.len() > 1 || single.is_none() { describe_many(&entities, &instructions, floors) } else { describe(&entities[0], &instructions, floors, &pics) };
     let attached: Vec<&String> = pics.iter().map(|p| &p.1).filter(|b| !b.is_empty()).collect();
     let first_content: Value = if attached.is_empty() {
         Value::String(text.clone())
@@ -210,7 +261,10 @@ pub async fn serve(cfg: Arc<Config>, req: Request<Body>) -> Option<Response<Body
         Value::Array(parts)
     };
     let mut messages = vec![json!({"role": "user", "content": first_content})];
-    if let (Some(prev), true) = (&previous, !complaint.is_empty()) {
+    if let (Some(prev), true, true) = (&previous, !refine.is_empty(), complaint.is_empty()) {
+        messages.push(json!({"role": "assistant", "content": prev.to_string()}));
+        messages.push(json!({"role": "user", "content": format!("Revise this map as follows: {refine}\nKeep everything the request does not change. Answer with the full JSON object only.")}));
+    } else if let (Some(prev), true) = (&previous, !complaint.is_empty()) {
         messages.push(json!({"role": "assistant", "content": prev.to_string()}));
         messages.push(json!({"role": "user", "content": format!("The map engine refused that spec: {complaint}\nAnswer with the corrected JSON object only.")}));
     }

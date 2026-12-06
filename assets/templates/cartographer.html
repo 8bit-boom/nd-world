@@ -35,6 +35,11 @@
 .carto-binding-grid { display:grid; grid-template-columns:minmax(180px,1fr) minmax(140px,1fr) minmax(140px,1fr) minmax(140px,1fr) auto; gap:.5rem; align-items:end; }
 .carto-binding-grid label { display:flex; flex-direction:column; gap:.25rem; font-size:.78rem; color:var(--text-dim); }
 .carto-binding-grid input,.carto-binding-grid select { width:100%; box-sizing:border-box; }
+.carto-proj-row { display:flex; align-items:center; gap:.6rem; flex-wrap:wrap; border-top:1px solid var(--border); padding:.35rem 0; }
+.carto-proj-name { background:none; border:0; color:var(--neon); cursor:pointer; font:inherit; font-weight:600; text-align:left; padding:0; }
+.carto-proj-links { display:inline-flex; gap:.4rem; flex-wrap:wrap; flex:1; font-size:.78rem; }
+.carto-proj-link { color:var(--neon3, var(--neon)); text-decoration:none; }
+.carto-proj-row .carto-btn { padding:.15rem .5rem; }
 .carto-binding-list { display:grid; gap:.35rem; margin-top:.7rem; }
 .carto-binding-row { display:flex; align-items:center; justify-content:space-between; gap:.5rem; border-top:1px solid var(--border); padding:.45rem 0; font-size:.82rem; }
 .carto-binding-row[hidden] { display:none; }
@@ -149,11 +154,21 @@
     <iframe class="carto-frame" id="carto-existing-frame" title="Existing map editor" loading="lazy"></iframe>
   </div>
   {% endif %}
+  <details id="carto-projects" class="carto-run-pane">
+    <summary style="cursor:pointer;font-weight:600">📂 Projects <span id="carto-proj-count" class="carto-note"></span></summary>
+    <div class="carto-actions" style="margin:.6rem 0">
+      <input id="carto-proj-q" type="search" placeholder="Search projects…" aria-label="Search projects" style="min-width:12rem">
+      <select id="carto-proj-sort" aria-label="Sort projects"><option value="name">Name</option><option value="recent">Recently changed</option><option value="floors">Most floors</option></select>
+      <button type="button" class="carto-btn" id="carto-proj-continue" hidden></button>
+    </div>
+    <div id="carto-proj-list"></div>
+  </details>
   <div id="entity-map-ai" data-picker="1"></div>
   <p class="carto-note" id="carto-locations-row">Locations: <span id="map-location" data-kind="project" data-ref="" data-gm="1"></span></p>
   <p id="carto-workspace-status" class="carto-note" role="status" hidden></p>
   <script type="application/json" id="carto-links">{{ cartographer_links|tojson }}</script>
   <script src="/static/js/cartographer-workspace.js?v={{ asset_v('js/cartographer-workspace.js') }}" defer></script>
+  <script src="/static/js/cartographer-projects.js?v={{ asset_v('js/cartographer-projects.js') }}" defer></script>
   <script src="/static/js/location-map-ai.js?v={{ asset_v('js/location-map-ai.js') }}" defer></script>
   <script src="/static/js/location-links.js?v={{ asset_v('js/location-links.js') }}" defer></script>
   <p class="carto-note">Paint battle maps and generate dungeons and worlds. The studio is built into nd-world — no separate install; projects are kept in <code>{{ cartographer.dir }}/data</code>.</p>
