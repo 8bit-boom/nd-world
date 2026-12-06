@@ -402,6 +402,8 @@ pub(crate) fn model_levels(b: &crate::ai::Backend, model: &str) -> Vec<String> {
                 }
             }
         }
+        // Qwen3.8's template knows low / medium / high / xhigh (Unsloth Studio's "Extra High"); other models get the usual three until their override says
+        _ if model.to_lowercase().contains("qwen3.8") => out.extend(["low", "medium", "high", "xhigh"].iter().map(|s| s.to_string())),
         _ => out.extend(DEFAULT_LEVELS[1..].iter().map(|s| s.to_string())),
     }
     out

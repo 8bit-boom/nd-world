@@ -343,7 +343,7 @@ function wbThinkDraw() {
   seg.replaceChildren();
   _wbLevels.forEach((l) => {
     const b = document.createElement('button'); b.type = 'button'; b.dataset.think = l;
-    b.textContent = l.charAt(0).toUpperCase() + l.slice(1).replace(/[-_]/g, ' ');
+    b.textContent = ({ xhigh: 'Extra high' })[l] || (l.charAt(0).toUpperCase() + l.slice(1).replace(/[-_]/g, ' '));
     b.title = WB_THINK_HINTS[wbThinkTier(l)];
     b.setAttribute('aria-pressed', String(l === _wbThinkLevel));
     seg.appendChild(b);

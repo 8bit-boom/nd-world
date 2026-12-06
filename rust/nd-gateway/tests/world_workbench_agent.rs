@@ -606,6 +606,11 @@ async fn a_model_with_its_own_thinking_levels_gets_exactly_those() {
     let (s, b) = r.call("GET", "/api/ai/projects/11/think-levels", Value::Null).await;
     assert_eq!((s, b["levels"].clone()), (StatusCode::OK, json!(["off", "low", "medium", "high"])), "{b}");
 
+    // Qwen3.8 is known: low / medium / high / xhigh without any setting
+    r.db().execute("UPDATE app_settings SET llm_model = 'qwen3.8-27b-turbo'", []).unwrap();
+    let (_, b) = r.call("GET", "/api/ai/projects/11/think-levels", Value::Null).await;
+    assert_eq!(b["levels"], json!(["off", "low", "medium", "high", "xhigh"]), "{b}");
+    r.db().execute("UPDATE app_settings SET llm_model = 'test-model'", []).unwrap();
     r.db().execute("UPDATE app_settings SET ollama_model_overrides_json = ?1", [json!({"test-model": {"options": {}, "keep_alive": "", "thinking_levels": ["minimal", "low", "medium", "high", "max"]}}).to_string()]).unwrap();
     let (_, b) = r.call("GET", "/api/ai/projects/11/think-levels", Value::Null).await;
     assert_eq!(b["levels"], json!(["off", "minimal", "low", "medium", "high", "max"]), "{b}");
