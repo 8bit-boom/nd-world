@@ -23,16 +23,26 @@
   // dice tray without touching the mouse. Actions run in place instead of
   // navigating (see go()).
   function buildActions() {
-    var actions = [];
+    var actions = [], qa = window.ndQuickAccess;
+    var canEdit = document.body && document.body.dataset.canEdit === '1';
+    var isGm = document.documentElement.dataset.gm === '1';
+    var pageAvailable = function (path) {
+      return (navIndex || []).some(function (item) { return item.href && item.href.split(/[?#]/)[0] === path; });
+    };
+    if (qa) actions = actions.concat(qa.actions(canEdit, isGm));
     // the cockpit has its own commands for all of this (a window of the dice is the same thing, and "open the cockpit" is a reload)
     if (document.getElementById('ck-wrap')) return actions;
-    if (document.body && document.body.dataset.worldSlug) {
+    if (document.body && document.body.dataset.worldSlug && isGm) {
       actions.push({ label: '🎛 GM Cockpit', sub: 'session dashboard', href: '/cockpit' });
     }
     if (window.ndFloat) {
-      actions.push({ label: '⇱ Float: Dice', sub: 'pop out', run: function () { ndFloat('/dice', { title: '🎲 Dice', w: 480, h: 680 }); } });
-      actions.push({ label: '⇱ Float: Talk to NPCs', sub: 'pop out', run: function () { ndFloat('/npc-talk', { title: '💬 Talk to NPCs', w: 820, h: 640 }); } });
-      actions.push({ label: '⇱ Float: AI Chat', sub: 'pop out', run: function () { ndFloat('/ai', { title: '🤖 AI Chat', w: 640, h: 760 }); } });
+      if (pageAvailable('/dice')) actions.push({ label: '⇱ Float: Dice', sub: 'pop out', run: function () { ndFloat('/dice', { title: '🎲 Dice', w: 480, h: 680 }); } });
+      if (pageAvailable('/npc-talk')) {
+        actions.push({ label: '⇱ Float: Talk to NPCs', sub: 'pop out', run: function () { ndFloat('/npc-talk', { title: '💬 Talk to NPCs', w: 820, h: 640 }); } });
+      }
+      if (pageAvailable('/ai') || pageAvailable('/ai-chat')) {
+        actions.push({ label: '⇱ Float: AI Chat', sub: 'pop out', run: function () { ndFloat('/ai', { title: '🤖 AI Chat', w: 640, h: 760 }); } });
+      }
       // Float whatever the GM is looking at right now (map viewer, party
       // detail, a session page, ...) — the panel keeps live-syncing while
       // they browse elsewhere.
@@ -130,8 +140,16 @@
     providers.forEach(function (p) {
       try { (p(q) || []).forEach(function (it) { pool.push(it); }); } catch (e) { /* a broken provider must not take the palette down */ }
     });
-    var own = (navIndex || []).concat(buildActions(), entityIndex || []);
-    return pool.concat(own);
+    var recent = window.ndQuickAccess && window.ndQuickAccess.items ? window.ndQuickAccess.items().map(function (item) {
+      return { label: item.label, href: item.href, sub: 'recent', kw: 'continue resume', page: true };
+    }) : [];
+    var own = recent.concat(buildActions(), (navIndex || []), entityIndex || []), seen = {};
+    return pool.concat(own).filter(function (item) {
+      var key = item.href || (item.label + '|' + (item.sub || ''));
+      if (seen[key]) return false;
+      seen[key] = true;
+      return true;
+    });
   }
 
   function rank(q, pool, limit) {

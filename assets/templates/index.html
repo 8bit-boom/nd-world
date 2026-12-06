@@ -13,6 +13,8 @@
 <section class="home-welcome" data-hb="welcome">{{ world.home_welcome_md | md | safe }}</section>
 {% endif %}
 
+<section class="dash-section quick-access-section" data-hb="resume" data-quick-access hidden aria-label="Continue recent work"></section>
+
 {% if world_is_empty and request.state.user and request.state.user.is_gm %}
 <section class="getting-started" data-hb="start">
   <h2>👋 Get started with {{ world.name }}</h2>

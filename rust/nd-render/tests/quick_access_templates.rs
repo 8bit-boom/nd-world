@@ -1,0 +1,27 @@
+use std::{fs, path::PathBuf};
+
+fn root() -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..")
+}
+
+#[test]
+fn quick_access_is_wired_into_both_home_variants() {
+    let root = root();
+    let env = nd_render::environment(&root.join("assets/templates"), &root.join("static"));
+    for name in ["base.html", "index.html", "index_player.html"] {
+        env.get_template(name)
+            .unwrap_or_else(|err| panic!("{name} does not compile: {err}"));
+    }
+
+    let base = fs::read_to_string(root.join("assets/templates/base.html")).unwrap();
+    assert!(base.contains("/static/js/quick-access.js"));
+    assert!(base.contains("nav-palette-launcher"));
+    assert!(base.contains("data-user-id=") && base.contains("data-world-id="));
+    for home in ["index.html", "index_player.html"] {
+        let source = fs::read_to_string(root.join("assets/templates").join(home)).unwrap();
+        assert!(
+            source.contains("data-quick-access"),
+            "{home} does not expose the Continue surface"
+        );
+    }
+}
