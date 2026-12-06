@@ -82,3 +82,20 @@ a.wb-cite[href]:hover{background:var(--bg3)}
 .wb-notes { margin: .35rem 0 0; font-size: .78rem; color: var(--text-dim); }
 .wb-notes summary { cursor: pointer; }
 .wb-notes-body { white-space: pre-wrap; overflow-wrap: anywhere; margin-top: .3rem; padding: .5rem .6rem; border-left: 2px solid var(--neon); background: var(--bg2); border-radius: 0 4px 4px 0; max-height: 18rem; overflow: auto; }
+
+.wb-starters { display: flex; flex-direction: column; gap: .4rem; margin-top: .9rem; align-items: center; }
+.wb-starter { background: var(--bg3); border: 1px solid var(--border); color: var(--text); border-radius: 99px; padding: .4rem .9rem; font: inherit; font-size: .82rem; cursor: pointer; max-width: 100%; text-align: left; }
+.wb-starter:hover { border-color: var(--neon); color: var(--neon); }
+.wb-msg-meta { font-size: .7rem; color: var(--text-dim); margin-top: .2rem; }
+.wb-think-seg { flex-wrap: wrap; }
+@media (max-width: 760px) {
+  .wb-side { padding: .5rem .6rem; }
+  #wb-project-list { display: flex; gap: .4rem; overflow-x: auto; padding-bottom: .2rem; }
+  #wb-project-list .wb-proj { flex: 0 0 auto; width: auto; white-space: nowrap; }
+  .wb-side .new-chat-btn { margin-top: .4rem !important; }
+  .wb-main #project-workbench-tabs { flex-wrap: nowrap !important; overflow-x: auto; gap: .3rem; -webkit-overflow-scrolling: touch; }
+  .wb-main #project-workbench-tabs button { flex: 0 0 auto; white-space: nowrap; }
+  .wb-think-seg { width: 100%; }
+  .wb-think-seg button { flex: 1 1 auto; padding: .5rem .4rem; }
+  .wb-chat-log { height: 42vh; }
+}

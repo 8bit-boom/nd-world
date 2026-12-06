@@ -72,6 +72,11 @@
     if (m.role === "assistant") body.innerHTML = md(m.content, m.citations); else body.textContent = m.content;
     wrap.appendChild(body);
     if (m.role === "assistant") {
+      if (m.ms) {
+        const meta = document.createElement("div"); meta.className = "wb-msg-meta";
+        meta.textContent = (m.ms / 1000).toFixed(m.ms < 10000 ? 1 : 0) + " s" + (m.think && m.think !== "off" ? " · think: " + m.think : "") + ((m.citations || []).length ? " · " + m.citations.length + " passages read" : "");
+        wrap.appendChild(meta);
+      }
       if (m.notes) {
         const d = document.createElement("details"); d.className = "wb-notes";
         const sm = document.createElement("summary"); sm.textContent = "🧠 Working notes (" + (m.think || "think") + ")";
@@ -103,7 +108,11 @@
         e.target.textContent = "Saved";
         if (typeof loadProjectReports === "function") loadProjectReports(pid);
       });
-      if (i === messages.length - 1) mk("↻ Regenerate", "Ask the same question again", () => { if (!busy) regenerate(); });
+      if (i === messages.length - 1) {
+        mk("↻ Regenerate", "Ask the same question again", () => { if (!busy) regenerate(); });
+        const lv = (typeof _wbLevels !== "undefined" ? _wbLevels : []), at = lv.indexOf(wbThink());
+        if (at >= 0 && at < lv.length - 1) mk("↻ Think deeper (" + lv[at + 1] + ")", "Ask again at the next Think level up", () => { if (!busy) { wbThinkSet(lv[at + 1], true); regenerate(); } });
+      }
       mk("Draft from this", "Give this to the agent as its goal, to stage drafts (entities, quests, facts ...) for you to review", () => {
         const g = $("project-agent-goal");
         if (g) g.value = "Using only what the world already says, stage drafts for what is described here (check the world first so nothing is duplicated):\n\n" + m.content.slice(0, 1500);
@@ -120,6 +129,16 @@
       const hint = document.createElement("div");
       hint.className = "wb-chat-empty";
       hint.textContent = "Ask anything about your world: who rules the Iron Guild? what happened in session 4? which quests mention the lighthouse? Each answer cites the passages it used.";
+      const chips = document.createElement("div"); chips.className = "wb-starters";
+      ["Summarize what is established about the main factions and what each wants.",
+       "Which NPCs and quests are connected but have no clear next step?",
+       "Find contradictions or loose threads in the lore.",
+       "What should I prepare for the next session, given the open quests?"].forEach((q) => {
+        const b = document.createElement("button"); b.type = "button"; b.className = "wb-starter"; b.textContent = q;
+        b.onclick = () => { if (!busy) ask(q); };
+        chips.appendChild(b);
+      });
+      hint.appendChild(chips);
       log.appendChild(hint);
     }
     messages.forEach((m, i) => log.appendChild(bubble(m, i)));
@@ -234,6 +253,7 @@
     const holder = log.lastChild.querySelector(".wb-msg-body");
     holder.innerHTML = '<span class="wb-dots"><span></span><span></span><span></span></span>';
     controller = new AbortController();
+    const startedAt = Date.now();
     setBusy(true);
     const note = $("wb-chat-note"); note.textContent = "Looking through the sources…";
     let streamError = "";
@@ -281,6 +301,7 @@
     } catch (e) {
       if (e.name !== "AbortError") streamError = e.message;
     }
+    live.ms = Date.now() - startedAt;
     controller = null;
     setBusy(false);
     note.textContent = "";
