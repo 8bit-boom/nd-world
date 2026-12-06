@@ -68,7 +68,7 @@ fn json_in(text: &str) -> Option<Value> {
 /// Start the agent: the job row, then the loop in the background. Returns the job id.
 pub(super) fn start_agent(cfg: &Config, db: &Connection, wid: i64, pid: i64, goal: &str, max_steps: i64, lang: String, think: super::Think) -> Option<i64> {
     let max_steps = max_steps.clamp(1, MAX_STEPS);
-    let jid = insert_job(db, wid, pid, "agent", &json!([{"step":"goal","detail":clean(goal,300)}]), &json!({"goal":clean(goal,500),"done":0,"total":max_steps,"think":think.name(),"log":[]}))?;
+    let jid = insert_job(db, wid, pid, "agent", &json!([{"step":"goal","detail":clean(goal,300)}]), &json!({"goal":clean(goal,500),"done":0,"total":max_steps,"think":think.label(),"log":[]}))?;
     let (cfg, goal) = (cfg.clone(), goal.to_string());
     tokio::runtime::Handle::try_current().ok()?.spawn(async move { run_agent(cfg, wid, pid, jid, goal, max_steps, lang, think).await });
     Some(jid)
@@ -247,7 +247,7 @@ async fn run_agent(cfg: Config, wid: i64, pid: i64, jid: i64, goal: String, max_
         }
         messages.push(json!({"role":"user","content":format!("Observation (step {step} of {max_steps}):\n{observation}")}));
         if let Some(db) = writes::open(&cfg) {
-            job_progress(&db, jid, &json!({"goal":clean(&goal,500),"done":step,"total":max_steps,"think":think.name(),"staged":staged,"applied":applied,"log":log}));
+            job_progress(&db, jid, &json!({"goal":clean(&goal,500),"done":step,"total":max_steps,"think":think.label(),"staged":staged,"applied":applied,"log":log}));
         }
     }
 
@@ -256,7 +256,7 @@ async fn run_agent(cfg: Config, wid: i64, pid: i64, jid: i64, goal: String, max_
         return;
     }
     if !failure.is_empty() {
-        job_finish(&db, jid, "failed", &json!({"goal":clean(&goal,500),"done":steps_done,"total":max_steps,"think":think.name(),"staged":staged,"log":log}), &failure);
+        job_finish(&db, jid, "failed", &json!({"goal":clean(&goal,500),"done":steps_done,"total":max_steps,"think":think.label(),"staged":staged,"log":log}), &failure);
         return;
     }
     let finished = !answer.is_empty();
@@ -273,7 +273,7 @@ async fn run_agent(cfg: Config, wid: i64, pid: i64, jid: i64, goal: String, max_
     }
     let body = format!("{answer}{staged_note}");
     let artifact = insert_artifact(&db, wid, pid, "agent_report", &format!("Agent: {}", clean(&goal, 80)), &body, &Value::Array(labels.cites.clone()));
-    let result = json!({"ok":true,"goal":clean(&goal,500),"done":steps_done,"total":max_steps,"think":think.name(),"finished":finished,"staged":staged,"applied":applied,"artifact_id":artifact,"citations":labels.cites,"log":log});
+    let result = json!({"ok":true,"goal":clean(&goal,500),"done":steps_done,"total":max_steps,"think":think.label(),"finished":finished,"staged":staged,"applied":applied,"artifact_id":artifact,"citations":labels.cites,"log":log});
     job_finish(&db, jid, if finished { "completed" } else { "incomplete" }, &result, "");
 }
 

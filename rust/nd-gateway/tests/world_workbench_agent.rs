@@ -597,3 +597,33 @@ async fn the_think_levels_really_change_the_work_done() {
         assert_eq!(options.contains("\"_level\":\"low\""), has, "{options}");
     }
 }
+
+#[tokio::test]
+async fn a_model_with_its_own_thinking_levels_gets_exactly_those() {
+    let finish = || (0, json!({"action": "finish", "args": {"answer": "done"}}).to_string());
+    let r = rig("levels", (0..12).map(|_| finish()).collect()).await;
+    // the usual four until the model says otherwise
+    let (s, b) = r.call("GET", "/api/ai/projects/11/think-levels", Value::Null).await;
+    assert_eq!((s, b["levels"].clone()), (StatusCode::OK, json!(["off", "low", "medium", "high"])), "{b}");
+
+    r.db().execute("UPDATE app_settings SET ollama_model_overrides_json = ?1", [json!({"test-model": {"options": {}, "keep_alive": "", "thinking_levels": ["minimal", "low", "medium", "high", "max"]}}).to_string()]).unwrap();
+    let (_, b) = r.call("GET", "/api/ai/projects/11/think-levels", Value::Null).await;
+    assert_eq!(b["levels"], json!(["off", "minimal", "low", "medium", "high", "max"]), "{b}");
+    assert_eq!(b["model"], "test-model");
+
+    // each level goes to the model as spelled; the extra work follows its place in the list (first = lightest, last = deepest)
+    for (level, steps, calls) in [("minimal", 6, 1), ("medium", 8, 2), ("max", 12, 3)] {
+        let before = r.seen.lock().unwrap().len();
+        let (s, b) = r.call("POST", "/api/ai/projects/11/agent", json!({"goal": "look", "think": level})).await;
+        assert_eq!(s, StatusCode::OK, "{b}");
+        let job = r.job_after(b["job_id"].as_i64().unwrap()).await;
+        assert_eq!((job["result"]["think"].as_str(), job["result"]["total"].as_i64()), (Some(level), Some(steps)), "{level}: {job}");
+        let seen = r.seen.lock().unwrap().clone();
+        assert_eq!(seen.len() - before, calls, "{level}");
+        assert_eq!(seen.last().unwrap()["reasoning_effort"], level, "{level}");
+    }
+    // a level the model does not have is ignored (the project's default, here off, applies)
+    let (_, b) = r.call("POST", "/api/ai/projects/11/agent", json!({"goal": "look", "think": "ludicrous"})).await;
+    let job = r.job_after(b["job_id"].as_i64().unwrap()).await;
+    assert_eq!(job["result"]["think"], "off", "{job}");
+}

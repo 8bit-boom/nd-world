@@ -163,7 +163,7 @@
     if (p.notes) s += "\n\nProject notes:\n" + String(p.notes).slice(0, 1500);
     s += "\n\nEVIDENCE for the latest question:\n" + (evidence.length ? evidence.map((c) => "[" + c.id + "] " + c.title + (c.kind ? " (" + c.kind + ")" : "") + ":\n" + c.excerpt).join("\n\n") : "(nothing in the sources matched this question)");
     // Low: the model is asked to do some reasoning in the open (a <think> block, shown apart and not kept in the answer); Medium and High have their own thinking passes (below)
-    if (typeof wbThink === "function" && wbThink() === "low") s += "\n\nMethod: before you answer, work through the question step by step inside <think>...</think>: what the evidence says, whether each claim you are about to make is supported by it, what is unknown. Then give only the finished answer after the closing tag.";
+    if (typeof wbThink === "function" && wbThinkTier(wbThink()) === "low") s += "\n\nMethod: before you answer, work through the question step by step inside <think>...</think>: what the evidence says, whether each claim you are about to make is supported by it, what is unknown. Then give only the finished answer after the closing tag.";
     if (root.ndI18n) s += "\n\n" + root.ndI18n.aiInstruction();
     return s;
   }
@@ -212,7 +212,7 @@
     return out.trim();
   }
   async function workingNotes(system, history, signal, note) {
-    const level = wbThink();
+    const level = wbThinkTier(wbThink());
     if (level !== "medium" && level !== "high") return "";
     note.textContent = "Thinking it through…";
     let notes = await collect(system + THINKING, history, signal);
@@ -240,7 +240,7 @@
     try {
       // the passages for this question (and the one before it: a follow-up like "and his brother?" has no names)
       const prevUser = messages.filter((m) => m.role === "user").slice(-2).map((m) => m.content).join(" ");
-      const ev = await json("POST", API(pid, "/evidence"), { query: prevUser.slice(0, 600), limit: EVIDENCE_BY_LEVEL[wbThink()] || 8 });
+      const ev = await json("POST", API(pid, "/evidence"), { query: prevUser.slice(0, 600), limit: EVIDENCE_BY_LEVEL[wbThinkTier(wbThink())] || 8 });
       const cites = ((ev.data && ev.data.citations) || []).map((c) => ({ id: c.id, title: c.title, kind: c.kind, ref: c.ref, excerpt: c.excerpt || "", url: urlFor(c) }));
       live.citations = cites;
       note.textContent = cites.length ? "Read " + cites.length + " passage" + (cites.length === 1 ? "" : "s") + ". Writing…" : "Nothing in the sources matched. Writing…";

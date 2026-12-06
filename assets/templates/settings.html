@@ -693,7 +693,7 @@ sudo docker compose -f /mnt/.ix-apps/app_configs/nd-world/versions/1.0.0/templat
       {% for m, o in ollama_model_overrides.items() %}
       <div class="nd-job-row" style="align-items:center">
         <span class="nd-job-label">
-          <strong>{{ m }}</strong>{% if o.thinking %} 🧠{% endif %}{% if o.thinking_effort %} <small>(effort: {{ o.thinking_effort }})</small>{% endif %}
+          <strong>{{ m }}</strong>{% if o.thinking %} 🧠{% endif %}{% if o.thinking_effort %} <small>(effort: {{ o.thinking_effort }})</small>{% endif %}{% if o.thinking_levels %} <small>(levels: {{ o.thinking_levels | join(', ') }})</small>{% endif %}
           — {{ o.options.keys() | list | join(', ') if o.options else '' }}{% if o.keep_alive %}{{ ', ' if o.options else '' }}keep_alive={{ o.keep_alive }}{% endif %}{% if o.thinking %}{{ ', ' if (o.options or o.keep_alive) else '' }}thinking-capable{% endif %}
           {% if o.thinking and m in ollama_thinking_failures %}
           <span style="color:#e8a33d" title="Ollama rejected a real think=true request for this model despite the checkbox. For hf.co-imported GGUFs this is a missing capability tag (ollama#16936), and nd-world works around it by sending the <|think|> prompt token instead — reasoning still reaches the UI. Re-saving Settings re-probes whether Ollama accepts think=true again.">⚠ thinking failed last time</span>
@@ -752,6 +752,11 @@ sudo docker compose -f /mnt/.ix-apps/app_configs/nd-world/versions/1.0.0/templat
         <label for="pmo-effort">🧠 Thinking effort for this model</label>
         <input id="pmo-effort" name="thinking_effort" list="thinking-levels" placeholder="instance default" maxlength="24" autocomplete="off">
         <small style="color:var(--text-dim);font-size:.75rem">e.g. <code>low</code>, <code>medium</code>, <code>high</code> — whatever this model's template accepts (overrides the instance default above).</small>
+      </div>
+      <div class="form-group">
+        <label for="pmo-levels">🧠 Thinking levels this model offers (for the Workbench)</label>
+        <input id="pmo-levels" name="thinking_levels" placeholder="low, medium, high (default)" maxlength="80" autocomplete="off">
+        <small style="color:var(--text-dim);font-size:.75rem">The levels this model's template accepts, lowest to highest, comma separated, e.g. <code>minimal, low, medium, high, max</code> (<code>off</code> is always there). The World Workbench's Think bar shows exactly these and sends the chosen one to the model; the lowest does the least extra work and the highest the most.</small>
       </div>
       <div class="form-group" style="flex-direction:row;align-items:center;gap:.5rem">
         <input type="checkbox" id="pmo-thinking" name="thinking" value="1" style="width:auto">

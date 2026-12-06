@@ -323,23 +323,53 @@ function wbPreset(text) { const g = document.getElementById('project-agent-goal'
 // "Default think" (Project tab) is where it starts.
 const WB_THINK_HINTS = {
   off: 'One quick pass. Fastest.',
-  low: 'One pass, told to reason in the open first. Reads a few more passages.',
-  medium: 'Thinks first: working notes from the sources (facts, gaps, risks, a plan), then answers from them. More passages; the agent gets 8 steps.',
-  high: 'Thinks, then checks its own notes against the sources, then answers. The most passages; the agent gets 12 steps. Slowest.',
+  low: 'The model\'s lightest thinking level; one pass, told to reason in the open first. Reads a few more passages.',
+  medium: 'A middle level: thinks first (working notes from the sources: facts, gaps, risks, a plan), then answers from them. More passages; the agent gets 8 steps.',
+  high: 'The model\'s deepest level: thinks, checks its own notes against the sources, then answers. The most passages; the agent gets 12 steps. Slowest.',
 };
+// The levels are the model's own (Settings > the model's override > Thinking levels); how much extra work a level does follows its place in the list.
 let _wbThinkLevel = 'off';
+let _wbLevels = ['off', 'low', 'medium', 'high'];
 function wbThink() { return _wbThinkLevel; }
+function wbThinkTier(level) {
+  if (!level || level === 'off') return 'off';
+  const on = _wbLevels.filter((l) => l !== 'off'), i = on.indexOf(level), n = on.length;
+  if (i < 0) return 'off';
+  if (n === 1) return 'medium';
+  return i === 0 ? 'low' : i === n - 1 ? 'high' : 'medium';
+}
+function wbThinkDraw() {
+  const seg = document.getElementById('wb-think-seg'); if (!seg) return;
+  seg.replaceChildren();
+  _wbLevels.forEach((l) => {
+    const b = document.createElement('button'); b.type = 'button'; b.dataset.think = l;
+    b.textContent = l.charAt(0).toUpperCase() + l.slice(1).replace(/[-_]/g, ' ');
+    b.title = WB_THINK_HINTS[wbThinkTier(l)];
+    b.setAttribute('aria-pressed', String(l === _wbThinkLevel));
+    seg.appendChild(b);
+  });
+  const sel = document.getElementById('project-think-input');
+  if (sel) { const cur = sel.value; sel.replaceChildren(); _wbLevels.forEach((l) => { const o = document.createElement('option'); o.value = l; o.textContent = 'Default think: ' + l; sel.appendChild(o); }); sel.value = _wbLevels.includes(cur) ? cur : 'off'; }
+}
 function wbThinkSet(level, remember) {
-  if (!WB_THINK_HINTS[level]) level = 'off';
+  if (!_wbLevels.includes(level)) level = 'off';
   _wbThinkLevel = level;
   document.querySelectorAll('#wb-think-seg [data-think]').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.think === level)));
-  const h = document.getElementById('wb-think-hint'); if (h) h.textContent = WB_THINK_HINTS[level];
+  const h = document.getElementById('wb-think-hint'); if (h) h.textContent = WB_THINK_HINTS[wbThinkTier(level)];
   if (remember && typeof _wbProject !== 'undefined' && _wbProject) { try { localStorage.setItem('wb_think:' + _wbProject.id, level); } catch (e) { /* ok */ } }
 }
-function wbThinkInit(project) {
+async function wbThinkInit(project) {
+  try {
+    const r = await fetch('/api/ai/projects/' + project.id + '/think-levels', { credentials: 'same-origin' });
+    const d = r.ok ? await r.json() : null;
+    if (d && Array.isArray(d.levels) && d.levels.length) _wbLevels = d.levels;
+  } catch (e) { /* the usual four */ }
   let saved = null;
   try { saved = localStorage.getItem('wb_think:' + project.id); } catch (e) { /* ok */ }
-  wbThinkSet(saved || (project.instructions && project.instructions.think) || 'off', false);
+  const want = [saved, project.instructions && project.instructions.think].find((l) => l && _wbLevels.includes(l)) || 'off';
+  wbThinkDraw();
+  wbThinkSet(want, false);
+  const sel = document.getElementById('project-think-input'); if (sel) sel.value = (project.instructions && _wbLevels.includes(project.instructions.think)) ? project.instructions.think : 'off';
 }
 document.addEventListener('click', (e) => { const b = e.target.closest && e.target.closest('#wb-think-seg [data-think]'); if (b) wbThinkSet(b.dataset.think, true); });
 function runProjectDeepAudit() { _runProjectJob('/audit/deep', { think: wbThink() }, 'Deep audit', document.getElementById('project-audit-list')); }

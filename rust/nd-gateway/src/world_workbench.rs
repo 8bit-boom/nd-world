@@ -22,6 +22,7 @@ pub(crate) mod think;
 mod web;
 
 enum Route {
+    ThinkLevels(i64),
     List(i64),
     Add(i64),
     Update(i64, i64),
@@ -72,6 +73,7 @@ fn parse_route(method: &Method, path: &str) -> Option<Route> {
     let rest = path.strip_prefix("/api/ai/projects/")?;
     let parts: Vec<&str> = rest.split('/').collect();
     match (method.as_str(), parts.as_slice()) {
+        ("GET", [pid, "think-levels"]) => Some(Route::ThinkLevels(num(pid)?)),
         ("GET", [pid, "sources"]) => Some(Route::List(num(pid)?)),
         ("POST", [pid, "sources"]) => Some(Route::Add(num(pid)?)),
         ("POST", [pid, "sources", sid]) => Some(Route::Update(num(pid)?, num(sid)?)),
@@ -359,39 +361,93 @@ fn stage_change(db: &Connection, wid: i64, pid: i64, input: &Value) -> Result<Va
     Ok(list_changes(db, wid, pid))
 }
 
-/// How hard the AI thinks for a Workbench job: `off`, `low`, `medium` or `high` (the model's reasoning effort). Asked per job (`think`), else the project's
-/// default (`instructions.think`), else off. A deeper level also reads more evidence and lets the agent take more steps.
-#[derive(Clone, Default, Debug, PartialEq)]
+/// How hard the AI thinks for a Workbench job. The levels are the model's own: `off` plus whatever its template knows (Settings > the model's override >
+/// "Thinking levels", e.g. `off, low, medium, high, max`; `off, low, medium, high` when none are set). The level is sent to the model as it is spelled; how
+/// much extra work the Workbench does (see think.rs) follows the level's place in the list: the first on-level is the `low` tier, the last the `high`
+/// tier, those between `medium`. Asked per job (`think`), else the project's default (`instructions.think`), else off.
+#[derive(Clone, Debug, PartialEq)]
 pub(crate) struct Think {
     pub on: bool,
+    /// the level as the model knows it ("" when off)
     pub effort: String,
+    tier: &'static str,
+}
+
+impl Default for Think {
+    fn default() -> Self {
+        Think { on: false, effort: String::new(), tier: "off" }
+    }
+}
+
+/// The levels of the model the Workbench talks to.
+pub(crate) fn current_levels(db: &Connection) -> Vec<String> {
+    match crate::ai::backend(db) {
+        Some(b) => model_levels(&b, &b.model),
+        None => DEFAULT_LEVELS.iter().map(|s| s.to_string()).collect(),
+    }
+}
+
+pub(crate) const DEFAULT_LEVELS: [&str; 4] = ["off", "low", "medium", "high"];
+
+/// The thinking levels of a model: its own list, else off / low / medium / high. `off` is always the first.
+pub(crate) fn model_levels(b: &crate::ai::Backend, model: &str) -> Vec<String> {
+    let mut out: Vec<String> = vec!["off".into()];
+    let own = b.per_model.get(model).and_then(|m| m.get("thinking_levels")).and_then(Value::as_array);
+    match own {
+        Some(list) if !list.is_empty() => {
+            for l in list.iter().filter_map(Value::as_str) {
+                let l = crate::ai::clean_effort(l);
+                if !l.is_empty() && !out.contains(&l) {
+                    out.push(l);
+                }
+            }
+        }
+        _ => out.extend(DEFAULT_LEVELS[1..].iter().map(|s| s.to_string())),
+    }
+    out
 }
 
 impl Think {
-    pub(crate) fn level(s: &str) -> Option<Think> {
-        match s.trim().to_lowercase().as_str() {
-            "off" | "none" | "" => Some(Think::default()),
-            l @ ("low" | "medium" | "high") => Some(Think { on: true, effort: l.to_string() }),
-            _ => None,
+    /// A level of `levels` (any case); `None` when the model has no such level.
+    pub(crate) fn level(s: &str, levels: &[String]) -> Option<Think> {
+        let l = crate::ai::clean_effort(s);
+        if l.is_empty() || l == "off" || l == "none" {
+            return Some(Think::default());
         }
+        let on_levels: Vec<&String> = levels.iter().filter(|x| x.as_str() != "off").collect();
+        let pos = on_levels.iter().position(|x| **x == l)?;
+        let n = on_levels.len();
+        let tier = match (n, pos) {
+            (1, _) => "medium",
+            (_, 0) => "low",
+            (_, p) if p == n - 1 => "high",
+            _ => "medium",
+        };
+        Some(Think { on: true, effort: l, tier })
     }
     /// The job's own choice (a level string, or true/false), if it made one.
-    pub(crate) fn asked(v: Option<&Value>) -> Option<Think> {
+    pub(crate) fn asked(v: Option<&Value>, levels: &[String]) -> Option<Think> {
         match v? {
-            Value::String(s) => Think::level(s),
-            Value::Bool(true) => Think::level("medium"),
+            Value::String(s) => Think::level(s, levels),
+            Value::Bool(true) => Think::level(levels.iter().find(|l| l.as_str() != "off").map(String::as_str).unwrap_or("medium"), levels),
             Value::Bool(false) => Some(Think::default()),
             _ => None,
         }
     }
     pub(crate) fn for_project(db: &Connection, wid: i64, pid: i64, asked: Option<&Value>) -> Think {
-        if let Some(t) = Think::asked(asked) {
+        let levels = current_levels(db);
+        if let Some(t) = Think::asked(asked, &levels) {
             return t;
         }
         let raw: String = db.query_row("SELECT COALESCE(instructions_json,'{}') FROM ai_projects WHERE id=?1 AND world_id=?2", params![pid, wid], |r| r.get(0)).unwrap_or_default();
-        serde_json::from_str::<Value>(&raw).ok().and_then(|v| Think::asked(v.get("think"))).unwrap_or_default()
+        serde_json::from_str::<Value>(&raw).ok().and_then(|v| Think::asked(v.get("think"), &levels)).unwrap_or_default()
     }
+    /// The tier that decides how much extra work is done: off / low / medium / high.
     pub(crate) fn name(&self) -> &str {
+        self.tier
+    }
+    /// The level as the model knows it, for display.
+    pub(crate) fn label(&self) -> &str {
         if self.on { &self.effort } else { "off" }
     }
     /// The request options that switch thinking on (and its level), with the headroom for the reasoning.
@@ -2158,6 +2214,14 @@ fn blocking(
                 params![wid,pid,kind,title,body,nd_render::py_dumps_compact(&Value::Array(citations)),now,now]);
             reply(StatusCode::OK, &artifact_row(&db, wid, pid))
         }
+        Route::ThinkLevels(pid) => {
+            if !project_exists(&db, wid, pid) {
+                return detail(StatusCode::NOT_FOUND, "No such project in this world");
+            }
+            let levels = current_levels(&db);
+            let model = crate::ai::backend(&db).map(|b| b.model).unwrap_or_default();
+            reply(StatusCode::OK, &json!({"ok": true, "levels": levels, "model": model}))
+        }
         Route::DeepAudit(pid) => {
             if !project_exists(&db, wid, pid) {
                 return detail(StatusCode::NOT_FOUND, "No such project in this world");
@@ -2591,7 +2655,7 @@ fn blocking(
                 );
             };
             crate::ai::start_chat_job(chat_id);
-            let result = json!({"ok":true,"chat_job_id":chat_id,"goal":goal,"think":think.name(),"summary":"AI planning job started","citations":ev["citations"]});
+            let result = json!({"ok":true,"chat_job_id":chat_id,"goal":goal,"think":think.label(),"summary":"AI planning job started","citations":ev["citations"]});
             let result_text = nd_render::py_dumps_compact(&result);
             let now = now_secs();
             let inserted = db.execute(

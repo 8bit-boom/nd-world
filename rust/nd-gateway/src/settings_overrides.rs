@@ -83,8 +83,16 @@ fn model_override_save(pages: &Pages, cfg: &Config, uri: &Uri, headers: &HeaderM
     let keep_alive: String = form.get("keep_alive").unwrap_or("").trim().chars().take(32).collect();
     let thinks = form.has("thinking");
     let effort = crate::ai::clean_effort(form.get("thinking_effort").unwrap_or(""));
+    // the levels this model's template knows ("off, low, medium, high, max"): the Workbench's Think bar offers exactly these
+    let mut levels: Vec<String> = vec![];
+    for l in form.get("thinking_levels").unwrap_or("").split(|c: char| c == ',' || c.is_whitespace()) {
+        let l = crate::ai::clean_effort(l);
+        if !l.is_empty() && l != "off" && !levels.contains(&l) && levels.len() < 7 {
+            levels.push(l);
+        }
+    }
     let mut overrides = overrides_json(&db)?.as_object().cloned().unwrap_or_default();
-    if !options.is_empty() || !keep_alive.is_empty() || thinks || !effort.is_empty() {
+    if !options.is_empty() || !keep_alive.is_empty() || thinks || !effort.is_empty() || !levels.is_empty() {
         let mut entry = serde_json::Map::new();
         entry.insert("options".into(), Value::Object(options));
         entry.insert("keep_alive".into(), json!(keep_alive));
@@ -93,6 +101,9 @@ fn model_override_save(pages: &Pages, cfg: &Config, uri: &Uri, headers: &HeaderM
         }
         if !effort.is_empty() {
             entry.insert("thinking_effort".into(), json!(effort));
+        }
+        if !levels.is_empty() {
+            entry.insert("thinking_levels".into(), json!(levels));
         }
         overrides.insert(model, Value::Object(entry));
     } else {
