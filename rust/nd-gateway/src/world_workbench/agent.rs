@@ -158,7 +158,7 @@ async fn run_agent(cfg: Config, wid: i64, pid: i64, jid: i64, goal: String, max_
     let auto_apply = match writes::open(&cfg) { Some(db) => write_policy(&db, wid, pid) == "auto_apply", None => false };
     let mut applied: Vec<i64> = Vec::new();
     let system = format!("{}{}{}{lang}", agent_system(max_steps),
-        if think.on { "" } else { " Method: in `reasoning`, first work through the step: what you know so far from the observations, what is still missing, and why this action is the right next one; check anything you are about to stage or claim against what you have actually read." },
+        if think.name() != "low" { "" } else { " Method: in `reasoning`, first work through the step: what you know so far from the observations, what is still missing, and why this action is the right next one; check anything you are about to stage or claim against what you have actually read." },
         if auto_apply { " IMPORTANT: this project auto-applies: every draft you stage is written into the world at once (the GM can undo it afterwards), so stage only what the goal asks for, once, and correctly." } else { "" });
     let mut messages: Vec<Value> = vec![json!({"role":"user","content":format!("Goal: {goal}\n\nProject notes: {}", if notes.trim().is_empty() { "(none)".to_string() } else { clean(&notes, 2000) })})];
     let schema = agent_schema();
@@ -171,7 +171,7 @@ async fn run_agent(cfg: Config, wid: i64, pid: i64, jid: i64, goal: String, max_
                 return; // cancelled from the Workbench (the cancel route has already set the status)
             }
         }
-        let reply = crate::ai::generate_chat_format(&backend, &model, &system, &messages, think.on, &think.extra(&backend), Some(&schema)).await;
+        let reply = super::think::deliberate(&backend, &model, &system, &messages, &think, Some(&schema)).await;
         steps_done = step;
         messages.push(json!({"role":"assistant","content":clean(&reply, 4000)}));
         let Some(call) = json_in(&reply).filter(Value::is_object) else {
@@ -450,7 +450,7 @@ async fn run_deep_audit(cfg: Config, wid: i64, pid: i64, jid: i64, lang: String,
         Some(b) => {
             let (model, _) = crate::ai::resolve_model(&b, "").await;
             let system = format!("{}{}{lang}", "You are a continuity editor for a tabletop campaign world. You are given a piece of the world's text as lines like `[E12 Name (kind)] text`. Find places where the text CONTRADICTS itself: timeline (dates, order of events, ages), faction (who leads, who allies with whom, membership) and rules (a mechanic stated two ways). Report only real contradictions you can quote: `quote_a` and `quote_b` must be copied word for word from the text, `refs` are the bracket labels they come from. Do not report gaps, style, or things merely unmentioned. If there are none, answer {\"findings\": []}. `quote_a` / `quote_b` stay word for word as in the text.",
-                if think.on { "" } else { " Method: in `reasoning`, first go through the text, list the statements that could clash and check each pair; only then fill `findings`." });
+                if think.name() != "low" { "" } else { " Method: in `reasoning`, first go through the text, list the statements that could clash and check each pair; only then fill `findings`." });
             let schema = audit_schema();
             for (i, piece) in scan.iter().enumerate() {
                 {
@@ -460,7 +460,7 @@ async fn run_deep_audit(cfg: Config, wid: i64, pid: i64, jid: i64, lang: String,
                     }
                     job_progress(&db, jid, &json!({"phase":"scan","done":i,"total":scan.len(),"pieces_in_world":total_pieces,"findings":findings.len()}));
                 }
-                let reply = crate::ai::generate_chat_format(&b, &model, &system, &[json!({"role":"user","content":piece})], think.on, &think.extra(&b), Some(&schema)).await;
+                let reply = super::think::deliberate(&b, &model, &system, &[json!({"role":"user","content":piece})], &think, Some(&schema)).await;
                 scanned += 1;
                 if reply.starts_with("[AI unavailable") || reply.starts_with("[AI error") {
                     model_note = format!("Model scan stopped: {}", clean(&reply, 200));

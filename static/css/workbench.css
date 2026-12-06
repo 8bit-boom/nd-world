@@ -79,3 +79,6 @@ a.wb-cite[href]:hover{background:var(--bg3)}
 .wb-think-seg button[aria-pressed=true] { background: var(--neon); color: #000; font-weight: 600; }
 .wb-think-hint { font-size: .76rem; color: var(--text-dim); }
 @media (max-width: 720px) { .wb-think-seg button { padding: .5rem .8rem; } }
+.wb-notes { margin: .35rem 0 0; font-size: .78rem; color: var(--text-dim); }
+.wb-notes summary { cursor: pointer; }
+.wb-notes-body { white-space: pre-wrap; overflow-wrap: anywhere; margin-top: .3rem; padding: .5rem .6rem; border-left: 2px solid var(--neon); background: var(--bg2); border-radius: 0 4px 4px 0; max-height: 18rem; overflow: auto; }

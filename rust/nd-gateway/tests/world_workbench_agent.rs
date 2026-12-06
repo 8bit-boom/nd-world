@@ -540,9 +540,9 @@ async fn project_chats_are_kept_listed_updated_and_deleted() {
 }
 
 #[tokio::test]
-async fn jobs_think_at_the_level_asked_or_the_projects_default() {
+async fn the_think_levels_really_change_the_work_done() {
     let finish = || (0, json!({"action": "finish", "args": {"answer": "done"}}).to_string());
-    let r = rig("think", vec![finish(), finish(), finish()]).await;
+    let r = rig("think", (0..12).map(|_| finish()).collect()).await;
     let run = |goal: &'static str, extra: Value| {
         let r = &r;
         async move {
@@ -550,43 +550,50 @@ async fn jobs_think_at_the_level_asked_or_the_projects_default() {
             if let Value::Object(m) = extra {
                 body.as_object_mut().unwrap().extend(m);
             }
+            let before = r.seen.lock().unwrap().len();
             let (s, b) = r.call("POST", "/api/ai/projects/11/agent", body).await;
             assert_eq!(s, StatusCode::OK, "{b}");
-            r.job_after(b["job_id"].as_i64().unwrap()).await
+            let job = r.job_after(b["job_id"].as_i64().unwrap()).await;
+            let n = r.seen.lock().unwrap().len() - before;
+            (job, n)
         }
     };
     let last = |r: &Rig| r.seen.lock().unwrap().last().cloned().unwrap();
 
-    // nothing asked, nothing set: no thinking
-    let job = run("look", json!({})).await;
-    assert_eq!(job["result"]["think"], "off");
+    // off: one plain pass, six steps
+    let (job, calls) = run("look", json!({})).await;
+    assert_eq!((job["result"]["think"].as_str(), job["result"]["total"].as_i64(), calls), (Some("off"), Some(6), 1), "{job}");
     let req = last(&r);
     assert_eq!(req["chat_template_kwargs"]["enable_thinking"], false, "{req}");
-    assert!(req.get("reasoning_effort").is_none(), "{req}");
-    assert!(req.to_string().contains("in `reasoning`, first work through"), "with thinking off the model reasons in the open: {req}");
-    assert_eq!(job["result"]["total"], 8);
+    assert!(req.get("reasoning_effort").is_none() && !req.to_string().contains("WORKING NOTES") && !req.to_string().contains("first work through"), "{req}");
 
-    // asked for a level: it reaches the model, and the agent gets more steps
-    let job = run("look", json!({"think": "high"})).await;
-    assert_eq!((job["result"]["think"].as_str(), job["result"]["total"].as_i64()), (Some("high"), Some(8)), "same steps at every level: {job}");
+    // low: still one call, told to reason first (and asks the model for its own reasoning)
+    let (job, calls) = run("look", json!({"think": "low"})).await;
+    assert_eq!((job["result"]["total"].as_i64(), calls), (Some(6), 1), "{job}");
     let req = last(&r);
-    assert_eq!((req["chat_template_kwargs"]["enable_thinking"].as_bool(), req["reasoning_effort"].as_str()), (Some(true), Some("high")), "{req}");
+    assert!(req.to_string().contains("in `reasoning`, first work through") && req["reasoning_effort"] == "low", "{req}");
 
-    // the project's default applies when the job names none; a bad level is ignored
+    // medium: a thinking pass, then the action with the notes in front of it
     r.db().execute("UPDATE ai_projects SET instructions_json='{\"think\":\"medium\"}' WHERE id=11", []).unwrap();
-    let job = run("look", json!({"think": "ludicrous"})).await;
-    assert_eq!(job["result"]["think"], "medium", "{job}");
-    assert_eq!(last(&r)["reasoning_effort"], "medium");
-    assert!(!last(&r).to_string().contains("in `reasoning`, first work through"), "a thinking model is not asked to do it twice");
+    let (job, calls) = run("look", json!({"think": "ludicrous"})).await;
+    assert_eq!((job["result"]["think"].as_str(), job["result"]["total"].as_i64(), calls), (Some("medium"), Some(8), 2), "the project's default, two passes: {job}");
+    let seen = r.seen.lock().unwrap().clone();
+    let (analysis, answer) = (&seen[seen.len() - 2], &seen[seen.len() - 1]);
+    assert!(analysis.to_string().contains("THINKING phase") && analysis.get("response_format").is_none(), "{analysis}");
+    assert!(answer.to_string().contains("YOUR WORKING NOTES") && answer.get("response_format").is_some(), "{answer}");
 
-    // a playbook asks its chat job to think at that level
-    let (s, _) = r.call("POST", "/api/ai/projects/11/playbooks/deep_research/run", json!({"think": "low"})).await;
-    assert_eq!(s, StatusCode::OK);
-    let options: String = r.db().query_row("SELECT options_json FROM chat_jobs ORDER BY id DESC LIMIT 1", [], |x| x.get(0)).unwrap();
-    assert!(options.contains("\"_think\":true") && options.contains("\"_effort\":\"low\""), "{options}");
-    let system: String = r.db().query_row("SELECT system FROM chat_jobs ORDER BY id DESC LIMIT 1", [], |x| x.get(0)).unwrap();
-    assert!(!system.contains("<think>"), "a thinking model is not asked to reason in the open: {system}");
-    r.call("POST", "/api/ai/projects/11/playbooks/deep_research/run", json!({"think": "off"})).await;
-    let system: String = r.db().query_row("SELECT system FROM chat_jobs ORDER BY id DESC LIMIT 1", [], |x| x.get(0)).unwrap();
-    assert!(system.contains("<think>...</think>"), "with thinking off the playbook reasons in the open: {system}");
+    // high: the notes are checked against the evidence before the answer, and the agent gets the most steps
+    let (job, calls) = run("look", json!({"think": "high"})).await;
+    assert_eq!((job["result"]["total"].as_i64(), calls), (Some(12), 3), "{job}");
+    let seen = r.seen.lock().unwrap().clone();
+    assert!(seen[seen.len() - 2].to_string().contains("Review the working notes"), "the second pass reviews the first");
+    assert_eq!(last(&r)["reasoning_effort"], "high");
+
+    // a playbook's chat job carries the level; its system prompt asks for open reasoning only at low
+    for (lvl, has) in [("low", true), ("off", false)] {
+        r.call("POST", "/api/ai/projects/11/playbooks/deep_research/run", json!({"think": lvl})).await;
+        let (options, system): (String, String) = r.db().query_row("SELECT options_json, system FROM chat_jobs ORDER BY id DESC LIMIT 1", [], |x| Ok((x.get(0)?, x.get(1)?))).unwrap();
+        assert_eq!(system.contains("<think>...</think>"), has, "{lvl}: {system}");
+        assert_eq!(options.contains("\"_level\":\"low\""), has, "{options}");
+    }
 }

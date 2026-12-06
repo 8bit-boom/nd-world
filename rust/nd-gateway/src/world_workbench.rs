@@ -18,6 +18,7 @@ use crate::direct_interactions as di;
 use crate::writes;
 
 mod agent;
+pub(crate) mod think;
 mod web;
 
 enum Route {
@@ -402,16 +403,16 @@ impl Think {
         }
         m
     }
-    /// The levels differ only in how hard the model reasons: every level reads the same evidence and gets the same steps, so the results come out alike.
+    /// A deeper level reads more evidence and lets the agent take more steps (and think.rs does more passes), so the results really differ.
     pub(crate) fn evidence_limit(&self, base: usize) -> usize {
-        base + 4
+        match self.name() { "low" => base + 2, "medium" => base + 6, "high" => base + 12, _ => base }
     }
     pub(crate) fn default_steps(&self) -> i64 {
-        8
+        match self.name() { "medium" => 8, "high" => 12, _ => 6 }
     }
-    /// With thinking off the model is asked to do the reasoning itself, in the open, before it answers (what a thinking model does behind the scenes).
+    /// `low`: the model is asked to do some reasoning itself, in the open, before it answers (`off` is a plain pass; `medium` and `high` have their own passes).
     pub(crate) fn method(&self) -> &'static str {
-        if self.on {
+        if self.name() != "low" {
             ""
         } else {
             "\n\nMethod: before you answer, work through the task step by step inside <think>...</think>: list what the evidence says, check each claim you are about to make against it, look for contradictions and gaps, and decide what is unknown. Then give only the finished answer after the closing tag."
@@ -2581,7 +2582,7 @@ fn blocking(
                 "INSERT INTO chat_jobs (world_id,created_by_user_id,prompt,messages_json,system,model,options_json,status,created_at,updated_at)
                  VALUES (?1,?2,?3,?4,?5,'',?8,'pending',?6,?7)",
                 params![wid,actor.user_id,clean(&prompt,500),messages,system,now_secs(),now_secs(),
-                    if think.on { json!({"_think": true, "_effort": think.effort}).to_string() } else { "{}".to_string() }],
+                    if think.on { json!({"_think": true, "_effort": think.effort, "_level": think.effort}).to_string() } else { "{}".to_string() }],
             ).is_ok().then(|| db.last_insert_rowid());
             let Some(chat_id) = chat_id else {
                 return detail(

@@ -2060,7 +2060,12 @@ async fn run_chat_job(id: i64) {
             if think && !options.contains_key("num_predict") {
                 options.extend(backend.thinking_predict());
             }
-            let text = generate_chat(&backend, &model, &system, &messages, think, &options).await;
+            // the level's own passes (working notes, review) for a Workbench playbook; the answer is then one call, as before
+            let level = options.get("_level").and_then(Value::as_str).and_then(crate::world_workbench::Think::level);
+            let text = match level {
+                Some(t) if t.on => crate::world_workbench::think::deliberate(&backend, &model, &system, &messages, &t, None).await,
+                _ => generate_chat(&backend, &model, &system, &messages, think, &options).await,
+            };
             if text.starts_with("[AI ") || text.starts_with("[empty response") {
                 vec![("status", Sql::Text("error".into())), ("error", Sql::Text(text))]
             } else {

@@ -72,6 +72,12 @@
     if (m.role === "assistant") body.innerHTML = md(m.content, m.citations); else body.textContent = m.content;
     wrap.appendChild(body);
     if (m.role === "assistant") {
+      if (m.notes) {
+        const d = document.createElement("details"); d.className = "wb-notes";
+        const sm = document.createElement("summary"); sm.textContent = "🧠 Working notes (" + (m.think || "think") + ")";
+        const pre = document.createElement("div"); pre.className = "wb-notes-body"; pre.textContent = m.notes;
+        d.append(sm, pre); wrap.appendChild(d);
+      }
       const used = (m.citations || []).filter((c) => new RegExp("\\[[^\\]]*\\b" + c.id + "\\b").test(m.content));
       if (used.length) {
         const row = document.createElement("div");
@@ -156,8 +162,8 @@
     if (brief) s += "\n\nProject brief:\n" + brief;
     if (p.notes) s += "\n\nProject notes:\n" + String(p.notes).slice(0, 1500);
     s += "\n\nEVIDENCE for the latest question:\n" + (evidence.length ? evidence.map((c) => "[" + c.id + "] " + c.title + (c.kind ? " (" + c.kind + ")" : "") + ":\n" + c.excerpt).join("\n\n") : "(nothing in the sources matched this question)");
-    // with Think off the model is asked to do the reasoning in the open (a <think> block, which is shown apart and not kept in the answer)
-    if (typeof wbThink === "function" && wbThink() === "off") s += "\n\nMethod: before you answer, work through the question step by step inside <think>...</think>: what the evidence says, whether each claim you are about to make is supported by it, what is unknown. Then give only the finished answer after the closing tag.";
+    // Low: the model is asked to do some reasoning in the open (a <think> block, shown apart and not kept in the answer); Medium and High have their own thinking passes (below)
+    if (typeof wbThink === "function" && wbThink() === "low") s += "\n\nMethod: before you answer, work through the question step by step inside <think>...</think>: what the evidence says, whether each claim you are about to make is supported by it, what is unknown. Then give only the finished answer after the closing tag.";
     if (root.ndI18n) s += "\n\n" + root.ndI18n.aiInstruction();
     return s;
   }
@@ -184,9 +190,44 @@
     messages.splice(i - 1, 2);
     return ask(q);
   }
+  // The thinking passes of Medium and High, done before the answer: working notes from the evidence, and (High) a review of them. Nothing is shown until they are done.
+  const THINKING = "\n\nYou are in the THINKING phase: do not answer yet. Write your working notes for yourself, in short numbered points: (1) what exactly the question needs; (2) the relevant facts the evidence gives, with their [labels]; (3) what the evidence does NOT cover (unknowns, gaps); (4) contradictions, traps or things that must stay GM-only; (5) a plan for the answer (its parts, in order). Be specific. Do not write the answer itself.";
+  async function collect(system, history, signal) {
+    const res = await fetch("/api/ai/stream", { method: "POST", credentials: "same-origin", headers: { "Content-Type": "application/json" }, signal,
+      body: JSON.stringify({ messages: history, system, model: "", surface: "chat", think: true, effort: wbThink() }) });
+    if (!res.ok) throw new Error("The AI answered " + res.status);
+    const reader = res.body.getReader(), dec = new TextDecoder();
+    let buf = "", out = "";
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      buf += dec.decode(value, { stream: true });
+      const parts = buf.split("\n\n"); buf = parts.pop();
+      for (const part of parts) {
+        if (!part.startsWith("data: ")) continue;
+        let o; try { o = JSON.parse(part.slice(6)); } catch (e) { continue; }
+        if (typeof o.token === "string") out += o.token;
+      }
+    }
+    return out.trim();
+  }
+  async function workingNotes(system, history, signal, note) {
+    const level = wbThink();
+    if (level !== "medium" && level !== "high") return "";
+    note.textContent = "Thinking it through…";
+    let notes = await collect(system + THINKING, history, signal);
+    if (notes && level === "high") {
+      note.textContent = "Checking the notes against the sources…";
+      const again = history.concat([{ role: "assistant", content: notes }, { role: "user", content: "Review the working notes above against the evidence once more: correct anything the evidence does not support, add facts or risks you missed, and tighten the plan. Reply with the corrected working notes only." }]);
+      const reviewed = await collect(system + THINKING, again, signal);
+      if (reviewed) notes = reviewed;
+    }
+    return notes;
+  }
+  const EVIDENCE_BY_LEVEL = { off: 6, low: 8, medium: 12, high: 16 };
   async function ask(text) {
     messages.push({ role: "user", content: text });
-    const live = { role: "assistant", content: "", citations: [] };
+    const live = { role: "assistant", content: "", citations: [], think: wbThink() };
     messages.push(live);
     render();
     const log = $("wb-chat-log");
@@ -199,14 +240,17 @@
     try {
       // the passages for this question (and the one before it: a follow-up like "and his brother?" has no names)
       const prevUser = messages.filter((m) => m.role === "user").slice(-2).map((m) => m.content).join(" ");
-      const ev = await json("POST", API(pid, "/evidence"), { query: prevUser.slice(0, 600), limit: 8 });
+      const ev = await json("POST", API(pid, "/evidence"), { query: prevUser.slice(0, 600), limit: EVIDENCE_BY_LEVEL[wbThink()] || 8 });
       const cites = ((ev.data && ev.data.citations) || []).map((c) => ({ id: c.id, title: c.title, kind: c.kind, ref: c.ref, excerpt: c.excerpt || "", url: urlFor(c) }));
       live.citations = cites;
       note.textContent = cites.length ? "Read " + cites.length + " passage" + (cites.length === 1 ? "" : "s") + ". Writing…" : "Nothing in the sources matched. Writing…";
       const history = messages.slice(0, -1).slice(-HISTORY).map((m) => ({ role: m.role, content: m.content }));
+      let system = systemPrompt(cites);
+      const notes = await workingNotes(system, history, controller.signal, note);
+      if (notes) { live.notes = notes; system += "\n\nYOUR WORKING NOTES (your own analysis of this question; use what is sound and drop anything the evidence does not support):\n" + notes; note.textContent = "Writing…"; }
       const res = await fetch("/api/ai/stream", {
         method: "POST", credentials: "same-origin", headers: { "Content-Type": "application/json" }, signal: controller.signal,
-        body: JSON.stringify({ messages: history, system: systemPrompt(cites), model: "", surface: "chat", think: wbThink() !== "off", effort: wbThink() }),
+        body: JSON.stringify({ messages: history, system, model: "", surface: "chat", think: wbThink() !== "off", effort: wbThink() }),
       });
       if (!res.ok) throw new Error("The AI answered " + res.status);
       const reader = res.body.getReader(), dec = new TextDecoder();
