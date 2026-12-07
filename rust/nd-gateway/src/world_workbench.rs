@@ -393,7 +393,33 @@ pub(crate) fn current_levels(db: &Connection) -> Vec<String> {
 
 pub(crate) const DEFAULT_LEVELS: [&str; 4] = ["off", "low", "medium", "high"];
 
-/// The thinking levels of a model: its own list, else off / low / medium / high. `off` is always the first.
+/// What Unsloth Studio says the loaded model's template offers (its Effort slider), by model name; filled by `refresh_levels`
+static STUDIO_LEVELS: std::sync::Mutex<Vec<(String, Vec<String>, std::time::Instant)>> = std::sync::Mutex::new(Vec::new());
+
+/// Ask Studio (GET /api/inference/status) which effort levels the loaded model offers, and remember them for `model_levels`. Best effort: an old Studio,
+/// another model being loaded, or no answer leaves the earlier list (or the defaults) in place. Re-asked at most every 30 s.
+pub(crate) async fn refresh_levels(b: &crate::ai::Backend, model: &str) {
+    if let Some(e) = STUDIO_LEVELS.lock().ok().and_then(|c| c.iter().find(|e| e.0 == model).map(|e| e.2)) {
+        if e.elapsed() < std::time::Duration::from_secs(30) { return; }
+    }
+    let Ok(Ok(st)) = tokio::time::timeout(std::time::Duration::from_secs(5), crate::ai::studio_get(b, "/api/inference/status")).await else { return };
+    let active = st.get("active_model").and_then(Value::as_str).unwrap_or("").to_lowercase();
+    let tail = |m: &str| m.rsplit('/').next().unwrap_or(m).to_lowercase();
+    if active.is_empty() || !(active.contains(&tail(model)) || tail(model).contains(&tail(&active))) { return; }
+    let mut levels: Vec<String> = st.get("reasoning_effort_levels").and_then(Value::as_array).map(|a| a.iter().filter_map(Value::as_str).map(crate::ai::clean_effort).filter(|l| !l.is_empty() && l != "off").collect()).unwrap_or_default();
+    levels.dedup();
+    if levels.len() > 7 { levels.truncate(7); }
+    if let Ok(mut c) = STUDIO_LEVELS.lock() {
+        c.retain(|e| e.0 != model);
+        c.push((model.to_string(), levels, std::time::Instant::now()));
+    }
+}
+
+fn studio_levels(model: &str) -> Vec<String> {
+    STUDIO_LEVELS.lock().ok().and_then(|c| c.iter().find(|e| e.0 == model).map(|e| e.1.clone())).unwrap_or_default()
+}
+
+/// The thinking levels of a model: its own list, else what Studio reported for it, else off / low / medium / high. `off` is always the first.
 pub(crate) fn model_levels(b: &crate::ai::Backend, model: &str) -> Vec<String> {
     let mut out: Vec<String> = vec!["off".into()];
     let own = b.per_model.get(model).and_then(|m| m.get("thinking_levels")).and_then(Value::as_array);
@@ -407,6 +433,7 @@ pub(crate) fn model_levels(b: &crate::ai::Backend, model: &str) -> Vec<String> {
             }
         }
         // Qwen3.8's template knows low / medium / high / xhigh (Unsloth Studio's "Extra High"); other models get the usual three until their override says
+        _ if !studio_levels(model).is_empty() => out.extend(studio_levels(model)),
         _ if model.to_lowercase().contains("qwen3.8") => out.extend(["low", "medium", "high", "xhigh"].iter().map(|s| s.to_string())),
         _ => out.extend(DEFAULT_LEVELS[1..].iter().map(|s| s.to_string())),
     }
@@ -2295,6 +2322,10 @@ fn blocking(
         Route::ThinkLevels(pid) => {
             if !project_exists(&db, wid, pid) {
                 return detail(StatusCode::NOT_FOUND, "No such project in this world");
+            }
+            if let (Some(b), Ok(h)) = (crate::ai::backend(&db), tokio::runtime::Handle::try_current()) {
+                let m = b.model.clone();
+                h.block_on(refresh_levels(&b, &m)); // this runs on a blocking thread: Studio's own Effort list for the loaded model
             }
             let levels = current_levels(&db);
             let model = crate::ai::backend(&db).map(|b| b.model).unwrap_or_default();

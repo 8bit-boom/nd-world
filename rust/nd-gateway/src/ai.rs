@@ -2068,6 +2068,7 @@ async fn run_chat_job(id: i64) {
                 options.extend(backend.thinking_predict());
             }
             // the level's own passes (working notes, review) for a Workbench playbook; the answer is then one call, as before
+            crate::world_workbench::refresh_levels(&backend, &model).await;
             let level = options.get("_level").and_then(Value::as_str).and_then(|l| crate::world_workbench::Think::level(l, &crate::world_workbench::model_levels(&backend, &model)))
                 .map(|mut t| { t.preserve = options.get("_preserve").and_then(Value::as_bool).unwrap_or(false); t });
             let text = match level {
@@ -3799,6 +3800,11 @@ fn studio_timeout(path: &str) -> Duration {
         300.0
     };
     Duration::from_secs_f64(secs)
+}
+
+/// GET on Studio with its usual error handling, for callers outside this file
+pub(crate) async fn studio_get(b: &Backend, path: &str) -> Result<Value, ()> {
+    studio(b, "GET", path, None).await.map_err(|_| ())
 }
 
 async fn studio(b: &Backend, method: &str, path: &str, body: Option<&Value>) -> Result<Value, Option<(u16, String)>> {
