@@ -95,6 +95,14 @@ async fn an_export_loads_the_checkpoint_then_exports_and_reports_its_state() {
     assert_eq!((exp.1["expected_checkpoint"].as_str(), exp.1["quantization_method"].clone()), (Some("/runs/ck-1"), json!(["Q4_K_M", "Q8_0"])), "the export is pinned to the loaded checkpoint: {:?}", exp.1);
     assert!(exp.1["op_id"].as_str().unwrap().starts_with(&id));
 
+    // a row left "running" by a process that is gone (nd-world restarted) is shown as interrupted, and does not block a new export
+    let stale = json!({"id": "ndx-stale", "state": "exporting", "message": "x", "current_op": "ndx-stale-gguf"}).to_string();
+    rusqlite::Connection::open(&cfg.db_path).unwrap().execute("INSERT INTO studio_ops (id, state, json, updated_at) VALUES ('ndx-stale', 'exporting', ?1, 1)", [&stale]).unwrap();
+    let v = get("/api/ai/unsloth/export/op?id=ndx-stale".into()).await;
+    assert_eq!(v["state"], "interrupted", "{v}");
+    assert!(v["message"].as_str().unwrap().contains("restarted"), "{v}");
+    let v = get("/api/ai/unsloth/export/op".into()).await;
+    assert!(v["ops"].as_array().unwrap().len() >= 2, "the ledger lists past exports: {v}");
     // an id nd-world does not know says so
     let v = get("/api/ai/unsloth/export/op?id=nope".into()).await;
     assert_eq!(v["state"], "unknown");

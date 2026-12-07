@@ -16,6 +16,7 @@ async fn the_capability_report_names_each_feature_from_read_only_checks() {
             "/api/inference/status" => j(200, json!({"active_model": "unsloth/Inkling-2-Mini-GGUF", "supports_reasoning": true, "reasoning_effort_levels": ["low", "high", "xhigh"], "supports_tools": true})),
             "/api/inference/images/status" => j(200, json!({"loaded": true, "family": "krea-2", "supports_lora": false, "workflows": ["create"]})),
             "/v1/fine_tuning/jobs" => j(403, json!({"detail": "inference-only key"})),
+            "/api/inference/audio/catalog" => j(200, json!({"models": [{"id": "a"}, {"id": "b"}], "voices": [{"id": "v"}], "version": "x"})),
             "/openapi.json" => j(200, json!({"paths": {"/a": {}, "/b": {}}})),
             _ => j(404, json!({"detail": "no"})),
         }
@@ -52,6 +53,7 @@ async fn the_capability_report_names_each_feature_from_read_only_checks() {
     let state = |f: &str| v["features"].as_array().unwrap().iter().find(|x| x["feature"] == f).unwrap().clone();
     assert_eq!(state("chat")["state"], "supported", "{v}");
     assert_eq!(state("chat_runtime")["facts"]["effort_levels"], json!(["low", "high", "xhigh"]), "{v}");
+    assert_eq!(state("audio")["facts"], json!({"models": 2, "voices": 1}), "{v}");
     assert_eq!(state("images")["state"], "supported");
     assert_eq!(state("images")["notes"], json!(["the loaded image model takes no LoRAs"]));
     assert_eq!(state("fine_tuning")["state"], "forbidden", "{v}");

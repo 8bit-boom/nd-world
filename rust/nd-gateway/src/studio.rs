@@ -337,7 +337,7 @@ pub async fn route(cfg: Arc<Config>, uri: Uri, headers: HeaderMap) -> Option<Res
             let q: Vec<(&str, &str)> = if since.is_empty() { vec![] } else { vec![("since", since.as_str())] };
             passthrough(b, "/api/export/logs", &q).await
         }
-        "export/op" => ok(&crate::studio_export::op_state(crate::pages::query_param(&uri, "id").as_deref())),
+        "export/op" => ok(&crate::studio_export::op_state(&cfg, crate::pages::query_param(&uri, "id").as_deref())),
         "status" => status(b).await,
         _ => None,
     }
@@ -433,8 +433,8 @@ pub async fn post(cfg: Arc<Config>, uri: Uri, headers: HeaderMap, body: &[u8]) -
                 send(&b, "POST", "/api/inference/images/load", Some(&body)).await
             }
         }
-        "export/start" => return crate::studio_export::start(&b, obj),
-        "export/cancel" => return crate::studio_export::cancel(&b, obj).await,
+        "export/start" => return crate::studio_export::start(&cfg, &b, obj),
+        "export/cancel" => return crate::studio_export::cancel(&cfg, &b, obj).await,
         "image/reapply" => {
             // Reapply LoRAs: only when the loaded build's baked adapters differ from the selection (a load is a heavy, shared-GPU action: never silent)
             let repo = text_field(obj, "repo_id")?;
@@ -976,6 +976,21 @@ fn feature_state(res: &Result<(u16, bytes::Bytes), String>) -> (&'static str, St
     }
 }
 
+/// What a catalog answer holds, without assuming its schema: how many entries, or which sections it has (so the page can show that e.g. music or voice cloning is listed)
+fn shape_facts(v: Option<Value>) -> Value {
+    match v {
+        Some(Value::Array(a)) => json!({"entries": a.len()}),
+        Some(Value::Object(o)) => {
+            let mut f = Map::new();
+            for (k, x) in o.iter().take(12) {
+                match x { Value::Array(a) => { f.insert(k.clone(), json!(a.len())); } Value::Object(m) => { f.insert(k.clone(), json!(m.len())); } _ => {} }
+            }
+            Value::Object(f)
+        }
+        _ => Value::Null,
+    }
+}
+
 /// What this Studio can do, from read-only GETs only (nothing is started, loaded or changed): every feature gets one of supported / unsupported / forbidden /
 /// unknown / unreachable, with the facts Studio itself reports for the loaded models. A route existing does not mean the loaded model or GPU can do the task.
 async fn capabilities(b: &Backend) -> Option<Response<Body>> {
@@ -1014,7 +1029,7 @@ async fn capabilities(b: &Backend) -> Option<Response<Body>> {
         feature("chat", "/v1/models", Value::Null),
         feature("chat_runtime", "/api/inference/status", chat_facts),
         feature("images", "/api/inference/images/status", img_facts),
-        feature("audio", "/api/inference/audio/catalog", Value::Null),
+        feature("audio", "/api/inference/audio/catalog", shape_facts(json_of("/api/inference/audio/catalog"))),
         feature("video", "/v1/videos", Value::Null),
         feature("fine_tuning", "/v1/fine_tuning/jobs", Value::Null),
         feature("export", "/api/export/status", Value::Null),
