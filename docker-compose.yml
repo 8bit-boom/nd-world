@@ -33,8 +33,12 @@ services:
     ports:
       - "8000:8000"
     volumes:
-      - unsloth-data:/app
+      # Studio's accounts, API keys, chats, runs and exports live in /opt/unsloth-studio;
+      # models and datasets in the Hugging Face cache. Mounting only /app loses the keys on recreate.
+      - unsloth-studio:/opt/unsloth-studio
+      - unsloth-hf-cache:/workspace/.cache/huggingface
 
 volumes:
   nd-world-data:
-  unsloth-data:
+  unsloth-studio:
+  unsloth-hf-cache:

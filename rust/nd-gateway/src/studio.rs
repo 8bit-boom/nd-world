@@ -53,7 +53,7 @@ fn auth_status(url: Option<&str>) -> Value {
         "failed_at": if standing { json!(fail) } else { Value::Null },
         "ok_at": if ok != 0.0 { json!(ok) } else { Value::Null },
         "hint": if standing {
-            "Studio rejected the API key (401). Keys do not survive Studio container recreations (TrueNAS app updates recreate it) \u{2014} re-create the key in Studio \u{2192} Settings \u{2192} API, then paste it into nd-world Settings \u{2192} System."
+            "Studio rejected the API key (401). Check that the key was not revoked or expired, that Studio's password was not reset (that revokes keys), and that Studio's data folder (/opt/unsloth-studio) is on a persistent volume \u{2014} if it is not, every recreate wipes the keys. Only then create a new key in Studio \u{2192} Settings \u{2192} API and paste it into nd-world Settings \u{2192} System."
         } else { "" },
     })
 }

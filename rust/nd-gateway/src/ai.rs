@@ -4240,14 +4240,19 @@ async fn imagegen_studio(cfg: &Config, b: &Backend, p: &Map<String, Value>) -> R
                 let (bw, bh) = (i("width").max(1) as u32, i("height").max(1) as u32);
                 let (hw, hh) = (i("hireswidth").max(0) as u32, i("hiresheight").max(0) as u32);
                 let mut out = bytes.to_vec();
+                // what really ran for the enlargement: "model" (Studio's own hires/upscaler), "img2img" (a second Studio pass) or "local-resize" (plain enlarge + sharpen, no new detail)
+                let mut executed = if native_hires { "model" } else { "" };
+                let mut fallback_reason = String::new();
                 let bool_of = |k: &str| p.get(k).map(|v| v.as_bool().unwrap_or_else(|| crate::edits::py_truthy_pub(Some(v)))).unwrap_or(false);
                 if !native_hires && mode == "create" && bool_of("hiresfix") && hw >= 64 && hh >= 64 && (hw > bw || hh > bh) && hw <= 8192 && hh <= 8192 {
                     out = match studio_hires_pass(b, &native_model, p, &out, hw, hh).await {
-                        Ok(v) => v,
+                        Ok(v) => { executed = "img2img"; v }
                         // a model family without img2img (Studio says "img2img is not supported for the '...' model family"): the picture is enlarged and sharpened
                         // here instead, so the result is still the bigger version of the same picture
                         Err(e) if e.to_lowercase().contains("not supported") || e.to_lowercase().contains("img2img") => {
                             eprintln!("nd-gateway: Highres fix on Studio without img2img ({e}); enlarging the picture here instead");
+                            executed = "local-resize";
+                            fallback_reason = e.chars().take(200).collect();
                             scaled_up(&out, hw, hh, true).map_err(|e| format!("Highres fix failed: {e}"))?
                         }
                         Err(e) => return Err(format!("Highres fix failed: {e}")),
@@ -4257,7 +4262,14 @@ async fn imagegen_studio(cfg: &Config, b: &Backend, p: &Map<String, Value>) -> R
                     let (w2, h2) = (((bw as f64) * k).round() as u32, ((bh as f64) * k).round() as u32);
                     if w2 <= 8192 && h2 <= 8192 {
                         out = scaled_up(&out, w2, h2, true).map_err(|e| format!("Upscale failed: {e}"))?;
+                        executed = "local-resize";
+                        fallback_reason = "no Studio upscaler was used for this factor".into();
                     }
+                }
+                if let Some(m) = meta.last_mut() {
+                    if !executed.is_empty() { m["executed"] = json!(executed); }
+                    if !fallback_reason.is_empty() { m["fallback_reason"] = json!(fallback_reason); }
+                    if executed == "local-resize" { m["width"] = json!(null); m["height"] = json!(null); }
                 }
                 urls.push(save_ai_image(cfg, &out).ok_or("could not save the picture")?);
             }

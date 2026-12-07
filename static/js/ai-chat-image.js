@@ -323,6 +323,8 @@ function _igRenderResultCards(urls, body, grid, metas) {
       'cfg: ' + body.cfg, 'steps: ' + body.steps, 'seed: ' + ((metas && metas[i] && metas[i].seed != null) ? metas[i].seed : body.seed),
       (metas && metas[i] && metas[i].seconds) ? Math.round(metas[i].seconds * 10) / 10 + ' s' : '',
       (metas && metas[i] && metas[i].width) ? metas[i].width + '×' + metas[i].height : '',
+      (metas && metas[i] && metas[i].executed === 'local-resize') ? '⚠ enlarged + sharpened here (no new detail)' + (metas[i].fallback_reason ? ' — ' + metas[i].fallback_reason : '') : '',
+      (metas && metas[i] && metas[i].executed === 'img2img') ? 'refined with a Studio img2img pass' : '',
     ].filter(Boolean).join(' · ');
     card.appendChild(meta);
     // the seed Studio really used: set it again to get the same picture back (or a close variation with the same prompt)

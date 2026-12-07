@@ -106,6 +106,7 @@ async fn highres_fix_and_upscale_factor_make_the_bigger_picture() {
     let j = run(json!({"prompt": "a gate", "width": 64, "height": 64, "steps": 12, "model": "test-image-model", "hiresfix": true, "hireswidth": 128, "hiresheight": 128, "hiresdenoisestrength": 0.4, "hiressteps": 7})).await;
     assert_eq!(j["status"], "done", "{j}");
     assert_eq!(saved_size(&j), (128, 128), "the saved picture is the upscaled one: {j}");
+    assert_eq!(j["meta"][0]["executed"], "img2img", "a real second pass is reported as such: {j}");
     let seen = seen.lock().unwrap().clone();
     assert_eq!(seen.len(), 2, "{seen:?}");
     assert_eq!((seen[0]["width"].as_u64(), seen[0].get("init_image").is_none()), (Some(64), true), "the base pass: {}", seen[0]);
@@ -120,6 +121,8 @@ async fn highres_fix_and_upscale_factor_make_the_bigger_picture() {
     let j = run(json!({"prompt": "a krea gate", "width": 64, "height": 64, "model": "test-image-model", "hiresfix": true, "hireswidth": 128, "hiresheight": 96})).await;
     assert_eq!(j["status"], "done", "{j}");
     assert_eq!(saved_size(&j), (128, 96), "enlarged here when Studio has no img2img: {j}");
+    assert_eq!(j["meta"][0]["executed"], "local-resize", "the fallback is reported honestly: {j}");
+    assert!(j["meta"][0]["fallback_reason"].as_str().unwrap_or("").contains("img2img"), "{j}");
     assert_eq!(seen_len(&sizes), 4, "only the base pass was generated (the img2img request was refused)");
 
     // a plain upscale factor scales the picture (no second pass)
