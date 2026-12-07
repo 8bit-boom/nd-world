@@ -141,6 +141,16 @@ fn failure_response(f: Failure) -> Option<Response<Body>> {
     StatusCode::from_u16(f.status).ok().map(|s| crate::ai_more::detail(s, &f.msg))
 }
 
+/// Studio's diffusion LoRA list as the page reads it: `loras` the exact ids (what generate wants back), `items` with the names and defaults, and whether the loaded
+/// model takes adapters at all.
+fn image_loras(v: &Value, status: Option<&Value>) -> Value {
+    let items: Vec<Value> = v.get("loras").and_then(Value::as_array).cloned().unwrap_or_default();
+    let ids: Vec<Value> = items.iter().filter_map(|i| i.get("id").cloned()).collect();
+    json!({"loras": ids, "items": items, "loras_dir": v.get("loras_dir"),
+        "supports_lora": status.and_then(|s| s.get("supports_lora")).and_then(Value::as_bool),
+        "reason": status.and_then(|s| s.get("lora_unavailable_reason")), "family": status.and_then(|s| s.get("family"))})
+}
+
 /// Studio's generate-progress as the image page reads it: percent, step, ETA, phase and the live preview (a data URL).
 fn image_progress(st: Option<Value>) -> Value {
     let Some(v) = st.filter(|v| v.get("active").and_then(Value::as_bool).unwrap_or(false)) else {
@@ -197,12 +207,13 @@ pub async fn route(cfg: Arc<Config>, uri: Uri, headers: HeaderMap) -> Option<Res
         // with Studio as the image backend the page's progress bar and sampler lists come from Studio itself
         "/api/ai/imagegen/progress" => "imagegen-progress".to_string(),
         "/api/ai/imagegen/samplers-schedulers" => "imagegen-samplers".to_string(),
+        "/api/ai/imagegen/loras" => "imagegen-loras".to_string(),
         p => p.strip_prefix("/api/ai/unsloth/")?.to_string(),
     };
     if !matches!(
         path.as_str(),
         "models" | "image/status" | "image/load-progress" | "auto-switch" | "status" | "context-overrides" | "audio-models" | "version" | "probe"
-            | "hub/download-progress" | "gguf-variants" | "key-check" | "auth-status" | "imagegen-models" | "imagegen-progress" | "imagegen-samplers"
+            | "hub/download-progress" | "gguf-variants" | "key-check" | "auth-status" | "imagegen-models" | "imagegen-progress" | "imagegen-samplers" | "imagegen-loras"
     ) {
         return None;
     }
@@ -273,6 +284,19 @@ pub async fn route(cfg: Arc<Config>, uri: Uri, headers: HeaderMap) -> Option<Res
                 return None; // Studio is not the image backend: apis.rs answers
             }
             image_models(b, &default).await
+        }
+        "imagegen-loras" => {
+            if effective_key.is_empty() || std::env::var("UNSLOTH_IMAGE_MODEL").unwrap_or_default().is_empty() {
+                return None; // Studio is not the image backend: apis.rs answers
+            }
+            // Studio's own Images screen lists them so: the curated catalog plus the files in loras/diffusion, for the loaded model's family
+            let status = get(b, "/api/inference/images/status", &[]).await.ok();
+            let family = status.as_ref().and_then(|s| s.get("family")).and_then(Value::as_str).map(str::to_string);
+            let query: Vec<(&str, &str)> = family.as_deref().map(|f| vec![("family", f)]).unwrap_or_default();
+            match get(b, "/api/models/diffusion-loras", &query).await {
+                Ok(v) => ok(&image_loras(&v, status.as_ref())),
+                Err(f) => ok(&json!({"loras": [], "items": [], "error": if f.missing { "This Studio build has no diffusion LoRA list (update Studio)".to_string() } else { if f.unreachable { "Studio is unreachable".to_string() } else if f.status == 401 { "Studio refused the API key (401)".to_string() } else { format!("Studio did not list the LoRAs: HTTP {}: {}", f.status, f.msg) } }})),
+            }
         }
         "imagegen-progress" | "imagegen-samplers" => {
             if effective_key.is_empty() || std::env::var("UNSLOTH_IMAGE_MODEL").unwrap_or_default().is_empty() {

@@ -2,6 +2,7 @@
 
 let _igBatchSize = 1;
 let _igUpscaleFactor = 2.0;
+let _igLoraInfo = {};
 let _igInitImageB64 = '';
 let _igCNImageB64 = '';
 let _igLastUrls = [];
@@ -1234,6 +1235,7 @@ function igRenderLoras() {
   const container = document.getElementById('ig-lora-list');
   if (!container) return;
   container.innerHTML = '';
+  if (container.dataset.note) { const n = document.createElement('div'); n.style.cssText = 'font-size:.72rem;color:#e8a33d;margin-bottom:.25rem'; n.textContent = container.dataset.note; container.appendChild(n); }
   _igLoras.forEach((lora, idx) => {
     const row = document.createElement('div');
     row.style.cssText = 'display:flex;gap:.22rem;align-items:center;margin-bottom:.18rem';
@@ -1243,19 +1245,24 @@ function igRenderLoras() {
     sel.style.cssText = 'flex:1;font-size:.74rem';
     sel.innerHTML = '<option value="">— none —</option>' +
       _igLoraList.map(l => {
-        const name = l.length > 34 ? '…' + l.slice(-31) : l;
+        const label = (_igLoraInfo[l] && _igLoraInfo[l].display_name) || l;
+        const name = label.length > 34 ? '…' + label.slice(-31) : label;
         return `<option value="${l}"${l === lora.name ? ' selected' : ''} title="${l}">${name}</option>`;
       }).join('');
     if (lora.name && !_igLoraList.includes(lora.name)) {
       sel.innerHTML += `<option value="${lora.name}" selected title="${lora.name}">${lora.name.slice(-28)}</option>`;
     }
     sel.value = lora.name;
-    sel.onchange = () => { _igLoras[idx].name = sel.value; };
+    sel.onchange = () => {
+      _igLoras[idx].name = sel.value;
+      // an adapter's own default strength (Studio's weight_default)
+      const inf = _igLoraInfo[sel.value]; if (inf && inf.weight_default != null) { _igLoras[idx].weight = inf.weight_default; igRenderLoras(); }
+    };
 
     const wt = document.createElement('input');
     wt.type = 'number'; wt.className = 'ig-input-num';
     wt.style.cssText = 'width:54px;flex-shrink:0';
-    wt.value = lora.weight; wt.step = '0.05'; wt.min = '-2'; wt.max = '2';
+    wt.value = lora.weight; wt.step = '0.05'; wt.min = '0'; wt.max = '2';
     wt.oninput = () => { _igLoras[idx].weight = wt.value; };
 
     const rm = document.createElement('button');
@@ -1287,6 +1294,8 @@ async function igLoadLoras() {
   try {
     const d = await fetch('/api/ai/imagegen/loras').then(r => r.json());
     _igLoraList = d.loras || [];
+    _igLoraInfo = {}; (d.items || []).forEach((i) => { _igLoraInfo[i.id] = i; });
+    if (d.error || d.supports_lora === false) { const n = document.getElementById('ig-lora-list'); if (n) { n.dataset.note = d.error || ('This model takes no LoRAs' + (d.reason ? ': ' + d.reason : '')); } }
     igRenderLoras();
   } catch(e) {
     _igLoraList = [];

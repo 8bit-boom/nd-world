@@ -1173,7 +1173,7 @@ async fn handle_inner(State(app): State<App>, req: Request<Body>) -> Response {
             return resp;
         }
     }
-    if req.method() == axum::http::Method::GET && (req.uri().path().starts_with("/api/ai/unsloth/") || matches!(req.uri().path(), "/api/ai/imagegen/models" | "/api/ai/imagegen/progress" | "/api/ai/imagegen/samplers-schedulers")) && app.cfg.rust_routes.iter().any(|r| r == "pages") {
+    if req.method() == axum::http::Method::GET && (req.uri().path().starts_with("/api/ai/unsloth/") || matches!(req.uri().path(), "/api/ai/imagegen/models" | "/api/ai/imagegen/progress" | "/api/ai/imagegen/samplers-schedulers" | "/api/ai/imagegen/loras")) && app.cfg.rust_routes.iter().any(|r| r == "pages") {
         // Unsloth Studio's status routes: what Studio answers, with Python's wording for its errors (no key: apis.rs's 400)
         if let Some(resp) = studio::route(app.cfg.clone(), req.uri().clone(), req.headers().clone()).await {
             return resp;

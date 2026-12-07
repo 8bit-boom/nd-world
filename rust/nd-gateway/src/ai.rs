@@ -4079,6 +4079,19 @@ async fn imagegen_studio(cfg: &Config, b: &Backend, p: &Map<String, Value>) -> R
             }
         }
     }
+    // LoRAs: the page's lists (ids and weights, comma separated) become Studio's `loras: [{id, weight}]`; a model that takes no adapters says so instead of ignoring them
+    let lora_ids: Vec<String> = s("loras").split(',').map(|x| x.trim().to_string()).filter(|x| !x.is_empty()).collect();
+    if !lora_ids.is_empty() {
+        let weights: Vec<f64> = s("lora_weights").split(',').map(|w| w.trim().parse::<f64>().unwrap_or(1.0)).collect();
+        if let Some(stv) = &status {
+            if stv.get("supports_lora").and_then(|v| v.as_bool()) == Some(false) {
+                let why = stv.get("lora_unavailable_reason").and_then(|v| v.as_str()).unwrap_or("the loaded model does not take LoRA adapters");
+                return Err(format!("LoRAs were chosen but {why}. Take them out or load a model that supports them."));
+            }
+        }
+        let list: Vec<Value> = lora_ids.iter().enumerate().take(8).map(|(n, id)| json!({"id": id, "weight": weights.get(n).copied().unwrap_or(1.0).clamp(0.0, 2.0)})).collect();
+        body["loras"] = json!(list);
+    }
     // Studio's detailer (SAM 3 finds the faces / hands, each is inpainted and pasted back) and its prompt upsampler (FLUX.3)
     if !s("detailer_targets").trim().is_empty() {
         let targets: String = s("detailer_targets").trim().chars().take(500).collect();
@@ -4195,7 +4208,9 @@ async fn imagegen_studio(cfg: &Config, b: &Backend, p: &Map<String, Value>) -> R
                     }
                     autoloaded = false;
                 }
-                let hint = if refused && autoloaded { format!(" — Studio still has no image model after loading {native_model}; check the Models tab") }
+                let lora_reload = body.get("loras").is_some() && { let l = m.to_lowercase(); l.contains("reload") || l.contains("baked") };
+                let hint = if lora_reload { " — this model build bakes its adapters in when it loads: set the LoRAs in Studio's Images tab (or load the model with them) and generate again".to_string() }
+                    else if refused && autoloaded { format!(" — Studio still has no image model after loading {native_model}; check the Models tab") }
                     else if refused { " — enable Studio's media auto-switch (Settings → API, or Settings → System → Studio server here) or load the image model once from the Models tab".into() }
                     else { String::new() };
                 return Err(format!("Unsloth Studio: {m}{hint}"));

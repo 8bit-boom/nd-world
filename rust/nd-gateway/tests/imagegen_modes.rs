@@ -29,15 +29,23 @@ async fn the_images_workflows_reach_studio_as_its_own_fields() {
     // a fake Studio that records each generate request (the pictures in it reduced to their sizes) and has the Hires control
     let seen: Arc<Mutex<Vec<Value>>> = Arc::new(Mutex::new(vec![]));
     let s2 = seen.clone();
+    let lora_ok = Arc::new(std::sync::atomic::AtomicBool::new(true));
+    let lo2 = lora_ok.clone();
     let mock = axum::Router::new().fallback(axum::routing::any(move |req: axum::extract::Request| {
-        let s = s2.clone();
+        let (s, lo) = (s2.clone(), lo2.clone());
         async move {
             let path = req.uri().path().to_string();
             if path.ends_with("/models") {
                 return axum::response::Response::builder().header("content-type", "application/json").body(Body::from(json!({"data": [{"id": "m"}]}).to_string())).unwrap();
             }
+            if path == "/api/models/diffusion-loras" {
+                s.lock().unwrap().push(json!({"lora_query": req.uri().query()}));
+                return axum::response::Response::builder().header("content-type", "application/json").body(Body::from(json!({"loras": [
+                    {"id": "krea/Krea-2-LoRA-retroanime", "display_name": "Retro anime", "source": "hub", "weight_default": 0.8},
+                    {"id": "my-character", "display_name": "My character", "source": "local", "weight_default": 1.0}], "loras_dir": "/opt/unsloth-studio/loras/diffusion"}).to_string())).unwrap();
+            }
             if path == "/api/inference/images/status" {
-                return axum::response::Response::builder().header("content-type", "application/json").body(Body::from(json!({"loaded": true, "hires": {"upscalers": [], "default_upscaler": "latent"},
+                return axum::response::Response::builder().header("content-type", "application/json").body(Body::from(json!({"loaded": true, "family": "krea-2", "supports_lora": lo.load(std::sync::atomic::Ordering::SeqCst), "lora_unavailable_reason": "this quantised build has no adapters", "hires": {"upscalers": [], "default_upscaler": "latent"},
                     "samplers": [{"id": "default", "schedule_types": []}, {"id": "euler_a", "label": "Euler a", "schedule_types": ["automatic", "karras"]}],
                     "sd_controls": {"clip_skip": {"min": 1, "max": 2, "default": 2}, "cfg_rescale": {"min": 0, "max": 1}, "variation_seed": true}}).to_string())).unwrap();
             }
@@ -205,4 +213,17 @@ async fn the_images_workflows_reach_studio_as_its_own_fields() {
     assert_eq!((r["detailer"]["targets"].as_str(), r["detailer"]["denoise"].as_f64(), r["enhance_prompt"].as_bool()), (Some("face, hand:2"), Some(0.4), Some(false)), "{r}");
     let j = run(json!({"prompt": "a knight", "width": 64, "height": 64, "model": "test-image-model"})).await;
     assert!(last().get("detailer").is_none() && last().get("enhance_prompt").is_none(), "off unless asked: {j}");
+
+    // LoRAs: Studio's own list (ids and names, for the loaded family), and the chosen ones go back as {id, weight}
+    let l = get("/api/ai/imagegen/loras").await;
+    assert_eq!((l["loras"].clone(), l["items"][0]["display_name"].as_str(), l["supports_lora"].as_bool(), l["family"].as_str()), (json!(["krea/Krea-2-LoRA-retroanime", "my-character"]), Some("Retro anime"), Some(true), Some("krea-2")), "{l}");
+    assert!(seen.lock().unwrap().iter().any(|v| v["lora_query"].as_str() == Some("family=krea-2")), "the list is for the loaded family");
+    let j = run(json!({"prompt": "p", "width": 64, "height": 64, "model": "test-image-model", "loras": "krea/Krea-2-LoRA-retroanime, my-character", "lora_weights": "0.8, 3.5"})).await;
+    assert_eq!(j["status"], "done", "{j}");
+    assert_eq!(last()["loras"], json!([{"id": "krea/Krea-2-LoRA-retroanime", "weight": 0.8}, {"id": "my-character", "weight": 2.0}]), "ids kept exactly, weights 0..2: {}", last());
+    let j = run(json!({"prompt": "p", "width": 64, "height": 64, "model": "test-image-model"})).await;
+    assert!(last().get("loras").is_none(), "none unless chosen: {j}");
+    lora_ok.store(false, std::sync::atomic::Ordering::SeqCst);
+    let j = run(json!({"prompt": "p", "width": 64, "height": 64, "model": "test-image-model", "loras": "my-character", "lora_weights": "1"})).await;
+    assert!(j["error"].as_str().unwrap_or("").contains("this quantised build has no adapters"), "a model without adapters says so instead of ignoring the choice: {j}");
 }
