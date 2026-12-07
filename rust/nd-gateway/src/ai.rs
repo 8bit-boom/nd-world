@@ -3621,7 +3621,7 @@ const IMAGEGEN_FIELDS: &[(&str, char, &str)] = &[
     ("dynthresh_percentile", 'f', "0.999"), ("cfg_rescale", 'f', "0.0"), ("ipadapter_image", 's', ""), ("ipadapter_strength", 'f', "0.6"), ("ipadapter_model", 's', ""),
     // the Images workflows of Unsloth Studio (mode: create / edit / transform / inpaint / extend / upscale / reference; "" = by what is given)
     ("mode", 's', ""), ("mask_image", 's', ""), ("reference_images", 's', ""), ("mask_blur", 'i', "0"), ("inpaint_only_masked", 'b', "false"),
-    ("inpaint_padding", 'i', "32"), ("extend_top", 'i', "0"), ("extend_right", 'i', "0"), ("extend_bottom", 'i', "0"), ("extend_left", 'i', "0"),
+    ("inpaint_padding", 'i', "32"), ("detailer_targets", 's', ""), ("detailer_denoise", 'f', "0.5"), ("enhance_prompt", 's', ""), ("extend_top", 'i', "0"), ("extend_right", 'i', "0"), ("extend_bottom", 'i', "0"), ("extend_left", 'i', "0"),
 ];
 
 /// `UNSLOTH_IMAGE_MODEL`: set (with a Studio key) = image generation runs on Studio (`_get_type() == "unsloth"`)
@@ -4038,7 +4038,7 @@ async fn studio_hires_pass(b: &Backend, model: &str, p: &Map<String, Value>, bas
 }
 
 /// `imagegen_generate` on Studio: the native endpoint (the /v1 one on an older Studio), the chosen model loaded once when none is
-async fn imagegen_studio(cfg: &Config, b: &Backend, p: &Map<String, Value>) -> Result<Vec<String>, String> {
+async fn imagegen_studio(cfg: &Config, b: &Backend, p: &Map<String, Value>) -> Result<(Vec<String>, Vec<Value>), String> {
     let s = |k: &str| p.get(k).and_then(|v| v.as_str()).unwrap_or("").to_string();
     let i = |k: &str| p.get(k).and_then(|v| v.as_i64()).unwrap_or(0);
     let f = |k: &str| p.get(k).and_then(|v| v.as_f64()).unwrap_or(0.0);
@@ -4048,6 +4048,44 @@ async fn imagegen_studio(cfg: &Config, b: &Backend, p: &Map<String, Value>) -> R
     if !s("negative").is_empty() { body["negative_prompt"] = json!(s("negative")); }
     if f("cfg") > 0.0 { body["guidance"] = json!(f("cfg")); }
     if i("seed") >= 0 { body["seed"] = json!(i("seed")); }
+    // What the loaded model can take (Studio's status): the page's sampler, noise schedule, CLIP skip, CFG rescale and variation seed are sent only where the model has the
+    // control (Studio refuses them otherwise), so the choices on the page are not silently dropped any more
+    let status = studio(b, "GET", "/api/inference/images/status", None).await.ok();
+    if let Some(stv) = &status {
+        let want = s("sampler");
+        if !want.is_empty() && want != "default" {
+            let found = stv.get("samplers").and_then(|v| v.as_array()).and_then(|a| a.iter().find(|x| x.get("id").and_then(|i| i.as_str()) == Some(want.as_str())));
+            if let Some(smp) = found {
+                body["sampler"] = json!(want);
+                let sch = s("scheduler");
+                if sch != "automatic" && smp.get("schedule_types").and_then(|v| v.as_array()).is_some_and(|a| a.iter().any(|t| t.as_str() == Some(sch.as_str()))) {
+                    body["schedule_type"] = json!(sch);
+                }
+            }
+        }
+        if let Some(sd) = stv.get("sd_controls").filter(|v| v.is_object()) {
+            if i("clip_skip") > 1 {
+                if let Some(cs) = sd.get("clip_skip").filter(|v| v.is_object()) {
+                    let max = cs.get("max").and_then(|v| v.as_i64()).unwrap_or(12);
+                    body["clip_skip"] = json!(i("clip_skip").clamp(1, max));
+                }
+            }
+            if f("cfg_rescale") > 0.0 && sd.get("cfg_rescale").map(|v| !v.is_null()).unwrap_or(false) {
+                body["cfg_rescale"] = json!(f("cfg_rescale").min(1.0));
+            }
+            if i("variation_seed") >= 0 && f("variation_strength") > 0.0 && sd.get("variation_seed").map(|v| !v.is_null()).unwrap_or(false) && matches!(s("mode").to_lowercase().as_str(), "" | "create") && s("init_image").is_empty() {
+                body["variation_seed"] = json!(i("variation_seed"));
+                body["variation_strength"] = json!(f("variation_strength").min(1.0));
+            }
+        }
+    }
+    // Studio's detailer (SAM 3 finds the faces / hands, each is inpainted and pasted back) and its prompt upsampler (FLUX.3)
+    if !s("detailer_targets").trim().is_empty() {
+        let targets: String = s("detailer_targets").trim().chars().take(500).collect();
+        let denoise = { let d = f("detailer_denoise"); if d >= 0.01 { d.min(1.0) } else { 0.5 } };
+        body["detailer"] = json!({"targets": targets, "denoise": denoise});
+    }
+    match s("enhance_prompt").as_str() { "on" => { body["enhance_prompt"] = json!(true); } "off" => { body["enhance_prompt"] = json!(false); } _ => {} }
     // What the page asked for: Studio's own Images workflows. `mode` "" means by what is given (a source picture = Transform, else Create).
     let mode = { let m = s("mode").to_lowercase(); if !m.is_empty() { m } else if !s("init_image").is_empty() { "transform".into() } else { "create".into() } };
     let init = if mode == "create" { None } else { image_input(cfg, &s("init_image")) };
@@ -4132,7 +4170,7 @@ async fn imagegen_studio(cfg: &Config, b: &Backend, p: &Map<String, Value>) -> R
     let want_hires = mode == "create" && p.get("hiresfix").map(|v| v.as_bool().unwrap_or_else(|| crate::edits::py_truthy_pub(Some(v)))).unwrap_or(false) && hw0 >= 64 && hh0 >= 64 && (hw0 > bw0 || hh0 > bh0);
     let mut native_hires = false;
     if want_hires {
-        if let Ok(st) = studio(b, "GET", "/api/inference/images/status", None).await {
+        if let Some(st) = &status {
             if st.get("hires").map(Value::is_object).unwrap_or(false) {
                 let scale = ((hw0 as f64 / bw0 as f64).max(hh0 as f64 / bh0 as f64) * 100.0).round() / 100.0;
                 let denoise = { let d = f("hiresdenoisestrength"); if d > 0.0 { d.min(1.0) } else { 0.5 } };
@@ -4165,9 +4203,12 @@ async fn imagegen_studio(cfg: &Config, b: &Backend, p: &Map<String, Value>) -> R
         }
     };
     let mut urls = vec![];
+    let mut meta: Vec<Value> = vec![];
     match records {
         Some(records) => {
             for rec in records {
+                // what Studio says about THIS picture: the seed it really used (the page's -1 means random), the render time and the size
+                meta.push(json!({"seed": rec.get("seed"), "seconds": rec.get("generation_seconds"), "width": rec.get("width"), "height": rec.get("height"), "enhanced_prompt": rec.get("enhanced_prompt")}));
                 let url = match &rec { Value::String(s) => s.clone(), Value::Object(o) => o.get("url").and_then(|u| u.as_str()).unwrap_or("").to_string(), _ => String::new() };
                 if url.is_empty() {
                     return Err("Gallery record has no file url".into());
@@ -4245,7 +4286,7 @@ async fn imagegen_studio(cfg: &Config, b: &Backend, p: &Map<String, Value>) -> R
             }
         }
     }
-    Ok(urls)
+    Ok((urls, meta))
 }
 
 /// image_jobs' `_run_job`: the AI slot, `generating`, the pictures; `done` with result_urls_json, or `error`
@@ -4266,7 +4307,11 @@ async fn run_image_job(id: i64) {
         _ => Err("Image generation is not configured — set IMAGEGEN_TYPE/IMAGEGEN_URL (see docker-compose.yml).".into()),
     };
     let fields = match result {
-        Ok(urls) => vec![("status", Sql::Text("done".into())), ("result_urls_json", Sql::Text(nd_render::py_dumps(&json!(urls))))],
+        Ok((urls, meta)) => {
+            let mut merged = params.clone();
+            merged.insert("result_meta".into(), json!(meta));
+            vec![("status", Sql::Text("done".into())), ("result_urls_json", Sql::Text(nd_render::py_dumps(&json!(urls)))), ("params_json", Sql::Text(nd_render::py_dumps(&Value::Object(merged))))]
+        }
         Err(e) => vec![("status", Sql::Text("error".into())), ("error", Sql::Text(e))],
     };
     let _ = tokio::task::spawn_blocking(move || { if let Some(db) = crate::writes::open(&cfg) { crate::orm::update(&db, "image_jobs", id, &fields); } }).await;
@@ -4292,7 +4337,7 @@ pub async fn image_job_cancel(cfg: std::sync::Arc<Config>, uri: Uri, headers: He
     if !crate::jobs::is_running("image_jobs", id) {
         return None;
     }
-    tokio::task::spawn_blocking(move || -> Option<Response<Body>> {
+    let resp = tokio::task::spawn_blocking(move || -> Option<Response<Body>> {
         let db = crate::writes::open(&cfg)?;
         let now = SystemTime::now().duration_since(UNIX_EPOCH).ok()?.as_secs();
         let p = crate::layout::build(&db, &cfg, "POST", &uri, &headers, now)?;
@@ -4308,7 +4353,22 @@ pub async fn image_job_cancel(cfg: std::sync::Arc<Config>, uri: Uri, headers: He
         use rusqlite::types::Value as Sql;
         crate::orm::update(&db, "image_jobs", id, &[("status", Sql::Text("cancelled".into())), ("error", Sql::Text("Cancelled by GM.".into()))])?;
         crate::edits::json_response(&json!({"ok": true}))
-    }).await.ok()?
+    }).await.ok()?;
+    if resp.is_some() {
+        stop_studio_render();
+    }
+    resp
+}
+
+/// A cancelled job stops its render on Studio too (the task here is dropped, but Studio keeps denoising and holds the GPU until it is told to stop).
+fn stop_studio_render() {
+    tokio::spawn(async {
+        let Some(cfg) = crate::jobs::cfg() else { return };
+        let b = tokio::task::spawn_blocking(move || crate::writes::open(&cfg).and_then(|db| backend(&db))).await.ok().flatten();
+        if let Some(b) = b {
+            let _ = studio(&b, "POST", "/api/inference/images/generate/cancel", Some(&json!({}))).await;
+        }
+    });
 }
 
 // ── AI video generation on Unsloth Studio (POST /api/video-jobs/start; app/video_jobs.py) ──

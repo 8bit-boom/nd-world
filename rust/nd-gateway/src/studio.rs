@@ -141,6 +141,34 @@ fn failure_response(f: Failure) -> Option<Response<Body>> {
     StatusCode::from_u16(f.status).ok().map(|s| crate::ai_more::detail(s, &f.msg))
 }
 
+/// Studio's generate-progress as the image page reads it: percent, step, ETA, phase and the live preview (a data URL).
+fn image_progress(st: Option<Value>) -> Value {
+    let Some(v) = st.filter(|v| v.get("active").and_then(Value::as_bool).unwrap_or(false)) else {
+        return json!({"active": false, "percent": 0.0, "current_percent": 0.0, "preview": ""});
+    };
+    let pct = (v.get("fraction").and_then(Value::as_f64).unwrap_or(0.0).clamp(0.0, 1.0) * 100.0 * 10.0).round() / 10.0;
+    json!({"active": true, "percent": pct, "current_percent": pct, "step": v.get("step"), "total_steps": v.get("total_steps"), "eta_seconds": v.get("eta_seconds"),
+        "phase": v.get("phase"), "message": v.get("message"), "preview": v.get("preview").and_then(Value::as_str).unwrap_or("")})
+}
+
+/// The loaded model's own samplers and noise schedules (status `samplers`: {id, label, schedule_types}); "default" keeps the model's shipped scheduler.
+fn image_samplers(st: Option<Value>) -> Value {
+    let list = st.as_ref().and_then(|v| v.get("samplers")).and_then(Value::as_array).cloned().unwrap_or_default();
+    let mut samplers: Vec<Value> = vec![json!("default")];
+    let mut schedulers: Vec<Value> = vec![json!("automatic")];
+    for s in &list {
+        if let Some(id) = s.get("id").and_then(Value::as_str).filter(|i| *i != "default") {
+            samplers.push(json!(id));
+        }
+        for t in s.get("schedule_types").and_then(Value::as_array).into_iter().flatten() {
+            if t.as_str().is_some_and(|t| t != "automatic") && !schedulers.contains(t) {
+                schedulers.push(t.clone());
+            }
+        }
+    }
+    json!({"samplers": samplers, "schedulers": schedulers, "from": "studio", "choice": list.len() > 0})
+}
+
 fn ok(v: &Value) -> Option<Response<Body>> {
     crate::edits::json_response(v)
 }
@@ -164,11 +192,17 @@ pub async fn route(cfg: Arc<Config>, uri: Uri, headers: HeaderMap) -> Option<Res
     if let Some(token) = uri.path().strip_prefix("/api/ai/unsloth/check/") {
         return if crate::config::python_free() { poll_check(&cfg, &uri, &headers, token).await } else { None };
     }
-    let path = if uri.path() == "/api/ai/imagegen/models" { "imagegen-models".to_string() } else { uri.path().strip_prefix("/api/ai/unsloth/")?.to_string() };
+    let path = match uri.path() {
+        "/api/ai/imagegen/models" => "imagegen-models".to_string(),
+        // with Studio as the image backend the page's progress bar and sampler lists come from Studio itself
+        "/api/ai/imagegen/progress" => "imagegen-progress".to_string(),
+        "/api/ai/imagegen/samplers-schedulers" => "imagegen-samplers".to_string(),
+        p => p.strip_prefix("/api/ai/unsloth/")?.to_string(),
+    };
     if !matches!(
         path.as_str(),
         "models" | "image/status" | "image/load-progress" | "auto-switch" | "status" | "context-overrides" | "audio-models" | "version" | "probe"
-            | "hub/download-progress" | "gguf-variants" | "key-check" | "auth-status" | "imagegen-models"
+            | "hub/download-progress" | "gguf-variants" | "key-check" | "auth-status" | "imagegen-models" | "imagegen-progress" | "imagegen-samplers"
     ) {
         return None;
     }
@@ -239,6 +273,16 @@ pub async fn route(cfg: Arc<Config>, uri: Uri, headers: HeaderMap) -> Option<Res
                 return None; // Studio is not the image backend: apis.rs answers
             }
             image_models(b, &default).await
+        }
+        "imagegen-progress" | "imagegen-samplers" => {
+            if effective_key.is_empty() || std::env::var("UNSLOTH_IMAGE_MODEL").unwrap_or_default().is_empty() {
+                return None; // Studio is not the image backend: apis.rs answers
+            }
+            if path == "imagegen-progress" {
+                ok(&image_progress(get(b, "/api/inference/images/generate-progress", &[]).await.ok()))
+            } else {
+                ok(&image_samplers(get(b, "/api/inference/images/status", &[]).await.ok()))
+            }
         }
         "models" => models(b).await,
         "image/status" => passthrough(b, "/api/inference/images/status", &[]).await,

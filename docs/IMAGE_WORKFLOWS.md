@@ -17,3 +17,10 @@ and reach Studio's `/api/inference/images/generate` as its own fields. The loade
 A result card's **→ Use as source…** sends a picture to any of them. The pictures travel as data URLs (or `/uploads/…` paths); the server turns them into PNG.
 Job parameters added: `mode`, `mask_image`, `reference_images` (one per line), `mask_blur`, `inpaint_only_masked`, `inpaint_padding`, `extend_top/right/bottom/left`.
 Code: `imagegen_studio` in `rust/nd-gateway/src/ai.rs`, the page side in `static/js/ai-chat-image-modes.js`, tests `tests/imagegen_modes.rs` and `tests/imagegen_hires.rs`.
+
+## Other Studio features on the tab
+* **Sampler, noise schedule, CLIP skip, CFG rescale, variation seed:** sent only where the loaded model has the control (Studio's status `samplers` / `sd_controls`); the sampler and schedule lists on the page come from Studio (`GET /api/ai/imagegen/samplers-schedulers`, first entry "default" = the model's shipped scheduler) and the controls the model lacks are hidden.
+* **Live progress:** `GET /api/ai/imagegen/progress` is Studio's generate-progress: percent, step, time left, phase and the live latent preview.
+* **Cancel:** cancelling a job also tells Studio to stop rendering (`POST /api/inference/images/generate/cancel`), so the GPU is freed.
+* **Per-picture details:** each job keeps, per picture, the seed Studio really used, the render time and the size (`meta` on the job); a result card shows them and **♻ Reuse seed** puts the seed back in the Seed box.
+* **Detailer (fix faces / hands) and the prompt upsampler (FLUX.3):** `detailer_targets` (+ `detailer_denoise`) and `enhance_prompt` (`on` / `off`) in any mode; the detailer needs a model with inpaint and Studio's SAM 3 download.

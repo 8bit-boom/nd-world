@@ -268,7 +268,7 @@ function _igBuildBody(prompt) {
 
 // Renders one result card per url into `grid` — shared by the direct
 // generate flow and a finished background job, so both look identical.
-function _igRenderResultCards(urls, body, grid) {
+function _igRenderResultCards(urls, body, grid, metas) {
   urls.forEach((url, i) => {
     const card = document.createElement('div');
     card.className = 'ig-result-card';
@@ -319,9 +319,19 @@ function _igRenderResultCards(urls, body, grid) {
     meta.textContent = [
       (body.prompt || '').slice(0, 80) + ((body.prompt || '').length > 80 ? '…' : ''),
       'model: ' + (body.model || '(backend default)'),
-      'cfg: ' + body.cfg, 'steps: ' + body.steps, 'seed: ' + body.seed,
-    ].join(' · ');
+      'cfg: ' + body.cfg, 'steps: ' + body.steps, 'seed: ' + ((metas && metas[i] && metas[i].seed != null) ? metas[i].seed : body.seed),
+      (metas && metas[i] && metas[i].seconds) ? Math.round(metas[i].seconds * 10) / 10 + ' s' : '',
+      (metas && metas[i] && metas[i].width) ? metas[i].width + '×' + metas[i].height : '',
+    ].filter(Boolean).join(' · ');
     card.appendChild(meta);
+    // the seed Studio really used: set it again to get the same picture back (or a close variation with the same prompt)
+    if (metas && metas[i] && metas[i].seed != null) {
+      const seedBtn = document.createElement('button');
+      seedBtn.textContent = '♻ Reuse seed';
+      seedBtn.title = 'Put seed ' + metas[i].seed + ' in the Seed box';
+      seedBtn.onclick = () => { const s = document.getElementById('ig-seed'); if (s) { s.value = metas[i].seed; s.dispatchEvent(new Event('input', { bubbles: true })); } seedBtn.textContent = '✓ Seed set'; };
+      actions.appendChild(seedBtn);
+    }
     card.appendChild(actions);
     grid.appendChild(card);
   });
@@ -433,7 +443,7 @@ async function igGenerate() {
       if (job.status === 'done' && (job.urls || []).length) {
         igSaveToHistory(job.urls, body);
         _igLastUrls = job.urls;
-        _igRenderResultCards(job.urls, body, grid);
+        _igRenderResultCards(job.urls, body, grid, job.meta);
         results.style.display = 'block';
         return;
       }
@@ -561,7 +571,7 @@ function _igRenderJobs(progress) {
         const results = document.getElementById('ig-results');
         const grid = document.getElementById('ig-results-grid');
         _igLastUrls = job.urls;
-        _igRenderResultCards(job.urls, { prompt: job.prompt }, grid);
+        _igRenderResultCards(job.urls, { prompt: job.prompt }, grid, job.meta);
         results.style.display = 'block';
       };
       row.appendChild(btn);
@@ -1201,13 +1211,16 @@ async function igLoadSamplersSchedulers() {
     const samSel = document.getElementById('ig-sampler');
     const schSel = document.getElementById('ig-scheduler');
     if (d.samplers && d.samplers.length) {
-      const cur = samSel.value || 'euler';
+      const cur = d.from === 'studio' ? 'default' : (samSel.value || 'euler');   // Studio's own list: "default" keeps the model's shipped scheduler
+      samSel.disabled = d.from === 'studio' && d.choice === false;
+      samSel.title = samSel.disabled ? 'This model has no sampler choice' : '';
       samSel.innerHTML = d.samplers.map(s =>
         `<option value="${s}"${s === cur ? ' selected' : ''}>${s}</option>`
       ).join('');
     }
     if (d.schedulers && d.schedulers.length) {
-      const cur = schSel.value || 'normal';
+      const cur = d.from === 'studio' ? 'automatic' : (schSel.value || 'normal');
+      schSel.disabled = d.from === 'studio' && d.choice === false;
       schSel.innerHTML = d.schedulers.map(s =>
         `<option value="${s}"${s === cur ? ' selected' : ''}>${s}</option>`
       ).join('');
@@ -1351,11 +1364,18 @@ async function igPollProgress() {
     if (d.active) {
       const pct = Math.round(d.percent || 0);
       if (bar) bar.style.width = pct + '%';
-      if (txt) txt.textContent = `${pct}%`;
+      if (txt) {
+        // Studio also says the step, the time left and the phase (enhancing the prompt, denoising, decoding)
+        const bits = [pct + '%'];
+        if (d.total_steps) bits.push('step ' + (d.step || 0) + '/' + d.total_steps);
+        if (d.eta_seconds != null && d.eta_seconds > 0) bits.push('~' + Math.round(d.eta_seconds) + ' s left');
+        if (d.phase && d.phase !== 'denoise') bits.push(d.phase);
+        txt.textContent = bits.join(' · ');
+      }
     }
     if (d.preview) {
       const thumb = document.getElementById('ig-preview-thumb');
-      if (thumb) { thumb.src = 'data:image/png;base64,' + d.preview; thumb.style.display = 'block'; }
+      if (thumb) { thumb.src = d.preview.startsWith('data:') ? d.preview : 'data:image/png;base64,' + d.preview; thumb.style.display = 'block'; }
     }
   } catch(e) {}
 }

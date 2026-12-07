@@ -2873,6 +2873,8 @@ fn image_job_dict(j: &Map<String, Value>) -> Option<Value> {
         "status": j.get("status").cloned().unwrap_or(Value::Null),
         "error": j.get("error").cloned().unwrap_or(Value::Null),
         "urls": urls,
+        // per picture: the seed Studio really used, the render time, the size (kept with the job's parameters)
+        "meta": j.get("params_json").and_then(|v| v.as_str()).and_then(|t| serde_json::from_str::<Value>(t).ok()).and_then(|p| p.get("result_meta").cloned()).unwrap_or(json!([])),
         "created_at": iso("created_at"),
         "updated_at": iso("updated_at"),
     }))

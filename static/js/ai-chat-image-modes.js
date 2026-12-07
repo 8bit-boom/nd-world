@@ -62,8 +62,20 @@
       const d = await r.json();
       st.caps = d.status && typeof d.status === "object" ? d.status : d;
     } catch (e) { /* the bar still works: Studio refuses what the model cannot do, with its reason */ }
+    gateControls();
+    drawExtras();
     drawBar();
     if (st.mode === "upscale" || st.mode === "edit" || st.mode === "reference") drawPanel();
+  }
+  // The page's own controls that only some models have (SDXL: CLIP skip, CFG rescale, variation seed): hidden, with a note, when the loaded model says it has none
+  function gateControls() {
+    if (!st.caps) return;
+    const sd = st.caps.sd_controls;
+    const hide = (id, why) => { const n = document.getElementById(id); const f = n && (n.closest(".ig-field") || n.parentElement); if (f) { f.style.display = sd ? "" : "none"; f.title = sd ? "" : why; } };
+    hide("ig-clipskip", "The loaded model has no CLIP skip");
+    hide("ig-cfgrescale", "The loaded model has no CFG rescale");
+    hide("ig-variation-seed", "The loaded model has no variation seed");
+    const vs = document.getElementById("ig-variation-strength-row"); if (vs && !sd) vs.style.display = "none";
   }
   const supported = (m) => { const wf = st.caps && Array.isArray(st.caps.workflows) ? st.caps.workflows : []; return m === "create" || !wf.length || wf.includes(NEEDS[m]); };
   const maxRefs = () => Math.max(1, Math.min(9, ((st.caps && st.caps.conditioning && st.caps.conditioning.max_condition_images) || 5) - 1));
@@ -77,6 +89,28 @@
       b.onclick = () => setMode(id);
       host.appendChild(b);
     });
+  }
+  // Studio's extras that work in every mode: the detailer (fix faces / hands after the picture is made) and the prompt upsampler (FLUX.3)
+  const ext = { detailer: false, targets: "face", denoise: 0.5, enhance: "" };
+  function extras() { return ext; }
+  function drawExtras() {
+    let box = document.getElementById("ig-mode-extras");
+    if (!box) { box = el("div", "ig-mp-row"); box.id = "ig-mode-extras"; box.style.margin = ".1rem 0 .4rem"; host.parentNode.insertBefore(box, panel.nextSibling); }
+    box.replaceChildren();
+    const dl = el("label", ""); const dc = el("input"); dc.type = "checkbox"; dc.checked = ext.detailer; dc.onchange = () => { ext.detailer = dc.checked; drawExtras(); };
+    dl.append(dc, document.createTextNode(" Fix faces / hands after (detailer)")); dl.title = "Studio finds the faces (or whatever you name) and redraws each one in detail. Needs a model with inpaint and Studio's SAM 3 download.";
+    box.appendChild(dl);
+    if (ext.detailer) {
+      const t = el("input"); t.type = "text"; t.value = ext.targets; t.maxLength = 120; t.style.width = "9rem"; t.title = "What to fix: face, hand, or several: face, hand:2"; t.oninput = () => { ext.targets = t.value || "face"; };
+      const d = el("input"); d.type = "number"; d.min = 0.05; d.max = 1; d.step = 0.05; d.value = ext.denoise; d.title = "How much the fixed parts change"; d.oninput = () => { ext.denoise = +d.value || 0.5; };
+      box.append(t, el("span", "", "strength"), d);
+    }
+    if (st.caps && st.caps.supports_prompt_upsampler) {
+      const sel = el("select", "ig-select"); sel.style.width = "auto"; sel.title = "FLUX.3 can rewrite your prompt into a richer one before drawing";
+      [["", "Prompt upsampler: model default"], ["on", "Prompt upsampler: on"], ["off", "Prompt upsampler: off"]].forEach(([v, l]) => { const o = el("option", "", l); o.value = v; sel.appendChild(o); });
+      sel.value = ext.enhance; sel.onchange = () => { ext.enhance = sel.value; };
+      box.appendChild(sel);
+    }
   }
   function setMode(m) {
     st.mode = m; panel.classList.toggle("on", m !== "create"); drawBar(); drawPanel();
@@ -274,6 +308,7 @@
   const baseBuild = _igBuildBody;
   _igBuildBody = function (prompt) {
     const b = baseBuild(prompt);
+    const ex = extras(); if (ex.detailer) { b.detailer_targets = ex.targets; b.detailer_denoise = ex.denoise; } if (ex.enhance) b.enhance_prompt = ex.enhance;
     if (st.mode === "create") {
       // plain Create is text-to-image; the older "Img2Img / Variation" section still works while it is open (the server reads a source picture without a mode as Transform)
       const old = document.getElementById("ig-i2i-section");
@@ -324,7 +359,7 @@
     setTimeout(() => document.addEventListener("click", function off(e) { if (!menu.contains(e.target)) { menu.remove(); document.removeEventListener("click", off); } }), 0);
   };
 
-  drawBar();
+  drawBar(); drawExtras();
   let saved = "create"; try { saved = localStorage.getItem("nd_ig_mode") || "create"; } catch (e) { /* ok */ }
   if (MODES.some((m) => m[0] === saved) && saved !== "create") { setMode(saved); } else setMode("create");
   if (_igInitImageB64) loadImage(_igInitImageB64).then((i) => { st.img = i; if (st.mode !== "create") drawPanel(); }).catch(() => {});
