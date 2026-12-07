@@ -119,3 +119,5 @@ a.wb-cite[href]:hover{background:var(--bg3)}
 .wb-quick-list { margin-top: .4rem; max-height: 50vh; overflow: auto; }
 .wb-quick-row { padding: .45rem .6rem; border-radius: 4px; cursor: pointer; font-size: .86rem; }
 .wb-quick-row.on, .wb-quick-row:hover { background: var(--bg3); color: var(--neon); }
+.wb-chat-compose.wb-drop{outline:2px dashed var(--neon);outline-offset:3px;border-radius:6px}
+#wb-chat-attach-list{margin-bottom:.2rem}

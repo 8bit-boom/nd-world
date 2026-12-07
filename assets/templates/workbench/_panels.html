@@ -20,8 +20,11 @@
       </div>
       <div id="wb-chat-log" class="wb-chat-log" aria-live="polite"></div>
       <div id="wb-chat-note" class="wb-chat-note"></div>
-      <div class="wb-chat-compose">
-        <textarea id="wb-chat-input" rows="3" class="wb-input" placeholder="Ask about your world… (Enter to send, Shift+Enter for a new line)"></textarea>
+      <div id="wb-chat-attach-list" class="ai-attach-list" style="display:none;flex-wrap:wrap;gap:.3rem;margin-top:.4rem"></div>
+      <div class="wb-chat-compose" id="wb-chat-compose">
+        <button type="button" class="new-chat-btn" id="wb-chat-attach" title="Attach pictures, audio (transcribed) or documents: or paste / drop them here" aria-label="Attach files" style="margin:0">📎</button>
+        <input type="file" id="wb-chat-file" multiple accept="image/*,audio/*,.txt,.md,.markdown,.pdf,.wav,.mp3,.m4a,.ogg,.flac" style="display:none">
+        <textarea id="wb-chat-input" rows="3" class="wb-input" placeholder="Ask about your world… (Enter to send, Shift+Enter for a new line; paste or drop pictures and audio)"></textarea>
         <button type="button" class="save-chat-btn" id="wb-chat-send" style="margin:0">Send</button>
       </div>
       <div class="wb-chat-foot">Answers use the passages of this project's sources that best match your question (Sources tab: the whole world is in by default) and cite them as [S1], [S2].</div>

@@ -79,6 +79,61 @@
   }
   if (typeof renderProjectSources === 'function') { const o = renderProjectSources; window.renderProjectSources = renderProjectSources = function () { o.apply(this, arguments); decorateSources(); }; }
 
+  // ── media as sources: a picture is described by the model, audio is transcribed; the text is kept as a project file the AI can search ──
+  async function describeImage(att, name) {
+    const res = await fetch('/api/ai/stream', { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ messages: [{ role: 'user', content: 'Describe this picture for a game master\'s world notes: what it shows (people, creatures, places, objects, text, mood, style) and anything a GM could reuse. Plain prose, no preamble.', attachments: [att] }], system: 'You write careful, factual picture descriptions for tabletop world notes. Describe only what is visible; say when something is unclear.', model: '', surface: 'chat', think: false }) });
+    if (!res.ok) throw new Error('The AI answered ' + res.status);
+    const reader = res.body.getReader(), dec = new TextDecoder();
+    let buf = '', out = '';
+    for (;;) {
+      const { done, value } = await reader.read(); if (done) break;
+      buf += dec.decode(value, { stream: true }); const parts = buf.split('\n\n'); buf = parts.pop();
+      for (const part of parts) { if (!part.startsWith('data: ')) continue; try { const o = JSON.parse(part.slice(6)); if (typeof o.error === 'string') throw new Error(o.error); if (typeof o.token === 'string') out += o.token; } catch (e) { if (e.message && !/JSON/.test(e.message)) throw e; } }
+    }
+    out = out.replace(/<think>[\s\S]*?<\/think>/g, '').trim();
+    if (!out) throw new Error('the model returned no description (does it see pictures?)');
+    return out;
+  }
+  async function addMediaSource(file, say) {
+    const pid = project() && project().id; if (!pid) return;
+    say('⬆ ' + file.name + ' …');
+    const att = await ndChunkedUpload(file, { directUrl: '/api/ai/attachments/upload', chunkUrl: '/api/ai/attachments/upload/chunk', completeUrl: '/api/ai/attachments/upload/complete' });
+    let text = '';
+    if (att.kind === 'image') { say('👁 ' + file.name + ': describing the picture…'); text = await describeImage({ kind: att.kind, url: att.url, name: file.name, text: '' }, file.name); }
+    else if (att.kind === 'audio') { text = (att.text || '').trim(); if (!text) throw new Error('no transcript (audio needs Studio speech-to-text)'); }
+    else text = (att.text || '').trim();
+    if (!text) throw new Error('nothing readable in it');
+    const base = file.name.replace(/\.[^.]+$/, '');
+    const md = '# ' + base + '\n\nMedia (' + att.kind + '): ' + att.url + '\n\n' + (att.kind === 'image' ? 'Description by the AI:\n\n' : att.kind === 'audio' ? 'Transcript:\n\n' : '') + text + '\n';
+    const fd = new FormData(); fd.append('file', new Blob([md], { type: 'text/markdown' }), base + ' (' + att.kind + ').md');
+    const r = await fetch('/api/ai/projects/' + pid + '/files', { method: 'POST', credentials: 'same-origin', body: fd });
+    const d = await r.json().catch(() => ({}));
+    if (!r.ok) throw new Error(d.detail || 'could not add it to the project');
+    say('✓ ' + file.name + ' added (' + text.length + ' characters of ' + (att.kind === 'image' ? 'description' : 'text') + ')');
+  }
+  function addMediaButton() {
+    const ed = $('project-source-editor'); if (!ed || $('wb-media-add')) return;
+    const row = el('div', 'wb-src-bar'); row.id = 'wb-media-add';
+    const btn = el('button', 'new-chat-btn', '🎞 Add pictures / audio as sources…'); btn.type = 'button'; btn.style.margin = '0';
+    btn.title = 'A picture is described by the AI and audio is transcribed; the text becomes searchable project material, with a link to the original';
+    const inp = el('input'); inp.type = 'file'; inp.multiple = true; inp.accept = 'image/*,audio/*,.pdf,.txt,.md'; inp.style.display = 'none';
+    const status = el('span', 'wb-src-info', '');
+    btn.onclick = () => inp.click();
+    const run = async (files) => {
+      btn.disabled = true;
+      for (const f of Array.from(files)) { try { await addMediaSource(f, (t) => { status.textContent = t; }); } catch (e) { status.textContent = '⚠ ' + f.name + ': ' + e.message; await new Promise((r) => setTimeout(r, 1800)); } }
+      btn.disabled = false;
+      if (typeof loadProjectSources === 'function' && project()) loadProjectSources(project().id);
+    };
+    inp.onchange = () => { run(inp.files); inp.value = ''; };
+    ed.addEventListener('dragover', (e) => { if (e.dataTransfer && Array.from(e.dataTransfer.types || []).includes('Files')) e.preventDefault(); });
+    ed.addEventListener('drop', (e) => { const fs = Array.from((e.dataTransfer && e.dataTransfer.files) || []); if (fs.length) { e.preventDefault(); run(fs); } });
+    row.append(btn, inp, status);
+    const list = $('project-source-list'); if (list) list.parentNode.insertBefore(row, list);
+  }
+  addMediaButton();
+
   // ── jobs: run again, at any Think level ──
   function rerunBar(job) {
     const res = job.result || {};

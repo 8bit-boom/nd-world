@@ -700,3 +700,22 @@ async fn projects_duplicate_chats_search_and_thinking_can_be_preserved() {
     let req = r.seen.lock().unwrap().last().cloned().unwrap();
     assert!(req["chat_template_kwargs"].get("preserve_thinking").is_none(), "{req}");
 }
+
+#[tokio::test]
+async fn a_saved_chat_keeps_what_was_attached_to_a_question() {
+    let r = rig("attach", vec![]).await;
+    let (s, saved) = r.call("POST", "/api/ai/projects/11/chats", json!({"messages": [
+        {"role": "user", "content": "What is this?", "attachments": [
+            {"kind": "image", "url": "/uploads/ai_attachments/a.png", "name": "a.png", "text": ""},
+            {"kind": "audio", "url": "/uploads/ai_attachments/b.wav", "name": "b.wav", "text": "the guard said the gate opens at dawn"},
+            {"kind": "image", "url": "https://evil.test/x.png", "name": "x.png"},
+            {"kind": "exe", "url": "/uploads/ai_attachments/c.exe", "name": "c.exe"}]},
+        {"role": "assistant", "content": "A picture and a recording."}]})).await;
+    assert_eq!(s, StatusCode::OK, "{saved}");
+    let id = saved["id"].as_i64().unwrap();
+    let (_, chat) = r.call("GET", &format!("/api/ai/projects/11/chats/{id}"), Value::Null).await;
+    let atts = chat["messages"][0]["attachments"].as_array().unwrap();
+    assert_eq!(atts.len(), 2, "only our own pictures, audio and documents are kept: {chat}");
+    assert_eq!((atts[0]["kind"].as_str(), atts[1]["text"].as_str()), (Some("image"), Some("the guard said the gate opens at dawn")), "{chat}");
+    assert!(chat["messages"][1].get("attachments").is_none());
+}

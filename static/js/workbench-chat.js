@@ -71,6 +71,7 @@
     body.className = "wb-msg-body";
     if (m.role === "assistant") body.innerHTML = md(m.content, m.citations); else body.textContent = m.content;
     wrap.appendChild(body);
+    if (m.role === "user" && m.attachments && m.attachments.length && typeof ndAiRenderAttachmentChips === "function") wrap.appendChild(ndAiRenderAttachmentChips(m.attachments));
     if (m.role === "assistant") {
       if (m.ms) {
         const meta = document.createElement("div"); meta.className = "wb-msg-meta";
@@ -161,7 +162,7 @@
     chatId = cid || null; messages = [];
     if (cid) {
       const r = await json("GET", API(pid, "/chats/" + cid));
-      if (r.ok) messages = (r.data.messages || []).map((m) => ({ role: m.role, content: m.content, citations: m.citations || [], notes: m.notes, think: m.think, ms: m.ms }));
+      if (r.ok) messages = (r.data.messages || []).map((m) => ({ role: m.role, content: m.content, citations: m.citations || [], notes: m.notes, think: m.think, ms: m.ms, attachments: m.attachments }));
     }
     render();
   }
@@ -197,8 +198,11 @@
   async function send() {
     if (busy) { if (controller) controller.abort(); return; }
     const input = $("wb-chat-input");
-    const text = input.value.trim();
-    if (!text || !pid) return;
+    let text = input.value.trim();
+    if (!pid) return;
+    if (attach && attach.hasPending()) { const n = $("wb-chat-note"); if (n) n.textContent = "Wait for the upload to finish…"; return; }
+    if (!text && !(attach && attach.hasAny())) return;
+    if (!text) text = "Look at what I attached and tell me what matters for this world.";
     input.value = "";
     return ask(text);
   }
@@ -246,7 +250,8 @@
   }
   const EVIDENCE_BY_LEVEL = { off: 6, low: 8, medium: 12, high: 16 };
   async function ask(text) {
-    messages.push({ role: "user", content: text });
+    const atts = attach ? attach.take() : [];
+    messages.push(atts.length ? { role: "user", content: text, attachments: atts } : { role: "user", content: text });
     const live = { role: "assistant", content: "", citations: [], think: wbThink() };
     messages.push(live);
     render();
@@ -260,12 +265,15 @@
     let streamError = "";
     try {
       // the passages for this question (and the one before it: a follow-up like "and his brother?" has no names)
-      const prevUser = messages.filter((m) => m.role === "user").slice(-2).map((m) => m.content).join(" ");
+      // (what was attached counts too: a transcript or a document says what to look for in the sources)
+      const prevUser = messages.filter((m) => m.role === "user").slice(-2).map((m) => m.content + " " + (m.attachments || []).map((a) => a.name + " " + String(a.text || "").slice(0, 240)).join(" ")).join(" ");
       const ev = await json("POST", API(pid, "/evidence"), { query: prevUser.slice(0, 600), limit: EVIDENCE_BY_LEVEL[wbThinkTier(wbThink())] || 8 });
       const cites = ((ev.data && ev.data.citations) || []).map((c) => ({ id: c.id, title: c.title, kind: c.kind, ref: c.ref, excerpt: c.excerpt || "", url: urlFor(c) }));
       live.citations = cites;
       note.textContent = cites.length ? "Read " + cites.length + " passage" + (cites.length === 1 ? "" : "s") + ". Writing…" : "Nothing in the sources matched. Writing…";
-      const history = messages.slice(0, -1).slice(-HISTORY).map((m) => ({ role: m.role, content: m.content }));
+      // pictures and transcripts travel with the last few messages only (they are big)
+      const upto = messages.slice(0, -1).slice(-HISTORY);
+      const history = upto.map((m, i) => (m.attachments && m.attachments.length && i >= upto.length - 3) ? { role: m.role, content: m.content, attachments: m.attachments } : { role: m.role, content: m.content });
       let system = systemPrompt(cites);
       const notes = await workingNotes(system, history, controller.signal, note);
       if (notes) { live.notes = notes; system += "\n\nYOUR WORKING NOTES (your own analysis of this question; use what is sound and drop anything the evidence does not support):\n" + notes; note.textContent = "Writing…"; }
@@ -321,9 +329,21 @@
     const first = await loadList();
     await open(first);
   };
+  let attach = null;
   function init() {
     const input = $("wb-chat-input");
     if (!input) return;
+    // pictures, audio (transcribed by Studio) and documents: the same attachments the AI chat takes
+    if (typeof ndAiAttachments === "function") {
+      attach = ndAiAttachments($("wb-chat-attach-list"), null, null);
+      $("wb-chat-attach").onclick = () => $("wb-chat-file").click();
+      $("wb-chat-file").onchange = (e) => { attach.addFiles(e.target.files); e.target.value = ""; };
+      input.addEventListener("paste", (e) => { const fs = Array.from((e.clipboardData && e.clipboardData.files) || []); if (fs.length) { e.preventDefault(); attach.addFiles(fs); } });
+      const comp = $("wb-chat-compose");
+      ["dragenter", "dragover"].forEach((t) => comp.addEventListener(t, (e) => { if (e.dataTransfer && Array.from(e.dataTransfer.types || []).includes("Files")) { e.preventDefault(); comp.classList.add("wb-drop"); } }));
+      ["dragleave", "drop"].forEach((t) => comp.addEventListener(t, () => comp.classList.remove("wb-drop")));
+      comp.addEventListener("drop", (e) => { const fs = Array.from((e.dataTransfer && e.dataTransfer.files) || []); if (fs.length) { e.preventDefault(); attach.addFiles(fs); } });
+    }
     $("wb-chat-send").onclick = send;
     input.addEventListener("keydown", (e) => { if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); send(); } });
     let searchTimer = null;

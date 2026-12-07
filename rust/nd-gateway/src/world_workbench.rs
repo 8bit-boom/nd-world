@@ -2833,6 +2833,21 @@ fn blocking(
                 if let Some(c) = m.get("citations").filter(|c| c.is_array()) {
                     one["citations"] = c.clone();
                 }
+                // what was attached to a question (pictures, audio with its transcript, documents): kept so the chat can be reopened and continued
+                if role == "user" {
+                    if let Some(list) = m.get("attachments").and_then(Value::as_array) {
+                        let kept_att: Vec<Value> = list.iter().take(6).filter_map(|a| {
+                            let (kind, url) = (a.get("kind")?.as_str()?, a.get("url")?.as_str()?);
+                            if !["image", "audio", "document"].contains(&kind) || !url.starts_with("/uploads/") {
+                                return None;
+                            }
+                            Some(json!({"kind": kind, "url": url, "name": clean(a.get("name").and_then(Value::as_str).unwrap_or(""), 120), "text": clean(a.get("text").and_then(Value::as_str).unwrap_or(""), 20000)}))
+                        }).collect();
+                        if !kept_att.is_empty() {
+                            one["attachments"] = json!(kept_att);
+                        }
+                    }
+                }
                 // what the Think levels add to an answer: the working notes, the level, how long it took
                 if role == "assistant" {
                     if let Some(n) = m.get("notes").and_then(Value::as_str).filter(|n| !n.is_empty()) {
