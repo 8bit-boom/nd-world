@@ -225,9 +225,8 @@
         <small style="color:var(--text-dim);font-size:.75rem;display:block;margin-top:.2rem">
           Setting this switches AI chat, embeddings, image generation and speech-to-text to Unsloth Studio
           (see the <code>unsloth</code> service in docker-compose.yml). Create the key in
-          Studio → Settings → API. The key does not survive container recreation — after a
-          redeploy, create a new one and use <strong>Save &amp; verify key</strong>: Studio is asked
-          first, and a key it rejects does not replace the one that is saved.
+          Studio → Settings → API. Keys live in Studio's data folder (<code>/opt/unsloth-studio</code>): they survive a recreate only if that folder is on a persistent volume. If Studio rejects the key, use
+          <strong>Save &amp; verify key</strong>: Studio is asked first, and a key it rejects does not replace the one that is saved.
         </small>
       </div>
       <div class="form-group">
