@@ -42,3 +42,12 @@ Routes (GM): `POST /api/ai/imagegen/loras/upload/direct|chunk|complete`. Code: `
 - Settings → Studio → "What can Studio do?" (`GET /api/ai/unsloth/capabilities`) runs read-only GETs and reports chat, images, audio, video, fine-tuning
   and export as supported / forbidden / unsupported / unknown / unreachable, plus an API-schema fingerprint that changes when Studio updates.
 - Hires/upscale results record what really ran (`executed`: `img2img` or `local-resize`), and the Workbench's Effort levels are the loaded model's own.
+
+## Export to GGUF and advanced training settings
+
+- Settings → Studio → "Export a trained model to GGUF": `POST /api/ai/unsloth/export/start` loads the checkpoint in Studio's export worker, then exports
+  (pinned to that checkpoint with `expected_checkpoint`), `GET .../export/op?id=` follows it, `POST .../export/cancel` stops only that export's current
+  Studio operation. One export at a time; state is kept in memory (after an nd-world restart it shows "unknown", Studio's `/export/status` still tells).
+  Promoting the result is deliberately manual: load the .gguf from Studio's Models tab, test it, then choose it in Settings.
+- Export card → "Advanced training settings": epochs, batch size, learning rate, LoRA rank/alpha/dropout, context, accumulation, weight decay, warm-up,
+  save/early-stop, seed. Sent as `advanced` (JSON) and checked against Studio's own ranges (`train::apply_advanced`); unknown fields are refused by name.

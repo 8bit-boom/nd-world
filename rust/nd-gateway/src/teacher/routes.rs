@@ -226,6 +226,14 @@ pub async fn studio_train(cfg: Arc<Config>, uri: Uri, headers: HeaderMap, detect
         Ok(v) => reply(StatusCode::OK, v),
         Err(e) => detail(StatusCode::BAD_GATEWAY, &e),
     });
+    // the GM's advanced settings (a JSON object in the `advanced` query parameter), checked in `train::apply_advanced`
+    let adv: Value = match crate::pages::query_param(&uri, "advanced") {
+        None => Value::Null,
+        Some(a) => match serde_json::from_str(&a) { Ok(v) => v, Err(_) => return Some(no_store(detail(StatusCode::UNPROCESSABLE_ENTITY, "The advanced settings are not valid JSON."))) },
+    };
+    if action == "train" {
+        if let Err(e) = super::train::apply_advanced(&mut json!({"hyperparameters": {}}), &adv) { return Some(no_store(detail(StatusCode::UNPROCESSABLE_ENTITY, &e))); }
+    }
     match action {
         "job" => Some(answer(super::train::job(&base, &key, &id).await)),
         "jobs" => {
@@ -251,7 +259,7 @@ pub async fn studio_train(cfg: Arc<Config>, uri: Uri, headers: HeaderMap, detect
                 if st.repo.is_empty() {
                     return Some(no_store(detail(StatusCode::UNPROCESSABLE_ENTITY, "No model fits the chosen card; pick a larger one.")));
                 }
-                match super::train::start(&base, &key, &built, &slug, &st).await {
+                match super::train::start(&base, &key, &built, &slug, &st, &adv).await {
                     Ok(mut j) => { j["world"] = json!(slug); j["nd"] = json!({"model": st.model, "method": st.method, "context": st.max_seq_length, "rows": built.train.len(), "eval": built.eval.len()}); jobs.push(j) }
                     Err(e) => { jobs.push(json!({"world": slug, "error": e})); break }
                 }
@@ -269,7 +277,7 @@ pub async fn studio_train(cfg: Arc<Config>, uri: Uri, headers: HeaderMap, detect
             if st.repo.is_empty() {
                 return Some(no_store(detail(StatusCode::UNPROCESSABLE_ENTITY, "No model fits the chosen card; pick a larger one.")));
             }
-            let r = super::train::start(&base, &key, &built, &slug, &st).await.map(|mut j| {
+            let r = super::train::start(&base, &key, &built, &slug, &st, &adv).await.map(|mut j| {
                 j["nd"] = json!({"model": st.model, "method": st.method, "context": st.max_seq_length, "rows": built.train.len(), "eval": built.eval.len()});
                 j
             });

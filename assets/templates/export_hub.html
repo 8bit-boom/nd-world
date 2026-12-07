@@ -149,6 +149,24 @@
       <div id="studio-counts" style="margin-top:.4rem;font-size:.85rem;color:var(--text-dim)"></div>
       <div style="margin-top:.6rem"><a class="btn-primary" id="studio-download" href="#" download>Download for Unsloth Studio</a>
         <button type="button" class="btn-primary" id="studio-train" title="Sends the data and these settings to the Unsloth Studio set in Settings (needs its API key) and starts the training there">Train in Unsloth Studio now</button></div>
+      <details style="margin-top:.4rem"><summary style="cursor:pointer">Advanced training settings (optional)</summary>
+        <div style="font-size:.74rem;color:var(--text-dim);margin:.25rem 0">Empty = the card’s own choice for your GPU. Values outside what Studio accepts are refused before anything is uploaded; what the chosen model cannot do, Studio refuses itself.</div>
+        <div id="studio-adv" style="display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:.3rem">
+          <label>Epochs <input type="number" data-adv="n_epochs" min="1" max="50" class="input"></label>
+          <label>Batch size <input type="number" data-adv="batch_size" min="1" max="64" class="input"></label>
+          <label>Learning rate <input type="number" data-adv="learning_rate" step="any" min="0.000001" max="0.001" placeholder="e.g. 0.0002" class="input"></label>
+          <label>LoRA rank <input type="number" data-adv="lora_r" min="1" max="512" class="input"></label>
+          <label>LoRA alpha <input type="number" data-adv="lora_alpha" min="1" max="1024" class="input"></label>
+          <label>LoRA dropout <input type="number" data-adv="lora_dropout" step="0.01" min="0" max="0.5" class="input"></label>
+          <label>Context length <input type="number" data-adv="max_seq_length" min="128" max="32768" class="input"></label>
+          <label>Grad. accumulation <input type="number" data-adv="gradient_accumulation_steps" min="1" max="512" class="input"></label>
+          <label>Weight decay <input type="number" data-adv="weight_decay" step="0.001" min="0" max="1" class="input"></label>
+          <label>Warm-up steps <input type="number" data-adv="warmup_steps" min="0" class="input"></label>
+          <label>Save every N steps <input type="number" data-adv="save_steps" min="0" class="input"></label>
+          <label>Stop early after (evals) <input type="number" data-adv="early_stopping_patience" min="0" max="100" class="input"></label>
+          <label>Seed <input type="number" data-adv="seed" min="0" class="input"></label>
+        </div>
+      </details>
       <label style="display:block;margin-top:.3rem"><input type="checkbox" id="studio-perworld"> With several worlds ticked, <em>Train now</em> starts one model per world (instead of one model for all). Unsloth Studio queues them.</label>
       <div id="studio-job" style="display:none;margin-top:.5rem;font-size:.9rem">
         <div id="studio-jobline"></div>

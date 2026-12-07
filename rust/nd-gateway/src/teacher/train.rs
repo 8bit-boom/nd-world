@@ -68,6 +68,43 @@ pub fn job_body(st: &Settings, slug: &str, training_file: &str, validation_file:
     v
 }
 
+/// The GM's advanced settings (`advanced` = a JSON object) laid over the card's defaults. Only the fields below, each in a range Studio itself accepts; anything
+/// else is refused by name rather than passed on, so a typo cannot silently train with the wrong value. What Studio cannot do for the model it refuses itself.
+pub fn apply_advanced(body: &mut Value, adv: &Value) -> Result<(), String> {
+    let Some(o) = adv.as_object() else { return if adv.is_null() { Ok(()) } else { Err("advanced must be an object".into()) } };
+    const MODULES: [&str; 7] = ["q_proj", "k_proj", "v_proj", "o_proj", "gate_proj", "up_proj", "down_proj"];
+    let int = |v: &Value, k: &str, lo: i64, hi: i64| -> Result<i64, String> { v.as_i64().filter(|n| (lo..=hi).contains(n)).ok_or(format!("{k} must be a whole number {lo}..{hi}")) };
+    let num = |v: &Value, k: &str, lo: f64, hi: f64| -> Result<f64, String> { v.as_f64().filter(|n| *n >= lo && *n <= hi).ok_or(format!("{k} must be a number {lo}..{hi}")) };
+    let flag = |v: &Value, k: &str| -> Result<bool, String> { v.as_bool().ok_or(format!("{k} must be true or false")) };
+    for (k, v) in o {
+        if v.is_null() { continue; }
+        match k.as_str() {
+            "n_epochs" => body["hyperparameters"]["n_epochs"] = json!(int(v, k, 1, 50)?),
+            "batch_size" => body["hyperparameters"]["batch_size"] = json!(int(v, k, 1, 64)?),
+            "learning_rate" => body["hyperparameters"]["learning_rate_multiplier"] = json!(((num(v, k, 1e-6, 1e-3)? / BASE_LR) * 1000.0).round() / 1000.0),
+            "max_seq_length" => body[k] = json!(int(v, k, 128, 32768)?),
+            "gradient_accumulation_steps" => body[k] = json!(int(v, k, 1, 512)?),
+            "warmup_steps" | "save_steps" | "max_steps" => body[k] = json!(int(v, k, 0, 1_000_000)?),
+            "eval_steps" => body[k] = json!(num(v, k, 0.0, 1.0)?),
+            "early_stopping_patience" => body[k] = json!(int(v, k, 0, 100)?),
+            "lora_r" => body[k] = json!(int(v, k, 1, 512)?),
+            "lora_alpha" => body[k] = json!(int(v, k, 1, 1024)?),
+            "lora_dropout" => body[k] = json!(num(v, k, 0.0, 0.5)?),
+            "weight_decay" => body[k] = json!(num(v, k, 0.0, 1.0)?),
+            "seed" => body[k] = json!(int(v, k, 0, 2_147_483_647)?),
+            "packing" | "train_on_completions" | "load_in_4bit" | "finetune_vision_layers" | "finetune_language_layers" | "finetune_attention_modules" | "finetune_mlp_modules" => body[k] = json!(flag(v, k)?),
+            "gradient_checkpointing" => match v.as_str() { Some(t @ ("unsloth" | "true" | "false")) => body[k] = json!(t), _ => return Err("gradient_checkpointing must be unsloth, true or false".into()) },
+            "training_type" => match v.as_str() { Some(t @ ("LoRA/QLoRA" | "Full Finetuning" | "Continued Pretraining")) => body[k] = json!(t), _ => return Err("training_type must be LoRA/QLoRA, Full Finetuning or Continued Pretraining".into()) },
+            "target_modules" => {
+                let l: Option<Vec<&str>> = v.as_array().and_then(|a| a.iter().map(Value::as_str).collect());
+                match l { Some(l) if !l.is_empty() && l.iter().all(|m| MODULES.contains(m)) => body[k] = json!(l), _ => return Err(format!("target_modules must be a non-empty list of: {}", MODULES.join(", "))) }
+            }
+            other => return Err(format!("“{other}” is not an advanced setting nd-world passes on")),
+        }
+    }
+    Ok(())
+}
+
 /// A multipart/form-data body with a `purpose=fine-tune` field and one file.
 fn multipart(filename: &str, data: &[u8]) -> (String, Vec<u8>) {
     let boundary = "----ndworld7f3a9c".to_string();
@@ -163,11 +200,12 @@ pub fn studio_note(version: Option<&str>) -> Value {
 }
 
 /// Upload both files and start the job. The answer is Studio's job object, with `queued` shown as such when Studio is busy.
-pub async fn start(base: &str, key: &str, b: &Built, slug: &str, st: &Settings) -> Result<Value, String> {
+pub async fn start(base: &str, key: &str, b: &Built, slug: &str, st: &Settings, adv: &Value) -> Result<Value, String> {
     let caps = capabilities(base, key).await?;
     let train = upload(base, key, "train.jsonl", &b.train).await?;
     let eval = if b.eval.is_empty() { None } else { Some(upload(base, key, "eval.jsonl", &b.eval).await?) };
-    let body = job_body(st, slug, &train, eval.as_deref());
+    let mut body = job_body(st, slug, &train, eval.as_deref());
+    apply_advanced(&mut body, adv)?;
     let (s, r) = call("POST", &format!("{base}/v1/fine_tuning/jobs"), key, Some("application/json"), body.to_string().into_bytes(), 120).await?;
     if s != 200 {
         return Err(format!("Studio did not start the job: {}", problem(s, &r)));
@@ -290,6 +328,19 @@ mod tests {
         assert_eq!(j["finetune_vision_layers"], false);
         assert_eq!(j["validation_file"], "file-b");
         assert!(job_body(&st(), "w", "file-a", None).get("validation_file").is_none());
+    }
+
+    #[test]
+    fn advanced_settings_override_the_card_inside_studios_ranges_and_nothing_else() {
+        let mut j = job_body(&st(), "w", "f", None);
+        apply_advanced(&mut j, &json!({"lora_r": 64, "lora_alpha": 128, "learning_rate": 1e-4, "n_epochs": 3, "gradient_checkpointing": "false", "target_modules": ["q_proj", "v_proj"], "packing": true})).unwrap();
+        assert_eq!((j["lora_r"].as_i64(), j["lora_alpha"].as_i64(), j["hyperparameters"]["n_epochs"].as_i64(), j["packing"].as_bool()), (Some(64), Some(128), Some(3), Some(true)));
+        assert_eq!(j["hyperparameters"]["learning_rate_multiplier"], 0.5);
+        assert_eq!(j["target_modules"], json!(["q_proj", "v_proj"]));
+        for bad in [json!({"lora_r": 0}), json!({"learning_rate": 0.5}), json!({"target_modules": ["evil"]}), json!({"hf_token": "x"}), json!({"gradient_checkpointing": "maybe"}), json!(["x"])] {
+            assert!(apply_advanced(&mut job_body(&st(), "w", "f", None), &bad).is_err(), "{bad}");
+        }
+        assert!(apply_advanced(&mut j, &Value::Null).is_ok());
     }
 
     #[test]

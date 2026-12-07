@@ -92,12 +92,18 @@
     if (!jobId) return;
     api('GET', '/export/unsloth-studio/job?id=' + encodeURIComponent(jobId)).then(showJob).catch(function (e) { $('studio-jobline').textContent = 'Studio: ' + e.message; });
   }
+  // the advanced settings that were filled in, as the JSON the server checks (empty fields stay the card's choice)
+  function advancedParam() {
+    var o = {};
+    [].slice.call(document.querySelectorAll('#studio-adv [data-adv]')).forEach(function (i) { if (i.value !== '') o[i.getAttribute('data-adv')] = Number(i.value); });
+    return Object.keys(o).length ? '&advanced=' + encodeURIComponent(JSON.stringify(o)) : '';
+  }
   $('studio-train').addEventListener('click', function () {
     var b = $('studio-train');
     b.disabled = true;
     $('studio-job').style.display = '';
     $('studio-jobline').textContent = 'Sending the data to Unsloth Studio …';
-    api('POST', '/export/unsloth-studio/train?' + query() + ($('studio-perworld').checked ? '&per_world=1' : '')).then(function (j) {
+    api('POST', '/export/unsloth-studio/train?' + query() + ($('studio-perworld').checked ? '&per_world=1' : '') + advancedParam()).then(function (j) {
       if (j.jobs) {
         var started = j.jobs.filter(function (x) { return x.id; }), failed = j.jobs.filter(function (x) { return x.error; });
         $('studio-jobline').textContent = 'Started ' + started.length + ' job' + (started.length === 1 ? '' : 's') + ' in Unsloth Studio (' + started.map(function (x) { return x.world; }).join(', ') + ')' + (failed.length ? ' · not started: ' + failed.map(function (x) { return x.world + ' (' + x.error + ')'; }).join('; ') : '') + '. Following the first one.';
