@@ -364,7 +364,7 @@ function wbThinkDraw() {
     seg.appendChild(b);
   });
   const sel = document.getElementById('project-think-input');
-  if (sel) { const cur = sel.value; sel.replaceChildren(); _wbLevels.forEach((l) => { const o = document.createElement('option'); o.value = l; o.textContent = 'Default think: ' + l; sel.appendChild(o); }); sel.value = _wbLevels.includes(cur) ? cur : 'off'; }
+  if (sel) { const cur = sel.value; sel.replaceChildren(); _wbLevels.forEach((l) => { const o = document.createElement('option'); o.value = l; o.textContent = 'Default effort: ' + l; sel.appendChild(o); }); sel.value = _wbLevels.includes(cur) ? cur : 'off'; }
 }
 function wbThinkSet(level, remember) {
   if (!_wbLevels.includes(level)) level = 'off';

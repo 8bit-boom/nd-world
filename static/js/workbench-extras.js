@@ -139,7 +139,7 @@
     const res = job.result || {};
     const bar = el('div', 'wb-rerun'); bar.style.cssText = 'display:flex;gap:.4rem;align-items:center;margin-top:.4rem;flex-wrap:wrap';
     const lv = el('select', 'wb-input'); lv.style.width = 'auto'; lv.setAttribute('aria-label', 'Think level for the new run');
-    (typeof _wbLevels !== 'undefined' ? _wbLevels : ['off', 'low', 'medium', 'high']).forEach((l) => { const o = el('option', '', 'Think: ' + l); o.value = l; lv.appendChild(o); });
+    (typeof _wbLevels !== 'undefined' ? _wbLevels : ['off', 'low', 'medium', 'high']).forEach((l) => { const o = el('option', '', 'Effort: ' + l); o.value = l; lv.appendChild(o); });
     lv.value = (typeof wbThink === 'function' && wbThink()) || 'off';
     const go = el('button', 'new-chat-btn', '↻ Run again'); go.type = 'button'; go.style.margin = '0';
     const say = el('span', 'wb-src-info');
