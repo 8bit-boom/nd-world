@@ -214,7 +214,7 @@ pub async fn route(cfg: Arc<Config>, uri: Uri, headers: HeaderMap) -> Option<Res
     };
     if !matches!(
         path.as_str(),
-        "models" | "image/status" | "image/load-progress" | "auto-switch" | "status" | "context-overrides" | "audio-models" | "version" | "probe"
+        "models" | "image/status" | "image/load-progress" | "auto-switch" | "status" | "context-overrides" | "audio-models" | "version" | "probe" | "capabilities"
             | "hub/download-progress" | "gguf-variants" | "key-check" | "auth-status" | "imagegen-models" | "imagegen-progress" | "imagegen-samplers" | "imagegen-loras"
     ) {
         return None;
@@ -325,6 +325,7 @@ pub async fn route(cfg: Arc<Config>, uri: Uri, headers: HeaderMap) -> Option<Res
         "audio-models" => audio_models(&cfg, b).await,
         "version" => version(b).await,
         "probe" => probe(b).await,
+        "capabilities" => capabilities(&b).await,
         "status" => status(b).await,
         _ => None,
     }
@@ -947,6 +948,69 @@ async fn version(b: &Backend) -> Option<Response<Body>> {
         }
     }
     ok(&json!({"available": true, "version": found}))
+}
+
+/// One feature's state from what a safe GET answered: supported / forbidden (the key may not) / unsupported (no such route) / unknown / unreachable
+fn feature_state(res: &Result<(u16, bytes::Bytes), String>) -> (&'static str, String) {
+    match res {
+        Err(e) => ("unreachable", e.chars().take(120).collect()),
+        Ok((200..=299, _)) => ("supported", String::new()),
+        Ok((401, _)) | Ok((403, _)) => ("forbidden", "Studio refused this key for it (an inference-only key cannot use management routes)".into()),
+        Ok((404, _)) => ("unsupported", "this Studio build has no such route".into()),
+        Ok((405, _)) => ("unknown", "the route exists but does not answer a read".into()),
+        Ok((s, _)) => ("unknown", format!("Studio answered HTTP {s}")),
+    }
+}
+
+/// What this Studio can do, from read-only GETs only (nothing is started, loaded or changed): every feature gets one of supported / unsupported / forbidden /
+/// unknown / unreachable, with the facts Studio itself reports for the loaded models. A route existing does not mean the loaded model or GPU can do the task.
+async fn capabilities(b: &Backend) -> Option<Response<Body>> {
+    use sha2::Digest;
+    let get = |path: &'static str| {
+        let b = &b;
+        async move {
+            let uri: hyper::Uri = format!("{}{}", base_url(b), path).parse().ok()?;
+            let res = tokio::time::timeout(std::time::Duration::from_secs(8), crate::studio_key::studio_get(uri, &b.key)).await.unwrap_or_else(|_| Err("ReadTimeout".into()));
+            Some((path, res))
+        }
+    };
+    const PATHS: [&str; 9] = ["/v1/models", "/api/inference/status", "/api/inference/images/status", "/api/inference/audio/catalog", "/v1/videos", "/v1/fine_tuning/jobs", "/api/export/status", "/openapi.json", "/api/liveness"];
+    let got: Vec<(&str, Result<(u16, bytes::Bytes), String>)> = futures_util::future::join_all(PATHS.iter().map(|p| get(p))).await.into_iter().collect::<Option<_>>()?;
+    let by = |p: &str| got.iter().find(|(q, _)| *q == p).map(|(_, r)| r);
+    let json_of = |p: &str| -> Option<Value> { by(p).and_then(|r| r.as_ref().ok()).filter(|(s, _)| *s == 200).and_then(|(_, body)| serde_json::from_slice(body).ok()) };
+    let feature = |name: &str, p: &str, facts: Value| {
+        let (state, why) = feature_state(by(p).unwrap_or(&Err("no answer".into())));
+        let mut o = json!({"feature": name, "route": p, "state": state});
+        if !why.is_empty() { o["reason"] = json!(why); }
+        if state == "supported" && !facts.is_null() { o["facts"] = facts; }
+        o
+    };
+    let chat = json_of("/api/inference/status");
+    let chat_facts = chat.as_ref().map(|c| json!({"model": c.get("active_model"), "supports_reasoning": c.get("supports_reasoning"), "effort_levels": c.get("reasoning_effort_levels"),
+        "supports_tools": c.get("supports_tools"), "vision": c.get("is_vision"), "context": c.get("max_context_length")})).unwrap_or(Value::Null);
+    let img = json_of("/api/inference/images/status");
+    let img_facts = img.as_ref().map(|i| json!({"loaded": i.get("loaded"), "family": i.get("family"), "engine": i.get("engine"), "workflows": i.get("workflows"), "supports_lora": i.get("supports_lora"),
+        "baked_lora_specs": i.get("baked_lora_specs"), "hires": i.get("hires").map(|h| !h.is_null() && h != &json!(false)), "upscale_models": i.get("upscale_models")})).unwrap_or(Value::Null);
+    // the schema: a fingerprint (to notice when an update changed the API) and how many routes it lists
+    let (schema_sha, routes) = match by("/openapi.json").and_then(|r| r.as_ref().ok()).filter(|(s, _)| *s == 200) {
+        Some((_, body)) => (Some(format!("{:x}", sha2::Sha256::digest(body))), serde_json::from_slice::<Value>(body).ok().and_then(|v| v.get("paths").and_then(Value::as_object).map(|p| p.len()))),
+        None => (None, None),
+    };
+    let mut features = vec![
+        feature("chat", "/v1/models", Value::Null),
+        feature("chat_runtime", "/api/inference/status", chat_facts),
+        feature("images", "/api/inference/images/status", img_facts),
+        feature("audio", "/api/inference/audio/catalog", Value::Null),
+        feature("video", "/v1/videos", Value::Null),
+        feature("fine_tuning", "/v1/fine_tuning/jobs", Value::Null),
+        feature("export", "/api/export/status", Value::Null),
+    ];
+    // a feature whose route answers but whose engine says no is not the same as no route
+    if let Some(f) = features.iter_mut().find(|f| f["feature"] == "images") {
+        if img.as_ref().and_then(|i| i.get("supports_lora")).and_then(Value::as_bool) == Some(false) { f["notes"] = json!(["the loaded image model takes no LoRAs"]); }
+    }
+    let reachable = by("/api/liveness").map(|r| r.is_ok()).unwrap_or(false) || features.iter().any(|f| f["state"] != "unreachable");
+    ok(&json!({"reachable": reachable, "features": features, "schema": {"sha256": schema_sha, "routes": routes}, "checked_with": "GET only"}))
 }
 
 const PROBE_PATHS: [&str; 9] = ["/api/version", "/version", "/api/about", "/api/status", "/api/health", "/health", "/api/hub/cached-gguf", "/v1/models", "/api/settings/voice"];

@@ -31,3 +31,14 @@ Studio has no upload route for diffusion LoRAs: it reads them from its `loras/di
 * **⬆ Upload LoRA file…** (`.safetensors` or `.gguf`, up to 4 GB; larger files go up in parts): the gateway writes the file into Studio's folder, so that folder has to be shared with the nd-world container. Mount it and set `UNSLOTH_LORA_DIR` to where it appears in nd-world (for example `UNSLOTH_LORA_DIR=/studio-loras`; `MAX_LORA_UPLOAD_BYTES` changes the cap). The file name is cleaned (letters, digits, `. _ -`), an existing LoRA is never overwritten, and a small `<name>.json` is written next to it with the family and the default strength you give, so Studio lists it only for matching models and presets its weight. Without the variable the button explains this.
 * **＋ Hugging Face id…**: type `owner/name` or `owner/name:file.safetensors`; Studio downloads it the first time it is used.
 Routes (GM): `POST /api/ai/imagegen/loras/upload/direct|chunk|complete`. Code: `lora_*` in `edits.rs`, test `tests/lora_upload.rs`.
+
+## Loading with settings, Reapply LoRAs, and "What can Studio do?"
+
+- `POST /api/ai/unsloth/image/load` passes Studio's load-time settings on (`model_kind`, `engine`, `memory_mode`, `speed_mode`, `transformer_quant`,
+  `attention_backend`, `base_repo`, `vae_file`, `text_encoder_file`, `family_override`, `cpu_offload`, `loras`), each checked first. Studio refuses what the
+  loaded engine cannot serve.
+- `POST /api/ai/unsloth/image/reapply` reloads the model with a LoRA set only when it differs from the adapters baked into the loaded build (weights alone
+  change live). A load is a heavy, shared-GPU action, so it is never started silently by a generate.
+- Settings → Studio → "What can Studio do?" (`GET /api/ai/unsloth/capabilities`) runs read-only GETs and reports chat, images, audio, video, fine-tuning
+  and export as supported / forbidden / unsupported / unknown / unreachable, plus an API-schema fingerprint that changes when Studio updates.
+- Hires/upscale results record what really ran (`executed`: `img2img` or `local-resize`), and the Workbench's Effort levels are the loaded model's own.
