@@ -53,7 +53,8 @@ async fn the_capability_report_names_each_feature_from_read_only_checks() {
     let state = |f: &str| v["features"].as_array().unwrap().iter().find(|x| x["feature"] == f).unwrap().clone();
     assert_eq!(state("chat")["state"], "supported", "{v}");
     assert_eq!(state("chat_runtime")["facts"]["effort_levels"], json!(["low", "high", "xhigh"]), "{v}");
-    assert_eq!(state("audio")["facts"], json!({"models": 2, "voices": 1}), "{v}");
+    assert_eq!(state("audio")["facts"]["models"], 2, "{v}");
+    assert_eq!(state("audio")["facts"]["models_example"]["id"], "a", "the first entry shows the catalog's field names: {v}");
     assert_eq!(state("images")["state"], "supported");
     assert_eq!(state("images")["notes"], json!(["the loaded image model takes no LoRAs"]));
     assert_eq!(state("fine_tuning")["state"], "forbidden", "{v}");

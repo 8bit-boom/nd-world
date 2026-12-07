@@ -1231,7 +1231,7 @@ function ndCopyRestartCmd() {
       const esc = (t) => String(t == null ? '' : t).replace(/&/g, '&amp;').replace(/</g, '&lt;');
       const icon = { supported: '✓', forbidden: '🔒', unsupported: '✗', unknown: '?', unreachable: '⚠' };
       const names = { chat: 'Chat', chat_runtime: 'Loaded chat model', images: 'Images', audio: 'Audio', video: 'Video', fine_tuning: 'Fine-tuning', export: 'Export' };
-      const facts = (f) => !f ? '' : Object.entries(f).filter(([, v]) => v != null && v !== '' && !(Array.isArray(v) && !v.length)).map(([k, v]) => esc(k.replace(/_/g, ' ')) + ': ' + esc(Array.isArray(v) ? v.map((x) => x && x.id ? x.id : x).join(', ') : v)).join(' · ');
+      const facts = (f) => !f ? '' : Object.entries(f).filter(([, v]) => v != null && v !== '' && !(Array.isArray(v) && !v.length)).map(([k, v]) => esc(k.replace(/_/g, ' ')) + ': ' + esc(Array.isArray(v) ? v.map((x) => x && x.id ? x.id : x).join(', ') : (v && typeof v === 'object' ? JSON.stringify(v) : v))).join(' · ');
       st.innerHTML = (d.features || []).map((f) => '<div>' + icon[f.state] + ' <b>' + esc(names[f.feature] || f.feature) + '</b> — ' + esc(f.state) + (f.reason ? ' (' + esc(f.reason) + ')' : '')
         + ((f.notes || []).length ? ' · ' + esc(f.notes.join('; ')) : '') + (f.facts ? '<br><span style="opacity:.8">' + facts(f.facts) + '</span>' : '') + '</div>').join('')
         + '<div style="margin-top:.3rem;opacity:.8">API schema: ' + (d.schema && d.schema.sha256 ? (d.schema.routes + ' routes, fingerprint ' + esc(d.schema.sha256.slice(0, 12)) + ' (changes when Studio updates)') : 'not readable with this key') + '. A route being there does not mean the loaded model or GPU can do the task.</div>';
