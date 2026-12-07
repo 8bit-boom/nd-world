@@ -359,6 +359,67 @@
     setTimeout(() => document.addEventListener("click", function off(e) { if (!menu.contains(e.target)) { menu.remove(); document.removeEventListener("click", off); } }), 0);
   };
 
+  // ── adding LoRAs: upload a file into Studio's folder, or name one on Hugging Face ──
+  (function loraTools() {
+    const addBtn = document.getElementById("ig-add-lora-btn");
+    if (!addBtn) return;
+    const row = el("div", "ig-mp-row"); row.style.marginTop = ".25rem";
+    const up = el("button", "ig-mp-btn", "⬆ Upload LoRA file…"); up.type = "button"; up.title = "Put a .safetensors / .gguf LoRA into Unsloth Studio's folder";
+    const hf = el("button", "ig-mp-btn", "＋ Hugging Face id…"); hf.type = "button"; hf.title = "Use a LoRA from Hugging Face by its id (owner/name or owner/name:file.safetensors); Studio downloads it when it is first used";
+    row.append(up, hf); addBtn.parentNode.insertBefore(row, addBtn.nextSibling);
+    const putIn = (id, weight) => {
+      let slot = _igLoras.find((l) => !l.name);
+      if (!slot) { if (_igLoras.length >= 4) { alert("At most 4 LoRAs: remove one first."); return; } slot = { name: "", weight: "0.8" }; _igLoras.push(slot); }
+      slot.name = id; if (weight != null) slot.weight = String(weight);
+      igRenderLoras();
+    };
+    hf.onclick = () => {
+      const id = (prompt("Hugging Face LoRA id\n\nowner/name  or  owner/name:file.safetensors", "") || "").trim();
+      if (!id) return;
+      if (!/^[\w.-]+\/[\w.-]+(:[\w./-]+)?$/.test(id)) { alert("That does not look like a Hugging Face id (owner/name)."); return; }
+      putIn(id, null);
+    };
+    up.onclick = () => {
+      const meta = window._igLoraMeta || {};
+      if (meta.upload && meta.upload.enabled === false) {
+        alert("Uploading LoRAs needs Studio's LoRA folder to be shared with this server.\n\nMount Studio's loras/diffusion folder into the nd-world container and set UNSLOTH_LORA_DIR to where it appears there (for example /studio-loras), then restart nd-world. You can add a LoRA by its Hugging Face id in the meantime.");
+        return;
+      }
+      const input = el("input"); input.type = "file"; input.accept = ".safetensors,.gguf";
+      input.onchange = () => { if (input.files[0]) uploadDialog(input.files[0], meta); };
+      input.click();
+    };
+    function uploadDialog(file, meta) {
+      const back = el("div", "ig-mp-back"); back.style.cssText = "position:fixed;inset:0;z-index:100050;background:rgba(0,0,0,.6);display:flex;align-items:center;justify-content:center";
+      const box = el("div", "ig-mp"); box.style.cssText = "width:min(26rem,94vw);background:var(--bg2);border:1px solid var(--neon)";
+      box.appendChild(el("strong", "", "Upload LoRA: " + file.name + " (" + (file.size / 1048576).toFixed(1) + " MB)"));
+      const fam = el("input"); fam.type = "text"; fam.value = meta.family || ""; fam.placeholder = "model family, e.g. krea-2 (optional)"; fam.maxLength = 40;
+      const w = el("input"); w.type = "number"; w.min = 0; w.max = 2; w.step = 0.05; w.value = 0.8;
+      const l1 = el("label", "ig-mp-hint", "Compatible family (so Studio lists it only for matching models) "); l1.appendChild(fam);
+      const l2 = el("label", "ig-mp-hint", "Default strength "); l2.appendChild(w);
+      const status = el("div", "ig-mp-hint", "");
+      const row = el("div", "ig-mp-row"); row.style.justifyContent = "flex-end";
+      const cancel = el("button", "ig-mp-btn", "Cancel"); cancel.type = "button"; cancel.onclick = () => back.remove();
+      const go = el("button", "ig-mp-btn", "Upload"); go.type = "button";
+      go.onclick = async () => {
+        go.disabled = true; cancel.disabled = true;
+        try {
+          const d = await ndChunkedUpload(file, {
+            directUrl: "/api/ai/imagegen/loras/upload/direct", chunkUrl: "/api/ai/imagegen/loras/upload/chunk", completeUrl: "/api/ai/imagegen/loras/upload/complete",
+            extraFields: { family: fam.value.trim(), weight_default: w.value },
+            onProgress: (p) => { status.textContent = p.phase === "upload" ? "Uploading… " + p.percent + "%" : "Placing it in Studio's folder…"; },
+          });
+          status.textContent = "Done: " + (d.file || file.name);
+          await igLoadLoras();
+          putIn(d.id, d.weight_default);
+          setTimeout(() => back.remove(), 700);
+        } catch (e) { status.textContent = "Could not upload: " + e.message; go.disabled = false; cancel.disabled = false; }
+      };
+      row.append(cancel, go);
+      box.append(l1, l2, status, row); back.appendChild(box); document.body.appendChild(back);
+    }
+  })();
+
   drawBar(); drawExtras();
   let saved = "create"; try { saved = localStorage.getItem("nd_ig_mode") || "create"; } catch (e) { /* ok */ }
   if (MODES.some((m) => m[0] === saved) && saved !== "create") { setMode(saved); } else setMode("create");

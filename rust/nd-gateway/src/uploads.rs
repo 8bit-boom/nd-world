@@ -20,6 +20,7 @@ const MAX_STREAMED: u64 = 4 * 1024 * 1024 * 1024;
 const MAX_TEXT_FIELD: u64 = 1024 * 1024;
 
 /// A file part of a streamed multipart body: where its bytes are in the body file
+#[derive(Clone)]
 pub struct FileRef {
     pub name: String,
     pub filename: String,

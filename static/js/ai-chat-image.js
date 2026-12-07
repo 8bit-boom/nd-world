@@ -1295,6 +1295,7 @@ async function igLoadLoras() {
     const d = await fetch('/api/ai/imagegen/loras').then(r => r.json());
     _igLoraList = d.loras || [];
     _igLoraInfo = {}; (d.items || []).forEach((i) => { _igLoraInfo[i.id] = i; });
+    window._igLoraMeta = { upload: d.upload || { enabled: false }, family: d.family || '', dir: d.loras_dir || '' };
     if (d.error || d.supports_lora === false) { const n = document.getElementById('ig-lora-list'); if (n) { n.dataset.note = d.error || ('This model takes no LoRAs' + (d.reason ? ': ' + d.reason : '')); } }
     igRenderLoras();
   } catch(e) {

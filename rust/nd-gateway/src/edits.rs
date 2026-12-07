@@ -191,6 +191,7 @@ const ROUTES: &[(&str, Handler)] = &[
     ("/api/ai/attachments/audio-jobs/complete", attach_audio_job_complete),
     ("/api/ai/attachments/upload/complete", attach_complete),
     ("/api/ai/ollama/upload/complete", ollama_complete),
+    ("/api/ai/imagegen/loras/upload/complete", lora_complete),
     ("/maps/schematic/new", schematic_new),
     ("/settings/resources", settings_resources_save),
     ("/settings", settings_save),
@@ -456,6 +457,8 @@ const UPLOAD_ROUTES: &[(&str, Handler)] = &[
     ("/maps/schematic/import-uvtt", import_uvtt),
     ("/api/ai/ollama/upload/direct", ollama_direct),
     ("/api/ai/ollama/upload/chunk", ollama_chunk),
+    ("/api/ai/imagegen/loras/upload/direct", lora_direct),
+    ("/api/ai/imagegen/loras/upload/chunk", lora_chunk),
 ];
 
 /// Form routes that carry an optional picture: streamed like an upload when the body is too big to hold in memory
@@ -9535,6 +9538,86 @@ const OLLAMA_UNSLOTH: &str = "Upload-from-PC needs the Ollama backend. With Unsl
 
 /// The Ollama upload routes on the Unsloth backend (app/ai.py `import_local_gguf_model`): the file is taken and dropped again, and the import the
 /// page polls ends in Studio's advice - Ollama's blob push has no equivalent there. Anything else (a real Ollama) is Python's.
+/// Where the gateway can put image LoRAs for Unsloth Studio: Studio's `loras/diffusion` folder as the gateway sees it (`UNSLOTH_LORA_DIR`, a shared mount of it).
+pub(crate) fn lora_dir() -> Option<std::path::PathBuf> {
+    let d = std::env::var("UNSLOTH_LORA_DIR").ok().map(|d| d.trim().to_string()).filter(|d| !d.is_empty())?;
+    let p = std::path::PathBuf::from(d);
+    (std::fs::create_dir_all(&p).is_ok() && p.is_dir()).then_some(p)
+}
+
+const LORA_NO_DIR: &str = "Uploading LoRAs needs the folder Unsloth Studio reads them from. Share Studio's loras/diffusion folder with this container and set UNSLOTH_LORA_DIR to where it is mounted here (for example /studio-loras). Or add a LoRA by its Hugging Face id instead.";
+
+/// A file name Studio will list: letters, digits and . _ - only, .safetensors or .gguf; None = refused
+fn lora_file_name(filename: &str) -> Option<String> {
+    let base = filename.rsplit(['/', '\\']).next()?.trim();
+    let (stem, ext) = base.rsplit_once('.')?;
+    let ext = ext.to_lowercase();
+    if ext != "safetensors" && ext != "gguf" {
+        return None;
+    }
+    let clean: String = stem.chars().map(|ch| if ch.is_ascii_alphanumeric() || matches!(ch, '.' | '_' | '-') { ch } else { '_' }).collect::<String>().trim_matches('.').chars().take(80).collect();
+    (!clean.is_empty()).then(|| format!("{clean}.{ext}"))
+}
+
+/// The LoRA is in place: refuse a name that is taken, write the optional sidecar (family and default strength, so Studio can filter and preset it), answer with the id.
+fn lora_place(dir: &std::path::Path, name: &str, family: &str, weight: &str, make: impl FnOnce(&std::path::Path) -> Option<()>) -> Option<Response<Body>> {
+    let dest = dir.join(name);
+    if dest.exists() {
+        return Some(bad400("A LoRA with that name is already in Studio's folder: rename the file or remove the old one"));
+    }
+    make(&dest)?;
+    let fam: String = family.trim().chars().filter(|ch| ch.is_ascii_alphanumeric() || matches!(ch, '.' | '_' | '-')).take(40).collect();
+    let w: f64 = weight.trim().parse().ok().filter(|w: &f64| (0.0..=2.0).contains(w)).unwrap_or(1.0);
+    let stem = name.rsplit_once('.').map(|x| x.0).unwrap_or(name);
+    if !fam.is_empty() && name.ends_with(".safetensors") {
+        let _ = std::fs::write(dir.join(format!("{stem}.json")), json!({"kind": "diffusion-lora", "family": fam, "weight_default": w}).to_string());
+    }
+    json_response(&json!({"ok": true, "id": stem, "file": name, "family": fam, "weight_default": w}))
+}
+
+fn lora_direct(c: &mut Ctx, _: &[i64]) -> Option<Response<Body>> {
+    ollama_gate(c)?;
+    let Some(dir) = lora_dir() else { return Some(bad400(LORA_NO_DIR)) };
+    let up = c.upload.as_ref()?;
+    if up.files.len() != 1 || up.files[0].name != "file" {
+        return None;
+    }
+    let Some(name) = lora_file_name(&up.files[0].filename) else { return Some(bad400("Only .safetensors or .gguf LoRA files are supported")) };
+    if up.files[0].len as i64 > env_bytes("MAX_LORA_UPLOAD_BYTES", 4 * 1024 * 1024 * 1024)? {
+        return Some(bad400("That LoRA file is larger than this server accepts"));
+    }
+    let (family, weight) = (up.form.get("family").unwrap_or("").to_string(), up.form.get("weight_default").unwrap_or("").to_string());
+    let part = up.files[0].clone();
+    lora_place(&dir, &name, &family, &weight, |dest| c.upload.as_ref()?.copy_part(&part, dest))
+}
+
+fn lora_chunk(c: &mut Ctx, _: &[i64]) -> Option<Response<Body>> {
+    ollama_gate(c)?;
+    if lora_dir().is_none() {
+        return Some(bad400(LORA_NO_DIR));
+    }
+    let cap = env_bytes("MAX_LORA_UPLOAD_BYTES", 4 * 1024 * 1024 * 1024)?;
+    save_chunk_in(c, "lora_uploads", cap)
+}
+
+fn lora_complete(c: &mut Ctx, _: &[i64]) -> Option<Response<Body>> {
+    ollama_gate(c)?;
+    let Some(dir) = lora_dir() else { return Some(bad400(LORA_NO_DIR)) };
+    let f = c.form()?;
+    let id = f.get("upload_id").filter(|v| !v.is_empty())?.to_string();
+    let filename = f.get("filename")?.to_string();
+    let total = form_int_required(&f, "total_chunks")?;
+    let (family, weight) = (f.get("family").unwrap_or("").to_string(), f.get("weight_default").unwrap_or("").to_string());
+    let Some(name) = lora_file_name(&filename) else { return Some(bad400("Only .safetensors or .gguf LoRA files are supported")) };
+    let (cdir, parts, size) = chunk_parts(c, "lora_uploads", &id, total)?;
+    if size as i64 > env_bytes("MAX_LORA_UPLOAD_BYTES", 4 * 1024 * 1024 * 1024)? {
+        return Some(bad400("That LoRA file is larger than this server accepts"));
+    }
+    let resp = lora_place(&dir, &name, &family, &weight, |dest| reassemble(&parts, dest));
+    c.removals.push(cdir);
+    resp
+}
+
 fn ollama_gate(c: &Ctx) -> Option<()> {
     (c.p.is_gm).then_some(())
 }

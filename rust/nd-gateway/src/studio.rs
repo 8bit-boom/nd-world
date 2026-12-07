@@ -148,7 +148,9 @@ fn image_loras(v: &Value, status: Option<&Value>) -> Value {
     let ids: Vec<Value> = items.iter().filter_map(|i| i.get("id").cloned()).collect();
     json!({"loras": ids, "items": items, "loras_dir": v.get("loras_dir"),
         "supports_lora": status.and_then(|s| s.get("supports_lora")).and_then(Value::as_bool),
-        "reason": status.and_then(|s| s.get("lora_unavailable_reason")), "family": status.and_then(|s| s.get("family"))})
+        "reason": status.and_then(|s| s.get("lora_unavailable_reason")), "family": status.and_then(|s| s.get("family")),
+        // can this gateway put a LoRA file into Studio's folder? (UNSLOTH_LORA_DIR, a shared mount of loras/diffusion)
+        "upload": {"enabled": crate::edits::lora_dir().is_some()}})
 }
 
 /// Studio's generate-progress as the image page reads it: percent, step, ETA, phase and the live preview (a data URL).
@@ -295,7 +297,7 @@ pub async fn route(cfg: Arc<Config>, uri: Uri, headers: HeaderMap) -> Option<Res
             let query: Vec<(&str, &str)> = family.as_deref().map(|f| vec![("family", f)]).unwrap_or_default();
             match get(b, "/api/models/diffusion-loras", &query).await {
                 Ok(v) => ok(&image_loras(&v, status.as_ref())),
-                Err(f) => ok(&json!({"loras": [], "items": [], "error": if f.missing { "This Studio build has no diffusion LoRA list (update Studio)".to_string() } else { if f.unreachable { "Studio is unreachable".to_string() } else if f.status == 401 { "Studio refused the API key (401)".to_string() } else { format!("Studio did not list the LoRAs: HTTP {}: {}", f.status, f.msg) } }})),
+                Err(f) => ok(&json!({"loras": [], "items": [], "upload": {"enabled": crate::edits::lora_dir().is_some()}, "error": if f.missing { "This Studio build has no diffusion LoRA list (update Studio)".to_string() } else { if f.unreachable { "Studio is unreachable".to_string() } else if f.status == 401 { "Studio refused the API key (401)".to_string() } else { format!("Studio did not list the LoRAs: HTTP {}: {}", f.status, f.msg) } }})),
             }
         }
         "imagegen-progress" | "imagegen-samplers" => {
