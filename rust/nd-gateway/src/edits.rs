@@ -234,6 +234,7 @@ const ROUTES: &[(&str, Handler)] = &[
     ("/api/entity/{}/rename", entity_rename),
     ("/api/entities/bulk-folder", bulk_folder),
     ("/api/entities/bulk-visibility", bulk_visibility),
+    ("/api/entities/bulk-tags", bulk_tags),
     ("/api/entity/{}/alias", entity_alias),
     ("/api/entity/{}/markup", entity_markup),
     ("/api/entity/{}/send-to-player", entity_send_to_player),
@@ -444,6 +445,7 @@ const UPLOAD_ROUTES: &[(&str, Handler)] = &[
     ("/api/characters/{}/hub/keepsakes/upload", hub_keepsake_upload),
     ("/worlds/{}/import", world_import),
     ("/admin/backup/restore", crate::restore::stage),
+    ("/admin/backup/restore/preview", crate::restore::preview),
     ("/api/ai/attachments/audio-jobs", attach_audio_job_create),
     ("/api/ai/attachments/audio-jobs/chunk", attach_audio_job_chunk),
     ("/api/sessions/ai/audio-jobs/chunk", session_audio_job_chunk),
@@ -1866,6 +1868,79 @@ fn bulk_folder(c: &mut Ctx, _ids: &[i64]) -> Option<Response<Body>> {
     json_response(&json!({"updated": hit.len()}))
 }
 
+fn entity_tag_values(raw: &str) -> Vec<String> {
+    let mut tags = vec![];
+    for tag in raw.split(',') {
+        let tag = take_chars(&strip(tag), 80);
+        if !tag.is_empty() && !tags.iter().any(|old: &String| old.to_lowercase() == tag.to_lowercase()) {
+            tags.push(tag);
+        }
+        if tags.len() >= 40 {
+            break;
+        }
+    }
+    tags
+}
+
+fn stored_entity_tag_values(raw: &str) -> Vec<String> {
+    let mut tags = vec![];
+    for tag in raw.split(',') {
+        let tag = strip(tag);
+        if !tag.is_empty() && !tags.iter().any(|old: &String| old.to_lowercase() == tag.to_lowercase()) {
+            tags.push(tag);
+        }
+    }
+    tags
+}
+
+fn merged_entity_tags(current: Option<&str>, requested: &str, mode: &str) -> String {
+    let mut tags = stored_entity_tag_values(current.unwrap_or(""));
+    let changes = entity_tag_values(requested);
+    if mode == "remove" {
+        tags.retain(|tag| !changes.iter().any(|gone| gone.to_lowercase() == tag.to_lowercase()));
+    } else {
+        for tag in changes {
+            if !tags.iter().any(|old| old.to_lowercase() == tag.to_lowercase()) {
+                tags.push(tag);
+            }
+        }
+    }
+    tags.join(", ")
+}
+
+fn bulk_tags(c: &mut Ctx, _ids: &[i64]) -> Option<Response<Body>> {
+    let b = c.json()?;
+    let world = c.world_id()?;
+    let ids = json_ids(b.get("entity_ids"))?;
+    let tags = strip(json_str(&b, "tags", None)?);
+    let mode = json_str(&b, "mode", Some("add"))?;
+    if tags.is_empty() || !matches!(mode, "add" | "remove") {
+        return None;
+    }
+    let hit = world_entity_ids(&c.db, world, &ids, None);
+    for id in &hit {
+        let current: Option<String> = c.db.query_row("SELECT tags FROM entities WHERE id = ?1", [id], |r| r.get(0)).ok();
+        let merged = merged_entity_tags(current.as_deref(), &tags, mode);
+        orm::update(&c.db, "entities", *id, &[("tags", if merged.is_empty() { Sql::Null } else { s(&merged) })])?;
+    }
+    json_response(&json!({"updated": hit.len(), "mode": mode}))
+}
+
+#[cfg(test)]
+mod entity_tag_tests {
+    use super::*;
+
+    #[test]
+    fn bulk_tags_add_and_remove_case_insensitively() {
+        assert_eq!(merged_entity_tags(Some("Harbor, ally"), "Ally, villain", "add"), "Harbor, ally, villain");
+        assert_eq!(merged_entity_tags(Some("Harbor, ally, villain"), "ALLY", "remove"), "Harbor, villain");
+        assert_eq!(merged_entity_tags(None, "Rumor, rumor, lead", "add"), "Rumor, lead");
+        let many = (1..=41).map(|n| format!("tag{n}")).collect::<Vec<_>>().join(", ");
+        assert_eq!(stored_entity_tag_values(&many).len(), 41);
+        assert!(merged_entity_tags(Some(&many), "new", "add").ends_with(", new"));
+    }
+}
+
 /// `urllib.parse.quote(s)` (safe="/")
 const QUOTE: &percent_encoding::AsciiSet =
     &percent_encoding::NON_ALPHANUMERIC.remove(b'/').remove(b'_').remove(b'.').remove(b'-').remove(b'~');
@@ -2254,6 +2329,9 @@ fn entity_new(c: &mut Ctx, _ids: &[i64]) -> Option<Response<Body>> {
     if let Some(g) = &e.groups {
         apply_group_access(&c.db, id, world, g)?;
     }
+    if !opt(&f, "save_and_return", "").is_empty() {
+        return entity_save_return(c, &f);
+    }
     if !opt(&f, "save_and_new", "").is_empty() {
         let q = |v: &str| utf8_percent_encode(v, QUOTE).to_string();
         let kind = required(&f, "kind")?;
@@ -2284,11 +2362,25 @@ fn entity_edit(c: &mut Ctx, ids: &[i64]) -> Option<Response<Body>> {
         let world = c.db.query_row("SELECT world_id FROM entities WHERE id = ?1", [ids[0]], |r| r.get::<_, i64>(0)).ok()?;
         apply_group_access(&c.db, ids[0], world, g)?;
     }
+    if !opt(&f, "save_and_return", "").is_empty() {
+        return entity_save_return(c, &f);
+    }
     redirect(&format!("/entity/{}", ids[0]))
+}
+
+fn entity_save_return(c: &Ctx, f: &Form) -> Option<Response<Body>> {
+    let q = |v: &str| utf8_percent_encode(v, QUOTE).to_string();
+    let kind = required(f, "kind")?;
+    let folder = strip(opt(f, "folder", ""));
+    let slug = c.p.world.as_ref()?.get("slug")?.as_str()?;
+    redirect(&format!("/kind/{}?folder={}&w={}", q(&kind), q(&folder), q(slug)))
 }
 
 fn entity_duplicate(c: &mut Ctx, ids: &[i64]) -> Option<Response<Body>> {
     let src = world_entity(c, ids[0])?;
+    let destination_folder = c.form()?.get("folder").map(|v| strip(v)).unwrap_or_else(|| {
+        src.get("folder").and_then(|v| v.as_str()).unwrap_or("").to_string()
+    });
     let v = |k: &str| -> Option<Sql> {
         Some(match src.get(k)? {
             Value::Null => Sql::Null,
@@ -2302,7 +2394,13 @@ fn entity_duplicate(c: &mut Ctx, ids: &[i64]) -> Option<Response<Body>> {
     let mut cols: Vec<(&str, Sql)> = vec![("name", s(&name))];
     for k in ["world_id", "kind", "subtype", "folder", "tags", "aliases", "image_url", "summary", "body", "visible_to_players", "template_id",
               "custom_fields_json"] {
-        cols.push((k, v(k)?));
+        if k == "folder" && !destination_folder.is_empty() {
+            cols.push(("folder", s(&destination_folder)));
+        } else if k == "folder" && destination_folder.is_empty() {
+            cols.push(("folder", Sql::Null));
+        } else {
+            cols.push((k, v(k)?));
+        }
     }
     let id = orm::insert(&c.db, "entities", &cols)?;
     redirect(&format!("/entity/{id}"))

@@ -339,7 +339,7 @@ async function dropOwnItem() {
 const popupEl = document.getElementById('sv-popup');
 function esc(s) { return String(s).replace(/&/g,'&amp;').replace(/"/g,'&quot;').replace(/</g,'&lt;'); }
 function showPopup(e, html) {
-  popupEl.innerHTML = `<button type="button" class="sv-popup-close" onclick="hidePopup()">✕</button>${html}`;
+  popupEl.innerHTML = `<button type="button" class="sv-popup-close" onclick="hidePopup()" aria-label="Close item popup">✕</button>${html}`;
   popupEl.style.display = 'block';
   const pad = 12;
   let left = e.clientX + pad, top = e.clientY + pad;
@@ -350,7 +350,7 @@ function showPopup(e, html) {
   popupEl.style.top = top + 'px';
 }
 function updatePopupContent(html) {
-  popupEl.innerHTML = `<button type="button" class="sv-popup-close" onclick="hidePopup()">✕</button>${html}`;
+  popupEl.innerHTML = `<button type="button" class="sv-popup-close" onclick="hidePopup()" aria-label="Close item popup">✕</button>${html}`;
 }
 function hidePopup() { popupEl.style.display = 'none'; popupEl.innerHTML = ''; }
 document.addEventListener('click', e => {

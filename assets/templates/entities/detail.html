@@ -75,7 +75,12 @@
       {% if can_edit(request) %}
       <a href="{{ ('/entity/' + entity.id|string + '/edit')|wq }}" class="btn-edit">Edit</a>
       <form action="/entity/{{ entity.id }}/duplicate" method="post" style="display:inline">
-        <button class="btn-edit" type="submit" style="background:var(--bg3);border:1px solid var(--border);color:var(--text-dim)" title="Clone this entity, including custom fields — not its notes or player-access grants">⧉ Duplicate</button>
+        <input type="hidden" name="folder" value="{{ entity.folder or '' }}">
+        <button class="btn-edit" type="submit" style="background:var(--bg3);border:1px solid var(--border);color:var(--text-dim)"
+                title="Clone this entity, optionally into another folder — not its notes or player-access grants"
+                onclick="const f=prompt('Duplicate into folder (blank = Unfiled):', this.form.elements.folder.value); if (f===null) return false; this.form.elements.folder.value=f.trim();">
+          ⧉ Duplicate…
+        </button>
       </form>
       <form action="/entity/{{ entity.id }}/delete" method="post" onsubmit="return confirm('Delete {{ entity.name }}?')">
         <button class="btn-delete" type="submit">Delete</button>
@@ -423,6 +428,21 @@
 
   <section class="relations" data-ep="links">
     <h2>// CONNECTIONS</h2>
+    {% if can_edit(request) and not view_as_player and connection_suggestions %}
+    <div class="connection-suggestions">
+      <div class="connection-suggestions-title">Mentioned here — add a connection?</div>
+      <div class="connection-suggestions-list">
+        {% for s in connection_suggestions %}
+        <form action="/entity/{{ entity.id }}/link/{{ s.id }}" method="post">
+          <button type="submit" class="btn-edit" title="Create a directed link from {{ entity.name }} to {{ s.name }}">
+            + {{ kind_icons[s.kind] }} {{ s.name }}
+          </button>
+        </form>
+        {% endfor %}
+      </div>
+      <p class="empty-small">Suggestions come from exact names in the visible body, summary and notes. Nothing is linked until you choose.</p>
+    </div>
+    {% endif %}
     {% if visible_related or backlinks %}
     {{ view_bar("connections", "conn-items", request) }}
     <div id="conn-items" class="card-grid small nd-collection" data-view="grid" data-center-icon="{{ kind_icons[entity.kind] }}" data-center-name="{{ entity.name }}">
@@ -601,6 +621,12 @@
 .rel-icon { font-size:1rem; }
 .rel-name { font-weight:600; }
 .rel-sub { font-size:.72rem; color:#818181; }  /* was #777 — 4.04:1 against .rel-card's #161616, short of WCAG AA's 4.5:1 */
+.connection-suggestions { margin:.35rem 0 .8rem; padding:.6rem .7rem; border:1px dashed var(--border); border-radius:6px; background:var(--bg2); }
+.connection-suggestions-title { color:var(--text-dim); font-size:.76rem; margin-bottom:.45rem; }
+.connection-suggestions-list { display:flex; flex-wrap:wrap; gap:.4rem; }
+.connection-suggestions form { margin:0; }
+.connection-suggestions .btn-edit { margin:0; }
+.connection-suggestions .empty-small { margin:.45rem 0 0; font-size:.72rem; }
 /* AI panel */
 .ai-panel { margin-top:1.5rem; border:1px solid var(--border); border-radius:8px; padding:.5rem .75rem; }
 .ai-panel > summary { cursor:pointer; font-size:.9rem; color:var(--neon); padding:.25rem 0; user-select:none; }

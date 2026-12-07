@@ -210,6 +210,7 @@ worlds they've been invited into (`WorldMembership`).
 | POST | `/kind/{kind}/bulk-delete` | GM / Assistant | Deletes many entities of one kind at once (checkbox multi-select UI). |
 | POST | `/api/entities/bulk-visibility` | GM | Sets `visible_to_players` (and, for "specific players" mode, the per-player access list) across a selected batch of entities in one call — Settings > Visibility tab. |
 | POST | `/api/entities/bulk-folder` | GM / Assistant | Moves a selected batch of entities into a folder in one call (the list pages' bulk-action bar). |
+| POST | `/api/entities/bulk-tags` | GM / Assistant | Adds or removes comma-separated tags on selected entities in the active world; `{entity_ids, tags, mode:"add"|"remove"}`. Tags are trimmed and case-insensitively deduplicated. |
 | GET | `/api/entities/picker` | Player | Lightweight `{id, name, kind, folder}` listing for entity-picker UIs, filtered to what the caller may see. |
 | POST | `/entity/{entity_id}/link/{target_id}` | GM / Assistant | Creates a bidirectional relationship link between two entities. |
 | POST | `/entity/{entity_id}/unlink/{target_id}` | GM / Assistant | Removes a link. |
@@ -1269,6 +1270,7 @@ jobs](DEPLOYMENT.md#updating-without-losing-in-flight-jobs) for what
 |---|---|---|---|
 | GET | `/admin/backup.zip` | GM | Streams a full-fidelity backup zip: a consistent `VACUUM INTO` snapshot of `world.db`, all uploads, all map JSON, and a row-count manifest. Safe to run against a live database. |
 | POST | `/admin/backup/restore` | GM | Uploads a Full Backup zip and stages it for restore (`confirm_name` form field must match the active world's name, or "RESTORE" with none active). Validates the zip and the embedded `world.db` but doesn't touch the live database — applied automatically on the next process restart, before its first DB connection (`app.database._apply_staged_restore`). |
+| POST | `/admin/backup/restore/preview` | GM | Uploads a Full Backup zip for read-only validation. Returns archive/schema checks plus entry, uncompressed, world, and estimated additional disk-use counts without staging or changing live data. |
 | POST | `/admin/backup/restore/cancel` | GM | Clears a staged restore without applying it. |
 | GET | `/api/backups` | GM | Lists scheduled DB snapshots (`ND_BACKUP_DIR`) — 400 if scheduled backups aren't configured. |
 | POST | `/api/backups/run` | GM | Takes a `VACUUM INTO` snapshot right now and prunes to `ND_BACKUP_KEEP` — same primitive the optional scheduler thread runs on `ND_BACKUP_INTERVAL_SECONDS`. |

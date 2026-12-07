@@ -150,7 +150,7 @@ function pigRenderJob(j) {
     body = `<div class="pig-card-actions"><button type="button" class="btn-cancel" onclick="pigDeleteJob(${j.id})">🗑 Delete</button></div>`;
   } else {
     statusHtml = '<span style="color:var(--text-dim)">done</span>';
-    body = `<div class="pig-card-actions">${pigPcOptions(url, j.id)}<button type="button" class="btn-cancel" onclick="pigDeleteJob(${j.id})">🗑</button></div>`;
+    body = `<div class="pig-card-actions">${pigPcOptions(url, j.id)}<button type="button" class="btn-cancel" onclick="pigDeleteJob(${j.id})" aria-label="Delete generated image job">🗑</button></div>`;
   }
   const ownerLine = (PIG_IS_GM && j.owner) ? `<div class="pig-card-owner">${_pigEsc(j.owner)}</div>` : '';
   return `<div class="pig-card">

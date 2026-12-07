@@ -151,7 +151,7 @@ function ndFactsRecapParser(opts) {
           <label style="display:flex;align-items:center;gap:.3rem;font-size:.78rem;color:var(--text-dim);white-space:nowrap;margin-top:.3rem">
             <input type="checkbox" style="width:auto"> players know
           </label>
-          <button type="button" style="background:none;border:none;color:#c44;cursor:pointer;font-size:1rem;margin-top:.2rem">✕</button>
+          <button type="button" aria-label="Remove draft fact" style="background:none;border:none;color:#c44;cursor:pointer;font-size:1rem;margin-top:.2rem">✕</button>
         </div>
         <input class="draft-tags-input" placeholder="tags, comma, separated"
                style="background:var(--bg2);border:1px solid var(--border);color:var(--text-dim);padding:.3rem .5rem;font-family:var(--font);font-size:.78rem;border-radius:3px">

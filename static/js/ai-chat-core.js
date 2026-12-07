@@ -51,12 +51,14 @@ async function loadSessions(autoLoadLatest = false) {
       move.className = 'session-del';
       move.textContent = '📁';
       move.title = 'Move to a project';
+      move.setAttribute('aria-label', 'Move chat “' + s.title + '” to a project');
       move.onclick = (e) => { e.stopPropagation(); openProjectMove(s.id); };
 
       const del = document.createElement('button');
       del.className = 'session-del';
       del.textContent = '✕';
       del.title = 'Delete chat';
+      del.setAttribute('aria-label', 'Delete chat “' + s.title + '”');
       del.onclick = (e) => { e.stopPropagation(); deleteSession(s.id, item); };
 
       item.appendChild(link);
@@ -343,6 +345,7 @@ function renderProjects() {
     edit.className = 'session-del';
     edit.textContent = '✎';
     edit.title = 'Rename / edit notes';
+    edit.setAttribute('aria-label', 'Edit project “' + p.name + '”');
     edit.onclick = (e) => { e.stopPropagation(); openProjectDialog(p); };
     wrap.appendChild(edit);
 
@@ -350,6 +353,7 @@ function renderProjects() {
     del.className = 'session-del';
     del.textContent = '✕';
     del.title = 'Delete project (its chats are kept, just ungrouped)';
+    del.setAttribute('aria-label', 'Delete project “' + p.name + '”');
     del.onclick = async (e) => {
       e.stopPropagation();
       if (!confirm('Delete project “' + p.name + '”? Its chats are kept, just ungrouped.')) return;
@@ -380,6 +384,7 @@ function renderProjects() {
       del2.className = 'session-del';
       del2.textContent = '✕';
       del2.title = 'Delete chat';
+      del2.setAttribute('aria-label', 'Delete chat “' + c.title + '”');
       del2.onclick = (e) => { e.stopPropagation(); deleteSession(c.id, item); };
       item.appendChild(link);
       item.appendChild(del2);
@@ -397,6 +402,7 @@ function renderProjects() {
       delF.className = 'session-del';
       delF.textContent = '✕';
       delF.title = 'Remove this file from the project';
+      delF.setAttribute('aria-label', 'Remove “' + f.name + '” from project “' + p.name + '”');
       delF.onclick = (e) => { e.stopPropagation(); deleteProjectFile(p, f); };
       item.appendChild(label);
       item.appendChild(delF);
@@ -794,6 +800,7 @@ async function loadModels() {
       del.className = 'model-del-btn';
       del.textContent = '✕';
       del.title = 'Remove model';
+      del.setAttribute('aria-label', 'Remove model ' + m.id);
       del.onclick = () => removeModel(m.id, row, m.loaded);
       row.appendChild(del);
 
@@ -1716,6 +1723,7 @@ async function sendMessage() {
   btn.onclick = stopStream;
   aiBar.style.display = 'block'; aiBar.className = 'active';
   _setCtxStatus('var(--text-dim)', '⏳ Finding lore…');
+  _announceChat('Finding relevant world lore.');
   const thinking = addMessage('assistant', '<span class="thinking-dots"><span></span><span></span><span></span></span>', true);
   // Declared above the try block (not inside it) so the finally block's own
   // cleanup below can actually see it — a `let` inside `try { }` is a
@@ -1726,6 +1734,7 @@ async function sendMessage() {
   try {
     const { messages: messagesWithCtx, system: presetSystem } = await buildChatMessagesWithContext(undefined, _sendController.signal);
     _updateCtxUsage(messagesWithCtx, presetSystem);
+    _announceChat('World lore ready. Connecting to the model.');
 
     const thinkCb = document.getElementById('ai-think-checkbox');
     const res = await fetch('/api/ai/stream', {
@@ -1801,6 +1810,7 @@ async function sendMessage() {
         if (firstToken) {
           firstToken = false;
           startTime = Date.now();
+          _announceChat('The reply has started.');
           if (reasoningTextEl) {
             // The real answer is starting — collapse the reasoning trace so
             // it doesn't crowd out the reply, but leave it there to reopen
@@ -1826,6 +1836,7 @@ async function sendMessage() {
     if (_activeDot) _activeDot.classList.remove('model-dot--active');
 
     if (streamError) {
+      _announceChat('Reply failed: ' + streamError);
       statsEl.textContent = fullText ? '⚠ interrupted' : '';
       statsEl.style.color = '#c44';
       thinking.innerHTML = (fullText ? mdToHtml(fullText) : '') +
@@ -1835,8 +1846,10 @@ async function sendMessage() {
       const tps = elapsedSec > 0 ? (tokenCount / elapsedSec).toFixed(1) : '—';
       statsEl.textContent = `✓ ${tokenCount} tok · ${elapsedSec.toFixed(1)}s · ${tps}/s`;
       statsEl.style.color = 'var(--text-dim)';
+      _announceChat('Reply complete. ' + tokenCount + ' tokens.');
     } else if (!fullText) {
       statsEl.textContent = '';
+      _announceChat('The model ended without a reply.');
     }
 
     if (fullText) {
@@ -1854,6 +1867,9 @@ async function sendMessage() {
       thinking.innerHTML = '<span style="color:#c44">⚠ ' + (isNet
         ? 'Cannot reach AI service — is Ollama running? Pull a model in the <strong>🤖 Models</strong> tab first.'
         : escHtml(msg)) + '</span>';
+      _announceChat('Reply failed: ' + msg);
+    } else {
+      _announceChat('Reply stopped.');
     }
   } finally {
     // Clean up any lingering timer / dot pulse
@@ -1868,6 +1884,11 @@ async function sendMessage() {
     btn.onclick = sendMessage;
     input.focus();
   }
+}
+
+function _announceChat(message) {
+  const status = document.getElementById('ai-chat-live-status');
+  if (status) status.textContent = String(message || '');
 }
 
 // ── Background chat jobs ────────────────────────────────────────────────────
@@ -1987,6 +2008,7 @@ function _cjRenderJobs() {
       delBtn.className = 'nd-job-use-btn';
       delBtn.textContent = '🗑';
       delBtn.title = 'Delete this job';
+      delBtn.setAttribute('aria-label', 'Delete background job “' + (shortPrompt || 'message') + '”');
       delBtn.onclick = async () => {
         delBtn.disabled = true;
         try {

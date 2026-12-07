@@ -218,6 +218,8 @@
 
     <div class="form-actions">
       <button type="submit" class="btn-save">Save</button>
+      <button type="submit" name="save_and_return" value="1" class="btn-save" style="background:var(--bg3);border:1px solid var(--border);color:var(--text)"
+              title="Save and return to this entity kind's list, in the same folder">Save &amp; Return</button>
       {% if not entity %}
       <button type="submit" name="save_and_new" value="1" class="btn-save" style="background:var(--bg3);border:1px solid var(--border);color:var(--text)" title="Save this one and open a blank form for the next, same kind and folder">Save &amp; Add Another</button>
       {% endif %}
@@ -462,7 +464,7 @@ function addAttrRow(key='', val='') {
     `<input class="attr-key" placeholder="e.g. Damage" value="${escHtml(key)}"/>` +
     `<span class="attr-sep">:</span>` +
     `<input class="attr-val" placeholder="e.g. 2d6+2" value="${escHtml(val)}"/>` +
-    `<button type="button" class="btn-rm-attr" onclick="this.parentElement.remove()">✕</button>`;
+    `<button type="button" class="btn-rm-attr" onclick="this.parentElement.remove()" aria-label="Remove attribute row">✕</button>`;
   container.appendChild(row);
 }
 

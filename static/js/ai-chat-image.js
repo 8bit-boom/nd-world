@@ -1795,9 +1795,10 @@ function igLoadHistory() {
             <div style="display:flex;gap:.25rem;flex-wrap:wrap">
               <button onclick="igReuseParams(${i})"
                       style="font-size:.68rem;background:transparent;border:1px solid var(--neon);color:var(--neon);border-radius:3px;padding:.12rem .38rem;cursor:pointer;font-family:inherit">↩ Reuse</button>
-              <a href="${url}" download
+              <a href="${url}" download aria-label="Download generated image"
                  style="font-size:.68rem;background:transparent;border:1px solid var(--border);color:var(--text-dim);border-radius:3px;padding:.12rem .38rem;text-decoration:none">⬇</a>
               <button onclick="igDelHistEntry(${i})"
+                      aria-label="Delete generated image from history"
                       style="font-size:.68rem;background:transparent;border:none;color:#555;cursor:pointer;font-family:inherit;padding:.12rem .2rem">✕</button>
             </div>
           </div>

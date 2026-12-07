@@ -44,6 +44,9 @@
      audio / video clip) under the pointer. Same-origin only; see the header of the script. #}
   <script src="/static/js/nd-clipboard.js?v={{ asset_v('js/nd-clipboard.js') }}" defer></script>
   <link rel="stylesheet" href="/static/style.css?v={{ asset_v('style.css') }}"/>
+  <script src="/static/js/quick-access.js?v={{ asset_v('js/quick-access.js') }}" defer></script>
+  <script src="/static/js/nd-modal.js?v={{ asset_v('js/nd-modal.js') }}" defer></script>
+  <script src="/static/js/nd-a11y-controls.js?v={{ asset_v('js/nd-a11y-controls.js') }}" defer></script>
   <script src="/static/js/command-palette.js?v={{ asset_v('js/command-palette.js') }}" defer></script>
   {% if world %}
   {% if world_theme.google_fonts_url %}<link rel="preconnect" href="https://fonts.googleapis.com">
@@ -68,7 +71,11 @@
   }</style>
   {% endif %}
 </head>
-<body {% if request.query_params.get('embed') == '1' %}class="nd-embed"{% endif %} data-world-slug="{{ world.slug if world else '' }}">
+<body {% if request.query_params.get('embed') == '1' %}class="nd-embed"{% endif %}
+      data-world-slug="{{ world.slug if world else '' }}"
+      data-world-id="{{ world.id if world else '' }}"
+      data-user-id="{{ request.state.user.id if request.state.user else '' }}"
+      data-can-edit="{{ '1' if can_edit(request) else '0' }}">
 {% if request.query_params.get('embed') == '1' %}
 <style>
   /* Float-panel mode (?embed=1, see static/js/nd-float.js): the page runs
@@ -156,6 +163,8 @@
     <input type="hidden" name="w" value="{{ world.slug if world else '' }}"/>
     <button type="submit" aria-label="Search">⌕</button>
   </form>
+  <button type="button" class="nav-palette-launcher" aria-label="Open quick actions" aria-haspopup="dialog" title="Quick actions (Ctrl+K)"
+          onclick="if (window.ndPalette) ndPalette.open()">⌘K</button>
   <button class="nav-hamburger" id="nav-toggle" aria-label="Toggle navigation">☰</button>
   <div class="nav-kinds" id="nav-kinds">
     {% macro nav_item_link(item, cls) %}

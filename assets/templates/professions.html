@@ -156,7 +156,7 @@
     </div>
     {% if can_edit(request) %}
     <form action="/professions/{{ e.id }}/delete" method="post" onsubmit="event.stopPropagation();return confirm('Remove {{ e.name }} from this world?')">
-      <button type="submit" class="profession-card-del" onclick="event.stopPropagation()">✕</button>
+      <button type="submit" class="profession-card-del" onclick="event.stopPropagation()" aria-label="Remove profession {{ e.name }}">✕</button>
     </form>
     {% endif %}
   </div>
@@ -223,7 +223,7 @@ const ENTITY_PROFESSIONS = {
 <!-- Profession detail modal -->
 <div id="profession-modal" onclick="if(event.target===this)closeProfession()">
   <div id="profession-modal-inner">
-    <button id="profession-modal-close" onclick="closeProfession()">✕</button>
+    <button id="profession-modal-close" onclick="closeProfession()" aria-label="Close profession details">✕</button>
     <div id="profession-modal-header">
       <img id="profession-modal-img" src="" alt="" style="display:none"/>
       <div id="profession-modal-img-ph">🎭</div>

@@ -149,7 +149,7 @@
             } else if (['pending','generating','fetching'].includes(j.status)) {
               right = '<button class="btn-cancel" style="font-size:.7rem;padding:.15rem .5rem" onclick="aiVideoCancel(' + j.id + ')">Cancel</button>';
             } else {
-              right = '<button class="btn-cancel" style="font-size:.7rem;padding:.15rem .5rem" onclick="aiVideoDelete(' + j.id + ')">🗑</button>';
+              right = '<button class="btn-cancel" style="font-size:.7rem;padding:.15rem .5rem" onclick="aiVideoDelete(' + j.id + ')" aria-label="Delete video generation job">🗑</button>';
             }
             const err = j.error ? ' <span style="color:#e07070">' + esc(j.error.slice(0,160)) + '</span>' : '';
             return '<div style="display:flex;align-items:center;gap:.5rem;font-size:.78rem;flex-wrap:wrap">'

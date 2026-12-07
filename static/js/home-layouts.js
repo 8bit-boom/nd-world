@@ -10,7 +10,7 @@
 
 (function (root) {
   const MODES = ["classic", "night", "focus", "widgets"];
-  const FOCUS = ["links", "recent"];
+  const FOCUS = ["resume", "links", "recent"];
   // the order the blocks are laid out in: the saved order first (only blocks that exist), then the rest in the page's own order
   function orderBlocks(present, saved) {
     const out = (saved || []).filter((id, i, a) => present.indexOf(id) >= 0 && a.indexOf(id) === i);

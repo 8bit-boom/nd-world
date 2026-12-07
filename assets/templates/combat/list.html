@@ -34,7 +34,7 @@
       <p>{{ template_counts.get(t.id, 0) }} enem{{ 'y' if template_counts.get(t.id, 0) == 1 else 'ies' }}</p>
       <div style="display:flex;gap:.4rem;flex-wrap:wrap;margin-top:.4rem">
         <form method="post" action="/combat/templates/{{ t.id }}/run"><button type="submit" class="btn-new" style="padding:.25rem .7rem;font-size:.78rem" title="Starts a fight with these enemies and the whole party">▶ Run</button></form>
-        <form method="post" action="/combat/{{ t.id }}/delete" onsubmit="return confirm('Delete this template?')"><button type="submit" style="background:none;border:1px solid #c44;color:#c44;border-radius:3px;padding:.25rem .6rem;font-size:.78rem;cursor:pointer">🗑</button></form>
+        <form method="post" action="/combat/{{ t.id }}/delete" onsubmit="return confirm('Delete this template?')"><button type="submit" aria-label="Delete template {{ t.name }}" title="Delete template" style="background:none;border:1px solid #c44;color:#c44;border-radius:3px;padding:.25rem .6rem;font-size:.78rem;cursor:pointer">🗑</button></form>
       </div>
     </div>
   </div>

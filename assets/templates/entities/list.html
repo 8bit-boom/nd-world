@@ -80,6 +80,7 @@
       <button type="button" id="bulk-vis-toggle-btn" disabled>👁 Set Visibility</button>
       <button type="button" id="bulk-folder-toggle-btn" disabled>📁 Move to Folder</button>
       <button type="button" id="bulk-tag-toggle-btn" disabled>✨ Auto-tag</button>
+      <button type="button" id="bulk-tag-manual-toggle-btn" disabled>🏷 Edit Tags</button>
       <button type="button" id="bulk-delete-btn" disabled>🗑 Delete Selected</button>
       <span id="bulk-status" style="font-size:.78rem;color:var(--text-dim)"></span>
     </div>
@@ -112,6 +113,16 @@
       </label>
       <button type="button" id="bulk-tag-apply-btn" class="btn-primary">✨ Tag with AI</button>
       <span style="font-size:.75rem;color:var(--text-dim)">Notes are entities too — select them the same way. Untouched unless "Replace" is on.</span>
+    </div>
+
+    <div id="bulk-tag-manual-panel" style="display:none;flex-wrap:wrap;align-items:center;gap:.5rem;margin:-.3rem 0 .7rem;padding:.5rem .8rem;background:var(--bg2);border:1px solid var(--border);border-radius:5px;font-size:.82rem">
+      <select id="bulk-tag-manual-mode" aria-label="Tag action">
+        <option value="add">Add tags</option>
+        <option value="remove">Remove tags</option>
+      </select>
+      <input id="bulk-tag-manual-input" placeholder="Comma-separated tags" style="min-width:15rem;max-width:30rem" aria-label="Tags">
+      <button type="button" id="bulk-tag-manual-apply-btn" class="btn-primary">Apply</button>
+      <span style="font-size:.75rem;color:var(--text-dim)">Case-insensitive; duplicates are kept only once.</span>
     </div>
 
     <div id="bulk-folder-panel" style="display:none;flex-wrap:wrap;align-items:center;gap:.5rem;margin:-.3rem 0 .7rem;padding:.5rem .8rem;background:var(--bg2);border:1px solid var(--border);border-radius:5px;font-size:.82rem">
@@ -562,10 +573,12 @@ function updateBulkBar() {
   document.getElementById('bulk-vis-toggle-btn').disabled = checked.length === 0;
   document.getElementById('bulk-folder-toggle-btn').disabled = checked.length === 0;
   document.getElementById('bulk-tag-toggle-btn').disabled = checked.length === 0;
+  document.getElementById('bulk-tag-manual-toggle-btn').disabled = checked.length === 0;
   if (checked.length === 0) {
     document.getElementById('bulk-vis-panel').style.display = 'none';
     document.getElementById('bulk-folder-panel').style.display = 'none';
     document.getElementById('bulk-tag-panel').style.display = 'none';
+    document.getElementById('bulk-tag-manual-panel').style.display = 'none';
   }
   const allSelected = all.length > 0 && checked.length === all.length;
   document.getElementById('bulk-select-all-btn').textContent = allSelected ? '☐ Deselect All' : '☑ Select All';
@@ -632,10 +645,14 @@ const bulkStatus = document.getElementById('bulk-status');
 
 document.getElementById('bulk-vis-toggle-btn').addEventListener('click', () => {
   bulkFolderPanel.style.display = 'none';
+  bulkTagPanel.style.display = 'none';
+  bulkTagManualPanel.style.display = 'none';
   bulkVisPanel.style.display = bulkVisPanel.style.display === 'none' ? 'flex' : 'none';
 });
 document.getElementById('bulk-folder-toggle-btn').addEventListener('click', () => {
   bulkVisPanel.style.display = 'none';
+  bulkTagPanel.style.display = 'none';
+  bulkTagManualPanel.style.display = 'none';
   bulkFolderPanel.style.display = bulkFolderPanel.style.display === 'none' ? 'flex' : 'none';
 });
 
@@ -647,10 +664,19 @@ bulkVisModeSelect.addEventListener('change', () => {
 
 // ── Bulk AI auto-tagging ────────────────────────────────────────────────────
 const bulkTagPanel = document.getElementById('bulk-tag-panel');
+const bulkTagManualPanel = document.getElementById('bulk-tag-manual-panel');
 document.getElementById('bulk-tag-toggle-btn').addEventListener('click', () => {
   bulkVisPanel.style.display = 'none';
   bulkFolderPanel.style.display = 'none';
+  bulkTagManualPanel.style.display = 'none';
   bulkTagPanel.style.display = bulkTagPanel.style.display === 'none' ? 'flex' : 'none';
+});
+document.getElementById('bulk-tag-manual-toggle-btn').addEventListener('click', () => {
+  bulkVisPanel.style.display = 'none';
+  bulkFolderPanel.style.display = 'none';
+  bulkTagPanel.style.display = 'none';
+  bulkTagManualPanel.style.display = bulkTagManualPanel.style.display === 'none' ? 'flex' : 'none';
+  if (bulkTagManualPanel.style.display !== 'none') document.getElementById('bulk-tag-manual-input').focus();
 });
 document.getElementById('bulk-tag-apply-btn').addEventListener('click', async () => {
   const btn = document.getElementById('bulk-tag-apply-btn');
@@ -692,6 +718,29 @@ document.getElementById('bulk-tag-apply-btn').addEventListener('click', async ()
     poll(0);
   } catch (e) {
     bulkStatus.textContent = '⚠ ' + e.message;
+    btn.disabled = false;
+  }
+});
+
+document.getElementById('bulk-tag-manual-apply-btn').addEventListener('click', async () => {
+  const btn = document.getElementById('bulk-tag-manual-apply-btn');
+  const checked = allRowCbs().filter(cb => cb.checked);
+  const tags = document.getElementById('bulk-tag-manual-input').value.trim();
+  const mode = document.getElementById('bulk-tag-manual-mode').value;
+  if (!checked.length || !tags) return;
+  btn.disabled = true;
+  bulkStatus.textContent = mode === 'remove' ? 'Removing tags…' : 'Adding tags…';
+  try {
+    const res = await fetch('/api/entities/bulk-tags', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ entity_ids: checked.map(cb => parseInt(cb.dataset.id, 10)), tags, mode }),
+    });
+    const d = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(d.detail || ('HTTP ' + res.status));
+    bulkStatus.textContent = '✓ Updated ' + d.updated + ' entities.';
+    setTimeout(() => window.location.reload(), 700);
+  } catch (e) {
+    bulkStatus.textContent = 'Failed: ' + e.message;
     btn.disabled = false;
   }
 });

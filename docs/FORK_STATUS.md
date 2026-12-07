@@ -196,6 +196,28 @@ characters; "done" once they own one), 4 fill in your character sheet (new sheet
 session recaps / log, party, combat, maps, calendar, schedule, boards, pages, audio, video, Chronicler, the AI tools the GM switched on, search), the latest sessions and quests, the GM's own
 Quick Links ("From your GM"), and the lore kinds with entries. Python and the gateway are compared page by page in `tests/test_player_start.py`.
 
+Both home pages now have a bounded "Continue" block for this browser's most recently visited pages. It is isolated by user and world, and the same
+destinations appear at the top of Ctrl/Cmd-K; every destination still goes through its normal Rust route permission check. The shared shell also has a touch
+launcher for that palette; creation actions are supplied only to viewers who can edit, while GM-only tools such as the Campaign Room and cockpit remain GM-only.
+Entity creation and editing now share a **Save & Return** action that returns to the saved kind's list in the same folder, so a GM can move quickly through a
+single collection without a detour through each detail page.
+The Campaign Room now resolves its session action explicitly: **Continue** opens the world's current session, while an empty world offers **Start first
+session** instead of sending the GM to a list with no next step.
+Player Home now asks **What do I do now?** using the character hub's existing live `now` data: active combat turn, new handouts, the next confirmed game,
+and unanswered schedule polls are visible before opening a character.
+The World Workbench remembers each user's last agent goal per project in this browser, restores it on project switch, and offers an explicit clear action; the
+prompt is still sent only when the user runs the agent.
+The command palette now uses a shared modal-focus helper: Tab/Shift+Tab stay inside the dialog, Escape dismisses it, and focus returns to the launcher.
+Full Backup restore now has a read-only preflight on the Export page: it validates the zip and embedded database and reports entry count, uncompressed size,
+world count, and estimated additional disk use before the operator stages anything.
+The shared shell now promotes existing tooltip text on icon-only controls into `aria-label`, including controls added later by dynamic pages, without
+inventing labels or replacing visible/explicit names.
+Streaming AI Chat announces only milestones through a dedicated polite live region (lore lookup, model connection, reply start, completion or failure), not every
+token. A source-level sweep now requires static/generated icon buttons and links to carry an accessible label or useful visible text.
+Session Log cards include a bounded player-safe published-recap excerpt and paginate at 50 rows. Entity editors can duplicate directly into another folder and
+bulk-add/remove tags on selected entries. Entity details also show review-only suggestions for exact visible mentions; each directed connection is created only
+when its button is chosen.
+
 ### Player groups (several tables in one world) - phase 1: entities
 `/groups` (GM only; linked from the world's edit page and the entity form): make groups ("Tuesday table", "The new party") and put each player in one (`WorldMembership.group_id`, new
 `player_groups` table). An entity's Visibility has a fourth choice, "Only for these player groups": `Entity.group_ids_json` holds the groups, `visible_to_players` is False and

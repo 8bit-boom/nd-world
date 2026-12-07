@@ -210,8 +210,8 @@
         '<strong style="font-size:.82rem;color:var(--neon)">🐞 Activity log</strong>' +
         '<div style="display:flex;gap:.4rem">' +
           '<button type="button" id="nd-logger-dl" style="font-size:.72rem;background:var(--bg3);border:1px solid var(--border);color:var(--text);border-radius:3px;padding:.2rem .5rem;cursor:pointer">⬇ .md</button>' +
-          '<button type="button" id="nd-logger-clear" style="font-size:.72rem;background:var(--bg3);border:1px solid var(--border);color:var(--text);border-radius:3px;padding:.2rem .5rem;cursor:pointer">🗑</button>' +
-          '<button type="button" id="nd-logger-close" style="font-size:.72rem;background:var(--bg3);border:1px solid var(--border);color:var(--text);border-radius:3px;padding:.2rem .5rem;cursor:pointer">✕</button>' +
+          '<button type="button" id="nd-logger-clear" aria-label="Clear activity log" style="font-size:.72rem;background:var(--bg3);border:1px solid var(--border);color:var(--text);border-radius:3px;padding:.2rem .5rem;cursor:pointer">🗑</button>' +
+          '<button type="button" id="nd-logger-close" aria-label="Close activity log" style="font-size:.72rem;background:var(--bg3);border:1px solid var(--border);color:var(--text);border-radius:3px;padding:.2rem .5rem;cursor:pointer">✕</button>' +
         '</div>' +
       '</div>' +
       '<div id="nd-logger-list" style="overflow-y:auto;padding:.5rem .8rem"></div>';

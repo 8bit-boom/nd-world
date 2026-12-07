@@ -51,9 +51,9 @@
     <label class="tb-check"><input type="checkbox" id="cb-snap" /> Snap</label>
     <div class="tb-sep"></div>
 
-    <button class="tb" onclick="doZoom(1.2)">＋</button>
+    <button class="tb" onclick="doZoom(1.2)" aria-label="Zoom in" title="Zoom in">＋</button>
     <button class="tb" onclick="fitAll()" title="Fit · F">⊡ Fit</button>
-    <button class="tb" onclick="doZoom(0.83)">－</button>
+    <button class="tb" onclick="doZoom(0.83)" aria-label="Zoom out" title="Zoom out">－</button>
     <div style="flex:1"></div>
 
     <input id="brd-search" type="text" placeholder="Search…" title="Search nodes (Ctrl+F)"
@@ -196,11 +196,11 @@
       <option value="dotted">Dotted</option>
       <option value="thick">Thick rope</option>
     </select>
-    <button class="tb" style="color:var(--neon2);margin-left:auto" onclick="deleteEditingEdge()">🗑</button>
+    <button class="tb" style="color:var(--neon2);margin-left:auto" onclick="deleteEditingEdge()" aria-label="Delete connection" title="Delete connection">🗑</button>
   </div>
   <div style="display:flex;gap:.4rem;margin-top:.5rem">
     <button class="btn-primary" onclick="confirmEdgeEdit()" style="flex:1">OK</button>
-    <button class="btn-cancel"  onclick="closeEdgePop()">×</button>
+    <button class="btn-cancel" onclick="closeEdgePop()" aria-label="Close connection editor">×</button>
   </div>
 </div>
 

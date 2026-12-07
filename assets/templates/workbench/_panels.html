@@ -84,7 +84,10 @@
         <button type="button" class="new-chat-btn" style="margin:0;padding:.2rem .5rem" onclick="wbPreset('Find entities with an empty or very short summary and stage an improved summary for each, based only on their own text.')">Fill empty summaries</button>
       </div>
       <textarea id="project-agent-goal" rows="2" placeholder="Goal, e.g. “Find everything the world says about the Iron Guild and draft a missing leader”" style="width:100%;background:var(--bg);border:1px solid var(--border);color:var(--text);border-radius:4px;padding:.35rem;font-size:.78rem"></textarea>
-      <button type="button" class="new-chat-btn" style="margin:.25rem 0" onclick="runProjectAgent()" title="The model looks things up with read tools and can only stage drafts for you to review. Bounded steps; cancel from the job list.">Run agent</button>
+      <div style="display:flex;gap:.35rem;align-items:center;flex-wrap:wrap;margin:.25rem 0">
+        <button type="button" class="new-chat-btn" onclick="runProjectAgent()" title="The model looks things up with read tools and can only stage drafts for you to review. Bounded steps; cancel from the job list.">Run agent</button>
+        <button type="button" class="new-chat-btn" onclick="clearProjectAgentGoal()" title="Forget the saved agent goal for this project in this browser">Clear saved goal</button>
+      </div>
       <div id="project-agent-status" style="font-size:.76rem;color:var(--text-dim)"></div>
     </div>
     <div id="project-settings-editor" data-wb-section="project" style="display:none;margin-top:.75rem">

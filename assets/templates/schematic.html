@@ -76,10 +76,10 @@
     {% endif %}
     <button class="tb" onclick="playMap()" title="One-click: build a live scene from this map's published encounters — the party, the rooms' NPCs and their treasure, placed on the map and linked to a new combat">▶ Play</button>
     <div class="tb-sep"></div>
-    <button class="tb" onclick="doZoom(1.2)">＋</button>
+    <button class="tb" onclick="doZoom(1.2)" aria-label="Zoom in" title="Zoom in">＋</button>
     <button class="tb" onclick="fitZoom()" title="Fit · F">⊡ Fit</button>
     <button class="tb" onclick="zoomReset()" title="100%">1:1</button>
-    <button class="tb" onclick="doZoom(0.83)">－</button>
+    <button class="tb" onclick="doZoom(0.83)" aria-label="Zoom out" title="Zoom out">－</button>
     <button class="tb" id="bar2-toggle" onclick="toggleBar2()" title="More tools (edit/align/export)">⋯ More</button>
     <div style="flex:1"></div>
     <button class="tb" id="save-btn" onclick="save()" style="border-color:#44ff88;color:#44ff88">💾 Save</button>
@@ -393,7 +393,7 @@
         <button type="button" class="tb" style="padding:.1rem .35rem" onclick="restoreSelectedObjects()">↺ Restore</button>
       </span>
       <span id="p-pos" style="opacity:.4;font-size:.72rem;margin-left:.3rem"></span>
-      <button class="tb" style="color:var(--neon2);margin-left:.3rem" onclick="delSelected()">🗑</button>
+      <button class="tb" style="color:var(--neon2);margin-left:.3rem" onclick="delSelected()" aria-label="Delete selected map object" title="Delete selected map object">🗑</button>
     </div>
     <div id="prop-row-token" style="display:none">
       <span id="tp-name" style="font-size:.8rem;font-weight:bold;color:var(--neon,#00f0ff);margin-right:.3rem"></span>
@@ -436,7 +436,7 @@
       <span id="tp-merchant-group" style="display:none;align-items:center;gap:.25rem">
         <button type="button" class="tb" onclick="openMerchantInventoryDlg()">🛒 Edit Inventory</button>
       </span>
-      <button class="tb" style="color:var(--neon2);margin-left:.3rem" onclick="delSelected()">🗑</button>
+      <button class="tb" style="color:var(--neon2);margin-left:.3rem" onclick="delSelected()" aria-label="Delete selected token" title="Delete selected token">🗑</button>
     </div>
     <span id="status-xy" style="margin-left:auto;opacity:.35;font-size:.72rem;font-family:monospace"></span>
   </div>
@@ -2096,7 +2096,7 @@ function renderInventoryRows(rows) {
       <input type="number" data-i="${i}" data-f="price" value="${row.price ?? 0}" min="0" class="pnum" title="Price" style="width:60px"/>
       <input type="text" data-i="${i}" data-f="currency_abbr" value="${esc(row.currency_abbr || 'CR')}" title="Currency abbr" style="width:44px"/>
       <input type="number" data-i="${i}" data-f="qty" value="${row.qty ?? 1}" min="-1" class="pnum" title="Qty (-1 = unlimited)" style="width:52px"/>
-      <button type="button" class="tb" style="color:var(--neon2)" onclick="removeInventoryRow(${i})">✕</button>
+      <button type="button" class="tb" style="color:var(--neon2)" onclick="removeInventoryRow(${i})" aria-label="Remove inventory row ${i + 1}">✕</button>
     `;
     box.appendChild(r);
   });

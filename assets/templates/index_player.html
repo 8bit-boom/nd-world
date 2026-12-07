@@ -16,6 +16,17 @@
 <section class="home-welcome" data-hb="welcome">{{ world.home_welcome_md | md | safe }}</section>
 {% endif %}
 
+<section class="ps-section quick-access-section" data-quick-access hidden aria-label="Continue recent work"></section>
+
+{% if st.my_characters %}
+<section class="ps-section ps-now" id="ps-now" aria-labelledby="ps-now-title" hidden aria-live="polite">
+  <h2 id="ps-now-title" class="ps-heading">⚡ What do I do now?</h2>
+  {% for c in st.my_characters %}
+  <span data-ps-character="{{ c.id }}" data-ps-name="{{ c.name }}"></span>
+  {% endfor %}
+</section>
+{% endif %}
+
 <section class="ps-section" aria-labelledby="ps-start-h">
   <h2 id="ps-start-h" class="ps-heading">🧭 Start here</h2>
   <ol class="ps-steps">
@@ -153,4 +164,5 @@
 </section>
 {% endif %}
 </div>
+<script src="/static/js/player-home-now.js?v={{ asset_v('js/player-home-now.js') }}" defer></script>
 {% endblock %}
