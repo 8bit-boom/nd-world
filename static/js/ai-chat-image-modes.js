@@ -420,6 +420,77 @@
     }
   })();
 
+  // ── loading the model with Studio's own settings, and reapplying LoRAs (a reload only when the adapter set differs) ──
+  (function loadSettings() {
+    const addBtn = document.getElementById("ig-add-lora-btn");
+    if (!addBtn) return;
+    const d = el("details", "ig-mp-load"); d.style.cssText = "margin-top:.4rem;font-size:.74rem";
+    d.appendChild(el("summary", "", "Model load settings (advanced)"));
+    const note = el("div", "", "Loading is heavy and shared: it replaces what Studio has loaded. Leave a setting on “Studio’s choice” unless you need it; Studio refuses what the model or GPU cannot do."); note.style.cssText = "color:var(--text-dim);margin:.2rem 0";
+    d.appendChild(note);
+    const fields = [
+      ["model_kind", "Kind", ["", "gguf", "single_file", "pipeline"]], ["engine", "Engine", ["", "auto", "diffusers", "sd_cpp"]],
+      ["memory_mode", "Memory", ["", "auto", "fast", "balanced", "low_vram"]], ["speed_mode", "Speed", ["", "off", "eager", "default", "max"]],
+      ["transformer_quant", "Quantisation", ["", "auto", "none", "int8", "fp8", "nvfp4", "mxfp8"]],
+      ["attention_backend", "Attention", ["", "auto", "native", "sdpa", "cudnn", "flash", "flash2", "flash3", "flash4", "sage", "xformers"]],
+    ];
+    const sels = {};
+    const grid = el("div", ""); grid.style.cssText = "display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:.3rem";
+    fields.forEach(([k, label, opts]) => {
+      const w = el("label", "", label + " "); w.style.cssText = "display:flex;flex-direction:column;gap:.1rem";
+      const sel = el("select", "ig-select"); opts.forEach((o) => { const op = el("option", "", o || "Studio’s choice"); op.value = o; sel.appendChild(op); });
+      sels[k] = sel; w.appendChild(sel); grid.appendChild(w);
+    });
+    const off = el("label", ""); const offBox = el("input"); offBox.type = "checkbox"; off.append(offBox, " CPU offload (low-VRAM cards)"); grid.appendChild(off);
+    d.appendChild(grid);
+    const text = (ph) => { const i = el("input", "ig-input-num"); i.type = "text"; i.placeholder = ph; i.style.cssText = "width:100%;margin-top:.25rem"; return i; };
+    const base = text("Companion repo for VAE/text encoders (optional)"), vae = text("Separate VAE file (optional)"), te = text("Text-encoder file(s), comma separated (optional)");
+    d.append(base, vae, te);
+    const row = el("div", "ig-mp-row"); row.style.marginTop = ".35rem";
+    const load = el("button", "ig-mp-btn", "Load model with these settings"); load.type = "button";
+    const re = el("button", "ig-mp-btn", "↻ Reapply LoRAs"); re.type = "button"; re.title = "Reload the model with the LoRAs above baked in — only if the loaded build carries a different set (weights alone change live)";
+    const msg = el("div", ""); msg.style.cssText = "color:var(--text-dim);margin-top:.25rem";
+    row.append(load, re); d.append(row, msg);
+    addBtn.parentNode.insertBefore(d, addBtn.parentNode.querySelector(".ig-mp-row") ? addBtn.parentNode.querySelector(".ig-mp-row").nextSibling : addBtn.nextSibling);
+    const opts = () => {
+      const o = {};
+      Object.entries(sels).forEach(([k, s]) => { if (s.value) o[k] = s.value; });
+      if (offBox.checked) o.cpu_offload = true;
+      if (base.value.trim()) o.base_repo = base.value.trim();
+      if (vae.value.trim()) o.vae_file = vae.value.trim();
+      const t = te.value.split(",").map((x) => x.trim()).filter(Boolean); if (t.length) o.text_encoder_file = t.length === 1 ? t[0] : t;
+      return o;
+    };
+    const loras = () => (typeof _igLoras !== "undefined" ? _igLoras : []).filter((l) => (l.name || "").trim()).map((l) => ({ id: l.name.trim(), weight: parseFloat(l.weight) || 0 }));
+    const progress = async () => {
+      for (let i = 0; i < 400; i++) {
+        await new Promise((r) => setTimeout(r, 2500));
+        try {
+          const r = await fetch("/api/ai/unsloth/image/status", { credentials: "same-origin" }); const j = await r.json();
+          if (j.error) { msg.textContent = "⚠ " + (typeof j.error === "string" ? j.error : JSON.stringify(j.error)); return; }
+          if (j.loaded) { msg.textContent = "✓ Loaded" + (j.baked_lora_specs && j.baked_lora_specs.length ? " with " + j.baked_lora_specs.map((x) => x.id).join(", ") : "") + "."; return; }
+          msg.textContent = "⏳ Loading… (this can take minutes the first time: Studio may be downloading it)";
+        } catch (e) { /* keep waiting */ }
+      }
+      msg.textContent = "Still loading — check Studio’s Models tab.";
+    };
+    const go = async (path, body, label) => {
+      const repo = (document.getElementById("ig-model") || {}).value || "";
+      if (!repo) { msg.textContent = "Pick the model above first."; return; }
+      if (!confirm(label + "\n\nThis replaces what Studio has loaded and interrupts anything it is generating. Continue?")) return;
+      msg.textContent = "⏳ Asking Studio…";
+      try {
+        const r = await fetch(path, { method: "POST", credentials: "same-origin", headers: { "Content-Type": "application/json" }, body: JSON.stringify(Object.assign({ repo_id: repo }, body)) });
+        const j = await r.json().catch(() => ({}));
+        if (!r.ok) { msg.textContent = "⚠ " + (j.detail || ("HTTP " + r.status)); return; }
+        if (j.reloaded === false) { msg.textContent = "✓ " + j.reason; return; }
+        progress();
+      } catch (e) { msg.textContent = "⚠ " + e.message; }
+    };
+    load.onclick = () => go("/api/ai/unsloth/image/load", Object.assign(opts(), loras().length ? { loras: loras() } : {}), "Load " + ((document.getElementById("ig-model") || {}).value || "") + " with these settings?");
+    re.onclick = () => go("/api/ai/unsloth/image/reapply", Object.assign(opts(), { loras: loras() }), "Reapply the LoRAs above (reload only if the loaded set differs)?");
+  })();
+
   drawBar(); drawExtras();
   let saved = "create"; try { saved = localStorage.getItem("nd_ig_mode") || "create"; } catch (e) { /* ok */ }
   if (MODES.some((m) => m[0] === saved) && saved !== "create") { setMode(saved); } else setMode("create");

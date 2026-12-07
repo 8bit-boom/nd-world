@@ -16,13 +16,13 @@ use crate::ai::Backend;
 use crate::config::Config;
 
 /// One failed call to Studio: its status, Python's message for it, and what kind of failure it was
-struct Failure {
-    status: u16,
-    msg: String,
+pub(crate) struct Failure {
+    pub(crate) status: u16,
+    pub(crate) msg: String,
     /// `StudioEndpointMissing`: a 404 that means "this build has no such route"
-    missing: bool,
+    pub(crate) missing: bool,
     /// a transport failure (nothing answered)
-    unreachable: bool,
+    pub(crate) unreachable: bool,
 }
 
 // the key-death banner's two timestamps (f64 bits; 0 = never), as `_last_auth_failure` / `_last_auth_ok`
@@ -120,6 +120,11 @@ async fn get(b: &Backend, path: &str, query: &[(&str, &str)]) -> Result<Value, F
 
 /// `_request(method, path, json_body=...)` for the actions (60 s)
 async fn send(b: &Backend, method: &str, path: &str, body: Option<&Value>) -> Result<Value, Failure> {
+    send_for(b, method, path, body, 60).await
+}
+
+/// the same with its own time limit in seconds (an export or a checkpoint load can take many minutes)
+pub(crate) async fn send_for(b: &Backend, method: &str, path: &str, body: Option<&Value>, secs: u64) -> Result<Value, Failure> {
     use http_body_util::BodyExt;
     let unreachable = |e: String| Failure { status: 503, msg: format!("Unsloth Studio unreachable: {e}"), missing: false, unreachable: true };
     let req = crate::ai::backend_request(b, method, path, body).ok_or_else(|| unreachable("InvalidURL".into()))?;
@@ -129,7 +134,7 @@ async fn send(b: &Backend, method: &str, path: &str, body: Option<&Value>) -> Re
         let bytes = resp.into_body().collect().await.map_err(|e| unreachable(format!("HTTPError: {e}")))?.to_bytes();
         Ok::<_, Failure>((status, bytes))
     };
-    let (status, bytes) = tokio::time::timeout(std::time::Duration::from_secs(60), call).await.map_err(|_| unreachable("ReadTimeout: timed out".into()))??;
+    let (status, bytes) = tokio::time::timeout(std::time::Duration::from_secs(secs), call).await.map_err(|_| unreachable("ReadTimeout: timed out".into()))??;
     interpret(path, status, &bytes)
 }
 
@@ -214,7 +219,7 @@ pub async fn route(cfg: Arc<Config>, uri: Uri, headers: HeaderMap) -> Option<Res
     };
     if !matches!(
         path.as_str(),
-        "models" | "image/status" | "image/load-progress" | "auto-switch" | "status" | "context-overrides" | "audio-models" | "version" | "probe" | "capabilities"
+        "models" | "image/status" | "image/load-progress" | "auto-switch" | "status" | "context-overrides" | "audio-models" | "version" | "probe" | "capabilities" | "export/status" | "export/logs" | "export/op"
             | "hub/download-progress" | "gguf-variants" | "key-check" | "auth-status" | "imagegen-models" | "imagegen-progress" | "imagegen-samplers" | "imagegen-loras"
     ) {
         return None;
@@ -326,6 +331,13 @@ pub async fn route(cfg: Arc<Config>, uri: Uri, headers: HeaderMap) -> Option<Res
         "version" => version(b).await,
         "probe" => probe(b).await,
         "capabilities" => capabilities(&b).await,
+        "export/status" => passthrough(b, "/api/export/status", &[]).await,
+        "export/logs" => {
+            let since = crate::pages::query_param(&uri, "since").filter(|v| v.len() < 12 && v.chars().all(|c| c.is_ascii_digit())).unwrap_or_default();
+            let q: Vec<(&str, &str)> = if since.is_empty() { vec![] } else { vec![("since", since.as_str())] };
+            passthrough(b, "/api/export/logs", &q).await
+        }
+        "export/op" => ok(&crate::studio_export::op_state(crate::pages::query_param(&uri, "id").as_deref())),
         "status" => status(b).await,
         _ => None,
     }
@@ -345,7 +357,7 @@ fn text_field(body: &Map<String, Value>, key: &str) -> Option<String> {
 pub async fn post(cfg: Arc<Config>, uri: Uri, headers: HeaderMap, body: &[u8]) -> Option<Response<Body>> {
     let path = uri.path().strip_prefix("/api/ai/unsloth/")?.to_string();
     let check = matches!(path.as_str(), "stt-check" | "tts-check") && crate::config::python_free();
-    if !check && !matches!(path.as_str(), "hub/download" | "image/load" | "image/reapply" | "image/unload" | "auto-switch" | "context-overrides" | "update") {
+    if !check && !matches!(path.as_str(), "hub/download" | "image/load" | "image/reapply" | "image/unload" | "auto-switch" | "context-overrides" | "update" | "export/start" | "export/cancel") {
         return None;
     }
     let (c, u, h) = (cfg.clone(), uri.clone(), headers.clone());
@@ -407,7 +419,7 @@ pub async fn post(cfg: Arc<Config>, uri: Uri, headers: HeaderMap, body: &[u8]) -
             }
             let file = text_field(obj, "gguf_filename")?;
             let opts = match crate::ai::image_load_opts(obj) { Ok(o) => o, Err(e) => return bad(&e) };
-            if file.is_empty() && opts.is_empty() {
+            if file.is_empty() && opts.is_empty() && !crate::config::python_free() {
                 return None; // the repo's default file is looked up (Studio's variants, then Hugging Face): Python's
             }
             if file.is_empty() {
@@ -421,6 +433,8 @@ pub async fn post(cfg: Arc<Config>, uri: Uri, headers: HeaderMap, body: &[u8]) -
                 send(&b, "POST", "/api/inference/images/load", Some(&body)).await
             }
         }
+        "export/start" => return crate::studio_export::start(&b, obj),
+        "export/cancel" => return crate::studio_export::cancel(&b, obj).await,
         "image/reapply" => {
             // Reapply LoRAs: only when the loaded build's baked adapters differ from the selection (a load is a heavy, shared-GPU action: never silent)
             let repo = text_field(obj, "repo_id")?;
