@@ -1023,7 +1023,7 @@ async fn handle_inner(State(app): State<App>, req: Request<Body>) -> Response {
         return app.proxy.forward(Request::from_parts(parts, Body::from(bytes)), peer).await;
     }
     if req.method() == axum::http::Method::POST
-        && matches!(req.uri().path(), "/api/ai/unsloth/hub/download" | "/api/ai/unsloth/image/load" | "/api/ai/unsloth/image/unload" | "/api/ai/unsloth/auto-switch" | "/api/ai/unsloth/context-overrides" | "/api/ai/unsloth/update" | "/api/ai/unsloth/stt-check" | "/api/ai/unsloth/tts-check")
+        && matches!(req.uri().path(), "/api/ai/unsloth/hub/download" | "/api/ai/unsloth/image/load" | "/api/ai/unsloth/image/reapply" | "/api/ai/unsloth/image/unload" | "/api/ai/unsloth/auto-switch" | "/api/ai/unsloth/context-overrides" | "/api/ai/unsloth/update" | "/api/ai/unsloth/stt-check" | "/api/ai/unsloth/tts-check")
         && app.cfg.rust_routes.iter().any(|r| r == "pages")
     {
         // Unsloth Studio's actions: sent on to Studio with Python's wording for what it answers

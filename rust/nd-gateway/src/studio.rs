@@ -344,7 +344,7 @@ fn text_field(body: &Map<String, Value>, key: &str) -> Option<String> {
 pub async fn post(cfg: Arc<Config>, uri: Uri, headers: HeaderMap, body: &[u8]) -> Option<Response<Body>> {
     let path = uri.path().strip_prefix("/api/ai/unsloth/")?.to_string();
     let check = matches!(path.as_str(), "stt-check" | "tts-check") && crate::config::python_free();
-    if !check && !matches!(path.as_str(), "hub/download" | "image/load" | "image/unload" | "auto-switch" | "context-overrides" | "update") {
+    if !check && !matches!(path.as_str(), "hub/download" | "image/load" | "image/reapply" | "image/unload" | "auto-switch" | "context-overrides" | "update") {
         return None;
     }
     let (c, u, h) = (cfg.clone(), uri.clone(), headers.clone());
@@ -405,10 +405,45 @@ pub async fn post(cfg: Arc<Config>, uri: Uri, headers: HeaderMap, body: &[u8]) -
                 return bad("repo_id is required");
             }
             let file = text_field(obj, "gguf_filename")?;
-            if file.is_empty() {
+            let opts = match crate::ai::image_load_opts(obj) { Ok(o) => o, Err(e) => return bad(&e) };
+            if file.is_empty() && opts.is_empty() {
                 return None; // the repo's default file is looked up (Studio's variants, then Hugging Face): Python's
             }
-            send(&b, "POST", "/api/inference/images/load", Some(&json!({"model_path": repo, "model_kind": "gguf", "gguf_filename": file}))).await
+            if file.is_empty() {
+                // load settings were given without a file: the file is looked up like the plain load does (a whole pipeline needs none)
+                let (body, _) = crate::ai::image_load_body(&b, &repo, &opts).await;
+                send(&b, "POST", "/api/inference/images/load", Some(&body)).await
+            } else {
+                let mut body = json!({"model_path": repo, "gguf_filename": file});
+                if !opts.contains_key("model_kind") { body["model_kind"] = json!("gguf"); }
+                for (k, v) in &opts { body[k] = v.clone(); }
+                send(&b, "POST", "/api/inference/images/load", Some(&body)).await
+            }
+        }
+        "image/reapply" => {
+            // Reapply LoRAs: only when the loaded build's baked adapters differ from the selection (a load is a heavy, shared-GPU action: never silent)
+            let repo = text_field(obj, "repo_id")?;
+            if repo.is_empty() {
+                return bad("repo_id is required");
+            }
+            let opts = match crate::ai::image_load_opts(obj) { Ok(o) => o, Err(e) => return bad(&e) };
+            let wanted: Vec<(String, f64)> = opts.get("loras").and_then(|l| l.as_array()).map(|l| l.iter().filter(|e| e["weight"].as_f64().unwrap_or(1.0) > 0.0).map(|e| (e["id"].as_str().unwrap_or("").to_string(), e["weight"].as_f64().unwrap_or(1.0))).collect()).unwrap_or_default();
+            let status = send(&b, "GET", "/api/inference/images/status", None).await.unwrap_or(json!({}));
+            let mut have: Vec<(String, f64)> = status.get("baked_lora_specs").and_then(|l| l.as_array()).map(|l| l.iter().map(|e| (e["id"].as_str().unwrap_or("").to_string(), e["weight"].as_f64().unwrap_or(1.0))).collect()).unwrap_or_default();
+            let mut want = wanted.clone();
+            let ids = |v: &mut Vec<(String, f64)>| v.sort_by(|a, b| a.0.cmp(&b.0));
+            ids(&mut have); ids(&mut want);
+            let same_set = have.len() == want.len() && have.iter().zip(&want).all(|(a, c)| a.0 == c.0);
+            // weights change live at generation time: only a different SET of adapters needs a reload
+            let loaded = crate::edits::py_truthy_pub(status.get("loaded"));
+            if loaded && same_set {
+                return ok(&json!({"ok": true, "reloaded": false, "reason": "The loaded build already carries exactly these LoRAs (weights change live)."}));
+            }
+            let (body, _) = crate::ai::image_load_body(&b, &repo, &opts).await;
+            match send(&b, "POST", "/api/inference/images/load", Some(&body)).await {
+                Ok(v) => return ok(&json!({"ok": true, "reloaded": true, "loading": true, "result": v, "had": have.iter().map(|h| h.0.clone()).collect::<Vec<_>>()})),
+                Err(f) => return failure_response(f),
+            }
         }
         "auto-switch" => {
             let mut req = Map::new();

@@ -3877,13 +3877,81 @@ async fn gguf_filename(b: &Backend, repo: &str) -> String {
     named.iter().min_by_key(|c| rank(if c.1.is_empty() { &c.0 } else { &c.1 })).map(|c| c.0.clone()).unwrap_or_default()
 }
 
+/// The load-time settings of Studio's DiffusionLoadRequest that nd-world passes on, each checked here (a typo'd value would otherwise reach Studio as a 422
+/// with no hint). Absent/empty = left to Studio's own default. Not every model/engine accepts every one: Studio refuses what the loaded engine cannot serve.
+pub(crate) fn image_load_opts(src: &Map<String, Value>) -> Result<Map<String, Value>, String> {
+    let mut out = Map::new();
+    let pick = |k: &str, allowed: &[&str], out: &mut Map<String, Value>| -> Result<(), String> {
+        match src.get(k) {
+            None | Some(Value::Null) => Ok(()),
+            Some(Value::String(v)) if v.trim().is_empty() => Ok(()),
+            Some(Value::String(v)) if allowed.contains(&v.trim()) => { out.insert(k.into(), json!(v.trim())); Ok(()) }
+            Some(_) => Err(format!("{k} must be one of: {}", allowed.join(", "))),
+        }
+    };
+    pick("model_kind", &["gguf", "single_file", "pipeline"], &mut out)?;
+    pick("engine", &["auto", "diffusers", "sd_cpp"], &mut out)?;
+    pick("memory_mode", &["auto", "fast", "balanced", "low_vram"], &mut out)?;
+    pick("speed_mode", &["off", "eager", "default", "max"], &mut out)?;
+    pick("transformer_quant", &["auto", "none", "off", "int8", "fp8", "nvfp4", "mxfp8"], &mut out)?;
+    pick("attention_backend", &["auto", "native", "sdpa", "cudnn", "flash", "flash2", "flash3", "flash4", "sage", "xformers", "aiter"], &mut out)?;
+    let text = |v: &Value| -> Option<String> { v.as_str().map(str::trim).filter(|t| !t.is_empty() && t.len() <= 512 && !t.chars().any(|c| c.is_control())).map(str::to_string) };
+    for k in ["base_repo", "vae_file", "family_override"] {
+        match src.get(k) {
+            None | Some(Value::Null) => {}
+            Some(Value::String(v)) if v.trim().is_empty() => {}
+            Some(v) => { out.insert(k.into(), json!(text(v).ok_or(format!("{k} must be a short text"))?)); }
+        }
+    }
+    match src.get("text_encoder_file") {
+        None | Some(Value::Null) => {}
+        Some(Value::String(v)) if v.trim().is_empty() => {}
+        Some(Value::Array(a)) if a.is_empty() => {}
+        Some(Value::Array(a)) => {
+            let files: Option<Vec<String>> = a.iter().map(text).collect();
+            out.insert("text_encoder_file".into(), json!(files.filter(|f| f.len() <= 4).ok_or("text_encoder_file must be up to 4 short file names")?));
+        }
+        Some(v) => { out.insert("text_encoder_file".into(), json!(text(v).ok_or("text_encoder_file must be a short text")?)); }
+    }
+    match src.get("cpu_offload") {
+        None | Some(Value::Null) => {}
+        Some(Value::Bool(v)) => { if *v { out.insert("cpu_offload".into(), json!(true)); } }
+        Some(_) => return Err("cpu_offload must be true or false".into()),
+    }
+    if let Some(l) = src.get("loras").filter(|l| !l.is_null()) {
+        let list = l.as_array().ok_or("loras must be a list of {id, weight}")?;
+        if list.len() > 8 { return Err("Studio bakes at most 8 LoRAs into a load".into()); }
+        let mut specs = vec![];
+        for e in list {
+            let id = e.get("id").and_then(|v| v.as_str()).map(str::trim).filter(|t| !t.is_empty() && t.len() <= 512).ok_or("each LoRA needs an id")?;
+            let w = e.get("weight").and_then(|v| v.as_f64()).unwrap_or(1.0).clamp(0.0, 2.0);
+            specs.push(json!({"id": id, "weight": w}));
+        }
+        if !specs.is_empty() { out.insert("loras".into(), json!(specs)); }
+    }
+    Ok(out)
+}
+
 /// `ensure_image_model(repo)`: load it and wait until Studio says it is loaded; Ok(false) when this Studio has no load endpoint
 async fn ensure_image_model(b: &Backend, repo: &str) -> Result<bool, String> {
-    let file = gguf_filename(b, repo).await;
-    let mut body = json!({"model_path": repo, "model_kind": "gguf"});
+    ensure_image_model_with(b, repo, &Map::new()).await
+}
+
+/// the request body for Studio's image load: the GGUF kind is only assumed when none was chosen, the file is looked up unless it is a whole pipeline
+pub(crate) async fn image_load_body(b: &Backend, repo: &str, opts: &Map<String, Value>) -> (Value, String) {
+    let file = if opts.get("model_kind").and_then(|k| k.as_str()) == Some("pipeline") { String::new() } else { gguf_filename(b, repo).await };
+    let mut body = json!({"model_path": repo});
+    if !opts.contains_key("model_kind") { body["model_kind"] = json!("gguf"); }
+    for (k, v) in opts { body[k] = v.clone(); }
     if !file.is_empty() {
         body["gguf_filename"] = json!(file);
     }
+    (body, file)
+}
+
+/// the same with load-time settings (see `image_load_opts`)
+pub(crate) async fn ensure_image_model_with(b: &Backend, repo: &str, opts: &Map<String, Value>) -> Result<bool, String> {
+    let (body, file) = image_load_body(b, repo, opts).await;
     match studio(b, "POST", "/api/inference/images/load", Some(&body)).await {
         Err(None) => return Ok(false),
         Err(Some((_, m))) => {
