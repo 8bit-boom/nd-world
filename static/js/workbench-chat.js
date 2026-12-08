@@ -238,6 +238,8 @@
   async function workingNotes(system, history, signal, note) {
     const level = wbThinkTier(wbThink());
     if (level !== "medium" && level !== "high") return "";
+    // a model with its own Effort (Studio reports its levels) reasons natively: the extra written-notes requests only repeat that, unless asked for
+    if (typeof _wbNative !== "undefined" && _wbNative && !(typeof wbExtraPasses === "function" && wbExtraPasses())) return "";
     note.textContent = "Thinking it through…";
     let notes = await collect(system + THINKING, history, signal);
     if (notes && level === "high") {
@@ -249,6 +251,15 @@
     return notes;
   }
   const EVIDENCE_BY_LEVEL = { off: 6, low: 8, medium: 12, high: 16 };
+  // the window the model really runs with (Studio's own value when it reports one), asked at most once a minute
+  let winCache = { at: 0, tokens: 0 };
+  async function windowTokens() {
+    if (Date.now() - winCache.at < 60000) return winCache.tokens;
+    let t = 0;
+    try { const r = await fetch("/api/ai/context-info", { credentials: "same-origin" }); const d = r.ok ? await r.json() : {}; t = Number(d.studio_window) || 0; } catch (e) { /* the fixed behaviour */ }
+    winCache = { at: Date.now(), tokens: t };
+    return t;
+  }
   async function ask(text) {
     const atts = attach ? attach.take() : [];
     messages.push(atts.length ? { role: "user", content: text, attachments: atts } : { role: "user", content: text });
@@ -267,14 +278,29 @@
       // the passages for this question (and the one before it: a follow-up like "and his brother?" has no names)
       // (what was attached counts too: a transcript or a document says what to look for in the sources)
       const prevUser = messages.filter((m) => m.role === "user").slice(-2).map((m) => m.content + " " + (m.attachments || []).map((a) => a.name + " " + String(a.text || "").slice(0, 240)).join(" ")).join(" ");
-      const ev = await json("POST", API(pid, "/evidence"), { query: prevUser.slice(0, 600), limit: EVIDENCE_BY_LEVEL[wbThinkTier(wbThink())] || 8 });
+      const tier = wbThinkTier(wbThink());
+      const plan = root.wbBudget ? root.wbBudget.plan(await windowTokens(), tier) : { dynamic: false };
+      // a known window: as many passages as fit its share of it (not a fixed 6-16); otherwise the old counts
+      const ev = await json("POST", API(pid, "/evidence"), plan.dynamic
+        ? { query: prevUser.slice(0, 600), limit: 60, max_tokens: plan.evidenceTokens, per_source: plan.perSource }
+        : { query: prevUser.slice(0, 600), limit: EVIDENCE_BY_LEVEL[tier] || 8 });
       const cites = ((ev.data && ev.data.citations) || []).map((c) => ({ id: c.id, title: c.title, kind: c.kind, ref: c.ref, excerpt: c.excerpt || "", url: urlFor(c) }));
       live.citations = cites;
       note.textContent = cites.length ? "Read " + cites.length + " passage" + (cites.length === 1 ? "" : "s") + ". Writing…" : "Nothing in the sources matched. Writing…";
+      const fmt = (n) => n >= 1000 ? (Math.round(n / 100) / 10) + "k" : String(n);
       // pictures and transcripts travel with the last few messages only (they are big)
-      const upto = messages.slice(0, -1).slice(-HISTORY);
+      // the newest turns that fit the history share of the window; older ones are condensed into a few lines instead of vanishing
+      const earlier = messages.slice(0, -1);
+      const fit = plan.dynamic ? root.wbBudget.fitHistory(earlier, plan.historyTokens) : { kept: earlier.slice(-HISTORY), digest: "" };
+      const upto = fit.kept;
       const history = upto.map((m, i) => (m.attachments && m.attachments.length && i >= upto.length - 3) ? { role: m.role, content: m.content, attachments: m.attachments } : { role: m.role, content: m.content });
       let system = systemPrompt(cites);
+      if (plan.dynamic && root.wbBudget) {
+        const used = root.wbBudget.estimate(system) + fit.kept.reduce((n, m) => n + root.wbBudget.estimate(m.content), 0);
+        live.context = { used, window: plan.window };
+        note.textContent += "  (≈" + fmt(used) + " of " + fmt(plan.window) + " tokens in use" + (fit.dropped ? ", " + fit.dropped + " older messages condensed" : "") + ")";
+      }
+      if (fit.digest) system += "\n\nEARLIER IN THIS CONVERSATION (condensed; the newest turns follow in full):\n" + fit.digest;
       const notes = await workingNotes(system, history, controller.signal, note);
       if (notes) { live.notes = notes; system += "\n\nYOUR WORKING NOTES (your own analysis of this question; use what is sound and drop anything the evidence does not support):\n" + notes; note.textContent = "Writing…"; }
       const res = await fetch("/api/ai/stream", {

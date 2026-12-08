@@ -344,6 +344,8 @@ const WB_THINK_HINTS = {
 // The levels are the model's own (Settings > the model's override > Thinking levels); how much extra work a level does follows its place in the list.
 let _wbThinkLevel = 'off';
 let _wbLevels = ['off', 'low', 'medium', 'high'];
+let _wbNative = false;   // the model has its own Effort levels (Studio reports them): no extra written-notes passes unless asked
+function wbExtraPasses() { const c = document.getElementById('wb-extra-passes'); return !!(c && c.checked); }
 function wbThink() { return _wbThinkLevel; }
 function wbPreserve() { const c = document.getElementById('wb-preserve'); return !!(c && c.checked && _wbThinkLevel !== 'off'); }
 function wbThinkTier(level) {
@@ -379,6 +381,8 @@ async function wbThinkInit(project) {
     const r = await fetch('/api/ai/projects/' + project.id + '/think-levels', { credentials: 'same-origin' });
     const d = r.ok ? await r.json() : null;
     if (d && Array.isArray(d.levels) && d.levels.length) _wbLevels = d.levels;
+    _wbNative = !!(d && d.native);
+    const extra = document.getElementById('wb-extra-passes-wrap'); if (extra) extra.style.display = _wbNative ? '' : 'none';
   } catch (e) { /* the usual four */ }
   let saved = null;
   try { saved = localStorage.getItem('wb_think:' + project.id); } catch (e) { /* ok */ }

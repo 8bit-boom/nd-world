@@ -126,6 +126,13 @@ async fn retrieval_returns_the_passages_that_match_not_the_whole_source() {
     assert!(!cites.iter().any(|c| c["title"] == "Saltmere"), "a source with no matching word is left out: {ev}");
     let labels: Vec<&str> = cites.iter().map(|c| c["id"].as_str().unwrap()).collect();
     assert_eq!(labels, ["S1", "S2"]);
+
+    // a token budget instead of a fixed count: it keeps what fits (the first passage always), and numbering stays S1, S2, ...
+    let (_, small) = r.call("POST", "/api/ai/projects/11/evidence", json!({"query": "Who is the tax collector?", "max_tokens": 30})).await;
+    assert_eq!(small["citations"].as_array().unwrap().len(), 1, "a tiny budget keeps only the best passage: {small}");
+    let (_, big) = r.call("POST", "/api/ai/projects/11/evidence", json!({"query": "Who is the tax collector?", "max_tokens": 20000, "per_source": 3})).await;
+    assert_eq!(big["citations"].as_array().unwrap().len(), 2, "a large budget keeps all the matching sources: {big}");
+    assert!(big["tokens_estimate"].as_u64().unwrap() > 0 && big["tokens_estimate"].as_u64().unwrap() <= 20000, "{big}");
 }
 
 #[tokio::test]
@@ -731,6 +738,7 @@ async fn the_effort_levels_are_the_ones_studio_reports_for_the_loaded_model() {
     r.db().execute("UPDATE app_settings SET llm_model = 'unsloth/Inkling-2-Mini-GGUF'", []).unwrap();
     let (s, b) = r.call("GET", "/api/ai/projects/11/think-levels", Value::Null).await;
     assert_eq!((s, b["levels"].clone()), (StatusCode::OK, json!(["off", "minimal", "low", "medium", "high", "xhigh"])), "{b}");
+    assert_eq!(b["native"], true, "a model with its own Effort needs no extra written-notes passes: {b}");
     // the window Studio runs the model with sizes the context meter and the prompt ceilings (not a fixed 4k / 32k)
     let (_, b) = r.call("GET", "/api/ai/context-info", Value::Null).await;
     assert_eq!((b["studio_window"].as_i64(), b["baseline"].as_i64()), (Some(65536), Some(65536)), "{b}");
@@ -738,5 +746,5 @@ async fn the_effort_levels_are_the_ones_studio_reports_for_the_loaded_model() {
     // a model Studio did not report on keeps the usual four
     r.db().execute("UPDATE app_settings SET llm_model = 'some-other-model'", []).unwrap();
     let (_, b) = r.call("GET", "/api/ai/projects/11/think-levels", Value::Null).await;
-    assert_eq!(b["levels"], json!(["off", "low", "medium", "high"]), "{b}");
+    assert_eq!((b["levels"].clone(), b["native"].clone()), (json!(["off", "low", "medium", "high"]), json!(false)), "{b}");
 }

@@ -1759,6 +1759,13 @@ fn split_pieces(text: &str, size: usize) -> Vec<(usize, String)> {
 /// Ranked retrieval: every included source is cut into pieces, each piece is scored by how many of the question's words it holds (a title match and a pin
 /// weigh in), and only each source's best pieces are returned — as `[S#]` citations — so a long source costs its relevant paragraphs, not its whole text.
 fn evidence(db: &Connection, wid: i64, pid: i64, query: &str, limit: usize) -> Value {
+    evidence_budget(db, wid, pid, query, limit, None)
+}
+
+/// `evidence` filled to a TOKEN budget instead of a fixed count: `budget` = (max tokens, passages kept per source). Passages that repeat one already
+/// included (the same text in two sources, e.g. a note quoted in a recap) are dropped, and the list stops when the budget is spent.
+fn evidence_budget(db: &Connection, wid: i64, pid: i64, query: &str, limit: usize, budget: Option<(usize, usize)>) -> Value {
+    let per_source = budget.map(|b| b.1.clamp(1, 4)).unwrap_or(2);
     ensure_world_groups(db, wid, pid);
     let mut st = match db.prepare(
         "SELECT id, included, pinned, title, kind, ref, COALESCE(full_text,''), COALESCE(excerpt,'')
@@ -1831,7 +1838,7 @@ fn evidence(db: &Connection, wid: i64, pid: i64, query: &str, limit: usize) -> V
         // the best two matching pieces, back in reading order; a pinned or title-matched source with no matching piece still shows its opening
         let mut ranked = scored.clone();
         ranked.sort_by(|a, b| b.2.cmp(&a.2).then(a.0.cmp(&b.0)));
-        let mut top: Vec<(usize, String, i64)> = ranked.into_iter().filter(|p| p.2 > 0).take(2).collect();
+        let mut top: Vec<(usize, String, i64)> = ranked.into_iter().filter(|p| p.2 > 0).take(per_source).collect();
         if top.is_empty() {
             top = scored.into_iter().take(1).collect();
         }
@@ -1866,7 +1873,7 @@ fn evidence(db: &Connection, wid: i64, pid: i64, query: &str, limit: usize) -> V
                 }
                 let mut ranked = scored.clone();
                 ranked.sort_by(|a, b| b.2.cmp(&a.2).then(a.0.cmp(&b.0)));
-                let mut top: Vec<(usize, String, i64)> = ranked.into_iter().filter(|p| p.2 > 0).take(2).collect();
+                let mut top: Vec<(usize, String, i64)> = ranked.into_iter().filter(|p| p.2 > 0).take(per_source).collect();
                 if top.is_empty() {
                     top = scored.into_iter().take(1).collect();
                 }
@@ -1878,8 +1885,21 @@ fn evidence(db: &Connection, wid: i64, pid: i64, query: &str, limit: usize) -> V
     candidates.sort_by(|a, b| b.0.cmp(&a.0).then(a.1.cmp(&b.1)).then(a.4.cmp(&b.4)));
     let mut matches = Vec::new();
     let mut citations = Vec::new();
-    for (n, (score, sid, title, kind, reference, pieces)) in candidates.into_iter().take(limit).enumerate() {
-        let cid = format!("S{}", n + 1);
+    let mut spent = 0usize;
+    let mut seen_starts: std::collections::HashSet<String> = std::collections::HashSet::new();
+    let mut kept = 0usize;
+    for (score, sid, title, kind, reference, pieces) in candidates.into_iter().take(limit) {
+        // a passage already in the list (same opening words) adds nothing but tokens
+        let pieces: Vec<(usize, String, i64)> = pieces.into_iter().filter(|p| { let key: String = p.1.split_whitespace().take(14).collect::<Vec<_>>().join(" ").to_lowercase(); key.is_empty() || seen_starts.insert(key) }).collect();
+        if pieces.is_empty() { continue; }
+        if let Some((max_tokens, _)) = budget {
+            let chars: usize = pieces.iter().map(|p| p.1.chars().count()).sum();
+            let tokens = (chars as f64 / crate::ai::chars_per_token(&pieces.iter().map(|p| p.1.as_str()).collect::<String>()) as f64).ceil() as usize;
+            if kept > 0 && spent + tokens > max_tokens { break; }
+            spent += tokens;
+        }
+        kept += 1;
+        let cid = format!("S{}", kept);
         let parts: Vec<String> = pieces
             .iter()
             .map(|(start, text, _)| {
@@ -1891,7 +1911,7 @@ fn evidence(db: &Connection, wid: i64, pid: i64, query: &str, limit: usize) -> V
         matches.push(json!({"citation":cid,"source_id":sid,"title":title,"kind":kind,"ref":reference,"score":score,"excerpt":excerpt,"why":"Best-matching passages for the question's words"}));
         citations.push(json!({"id":cid,"source_id":sid,"title":title,"kind":kind,"ref":reference,"excerpt":excerpt}));
     }
-    json!({"ok":true,"query":query,"matches":matches,"citations":citations})
+    json!({"ok":true,"query":query,"matches":matches,"citations":citations,"tokens_estimate":spent})
 }
 
 fn artifact_row(db: &Connection, wid: i64, pid: i64) -> Value {
@@ -2247,12 +2267,14 @@ fn blocking(
                 .chars()
                 .take(500)
                 .collect::<String>();
+            // a token budget (the page works it out from the model's window) replaces the fixed count: as many passages as fit, up to 60
+            let budget = input.get("max_tokens").and_then(Value::as_i64).filter(|n| *n >= 20).map(|n| (n.min(200_000) as usize, input.get("per_source").and_then(Value::as_i64).unwrap_or(2).clamp(1, 4) as usize));
             let limit = input
                 .get("limit")
                 .and_then(Value::as_i64)
                 .unwrap_or(8)
-                .clamp(1, 20) as usize;
-            reply(StatusCode::OK, &evidence(&db, wid, pid, &query, limit))
+                .clamp(1, if budget.is_some() { 60 } else { 20 }) as usize;
+            reply(StatusCode::OK, &evidence_budget(&db, wid, pid, &query, limit, budget))
         }
         Route::DeleteArtifact(pid, aid) => {
             if !project_exists(&db, wid, pid) {
@@ -2343,7 +2365,9 @@ fn blocking(
             }
             let levels = current_levels(&db);
             let model = crate::ai::backend(&db).map(|b| b.model).unwrap_or_default();
-            reply(StatusCode::OK, &json!({"ok": true, "levels": levels, "model": model}))
+            // native: the model has Effort levels of its own (what Studio reported, or an override) - the page then skips the extra written-notes passes
+            let native = crate::ai::backend(&db).map(|b| !studio_levels(&b.model).is_empty() || b.per_model.get(&b.model).and_then(|m| m.get("thinking_levels")).and_then(Value::as_array).is_some_and(|l| !l.is_empty())).unwrap_or(false);
+            reply(StatusCode::OK, &json!({"ok": true, "levels": levels, "model": model, "native": native}))
         }
         Route::DeepAudit(pid) => {
             if !project_exists(&db, wid, pid) {

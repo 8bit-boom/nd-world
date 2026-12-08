@@ -24,6 +24,7 @@
         <button type="button" data-think="off" aria-pressed="true">Off</button>
       </div>
       <label class="wb-think-keep" id="wb-think-keep" title="Keep the earlier turns' reasoning in the conversation (the Qwen template's preserve_thinking)"><input type="checkbox" id="wb-preserve"> Preserve thinking</label>
+      <label class="wb-think-keep" id="wb-extra-passes-wrap" style="display:none" title="This model has its own Effort, so one request is enough. Tick to also write working notes first (2–3 requests per question)."><input type="checkbox" id="wb-extra-passes"> Extra thinking passes</label>
       <span class="wb-think-hint" id="wb-think-hint"></span>
     </div>
 {% include "workbench/_panels.html" %}
@@ -35,6 +36,7 @@
 <script src="/static/js/chunked-upload.js?v={{ asset_v('js/chunked-upload.js') }}"></script>
 <script src="/static/js/ai-attachments.js?v={{ asset_v('js/ai-attachments.js') }}"></script>
 <script src="/static/js/workbench-panels.js?v={{ asset_v('js/workbench-panels.js') }}"></script>
+<script src="/static/js/workbench-budget.js?v={{ asset_v('js/workbench-budget.js') }}"></script>
 <script src="/static/js/workbench-chat.js?v={{ asset_v('js/workbench-chat.js') }}"></script>
 <script src="/static/js/workbench.js?v={{ asset_v('js/workbench.js') }}"></script>
 <script src="/static/js/workbench-extras.js?v={{ asset_v('js/workbench-extras.js') }}"></script>
