@@ -213,7 +213,7 @@ pub fn backend(db: &rusqlite::Connection) -> Option<Backend> {
         options.insert("use_mmap".into(), json!(s("ollama_use_mmap") == "1"));
     }
     let context_tokens = st.get("llm_context_tokens").and_then(|v| v.as_i64()).filter(|n| *n > 0)
-        .unwrap_or_else(|| env("LLM_CONTEXT_TOKENS").parse::<i64>().unwrap_or(16384).max(1024));
+        .unwrap_or_else(|| env("LLM_CONTEXT_TOKENS").parse::<i64>().ok().map(|n| n.max(1024)).unwrap_or_else(|| match studio_window() { w if w > 0 => w, _ => 16384 }));
     let thinking_effort = db.query_row("SELECT value FROM nd_prefs WHERE key = 'thinking_effort'", [], |r| r.get::<_, String>(0)).ok().map(|v| clean_effort(&v)).unwrap_or_default();
     Some(Backend { scheme, host, base_path, key, model, options, per_model, thinking_effort, context_tokens })
 }
@@ -1962,7 +1962,7 @@ fn ctx_override(b: &Backend, text: &str, reserve: i64) -> Option<i64> {
     while bucket < needed {
         bucket *= 2;
     }
-    let max_auto = std::env::var("MAX_AUTO_NUM_CTX").ok().and_then(|v| v.parse::<i64>().ok()).unwrap_or(32768).max(8192);
+    let max_auto = max_auto_ctx();
     let needed = bucket.min(max_auto);
     let baseline = b.options.get("num_ctx").and_then(|v| v.as_i64()).filter(|n| *n != 0).unwrap_or(4096);
     (needed > baseline).then_some(needed)
@@ -2685,7 +2685,7 @@ fn condense_plan(cfg: &Config, uri: &Uri, headers: &HeaderMap, body: &[u8]) -> O
     // _reject_if_too_long_to_condense: Python's 400
     let all = format!("{recap}{extra}");
     let cpt = chars_per_token(&all);
-    let max_auto = std::env::var("MAX_AUTO_NUM_CTX").ok().and_then(|v| v.parse::<i64>().ok()).unwrap_or(32768).max(8192);
+    let max_auto = max_auto_ctx();
     if (all.chars().count() as i64 + cpt - 1) / cpt > max_auto - 512 {
         return None;
     }
@@ -2855,8 +2855,24 @@ pub(crate) fn env_i64(k: &str, d: i64) -> i64 {
     std::env::var(k).ok().and_then(|v| v.parse::<i64>().ok()).unwrap_or(d)
 }
 
+/// the context window Unsloth Studio says the loaded chat model runs with (0 = not known); kept fresh by `world_workbench::refresh_levels`
+static STUDIO_WINDOW: std::sync::atomic::AtomicI64 = std::sync::atomic::AtomicI64::new(0);
+
+pub(crate) fn set_studio_window(n: i64) {
+    STUDIO_WINDOW.store(n.max(0), std::sync::atomic::Ordering::Relaxed);
+}
+
+pub(crate) fn studio_window() -> i64 {
+    STUDIO_WINDOW.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+/// The ceiling for sizing prompts and chunks: MAX_AUTO_NUM_CTX when the environment sets it, else the window Studio reports for the loaded model, else 32768.
+/// (A fixed 32768 wasted half of a 64k window: long recaps were refused or cut into too many parts.)
 pub(crate) fn max_auto_ctx() -> i64 {
-    env_i64("MAX_AUTO_NUM_CTX", 32768).max(8192)
+    match std::env::var("MAX_AUTO_NUM_CTX").ok().and_then(|v| v.trim().parse::<i64>().ok()) {
+        Some(n) => n.max(8192),
+        None => match studio_window() { w if w > 0 => w.max(8192), _ => 32768 },
+    }
 }
 
 /// `_facts_parse_chunk_plan`: (chunk characters, reserved tokens)

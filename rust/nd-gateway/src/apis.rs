@@ -3896,11 +3896,11 @@ fn ai_context_info(cfg: &Config, uri: &Uri, headers: &HeaderMap) -> Option<Respo
     }
     let configured: Option<i64> = db.query_row("SELECT ollama_num_ctx FROM app_settings ORDER BY id LIMIT 1", [], |r| r.get(0)).ok().flatten();
     let baseline = configured.filter(|n| *n != 0).unwrap_or(4096);
-    let max_auto = match std::env::var("MAX_AUTO_NUM_CTX") {
-        Ok(v) => nd_render::text::py_strip(&v).parse::<i64>().ok()?.max(8192),
-        Err(_) => 32768,
-    };
-    crate::edits::json_response(&json!({"baseline": baseline, "ceiling": baseline.max(max_auto)}))
+    // the real window when Studio reported one (a 64k model is not a 4k one), else the old assumptions
+    let max_auto = crate::ai::max_auto_ctx();
+    let studio = crate::ai::studio_window();
+    let baseline = if studio > 0 && configured.filter(|n| *n != 0).is_none() { studio } else { baseline };
+    crate::edits::json_response(&json!({"baseline": baseline, "ceiling": baseline.max(max_auto), "studio_window": studio}))
 }
 
 /// `GET /api/ai/ping`: the SSE smoke test - five dummy tokens and [DONE], no back end touched (Python spaces them 50 ms apart; the bytes are the same)

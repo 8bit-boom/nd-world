@@ -402,16 +402,30 @@ pub(crate) async fn refresh_levels(b: &crate::ai::Backend, model: &str) {
     if let Some(e) = STUDIO_LEVELS.lock().ok().and_then(|c| c.iter().find(|e| e.0 == model).map(|e| e.2)) {
         if e.elapsed() < std::time::Duration::from_secs(30) { return; }
     }
-    let Ok(Ok(st)) = tokio::time::timeout(std::time::Duration::from_secs(5), crate::ai::studio_get(b, "/api/inference/status")).await else { return };
+    let stamp = |levels: Vec<String>| { if let Ok(mut c) = STUDIO_LEVELS.lock() { c.retain(|e| e.0 != model); c.push((model.to_string(), levels, std::time::Instant::now())); } };
+    let Ok(Ok(st)) = tokio::time::timeout(std::time::Duration::from_secs(5), crate::ai::studio_get(b, "/api/inference/status")).await else { stamp(studio_levels(model)); return };
     let active = st.get("active_model").and_then(Value::as_str).unwrap_or("").to_lowercase();
     let tail = |m: &str| m.rsplit('/').next().unwrap_or(m).to_lowercase();
-    if active.is_empty() || !(active.contains(&tail(model)) || tail(model).contains(&tail(&active))) { return; }
+    if active.is_empty() || !(active.contains(&tail(model)) || tail(model).contains(&tail(&active))) { stamp(studio_levels(model)); return; }
+    // the window Studio really runs this model with (its live context length, else the most it could hold): prompts and chunks are sized to it
+    if let Some(w) = st.get("context_length").and_then(Value::as_i64).filter(|n| *n > 0).or_else(|| st.get("max_context_length").and_then(Value::as_i64).filter(|n| *n > 0)) { crate::ai::set_studio_window(w); }
     let mut levels: Vec<String> = st.get("reasoning_effort_levels").and_then(Value::as_array).map(|a| a.iter().filter_map(Value::as_str).map(crate::ai::clean_effort).filter(|l| !l.is_empty() && l != "off").collect()).unwrap_or_default();
     levels.dedup();
     if levels.len() > 7 { levels.truncate(7); }
-    if let Ok(mut c) = STUDIO_LEVELS.lock() {
-        c.retain(|e| e.0 != model);
-        c.push((model.to_string(), levels, std::time::Instant::now()));
+    stamp(levels);
+}
+
+/// Every minute: ask Studio which window and effort levels the loaded chat model has, so recaps, chunking and the context meter are sized to the real window
+/// (a 64k model is not a 32k one). Does nothing without a Studio key.
+pub async fn keep_window_fresh(cfg: std::sync::Arc<Config>) {
+    loop {
+        let c = cfg.clone();
+        let b = tokio::task::spawn_blocking(move || crate::writes::open(&c).and_then(|d| crate::ai::backend(&d))).await.ok().flatten();
+        if let Some(b) = b {
+            let m = b.model.clone();
+            refresh_levels(&b, &m).await;
+        }
+        tokio::time::sleep(std::time::Duration::from_secs(60)).await;
     }
 }
 

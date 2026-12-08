@@ -127,8 +127,7 @@ fn clamp_options(raw: &Map<String, Value>) -> Option<Map<String, Value>> {
         };
         // num_ctx stops at the app's own auto-sizing ceiling: max(8192, MAX_AUTO_NUM_CTX), 32768 unless the environment says otherwise
         let hi = if key == "num_ctx" {
-            let n = std::env::var("MAX_AUTO_NUM_CTX").ok().map(|s| nd_render::text::py_strip(&s).parse::<i64>().ok()).unwrap_or(Some(32768))?;
-            Some(n.max(8192) as f64)
+            Some(crate::ai::max_auto_ctx().max(8192) as f64)
         } else { hi };
         if lo.is_some_and(|l| v < l) || hi.is_some_and(|h| v > h) {
             continue;

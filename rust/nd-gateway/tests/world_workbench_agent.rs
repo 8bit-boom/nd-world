@@ -29,7 +29,7 @@ async fn rig(name: &str, replies: Vec<(u64, String)>) -> Rig {
             if req.uri().path() == "/api/inference/status" {
                 // what Unsloth Studio reports for the loaded model (its Effort slider)
                 return axum::response::Response::builder().header("content-type", "application/json").body(axum::body::Body::from(json!({"active_model": "unsloth/Inkling-2-Mini-GGUF", "supports_reasoning": true,
-                    "reasoning_style": "enable_thinking_effort", "reasoning_effort_levels": ["minimal", "low", "medium", "high", "xhigh"]}).to_string())).unwrap();
+                    "reasoning_style": "enable_thinking_effort", "context_length": 65536, "reasoning_effort_levels": ["minimal", "low", "medium", "high", "xhigh"]}).to_string())).unwrap();
             }
             let body = to_bytes(req.into_body(), 8 << 20).await.unwrap();
             s.lock().unwrap().push(serde_json::from_slice(&body).unwrap_or(Value::Null));
@@ -731,6 +731,10 @@ async fn the_effort_levels_are_the_ones_studio_reports_for_the_loaded_model() {
     r.db().execute("UPDATE app_settings SET llm_model = 'unsloth/Inkling-2-Mini-GGUF'", []).unwrap();
     let (s, b) = r.call("GET", "/api/ai/projects/11/think-levels", Value::Null).await;
     assert_eq!((s, b["levels"].clone()), (StatusCode::OK, json!(["off", "minimal", "low", "medium", "high", "xhigh"])), "{b}");
+    // the window Studio runs the model with sizes the context meter and the prompt ceilings (not a fixed 4k / 32k)
+    let (_, b) = r.call("GET", "/api/ai/context-info", Value::Null).await;
+    assert_eq!((b["studio_window"].as_i64(), b["baseline"].as_i64()), (Some(65536), Some(65536)), "{b}");
+    assert!(b["ceiling"].as_i64().unwrap() >= 65536, "{b}");
     // a model Studio did not report on keeps the usual four
     r.db().execute("UPDATE app_settings SET llm_model = 'some-other-model'", []).unwrap();
     let (_, b) = r.call("GET", "/api/ai/projects/11/think-levels", Value::Null).await;

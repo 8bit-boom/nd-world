@@ -50,6 +50,9 @@ async fn main() {
     if ai_jobs && !matches!(std::env::var("ND_WORKBENCH_SCHEDULES").as_deref(), Ok("0") | Ok("off") | Ok("false")) {
         nd_gateway::world_workbench::schedule_loop(&cfg);
     }
+    if ai_jobs {
+        tokio::spawn(nd_gateway::world_workbench::keep_window_fresh(cfg.clone()));
+    }
     let app = router(cfg).into_make_service_with_connect_info::<SocketAddr>();
     if let Some(c) = &fans {
         // "follow the GPU temperature", when it was saved as on (docs/RUST_FANS.md)
