@@ -51,3 +51,12 @@ Routes (GM): `POST /api/ai/imagegen/loras/upload/direct|chunk|complete`. Code: `
   Promoting the result is deliberately manual: load the .gguf from Studio's Models tab, test it, then choose it in Settings.
 - Export card → "Advanced training settings": epochs, batch size, learning rate, LoRA rank/alpha/dropout, context, accumulation, weight decay, warm-up,
   save/early-stop, seed. Sent as `advanced` (JSON) and checked against Studio's own ranges (`train::apply_advanced`); unknown fields are refused by name.
+
+## Audio and video from the world
+
+- Audio page → "Make audio with Studio from this world": pick a session, NPC, place or faction (`GET /api/ai/unsloth/audio/lookup?q=`); its own summary becomes
+  editable starting text (`audio/context`: narration `speak`, a `music_prompt`, a `video_prompt`). Workflows: narrate/speak, a saved voice (clone, reference =
+  a voice Studio already holds), music, sound effect. `POST audio/run` checks the body (only those workflows and allowed keys), runs Studio's
+  `/api/inference/audio/run` as a background operation (`audio/op?id=`, kept in `studio_ops`), and saves each take as a GM-only clip of the world.
+  Models and voices come from Studio's own catalog (`audio/catalog`). Not built: uploading a new reference voice, audio edit / convert / separate.
+- Video page: "prompt from the world" fills the existing AI video form from the same context (video jobs themselves were already there).

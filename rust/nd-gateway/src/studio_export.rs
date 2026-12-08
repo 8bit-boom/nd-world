@@ -20,44 +20,44 @@ fn bad(msg: &str) -> Option<Response<Body>> {
     Some(crate::ai_more::detail(StatusCode::BAD_REQUEST, msg))
 }
 
-fn db(cfg: &Config) -> Option<crate::writes::Pooled> {
+pub(crate) fn db(cfg: &Config) -> Option<crate::writes::Pooled> {
     let d = crate::writes::open(cfg)?;
     let _ = d.execute("CREATE TABLE IF NOT EXISTS studio_ops (id TEXT PRIMARY KEY, kind TEXT NOT NULL DEFAULT 'export', state TEXT NOT NULL, json TEXT NOT NULL, updated_at INTEGER NOT NULL)", []);
     Some(d)
 }
 
-fn now() -> i64 {
+pub(crate) fn now() -> i64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs() as i64).unwrap_or(0)
 }
 
-fn persist(cfg: &Config, v: &Value) {
+pub(crate) fn persist(cfg: &Config, v: &Value) {
     if let Some(d) = db(cfg) {
         let _ = d.execute("INSERT INTO studio_ops (id, state, json, updated_at) VALUES (?1, ?2, ?3, ?4) ON CONFLICT(id) DO UPDATE SET state=?2, json=?3, updated_at=?4",
             rusqlite::params![v["id"].as_str().unwrap_or(""), v["state"].as_str().unwrap_or(""), v.to_string(), now()]);
     }
 }
 
-fn load(cfg: &Config, id: &str) -> Option<Value> {
+pub(crate) fn load(cfg: &Config, id: &str) -> Option<Value> {
     let d = db(cfg)?;
     d.query_row("SELECT json FROM studio_ops WHERE id=?1", [id], |r| r.get::<_, String>(0)).ok().and_then(|j| serde_json::from_str(&j).ok())
 }
 
-fn is_running(v: &Value) -> bool {
-    matches!(v["state"].as_str(), Some("loading_checkpoint") | Some("exporting"))
+pub(crate) fn is_running(v: &Value) -> bool {
+    matches!(v["state"].as_str(), Some("loading_checkpoint") | Some("exporting") | Some("running"))
 }
 
-fn in_process(id: &str) -> bool {
+pub(crate) fn in_process(id: &str) -> bool {
     ACTIVE.lock().ok().and_then(|a| a.as_ref().map(|s| s.contains(id))).unwrap_or(false)
 }
 
-fn mark(id: &str, on: bool) {
+pub(crate) fn mark(id: &str, on: bool) {
     if let Ok(mut a) = ACTIVE.lock() {
         let s = a.get_or_insert_with(HashSet::new);
         if on { s.insert(id.to_string()); } else { s.remove(id); }
     }
 }
 
-fn set(cfg: &Config, id: &str, patch: Value) {
+pub(crate) fn set(cfg: &Config, id: &str, patch: Value) {
     if let Some(mut v) = load(cfg, id) {
         if let (Some(o), Some(p)) = (v.as_object_mut(), patch.as_object()) {
             for (k, x) in p { o.insert(k.clone(), x.clone()); }
@@ -67,7 +67,7 @@ fn set(cfg: &Config, id: &str, patch: Value) {
 }
 
 /// a stored state as the page should see it: a row left "running" by a process that is gone is "interrupted"
-fn seen(cfg: &Config, mut v: Value) -> Value {
+pub(crate) fn seen(cfg: &Config, mut v: Value) -> Value {
     if is_running(&v) && !in_process(v["id"].as_str().unwrap_or("")) {
         v["state"] = json!("interrupted");
         v["message"] = json!("nd-world restarted while this export was running. Studio may have finished it: check Studio's export status and the output folder before starting it again.");

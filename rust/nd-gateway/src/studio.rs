@@ -201,6 +201,8 @@ struct Gate {
     url: String,
     saved_key: String,
     saved_url: String,
+    /// the active world (0 when none)
+    wid: i64,
 }
 
 /// `GET /api/ai/unsloth/...` for a signed-in GM; None = Python's (anyone else, an address that is not http(s), ...)
@@ -219,7 +221,7 @@ pub async fn route(cfg: Arc<Config>, uri: Uri, headers: HeaderMap) -> Option<Res
     };
     if !matches!(
         path.as_str(),
-        "models" | "image/status" | "image/load-progress" | "auto-switch" | "status" | "context-overrides" | "audio-models" | "version" | "probe" | "capabilities" | "export/status" | "export/logs" | "export/op"
+        "models" | "image/status" | "image/load-progress" | "auto-switch" | "status" | "context-overrides" | "audio-models" | "version" | "probe" | "capabilities" | "export/status" | "export/logs" | "export/op" | "audio/catalog" | "audio/context" | "audio/op" | "audio/lookup"
             | "hub/download-progress" | "gguf-variants" | "key-check" | "auth-status" | "imagegen-models" | "imagegen-progress" | "imagegen-samplers" | "imagegen-loras"
     ) {
         return None;
@@ -242,7 +244,8 @@ pub async fn route(cfg: Arc<Config>, uri: Uri, headers: HeaderMap) -> Option<Res
             .ok()?;
         let backend = crate::ai::backend(&db);
         let url = backend.as_ref().map(base_url).unwrap_or_default();
-        Some(Gate { backend, url, saved_key: saved_key.unwrap_or_default(), saved_url: saved_url.unwrap_or_default().trim_end_matches('/').to_string() })
+        let wid = p.world.as_ref().and_then(|w| w.get("id")).and_then(|v| v.as_i64()).unwrap_or(0);
+        Some(Gate { backend, url, saved_key: saved_key.unwrap_or_default(), saved_url: saved_url.unwrap_or_default().trim_end_matches('/').to_string(), wid })
     })
     .await
     .ok()??;
@@ -337,6 +340,10 @@ pub async fn route(cfg: Arc<Config>, uri: Uri, headers: HeaderMap) -> Option<Res
             let q: Vec<(&str, &str)> = if since.is_empty() { vec![] } else { vec![("since", since.as_str())] };
             passthrough(b, "/api/export/logs", &q).await
         }
+        "audio/catalog" => crate::studio_audio::catalog(b).await,
+        "audio/lookup" => crate::studio_audio::lookup(&cfg, gate.wid, &uri).await,
+        "audio/context" => crate::studio_audio::context(&cfg, gate.wid, &uri).await,
+        "audio/op" => ok(&crate::studio_export::op_state(&cfg, crate::pages::query_param(&uri, "id").as_deref())),
         "export/op" => ok(&crate::studio_export::op_state(&cfg, crate::pages::query_param(&uri, "id").as_deref())),
         "status" => status(b).await,
         _ => None,
@@ -357,18 +364,19 @@ fn text_field(body: &Map<String, Value>, key: &str) -> Option<String> {
 pub async fn post(cfg: Arc<Config>, uri: Uri, headers: HeaderMap, body: &[u8]) -> Option<Response<Body>> {
     let path = uri.path().strip_prefix("/api/ai/unsloth/")?.to_string();
     let check = matches!(path.as_str(), "stt-check" | "tts-check") && crate::config::python_free();
-    if !check && !matches!(path.as_str(), "hub/download" | "image/load" | "image/reapply" | "image/unload" | "auto-switch" | "context-overrides" | "update" | "export/start" | "export/cancel") {
+    if !check && !matches!(path.as_str(), "hub/download" | "image/load" | "image/reapply" | "image/unload" | "auto-switch" | "context-overrides" | "update" | "export/start" | "export/cancel" | "audio/run") {
         return None;
     }
     let (c, u, h) = (cfg.clone(), uri.clone(), headers.clone());
-    let b = tokio::task::spawn_blocking(move || -> Option<Backend> {
+    let (b, wid) = tokio::task::spawn_blocking(move || -> Option<(Backend, i64)> {
         let db = crate::writes::open(&c)?;
         let n = SystemTime::now().duration_since(UNIX_EPOCH).ok()?.as_secs();
         let p = crate::layout::build(&db, &c, "POST", &u, &h, n)?;
         if !p.is_gm {
             return None;
         }
-        crate::ai::backend(&db)
+        let wid = p.world.as_ref().and_then(|w| w.get("id")).and_then(|v| v.as_i64()).unwrap_or(0);
+        Some((crate::ai::backend(&db)?, wid))
     })
     .await
     .ok()??;
@@ -433,6 +441,7 @@ pub async fn post(cfg: Arc<Config>, uri: Uri, headers: HeaderMap, body: &[u8]) -
                 send(&b, "POST", "/api/inference/images/load", Some(&body)).await
             }
         }
+        "audio/run" => return crate::studio_audio::start(&cfg, &b, wid, obj),
         "export/start" => return crate::studio_export::start(&cfg, &b, obj),
         "export/cancel" => return crate::studio_export::cancel(&cfg, &b, obj).await,
         "image/reapply" => {

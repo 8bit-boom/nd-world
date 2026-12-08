@@ -117,6 +117,25 @@
       Video is the slowest thing Studio does — expect minutes even on a GPU, much longer without one.
     </p>
     <div style="display:flex;flex-direction:column;gap:.5rem">
+      <div style="display:flex;gap:.5rem;flex-wrap:wrap;margin-bottom:.4rem">
+        <input type="text" id="ai-video-q" placeholder="Start from the world: find a session, NPC, place…" style="flex:1;min-width:200px;background:var(--bg3);border:1px solid var(--border);color:var(--text);padding:.35rem .6rem;border-radius:3px">
+        <select id="ai-video-pick" style="min-width:220px;background:var(--bg3);border:1px solid var(--border);color:var(--text);padding:.35rem;border-radius:3px"><option value="">— prompt from the world —</option></select>
+      </div>
+      <script>
+      (function () {
+        var q = document.getElementById('ai-video-q'), sel = document.getElementById('ai-video-pick'), t = null;
+        q.addEventListener('input', function () { clearTimeout(t); t = setTimeout(function () {
+          fetch('/api/ai/unsloth/audio/lookup?q=' + encodeURIComponent(q.value)).then(function (r) { return r.json(); }).then(function (d) {
+            sel.innerHTML = '<option value="">— prompt from the world —</option>';
+            (d.results || []).forEach(function (x) { var o = document.createElement('option'); o.value = x.kind + ':' + x.id; o.textContent = x.label; sel.appendChild(o); });
+          }).catch(function () {});
+        }, 250); });
+        sel.addEventListener('change', function () {
+          var v = this.value.split(':'); if (v.length < 2) return;
+          fetch('/api/ai/unsloth/audio/context?kind=' + v[0] + '&id=' + v[1]).then(function (r) { return r.json(); }).then(function (d) { if (d.video_prompt) document.getElementById('ai-video-prompt').value = d.video_prompt; });
+        });
+      })();
+      </script>
       <textarea id="ai-video-prompt" placeholder="Describe the shot — e.g. a rain-slicked neon alley, camera slowly pushing forward, 5 seconds" maxlength="4000" rows="2"
                 style="background:var(--bg3);border:1px solid var(--border);color:var(--text);padding:.4rem .6rem;font-family:var(--font);font-size:.85rem;border-radius:3px;resize:vertical"></textarea>
       <div style="display:flex;gap:.5rem;flex-wrap:wrap">
