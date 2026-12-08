@@ -124,13 +124,27 @@
       var v = this.value.split(':'); if (v.length < 2) return;
       fetch('/api/ai/unsloth/audio/context?kind=' + v[0] + '&id=' + v[1]).then(function (r) { return r.json(); }).then(function (d) { ctx = d; $('sa-name').value = d.name || ''; fillText(); });
     });
-    var loaded = false;
+    var loaded = false, models = [];
+    // only the models whose own workflow list has what was asked for (Studio's catalog: workflows: ["music"], ["speak","clone"], ...)
+    function fillModels() {
+      var w = wf(), need = w === 'sfx' ? 'music' : w, sel = $('sa-model'), keep = sel.value;
+      sel.innerHTML = '<option value="">Model: Studio’s choice</option>';
+      models.filter(function (m) { var wfs = [].concat(m.workflows || m.task || []); return !wfs.length || wfs.indexOf(need) >= 0; }).forEach(function (m) {
+        var o = document.createElement('option'); o.value = m.id || m.model || ''; if (!o.value) return;
+        var gb = m.size_bytes ? ' · ' + (Math.round(m.size_bytes / 1e8) / 10) + ' GB' : '';
+        o.textContent = (m.display_name || m.label || m.name || m.id) + (m.family ? ' (' + m.family + ')' : '') + gb + (m.status && m.status !== 'supported' ? ' · ' + m.status : '');
+        if (m.description) o.title = m.description;
+        sel.appendChild(o);
+      });
+      if (keep) sel.value = keep;
+    }
+    [].forEach.call(document.querySelectorAll('input[name=sa-wf]'), function (r) { r.addEventListener('change', fillModels); });
     $('sa-card').addEventListener('toggle', function () {
       if (!this.open || loaded) return; loaded = true;
       fetch('/api/ai/unsloth/audio/catalog').then(function (r) { return r.json(); }).then(function (d) {
         if (d.detail) { $('sa-status').textContent = '⚠ ' + d.detail; return; }
-        (d.models || []).forEach(function (m) { var o = document.createElement('option'); o.value = m.id || m.model || ''; o.textContent = (m.label || m.name || m.id || '?') + (m.workflows ? ' · ' + [].concat(m.workflows).join('/') : ''); if (o.value) $('sa-model').appendChild(o); });
-        (d.voices || []).forEach(function (v) { var o = document.createElement('option'); o.value = v.id; o.textContent = v.name || v.id; $('sa-voice').appendChild(o); });
+        models = d.models || []; fillModels();
+        (d.voices || []).forEach(function (v) { var o = document.createElement('option'); o.value = v.id; o.textContent = v.name || v.display_name || v.id; $('sa-voice').appendChild(o); });
       }).catch(function () {});
     });
     $('sa-go').addEventListener('click', function () {
