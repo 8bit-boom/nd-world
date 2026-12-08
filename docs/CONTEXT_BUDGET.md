@@ -32,3 +32,20 @@ pages (`POST …/evidence` with `offset`, `label_base`; the answer says `more`/`
 bullet extracts of it (a quick request without thinking), and only the extracts go into the final answer, under "further findings" with their `[S#]` labels so the citations
 still open the right pages. Rounds: Low 3, Medium 5, High 8 beyond the first. It costs one extra request per round, so it is off by default.
 The same shape (split, extract, combine) is what recap, facts and sheet condensing already do for long transcripts, now sized to the real window.
+
+## Automatic parts for long output and long input (`long_io.rs`)
+Both are on by default for `POST /api/ai/stream` and can be turned off per request (`continue_rounds: 0`, `auto_chunk: false`) or for the whole server
+(`AI_CONTINUE_ROUNDS=0`, `AI_AUTO_CHUNK=0`).
+
+- **Long output.** If an answer stops because it hit the length limit (`finish_reason: length`), the model is asked to carry on from its last words, up to 3 times
+  (`AI_CONTINUE_ROUNDS`, at most 8). Thinking is off for the continuation rounds so the budget goes to the answer. The start of each continuation is compared with the end
+  of what was written, so a re-typed sentence is not printed twice. It stops on an error, or when the continuation would not fit the window. The page shows a note
+  ("continuing automatically (part 2 of up to 4)…"). Only finish reason `length` triggers it; an answer that ended normally is never extended.
+- **Long input.** Before a request is sent, the prompt is measured against the window Studio reports (or an explicit `LLM_CONTEXT_TOKENS`; unknown window = nothing is
+  changed), minus room for the answer (`num_predict`, else 2048) and thinking. If it does not fit:
+  1. older turns are condensed into a short "earlier in this conversation" digest, oldest first, the newest message always kept;
+  2. a single text still too big (the system prompt/lore, or a pasted document or transcript in the newest message) is read in parts: each part is condensed for the task
+     at hand (taken from the start and end of the message, or from what the user asks), the condensed parts are joined and condensed again if still too long, and that
+     replaces the text. Progress notes: "reading part 3 of 7…".
+- **Limits.** Condensing loses detail that spans several parts, the task hint is a guess from the message's start and end, and each part is another request (slower).
+  The Workbench and the recap/facts/sheet jobs have their own sizing (above); this layer protects every other chat from an over-long prompt.

@@ -69,6 +69,7 @@ pub mod studio;
 pub mod teacher;
 pub mod lore_forge;
 pub mod sysstats;
+pub mod long_io;
 pub mod studio_audio;
 pub mod studio_chat;
 pub mod studio_export;

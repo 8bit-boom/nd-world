@@ -94,7 +94,7 @@ impl Backend {
     }
 
     /// `effective_ollama_options(model)`: the instance-wide options with the model's own layered on top
-    fn options_for(&self, model: &str) -> Map<String, Value> {
+    pub(crate) fn options_for(&self, model: &str) -> Map<String, Value> {
         let mut o = self.options.clone();
         if let Some(Value::Object(m)) = self.per_model.get(model).and_then(|m| m.get("options")) {
             for (k, v) in m {
@@ -629,6 +629,10 @@ enum Piece {
     Thinking(String),
     Content(String),
     Error(String),
+    /// why the model stopped (`stop`, `length`, ...), sent last when it said
+    Finish(String),
+    /// a progress line for the page (continuing, condensing)
+    Note(String),
 }
 
 /// `stream_chat(...)` with emit_thinking on the Unsloth backend: pieces in order, ending with an error piece on a failure or an empty answer
@@ -749,6 +753,9 @@ async fn stream_chat(b: &Backend, model: &str, system: &str, messages: &[Value],
             let _ = tx.send(Piece::Content(text)).await;
         }
     }
+    if let (Some(r), true) = (&done_reason, yielded) {
+        let _ = tx.send(Piece::Finish(r.clone())).await;
+    }
     if !yielded {
         let msg = if thinking_chars > 0 {
             format!("[empty response from {model} — it produced {thinking_chars} character(s) of hidden \"thinking\" output but no final answer (usually means it ran out of output budget mid-reasoning). Try a shorter prompt, a higher response-length limit, or a non-reasoning model.]")
@@ -772,6 +779,57 @@ fn thinking_rejection(status: i64, message: &str) -> bool {
     let m = message.to_lowercase();
     !["not found", "not loaded", "no model", "context", "num_ctx", "too large", "too many", "exceed", "grammar", "response_format", "invalid request"]
         .iter().any(|k| m.contains(k))
+}
+
+/// `stream_chat_retrying` that carries on when the answer was cut by the length limit: the model is asked to continue from where it stopped (a few rounds; thinking
+/// off for them, so the budget goes to the answer), the seam trimmed of a repeated start. Stops on an error, when the continuation would not fit the window, or after
+/// `long_io::continue_rounds`. The first round is streamed exactly as before.
+async fn stream_chat_continuing(b: &Backend, model: &str, system: &str, messages: &[Value], think: bool, extra: &Map<String, Value>, tx: &tokio::sync::mpsc::Sender<Piece>) {
+    let rounds = crate::long_io::continue_rounds(extra);
+    let mut msgs: Vec<Value> = messages.to_vec();
+    let mut answer = String::new();
+    let window = crate::long_io::known_window();
+    for round in 0..=rounds {
+        let (itx, mut irx) = tokio::sync::mpsc::channel::<Piece>(64);
+        let (b2, m2, s2, msgs2, e2) = (b.clone(), model.to_string(), system.to_string(), msgs.clone(), extra.clone());
+        let think_now = think && round == 0;
+        tokio::spawn(async move { stream_chat_retrying(&b2, &m2, &s2, &msgs2, think_now, &e2, &itx).await });
+        let (mut finish, mut failed, mut held) = (None::<String>, false, String::new());
+        let mut flushed = round == 0; // a continuation's first words are held back until the repeat of the old tail (if any) can be cut
+        while let Some(p) = irx.recv().await {
+            match p {
+                Piece::Finish(r) => finish = Some(r),
+                Piece::Error(e) => { failed = true; let _ = tx.send(Piece::Error(e)).await; }
+                Piece::Content(t) if !flushed => {
+                    held.push_str(&t);
+                    if held.chars().count() >= 320 {
+                        let out = crate::long_io::trim_overlap(&answer, &held).to_string();
+                        answer.push_str(&out);
+                        let _ = tx.send(Piece::Content(out)).await;
+                        held.clear();
+                        flushed = true;
+                    }
+                }
+                Piece::Content(t) => { answer.push_str(&t); let _ = tx.send(Piece::Content(t)).await; }
+                other => { let _ = tx.send(other).await; }
+            }
+        }
+        if !flushed && !held.is_empty() {
+            let out = crate::long_io::trim_overlap(&answer, &held).to_string();
+            answer.push_str(&out);
+            let _ = tx.send(Piece::Content(out)).await;
+        }
+        let cut = finish.as_deref() == Some("length");
+        if failed || !cut || round == rounds || answer.trim().is_empty() { return; }
+        if window > 0 && crate::long_io::est(system) + msgs.iter().filter_map(|m| m.get("content").and_then(Value::as_str)).map(crate::long_io::est).sum::<i64>() + crate::long_io::est(&answer) > window - 1024 {
+            let _ = tx.send(Piece::Note("The answer was cut by the length limit and would not fit the window if continued.".into())).await;
+            return;
+        }
+        let _ = tx.send(Piece::Note(format!("The answer reached the length limit: continuing automatically (part {} of up to {})…", round + 2, rounds + 1))).await;
+        msgs = messages.to_vec();
+        msgs.push(json!({"role": "assistant", "content": answer.clone()}));
+        msgs.push(json!({"role": "user", "content": "Continue exactly where you stopped. Do not repeat anything already written, and add no introduction or summary of what came before: carry on from your last words."}));
+    }
 }
 
 /// stream_chat with Python's retry of a refused Thinking request: think off, the `<|think|>` token in the system prompt for a model known
@@ -827,8 +885,15 @@ fn run(job: Job) -> Response<Body> {
         if let Some(n) = note {
             let _ = tx.send(sse(&json!({"note": n}))).await;
         }
+        // a prompt bigger than the model's window is made to fit first (older turns condensed, a huge text read in parts), with progress notes to the page
+        let (system, messages) = {
+            let t2 = tx.clone();
+            let notify = move |m: String| { let _ = t2.try_send(sse(&json!({"note": m}))); };
+            let (s2, m2, _) = crate::long_io::prepare(&backend, &model, &system, &messages, think, &extra, &notify).await;
+            (s2, m2)
+        };
         let (ptx, mut prx) = tokio::sync::mpsc::channel::<Piece>(64);
-        tokio::spawn(async move { stream_chat_retrying(&backend, &model, &system, &messages, think, &extra, &ptx).await });
+        tokio::spawn(async move { stream_chat_continuing(&backend, &model, &system, &messages, think, &extra, &ptx).await });
         // a reader that goes away does not stop the answer: it is read to the end (and an NPC turn saved), as Python's detached
         // streams are (app/ai_background.py DETACH_PATHS)
         let (mut answer, mut had_error, mut gone) = (String::new(), false, false);
@@ -846,6 +911,8 @@ fn run(job: Job) -> Response<Body> {
                 Ok(Some(piece)) => {
                     let line = match piece {
                         Piece::Thinking(t) => sse(&json!({"thinking": t})),
+                        Piece::Finish(_) => continue,
+                        Piece::Note(t) => sse(&json!({"note": t})),
                         Piece::Error(t) => {
                             had_error = true;
                             sse(&json!({"error": t}))
@@ -1016,6 +1083,13 @@ fn stream_plan(cfg: &Config, uri: &Uri, headers: &HeaderMap, body: &[u8]) -> Opt
     }
     if crate::edits::py_truthy_pub(b.get("preserve_thinking")) {
         extra.insert("_preserve".into(), json!(true));
+    }
+    // long answers / long prompts are handled in parts by default (long_io.rs); a request can turn either off
+    if let Some(n) = b.get("continue_rounds").and_then(|v| v.as_i64()) {
+        extra.insert("_continue".into(), json!(n.clamp(0, 8)));
+    }
+    if let Some(Value::Bool(c)) = b.get("auto_chunk") {
+        extra.insert("_chunk".into(), json!(c));
     }
     if think && !extra.contains_key("num_predict") {
         extra.extend(backend.thinking_predict());
@@ -6161,7 +6235,7 @@ pub async fn kiy_generate(cfg: std::sync::Arc<Config>, uri: Uri, headers: Header
                     let line = match piece {
                         Piece::Error(t) => sse(&json!({"error": t})),
                         Piece::Content(t) => sse(&json!({"token": t})),
-                        Piece::Thinking(_) => continue,
+                        Piece::Thinking(_) | Piece::Finish(_) | Piece::Note(_) => continue,
                     };
                     if tx.send(line).await.is_err() {
                         return;

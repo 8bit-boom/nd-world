@@ -358,6 +358,7 @@
           if (payload === "[DONE]") continue;
           let o; try { o = JSON.parse(payload); } catch (e) { continue; }
           if (typeof o.error === "string") streamError = o.error;
+          else if (typeof o.note === "string") note.textContent = o.note;   // "continuing automatically", "reading part 3 of 7"
           else if (typeof o.token === "string") { live.content += o.token; paint(false); }
         }
       }
