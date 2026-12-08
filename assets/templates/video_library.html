@@ -243,9 +243,11 @@
     <h2 style="color:var(--neon);font-size:.95rem;margin:0 0 .8rem">🗂 Clips ({{ clips|length }})</h2>
     {% if clips %}
     {{ view_bar("video", "video-clips", request) }}
+    {% set media_kind = "video" %}{% include "_media_bulk.html" %}
     <div id="video-clips" class="video-clip-list nd-collection" data-view="rows">
       {% for c in clips %}
       <div class="video-clip-row nd-item" data-clip-id="{{ c.id }}" data-name="{{ c.name|lower }}" data-date="{{ clip_facts[c.id].date }}" data-size="{{ clip_facts[c.id].size }}" data-vis="{{ '' if c.visible_to_players else 'hidden' }}">
+        {% if can_edit(request) %}<label class="media-bulk-check" title="Select {{ c.name }}"><input type="checkbox" data-media-id="{{ c.id }}"></label>{% endif %}
         <div class="video-clip-info">
           <div class="video-clip-name">
             <span data-rename-label="video:{{ c.id }}">{{ c.name }}</span>
@@ -320,6 +322,11 @@
 
 .video-clip-list { display:flex; flex-direction:column; gap:.7rem; }
 .video-clip-row { display:flex; flex-wrap:wrap; align-items:center; gap:.8rem; background:var(--bg3); border:1px solid var(--border); border-radius:5px; padding:.7rem .9rem; }
+.media-bulk-bar { display:flex; align-items:center; gap:.55rem; flex-wrap:wrap; margin:.7rem 0; padding:.55rem .7rem; background:var(--bg2); border:1px solid var(--border); border-radius:4px; font-size:.78rem; }
+.media-bulk-bar label { display:flex; align-items:center; gap:.3rem; color:var(--text-dim); }
+.media-bulk-bar button, .media-bulk-bar select { background:var(--bg3); color:var(--text); border:1px solid var(--border); border-radius:3px; padding:.3rem .5rem; font:inherit; }
+.media-bulk-check { flex:0 0 auto; }
+.media-bulk-check input { width:1rem; height:1rem; }
 .video-clip-info { flex:1; min-width:160px; }
 .video-clip-name { font-weight:600; font-size:.9rem; display:flex; align-items:center; gap:.5rem; flex-wrap:wrap; }
 .video-clip-hidden-tag { font-size:.65rem; color:var(--neon2); border:1px solid var(--neon2); border-radius:10px; padding:.05rem .4rem; font-weight:normal; text-transform:uppercase; letter-spacing:.03em; }
@@ -501,4 +508,5 @@ async function videoTranscribe(id) {
   }
 }
 </script>
+<script src="/static/js/media-bulk.js?v={{ asset_v('js/media-bulk.js') }}"></script>
 {% endblock %}

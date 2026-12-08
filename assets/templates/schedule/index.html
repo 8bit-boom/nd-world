@@ -28,7 +28,18 @@
         <label>Notes <textarea name="notes" rows="2" maxlength="1500" placeholder="Bring dice, character sheets ready, we start with…"></textarea></label>
         <div class="sch-slots-label">Times that could work <small>(your time zone)</small></div>
         <div id="sch-new-slots"></div>
-        <button type="button" id="sch-new-addslot" class="sch-btn">＋ Another time</button>
+        <div class="sch-repeat-tools">
+          <button type="button" id="sch-new-addslot" class="sch-btn">＋ Another time</button>
+          <select id="sch-repeat-interval" aria-label="Repeat interval">
+            <option value="1">Every week</option>
+            <option value="2">Every 2 weeks</option>
+          </select>
+          <select id="sch-repeat-count" aria-label="Number of candidate times">
+            <option value="2">2 times</option><option value="3">3 times</option><option value="4" selected>4 times</option>
+            <option value="6">6 times</option><option value="8">8 times</option>
+          </select>
+          <button type="button" id="sch-repeat-add" class="sch-btn">↻ Generate from first time</button>
+        </div>
         <div class="sch-actions">
           <button type="submit" class="sch-btn primary">Create</button>
           <button type="button" id="sch-new-cancel" class="sch-btn">Cancel</button>
@@ -84,6 +95,8 @@
 .sch-slotrow { display: flex; gap: .4rem; margin-bottom: .35rem; }
 .sch-slotrow input { flex: 1; }
 .sch-actions { display: flex; gap: .5rem; align-items: center; flex-wrap: wrap; }
+.sch-repeat-tools { display: flex; gap: .4rem; align-items: center; flex-wrap: wrap; }
+.sch-repeat-tools select { width:auto; }
 .sch-err { color: #e07070; font-size: .82rem; }
 .sch-mini { background: var(--bg2); border: 1px solid var(--border); border-radius: 6px; padding: .6rem; }
 .sch-mini-head { display: flex; justify-content: space-between; align-items: center; margin-bottom: .4rem; font-size: .85rem; }
@@ -136,6 +149,7 @@
 @media (max-width: 600px) { .sch-btn { min-height: 40px; } .sch-row2 { grid-template-columns: 1fr; } }
 </style>
 
+<script src="/static/js/schedule-repeat.js?v={{ asset_v('js/schedule-repeat.js') }}"></script>
 <script>
 (function () {
   'use strict';
@@ -365,13 +379,15 @@
 
   // ── plan a session ──
   const form = $('sch-new-form');
-  function addNewSlot(value) {
-    const row = h('div', { class: 'sch-slotrow' }, h('input', { type: 'datetime-local', 'aria-label': 'A time that could work', value: value || '' }),
+  function addNewSlot(value, generated) {
+    const row = h('div', { class: 'sch-slotrow', 'data-schedule-generated': generated ? '1' : null }, h('input', { type: 'datetime-local', 'aria-label': 'A time that could work', value: value || '' }),
       h('button', { type: 'button', class: 'sch-btn', text: '✕', 'aria-label': 'Remove this time', onclick: () => row.remove() }));
     $('sch-new-slots').append(row);
   }
   $('sch-new-toggle').addEventListener('click', () => { form.hidden = !form.hidden; if (!form.hidden && !$('sch-new-slots').children.length) addNewSlot(); });
   $('sch-new-addslot').addEventListener('click', () => addNewSlot());
+  $('sch-new-slots').addEventListener('nd-add-schedule-slot', (event) => addNewSlot(event.detail.value, event.detail.generated));
+  $('sch-repeat-add').addEventListener('click', () => ndScheduleRepeat.addGeneratedRows($('sch-new-slots')));
   $('sch-new-cancel').addEventListener('click', () => { form.hidden = true; });
   form.addEventListener('submit', async ev => {
     ev.preventDefault();

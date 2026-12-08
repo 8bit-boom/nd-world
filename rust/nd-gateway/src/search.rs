@@ -79,6 +79,8 @@ pub fn search_page(pages: &Pages, cfg: &Config, uri: &Uri, headers: &HeaderMap) 
     let wid = p.world.as_ref()?.get("id")?.as_i64()?;
     let q = query_param(uri, "q").unwrap_or_default();
     let kind = query_param(uri, "kind").unwrap_or_default();
+    let page = query_param(uri, "page").and_then(|s| s.parse::<usize>().ok()).unwrap_or(1).clamp(1, 10_000);
+    let offset = (page - 1).saturating_mul(CAP);
     let is_gm = p.is_gm;
     let uid = p.user_id;
     let minute = nd_render::now_minute();
@@ -87,6 +89,9 @@ pub fn search_page(pages: &Pages, cfg: &Config, uri: &Uri, headers: &HeaderMap) 
     let mut grouped: Vec<(String, Vec<Value>)> = vec![];
     let mut snippets = Map::new();
     let mut other: Vec<(String, Vec<Value>)> = vec![];
+    let mut entity_total: i64 = 0;
+    let mut other_total: i64 = 0;
+    let mut other_has_next = false;
     if !q.is_empty() {
         let ql = py_lower(&q);
         let words: Vec<String> = Regex::new(r"\W+").ok()?.split(&ql).filter(|w| w.chars().count() >= 2).map(|w| w.to_string()).collect();
@@ -94,25 +99,34 @@ pub fn search_page(pages: &Pages, cfg: &Config, uri: &Uri, headers: &HeaderMap) 
         let probe: Vec<String>;
         if !words.is_empty() {
             let fts: String = words.iter().map(|w| fts_term(w)).collect::<Vec<_>>().join(" OR ");
-            let fetch: i64 = if is_gm { CAP as i64 } else { 125 };
-            let mut sql = String::from("SELECT entities.id FROM entity_fts JOIN entities ON entities.id = entity_fts.rowid WHERE entity_fts MATCH ?1 AND entities.world_id = ?2 ");
+            let fetch: i64 = if is_gm { CAP as i64 } else { -1 };
+            let mut sql = String::from("SELECT entities.* FROM entity_fts JOIN entities ON entities.id = entity_fts.rowid WHERE entity_fts MATCH ?1 AND entities.world_id = ?2 ");
             if !kind.is_empty() {
                 sql.push_str("AND entities.kind = ?3 ");
             } else {
                 sql.push_str("AND ?3 IS NOT NULL ");
             }
-            sql.push_str("ORDER BY bm25(entity_fts, 10.0, 2.0, 1.0, 5.0, 8.0) LIMIT ?4");
-            // an FTS index that fails here makes Python fall back to its own scan: that page is Python's
-            let mut st = db.prepare_cached(&sql).ok()?;
-            let ids: Vec<i64> = st.query_map(rusqlite::params![fts, wid, kind, fetch], |r| r.get(0)).ok()?.collect::<Result<_, _>>().ok()?;
-            for id in ids {
-                let found = if is_gm {
-                    rows(&db, "SELECT * FROM entities WHERE id = ?1", &[&id])?
-                } else {
-                    rows(&db, &format!("SELECT * FROM entities WHERE id = ?1{}", vis.replace("?9", "?2")), &[&id, &uid])?
-                };
-                results.extend(found);
+            if !is_gm {
+                sql.push_str("AND (entities.visible_to_players IS NOT 0 OR entities.id IN (SELECT entity_id FROM entity_player_access WHERE user_id = ?6)) ");
             }
+            sql.push_str("ORDER BY bm25(entity_fts, 10.0, 2.0, 1.0, 5.0, 8.0) LIMIT ?4 OFFSET ?5");
+            let count_offset = if is_gm { offset as i64 } else { 0 };
+            let mut count_sql = String::from("SELECT COUNT(*) FROM entity_fts JOIN entities ON entities.id = entity_fts.rowid WHERE entity_fts MATCH ?1 AND entities.world_id = ?2 ");
+            if !kind.is_empty() {
+                count_sql.push_str("AND entities.kind = ?3");
+            } else {
+                count_sql.push_str("AND ?3 IS NOT NULL");
+            }
+            if is_gm {
+                entity_total = db.query_row(&count_sql, rusqlite::params![fts, wid, kind], |r| r.get(0)).ok()?;
+            }
+            // an FTS index that fails here makes Python fall back to its own scan: that page is Python's
+            let found = if is_gm {
+                rows(&db, &sql, &[&fts, &wid, &kind, &fetch, &count_offset])?
+            } else {
+                rows(&db, &sql, &[&fts, &wid, &kind, &fetch, &count_offset, &uid])?
+            };
+            results.extend(found);
             probe = words.clone();
         } else {
             let like = format!("%{q}%");
@@ -130,8 +144,12 @@ pub fn search_page(pages: &Pages, cfg: &Config, uri: &Uri, headers: &HeaderMap) 
             } else {
                 sql.push_str(" AND ?4 IS NOT NULL");
             }
-            sql.push_str(" ORDER BY entities.kind, entities.name LIMIT 25");
-            results = rows(&db, &sql, &[&wid, &like, &uid, &kind])?;
+            let count_sql = sql.replace("SELECT * FROM entities", "SELECT COUNT(*) FROM entities");
+            entity_total = db.query_row(&count_sql, rusqlite::params![wid, like, uid, kind], |r| r.get(0)).ok()?;
+            sql.push_str(" ORDER BY entities.kind, entities.name LIMIT ?5 OFFSET ?6");
+            let fetch: i64 = if is_gm { CAP as i64 } else { -1 };
+            let count_offset = if is_gm { offset as i64 } else { 0 };
+            results = rows(&db, &sql, &[&wid, &like, &uid, &kind, &fetch, &count_offset])?;
             probe = vec![ql.clone()];
         }
         // retrieval.drop_secret_only_matches: a player never sees an entity whose only match is text they cannot see
@@ -151,7 +169,12 @@ pub fn search_page(pages: &Pages, cfg: &Config, uri: &Uri, headers: &HeaderMap) 
             }
             results = keep;
         }
-        results.truncate(CAP);
+        if is_gm {
+            results.truncate(CAP);
+        } else {
+            entity_total = results.len() as i64;
+            results = results.into_iter().skip(offset).take(CAP).collect();
+        }
         for e in &results {
             let k = s(e, "kind").to_string();
             match grouped.iter_mut().find(|(x, _)| *x == k) {
@@ -177,8 +200,10 @@ pub fn search_page(pages: &Pages, cfg: &Config, uri: &Uri, headers: &HeaderMap) 
             } else {
                 sql.push_str(" AND ?3 IS NOT NULL");
             }
-            sql.push_str(" ORDER BY name LIMIT 25");
-            for pc in rows(&db, &sql, &[&wid, &like, &uid])? {
+            let count_sql = sql.replace("SELECT * FROM player_characters", "SELECT COUNT(*) FROM player_characters");
+            let char_total: i64 = db.query_row(&count_sql, rusqlite::params![wid, like, uid], |r| r.get(0)).ok()?;
+            sql.push_str(" ORDER BY name LIMIT ?4 OFFSET ?5");
+            for pc in rows(&db, &sql, &[&wid, &like, &uid, &(CAP as i64), &(offset as i64)])? {
                 let sub: Vec<&str> = [s(&pc, "race"), s(&pc, "char_class")].into_iter().filter(|x| !x.is_empty()).collect();
                 let snip = if py_lower(s(&pc, "name")).contains(&ql) {
                     String::new()
@@ -188,13 +213,18 @@ pub fn search_page(pages: &Pages, cfg: &Config, uri: &Uri, headers: &HeaderMap) 
                 };
                 chars.push(json!({"title": pc.get("name")?, "subtitle": sub.join(" / "), "url": format!("/characters/{}", pc.get("id")?), "icon": "🎲", "snippet": snip}));
             }
+            other_total += char_total;
+            other_has_next |= offset + chars.len() < char_total as usize;
             let mut sections = vec![("Characters".to_string(), chars)];
             if is_gm {
                 let mut quests = vec![];
+                let quest_base = "SELECT * FROM quests WHERE quests.world_id = ?1 AND (lower(title) LIKE lower(?2) OR lower(summary) LIKE lower(?2) OR lower(body) LIKE lower(?2))";
+                let quest_total: i64 = db.query_row(&quest_base.replace("SELECT *", "SELECT COUNT(*)"), rusqlite::params![wid, like], |r| r.get(0)).ok()?;
+                let quest_sql = format!("{quest_base} ORDER BY title LIMIT ?3 OFFSET ?4");
                 for qu in rows(
                     &db,
-                    "SELECT * FROM quests WHERE quests.world_id = ?1 AND (lower(title) LIKE lower(?2) OR lower(summary) LIKE lower(?2) OR lower(body) LIKE lower(?2)) ORDER BY title LIMIT 25",
-                    &[&wid, &like],
+                    &quest_sql,
+                    &[&wid, &like, &(CAP as i64), &(offset as i64)],
                 )? {
                     let snip = if py_lower(s(&qu, "title")).contains(&ql) {
                         String::new()
@@ -206,11 +236,16 @@ pub fn search_page(pages: &Pages, cfg: &Config, uri: &Uri, headers: &HeaderMap) 
                     cap.push_str(&status.chars().skip(1).collect::<String>().to_lowercase());
                     quests.push(json!({"title": qu.get("title")?, "subtitle": cap, "url": format!("/quests/{}", qu.get("id")?), "icon": "📜", "snippet": snip}));
                 }
+                other_total += quest_total;
+                other_has_next |= offset + quests.len() < quest_total as usize;
                 let mut sess = vec![];
+                let session_base = "SELECT * FROM game_sessions WHERE game_sessions.world_id = ?1 AND (lower(title) LIKE lower(?2) OR lower(summary) LIKE lower(?2))";
+                let session_total: i64 = db.query_row(&session_base.replace("SELECT *", "SELECT COUNT(*)"), rusqlite::params![wid, like], |r| r.get(0)).ok()?;
+                let session_sql = format!("{session_base} ORDER BY session_num DESC LIMIT ?3 OFFSET ?4");
                 for gs in rows(
                     &db,
-                    "SELECT * FROM game_sessions WHERE game_sessions.world_id = ?1 AND (lower(title) LIKE lower(?2) OR lower(summary) LIKE lower(?2)) ORDER BY session_num DESC LIMIT 25",
-                    &[&wid, &like],
+                    &session_sql,
+                    &[&wid, &like, &(CAP as i64), &(offset as i64)],
                 )? {
                     let snip = if py_lower(s(&gs, "title")).contains(&ql) { String::new() } else { snippet(s(&gs, "summary"), &q) };
                     let num = crate::pages::py_str_value(gs.get("session_num")?)?;
@@ -218,16 +253,31 @@ pub fn search_page(pages: &Pages, cfg: &Config, uri: &Uri, headers: &HeaderMap) 
                     let date = gs.get("session_date").filter(|v| !v.is_null() && v.as_str() != Some("")).cloned().unwrap_or(json!(""));
                     sess.push(json!({"title": format!("Session #{num}: {title}"), "subtitle": date, "url": format!("/sessions/{}", gs.get("id")?), "icon": "📓", "snippet": snip}));
                 }
+                other_total += session_total;
+                other_has_next |= offset + sess.len() < session_total as usize;
                 sections.push(("Quests".into(), quests));
                 sections.push(("Sessions".into(), sess));
             }
             let mut notes = vec![];
             let vis_n = if is_gm { " AND ?3 IS NOT NULL" } else { " AND entity_notes.visible_to_players = 1 AND ?3 IS NOT NULL" };
-            let sql = format!(
+            let note_base = format!(
                 "SELECT entity_notes.content AS content, entities.name AS ent_name, entities.id AS ent_id FROM entity_notes JOIN entities ON entities.id = entity_notes.entity_id \
-                 WHERE entities.world_id = ?1 AND lower(entity_notes.content) LIKE lower(?2){vis_n} LIMIT 25"
+                 WHERE entities.world_id = ?1 AND lower(entity_notes.content) LIKE lower(?2){vis_n}"
             );
-            for n in rows(&db, &sql, &[&wid, &like, &uid])? {
+            let sql = if is_gm {
+                format!("{note_base} LIMIT ?4 OFFSET ?5")
+            } else {
+                note_base.clone()
+            };
+            let limit = CAP as i64;
+            let note_offset = offset as i64;
+            let params: Vec<&dyn ToSql> = if is_gm {
+                vec![&wid, &like, &uid, &limit, &note_offset]
+            } else {
+                vec![&wid, &like, &uid]
+            };
+            let mut matching_notes = vec![];
+            for n in rows(&db, &sql, &params)? {
                 let mut content = s(&n, "content").to_string();
                 if !is_gm {
                     content = strip(&content)?;
@@ -235,7 +285,20 @@ pub fn search_page(pages: &Pages, cfg: &Config, uri: &Uri, headers: &HeaderMap) 
                         continue;
                     }
                 }
-                notes.push(json!({"title": n.get("ent_name")?, "subtitle": "Note", "url": format!("/entity/{}", n.get("ent_id")?), "icon": "🔒", "snippet": snippet(&content, &q)}));
+                matching_notes.push(json!({"title": n.get("ent_name")?, "subtitle": "Note", "url": format!("/entity/{}", n.get("ent_id")?), "icon": "🔒", "snippet": snippet(&content, &q)}));
+            }
+            if is_gm {
+                let count_sql = format!(
+                    "SELECT COUNT(*) FROM entity_notes JOIN entities ON entities.id = entity_notes.entity_id WHERE entities.world_id = ?1 AND lower(entity_notes.content) LIKE lower(?2){vis_n}"
+                );
+                let note_total: i64 = db.query_row(&count_sql, rusqlite::params![wid, like, uid], |r| r.get(0)).ok()?;
+                other_total += note_total;
+                other_has_next |= offset + matching_notes.len() < note_total as usize;
+                notes = matching_notes;
+            } else {
+                other_total += matching_notes.len() as i64;
+                other_has_next |= offset + CAP < matching_notes.len();
+                notes = matching_notes.into_iter().skip(offset).take(CAP).collect();
             }
             sections.push(("Notes".into(), notes));
             other = sections.into_iter().filter(|(_, v)| !v.is_empty()).collect();
@@ -247,6 +310,9 @@ pub fn search_page(pages: &Pages, cfg: &Config, uri: &Uri, headers: &HeaderMap) 
         summaries.insert(e.get("id")?.as_i64()?.to_string(), json!(sm));
     }
     let c = &mut p.ctx;
+    let has_prev = page > 1;
+    let has_next = (offset + results.len()) < entity_total as usize || other_has_next;
+    let total_matches = entity_total.saturating_add(other_total);
     c.insert("results".into(), Value::Array(results.into_iter().map(Value::Object).collect()));
     c.insert("grouped".into(), Value::Object(grouped.into_iter().map(|(k, v)| (k, Value::Array(v))).collect()));
     c.insert("other_grouped".into(), Value::Object(other.into_iter().map(|(k, v)| (k, Value::Array(v))).collect()));
@@ -254,5 +320,10 @@ pub fn search_page(pages: &Pages, cfg: &Config, uri: &Uri, headers: &HeaderMap) 
     c.insert("summaries".into(), json!({"__intkeys__": Value::Object(summaries)}));
     c.insert("q".into(), json!(q));
     c.insert("kind_filter".into(), json!(kind));
+    c.insert("page".into(), json!(page));
+    c.insert("entity_total".into(), json!(entity_total));
+    c.insert("total_matches".into(), json!(total_matches));
+    c.insert("has_prev".into(), json!(has_prev));
+    c.insert("has_next".into(), json!(has_next));
     render_with(pages, "search.html", p.ctx, headers)
 }

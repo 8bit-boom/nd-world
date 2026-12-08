@@ -10,6 +10,13 @@ pipeline. Python also remains temporarily as the parity-test oracle until the se
 The latest full gateway census recorded 781 gateway-only routes, 414 mixed routes and 145 Python-only routes; the Python-only
 list is dominated by invalid/test-only probes and the explicit exceptions above, rather than a remaining general port backlog.
 
+## Everyday QoL (2026-12-08)
+- [x] Browser-local entity draft recovery with a leave-page warning; passwords and one-time codes are never stored, and drafts are never published automatically.
+- [x] Search pagination covers entities plus characters, quests, sessions and notes, with player-hidden matches filtered before paging/counting.
+- [x] Audio and video libraries have world-scoped bulk album/visibility controls with player permissions enforced in Rust.
+- [x] Schedule polls can generate editable weekly or fortnightly candidates while preserving the browser's local wall-clock time through daylight-saving changes.
+- [x] Entity bulk deletion names every selected item and offers a selected-item backup download before permanent confirmation.
+
 ## World Workbench (Rust-only MVP)
 - [x] GM project evidence sources, source pin/include controls and live/project-file/web source resolution.
 - [x] Source snapshots with normalized text, content hash and retrieval time; live-source refresh and missing-state detection.

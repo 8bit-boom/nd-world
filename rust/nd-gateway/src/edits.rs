@@ -289,11 +289,13 @@ const ROUTES: &[(&str, Handler)] = &[
     ("/audio/albums/{}/delete", audio_album_delete),
     ("/audio/{}/edit", audio_item_edit),
     ("/audio/{}/delete", audio_item_delete),
+    ("/api/audio/bulk-organize", audio_bulk_organize),
     ("/video/albums/new", video_album_new),
     ("/video/albums/{}/rename", video_album_rename),
     ("/video/albums/{}/delete", video_album_delete),
     ("/video/{}/edit", video_item_edit),
     ("/video/{}/delete", video_item_delete),
+    ("/api/video/bulk-organize", video_bulk_organize),
     ("/pages/albums/new", pages_album_new),
     ("/pages/albums/{}/rename", pages_album_rename),
     ("/pages/albums/{}/delete", pages_album_delete),
@@ -6057,6 +6059,9 @@ fn audio_item_edit(c: &mut Ctx, ids: &[i64]) -> Option<Response<Body>> {
 fn audio_item_delete(c: &mut Ctx, ids: &[i64]) -> Option<Response<Body>> {
     lib_item_delete(c, &AUDIO, ids)
 }
+fn audio_bulk_organize(c: &mut Ctx, _ids: &[i64]) -> Option<Response<Body>> {
+    lib_bulk_organize(c, &AUDIO)
+}
 fn video_album_new(c: &mut Ctx, ids: &[i64]) -> Option<Response<Body>> {
     lib_album_new(c, &VIDEO, ids)
 }
@@ -6071,6 +6076,9 @@ fn video_item_edit(c: &mut Ctx, ids: &[i64]) -> Option<Response<Body>> {
 }
 fn video_item_delete(c: &mut Ctx, ids: &[i64]) -> Option<Response<Body>> {
     lib_item_delete(c, &VIDEO, ids)
+}
+fn video_bulk_organize(c: &mut Ctx, _ids: &[i64]) -> Option<Response<Body>> {
+    lib_bulk_organize(c, &VIDEO)
 }
 fn pages_album_new(c: &mut Ctx, ids: &[i64]) -> Option<Response<Body>> {
     lib_album_new(c, &PAGES, ids)
@@ -6255,6 +6263,79 @@ fn lib_item_edit(c: &mut Ctx, lib: &Lib, ids: &[i64]) -> Option<Response<Body>> 
         Some(a) => redirect(&format!("{}/albums/{a}", lib.base)),
         None => redirect(lib.base),
     }
+}
+
+/// Organize several prevalidated clips in one request. Missing ids and ids from another world are ignored.
+fn lib_bulk_organize(c: &mut Ctx, lib: &Lib) -> Option<Response<Body>> {
+    let body = c.json()?;
+    let Some(wid) = lib_editor(c, lib) else {
+        return Some(crate::idpages::refusal(403));
+    };
+    let ids = json_ids(body.get("ids"))?;
+    if ids.is_empty() {
+        return Some(bad400("Select at least one clip."));
+    }
+    if ids.len() > 500 {
+        return Some(bad400("Select at most 500 clips at once."));
+    }
+    let album = match body.get("album_id") {
+        None => None,
+        Some(Value::Null) => Some(Sql::Null),
+        Some(Value::Number(n)) => {
+            let id = n.as_i64()?;
+            if lib_album(c, lib, wid, id).is_none() {
+                return Some(bad400("That album does not belong to this world."));
+            }
+            Some(Sql::Integer(id))
+        }
+        _ => return Some(bad400("album_id must be a clip album id or null.")),
+    };
+    let visibility = match body.get("visible_to_players") {
+        None => None,
+        Some(Value::Bool(v)) => Some(if *v { 1 } else { 0 }),
+        _ => return Some(bad400("visible_to_players must be true or false.")),
+    };
+    if album.is_none() && visibility.is_none() {
+        return Some(bad400("Choose an album or visibility change."));
+    }
+    let mut hit = Vec::new();
+    let mut stop_broadcast = false;
+    for id in ids {
+        if hit.contains(&id) {
+            continue;
+        }
+        let Some(item) = lib_item(c, lib, wid, id) else {
+            continue;
+        };
+        if lib.now_playing && visibility == Some(0) {
+            let current = c.db.query_row(
+                "SELECT now_playing_url FROM worlds WHERE id = ?1",
+                [wid],
+                |r| r.get::<_, Option<String>>(0),
+            ).ok();
+            if current.flatten() == item.get("file_url").and_then(|v| v.as_str()).map(str::to_string) {
+                stop_broadcast = true;
+            }
+        }
+        hit.push(id);
+    }
+    if stop_broadcast && !crate::config::python_free() {
+        return None;
+    }
+    for id in &hit {
+        let mut set = Vec::new();
+        if let Some(ref value) = album {
+            set.push(("album_id", value.clone()));
+        }
+        if let Some(value) = visibility {
+            set.push(("visible_to_players", Sql::Integer(value)));
+        }
+        orm::update(&c.db, lib.items, *id, &set)?;
+    }
+    if stop_broadcast {
+        clear_now_playing(c, wid)?;
+    }
+    json_response(&json!({"updated": hit.len()}))
 }
 
 /// `_clear_now_playing(world)`: the broadcast of a clip to the players stops (the version moves on so open pages notice)
