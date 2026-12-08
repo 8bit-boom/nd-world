@@ -1765,6 +1765,12 @@ fn evidence(db: &Connection, wid: i64, pid: i64, query: &str, limit: usize) -> V
 /// `evidence` filled to a TOKEN budget instead of a fixed count: `budget` = (max tokens, passages kept per source). Passages that repeat one already
 /// included (the same text in two sources, e.g. a note quoted in a recap) are dropped, and the list stops when the budget is spent.
 fn evidence_budget(db: &Connection, wid: i64, pid: i64, query: &str, limit: usize, budget: Option<(usize, usize)>) -> Value {
+    evidence_page(db, wid, pid, query, limit, budget, 0, 0)
+}
+
+/// The same, starting `offset` ranked sources down and numbering the citations from `label_base` + 1: a long question is read in pages ("deep read"), each page
+/// fitting the window, until `more` says the ranked sources are used up.
+fn evidence_page(db: &Connection, wid: i64, pid: i64, query: &str, limit: usize, budget: Option<(usize, usize)>, offset: usize, label_base: usize) -> Value {
     let per_source = budget.map(|b| b.1.clamp(1, 4)).unwrap_or(2);
     ensure_world_groups(db, wid, pid);
     let mut st = match db.prepare(
@@ -1888,10 +1894,12 @@ fn evidence_budget(db: &Connection, wid: i64, pid: i64, query: &str, limit: usiz
     let mut spent = 0usize;
     let mut seen_starts: std::collections::HashSet<String> = std::collections::HashSet::new();
     let mut kept = 0usize;
-    for (score, sid, title, kind, reference, pieces) in candidates.into_iter().take(limit) {
+    let total = candidates.len();
+    let mut consumed = 0usize;
+    for (score, sid, title, kind, reference, pieces) in candidates.into_iter().skip(offset).take(limit) {
         // a passage already in the list (same opening words) adds nothing but tokens
         let pieces: Vec<(usize, String, i64)> = pieces.into_iter().filter(|p| { let key: String = p.1.split_whitespace().take(14).collect::<Vec<_>>().join(" ").to_lowercase(); key.is_empty() || seen_starts.insert(key) }).collect();
-        if pieces.is_empty() { continue; }
+        if pieces.is_empty() { consumed += 1; continue; }
         if let Some((max_tokens, _)) = budget {
             let chars: usize = pieces.iter().map(|p| p.1.chars().count()).sum();
             let tokens = (chars as f64 / crate::ai::chars_per_token(&pieces.iter().map(|p| p.1.as_str()).collect::<String>()) as f64).ceil() as usize;
@@ -1899,7 +1907,8 @@ fn evidence_budget(db: &Connection, wid: i64, pid: i64, query: &str, limit: usiz
             spent += tokens;
         }
         kept += 1;
-        let cid = format!("S{}", kept);
+        consumed += 1;
+        let cid = format!("S{}", label_base + kept);
         let parts: Vec<String> = pieces
             .iter()
             .map(|(start, text, _)| {
@@ -1911,7 +1920,8 @@ fn evidence_budget(db: &Connection, wid: i64, pid: i64, query: &str, limit: usiz
         matches.push(json!({"citation":cid,"source_id":sid,"title":title,"kind":kind,"ref":reference,"score":score,"excerpt":excerpt,"why":"Best-matching passages for the question's words"}));
         citations.push(json!({"id":cid,"source_id":sid,"title":title,"kind":kind,"ref":reference,"excerpt":excerpt}));
     }
-    json!({"ok":true,"query":query,"matches":matches,"citations":citations,"tokens_estimate":spent})
+    let next_offset = offset + consumed;
+    json!({"ok":true,"query":query,"matches":matches,"citations":citations,"tokens_estimate":spent,"next_offset":next_offset,"total":total,"more":next_offset < total})
 }
 
 fn artifact_row(db: &Connection, wid: i64, pid: i64) -> Value {
@@ -2274,7 +2284,9 @@ fn blocking(
                 .and_then(Value::as_i64)
                 .unwrap_or(8)
                 .clamp(1, if budget.is_some() { 60 } else { 20 }) as usize;
-            reply(StatusCode::OK, &evidence_budget(&db, wid, pid, &query, limit, budget))
+            let offset = input.get("offset").and_then(Value::as_i64).unwrap_or(0).clamp(0, 10_000) as usize;
+            let label_base = input.get("label_base").and_then(Value::as_i64).unwrap_or(0).clamp(0, 10_000) as usize;
+            reply(StatusCode::OK, &evidence_page(&db, wid, pid, &query, limit, budget, offset, label_base))
         }
         Route::DeleteArtifact(pid, aid) => {
             if !project_exists(&db, wid, pid) {

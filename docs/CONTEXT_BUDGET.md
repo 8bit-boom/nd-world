@@ -25,3 +25,10 @@ What nd-world does, and what to set in Studio.
 
 KV cache estimate (assumed shapes, not measured): at 64k tokens a ~27B GQA model needs roughly 6–16 GiB at f16, 3–8.5 GiB at q8_0, 1.7–4.5 GiB at q4_0. A 27B at Q4
 (~16 GB) does not fit a 16 GB card whole; Q3-class weights leave a few GB for the cache. Use "Show what Studio runs" to see the context and KV type it settled on.
+
+## Going beyond the window: Deep read
+Tick **Deep read** in the Workbench (next to Effort) and a question is answered from more of the sources than fit in one prompt. The ranked sources are read in further
+pages (`POST …/evidence` with `offset`, `label_base`; the answer says `more`/`next_offset`): each page fills the evidence share of the window, the model writes short cited
+bullet extracts of it (a quick request without thinking), and only the extracts go into the final answer, under "further findings" with their `[S#]` labels so the citations
+still open the right pages. Rounds: Low 3, Medium 5, High 8 beyond the first. It costs one extra request per round, so it is off by default.
+The same shape (split, extract, combine) is what recap, facts and sheet condensing already do for long transcripts, now sized to the real window.

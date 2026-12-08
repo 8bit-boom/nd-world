@@ -132,6 +132,12 @@ async fn retrieval_returns_the_passages_that_match_not_the_whole_source() {
     assert_eq!(small["citations"].as_array().unwrap().len(), 1, "a tiny budget keeps only the best passage: {small}");
     let (_, big) = r.call("POST", "/api/ai/projects/11/evidence", json!({"query": "Who is the tax collector?", "max_tokens": 20000, "per_source": 3})).await;
     assert_eq!(big["citations"].as_array().unwrap().len(), 2, "a large budget keeps all the matching sources: {big}");
+    // paging: the first page under a tiny budget leaves `more`, the next page continues after it with its own numbering and never repeats a source
+    assert_eq!((small["more"].as_bool(), small["next_offset"].as_u64()), (Some(true), Some(1)), "{small}");
+    let (_, page2) = r.call("POST", "/api/ai/projects/11/evidence", json!({"query": "Who is the tax collector?", "max_tokens": 30, "offset": 1, "label_base": 1})).await;
+    assert_eq!(page2["citations"][0]["id"], "S2", "{page2}");
+    assert_ne!(page2["citations"][0]["title"], small["citations"][0]["title"], "{page2}");
+    assert_eq!(page2["more"], false, "{page2}");
     assert!(big["tokens_estimate"].as_u64().unwrap() > 0 && big["tokens_estimate"].as_u64().unwrap() <= 20000, "{big}");
 }
 

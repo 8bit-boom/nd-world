@@ -216,9 +216,9 @@
   }
   // The thinking passes of Medium and High, done before the answer: working notes from the evidence, and (High) a review of them. Nothing is shown until they are done.
   const THINKING = "\n\nYou are in the THINKING phase: do not answer yet. Write your working notes for yourself, in short numbered points: (1) what exactly the question needs; (2) the relevant facts the evidence gives, with their [labels]; (3) what the evidence does NOT cover (unknowns, gaps); (4) contradictions, traps or things that must stay GM-only; (5) a plan for the answer (its parts, in order). Be specific. Do not write the answer itself.";
-  async function collect(system, history, signal) {
+  async function collect(system, history, signal, thinkOn) {
     const res = await fetch("/api/ai/stream", { method: "POST", credentials: "same-origin", headers: { "Content-Type": "application/json" }, signal,
-      body: JSON.stringify({ messages: history, system, model: "", surface: "chat", think: true, effort: wbThink(), preserve_thinking: wbPreserve() }) });
+      body: JSON.stringify({ messages: history, system, model: "", surface: "chat", think: thinkOn !== false, effort: thinkOn === false ? "" : wbThink(), preserve_thinking: thinkOn === false ? false : wbPreserve() }) });
     if (!res.ok) throw new Error("The AI answered " + res.status);
     const reader = res.body.getReader(), dec = new TextDecoder();
     let buf = "", out = "";
@@ -234,6 +234,31 @@
       }
     }
     return out.trim();
+  }
+  // DEEP READ: when the sources are bigger than the window, read the ranked sources in further pages. Each page fits the evidence share, the model writes short cited
+  // extracts of it (a quick request without thinking), and only the extracts - not the pages - go into the final answer. Costs one request per page; reads far more.
+  const EXTRACT = "You are extracting facts for a game master from the passages below. List ONLY facts that help answer the question, as short bullet lines, each ending with the label of the passage it came from, like [S7]. Leave out everything irrelevant. Do not answer the question. If nothing helps, reply exactly: NONE.";
+  async function deepRead(question, first, plan, tier, signal, note) {
+    const pages = tier === "high" ? 8 : tier === "medium" ? 5 : 3;
+    const extra = [], extracts = [];
+    let offset = first.next_offset, base = (first.citations || []).length, more = first.more;
+    for (let p = 0; p < pages && more; p++) {
+      note.textContent = "Deep read: part " + (p + 2) + " of up to " + (pages + 1) + "…";
+      const r = await json("POST", API(pid, "/evidence"), { query: question.slice(0, 600), limit: 60, max_tokens: plan.evidenceTokens, per_source: plan.perSource, offset, label_base: base });
+      const cs = (r.data && r.data.citations) || [];
+      if (!cs.length) break;
+      const passages = cs.map((c) => "[" + c.id + "] " + c.title + (c.kind ? " (" + c.kind + ")" : "") + ":\n" + (c.excerpt || "")).join("\n\n");
+      let out = "";
+      try { out = await collect(EXTRACT + "\n\nQUESTION: " + question.slice(0, 800) + "\n\nPASSAGES:\n" + passages, [{ role: "user", content: "List the helpful facts." }], signal, false); } catch (e) { if (signal && signal.aborted) throw e; }
+      if (out && !/^\s*NONE\b/i.test(out)) { extracts.push(out); extra.push(...cs); }
+      base += cs.length; more = !!(r.data && r.data.more); offset = r.data && r.data.next_offset;
+    }
+    let text = extracts.join("\n");
+    // the extracts stay inside their share: the newest lines are dropped last
+    const cap = Math.round(plan.evidenceTokens * 0.5);
+    while (root.wbBudget.estimate(text) > cap && text.includes("\n")) text = text.slice(0, text.lastIndexOf("\n"));
+    const used = new Set((text.match(/\[S(\d+)\]/g) || []).map((m) => m.slice(1, -1)));
+    return { text, cites: extra.filter((c) => used.has(c.id)) };
   }
   async function workingNotes(system, history, signal, note) {
     const level = wbThinkTier(wbThink());
@@ -295,6 +320,10 @@
       const upto = fit.kept;
       const history = upto.map((m, i) => (m.attachments && m.attachments.length && i >= upto.length - 3) ? { role: m.role, content: m.content, attachments: m.attachments } : { role: m.role, content: m.content });
       let system = systemPrompt(cites);
+      if (plan.dynamic && root.wbBudget && ev.data && ev.data.more && $("wb-deep") && $("wb-deep").checked) {
+        const deep = await deepRead(text, ev.data, plan, tier, controller.signal, note);
+        if (deep.text) { system += "\n\nFURTHER FINDINGS FROM A DEEPER READ OF THE SOURCES (condensed from passages that did not fit above; cite their [S#] labels):\n" + deep.text; cites.push(...deep.cites); live.citations = cites; }
+      }
       if (plan.dynamic && root.wbBudget) {
         const used = root.wbBudget.estimate(system) + fit.kept.reduce((n, m) => n + root.wbBudget.estimate(m.content), 0);
         live.context = { used, window: plan.window };
