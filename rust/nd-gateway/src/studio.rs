@@ -221,7 +221,7 @@ pub async fn route(cfg: Arc<Config>, uri: Uri, headers: HeaderMap) -> Option<Res
     };
     if !matches!(
         path.as_str(),
-        "models" | "image/status" | "image/load-progress" | "auto-switch" | "status" | "context-overrides" | "audio-models" | "version" | "probe" | "capabilities" | "export/status" | "export/logs" | "export/op" | "audio/catalog" | "audio/context" | "audio/op" | "audio/lookup"
+        "models" | "image/status" | "image/load-progress" | "auto-switch" | "status" | "context-overrides" | "audio-models" | "version" | "probe" | "capabilities" | "export/status" | "export/logs" | "export/op" | "audio/catalog" | "audio/context" | "audio/op" | "audio/lookup" | "chat/facts" | "chat/op"
             | "hub/download-progress" | "gguf-variants" | "key-check" | "auth-status" | "imagegen-models" | "imagegen-progress" | "imagegen-samplers" | "imagegen-loras"
     ) {
         return None;
@@ -341,6 +341,8 @@ pub async fn route(cfg: Arc<Config>, uri: Uri, headers: HeaderMap) -> Option<Res
             passthrough(b, "/api/export/logs", &q).await
         }
         "audio/catalog" => crate::studio_audio::catalog(b).await,
+        "chat/facts" => crate::studio_chat::facts(b).await,
+        "chat/op" => ok(&crate::studio_export::op_state(&cfg, crate::pages::query_param(&uri, "id").as_deref())),
         "audio/lookup" => crate::studio_audio::lookup(&cfg, gate.wid, &uri).await,
         "audio/context" => crate::studio_audio::context(&cfg, gate.wid, &uri).await,
         "audio/op" => ok(&crate::studio_export::op_state(&cfg, crate::pages::query_param(&uri, "id").as_deref())),
@@ -364,7 +366,7 @@ fn text_field(body: &Map<String, Value>, key: &str) -> Option<String> {
 pub async fn post(cfg: Arc<Config>, uri: Uri, headers: HeaderMap, body: &[u8]) -> Option<Response<Body>> {
     let path = uri.path().strip_prefix("/api/ai/unsloth/")?.to_string();
     let check = matches!(path.as_str(), "stt-check" | "tts-check") && crate::config::python_free();
-    if !check && !matches!(path.as_str(), "hub/download" | "image/load" | "image/reapply" | "image/unload" | "auto-switch" | "context-overrides" | "update" | "export/start" | "export/cancel" | "audio/run") {
+    if !check && !matches!(path.as_str(), "hub/download" | "image/load" | "image/reapply" | "image/unload" | "auto-switch" | "context-overrides" | "update" | "export/start" | "export/cancel" | "audio/run" | "chat/load") {
         return None;
     }
     let (c, u, h) = (cfg.clone(), uri.clone(), headers.clone());
@@ -441,6 +443,7 @@ pub async fn post(cfg: Arc<Config>, uri: Uri, headers: HeaderMap, body: &[u8]) -
                 send(&b, "POST", "/api/inference/images/load", Some(&body)).await
             }
         }
+        "chat/load" => return crate::studio_chat::start(&cfg, &b, obj),
         "audio/run" => return crate::studio_audio::start(&cfg, &b, wid, obj),
         "export/start" => return crate::studio_export::start(&cfg, &b, obj),
         "export/cancel" => return crate::studio_export::cancel(&cfg, &b, obj).await,

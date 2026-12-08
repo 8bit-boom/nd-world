@@ -405,6 +405,30 @@
           <button type="button" class="btn-secondary" id="studio-update-btn" title="Ask Studio to update itself (feature-detected)">Update Studio</button>
         </div>
         <div id="studio-update-status" style="font-size:.75rem;color:var(--text-dim);margin:.3rem 0 0"></div>
+        <details id="cl-card" style="margin:.5rem 0;max-width:640px"><summary style="cursor:pointer;font-size:.8rem">Chat model memory &amp; context (Studio) — fit more context on a small GPU</summary>
+          <div style="font-size:.74rem;color:var(--text-dim);margin:.3rem 0">Loads the chat model with settings that decide how much context fits. <b>KV cache type</b> is the biggest lever: q8_0 roughly halves the cache with little quality loss, q4_0 quarters it but can hurt long-range recall and speed. <b>Experts on CPU</b> (mixture-of-experts models such as Inkling) frees VRAM for context at the cost of speed. Loading replaces the model Studio has loaded and stops anything it is generating. Sizes depend on the model; “Show what Studio runs” reports what it really settled on.</div>
+          <input type="text" id="cl-repo" class="input" placeholder="Model as Studio names it, e.g. unsloth/Qwen3.8-27B-GGUF" style="width:100%;margin:.15rem 0">
+          <input type="text" id="cl-variant" class="input" placeholder="Quantisation file/variant (optional), e.g. UD-Q3_K_XL" style="width:100%;margin:.15rem 0">
+          <div style="display:flex;gap:.4rem;flex-wrap:wrap;margin:.25rem 0">
+            <button type="button" class="btn-secondary" data-cl-preset="q8">Preset: 16 GB · 64k · q8_0 KV</button>
+            <button type="button" class="btn-secondary" data-cl-preset="q4">Preset: stretch · 96k · q4_0 KV</button>
+            <button type="button" class="btn-secondary" data-cl-preset="moe">Preset: MoE · experts on CPU</button>
+          </div>
+          <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(170px,1fr));gap:.3rem" id="cl-grid">
+            <label>Context (tokens, 0 = auto) <input type="number" id="cl-ctx" min="0" step="1024" class="input"></label>
+            <label>KV cache <select id="cl-kv" class="input"><option value="">Studio’s choice</option><option>f16</option><option>q8_0</option><option>q5_1</option><option>q4_0</option></select></label>
+            <label>Placement <select id="cl-mode" class="input"><option value="">Auto</option><option value="manual">Manual</option></select></label>
+            <label>GPU layers (manual) <input type="number" id="cl-layers" min="-1" class="input" placeholder="99 = all"></label>
+            <label>Experts on CPU (manual) <input type="number" id="cl-moe" min="0" class="input"></label>
+            <label>Drafter <select id="cl-spec" class="input"><option value="">Studio’s choice</option><option>auto</option><option>off</option><option>mtp</option><option>dspark</option><option>ngram</option></select></label>
+            <label>Parallel slots <input type="number" id="cl-par" min="1" max="8" class="input" placeholder="1"></label>
+            <label>Thinking cap (tokens, −1 none) <input type="number" id="cl-rb" min="-1" class="input"></label>
+            <label style="align-self:end"><input type="checkbox" id="cl-novis"> text only (frees vision VRAM)</label>
+          </div>
+          <button type="button" class="btn-secondary" id="cl-go" style="margin-top:.3rem">Load with these settings</button>
+          <button type="button" class="btn-secondary" id="cl-facts-btn" style="margin-top:.3rem">Show what Studio runs</button>
+          <div id="cl-status" style="font-size:.78rem;color:var(--text-dim);margin:.3rem 0"></div>
+        </details>
         <details style="margin:.5rem 0;max-width:640px"><summary style="cursor:pointer;font-size:.8rem">Export a trained model to GGUF (Studio)</summary>
           <div style="font-size:.74rem;color:var(--text-dim);margin:.3rem 0">Turns a finished fine-tune (a checkpoint folder on the Studio machine, shown in Studio’s Train tab) into a .gguf you can load. It uses Studio’s export worker: the GPU and disk are busy meanwhile, and it does not unload your chat model or stop training. Afterwards load the file from Studio’s Models tab and test it on a few held-out questions before you make it the default.</div>
           <input type="text" id="studio-ex-ck" class="input" placeholder="Checkpoint folder (as Studio shows it)" style="width:100%;margin:.15rem 0">
@@ -1239,6 +1263,53 @@ function ndCopyRestartCmd() {
       st.textContent = '⚠ ' + e.message;
     }
   }
+  const CL_PRESETS = { q8: { ctx: 65536, kv: 'q8_0', par: 1, novis: true, mode: '', layers: '', moe: '' }, q4: { ctx: 98304, kv: 'q4_0', par: 1, novis: true, mode: '', layers: '', moe: '' }, moe: { ctx: 65536, kv: 'q8_0', par: 1, novis: true, mode: 'manual', layers: 99, moe: 8 } };
+  function clPreset(name) {
+    const p = CL_PRESETS[name]; if (!p) return;
+    el('cl-ctx').value = p.ctx; el('cl-kv').value = p.kv; el('cl-par').value = p.par; el('cl-novis').checked = p.novis; el('cl-mode').value = p.mode; el('cl-layers').value = p.layers; el('cl-moe').value = p.moe;
+    el('cl-status').textContent = name === 'q4' ? 'q4_0 KV saves the most memory but can hurt long-range recall and speed — try q8_0 first.' : (name === 'moe' ? 'Raise “Experts on CPU” until it fits; every step frees VRAM and slows generation. Only for mixture-of-experts models.' : '');
+  }
+  function clBody() {
+    const num = (id) => { const v = el(id).value; return v === '' ? undefined : Number(v); };
+    const b = { repo_id: el('cl-repo').value.trim(), gguf_variant: el('cl-variant').value.trim() || undefined, max_seq_length: num('cl-ctx'), cache_type_kv: el('cl-kv').value || undefined,
+      gpu_memory_mode: el('cl-mode').value || undefined, gpu_layers: num('cl-layers'), n_cpu_moe: num('cl-moe'), speculative_type: el('cl-spec').value || undefined, n_parallel: num('cl-par'), reasoning_budget: num('cl-rb') };
+    if (el('cl-novis').checked) b.disable_vision = true;
+    return b;
+  }
+  async function clFacts() {
+    const st = el('cl-status');
+    try {
+      const d = await (await fetch('/api/ai/unsloth/chat/facts')).json();
+      if (d.detail) throw new Error(d.detail);
+      if (!d.active_model) { st.textContent = 'No chat model is loaded in Studio right now.'; return; }
+      const bits = [d.active_model, 'context ' + (d.context_length || '?') + (d.max_context_length ? ' of at most ' + d.max_context_length : '') + (d.native_context_length ? ' (model native ' + d.native_context_length + ')' : ''),
+        'KV ' + (d.effective_cache_type_kv || d.cache_type_kv || '?') + (d.cache_type_kv_auto_stepped ? ' (Studio stepped it down to fit)' : '')];
+      if (d.n_moe_layers) bits.push('experts on CPU ' + (d.n_cpu_moe || 0) + ' of ' + d.n_moe_layers);
+      if (d.gpu_layers != null && d.n_layers) bits.push('GPU layers ' + d.gpu_layers + ' of ' + d.n_layers);
+      if (d.spec_drafter_kind) bits.push('drafter ' + d.spec_drafter_kind);
+      if (d.spec_fallback_reason) bits.push('drafter dropped: ' + d.spec_fallback_reason);
+      if (d.parallel_slots) bits.push(d.parallel_slots + ' slot(s)');
+      if (d.resident_mib) bits.push('~' + Math.round(d.resident_mib / 1024 * 10) / 10 + ' GiB resident');
+      st.textContent = '✓ ' + bits.join(' · ');
+    } catch (e) { st.textContent = '⚠ ' + e.message; }
+  }
+  async function clLoad() {
+    const st = el('cl-status'), body = clBody();
+    if (!body.repo_id) { st.textContent = 'Name the model first.'; return; }
+    if (!confirm('Load ' + body.repo_id + ' in Studio with these settings?\n\nThis replaces the model Studio has loaded and stops anything it is generating.')) return;
+    st.textContent = '⏳ Asking Studio…';
+    try {
+      const r = await fetch('/api/ai/unsloth/chat/load', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+      const d = await r.json().catch(() => ({}));
+      if (!r.ok) throw new Error(d.detail || ('HTTP ' + r.status));
+      for (let i = 0; i < 700; i++) {
+        const o = await (await fetch('/api/ai/unsloth/chat/op?id=' + encodeURIComponent(d.id))).json();
+        if (o.state === 'running') { st.textContent = '⏳ ' + o.message; await new Promise((r2) => setTimeout(r2, 3000)); continue; }
+        if (o.state === 'done') { await clFacts(); return; }
+        throw new Error(o.message || o.state);
+      }
+    } catch (e) { st.textContent = '⚠ ' + e.message; }
+  }
   let exportId = '';
   async function exportPoll() {
     const st = el('studio-ex-status'), stop = el('studio-ex-stop');
@@ -1323,6 +1394,9 @@ function ndCopyRestartCmd() {
       el('studio-probe-btn').addEventListener('click', probeStudio);
       el('studio-caps-btn').addEventListener('click', studioCapabilities);
       el('studio-ex-go').addEventListener('click', exportStart);
+      el('cl-go').addEventListener('click', clLoad);
+      el('cl-facts-btn').addEventListener('click', clFacts);
+      [].forEach.call(document.querySelectorAll('[data-cl-preset]'), (b) => b.addEventListener('click', () => clPreset(b.getAttribute('data-cl-preset'))));
       el('studio-ex-stop').addEventListener('click', exportStop);
       el('studio-update-btn').addEventListener('click', updateStudio);
     }).catch(() => {});

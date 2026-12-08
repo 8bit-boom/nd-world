@@ -1,0 +1,102 @@
+//! Loading the chat model with Studio's memory settings (context, KV-cache type, MoE expert offload, drafter, slots): checked values, one load body, and the facts Studio reports.
+use axum::body::{to_bytes, Body};
+use axum::http::{header, Request, StatusCode};
+use serde_json::{json, Value};
+use std::sync::{Arc, Mutex};
+use tower::ServiceExt;
+
+#[tokio::test]
+async fn the_chat_model_loads_with_memory_settings_and_studios_facts_are_shown() {
+    let seen: Arc<Mutex<Vec<(String, Value)>>> = Arc::new(Mutex::new(vec![]));
+    let s2 = seen.clone();
+    let mock = axum::Router::new().fallback(move |req: axum::extract::Request| {
+        let s = s2.clone();
+        async move {
+            let path = req.uri().path().to_string();
+            let bytes = to_bytes(req.into_body(), 1 << 20).await.unwrap();
+            s.lock().unwrap().push((path.clone(), serde_json::from_slice(&bytes).unwrap_or(Value::Null)));
+            let j = |v: Value| axum::response::Response::builder().header("content-type", "application/json").body(Body::from(v.to_string())).unwrap();
+            match path.as_str() {
+                "/v1/models" => j(json!({"data": [{"id": "m"}]})),
+                "/api/inference/status" => j(json!({"active_model": "unsloth/Inkling-2-Mini-GGUF", "context_length": 65536, "max_context_length": 81920, "effective_cache_type_kv": "q8_0", "cache_type_kv_auto_stepped": true,
+                    "n_moe_layers": 40, "n_cpu_moe": 12, "spec_fallback_reason": "drafter_moe_spill", "secret_internal": "x"})),
+                "/api/inference/load" => j(json!({"status": "loaded"})),
+                _ => axum::response::Response::builder().status(404).body(Body::empty()).unwrap(),
+            }
+        }
+    });
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    tokio::spawn(async move { axum::serve(listener, mock).await.unwrap() });
+    let dir = tempfile::tempdir().unwrap();
+    let repo = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    std::env::set_var("ND_PYTHON_FREE", "1");
+    std::env::set_var("GM_EMAIL", "gm@example.test");
+    std::env::set_var("GM_PASSWORD", "isolated-test-password");
+    let cfg = nd_gateway::Config {
+        listen: "127.0.0.1:8000".into(), static_dir: repo.join("static"), templates_dir: repo.join("assets/templates"), accel_root: dir.path().to_path_buf(),
+        db_path: dir.path().join("load.db"), accel_token: String::new(), trust_proxy: false,
+        rust_routes: ["login", "pages", "writes", "ai", "auth"].iter().map(|s| s.to_string()).collect(), secret_key: Some("k".into()),
+    };
+    nd_render::set_paths(repo.join("static"), dir.path().join("uploads"));
+    nd_gateway::startup::init_db(&cfg);
+    let db = rusqlite::Connection::open(&cfg.db_path).unwrap();
+    let url = format!("http://127.0.0.1:{port}");
+    if db.execute("UPDATE app_settings SET llm_url = ?1, llm_api_key = 'k', llm_model = 'm'", [&url]).unwrap() == 0 {
+        db.execute("INSERT INTO app_settings (llm_url, llm_api_key, llm_model) VALUES (?1, 'k', 'm')", [&url]).unwrap();
+    }
+    drop(db);
+    let app = nd_gateway::router(Arc::new(cfg.clone()));
+    let login = Request::builder().method("POST").uri("/api/login").header(header::CONTENT_TYPE, "application/json")
+        .body(Body::from(r#"{"email":"gm@example.test","password":"isolated-test-password"}"#)).unwrap();
+    let gm = app.clone().oneshot(login).await.unwrap().headers().get(header::SET_COOKIE).unwrap().to_str().unwrap().split(';').next().unwrap().to_string();
+    let post = |path: &str, body: Value| {
+        let (app, gm, path) = (app.clone(), gm.clone(), path.to_string());
+        async move {
+            let req = Request::builder().method("POST").uri(path).header(header::CONTENT_TYPE, "application/json").header(header::COOKIE, gm).body(Body::from(body.to_string())).unwrap();
+            let resp = app.oneshot(req).await.unwrap();
+            let st = resp.status();
+            (st, serde_json::from_slice::<Value>(&to_bytes(resp.into_body(), 1 << 20).await.unwrap()).unwrap_or(Value::Null))
+        }
+    };
+    let get = |path: String| {
+        let (app, gm) = (app.clone(), gm.clone());
+        async move {
+            let req = Request::builder().uri(path).header(header::COOKIE, gm).body(Body::empty()).unwrap();
+            serde_json::from_slice::<Value>(&to_bytes(app.oneshot(req).await.unwrap().into_body(), 1 << 20).await.unwrap()).unwrap_or(Value::Null)
+        }
+    };
+    let f = get("/api/ai/unsloth/chat/facts".into()).await;
+    assert_eq!((f["effective_cache_type_kv"].as_str(), f["context_length"].as_i64(), f["n_moe_layers"].as_i64()), (Some("q8_0"), Some(65536), Some(40)), "{f}");
+    assert!(f.get("secret_internal").is_none(), "only the memory and context fields are passed on: {f}");
+
+    for bad in [json!({"repo_id": ""}), json!({"repo_id": "a/b", "cache_type_kv": "q2_k"}), json!({"repo_id": "a/b", "n_cpu_moe": 8}), json!({"repo_id": "a/b", "gpu_memory_mode": "manual", "n_cpu_moe": 8}),
+        json!({"repo_id": "a/b", "n_parallel": 99}), json!({"repo_id": "a/b", "max_seq_length": "lots"})] {
+        let (st, v) = post("/api/ai/unsloth/chat/load", bad.clone()).await;
+        assert_eq!(st, StatusCode::BAD_REQUEST, "{bad}: {v}");
+    }
+    let (st, v) = post("/api/ai/unsloth/chat/load", json!({"repo_id": "unsloth/Inkling-2-Mini-GGUF", "gguf_variant": "UD-Q3_K_XL", "max_seq_length": 65536, "cache_type_kv": "q8_0", "n_parallel": 1,
+        "gpu_memory_mode": "manual", "gpu_layers": 99, "n_cpu_moe": 12, "disable_vision": true, "evil": "x"})).await;
+    assert_eq!(st, StatusCode::OK, "{v}");
+    let id = v["id"].as_str().unwrap().to_string();
+    let mut state = Value::Null;
+    for _ in 0..60 {
+        state = get(format!("/api/ai/unsloth/chat/op?id={id}")).await;
+        if state["state"] == "done" || state["state"] == "failed" { break; }
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    }
+    assert_eq!(state["state"], "done", "{state}");
+    let sent = seen.lock().unwrap().iter().find(|c| c.0 == "/api/inference/load").unwrap().1.clone();
+    assert_eq!((sent["model_path"].as_str(), sent["gguf_variant"].as_str(), sent["max_seq_length"].as_i64(), sent["cache_type_kv"].as_str(), sent["n_cpu_moe"].as_i64(), sent["disable_vision"].as_bool()),
+        (Some("unsloth/Inkling-2-Mini-GGUF"), Some("UD-Q3_K_XL"), Some(65536), Some("q8_0"), Some(12), Some(true)), "{sent}");
+    assert!(sent.get("evil").is_none(), "{sent}");
+
+    let req = Request::builder().uri("/settings?tab=system").header(header::COOKIE, gm.clone()).body(Body::empty()).unwrap();
+    let resp = app.clone().oneshot(req).await.unwrap();
+    let st = resp.status();
+    let html = String::from_utf8_lossy(&to_bytes(resp.into_body(), 8 << 20).await.unwrap()).to_string();
+    assert!(st.is_success() && html.contains("id=\"cl-card\""), "{st}: the Settings page carries the chat load panel");
+
+    let req = Request::builder().uri("/api/ai/unsloth/chat/facts").body(Body::empty()).unwrap();
+    assert_ne!(app.oneshot(req).await.unwrap().status(), StatusCode::OK);
+}
