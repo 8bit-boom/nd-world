@@ -19,8 +19,10 @@
 {% if q %}
   {% set other_count = other_grouped.values() | map('length') | sum %}
   <p class="result-count">
-    {{ results|length + other_count }} result(s) for "<strong>{{ q }}</strong>"
+    {% if has_prev or has_next %}Page {{ page }} · {% endif %}
+    {{ results|length + other_count }} result(s) on this page for "<strong>{{ q }}</strong>"
     {% if kind_filter %} in {{ kind_filter }}s{% endif %}
+    {% if total_matches %}<span style="color:var(--text-dim)">({{ total_matches }} total match(es) found)</span>{% endif %}
   </p>
 
   {% if grouped or other_grouped %}
@@ -81,6 +83,17 @@
   </div>
   {% else %}
   <div class="empty"><p>No results for "{{ q }}".</p></div>
+  {% endif %}
+  {% if has_prev or has_next %}
+  <div class="pagination" aria-label="Search result pages">
+    {% if has_prev %}
+    <a class="page-link" href="{{ ('/search?q=' + (q|urlencode) + '&kind=' + (kind_filter|urlencode) + '&page=' + ((page - 1)|string))|wq }}">&larr; Prev</a>
+    {% else %}<span class="page-link disabled">&larr; Prev</span>{% endif %}
+    <span class="page-info">Page {{ page }}</span>
+    {% if has_next %}
+    <a class="page-link" href="{{ ('/search?q=' + (q|urlencode) + '&kind=' + (kind_filter|urlencode) + '&page=' + ((page + 1)|string))|wq }}">Next &rarr;</a>
+    {% else %}<span class="page-link disabled">Next &rarr;</span>{% endif %}
+  </div>
   {% endif %}
 {% endif %}
 {% endblock %}

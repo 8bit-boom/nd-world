@@ -825,6 +825,7 @@ The next confirmed session also shows on the in-world calendar page and in each 
 | POST | `/audio/upload` | GM / Assistant | Uploads one audio clip (single request, up to `MAX_AUDIO_UPLOAD_BYTES`). |
 | POST | `/audio/upload/chunk`, `/audio/upload/complete` | GM / Assistant | Client-split large-upload pair (see `app/uploads.py`) for a clip too big for a single request behind a reverse proxy's body-size cap. |
 | POST | `/audio/{clip_id}/edit` | GM / Assistant | Updates a clip's name/description/visibility/album. |
+| POST | `/api/audio/bulk-organize` | GM / Assistant | Moves up to 500 selected world clips to an album and/or changes player visibility. |
 | POST | `/audio/{clip_id}/attach` | GM / Assistant | Attaches the clip to a lore entity (form `entity_id`; empty detaches) — the clip then renders in that entity page's 🎧 Media section. Clip and entity must share a world. |
 | POST | `/audio/{clip_id}/transcribe` | GM / Assistant | Generates an AI transcript through Unsloth Studio's speech-to-text (`app.ai.transcribe_audio_with_subtitles`). Studio returns text without timestamps, so no subtitle track is produced and an existing one is kept. Synchronous; overwrites the existing transcript. |
 | POST | `/audio/{clip_id}/delete` | GM / Assistant | Deletes a clip and its file. If it's the clip currently playing for players (below), clears that broadcast too. |
@@ -847,6 +848,7 @@ The next confirmed session also shows on the in-world calendar page and in each 
 | POST | `/video/upload` | GM / Assistant | Uploads one video clip (single request, up to `MAX_VIDEO_UPLOAD_BYTES`); converts to AV1 if the world has opted in, then generates a poster frame best-effort. |
 | POST | `/video/upload/chunk`, `/video/upload/complete` | GM / Assistant | Client-split large-upload pair, same as the Audio Library's. |
 | POST | `/video/{clip_id}/edit` | GM / Assistant | Updates a clip's name/description/visibility/album. |
+| POST | `/api/video/bulk-organize` | GM / Assistant | Moves up to 500 selected world clips to an album and/or changes player visibility. |
 | POST | `/video/{clip_id}/attach` | GM / Assistant | Attaches the video to a lore entity (form `entity_id`; empty detaches) — renders in that entity page's 🎧 Media section. Clip and entity must share a world. |
 | POST | `/video/{clip_id}/transcribe` | GM / Assistant | Generates an AI transcript through Unsloth Studio — same as the Audio Library's, and works directly on the video file (Studio decodes its audio track). |
 | POST | `/video/{clip_id}/delete` | GM / Assistant | Deletes a clip and its file (and poster, if one was generated). |

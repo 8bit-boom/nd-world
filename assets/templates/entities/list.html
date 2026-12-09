@@ -165,7 +165,7 @@
       {% for e in rows %}
       {% set st = entity_stats.get(e.id, {}) %}
       <tr class="kind-{{ e.kind }}{% if not st %} no-stats{% endif %}">
-        <td class="col-cb"><input type="checkbox" class="row-cb" data-id="{{ e.id }}"/></td>
+        <td class="col-cb"><input type="checkbox" class="row-cb" data-id="{{ e.id }}" data-name="{{ e.name }}"/></td>
         <td class="col-name">
           {% if e.image_url %}<img class="tbl-thumb" src="{{ e.image_url|thumb }}" alt="" loading="lazy"/>{% endif %}
           <div class="col-name-text">
@@ -197,7 +197,7 @@
       {% for e in rows %}
       {% set st = entity_stats.get(e.id, {}) %}
       <tr class="kind-{{ e.kind }}">
-        <td class="col-cb"><input type="checkbox" class="row-cb" data-id="{{ e.id }}"/></td>
+        <td class="col-cb"><input type="checkbox" class="row-cb" data-id="{{ e.id }}" data-name="{{ e.name }}"/></td>
         <td class="col-name">
           {% if e.image_url %}<img class="tbl-thumb" src="{{ e.image_url|thumb }}" alt="" loading="lazy"/>{% endif %}
           <div class="col-name-text"><a href="/entity/{{ e.id }}">{{ e.name }}</a></div>
@@ -295,6 +295,13 @@
   padding:.3rem .7rem; font-size:.8rem; cursor:pointer;
 }
 #bulk-select-all-btn:hover { border-color:var(--neon); color:var(--neon); }
+.nd-bulk-delete-dialog { max-width:34rem; width:calc(100% - 2rem); background:var(--bg2); color:var(--text); border:1px solid var(--border); border-radius:6px; padding:1rem; }
+.nd-bulk-delete-dialog::backdrop { background:rgba(0,0,0,.72); }
+.nd-bulk-delete-dialog h2 { margin:0 0 .6rem; font-size:1.05rem; color:var(--neon); }
+.nd-bulk-delete-dialog ul { max-height:14rem; overflow:auto; padding-left:1.4rem; }
+.nd-bulk-delete-actions { display:flex; gap:.5rem; flex-wrap:wrap; justify-content:flex-end; }
+.nd-bulk-delete-actions button { background:var(--bg3); color:var(--text); border:1px solid var(--border); border-radius:3px; padding:.4rem .7rem; cursor:pointer; }
+.nd-bulk-delete-actions button.danger { background:#a33; color:#fff; border-color:#a33; }
 #bulk-download-btn {
   background:var(--bg3); color:var(--text-dim); border:1px solid var(--border); border-radius:3px;
   padding:.3rem .7rem; font-size:.8rem; cursor:pointer;
@@ -314,6 +321,7 @@
 </style>
 <script src="/static/js/nd-folders.js?v={{ asset_v('js/nd-folders.js') }}"></script>
 <script src="/static/js/nd-load-more.js?v={{ asset_v('js/nd-load-more.js') }}" defer></script>
+<script src="/static/js/entity-bulk-delete.js?v={{ asset_v('js/entity-bulk-delete.js') }}"></script>
 <script>
 const FOLDERS = {{ folders | tojson }};
 const COUNTS  = {{ folder_counts | tojson }};
@@ -610,20 +618,25 @@ document.getElementById('bulk-select-all-btn').addEventListener('click', () => {
   updateBulkBar();
 });
 
-document.getElementById('bulk-download-btn').addEventListener('click', () => {
+function downloadSelection() {
   const checked = allRowCbs().filter(cb => cb.checked);
   if (!checked.length) return;
   let url = `/kind/${KIND}/download-selected.zip?` + checked.map(cb => `id=${encodeURIComponent(cb.dataset.id)}`).join('&');
   if (WORLD_SLUG) url += `&w=${encodeURIComponent(WORLD_SLUG)}`;
   window.location.href = url;
-});
+}
+
+document.getElementById('bulk-download-btn').addEventListener('click', downloadSelection);
 
 document.getElementById('bulk-delete-btn').addEventListener('click', async () => {
   const btn = document.getElementById('bulk-delete-btn');
   const checked = allRowCbs().filter(cb => cb.checked);
   if (!checked.length) return;
-  const label = checked.length === 1 ? `this ${KIND}` : `these ${checked.length} ${KIND}s`;
-  if (!confirm(`Delete ${label}? This can't be undone.`)) return;
+  const approved = await ndEntityBulkDelete.confirmDelete(
+    checked.map(cb => ({ id: cb.dataset.id, name: cb.dataset.name || `Entry ${cb.dataset.id}` })),
+    downloadSelection,
+  );
+  if (!approved) return;
   const fd = new FormData();
   checked.forEach(cb => fd.append('entity_ids', cb.dataset.id));
   if (ACTIVE !== null) fd.append('folder', ACTIVE);

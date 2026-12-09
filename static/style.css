@@ -3089,3 +3089,9 @@ body.home-night-on .home-edit-link { display: none; }
 .fmt-ctx-sheet .fmt-ctx-h, .fmt-ctx-sheet .fmt-ctx-info { font-size: .75rem; }
 .fmt-chip { position: fixed; left: 50%; transform: translateX(-50%); bottom: calc(14px + env(safe-area-inset-bottom)); z-index: 100028; background: var(--neon, #0ff);
   color: #000; border: 0; border-radius: 999px; padding: .7rem 1.2rem; font-size: .95rem; font-family: var(--font); box-shadow: 0 4px 18px rgba(0,0,0,.5); }
+.entity-draft-banner {
+  display: flex; align-items: center; gap: .6rem; flex-wrap: wrap;
+  margin: 0 0 .8rem; padding: .65rem .8rem; border: 1px solid var(--neon);
+  border-radius: 4px; background: var(--bg2); color: var(--text); font-size: .82rem;
+}
+.entity-draft-banner span { flex: 1; min-width: 15rem; }

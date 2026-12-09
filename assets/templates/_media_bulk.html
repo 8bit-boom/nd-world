@@ -1,0 +1,23 @@
+{% if can_edit(request) and clips %}
+<div class="media-bulk-bar" data-media-bulk="{{ media_kind }}">
+  <button type="button" data-media-select-all>Select all</button>
+  <span><span data-media-count>0</span> selected</span>
+  <label>Album
+    <select data-media-album aria-label="Move selected clips to album">
+      <option value="__unchanged">No change</option>
+      <option value="__top">Top level</option>
+      {% for a in albums %}<option value="{{ a.id }}">{{ a.name }}</option>{% endfor %}
+      {% if album and album not in albums %}<option value="{{ album.id }}">{{ album.name }}</option>{% endif %}
+    </select>
+  </label>
+  <label>Players
+    <select data-media-visibility aria-label="Change selected clips player visibility">
+      <option value="__unchanged">No change</option>
+      <option value="visible">Make visible</option>
+      <option value="hidden">Hide</option>
+    </select>
+  </label>
+  <button type="button" data-media-apply disabled>Apply</button>
+  <span data-media-status role="status"></span>
+</div>
+{% endif %}
