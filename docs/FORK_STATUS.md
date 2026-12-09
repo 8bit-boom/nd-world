@@ -218,6 +218,8 @@ Session Log cards include a bounded player-safe published-recap excerpt and pagi
 bulk-add/remove tags on selected entries. Entity details also show review-only suggestions for exact visible mentions; each directed connection is created only
 when its button is chosen.
 
+Quality-of-life pass (December 2026, `docs/QOL_PLAN.md`): Settings deep links and `?tab=` kept on tab switch, "Find a setting" in the tabbed view (press `/`), a jump-to chip row on System, Studio shortcuts in the Ctrl/Cmd-K palette, next-step hints on Studio errors (`studio-hints.js`), Settings switches for continuing cut-off answers and condensing long prompts (`long_io::saved`), a Connect Studio checklist (`studio-setup.js`), Studio operations on Background Jobs (`studio_export::job_rows`) and followed again after a reload (`studio-ops.js`), Workbench Deep read / Extra passes remembered per project, and Esc / up-arrow / draft memory in both chat composers (`composer-memory.js`). Tests: `rust/nd-gateway/tests/{settings_nav,quick_access,studio_hints,studio_setup,studio_ops,composer_memory,workbench_input_memory}.js`, `rust/nd-render/tests/settings_anchors.rs`, `rust/nd-gateway/tests/{long_io_settings,studio_ops_jobs}.rs`.
+
 ### Player groups (several tables in one world) - phase 1: entities
 `/groups` (GM only; linked from the world's edit page and the entity form): make groups ("Tuesday table", "The new party") and put each player in one (`WorldMembership.group_id`, new
 `player_groups` table). An entity's Visibility has a fourth choice, "Only for these player groups": `Entity.group_ids_json` holds the groups, `visible_to_players` is False and
