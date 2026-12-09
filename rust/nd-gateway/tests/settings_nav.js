@@ -13,3 +13,14 @@ test("hashTarget separates tabs, anchors and junk", () => {
   assert.equal(core.hashTarget("#", tabs), null);
   assert.equal(core.hashTarget("#%E0%A4", tabs), null);
 });
+
+test("searchMode picks onepage, all or tab", () => {
+  assert.equal(core.searchMode(true, ""), "onepage");
+  assert.equal(core.searchMode(false, "  "), "tab");
+  assert.equal(core.searchMode(false, "kv"), "all");
+});
+
+test("matches needs every word", () => {
+  assert.equal(core.matches("Chat model memory & context", "memory kv"), false);
+  assert.equal(core.matches("Chat model memory & context", "memory context"), true);
+});

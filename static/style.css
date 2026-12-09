@@ -2861,16 +2861,21 @@ body.home-night-on .home-edit-link { display: none; }
 .tpl-list[data-view="grid"] { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 320px), 1fr)); align-items: start; }
 
 /* ── Settings: One page + search (section "settings_page", static/js/settings-onepage.js) ── */
-.settings-q, .settings-q-none, .sp-head { display: none; }
+.settings-q-none, .sp-head { display: none; }
 .form-page[data-view="onepage"] { max-width: 960px !important; }
 .form-page[data-view="onepage"] [id^="pane-"] { display: block !important; }
 .form-page[data-view="onepage"] .sp-head { display: block; color: var(--neon); font-size: 1.05rem; margin: 1.6rem 0 .4rem; padding-top: .6rem; border-top: 1px solid var(--border); scroll-margin-top: 7rem; }
 .form-page[data-view="onepage"] [id^="pane-"] { scroll-margin-top: 7rem; }
 .form-page[data-view="onepage"] .settings-tab-bar { position: sticky; top: 0; z-index: 5; background: var(--bg); }
 .form-page[data-view="onepage"] .settings-tab.active { border-color: var(--border); color: inherit; }
-.form-page[data-view="onepage"] .settings-q { display: block; width: 100%; box-sizing: border-box; margin: .5rem 0; background: var(--bg3); border: 1px solid var(--border); color: var(--text); padding: .5rem .7rem; border-radius: 4px; font-family: var(--font); }
+.settings-q { display: block; width: 100%; box-sizing: border-box; margin: .5rem 0; background: var(--bg3); border: 1px solid var(--border); color: var(--text); padding: .5rem .7rem; border-radius: 4px; font-family: var(--font); }
 .form-page[data-view="onepage"] .settings-q-none:not([hidden]) { display: block; color: var(--text-dim); }
 .form-page[data-view="onepage"] .sp-miss { display: none !important; }
+/* typing in the box in the tabbed view: every tab's matches show together until the box is cleared */
+.form-page.sp-searching [id^="pane-"] { display: block !important; }
+.form-page.sp-searching .sp-head { display: block; color: var(--neon); font-size: 1.05rem; margin: 1.6rem 0 .4rem; padding-top: .6rem; border-top: 1px solid var(--border); scroll-margin-top: 7rem; }
+.form-page.sp-searching .sp-miss { display: none !important; }
+.form-page.sp-searching .settings-q-none:not([hidden]) { display: block; color: var(--text-dim); }
 .sp-flash { outline: 2px solid var(--neon); outline-offset: 4px; transition: outline-color 1s; }
 
 /* ── Rules "Search first": nothing but a big search box until you type ── */

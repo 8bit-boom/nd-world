@@ -5,7 +5,7 @@
 <div class="form-page" {{ pl_attrs("settings_page", request) }} style="max-width:{{ '960px' if active_tab in ('visibility', 'navigation', 'diagnostics') else '640px' }}">
   <h1>⚙ Settings</h1>
   {{ pl_bar("settings_page") }}
-  <input type="search" id="settings-q" class="settings-q" placeholder="Find a setting…" aria-label="Find a setting"/>
+  <input type="search" id="settings-q" class="settings-q" placeholder="Find a setting… (press /)" aria-label="Find a setting"/>
   <p id="settings-q-none" class="settings-q-none" hidden>No setting matches.</p>
 
   <div class="settings-tab-bar" role="tablist">

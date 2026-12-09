@@ -1,7 +1,8 @@
 "use strict";
 // Settings as ONE PAGE (templates/settings.html, section "settings_page"): every tab's pane shows, one after another, under its own heading;
-// the tab bar becomes a sticky contents row (a click scrolls to that part) and a search box hides the settings that don't match. The panes
-// are the page's own - nothing is rebuilt, a hidden setting is only hidden. Pure helper exported for tests/test_settings_presets.py.
+// the tab bar becomes a sticky contents row (a click scrolls to that part). The search box works in BOTH views: one page filters in place,
+// the tabbed view shows every tab's matches together while something is typed and goes back to the chosen tab when the box is cleared.
+// The panes are the page's own - nothing is rebuilt, a hidden setting is only hidden. Pure helpers exported for rust/nd-gateway/tests/settings_nav.js.
 
 (function (root) {
   // every word of the query is somewhere in the text (case-insensitive); an empty query matches everything
@@ -17,7 +18,12 @@
     if (!h) return null;
     return (tabs || []).includes(h) ? { tab: h } : { id: h };
   }
-  const core = { matches, hashTarget };
+  // "onepage" = the one-page view filters in place; "all" = tabbed view with something typed; "tab" = tabbed view, no query
+  function searchMode(onePage, query) {
+    if (onePage) return "onepage";
+    return String(query || "").trim() ? "all" : "tab";
+  }
+  const core = { matches, hashTarget, searchMode };
   if (typeof module !== "undefined" && module.exports) module.exports = core;
   root.settingsOnePageCore = core;
   if (typeof document === "undefined") return;
@@ -34,12 +40,17 @@
   });
   const one = () => page.dataset.view === "onepage";
   function filter() {
-    if (one() && window.ndVisLoad) window.ndVisLoad();        // every pane shows: fetch the Visibility rows too
-    const needle = one() && q ? q.value : "";
+    const mode = searchMode(one(), q ? q.value : "");
+    if (mode !== "tab" && window.ndVisLoad) window.ndVisLoad();   // every pane shows: fetch the Visibility rows too
+    const needle = mode === "tab" || !q ? "" : q.value;
+    page.classList.toggle("sp-searching", mode === "all");
     let shown = 0;
     panes.forEach((p) => {
       let any = false;
-      p.querySelectorAll(".form-group").forEach((g) => { const ok = matches(g.textContent, needle); g.classList.toggle("sp-miss", !ok); if (ok) any = true; });
+      p.querySelectorAll(".form-group").forEach((g) => {
+        const ok = matches(g.textContent, needle); g.classList.toggle("sp-miss", !ok); if (ok) any = true;
+        if (ok && needle) for (let d = g.closest("details"); d; d = d.parentElement && d.parentElement.closest("details")) d.open = true;
+      });
       const whole = matches(p.textContent, needle);
       p.classList.toggle("sp-miss", !!needle && !any && !whole);
       if (!p.classList.contains("sp-miss")) shown++;
@@ -47,7 +58,16 @@
     const none = document.getElementById("settings-q-none");
     if (none) none.hidden = !needle || shown > 0;
   }
-  if (q) q.addEventListener("input", filter);
+  if (q) {
+    q.addEventListener("input", filter);
+    q.addEventListener("keydown", (e) => { if (e.key === "Escape") { q.value = ""; filter(); } });
+  }
+  document.addEventListener("keydown", (e) => {
+    if (e.key !== "/" || e.ctrlKey || e.metaKey || e.altKey || !q) return;
+    const t = e.target;
+    if (t && t.closest && t.closest("input, textarea, select, [contenteditable]")) return;
+    e.preventDefault(); q.focus();
+  });
   page.querySelector(".settings-tab-bar").addEventListener("click", (e) => {
     const b = e.target.closest(".settings-tab");
     if (!b || !one()) return;
