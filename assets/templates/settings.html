@@ -310,6 +310,7 @@
         <a href="{{ '/cartographer'|wq }}" style="display:inline-block;padding:.4rem .9rem;border:1px solid var(--neon,#5fd3ff);color:var(--neon,#5fd3ff);border-radius:3px;font-size:.82rem;text-decoration:none">🗺 Open Map Maker</a>
       </div>
       <h2 id="studio-server" style="font-size:.9rem;color:var(--text-dim);margin:1.5rem 0 .5rem">Unsloth Studio server</h2>
+      <div id="studio-setup" class="studio-setup" role="status" hidden></div>
       <div id="studio-auth-banner" style="display:none;border:1px solid #a33;background:rgba(170,51,51,.12);border-radius:6px;padding:.7rem .9rem;margin-bottom:1rem;font-size:.85rem">
         <strong style="color:#e07070">🔑 Studio rejected the API key.</strong>
         <span id="studio-auth-banner-text" style="color:var(--text-dim)"></span>
@@ -935,6 +936,7 @@ sudo docker compose -f /mnt/.ix-apps/app_configs/nd-world/versions/1.0.0/templat
    mobile sets overflow-x:clip on html/body, which can't even be scrolled to
    once content is cut off there (unlike plain `hidden`), so the 4th tab used
    to be un-tappable past its left sliver instead of just a swipe away. */
+.studio-setup { border:1px solid var(--border); border-radius:6px; padding:.6rem .8rem; margin:0 0 1rem; font-size:.82rem; }
 .settings-tab-bar { display:flex; gap:.3rem; margin:1rem 0; border-bottom:1px solid var(--border); padding-bottom:.5rem; overflow-x:auto; }
 .settings-tab {
   background:var(--bg2); border:1px solid var(--border); color:var(--text-dim);
@@ -957,6 +959,7 @@ sudo docker compose -f /mnt/.ix-apps/app_configs/nd-world/versions/1.0.0/templat
 .nav-item-section-access select { min-width:80px; }
 </style>
 
+<script src="/static/js/studio-setup.js?v={{ asset_v('js/studio-setup.js') }}"></script>
 <script>
 function switchSettingsTab(t) {
   document.querySelectorAll('.settings-tab').forEach(b => { b.classList.remove('active'); b.setAttribute('aria-selected', 'false'); });
@@ -1329,7 +1332,7 @@ function ndCopyRestartCmd() {
       for (let i = 0; i < 700; i++) {
         const o = await (await fetch('/api/ai/unsloth/chat/op?id=' + encodeURIComponent(d.id))).json();
         if (o.state === 'running') { st.textContent = '⏳ ' + o.message; await new Promise((r2) => setTimeout(r2, 3000)); continue; }
-        if (o.state === 'done') { await clFacts(); return; }
+        if (o.state === 'done') { await clFacts(); renderSetup(); return; }
         throw new Error(o.message || o.state);
       }
     } catch (e) { warnHint(st, e.message); }
@@ -1377,8 +1380,37 @@ function ndCopyRestartCmd() {
     }
   }
 
+  // the "Connect Studio" checklist: what is still missing between a fresh install and a working chat model
+  async function renderSetup() {
+    const box = el('studio-setup');
+    if (!box || !window.ndStudioSetup) return;
+    const [auth, st] = await Promise.all([
+      fetch('/api/ai/unsloth/auth-status').then(r => r.ok ? r.json() : null).catch(() => null),
+      fetch('/api/ai/status', { method: 'POST' }).then(r => r.ok ? r.json() : null).catch(() => null),
+    ]);
+    if (!auth && !st) return;
+    const list = window.ndStudioSetup.steps(auth, st, null);
+    const link = (href, text) => { const a = document.createElement('a'); a.href = href; a.textContent = text; return a; };
+    box.textContent = '';
+    if (window.ndStudioSetup.allDone(list)) {
+      box.append('✓ Studio connected — chat model loaded. ', link('#studio-caps-btn', 'What can Studio do?'));
+    } else {
+      const ul = document.createElement('ul');
+      ul.style.cssText = 'list-style:none;margin:0;padding:0';
+      list.forEach((s) => {
+        const li = document.createElement('li');
+        li.append((s.ok ? '✓ ' : '○ ') + s.text);
+        if (!s.ok) { li.append(' — '); li.appendChild(link(s.href, 'fix this')); }
+        ul.appendChild(li);
+      });
+      box.appendChild(ul);
+    }
+    box.hidden = false;
+  }
+
   function loadPrefs() {
     checkKeyNow();
+    renderSetup();
     // Studio-side auto-switch state (404/400 when no backend — degrade)
     fetch('/api/ai/unsloth/auto-switch').then(r => r.ok ? r.json() : Promise.reject(r.status)).then(d => {
       el('studio-autoswitch').checked = !!d.enabled;
@@ -1577,6 +1609,7 @@ function ndCopyRestartCmd() {
       if (d.saved) keyBox.value = '';
       if (d.saved || body.clear) setSavedHint(d.saved_hint);
       showKeyInfo(d);
+      renderSetup();
     } catch (e) {
       keyStatus.style.color = '#e07070';
       keyStatus.textContent = '✗ ' + e.message;

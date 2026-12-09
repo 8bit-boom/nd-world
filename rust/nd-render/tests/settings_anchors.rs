@@ -47,3 +47,11 @@ fn studio_hints_are_loaded_on_every_page() {
     let base = read(&root, "base.html");
     assert!(base.contains("/static/js/studio-hints.js"));
 }
+
+#[test]
+fn studio_connect_checklist_is_in_settings() {
+    let root = root();
+    let settings = read(&root, "settings.html");
+    assert!(settings.contains("id=\"studio-setup\""));
+    assert!(settings.contains("/static/js/studio-setup.js"));
+}
