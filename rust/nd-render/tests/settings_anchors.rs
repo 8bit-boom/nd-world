@@ -65,3 +65,11 @@ fn studio_pages_follow_a_running_operation_after_a_reload() {
         assert!(read(&root, name).contains("/static/js/studio-ops.js"), "{name}");
     }
 }
+
+#[test]
+fn chat_composers_load_the_composer_memory() {
+    let root = root();
+    for name in ["ai_chat.html", "workbench.html"] {
+        assert!(read(&root, name).contains("/static/js/composer-memory.js"), "{name}");
+    }
+}

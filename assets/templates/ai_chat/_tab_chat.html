@@ -180,7 +180,7 @@
       <button type="button" id="ai-bgjob-btn" title="Process a voice memo as a background job — keeps running even if you close this tab"
               aria-label="Process a voice memo in the background"
               onclick="document.getElementById('ai-bgjob-input').click()">🔒</button>
-      <textarea id="ai-input" rows="2" placeholder="Ask anything… (Enter to send, Shift+Enter for new line)" onkeydown="handleKey(event)" oninput="autoResize(this)"></textarea>
+      <textarea id="ai-input" rows="2" placeholder="Ask anything… (Enter to send, Shift+Enter new line, ↑ last message, Esc stops)" onkeydown="handleKey(event)" oninput="autoResize(this)"></textarea>
       <button type="button" id="ai-send-bg" title="Send this message as a background job instead — keeps running even if you close this tab; the reply lands in Background jobs below, not the conversation, until you click Use this"
               aria-label="Send as a background job"
               onclick="sendMessageAsBackgroundJob()">🔒</button>

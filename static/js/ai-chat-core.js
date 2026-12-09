@@ -1713,6 +1713,7 @@ async function sendMessage() {
   if ((!text && !attachments.length) || _sendController) return;
   input.value = '';
   autoResize(input);
+  try { if (window.ndComposer) ndComposer.clear(localStorage, aiDraftKey()); } catch (e) { /* optional */ }
 
   addMessage('user', text, false, attachments);
   history.push({ role: 'user', content: text, attachments });
@@ -2148,8 +2149,35 @@ function clearChat() {
 }
 
 function handleKey(e) {
+  if (e.key === 'Escape' && _sendController) { e.preventDefault(); stopStream(); return; }
+  if (e.key === 'ArrowUp' && !e.shiftKey && !e.altKey && !e.ctrlKey && !e.metaKey && window.ndComposer) {
+    const input = e.target;
+    if (input && !input.value) {
+      const last = ndComposer.lastUser(history);
+      if (last) { e.preventDefault(); input.value = last; autoResize(input); input.setSelectionRange(last.length, last.length); }
+    }
+    return;
+  }
   if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); sendMessage(); }
 }
+
+// an unsent question survives a reload (this browser only)
+function aiDraftKey() { return window.ndComposer ? ndComposer.key('ai', document.body.dataset.userId) : ''; }
+(function () {
+  const input = document.getElementById('ai-input');
+  if (!input || !window.ndComposer) return;
+  let t = null;
+  input.addEventListener('input', () => {
+    clearTimeout(t);
+    t = setTimeout(() => { try { ndComposer.save(localStorage, aiDraftKey(), input.value); } catch (e) { /* optional */ } }, 400);
+  });
+  try {
+    if (!input.value) {
+      const d = ndComposer.read(localStorage, aiDraftKey());
+      if (d) { input.value = d; autoResize(input); }
+    }
+  } catch (e) { /* optional */ }
+})();
 
 function autoResize(el) {
   el.style.height = 'auto';

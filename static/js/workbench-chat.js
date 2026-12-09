@@ -204,6 +204,7 @@
     if (!text && !(attach && attach.hasAny())) return;
     if (!text) text = "Look at what I attached and tell me what matters for this world.";
     input.value = "";
+    try { if (window.ndComposer) ndComposer.clear(localStorage, draftKey()); } catch (e) { /* optional */ }
     return ask(text);
   }
   // the last answer again: it is dropped and its question asked anew (the sources may have changed since)
@@ -381,9 +382,15 @@
   }
 
   // ── wiring ──
+  // an unsent question survives a reload (this browser only), per user and project
+  function draftKey() { return root.ndComposer && typeof document !== "undefined" ? root.ndComposer.key("wb", document.body.dataset.userId, pid) : ""; }
   root.wbChatLoad = async function (projectId) {
     pid = projectId; chatId = null; messages = [];
     if (controller) controller.abort();
+    try {
+      const box = $("wb-chat-input");
+      if (pid && box && !box.value && root.ndComposer) box.value = root.ndComposer.read(localStorage, draftKey());
+    } catch (e) { /* optional */ }
     if (!pid) return;
     const first = await loadList();
     await open(first);
@@ -404,7 +411,20 @@
       comp.addEventListener("drop", (e) => { const fs = Array.from((e.dataTransfer && e.dataTransfer.files) || []); if (fs.length) { e.preventDefault(); attach.addFiles(fs); } });
     }
     $("wb-chat-send").onclick = send;
-    input.addEventListener("keydown", (e) => { if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); send(); } });
+    input.addEventListener("keydown", (e) => {
+      if (e.key === "Escape" && busy && controller) { e.preventDefault(); controller.abort(); return; }
+      if (e.key === "ArrowUp" && !input.value && !e.shiftKey && !e.altKey && !e.ctrlKey && !e.metaKey && root.ndComposer) {
+        const last = root.ndComposer.lastUser(messages);
+        if (last) { e.preventDefault(); input.value = last; input.setSelectionRange(last.length, last.length); }
+        return;
+      }
+      if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); send(); }
+    });
+    let draftTimer = null;
+    input.addEventListener("input", () => {
+      clearTimeout(draftTimer);
+      draftTimer = setTimeout(() => { try { if (root.ndComposer) root.ndComposer.save(localStorage, draftKey(), input.value); } catch (e) { /* optional */ } }, 400);
+    });
     let searchTimer = null;
     $("wb-chat-search").oninput = (e) => {
       clearTimeout(searchTimer);
