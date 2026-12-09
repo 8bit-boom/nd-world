@@ -109,6 +109,7 @@
   <script>
   (function () {
     var $ = function (i) { return document.getElementById(i); }, ctx = null, opId = '';
+    function hintHtml(m) { if (window.ndStudioHint) return window.ndStudioHint.html(m); var d = document.createElement('div'); d.textContent = m == null ? '' : m; return d.innerHTML; }
     function wf() { return (document.querySelector('input[name=sa-wf]:checked') || {}).value || 'speak'; }
     function syncUi() { var w = wf(); $('sa-dur-wrap').style.display = (w === 'music' || w === 'sfx') ? '' : 'none'; $('sa-inst-wrap').style.display = w === 'music' ? '' : 'none'; $('sa-voice').style.display = w === 'clone' ? '' : 'none'; fillText(); }
     function fillText() { if (!ctx) return; var w = wf(); $('sa-text').value = (w === 'music' || w === 'sfx') ? ctx.music_prompt : ctx.speak; if (!$('sa-name').value) $('sa-name').value = ctx.name; }
@@ -142,7 +143,7 @@
     $('sa-card').addEventListener('toggle', function () {
       if (!this.open || loaded) return; loaded = true;
       fetch('/api/ai/unsloth/audio/catalog').then(function (r) { return r.json(); }).then(function (d) {
-        if (d.detail) { $('sa-status').textContent = '⚠ ' + d.detail; return; }
+        if (d.detail) { $('sa-status').innerHTML = '⚠ ' + hintHtml(d.detail); return; }
         models = d.models || []; fillModels();
         (d.voices || []).forEach(function (v) { var o = document.createElement('option'); o.value = v.id; o.textContent = v.name || v.display_name || v.id; $('sa-voice').appendChild(o); });
       }).catch(function () {});
@@ -159,10 +160,10 @@
             if (o.state === 'running') { $('sa-status').textContent = '⏳ ' + o.message; return setTimeout(poll, 3000); }
             $('sa-go').disabled = false;
             if (o.state === 'done') { $('sa-status').innerHTML = '✓ ' + o.message + ' <a href="">Reload the list</a>'; }
-            else { $('sa-status').textContent = '⚠ ' + (o.message || o.state); }
+            else { $('sa-status').innerHTML = '⚠ ' + hintHtml(o.message || o.state); }
           }).catch(function () { setTimeout(poll, 4000); });
         })();
-      }).catch(function (e) { $('sa-status').textContent = '⚠ ' + e.message; $('sa-go').disabled = false; });
+      }).catch(function (e) { $('sa-status').innerHTML = '⚠ ' + hintHtml(e.message); $('sa-go').disabled = false; });
     });
     syncUi();
   })();

@@ -1840,7 +1840,7 @@ async function sendMessage() {
       statsEl.textContent = fullText ? '⚠ interrupted' : '';
       statsEl.style.color = '#c44';
       thinking.innerHTML = (fullText ? mdToHtml(fullText) : '') +
-        '<div style="color:#c44;margin-top:.4rem">⚠ ' + escHtml(streamError) + '</div>';
+        '<div style="color:#c44;margin-top:.4rem">⚠ ' + (window.ndStudioHint ? ndStudioHint.html(streamError) : escHtml(streamError)) + '</div>';
     } else if (fullText && startTime) {
       const elapsedSec = (Date.now() - startTime) / 1000;
       const tps = elapsedSec > 0 ? (tokenCount / elapsedSec).toFixed(1) : '—';
@@ -1865,8 +1865,8 @@ async function sendMessage() {
       const msg = e.message || String(e);
       const isNet = msg.toLowerCase().includes('networkerror') || msg.toLowerCase().includes('fetch') || msg.toLowerCase().includes('failed to fetch');
       thinking.innerHTML = '<span style="color:#c44">⚠ ' + (isNet
-        ? 'Cannot reach AI service — is Ollama running? Pull a model in the <strong>🤖 Models</strong> tab first.'
-        : escHtml(msg)) + '</span>';
+        ? (window.ndStudioHint ? ndStudioHint.html('Unsloth Studio unreachable') : 'Cannot reach AI service — is Ollama running? Pull a model in the <strong>🤖 Models</strong> tab first.')
+        : (window.ndStudioHint ? ndStudioHint.html(msg) : escHtml(msg))) + '</span>';
       _announceChat('Reply failed: ' + msg);
     } else {
       _announceChat('Reply stopped.');

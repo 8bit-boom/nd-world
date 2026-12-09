@@ -371,7 +371,10 @@
     setBusy(false);
     note.textContent = "";
     if (typeof wbNotify === "function") wbNotify("Your answer is ready.");
-    if (streamError) { live.content += (live.content ? "\n\n" : "") + "⚠ " + streamError; }
+    if (streamError) {
+      const h = window.ndStudioHint && window.ndStudioHint.hint(streamError);
+      live.content += (live.content ? "\n\n" : "") + "⚠ " + streamError + (h ? " — [" + h.label + "](" + h.href + ")" : "");
+    }
     if (!live.content) { messages.pop(); }
     render();
     if (messages.length) save();

@@ -1163,9 +1163,14 @@ function ndCopyRestartCmd() {
   const saveBtn = document.getElementById('studio-save');
   if (!saveBtn) return;
   const el = (id) => document.getElementById(id);
+  // a Studio failure with a next step ("Paste a new key" link ...) when ndStudioHint knows the message
+  const warnHint = (node, msg) => {
+    const m = String(msg == null ? '' : msg).replace(/^⚠\s*/, '');
+    if (window.ndStudioHint) node.innerHTML = '⚠ ' + window.ndStudioHint.html(m); else node.textContent = '⚠ ' + m;
+  };
   const status = (msg, ok) => {
     const s = el('studio-save-status');
-    s.textContent = msg;
+    if (!ok && window.ndStudioHint && /^⚠/.test(msg)) warnHint(s, msg); else s.textContent = msg;
     s.style.color = ok ? 'var(--neon)' : 'var(--neon2)';
   };
 
@@ -1293,7 +1298,7 @@ function ndCopyRestartCmd() {
       if (d.parallel_slots) bits.push(d.parallel_slots + ' slot(s)');
       if (d.resident_mib) bits.push('~' + Math.round(d.resident_mib / 1024 * 10) / 10 + ' GiB resident');
       st.textContent = '✓ ' + bits.join(' · ');
-    } catch (e) { st.textContent = '⚠ ' + e.message; }
+    } catch (e) { warnHint(st, e.message); }
   }
   async function clLoad() {
     const st = el('cl-status'), body = clBody();
@@ -1310,7 +1315,7 @@ function ndCopyRestartCmd() {
         if (o.state === 'done') { await clFacts(); return; }
         throw new Error(o.message || o.state);
       }
-    } catch (e) { st.textContent = '⚠ ' + e.message; }
+    } catch (e) { warnHint(st, e.message); }
   }
   let exportId = '';
   async function exportPoll() {
@@ -1319,7 +1324,8 @@ function ndCopyRestartCmd() {
       try {
         const d = await (await fetch('/api/ai/unsloth/export/op?id=' + encodeURIComponent(exportId))).json();
         const where = d.state === 'done' ? '✓ ' : (d.state === 'failed' || d.state === 'unknown' ? '⚠ ' : '⏳ ');
-        st.textContent = where + (d.message || d.state) + (d.state === 'done' && d.details && d.details.files ? ' Files: ' + d.details.files.join(', ') : '') + (d.next && d.state === 'done' ? ' ' + d.next : '');
+        if (d.state === 'failed') warnHint(st, d.message || d.state);
+        else st.textContent = where + (d.message || d.state) + (d.state === 'done' && d.details && d.details.files ? ' Files: ' + d.details.files.join(', ') : '') + (d.next && d.state === 'done' ? ' ' + d.next : '');
         if (['done', 'failed', 'cancelled', 'unknown'].includes(d.state)) { stop.style.display = 'none'; exportId = ''; return; }
       } catch (e) { /* keep polling */ }
       await new Promise((r) => setTimeout(r, 3000));
@@ -1333,7 +1339,7 @@ function ndCopyRestartCmd() {
       const d = await r.json().catch(() => ({}));
       if (!r.ok) throw new Error(d.detail || ('HTTP ' + r.status));
       exportId = d.id; el('studio-ex-stop').style.display = ''; exportPoll();
-    } catch (e) { st.textContent = '⚠ ' + e.message; }
+    } catch (e) { warnHint(st, e.message); }
   }
   async function exportStop() {
     if (!exportId) return;

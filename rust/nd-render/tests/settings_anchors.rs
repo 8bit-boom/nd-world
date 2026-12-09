@@ -40,3 +40,10 @@ fn settings_deep_links_have_their_anchors() {
     assert!(!chat.contains("href=\"/settings#system\""));
     assert!(chat.contains("/settings?tab=system#llm-api-key"));
 }
+
+#[test]
+fn studio_hints_are_loaded_on_every_page() {
+    let root = root();
+    let base = read(&root, "base.html");
+    assert!(base.contains("/static/js/studio-hints.js"));
+}

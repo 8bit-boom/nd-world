@@ -562,7 +562,8 @@ function _igRenderJobs(progress) {
     if (job.status === 'error' && job.error) {
       const err = document.createElement('span');
       err.className = 'nd-job-error';
-      err.textContent = job.error;
+      if (window.ndStudioHint && window.ndStudioHint.hint(job.error)) err.innerHTML = window.ndStudioHint.html(job.error);
+      else err.textContent = job.error;
       row.appendChild(err);
     }
     if (job.status === 'done' && job.urls && job.urls.length) {
