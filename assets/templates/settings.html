@@ -8,15 +8,15 @@
   <input type="search" id="settings-q" class="settings-q" placeholder="Find a setting…" aria-label="Find a setting"/>
   <p id="settings-q-none" class="settings-q-none" hidden>No setting matches.</p>
 
-  <div class="settings-tab-bar">
-    <button type="button" class="settings-tab {% if active_tab == 'options' %}active{% endif %}" id="tab-options" onclick="switchSettingsTab('options')">Options</button>
-    <button type="button" class="settings-tab {% if active_tab == 'visibility' %}active{% endif %}" id="tab-visibility" onclick="switchSettingsTab('visibility')">Visibility</button>
-    <button type="button" class="settings-tab {% if active_tab == 'system' %}active{% endif %}" id="tab-system" onclick="switchSettingsTab('system')">System</button>
-    <button type="button" class="settings-tab {% if active_tab == 'navigation' %}active{% endif %}" id="tab-navigation" onclick="switchSettingsTab('navigation')">Navigation</button>
-    <button type="button" class="settings-tab {% if active_tab == 'diagnostics' %}active{% endif %}" id="tab-diagnostics" onclick="switchSettingsTab('diagnostics')">Diagnostics</button>
+  <div class="settings-tab-bar" role="tablist">
+    <button type="button" role="tab" aria-selected="{{ 'true' if active_tab == 'options' else 'false' }}" class="settings-tab {% if active_tab == 'options' %}active{% endif %}" id="tab-options" onclick="switchSettingsTab('options')">Options</button>
+    <button type="button" role="tab" aria-selected="{{ 'true' if active_tab == 'visibility' else 'false' }}" class="settings-tab {% if active_tab == 'visibility' %}active{% endif %}" id="tab-visibility" onclick="switchSettingsTab('visibility')">Visibility</button>
+    <button type="button" role="tab" aria-selected="{{ 'true' if active_tab == 'system' else 'false' }}" class="settings-tab {% if active_tab == 'system' %}active{% endif %}" id="tab-system" onclick="switchSettingsTab('system')">System</button>
+    <button type="button" role="tab" aria-selected="{{ 'true' if active_tab == 'navigation' else 'false' }}" class="settings-tab {% if active_tab == 'navigation' %}active{% endif %}" id="tab-navigation" onclick="switchSettingsTab('navigation')">Navigation</button>
+    <button type="button" role="tab" aria-selected="{{ 'true' if active_tab == 'diagnostics' else 'false' }}" class="settings-tab {% if active_tab == 'diagnostics' %}active{% endif %}" id="tab-diagnostics" onclick="switchSettingsTab('diagnostics')">Diagnostics</button>
   </div>
 
-  <div id="pane-options" {% if active_tab != 'options' %}style="display:none"{% endif %}>
+  <div id="pane-options" role="tabpanel" {% if active_tab != 'options' %}style="display:none"{% endif %}>
     <form method="post" action="/settings" class="entity-form">
       <h2 style="font-size:.9rem;color:var(--text-dim);margin:1rem 0 .5rem">Image uploads</h2>
       <p style="font-size:.82rem;color:var(--text-dim);margin-bottom:1rem">
@@ -118,7 +118,7 @@
     </div>
   </div>
 
-  <div id="pane-visibility" {% if active_tab != 'visibility' %}style="display:none"{% endif %}>
+  <div id="pane-visibility" role="tabpanel" {% if active_tab != 'visibility' %}style="display:none"{% endif %}>
     <h2 style="font-size:.9rem;color:var(--text-dim);margin:1rem 0 .5rem">Bulk visibility</h2>
     {% if not world %}
     <p style="font-size:.82rem;color:var(--text-dim)">Pick a world from the nav bar first — visibility is set per world.</p>
@@ -168,7 +168,7 @@
     {% endif %}
   </div>
 
-  <div id="pane-system" {% if active_tab != 'system' %}style="display:none"{% endif %}>
+  <div id="pane-system" role="tabpanel" {% if active_tab != 'system' %}style="display:none"{% endif %}>
     {% set r = resources %}
     <form method="post" action="/settings/resources" class="entity-form" id="server-resources">
       <h2 style="font-size:.9rem;color:var(--text-dim);margin:1rem 0 .5rem">Server resources</h2>
@@ -277,7 +277,7 @@
           removes what a session already has — it only stops more being added.
         </small>
       </div>
-      <h2 style="font-size:.9rem;color:var(--text-dim);margin:1.5rem 0 .5rem">Legacy Ollama backend</h2>
+      <h2 id="sys-legacy-ollama" style="font-size:.9rem;color:var(--text-dim);margin:1.5rem 0 .5rem">Legacy Ollama backend</h2>
       <p style="font-size:.82rem;color:var(--text-dim);margin-bottom:1rem">
         Only used while the Unsloth API key above is blank (the <code>ollama</code> Compose
         profile). These fields keep working unchanged through the migration cutover.
@@ -309,7 +309,7 @@
         <div style="font-size:.82rem;color:var(--text-dim);margin-bottom:.5rem">Paint battle maps and whole worlds, publish them here, and press ▶ Play on a map to run it with your party, the rooms' NPCs and their treasure. The studio is built into nd-world — no separate install.</div>
         <a href="{{ '/cartographer'|wq }}" style="display:inline-block;padding:.4rem .9rem;border:1px solid var(--neon,#5fd3ff);color:var(--neon,#5fd3ff);border-radius:3px;font-size:.82rem;text-decoration:none">🗺 Open Map Maker</a>
       </div>
-      <h2 style="font-size:.9rem;color:var(--text-dim);margin:1.5rem 0 .5rem">Unsloth Studio server</h2>
+      <h2 id="studio-server" style="font-size:.9rem;color:var(--text-dim);margin:1.5rem 0 .5rem">Unsloth Studio server</h2>
       <div id="studio-auth-banner" style="display:none;border:1px solid #a33;background:rgba(170,51,51,.12);border-radius:6px;padding:.7rem .9rem;margin-bottom:1rem;font-size:.85rem">
         <strong style="color:#e07070">🔑 Studio rejected the API key.</strong>
         <span id="studio-auth-banner-text" style="color:var(--text-dim)"></span>
@@ -429,7 +429,7 @@
           <button type="button" class="btn-secondary" id="cl-facts-btn" style="margin-top:.3rem">Show what Studio runs</button>
           <div id="cl-status" style="font-size:.78rem;color:var(--text-dim);margin:.3rem 0"></div>
         </details>
-        <details style="margin:.5rem 0;max-width:640px"><summary style="cursor:pointer;font-size:.8rem">Export a trained model to GGUF (Studio)</summary>
+        <details id="studio-export-card" style="margin:.5rem 0;max-width:640px"><summary style="cursor:pointer;font-size:.8rem">Export a trained model to GGUF (Studio)</summary>
           <div style="font-size:.74rem;color:var(--text-dim);margin:.3rem 0">Turns a finished fine-tune (a checkpoint folder on the Studio machine, shown in Studio’s Train tab) into a .gguf you can load. It uses Studio’s export worker: the GPU and disk are busy meanwhile, and it does not unload your chat model or stop training. Afterwards load the file from Studio’s Models tab and test it on a few held-out questions before you make it the default.</div>
           <input type="text" id="studio-ex-ck" class="input" placeholder="Checkpoint folder (as Studio shows it)" style="width:100%;margin:.15rem 0">
           <input type="text" id="studio-ex-dir" class="input" placeholder="Save the GGUF in this folder (on the Studio machine)" style="width:100%;margin:.15rem 0">
@@ -480,7 +480,7 @@ sudo docker compose -f /mnt/.ix-apps/app_configs/nd-world/versions/1.0.0/templat
                style="max-width:160px">
       </div>
       {% endfor %}
-      <h2 style="font-size:.9rem;color:var(--text-dim);margin:1.5rem 0 .5rem">Generation tuning</h2>
+      <h2 id="sys-generation-tuning" style="font-size:.9rem;color:var(--text-dim);margin:1.5rem 0 .5rem">Generation tuning</h2>
       <p style="font-size:.82rem;color:var(--text-dim);margin-bottom:1rem">
         Two different things live on this page. <strong>Generation tuning</strong> below is
         sent with every AI request (recaps, Ask AI, fact extraction) — it applies
@@ -715,7 +715,7 @@ sudo docker compose -f /mnt/.ix-apps/app_configs/nd-world/versions/1.0.0/templat
       </div>
     </form>
 
-    <h2 style="font-size:.9rem;color:var(--text-dim);margin:1.5rem 0 .5rem">Per-model overrides</h2>
+    <h2 id="sys-model-overrides" style="font-size:.9rem;color:var(--text-dim);margin:1.5rem 0 .5rem">Per-model overrides</h2>
     <p style="font-size:.82rem;color:var(--text-dim);margin-bottom:1rem">
       Override the core Generation tuning fields above for one specific model — everything
       else (Advanced sampling &amp; runtime, Server tuning) stays instance-wide only. A field
@@ -811,7 +811,7 @@ sudo docker compose -f /mnt/.ix-apps/app_configs/nd-world/versions/1.0.0/templat
     </form>
   </div>
 
-  <div id="pane-navigation" {% if active_tab != 'navigation' %}style="display:none"{% endif %}>
+  <div id="pane-navigation" role="tabpanel" {% if active_tab != 'navigation' %}style="display:none"{% endif %}>
     {% if world %}
     <p style="font-size:.82rem;color:var(--text-dim);margin:1rem 0 1.25rem">
       Group any top-nav tab below into dropdown menus, or leave an item on
@@ -855,7 +855,7 @@ sudo docker compose -f /mnt/.ix-apps/app_configs/nd-world/versions/1.0.0/templat
     {% endif %}
   </div>
 
-  <div id="pane-diagnostics" {% if active_tab != 'diagnostics' %}style="display:none"{% endif %}>
+  <div id="pane-diagnostics" role="tabpanel" {% if active_tab != 'diagnostics' %}style="display:none"{% endif %}>
     <h2 style="font-size:.9rem;color:var(--text-dim);margin:1rem 0 .5rem">Diagnostics watchdog</h2>
     <p style="font-size:.82rem;color:var(--text-dim);margin-bottom:1rem">
       An always-on watchdog captures evidence when the site stops responding: a full
@@ -942,11 +942,13 @@ sudo docker compose -f /mnt/.ix-apps/app_configs/nd-world/versions/1.0.0/templat
 
 <script>
 function switchSettingsTab(t) {
-  document.querySelectorAll('.settings-tab').forEach(b => b.classList.remove('active'));
+  document.querySelectorAll('.settings-tab').forEach(b => { b.classList.remove('active'); b.setAttribute('aria-selected', 'false'); });
   document.getElementById('tab-' + t).classList.add('active');
+  document.getElementById('tab-' + t).setAttribute('aria-selected', 'true');
   document.querySelectorAll('[id^="pane-"]').forEach(p => p.style.display = 'none');
   document.getElementById('pane-' + t).style.display = '';
   if (t === 'system' && window.ndLoadHardwarePanel) window.ndLoadHardwarePanel();
+  try { history.replaceState(null, '', '/settings?tab=' + t); } catch (e) { /* address bar is cosmetic */ }
 }
 
 // ── Server tuning: copy restart command ─────────────────────────────────────

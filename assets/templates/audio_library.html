@@ -59,7 +59,7 @@
     <h2 style="color:var(--neon);font-size:.95rem;margin:0 0 .8rem">🗣 Generate speech (Unsloth TTS)</h2>
     <p style="font-size:.75rem;color:var(--text-dim);margin:0 0 .6rem">
       Text-to-speech via the Studio server — instant NPC voice lines or read-aloud passages.
-      The TTS model is set under Settings → System (it must be downloaded in Studio); clips
+      The TTS model is set under <a href="/settings?tab=system#studio-server">Settings → System</a> (it must be downloaded in Studio); clips
       land here as GM-only until you share them.
     </p>
     <div style="display:flex;flex-direction:column;gap:.5rem">
@@ -84,7 +84,7 @@
   {% if request.state.user and request.state.user.is_gm %}
   <details id="sa-card" style="background:var(--bg2);border:1px solid var(--border);border-radius:6px;padding:1.1rem;margin-bottom:1.5rem">
     <summary style="color:var(--neon);font-size:.95rem;cursor:pointer">🎼 Make audio with Studio from this world (music, voices, narration)</summary>
-    <p style="font-size:.75rem;color:var(--text-dim);margin:.6rem 0">Pick a session, character, place or faction: its own text fills in the prompt, which you can edit. The result lands here as a GM-only clip. Which models exist comes from your Studio; “🧭 What can Studio do?” in Settings → System shows it.</p>
+    <p style="font-size:.75rem;color:var(--text-dim);margin:.6rem 0">Pick a session, character, place or faction: its own text fills in the prompt, which you can edit. The result lands here as a GM-only clip. Which models exist comes from your Studio; “🧭 What can Studio do?” in <a href="/settings?tab=system#studio-caps-btn">Settings → System</a> shows it.</p>
     <div style="display:flex;gap:.5rem;flex-wrap:wrap;align-items:center">
       <input type="text" id="sa-q" placeholder="Find a session, NPC, place…" style="flex:1;min-width:200px;background:var(--bg3);border:1px solid var(--border);color:var(--text);padding:.4rem .6rem;border-radius:3px">
       <select id="sa-pick" style="min-width:220px;background:var(--bg3);border:1px solid var(--border);color:var(--text);padding:.4rem;border-radius:3px"><option value="">— from the world —</option></select>

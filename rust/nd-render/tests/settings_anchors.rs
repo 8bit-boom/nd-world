@@ -1,0 +1,42 @@
+use std::{fs, path::PathBuf};
+
+fn root() -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..")
+}
+
+fn read(root: &PathBuf, rel: &str) -> String {
+    fs::read_to_string(root.join("assets/templates").join(rel)).unwrap()
+}
+
+#[test]
+fn settings_deep_links_have_their_anchors() {
+    let root = root();
+    let env = nd_render::environment(&root.join("assets/templates"), &root.join("static"));
+    for name in [
+        "settings.html",
+        "ai_chat.html",
+        "audio_library.html",
+        "media_rename/index.html",
+    ] {
+        env.get_template(name)
+            .unwrap_or_else(|err| panic!("{name} does not compile: {err}"));
+    }
+    let settings = read(&root, "settings.html");
+    for id in [
+        "sys-legacy-ollama",
+        "studio-server",
+        "studio-export-card",
+        "sys-generation-tuning",
+        "sys-model-overrides",
+        "cl-card",
+        "llm-api-key",
+        "studio-caps-btn",
+    ] {
+        assert!(settings.contains(&format!("id=\"{id}\"")), "missing id {id}");
+    }
+    assert!(settings.contains("role=\"tablist\""));
+    assert!(settings.contains("history.replaceState"));
+    let chat = read(&root, "ai_chat.html");
+    assert!(!chat.contains("href=\"/settings#system\""));
+    assert!(chat.contains("/settings?tab=system#llm-api-key"));
+}

@@ -9,7 +9,15 @@
     const hay = String(text || "").toLowerCase();
     return String(q || "").toLowerCase().split(/\s+/).filter(Boolean).every((w) => hay.includes(w));
   }
-  const core = { matches };
+  // location.hash -> { tab } for a tab name, { id } for any other anchor, null for nothing usable
+  function hashTarget(hash, tabs) {
+    let h = String(hash || "").replace(/^#/, "");
+    if (!h) return null;
+    try { h = decodeURIComponent(h); } catch (e) { return null; }
+    if (!h) return null;
+    return (tabs || []).includes(h) ? { tab: h } : { id: h };
+  }
+  const core = { matches, hashTarget };
   if (typeof module !== "undefined" && module.exports) module.exports = core;
   root.settingsOnePageCore = core;
   if (typeof document === "undefined") return;
@@ -46,6 +54,25 @@
     const p = document.getElementById("pane-" + b.id.slice(4));
     if (p) p.scrollIntoView({ block: "start", behavior: "smooth" });
   });
+  const TABS = ["options", "visibility", "system", "navigation", "diagnostics"];
+  let flashTimer = 0;
+  // open the tab / section a #hash names (also on hashchange); a missing element does nothing
+  function go() {
+    const t = hashTarget(location.hash, TABS);
+    if (!t) return;
+    if (t.tab) { if (window.switchSettingsTab) window.switchSettingsTab(t.tab); return; }
+    const el = document.getElementById(t.id);
+    if (!el) return;
+    const pane = el.closest("[id^='pane-']");
+    if (pane && !one() && window.switchSettingsTab) window.switchSettingsTab(pane.id.slice(5));
+    for (let d = el.closest("details"); d; d = d.parentElement && d.parentElement.closest("details")) d.open = true;
+    el.scrollIntoView({ block: "center" });
+    el.classList.add("sp-flash");
+    clearTimeout(flashTimer);
+    flashTimer = setTimeout(() => el.classList.remove("sp-flash"), 2000);
+  }
+  window.addEventListener("hashchange", go);
+  go();
   page.addEventListener("nd-pl-ready", filter);
   page.addEventListener("nd-pl-change", filter);
 })(typeof window !== "undefined" ? window : globalThis);
