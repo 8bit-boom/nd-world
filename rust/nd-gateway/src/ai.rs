@@ -1091,6 +1091,14 @@ fn stream_plan(cfg: &Config, uri: &Uri, headers: &HeaderMap, body: &[u8]) -> Opt
     if let Some(Value::Bool(c)) = b.get("auto_chunk") {
         extra.insert("_chunk".into(), json!(c));
     }
+    // then the Settings switches (Settings → System → Studio), then the environment, then the built-in defaults
+    let (saved_rounds, saved_chunk) = crate::long_io::saved(cfg);
+    if let (false, Some(n)) = (extra.contains_key("_continue"), saved_rounds) {
+        extra.insert("_continue".into(), json!(n));
+    }
+    if let (false, Some(c)) = (extra.contains_key("_chunk"), saved_chunk) {
+        extra.insert("_chunk".into(), json!(c));
+    }
     if think && !extra.contains_key("num_predict") {
         extra.extend(backend.thinking_predict());
     }

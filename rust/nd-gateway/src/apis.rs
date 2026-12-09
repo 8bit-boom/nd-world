@@ -1182,6 +1182,23 @@ fn unsloth_prefs(cfg: &Config, uri: &Uri, headers: &HeaderMap, raw: &[u8]) -> Op
         }
     }
     let save = |data: &Map<String, Value>| std::fs::write(&path, nd_render::py_dumps_indent(&Value::Object(data.clone()), 2)).ok();
+    // long answers / long prompts (long_io.rs): "" = server default; fields that are valid are saved before a bad one is refused
+    for (k, ok, msg) in [
+        ("long_continue_rounds", (|v: &str| v.is_empty() || matches!(v.parse::<u8>(), Ok(0..=8))) as fn(&str) -> bool, "long_continue_rounds must be blank or 0-8"),
+        ("long_auto_chunk", (|v: &str| matches!(v, "" | "on" | "off")) as fn(&str) -> bool, "long_auto_chunk must be blank, on or off"),
+    ] {
+        if b.contains_key(k) {
+            let v = text(k)?;
+            if !ok(&v) {
+                if changed {
+                    save(&data)?;
+                }
+                return Some(crate::ai_more::detail(axum::http::StatusCode::BAD_REQUEST, msg));
+            }
+            data.insert(k.into(), json!(v));
+            changed = true;
+        }
+    }
     if b.contains_key("studio_console_url") {
         let url = match b.get("studio_console_url") {
             Some(Value::String(s)) => crate::edits::py_strip_pub(s),

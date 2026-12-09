@@ -181,6 +181,7 @@ pub fn handle(cfg: &Config, method: &Method, uri: &Uri, headers: &HeaderMap, bod
             "tts_model": get("tts_model", "unsloth/orpheus-3b"), "tts_voice": get("tts_voice", ""),
             "tts_instructions": get("tts_instructions", ""), "tts_language": get("tts_language", ""),
             "stt_model": get("stt_model", "small"), "studio_console_url": get("studio_console_url", ""),
+            "long_continue_rounds": get("long_continue_rounds", ""), "long_auto_chunk": get("long_auto_chunk", ""),
         }));
     }
     match *method {

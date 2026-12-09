@@ -35,7 +35,8 @@ The same shape (split, extract, combine) is what recap, facts and sheet condensi
 
 ## Automatic parts for long output and long input (`long_io.rs`)
 Both are on by default for `POST /api/ai/stream` and can be turned off per request (`continue_rounds: 0`, `auto_chunk: false`) or for the whole server
-(`AI_CONTINUE_ROUNDS=0`, `AI_AUTO_CHUNK=0`).
+(`AI_CONTINUE_ROUNDS=0`, `AI_AUTO_CHUNK=0`). Settings → System → Studio ("Long answers and long prompts") sets both for every request without a restart; the order is
+request, then Settings, then the environment, then the built-in default (3 rounds, chunking on).
 
 - **Long output.** If an answer stops because it hit the length limit (`finish_reason: length`), the model is asked to carry on from its last words, up to 3 times
   (`AI_CONTINUE_ROUNDS`, at most 8). Thinking is off for the continuation rounds so the budget goes to the answer. The start of each continuation is compared with the end

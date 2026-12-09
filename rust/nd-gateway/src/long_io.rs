@@ -5,7 +5,8 @@
 //! * Long INPUT: before a chat request is sent, the prompt is measured against the window Studio reports. Older turns that do not fit are condensed into a
 //!   short digest; a single text that is still too big (a pasted document, a long transcript, a huge lore block) is read in parts: each part is
 //!   condensed for the task at hand, the condensed parts are joined (and condensed again if they are still too long), and that replaces the text.
-//!   Nothing is done when the window is not known or the prompt fits. A request can opt out with `auto_chunk: false` / `continue_rounds: 0`.
+//!   Nothing is done when the window is not known or the prompt fits. A request can opt out with `auto_chunk: false` / `continue_rounds: 0`;
+//!   Settings → System → Studio can switch either one for every request (`saved`); the environment (AI_CONTINUE_ROUNDS / AI_AUTO_CHUNK) is the last word before the defaults.
 //! Limits to be honest about: condensing loses detail that spans parts, and the task hint for each part is taken from the start and end of the message.
 use crate::ai::{chars_per_token, generate_chat, split_chunks, studio_window, Backend};
 use serde_json::{json, Map, Value};
@@ -23,12 +24,25 @@ pub fn known_window() -> i64 {
     }
 }
 
-/// automatic input chunking on? (`_chunk: false` in the request, or AI_AUTO_CHUNK=0, turns it off)
+/// automatic input chunking on? `_chunk` (the request, or the Settings value `ai::stream_plan` puts there) decides; without it AI_AUTO_CHUNK=0 / off / false
+/// turns it off, else it is on
 pub fn chunking_on(extra: &Map<String, Value>) -> bool {
-    extra.get("_chunk").and_then(Value::as_bool).unwrap_or(true) && !matches!(std::env::var("AI_AUTO_CHUNK").as_deref(), Ok("0") | Ok("off") | Ok("false"))
+    match extra.get("_chunk").and_then(Value::as_bool) {
+        Some(b) => b,
+        None => !matches!(std::env::var("AI_AUTO_CHUNK").as_deref(), Ok("0") | Ok("off") | Ok("false")),
+    }
 }
 
-/// how many times a cut-off answer is continued (`_continue` in the request, else AI_CONTINUE_ROUNDS, else 3; 0 = never)
+/// the Settings → System → Studio switches stored in ai_models.json beside the database: (continue rounds 0-8, auto chunk); blank or invalid = None (server default)
+pub fn saved(cfg: &crate::config::Config) -> (Option<u32>, Option<bool>) {
+    let v = cfg.db_path.parent().map(|p| p.join("ai_models.json")).and_then(|p| std::fs::read_to_string(p).ok())
+        .and_then(|t| serde_json::from_str::<Value>(&t).ok()).unwrap_or(Value::Null);
+    let rounds = v.get("long_continue_rounds").and_then(Value::as_str).and_then(|s| s.trim().parse::<u32>().ok()).filter(|n| *n <= 8);
+    let chunk = match v.get("long_auto_chunk").and_then(Value::as_str).map(str::trim) { Some("on") => Some(true), Some("off") => Some(false), _ => None };
+    (rounds, chunk)
+}
+
+/// how many times a cut-off answer is continued (`_continue` - the request, or the Settings value - else AI_CONTINUE_ROUNDS, else 3; 0 = never)
 pub fn continue_rounds(extra: &Map<String, Value>) -> u32 {
     let env = std::env::var("AI_CONTINUE_ROUNDS").ok().and_then(|v| v.trim().parse::<u32>().ok()).unwrap_or(3);
     extra.get("_continue").and_then(Value::as_i64).map(|n| n.clamp(0, 8) as u32).unwrap_or(env.min(8))
@@ -171,5 +185,8 @@ mod tests {
         let mut off = Map::new();
         off.insert("_chunk".into(), json!(false));
         assert!(!chunking_on(&off));
+        let mut on = Map::new();
+        on.insert("_chunk".into(), json!(true));
+        assert!(chunking_on(&on), "an explicit request/Settings value wins over the environment");
     }
 }

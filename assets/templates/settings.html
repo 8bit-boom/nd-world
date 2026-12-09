@@ -336,6 +336,23 @@
         <input id="studio-idle-unload" type="number" min="0" step="30" style="max-width:160px" placeholder="0"/>
       </div>
       <div class="form-group">
+        <label for="studio-long-continue">Long answers and long prompts</label>
+        <div style="display:flex;gap:.5rem;align-items:center;flex-wrap:wrap">
+          <select id="studio-long-continue" aria-label="Continue cut-off answers" style="max-width:320px">
+            <option value="">Server default (3 rounds unless AI_CONTINUE_ROUNDS)</option>
+            <option value="0">Never continue</option>
+            <option value="1">Continue up to 1 round</option><option value="2">Continue up to 2 rounds</option><option value="3">Continue up to 3 rounds</option>
+            <option value="5">Continue up to 5 rounds</option><option value="8">Continue up to 8 rounds</option>
+          </select>
+          <select id="studio-long-chunk" aria-label="Read long prompts in parts" style="max-width:320px">
+            <option value="">Server default (on unless AI_AUTO_CHUNK=0)</option>
+            <option value="on">Condense long prompts: on</option>
+            <option value="off">Condense long prompts: off</option>
+          </select>
+        </div>
+        <small style="color:var(--text-dim);font-size:.75rem;display:block;margin-top:.2rem">A reply cut off by the length limit is continued automatically; a prompt bigger than the model's window is condensed part by part. See docs/CONTEXT_BUDGET.md.</small>
+      </div>
+      <div class="form-group">
         <label for="studio-tts-model">TTS model (downloaded in Studio)</label>
         <div style="display:flex;gap:.5rem;align-items:center;flex-wrap:wrap">
           <select id="studio-tts-model" style="max-width:420px;flex:1;min-width:260px">
@@ -1395,6 +1412,8 @@ function ndCopyRestartCmd() {
       el('studio-tts-voice').value = d.tts_voice || '';
       el('studio-tts-instructions').value = d.tts_instructions || '';
       el('studio-tts-language').value = d.tts_language || '';
+      el('studio-long-continue').value = d.long_continue_rounds || '';
+      el('studio-long-chunk').value = d.long_auto_chunk || '';
       setSelect('studio-stt-model', d.stt_model || 'small');
       detectStudioModels();
       el('studio-detect-models').addEventListener('click', detectStudioModels);
@@ -1607,9 +1626,14 @@ function ndCopyRestartCmd() {
           tts_language: el('studio-tts-language').value,
           stt_model: el('studio-stt-model').value,
           studio_console_url: el('studio-console-url').value,
+          long_continue_rounds: el('studio-long-continue').value,
+          long_auto_chunk: el('studio-long-chunk').value,
         }),
       });
-      if (!r2.ok) throw new Error('prefs: HTTP ' + r2.status);
+      if (!r2.ok) {
+        const e2 = await r2.json().catch(() => ({}));
+        throw new Error(e2.detail || ('prefs: HTTP ' + r2.status));
+      }
       status('✓ Saved — applied to Studio immediately', true);
     } catch (err) {
       status('⚠ ' + err.message, false);
