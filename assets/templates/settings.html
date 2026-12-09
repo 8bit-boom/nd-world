@@ -960,6 +960,7 @@ sudo docker compose -f /mnt/.ix-apps/app_configs/nd-world/versions/1.0.0/templat
 </style>
 
 <script src="/static/js/studio-setup.js?v={{ asset_v('js/studio-setup.js') }}"></script>
+<script src="/static/js/studio-ops.js?v={{ asset_v('js/studio-ops.js') }}"></script>
 <script>
 function switchSettingsTab(t) {
   document.querySelectorAll('.settings-tab').forEach(b => { b.classList.remove('active'); b.setAttribute('aria-selected', 'false'); });
@@ -1329,8 +1330,15 @@ function ndCopyRestartCmd() {
       const r = await fetch('/api/ai/unsloth/chat/load', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
       const d = await r.json().catch(() => ({}));
       if (!r.ok) throw new Error(d.detail || ('HTTP ' + r.status));
+      await clFollow(d.id);
+    } catch (e) { warnHint(st, e.message); }
+  }
+  // follow one chat-model load until it ends (also used to pick a running one up again after a reload)
+  async function clFollow(id) {
+    const st = el('cl-status');
+    try {
       for (let i = 0; i < 700; i++) {
-        const o = await (await fetch('/api/ai/unsloth/chat/op?id=' + encodeURIComponent(d.id))).json();
+        const o = await (await fetch('/api/ai/unsloth/chat/op?id=' + encodeURIComponent(id))).json();
         if (o.state === 'running') { st.textContent = '⏳ ' + o.message; await new Promise((r2) => setTimeout(r2, 3000)); continue; }
         if (o.state === 'done') { await clFacts(); renderSetup(); return; }
         throw new Error(o.message || o.state);
@@ -1460,6 +1468,17 @@ function ndCopyRestartCmd() {
       el('studio-update-btn').addEventListener('click', updateStudio);
     }).catch(() => {});
     loadCtxOverrides();
+    // an export or a model load that was still running when the page was left: follow it again
+    if (window.ndStudioOps) {
+      fetch('/api/ai/unsloth/export/op').then(r => r.ok ? r.json() : null).then(d => {
+        const op = window.ndStudioOps.running(d, 'export');
+        if (op && !exportId) { exportId = op.id; el('studio-ex-stop').style.display = ''; exportPoll(); }
+      }).catch(() => {});
+      fetch('/api/ai/unsloth/chat/op').then(r => r.ok ? r.json() : null).then(d => {
+        const op = window.ndStudioOps.running(d, 'chat_load');
+        if (op) { el('cl-card').open = true; clFollow(op.id); }
+      }).catch(() => {});
+    }
   }
 
   async function runModelCheck(kind) {

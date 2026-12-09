@@ -55,3 +55,13 @@ fn studio_connect_checklist_is_in_settings() {
     assert!(settings.contains("id=\"studio-setup\""));
     assert!(settings.contains("/static/js/studio-setup.js"));
 }
+
+#[test]
+fn studio_pages_follow_a_running_operation_after_a_reload() {
+    let root = root();
+    let env = nd_render::environment(&root.join("assets/templates"), &root.join("static"));
+    for name in ["settings.html", "audio_library.html"] {
+        env.get_template(name).unwrap_or_else(|err| panic!("{name} does not compile: {err}"));
+        assert!(read(&root, name).contains("/static/js/studio-ops.js"), "{name}");
+    }
+}

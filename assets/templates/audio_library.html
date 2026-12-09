@@ -106,6 +106,7 @@
     </div>
     <div id="sa-status" style="font-size:.78rem;color:var(--text-dim)"></div>
   </details>
+  <script src="/static/js/studio-ops.js?v={{ asset_v('js/studio-ops.js') }}"></script>
   <script>
   (function () {
     var $ = function (i) { return document.getElementById(i); }, ctx = null, opId = '';
@@ -148,6 +149,18 @@
         (d.voices || []).forEach(function (v) { var o = document.createElement('option'); o.value = v.id; o.textContent = v.name || v.display_name || v.id; $('sa-voice').appendChild(o); });
       }).catch(function () {});
     });
+    // follow one Studio audio operation until it ends (also used to pick a running one up again after a reload)
+    function follow(id) {
+      opId = id; $('sa-go').disabled = true;
+      (function poll() {
+        fetch('/api/ai/unsloth/audio/op?id=' + encodeURIComponent(opId)).then(function (r) { return r.json(); }).then(function (o) {
+          if (o.state === 'running') { $('sa-status').textContent = '⏳ ' + o.message; return setTimeout(poll, 3000); }
+          $('sa-go').disabled = false;
+          if (o.state === 'done') { $('sa-status').innerHTML = '✓ ' + o.message + ' <a href="">Reload the list</a>'; }
+          else { $('sa-status').innerHTML = '⚠ ' + hintHtml(o.message || o.state); }
+        }).catch(function () { setTimeout(poll, 4000); });
+      })();
+    }
     $('sa-go').addEventListener('click', function () {
       var w = wf(), body = { workflow: w === 'sfx' ? 'music' : w, text: $('sa-text').value, name: $('sa-name').value };
       if ($('sa-model').value) body.model = $('sa-model').value;
@@ -155,17 +168,16 @@
       if (w === 'music' || w === 'sfx') { body.mode = w === 'sfx' ? 'sfx' : 'song'; body.duration_s = Number($('sa-dur').value) || 30; if (w === 'music') body.instrumental = $('sa-inst').checked; }
       $('sa-status').textContent = '⏳ Asking Studio…'; $('sa-go').disabled = true;
       fetch('/api/ai/unsloth/audio/run', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }).then(function (r) { return r.json().then(function (d) { if (!r.ok) throw new Error(d.detail || ('HTTP ' + r.status)); return d; }); }).then(function (d) {
-        opId = d.id; (function poll() {
-          fetch('/api/ai/unsloth/audio/op?id=' + encodeURIComponent(opId)).then(function (r) { return r.json(); }).then(function (o) {
-            if (o.state === 'running') { $('sa-status').textContent = '⏳ ' + o.message; return setTimeout(poll, 3000); }
-            $('sa-go').disabled = false;
-            if (o.state === 'done') { $('sa-status').innerHTML = '✓ ' + o.message + ' <a href="">Reload the list</a>'; }
-            else { $('sa-status').innerHTML = '⚠ ' + hintHtml(o.message || o.state); }
-          }).catch(function () { setTimeout(poll, 4000); });
-        })();
+        follow(d.id);
       }).catch(function (e) { $('sa-status').innerHTML = '⚠ ' + hintHtml(e.message); $('sa-go').disabled = false; });
     });
     syncUi();
+    if (window.ndStudioOps) {
+      fetch('/api/ai/unsloth/audio/op').then(function (r) { return r.json(); }).then(function (d) {
+        var op = window.ndStudioOps.running(d, 'audio');
+        if (op) { $('sa-card').open = true; follow(op.id); }
+      }).catch(function () {});
+    }
   })();
   </script>
   {% endif %}
