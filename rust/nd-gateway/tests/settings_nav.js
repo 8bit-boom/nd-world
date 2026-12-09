@@ -24,3 +24,10 @@ test("matches needs every word", () => {
   assert.equal(core.matches("Chat model memory & context", "memory kv"), false);
   assert.equal(core.matches("Chat model memory & context", "memory context"), true);
 });
+
+test("slug makes short anchor ids", () => {
+  assert.equal(core.slug("💾 Detected hardware"), "detected-hardware");
+  assert.equal(core.slug("System & integrations"), "system-integrations");
+  assert.equal(core.slug(""), "section");
+  assert.ok(core.slug("word ".repeat(20)).length <= 40);
+});

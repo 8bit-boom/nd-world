@@ -2876,6 +2876,8 @@ body.home-night-on .home-edit-link { display: none; }
 .form-page.sp-searching .sp-head { display: block; color: var(--neon); font-size: 1.05rem; margin: 1.6rem 0 .4rem; padding-top: .6rem; border-top: 1px solid var(--border); scroll-margin-top: 7rem; }
 .form-page.sp-searching .sp-miss { display: none !important; }
 .form-page.sp-searching .settings-q-none:not([hidden]) { display: block; color: var(--text-dim); }
+.sys-jump { display:flex; flex-wrap:nowrap; gap:.35rem; overflow-x:auto; position:sticky; top:0; z-index:4; background:var(--bg); padding:.4rem 0; margin:0 0 .6rem; border-bottom:1px solid var(--border); }
+.sys-jump a { white-space:nowrap; font-size:.75rem; padding:.2rem .55rem; border:1px solid var(--border); border-radius:999px; color:var(--text-dim); text-decoration:none; }
 .sp-flash { outline: 2px solid var(--neon); outline-offset: 4px; transition: outline-color 1s; }
 
 /* ── Rules "Search first": nothing but a big search box until you type ── */

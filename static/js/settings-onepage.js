@@ -23,7 +23,12 @@
     if (onePage) return "onepage";
     return String(query || "").trim() ? "all" : "tab";
   }
-  const core = { matches, hashTarget, searchMode };
+  // a short anchor id for a heading: lowercase, runs of other characters -> "-", at most 40 characters
+  function slug(text) {
+    const t = String(text || "").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 40).replace(/-+$/, "");
+    return t || "section";
+  }
+  const core = { matches, hashTarget, searchMode, slug };
   if (typeof module !== "undefined" && module.exports) module.exports = core;
   root.settingsOnePageCore = core;
   if (typeof document === "undefined") return;
@@ -38,6 +43,23 @@
     h.className = "sp-head"; h.textContent = tab ? tab.textContent : p.id.slice(5);
     p.insertBefore(h, p.firstChild);
   });
+  // System is ten sections long: a sticky row of chips jumps to each (a click is a #hash, handled by go() below)
+  const sys = document.getElementById("pane-system");
+  if (sys) {
+    const heads = [...sys.querySelectorAll("h2:not(.sp-head)")];
+    if (heads.length > 1) {
+      const nav = document.createElement("nav");
+      nav.className = "sys-jump"; nav.setAttribute("aria-label", "Sections of System");
+      heads.forEach((h) => {
+        if (!h.id) { let id = "sys-" + slug(h.textContent), n = 2; while (document.getElementById(id)) id = "sys-" + slug(h.textContent) + "-" + n++; h.id = id; }
+        const a = document.createElement("a");
+        a.href = "#" + h.id; a.textContent = h.textContent.trim();
+        nav.appendChild(a);
+      });
+      const first = sys.querySelector(":scope > .sp-head");
+      sys.insertBefore(nav, first ? first.nextSibling : sys.firstChild);
+    }
+  }
   const one = () => page.dataset.view === "onepage";
   function filter() {
     const mode = searchMode(one(), q ? q.value : "");
