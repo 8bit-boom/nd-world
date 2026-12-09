@@ -6,7 +6,9 @@ test("quick actions are hidden from viewers without edit permission", () => {
   assert.deepEqual(qa.actions(false, false), []);
   assert.deepEqual(qa.actions(true, false).map((action) => action.id), ["new-npc", "new-note", "new-quest", "new-session", "import"]);
   const ids = qa.actions(true, true).map((action) => action.id);
-  assert.deepEqual(ids, ["new-npc", "new-note", "new-quest", "new-session", "import", "session-room"]);
+  assert.deepEqual(ids, ["new-npc", "new-note", "new-quest", "new-session", "import", "session-room",
+    "studio-settings", "studio-memory", "studio-caps", "studio-export", "background-jobs", "workbench"]);
+  qa.actions(true, true).slice(5).forEach((action) => assert.ok(action.href.startsWith("/"), action.id));
 });
 
 test("recent destinations are bounded, deduplicated and moved to the front", () => {

@@ -62,7 +62,17 @@
       { id: "new-session", label: "New session", sub: "create", href: "/sessions/new", kw: "recap" },
       { id: "import", label: "Import content", sub: "upload / import", href: "/import" }
     ];
-    if (isGm) out.push({ id: "session-room", label: "Open Session Room", sub: "active campaign", href: "/room", kw: "resume prep play" });
+    if (isGm) {
+      out.push(
+        { id: "session-room", label: "Open Session Room", sub: "active campaign", href: "/room", kw: "resume prep play" },
+        { id: "studio-settings", label: "Studio settings", sub: "settings", href: "/settings?tab=system#studio-server", kw: "unsloth ai key tts stt" },
+        { id: "studio-memory", label: "Chat model memory & context", sub: "Studio", href: "/settings?tab=system#cl-card", kw: "kv cache context vram load" },
+        { id: "studio-caps", label: "What can Studio do?", sub: "Studio", href: "/settings?tab=system#studio-caps-btn", kw: "capabilities diagnose" },
+        { id: "studio-export", label: "Export a model to GGUF", sub: "Studio", href: "/settings?tab=system#studio-export-card", kw: "gguf fine-tune checkpoint" },
+        { id: "background-jobs", label: "Background jobs", sub: "status", href: "/background-jobs", kw: "tasks progress queue" },
+        { id: "workbench", label: "World Workbench", sub: "AI", href: "/workbench", kw: "project agent sources" }
+      );
+    }
     return out;
   }
 
