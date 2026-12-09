@@ -985,6 +985,7 @@ async fn handle_inner(State(app): State<App>, req: Request<Body>) -> Response {
         // the Background Jobs page's list: Python's rows with the gateway's own tasks and in-memory jobs merged in
         if req.uri().path() == "/api/live-jobs" && req.method() == axum::http::Method::GET {
             let cfg = app.cfg.clone();
+            let (jobs_uri, jobs_headers) = (req.uri().clone(), req.headers().clone());
             let mut req = req;
             req.headers_mut().remove(axum::http::header::ACCEPT_ENCODING);
             let python = if config::python_free() {
@@ -997,7 +998,7 @@ async fn handle_inner(State(app): State<App>, req: Request<Body>) -> Response {
             } else {
                 app.proxy.forward(req, peer).await
             };
-            return ai::live_jobs_list(cfg, python).await;
+            return ai::live_jobs_list(cfg, python, jobs_uri, jobs_headers).await;
         }
         if let Some(resp) = ai::live_job_action(app.cfg.clone(), req.method().clone(), req.uri().clone(), req.headers().clone()).await {
             return resp;

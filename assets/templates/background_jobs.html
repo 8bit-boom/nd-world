@@ -10,9 +10,9 @@
 </p>
 
 <section id="live-jobs" style="display:none;margin:0 0 1.5rem">
-  <h2 style="font-size:1rem;margin:0 0 .25rem">⚙ Tasks, drafts &amp; bulk renames</h2>
+  <h2 style="font-size:1rem;margin:0 0 .25rem">⚙ Tasks, drafts, bulk renames &amp; Studio</h2>
   <p style="color:var(--text-dim);font-size:.8rem;margin:0 0 .6rem">
-    Everything else that runs on its own: the ✨ AI buttons, map and character drafts, auto-tagging, bulk renames…
+    Everything else that runs on its own: the ✨ AI buttons, map and character drafts, auto-tagging, bulk renames, and (for the GM) Studio exports, audio and model loads of the last 24 hours…
     Cancel one that is stuck or no longer needed, or ▶ Restart one that failed or was cancelled. These live in the server's
     memory (a bulk rename is saved), so a server restart clears them.
   </p>
@@ -845,7 +845,7 @@ bgRefresh();
 (function () {
   const box = document.getElementById('live-jobs');
   const list = document.getElementById('live-jobs-list');
-  const ICON = { task: '✨', memory: '🧩', rename: '🏷' };
+  const ICON = { task: '✨', memory: '🧩', rename: '🏷', studio: '🧠' };
   const LABEL = { queued: '⏳ Waiting its turn', running: '⚙ Running…', done: '✓ Done', error: '✗ Failed',
                   cancelled: '○ Cancelled', interrupted: '⏸ Interrupted' };
   let timer = null, busy = false;

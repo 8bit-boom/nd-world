@@ -5668,7 +5668,7 @@ fn lyrics_for_speech(text: &str) -> String {
 }
 
 /// `GET /api/live-jobs`: Python's answer with the gateway's tasks ("t:") and in-memory jobs ("m:") added, running first, then newest
-pub async fn live_jobs_list(cfg: std::sync::Arc<Config>, python: Response<Body>) -> Response<Body> {
+pub async fn live_jobs_list(cfg: std::sync::Arc<Config>, python: Response<Body>, uri: Uri, headers: HeaderMap) -> Response<Body> {
     let (parts, body) = python.into_parts();
     let bytes = body.collect().await.map(|c| c.to_bytes()).unwrap_or_default();
     let merged = match (parts.status.is_success(), serde_json::from_slice::<Value>(&bytes)) {
@@ -5677,6 +5677,11 @@ pub async fn live_jobs_list(cfg: std::sync::Arc<Config>, python: Response<Body>)
                 let mut rows = crate::runners::rows();
                 if let Some(db) = crate::writes::open(&cfg) {
                     rows.extend(crate::tasks::page_rows(&db));
+                    // Studio exports, audio runs and chat-model loads (the last 24 hours): GM only
+                    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
+                    if crate::layout::build(&db, &cfg, "GET", &uri, &headers, now).is_some_and(|p| p.is_gm) {
+                        rows.extend(crate::studio_export::job_rows(&cfg));
+                    }
                 }
                 rows
             }).await.unwrap_or_default();

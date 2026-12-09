@@ -70,10 +70,45 @@ pub(crate) fn set(cfg: &Config, id: &str, patch: Value) {
 pub(crate) fn seen(cfg: &Config, mut v: Value) -> Value {
     if is_running(&v) && !in_process(v["id"].as_str().unwrap_or("")) {
         v["state"] = json!("interrupted");
-        v["message"] = json!("nd-world restarted while this export was running. Studio may have finished it: check Studio's export status and the output folder before starting it again.");
+        v["message"] = json!(match v["kind"].as_str() {
+            Some("audio") => "nd-world restarted while Studio was making this audio. Start it again from the Audio page.",
+            Some("chat_load") => "nd-world restarted while Studio was loading the model. \"Show what Studio runs\" in Settings tells whether it finished.",
+            _ => "nd-world restarted while this export was running. Studio may have finished it: check Studio's export status and the output folder before starting it again.",
+        });
         persist(cfg, &v);
     }
     v
+}
+
+/// the stored operations of the last 24 hours (and any still running) as `/api/live-jobs` rows, for the Background Jobs page (read-only)
+pub(crate) fn job_rows(cfg: &Config) -> Vec<Value> {
+    let t = now();
+    let stored: Vec<(String, i64)> = db(cfg).and_then(|d| {
+        let mut st = d.prepare("SELECT json, updated_at FROM studio_ops WHERE updated_at > ?1 OR state IN ('running','loading_checkpoint','exporting') ORDER BY updated_at DESC LIMIT 20").ok()?;
+        let v: Vec<(String, i64)> = st.query_map([t - 86400], |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?))).ok()?.filter_map(Result::ok).collect();
+        Some(v)
+    }).unwrap_or_default();
+    stored.iter().filter_map(|(j, u)| serde_json::from_str::<Value>(j).ok().map(|v| (v, *u))).map(|(v, u)| (seen(cfg, v), u)).map(|(v, updated)| {
+        let status = match v["state"].as_str().unwrap_or("") {
+            "running" | "loading_checkpoint" | "exporting" => "running",
+            "done" => "done",
+            "failed" => "error",
+            "cancelled" => "cancelled",
+            "interrupted" => "interrupted",
+            _ => "error",
+        };
+        let (label, detail) = match v["kind"].as_str() {
+            Some("audio") => (format!("Studio: audio ({})", v["workflow"].as_str().unwrap_or("")), String::new()),
+            Some("chat_load") => ("Studio: load chat model".to_string(), v["model"].as_str().unwrap_or("").to_string()),
+            _ => ("Studio: export to GGUF".to_string(), v["checkpoint_path"].as_str().unwrap_or("").rsplit(['/', '\\']).find(|s| !s.is_empty()).unwrap_or("").to_string()),
+        };
+        let started = v["started_at"].as_f64().unwrap_or(0.0);
+        let end = if status == "running" { t as f64 } else { updated as f64 };
+        let msg = v["message"].as_str().unwrap_or("");
+        json!({"key": format!("s:{}", v["id"].as_str().unwrap_or("")), "source": "studio", "label": label, "detail": detail, "status": status,
+            "error": if matches!(status, "error" | "interrupted") { msg } else { "" }, "started": started, "elapsed": (end - started).max(0.0) as i64,
+            "position": 0, "progress": if status == "running" { msg } else { "" }, "can_cancel": false, "can_restart": false, "can_remove": false})
+    }).collect()
 }
 
 fn active(cfg: &Config) -> Option<String> {
