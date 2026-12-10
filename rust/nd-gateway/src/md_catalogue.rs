@@ -77,7 +77,7 @@ pub fn parse(text: &str) -> Parsed {
     let mut section = String::new();
     let mut current: Option<Entry> = None;
     let mut in_fence = false;
-    let mut flush = |cur: &mut Option<Entry>, out: &mut Parsed| {
+    let flush = |cur: &mut Option<Entry>, out: &mut Parsed| {
         if let Some(mut e) = cur.take() {
             // the rule lines and blank lines that close an entry belong to nothing
             e.body = e.body.trim().trim_end_matches("---").trim().to_string();

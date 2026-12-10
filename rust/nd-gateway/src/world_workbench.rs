@@ -669,7 +669,6 @@ pub(crate) fn apply_change_response(db: &Connection, wid: i64, pid: i64, cid: i6
             };
             if let Some(expected) = change["before"].as_object() {
                 if !expected.is_empty() && expected.get("rules_md") != old.get("rules_md") {
-                    before = old.clone();
                     return reply(
                         StatusCode::CONFLICT,
                         &json!({
@@ -754,7 +753,6 @@ pub(crate) fn apply_change_response(db: &Connection, wid: i64, pid: i64, cid: i6
                     && (expected.get("title") != old.get("title")
                         || expected.get("summary") != old.get("summary"))
                 {
-                    before = old.clone();
                     return reply(
                         StatusCode::CONFLICT,
                         &json!({
@@ -791,7 +789,6 @@ pub(crate) fn apply_change_response(db: &Connection, wid: i64, pid: i64, cid: i6
                         .iter()
                         .any(|field| expected.get(*field) != old.get(*field))
                 {
-                    before = old.clone();
                     return reply(
                         StatusCode::CONFLICT,
                         &json!({
@@ -845,7 +842,6 @@ pub(crate) fn apply_change_response(db: &Connection, wid: i64, pid: i64, cid: i6
                     .iter()
                     .any(|field| expected.get(*field) != old.get(*field));
                     if fields_changed {
-                        before = old.clone();
                         return reply(
                             StatusCode::CONFLICT,
                             &json!({"ok":false,"detail":"The target changed since this draft was staged","current":old,"draft":change}),
@@ -910,7 +906,6 @@ pub(crate) fn apply_change_response(db: &Connection, wid: i64, pid: i64, cid: i6
                     .iter()
                     .any(|field| expected.get(*field) != old.get(*field));
                     if fields_changed {
-                        before = old.clone();
                         return reply(
                             StatusCode::CONFLICT,
                             &json!({"ok":false,"detail":"The target changed since this draft was staged","current":old,"draft":change}),
@@ -961,7 +956,6 @@ pub(crate) fn apply_change_response(db: &Connection, wid: i64, pid: i64, cid: i6
                         .iter()
                         .any(|field| expected.get(*field) != old.get(*field));
                     if fields_changed {
-                        before = old.clone();
                         return reply(
                             StatusCode::CONFLICT,
                             &json!({"ok":false,"detail":"The target changed since this draft was staged","current":old,"draft":change}),
@@ -1514,7 +1508,7 @@ fn list_jobs(db: &Connection, wid: i64, pid: i64) -> Value {
             "updated_at": r.get::<_, i64>(7)?
         }))
     }).and_then(|it| Ok(it.flatten().collect::<Vec<_>>())).unwrap_or_default();
-    for mut row in rows.iter_mut() {
+    for row in rows.iter_mut() {
         if let Some(chat_id) = row["result"].get("chat_job_id").and_then(Value::as_i64) {
             if let Ok((status, result, error)) = db.query_row(
                 "SELECT status, COALESCE(result,''), COALESCE(error,'') FROM chat_jobs WHERE id=?1 AND world_id=?2",
@@ -1560,7 +1554,7 @@ fn list_media(db: &Connection, wid: i64, pid: i64) -> Value {
         })
         .and_then(|it| Ok(it.flatten().collect::<Vec<_>>()))
         .unwrap_or_default();
-    for mut row in rows.iter_mut() {
+    for row in rows.iter_mut() {
         let source_ref = row["source_ref"].as_str().unwrap_or("").to_string();
         if let Some(rest) = source_ref.strip_prefix("image-job:") {
             let image_id = rest
@@ -2200,19 +2194,19 @@ fn blocking(
             if !project_exists(&db, wid, pid) {
                 return detail(StatusCode::NOT_FOUND, "No such project in this world");
             }
-            let query = input
+            let _query = input
                 .get("query")
                 .and_then(Value::as_str)
                 .unwrap_or("")
                 .chars()
                 .take(500)
                 .collect::<String>();
-            let limit = input
+            let _limit = input
                 .get("limit")
                 .and_then(Value::as_i64)
                 .unwrap_or(20)
                 .clamp(1, 100) as usize;
-            let operation_id = input
+            let _operation_id = input
                 .get("operation_id")
                 .and_then(Value::as_str)
                 .unwrap_or("")

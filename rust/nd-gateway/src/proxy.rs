@@ -1,7 +1,7 @@
 //! Rust-only compatibility module for route refusal and file acceleration.
-use crate::{files, Config};
+use crate::Config;
 use axum::body::Body;
-use axum::http::{header, HeaderMap, HeaderValue, Method, Request, Response, StatusCode};
+use axum::http::{header, HeaderMap, Method, Request, Response, StatusCode};
 use std::net::SocketAddr;
 use std::sync::Arc;
 
@@ -79,7 +79,7 @@ impl Proxy {
         false
     }
 
-    pub async fn forward(&self, req: Request<Body>, peer: Option<SocketAddr>) -> Response<Body> {
+    pub async fn forward(&self, req: Request<Body>, _peer: Option<SocketAddr>) -> Response<Body> {
         let (mut parts, body) = req.into_parts();
         let method = parts.method.clone();
         let req_headers = parts.headers.clone();
@@ -92,22 +92,6 @@ impl Proxy {
             }
         }
         not_in_this_image(&method, parts.uri.path(), &req_headers)
-    }
-
-    async fn send_file(&self, method: &Method, req_headers: &HeaderMap, path: HeaderValue, mut headers: HeaderMap) -> Response<Body> {
-        let not_found = || Response::builder().status(StatusCode::NOT_FOUND).header(header::CONTENT_TYPE, "application/json").body(Body::from("{\"detail\":\"Not Found\"}")).unwrap();
-        let Ok(path) = path.to_str() else { return not_found() };
-        let Ok(real) = tokio::fs::canonicalize(path).await else { return not_found() };
-        let Ok(root) = tokio::fs::canonicalize(&self.cfg.accel_root).await else { return not_found() };
-        if !real.starts_with(&root) {
-            return not_found();
-        }
-        let content_type = headers.remove(header::CONTENT_TYPE).and_then(|v| v.to_str().ok().map(str::to_string));
-        for h in [header::CONTENT_LENGTH, header::ETAG, header::LAST_MODIFIED, header::ACCEPT_RANGES, header::CONTENT_RANGE] {
-            headers.remove(h);
-        }
-        let extra = files::Extra { headers: headers.into_iter().filter_map(|(k, v)| k.map(|k| (k, v))).collect(), content_type };
-        files::send(method, req_headers, &real, extra).await.unwrap_or_else(not_found)
     }
 }
 

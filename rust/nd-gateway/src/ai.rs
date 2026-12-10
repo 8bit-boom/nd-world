@@ -6009,7 +6009,7 @@ pub(crate) fn split_doc_chunks(text: &str, max: usize, limit: usize) -> Vec<Stri
     }
     let mut chunks: Vec<String> = Vec::new();
     let mut piece = String::new();
-    let mut push = |piece: &mut String, chunks: &mut Vec<String>| {
+    let push = |piece: &mut String, chunks: &mut Vec<String>| {
         let t = piece.trim();
         if !t.is_empty() { chunks.push(t.to_string()); }
         piece.clear();

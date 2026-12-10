@@ -61,7 +61,6 @@ pub fn hash_password_pub(password: &str) -> String {
 }
 
 fn hash_password(password: &str) -> String {
-    use rand::Rng;
     let salt: [u8; 16] = rand::random();
     let digest = crate::auth::pbkdf2_sha256_pub(password.as_bytes(), &salt, crate::auth::iterations_pub());
     format!("{}${}", crate::auth::hex_pub(&salt), crate::auth::hex_pub(&digest))

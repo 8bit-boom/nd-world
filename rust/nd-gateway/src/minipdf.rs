@@ -135,7 +135,6 @@ pub fn build(paras: &[Para]) -> Vec<u8> {
             if y - p.leading < M && !first_on_page {
                 pages.push(vec![]);
                 y = PH - M;
-                first_on_page = true;
             }
             y -= p.leading;
             first_on_page = false;

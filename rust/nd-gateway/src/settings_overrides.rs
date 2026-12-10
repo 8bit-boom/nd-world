@@ -2,7 +2,6 @@
 //! `settings_model_override_delete`): per-model generation-tuning overrides stored in
 //! `ollama_model_overrides_json`. `_refresh_settings_overrides` moves at the switch.
 
-use std::time::{SystemTime, UNIX_EPOCH};
 
 use axum::body::Body;
 use axum::http::{HeaderMap, Response, StatusCode, Uri};
@@ -148,7 +147,7 @@ pub async fn save_srv(cfg: std::sync::Arc<Config>, pages: std::sync::Arc<Pages>,
     }
 }
 
-pub async fn delete_srv(cfg: std::sync::Arc<Config>, pages: std::sync::Arc<Pages>, uri: Uri, headers: HeaderMap, body: bytes::Bytes)
+pub async fn delete_srv(cfg: std::sync::Arc<Config>, _pages: std::sync::Arc<Pages>, _uri: Uri, _headers: HeaderMap, body: bytes::Bytes)
     -> Option<Response<Body>> {
     let parsed = tokio::task::spawn_blocking(move || {
         let db = crate::writes::open(&cfg)?;

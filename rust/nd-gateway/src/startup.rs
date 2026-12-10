@@ -1091,7 +1091,7 @@ pub(crate) fn ensure_schematic_floors(db: &rusqlite::Connection) -> Result<bool,
 
 /// `_seed` (app/database.py): the starter rows. Every insert is guarded by a check, exactly as Python's is, so a
 /// database Python (or a previous boot) already seeded is left alone.
-fn seed(db: &rusqlite::Connection, cfg: &Config) -> Result<(), String> {
+fn seed(db: &rusqlite::Connection, _cfg: &Config) -> Result<(), String> {
     let d = data();
     // world 1
     if !row_exists(db, "worlds", "slug", "neon-dragons") {
@@ -1965,7 +1965,7 @@ fn run_backup_once(cfg: &Config, dir: &std::path::Path, keep: usize) -> Option<s
 
 /// `prune_snapshots`: keep the newest `keep` world-*.db snapshots (name-sorted, newest first)
 fn prune_snapshots(dir: &std::path::Path, prefix: &str, keep: usize) {
-    let mut snaps: Vec<std::path::PathBuf> = match std::fs::read_dir(dir) {
+    let snaps: Vec<std::path::PathBuf> = match std::fs::read_dir(dir) {
         Ok(entries) => entries
             .filter_map(|e| e.ok())
             .map(|e| e.path())

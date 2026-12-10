@@ -8,7 +8,6 @@ use axum::{
     body::Body,
     http::{HeaderMap, Response, Uri},
 };
-use rusqlite::Connection;
 use serde_json::{json, Map, Value};
 
 use crate::config::Config;

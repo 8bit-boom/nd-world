@@ -480,7 +480,7 @@ pub fn validate_create(body: &Map<String, Value>) -> Option<ValidatedCreate> {
             let to_character_id = positive_i64(body, &["to_character_id", "to_pc_id"])?.or(None);
             if from_character_id.is_none() && to_character_id.is_none() {
                 // Party/character aliases may be supplied as character_id.
-                if let Some(character_id) = character_id {
+                if let Some(_character_id) = character_id {
                     if to_gm {
                         // GM trades offer the player's character inventory.
                     } else {
@@ -901,7 +901,7 @@ pub(crate) fn character_row(db: &Connection, character_id: i64, world_id: i64) -
     }).ok()
 }
 
-fn character_group_ok(db: &Connection, pc: &Map<String, Value>, actor_group: Option<i64>) -> bool {
+fn character_group_ok(_db: &Connection, pc: &Map<String, Value>, actor_group: Option<i64>) -> bool {
     match actor_group {
         None => pc.get("group_id").and_then(Value::as_i64).is_none()
             || pc.get("group_id").is_none()
@@ -1256,7 +1256,7 @@ fn body_check_character(db: &Connection, world_id: i64, actor_group: Option<i64>
     Some(pc)
 }
 
-fn create_blocking(db: &Connection, cfg: &Config, actor: &writes::Actor,
+fn create_blocking(db: &Connection, _cfg: &Config, actor: &writes::Actor,
                    gm: bool, group: Option<i64>, kind_hint: Option<Kind>,
                    body: &[u8]) -> Option<Response<Body>> {
     let mut map = parse_object(body)?;
@@ -1948,7 +1948,7 @@ fn mutation_blocking(db: &Connection, actor: &writes::Actor, gm: bool, group: Op
         if let Some(Some(replay)) = ensure_audit_operation(db, actor.world_id, operation_id, id, kind, action, &operation_hash) {
             match replay {
                 (Replay::Reused, http_status, status) => {
-                    let mut answer = json!({
+                    let answer = json!({
                         "ok": true,
                         "replayed": true,
                         "interaction_id": id,
@@ -2192,12 +2192,12 @@ fn presence_get(db: &Connection, actor: &writes::Actor, gm: bool, group: Option<
                    FROM main.direct_interaction_presence
                    WHERE world_id = ?1".to_string();
     if !gm {
-        if let Some(g) = group {
+        if let Some(_g) = group {
             sql.push_str(" AND (group_id = ?2 OR group_id IS NULL)");
         } else {
             sql.push_str(" AND group_id IS NULL");
         }
-    } else if let Some(g) = group {
+    } else if let Some(_g) = group {
         sql.push_str(" AND group_id = ?2");
     }
     sql.push_str(" AND status != 'offline' AND datetime(last_seen_at) >= datetime('now','-300 seconds') ORDER BY last_seen_at DESC LIMIT 300");
@@ -2261,7 +2261,7 @@ fn presence_get(db: &Connection, actor: &writes::Actor, gm: bool, group: Option<
     })))
 }
 
-fn queue_get(db: &Connection, actor: &writes::Actor, gm: bool, group: Option<i64>) -> Option<Response<Body>> {
+fn queue_get(db: &Connection, actor: &writes::Actor, _gm: bool, group: Option<i64>) -> Option<Response<Body>> {
     if !actor_queue_admin(db, actor.world_id, actor.user_id) {
         return Some(detail(StatusCode::FORBIDDEN, "GM queue is GM-only"));
     }
@@ -2269,7 +2269,7 @@ fn queue_get(db: &Connection, actor: &writes::Actor, gm: bool, group: Option<i64
                           created_at, claimed_at, resolved_at
                    FROM main.direct_interaction_queue
                    WHERE world_id = ?1".to_string();
-    if let Some(g) = group {
+    if let Some(_g) = group {
         sql.push_str(" AND (group_id = ?2 OR group_id IS NULL)");
     } else {
         sql.push_str(" AND group_id IS NULL");
@@ -2342,7 +2342,7 @@ fn queue_mutation(db: &Connection, actor: &writes::Actor, gm: bool, group: Optio
     if let Some(operation_id) = &operation_id {
         if let Some(Some(replay)) = ensure_audit_operation(db, actor.world_id, operation_id, interaction_id, kind, action, &hash) {
             if let (Replay::Reused, http_status, status) = replay {
-                let mut answer = json!({
+                let answer = json!({
                     "ok": true,
                     "replayed": true,
                     "interaction_id": interaction_id,
@@ -2469,7 +2469,7 @@ fn audit_get(db: &Connection, actor: &writes::Actor, gm: bool, group: Option<i64
                 kind, action, status, http_status, result_status, created_at
          FROM main.direct_interaction_audit",
     );
-    if let Some(g) = group {
+    if let Some(_g) = group {
         sql.push_str(" WHERE world_id = ?1 AND EXISTS (
             SELECT 1 FROM main.direct_interactions d
             WHERE d.id = direct_interaction_audit.interaction_id
@@ -2578,7 +2578,7 @@ pub fn mcp_accept_trade(
     if allowed_transition(kind, status, Action::Accept) != Some(Status::Completed) {
         return Err("This trade cannot be accepted in its current state".into());
     }
-    let sender = row.get("from_user_id").and_then(Value::as_i64).unwrap_or(0);
+    let _sender = row.get("from_user_id").and_then(Value::as_i64).unwrap_or(0);
     let target = row.get("target_user_id").and_then(Value::as_i64);
     let is_target = target == Some(user_id);
     let gm_queue = row.get("gm_queue").and_then(Value::as_bool).unwrap_or(false);

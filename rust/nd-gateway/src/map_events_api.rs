@@ -164,7 +164,6 @@ fn save_flags(db: &Connection, world_id: i64, scene_id: i64, before: &BTreeMap<S
 
 struct StoredEvent {
     trigger: String,
-    script: String,
     program: ev::Program,
     revision: i64,
 }
@@ -174,8 +173,8 @@ fn load_event(db: &Connection, scene_id: i64, element_id: &str) -> Option<Stored
         "SELECT trigger, script, program_json, revision FROM main.map_events WHERE schematic_id = ?1 AND element_id = ?2",
         params![scene_id, element_id],
         |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?, r.get::<_, i64>(3)?)),
-    ).optional().ok().flatten().and_then(|(trigger, script, program, revision)| {
-        Some(StoredEvent { trigger, script, program: serde_json::from_str(&program).ok()?, revision })
+    ).optional().ok().flatten().and_then(|(trigger, _script, program, revision)| {
+        Some(StoredEvent { trigger, program: serde_json::from_str(&program).ok()?, revision })
     })
 }
 

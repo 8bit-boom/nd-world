@@ -197,8 +197,6 @@ fn py_truthy(v: Option<&Value>) -> bool {
 /// What the gate learned in the blocking part
 struct Gate {
     backend: Option<Backend>,
-    /// Studio's address as Python reports it when a key is set ("" otherwise)
-    url: String,
     saved_key: String,
     saved_url: String,
     /// the active world (0 when none)
@@ -243,9 +241,8 @@ pub async fn route(cfg: Arc<Config>, uri: Uri, headers: HeaderMap) -> Option<Res
             .query_row("SELECT llm_api_key, COALESCE(NULLIF(llm_url, ''), ollama_url) FROM app_settings ORDER BY id LIMIT 1", [], |r| Ok((r.get(0)?, r.get(1)?)))
             .ok()?;
         let backend = crate::ai::backend(&db);
-        let url = backend.as_ref().map(base_url).unwrap_or_default();
         let wid = p.world.as_ref().and_then(|w| w.get("id")).and_then(|v| v.as_i64()).unwrap_or(0);
-        Some(Gate { backend, url, saved_key: saved_key.unwrap_or_default(), saved_url: saved_url.unwrap_or_default().trim_end_matches('/').to_string(), wid })
+        Some(Gate { backend, saved_key: saved_key.unwrap_or_default(), saved_url: saved_url.unwrap_or_default().trim_end_matches('/').to_string(), wid })
     })
     .await
     .ok()??;

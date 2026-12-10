@@ -292,7 +292,7 @@ async fn fetch_url(url: &str, agent: &str, max_bytes: u64) -> Result<bytes::Byte
             let status = resp.status().as_u16();
             if matches!(status, 301 | 302 | 303 | 307 | 308) {
                 if let Some(loc) = resp.headers().get("location").and_then(|v| v.to_str().ok()) {
-                    current = crate::studio_key::resolve_location(&current, loc).map_err(|e| format!("{url}: bad redirect"))?;
+                    current = crate::studio_key::resolve_location(&current, loc).map_err(|_e| format!("{url}: bad redirect"))?;
                     let _ = http_body_util::BodyExt::collect(resp.into_body()).await;
                     continue;
                 }
@@ -410,7 +410,7 @@ async fn ensure_uv(base: &Path, kind: &'static str, job_id: i64) -> Result<PathB
     crate::runners::update(kind, job_id, |e| { e.insert("stage".into(), json!("unpacking uv")); });
     let dest = uv_binary(base);
     let unpack_dest = dest.clone();
-    let unpack = tokio::task::spawn_blocking(move || -> Result<(), String> {
+    let _unpack = tokio::task::spawn_blocking(move || -> Result<(), String> {
         let dest = unpack_dest;
         let cursor = std::io::Cursor::new(body);
         if is_zip {

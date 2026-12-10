@@ -152,7 +152,6 @@ pub struct Source {
     pub visible: bool,
 }
 
-use crate::util::truthy;
 
 /// The overview, the summary and the notes of an entity, as stored (GM text).
 pub fn sources(db: &Connection, entity: &Map<String, Value>) -> Vec<Source> {

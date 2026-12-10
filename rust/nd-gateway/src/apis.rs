@@ -32,7 +32,7 @@ pub fn get(cfg: Arc<Config>, uri: &Uri, headers: &HeaderMap) -> Option<Response<
         "/api/ai/projects" => ai_chat_projects(&cfg, uri, headers),
         path if id_between(path, "/api/ai/projects/", "/files").is_some() => ai_project_files(&cfg, uri, headers, id_between(path, "/api/ai/projects/", "/files")?),
         "/api/ai/imagegen/models/downloaded" => imagegen_downloaded(&cfg, uri, headers),
-        "/api/ai/imagegen/models/downloaded" | "/api/perf/summary" | "/api/perf/recent" => perf_empty(&cfg, uri, headers),
+        "/api/perf/summary" | "/api/perf/recent" => perf_empty(&cfg, uri, headers),
         "/api/ai/imagegen/tags/sources" | "/api/ai/imagegen/tags/status" | "/api/ai/imagegen/tags" => imagegen_tags_empty(&cfg, uri, headers),
         "/api/system/stats" => system_stats(&cfg, uri, headers),
         "/api/orgs/graph" => orgs_graph(&cfg, uri, headers),
@@ -1809,7 +1809,7 @@ fn party_export_ndc(cfg: &Config, uri: &Uri, headers: &HeaderMap, id: i64) -> Op
 
 /// `GET /characters/<id>/export.ndc` (app/routers/characters.py `character_export_ndc`): the character in the Android app's / editor's format
 /// `_pc_to_ndc_dict(pc)`: a native sheet in the Android app's / editor's format (None: something Python would read or print its own way)
-pub(crate) fn pc_ndc_doc(cfg: &Config, db: &rusqlite::Connection, pc: &Map<String, Value>) -> Option<Map<String, Value>> {
+pub(crate) fn pc_ndc_doc(cfg: &Config, _db: &rusqlite::Connection, pc: &Map<String, Value>) -> Option<Map<String, Value>> {
     let list = |k: &str| -> Option<Vec<Value>> {
         match py_json_strict(pc.get(k).and_then(|v| v.as_str()), "[]")? { Value::Array(a) => Some(a), _ => None }
     };
@@ -2775,7 +2775,7 @@ pub(crate) fn kind_download_zip(cfg: &Config, uri: &Uri, headers: &HeaderMap, ki
 /// non-GM needs the section readable AND the world's players_can_download_rules flag, and gets the
 /// text without the :::gm blocks (the page strips them; the download must not carry them around that).
 fn rules_download(cfg: &Config, uri: &Uri, headers: &HeaderMap) -> Option<Response<Body>> {
-    let (db, p) = page(cfg, uri, headers)?;
+    let (_db, p) = page(cfg, uri, headers)?;
     let Some(w) = p.world.clone() else { return Some(crate::idpages::refusal(403)) };
     if !p.is_gm {
         if !crate::pages::section_ok(&p, Some(&w), "rules")? {
@@ -2846,7 +2846,7 @@ fn pages_download(cfg: &Config, uri: &Uri, headers: &HeaderMap, id: i64) -> Opti
 
 /// `GET /worlds/{world_id}/export/templates/{template_id}.json` (app/routers/export.py): one sheet
 /// template as a json.dumps(indent=2) attachment — name, description, sheet_mode, the parsed fields.
-fn sheet_template_json(cfg: &Config, uri: &Uri, headers: &HeaderMap, wid: i64, tid: i64) -> Option<Response<Body>> {
+fn sheet_template_json(cfg: &Config, _uri: &Uri, _headers: &HeaderMap, wid: i64, tid: i64) -> Option<Response<Body>> {
     let db = crate::writes::open(cfg)?;
     let Some(w) = rows_of(&db, "SELECT * FROM worlds WHERE id = ?1", &[&wid])?.into_iter().next() else {
         return Some(crate::idpages::refusal(404));
@@ -4528,7 +4528,7 @@ fn json_download(payload: &Value, filename: &str) -> Response<Body> {
 
 /// `GET /worlds/{world_id}/export/rules.json` (app/routers/export.py `export_rules`): the world's
 /// rules as {name, rules_md}; a world with no custom rules is Python's 404 with its message.
-fn export_rules_json(cfg: &Config, uri: &Uri, headers: &HeaderMap, wid: i64) -> Option<Response<Body>> {
+fn export_rules_json(cfg: &Config, _uri: &Uri, _headers: &HeaderMap, wid: i64) -> Option<Response<Body>> {
     let db = crate::writes::open(cfg)?;
     let Some(w) = rows_of(&db, "SELECT * FROM worlds WHERE id = ?1", &[&wid])?.into_iter().next() else {
         return Some(crate::idpages::refusal(404));
@@ -4545,7 +4545,7 @@ fn export_rules_json(cfg: &Config, uri: &Uri, headers: &HeaderMap, wid: i64) -> 
 /// `GET /worlds/{world_id}/export/player-characters.json`: every pc of the world, name-ordered, as
 /// `_pc_to_export_dict` builds them — the scalar columns, then each JSON field json.loads'd (its
 /// raw text when loads raises; falsy -> [] or {} for custom_fields).
-fn export_pcs_json(cfg: &Config, uri: &Uri, headers: &HeaderMap, wid: i64) -> Option<Response<Body>> {
+fn export_pcs_json(cfg: &Config, _uri: &Uri, _headers: &HeaderMap, wid: i64) -> Option<Response<Body>> {
     use crate::importer::{PC_JSON_ALIASES, PC_SCALAR_FIELDS};
     let db = crate::writes::open(cfg)?;
     let Some(w) = rows_of(&db, "SELECT * FROM worlds WHERE id = ?1", &[&wid])?.into_iter().next() else {

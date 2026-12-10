@@ -1001,11 +1001,11 @@ fn send_direct_whisper(db: &Connection, user: User, a: &Map<String, Value>) -> T
     if target == Some(user.id) {
         return Err("You cannot send a direct interaction to yourself".into());
     }
-    let allow_queued = a
+    let _allow_queued = a
         .get("allow_queued")
         .and_then(Value::as_bool)
         .unwrap_or(false);
-    let gm_available = to_gm && (user.gm || crate::direct_interactions::gm_present(db, wid, None));
+    let _gm_available = to_gm && (user.gm || crate::direct_interactions::gm_present(db, wid, None));
     let text = match a.get("text").and_then(Value::as_str) {
         Some(t) => t.trim(),
         None => return Err("text is required".into()),

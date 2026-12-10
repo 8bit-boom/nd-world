@@ -2619,7 +2619,7 @@ fn party_edit(c: &mut Ctx, ids: &[i64]) -> Option<Response<Body>> {
             cols.push(("name", s(if name.is_empty() { &old } else { &name })));
             // [int(v) for v in getlist(...)] — int()'s whitespace / sign; junk is the
             // 400 "Member ids must be numbers"
-            let mut member_ids = |name: &str| -> Result<Vec<i64>, Response<Body>> {
+            let member_ids = |name: &str| -> Result<Vec<i64>, Response<Body>> {
                 let mut out = vec![];
                 for v in f.all(name) {
                     match py_int_str(v) {
@@ -2635,7 +2635,7 @@ fn party_edit(c: &mut Ctx, ids: &[i64]) -> Option<Response<Body>> {
                 Ok(out)
             };
             let pcs = match member_ids("member_pc_ids") { Ok(v) => v, Err(r) => return Some(r) };
-            let mut ents = match member_ids("member_entity_ids") { Ok(v) => v, Err(r) => return Some(r) };
+            let ents = match member_ids("member_entity_ids") { Ok(v) => v, Err(r) => return Some(r) };
             let in_world = |table: &str, id: i64| -> bool {
                 c.db.query_row(&format!("SELECT world_id FROM {table} WHERE id = ?1"), [id], |r| r.get::<_, Option<i64>>(0)).ok().flatten() == Some(world)
             };
@@ -14106,7 +14106,7 @@ fn sc_elements(c: &mut Ctx, slug: &str) -> Option<Response<Body>> {
     let sid = sc.get("id")?.as_i64()?;
     let wid = sc.get("world_id")?.as_i64()?;
     if let Some(cs_id) = sc.get("combat_session_id").and_then(|v| v.as_i64()).filter(|id| *id != 0) {
-        if let Some(mut cs) = row(&c.db, "SELECT * FROM combat_sessions WHERE id = ?1", cs_id) {
+        if let Some(cs) = row(&c.db, "SELECT * FROM combat_sessions WHERE id = ?1", cs_id) {
             let Value::Array(elements) = serde_json::from_str::<Value>(&text).ok()? else { return None };
             let (changed, combat_text) = scene_sync_tokens_to_combat(c, &sc, &elements, &cs)?;
             if changed {
@@ -14200,22 +14200,6 @@ fn cond_list(m: &Map<String, Value>) -> Option<Value> {
 
 fn scene_rev(sc: &Map<String, Value>) -> i64 {
     sc.get("scene_rev").and_then(|v| v.as_i64()).unwrap_or(0)
-}
-
-fn exact_rev(body: &Map<String, Value>, keys: &[&str]) -> Option<Option<i64>> {
-    let mut found = None;
-    for key in keys {
-        if let Some(v) = body.get(*key) {
-            found = Some(v);
-            break;
-        }
-    }
-    match found {
-        None => Some(None),
-        Some(Value::Number(n)) if n.is_i64() => Some(n.as_i64()),
-        Some(Value::Bool(_)) => None,
-        _ => None,
-    }
 }
 
 fn stale_scene_response(sc: &Map<String, Value>, cs: Option<&Map<String, Value>>,
@@ -15563,7 +15547,7 @@ fn sc_sync_element_visibility(c: &Ctx, sc: &Map<String, Value>, element: &Map<St
     let wid = sc.get("world_id")?.as_i64()?;
     let cid = element.get("combatant_id").and_then(|v| v.as_str())?.to_string();
     let cs_id = sc.get("combat_session_id").and_then(|v| v.as_i64()).filter(|id| *id != 0)?;
-    let mut combat = row(&c.db, "SELECT * FROM combat_sessions WHERE id = ?1", cs_id)?;
+    let combat = row(&c.db, "SELECT * FROM combat_sessions WHERE id = ?1", cs_id)?;
     let mut combatants = obj_list(combat.get("combatants_json"))?;
     let mut counts = std::collections::HashMap::<String, usize>::new();
     for combatant in &combatants {
@@ -15882,7 +15866,7 @@ fn sc_drop_item(c: &mut Ctx, slug: &str) -> Option<Response<Body>> {
         let raw = pc.get("equipment_json").and_then(|v| v.as_str()).filter(|value| !value.is_empty()).unwrap_or("[]");
         let Value::Array(mut equipment) = canonical_json(&raw)? else { return None };
         let mut found = false;
-        let mut name_match = requested_name.clone();
+        let name_match = requested_name.clone();
         let mut match_index = None;
         for (index, item) in equipment.iter().enumerate() {
             let item_name = item.get("name").and_then(|v| v.as_str()).unwrap_or("");
@@ -15984,7 +15968,6 @@ fn sc_merge_item(pc: &Map<String, Value>, name: &str, qty: i64) -> Option<String
         let n = match it.get("name") {
             None | Some(Value::Null) => String::new(),
             Some(Value::String(t)) => strip(t).to_lowercase(),
-            Some(Value::String(t)) if t.is_empty() => String::new(),
             _ => return None,
         };
         if n == want {
@@ -16437,7 +16420,6 @@ fn sc_buy(c: &mut Ctx, slug: &str) -> Option<Response<Body>> {
             Ok(Some(f)) if f.is_finite() => f,
             Ok(Some(_)) => return None,
         },
-        Some(_) => return None,
     };
     if price < 0.0 {
         return Some(bad400("Price must not be negative"));
@@ -19188,7 +19170,7 @@ fn attach_audio_job_plan(c: &mut Ctx, src: AttachSource) -> Option<i64> {
         }
         AttachSource::Chunks => {
             let f = c.form()?;
-            let upload_id = f.get("upload_id")?.clone();
+            let upload_id = f.get("upload_id")?;
             let total = crate::form::py_int(f.get("total_chunks")?)?;
             let cap = attach_audio_cap(c)?;
             let dir = uploads.join("ai_attachments").join("_chunks").join(upload_id);
@@ -19766,7 +19748,6 @@ fn prop_cells(b: &Map<String, Value>, k: &str, fallback: f64) -> Option<f64> {
             Ok(None) => return Some(fallback),
             Ok(Some(f)) => f,
         },
-        _ => return Some(fallback),
     };
     if !v.is_finite() {
         return Some(fallback);
