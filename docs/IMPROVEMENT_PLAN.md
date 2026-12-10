@@ -414,7 +414,7 @@ Status: done e44a4f05
 * the source contains `if (!w)`.
 
 **Done when.** `cargo test --release -p nd-render --test handouts_print` passes.
-Status:
+Status: done c61c5c02
 
 ### P1-13 Remove unreferenced functions (S)
 **Problem.** These private functions have no callers anywhere in `rust/` (checked with `grep -rnw`):
