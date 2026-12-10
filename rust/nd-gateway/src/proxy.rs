@@ -1,29 +1,16 @@
 //! Rust-only compatibility module for route refusal and file acceleration.
 use crate::{files, Config};
 use axum::body::Body;
-use axum::http::{header, HeaderMap, HeaderName, HeaderValue, Method, Request, Response, StatusCode};
+use axum::http::{header, HeaderMap, HeaderValue, Method, Request, Response, StatusCode};
 use std::net::SocketAddr;
 use std::sync::Arc;
 
-const HOP: [&str; 9] = ["connection", "keep-alive", "proxy-authenticate", "proxy-authorization", "proxy-connection", "te", "trailer", "transfer-encoding", "upgrade"];
 pub const ACCEL: &str = "x-nd-accel";
 pub const ACCEL_PATH: &str = "x-nd-accel-path";
 
 #[derive(Clone)]
 pub struct Proxy {
     cfg: Arc<Config>,
-}
-
-fn starting_page() -> Response<Body> {
-    Response::builder()
-        .status(StatusCode::BAD_GATEWAY)
-        .header(header::CONTENT_TYPE, "text/html; charset=utf-8")
-        .header(header::RETRY_AFTER, "2")
-        .header(header::CACHE_CONTROL, "no-store")
-        .body(Body::from("<!doctype html><meta charset=utf-8><meta http-equiv=refresh content=3><title>Starting</title>\
-            <body style=\"font-family:sans-serif;background:#111;color:#ddd;padding:2rem\"><h1>nd-world is starting</h1>\
-            <p>The application is not answering yet. This page tries again by itself.</p>"))
-        .unwrap()
 }
 
 /// The answer for a request only the Python app can serve, when there is none (`ND_PYTHON_FREE=1`): 501 with the reason, in JSON for the API and a page otherwise
@@ -121,35 +108,6 @@ impl Proxy {
         }
         let extra = files::Extra { headers: headers.into_iter().filter_map(|(k, v)| k.map(|k| (k, v))).collect(), content_type };
         files::send(method, req_headers, &real, extra).await.unwrap_or_else(not_found)
-    }
-}
-
-fn scrub_request(h: &mut HeaderMap, cfg: &Config, peer: Option<SocketAddr>) {
-    for name in HOP {
-        h.remove(name);
-    }
-    h.remove(header::HOST);
-    // a client can never claim to be the gateway
-    h.remove(ACCEL);
-    h.remove(ACCEL_PATH);
-    // the address Python sees as the client is the gateway's peer, appended to whatever chain a trusted proxy in front sent
-    let chain = h.get("x-forwarded-for").and_then(|v| v.to_str().ok()).map(str::to_string);
-    h.remove("x-forwarded-for");
-    if let Some(p) = peer {
-        let v = match chain {
-            Some(c) if cfg.trust_proxy => format!("{c}, {}", p.ip()),
-            _ => p.ip().to_string(),
-        };
-        if let Ok(v) = HeaderValue::from_str(&v) {
-            h.insert("x-forwarded-for", v);
-        }
-    }
-    if !cfg.trust_proxy {
-        h.remove("x-forwarded-proto");
-        h.remove("x-forwarded-host");
-        h.remove("x-forwarded-port");
-        h.remove("forwarded");
-        h.remove("x-real-ip");
     }
 }
 

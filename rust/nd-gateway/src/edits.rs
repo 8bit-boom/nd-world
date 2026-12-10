@@ -2866,16 +2866,6 @@ fn sha1_hex(text: &str) -> String {
     digest.iter().map(|b| format!("{b:02x}")).collect::<String>().chars().take(8).collect()
 }
 
-/// `_loot_int` for a JSON int (strings, floats and bools are int()'s: Python's; out of range is the 400: Python's)
-fn loot_int(b: &Map<String, Value>, key: &str, default: Option<i64>, lo: Option<i64>, hi: Option<i64>) -> Option<i64> {
-    let v = match b.get(key) {
-        None => default?,
-        Some(Value::Number(n)) => n.as_i64()?,
-        _ => return None,
-    };
-    (lo.map_or(true, |l| v >= l) && hi.map_or(true, |h| v <= h)).then_some(v)
-}
-
 /// `_loot_int` with its refusals: Ok(value), Err(Some(400)), Err(None) to decline (a string or float int() reads: Python's)
 fn loot_int_r(b: &Map<String, Value>, key: &str, default: Option<Value>, lo: Option<i64>, hi: Option<i64>) -> Result<i64, Option<Response<Body>>> {
     let bad = |m: String| Err(Some(crate::ai_more::detail(StatusCode::BAD_REQUEST, m)));
@@ -13622,14 +13612,6 @@ fn bad400(m: &str) -> Response<Body> {
     crate::ai_more::detail(StatusCode::BAD_REQUEST, m.to_string())
 }
 
-fn sc_for_edit(c: &Ctx, slug: &str) -> Option<Map<String, Value>> {
-    let sc = c.db.query_row("SELECT * FROM schematics WHERE slug = ?1 LIMIT 1", [slug], |r| crate::layout::row_map(r)).ok()?;
-    if sc.get("world_id")?.as_i64() != c.world_id() || (py_truthy(sc.get("is_html")) && py_truthy(sc.get("html_file"))) {
-        return None;
-    }
-    c.can_edit_section("maps")?.then_some(sc)
-}
-
 fn schematic_floor_group(db: &Connection, schematic_id: i64) -> Option<String> {
     db.query_row(
         "SELECT group_id FROM schematic_floors WHERE schematic_id = ?1",
@@ -14364,14 +14346,6 @@ fn scene_sync_tokens_to_combat(_c: &Ctx, sc: &Map<String, Value>, elements: &[Va
     }
     let text = nd_render::py_dumps(&Value::Array(combatants.into_iter().map(Value::Object).collect()));
     Some((changed, text))
-}
-
-/// The linked fight of a schematic the viewer manages
-fn sc_linked(c: &Ctx, slug: &str) -> Option<(Map<String, Value>, Map<String, Value>)> {
-    let sc = sc_for_manager(c, slug)?;
-    let cs_id = sc.get("combat_session_id").and_then(|v| v.as_i64()).filter(|i| *i != 0)?;
-    let cs = row(&c.db, "SELECT * FROM combat_sessions WHERE id = ?1", cs_id)?;
-    Some((sc, cs))
 }
 
 /// `schematic_pull_combat`: a token for every combatant (matched by its combatant_id), refreshed or added
