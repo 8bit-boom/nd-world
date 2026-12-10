@@ -647,7 +647,7 @@ Status: done e60a1108 (tests: rank unit tests, term_tests, retrieval_quality, wo
 * Run `tests/world_workbench.rs`.
 
 **Done when.** Green, with recall up by at least 3.
-Status:
+Status: done 3cd07ac3 (tests: retrieval_quality, world_workbench). Workbench recall 12/15 -> 15/15 (+3, the tail questions). Limit: sources added by hand still keep full_text capped at 12,000 characters when they are stored (full_text_for), so only the world groups gain the deeper search; raising that cap is a separate decision.
 
 ### P3-04 One source-text refresh helper, and chunk rows that follow it (S)
 **Problem.**
