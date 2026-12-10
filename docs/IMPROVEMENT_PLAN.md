@@ -464,7 +464,7 @@ P2-03's backup assertion depends on P2-01, so add that one assertion when you do
 5. A player gets 403 on both routes (use `add_user` + `login`).
 
 **Done when.** The test passes.
-Status:
+Status: done 56f38f29 (tests: backups; the P2-03 backup assertion is in disk_guard). prune_snapshots now sorts a same-second '-1' copy after the plain one, so the newest are kept.
 
 ### P2-02 A snapshot before every upgrade's schema heal; old safety copies pruned (M)
 **Problem.**
