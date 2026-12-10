@@ -910,7 +910,7 @@ Status:
 **Test.** Build plus `tests/page_crawl.rs` after each commit.
 
 **Done when.** The library builds with 0 warnings, or Status lists the ones left with a reason.
-Status:
+Status: done 3e779372
 
 ### P5-08 Fix docs that contradict the code (S)
 **Problem.**
