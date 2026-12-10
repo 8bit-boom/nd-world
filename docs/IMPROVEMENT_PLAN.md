@@ -123,7 +123,7 @@ Do **not** migrate existing tests in this item.
 * `GET /` as the player gives 200, and the body contains `index_player` content (assert `status == 200` and the body is non-empty).
 
 **Done when.** `cargo test --release -p nd-gateway --test harness_smoke` passes.
-Status:
+Status: done 8195dd33
 
 ### P1-02 "Hero banner on every page" no longer breaks the world (S)
 **Problem.** `layout.rs` ~138:
