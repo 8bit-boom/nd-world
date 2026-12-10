@@ -18,6 +18,12 @@ async fn main() {
         println!("nd-gateway {}", env!("CARGO_PKG_VERSION"));
         return;
     }
+    if std::env::args().any(|a| a == "--healthcheck") {
+        // for a container with no curl: GET /health on the local port, exit 0 on a 200
+        let listen = std::env::var("ND_GATEWAY_LISTEN").ok().filter(|v| !v.trim().is_empty()).unwrap_or_else(|| "0.0.0.0:8000".into());
+        let port = listen.rsplit(':').next().and_then(|p| p.trim().parse::<u16>().ok()).unwrap_or(8000);
+        std::process::exit(if healthcheck(port) { 0 } else { 1 });
+    }
     #[cfg(feature = "dhat-heap")]
     if let Some(secs) = std::env::var("ND_DHAT_SECS").ok().and_then(|s| s.parse::<u64>().ok()) {
         let prof = dhat::Profiler::new_heap();
@@ -93,4 +99,19 @@ async fn shutdown_signal() {
     let mut term = signal(SignalKind::terminate()).expect("signal");
     let mut int = signal(SignalKind::interrupt()).expect("signal");
     tokio::select! { _ = term.recv() => {}, _ = int.recv() => {} }
+}
+
+fn healthcheck(port: u16) -> bool {
+    use std::io::{Read, Write};
+    let addr = SocketAddr::from(([127, 0, 0, 1], port));
+    let Ok(mut s) = std::net::TcpStream::connect_timeout(&addr, Duration::from_secs(3)) else { return false };
+    let _ = s.set_read_timeout(Some(Duration::from_secs(3)));
+    let _ = s.set_write_timeout(Some(Duration::from_secs(3)));
+    if s.write_all(b"GET /health HTTP/1.0\r\nHost: localhost\r\n\r\n").is_err() {
+        return false;
+    }
+    let mut buf = Vec::new();
+    let _ = s.read_to_end(&mut buf);
+    let text = String::from_utf8_lossy(&buf);
+    text.lines().next().map_or(false, |l| l.contains(" 200 "))
 }

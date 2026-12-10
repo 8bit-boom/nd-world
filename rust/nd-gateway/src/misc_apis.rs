@@ -143,7 +143,20 @@ pub fn handle(cfg: &Config, method: &Method, uri: &Uri, headers: &HeaderMap, bod
         let build = std::env::var("ND_BUILD").unwrap_or_default();
         let build: String = nd_render::text::py_strip(&build).chars().take(7).collect();
         let mode = nd_render::build_info().get_attr("mode").ok().and_then(|m| m.as_str().map(str::to_string)).unwrap_or_else(|| "python".into());
-        return crate::edits::json_response(&json!({"status": "ok", "build": if build.is_empty() { "dev".to_string() } else { build }, "mode": mode}));
+        let db_ok = crate::writes::open(cfg).map_or(false, |db| db.query_row("SELECT 1", [], |r| r.get::<_, i64>(0)).map_or(false, |v| v == 1));
+        let free_mb = cfg.db_path.parent().and_then(|d| crate::disk::free_bytes(d)).map(|b| b / (1024 * 1024));
+        let body = json!({
+            "status": if db_ok { "ok" } else { "degraded" },
+            "build": if build.is_empty() { "dev".to_string() } else { build },
+            "mode": mode,
+            "db": if db_ok { "ok" } else { "error" },
+            "disk_free_mb": free_mb,
+        });
+        let mut resp = crate::edits::json_response(&body)?;
+        if !db_ok {
+            *resp.status_mut() = axum::http::StatusCode::SERVICE_UNAVAILABLE;
+        }
+        return Some(resp);
     }
     if path == "/api/ai/world-summary" {
         return world_summary(cfg, uri, headers);
