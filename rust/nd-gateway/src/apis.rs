@@ -3212,7 +3212,7 @@ fn backups_list(cfg: &Config, uri: &Uri, headers: &HeaderMap) -> Option<Response
     }
     out.sort_by(|a, b| b.0.cmp(&a.0));
     let list: Vec<Value> = out.into_iter().map(|(n, size, at)| json!({"name": n, "size_bytes": size, "created_at": at})).collect();
-    crate::edits::json_response(&json!({"backups": list}))
+    crate::edits::json_response(&json!({"backups": list, "last_run": crate::startup::last_backup()}))
 }
 
 /// `GET /admin/diagnostics/events`: events.log from the diagnostics folder (ND_DIAG_DIR, else beside the database) as plain text. GM only.

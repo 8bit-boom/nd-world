@@ -1804,7 +1804,9 @@ pub fn backups(cfg: &Config) {
         // wait-first: the DB was fine a moment ago; the first snapshot matters after a full interval of use
         std::thread::sleep(std::time::Duration::from_secs(interval));
         loop {
-            let _ = run_backup_once(&cfg, &dir, keep);
+            if run_backup_once(&cfg, &dir, keep).is_none() {
+                eprintln!("nd-gateway: the scheduled database snapshot did not complete (see the line above)");
+            }
             std::thread::sleep(std::time::Duration::from_secs(interval));
         }
     });
@@ -1814,6 +1816,57 @@ pub fn backups(cfg: &Config) {
 /// a -2 suffix), then prune to the newest `keep`
 pub fn backup_now(cfg: &Config, dir: &std::path::Path, keep: usize) -> Option<std::path::PathBuf> {
     run_backup_once(cfg, dir, keep)
+}
+
+static LAST_BACKUP: std::sync::Mutex<Option<Value>> = std::sync::Mutex::new(None);
+
+fn unix_now() -> u64 {
+    SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0)
+}
+
+/// Remember the outcome of the latest scheduled or manual snapshot: in memory, and in `<dir>/last-run.json` so it survives a restart.
+fn record_backup(dir: &std::path::Path, ok: bool, name: Option<&str>, error: Option<&str>) {
+    let v = json!({"at": unix_now(), "ok": ok, "name": name, "error": error});
+    if let Ok(mut g) = LAST_BACKUP.lock() {
+        *g = Some(v.clone());
+    }
+    let _ = std::fs::write(dir.join("last-run.json"), v.to_string());
+}
+
+/// The outcome of the latest snapshot (this process, else the `last-run.json` an earlier one left in ND_BACKUP_DIR)
+pub fn last_backup() -> Option<Value> {
+    if let Some(v) = LAST_BACKUP.lock().ok().and_then(|g| g.clone()) {
+        return Some(v);
+    }
+    let dir = std::env::var("ND_BACKUP_DIR").ok().filter(|d| !d.trim().is_empty())?;
+    let text = std::fs::read_to_string(std::path::Path::new(dir.trim()).join("last-run.json")).ok()?;
+    serde_json::from_str(&text).ok()
+}
+
+/// `VACUUM INTO` a snapshot at `dest` and check it with `PRAGMA quick_check`; a snapshot that fails the check is deleted.
+pub(crate) fn verified_snapshot(db_path: &std::path::Path, dest: &std::path::Path) -> Result<u64, String> {
+    let raw = rusqlite::Connection::open(db_path).map_err(|e| format!("cannot open the database: {e}"))?;
+    let _ = raw.busy_timeout(std::time::Duration::from_secs(30));
+    let result = raw.execute("VACUUM INTO ?1", [dest.to_string_lossy().to_string()]);
+    let _ = raw.close();
+    if let Err(e) = result {
+        let _ = std::fs::remove_file(dest);
+        return Err(format!("VACUUM INTO failed: {e}"));
+    }
+    let check = rusqlite::Connection::open_with_flags(dest, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)
+        .map_err(|e| e.to_string())
+        .and_then(|c| c.query_row("PRAGMA quick_check", [], |r| r.get::<_, String>(0)).map_err(|e| e.to_string()));
+    match check {
+        Ok(r) if r == "ok" => Ok(std::fs::metadata(dest).map(|m| m.len()).unwrap_or(0)),
+        Ok(r) => {
+            let _ = std::fs::remove_file(dest);
+            Err(format!("the snapshot failed its integrity check: {r}"))
+        }
+        Err(e) => {
+            let _ = std::fs::remove_file(dest);
+            Err(format!("the snapshot could not be checked: {e}"))
+        }
+    }
 }
 
 fn run_backup_once(cfg: &Config, dir: &std::path::Path, keep: usize) -> Option<std::path::PathBuf> {
@@ -1835,19 +1888,29 @@ fn run_backup_once(cfg: &Config, dir: &std::path::Path, keep: usize) -> Option<s
         n += 1;
     }
     if !crate::disk::snapshot_fits(&cfg.db_path, dir) {
-        eprintln!("nd-gateway: database snapshot skipped: not enough free disk space (ND_MIN_FREE_MB={})", crate::disk::reserve_bytes() / (1024 * 1024));
+        let msg = format!("not enough free disk space (ND_MIN_FREE_MB={})", crate::disk::reserve_bytes() / (1024 * 1024));
+        eprintln!("nd-gateway: database snapshot skipped: {msg}");
+        record_backup(dir, false, None, Some(&msg));
         return None;
     }
-    let raw = rusqlite::Connection::open(&cfg.db_path).ok()?;
-    let result = raw.execute("VACUUM INTO ?1", [candidate.to_string_lossy().to_string()]);
-    let _ = raw.close();
-    result.ok()?;
-    prune_snapshots(dir, keep);
+    let name = candidate.file_name()?.to_string_lossy().to_string();
+    match verified_snapshot(&cfg.db_path, &candidate) {
+        Ok(size) => {
+            eprintln!("nd-gateway: database snapshot {name} ({size} bytes)");
+            record_backup(dir, true, Some(&name), None);
+        }
+        Err(e) => {
+            eprintln!("nd-gateway: database snapshot failed: {e}");
+            record_backup(dir, false, Some(&name), Some(&e));
+            return None;
+        }
+    }
+    prune_snapshots(dir, "world-", keep);
     Some(candidate)
 }
 
 /// `prune_snapshots`: keep the newest `keep` world-*.db snapshots (name-sorted, newest first)
-fn prune_snapshots(dir: &std::path::Path, keep: usize) {
+fn prune_snapshots(dir: &std::path::Path, prefix: &str, keep: usize) {
     let mut snaps: Vec<std::path::PathBuf> = match std::fs::read_dir(dir) {
         Ok(entries) => entries
             .filter_map(|e| e.ok())
@@ -1856,7 +1919,7 @@ fn prune_snapshots(dir: &std::path::Path, keep: usize) {
                 p.is_file()
                     && p.file_name()
                         .and_then(|n| n.to_str())
-                        .map_or(false, |n| n.starts_with("world-") && n.ends_with(".db"))
+                        .map_or(false, |n| n.starts_with(prefix) && n.ends_with(".db"))
             })
             .collect(),
         Err(_) => return,
@@ -1865,7 +1928,8 @@ fn prune_snapshots(dir: &std::path::Path, keep: usize) {
         .iter()
         .filter_map(|p| p.file_name().and_then(|n| n.to_str()).map(str::to_string))
         .collect();
-    names.sort();
+    // compare without ".db", so a same-second "-1" copy sorts after the plain one
+    names.sort_by(|a, b| a.trim_end_matches(".db").cmp(b.trim_end_matches(".db")));
     names.reverse();
     for name in names.iter().skip(keep.max(0)) {
         let _ = std::fs::remove_file(dir.join(name));
