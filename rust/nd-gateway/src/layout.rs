@@ -135,9 +135,6 @@ pub fn build(db: &Connection, cfg: &Config, method: &str, uri: &Uri, headers: &H
     }
     let is_assistant = matches!(active_role.as_deref(), Some("assistant") | Some("owner"));
     let role = if is_gm { None } else { Some(if is_assistant { "assistant" } else { "player" }.to_string()) };
-    if world.as_ref().map_or(false, |w| w.get("hero_style").and_then(|v| v.as_str()) == Some("everywhere")) {
-        return None; // _hero.html is not ported yet
-    }
 
     // app settings: the nav flags and the hover-preview settings (database.get_app_settings_flags_cached)
     let s = app_settings_row_pub(db)?;
