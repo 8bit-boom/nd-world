@@ -18,6 +18,7 @@ use crate::direct_interactions as di;
 use crate::writes;
 
 mod agent;
+mod rank;
 pub(crate) mod think;
 mod web;
 
@@ -1685,42 +1686,18 @@ fn is_unspaced(c: char) -> bool {
 /// Chinese / Japanese / Korean (no spaces between words) becomes overlapping character pairs, so "光る石を運ぶ" finds "光る石".
 fn query_terms(query: &str) -> Vec<String> {
     let mut out: Vec<String> = Vec::new();
-    let mut push = |w: String| {
-        if !out.iter().any(|x| *x == w) {
+    for (u, cjk) in rank::units(query) {
+        let w = if cjk {
+            u
+        } else {
+            // the same stopword list as chat retrieval; the word is stemmed like the passages' tokens
+            if u.chars().count() < 2 || crate::retrieval::is_stopword(&u) {
+                continue;
+            }
+            crate::retrieval::stem(&u)
+        };
+        if !out.contains(&w) {
             out.push(w);
-        }
-    };
-    for w in query.to_lowercase().split(|c: char| !c.is_alphanumeric() && c != '\'' && c != '-') {
-        let w = w.trim_matches(|c: char| c == '\'' || c == '-');
-        if w.is_empty() {
-            continue;
-        }
-        // split the word into runs of unspaced-script characters and everything else
-        let chars: Vec<char> = w.chars().collect();
-        let mut i = 0;
-        while i < chars.len() {
-            let cjk = is_unspaced(chars[i]);
-            let mut j = i;
-            while j < chars.len() && is_unspaced(chars[j]) == cjk {
-                j += 1;
-            }
-            let run: Vec<char> = chars[i..j].to_vec();
-            if cjk {
-                if run.len() == 1 {
-                    push(run[0].to_string());
-                } else {
-                    for pair in run.windows(2) {
-                        push(pair.iter().collect());
-                    }
-                }
-            } else {
-                let word: String = run.iter().collect();
-                const STOP: [&str; 34] = ["the", "an", "is", "of", "to", "and", "or", "in", "on", "at", "who", "what", "where", "when", "how", "why", "do", "does", "did", "are", "was", "were", "for", "with", "about", "tell", "me", "it", "its", "this", "that", "there", "his", "her"];
-                if word.chars().count() >= 2 && !STOP.contains(&word.as_str()) {
-                    push(word);
-                }
-            }
-            i = j;
         }
     }
     out
@@ -1799,6 +1776,9 @@ fn evidence_page(db: &Connection, wid: i64, pid: i64, query: &str, limit: usize,
     let now = now_secs();
     type Cand = (i64, i64, String, String, String, Vec<(usize, String, i64)>);
     let mut candidates: Vec<Cand> = Vec::new();
+    // a source (or world item) whose pieces are scored together once every candidate piece of this question is known (BM25 needs the whole set)
+    struct Pending { base: i64, sid: i64, title: String, kind: String, reference: String, title_tokens: Vec<String>, pieces: Vec<(usize, String, Vec<String>)> }
+    let mut pending: Vec<Pending> = Vec::new();
     // the built-in world groups switched on, and the (kind, ref) of the sources added by hand (those are not searched twice)
     let groups_on: Vec<String> = rows.iter().filter(|r| r.1 != 0 && r.4 == "world").map(|r| r.5.clone()).collect();
     let explicit: std::collections::HashSet<(String, String)> = rows.iter().filter(|r| r.1 != 0 && r.4 != "world").map(|r| (r.4.clone(), r.5.clone())).collect();
@@ -1821,35 +1801,14 @@ fn evidence_page(db: &Connection, wid: i64, pid: i64, query: &str, limit: usize,
                     params![wid, pid, sid, index as i64, piece, *start as i64, end as i64, content_hash(piece), now]);
             }
         }
-        let title_lower = title.to_lowercase();
-        let title_hits = terms.iter().filter(|t| title_lower.contains(t.as_str())).count() as i64;
-        let scored: Vec<(usize, String, i64)> = pieces
-            .into_iter()
-            .map(|(start, piece)| {
-                let lower = piece.to_lowercase();
-                let s: i64 = terms.iter().map(|t| lower.matches(t.as_str()).count().min(3) as i64 * 10).sum();
-                (start, piece, s)
-            })
-            .collect();
         if terms.is_empty() {
             // no question words: each source's opening stands in
-            candidates.push((pinned * 15 + 1, sid, title, kind, reference, scored.into_iter().take(1).collect()));
+            candidates.push((pinned * 15 + 1, sid, title, kind, reference, pieces.into_iter().take(1).map(|(s, p)| (s, p, 0)).collect()));
             continue;
         }
-        let best = scored.iter().map(|p| p.2).max().unwrap_or(0);
-        let score = pinned * 15 + best + title_hits * 15;
-        if score <= 0 {
-            continue;
-        }
-        // the best two matching pieces, back in reading order; a pinned or title-matched source with no matching piece still shows its opening
-        let mut ranked = scored.clone();
-        ranked.sort_by(|a, b| b.2.cmp(&a.2).then(a.0.cmp(&b.0)));
-        let mut top: Vec<(usize, String, i64)> = ranked.into_iter().filter(|p| p.2 > 0).take(per_source).collect();
-        if top.is_empty() {
-            top = scored.into_iter().take(1).collect();
-        }
-        top.sort_by_key(|p| p.0);
-        candidates.push((score, sid, title, kind, reference, top));
+        let title_tokens = rank::tokens(&title);
+        let pieces = pieces.into_iter().map(|(start, piece)| { let tk = rank::tokens(&piece); (start, piece, tk) }).collect();
+        pending.push(Pending { base: pinned * 15, sid, title, kind, reference, title_tokens, pieces });
     }
     // the whole world, ranked by passage like any source (only when the question has words: with none there is nothing to rank by)
     if !terms.is_empty() {
@@ -1858,34 +1817,38 @@ fn evidence_page(db: &Connection, wid: i64, pid: i64, query: &str, limit: usize,
                 if explicit.contains(&(kind.to_string(), id.clone())) {
                     continue;
                 }
+                // a cheap pre-check before tokenizing: every token that matches a term contains it as text
                 let lower = text.to_lowercase();
                 let title_lower = title.to_lowercase();
                 if !terms.iter().any(|t| lower.contains(t.as_str()) || title_lower.contains(t.as_str())) {
                     continue;
                 }
-                let title_hits = terms.iter().filter(|t| title_lower.contains(t.as_str())).count() as i64;
-                let scored: Vec<(usize, String, i64)> = split_pieces(&clean(&text, 12000), 1200)
-                    .into_iter()
-                    .map(|(start, piece)| {
-                        let pl = piece.to_lowercase();
-                        let sc: i64 = terms.iter().map(|t| pl.matches(t.as_str()).count().min(3) as i64 * 10).sum();
-                        (start, piece, sc)
-                    })
-                    .collect();
-                let best = scored.iter().map(|p| p.2).max().unwrap_or(0);
-                let score = best + title_hits * 15;
-                if score <= 0 {
-                    continue;
-                }
-                let mut ranked = scored.clone();
-                ranked.sort_by(|a, b| b.2.cmp(&a.2).then(a.0.cmp(&b.0)));
-                let mut top: Vec<(usize, String, i64)> = ranked.into_iter().filter(|p| p.2 > 0).take(per_source).collect();
-                if top.is_empty() {
-                    top = scored.into_iter().take(1).collect();
-                }
-                top.sort_by_key(|p| p.0);
-                candidates.push((score, 0, title, kind.to_string(), id, top));
+                let title_tokens = rank::tokens(&title);
+                let pieces = split_pieces(&clean(&text, 12000), 1200).into_iter().map(|(start, piece)| { let tk = rank::tokens(&piece); (start, piece, tk) }).collect();
+                pending.push(Pending { base: 0, sid: 0, title, kind: kind.to_string(), reference: id, title_tokens, pieces });
             }
+        }
+    }
+    if !pending.is_empty() {
+        let all: Vec<&[String]> = pending.iter().flat_map(|p| p.pieces.iter().map(|x| x.2.as_slice())).collect();
+        let bm = rank::Bm25::new(&all);
+        for p in pending {
+            let title_hits = terms.iter().filter(|t| p.title_tokens.contains(t)).count() as i64;
+            let scored: Vec<(usize, String, i64)> = p.pieces.into_iter().map(|(start, piece, tk)| { let sc = (bm.score(&tk, &terms) * 100.0).round() as i64; (start, piece, sc) }).collect();
+            let best = scored.iter().map(|x| x.2).max().unwrap_or(0);
+            let score = p.base + best + title_hits * 15;
+            if score <= 0 {
+                continue;
+            }
+            // the best matching pieces, back in reading order; a pinned or title-matched source with no matching piece still shows its opening
+            let mut ranked = scored.clone();
+            ranked.sort_by(|a, b| b.2.cmp(&a.2).then(a.0.cmp(&b.0)));
+            let mut top: Vec<(usize, String, i64)> = ranked.into_iter().filter(|x| x.2 > 0).take(per_source).collect();
+            if top.is_empty() {
+                top = scored.into_iter().take(1).collect();
+            }
+            top.sort_by_key(|x| x.0);
+            candidates.push((score, p.sid, p.title, p.kind, p.reference, top));
         }
     }
     candidates.sort_by(|a, b| b.0.cmp(&a.0).then(a.1.cmp(&b.1)).then(a.4.cmp(&b.4)));

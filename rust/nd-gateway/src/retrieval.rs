@@ -55,6 +55,10 @@ fn stopwords() -> &'static Vec<String> {
     })
 }
 
+pub(crate) fn is_stopword(w: &str) -> bool {
+    stopwords().iter().any(|s| s == w)
+}
+
 /// `_query_words`: lowercased words of 2+ characters, not stopwords, de-duplicated, at most 32
 pub fn query_words(q: &str) -> Option<Vec<String>> {
     static SPLIT: OnceLock<Regex> = OnceLock::new();
