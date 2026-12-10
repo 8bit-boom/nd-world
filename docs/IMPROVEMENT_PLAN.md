@@ -256,7 +256,7 @@ if let Ok(n) = db.execute("UPDATE ai_project_jobs SET status='error', error='Sto
    * the third is still `pending`.
 
 **Done when.** The test passes.
-Status:
+Status: done 96297a37
 
 ### P1-07 Baseline security headers on every response (S)
 **Problem.** Only a few responses set protective headers:
