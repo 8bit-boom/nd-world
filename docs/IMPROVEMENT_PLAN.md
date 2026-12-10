@@ -305,7 +305,7 @@ Status: done 01575037
 Run with `cargo test --release -p nd-gateway --lib lockout_tests`.
 
 **Done when.** The unit tests pass.
-Status:
+Status: done 0226373c
 
 ### P1-09 Workbench web fetch: connect only to the address that was checked (M)
 **Problem.** `world_workbench/web.rs::fetch_page`:
