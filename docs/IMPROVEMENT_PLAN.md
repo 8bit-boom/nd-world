@@ -281,7 +281,7 @@ Apply it to every response.
 * a share page keeps `no-referrer`: insert a share via the same SQL `tests/pc_exports.rs` uses, or skip this sub-assertion if creating a share needs more than one SQL insert.
 
 **Done when.** The test passes.
-Status:
+Status: done 01575037
 
 ### P1-08 Login lockout behind a reverse proxy, and a bounded lockout table (S)
 **Problem.**
