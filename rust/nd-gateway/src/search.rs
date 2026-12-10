@@ -255,8 +255,43 @@ pub fn search_page(pages: &Pages, cfg: &Config, uri: &Uri, headers: &HeaderMap) 
                 }
                 other_total += session_total;
                 other_has_next |= offset + sess.len() < session_total as usize;
+                let mut facts = vec![];
+                let fact_base = "SELECT * FROM facts WHERE facts.world_id = ?1 AND (lower(content) LIKE lower(?2) OR lower(tags) LIKE lower(?2))";
+                let fact_total: i64 = db.query_row(&fact_base.replace("SELECT *", "SELECT COUNT(*)"), rusqlite::params![wid, like], |r| r.get(0)).ok()?;
+                let fact_sql = format!("{fact_base} ORDER BY id DESC LIMIT ?3 OFFSET ?4");
+                for f in rows(&db, &fact_sql, &[&wid, &like, &(CAP as i64), &(offset as i64)])? {
+                    let content = s(&f, "content");
+                    let title: String = content.chars().take(80).collect();
+                    let snip = snippet(content, &q);
+                    facts.push(json!({"title": title, "subtitle": s(&f, "tags"), "url": format!("/facts#fact-view-{}", f.get("id")?), "icon": "📌", "snippet": snip}));
+                }
+                other_total += fact_total;
+                other_has_next |= offset + facts.len() < fact_total as usize;
+                let mut maps = vec![];
+                let map_base = "SELECT * FROM schematics WHERE schematics.world_id = ?1 AND (lower(name) LIKE lower(?2) OR lower(description) LIKE lower(?2))";
+                let map_total: i64 = db.query_row(&map_base.replace("SELECT *", "SELECT COUNT(*)"), rusqlite::params![wid, like], |r| r.get(0)).ok()?;
+                let map_sql = format!("{map_base} ORDER BY name LIMIT ?3 OFFSET ?4");
+                for m in rows(&db, &map_sql, &[&wid, &like, &(CAP as i64), &(offset as i64)])? {
+                    let snip = if py_lower(s(&m, "name")).contains(&ql) { String::new() } else { snippet(s(&m, "description"), &q) };
+                    maps.push(json!({"title": m.get("name")?, "subtitle": "", "url": format!("/maps/schematic/{}", s(&m, "slug")), "icon": "🗺", "snippet": snip}));
+                }
+                other_total += map_total;
+                other_has_next |= offset + maps.len() < map_total as usize;
+                let mut tables = vec![];
+                let table_base = "SELECT * FROM random_tables WHERE (random_tables.world_id = ?1 OR random_tables.world_id IS NULL) AND (lower(name) LIKE lower(?2) OR lower(description) LIKE lower(?2))";
+                let table_total: i64 = db.query_row(&table_base.replace("SELECT *", "SELECT COUNT(*)"), rusqlite::params![wid, like], |r| r.get(0)).ok()?;
+                let table_sql = format!("{table_base} ORDER BY name LIMIT ?3 OFFSET ?4");
+                for t in rows(&db, &table_sql, &[&wid, &like, &(CAP as i64), &(offset as i64)])? {
+                    let snip = if py_lower(s(&t, "name")).contains(&ql) { String::new() } else { snippet(s(&t, "description"), &q) };
+                    tables.push(json!({"title": t.get("name")?, "subtitle": "", "url": format!("/tables/{}/edit", t.get("id")?), "icon": "🎲", "snippet": snip}));
+                }
+                other_total += table_total;
+                other_has_next |= offset + tables.len() < table_total as usize;
                 sections.push(("Quests".into(), quests));
                 sections.push(("Sessions".into(), sess));
+                sections.push(("Facts".into(), facts));
+                sections.push(("Maps".into(), maps));
+                sections.push(("Random tables".into(), tables));
             }
             let mut notes = vec![];
             let vis_n = if is_gm { " AND ?3 IS NOT NULL" } else { " AND entity_notes.visible_to_players = 1 AND ?3 IS NOT NULL" };
