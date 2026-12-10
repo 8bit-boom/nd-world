@@ -362,6 +362,7 @@
 #brd-wrap.present-mode .connect-dot { display:none !important; }
 </style>
 
+<script src="/static/js/nd-leave-guard.js?v={{ asset_v('js/nd-leave-guard.js') }}"></script>
 <script src="/static/js/text-format-toolbar.js?v={{ asset_v('js/text-format-toolbar.js') }}"></script>
 <script>
 "use strict";
@@ -1417,7 +1418,7 @@ async function save() {
   setTimeout(()=>{btn.textContent='💾 Save';btn.disabled=false;},1500);
 }
 
-window.addEventListener('beforeunload', e => { if (dirty) { e.preventDefault(); e.returnValue=''; } });
+ndLeaveGuard(() => dirty, save);
 
 // ── Init ──────────────────────────────────────────────────────────────────────
 // Apply defaults for legacy nodes

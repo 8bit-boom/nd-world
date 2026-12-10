@@ -1484,17 +1484,13 @@ async function aiStartLiveTranscriptJob() {
   }
 }
 
-window.addEventListener('beforeunload', (e) => {
-  // Stop clears _liveRecording immediately, but the final segment can still
-  // be uploading (or retrying, or sitting in _liveFailedChunks waiting for
-  // the GM to click Retry) well after that — closing the tab then loses it
-  // silently, contradicting the panel's own "nothing is lost beyond the
-  // current chunk" promise (docs/LIVE_RECORDING_AUDIT.md item 6).
-  if (_liveRecording || _liveFinalizing || _liveQueue.length || _liveFailedChunks.length || _liveQueueBusy) {
-    e.preventDefault();
-    e.returnValue = '';
-  }
-});
+// Stop clears _liveRecording immediately, but the final segment can still
+// be uploading (or retrying, or sitting in _liveFailedChunks waiting for
+// the GM to click Retry) well after that — closing the tab then loses it
+// silently, contradicting the panel's own "nothing is lost beyond the
+// current chunk" promise (docs/LIVE_RECORDING_AUDIT.md item 6).
+// No save function to run on hide: only the beforeunload warning applies.
+ndLeaveGuard(() => !!(_liveRecording || _liveFinalizing || _liveQueue.length || _liveFailedChunks.length || _liveQueueBusy), null);
 
 function renderPrep() {
   const list = document.getElementById('prep-list');

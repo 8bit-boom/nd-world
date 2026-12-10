@@ -220,6 +220,7 @@
 }
 </style>
 
+<script src="/static/js/nd-leave-guard.js?v={{ asset_v('js/nd-leave-guard.js') }}"></script>
 <script src="/static/js/combat-core.js?v={{ asset_v('js/combat-core.js') }}"></script>
 <script>
 const COMBAT_ID = {{ combat.id }};
@@ -1079,7 +1080,7 @@ async function refreshFromServer() {
 }
 window.addEventListener('nd-live', () => { clearTimeout(_liveTimer); _liveTimer = setTimeout(refreshFromServer, 500); });
 document.addEventListener('focusout', () => { if (_liveWaiting) setTimeout(refreshFromServer, 50); });
-window.addEventListener('beforeunload', (e) => { if (saveTimer || inFlight || (isDirty() && chip.classList.contains('bad'))) { e.preventDefault(); e.returnValue = ''; } });
+ndLeaveGuard(() => !!(saveTimer || inFlight || (isDirty() && chip.classList.contains('bad'))), flushSave);
 document.addEventListener('visibilitychange', () => { if (document.hidden) flushSave(); });
 
 // keep the turn bar just under the site's own sticky top bar

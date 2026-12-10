@@ -792,6 +792,7 @@
 .dlg-box input[type=text],.dlg-box input[type=number] { display:block; width:100%; box-sizing:border-box; background:rgba(255,255,255,.07); border:1px solid rgba(255,255,255,.18); border-radius:4px; padding:.4rem .6rem; color:inherit; font-size:.9rem; font-family:var(--font); margin:.2rem 0; }
 </style>
 
+<script src="/static/js/nd-leave-guard.js?v={{ asset_v('js/nd-leave-guard.js') }}"></script>
 <script src="/static/js/schematic-render.js?v={{ asset_v('js/schematic-render.js') }}"></script>
 <script src="/static/js/schematic-physics.js?v={{ asset_v('js/schematic-physics.js') }}"></script>
 <script src="/static/js/map-private-panel.js?v={{ asset_v('js/map-private-panel.js') }}"></script>
@@ -2944,9 +2945,7 @@ syncUndo();
 setTimeout(() => { fitZoom(); renderMinimap(); }, 60);
 
 // Warn before leaving with unsaved
-window.addEventListener('beforeunload', e => {
-  if (dirty) { e.preventDefault(); e.returnValue = ''; }
-});
+ndLeaveGuard(() => dirty, save);
 </script>
 <script src="/static/js/map-export.js?v={{ asset_v('js/map-export.js') }}"></script>
 <script src="/static/js/schematic-walls.js?v={{ asset_v('js/schematic-walls.js') }}"></script>
