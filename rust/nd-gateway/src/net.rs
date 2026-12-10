@@ -32,3 +32,33 @@ pub fn client() -> &'static HttpsClient {
     static C: OnceLock<HttpsClient> = OnceLock::new();
     C.get_or_init(|| Client::builder(TokioExecutor::new()).build(connector(None)))
 }
+
+/// A resolver that always answers the same addresses: the ones already checked, so the connection cannot be sent somewhere else by a second lookup
+#[derive(Clone)]
+pub struct Pinned(pub std::sync::Arc<Vec<std::net::SocketAddr>>);
+
+impl tower::Service<hyper_util::client::legacy::connect::dns::Name> for Pinned {
+    type Response = std::vec::IntoIter<std::net::SocketAddr>;
+    type Error = std::io::Error;
+    type Future = std::future::Ready<Result<Self::Response, Self::Error>>;
+    fn poll_ready(&mut self, _: &mut std::task::Context<'_>) -> std::task::Poll<Result<(), Self::Error>> {
+        std::task::Poll::Ready(Ok(()))
+    }
+    fn call(&mut self, _: hyper_util::client::legacy::connect::dns::Name) -> Self::Future {
+        std::future::ready(Ok((*self.0).clone().into_iter()))
+    }
+}
+
+/// A client that connects only to `addrs` (the URL keeps its host name, so the TLS name check and SNI still use it)
+pub fn pinned_client(addrs: Vec<std::net::SocketAddr>, connect_timeout: Duration) -> Client<HttpsConnector<HttpConnector<Pinned>>, Full<Bytes>> {
+    let provider = rustls::crypto::ring::default_provider();
+    let builder = match HttpsConnectorBuilder::new().with_provider_and_native_roots(provider.clone()) {
+        Ok(b) => b,
+        Err(_) => HttpsConnectorBuilder::new().with_provider_and_webpki_roots(provider).expect("webpki roots"),
+    };
+    let mut http = HttpConnector::new_with_resolver(Pinned(std::sync::Arc::new(addrs)));
+    http.enforce_http(false);
+    http.set_nodelay(true);
+    http.set_connect_timeout(Some(connect_timeout));
+    Client::builder(TokioExecutor::new()).build(builder.https_or_http().enable_http1().wrap_connector(http))
+}

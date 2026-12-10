@@ -35,6 +35,13 @@ pub(super) fn public_ip(ip: &IpAddr) -> bool {
                 return public_ip(&IpAddr::V4(v4));
             }
             let s = v6.segments();
+            // NAT64 (64:ff9b::/96) and 6to4 (2002::/16) carry an IPv4 address: it is the one that must be public
+            if s[0] == 0x0064 && s[1] == 0xff9b {
+                return public_ip(&IpAddr::V4(std::net::Ipv4Addr::new((s[6] >> 8) as u8, s[6] as u8, (s[7] >> 8) as u8, s[7] as u8)));
+            }
+            if s[0] == 0x2002 {
+                return public_ip(&IpAddr::V4(std::net::Ipv4Addr::new((s[1] >> 8) as u8, s[1] as u8, (s[2] >> 8) as u8, s[2] as u8)));
+            }
             !(v6.is_loopback() || v6.is_unspecified() || v6.is_multicast()
                 || (s[0] & 0xFE00) == 0xFC00 // unique local
                 || (s[0] & 0xFFC0) == 0xFE80 // link-local
@@ -107,6 +114,7 @@ fn decode(s: &str) -> String {
 /// Fetch one page. `allow_private` is for the tests' local mock server only; production code always passes false.
 pub(super) async fn fetch_page(url: &str, allow_private: bool) -> Result<Page, String> {
     let (scheme, host, port) = split_url(url.trim()).ok_or("Only http:// and https:// addresses are allowed")?;
+    let mut pinned: Option<Vec<std::net::SocketAddr>> = None;
     if !allow_private {
         if host == "localhost" || host.ends_with(".localhost") || host.ends_with(".local") || host.ends_with(".internal") {
             return Err("That address is not a public web page".into());
@@ -118,13 +126,18 @@ pub(super) async fn fetch_page(url: &str, allow_private: bool) -> Result<Page, S
         if addrs.is_empty() || addrs.iter().any(|ip| !public_ip(ip)) {
             return Err("That address is not a public web page".into());
         }
+        // the request connects to exactly these addresses: a second lookup could answer a private one (DNS rebinding)
+        pinned = Some(addrs.iter().map(|ip| std::net::SocketAddr::new(*ip, port)).collect());
     }
     let _ = scheme;
     let work = async {
         let uri: hyper::Uri = url.trim().parse().map_err(|_| "Not a valid address".to_string())?;
         let req = hyper::Request::builder().method("GET").uri(uri).header("user-agent", "nd-world-workbench/1").header("accept", "text/html,text/plain,application/json;q=0.8")
             .body(http_body_util::Full::new(bytes::Bytes::new())).map_err(|_| "Not a valid address".to_string())?;
-        let resp = crate::net::client().request(req).await.map_err(|e| format!("Could not reach the page: {e}"))?;
+        let resp = match pinned {
+            Some(addrs) => crate::net::pinned_client(addrs, std::time::Duration::from_secs(10)).request(req).await,
+            None => crate::net::client().request(req).await,
+        }.map_err(|e| format!("Could not reach the page: {e}"))?;
         let status = resp.status().as_u16();
         if (300..400).contains(&status) {
             return Err(format!("The page redirects (HTTP {status}); add its final address instead"));
@@ -232,5 +245,21 @@ mod tests {
         assert!(e.contains("redirects"), "{e}");
         let e = fetch_page(&format!("http://127.0.0.1:{port}/img"), true).await.unwrap_err();
         assert!(e.contains("Not a text page"), "{e}");
+    }
+}
+
+#[cfg(test)]
+mod rebinding_tests {
+    use super::public_ip;
+
+    fn ip(s: &str) -> std::net::IpAddr { s.parse().unwrap() }
+
+    #[test]
+    fn nat64_and_6to4_follow_the_embedded_ipv4_address() {
+        assert!(!public_ip(&ip("64:ff9b::7f00:1")));
+        assert!(!public_ip(&ip("64:ff9b::a00:1")));
+        assert!(!public_ip(&ip("2002:c0a8:0101::1")));
+        assert!(public_ip(&ip("64:ff9b::808:808")));
+        assert!(public_ip(&ip("2606:4700::1111")));
     }
 }
