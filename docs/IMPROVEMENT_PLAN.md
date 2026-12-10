@@ -191,7 +191,7 @@ For every other path the header only removes the gate. Handlers that check roles
 3. As the GM, `POST /api/ai/assist` with `X-ND-Background: 1` and body `{"op":"rewrite","mode":"text","text":"hi"}` does not give 401 or 403. Any other status is fine: there is no AI backend.
 
 **Done when.** `tests/auth_gate.rs` passes.
-Status:
+Status: done 91abbd9f
 
 ### P1-05 A stopped or abandoned chat stops Studio, and a silent Studio times out (M)
 **Problem.** `ai::run` (~859) returns when the browser is gone, unless the job is `detached`. That drops `prx`. But the generator keeps going:
