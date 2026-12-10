@@ -513,7 +513,7 @@ Status:
 * `POST /api/backups/run` with `ND_BACKUP_DIR` set gives 500 ("Snapshot failed"), and the dir has no `world-*.db`.
 
 **Done when.** The test passes.
-Status:
+Status: done d094b0b5 (tests: disk_guard, lora_upload, disk lib unit test; the Full Backup 507 is asserted too)
 
 ### P2-04 A real health check and a `--healthcheck` command (S)
 **Problem.**
