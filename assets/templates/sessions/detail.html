@@ -36,7 +36,7 @@
         </div>
         <div class="form-group">
           <label>Date</label>
-          <input name="session_date" value="{{ gsession.session_date if gsession and gsession.session_date else '' }}" placeholder="YYYY-MM-DD"/>
+          <input name="session_date" {% if not (gsession and gsession.session_date) or (gsession.session_date|string|length == 10 and (gsession.session_date|string)[4] == '-' and (gsession.session_date|string)[7] == '-') %}type="date"{% else %}type="text"{% endif %} value="{{ gsession.session_date if gsession and gsession.session_date else '' }}" placeholder="YYYY-MM-DD"/>
         </div>
       </div>
       <div class="form-group" style="margin-top:.75rem">
@@ -566,6 +566,7 @@
   "loot": loot if gsession else [],
   "party_id": gsession.party_id if gsession else none,
 } | tojson }}</script>
+<script src="/static/js/nd-leave-guard.js?v={{ asset_v('js/nd-leave-guard.js') }}"></script>
 <script src="/static/js/session-detail-common.js?v={{ asset_v('js/session-detail-common.js') }}"></script>
 {% if gsession %}<script src="/static/js/session-detail.js?v={{ asset_v('js/session-detail.js') }}"></script>{% endif %}
 <script src="/static/js/session-gm-layouts.js?v={{ asset_v('js/session-gm-layouts.js') }}"></script>
