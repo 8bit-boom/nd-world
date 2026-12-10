@@ -1,4 +1,5 @@
 //! Downloading a player character as .json / .md / .pdf (and .ndc): the GM, and the player who owns it.
+mod common;
 use axum::body::{to_bytes, Body};
 use axum::http::{header, Request, StatusCode};
 use serde_json::{json, Value};
@@ -13,29 +14,18 @@ async fn get(app: &axum::Router, path: &str, cookie: &str) -> (StatusCode, axum:
 
 #[tokio::test]
 async fn characters_can_be_downloaded() {
-    let dir = tempfile::tempdir().unwrap();
-    let repo = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-    std::env::set_var("ND_PYTHON_FREE", "1");
-    std::env::set_var("GM_EMAIL", "gm@example.test");
-    std::env::set_var("GM_PASSWORD", "isolated-test-password");
-    let cfg = nd_gateway::Config {
-        listen: "127.0.0.1:8000".into(), static_dir: repo.join("static"), templates_dir: repo.join("assets/templates"), accel_root: dir.path().to_path_buf(),
-        db_path: dir.path().join("pcx.db"), accel_token: String::new(), trust_proxy: false,
-        rust_routes: ["login", "dice_roll", "live", "pages", "writes", "ai", "mcp", "fans", "auth"].iter().map(|s| s.to_string()).collect(),
-        secret_key: Some("isolated-pcx-key".into()),
-    };
-    nd_render::set_paths(repo.join("static"), dir.path().join("uploads"));
-    nd_gateway::startup::init_db(&cfg);
+    let t = common::start("pcx.db").await;
+    let cfg = t.cfg.clone();
     let db = rusqlite::Connection::open(&cfg.db_path).unwrap();
     db.execute("INSERT INTO users (id, email, password_hash, display_name, is_gm, session_version, totp_enabled) VALUES (50, 'p@example.test', 'x', 'Pia', 0, 0, 0)", []).unwrap();
     db.execute("INSERT INTO world_memberships (world_id, user_id, role) VALUES (1, 50, 'player')", []).unwrap();
     drop(db);
-    let app = nd_gateway::router(std::sync::Arc::new(cfg.clone()));
+    let app = t.app.clone();
     let login = Request::builder().method("POST").uri("/api/login").header(header::CONTENT_TYPE, "application/json")
         .body(Body::from(r#"{"email":"gm@example.test","password":"isolated-test-password"}"#)).unwrap();
     let gm = app.clone().oneshot(login).await.unwrap().headers().get(header::SET_COOKIE).unwrap().to_str().unwrap().split(';').next().unwrap().to_string();
     let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs();
-    let player = format!("session={}", nd_gateway::session::sign(r#"{"user_id":50,"session_version":0}"#, "isolated-pcx-key", now));
+    let player = format!("session={}", nd_gateway::session::sign(r#"{"user_id":50,"session_version":0}"#, "isolated-test-key", now));
 
     // a character made the way the importer makes them (stats, equipment, feats ...), one owned by the player
     let db = rusqlite::Connection::open(&cfg.db_path).unwrap();

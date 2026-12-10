@@ -1,3 +1,4 @@
+mod common;
 use axum::body::{to_bytes, Body};
 use axum::http::{header, HeaderMap, Request, StatusCode};
 use serde_json::Value;
@@ -16,25 +17,9 @@ async fn request(app: &axum::Router, method: &str, path: &str, cookie: &str, bod
 
 #[tokio::test]
 async fn fixed_schematic_interactions_replay_stale_and_audit() {
-    let dir = tempfile::tempdir().unwrap();
-    let repo = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-    std::env::set_var("ND_PYTHON_FREE", "1");
-    std::env::set_var("GM_EMAIL", "gm@example.test");
-    std::env::set_var("GM_PASSWORD", "isolated-test-password");
-    let cfg = nd_gateway::Config {
-        listen: "127.0.0.1:8000".into(),
-        static_dir: repo.join("static"),
-        templates_dir: repo.join("assets/templates"),
-        accel_root: dir.path().to_path_buf(),
-        db_path: dir.path().join("test.db"),
-        accel_token: String::new(),
-        trust_proxy: false,
-        rust_routes: ["login", "dice_roll", "live", "pages", "writes", "ai", "mcp", "fans", "auth"]
-            .iter().map(|s| s.to_string()).collect(),
-        secret_key: Some("isolated-test-key".into()),
-    };
-    nd_gateway::startup::init_db(&cfg);
-    let app = nd_gateway::router(std::sync::Arc::new(cfg.clone()));
+    let t = common::start("test.db").await;
+    let cfg = t.cfg.clone();
+    let app = t.app.clone();
     let (status, headers, _) = request(&app, "POST", "/api/login", "", br#"{"email":"gm@example.test","password":"isolated-test-password"}"#.to_vec()).await;
     assert_eq!(status, StatusCode::OK);
     let cookie = headers.get(header::SET_COOKIE).unwrap().to_str().unwrap().split(';').next().unwrap();
