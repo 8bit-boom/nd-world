@@ -306,6 +306,15 @@ pub fn admin_backup(pages: &crate::pages::Pages, cfg: &Config, uri: &Uri, header
     // the snapshot: VACUUM INTO a scratch file, zipped then removed
     // the snapshot lives NEXT TO the database (not under uploads/: the backup walks that tree, and a snapshot of
     // itself inside itself would both bloat it and differ from Python's walk)
+    let data_dir = cfg.db_path.parent()?;
+    if !crate::disk::snapshot_fits(&cfg.db_path, data_dir) {
+        let free = crate::disk::free_bytes(crate::disk::existing_dir(data_dir)).unwrap_or(0);
+        let need = std::fs::metadata(&cfg.db_path).map(|m| m.len()).unwrap_or(0).saturating_mul(2).saturating_add(crate::disk::reserve_bytes());
+        return Some(crate::ai_more::detail(
+            axum::http::StatusCode::INSUFFICIENT_STORAGE,
+            &format!("Not enough free disk space for a full backup (it needs {} MB; {} MB are free).", crate::disk::mb(need), free / (1024 * 1024)),
+        ));
+    }
     let snap = cfg.db_path.parent()?.join(format!(".backup-{}-{:x}.db.tmp", std::process::id(), now.as_nanos()));
     {
         let raw = rusqlite::Connection::open(&cfg.db_path).ok()?;

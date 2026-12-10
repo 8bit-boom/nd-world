@@ -204,6 +204,18 @@ where
     let len = req.headers().get(header::CONTENT_LENGTH).and_then(|v| v.to_str().ok()).and_then(|v| v.parse::<u64>().ok());
     let Some(len) = len.filter(|n| *n <= MAX_STREAMED) else { return proxy.forward(req, peer).await };
     let Some(dir) = scratch_dir(&cfg) else { return proxy.forward(req, peer).await };
+    if let Some(free) = crate::disk::free_bytes(&dir).filter(|f| *f < len.saturating_add(crate::disk::reserve_bytes())) {
+        let msg = format!(
+            "Not enough free disk space for this upload (it needs {} MB; {} MB are free).",
+            crate::disk::mb(len.saturating_add(crate::disk::reserve_bytes())),
+            free / (1024 * 1024)
+        );
+        return Response::builder()
+            .status(507)
+            .header(header::CONTENT_TYPE, "application/json")
+            .body(Body::from(serde_json::json!({"detail": msg}).to_string()))
+            .unwrap();
+    }
     let tmp = dir.join(format!("{:032x}.body", rand::random::<u128>()));
     let (parts, body) = req.into_parts();
     // the body to disk

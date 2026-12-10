@@ -1834,6 +1834,10 @@ fn run_backup_once(cfg: &Config, dir: &std::path::Path, keep: usize) -> Option<s
         candidate = dir.join(format!("world-{stamp}-{n}.db"));
         n += 1;
     }
+    if !crate::disk::snapshot_fits(&cfg.db_path, dir) {
+        eprintln!("nd-gateway: database snapshot skipped: not enough free disk space (ND_MIN_FREE_MB={})", crate::disk::reserve_bytes() / (1024 * 1024));
+        return None;
+    }
     let raw = rusqlite::Connection::open(&cfg.db_path).ok()?;
     let result = raw.execute("VACUUM INTO ?1", [candidate.to_string_lossy().to_string()]);
     let _ = raw.close();
