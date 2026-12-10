@@ -563,7 +563,7 @@ Status: done 344d1132 (test: health; the deleted-database 503 assertion passes).
 `ai_project_source_chunks` exists after a fresh `init_db`, because `run_schema` calls `ensure_world_workbench`. If any column name above differs from the schema, read the schema and correct the query; do not drop the check.
 
 **Done when.** The test passes.
-Status:
+Status: done e4fe1278 (test: query_plans)
 
 ---
 
