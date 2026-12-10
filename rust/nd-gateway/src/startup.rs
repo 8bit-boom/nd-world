@@ -73,7 +73,14 @@ fn run_schema(db: &rusqlite::Connection) -> Option<()> {
     ensure_cartographer_encounter_instances(db).ok()?;
     ensure_cartographer_playable(db).ok()?;
     ensure_cartographer_update_runs(db).ok()?;
+    ensure_hot_indexes(db).ok()?;
     Some(())
+}
+
+/// Indexes for lookups that run on every picture request and would otherwise scan the whole table
+pub(crate) fn ensure_hot_indexes(db: &rusqlite::Connection) -> Result<(), String> {
+    db.execute_batch("CREATE INDEX IF NOT EXISTS ix_schematics_image_url ON schematics (image_url);")
+        .map_err(|e| e.to_string())
 }
 
 pub(crate) fn ensure_cartographer_playable(db: &rusqlite::Connection) -> Result<bool, String> {
@@ -1573,6 +1580,7 @@ pub fn init_db(cfg: &Config) {
                 .execute_batch("BEGIN")
                 .map_err(|e| e.to_string())
                 .and_then(|_| heal_schema(&db))
+                .and_then(|done| ensure_hot_indexes(&db).map(|_| done))
             {
                 Ok(done) => {
                     let _ = db.execute_batch("COMMIT");
