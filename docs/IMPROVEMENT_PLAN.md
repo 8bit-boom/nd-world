@@ -720,7 +720,7 @@ Section labels are "Facts", "Maps" and "Random tables". Players get none of thes
 3. As a player (`add_user` + `login`), the same search contains none of them.
 
 **Done when.** The test passes.
-Status:
+Status: done 760377ee
 
 ### P4-03 Session date picker that never loses an old free-text date (S)
 **Problem.**
