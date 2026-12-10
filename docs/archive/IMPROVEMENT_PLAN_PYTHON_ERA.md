@@ -1,3 +1,5 @@
+Archived: written for the retired Python app; see docs/IMPROVEMENT_PLAN.md.
+
 # IMPROVEMENT_PLAN.md — nd-world working roadmap
 
 > **For AI coding assistants (ZCode et al.):** this is the living plan file for

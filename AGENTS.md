@@ -1,13 +1,8 @@
 # AGENTS.md — guide for AI agents/assistants working with this repository
 
-nd-world is a self-hosted FastAPI + SQLAlchemy (SQLite) + Jinja2 GM toolkit
-for the **Neon & Dragons** tabletop RPG: worldbuilding entities, character
-sheets, maps/schematics, investigation boards, AI chat/image-gen, and
-campaign-management tools (random tables, combat tracker, parties, quests,
-sessions, calendar). See [README.md](README.md) for the full feature list,
-deployment instructions, and project structure — that's the primary
-human-facing doc; this file is oriented at agents that will either create
-content in a running instance or modify the application code.
+nd-world is a Rust application (`rust/nd-gateway`, `rust/nd-render` and `rust/nd-perm`) for running the **Neon & Dragons** tabletop RPG.
+`CLAUDE.md` holds the rules for changing it. See [README.md](README.md) for the feature list and deployment; this file is
+oriented at agents that will either create content in a running instance or modify the application code.
 
 ## If you're asked to create or import content into a running instance
 

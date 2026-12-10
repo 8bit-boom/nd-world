@@ -2,7 +2,7 @@
 name = "nd-gateway"
 version = "0.1.0"
 edition = "2021"
-description = "nd-world gateway: serves static files and uploads, passes everything else to the Python app (docs/RUST_REWRITE_PLAN.md, phase 1)"
+description = "nd-world gateway: the whole Rust application (pages, APIs, AI jobs, uploads)"
 
 [dependencies]
 axum = { version = "0.8", default-features = false, features = ["http1", "tokio"] }

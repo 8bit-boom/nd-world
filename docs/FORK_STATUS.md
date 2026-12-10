@@ -1,5 +1,7 @@
 # Rust port: status and backlog
 
+Python test files named below (`tests/test_*.py`) were deleted in `8821548a`; the Rust tests are in `rust/nd-gateway/tests/`.
+
 **2026-11-02: `rust-fork` was promoted to `main`** (the old hybrid-only `main` is kept as the branch `hybrid-python-main`). This file keeps the checklist. Rules: `CLAUDE.md`. Update this file with every batch (move items between sections, add the commit).
 
 **Rust-only production port: complete for the supported application surface.** There is no remaining general route-port batch.
@@ -136,7 +138,7 @@ list is dominated by invalid/test-only probes and the explicit exceptions above,
 
 ## Batch 4: shrink the hybrid image
 - [x] The build-time Python stage of `Dockerfile.gateway` is gone: `nd-assets` (`rust/nd-gateway/src/assets.rs`, a second binary) makes the AVIF maps (4 at a time), thumbnails, tile pyramids, minified CSS and `.gz`/`.br` twins. Differences from the Python stage: JavaScript is compressed but not minified; Rust encoders (equivalent pictures, not identical bytes). Run on a copy of `static/`: 14 maps 40.0 MB to 13.6 MB, CSS 220 KB to 172 KB, 94 files compressed, brace counts equal; 9m41 single-threaded before the 4-way change. **The Docker image itself was not built here (no Docker daemon in this sandbox): the first real check is the `docker-publish` run.**
-- [ ] Then, only with a month of clean real use: make the Python-free image the default (the owner runs it as `world-pf` on a data copy since 2026-11-02).
+- [x] Then, only with a month of clean real use: make the Python-free image the default (the owner runs it as `world-pf` on a data copy since 2026-11-02). (done: `8821548a`)
 
 ## Found by the all-pages crawl on synthetic data, fixed
 - [x] `GET /entity/<id>/download.md` was refused for any entity whose name has an accented letter (Python-free only): now served, with an RFC 5987
@@ -253,8 +255,7 @@ Tests: `tests/test_group_tables.py` crawls the site as each player and the GM lo
 
 ### What the Python-free image still cannot do (found by probing every Python route, 2026-11)
 `ND_PYTHON_FREE=1` answers a route only Python serves with 501 (a GET) or a generic 400 "could not be completed" (a write). Found by listing every route of the Python app
-(`app.main._fastapi_app.routes`), calling each on a Python-free gateway, and asking the gateway's own write dispatcher (`edits::handles`, `rust/nd-gateway/tests/route_probe.rs`, ignored by
-default: `ND_ROUTES_JSON=routes.json cargo test --release -p nd-gateway --test route_probe -- --ignored --nocapture`) which write routes it takes. Still missing here:
+(`app.main._fastapi_app.routes`), calling each on a Python-free gateway, and asking the gateway's own write dispatcher (`edits::handles`, the probe test was not kept) which write routes it takes. Still missing here:
 * **Reads**: `/docs` `/redoc` `/openapi.json`. (`/api/tables.json`, the masked `bg.webp` of a strict-fog map - a 404 on any other map, like Python - and the prop library's upload are served by the gateway now;)
 * **AI jobs started from a button**: the character, sheet-template, quest, cockpit-find, auto-tag and map (markers / build) starters are served by `ai_runners.rs`
   (the old "not re-verified" note was stale).

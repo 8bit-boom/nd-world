@@ -1,10 +1,9 @@
 # API Reference
 
-Every HTTP route exposed by nd-world (`app/main.py` + `app/routers/*.py`), grouped by
-feature area, plus the MCP server's tools (`app/mcp_server.py`). Generated from a full
-audit of the route table — **456 HTTP routes** and **8 MCP tools** as of this writing,
-and regression-enforced by `tests/test_api_reference_docs.py` (a new route fails CI
-until it gets a row here).
+The HTTP routes of nd-world, grouped by feature area, plus the MCP server's tools. All of them are served by the Rust
+gateway (`rust/nd-gateway`). The route list below is historical: it was written from the retired Python app's route
+table (`app/main.py`, `app/routers/*.py`, `app/mcp_server.py`; 456 HTTP routes and 8 MCP tools at the time) and is no
+longer checked by a test, so the Rust sources are the authority.
 
 This is a reference for developers and AI agents working on the codebase, not
 end-user documentation — see the [README](../README.md) for how to use the app
@@ -23,6 +22,8 @@ errors are the route's own errors). Finished results are kept for an hour; tasks
 drops them. **AI tasks run one at a time**, first come first served (`app/ai_queue.py`) — the 202+poll tasks, the durable job engines (audio/recap, chat, image, video) and the in-memory job runners all share one line, because two model jobs at once fight over the GPU. A task waiting its turn polls as `queued` with its `position` (1 = next); live streams (AI Chat, Ask AI, the NPC conversation) are not queued. A task holding the slot longer than `AI_QUEUE_MAX_HOLD_SECONDS` (default 7200) is cancelled so one hung call cannot freeze the line. Limits: 8 queued-or-running per user, 48 overall. Without the header nothing changes — API users, MCP and tests keep
 the plain request/response contract. Browsers use `ndAiFetch` (`static/js/nd-ai-task.js`), a drop-in `fetch` that polls
 and returns a real `Response`; an HTML form that starts a task carries `data-nd-ai-form`.
+
+In the Rust gateway only `/api/ai/assist` (text operations) and the recap/facts routes of `ai::sync_ai` answer 202; other AI routes ignore the header and answer inline.
 
 `POST /api/npc-talk/{id}/stream` is *detached*: the server finishes (and saves) the reply even if the reader leaves.
 
