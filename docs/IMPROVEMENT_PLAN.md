@@ -760,7 +760,7 @@ Status: done 4cd1c4d8 (source-text test plus template compile; no render, the pa
 * Run `rust/nd-render/tests/quick_access_templates.rs`, which compiles `board.html` and `schematic.html`, to confirm both still compile.
 
 **Done when.** Both pass.
-Status:
+Status: done 35ebe16f (combat and board/schematic save on hide; session detail passes null: its guard is about a live recording, which has no save function)
 
 ### P4-05 AI chat composer stays above the phone keyboard (S)
 **Problem.**
