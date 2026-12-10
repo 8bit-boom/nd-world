@@ -144,7 +144,7 @@ The World edit form offers this value (`assets/templates/world_edit.html` line 1
 4. Add a player with `add_user`. As the player, `GET /` gives 200.
 
 **Done when.** The test passes. Before the change, step 3 would have failed, so the test proves the fix.
-Status:
+Status: done 89fee665
 
 ### P1-03 The auth gate fails closed (S)
 **Problem.** In `auth::gate` (`auth.rs` ~798–849), each `?` returns `None`, and `None` means "let the request through":
