@@ -779,7 +779,7 @@ Status: done 35ebe16f (combat and board/schematic save on hide; session detail p
 * `rust/nd-render/tests/settings_anchors.rs` (it compiles `ai_chat.html`) still passes.
 
 **Done when.** Both pass.
-Status:
+Status: done 3f95ac9b
 
 ---
 
