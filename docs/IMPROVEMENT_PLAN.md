@@ -958,7 +958,7 @@ Status:
 * Run `tests/page_crawl.rs` and `tests/harness_smoke.rs`.
 
 **Done when.** Both pass.
-Status:
+Status: done 8ce5889c (moved 3 blocks: theme, embed-links, lightbox-open; the 12 KB block at ~309 contains Jinja and stays inline; `nd-base-lightbox.js` already existed, so the inline opener is `nd-base-lightbox-open.js`)
 
 ---
 
