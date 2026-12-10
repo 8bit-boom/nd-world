@@ -630,7 +630,7 @@ Status: done d0edbbef (test: retrieval_quality). Numbers: chat recall@5 = 15/15,
 * Also run `tests/world_workbench.rs` and `tests/world_workbench_agent.rs`.
 
 **Done when.** All pass and the recall did not drop.
-Status:
+Status: done e60a1108 (tests: rank unit tests, term_tests, retrieval_quality, world_workbench, world_workbench_agent). Workbench recall 12/15 before and 12/15 after (no drop). Deviations: the world-group pre-check stays a cheap lowercase-substring test (a superset of the token match) instead of running on tokens; retrieval::is_stopword wraps the private list instead of making stopwords() pub(crate). BM25 scores x100 are used with the plan's unchanged 15-point title and pin boosts.
 
 ### P3-03 Search the whole source, not only its first 12,000 characters (S)
 **Problem.** `evidence_page` calls `clean(&text, 12000)` (`world_workbench.rs` ~1812, and ~1868 for the world corpus). `clean` (~1080) keeps only the first 12,000 characters.
