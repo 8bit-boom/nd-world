@@ -366,7 +366,7 @@ Status: done 6a2daa3d
 * `ND_RUST_ROUTES="login,pages"` names `ai` among the missing ones.
 
 **Done when.** `cargo test --release -p nd-gateway --lib startup_warning_tests` passes.
-Status:
+Status: done aa16b93d
 
 ### P1-11 CSRF origin check, logging only by default (M)
 **Problem.**
