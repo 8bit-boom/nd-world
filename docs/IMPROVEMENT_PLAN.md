@@ -171,7 +171,7 @@ In `lib.rs::handle` (~199), `page_blocking(move || auth::gate(...)).await.ok().f
 The P1-04 assertions are added to this file later.
 
 **Done when.** The test passes. `cargo test --release -p nd-gateway --test hero_everywhere` still passes.
-Status:
+Status: done e085b2cb
 
 ### P1-04 Remove the X-ND-Background gate bypass (S)
 **Problem.** `auth.rs` ~805:
