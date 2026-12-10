@@ -910,7 +910,7 @@ Status:
 **Test.** Build plus `tests/page_crawl.rs` after each commit.
 
 **Done when.** The library builds with 0 warnings, or Status lists the ones left with a reason.
-Status: done 3e779372
+Status: done 3e779372. Baseline 63 warnings (12 unused mut, 6+1 value never read, ~35 unused variables, 4 unreachable patterns, 6 unused imports, 3 dead items, 1 noop clone); now 0 in the library. One commit instead of one per category (the edits touch the same files); no `allow`; the dead `exact_rev` copy in edits.rs, `Proxy::send_file`, `Gate.url` and `StoredEvent.script` are removed. Tests: page_crawl, qol_workflows, search_gm_sections, map_events, auth_flow
 
 ### P5-08 Fix docs that contradict the code (S)
 **Problem.**
