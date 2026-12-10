@@ -197,6 +197,20 @@ async fn handle(State(app): State<App>, mut req: Request<Body>) -> Response {
             }
         }
     }
+    // a state-changing request from another site that carries the session cookie (ND_CSRF_ORIGIN_CHECK: off | log (default) | enforce)
+    if matches!(m.as_str(), "POST" | "PUT" | "PATCH" | "DELETE") && !p.starts_with("/mcp") && !p.starts_with("/__") {
+        let mode = std::env::var("ND_CSRF_ORIGIN_CHECK").unwrap_or_default().trim().to_lowercase();
+        if mode != "off" {
+            if let Some(origin) = origin_mismatch(req.headers(), app.cfg.trust_proxy) {
+                if mode == "enforce" {
+                    let mut r = Response::builder().status(403).header("content-type", "application/json").body(Body::from(r#"{"detail":"Cross-site request refused"}"#)).unwrap();
+                    baseline_headers(r.headers_mut());
+                    return r;
+                }
+                eprintln!("nd-gateway: CSRF-ORIGIN would refuse {m} {p} from {origin}");
+            }
+        }
+    }
     // auth_gate: the refusals no route is reached for (sign in first, an expired session, a path this role may not use)
     let gated = app.cfg.rust_routes.iter().any(|r| r == "auth") && !p.starts_with("/static/")
         && !p.starts_with("/__") && p != "/mcp" && !p.starts_with("/mcp/");
@@ -224,7 +238,61 @@ async fn handle(State(app): State<App>, mut req: Request<Body>) -> Response {
     if resp.headers().get("x-nd-served-by").is_some_and(|v| v == "gateway") {
         proxy::census("GW", &m, &p);
     }
+    baseline_headers(resp.headers_mut());
     resp
+}
+
+/// Protective headers every answer carries unless the route set its own: no sniffing of the type, no referrer to other sites, no framing by other sites
+fn baseline_headers(h: &mut axum::http::HeaderMap) {
+    for (name, value) in [("x-content-type-options", "nosniff"), ("referrer-policy", "same-origin"), ("x-frame-options", "SAMEORIGIN")] {
+        if !h.contains_key(name) {
+            h.insert(axum::http::HeaderName::from_static(name), axum::http::HeaderValue::from_static(value));
+        }
+    }
+}
+
+/// `Some(origin)` for a request that carries the session cookie and an `Origin` that is not this site (the Host, or the forwarded host behind a trusted proxy)
+fn origin_mismatch(headers: &axum::http::HeaderMap, trust_proxy: bool) -> Option<String> {
+    let origin = headers.get("origin")?.to_str().ok()?.trim();
+    if origin.is_empty() || origin == "null" {
+        return None;
+    }
+    let cookie = headers.get("cookie").and_then(|v| v.to_str().ok()).unwrap_or("");
+    if !cookie.split(';').any(|c| c.trim().starts_with("session=")) {
+        return None;
+    }
+    let host = trust_proxy.then(|| headers.get("x-forwarded-host").and_then(|v| v.to_str().ok())).flatten()
+        .or_else(|| headers.get("host").and_then(|v| v.to_str().ok()))?;
+    let host = host.split(',').next().unwrap_or("").trim();
+    let origin_host = origin.split_once("://").map_or(origin, |(_, rest)| rest).split('/').next().unwrap_or("");
+    if origin_host.eq_ignore_ascii_case(host) { None } else { Some(origin.to_string()) }
+}
+
+#[cfg(test)]
+mod origin_tests {
+    use super::origin_mismatch;
+    use axum::http::HeaderMap;
+
+    fn headers(pairs: &[(&'static str, &'static str)]) -> HeaderMap {
+        let mut h = HeaderMap::new();
+        for (k, v) in pairs { h.insert(*k, v.parse().unwrap()); }
+        h
+    }
+
+    #[test]
+    fn only_a_cookie_carrying_request_from_another_site_is_a_mismatch() {
+        let same = headers(&[("origin", "http://localhost:8000"), ("host", "localhost:8000"), ("cookie", "session=abc")]);
+        assert_eq!(origin_mismatch(&same, false), None);
+        let other = headers(&[("origin", "http://evil.example"), ("host", "localhost:8000"), ("cookie", "session=abc")]);
+        assert_eq!(origin_mismatch(&other, false), Some("http://evil.example".into()));
+        let no_cookie = headers(&[("origin", "http://evil.example"), ("host", "localhost:8000")]);
+        assert_eq!(origin_mismatch(&no_cookie, false), None);
+        let null = headers(&[("origin", "null"), ("host", "localhost:8000"), ("cookie", "session=abc")]);
+        assert_eq!(origin_mismatch(&null, false), None);
+        let proxied = headers(&[("origin", "https://nd.example"), ("host", "10.0.0.2:8000"), ("x-forwarded-host", "nd.example"), ("cookie", "session=abc")]);
+        assert_eq!(origin_mismatch(&proxied, true), None);
+        assert!(origin_mismatch(&proxied, false).is_some());
+    }
 }
 
 async fn handle_inner(State(app): State<App>, req: Request<Body>) -> Response {
