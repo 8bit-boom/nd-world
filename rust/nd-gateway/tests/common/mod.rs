@@ -78,6 +78,15 @@ pub async fn send(app: &axum::Router, method: &str, path: &str, cookie: &str, bo
     (parts.status, parts.headers, String::from_utf8_lossy(&to_bytes(body, 8 * 1024 * 1024).await.unwrap()).to_string())
 }
 
+/// A form post (`application/x-www-form-urlencoded`) with a raw body string.
+pub async fn send_form(app: &axum::Router, path: &str, cookie: &str, body: &str) -> (StatusCode, HeaderMap, String) {
+    let mut builder = Request::builder().method("POST").uri(path).header(header::CONTENT_TYPE, "application/x-www-form-urlencoded").header(header::CONTENT_LENGTH, body.len());
+    if !cookie.is_empty() { builder = builder.header(header::COOKIE, cookie); }
+    let response = app.clone().oneshot(builder.body(Body::from(body.to_string())).unwrap()).await.unwrap();
+    let (parts, body) = response.into_parts();
+    (parts.status, parts.headers, String::from_utf8_lossy(&to_bytes(body, 8 * 1024 * 1024).await.unwrap()).to_string())
+}
+
 pub async fn mock_studio(router: axum::Router) -> String {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let port = listener.local_addr().unwrap().port();
