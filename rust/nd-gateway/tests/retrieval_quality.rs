@@ -6,7 +6,7 @@ use serde_json::{json, Value};
 
 // today's numbers (docs/IMPROVEMENT_PLAN.md P3-01): chat takes the top 5 entities, the Workbench the top 3 sources; raise the floors when ranking improves
 const CHAT_FLOOR: usize = 15;
-const WORKBENCH_FLOOR: usize = 12;
+const WORKBENCH_FLOOR: usize = 15;
 
 #[tokio::test]
 async fn retrieval_recall_does_not_regress() {

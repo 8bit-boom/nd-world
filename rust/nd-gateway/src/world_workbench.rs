@@ -1078,6 +1078,9 @@ fn project_exists(db: &Connection, wid: i64, pid: i64) -> bool {
     .is_ok()
 }
 
+/// How much of a source the evidence search reads (the prompt stays bounded by the pieces kept per source, not by this)
+const SEARCH_CHARS: usize = 400_000;
+
 fn clean(text: &str, max: usize) -> String {
     text.trim().chars().take(max).collect()
 }
@@ -1790,7 +1793,7 @@ fn evidence_page(db: &Connection, wid: i64, pid: i64, query: &str, limit: usize,
         if text.trim().is_empty() {
             continue;
         }
-        let clean_text = clean(&text, 12000);
+        let clean_text = clean(&text, SEARCH_CHARS);
         let pieces = split_pieces(&clean_text, 1200);
         // the chunk table is written once per source (a retrieval must not rewrite hundreds of rows every time)
         let have: i64 = db.query_row("SELECT COUNT(*) FROM ai_project_source_chunks WHERE source_id=?1 AND world_id=?2 AND project_id=?3", params![sid,wid,pid], |r| r.get(0)).unwrap_or(0);
@@ -1824,7 +1827,7 @@ fn evidence_page(db: &Connection, wid: i64, pid: i64, query: &str, limit: usize,
                     continue;
                 }
                 let title_tokens = rank::tokens(&title);
-                let pieces = split_pieces(&clean(&text, 12000), 1200).into_iter().map(|(start, piece)| { let tk = rank::tokens(&piece); (start, piece, tk) }).collect();
+                let pieces = split_pieces(&clean(&text, SEARCH_CHARS), 1200).into_iter().map(|(start, piece)| { let tk = rank::tokens(&piece); (start, piece, tk) }).collect();
                 pending.push(Pending { base: 0, sid: 0, title, kind: kind.to_string(), reference: id, title_tokens, pieces });
             }
         }
