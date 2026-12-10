@@ -594,7 +594,7 @@ Order: P3-01 (it measures), then P3-02, P3-03, P3-04. Record the P3-01 numbers i
 4. Assert the **current** numbers as floors (e.g. `assert!(chat >= <today's value>)`), so the test passes today and catches regressions.
 
 **Done when.** The test passes and both numbers are written in this item's Status line.
-Status:
+Status: done d0edbbef (test: retrieval_quality). Numbers: chat recall@5 = 15/15, Workbench recall (top 3 sources) = 12/15; the 3 misses are the tail questions. The Workbench uses limit 3 so ranking matters; floors 15 and 12.
 
 ### P3-02 Workbench passage ranking: whole words, shared stopwords, BM25 (M)
 **Problem.** `evidence_page` scores pieces with `lower.matches(t.as_str()).count().min(3) * 10`, twice: for explicit sources (~1828) and for the world corpus (~1870).
