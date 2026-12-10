@@ -540,7 +540,7 @@ Status: done d094b0b5 (tests: disk_guard, lora_upload, disk lib unit test; the F
 * If the connection pool keeps serving the deleted file so the second assertion cannot pass, keep only the first assertion and note it in Status.
 
 **Done when.** The test passes.
-Status:
+Status: done 344d1132 (test: health; the deleted-database 503 assertion passes). --healthcheck is not covered by a test.
 
 ### P2-05 Index `schematics.image_url` and guard hot queries against full scans (S)
 **Problem.**
