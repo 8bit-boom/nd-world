@@ -940,7 +940,7 @@ Status:
 **Test.** None needed (docs only). `cargo build` still succeeds after the `Cargo.toml` edit.
 
 **Done when.** Committed.
-Status:
+Status: done ef8415d3
 
 ### P5-09 Move `base.html`'s static inline scripts into files (M)
 **Problem.**
