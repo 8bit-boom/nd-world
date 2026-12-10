@@ -228,7 +228,7 @@ The GPU stays busy for the whole answer (and up to 3 continuation rounds) after 
    * assert the body contains `sent nothing for 30 s`.
 
 **Done when.** Both files pass. `cargo test --release -p nd-gateway --test long_io` still passes.
-Status:
+Status: done bff93650
 
 ### P1-06 Workbench agent and deep-audit jobs are closed by a restart (S)
 **Problem.**
