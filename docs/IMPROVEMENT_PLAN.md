@@ -342,7 +342,7 @@ Status: done 0226373c
 * Run `cargo test --release -p nd-gateway --lib rebinding_tests` and the existing `cargo test --release -p nd-gateway --test world_workbench`.
 
 **Done when.** Both pass.
-Status:
+Status: done 6a2daa3d
 
 ### P1-10 Startup configuration report (log only) (S)
 **Problem.** Mistakes in the setup are silent:
