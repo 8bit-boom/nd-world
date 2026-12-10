@@ -490,7 +490,7 @@ Status: done 56f38f29 (tests: backups; the P2-03 backup assertion is in disk_gua
 4. Set `ND_BUILD=ccc…` and repeat with 4 different builds: 3 files remain.
 
 **Done when.** The test passes.
-Status:
+Status: done 59fed47c (test: upgrade_snapshot). Same-second pre-upgrade copies are named world-<stamp>-<nn>-<old build>.db so names sort oldest to newest. The restore pruning has no separate test.
 
 ### P2-03 Refuse uploads and snapshots that would fill the disk (M)
 **Problem.**
