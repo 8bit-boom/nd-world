@@ -736,7 +736,7 @@ Status: done 760377ee
 * its source contains `type="date"` and `type="text"` inside the `session_date` input's conditional.
 
 **Done when.** The test passes.
-Status:
+Status: done 4cd1c4d8 (source-text test plus template compile; no render, the page needs too much context)
 
 ### P4-04 Unsaved-work guards that also fire on phones (M)
 **Problem.** These pages guard unsaved work with `beforeunload` only, which iOS Safari often skips (mobile audit 4.9):
