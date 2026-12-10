@@ -1,3 +1,4 @@
+mod common;
 use axum::{body::{to_bytes, Body}, http::{header, Request, StatusCode}, Router};
 use serde_json::{json, Value};
 use tower::ServiceExt;
@@ -26,29 +27,9 @@ fn multipart(uvtt: &[u8], project: &str, floor: &str, mode: &str) -> Vec<u8> {
 
 #[tokio::test]
 async fn playable_refresh_preserves_gameplay_and_refuses_changed_geometry() {
-    let dir = tempfile::tempdir().unwrap();
-    let repo = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-    std::env::set_var("ND_PYTHON_FREE", "1");
-    std::env::set_var("GM_EMAIL", "gm@example.test");
-    std::env::set_var("GM_PASSWORD", "isolated-test-password");
-    let cfg = nd_gateway::Config {
-        listen: "127.0.0.1:8000".into(),
-        static_dir: repo.join("static"),
-        templates_dir: repo.join("assets/templates"),
-        accel_root: dir.path().to_path_buf(),
-        db_path: dir.path().join("test.db"),
-        accel_token: String::new(),
-        trust_proxy: false,
-        rust_routes: ["login", "dice_roll", "live", "pages", "writes", "ai", "mcp", "fans", "auth"]
-            .iter().map(|s| s.to_string()).collect(),
-        secret_key: Some("isolated-test-key".into()),
-    };
-    nd_gateway::startup::init_db(&cfg);
-    let app = nd_gateway::router(std::sync::Arc::new(cfg.clone()));
-    let (status, headers, _) = request(&app, "POST", "/api/login", "", "application/json",
-        br#"{"email":"gm@example.test","password":"isolated-test-password"}"#.to_vec()).await;
-    assert_eq!(status, StatusCode::OK);
-    let cookie = headers.get(header::SET_COOKIE).unwrap().to_str().unwrap().split(';').next().unwrap();
+    let t = common::start("test.db").await;
+    let (app, cfg) = (t.app.clone(), t.cfg.clone());
+    let cookie = t.gm.as_str();
     let (status, _, body) = request(&app, "POST", "/cartographer/studio/api/docs", cookie, "application/json",
         br#"{"name":"Test","kind":"battle"}"#.to_vec()).await;
     assert_eq!(status, StatusCode::OK, "{}", String::from_utf8_lossy(&body));
