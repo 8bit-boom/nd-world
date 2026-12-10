@@ -694,7 +694,7 @@ Order: P4-01 (it depends on P2-01), then P4-02 to P4-05 in any order.
 * `rust/nd-render/tests/export_snapshots_template.rs`: `export_hub.html` compiles and contains `id="snapshots-run"` and `export-snapshots.js`.
 
 **Done when.** Both pass.
-Status:
+Status: done d492448d
 
 ### P4-02 GM search also finds facts, maps and random tables (M)
 **Problem.**
