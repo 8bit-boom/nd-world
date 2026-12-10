@@ -820,7 +820,7 @@ Status: done 20d28028. KNOWN is empty. Deviations: the failure marker is `<h1>No
 * `nd_gateway::pages::safe_next_url` (already `pub`) maps `Some("//evil.example")`, `Some("/\\evil")` and `Some("https://evil")` to `"/"`, and keeps `Some("/quests/3")`.
 
 **Done when.** The test passes.
-Status:
+Status: done d986bd89 (the lockout test uses its own user: every `common::start` signs the GM in, which clears the GM's lockout counter and races a parallel test); added `common::send_form`
 
 ### P5-03 Migrate existing tests to the harness, in batches (M)
 **Problem.** The 33 copies of the setup described in P1-01.
