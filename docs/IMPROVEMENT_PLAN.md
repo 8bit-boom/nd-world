@@ -429,7 +429,7 @@ Status: done c61c5c02
 **Test.** `cargo build --release -p nd-gateway --bins` succeeds. Then run `cargo test --release -p nd-gateway --test schematic_interactions`, which covers the schematic code around `sc_*`.
 
 **Done when.** Both are green.
-Status:
+Status: done 3ae17400
 
 ---
 
