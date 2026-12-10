@@ -34,6 +34,14 @@
     <a href="/admin/backup.zip" class="btn-primary">⬇ Download Full Backup</a>
   </div>
 
+  <section id="snapshots-card" class="export-option">
+    <h2>🗂 Database snapshots</h2>
+    <p>Database snapshots in ND_BACKUP_DIR (pictures and uploads are not included; use the Full Backup for those).</p>
+    <ul id="snapshots-list"></ul>
+    <p id="snapshots-last" style="font-size:.85rem;color:var(--text-dim)"></p>
+    <button type="button" id="snapshots-run" class="btn-export">Snapshot now</button>
+  </section>
+
   {% if staged_restore_manifest %}
   <div class="export-option" style="border-color:var(--danger, #d94848)">
     <h2>⚠ Restore staged — restart required</h2>
@@ -279,6 +287,7 @@
 .restore-preview[data-state="error"] { color: var(--neon2); }
 </style>
 <script src="/static/js/file-dropzone.js?v={{ asset_v('js/file-dropzone.js') }}"></script>
+<script src="/static/js/export-snapshots.js?v={{ asset_v('js/export-snapshots.js') }}" defer></script>
 <script src="/static/js/restore-preview.js?v={{ asset_v('js/restore-preview.js') }}" defer></script>
 <script src="/static/js/studio-export.js?v={{ asset_v('js/studio-export.js') }}" defer></script>
 <script src="/static/js/teacher-examples.js?v={{ asset_v('js/teacher-examples.js') }}" defer></script>
