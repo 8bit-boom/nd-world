@@ -172,6 +172,10 @@ fn lock_remaining(which: &str, key: &str) -> u64 {
 
 fn record_failure(which: &str, key: &str) {
     let mut m = counts(which).lock().unwrap_or_else(|e| e.into_inner());
+    // a flood of distinct keys must not grow the table without bound: past 5000, only the keys that are locked right now are kept
+    if m.len() > 5000 {
+        m.retain(|_, (count, started)| *count >= MAX_ATTEMPTS && started.elapsed().as_secs() < LOCKOUT_SECONDS);
+    }
     let (mut count, mut started) = m.get(key).copied().unwrap_or((0, Instant::now()));
     if started.elapsed().as_secs() >= LOCKOUT_SECONDS {
         (count, started) = (0, Instant::now());
@@ -279,14 +283,25 @@ fn ip(peer: Option<SocketAddr>) -> String {
     peer.map_or("?".into(), |p| p.ip().to_string())
 }
 
+/// The address a lockout is counted against: behind a trusted reverse proxy the last `X-Forwarded-For` entry (the one the proxy appended),
+/// else the peer (behind a proxy every peer is the proxy, so one person's failures would lock everyone out)
+fn client_ip(cfg: &Config, headers: &HeaderMap, peer: Option<SocketAddr>) -> String {
+    if cfg.trust_proxy {
+        if let Some(last) = headers.get("x-forwarded-for").and_then(|v| v.to_str().ok()).and_then(|v| v.split(',').map(str::trim).filter(|s| !s.is_empty()).last()) {
+            return last.to_string();
+        }
+    }
+    ip(peer)
+}
+
 /// The routes: Some(answer), or None for Python
 pub async fn route(pages: Arc<Pages>, cfg: Arc<Config>, method: Method, uri: Uri, headers: HeaderMap, body: bytes::Bytes, peer: Option<SocketAddr>) -> Option<Response<Body>> {
     pages.secret.as_ref()?;
     tokio::task::spawn_blocking(move || {
         let db = crate::writes::open(&cfg)?;
         match (method.as_str(), uri.path()) {
-            ("POST", "/login") => login(&pages, &db, &headers, &body, peer),
-            ("POST", "/api/login") => api_login(&pages, &db, &headers, &body, peer),
+            ("POST", "/login") => login(&pages, &cfg, &db, &headers, &body, peer),
+            ("POST", "/api/login") => api_login(&pages, &cfg, &db, &headers, &body, peer),
             ("GET", "/logout") => {
                 let (_, had) = read_session(&pages, &headers);
                 let mut r = with_cookie(redirect("/login"), session_cookie(&pages, &Map::new(), had));
@@ -304,7 +319,7 @@ pub async fn route(pages: Arc<Pages>, cfg: Arc<Config>, method: Method, uri: Uri
                 Some(with_cookie(page(&pages, "auth/login_2fa.html", json!({"error": null}), StatusCode::OK, &headers)?, None))
             }
             ("POST", "/login/2fa") => login_2fa(&pages, &db, &headers, &body),
-            ("POST", p) if p.starts_with("/join/") => join_submit(&pages, &db, &headers, &body, peer, p.strip_prefix("/join/")?),
+            ("POST", p) if p.starts_with("/join/") => join_submit(&pages, &cfg, &db, &headers, &body, peer, p.strip_prefix("/join/")?),
             ("GET", "/account/2fa/setup") => twofa_setup(&pages, &cfg, &db, &uri, &headers),
             ("POST", "/account/2fa/setup") => twofa_confirm(&pages, &cfg, &db, &uri, &headers, &body),
             ("POST", "/account/name") => account_name(&pages, &cfg, &db, &uri, &headers, &body),
@@ -452,12 +467,12 @@ fn twofa_confirm(pages: &Pages, cfg: &Config, db: &rusqlite::Connection, uri: &U
     Some(with_cookie(r, session_cookie(pages, &s, had)))
 }
 
-fn login(pages: &Pages, db: &rusqlite::Connection, headers: &HeaderMap, body: &[u8], peer: Option<SocketAddr>) -> Option<Response<Body>> {
+fn login(pages: &Pages, cfg: &Config, db: &rusqlite::Connection, headers: &HeaderMap, body: &[u8], peer: Option<SocketAddr>) -> Option<Response<Body>> {
     let form = crate::ai::small_form(headers, body)?;
     let email = form.get("email").unwrap_or("").trim().to_lowercase();
     let password = form.get("password").unwrap_or("").to_string();
     let next = safe_next_url(Some(form.get("next").filter(|n| !n.is_empty()).unwrap_or("/")));
-    let key = format!("{}|{email}", ip(peer));
+    let key = format!("{}|{email}", client_ip(cfg, headers, peer));
     let locked = lock_remaining("login", &key);
     if locked > 0 {
         return Some(with_cookie(page(pages, "auth/login.html", json!({"next": next, "error": too_many(locked)}), StatusCode::TOO_MANY_REQUESTS, headers)?, None));
@@ -596,7 +611,7 @@ pub(crate) fn redeem_join_get(pages: &Pages, db: &rusqlite::Connection,
 }
 
 /// `POST /join/<code>` (app/routers/auth.py `join_submit`): sign up with an invite (or log in with it), then join the world
-fn join_submit(pages: &Pages, db: &rusqlite::Connection, headers: &HeaderMap, body: &[u8], peer: Option<SocketAddr>, code: &str) -> Option<Response<Body>> {
+fn join_submit(pages: &Pages, cfg: &Config, db: &rusqlite::Connection, headers: &HeaderMap, body: &[u8], peer: Option<SocketAddr>, code: &str) -> Option<Response<Body>> {
     use rusqlite::types::Value as Sql;
     let code = percent_encoding::percent_decode_str(code).decode_utf8().ok()?.to_string();
     if code.is_empty() || code.contains('/') {
@@ -628,7 +643,7 @@ fn join_submit(pages: &Pages, db: &rusqlite::Connection, headers: &HeaderMap, bo
     }
     let user = user_by_email(db, &email);
     let user = if mode == "login" {
-        let key = format!("{}|{email}", ip(peer));
+        let key = format!("{}|{email}", client_ip(cfg, headers, peer));
         let locked = lock_remaining("login", &key);
         if locked > 0 {
             return join_page(None, Some(too_many(locked)), StatusCode::TOO_MANY_REQUESTS);
@@ -674,14 +689,14 @@ fn json_answer(status: StatusCode, v: Value) -> Response<Body> {
     Response::builder().status(status).header(header::CONTENT_TYPE, "application/json").body(Body::from(serde_json::to_string(&v).unwrap_or_default())).unwrap()
 }
 
-fn api_login(pages: &Pages, db: &rusqlite::Connection, headers: &HeaderMap, body: &[u8], peer: Option<SocketAddr>) -> Option<Response<Body>> {
+fn api_login(pages: &Pages, cfg: &Config, db: &rusqlite::Connection, headers: &HeaderMap, body: &[u8], peer: Option<SocketAddr>) -> Option<Response<Body>> {
     let Ok(Value::Object(b)) = serde_json::from_slice::<Value>(body) else { return None };
     // str() of a non-string, and anything stranger, is Python's to read
     let field = |k: &str| -> Option<String> { match b.get(k) { None => Some(String::new()), Some(Value::String(s)) => Some(s.clone()), _ => None } };
     let email = field("email")?.trim().to_lowercase();
     let password = field("password")?;
     let code = field("totp_code")?.trim().to_string();
-    let key = format!("{}|{email}", ip(peer));
+    let key = format!("{}|{email}", client_ip(cfg, headers, peer));
     let locked = lock_remaining("login", &key);
     if locked > 0 {
         return Some(with_cookie(json_answer(StatusCode::TOO_MANY_REQUESTS, json!({"ok": false, "detail": too_many(locked)})), None));
@@ -859,5 +874,41 @@ pub fn test_reset() {
         for which in ["login", "2fa"] {
             counts(which).lock().unwrap_or_else(|e| e.into_inner()).clear();
         }
+    }
+}
+
+#[cfg(test)]
+mod lockout_tests {
+    use super::*;
+
+    fn cfg(trust_proxy: bool) -> Config {
+        Config {
+            listen: String::new(), static_dir: Default::default(), accel_root: Default::default(), accel_token: String::new(), trust_proxy,
+            templates_dir: Default::default(), rust_routes: vec![], db_path: Default::default(), secret_key: None,
+        }
+    }
+
+    #[test]
+    fn client_ip_follows_the_trusted_proxy_only() {
+        let peer: Option<SocketAddr> = Some("10.0.0.9:5000".parse().unwrap());
+        let mut h = HeaderMap::new();
+        h.insert("x-forwarded-for", "1.1.1.1, 2.2.2.2".parse().unwrap());
+        assert_eq!(client_ip(&cfg(false), &h, peer), "10.0.0.9");
+        assert_eq!(client_ip(&cfg(true), &h, peer), "2.2.2.2");
+        assert_eq!(client_ip(&cfg(true), &HeaderMap::new(), peer), "10.0.0.9");
+    }
+
+    #[test]
+    fn the_failure_table_stays_bounded_and_keeps_locked_keys() {
+        for i in 0..5001 {
+            record_failure("login", &format!("1.2.3.4|flood{i}@example.test"));
+        }
+        for _ in 0..8 {
+            record_failure("login", "9.9.9.9|victim@example.test");
+        }
+        record_failure("login", "5.5.5.5|next@example.test");
+        let m = counts("login").lock().unwrap();
+        assert!(m.len() <= 2, "{}", m.len());
+        assert!(m.contains_key("9.9.9.9|victim@example.test"));
     }
 }
