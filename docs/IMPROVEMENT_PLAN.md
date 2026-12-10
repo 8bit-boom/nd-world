@@ -892,7 +892,7 @@ Status: done: A a5e46703, B cc4fe7a9, C affcef3c, D 2016336b, E 2e1f3756, F e89f
 * **D.** `ai/recap_jobs.rs`: from `// ── the Session Log recap` to just before `// ── image generation jobs`. Test: `long_io`, `thinking_effort`.
 
 **Done when.** All steps pass. `ai.rs` is under 3,000 lines.
-Status:
+Status: done: A 7c449e51, B b9ecade5, C 53662308, D c6abdc3e, plus an extra step E 10b2e731 (the blocking recap / facts routes to ai/recap_routes.rs) because the four planned steps left ai.rs at 3,677 lines; now 2,277. Tests per step: A chat_load, B imagegen_modes + imagegen_hires + image_load_reapply, C studio_audio, D long_io + thinking_effort, E long_io + studio_audio + thinking_effort; page_crawl each time; `--lib ai` (23 unit tests) passes. Step D's last section is cut at `mod imagegen;` by an explicit line range: a section runs to the next marker, and after steps B and C the next marker would have swallowed the module declarations
 
 ### P5-07 Warning sweep (M)
 **Problem.** `cargo build` reports about 70 warnings in the `nd-gateway` library. Warnings hide new mistakes.
