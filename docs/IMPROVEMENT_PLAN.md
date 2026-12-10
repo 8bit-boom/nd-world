@@ -667,7 +667,7 @@ Status: done 3cd07ac3 (tests: retrieval_quality, world_workbench). Workbench rec
 3. Assert `ai_project_source_chunks` has no row for that source until the next `/evidence`, and that after the next `/evidence` its rows contain the new text.
 
 **Done when.** The test passes.
-Status:
+Status: done e370d577 (test: world_workbench::a_refresh_that_changes_the_text_drops_the_old_chunk_rows)
 
 ---
 
