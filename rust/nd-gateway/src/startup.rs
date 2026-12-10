@@ -1735,6 +1735,15 @@ pub fn sweep_interrupted(cfg: &Config) {
         }
         eprintln!("nd-gateway: marked {rows_len} interrupted {table} job(s)");
     }
+    // the Workbench's agent / deep-audit loops run in this process only; the table may not exist yet on an old database (then nothing to do)
+    if let Ok(n) = db.execute(
+        "UPDATE ai_project_jobs SET status='error', error='Stopped by a server restart. Run it again.', updated_at=strftime('%s','now') WHERE status='running' AND playbook IN ('agent','deep_audit')",
+        [],
+    ) {
+        if n > 0 {
+            eprintln!("nd-gateway: marked {n} interrupted Workbench job(s)");
+        }
+    }
 }
 
 /// `db_upkeep.start` (app/db_upkeep.py): PRAGMA optimize once a day (an hour after boot), plus a one-way switch to
