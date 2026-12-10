@@ -832,7 +832,7 @@ Status: done d986bd89 (the lockout test uses its own user: every `common::start`
 * Batch order is alphabetical by file name. After each batch, run exactly those test files, then commit.
 
 **Done when.** Every migrated file passes, and Status lists any not migrated.
-Status:
+Status: done 64095152
 
 ### P5-04 One `truthy` and one `now_secs` (S)
 **Problem.**
