@@ -850,7 +850,7 @@ Status:
 **Test.** `cargo build --release -p nd-gateway --bins`, then `tests/page_crawl.rs` (P5-01) and `tests/qol_workflows.rs`.
 
 **Done when.** Green.
-Status:
+Status: done de04b935. Premise differed: the six "identical" copies delegate to `edits::py_truthy_pub` and are NOT the same as `layout.rs`'s body (md5 be89c97b, empty arrays differ), so `util::truthy` is that delegation (no behaviour change) and `layout.rs` keeps its own. `now_secs`: replaced the byte-identical u64 copies in auth.rs, startup.rs (`unix_now`) and lore_forge/routes.rs; the others differ in type or are public
 
 ### P5-05 Split `edits.rs` into submodules, mechanically (L, 8 commits)
 **Problem.** `rust/nd-gateway/src/edits.rs` has 20,825 lines in 57 sections marked `// ── <name> ──`. Its route tables (`ROUTES`, `PUT_ROUTES`, `view_route`, `slug_route`) and `fn run` are at the top.
