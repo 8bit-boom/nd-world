@@ -393,7 +393,7 @@ Status: done aa16b93d
   * the same request with `Origin: http://localhost` does not give 403.
 
 **Done when.** Both pass.
-Status:
+Status: done e44a4f05
 
 ### P1-12 Handouts print works on phones (S)
 **Problem.**
