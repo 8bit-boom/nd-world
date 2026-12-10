@@ -635,6 +635,13 @@ enum Piece {
     Note(String),
 }
 
+/// How long Studio may stay silent (before the first byte, or between two frames of the stream) before the answer is given up:
+/// AI_STREAM_IDLE_SECONDS, 30 to 3600, default 900 (a thinking model on a huge prompt can take minutes to start)
+fn stream_idle() -> std::time::Duration {
+    let secs = std::env::var("AI_STREAM_IDLE_SECONDS").ok().and_then(|v| v.trim().parse::<u64>().ok()).unwrap_or(900).clamp(30, 3600);
+    std::time::Duration::from_secs(secs)
+}
+
 /// `stream_chat(...)` with emit_thinking on the Unsloth backend: pieces in order, ending with an error piece on a failure or an empty answer
 /// true (nothing sent) when the backend refused a Thinking request before any answer: the caller retries as Python does
 async fn stream_chat(b: &Backend, model: &str, system: &str, messages: &[Value], think: bool, extra: &Map<String, Value>, tx: &tokio::sync::mpsc::Sender<Piece>) -> bool {
@@ -653,10 +660,15 @@ async fn stream_chat(b: &Backend, model: &str, system: &str, messages: &[Value],
     body.insert("chat_template_kwargs".into(), kwargs);
     if let Some(e) = effort { body.insert("reasoning_effort".into(), json!(e)); }
     let Some(req) = backend_request(b, "POST", "/v1/chat/completions", Some(&Value::Object(body))) else { return false };
-    let resp = match client().request(req).await {
-        Ok(r) => r,
-        Err(e) => {
+    let idle = stream_idle();
+    let resp = match tokio::time::timeout(idle, client().request(req)).await {
+        Ok(Ok(r)) => r,
+        Ok(Err(e)) => {
             let _ = tx.send(Piece::Error(format!("[AI unavailable: ConnectionError: ConnectError: {e}]"))).await;
+            return false;
+        }
+        Err(_) => {
+            let _ = tx.send(Piece::Error(format!("[AI unavailable: Unsloth Studio did not start answering within {} s]", idle.as_secs()))).await;
             return false;
         }
     };
@@ -685,10 +697,20 @@ async fn stream_chat(b: &Backend, model: &str, system: &str, messages: &[Value],
     let (mut yielded, mut thinking_chars, mut done_reason): (bool, usize, Option<String>) = (false, 0, None);
     let mut pending = Vec::<u8>::new();
     loop {
-        let frame = match incoming.frame().await {
-            None => break,
-            Some(Ok(f)) => f,
-            Some(Err(e)) => {
+        // the reader is gone (Esc, the page closed): stop reading, so dropping `incoming` closes the connection and Studio stops generating
+        if tx.is_closed() { return false; }
+        let next = tokio::select! {
+            r = tokio::time::timeout(idle, incoming.frame()) => r,
+            _ = tx.closed() => return false,
+        };
+        let frame = match next {
+            Err(_) => {
+                let _ = tx.send(Piece::Error(format!("[AI unavailable: Unsloth Studio sent nothing for {} s]", idle.as_secs()))).await;
+                return false;
+            }
+            Ok(None) => break,
+            Ok(Some(Ok(f))) => f,
+            Ok(Some(Err(e))) => {
                 let _ = tx.send(Piece::Error(format!("[AI unavailable: ConnectionError: ReadError: {e}]"))).await;
                 return false;
             }
@@ -724,17 +746,17 @@ async fn stream_chat(b: &Backend, model: &str, system: &str, messages: &[Value],
             for choice in ev.get("choices").and_then(|c| c.as_array()).cloned().unwrap_or_default() {
                 let delta = choice.get("delta").cloned().unwrap_or(json!({}));
                 if let Some(t) = delta.get("reasoning_content").and_then(|t| t.as_str()).filter(|t| !t.is_empty()) {
-                    let _ = tx.send(Piece::Thinking(t.to_string())).await;
+                    if tx.send(Piece::Thinking(t.to_string())).await.is_err() { return false; }
                     thinking_chars += t.chars().count();
                 }
                 if let Some(t) = delta.get("content").and_then(|t| t.as_str()).filter(|t| !t.is_empty()) {
                     for (think, text) in splitter.feed(t) {
                         if think {
                             thinking_chars += text.chars().count();
-                            let _ = tx.send(Piece::Thinking(text)).await;
+                            if tx.send(Piece::Thinking(text)).await.is_err() { return false; }
                         } else {
                             yielded = true;
-                            let _ = tx.send(Piece::Content(text)).await;
+                            if tx.send(Piece::Content(text)).await.is_err() { return false; }
                         }
                     }
                 }
@@ -747,10 +769,10 @@ async fn stream_chat(b: &Backend, model: &str, system: &str, messages: &[Value],
     for (think, text) in splitter.flush() {
         if think {
             thinking_chars += text.chars().count();
-            let _ = tx.send(Piece::Thinking(text)).await;
+            if tx.send(Piece::Thinking(text)).await.is_err() { return false; }
         } else {
             yielded = true;
-            let _ = tx.send(Piece::Content(text)).await;
+            if tx.send(Piece::Content(text)).await.is_err() { return false; }
         }
     }
     if let (Some(r), true) = (&done_reason, yielded) {
@@ -790,6 +812,7 @@ async fn stream_chat_continuing(b: &Backend, model: &str, system: &str, messages
     let mut answer = String::new();
     let window = crate::long_io::known_window();
     for round in 0..=rounds {
+        if tx.is_closed() { return; }
         let (itx, mut irx) = tokio::sync::mpsc::channel::<Piece>(64);
         let (b2, m2, s2, msgs2, e2) = (b.clone(), model.to_string(), system.to_string(), msgs.clone(), extra.clone());
         let think_now = think && round == 0;
@@ -799,25 +822,25 @@ async fn stream_chat_continuing(b: &Backend, model: &str, system: &str, messages
         while let Some(p) = irx.recv().await {
             match p {
                 Piece::Finish(r) => finish = Some(r),
-                Piece::Error(e) => { failed = true; let _ = tx.send(Piece::Error(e)).await; }
+                Piece::Error(e) => { failed = true; if tx.send(Piece::Error(e)).await.is_err() { return; } }
                 Piece::Content(t) if !flushed => {
                     held.push_str(&t);
                     if held.chars().count() >= 320 {
                         let out = crate::long_io::trim_overlap(&answer, &held).to_string();
                         answer.push_str(&out);
-                        let _ = tx.send(Piece::Content(out)).await;
+                        if tx.send(Piece::Content(out)).await.is_err() { return; }
                         held.clear();
                         flushed = true;
                     }
                 }
-                Piece::Content(t) => { answer.push_str(&t); let _ = tx.send(Piece::Content(t)).await; }
-                other => { let _ = tx.send(other).await; }
+                Piece::Content(t) => { answer.push_str(&t); if tx.send(Piece::Content(t)).await.is_err() { return; } }
+                other => { if tx.send(other).await.is_err() { return; } }
             }
         }
         if !flushed && !held.is_empty() {
             let out = crate::long_io::trim_overlap(&answer, &held).to_string();
             answer.push_str(&out);
-            let _ = tx.send(Piece::Content(out)).await;
+            if tx.send(Piece::Content(out)).await.is_err() { return; }
         }
         let cut = finish.as_deref() == Some("length");
         if failed || !cut || round == rounds || answer.trim().is_empty() { return; }
