@@ -55,9 +55,14 @@ function clearSel() {
 }
 async function printSelected() {
   if (!_sel.size) { alert('Select at least one entity.'); return; }
-  var r = await fetch('/handouts/print', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({ids:[..._sel]})});
-  var html = await r.text();
+  // the window is opened inside the click (iOS Safari blocks a pop-up opened after an await), then filled when the handouts are ready
   var w = window.open('', '_blank');
+  if (!w) { alert('Allow pop-ups for this site to print handouts.'); return; }
+  w.document.write('<p style="font-family:sans-serif">Preparing handouts\u2026</p>');
+  var r = await fetch('/handouts/print', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({ids:[..._sel]})});
+  if (!r.ok) { w.close(); alert('Could not prepare the handouts.'); return; }
+  var html = await r.text();
+  w.document.open();
   w.document.write(html);
   w.document.close();
 }
