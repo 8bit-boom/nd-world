@@ -1,4 +1,5 @@
 //! Map events end to end: the GM writes a script, a player runs it through the real routes.
+mod common;
 use axum::body::{to_bytes, Body};
 use axum::http::{header, Request, StatusCode};
 use serde_json::{json, Value};
@@ -20,23 +21,8 @@ const GUARD: &str = "page\nsay Guard: Halt! Who goes there?\nchoice What do you 
 
 #[tokio::test]
 async fn a_player_runs_a_gm_authored_event_with_reach_ownership_replay_and_items() {
-    let dir = tempfile::tempdir().unwrap();
-    let repo = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-    std::env::set_var("ND_PYTHON_FREE", "1");
-    std::env::set_var("GM_EMAIL", "gm@example.test");
-    std::env::set_var("GM_PASSWORD", "isolated-test-password");
-    let cfg = nd_gateway::Config {
-        listen: "127.0.0.1:8000".into(),
-        static_dir: repo.join("static"),
-        templates_dir: repo.join("assets/templates"),
-        accel_root: dir.path().to_path_buf(),
-        db_path: dir.path().join("events.db"),
-        accel_token: String::new(),
-        trust_proxy: false,
-        rust_routes: ["login", "dice_roll", "live", "pages", "writes", "ai", "mcp", "fans", "auth"].iter().map(|s| s.to_string()).collect(),
-        secret_key: Some("isolated-events-key".into()),
-    };
-    nd_gateway::startup::init_db(&cfg);
+    let t = common::start("events.db").await;
+    let cfg = t.cfg.clone();
     let db = rusqlite::Connection::open(&cfg.db_path).unwrap();
     let gm_id: i64 = db.query_row("SELECT id FROM users WHERE email = 'gm@example.test'", [], |r| r.get(0)).unwrap_or(1);
     db.execute("INSERT INTO users (id, email, password_hash, display_name, is_gm, session_version, totp_enabled) VALUES (50, 'p@example.test', 'x', 'Pia', 0, 0, 0)", []).unwrap();
@@ -56,14 +42,14 @@ async fn a_player_runs_a_gm_authored_event_with_reach_ownership_replay_and_items
     }
     drop(db);
 
-    let app = nd_gateway::router(std::sync::Arc::new(cfg.clone()));
+    let app = t.app.clone();
     let login = axum::http::Request::builder().method("POST").uri("/api/login").header(header::CONTENT_TYPE, "application/json")
         .body(Body::from(r#"{"email":"gm@example.test","password":"isolated-test-password"}"#)).unwrap();
     let resp = app.clone().oneshot(login).await.unwrap();
     assert_eq!(resp.status(), StatusCode::OK);
     let gm = resp.headers().get(header::SET_COOKIE).unwrap().to_str().unwrap().split(';').next().unwrap().to_string();
     let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs();
-    let player = format!("session={}", nd_gateway::session::sign(r#"{"user_id":50,"session_version":0}"#, "isolated-events-key", now));
+    let player = format!("session={}", nd_gateway::session::sign(r#"{"user_id":50,"session_version":0}"#, "isolated-test-key", now));
     let base = "/api/maps/schematic/gate";
 
     // The GM's script is checked: a mistake names its line.
@@ -153,23 +139,8 @@ async fn a_player_runs_a_gm_authored_event_with_reach_ownership_replay_and_items
 
 #[tokio::test]
 async fn touch_traps_show_hide_log_counters_and_floor_teleport() {
-    let dir = tempfile::tempdir().unwrap();
-    let repo = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-    std::env::set_var("ND_PYTHON_FREE", "1");
-    std::env::set_var("GM_EMAIL", "gm@example.test");
-    std::env::set_var("GM_PASSWORD", "isolated-test-password");
-    let cfg = nd_gateway::Config {
-        listen: "127.0.0.1:8000".into(),
-        static_dir: repo.join("static"),
-        templates_dir: repo.join("assets/templates"),
-        accel_root: dir.path().to_path_buf(),
-        db_path: dir.path().join("touch.db"),
-        accel_token: String::new(),
-        trust_proxy: false,
-        rust_routes: ["login", "dice_roll", "live", "pages", "writes", "ai", "mcp", "fans", "auth"].iter().map(|s| s.to_string()).collect(),
-        secret_key: Some("isolated-touch-key".into()),
-    };
-    nd_gateway::startup::init_db(&cfg);
+    let t = common::start("touch.db").await;
+    let cfg = t.cfg.clone();
     let db = rusqlite::Connection::open(&cfg.db_path).unwrap();
     db.execute("INSERT INTO users (id, email, password_hash, display_name, is_gm, session_version, totp_enabled) VALUES (50, 'p@example.test', 'x', 'Pia', 0, 0, 0)", []).unwrap();
     db.execute("INSERT INTO world_memberships (world_id, user_id, role) VALUES (1, 50, 'player')", []).unwrap();
@@ -204,13 +175,13 @@ async fn touch_traps_show_hide_log_counters_and_floor_teleport() {
         db.execute("UPDATE schematics SET elements_json = ?1 WHERE id = ?2", rusqlite::params![Value::Array(elements).to_string(), gid]).unwrap();
     };
 
-    let app = nd_gateway::router(std::sync::Arc::new(cfg.clone()));
+    let app = t.app.clone();
     let login = Request::builder().method("POST").uri("/api/login").header(header::CONTENT_TYPE, "application/json")
         .body(Body::from(r#"{"email":"gm@example.test","password":"isolated-test-password"}"#)).unwrap();
     let resp = app.clone().oneshot(login).await.unwrap();
     let gm = resp.headers().get(header::SET_COOKIE).unwrap().to_str().unwrap().split(';').next().unwrap().to_string();
     let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs();
-    let player = format!("session={}", nd_gateway::session::sign(r#"{"user_id":50,"session_version":0}"#, "isolated-touch-key", now));
+    let player = format!("session={}", nd_gateway::session::sign(r#"{"user_id":50,"session_version":0}"#, "isolated-test-key", now));
     let base = "/api/maps/schematic/ground";
 
     // A script that uses the new steps is checked like any other.
@@ -434,23 +405,8 @@ async fn touch_traps_show_hide_log_counters_and_floor_teleport() {
 
 #[tokio::test]
 async fn events_written_in_the_studio_reach_the_playable_copy() {
-    let dir = tempfile::tempdir().unwrap();
-    let repo = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-    std::env::set_var("ND_PYTHON_FREE", "1");
-    std::env::set_var("GM_EMAIL", "gm@example.test");
-    std::env::set_var("GM_PASSWORD", "isolated-test-password");
-    let cfg = nd_gateway::Config {
-        listen: "127.0.0.1:8000".into(),
-        static_dir: repo.join("static"),
-        templates_dir: repo.join("assets/templates"),
-        accel_root: dir.path().to_path_buf(),
-        db_path: dir.path().join("studio.db"),
-        accel_token: String::new(),
-        trust_proxy: false,
-        rust_routes: ["login", "dice_roll", "live", "pages", "writes", "ai", "mcp", "fans", "auth"].iter().map(|s| s.to_string()).collect(),
-        secret_key: Some("isolated-studio-key".into()),
-    };
-    nd_gateway::startup::init_db(&cfg);
+    let t = common::start("studio.db").await;
+    let cfg = t.cfg.clone();
     let db = rusqlite::Connection::open(&cfg.db_path).unwrap();
     db.execute("INSERT INTO users (id, email, password_hash, display_name, is_gm, session_version, totp_enabled) VALUES (50, 'p@example.test', 'x', 'Pia', 0, 0, 0)", []).unwrap();
     db.execute("INSERT INTO world_memberships (world_id, user_id, role) VALUES (1, 50, 'player')", []).unwrap();
@@ -461,12 +417,12 @@ async fn events_written_in_the_studio_reach_the_playable_copy() {
     db.execute("INSERT INTO cartographer_playable (project_id, floor_id, world_id, schematic_id, image_url) VALUES ('doc_crypt', 'f1', 1, ?1, '/uploads/schematics/crypt.webp')", [sid]).unwrap();
     drop(db);
 
-    let app = nd_gateway::router(std::sync::Arc::new(cfg.clone()));
+    let app = t.app.clone();
     let login = Request::builder().method("POST").uri("/api/login").header(header::CONTENT_TYPE, "application/json")
         .body(Body::from(r#"{"email":"gm@example.test","password":"isolated-test-password"}"#)).unwrap();
     let gm = app.clone().oneshot(login).await.unwrap().headers().get(header::SET_COOKIE).unwrap().to_str().unwrap().split(';').next().unwrap().to_string();
     let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs();
-    let player = format!("session={}", nd_gateway::session::sign(r#"{"user_id":50,"session_version":0}"#, "isolated-studio-key", now));
+    let player = format!("session={}", nd_gateway::session::sign(r#"{"user_id":50,"session_version":0}"#, "isolated-test-key", now));
     let sync = "/api/cartographer/events-sync";
     let body = |events: Value| json!({"project": "doc_crypt", "floor": "f1", "events": events});
 

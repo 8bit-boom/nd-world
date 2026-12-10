@@ -1,5 +1,6 @@
 //! Input or output bigger than the window is handled in parts: a cut-off answer is continued (seam trimmed, only while it was cut by the length limit), and a prompt
 //! bigger than the window is condensed (older turns into a digest, a huge text read in parts) before it is sent. Either can be turned off per request.
+mod common;
 use axum::body::{to_bytes, Body};
 use axum::http::{header, Request, StatusCode};
 use serde_json::{json, Value};
@@ -40,24 +41,15 @@ async fn long_answers_are_continued_and_long_prompts_are_read_in_parts() {
     let port = listener.local_addr().unwrap().port();
     tokio::spawn(async move { axum::serve(listener, mock).await.unwrap() });
 
-    let dir = tempfile::tempdir().unwrap();
-    let repo = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-    std::env::set_var("ND_PYTHON_FREE", "1");
-    std::env::set_var("GM_EMAIL", "gm@example.test");
-    std::env::set_var("GM_PASSWORD", "isolated-test-password");
-    let cfg = nd_gateway::Config {
-        listen: "127.0.0.1:8000".into(), static_dir: repo.join("static"), templates_dir: repo.join("assets/templates"), accel_root: dir.path().to_path_buf(),
-        db_path: dir.path().join("lio.db"), accel_token: String::new(), trust_proxy: false,
-        rust_routes: ["login", "dice_roll", "live", "pages", "writes", "ai", "mcp", "fans", "auth"].iter().map(|s| s.to_string()).collect(), secret_key: Some("k".into()),
-    };
-    nd_gateway::startup::init_db(&cfg);
+    let t = common::start("lio.db").await;
+    let cfg = t.cfg.clone();
     let db = rusqlite::Connection::open(&cfg.db_path).unwrap();
     let url = format!("http://127.0.0.1:{port}");
     if db.execute("UPDATE app_settings SET llm_url = ?1, llm_api_key = 'k', llm_model = 'qwen-test'", [&url]).unwrap() == 0 {
         db.execute("INSERT INTO app_settings (llm_url, llm_api_key, llm_model) VALUES (?1, 'k', 'qwen-test')", [&url]).unwrap();
     }
     drop(db);
-    let app = nd_gateway::router(Arc::new(cfg.clone()));
+    let app = t.app.clone();
     let login = Request::builder().method("POST").uri("/api/login").header(header::CONTENT_TYPE, "application/json")
         .body(Body::from(r#"{"email":"gm@example.test","password":"isolated-test-password"}"#)).unwrap();
     let gm = app.clone().oneshot(login).await.unwrap().headers().get(header::SET_COOKIE).unwrap().to_str().unwrap().split(';').next().unwrap().to_string();

@@ -1,4 +1,5 @@
 //! Markdown catalogue import: the GM reads a file of "### ID. Name" entries into drafts and creates the checked ones; nobody else can.
+mod common;
 use axum::body::{to_bytes, Body};
 use axum::http::{header, Request, StatusCode};
 use serde_json::{json, Value};
@@ -19,33 +20,18 @@ const FILE: &str = "# Catalogue\n\n## 2. Rules\n\n### 2.1 Core roll\n\nNot an en
 
 #[tokio::test]
 async fn gm_reads_a_catalogue_and_creates_the_checked_entries() {
-    let dir = tempfile::tempdir().unwrap();
-    let repo = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-    std::env::set_var("ND_PYTHON_FREE", "1");
-    std::env::set_var("GM_EMAIL", "gm@example.test");
-    std::env::set_var("GM_PASSWORD", "isolated-test-password");
-    let cfg = nd_gateway::Config {
-        listen: "127.0.0.1:8000".into(),
-        static_dir: repo.join("static"),
-        templates_dir: repo.join("assets/templates"),
-        accel_root: dir.path().to_path_buf(),
-        db_path: dir.path().join("mdcat.db"),
-        accel_token: String::new(),
-        trust_proxy: false,
-        rust_routes: ["login", "dice_roll", "live", "pages", "writes", "ai", "mcp", "fans", "auth"].iter().map(|s| s.to_string()).collect(),
-        secret_key: Some("isolated-mdcat-key".into()),
-    };
-    nd_gateway::startup::init_db(&cfg);
+    let t = common::start("mdcat.db").await;
+    let cfg = t.cfg.clone();
     let db = rusqlite::Connection::open(&cfg.db_path).unwrap();
     db.execute("INSERT INTO users (id, email, password_hash, display_name, is_gm, session_version, totp_enabled) VALUES (50, 'p@example.test', 'x', 'Pia', 0, 0, 0)", []).unwrap();
     db.execute("INSERT INTO world_memberships (world_id, user_id, role) VALUES (1, 50, 'player')", []).unwrap();
     drop(db);
-    let app = nd_gateway::router(std::sync::Arc::new(cfg.clone()));
+    let app = t.app.clone();
     let login = Request::builder().method("POST").uri("/api/login").header(header::CONTENT_TYPE, "application/json")
         .body(Body::from(r#"{"email":"gm@example.test","password":"isolated-test-password"}"#)).unwrap();
     let gm = app.clone().oneshot(login).await.unwrap().headers().get(header::SET_COOKIE).unwrap().to_str().unwrap().split(';').next().unwrap().to_string();
     let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs();
-    let player = format!("session={}", nd_gateway::session::sign(r#"{"user_id":50,"session_version":0}"#, "isolated-mdcat-key", now));
+    let player = format!("session={}", nd_gateway::session::sign(r#"{"user_id":50,"session_version":0}"#, "isolated-test-key", now));
 
     // A player may not, and nothing is read from nothing.
     let (status, _) = call(&app, "/api/import/md-catalogue", &player, json!({"text": FILE})).await;
