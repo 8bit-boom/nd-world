@@ -25,9 +25,7 @@ fn py_str(v: &Value) -> String {
     }
 }
 
-fn truthy(v: Option<&Value>) -> bool {
-    crate::edits::py_truthy_pub(v)
-}
+use crate::util::truthy;
 
 /// `bool(body.get(k, default))`
 fn flag(b: &Map<String, Value>, k: &str, default: bool) -> bool {

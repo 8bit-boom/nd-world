@@ -4,9 +4,7 @@
 
 use serde_json::{json, Map, Value};
 
-fn truthy(v: Option<&Value>) -> bool {
-    crate::edits::py_truthy_pub(v)
-}
+use crate::util::truthy;
 
 /// A sheet template row and what is read from it
 pub struct Tpl {

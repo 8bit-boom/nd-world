@@ -35,9 +35,7 @@ fn rep(v: Option<&Value>) -> String {
     py_repr(v.unwrap_or(&Value::Null))
 }
 
-fn truthy(v: Option<&Value>) -> bool {
-    crate::edits::py_truthy_pub(v)
-}
+use crate::util::truthy;
 
 /// `_text(v, cap)`: a short single-line string
 fn text(v: Option<&Value>, cap: usize) -> String {

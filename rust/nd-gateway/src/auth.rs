@@ -193,9 +193,7 @@ fn too_many(secs: u64) -> String {
 
 // ── the session cookie (app/session_cookie.py) ───────────────────────────────
 
-fn now() -> u64 {
-    SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0)
-}
+use crate::util::now_secs as now;
 
 fn secure() -> bool {
     std::env::var("COOKIE_SECURE").unwrap_or_default().trim().to_lowercase() == "true"

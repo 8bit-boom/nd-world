@@ -379,9 +379,7 @@ pub struct Spec {
     links: Vec<Link>,
 }
 
-fn truthy(v: Option<&Value>) -> bool {
-    crate::edits::py_truthy_pub(v)
-}
+use crate::util::truthy;
 
 fn py_str(v: &Value) -> String {
     match v {

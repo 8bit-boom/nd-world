@@ -1876,9 +1876,7 @@ pub fn backup_now(cfg: &Config, dir: &std::path::Path, keep: usize) -> Option<st
 
 static LAST_BACKUP: std::sync::Mutex<Option<Value>> = std::sync::Mutex::new(None);
 
-fn unix_now() -> u64 {
-    SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0)
-}
+use crate::util::now_secs as unix_now;
 
 /// Remember the outcome of the latest scheduled or manual snapshot: in memory, and in `<dir>/last-run.json` so it survives a restart.
 fn record_backup(dir: &std::path::Path, ok: bool, name: Option<&str>, error: Option<&str>) {

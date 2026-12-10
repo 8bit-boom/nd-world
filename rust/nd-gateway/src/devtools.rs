@@ -21,9 +21,7 @@ fn build(cfg: &Config, uri: &Uri, headers: &HeaderMap) -> Option<(crate::writes:
     Some((db, p))
 }
 
-fn truthy(v: Option<&Value>) -> bool {
-    crate::edits::py_truthy_pub(v)
-}
+use crate::util::truthy;
 
 pub fn image_gen(pages: &Pages, cfg: &Config, uri: &Uri, headers: &HeaderMap) -> Option<Response<Body>> {
     let (db, mut p) = build(cfg, uri, headers)?;

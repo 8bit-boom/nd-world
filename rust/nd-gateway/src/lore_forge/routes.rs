@@ -7,7 +7,6 @@
 //! the `__start` sentinel the sync half returns). `None` anywhere means "not for the gateway"; the proxy forwards.
 
 use std::sync::Arc;
-use std::time::{SystemTime, UNIX_EPOCH};
 
 use axum::body::Body;
 use axum::http::{header, HeaderMap, Response, StatusCode, Uri};
@@ -18,9 +17,7 @@ use super::{lf_dir, preset, run_dir, safe_run_id, DEFAULT_METHOD, DEFAULT_PRESET
 use crate::config::Config;
 use crate::pages::Pages;
 
-fn now_secs() -> u64 {
-    SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0)
-}
+use crate::util::now_secs;
 
 fn reply(code: StatusCode, v: Value) -> Response<Body> {
     Response::builder().status(code).header(header::CONTENT_TYPE, "application/json").header("x-nd-served-by", "gateway").body(Body::from(v.to_string())).unwrap()
