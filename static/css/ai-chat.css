@@ -386,7 +386,7 @@
   .ai-input-bar {
     padding: .5rem .75rem;
     position: sticky;
-    bottom: 0;
+    bottom: var(--kb-inset, 0px);
     z-index: 10;
     flex-wrap: wrap;
     gap: .4rem;
