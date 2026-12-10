@@ -807,7 +807,7 @@ Never rewrite logic during a move.
    * Otherwise add them to a `const KNOWN: &[&str]` in the test with a comment, and list them in this item's Status line.
 
 **Done when.** The test passes and Status names any `KNOWN` entries.
-Status:
+Status: done 20d28028. KNOWN is empty. Deviations: the failure marker is `<h1>Not available here</h1>` (the export page prints the plain words in a template branch); /background-jobs, /workbench and /export pass the gate for a player (they are in the player-safe list), so the test asserts the page handler does not answer 200 (403, or 501 for /background-jobs and /export) instead of asserting the gate denies
 
 ### P5-02 Sign-in and session tests (S)
 **Problem.** `auth.rs` (lockout, session version, logout, safe redirects) has only `rfc_vectors` unit tests. The Python tests that covered it were deleted.
