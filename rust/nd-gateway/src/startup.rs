@@ -1566,6 +1566,8 @@ pub fn init_db(cfg: &Config) {
         ) {
             return;
         }
+        let build = std::env::var("ND_BUILD").unwrap_or_default().trim().to_string();
+        let pre_upgrade_snapshot_taken = pre_upgrade_snapshot(cfg, &build);
         if let Some(db) = crate::writes::open(cfg) {
             match db
                 .execute_batch("BEGIN")
@@ -1574,6 +1576,11 @@ pub fn init_db(cfg: &Config) {
             {
                 Ok(done) => {
                     let _ = db.execute_batch("COMMIT");
+                    if pre_upgrade_snapshot_taken {
+                        if let Some(dir) = cfg.db_path.parent() {
+                            let _ = std::fs::write(dir.join(".nd-last-build"), &build);
+                        }
+                    }
                     if !done.is_empty() {
                         eprintln!("nd-gateway: database heal: {}", done.join(", "));
                     }
@@ -1611,6 +1618,47 @@ pub fn init_db(cfg: &Config) {
         "nd-gateway: booted a fresh database (schema + seed rows) at {}",
         cfg.db_path.display()
     );
+}
+
+/// Before the schema heal of a new build: a verified `VACUUM INTO` copy in `<db dir>/pre-upgrade/`, newest 3 kept.
+/// Returns whether the build marker may be written after a successful heal (no snapshot is needed when the build is unchanged).
+fn pre_upgrade_snapshot(cfg: &Config, build: &str) -> bool {
+    let Some(dir) = cfg.db_path.parent() else { return false };
+    if build.is_empty() {
+        return false;
+    }
+    let marker = dir.join(".nd-last-build");
+    let old = std::fs::read_to_string(&marker).unwrap_or_default().trim().to_string();
+    if old == build {
+        return false;
+    }
+    let snaps = dir.join("pre-upgrade");
+    let size = std::fs::metadata(&cfg.db_path).map(|m| m.len()).unwrap_or(0);
+    let _ = std::fs::create_dir_all(&snaps);
+    let tight = crate::disk::free_bytes(crate::disk::existing_dir(&snaps)).map_or(false, |f| f < size.saturating_mul(2));
+    if tight {
+        eprintln!("nd-gateway: pre-upgrade snapshot skipped: not enough free disk space");
+        return true;
+    }
+    let now = unix_now();
+    let (y, m, d) = civil_from_days(now.div_euclid(86400) as i64);
+    let rem = now.rem_euclid(86400);
+    let clean = |t: &str| -> String { t.chars().map(|c| if c.is_ascii_alphanumeric() || c == '.' || c == '-' { c } else { '_' }).take(40).collect() };
+    let old_label = if old.is_empty() { "unknown".to_string() } else { clean(&old) };
+    let stamp = format!("{y:04}{m:02}{d:02}-{:02}{:02}{:02}", rem / 3600, rem % 3600 / 60, rem % 60);
+    // a same-second snapshot gets the next number, so the names keep sorting oldest to newest
+    let same_second = std::fs::read_dir(&snaps)
+        .map(|rd| rd.flatten().filter(|e| e.file_name().to_string_lossy().starts_with(&format!("world-{stamp}-"))).count())
+        .unwrap_or(0);
+    let dest = snaps.join(format!("world-{stamp}-{same_second:02}-{old_label}.db"));
+    match verified_snapshot(&cfg.db_path, &dest) {
+        Ok(bytes) => {
+            eprintln!("nd-gateway: pre-upgrade snapshot {} ({bytes} bytes)", dest.display());
+            prune_snapshots(&snaps, "world-", 3);
+        }
+        Err(e) => eprintln!("nd-gateway: pre-upgrade snapshot failed: {e}"),
+    }
+    true
 }
 
 /// The boot sweeps (each engine's `sweep_interrupted_jobs`): any job still mid-flight when the process last stopped

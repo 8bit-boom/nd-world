@@ -278,6 +278,7 @@ pub fn apply_staged(cfg: &Config) {
     for ext in ["-wal", "-shm"] {
         let _ = std::fs::remove_file(format!("{}{ext}", db_path.display()));
     }
+    prune_pre_restore(dir, db_path.file_name().and_then(|n| n.to_str()).unwrap_or("world.db"), 3);
     let mut restore_errors = Vec::new();
     for sub in ["uploads", "maps"] {
         if let Err(error) = merge_dir(&staging.join(sub), &dir.join(sub)) {
@@ -299,6 +300,24 @@ pub fn apply_staged(cfg: &Config) {
         return;
     }
     eprintln!("nd-gateway: Full Backup restore applied.");
+}
+
+/// Keep the newest `keep` `<db name>.pre-restore-<stamp>` safety copies (with their -wal/-shm files) and delete the rest.
+fn prune_pre_restore(dir: &Path, db_name: &str, keep: usize) {
+    let prefix = format!("{db_name}.pre-restore-");
+    let Ok(rd) = std::fs::read_dir(dir) else { return };
+    let mut names: Vec<String> = rd
+        .flatten()
+        .filter_map(|e| e.file_name().into_string().ok())
+        .filter(|n| n.starts_with(&prefix) && !n.ends_with("-wal") && !n.ends_with("-shm"))
+        .collect();
+    names.sort();
+    names.reverse();
+    for name in names.iter().skip(keep) {
+        for ext in ["", "-wal", "-shm"] {
+            let _ = std::fs::remove_file(dir.join(format!("{name}{ext}")));
+        }
+    }
 }
 
 fn merge_dir(from: &Path, to: &Path) -> std::io::Result<()> {
