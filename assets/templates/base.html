@@ -5,16 +5,7 @@
   <meta charset="UTF-8"/>
   <meta name="viewport" content="width=device-width, initial-scale=1"/>
   <title>{% block title %}{{ world.name if world else 'N&D World' }} — World{% endblock %}</title>
-  <script>
-    // Applied before first paint so there's no flash of the wrong theme/scale.
-    (function(){
-      try {
-        var d = document.documentElement;      // the account's choice (rendered into <html>) wins over this browser's, which wins over the default
-        d.dataset.theme = d.dataset.acctTheme || localStorage.getItem('nd_theme') || 'dark';
-        d.dataset.scale = d.dataset.acctScale || localStorage.getItem('nd_ui_scale') || '100';
-      } catch(e) {}
-    })();
-  </script>
+  <script src="/static/js/nd-base-theme.js?v={{ asset_v('js/nd-base-theme.js') }}"></script>
   {% if request.state.user and request.state.user.is_gm and request.query_params.get('embed') != '1' %}
   {# GM Activity log — never on embed pages: every cockpit window / floated
      panel is an ?embed=1 iframe, and shipping the logger to each one meant
@@ -93,36 +84,7 @@
   body.nd-embed #main-content { padding: 0.5rem !important; margin: 0 !important; max-width: none !important; }
   body.nd-embed #sv-wrap { height: 100vh; }
 </style>
-<script>
-// Keep ?embed=1 through every in-panel navigation: links and form actions
-// inside a floated panel are rewritten on interaction (capture phase, so
-// they work for nodes added later — ndLiveRefetch swaps, AI-rendered lists,
-// anything), so a floated page never "escapes" into full-chrome rendering
-// mid-session. External/target=_blank links are left alone.
-(function(){
-  function ndEmbedUrl(u) {
-    try {
-      var url = new URL(u, location.origin);
-      if (url.origin !== location.origin) return null;
-      if (url.searchParams.get('embed') === '1') return null;
-      url.searchParams.set('embed', '1');
-      return url.pathname + url.search + url.hash;
-    } catch (e) { return null; }
-  }
-  document.addEventListener('click', function(e){
-    var a = e.target.closest && e.target.closest('a[href^="/"]');
-    if (!a || a.target === '_blank') return;
-    var fresh = ndEmbedUrl(a.getAttribute('href'));
-    if (fresh) a.setAttribute('href', fresh);
-  }, true);
-  document.addEventListener('submit', function(e){
-    var f = e.target;
-    if (!f || !f.getAttribute || !f.getAttribute('action')) return;
-    var fresh = ndEmbedUrl(f.getAttribute('action'));
-    if (fresh) f.setAttribute('action', fresh);
-  }, true);
-})();
-</script>
+<script src="/static/js/nd-base-embed-links.js?v={{ asset_v('js/nd-base-embed-links.js') }}"></script>
 {% endif %}
 {% if world and world.hero_style == 'everywhere' %}
 {% include "_hero.html" %}
@@ -271,37 +233,7 @@
 
 <script src="/static/js/nd-base-lightbox.js?v={{ asset_v('js/nd-base-lightbox.js') }}"></script>
 <script src="/static/js/nd-i18n.js?v={{ asset_v('js/nd-i18n.js') }}"></script>
-<script>
-let _lightboxReturnFocus = null;
-function openLightbox(src, alt, caption) {
-  if (!src) return;
-  // a picture the GM sent to the players comes with the words they typed (title / description), read under it
-  var cap = document.getElementById('lightbox-caption');
-  if (cap) { cap.textContent = caption || ''; cap.hidden = !caption; }
-  _lightboxReturnFocus = document.activeElement;
-  // An upload is shown at display size (2,560 px, ?display=1 - a large original can be 5-10x the bytes); "Full size", zooming in past it
-  // or "Always open at full size" load the original in place (static/js/nd-base-lightbox.js - zoom, pan, actual size).
-  var big = /^\/uploads\/(?!maps\/)[^?#]+\.(jpe?g|png|webp|avif)$/i.test(src) && !/_(thumb|display)\.(webp|avif)$/i.test(src);
-  document.getElementById('lightbox-img').alt = alt || '';
-  if (window.ndLightbox) ndLightbox.open(src, big); else document.getElementById('lightbox-img').src = big ? src + '?display=1' : src;
-  document.getElementById('lightbox-overlay').classList.add('open');
-  document.body.style.overflow = 'hidden';
-  document.querySelector('.lightbox-close').focus();
-}
-function closeLightbox() {
-  document.getElementById('lightbox-overlay').classList.remove('open');
-  if (window.ndLightbox) ndLightbox.close();
-  document.getElementById('lightbox-img').src = '';
-  var cap = document.getElementById('lightbox-caption');
-  if (cap) { cap.textContent = ''; cap.hidden = true; }
-  document.body.style.overflow = '';
-  if (_lightboxReturnFocus && document.body.contains(_lightboxReturnFocus)) _lightboxReturnFocus.focus();
-  _lightboxReturnFocus = null;
-}
-document.addEventListener('keydown', e => {
-  if (e.key === 'Escape') closeLightbox();
-});
-</script>
+<script src="/static/js/nd-base-lightbox-open.js?v={{ asset_v('js/nd-base-lightbox-open.js') }}"></script>
 {# Inside a cockpit / floated window (an iframe) an image opens full screen in the MAIN window instead - see the file. #}
 <script src="/static/js/nd-lightbox-bridge.js?v={{ asset_v('js/nd-lightbox-bridge.js') }}"></script>
 
