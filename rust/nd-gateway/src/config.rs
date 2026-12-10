@@ -57,3 +57,54 @@ fn python_free_key() -> Option<String> {
     eprintln!("nd-gateway: SECRET_KEY is not set - falling back to a random per-process key. Every logged-in session will be invalidated on the next restart. Set SECRET_KEY in the environment.");
     Some(raw.iter().map(|b| format!("{b:02x}")).collect())
 }
+
+/// Mistakes in the setup that are otherwise silent, one plain sentence each (printed once at start; nothing is changed). `get` reads one setting.
+pub fn startup_warnings(get: &dyn Fn(&str) -> Option<String>) -> Vec<String> {
+    let mut out = vec![];
+    if get("SECRET_KEY").map_or(true, |k| k.chars().count() < 32) {
+        out.push("SECRET_KEY is not set or shorter than 32 characters: sessions are signed with a weak or per-process key.".to_string());
+    }
+    if !get("ND_PYTHON_FREE").is_some_and(|v| matches!(v.trim().to_lowercase().as_str(), "1" | "true" | "yes" | "on")) {
+        out.push("ND_PYTHON_FREE is not 1: the gateway will look for a Python app that this image does not have.".to_string());
+    }
+    let routes = get("ND_RUST_ROUTES").unwrap_or_default();
+    let have: Vec<&str> = routes.split(',').map(str::trim).collect();
+    let missing: Vec<&str> = ["login", "dice_roll", "live", "pages", "writes", "ai", "mcp", "fans", "auth"].into_iter().filter(|r| !have.contains(r)).collect();
+    if !missing.is_empty() {
+        out.push(format!("ND_RUST_ROUTES is missing {}: those parts answer \"Not available here\".", missing.join(", ")));
+    }
+    if get("ND_BACKUP_DIR").is_none() {
+        out.push("ND_BACKUP_DIR is not set: scheduled database snapshots are off.".to_string());
+    }
+    if get("COOKIE_SECURE").map_or(true, |v| v.trim().to_lowercase() != "true") {
+        out.push("COOKIE_SECURE is not true: fine on plain http; set it to true when the site is served over https.".to_string());
+    }
+    out
+}
+
+#[cfg(test)]
+mod startup_warning_tests {
+    use super::startup_warnings;
+    use std::collections::HashMap;
+
+    fn warnings(pairs: &[(&str, &str)]) -> Vec<String> {
+        let map: HashMap<String, String> = pairs.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect();
+        startup_warnings(&|k| map.get(k).cloned())
+    }
+
+    #[test]
+    fn good_settings_give_no_warning_and_none_give_five() {
+        let good = [
+            ("SECRET_KEY", "0123456789abcdef0123456789abcdef"), ("ND_PYTHON_FREE", "1"),
+            ("ND_RUST_ROUTES", "login,dice_roll,live,pages,writes,ai,mcp,fans,auth"), ("ND_BACKUP_DIR", "/data/backups"), ("COOKIE_SECURE", "true"),
+        ];
+        assert!(warnings(&good).is_empty());
+        assert_eq!(warnings(&[]).len(), 5);
+    }
+
+    #[test]
+    fn missing_routes_are_named() {
+        let w = warnings(&[("ND_RUST_ROUTES", "login,pages")]);
+        assert!(w.iter().any(|l| l.contains("ND_RUST_ROUTES") && l.contains("ai")), "{w:?}");
+    }
+}

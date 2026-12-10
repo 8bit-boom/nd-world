@@ -28,6 +28,9 @@ async fn main() {
         });
     }
     let cfg = Arc::new(Config::from_env());
+    for w in nd_gateway::config::startup_warnings(&|k| std::env::var(k).ok().filter(|v| !v.is_empty())) {
+        eprintln!("nd-gateway: config: {w}");
+    }
     nd_render::set_paths(cfg.static_dir.clone(), cfg.db_path.parent().map(|p| p.join("uploads")).unwrap_or_default());
     let listener = match tokio::net::TcpListener::bind(&cfg.listen).await {
         Ok(l) => l,
