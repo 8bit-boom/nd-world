@@ -878,7 +878,7 @@ Status: done de04b935. Premise differed: the six "identical" copies delegate to 
 The final `#[cfg(test)]` module at the end of `edits.rs` (~20753) stays in `edits.rs`. If it fails to find a moved name, add a `use super::<file>::*;` inside it.
 
 **Done when.** Every step built and passed its tests. `edits.rs` is under 1,500 lines.
-Status:
+Status: done: A a5e46703, B cc4fe7a9, C affcef3c, D 2016336b, E 2e1f3756, F e89f5605, G a8f550fe, H db0556e6. edits.rs is 1,014 lines (39 files in edits/). Each step built with 0 warnings and ran page_crawl plus the named test (A calendar_moons, B session_room, C pc_exports, D entity_media_collect and lora_upload, E qol_workflows and entity_save_flow, F media_rename_entity, G schematic_interactions, H entity_maps); the unit tests of the moved sections ran with `--lib edits`. Mechanical additions beyond the plan, all visibility or path only: struct fields and non-trait `impl` methods became `pub(super)`; `#[macro_use]` on `mod characters` (it defines `body_int!`); one `include_str!` path got a leading `../`; the parent uses a private `use x::*;` where a module has no `pub` item (a `pub use` glob would warn), `pub(crate) use` or `pub use` otherwise
 
 ### P5-06 Split `ai.rs` the same way (L, 4 commits)
 **Problem.** `rust/nd-gateway/src/ai.rs` has 6,481 lines.
