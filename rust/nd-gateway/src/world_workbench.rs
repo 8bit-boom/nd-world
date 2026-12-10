@@ -179,11 +179,7 @@ pub fn run_due_schedules(cfg: &Config) {
                     {
                         let snapshot = json!({"kind":kind,"ref":reference,"title":title,"excerpt":excerpt,"captured_at":now});
                         let full = full_text_for(&db, wid, kind, reference).unwrap_or_else(|| excerpt.clone());
-                        let _=db.execute(
-                            "UPDATE ai_project_sources SET title=?1,excerpt=?2,snapshot_json=?3,status='live',full_text=?4,hash=?5,retrieved_at=?6,updated_at=?7
-                             WHERE id=?8 AND project_id=?9 AND world_id=?10",
-                            params![title,excerpt,nd_render::py_dumps_compact(&snapshot),full,content_hash(&full),now,now,sid,pid,wid],
-                        );
+                        store_source_text(&db, wid, pid, sid, &title, &excerpt, &snapshot, &full, now);
                     } else {
                         let _ = db.execute(
                             "UPDATE ai_project_sources SET status='missing',updated_at=?1
@@ -1076,6 +1072,25 @@ fn project_exists(db: &Connection, wid: i64, pid: i64) -> bool {
         |_| Ok(()),
     )
     .is_ok()
+}
+
+/// Store a live source's refreshed text (the one UPDATE every refresh path shares). When the text changed, the chunk rows made from the old text are
+/// deleted; the next evidence search writes them again from the new text.
+fn store_source_text(db: &Connection, wid: i64, pid: i64, sid: i64, title: &str, excerpt: &str, snapshot: &Value, full: &str, now: i64) {
+    let hash = content_hash(full);
+    let old: Option<String> = db
+        .query_row("SELECT COALESCE(hash,'') FROM ai_project_sources WHERE id=?1 AND project_id=?2 AND world_id=?3", params![sid, pid, wid], |r| r.get(0))
+        .optional()
+        .ok()
+        .flatten();
+    let _ = db.execute(
+        "UPDATE ai_project_sources SET title=?1,excerpt=?2,snapshot_json=?3,status='live',full_text=?4,hash=?5,retrieved_at=?6,updated_at=?7
+         WHERE id=?8 AND project_id=?9 AND world_id=?10",
+        params![title, excerpt, nd_render::py_dumps_compact(snapshot), full, hash, now, now, sid, pid, wid],
+    );
+    if old.as_deref() != Some(hash.as_str()) {
+        let _ = db.execute("DELETE FROM ai_project_source_chunks WHERE source_id=?1 AND project_id=?2 AND world_id=?3", params![sid, pid, wid]);
+    }
 }
 
 /// How much of a source the evidence search reads (the prompt stays bounded by the pieces kept per source, not by this)
@@ -2173,8 +2188,7 @@ fn blocking(
                         let now = now_secs();
                         let snapshot = json!({"kind":kind,"ref":reference,"title":title,"excerpt":excerpt,"captured_at":now});
                         let full = full_text_for(&db, wid, kind, reference).unwrap_or_else(|| excerpt.clone());
-                        let _=db.execute("UPDATE ai_project_sources SET title=?1,excerpt=?2,snapshot_json=?3,status='live',full_text=?4,hash=?5,retrieved_at=?6,updated_at=?7 WHERE id=?8 AND project_id=?9 AND world_id=?10",
-                            params![title,excerpt,nd_render::py_dumps_compact(&snapshot),full,content_hash(&full),now,now,sid,pid,wid]);
+                        store_source_text(&db, wid, pid, sid, &title, &excerpt, &snapshot, &full, now);
                     } else {
                         let _=db.execute("UPDATE ai_project_sources SET status='missing',updated_at=?1 WHERE id=?2 AND project_id=?3 AND world_id=?4",params![now_secs(),sid,pid,wid]);
                     }
@@ -2507,14 +2521,8 @@ fn blocking(
                     {
                         let now = now_secs();
                         let snapshot = json!({"kind":kind,"ref":reference,"title":title,"excerpt":excerpt,"captured_at":now});
-                        let snapshot_text = nd_render::py_dumps_compact(&snapshot);
                         let full = full_text_for(&db, wid, kind, reference).unwrap_or_else(|| excerpt.clone());
-                        let hash = content_hash(&full);
-                        let _ = db.execute(
-                            "UPDATE ai_project_sources SET title=?1, excerpt=?2, snapshot_json=?3, status='live', full_text=?4, hash=?5, retrieved_at=?6, updated_at=?7
-                             WHERE id=?8 AND project_id=?9 AND world_id=?10",
-                            params![title, excerpt, snapshot_text, full, hash, now, now, sid, pid, wid],
-                        );
+                        store_source_text(&db, wid, pid, sid, &title, &excerpt, &snapshot, &full, now);
                     } else {
                         let now = now_secs();
                         let _ = db.execute(

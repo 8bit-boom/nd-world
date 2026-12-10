@@ -4,6 +4,8 @@ use axum::http::{header, Request, StatusCode};
 use serde_json::{json, Value};
 use tower::ServiceExt;
 
+mod common;
+
 async fn call(
     app: &axum::Router,
     method: &str,
@@ -465,4 +467,38 @@ async fn the_gm_manages_project_evidence() {
         )
         .unwrap();
     assert!(last > 0);
+}
+
+#[tokio::test]
+async fn a_refresh_that_changes_the_text_drops_the_old_chunk_rows() {
+    let t = common::start("chunks.db").await;
+    let db = rusqlite::Connection::open(&t.cfg.db_path).unwrap();
+    db.execute("INSERT INTO ai_projects (id, world_id, name, notes, created_at, updated_at) VALUES (12, 1, 'Mills', '', '2026-12-02 10:00:00', '2026-12-02 10:00:00')", []).unwrap();
+    db.execute("INSERT INTO entities (id, world_id, kind, name, summary, visible_to_players, created_at, updated_at) VALUES (801, 1, 'location', 'Salt Mill', 'A mill that grinds salt', 1, '2026-12-02 10:00:00', '2026-12-02 10:00:00')", []).unwrap();
+    let chunks = |sid: i64| -> Vec<String> {
+        let mut st = db.prepare("SELECT text FROM ai_project_source_chunks WHERE source_id=?1 AND project_id=12 AND world_id=1").unwrap();
+        st.query_map([sid], |r| r.get::<_, String>(0)).unwrap().map(|r| r.unwrap()).collect()
+    };
+
+    let (status, added) = call(&t.app, "POST", "/api/ai/projects/12/sources", &t.gm, json!({"kind":"entity","ref":"801"})).await;
+    assert_eq!(status, StatusCode::OK, "{added}");
+    let sid = added["sources"].as_array().unwrap().iter().find(|s| s["kind"] == "entity").unwrap()["id"].as_i64().unwrap();
+    let (status, _) = call(&t.app, "POST", "/api/ai/projects/12/evidence", &t.gm, json!({"query":"salt mill"})).await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(chunks(sid).iter().any(|c| c.contains("grinds salt")), "the first search writes the chunk rows");
+
+    db.execute("UPDATE entities SET summary='A mill that now grinds quartz' WHERE id=801", []).unwrap();
+    let (status, _) = call(&t.app, "POST", &format!("/api/ai/projects/12/sources/{sid}"), &t.gm, json!({"refresh":true})).await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(chunks(sid).is_empty(), "a refresh that changed the text drops the old chunks");
+
+    let (status, _) = call(&t.app, "POST", "/api/ai/projects/12/evidence", &t.gm, json!({"query":"quartz"})).await;
+    assert_eq!(status, StatusCode::OK);
+    let after = chunks(sid);
+    assert!(!after.is_empty() && after.iter().all(|c| c.contains("quartz") && !c.contains("grinds salt")), "{after:?}");
+
+    // a refresh that changes nothing keeps them
+    let (status, _) = call(&t.app, "POST", &format!("/api/ai/projects/12/sources/{sid}"), &t.gm, json!({"refresh":true})).await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(!chunks(sid).is_empty());
 }
