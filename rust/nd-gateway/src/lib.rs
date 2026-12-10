@@ -170,6 +170,11 @@ pub struct App {
     pub studio: Router,
 }
 
+/// What the gate's own failure (a panic) answers: refused, never let through
+fn error_500() -> Response {
+    Response::builder().status(500).header("content-type", "application/json").body(Body::from(r#"{"detail":"Internal error"}"#)).unwrap()
+}
+
 async fn handle(State(app): State<App>, mut req: Request<Body>) -> Response {
     let (m, p) = (req.method().to_string(), req.uri().path().to_string());
     if p == "/__test__/reset" {
@@ -197,7 +202,10 @@ async fn handle(State(app): State<App>, mut req: Request<Body>) -> Response {
         && !p.starts_with("/__") && p != "/mcp" && !p.starts_with("/mcp/");
     let refused = if gated {
         let (pages, cfg, method, uri, headers) = (app.pages.clone(), app.cfg.clone(), req.method().to_string(), req.uri().clone(), req.headers().clone());
-        page_blocking(move || auth::gate(&pages, &cfg, &method, &uri, &headers)).await.ok().flatten()
+        match page_blocking(move || auth::gate(&pages, &cfg, &method, &uri, &headers)).await {
+            Ok(r) => r,
+            Err(_) => Some(error_500()),
+        }
     } else {
         None
     };

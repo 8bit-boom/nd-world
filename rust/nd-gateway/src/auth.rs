@@ -797,7 +797,9 @@ fn gate_json(status: StatusCode, detail: &str) -> Response<Body> {
 /// session cleared), or a non-GM on a path their role may not use (403) - else None, and the request goes on.
 pub fn gate(pages: &Pages, cfg: &Config, method: &str, uri: &Uri, headers: &HeaderMap) -> Option<Response<Body>> {
     let raw = uri.path();
-    let path = percent_encoding::percent_decode_str(raw).decode_utf8().ok()?.to_string();
+    let Ok(path) = percent_encoding::percent_decode_str(raw).decode_utf8().map(|p| p.to_string()) else {
+        return Some(gate_json(StatusCode::BAD_REQUEST, "Bad request path"));
+    };
     if PUBLIC_PATHS.contains(&path.as_str()) || PUBLIC_PREFIXES.iter().any(|p| path.starts_with(p)) {
         return None;
     }
@@ -811,7 +813,9 @@ pub fn gate(pages: &Pages, cfg: &Config, method: &str, uri: &Uri, headers: &Head
     let Some(uid) = session.get("user_id").filter(|v| crate::edits::py_truthy_pub(Some(v))).cloned() else {
         return Some(if api { with_cookie(gate_json(StatusCode::UNAUTHORIZED, "Login required"), None) } else { to_login() });
     };
-    let db = crate::writes::open(cfg)?;
+    let Some(db) = crate::writes::open(cfg) else {
+        return Some(gate_json(StatusCode::SERVICE_UNAVAILABLE, "The database is not available"));
+    };
     let user = uid.as_i64().and_then(|u| db.query_row("SELECT id, is_gm, session_version FROM users WHERE id = ?1", [u],
         |r| Ok((r.get::<_, i64>(0)?, r.get::<_, Option<bool>>(1)?.unwrap_or(false), r.get::<_, Option<i64>>(2)?))).ok());
     let cleared = session_cookie(pages, &Map::new(), had);
@@ -832,8 +836,12 @@ pub fn gate(pages: &Pages, cfg: &Config, method: &str, uri: &Uri, headers: &Head
     let cookie = headers.get(header::COOKIE).and_then(|v| v.to_str().ok()).unwrap_or("");
     let wanted = crate::pages::query_param(uri, "w").filter(|s| !s.is_empty())
         .or_else(|| crate::session::cookie(cookie, "active_world").map(|c| percent_encoding::percent_decode_str(c).decode_utf8_lossy().to_string()));
-    let mut st = db.prepare_cached("SELECT m.role, m.world_id, w.slug FROM world_memberships m JOIN worlds w ON w.id = m.world_id WHERE m.user_id = ?1 ORDER BY w.id").ok()?;
-    let rows: Vec<(Option<String>, i64, String)> = st.query_map([uid], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?))).ok()?.collect::<Result<_, _>>().ok()?;
+    let unavailable = || Some(gate_json(StatusCode::SERVICE_UNAVAILABLE, "The database is not available"));
+    let Ok(mut st) = db.prepare_cached("SELECT m.role, m.world_id, w.slug FROM world_memberships m JOIN worlds w ON w.id = m.world_id WHERE m.user_id = ?1 ORDER BY w.id") else {
+        return unavailable();
+    };
+    let Ok(mapped) = st.query_map([uid], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?))) else { return unavailable() };
+    let Ok(rows) = mapped.collect::<Result<Vec<(Option<String>, i64, String)>, _>>() else { return unavailable() };
     let chosen = rows.iter().find(|r| Some(&r.2) == wanted.as_ref()).or_else(|| rows.first());
     let viewer = nd_perm::allow::Viewer { is_gm: false, active_role: chosen.and_then(|c| c.0.clone()), active_world_id: chosen.map(|c| c.1) };
     if nd_perm::allow::gate_allows(&viewer, method, &path) {
