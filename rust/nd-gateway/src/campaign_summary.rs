@@ -370,7 +370,11 @@ fn names_of(db: &Connection, wid: i64, json_ids: &str) -> Vec<String> {
     ids.into_iter().take(40).filter_map(|id| db.query_row("SELECT name FROM entities WHERE id=?1 AND world_id=?2", params![id, wid], |r| r.get::<_, String>(0)).optional().ok().flatten()).collect()
 }
 
-fn is_summary_tag(tags: &str) -> bool {
+/// SQL condition (on `entities`) that leaves out the Campaign Summary notes. It matches `lore, campaign-summary` and `lore,campaign-summary`.
+/// Workbench search, the agent's corpus and the evidence corpus use it: AI output must not become AI input.
+pub(crate) const NOT_SUMMARY_SQL: &str = "(',' || replace(lower(COALESCE(tags,'')), ', ', ',') || ',') NOT LIKE '%,campaign-summary,%'";
+
+pub(crate) fn is_summary_tag(tags: &str) -> bool {
     tags.split(',').any(|t| t.trim().eq_ignore_ascii_case(TAG))
 }
 

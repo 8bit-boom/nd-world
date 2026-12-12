@@ -695,3 +695,29 @@ async fn a_rerun_keeps_the_gms_own_tags() {
     assert_eq!(tags, "campaign-summary, prep, act 2");
     assert_eq!(tags.matches("campaign-summary").count(), 1);
 }
+
+#[tokio::test]
+async fn the_workbench_tools_and_agent_corpus_do_not_read_the_summary() {
+    let r = rig("sum_tools").await;
+    let cid = r.default_campaign().await;
+    r.entity(1900, "organization", "Salt Guild", "The Salt Guild controls the harbour.", true);
+    r.pin(cid, "entity", "1900").await;
+    r.db().execute("INSERT INTO ai_projects (id, world_id, name, notes, created_at, updated_at) VALUES (12, 1, 'P', '', '2026-12-02 10:00:00', '2026-12-02 10:00:00')", []).unwrap();
+    r.start(cid, json!({})).await;
+    let run = r.finished(cid).await;
+    assert_eq!(run["status"], "done");
+    let eid = run["entity_id"].as_i64().unwrap();
+    // both spellings of the tag list are covered by the SQL condition
+    r.entity(91901, "note", "Other summary", "x", true);
+    r.db().execute("UPDATE entities SET tags='lore,campaign-summary', name='Campaign Summary — spare' WHERE id=91901", []).unwrap();
+    let (st, v) = r.call("POST", "/api/ai/projects/12/tools/search_entities/run", Some(json!({"query": "Campaign Summary"}))).await;
+    assert_eq!(st, 200, "{v}");
+    assert!(v["entities"].as_array().unwrap().is_empty(), "{v}");
+    let (_, v) = r.call("POST", "/api/ai/projects/12/tools/search_entities/run", Some(json!({"query": "Salt Guild"}))).await;
+    assert_eq!(v["entities"].as_array().unwrap().len(), 1, "{v}");
+    // by id it is still allowed, and says that an AI wrote it
+    let (_, v) = r.call("POST", "/api/ai/projects/12/tools/get_entity/run", Some(json!({"entity_id": eid}))).await;
+    assert_eq!(v["entity"]["ai_summary"], true, "{v}");
+    let (_, v) = r.call("POST", "/api/ai/projects/12/tools/get_entity/run", Some(json!({"entity_id": 1900}))).await;
+    assert!(v["entity"].get("ai_summary").is_none(), "{v}");
+}

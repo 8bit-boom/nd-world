@@ -240,15 +240,16 @@ pub(crate) fn run_read_tool(db: &Connection, wid: i64, pid: i64, name: &str, inp
     let operation_id = input.get("operation_id").and_then(Value::as_str).unwrap_or("").chars().take(128).collect::<String>();
     match name {
         "search_entities" => {
-            let mut st=db.prepare("SELECT id,name,kind,COALESCE(summary,'') FROM entities WHERE world_id=?1 AND (lower(name) LIKE lower(?2) OR lower(COALESCE(summary,'')) LIKE lower(?2)) LIMIT ?3").unwrap();
+            // the Campaign Summary is AI output: the Workbench's search does not offer it (get_entity by id still can, marked)
+            let mut st=db.prepare(&format!("SELECT id,name,kind,COALESCE(summary,'') FROM entities WHERE world_id=?1 AND (lower(name) LIKE lower(?2) OR lower(COALESCE(summary,'')) LIKE lower(?2)) AND {} LIMIT ?3", crate::campaign_summary::NOT_SUMMARY_SQL)).unwrap();
             let pattern = format!("%{}%", query);
             let rows=st.query_map(params![wid,pattern,limit],|r|Ok(json!({"id":r.get::<_,i64>(0)?,"name":r.get::<_,String>(1)?,"kind":r.get::<_,String>(2)?,"summary":r.get::<_,String>(3)?}))).and_then(|it|it.collect::<Result<Vec<_>,_>>()).unwrap_or_default();
             json!({"ok":true,"operation_id":operation_id,"entities":rows})
         }
         "get_entity" => {
             let id = input.get("entity_id").and_then(Value::as_i64).unwrap_or(0);
-            match db.query_row("SELECT id,name,kind,COALESCE(summary,''),COALESCE(body,''),COALESCE(visible_to_players,1) FROM entities WHERE id=?1 AND world_id=?2",params![id,wid],|r|Ok(json!({"id":r.get::<_,i64>(0)?,"name":r.get::<_,String>(1)?,"kind":r.get::<_,String>(2)?,"summary":r.get::<_,String>(3)?,"body":r.get::<_,String>(4)?,"visible_to_players":r.get::<_,i64>(5)?!=0}))) {
-                Ok(mut row)=>{ row["media"]=media::describe(db,wid,id); json!({"ok":true,"operation_id":operation_id,"entity":row}) },
+            match db.query_row("SELECT id,name,kind,COALESCE(summary,''),COALESCE(body,''),COALESCE(visible_to_players,1), COALESCE(tags,'') FROM entities WHERE id=?1 AND world_id=?2",params![id,wid],|r|Ok(json!({"id":r.get::<_,i64>(0)?,"name":r.get::<_,String>(1)?,"kind":r.get::<_,String>(2)?,"summary":r.get::<_,String>(3)?,"body":r.get::<_,String>(4)?,"visible_to_players":r.get::<_,i64>(5)?!=0,"ai_summary":crate::campaign_summary::is_summary_tag(&r.get::<_,String>(6)?)}))) {
+                Ok(mut row)=>{ if row["ai_summary"]==json!(false) { row.as_object_mut().map(|o| o.remove("ai_summary")); } row["media"]=media::describe(db,wid,id); json!({"ok":true,"operation_id":operation_id,"entity":row}) },
                 Err(_)=>json!({"ok":false,"operation_id":operation_id,"detail":"No such entity"})
             }
         }
@@ -1396,7 +1397,7 @@ fn world_corpus(db: &Connection, wid: i64, pid: i64, group: &str) -> Vec<(&'stat
             // what was read from the entities' pictures and clips (the cache and stored transcripts only: building the corpus never calls a model)
             let media_text = media::corpus_texts(db, wid);
             // the Campaign Room's generated summary is never a source on its own (it is made from the pins; it would be read back into itself)
-            if let Ok(mut st) = db.prepare("SELECT id, name, kind, COALESCE(summary,''), COALESCE(body,'') FROM entities WHERE world_id=?1 AND (',' || replace(lower(COALESCE(tags,'')), ', ', ',') || ',') NOT LIKE '%,campaign-summary,%'") {
+            if let Ok(mut st) = db.prepare(&format!("SELECT id, name, kind, COALESCE(summary,''), COALESCE(body,'') FROM entities WHERE world_id=?1 AND {}", crate::campaign_summary::NOT_SUMMARY_SQL)) {
                 for (id, name, kind, sum, body) in st.query_map(params![wid], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?, r.get::<_, String>(3)?, r.get::<_, String>(4)?))).map(|it| it.flatten().collect::<Vec<_>>()).unwrap_or_default() {
                     let media = media_text.get(&id).map(|m| format!("\n\n{m}")).unwrap_or_default();
                     out.push(("entity", id.to_string(), format!("{name} ({kind})"), format!("{sum}\n\n{body}{media}")));

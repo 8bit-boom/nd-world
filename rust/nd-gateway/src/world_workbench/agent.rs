@@ -385,7 +385,8 @@ fn world_pieces(db: &Connection, wid: i64, size: usize) -> Vec<String> {
             lines.push(format!("[{label}] {}", clean(&t, 900)));
         }
     };
-    if let Ok(mut st) = db.prepare("SELECT id, name, kind, COALESCE(summary,''), COALESCE(body,'') FROM entities WHERE world_id=?1 ORDER BY kind, name") {
+    // the Campaign Summary is AI output and is not read back as a source
+    if let Ok(mut st) = db.prepare(&format!("SELECT id, name, kind, COALESCE(summary,''), COALESCE(body,'') FROM entities WHERE world_id=?1 AND {} ORDER BY kind, name", crate::campaign_summary::NOT_SUMMARY_SQL)) {
         for (id, name, kind, sum, body) in st.query_map(params![wid], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?, r.get::<_, String>(3)?, r.get::<_, String>(4)?))).map(|it| it.flatten().collect::<Vec<_>>()).unwrap_or_default() {
             push(format!("E{id} {name} ({kind})"), format!("{sum} {body}"));
         }
@@ -523,4 +524,23 @@ async fn run_deep_audit(cfg: Config, wid: i64, pid: i64, jid: i64, lang: String,
         "findings":findings.len(),"rule_findings":deterministic,"model_findings":model_findings,
         "model_note":model_note,"artifact_id":artifact,"applied":false});
     job_finish(&db, jid, "completed", &result, "");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn world_pieces_skip_the_campaign_summary() {
+        let db = Connection::open_in_memory().unwrap();
+        db.execute("CREATE TABLE entities (id INTEGER PRIMARY KEY, world_id INTEGER, name TEXT, kind TEXT, summary TEXT, body TEXT, tags TEXT)", []).unwrap();
+        for (id, name, tags) in [(1, "Salt Guild", "lore"), (2, "Summary A", "lore, campaign-summary"), (3, "Summary B", "lore,campaign-summary"), (4, "Summary C", "Campaign-Summary")] {
+            db.execute("INSERT INTO entities VALUES (?1, 1, ?2, 'note', 's', 'b', ?3)", rusqlite::params![id, name, tags]).unwrap();
+        }
+        let text = world_pieces(&db, 1, 100_000).join("\n");
+        assert!(text.contains("Salt Guild"), "{text}");
+        for id in [2, 3, 4] {
+            assert!(!text.contains(&format!("[E{id} ")), "{text}");
+        }
+    }
 }
