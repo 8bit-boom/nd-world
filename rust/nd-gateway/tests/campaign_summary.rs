@@ -432,6 +432,51 @@ async fn a_rerun_after_one_pin_changed_asks_the_model_only_for_that_part() {
 }
 
 #[tokio::test]
+async fn the_estimate_counts_parts_reuse_and_changes_without_calling_the_model() {
+    let r = rig("sum_estimate").await;
+    let cid = r.default_campaign().await;
+    r.three_sections(cid).await;
+    let url = format!("/api/campaign-room/{cid}/summary/estimate?detail=standard&window=2048");
+    let (st, e) = r.call("GET", &url, None).await;
+    assert_eq!(st, 200, "{e}");
+    let chunks = e["chunks"].as_i64().unwrap();
+    assert!(chunks >= 3 && e["reusable_chunks"] == 0 && e["too_many_chunks"] == false, "{e}");
+    assert!(e["changed_since_last"].is_null() && e["est_seconds"].as_i64().unwrap() > 0 && e["est_is_rough"] == true, "{e}");
+    assert_eq!(e["biggest"].as_array().unwrap().len(), 9);
+    assert!(e["biggest"][0]["item_id"].as_i64().unwrap() > 0 && e["biggest"][0]["tokens"].as_i64().unwrap() > 0);
+    assert!(r.requests().is_empty(), "the estimate does not ask the model");
+    assert_eq!(r.partials("chunk"), 0, "and writes nothing");
+    // a bad level is refused like a start
+    assert_eq!(r.call("GET", &format!("/api/campaign-room/{cid}/summary/estimate?detail=huge"), None).await.0, 400);
+    // after a run and one edited place (same length) and one removed pin
+    r.start(cid, json!({})).await;
+    let done = r.finished(cid).await;
+    assert_eq!(done["status"], "done", "{done}");
+    r.db().execute("UPDATE entities SET body=replace(body, 'records', 'recorts'), updated_at=datetime('now','+10 seconds') WHERE id=3008", []).unwrap();
+    let before = r.requests().len();
+    let (st, e) = r.call("GET", &url, None).await;
+    assert_eq!(st, 200, "{e}");
+    assert_eq!(r.requests().len(), before, "still no model call");
+    let c = &e["changed_since_last"];
+    assert_eq!(c["pins_added"], 0, "the summary's own pin is not a change: {e}");
+    assert_eq!(c["pins_removed"], 0, "{e}");
+    assert_eq!(c["entities_changed"][0]["title"], "Gamma place 2", "{e}");
+    assert_eq!(e["reusable_chunks"].as_i64().unwrap(), e["chunks"].as_i64().unwrap() - 1, "only the chunk with the edited place is new: {e}");
+    // a removed pin is counted
+    let (_, room) = r.call("GET", &format!("/api/campaign-room/{cid}"), None).await;
+    let gone = room["items"].as_array().unwrap().iter().find(|i| i["ref"] == "3000").unwrap()["id"].as_i64().unwrap();
+    let (st, _) = r.call("POST", &format!("/api/campaign-room/{cid}/items/{gone}/delete"), Some(json!({}))).await;
+    assert_eq!(st, 200);
+    let (_, e) = r.call("GET", &url, None).await;
+    assert_eq!(e["changed_since_last"]["pins_removed"], 1, "{e}");
+    // a player gets nothing
+    common::add_user(&r.t, 7, "player@example.test", "player");
+    let player = common::login(&r.t, "player@example.test", "pw-player@example.test").await;
+    assert_eq!(r.call_as(&player, "GET", &url, None).await.0, 403);
+    assert_eq!(r.call_as("", "GET", &url, None).await.0, 401);
+}
+
+#[tokio::test]
 async fn changing_the_detail_level_reuses_nothing() {
     let r = rig("sum_incr_detail").await;
     let cid = r.default_campaign().await;

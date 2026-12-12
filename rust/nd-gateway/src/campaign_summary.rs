@@ -50,6 +50,7 @@ enum Route {
     Get(i64),
     Start(i64),
     Cancel(i64),
+    Estimate(i64),
 }
 
 fn parse(method: &Method, path: &str) -> Option<Route> {
@@ -60,6 +61,7 @@ fn parse(method: &Method, path: &str) -> Option<Route> {
         ("GET", [c, "summary"]) => Some(Route::Get(cid(c)?)),
         ("POST", [c, "summary"]) => Some(Route::Start(cid(c)?)),
         ("POST", [c, "summary", "cancel"]) => Some(Route::Cancel(cid(c)?)),
+        ("GET", [c, "summary", "estimate"]) => Some(Route::Estimate(cid(c)?)),
         _ => None,
     }
 }
@@ -120,7 +122,7 @@ fn blocking(cfg: &Config, route: Route, method: &Method, uri: &axum::http::Uri, 
     }
     let wid = actor.world_id;
     let cid = match route {
-        Route::Get(c) | Route::Start(c) | Route::Cancel(c) => if c == 0 { room::default_campaign(&db, wid) } else { c },
+        Route::Get(c) | Route::Start(c) | Route::Cancel(c) | Route::Estimate(c) => if c == 0 { room::default_campaign(&db, wid) } else { c },
     };
     let Some(campaign) = room::campaign_row(&db, wid, cid) else { return detail(StatusCode::NOT_FOUND, "No such campaign in this world") };
     let input: Map<String, Value> = if body.is_empty() {
@@ -150,6 +152,15 @@ fn blocking(cfg: &Config, route: Route, method: &Method, uri: &axum::http::Uri, 
             None => detail(StatusCode::NOT_FOUND, "No summary has been started for this campaign"),
         },
         Route::Start(_) => start(cfg, &db, wid, &campaign, &input, headers),
+        Route::Estimate(_) => {
+            // the dialog's choices come as query parameters
+            let mut q = Map::new();
+            if let Some(d) = crate::pages::query_param(uri, "detail") { q.insert("detail".into(), json!(d)); }
+            if let Some(f) = crate::pages::query_param(uri, "focus") { q.insert("focus".into(), json!(f)); }
+            if let Some(m) = crate::pages::query_param(uri, "media") { q.insert("media".into(), json!(m != "0" && m != "false")); }
+            if let Some(w) = crate::pages::query_param(uri, "window").and_then(|w| w.trim().parse::<i64>().ok()) { q.insert("window".into(), json!(w)); }
+            estimate(cfg, &db, wid, &campaign, &q, headers)
+        }
     }
 }
 
@@ -211,6 +222,7 @@ pub(crate) fn ensure_tables(db: &Connection) -> bool {
         && ensure_column(db, "campaign_summary_runs", "reused_merges", "INTEGER NOT NULL DEFAULT 0")
         && ensure_column(db, "campaign_summary_runs", "unsupported", "INTEGER NOT NULL DEFAULT 0")
         && ensure_column(db, "campaign_summary_runs", "unsupported_json", "TEXT NOT NULL DEFAULT '[]'")
+        && ensure_column(db, "campaign_summary_runs", "pin_ids_json", "TEXT NOT NULL DEFAULT '[]'")
 }
 
 /// `ALTER TABLE … ADD COLUMN` once (checked with `PRAGMA table_info`), so that databases made by an older binary get the column and a second call does nothing
@@ -368,6 +380,8 @@ struct Doc {
     kind: String,
     title: String,
     text: String,
+    /// the room's pin (`session_room_items.id`) this was read from
+    item_id: i64,
     /// the entity's other names (empty for anything else)
     aliases: String,
     /// the page of the thing (a path of this site, from the room's own lookup; empty when it has none)
@@ -565,7 +579,7 @@ fn gather(db: &Connection, cfg: &Config, wid: i64, cid: i64, media: bool) -> Gat
             }
         }
         match read_pin(db, &lookups, wid, it, media, &ent_media, &resolved) {
-            Some(text) => g.docs.push(Doc { section: if it.section.is_empty() { "Pinned".into() } else { it.section.clone() }, kind: it.kind.clone(), title, text, aliases, url: resolved.get("url").and_then(Value::as_str).unwrap_or("").to_string() }),
+            Some(text) => g.docs.push(Doc { section: if it.section.is_empty() { "Pinned".into() } else { it.section.clone() }, kind: it.kind.clone(), title, text, item_id: it.id, aliases, url: resolved.get("url").and_then(Value::as_str).unwrap_or("").to_string() }),
             None => {
                 if g.skipped.len() < MAX_SKIPPED {
                     g.skipped.push(format!("{} “{}” could not be read (it is gone or unreadable)", it.kind, if title.is_empty() { it.reference.clone() } else { title }));
@@ -651,12 +665,12 @@ fn pack(docs: &[Doc], budget: i64) -> Vec<String> {
             continue;
         }
         // too big for one chunk: parts, each with its own header so the model knows what it is reading
-        let head = est(&render(&Doc { section: d.section.clone(), kind: d.kind.clone(), title: d.title.clone(), text: String::new(), aliases: String::new(), url: String::new() }, Some((99, 99)))) + 8;
+        let head = est(&render(&Doc { section: d.section.clone(), kind: d.kind.clone(), title: d.title.clone(), text: String::new(), item_id: 0, aliases: String::new(), url: String::new() }, Some((99, 99)))) + 8;
         let size = (((budget - head).max(200)) * chars_per_token(&d.text)) as usize;
         let parts = split_chunks(&d.text, size);
         let m = parts.len();
         for (k, p) in parts.into_iter().enumerate() {
-            let r = render(&Doc { section: d.section.clone(), kind: d.kind.clone(), title: d.title.clone(), text: p, aliases: String::new(), url: String::new() }, Some((k + 1, m)));
+            let r = render(&Doc { section: d.section.clone(), kind: d.kind.clone(), title: d.title.clone(), text: p, item_id: 0, aliases: String::new(), url: String::new() }, Some((k + 1, m)));
             let t = est(&r);
             push(r, t, &mut chunks, &mut cur, &mut used, new_section && k == 0);
         }
@@ -925,8 +939,13 @@ fn prune_partials(db: &Connection, cid: i64, used: &HashSet<String>) {
     let _ = db.execute_batch("DELETE FROM cs_used");
 }
 
-async fn job_body(cfg: &Config, db: &Db, wid: i64, cid: i64, run: i64, name: &str, p: &Params, g: &Gathered, used: &mut HashSet<String>) -> Result<i64, String> {
-    let gone = || "gone".to_string();
+/// The key a chunk's note is saved and found under: the text, the model, the prompt version and every choice that changes the note
+fn chunk_key(p: &Params, text: &str) -> String {
+    sha(&["chunk", PROMPT_VERSION, &p.model, &p.detail, &p.focus, &p.lang_line, text])
+}
+
+/// The budgets for the model's window and the documents packed into chunks (the same for the estimate and for the job)
+fn plan_of(p: &Params, name: &str, docs: &[Doc]) -> (Budgets, Vec<String>) {
     let window = p.window.max(2048);
     let w_chunk = words_for(window / 6);
     // room for the list of names the prompts carry (up to 80 names): a share of a small window, at most 700 tokens
@@ -935,9 +954,16 @@ async fn job_body(cfg: &Config, db: &Db, wid: i64, cid: i64, run: i64, name: &st
     let sys_m = est(&merge_system(9, 99, 99, 99, p, w_chunk, &[])) + 20 + names_room;
     let sys_f = est(&final_system(p, name, 2000)) + 20;
     let b = budgets(window, &p.detail, sys_c, sys_m, sys_f);
+    let chunks = pack(docs, b.chunk_in);
+    (b, chunks)
+}
+
+async fn job_body(cfg: &Config, db: &Db, wid: i64, cid: i64, run: i64, name: &str, p: &Params, g: &Gathered, used: &mut HashSet<String>) -> Result<i64, String> {
+    let gone = || "gone".to_string();
+    let window = p.window.max(2048);
+    let (b, mut chunks) = plan_of(p, name, &g.docs);
     let w_note = words_for(b.chunk_out);
     let w_final = words_for(b.final_out);
-    let mut chunks = pack(&g.docs, b.chunk_in);
     let mut skipped = g.skipped.clone();
     if chunks.len() > MAX_CHUNKS {
         let left_out = chunks.len() - MAX_CHUNKS;
@@ -953,7 +979,7 @@ async fn job_body(cfg: &Config, db: &Db, wid: i64, cid: i64, run: i64, name: &st
     let mut partials: Vec<String> = Vec::with_capacity(n);
     let (mut done, mut reused) = (0i64, 0i64);
     for (i, text) in chunks.iter().enumerate() {
-        let key = sha(&["chunk", PROMPT_VERSION, &p.model, &p.detail, &p.focus, &p.lang_line, text]);
+        let key = chunk_key(p, text);
         used.insert(key.clone());
         if let Some(t) = saved_partial(db, cid, &key) {
             partials.push(t);
@@ -1292,7 +1318,89 @@ fn save_result(db: &Connection, wid: i64, cid: i64, run: i64, campaign: &str, te
     }
 }
 
+// ── the estimate ───────────────────────────────────────────────────────────────────────────────────────────────────
+
+/// `GET …/summary/estimate`: what a run with these choices would cost, without asking the model and without writing anything: the parts, how many of them the
+/// saved notes already cover, the biggest pins, what changed since the last finished summary, and a rough time.
+fn estimate(cfg: &Config, db: &Connection, wid: i64, campaign: &Value, input: &Map<String, Value>, headers: &axum::http::HeaderMap) -> Response<Body> {
+    let cid = campaign["id"].as_i64().unwrap_or(0);
+    let name = campaign["name"].as_str().unwrap_or("Campaign");
+    let p = match params_from(db, input, headers) {
+        Ok(p) => p,
+        Err(r) => return r,
+    };
+    let g = gather(db, cfg, wid, cid, p.media);
+    let (_, chunks) = plan_of(&p, name, &g.docs);
+    let reusable = chunks.iter().filter(|c| partial_exists(db, cid, &chunk_key(&p, c))).count();
+    let tokens_in: i64 = chunks.iter().map(|c| est(c)).sum();
+    let last_done: Option<Run> = db.query_row(&format!("SELECT {RUN_COLS} FROM campaign_summary_runs WHERE world_id=?1 AND campaign_id=?2 AND status='done' ORDER BY id DESC LIMIT 1"), params![wid, cid], run_from).optional().ok().flatten();
+    // seconds for one computed part: from the last finished run of this campaign, else a guess of two minutes
+    let per_part = last_done.as_ref().map(|r| ((r.finished_at - r.created_at).max(1) / (r.total_chunks - r.reused_chunks).max(1)).clamp(5, 3600)).unwrap_or(120);
+    let to_compute = (chunks.len() - reusable) as i64;
+    let est_seconds = (to_compute + 1) * per_part;
+    let mut docs: Vec<&Doc> = g.docs.iter().collect();
+    docs.sort_by_key(|d| std::cmp::Reverse(est(&d.text)));
+    let biggest: Vec<Value> = docs.iter().take(10).map(|d| json!({"item_id": d.item_id, "title": d.title, "kind": d.kind, "tokens": est(&d.text)})).collect();
+    let changed = last_done.as_ref().map(|r| changed_since(db, wid, cid, r));
+    reply(StatusCode::OK, &json!({
+        "ok": true, "chunks": chunks.len(), "reusable_chunks": reusable, "tokens_in": tokens_in, "window": p.window, "pins": g.pins, "skipped": g.skipped,
+        "est_seconds": est_seconds, "est_is_rough": true, "per_part_seconds": per_part, "biggest": biggest, "changed_since_last": changed,
+        "too_many_chunks": chunks.len() > MAX_CHUNKS,
+    }))
+}
+
+fn partial_exists(db: &Connection, cid: i64, key: &str) -> bool {
+    db.query_row("SELECT 1 FROM campaign_summary_partials WHERE campaign_id=?1 AND key=?2", params![cid, key], |_| Ok(())).optional().ok().flatten().is_some()
+}
+
+/// What changed in the room since the run `r` (a finished one): pins added, pins removed, pinned entities edited
+fn changed_since(db: &Connection, wid: i64, cid: i64, r: &Run) -> Value {
+    let is_summary = |id: i64| -> bool { db.query_row("SELECT COALESCE(tags,'') FROM entities WHERE id=?1 AND world_id=?2", params![id, wid], |x| x.get::<_, String>(0)).map(|t| is_summary_tag(&t)).unwrap_or(false) };
+    let mut added = 0i64;
+    if let Ok(mut st) = db.prepare("SELECT kind, ref FROM session_room_items WHERE game_session_id=?1 AND world_id=?2 AND created_at>?3") {
+        for (kind, reference) in st.query_map(params![cid, wid, r.created_at], |x| Ok((x.get::<_, String>(0)?, x.get::<_, String>(1)?))).map(|it| it.flatten().collect::<Vec<_>>()).unwrap_or_default() {
+            if !(kind == "entity" && is_summary(reference.parse().unwrap_or(0))) {
+                added += 1;
+            }
+        }
+    }
+    let before: Vec<i64> = db.query_row("SELECT pin_ids_json FROM campaign_summary_runs WHERE id=?1", params![r.id], |x| x.get::<_, String>(0)).ok().and_then(|j| serde_json::from_str(&j).ok()).unwrap_or_default();
+    let now: HashSet<i64> = room::items_of(db, cid).iter().map(|i| i.id).collect();
+    let removed = before.iter().filter(|id| !now.contains(id)).count();
+    let mut entities: Vec<Value> = vec![];
+    if let Ok(mut st) = db.prepare("SELECT e.id, e.name, COALESCE(e.updated_at,'') FROM session_room_items i JOIN entities e ON e.id=CAST(i.ref AS INTEGER) AND e.world_id=?2 WHERE i.game_session_id=?1 AND i.world_id=?2 AND i.kind='entity' AND CAST(strftime('%s', e.updated_at) AS INTEGER) > ?3 AND (',' || replace(lower(COALESCE(e.tags,'')), ', ', ',') || ',') NOT LIKE '%,campaign-summary,%' ORDER BY e.updated_at DESC LIMIT 20") {
+        entities = st.query_map(params![cid, wid, r.finished_at], |x| Ok(json!({"id": x.get::<_, i64>(0)?, "title": x.get::<_, String>(1)?, "updated_at": x.get::<_, String>(2)?}))).map(|it| it.flatten().collect()).unwrap_or_default();
+    }
+    json!({"since": r.finished_at, "pins_added": added, "pins_removed": removed, "entities_changed": entities})
+}
+
 // ── starting ───────────────────────────────────────────────────────────────────────────────────────────────────────
+
+/// The choices of a new summary from the request (the dialog's fields): detail, focus, media, window; the language from the headers; the model from the settings
+fn params_from(db: &Connection, input: &Map<String, Value>, headers: &axum::http::HeaderMap) -> Result<Params, Response<Body>> {
+    let d = input.get("detail").and_then(Value::as_str).unwrap_or("standard");
+    if !DETAILS.contains(&d) {
+        return Err(detail(StatusCode::BAD_REQUEST, "The detail level is short, standard or detailed"));
+    }
+    let known = crate::long_io::known_window();
+    let asked = input.get("window").and_then(Value::as_i64).unwrap_or(0).clamp(0, 4_000_000);
+    // the window Studio reports is the truth; the page's value is used when Studio did not say (or is the smaller of the two)
+    let window = match (known, asked) {
+        (k, a) if k > 0 && a > 0 => k.min(a),
+        (k, _) if k > 0 => k,
+        (_, a) if a >= 2048 => a,
+        _ => 16384,
+    };
+    Ok(Params {
+        detail: d.to_string(),
+        focus: clean(input.get("focus").and_then(Value::as_str).unwrap_or(""), 1500),
+        media: input.get("media").and_then(Value::as_bool).unwrap_or(true),
+        lang: crate::i18n::chosen_language(headers).unwrap_or("English").to_string(),
+        lang_line: crate::i18n::reply_language_line(headers),
+        window,
+        model: crate::ai::backend(db).map(|b| b.model).unwrap_or_default(),
+    })
+}
 
 fn start(cfg: &Config, db: &Connection, wid: i64, campaign: &Value, input: &Map<String, Value>, headers: &axum::http::HeaderMap) -> Response<Body> {
     let cid = campaign["id"].as_i64().unwrap_or(0);
@@ -1313,30 +1421,10 @@ fn start(cfg: &Config, db: &Connection, wid: i64, campaign: &Value, input: &Map<
     // a Continue keeps what the stopped run chose, so that the saved partials are the very ones it needs
     let p = match &before {
         Some(r) => Params { detail: r.detail.clone(), focus: r.focus.clone(), media: r.media, lang: r.lang.clone(), lang_line: r.lang_line.clone(), window: r.window, model: r.model.clone() },
-        None => {
-            let d = input.get("detail").and_then(Value::as_str).unwrap_or("standard");
-            if !DETAILS.contains(&d) {
-                return detail(StatusCode::BAD_REQUEST, "The detail level is short, standard or detailed");
-            }
-            let known = crate::long_io::known_window();
-            let asked = input.get("window").and_then(Value::as_i64).unwrap_or(0).clamp(0, 4_000_000);
-            // the window Studio reports is the truth; the page's value is used when Studio did not say (or is the smaller of the two)
-            let window = match (known, asked) {
-                (k, a) if k > 0 && a > 0 => k.min(a),
-                (k, _) if k > 0 => k,
-                (_, a) if a >= 2048 => a,
-                _ => 16384,
-            };
-            Params {
-                detail: d.to_string(),
-                focus: clean(input.get("focus").and_then(Value::as_str).unwrap_or(""), 1500),
-                media: input.get("media").and_then(Value::as_bool).unwrap_or(true),
-                lang: crate::i18n::chosen_language(headers).unwrap_or("English").to_string(),
-                lang_line: crate::i18n::reply_language_line(headers),
-                window,
-                model: crate::ai::backend(db).map(|b| b.model).unwrap_or_default(),
-            }
-        }
+        None => match params_from(db, input, headers) {
+            Ok(p) => p,
+            Err(r) => return r,
+        },
     };
     if crate::ai::backend(db).is_none() {
         return detail(StatusCode::BAD_REQUEST, NO_MODEL);
@@ -1363,8 +1451,9 @@ fn start(cfg: &Config, db: &Connection, wid: i64, campaign: &Value, input: &Map<
     // the saved notes stay: a new run reuses every note whose text, model and choices are the same (the keys say so); a finished run deletes the ones it did not use
     let _ = db.execute("DELETE FROM campaign_summary_partials WHERE campaign_id NOT IN (SELECT id FROM campaigns)", []);
     let now = now_secs();
-    let ins = db.execute("INSERT INTO campaign_summary_runs (world_id, campaign_id, status, phase, note, detail, focus, media, lang, lang_line, window, pins, resumed_from, model, created_at, updated_at) VALUES (?1,?2,'running','reading','Preparing…',?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?12)",
-        params![wid, cid, p.detail, p.focus, p.media as i64, p.lang, p.lang_line, p.window, g.pins as i64, before.as_ref().map(|r| r.id).unwrap_or(0), p.model, now]);
+    let pin_ids = serde_json::to_string(&room::items_of(db, cid).iter().map(|i| i.id).collect::<Vec<_>>()).unwrap_or_else(|_| "[]".into());
+    let ins = db.execute("INSERT INTO campaign_summary_runs (world_id, campaign_id, status, phase, note, detail, focus, media, lang, lang_line, window, pins, resumed_from, model, pin_ids_json, created_at, updated_at) VALUES (?1,?2,'running','reading','Preparing…',?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?13)",
+        params![wid, cid, p.detail, p.focus, p.media as i64, p.lang, p.lang_line, p.window, g.pins as i64, before.as_ref().map(|r| r.id).unwrap_or(0), p.model, pin_ids, now]);
     if ins.is_err() {
         let _ = db.execute_batch("ROLLBACK");
         return detail(StatusCode::INTERNAL_SERVER_ERROR, "Could not start the summary");
@@ -1398,7 +1487,7 @@ mod tests {
     use super::*;
 
     fn doc(title: &str, n: usize) -> Doc {
-        Doc { section: "NPCs".into(), kind: "entity".into(), title: title.into(), text: format!("{} ", "word").repeat(n), aliases: String::new(), url: String::new() }
+        Doc { section: "NPCs".into(), kind: "entity".into(), title: title.into(), text: format!("{} ", "word").repeat(n), item_id: 0, aliases: String::new(), url: String::new() }
     }
 
     #[test]
@@ -1457,7 +1546,7 @@ mod tests {
     }
 
     fn sdoc(section: &str, title: &str, word: &str, n: usize) -> Doc {
-        Doc { section: section.into(), kind: "entity".into(), title: title.into(), text: format!("{word} ").repeat(n), aliases: String::new(), url: String::new() }
+        Doc { section: section.into(), kind: "entity".into(), title: title.into(), text: format!("{word} ").repeat(n), item_id: 0, aliases: String::new(), url: String::new() }
     }
 
     #[test]

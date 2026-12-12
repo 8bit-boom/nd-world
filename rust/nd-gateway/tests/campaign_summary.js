@@ -22,6 +22,16 @@ test('a run with names to check says so', () => {
   assert.equal(cs.describe(Object.assign({}, done, { unsupported: 0, unsupported_names: [] })).warning, undefined);
 });
 
+test('the estimate reads as parts, reuse and a rough time', () => {
+  assert.equal(cs.estimateText({ chunks: 6, reusable_chunks: 5, est_seconds: 130 }), '6 parts, 5 already done from the last run, about 2 min 10 s (rough)');
+  assert.equal(cs.estimateText({ chunks: 1, reusable_chunks: 0, est_seconds: 0 }), '1 part');
+  assert.match(cs.estimateText({ chunks: 200, too_many_chunks: true }), /leave out some pins/);
+  assert.equal(cs.changedText({ changed_since_last: null }), '');
+  assert.equal(cs.changedText({ changed_since_last: { pins_added: 2, pins_removed: 1, entities_changed: [{ title: 'Mara' }] } }), 'Changed since the last summary: 2 pin(s) added; 1 removed; Mara edited');
+  assert.equal(cs.changedText({ changed_since_last: { pins_added: 0, pins_removed: 0, entities_changed: [] } }), 'Nothing changed since the last summary.');
+  assert.equal(cs.estimateQuery({ detail: 'x', media: false }), 'detail=standard&media=0');
+});
+
 test('the percentage grows through reading, merging, writing and saving, and is 100 only when done', () => {
   const p = (o) => cs.percent(Object.assign({}, running, o));
   assert.equal(p({ done_chunks: 0, total_chunks: 0 }), 5);

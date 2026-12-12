@@ -823,6 +823,23 @@
     lab('Focus or instructions (optional)', focus);
     const media = document.createElement('input'); media.type = 'checkbox'; media.checked = true;
     const ml = el('label', 'sr-check'); ml.append(media, document.createTextNode(' Include cached picture descriptions and clip transcripts')); f.appendChild(ml);
+    const estBox = el('div', 'sr-sum-est', 'Estimating…'); estBox.setAttribute('role', 'status'); f.appendChild(estBox);
+    let estTimer = null, estSeq = 0;
+    const askEstimate = () => {
+      clearTimeout(estTimer);
+      estTimer = setTimeout(async () => {
+        const my = ++estSeq;
+        estBox.replaceChildren(document.createTextNode('Estimating…'));
+        try {
+          const e = await api('GET', sumUrl() + '/estimate?' + CS.estimateQuery({ detail: detail.value, focus: focus.value, media: media.checked }));
+          if (my !== estSeq) return;
+          estBox.replaceChildren(el('div', '', CS.estimateText(e)));
+          const ch = CS.changedText(e); if (ch) estBox.appendChild(el('div', 'sr-sum-meta', ch));
+          if (Array.isArray(e.biggest) && e.biggest.length) estBox.appendChild(el('div', 'sr-sum-meta', 'Biggest pins: ' + e.biggest.slice(0, 5).map((b) => b.title + ' (' + b.tokens + ' tokens)').join(', ')));
+        } catch (err) { if (my === estSeq) estBox.replaceChildren(document.createTextNode('No estimate: ' + err.message)); }
+      }, 300);
+    };
+    detail.addEventListener('change', askEstimate); media.addEventListener('change', askEstimate); askEstimate();
     f.appendChild(el('div', 'sr-sum-help', 'Language: ' + sumLang + ' (the app’s language setting).' + (sumRun && sumRun.status === 'done' ? ' Running it again refreshes the same note; the old text is kept in the note’s History.' : '')));
     const row = el('div', 'sr-row');
     const cancel = el('button', 'sr-btn', 'Cancel'); cancel.type = 'button';

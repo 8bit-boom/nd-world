@@ -102,7 +102,40 @@
     return body;
   }
 
-  const core = { percent, elapsedText, stepText, describe, shouldShow, pollDelay, requestBody };
+  // "6 parts, 5 already done from the last run, about 2 min (rough)"
+  function estimateText(est) {
+    if (!est) return '';
+    const parts = n(est.chunks), reuse = n(est.reusable_chunks);
+    let t = parts + (parts === 1 ? ' part' : ' parts');
+    if (reuse > 0) t += ', ' + reuse + ' already done from the last run';
+    if (n(est.est_seconds) > 0) t += ', about ' + elapsedText(est.est_seconds) + ' (rough)';
+    if (est.too_many_chunks) t += '. This is more than one run can read: leave out some pins';
+    return t;
+  }
+
+  // "Changed since the last summary: 2 pins added, 1 removed; Mara, Old Keep edited" or ''
+  function changedText(est) {
+    const c = est && est.changed_since_last;
+    if (!c) return '';
+    const bits = [];
+    if (n(c.pins_added)) bits.push(n(c.pins_added) + ' pin(s) added');
+    if (n(c.pins_removed)) bits.push(n(c.pins_removed) + ' removed');
+    const names = Array.isArray(c.entities_changed) ? c.entities_changed.slice(0, 6).map((e) => e.title) : [];
+    if (names.length) bits.push(names.join(', ') + ' edited');
+    return bits.length ? 'Changed since the last summary: ' + bits.join('; ') : 'Nothing changed since the last summary.';
+  }
+
+  // the query of GET .../summary/estimate from the dialog's fields
+  function estimateQuery(form) {
+    const q = new URLSearchParams();
+    q.set('detail', ['short', 'standard', 'detailed'].indexOf(form && form.detail) >= 0 ? form.detail : 'standard');
+    q.set('media', form && form.media === false ? '0' : '1');
+    const focus = String((form && form.focus) || '').trim().slice(0, 1500);
+    if (focus) q.set('focus', focus);
+    return q.toString();
+  }
+
+  const core = { estimateText, changedText, estimateQuery, percent, elapsedText, stepText, describe, shouldShow, pollDelay, requestBody };
   if (typeof module !== 'undefined' && module.exports) module.exports = core;
   root.campaignSummaryCore = core;
 })(typeof window !== 'undefined' ? window : globalThis);
