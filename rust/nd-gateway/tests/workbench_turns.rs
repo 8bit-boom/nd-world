@@ -1,0 +1,423 @@
+//! Workbench chat turns that run on the server: they finish with no page attached, can be followed from an offset, stopped, and are marked interrupted by a restart.
+mod common;
+use axum::body::Body;
+use bytes::Bytes;
+use serde_json::{json, Value};
+use std::convert::Infallible;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+#[derive(Clone)]
+struct Studio {
+    /// every chat request the mock saw
+    seen: Arc<Mutex<Vec<Value>>>,
+    /// the answer's pieces, and the wait before each one (ms)
+    pieces: Arc<Mutex<(Vec<String>, u64)>>,
+    /// answer every chat request with this status instead
+    fail: Arc<Mutex<u16>>,
+    /// a streaming answer found its reader gone
+    closed: Arc<AtomicBool>,
+}
+
+fn studio_router(s: Studio) -> axum::Router {
+    axum::Router::new().fallback(axum::routing::any(move |req: axum::extract::Request| {
+        let s = s.clone();
+        async move {
+            let json_reply = |status: u16, v: Value| axum::response::Response::builder().status(status).header("content-type", "application/json").body(Body::from(v.to_string())).unwrap();
+            if !req.uri().path().ends_with("/chat/completions") {
+                return json_reply(404, json!({}));
+            }
+            let body = axum::body::to_bytes(req.into_body(), 8 << 20).await.unwrap();
+            let v: Value = serde_json::from_slice(&body).unwrap_or(Value::Null);
+            s.seen.lock().unwrap().push(v.clone());
+            let fail = *s.fail.lock().unwrap();
+            if fail != 0 {
+                return json_reply(fail, json!({"error": {"message": "the model fell over"}}));
+            }
+            let system = v["messages"][0]["content"].as_str().unwrap_or("").to_string();
+            let sse = |t: &str| format!("data: {}\n\n", json!({"choices": [{"delta": {"content": t}}]}));
+            let (pieces, wait) = if system.contains("extracting facts") {
+                // one fact, labelled with the first passage of the page it was given
+                let label = system.split("PASSAGES:").nth(1).and_then(|p| p.find("[S").map(|i| p[i..].split(']').next().unwrap_or("[S1").to_string())).unwrap_or("[S1".into());
+                (vec![format!("- The north gate is taxed {label}].")], 0)
+            } else if system.contains("THINKING phase") { (vec!["1. The Iron Guild rules the gate [S1].".to_string()], 0) } else { s.pieces.lock().unwrap().clone() };
+            let (tx, rx) = tokio::sync::mpsc::channel::<Result<Bytes, Infallible>>(1);
+            let closed = s.closed.clone();
+            tokio::spawn(async move {
+                for p in pieces {
+                    if tx.send(Ok(Bytes::from(sse(&p)))).await.is_err() {
+                        closed.store(true, Ordering::SeqCst);
+                        return;
+                    }
+                    if wait < 10_000 {
+                        tokio::time::sleep(Duration::from_millis(wait)).await;
+                    }
+                }
+                if wait >= 10_000 {
+                    // an answer that never ends (until its reader leaves)
+                    loop {
+                        if tx.send(Ok(Bytes::from(sse("."))) ).await.is_err() {
+                            closed.store(true, Ordering::SeqCst);
+                            return;
+                        }
+                        tokio::time::sleep(Duration::from_millis(100)).await;
+                    }
+                }
+                let _ = tx.send(Ok(Bytes::from("data: [DONE]\n\n"))).await;
+            });
+            let stream = futures_util::stream::unfold(rx, |mut rx| async move { rx.recv().await.map(|v| (v, rx)) });
+            axum::response::Response::builder().header("content-type", "text/event-stream").body(Body::from_stream(stream)).unwrap()
+        }
+    }))
+}
+
+struct Rig {
+    t: common::TestApp,
+    s: Studio,
+}
+
+async fn rig(name: &str, pieces: Vec<&str>, wait: u64) -> Rig {
+    let s = Studio { seen: Default::default(), pieces: Arc::new(Mutex::new((pieces.into_iter().map(String::from).collect(), wait))), fail: Default::default(), closed: Default::default() };
+    let url = common::mock_studio(studio_router(s.clone())).await;
+    let t = common::start(name).await;
+    common::point_ai_at(&t, &url);
+    {
+        let db = rusqlite::Connection::open(&t.cfg.db_path).unwrap();
+        db.execute("INSERT INTO ai_projects (id, world_id, name, notes, created_at, updated_at) VALUES (11, 1, 'P', '', '2026-12-02 10:00:00', '2026-12-02 10:00:00')", []).unwrap();
+        db.execute("INSERT INTO ai_projects (id, world_id, name, notes, created_at, updated_at) VALUES (12, 1, 'Other', '', '2026-12-02 10:00:00', '2026-12-02 10:00:00')", []).unwrap();
+        db.execute("INSERT INTO entities (id, world_id, kind, name, summary, body, visible_to_players, created_at, updated_at) VALUES (901, 1, 'organization', 'Iron Guild', 'Rulers of the north gate', 'The Iron Guild rules the north gate and taxes every caravan.', 1, '2026-12-01 10:00:00.000000', '2026-12-01 10:00:00.000000')", []).unwrap();
+    }
+    Rig { t, s }
+}
+
+impl Rig {
+    async fn call(&self, method: &str, path: &str, body: Option<Value>) -> (u16, Value) {
+        let (status, _, text) = common::send(&self.t.app, method, path, &self.t.gm, body, &[]).await;
+        (status.as_u16(), serde_json::from_str(&text).unwrap_or(Value::String(text)))
+    }
+    async fn ask(&self, extra: Value) -> (u16, Value) {
+        let mut body = json!({"text": "Who rules the north gate?", "think": "off", "tier": "off", "window": 0, "system_template": "You answer for the GM.\n\nEVIDENCE for the latest question:\n{{EVIDENCE}}\n\nBe brief."});
+        for (k, v) in extra.as_object().unwrap() {
+            body[k] = v.clone();
+        }
+        self.call("POST", "/api/ai/projects/11/turns", Some(body)).await
+    }
+    /// the turn once it is no longer running
+    async fn finished(&self, tid: i64) -> Value {
+        for _ in 0..300 {
+            let (_, v) = self.call("GET", &format!("/api/ai/projects/11/turns/{tid}"), None).await;
+            if v["status"] != "running" {
+                return v;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        panic!("turn {tid} never finished");
+    }
+    async fn chat(&self, cid: i64) -> Vec<Value> {
+        let (st, v) = self.call("GET", &format!("/api/ai/projects/11/chats/{cid}"), None).await;
+        assert_eq!(st, 200, "{v}");
+        v["messages"].as_array().cloned().unwrap_or_default()
+    }
+    fn db(&self) -> rusqlite::Connection {
+        rusqlite::Connection::open(&self.t.cfg.db_path).unwrap()
+    }
+}
+
+#[tokio::test]
+async fn a_turn_finishes_and_is_saved_with_no_page_attached() {
+    let r = rig("turn_alone", vec!["The Iron Guild ", "rules it [S1]."], 0).await;
+    let (st, v) = r.ask(json!({"think": "off"})).await;
+    assert_eq!(st, 200, "{v}");
+    let (tid, cid) = (v["turn_id"].as_i64().unwrap(), v["chat_id"].as_i64().unwrap());
+    // the question is in the saved chat at once; nothing polls the turn: the row is read from the database until it is done
+    let early = r.chat(cid).await;
+    assert_eq!(early[0]["role"], "user");
+    assert_eq!(early[0]["content"], "Who rules the north gate?");
+    let mut state = String::new();
+    for _ in 0..200 {
+        state = r.db().query_row("SELECT status FROM ai_chat_turns WHERE id=?1", [tid], |x| x.get(0)).unwrap();
+        if state != "running" { break; }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    assert_eq!(state, "done");
+    let msgs = r.chat(cid).await;
+    assert_eq!(msgs.len(), 2, "{msgs:?}");
+    assert_eq!(msgs[1]["role"], "assistant");
+    assert_eq!(msgs[1]["content"], "The Iron Guild rules it [S1].");
+    assert_eq!(msgs[1]["state"], "done");
+    assert_eq!(msgs[1]["think"], "off");
+    assert!(msgs[1]["ms"].as_i64().is_some());
+    assert_eq!(msgs[1]["citations"][0]["title"], "Iron Guild (organization)");
+    assert_eq!(msgs[1]["citations"][0]["url"], "/entity/901");
+    // what the model was given: the question as history and the passages in the system prompt, in place of the marker
+    let seen = r.s.seen.lock().unwrap().clone();
+    assert_eq!(seen.len(), 1);
+    let system = seen[0]["messages"][0]["content"].as_str().unwrap();
+    assert!(system.contains("[S1] Iron Guild") && system.contains("taxes every caravan") && !system.contains("{{EVIDENCE}}"), "{system}");
+    assert_eq!(seen[0]["messages"][1]["content"], "Who rules the north gate?");
+    // the chat is listed, titled by its first question
+    let (_, list) = r.call("GET", "/api/ai/projects/11/chats", None).await;
+    assert!(list["chats"][0]["title"].as_str().unwrap().starts_with("Who rules"));
+}
+
+#[tokio::test]
+async fn a_poll_from_an_offset_returns_only_the_new_text() {
+    let r = rig("turn_offset", vec!["alpha ", "beta ", "gamma ", "delta ", "epsilon "], 500).await;
+    let (_, v) = r.ask(json!({})).await;
+    let tid = v["turn_id"].as_i64().unwrap();
+    let url = format!("/api/ai/projects/11/turns/{tid}");
+    let mut got = String::new();
+    let mut offset = 0i64;
+    let mut polls_with_text = 0;
+    for _ in 0..200 {
+        let (_, p) = r.call("GET", &format!("{url}?from={offset}"), None).await;
+        let piece = p["text"].as_str().unwrap();
+        if !piece.is_empty() {
+            polls_with_text += 1;
+            // never the text already had
+            assert!(!got.is_empty() == (p["from"].as_i64().unwrap() > 0), "from {} with {} had", p["from"], got.len());
+            got.push_str(piece);
+        }
+        offset = p["offset"].as_i64().unwrap();
+        assert_eq!(offset as usize, got.chars().count());
+        if p["status"] != "running" {
+            assert_eq!(p["message"]["content"], "alpha beta gamma delta epsilon ");
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(150)).await;
+    }
+    assert_eq!(got, "alpha beta gamma delta epsilon ");
+    assert!(polls_with_text >= 2, "the text arrived in one piece: {polls_with_text}");
+    // an offset past the end starts over instead of returning nothing for ever
+    let (_, p) = r.call("GET", &format!("{url}?from=99999"), None).await;
+    assert_eq!(p["reset"], true);
+    assert_eq!(p["text"], "alpha beta gamma delta epsilon ");
+}
+
+#[tokio::test]
+async fn stopping_a_turn_closes_studio_and_keeps_what_was_written() {
+    let r = rig("turn_cancel", vec!["partial text "], 10_000).await;
+    let (_, v) = r.ask(json!({})).await;
+    let (tid, cid) = (v["turn_id"].as_i64().unwrap(), v["chat_id"].as_i64().unwrap());
+    let url = format!("/api/ai/projects/11/turns/{tid}");
+    for _ in 0..100 {
+        let (_, p) = r.call("GET", &url, None).await;
+        if p["text"].as_str().unwrap_or("").contains("partial") { break; }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    let (st, c) = r.call("POST", &format!("{url}/cancel"), Some(json!({}))).await;
+    assert_eq!(st, 200, "{c}");
+    assert_eq!(c["status"], "cancelled");
+    for _ in 0..100 {
+        if r.s.closed.load(Ordering::SeqCst) { break; }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    assert!(r.s.closed.load(Ordering::SeqCst), "Studio's connection was still open after the turn was stopped");
+    let msgs = r.chat(cid).await;
+    assert_eq!(msgs[1]["state"], "cancelled");
+    assert!(msgs[1]["content"].as_str().unwrap().starts_with("partial text"));
+    // it stays stopped (nothing writes over it) and the chat can take a new question
+    tokio::time::sleep(Duration::from_millis(800)).await;
+    assert_eq!(r.chat(cid).await[1]["state"], "cancelled");
+    *r.s.pieces.lock().unwrap() = (vec!["fine".into()], 0);
+    let (st, again) = r.ask(json!({"chat_id": cid})).await;
+    assert_eq!(st, 200, "{again}");
+}
+
+#[tokio::test]
+async fn a_stopped_turn_with_nothing_written_leaves_only_the_question() {
+    let r = rig("turn_cancel_empty", vec![], 10_000).await;
+    let (_, v) = r.ask(json!({})).await;
+    let (tid, cid) = (v["turn_id"].as_i64().unwrap(), v["chat_id"].as_i64().unwrap());
+    let (_, c) = r.call("POST", &format!("/api/ai/projects/11/turns/{tid}/cancel"), Some(json!({}))).await;
+    assert_eq!(c["status"], "cancelled");
+    let msgs = r.chat(cid).await;
+    assert_eq!(msgs.len(), 1, "{msgs:?}");
+    assert_eq!(msgs[0]["role"], "user");
+}
+
+#[tokio::test]
+async fn a_restart_marks_the_running_turn_interrupted_and_the_chat_says_so() {
+    let r = rig("turn_sweep", vec!["half an answer "], 10_000).await;
+    let (_, v) = r.ask(json!({})).await;
+    let (tid, cid) = (v["turn_id"].as_i64().unwrap(), v["chat_id"].as_i64().unwrap());
+    for _ in 0..100 {
+        let (_, p) = r.call("GET", &format!("/api/ai/projects/11/turns/{tid}"), None).await;
+        if p["text"].as_str().unwrap_or("").contains("half") { break; }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    nd_gateway::startup::sweep_interrupted(&r.t.cfg);
+    let (_, p) = r.call("GET", &format!("/api/ai/projects/11/turns/{tid}"), None).await;
+    assert_eq!(p["status"], "interrupted");
+    assert!(p["error"].as_str().unwrap().contains("server restart"));
+    let msgs = r.chat(cid).await;
+    assert_eq!(msgs[1]["state"], "interrupted");
+    let content = msgs[1]["content"].as_str().unwrap();
+    assert!(content.starts_with("half an answer") && content.contains("restarted"), "{content}");
+    // the task that was still going (the process did not really restart) writes nothing over it
+    tokio::time::sleep(Duration::from_millis(1000)).await;
+    assert_eq!(r.chat(cid).await[1]["state"], "interrupted");
+    assert_eq!(r.db().query_row::<String, _, _>("SELECT status FROM ai_chat_turns WHERE id=?1", [tid], |x| x.get(0)).unwrap(), "interrupted");
+}
+
+#[tokio::test]
+async fn a_second_turn_in_the_same_chat_is_refused_while_one_runs() {
+    let r = rig("turn_second", vec!["still going "], 10_000).await;
+    let (_, v) = r.ask(json!({})).await;
+    let (tid, cid) = (v["turn_id"].as_i64().unwrap(), v["chat_id"].as_i64().unwrap());
+    let (st, no) = r.ask(json!({"chat_id": cid, "text": "And the south gate?"})).await;
+    assert_eq!(st, 409, "{no}");
+    assert!(no["detail"].as_str().unwrap().contains("already being written"));
+    // the refused question is not in the chat
+    assert_eq!(r.chat(cid).await.len(), 2);
+    // another chat is free to run
+    let (st, other) = r.ask(json!({"text": "Something else"})).await;
+    assert_eq!(st, 200, "{other}");
+    r.call("POST", &format!("/api/ai/projects/11/turns/{tid}/cancel"), Some(json!({}))).await;
+    let (st, ok) = r.ask(json!({"chat_id": cid, "text": "And the south gate?"})).await;
+    assert_eq!(st, 200, "{ok}");
+}
+
+#[tokio::test]
+async fn a_repeated_submit_with_the_same_key_starts_one_turn() {
+    let r = rig("turn_key", vec!["once"], 0).await;
+    let (_, a) = r.ask(json!({"client_key": "abc123"})).await;
+    let (_, b) = r.ask(json!({"client_key": "abc123"})).await;
+    assert_eq!(a["turn_id"], b["turn_id"]);
+    assert_eq!(b["resumed"], true);
+    r.finished(a["turn_id"].as_i64().unwrap()).await;
+    assert_eq!(r.s.seen.lock().unwrap().len(), 1);
+    assert_eq!(r.chat(a["chat_id"].as_i64().unwrap()).await.len(), 2);
+}
+
+#[tokio::test]
+async fn a_player_cannot_start_or_read_a_turn() {
+    let r = rig("turn_player", vec!["x"], 0).await;
+    common::add_user(&r.t, 7, "player@example.test", "player");
+    let cookie = common::login(&r.t, "player@example.test", "pw-player@example.test").await;
+    let (_, v) = r.ask(json!({})).await;
+    let tid = v["turn_id"].as_i64().unwrap();
+    let body = json!({"text": "hi", "think": "off", "system_template": "x"});
+    let (st, _, _) = common::send(&r.t.app, "POST", "/api/ai/projects/11/turns", &cookie, Some(body), &[]).await;
+    assert_eq!(st.as_u16(), 403);
+    let (st, _, _) = common::send(&r.t.app, "GET", &format!("/api/ai/projects/11/turns/{tid}"), &cookie, None, &[]).await;
+    assert_eq!(st.as_u16(), 403);
+    let (st, _, _) = common::send(&r.t.app, "POST", &format!("/api/ai/projects/11/turns/{tid}/cancel"), &cookie, Some(json!({})), &[]).await;
+    assert_eq!(st.as_u16(), 403);
+    let (st, _, _) = common::send(&r.t.app, "POST", "/api/ai/projects/11/turns", "", Some(json!({"text": "hi"})), &[]).await;
+    assert_eq!(st.as_u16(), 401);
+    // a turn belongs to its project
+    let (st, _) = r.call("GET", &format!("/api/ai/projects/12/turns/{tid}"), None).await;
+    assert_eq!(st, 404);
+}
+
+#[tokio::test]
+async fn the_thinking_passes_and_the_answer_go_through_studio_in_order() {
+    let r = rig("turn_think", vec!["The Iron Guild [S1]."], 0).await;
+    let (_, v) = r.ask(json!({"think": "high", "tier": "high", "native": false, "preserve": true})).await;
+    let tid = v["turn_id"].as_i64().unwrap();
+    let done = r.finished(tid).await;
+    assert_eq!(done["status"], "done", "{done}");
+    let seen = r.s.seen.lock().unwrap().clone();
+    assert_eq!(seen.len(), 3, "the notes, their review and the answer: {seen:?}");
+    let sys = |i: usize| seen[i]["messages"][0]["content"].as_str().unwrap().to_string();
+    assert!(sys(0).contains("THINKING phase") && sys(1).contains("THINKING phase"));
+    assert_eq!(seen[1]["messages"].as_array().unwrap().last().unwrap()["content"].as_str().unwrap().starts_with("Review the working notes"), true);
+    assert!(!sys(2).contains("THINKING phase") && sys(2).contains("YOUR WORKING NOTES") && sys(2).contains("The Iron Guild rules the gate"), "{}", sys(2));
+    for s in &seen {
+        assert_eq!(s["reasoning_effort"], "high", "{s}");
+    }
+    assert_eq!(done["message"]["notes"], "1. The Iron Guild rules the gate [S1].");
+    assert_eq!(done["message"]["content"], "The Iron Guild [S1].");
+    assert_eq!(done["message"]["think"], "high");
+
+    // a model with its own Effort skips the written passes (one request), unless they were asked for
+    r.s.seen.lock().unwrap().clear();
+    let (_, v) = r.ask(json!({"think": "high", "tier": "high", "native": true})).await;
+    r.finished(v["turn_id"].as_i64().unwrap()).await;
+    assert_eq!(r.s.seen.lock().unwrap().len(), 1);
+    r.s.seen.lock().unwrap().clear();
+    let (_, v) = r.ask(json!({"think": "medium", "tier": "medium", "native": true, "extra_passes": true})).await;
+    r.finished(v["turn_id"].as_i64().unwrap()).await;
+    assert_eq!(r.s.seen.lock().unwrap().len(), 2, "one notes pass and the answer");
+}
+
+#[tokio::test]
+async fn an_error_from_studio_is_saved_and_shown() {
+    let r = rig("turn_error", vec!["x"], 0).await;
+    *r.s.fail.lock().unwrap() = 500;
+    let (_, v) = r.ask(json!({})).await;
+    let (tid, cid) = (v["turn_id"].as_i64().unwrap(), v["chat_id"].as_i64().unwrap());
+    let done = r.finished(tid).await;
+    assert_eq!(done["status"], "error", "{done}");
+    assert!(!done["error"].as_str().unwrap().is_empty());
+    assert!(done["message"]["content"].as_str().unwrap().starts_with("⚠ "), "{done}");
+    let msgs = r.chat(cid).await;
+    assert_eq!(msgs.len(), 2);
+    assert_eq!(msgs[1]["state"], "error");
+    assert!(msgs[1]["content"].as_str().unwrap().contains('⚠'));
+    // and the chat goes on: ask again, then regenerate the answer
+    *r.s.fail.lock().unwrap() = 0;
+    *r.s.pieces.lock().unwrap() = (vec!["Better.".into()], 0);
+    let (st, again) = r.ask(json!({"chat_id": cid, "regenerate": true, "text": ""})).await;
+    assert_eq!(st, 200, "{again}");
+    r.finished(again["turn_id"].as_i64().unwrap()).await;
+    let msgs = r.chat(cid).await;
+    assert_eq!(msgs.len(), 2, "the failed answer is replaced, the question stays: {msgs:?}");
+    assert_eq!(msgs[0]["content"], "Who rules the north gate?");
+    assert_eq!(msgs[1]["content"], "Better.");
+}
+
+#[tokio::test]
+async fn the_chat_keeps_the_running_answer_through_a_rename_and_follow_ups_see_the_history() {
+    let r = rig("turn_history", vec!["First answer."], 0).await;
+    let (_, v) = r.ask(json!({})).await;
+    let cid = v["chat_id"].as_i64().unwrap();
+    r.finished(v["turn_id"].as_i64().unwrap()).await;
+    let (_, v2) = r.ask(json!({"chat_id": cid, "text": "And its taxes?"})).await;
+    r.finished(v2["turn_id"].as_i64().unwrap()).await;
+    let seen = r.s.seen.lock().unwrap().clone();
+    let last = seen.last().unwrap()["messages"].as_array().unwrap().clone();
+    let texts: Vec<&str> = last.iter().skip(1).map(|m| m["content"].as_str().unwrap()).collect();
+    assert_eq!(texts, vec!["Who rules the north gate?", "First answer.", "And its taxes?"]);
+    // the follow-up's passages were looked up with the question before it too (a follow-up has no names)
+    assert!(last[0]["content"].as_str().unwrap().contains("Iron Guild"));
+    // saving the chat from the page (a rename) keeps what a turn wrote, its state included
+    let msgs = r.chat(cid).await;
+    let (st, _) = r.call("POST", "/api/ai/projects/11/chats", Some(json!({"id": cid, "title": "Gates", "messages": msgs}))).await;
+    assert_eq!(st, 200);
+    let after = r.chat(cid).await;
+    assert_eq!(after.len(), 4);
+    assert_eq!(after[3]["state"], "done");
+    assert!(after[3]["turn"].as_i64().is_some());
+}
+
+#[tokio::test]
+async fn a_deep_read_condenses_the_sources_that_did_not_fit_and_cites_them() {
+    let r = rig("turn_deep", vec!["Taxed, it seems [S1]."], 0).await;
+    {
+        let db = r.db();
+        for i in 0..40 {
+            let body = format!("The north gate watch number {i} reports on the gate, the gate wardens and the gate tolls. {}", "Gate gate gate lore. ".repeat(60));
+            db.execute("INSERT INTO entities (id, world_id, kind, name, summary, body, visible_to_players, created_at, updated_at) VALUES (?1, 1, 'location', ?2, 'gate', ?3, 1, '2026-12-01 10:00:00.000000', '2026-12-01 10:00:00.000000')", rusqlite::params![1000 + i, format!("Gate watch {i}"), body]).unwrap();
+        }
+    }
+    // a window of 8192 tokens: the share for evidence holds only part of the sources, so the rest is read in pages
+    let (_, v) = r.ask(json!({"window": 8192, "deep": true, "text": "What is known about the north gate?"})).await;
+    let done = r.finished(v["turn_id"].as_i64().unwrap()).await;
+    assert_eq!(done["status"], "done", "{done}");
+    let seen = r.s.seen.lock().unwrap().clone();
+    let extracts = seen.iter().filter(|s| s["messages"][0]["content"].as_str().unwrap_or("").contains("extracting facts")).count();
+    assert!(extracts >= 1, "no deep read request in {} calls", seen.len());
+    let last = seen.last().unwrap()["messages"][0]["content"].as_str().unwrap().to_string();
+    assert!(last.contains("FURTHER FINDINGS FROM A DEEPER READ") && last.contains("The north gate is taxed"), "{last}");
+    let cites = done["message"]["citations"].as_array().unwrap();
+    let first_page = last.matches("\n[S").count();
+    assert!(cites.len() > 1 && first_page >= 1, "{} citations", cites.len());
+    // without the Deep read box the same question reads one page only
+    r.s.seen.lock().unwrap().clear();
+    let (_, v) = r.ask(json!({"window": 8192, "deep": false, "text": "What is known about the north gate?"})).await;
+    r.finished(v["turn_id"].as_i64().unwrap()).await;
+    assert_eq!(r.s.seen.lock().unwrap().len(), 1);
+}

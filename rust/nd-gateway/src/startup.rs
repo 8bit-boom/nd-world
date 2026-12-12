@@ -588,6 +588,7 @@ pub(crate) fn ensure_world_workbench(db: &rusqlite::Connection) -> Result<bool, 
             PRIMARY KEY (world_id, url, kind)
         );",
     ).map_err(|e| e.to_string())?;
+    crate::world_workbench::ensure_turn_table(db);
     for (table, column, definition) in [
         (
             "ai_project_sources",
@@ -1810,6 +1811,11 @@ pub fn sweep_interrupted(cfg: &Config) {
         if n > 0 {
             eprintln!("nd-gateway: marked {n} interrupted Workbench job(s)");
         }
+    }
+    // chat turns the server was writing (the answer is saved in the chat as far as it got)
+    let turns = crate::world_workbench::sweep_turns(&db);
+    if turns > 0 {
+        eprintln!("nd-gateway: marked {turns} interrupted Workbench chat turn(s)");
     }
 }
 

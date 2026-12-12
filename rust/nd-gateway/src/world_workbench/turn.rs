@@ -1,0 +1,785 @@
+//! A Workbench chat turn that runs on the server, whether or not the page stays open.
+//!
+//! The page used to run a whole turn itself (find the passages, the Deep read, the thinking passes, the answer) and save the chat at the very end, so closing
+//! the tab, locking the phone or a dropped connection lost the answer. Now the page only submits the question (`POST .../turns`): the server saves the question
+//! into the chat at once, runs the whole turn detached from the connection, writes the partly written answer into the saved chat as it goes, and saves the
+//! finished answer (or the error) there. The page follows it by polling `GET .../turns/{id}?from=N` (only the text after offset N comes back) and can close,
+//! reload or lose the network at any time: opening the chat again shows the finished answer, or follows the one still being written.
+//!
+//! * one running turn per chat (a second `POST` is refused with 409); a `client_key` makes a repeated `POST` (a retry after a dropped connection) harmless;
+//! * `POST .../turns/{id}/cancel` stops the turn: the task is dropped, which closes the connection to Studio, and what was written so far is kept;
+//! * a server restart marks the running turns interrupted (`sweep`), in the table and in the saved chat;
+//! * the model calls are the ones `POST /api/ai/stream` makes (`ai::turn_stream`): the same continuation, chunking, idle timeout and effort handling.
+use axum::body::Body;
+use axum::http::{Response, StatusCode, Uri};
+use rusqlite::{params, Connection, OptionalExtension};
+use serde_json::{json, Map, Value};
+use std::collections::HashMap;
+use std::sync::{Mutex, OnceLock};
+use std::time::{Duration, Instant};
+use tokio::task::AbortHandle;
+
+use super::{clean, detail, evidence_page, now_secs, project_exists, reply};
+use crate::config::Config;
+
+const ROW_EVERY: Duration = Duration::from_millis(400);
+const CHAT_EVERY: Duration = Duration::from_secs(3);
+const HISTORY: usize = 14;
+const CHAT_MAX: usize = 600_000;
+const EVIDENCE_MARK: &str = "{{EVIDENCE}}";
+const THINKING: &str = "\n\nYou are in the THINKING phase: do not answer yet. Write your working notes for yourself, in short numbered points: (1) what exactly the question needs; (2) the relevant facts the evidence gives, with their [labels]; (3) what the evidence does NOT cover (unknowns, gaps); (4) contradictions, traps or things that must stay GM-only; (5) a plan for the answer (its parts, in order). Be specific. Do not write the answer itself.";
+const REVIEW: &str = "Review the working notes above against the evidence once more: correct anything the evidence does not support, add facts or risks you missed, and tighten the plan. Reply with the corrected working notes only.";
+const EXTRACT: &str = "You are extracting facts for a game master from the passages below. List ONLY facts that help answer the question, as short bullet lines, each ending with the label of the passage it came from, like [S7]. Leave out everything irrelevant. Do not answer the question. If nothing helps, reply exactly: NONE.";
+
+/// Make the table (also done at start-up, with the other Workbench tables)
+pub(crate) fn ensure_table(db: &Connection) -> bool {
+    db.execute_batch(
+        "CREATE TABLE IF NOT EXISTS ai_chat_turns (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            world_id INTEGER NOT NULL,
+            project_id INTEGER NOT NULL,
+            chat_id INTEGER NOT NULL DEFAULT 0,
+            client_key TEXT NOT NULL DEFAULT '',
+            status TEXT NOT NULL DEFAULT 'running',
+            phase TEXT NOT NULL DEFAULT '',
+            note TEXT NOT NULL DEFAULT '',
+            text TEXT NOT NULL DEFAULT '',
+            notes TEXT NOT NULL DEFAULT '',
+            citations_json TEXT NOT NULL DEFAULT '[]',
+            think TEXT NOT NULL DEFAULT '',
+            error TEXT NOT NULL DEFAULT '',
+            ms INTEGER NOT NULL DEFAULT 0,
+            created_at INTEGER NOT NULL DEFAULT 0,
+            updated_at INTEGER NOT NULL DEFAULT 0
+        );
+        CREATE INDEX IF NOT EXISTS ix_ai_chat_turns_chat ON ai_chat_turns(chat_id, status);
+        CREATE UNIQUE INDEX IF NOT EXISTS ux_ai_chat_turns_key ON ai_chat_turns(project_id, client_key) WHERE client_key <> '';",
+    )
+    .is_ok()
+}
+
+/// the running turns' tasks, by (database file, turn id): turn ids count from 1 in every database
+fn registry() -> &'static Mutex<HashMap<(String, i64), AbortHandle>> {
+    static R: OnceLock<Mutex<HashMap<(String, i64), AbortHandle>>> = OnceLock::new();
+    R.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+fn key_of(db: &Connection, tid: i64) -> (String, i64) {
+    (db.path().unwrap_or("").to_string(), tid)
+}
+
+fn alive(db: &Connection, tid: i64) -> bool {
+    registry().lock().map(|r| r.get(&key_of(db, tid)).is_some_and(|h| !h.is_finished())).unwrap_or(false)
+}
+
+/// What one turn is asked to do (the page's choices; the question and the history come from the saved chat)
+struct Req {
+    /// the chat up to and including the question (the answer being written is not in it)
+    messages: Vec<Value>,
+    question: String,
+    level: String,
+    tier: String,
+    native: bool,
+    extra_passes: bool,
+    preserve: bool,
+    deep: bool,
+    window: i64,
+    template: String,
+}
+
+// ── small ports of the page's own helpers (workbench-budget.js, workbench-chat.js) ─────────────────────────────────
+
+/// ~4 characters per token (about 2 for text that is mostly not Latin letters): `wbBudget.estimate`
+fn estimate(t: &str) -> i64 {
+    let n = t.chars().count();
+    if n == 0 {
+        return 0;
+    }
+    let head: Vec<char> = t.chars().take(4000).collect();
+    let odd = head.iter().filter(|c| !c.is_ascii()).count();
+    let per = if odd as f64 / head.len() as f64 > 0.3 { 2 } else { 4 };
+    (n as i64 + per - 1) / per
+}
+
+struct Plan {
+    dynamic: bool,
+    window: i64,
+    evidence_tokens: i64,
+    history_tokens: i64,
+    per_source: i64,
+}
+
+/// `wbBudget.plan`
+fn plan(window: i64, tier: &str) -> Plan {
+    if window < 8192 {
+        return Plan { dynamic: false, window: 0, evidence_tokens: 0, history_tokens: 0, per_source: 2 };
+    }
+    let share = match tier { "off" => 0.15, "medium" => 0.35, "high" => 0.45, _ => 0.25 };
+    Plan { dynamic: true, window, evidence_tokens: ((window as f64 * share).round() as i64).min(60_000), history_tokens: (window as f64 * 0.25).round() as i64, per_source: if window >= 32768 { 3 } else { 2 } }
+}
+
+fn squeeze(s: &str, n: usize) -> String {
+    let s = s.split_whitespace().collect::<Vec<_>>().join(" ");
+    if s.chars().count() > n { format!("{}…", s.chars().take(n - 1).collect::<String>()) } else { s }
+}
+
+/// `wbBudget.fitHistory`: the newest messages that fit the budget (at least two) and a digest of the rest
+fn fit_history(msgs: &[Value], budget: i64) -> (Vec<Value>, String, usize) {
+    let text = |m: &Value| m.get("content").and_then(Value::as_str).unwrap_or("").to_string();
+    let (mut kept, mut used) = (0usize, 0i64);
+    let mut from = msgs.len();
+    for i in (0..msgs.len()).rev() {
+        let cost = estimate(&text(&msgs[i])) + 8;
+        if kept >= 2 && (used + cost > budget || kept >= 60) {
+            break;
+        }
+        from = i;
+        kept += 1;
+        used += cost;
+    }
+    let dropped = &msgs[..from];
+    let mut digest = String::new();
+    if !dropped.is_empty() {
+        let mut lines: Vec<String> = dropped.iter().map(|m| {
+            let user = m.get("role").and_then(Value::as_str) == Some("user");
+            format!("{}{}", if user { "Q: " } else { "A: " }, squeeze(&text(m), if user { 240 } else { 320 }))
+        }).collect();
+        let cap = 300.max((budget as f64 * 0.2).round() as i64);
+        while lines.len() > 1 && estimate(&lines.join("\n")) > cap {
+            lines.remove(0);
+        }
+        digest = lines.join("\n");
+    }
+    (msgs[from..].to_vec(), digest, dropped.len())
+}
+
+/// where a cited source lives, for the chip's link (`urlFor`)
+fn url_for(kind: &str, reference: &str) -> String {
+    let id = !reference.is_empty() && reference.chars().all(|c| c.is_ascii_digit());
+    match kind {
+        "entity" if id => format!("/entity/{reference}"),
+        "quest" if id => format!("/quests/{reference}"),
+        "session" if id => format!("/sessions/{reference}"),
+        "fact" => "/facts".into(),
+        "rule" => "/rules".into(),
+        "web" if reference.starts_with("http://") || reference.starts_with("https://") => reference.to_string(),
+        _ => String::new(),
+    }
+}
+
+fn cites_of(ev: &Value) -> Vec<Value> {
+    ev.get("citations").and_then(Value::as_array).map(|a| a.iter().map(|c| {
+        let g = |k: &str| c.get(k).and_then(Value::as_str).unwrap_or("").to_string();
+        json!({"id": g("id"), "title": g("title"), "kind": g("kind"), "ref": g("ref"), "excerpt": g("excerpt"), "url": url_for(&g("kind"), &g("ref"))})
+    }).collect()).unwrap_or_default()
+}
+
+fn passages(cites: &[Value]) -> String {
+    cites.iter().map(|c| {
+        let g = |k: &str| c.get(k).and_then(Value::as_str).unwrap_or("");
+        format!("[{}] {}{}:\n{}", g("id"), g("title"), if g("kind").is_empty() { String::new() } else { format!(" ({})", g("kind")) }, g("excerpt"))
+    }).collect::<Vec<_>>().join("\n\n")
+}
+
+/// `{kind, url, name, text}` of what was attached to a question, as the chat keeps it
+pub(super) fn kept_attachments(list: Option<&Value>) -> Vec<Value> {
+    list.and_then(Value::as_array).map(|list| list.iter().take(6).filter_map(|a| {
+        let (kind, url) = (a.get("kind")?.as_str()?, a.get("url")?.as_str()?);
+        if !["image", "audio", "document"].contains(&kind) || !url.starts_with("/uploads/") {
+            return None;
+        }
+        Some(json!({"kind": kind, "url": url, "name": clean(a.get("name").and_then(Value::as_str).unwrap_or(""), 120), "text": clean(a.get("text").and_then(Value::as_str).unwrap_or(""), 20000)}))
+    }).collect()).unwrap_or_default()
+}
+
+// ── the saved chat ──────────────────────────────────────────────────────────────────────────────────────────────────
+
+fn chat_messages(db: &Connection, wid: i64, pid: i64, cid: i64) -> Option<Vec<Value>> {
+    let raw: String = db.query_row("SELECT messages_json FROM ai_project_chats WHERE id=?1 AND project_id=?2 AND world_id=?3", params![cid, pid, wid], |r| r.get(0)).optional().ok()??;
+    Some(serde_json::from_str::<Value>(&raw).ok().and_then(|v| v.as_array().cloned()).unwrap_or_default())
+}
+
+fn store_chat(db: &Connection, cid: i64, msgs: &[Value]) -> bool {
+    let text = nd_render::py_dumps_compact(&Value::Array(msgs.to_vec()));
+    db.execute("UPDATE ai_project_chats SET messages_json=?1, updated_at=?2 WHERE id=?3", params![text, now_secs(), cid]).map(|n| n > 0).unwrap_or(false)
+}
+
+/// Put `msg` (the answer of turn `tid`) into the saved chat: replacing the one already there, else added at the end; None removes it
+fn put_message(db: &Connection, cid: i64, tid: i64, msg: Option<Value>) -> bool {
+    let Some(raw) = db.query_row("SELECT messages_json FROM ai_project_chats WHERE id=?1", params![cid], |r| r.get::<_, String>(0)).optional().ok().flatten() else { return false };
+    let mut msgs = serde_json::from_str::<Value>(&raw).ok().and_then(|v| v.as_array().cloned()).unwrap_or_default();
+    let at = msgs.iter().position(|m| m.get("turn").and_then(Value::as_i64) == Some(tid));
+    match (at, msg) {
+        (Some(i), Some(m)) => msgs[i] = m,
+        (Some(i), None) => { msgs.remove(i); }
+        (None, Some(m)) => msgs.push(m),
+        (None, None) => {}
+    }
+    store_chat(db, cid, &msgs)
+}
+
+// ── progress ────────────────────────────────────────────────────────────────────────────────────────────────────────
+
+struct Progress {
+    tid: i64,
+    cid: i64,
+    level: String,
+    started: Instant,
+    text: String,
+    notes: String,
+    note: String,
+    phase: String,
+    cites: Vec<Value>,
+    dirty: bool,
+    cites_dirty: bool,
+    last_row: Instant,
+    last_chat: Option<Instant>,
+}
+
+impl Progress {
+    fn message(&self, state: &str, error: &str) -> Value {
+        let mut m = json!({"role": "assistant", "content": self.text, "citations": self.cites, "think": self.level, "turn": self.tid, "state": state});
+        if !self.notes.is_empty() {
+            m["notes"] = json!(clean(&self.notes, 20000));
+        }
+        if state != "running" {
+            m["ms"] = json!(self.started.elapsed().as_millis() as i64);
+        }
+        if !error.is_empty() {
+            m["error"] = json!(error);
+        }
+        m
+    }
+
+    /// The row (and now and then the saved chat) brought up to date; false when the turn is no longer running (cancelled, or its chat is gone)
+    fn flush(&mut self, db: &Connection, force: bool) -> bool {
+        if !force && (!self.dirty || self.last_row.elapsed() < ROW_EVERY) {
+            return true;
+        }
+        if db.execute_batch("BEGIN IMMEDIATE").is_err() {
+            return true;
+        }
+        let running = db.query_row("SELECT status FROM ai_chat_turns WHERE id=?1", params![self.tid], |r| r.get::<_, String>(0)).map(|s| s == "running").unwrap_or(false);
+        let mut ok = running;
+        if running {
+            let _ = db.execute("UPDATE ai_chat_turns SET text=?1, notes=?2, note=?3, phase=?4, updated_at=?5 WHERE id=?6", params![self.text, self.notes, self.note, self.phase, now_secs(), self.tid]);
+            if self.cites_dirty {
+                let _ = db.execute("UPDATE ai_chat_turns SET citations_json=?1 WHERE id=?2", params![nd_render::py_dumps_compact(&Value::Array(self.cites.clone())), self.tid]);
+                self.cites_dirty = false;
+            }
+            if force || self.last_chat.map_or(true, |t| t.elapsed() >= CHAT_EVERY) {
+                ok = put_message(db, self.cid, self.tid, Some(self.message("running", "")));
+                self.last_chat = Some(Instant::now());
+            }
+        }
+        let _ = db.execute_batch(if ok { "COMMIT" } else { "ROLLBACK" });
+        self.dirty = false;
+        self.last_row = Instant::now();
+        ok
+    }
+
+    /// The end of the turn: the row and the saved chat say how it ended. False when the turn had already been ended (cancelled)
+    fn finish(&mut self, db: &Connection, status: &str, error: &str) -> bool {
+        let state = if status == "done" { "done" } else { status };
+        let mut msg = self.message(state, error);
+        if !error.is_empty() {
+            let shown = format!("⚠ {error}");
+            let content = if self.text.is_empty() { shown } else { format!("{}\n\n{shown}", self.text) };
+            msg["content"] = json!(content);
+        }
+        let _ = db.execute_batch("BEGIN IMMEDIATE");
+        let updated = db.execute(
+            "UPDATE ai_chat_turns SET status=?1, text=?2, notes=?3, note='', phase=?4, citations_json=?5, error=?6, ms=?7, updated_at=?8 WHERE id=?9 AND status='running'",
+            params![status, self.text, self.notes, status, nd_render::py_dumps_compact(&Value::Array(self.cites.clone())), error, self.started.elapsed().as_millis() as i64, now_secs(), self.tid],
+        ).unwrap_or(0);
+        if updated > 0 {
+            put_message(db, self.cid, self.tid, Some(msg));
+        }
+        let _ = db.execute_batch("COMMIT");
+        updated > 0
+    }
+}
+
+/// The turn's own connection, behind a lock so the task can be moved between threads (a bare `Connection` cannot be held across an await); never held across one
+struct Db(Mutex<crate::writes::Pooled>);
+
+impl Db {
+    fn c(&self) -> std::sync::MutexGuard<'_, crate::writes::Pooled> {
+        self.0.lock().unwrap_or_else(|e| e.into_inner())
+    }
+}
+
+// ── the model ──────────────────────────────────────────────────────────────────────────────────────────────────────
+
+fn body_for(messages: &[Value], system: &str, think: bool, effort: &str, preserve: bool) -> Map<String, Value> {
+    let mut b = Map::new();
+    b.insert("messages".into(), Value::Array(messages.to_vec()));
+    b.insert("system".into(), json!(system));
+    b.insert("model".into(), json!(""));
+    b.insert("surface".into(), json!("chat"));
+    b.insert("think".into(), json!(think));
+    b.insert("effort".into(), json!(effort));
+    b.insert("preserve_thinking".into(), json!(preserve));
+    b
+}
+
+enum Ev {
+    Token(String),
+    Note(String),
+    Error(String),
+    Other,
+}
+
+fn parse_event(line: &str) -> Ev {
+    let Some(rest) = line.trim_start().strip_prefix("data: ") else { return Ev::Other };
+    let Ok(v) = serde_json::from_str::<Value>(rest.trim()) else { return Ev::Other };
+    if let Some(e) = v.get("error").and_then(Value::as_str) {
+        return Ev::Error(e.to_string());
+    }
+    if let Some(n) = v.get("note").and_then(Value::as_str) {
+        return Ev::Note(n.to_string());
+    }
+    if let Some(t) = v.get("token").and_then(Value::as_str) {
+        return Ev::Token(t.to_string());
+    }
+    Ev::Other
+}
+
+const NO_MODEL: &str = "The AI is not set up: choose a model in Settings first";
+
+/// One model call read to the end (the thinking passes and the Deep read's extracts): its text. Errors inside the stream are left to the final answer, as the page did.
+async fn collect(cfg: &Config, db: &Db, body: Map<String, Value>) -> Result<String, String> {
+    let mut rx = crate::ai::turn_stream(cfg, &db.c(), &body).ok_or_else(|| NO_MODEL.to_string())?;
+    let mut out = String::new();
+    while let Some(line) = rx.recv().await {
+        if let Ev::Token(t) = parse_event(&line) {
+            out.push_str(&t);
+        }
+    }
+    Ok(out.trim().to_string())
+}
+
+// ── the turn ───────────────────────────────────────────────────────────────────────────────────────────────────────
+
+async fn run_turn(cfg: Config, wid: i64, pid: i64, tid: i64, cid: i64, req: Req) {
+    let Some(conn) = crate::writes::open(&cfg) else { return };
+    let db = Db(Mutex::new(conn));
+    let mut p = Progress { tid, cid, level: req.level.clone(), started: Instant::now(), text: String::new(), notes: String::new(), note: String::new(), phase: "sources".into(), cites: vec![], dirty: true, cites_dirty: false, last_row: Instant::now(), last_chat: None };
+    let result = turn_body(&cfg, &db, wid, pid, &req, &mut p).await;
+    match result {
+        Ok(()) => {
+            let (status, error) = if p.text.trim().is_empty() { ("error", "The model sent back an empty answer".to_string()) } else { ("done", String::new()) };
+            p.finish(&db.c(), status, &error);
+        }
+        Err(e) if e == "gone" => {}
+        Err(e) => { p.finish(&db.c(), "error", &e); }
+    }
+    let key = key_of(&db.c(), tid);
+    if let Ok(mut r) = registry().lock() {
+        r.remove(&key);
+    }
+}
+
+/// Everything between the question and the finished answer (`ask()` of workbench-chat.js, moved here). Err("gone") when the turn was cancelled meanwhile.
+async fn turn_body(cfg: &Config, db: &Db, wid: i64, pid: i64, req: &Req, p: &mut Progress) -> Result<(), String> {
+    let sync = |p: &mut Progress, force: bool| -> Result<(), String> { if p.flush(&db.c(), force) { Ok(()) } else { Err("gone".into()) } };
+    p.note = "Looking through the sources…".into();
+    sync(p, true)?;
+    // the passages for this question (and the one before it: a follow-up like "and his brother?" has no names); what was attached counts too
+    let users: Vec<&Value> = req.messages.iter().filter(|m| m.get("role").and_then(Value::as_str) == Some("user")).collect();
+    let prev_user = users[users.len().saturating_sub(2)..].iter().map(|m| {
+        let atts = m.get("attachments").and_then(Value::as_array).map(|a| a.iter().map(|x| format!("{} {}", x.get("name").and_then(Value::as_str).unwrap_or(""), x.get("text").and_then(Value::as_str).unwrap_or("").chars().take(240).collect::<String>())).collect::<Vec<_>>().join(" ")).unwrap_or_default();
+        format!("{} {}", m.get("content").and_then(Value::as_str).unwrap_or(""), atts)
+    }).collect::<Vec<_>>().join(" ");
+    let query: String = prev_user.chars().take(600).collect();
+    let pl = plan(req.window, &req.tier);
+    let ev = if pl.dynamic {
+        evidence_page(&db.c(), wid, pid, &query, 60, Some((pl.evidence_tokens.clamp(20, 200_000) as usize, pl.per_source as usize)), 0, 0)
+    } else {
+        let limit = match req.tier.as_str() { "medium" => 12, "high" => 16, "low" => 8, _ => 6 };
+        evidence_page(&db.c(), wid, pid, &query, limit, None, 0, 0)
+    };
+    let mut cites = cites_of(&ev);
+    p.cites = cites.clone();
+    p.cites_dirty = true;
+    let n = cites.len();
+    p.note = if n > 0 { format!("Read {n} passage{}. Writing…", if n == 1 { "" } else { "s" }) } else { "Nothing in the sources matched. Writing…".into() };
+    p.phase = "reading".into();
+    sync(p, true)?;
+    // the newest turns that fit the history share of the window; older ones are condensed into a few lines instead of vanishing
+    let (kept, digest, dropped) = if pl.dynamic { fit_history(&req.messages, pl.history_tokens) } else { (req.messages[req.messages.len().saturating_sub(HISTORY)..].to_vec(), String::new(), 0) };
+    let history: Vec<Value> = kept.iter().enumerate().filter(|(_, m)| !m.get("content").and_then(Value::as_str).unwrap_or("").is_empty()).map(|(i, m)| {
+        let (role, content) = (m.get("role").cloned().unwrap_or(json!("user")), m.get("content").cloned().unwrap_or(json!("")));
+        match m.get("attachments").filter(|a| a.as_array().is_some_and(|a| !a.is_empty()) && i + 3 >= kept.len()) {
+            Some(a) => json!({"role": role, "content": content, "attachments": a}),
+            None => json!({"role": role, "content": content}),
+        }
+    }).collect();
+    let block = |cs: &[Value]| if cs.is_empty() { "(nothing in the sources matched this question)".to_string() } else { passages(cs) };
+    let build = |cs: &[Value]| if req.template.contains(EVIDENCE_MARK) { req.template.replacen(EVIDENCE_MARK, &block(cs), 1) } else { format!("{}\n\nEVIDENCE for the latest question:\n{}", req.template, block(cs)) };
+    let mut system = build(&cites);
+    // DEEP READ: the ranked sources that did not fit are read in further pages, each condensed to short cited extracts (a quick request without thinking)
+    if pl.dynamic && req.deep && ev.get("more").and_then(Value::as_bool) == Some(true) {
+        let pages = match req.tier.as_str() { "high" => 8, "medium" => 5, _ => 3 };
+        let (mut extra, mut extracts): (Vec<Value>, Vec<String>) = (vec![], vec![]);
+        let mut offset = ev.get("next_offset").and_then(Value::as_i64).unwrap_or(0).max(0) as usize;
+        let mut base = cites.len();
+        let mut more = true;
+        let q800: String = req.question.chars().take(800).collect();
+        let q600: String = req.question.chars().take(600).collect();
+        for page in 0..pages {
+            if !more { break; }
+            p.note = format!("Deep read: part {} of up to {}…", page + 2, pages + 1);
+            p.phase = "deep".into();
+            sync(p, true)?;
+            let r = evidence_page(&db.c(), wid, pid, &q600, 60, Some((pl.evidence_tokens.clamp(20, 200_000) as usize, pl.per_source as usize)), offset, base);
+            let cs = cites_of(&r);
+            if cs.is_empty() { break; }
+            let sys = format!("{EXTRACT}\n\nQUESTION: {q800}\n\nPASSAGES:\n{}", passages(&cs));
+            let body = body_for(&[json!({"role": "user", "content": "List the helpful facts."})], &sys, false, "", false);
+            let out = collect(cfg, db, body).await.unwrap_or_default();
+            if !out.is_empty() && !out.trim_start().to_uppercase().starts_with("NONE") {
+                extracts.push(out);
+                extra.extend(cs.iter().cloned());
+            }
+            base += cs.len();
+            more = r.get("more").and_then(Value::as_bool).unwrap_or(false);
+            offset = r.get("next_offset").and_then(Value::as_i64).unwrap_or(0).max(0) as usize;
+        }
+        // the extracts stay inside their share: the newest lines are dropped last
+        let mut text = extracts.join("\n");
+        let cap = (pl.evidence_tokens as f64 * 0.5).round() as i64;
+        while estimate(&text) > cap && text.contains('\n') {
+            text.truncate(text.rfind('\n').unwrap_or(0));
+        }
+        if !text.is_empty() {
+            let used: std::collections::HashSet<String> = text.match_indices("[S").filter_map(|(i, _)| { let rest = &text[i + 2..]; let d: String = rest.chars().take_while(|c| c.is_ascii_digit()).collect(); (!d.is_empty() && rest[d.len()..].starts_with(']')).then(|| format!("S{d}")) }).collect();
+            system.push_str(&format!("\n\nFURTHER FINDINGS FROM A DEEPER READ OF THE SOURCES (condensed from passages that did not fit above; cite their [S#] labels):\n{text}"));
+            cites.extend(extra.into_iter().filter(|c| used.contains(c.get("id").and_then(Value::as_str).unwrap_or(""))));
+            p.cites = cites.clone();
+            p.cites_dirty = true;
+        }
+    }
+    if pl.dynamic {
+        let used = estimate(&system) + kept.iter().map(|m| estimate(m.get("content").and_then(Value::as_str).unwrap_or(""))).sum::<i64>();
+        let fmt = |n: i64| if n >= 1000 { format!("{}k", (n as f64 / 100.0).round() / 10.0) } else { n.to_string() };
+        p.note.clear();
+        let n = p.cites.len();
+        p.note = format!("Read {n} passage{}. Writing…  (≈{} of {} tokens in use{})", if n == 1 { "" } else { "s" }, fmt(used), fmt(pl.window), if dropped > 0 { format!(", {dropped} older messages condensed") } else { String::new() });
+    }
+    if !digest.is_empty() {
+        system.push_str(&format!("\n\nEARLIER IN THIS CONVERSATION (condensed; the newest turns follow in full):\n{digest}"));
+    }
+    // THINKING PASSES of Medium and High; a model with its own Effort reasons natively unless the extra written notes were asked for
+    if matches!(req.tier.as_str(), "medium" | "high") && !(req.native && !req.extra_passes) {
+        p.note = "Thinking it through…".into();
+        p.phase = "thinking".into();
+        sync(p, true)?;
+        let sys = format!("{system}{THINKING}");
+        let mut notes = collect(cfg, db, body_for(&history, &sys, true, &req.level, req.preserve)).await?;
+        if !notes.is_empty() && req.tier == "high" {
+            p.note = "Checking the notes against the sources…".into();
+            sync(p, true)?;
+            let mut again = history.clone();
+            again.push(json!({"role": "assistant", "content": notes}));
+            again.push(json!({"role": "user", "content": REVIEW}));
+            let reviewed = collect(cfg, db, body_for(&again, &sys, true, &req.level, req.preserve)).await?;
+            if !reviewed.is_empty() { notes = reviewed; }
+        }
+        if !notes.is_empty() {
+            system.push_str(&format!("\n\nYOUR WORKING NOTES (your own analysis of this question; use what is sound and drop anything the evidence does not support):\n{notes}"));
+            p.notes = notes;
+            p.note = "Writing…".into();
+        }
+    }
+    p.phase = "writing".into();
+    sync(p, true)?;
+    // the answer, streamed: written into the turn as it arrives
+    let body = body_for(&history, &system, req.level != "off", &req.level, req.preserve);
+    let mut rx = crate::ai::turn_stream(cfg, &db.c(), &body).ok_or_else(|| NO_MODEL.to_string())?;
+    let mut error = String::new();
+    loop {
+        let line = match tokio::time::timeout(Duration::from_secs(5), rx.recv()).await {
+            Ok(Some(l)) => l,
+            Ok(None) => break,
+            Err(_) => { p.dirty = true; sync(p, false)?; continue; }
+        };
+        match parse_event(&line) {
+            Ev::Token(t) => { p.text.push_str(&t); p.dirty = true; }
+            Ev::Note(n) => { p.note = n; p.dirty = true; }
+            Ev::Error(e) => error = e,
+            Ev::Other => {}
+        }
+        sync(p, false)?;
+    }
+    if error.is_empty() { Ok(()) } else { Err(error) }
+}
+
+// ── the routes ─────────────────────────────────────────────────────────────────────────────────────────────────────
+
+/// `POST /api/ai/projects/{pid}/turns`: save the question into the chat and start the turn. `{turn_id, chat_id}`.
+pub(super) fn start(cfg: &Config, db: &Connection, wid: i64, pid: i64, input: &Map<String, Value>) -> Response<Body> {
+    if !project_exists(db, wid, pid) {
+        return detail(StatusCode::NOT_FOUND, "No such project in this world");
+    }
+    if !ensure_table(db) {
+        return detail(StatusCode::INTERNAL_SERVER_ERROR, "Could not prepare the turns table");
+    }
+    let key = clean(input.get("client_key").and_then(Value::as_str).unwrap_or(""), 64);
+    if !key.is_empty() {
+        // the same question sent again (a retry after the connection dropped): the turn it already started
+        if let Some((tid, cid)) = db.query_row("SELECT id, chat_id FROM ai_chat_turns WHERE project_id=?1 AND client_key=?2", params![pid, key], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, i64>(1)?))).optional().ok().flatten() {
+            return reply(StatusCode::OK, &json!({"ok": true, "turn_id": tid, "chat_id": cid, "resumed": true}));
+        }
+    }
+    let level = { let l = clean(input.get("think").and_then(Value::as_str).unwrap_or("off"), 24); if l.is_empty() { "off".to_string() } else { l } };
+    let tier = match input.get("tier").and_then(Value::as_str) { Some(t @ ("off" | "low" | "medium" | "high")) => t.to_string(), _ => if level == "off" { "off".into() } else { "medium".into() } };
+    let regenerate = input.get("regenerate").and_then(Value::as_bool).unwrap_or(false);
+    let flag = |k: &str| input.get(k).and_then(Value::as_bool).unwrap_or(false);
+    let mut text = clean(input.get("text").and_then(Value::as_str).unwrap_or(""), 60000);
+    let attachments = kept_attachments(input.get("attachments"));
+    if !regenerate && text.is_empty() && attachments.is_empty() {
+        return detail(StatusCode::BAD_REQUEST, "Write a question first");
+    }
+    if text.is_empty() {
+        text = "Look at what I attached and tell me what matters for this world.".into();
+    }
+    let template = clean(input.get("system_template").and_then(Value::as_str).unwrap_or(""), 40000);
+    let window = input.get("window").and_then(Value::as_i64).unwrap_or(0).clamp(0, 4_000_000);
+    let chat_id = input.get("chat_id").and_then(Value::as_i64).filter(|n| *n > 0);
+
+    let _ = db.execute_batch("BEGIN IMMEDIATE");
+    let made = (|| -> Result<(i64, i64, Req), (StatusCode, &'static str)> {
+        let mut msgs = match chat_id {
+            Some(cid) => chat_messages(db, wid, pid, cid).ok_or((StatusCode::NOT_FOUND, "No such chat"))?,
+            None => vec![],
+        };
+        if let Some(cid) = chat_id {
+            let running: Vec<i64> = db.prepare("SELECT id FROM ai_chat_turns WHERE chat_id=?1 AND status='running'").and_then(|mut s| s.query_map(params![cid], |r| r.get(0)).map(|it| it.flatten().collect())).unwrap_or_default();
+            for t in running {
+                if alive(db, t) {
+                    return Err((StatusCode::CONFLICT, "An answer is already being written in this chat: wait for it, or stop it first"));
+                }
+                // its server went away without finishing it: it is over
+                let _ = db.execute("UPDATE ai_chat_turns SET status='interrupted', error='Stopped by a server restart.' WHERE id=?1 AND status='running'", params![t]);
+            }
+        }
+        // an answer left "running" in the chat by a turn that is no longer running is an interrupted one
+        for m in msgs.iter_mut() {
+            if m.get("state").and_then(Value::as_str) == Some("running") {
+                m["state"] = json!("interrupted");
+            }
+        }
+        if regenerate {
+            let n = msgs.len();
+            if n < 2 || msgs[n - 1].get("role").and_then(Value::as_str) != Some("assistant") || msgs[n - 2].get("role").and_then(Value::as_str) != Some("user") {
+                return Err((StatusCode::BAD_REQUEST, "There is no answer to ask again"));
+            }
+            msgs.pop();
+            text = msgs[n - 2].get("content").and_then(Value::as_str).unwrap_or("").to_string();
+        } else {
+            let mut u = json!({"role": "user", "content": text});
+            if !attachments.is_empty() {
+                u["attachments"] = json!(attachments);
+            }
+            msgs.push(u);
+        }
+        let now = now_secs();
+        db.execute("INSERT INTO ai_chat_turns (world_id, project_id, chat_id, client_key, status, phase, note, think, created_at, updated_at) VALUES (?1,?2,?3,?4,'running','sources','Looking through the sources…',?5,?6,?6)", params![wid, pid, chat_id.unwrap_or(0), key, level, now]).map_err(|_| (StatusCode::INTERNAL_SERVER_ERROR, "Could not start the turn"))?;
+        let tid = db.last_insert_rowid();
+        let history = msgs.clone();
+        msgs.push(json!({"role": "assistant", "content": "", "citations": [], "think": level, "turn": tid, "state": "running"}));
+        if nd_render::py_dumps_compact(&Value::Array(msgs.clone())).len() > CHAT_MAX {
+            return Err((StatusCode::PAYLOAD_TOO_LARGE, "This chat is too long to continue; start a new one"));
+        }
+        let cid = match chat_id {
+            Some(cid) => {
+                if !store_chat(db, cid, &msgs) { return Err((StatusCode::NOT_FOUND, "No such chat")); }
+                cid
+            }
+            None => {
+                let title = clean(&text, 80).replace('\n', " ");
+                db.execute("INSERT INTO ai_project_chats (world_id, project_id, title, messages_json, created_at, updated_at) VALUES (?1,?2,?3,?4,?5,?5)", params![wid, pid, title, nd_render::py_dumps_compact(&Value::Array(msgs)), now]).map_err(|_| (StatusCode::INTERNAL_SERVER_ERROR, "Could not save the chat"))?;
+                db.last_insert_rowid()
+            }
+        };
+        let _ = db.execute("UPDATE ai_chat_turns SET chat_id=?1 WHERE id=?2", params![cid, tid]);
+        let req = Req { messages: history, question: text.clone(), level: level.clone(), tier, native: flag("native"), extra_passes: flag("extra_passes"), preserve: flag("preserve"), deep: flag("deep"), window, template };
+        Ok((tid, cid, req))
+    })();
+    match made {
+        Err((status, msg)) => {
+            let _ = db.execute_batch("ROLLBACK");
+            detail(status, msg)
+        }
+        Ok((tid, cid, req)) => {
+            let _ = db.execute_batch("COMMIT");
+            let _ = db.execute("DELETE FROM ai_chat_turns WHERE status<>'running' AND updated_at < ?1", params![now_secs() - 14 * 86400]);
+            let Ok(handle) = tokio::runtime::Handle::try_current() else {
+                let _ = db.execute("UPDATE ai_chat_turns SET status='error', error='The server could not start the turn' WHERE id=?1", params![tid]);
+                return detail(StatusCode::INTERNAL_SERVER_ERROR, "Could not start the turn");
+            };
+            let cfg = cfg.clone();
+            let mut reg = registry().lock().unwrap_or_else(|e| e.into_inner());
+            let task = handle.spawn(run_turn(cfg, wid, pid, tid, cid, req));
+            reg.insert(key_of(db, tid), task.abort_handle());
+            drop(reg);
+            reply(StatusCode::OK, &json!({"ok": true, "turn_id": tid, "chat_id": cid}))
+        }
+    }
+}
+
+struct Row {
+    id: i64,
+    chat_id: i64,
+    status: String,
+    phase: String,
+    note: String,
+    text: String,
+    notes: String,
+    cites: Vec<Value>,
+    think: String,
+    error: String,
+    ms: i64,
+    created_at: i64,
+}
+
+fn load(db: &Connection, wid: i64, pid: i64, tid: i64) -> Option<Row> {
+    db.query_row(
+        "SELECT id, chat_id, status, phase, note, text, notes, citations_json, think, error, ms, created_at FROM ai_chat_turns WHERE id=?1 AND project_id=?2 AND world_id=?3",
+        params![tid, pid, wid],
+        |r| Ok(Row { id: r.get(0)?, chat_id: r.get(1)?, status: r.get(2)?, phase: r.get(3)?, note: r.get(4)?, text: r.get(5)?, notes: r.get(6)?, cites: serde_json::from_str::<Value>(&r.get::<_, String>(7)?).ok().and_then(|v| v.as_array().cloned()).unwrap_or_default(), think: r.get(8)?, error: r.get(9)?, ms: r.get(10)?, created_at: r.get(11)? }),
+    ).optional().ok().flatten()
+}
+
+fn view(row: &Row, from: usize, known_cites: usize, known_notes: usize) -> Value {
+    let total = row.text.chars().count();
+    let (from, reset) = if from > total { (0, true) } else { (from, false) };
+    let delta: String = if from == 0 { row.text.clone() } else { row.text.chars().skip(from).collect() };
+    let running = row.status == "running";
+    let mut v = json!({
+        "ok": true, "id": row.id, "chat_id": row.chat_id, "status": row.status, "phase": row.phase, "note": row.note,
+        "offset": total, "from": from, "reset": reset, "text": delta, "think": row.think, "error": row.error,
+        "elapsed_ms": if running { (now_secs() - row.created_at).max(0) * 1000 } else { row.ms }, "ms": row.ms,
+    });
+    if row.cites.len() != known_cites || !running {
+        v["citations"] = json!(row.cites);
+    }
+    if row.notes.chars().count() != known_notes {
+        v["notes"] = json!(row.notes);
+    }
+    if !running {
+        let mut m = json!({"role": "assistant", "content": row.text, "citations": row.cites, "think": row.think, "ms": row.ms, "turn": row.id, "state": row.status});
+        if !row.notes.is_empty() { m["notes"] = json!(row.notes); }
+        if !row.error.is_empty() {
+            m["error"] = json!(row.error);
+            m["content"] = json!(if row.text.is_empty() { format!("⚠ {}", row.error) } else { format!("{}\n\n⚠ {}", row.text, row.error) });
+        }
+        v["message"] = m;
+    }
+    v
+}
+
+/// `GET /api/ai/projects/{pid}/turns/{tid}?from=N&cites=K&notes=L`: the state of a turn and the text written after offset N (what the page already has: N characters, K citations, L characters of notes)
+pub(super) fn get(db: &Connection, wid: i64, pid: i64, tid: i64, uri: &Uri) -> Response<Body> {
+    let n = |k: &str| crate::pages::query_param(uri, k).and_then(|v| v.parse::<usize>().ok()).unwrap_or(0);
+    let Some(row) = load(db, wid, pid, tid) else { return detail(StatusCode::NOT_FOUND, "No such turn") };
+    // a turn that says "running" but whose task is gone (the server restarted since, and the sweep has not run) is over
+    if row.status == "running" && !alive(db, tid) {
+        let _ = db.execute("UPDATE ai_chat_turns SET status='interrupted', error='Stopped by a server restart.' WHERE id=?1 AND status='running'", params![tid]);
+        sweep_one(db, tid);
+        if let Some(row) = load(db, wid, pid, tid) {
+            return reply(StatusCode::OK, &view(&row, n("from"), n("cites"), n("notes")));
+        }
+    }
+    reply(StatusCode::OK, &view(&row, n("from"), n("cites"), n("notes")))
+}
+
+/// `POST /api/ai/projects/{pid}/turns/{tid}/cancel`: stop the turn (and the model call at Studio); what was written so far stays in the chat
+pub(super) fn cancel(db: &Connection, wid: i64, pid: i64, tid: i64) -> Response<Body> {
+    let Some(row) = load(db, wid, pid, tid) else { return detail(StatusCode::NOT_FOUND, "No such turn") };
+    if row.status != "running" {
+        return reply(StatusCode::OK, &view(&row, 0, 0, 0));
+    }
+    if let Some(h) = registry().lock().ok().and_then(|mut r| r.remove(&key_of(db, tid))) {
+        h.abort();
+    }
+    let _ = db.execute_batch("BEGIN IMMEDIATE");
+    let ms = ((now_secs() - row.created_at).max(0)) * 1000;
+    let changed = db.execute("UPDATE ai_chat_turns SET status='cancelled', note='', ms=?1, updated_at=?2 WHERE id=?3 AND status='running'", params![ms, now_secs(), tid]).unwrap_or(0);
+    if changed > 0 {
+        // what was written so far is kept; nothing written is no answer at all
+        let msg = if row.text.is_empty() { None } else {
+            let mut m = json!({"role": "assistant", "content": row.text, "citations": row.cites, "think": row.think, "ms": ms, "turn": tid, "state": "cancelled"});
+            if !row.notes.is_empty() { m["notes"] = json!(row.notes); }
+            Some(m)
+        };
+        put_message(db, row.chat_id, tid, msg);
+    }
+    let _ = db.execute_batch("COMMIT");
+    match load(db, wid, pid, tid) {
+        Some(row) => reply(StatusCode::OK, &view(&row, 0, 0, 0)),
+        None => detail(StatusCode::NOT_FOUND, "No such turn"),
+    }
+}
+
+/// The saved chat of an interrupted turn says so (the written part stays)
+fn sweep_one(db: &Connection, tid: i64) {
+    let Some((cid, text, notes, cites, think, created)) = db.query_row("SELECT chat_id, text, notes, citations_json, think, created_at FROM ai_chat_turns WHERE id=?1", params![tid], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?, r.get::<_, String>(3)?, r.get::<_, String>(4)?, r.get::<_, i64>(5)?))).optional().ok().flatten() else { return };
+    let why = "The server restarted while this answer was being written. Ask again (↻ Regenerate).";
+    let mut m = json!({"role": "assistant", "content": if text.is_empty() { format!("⚠ {why}") } else { format!("{text}\n\n⚠ {why}") }, "citations": serde_json::from_str::<Value>(&cites).unwrap_or(json!([])), "think": think, "ms": (now_secs() - created).max(0) * 1000, "turn": tid, "state": "interrupted", "error": why});
+    if !notes.is_empty() { m["notes"] = json!(notes); }
+    put_message(db, cid, tid, Some(m));
+}
+
+/// At start-up: the turns that were running when the server stopped did not finish (their tasks are gone). Their rows and their saved chats say so.
+pub(crate) fn sweep(db: &Connection) -> usize {
+    let ids: Vec<i64> = match db.prepare("SELECT id FROM ai_chat_turns WHERE status='running'").and_then(|mut s| s.query_map([], |r| r.get(0)).map(|it| it.flatten().collect())) {
+        Ok(v) => v,
+        Err(_) => return 0, // the table is not there yet: nothing was running
+    };
+    for id in &ids {
+        let _ = db.execute("UPDATE ai_chat_turns SET status='interrupted', error='Stopped by a server restart.', note='', updated_at=?1 WHERE id=?2", params![now_secs(), id]);
+        sweep_one(db, *id);
+    }
+    ids.len()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_budget_matches_the_pages() {
+        assert!(!plan(4096, "high").dynamic);
+        let (low, high) = (plan(65536, "low"), plan(65536, "high"));
+        assert!(low.dynamic && high.evidence_tokens > low.evidence_tokens && high.evidence_tokens <= 60000);
+        assert_eq!((low.per_source, plan(16384, "low").per_source), (3, 2));
+        assert_eq!(estimate(&"a".repeat(400)), 100);
+        assert_eq!(estimate(&"é".repeat(400)), 200, "text that is mostly not plain letters costs more per character");
+        assert_eq!(estimate(""), 0);
+    }
+
+    #[test]
+    fn older_turns_are_condensed_not_dropped() {
+        let mut msgs = vec![];
+        for i in 0..20 {
+            msgs.push(json!({"role": "user", "content": format!("Question {i} {}", "x".repeat(200))}));
+            msgs.push(json!({"role": "assistant", "content": format!("Answer {i} {}", "y".repeat(2000))}));
+        }
+        let (kept, digest, dropped) = fit_history(&msgs, 4000);
+        assert!(kept.len() >= 2 && kept.len() < msgs.len() && kept.last() == msgs.last());
+        assert_eq!(dropped, msgs.len() - kept.len());
+        assert!(digest.contains("Q: Question") && digest.len() < 4000);
+        let (tiny, none, _) = fit_history(&msgs[..2], 10);
+        assert_eq!((tiny.len(), none.as_str()), (2, ""));
+    }
+
+    #[test]
+    fn citations_link_to_where_they_live() {
+        assert_eq!(url_for("entity", "12"), "/entity/12");
+        assert_eq!(url_for("entity", "abc"), "");
+        assert_eq!(url_for("web", "https://a.test/x"), "https://a.test/x");
+        assert_eq!(url_for("fact", ""), "/facts");
+    }
+}
