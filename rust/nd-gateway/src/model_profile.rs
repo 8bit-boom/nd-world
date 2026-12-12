@@ -258,7 +258,7 @@ pub fn preset(p: &Profile, vram_gb: f64, n_moe_layers: Option<i64>) -> Option<Va
     Some(json!({
         "label": l.preset_label, "settings": settings, "gguf_variant": l.file_quant, "estimate": est,
         "explain": [
-            format!("Experts on CPU (n_cpu_moe): the quant ({} at about {} GB) is bigger than a 16 GB card. A mixture-of-experts model keeps most of its size in expert layers that only a few of which run per token, so moving some layers' experts to the CPU frees GPU memory for the context. Each layer moved frees room but slows generation a little; use the smallest number that fits.", l.file_quant, l.file_gb),
+            format!("Experts on CPU (n_cpu_moe): the quant ({} at about {} GB) is bigger than a 16 GB card. A mixture-of-experts model keeps most of its size in expert layers of which only a few run per token, so moving some layers' experts to the CPU frees GPU memory for the context. Each layer moved frees room but slows generation a little; use the smallest number that fits.", l.file_quant, l.file_gb),
             format!("KV cache {}: halves the context's memory against f16 with little quality cost; q4_0 saves more but can hurt long-range recall.", l.cache_type_kv),
             "Drafter (DSpark): Studio drops it when experts spill to the CPU, so it is set to off here; it only helps when the whole model sits on the GPU.".to_string(),
             "Text only: vision is off to free its memory; turn it back on if you send pictures to this model.".to_string(),
