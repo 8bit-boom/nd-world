@@ -159,6 +159,7 @@ fn blocking(cfg: &Config, route: Route, method: &Method, uri: &axum::http::Uri, 
             if let Some(f) = crate::pages::query_param(uri, "focus") { q.insert("focus".into(), json!(f)); }
             if let Some(m) = crate::pages::query_param(uri, "media") { q.insert("media".into(), json!(m != "0" && m != "false")); }
             if let Some(w) = crate::pages::query_param(uri, "window").and_then(|w| w.trim().parse::<i64>().ok()) { q.insert("window".into(), json!(w)); }
+            if let Some(x) = crate::pages::query_param(uri, "exclude") { q.insert("exclude".into(), json!(x.split(',').filter_map(|v| v.trim().parse::<i64>().ok()).collect::<Vec<_>>())); }
             estimate(cfg, &db, wid, &campaign, &q, headers)
         }
     }
@@ -223,6 +224,7 @@ pub(crate) fn ensure_tables(db: &Connection) -> bool {
         && ensure_column(db, "campaign_summary_runs", "unsupported", "INTEGER NOT NULL DEFAULT 0")
         && ensure_column(db, "campaign_summary_runs", "unsupported_json", "TEXT NOT NULL DEFAULT '[]'")
         && ensure_column(db, "campaign_summary_runs", "pin_ids_json", "TEXT NOT NULL DEFAULT '[]'")
+        && ensure_column(db, "campaign_summary_runs", "exclude_json", "TEXT NOT NULL DEFAULT '[]'")
         && ensure_column(db, "campaign_summary_runs", "computed_secs", "INTEGER NOT NULL DEFAULT 0")
         && ensure_column(db, "campaign_summary_runs", "computed_steps", "INTEGER NOT NULL DEFAULT 0")
 }
@@ -284,9 +286,11 @@ struct Run {
     unsupported_names: Vec<String>,
     computed_secs: i64,
     computed_steps: i64,
+    /// the pins (`session_room_items.id`) the GM left out of this run
+    exclude: Vec<i64>,
 }
 
-const RUN_COLS: &str = "id, campaign_id, status, phase, note, detail, focus, media, lang, lang_line, window, total_chunks, done_chunks, reused_chunks, merge_round, merge_done, merge_total, pins, skipped_json, entity_id, error, created_at, updated_at, finished_at, model, reused_merges, unsupported, unsupported_json, computed_secs, computed_steps";
+const RUN_COLS: &str = "id, campaign_id, status, phase, note, detail, focus, media, lang, lang_line, window, total_chunks, done_chunks, reused_chunks, merge_round, merge_done, merge_total, pins, skipped_json, entity_id, error, created_at, updated_at, finished_at, model, reused_merges, unsupported, unsupported_json, computed_secs, computed_steps, exclude_json";
 
 fn run_from(r: &rusqlite::Row) -> rusqlite::Result<Run> {
     Ok(Run {
@@ -320,6 +324,7 @@ fn run_from(r: &rusqlite::Row) -> rusqlite::Result<Run> {
         unsupported_names: serde_json::from_str::<Vec<String>>(&r.get::<_, String>(27)?).unwrap_or_default(),
         computed_secs: r.get(28)?,
         computed_steps: r.get(29)?,
+        exclude: serde_json::from_str::<Vec<i64>>(&r.get::<_, String>(30)?).unwrap_or_default(),
     })
 }
 
@@ -387,7 +392,7 @@ fn view(db: &Connection, r: &Run) -> Value {
         "id": r.id, "campaign_id": r.campaign_id, "status": r.status, "phase": r.phase, "note": r.note, "detail": r.detail, "focus": r.focus, "media": r.media,
         "language": if r.lang.is_empty() { "English" } else { r.lang.as_str() }, "window": r.window,
         "total_chunks": r.total_chunks, "done_chunks": r.done_chunks, "reused_chunks": r.reused_chunks, "reused_merges": r.reused_merges,
-        "unsupported": r.unsupported, "unsupported_names": r.unsupported_names, "eta": eta_of(r),
+        "unsupported": r.unsupported, "unsupported_names": r.unsupported_names, "eta": eta_of(r), "exclude": r.exclude,
         "merge_round": r.merge_round, "merge_done": r.merge_done, "merge_total": r.merge_total,
         "pins": r.pins, "skipped": r.skipped, "error": r.error,
         "entity_id": r.entity_id, "entity_url": if r.entity_id > 0 { format!("/entity/{}", r.entity_id) } else { String::new() },
@@ -583,7 +588,7 @@ fn drawn_order(items: Vec<room::Item>) -> Vec<room::Item> {
     out
 }
 
-fn gather(db: &Connection, cfg: &Config, wid: i64, cid: i64, media: bool) -> Gathered {
+fn gather(db: &Connection, cfg: &Config, wid: i64, cid: i64, media: bool, exclude: &HashSet<i64>) -> Gathered {
     let slug: String = db.query_row("SELECT slug FROM worlds WHERE id=?1", [wid], |r| r.get(0)).unwrap_or_default();
     let items = drawn_order(room::items_of(db, cid));
     let mut g = Gathered { pins: items.len(), ..Default::default() };
@@ -592,6 +597,14 @@ fn gather(db: &Connection, cfg: &Config, wid: i64, cid: i64, media: bool) -> Gat
     for it in &items {
         let resolved = room::resolve(db, &lookups, wid, &slug, it);
         let title = resolved.get("title").and_then(Value::as_str).unwrap_or("").to_string();
+        // pins the GM left out of this run
+        if exclude.contains(&it.id) {
+            g.pins -= 1;
+            if g.skipped.len() < MAX_SKIPPED {
+                g.skipped.push(format!("{} “{}” was left out by you", it.kind, if title.is_empty() { it.reference.clone() } else { title }));
+            }
+            continue;
+        }
         // the summary of this very campaign is not read back into itself
         let mut aliases = String::new();
         if it.kind == "entity" {
@@ -969,7 +982,38 @@ fn chunk_key(p: &Params, text: &str) -> String {
 }
 
 /// The budgets for the model's window and the documents packed into chunks (the same for the estimate and for the job)
-fn plan_of(p: &Params, name: &str, docs: &[Doc]) -> (Budgets, Vec<String>) {
+/// How far long texts are shortened, one step at a time, before a room that needs more than `MAX_CHUNKS` parts is refused: characters per document
+const CAP_STEPS: [usize; 3] = [12_000, 6_000, 3_000];
+
+/// The documents packed into at most `max_chunks` chunks. When they do not fit, every document's text is shortened (12,000, 6,000, then 3,000 characters)
+/// until they do; nothing is ever dropped by position. Returns the chunks and the cap that was needed (None = no text was cut). None when even 3,000
+/// characters each do not fit.
+fn fit_to_chunks(docs: &[Doc], budget: i64, max_chunks: usize) -> Option<(Vec<String>, Option<usize>)> {
+    let chunks = pack(docs, budget);
+    if chunks.len() <= max_chunks {
+        return Some((chunks, None));
+    }
+    for cap_chars in CAP_STEPS {
+        let short: Vec<Doc> = docs.iter().map(|d| Doc { section: d.section.clone(), kind: d.kind.clone(), title: d.title.clone(), text: if d.text.chars().count() > cap_chars { cap(&d.text, cap_chars) } else { d.text.clone() }, item_id: d.item_id, aliases: d.aliases.clone(), url: d.url.clone() }).collect();
+        let chunks = pack(&short, budget);
+        if chunks.len() <= max_chunks {
+            return Some((chunks, Some(cap_chars)));
+        }
+    }
+    None
+}
+
+/// What `plan_of` decided
+struct Plan {
+    b: Budgets,
+    chunks: Vec<String>,
+    /// the cap on a document's characters that was needed (None = none)
+    shortened_to: Option<usize>,
+    /// even the smallest cap does not fit: the room is too big for one run
+    too_big: bool,
+}
+
+fn plan_of(p: &Params, name: &str, docs: &[Doc]) -> Plan {
     let window = p.window.max(2048);
     let w_chunk = words_for(window / 6);
     // room for the list of names the prompts carry (up to 80 names): a share of a small window, at most 700 tokens
@@ -978,21 +1022,28 @@ fn plan_of(p: &Params, name: &str, docs: &[Doc]) -> (Budgets, Vec<String>) {
     let sys_m = est(&merge_system(9, 99, 99, 99, p, w_chunk, &[])) + 20 + names_room;
     let sys_f = est(&final_system(p, name, 2000)) + 20;
     let b = budgets(window, &p.detail, sys_c, sys_m, sys_f);
-    let chunks = pack(docs, b.chunk_in);
-    (b, chunks)
+    match fit_to_chunks(docs, b.chunk_in, MAX_CHUNKS) {
+        Some((chunks, shortened_to)) => Plan { b, chunks, shortened_to, too_big: false },
+        None => {
+            let short: Vec<Doc> = docs.iter().map(|d| Doc { section: d.section.clone(), kind: d.kind.clone(), title: d.title.clone(), text: cap(&d.text, 3_000), item_id: d.item_id, aliases: String::new(), url: String::new() }).collect();
+            let chunks = pack(&short, b.chunk_in);
+            Plan { b, chunks, shortened_to: Some(3_000), too_big: true }
+        }
+    }
 }
 
 async fn job_body(cfg: &Config, db: &Db, wid: i64, cid: i64, run: i64, name: &str, p: &Params, g: &Gathered, used: &mut HashSet<String>) -> Result<i64, String> {
     let gone = || "gone".to_string();
     let window = p.window.max(2048);
-    let (b, mut chunks) = plan_of(p, name, &g.docs);
+    let Plan { b, chunks, shortened_to, too_big } = plan_of(p, name, &g.docs);
+    if too_big {
+        return Err("This campaign is too big for one summary: leave out some pins (the estimate lists the biggest)".into());
+    }
     let w_note = words_for(b.chunk_out);
     let w_final = words_for(b.final_out);
     let mut skipped = g.skipped.clone();
-    if chunks.len() > MAX_CHUNKS {
-        let left_out = chunks.len() - MAX_CHUNKS;
-        chunks.truncate(MAX_CHUNKS);
-        skipped.push(format!("This is more than one run can read: the last {left_out} part(s) of the pinned text were left out (unpin what does not matter, or run it per campaign)."));
+    if let Some(c) = shortened_to {
+        skipped.push(format!("Long texts were shortened to {c} characters each so that the whole room fits one run."));
     }
     let n = chunks.len();
     let skipped_json = serde_json::to_string(&skipped).unwrap_or_else(|_| "[]".into());
@@ -1361,8 +1412,9 @@ fn estimate(cfg: &Config, db: &Connection, wid: i64, campaign: &Value, input: &M
         Ok(p) => p,
         Err(r) => return r,
     };
-    let g = gather(db, cfg, wid, cid, p.media);
-    let (_, chunks) = plan_of(&p, name, &g.docs);
+    let exclude = exclude_from(input);
+    let g = gather(db, cfg, wid, cid, p.media, &exclude);
+    let Plan { chunks, shortened_to, too_big, .. } = plan_of(&p, name, &g.docs);
     let reusable = chunks.iter().filter(|c| partial_exists(db, cid, &chunk_key(&p, c))).count();
     let tokens_in: i64 = chunks.iter().map(|c| est(c)).sum();
     let last_done: Option<Run> = db.query_row(&format!("SELECT {RUN_COLS} FROM campaign_summary_runs WHERE world_id=?1 AND campaign_id=?2 AND status='done' ORDER BY id DESC LIMIT 1"), params![wid, cid], run_from).optional().ok().flatten();
@@ -1377,8 +1429,13 @@ fn estimate(cfg: &Config, db: &Connection, wid: i64, campaign: &Value, input: &M
     reply(StatusCode::OK, &json!({
         "ok": true, "chunks": chunks.len(), "reusable_chunks": reusable, "tokens_in": tokens_in, "window": p.window, "pins": g.pins, "skipped": g.skipped,
         "est_seconds": est_seconds, "est_is_rough": true, "per_part_seconds": per_part, "biggest": biggest, "changed_since_last": changed,
-        "too_many_chunks": chunks.len() > MAX_CHUNKS,
+        "too_many_chunks": too_big, "shortened_to": shortened_to,
     }))
+}
+
+/// `exclude`: pin ids (at most 1,000) the GM leaves out
+fn exclude_from(input: &Map<String, Value>) -> HashSet<i64> {
+    input.get("exclude").and_then(Value::as_array).map(|a| a.iter().filter_map(Value::as_i64).filter(|i| *i > 0).take(1000).collect()).unwrap_or_default()
 }
 
 fn partial_exists(db: &Connection, cid: i64, key: &str) -> bool {
@@ -1461,10 +1518,15 @@ fn start(cfg: &Config, db: &Connection, wid: i64, campaign: &Value, input: &Map<
     if crate::ai::backend(db).is_none() {
         return detail(StatusCode::BAD_REQUEST, NO_MODEL);
     }
-    let g = gather(db, cfg, wid, cid, p.media);
+    // a Continue keeps the pins the stopped run left out
+    let exclude: HashSet<i64> = match &before { Some(r) => r.exclude.iter().copied().collect(), None => exclude_from(input) };
+    let g = gather(db, cfg, wid, cid, p.media, &exclude);
     if g.docs.is_empty() {
-        let why = if g.pins == 0 { "Nothing is pinned in this campaign yet: pin NPCs, places, quests, notes ... in the room, then ask for a summary.".to_string() } else { format!("None of the {} pinned things could be read: {}", g.pins, g.skipped.first().cloned().unwrap_or_default()) };
+        let why = if g.pins == 0 && !exclude.is_empty() { "Every pinned thing is left out: keep at least one pin.".to_string() } else if g.pins == 0 { "Nothing is pinned in this campaign yet: pin NPCs, places, quests, notes ... in the room, then ask for a summary.".to_string() } else { format!("None of the {} pinned things could be read: {}", g.pins, g.skipped.first().cloned().unwrap_or_default()) };
         return detail(StatusCode::BAD_REQUEST, &why);
+    }
+    if plan_of(&p, &name, &g.docs).too_big {
+        return detail(StatusCode::BAD_REQUEST, "This campaign is too big for one summary: leave out some pins (the estimate lists the biggest)");
     }
     // The second check, the insert and the registration of the job are one transaction: two starts at the same moment (the early check above
     // cannot see each other, `gather` is slow) make exactly one job. The job is registered before COMMIT, so the other start finds it alive.
@@ -1484,8 +1546,8 @@ fn start(cfg: &Config, db: &Connection, wid: i64, campaign: &Value, input: &Map<
     let _ = db.execute("DELETE FROM campaign_summary_partials WHERE campaign_id NOT IN (SELECT id FROM campaigns)", []);
     let now = now_secs();
     let pin_ids = serde_json::to_string(&room::items_of(db, cid).iter().map(|i| i.id).collect::<Vec<_>>()).unwrap_or_else(|_| "[]".into());
-    let ins = db.execute("INSERT INTO campaign_summary_runs (world_id, campaign_id, status, phase, note, detail, focus, media, lang, lang_line, window, pins, resumed_from, model, pin_ids_json, created_at, updated_at) VALUES (?1,?2,'running','reading','Preparing…',?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?13)",
-        params![wid, cid, p.detail, p.focus, p.media as i64, p.lang, p.lang_line, p.window, g.pins as i64, before.as_ref().map(|r| r.id).unwrap_or(0), p.model, pin_ids, now]);
+    let ins = db.execute("INSERT INTO campaign_summary_runs (world_id, campaign_id, status, phase, note, detail, focus, media, lang, lang_line, window, pins, resumed_from, model, pin_ids_json, exclude_json, created_at, updated_at) VALUES (?1,?2,'running','reading','Preparing…',?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?14)",
+        params![wid, cid, p.detail, p.focus, p.media as i64, p.lang, p.lang_line, p.window, g.pins as i64, before.as_ref().map(|r| r.id).unwrap_or(0), p.model, pin_ids, serde_json::to_string(&{ let mut v: Vec<i64> = exclude.iter().copied().collect(); v.sort(); v }).unwrap_or_else(|_| "[]".into()), now]);
     if ins.is_err() {
         let _ = db.execute_batch("ROLLBACK");
         return detail(StatusCode::INTERNAL_SERVER_ERROR, "Could not start the summary");
@@ -1649,7 +1711,7 @@ mod tests {
 
     #[test]
     fn the_eta_is_the_steps_left_at_the_average_time_plus_the_final_text() {
-        let mut r = Run { id: 1, campaign_id: 1, status: "running".into(), phase: "reading".into(), note: String::new(), detail: "standard".into(), focus: String::new(), media: true, lang: String::new(), lang_line: String::new(), window: 2048, total_chunks: 8, done_chunks: 2, reused_chunks: 0, merge_round: 0, merge_done: 0, merge_total: 0, pins: 1, skipped: vec![], entity_id: 0, error: String::new(), created_at: 0, updated_at: 0, finished_at: 0, model: String::new(), reused_merges: 0, unsupported: 0, unsupported_names: vec![], computed_secs: 0, computed_steps: 0 };
+        let mut r = Run { id: 1, campaign_id: 1, status: "running".into(), phase: "reading".into(), note: String::new(), detail: "standard".into(), focus: String::new(), media: true, lang: String::new(), lang_line: String::new(), window: 2048, total_chunks: 8, done_chunks: 2, reused_chunks: 0, merge_round: 0, merge_done: 0, merge_total: 0, pins: 1, skipped: vec![], entity_id: 0, error: String::new(), created_at: 0, updated_at: 0, finished_at: 0, model: String::new(), reused_merges: 0, unsupported: 0, unsupported_names: vec![], computed_secs: 0, computed_steps: 0, exclude: vec![] };
         assert_eq!(eta_of(&r), None, "nothing is known before the first step");
         r.computed_secs = 20;
         r.computed_steps = 2;
@@ -1659,6 +1721,25 @@ mod tests {
         assert_eq!(eta_of(&r), Some(20), "only the final text is left");
         r.status = "done".into();
         assert_eq!(eta_of(&r), None);
+    }
+
+    #[test]
+    fn documents_are_shortened_before_anything_is_dropped() {
+        let big = |n: usize| -> Vec<Doc> { (0..n).map(|i| Doc { section: "S".into(), kind: "entity".into(), title: format!("Doc {i}"), text: format!("w{i} ").repeat(6_000), item_id: i as i64, aliases: String::new(), url: String::new() }).collect() };
+        // fits as it is: nothing is cut
+        let (chunks, cap_used) = fit_to_chunks(&big(2), 4_000, 150).unwrap();
+        assert!(cap_used.is_none() && chunks.len() <= 150);
+        // too many parts as they are: the texts are cut, every document is still there, in order
+        let docs = big(120);
+        assert!(pack(&docs, 4_000).len() > 150);
+        let (chunks, cap_used) = fit_to_chunks(&docs, 4_000, 150).unwrap();
+        assert!(cap_used.is_some_and(|c| c <= 12_000), "{cap_used:?}");
+        assert!(chunks.len() <= 150);
+        let all = chunks.join("\n");
+        assert!((0..120).all(|i| all.contains(&format!("### Doc {i} "))), "no pin is dropped");
+        assert!(all.contains("[…cut]"));
+        // so many that even 3,000 characters each do not fit: refused, never truncated by position
+        assert!(fit_to_chunks(&big(3_000), 4_000, 150).is_none());
     }
 
     #[test]

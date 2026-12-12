@@ -495,6 +495,34 @@ async fn a_running_job_reports_an_eta_after_the_first_part() {
 }
 
 #[tokio::test]
+async fn excluded_pins_are_not_sent_to_the_model() {
+    let r = rig("sum_exclude").await;
+    let cid = r.default_campaign().await;
+    r.entity(4001, "location", "Open Market", "The Open Market sells salt.", true);
+    r.entity(4002, "location", "Secret Cellar", "The Secret Cellar hides the ZEBRAWORD.", true);
+    r.pin(cid, "entity", "4001").await;
+    r.pin(cid, "entity", "4002").await;
+    let (_, room) = r.call("GET", &format!("/api/campaign-room/{cid}"), None).await;
+    let item = room["items"].as_array().unwrap().iter().find(|i| i["ref"] == "4002").unwrap()["id"].as_i64().unwrap();
+    // the estimate honours it too
+    let (_, e) = r.call("GET", &format!("/api/campaign-room/{cid}/summary/estimate?window=2048&exclude={item}"), None).await;
+    assert_eq!(e["biggest"].as_array().unwrap().len(), 1, "{e}");
+    let (st, v) = r.start(cid, json!({"exclude": [item]})).await;
+    assert_eq!(st, 200, "{v}");
+    let run = r.finished(cid).await;
+    assert_eq!(run["status"], "done", "{run}");
+    let all: String = r.requests().iter().map(|(s, u)| format!("{s}\n{u}")).collect::<Vec<_>>().join("\n");
+    assert!(all.contains("Open Market") && !all.contains("ZEBRAWORD") && !all.contains("Secret Cellar"), "the excluded pin is never sent");
+    assert!(run["skipped"].as_array().unwrap().iter().any(|s| s.as_str().unwrap().contains("Secret Cellar") && s.as_str().unwrap().contains("left out by you")), "{run}");
+    assert_eq!(run["exclude"], json!([item]));
+    // leaving out everything is refused with a plain message
+    let (_, room) = r.call("GET", &format!("/api/campaign-room/{cid}"), None).await;
+    let ids: Vec<i64> = room["items"].as_array().unwrap().iter().map(|i| i["id"].as_i64().unwrap()).collect();
+    let (st, v) = r.start(cid, json!({"exclude": ids})).await;
+    assert_eq!(st, 400, "{v}");
+}
+
+#[tokio::test]
 async fn changing_the_detail_level_reuses_nothing() {
     let r = rig("sum_incr_detail").await;
     let cid = r.default_campaign().await;

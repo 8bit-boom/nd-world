@@ -825,17 +825,25 @@
     const ml = el('label', 'sr-check'); ml.append(media, document.createTextNode(' Include cached picture descriptions and clip transcripts')); f.appendChild(ml);
     const estBox = el('div', 'sr-sum-est', 'Estimating…'); estBox.setAttribute('role', 'status'); f.appendChild(estBox);
     let estTimer = null, estSeq = 0;
+    const leftOut = new Set();
     const askEstimate = () => {
       clearTimeout(estTimer);
       estTimer = setTimeout(async () => {
         const my = ++estSeq;
         estBox.replaceChildren(document.createTextNode('Estimating…'));
         try {
-          const e = await api('GET', sumUrl() + '/estimate?' + CS.estimateQuery({ detail: detail.value, focus: focus.value, media: media.checked }));
+          const e = await api('GET', sumUrl() + '/estimate?' + CS.estimateQuery({ detail: detail.value, focus: focus.value, media: media.checked, exclude: [...leftOut] }));
           if (my !== estSeq) return;
           estBox.replaceChildren(el('div', '', CS.estimateText(e)));
           const ch = CS.changedText(e); if (ch) estBox.appendChild(el('div', 'sr-sum-meta', ch));
-          if (Array.isArray(e.biggest) && e.biggest.length) estBox.appendChild(el('div', 'sr-sum-meta', 'Biggest pins: ' + e.biggest.slice(0, 5).map((b) => b.title + ' (' + b.tokens + ' tokens)').join(', ')));
+          if (Array.isArray(e.biggest) && e.biggest.length) {
+            estBox.appendChild(el('div', 'sr-sum-meta', 'Biggest pins (tick the ones to leave out of this summary):'));
+            e.biggest.slice(0, 8).forEach((b) => {
+              const cb = document.createElement('input'); cb.type = 'checkbox'; cb.checked = leftOut.has(b.item_id);
+              cb.addEventListener('change', () => { if (cb.checked) leftOut.add(b.item_id); else leftOut.delete(b.item_id); askEstimate(); });
+              const l = el('label', 'sr-check'); l.append(cb, document.createTextNode(' ' + b.title + ' (' + b.tokens + ' tokens)')); estBox.appendChild(l);
+            });
+          }
         } catch (err) { if (my === estSeq) estBox.replaceChildren(document.createTextNode('No estimate: ' + err.message)); }
       }, 300);
     };
@@ -852,7 +860,7 @@
     back.addEventListener('mousedown', (e) => { if (e.target === back) shut(); });
     f.addEventListener('submit', (e) => {
       e.preventDefault();
-      const body = CS.requestBody({ detail: detail.value, focus: focus.value, media: media.checked }, 0);   // the server uses the window Studio reports
+      const body = CS.requestBody({ detail: detail.value, focus: focus.value, media: media.checked, exclude: [...leftOut] }, 0);   // the server uses the window Studio reports
       shut(); startSummary(body);
     });
     detail.focus();

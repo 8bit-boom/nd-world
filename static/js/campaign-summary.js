@@ -98,6 +98,8 @@
   function requestBody(form, windowTokens) {
     const detail = ['short', 'standard', 'detailed'].indexOf(form && form.detail) >= 0 ? form.detail : 'standard';
     const body = { detail, focus: String((form && form.focus) || '').trim().slice(0, 1500), media: !(form && form.media === false) };
+    const exclude = excludeIds(form);
+    if (exclude.length) body.exclude = exclude;
     if (windowTokens > 0) body.window = Math.round(windowTokens);
     return body;
   }
@@ -125,6 +127,12 @@
     return bits.length ? 'Changed since the last summary: ' + bits.join('; ') : 'Nothing changed since the last summary.';
   }
 
+  // the pin ids to leave out (positive integers, at most 1,000)
+  function excludeIds(form) {
+    const raw = form && Array.isArray(form.exclude) ? form.exclude : [];
+    return raw.map(Number).filter((i) => Number.isInteger(i) && i > 0).slice(0, 1000);
+  }
+
   // the query of GET .../summary/estimate from the dialog's fields
   function estimateQuery(form) {
     const q = new URLSearchParams();
@@ -132,6 +140,8 @@
     q.set('media', form && form.media === false ? '0' : '1');
     const focus = String((form && form.focus) || '').trim().slice(0, 1500);
     if (focus) q.set('focus', focus);
+    const exclude = excludeIds(form);
+    if (exclude.length) q.set('exclude', exclude.join(','));
     return q.toString();
   }
 

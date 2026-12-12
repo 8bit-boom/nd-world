@@ -38,6 +38,12 @@ test('a running job shows the time left when the server knows it', () => {
   assert.match(cs.describe(Object.assign({}, running, { eta: 125 })).line, /1 min 23 s · about 2 min 5 s left/);
 });
 
+test('left-out pins go into the request and the estimate query', () => {
+  assert.deepEqual(cs.requestBody({ exclude: [3, '4', -1, 'x', 2.5] }, 0).exclude, [3, 4]);
+  assert.equal(cs.requestBody({}, 0).exclude, undefined);
+  assert.equal(cs.estimateQuery({ exclude: [5, 6] }), 'detail=standard&media=1&exclude=5%2C6');
+});
+
 test('the percentage grows through reading, merging, writing and saving, and is 100 only when done', () => {
   const p = (o) => cs.percent(Object.assign({}, running, o));
   assert.equal(p({ done_chunks: 0, total_chunks: 0 }), 5);
