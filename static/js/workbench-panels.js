@@ -447,6 +447,7 @@ async function loadProjectReports(pid) {
     det.appendChild(del);
     const dl = document.createElement('button');
     dl.type = 'button'; dl.className = 'new-chat-btn'; dl.style.cssText = 'margin:.3rem .4rem;float:right'; dl.textContent = 'Download .md';
+    if (a.kind === 'file') dl.style.display = 'none';
     dl.onclick = () => {
       let text = '# ' + a.title + '\n\n';
       let findings = null;
@@ -461,6 +462,12 @@ async function loadProjectReports(pid) {
       wbDownload(a.title, text);
     };
     det.appendChild(dl);
+    if (a.file && window.wbFiles) {
+      const fl = document.createElement('div');
+      fl.style.cssText = 'margin:.4rem 0;clear:both';
+      fl.innerHTML = window.wbFiles.reportButtons(pid, a);
+      det.appendChild(fl);
+    }
     let findings = null;
     if (a.kind === 'audit') { try { findings = JSON.parse(a.body); } catch (_) {} }
     if (Array.isArray(findings)) {
@@ -531,7 +538,13 @@ function _jobDetails(job) {
     box.appendChild(bar);
   }
   if (r.citations && r.citations.length && r.text) add('Evidence: ' + r.citations.map((c) => '[' + c.id + '] ' + c.title).join(' · '));
-  (r.log || []).forEach((l) => add(l.step + '. ' + l.action + (l.summary ? ' — ' + l.summary : '')));
+  (r.log || []).forEach((l) => {
+    if (window.wbFiles && (l.file || l.script)) {
+      const d = document.createElement('div');
+      d.innerHTML = window.wbFiles.logHtml(job.project_id || (_projectSourcesCache && _projectSourcesCache.id), l);
+      box.appendChild(d);
+    } else add(l.step + '. ' + l.action + (l.summary ? ' — ' + l.summary : ''));
+  });
   if (r.staged && r.staged.length) add('Staged drafts: ' + r.staged.map((id) => '#' + id).join(', ') + (r.applied && r.applied.length ? ' (applied: ' + r.applied.map((id) => '#' + id).join(', ') + ')' : ''));
   if (r.findings != null) add('Findings: ' + r.findings + ' (' + (r.rule_findings || 0) + ' by rules, ' + (r.model_findings || 0) + ' by the model)' + (r.model_note ? ' — ' + r.model_note : ''));
   if (r.truncated) add('The world was larger than one run reads; only the first part was scanned.');

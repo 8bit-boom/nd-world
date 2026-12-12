@@ -25,12 +25,16 @@
   function md(text, cites) {
     const lines = String(text).replace(/\r/g, "").split("\n");
     const out = [];
-    let list = null, code = null, para = [];
+    let list = null, code = null, codeInfo = "", para = [];
+    const WF = root.wbFiles;
     const flushPara = () => { if (para.length) { out.push("<p>" + inline(para.join(" "), cites) + "</p>"); para = []; } };
     const flushList = () => { if (list) { out.push("<" + list.t + ">" + list.items.map((i) => "<li>" + inline(i, cites) + "</li>").join("") + "</" + list.t + ">"); list = null; } };
     for (const line of lines) {
-      if (code) { if (/^```/.test(line)) { out.push("<pre><code>" + esc(code.join("\n")) + "</code></pre>"); code = null; } else code.push(line); continue; }
-      if (/^```/.test(line)) { flushPara(); flushList(); code = []; continue; }
+      if (code) { if (/^```/.test(line)) { out.push((WF && WF.fence(codeInfo, code.join("\n"))) || "<pre><code>" + esc(code.join("\n")) + "</code></pre>"); code = null; } else code.push(line); continue; }
+      if (/^```/.test(line)) { flushPara(); flushList(); code = []; codeInfo = line.slice(3); continue; }
+      // a file the model made (the server writes [[file:ID|name|format|size]] in place of its nd-file block)
+      const chipHtml = WF && pid ? WF.fileLine(pid, line) : null;
+      if (chipHtml) { flushPara(); flushList(); out.push("<p>" + chipHtml + "</p>"); continue; }
       let m;
       if ((m = /^(#{1,4})\s+(.*)$/.exec(line))) { flushPara(); flushList(); out.push("<h" + (m[1].length + 2) + ">" + inline(m[2], cites) + "</h" + (m[1].length + 2) + ">"); continue; }
       if ((m = /^\s*[-*•]\s+(.*)$/.exec(line))) { flushPara(); if (!list || list.t !== "ul") { flushList(); list = { t: "ul", items: [] }; } list.items.push(m[1]); continue; }
@@ -39,7 +43,7 @@
       if (!line.trim()) { flushPara(); flushList(); continue; }
       flushList(); para.push(line.trim());
     }
-    if (code) out.push("<pre><code>" + esc(code.join("\n")) + "</code></pre>");
+    if (code) out.push((WF && WF.fence(codeInfo, code.join("\n"))) || "<pre><code>" + esc(code.join("\n")) + "</code></pre>");
     flushPara(); flushList();
     return out.join("");
   }

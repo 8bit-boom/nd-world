@@ -121,3 +121,12 @@ a.wb-cite[href]:hover{background:var(--bg3)}
 .wb-quick-row.on, .wb-quick-row:hover { background: var(--bg3); color: var(--neon); }
 .wb-chat-compose.wb-drop{outline:2px dashed var(--neon);outline-offset:3px;border-radius:6px}
 #wb-chat-attach-list{margin-bottom:.2rem}
+/* files and script runs the model made (workbench-files.js) */
+.wb-file{display:inline-flex;flex-wrap:wrap;align-items:center;gap:.35rem .6rem;max-width:100%;padding:.3rem .55rem;border:1px solid var(--border);border-radius:6px;background:var(--bg2);font-size:.85rem}
+.wb-file-name{font-weight:600;overflow-wrap:anywhere}
+.wb-file-meta{color:var(--text-dim);font-size:.75rem}
+.wb-file-btn{display:inline-block;padding:.2rem .6rem;min-height:1.9rem;line-height:1.5rem;border:1px solid var(--border);border-radius:5px;color:var(--text);text-decoration:none;background:var(--bg3)}
+.wb-file-btn:hover{border-color:var(--accent,var(--text-dim))}
+.wb-script{margin:.4rem 0;border:1px solid var(--border);border-radius:6px;padding:.2rem .5rem}
+.wb-script>summary{cursor:pointer;font-size:.8rem;color:var(--text-dim)}
+.wb-script pre{margin:.3rem 0;overflow-x:auto;max-width:100%;white-space:pre-wrap;overflow-wrap:anywhere}
