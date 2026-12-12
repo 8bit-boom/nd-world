@@ -1,0 +1,76 @@
+# Workbench tools: files, scripts and dice
+
+The Workbench model (the chat and the agent) can make real files and compute, with Rust only (no Python, no external process). Five tools:
+
+| Tool | What it does |
+|---|---|
+| `create_file` | makes a downloadable file: `md`, `txt`, `csv`, `json`, `html`, `pdf`, `docx`, `xlsx`, `zip` |
+| `run_script` | runs a sandboxed [Rhai](https://rhai.rs) script: maths, dice and probability, generated tables, text and JSON transforms |
+| `roll_dice` | rolls `2d6+3`, `4d6kh3`, `d%` ...; exact odds; optional `seed` and `target` |
+| `read_file` | reads a file made earlier, a file attached to the project, or a report, so the model can revise it |
+| `list_artifacts` | lists made files, attached files and reports |
+
+None of them changes world data. World changes stay the staged-changes flow (drafts the GM reviews). The tools write only the project's own made files and a `file` report.
+
+## How the model reaches them
+
+* **Agent** (`agent.rs`): one JSON action per step, as before. The five names are in its action list and the system prompt describes their arguments. Every `create_file` and `run_script` is a step in the job's log (the file and the script with its output are kept there, shown collapsed in the Jobs panel).
+* **Chat** (`turn.rs`, the server-side turn): there is no native tool-calling in this code base (the agent never used it either), so the chat uses fenced blocks that any model Studio loads can write. The system prompt (`tools::CHAT_TEXT`) explains them; when the answer is finished the server runs them (`tools::apply_directives`) and saves the result in the answer:
+  * ```` ```nd-file pdf Goblin camp ```` + content + ```` ``` ```` becomes a file; the block is replaced by `[[file:ID|name|format|size]]`, which the page shows as a chip with Download and Preview.
+  * ```` ```nd-script ```` + code + ```` ``` ```` is run; the block stays and an ```` ```nd-output ```` block with what it printed follows (the page folds both).
+  * a block that was never closed (the answer was cut off) is left as written; at most 6 files and 6 scripts per answer; a bad block becomes `[file not made: reason]` and the rest of the answer is kept.
+* **HTTP** (GM only): `POST /api/ai/projects/{id}/tools/{name}/run` runs any of the five (`GET .../tools` lists them), `POST .../files` creates a file, `GET .../files` lists, `GET .../files/{fid}/download` and `.../view` (inline, pdf/html/text only), `POST .../files/{fid}/delete`.
+
+## `create_file`
+
+`{name, format, title?, content?, rows?, sheets?, data?, include?, entries?, replaces?}`
+
+| Format | Input | Notes |
+|---|---|---|
+| `md`, `txt` | `content` | as written |
+| `html` | `content` = Markdown | a standalone page. Raw HTML in the content is shown as text (escaped), images are dropped to their alt text, only http(s), mailto and `#` links keep their target |
+| `pdf` | `content` = Markdown | A4; headings, paragraphs, bullet and numbered lists, tables, quotes, code, bold and slanted text |
+| `docx` | `content` = Markdown | headings (real Word heading styles), paragraphs, lists, tables, code |
+| `csv` | `rows` (array of arrays) or `content` (CSV text) | a text cell starting with `=`, `+`, `-`, `@` gets a leading `'` so a spreadsheet does not run it |
+| `xlsx` | `sheets: [{name, rows, header?}]`, or `rows` / CSV `content` | header row bold and frozen, column widths from the content, numbers and booleans typed, text always literal. A formula is the object `{"f": "B2*2"}` and only when it passes a safe list (no `HYPERLINK`, `WEBSERVICE`, `INDIRECT`, other-sheet references ...); others become the text "(formula not allowed)" |
+| `json` | `data` or `content` (must parse) | pretty-printed |
+| `zip` | `include: [ids or names of earlier files]`, `entries: [{name, content}]` | names are flattened (no folders), duplicates get `-2` |
+
+`replaces: <file id>` marks a revision: the new file is added (the old one stays, nothing is overwritten) and records which it replaces. `read_file {name}` finds the newest file of that name.
+
+Markdown means CommonMark with tables and strikethrough.
+
+### Limits and guards
+
+* 8 MB per file, 1.5 million characters of content, 200 MB and 400 files per project, 60 entries in a zip; the free-disk guard (`ND_MIN_FREE_MB`, default 512) applies, a file needs twice its size plus the reserve free.
+* File names are reduced to one safe name (no folders, no `..`, no control or bidi characters, 80 characters) with the extension of the format. There is no file path anywhere: a file is a row (`ai_made_files`, a blob), so nothing can be traversed, a backup carries it, and deleting the project deletes it.
+* Every file also has a report of kind `file` (title = the name) so it appears in Reports with its chip; deleting either removes both.
+
+### Honest limits
+
+* **PDF fonts**: text is set in DejaVu Sans (regular and bold, embedded in the program, licence in `src/world_workbench/fonts/LICENSE-DejaVu.txt`; about 1.4 MB of the binary), subset to the glyphs used (a page is a few tens of KB). Latin, Cyrillic, Greek and many symbols work and the text is selectable and copyable. Not supported: CJK, Arabic, Hebrew and other right-to-left or shaped scripts, emoji (printed as `?`), images, hyphenation. Italic is a slant of the regular face. Layout is simple (no page numbers, widows not controlled).
+* **docx and xlsx** are written by hand (XML in a zip), minimal but valid (checked by re-parsing and opening in LibreOffice); no images, no themes, no number formats beyond General, no charts, no cell styles beyond the bold header.
+* Verified with LibreOffice and `pdftotext` here. Not opened in Microsoft Word or Excel.
+
+## `run_script`
+
+`{code, data?, evidence_query?, seed?}` returns `{ok, output, value, ms, truncated}` or `{ok: false, error}`.
+
+The engine is Rhai with no module loading (`import` is gone), no clock or `sleep`, no `eval`, and no file, network or process functions (the engine simply has none). Limits per run: 3 million operations, call depth 24, expression depth 48, strings 200 000 characters, arrays 20 000 items, maps 4 000, output 24 000 characters, script 40 000 characters, 4 seconds of wall time; it runs on its own thread so a panic or a runaway only loses that run. The script reads only `DATA` (the JSON in `data`) and `EVIDENCE` (an array of passage texts for `evidence_query`, from the project's sources).
+
+Added functions: `d(sides)`, `roll("4d6kh3")` (a map with `total` and `detail`), `rand_int(a, b)`, `rand_float()`, `chance(p)`, `choose(array)`, `shuffle(array)`, `weighted_choice(items, weights)`, `to_json(v)`, `parse_json(text)`, `md_table(rows)`, `csv_text(rows)`, `csv_rows(text)`, `round_to(x, places)`, `binomial(n, k)`. `seed` makes `d`, `roll` ... repeat.
+
+## `roll_dice`
+
+`{notation, times?: 1-100, seed?, target?}`. Notation: terms joined by `+`/`-`: `NdM`, `dM`, `d%`, `NdMkhK` / `klK` (keep highest / lowest), `dhK` / `dlK` (drop), plain numbers; at most 500 dice. Answers every roll with its dice, the minimum, maximum and mean, and with `target` the chance of the total being at least it. The odds are exact (convolution) except with keep/drop, where they are a 40 000-roll simulation (`odds_are_simulated: true`).
+
+## Safety
+
+* All routes are GM-only (the same gate as the rest of the Workbench; a player gets 403, tested). Files are served only by those routes, never from `/uploads` or any static folder, so GM-only text in a file cannot be reached from a player page.
+* Downloads carry `X-Content-Type-Options: nosniff`, `Cache-Control: private, no-store`, a CSP with `default-src 'none'; sandbox`, and html/markdown/csv/json preview is served as text or sandboxed.
+* Made files are not read back into player-visible evidence; they are not a source unless the GM attaches them.
+* The model is told that files are GM-only, but it can still put secrets in one, as it can in any answer: that stays the GM's call.
+
+## Files
+
+`world_workbench/script.rs` (Rhai, dice), `docs.rs` (Markdown model, html, docx, xlsx, csv, zip), `pdfdoc.rs` (PDF writer and font subset), `files.rs` (storage, serving, reading), `tools.rs` (dispatch, chat blocks); UI in `static/js/workbench-files.js` (Node test `rust/nd-gateway/tests/workbench_files.js`); Rust tests in each module and `rust/nd-gateway/tests/world_workbench_tools.rs`, plus a chat case in `workbench_turns.rs`.
