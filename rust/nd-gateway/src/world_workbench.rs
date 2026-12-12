@@ -1391,7 +1391,8 @@ fn world_corpus(db: &Connection, wid: i64, pid: i64, group: &str) -> Vec<(&'stat
         "entities" => {
             // what was read from the entities' pictures and clips (the cache and stored transcripts only: building the corpus never calls a model)
             let media_text = media::corpus_texts(db, wid);
-            if let Ok(mut st) = db.prepare("SELECT id, name, kind, COALESCE(summary,''), COALESCE(body,'') FROM entities WHERE world_id=?1") {
+            // the Campaign Room's generated summary is never a source on its own (it is made from the pins; it would be read back into itself)
+            if let Ok(mut st) = db.prepare("SELECT id, name, kind, COALESCE(summary,''), COALESCE(body,'') FROM entities WHERE world_id=?1 AND (',' || replace(lower(COALESCE(tags,'')), ', ', ',') || ',') NOT LIKE '%,campaign-summary,%'") {
                 for (id, name, kind, sum, body) in st.query_map(params![wid], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?, r.get::<_, String>(3)?, r.get::<_, String>(4)?))).map(|it| it.flatten().collect::<Vec<_>>()).unwrap_or_default() {
                     let media = media_text.get(&id).map(|m| format!("\n\n{m}")).unwrap_or_default();
                     out.push(("entity", id.to_string(), format!("{name} ({kind})"), format!("{sum}\n\n{body}{media}")));
@@ -2037,6 +2038,16 @@ fn audit(db: &Connection, wid: i64, pid: i64) -> Value {
 /// At start-up: the chat turns that were running when the server stopped are marked interrupted (in their rows and in their saved chats)
 pub(crate) fn sweep_turns(db: &Connection) -> usize {
     turn::sweep(db)
+}
+
+/// The cached readings of each entity's pictures and clips, as one text per entity id (cache and stored transcripts only; never a model call)
+pub(crate) fn media_texts(db: &Connection, wid: i64) -> std::collections::HashMap<i64, String> {
+    media::corpus_texts(db, wid)
+}
+
+/// What the cache holds for one file of this world (a picture, clip or page), by its url
+pub(crate) fn media_cached(db: &Connection, wid: i64, url: &str) -> Option<String> {
+    db.query_row("SELECT text FROM ai_media_reads WHERE world_id=?1 AND url=?2 AND trim(text)<>'' ORDER BY created_at DESC LIMIT 1", params![wid, url], |r| r.get::<_, String>(0)).optional().ok().flatten()
 }
 
 /// The turns table (made with the other Workbench tables)

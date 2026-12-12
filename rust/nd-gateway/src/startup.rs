@@ -62,6 +62,7 @@ fn run_schema(db: &rusqlite::Connection) -> Option<()> {
     ensure_entity_map_links(db).ok()?;
     ensure_entity_media_meta(db).ok()?;
     ensure_session_room(db).ok()?;
+    crate::campaign_summary::ensure_tables(db);
     ensure_world_workbench(db).ok()?;
     ensure_cartographer_links(db).ok()?;
     ensure_cartographer_object_bindings(db).ok()?;
@@ -1823,6 +1824,11 @@ pub fn sweep_interrupted(cfg: &Config) {
     let turns = crate::world_workbench::sweep_turns(&db);
     if turns > 0 {
         eprintln!("nd-gateway: marked {turns} interrupted Workbench chat turn(s)");
+    }
+    // Campaign Room summaries being written (their saved partials stay, so Continue picks up where they stopped)
+    let summaries = crate::campaign_summary::sweep(&db);
+    if summaries > 0 {
+        eprintln!("nd-gateway: marked {summaries} interrupted Campaign summary job(s)");
     }
 }
 

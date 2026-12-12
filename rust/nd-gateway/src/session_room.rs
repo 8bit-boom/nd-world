@@ -38,7 +38,7 @@ pub const KINDS: [&str; 12] = [
     "note",
     "link",
 ];
-const MAX_ITEMS: i64 = 1000;
+pub(crate) const MAX_ITEMS: i64 = 1000;
 const MAX_SEARCH_RESULTS: usize = 120;
 
 enum Route {
@@ -167,17 +167,17 @@ fn link_ok(r: &str) -> bool {
         && !r.starts_with("/api/")
 }
 
-struct Item {
-    id: i64,
-    kind: String,
-    reference: String,
-    section: String,
-    label: String,
-    note: String,
-    sort: i64,
+pub(crate) struct Item {
+    pub(crate) id: i64,
+    pub(crate) kind: String,
+    pub(crate) reference: String,
+    pub(crate) section: String,
+    pub(crate) label: String,
+    pub(crate) note: String,
+    pub(crate) sort: i64,
 }
 
-fn items_of(db: &Connection, sid: i64) -> Vec<Item> {
+pub(crate) fn items_of(db: &Connection, sid: i64) -> Vec<Item> {
     let Ok(mut st) = db.prepare_cached("SELECT id, kind, ref, section, label, note, sort FROM session_room_items WHERE game_session_id = ?1 ORDER BY sort, id") else { return vec![] };
     let Ok(rows) = st.query_map([sid], |r| {
         Ok(Item {
@@ -213,7 +213,7 @@ fn with_embed(url: &str, world_slug: &str) -> String {
 }
 
 /// A pin as the page shows it: its title, what it is, where it opens. `missing` when what it pointed at is gone.
-fn resolve(db: &Connection, cfg: &Config, wid: i64, world_slug: &str, it: &Item) -> Value {
+pub(crate) fn resolve(db: &Connection, cfg: &Config, wid: i64, world_slug: &str, it: &Item) -> Value {
     let mut v = Map::new();
     let mut put = |k: &str, x: Value| {
         v.insert(k.into(), x);
@@ -333,13 +333,13 @@ const LAYOUTS: [&str; 3] = ["board", "compact", "focus"];
 const MAX_CAMPAIGNS: i64 = 30;
 
 /// A campaign of this world: `{id, name, layout}`.
-fn campaign_row(db: &Connection, wid: i64, cid: i64) -> Option<Value> {
+pub(crate) fn campaign_row(db: &Connection, wid: i64, cid: i64) -> Option<Value> {
     db.query_row("SELECT id, name, layout FROM campaigns WHERE id = ?1 AND world_id = ?2", params![cid, wid],
         |r| Ok(json!({"id": r.get::<_, i64>(0)?, "name": r.get::<_, String>(1)?, "layout": r.get::<_, String>(2)?}))).optional().ok().flatten()
 }
 
 /// The world's first campaign (made on the spot for a world with none): what an address without a campaign means.
-fn default_campaign(db: &Connection, wid: i64) -> i64 {
+pub(crate) fn default_campaign(db: &Connection, wid: i64) -> i64 {
     if let Ok(Some(id)) = db.query_row("SELECT MIN(id) FROM campaigns WHERE world_id = ?1", [wid], |r| r.get::<_, Option<i64>>(0)) {
         return id;
     }
