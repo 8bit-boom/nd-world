@@ -126,7 +126,7 @@ Status: DONE f024d8df
 **Depends on:** none.
 
 ### CR-03 Reorder and bulk changes are one transaction; a stale arrangement answers 409 with the current room (S-M)
-Status: TODO
+Status: DONE 55d55971
 
 **Problem/evidence:** B3, B4.
 
