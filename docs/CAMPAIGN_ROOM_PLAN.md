@@ -550,7 +550,7 @@ Status: DONE 48c8804b
 **Depends on:** CR-03 (transaction helper).
 
 ### CR-26 Tonight's session in the room: the strip (M)
-Status: TODO
+Status: DONE eb3cf8ed
 
 **Problem/evidence:** as CR-25; this is the page part.
 
