@@ -641,7 +641,7 @@ Status: DONE def97e7c
 ### Phase 4: polish
 
 ### CR-29 A printable run-sheet that is worth printing (S-M)
-Status: TODO
+Status: DONE da4d6894
 
 **Problem/evidence:** "Print the run-sheet" prints titles, subtitles and pin notes in two columns (`session-room.js:436-443`); nothing of tonight's session and no entity summaries beyond 90 characters.
 
