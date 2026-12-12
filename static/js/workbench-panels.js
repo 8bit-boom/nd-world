@@ -351,7 +351,7 @@ function wbThink() { return _wbThinkLevel; }
 function wbPreserve() { const c = document.getElementById('wb-preserve'); return !!(c && c.checked && _wbThinkLevel !== 'off'); }
 let _wbReport = {};      // the server's think-levels report: off_sends, same_strength
 // the level's name as Studio shows it (Minimal, Low, Medium, High, XHigh, Max) and the tier it does extra work at (static/js/effort-levels.js, tested in Node)
-function wbLevelLabel(l) { return window.NdEffort ? window.NdEffort.label(l) : l.charAt(0).toUpperCase() + l.slice(1); }
+function wbLevelLabel(l) { return window.NdEffort ? window.NdEffort.levelLabel(l, _wbReport) : l.charAt(0).toUpperCase() + l.slice(1); }
 function wbThinkTier(level) { return window.NdEffort ? window.NdEffort.tier(level, _wbLevels) : (level && level !== 'off' && _wbLevels.includes(level) ? 'medium' : 'off'); }
 function wbThinkHint(level) {
   const extra = window.NdEffort ? window.NdEffort.hint(level, _wbReport) : '';

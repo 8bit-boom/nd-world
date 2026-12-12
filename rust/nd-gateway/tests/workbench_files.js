@@ -14,6 +14,9 @@ test("a file chip links to the GM-only download, and to a preview only where a b
   assert.match(pdf, /href="\/api\/ai\/projects\/11\/files\/5\/download" download/);
   assert.match(pdf, /files\/5\/view" target="_blank" rel="noopener"/);
   assert.match(pdf, /PDF · 3 KB/);
+  // a chart made as svg is previewable (the server shows it sandboxed, never as a script)
+  const svg = f.chip(11, { id: 7, name: "Goblins.svg", format: "svg", size: 2000 });
+  assert.match(svg, /files\/7\/view" target="_blank" rel="noopener"/);
   const xlsx = f.chip(11, { id: 6, name: "m.xlsx", format: "xlsx", size: 10 });
   assert.doesNotMatch(xlsx, /view/);
 });

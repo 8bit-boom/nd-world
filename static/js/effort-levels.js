@@ -39,7 +39,14 @@
     const same = (ctx.same_strength || []).indexOf(l) >= 0 && ctx.same_strength.length > 1;
     return same ? label(l) + ": " + ctx.same_strength.map(label).join(" and ") + " are the same strength (0.99) in this model's template." : "";
   }
-  const core = { label, normalize, tierOf, tier, hint };
+  // the visible name of a level on a button / option: plain "Off" where Off really is off, "Off (minimal)" where Off sends the model's lowest level
+  function levelLabel(level, ctx) {
+    const l = String(level || "").toLowerCase();
+    const sends = ctx && ctx.off_sends;
+    if ((l === "off" || l === "none") && sends && sends !== "none" && sends !== "off") return "Off (" + label(sends).toLowerCase() + ")";
+    return label(level);
+  }
+  const core = { label, levelLabel, normalize, tierOf, tier, hint };
   if (typeof module !== "undefined" && module.exports) module.exports = core;
   root.NdEffort = core;
 })(typeof window !== "undefined" ? window : globalThis);

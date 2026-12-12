@@ -38,6 +38,19 @@ test("hints say what Off does and that xhigh and max are the same", () => {
   assert.match(E.hint("off", { off_sends: "none" }), /effort none/);
 });
 
+test("Off carries its meaning on the button when the model has no real off", () => {
+  assert.equal(E.levelLabel("off", { off_sends: "minimal" }), "Off (minimal)");
+  assert.equal(E.levelLabel("none", { off_sends: "low" }), "Off (low)");
+  // Off really is off: plain Off (no report, no off_sends, or the experimental none switch)
+  assert.equal(E.levelLabel("off", {}), "Off");
+  assert.equal(E.levelLabel("off"), "Off");
+  assert.equal(E.levelLabel("off", { off_sends: null }), "Off");
+  assert.equal(E.levelLabel("off", { off_sends: "none" }), "Off");
+  // the other levels are not touched
+  assert.equal(E.levelLabel("xhigh", { off_sends: "minimal" }), "XHigh");
+  assert.equal(E.levelLabel("minimal", { off_sends: "minimal" }), "Minimal");
+});
+
 test("the profile panel lists the effort levels the same way", () => {
   const t = ui.effortListText({ effort_only: true, effort_levels: ["minimal", "low", "medium", "high", "xhigh", "max"] });
   assert.match(t, /^Off, Minimal, Low, Medium, High, XHigh, Max\. /);

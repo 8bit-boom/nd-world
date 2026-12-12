@@ -11,7 +11,7 @@
     return (n / 1048576).toFixed(1) + " MB";
   }
 
-  const PREVIEW = { pdf: 1, html: 1, txt: 1, md: 1, csv: 1, json: 1 };
+  const PREVIEW = { pdf: 1, html: 1, txt: 1, md: 1, csv: 1, json: 1, svg: 1 };
 
   function urls(pid, id) {
     const base = "/api/ai/projects/" + Number(pid) + "/files/" + Number(id);

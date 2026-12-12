@@ -574,6 +574,13 @@ async fn a_chart_spec_becomes_an_svg_file_served_with_safe_headers() {
     let csp = h.get("content-security-policy").unwrap().to_str().unwrap();
     assert!(csp.contains("default-src 'none'") && csp.contains("sandbox") && !csp.contains("script-src"), "{csp}");
     assert_eq!(h.get(header::CACHE_CONTROL).unwrap(), "private, no-store");
+    assert!(h.get(header::CONTENT_DISPOSITION).unwrap().to_str().unwrap().starts_with("inline"), "{h:?}");
+    // the default Reports / files list offers it with a preview link (svg is a previewable format, not only a download)
+    let (_, listed) = r.call("GET", "/api/ai/projects/11/files", None).await;
+    let entry = listed["files"].as_array().unwrap().iter().find(|x| x["id"] == f["id"]).expect("the svg is listed");
+    assert_eq!(entry["format"], "svg");
+    assert_eq!(entry["view_url"], f["view_url"], "{entry}");
+    assert!(entry["download_url"].as_str().unwrap().ends_with("/download"), "{entry}");
 }
 
 #[tokio::test]
