@@ -624,3 +624,23 @@ async fn map_pins_still_resolve_to_their_names() {
     seen.sort();
     assert_eq!(seen, [("Cave of Echoes".to_string(), "/maps/cave-of-echoes".to_string()), ("Salt Harbour".to_string(), "/maps/harbour".to_string())]);
 }
+
+#[tokio::test]
+async fn the_markdown_export_escapes_titles_and_marks_gone_pins() {
+    let t = common::start("room-export.db").await;
+    let cid = first_campaign(&t).await;
+    add_entity(&t, 831, "npc", "Mara [the *gate*]");
+    add_entity(&t, 832, "npc", "Soon gone");
+    pin_entity(&t, cid, 831).await;
+    pin_entity(&t, cid, 832).await;
+    let (st, v) = gm_call(&t, "POST", &format!("/api/campaign-room/{cid}/items"), Some(json!({"kind": "link", "ref": "/tables/12", "label": "a]b"}))).await;
+    assert_eq!(st, 200, "{v}");
+    db_of(&t).execute("DELETE FROM entities WHERE id = 832", []).unwrap();
+    let (st, headers, text) = common::send(&t.app, "GET", &format!("/api/campaign-room/{cid}/export.md"), &t.gm, None, &[]).await;
+    assert_eq!(st, 200);
+    assert!(text.contains("Mara \\[the \\*gate\\*\\]"), "{text}");
+    assert!(text.contains("a\\]b"), "{text}");
+    assert!(text.contains("~~(gone: entity 832)~~ (gone)"), "{text}");
+    let disposition = headers.get("content-disposition").unwrap().to_str().unwrap();
+    assert!(disposition.contains("campaign-room-"), "{disposition}");
+}

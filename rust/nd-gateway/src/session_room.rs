@@ -422,6 +422,33 @@ fn in_tx<T>(db: &Connection, f: impl FnOnce() -> Result<T, String>) -> Result<T,
     }
 }
 
+/// Text that is safe inside Markdown link text and emphasis: `\ [ ] * _` backtick and `<` are escaped.
+fn md_escape(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    for c in s.chars() {
+        if matches!(c, '\\' | '[' | ']' | '*' | '_' | '`' | '<') {
+            out.push('\\');
+        }
+        out.push(c);
+    }
+    out
+}
+
+/// `campaign-room-<name>.md`: ASCII letters, digits and dashes only (`campaign-room.md` when nothing is left)
+fn export_filename(campaign: &str) -> String {
+    let mut slug = String::new();
+    for c in campaign.chars() {
+        if c.is_ascii_alphanumeric() {
+            slug.push(c.to_ascii_lowercase());
+        } else if !slug.ends_with('-') {
+            slug.push('-');
+        }
+    }
+    let slug = slug.trim_matches('-').chars().take(60).collect::<String>();
+    let slug = slug.trim_matches('-');
+    if slug.is_empty() { "campaign-room.md".into() } else { format!("campaign-room-{slug}.md") }
+}
+
 fn next_sort(db: &Connection, sid: i64) -> i64 {
     db.query_row(
         "SELECT COALESCE(MAX(sort), 0) + 1 FROM session_room_items WHERE game_session_id = ?1",
@@ -972,10 +999,14 @@ fn blocking(
             for (name, list) in sections {
                 md.push_str(&format!("\n## {}\n\n", if name.is_empty() { "Pinned" } else { &name }));
                 for it in list {
-                    let title = it["title"].as_str().unwrap_or("");
+                    let title = md_escape(it["title"].as_str().unwrap_or(""));
                     let url = it["url"].as_str().unwrap_or("");
-                    let sub = it["subtitle"].as_str().unwrap_or("");
-                    md.push_str(&if url.is_empty() { format!("- **{title}**") } else { format!("- [{title}]({url})") });
+                    let sub = md_escape(it["subtitle"].as_str().unwrap_or(""));
+                    if it["missing"].as_bool().unwrap_or(false) {
+                        md.push_str(&format!("- ~~{title}~~ (gone)"));
+                    } else {
+                        md.push_str(&if url.is_empty() { format!("- **{title}**") } else { format!("- [{title}]({url})") });
+                    }
                     if !sub.is_empty() {
                         md.push_str(&format!(" — {sub}"));
                     }
@@ -988,7 +1019,7 @@ fn blocking(
             Response::builder()
                 .status(StatusCode::OK)
                 .header(header::CONTENT_TYPE, "text/markdown; charset=utf-8")
-                .header(header::CONTENT_DISPOSITION, "attachment; filename=\"campaign-room.md\"")
+                .header(header::CONTENT_DISPOSITION, format!("attachment; filename=\"{}\"", export_filename(room["campaign"]["name"].as_str().unwrap_or(""))))
                 .header(header::CACHE_CONTROL, "private, no-store")
                 .body(Body::from(md))
                 .unwrap()
@@ -1046,6 +1077,13 @@ mod tests {
     use super::*;
     use std::cell::Cell;
     use std::rc::Rc;
+
+    #[test]
+    fn markdown_is_escaped_and_the_filename_is_plain() {
+        assert_eq!(md_escape("Mara [the *gate*] _x_ `y` <b>"), "Mara \\[the \\*gate\\*\\] \\_x\\_ \\`y\\` \\<b>");
+        assert_eq!(export_filename("Salt Wars: Act 2!"), "campaign-room-salt-wars-act-2.md");
+        assert_eq!(export_filename("日本"), "campaign-room.md");
+    }
 
     #[test]
     fn lookups_read_the_maps_folder_once() {
