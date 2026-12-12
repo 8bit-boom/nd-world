@@ -37,3 +37,23 @@ The page's evidence lookup, history fitting (`wbBudget.plan` / `fitHistory`, por
 - The poll is ~1 s, not a push stream. A turn is not resumed after a restart (it is marked interrupted).
 - The "AI task running" pill of `nd-ai-task.js` is not used for these turns; the chat shows its own progress line.
 - Not verified against a real Studio or a phone: the tests use a mock Studio.
+
+## Sampling and the script follow-up setting (per project)
+
+The Workbench has a collapsed "Sampling & scripts" control next to Effort. Its values are stored **per project on the server** (`ai_projects.wb_settings_json`,
+`GET/POST /api/ai/projects/{pid}/wb-settings`, GM only), so they apply on every device and to turns written in the background. Fields: temperature (0-2), top_p
+(0-1), top_k (>= 0), min_p (0-1), repetition penalty (0-5), max output tokens, seed; empty = the next layer. A value out of range is a 422 with the field named.
+`action: "recommended"` stores the active model profile's values, `action: "reset"` clears them.
+
+Layers, strongest first: this request's one-off `sampling` > the project's setting > the model's override in Settings > the instance-wide Settings value > the model
+profile's recommendation (`docs/MODEL_PROFILES.md`) > nothing. The page shows the value in force and the layer it came from.
+
+Where it applies: the answer, the thinking and review passes, script follow-up rounds, the agent loop and audits (`Think::extra`), and the Deep read's extract
+passes (which use temperature 0.2 unless the user set a temperature). It does not apply to: the vision description of an image (`media.rs`, deterministic), and
+calls outside the Workbench (recaps, translation, tag suggestions keep their own values). A structured (JSON schema) step on a profile model with effort none still skips reasoning.
+
+The answer's meta line shows what it was sampled with ("t1.0 p1.0 k0 m0.0"); the explicit options are kept on the message (`sampling_opts`) so "ask again" reuses
+them unless the request brings its own.
+
+The same store holds `script_followup` ("Run scripts, then let the model see the output", default on): the turn uses the request's explicit `script_followup`
+when it has one, else the project's value.

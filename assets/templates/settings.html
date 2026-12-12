@@ -423,11 +423,17 @@
           <button type="button" class="btn-secondary" id="studio-update-btn" title="Ask Studio to update itself (feature-detected)">Update Studio</button>
         </div>
         <div id="studio-update-status" style="font-size:.75rem;color:var(--text-dim);margin:.3rem 0 0"></div>
+        <details id="mp-card" style="margin:.5rem 0;max-width:640px"><summary style="cursor:pointer;font-size:.8rem">Model profile — recommended settings for a known model</summary>
+          <div style="font-size:.74rem;color:var(--text-dim);margin:.3rem 0">Some models are known to want particular settings (sampling, how their reasoning works). A profile only fills in what you have not set: your own settings always win, and a model with no profile is sent exactly what it always was. Written down with sources in docs/MODEL_PROFILES.md.</div>
+          <input type="text" id="mp-model" class="input" value="{{ settings.llm_model or '' }}" placeholder="Model as Studio names it" style="width:100%;margin:.15rem 0">
+          <div id="mp-body" style="font-size:.78rem"></div>
+        </details>
         <details id="cl-card" style="margin:.5rem 0;max-width:640px"><summary style="cursor:pointer;font-size:.8rem">Chat model memory &amp; context (Studio) — fit more context on a small GPU</summary>
           <div style="font-size:.74rem;color:var(--text-dim);margin:.3rem 0">Loads the chat model with settings that decide how much context fits. <b>KV cache type</b> is the biggest lever: q8_0 roughly halves the cache with little quality loss, q4_0 quarters it but can hurt long-range recall and speed. <b>Experts on CPU</b> (mixture-of-experts models such as Inkling) frees VRAM for context at the cost of speed. Loading replaces the model Studio has loaded and stops anything it is generating. Sizes depend on the model; “Show what Studio runs” reports what it really settled on.</div>
           <input type="text" id="cl-repo" class="input" placeholder="Model as Studio names it, e.g. unsloth/Qwen3.8-27B-GGUF" style="width:100%;margin:.15rem 0">
           <input type="text" id="cl-variant" class="input" placeholder="Quantisation file/variant (optional), e.g. UD-Q3_K_XL" style="width:100%;margin:.15rem 0">
           <div style="display:flex;gap:.4rem;flex-wrap:wrap;margin:.25rem 0">
+            <button type="button" class="btn-secondary" id="cl-profile-preset" style="display:none" title="The settings this model's profile recommends for a 16 GB card. Nothing loads until you press Load.">Preset</button>
             <button type="button" class="btn-secondary" data-cl-preset="q8">Preset: 16 GB · 64k · q8_0 KV</button>
             <button type="button" class="btn-secondary" data-cl-preset="q4">Preset: stretch · 96k · q4_0 KV</button>
             <button type="button" class="btn-secondary" data-cl-preset="moe">Preset: MoE · experts on CPU</button>
@@ -445,6 +451,8 @@
           </div>
           <button type="button" class="btn-secondary" id="cl-go" style="margin-top:.3rem">Load with these settings</button>
           <button type="button" class="btn-secondary" id="cl-facts-btn" style="margin-top:.3rem">Show what Studio runs</button>
+          <div id="cl-profile-note" style="font-size:.74rem;color:var(--text-dim);margin:.3rem 0"></div>
+          <div id="cl-profile-est" style="font-size:.74rem;color:var(--text-dim);margin:.3rem 0"></div>
           <div id="cl-status" style="font-size:.78rem;color:var(--text-dim);margin:.3rem 0"></div>
         </details>
         <details id="studio-export-card" style="margin:.5rem 0;max-width:640px"><summary style="cursor:pointer;font-size:.8rem">Export a trained model to GGUF (Studio)</summary>
@@ -777,6 +785,10 @@ sudo docker compose -f /mnt/.ix-apps/app_configs/nd-world/versions/1.0.0/templat
         <input id="pmo-top-k" type="number" step="1" min="0" name="top_k" placeholder="instance default">
       </div>
       <div class="form-group">
+        <label for="pmo-min-p">Min P (0–1)</label>
+        <input id="pmo-min-p" type="number" step="0.01" min="0" max="1" name="min_p" placeholder="instance default">
+      </div>
+      <div class="form-group">
         <label for="pmo-repeat-penalty">Repeat penalty</label>
         <input id="pmo-repeat-penalty" type="number" step="0.01" min="0" max="5" name="repeat_penalty" placeholder="instance default">
       </div>
@@ -960,6 +972,7 @@ sudo docker compose -f /mnt/.ix-apps/app_configs/nd-world/versions/1.0.0/templat
 </style>
 
 <script src="/static/js/studio-setup.js?v={{ asset_v('js/studio-setup.js') }}"></script>
+<script src="/static/js/model-profile-ui.js?v={{ asset_v('js/model-profile-ui.js') }}"></script>
 <script src="/static/js/studio-ops.js?v={{ asset_v('js/studio-ops.js') }}"></script>
 <script>
 function switchSettingsTab(t) {

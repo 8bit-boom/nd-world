@@ -2317,4 +2317,73 @@ mod effort_tests {
         let plain = backend_with("", json!({}));
         assert_eq!(thinking_params(&plain, "m", true, &ask(json!({}))), (json!({"enable_thinking": true}), None), "no level: the model's own");
     }
+
+    const INK: &str = "unsloth/Inkling-2-Mini-GGUF";
+
+    #[test]
+    fn a_model_without_a_thinking_switch_is_told_effort_none_when_not_thinking() {
+        let b = backend_with("", json!({}));
+        let (k, e) = thinking_params(&b, INK, false, &ask(json!({})));
+        assert_eq!((k, e), (json!({"enable_thinking": false, "reasoning_effort": "none"}), Some("none".to_string())));
+        // thinking on keeps the user's level; an ordinary model is unchanged
+        let b2 = backend_with("high", json!({}));
+        assert_eq!(thinking_params(&b2, INK, true, &ask(json!({}))).1, Some("high".to_string()));
+        assert_eq!(thinking_params(&b, "gemma", false, &ask(json!({}))), (json!({"enable_thinking": false}), None));
+        // the profile switched off in Settings: as for any model
+        let off = backend_with("", json!({INK: {"profile": false}}));
+        assert_eq!(thinking_params(&off, INK, false, &ask(json!({}))).1, None);
+    }
+
+    #[test]
+    fn structured_steps_skip_reasoning_only_where_the_profile_allows_it() {
+        let b = backend_with("high", json!({}));
+        assert!(!task_think(&b, INK, true, &ask(json!({})), true), "a JSON step on Inkling: no reasoning");
+        assert!(!task_think(&b, INK, true, &ask(json!({"_task": "short"})), false));
+        assert!(task_think(&b, INK, true, &ask(json!({})), false), "chat keeps its level");
+        assert!(task_think(&b, INK, true, &ask(json!({"_effort": "high"})), true), "a level chosen for the request stays");
+        assert!(task_think(&b, "gemma", true, &ask(json!({})), true), "no profile: unchanged");
+    }
+
+    #[test]
+    fn the_profile_fills_only_what_nobody_set() {
+        let mut b = backend_with("", json!({INK: {"options": {"top_p": 0.8}}}));
+        b.options.insert("top_k".into(), json!(40));
+        let o = b.call_options(INK, false, &ask(json!({"temperature": 0.2})));
+        assert_eq!((o["temperature"].clone(), o["top_p"].clone(), o["top_k"].clone(), o["min_p"].clone()), (json!(0.2), json!(0.8), json!(40), json!(0.0)));
+        assert!(backend_with("", json!({})).call_options("gemma", false, &ask(json!({}))).is_empty());
+    }
+
+    /// what Studio sees for a structured step on Inkling: effort none, the profile's sampling, and the schema; the reasoning comes back separately and is dropped
+    #[tokio::test]
+    async fn a_structured_request_on_inkling_reaches_studio_without_reasoning() {
+        let seen: std::sync::Arc<std::sync::Mutex<Vec<Value>>> = Default::default();
+        let s2 = seen.clone();
+        let mock = axum::Router::new().fallback(axum::routing::any(move |body: axum::body::Bytes| {
+            let s = s2.clone();
+            async move {
+                s.lock().unwrap().push(serde_json::from_slice(&body).unwrap_or(Value::Null));
+                axum::response::Response::builder().header("content-type", "application/json")
+                    .body(axum::body::Body::from(json!({"choices": [{"message": {"content": "{\"ok\":true}", "reasoning_content": "thinking out loud"}}]}).to_string())).unwrap()
+            }
+        }));
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        tokio::spawn(async move { axum::serve(listener, mock).await.unwrap() });
+        let mut b = backend_with("high", json!({}));
+        b.host = format!("127.0.0.1:{port}");
+        let schema = json!({"type": "object"});
+        let out = generate_chat_format(&b, INK, "sys", &[json!({"role": "user", "content": "x"})], true, &Map::new(), Some(&schema)).await;
+        assert_eq!(out, "{\"ok\":true}", "the reasoning_content is not part of the answer");
+        let sent = seen.lock().unwrap()[0].clone();
+        assert_eq!((sent["reasoning_effort"].as_str(), sent["temperature"].as_f64(), sent["top_p"].as_f64(), sent["top_k"].as_i64(), sent["min_p"].as_f64()), (Some("none"), Some(1.0), Some(1.0), Some(0), Some(0.0)), "{sent}");
+        assert!(sent["response_format"].is_object());
+        // a reply with only reasoning is reported as empty, never returned as the answer
+        let only = axum::Router::new().fallback(axum::routing::any(|| async { axum::response::Response::builder().header("content-type", "application/json")
+            .body(axum::body::Body::from(json!({"choices": [{"message": {"content": "", "reasoning_content": "only thoughts"}}]}).to_string())).unwrap() }));
+        let l2 = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        b.host = format!("127.0.0.1:{}", l2.local_addr().unwrap().port());
+        tokio::spawn(async move { axum::serve(l2, only).await.unwrap() });
+        let out = generate_chat(&b, INK, "", &[json!({"role": "user", "content": "x"})], false, &Map::new()).await;
+        assert!(out.starts_with("[empty response") && !out.contains("only thoughts"), "{out}");
+    }
 }

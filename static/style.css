@@ -3103,3 +3103,8 @@ body.home-night-on .home-edit-link { display: none; }
 .wb-sampling-grid label { display: flex; flex-direction: column; gap: .15rem; font-size: .75rem; color: var(--text-dim); }
 .wb-sampling-grid input { width: 100%; box-sizing: border-box; }
 .wb-sampling-actions { display: flex; flex-wrap: wrap; gap: .4rem; align-items: center; margin: .3rem 0; }
+
+/* Settings: the model profile panel */
+#mp-body ul { margin: .3rem 0 .3rem 1.1rem; padding: 0; }
+#mp-body .mp-dim { color: var(--text-dim); margin: .2rem 0; }
+#mp-body .mp-warn { color: #e8a33d; margin: .2rem 0; }
