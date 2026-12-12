@@ -201,7 +201,7 @@ Status: DONE 372053ca
 **Depends on:** none.
 
 ### CR-07 The summary is not read by any Workbench tool (S)
-Status: TODO
+Status: DONE 31836e77
 
 **Problem/evidence:** B9.
 
