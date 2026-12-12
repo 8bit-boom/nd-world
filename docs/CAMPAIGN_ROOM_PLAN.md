@@ -509,7 +509,7 @@ Status: DONE 36a90966
 **Depends on:** CR-10 (storage wrapper).
 
 ### CR-24 "Connected to this pin": relations, party members and links, one tap to pin (M)
-Status: TODO
+Status: DONE 419fd29a
 
 **Problem/evidence:** the GM cannot see from the room what an NPC is connected to; relations are only read by the summary (`campaign_summary.rs:383-389`).
 
