@@ -61,7 +61,7 @@
     };
     if (running) {
       d.title = 'Writing the Campaign Summary…';
-      d.line = stepText(run) + (run.elapsed != null ? ' · ' + elapsedText(run.elapsed) : '');
+      d.line = stepText(run) + (run.elapsed != null ? ' · ' + elapsedText(run.elapsed) : '') + (Number.isFinite(run.eta) ? ' · about ' + elapsedText(run.eta) + ' left' : '');
     } else if (run.status === 'done') {
       d.title = 'Campaign Summary ready';
       d.line = 'Finished in ' + elapsedText(run.elapsed) + (run.entity_url ? '. It is a GM-only note, pinned under “Summaries”.' : '.');

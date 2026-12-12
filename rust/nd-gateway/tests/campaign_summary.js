@@ -32,6 +32,12 @@ test('the estimate reads as parts, reuse and a rough time', () => {
   assert.equal(cs.estimateQuery({ detail: 'x', media: false }), 'detail=standard&media=0');
 });
 
+test('a running job shows the time left when the server knows it', () => {
+  assert.doesNotMatch(cs.describe(Object.assign({}, running, { eta: null })).line, /left/);
+  assert.doesNotMatch(cs.describe(running).line, /left/);
+  assert.match(cs.describe(Object.assign({}, running, { eta: 125 })).line, /1 min 23 s · about 2 min 5 s left/);
+});
+
 test('the percentage grows through reading, merging, writing and saving, and is 100 only when done', () => {
   const p = (o) => cs.percent(Object.assign({}, running, o));
   assert.equal(p({ done_chunks: 0, total_chunks: 0 }), 5);

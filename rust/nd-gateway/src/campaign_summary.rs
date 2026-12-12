@@ -223,6 +223,8 @@ pub(crate) fn ensure_tables(db: &Connection) -> bool {
         && ensure_column(db, "campaign_summary_runs", "unsupported", "INTEGER NOT NULL DEFAULT 0")
         && ensure_column(db, "campaign_summary_runs", "unsupported_json", "TEXT NOT NULL DEFAULT '[]'")
         && ensure_column(db, "campaign_summary_runs", "pin_ids_json", "TEXT NOT NULL DEFAULT '[]'")
+        && ensure_column(db, "campaign_summary_runs", "computed_secs", "INTEGER NOT NULL DEFAULT 0")
+        && ensure_column(db, "campaign_summary_runs", "computed_steps", "INTEGER NOT NULL DEFAULT 0")
 }
 
 /// `ALTER TABLE … ADD COLUMN` once (checked with `PRAGMA table_info`), so that databases made by an older binary get the column and a second call does nothing
@@ -280,9 +282,11 @@ struct Run {
     reused_merges: i64,
     unsupported: i64,
     unsupported_names: Vec<String>,
+    computed_secs: i64,
+    computed_steps: i64,
 }
 
-const RUN_COLS: &str = "id, campaign_id, status, phase, note, detail, focus, media, lang, lang_line, window, total_chunks, done_chunks, reused_chunks, merge_round, merge_done, merge_total, pins, skipped_json, entity_id, error, created_at, updated_at, finished_at, model, reused_merges, unsupported, unsupported_json";
+const RUN_COLS: &str = "id, campaign_id, status, phase, note, detail, focus, media, lang, lang_line, window, total_chunks, done_chunks, reused_chunks, merge_round, merge_done, merge_total, pins, skipped_json, entity_id, error, created_at, updated_at, finished_at, model, reused_merges, unsupported, unsupported_json, computed_secs, computed_steps";
 
 fn run_from(r: &rusqlite::Row) -> rusqlite::Result<Run> {
     Ok(Run {
@@ -314,6 +318,8 @@ fn run_from(r: &rusqlite::Row) -> rusqlite::Result<Run> {
         reused_merges: r.get(25)?,
         unsupported: r.get(26)?,
         unsupported_names: serde_json::from_str::<Vec<String>>(&r.get::<_, String>(27)?).unwrap_or_default(),
+        computed_secs: r.get(28)?,
+        computed_steps: r.get(29)?,
     })
 }
 
@@ -355,6 +361,24 @@ fn partial_count(db: &Connection, cid: i64) -> i64 {
     db.query_row("SELECT COUNT(*) FROM campaign_summary_partials WHERE campaign_id=?1", params![cid], |r| r.get(0)).unwrap_or(0)
 }
 
+/// Seconds left (a rough guess): the steps still to do at the average time of the steps this run computed, plus twice that for the final text.
+/// None before the first step has finished, and when the run is not running.
+fn eta_of(r: &Run) -> Option<i64> {
+    if r.status != "running" || r.computed_steps < 1 {
+        return None;
+    }
+    let avg = r.computed_secs as f64 / r.computed_steps as f64;
+    let chunks_left = (r.total_chunks - r.done_chunks).max(0);
+    let merges_left = match r.phase.as_str() {
+        "writing" | "saving" => 0,
+        "merging" => (r.merge_total - r.merge_done).max(0),
+        _ if r.total_chunks > 1 => (r.total_chunks + 3) / 4,
+        _ => 0,
+    };
+    let steps = if matches!(r.phase.as_str(), "writing" | "saving") { 0 } else { chunks_left + merges_left };
+    Some(((steps as f64 + 2.0) * avg).round() as i64)
+}
+
 /// What the page needs: the state, the counts, the result link. Never the partials.
 fn view(db: &Connection, r: &Run) -> Value {
     let running = r.status == "running";
@@ -363,7 +387,7 @@ fn view(db: &Connection, r: &Run) -> Value {
         "id": r.id, "campaign_id": r.campaign_id, "status": r.status, "phase": r.phase, "note": r.note, "detail": r.detail, "focus": r.focus, "media": r.media,
         "language": if r.lang.is_empty() { "English" } else { r.lang.as_str() }, "window": r.window,
         "total_chunks": r.total_chunks, "done_chunks": r.done_chunks, "reused_chunks": r.reused_chunks, "reused_merges": r.reused_merges,
-        "unsupported": r.unsupported, "unsupported_names": r.unsupported_names,
+        "unsupported": r.unsupported, "unsupported_names": r.unsupported_names, "eta": eta_of(r),
         "merge_round": r.merge_round, "merge_done": r.merge_done, "merge_total": r.merge_total,
         "pins": r.pins, "skipped": r.skipped, "error": r.error,
         "entity_id": r.entity_id, "entity_url": if r.entity_id > 0 { format!("/entity/{}", r.entity_id) } else { String::new() },
@@ -992,8 +1016,12 @@ async fn job_body(cfg: &Config, db: &Db, wid: i64, cid: i64, run: i64, name: &st
             let (num, den) = note_ratio(&p.detail);
             let out = (est(text) * num / den).max(250).min(b.chunk_out);
             let sys = chunk_system(n, i + 1, p, words_for(out), &chunk_names(text));
+            let began = std::time::Instant::now();
             let t = ask(cfg, db, &sys, text, out, false).await.map_err(|e| format!("Part {} of {n}: {e}", i + 1))?;
             save_partial(db, wid, cid, run, "chunk", 0, i, &key, &t);
+            if !step(db, run, "computed_secs=computed_secs+?1, computed_steps=computed_steps+1", &[&(began.elapsed().as_secs() as i64)]) {
+                return Err(gone());
+            }
             partials.push(t);
         }
         done += 1;
@@ -1059,8 +1087,12 @@ async fn job_body(cfg: &Config, db: &Db, wid: i64, cid: i64, run: i64, name: &st
                             return Err(gone());
                         }
                         let sys = merge_system(round, grp[0] + 1, grp[grp.len() - 1] + 1, total, p, w_note, &names);
+                        let began = std::time::Instant::now();
                         let t = ask(cfg, db, &sys, &input, b.merge_out, false).await.map_err(|e| format!("Merge round {round}, group {}: {e}", j + 1))?;
                         save_partial(db, wid, cid, run, "merge", round, j, &key, &t);
+                        if !step(db, run, "computed_secs=computed_secs+?1, computed_steps=computed_steps+1", &[&(began.elapsed().as_secs() as i64)]) {
+                            return Err(gone());
+                        }
                         t
                     }
                 };
@@ -1613,6 +1645,20 @@ mod tests {
     fn only_known_paths_are_linked() {
         assert_eq!(link_citations("**Zorblax** and **Evil**", &targets()), "**Zorblax** and **Evil**");
         assert!(site_path("/entity/12") && !site_path("//evil.example") && !site_path("https://x") && !site_path("/a b") && !site_path("/a)b"));
+    }
+
+    #[test]
+    fn the_eta_is_the_steps_left_at_the_average_time_plus_the_final_text() {
+        let mut r = Run { id: 1, campaign_id: 1, status: "running".into(), phase: "reading".into(), note: String::new(), detail: "standard".into(), focus: String::new(), media: true, lang: String::new(), lang_line: String::new(), window: 2048, total_chunks: 8, done_chunks: 2, reused_chunks: 0, merge_round: 0, merge_done: 0, merge_total: 0, pins: 1, skipped: vec![], entity_id: 0, error: String::new(), created_at: 0, updated_at: 0, finished_at: 0, model: String::new(), reused_merges: 0, unsupported: 0, unsupported_names: vec![], computed_secs: 0, computed_steps: 0 };
+        assert_eq!(eta_of(&r), None, "nothing is known before the first step");
+        r.computed_secs = 20;
+        r.computed_steps = 2;
+        // 6 chunks left + 2 merges (8 chunks / 4) + the final text counted as 2 steps, 10 s each
+        assert_eq!(eta_of(&r), Some(100));
+        r.phase = "writing".into();
+        assert_eq!(eta_of(&r), Some(20), "only the final text is left");
+        r.status = "done".into();
+        assert_eq!(eta_of(&r), None);
     }
 
     #[test]

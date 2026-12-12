@@ -18,6 +18,8 @@ struct Studio {
     chunk_calls: Arc<AtomicUsize>,
     /// chunk requests never end (until the reader leaves)
     hang: Arc<AtomicBool>,
+    /// chunk requests after the Nth (1-based) never end; 0 = off
+    hang_after: Arc<AtomicUsize>,
     /// the final-text request never ends (until the reader leaves)
     hang_final: Arc<AtomicBool>,
     closed: Arc<AtomicBool>,
@@ -56,7 +58,8 @@ fn studio_router(s: Studio) -> axum::Router {
                     if s.fail_chunk.load(Ordering::SeqCst) == n {
                         return json_reply(500, json!({"error": {"message": "the model fell over"}}));
                     }
-                    hang = s.hang.load(Ordering::SeqCst);
+                    let after = s.hang_after.load(Ordering::SeqCst);
+                    hang = s.hang.load(Ordering::SeqCst) || (after > 0 && n > after);
                 }
                 let kind = if is_chunk { "notes" } else { "merged notes" };
                 format!("- {kind} on {}\n{}", titles.join(", "), "x".repeat(s.filler.load(Ordering::SeqCst)))
@@ -474,6 +477,21 @@ async fn the_estimate_counts_parts_reuse_and_changes_without_calling_the_model()
     let player = common::login(&r.t, "player@example.test", "pw-player@example.test").await;
     assert_eq!(r.call_as(&player, "GET", &url, None).await.0, 403);
     assert_eq!(r.call_as("", "GET", &url, None).await.0, 401);
+}
+
+#[tokio::test]
+async fn a_running_job_reports_an_eta_after_the_first_part() {
+    let r = rig("sum_eta").await;
+    let cid = r.default_campaign().await;
+    r.three_sections(cid).await;
+    r.s.hang_after.store(1, Ordering::SeqCst);
+    let (st, v) = r.start(cid, json!({})).await;
+    assert_eq!(st, 200, "{v}");
+    assert!(v["run"]["eta"].is_null(), "no estimate before a step has finished: {v}");
+    let run = r.wait_for(cid, |run| run["done_chunks"].as_i64().unwrap_or(0) >= 1).await;
+    assert!(run["eta"].as_i64().is_some(), "{run}");
+    let _ = r.call("POST", &format!("/api/campaign-room/{cid}/summary/cancel"), Some(json!({}))).await;
+    assert!(r.status(cid).await["eta"].is_null(), "a stopped run has no eta");
 }
 
 #[tokio::test]
