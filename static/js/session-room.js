@@ -1128,9 +1128,12 @@
   function summaryDialog() {
     if (sumRun && sumRun.status === 'running') { say('A summary is already being written for this campaign: see the box above.'); drawSummary(); return; }
     const back = el('div', 'sr-modal'); const f = el('form'); f.setAttribute('role', 'dialog'); f.setAttribute('aria-label', 'Campaign summary');
-    f.appendChild(el('strong', '', '✨ Campaign summary'));
+    f.appendChild(el('strong', '', '✨ Campaign summary'));   // the kinds below write other notes from the same reading
     f.appendChild(el('p', 'sr-sum-help', 'The AI reads everything pinned in this campaign, in parts, and writes one GM-only note you can open like any other (“Campaign Summary — ' + (room.campaign ? room.campaign.name : '') + '”). It keeps working if you leave this page.'));
     const lab = (text, input) => { const l = el('label', '', text); l.appendChild(input); f.appendChild(l); return input; };
+    const kind = document.createElement('select');
+    [['overview', 'Overview: the whole campaign'], ['threads', 'Open threads: quests, hooks, questions'], ['npcs', 'NPC cheat sheet: a table of people'], ['secrets', 'Secrets: who knows what']].forEach(([v, t]) => { const o = el('option', '', t); o.value = v; kind.appendChild(o); });
+    lab('What to write (the notes the AI reads are shared, so a second kind is quick)', kind);
     const detail = document.createElement('select');
     [['short', 'Short: the essentials'], ['standard', 'Standard'], ['detailed', 'Detailed: every named thing']].forEach(([v, t]) => { const o = el('option', '', t); o.value = v; if (v === 'standard') o.selected = true; detail.appendChild(o); });
     lab('Detail level', detail);
@@ -1175,10 +1178,10 @@
     back.addEventListener('mousedown', (e) => { if (e.target === back) shut(); });
     f.addEventListener('submit', (e) => {
       e.preventDefault();
-      const body = CS.requestBody({ detail: detail.value, focus: focus.value, media: media.checked, exclude: [...leftOut] }, 0);   // the server uses the window Studio reports
+      const body = CS.requestBody({ detail: detail.value, focus: focus.value, media: media.checked, exclude: [...leftOut], kind: kind.value }, 0);   // the server uses the window Studio reports
       shut(); startSummary(body);
     });
-    detail.focus();
+    kind.focus();
   }
   document.addEventListener('visibilitychange', () => { if (!document.hidden && sumFor === CID) refreshSummary(); });
   window.addEventListener('online', () => { if (sumFor === CID) refreshSummary(); });

@@ -106,3 +106,19 @@ test('the request carries the level, the focus and the media choice, and nothing
   assert.equal(cs.requestBody({ focus: 'x'.repeat(5000) }, 0).focus.length, 1500);
   assert.equal(cs.requestBody({}, 0).media, true);
 });
+
+test('the other kinds of note are named in the box and sent as kind', () => {
+  const run = { status: 'running', phase: 'writing', kind: 'npcs', total_chunks: 2, done_chunks: 2, elapsed: 10 };
+  assert.equal(cs.describe(run).title, 'Writing the NPC Cheat Sheet…');
+  assert.equal(cs.describe(run).line.startsWith('Writing the NPC Cheat Sheet'), true);
+  assert.equal(cs.describe(Object.assign({}, run, { status: 'done', entity_url: '/entity/4' })).title, 'NPC Cheat Sheet ready');
+  assert.equal(cs.describe(Object.assign({}, run, { status: 'done', entity_url: '/entity/4' })).link.text, 'Open the NPC Cheat Sheet');
+  assert.equal(cs.describe(Object.assign({}, run, { status: 'error', kind: 'secrets' })).title, 'Secrets failed');
+  // the overview keeps the old words
+  assert.equal(cs.describe({ status: 'done', kind: 'overview', entity_url: '/entity/4', elapsed: 3 }).title, 'Campaign Summary ready');
+  assert.equal(cs.describe({ status: 'running', phase: 'reading', total_chunks: 1 }).title, 'Writing the Campaign Summary…');
+  assert.equal(cs.requestBody({ detail: 'standard', kind: 'threads' }, 0).kind, 'threads');
+  assert.equal('kind' in cs.requestBody({ detail: 'standard', kind: 'overview' }, 0), false, 'the overview is the default');
+  assert.equal('kind' in cs.requestBody({ detail: 'standard', kind: 'gossip' }, 0), false, 'an unknown kind is not sent');
+  assert.deepEqual(cs.KINDS.map((k) => k[0]), ['overview', 'threads', 'npcs', 'secrets']);
+});

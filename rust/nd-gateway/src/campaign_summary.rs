@@ -43,6 +43,12 @@ const NO_MODEL: &str = "The AI is not set up: choose a model in Settings first";
 /// Part of every partial's key: bump it when the prompts change, so that notes written under older prompts are not reused
 const PROMPT_VERSION: &str = "cs3";
 const FOOT_MARK: &str = "\n\n---\n_AI-generated";
+/// What can be written from the same notes: (key, the note's title). The chunk and merge notes (and their keys) do not depend on the kind, so they are shared.
+const KINDS: [(&str, &str); 4] = [("overview", "Campaign Summary"), ("threads", "Open Threads"), ("npcs", "NPC Cheat Sheet"), ("secrets", "Secrets")];
+
+fn kind_title(kind: &str) -> &'static str {
+    KINDS.iter().find(|(k, _)| *k == kind).map(|(_, t)| *t).unwrap_or("Campaign Summary")
+}
 
 // ── routes ─────────────────────────────────────────────────────────────────────────────────────────────────────────
 
@@ -216,9 +222,18 @@ pub(crate) fn ensure_tables(db: &Connection) -> bool {
             campaign_id INTEGER PRIMARY KEY,
             world_id INTEGER NOT NULL,
             entity_id INTEGER NOT NULL
-        );",
+        );
+        CREATE TABLE IF NOT EXISTS campaign_summary_links2 (
+            campaign_id INTEGER NOT NULL,
+            kind TEXT NOT NULL DEFAULT 'overview',
+            world_id INTEGER NOT NULL,
+            entity_id INTEGER NOT NULL,
+            PRIMARY KEY (campaign_id, kind)
+        );
+        INSERT OR IGNORE INTO campaign_summary_links2 (campaign_id, kind, world_id, entity_id) SELECT campaign_id, 'overview', world_id, entity_id FROM campaign_summary_links;",
     )
     .is_ok()
+        && ensure_column(db, "campaign_summary_runs", "kind", "TEXT NOT NULL DEFAULT 'overview'")
         && ensure_column(db, "campaign_summary_runs", "model", "TEXT NOT NULL DEFAULT ''")
         && ensure_column(db, "campaign_summary_runs", "reused_merges", "INTEGER NOT NULL DEFAULT 0")
         && ensure_column(db, "campaign_summary_runs", "unsupported", "INTEGER NOT NULL DEFAULT 0")
@@ -288,9 +303,11 @@ struct Run {
     computed_steps: i64,
     /// the pins (`session_room_items.id`) the GM left out of this run
     exclude: Vec<i64>,
+    /// what this run writes: overview, threads, npcs or secrets
+    kind: String,
 }
 
-const RUN_COLS: &str = "id, campaign_id, status, phase, note, detail, focus, media, lang, lang_line, window, total_chunks, done_chunks, reused_chunks, merge_round, merge_done, merge_total, pins, skipped_json, entity_id, error, created_at, updated_at, finished_at, model, reused_merges, unsupported, unsupported_json, computed_secs, computed_steps, exclude_json";
+const RUN_COLS: &str = "id, campaign_id, status, phase, note, detail, focus, media, lang, lang_line, window, total_chunks, done_chunks, reused_chunks, merge_round, merge_done, merge_total, pins, skipped_json, entity_id, error, created_at, updated_at, finished_at, model, reused_merges, unsupported, unsupported_json, computed_secs, computed_steps, exclude_json, kind";
 
 fn run_from(r: &rusqlite::Row) -> rusqlite::Result<Run> {
     Ok(Run {
@@ -325,6 +342,7 @@ fn run_from(r: &rusqlite::Row) -> rusqlite::Result<Run> {
         computed_secs: r.get(28)?,
         computed_steps: r.get(29)?,
         exclude: serde_json::from_str::<Vec<i64>>(&r.get::<_, String>(30)?).unwrap_or_default(),
+        kind: r.get(31)?,
     })
 }
 
@@ -357,7 +375,7 @@ pub(crate) fn forget_campaign(db: &Connection, wid: i64, cid: i64) {
             let _ = db.execute("UPDATE campaign_summary_runs SET status='cancelled', note='', updated_at=?1, finished_at=?1 WHERE id=?2 AND status='running'", params![now_secs(), r.id]);
         }
     }
-    for table in ["campaign_summary_partials", "campaign_summary_runs", "campaign_summary_links"] {
+    for table in ["campaign_summary_partials", "campaign_summary_runs", "campaign_summary_links", "campaign_summary_links2"] {
         let _ = db.execute(&format!("DELETE FROM {table} WHERE campaign_id=?1"), params![cid]);
     }
 }
@@ -392,7 +410,7 @@ fn view(db: &Connection, r: &Run) -> Value {
         "id": r.id, "campaign_id": r.campaign_id, "status": r.status, "phase": r.phase, "note": r.note, "detail": r.detail, "focus": r.focus, "media": r.media,
         "language": if r.lang.is_empty() { "English" } else { r.lang.as_str() }, "window": r.window,
         "total_chunks": r.total_chunks, "done_chunks": r.done_chunks, "reused_chunks": r.reused_chunks, "reused_merges": r.reused_merges,
-        "unsupported": r.unsupported, "unsupported_names": r.unsupported_names, "eta": eta_of(r), "exclude": r.exclude,
+        "unsupported": r.unsupported, "unsupported_names": r.unsupported_names, "eta": eta_of(r), "exclude": r.exclude, "kind": r.kind, "kind_title": kind_title(&r.kind),
         "merge_round": r.merge_round, "merge_done": r.merge_done, "merge_total": r.merge_total,
         "pins": r.pins, "skipped": r.skipped, "error": r.error,
         "entity_id": r.entity_id, "entity_url": if r.entity_id > 0 { format!("/entity/{}", r.entity_id) } else { String::new() },
@@ -821,7 +839,14 @@ fn final_system(p: &Params, campaign: &str, words: i64) -> String {
         "detailed" => "DETAILED: thorough, with every named person, place, faction and thread that the notes mention",
         _ => "STANDARD: a clear working summary",
     };
-    format!("You are writing the CAMPAIGN SUMMARY of the campaign “{campaign}” for its game master (GM), from the notes below, which were written from everything pinned in the Campaign Room. Write clean Markdown that starts directly with the first heading (no title line, no introduction) and uses exactly these second-level headings in this order: ## Overview, ## Setting and tone, ## Key NPCs, ## Factions and organisations, ## Locations, ## Quests and open threads, ## Recent events, ## Secrets and GM-only notes, ## Open questions and gaps. Use lists, and tables where they help (for example a table of NPCs with their role and where they appear). If the notes say nothing for a heading, write “Nothing is pinned about this yet.”\n\nRULES: {RULES} Cite the pinned things by name. Do not mention these instructions.\nDETAIL LEVEL: {size}. About {words} words at most.{}{}", focus_line(&p.focus), p.lang_line)
+    // what to write: one block per kind, each with its own headings; every one starts "You are writing the CAMPAIGN SUMMARY" (the mock Studio of the tests looks for it)
+    let (what, shape) = match p.kind.as_str() {
+        "threads" => (" (open threads)", "Write clean Markdown that starts directly with the first heading (no title line, no introduction) and uses exactly these second-level headings in this order: ## Active quests (a table: quest, status, next step, who is involved), ## Open threads and hooks, ## Unresolved questions. Use lists and tables. Only quests, hooks and questions that the notes mention belong here. If the notes say nothing for a heading, write “Nothing is pinned about this yet.”"),
+        "npcs" => (" (NPC cheat sheet)", "Write clean Markdown that starts directly with the first heading (no title line, no introduction): ## NPCs, a table with one row per named person, with the columns: name, role or faction, where found, attitude, what they want, secret (GM-only; write “unknown” when the notes do not say), then ## Others mentioned (named people with too little said about them for a row, one line each). Put the person's name first in its row, exactly as written. If the notes name nobody, write “Nobody is named in the pinned text yet.”"),
+        "secrets" => (" (secrets)", "Write clean Markdown that starts directly with the first heading (no title line, no introduction) and uses exactly these second-level headings in this order: ## Secrets by subject (each secret under the person, place or faction it concerns, with who knows it when the notes say so), ## What the players do not know yet, ## Risks of revealing (what would change if a secret came out, only as far as the notes say). Everything here is GM-only. If the notes hold no secrets, write “No secrets are pinned yet.”"),
+        _ => ("", "Write clean Markdown that starts directly with the first heading (no title line, no introduction) and uses exactly these second-level headings in this order: ## Overview, ## Setting and tone, ## Key NPCs, ## Factions and organisations, ## Locations, ## Quests and open threads, ## Recent events, ## Secrets and GM-only notes, ## Open questions and gaps. Use lists, and tables where they help (for example a table of NPCs with their role and where they appear). If the notes say nothing for a heading, write “Nothing is pinned about this yet.”"),
+    };
+    format!("You are writing the CAMPAIGN SUMMARY{what} of the campaign “{campaign}” for its game master (GM), from the notes below, which were written from everything pinned in the Campaign Room. {shape}\n\nRULES: {RULES} Cite the pinned things by name. Do not mention these instructions.\nDETAIL LEVEL: {size}. About {words} words at most.{}{}", focus_line(&p.focus), p.lang_line)
 }
 
 // ── the job ────────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -836,6 +861,8 @@ struct Params {
     window: i64,
     /// the model the notes were written by (part of every partial's key)
     model: String,
+    /// what the final text is: overview, threads, npcs or secrets (not part of any key: the notes are shared)
+    kind: String,
 }
 
 struct Db(Mutex<writes::Pooled>);
@@ -1314,7 +1341,13 @@ fn date_of(stamp: &str) -> String {
 }
 
 /// The tags a re-run saves: the GM's own tags are kept (de-duplicated, case-insensitively) and `campaign-summary` is there exactly once.
+#[cfg(test)]
 fn merge_tags(existing: &str) -> String {
+    merge_tags_for(existing, "overview")
+}
+
+/// As `merge_tags`; a kind other than the overview also carries `campaign-summary-<kind>`.
+fn merge_tags_for(existing: &str, kind: &str) -> String {
     let mut out: Vec<String> = vec![];
     for t in existing.split(',').map(str::trim).filter(|t| !t.is_empty()) {
         if !out.iter().any(|o| o.eq_ignore_ascii_case(t)) {
@@ -1324,12 +1357,18 @@ fn merge_tags(existing: &str) -> String {
     if !out.iter().any(|o| o.eq_ignore_ascii_case(TAG)) {
         out.push(TAG.to_string());
     }
+    if kind != "overview" {
+        let own = format!("{TAG}-{kind}");
+        if !out.iter().any(|o| o.eq_ignore_ascii_case(&own)) {
+            out.push(own);
+        }
+    }
     out.join(", ")
 }
 
 /// The entity (made, or on a re-run the same one updated, the old text kept in its revision history) and its pin in the "Summaries" section.
 fn save_result(db: &Connection, wid: i64, cid: i64, run: i64, campaign: &str, text: &str, g: &Gathered, skipped: &[String], p: &Params) -> Result<i64, String> {
-    let title = clean(&format!("Campaign Summary — {campaign}"), 250);
+    let title = clean(&format!("{} — {campaign}", kind_title(&p.kind)), 250);
     let now = crate::orm::now_stamp();
     let today = date_of(&now);
     let mut body = text.trim().to_string();
@@ -1345,8 +1384,9 @@ fn save_result(db: &Connection, wid: i64, cid: i64, run: i64, campaign: &str, te
             body.push_str(&format!("- {s}\n"));
         }
     }
-    let summary = clean(&format!("AI-written overview of the campaign “{campaign}”: {} pinned things, {} detail, {today}. GM only.", g.docs.len(), p.detail), 500);
-    let linked: Option<i64> = db.query_row("SELECT entity_id FROM campaign_summary_links WHERE campaign_id=?1 AND world_id=?2", params![cid, wid], |r| r.get(0)).optional().ok().flatten();
+    let what = match p.kind.as_str() { "threads" => "list of open threads", "npcs" => "NPC cheat sheet", "secrets" => "list of secrets", _ => "overview" };
+    let summary = clean(&format!("AI-written {what} of the campaign “{campaign}”: {} pinned things, {} detail, {today}. GM only.", g.docs.len(), p.detail), 500);
+    let linked: Option<i64> = db.query_row("SELECT entity_id FROM campaign_summary_links2 WHERE campaign_id=?1 AND kind=?2 AND world_id=?3", params![cid, p.kind, wid], |r| r.get(0)).optional().ok().flatten();
     let existing: Option<(i64, String, String)> = linked.and_then(|id| db.query_row("SELECT id, COALESCE(tags,''), COALESCE(updated_at,'') FROM entities WHERE id=?1 AND world_id=?2", params![id, wid], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?))).optional().ok().flatten());
     db.execute_batch("BEGIN IMMEDIATE").map_err(|e| e.to_string())?;
     let saved = (|| -> Result<i64, String> {
@@ -1362,7 +1402,7 @@ fn save_result(db: &Connection, wid: i64, cid: i64, run: i64, campaign: &str, te
         db.execute("UPDATE campaign_summary_runs SET unsupported=?1, unsupported_json=?2 WHERE id=?3", params![check.len() as i64, serde_json::to_string(&check).unwrap_or_else(|_| "[]".into()), run]).map_err(|e| e.to_string())?;
         let id = match existing {
             Some((id, old_tags, _old_at)) => {
-                let tags = merge_tags(&old_tags);
+                let tags = merge_tags_for(&old_tags, &p.kind);
                 // the old text goes into the entity's revision history (source "Campaign Summary"); nothing is appended to the body any more.
                 // An older summary that already carries a "Previous summary" section keeps it until it is replaced by this run's text.
                 crate::entity_history::record_change(db, id, &[("name", title.clone().into()), ("summary", summary.clone().into()), ("body", body.clone().into()),
@@ -1371,11 +1411,15 @@ fn save_result(db: &Connection, wid: i64, cid: i64, run: i64, campaign: &str, te
                 id
             }
             None => {
-                db.execute("INSERT INTO entities (world_id, kind, subtype, name, summary, body, tags, visible_to_players, created_at, updated_at) VALUES (?1,'note','lore',?2,?3,?4,?5,0,?6,?6)", params![wid, title, summary, body, TAG, now]).map_err(|e| e.to_string())?;
+                db.execute("INSERT INTO entities (world_id, kind, subtype, name, summary, body, tags, visible_to_players, created_at, updated_at) VALUES (?1,'note','lore',?2,?3,?4,?5,0,?6,?6)", params![wid, title, summary, body, merge_tags_for("", &p.kind), now]).map_err(|e| e.to_string())?;
                 db.last_insert_rowid()
             }
         };
-        db.execute("INSERT OR REPLACE INTO campaign_summary_links (campaign_id, world_id, entity_id) VALUES (?1,?2,?3)", params![cid, wid, id]).map_err(|e| e.to_string())?;
+        db.execute("INSERT OR REPLACE INTO campaign_summary_links2 (campaign_id, kind, world_id, entity_id) VALUES (?1,?2,?3,?4)", params![cid, p.kind, wid, id]).map_err(|e| e.to_string())?;
+        // the old binary reads the old table: the overview link is written there too (until a later clean-up)
+        if p.kind == "overview" {
+            db.execute("INSERT OR REPLACE INTO campaign_summary_links (campaign_id, world_id, entity_id) VALUES (?1,?2,?3)", params![cid, wid, id]).map_err(|e| e.to_string())?;
+        }
         // pinned once, in the Summaries section (at the top of the room); a re-run finds the pin and leaves it where the GM put it
         let pinned: i64 = db.query_row("SELECT COUNT(*) FROM session_room_items WHERE game_session_id=?1 AND kind='entity' AND ref=?2", params![cid, id.to_string()], |r| r.get(0)).unwrap_or(0);
         let count: i64 = db.query_row("SELECT COUNT(*) FROM session_room_items WHERE game_session_id=?1", params![cid], |r| r.get(0)).unwrap_or(0);
@@ -1471,6 +1515,11 @@ fn params_from(db: &Connection, input: &Map<String, Value>, headers: &axum::http
     if !DETAILS.contains(&d) {
         return Err(detail(StatusCode::BAD_REQUEST, "The detail level is short, standard or detailed"));
     }
+    let kind = input.get("kind").and_then(Value::as_str).unwrap_or("overview");
+    if !KINDS.iter().any(|(k, _)| *k == kind) {
+        return Err(detail(StatusCode::BAD_REQUEST, "What to write is overview, threads, npcs or secrets"));
+    }
+    let kind = kind.to_string();
     let known = crate::long_io::known_window();
     let asked = input.get("window").and_then(Value::as_i64).unwrap_or(0).clamp(0, 4_000_000);
     // the window Studio reports is the truth; the page's value is used when Studio did not say (or is the smaller of the two)
@@ -1488,6 +1537,7 @@ fn params_from(db: &Connection, input: &Map<String, Value>, headers: &axum::http
         lang_line: crate::i18n::reply_language_line(headers),
         window,
         model: crate::ai::backend(db).map(|b| b.model).unwrap_or_default(),
+        kind,
     })
 }
 
@@ -1509,7 +1559,7 @@ fn start(cfg: &Config, db: &Connection, wid: i64, campaign: &Value, input: &Map<
     }
     // a Continue keeps what the stopped run chose, so that the saved partials are the very ones it needs
     let p = match &before {
-        Some(r) => Params { detail: r.detail.clone(), focus: r.focus.clone(), media: r.media, lang: r.lang.clone(), lang_line: r.lang_line.clone(), window: r.window, model: r.model.clone() },
+        Some(r) => Params { detail: r.detail.clone(), focus: r.focus.clone(), media: r.media, lang: r.lang.clone(), lang_line: r.lang_line.clone(), window: r.window, model: r.model.clone(), kind: r.kind.clone() },
         None => match params_from(db, input, headers) {
             Ok(p) => p,
             Err(r) => return r,
@@ -1546,8 +1596,8 @@ fn start(cfg: &Config, db: &Connection, wid: i64, campaign: &Value, input: &Map<
     let _ = db.execute("DELETE FROM campaign_summary_partials WHERE campaign_id NOT IN (SELECT id FROM campaigns)", []);
     let now = now_secs();
     let pin_ids = serde_json::to_string(&room::items_of(db, cid).iter().map(|i| i.id).collect::<Vec<_>>()).unwrap_or_else(|_| "[]".into());
-    let ins = db.execute("INSERT INTO campaign_summary_runs (world_id, campaign_id, status, phase, note, detail, focus, media, lang, lang_line, window, pins, resumed_from, model, pin_ids_json, exclude_json, created_at, updated_at) VALUES (?1,?2,'running','reading','Preparing…',?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?14)",
-        params![wid, cid, p.detail, p.focus, p.media as i64, p.lang, p.lang_line, p.window, g.pins as i64, before.as_ref().map(|r| r.id).unwrap_or(0), p.model, pin_ids, serde_json::to_string(&{ let mut v: Vec<i64> = exclude.iter().copied().collect(); v.sort(); v }).unwrap_or_else(|_| "[]".into()), now]);
+    let ins = db.execute("INSERT INTO campaign_summary_runs (world_id, campaign_id, status, phase, note, detail, focus, media, lang, lang_line, window, pins, resumed_from, model, pin_ids_json, exclude_json, created_at, updated_at, kind) VALUES (?1,?2,'running','reading','Preparing…',?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?14,?15)",
+        params![wid, cid, p.detail, p.focus, p.media as i64, p.lang, p.lang_line, p.window, g.pins as i64, before.as_ref().map(|r| r.id).unwrap_or(0), p.model, pin_ids, serde_json::to_string(&{ let mut v: Vec<i64> = exclude.iter().copied().collect(); v.sort(); v }).unwrap_or_else(|_| "[]".into()), now, p.kind]);
     if ins.is_err() {
         let _ = db.execute_batch("ROLLBACK");
         return detail(StatusCode::INTERNAL_SERVER_ERROR, "Could not start the summary");
@@ -1670,7 +1720,7 @@ mod tests {
         let many: Vec<String> = (0..100).map(|i| format!("Name {i}")).collect();
         let line = names_line(&many);
         assert!(line.contains("Name 79") && !line.contains("Name 80,") && line.ends_with("and 20 more"), "{line}");
-        assert!(chunk_system(2, 1, &Params { detail: "standard".into(), focus: String::new(), media: true, lang: String::new(), lang_line: String::new(), window: 8192, model: String::new() }, 100, &["A [entity]".to_string()]).contains("NAMES IN THIS PART (keep each one exactly, with its [kind]): A [entity]"));
+        assert!(chunk_system(2, 1, &Params { detail: "standard".into(), focus: String::new(), media: true, lang: String::new(), lang_line: String::new(), window: 8192, model: String::new(), kind: "overview".into() }, 100, &["A [entity]".to_string()]).contains("NAMES IN THIS PART (keep each one exactly, with its [kind]): A [entity]"));
     }
 
     #[test]
@@ -1711,7 +1761,7 @@ mod tests {
 
     #[test]
     fn the_eta_is_the_steps_left_at_the_average_time_plus_the_final_text() {
-        let mut r = Run { id: 1, campaign_id: 1, status: "running".into(), phase: "reading".into(), note: String::new(), detail: "standard".into(), focus: String::new(), media: true, lang: String::new(), lang_line: String::new(), window: 2048, total_chunks: 8, done_chunks: 2, reused_chunks: 0, merge_round: 0, merge_done: 0, merge_total: 0, pins: 1, skipped: vec![], entity_id: 0, error: String::new(), created_at: 0, updated_at: 0, finished_at: 0, model: String::new(), reused_merges: 0, unsupported: 0, unsupported_names: vec![], computed_secs: 0, computed_steps: 0, exclude: vec![] };
+        let mut r = Run { id: 1, campaign_id: 1, status: "running".into(), phase: "reading".into(), note: String::new(), detail: "standard".into(), focus: String::new(), media: true, lang: String::new(), lang_line: String::new(), window: 2048, total_chunks: 8, done_chunks: 2, reused_chunks: 0, merge_round: 0, merge_done: 0, merge_total: 0, pins: 1, skipped: vec![], entity_id: 0, error: String::new(), created_at: 0, updated_at: 0, finished_at: 0, model: String::new(), reused_merges: 0, unsupported: 0, unsupported_names: vec![], computed_secs: 0, computed_steps: 0, exclude: vec![], kind: "overview".into() };
         assert_eq!(eta_of(&r), None, "nothing is known before the first step");
         r.computed_secs = 20;
         r.computed_steps = 2;

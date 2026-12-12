@@ -1013,3 +1013,96 @@ async fn a_player_never_sees_the_summary_or_the_room() {
         assert!(!system.contains("SECRET-MARKER-7") && !user.contains("SECRET-MARKER-7"), "the player's AI context held the summary: {system}");
     }
 }
+
+fn finals(r: &Rig) -> Vec<String> {
+    r.requests().into_iter().filter(|(s, _)| s.contains("You are writing the CAMPAIGN SUMMARY")).map(|(s, _)| s).collect()
+}
+
+#[tokio::test]
+async fn an_npc_cheat_sheet_reuses_the_overviews_notes_and_makes_its_own_note() {
+    let r = rig("sum_kinds").await;
+    let cid = r.default_campaign().await;
+    r.three_sections(cid).await;
+    r.start(cid, json!({})).await;
+    let first = r.finished(cid).await;
+    assert_eq!(first["status"], "done", "{first}");
+    assert_eq!(first["kind"], "overview");
+    let overview = first["entity_id"].as_i64().unwrap();
+    let (overview_body, overview_tags): (String, String) = r.db().query_row("SELECT body, tags FROM entities WHERE id=?1", [overview], |x| Ok((x.get(0)?, x.get(1)?))).unwrap();
+    assert_eq!(overview_tags, "campaign-summary", "the overview keeps its single tag");
+    r.s.seen.lock().unwrap().clear();
+    let (st, v) = r.start(cid, json!({"kind": "npcs"})).await;
+    assert_eq!(st, 200, "{v}");
+    assert_eq!(v["run"]["kind"], "npcs");
+    let second = r.finished(cid).await;
+    assert_eq!(second["status"], "done", "{second}");
+    assert_eq!(second["kind"], "npcs");
+    assert_eq!(second["kind_title"], "NPC Cheat Sheet");
+    assert!(r.chunk_requests().is_empty(), "every chunk note is reused");
+    assert!(!r.requests().iter().any(|(s, _)| s.contains("MERGE ROUND")), "and so is every merge");
+    let f = finals(&r);
+    assert_eq!(f.len(), 1, "exactly one model call: the final text");
+    assert!(f[0].contains("NPC"), "{}", f[0]);
+    assert_eq!(second["reused_chunks"], second["total_chunks"]);
+    // its own note: another entity, tagged for its kind, pinned once in Summaries; the overview is untouched
+    let npcs = second["entity_id"].as_i64().unwrap();
+    assert_ne!(npcs, overview);
+    let (name, tags, visible): (String, String, i64) = r.db().query_row("SELECT name, tags, visible_to_players FROM entities WHERE id=?1", [npcs], |x| Ok((x.get(0)?, x.get(1)?, x.get(2)?))).unwrap();
+    assert!(name.starts_with("NPC Cheat Sheet — Main campaign"), "{name}");
+    assert_eq!((tags.as_str(), visible), ("campaign-summary, campaign-summary-npcs", 0));
+    let (_, room) = r.call("GET", &format!("/api/campaign-room/{cid}"), None).await;
+    let pinned = |id: i64| room["items"].as_array().unwrap().iter().filter(|i| i["kind"] == "entity" && i["ref"] == id.to_string() && i["section"] == "Summaries").count();
+    assert_eq!((pinned(npcs), pinned(overview)), (1, 1));
+    let after: String = r.db().query_row("SELECT body FROM entities WHERE id=?1", [overview], |x| x.get(0)).unwrap();
+    assert_eq!(after, overview_body, "the overview note is not touched");
+    // a re-run of the cheat sheet updates its own note, and the other kinds each get theirs
+    r.start(cid, json!({"kind": "npcs"})).await;
+    assert_eq!(r.finished(cid).await["entity_id"].as_i64().unwrap(), npcs);
+    for (kind, title) in [("threads", "Open Threads"), ("secrets", "Secrets")] {
+        r.start(cid, json!({"kind": kind})).await;
+        let run = r.finished(cid).await;
+        assert_eq!(run["status"], "done", "{run}");
+        let n: String = r.db().query_row("SELECT name FROM entities WHERE id=?1", [run["entity_id"].as_i64().unwrap()], |x| x.get(0)).unwrap();
+        assert!(n.starts_with(title), "{n}");
+    }
+    let notes: i64 = r.db().query_row("SELECT COUNT(*) FROM entities WHERE tags LIKE '%campaign-summary%'", [], |x| x.get(0)).unwrap();
+    assert_eq!(notes, 4);
+    // the kind survives a Continue
+    r.start(cid, json!({"kind": "threads"})).await;
+    r.finished(cid).await;
+}
+
+#[tokio::test]
+async fn an_unknown_kind_is_refused() {
+    let r = rig("sum_badkind").await;
+    let cid = r.default_campaign().await;
+    r.entity(1800, "organization", "Red Hand", "The Red Hand smuggles salt.", true);
+    r.pin(cid, "entity", "1800").await;
+    let (st, v) = r.start(cid, json!({"kind": "gossip"})).await;
+    assert_eq!(st, 400, "{v}");
+    assert!(v["detail"].as_str().unwrap().contains("overview"), "{v}");
+    assert!(r.requests().is_empty());
+    assert!(r.status(cid).await.is_null(), "no run was made");
+}
+
+#[tokio::test]
+async fn the_old_link_table_is_carried_over() {
+    let r = rig("sum_links").await;
+    let cid = r.default_campaign().await;
+    r.entity(1810, "organization", "Red Hand", "The Red Hand smuggles salt.", true);
+    r.pin(cid, "entity", "1810").await;
+    // a summary note that the previous binary had made and linked (only the old table knows it)
+    r.db().execute("INSERT INTO entities (id, world_id, kind, subtype, name, summary, body, tags, visible_to_players, created_at, updated_at) VALUES (1811, 1, 'note', 'lore', 'Campaign Summary — Main campaign', 's', 'old text', 'campaign-summary, mine', 0, '2026-12-01 10:00:00', '2026-12-01 10:00:00')", []).unwrap();
+    r.db().execute("INSERT INTO campaign_summary_links (campaign_id, world_id, entity_id) VALUES (?1, 1, 1811)", [cid]).unwrap();
+    r.start(cid, json!({})).await;
+    let run = r.finished(cid).await;
+    assert_eq!(run["status"], "done", "{run}");
+    assert_eq!(run["entity_id"], 1811, "the re-run updates the linked note instead of making a second one");
+    let (body, tags): (String, String) = r.db().query_row("SELECT body, tags FROM entities WHERE id=1811", [], |x| Ok((x.get(0)?, x.get(1)?))).unwrap();
+    assert!(body.starts_with("## Overview"), "{body}");
+    assert_eq!(tags, "campaign-summary, mine");
+    let both: (i64, i64) = r.db().query_row("SELECT (SELECT COUNT(*) FROM campaign_summary_links2 WHERE campaign_id=?1 AND kind='overview'), (SELECT COUNT(*) FROM campaign_summary_links WHERE campaign_id=?1)", [cid], |x| Ok((x.get(0)?, x.get(1)?))).unwrap();
+    assert_eq!(both, (1, 1), "the link is in the new table and still in the old one");
+    let notes: i64 = r.db().query_row("SELECT COUNT(*) FROM entities WHERE tags LIKE '%campaign-summary%'", [], |x| x.get(0)).unwrap();
+    assert_eq!(notes, 1);
+}

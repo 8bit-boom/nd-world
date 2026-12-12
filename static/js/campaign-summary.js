@@ -5,6 +5,12 @@
   const DAY = 24 * 3600;
   const STOPPED = ['interrupted', 'error', 'cancelled'];
 
+  // What can be written from the same notes (the key the server takes as `kind`, and the note's title)
+  const KINDS = [['overview', 'Campaign Summary'], ['threads', 'Open Threads'], ['npcs', 'NPC Cheat Sheet'], ['secrets', 'Secrets']];
+  const kindTitle = (kind) => { const k = KINDS.find((x) => x[0] === kind); return k ? k[1] : KINDS[0][1]; };
+  // null for the overview (its words are the old ones), else the kind's own name
+  const kindLabel = (run) => (run && run.kind && run.kind !== 'overview' ? kindTitle(run.kind) : null);
+
   const n = (v) => (Number.isFinite(Number(v)) ? Number(v) : 0);
 
   // 0-100: reading the chunks is most of the work, merging and writing the rest
@@ -36,7 +42,7 @@
     const total = n(run.total_chunks), done = n(run.done_chunks);
     switch (run.phase) {
       case 'merging': return 'Merging the notes: round ' + n(run.merge_round) + (n(run.merge_total) ? ', group ' + Math.min(n(run.merge_done) + 1, n(run.merge_total)) + ' of ' + n(run.merge_total) : '');
-      case 'writing': return 'Writing the Campaign Summary';
+      case 'writing': return 'Writing the ' + (kindLabel(run) || 'Campaign Summary');
       case 'saving': return 'Saving the summary';
       default:
         if (total <= 0) return 'Preparing';
@@ -55,24 +61,24 @@
       canCancel: running, canContinue: stopped && run.resumable !== false, canRestart: !running,
       progress: total > 0 ? done + ' of ' + total + ' chunks' : '',
       reused: n(run.reused_chunks) > 0 || n(run.reused_merges) > 0 ? n(run.reused_chunks) + ' reused from the saved work' + (n(run.reused_merges) > 0 ? ' (and ' + n(run.reused_merges) + ' merge(s))' : '') : '',
-      link: run.status === 'done' && run.entity_url ? { href: run.entity_url, text: 'Open the summary' } : null,
+      link: run.status === 'done' && run.entity_url ? { href: run.entity_url, text: kindLabel(run) ? 'Open the ' + kindLabel(run) : 'Open the summary' } : null,
       skipped: Array.isArray(run.skipped) ? run.skipped : [],
       meta: [run.detail ? run.detail + ' detail' : '', run.language || '', n(run.pins) ? n(run.pins) + ' pinned things' : '', run.media === false ? 'without media text' : ''].filter(Boolean).join(' · '),
     };
     if (running) {
-      d.title = 'Writing the Campaign Summary…';
+      d.title = 'Writing the ' + (kindLabel(run) || 'Campaign Summary') + '…';
       d.line = stepText(run) + (run.elapsed != null ? ' · ' + elapsedText(run.elapsed) : '') + (Number.isFinite(run.eta) ? ' · about ' + elapsedText(run.eta) + ' left' : '');
     } else if (run.status === 'done') {
-      d.title = 'Campaign Summary ready';
+      d.title = (kindLabel(run) || 'Campaign Summary') + ' ready';
       d.line = 'Finished in ' + elapsedText(run.elapsed) + (run.entity_url ? '. It is a GM-only note, pinned under “Summaries”.' : '.');
     } else if (run.status === 'cancelled') {
-      d.title = 'Campaign summary stopped';
+      d.title = (kindLabel(run) || 'Campaign summary') + ' stopped';
       d.line = 'You stopped it.' + (n(run.saved_chunks) ? ' ' + n(run.saved_chunks) + ' part(s) are saved: Continue picks up from there.' : '');
     } else if (run.status === 'interrupted') {
-      d.title = 'Campaign summary interrupted';
+      d.title = (kindLabel(run) || 'Campaign summary') + ' interrupted';
       d.line = 'The server restarted while it was being written.' + (n(run.saved_chunks) ? ' ' + n(run.saved_chunks) + ' part(s) are saved: Continue picks up from there.' : ' Start it again.');
     } else {
-      d.title = 'Campaign summary failed';
+      d.title = (kindLabel(run) || 'Campaign summary') + ' failed';
       d.line = (run.error || 'The model did not answer.') + (n(run.saved_chunks) ? ' ' + n(run.saved_chunks) + ' part(s) are saved: Continue retries from there.' : '');
     }
     if (n(run.unsupported) > 0) d.warning = n(run.unsupported) + ' name(s) to check' + (Array.isArray(run.unsupported_names) && run.unsupported_names.length ? ': ' + run.unsupported_names.slice(0, 8).join(', ') : '');
@@ -100,6 +106,8 @@
     const body = { detail, focus: String((form && form.focus) || '').trim().slice(0, 1500), media: !(form && form.media === false) };
     const exclude = excludeIds(form);
     if (exclude.length) body.exclude = exclude;
+    // the overview is what the server writes when `kind` is missing
+    if (form && KINDS.some((k) => k[0] === form.kind) && form.kind !== 'overview') body.kind = form.kind;
     if (windowTokens > 0) body.window = Math.round(windowTokens);
     return body;
   }
@@ -145,7 +153,7 @@
     return q.toString();
   }
 
-  const core = { estimateText, changedText, estimateQuery, percent, elapsedText, stepText, describe, shouldShow, pollDelay, requestBody };
+  const core = { KINDS, kindTitle, estimateText, changedText, estimateQuery, percent, elapsedText, stepText, describe, shouldShow, pollDelay, requestBody };
   if (typeof module !== 'undefined' && module.exports) module.exports = core;
   root.campaignSummaryCore = core;
 })(typeof window !== 'undefined' ? window : globalThis);
