@@ -570,7 +570,7 @@ Status: DONE eb3cf8ed
 **Depends on:** CR-25.
 
 ### CR-27 Undo for removing several pins and for a reorder, with positions kept (M)
-Status: TODO
+Status: DONE 233aba75
 
 **Problem/evidence:** undo exists only for one removed pin and puts it back at the end (`session-room.js:661-667`); bulk remove (`:408`) and reorders have no undo.
 
