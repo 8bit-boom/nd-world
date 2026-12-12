@@ -24,12 +24,14 @@ Layouts: **Board** (cards + viewer), **Compact links** (a name per pin; a click 
 `Esc` closes the top one) and **Compact list + viewer**.
 
 **In the GM Cockpit:** *Add panel → Campaign Room* shows the room as a compact window; clicking a name opens an entity or page as a Cockpit
-window of its own (an existing one is brought forward). `/campaign?c=<id>` opens a given campaign; the last one is remembered in the browser.
+window of its own (an existing one is brought forward). `/campaign?c=<id>` opens a given campaign; the last one is remembered in the browser **per world** (`nd_campaign_id:<world slug>`). A campaign that is gone (deleted on another device, or of another world) is not an error page any more: the room says so and shows the world's first campaign; `Alt+P` pins there too.
 
 **Quality of life**
 * **Pin from anywhere (GM):** press `Alt+P` on an entity, quest, map, battle map, party, fight, page or Map Maker project; or right-click a link to one (or the title of an entity page) → *Add to Campaign Room*. It goes to the campaign you used last in the room.
 * **⋯ More:** *Add many…* (every entity of a type, or what a session features), *Select pins…* (move several to a section or remove them together), *Export as Markdown*, *Print the run-sheet*, collapse / expand all sections.
-* **Sections:** drag the ⠿ grip to reorder them, **A–Z** sorts one, ✏ renames.
+* **Sections:** drag the ⠿ grip to reorder them, **A–Z** sorts one, ✏ renames. Folded sections are remembered per campaign. Editing a pin's label or note keeps its place; only changing its section moves it (to the end of that section).
+* **Arranging is all or nothing:** reorder, *Add many*, bulk remove and duplicate each run as one database transaction. If the room changed while you were dragging (another tab, or the summary pinned its note) the server answers 409 with the current room; the page shows it and asks you to try again.
+* **Export as Markdown** escapes `\ [ ] * _` backtick and `<` in titles, writes a pin whose thing is gone as `~~title~~ (gone)`, and downloads as `campaign-room-<campaign>.md`.
 * **Compact windows** reopen where you left them (open set, position, size, folded), per campaign, in this browser.
 
 **Bigger windows.** Every entity or page window of the room has two buttons in its header (also in the viewer's bar beside the board):
@@ -67,9 +69,9 @@ once in a **Summaries** section at the top of the room (a repeat run finds the p
 (source "Campaign Summary", see `docs/ENTITY_HISTORY.md`: the 🕘 History button on the note lists them, shows a diff and restores one) and nothing is appended to the body any more. A summary written
 by the older version that already carries a "## Previous summary (date)" section is left untouched until a re-run replaces it (its whole old body, section included, is then the revision). The pin
 stays where it was made, in the **Summaries** section at the top of the room (a re-run never moves, re-pins or duplicates it). The summary is not a Workbench source (the Workbench's entity corpus skips the tag) and
-not part of the player evidence preview. Partials are never returned by any route and are deleted when the summary is saved.
+not part of the player evidence preview; the Workbench's `search_entities` tool and the deep-audit/agent world corpus skip it too (`get_entity` by id still returns it, marked `ai_summary: true`). A re-run keeps the tags you added to the note (`campaign-summary` is there once). Partials are never returned by any route and are deleted when the summary is saved. Deleting a campaign stops its running summary and removes its runs, partials and link (the note itself stays). A player cannot reach the note, the room, its export or the revisions (regression test `a_player_never_sees_the_summary_or_the_room`).
 
-**Stops and restarts:** one running job per campaign (a second start is refused with 409); **Cancel** drops the model call (the Studio connection closes); a server restart marks the job *interrupted*
+**Stops and restarts:** one running job per campaign, guaranteed even for two starts at the same moment (the check, the insert and the job's registration are one transaction; a second start is refused with 409); a cancel that arrives while the summary is being saved saves nothing; **Cancel** drops the model call (the Studio connection closes); a server restart marks the job *interrupted*
 (`startup::sweep_interrupted`, or when the page reads it). After a cancel, an error or a restart, **Continue** starts a new run with the same choices that reuses every saved partial (only the missing chunks and
 merges are asked of the model); a new summary starts from nothing. Runs are kept per campaign (the newest ten). Limits: 1,000 pins (the room's limit), 150 chunks, 1,500 characters of focus.
 Nothing here was run against a real model: the tests use a mock Studio.
@@ -78,7 +80,7 @@ Code: `rust/nd-gateway/src/campaign_summary.rs`, `static/js/campaign-summary.js`
 **Limits:** 1,000 pins per campaign, 30 campaigns, 16 viewer tabs, 120 search results.
 
 **API** (all GM): `GET /api/campaign-room[/<cid>]` (no id = the world's first campaign), `POST …/<cid>/items` `{kind, ref?, section?, label?, note?}`,
-`POST …/<cid>/items/<iid>`, `POST …/<cid>/items/<iid>/delete`, `POST …/<cid>/order` `{order:[{id, section}]}`, `POST …/<cid>/bulk` `{from: kind|session, kind|id, section?}`, `POST …/<cid>/bulk-delete` `{ids}`, `GET …/<cid>/export.md`, `GET /api/campaign-room/search?q=&kind=`
+`POST …/<cid>/items/<iid>`, `POST …/<cid>/items/<iid>/delete`, `POST …/<cid>/order` `{order:[{id, section}]}` (409 `{conflict, detail, room}` when the ids are not exactly the room's current pins), `POST …/<cid>/bulk` `{from: kind|session, kind|id, section?}`, `POST …/<cid>/bulk-delete` `{ids}`, `GET …/<cid>/export.md` (`campaign-room-<campaign>.md`), `GET /api/campaign-room/search?q=&kind=`
 (`kind=entity:npc` narrows entities to a type), `GET|POST /api/campaign-room/campaigns` `{name, layout?}`, `POST …/campaigns/<cid>` `{name?, layout?}`,
 `POST …/campaigns/<cid>/delete`, `POST …/campaigns/<cid>/duplicate`. Data: tables `campaigns` and `session_room_items` (`game_session_id` is the campaign id).
 
