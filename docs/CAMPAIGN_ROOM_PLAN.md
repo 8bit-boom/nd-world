@@ -338,7 +338,7 @@ Status: TODO
 **Depends on:** CR-12, CR-04.
 
 ### CR-14 Chunk size capped for small models; notes sized to their chunk (S)
-Status: TODO
+Status: DONE 19b348b8
 
 **Problem/evidence:** §1.2 second bullet.
 
