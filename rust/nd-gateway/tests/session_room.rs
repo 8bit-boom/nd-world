@@ -533,3 +533,31 @@ async fn another_worlds_campaign_is_not_found_and_no_id_means_the_first_campaign
     assert_eq!(st, 200, "{v}");
     assert_eq!(v["campaign"]["id"].as_i64().unwrap(), first);
 }
+
+#[tokio::test]
+async fn editing_a_pins_note_or_label_keeps_its_place() {
+    let t = common::start("room-edit.db").await;
+    let cid = first_campaign(&t).await;
+    for (id, name) in [(811, "Aaa"), (812, "Bbb"), (813, "Ccc")] {
+        add_entity(&t, id, "npc", name);
+    }
+    let a = pin_entity(&t, cid, 811).await;
+    pin_entity(&t, cid, 812).await;
+    pin_entity(&t, cid, 813).await;
+    let (_, room) = gm_call(&t, "GET", &format!("/api/campaign-room/{cid}"), None).await;
+    let section = room["items"][0]["section"].as_str().unwrap().to_string();
+    let ids = |v: &Value| v["items"].as_array().unwrap().iter().map(|i| i["id"].as_i64().unwrap()).collect::<Vec<_>>();
+    let before = ids(&room);
+    assert_eq!(titles(&room), ["Aaa", "Bbb", "Ccc"]);
+    // the dialog sends the unchanged section along with the new label and note
+    let (st, room) = gm_call(&t, "POST", &format!("/api/campaign-room/{cid}/items/{a}"), Some(json!({"label": "x", "section": section, "note": "n"}))).await;
+    assert_eq!(st, 200, "{room}");
+    assert_eq!(ids(&room), before, "the pin keeps its place");
+    let first = &room["items"][0];
+    assert_eq!(first["note"], "n");
+    assert!(first["title"] == "x" || first["label"] == "x", "{first}");
+    // a different section does move it, to the end of that section
+    let (_, room) = gm_call(&t, "POST", &format!("/api/campaign-room/{cid}/items/{a}"), Some(json!({"section": "Elsewhere"}))).await;
+    let moved = room["items"].as_array().unwrap().iter().find(|i| i["id"].as_i64() == Some(a)).unwrap();
+    assert_eq!(moved["section"], "Elsewhere");
+}

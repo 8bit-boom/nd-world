@@ -779,7 +779,7 @@ fn blocking(
             reply(StatusCode::OK, &v)
         }
         Route::Update(sid, iid) => {
-            let Some(kind) = db.query_row("SELECT kind FROM session_room_items WHERE id = ?1 AND game_session_id = ?2 AND world_id = ?3", params![iid, sid, wid], |r| r.get::<_, String>(0)).optional().ok().flatten() else {
+            let Some((kind, old_section)) = db.query_row("SELECT kind, section FROM session_room_items WHERE id = ?1 AND game_session_id = ?2 AND world_id = ?3", params![iid, sid, wid], |r| Ok((r.get::<_, String>(0)?, r.get::<_, Option<String>>(1)?.unwrap_or_default()))).optional().ok().flatten() else {
                 return detail(StatusCode::NOT_FOUND, "No such item");
             };
             if let Some(r) = text("ref") {
@@ -795,11 +795,14 @@ fn blocking(
             }
             if let Some(s) = text("section") {
                 let s = clean_section(s);
-                let sort = next_sort(&db, sid);
-                let _ = db.execute(
-                    "UPDATE session_room_items SET section = ?1, sort = ?2 WHERE id = ?3",
-                    params![s, sort, iid],
-                );
+                // the edit dialog always sends the section: only a real change of section sends the pin to the end of the new one
+                if s != old_section {
+                    let sort = next_sort(&db, sid);
+                    let _ = db.execute(
+                        "UPDATE session_room_items SET section = ?1, sort = ?2 WHERE id = ?3",
+                        params![s, sort, iid],
+                    );
+                }
             }
             if let Some(l) = text("label") {
                 let _ = db.execute(
