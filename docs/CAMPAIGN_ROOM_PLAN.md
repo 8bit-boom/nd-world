@@ -238,7 +238,7 @@ Write in the test's doc comment which surfaces were checked and which could not 
 **Depends on:** none.
 
 ### CR-09 Map and Map Maker lookups are read once per request (S-M)
-Status: TODO
+Status: DONE 87e15f52
 
 **Problem/evidence:** B10.
 
