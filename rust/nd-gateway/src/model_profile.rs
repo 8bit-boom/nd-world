@@ -173,7 +173,7 @@ pub const PROFILES: &[Profile] = &[
         thinking_switch: true,
         think_open_in_prompt: true,
         // the template accepts xhigh (default), medium and low, and reads `high` as xhigh; anything else (none, minimal, max) raises an error
-        effort_levels: &["low", "medium", "xhigh"],
+        effort_levels: &["low", "medium", "high", "xhigh"],
         effort_aliases: &["high"],
         native_context: 262_144,
         reasoning_field: "reasoning_content",
@@ -194,7 +194,7 @@ pub const PROFILES: &[Profile] = &[
         }),
         quirks: &[
             "A dense 27B vision-language model (64 layers, 262,144 tokens native context, extendable to 1M with YaRN). Thinking is ON by default and is switched per request with the template's enable_thinking; when it is off the template adds an empty think block and the model answers directly.",
-            "Reasoning depth is reasoning_effort, only while thinking is on: xhigh (default), medium, low (Unsloth's GGUF template also reads high as xhigh; Qwen's own template rejects it). Effort none, minimal or max is a template error, so nd-world never sends them to this model and \"off\" means thinking switched off, not an effort level.",
+            "Reasoning depth is reasoning_effort, only while thinking is on: xhigh (default), high, medium, low (high is read as xhigh by Unsloth's GGUF template only; Qwen's own template rejects it, so if a request fails with a template error, avoid high). Effort none, minimal or max is a template error, so nd-world never sends them to this model and \"off\" means thinking switched off, not an effort level.",
             "With thinking on the template ends the prompt with an opening <think>, so the reasoning arrives with only a closing </think> unless the server splits it into reasoning_content. nd-world strips either form from saved answers.",
             "The template keeps earlier turns' reasoning unless preserve_thinking is false; nd-world does not send reasoning back in the history.",
             "Sampling (Unsloth and the official page agree): thinking 1.0 / 0.95 / top_k 20 / min_p 0; non-thinking 0.7 / 0.8 / 20 / 0. The sets also list presence penalty 0 (thinking) and 1.5 (non-thinking); nd-world does not send a presence penalty.",
@@ -461,7 +461,7 @@ pub fn runtime_notes(p: &Profile, status: &Value) -> Vec<String> {
     }
     if p.thinking_switch {
         if let Some(true) = status.get("supports_reasoning").and_then(Value::as_bool) {
-            out.push("note: thinking is switched per request (enable_thinking); the Effort levels are low, medium and xhigh, and none or max would be a template error".into());
+            out.push("note: thinking is switched per request (enable_thinking); the Effort levels are low, medium, high (Unsloth GGUF template only) and xhigh, and none or max would be a template error".into());
         }
     }
     if let (Some(_), Some(n)) = (p.load.as_ref().filter(|l| l.dense.is_none()), int("n_cpu_moe")) {

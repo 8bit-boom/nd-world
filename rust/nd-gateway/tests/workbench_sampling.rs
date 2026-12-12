@@ -314,7 +314,7 @@ async fn inkling_is_never_sent_effort_none_unless_the_model_opted_in() {
 async fn qwen_reasoning_is_its_switch_and_its_levels_and_never_none() {
     let r = deep_rig("wbs_qwen", QWEN).await;
     let (_, v) = r.call("GET", "/api/ai/projects/11/think-levels", None).await;
-    assert_eq!((v["levels"].clone(), v["native"].clone()), (json!(["off", "low", "medium", "xhigh"]), json!(true)), "{v}");
+    assert_eq!((v["levels"].clone(), v["native"].clone()), (json!(["off", "low", "medium", "high", "xhigh"]), json!(true)), "{v}");
     // Effort off: the thinking switch off, no level; sampling is the non-thinking set
     r.ask(json!({})).await;
     let sent = r.answers().pop().unwrap();

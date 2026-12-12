@@ -153,7 +153,7 @@ async fn the_qwen_preset_is_a_valid_load_with_an_honest_dense_estimate() {
     let (st, v) = call(&t, "GET", &format!("/api/ai/unsloth/profile?model={QWEN}%3AUD-Q4_K_XL"), None).await;
     assert_eq!(st, 200, "{v}");
     assert_eq!((v["profile"]["id"].as_str(), v["profile"]["thinking_switch"].as_bool(), v["profile"]["none_supported"].as_bool()), (Some("qwen3.8"), Some(true), Some(false)), "{v}");
-    assert_eq!(v["profile"]["effort_levels"], json!(["low", "medium", "xhigh"]));
+    assert_eq!(v["profile"]["effort_levels"], json!(["low", "medium", "high", "xhigh"]));
     let pre = &v["preset"];
     assert_eq!(pre["label"], "Qwen3.8 27B \u{2014} 16 GB");
     assert_eq!(pre["gguf_variant"], "UD-Q4_K_XL");
@@ -219,6 +219,6 @@ async fn the_capability_report_has_a_line_for_qwen_and_its_layers_on_the_cpu() {
     let all = rt["notes"].as_array().unwrap().iter().map(|n| n.as_str().unwrap().to_string()).collect::<Vec<_>>().join("\n");
     assert!(all.contains("profile Qwen3.8") && all.contains("thinking is an on/off switch plus effort levels (never effort none)"), "{all}");
     assert!(all.contains("47 of 65 layers are on the GPU"), "{all}");
-    assert!(all.contains("thinking is switched per request (enable_thinking)") && all.contains("low, medium and xhigh"), "{all}");
+    assert!(all.contains("thinking is switched per request (enable_thinking)") && all.contains("low, medium, high (Unsloth GGUF template only) and xhigh"), "{all}");
     assert_eq!(rt["facts"]["profile"]["id"], "qwen3.8");
 }
