@@ -21,6 +21,8 @@ struct Studio {
     /// the final-text request never ends (until the reader leaves)
     hang_final: Arc<AtomicBool>,
     closed: Arc<AtomicBool>,
+    /// replaces the final text the mock writes
+    final_text: Arc<Mutex<Option<String>>>,
     /// characters of filler in a chunk / merge answer
     filler: Arc<AtomicUsize>,
 }
@@ -43,7 +45,11 @@ fn studio_router(s: Studio) -> axum::Router {
             let mut hang = false;
             let text = if system.contains("You are writing the CAMPAIGN SUMMARY") {
                 hang = s.hang_final.load(Ordering::SeqCst);
+                if let Some(t) = s.final_text.lock().unwrap().clone() {
+                    t
+                } else {
                 "## Overview\nThe campaign is about the north gate and **Iron Guild**.\n\n## Key NPCs\n| Name | Role |\n|---|---|\n| Mara | gatekeeper |\n\n## Open questions and gaps\nNothing else is known.".to_string()
+                }
             } else {
                 if is_chunk {
                     let n = s.chunk_calls.fetch_add(1, Ordering::SeqCst) + 1;
@@ -720,4 +726,46 @@ async fn the_workbench_tools_and_agent_corpus_do_not_read_the_summary() {
     assert_eq!(v["entity"]["ai_summary"], true, "{v}");
     let (_, v) = r.call("POST", "/api/ai/projects/12/tools/get_entity/run", Some(json!({"entity_id": 1900}))).await;
     assert!(v["entity"].get("ai_summary").is_none(), "{v}");
+}
+
+/// Surfaces checked as a player (a signed-in member with the player role): the entity page, `/search`, the room and summary APIs, the
+/// export, the entity revisions, and the Chronicler (`/api/chronicler/ask`, the player AI lore context: the mock Studio records the system prompt
+/// it was given). Note: in the test router `GET /entity/<id>` is declined for everybody (the page is served by another layer), so that line proves the
+/// body of the answer, not the page's permission check; the revisions API and search carry the real check. Not reachable from a test: the Workbench's player evidence has its own test above; the live-session and Android surfaces.
+#[tokio::test]
+async fn a_player_never_sees_the_summary_or_the_room() {
+    let r = rig("sum_player").await;
+    common::add_user(&r.t, 7, "player@example.test", "player");
+    let player = common::login(&r.t, "player@example.test", "pw-player@example.test").await;
+    let cid = r.default_campaign().await;
+    r.entity(2000, "organization", "Salt Guild", "The Salt Guild controls the harbour.", true);
+    r.pin(cid, "entity", "2000").await;
+    *r.s.final_text.lock().unwrap() = Some("## Overview\nThe traitor is SECRET-MARKER-7, who sells salt.".to_string());
+    r.start(cid, json!({})).await;
+    let run = r.finished(cid).await;
+    assert_eq!(run["status"], "done");
+    let eid = run["entity_id"].as_i64().unwrap();
+    let gm_page = r.call("GET", &format!("/entity/{eid}"), None).await;
+    assert!(gm_page.1.to_string().contains("SECRET-MARKER-7"), "the GM sees the note (the test's own control)");
+    // 1. the entity page and 2. search
+    for path in [format!("/entity/{eid}"), format!("/api/entity/{eid}"), "/search?q=traitor+sells+salt".to_string(), "/search?q=Campaign+Summary".to_string(), "/entities".to_string()] {
+        let (st, body) = r.call_as(&player, "GET", &path, None).await;
+        assert!(!body.to_string().contains("SECRET-MARKER-7"), "{path} ({st}) showed the marker");
+        assert!(!body.to_string().contains("Campaign Summary —"), "{path} ({st}) showed the summary's title");
+    }
+    // 3. the APIs of the room and the summary
+    for path in ["/api/campaign-room".to_string(), format!("/api/campaign-room/{cid}"), format!("/api/campaign-room/{cid}/summary"), format!("/api/campaign-room/{cid}/export.md"), format!("/api/entity/{eid}/revisions")] {
+        let (st, body) = r.call_as(&player, "GET", &path, None).await;
+        assert!(matches!(st, 401 | 403), "{path} answered {st}");
+        assert!(!body.to_string().contains("SECRET-MARKER-7"));
+    }
+    // 4. the Chronicler's lore context for a player
+    let before = r.requests().len();
+    let (st, body) = r.call_as(&player, "POST", "/api/chronicler/ask", Some(json!({"question": "Who is the traitor who sells salt in the campaign summary overview?"}))).await;
+    assert!(!body.to_string().contains("SECRET-MARKER-7"), "{st} {body}");
+    let after = r.requests();
+    eprintln!("chronicler answered {st}; model requests seen: {}", after.len() - before);
+    for (system, user) in after.iter().skip(before) {
+        assert!(!system.contains("SECRET-MARKER-7") && !user.contains("SECRET-MARKER-7"), "the player's AI context held the summary: {system}");
+    }
 }
