@@ -18,6 +18,8 @@ struct Studio {
     fail: Arc<Mutex<u16>>,
     /// a streaming answer found its reader gone
     closed: Arc<AtomicBool>,
+    /// answers to the next chat requests, in order (then `pieces` again)
+    queue: Arc<Mutex<std::collections::VecDeque<(Vec<String>, u64)>>>,
 }
 
 fn studio_router(s: Studio) -> axum::Router {
@@ -41,7 +43,7 @@ fn studio_router(s: Studio) -> axum::Router {
                 // one fact, labelled with the first passage of the page it was given
                 let label = system.split("PASSAGES:").nth(1).and_then(|p| p.find("[S").map(|i| p[i..].split(']').next().unwrap_or("[S1").to_string())).unwrap_or("[S1".into());
                 (vec![format!("- The north gate is taxed {label}].")], 0)
-            } else if system.contains("THINKING phase") { (vec!["1. The Iron Guild rules the gate [S1].".to_string()], 0) } else { s.pieces.lock().unwrap().clone() };
+            } else if system.contains("THINKING phase") { (vec!["1. The Iron Guild rules the gate [S1].".to_string()], 0) } else { let next = s.queue.lock().unwrap().pop_front(); next.unwrap_or_else(|| s.pieces.lock().unwrap().clone()) };
             let (tx, rx) = tokio::sync::mpsc::channel::<Result<Bytes, Infallible>>(1);
             let closed = s.closed.clone();
             tokio::spawn(async move {
@@ -78,7 +80,7 @@ struct Rig {
 }
 
 async fn rig(name: &str, pieces: Vec<&str>, wait: u64) -> Rig {
-    let s = Studio { seen: Default::default(), pieces: Arc::new(Mutex::new((pieces.into_iter().map(String::from).collect(), wait))), fail: Default::default(), closed: Default::default() };
+    let s = Studio { seen: Default::default(), pieces: Arc::new(Mutex::new((pieces.into_iter().map(String::from).collect(), wait))), fail: Default::default(), closed: Default::default(), queue: Default::default() };
     let url = common::mock_studio(studio_router(s.clone())).await;
     let t = common::start(name).await;
     common::point_ai_at(&t, &url);
@@ -425,7 +427,7 @@ async fn a_deep_read_condenses_the_sources_that_did_not_fit_and_cites_them() {
 #[tokio::test]
 async fn a_chat_answer_with_file_and_script_blocks_makes_the_file_and_shows_the_output() {
     let r = rig("turn_tools", vec!["Here is the handout.\n\n```nd-file pdf Gate tax\n# Gate tax\n\nOne coin in ten.\n```\n\nAnd the maths:\n```nd-script\nprint(10 * 3);\n```\nDone."], 0).await;
-    let (st, v) = r.ask(json!({})).await;
+    let (st, v) = r.ask(json!({"script_followup": false})).await;
     assert_eq!(st, 200, "{v}");
     let (tid, cid) = (v["turn_id"].as_i64().unwrap(), v["chat_id"].as_i64().unwrap());
     let fin = r.finished(tid).await;
@@ -442,4 +444,134 @@ async fn a_chat_answer_with_file_and_script_blocks_makes_the_file_and_shows_the_
     assert!(body.starts_with("%PDF-"));
     // the model was told how to ask for files
     assert!(r.s.seen.lock().unwrap()[0]["messages"][0]["content"].as_str().unwrap().contains("nd-file"));
+}
+
+fn chat_requests(r: &Rig) -> Vec<Value> {
+    r.s.seen.lock().unwrap().iter().filter(|v| !v["messages"][0]["content"].as_str().unwrap_or("").contains("extracting facts")).cloned().collect()
+}
+
+#[tokio::test]
+async fn a_script_output_goes_back_to_the_model_in_a_second_request_of_the_same_turn() {
+    let r = rig("turn_followup", vec![], 0).await;
+    r.s.queue.lock().unwrap().push_back((vec!["Let me compute.\n```nd-script\nprint(10 * 3);\n```\n".into()], 0));
+    r.s.queue.lock().unwrap().push_back((vec!["So the tax is 30 coins.".into()], 0));
+    let (_, v) = r.ask(json!({})).await;
+    let (tid, cid) = (v["turn_id"].as_i64().unwrap(), v["chat_id"].as_i64().unwrap());
+    let fin = r.finished(tid).await;
+    assert_eq!(fin["status"], "done", "{fin}");
+    let reqs = chat_requests(&r);
+    assert_eq!(reqs.len(), 2, "{reqs:?}");
+    let msgs = reqs[1]["messages"].as_array().unwrap();
+    let last = msgs.last().unwrap();
+    assert_eq!(last["role"], "user");
+    assert!(last["content"].as_str().unwrap().contains("Output:\n30"), "{last}");
+    assert!(msgs[msgs.len() - 2]["content"].as_str().unwrap().contains("Let me compute"), "the model sees its own first answer");
+    let text = fin["message"]["content"].as_str().unwrap();
+    // the first answer with its output block (page folds it), then the continuation, in one saved message
+    assert!(text.contains("```nd-output\n30\n```") && text.trim_end().ends_with("So the tax is 30 coins."), "{text}");
+    assert_eq!(r.chat(cid).await[1]["content"], text);
+}
+
+#[tokio::test]
+async fn follow_ups_stop_after_two_rounds() {
+    let r = rig("turn_followup_cap", vec!["More maths:\n```nd-script\nprint(1 + 1);\n```\n"], 0).await;
+    let (_, v) = r.ask(json!({})).await;
+    let fin = r.finished(v["turn_id"].as_i64().unwrap()).await;
+    assert_eq!(fin["status"], "done", "{fin}");
+    assert_eq!(chat_requests(&r).len(), 3, "the answer and two follow-ups, no more");
+    assert_eq!(fin["message"]["content"].as_str().unwrap().matches("```nd-output\n2\n```").count(), 3);
+}
+
+#[tokio::test]
+async fn no_script_means_one_request_and_the_switch_turns_the_follow_up_off() {
+    let r = rig("turn_followup_none", vec!["Plain answer, no maths."], 0).await;
+    let (_, v) = r.ask(json!({})).await;
+    r.finished(v["turn_id"].as_i64().unwrap()).await;
+    assert_eq!(chat_requests(&r).len(), 1);
+    *r.s.pieces.lock().unwrap() = (vec!["```nd-script\nprint(7);\n```".into()], 0);
+    let before = chat_requests(&r).len();
+    let (_, v) = r.ask(json!({"script_followup": false})).await;
+    let fin = r.finished(v["turn_id"].as_i64().unwrap()).await;
+    assert_eq!(chat_requests(&r).len(), before + 1);
+    assert!(fin["message"]["content"].as_str().unwrap().contains("```nd-output\n7\n```"));
+}
+
+#[tokio::test]
+async fn stopping_during_the_follow_up_keeps_the_first_answer_and_its_output() {
+    let r = rig("turn_followup_cancel", vec![], 0).await;
+    r.s.queue.lock().unwrap().push_back((vec!["First.\n```nd-script\nprint(5);\n```\n".into()], 0));
+    r.s.queue.lock().unwrap().push_back((vec!["second part ".into()], 10_000));
+    let (_, v) = r.ask(json!({})).await;
+    let (tid, cid) = (v["turn_id"].as_i64().unwrap(), v["chat_id"].as_i64().unwrap());
+    let url = format!("/api/ai/projects/11/turns/{tid}");
+    for _ in 0..100 {
+        let (_, p) = r.call("GET", &url, None).await;
+        if p["text"].as_str().unwrap_or("").contains("second part") { break; }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    let (_, c) = r.call("POST", &format!("{url}/cancel"), Some(json!({}))).await;
+    assert_eq!(c["status"], "cancelled");
+    for _ in 0..100 {
+        if r.s.closed.load(Ordering::SeqCst) { break; }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    assert!(r.s.closed.load(Ordering::SeqCst), "Studio's connection stayed open");
+    let m = r.chat(cid).await;
+    let text = m[1]["content"].as_str().unwrap();
+    assert_eq!(m[1]["state"], "cancelled");
+    assert!(text.contains("```nd-output\n5\n```") && text.contains("second part"), "{text}");
+    tokio::time::sleep(Duration::from_millis(600)).await;
+    assert_eq!(chat_requests(&r).len(), 2);
+}
+
+#[tokio::test]
+async fn a_follow_up_that_would_not_fit_the_window_is_not_sent() {
+    let r = rig("turn_followup_budget", vec!["```nd-script\nprint(9);\n```"], 0).await;
+    let template = format!("You answer for the GM. {}\n\n{{{{EVIDENCE}}}}", "word ".repeat(7000));
+    let (_, v) = r.ask(json!({"window": 8192, "system_template": template})).await;
+    let fin = r.finished(v["turn_id"].as_i64().unwrap()).await;
+    assert_eq!(fin["status"], "done", "{fin}");
+    assert_eq!(chat_requests(&r).len(), 1);
+    assert!(fin["message"]["content"].as_str().unwrap().contains("context limit"));
+}
+
+#[tokio::test]
+async fn a_failing_follow_up_keeps_the_finished_answer() {
+    let r = rig("turn_followup_fail", vec![], 0).await;
+    r.s.queue.lock().unwrap().push_back((vec!["Maths:\n```nd-script\nprint(4);\n```\n".into()], 0));
+    let (_, v) = r.ask(json!({})).await;
+    let tid = v["turn_id"].as_i64().unwrap();
+    // the second request fails
+    for _ in 0..200 {
+        if !r.s.seen.lock().unwrap().is_empty() { break; }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    *r.s.fail.lock().unwrap() = 500;
+    let fin = r.finished(tid).await;
+    assert_eq!(fin["status"], "done", "{fin}");
+    assert!(fin["message"]["content"].as_str().unwrap().contains("```nd-output\n4\n```"));
+}
+
+async fn made_sources_of(r: &Rig) -> Vec<Value> {
+    let (_, v) = r.call("GET", "/api/ai/projects/11/sources", None).await;
+    v["sources"].as_array().unwrap().iter().filter(|s| s["kind"] == "made_file").cloned().collect()
+}
+
+#[tokio::test]
+async fn chat_files_join_the_sources_only_with_the_flag_or_the_box() {
+    let answer = "A:\n```nd-file md plain\nThe Zindel vault is empty.\n```\nB:\n```nd-file md +source flagged\nThe Quorbit vault is full.\n```\n";
+    let r = rig("turn_addsrc", vec![answer], 0).await;
+    let (_, v) = r.ask(json!({"script_followup": false})).await;
+    let fin = r.finished(v["turn_id"].as_i64().unwrap()).await;
+    let text = fin["message"]["content"].as_str().unwrap();
+    // only the flagged file is in the project, the chip line says so; the "+source" word is not part of the name
+    let ms = made_sources_of(&r).await;
+    assert_eq!(ms.len(), 1, "{ms:?}");
+    assert_eq!(ms[0]["title"], "flagged.md");
+    assert!(text.contains("|flagged.md|md|") && text.contains("|1]]"), "{text}");
+    assert_eq!(text.matches("|1]]").count(), 1);
+    // the box ticked: every file of the turn is added
+    let (_, v) = r.ask(json!({"script_followup": false, "add_files_to_sources": true})).await;
+    r.finished(v["turn_id"].as_i64().unwrap()).await;
+    assert_eq!(made_sources_of(&r).await.len(), 3, "the flagged file of turn one and both files of turn two");
 }

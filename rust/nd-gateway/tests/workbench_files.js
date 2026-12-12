@@ -60,3 +60,21 @@ test("the chat's Markdown folds script blocks and keeps other code blocks", () =
   assert.match(h, /<details class="wb-script" open><summary>Script output<\/summary><pre><code>42/);
   assert.match(h, /<pre><code>plain code<\/code><\/pre>/);
 });
+
+test("the chip has an Add to project / In project toggle and the file line carries the state", () => {
+  const off = f.chip(11, { id: 5, name: "a.md", format: "md", size: 3 });
+  assert.match(off, /class="wb-file-btn wb-file-src" data-wb-src="0" data-pid="11" data-fid="5" aria-pressed="false">Add to project</);
+  const on = f.fileLine(11, "[[file:5|a.md|md|3|1]]");
+  assert.match(on, /data-wb-src="1"[^>]*aria-pressed="true">In project ✓</);
+  assert.match(f.fileLine(11, "[[file:5|a.md|md|3]]"), /Add to project/);
+  assert.doesNotMatch(f.chip(11, { id: 6, name: "z.zip", format: "zip", size: 3 }), /wb-file-src/);
+  assert.match(f.chip(11, { id: 7, name: "a.md", format: "md", size: 1, source_error: "policy <x>" }), /Not added to the project: policy &lt;x&gt;/);
+});
+
+test("the toggle posts to source or unsource", async () => {
+  const calls = [];
+  const fake = (url, o) => { calls.push([url, o.method]); return Promise.resolve({ ok: true, json: () => Promise.resolve({}) }); };
+  await f.toggleSource(11, 5, false, fake);
+  await f.toggleSource(11, 5, true, fake);
+  assert.deepEqual(calls, [["/api/ai/projects/11/files/5/source", "POST"], ["/api/ai/projects/11/files/5/unsource", "POST"]]);
+});

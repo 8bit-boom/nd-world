@@ -26,6 +26,9 @@ const ROW_EVERY: Duration = Duration::from_millis(400);
 const CHAT_EVERY: Duration = Duration::from_secs(3);
 const HISTORY: usize = 14;
 const CHAT_MAX: usize = 600_000;
+/// at most this many follow-up requests per turn (scripts of the answer, then of the first follow-up)
+const FOLLOWUPS: usize = 2;
+const FOLLOWUP: &str = "The server ran your nd-script blocks. Their output is below. Continue your answer using these results: state the numbers or tables the GM needs, do not repeat what you already wrote, and write another nd-script only if one more calculation is really needed.";
 const EVIDENCE_MARK: &str = "{{EVIDENCE}}";
 const THINKING: &str = "\n\nYou are in the THINKING phase: do not answer yet. Write your working notes for yourself, in short numbered points: (1) what exactly the question needs; (2) the relevant facts the evidence gives, with their [labels]; (3) what the evidence does NOT cover (unknowns, gaps); (4) contradictions, traps or things that must stay GM-only; (5) a plan for the answer (its parts, in order). Be specific. Do not write the answer itself.";
 const REVIEW: &str = "Review the working notes above against the evidence once more: correct anything the evidence does not support, add facts or risks you missed, and tighten the plan. Reply with the corrected working notes only.";
@@ -85,6 +88,10 @@ struct Req {
     deep: bool,
     window: i64,
     template: String,
+    /// files made by `nd-file` blocks of this turn also become project sources (the "Add new files to the project's sources" box)
+    add_files: bool,
+    /// a finished answer that ran `nd-script` blocks gets a follow-up pass with their output (default on)
+    script_followup: bool,
 }
 
 // ── small ports of the page's own helpers (workbench-budget.js, workbench-chat.js) ─────────────────────────────────
@@ -380,6 +387,28 @@ async fn run_turn(cfg: Config, wid: i64, pid: i64, tid: i64, cid: i64, req: Req)
     }
 }
 
+/// One streamed model request, its tokens appended to the turn's text as they arrive. Ok(the error text of the stream, empty when it finished); Err("gone") when
+/// the turn was cancelled meanwhile, Err(NO_MODEL) with no model set up.
+async fn stream_answer(cfg: &Config, db: &Db, body: Map<String, Value>, p: &mut Progress) -> Result<String, String> {
+    let mut rx = crate::ai::turn_stream(cfg, &db.c(), &body).ok_or_else(|| NO_MODEL.to_string())?;
+    let mut error = String::new();
+    loop {
+        let line = match tokio::time::timeout(Duration::from_secs(5), rx.recv()).await {
+            Ok(Some(l)) => l,
+            Ok(None) => break,
+            Err(_) => { p.dirty = true; if !p.flush(&db.c(), false) { return Err("gone".into()); } continue; }
+        };
+        match parse_event(&line) {
+            Ev::Token(t) => { p.text.push_str(&t); p.dirty = true; }
+            Ev::Note(n) => { p.note = n; p.dirty = true; }
+            Ev::Error(e) => error = e,
+            Ev::Other => {}
+        }
+        if !p.flush(&db.c(), false) { return Err("gone".into()); }
+    }
+    Ok(error)
+}
+
 /// Everything between the question and the finished answer (`ask()` of workbench-chat.js, moved here). Err("gone") when the turn was cancelled meanwhile.
 async fn turn_body(cfg: &Config, db: &Db, wid: i64, pid: i64, req: &Req, p: &mut Progress) -> Result<(), String> {
     let sync = |p: &mut Progress, force: bool| -> Result<(), String> { if p.flush(&db.c(), force) { Ok(()) } else { Err("gone".into()) } };
@@ -498,30 +527,51 @@ async fn turn_body(cfg: &Config, db: &Db, wid: i64, pid: i64, req: &Req, p: &mut
     sync(p, true)?;
     // the answer, streamed: written into the turn as it arrives
     let body = body_for(&history, &system, req.level != "off", &req.level, req.preserve);
-    let mut rx = crate::ai::turn_stream(cfg, &db.c(), &body).ok_or_else(|| NO_MODEL.to_string())?;
-    let mut error = String::new();
-    loop {
-        let line = match tokio::time::timeout(Duration::from_secs(5), rx.recv()).await {
-            Ok(Some(l)) => l,
-            Ok(None) => break,
-            Err(_) => { p.dirty = true; sync(p, false)?; continue; }
-        };
-        match parse_event(&line) {
-            Ev::Token(t) => { p.text.push_str(&t); p.dirty = true; }
-            Ev::Note(n) => { p.note = n; p.dirty = true; }
-            Ev::Error(e) => error = e,
-            Ev::Other => {}
-        }
-        sync(p, false)?;
-    }
-    if error.is_empty() && p.text.contains("```nd-") {
-        // `nd-file` blocks become files in Reports, `nd-script` blocks are run and their output is added below them; the saved answer carries the result
+    let mut error = stream_answer(cfg, db, body, p).await?;
+    // `nd-file` blocks become files in Reports, `nd-script` blocks are run and their output is added below them; the saved answer carries the result.
+    // When scripts ran, the model gets their output in a follow-up request of the same turn (at most FOLLOWUPS times) and its continued answer is appended.
+    let mut seg = 0usize; // where the part of p.text written by the latest request starts
+    let mut raw = p.text.clone();
+    let mut convo = history.clone();
+    let mut round = 0usize;
+    while error.is_empty() && raw.contains("```nd-") {
         p.note = "Making files and running scripts…".into();
         sync(p, true)?;
-        let applied = super::tools::apply_directives(cfg, &db.c(), wid, pid, &p.text, "chat", p.tid);
-        p.text = applied.text;
+        let applied = super::tools::apply_directives(cfg, &db.c(), wid, pid, &raw, "chat", p.tid, req.add_files);
+        p.text.truncate(seg);
+        p.text.push_str(&applied.text);
         p.dirty = true;
         sync(p, true)?;
+        if !req.script_followup || applied.outputs.is_empty() || round >= FOLLOWUPS {
+            break;
+        }
+        convo.push(json!({"role": "assistant", "content": raw}));
+        convo.push(json!({"role": "user", "content": format!("{FOLLOWUP}\n\n{}", applied.outputs.join("\n\n"))}));
+        // the context budget: a follow-up that would not fit the window is not asked for (the answer so far stands, with its outputs)
+        if pl.dynamic && estimate(&system) + convo.iter().map(|m| estimate(m.get("content").and_then(Value::as_str).unwrap_or(""))).sum::<i64>() > pl.window * 85 / 100 {
+            p.text.push_str("\n\n[The script results were not sent back to the model: the conversation is near the model's context limit.]");
+            p.dirty = true;
+            break;
+        }
+        round += 1;
+        p.note = if round == 1 { "Reading the script results…".into() } else { format!("Reading the script results (round {round})…") };
+        p.phase = "writing".into();
+        p.text.push_str("\n\n");
+        seg = p.text.len();
+        sync(p, true)?;
+        let more = body_for(&convo, &system, req.level != "off", &req.level, req.preserve);
+        match stream_answer(cfg, db, more, p).await {
+            Ok(e) if e.is_empty() => {}
+            // the answer is complete without the follow-up: say so and keep it, do not fail the turn
+            Ok(e) | Err(e) if e != "gone" => {
+                p.text.push_str(&format!("\n\n[The follow-up after the script results failed: {}]", clean(&e, 200)));
+                p.dirty = true;
+                break;
+            }
+            Ok(_) | Err(_) => return Err("gone".into()),
+        }
+        raw = p.text[seg..].to_string();
+        error = String::new();
     }
     if error.is_empty() { Ok(()) } else { Err(error) }
 }
@@ -615,7 +665,7 @@ pub(super) fn start(cfg: &Config, db: &Connection, wid: i64, pid: i64, input: &M
             }
         };
         let _ = db.execute("UPDATE ai_chat_turns SET chat_id=?1 WHERE id=?2", params![cid, tid]);
-        let req = Req { messages: history, question: text.clone(), level: level.clone(), tier, native: flag("native"), extra_passes: flag("extra_passes"), preserve: flag("preserve"), deep: flag("deep"), window, template };
+        let req = Req { messages: history, question: text.clone(), level: level.clone(), tier, native: flag("native"), extra_passes: flag("extra_passes"), preserve: flag("preserve"), deep: flag("deep"), window, template, add_files: flag("add_files_to_sources") || flag("add_to_project"), script_followup: input.get("script_followup").and_then(Value::as_bool).unwrap_or(true) };
         Ok((tid, cid, req))
     })();
     match made {

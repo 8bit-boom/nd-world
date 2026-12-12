@@ -330,7 +330,7 @@
       client_key: "t" + Date.now().toString(36) + Math.random().toString(36).slice(2, 10),
       chat_id: chatId || undefined, text: regen ? undefined : text, regenerate: regen, attachments: atts.length ? atts : undefined,
       think: wbThink(), tier, native: typeof _wbNative !== "undefined" && !!_wbNative, extra_passes: typeof wbExtraPasses === "function" && wbExtraPasses(),
-      preserve: wbPreserve(), deep: !!($("wb-deep") && $("wb-deep").checked), window: await windowTokens(), system_template: systemPrompt(null),
+      preserve: wbPreserve(), deep: !!($("wb-deep") && $("wb-deep").checked), add_files_to_sources: !!($("wb-add-files") && $("wb-add-files").checked), window: await windowTokens(), system_template: systemPrompt(null),
     };
     // submitted (again, with the same key, when the connection drops: the server starts it only once)
     let r = null;

@@ -26,6 +26,7 @@
       <label class="wb-think-keep" id="wb-think-keep" title="Keep the earlier turns' reasoning in the conversation (the Qwen template's preserve_thinking)"><input type="checkbox" id="wb-preserve"> Preserve thinking</label>
       <label class="wb-think-keep" id="wb-extra-passes-wrap" style="display:none" title="This model has its own Effort, so one request is enough. Tick to also write working notes first (2–3 requests per question)."><input type="checkbox" id="wb-extra-passes"> Extra thinking passes</label>
       <label class="wb-think-keep" title="When the sources are bigger than the model's window, read them in several rounds: each round is condensed to cited facts and only those go into the answer. Slower (one extra request per round), reads far more."><input type="checkbox" id="wb-deep"> Deep read</label>
+      <label class="wb-think-keep" title="Files the assistant makes in a chat are also added to this project's sources, so later answers can search them. You can still add or remove one on its chip."><input type="checkbox" id="wb-add-files"> Add new files to the project's sources</label>
       <span class="wb-think-hint" id="wb-think-hint"></span>
     </div>
 {% include "workbench/_panels.html" %}

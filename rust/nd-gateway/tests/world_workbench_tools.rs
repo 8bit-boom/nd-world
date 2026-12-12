@@ -356,6 +356,58 @@ async fn made_file_sources_honour_the_policy_stay_gm_only_and_out_of_player_prev
     assert!(!json!({"m": pv["matches"], "c": pv["citations"]}).to_string().contains("Vexmoor"), "player preview must not carry a made file: {pv}");
 }
 
+#[tokio::test]
+async fn add_to_project_at_creation_on_the_route_and_the_tool() {
+    let r = rig("addflag").await;
+    // default off
+    let f = r.make(json!({"name": "plain", "format": "md", "content": "Nothing special"})).await;
+    assert_eq!(f["in_project"], json!(false));
+    assert!(made_sources(&r.call("GET", "/api/ai/projects/11/sources", None).await.1).is_empty());
+    // POST .../files
+    let g = r.make(json!({"name": "Vault", "format": "md", "content": "The Zindel vault holds cobalt.", "add_to_project": true})).await;
+    assert_eq!((g["in_project"].clone(), g.get("source_error").cloned()), (json!(true), None), "{g}");
+    // the tool route
+    let (_, t) = r.call("POST", "/api/ai/projects/11/tools/create_file/run", Some(json!({"name": "T", "format": "txt", "content": "Frostmere tolls", "add_to_project": true}))).await;
+    assert_eq!(t["file"]["in_project"], json!(true), "{t}");
+    let (_, v) = r.call("GET", "/api/ai/projects/11/sources", None).await;
+    assert_eq!(made_sources(&v).len(), 2);
+    assert!(evidence(&r, "Zindel cobalt").await["matches"].to_string().contains("Zindel"));
+    // the chip's toggle: take it out, the file stays, put it back
+    let (s, v) = r.call("POST", &format!("/api/ai/projects/11/files/{}/unsource", g["id"]), None).await;
+    assert_eq!(s, StatusCode::OK);
+    assert_eq!(made_sources(&v).len(), 1);
+    let (_, listed) = r.call("GET", "/api/ai/projects/11/files", None).await;
+    let row = listed["files"].as_array().unwrap().iter().find(|x| x["id"] == g["id"]).unwrap();
+    assert_eq!(row["in_project"], json!(false));
+    let (s, _) = r.call("POST", &format!("/api/ai/projects/11/files/{}/unsource", 99999), None).await;
+    assert_eq!(s, StatusCode::NOT_FOUND);
+    as_source(&r, &g).await;
+    // a revision made with the flag refreshes the same source (one source, new text)
+    let h = r.make(json!({"name": "Vault", "format": "md", "content": "The Zindel vault now holds mercury.", "replaces": g["id"], "add_to_project": true})).await;
+    assert_eq!(h["in_project"], json!(true));
+    let (_, v) = r.call("GET", "/api/ai/projects/11/sources", None).await;
+    let vault: Vec<Value> = made_sources(&v).into_iter().filter(|s| s["title"] == "Vault.md").collect();
+    assert_eq!(vault.len(), 1);
+    assert!(vault[0]["full_text"].as_str().unwrap().contains("mercury"));
+    // the list says which files are in the project
+    let (_, listed) = r.call("GET", "/api/ai/projects/11/files", None).await;
+    assert_eq!(listed["files"].as_array().unwrap().iter().filter(|x| x["in_project"] == json!(true)).count(), 3 - 1 /* plain is out, old Vault revision follows its source */ );
+}
+
+#[tokio::test]
+async fn a_refused_source_keeps_the_file_and_says_why() {
+    let r = rig("addrefuse").await;
+    let db = rusqlite::Connection::open(&r.t.cfg.db_path).unwrap();
+    db.execute("UPDATE ai_projects SET instructions_json=?1 WHERE id=11", [json!({"source_policy": "world_only"}).to_string()]).unwrap();
+    let f = r.make(json!({"name": "kept", "format": "md", "content": "Still here", "add_to_project": true})).await;
+    assert_eq!(f["in_project"], json!(false));
+    assert!(f["source_error"].as_str().unwrap().contains("source policy"), "{f}");
+    assert_eq!(r.download(&f).await, b"Still here");
+    // a zip has no text: the file is made, the reason is reported
+    let z = r.make(json!({"name": "pack", "format": "zip", "entries": [{"name": "a.txt", "content": "x"}], "add_to_project": true})).await;
+    assert!(z["source_error"].as_str().is_some() && z["in_project"] == json!(false), "{z}");
+}
+
 /// A mock Studio that answers each model request with the next scripted reply.
 async fn mock(replies: Vec<String>) -> (String, Arc<Mutex<Vec<Value>>>) {
     let queue = Arc::new(Mutex::new(std::collections::VecDeque::from(replies)));
@@ -418,4 +470,26 @@ async fn the_agent_computes_writes_and_reads_a_file_and_logs_every_step() {
     let first = seen.lock().unwrap()[0].to_string();
     assert!(first.contains("create_file") && first.contains("run_script"));
     assert!(seen.lock().unwrap()[1].to_string().contains("42"));
+}
+
+#[tokio::test]
+async fn the_agent_can_add_its_file_to_the_sources() {
+    let r = rig("agentsrc").await;
+    let (url, _seen) = mock(vec![
+        json!({"action": "create_file", "args": {"name": "kept", "format": "md", "content": "The Ormwick ferry runs at dawn.", "add_to_project": true}}).to_string(),
+        json!({"action": "create_file", "args": {"name": "loose", "format": "md", "content": "Not a source."}}).to_string(),
+        json!({"action": "finish", "args": {"answer": "done"}}).to_string(),
+    ]).await;
+    common::point_ai_at(&r.t, &url);
+    let (_, v) = r.call("POST", "/api/ai/projects/11/agent", Some(json!({"goal": "write", "max_steps": 5}))).await;
+    let jid = v["job_id"].as_i64().or_else(|| v["job"]["id"].as_i64()).unwrap();
+    for _ in 0..200 {
+        let (_, jobs) = r.call("GET", "/api/ai/projects/11/jobs", None).await;
+        if jobs["jobs"].as_array().and_then(|a| a.iter().find(|j| j["id"] == jid)).is_some_and(|j| j["status"] != "running") { break; }
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    }
+    let (_, v) = r.call("GET", "/api/ai/projects/11/sources", None).await;
+    let ms = made_sources(&v);
+    assert_eq!(ms.len(), 1);
+    assert_eq!(ms[0]["title"], "kept.md");
 }

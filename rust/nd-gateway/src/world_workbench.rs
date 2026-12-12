@@ -68,6 +68,7 @@ enum Route {
     FileGet(i64, i64, bool),
     FileDelete(i64, i64),
     FileUseAsSource(i64, i64),
+    FileNotSource(i64, i64),
     Refresh(i64),
     RunTool(i64, String),
     Plan(i64),
@@ -115,6 +116,7 @@ fn parse_route(method: &Method, path: &str) -> Option<Route> {
         ("GET", [pid, "files", fid, "view"]) => Some(Route::FileGet(num(pid)?, num(fid)?, true)),
         ("POST", [pid, "files", fid, "delete"]) => Some(Route::FileDelete(num(pid)?, num(fid)?)),
         ("POST", [pid, "files", fid, "source"]) => Some(Route::FileUseAsSource(num(pid)?, num(fid)?)),
+        ("POST", [pid, "files", fid, "unsource"]) => Some(Route::FileNotSource(num(pid)?, num(fid)?)),
         ("POST", [pid, "plan"]) => Some(Route::Plan(num(pid)?)),
         ("POST", [pid, "plan", "execute"]) => Some(Route::ExecutePlan(num(pid)?)),
         ("GET", [pid, "schedule"]) => Some(Route::Schedule(num(pid)?)),
@@ -2362,6 +2364,15 @@ fn blocking(
                 Ok(()) => reply(StatusCode::OK, &list_sources(&db, wid, pid)),
                 Err((code, msg)) => detail(code, &msg),
             }
+        }
+        Route::FileNotSource(pid, fid) => {
+            if !project_exists(&db, wid, pid) {
+                return detail(StatusCode::NOT_FOUND, "No such project in this world");
+            }
+            if !files::remove_as_source(&db, wid, pid, fid) {
+                return detail(StatusCode::NOT_FOUND, "No such file in this project");
+            }
+            reply(StatusCode::OK, &list_sources(&db, wid, pid))
         }
         Route::DeleteArtifact(pid, aid) => {
             if !project_exists(&db, wid, pid) {

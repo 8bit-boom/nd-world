@@ -130,3 +130,5 @@ a.wb-cite[href]:hover{background:var(--bg3)}
 .wb-script{margin:.4rem 0;border:1px solid var(--border);border-radius:6px;padding:.2rem .5rem}
 .wb-script>summary{cursor:pointer;font-size:.8rem;color:var(--text-dim)}
 .wb-script pre{margin:.3rem 0;overflow-x:auto;max-width:100%;white-space:pre-wrap;overflow-wrap:anywhere}
+
+.wb-file-src{cursor:pointer;font:inherit}.wb-file-src[data-wb-src="1"]{border-color:var(--accent,var(--text-dim))}.wb-file-warn{color:var(--warn,#e8a33d)}

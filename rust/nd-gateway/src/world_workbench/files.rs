@@ -181,7 +181,39 @@ pub fn create_file(cfg: &Config, db: &Connection, wid: i64, pid: i64, spec: &Val
         }
         _ => unreachable!(),
     };
-    store(cfg, db, wid, pid, &name, &format, bytes, source, job_id, spec.get("replaces").and_then(Value::as_i64).unwrap_or(0), &title)
+    let mut f = store(cfg, db, wid, pid, &name, &format, bytes, source, job_id, spec.get("replaces").and_then(Value::as_i64).unwrap_or(0), &title)?;
+    // add_to_project: the file's text joins the project's sources in the same step. A refusal keeps the file and says why.
+    if wants_source(spec) {
+        let fid = f["id"].as_i64().unwrap_or(0);
+        if let Err((_, why)) = use_as_source(db, wid, pid, fid) {
+            f["source_error"] = json!(why);
+        }
+    }
+    mark_in_project(db, wid, pid, &mut f);
+    Ok(f)
+}
+
+/// `add_to_project` (or `add_to_sources`, `use_as_source`): true / "true" / "yes" / "source" / 1.
+pub fn wants_source(spec: &Value) -> bool {
+    ["add_to_project", "add_to_sources", "use_as_source", "source_flag"].iter().filter_map(|k| spec.get(*k)).any(|v| match v {
+        Value::Bool(b) => *b,
+        Value::Number(n) => n.as_i64() == Some(1),
+        Value::String(s) => matches!(s.trim().to_lowercase().as_str(), "true" | "yes" | "1" | "source" | "+source"),
+        _ => false,
+    })
+}
+
+/// Whether the file is now one of the project's sources (`in_project`), for the chip.
+fn mark_in_project(db: &Connection, wid: i64, pid: i64, f: &mut Value) {
+    let fid = f["id"].as_i64().unwrap_or(0);
+    f["in_project"] = json!(source_of_file(db, wid, pid, fid).is_some());
+}
+
+/// Take the file out of the project's sources again (the file stays).
+pub fn remove_as_source(db: &Connection, wid: i64, pid: i64, fid: i64) -> bool {
+    let known: bool = db.query_row("SELECT 1 FROM ai_made_files WHERE id=?1 AND world_id=?2 AND project_id=?3", params![fid, wid, pid], |_| Ok(())).is_ok();
+    if known { drop_source(db, wid, pid, fid); }
+    known
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -314,6 +346,7 @@ pub fn list(db: &Connection, wid: i64, pid: i64) -> Value {
             Ok(v)
         }) {
             out = rows.flatten().collect();
+            for v in out.iter_mut() { mark_in_project(db, wid, pid, v); }
         }
     }
     json!({"ok": true, "files": out})
@@ -321,6 +354,13 @@ pub fn list(db: &Connection, wid: i64, pid: i64) -> Value {
 
 /// The file entry of a `file` artifact (for the Reports list), by artifact id.
 pub fn for_artifact(db: &Connection, pid: i64, aid: i64) -> Option<Value> {
+    let mut v = for_artifact_row(db, pid, aid)?;
+    let wid: i64 = db.query_row("SELECT world_id FROM ai_made_files WHERE id=?1", params![v["id"].as_i64().unwrap_or(0)], |r| r.get(0)).unwrap_or(0);
+    mark_in_project(db, wid, pid, &mut v);
+    Some(v)
+}
+
+fn for_artifact_row(db: &Connection, pid: i64, aid: i64) -> Option<Value> {
     db.query_row("SELECT id,artifact_id,name,format,size,replaces_id,created_at FROM ai_made_files WHERE project_id=?1 AND artifact_id=?2", params![pid, aid],
         |r| Ok(file_json(pid, r.get(0)?, r.get(1)?, &r.get::<_, String>(2)?, &r.get::<_, String>(3)?, r.get(4)?, r.get(5)?, r.get(6)?))).optional().ok().flatten()
 }

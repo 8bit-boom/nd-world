@@ -21,10 +21,10 @@ pub fn definitions() -> Vec<Value> {
 }
 
 /// How the agent is told about the tools (added to its system prompt).
-pub const AGENT_TEXT: &str = "Work tools (they never change the world): create_file {name, format: md|txt|csv|json|html|pdf|docx|xlsx|zip, title, content (Markdown for md/html/pdf/docx; CSV text for csv), rows (array of arrays, for csv/xlsx), sheets [{name, rows}] (xlsx), data (json), include [names or ids of earlier files] + entries [{name, content}] (zip), replaces (id of a file you revise)}; run_script {code, data, evidence_query, seed} runs a sandboxed Rhai script (no files or network; DATA and EVIDENCE are readable; print() output and the last value come back); roll_dice {notation, times, seed, target}; read_file {id | name | project_file_id | artifact_id, offset}; list_artifacts {}. Compute with run_script or roll_dice instead of guessing numbers; read a file before you revise it, then create_file with replaces.";
+pub const AGENT_TEXT: &str = "Work tools (they never change the world): create_file {name, format: md|txt|csv|json|html|pdf|docx|xlsx|zip, title, content (Markdown for md/html/pdf/docx; CSV text for csv), rows (array of arrays, for csv/xlsx), sheets [{name, rows}] (xlsx), data (json), include [names or ids of earlier files] + entries [{name, content}] (zip), replaces (id of a file you revise), add_to_project (true: also add its text to the project's sources; default false)}; run_script {code, data, evidence_query, seed} runs a sandboxed Rhai script (no files or network; DATA and EVIDENCE are readable; print() output and the last value come back); roll_dice {notation, times, seed, target}; read_file {id | name | project_file_id | artifact_id, offset}; list_artifacts {}. Compute with run_script or roll_dice instead of guessing numbers; read a file before you revise it, then create_file with replaces.";
 
 /// How the chat is told about the fenced blocks (added to its system prompt).
-pub const CHAT_TEXT: &str = "\n\nFILES AND CALCULATIONS. When the GM asks for a file (a handout, PDF, Word or Excel document, CSV, a zip), write it as a fenced block and the server turns it into a download: ```nd-file pdf Goblin camp handout\\n<the file content>\\n``` where the first word after nd-file is the format (md, txt, csv, json, html, pdf, docx, xlsx, zip) and the rest is the file name. pdf, docx, html and md content is Markdown (headings, lists, tables, bold). csv and xlsx content is CSV text (the first row is the header). json content is the JSON. A zip's content is JSON {\"include\":[\"earlier file name\"],\"entries\":[{\"name\":\"a.txt\",\"content\":\"...\"}]}. Write the whole file inside the block, then say in one line what it contains. For maths, odds, dice and generated tables, write a ```nd-script block (Rhai: let x = 2 + 3; print(x); d(20); roll(\"4d6kh3\").total; choose([..]); md_table([[\"a\",\"b\"],[1,2]]); DATA and EVIDENCE are readable) and the server runs it and shows the output below it; do not guess a number you can compute. Never put GM-only secrets in a file unless the GM asked: files are for the GM only.";
+pub const CHAT_TEXT: &str = "\n\nFILES AND CALCULATIONS. When the GM asks for a file (a handout, PDF, Word or Excel document, CSV, a zip), write it as a fenced block and the server turns it into a download: ```nd-file pdf Goblin camp handout\\n<the file content>\\n``` where the first word after nd-file is the format (md, txt, csv, json, html, pdf, docx, xlsx, zip) and the rest is the file name (add +source after the format, e.g. ```nd-file md +source Harbor notes, only when the GM asked for the file to be added to the project's sources). pdf, docx, html and md content is Markdown (headings, lists, tables, bold). csv and xlsx content is CSV text (the first row is the header). json content is the JSON. A zip's content is JSON {\"include\":[\"earlier file name\"],\"entries\":[{\"name\":\"a.txt\",\"content\":\"...\"}]}. Write the whole file inside the block, then say in one line what it contains. For maths, odds, dice and generated tables, write a ```nd-script block (Rhai: let x = 2 + 3; print(x); d(20); roll(\"4d6kh3\").total; choose([..]); md_table([[\"a\",\"b\"],[1,2]]); DATA and EVIDENCE are readable) and the server runs it and shows the output below it; do not guess a number you can compute. Never put GM-only secrets in a file unless the GM asked: files are for the GM only.";
 
 fn evidence_texts(db: &Connection, wid: i64, pid: i64, input: &Value) -> Vec<String> {
     let q = input.get("evidence_query").and_then(Value::as_str).unwrap_or("").trim();
@@ -77,17 +77,23 @@ pub struct Applied {
     pub text: String,
     pub files: Vec<Value>,
     pub scripts: usize,
+    /// what each script printed, with its code, for the model's follow-up request
+    pub outputs: Vec<String>,
 }
 
 fn spec_from_block(info: &str, body: &str) -> Value {
     let mut it = info.split_whitespace();
     it.next(); // nd-file
     let format = it.next().unwrap_or("").to_lowercase();
-    let name: String = it.collect::<Vec<_>>().join(" ");
+    let rest: Vec<&str> = it.collect();
+    // `+source` (anywhere after the format) adds the file to the project's sources; a model that leaves it out loses nothing
+    let flag = rest.iter().any(|w| w.eq_ignore_ascii_case("+source"));
+    let name: String = rest.into_iter().filter(|w| !w.eq_ignore_ascii_case("+source")).collect::<Vec<_>>().join(" ");
     let mut spec = json!({"format": format, "name": name});
+    if flag { spec["add_to_project"] = json!(true); }
     if let Ok(Value::Object(o)) = serde_json::from_str::<Value>(body.trim()) {
         if format == "zip" || format.is_empty() || o.contains_key("content") && o.contains_key("format") {
-            for (k, v) in o { spec[k] = v; }
+            for (k, v) in o { if k != "add_to_project" || !flag { spec[k] = v; } }
             return spec;
         }
     }
@@ -98,12 +104,14 @@ fn spec_from_block(info: &str, body: &str) -> Value {
 
 /// Run the `nd-file` and `nd-script` fenced blocks of a finished answer. A file block becomes `[[file:ID|name|format|size]]`; a script block stays and gets an
 /// `nd-output` block after it. A block that was never closed (the answer was cut off) is left as written. At most 6 files and 6 scripts per answer.
-pub fn apply_directives(cfg: &Config, db: &Connection, wid: i64, pid: i64, text: &str, source: &str, job_id: i64) -> Applied {
+/// `add_default`: the GM ticked "Add new files to the project's sources", so every file of this answer is added unless the block already decides.
+pub fn apply_directives(cfg: &Config, db: &Connection, wid: i64, pid: i64, text: &str, source: &str, job_id: i64, add_default: bool) -> Applied {
     if !text.contains("```nd-") {
-        return Applied { text: text.to_string(), files: vec![], scripts: 0 };
+        return Applied { text: text.to_string(), files: vec![], scripts: 0, outputs: vec![] };
     }
     let lines: Vec<&str> = text.split('\n').collect();
     let (mut out, mut made, mut scripts) = (Vec::<String>::new(), Vec::<Value>::new(), 0usize);
+    let mut outputs: Vec<String> = Vec::new();
     let mut i = 0;
     while i < lines.len() {
         let l = lines[i];
@@ -125,10 +133,12 @@ pub fn apply_directives(cfg: &Config, db: &Connection, wid: i64, pid: i64, text:
             if made.len() >= 6 {
                 out.push("[file skipped: at most 6 files per answer]".into());
             } else {
-                let spec = spec_from_block(info, &body);
+                let mut spec = spec_from_block(info, &body);
+                if add_default && spec.get("add_to_project").is_none() { spec["add_to_project"] = json!(true); }
                 match files::create_file(cfg, db, wid, pid, &spec, source, job_id) {
                     Ok(f) => {
-                        out.push(format!("[[file:{}|{}|{}|{}]]", f["id"], f["name"].as_str().unwrap_or("").replace(['|', ']'], " "), f["format"].as_str().unwrap_or(""), f["size"]));
+                        out.push(format!("[[file:{}|{}|{}|{}{}]]", f["id"], f["name"].as_str().unwrap_or("").replace(['|', ']'], " "), f["format"].as_str().unwrap_or(""), f["size"], if f["in_project"] == json!(true) { "|1" } else { "" }));
+                        if let Some(why) = f["source_error"].as_str() { out.push(format!("[not added to the project's sources: {why}]")); }
                         made.push(f);
                     }
                     Err(e) => out.push(format!("[file not made: {e}]")),
@@ -142,6 +152,7 @@ pub fn apply_directives(cfg: &Config, db: &Connection, wid: i64, pid: i64, text:
                 let mut o = r.output.clone();
                 if r.ok { if !r.value.is_null() { o.push_str(&format!("=> {}\n", r.value)); } } else { o.push_str(&format!("Error: {}\n", r.error)); }
                 if o.trim().is_empty() { o = "(no output)\n".into(); }
+                outputs.push(format!("Script {scripts}:\n{}\nOutput:\n{}", clean(&body, 1500), clean(&o, 4000)));
                 out.push("```nd-output".into());
                 out.push(o.trim_end().to_string());
                 out.push("```".into());
@@ -149,7 +160,7 @@ pub fn apply_directives(cfg: &Config, db: &Connection, wid: i64, pid: i64, text:
         }
         i = end + 1;
     }
-    Applied { text: out.join("\n"), files: made, scripts }
+    Applied { text: out.join("\n"), files: made, scripts, outputs }
 }
 
 #[cfg(test)]
@@ -177,7 +188,7 @@ mod tests {
     fn the_chat_blocks_become_files_and_script_output() {
         let (_d, cfg, db) = rig();
         let text = "Here you go.\n\n```nd-file pdf Goblin camp\n# Camp\n\nTen goblins.\n```\n\nAnd the maths:\n```nd-script\nlet a = 6 * 7;\nprint(a);\na + 1\n```\nDone.\n```nd-file csv loot\nitem,gp\nsword,15\n```\n```nd-file md cut off\nnever closed";
-        let a = apply_directives(&cfg, &db, 1, 11, text, "chat", 0);
+        let a = apply_directives(&cfg, &db, 1, 11, text, "chat", 0, false);
         assert_eq!(a.files.len(), 2, "{}", a.text);
         assert!(a.text.contains("[[file:1|Goblin camp.pdf|pdf|") && a.text.contains("[[file:2|loot.csv|csv|"), "{}", a.text);
         assert!(a.text.contains("```nd-output\n42\n=> 43\n```"), "{}", a.text);
@@ -186,9 +197,9 @@ mod tests {
         let n: i64 = db.query_row("SELECT COUNT(*) FROM ai_project_artifacts WHERE kind='file'", [], |r| r.get(0)).unwrap();
         assert_eq!(n, 2);
         // a bad block says why instead of failing the answer
-        let b = apply_directives(&cfg, &db, 1, 11, "```nd-file exe x\nhi\n```", "chat", 0);
+        let b = apply_directives(&cfg, &db, 1, 11, "```nd-file exe x\nhi\n```", "chat", 0, false);
         assert!(b.files.is_empty() && b.text.starts_with("[file not made: Unknown format"), "{}", b.text);
         // text without directives is returned untouched
-        assert_eq!(apply_directives(&cfg, &db, 1, 11, "plain", "chat", 0).text, "plain");
+        assert_eq!(apply_directives(&cfg, &db, 1, 11, "plain", "chat", 0, false).text, "plain");
     }
 }

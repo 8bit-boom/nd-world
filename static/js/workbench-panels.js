@@ -391,7 +391,7 @@ async function wbThinkInit(project) {
   wbThinkDraw();
   try { const c = document.getElementById('wb-preserve'); if (c) c.checked = localStorage.getItem('wb_preserve:' + project.id) === '1'; } catch (e) { /* ok */ }
   if (window.wbInputMemory) {
-    [['deep', 'wb-deep'], ['extra_passes', 'wb-extra-passes']].forEach(([name, id]) => {
+    [['deep', 'wb-deep'], ['extra_passes', 'wb-extra-passes'], ['add_files', 'wb-add-files']].forEach(([name, id]) => {
       const el = document.getElementById(id);
       if (el) el.checked = window.wbInputMemory.readFlag(localStorage, name, project.id);
     });
@@ -402,8 +402,8 @@ async function wbThinkInit(project) {
 document.addEventListener('change', (e) => { if (e.target && e.target.id === 'wb-preserve') { try { localStorage.setItem('wb_preserve:' + (_wbProject ? _wbProject.id : ''), e.target.checked ? '1' : ''); } catch (x) { /* ok */ } } });
 document.addEventListener('change', (e) => {
   const id = e.target && e.target.id;
-  if ((id === 'wb-deep' || id === 'wb-extra-passes') && typeof _wbProject !== 'undefined' && _wbProject && window.wbInputMemory) {
-    window.wbInputMemory.saveFlag(localStorage, id === 'wb-deep' ? 'deep' : 'extra_passes', _wbProject.id, e.target.checked);
+  if ((id === 'wb-deep' || id === 'wb-extra-passes' || id === 'wb-add-files') && typeof _wbProject !== 'undefined' && _wbProject && window.wbInputMemory) {
+    window.wbInputMemory.saveFlag(localStorage, id === 'wb-deep' ? 'deep' : id === 'wb-add-files' ? 'add_files' : 'extra_passes', _wbProject.id, e.target.checked);
   }
 });
 document.addEventListener('click', (e) => { const b = e.target.closest && e.target.closest('#wb-think-seg [data-think]'); if (b) wbThinkSet(b.dataset.think, true); });
