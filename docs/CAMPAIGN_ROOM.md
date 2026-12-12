@@ -26,12 +26,55 @@ window of its own (an existing one is brought forward). `/campaign?c=<id>` opens
 * **Sections:** drag the ⠿ grip to reorder them, **A–Z** sorts one, ✏ renames.
 * **Compact windows** reopen where you left them (open set, position, size, folded), per campaign, in this browser.
 
+**Bigger windows.** Every entity or page window of the room has two buttons in its header (also in the viewer's bar beside the board):
+* **↗ Open in a new browser window** opens the thing's own page (`/entity/12`, `/quests/3`, a clip's file; a note has none) with `window.open` as a separate, sized browser
+  window, `noopener noreferrer`; the viewer and the windows here stay open. Allow pop-ups for the site if nothing appears.
+* **⤢ Full screen on this page** makes the window fill the whole viewport on the same page (a fixed overlay above the board; it works on a phone and needs no browser
+  Fullscreen API). Its header shows the title and a **⤡ Restore** button; `Esc` (or a double click on the header) restores it. The place the window had is kept and put back
+  (kept inside the screen if the browser was resized); the full-screen place is never saved as the window's normal position and size. The viewer can do the same
+  (the page in it stays loaded); `Esc` restores the full-screen viewer first, then a full-screen window, and only then closes the top window (compact layout) or hides the viewer.
+  The Cockpit's Campaign Room panel opens things as Cockpit windows, which already have their own maximise.
+  Code: `static/js/room-window.js` (pure, `tests/room_window.js`), `session-room.js`.
+
+# Campaign summary (✨, AI)
+
+**⋯ More → ✨ Campaign summary…** asks the AI to read everything pinned in the current campaign and write one note you can open like any other. Options: **detail level** (short,
+standard, detailed), an optional **focus or instructions** text, **include cached media text** (picture descriptions read by the Workbench, clip transcripts) yes/no, and the language
+(the app's usual AI language: the interface language chosen in the top bar; English when none). It runs **on the server**: close the page, lock the phone or restart the browser and
+it keeps going. The box under the header shows *X of N chunks*, the current step (reading part, merging round, writing, saving), the elapsed time, **Cancel**, and when it is done
+**Open the summary**. Reload or come back later: the box returns for a running job and for a finished or stopped one for a day (✕ hides it).
+
+**What is read:** the campaign's pins, by the room's sections: entities (summary, body, notes, tags, personality, relations, and with the media option the cached media text), quests,
+parties (members, goals, notes), fights (combatants, round, last log lines), maps, battle maps and Map Maker projects (name, description), pages (description), notes, audio and video clips (name,
+description and with the media option the transcript), links (label only). A pin that is gone or cannot be read is skipped and listed under "not read". Nothing outside the campaign's pins
+is sent to the model (no other campaign, no unpinned entity). The campaign's own summary is never read back into itself.
+
+**How:** a map-reduce. The text is cut into chunks sized to the window (`long_io::known_window`, else the page's `window`, else 16,384 tokens; 12 % kept free; the prompt and the answer are
+counted; a document bigger than a chunk is split into labelled parts; at most 150 chunks). Every chunk is summarised alone (low temperature 0.2, no thinking = the lowest effort the model offers,
+like the Deep read's extracts; the same backend, sampling/profile handling, leak guard and stream idle timeout as every Workbench call) and **each partial is saved in the database the moment it is
+done** (`campaign_summary_partials`, keyed by a hash of the chunk's text and the choices). The partials are then merged in rounds (groups that fit the window, up to six rounds) until they fit one
+final prompt, and the final Markdown is written: Overview, Setting and tone, Key NPCs, Factions and organisations, Locations, Quests and open threads, Recent events, Secrets and GM-only notes,
+Open questions and gaps; lists and tables; the pinned things cited by name; "unknown" instead of inventing.
+
+**The result** is an entity of kind `note` (subtype `lore`) named "Campaign Summary — <campaign name>", **GM only** (`visible_to_players` 0, never shown to a player), tagged `campaign-summary`, pinned
+once in a **Summaries** section at the top of the room (a repeat run finds the pin and leaves it where you put it). **Running it again refreshes the same entity**; the previous text is kept one version
+back under "## Previous summary (date)" at the end of the body (entities have no revision history of their own). The summary is not a Workbench source (the Workbench's entity corpus skips the tag) and
+not part of the player evidence preview. Partials are never returned by any route and are deleted when the summary is saved.
+
+**Stops and restarts:** one running job per campaign (a second start is refused with 409); **Cancel** drops the model call (the Studio connection closes); a server restart marks the job *interrupted*
+(`startup::sweep_interrupted`, or when the page reads it). After a cancel, an error or a restart, **Continue** starts a new run with the same choices that reuses every saved partial (only the missing chunks and
+merges are asked of the model); a new summary starts from nothing. Runs are kept per campaign (the newest ten). Limits: 1,000 pins (the room's limit), 150 chunks, 1,500 characters of focus.
+Nothing here was run against a real model: the tests use a mock Studio.
+Code: `rust/nd-gateway/src/campaign_summary.rs`, `static/js/campaign-summary.js` (pure, `tests/campaign_summary.js`), `session-room.js`; Rust tests `tests/campaign_summary.rs`.
+
 **Limits:** 1,000 pins per campaign, 30 campaigns, 16 viewer tabs, 120 search results.
 
 **API** (all GM): `GET /api/campaign-room[/<cid>]` (no id = the world's first campaign), `POST …/<cid>/items` `{kind, ref?, section?, label?, note?}`,
 `POST …/<cid>/items/<iid>`, `POST …/<cid>/items/<iid>/delete`, `POST …/<cid>/order` `{order:[{id, section}]}`, `POST …/<cid>/bulk` `{from: kind|session, kind|id, section?}`, `POST …/<cid>/bulk-delete` `{ids}`, `GET …/<cid>/export.md`, `GET /api/campaign-room/search?q=&kind=`
 (`kind=entity:npc` narrows entities to a type), `GET|POST /api/campaign-room/campaigns` `{name, layout?}`, `POST …/campaigns/<cid>` `{name?, layout?}`,
 `POST …/campaigns/<cid>/delete`, `POST …/campaigns/<cid>/duplicate`. Data: tables `campaigns` and `session_room_items` (`game_session_id` is the campaign id).
+
+**Summary API** (all GM; `<cid>` 0 = the world's first campaign): `GET /api/campaign-room/<cid>/summary` → `{campaign, run, language, details}` (`run` is the latest run or null: `status` running / done / error / cancelled / interrupted, `phase`, `note`, `total_chunks`, `done_chunks`, `reused_chunks`, `merge_round`, `merge_done`, `merge_total`, `pins`, `skipped`, `error`, `entity_id`, `entity_url`, `elapsed`, `resumable`, `saved_chunks`); `POST …/summary` `{detail?: short|standard|detailed, focus?, media?: bool, window?, continue?: bool}` starts it (400 with a plain message for an empty campaign or an unset model, 409 when one is running); `POST …/summary/cancel`. Tables `campaign_summary_runs`, `campaign_summary_partials`, `campaign_summary_links`.
 
 # Media tab: folders, tags and filtering
 

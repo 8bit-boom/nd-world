@@ -83,6 +83,8 @@
 
   const wrap = document.getElementById('sr-wrap');
   if (!wrap) return;
+  const RW = root.roomWindowCore;          // room-window.js: the pure part of the full-screen / new-window buttons
+  const CS = root.campaignSummaryCore;     // campaign-summary.js: the pure part of the summary box
   const $ = (id) => document.getElementById(id);
   const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
   const qs = new URLSearchParams(location.search);
@@ -123,6 +125,7 @@
     if (active != null && !tabs.includes(active)) active = tabs[tabs.length - 1] || null;
     draw();
     restoreWindows();
+    if (!IN_COCKPIT && sumFor !== CID) loadSummary();
     return data;
   }
   async function change(job, okText) {
@@ -260,7 +263,7 @@
     Object.keys(wins).forEach((k) => { if (!room.items.some((i) => i.id === Number(k))) closeWindow(Number(k)); });
   }
   async function loadCampaign(id) {
-    closeAllWindows(); tabs = []; active = null; $('sr-view').removeAttribute('data-shown');
+    stopSumPolling(); sumFor = null; closeAllWindows(); tabs = []; active = null; $('sr-view').removeAttribute('data-shown');
     CID = id;
     try { take(await api('GET', base())); say(''); } catch (e) { say('⚠ ' + e.message); }
   }
@@ -348,6 +351,7 @@
     if (campMenu) { closeCampMenu(); return; }
     const m = el('div', 'sr-campmenu'); m.setAttribute('role', 'menu');
     const item = (label, fn) => { const b = el('button', '', label); b.type = 'button'; b.setAttribute('role', 'menuitem'); b.addEventListener('click', () => { closeCampMenu(); fn(); }); m.appendChild(b); };
+    item('✨ Campaign summary…', summaryDialog);
     item('＋ Add many…', addMany);
     item(selecting ? '☑ Stop selecting' : '☑ Select pins…', () => setSelecting(!selecting));
     item('⬇ Export as Markdown', () => { window.location.href = base() + '/export.md'; });
@@ -365,8 +369,8 @@
   // Windows come back as you left them: which are open, and where (kept in this browser, per campaign).
   const openKey = () => 'nd_cr_open:' + CID, geoKey = (id) => 'nd_cr_win:' + CID + ':' + id;
   function rememberOpen() { store.set(openKey(), JSON.stringify(Object.keys(wins).map(Number))); }
-  function rememberGeo(id) { const w = wins[id]; if (w) store.set(geoKey(id), JSON.stringify({ l: w.offsetLeft, t: w.offsetTop, w: w.offsetWidth, h: w.offsetHeight, min: w.classList.contains('sr-min') })); }
-  function closeWindow(id, quiet) { const w = wins[id]; if (w) { w.remove(); delete wins[id]; if (!quiet) rememberOpen(); } }
+  function rememberGeo(id) { const w = wins[id]; if (w && RW.persistable(w._rw)) store.set(geoKey(id), JSON.stringify({ l: w.offsetLeft, t: w.offsetTop, w: w.offsetWidth, h: w.offsetHeight, min: w.classList.contains('sr-min') })); }
+  function closeWindow(id, quiet) { const w = wins[id]; if (w) { w.remove(); delete wins[id]; syncFullLock(); if (!quiet) rememberOpen(); } }
   function closeAllWindows() { Object.keys(wins).forEach((k) => closeWindow(Number(k), true)); }
   let restoredFor = null;
   function restoreWindows() {
@@ -384,9 +388,12 @@
     const W = Math.min(520, vw - 20), H = Math.min(560, vh - 90);
     w.style.cssText += 'width:' + W + 'px;height:' + H + 'px;left:' + Math.max(8, vw - W - 16 - n * 26) + 'px;top:' + Math.max(8, Math.min(vh - H - 8, 70 + n * 26)) + 'px;';
     const head = el('div', 'sr-win-head'); head.appendChild(el('strong', '', it.icon + ' ' + it.title));
-    const mk = (txt, title, fn) => { const b = el('button', '', txt); b.type = 'button'; b.title = title; b.setAttribute('aria-label', title); b.addEventListener('click', (e) => { e.stopPropagation(); fn(); }); b.addEventListener('pointerdown', (e) => e.stopPropagation()); head.appendChild(b); return b; };
-    mk('─', 'Fold', () => w.classList.toggle('sr-min'));
-    if (it.url) { const a = el('a', '', '↗'); a.href = it.url; a.target = '_blank'; a.rel = 'noopener'; a.title = 'Open in a new tab'; a.addEventListener('pointerdown', (e) => e.stopPropagation()); head.appendChild(a); }
+    const mk = (txt, title, fn, cls) => { const b = el('button', cls || '', txt); b.type = 'button'; b.title = title; b.setAttribute('aria-label', title); b.addEventListener('click', (e) => { e.stopPropagation(); fn(); }); b.addEventListener('pointerdown', (e) => e.stopPropagation()); head.appendChild(b); return b; };
+    mk('─', 'Fold', () => w.classList.toggle('sr-min'), 'sr-wbtn-fold');
+    // two ways to see it bigger: its own page in a new browser window, or this window filling the whole page
+    if (RW.pageUrl(it)) mk('↗', 'Open in a new browser window', () => openInBrowserWindow(it), 'sr-wbtn-new');
+    const fullBtn = mk('⤢', '', () => setWinFull(w, fullBtn, !(w._rw && w._rw.full)), 'sr-wbtn-full');
+    w._fullBtn = fullBtn; w._rw = RW.initial(); paintFullButton(fullBtn, false);
     mk('✕', 'Close', () => closeWindow(it.id));
     const body = el('div', 'sr-win-body');
     if (it.embed_url) { const f = document.createElement('iframe'); f.src = it.embed_url; f.title = it.title; body.appendChild(f); }
@@ -395,11 +402,11 @@
     w.append(head, body);
     w.addEventListener('pointerdown', () => raise(w));
     let drag = null;
-    head.addEventListener('pointerdown', (e) => { if (e.button) return; drag = { dx: e.clientX - w.offsetLeft, dy: e.clientY - w.offsetTop }; head.setPointerCapture(e.pointerId); raise(w); });
+    head.addEventListener('pointerdown', (e) => { if (e.button || (w._rw && w._rw.full)) return; drag = { dx: e.clientX - w.offsetLeft, dy: e.clientY - w.offsetTop }; head.setPointerCapture(e.pointerId); raise(w); });
     head.addEventListener('pointermove', (e) => { if (!drag) return; w.style.left = Math.max(0, Math.min(innerWidth - 80, e.clientX - drag.dx)) + 'px'; w.style.top = Math.max(0, Math.min(innerHeight - 40, e.clientY - drag.dy)) + 'px'; });
     head.addEventListener('mousedown', (e) => { if (!e.target.closest('button, a')) e.preventDefault(); });   // no text selection / native drag while moving a window
     head.addEventListener('pointerup', () => { drag = null; });
-    head.addEventListener('dblclick', () => w.classList.toggle('sr-min'));
+    head.addEventListener('dblclick', (e) => { if (e.target.closest('button, a')) return; if (w._rw && w._rw.full) setWinFull(w, fullBtn, false); else w.classList.toggle('sr-min'); });
     raise(w); $('sr-wins').appendChild(w); wins[it.id] = w;
     // where it was last time (kept inside the screen), and remember every move, resize and fold from now on
     try {
@@ -416,7 +423,69 @@
     w.querySelectorAll('.sr-win-head button').forEach((b) => b.addEventListener('click', later));
     if (!restoring) rememberOpen();
   }
-  document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && layoutNow() === 'compact') { const top = Object.keys(wins).map(Number).sort((a, b) => Number(wins[b].style.zIndex) - Number(wins[a].style.zIndex))[0]; if (top != null && !document.querySelector('.sr-modal')) closeWindow(top); } });
+  // ---- "Open in a new browser window" and "Full screen on this page" (for the compact windows and the viewer) ------------------------------------
+
+  function openInBrowserWindow(it) {
+    const href = RW.pageUrl(it);
+    if (!href) { say('That one has no page of its own to open.'); return; }
+    // a new window (not a tab) of a sensible size, with no link back to this page; the viewer and the windows here stay as they are
+    window.open(href, '_blank', RW.popupFeatures(innerWidth, innerHeight));
+    say('Opened “' + it.title + '” in a new browser window. If nothing appeared, allow pop-ups for this site.');
+  }
+  function paintFullButton(btn, full) {
+    const l = RW.fullLabels(full);
+    btn.textContent = l.text; btn.title = l.title; btn.setAttribute('aria-label', l.aria); btn.classList.toggle('sr-wbtn-restore', full);
+  }
+  // while anything is full screen the page behind does not scroll
+  function syncFullLock() {
+    const any = dockFull || Object.keys(wins).some((k) => wins[k]._rw && wins[k]._rw.full);
+    document.body.classList.toggle('sr-fs-lock', any);
+  }
+  function setWinFull(w, btn, on) {
+    const st = w._rw || RW.initial();
+    if (on === st.full) return;
+    if (on) {
+      w._rw = RW.enter(st, { l: w.offsetLeft, t: w.offsetTop, w: w.offsetWidth, h: w.offsetHeight, min: w.classList.contains('sr-min') });
+      w.classList.remove('sr-min'); w.classList.add('sr-full'); raise(w);
+    } else {
+      const back = RW.leave(st, innerWidth, innerHeight);
+      w._rw = back.state; w.classList.remove('sr-full');
+      const g = back.geo;
+      w.style.left = g.l + 'px'; w.style.top = g.t + 'px'; w.style.width = g.w + 'px'; w.style.height = g.h + 'px';
+      w.classList.toggle('sr-min', !!g.min);
+    }
+    paintFullButton(btn, on); syncFullLock();
+    btn.focus();
+    // only the normal place is ever saved: the full-screen one never is
+    const id = Object.keys(wins).find((k) => wins[k] === w);
+    if (!on && id != null) rememberGeo(Number(id));
+  }
+  // the viewer beside the board can be full screen too (the page in it stays loaded; only its box grows)
+  let dockFull = false;
+  function setDockFull(on) {
+    dockFull = !!on && dockOn;
+    $('sr-dock').classList.toggle('sr-dock-full', dockFull);
+    syncFullLock(); paintDockButtons();
+    const b = document.querySelector('.sr-view-nav .sr-wbtn-full'); if (b) b.focus();
+  }
+  function paintDockButtons() {
+    const full = document.querySelector('.sr-view-nav .sr-wbtn-full'), neu = document.querySelector('.sr-view-nav .sr-wbtn-new');
+    const it = room && room.items.find((i) => i.id === active);
+    if (full) { paintFullButton(full, dockFull); full.disabled = !it; }
+    if (neu) neu.disabled = !(it && RW.pageUrl(it));
+    const label = document.querySelector('.sr-view-nav span');
+    if (label && it && dockFull) label.textContent = it.icon + ' ' + it.title;
+  }
+  document.addEventListener('keydown', (e) => {
+    if (e.key !== 'Escape' || document.querySelector('.sr-modal')) return;
+    const list = Object.keys(wins).map((k) => ({ id: Number(k), z: Number(wins[k].style.zIndex), full: !!(wins[k]._rw && wins[k]._rw.full) }));
+    const act = RW.escapeAction(list, dockFull, layoutNow() === 'compact');
+    if (!act) return;
+    e.preventDefault();
+    if (act.action === 'dock') setDockFull(false);
+    else if (act.action === 'restore') setWinFull(wins[act.id], wins[act.id]._fullBtn, false);
+    else closeWindow(act.id);
+  });
 
   function closeTab(id) {
     tabs = tabs.filter((t) => t !== id);
@@ -448,12 +517,17 @@
       const next = el('button', 'sr-btn', '›'); next.type = 'button'; next.title = 'Next card'; next.setAttribute('aria-label', 'Next card');
       prev.addEventListener('click', () => stepViewer(-1));
       next.addEventListener('click', () => stepViewer(1));
-      nav.append(prev, label, next); $('sr-dock').insertBefore(nav, $('sr-view'));
+      const neu = el('button', 'sr-btn sr-wbtn-new', '↗'); neu.type = 'button'; neu.title = 'Open in a new browser window'; neu.setAttribute('aria-label', 'Open in a new browser window');
+      neu.addEventListener('click', () => { const cur = room.items.find((i) => i.id === active); if (cur) openInBrowserWindow(cur); });
+      const full = el('button', 'sr-btn sr-wbtn-full', '⤢'); full.type = 'button';
+      full.addEventListener('click', () => setDockFull(!dockFull));
+      nav.append(prev, label, next, neu, full); $('sr-dock').insertBefore(nav, $('sr-view'));
     }
     const navLabel = nav.querySelector('span');
     const itNav = room.items.find((i) => i.id === active);
     const navIndex = itNav ? drawnOrder(room.items).findIndex((i) => i.id === active) : -1;
     navLabel.textContent = itNav ? ((navIndex + 1) + ' / ' + room.items.length + ' · ' + (itNav.section || 'Pinned')) : '';
+    paintDockButtons();
     const view = $('sr-view');
     const it = room.items.find((i) => i.id === active);
     const shown = view.getAttribute('data-shown');
@@ -475,6 +549,7 @@
   }
   function toggleDock(on) {
     dockOn = on == null ? !dockOn : on;
+    if (!dockOn && dockFull) setDockFull(false);
     $('sr-main').classList.toggle('sr-nodock', !dockOn);
     $('sr-dock-toggle').setAttribute('aria-pressed', String(dockOn));
   }
@@ -539,6 +614,108 @@
   $('sr-link').addEventListener('click', () => modal('Link to a page of this site', [{ name: 'ref', label: 'Address, e.g. /tables/12 or /handouts', placeholder: '/…', max: 300 }, { name: 'label', label: 'Label', max: 120 }],
     async (v) => { const d = await add({ kind: 'link', ref: v.ref.trim(), label: v.label }, 'Link added.'); if (d && d.added) open(d.added); }));
 
+  // ---- ✨ Campaign summary: a server-side job (the page only starts it and follows it; closing the page does not stop it) ------------------------
+
+  let sumRun = null, sumTimer = null, sumFails = 0, sumFor = null, sumLang = 'English', sumBusy = false;
+  const sumBox = () => $('sr-sum');
+  const sumUrl = () => base() + '/summary';
+  const dismissKey = () => 'nd_sr_sum_dismissed:' + CID;
+  function sumDismissed() { try { return JSON.parse(store.get(dismissKey()) || 'null'); } catch (e) { return null; } }
+  function stopSumPolling() { clearTimeout(sumTimer); sumTimer = null; }
+  function scheduleSum() {
+    stopSumPolling();
+    if (!sumRun || sumRun.status !== 'running') return;
+    sumTimer = setTimeout(refreshSummary, CS.pollDelay(sumFails));
+  }
+  async function refreshSummary() {
+    stopSumPolling();
+    const was = sumRun && sumRun.status;
+    try {
+      const d = await api('GET', sumUrl());
+      sumFails = 0; sumLang = d.language || sumLang; sumRun = d.run || null;
+      if (was === 'running' && sumRun && sumRun.status === 'done') { try { take(await api('GET', base())); } catch (e) { /* the pin shows on the next load */ } }
+    } catch (e) { sumFails++; if (sumRun) say('Reconnecting to the summary…'); }
+    drawSummary(); scheduleSum();
+  }
+  function loadSummary() { sumFor = CID; sumRun = null; sumFails = 0; drawSummary(); refreshSummary(); }
+  function drawSummary() {
+    const box = sumBox(); if (!box) return;
+    box.replaceChildren();
+    const show = CS.shouldShow(sumRun, Math.floor(Date.now() / 1000), sumDismissed());
+    box.hidden = !show; if (!show) return;
+    const d = CS.describe(sumRun);
+    box.dataset.status = d.status;
+    const head = el('div', 'sr-sum-head');
+    head.append(el('strong', '', '✨ ' + d.title));
+    const x = el('button', 'sr-btn sr-sum-x', '✕'); x.type = 'button'; x.title = d.running ? 'Hide this box (the summary keeps being written)' : 'Hide this box'; x.setAttribute('aria-label', x.title);
+    x.addEventListener('click', () => { if (sumRun) store.set(dismissKey(), JSON.stringify(sumRun.id)); box.hidden = true; });
+    head.appendChild(x);
+    box.appendChild(head);
+    const bar = document.createElement('progress'); bar.className = 'sr-sum-bar'; bar.max = 100; bar.value = d.percent;
+    bar.setAttribute('aria-label', 'Campaign summary progress'); bar.setAttribute('aria-valuetext', d.percent + ' percent'); box.appendChild(bar);
+    const line = el('div', 'sr-sum-line', d.line); line.setAttribute('role', 'status'); box.appendChild(line);
+    const facts = [d.progress, d.reused, d.meta].filter(Boolean).join(' · ');
+    if (facts) box.appendChild(el('div', 'sr-sum-meta', facts));
+    const row = el('div', 'sr-sum-actions');
+    const btn = (text, title, fn, cls) => { const b = el('button', 'sr-btn' + (cls ? ' ' + cls : ''), text); b.type = 'button'; b.title = title; b.addEventListener('click', fn); row.appendChild(b); return b; };
+    if (d.link) { const a = el('a', 'sr-btn sr-sum-open', d.link.text + ' ↗'); a.href = d.link.href; a.title = 'Opens the GM-only note “Campaign Summary” like any other entity'; row.appendChild(a); }
+    if (d.canCancel) btn('Cancel', 'Stop writing the summary (what is done is kept)', cancelSummary);
+    if (d.canContinue) btn('Continue', 'Carry on from the saved parts', () => startSummary({ continue: true }), 'sr-sum-go');
+    if (d.canRestart) btn(d.status === 'done' ? 'Run again…' : 'New summary…', 'Choose the options and write it again', summaryDialog);
+    box.appendChild(row);
+    if (d.skipped.length) {
+      const det = document.createElement('details'); det.className = 'sr-sum-skipped';
+      det.appendChild(el('summary', '', d.skipped.length + ' pinned thing(s) were not read'));
+      const ul = el('ul'); d.skipped.forEach((t) => ul.appendChild(el('li', '', t))); det.appendChild(ul); box.appendChild(det);
+    }
+  }
+  async function startSummary(body) {
+    if (sumBusy) return; sumBusy = true;
+    try {
+      const d = await api('POST', sumUrl(), body);
+      sumRun = d.run; sumFails = 0; say(''); drawSummary(); scheduleSum();
+      if (sumBox()) sumBox().scrollIntoView({ block: 'nearest' });
+    } catch (e) { say('⚠ ' + e.message); }
+    finally { sumBusy = false; }
+  }
+  async function cancelSummary() {
+    try { const d = await api('POST', sumUrl() + '/cancel', {}); sumRun = d.run; } catch (e) { say('⚠ ' + e.message); }
+    drawSummary(); stopSumPolling();
+  }
+  function summaryDialog() {
+    if (sumRun && sumRun.status === 'running') { say('A summary is already being written for this campaign: see the box above.'); drawSummary(); return; }
+    const back = el('div', 'sr-modal'); const f = el('form'); f.setAttribute('role', 'dialog'); f.setAttribute('aria-label', 'Campaign summary');
+    f.appendChild(el('strong', '', '✨ Campaign summary'));
+    f.appendChild(el('p', 'sr-sum-help', 'The AI reads everything pinned in this campaign, in parts, and writes one GM-only note you can open like any other (“Campaign Summary — ' + (room.campaign ? room.campaign.name : '') + '”). It keeps working if you leave this page.'));
+    const lab = (text, input) => { const l = el('label', '', text); l.appendChild(input); f.appendChild(l); return input; };
+    const detail = document.createElement('select');
+    [['short', 'Short: the essentials'], ['standard', 'Standard'], ['detailed', 'Detailed: every named thing']].forEach(([v, t]) => { const o = el('option', '', t); o.value = v; if (v === 'standard') o.selected = true; detail.appendChild(o); });
+    lab('Detail level', detail);
+    const focus = document.createElement('textarea'); focus.rows = 3; focus.maxLength = 1500; focus.placeholder = 'e.g. the war with the Red Hand, or: what the players do not know yet (optional)';
+    lab('Focus or instructions (optional)', focus);
+    const media = document.createElement('input'); media.type = 'checkbox'; media.checked = true;
+    const ml = el('label', 'sr-check'); ml.append(media, document.createTextNode(' Include cached picture descriptions and clip transcripts')); f.appendChild(ml);
+    f.appendChild(el('div', 'sr-sum-help', 'Language: ' + sumLang + ' (the app’s language setting).' + (sumRun && sumRun.status === 'done' ? ' Running it again refreshes the same note; the old text is kept under “Previous summary”.' : '')));
+    const row = el('div', 'sr-row');
+    const cancel = el('button', 'sr-btn', 'Cancel'); cancel.type = 'button';
+    const ok = el('button', 'sr-btn', 'Write the summary'); ok.type = 'submit'; ok.style.borderColor = 'var(--neon)';
+    row.append(cancel, ok); f.appendChild(row); back.appendChild(f); document.body.appendChild(back);
+    const shut = () => { back.remove(); document.removeEventListener('keydown', onKey, true); };
+    const onKey = (e) => { if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); shut(); } };
+    document.addEventListener('keydown', onKey, true);
+    cancel.addEventListener('click', shut);
+    back.addEventListener('mousedown', (e) => { if (e.target === back) shut(); });
+    f.addEventListener('submit', (e) => {
+      e.preventDefault();
+      const body = CS.requestBody({ detail: detail.value, focus: focus.value, media: media.checked }, 0);   // the server uses the window Studio reports
+      shut(); startSummary(body);
+    });
+    detail.focus();
+  }
+  document.addEventListener('visibilitychange', () => { if (!document.hidden && sumFor === CID) refreshSummary(); });
+  window.addEventListener('online', () => { if (sumFor === CID) refreshSummary(); });
+  window.addEventListener('pageshow', () => { if (sumFor === CID) refreshSummary(); });
+
   // ---- finding things to add -----------------------------------------------------------------------------------------------------------------
 
   let results = [], sel = -1, timer = null, seq = 0;
@@ -591,7 +768,7 @@
     const typing = /^(INPUT|TEXTAREA|SELECT)$/.test((e.target.tagName || '')) || e.target.isContentEditable;
     if (e.altKey && /^[1-9]$/.test(e.key) && room) { const it = drawnOrder(room.items)[Number(e.key) - 1]; if (it) { e.preventDefault(); open(it.id); } return; }
     if ((e.key === '/' && !typing) || ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k')) { e.preventDefault(); q.focus(); q.select(); return; }
-    if (e.key === 'Escape' && !typing && !document.querySelector('.sr-modal')) { toggleDock(false); }
+    if (e.key === 'Escape' && !typing && !e.defaultPrevented && !document.querySelector('.sr-modal')) { toggleDock(false); }
   });
 
   api('GET', base()).then(take).catch((e) => say('⚠ ' + e.message));

@@ -45,6 +45,7 @@
     <button type="button" class="sr-btn" id="sr-dock-toggle" aria-pressed="true" title="Show or hide the viewer (Esc)">▥ Viewer</button>
   </header>
   <div id="sr-status" aria-live="polite"></div>
+<section id="sr-sum" class="sr-sum" aria-label="Campaign summary" hidden></section>
 <div id="sr-selbar" hidden role="toolbar" aria-label="Selected pins"></div>
 <div id="sr-wins"></div>
   <div id="sr-main">
@@ -170,6 +171,40 @@
 .sr-win-body { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; overflow: auto; }
 .sr-win-body iframe { flex: 1 1 auto; width: 100%; border: 0; background: var(--bg); }
 @media (max-width: 720px) { #sr-wins .sr-win { left: .4rem !important; right: .4rem; top: 3rem !important; width: auto !important; height: 70vh !important; resize: none; } .sr-win-head button, .sr-win-head a { min-height: 40px; min-width: 40px; } }
+
+/* the "Open in a new browser window" and "Full screen on this page" buttons of the windows and the viewer */
+.sr-win-head button:focus-visible, .sr-win-head a:focus-visible, .sr-view-nav .sr-btn:focus-visible { outline: 2px solid var(--neon); outline-offset: 1px; }
+.sr-win-head .sr-wbtn-restore, .sr-view-nav .sr-wbtn-restore { padding: 0 .6rem; font-weight: 600; border-color: var(--neon); }
+.sr-view-nav .sr-btn:disabled { opacity: .45; cursor: default; }
+.sr-view-nav .sr-wbtn-new, .sr-view-nav .sr-wbtn-full { flex: 0 0 auto; padding: .2rem .55rem; }
+body.sr-fs-lock { overflow: hidden; }
+#sr-wins .sr-win.sr-full { left: 0 !important; top: 0 !important; right: 0 !important; bottom: 0 !important; width: 100vw !important; height: 100vh !important; height: 100dvh !important; max-width: none; max-height: none; border-radius: 0; border-width: 0; resize: none; z-index: 11000 !important; box-shadow: none; padding-bottom: env(safe-area-inset-bottom); }
+#sr-wins .sr-win.sr-full .sr-win-head { cursor: default; padding-top: max(.3rem, env(safe-area-inset-top)); }
+#sr-wins .sr-win.sr-full .sr-win-head strong { font-size: .95rem; }
+#sr-wins .sr-win.sr-full .sr-wbtn-fold { display: none; }
+#sr-dock.sr-dock-full { position: fixed; inset: 0; z-index: 11000; width: 100vw; height: 100vh; height: 100dvh; min-height: 0; border-radius: 0; border-width: 0; padding-bottom: env(safe-area-inset-bottom); }
+#sr-dock.sr-dock-full .sr-view-nav { padding-top: max(.35rem, env(safe-area-inset-top)); }
+#sr-dock.sr-dock-full .sr-view-nav span { font-weight: 600; font-size: .9rem; }
+/* ✨ the campaign summary box */
+.sr-sum { margin: 0 0 .6rem; padding: .55rem .7rem .65rem; background: var(--bg2); border: 1px solid var(--neon); border-radius: 8px; display: flex; flex-direction: column; gap: .35rem; }
+.sr-sum[hidden] { display: none; }
+.sr-sum[data-status="error"], .sr-sum[data-status="interrupted"] { border-color: var(--danger, #e5484d); }
+.sr-sum-head { display: flex; align-items: center; gap: .5rem; }
+.sr-sum-head strong { flex: 1; font-size: .92rem; }
+.sr-sum-x { padding: 0 .45rem; }
+.sr-sum-bar { width: 100%; height: .6rem; accent-color: var(--neon); }
+.sr-sum-line { font-size: .84rem; }
+.sr-sum-meta { font-size: .74rem; color: var(--text-dim); }
+.sr-sum-actions { display: flex; flex-wrap: wrap; gap: .4rem; }
+.sr-sum-actions .sr-btn { display: inline-flex; align-items: center; }
+.sr-sum-open, .sr-sum-go { border-color: var(--neon); }
+.sr-sum-skipped { font-size: .76rem; color: var(--text-dim); }
+.sr-sum-help { margin: 0; font-size: .78rem; color: var(--text-dim); }
+.sr-modal .sr-check { flex-direction: row; align-items: center; gap: .4rem; }
+.sr-modal .sr-check input { width: auto; }
+@media (max-width: 720px) { .sr-sum-actions .sr-btn { min-height: 44px; } .sr-view-nav .sr-btn { min-height: 44px; min-width: 44px; } }
 </style>
+<script src="/static/js/room-window.js?v={{ asset_v('js/room-window.js') }}"></script>
+<script src="/static/js/campaign-summary.js?v={{ asset_v('js/campaign-summary.js') }}"></script>
 <script src="/static/js/session-room.js?v={{ asset_v('js/session-room.js') }}"></script>
 {% endblock %}
