@@ -398,8 +398,34 @@
       if (have && have >= body.length * 0.5) numeric.push({ j, vals });
     }
     if (!numeric.length) return null;
-    const unitGuess = (() => { const m = body.map((r) => r[numeric[0].j] || "").join(" "); return /%/.test(m) ? "%" : /\$/.test(m) ? "$" : ""; })();
+    // a unit only when every numeric column carries it (a share in % next to a count is not "300%")
+    const unitOf = (c) => { const m = body.map((r) => r[c.j] || "").join(" "); return /%/.test(m) ? "%" : /\$/.test(m) ? "$" : ""; };
+    const units = numeric.map(unitOf);
+    const unitGuess = units.every((u) => u === units[0]) ? units[0] : "";
     return { type: type || "bar", title: "", labels: body.map((r) => String(r[0] == null ? "" : r[0])), x: { label: String(head[0] || "") }, series: numeric.slice(0, LIMITS.series).map((c) => ({ name: String(head[c.j] || ""), values: c.vals })), unit: unitGuess };
+  }
+
+  // ── the type "Chart this" starts with ──
+  // Labels that run in order: years, dates, months, quarters, weekdays, "Day 3" / "Turn 2", or plain numbers that only go up (three or more of them).
+  const MONTH = "jan|feb|mar|apr|may|jun|jul|aug|sep|sept|oct|nov|dec|january|february|march|april|june|july|august|september|october|november|december";
+  const DAY = "mon|tue|tues|wed|thu|thur|thurs|fri|sat|sun|monday|tuesday|wednesday|thursday|friday|saturday|sunday";
+  const TIME_LABEL = new RegExp("^(?:\\d{4}(?:[-/.]\\d{1,2}){0,2}|\\d{1,2}[-/.]\\d{1,2}[-/.]\\d{2,4}|(?:" + MONTH + ")\\.?(?:\\s*[-']?\\d{2,4})?|\\d{1,2}\\s+(?:" + MONTH + ")\\.?(?:\\s+\\d{2,4})?|q[1-4](?:\\s*[-']?\\s*\\d{2,4})?|\\d{4}\\s*[-]?\\s*q[1-4]|(?:" + DAY + ")\\.?|(?:year|yr|day|week|month|turn|round|session|level|lvl|age|era|hour|minute|step)\\s*\\d+)$", "i");
+  function timeLike(labels) {
+    const ls = (labels || []).map((l) => String(l == null ? "" : l).trim());
+    if (ls.length < 3 || ls.some((l) => !l)) return false;
+    if (ls.every((l) => TIME_LABEL.test(l))) return true;
+    const ns = ls.map((l) => (/^[-+]?\d+(\.\d+)?$/.test(l) ? Number(l) : null));
+    return ns.every((n) => n != null) && ns.every((n, i) => i === 0 || n > ns[i - 1]);
+  }
+  // spec: what fromRows gives. Time-like labels: line. One column of 2 to 8 values (none missing, none negative, something above zero): pie. Several columns: grouped bar. Else bar.
+  function autoType(spec) {
+    if (!spec || !Array.isArray(spec.series) || !spec.series.length || !Array.isArray(spec.labels)) return "bar";
+    if (timeLike(spec.labels)) return "line";
+    if (spec.series.length === 1) {
+      const v = spec.series[0].values || [];
+      if (v.length >= 2 && v.length <= 8 && v.every((x) => typeof x === "number" && isFinite(x) && x >= 0) && v.some((x) => x > 0)) return "pie";
+    }
+    return "bar";
   }
 
   // ── a chart's own data as CSV (the chart toolbar and node tests) ──
@@ -414,7 +440,7 @@
     return [["", ...chart.series.map((s) => s.name)].map(csvCell).join(",")].concat(chart.labels.map((l, i) => [csvCell(l)].concat(chart.series.map((s) => s.values[i] == null ? "" : s.values[i])).join(","))).join("\n") + "\n";
   }
 
-  const api = { LIMITS, TYPES, num, fmt, unitize, normalize, render, describe, fromRows, toCsv, parseJson, niceScale, esc };
+  const api = { LIMITS, TYPES, num, fmt, unitize, normalize, render, describe, fromRows, autoType, timeLike, toCsv, parseJson, niceScale, esc };
   root.wbChart = api;
   if (typeof module !== "undefined" && module.exports) module.exports = api;
 })(typeof window !== "undefined" ? window : globalThis);

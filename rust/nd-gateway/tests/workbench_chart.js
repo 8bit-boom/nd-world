@@ -97,3 +97,47 @@ test('from a table, and the chart data as CSV', () => {
   assert.equal(C.toCsv(r.chart), ',HP,AC\nOrc,15,13\nOgre,59,11\n');
   assert.equal(C.toCsv(C.render({ type: 'scatter', series: [{ name: '=x', values: [[1, 2]] }] }).chart), "series,x,y\n'=x,1,2\n");
 });
+
+// ── "Chart this": the type it starts with ──
+const spec = (labels, ...cols) => ({ labels, series: cols.map((values, i) => ({ name: 'c' + i, values })) });
+test('autoType: one column of up to 8 non-negative values with category labels is a pie', () => {
+  assert.equal(C.autoType(spec(['Elves', 'Orcs', 'Humans'], [30, 25, 45])), 'pie');
+  assert.equal(C.autoType(spec(['a', 'b'], [1, 0])), 'pie');
+  assert.equal(C.autoType(spec(['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h'], [1, 2, 3, 4, 5, 6, 7, 8])), 'pie');
+  // a table through fromRows, with percentages
+  const s = C.fromRows([['Race', 'Share'], ['Elf', '30%'], ['Orc', '25%'], ['Human', '45%']], 'bar');
+  assert.equal(C.autoType(s), 'pie');
+});
+
+test('autoType: too many values, negatives, gaps, a single value or all zeros stay a bar', () => {
+  assert.equal(C.autoType(spec(['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h', 'i'], [1, 2, 3, 4, 5, 6, 7, 8, 9])), 'bar');
+  assert.equal(C.autoType(spec(['a', 'b', 'c'], [3, -1, 2])), 'bar');
+  assert.equal(C.autoType(spec(['a', 'b', 'c'], [3, null, 2])), 'bar');
+  assert.equal(C.autoType(spec(['a'], [3])), 'bar');
+  assert.equal(C.autoType(spec(['a', 'b'], [0, 0])), 'bar');
+});
+
+test('autoType: several numeric columns are a grouped bar, or a line when the labels run in order', () => {
+  assert.equal(C.autoType(spec(['North', 'East', 'South'], [1, 2, 3], [3, 2, 1])), 'bar');
+  assert.equal(C.autoType(spec(['2021', '2022', '2023'], [1, 2, 3], [3, 2, 1])), 'line');
+  assert.equal(C.autoType(spec(['2021-01', '2021-02', '2021-03'], [1, 2, 3], [3, 2, 1])), 'line');
+  assert.equal(C.autoType(spec(['Jan', 'Feb', 'Mar', 'Apr'], [1, 2, 3, 4], [3, 2, 1, 5])), 'line');
+  assert.equal(C.autoType(spec(['Q1 2024', 'Q2 2024', 'Q3 2024'], [1, 2, 3], [3, 2, 1])), 'line');
+  assert.equal(C.autoType(spec(['Turn 1', 'Turn 2', 'Turn 3'], [1, 2, 3], [3, 2, 1])), 'line');
+  assert.equal(C.autoType(spec(['1', '2', '5', '10'], [1, 2, 3, 4], [3, 2, 1, 5])), 'line');
+  assert.equal(C.autoType(spec(['10', '2', '5'], [1, 2, 3], [3, 2, 1])), 'bar', 'numbers that do not rise are categories');
+});
+
+test('autoType: a single time-like column is a line, not a pie; odd input is a bar', () => {
+  assert.equal(C.autoType(spec(['1990', '2000', '2010'], [10, 20, 30])), 'line');
+  assert.equal(C.autoType(spec(['1990', '2000'], [10, 20])), 'pie', 'two labels are not a trend');
+  assert.equal(C.autoType(null), 'bar');
+  assert.equal(C.autoType({}), 'bar');
+  assert.equal(C.timeLike(['2020', '', '2022']), false);
+});
+
+test('fromRows: a unit is guessed only when every numeric column has it', () => {
+  assert.equal(C.fromRows([['r', 'Share', 'Count'], ['a', '30%', '300'], ['b', '70%', '700']]).unit, '');
+  assert.equal(C.fromRows([['r', 'Share'], ['a', '30%'], ['b', '70%']]).unit, '%');
+  assert.equal(C.fromRows([['r', 'Q1', 'Q2'], ['a', '$3', '$4'], ['b', '$5', '$6']]).unit, '$');
+});

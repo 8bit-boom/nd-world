@@ -103,7 +103,7 @@
         bar.insertBefore(sel, bar.children[1] || null);
       }
     };
-    draw("bar");
+    draw(CH().autoType(spec));
     box.after(wrap);
   }
 
