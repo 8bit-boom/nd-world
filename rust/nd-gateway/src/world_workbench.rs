@@ -18,6 +18,7 @@ use crate::direct_interactions as di;
 use crate::writes;
 
 mod agent;
+mod media;
 mod rank;
 pub(crate) mod think;
 mod web;
@@ -62,6 +63,8 @@ enum Route {
     ExecutePlan(i64),
     Schedule(i64),
     PlayerEvidencePreview(i64),
+    MediaRead(i64),
+    MediaCoverage(i64),
 }
 
 fn num(s: &str) -> Option<i64> {
@@ -112,6 +115,8 @@ fn parse_route(method: &Method, path: &str) -> Option<Route> {
         ("GET", [pid, "chats", cid]) => Some(Route::GetChat(num(pid)?, num(cid)?)),
         ("POST", [pid, "chats"]) => Some(Route::SaveChat(num(pid)?)),
         ("POST", [pid, "chats", cid, "delete"]) => Some(Route::DeleteChat(num(pid)?, num(cid)?)),
+        ("POST", [pid, "media", "read"]) => Some(Route::MediaRead(num(pid)?)),
+        ("GET", [pid, "media", "coverage"]) => Some(Route::MediaCoverage(num(pid)?)),
         ("GET", [pid, "media"]) => Some(Route::ListMedia(num(pid)?)),
         ("POST", [pid, "media"]) => Some(Route::AddMedia(num(pid)?)),
         ("POST", [pid, "media", mid, "delete"]) => Some(Route::DeleteMedia(num(pid)?, num(mid)?)),
@@ -214,7 +219,7 @@ pub(crate) fn run_read_tool(db: &Connection, wid: i64, pid: i64, name: &str, inp
         "get_entity" => {
             let id = input.get("entity_id").and_then(Value::as_i64).unwrap_or(0);
             match db.query_row("SELECT id,name,kind,COALESCE(summary,''),COALESCE(body,''),COALESCE(visible_to_players,1) FROM entities WHERE id=?1 AND world_id=?2",params![id,wid],|r|Ok(json!({"id":r.get::<_,i64>(0)?,"name":r.get::<_,String>(1)?,"kind":r.get::<_,String>(2)?,"summary":r.get::<_,String>(3)?,"body":r.get::<_,String>(4)?,"visible_to_players":r.get::<_,i64>(5)?!=0}))) {
-                Ok(row)=>json!({"ok":true,"operation_id":operation_id,"entity":row}),
+                Ok(mut row)=>{ row["media"]=media::describe(db,wid,id); json!({"ok":true,"operation_id":operation_id,"entity":row}) },
                 Err(_)=>json!({"ok":false,"operation_id":operation_id,"detail":"No such entity"})
             }
         }
@@ -1324,9 +1329,12 @@ fn world_corpus(db: &Connection, wid: i64, pid: i64, group: &str) -> Vec<(&'stat
             }
         }
         "entities" => {
+            // what was read from the entities' pictures and clips (the cache and stored transcripts only: building the corpus never calls a model)
+            let media_text = media::corpus_texts(db, wid);
             if let Ok(mut st) = db.prepare("SELECT id, name, kind, COALESCE(summary,''), COALESCE(body,'') FROM entities WHERE world_id=?1") {
                 for (id, name, kind, sum, body) in st.query_map(params![wid], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?, r.get::<_, String>(3)?, r.get::<_, String>(4)?))).map(|it| it.flatten().collect::<Vec<_>>()).unwrap_or_default() {
-                    out.push(("entity", id.to_string(), format!("{name} ({kind})"), format!("{sum}\n\n{body}")));
+                    let media = media_text.get(&id).map(|m| format!("\n\n{m}")).unwrap_or_default();
+                    out.push(("entity", id.to_string(), format!("{name} ({kind})"), format!("{sum}\n\n{body}{media}")));
                 }
             }
         }
@@ -2363,6 +2371,37 @@ fn blocking(
             match agent::start_deep_audit(cfg, &db, wid, pid, crate::i18n::reply_language_line(headers), think) {
                 Some(job_id) => reply(StatusCode::OK, &json!({"ok":true,"job_id":job_id,"jobs":list_jobs(&db, wid, pid)["jobs"]})),
                 None => detail(StatusCode::INTERNAL_SERVER_ERROR, "Could not start the audit"),
+            }
+        }
+        Route::MediaCoverage(pid) => {
+            if !project_exists(&db, wid, pid) {
+                return detail(StatusCode::NOT_FOUND, "No such project in this world");
+            }
+            reply(StatusCode::OK, &media::coverage(&db, wid, pid))
+        }
+        Route::MediaRead(pid) => {
+            if !project_exists(&db, wid, pid) {
+                return detail(StatusCode::NOT_FOUND, "No such project in this world");
+            }
+            if !policy_allows(&db, wid, pid, "entities") {
+                return detail(StatusCode::CONFLICT, "This project's source policy leaves the world's entities out, so their media is not read for it");
+            }
+            if media::running(&db, wid, pid) {
+                return detail(StatusCode::CONFLICT, "A media read is already running for this project");
+            }
+            let only: Option<Vec<i64>> = match input.get("entity_ids") {
+                None | Some(Value::Null) => None,
+                Some(Value::Array(a)) => Some(a.iter().filter_map(Value::as_i64).filter(|n| *n > 0).take(500).collect()),
+                Some(_) => return detail(StatusCode::BAD_REQUEST, "entity_ids must be a list of entity ids"),
+            };
+            let max_items = input.get("max_items").and_then(Value::as_i64).unwrap_or(media::DEFAULT_PER_RUN as i64).clamp(1, media::MAX_PER_RUN as i64) as usize;
+            let unread = media::pending_count(&db, wid, only.as_deref());
+            if unread == 0 {
+                return reply(StatusCode::OK, &json!({"ok": true, "job_id": Value::Null, "total": 0, "message": "Nothing left to read: every readable picture and recording is already read.", "coverage": media::coverage(&db, wid, pid)}));
+            }
+            match media::start(cfg, &db, wid, pid, only, max_items) {
+                Some(job_id) => reply(StatusCode::OK, &json!({"ok": true, "job_id": job_id, "total": unread.min(max_items), "unread": unread, "jobs": list_jobs(&db, wid, pid)["jobs"]})),
+                None => detail(StatusCode::INTERNAL_SERVER_ERROR, "Could not start reading the media"),
             }
         }
         Route::Agent(pid) => {

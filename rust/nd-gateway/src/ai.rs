@@ -707,6 +707,11 @@ async fn stream_chat_retrying(b: &Backend, model: &str, system: &str, messages: 
 
 /// The SSE answer of a job: the model note, the pieces with keep-alives, [DONE]; a successful answer cached when the job says so
 fn run(job: Job) -> Response<Body> {
+    stream_response(run_channel(job))
+}
+
+/// `run`'s SSE lines as a channel: dropping the receiver stops the answer and closes the connection to Studio (a detached job reads to the end instead)
+fn run_channel(job: Job) -> tokio::sync::mpsc::Receiver<String> {
     let (tx, rx) = tokio::sync::mpsc::channel::<String>(64);
     tokio::spawn(async move {
         let Job { backend, requested, system, messages, think, extra, cache: key, on_done, detached } = job;
@@ -794,7 +799,13 @@ fn run(job: Job) -> Response<Body> {
         }
         let _ = tx.send("data: [DONE]\n\n".into()).await;
     });
-    stream_response(rx)
+    rx
+}
+
+/// A Workbench chat turn's model call, with no HTTP request behind it: the same body `POST /api/ai/stream` takes (GM only), answered as the SSE lines of `run`.
+/// The caller reads them (`data: {"token"|"note"|"error"|"thinking": ...}`, then `data: [DONE]`); dropping the receiver cancels the call at Studio.
+pub(crate) fn turn_stream(cfg: &Config, db: &rusqlite::Connection, body: &Map<String, Value>) -> Option<tokio::sync::mpsc::Receiver<String>> {
+    Some(run_channel(job_from(cfg, db, true, body)?))
 }
 
 /// `POST /api/chronicler/ask`: the answer, or None (the request goes to Python unchanged)
@@ -901,6 +912,11 @@ fn stream_plan(cfg: &Config, uri: &Uri, headers: &HeaderMap, body: &[u8]) -> Opt
         }
     }
     let Value::Object(b) = serde_json::from_slice::<Value>(body).ok()? else { return None };
+    job_from(cfg, &db, p.is_gm, &b)
+}
+
+/// The model call a `POST /api/ai/stream` body asks for (also what a Workbench chat turn makes without a request: `turn_stream`)
+fn job_from(cfg: &Config, db: &rusqlite::Connection, is_gm: bool, b: &Map<String, Value>) -> Option<Job> {
     let text = |k: &str| -> Option<String> {
         match b.get(k) {
             None => Some(String::new()),
@@ -920,12 +936,12 @@ fn stream_plan(cfg: &Config, uri: &Uri, headers: &HeaderMap, body: &[u8]) -> Opt
         Some(_) => return None,
     };
     let messages = build_messages(b.get("messages")?, cfg.db_path.parent().map(|d| d.join("uploads")).as_deref())?;
-    let surface = if p.is_gm || surface == "chat" || surface == "ask_ai" { surface } else { "chat".into() };
-    let requested = if p.is_gm && !model.is_empty() { model } else { surface_default(cfg, &surface)? };
-    if !p.is_gm && system.chars().count() > PLAYER_SYSTEM_MAX_CHARS {
+    let surface = if is_gm || surface == "chat" || surface == "ask_ai" { surface } else { "chat".into() };
+    let requested = if is_gm && !model.is_empty() { model } else { surface_default(cfg, &surface)? };
+    if !is_gm && system.chars().count() > PLAYER_SYSTEM_MAX_CHARS {
         system = system.chars().take(PLAYER_SYSTEM_MAX_CHARS).collect();
     }
-    let backend = backend(&db)?;
+    let backend = backend(db)?;
     let mut extra = options;
     // `effort`: this request's thinking level (low / medium / high / off / "default" for the Settings one)
     if let Some(Value::String(e)) = b.get("effort") {

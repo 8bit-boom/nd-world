@@ -13,11 +13,11 @@ const READ_TOOLS: [&str; 7] = ["search_entities", "get_entity", "search_facts", 
 const MAX_STEPS: i64 = 14;
 const OBSERVATION_CHARS: usize = 5000;
 
-fn job_status(db: &Connection, jid: i64) -> String {
+pub(super) fn job_status(db: &Connection, jid: i64) -> String {
     db.query_row("SELECT status FROM ai_project_jobs WHERE id=?1", params![jid], |r| r.get(0)).unwrap_or_default()
 }
 
-fn job_progress(db: &Connection, jid: i64, result: &Value) {
+pub(super) fn job_progress(db: &Connection, jid: i64, result: &Value) {
     // a cancelled job stays cancelled: progress never turns it back into 'running'
     let _ = db.execute(
         "UPDATE ai_project_jobs SET result_json=?1,updated_at=?2 WHERE id=?3 AND status='running'",
@@ -25,14 +25,14 @@ fn job_progress(db: &Connection, jid: i64, result: &Value) {
     );
 }
 
-fn job_finish(db: &Connection, jid: i64, status: &str, result: &Value, error: &str) {
+pub(super) fn job_finish(db: &Connection, jid: i64, status: &str, result: &Value, error: &str) {
     let _ = db.execute(
         "UPDATE ai_project_jobs SET status=?1,result_json=?2,error=?3,updated_at=?4 WHERE id=?5 AND status='running'",
         params![status, nd_render::py_dumps_compact(result), error, now_secs(), jid],
     );
 }
 
-fn insert_job(db: &Connection, wid: i64, pid: i64, playbook: &str, plan: &Value, result: &Value) -> Option<i64> {
+pub(super) fn insert_job(db: &Connection, wid: i64, pid: i64, playbook: &str, plan: &Value, result: &Value) -> Option<i64> {
     let now = now_secs();
     db.execute(
         "INSERT INTO ai_project_jobs (world_id,project_id,playbook,status,plan_json,result_json,created_at,updated_at) VALUES (?1,?2,?3,'running',?4,?5,?6,?7)",

@@ -575,7 +575,18 @@ pub(crate) fn ensure_world_workbench(db: &rusqlite::Connection) -> Result<bool, 
             created_at INTEGER NOT NULL DEFAULT 0,
             updated_at INTEGER NOT NULL DEFAULT 0
         );
-        CREATE INDEX IF NOT EXISTS ix_ai_project_chats_project ON ai_project_chats(project_id, updated_at);",
+        CREATE INDEX IF NOT EXISTS ix_ai_project_chats_project ON ai_project_chats(project_id, updated_at);
+        CREATE TABLE IF NOT EXISTS ai_media_reads (
+            world_id INTEGER NOT NULL,
+            url TEXT NOT NULL,
+            kind TEXT NOT NULL,
+            size INTEGER NOT NULL DEFAULT 0,
+            mtime INTEGER NOT NULL DEFAULT 0,
+            text TEXT NOT NULL DEFAULT '',
+            model TEXT NOT NULL DEFAULT '',
+            created_at INTEGER NOT NULL DEFAULT 0,
+            PRIMARY KEY (world_id, url, kind)
+        );",
     ).map_err(|e| e.to_string())?;
     for (table, column, definition) in [
         (
@@ -1793,7 +1804,7 @@ pub fn sweep_interrupted(cfg: &Config) {
     }
     // the Workbench's agent / deep-audit loops run in this process only; the table may not exist yet on an old database (then nothing to do)
     if let Ok(n) = db.execute(
-        "UPDATE ai_project_jobs SET status='error', error='Stopped by a server restart. Run it again.', updated_at=strftime('%s','now') WHERE status='running' AND playbook IN ('agent','deep_audit')",
+        "UPDATE ai_project_jobs SET status='error', error='Stopped by a server restart. Run it again.', updated_at=strftime('%s','now') WHERE status='running' AND playbook IN ('agent','deep_audit','media_read')",
         [],
     ) {
         if n > 0 {
