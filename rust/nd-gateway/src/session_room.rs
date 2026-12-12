@@ -371,6 +371,25 @@ fn room_json(db: &Connection, cfg: &Config, wid: i64, sid: i64) -> Option<Value>
 }
 
 /// A new pin goes to the end of the room (the page groups by section, so it lands at the end of its own section).
+/// Runs `f` in one transaction (`BEGIN IMMEDIATE` … `COMMIT`; a failure rolls everything back), so that a reorder or a bulk change is saved
+/// whole or not at all, with one fsync instead of one per row.
+fn in_tx<T>(db: &Connection, f: impl FnOnce() -> Result<T, String>) -> Result<T, String> {
+    db.execute_batch("BEGIN IMMEDIATE").map_err(|e| e.to_string())?;
+    match f() {
+        Ok(v) => match db.execute_batch("COMMIT") {
+            Ok(()) => Ok(v),
+            Err(e) => {
+                let _ = db.execute_batch("ROLLBACK");
+                Err(e.to_string())
+            }
+        },
+        Err(e) => {
+            let _ = db.execute_batch("ROLLBACK");
+            Err(e)
+        }
+    }
+}
+
 fn next_sort(db: &Connection, sid: i64) -> i64 {
     db.query_row(
         "SELECT COALESCE(MAX(sort), 0) + 1 FROM session_room_items WHERE game_session_id = ?1",
@@ -672,11 +691,18 @@ fn blocking(
             let layout = src["layout"].as_str().unwrap_or("board").to_string();
             let _ = db.execute("INSERT INTO campaigns (world_id, name, layout, created_at) VALUES (?1, ?2, ?3, ?4)", params![wid, name, layout, now_secs()]);
             let new = db.last_insert_rowid();
-            for (k, it) in items_of(&db, cid).into_iter().enumerate() {
-                // a note is copied as a new note (a note is never the same note), anything else points at the same thing
-                let reference = if it.kind == "note" { format!("n{}", now_secs() * 1000 + k as i64) } else { it.reference.clone() };
-                let _ = db.execute("INSERT INTO session_room_items (world_id, game_session_id, kind, ref, section, label, note, sort, created_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
-                    params![wid, new, it.kind, reference, it.section, it.label, it.note, it.sort, now_secs()]);
+            let copied = in_tx(&db, || {
+                for (k, it) in items_of(&db, cid).into_iter().enumerate() {
+                    // a note is copied as a new note (a note is never the same note), anything else points at the same thing
+                    let reference = if it.kind == "note" { format!("n{}", now_secs() * 1000 + k as i64) } else { it.reference.clone() };
+                    db.execute("INSERT INTO session_room_items (world_id, game_session_id, kind, ref, section, label, note, sort, created_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+                        params![wid, new, it.kind, reference, it.section, it.label, it.note, it.sort, now_secs()]).map_err(|e| e.to_string())?;
+                }
+                Ok(())
+            });
+            if copied.is_err() {
+                let _ = db.execute("DELETE FROM campaigns WHERE id = ?1 AND world_id = ?2", params![new, wid]);
+                return detail(StatusCode::INTERNAL_SERVER_ERROR, "Could not save");
             }
             let mut v = room_json(&db, cfg, wid, new).unwrap_or(Value::Null);
             v["created"] = json!(new);
@@ -861,30 +887,40 @@ fn blocking(
                 _ => return detail(StatusCode::BAD_REQUEST, "from must be kind or session"),
             };
             let section_name = clean_section(text("section").unwrap_or(""));
-            let mut added = 0;
-            let mut count: i64 = db.query_row("SELECT COUNT(*) FROM session_room_items WHERE game_session_id = ?1", [sid], |r| r.get(0)).unwrap_or(0);
-            for reference in refs {
-                if count >= MAX_ITEMS {
-                    break;
-                }
-                if !exists(&db, cfg, wid, "entity", &reference) || db.query_row("SELECT 1 FROM session_room_items WHERE game_session_id = ?1 AND kind = 'entity' AND ref = ?2", params![sid, reference], |_| Ok(())).is_ok() {
-                    continue;
-                }
-                let section = if section_name.is_empty() { default_section(&db, wid, "entity", &reference) } else { section_name.clone() };
-                let sort = next_sort(&db, sid);
-                if db.execute("INSERT INTO session_room_items (world_id, game_session_id, kind, ref, section, label, note, sort, created_at) VALUES (?1, ?2, 'entity', ?3, ?4, '', '', ?5, ?6)", params![wid, sid, reference, section, sort, now_secs()]).is_ok() {
+            let count: i64 = db.query_row("SELECT COUNT(*) FROM session_room_items WHERE game_session_id = ?1", [sid], |r| r.get(0)).unwrap_or(0);
+            let added = in_tx(&db, || {
+                let (mut added, mut count, mut sort) = (0, count, next_sort(&db, sid));
+                for reference in refs {
+                    if count >= MAX_ITEMS {
+                        break;
+                    }
+                    if !exists(&db, cfg, wid, "entity", &reference) || db.query_row("SELECT 1 FROM session_room_items WHERE game_session_id = ?1 AND kind = 'entity' AND ref = ?2", params![sid, reference], |_| Ok(())).is_ok() {
+                        continue;
+                    }
+                    let section = if section_name.is_empty() { default_section(&db, wid, "entity", &reference) } else { section_name.clone() };
+                    db.execute("INSERT INTO session_room_items (world_id, game_session_id, kind, ref, section, label, note, sort, created_at) VALUES (?1, ?2, 'entity', ?3, ?4, '', '', ?5, ?6)", params![wid, sid, reference, section, sort, now_secs()]).map_err(|e| e.to_string())?;
                     added += 1;
                     count += 1;
+                    sort += 1;
                 }
-            }
+                Ok(added)
+            });
+            let Ok(added) = added else { return detail(StatusCode::INTERNAL_SERVER_ERROR, "Could not save") };
             let mut v = room_json(&db, cfg, wid, sid).unwrap_or(Value::Null);
             v["bulk_added"] = json!(added);
             reply(StatusCode::OK, &v)
         }
         Route::BulkDelete(sid) => {
             let Some(Value::Array(ids)) = input.get("ids") else { return detail(StatusCode::BAD_REQUEST, "ids must be a list") };
-            for id in ids.iter().filter_map(Value::as_i64).take(1000) {
-                let _ = db.execute("DELETE FROM session_room_items WHERE id = ?1 AND game_session_id = ?2 AND world_id = ?3", params![id, sid, wid]);
+            let removed = in_tx(&db, || {
+                let mut st = db.prepare_cached("DELETE FROM session_room_items WHERE id = ?1 AND game_session_id = ?2 AND world_id = ?3").map_err(|e| e.to_string())?;
+                for id in ids.iter().filter_map(Value::as_i64).take(1000) {
+                    st.execute(params![id, sid, wid]).map_err(|e| e.to_string())?;
+                }
+                Ok(())
+            });
+            if removed.is_err() {
+                return detail(StatusCode::INTERNAL_SERVER_ERROR, "Could not save");
             }
             ok_room(sid)
         }
@@ -946,30 +982,26 @@ fn blocking(
                     "The arrangement contains an invalid or repeated item id",
                 );
             }
-            let item_count: i64 = db.query_row("SELECT COUNT(*) FROM session_room_items WHERE game_session_id = ?1 AND world_id = ?2", params![sid, wid], |r| r.get(0)).unwrap_or(-1);
-            if item_count < 0 || ids.len() as i64 != item_count {
-                return detail(
-                    StatusCode::BAD_REQUEST,
-                    "The arrangement must contain every item in this room",
-                );
+            // the room as the server has it now: a page that was arranging an older picture of it (another tab or device pinned something, or the
+            // summary pinned its note) gets 409 with the current room, not a plain error
+            let current: HashSet<i64> = db.prepare("SELECT id FROM session_room_items WHERE game_session_id = ?1 AND world_id = ?2")
+                .and_then(|mut st| st.query_map(params![sid, wid], |r| r.get::<_, i64>(0)).map(|it| it.flatten().collect()))
+                .unwrap_or_default();
+            if ids.iter().copied().collect::<HashSet<_>>() != current {
+                let mut v = json!({"ok": false, "conflict": true, "detail": "The room changed while you were arranging it. It has been reloaded: try again."});
+                v["room"] = room_json(&db, cfg, wid, sid).unwrap_or(Value::Null);
+                return reply(StatusCode::CONFLICT, &v);
             }
-            for id in &ids {
-                let belongs = db.query_row("SELECT 1 FROM session_room_items WHERE id = ?1 AND game_session_id = ?2 AND world_id = ?3", params![id, sid, wid], |_| Ok(())).is_ok();
-                if !belongs {
-                    return detail(
-                        StatusCode::BAD_REQUEST,
-                        "The arrangement contains an item from another room",
-                    );
+            let saved = in_tx(&db, || {
+                let mut st = db.prepare_cached("UPDATE session_room_items SET section = ?1, sort = ?2 WHERE id = ?3 AND game_session_id = ?4 AND world_id = ?5").map_err(|e| e.to_string())?;
+                for (n, o) in order.iter().take(MAX_ITEMS as usize).enumerate() {
+                    let (Some(id), section) = (o.get("id").and_then(Value::as_i64), clean_section(o.get("section").and_then(Value::as_str).unwrap_or(""))) else { continue };
+                    st.execute(params![section, n as i64 + 1, id, sid, wid]).map_err(|e| e.to_string())?;
                 }
-            }
-            for (n, o) in order.iter().take(MAX_ITEMS as usize).enumerate() {
-                let (Some(id), section) = (
-                    o.get("id").and_then(Value::as_i64),
-                    clean_section(o.get("section").and_then(Value::as_str).unwrap_or("")),
-                ) else {
-                    continue;
-                };
-                let _ = db.execute("UPDATE session_room_items SET section = ?1, sort = ?2 WHERE id = ?3 AND game_session_id = ?4 AND world_id = ?5", params![section, n as i64 + 1, id, sid, wid]);
+                Ok(())
+            });
+            if saved.is_err() {
+                return detail(StatusCode::INTERNAL_SERVER_ERROR, "Could not save");
             }
             ok_room(sid)
         }

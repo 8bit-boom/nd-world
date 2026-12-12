@@ -172,7 +172,11 @@
   }
   async function change(job, okText) {
     try { const d = await job(); take(d); if (okText) say(okText); return d; }
-    catch (e) { say('⚠ ' + e.message); throw e; }
+    catch (e) {
+      // the room changed under the page (another tab, or the summary pinned its note): show the current room, then ask for the drag again
+      if (e.status === 409 && e.data && e.data.room) { try { take(e.data.room); } catch (x) { /* shown on the next load */ } }
+      say('⚠ ' + e.message); throw e;
+    }
   }
 
   // ---- drawing -------------------------------------------------------------------------------------------------------------------------------

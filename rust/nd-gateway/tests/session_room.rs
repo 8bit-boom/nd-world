@@ -365,7 +365,7 @@ async fn the_gm_prepares_the_campaign_room() {
         .iter()
         .all(|i| i["section"] == "All"));
 
-    // a reorder cannot omit items or mix in an item from another room
+    // a reorder cannot omit items or mix in an item from another room: it is refused as a conflict (409) that carries the current room
     let (status, _, _) = call(
         &app,
         "POST",
@@ -374,7 +374,7 @@ async fn the_gm_prepares_the_campaign_room() {
         json!({"order": [{"id": 999999, "section": "All"}]}),
     )
     .await;
-    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert_eq!(status, StatusCode::CONFLICT);
 
     // a pin whose thing is gone stays, marked
     rusqlite::Connection::open(&cfg.db_path)
@@ -560,4 +560,49 @@ async fn editing_a_pins_note_or_label_keeps_its_place() {
     let (_, room) = gm_call(&t, "POST", &format!("/api/campaign-room/{cid}/items/{a}"), Some(json!({"section": "Elsewhere"}))).await;
     let moved = room["items"].as_array().unwrap().iter().find(|i| i["id"].as_i64() == Some(a)).unwrap();
     assert_eq!(moved["section"], "Elsewhere");
+}
+
+#[tokio::test]
+async fn a_stale_arrangement_is_refused_with_409_and_the_current_room() {
+    let t = common::start("room-stale-order.db").await;
+    let cid = first_campaign(&t).await;
+    add_entity(&t, 821, "npc", "Aaa");
+    add_entity(&t, 822, "npc", "Bbb");
+    let a = pin_entity(&t, cid, 821).await;
+    pin_entity(&t, cid, 822).await;
+    let (st, v) = gm_call(&t, "POST", &format!("/api/campaign-room/{cid}/order"), Some(json!({"order": [{"id": a, "section": "NPCs"}]}))).await;
+    assert_eq!(st, 409, "{v}");
+    assert_eq!(v["conflict"], true);
+    assert_eq!(v["room"]["items"].as_array().unwrap().len(), 2, "the answer carries the current room");
+    // a repeated id is still a plain 400
+    let (st, _) = gm_call(&t, "POST", &format!("/api/campaign-room/{cid}/order"), Some(json!({"order": [{"id": a, "section": "x"}, {"id": a, "section": "x"}]}))).await;
+    assert_eq!(st, 400);
+}
+
+#[tokio::test]
+async fn reordering_and_bulk_removing_a_large_room_works_in_one_go() {
+    let t = common::start("room-large.db").await;
+    let cid = first_campaign(&t).await;
+    {
+        let db = db_of(&t);
+        for n in 0..300 {
+            db.execute(
+                "INSERT INTO entities (id, world_id, kind, name, summary, body, tags, visible_to_players, created_at, updated_at) VALUES (?1, 1, 'npc', ?2, '', '', '', 1, '2026-12-02 10:00:00', '2026-12-02 10:00:00')",
+                rusqlite::params![2000 + n, format!("Npc {n:03}")],
+            )
+            .unwrap();
+        }
+    }
+    let (st, v) = gm_call(&t, "POST", &format!("/api/campaign-room/{cid}/bulk"), Some(json!({"from": "kind", "kind": "npc"}))).await;
+    assert_eq!(st, 200, "{v}");
+    assert_eq!(v["bulk_added"], 300);
+    let ids: Vec<i64> = v["items"].as_array().unwrap().iter().map(|i| i["id"].as_i64().unwrap()).collect();
+    assert_eq!(titles(&v).first().unwrap(), "Npc 000");
+    let order: Vec<Value> = ids.iter().rev().map(|id| json!({"id": id, "section": "NPCs"})).collect();
+    let (st, v) = gm_call(&t, "POST", &format!("/api/campaign-room/{cid}/order"), Some(json!({"order": order}))).await;
+    assert_eq!(st, 200, "{v}");
+    assert_eq!(titles(&v).first().unwrap(), "Npc 299", "the old last is now first");
+    let (st, v) = gm_call(&t, "POST", &format!("/api/campaign-room/{cid}/bulk-delete"), Some(json!({"ids": ids}))).await;
+    assert_eq!(st, 200, "{v}");
+    assert_eq!(v["items"].as_array().unwrap().len(), 0);
 }
