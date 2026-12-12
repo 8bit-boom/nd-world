@@ -41,3 +41,7 @@ A picture is sent as one chat call with an `image_url` part (base64 data URL). B
 - `/static/...` pictures and web addresses are not read.
 - A description is at most 4,000 characters; the corpus carries 1,500 per medium.
 - Descriptions can be wrong: they are search aids, not canon.
+
+## Made files are not entity media
+
+Files the Workbench makes (`WORKBENCH_TOOLS.md`) can be added to a project's sources; they are read as text with `read_file`'s extraction, never by the picture or audio reader, and `ai_media_reads` does not hold them. The `world_only` source policy that stops media reading also stops a made file from being added.
