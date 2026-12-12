@@ -228,6 +228,9 @@ fn apply_targets(db: &rusqlite::Connection, wid: i64, find: &str, replace: &str,
         }
         let (nv, n) = apply_replace(&current, find, replace, ci);
         if n > 0 {
+            if kind == "entity" {
+                crate::entity_history::record_change(db, id, &[(field, rusqlite::types::Value::Text(nv.clone()))], Some(crate::entity_history::SRC_BULK));
+            }
             db.execute(&format!("UPDATE {table} SET {field} = ?1, updated_at = ?2 WHERE id = ?3"), rusqlite::params![nv, stamp, id]).ok()?;
             updated += 1;
         }

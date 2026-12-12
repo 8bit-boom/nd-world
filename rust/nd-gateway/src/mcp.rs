@@ -2563,7 +2563,7 @@ fn update_entity(db: &Connection, user: User, a: &Map<String, Value>) -> ToolRes
     if let Some(v) = b(a, "visible_to_players") {
         ch.push(("visible_to_players", json!(v)));
     }
-    if update_changed(db, "entities", eid, &e, ch).is_none() {
+    if crate::entity_history::with_source("MCP tool", || update_changed(db, "entities", eid, &e, ch)).is_none() {
         return Ok(None);
     }
     Ok(Some(Out::Dict(

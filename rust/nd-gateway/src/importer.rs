@@ -1239,7 +1239,7 @@ fn convert_images_sync(cfg: &Config, uri: &Uri, headers: &HeaderMap, body: &[u8]
         for (vi, v) in visits.iter().enumerate() {
             let Some(nu) = news[vi].clone() else { continue };
             match &v.r {
-                Ref::Entity(id) => { db.execute("UPDATE entities SET image_url=?1, updated_at=?2 WHERE id=?3", rusqlite::params![nu, stamp, id]).ok()?; }
+                Ref::Entity(id) => { crate::entity_history::record_change(&db, *id, &[("image_url", rusqlite::types::Value::Text(nu.clone()))], Some("Image conversion")); db.execute("UPDATE entities SET image_url=?1, updated_at=?2 WHERE id=?3", rusqlite::params![nu, stamp, id]).ok()?; }
                 Ref::Character(id) => { db.execute("UPDATE player_characters SET portrait_url=?1, updated_at=?2 WHERE id=?3", rusqlite::params![nu, stamp, id]).ok()?; }
                 Ref::SchematicBg(id) => { db.execute("UPDATE schematics SET image_url=?1, updated_at=?2 WHERE id=?3", rusqlite::params![nu, stamp, id]).ok()?; }
                 Ref::SchematicEmbed(d, e) => { sc_docs[*d][*e].as_object_mut()?.insert("href".into(), json!(nu)); ch_sc[*d] = true; }

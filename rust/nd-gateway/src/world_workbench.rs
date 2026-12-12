@@ -936,6 +936,10 @@ pub(crate) fn apply_change_response(db: &Connection, wid: i64, pid: i64, cid: i6
                 .get("visible_to_players")
                 .and_then(Value::as_bool)
                 .unwrap_or(old["visible_to_players"].as_bool().unwrap_or(true));
+            if db.query_row("SELECT 1 FROM entities WHERE id=?1 AND world_id=?2", params![id, wid], |_| Ok(())).is_ok() {
+                crate::entity_history::record_change(&db, id, &[("name", name.to_string().into()), ("summary", summary.to_string().into()), ("body", body.to_string().into()), ("subtype", subtype.to_string().into()),
+                    ("tags", tags.to_string().into()), ("folder", folder.to_string().into()), ("visible_to_players", (visible as i64).into())], Some(crate::entity_history::SRC_WORKBENCH));
+            }
             match db.execute("UPDATE entities SET name=?1, summary=?2, body=?3, subtype=?4, tags=?5, folder=?6, visible_to_players=?7, updated_at=?8 WHERE id=?9 AND world_id=?10",
                 params![name, summary, body, subtype, tags, folder, visible as i64, now_text, id, wid]) {
                 Ok(n) if n > 0 => { result_ref = id.to_string(); Ok(()) }, Ok(_) => Err("No such entity".into()), Err(e) => Err(e.to_string())
@@ -2756,7 +2760,7 @@ fn blocking(
             let id = result_ref.parse::<i64>().unwrap_or(0);
             let undone = if action == "create" {
                 match kind {
-                    "entity" => db.execute("UPDATE entities SET name='[Deleted draft]', body='Undo: staged draft removed.', visible_to_players=0, updated_at=?1 WHERE id=?2 AND world_id=?3", params![crate::orm::now_stamp(), id, wid]).is_ok(),
+                    "entity" => { crate::entity_history::record_change(&db, id, &[("name", "[Deleted draft]".to_string().into()), ("body", "Undo: staged draft removed.".to_string().into()), ("visible_to_players", 0i64.into())], Some("Workbench undo")); db.execute("UPDATE entities SET name='[Deleted draft]', body='Undo: staged draft removed.', visible_to_players=0, updated_at=?1 WHERE id=?2 AND world_id=?3", params![crate::orm::now_stamp(), id, wid]).is_ok() },
                     "quest" => db.execute("UPDATE quests SET title='[Deleted draft]', body='Undo: staged draft removed.', status='cancelled', visible_to_players=0, updated_at=?1 WHERE id=?2 AND world_id=?3", params![crate::orm::now_stamp(), id, wid]).is_ok(),
                     "fact" => db.execute("UPDATE facts SET content='[Deleted draft]', visible_to_players=0, updated_at=?1 WHERE id=?2 AND world_id=?3", params![crate::orm::now_stamp(), id, wid]).is_ok(),
                     "session" => db.execute("UPDATE game_sessions SET title='[Deleted draft]', summary='Undo: staged draft removed.', updated_at=?1 WHERE id=?2 AND world_id=?3", params![crate::orm::now_stamp(),id,wid]).is_ok(),
@@ -2767,6 +2771,9 @@ fn blocking(
             } else if action == "update" && kind == "entity" {
                 let before = change["before"].as_object();
                 if let Some(before) = before {
+                    let g = |k: &str| before.get(k).and_then(Value::as_str).unwrap_or("").to_string();
+                    crate::entity_history::record_change(&db, id, &[("name", g("name").into()), ("summary", g("summary").into()), ("body", g("body").into()), ("subtype", g("subtype").into()),
+                        ("tags", g("tags").into()), ("folder", g("folder").into()), ("visible_to_players", (before.get("visible_to_players").and_then(Value::as_bool).unwrap_or(true) as i64).into())], Some("Workbench undo"));
                     db.execute(
                         "UPDATE entities SET name=?1, summary=?2, body=?3, subtype=?4, tags=?5, folder=?6, visible_to_players=?7, updated_at=?8 WHERE id=?9 AND world_id=?10",
                         params![

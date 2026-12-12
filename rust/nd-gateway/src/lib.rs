@@ -13,6 +13,7 @@ pub mod entity_media_text;
 pub mod entity_media_meta;
 pub mod session_room;
 pub mod campaign_summary;
+pub mod entity_history;
 pub mod calendar;
 pub mod misc_apis;
 pub mod tiles;
@@ -342,6 +343,11 @@ async fn handle_inner(State(app): State<App>, req: Request<Body>) -> Response {
             Some(Err(())) => return idpages::refusal(404),
             None => {}
         }
+    }
+    if entity_history::handles(req.method(), req.uri().path()) {
+        return entity_history::serve(app.cfg.clone(), req).await.unwrap_or_else(|| {
+            axum::http::Response::builder().status(axum::http::StatusCode::NOT_IMPLEMENTED).body(axum::body::Body::empty()).unwrap()
+        });
     }
     if campaign_summary::handles(req.method(), req.uri().path()) {
         return campaign_summary::serve(app.cfg.clone(), req).await.unwrap_or_else(|| {

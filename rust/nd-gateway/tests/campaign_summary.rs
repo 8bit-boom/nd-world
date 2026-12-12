@@ -386,7 +386,7 @@ async fn a_second_start_while_one_is_running_is_refused() {
 }
 
 #[tokio::test]
-async fn a_rerun_updates_the_same_entity_keeps_the_old_text_and_does_not_pin_twice() {
+async fn a_rerun_updates_the_same_entity_records_the_old_text_as_a_revision_and_does_not_pin_twice() {
     let r = rig("sum_rerun").await;
     let cid = r.default_campaign().await;
     r.entity(1500, "organization", "Red Hand", "The Red Hand smuggles salt.", true);
@@ -411,17 +411,31 @@ async fn a_rerun_updates_the_same_entity_keeps_the_old_text_and_does_not_pin_twi
     assert_eq!(n, 1);
     let (name, body): (String, String) = db.query_row("SELECT name, body FROM entities WHERE id=?1", [eid], |x| Ok((x.get(0)?, x.get(1)?))).unwrap();
     assert_eq!(name, "Campaign Summary — Salt Wars");
-    assert!(body.contains("## Previous summary (") && body.matches("## Overview").count() == 2, "the old text is kept one version back: {body}");
+    assert!(!body.contains("## Previous summary"), "the old text is no longer appended to the body: {body}");
+    assert_eq!(body.matches("## Overview").count(), 1, "{body}");
+    // the old text is the entity's first revision, labelled with the job
+    let revs = |db: &rusqlite::Connection| -> Vec<(i64, String, String)> {
+        let mut st = db.prepare("SELECT rev, source, body FROM entity_revisions WHERE entity_id=?1 ORDER BY rev").unwrap();
+        st.query_map([eid], |x| Ok((x.get(0)?, x.get(1)?, x.get(2)?))).unwrap().map(|x| x.unwrap()).collect()
+    };
+    let list = revs(&db);
+    assert_eq!(list.len(), 1, "{list:?}");
+    assert_eq!(list[0].1, "Campaign Summary");
+    assert!(list[0].2.starts_with("## Overview") && list[0].2.contains("AI-generated"), "{}", list[0].2);
+    let (st, h) = r.call("GET", &format!("/api/entity/{eid}/revisions"), None).await;
+    assert_eq!(st, 200, "{h}");
+    assert_eq!(h["revisions"][0]["source"], "Campaign Summary");
     let (_, room) = r.call("GET", &format!("/api/campaign-room/{cid}"), None).await;
     let pins: Vec<&Value> = room["items"].as_array().unwrap().iter().filter(|i| i["ref"] == eid.to_string()).collect();
     assert_eq!(pins.len(), 1, "no second pin");
     assert_eq!(pins[0]["section"], "Read first", "the pin stays where the GM put it");
-    // a third run still keeps only one older version
+    // a third run (even right away: a job is never coalesced) adds a second revision and still no appended section
     r.start(cid, json!({})).await;
     r.finished(cid).await;
     let body: String = db.query_row("SELECT body FROM entities WHERE id=?1", [eid], |x| x.get(0)).unwrap();
-    assert_eq!(body.matches("## Previous summary (").count(), 1);
-    assert_eq!(body.matches("## Overview").count(), 2);
+    assert!(!body.contains("## Previous summary"));
+    assert_eq!(body.matches("## Overview").count(), 1);
+    assert_eq!(revs(&db).len(), 2);
     // and the summary is not read back into itself
     let last_chunks = r.chunk_requests();
     assert!(!last_chunks.last().unwrap().1.contains("Campaign Summary —"), "the summary is not one of the things read");
@@ -537,4 +551,55 @@ async fn the_summary_is_not_a_workbench_source_and_not_in_a_players_evidence() {
     let (st, pv) = r.call("POST", "/api/ai/projects/11/player-evidence-preview", Some(json!({"player_id": 7, "query": "Overview Iron Guild north gate campaign summary", "limit": 20}))).await;
     assert_eq!(st, 200, "{pv}");
     assert!(!pv.to_string().contains("Campaign Summary"), "{pv}");
+}
+
+#[tokio::test]
+async fn the_summary_pin_stays_at_the_top_of_the_room_and_a_rerun_keeps_it_there() {
+    let r = rig("sum_top").await;
+    let cid = r.default_campaign().await;
+    r.entity(1600, "organization", "Red Hand", "The Red Hand smuggles salt.", true);
+    r.pin(cid, "entity", "1600").await;
+    r.start(cid, json!({})).await;
+    let first = r.finished(cid).await;
+    let eid = first["entity_id"].as_i64().unwrap().to_string();
+    // things pinned AFTER the summary, of other kinds and sections, land below it
+    r.entity(5001, "character", "Mara", "Gatekeeper.", true);
+    r.pin(cid, "entity", "5001").await;
+    r.pin(cid, "note", "").await;
+    r.pin(cid, "link", "/tables/12").await;
+    let order = |room: &Value| -> Vec<(String, String)> { room["items"].as_array().unwrap().iter().map(|i| (i["ref"].as_str().unwrap_or("").to_string(), i["section"].as_str().unwrap_or("").to_string())).collect() };
+    let (_, room) = r.call("GET", &format!("/api/campaign-room/{cid}"), None).await;
+    let before = order(&room);
+    assert_eq!(before[0], (eid.clone(), "Summaries".to_string()), "the summary is the first pin: {before:?}");
+    assert!(before.len() >= 4);
+    // a re-run does not move it, re-pin it or add a second one
+    r.start(cid, json!({})).await;
+    r.finished(cid).await;
+    let (_, room) = r.call("GET", &format!("/api/campaign-room/{cid}"), None).await;
+    let after = order(&room);
+    assert_eq!(after[0], (eid.clone(), "Summaries".to_string()), "{after:?}");
+    assert_eq!(after, before, "nothing else moved");
+    assert_eq!(after.iter().filter(|(r_, _)| *r_ == eid).count(), 1);
+}
+
+#[tokio::test]
+async fn an_older_summary_that_already_has_a_previous_section_is_left_untouched_until_a_rerun_replaces_it() {
+    let r = rig("sum_legacy").await;
+    let cid = r.default_campaign().await;
+    r.entity(1700, "organization", "Red Hand", "The Red Hand smuggles salt.", true);
+    r.pin(cid, "entity", "1700").await;
+    r.start(cid, json!({})).await;
+    let first = r.finished(cid).await;
+    let eid = first["entity_id"].as_i64().unwrap();
+    // a summary written by the old version: its body carries a "Previous summary" section
+    let legacy = "## Overview\nNew-ish text.\n\n---\n_AI-generated on 2026-11-01 from 1 pinned things (standard detail)._\n\n## Previous summary (2026-10-01)\n\n## Overview\nOlder text.";
+    r.db().execute("UPDATE entities SET body=?1 WHERE id=?2", rusqlite::params![legacy, eid]).unwrap();
+    let still: String = r.db().query_row("SELECT body FROM entities WHERE id=?1", [eid], |x| x.get(0)).unwrap();
+    assert_eq!(still, legacy, "nothing rewrites it on its own");
+    r.start(cid, json!({})).await;
+    r.finished(cid).await;
+    let db = r.db();
+    let (body, kept): (String, String) = db.query_row("SELECT e.body, (SELECT body FROM entity_revisions WHERE entity_id=e.id ORDER BY rev DESC LIMIT 1) FROM entities e WHERE e.id=?1", [eid], |x| Ok((x.get(0)?, x.get(1)?))).unwrap();
+    assert!(!body.contains("Previous summary"));
+    assert_eq!(kept, legacy, "the whole old body, section included, is in the history");
 }

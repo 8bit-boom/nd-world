@@ -85,6 +85,11 @@ pub fn update(db: &Connection, table: &str, id: i64, values: &[(&str, Sql)]) -> 
     if changed.is_empty() {
         return Some(false);
     }
+    if table == "entities" {
+        // the previous state goes into the entity's revision history first (docs/ENTITY_HISTORY.md); a failure there never stops the write
+        let new: Vec<(&str, Sql)> = changed.iter().map(|(c, v)| (c.as_str(), v.clone())).collect();
+        crate::entity_history::record_change(db, id, &new, None);
+    }
     let now = now_stamp();
     for (col, spec) in defaults(table)? {
         if let Some(d) = spec.get("onupdate") {

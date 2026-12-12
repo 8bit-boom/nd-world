@@ -681,7 +681,7 @@ async fn auto_tag_task(cfg: Arc<Config>, b: Backend, job: i64, ids: &[i64], over
                 if !overwrite && !crate::edits::py_strip_pub(current.as_deref().unwrap_or("")).is_empty() {
                     continue;
                 }
-                crate::orm::update(&db, "entities", eid, &[("tags", rusqlite::types::Value::Text(take(&tags.join(", "), 512)))]);
+                crate::entity_history::with_source(crate::entity_history::SRC_AI, || crate::orm::update(&db, "entities", eid, &[("tags", rusqlite::types::Value::Text(take(&tags.join(", "), 512)))]));
             }
             Ok(())
         }).await.map_err(|_| "Cancelled.".to_string())??;

@@ -499,10 +499,10 @@ pub async fn serve_upload(cfg: Arc<Config>, proxy: &Proxy, req: Request<Body>, p
         let files_only = matches!(uri.path(), "/api/upload-image" | "/api/upload-media" | "/api/characters/upload-image" | "/api/characters/upload-media");
         db.execute_batch(if files_only { "BEGIN" } else { "BEGIN IMMEDIATE" }).ok()?;
         let mut ctx = Ctx { cfg, upload: Some(up), created: vec![], removals: vec![], db, p, uri, headers, body: &[] };
-        let answer = match &slug {
+        let answer = crate::entity_history::with_source(crate::entity_history::source_for_route(uri.path()), || match &slug {
             Some((sh, sl)) => sh(&mut ctx, sl),
             None => h(&mut ctx, &ids),
-        };
+        });
         if answer.is_some() && ctx.db.execute_batch("COMMIT").is_ok() {
             ctx.apply_removals();
             return answer;
@@ -798,11 +798,13 @@ fn run(cfg: &Config, method: &Method, uri: &Uri, headers: &HeaderMap, body: &[u8
     // Python) must leave nothing behind, or Python would apply the same write a second time
     db.execute_batch(if *method == Method::GET { "BEGIN" } else { "BEGIN IMMEDIATE" }).ok()?;
     let mut ctx = Ctx { cfg, upload: None, created: vec![], removals: vec![], db, p, uri, headers, body };
-    let answer = match (by_id, by_slug) {
+    // entity writes made by this request are labelled in the entity's history by what the route is (docs/ENTITY_HISTORY.md)
+    let label = crate::entity_history::source_for_route(uri.path());
+    let answer = crate::entity_history::with_source(label, || match (by_id, by_slug) {
         (Some((h, ids)), _) => h(&mut ctx, &ids),
         (_, Some((h, slug))) => h(&mut ctx, &slug),
         _ => None,
-    };
+    });
     if answer.is_none() && std::env::var_os("ND_DECLINE_TRACE").is_some() {
         // why did this route decline? the body is usually the answer (docs/RUST_PORT_HANDOFF.md)
         eprintln!("DECLINE {} {} body={}", method.as_str(), uri.path(), String::from_utf8_lossy(body));

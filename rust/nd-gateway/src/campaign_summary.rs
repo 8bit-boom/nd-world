@@ -11,7 +11,7 @@
 //!    `campaign_summary_partials` the moment it is done. A restart, an error or a cancel therefore costs nothing already done: *Continue* reuses the partials.
 //! 3. **Merge.** The partials are merged in rounds while they do not fit one final prompt (a hierarchical merge), then the final Campaign Summary is written.
 //! 4. **Save.** One entity ("Campaign Summary — <campaign>", kind `note`, GM only, tag `campaign-summary`) is created, or on a re-run the same one is updated
-//!    (the previous text is kept under "Previous summary"), and pinned in the room's "Summaries" section once.
+//!    (the previous text is kept in the entity's revision history), and pinned in the room's "Summaries" section once.
 //!
 //! Routes (GM only): `GET|POST /api/campaign-room/<cid>/summary`, `POST /api/campaign-room/<cid>/summary/cancel`. `<cid>` 0 is the world's first campaign.
 //! The partials are never returned by any route.
@@ -41,7 +41,6 @@ const MAX_SKIPPED: usize = 40;
 const MAX_MERGE_ROUNDS: i64 = 6;
 const NO_MODEL: &str = "The AI is not set up: choose a model in Settings first";
 const FOOT_MARK: &str = "\n\n---\n_AI-generated";
-const PREV_MARK: &str = "\n\n## Previous summary (";
 
 // ── routes ─────────────────────────────────────────────────────────────────────────────────────────────────────────
 
@@ -897,7 +896,7 @@ fn date_of(stamp: &str) -> String {
     stamp.chars().take(10).collect()
 }
 
-/// The entity (made, or on a re-run the same one updated, the old text kept under "Previous summary") and its pin in the "Summaries" section.
+/// The entity (made, or on a re-run the same one updated, the old text kept in its revision history) and its pin in the "Summaries" section.
 fn save_result(db: &Connection, wid: i64, cid: i64, campaign: &str, text: &str, g: &Gathered, skipped: &[String], p: &Params) -> Result<i64, String> {
     let title = clean(&format!("Campaign Summary — {campaign}"), 250);
     let now = crate::orm::now_stamp();
@@ -916,14 +915,12 @@ fn save_result(db: &Connection, wid: i64, cid: i64, campaign: &str, text: &str, 
     db.execute_batch("BEGIN IMMEDIATE").map_err(|e| e.to_string())?;
     let saved = (|| -> Result<i64, String> {
         let id = match existing {
-            Some((id, old, old_at)) => {
-                // the previous text is kept (one version back): its own footer and its own older version are dropped
-                let old_main = old.split(FOOT_MARK).next().unwrap_or("").split(PREV_MARK).next().unwrap_or("").trim().to_string();
-                let mut b = body.clone();
-                if !old_main.is_empty() {
-                    b.push_str(&format!("{PREV_MARK}{})\n\n{old_main}", date_of(&old_at)));
-                }
-                db.execute("UPDATE entities SET name=?1, summary=?2, body=?3, tags=?4, visible_to_players=0, updated_at=?5 WHERE id=?6 AND world_id=?7", params![title, summary, b, TAG, now, id, wid]).map_err(|e| e.to_string())?;
+            Some((id, _old, _old_at)) => {
+                // the old text goes into the entity's revision history (source "Campaign Summary"); nothing is appended to the body any more.
+                // An older summary that already carries a "Previous summary" section keeps it until it is replaced by this run's text.
+                crate::entity_history::record_change(db, id, &[("name", title.clone().into()), ("summary", summary.clone().into()), ("body", body.clone().into()),
+                    ("tags", TAG.to_string().into()), ("visible_to_players", 0i64.into())], Some(crate::entity_history::SRC_SUMMARY));
+                db.execute("UPDATE entities SET name=?1, summary=?2, body=?3, tags=?4, visible_to_players=0, updated_at=?5 WHERE id=?6 AND world_id=?7", params![title, summary, body, TAG, now, id, wid]).map_err(|e| e.to_string())?;
                 id
             }
             None => {
