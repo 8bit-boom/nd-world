@@ -42,6 +42,7 @@ async function loadProjectSources(pid) {
     if (!r.ok) throw new Error(d.detail || 'Could not load sources');
     _projectSourcesCache = { id: pid, sources: d.sources || [] };
     renderProjectSources();
+    loadMediaCoverage(pid);
   } catch (e) {
     list.textContent = 'Could not load sources';
   }
@@ -496,7 +497,7 @@ async function loadProjectReports(pid) {
 let _jobPoll = null;
 function _jobLine(job) {
   const r = job.result || {};
-  const bits = [job.status, job.playbook === 'agent' ? 'agent' : job.playbook === 'deep_audit' ? 'deep audit' : job.playbook];
+  const bits = [job.status, job.playbook === 'agent' ? 'agent' : job.playbook === 'deep_audit' ? 'deep audit' : job.playbook === 'media_read' ? 'media read' : job.playbook];
   if (job.result && job.result.think && job.result.think !== 'off') bits.push('🧠 ' + job.result.think);
   if (r.goal) bits.push(r.goal.slice(0, 90));
   if (job.status === 'running' && r.total) bits.push((r.done || 0) + '/' + r.total);
@@ -559,7 +560,7 @@ async function loadProjectJobs(pid) {
     jobs.forEach((j) => {
       const was = window._wbJobStates[j.id];
       if (was && ['pending', 'generating', 'running'].includes(was) && !['pending', 'generating', 'running'].includes(j.status)) {
-        const what = j.playbook === 'agent' ? 'The agent' : j.playbook === 'deep_audit' ? 'The deep audit' : 'The ' + j.playbook.replace(/_/g, ' ') + ' playbook';
+        const what = j.playbook === 'agent' ? 'The agent' : j.playbook === 'deep_audit' ? 'The deep audit' : j.playbook === 'media_read' ? 'The media read' : 'The ' + j.playbook.replace(/_/g, ' ') + ' playbook';
         wbToast(what + (['failed', 'error'].includes(j.status) ? ' failed.' : j.status === 'cancelled' ? ' was cancelled.' : ' finished.'), ['failed', 'error'].includes(j.status));
       }
       window._wbJobStates[j.id] = j.status;
@@ -583,7 +584,7 @@ async function loadProjectJobs(pid) {
       if (['pending', 'generating', 'running'].includes(job.status)) {
         btn('Cancel', async () => { await fetch('/api/ai/projects/' + pid + '/jobs/' + job.id + '/cancel', { method: 'POST', credentials: 'same-origin' }); await loadProjectJobs(pid); });
       }
-      if ((job.status === 'cancelled' || job.status === 'error') && job.playbook !== 'agent' && job.playbook !== 'deep_audit') {
+      if ((job.status === 'cancelled' || job.status === 'error') && job.playbook !== 'agent' && job.playbook !== 'deep_audit' && job.playbook !== 'media_read') {
         btn('Restart', async () => { await fetch('/api/ai/projects/' + pid + '/jobs/' + job.id + '/restart', { method: 'POST', credentials: 'same-origin' }); await loadProjectJobs(pid); });
       }
       wrap.appendChild(row);
@@ -853,3 +854,41 @@ function showProjectWorkbenchPanel(name) {
   });
 }
 
+
+// ── Read entity media: how much of the entities' pictures and recordings is read, and a button that reads more (a background job) ──
+async function loadMediaCoverage(pid) {
+  const line = document.getElementById('project-media-read-count');
+  if (!line || !window.wbMedia) return;
+  try {
+    const r = await fetch('/api/ai/projects/' + pid + '/media/coverage', { credentials: 'same-origin' });
+    const d = await r.json();
+    if (!_projectSourcesCache || _projectSourcesCache.id !== pid) return;
+    line.textContent = r.ok ? 'Entity media: ' + wbMedia.coverageLine(d) : (d.detail || 'Could not count the media');
+    const btn = document.getElementById('project-media-read-btn');
+    if (btn) btn.disabled = !r.ok || !(d.pending > 0) || d.policy_allows === false;
+  } catch (_) { line.textContent = 'Could not count the media'; }
+}
+
+async function readEntityMedia() {
+  if (!_projectSourcesCache || !window.wbMedia) return;
+  const pid = _projectSourcesCache.id;
+  const status = document.getElementById('project-media-read-status');
+  const max = wbMedia.perRun(document.getElementById('project-media-read-max').value, 25, 100);
+  status.textContent = 'Starting…';
+  const r = await fetch('/api/ai/projects/' + pid + '/media/read', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, credentials: 'same-origin', body: JSON.stringify({ max_items: max }),
+  });
+  const d = await r.json().catch(() => ({}));
+  if (!r.ok) { status.textContent = d.detail || 'Could not start reading the media'; return; }
+  if (!d.job_id) { status.textContent = d.message || 'Nothing left to read.'; loadMediaCoverage(pid); return; }
+  loadProjectJobs(pid);
+  for (let i = 0; i < 900; i++) {
+    await new Promise((res) => setTimeout(res, 2000));
+    if (!_projectSourcesCache || _projectSourcesCache.id !== pid) return;
+    const jr = await fetch('/api/ai/projects/' + pid + '/jobs', { credentials: 'same-origin' }).then((x) => x.json()).catch(() => ({}));
+    const job = (jr.jobs || []).find((j) => j.id === d.job_id);
+    if (!job) return;
+    status.textContent = wbMedia.progressLine(job);
+    if (job.status !== 'running') { loadProjectJobs(pid); loadMediaCoverage(pid); return; }
+  }
+}

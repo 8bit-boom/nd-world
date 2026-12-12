@@ -50,6 +50,14 @@
       <button type="button" class="new-chat-btn" style="margin:.35rem 0 0" onclick="retrieveProjectEvidence()">Retrieve evidence</button>
       <button type="button" class="new-chat-btn" style="margin:.35rem 0 0 .35rem" onclick="refreshAllSources()" title="Read every source again, in case its page changed">Refresh all sources</button>
       <div id="project-evidence-list" style="font-size:.76rem;color:var(--text-dim);max-height:140px;overflow:auto"></div>
+      <div id="project-media-read" style="margin-top:.5rem;font-size:.76rem;color:var(--text-dim)">
+        <div id="project-media-read-count" aria-live="polite">Entity media: counting…</div>
+        <div style="display:flex;gap:.35rem;flex-wrap:wrap;align-items:center;margin:.25rem 0">
+          <button type="button" class="new-chat-btn" style="margin:0" id="project-media-read-btn" onclick="readEntityMedia()" title="Describes entity pictures (needs a vision model loaded in Studio) and transcribes audio, so the Workbench can search what they show and say. Each file is read once; a changed file is read again. Players never see this text.">Read entity media</button>
+          <input id="project-media-read-max" type="number" min="1" max="100" placeholder="25" aria-label="How many to read this run" style="box-sizing:border-box;width:4.5rem;background:var(--bg);border:1px solid var(--border);color:var(--text);border-radius:4px;padding:.3rem">
+        </div>
+        <div id="project-media-read-status" aria-live="polite"></div>
+      </div>
     </div>
     <div id="project-playbook-editor" data-wb-section="plan" style="display:none;margin-top:.75rem">
       <div class="ai-section-label">World Workbench playbooks</div>
