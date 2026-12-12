@@ -218,7 +218,7 @@ Status: DONE 31836e77
 **Depends on:** none.
 
 ### CR-08 Secret-safety regression test: the summary and room never reach a player (S, tests first)
-Status: TODO
+Status: DONE f0f6bf1d
 
 **Problem/evidence:** the summary concentrates every GM-only secret of the campaign in one note. Only the Workbench evidence preview is tested today (`tests/campaign_summary.rs:534-554`).
 
