@@ -213,12 +213,12 @@ async fn a_summary_is_written_with_no_page_attached_and_is_a_gm_only_entity_pinn
     let pins: Vec<&Value> = room["items"].as_array().unwrap().iter().filter(|i| i["ref"] == eid.to_string()).collect();
     assert_eq!(pins.len(), 1);
     assert_eq!(pins[0]["section"], "Summaries");
-    // the model got the focus and the pinned things, and nothing was kept in the partials once the summary was saved
+    // the model got the focus and the pinned things, and the chunk's note is kept for the next run (CR-13: it used to be deleted when the summary was saved)
     let seen = r.requests();
     assert!(seen[0].0.contains("pay special attention to: the gate"), "{}", seen[0].0);
     assert!(seen[0].1.contains("Iron Guild") && seen[0].1.contains("Mara guards the gate"));
     let left: i64 = db.query_row("SELECT COUNT(*) FROM campaign_summary_partials", [], |x| x.get(0)).unwrap();
-    assert_eq!(left, 0);
+    assert_eq!(left, 1);
     // a player cannot see it: not in the player's search of entities visible to players, and not as the Workbench's player evidence
     let hidden: i64 = db.query_row("SELECT COUNT(*) FROM entities WHERE visible_to_players IS NOT 0 AND tags LIKE '%campaign-summary%'", [], |x| x.get(0)).unwrap();
     assert_eq!(hidden, 0);
@@ -299,17 +299,99 @@ async fn saved_partials_are_reused_after_an_interrupted_run() {
     assert_eq!(run["status"], "done", "{run}");
     assert_eq!(run["reused_chunks"], 3);
     assert_eq!(r.chunk_requests().len() - first_calls, total - 3, "the three saved chunks were not read again");
-    // a new summary (not a Continue) starts from nothing
+    // a new summary (not a Continue) now reuses every saved note whose text and choices are the same (CR-13: it used to start from nothing)
     r.s.fail_chunk.store(0, Ordering::SeqCst);
     let before = r.chunk_requests().len();
     let (st, _) = r.start(cid, json!({})).await;
     assert_eq!(st, 200);
     let run = r.finished(cid).await;
-    assert_eq!(run["reused_chunks"], 0);
-    assert_eq!(r.chunk_requests().len() - before, total);
+    assert_eq!(run["reused_chunks"].as_i64().unwrap() as usize, total);
+    assert_eq!(r.chunk_requests().len() - before, 0, "nothing changed, nothing is read again");
     // there is nothing to continue after a finished run
     let (st, v) = r.start(cid, json!({"continue": true})).await;
     assert_eq!(st, 400, "{v}");
+}
+
+impl Rig {
+    async fn pin_in(&self, cid: i64, reference: &str, section: &str) {
+        let (st, v) = self.call("POST", &format!("/api/campaign-room/{cid}/items"), Some(json!({"kind": "entity", "ref": reference, "section": section}))).await;
+        assert_eq!(st, 200, "{v}");
+    }
+    /// nine places in three sections, about 375 tokens each: several chunks of a 2048-token window
+    async fn three_sections(&self, cid: i64) {
+        for (k, section) in ["Alpha", "Beta", "Gamma"].iter().enumerate() {
+            for j in 0..3 {
+                let id = 3000 + (k * 3 + j) as i64;
+                self.entity(id, "location", &format!("{section} place {j}"), &long_body(&format!("{section} place {j}"), 1500), true);
+                self.pin_in(cid, &id.to_string(), section).await;
+            }
+        }
+    }
+    fn partials(&self, stage: &str) -> i64 {
+        self.db().query_row("SELECT COUNT(*) FROM campaign_summary_partials WHERE stage=?1", [stage], |x| x.get(0)).unwrap()
+    }
+}
+
+#[tokio::test]
+async fn a_rerun_after_one_pin_changed_asks_the_model_only_for_that_part() {
+    let r = rig("sum_incr").await;
+    let cid = r.default_campaign().await;
+    r.three_sections(cid).await;
+    r.start(cid, json!({})).await;
+    let first = r.finished(cid).await;
+    assert_eq!(first["status"], "done", "{first}");
+    let total = first["total_chunks"].as_i64().unwrap();
+    assert!(total >= 3, "{total}");
+    // one word of the last place changes (same length, so that the chunk boundaries stay where they were)
+    r.db().execute("UPDATE entities SET body=replace(body, 'records', 'recorts') WHERE id=3008", []).unwrap();
+    let before = r.chunk_requests().len();
+    let merges_before = r.requests().iter().filter(|(s, _)| s.contains("MERGE ROUND")).count();
+    r.start(cid, json!({})).await;
+    let second = r.finished(cid).await;
+    assert_eq!(second["status"], "done", "{second}");
+    assert_eq!(second["total_chunks"].as_i64().unwrap(), total);
+    assert_eq!(r.chunk_requests().len() - before, 1, "only the chunk with the changed place is read again");
+    assert_eq!(second["reused_chunks"].as_i64().unwrap(), total - 1);
+    // the merges that did not involve the changed notes are reused too
+    let merges_now = r.requests().iter().filter(|(s, _)| s.contains("MERGE ROUND")).count() - merges_before;
+    let all_merges = second["reused_merges"].as_i64().unwrap() as usize + merges_now;
+    assert_eq!(r.partials("merge") as usize, all_merges, "the notes of this run are kept, the older ones are pruned");
+    // pruned: this run's chunk notes and merge notes, nothing of the first run's changed chunk
+    assert_eq!(r.partials("chunk"), total, "{second}");
+}
+
+#[tokio::test]
+async fn changing_the_detail_level_reuses_nothing() {
+    let r = rig("sum_incr_detail").await;
+    let cid = r.default_campaign().await;
+    r.three_sections(cid).await;
+    r.start(cid, json!({})).await;
+    assert_eq!(r.finished(cid).await["status"], "done");
+    let before = r.chunk_requests().len();
+    r.start(cid, json!({"detail": "short"})).await;
+    let run = r.finished(cid).await;
+    assert_eq!(run["status"], "done", "{run}");
+    assert_eq!(run["reused_chunks"], 0);
+    assert_eq!(run["reused_merges"], 0);
+    assert_eq!(r.chunk_requests().len() - before, run["total_chunks"].as_i64().unwrap() as usize);
+}
+
+#[tokio::test]
+async fn unused_partials_are_pruned_after_a_run() {
+    let r = rig("sum_incr_prune").await;
+    let cid = r.default_campaign().await;
+    r.three_sections(cid).await;
+    r.start(cid, json!({})).await;
+    let first = r.finished(cid).await;
+    let kept: i64 = r.db().query_row("SELECT COUNT(*) FROM campaign_summary_partials WHERE campaign_id=?1", [cid], |x| x.get(0)).unwrap();
+    assert!(kept >= first["total_chunks"].as_i64().unwrap(), "the notes are kept after a finished run");
+    // other choices: none of the old notes is used, so only the new run's are left
+    let before = r.requests().len();
+    r.start(cid, json!({"detail": "detailed"})).await;
+    let second = r.finished(cid).await;
+    let merges = r.requests()[before..].iter().filter(|(s, _)| s.contains("MERGE ROUND")).count() as i64;
+    let now: i64 = r.db().query_row("SELECT COUNT(*) FROM campaign_summary_partials WHERE campaign_id=?1", [cid], |x| x.get(0)).unwrap();
+    assert_eq!(now, second["total_chunks"].as_i64().unwrap() + merges, "chunks plus merges of the last run, nothing else");
 }
 
 #[tokio::test]

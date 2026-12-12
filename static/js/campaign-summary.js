@@ -54,7 +54,7 @@
       visible: true, status: run.status, percent: percent(run), running,
       canCancel: running, canContinue: stopped && run.resumable !== false, canRestart: !running,
       progress: total > 0 ? done + ' of ' + total + ' chunks' : '',
-      reused: n(run.reused_chunks) > 0 ? n(run.reused_chunks) + ' reused from the saved work' : '',
+      reused: n(run.reused_chunks) > 0 || n(run.reused_merges) > 0 ? n(run.reused_chunks) + ' reused from the saved work' + (n(run.reused_merges) > 0 ? ' (and ' + n(run.reused_merges) + ' merge(s))' : '') : '',
       link: run.status === 'done' && run.entity_url ? { href: run.entity_url, text: 'Open the summary' } : null,
       skipped: Array.isArray(run.skipped) ? run.skipped : [],
       meta: [run.detail ? run.detail + ' detail' : '', run.language || '', n(run.pins) ? n(run.pins) + ' pinned things' : '', run.media === false ? 'without media text' : ''].filter(Boolean).join(' · '),

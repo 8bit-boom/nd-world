@@ -20,7 +20,7 @@ use axum::http::{header, Method, Request, Response, StatusCode};
 use rusqlite::{params, Connection, OptionalExtension};
 use serde_json::{json, Map, Value};
 use sha2::{Digest, Sha256};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{SystemTime, UNIX_EPOCH};
 use tokio::task::AbortHandle;
@@ -40,6 +40,8 @@ const MAX_DOC_CHARS: usize = 24_000;
 const MAX_SKIPPED: usize = 40;
 const MAX_MERGE_ROUNDS: i64 = 6;
 const NO_MODEL: &str = "The AI is not set up: choose a model in Settings first";
+/// Part of every partial's key: bump it when the prompts change, so that notes written under older prompts are not reused
+const PROMPT_VERSION: &str = "cs2";
 const FOOT_MARK: &str = "\n\n---\n_AI-generated";
 
 // ── routes ─────────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -205,6 +207,14 @@ pub(crate) fn ensure_tables(db: &Connection) -> bool {
         );",
     )
     .is_ok()
+        && ensure_column(db, "campaign_summary_runs", "model", "TEXT NOT NULL DEFAULT ''")
+        && ensure_column(db, "campaign_summary_runs", "reused_merges", "INTEGER NOT NULL DEFAULT 0")
+}
+
+/// `ALTER TABLE … ADD COLUMN` once (checked with `PRAGMA table_info`), so that databases made by an older binary get the column and a second call does nothing
+pub(crate) fn ensure_column(db: &Connection, table: &str, column: &str, decl: &str) -> bool {
+    let has = db.prepare(&format!("PRAGMA table_info({table})")).and_then(|mut st| st.query_map([], |r| r.get::<_, String>(1)).map(|it| it.flatten().any(|c| c == column))).unwrap_or(false);
+    has || db.execute_batch(&format!("ALTER TABLE {table} ADD COLUMN {column} {decl}")).is_ok()
 }
 
 /// At start-up: the runs that were going when the server stopped did not finish; their partials stay so that *Continue* can use them
@@ -252,9 +262,11 @@ struct Run {
     created_at: i64,
     updated_at: i64,
     finished_at: i64,
+    model: String,
+    reused_merges: i64,
 }
 
-const RUN_COLS: &str = "id, campaign_id, status, phase, note, detail, focus, media, lang, lang_line, window, total_chunks, done_chunks, reused_chunks, merge_round, merge_done, merge_total, pins, skipped_json, entity_id, error, created_at, updated_at, finished_at";
+const RUN_COLS: &str = "id, campaign_id, status, phase, note, detail, focus, media, lang, lang_line, window, total_chunks, done_chunks, reused_chunks, merge_round, merge_done, merge_total, pins, skipped_json, entity_id, error, created_at, updated_at, finished_at, model, reused_merges";
 
 fn run_from(r: &rusqlite::Row) -> rusqlite::Result<Run> {
     Ok(Run {
@@ -282,6 +294,8 @@ fn run_from(r: &rusqlite::Row) -> rusqlite::Result<Run> {
         created_at: r.get(21)?,
         updated_at: r.get(22)?,
         finished_at: r.get(23)?,
+        model: r.get(24)?,
+        reused_merges: r.get(25)?,
     })
 }
 
@@ -330,7 +344,7 @@ fn view(db: &Connection, r: &Run) -> Value {
     json!({
         "id": r.id, "campaign_id": r.campaign_id, "status": r.status, "phase": r.phase, "note": r.note, "detail": r.detail, "focus": r.focus, "media": r.media,
         "language": if r.lang.is_empty() { "English" } else { r.lang.as_str() }, "window": r.window,
-        "total_chunks": r.total_chunks, "done_chunks": r.done_chunks, "reused_chunks": r.reused_chunks,
+        "total_chunks": r.total_chunks, "done_chunks": r.done_chunks, "reused_chunks": r.reused_chunks, "reused_merges": r.reused_merges,
         "merge_round": r.merge_round, "merge_done": r.merge_done, "merge_total": r.merge_total,
         "pins": r.pins, "skipped": r.skipped, "error": r.error,
         "entity_id": r.entity_id, "entity_url": if r.entity_id > 0 { format!("/entity/{}", r.entity_id) } else { String::new() },
@@ -708,6 +722,8 @@ struct Params {
     lang: String,
     lang_line: String,
     window: i64,
+    /// the model the notes were written by (part of every partial's key)
+    model: String,
 }
 
 struct Db(Mutex<writes::Pooled>);
@@ -814,14 +830,15 @@ fn words_for(tokens: i64) -> i64 {
 async fn run_job(cfg: Config, wid: i64, cid: i64, run: i64, name: String, p: Params, g: Gathered) {
     let Some(conn) = writes::open(&cfg) else { return };
     let db = Db(Mutex::new(conn));
-    let result = job_body(&cfg, &db, wid, cid, run, &name, &p, &g).await;
+    let mut used: HashSet<String> = HashSet::new();
+    let result = job_body(&cfg, &db, wid, cid, run, &name, &p, &g, &mut used).await;
     let now = now_secs();
     match result {
         Ok(entity) => {
             let changed = db.c().execute("UPDATE campaign_summary_runs SET status='done', phase='done', note='', entity_id=?1, updated_at=?2, finished_at=?2 WHERE id=?3 AND status='running'", params![entity, now, run]).unwrap_or(0);
-            // the work is done and saved in the entity: the partials are not kept (unless this run was cancelled meanwhile)
+            // the notes stay for the next run; the ones this run did not use (an older text, other choices) are deleted
             if changed > 0 {
-                let _ = db.c().execute("DELETE FROM campaign_summary_partials WHERE campaign_id=?1", params![cid]);
+                prune_partials(&db.c(), cid, &used);
             }
         }
         Err(e) if e == "gone" => {}
@@ -835,7 +852,19 @@ async fn run_job(cfg: Config, wid: i64, cid: i64, run: i64, name: String, p: Par
     }
 }
 
-async fn job_body(cfg: &Config, db: &Db, wid: i64, cid: i64, run: i64, name: &str, p: &Params, g: &Gathered) -> Result<i64, String> {
+/// Deletes the saved notes of a campaign whose key was not used by the run that has just finished
+fn prune_partials(db: &Connection, cid: i64, used: &HashSet<String>) {
+    let _ = db.execute_batch("CREATE TEMP TABLE IF NOT EXISTS cs_used (key TEXT PRIMARY KEY); DELETE FROM cs_used;");
+    if let Ok(mut st) = db.prepare("INSERT OR IGNORE INTO cs_used (key) VALUES (?1)") {
+        for k in used {
+            let _ = st.execute([k]);
+        }
+    }
+    let _ = db.execute("DELETE FROM campaign_summary_partials WHERE campaign_id=?1 AND key NOT IN (SELECT key FROM cs_used)", params![cid]);
+    let _ = db.execute_batch("DELETE FROM cs_used");
+}
+
+async fn job_body(cfg: &Config, db: &Db, wid: i64, cid: i64, run: i64, name: &str, p: &Params, g: &Gathered, used: &mut HashSet<String>) -> Result<i64, String> {
     let gone = || "gone".to_string();
     let window = p.window.max(2048);
     let w_chunk = words_for(window / 6);
@@ -861,7 +890,8 @@ async fn job_body(cfg: &Config, db: &Db, wid: i64, cid: i64, run: i64, name: &st
     let mut partials: Vec<String> = Vec::with_capacity(n);
     let (mut done, mut reused) = (0i64, 0i64);
     for (i, text) in chunks.iter().enumerate() {
-        let key = sha(&["chunk", &p.detail, &p.focus, &p.lang_line, text]);
+        let key = sha(&["chunk", PROMPT_VERSION, &p.model, &p.detail, &p.focus, &p.lang_line, text]);
+        used.insert(key.clone());
         if let Some(t) = saved_partial(db, cid, &key) {
             partials.push(t);
             reused += 1;
@@ -896,6 +926,7 @@ async fn job_body(cfg: &Config, db: &Db, wid: i64, cid: i64, run: i64, name: &st
     let parts_budget = (b.final_in - est(&index)).max(300);
     // 2. merge in rounds while the notes do not fit one final prompt
     let mut round = 0i64;
+    let mut reused_merges = 0i64;
     while partials.iter().map(|t| est(t) + 12).sum::<i64>() > parts_budget && round < MAX_MERGE_ROUNDS {
         let groups = group_by_budget(&partials, b.merge_in);
         if groups.len() >= partials.len() {
@@ -912,9 +943,16 @@ async fn job_body(cfg: &Config, db: &Db, wid: i64, cid: i64, run: i64, name: &st
                 next.push(partials[grp[0]].clone());
             } else {
                 let input = grp.iter().map(|i| partials[*i].as_str()).collect::<Vec<_>>().join("\n\n--- notes from the next part ---\n\n");
-                let key = sha(&["merge", &round.to_string(), &p.detail, &p.focus, &p.lang_line, &input]);
+                let key = sha(&["merge", PROMPT_VERSION, &p.model, &round.to_string(), &p.detail, &p.focus, &p.lang_line, &input]);
+                used.insert(key.clone());
                 let t = match saved_partial(db, cid, &key) {
-                    Some(t) => t,
+                    Some(t) => {
+                        reused_merges += 1;
+                        if !step(db, run, "reused_merges=?1", &[&reused_merges]) {
+                            return Err(gone());
+                        }
+                        t
+                    }
                     None => {
                         if !step(db, run, "note=?1", &[&format!("Merging the notes: round {round}, group {} of {}…", j + 1, groups.len())]) {
                             return Err(gone());
@@ -1058,7 +1096,7 @@ fn start(cfg: &Config, db: &Connection, wid: i64, campaign: &Value, input: &Map<
     }
     // a Continue keeps what the stopped run chose, so that the saved partials are the very ones it needs
     let p = match &before {
-        Some(r) => Params { detail: r.detail.clone(), focus: r.focus.clone(), media: r.media, lang: r.lang.clone(), lang_line: r.lang_line.clone(), window: r.window },
+        Some(r) => Params { detail: r.detail.clone(), focus: r.focus.clone(), media: r.media, lang: r.lang.clone(), lang_line: r.lang_line.clone(), window: r.window, model: r.model.clone() },
         None => {
             let d = input.get("detail").and_then(Value::as_str).unwrap_or("standard");
             if !DETAILS.contains(&d) {
@@ -1080,6 +1118,7 @@ fn start(cfg: &Config, db: &Connection, wid: i64, campaign: &Value, input: &Map<
                 lang: crate::i18n::chosen_language(headers).unwrap_or("English").to_string(),
                 lang_line: crate::i18n::reply_language_line(headers),
                 window,
+                model: crate::ai::backend(db).map(|b| b.model).unwrap_or_default(),
             }
         }
     };
@@ -1105,14 +1144,11 @@ fn start(cfg: &Config, db: &Connection, wid: i64, campaign: &Value, input: &Map<
             let _ = settle(db, r);
         }
     }
-    if before.is_none() {
-        // a new summary starts from nothing; only a Continue reuses what an earlier run saved
-        let _ = db.execute("DELETE FROM campaign_summary_partials WHERE campaign_id=?1", params![cid]);
-    }
+    // the saved notes stay: a new run reuses every note whose text, model and choices are the same (the keys say so); a finished run deletes the ones it did not use
     let _ = db.execute("DELETE FROM campaign_summary_partials WHERE campaign_id NOT IN (SELECT id FROM campaigns)", []);
     let now = now_secs();
-    let ins = db.execute("INSERT INTO campaign_summary_runs (world_id, campaign_id, status, phase, note, detail, focus, media, lang, lang_line, window, pins, resumed_from, created_at, updated_at) VALUES (?1,?2,'running','reading','Preparing…',?3,?4,?5,?6,?7,?8,?9,?10,?11,?11)",
-        params![wid, cid, p.detail, p.focus, p.media as i64, p.lang, p.lang_line, p.window, g.pins as i64, before.as_ref().map(|r| r.id).unwrap_or(0), now]);
+    let ins = db.execute("INSERT INTO campaign_summary_runs (world_id, campaign_id, status, phase, note, detail, focus, media, lang, lang_line, window, pins, resumed_from, model, created_at, updated_at) VALUES (?1,?2,'running','reading','Preparing…',?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?12)",
+        params![wid, cid, p.detail, p.focus, p.media as i64, p.lang, p.lang_line, p.window, g.pins as i64, before.as_ref().map(|r| r.id).unwrap_or(0), p.model, now]);
     if ins.is_err() {
         let _ = db.execute_batch("ROLLBACK");
         return detail(StatusCode::INTERNAL_SERVER_ERROR, "Could not start the summary");
@@ -1253,9 +1289,12 @@ mod tests {
 
     #[test]
     fn partial_keys_depend_on_the_text_and_the_choices() {
-        let a = sha(&["chunk", "standard", "", "", "text"]);
-        assert_ne!(a, sha(&["chunk", "short", "", "", "text"]));
-        assert_ne!(a, sha(&["chunk", "standard", "", "", "text2"]));
-        assert_eq!(a, sha(&["chunk", "standard", "", "", "text"]));
+        let k = |ver: &str, model: &str, detail: &str, text: &str| sha(&["chunk", ver, model, detail, "", "", text]);
+        let a = k(PROMPT_VERSION, "qwen", "standard", "text");
+        assert_ne!(a, k(PROMPT_VERSION, "qwen", "short", "text"));
+        assert_ne!(a, k(PROMPT_VERSION, "qwen", "standard", "text2"));
+        assert_ne!(a, k(PROMPT_VERSION, "inkling", "standard", "text"), "another model, another notes");
+        assert_ne!(a, k("cs0", "qwen", "standard", "text"), "another prompt version");
+        assert_eq!(a, k(PROMPT_VERSION, "qwen", "standard", "text"));
     }
 }
