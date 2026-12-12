@@ -106,3 +106,18 @@ test('a stale or foreign campaign id falls back to the first campaign', () => {
   assert.equal(core.campaignKey('yorm'), 'nd_campaign_id:yorm');
   assert.equal(core.campaignKey(), 'nd_campaign_id:');
 });
+
+test('collapse state is kept per campaign', () => {
+  assert.notEqual(core.collapseKey(3, 'NPCs'), core.collapseKey(4, 'NPCs'));
+  assert.notEqual(core.collapseKey(3, 'NPCs'), core.collapseKey(3, 'Maps'));
+  assert.equal(core.collapseKey(3, 'NPCs'), core.collapseKey(3, 'NPCs'));
+});
+
+test('the script touches localStorage only through its wrapper', () => {
+  const fs = require('node:fs');
+  const path = require('node:path');
+  const src = fs.readFileSync(path.join(__dirname, '../../../static/js/session-room.js'), 'utf8');
+  const rest = src.split('\n').filter((l) => !/^\s*const store = \{/.test(l)).join('\n');
+  assert.ok(/const store = \{/.test(src), 'the wrapper exists');
+  assert.ok(!/localStorage\./.test(rest), 'every other use goes through store.get/set/remove');
+});

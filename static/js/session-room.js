@@ -116,7 +116,10 @@
     return 0;
   }
 
-  const core = { campaignKey, pickCampaign, groupBySection, moveItem, drawnOrder, step, reorderSections, sortSection, moveMany, sessionAction, cardMenuItems, menuKey, menuPlace, TOUCH_QUERY, MAX_VIEWER_TABS };
+  // Folded sections are remembered per campaign (the old key was one for all of them).
+  function collapseKey(cid, name) { return 'nd_sr_collapsed:' + cid + ':' + name; }
+
+  const core = { campaignKey, pickCampaign, collapseKey, groupBySection, moveItem, drawnOrder, step, reorderSections, sortSection, moveMany, sessionAction, cardMenuItems, menuKey, menuPlace, TOUCH_QUERY, MAX_VIEWER_TABS };
   if (typeof module !== 'undefined' && module.exports) module.exports = core;
   root.sessionRoomCore = core;
   if (typeof document === 'undefined') return;
@@ -129,13 +132,13 @@
   const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
   const qs = new URLSearchParams(location.search);
   const IN_COCKPIT = qs.get('cockpit') === '1' && window.parent !== window;   // shown as a window of the GM Cockpit: a click opens a cockpit window
-  const store = { get(k) { try { return localStorage.getItem(k); } catch (e) { return null; } }, set(k, v) { try { localStorage.setItem(k, v); } catch (e) { /* ok */ } } };
+  const store = { get(k) { try { return localStorage.getItem(k); } catch (e) { return null; } }, set(k, v) { try { localStorage.setItem(k, v); } catch (e) { /* ok */ } }, remove(k) { try { localStorage.removeItem(k); } catch (e) { /* ok */ } } };
   if (IN_COCKPIT) ['sr-layout', 'sr-addsec', 'sr-mode', 'sr-open-session', 'sr-dock-toggle', 'sr-title'].forEach((i) => { const n = document.getElementById(i); if (n) n.style.display = 'none'; });
   const WORLD = (document.body && document.body.dataset && document.body.dataset.worldSlug) || '';
   const CKEY = campaignKey(WORLD);
   let CID = pickCampaign(qs.get('c'), store.get(CKEY) || store.get('nd_campaign_id'));     // 0 = the world's first campaign
   let room = null, tabs = [], active = null, dockOn = true, undo = null;
-  let runMode = localStorage.getItem('nd_session_room_mode') === 'run';
+  let runMode = store.get('nd_session_room_mode') === 'run';
   let searchKind = '';
   const say = (t) => { $('sr-status').textContent = t || ''; };
   function applyMode() {
@@ -148,7 +151,7 @@
   applyMode();
   $('sr-mode').addEventListener('click', () => {
     runMode = !runMode;
-    localStorage.setItem('nd_session_room_mode', runMode ? 'run' : 'prepare');
+    store.set('nd_session_room_mode', runMode ? 'run' : 'prepare');
     applyMode();
   });
 
@@ -209,8 +212,10 @@
 
   function drawSection(g, numbered) {
     const sec = el('section', 'sr-sec'); sec.dataset.section = g.name;
-    const collapsedKey = 'nd_sr_collapsed:campaign:' + g.name;
-    sec.classList.toggle('sr-collapsed', localStorage.getItem(collapsedKey) === '1');
+    const collapsedKey = collapseKey(CID, g.name);
+    // the old key (one for every campaign) is read once as a fallback
+    const saved = store.get(collapsedKey);
+    sec.classList.toggle('sr-collapsed', (saved === null ? store.get('nd_sr_collapsed:campaign:' + g.name) : saved) === '1');
     const h = el('h2');
     const grip = el('span', 'sr-grip', '⠿'); grip.title = 'Drag to move this section'; grip.draggable = !touchLayout();
     grip.addEventListener('dragstart', (e) => { dragSec = g.name; e.dataTransfer.effectAllowed = 'move'; try { e.dataTransfer.setData('text/plain', 'section'); } catch (x) { /* ok */ } });
@@ -221,7 +226,7 @@
     collapse.addEventListener('click', () => {
       const on = !sec.classList.contains('sr-collapsed');
       sec.classList.toggle('sr-collapsed', on);
-      localStorage.setItem(collapsedKey, on ? '1' : '0');
+      store.set(collapsedKey, on ? '1' : '0');
       collapse.textContent = on ? '▸' : '▾';
       collapse.title = on ? 'Expand section' : 'Collapse section';
     });
@@ -378,7 +383,7 @@
     catch (e) {
       if (e.status !== 404 || !CID) throw e;
       CID = 0;
-      try { localStorage.removeItem(CKEY); localStorage.removeItem('nd_campaign_id'); } catch (x) { /* ok */ }
+      store.remove(CKEY); store.remove('nd_campaign_id');
       const d = take(await api('GET', base()));
       say('That campaign is gone; showing ' + ((d.campaign && d.campaign.name) || 'the first campaign') + '.');
       return d;
@@ -467,7 +472,7 @@
     w.document.write('<!doctype html><meta charset="utf-8"><title>' + esc(room.campaign.name) + '</title><style>body{font:14px/1.45 system-ui,sans-serif;margin:1.5rem;color:#111}h1{font-size:1.4rem;margin:0 0 .6rem}h2{font-size:1rem;margin:1rem 0 .3rem;border-bottom:1px solid #999;text-transform:uppercase;letter-spacing:.05em}ul{margin:0;padding-left:1.1rem;columns:2}li{break-inside:avoid;margin:.15rem 0}small{color:#555}.n{white-space:pre-wrap;border-left:3px solid #999;padding-left:.5rem;margin:.15rem 0 .3rem;font-size:.9em}@media print{body{margin:0}}</style><h1>' + esc(room.campaign.name) + '</h1>' + body);
     w.document.close(); w.focus(); setTimeout(() => w.print(), 300);
   }
-  function setAllCollapsed(on) { groupBySection(room.items).forEach((g) => store.set('nd_sr_collapsed:campaign:' + g.name, on ? '1' : '0')); draw(); }
+  function setAllCollapsed(on) { groupBySection(room.items).forEach((g) => store.set(collapseKey(CID, g.name), on ? '1' : '0')); draw(); }
   $('sr-more').addEventListener('click', (e) => {
     e.stopPropagation();
     if (campMenu) { closeCampMenu(); return; }
