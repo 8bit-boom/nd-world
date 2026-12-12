@@ -6,7 +6,7 @@
   const $ = (id) => document.getElementById(id);
   const API = (pid, path) => "/api/ai/projects/" + pid + path;
   const HISTORY = 14;          // how many earlier messages go with each question
-  let pid = null, chatId = null, messages = [], controller = null, busy = false;
+  let pid = null, chatId = null, messages = [], busy = false;
 
   // ── a small, safe Markdown → HTML (everything is escaped first) ──
   const esc = (s) => String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
@@ -69,7 +69,12 @@
     wrap.className = "wb-msg wb-msg-" + m.role;
     const body = document.createElement("div");
     body.className = "wb-msg-body";
-    if (m.role === "assistant") body.innerHTML = md(m.content, m.citations); else body.textContent = m.content;
+    if (m.role === "assistant") {
+      body.innerHTML = m.content ? md(m.content, m.citations) : (m.state === "running" ? '<span class="wb-dots"><span></span><span></span><span></span></span>' : "");
+      // a failed turn: the same "open Studio" hint a failed answer always had
+      const h = (m.state === "error" || m.state === "interrupted") && m.error && window.ndStudioHint && window.ndStudioHint.hint(m.error);
+      if (h) { const a = document.createElement("a"); a.href = h.href; a.textContent = " — " + h.label; body.appendChild(a); }
+    } else body.textContent = m.content;
     wrap.appendChild(body);
     if (m.role === "user" && m.attachments && m.attachments.length && typeof ndAiRenderAttachmentChips === "function") wrap.appendChild(ndAiRenderAttachmentChips(m.attachments));
     if (m.role === "assistant") {
@@ -159,20 +164,20 @@
     return want;
   }
   async function open(cid) {
+    stopFollowing(); setBusy(false); say("");
     chatId = cid || null; messages = [];
     if (cid) {
       const r = await json("GET", API(pid, "/chats/" + cid));
-      if (r.ok) messages = (r.data.messages || []).map((m) => ({ role: m.role, content: m.content, citations: m.citations || [], notes: m.notes, think: m.think, ms: m.ms, attachments: m.attachments }));
+      if (r.ok) messages = (r.data.messages || []).map((m) => ({ role: m.role, content: m.content, citations: m.citations || [], notes: m.notes, think: m.think, ms: m.ms, attachments: m.attachments, state: m.state, turn: m.turn, error: m.error }));
     }
     render();
-  }
-  async function save() {
-    const r = await json("POST", API(pid, "/chats"), { id: chatId || undefined, messages });
-    if (r.ok) { chatId = r.data.id; await loadList(chatId); }
+    const run = window.wbTurn && wbTurn.running(messages);
+    if (run && chatId === cid) resume(run);
   }
 
   // ── asking ──
   function project() { return (typeof _wbProject !== "undefined" && _wbProject) || {}; }
+  // evidence null: the template the server fills with the passages it finds ({{EVIDENCE}})
   function systemPrompt(evidence) {
     const p = project(), ins = p.instructions || {};
     const world = (typeof WB_WORLD !== "undefined" && WB_WORLD) || "the campaign world";
@@ -182,7 +187,7 @@
     const brief = [["Role", ins.role], ["Goal", ins.goal], ["Scope", ins.scope], ["Style", ins.style]].filter((x) => x[1]).map((x) => x[0] + ": " + x[1]).join("\n");
     if (brief) s += "\n\nProject brief:\n" + brief;
     if (p.notes) s += "\n\nProject notes:\n" + String(p.notes).slice(0, 1500);
-    s += "\n\nEVIDENCE for the latest question:\n" + (evidence.length ? evidence.map((c) => "[" + c.id + "] " + c.title + (c.kind ? " (" + c.kind + ")" : "") + ":\n" + c.excerpt).join("\n\n") : "(nothing in the sources matched this question)");
+    s += "\n\nEVIDENCE for the latest question:\n" + (evidence === null ? "{{EVIDENCE}}" : evidence.length ? evidence.map((c) => "[" + c.id + "] " + c.title + (c.kind ? " (" + c.kind + ")" : "") + ":\n" + c.excerpt).join("\n\n") : "(nothing in the sources matched this question)");
     // Low: the model is asked to do some reasoning in the open (a <think> block, shown apart and not kept in the answer); Medium and High have their own thinking passes (below)
     if (typeof wbThink === "function" && wbThinkTier(wbThink()) === "low") s += "\n\nMethod: before you answer, work through the question step by step inside <think>...</think>: what the evidence says, whether each claim you are about to make is supported by it, what is unknown. Then give only the finished answer after the closing tag.";
     if (root.ndI18n) s += "\n\n" + root.ndI18n.aiInstruction();
@@ -196,7 +201,7 @@
     $("wb-chat-input").disabled = false;
   }
   async function send() {
-    if (busy) { if (controller) controller.abort(); return; }
+    if (busy) { cancelTurn(); return; }
     const input = $("wb-chat-input");
     let text = input.value.trim();
     if (!pid) return;
@@ -211,72 +216,8 @@
   async function regenerate() {
     const i = messages.length - 1;
     if (i < 1 || messages[i].role !== "assistant" || messages[i - 1].role !== "user") return;
-    const q = messages[i - 1].content;
-    messages.splice(i - 1, 2);
-    return ask(q);
+    return ask("", { regenerate: true });
   }
-  // The thinking passes of Medium and High, done before the answer: working notes from the evidence, and (High) a review of them. Nothing is shown until they are done.
-  const THINKING = "\n\nYou are in the THINKING phase: do not answer yet. Write your working notes for yourself, in short numbered points: (1) what exactly the question needs; (2) the relevant facts the evidence gives, with their [labels]; (3) what the evidence does NOT cover (unknowns, gaps); (4) contradictions, traps or things that must stay GM-only; (5) a plan for the answer (its parts, in order). Be specific. Do not write the answer itself.";
-  async function collect(system, history, signal, thinkOn) {
-    const res = await fetch("/api/ai/stream", { method: "POST", credentials: "same-origin", headers: { "Content-Type": "application/json" }, signal,
-      body: JSON.stringify({ messages: history, system, model: "", surface: "chat", think: thinkOn !== false, effort: thinkOn === false ? "" : wbThink(), preserve_thinking: thinkOn === false ? false : wbPreserve() }) });
-    if (!res.ok) throw new Error("The AI answered " + res.status);
-    const reader = res.body.getReader(), dec = new TextDecoder();
-    let buf = "", out = "";
-    for (;;) {
-      const { done, value } = await reader.read();
-      if (done) break;
-      buf += dec.decode(value, { stream: true });
-      const parts = buf.split("\n\n"); buf = parts.pop();
-      for (const part of parts) {
-        if (!part.startsWith("data: ")) continue;
-        let o; try { o = JSON.parse(part.slice(6)); } catch (e) { continue; }
-        if (typeof o.token === "string") out += o.token;
-      }
-    }
-    return out.trim();
-  }
-  // DEEP READ: when the sources are bigger than the window, read the ranked sources in further pages. Each page fits the evidence share, the model writes short cited
-  // extracts of it (a quick request without thinking), and only the extracts - not the pages - go into the final answer. Costs one request per page; reads far more.
-  const EXTRACT = "You are extracting facts for a game master from the passages below. List ONLY facts that help answer the question, as short bullet lines, each ending with the label of the passage it came from, like [S7]. Leave out everything irrelevant. Do not answer the question. If nothing helps, reply exactly: NONE.";
-  async function deepRead(question, first, plan, tier, signal, note) {
-    const pages = tier === "high" ? 8 : tier === "medium" ? 5 : 3;
-    const extra = [], extracts = [];
-    let offset = first.next_offset, base = (first.citations || []).length, more = first.more;
-    for (let p = 0; p < pages && more; p++) {
-      note.textContent = "Deep read: part " + (p + 2) + " of up to " + (pages + 1) + "…";
-      const r = await json("POST", API(pid, "/evidence"), { query: question.slice(0, 600), limit: 60, max_tokens: plan.evidenceTokens, per_source: plan.perSource, offset, label_base: base });
-      const cs = (r.data && r.data.citations) || [];
-      if (!cs.length) break;
-      const passages = cs.map((c) => "[" + c.id + "] " + c.title + (c.kind ? " (" + c.kind + ")" : "") + ":\n" + (c.excerpt || "")).join("\n\n");
-      let out = "";
-      try { out = await collect(EXTRACT + "\n\nQUESTION: " + question.slice(0, 800) + "\n\nPASSAGES:\n" + passages, [{ role: "user", content: "List the helpful facts." }], signal, false); } catch (e) { if (signal && signal.aborted) throw e; }
-      if (out && !/^\s*NONE\b/i.test(out)) { extracts.push(out); extra.push(...cs); }
-      base += cs.length; more = !!(r.data && r.data.more); offset = r.data && r.data.next_offset;
-    }
-    let text = extracts.join("\n");
-    // the extracts stay inside their share: the newest lines are dropped last
-    const cap = Math.round(plan.evidenceTokens * 0.5);
-    while (root.wbBudget.estimate(text) > cap && text.includes("\n")) text = text.slice(0, text.lastIndexOf("\n"));
-    const used = new Set((text.match(/\[S(\d+)\]/g) || []).map((m) => m.slice(1, -1)));
-    return { text, cites: extra.filter((c) => used.has(c.id)) };
-  }
-  async function workingNotes(system, history, signal, note) {
-    const level = wbThinkTier(wbThink());
-    if (level !== "medium" && level !== "high") return "";
-    // a model with its own Effort (Studio reports its levels) reasons natively: the extra written-notes requests only repeat that, unless asked for
-    if (typeof _wbNative !== "undefined" && _wbNative && !(typeof wbExtraPasses === "function" && wbExtraPasses())) return "";
-    note.textContent = "Thinking it through…";
-    let notes = await collect(system + THINKING, history, signal);
-    if (notes && level === "high") {
-      note.textContent = "Checking the notes against the sources…";
-      const again = history.concat([{ role: "assistant", content: notes }, { role: "user", content: "Review the working notes above against the evidence once more: correct anything the evidence does not support, add facts or risks you missed, and tighten the plan. Reply with the corrected working notes only." }]);
-      const reviewed = await collect(system + THINKING, again, signal);
-      if (reviewed) notes = reviewed;
-    }
-    return notes;
-  }
-  const EVIDENCE_BY_LEVEL = { off: 6, low: 8, medium: 12, high: 16 };
   // the window the model really runs with (Studio's own value when it reports one), asked at most once a minute
   let winCache = { at: 0, tokens: 0 };
   async function windowTokens() {
@@ -286,99 +227,130 @@
     winCache = { at: Date.now(), tokens: t };
     return t;
   }
-  async function ask(text) {
-    const atts = attach ? attach.take() : [];
-    messages.push(atts.length ? { role: "user", content: text, attachments: atts } : { role: "user", content: text });
-    const live = { role: "assistant", content: "", citations: [], think: wbThink() };
+
+  // ── a turn runs on the server (docs/WORKBENCH_BACKGROUND.md) ──
+  // The page submits the question and then only follows it: the server looks up the passages, does the Deep read and the thinking passes, writes the answer
+  // and saves the chat, with or without this page open. Closing the tab, locking the phone or losing the network does not stop it.
+  const sleep = (ms) => new Promise((res) => setTimeout(res, ms));
+  let follower = null, mine = null, stopAsked = false, turnNow = null, lastNote = "";
+  function stopFollowing() { if (follower) follower.stop(); follower = null; mine = null; turnNow = null; stopAsked = false; }
+  function say(t) { lastNote = t || ""; const n = $("wb-chat-note"); if (n) n.textContent = lastNote; }
+  function holderOf(msg) { const log = $("wb-chat-log"); return msg === messages[messages.length - 1] && log.lastChild ? log.lastChild.querySelector(".wb-msg-body") : null; }
+  let paintAt = 0;
+  function paint(msg, force) {
+    const now = Date.now();
+    if (!force && now - paintAt < 80) return;
+    paintAt = now;
+    const h = holderOf(msg), log = $("wb-chat-log");
+    if (!h) return;
+    h.innerHTML = msg.content ? md(msg.content, msg.citations) : '<span class="wb-dots"><span></span><span></span><span></span></span>';
+    log.scrollTop = log.scrollHeight;
+  }
+  // the turn is over (finished, failed, stopped, interrupted): the saved answer replaces the one being written
+  function finished(d) {
+    const cid = chatId;
+    const m = d.message;
+    if (m && messages.length) {
+      messages[messages.length - 1] = { role: "assistant", content: m.content || "", citations: m.citations || [], notes: m.notes, think: m.think, ms: m.ms, state: m.state, turn: m.turn, error: m.error };
+    } else if (messages.length && messages[messages.length - 1].state === "running") {
+      messages.pop();   // stopped before anything was written
+    }
+    stopFollowing();
+    setBusy(false);
+    say("");
+    render();
+    if (d.status === "done" && typeof wbNotify === "function") wbNotify("Your answer is ready.");
+    if (cid) loadList(cid);
+  }
+  function followTurn(tid) {
+    const msg = messages[messages.length - 1];
+    mine = msg; turnNow = tid;
+    const mk = wbTurn.follow({
+      url: (st) => wbTurn.query(API(pid, "/turns/" + tid), st),
+      fetchJson: async (u) => { const r = await fetch(u, { credentials: "same-origin", cache: "no-store" }); const d = await r.json().catch(() => ({})); return { ok: r.ok, status: r.status, data: d }; },
+      onUpdate: (st, d) => {
+        if (mine !== msg) return;
+        msg.content = st.text;
+        if (Array.isArray(d.citations)) msg.citations = d.citations;
+        if (typeof d.notes === "string") msg.notes = d.notes;
+        if (d.note != null) say(d.note);
+        paint(msg, false);
+      },
+      onDone: (d) => { if (mine === msg) finished(d); },
+      onLink: (ok) => { if (mine === msg) say(ok ? lastNote : "Reconnecting… the answer keeps being written on the server."); },
+      onFatal: async (status) => {
+        // the turn is gone (or this session is): what the server saved in the chat is what there is
+        if (mine !== msg) return;
+        const cid = chatId;
+        stopFollowing(); setBusy(false);
+        if (status === 401 || status === 403) { say("Sign in again: the answer is saved in this chat."); return; }
+        say(""); if (cid) await open(cid);
+      },
+    });
+    follower = mk;
+    setBusy(true);
+    mk.start();
+    if (stopAsked) cancelTurn();
+  }
+  // Stop / Esc: the server stops the turn (and the call to Studio); what was written stays
+  async function cancelTurn() {
+    stopAsked = true;
+    if (!turnNow) return;   // still being submitted: stopped as soon as it has an id
+    const tid = turnNow, msg = mine;
+    try {
+      const r = await json("POST", API(pid, "/turns/" + tid + "/cancel"), {});
+      if (r.ok && mine === msg) { finished(r.data); return; }
+    } catch (e) { /* the follower keeps asking */ }
+    stopAsked = false;
+    say("Could not reach the server to stop it. Try again.");
+  }
+  // an open chat whose last answer is still being written: show it live and carry on following it
+  function resume(run) {
+    setBusy(true); say("Reconnecting…");
+    followTurn(run.turn);
+  }
+  async function ask(text, opts) {
+    opts = opts || {};
+    const regen = !!opts.regenerate;
+    const atts = regen || !attach ? [] : attach.take();
+    if (regen) messages.pop();   // the old answer; the question stays
+    else messages.push(atts.length ? { role: "user", content: text, attachments: atts } : { role: "user", content: text });
+    const live = { role: "assistant", content: "", citations: [], think: wbThink(), state: "running" };
     messages.push(live);
     render();
-    const log = $("wb-chat-log");
-    const holder = log.lastChild.querySelector(".wb-msg-body");
-    holder.innerHTML = '<span class="wb-dots"><span></span><span></span><span></span></span>';
-    controller = new AbortController();
-    const startedAt = Date.now();
+    stopAsked = false; turnNow = null; mine = live;
     setBusy(true);
-    const note = $("wb-chat-note"); note.textContent = "Looking through the sources…";
-    let streamError = "";
-    try {
-      // the passages for this question (and the one before it: a follow-up like "and his brother?" has no names)
-      // (what was attached counts too: a transcript or a document says what to look for in the sources)
-      const prevUser = messages.filter((m) => m.role === "user").slice(-2).map((m) => m.content + " " + (m.attachments || []).map((a) => a.name + " " + String(a.text || "").slice(0, 240)).join(" ")).join(" ");
-      const tier = wbThinkTier(wbThink());
-      const plan = root.wbBudget ? root.wbBudget.plan(await windowTokens(), tier) : { dynamic: false };
-      // a known window: as many passages as fit its share of it (not a fixed 6-16); otherwise the old counts
-      const ev = await json("POST", API(pid, "/evidence"), plan.dynamic
-        ? { query: prevUser.slice(0, 600), limit: 60, max_tokens: plan.evidenceTokens, per_source: plan.perSource }
-        : { query: prevUser.slice(0, 600), limit: EVIDENCE_BY_LEVEL[tier] || 8 });
-      const cites = ((ev.data && ev.data.citations) || []).map((c) => ({ id: c.id, title: c.title, kind: c.kind, ref: c.ref, excerpt: c.excerpt || "", url: urlFor(c) }));
-      live.citations = cites;
-      note.textContent = cites.length ? "Read " + cites.length + " passage" + (cites.length === 1 ? "" : "s") + ". Writing…" : "Nothing in the sources matched. Writing…";
-      const fmt = (n) => n >= 1000 ? (Math.round(n / 100) / 10) + "k" : String(n);
-      // pictures and transcripts travel with the last few messages only (they are big)
-      // the newest turns that fit the history share of the window; older ones are condensed into a few lines instead of vanishing
-      const earlier = messages.slice(0, -1);
-      const fit = plan.dynamic ? root.wbBudget.fitHistory(earlier, plan.historyTokens) : { kept: earlier.slice(-HISTORY), digest: "" };
-      const upto = fit.kept;
-      const history = upto.map((m, i) => (m.attachments && m.attachments.length && i >= upto.length - 3) ? { role: m.role, content: m.content, attachments: m.attachments } : { role: m.role, content: m.content });
-      let system = systemPrompt(cites);
-      if (plan.dynamic && root.wbBudget && ev.data && ev.data.more && $("wb-deep") && $("wb-deep").checked) {
-        const deep = await deepRead(text, ev.data, plan, tier, controller.signal, note);
-        if (deep.text) { system += "\n\nFURTHER FINDINGS FROM A DEEPER READ OF THE SOURCES (condensed from passages that did not fit above; cite their [S#] labels):\n" + deep.text; cites.push(...deep.cites); live.citations = cites; }
-      }
-      if (plan.dynamic && root.wbBudget) {
-        const used = root.wbBudget.estimate(system) + fit.kept.reduce((n, m) => n + root.wbBudget.estimate(m.content), 0);
-        live.context = { used, window: plan.window };
-        note.textContent += "  (≈" + fmt(used) + " of " + fmt(plan.window) + " tokens in use" + (fit.dropped ? ", " + fit.dropped + " older messages condensed" : "") + ")";
-      }
-      if (fit.digest) system += "\n\nEARLIER IN THIS CONVERSATION (condensed; the newest turns follow in full):\n" + fit.digest;
-      const notes = await workingNotes(system, history, controller.signal, note);
-      if (notes) { live.notes = notes; system += "\n\nYOUR WORKING NOTES (your own analysis of this question; use what is sound and drop anything the evidence does not support):\n" + notes; note.textContent = "Writing…"; }
-      const res = await fetch("/api/ai/stream", {
-        method: "POST", credentials: "same-origin", headers: { "Content-Type": "application/json" }, signal: controller.signal,
-        body: JSON.stringify({ messages: history, system, model: "", surface: "chat", think: wbThink() !== "off", effort: wbThink(), preserve_thinking: wbPreserve() }),
-      });
-      if (!res.ok) throw new Error("The AI answered " + res.status);
-      const reader = res.body.getReader(), dec = new TextDecoder();
-      let buf = "", last = 0;
-      const paint = (force) => {
-        const now = Date.now();
-        if (!force && now - last < 80) return;
-        last = now;
-        holder.innerHTML = md(live.content, cites);
-        log.scrollTop = log.scrollHeight;
-      };
-      for (;;) {
-        const { done, value } = await reader.read();
-        if (done) break;
-        buf += dec.decode(value, { stream: true });
-        const parts = buf.split("\n\n");
-        buf = parts.pop();
-        for (const part of parts) {
-          if (!part.startsWith("data: ")) continue;
-          const payload = part.slice(6);
-          if (payload === "[DONE]") continue;
-          let o; try { o = JSON.parse(payload); } catch (e) { continue; }
-          if (typeof o.error === "string") streamError = o.error;
-          else if (typeof o.note === "string") note.textContent = o.note;   // "continuing automatically", "reading part 3 of 7"
-          else if (typeof o.token === "string") { live.content += o.token; paint(false); }
-        }
-      }
-      paint(true);
-    } catch (e) {
-      if (e.name !== "AbortError") streamError = e.message;
+    say("Sending…");
+    const tier = wbThinkTier(wbThink());
+    const body = {
+      client_key: "t" + Date.now().toString(36) + Math.random().toString(36).slice(2, 10),
+      chat_id: chatId || undefined, text: regen ? undefined : text, regenerate: regen, attachments: atts.length ? atts : undefined,
+      think: wbThink(), tier, native: typeof _wbNative !== "undefined" && !!_wbNative, extra_passes: typeof wbExtraPasses === "function" && wbExtraPasses(),
+      preserve: wbPreserve(), deep: !!($("wb-deep") && $("wb-deep").checked), window: await windowTokens(), system_template: systemPrompt(null),
+    };
+    // submitted (again, with the same key, when the connection drops: the server starts it only once)
+    let r = null;
+    for (let attempt = 1; attempt <= 7; attempt++) {
+      try { r = await json("POST", API(pid, "/turns"), body); } catch (e) { r = null; }
+      if (r && !wbTurn.transient(r.status)) break;
+      r = null;
+      say("Connection lost… trying again (" + attempt + ")");
+      await sleep(wbTurn.delay(attempt));
+      if (mine !== live) return;   // another chat was opened meanwhile
     }
-    live.ms = Date.now() - startedAt;
-    controller = null;
-    setBusy(false);
-    note.textContent = "";
-    if (typeof wbNotify === "function") wbNotify("Your answer is ready.");
-    if (streamError) {
-      const h = window.ndStudioHint && window.ndStudioHint.hint(streamError);
-      live.content += (live.content ? "\n\n" : "") + "⚠ " + streamError + (h ? " — [" + h.label + "](" + h.href + ")" : "");
+    if (mine !== live) return;
+    if (!r || !r.ok) {
+      // not submitted: the question goes back into the box (a regenerate: the chat as the server has it)
+      const why = r ? ((r.data && r.data.detail) || "The server refused the question (" + r.status + ").") : "Could not reach the server. Your question is back in the box.";
+      stopFollowing(); setBusy(false);
+      if (regen || (r && r.status === 409)) { if (!regen) { const input = $("wb-chat-input"); if (input && !input.value) input.value = text; } if (chatId) await open(chatId); else render(); }
+      else { messages.splice(messages.length - 2); render(); const input = $("wb-chat-input"); if (input && !input.value) input.value = text; }
+      say(why);
+      return;
     }
-    if (!live.content) { messages.pop(); }
-    render();
-    if (messages.length) save();
+    chatId = r.data.chat_id;
+    loadList(chatId);
+    followTurn(r.data.turn_id);
   }
 
   // ── wiring ──
@@ -386,7 +358,7 @@
   function draftKey() { return root.ndComposer && typeof document !== "undefined" ? root.ndComposer.key("wb", document.body.dataset.userId, pid) : ""; }
   root.wbChatLoad = async function (projectId) {
     pid = projectId; chatId = null; messages = [];
-    if (controller) controller.abort();
+    stopFollowing();
     try {
       const box = $("wb-chat-input");
       if (pid && box && !box.value && root.ndComposer) box.value = root.ndComposer.read(localStorage, draftKey());
@@ -412,7 +384,7 @@
     }
     $("wb-chat-send").onclick = send;
     input.addEventListener("keydown", (e) => {
-      if (e.key === "Escape" && busy && controller) { e.preventDefault(); controller.abort(); return; }
+      if (e.key === "Escape" && busy) { e.preventDefault(); cancelTurn(); return; }
       if (e.key === "ArrowUp" && !input.value && !e.shiftKey && !e.altKey && !e.ctrlKey && !e.metaKey && root.ndComposer) {
         const last = root.ndComposer.lastUser(messages);
         if (last) { e.preventDefault(); input.value = last; input.setSelectionRange(last.length, last.length); }
@@ -452,6 +424,14 @@
       const next = await loadList();
       await open(next);
     };
+  }
+  // the tab came back, the phone woke, the network returned: ask the server now instead of waiting out the retry delay
+  if (typeof document !== "undefined") {
+    const kick = () => { if (follower) follower.kick(); };
+    document.addEventListener("visibilitychange", () => { if (!document.hidden) kick(); });
+    window.addEventListener("online", kick);
+    window.addEventListener("pageshow", kick);
+    window.addEventListener("focus", kick);
   }
   if (typeof document !== "undefined") { if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", init); else init(); }
 })(typeof window !== "undefined" ? window : globalThis);

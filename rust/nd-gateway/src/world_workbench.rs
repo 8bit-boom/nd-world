@@ -25,6 +25,7 @@ mod script;
 pub(crate) mod tools;
 mod media;
 mod rank;
+mod turn;
 pub(crate) mod think;
 mod web;
 
@@ -74,6 +75,9 @@ enum Route {
     PlayerEvidencePreview(i64),
     MediaRead(i64),
     MediaCoverage(i64),
+    TurnStart(i64),
+    TurnGet(i64, i64),
+    TurnCancel(i64, i64),
 }
 
 fn num(s: &str) -> Option<i64> {
@@ -128,6 +132,9 @@ fn parse_route(method: &Method, path: &str) -> Option<Route> {
         ("GET", [pid, "chats"]) => Some(Route::ListChats(num(pid)?)),
         ("GET", [pid, "chats", cid]) => Some(Route::GetChat(num(pid)?, num(cid)?)),
         ("POST", [pid, "chats"]) => Some(Route::SaveChat(num(pid)?)),
+        ("POST", [pid, "turns"]) => Some(Route::TurnStart(num(pid)?)),
+        ("GET", [pid, "turns", tid]) => Some(Route::TurnGet(num(pid)?, num(tid)?)),
+        ("POST", [pid, "turns", tid, "cancel"]) => Some(Route::TurnCancel(num(pid)?, num(tid)?)),
         ("POST", [pid, "chats", cid, "delete"]) => Some(Route::DeleteChat(num(pid)?, num(cid)?)),
         ("POST", [pid, "media", "read"]) => Some(Route::MediaRead(num(pid)?)),
         ("GET", [pid, "media", "coverage"]) => Some(Route::MediaCoverage(num(pid)?)),
@@ -1982,13 +1989,25 @@ fn audit(db: &Connection, wid: i64, pid: i64) -> Value {
     json!({"ok":true,"findings":findings,"applied":false})
 }
 
+/// At start-up: the chat turns that were running when the server stopped are marked interrupted (in their rows and in their saved chats)
+pub(crate) fn sweep_turns(db: &Connection) -> usize {
+    turn::sweep(db)
+}
+
+/// The turns table (made with the other Workbench tables)
+pub(crate) fn ensure_turn_table(db: &Connection) -> bool {
+    turn::ensure_table(db)
+}
+
 pub async fn serve(cfg: Arc<Config>, req: Request<Body>) -> Option<Response<Body>> {
     let method = req.method().clone();
     let uri = req.uri().clone();
     let headers = req.headers().clone();
     let route = parse_route(&method, uri.path())?;
+    // a chat turn carries what was attached to the question (transcripts and documents as text)
+    let limit = if matches!(route, Route::TurnStart(_) | Route::FileCreate(_) | Route::RunTool(..)) { 2 * 1024 * 1024 } else { 64 * 1024 };
     let body = if method == Method::POST {
-        match axum::body::to_bytes(req.into_body(), if matches!(route, Route::FileCreate(_) | Route::RunTool(..)) { 2 * 1024 * 1024 } else { 64 * 1024 }).await {
+        match axum::body::to_bytes(req.into_body(), limit).await {
             Ok(b) => b,
             Err(_) => {
                 return Some(detail(
@@ -2941,6 +2960,9 @@ fn blocking(
                 "This playbook job cannot be restarted",
             )
         }
+        Route::TurnStart(pid) => turn::start(cfg, &db, wid, pid, &input),
+        Route::TurnGet(pid, tid) => turn::get(&db, wid, pid, tid, uri),
+        Route::TurnCancel(pid, tid) => turn::cancel(&db, wid, pid, tid),
         Route::ListChats(pid) => {
             if !project_exists(&db, wid, pid) {
                 return detail(StatusCode::NOT_FOUND, "No such project in this world");
@@ -2965,7 +2987,9 @@ fn blocking(
             for m in list.iter().rev().take(200).collect::<Vec<_>>().into_iter().rev() {
                 let role = m.get("role").and_then(Value::as_str).unwrap_or("");
                 let content = m.get("content").and_then(Value::as_str).unwrap_or("");
-                if !["user", "assistant"].contains(&role) || content.is_empty() {
+                // an answer still being written by a server-side turn has no text yet but is kept (its turn id and state say what it is)
+                let running_turn = role == "assistant" && m.get("state").and_then(Value::as_str) == Some("running") && m.get("turn").and_then(Value::as_i64).is_some();
+                if !["user", "assistant"].contains(&role) || (content.is_empty() && !running_turn) {
                     continue;
                 }
                 let mut one = json!({"role": role, "content": clean(content, 60000)});
@@ -2974,17 +2998,9 @@ fn blocking(
                 }
                 // what was attached to a question (pictures, audio with its transcript, documents): kept so the chat can be reopened and continued
                 if role == "user" {
-                    if let Some(list) = m.get("attachments").and_then(Value::as_array) {
-                        let kept_att: Vec<Value> = list.iter().take(6).filter_map(|a| {
-                            let (kind, url) = (a.get("kind")?.as_str()?, a.get("url")?.as_str()?);
-                            if !["image", "audio", "document"].contains(&kind) || !url.starts_with("/uploads/") {
-                                return None;
-                            }
-                            Some(json!({"kind": kind, "url": url, "name": clean(a.get("name").and_then(Value::as_str).unwrap_or(""), 120), "text": clean(a.get("text").and_then(Value::as_str).unwrap_or(""), 20000)}))
-                        }).collect();
-                        if !kept_att.is_empty() {
-                            one["attachments"] = json!(kept_att);
-                        }
+                    let kept_att = turn::kept_attachments(m.get("attachments"));
+                    if !kept_att.is_empty() {
+                        one["attachments"] = json!(kept_att);
                     }
                 }
                 // what the Think levels add to an answer: the working notes, the level, how long it took
@@ -2997,6 +3013,16 @@ fn blocking(
                     }
                     if let Some(ms) = m.get("ms").and_then(Value::as_i64).filter(|n| *n >= 0) {
                         one["ms"] = json!(ms);
+                    }
+                    // which server-side turn wrote it and how it ended (running / done / error / cancelled / interrupted)
+                    if let Some(tid) = m.get("turn").and_then(Value::as_i64) {
+                        one["turn"] = json!(tid);
+                        if let Some(s) = m.get("state").and_then(Value::as_str).filter(|s| ["running", "done", "error", "cancelled", "interrupted"].contains(s)) {
+                            one["state"] = json!(s);
+                        }
+                        if let Some(e) = m.get("error").and_then(Value::as_str).filter(|e| !e.is_empty()) {
+                            one["error"] = json!(clean(e, 600));
+                        }
                     }
                 }
                 kept.push(one);

@@ -1,0 +1,35 @@
+# Workbench: a chat turn keeps running when you close it
+
+A Workbench chat answer can take minutes (the passages, a Deep read, thinking passes, then the answer). It used to be run by the page, which saved the chat only at the end, so closing the tab, locking the phone, a dropped connection or a reload lost the turn ("Error in input stream"). Now the **server runs the turn**; the page only submits the question and follows it.
+
+## What happens
+
+1. The composer sends `POST /api/ai/projects/{pid}/turns` with the question, its attachments, the Think level, the Deep read / extra-passes / preserve choices, the model window the page knows, and the system prompt as a template (`{{EVIDENCE}}` marks where the passages go). A random `client_key` makes a repeated submit (a retry after a dropped connection) start one turn only.
+2. The server saves the question into the chat at once (creating the chat if needed) with an empty answer marked `state: "running"`, then runs the whole turn in a task that does not depend on the connection: it looks up the passages (`evidence_page`, token budget as before), fits the history, does the Deep read, the Medium/High thinking passes (skipped for a model with its own Effort unless "extra passes" is on), and streams the answer through the same model call `POST /api/ai/stream` uses (`ai::turn_stream`: continuation, chunking, idle timeout, effort).
+3. Progress goes into the table `ai_chat_turns` about every 0.4 s (text, working notes, the progress line, citations) and into the saved chat about every 3 s. The finished answer, with its meta (seconds, think level, citations, notes), or the error is saved into the chat as the answer.
+4. The page polls `GET .../turns/{id}?from=N&cites=K&notes=L` about once a second and gets only the text after offset `N` (and citations or notes only when they changed). On `visibilitychange`, `online`, `pageshow` and `focus` it polls at once. A failed poll shows "Reconnecting…" and retries with a back-off (1, 2, 4 ... 15 s); it resumes from the last offset and never reports an error for a dropped connection.
+5. Opening a chat whose last answer is `running` shows the saved part and follows the turn; one that finished while the page was closed just shows the saved answer.
+
+## Stop, errors, restarts
+
+- Stop / Esc: `POST .../turns/{id}/cancel`. The task is dropped, which closes the connection to Studio; the text written so far stays (state `cancelled`; nothing written means no answer is kept).
+- A model error is saved as the answer (`⚠ ...`, state `error`), with the usual Studio hint link on the page.
+- One running turn per chat: a second `POST` for the same chat is refused with 409. The GM only (as every Workbench route); a turn belongs to its project.
+- A restart: `sweep_interrupted` marks the running turns `interrupted`, in the table and in the saved chat ("The server restarted while this answer was being written. Ask again (↻ Regenerate)."). A turn whose task is gone is also found and marked when it is read.
+- Regenerate sends `regenerate: true`: the last answer is replaced and the question (with its attachments) kept.
+
+## Where the code is
+
+- `rust/nd-gateway/src/world_workbench/turn.rs`: the table, the three routes, the task, `sweep`. `ai.rs`: `turn_stream` (the model call without an HTTP request) and `job_from` (shared with `/api/ai/stream`).
+- `static/js/workbench-turn.js`: the offset / retry / follower logic (Node test `tests/workbench_turn.js`); `workbench-chat.js` draws it.
+- Tests: `tests/workbench_turns.rs` (finishes with no page, offset resume, cancel closes Studio, sweep, one turn per chat, GM only, thinking passes, Deep read, error saved, idempotent submit).
+
+## Moved from the page to the server
+
+The page's evidence lookup, history fitting (`wbBudget.plan` / `fitHistory`, ported with the same numbers), Deep read and thinking passes were moved, because a turn must not need the tab after submit. The system prompt text stays in `workbench-chat.js` (it knows the project brief, language and level) and is sent as a template. The page's `wbBudget` stays for its own tests and other uses.
+
+## Limits
+
+- The poll is ~1 s, not a push stream. A turn is not resumed after a restart (it is marked interrupted).
+- The "AI task running" pill of `nd-ai-task.js` is not used for these turns; the chat shows its own progress line.
+- Not verified against a real Studio or a phone: the tests use a mock Studio.
