@@ -235,6 +235,8 @@ pub(crate) struct Lookups<'a> {
     loader: Box<dyn Fn() -> MapFiles + 'a>,
     maps: OnceCell<MapFiles>,
     projects: RefCell<HashMap<String, Option<Value>>>,
+    /// `?full=1`: entity pins also carry `summary` (the first 600 characters), for the printed run-sheet
+    pub(crate) full: bool,
 }
 
 impl<'a> Lookups<'a> {
@@ -244,7 +246,7 @@ impl<'a> Lookups<'a> {
         l
     }
     pub(crate) fn with_loader(loader: Box<dyn Fn() -> MapFiles + 'a>) -> Self {
-        Lookups { cfg: None, loader, maps: OnceCell::new(), projects: RefCell::new(HashMap::new()) }
+        Lookups { cfg: None, loader, maps: OnceCell::new(), projects: RefCell::new(HashMap::new()), full: false }
     }
     /// The data of one of the world's maps by slug (the maps folder is read the first time only)
     pub(crate) fn map(&self, slug: &str) -> Option<&Map<String, Value>> {
@@ -277,11 +279,15 @@ pub(crate) fn resolve(db: &Connection, lk: &Lookups, wid: i64, world_slug: &str,
         Value,
     ) = (None, String::new(), "📌", String::new(), Value::Null);
     let id_ref = it.reference.parse::<i64>().unwrap_or(0);
+    let mut full_summary: Option<String> = None;
     match it.kind.as_str() {
         "entity" => {
             if let Some((n, k, s)) = db.query_row("SELECT name, kind, COALESCE(summary, '') FROM entities WHERE id = ?1 AND world_id = ?2", params![id_ref, wid],
                 |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?))).optional().ok().flatten() {
                 icon = icon_for_entity(&k);
+                if lk.full {
+                    full_summary = Some(clean(&s, 600));
+                }
                 subtitle = if s.is_empty() { k.clone() } else { format!("{k} · {}", clean(&s, 90)) };
                 title = Some(n);
                 url = format!("/entity/{id_ref}");
@@ -370,6 +376,9 @@ pub(crate) fn resolve(db: &Connection, lk: &Lookups, wid: i64, world_slug: &str,
         }),
     );
     put("media", media);
+    if let Some(x) = full_summary {
+        put("summary", json!(x));
+    }
     Value::Object(v)
 }
 
@@ -408,11 +417,16 @@ fn campaigns_of(db: &Connection, wid: i64) -> Vec<Value> {
 }
 
 fn room_json(db: &Connection, cfg: &Config, wid: i64, sid: i64) -> Option<Value> {
+    room_json_with(db, cfg, wid, sid, false)
+}
+
+fn room_json_with(db: &Connection, cfg: &Config, wid: i64, sid: i64, full: bool) -> Option<Value> {
     let campaign = campaign_row(db, wid, sid)?;
     let slug: String = db
         .query_row("SELECT slug FROM worlds WHERE id = ?1", [wid], |r| r.get(0))
         .unwrap_or_default();
-    let lookups = Lookups::new(db, cfg, wid);
+    let mut lookups = Lookups::new(db, cfg, wid);
+    lookups.full = full;
     // play-log notes are marked, so the page lets them grow past the usual note size
     let logs: HashSet<i64> = db.prepare("SELECT id FROM session_room_items WHERE game_session_id = ?1 AND log_session_id IS NOT NULL")
         .and_then(|mut st| st.query_map([sid], |r| r.get::<_, i64>(0)).map(|it| it.flatten().collect()))
@@ -994,7 +1008,15 @@ fn blocking(
                 .body(Body::empty())
                 .unwrap()
         }
-        Route::Room(sid) => ok_room(sid),
+        Route::Room(sid) => {
+            if crate::pages::query_param(uri, "full").is_some_and(|v| v == "1") {
+                return match room_json_with(&db, cfg, wid, sid, true) {
+                    Some(v) => reply(StatusCode::OK, &v),
+                    None => not_found(),
+                };
+            }
+            ok_room(sid)
+        }
         Route::Search => {
             let q = crate::pages::query_param(uri, "q").unwrap_or_default();
             let kind = crate::pages::query_param(uri, "kind").unwrap_or_default();

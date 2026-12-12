@@ -177,6 +177,36 @@
     return same ? null : next;
   }
 
+  // ---- the printed run-sheet ----
+  const escHtml = (t) => String(t == null ? '' : t).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
+  // The body of the printed page: the campaign's name, tonight's session when asked (prep, featured, open quests, the play log), then the pins by section
+  // with their notes and, when asked, the entities' summaries. Everything that comes from the room is escaped.
+  function printSections(room, opts) {
+    const o = opts || {};
+    const items = o.items || (room && room.items) || [];
+    let html = '<h1>' + escHtml(room && room.campaign ? room.campaign.name : 'Campaign') + '</h1>';
+    const t = o.tonight;
+    if (t && t.session) {
+      const s = t.session;
+      html += '<section class="tonight"><h2>Tonight — ' + escHtml((s.num != null ? 'Session #' + s.num + ' ' : '') + (s.title || '') + (s.date ? ' (' + s.date + ')' : '')).trim() + '</h2>';
+      if (t.prep && t.prep.length) html += '<h3>Prep</h3><ul class="prep">' + t.prep.map((p) => '<li>' + (p.done ? '☑ ' : '☐ ') + escHtml(p.task) + '</li>').join('') + '</ul>';
+      if (t.featured && t.featured.length) html += '<h3>Featured</h3><p>' + t.featured.map((f) => escHtml(f.title)).join(', ') + '</p>';
+      if (t.open_quests && t.open_quests.length) html += '<h3>Open quests</h3><ul>' + t.open_quests.map((q) => '<li>' + escHtml(q.title) + (q.status ? ' <small>— ' + escHtml(q.status) + '</small>' : '') + '</li>').join('') + '</ul>';
+      const lines = t.log && t.log.lines || [];
+      if (lines.length) html += '<h3>Play log</h3><ul class="log">' + lines.map((l) => '<li>' + escHtml(l) + '</li>').join('') + '</ul>';
+      html += '</section>';
+    }
+    html += groupBySection(items).map((g) => '<h2>' + escHtml(g.name || 'Pinned') + '</h2><ul>' + g.items.map((i) =>
+      '<li><strong>' + escHtml((i.icon ? i.icon + ' ' : '') + i.title) + '</strong>' + (i.subtitle ? ' <small>— ' + escHtml(i.subtitle) + '</small>' : '')
+      + (o.summaries && i.summary ? '<div class="s">' + escHtml(i.summary) + '</div>' : '')
+      + (i.note ? '<div class="n">' + escHtml(i.note) + '</div>' : '') + '</li>').join('') + '</ul>').join('');
+    return html;
+  }
+  // The whole printable page. One column on narrow paper; a heading is kept with what follows it.
+  function printDocument(name, body) {
+    return '<!doctype html><meta charset="utf-8"><title>' + escHtml(name) + '</title><style>body{font:14px/1.45 system-ui,sans-serif;margin:1.5rem;color:#111}h1{font-size:1.4rem;margin:0 0 .6rem}h2{font-size:1rem;margin:1rem 0 .3rem;border-bottom:1px solid #999;text-transform:uppercase;letter-spacing:.05em;break-after:avoid;page-break-after:avoid}h3{font-size:.85rem;margin:.6rem 0 .2rem;break-after:avoid;page-break-after:avoid}ul{margin:0;padding-left:1.1rem;columns:2}ul.prep,ul.log{columns:1;list-style:none;padding-left:0}li{break-inside:avoid;margin:.15rem 0}small{color:#555}.n{white-space:pre-wrap;border-left:3px solid #999;padding-left:.5rem;margin:.15rem 0 .3rem;font-size:.9em}.s{color:#333;font-size:.9em;margin:.1rem 0}.tonight{border:1px solid #999;padding:.2rem .7rem .5rem;margin:.6rem 0}.tonight h2{border:0;margin-top:.4rem}@media (max-width:600px){ul{columns:1}body{margin:1rem}}@media print{body{margin:0}}</style>' + body;
+  }
+
   // ---- undo ----
   // What is needed to put pins back in their places: kind, thing, section, label, note and sort, in the order they had.
   function undoRecords(items, ids) {
@@ -206,7 +236,7 @@
     return out.join(' · ');
   }
 
-  const core = { moveByStep, undoRecords, previousOrder, undoOrder, prepProgress, tonightSummary, hasRelated, RELATED_KINDS, normalizeText, kindChips, filterItems, filterActive, filterCount, KIND_LABELS, campaignKey, pickCampaign, collapseKey, groupBySection, moveItem, drawnOrder, step, reorderSections, sortSection, moveMany, sessionAction, cardMenuItems, menuKey, menuPlace, TOUCH_QUERY, MAX_VIEWER_TABS };
+  const core = { printSections, printDocument, escHtml, moveByStep, undoRecords, previousOrder, undoOrder, prepProgress, tonightSummary, hasRelated, RELATED_KINDS, normalizeText, kindChips, filterItems, filterActive, filterCount, KIND_LABELS, campaignKey, pickCampaign, collapseKey, groupBySection, moveItem, drawnOrder, step, reorderSections, sortSection, moveMany, sessionAction, cardMenuItems, menuKey, menuPlace, TOUCH_QUERY, MAX_VIEWER_TABS };
   if (typeof module !== 'undefined' && module.exports) module.exports = core;
   root.sessionRoomCore = core;
   if (typeof document === 'undefined') return;
@@ -630,13 +660,42 @@
       try { const d = await change(() => api('POST', base() + '/bulk', body)); say(d.bulk_added + ' added' + (d.bulk_added ? '.' : ' (everything there is pinned already).')); } catch (x) { /* said */ }
     });
   }
+  // The print dialog: what goes on the run-sheet. The pure builder is printSections (tested under Node).
   function printRoom() {
-    const esc = (t) => String(t == null ? '' : t).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
-    const body = groupBySection(room.items).map((g) => '<h2>' + esc(g.name || 'Pinned') + '</h2><ul>' + g.items.map((i) => '<li><strong>' + esc(i.icon + ' ' + i.title) + '</strong>' + (i.subtitle ? ' <small>— ' + esc(i.subtitle) + '</small>' : '') + (i.note ? '<div class="n">' + esc(i.note) + '</div>' : '') + '</li>').join('') + '</ul>').join('');
-    const w = window.open('', '_blank');
-    if (!w) { say('Allow pop-ups to print.'); return; }
-    w.document.write('<!doctype html><meta charset="utf-8"><title>' + esc(room.campaign.name) + '</title><style>body{font:14px/1.45 system-ui,sans-serif;margin:1.5rem;color:#111}h1{font-size:1.4rem;margin:0 0 .6rem}h2{font-size:1rem;margin:1rem 0 .3rem;border-bottom:1px solid #999;text-transform:uppercase;letter-spacing:.05em}ul{margin:0;padding-left:1.1rem;columns:2}li{break-inside:avoid;margin:.15rem 0}small{color:#555}.n{white-space:pre-wrap;border-left:3px solid #999;padding-left:.5rem;margin:.15rem 0 .3rem;font-size:.9em}@media print{body{margin:0}}</style><h1>' + esc(room.campaign.name) + '</h1>' + body);
-    w.document.close(); w.focus(); setTimeout(() => w.print(), 300);
+    const back = el('div', 'sr-modal'); const f = el('form'); f.setAttribute('role', 'dialog'); f.setAttribute('aria-label', 'Print the run-sheet');
+    f.appendChild(el('strong', '', '🖨 Print the run-sheet'));
+    const box = (text, checked, disabled) => { const cb = document.createElement('input'); cb.type = 'checkbox'; cb.checked = !!checked; cb.disabled = !!disabled; const l = el('label', 'sr-check'); l.append(cb, document.createTextNode(' ' + text)); f.appendChild(l); return cb; };
+    const tonightCb = box('Tonight’s session (prep, featured, open quests, play log)', !IN_COCKPIT, IN_COCKPIT);
+    const filtered = filterOn();
+    const onlyCb = box('Only the filtered pins (' + visibleItems().length + ' of ' + room.items.length + ')', filtered, !filtered);
+    const fullCb = box('Include each entity’s summary (the first 600 characters)', false, false);
+    const row = el('div', 'sr-row'); const cancel = el('button', 'sr-btn', 'Cancel'); cancel.type = 'button'; const ok = el('button', 'sr-btn', 'Print'); ok.type = 'submit'; ok.style.borderColor = 'var(--neon)'; row.append(cancel, ok);
+    f.appendChild(row); back.appendChild(f); document.body.appendChild(back);
+    const shut = () => { back.remove(); document.removeEventListener('keydown', onKey, true); };
+    const onKey = (e) => { if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); shut(); } };
+    document.addEventListener('keydown', onKey, true);
+    cancel.addEventListener('click', shut);
+    back.addEventListener('mousedown', (e) => { if (e.target === back) shut(); });
+    ok.focus();
+    f.addEventListener('submit', async (e) => {
+      e.preventDefault(); ok.disabled = true;
+      // the window is opened inside the click, before anything is fetched, or the browser blocks it
+      const w = window.open('', '_blank');
+      if (!w) { shut(); say('Allow pop-ups to print.'); return; }
+      try {
+        let items = onlyCb.checked ? visibleItems() : room.items;
+        if (fullCb.checked) {
+          const d = await api('GET', base() + '?full=1');
+          const by = new Map(d.items.map((i) => [i.id, i.summary]));
+          items = items.map((i) => Object.assign({}, i, { summary: by.get(i.id) || '' }));
+        }
+        let tonight = null;
+        if (tonightCb.checked) { try { tonight = await api('GET', base() + '/tonight'); } catch (x) { /* printed without it */ } }
+        w.document.write(printDocument(room.campaign.name, printSections(room, { items, tonight, summaries: fullCb.checked })));
+        w.document.close(); w.focus(); setTimeout(() => w.print(), 300);
+        shut();
+      } catch (x) { w.close(); say('⚠ ' + x.message); shut(); }
+    });
   }
   function setAllCollapsed(on) { groupBySection(room.items).forEach((g) => store.set(collapseKey(CID, g.name), on ? '1' : '0')); draw(); }
   $('sr-more').addEventListener('click', (e) => {

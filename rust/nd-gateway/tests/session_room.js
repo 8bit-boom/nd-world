@@ -224,3 +224,32 @@ test('Alt+arrows move a card one place, and across sections with Shift', () => {
   assert.equal(core.moveByStep(r, 99, 1, false), null, 'an unknown card');
   assert.equal(core.moveByStep(r, 1, 0, false), null);
 });
+
+test('the printed run-sheet escapes what the room holds and honours the options', () => {
+  const room = { campaign: { name: 'Salt <Wars> & "Co"' }, items: [
+    { id: 1, section: 'NPCs', icon: '🧑', title: 'Mara <b>', subtitle: 'npc', note: 'a "note" & more', summary: 'Known <i>smith</i>' },
+    { id: 2, section: 'Maps', icon: '🗺', title: 'Harbour', subtitle: '', note: '' },
+  ] };
+  const plain = core.printSections(room, {});
+  assert.match(plain, /<h1>Salt &lt;Wars&gt; &amp; &quot;Co&quot;<\/h1>/);
+  assert.ok(plain.includes('Mara &lt;b&gt;') && !plain.includes('<b>'), 'titles are escaped');
+  assert.ok(plain.includes('a &quot;note&quot; &amp; more'));
+  assert.ok(!plain.includes('smith'), 'no summaries unless asked');
+  assert.ok(!plain.includes('Tonight'), 'no tonight section unless given');
+  const full = core.printSections(room, { summaries: true });
+  assert.ok(full.includes('<div class="s">Known &lt;i&gt;smith&lt;/i&gt;</div>'));
+  // only the items given are printed (the filtered pins)
+  const some = core.printSections(room, { items: [room.items[1]] });
+  assert.ok(some.includes('Harbour') && !some.includes('Mara'));
+  assert.ok(!some.includes('<h2>NPCs</h2>'), 'a section with nothing left is not printed');
+  // tonight's session: prep with check marks, featured, open quests, the log, all escaped
+  const tonight = { session: { id: 3, num: 12, title: 'The <Heist>', date: '2026-12-05' }, prep: [{ task: 'Draw & ink', done: true }, { task: 'Music', done: false }],
+    featured: [{ title: 'Mara' }], open_quests: [{ title: 'Rob it', status: 'active' }], log: { lines: ['21:05 they <enter>'] } };
+  const withTonight = core.printSections(room, { tonight });
+  assert.ok(withTonight.includes('Tonight — Session #12 The &lt;Heist&gt; (2026-12-05)'), withTonight);
+  assert.ok(withTonight.includes('☑ Draw &amp; ink') && withTonight.includes('☐ Music'));
+  assert.ok(withTonight.includes('Rob it') && withTonight.includes('21:05 they &lt;enter&gt;'));
+  assert.ok(core.printSections(room, { tonight: { session: null } }).indexOf('Tonight') < 0, 'no session, no tonight section');
+  const doc = core.printDocument('A & B', plain);
+  assert.ok(doc.startsWith('<!doctype html>') && doc.includes('<title>A &amp; B</title>') && doc.includes('break-after:avoid') && doc.includes('max-width:600px'));
+});

@@ -906,3 +906,35 @@ async fn removed_pins_come_back_in_their_places() {
     let (st, _, _) = common::send(&t.app, "POST", &format!("/api/campaign-room/{cid}/items/restore"), &player, Some(json!({"items": []})), &[]).await;
     assert_eq!(st.as_u16(), 403);
 }
+
+#[tokio::test]
+async fn the_room_can_include_full_entity_summaries_when_asked() {
+    let t = common::start("room-full.db").await;
+    let cid = first_campaign(&t).await;
+    let long = format!("{} ÅÄÖ end", "x".repeat(700));
+    db_of(&t)
+        .execute(
+            "INSERT INTO entities (id, world_id, kind, name, summary, body, tags, visible_to_players, created_at, updated_at) VALUES (871, 1, 'npc', 'Mara', ?1, '', '', 1, '2026-12-02 10:00:00', '2026-12-02 10:00:00')",
+            [&long],
+        )
+        .unwrap();
+    pin_entity(&t, cid, 871).await;
+    let (st, v) = gm_call(&t, "POST", &format!("/api/campaign-room/{cid}/items"), Some(json!({"kind": "note", "label": "n", "note": "x"}))).await;
+    assert_eq!(st, 200, "{v}");
+    let (_, plain) = gm_call(&t, "GET", &format!("/api/campaign-room/{cid}"), None).await;
+    for i in plain["items"].as_array().unwrap() {
+        assert!(i.get("summary").is_none(), "without full there is no summary: {i}");
+    }
+    let (st, full) = gm_call(&t, "GET", &format!("/api/campaign-room/{cid}?full=1"), None).await;
+    assert_eq!(st, 200, "{full}");
+    let mara = full["items"].as_array().unwrap().iter().find(|i| i["title"] == "Mara").unwrap();
+    assert_eq!(mara["summary"].as_str().unwrap().chars().count(), 600, "capped at 600 characters");
+    let note = full["items"].as_array().unwrap().iter().find(|i| i["kind"] == "note").unwrap();
+    assert!(note.get("summary").is_none(), "only entities carry one");
+    // anything but 1 is the plain room; a player still cannot ask
+    let (_, other) = gm_call(&t, "GET", &format!("/api/campaign-room/{cid}?full=0"), None).await;
+    assert!(other["items"][0].get("summary").is_none());
+    let player = player_cookie(&t).await;
+    let (st, _, _) = common::send(&t.app, "GET", &format!("/api/campaign-room/{cid}?full=1"), &player, None, &[]).await;
+    assert_eq!(st.as_u16(), 403);
+}
