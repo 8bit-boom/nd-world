@@ -294,7 +294,7 @@ Status: DONE 221fae8a
 ### Phase 2: Campaign Summary
 
 ### CR-12 The summary reads pins in the page's order, packed per section with stable boundaries (S-M)
-Status: TODO
+Status: DONE 261b50a0
 
 **Problem/evidence:** B13.
 
