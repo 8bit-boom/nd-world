@@ -162,7 +162,8 @@ fn stage_zip(c: &Ctx, part: &crate::uploads::FileRef, scratch: &Path, tmp_db: &P
     let _ = std::fs::remove_dir_all(staging);
     std::fs::create_dir_all(staging).ok()?;
     for name in &names {
-        if name == "world.db" || name == "manifest.json" || name.ends_with('/') {
+        // made-files/ is a readable copy of ai_made_files, which world.db carries: not staged
+        if name == "world.db" || name == "manifest.json" || name.ends_with('/') || name.starts_with("made-files/") {
             continue;
         }
         let Some(rel) = staged_rel(name) else { continue };

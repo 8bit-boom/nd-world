@@ -397,6 +397,7 @@ fn write_backup_zip(w: &mut ChanWriter, snap: &std::path::Path, manifest: &str, 
     std::io::copy(&mut std::fs::File::open(snap)?, &mut zf)?;
     zf.start_file("manifest.json", opts("manifest.json", 0)).map_err(ioe)?;
     zf.write_all(manifest.as_bytes())?;
+    write_made_files(&mut zf, snap, &opts).map_err(|e| std::io::Error::other(e.to_string()))?;
     for (root, prefix) in [(uploads, "uploads"), (maps_dir, "maps"), (cartographer_dir, "cartographer")] {
         if !root.exists() {
             continue;
@@ -420,6 +421,56 @@ fn write_backup_zip(w: &mut ChanWriter, snap: &std::path::Path, manifest: &str, 
         }
     }
     zf.finish().map_err(ioe)?;
+    Ok(())
+}
+
+/// A name for a folder or file inside the zip: no folders, no control characters, no reserved characters, no leading dots; `fallback` when nothing is left.
+fn zip_safe(raw: &str, max: usize, fallback: &str) -> String {
+    let s: String = raw.chars().filter(|c| !c.is_control() && !"<>:\"|?*/\\\u{202e}\u{202d}".contains(*c)).collect();
+    let s: String = s.trim().trim_start_matches('.').trim_end_matches(['.', ' ']).chars().take(max).collect();
+    if s.is_empty() { fallback.to_string() } else { s }
+}
+
+/// The Workbench's made files in a form a person can open without restoring anything: `made-files/<project id>-<project name>/<file name>` and
+/// `made-files/manifest.json` (id, project, name, format, size, path, revision link, source, created). Read from the VACUUM INTO snapshot (a consistent copy),
+/// one file at a time, so memory stays at one file (8 MB at most). The database snapshot above already carries the same bytes: a restore uses that and skips this
+/// folder. An old database with no such table adds nothing.
+fn write_made_files<W: Write + std::io::Seek>(zf: &mut zip9::ZipWriter<W>, snap: &std::path::Path, opts: &dyn Fn(&str, u64) -> zip9::write::SimpleFileOptions) -> Result<(), Box<dyn std::error::Error>> {
+    let Ok(db) = rusqlite::Connection::open_with_flags(snap, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY) else { return Ok(()) };
+    let has: bool = db.query_row("SELECT 1 FROM sqlite_master WHERE type='table' AND name='ai_made_files'", [], |_| Ok(())).is_ok();
+    if !has {
+        return Ok(());
+    }
+    type Row = (i64, i64, i64, String, String, i64, i64, String, i64, i64, String);
+    let rows: Vec<Row> = {
+        let mut st = db.prepare("SELECT f.id, f.world_id, f.project_id, f.name, f.format, f.size, f.replaces_id, f.source, f.job_id, f.created_at, COALESCE(p.name,'') FROM ai_made_files f LEFT JOIN ai_projects p ON p.id=f.project_id ORDER BY f.project_id, f.id")?;
+        let it = st.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?, r.get(6)?, r.get(7)?, r.get(8)?, r.get(9)?, r.get(10)?)))?;
+        it.flatten().collect()
+    };
+    if rows.is_empty() {
+        return Ok(());
+    }
+    let mut used = std::collections::HashSet::<String>::new();
+    let mut listed = Vec::new();
+    for (id, wid, pid, name, format, size, replaces, source, job, created, pname) in rows {
+        let dir = format!("made-files/{pid}-{}", zip_safe(&pname, 60, "project"));
+        let base = zip_safe(&name, 100, &format!("file-{id}.{format}"));
+        let mut path = format!("{dir}/{base}");
+        if !used.insert(path.to_lowercase()) {
+            // a revision keeps its name: the later ones get their id in it
+            let (stem, ext) = base.rsplit_once('.').map(|(a, b)| (a.to_string(), format!(".{b}"))).unwrap_or((base.clone(), String::new()));
+            path = format!("{dir}/{stem} (id {id}){ext}");
+            used.insert(path.to_lowercase());
+        }
+        let data: Vec<u8> = match db.query_row("SELECT data FROM ai_made_files WHERE id=?1", [id], |r| r.get(0)) { Ok(d) => d, Err(_) => continue };
+        zf.start_file(path.as_str(), opts(&path, data.len() as u64))?;
+        zf.write_all(&data)?;
+        listed.push(json!({"id": id, "world_id": wid, "project_id": pid, "project_name": pname, "name": name, "format": format, "size": size, "bytes_in_zip": data.len(),
+            "path": path, "replaces": replaces, "source": source, "job_id": job, "created_at": created}));
+    }
+    let manifest = serde_json::to_vec_pretty(&json!({"about": "Files the Workbench made, readable. The same bytes are in world.db (ai_made_files); a restore uses world.db and ignores this folder.", "files": listed}))?;
+    zf.start_file("made-files/manifest.json", opts("made-files/manifest.json", manifest.len() as u64))?;
+    zf.write_all(&manifest)?;
     Ok(())
 }
 

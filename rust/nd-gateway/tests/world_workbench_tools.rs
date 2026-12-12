@@ -493,3 +493,54 @@ async fn the_agent_can_add_its_file_to_the_sources() {
     assert_eq!(ms.len(), 1);
     assert_eq!(ms[0]["title"], "kept.md");
 }
+
+#[tokio::test]
+async fn the_full_backup_carries_the_made_files_readable_with_identical_bytes() {
+    let r = rig("backupfiles").await;
+    let db = rusqlite::Connection::open(&r.t.cfg.db_path).unwrap();
+    db.execute("UPDATE ai_projects SET name='Ghost / Harbor: 1' WHERE id=11", []).unwrap();
+    let a = r.make(json!({"name": "plan", "format": "md", "content": "# v1 Привет"})).await;
+    let b = r.make(json!({"name": "plan", "format": "md", "content": "# v2", "replaces": a["id"]})).await;
+    let pdf = r.make(json!({"name": "../../evil", "format": "pdf", "content": "# Hello\n\nWorld."})).await;
+    let xlsx = r.make(json!({"name": "sheet", "format": "xlsx", "rows": [["a", 1], ["b", 2]]})).await;
+    let (status, headers, body) = r.raw(&r.t.gm, "GET", "/admin/backup.zip", None).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(headers.get(header::CONTENT_TYPE).unwrap(), "application/zip");
+    let mut z = zip::ZipArchive::new(std::io::Cursor::new(body)).expect("a zip");
+    let names: Vec<String> = z.file_names().map(String::from).collect();
+    assert!(names.contains(&"world.db".to_string()) && names.contains(&"manifest.json".to_string()), "{names:?}");
+    let mut read = |n: &str| { let mut v = Vec::new(); z.by_name(n).unwrap_or_else(|_| panic!("{n} in {names:?}")).read_to_end(&mut v).unwrap(); v };
+    let manifest: Value = serde_json::from_slice(&read("made-files/manifest.json")).unwrap();
+    let list = manifest["files"].as_array().unwrap();
+    assert_eq!(list.len(), 4);
+    for f in [&a, &b, &pdf, &xlsx] {
+        let e = list.iter().find(|m| m["id"] == f["id"]).expect("listed");
+        let path = e["path"].as_str().unwrap();
+        assert!(path.starts_with("made-files/11-Ghost  Harbor 1/") && !path.contains(".."), "{path}");
+        assert_eq!(read(path), r.download(f).await, "{path}: identical bytes");
+        assert_eq!((e["format"].clone(), e["size"].clone(), e["project_id"].clone()), (f["format"].clone(), f["size"].clone(), json!(11)));
+    }
+    let eb = list.iter().find(|m| m["id"] == b["id"]).unwrap();
+    assert_eq!(eb["replaces"], a["id"]);
+    assert_ne!(eb["path"], list.iter().find(|m| m["id"] == a["id"]).unwrap()["path"], "a revision with the same name does not overwrite the first");
+    // the database snapshot in the zip carries the same rows (what a restore uses)
+    let snap = read("world.db");
+    let tmp = r.t.dir.path().join("snap.db");
+    std::fs::write(&tmp, snap).unwrap();
+    let n: i64 = rusqlite::Connection::open(&tmp).unwrap().query_row("SELECT COUNT(*) FROM ai_made_files", [], |r| r.get(0)).unwrap();
+    assert_eq!(n, 4);
+    // only the GM gets it
+    common::add_user(&r.t, 7, "p@example.test", "player");
+    let cookie = common::login(&r.t, "p@example.test", "pw-p@example.test").await;
+    let (s, _, body) = r.raw(&cookie, "GET", "/admin/backup.zip", None).await;
+    assert_ne!(s, StatusCode::OK);
+    assert!(!String::from_utf8_lossy(&body).contains("world.db"));
+}
+
+#[tokio::test]
+async fn a_backup_without_made_files_has_no_made_files_folder() {
+    let r = rig("backupnone").await;
+    let (_, _, body) = r.raw(&r.t.gm, "GET", "/admin/backup.zip", None).await;
+    let z = zip::ZipArchive::new(std::io::Cursor::new(body)).unwrap();
+    assert!(!z.file_names().any(|n| n.starts_with("made-files/")));
+}
