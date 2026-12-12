@@ -421,3 +421,25 @@ async fn a_deep_read_condenses_the_sources_that_did_not_fit_and_cites_them() {
     r.finished(v["turn_id"].as_i64().unwrap()).await;
     assert_eq!(r.s.seen.lock().unwrap().len(), 1);
 }
+
+#[tokio::test]
+async fn a_chat_answer_with_file_and_script_blocks_makes_the_file_and_shows_the_output() {
+    let r = rig("turn_tools", vec!["Here is the handout.\n\n```nd-file pdf Gate tax\n# Gate tax\n\nOne coin in ten.\n```\n\nAnd the maths:\n```nd-script\nprint(10 * 3);\n```\nDone."], 0).await;
+    let (st, v) = r.ask(json!({})).await;
+    assert_eq!(st, 200, "{v}");
+    let (tid, cid) = (v["turn_id"].as_i64().unwrap(), v["chat_id"].as_i64().unwrap());
+    let fin = r.finished(tid).await;
+    assert_eq!(fin["status"], "done", "{fin}");
+    let text = fin["message"]["content"].as_str().unwrap();
+    assert!(text.contains("[[file:1|Gate tax.pdf|pdf|") && text.contains("```nd-output\n30\n```"), "{text}");
+    assert!(!text.contains("```nd-file"));
+    // the saved chat has the same answer, the file is in Reports and downloads
+    assert_eq!(r.chat(cid).await[1]["content"], text);
+    let (_, files) = r.call("GET", "/api/ai/projects/11/files", None).await;
+    assert_eq!(files["files"][0]["source"], "chat");
+    let (s, _, body) = common::send(&r.t.app, "GET", files["files"][0]["download_url"].as_str().unwrap(), &r.t.gm, None, &[]).await;
+    assert_eq!(s.as_u16(), 200);
+    assert!(body.starts_with("%PDF-"));
+    // the model was told how to ask for files
+    assert!(r.s.seen.lock().unwrap()[0]["messages"][0]["content"].as_str().unwrap().contains("nd-file"));
+}

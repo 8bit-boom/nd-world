@@ -72,6 +72,7 @@ pub fn summarize(name: &str, r: &Value) -> String {
 // ── chat directives ─────────────────────────────────────────────────────────────────────────────────────────────────
 
 /// The result of running an answer's fenced blocks.
+#[allow(dead_code)]
 pub struct Applied {
     pub text: String,
     pub files: Vec<Value>,

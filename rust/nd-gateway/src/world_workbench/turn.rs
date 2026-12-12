@@ -418,6 +418,8 @@ async fn turn_body(cfg: &Config, db: &Db, wid: i64, pid: i64, req: &Req, p: &mut
     let block = |cs: &[Value]| if cs.is_empty() { "(nothing in the sources matched this question)".to_string() } else { passages(cs) };
     let build = |cs: &[Value]| if req.template.contains(EVIDENCE_MARK) { req.template.replacen(EVIDENCE_MARK, &block(cs), 1) } else { format!("{}\n\nEVIDENCE for the latest question:\n{}", req.template, block(cs)) };
     let mut system = build(&cites);
+    // the model may ask for files and calculations with fenced blocks the server runs when the answer is finished (tools.rs)
+    system.push_str(super::tools::CHAT_TEXT);
     // DEEP READ: the ranked sources that did not fit are read in further pages, each condensed to short cited extracts (a quick request without thinking)
     if pl.dynamic && req.deep && ev.get("more").and_then(Value::as_bool) == Some(true) {
         let pages = match req.tier.as_str() { "high" => 8, "medium" => 5, _ => 3 };
@@ -511,6 +513,15 @@ async fn turn_body(cfg: &Config, db: &Db, wid: i64, pid: i64, req: &Req, p: &mut
             Ev::Other => {}
         }
         sync(p, false)?;
+    }
+    if error.is_empty() && p.text.contains("```nd-") {
+        // `nd-file` blocks become files in Reports, `nd-script` blocks are run and their output is added below them; the saved answer carries the result
+        p.note = "Making files and running scripts…".into();
+        sync(p, true)?;
+        let applied = super::tools::apply_directives(cfg, &db.c(), wid, pid, &p.text, "chat", p.tid);
+        p.text = applied.text;
+        p.dirty = true;
+        sync(p, true)?;
     }
     if error.is_empty() { Ok(()) } else { Err(error) }
 }

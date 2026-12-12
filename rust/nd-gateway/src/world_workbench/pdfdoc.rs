@@ -38,7 +38,7 @@ struct Word {
     text: String,
     font: usize, // 0 regular, 1 bold
     slant: bool,
-    mono: bool,
+   
     w: f32, // in em
 }
 
@@ -78,16 +78,16 @@ impl Doc {
             let flush = |cur: &mut String, out: &mut Vec<Word>, me: &Doc| {
                 if !cur.is_empty() {
                     let w = me.measure(cur, font);
-                    out.push(Word { text: std::mem::take(cur), font, slant: s.italic, mono: s.code, w });
+                    out.push(Word { text: std::mem::take(cur), font, slant: s.italic, w });
                 }
             };
             for c in s.text.chars() {
                 if c == '\n' {
                     flush(&mut cur, &mut out, self);
-                    out.push(Word { text: "\n".into(), font, slant: false, mono: false, w: 0.0 });
+                    out.push(Word { text: "\n".into(), font, slant: false, w: 0.0 });
                 } else if c.is_whitespace() {
                     flush(&mut cur, &mut out, self);
-                    out.push(Word { text: " ".into(), font, slant: false, mono: false, w: self.measure(" ", font) });
+                    out.push(Word { text: " ".into(), font, slant: false, w: self.measure(" ", font) });
                 } else if let Some(c) = clean(c) {
                     cur.push(c);
                     // a very long unbroken token is cut where the line ends (below), not here
@@ -277,7 +277,7 @@ pub fn render(title: &str, blocks: &[Block]) -> Vec<u8> {
                 let words = d.words_of(spans, false);
                 d.ensure(14.0);
                 let start = d.y;
-                let mw = vec![(0.0, Word { text: marker.clone(), font: 0, slant: false, mono: false, w: d.measure(marker, 0) })];
+                let mw = vec![(0.0, Word { text: marker.clone(), font: 0, slant: false, w: d.measure(marker, 0) })];
                 d.draw_line(&Line { x: MARGIN + ind - 14.0, y: start - 11.2, size: 10.5, words: mw });
                 d.paragraph(words, 10.5, MARGIN + ind, width - ind, 14.0, 0.0, 2.0);
             }
@@ -285,7 +285,7 @@ pub fn render(title: &str, blocks: &[Block]) -> Vec<u8> {
                 let size = 8.5;
                 let words: Vec<Word> = c.split('\n').flat_map(|line| {
                     let mut v = d.words_of(&[Span { text: line.replace(' ', "\u{a0}"), ..Default::default() }], false);
-                    v.push(Word { text: "\n".into(), font: 0, slant: false, mono: true, w: 0.0 });
+                    v.push(Word { text: "\n".into(), font: 0, slant: false, w: 0.0 });
                     v
                 }).collect();
                 let lines = d.wrap(words, size, width - 12.0);
