@@ -379,7 +379,7 @@ pub(crate) fn is_summary_tag(tags: &str) -> bool {
 }
 
 /// The text of one pin, or None when it cannot be read
-fn read_pin(db: &Connection, cfg: &Config, wid: i64, it: &room::Item, media: bool, ent_media: &HashMap<i64, String>, resolved: &Value) -> Option<String> {
+fn read_pin(db: &Connection, lk: &room::Lookups, wid: i64, it: &room::Item, media: bool, ent_media: &HashMap<i64, String>, resolved: &Value) -> Option<String> {
     let id = it.reference.parse::<i64>().unwrap_or(0);
     let mut out = String::new();
     match it.kind.as_str() {
@@ -472,7 +472,7 @@ fn read_pin(db: &Connection, cfg: &Config, wid: i64, it: &room::Item, media: boo
             out.push_str(&line("Folder", &folder));
         }
         "map" => {
-            let d = crate::maps::world_maps(db, cfg, wid)?.into_iter().find(|(slug, _)| *slug == it.reference)?.1;
+            let d = lk.map(&it.reference)?;
             out.push_str("A map.\n");
             for k in ["description", "notes", "summary"] {
                 if let Some(t) = d.get(k).and_then(Value::as_str) {
@@ -481,7 +481,7 @@ fn read_pin(db: &Connection, cfg: &Config, wid: i64, it: &room::Item, media: boo
             }
         }
         "project" => {
-            let m = crate::entity_maps::project_manifest(cfg, &it.reference)?;
+            let m = lk.project(&it.reference)?;
             out.push_str("A Map Maker project.\n");
             for k in ["description", "notes", "summary"] {
                 if let Some(t) = m.get(k).and_then(Value::as_str) {
@@ -508,9 +508,10 @@ fn gather(db: &Connection, cfg: &Config, wid: i64, cid: i64, media: bool) -> Gat
     let slug: String = db.query_row("SELECT slug FROM worlds WHERE id=?1", [wid], |r| r.get(0)).unwrap_or_default();
     let items = room::items_of(db, cid);
     let mut g = Gathered { pins: items.len(), ..Default::default() };
+    let lookups = room::Lookups::new(db, cfg, wid);
     let ent_media = if media && items.iter().any(|i| i.kind == "entity") { crate::world_workbench::media_texts(db, wid) } else { HashMap::new() };
     for it in &items {
-        let resolved = room::resolve(db, cfg, wid, &slug, it);
+        let resolved = room::resolve(db, &lookups, wid, &slug, it);
         let title = resolved.get("title").and_then(Value::as_str).unwrap_or("").to_string();
         // the summary of this very campaign is not read back into itself
         if it.kind == "entity" {
@@ -520,7 +521,7 @@ fn gather(db: &Connection, cfg: &Config, wid: i64, cid: i64, media: bool) -> Gat
                 continue;
             }
         }
-        match read_pin(db, cfg, wid, it, media, &ent_media, &resolved) {
+        match read_pin(db, &lookups, wid, it, media, &ent_media, &resolved) {
             Some(text) => g.docs.push(Doc { section: if it.section.is_empty() { "Pinned".into() } else { it.section.clone() }, kind: it.kind.clone(), title, text }),
             None => {
                 if g.skipped.len() < MAX_SKIPPED {

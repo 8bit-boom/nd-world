@@ -606,3 +606,21 @@ async fn reordering_and_bulk_removing_a_large_room_works_in_one_go() {
     assert_eq!(st, 200, "{v}");
     assert_eq!(v["items"].as_array().unwrap().len(), 0);
 }
+
+#[tokio::test]
+async fn map_pins_still_resolve_to_their_names() {
+    let t = common::start("room-maps.db").await;
+    let cid = first_campaign(&t).await;
+    let maps = t.cfg.db_path.parent().unwrap().join("maps");
+    std::fs::create_dir_all(&maps).unwrap();
+    std::fs::write(maps.join("cave-of-echoes.json"), r#"{"name": "Cave of Echoes", "world_id": 1}"#).unwrap();
+    std::fs::write(maps.join("harbour.json"), r#"{"name": "Salt Harbour", "world_id": 1}"#).unwrap();
+    for slug in ["cave-of-echoes", "harbour"] {
+        let (st, v) = gm_call(&t, "POST", &format!("/api/campaign-room/{cid}/items"), Some(json!({"kind": "map", "ref": slug}))).await;
+        assert_eq!(st, 200, "{v}");
+    }
+    let (_, room) = gm_call(&t, "GET", &format!("/api/campaign-room/{cid}"), None).await;
+    let mut seen: Vec<(String, String)> = room["items"].as_array().unwrap().iter().map(|i| (i["title"].as_str().unwrap().to_string(), i["url"].as_str().unwrap().to_string())).collect();
+    seen.sort();
+    assert_eq!(seen, [("Cave of Echoes".to_string(), "/maps/cave-of-echoes".to_string()), ("Salt Harbour".to_string(), "/maps/harbour".to_string())]);
+}

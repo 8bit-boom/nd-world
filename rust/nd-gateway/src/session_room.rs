@@ -16,7 +16,8 @@ use axum::body::Body;
 use axum::http::{header, Method, Request, Response, StatusCode};
 use rusqlite::{params, Connection, OptionalExtension};
 use serde_json::{json, Map, Value};
-use std::collections::HashSet;
+use std::cell::{OnceCell, RefCell};
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -212,8 +213,38 @@ fn with_embed(url: &str, world_slug: &str) -> String {
     format!("{url}{glue}embed=1&w={world_slug}")
 }
 
+type MapFiles = HashMap<String, Map<String, Value>>;
+
+/// What the pins of one request look up in files: the world's map files (read and parsed once, however many map pins there are) and Map
+/// Maker manifests (once per project). One `Lookups` is made per request and passed to every `resolve` / `read_pin`.
+pub(crate) struct Lookups<'a> {
+    cfg: Option<&'a Config>,
+    loader: Box<dyn Fn() -> MapFiles + 'a>,
+    maps: OnceCell<MapFiles>,
+    projects: RefCell<HashMap<String, Option<Value>>>,
+}
+
+impl<'a> Lookups<'a> {
+    pub(crate) fn new(db: &'a Connection, cfg: &'a Config, wid: i64) -> Self {
+        let mut l = Self::with_loader(Box::new(move || crate::maps::world_maps(db, cfg, wid).unwrap_or_default().into_iter().collect()));
+        l.cfg = Some(cfg);
+        l
+    }
+    pub(crate) fn with_loader(loader: Box<dyn Fn() -> MapFiles + 'a>) -> Self {
+        Lookups { cfg: None, loader, maps: OnceCell::new(), projects: RefCell::new(HashMap::new()) }
+    }
+    /// The data of one of the world's maps by slug (the maps folder is read the first time only)
+    pub(crate) fn map(&self, slug: &str) -> Option<&Map<String, Value>> {
+        self.maps.get_or_init(|| (self.loader)()).get(slug)
+    }
+    pub(crate) fn project(&self, id: &str) -> Option<Value> {
+        let cfg = self.cfg?;
+        self.projects.borrow_mut().entry(id.to_string()).or_insert_with(|| crate::entity_maps::project_manifest(cfg, id)).clone()
+    }
+}
+
 /// A pin as the page shows it: its title, what it is, where it opens. `missing` when what it pointed at is gone.
-pub(crate) fn resolve(db: &Connection, cfg: &Config, wid: i64, world_slug: &str, it: &Item) -> Value {
+pub(crate) fn resolve(db: &Connection, lk: &Lookups, wid: i64, world_slug: &str, it: &Item) -> Value {
     let mut v = Map::new();
     let mut put = |k: &str, x: Value| {
         v.insert(k.into(), x);
@@ -244,8 +275,8 @@ pub(crate) fn resolve(db: &Connection, cfg: &Config, wid: i64, world_slug: &str,
             }
         }
         "map" => {
-            if let Some(d) = crate::maps::world_maps(db, cfg, wid).and_then(|m| m.into_iter().find(|(slug, _)| *slug == it.reference)) {
-                title = Some(d.1.get("name").and_then(Value::as_str).unwrap_or(&it.reference).to_string());
+            if let Some(d) = lk.map(&it.reference) {
+                title = Some(d.get("name").and_then(Value::as_str).unwrap_or(&it.reference).to_string());
                 subtitle = "map".into();
                 icon = "🗺";
                 url = format!("/maps/{}", it.reference);
@@ -260,7 +291,7 @@ pub(crate) fn resolve(db: &Connection, cfg: &Config, wid: i64, world_slug: &str,
             }
         }
         "project" => {
-            if let Some(m) = crate::entity_maps::project_manifest(cfg, &it.reference) {
+            if let Some(m) = lk.project(&it.reference) {
                 title = Some(m.get("name").and_then(Value::as_str).unwrap_or(&it.reference).to_string());
                 subtitle = "Map Maker".into();
                 icon = "🧭";
@@ -358,9 +389,10 @@ fn room_json(db: &Connection, cfg: &Config, wid: i64, sid: i64) -> Option<Value>
     let slug: String = db
         .query_row("SELECT slug FROM worlds WHERE id = ?1", [wid], |r| r.get(0))
         .unwrap_or_default();
+    let lookups = Lookups::new(db, cfg, wid);
     let items: Vec<Value> = items_of(db, sid)
         .iter()
-        .map(|i| resolve(db, cfg, wid, &slug, i))
+        .map(|i| resolve(db, &lookups, wid, &slug, i))
         .collect();
     // the world's sessions, newest first: "add what a session features" picks from them
     let sessions: Vec<Value> = db.prepare("SELECT id, title, session_num FROM game_sessions WHERE world_id = ?1 ORDER BY COALESCE(session_num, 0) DESC, id DESC LIMIT 100")
@@ -1006,5 +1038,29 @@ fn blocking(
             }
             ok_room(sid)
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::cell::Cell;
+    use std::rc::Rc;
+
+    #[test]
+    fn lookups_read_the_maps_folder_once() {
+        let calls = Rc::new(Cell::new(0));
+        let seen = calls.clone();
+        let lk = Lookups::with_loader(Box::new(move || {
+            seen.set(seen.get() + 1);
+            let mut m = MapFiles::new();
+            m.insert("cave".into(), serde_json::from_value(json!({"name": "The Cave"})).unwrap());
+            m
+        }));
+        assert_eq!(lk.map("cave").and_then(|d| d.get("name")).and_then(Value::as_str), Some("The Cave"));
+        assert!(lk.map("cave").is_some());
+        assert!(lk.map("nowhere").is_none());
+        assert_eq!(calls.get(), 1, "the loader ran once for three lookups");
+        assert!(lk.project("doc_x").is_none(), "no config, no project");
     }
 }
