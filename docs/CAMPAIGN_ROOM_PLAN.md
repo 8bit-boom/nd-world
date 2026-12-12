@@ -395,7 +395,7 @@ Status: DONE ad940fd2
 **Depends on:** CR-15 (aliases on `Doc`).
 
 ### CR-17 The summary links what it names to the pinned pages (S)
-Status: TODO
+Status: DONE 5f043aa3
 
 **Problem/evidence:** "Cite the pinned things by name" (`final_system`, 643) gives bold text only; the GM cannot click through.
 
