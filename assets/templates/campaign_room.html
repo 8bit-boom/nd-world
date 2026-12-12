@@ -46,13 +46,21 @@
   </header>
   <div id="sr-status" aria-live="polite"></div>
 <section id="sr-sum" class="sr-sum" aria-label="Campaign summary" hidden></section>
+<div id="sr-filterbar" role="search" aria-label="Filter the room" hidden>
+  <div id="sr-filter-row">
+    <input type="search" id="sr-filter" placeholder="Filter the room…   ( f )" maxlength="100" autocomplete="off" aria-label="Filter the room by name, note or section">
+    <span id="sr-filter-count" aria-live="polite"></span>
+    <button type="button" class="sr-btn" id="sr-filter-clear" hidden title="Show every pin again (Esc in the box)">Clear</button>
+  </div>
+  <div id="sr-chips" aria-label="Kinds of pin"></div>
+</div>
 <div id="sr-selbar" hidden role="toolbar" aria-label="Selected pins"></div>
 <div id="sr-wins"></div>
   <div id="sr-main">
     <div id="sr-board" aria-label="Pinned for this campaign"></div>
     <aside id="sr-dock" aria-label="Viewer">
       <div id="sr-tabs" role="tablist"></div>
-      <div id="sr-view"><p class="sr-empty">Click a card to open it here. <kbd>Alt</kbd>+<kbd>1</kbd>…<kbd>9</kbd> open the first nine. <kbd>/</kbd> adds something.</p></div>
+      <div id="sr-view"><p class="sr-empty">Click a card to open it here. <kbd>Alt</kbd>+<kbd>1</kbd>…<kbd>9</kbd> open the first nine. <kbd>/</kbd> adds something. <kbd>f</kbd> filters the room.</p></div>
     </aside>
   </div>
 </div>
@@ -118,6 +126,8 @@
 .sr-modal .sr-row { display: flex; gap: .5rem; justify-content: flex-end; }
 @media (max-width: 1100px) { #sr-main { grid-template-columns: 1fr; } #sr-dock { position: static; height: 75vh; } }
 @media (max-width: 720px) {
+  .sr-chip { min-height: 44px; padding: .2rem .9rem; }
+  #sr-filter { max-width: none; min-height: 44px; }
   #sr-wrap { padding: .5rem; }
   #sr-head { align-items: stretch; }
   #sr-title { width: 100%; }
@@ -152,6 +162,16 @@
 #sr-wrap.sr-run #sr-head { position: sticky; top: .25rem; z-index: 20; padding: .35rem; background: var(--bg); border: 1px solid var(--border); border-radius: 7px; }
 #sr-wrap.sr-run .sr-card { min-height: 72px; }
 #sr-wrap.sr-run .sr-n { max-height: 3.6em; }
+#sr-filterbar { margin: 0 0 .5rem; display: flex; flex-direction: column; gap: .35rem; }
+#sr-filterbar[hidden] { display: none; }
+#sr-filter-row { display: flex; flex-wrap: wrap; align-items: center; gap: .4rem; }
+#sr-filter { flex: 1 1 14rem; min-width: 8rem; max-width: 28rem; background: var(--bg3); border: 1px solid var(--border); color: var(--text); padding: .4rem .55rem; border-radius: 5px; font-size: .85rem; }
+#sr-filter-count { font-size: .78rem; color: var(--text-dim); }
+#sr-chips { display: flex; gap: .3rem; overflow-x: auto; padding-bottom: .15rem; }
+.sr-chip { flex: 0 0 auto; background: var(--bg3); border: 1px solid var(--border); color: var(--text-dim); border-radius: 99px; padding: .2rem .65rem; font-size: .76rem; cursor: pointer; white-space: nowrap; }
+.sr-chip:hover, .sr-chip[aria-pressed=true] { border-color: var(--neon); color: var(--text); }
+.sr-chip[aria-pressed=true] { box-shadow: 0 0 0 1px var(--neon) inset; }
+#sr-filterbar.sr-filtering #sr-filter { border-color: var(--neon); }
 #sr-selbar { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; margin: 0 0 .5rem; padding: .4rem .6rem; background: var(--bg2); border: 1px solid var(--neon); border-radius: 6px; font-size: .82rem; }
 #sr-selbar[hidden] { display: none; }
 #sr-selbar input { background: var(--bg3); border: 1px solid var(--border); color: var(--text); padding: .3rem .5rem; border-radius: 4px; width: 11rem; }

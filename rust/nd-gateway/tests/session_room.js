@@ -121,3 +121,46 @@ test('the script touches localStorage only through its wrapper', () => {
   assert.ok(/const store = \{/.test(src), 'the wrapper exists');
   assert.ok(!/localStorage\./.test(rest), 'every other use goes through store.get/set/remove');
 });
+
+const pin = (id, kind, title, extra) => Object.assign({ id, kind, title, subtitle: '', note: '', section: '', label: '', missing: false }, extra || {});
+
+test('the room filter matches title, note and section, ignores accents and case', () => {
+  const items = [
+    pin(1, 'entity', 'Mará the Smith', { section: 'NPCs', subtitle: 'npc · a forge-keeper' }),
+    pin(2, 'note', 'Heist plan', { note: 'Meet the SMITH at dusk', section: 'Notes' }),
+    pin(3, 'map', 'Harbour', { section: 'Maps', label: 'Docks at night' }),
+  ];
+  const ids = (f) => core.filterItems(items, f).map((i) => i.id);
+  assert.deepEqual(ids({ q: 'mara' }), [1], 'accents and case do not matter');
+  assert.deepEqual(ids({ q: 'SMITH' }), [1, 2], 'the title and the note are both searched');
+  assert.deepEqual(ids({ q: 'forge' }), [1], 'the subtitle is searched');
+  assert.deepEqual(ids({ q: 'notes' }), [2], 'the section is searched');
+  assert.deepEqual(ids({ q: 'docks night' }), [3], 'every word must be found, in the label here');
+  assert.deepEqual(ids({ q: 'smith dragon' }), [], 'a word that is nowhere finds nothing');
+  assert.deepEqual(ids({ q: '   ' }), [1, 2, 3], 'blank means everything');
+  assert.equal(core.filterActive({ q: ' ' }), false);
+  assert.equal(core.filterActive({ q: 'x' }), true);
+  assert.equal(core.filterCount(3, 12, true), '3 of 12');
+  assert.equal(core.filterCount(12, 12, false), '12');
+});
+
+test('kind chips and the gone filter narrow the list', () => {
+  const items = [pin(1, 'entity', 'A'), pin(2, 'note', 'B'), pin(3, 'entity', 'C', { missing: true }), pin(4, 'quest', 'D')];
+  const info = core.kindChips(items);
+  assert.deepEqual(info.chips.map((c) => [c.kind, c.label, c.count]), [['entity', 'Entities', 2], ['quest', 'Quests', 1], ['note', 'Notes', 1]], 'server kind order, only kinds that are pinned');
+  assert.equal(info.gone, 1);
+  const ids = (f) => core.filterItems(items, f).map((i) => i.id);
+  assert.deepEqual(ids({ kinds: new Set(['entity']) }), [1, 3]);
+  assert.deepEqual(ids({ kinds: ['note', 'quest'] }), [2, 4], 'a list works as well as a Set');
+  assert.deepEqual(ids({ gone: true }), [3]);
+  assert.deepEqual(ids({ gone: true, kinds: new Set(['note']) }), [], 'chips combine');
+  assert.equal(core.filterActive({ gone: true }), true);
+  assert.equal(core.filterActive({ kinds: new Set() }), false);
+});
+
+test('numbers follow the filtered order', () => {
+  const items = [pin(1, 'entity', 'A', { section: 'NPCs' }), pin(2, 'note', 'B', { section: 'Notes' }), pin(3, 'entity', 'C', { section: 'Maps' }), pin(4, 'entity', 'D', { section: 'NPCs' })];
+  assert.deepEqual(core.drawnOrder(items).map((i) => i.id), [1, 4, 2, 3]);
+  const only = core.filterItems(items, { kinds: new Set(['entity']) });
+  assert.deepEqual(core.drawnOrder(only).map((i) => i.id), [1, 4, 3], 'Alt+1 is the first card that is still shown');
+});

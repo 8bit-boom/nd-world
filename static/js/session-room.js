@@ -119,7 +119,38 @@
   // Folded sections are remembered per campaign (the old key was one for all of them).
   function collapseKey(cid, name) { return 'nd_sr_collapsed:' + cid + ':' + name; }
 
-  const core = { campaignKey, pickCampaign, collapseKey, groupBySection, moveItem, drawnOrder, step, reorderSections, sortSection, moveMany, sessionAction, cardMenuItems, menuKey, menuPlace, TOUCH_QUERY, MAX_VIEWER_TABS };
+  // ---- finding things in the room (the filter row) ----
+  // Lower case without accents, so "Mara" finds "mará" and "SOLDIER" finds "Soldier".
+  function normalizeText(s) { return String(s == null ? '' : s).normalize('NFD').replace(/\p{Diacritic}/gu, '').toLowerCase(); }
+  const KIND_LABELS = { entity: 'Entities', map: 'Maps', schematic: 'Battle maps', project: 'Map Maker', quest: 'Quests', party: 'Parties', fight: 'Fights', page: 'Pages', audio: 'Audio', video: 'Video', note: 'Notes', link: 'Links' };
+  // The chips the filter row offers: one per kind that is pinned (in the server's kind order), with how many, plus the gone pins.
+  function kindChips(items) {
+    const count = {}; let gone = 0;
+    (items || []).forEach((i) => { count[i.kind] = (count[i.kind] || 0) + 1; if (i.missing) gone++; });
+    const order = Object.keys(KIND_LABELS);
+    const chips = Object.keys(count).sort((a, b) => (order.indexOf(a) < 0 ? 99 : order.indexOf(a)) - (order.indexOf(b) < 0 ? 99 : order.indexOf(b)))
+      .map((k) => ({ kind: k, label: KIND_LABELS[k] || k, count: count[k] }));
+    return { chips, gone };
+  }
+  // What stays in view: `q` must be found (every word) in the title, subtitle, note, section or label; `kinds` (empty = every kind) narrows to those kinds;
+  // `gone` keeps only the pins whose thing no longer exists. The room's own order is kept.
+  function filterItems(items, f) {
+    const opt = f || {};
+    const words = normalizeText(opt.q || '').split(/\s+/).filter(Boolean);
+    const kinds = opt.kinds && (opt.kinds.size != null ? Array.from(opt.kinds) : opt.kinds) || [];
+    return (items || []).filter((i) => {
+      if (opt.gone && !i.missing) return false;
+      if (kinds.length && !kinds.includes(i.kind)) return false;
+      if (!words.length) return true;
+      const hay = normalizeText([i.title, i.subtitle, i.note, i.section, i.label].join(' \n '));
+      return words.every((w) => hay.includes(w));
+    });
+  }
+  function filterActive(f) { const o = f || {}; return !!(normalizeText(o.q || '').trim() || (o.kinds && (o.kinds.size != null ? o.kinds.size : o.kinds.length)) || o.gone); }
+  // "3 of 12" when something is filtered, else "12".
+  function filterCount(shown, total, active) { return active ? shown + ' of ' + total : String(total); }
+
+  const core = { normalizeText, kindChips, filterItems, filterActive, filterCount, KIND_LABELS, campaignKey, pickCampaign, collapseKey, groupBySection, moveItem, drawnOrder, step, reorderSections, sortSection, moveMany, sessionAction, cardMenuItems, menuKey, menuPlace, TOUCH_QUERY, MAX_VIEWER_TABS };
   if (typeof module !== 'undefined' && module.exports) module.exports = core;
   root.sessionRoomCore = core;
   if (typeof document === 'undefined') return;
@@ -140,6 +171,18 @@
   let room = null, tabs = [], active = null, dockOn = true, undo = null;
   let runMode = store.get('nd_session_room_mode') === 'run';
   let searchKind = '';
+  // The filter row (per viewer, per campaign, kept in sessionStorage for the tab only; a convenience, never state that matters)
+  const sstore = { get(k) { try { return sessionStorage.getItem(k); } catch (e) { return null; } }, set(k, v) { try { sessionStorage.setItem(k, v); } catch (e) { /* ok */ } } };
+  const filterKey = () => 'nd_sr_filter:' + CID;
+  const filt = { q: '', kinds: new Set(), gone: false };
+  let filterFor = null;
+  function loadFilter() {
+    filterFor = CID; filt.q = ''; filt.kinds = new Set(); filt.gone = false;
+    try { const v = JSON.parse(sstore.get(filterKey()) || 'null'); if (v) { filt.q = String(v.q || '').slice(0, 100); filt.kinds = new Set(Array.isArray(v.kinds) ? v.kinds.map(String) : []); filt.gone = !!v.gone; } } catch (e) { /* none */ }
+  }
+  function saveFilter() { sstore.set(filterKey(), JSON.stringify({ q: filt.q, kinds: Array.from(filt.kinds), gone: filt.gone })); }
+  const filterOn = () => filterActive(filt);
+  const visibleItems = () => (room ? filterItems(room.items, filt) : []);
   const say = (t) => { $('sr-status').textContent = t || ''; };
   function applyMode() {
     $('sr-wrap').classList.toggle('sr-run', runMode);
@@ -205,9 +248,47 @@
     if (!room.items.length) {
       board.appendChild(el('p', 'sr-empty', 'Nothing is pinned for the campaign yet. Press / and type a name: NPCs, locations, organizations, creatures, items, maps, quests, music, notes, anything. Pins sort themselves into sections by type.'));
     }
-    const numbered = drawnOrder(room.items).map((i) => i.id);
-    groupBySection(room.items).forEach((g) => board.appendChild(drawSection(g, numbered)));
+    if (filterFor !== CID) loadFilter();
+    drawFilter();
+    const shown = visibleItems();
+    const numbered = drawnOrder(shown).map((i) => i.id);
+    if (room.items.length && !shown.length) board.appendChild(el('p', 'sr-empty', 'Nothing in the room matches the filter. Press Esc in the filter box to clear it.'));
+    groupBySection(shown).forEach((g) => board.appendChild(drawSection(g, numbered)));
     drawTabs();
+  }
+
+  // The filter row above the board: a text box, one chip per kind pinned, a "Gone" chip when a pin points at nothing, and "3 of 12".
+  function drawFilter() {
+    const bar = $('sr-filterbar'); if (!bar) return;
+    const info = kindChips(room.items);
+    // a chip for a kind that is no longer pinned must not keep filtering
+    Array.from(filt.kinds).forEach((k) => { if (!info.chips.some((c) => c.kind === k)) filt.kinds.delete(k); });
+    if (!info.gone) filt.gone = false;
+    bar.hidden = !room.items.length;
+    const input = $('sr-filter');
+    if (document.activeElement !== input) input.value = filt.q;
+    const chips = $('sr-chips'); chips.replaceChildren();
+    const chip = (text, on, fn) => { const b = el('button', 'sr-chip', text); b.type = 'button'; b.setAttribute('aria-pressed', String(on)); b.addEventListener('click', fn); chips.appendChild(b); return b; };
+    info.chips.forEach((c) => chip(c.label + ' ' + c.count, filt.kinds.has(c.kind), () => { if (filt.kinds.has(c.kind)) filt.kinds.delete(c.kind); else filt.kinds.add(c.kind); refilter(); }));
+    if (info.gone) chip('Gone ' + info.gone, filt.gone, () => { filt.gone = !filt.gone; refilter(); });
+    const active = filterOn();
+    $('sr-filter-count').textContent = filterCount(visibleItems().length, room.items.length, active);
+    const clear = $('sr-filter-clear'); clear.hidden = !active;
+    // the tidy-up button: only while the Gone chip is on
+    let tidy = $('sr-gone-tidy');
+    if (filt.gone && info.gone) {
+      if (!tidy) { tidy = el('button', 'sr-btn', ''); tidy.type = 'button'; tidy.id = 'sr-gone-tidy'; tidy.addEventListener('click', removeGone); $('sr-filter-row').appendChild(tidy); }
+      tidy.textContent = 'Remove all gone pins (' + info.gone + ')';
+    } else if (tidy) tidy.remove();
+    bar.classList.toggle('sr-filtering', active);
+  }
+  function refilter() { saveFilter(); if (room) draw(); }
+  async function removeGone() {
+    const gone = room.items.filter((i) => i.missing);
+    if (!gone.length) return;
+    if (!confirm('Take ' + gone.length + ' gone pin' + (gone.length === 1 ? '' : 's') + ' (things that no longer exist) out of the room?')) return;
+    filt.gone = false; saveFilter();
+    try { await change(() => api('POST', base() + '/bulk-delete', { ids: gone.map((i) => i.id) }), gone.length + ' gone pins removed.'); } catch (e) { /* said */ }
   }
 
   function drawSection(g, numbered) {
@@ -215,9 +296,10 @@
     const collapsedKey = collapseKey(CID, g.name);
     // the old key (one for every campaign) is read once as a fallback
     const saved = store.get(collapsedKey);
-    sec.classList.toggle('sr-collapsed', (saved === null ? store.get('nd_sr_collapsed:campaign:' + g.name) : saved) === '1');
+    // a filtered room shows its matches even in a section that is folded (the folded state itself is not changed)
+    sec.classList.toggle('sr-collapsed', !filterOn() && (saved === null ? store.get('nd_sr_collapsed:campaign:' + g.name) : saved) === '1');
     const h = el('h2');
-    const grip = el('span', 'sr-grip', '⠿'); grip.title = 'Drag to move this section'; grip.draggable = !touchLayout();
+    const grip = el('span', 'sr-grip', '⠿'); grip.title = filterOn() ? 'Dragging is off while the room is filtered' : 'Drag to move this section'; grip.draggable = !touchLayout() && !filterOn();
     grip.addEventListener('dragstart', (e) => { dragSec = g.name; e.dataTransfer.effectAllowed = 'move'; try { e.dataTransfer.setData('text/plain', 'section'); } catch (x) { /* ok */ } });
     grip.addEventListener('dragend', () => { dragSec = null; document.querySelectorAll('.sr-sec-over').forEach((s) => s.classList.remove('sr-sec-over')); });
     h.append(grip, el('span', '', g.name || 'Pinned'), el('span', 'sr-count', String(g.items.length)));
@@ -229,6 +311,8 @@
       store.set(collapsedKey, on ? '1' : '0');
       collapse.textContent = on ? '▸' : '▾';
       collapse.title = on ? 'Expand section' : 'Collapse section';
+      collapse.setAttribute('aria-expanded', String(!on));
+      if (!on) fill();
     });
     h.appendChild(collapse);
     const rename = el('button', 'sr-btn', '✏'); rename.type = 'button'; rename.title = 'Rename this section'; rename.style.cssText = 'padding:0 .35rem;font-size:.7rem';
@@ -240,7 +324,9 @@
       h.appendChild(az);
     }
     const cards = el('div', 'sr-cards');
-    g.items.forEach((it) => cards.appendChild(drawCard(it, numbered.indexOf(it.id) + 1)));
+    // a folded section does not build its cards until it is opened (cheap for a big room)
+    const fill = () => { if (!cards.childElementCount) g.items.forEach((it) => cards.appendChild(drawCard(it, numbered.indexOf(it.id) + 1))); };
+    if (!sec.classList.contains('sr-collapsed')) fill();
     sec.append(h, cards);
     sec.addEventListener('dragover', (e) => { if (dragSec != null && dragSec !== g.name) { e.preventDefault(); sec.classList.add('sr-sec-over'); } else if (dragId != null) { e.preventDefault(); sec.classList.add('sr-over'); } });
     sec.addEventListener('dragleave', (e) => { if (!sec.contains(e.relatedTarget)) { sec.classList.remove('sr-over'); sec.classList.remove('sr-sec-over'); } });
@@ -270,7 +356,8 @@
   function drawCard(it, n) {
     const c = el('div', 'sr-card' + (it.missing ? ' sr-gone' : '') + (it.id === active ? ' sr-active' : ''));
     // a tap must never start a drag: on a touch screen / narrow window cards are not draggable (the ⋯ menu's Edit has the section)
-    c.dataset.id = it.id; c.tabIndex = 0; c.draggable = !touchLayout();
+    c.dataset.id = it.id; c.tabIndex = 0; c.draggable = !touchLayout() && !filterOn();
+    if (filterOn()) c.title = 'Dragging is off while the room is filtered';
     c.setAttribute('role', 'button'); c.setAttribute('aria-label', 'Open ' + it.title);
     c.append(el('div', 'sr-t', it.icon + ' ' + it.title), el('div', 'sr-s', it.subtitle));
     if (it.note) c.appendChild(el('div', 'sr-n', it.note));
@@ -431,7 +518,7 @@
     const bar = $('sr-selbar'); bar.hidden = !selecting; bar.replaceChildren();
     if (!selecting) return;
     bar.appendChild(el('span', '', picked.size + ' selected'));
-    const all = el('button', 'sr-btn', 'All'); all.type = 'button'; all.onclick = () => { room.items.forEach((i) => picked.add(i.id)); draw(); drawSelBar(); };
+    const all = el('button', 'sr-btn', 'All'); all.type = 'button'; all.onclick = () => { visibleItems().forEach((i) => picked.add(i.id)); draw(); drawSelBar(); };
     const sec = document.createElement('input'); sec.setAttribute('list', 'sr-seclist'); sec.placeholder = 'Move to section…'; sec.maxLength = 60;
     const mv = el('button', 'sr-btn', 'Move'); mv.type = 'button';
     mv.onclick = async () => { if (!picked.size) return; try { await change(() => api('POST', base() + '/order', { order: moveMany(room.items, Array.from(picked), sec.value.trim()) }), 'Moved.'); picked.clear(); drawSelBar(); } catch (e) { /* said */ } };
@@ -681,6 +768,12 @@
     $('sr-dock-toggle').setAttribute('aria-pressed', String(dockOn));
   }
   $('sr-dock-toggle').addEventListener('click', () => toggleDock());
+  // the filter box (Esc clears it)
+  let filterTimer = null;
+  $('sr-filter').addEventListener('input', (e) => { filt.q = e.target.value.slice(0, 100); clearTimeout(filterTimer); filterTimer = setTimeout(refilter, 120); });
+  $('sr-filter').addEventListener('keydown', (e) => { if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); clearFilter(); e.target.blur(); } });
+  $('sr-filter-clear').addEventListener('click', clearFilter);
+  function clearFilter() { filt.q = ''; filt.kinds = new Set(); filt.gone = false; $('sr-filter').value = ''; refilter(); }
 
   // ---- changing the room ---------------------------------------------------------------------------------------------------------------------
 
@@ -919,7 +1012,8 @@
 
   document.addEventListener('keydown', (e) => {
     const typing = /^(INPUT|TEXTAREA|SELECT)$/.test((e.target.tagName || '')) || e.target.isContentEditable;
-    if (e.altKey && /^[1-9]$/.test(e.key) && room) { const it = drawnOrder(room.items)[Number(e.key) - 1]; if (it) { e.preventDefault(); open(it.id); } return; }
+    if (e.altKey && /^[1-9]$/.test(e.key) && room) { const it = drawnOrder(visibleItems())[Number(e.key) - 1]; if (it) { e.preventDefault(); open(it.id); } return; }
+    if (e.key === 'f' && !typing && !e.ctrlKey && !e.metaKey && !e.altKey && !document.querySelector('.sr-modal') && $('sr-filter') && !$('sr-filterbar').hidden) { e.preventDefault(); $('sr-filter').focus(); $('sr-filter').select(); return; }
     if ((e.key === '/' && !typing) || ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k')) { e.preventDefault(); q.focus(); q.select(); return; }
     if (e.key === 'Escape' && !typing && !e.defaultPrevented && !document.querySelector('.sr-modal')) { toggleDock(false); }
   });
