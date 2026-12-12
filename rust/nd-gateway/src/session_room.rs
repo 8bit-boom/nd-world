@@ -11,6 +11,8 @@
 //! * `POST /api/session-room/<sid>/order`           `{order: [{id, section}]}` the whole arrangement, after a drag
 //! * `POST /api/session-room/<sid>/copy-from`       `{from}` pin what another session of this world had pinned (what is already here is skipped)
 //! * `GET  /api/campaign-room/<cid>/items/<iid>/related`   what a pin is connected to (relations, parties, quests), each with `pinned_item_id` when already pinned
+//! * `GET  /api/campaign-room/<cid>/tonight`   tonight's session: prep, featured entities, open quests, play log
+//! * `POST /api/campaign-room/<cid>/log`       `{text, at?}` append a timestamped line to the play-log note of tonight's session
 //! * `GET  /api/session-room/search?q=&kind=`       what can be pinned, found by name
 
 use axum::body::Body;
@@ -53,6 +55,8 @@ enum Route {
     Bulk(i64),
     BulkDelete(i64),
     Related(i64, i64),
+    Tonight(i64),
+    Log(i64),
     Export(i64),
     Search,
     Campaigns,
@@ -97,6 +101,8 @@ fn parse_route(method: &Method, path: &str) -> Option<Route> {
         ("POST", [sid, "order"]) => Some(Route::Order(num(sid)?)),
         ("POST", [sid, "bulk"]) => Some(Route::Bulk(num(sid)?)),
         ("POST", [sid, "bulk-delete"]) => Some(Route::BulkDelete(num(sid)?)),
+        ("GET", [sid, "tonight"]) => Some(Route::Tonight(num(sid)?)),
+        ("POST", [sid, "log"]) => Some(Route::Log(num(sid)?)),
         ("GET", [sid, "items", iid, "related"]) => Some(Route::Related(num(sid)?, num(iid)?)),
         ("GET", [sid, "export.md"]) => Some(Route::Export(num(sid)?)),
         _ => None,
@@ -369,8 +375,18 @@ const MAX_CAMPAIGNS: i64 = 30;
 
 /// A campaign of this world: `{id, name, layout}`.
 pub(crate) fn campaign_row(db: &Connection, wid: i64, cid: i64) -> Option<Value> {
-    db.query_row("SELECT id, name, layout FROM campaigns WHERE id = ?1 AND world_id = ?2", params![cid, wid],
-        |r| Ok(json!({"id": r.get::<_, i64>(0)?, "name": r.get::<_, String>(1)?, "layout": r.get::<_, String>(2)?}))).optional().ok().flatten()
+    // `session_id` is the session this campaign runs tonight (NULL = the world's newest); a database that does not have the column yet still answers
+    db.query_row("SELECT id, name, layout, session_id FROM campaigns WHERE id = ?1 AND world_id = ?2", params![cid, wid],
+        |r| Ok(json!({"id": r.get::<_, i64>(0)?, "name": r.get::<_, String>(1)?, "layout": r.get::<_, String>(2)?, "session_id": r.get::<_, Option<i64>>(3)?}))).optional().ok().flatten()
+        .or_else(|| db.query_row("SELECT id, name, layout FROM campaigns WHERE id = ?1 AND world_id = ?2", params![cid, wid],
+            |r| Ok(json!({"id": r.get::<_, i64>(0)?, "name": r.get::<_, String>(1)?, "layout": r.get::<_, String>(2)?, "session_id": Value::Null}))).optional().ok().flatten())
+}
+
+/// The session this campaign runs tonight: the one the GM chose (if it still exists in this world), else the world's newest.
+fn tonight_session(db: &Connection, wid: i64, campaign: &Value) -> Option<i64> {
+    campaign["session_id"].as_i64().filter(|s| *s > 0)
+        .filter(|s| db.query_row("SELECT 1 FROM game_sessions WHERE id = ?1 AND world_id = ?2", params![s, wid], |_| Ok(())).is_ok())
+        .or_else(|| current_session(db, wid))
 }
 
 /// The world's first campaign (made on the spot for a world with none): what an address without a campaign means.
@@ -394,9 +410,19 @@ fn room_json(db: &Connection, cfg: &Config, wid: i64, sid: i64) -> Option<Value>
         .query_row("SELECT slug FROM worlds WHERE id = ?1", [wid], |r| r.get(0))
         .unwrap_or_default();
     let lookups = Lookups::new(db, cfg, wid);
+    // play-log notes are marked, so the page lets them grow past the usual note size
+    let logs: HashSet<i64> = db.prepare("SELECT id FROM session_room_items WHERE game_session_id = ?1 AND log_session_id IS NOT NULL")
+        .and_then(|mut st| st.query_map([sid], |r| r.get::<_, i64>(0)).map(|it| it.flatten().collect()))
+        .unwrap_or_default();
     let items: Vec<Value> = items_of(db, sid)
         .iter()
-        .map(|i| resolve(db, &lookups, wid, &slug, i))
+        .map(|i| {
+            let mut v = resolve(db, &lookups, wid, &slug, i);
+            if logs.contains(&i.id) {
+                v["log"] = json!(true);
+            }
+            v
+        })
         .collect();
     // the world's sessions, newest first: "add what a session features" picks from them
     let sessions: Vec<Value> = db.prepare("SELECT id, title, session_num FROM game_sessions WHERE world_id = ?1 ORDER BY COALESCE(session_num, 0) DESC, id DESC LIMIT 100")
@@ -631,6 +657,84 @@ fn search(db: &Connection, cfg: &Config, wid: i64, q: &str, kind: &str, etype: &
 }
 
 const MAX_RELATED: usize = 60;
+/// The most a play-log note holds (an ordinary note: 4,000); a fuller log goes on in a second note
+const LOG_NOTE_MAX: usize = 20_000;
+
+/// The label of the play-log note of a session: `Play log — Session #12`, or by date when it has no number.
+fn log_label(db: &Connection, session: i64) -> String {
+    let (num, date): (Option<i64>, Option<String>) = db.query_row("SELECT session_num, session_date FROM game_sessions WHERE id = ?1", [session], |r| Ok((r.get(0)?, r.get(1)?))).unwrap_or((None, None));
+    match (num, date.filter(|d| !d.trim().is_empty())) {
+        (Some(n), _) => format!("Play log — Session #{n}"),
+        (None, Some(d)) => format!("Play log — {}", clean(&d, 30)),
+        _ => format!("Play log — session {session}"),
+    }
+}
+
+/// Adds `line` to the play-log note of `session` in campaign `cid` (made in section "Tonight" on first use, and again when one fills up). One transaction.
+fn append_log(db: &Connection, wid: i64, cid: i64, session: i64, line: &str) -> Result<i64, String> {
+    in_tx(db, || {
+        let last: Option<(i64, String)> = db.query_row("SELECT id, note FROM session_room_items WHERE game_session_id = ?1 AND world_id = ?2 AND log_session_id = ?3 ORDER BY id DESC LIMIT 1", params![cid, wid, session], |r| Ok((r.get(0)?, r.get(1)?))).optional().map_err(|e| e.to_string())?;
+        if let Some((id, note)) = &last {
+            if note.chars().count() + 1 + line.chars().count() <= LOG_NOTE_MAX {
+                let note = if note.is_empty() { line.to_string() } else { format!("{note}\n{line}") };
+                db.execute("UPDATE session_room_items SET note = ?1 WHERE id = ?2", params![note, id]).map_err(|e| e.to_string())?;
+                return Ok(*id);
+            }
+        }
+        let count: i64 = db.query_row("SELECT COUNT(*) FROM session_room_items WHERE game_session_id = ?1", [cid], |r| r.get(0)).unwrap_or(0);
+        if count >= MAX_ITEMS {
+            return Err("The room is full (1000 items)".into());
+        }
+        let n: i64 = db.query_row("SELECT COUNT(*) FROM session_room_items WHERE game_session_id = ?1 AND world_id = ?2 AND log_session_id = ?3", params![cid, wid, session], |r| r.get(0)).unwrap_or(0);
+        let base = log_label(db, session);
+        let label = if n == 0 { base } else { format!("{base} ({})", n + 1) };
+        let sort = next_sort(db, cid);
+        db.execute("INSERT INTO session_room_items (world_id, game_session_id, kind, ref, section, label, note, sort, created_at, log_session_id) VALUES (?1, ?2, 'note', ?3, 'Tonight', ?4, ?5, ?6, ?7, ?8)",
+            params![wid, cid, format!("n{}", now_secs() * 1000 + (count % 1000)), label, line, sort, now_secs(), session]).map_err(|e| e.to_string())?;
+        Ok(db.last_insert_rowid())
+    })
+}
+
+/// `GET .../tonight`: the session this campaign runs, its prep list, the entities it features, the pinned quests still open and the play log.
+fn tonight_json(db: &Connection, wid: i64, cid: i64, campaign: &Value) -> Value {
+    let pinned = |kind: &str, r: &str| -> Value {
+        db.query_row("SELECT id FROM session_room_items WHERE game_session_id = ?1 AND world_id = ?2 AND kind = ?3 AND ref = ?4", params![cid, wid, kind, r], |x| x.get::<_, i64>(0)).optional().ok().flatten().map_or(Value::Null, |n| json!(n))
+    };
+    let Some(sid) = tonight_session(db, wid, campaign) else {
+        return json!({"ok": true, "session": null, "chosen": false, "prep": [], "featured": [], "open_quests": [], "log": {"item_id": null, "lines": []}});
+    };
+    let (num, title, date, prep_raw, npcs_raw): (Option<i64>, String, Option<String>, Option<String>, Option<String>) = db
+        .query_row("SELECT session_num, COALESCE(title, ''), session_date, prep_json, npcs_json FROM game_sessions WHERE id = ?1 AND world_id = ?2", params![sid, wid], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)))
+        .unwrap_or((None, String::new(), None, None, None));
+    let prep: Vec<Value> = prep_raw.and_then(|p| serde_json::from_str::<Vec<Value>>(&p).ok()).unwrap_or_default().iter()
+        .filter_map(|p| Some(json!({"task": p.get("task").and_then(Value::as_str)?, "done": p.get("done").and_then(Value::as_bool).unwrap_or(false)})))
+        .collect();
+    let mut featured: Vec<Value> = vec![];
+    for n in npcs_raw.and_then(|p| serde_json::from_str::<Vec<Value>>(&p).ok()).unwrap_or_default() {
+        if featured.len() >= 40 {
+            break;
+        }
+        if n.get("kind").and_then(Value::as_str).map_or(false, |k| k != "entity") {
+            continue;
+        }
+        let Some(eid) = n.get("entity_id").and_then(Value::as_i64) else { continue };
+        if let Some((name, kind)) = db.query_row("SELECT name, kind FROM entities WHERE id = ?1 AND world_id = ?2", params![eid, wid], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))).optional().ok().flatten() {
+            featured.push(json!({"entity_id": eid, "title": name, "kind": kind, "pinned_item_id": pinned("entity", &eid.to_string())}));
+        }
+    }
+    let open_quests: Vec<Value> = db.prepare("SELECT q.id, COALESCE(q.title, ''), COALESCE(q.status, ''), i.id FROM session_room_items i JOIN quests q ON q.id = CAST(i.ref AS INTEGER) AND q.world_id = ?2 WHERE i.game_session_id = ?1 AND i.world_id = ?2 AND i.kind = 'quest' ORDER BY i.sort, i.id")
+        .and_then(|mut st| st.query_map(params![cid, wid], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?, r.get::<_, i64>(3)?))).map(|it| it.flatten().collect::<Vec<_>>()))
+        .unwrap_or_default().into_iter()
+        .filter(|(_, _, status, _)| !matches!(status.trim().to_lowercase().as_str(), "done" | "completed" | "failed"))
+        .map(|(id, title, status, item)| json!({"id": id, "title": title, "status": status, "pinned_item_id": item}))
+        .collect();
+    let log: Option<(i64, String)> = db.query_row("SELECT id, note FROM session_room_items WHERE game_session_id = ?1 AND world_id = ?2 AND log_session_id = ?3 ORDER BY id DESC LIMIT 1", params![cid, wid, sid], |r| Ok((r.get(0)?, r.get(1)?))).optional().ok().flatten();
+    let lines: Vec<&str> = log.as_ref().map(|(_, n)| n.lines().filter(|l| !l.trim().is_empty()).collect()).unwrap_or_default();
+    let count = lines.len();
+    let lines: Vec<&str> = lines[lines.len().saturating_sub(20)..].to_vec();
+    json!({"ok": true, "session": {"id": sid, "num": num, "title": title, "date": date}, "chosen": campaign["session_id"].as_i64().unwrap_or(0) == sid,
+        "prep": prep, "featured": featured, "open_quests": open_quests, "log": {"item_id": log.as_ref().map(|(i, _)| *i), "lines": lines, "count": count}})
+}
 
 /// What a pin is connected to, for the "Connected…" panel: an entity's relations (both ways), the parties it belongs to and the quests that mention it;
 /// a party's members; a quest's mentioned entities. Everything is of this world; each result says whether it is already pinned in campaign `cid`.
@@ -777,6 +881,8 @@ fn blocking(
         Route::Bulk(0) => Route::Bulk(dflt),
         Route::BulkDelete(0) => Route::BulkDelete(dflt),
         Route::Related(0, i) => Route::Related(dflt, i),
+        Route::Tonight(0) => Route::Tonight(dflt),
+        Route::Log(0) => Route::Log(dflt),
         Route::Export(0) => Route::Export(dflt),
         other => other,
     };
@@ -816,6 +922,21 @@ fn blocking(
                     return detail(StatusCode::BAD_REQUEST, "Unknown layout");
                 }
                 let _ = db.execute("UPDATE campaigns SET layout = ?1 WHERE id = ?2", params![l, cid]);
+            }
+            // the session this campaign runs tonight: a session of this world, or 0 / null for "the newest"
+            if let Some(v) = input.get("session_id") {
+                let sid = match v {
+                    Value::Null => 0,
+                    Value::Number(n) => match n.as_i64() {
+                        Some(n) if n >= 0 => n,
+                        _ => return detail(StatusCode::BAD_REQUEST, "session_id must be a session of this world"),
+                    },
+                    _ => return detail(StatusCode::BAD_REQUEST, "session_id must be a session of this world"),
+                };
+                if sid > 0 && db.query_row("SELECT 1 FROM game_sessions WHERE id = ?1 AND world_id = ?2", params![sid, wid], |_| Ok(())).is_err() {
+                    return detail(StatusCode::BAD_REQUEST, "No such session in this world");
+                }
+                let _ = db.execute("UPDATE campaigns SET session_id = ?1 WHERE id = ?2", params![if sid > 0 { Some(sid) } else { None }, cid]);
             }
             ok_room(cid)
         }
@@ -988,9 +1109,11 @@ fn blocking(
                 );
             }
             if let Some(n) = text("note") {
+                // a play-log note grows with the evening, so it may be much longer than an ordinary note
+                let is_log = db.query_row("SELECT 1 FROM session_room_items WHERE id = ?1 AND log_session_id IS NOT NULL", [iid], |_| Ok(())).is_ok();
                 let _ = db.execute(
                     "UPDATE session_room_items SET note = ?1 WHERE id = ?2",
-                    params![clean(n, 4000), iid],
+                    params![clean(n, if is_log { LOG_NOTE_MAX } else { 4000 }), iid],
                 );
             }
             if let Some(r) = text("ref") {
@@ -1083,6 +1206,33 @@ fn blocking(
                 return detail(StatusCode::NOT_FOUND, "No such item");
             };
             reply(StatusCode::OK, &json!({"ok": true, "item_id": iid, "related": related_to(&db, wid, sid, &kind, &reference)}))
+        }
+        Route::Tonight(sid) => {
+            let Some(campaign) = campaign_row(&db, wid, sid) else { return not_found() };
+            reply(StatusCode::OK, &tonight_json(&db, wid, sid, &campaign))
+        }
+        Route::Log(sid) => {
+            let Some(campaign) = campaign_row(&db, wid, sid) else { return not_found() };
+            let line: String = text("text").unwrap_or("").split_whitespace().collect::<Vec<_>>().join(" ");
+            if line.is_empty() {
+                return detail(StatusCode::BAD_REQUEST, "Write what happened");
+            }
+            if line.chars().count() > 500 {
+                return detail(StatusCode::BAD_REQUEST, "Keep a log line under 500 characters");
+            }
+            let Some(session) = tonight_session(&db, wid, &campaign) else {
+                return detail(StatusCode::BAD_REQUEST, "There is no session to log for yet: start one first");
+            };
+            // the page sends its own clock (HH:MM); without it the server's UTC time is used
+            let at = text("at").filter(|a| a.len() == 5 && a.as_bytes()[2] == b':' && a.bytes().enumerate().all(|(i, b)| i == 2 || b.is_ascii_digit())).map(str::to_string)
+                .unwrap_or_else(|| crate::orm::now_stamp().chars().skip(11).take(5).collect());
+            let item = match append_log(&db, wid, sid, session, &format!("{at} {line}")) {
+                Ok(id) => id,
+                Err(e) => return detail(if e.starts_with("The room is full") { StatusCode::BAD_REQUEST } else { StatusCode::INTERNAL_SERVER_ERROR }, &e),
+            };
+            let mut v = room_json(&db, cfg, wid, sid).unwrap_or(Value::Null);
+            v["logged"] = json!(item);
+            reply(StatusCode::OK, &v)
         }
         Route::Export(sid) => {
             let Some(room) = room_json(&db, cfg, wid, sid) else { return not_found() };

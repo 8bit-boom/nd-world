@@ -710,3 +710,150 @@ async fn a_pin_shows_what_is_connected_to_it() {
     let (st, _, _) = common::send(&t.app, "GET", &format!("/api/campaign-room/{cid}/items/{mara}/related"), &player, None, &[]).await;
     assert_eq!(st.as_u16(), 403);
 }
+
+fn add_session(t: &common::TestApp, id: i64, num: Option<i64>, title: &str, prep: &str, npcs: &str) {
+    db_of(t)
+        .execute(
+            "INSERT INTO game_sessions (id, world_id, title, session_num, session_date, prep_json, npcs_json, created_at, updated_at) VALUES (?1, 1, ?2, ?3, '2026-12-05', ?4, ?5, '2026-12-01 10:00:00.000000', '2026-12-01 10:00:00.000000')",
+            rusqlite::params![id, title, num, prep, npcs],
+        )
+        .unwrap();
+}
+
+#[tokio::test]
+async fn tonight_shows_the_chosen_session_its_prep_and_featured_entities() {
+    let t = common::start("room-tonight.db").await;
+    let cid = first_campaign(&t).await;
+    // no session at all: an empty answer, not an error
+    let (st, v) = gm_call(&t, "GET", &format!("/api/campaign-room/{cid}/tonight"), None).await;
+    assert_eq!(st, 200, "{v}");
+    assert!(v["session"].is_null());
+    add_entity(&t, 851, "npc", "Mara");
+    add_entity(&t, 852, "npc", "Brann");
+    add_session(&t, 31, Some(1), "The Heist", r#"[{"task":"Draw the vault","done":true},{"task":"Pick music","done":false}]"#, r#"[{"entity_id":851,"name":"Mara","kind":"entity"},{"entity_id":5,"name":"Pia","kind":"player_character"}]"#);
+    add_session(&t, 32, Some(2), "The Aftermath", r#"[{"task":"Write a hook","done":false}]"#, r#"[{"entity_id":852,"name":"Brann","kind":"entity"}]"#);
+    let mara = pin_entity(&t, cid, 851).await;
+    // the default is the newest session
+    let (_, v) = gm_call(&t, "GET", &format!("/api/campaign-room/{cid}/tonight"), None).await;
+    assert_eq!(v["session"]["id"], 32);
+    assert_eq!(v["session"]["num"], 2);
+    assert_eq!(v["chosen"], false);
+    assert_eq!(v["prep"][0]["task"], "Write a hook");
+    assert_eq!(v["featured"][0]["title"], "Brann");
+    assert!(v["featured"][0]["pinned_item_id"].is_null());
+    // choosing the older session switches prep and featured; a player character in npcs_json is not a pin
+    let (st, v) = gm_call(&t, "POST", &format!("/api/campaign-room/campaigns/{cid}"), Some(json!({"session_id": 31}))).await;
+    assert_eq!(st, 200, "{v}");
+    assert_eq!(v["campaign"]["session_id"], 31);
+    let (_, v) = gm_call(&t, "GET", &format!("/api/campaign-room/{cid}/tonight"), None).await;
+    assert_eq!(v["session"]["id"], 31);
+    assert_eq!(v["chosen"], true);
+    assert_eq!(v["prep"].as_array().unwrap().len(), 2);
+    assert_eq!(v["prep"][0]["done"], true);
+    assert_eq!(v["featured"].as_array().unwrap().len(), 1, "{v}");
+    assert_eq!(v["featured"][0]["pinned_item_id"].as_i64(), Some(mara));
+    // open quests: pinned, not done / completed / failed
+    {
+        let db = db_of(&t);
+        for (id, title, status) in [(81, "Open one", "active"), (82, "Finished", "Completed"), (83, "Lost", "failed"), (84, "No status", "")] {
+            db.execute("INSERT INTO quests (id, world_id, title, status, created_at, updated_at) VALUES (?1, 1, ?2, ?3, '2026-12-02 10:00:00', '2026-12-02 10:00:00')", rusqlite::params![id, title, status]).unwrap();
+        }
+    }
+    for q in [81, 82, 83, 84] {
+        let (st, v) = gm_call(&t, "POST", &format!("/api/campaign-room/{cid}/items"), Some(json!({"kind": "quest", "ref": q.to_string()}))).await;
+        assert_eq!(st, 200, "{v}");
+    }
+    let (_, v) = gm_call(&t, "GET", &format!("/api/campaign-room/{cid}/tonight"), None).await;
+    let mut open: Vec<String> = v["open_quests"].as_array().unwrap().iter().map(|q| q["title"].as_str().unwrap().to_string()).collect();
+    open.sort();
+    assert_eq!(open, ["No status", "Open one"]);
+    // a session of another world is refused; 0 clears the choice
+    db_of(&t).execute("INSERT INTO worlds (id, name, slug) VALUES (2, 'Other', 'other')", []).ok();
+    db_of(&t).execute("INSERT INTO game_sessions (id, world_id, title, created_at, updated_at) VALUES (99, 2, 'Foreign', '2026-12-01', '2026-12-01')", []).unwrap();
+    let (st, _) = gm_call(&t, "POST", &format!("/api/campaign-room/campaigns/{cid}"), Some(json!({"session_id": 99}))).await;
+    assert_eq!(st, 400);
+    let (st, _) = gm_call(&t, "POST", &format!("/api/campaign-room/campaigns/{cid}"), Some(json!({"session_id": "x"}))).await;
+    assert_eq!(st, 400);
+    let (_, v) = gm_call(&t, "GET", &format!("/api/campaign-room/{cid}/tonight"), None).await;
+    assert_eq!(v["session"]["id"], 31, "a refused choice changes nothing");
+    let (st, v) = gm_call(&t, "POST", &format!("/api/campaign-room/campaigns/{cid}"), Some(json!({"session_id": 0}))).await;
+    assert_eq!(st, 200, "{v}");
+    let (_, v) = gm_call(&t, "GET", &format!("/api/campaign-room/{cid}/tonight"), None).await;
+    assert_eq!(v["session"]["id"], 32, "cleared: the newest again");
+    let player = player_cookie(&t).await;
+    let (st, _, _) = common::send(&t.app, "GET", &format!("/api/campaign-room/{cid}/tonight"), &player, None, &[]).await;
+    assert_eq!(st.as_u16(), 403);
+}
+
+#[tokio::test]
+async fn the_play_log_appends_timestamped_lines_to_one_note_per_session() {
+    let t = common::start("room-log.db").await;
+    let cid = first_campaign(&t).await;
+    let log = format!("/api/campaign-room/{cid}/log");
+    let (st, _) = gm_call(&t, "POST", &log, Some(json!({"text": "nobody to log for"}))).await;
+    assert_eq!(st, 400, "no session yet");
+    add_session(&t, 41, Some(7), "Night one", "[]", "[]");
+    let (st, v) = gm_call(&t, "POST", &log, Some(json!({"text": "  The   party enters the vault ", "at": "21:05"}))).await;
+    assert_eq!(st, 200, "{v}");
+    let (st, v) = gm_call(&t, "POST", &log, Some(json!({"text": "Mara betrays them", "at": "21:40"}))).await;
+    assert_eq!(st, 200, "{v}");
+    let notes: Vec<&Value> = v["items"].as_array().unwrap().iter().filter(|i| i["kind"] == "note").collect();
+    assert_eq!(notes.len(), 1, "one note for the session");
+    assert_eq!(notes[0]["note"], "21:05 The party enters the vault\n21:40 Mara betrays them");
+    assert_eq!(notes[0]["label"], "Play log — Session #7");
+    assert_eq!(notes[0]["section"], "Tonight");
+    assert_eq!(notes[0]["log"], true);
+    assert_eq!(v["logged"], notes[0]["id"]);
+    // without `at` the server stamps HH:MM itself
+    let (_, v) = gm_call(&t, "POST", &log, Some(json!({"text": "stamped by the server"}))).await;
+    let note = v["items"].as_array().unwrap().iter().find(|i| i["kind"] == "note").unwrap()["note"].as_str().unwrap().to_string();
+    let last = note.lines().last().unwrap();
+    assert!(last.len() > 6 && last.as_bytes()[2] == b':' && last.ends_with("stamped by the server"), "{last}");
+    // tonight reports the log
+    let (_, tonight) = gm_call(&t, "GET", &format!("/api/campaign-room/{cid}/tonight"), None).await;
+    assert_eq!(tonight["log"]["lines"].as_array().unwrap().len(), 3);
+    assert_eq!(tonight["log"]["count"], 3);
+    assert_eq!(tonight["log"]["item_id"], notes[0]["id"]);
+    // bad input
+    for bad in [json!({"text": ""}), json!({"text": "   "}), json!({"text": "x".repeat(501)}), json!({})] {
+        let (st, _) = gm_call(&t, "POST", &log, Some(bad)).await;
+        assert_eq!(st, 400);
+    }
+    // a play-log note may be edited past the ordinary 4,000 characters
+    let id = notes[0]["id"].as_i64().unwrap();
+    let long = "y".repeat(9000);
+    let (_, v) = gm_call(&t, "POST", &format!("/api/campaign-room/{cid}/items/{id}"), Some(json!({"note": long}))).await;
+    assert_eq!(v["items"].as_array().unwrap().iter().find(|i| i["id"] == id).unwrap()["note"].as_str().unwrap().len(), 9000);
+    // a full note: the next line starts "(2)"
+    let full = "z".repeat(19_990);
+    let (_, _) = gm_call(&t, "POST", &format!("/api/campaign-room/{cid}/items/{id}"), Some(json!({"note": full}))).await;
+    let (_, v) = gm_call(&t, "POST", &log, Some(json!({"text": "this does not fit the first note", "at": "22:00"}))).await;
+    let labels: Vec<String> = v["items"].as_array().unwrap().iter().filter(|i| i["kind"] == "note").map(|i| i["label"].as_str().unwrap().to_string()).collect();
+    assert_eq!(labels, ["Play log — Session #7", "Play log — Session #7 (2)"]);
+    // switching session makes a second note; an ordinary note is still capped at 4,000
+    add_session(&t, 42, Some(8), "Night two", "[]", "[]");
+    let (_, v) = gm_call(&t, "POST", &log, Some(json!({"text": "new night", "at": "20:00"}))).await;
+    let labels: Vec<String> = v["items"].as_array().unwrap().iter().filter(|i| i["kind"] == "note").map(|i| i["label"].as_str().unwrap().to_string()).collect();
+    assert!(labels.contains(&"Play log — Session #8".to_string()), "{labels:?}");
+    let (_, v) = gm_call(&t, "POST", &format!("/api/campaign-room/{cid}/items"), Some(json!({"kind": "note", "label": "plain", "note": "q".repeat(5000)}))).await;
+    assert_eq!(v["items"].as_array().unwrap().iter().find(|i| i["label"] == "plain").unwrap()["note"].as_str().unwrap().len(), 4000);
+    let player = player_cookie(&t).await;
+    let (st, _, _) = common::send(&t.app, "POST", &log, &player, Some(json!({"text": "hi"})), &[]).await;
+    assert_eq!(st.as_u16(), 403);
+}
+
+#[tokio::test]
+async fn the_campaigns_table_gets_its_session_column_once() {
+    let t = common::start("room-columns.db").await;
+    nd_gateway::startup::init_db(&t.cfg);
+    nd_gateway::startup::init_db(&t.cfg);
+    let db = db_of(&t);
+    for (table, column) in [("campaigns", "session_id"), ("session_room_items", "log_session_id")] {
+        let n: i64 = db.query_row(&format!("SELECT COUNT(*) FROM pragma_table_info('{table}') WHERE name = '{column}'"), [], |r| r.get(0)).unwrap();
+        assert_eq!(n, 1, "{table}.{column}");
+    }
+    // the room still answers after the second pass
+    let (st, v) = gm_call(&t, "GET", "/api/campaign-room", None).await;
+    assert_eq!(st, 200, "{v}");
+    assert!(v["campaign"]["session_id"].is_null());
+}

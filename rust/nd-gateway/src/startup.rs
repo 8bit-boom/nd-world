@@ -681,6 +681,16 @@ pub(crate) fn ensure_session_room(db: &rusqlite::Connection) -> Result<bool, Str
         );
         CREATE INDEX IF NOT EXISTS ix_campaigns_world ON campaigns(world_id);",
     ).map_err(|e| e.to_string())?;
+    // `campaigns.session_id`: the game session this campaign runs tonight (NULL = the world's newest session). `session_room_items.log_session_id`: set on
+    // the play-log note of that session. Both additive and nullable; an older binary ignores them.
+    for (table, column) in [("campaigns", "session_id"), ("session_room_items", "log_session_id")] {
+        let has: i64 = db
+            .query_row(&format!("SELECT COUNT(*) FROM pragma_table_info('{table}') WHERE name = '{column}'"), [], |r| r.get(0))
+            .map_err(|e| e.to_string())?;
+        if has == 0 {
+            db.execute_batch(&format!("ALTER TABLE {table} ADD COLUMN {column} INTEGER")).map_err(|e| e.to_string())?;
+        }
+    }
     if had_campaigns == 0 {
         db.execute_batch(
             "DELETE FROM session_room_items WHERE game_session_id > 0 AND kind <> 'note' AND (
