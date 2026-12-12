@@ -314,7 +314,7 @@ Status: DONE 261b50a0
 **Depends on:** none (but CR-13 builds on it).
 
 ### CR-13 Incremental re-runs: unchanged parts reuse their saved notes (M)
-Status: DONE 880f6fc5
+Status: DONE e22994e1
 
 **Problem/evidence:** §1.2 first bullet. The biggest speed win on a 16 GB GPU.
 
