@@ -8,46 +8,8 @@
   const HISTORY = 14;          // how many earlier messages go with each question
   let pid = null, chatId = null, messages = [], busy = false;
 
-  // ── a small, safe Markdown → HTML (everything is escaped first) ──
-  const esc = (s) => String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
-  function inline(t, cites) {
-    let h = esc(t);
-    h = h.replace(/`([^`\n]+)`/g, "<code>$1</code>");
-    h = h.replace(/\*\*([^*\n]+)\*\*/g, "<strong>$1</strong>").replace(/(^|[^*])\*([^*\n]+)\*/g, "$1<em>$2</em>");
-    h = h.replace(/\[([^\]\n]+)\]\((https?:\/\/[^)\s]+|\/[^)\s]*)\)/g, (m, a, u) => '<a href="' + u + '" target="_blank" rel="noopener">' + a + "</a>");
-    // [S1] / [S2, S3] citations
-    h = h.replace(/\[((?:S\d+)(?:\s*,\s*S\d+)*)\]/g, (m, list) => list.split(/\s*,\s*/).map((id) => {
-      const c = (cites || []).find((x) => x.id === id);
-      return '<a class="wb-cite" data-cite="' + id + '"' + (c && c.url ? ' href="' + esc(c.url) + '" target="_blank" rel="noopener"' : "") + (c ? ' title="' + esc((c.title || "") + (c.excerpt ? ": " + c.excerpt.slice(0, 280) : "")) + '"' : "") + ">" + id + "</a>";
-    }).join(""));
-    return h;
-  }
-  function md(text, cites) {
-    const lines = String(text).replace(/\r/g, "").split("\n");
-    const out = [];
-    let list = null, code = null, codeInfo = "", para = [];
-    const WF = root.wbFiles;
-    const flushPara = () => { if (para.length) { out.push("<p>" + inline(para.join(" "), cites) + "</p>"); para = []; } };
-    const flushList = () => { if (list) { out.push("<" + list.t + ">" + list.items.map((i) => "<li>" + inline(i, cites) + "</li>").join("") + "</" + list.t + ">"); list = null; } };
-    for (const line of lines) {
-      if (code) { if (/^```/.test(line)) { out.push((WF && WF.fence(codeInfo, code.join("\n"))) || "<pre><code>" + esc(code.join("\n")) + "</code></pre>"); code = null; } else code.push(line); continue; }
-      if (/^```/.test(line)) { flushPara(); flushList(); code = []; codeInfo = line.slice(3); continue; }
-      // a file the model made (the server writes [[file:ID|name|format|size]] in place of its nd-file block)
-      const chipHtml = WF && pid ? WF.fileLine(pid, line) : null;
-      if (chipHtml) { flushPara(); flushList(); out.push("<p>" + chipHtml + "</p>"); continue; }
-      let m;
-      if ((m = /^(#{1,4})\s+(.*)$/.exec(line))) { flushPara(); flushList(); out.push("<h" + (m[1].length + 2) + ">" + inline(m[2], cites) + "</h" + (m[1].length + 2) + ">"); continue; }
-      if ((m = /^\s*[-*•]\s+(.*)$/.exec(line))) { flushPara(); if (!list || list.t !== "ul") { flushList(); list = { t: "ul", items: [] }; } list.items.push(m[1]); continue; }
-      if ((m = /^\s*\d+[.)]\s+(.*)$/.exec(line))) { flushPara(); if (!list || list.t !== "ol") { flushList(); list = { t: "ol", items: [] }; } list.items.push(m[1]); continue; }
-      if ((m = /^>\s?(.*)$/.exec(line))) { flushPara(); flushList(); out.push("<blockquote>" + inline(m[1], cites) + "</blockquote>"); continue; }
-      if (!line.trim()) { flushPara(); flushList(); continue; }
-      flushList(); para.push(line.trim());
-    }
-    if (code) out.push((WF && WF.fence(codeInfo, code.join("\n"))) || "<pre><code>" + esc(code.join("\n")) + "</code></pre>");
-    flushPara(); flushList();
-    return out.join("");
-  }
-  root.wbChatMarkdown = md;
+  // Markdown, tables and charts: workbench-markdown.js / workbench-chart.js (pure, shared with the node tests)
+  const md = (text, cites) => root.wbMarkdown.render(text, cites, { pid });
 
   // where a cited source lives, for the chip's link
   function urlFor(c) {

@@ -1,7 +1,7 @@
 // The Workbench chat's Markdown: everything the model (or a source) says is escaped, citations become chips, lists and code work.
 const test = require('node:test');
 const assert = require('node:assert');
-require('../../../static/js/workbench-chat.js');
+require('../../../static/js/workbench-markdown.js');
 const md = globalThis.wbChatMarkdown;
 
 test('HTML in an answer is shown, never run', () => {

@@ -53,7 +53,7 @@ test("a file report shows its chip; others show nothing", () => {
 });
 
 test("the chat's Markdown folds script blocks and keeps other code blocks", () => {
-  require("../../../static/js/workbench-chat.js");
+  require("../../../static/js/workbench-markdown.js");
   const md = globalThis.wbChatMarkdown;
   const h = md("Maths:\n```nd-script\nlet a = 1 < 2;\n```\n```nd-output\n42\n```\n```\nplain code\n```");
   assert.match(h, /<details class="wb-script"><summary>Script<\/summary><pre><code>let a = 1 &lt; 2;/);
