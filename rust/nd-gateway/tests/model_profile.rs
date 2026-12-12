@@ -209,3 +209,16 @@ async fn the_capability_report_names_the_profile_and_the_warnings() {
     let (st, _, html) = common::send(&t.app, "GET", "/settings?tab=system", &t.gm, None, &[]).await;
     assert!(st.is_success() && html.contains("id=\"mp-card\"") && html.contains("id=\"cl-profile-preset\""), "{st}");
 }
+
+#[tokio::test]
+async fn the_capability_report_has_a_line_for_qwen_and_its_layers_on_the_cpu() {
+    let (t, _) = rig("mp_caps_q", json!({"active_model": QWEN, "context_length": 32768, "gpu_layers": 47, "n_layers": 65, "supports_reasoning": true, "is_vision": false})).await;
+    let (st, v) = call(&t, "GET", "/api/ai/unsloth/capabilities", None).await;
+    assert_eq!(st, 200, "{v}");
+    let rt = v["features"].as_array().unwrap().iter().find(|f| f["feature"] == "chat_runtime").unwrap().clone();
+    let all = rt["notes"].as_array().unwrap().iter().map(|n| n.as_str().unwrap().to_string()).collect::<Vec<_>>().join("\n");
+    assert!(all.contains("profile Qwen3.8") && all.contains("thinking is an on/off switch plus effort levels (never effort none)"), "{all}");
+    assert!(all.contains("47 of 65 layers are on the GPU"), "{all}");
+    assert!(all.contains("thinking is switched per request (enable_thinking)") && all.contains("low, medium and xhigh"), "{all}");
+    assert_eq!(rt["facts"]["profile"]["id"], "qwen3.8");
+}

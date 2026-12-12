@@ -478,6 +478,8 @@ pub(crate) fn model_levels(b: &crate::ai::Backend, model: &str) -> Vec<String> {
                 }
             }
         }
+        // what Studio reported for the loaded model (its Effort slider)
+        _ if !studio_levels(model).is_empty() => out.extend(studio_levels(model)),
         // a model with a profile: the levels its template is known to have (before Studio has said): Inkling's none-less list, Qwen3.8's low / medium / xhigh
         _ if crate::model_profile::active(&b.per_model, model).is_some_and(|p| !p.effort_levels.is_empty()) => out.extend(crate::model_profile::active(&b.per_model, model).map(|p| p.effort_levels.iter().map(|s| s.to_string()).collect::<Vec<_>>()).unwrap_or_default()),
         _ if model.to_lowercase().contains("qwen3.8") => out.extend(["low", "medium", "xhigh"].iter().map(|s| s.to_string())),
