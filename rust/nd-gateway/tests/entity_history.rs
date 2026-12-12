@@ -288,6 +288,13 @@ async fn only_the_gm_can_read_or_change_the_history_and_a_player_never_reaches_i
     // the entity page a player sees, its export and search never mention the history
     let (_, _, page) = common::send(&r.t.app, "GET", "/entity/19", &player, None, &[]).await;
     assert!(!page.contains("secret text") && !page.contains("entity-history"), "the player's page has no history");
+    // the GM's page and edit form have the button and the script; a player's have neither
+    let (_, _, gm_page) = common::send(&r.t.app, "GET", "/entity/19", &r.t.gm, None, &[]).await;
+    assert!(gm_page.contains("data-eh-open=\"19\"") && gm_page.contains("entity-history.js"), "the GM sees the History button");
+    let (_, _, gm_form) = common::send(&r.t.app, "GET", "/entity/19/edit", &r.t.gm, None, &[]).await;
+    assert!(gm_form.contains("data-eh-open=\"19\""), "and it is on the edit form too");
+    let (_, _, player_form) = common::send(&r.t.app, "GET", "/entity/19/edit", &player, None, &[]).await;
+    assert!(!player_form.contains("data-eh-open"));
     // a revision of a world's entity cannot be read through another id
     let (st, _) = r.call("GET", "/api/entity/9999/revisions", None).await;
     assert_eq!(st, 404);

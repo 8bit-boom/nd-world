@@ -72,6 +72,9 @@
       {# Edit/duplicate/delete are content controls — a GM-Assistant gets
          them too (can_edit), unlike the download link above, which stays on
          the GM/players_can_download_entities axis. #}
+      {% if request.state.user and request.state.user.is_gm and not view_as_player %}
+      <button type="button" class="btn-edit" data-eh-open="{{ entity.id }}" aria-haspopup="dialog" style="background:var(--bg3);border:1px solid var(--border);color:var(--text-dim)" title="Older versions of this page: see what changed, restore one">🕘 History<span class="eh-badge" hidden></span></button>
+      {% endif %}
       {% if can_edit(request) %}
       <a href="{{ ('/entity/' + entity.id|string + '/edit')|wq }}" class="btn-edit">Edit</a>
       <form action="/entity/{{ entity.id }}/duplicate" method="post" style="display:inline">
@@ -1112,4 +1115,5 @@ ndAiAssist('entn', {
 </script>
 <script src="/static/js/text-format-toolbar.js?v={{ asset_v('js/text-format-toolbar.js') }}"></script>
 <script src="/static/js/entity-translate.js?v={{ asset_v('js/entity-translate.js') }}"></script>
+{% if request.state.user and request.state.user.is_gm and not view_as_player %}<script src="/static/js/entity-history.js?v={{ asset_v('js/entity-history.js') }}" defer></script>{% endif %}
 {% endblock %}

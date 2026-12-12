@@ -8,6 +8,12 @@ projects, quests, parties, fights, pages, audio and video clips, loose **notes**
 A pin sorts itself into a section by type (NPCs, Locations, Organizations, Creatures, Items, Events, Maps, Quests, Music & sound, Notes, Links)
 unless you name a section; sections can be renamed and cards dragged between them.
 
+**Cards on a phone, a touch screen or a narrow window (up to 720 px wide, or no hover, or a coarse pointer):** the whole card is one large tap target that opens it. Its secondary actions are not drawn
+on the card; one **⋯** button in its top-right corner (44 px, the card's text keeps clear of it) opens a small menu: *Open in a new window* (only for a pin with a page of its own), *Edit label, section, note…* and
+*Remove from the room*, each item at least 44 px tall. The menu works from the keyboard (Enter / Space / ArrowDown on ⋯ opens it, arrows / Home / End move, Esc closes and returns to ⋯, Tab leaves it). Cards are not
+draggable there, so a tap can never start a drag (Edit has the section field); in *Select pins…* mode a tap selects and ⋯ is hidden. On a mouse the hover buttons ↗ ✏ ✕ and drag-and-drop work as before. On a stacked
+(narrow) page, opening a card scrolls the viewer into view. Code: `session-room.js` (`cardMenuItems`, `menuKey`, `menuPlace`, tested by `tests/session_room.js`), CSS in `campaign_room.html`.
+
 **Quick access:** `/` or `Ctrl+K` focuses the add box (the kind filter can narrow to NPCs, Locations, Organizations, Creatures, Items ...);
 click a card to open it in the viewer beside the board (up to 16 tabs); `Alt+1` ... `Alt+9` open the first nine; `Esc` hides the viewer;
 **Prepare / Run** switches layouts; sections collapse (browser-only state). The header links to the latest session.
@@ -57,8 +63,10 @@ final prompt, and the final Markdown is written: Overview, Setting and tone, Key
 Open questions and gaps; lists and tables; the pinned things cited by name; "unknown" instead of inventing.
 
 **The result** is an entity of kind `note` (subtype `lore`) named "Campaign Summary — <campaign name>", **GM only** (`visible_to_players` 0, never shown to a player), tagged `campaign-summary`, pinned
-once in a **Summaries** section at the top of the room (a repeat run finds the pin and leaves it where you put it). **Running it again refreshes the same entity**; the previous text is kept one version
-back under "## Previous summary (date)" at the end of the body (entities have no revision history of their own). The summary is not a Workbench source (the Workbench's entity corpus skips the tag) and
+once in a **Summaries** section at the top of the room (a repeat run finds the pin and leaves it where you put it). **Running it again refreshes the same entity**; the previous text is saved as a **revision** of the entity
+(source "Campaign Summary", see `docs/ENTITY_HISTORY.md`: the 🕘 History button on the note lists them, shows a diff and restores one) and nothing is appended to the body any more. A summary written
+by the older version that already carries a "## Previous summary (date)" section is left untouched until a re-run replaces it (its whole old body, section included, is then the revision). The pin
+stays where it was made, in the **Summaries** section at the top of the room (a re-run never moves, re-pins or duplicates it). The summary is not a Workbench source (the Workbench's entity corpus skips the tag) and
 not part of the player evidence preview. Partials are never returned by any route and are deleted when the summary is saved.
 
 **Stops and restarts:** one running job per campaign (a second start is refused with 409); **Cancel** drops the model call (the Studio connection closes); a server restart marks the job *interrupted*

@@ -76,7 +76,39 @@
     };
   }
 
-  const core = { groupBySection, moveItem, drawnOrder, step, reorderSections, sortSection, moveMany, sessionAction, MAX_VIEWER_TABS };
+  // The screens where a card's three small buttons would cover the card and cannot be hovered: narrow windows and touch screens. There the card is one
+  // large tap target that opens it, and ↗ ✏ ✕ live in one ⋯ menu (the same query is in campaign_room.html's CSS).
+  const TOUCH_QUERY = '(max-width: 720px), (hover: none), (pointer: coarse)';
+
+  // What a card's ⋯ menu offers, in order: open in a new window (only when the pin has a page of its own), edit, remove.
+  function cardMenuItems(it) {
+    const out = [];
+    if (it && it.url) out.push({ key: 'new-window', label: 'Open in a new window', href: it.url });
+    out.push({ key: 'edit', label: 'Edit label, section, note…' });
+    out.push({ key: 'remove', label: 'Remove from the room', danger: true });
+    return out;
+  }
+
+  // Arrow keys in the ⋯ menu: the index to focus next (wrapping), or -1 for a key the menu does not use.
+  function menuKey(index, count, key) {
+    if (!count) return -1;
+    if (key === 'ArrowDown') return (index + 1 + count) % count;
+    if (key === 'ArrowUp') return index < 0 ? count - 1 : (index - 1 + count) % count;
+    if (key === 'Home') return 0;
+    if (key === 'End') return count - 1;
+    return -1;
+  }
+
+  // Where the menu goes: under the ⋯ button, right edges together, kept inside the window (above the button when there is no room below).
+  function menuPlace(btn, size, view) {
+    const m = 8;
+    const left = Math.max(m, Math.min(btn.right - size.w, view.w - size.w - m));
+    const below = btn.bottom + 4, above = btn.top - size.h - 4;
+    const top = below + size.h + m <= view.h ? below : (above >= m ? above : Math.max(m, view.h - size.h - m));
+    return { left, top };
+  }
+
+  const core = { groupBySection, moveItem, drawnOrder, step, reorderSections, sortSection, moveMany, sessionAction, cardMenuItems, menuKey, menuPlace, TOUCH_QUERY, MAX_VIEWER_TABS };
   if (typeof module !== 'undefined' && module.exports) module.exports = core;
   root.sessionRoomCore = core;
   if (typeof document === 'undefined') return;
@@ -136,6 +168,7 @@
   // ---- drawing -------------------------------------------------------------------------------------------------------------------------------
 
   function draw() {
+    closeCardMenu(false);
     $('sr-title').textContent = '🗝 Campaign Room';
     document.title = 'Campaign Room' + (room.campaign ? ' — ' + room.campaign.name : '');
     drawCampaigns();
@@ -165,7 +198,7 @@
     const collapsedKey = 'nd_sr_collapsed:campaign:' + g.name;
     sec.classList.toggle('sr-collapsed', localStorage.getItem(collapsedKey) === '1');
     const h = el('h2');
-    const grip = el('span', 'sr-grip', '⠿'); grip.title = 'Drag to move this section'; grip.draggable = true;
+    const grip = el('span', 'sr-grip', '⠿'); grip.title = 'Drag to move this section'; grip.draggable = !touchLayout();
     grip.addEventListener('dragstart', (e) => { dragSec = g.name; e.dataTransfer.effectAllowed = 'move'; try { e.dataTransfer.setData('text/plain', 'section'); } catch (x) { /* ok */ } });
     grip.addEventListener('dragend', () => { dragSec = null; document.querySelectorAll('.sr-sec-over').forEach((s) => s.classList.remove('sr-sec-over')); });
     h.append(grip, el('span', '', g.name || 'Pinned'), el('span', 'sr-count', String(g.items.length)));
@@ -217,7 +250,8 @@
 
   function drawCard(it, n) {
     const c = el('div', 'sr-card' + (it.missing ? ' sr-gone' : '') + (it.id === active ? ' sr-active' : ''));
-    c.dataset.id = it.id; c.tabIndex = 0; c.draggable = true;
+    // a tap must never start a drag: on a touch screen / narrow window cards are not draggable (the ⋯ menu's Edit has the section)
+    c.dataset.id = it.id; c.tabIndex = 0; c.draggable = !touchLayout();
     c.setAttribute('role', 'button'); c.setAttribute('aria-label', 'Open ' + it.title);
     c.append(el('div', 'sr-t', it.icon + ' ' + it.title), el('div', 'sr-s', it.subtitle));
     if (it.note) c.appendChild(el('div', 'sr-n', it.note));
@@ -227,12 +261,69 @@
     const ed = el('button', '', '✏'); ed.type = 'button'; ed.title = 'Label, section, note'; ed.addEventListener('click', (e) => { e.stopPropagation(); editItem(it); });
     const rm = el('button', '', '✕'); rm.type = 'button'; rm.title = 'Take it out of the room'; rm.addEventListener('click', (e) => { e.stopPropagation(); remove(it); });
     k.append(ed, rm); c.appendChild(k);
+    // touch / narrow: one ⋯ button holds the three actions (CSS shows it instead of the hover buttons)
+    const more = el('button', 'sr-more', '⋯'); more.type = 'button'; more.title = 'More actions';
+    more.setAttribute('aria-label', 'More actions for ' + it.title); more.setAttribute('aria-haspopup', 'menu'); more.setAttribute('aria-expanded', 'false');
+    more.addEventListener('click', (e) => { e.stopPropagation(); if (cardMenuFor === more) closeCardMenu(true); else openCardMenu(it, more, e.detail === 0); });
+    more.addEventListener('keydown', (e) => { e.stopPropagation(); if (e.key === 'ArrowDown') { e.preventDefault(); openCardMenu(it, more, true); } });
+    c.appendChild(more);
     if (picked.has(it.id)) c.classList.add('sr-picked');
     c.addEventListener('click', () => { if (selecting) togglePick(it.id); else open(it.id); });
-    c.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); if (selecting) togglePick(it.id); else open(it.id); } if (e.key === 'Delete') remove(it); });
+    // only keys pressed on the card itself: Enter on one of its buttons is that button's, not "open the card"
+    c.addEventListener('keydown', (e) => { if (e.target !== c) return; if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); if (selecting) togglePick(it.id); else open(it.id); } if (e.key === 'Delete') remove(it); });
     c.addEventListener('dragstart', (e) => { dragId = it.id; c.classList.add('sr-dragging'); e.dataTransfer.effectAllowed = 'move'; try { e.dataTransfer.setData('text/plain', String(it.id)); } catch (x) { /* ok */ } });
     c.addEventListener('dragend', () => { dragId = null; c.classList.remove('sr-dragging'); document.querySelectorAll('.sr-over').forEach((s) => s.classList.remove('sr-over')); });
     return c;
+  }
+
+  // ---- the ⋯ menu of a card (touch / narrow) ---------------------------------------------------------------------------------------------------
+
+  const touchMq = window.matchMedia ? window.matchMedia(TOUCH_QUERY) : null;
+  function touchLayout() { return !!(touchMq && touchMq.matches); }
+  if (touchMq && touchMq.addEventListener) touchMq.addEventListener('change', () => { closeCardMenu(false); if (room) draw(); });
+
+  let cardMenu = null, cardMenuFor = null;
+  function closeCardMenu(refocus) {
+    if (!cardMenu) return;
+    document.removeEventListener('pointerdown', menuOutside, true);
+    document.removeEventListener('keydown', menuEsc, true);
+    window.removeEventListener('resize', menuResize);
+    cardMenu.remove(); cardMenu = null;
+    if (cardMenuFor) { cardMenuFor.setAttribute('aria-expanded', 'false'); if (refocus && cardMenuFor.isConnected) cardMenuFor.focus(); }
+    cardMenuFor = null;
+  }
+  function menuOutside(e) { if (cardMenu && !cardMenu.contains(e.target) && e.target !== cardMenuFor) closeCardMenu(false); }
+  function menuEsc(e) { if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); closeCardMenu(true); } }
+  function menuResize() { closeCardMenu(false); }
+  function openCardMenu(it, btn, focusFirst) {
+    closeCardMenu(false);
+    const m = el('div', 'sr-cardmenu'); m.setAttribute('role', 'menu'); m.setAttribute('aria-label', 'Actions for ' + it.title);
+    cardMenuItems(it).forEach((mi) => {
+      const n = mi.href ? el('a', '', mi.label) : el('button', mi.danger ? 'sr-danger' : '', mi.label);
+      if (mi.href) { n.href = mi.href; n.target = '_blank'; n.rel = 'noopener noreferrer'; } else n.type = 'button';
+      n.setAttribute('role', 'menuitem'); n.tabIndex = -1; n.dataset.act = mi.key;
+      n.addEventListener('click', (e) => {
+        e.stopPropagation();
+        closeCardMenu(!mi.href && mi.key !== 'edit' && mi.key !== 'remove');
+        if (mi.key === 'edit') editItem(it); else if (mi.key === 'remove') remove(it);
+      });
+      m.appendChild(n);
+    });
+    m.addEventListener('keydown', (e) => {
+      const nodes = Array.from(m.querySelectorAll('[role=menuitem]'));
+      if (e.key === 'Tab') { closeCardMenu(true); return; }
+      const next = menuKey(nodes.indexOf(document.activeElement), nodes.length, e.key);
+      if (next >= 0) { e.preventDefault(); nodes[next].focus(); }
+    });
+    m.style.visibility = 'hidden';
+    document.body.appendChild(m);
+    const pos = menuPlace(btn.getBoundingClientRect(), { w: m.offsetWidth, h: m.offsetHeight }, { w: window.innerWidth, h: window.innerHeight });
+    m.style.left = pos.left + 'px'; m.style.top = pos.top + 'px'; m.style.visibility = '';
+    cardMenu = m; cardMenuFor = btn; btn.setAttribute('aria-expanded', 'true');
+    document.addEventListener('pointerdown', menuOutside, true);
+    document.addEventListener('keydown', menuEsc, true);
+    window.addEventListener('resize', menuResize);
+    if (focusFirst) { const f = m.querySelector('[role=menuitem]'); if (f) f.focus(); }
   }
 
   // ---- the viewer ----------------------------------------------------------------------------------------------------------------------------
@@ -251,6 +342,11 @@
     active = id;
     if (!dockOn) toggleDock(true);
     draw();
+    // stacked layout (phone): the viewer is below the board, so bring it into view or a tap on a card would seem to do nothing
+    if (window.matchMedia && window.matchMedia('(max-width: 1100px)').matches && $('sr-dock')) {
+      const dock = $('sr-dock'), r = dock.getBoundingClientRect();
+      if (r.top > window.innerHeight * 0.6 || r.bottom < 0) dock.scrollIntoView({ block: 'start', behavior: 'smooth' });
+    }
   }
   const layoutNow = () => (IN_COCKPIT ? 'compact' : (room && room.campaign && room.campaign.layout) || 'board');
 
@@ -695,7 +791,7 @@
     lab('Focus or instructions (optional)', focus);
     const media = document.createElement('input'); media.type = 'checkbox'; media.checked = true;
     const ml = el('label', 'sr-check'); ml.append(media, document.createTextNode(' Include cached picture descriptions and clip transcripts')); f.appendChild(ml);
-    f.appendChild(el('div', 'sr-sum-help', 'Language: ' + sumLang + ' (the app’s language setting).' + (sumRun && sumRun.status === 'done' ? ' Running it again refreshes the same note; the old text is kept under “Previous summary”.' : '')));
+    f.appendChild(el('div', 'sr-sum-help', 'Language: ' + sumLang + ' (the app’s language setting).' + (sumRun && sumRun.status === 'done' ? ' Running it again refreshes the same note; the old text is kept in the note’s History.' : '')));
     const row = el('div', 'sr-row');
     const cancel = el('button', 'sr-btn', 'Cancel'); cancel.type = 'button';
     const ok = el('button', 'sr-btn', 'Write the summary'); ok.type = 'submit'; ok.style.borderColor = 'var(--neon)';

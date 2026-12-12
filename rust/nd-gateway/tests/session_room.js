@@ -58,3 +58,41 @@ test('the room continues the current session or starts the first one', () => {
     title: 'Continue session: Pilot'
   });
 });
+
+test('a card menu offers open-in-a-new-window only for a pin that has a page, then edit and remove', () => {
+  assert.deepEqual(core.cardMenuItems({ url: '/entity/12' }).map((m) => m.key), ['new-window', 'edit', 'remove']);
+  assert.equal(core.cardMenuItems({ url: '/entity/12' })[0].href, '/entity/12');
+  assert.deepEqual(core.cardMenuItems({ url: '' }).map((m) => m.key), ['edit', 'remove'], 'a note has no page of its own');
+  assert.deepEqual(core.cardMenuItems({}).map((m) => m.key), ['edit', 'remove']);
+  assert.equal(core.cardMenuItems({ url: '/x' }).find((m) => m.key === 'remove').danger, true);
+});
+
+test('arrow keys move through the card menu, wrap, and ignore other keys', () => {
+  assert.equal(core.menuKey(0, 3, 'ArrowDown'), 1);
+  assert.equal(core.menuKey(2, 3, 'ArrowDown'), 0);
+  assert.equal(core.menuKey(0, 3, 'ArrowUp'), 2);
+  assert.equal(core.menuKey(-1, 3, 'ArrowDown'), 0, 'nothing focused yet: the first item');
+  assert.equal(core.menuKey(-1, 3, 'ArrowUp'), 2, 'nothing focused yet: the last item');
+  assert.equal(core.menuKey(1, 3, 'Home'), 0);
+  assert.equal(core.menuKey(1, 3, 'End'), 2);
+  assert.equal(core.menuKey(1, 3, 'a'), -1);
+  assert.equal(core.menuKey(0, 0, 'ArrowDown'), -1);
+});
+
+test('the menu opens under its button, right edges together, and stays inside the window', () => {
+  const view = { w: 390, h: 800 };
+  const size = { w: 240, h: 140 };
+  assert.deepEqual(core.menuPlace({ left: 300, right: 344, top: 100, bottom: 144 }, size, view), { left: 104, top: 148 }, 'under the button');
+  assert.equal(core.menuPlace({ left: 0, right: 44, top: 100, bottom: 144 }, size, view).left, 8, 'not off the left edge');
+  assert.equal(core.menuPlace({ left: 380, right: 424, top: 100, bottom: 144 }, size, view).left, 390 - 240 - 8, 'not off the right edge');
+  assert.equal(core.menuPlace({ left: 300, right: 344, top: 700, bottom: 744 }, size, view).top, 700 - 140 - 4, 'above the button when there is no room below');
+});
+
+test('the touch query in the script is the one the page CSS uses, and the old always-visible 44px buttons are gone', () => {
+  const fs = require('node:fs'), path = require('node:path');
+  const html = fs.readFileSync(path.join(__dirname, '../../../assets/templates/campaign_room.html'), 'utf8');
+  assert.ok(html.includes('@media ' + core.TOUCH_QUERY), 'same media query in the CSS');
+  assert.ok(!/\.sr-k button, \.sr-k a \{ min-width: 44px/.test(html), 'the hover buttons are no longer made 44px on phones');
+  assert.ok(/\.sr-cardmenu button, \.sr-cardmenu a \{[^}]*min-height: 44px/.test(html), 'menu items are at least 44px tall');
+  assert.ok(/\.sr-card \.sr-more \{[^}]*width: 44px; height: 44px/.test(html));
+});

@@ -128,10 +128,26 @@
   #sr-main { gap: .5rem; }
   #sr-dock { height: min(70vh, 620px); }
   .sr-cards { grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); }
-  .sr-card .sr-k { display: flex; }
-  .sr-k button, .sr-k a { min-width: 44px; min-height: 44px; font-size: 1rem; }
   .sr-btn { min-height: 44px; }
 }
+/* Touch screens and narrow windows: the card is ONE large tap target that opens it. Its ↗ ✏ ✕ are not drawn on it (they covered most of a small card and a
+   tap on the name often hit ✏); one ⋯ button per card opens a small menu whose items are 44px tall. Same query as TOUCH_QUERY in session-room.js. */
+.sr-more { display: none; }
+@media (max-width: 720px), (hover: none), (pointer: coarse) {
+  .sr-card .sr-k, .sr-card:hover .sr-k, .sr-card:focus-within .sr-k, .sr-compact .sr-card:hover .sr-k, .sr-compact .sr-card:focus-within .sr-k { display: none; }
+  .sr-card .sr-more { display: flex; align-items: center; justify-content: center; position: absolute; top: 0; right: 0; width: 44px; height: 44px; padding: 0; background: none; border: 0; border-radius: 0 6px 0 6px; color: var(--text-dim); font-size: 1.4rem; line-height: 1; cursor: pointer; }
+  .sr-card .sr-more:hover, .sr-card .sr-more:focus-visible, .sr-card .sr-more[aria-expanded=true] { color: var(--text); background: var(--bg2); outline: none; }
+  .sr-card { padding-right: 2.9rem; min-height: 60px; }
+  .sr-compact .sr-card { padding-right: .55rem; min-height: 0; }
+  .sr-compact .sr-card .sr-more { position: static; flex: 0 0 44px; margin: -.22rem -.35rem -.22rem 0; border-radius: 99px; }
+  .sr-selecting .sr-more { display: none; }
+  .sr-selecting .sr-card { padding-right: .55rem; }
+}
+.sr-cardmenu { position: fixed; z-index: 11000; min-width: 15rem; max-width: calc(100vw - 16px); display: flex; flex-direction: column; padding: .25rem; background: var(--bg2); border: 1px solid var(--neon); border-radius: 8px; box-shadow: 0 6px 24px rgba(0,0,0,.5); }
+.sr-cardmenu button, .sr-cardmenu a { display: flex; align-items: center; min-height: 44px; padding: .4rem .75rem; background: none; border: 0; border-radius: 5px; color: var(--text); font: inherit; font-size: .92rem; text-align: left; text-decoration: none; cursor: pointer; }
+.sr-cardmenu button:hover, .sr-cardmenu a:hover, .sr-cardmenu button:focus-visible, .sr-cardmenu a:focus-visible { background: var(--bg3); outline: none; }
+.sr-cardmenu button:focus-visible, .sr-cardmenu a:focus-visible { box-shadow: 0 0 0 2px var(--neon) inset; }
+.sr-cardmenu .sr-danger { color: #f85149; }
 #sr-wrap.sr-run { --sr-card-bg: var(--bg3); }
 #sr-wrap.sr-run #sr-head { position: sticky; top: .25rem; z-index: 20; padding: .35rem; background: var(--bg); border: 1px solid var(--border); border-radius: 7px; }
 #sr-wrap.sr-run .sr-card { min-height: 72px; }

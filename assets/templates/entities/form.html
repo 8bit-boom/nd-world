@@ -223,6 +223,9 @@
       {% if not entity %}
       <button type="submit" name="save_and_new" value="1" class="btn-save" style="background:var(--bg3);border:1px solid var(--border);color:var(--text)" title="Save this one and open a blank form for the next, same kind and folder">Save &amp; Add Another</button>
       {% endif %}
+      {% if entity and request.state.user and request.state.user.is_gm %}
+      <button type="button" class="btn-save" data-eh-open="{{ entity.id }}" aria-haspopup="dialog" style="background:var(--bg3);border:1px solid var(--border);color:var(--text)" title="Older versions of this page: see what changed, restore one (unsaved edits in this form are not part of it)">🕘 History<span class="eh-badge" hidden></span></button>
+      {% endif %}
       {% if entity %}
       <a href="{{ ('/entity/' + entity.id|string)|wq }}" class="btn-cancel">Cancel</a>
       {% else %}
@@ -675,4 +678,5 @@ async function aiDraftEntity() {
 </script>
 <script src="/static/js/text-format-toolbar.js?v={{ asset_v('js/text-format-toolbar.js') }}"></script>
 <script src="/static/js/file-dropzone.js?v={{ asset_v('js/file-dropzone.js') }}"></script>
+{% if entity and request.state.user and request.state.user.is_gm %}<script src="/static/js/entity-history.js?v={{ asset_v('js/entity-history.js') }}" defer></script>{% endif %}
 {% endblock %}
