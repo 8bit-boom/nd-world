@@ -168,6 +168,7 @@ fn link_ok(r: &str) -> bool {
         && !r.starts_with("/api/")
 }
 
+#[derive(Clone)]
 pub(crate) struct Item {
     pub(crate) id: i64,
     pub(crate) kind: String,

@@ -504,9 +504,25 @@ fn read_pin(db: &Connection, lk: &room::Lookups, wid: i64, it: &room::Item, medi
     Some(out)
 }
 
+/// The pins in the order the page shows them: sections in the order they first appear, the pins of a section in their sort order (stable).
+/// The summary reads them like this so that a chunk is about one kind of thing and a new pin does not shuffle the sections.
+fn drawn_order(items: Vec<room::Item>) -> Vec<room::Item> {
+    let mut sections: Vec<String> = vec![];
+    for it in &items {
+        if !sections.contains(&it.section) {
+            sections.push(it.section.clone());
+        }
+    }
+    let mut out = Vec::with_capacity(items.len());
+    for s in &sections {
+        out.extend(items.iter().filter(|i| &i.section == s).cloned());
+    }
+    out
+}
+
 fn gather(db: &Connection, cfg: &Config, wid: i64, cid: i64, media: bool) -> Gathered {
     let slug: String = db.query_row("SELECT slug FROM worlds WHERE id=?1", [wid], |r| r.get(0)).unwrap_or_default();
-    let items = room::items_of(db, cid);
+    let items = drawn_order(room::items_of(db, cid));
     let mut g = Gathered { pins: items.len(), ..Default::default() };
     let lookups = room::Lookups::new(db, cfg, wid);
     let ent_media = if media && items.iter().any(|i| i.kind == "entity") { crate::world_workbench::media_texts(db, wid) } else { HashMap::new() };
@@ -568,12 +584,15 @@ fn render(d: &Doc, part: Option<(usize, usize)>) -> String {
     format!("### {} [{}] — section: {}{}\n{}", d.title, d.kind, d.section, p, d.text.trim_end())
 }
 
-/// The documents packed into chunks of at most `budget` tokens, in the room's order; a document too big for one chunk is split into parts of its own
+/// The documents packed into chunks of at most `budget` tokens, in the room's order; a document too big for one chunk is split into parts of its own.
+/// A new section starts a new chunk when the current one is already more than half full: a change in one section then leaves the chunks of the sections
+/// before it as they were, and a chunk is mostly one kind of thing.
 fn pack(docs: &[Doc], budget: i64) -> Vec<String> {
     let mut chunks: Vec<String> = vec![];
     let (mut cur, mut used) = (String::new(), 0i64);
-    let push = |text: String, t: i64, chunks: &mut Vec<String>, cur: &mut String, used: &mut i64| {
-        if *used + t > budget && !cur.is_empty() {
+    let mut last_section: Option<&str> = None;
+    let push = |text: String, t: i64, chunks: &mut Vec<String>, cur: &mut String, used: &mut i64, new_section: bool| {
+        if !cur.is_empty() && (*used + t > budget || (new_section && *used > budget / 2)) {
             chunks.push(std::mem::take(cur));
             *used = 0;
         }
@@ -584,10 +603,12 @@ fn pack(docs: &[Doc], budget: i64) -> Vec<String> {
         *used += t + 2;
     };
     for d in docs {
+        let new_section = last_section.is_some_and(|s| s != d.section);
+        last_section = Some(&d.section);
         let whole = render(d, None);
         let t = est(&whole);
         if t <= budget {
-            push(whole, t, &mut chunks, &mut cur, &mut used);
+            push(whole, t, &mut chunks, &mut cur, &mut used, new_section);
             continue;
         }
         // too big for one chunk: parts, each with its own header so the model knows what it is reading
@@ -598,7 +619,7 @@ fn pack(docs: &[Doc], budget: i64) -> Vec<String> {
         for (k, p) in parts.into_iter().enumerate() {
             let r = render(&Doc { section: d.section.clone(), kind: d.kind.clone(), title: d.title.clone(), text: p }, Some((k + 1, m)));
             let t = est(&r);
-            push(r, t, &mut chunks, &mut cur, &mut used);
+            push(r, t, &mut chunks, &mut cur, &mut used, new_section && k == 0);
         }
     }
     if !cur.is_empty() {
@@ -1131,6 +1152,40 @@ mod tests {
         assert!(chunks[0].contains("### A") && chunks[0].contains("### B"));
         assert!(chunks.iter().any(|c| c.contains("— part 2 of")), "the big document is cut into parts that say so");
         assert!(chunks.iter().all(|c| est(c) <= 400 + 40), "{:?}", chunks.iter().map(|c| est(c)).collect::<Vec<_>>());
+    }
+
+    fn pin(id: i64, section: &str, sort: i64) -> room::Item {
+        room::Item { id, kind: "entity".into(), reference: id.to_string(), section: section.into(), label: String::new(), note: String::new(), sort }
+    }
+
+    #[test]
+    fn pins_are_read_section_by_section_in_the_order_the_page_shows() {
+        let items = vec![pin(1, "NPCs", 1), pin(2, "Locations", 2), pin(3, "NPCs", 3)];
+        let order: Vec<i64> = drawn_order(items).iter().map(|i| i.id).collect();
+        assert_eq!(order, vec![1, 3, 2], "NPCs, NPCs, Locations");
+    }
+
+    fn sdoc(section: &str, title: &str, word: &str, n: usize) -> Doc {
+        Doc { section: section.into(), kind: "entity".into(), title: title.into(), text: format!("{word} ").repeat(n) }
+    }
+
+    #[test]
+    fn a_change_in_a_later_section_leaves_the_earlier_chunks_unchanged() {
+        let make = |third: &str| vec![
+            sdoc("NPCs", "A", "alpha", 150), sdoc("NPCs", "B", "beta", 150),
+            sdoc("Places", "C", "gamma", 150), sdoc("Places", "D", "delta", 150),
+            sdoc("Quests", "E", "epsilon", 150), sdoc("Quests", "F", third, 150),
+        ];
+        let a = pack(&make("zeta"), 400);
+        let b = pack(&make("eta--"), 400);
+        assert!(a.len() >= 3, "{}", a.len());
+        assert_eq!(a.len(), b.len());
+        let changed: Vec<usize> = (0..a.len()).filter(|i| a[*i] != b[*i]).collect();
+        assert!(!changed.is_empty());
+        for i in changed {
+            assert!(a[i].contains("### F") && !a[i].contains("### A") && !a[i].contains("### C"), "only the chunk of the changed document moves: {i}");
+        }
+        assert!(a.iter().all(|c| !(c.contains("### B") && c.contains("### C"))), "a half-full chunk is not shared across sections");
     }
 
     #[test]
