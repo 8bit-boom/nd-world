@@ -186,7 +186,7 @@ Status: DONE 20503b6d
 **Depends on:** CR-04 (the `save_result` run check; do CR-04 first).
 
 ### CR-06 A re-run keeps the GM's own tags on the summary note (S)
-Status: TODO
+Status: DONE 372053ca
 
 **Problem/evidence:** B8.
 
