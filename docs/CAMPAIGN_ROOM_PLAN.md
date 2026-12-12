@@ -588,7 +588,7 @@ Status: DONE 233aba75
 **Depends on:** CR-03.
 
 ### CR-28 Keyboard reorder and accessibility fixes (S)
-Status: TODO
+Status: DONE c873a666
 
 **Problem/evidence:** pins can only be moved by mouse drag or by changing the section (which puts them at the end); the collapse buttons have no `aria-expanded`; ✏ and A–Z have only `title` (`session-room.js:205-221`).
 
