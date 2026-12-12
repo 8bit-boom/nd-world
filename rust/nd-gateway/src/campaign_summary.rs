@@ -560,19 +560,31 @@ struct Budgets {
     final_out: i64,
 }
 
+/// The most a chunk (or a merge round) reads, whatever the window: small models lose names in very long prompts ("lost in the middle"), and the same
+/// text costs about the same to process in more, shorter requests. Not tested with a real model.
+const MAX_CHUNK_IN: i64 = 16_384;
+
+/// How long a note may be compared with the text it summarises: 1/12 (short), 1/8 (standard), 1/5 (detailed)
+fn note_ratio(detail: &str) -> (i64, i64) {
+    match detail { "short" => (1, 12), "detailed" => (1, 5), _ => (1, 8) }
+}
+
 /// Token budgets for a window: what a chunk may hold, what its summary may take, what a merge round may read, and what the final prompt and answer get.
 /// 12 % of the window stays free (estimates are rough), the prompts' own text is counted, and the answers are capped to a share of the window.
+/// A chunk holds at most `MAX_CHUNK_IN` tokens, and its note may grow with it (in proportion to the detail level) up to a sixth of the window.
 fn budgets(window: i64, detail: &str, sys_chunk: i64, sys_merge: i64, sys_final: i64) -> Budgets {
     let w = window.max(2048);
     let usable = w * 88 / 100;
     let base_chunk = match detail { "short" => 400, "detailed" => 1200, _ => 700 };
     let base_final = match detail { "short" => 1000, "detailed" => 4000, _ => 2200 };
-    let chunk_out = base_chunk.min(w / 6).max(250);
+    let (num, den) = note_ratio(detail);
+    let first_in = (usable - sys_chunk - base_chunk.min(w / 6).max(250) - 120).clamp(400, MAX_CHUNK_IN);
+    let chunk_out = (first_in * num / den).max(base_chunk).min(w / 6).max(250);
     let final_out = base_final.min(w / 3).max(500);
     Budgets {
-        chunk_in: (usable - sys_chunk - chunk_out - 120).max(400),
+        chunk_in: (usable - sys_chunk - chunk_out - 120).clamp(400, MAX_CHUNK_IN),
         chunk_out,
-        merge_in: (usable - sys_merge - chunk_out - 120).max(400),
+        merge_in: (usable - sys_merge - chunk_out - 120).clamp(400, MAX_CHUNK_IN),
         merge_out: chunk_out,
         final_in: (usable - sys_final - final_out - 120).max(400),
         final_out,
@@ -857,8 +869,11 @@ async fn job_body(cfg: &Config, db: &Db, wid: i64, cid: i64, run: i64, name: &st
             if !step(db, run, "phase='reading', note=?1", &[&format!("Reading part {} of {n}…", i + 1)]) {
                 return Err(gone());
             }
-            let sys = chunk_system(n, i + 1, p, w_note);
-            let t = ask(cfg, db, &sys, text, b.chunk_out, false).await.map_err(|e| format!("Part {} of {n}: {e}", i + 1))?;
+            // a small chunk is not asked for a long note
+            let (num, den) = note_ratio(&p.detail);
+            let out = (est(text) * num / den).max(250).min(b.chunk_out);
+            let sys = chunk_system(n, i + 1, p, words_for(out));
+            let t = ask(cfg, db, &sys, text, out, false).await.map_err(|e| format!("Part {} of {n}: {e}", i + 1))?;
             save_partial(db, wid, cid, run, "chunk", 0, i, &key, &t);
             partials.push(t);
         }
@@ -1142,6 +1157,30 @@ mod tests {
         let small = budgets(100, "detailed", 300, 250, 500);
         assert!(small.chunk_in >= 400 && small.chunk_out <= 2048 / 6 + 1, "a tiny window is lifted to 2048 and the answers are capped to a share of it");
         assert!(budgets(65536, "short", 300, 250, 500).final_out < budgets(65536, "detailed", 300, 250, 500).final_out);
+    }
+
+    #[test]
+    fn chunks_are_capped_for_a_big_window() {
+        for d in ["short", "standard", "detailed"] {
+            let b = budgets(65536, d, 300, 250, 500);
+            assert!(b.chunk_in <= MAX_CHUNK_IN && b.merge_in <= MAX_CHUNK_IN, "{d}: {} {}", b.chunk_in, b.merge_in);
+        }
+        assert_eq!(budgets(65536, "standard", 300, 250, 500).chunk_in, MAX_CHUNK_IN);
+        // a small window is not lifted to the cap
+        assert!(budgets(8192, "standard", 300, 250, 500).chunk_in < MAX_CHUNK_IN);
+    }
+
+    #[test]
+    fn notes_grow_with_the_detail_level_and_stay_within_a_sixth_of_the_window() {
+        for w in [2048, 8192, 16384, 65536, 131072] {
+            let (s, m, d) = (budgets(w, "short", 300, 250, 500), budgets(w, "standard", 300, 250, 500), budgets(w, "detailed", 300, 250, 500));
+            assert!(s.chunk_out <= m.chunk_out && m.chunk_out <= d.chunk_out, "{w}");
+            for b in [&s, &m, &d] {
+                assert!(b.chunk_out <= w.max(2048) / 6 && b.chunk_out >= 250, "{w}: {}", b.chunk_out);
+            }
+        }
+        // a full chunk of a big window gets a longer note than the old fixed 700 tokens
+        assert!(budgets(65536, "standard", 300, 250, 500).chunk_out > 700);
     }
 
     #[test]
