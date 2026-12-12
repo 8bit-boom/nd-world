@@ -272,6 +272,34 @@ async fn a_big_campaign_is_read_in_chunks_sized_to_the_window_and_merged_in_roun
 }
 
 #[tokio::test]
+async fn each_chunk_and_merge_prompt_lists_the_names_it_must_keep() {
+    let r = rig("sum_names").await;
+    let cid = r.default_campaign().await;
+    r.s.filler.store(700, Ordering::SeqCst);
+    for i in 0..26 {
+        let id = 1000 + i;
+        r.entity(id, "location", &format!("Place {i}"), &long_body(&format!("Place {i}"), 2400), true);
+        r.pin(cid, "entity", &id.to_string()).await;
+    }
+    r.start(cid, json!({})).await;
+    assert_eq!(r.finished(cid).await["status"], "done");
+    let chunks = r.chunk_requests();
+    assert!(chunks.len() >= 8);
+    for (system, user) in &chunks {
+        assert!(system.contains("NAMES IN THIS PART"), "{system}");
+        for t in user.lines().filter_map(|l| l.strip_prefix("### ")) {
+            let title = t.split(" — section").next().unwrap();
+            assert!(system.contains(title), "the prompt names {title}");
+        }
+    }
+    let merges: Vec<_> = r.requests().into_iter().filter(|(s, _)| s.contains("MERGE ROUND")).collect();
+    assert!(!merges.is_empty());
+    for (system, _) in &merges {
+        assert!(system.contains("never drop a name") && system.contains("NAMES TO KEEP") && system.contains("Place "), "{system}");
+    }
+}
+
+#[tokio::test]
 async fn saved_partials_are_reused_after_an_interrupted_run() {
     let r = rig("sum_resume").await;
     let cid = r.default_campaign().await;

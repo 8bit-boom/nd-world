@@ -41,7 +41,7 @@ const MAX_SKIPPED: usize = 40;
 const MAX_MERGE_ROUNDS: i64 = 6;
 const NO_MODEL: &str = "The AI is not set up: choose a model in Settings first";
 /// Part of every partial's key: bump it when the prompts change, so that notes written under older prompts are not reused
-const PROMPT_VERSION: &str = "cs2";
+const PROMPT_VERSION: &str = "cs3";
 const FOOT_MARK: &str = "\n\n---\n_AI-generated";
 
 // ── routes ─────────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -361,6 +361,8 @@ struct Doc {
     kind: String,
     title: String,
     text: String,
+    /// the entity's other names (empty for anything else)
+    aliases: String,
 }
 
 #[derive(Default)]
@@ -544,15 +546,17 @@ fn gather(db: &Connection, cfg: &Config, wid: i64, cid: i64, media: bool) -> Gat
         let resolved = room::resolve(db, &lookups, wid, &slug, it);
         let title = resolved.get("title").and_then(Value::as_str).unwrap_or("").to_string();
         // the summary of this very campaign is not read back into itself
+        let mut aliases = String::new();
         if it.kind == "entity" {
-            let tags: String = db.query_row("SELECT COALESCE(tags,'') FROM entities WHERE id=?1 AND world_id=?2", params![it.reference.parse::<i64>().unwrap_or(0), wid], |r| r.get(0)).unwrap_or_default();
+            let (tags, al): (String, String) = db.query_row("SELECT COALESCE(tags,''), COALESCE(aliases,'') FROM entities WHERE id=?1 AND world_id=?2", params![it.reference.parse::<i64>().unwrap_or(0), wid], |r| Ok((r.get(0)?, r.get(1)?))).unwrap_or_default();
+            aliases = al;
             if is_summary_tag(&tags) {
                 g.pins -= 1;
                 continue;
             }
         }
         match read_pin(db, &lookups, wid, it, media, &ent_media, &resolved) {
-            Some(text) => g.docs.push(Doc { section: if it.section.is_empty() { "Pinned".into() } else { it.section.clone() }, kind: it.kind.clone(), title, text }),
+            Some(text) => g.docs.push(Doc { section: if it.section.is_empty() { "Pinned".into() } else { it.section.clone() }, kind: it.kind.clone(), title, text, aliases }),
             None => {
                 if g.skipped.len() < MAX_SKIPPED {
                     g.skipped.push(format!("{} “{}” could not be read (it is gone or unreadable)", it.kind, if title.is_empty() { it.reference.clone() } else { title }));
@@ -638,12 +642,12 @@ fn pack(docs: &[Doc], budget: i64) -> Vec<String> {
             continue;
         }
         // too big for one chunk: parts, each with its own header so the model knows what it is reading
-        let head = est(&render(&Doc { section: d.section.clone(), kind: d.kind.clone(), title: d.title.clone(), text: String::new() }, Some((99, 99)))) + 8;
+        let head = est(&render(&Doc { section: d.section.clone(), kind: d.kind.clone(), title: d.title.clone(), text: String::new(), aliases: String::new() }, Some((99, 99)))) + 8;
         let size = (((budget - head).max(200)) * chars_per_token(&d.text)) as usize;
         let parts = split_chunks(&d.text, size);
         let m = parts.len();
         for (k, p) in parts.into_iter().enumerate() {
-            let r = render(&Doc { section: d.section.clone(), kind: d.kind.clone(), title: d.title.clone(), text: p }, Some((k + 1, m)));
+            let r = render(&Doc { section: d.section.clone(), kind: d.kind.clone(), title: d.title.clone(), text: p, aliases: String::new() }, Some((k + 1, m)));
             let t = est(&r);
             push(r, t, &mut chunks, &mut cur, &mut used, new_section && k == 0);
         }
@@ -695,12 +699,60 @@ fn focus_line(focus: &str) -> String {
     if focus.trim().is_empty() { String::new() } else { format!("\nThe GM asks you to pay special attention to: {}\n(This is a priority, not a licence to invent: the rules above still hold.)", focus.trim()) }
 }
 
-fn chunk_system(n: usize, i: usize, p: &Params, words: i64) -> String {
-    format!("You are helping a game master (GM) write a Campaign Summary. Below is PART {i} OF {n} of everything pinned in the campaign's Campaign Room, organised by section. Write compact working notes on THIS PART ONLY, as Markdown bullets grouped under the section names, with no introduction. Keep: who or what each thing is; people, factions and how they relate; places and where things are; quests with their status and open threads; recent events; secrets and GM-only matters; contradictions and open questions.\n\nRULES: {RULES}\nAbout {words} words at most.{}{}", focus_line(&p.focus), p.lang_line)
+/// `Title [kind]` of every document in a rendered chunk, from its `### ` headers (a document cut into parts is listed once)
+fn chunk_names(text: &str) -> Vec<String> {
+    let mut out: Vec<String> = vec![];
+    for l in text.lines() {
+        if let Some(h) = l.strip_prefix("### ") {
+            let name = h.split(" — section: ").next().unwrap_or(h).trim().to_string();
+            if !name.is_empty() && !out.contains(&name) {
+                out.push(name);
+            }
+        }
+    }
+    out
 }
 
-fn merge_system(round: i64, from: usize, to: usize, total: usize, p: &Params, words: i64) -> String {
-    format!("You are helping a game master (GM) write a Campaign Summary. MERGE ROUND {round}: below are working notes written from parts {from} to {to} of {total} of the campaign. Merge them into ONE set of notes in the same shape (Markdown bullets under section names): remove duplicates, join what belongs together, keep every name, fact, open thread, secret and open question, and add nothing new.\n\nRULES: {RULES}\nAbout {words} words at most.{}{}", focus_line(&p.focus), p.lang_line)
+/// The `**bold**` names a set of notes mentions (2-80 characters)
+fn bold_names(notes: &str) -> Vec<String> {
+    let mut out: Vec<String> = vec![];
+    for (i, part) in notes.split("**").enumerate() {
+        let t = part.trim();
+        if i % 2 == 1 && (2..=80).contains(&t.chars().count()) && !t.contains('\n') && !out.iter().any(|o| o == t) {
+            out.push(t.to_string());
+        }
+    }
+    out
+}
+
+/// At most 80 names (and 2,400 characters) as one line; the rest is counted ("and N more")
+fn names_line(names: &[String]) -> String {
+    let (mut out, mut shown) = (String::new(), 0usize);
+    for n in names.iter().take(80) {
+        let n: String = n.chars().take(80).collect();
+        if out.len() + n.len() + 2 > 2400 {
+            break;
+        }
+        if !out.is_empty() {
+            out.push_str(", ");
+        }
+        out.push_str(&n);
+        shown += 1;
+    }
+    if shown < names.len() {
+        out.push_str(&format!(" and {} more", names.len() - shown));
+    }
+    out
+}
+
+fn chunk_system(n: usize, i: usize, p: &Params, words: i64, names: &[String]) -> String {
+    let keep = if names.is_empty() { String::new() } else { format!("\nNAMES IN THIS PART (keep each one exactly, with its [kind]): {}", names_line(names)) };
+    format!("You are helping a game master (GM) write a Campaign Summary. Below is PART {i} OF {n} of everything pinned in the campaign's Campaign Room, organised by section. Write compact working notes on THIS PART ONLY, as Markdown bullets grouped under the section names, with no introduction. Keep: who or what each thing is; people, factions and how they relate; places and where things are; quests with their status and open threads; recent events; secrets and GM-only matters; contradictions and open questions.\n\nRULES: {RULES}\nAbout {words} words at most.{keep}{}{}", focus_line(&p.focus), p.lang_line)
+}
+
+fn merge_system(round: i64, from: usize, to: usize, total: usize, p: &Params, words: i64, names: &[String]) -> String {
+    let keep = if names.is_empty() { String::new() } else { format!("\nNAMES TO KEEP (each one must appear in the merged notes): {}", names_line(names)) };
+    format!("You are helping a game master (GM) write a Campaign Summary. MERGE ROUND {round}: below are working notes written from parts {from} to {to} of {total} of the campaign. Merge them into ONE set of notes in the same shape (Markdown bullets under section names): remove duplicates, join what belongs together, keep every name, fact, open thread, secret and open question, and add nothing new. If you must shorten, shorten descriptions, never drop a name.\n\nRULES: {RULES}\nAbout {words} words at most.{keep}{}{}", focus_line(&p.focus), p.lang_line)
 }
 
 fn final_system(p: &Params, campaign: &str, words: i64) -> String {
@@ -868,8 +920,10 @@ async fn job_body(cfg: &Config, db: &Db, wid: i64, cid: i64, run: i64, name: &st
     let gone = || "gone".to_string();
     let window = p.window.max(2048);
     let w_chunk = words_for(window / 6);
-    let sys_c = est(&chunk_system(99, 99, p, w_chunk)) + 20;
-    let sys_m = est(&merge_system(9, 99, 99, 99, p, w_chunk)) + 20;
+    // room for the list of names the prompts carry (up to 80 names): a share of a small window, at most 700 tokens
+    let names_room = (window / 12).min(700);
+    let sys_c = est(&chunk_system(99, 99, p, w_chunk, &[])) + 20 + names_room;
+    let sys_m = est(&merge_system(9, 99, 99, 99, p, w_chunk, &[])) + 20 + names_room;
     let sys_f = est(&final_system(p, name, 2000)) + 20;
     let b = budgets(window, &p.detail, sys_c, sys_m, sys_f);
     let w_note = words_for(b.chunk_out);
@@ -902,7 +956,7 @@ async fn job_body(cfg: &Config, db: &Db, wid: i64, cid: i64, run: i64, name: &st
             // a small chunk is not asked for a long note
             let (num, den) = note_ratio(&p.detail);
             let out = (est(text) * num / den).max(250).min(b.chunk_out);
-            let sys = chunk_system(n, i + 1, p, words_for(out));
+            let sys = chunk_system(n, i + 1, p, words_for(out), &chunk_names(text));
             let t = ask(cfg, db, &sys, text, out, false).await.map_err(|e| format!("Part {} of {n}: {e}", i + 1))?;
             save_partial(db, wid, cid, run, "chunk", 0, i, &key, &t);
             partials.push(t);
@@ -912,11 +966,14 @@ async fn job_body(cfg: &Config, db: &Db, wid: i64, cid: i64, run: i64, name: &st
             return Err(gone());
         }
     }
+    // the names behind each set of notes (the documents of its chunks), for the merge prompts
+    let mut behind: Vec<Vec<String>> = chunks.iter().map(|c| chunk_names(c)).collect();
     // the pinned things by name, for the final text to cite (kept to a small share of the final prompt)
     let mut index = String::new();
     let index_cap = (b.final_in / 6).min(1500);
     for (k, d) in g.docs.iter().enumerate() {
-        let l = format!("- {} [{}] — {}\n", d.title, d.kind, d.section);
+        let also = if d.aliases.trim().is_empty() { String::new() } else { format!(" (also called: {})", d.aliases.trim().chars().take(80).collect::<String>()) };
+        let l = format!("- {} [{}] — {}{also}\n", d.title, d.kind, d.section);
         if est(&index) + est(&l) > index_cap {
             index.push_str(&format!("- (and {} more)\n", g.docs.len() - k));
             break;
@@ -938,7 +995,16 @@ async fn job_body(cfg: &Config, db: &Db, wid: i64, cid: i64, run: i64, name: &st
         }
         let total = partials.len();
         let mut next: Vec<String> = Vec::with_capacity(groups.len());
+        let mut next_behind: Vec<Vec<String>> = Vec::with_capacity(groups.len());
         for (j, grp) in groups.iter().enumerate() {
+            let mut names: Vec<String> = vec![];
+            for i in grp {
+                for n in behind[*i].iter().cloned().chain(bold_names(&partials[*i])) {
+                    if !names.contains(&n) {
+                        names.push(n);
+                    }
+                }
+            }
             if grp.len() == 1 {
                 next.push(partials[grp[0]].clone());
             } else {
@@ -957,7 +1023,7 @@ async fn job_body(cfg: &Config, db: &Db, wid: i64, cid: i64, run: i64, name: &st
                         if !step(db, run, "note=?1", &[&format!("Merging the notes: round {round}, group {} of {}…", j + 1, groups.len())]) {
                             return Err(gone());
                         }
-                        let sys = merge_system(round, grp[0] + 1, grp[grp.len() - 1] + 1, total, p, w_note);
+                        let sys = merge_system(round, grp[0] + 1, grp[grp.len() - 1] + 1, total, p, w_note, &names);
                         let t = ask(cfg, db, &sys, &input, b.merge_out, false).await.map_err(|e| format!("Merge round {round}, group {}: {e}", j + 1))?;
                         save_partial(db, wid, cid, run, "merge", round, j, &key, &t);
                         t
@@ -965,11 +1031,13 @@ async fn job_body(cfg: &Config, db: &Db, wid: i64, cid: i64, run: i64, name: &st
                 };
                 next.push(t);
             }
+            next_behind.push(grp.iter().flat_map(|i| behind[*i].iter().cloned()).fold(vec![], |mut acc, n| { if !acc.contains(&n) { acc.push(n); } acc }));
             if !step(db, run, "merge_done=?1", &[&((j + 1) as i64)]) {
                 return Err(gone());
             }
         }
         partials = next;
+        behind = next_behind;
     }
     // still too much (a model that wrote more than asked): each set of notes is cut to its share, so the final prompt always fits
     if partials.iter().map(|t| est(t) + 12).sum::<i64>() > parts_budget {
@@ -1182,7 +1250,7 @@ mod tests {
     use super::*;
 
     fn doc(title: &str, n: usize) -> Doc {
-        Doc { section: "NPCs".into(), kind: "entity".into(), title: title.into(), text: format!("{} ", "word").repeat(n) }
+        Doc { section: "NPCs".into(), kind: "entity".into(), title: title.into(), text: format!("{} ", "word").repeat(n), aliases: String::new() }
     }
 
     #[test]
@@ -1241,7 +1309,7 @@ mod tests {
     }
 
     fn sdoc(section: &str, title: &str, word: &str, n: usize) -> Doc {
-        Doc { section: section.into(), kind: "entity".into(), title: title.into(), text: format!("{word} ").repeat(n) }
+        Doc { section: section.into(), kind: "entity".into(), title: title.into(), text: format!("{word} ").repeat(n), aliases: String::new() }
     }
 
     #[test]
@@ -1261,6 +1329,17 @@ mod tests {
             assert!(a[i].contains("### F") && !a[i].contains("### A") && !a[i].contains("### C"), "only the chunk of the changed document moves: {i}");
         }
         assert!(a.iter().all(|c| !(c.contains("### B") && c.contains("### C"))), "a half-full chunk is not shared across sections");
+    }
+
+    #[test]
+    fn names_are_read_from_the_chunk_headers() {
+        let text = "### Iron Guild [entity] — section: NPCs\nbody\n\n### Mara [entity] — section: NPCs — part 1 of 2\nx\n\n### Mara [entity] — section: NPCs — part 2 of 2\ny";
+        assert_eq!(chunk_names(text), vec!["Iron Guild [entity]".to_string(), "Mara [entity]".to_string()]);
+        assert_eq!(bold_names("- **Iron Guild** rules; **Mara** and **Iron Guild** again, ** ** x"), vec!["Iron Guild".to_string(), "Mara".to_string()]);
+        let many: Vec<String> = (0..100).map(|i| format!("Name {i}")).collect();
+        let line = names_line(&many);
+        assert!(line.contains("Name 79") && !line.contains("Name 80,") && line.ends_with("and 20 more"), "{line}");
+        assert!(chunk_system(2, 1, &Params { detail: "standard".into(), focus: String::new(), media: true, lang: String::new(), lang_line: String::new(), window: 8192, model: String::new() }, 100, &["A [entity]".to_string()]).contains("NAMES IN THIS PART (keep each one exactly, with its [kind]): A [entity]"));
     }
 
     #[test]
