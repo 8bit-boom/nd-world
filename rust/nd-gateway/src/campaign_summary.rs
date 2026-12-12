@@ -302,6 +302,23 @@ fn reload(db: &Connection, id: i64) -> Option<Run> {
     db.query_row(&format!("SELECT {RUN_COLS} FROM campaign_summary_runs WHERE id=?1"), params![id], run_from).optional().ok().flatten()
 }
 
+/// A deleted campaign leaves nothing of its summary job behind: the running job is stopped, its runs, partials and link are removed.
+/// The summary note (an entity) stays: deleting a campaign removes the pins, not the things.
+pub(crate) fn forget_campaign(db: &Connection, wid: i64, cid: i64) {
+    ensure_tables(db);
+    if let Some(r) = latest(db, wid, cid) {
+        if r.status == "running" {
+            if let Some(h) = registry().lock().ok().and_then(|mut m| m.remove(&key_of(db, r.id))) {
+                h.abort();
+            }
+            let _ = db.execute("UPDATE campaign_summary_runs SET status='cancelled', note='', updated_at=?1, finished_at=?1 WHERE id=?2 AND status='running'", params![now_secs(), r.id]);
+        }
+    }
+    for table in ["campaign_summary_partials", "campaign_summary_runs", "campaign_summary_links"] {
+        let _ = db.execute(&format!("DELETE FROM {table} WHERE campaign_id=?1"), params![cid]);
+    }
+}
+
 fn partial_count(db: &Connection, cid: i64) -> i64 {
     db.query_row("SELECT COUNT(*) FROM campaign_summary_partials WHERE campaign_id=?1", params![cid], |r| r.get(0)).unwrap_or(0)
 }
@@ -919,6 +936,10 @@ fn save_result(db: &Connection, wid: i64, cid: i64, run: i64, campaign: &str, te
         // a run that was cancelled (or replaced) while the final text was written saves nothing
         let status: Option<String> = db.query_row("SELECT status FROM campaign_summary_runs WHERE id=?1", params![run], |r| r.get(0)).optional().ok().flatten();
         if status.as_deref() != Some("running") {
+            return Err("gone".into());
+        }
+        // the campaign was deleted meanwhile: no note, no orphan pin
+        if db.query_row("SELECT 1 FROM campaigns WHERE id=?1 AND world_id=?2", params![cid, wid], |_| Ok(())).optional().ok().flatten().is_none() {
             return Err("gone".into());
         }
         let id = match existing {

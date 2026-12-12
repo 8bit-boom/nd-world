@@ -677,6 +677,7 @@ fn blocking(
             if n <= 1 {
                 return detail(StatusCode::BAD_REQUEST, "A world keeps at least one campaign");
             }
+            crate::campaign_summary::forget_campaign(&db, wid, cid);
             let _ = db.execute("DELETE FROM session_room_items WHERE game_session_id = ?1 AND world_id = ?2", params![cid, wid]);
             let _ = db.execute("DELETE FROM campaigns WHERE id = ?1 AND world_id = ?2", params![cid, wid]);
             ok_room(default_campaign(&db, wid))

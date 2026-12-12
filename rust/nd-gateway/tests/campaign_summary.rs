@@ -644,3 +644,38 @@ async fn a_cancel_while_the_final_text_is_written_saves_nothing() {
     let partials: i64 = r.db().query_row("SELECT COUNT(*) FROM campaign_summary_partials WHERE campaign_id=?1", [cid], |x| x.get(0)).unwrap();
     assert!(partials > 0, "what was read stays resumable");
 }
+
+#[tokio::test]
+async fn deleting_a_campaign_stops_its_summary_and_leaves_no_orphan_rows() {
+    let r = rig("sum_delete").await;
+    let first = r.default_campaign().await;
+    let (_, made) = r.call("POST", "/api/campaign-room/campaigns", Some(json!({"name": "Second"}))).await;
+    let second = made["created"].as_i64().unwrap();
+    r.entity(1600, "event", "The Fall", "The gate fell.", true);
+    r.pin(second, "entity", "1600").await;
+    r.s.hang.store(true, Ordering::SeqCst);
+    let (st, v) = r.start(second, json!({})).await;
+    assert_eq!(st, 200, "{v}");
+    r.wait_for(second, |run| run["note"].as_str().unwrap_or("").starts_with("Reading part 1")).await;
+    // a leftover link, as an earlier finished run would have made
+    r.db().execute("INSERT OR REPLACE INTO campaign_summary_links (campaign_id, world_id, entity_id) VALUES (?1, 1, 1600)", [second]).unwrap();
+    let (st, v) = r.call("POST", &format!("/api/campaign-room/campaigns/{second}/delete"), Some(json!({}))).await;
+    assert_eq!(st, 200, "{v}");
+    for _ in 0..60 {
+        if r.s.closed.load(Ordering::SeqCst) {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    assert!(r.s.closed.load(Ordering::SeqCst), "the call to Studio was closed");
+    let db = r.db();
+    for table in ["campaign_summary_runs", "campaign_summary_partials", "campaign_summary_links"] {
+        let n: i64 = db.query_row(&format!("SELECT COUNT(*) FROM {table} WHERE campaign_id=?1"), [second], |x| x.get(0)).unwrap();
+        assert_eq!(n, 0, "{table}");
+    }
+    let pins: i64 = db.query_row("SELECT COUNT(*) FROM session_room_items WHERE game_session_id=?1", [second], |x| x.get(0)).unwrap();
+    assert_eq!(pins, 0);
+    let made: i64 = db.query_row("SELECT COUNT(*) FROM entities WHERE tags LIKE '%campaign-summary%'", [], |x| x.get(0)).unwrap();
+    assert_eq!(made, 0);
+    assert_ne!(first, second);
+}
