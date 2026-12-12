@@ -23,7 +23,7 @@ None of them changes world data. World changes stay the staged-changes flow (dra
 
 ## `create_file`
 
-`{name, format, title?, content?, rows?, sheets?, data?, include?, entries?, replaces?}`
+`{name, format, title?, content?, rows?, sheets?, data?, include?, entries?, replaces?, add_to_project?}`
 
 | Format | Input | Notes |
 |---|---|---|
@@ -52,6 +52,26 @@ Markdown means CommonMark with tables and strikethrough.
 * **docx and xlsx** are written by hand (XML in a zip), minimal but valid (checked by re-parsing and opening in LibreOffice); no images, no themes, no number formats beyond General, no charts, no cell styles beyond the bold header.
 * Verified with LibreOffice and `pdftotext` here. Not opened in Microsoft Word or Excel.
 
+## Made files as project sources ("Add to project")
+
+A made file can become one of the project's sources (kind `made_file`, ref = the file's id), so it is chunked, ranked and cited like any other source.
+
+* **When:** at creation, with `add_to_project: true` (the `create_file` tool, `POST .../files`, the agent's `create_file` action), or in a chat block `` ```nd-file md +source Name `` (the word `+source` after the format; a model that leaves it out loses nothing), or the Workbench box **Add new files to the project's sources** (remembered per project in the browser; sent as `add_files_to_sources`, it adds every file made in that turn). Afterwards: the chip's **Add to project / In project ✓** button, `POST .../files/{fid}/source` and `.../unsource` (the file stays).
+* **Text:** the same extraction `read_file` uses (md, txt, csv, json as text; html to text; docx, pdf, xlsx read back). A zip has no text and is refused. Up to 400 000 characters are kept.
+* **Revisions:** a file made with `replaces` of a file that is a source moves the source to the new file and refreshes its text (`store_source_text`, the old chunks are dropped); with the flag on a revision of a file that is not a source, the new file is added.
+* **Delete:** deleting the file (or its Reports row) removes its source and chunks.
+* **Policy:** the `world_only` source policy leaves project files out, so adding is refused (409) and an existing made-file source is not searched under it. `explicit_sources` and `project_files_only` keep it (an added file is an explicit choice).
+* **A refusal never loses the file:** the file is stored first; if the source cannot be added the result carries `source_error` (shown on the chip, and as a line in the chat answer) and `in_project: false`.
+* GM only, like the files; a copied project does not copy made-file sources (the files stay with the original).
+
+## Chat: the script feedback loop
+
+When a finished chat answer contained `nd-script` blocks, the server runs them as before, then (setting `script_followup`, default on; send `false` to turn it off) asks the model again in the same turn: its own answer plus a user message with every script's code and output. The continued answer is appended to the saved message below the first one (the first part keeps its folded `nd-output` blocks). Bounds: at most 2 follow-up rounds (a script in the first follow-up gets one more); a follow-up that would take the conversation past 85% of the model window is not sent (a line says so); the same streaming, idle timeout and long-answer rules as the first request; stopping the turn closes Studio and keeps everything written; a failing follow-up keeps the finished answer and adds a line. No script, no extra request. Code: `turn.rs` (`stream_answer`, `FOLLOWUPS`).
+
+## Full Backup
+
+`/admin/backup.zip` also carries the made files in a form that can be opened without restoring: `made-files/<project id>-<project name>/<file name>` plus `made-files/manifest.json` (id, world, project, name, format, size, path in the zip, `replaces`, source, job, created). Files that share a name (revisions) get `(id N)` in the later ones. They are read from the VACUUM snapshot one at a time. The same bytes are in `world.db` (`ai_made_files`), which is what a restore uses: the staging step skips `made-files/`, so a restore is unchanged. The zip is larger by the made files' size (up to 200 MB a project); the existing free-disk guard (`snapshot_fits`) is unchanged because the zip is streamed, not written to disk.
+
 ## `run_script`
 
 `{code, data?, evidence_query?, seed?}` returns `{ok, output, value, ms, truncated}` or `{ok: false, error}`.
@@ -68,7 +88,7 @@ Added functions: `d(sides)`, `roll("4d6kh3")` (a map with `total` and `detail`),
 
 * All routes are GM-only (the same gate as the rest of the Workbench; a player gets 403, tested). Files are served only by those routes, never from `/uploads` or any static folder, so GM-only text in a file cannot be reached from a player page.
 * Downloads carry `X-Content-Type-Options: nosniff`, `Cache-Control: private, no-store`, a CSP with `default-src 'none'; sandbox`, and html/markdown/csv/json preview is served as text or sandboxed.
-* Made files are not read back into player-visible evidence; they are not a source unless the GM attaches them.
+* Made files are not read back into player-visible evidence; they are not a source unless the GM adds them (see below). The player evidence preview never reads project sources at all.
 * The model is told that files are GM-only, but it can still put secrets in one, as it can in any answer: that stays the GM's call.
 
 ## Files

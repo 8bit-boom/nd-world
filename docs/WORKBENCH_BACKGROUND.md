@@ -24,6 +24,10 @@ A Workbench chat answer can take minutes (the passages, a Deep read, thinking pa
 - `static/js/workbench-turn.js`: the offset / retry / follower logic (Node test `tests/workbench_turn.js`); `workbench-chat.js` draws it.
 - Tests: `tests/workbench_turns.rs` (finishes with no page, offset resume, cancel closes Studio, sweep, one turn per chat, GM only, thinking passes, Deep read, error saved, idempotent submit).
 
+## Script follow-up inside a turn
+
+When the answer holds `nd-script` blocks (see `WORKBENCH_TOOLS.md`) the same turn asks the model once more with their output (`script_followup`, default on, at most 2 rounds, skipped when it would not fit the window), and the continued answer is appended to the saved message. Cancelling during it works like any cancel; an error in it keeps the finished first answer. `add_files_to_sources` in the request adds the files made in the turn to the project's sources.
+
 ## Moved from the page to the server
 
 The page's evidence lookup, history fitting (`wbBudget.plan` / `fitHistory`, ported with the same numbers), Deep read and thinking passes were moved, because a turn must not need the tab after submit. The system prompt text stays in `workbench-chat.js` (it knows the project brief, language and level) and is sent as a template. The page's `wbBudget` stays for its own tests and other uses.
