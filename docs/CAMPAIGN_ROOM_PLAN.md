@@ -111,7 +111,7 @@ Status: DONE 6155a5bb
 **Depends on:** none.
 
 ### CR-02 Editing a pin keeps its place (S)
-Status: TODO
+Status: DONE f024d8df
 
 **Problem/evidence:** B2.
 
