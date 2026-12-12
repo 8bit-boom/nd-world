@@ -373,7 +373,7 @@ Status: DONE 2016ac12
 **Depends on:** CR-13 (for `PROMPT_VERSION`); if CR-13 is not done, add the constant here.
 
 ### CR-16 Quality guard: names in the summary that are not in the pinned text are flagged (M)
-Status: TODO
+Status: DONE ad940fd2
 
 **Problem/evidence:** §1.2 third bullet; RULES ask for no invention (`campaign_summary.rs:623`) but nothing checks.
 
