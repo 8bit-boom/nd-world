@@ -25,6 +25,7 @@ mod script;
 pub(crate) mod tools;
 mod media;
 mod rank;
+pub(crate) mod settings;
 mod turn;
 pub(crate) mod think;
 mod web;
@@ -78,6 +79,7 @@ enum Route {
     MediaRead(i64),
     MediaCoverage(i64),
     TurnStart(i64),
+    WbSettings(i64),
     TurnGet(i64, i64),
     TurnCancel(i64, i64),
 }
@@ -94,6 +96,7 @@ fn parse_route(method: &Method, path: &str) -> Option<Route> {
     let parts: Vec<&str> = rest.split('/').collect();
     match (method.as_str(), parts.as_slice()) {
         ("GET", [pid, "think-levels"]) => Some(Route::ThinkLevels(num(pid)?)),
+        ("GET" | "POST", [pid, "wb-settings"]) => Some(Route::WbSettings(num(pid)?)),
         ("POST", [pid, "duplicate"]) => Some(Route::Duplicate(num(pid)?)),
         ("GET", [pid, "sources"]) => Some(Route::List(num(pid)?)),
         ("POST", [pid, "sources"]) => Some(Route::Add(num(pid)?)),
@@ -401,12 +404,14 @@ pub(crate) struct Think {
     pub effort: String,
     /// keep earlier reasoning in the history (the template's `preserve_thinking`)
     pub preserve: bool,
+    /// the sampling the user asked for in the Workbench (the project's, over which a request's one-off), empty = the layers below
+    pub sampling: Map<String, Value>,
     tier: &'static str,
 }
 
 impl Default for Think {
     fn default() -> Self {
-        Think { on: false, effort: String::new(), preserve: false, tier: "off" }
+        Think { on: false, effort: String::new(), preserve: false, sampling: Map::new(), tier: "off" }
     }
 }
 
@@ -475,6 +480,8 @@ pub(crate) fn model_levels(b: &crate::ai::Backend, model: &str) -> Vec<String> {
         }
         // Qwen3.8's template knows low / medium / high / xhigh (Unsloth Studio's "Extra High"); other models get the usual three until their override says
         _ if !studio_levels(model).is_empty() => out.extend(studio_levels(model)),
+        // a model with a profile: the levels its template is known to have (before Studio has said)
+        _ if crate::model_profile::active(&b.per_model, model).is_some_and(|p| p.effort_only) => out.extend(crate::model_profile::active(&b.per_model, model).map(|p| p.effort_levels.iter().map(|s| s.to_string()).collect::<Vec<_>>()).unwrap_or_default()),
         _ if model.to_lowercase().contains("qwen3.8") => out.extend(["low", "medium", "high", "xhigh"].iter().map(|s| s.to_string())),
         _ => out.extend(DEFAULT_LEVELS[1..].iter().map(|s| s.to_string())),
     }
@@ -497,7 +504,7 @@ impl Think {
             (_, p) if p == n - 1 => "high",
             _ => "medium",
         };
-        Some(Think { on: true, effort: l, preserve: false, tier })
+        Some(Think { on: true, effort: l, preserve: false, sampling: Map::new(), tier })
     }
     /// The job's own choice (a level string, or true/false), if it made one.
     pub(crate) fn asked(v: Option<&Value>, levels: &[String]) -> Option<Think> {
@@ -518,6 +525,7 @@ impl Think {
             Some(Value::Bool(b)) => *b,
             _ => ins.get("preserve_thinking").and_then(Value::as_bool).unwrap_or(false),
         };
+        t.sampling = settings::explicit(db, wid, pid, input);
         t
     }
     /// The tier that decides how much extra work is done: off / low / medium / high.
@@ -538,6 +546,14 @@ impl Think {
                 m.insert("_preserve".into(), json!(true));
             }
         }
+        // the user's own sampling wins over everything (the output cap too, over the thinking headroom)
+        m.extend(self.sampling.iter().map(|(k, v)| (k.clone(), v.clone())));
+        m
+    }
+    /// For extract passes: low temperature unless the user set one (their explicit sampling still wins)
+    pub(crate) fn extra_low(&self, b: &crate::ai::Backend) -> Map<String, Value> {
+        let mut m = self.extra(b);
+        m.entry("temperature").or_insert(json!(0.2));
         m
     }
     /// A deeper level reads more evidence and lets the agent take more steps (and think.rs does more passes), so the results really differ.
@@ -2429,7 +2445,7 @@ fn blocking(
                 return detail(StatusCode::NOT_FOUND, "No such project in this world");
             }
             let stamp = "strftime('%Y-%m-%d %H:%M:%S.000000','now')";
-            let made = db.execute(&format!("INSERT INTO ai_projects (world_id, name, notes, instructions_json, created_at, updated_at) SELECT world_id, substr(name,1,100) || ' (copy)', notes, instructions_json, {stamp}, {stamp} FROM ai_projects WHERE id=?1 AND world_id=?2"), params![pid, wid]).is_ok();
+            let made = db.execute(&format!("INSERT INTO ai_projects (world_id, name, notes, instructions_json, wb_settings_json, created_at, updated_at) SELECT world_id, substr(name,1,100) || ' (copy)', notes, instructions_json, COALESCE(wb_settings_json,'{{}}'), {stamp}, {stamp} FROM ai_projects WHERE id=?1 AND world_id=?2"), params![pid, wid]).is_ok();
             if !made {
                 return detail(StatusCode::INTERNAL_SERVER_ERROR, "Could not duplicate the project");
             }
@@ -2454,6 +2470,10 @@ fn blocking(
             let name: String = db.query_row("SELECT name FROM ai_projects WHERE id=?1", [new], |r| r.get(0)).unwrap_or_default();
             reply(StatusCode::OK, &json!({"ok": true, "id": new, "name": name}))
         }
+        Route::WbSettings(pid) => {
+            let think = crate::pages::query_param(uri, "think").is_some_and(|v| v == "1" || v == "true");
+            settings::serve(&db, wid, pid, method == Method::POST, think, &input)
+        }
         Route::ThinkLevels(pid) => {
             if !project_exists(&db, wid, pid) {
                 return detail(StatusCode::NOT_FOUND, "No such project in this world");
@@ -2465,7 +2485,7 @@ fn blocking(
             let levels = current_levels(&db);
             let model = crate::ai::backend(&db).map(|b| b.model).unwrap_or_default();
             // native: the model has Effort levels of its own (what Studio reported, or an override) - the page then skips the extra written-notes passes
-            let native = crate::ai::backend(&db).map(|b| !studio_levels(&b.model).is_empty() || b.per_model.get(&b.model).and_then(|m| m.get("thinking_levels")).and_then(Value::as_array).is_some_and(|l| !l.is_empty())).unwrap_or(false);
+            let native = crate::ai::backend(&db).map(|b| !studio_levels(&b.model).is_empty() || crate::model_profile::active(&b.per_model, &b.model).is_some_and(|p| p.effort_only) || b.per_model.get(&b.model).and_then(|m| m.get("thinking_levels")).and_then(Value::as_array).is_some_and(|l| !l.is_empty())).unwrap_or(false);
             reply(StatusCode::OK, &json!({"ok": true, "levels": levels, "model": model, "native": native}))
         }
         Route::DeepAudit(pid) => {
@@ -3048,6 +3068,13 @@ fn blocking(
                     }
                     if let Some(ms) = m.get("ms").and_then(Value::as_i64).filter(|n| *n >= 0) {
                         one["ms"] = json!(ms);
+                    }
+                    // what it was sampled with (the meta line), and the explicit options kept for "ask again"
+                    if let Some(sl) = m.get("sampling").and_then(Value::as_str).filter(|n| !n.is_empty()) {
+                        one["sampling"] = json!(clean(sl, 120));
+                    }
+                    if let Some(o) = m.get("sampling_opts").and_then(|o| settings::validate(o).ok()).filter(|o| !o.is_empty()) {
+                        one["sampling_opts"] = Value::Object(o);
                     }
                     // which server-side turn wrote it and how it ended (running / done / error / cancelled / interrupted)
                     if let Some(tid) = m.get("turn").and_then(Value::as_i64) {

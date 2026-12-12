@@ -481,7 +481,7 @@ async fn run_deep_audit(cfg: Config, wid: i64, pid: i64, jid: i64, lang: String,
                     }
                     job_progress(&db, jid, &json!({"phase":"scan","done":i,"total":scan.len(),"pieces_in_world":total_pieces,"findings":findings.len()}));
                 }
-                let reply = super::think::deliberate(&b, &model, &system, &[json!({"role":"user","content":piece})], &think, Some(&schema)).await;
+                let reply = super::think::deliberate_low(&b, &model, &system, &[json!({"role":"user","content":piece})], &think, Some(&schema)).await;
                 scanned += 1;
                 if reply.starts_with("[AI unavailable") || reply.starts_with("[AI error") {
                     model_note = format!("Model scan stopped: {}", clean(&reply, 200));

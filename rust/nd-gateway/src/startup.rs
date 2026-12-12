@@ -629,6 +629,13 @@ pub(crate) fn ensure_world_workbench(db: &rusqlite::Connection) -> Result<bool, 
         )
         .map_err(|e| e.to_string())?;
     }
+    // the project's own Workbench settings (sampling, script follow-up), kept on the server
+    let wb_exists: i64 = db
+        .query_row("SELECT COUNT(*) FROM pragma_table_info('ai_projects') WHERE name='wb_settings_json'", [], |r| r.get(0))
+        .unwrap_or(1);
+    if wb_exists == 0 {
+        db.execute_batch("ALTER TABLE ai_projects ADD COLUMN wb_settings_json TEXT NOT NULL DEFAULT '{}'").map_err(|e| e.to_string())?;
+    }
     Ok(before == 0)
 }
 

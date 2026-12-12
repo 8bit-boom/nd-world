@@ -1,0 +1,195 @@
+//! A project's own Workbench settings, kept on the server (`ai_projects.wb_settings_json`) so they apply on every device and to the server-side turn job:
+//! the SAMPLING the model is asked for (temperature, top_p, top_k, min_p, repetition penalty, max output tokens, seed) and whether a chat answer that ran
+//! scripts gets a follow-up pass with their output (`script_followup`, default on).
+//!
+//! Sampling layers, strongest first: this request's one-off override > this project's setting > the model's own override in Settings > the user's global AI
+//! sampling setting > the active model profile's recommendation (`model_profile`) > nothing (the model's default). Empty = not set = the next layer.
+use rusqlite::{params, Connection};
+use serde_json::{json, Map, Value};
+
+use super::{clean, detail, project_exists, reply};
+use axum::body::Body;
+use axum::http::{Response, StatusCode};
+
+/// (key, label, whole number, lowest, highest)
+pub(crate) const FIELDS: &[(&str, &str, bool, f64, f64)] = &[
+    ("temperature", "Temperature", false, 0.0, 2.0),
+    ("top_p", "Top P", false, 0.0, 1.0),
+    ("top_k", "Top K", true, 0.0, 100_000.0),
+    ("min_p", "Min P", false, 0.0, 1.0),
+    ("repeat_penalty", "Repetition penalty", false, 0.0, 5.0),
+    ("num_predict", "Max output tokens", true, 1.0, 1_000_000.0),
+    ("seed", "Seed", true, 0.0, 4_294_967_295.0),
+];
+
+/// The Workbench sampling from a request / form object: only the keys given and not empty, each checked. Err(message) names the field and the range.
+pub(crate) fn validate(raw: &Value) -> Result<Map<String, Value>, String> {
+    let Value::Object(o) = raw else {
+        if raw.is_null() { return Ok(Map::new()); }
+        return Err("sampling must be an object".into());
+    };
+    let mut out = Map::new();
+    for (k, v) in o {
+        let key = if k == "repetition_penalty" { "repeat_penalty" } else { k.as_str() };
+        let Some(&(key, label, whole, lo, hi)) = FIELDS.iter().find(|f| f.0 == key) else { return Err(format!("{k} is not a sampling setting")) };
+        let n: f64 = match v {
+            Value::Null => continue,
+            Value::String(s) if s.trim().is_empty() => continue,
+            Value::String(s) => s.trim().parse().map_err(|_| format!("{label} must be a number"))?,
+            Value::Number(n) => n.as_f64().ok_or_else(|| format!("{label} must be a number"))?,
+            _ => return Err(format!("{label} must be a number")),
+        };
+        if !n.is_finite() { return Err(format!("{label} must be a number")); }
+        if whole && n.fract() != 0.0 { return Err(format!("{label} must be a whole number")); }
+        if n < lo || n > hi {
+            let f = |x: f64| if x.fract() == 0.0 { format!("{}", x as i64) } else { format!("{x}") };
+            return Err(format!("{label} must be between {} and {}", f(lo), f(hi)));
+        }
+        out.insert(key.into(), if whole { json!(n as i64) } else { json!(n) });
+    }
+    Ok(out)
+}
+
+fn load_raw(db: &Connection, wid: i64, pid: i64) -> Value {
+    let raw: String = db.query_row("SELECT COALESCE(wb_settings_json,'{}') FROM ai_projects WHERE id=?1 AND world_id=?2", params![pid, wid], |r| r.get(0)).unwrap_or_default();
+    match serde_json::from_str::<Value>(&raw) { Ok(v @ Value::Object(_)) => v, _ => json!({}) }
+}
+
+/// The project's saved sampling (already valid; a damaged entry reads as none)
+pub(crate) fn project_sampling(db: &Connection, wid: i64, pid: i64) -> Map<String, Value> {
+    validate(load_raw(db, wid, pid).get("sampling").unwrap_or(&Value::Null)).unwrap_or_default()
+}
+
+/// Whether a chat answer that ran scripts gets the follow-up pass: the project's setting, on when never set
+pub(crate) fn project_followup(db: &Connection, wid: i64, pid: i64) -> bool {
+    load_raw(db, wid, pid).get("script_followup").and_then(Value::as_bool).unwrap_or(true)
+}
+
+/// What a request explicitly asks for: its one-off `sampling` over the project's. A one-off that is not valid is ignored here (the route rejects it first).
+pub(crate) fn explicit(db: &Connection, wid: i64, pid: i64, input: &Map<String, Value>) -> Map<String, Value> {
+    let mut m = project_sampling(db, wid, pid);
+    if let Some(one) = input.get("sampling") {
+        for (k, v) in validate(one).unwrap_or_default() { m.insert(k, v); }
+    }
+    m
+}
+
+/// Each sampling value that will be used and the layer it came from (`request` / `project` / `model` / `global` / `profile`)
+pub(crate) fn effective(b: &crate::ai::Backend, model: &str, think: bool, one_off: &Map<String, Value>, project: &Map<String, Value>) -> Map<String, Value> {
+    let mut out = Map::new();
+    let mut explicit = Map::new();
+    for (k, v) in project { explicit.insert(k.clone(), v.clone()); }
+    for (k, v) in one_off { explicit.insert(k.clone(), v.clone()); }
+    let on = think && crate::ai::effort_for(b, model, &Map::new()) != "off";
+    let lower = crate::model_profile::resolve(&b.options, &b.per_model, model, on, &Map::new());
+    for (k, v, layer) in lower { out.insert(k.into(), json!({"value": v, "source": layer.name()})); }
+    // repetition penalty, max output and seed have no profile: the model's override or the global setting
+    let model_opts = b.per_model.get(model).and_then(|m| m.get("options")).and_then(Value::as_object);
+    for k in ["repeat_penalty", "num_predict", "seed"] {
+        if let Some(v) = model_opts.and_then(|m| m.get(k)).filter(|v| !v.is_null()) { out.insert(k.into(), json!({"value": v, "source": "model"})); }
+        else if let Some(v) = b.options.get(k).filter(|v| !v.is_null()) { out.insert(k.into(), json!({"value": v, "source": "global"})); }
+    }
+    for (k, v) in &explicit {
+        let source = if one_off.contains_key(k) { "request" } else { "project" };
+        out.insert(k.clone(), json!({"value": v, "source": source}));
+    }
+    out
+}
+
+fn short(v: &Value) -> String {
+    match v.as_f64() {
+        Some(f) if f.fract() == 0.0 && v.is_i64() => format!("{}", f as i64),
+        Some(f) => { let s = format!("{f:.2}"); let s = s.trim_end_matches('0').trim_end_matches('.').to_string(); if s.contains('.') { s } else { format!("{s}.0") } }
+        None => v.to_string(),
+    }
+}
+
+/// "t1.0 p1.0 k0 m0.0" for the message's meta line
+pub(crate) fn line(effective: &Map<String, Value>) -> String {
+    let mut parts = vec![];
+    for (k, tag) in [("temperature", "t"), ("top_p", "p"), ("top_k", "k"), ("min_p", "m"), ("repeat_penalty", "r"), ("num_predict", "n"), ("seed", "s")] {
+        if let Some(v) = effective.get(k).and_then(|e| e.get("value")) {
+            // top_k and seed print as whole numbers; the others with a decimal point
+            let s = if matches!(k, "top_k" | "num_predict" | "seed") { v.as_f64().map(|f| format!("{}", f as i64)).unwrap_or_else(|| short(v)) } else { v.as_f64().map(|f| if f.fract() == 0.0 { format!("{f:.1}") } else { short(&json!(f)) }).unwrap_or_else(|| short(v)) };
+            parts.push(format!("{tag}{s}"));
+        }
+    }
+    parts.join(" ")
+}
+
+/// `GET|POST /api/ai/projects/{pid}/wb-settings`
+pub(super) fn serve(db: &Connection, wid: i64, pid: i64, post: bool, query_think: bool, input: &Map<String, Value>) -> Response<Body> {
+    if !project_exists(db, wid, pid) {
+        return detail(StatusCode::NOT_FOUND, "No such project in this world");
+    }
+    let b = crate::ai::backend(db);
+    let model = b.as_ref().map(|b| b.model.clone()).unwrap_or_default();
+    if post {
+        let mut saved = load_raw(db, wid, pid);
+        let think = input.get("think").and_then(Value::as_bool).unwrap_or(false);
+        match input.get("action").and_then(Value::as_str).unwrap_or("") {
+            "reset" => { saved["sampling"] = json!({}); }
+            "recommended" => {
+                let prof = b.as_ref().and_then(|b| crate::model_profile::for_model(&b.model));
+                let Some(p) = prof else { return detail(StatusCode::UNPROCESSABLE_ENTITY, &format!("There is no recommendation for {}", if model.is_empty() { "this model" } else { &model })) };
+                saved["sampling"] = Value::Object(p.sampling(think).to_options());
+            }
+            "" => {}
+            other => return detail(StatusCode::UNPROCESSABLE_ENTITY, &format!("Unknown action {}", clean(other, 40))),
+        }
+        if let Some(s) = input.get("sampling") {
+            match validate(s) {
+                Ok(m) => saved["sampling"] = Value::Object(m),
+                Err(e) => return detail(StatusCode::UNPROCESSABLE_ENTITY, &e),
+            }
+        }
+        if let Some(v) = input.get("script_followup") {
+            match v.as_bool() {
+                Some(f) => saved["script_followup"] = json!(f),
+                None => return detail(StatusCode::UNPROCESSABLE_ENTITY, "script_followup must be true or false"),
+            }
+        }
+        let text = nd_render::py_dumps_compact(&saved);
+        if db.execute("UPDATE ai_projects SET wb_settings_json=?1 WHERE id=?2 AND world_id=?3", params![text, pid, wid]).is_err() {
+            return detail(StatusCode::INTERNAL_SERVER_ERROR, "Could not save the settings");
+        }
+    }
+    let think = if post { input.get("think").and_then(Value::as_bool).unwrap_or(false) } else { query_think };
+    let project = project_sampling(db, wid, pid);
+    let eff = b.as_ref().map(|b| effective(b, &model, think, &Map::new(), &project)).unwrap_or_default();
+    let prof = b.as_ref().and_then(|b| crate::model_profile::for_model(&b.model));
+    let off = b.as_ref().is_some_and(|b| crate::model_profile::is_off(&b.per_model, &b.model));
+    reply(StatusCode::OK, &json!({
+        "ok": true, "model": model,
+        "settings": {"sampling": project, "script_followup": project_followup(db, wid, pid)},
+        "effective": eff, "line": line(&eff),
+        "profile": prof.map(|p| json!({"id": p.id, "name": p.name, "off": off})),
+        "recommended": prof.map(|p| Value::Object(p.sampling(think).to_options())),
+    }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn values_are_checked_and_empty_means_unset() {
+        let ok = validate(&json!({"temperature": "0.8", "top_p": 1, "top_k": "", "min_p": null, "seed": 7, "repetition_penalty": 1.1})).unwrap();
+        assert_eq!(ok.get("temperature"), Some(&json!(0.8)));
+        assert_eq!(ok.get("repeat_penalty"), Some(&json!(1.1)));
+        assert_eq!(ok.get("seed"), Some(&json!(7)));
+        assert!(!ok.contains_key("top_k") && !ok.contains_key("min_p"));
+        for (bad, word) in [(json!({"temperature": 3}), "Temperature must be between 0 and 2"), (json!({"top_p": 1.5}), "Top P"), (json!({"top_k": -1}), "Top K"),
+            (json!({"min_p": 2}), "Min P"), (json!({"top_k": 1.5}), "whole number"), (json!({"temperature": "hot"}), "must be a number"), (json!({"bogus": 1}), "not a sampling setting")] {
+            let e = validate(&bad).unwrap_err();
+            assert!(e.contains(word), "{bad}: {e}");
+        }
+    }
+
+    #[test]
+    fn the_meta_line_reads_compactly() {
+        let e = json!({"temperature": {"value": 1.0, "source": "profile"}, "top_p": {"value": 1.0}, "top_k": {"value": 0}, "min_p": {"value": 0.05}});
+        assert_eq!(line(e.as_object().unwrap()), "t1.0 p1.0 k0 m0.05");
+        assert_eq!(line(&Map::new()), "");
+    }
+}

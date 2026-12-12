@@ -219,7 +219,7 @@ pub async fn route(cfg: Arc<Config>, uri: Uri, headers: HeaderMap) -> Option<Res
     };
     if !matches!(
         path.as_str(),
-        "models" | "image/status" | "image/load-progress" | "auto-switch" | "status" | "context-overrides" | "audio-models" | "version" | "probe" | "capabilities" | "export/status" | "export/logs" | "export/op" | "audio/catalog" | "audio/context" | "audio/op" | "audio/lookup" | "chat/facts" | "chat/op"
+        "models" | "image/status" | "image/load-progress" | "auto-switch" | "status" | "context-overrides" | "audio-models" | "version" | "probe" | "capabilities" | "export/status" | "export/logs" | "export/op" | "audio/catalog" | "audio/context" | "audio/op" | "audio/lookup" | "chat/facts" | "chat/op" | "profile"
             | "hub/download-progress" | "gguf-variants" | "key-check" | "auth-status" | "imagegen-models" | "imagegen-progress" | "imagegen-samplers" | "imagegen-loras"
     ) {
         return None;
@@ -339,6 +339,7 @@ pub async fn route(cfg: Arc<Config>, uri: Uri, headers: HeaderMap) -> Option<Res
         }
         "audio/catalog" => crate::studio_audio::catalog(b).await,
         "chat/facts" => crate::studio_chat::facts(b).await,
+        "profile" => crate::studio_profile::get(b, &uri),
         "chat/op" => ok(&crate::studio_export::op_state(&cfg, crate::pages::query_param(&uri, "id").as_deref())),
         "audio/lookup" => crate::studio_audio::lookup(&cfg, gate.wid, &uri).await,
         "audio/context" => crate::studio_audio::context(&cfg, gate.wid, &uri).await,
@@ -363,7 +364,7 @@ fn text_field(body: &Map<String, Value>, key: &str) -> Option<String> {
 pub async fn post(cfg: Arc<Config>, uri: Uri, headers: HeaderMap, body: &[u8]) -> Option<Response<Body>> {
     let path = uri.path().strip_prefix("/api/ai/unsloth/")?.to_string();
     let check = matches!(path.as_str(), "stt-check" | "tts-check") && crate::config::python_free();
-    if !check && !matches!(path.as_str(), "hub/download" | "image/load" | "image/reapply" | "image/unload" | "auto-switch" | "context-overrides" | "update" | "export/start" | "export/cancel" | "audio/run" | "chat/load") {
+    if !check && !matches!(path.as_str(), "hub/download" | "image/load" | "image/reapply" | "image/unload" | "auto-switch" | "context-overrides" | "update" | "export/start" | "export/cancel" | "audio/run" | "chat/load" | "profile") {
         return None;
     }
     let (c, u, h) = (cfg.clone(), uri.clone(), headers.clone());
@@ -441,6 +442,7 @@ pub async fn post(cfg: Arc<Config>, uri: Uri, headers: HeaderMap, body: &[u8]) -
             }
         }
         "chat/load" => return crate::studio_chat::start(&cfg, &b, obj),
+        "profile" => return crate::studio_profile::post(&cfg, &b, obj),
         "audio/run" => return crate::studio_audio::start(&cfg, &b, wid, obj),
         "export/start" => return crate::studio_export::start(&cfg, &b, obj),
         "export/cancel" => return crate::studio_export::cancel(&cfg, &b, obj).await,
@@ -1055,6 +1057,14 @@ async fn capabilities(b: &Backend) -> Option<Response<Body>> {
     // a feature whose route answers but whose engine says no is not the same as no route
     if let Some(f) = features.iter_mut().find(|f| f["feature"] == "chat_runtime") {
         if chat.is_some() && !chat_loaded { f["notes"] = json!(["no chat model is loaded in Studio right now"]); }
+        // the model profile in force for the loaded model, and what Studio's status says that matters for it
+        if let (true, Some(c)) = (chat_loaded, chat.as_ref()) {
+            let active = c.get("active_model").and_then(Value::as_str).unwrap_or("");
+            if let Some(p) = crate::model_profile::active(&b.per_model, active) {
+                f["notes"] = json!(crate::model_profile::runtime_notes(p, c));
+                if f["facts"].is_object() { f["facts"]["profile"] = json!({"id": p.id, "name": p.name}); }
+            }
+        }
     }
     if let Some(f) = features.iter_mut().find(|f| f["feature"] == "images") {
         let loaded = img.as_ref().and_then(|i| i.get("loaded")).and_then(Value::as_bool) == Some(true);

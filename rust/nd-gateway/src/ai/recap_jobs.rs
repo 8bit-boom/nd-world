@@ -819,7 +819,8 @@ pub(crate) fn split_chunks(text: &str, size: usize) -> Vec<String> {
 /// One `client.chat(..., format=schema)` call (not streamed): the reply's content, or `_parse_facts_chat_call`'s ValueError text
 pub(crate) async fn chat_with_schema(b: &Backend, model: &str, messages: &[Value], think: bool, schema: &Value) -> Result<String, String> {
     let send = |messages: Vec<Value>, think: bool| {
-        let mut opts = b.options_for(model);
+        let think = crate::ai::task_think(b, model, think, &Map::new(), true);
+        let mut opts = b.call_options(model, think, &Map::new());
         let mut body = Map::new();
         body.insert("model".into(), json!(model));
         body.insert("messages".into(), Value::Array(messages));

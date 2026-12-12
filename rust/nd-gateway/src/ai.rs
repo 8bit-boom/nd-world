@@ -104,6 +104,22 @@ impl Backend {
         o
     }
 
+    /// The options a call sends: the instance-wide and the model's own settings, the model's PROFILE for what neither sets (`model_profile`), then the request's own
+    /// (`extra`, which wins over all). With no profile for the model this is the same as before.
+    pub(crate) fn call_options(&self, model: &str, think: bool, extra: &Map<String, Value>) -> Map<String, Value> {
+        let mut o = self.options_for(model);
+        let on = think && effort_for(self, model, extra) != "off";
+        if let Some(p) = crate::model_profile::active(&self.per_model, model) {
+            for (k, v) in p.sampling(on).to_options() {
+                o.entry(k).or_insert(v);
+            }
+        }
+        for (k, v) in extra {
+            o.insert(k.clone(), v.clone());
+        }
+        o
+    }
+
     /// `_thinking_num_predict_override(think)`
     fn thinking_predict_if(&self, think: bool) -> Map<String, Value> {
         if think { self.thinking_predict() } else { Map::new() }
@@ -147,6 +163,16 @@ pub(crate) fn effort_for(b: &Backend, model: &str, extra: &Map<String, Value>) -
     b.thinking_effort.clone()
 }
 
+/// Short and structured steps (a JSON answer, a title, a tag list) gain nothing from a reasoning phase: for a model whose profile accepts effort `none` they
+/// run without one, unless the request chose a level itself (`_effort`). Other models keep what the caller asked.
+pub(crate) fn task_think(b: &Backend, model: &str, think: bool, extra: &Map<String, Value>, structured: bool) -> bool {
+    let task = extra.get("_task").and_then(Value::as_str).unwrap_or("");
+    if !think || !(structured || matches!(task, "structured" | "short")) || extra.get("_effort").is_some_and(|e| !clean_effort(e.as_str().unwrap_or("")).is_empty()) {
+        return think;
+    }
+    !crate::model_profile::active(&b.per_model, model).is_some_and(|p| p.none_supported)
+}
+
 /// What a request sends to switch thinking on or off and set its level: the chat template's kwargs, and the OpenAI-style `reasoning_effort`.
 /// An effort of `off` is thinking off; no effort leaves the level to the model. Models whose template has no such setting ignore the extra field.
 pub(crate) fn thinking_params(b: &Backend, model: &str, think: bool, extra: &Map<String, Value>) -> (Value, Option<String>) {
@@ -161,6 +187,11 @@ pub(crate) fn thinking_params(b: &Backend, model: &str, think: bool, extra: &Map
     if on && !effort.is_empty() {
         kwargs.insert("reasoning_effort".into(), json!(effort));
         return (Value::Object(kwargs), Some(effort));
+    }
+    // a model whose reasoning is set by its effort alone (no on/off switch in its template): "not thinking" is effort none
+    if !on && crate::model_profile::active(&b.per_model, model).is_some_and(|p| p.effort_only && p.none_supported) {
+        kwargs.insert("reasoning_effort".into(), json!("none"));
+        return (Value::Object(kwargs), Some("none".into()));
     }
     (Value::Object(kwargs), None)
 }
@@ -474,10 +505,8 @@ fn stream_idle() -> std::time::Duration {
 async fn stream_chat(b: &Backend, model: &str, system: &str, messages: &[Value], think: bool, extra: &Map<String, Value>, tx: &tokio::sync::mpsc::Sender<Piece>) -> bool {
     let mut full: Vec<Value> = if system.is_empty() { vec![] } else { vec![json!({"role": "system", "content": system})] };
     full.extend(messages.iter().cloned());
-    let mut opts = b.options_for(model);
-    for (k, v) in extra {
-        opts.insert(k.clone(), v.clone());
-    }
+    let think = task_think(b, model, think, extra, false);
+    let opts = b.call_options(model, think, extra);
     let mut body = Map::new();
     body.insert("model".into(), json!(model));
     body.insert("messages".into(), Value::Array(full));
@@ -1360,10 +1389,8 @@ pub(crate) async fn generate_chat_format(b: &Backend, model: &str, system: &str,
                                          format: Option<&Value>) -> String {
     let mut full: Vec<Value> = if system.is_empty() { vec![] } else { vec![json!({"role": "system", "content": system})] };
     full.extend(messages.iter().cloned());
-    let mut opts = b.options_for(model);
-    for (k, v) in extra {
-        opts.insert(k.clone(), v.clone());
-    }
+    let think = task_think(b, model, think, extra, format.is_some());
+    let opts = b.call_options(model, think, extra);
     let mut body = Map::new();
     body.insert("model".into(), json!(model));
     body.insert("messages".into(), Value::Array(full.clone()));

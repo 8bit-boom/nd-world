@@ -16,6 +16,7 @@ const FIELDS: &[(&str, &str, bool, Option<f64>, Option<f64>)] = &[
     ("temperature", "Temperature", true, Some(0.0), Some(2.0)),
     ("top_p", "Top P", true, Some(0.0), Some(1.0)),
     ("top_k", "Top K", false, Some(0.0), None),
+    ("min_p", "Min P", true, Some(0.0), Some(1.0)),
     ("repeat_penalty", "Repeat penalty", true, Some(0.0), Some(5.0)),
     ("num_predict", "Max output tokens", false, Some(-2.0), None),
     ("num_ctx", "Context length", false, Some(1.0), None),
@@ -91,10 +92,21 @@ fn model_override_save(pages: &Pages, cfg: &Config, uri: &Uri, headers: &HeaderM
         }
     }
     let mut overrides = overrides_json(&db)?.as_object().cloned().unwrap_or_default();
-    if !options.is_empty() || !keep_alive.is_empty() || thinks || !effort.is_empty() || !levels.is_empty() {
+    // what the form has no field for stays as it was: the model profile's switch, and options set another way
+    let old = overrides.get(&model).and_then(Value::as_object).cloned().unwrap_or_default();
+    let profile_flag = old.get("profile").cloned();
+    if let Some(Value::Object(o)) = old.get("options") {
+        for (k, v) in o {
+            if !FIELDS.iter().any(|f| f.0 == k) { options.entry(k.clone()).or_insert(v.clone()); }
+        }
+    }
+    if !options.is_empty() || !keep_alive.is_empty() || thinks || !effort.is_empty() || !levels.is_empty() || profile_flag.is_some() {
         let mut entry = serde_json::Map::new();
         entry.insert("options".into(), Value::Object(options));
         entry.insert("keep_alive".into(), json!(keep_alive));
+        if let Some(f) = profile_flag {
+            entry.insert("profile".into(), f);
+        }
         if thinks {
             entry.insert("thinking".into(), json!(true));
         }

@@ -378,6 +378,7 @@ function wbThinkSet(level, remember) {
   if (remember && typeof _wbProject !== 'undefined' && _wbProject) { try { localStorage.setItem('wb_think:' + _wbProject.id, level); } catch (e) { /* ok */ } }
 }
 async function wbThinkInit(project) {
+  if (window.wbSamplingLoad) window.wbSamplingLoad(project.id);
   try {
     const r = await fetch('/api/ai/projects/' + project.id + '/think-levels', { credentials: 'same-origin' });
     const d = r.ok ? await r.json() : null;

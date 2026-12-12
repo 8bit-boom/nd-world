@@ -58,7 +58,11 @@ pub(crate) fn ensure_table(db: &Connection) -> bool {
         CREATE INDEX IF NOT EXISTS ix_ai_chat_turns_chat ON ai_chat_turns(chat_id, status);
         CREATE UNIQUE INDEX IF NOT EXISTS ux_ai_chat_turns_key ON ai_chat_turns(project_id, client_key) WHERE client_key <> '';",
     )
-    .is_ok()
+    .is_ok_and(|_| {
+        // what the answer was sampled with ({"line": "t1.0 p1.0 k0", "opts": {...}}); older tables get the column once
+        let has: i64 = db.query_row("SELECT COUNT(*) FROM pragma_table_info('ai_chat_turns') WHERE name='sampling_json'", [], |r| r.get(0)).unwrap_or(1);
+        has > 0 || db.execute_batch("ALTER TABLE ai_chat_turns ADD COLUMN sampling_json TEXT NOT NULL DEFAULT ''").is_ok()
+    })
 }
 
 /// the running turns' tasks, by (database file, turn id): turn ids count from 1 in every database
@@ -92,6 +96,10 @@ struct Req {
     add_files: bool,
     /// a finished answer that ran `nd-script` blocks gets a follow-up pass with their output (default on)
     script_followup: bool,
+    /// the sampling the user set (the project's over which this request's one-off): sent with every model request of the turn
+    sampling: Map<String, Value>,
+    /// the values that will really be used, as the meta line shows them ("t1.0 p1.0 k0")
+    sampling_line: String,
 }
 
 // ── small ports of the page's own helpers (workbench-budget.js, workbench-chat.js) ─────────────────────────────────
@@ -231,6 +239,8 @@ struct Progress {
     tid: i64,
     cid: i64,
     level: String,
+    sampling_line: String,
+    sampling: Map<String, Value>,
     started: Instant,
     text: String,
     notes: String,
@@ -248,6 +258,13 @@ impl Progress {
         let mut m = json!({"role": "assistant", "content": self.text, "citations": self.cites, "think": self.level, "turn": self.tid, "state": state});
         if !self.notes.is_empty() {
             m["notes"] = json!(clean(&self.notes, 20000));
+        }
+        // what the answer was sampled with, shown in its meta line and kept for "ask again"
+        if !self.sampling_line.is_empty() {
+            m["sampling"] = json!(self.sampling_line);
+        }
+        if !self.sampling.is_empty() {
+            m["sampling_opts"] = Value::Object(self.sampling.clone());
         }
         if state != "running" {
             m["ms"] = json!(self.started.elapsed().as_millis() as i64);
@@ -318,7 +335,7 @@ impl Db {
 
 // ── the model ──────────────────────────────────────────────────────────────────────────────────────────────────────
 
-fn body_for(messages: &[Value], system: &str, think: bool, effort: &str, preserve: bool) -> Map<String, Value> {
+fn body_for(messages: &[Value], system: &str, think: bool, effort: &str, preserve: bool, sampling: &Map<String, Value>) -> Map<String, Value> {
     let mut b = Map::new();
     b.insert("messages".into(), Value::Array(messages.to_vec()));
     b.insert("system".into(), json!(system));
@@ -327,6 +344,10 @@ fn body_for(messages: &[Value], system: &str, think: bool, effort: &str, preserv
     b.insert("think".into(), json!(think));
     b.insert("effort".into(), json!(effort));
     b.insert("preserve_thinking".into(), json!(preserve));
+    // the user's Sampling (project setting, or this request's one-off) is explicit: it beats Settings' and the model profile's values
+    if !sampling.is_empty() {
+        b.insert("options".into(), Value::Object(sampling.clone()));
+    }
     b
 }
 
@@ -371,7 +392,7 @@ async fn collect(cfg: &Config, db: &Db, body: Map<String, Value>) -> Result<Stri
 async fn run_turn(cfg: Config, wid: i64, pid: i64, tid: i64, cid: i64, req: Req) {
     let Some(conn) = crate::writes::open(&cfg) else { return };
     let db = Db(Mutex::new(conn));
-    let mut p = Progress { tid, cid, level: req.level.clone(), started: Instant::now(), text: String::new(), notes: String::new(), note: String::new(), phase: "sources".into(), cites: vec![], dirty: true, cites_dirty: false, last_row: Instant::now(), last_chat: None };
+    let mut p = Progress { tid, cid, level: req.level.clone(), sampling_line: req.sampling_line.clone(), sampling: req.sampling.clone(), started: Instant::now(), text: String::new(), notes: String::new(), note: String::new(), phase: "sources".into(), cites: vec![], dirty: true, cites_dirty: false, last_row: Instant::now(), last_chat: None };
     let result = turn_body(&cfg, &db, wid, pid, &req, &mut p).await;
     match result {
         Ok(()) => {
@@ -449,6 +470,9 @@ async fn turn_body(cfg: &Config, db: &Db, wid: i64, pid: i64, req: &Req, p: &mut
     let mut system = build(&cites);
     // the model may ask for files and calculations with fenced blocks the server runs when the answer is finished (tools.rs)
     system.push_str(super::tools::CHAT_TEXT);
+    // extract passes stay low-temperature unless the user set a temperature themselves
+    let mut low_sampling = req.sampling.clone();
+    low_sampling.entry("temperature").or_insert(json!(0.2));
     // DEEP READ: the ranked sources that did not fit are read in further pages, each condensed to short cited extracts (a quick request without thinking)
     if pl.dynamic && req.deep && ev.get("more").and_then(Value::as_bool) == Some(true) {
         let pages = match req.tier.as_str() { "high" => 8, "medium" => 5, _ => 3 };
@@ -467,7 +491,7 @@ async fn turn_body(cfg: &Config, db: &Db, wid: i64, pid: i64, req: &Req, p: &mut
             let cs = cites_of(&r);
             if cs.is_empty() { break; }
             let sys = format!("{EXTRACT}\n\nQUESTION: {q800}\n\nPASSAGES:\n{}", passages(&cs));
-            let body = body_for(&[json!({"role": "user", "content": "List the helpful facts."})], &sys, false, "", false);
+            let body = body_for(&[json!({"role": "user", "content": "List the helpful facts."})], &sys, false, "", false, &low_sampling);
             let out = collect(cfg, db, body).await.unwrap_or_default();
             if !out.is_empty() && !out.trim_start().to_uppercase().starts_with("NONE") {
                 extracts.push(out);
@@ -507,14 +531,14 @@ async fn turn_body(cfg: &Config, db: &Db, wid: i64, pid: i64, req: &Req, p: &mut
         p.phase = "thinking".into();
         sync(p, true)?;
         let sys = format!("{system}{THINKING}");
-        let mut notes = collect(cfg, db, body_for(&history, &sys, true, &req.level, req.preserve)).await?;
+        let mut notes = collect(cfg, db, body_for(&history, &sys, true, &req.level, req.preserve, &req.sampling)).await?;
         if !notes.is_empty() && req.tier == "high" {
             p.note = "Checking the notes against the sources…".into();
             sync(p, true)?;
             let mut again = history.clone();
             again.push(json!({"role": "assistant", "content": notes}));
             again.push(json!({"role": "user", "content": REVIEW}));
-            let reviewed = collect(cfg, db, body_for(&again, &sys, true, &req.level, req.preserve)).await?;
+            let reviewed = collect(cfg, db, body_for(&again, &sys, true, &req.level, req.preserve, &req.sampling)).await?;
             if !reviewed.is_empty() { notes = reviewed; }
         }
         if !notes.is_empty() {
@@ -526,7 +550,7 @@ async fn turn_body(cfg: &Config, db: &Db, wid: i64, pid: i64, req: &Req, p: &mut
     p.phase = "writing".into();
     sync(p, true)?;
     // the answer, streamed: written into the turn as it arrives
-    let body = body_for(&history, &system, req.level != "off", &req.level, req.preserve);
+    let body = body_for(&history, &system, req.level != "off", &req.level, req.preserve, &req.sampling);
     let mut error = stream_answer(cfg, db, body, p).await?;
     // `nd-file` blocks become files in Reports, `nd-script` blocks are run and their output is added below them; the saved answer carries the result.
     // When scripts ran, the model gets their output in a follow-up request of the same turn (at most FOLLOWUPS times) and its continued answer is appended.
@@ -559,7 +583,7 @@ async fn turn_body(cfg: &Config, db: &Db, wid: i64, pid: i64, req: &Req, p: &mut
         p.text.push_str("\n\n");
         seg = p.text.len();
         sync(p, true)?;
-        let more = body_for(&convo, &system, req.level != "off", &req.level, req.preserve);
+        let more = body_for(&convo, &system, req.level != "off", &req.level, req.preserve, &req.sampling);
         match stream_answer(cfg, db, more, p).await {
             Ok(e) if e.is_empty() => {}
             // the answer is complete without the follow-up: say so and keep it, do not fail the turn
@@ -609,6 +633,11 @@ pub(super) fn start(cfg: &Config, db: &Connection, wid: i64, pid: i64, input: &M
     let window = input.get("window").and_then(Value::as_i64).unwrap_or(0).clamp(0, 4_000_000);
     let chat_id = input.get("chat_id").and_then(Value::as_i64).filter(|n| *n > 0);
 
+    let mut prior_sampling: Option<Value> = input.get("sampling").filter(|v| !v.is_null()).cloned();
+    if let Some(v) = &prior_sampling {
+        if let Err(e) = super::settings::validate(v) { return detail(StatusCode::UNPROCESSABLE_ENTITY, &e); }
+    }
+    let script_followup = input.get("script_followup").and_then(Value::as_bool).unwrap_or_else(|| super::settings::project_followup(db, wid, pid));
     let _ = db.execute_batch("BEGIN IMMEDIATE");
     let made = (|| -> Result<(i64, i64, Req), (StatusCode, &'static str)> {
         let mut msgs = match chat_id {
@@ -636,6 +665,8 @@ pub(super) fn start(cfg: &Config, db: &Connection, wid: i64, pid: i64, input: &M
             if n < 2 || msgs[n - 1].get("role").and_then(Value::as_str) != Some("assistant") || msgs[n - 2].get("role").and_then(Value::as_str) != Some("user") {
                 return Err((StatusCode::BAD_REQUEST, "There is no answer to ask again"));
             }
+            // asking again keeps the sampling the answer had, unless this request brings its own
+            if prior_sampling.is_none() { prior_sampling = msgs[n - 1].get("sampling_opts").cloned(); }
             msgs.pop();
             text = msgs[n - 2].get("content").and_then(Value::as_str).unwrap_or("").to_string();
         } else {
@@ -645,8 +676,20 @@ pub(super) fn start(cfg: &Config, db: &Connection, wid: i64, pid: i64, input: &M
             }
             msgs.push(u);
         }
+        let mut one_off = Map::new();
+        one_off.insert("sampling".into(), prior_sampling.clone().unwrap_or(Value::Null));
+        let sampling = super::settings::explicit(db, wid, pid, &one_off);
+        let sampling_line = match crate::ai::backend(db) {
+            Some(b) => {
+                let project = super::settings::project_sampling(db, wid, pid);
+                let one = super::settings::validate(prior_sampling.as_ref().unwrap_or(&Value::Null)).unwrap_or_default();
+                super::settings::line(&super::settings::effective(&b, &b.model, level != "off", &one, &project))
+            }
+            None => String::new(),
+        };
         let now = now_secs();
-        db.execute("INSERT INTO ai_chat_turns (world_id, project_id, chat_id, client_key, status, phase, note, think, created_at, updated_at) VALUES (?1,?2,?3,?4,'running','sources','Looking through the sources…',?5,?6,?6)", params![wid, pid, chat_id.unwrap_or(0), key, level, now]).map_err(|_| (StatusCode::INTERNAL_SERVER_ERROR, "Could not start the turn"))?;
+        let sampling_json = json!({"line": sampling_line, "opts": sampling}).to_string();
+        db.execute("INSERT INTO ai_chat_turns (world_id, project_id, chat_id, client_key, status, phase, note, think, created_at, updated_at, sampling_json) VALUES (?1,?2,?3,?4,'running','sources','Looking through the sources…',?5,?6,?6,?7)", params![wid, pid, chat_id.unwrap_or(0), key, level, now, sampling_json]).map_err(|_| (StatusCode::INTERNAL_SERVER_ERROR, "Could not start the turn"))?;
         let tid = db.last_insert_rowid();
         let history = msgs.clone();
         msgs.push(json!({"role": "assistant", "content": "", "citations": [], "think": level, "turn": tid, "state": "running"}));
@@ -665,7 +708,7 @@ pub(super) fn start(cfg: &Config, db: &Connection, wid: i64, pid: i64, input: &M
             }
         };
         let _ = db.execute("UPDATE ai_chat_turns SET chat_id=?1 WHERE id=?2", params![cid, tid]);
-        let req = Req { messages: history, question: text.clone(), level: level.clone(), tier, native: flag("native"), extra_passes: flag("extra_passes"), preserve: flag("preserve"), deep: flag("deep"), window, template, add_files: flag("add_files_to_sources") || flag("add_to_project"), script_followup: input.get("script_followup").and_then(Value::as_bool).unwrap_or(true) };
+        let req = Req { messages: history, question: text.clone(), level: level.clone(), tier, native: flag("native") || crate::ai::backend(db).is_some_and(|b| crate::model_profile::active(&b.per_model, &b.model).is_some_and(|p| p.effort_only)), extra_passes: flag("extra_passes"), preserve: flag("preserve"), deep: flag("deep"), window, template, add_files: flag("add_files_to_sources") || flag("add_to_project"), script_followup, sampling, sampling_line };
         Ok((tid, cid, req))
     })();
     match made {
@@ -703,13 +746,21 @@ struct Row {
     error: String,
     ms: i64,
     created_at: i64,
+    sampling: Value,
+}
+
+/// the sampling line and the explicit options kept with an answer, put on its message
+fn with_sampling(mut m: Value, s: &Value) -> Value {
+    if let Some(l) = s.get("line").and_then(Value::as_str).filter(|l| !l.is_empty()) { m["sampling"] = json!(l); }
+    if let Some(o) = s.get("opts").filter(|o| o.as_object().is_some_and(|o| !o.is_empty())) { m["sampling_opts"] = o.clone(); }
+    m
 }
 
 fn load(db: &Connection, wid: i64, pid: i64, tid: i64) -> Option<Row> {
     db.query_row(
-        "SELECT id, chat_id, status, phase, note, text, notes, citations_json, think, error, ms, created_at FROM ai_chat_turns WHERE id=?1 AND project_id=?2 AND world_id=?3",
+        "SELECT id, chat_id, status, phase, note, text, notes, citations_json, think, error, ms, created_at, sampling_json FROM ai_chat_turns WHERE id=?1 AND project_id=?2 AND world_id=?3",
         params![tid, pid, wid],
-        |r| Ok(Row { id: r.get(0)?, chat_id: r.get(1)?, status: r.get(2)?, phase: r.get(3)?, note: r.get(4)?, text: r.get(5)?, notes: r.get(6)?, cites: serde_json::from_str::<Value>(&r.get::<_, String>(7)?).ok().and_then(|v| v.as_array().cloned()).unwrap_or_default(), think: r.get(8)?, error: r.get(9)?, ms: r.get(10)?, created_at: r.get(11)? }),
+        |r| Ok(Row { id: r.get(0)?, chat_id: r.get(1)?, status: r.get(2)?, phase: r.get(3)?, note: r.get(4)?, text: r.get(5)?, notes: r.get(6)?, cites: serde_json::from_str::<Value>(&r.get::<_, String>(7)?).ok().and_then(|v| v.as_array().cloned()).unwrap_or_default(), think: r.get(8)?, error: r.get(9)?, ms: r.get(10)?, created_at: r.get(11)?, sampling: serde_json::from_str(&r.get::<_, String>(12)?).unwrap_or(Value::Null) }),
     ).optional().ok().flatten()
 }
 
@@ -736,7 +787,7 @@ fn view(row: &Row, from: usize, known_cites: usize, known_notes: usize) -> Value
             m["error"] = json!(row.error);
             m["content"] = json!(if row.text.is_empty() { format!("⚠ {}", row.error) } else { format!("{}\n\n⚠ {}", row.text, row.error) });
         }
-        v["message"] = m;
+        v["message"] = with_sampling(m, &row.sampling);
     }
     v
 }
@@ -773,7 +824,7 @@ pub(super) fn cancel(db: &Connection, wid: i64, pid: i64, tid: i64) -> Response<
         let msg = if row.text.is_empty() { None } else {
             let mut m = json!({"role": "assistant", "content": row.text, "citations": row.cites, "think": row.think, "ms": ms, "turn": tid, "state": "cancelled"});
             if !row.notes.is_empty() { m["notes"] = json!(row.notes); }
-            Some(m)
+            Some(with_sampling(m, &row.sampling))
         };
         put_message(db, row.chat_id, tid, msg);
     }

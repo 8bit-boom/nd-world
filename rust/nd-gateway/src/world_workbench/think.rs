@@ -56,3 +56,10 @@ pub(crate) async fn deliberate(b: &Backend, model: &str, system: &str, messages:
     let extra: Map<String, Value> = think.extra(b);
     generate_chat_format(b, model, &sys, messages, think.on, &extra, format).await
 }
+
+/// `deliberate` for an extract / scan pass: a low temperature unless the user set one in the Workbench's Sampling
+pub(crate) async fn deliberate_low(b: &Backend, model: &str, system: &str, messages: &[Value], think: &Think, format: Option<&Value>) -> String {
+    let notes = working_notes(b, model, system, messages, think).await;
+    let sys = format!("{}{}", with_notes(system, &notes), think.method());
+    generate_chat_format(b, model, &sys, messages, think.on, &think.extra_low(b), format).await
+}

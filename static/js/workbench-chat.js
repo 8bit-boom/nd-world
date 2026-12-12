@@ -84,7 +84,7 @@
     if (m.role === "assistant") {
       if (m.ms) {
         const meta = document.createElement("div"); meta.className = "wb-msg-meta";
-        meta.textContent = (m.ms / 1000).toFixed(m.ms < 10000 ? 1 : 0) + " s" + (m.think && m.think !== "off" ? " · think: " + m.think : "") + ((m.citations || []).length ? " · " + m.citations.length + " passages read" : "");
+        meta.textContent = (m.ms / 1000).toFixed(m.ms < 10000 ? 1 : 0) + " s" + (m.think && m.think !== "off" ? " · think: " + m.think : "") + ((m.citations || []).length ? " · " + m.citations.length + " passages read" : "") + (m.sampling ? " · " + m.sampling : "");
         wrap.appendChild(meta);
       }
       if (m.notes) {
@@ -172,7 +172,7 @@
     chatId = cid || null; messages = [];
     if (cid) {
       const r = await json("GET", API(pid, "/chats/" + cid));
-      if (r.ok) messages = (r.data.messages || []).map((m) => ({ role: m.role, content: m.content, citations: m.citations || [], notes: m.notes, think: m.think, ms: m.ms, attachments: m.attachments, state: m.state, turn: m.turn, error: m.error }));
+      if (r.ok) messages = (r.data.messages || []).map((m) => ({ role: m.role, content: m.content, citations: m.citations || [], notes: m.notes, think: m.think, ms: m.ms, sampling: m.sampling, sampling_opts: m.sampling_opts, attachments: m.attachments, state: m.state, turn: m.turn, error: m.error }));
     }
     render();
     const run = window.wbTurn && wbTurn.running(messages);
@@ -255,7 +255,7 @@
     const cid = chatId;
     const m = d.message;
     if (m && messages.length) {
-      messages[messages.length - 1] = { role: "assistant", content: m.content || "", citations: m.citations || [], notes: m.notes, think: m.think, ms: m.ms, state: m.state, turn: m.turn, error: m.error };
+      messages[messages.length - 1] = { role: "assistant", content: m.content || "", citations: m.citations || [], notes: m.notes, think: m.think, ms: m.ms, sampling: m.sampling, sampling_opts: m.sampling_opts, state: m.state, turn: m.turn, error: m.error };
     } else if (messages.length && messages[messages.length - 1].state === "running") {
       messages.pop();   // stopped before anything was written
     }

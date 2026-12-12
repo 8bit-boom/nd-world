@@ -29,6 +29,22 @@
       <label class="wb-think-keep" title="Files the assistant makes in a chat are also added to this project's sources, so later answers can search them. You can still add or remove one on its chip."><input type="checkbox" id="wb-add-files"> Add new files to the project's sources</label>
       <span class="wb-think-hint" id="wb-think-hint"></span>
     </div>
+    <details id="wb-sampling" class="wb-sampling">
+      <summary>🎛 Sampling &amp; scripts <span id="wb-s-sum" class="wb-sub"></span></summary>
+      <p class="wb-sub" style="margin:.3rem 0">Empty = the model's default. Saved for this project on the server, so it applies on every device and to answers written in the background. Extract passes of a Deep read keep a low temperature (0.2) unless you set one here.</p>
+      <div class="wb-sampling-grid">
+        {% for k, l, st in [('temperature','Temperature (0–2)','0.05'),('top_p','Top P (0–1)','0.05'),('top_k','Top K (0 = off)','1'),('min_p','Min P (0–1)','0.01'),('repeat_penalty','Repetition penalty','0.05'),('num_predict','Max output tokens','1'),('seed','Seed','1')] %}
+        <label>{{ l }} <input type="number" id="wb-s-{{ k }}" step="{{ st }}" inputmode="decimal" placeholder="model default"></label>
+        {% endfor %}
+      </div>
+      <div class="wb-sampling-actions">
+        <button type="button" class="save-chat-btn" id="wb-s-save">Save</button>
+        <button type="button" class="save-chat-btn" id="wb-s-rec" style="display:none">Use recommended</button>
+        <button type="button" class="save-chat-btn" id="wb-s-reset">Reset</button>
+        <span id="wb-s-msg" class="wb-sub"></span>
+      </div>
+      <label class="wb-think-keep" title="When an answer ran a script, the model gets the output in up to 2 more requests and finishes its answer. Off: the answer stays as first written, with the output under it."><input type="checkbox" id="wb-script-followup" checked> Run scripts, then let the model see the output <small>(up to 2 extra model requests per answer when a script ran)</small></label>
+    </details>
 {% include "workbench/_panels.html" %}
     </div>
   </main>
@@ -40,6 +56,7 @@
 <script src="/static/js/ai-attachments.js?v={{ asset_v('js/ai-attachments.js') }}"></script>
 <script src="/static/js/workbench-files.js?v={{ asset_v('js/workbench-files.js') }}"></script>
 <script src="/static/js/workbench-panels.js?v={{ asset_v('js/workbench-panels.js') }}"></script>
+<script src="/static/js/workbench-sampling.js?v={{ asset_v('js/workbench-sampling.js') }}"></script>
 <script src="/static/js/workbench-budget.js?v={{ asset_v('js/workbench-budget.js') }}"></script>
 <script src="/static/js/workbench-media.js?v={{ asset_v('js/workbench-media.js') }}"></script>
 <script src="/static/js/workbench-turn.js?v={{ asset_v('js/workbench-turn.js') }}"></script>
