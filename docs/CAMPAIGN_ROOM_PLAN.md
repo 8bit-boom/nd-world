@@ -526,7 +526,7 @@ Status: DONE 419fd29a
 **Depends on:** none.
 
 ### CR-25 Tonight's session in the room: data and quick play log (M)
-Status: TODO
+Status: DONE 48c8804b
 
 **Problem/evidence:** §1.2 sixth bullet. The session data exists (`game_sessions.prep_json`, `npcs_json`, `summary`, `session_date`; prep routes `/api/sessions/{id}/prep/toggle|add` in `edits.rs:231-232`), but the room only links to the newest session.
 
