@@ -395,8 +395,8 @@ fn stage_change(db: &Connection, wid: i64, pid: i64, input: &Value) -> Result<Va
 
 /// How hard the AI thinks for a Workbench job. The levels are the model's own: `off` plus whatever its template knows (Settings > the model's override >
 /// "Thinking levels", e.g. `off, low, medium, high, max`; `off, low, medium, high` when none are set). The level is sent to the model as it is spelled; how
-/// much extra work the Workbench does (see think.rs) follows the level's place in the list: the first on-level is the `low` tier, the last the `high`
-/// tier, those between `medium`. Asked per job (`think`), else the project's default (`instructions.think`), else off.
+/// much extra work the Workbench does (see think.rs) follows the level's place in the list: the on-levels are cut into thirds (`tier_of`: low / medium / high;
+/// Inkling's minimal, low = low, medium, high = medium, xhigh, max = high). Asked per job (`think`), else the project's default (`instructions.think`), else off.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct Think {
     pub on: bool,
@@ -441,9 +441,8 @@ pub(crate) async fn refresh_levels(b: &crate::ai::Backend, model: &str) {
     if active.is_empty() || !(active.contains(&tail(model)) || tail(model).contains(&tail(&active))) { stamp(studio_levels(model)); return; }
     // the window Studio really runs this model with (its live context length, else the most it could hold): prompts and chunks are sized to it
     if let Some(w) = st.get("context_length").and_then(Value::as_i64).filter(|n| *n > 0).or_else(|| st.get("max_context_length").and_then(Value::as_i64).filter(|n| *n > 0)) { crate::ai::set_studio_window(w); }
-    let mut levels: Vec<String> = st.get("reasoning_effort_levels").and_then(Value::as_array).map(|a| a.iter().filter_map(Value::as_str).map(crate::ai::clean_effort).filter(|l| !l.is_empty() && l != "off").collect()).unwrap_or_default();
-    levels.dedup();
-    if levels.len() > 7 { levels.truncate(7); }
+    let raw: Vec<&str> = st.get("reasoning_effort_levels").and_then(Value::as_array).map(|a| a.iter().filter_map(Value::as_str).collect()).unwrap_or_default();
+    let levels = normalize_levels(raw);
     stamp(levels);
 }
 
@@ -465,27 +464,44 @@ fn studio_levels(model: &str) -> Vec<String> {
     STUDIO_LEVELS.lock().ok().and_then(|c| c.iter().find(|e| e.0 == model).map(|e| e.1.clone())).unwrap_or_default()
 }
 
-/// The thinking levels of a model: its own list, else what Studio reported for it, else off / low / medium / high. `off` is always the first.
-pub(crate) fn model_levels(b: &crate::ai::Backend, model: &str) -> Vec<String> {
-    let mut out: Vec<String> = vec!["off".into()];
-    let own = b.per_model.get(model).and_then(|m| m.get("thinking_levels")).and_then(Value::as_array);
-    match own {
-        Some(list) if !list.is_empty() => {
-            for l in list.iter().filter_map(Value::as_str) {
-                let l = crate::ai::clean_effort(l);
-                if !l.is_empty() && !out.contains(&l) {
-                    out.push(l);
-                }
-            }
-        }
-        // what Studio reported for the loaded model (its Effort slider)
-        _ if !studio_levels(model).is_empty() => out.extend(studio_levels(model)),
-        // a model with a profile: the levels its template is known to have (before Studio has said): Inkling's none-less list, Qwen3.8's low / medium / xhigh
-        _ if crate::model_profile::active(&b.per_model, model).is_some_and(|p| !p.effort_levels.is_empty()) => out.extend(crate::model_profile::active(&b.per_model, model).map(|p| p.effort_levels.iter().map(|s| s.to_string()).collect::<Vec<_>>()).unwrap_or_default()),
-        _ if model.to_lowercase().contains("qwen3.8") => out.extend(["low", "medium", "xhigh"].iter().map(|s| s.to_string())),
-        _ => out.extend(DEFAULT_LEVELS[1..].iter().map(|s| s.to_string())),
+/// The on-levels of a raw list (Studio's, the model's own, the profile's) as nd-world shows them: Studio's order, lower case, no duplicates, and neither `off`
+/// nor `none` (those are the Off entry, which `model_levels` puts first). At most 7 on-levels (Inkling has 6: minimal, low, medium, high, xhigh, max).
+pub(crate) fn normalize_levels<'a>(raw: impl IntoIterator<Item = &'a str>) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    for l in raw {
+        let l = crate::ai::clean_effort(l);
+        if l.is_empty() || l == "off" || l == "none" || out.contains(&l) { continue; }
+        if out.len() < 7 { out.push(l); }
     }
     out
+}
+
+/// How much extra work position `pos` of `n` on-levels does: the list is cut into thirds by the middle of each place, so minimal / low are the low tier,
+/// medium / high the medium tier and xhigh / max the high tier for Inkling's six; one level is `medium`, two are low and high, three are low / medium / high.
+pub(crate) fn tier_of(pos: usize, n: usize) -> &'static str {
+    if n <= 1 { return "medium"; }
+    match (2 * pos + 1) * 3 / (2 * n) { 0 => "low", 1 => "medium", _ => "high" }
+}
+
+/// The thinking levels of a model and where they came from ("model" = its own list in Settings, "studio", "profile", "default"). `off` is always the first;
+/// a `none` anywhere in a source list is that Off entry, never an on-level.
+pub(crate) fn model_levels_from(b: &crate::ai::Backend, model: &str) -> (Vec<String>, &'static str) {
+    let own = b.per_model.get(model).and_then(|m| m.get("thinking_levels")).and_then(Value::as_array).map(|a| normalize_levels(a.iter().filter_map(Value::as_str))).filter(|l| !l.is_empty());
+    let studio = studio_levels(model);
+    let prof = crate::model_profile::active(&b.per_model, model).filter(|p| !p.effort_levels.is_empty());
+    let (on, from): (Vec<String>, &'static str) = if let Some(l) = own { (l, "model") }
+        else if !studio.is_empty() { (studio, "studio") }
+        else if let Some(p) = prof { (normalize_levels(p.effort_levels.iter().copied()), "profile") }
+        else if model.to_lowercase().contains("qwen3.8") { (vec!["low".into(), "medium".into(), "xhigh".into()], "profile") }
+        else { (DEFAULT_LEVELS[1..].iter().map(|s| s.to_string()).collect(), "default") };
+    let mut out = vec!["off".to_string()];
+    out.extend(on);
+    (out, from)
+}
+
+/// The thinking levels of a model: its own list, else what Studio reported for it, else its profile's, else off / low / medium / high. `off` is always the first.
+pub(crate) fn model_levels(b: &crate::ai::Backend, model: &str) -> Vec<String> {
+    model_levels_from(b, model).0
 }
 
 impl Think {
@@ -498,12 +514,7 @@ impl Think {
         let on_levels: Vec<&String> = levels.iter().filter(|x| x.as_str() != "off").collect();
         let pos = on_levels.iter().position(|x| **x == l)?;
         let n = on_levels.len();
-        let tier = match (n, pos) {
-            (1, _) => "medium",
-            (_, 0) => "low",
-            (_, p) if p == n - 1 => "high",
-            _ => "medium",
-        };
+        let tier = tier_of(pos, n);
         Some(Think { on: true, effort: l, preserve: false, sampling: Map::new(), tier })
     }
     /// The job's own choice (a level string, or true/false), if it made one.
@@ -2482,11 +2493,7 @@ fn blocking(
                 let m = b.model.clone();
                 h.block_on(refresh_levels(&b, &m)); // this runs on a blocking thread: Studio's own Effort list for the loaded model
             }
-            let levels = current_levels(&db);
-            let model = crate::ai::backend(&db).map(|b| b.model).unwrap_or_default();
-            // native: the model has Effort levels of its own (what Studio reported, or an override) - the page then skips the extra written-notes passes
-            let native = crate::ai::backend(&db).map(|b| !studio_levels(&b.model).is_empty() || crate::model_profile::active(&b.per_model, &b.model).is_some_and(|p| p.native_reasoning()) || b.per_model.get(&b.model).and_then(|m| m.get("thinking_levels")).and_then(Value::as_array).is_some_and(|l| !l.is_empty())).unwrap_or(false);
-            reply(StatusCode::OK, &json!({"ok": true, "levels": levels, "model": model, "native": native}))
+            reply(StatusCode::OK, &levels_report(&db))
         }
         Route::DeepAudit(pid) => {
             if !project_exists(&db, wid, pid) {
@@ -3437,5 +3444,68 @@ mod term_tests {
         assert_eq!(query_terms("港口走私者"), ["港口", "口走", "走私", "私者"]);
         assert_eq!(query_terms("Orlo 港口"), ["orlo", "港口"]);
         assert_eq!(query_terms("石"), ["石"]);
+    }
+}
+
+/// What the effort controls need to know about the model the app talks to: its levels (Off first), where they came from, whether the model reasons natively,
+/// and what the Off entry really sends (Inkling has no off switch: Off is its lowest level, `none` only with the experimental switch).
+pub(crate) fn levels_report(db: &Connection) -> Value {
+    let Some(b) = crate::ai::backend(db) else {
+        return json!({"ok": true, "levels": DEFAULT_LEVELS, "model": "", "native": false, "source": "default", "off_sends": Value::Null});
+    };
+    let (levels, source) = model_levels_from(&b, &b.model);
+    // native: the model has Effort levels of its own (what Studio reported, or an override) - the page then skips the extra written-notes passes
+    let native = !studio_levels(&b.model).is_empty() || crate::model_profile::active(&b.per_model, &b.model).is_some_and(|p| p.native_reasoning())
+        || b.per_model.get(&b.model).and_then(|m| m.get("thinking_levels")).and_then(Value::as_array).is_some_and(|l| !l.is_empty());
+    let off_sends = if crate::model_profile::active(&b.per_model, &b.model).is_some_and(|p| p.effort_only) {
+        if crate::model_profile::short_none(&b.per_model, &b.model) { Some("none".to_string()) } else { levels.iter().find(|l| l.as_str() != "off").cloned() }
+    } else { None };
+    // Inkling's template maps xhigh and max to the same strength (0.99; docs/MODEL_PROFILES.md): said plainly next to both
+    let same: Vec<&str> = if crate::model_profile::active(&b.per_model, &b.model).is_some_and(|p| p.effort_only) && ["xhigh", "max"].iter().all(|l| levels.iter().any(|x| x == l)) { vec!["xhigh", "max"] } else { vec![] };
+    json!({"ok": true, "levels": levels, "model": b.model, "native": native, "source": source, "off_sends": off_sends, "same_strength": same})
+}
+
+/// `GET /api/ai/unsloth/effort-levels`: the same report for the chat page's Effort list (asks Studio first)
+pub(crate) async fn levels_route(cfg: std::sync::Arc<Config>, b: &crate::ai::Backend) -> Value {
+    let m = b.model.clone();
+    refresh_levels(b, &m).await;
+    tokio::task::spawn_blocking(move || crate::writes::open(&cfg).map(|d| levels_report(&d))).await.ok().flatten().unwrap_or(json!({"ok": false}))
+}
+
+#[cfg(test)]
+mod effort_level_tests {
+    use super::*;
+
+    fn lv(a: &[&str]) -> Vec<String> { a.iter().map(|s| s.to_string()).collect() }
+
+    #[test]
+    fn none_is_the_off_entry_never_an_on_level() {
+        assert_eq!(normalize_levels(["none", "minimal", "low", "medium", "high", "xhigh", "max"]), lv(&["minimal", "low", "medium", "high", "xhigh", "max"]));
+        assert_eq!(normalize_levels(["off", "NONE", "Low", "low", " ", "high"]), lv(&["low", "high"]));
+        assert_eq!(normalize_levels(["a", "b", "c", "d", "e", "f", "g", "h", "i"]).len(), 7);
+        assert!(normalize_levels(Vec::<&str>::new()).is_empty());
+    }
+
+    #[test]
+    fn tiers_cut_the_levels_into_thirds() {
+        let tiers = |n: usize| (0..n).map(|p| tier_of(p, n)).collect::<Vec<_>>();
+        assert_eq!(tiers(6), ["low", "low", "medium", "medium", "high", "high"]);
+        assert_eq!(tiers(1), ["medium"]);
+        assert_eq!(tiers(2), ["low", "high"]);
+        assert_eq!(tiers(3), ["low", "medium", "high"]);
+        assert_eq!(tiers(4), ["low", "medium", "medium", "high"]);
+    }
+
+    #[test]
+    fn think_level_maps_none_to_off_and_uses_the_tiers() {
+        let levels = lv(&["off", "minimal", "low", "medium", "high", "xhigh", "max"]);
+        for off in ["none", "off", "", "NONE"] { assert_eq!(Think::level(off, &levels), Some(Think::default()), "{off}"); }
+        let got: Vec<(String, String)> = ["minimal", "low", "medium", "high", "xhigh", "max"].iter().map(|l| { let t = Think::level(l, &levels).unwrap(); (t.effort.clone(), t.name().to_string()) }).collect();
+        let want: Vec<(String, String)> = [("minimal", "low"), ("low", "low"), ("medium", "medium"), ("high", "medium"), ("xhigh", "high"), ("max", "high")].iter().map(|(a, b)| (a.to_string(), b.to_string())).collect();
+        assert_eq!(got, want);
+        assert!(Think::level("extreme", &levels).is_none());
+        // a list that wrongly carries `none` among its levels does not shift the tiers
+        let dirty = lv(&["off", "none", "minimal", "low", "medium", "high", "xhigh", "max"]);
+        assert_eq!(Think::level("medium", &dirty).map(|t| t.name().to_string()), Some("medium".into()));
     }
 }

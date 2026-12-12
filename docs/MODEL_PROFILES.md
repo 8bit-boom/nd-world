@@ -44,6 +44,12 @@ The facts were re-read from the primary Hugging Face and Unsloth pages on 2026-1
     Inkling's `<|content_thinking|>...<|end_message|>` span. Applies to non-streamed answers, structured/recap answers, Workbench passes and turns, and the saved/cached copy of a streamed
     answer; the live stream of a streamed answer is not retroactively changed (the page shows the saved text when it finishes). A reply that has only reasoning is reported as an empty response.
   * The Workbench treats a profile model as having native reasoning (no extra written-notes passes) even before Studio has reported its levels.
+* **Effort list and tiers.** The list every picker offers (Workbench Effort, AI Chat Effort, Settings hints, capability report) is, in order of preference: the model's own `thinking_levels` in Settings,
+  else what Studio reports in `reasoning_effort_levels` for the loaded model, else the profile's list, else low / medium / high. `Off` is always first and once: a `none` (or `off`) anywhere in a source
+  list is that Off entry, never an on-level, so Studio's [none, minimal, low, medium, high, xhigh, max] shows as Off, Minimal, Low, Medium, High, XHigh, Max (Studio's names and order, at most 7 on-levels).
+  The Workbench's extra work follows the level's place among the on-levels, cut into thirds (`tier_of`): six levels give minimal / low = low, medium / high = medium, xhigh / max = high; one level = medium,
+  two = low / high, three = low / medium / high. **Off on Inkling is its lowest level (`minimal`)**, so it still thinks a little (tooltips say so); `none` is sent only with the per-model experimental switch.
+  `xhigh` and `max` are both 0.99 in the template (verified above), and the pages say so. `GET /api/ai/unsloth/effort-levels` and `.../think-levels` report `levels`, `source`, `off_sends`, `same_strength`.
 * **Load presets** (Settings > Studio > chat model memory). Suggested when the typed or loaded model matches; nothing loads until you press Load and confirm. All fit figures are a **rough
   estimate, labelled as one**; "Show what Studio runs" gives the real numbers after loading.
   * *Inkling 2 Mini - 16 GB*: 65,536 context, KV `q8_0`, 1 slot, text only, drafter off, manual placement with 99 GPU layers and `n_cpu_moe` from the estimate: weights from the published file

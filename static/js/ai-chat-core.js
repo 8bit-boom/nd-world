@@ -2225,6 +2225,20 @@ function switchTab(tab) {
 
 (function () {
   const sel = document.getElementById('ai-effort-select');
-  if (sel) sel.value = ndGetThinkEffort();
+  if (!sel) return;
+  sel.value = ndGetThinkEffort();
+  // The loaded model's own Effort list (what Unsloth Studio's slider offers, else the model's profile or Settings list), in Studio's order. Without an answer
+  // (no Studio key, an old Studio) the static list in the page stays.
+  fetch('/api/ai/unsloth/effort-levels', { credentials: 'same-origin' }).then((r) => (r.ok ? r.json() : null)).then((d) => {
+    if (!d || !Array.isArray(d.levels) || d.levels.length < 2 || !window.NdEffort) return;
+    const E = window.NdEffort, keep = sel.value;
+    sel.replaceChildren();
+    const add = (v, text, title) => { const o = document.createElement('option'); o.value = v; o.textContent = text; if (title) o.title = title; sel.appendChild(o); };
+    add('', 'Effort: default');
+    E.normalize(d.levels).forEach((l) => add(l, 'Effort: ' + E.label(l), E.hint(l, d)));
+    sel.value = Array.prototype.some.call(sel.options, (o) => o.value === keep) ? keep : '';
+    sel.title = 'How hard the model thinks for this reply: the levels ' + (d.model || 'the model') + ' offers' + (d.source === 'studio' ? ' (as Unsloth Studio reports them)' : '') + '. '
+      + (E.hint('off', d)) + ' ' + (E.hint('max', d)) + ' "Default" uses Settings.';
+  }).catch(() => { /* keep the static list */ });
 })();
 

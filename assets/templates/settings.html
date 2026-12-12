@@ -556,7 +556,7 @@ sudo docker compose -f /mnt/.ix-apps/app_configs/nd-world/versions/1.0.0/templat
       <div class="form-group">
         <label for="thinking-effort-default">🧠 Thinking effort (how hard a thinking model reasons)</label>
         <input id="thinking-effort-default" name="thinking_effort" list="thinking-levels" value="{{ thinking_effort or '' }}" placeholder="model default" maxlength="24" autocomplete="off">
-        <datalist id="thinking-levels"><option value="off"><option value="minimal"><option value="low"><option value="medium"><option value="high"><option value="max"></datalist>
+        <datalist id="thinking-levels"><option value="off"><option value="minimal"><option value="low"><option value="medium"><option value="high"><option value="xhigh"><option value="max"></datalist>
         <small style="color:var(--text-dim);font-size:.75rem;display:block;margin-top:.2rem">Used whenever Thinking is on: sent to the model as <code>reasoning_effort</code> (and as the chat template's <code>reasoning_effort</code>). Type the level your model's template knows: usually <code>low</code>, <code>medium</code> or <code>high</code>; <code>off</code> turns thinking off everywhere. Empty = the model's own default. A model can have its own level below, and the chat has a per-message choice. A model whose template has no such setting simply ignores it.</small>
       </div>
       <div class="form-group">
@@ -819,8 +819,8 @@ sudo docker compose -f /mnt/.ix-apps/app_configs/nd-world/versions/1.0.0/templat
       </div>
       <div class="form-group">
         <label for="pmo-levels">🧠 Thinking levels this model offers (for the Workbench)</label>
-        <input id="pmo-levels" name="thinking_levels" placeholder="low, medium, high (default)" maxlength="80" autocomplete="off">
-        <small style="color:var(--text-dim);font-size:.75rem">The levels this model's template accepts, lowest to highest, comma separated, e.g. <code>minimal, low, medium, high, max</code> (<code>off</code> is always there). The World Workbench's Think bar shows exactly these and sends the chosen one to the model; the lowest does the least extra work and the highest the most.</small>
+        <input id="pmo-levels" name="thinking_levels" placeholder="minimal, low, medium, high, xhigh, max" maxlength="80" autocomplete="off">
+        <small style="color:var(--text-dim);font-size:.75rem">The levels this model's template accepts, lowest to highest, comma separated, e.g. Inkling: <code>minimal, low, medium, high, xhigh, max</code> (<code>off</code> is always there and comes first; <code>none</code> in the list is read as Off, never as a level). With this empty the Workbench and the AI Chat use what Unsloth Studio reports for the loaded model, else the model profile's list, else low, medium, high. On Inkling, Off means its lowest level (minimal); xhigh and max are the same strength (0.99) in its template. The World Workbench's Think bar shows exactly these and sends the chosen one to the model; the lowest does the least extra work and the highest the most.</small>
       </div>
       <div class="form-group" style="flex-direction:row;align-items:center;gap:.5rem">
         <input type="checkbox" id="pmo-thinking" name="thinking" value="1" style="width:auto">
@@ -972,6 +972,7 @@ sudo docker compose -f /mnt/.ix-apps/app_configs/nd-world/versions/1.0.0/templat
 </style>
 
 <script src="/static/js/studio-setup.js?v={{ asset_v('js/studio-setup.js') }}"></script>
+<script src="/static/js/effort-levels.js?v={{ asset_v('js/effort-levels.js') }}"></script>
 <script src="/static/js/model-profile-ui.js?v={{ asset_v('js/model-profile-ui.js') }}"></script>
 <script src="/static/js/studio-ops.js?v={{ asset_v('js/studio-ops.js') }}"></script>
 <script>

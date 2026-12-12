@@ -1,0 +1,48 @@
+const test = require("node:test");
+const assert = require("node:assert/strict");
+const E = require("../../../static/js/effort-levels.js");
+const ui = require("../../../static/js/model-profile-ui.js");
+
+const STUDIO = ["none", "minimal", "low", "medium", "high", "xhigh", "max"];
+
+test("none is the Off entry: one Off first, no duplicate, Studio's order after it", () => {
+  assert.deepEqual(E.normalize(STUDIO), ["off", "minimal", "low", "medium", "high", "xhigh", "max"]);
+  assert.deepEqual(E.normalize(["off", "none", "low", "LOW", ""]), ["off", "low"]);
+  assert.deepEqual(E.normalize(null), ["off"]);
+});
+
+test("labels are Studio's names", () => {
+  assert.deepEqual(["off", "minimal", "low", "medium", "high", "xhigh", "max"].map(E.label), ["Off", "Minimal", "Low", "Medium", "High", "XHigh", "Max"]);
+  assert.equal(E.label("none"), "Off");
+  assert.equal(E.label("deep-think"), "Deep think");
+});
+
+test("tiers cut the on-levels into thirds, like the server", () => {
+  const six = E.normalize(STUDIO);
+  assert.deepEqual(["minimal", "low", "medium", "high", "xhigh", "max"].map((l) => E.tier(l, six)), ["low", "low", "medium", "medium", "high", "high"]);
+  assert.equal(E.tier("off", six), "off");
+  assert.equal(E.tier("none", six), "off");
+  assert.equal(E.tier("nope", six), "off");
+  assert.deepEqual(["low", "medium", "high"].map((l) => E.tier(l, ["off", "low", "medium", "high"])), ["low", "medium", "high"]);
+  assert.deepEqual(["low", "medium", "high", "xhigh"].map((l) => E.tier(l, ["off", "low", "medium", "high", "xhigh"])), ["low", "medium", "medium", "high"]);
+  assert.deepEqual([E.tierOf(0, 1), E.tierOf(0, 2), E.tierOf(1, 2)], ["medium", "low", "high"]);
+});
+
+test("hints say what Off does and that xhigh and max are the same", () => {
+  const ctx = { off_sends: "minimal", same_strength: ["xhigh", "max"] };
+  assert.match(E.hint("off", ctx), /lowest level \(Minimal\).*still thinks a little/);
+  assert.match(E.hint("max", ctx), /XHigh and Max are the same strength \(0\.99\)/);
+  assert.match(E.hint("xhigh", ctx), /same strength/);
+  assert.equal(E.hint("low", ctx), "");
+  assert.equal(E.hint("off", {}), "Thinking off.");
+  assert.match(E.hint("off", { off_sends: "none" }), /effort none/);
+});
+
+test("the profile panel lists the effort levels the same way", () => {
+  const t = ui.effortListText({ effort_only: true, effort_levels: ["minimal", "low", "medium", "high", "xhigh", "max"] });
+  assert.match(t, /^Off, Minimal, Low, Medium, High, XHigh, Max\. /);
+  assert.match(t, /Off means the model's lowest level \(Minimal\)/);
+  assert.match(t, /same strength \(0\.99\)/);
+  const q = ui.effortListText({ thinking_switch: true, effort_levels: ["low", "medium", "xhigh"] });
+  assert.match(q, /^Off, Low, Medium, XHigh\. Thinking off\.$/);
+});

@@ -27,6 +27,16 @@
     return "";
   }
 
+  // the model's effort list as the pickers show it: Studio-style names, Off first, and what Off and the top two levels really mean
+  function effortListText(p) {
+    const E = (typeof window !== "undefined" && window.NdEffort) || (typeof require !== "undefined" ? require("./effort-levels.js") : null);
+    const lv = p && p.effort_levels || [];
+    if (!E || !lv.length) return "";
+    const same = p.effort_only && lv.indexOf("xhigh") >= 0 && lv.indexOf("max") >= 0;
+    const ctx = { off_sends: p.effort_only ? lv[0] : null, same_strength: same ? ["xhigh", "max"] : [] };
+    return E.normalize(lv).map(E.label).join(", ") + ". " + E.hint("off", ctx) + (same ? " " + E.hint("max", ctx) : "");
+  }
+
   // the estimate as one honest line
   function estimateText(e) {
     if (!e) return "";
@@ -39,7 +49,7 @@
       + e.headroom_gb + " GB left for the context cache and buffers, which this page cannot size. " + warn;
   }
 
-  const api = { effectiveText, conflictText, estimateText, shortStepsText };
+  const api = { effectiveText, conflictText, estimateText, shortStepsText, effortListText };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   root.ndProfileUi = api;
   if (typeof document === "undefined") return;
@@ -69,7 +79,7 @@
     box.innerHTML = "<div><b>" + esc(p.name) + "</b>" + (d.off ? " <i>(switched off)</i>" : "") + "</div>"
       + '<div class="mp-dim">In force now: ' + esc(effectiveText(d.effective)) + (d.off ? "" : " (the profile beats the values in Settings; a Workbench project's own values beat the profile)") + ".</div>"
       + (d.conflicts && d.conflicts.length ? '<div class="mp-warn">' + d.conflicts.map((c) => "⚠ " + esc(c.message || conflictText([c]))).join("<br>") + "</div>" : "")
-      + '<div class="mp-dim">Reasoning: ' + (p.effort_only ? "set by the effort level alone" : p.thinking_switch ? "an on/off switch in the template, plus effort levels (" + esc((p.effort_levels || []).join(", ")) + ")" : "on/off switch") + "; comes back as " + esc(p.reasoning_field) + ". " + esc(shortStepsText(p, d.short_none)) + "</div>"
+      + '<div class="mp-dim">Reasoning: ' + (p.effort_only ? "set by the effort level alone" : p.thinking_switch ? "an on/off switch in the template, plus effort levels (" + esc((p.effort_levels || []).join(", ")) + ")" : "on/off switch") + (p.effort_only ? " (" + esc(effortListText(p)) + ")" : "") + "; comes back as " + esc(p.reasoning_field) + ". " + esc(shortStepsText(p, d.short_none)) + "</div>"
       + (d.short_none_available ? '<label class="mp-dim" style="display:block;margin:.25rem 0"><input type="checkbox" id="mp-short-none"' + (d.short_none ? " checked" : "") + "> Use no-thinking for short steps (experimental)</label>"
         + '<div class="mp-warn">One unverified report says Studio then leaks thinking into answers; nd-world strips a leaked reasoning block from saved answers and logs a warning, but leave this off unless you want to test it. Off by default.</div>' : "")
       + "<ul>" + p.quirks.map((q) => "<li>" + esc(q) + "</li>").join("") + "</ul>"

@@ -219,7 +219,7 @@ pub async fn route(cfg: Arc<Config>, uri: Uri, headers: HeaderMap) -> Option<Res
     };
     if !matches!(
         path.as_str(),
-        "models" | "image/status" | "image/load-progress" | "auto-switch" | "status" | "context-overrides" | "audio-models" | "version" | "probe" | "capabilities" | "export/status" | "export/logs" | "export/op" | "audio/catalog" | "audio/context" | "audio/op" | "audio/lookup" | "chat/facts" | "chat/op" | "profile"
+        "models" | "image/status" | "image/load-progress" | "auto-switch" | "status" | "context-overrides" | "audio-models" | "version" | "probe" | "capabilities" | "export/status" | "export/logs" | "export/op" | "audio/catalog" | "audio/context" | "audio/op" | "audio/lookup" | "chat/facts" | "effort-levels" | "chat/op" | "profile"
             | "hub/download-progress" | "gguf-variants" | "key-check" | "auth-status" | "imagegen-models" | "imagegen-progress" | "imagegen-samplers" | "imagegen-loras"
     ) {
         return None;
@@ -339,6 +339,7 @@ pub async fn route(cfg: Arc<Config>, uri: Uri, headers: HeaderMap) -> Option<Res
         }
         "audio/catalog" => crate::studio_audio::catalog(b).await,
         "chat/facts" => crate::studio_chat::facts(b).await,
+        "effort-levels" => ok(&crate::world_workbench::levels_route(cfg.clone(), b).await),
         "profile" => crate::studio_profile::get(b, &uri),
         "chat/op" => ok(&crate::studio_export::op_state(&cfg, crate::pages::query_param(&uri, "id").as_deref())),
         "audio/lookup" => crate::studio_audio::lookup(&cfg, gate.wid, &uri).await,
@@ -1034,7 +1035,7 @@ async fn capabilities(b: &Backend) -> Option<Response<Body>> {
     };
     let chat = json_of("/api/inference/status");
     let chat_loaded = chat.as_ref().and_then(|c| c.get("active_model")).map(|m| m.as_str().is_some_and(|t| !t.is_empty())).unwrap_or(false);
-    let chat_facts = chat.as_ref().filter(|_| chat_loaded).map(|c| json!({"model": c.get("active_model"), "supports_reasoning": c.get("supports_reasoning"), "effort_levels": c.get("reasoning_effort_levels"),
+    let chat_facts = chat.as_ref().filter(|_| chat_loaded).map(|c| json!({"model": c.get("active_model"), "supports_reasoning": c.get("supports_reasoning"), "effort_levels": c.get("reasoning_effort_levels"), "effort_shown": c.get("reasoning_effort_levels").and_then(Value::as_array).map(|a| std::iter::once("off".to_string()).chain(crate::world_workbench::normalize_levels(a.iter().filter_map(Value::as_str))).collect::<Vec<_>>()),
         "supports_tools": c.get("supports_tools"), "vision": c.get("is_vision"), "context": c.get("max_context_length")})).unwrap_or(Value::Null);
     let img = json_of("/api/inference/images/status");
     let img_loaded = img.as_ref().and_then(|i| i.get("loaded")).and_then(Value::as_bool) == Some(true);

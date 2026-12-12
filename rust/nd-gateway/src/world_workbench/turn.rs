@@ -625,7 +625,7 @@ pub(super) fn start(cfg: &Config, db: &Connection, wid: i64, pid: i64, input: &M
             return reply(StatusCode::OK, &json!({"ok": true, "turn_id": tid, "chat_id": cid, "resumed": true}));
         }
     }
-    let level = { let l = clean(input.get("think").and_then(Value::as_str).unwrap_or("off"), 24); if l.is_empty() { "off".to_string() } else { l } };
+    let level = { let l = clean(input.get("think").and_then(Value::as_str).unwrap_or("off"), 24); if l.is_empty() || l.eq_ignore_ascii_case("none") { "off".to_string() } else { l } }; // `none` is Off, never a level
     let tier = match input.get("tier").and_then(Value::as_str) { Some(t @ ("off" | "low" | "medium" | "high")) => t.to_string(), _ => if level == "off" { "off".into() } else { "medium".into() } };
     let regenerate = input.get("regenerate").and_then(Value::as_bool).unwrap_or(false);
     let flag = |k: &str| input.get(k).and_then(Value::as_bool).unwrap_or(false);

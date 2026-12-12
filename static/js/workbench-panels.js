@@ -349,31 +349,32 @@ let _wbNative = false;   // the model has its own Effort levels (Studio reports 
 function wbExtraPasses() { const c = document.getElementById('wb-extra-passes'); return !!(c && c.checked); }
 function wbThink() { return _wbThinkLevel; }
 function wbPreserve() { const c = document.getElementById('wb-preserve'); return !!(c && c.checked && _wbThinkLevel !== 'off'); }
-function wbThinkTier(level) {
-  if (!level || level === 'off') return 'off';
-  const on = _wbLevels.filter((l) => l !== 'off'), i = on.indexOf(level), n = on.length;
-  if (i < 0) return 'off';
-  if (n === 1) return 'medium';
-  return i === 0 ? 'low' : i === n - 1 ? 'high' : 'medium';
+let _wbReport = {};      // the server's think-levels report: off_sends, same_strength
+// the level's name as Studio shows it (Minimal, Low, Medium, High, XHigh, Max) and the tier it does extra work at (static/js/effort-levels.js, tested in Node)
+function wbLevelLabel(l) { return window.NdEffort ? window.NdEffort.label(l) : l.charAt(0).toUpperCase() + l.slice(1); }
+function wbThinkTier(level) { return window.NdEffort ? window.NdEffort.tier(level, _wbLevels) : (level && level !== 'off' && _wbLevels.includes(level) ? 'medium' : 'off'); }
+function wbThinkHint(level) {
+  const extra = window.NdEffort ? window.NdEffort.hint(level, _wbReport) : '';
+  return (WB_THINK_HINTS[wbThinkTier(level)] || '') + (extra ? ' ' + extra : '');
 }
 function wbThinkDraw() {
   const seg = document.getElementById('wb-think-seg'); if (!seg) return;
   seg.replaceChildren();
   _wbLevels.forEach((l) => {
     const b = document.createElement('button'); b.type = 'button'; b.dataset.think = l;
-    b.textContent = ({ xhigh: 'Extra high' })[l] || (l.charAt(0).toUpperCase() + l.slice(1).replace(/[-_]/g, ' '));
-    b.title = WB_THINK_HINTS[wbThinkTier(l)];
+    b.textContent = wbLevelLabel(l);
+    b.title = wbThinkHint(l);
     b.setAttribute('aria-pressed', String(l === _wbThinkLevel));
     seg.appendChild(b);
   });
   const sel = document.getElementById('project-think-input');
-  if (sel) { const cur = sel.value; sel.replaceChildren(); _wbLevels.forEach((l) => { const o = document.createElement('option'); o.value = l; o.textContent = 'Default effort: ' + l; sel.appendChild(o); }); sel.value = _wbLevels.includes(cur) ? cur : 'off'; }
+  if (sel) { const cur = sel.value; sel.replaceChildren(); _wbLevels.forEach((l) => { const o = document.createElement('option'); o.value = l; o.textContent = 'Default effort: ' + wbLevelLabel(l); sel.appendChild(o); }); sel.value = _wbLevels.includes(cur) ? cur : 'off'; }
 }
 function wbThinkSet(level, remember) {
   if (!_wbLevels.includes(level)) level = 'off';
   _wbThinkLevel = level;
   document.querySelectorAll('#wb-think-seg [data-think]').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.think === level)));
-  const h = document.getElementById('wb-think-hint'); if (h) h.textContent = WB_THINK_HINTS[wbThinkTier(level)];
+  const h = document.getElementById('wb-think-hint'); if (h) h.textContent = wbThinkHint(level);
   const keep = document.getElementById('wb-think-keep'); if (keep) keep.style.display = level === 'off' ? 'none' : '';
   if (remember && typeof _wbProject !== 'undefined' && _wbProject) { try { localStorage.setItem('wb_think:' + _wbProject.id, level); } catch (e) { /* ok */ } }
 }
@@ -382,7 +383,8 @@ async function wbThinkInit(project) {
   try {
     const r = await fetch('/api/ai/projects/' + project.id + '/think-levels', { credentials: 'same-origin' });
     const d = r.ok ? await r.json() : null;
-    if (d && Array.isArray(d.levels) && d.levels.length) _wbLevels = d.levels;
+    if (d && Array.isArray(d.levels) && d.levels.length) _wbLevels = window.NdEffort ? window.NdEffort.normalize(d.levels) : d.levels;
+    _wbReport = d || {};
     _wbNative = !!(d && d.native);
     const extra = document.getElementById('wb-extra-passes-wrap'); if (extra) extra.style.display = _wbNative ? '' : 'none';
   } catch (e) { /* the usual four */ }

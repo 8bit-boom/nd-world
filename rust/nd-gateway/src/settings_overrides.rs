@@ -87,7 +87,8 @@ fn model_override_save(pages: &Pages, cfg: &Config, uri: &Uri, headers: &HeaderM
     let mut levels: Vec<String> = vec![];
     for l in form.get("thinking_levels").unwrap_or("").split(|c: char| c == ',' || c.is_whitespace()) {
         let l = crate::ai::clean_effort(l);
-        if !l.is_empty() && l != "off" && !levels.contains(&l) && levels.len() < 7 {
+        // `off` and `none` are the Off entry the Workbench always has, not levels of their own
+        if !l.is_empty() && l != "off" && l != "none" && !levels.contains(&l) && levels.len() < 7 {
             levels.push(l);
         }
     }
