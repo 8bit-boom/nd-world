@@ -148,7 +148,7 @@ Status: DONE 55d55971
 **Depends on:** none.
 
 ### CR-04 One summary job per campaign, guaranteed; a cancel during saving saves nothing (S)
-Status: TODO
+Status: DONE 8d89b088
 
 **Problem/evidence:** B5, B6.
 
