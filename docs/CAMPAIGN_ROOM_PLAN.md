@@ -168,7 +168,7 @@ Status: DONE 8d89b088
 **Depends on:** none.
 
 ### CR-05 Deleting a campaign stops its summary and leaves nothing behind (S)
-Status: TODO
+Status: DONE 20503b6d
 
 **Problem/evidence:** B7.
 
