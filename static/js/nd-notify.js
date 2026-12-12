@@ -33,6 +33,8 @@
         return p === 'granted' ? 'on' : p === 'denied' ? 'denied' : 'off';
       });
     },
+    /* one alert on demand (the Campaign Room: a summary finished): {tag, title, body, vibrate}; false when alerts are off */
+    notify: function (a) { if (!enabled()) return false; show(a); return true; },
     /* the strip calls this with each fresh snapshot; alerts only while the page is hidden (visible, the strip itself says it) */
     check: function (prev, next) {
       if (!enabled() || !document.hidden) return;

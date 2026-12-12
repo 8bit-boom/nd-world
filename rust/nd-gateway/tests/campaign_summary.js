@@ -122,3 +122,20 @@ test('the other kinds of note are named in the box and sent as kind', () => {
   assert.equal('kind' in cs.requestBody({ detail: 'standard', kind: 'gossip' }, 0), false, 'an unknown kind is not sent');
   assert.deepEqual(cs.KINDS.map((k) => k[0]), ['overview', 'threads', 'npcs', 'secrets']);
 });
+
+test('only the change from running to done or error is announced', () => {
+  const done = { status: 'done', kind: 'overview' };
+  const a = cs.announce('running', done);
+  assert.equal(a.title, 'Campaign summary ready');
+  assert.match(a.pageTitle, /^✓ Summary ready/);
+  const bad = cs.announce('running', { status: 'error', error: 'The model fell over', kind: 'npcs' });
+  assert.equal(bad.title, 'NPC Cheat Sheet failed');
+  assert.equal(bad.body, 'The model fell over');
+  assert.equal(cs.announce('running', { status: 'running' }), null, 'still running');
+  assert.equal(cs.announce('running', { status: 'cancelled' }), null, 'you stopped it yourself');
+  assert.equal(cs.announce('running', { status: 'interrupted' }), null);
+  assert.equal(cs.announce(null, done), null, 'opening the page on a finished run is not news');
+  assert.equal(cs.announce('done', done), null, 'nor is a run that was already done');
+  assert.equal(cs.announce('running', null), null);
+  assert.ok(cs.announce('running', { status: 'error' }).body.length > 0, 'an error without a message still says something');
+});

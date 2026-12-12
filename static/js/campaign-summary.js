@@ -153,7 +153,15 @@
     return q.toString();
   }
 
-  const core = { KINDS, kindTitle, estimateText, changedText, estimateQuery, percent, elapsedText, stepText, describe, shouldShow, pollDelay, requestBody };
+  // What to announce when the page was hidden while the run changed: only running -> done and running -> error are news (null otherwise)
+  function announce(prevStatus, run) {
+    if (prevStatus !== 'running' || !run || (run.status !== 'done' && run.status !== 'error')) return null;
+    const name = kindLabel(run) || 'Campaign summary';
+    if (run.status === 'done') return { tag: 'summary', title: name + ' ready', body: 'Open the Campaign Room to read it.', vibrate: [80], pageTitle: '✓ Summary ready — Campaign Room' };
+    return { tag: 'summary', title: name + ' failed', body: String(run.error || 'The model did not answer.').slice(0, 140), vibrate: [200, 100, 200], pageTitle: '✗ Summary failed — Campaign Room' };
+  }
+
+  const core = { announce, KINDS, kindTitle, estimateText, changedText, estimateQuery, percent, elapsedText, stepText, describe, shouldShow, pollDelay, requestBody };
   if (typeof module !== 'undefined' && module.exports) module.exports = core;
   root.campaignSummaryCore = core;
 })(typeof window !== 'undefined' ? window : globalThis);

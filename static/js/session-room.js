@@ -285,10 +285,13 @@
 
   // ---- drawing -------------------------------------------------------------------------------------------------------------------------------
 
+  // the tab's title; "✓ Summary ready" replaces it while the page was hidden when a summary finished, until the page is seen again
+  let titleNote = '';
+  function setTitle() { document.title = titleNote || ('Campaign Room' + (room && room.campaign ? ' — ' + room.campaign.name : '')); }
   function draw() {
     closeCardMenu(false);
     $('sr-title').textContent = '🗝 Campaign Room';
-    document.title = 'Campaign Room' + (room.campaign ? ' — ' + room.campaign.name : '');
+    setTitle();
     drawCampaigns();
     const session = sessionAction(room.current_session);
     $('sr-open-session').href = session.href;
@@ -1076,6 +1079,12 @@
       const d = await api('GET', sumUrl());
       sumFails = 0; sumLang = d.language || sumLang; sumRun = d.run || null;
       if (was === 'running' && sumRun && sumRun.status === 'done') { try { take(await api('GET', base())); } catch (e) { /* the pin shows on the next load */ } }
+      // finished while this tab was in the background: say so in the tab's title and, when alerts are on in this browser, with a notification
+      const news = CS.announce(was, sumRun);
+      if (news && document.hidden) {
+        titleNote = news.pageTitle; setTitle();
+        try { if (window.ndNotify && window.ndNotify.enabled()) window.ndNotify.notify(news); } catch (e) { /* the title is enough */ }
+      }
     } catch (e) { sumFails++; if (sumRun) say('Reconnecting to the summary…'); }
     drawSummary(); scheduleSum();
   }
@@ -1166,6 +1175,13 @@
       }, 300);
     };
     detail.addEventListener('change', askEstimate); media.addEventListener('change', askEstimate); askEstimate();
+    if (window.ndNotify && window.ndNotify.supported) {
+      const alertBtn = el('button', 'sr-btn', ''); alertBtn.type = 'button';
+      const paint = () => { const st = window.ndNotify.state(); alertBtn.textContent = st === 'on' ? '🔔 Alert me when it is ready: on' : st === 'denied' ? '🔕 Alerts are blocked in this browser' : '🔔 Alert me when it is ready (this browser)'; alertBtn.disabled = st === 'denied'; };
+      paint(); alertBtn.addEventListener('click', async () => { try { await window.ndNotify.toggle(); } catch (e) { /* said by the state */ } paint(); });
+      f.appendChild(alertBtn);
+      f.appendChild(el('div', 'sr-sum-help', 'Only while this page stays open in a background tab: there is no push server, so a closed browser cannot be alerted.'));
+    }
     f.appendChild(el('div', 'sr-sum-help', 'Language: ' + sumLang + ' (the app’s language setting).' + (sumRun && sumRun.status === 'done' ? ' Running it again refreshes the same note; the old text is kept in the note’s History.' : '')));
     const row = el('div', 'sr-row');
     const cancel = el('button', 'sr-btn', 'Cancel'); cancel.type = 'button';
@@ -1183,7 +1199,7 @@
     });
     kind.focus();
   }
-  document.addEventListener('visibilitychange', () => { if (!document.hidden && sumFor === CID) refreshSummary(); });
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) { titleNote = ''; if (room) setTitle(); } if (!document.hidden && sumFor === CID) refreshSummary(); });
   window.addEventListener('online', () => { if (sumFor === CID) refreshSummary(); });
   window.addEventListener('pageshow', () => { if (sumFor === CID) refreshSummary(); });
 
