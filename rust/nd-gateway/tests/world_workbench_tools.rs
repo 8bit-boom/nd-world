@@ -1,0 +1,312 @@
+//! Workbench work tools: create_file in every format (and that the result opens), the sandboxed script and dice tools, reading files back, the agent using them,
+//! the GM-only gate, size / disk guards and name sanitising. Temp DB and a mock Studio only.
+mod common;
+use axum::body::{to_bytes, Body};
+use axum::http::{header, HeaderMap, Request, StatusCode};
+use serde_json::{json, Value};
+use std::io::Read;
+use std::sync::{Arc, Mutex};
+use tower::ServiceExt;
+
+struct Rig {
+    t: common::TestApp,
+}
+
+async fn rig(name: &str) -> Rig {
+    let t = common::start(name).await;
+    let db = rusqlite::Connection::open(&t.cfg.db_path).unwrap();
+    db.execute("INSERT INTO ai_projects (id, world_id, name, notes, created_at, updated_at) VALUES (11, 1, 'P', '', '2026-12-02 10:00:00', '2026-12-02 10:00:00')", []).unwrap();
+    Rig { t }
+}
+
+impl Rig {
+    async fn raw(&self, cookie: &str, method: &str, path: &str, body: Option<Value>) -> (StatusCode, HeaderMap, Vec<u8>) {
+        let mut b = Request::builder().method(method).uri(path);
+        if !cookie.is_empty() { b = b.header(header::COOKIE, cookie); }
+        let req = match body {
+            Some(v) => b.header(header::CONTENT_TYPE, "application/json").body(Body::from(serde_json::to_vec(&v).unwrap())).unwrap(),
+            None => b.body(Body::empty()).unwrap(),
+        };
+        let r = self.t.app.clone().oneshot(req).await.unwrap();
+        let (p, body) = r.into_parts();
+        (p.status, p.headers, to_bytes(body, 32 << 20).await.unwrap().to_vec())
+    }
+    async fn call(&self, method: &str, path: &str, body: Option<Value>) -> (StatusCode, Value) {
+        let (s, _, b) = self.raw(&self.t.gm, method, path, body).await;
+        (s, serde_json::from_slice(&b).unwrap_or(Value::String(String::from_utf8_lossy(&b).to_string())))
+    }
+    async fn make(&self, spec: Value) -> Value {
+        let (s, v) = self.call("POST", "/api/ai/projects/11/files", Some(spec)).await;
+        assert_eq!(s, StatusCode::OK, "{v}");
+        v["file"].clone()
+    }
+    async fn download(&self, f: &Value) -> Vec<u8> {
+        let (s, h, b) = self.raw(&self.t.gm, "GET", f["download_url"].as_str().unwrap(), None).await;
+        assert_eq!(s, StatusCode::OK);
+        assert_eq!(h.get("x-content-type-options").unwrap(), "nosniff");
+        assert!(h.get(header::CONTENT_DISPOSITION).unwrap().to_str().unwrap().starts_with("attachment"));
+        assert_eq!(b.len() as i64, f["size"].as_i64().unwrap());
+        // a copy for looking at by hand: ND_DUMP_DIR=/some/dir cargo test ...
+        if let Ok(d) = std::env::var("ND_DUMP_DIR") { let _ = std::fs::write(std::path::Path::new(&d).join(f["name"].as_str().unwrap()), &b); }
+        b
+    }
+}
+
+fn zip_entries(bytes: &[u8]) -> Vec<(String, String)> {
+    let mut z = zip::ZipArchive::new(std::io::Cursor::new(bytes)).expect("a zip");
+    (0..z.len()).map(|i| { let mut f = z.by_index(i).unwrap(); let mut s = String::new(); let _ = f.read_to_string(&mut s); (f.name().to_string(), s) }).collect()
+}
+
+const MD: &str = "# Лагерь гоблинов\n\nГоблины **охраняют** вход. Code: `x`.\n\n- один\n- два\n\n1. first\n2. second\n\n| Имя | HP |\n|---|---|\n| Гоблин | 7 |\n| Вожак | 21 |\n\n> quote\n\n```\nlet a = 1;\n```\n";
+
+#[tokio::test]
+async fn text_formats_are_made_and_downloaded_with_safe_headers() {
+    let r = rig("tf").await;
+    let f = r.make(json!({"name": "../../etc/Notes", "format": "md", "content": "# Hi"})).await;
+    assert_eq!(f["name"], "Notes.md");
+    assert_eq!(r.download(&f).await, b"# Hi");
+    let csv = r.make(json!({"name": "loot", "format": "csv", "rows": [["item", "gp"], ["=cmd|' /C calc'!A0", 5], ["sword, long", 15.5]]})).await;
+    let text = String::from_utf8(r.download(&csv).await).unwrap();
+    assert!(text.starts_with("item,gp\r\n'=cmd"), "{text}");
+    assert!(text.contains("\"sword, long\",15.5"));
+    let j = r.make(json!({"name": "data", "format": "json", "data": {"a": [1, 2]}})).await;
+    assert_eq!(serde_json::from_slice::<Value>(&r.download(&j).await).unwrap(), json!({"a": [1, 2]}));
+    let (s, v) = r.call("POST", "/api/ai/projects/11/files", Some(json!({"name": "bad", "format": "json", "content": "{nope"}))).await;
+    assert_eq!(s, StatusCode::BAD_REQUEST, "{v}");
+    let (s, _) = r.call("POST", "/api/ai/projects/11/files", Some(json!({"name": "x", "format": "exe", "content": "x"}))).await;
+    assert_eq!(s, StatusCode::BAD_REQUEST);
+}
+
+#[tokio::test]
+async fn html_is_escaped_sandboxed_and_viewable() {
+    let r = rig("html").await;
+    let f = r.make(json!({"name": "page", "format": "html", "title": "<b>T</b>", "content": "<script>alert(1)</script> [a](javascript:alert(1)) ![x](http://evil/x.png)"})).await;
+    let html = String::from_utf8(r.download(&f).await).unwrap();
+    assert!(!html.contains("<script>alert") && !html.contains("href=\"javascript") && !html.contains("<img") && html.contains("&lt;script&gt;"), "{html}");
+    let g = r.make(json!({"name": "links", "format": "html", "content": "[a](javascript:alert(1)) and [b](https://example.org) ![x](http://evil/x.png)"})).await;
+    let html = String::from_utf8(r.download(&g).await).unwrap();
+    assert!(!html.contains("javascript:") && !html.contains("<img") && html.contains("href=\"https://example.org\""), "{html}");
+    let (s, h, _) = r.raw(&r.t.gm, "GET", f["view_url"].as_str().unwrap(), None).await;
+    assert_eq!(s, StatusCode::OK);
+    assert!(h.get(header::CONTENT_DISPOSITION).unwrap().to_str().unwrap().starts_with("inline"));
+    let csp = h.get("content-security-policy").unwrap().to_str().unwrap();
+    assert!(csp.contains("default-src 'none'") && csp.contains("sandbox"));
+}
+
+#[tokio::test]
+async fn pdf_with_cyrillic_opens_and_has_its_text() {
+    let r = rig("pdf").await;
+    let f = r.make(json!({"name": "camp", "format": "pdf", "title": "Лагерь", "content": MD})).await;
+    let bytes = r.download(&f).await;
+    assert!(bytes.starts_with(b"%PDF-"));
+    let doc = lopdf::Document::load_mem(&bytes).expect("the pdf parses");
+    assert_eq!(doc.get_pages().len(), 1);
+    assert!(bytes.len() < 60_000, "{}", bytes.len());
+    // a long document runs over pages
+    let long: String = (0..150).map(|i| format!("Line {i} of a long handout with enough words to wrap around the page.\n\n")).collect();
+    let f2 = r.make(json!({"name": "long", "format": "pdf", "content": long})).await;
+    assert!(lopdf::Document::load_mem(&r.download(&f2).await).unwrap().get_pages().len() >= 3);
+}
+
+#[tokio::test]
+async fn docx_and_xlsx_reparse() {
+    let r = rig("office").await;
+    let d = r.make(json!({"name": "handout", "format": "docx", "title": "T", "content": MD})).await;
+    let entries = zip_entries(&r.download(&d).await);
+    for (n, x) in entries.iter().filter(|(n, _)| n.ends_with(".xml") || n.ends_with(".rels")) {
+        roxmltree::Document::parse(x).unwrap_or_else(|e| panic!("{n}: {e}"));
+    }
+    let doc = &entries.iter().find(|(n, _)| n == "word/document.xml").unwrap().1;
+    assert!(doc.contains("Лагерь гоблинов") && doc.contains("<w:tbl>") && doc.contains("Heading1"));
+    assert!(entries.iter().any(|(n, _)| n == "[Content_Types].xml"));
+
+    let x = r.make(json!({"name": "monsters", "format": "xlsx", "sheets": [
+        {"name": "Bestiary", "rows": [["Name", "HP", "Total"], ["Гоблин", 7, {"f": "B2*2"}], ["Orc", 15, {"f": "HYPERLINK(\"http://x\")"}]]},
+        {"name": "Bestiary", "rows": [["a"], [true]]}]})).await;
+    let entries = zip_entries(&r.download(&x).await);
+    for (n, s) in entries.iter().filter(|(n, _)| n.ends_with(".xml") || n.ends_with(".rels")) {
+        roxmltree::Document::parse(s).unwrap_or_else(|e| panic!("{n}: {e}"));
+    }
+    let wb = &entries.iter().find(|(n, _)| n == "xl/workbook.xml").unwrap().1;
+    assert!(wb.contains("name=\"Bestiary\"") && wb.contains("name=\"Bestiary 2\""));
+    let s1 = &entries.iter().find(|(n, _)| n == "xl/worksheets/sheet1.xml").unwrap().1;
+    assert!(s1.contains("Гоблин") && s1.contains("<v>7</v>") && s1.contains("<f>B2*2</f>") && !s1.contains("HYPERLINK"), "{s1}");
+    // and it reads back through read_file
+    let (_, back) = r.call("POST", "/api/ai/projects/11/tools/read_file/run", Some(json!({"id": x["id"]}))).await;
+    assert!(back["text"].as_str().unwrap().contains("Гоблин\t7\t=B2*2"), "{back}");
+    let (s, _) = r.call("POST", "/api/ai/projects/11/files", Some(json!({"name": "e", "format": "xlsx", "rows": []}))).await;
+    assert_eq!(s, StatusCode::BAD_REQUEST);
+}
+
+#[tokio::test]
+async fn zip_bundles_earlier_files_and_entries() {
+    let r = rig("zip").await;
+    let a = r.make(json!({"name": "one", "format": "md", "content": "first"})).await;
+    let z = r.make(json!({"name": "bundle", "format": "zip", "include": [a["id"], "one.md"], "entries": [{"name": "../notes/readme.txt", "content": "hello"}]})).await;
+    let e = zip_entries(&r.download(&z).await);
+    let names: Vec<&str> = e.iter().map(|(n, _)| n.as_str()).collect();
+    assert_eq!(names, vec!["one.md", "one-2.md", "readme.txt"]);
+    assert_eq!(e[0].1, "first");
+    let (s, _) = r.call("POST", "/api/ai/projects/11/files", Some(json!({"name": "b", "format": "zip", "include": [9999]}))).await;
+    assert_eq!(s, StatusCode::BAD_REQUEST);
+}
+
+#[tokio::test]
+async fn files_show_in_reports_and_go_with_their_report() {
+    let r = rig("reports").await;
+    let f = r.make(json!({"name": "keep", "format": "txt", "content": "x"})).await;
+    let (_, arts) = r.call("GET", "/api/ai/projects/11/artifacts", None).await;
+    let a = arts["artifacts"].as_array().unwrap().iter().find(|a| a["kind"] == "file").unwrap().clone();
+    assert_eq!(a["file"]["id"], f["id"]);
+    assert_eq!(a["file"]["download_url"], f["download_url"]);
+    let (_, listed) = r.call("GET", "/api/ai/projects/11/files", None).await;
+    assert_eq!(listed["files"].as_array().unwrap().len(), 1);
+    let (s, _) = r.call("POST", &format!("/api/ai/projects/11/artifacts/{}/delete", a["id"]), None).await;
+    assert_eq!(s, StatusCode::OK);
+    let (s, _, _) = r.raw(&r.t.gm, "GET", f["download_url"].as_str().unwrap(), None).await;
+    assert_eq!(s, StatusCode::NOT_FOUND);
+    // deleting the file takes the report
+    let g = r.make(json!({"name": "two", "format": "txt", "content": "y"})).await;
+    let (s, _) = r.call("POST", &format!("/api/ai/projects/11/files/{}/delete", g["id"]), None).await;
+    assert_eq!(s, StatusCode::OK);
+    let (_, arts) = r.call("GET", "/api/ai/projects/11/artifacts", None).await;
+    assert!(arts["artifacts"].as_array().unwrap().iter().all(|a| a["kind"] != "file"));
+}
+
+#[tokio::test]
+async fn only_the_gm_reaches_the_files_and_tools() {
+    let r = rig("gate").await;
+    let f = r.make(json!({"name": "secret", "format": "txt", "content": "the traitor is the mayor"})).await;
+    common::add_user(&r.t, 7, "p@example.test", "player");
+    let cookie = common::login(&r.t, "p@example.test", "pw-p@example.test").await;
+    assert!(!cookie.is_empty());
+    for (m, p, b) in [
+        ("GET", "/api/ai/projects/11/files".to_string(), None),
+        ("GET", f["download_url"].as_str().unwrap().to_string(), None),
+        ("GET", f["view_url"].as_str().unwrap().to_string(), None),
+        ("POST", "/api/ai/projects/11/files".to_string(), Some(json!({"name": "x", "format": "txt", "content": "x"}))),
+        ("POST", "/api/ai/projects/11/tools/run_script/run".to_string(), Some(json!({"code": "1+1"}))),
+        ("POST", "/api/ai/projects/11/tools/read_file/run".to_string(), Some(json!({"id": f["id"]}))),
+    ] {
+        let (s, _, body) = r.raw(&cookie, m, &p, b).await;
+        assert_eq!(s, StatusCode::FORBIDDEN, "{m} {p}");
+        assert!(!String::from_utf8_lossy(&body).contains("traitor"));
+    }
+    let (s, _, _) = r.raw("", "GET", f["download_url"].as_str().unwrap(), None).await;
+    assert_eq!(s, StatusCode::UNAUTHORIZED);
+    // the pages players can open never list the made files
+    let (_, _, page) = r.raw(&cookie, "GET", "/api/ai/projects/11/artifacts", None).await;
+    assert!(!String::from_utf8_lossy(&page).contains("secret.txt"));
+}
+
+#[tokio::test]
+async fn size_and_count_limits_refuse_cleanly() {
+    let r = rig("limits").await;
+    let (s, v) = r.call("POST", "/api/ai/projects/11/files", Some(json!({"name": "big", "format": "txt", "content": "x".repeat(1_600_000)}))).await;
+    assert_eq!(s, StatusCode::BAD_REQUEST, "{v}");
+    let db = rusqlite::Connection::open(&r.t.cfg.db_path).unwrap();
+    db.execute("INSERT INTO ai_made_files (world_id,project_id,name,format,mime,size,data,created_at) VALUES (1,11,'f.txt','txt','text/plain',209715000,x'00',0)", []).unwrap();
+    let (s, v) = r.call("POST", "/api/ai/projects/11/files", Some(json!({"name": "more", "format": "txt", "content": "y".repeat(5000)}))).await;
+    assert_eq!(s, StatusCode::BAD_REQUEST, "{v}");
+    assert!(v["detail"].as_str().unwrap().contains("already holds"));
+}
+
+#[tokio::test]
+async fn script_and_dice_tools_run_in_a_sandbox() {
+    let r = rig("script").await;
+    let (_, v) = r.call("POST", "/api/ai/projects/11/tools/run_script/run", Some(json!({"code": "let t = 0; for x in DATA.hp { t += x }; print(`sum ${t}`); t * 2", "data": {"hp": [3, 4, 5]}}))).await;
+    assert_eq!((v["ok"].clone(), v["output"].clone(), v["value"].clone()), (json!(true), json!("sum 12\n"), json!(24)), "{v}");
+    let (_, v) = r.call("POST", "/api/ai/projects/11/tools/run_script/run", Some(json!({"code": "loop {}"}))).await;
+    assert_eq!(v["ok"], json!(false));
+    assert!(v["error"].as_str().unwrap().contains("operations") || v["error"].as_str().unwrap().contains("longer"), "{v}");
+    let (_, v) = r.call("POST", "/api/ai/projects/11/tools/run_script/run", Some(json!({"code": "import \"x\" as y;"}))).await;
+    assert_eq!(v["ok"], json!(false));
+    let (_, a) = r.call("POST", "/api/ai/projects/11/tools/roll_dice/run", Some(json!({"notation": "3d6+2", "seed": 42, "times": 3, "target": 10}))).await;
+    let (_, b) = r.call("POST", "/api/ai/projects/11/tools/roll_dice/run", Some(json!({"notation": "3d6+2", "seed": 42, "times": 3, "target": 10}))).await;
+    assert_eq!(a, b);
+    assert_eq!(a["totals"].as_array().unwrap().len(), 3);
+    assert_eq!(a["chance_at_least_target"], json!(0.838)); // P(3d6 >= 8) = 181/216
+    let (_, tools) = r.call("GET", "/api/ai/projects/11/tools", None).await;
+    let names: Vec<&str> = tools["tools"].as_array().unwrap().iter().map(|t| t["name"].as_str().unwrap()).collect();
+    for n in ["create_file", "run_script", "roll_dice", "read_file", "list_artifacts"] { assert!(names.contains(&n), "{n}"); }
+}
+
+#[tokio::test]
+async fn files_can_be_read_back_and_revised() {
+    let r = rig("revise").await;
+    let a = r.make(json!({"name": "plan", "format": "md", "content": "v1"})).await;
+    let (_, read) = r.call("POST", "/api/ai/projects/11/tools/read_file/run", Some(json!({"name": "plan.md"}))).await;
+    assert_eq!(read["text"], "v1");
+    let b = r.make(json!({"name": "plan", "format": "md", "content": "v2", "replaces": a["id"]})).await;
+    assert_eq!(b["replaces"], a["id"]);
+    let (_, read) = r.call("POST", "/api/ai/projects/11/tools/read_file/run", Some(json!({"name": "plan.md"}))).await;
+    assert_eq!(read["text"], "v2", "a name finds the newest file");
+    let (_, all) = r.call("POST", "/api/ai/projects/11/tools/list_artifacts/run", Some(json!({}))).await;
+    assert_eq!(all["made_files"].as_array().unwrap().len(), 2);
+    let (_, none) = r.call("POST", "/api/ai/projects/11/tools/read_file/run", Some(json!({"id": 99999}))).await;
+    assert_eq!(none["ok"], json!(false));
+}
+
+/// A mock Studio that answers each model request with the next scripted reply.
+async fn mock(replies: Vec<String>) -> (String, Arc<Mutex<Vec<Value>>>) {
+    let queue = Arc::new(Mutex::new(std::collections::VecDeque::from(replies)));
+    let seen: Arc<Mutex<Vec<Value>>> = Arc::new(Mutex::new(vec![]));
+    let (q2, s2) = (queue.clone(), seen.clone());
+    let router = axum::Router::new().fallback(axum::routing::any(move |req: axum::extract::Request| {
+        let (q, s) = (q2.clone(), s2.clone());
+        async move {
+            if req.uri().path().ends_with("/models") {
+                return axum::response::Response::builder().header("content-type", "application/json").body(Body::from(json!({"data": [{"id": "test-model"}]}).to_string())).unwrap();
+            }
+            if req.uri().path() == "/api/inference/status" {
+                return axum::response::Response::builder().status(404).body(Body::empty()).unwrap();
+            }
+            let body = to_bytes(req.into_body(), 8 << 20).await.unwrap();
+            s.lock().unwrap().push(serde_json::from_slice(&body).unwrap_or(Value::Null));
+            let next = q.lock().unwrap().pop_front().unwrap_or_else(|| "{\"action\":\"finish\",\"args\":{\"answer\":\"(script ran out)\"}}".to_string());
+            axum::response::Response::builder().header("content-type", "application/json").body(Body::from(json!({"choices": [{"message": {"role": "assistant", "content": next}}]}).to_string())).unwrap()
+        }
+    }));
+    (common::mock_studio(router).await, seen)
+}
+
+#[tokio::test]
+async fn the_agent_computes_writes_and_reads_a_file_and_logs_every_step() {
+    let r = rig("agent").await;
+    let (url, seen) = mock(vec![
+        json!({"action": "run_script", "args": {"code": "print(6 * 7); 6 * 7"}}).to_string(),
+        json!({"action": "create_file", "args": {"name": "answer", "format": "pdf", "content": "# Answer\n\nIt is 42."}}).to_string(),
+        json!({"action": "list_artifacts", "args": {}}).to_string(),
+        json!({"action": "create_file", "args": {"name": "bad", "format": "nope", "content": "x"}}).to_string(),
+        json!({"action": "finish", "args": {"answer": "Made answer.pdf"}}).to_string(),
+    ]).await;
+    common::point_ai_at(&r.t, &url);
+    let (s, v) = r.call("POST", "/api/ai/projects/11/agent", Some(json!({"goal": "compute and write a pdf", "max_steps": 8}))).await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+    let jid = v["job_id"].as_i64().or_else(|| v["job"]["id"].as_i64()).expect("a job id");
+    let mut job = Value::Null;
+    for _ in 0..200 {
+        let (_, jobs) = r.call("GET", "/api/ai/projects/11/jobs", None).await;
+        if let Some(j) = jobs["jobs"].as_array().and_then(|a| a.iter().find(|j| j["id"] == jid)) {
+            if j["status"] != "running" { job = j.clone(); break; }
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    }
+    assert_eq!(job["status"], "completed", "{job}");
+    let log = job["result"]["log"].as_array().unwrap();
+    let script = log.iter().find(|l| l["action"] == "run_script").unwrap();
+    assert_eq!(script["script"]["output"], "42");
+    let made = log.iter().find(|l| l["action"] == "create_file" && l["file"].is_object()).unwrap();
+    assert_eq!(made["file"]["name"], "answer.pdf");
+    assert!(log.iter().any(|l| l["action"] == "create_file" && l["summary"].as_str().unwrap().starts_with("Refused")));
+    assert_eq!(job["result"]["files"].as_array().unwrap().len(), 1);
+    let (_, files) = r.call("GET", "/api/ai/projects/11/files", None).await;
+    let f = &files["files"][0];
+    assert_eq!(f["source"], "agent");
+    let (_, _, bytes) = r.raw(&r.t.gm, "GET", f["download_url"].as_str().unwrap(), None).await;
+    assert_eq!(lopdf::Document::load_mem(&bytes).unwrap().get_pages().len(), 1);
+    // the model was told about the tools and saw the script's result
+    let first = seen.lock().unwrap()[0].to_string();
+    assert!(first.contains("create_file") && first.contains("run_script"));
+    assert!(seen.lock().unwrap()[1].to_string().contains("42"));
+}

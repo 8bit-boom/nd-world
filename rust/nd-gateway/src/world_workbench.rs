@@ -18,6 +18,11 @@ use crate::direct_interactions as di;
 use crate::writes;
 
 mod agent;
+mod docs;
+mod files;
+mod pdfdoc;
+mod script;
+pub(crate) mod tools;
 mod media;
 mod rank;
 pub(crate) mod think;
@@ -57,6 +62,10 @@ enum Route {
     RegenerateMedia(i64, i64),
     AttachMedia(i64, i64),
     Tools(i64),
+    Files(i64),
+    FileCreate(i64),
+    FileGet(i64, i64, bool),
+    FileDelete(i64, i64),
     Refresh(i64),
     RunTool(i64, String),
     Plan(i64),
@@ -95,6 +104,11 @@ fn parse_route(method: &Method, path: &str) -> Option<Route> {
         ("GET", [pid, "tools"]) => Some(Route::Tools(num(pid)?)),
         ("POST", [pid, "refresh"]) => Some(Route::Refresh(num(pid)?)),
         ("POST", [pid, "tools", name, "run"]) => Some(Route::RunTool(num(pid)?, name.to_string())),
+        ("GET", [pid, "files"]) => Some(Route::Files(num(pid)?)),
+        ("POST", [pid, "files"]) => Some(Route::FileCreate(num(pid)?)),
+        ("GET", [pid, "files", fid, "download"]) => Some(Route::FileGet(num(pid)?, num(fid)?, false)),
+        ("GET", [pid, "files", fid, "view"]) => Some(Route::FileGet(num(pid)?, num(fid)?, true)),
+        ("POST", [pid, "files", fid, "delete"]) => Some(Route::FileDelete(num(pid)?, num(fid)?)),
         ("POST", [pid, "plan"]) => Some(Route::Plan(num(pid)?)),
         ("POST", [pid, "plan", "execute"]) => Some(Route::ExecutePlan(num(pid)?)),
         ("GET", [pid, "schedule"]) => Some(Route::Schedule(num(pid)?)),
@@ -1908,10 +1922,15 @@ fn evidence_page(db: &Connection, wid: i64, pid: i64, query: &str, limit: usize,
 }
 
 fn artifact_row(db: &Connection, wid: i64, pid: i64) -> Value {
-    let mut rows = Vec::new();
+    let mut rows: Vec<Value> = Vec::new();
     let mut st=match db.prepare("SELECT id,kind,title,body,citations_json,status,created_at,updated_at FROM ai_project_artifacts WHERE project_id=?1 AND world_id=?2 ORDER BY id DESC"){Ok(s)=>s,Err(_)=>return json!({"ok":true,"artifacts":rows})};
     let _=st.query_map(params![pid,wid],|r|Ok(json!({"id":r.get::<_,i64>(0)?,"kind":r.get::<_,String>(1)?,"title":r.get::<_,String>(2)?,"body":r.get::<_,String>(3)?,"citations":serde_json::from_str::<Value>(&r.get::<_,String>(4)?).unwrap_or(json!([])),"status":r.get::<_,String>(5)?,"created_at":r.get::<_,i64>(6)?,"updated_at":r.get::<_,i64>(7)?})))
         .and_then(|it|it.collect::<Result<Vec<_>,_>>()).map(|v|rows=v);
+    for row in rows.iter_mut() {
+        if row["kind"] == "file" {
+            row["file"] = files::for_artifact(db, pid, row["id"].as_i64().unwrap_or(0)).unwrap_or(Value::Null);
+        }
+    }
     json!({"ok":true,"artifacts":rows})
 }
 
@@ -1969,7 +1988,7 @@ pub async fn serve(cfg: Arc<Config>, req: Request<Body>) -> Option<Response<Body
     let headers = req.headers().clone();
     let route = parse_route(&method, uri.path())?;
     let body = if method == Method::POST {
-        match axum::body::to_bytes(req.into_body(), 64 * 1024).await {
+        match axum::body::to_bytes(req.into_body(), if matches!(route, Route::FileCreate(_) | Route::RunTool(..)) { 2 * 1024 * 1024 } else { 64 * 1024 }).await {
             Ok(b) => b,
             Err(_) => {
                 return Some(detail(
@@ -2221,7 +2240,11 @@ fn blocking(
                 .chars()
                 .take(128)
                 .collect::<String>();
-            let result = run_read_tool(&db, wid, pid, &name, &Value::Object(input.clone()));
+            let result = if tools::WORK_TOOLS.contains(&name.as_str()) {
+                tools::run(cfg, &db, wid, pid, &name, &Value::Object(input.clone()), "gm", 0)
+            } else {
+                run_read_tool(&db, wid, pid, &name, &Value::Object(input.clone()))
+            };
             reply(StatusCode::OK, &result)
         }
         Route::Tools(pid) => {
@@ -2230,7 +2253,7 @@ fn blocking(
             }
             reply(
                 StatusCode::OK,
-                &json!({"ok":true,"tools":[
+                &{ let mut tools_list: Vec<Value> = json!([
                     {"name":"search_entities","access":"read","world_scoped":true},
                     {"name":"get_entity","access":"read","world_scoped":true},
                     {"name":"search_facts","access":"read","world_scoped":true},
@@ -2245,7 +2268,7 @@ fn blocking(
                     {"name":"stage_session","access":"write_preview","world_scoped":true},
                     {"name":"stage_random_table","access":"write_preview","world_scoped":true},
                     {"name":"create_media_artifact","access":"write_preview","world_scoped":true}
-                ]}),
+                ]).as_array().cloned().unwrap_or_default(); tools_list.extend(tools::definitions()); json!({"ok":true,"tools":tools_list}) },
             )
         }
         Route::Retrieve(pid) => {
@@ -2270,11 +2293,39 @@ fn blocking(
             let label_base = input.get("label_base").and_then(Value::as_i64).unwrap_or(0).clamp(0, 10_000) as usize;
             reply(StatusCode::OK, &evidence_page(&db, wid, pid, &query, limit, budget, offset, label_base))
         }
+        Route::Files(pid) => {
+            if !project_exists(&db, wid, pid) {
+                return detail(StatusCode::NOT_FOUND, "No such project in this world");
+            }
+            reply(StatusCode::OK, &files::list(&db, wid, pid))
+        }
+        Route::FileCreate(pid) => {
+            if !project_exists(&db, wid, pid) {
+                return detail(StatusCode::NOT_FOUND, "No such project in this world");
+            }
+            match files::create_file(cfg, &db, wid, pid, &Value::Object(input.clone()), "gm", 0) {
+                Ok(f) => reply(StatusCode::OK, &json!({"ok": true, "file": f})),
+                Err(e) => detail(StatusCode::BAD_REQUEST, &e),
+            }
+        }
+        Route::FileGet(pid, fid, inline) => {
+            if !project_exists(&db, wid, pid) {
+                return detail(StatusCode::NOT_FOUND, "No such project in this world");
+            }
+            files::serve(&db, wid, pid, fid, inline)
+        }
+        Route::FileDelete(pid, fid) => {
+            if !project_exists(&db, wid, pid) {
+                return detail(StatusCode::NOT_FOUND, "No such project in this world");
+            }
+            files::delete(&db, wid, pid, fid)
+        }
         Route::DeleteArtifact(pid, aid) => {
             if !project_exists(&db, wid, pid) {
                 return detail(StatusCode::NOT_FOUND, "No such project in this world");
             }
-            // a report only: staged changes it mentions are separate rows and stay
+            // a report only: staged changes it mentions are separate rows and stay; a `file` report takes its file with it
+            files::delete_for_artifact(&db, pid, aid);
             let n = db.execute("DELETE FROM ai_project_artifacts WHERE id=?1 AND project_id=?2 AND world_id=?3", params![aid, pid, wid]).unwrap_or(0);
             if n == 0 {
                 return detail(StatusCode::NOT_FOUND, "No such report in this project");

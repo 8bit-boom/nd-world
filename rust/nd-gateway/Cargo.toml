@@ -54,6 +54,10 @@ toml = "0.8"
 # picture processing (crate::imaging): decoders, the AVIF encoder (pure Rust; no nasm in the image build) and libwebp for lossy WebP
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif", "webp", "avif", "bmp", "tiff"] }
 roxmltree = "0.20"   # the SVG allow-list of the prop library (props.rs)
+# Workbench tools (world_workbench/files.rs, script.rs): rhai = the sandboxed script engine; pulldown-cmark = Markdown for the pdf/docx/html files; ttf-parser = glyph widths and the font subset for the pdf
+rhai = { version = "1", default-features = false, features = ["std", "no_module", "no_time", "serde"] }
+pulldown-cmark = { version = "0.12", default-features = false, features = ["html"] }
+ttf-parser = { version = "0.25", default-features = false, features = ["std", "glyph-names"] }
 webp = { version = "0.3", default-features = false }
 
 [dev-dependencies]

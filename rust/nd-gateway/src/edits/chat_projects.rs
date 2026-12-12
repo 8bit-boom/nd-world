@@ -81,7 +81,7 @@ pub(super) fn ai_chat_project_delete(c: &mut Ctx, id: &str) -> Option<Response<B
     // its attached files are only the project's: they go with it
     c.db.execute("DELETE FROM ai_project_files WHERE project_id = ?1", rusqlite::params![id]).ok()?;
     // what the World Workbench kept for it (sources, drafts, reports, jobs, chats ...); a table that was never made is simply not there
-    for table in ["ai_project_sources", "ai_project_source_chunks", "ai_project_artifacts", "ai_project_changes", "ai_project_jobs", "ai_project_media", "ai_project_schedules", "ai_project_chats"] {
+    for table in ["ai_project_sources", "ai_project_source_chunks", "ai_project_artifacts", "ai_made_files", "ai_project_changes", "ai_project_jobs", "ai_project_media", "ai_project_schedules", "ai_project_chats"] {
         let _ = c.db.execute(&format!("DELETE FROM {table} WHERE project_id = ?1"), rusqlite::params![id]);
     }
     json_response(&json!({"ok": true}))

@@ -677,7 +677,7 @@ pub(super) fn npc_speak_plan(cfg: &Config, db: &rusqlite::Connection, p: &crate:
     let f = |k: &str| npc.get(k).and_then(|v| v.as_str()).unwrap_or("").to_string();
     let clean = |t: &str| nd_perm::gmonly::strip_gm_only(t, None, nd_render::now_minute()).map(|t| crate::edits::py_strip_pub(&t));
     let kind = { let k = f("kind"); let k = if k.is_empty() { "character".to_string() } else { k };
-        let mut c = k.chars(); c.next().map(|h| h.to_uppercase().collect::<String>() + &c.as_str().to_lowercase()).unwrap_or_default() };
+        let mut c = k.chars(); c.next().map(|h| h.to_uppercase().collect::<String>() + c.as_str().to_lowercase().as_str()).unwrap_or_default() };
     let mut lines = vec![format!("{kind}: {}", f("name"))];
     if !f("subtype").is_empty() { lines.push(format!("Subtype: {}", f("subtype"))); }
     if !f("tags").is_empty() { lines.push(format!("Tags: {}", f("tags"))); }

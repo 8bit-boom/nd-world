@@ -81,13 +81,16 @@ fn agent_system(max_steps: i64) -> String {
          Read tools (they only look things up): search_entities {{query}}, get_entity {{entity_id}}, search_facts {{query}}, list_quests {{query}}, get_rules {{}}, list_sessions {{query}}, search_project_sources {{query}}.\n\
          \"stage\" proposes a change for the GM to review; it never changes the world. args: {{kind: entity|quest|fact|rule|session|random_table, action: create|update, title, ref (the id when updating), payload: {{...the new row's fields...}}}}.\n\
          \"finish\" ends the job: args {{answer}} — your findings or what you staged, citing evidence as [S1]/[E12] labels shown in the observations. Say plainly what is unknown; never invent canon the observations do not show.\n\
-         Look things up before staging, stage only what the goal asks for, and finish before you run out of steps."
+         {}\n\
+         Look things up before staging, stage only what the goal asks for, and finish before you run out of steps.",
+        super::tools::AGENT_TEXT
     )
 }
 
 /// `reasoning` comes first: a model that does not think on its own writes its working there before it picks the action.
 fn agent_schema() -> Value {
     let mut names: Vec<&str> = READ_TOOLS.to_vec();
+    names.extend(super::tools::WORK_TOOLS);
     names.extend(["stage", "finish"]);
     json!({"type":"object","properties":{"reasoning":{"type":"string"},"action":{"type":"string","enum":names},"args":{"type":"object"},"note":{"type":"string"}},"required":["action"]})
 }
@@ -137,6 +140,7 @@ fn relabel_sources(result: &mut Value, source_labels: &mut Vec<String>, labels: 
 async fn run_agent(cfg: Config, wid: i64, pid: i64, jid: i64, goal: String, max_steps: i64, lang: String, think: super::Think) {
     let mut log: Vec<Value> = Vec::new();
     let mut staged: Vec<i64> = Vec::new();
+    let mut made: Vec<Value> = Vec::new();
     let mut labels = Labels::default();
     let mut source_labels: Vec<String> = Vec::new();
     let mut answer = String::new();
@@ -241,13 +245,27 @@ async fn run_agent(cfg: Config, wid: i64, pid: i64, jid: i64, goal: String, max_
             let text = nd_render::py_dumps_compact(&result);
             log.push(json!({"step":step,"action":action,"args":args,"summary":clean(&text,160)}));
             observation = clean(&text, OBSERVATION_CHARS);
+        } else if super::tools::WORK_TOOLS.contains(&action.as_str()) {
+            let Some(db) = writes::open(&cfg) else { return };
+            let result = super::tools::run(&cfg, &db, wid, pid, &action, &args, "agent", jid);
+            let mut entry = json!({"step":step,"action":action,"args":clean(&nd_render::py_dumps_compact(&args),300),"summary":super::tools::summarize(&action, &result)});
+            if action == "create_file" && result["ok"] == json!(true) {
+                made.push(result["file"].clone());
+                entry["file"] = result["file"].clone();
+            }
+            if action == "run_script" {
+                // the script and what it printed, for the collapsed block in the job log
+                entry["script"] = json!({"code": clean(args.get("code").and_then(Value::as_str).unwrap_or(""), 4000), "output": clean(result["output"].as_str().unwrap_or(""), 4000), "ok": result["ok"], "error": result["error"]});
+            }
+            log.push(entry);
+            observation = clean(&nd_render::py_dumps_compact(&result), OBSERVATION_CHARS);
         } else {
             log.push(json!({"step":step,"action":"refused","summary":format!("Unknown action \"{}\"", clean(&action,60))}));
-            observation = format!("\"{}\" is not a tool. Use one of: {}, stage, finish.", clean(&action, 60), READ_TOOLS.join(", "));
+            observation = format!("\"{}\" is not a tool. Use one of: {}, {}, stage, finish.", clean(&action, 60), READ_TOOLS.join(", "), super::tools::WORK_TOOLS.join(", "));
         }
         messages.push(json!({"role":"user","content":format!("Observation (step {step} of {max_steps}):\n{observation}")}));
         if let Some(db) = writes::open(&cfg) {
-            job_progress(&db, jid, &json!({"goal":clean(&goal,500),"done":step,"total":max_steps,"think":think.label(),"staged":staged,"applied":applied,"log":log}));
+            job_progress(&db, jid, &json!({"goal":clean(&goal,500),"done":step,"total":max_steps,"think":think.label(),"staged":staged,"applied":applied,"files":made,"log":log}));
         }
     }
 
@@ -271,9 +289,12 @@ async fn run_agent(cfg: Config, wid: i64, pid: i64, jid: i64, goal: String, max_
     if !pending.is_empty() {
         staged_note.push_str(&format!("\n\nStaged for your review (nothing is applied): {}", pending.iter().map(|id| format!("change #{id}")).collect::<Vec<_>>().join(", ")));
     }
+    if !made.is_empty() {
+        staged_note.push_str(&format!("\n\nFiles made (download them in Reports): {}", made.iter().map(|f| f["name"].as_str().unwrap_or("").to_string()).collect::<Vec<_>>().join(", ")));
+    }
     let body = format!("{answer}{staged_note}");
     let artifact = insert_artifact(&db, wid, pid, "agent_report", &format!("Agent: {}", clean(&goal, 80)), &body, &Value::Array(labels.cites.clone()));
-    let result = json!({"ok":true,"goal":clean(&goal,500),"done":steps_done,"total":max_steps,"think":think.label(),"finished":finished,"staged":staged,"applied":applied,"artifact_id":artifact,"citations":labels.cites,"log":log});
+    let result = json!({"ok":true,"goal":clean(&goal,500),"done":steps_done,"total":max_steps,"think":think.label(),"finished":finished,"staged":staged,"applied":applied,"files":made,"artifact_id":artifact,"citations":labels.cites,"log":log});
     job_finish(&db, jid, if finished { "completed" } else { "incomplete" }, &result, "");
 }
 

@@ -980,7 +980,7 @@ mod tests {
     #[test]
     fn ical_text() {
         assert_eq!(escape_text("a;b,c\\d\r\ne"), "a\\;b\\,c\\\\d\\ne");
-        let long = "SUMMARY:".to_string() + &"é".repeat(40);
+        let long = "SUMMARY:".to_string() + "é".repeat(40).as_str();
         let f = fold_line(&long);
         assert!(f.split("\r\n").all(|l| l.len() <= 75));
         assert_eq!(f.replace("\r\n ", ""), long);

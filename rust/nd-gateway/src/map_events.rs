@@ -1199,7 +1199,7 @@ say Guard: Back again? Make it quick.
 
     #[test]
     fn limits_hold() {
-        let long = "say ".to_string() + &"x".repeat(MAX_TEXT + 1);
+        let long = "say ".to_string() + "x".repeat(MAX_TEXT + 1).as_str();
         assert!(parse_script(&long).is_err());
         let many = (0..MAX_OPS + 1).map(|i| format!("set f{i}")).collect::<Vec<_>>().join("\n");
         assert!(parse_script(&many).unwrap_err().contains("steps"));

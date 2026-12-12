@@ -2638,7 +2638,7 @@ pub(crate) fn entity_markdown(db: &rusqlite::Connection, p: &crate::layout::Page
     let icon = icons.get(&kind).and_then(|v| v.as_str()).unwrap_or("").to_string();
     let cap = {
         let mut it = kind.chars();
-        it.next().map(|c| c.to_uppercase().collect::<String>() + &it.as_str().to_lowercase()).unwrap_or_default()
+        it.next().map(|c| c.to_uppercase().collect::<String>() + it.as_str().to_lowercase().as_str()).unwrap_or_default()
     };
     let mut label = nd_render::text::py_strip(&format!("{icon} {cap}")).to_string();
     match e.get("subtype") {

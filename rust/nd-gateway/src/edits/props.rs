@@ -481,7 +481,7 @@ pub(super) fn sm_recap_audio_upload(c: &mut Ctx, ids: &[i64]) -> Option<Response
     }
     let ext = py_suffix_lower(&filename)?;
     if !AUDIO_EXTS.contains(&ext.as_str()) {
-        return Some(crate::ai_more::detail(StatusCode::BAD_REQUEST, "Unsupported file type ".to_string() + &format!("{ext:?}") + " — allowed: .mp3, .oga, .ogg, .opus, .wav, .webm, .aac, .flac, .m4a"));
+        return Some(crate::ai_more::detail(StatusCode::BAD_REQUEST, "Unsupported file type ".to_string() + format!("{ext:?}").as_str() + " — allowed: .mp3, .oga, .ogg, .opus, .wav, .webm, .aac, .flac, .m4a"));
     }
     if (sm_clip_ids(&gs)?.len() + sm_items(&gs)?.len()) as i64 >= sm_limit(c)? {
         return Some(crate::ai_more::detail(StatusCode::BAD_REQUEST, "This session media panel is full"));

@@ -650,7 +650,7 @@ async fn suggest(b: &Backend, stt_model: &str, mut g: Gathered, style: &str, pre
         let mut tries = 0;
         let mut retry_note = String::new();
         loop {
-            let user = build_prompt(&sigs, &guidance, &g.world_name, &g.about, &g.entity, if entity_mode { &taken } else { &[] }) + &retry_note;
+            let user = build_prompt(&sigs, &guidance, &g.world_name, &g.about, &g.entity, if entity_mode { &taken } else { &[] }) + retry_note.as_str();
             let pics: Vec<&String> = sigs.iter().filter_map(|s| s.picture.as_ref()).collect();
             let content = if pics.is_empty() { json!(user) } else {
                 let mut parts = vec![json!({"type": "text", "text": user})];
