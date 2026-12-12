@@ -13,7 +13,7 @@ pub const MAX_FILE: usize = 8 * 1024 * 1024;
 pub const MAX_PROJECT: i64 = 200 * 1024 * 1024;
 pub const MAX_COUNT: i64 = 400;
 pub const MAX_CONTENT: usize = 1_500_000;
-pub const FORMATS: [&str; 9] = ["md", "txt", "csv", "json", "html", "pdf", "docx", "xlsx", "zip"];
+pub const FORMATS: [&str; 10] = ["md", "txt", "csv", "json", "html", "pdf", "docx", "xlsx", "zip", "svg"];
 
 pub fn ensure_table(db: &Connection) -> bool {
     db.execute_batch(
@@ -48,6 +48,7 @@ pub fn mime_of(format: &str) -> &'static str {
         "docx" => "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
         "xlsx" => "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
         "zip" => "application/zip",
+        "svg" => "image/svg+xml",
         _ => "application/octet-stream",
     }
 }
@@ -150,6 +151,7 @@ pub fn create_file(cfg: &Config, db: &Connection, wid: i64, pid: i64, spec: &Val
             }
             docs::to_xlsx(&s)
         }
+        "svg" => svg_bytes(spec, content)?,
         "json" => {
             let v = match spec.get("data") {
                 Some(d) if !d.is_null() => d.clone(),
@@ -191,6 +193,23 @@ pub fn create_file(cfg: &Config, db: &Connection, wid: i64, pid: i64, spec: &Val
     }
     mark_in_project(db, wid, pid, &mut f);
     Ok(f)
+}
+
+/// The bytes of an `svg` file: a chart spec (`chart` / `spec` / `data` as an object, or JSON text in `content`) drawn by [`super::chart`], or an SVG the model wrote,
+/// cleaned with the prop library's allow-list (no script, no event handler, no external reference, no embedded HTML).
+fn svg_bytes(spec: &Value, content: &str) -> Result<Vec<u8>, String> {
+    let given = ["chart", "spec", "data"].iter().find_map(|k| spec.get(*k).filter(|v| v.is_object()).cloned());
+    let t = content.trim_start();
+    if let Some(s) = given {
+        return super::chart::render_svg(&s).map(String::into_bytes);
+    }
+    if t.starts_with('{') {
+        return super::chart::render_svg(&super::chart::parse_spec(content)?).map(String::into_bytes);
+    }
+    if t.starts_with('<') {
+        return crate::props::sanitize_svg_text(content).map(String::into_bytes);
+    }
+    Err("An svg needs a chart spec (JSON: {\"type\":\"bar\",\"labels\":[...],\"series\":[{\"values\":[...]}]}) or SVG markup in \"content\"".into())
 }
 
 /// `add_to_project` (or `add_to_sources`, `use_as_source`): true / "true" / "yes" / "source" / 1.
@@ -330,7 +349,7 @@ fn drop_source(db: &Connection, wid: i64, pid: i64, fid: i64) {
 
 #[allow(clippy::too_many_arguments)]
 fn file_json(pid: i64, fid: i64, aid: i64, name: &str, format: &str, size: i64, replaces: i64, created: i64) -> Value {
-    let previewable = matches!(format, "pdf" | "html" | "txt" | "md" | "csv" | "json");
+    let previewable = matches!(format, "pdf" | "html" | "txt" | "md" | "csv" | "json" | "svg");
     json!({"id": fid, "artifact_id": aid, "name": name, "format": format, "mime": mime_of(format), "size": size, "replaces": replaces, "created_at": created,
         "download_url": format!("/api/ai/projects/{pid}/files/{fid}/download"),
         "view_url": if previewable { json!(format!("/api/ai/projects/{pid}/files/{fid}/view")) } else { Value::Null }})
@@ -383,7 +402,7 @@ pub fn serve(db: &Connection, wid: i64, pid: i64, fid: i64, inline: bool) -> Res
         |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?, r.get::<_, Vec<u8>>(3)?))).optional().ok().flatten() else {
         return detail(StatusCode::NOT_FOUND, "No such file in this project");
     };
-    let can_inline = inline && matches!(format.as_str(), "pdf" | "html" | "txt" | "md" | "csv" | "json");
+    let can_inline = inline && matches!(format.as_str(), "pdf" | "html" | "txt" | "md" | "csv" | "json" | "svg");
     // text shown inline is served as plain text so a browser never runs it
     let ctype = if can_inline && matches!(format.as_str(), "md" | "csv" | "json") { "text/plain; charset=utf-8".to_string() } else { mime };
     let enc: String = percent_encoding::utf8_percent_encode(&name, percent_encoding::NON_ALPHANUMERIC).to_string();
@@ -447,6 +466,13 @@ fn xlsx_text(bytes: &[u8]) -> Option<String> {
     Some(out)
 }
 
+/// What an svg says: its title, description and text, one per line (so `read_file` can show the model what a chart contained).
+fn svg_text(data: &[u8]) -> String {
+    let s = String::from_utf8_lossy(data);
+    let Ok(doc) = roxmltree::Document::parse(&s) else { return "(could not read the SVG)".into() };
+    doc.descendants().filter(|n| n.is_element() && matches!(n.tag_name().name(), "title" | "desc" | "text")).filter_map(|n| n.text().map(str::trim).filter(|t| !t.is_empty()).map(String::from)).collect::<Vec<_>>().join("\n")
+}
+
 pub fn text_of(name: &str, format: &str, data: &[u8]) -> String {
     match format {
         "xlsx" => xlsx_text(data).unwrap_or_else(|| "(could not read the spreadsheet)".into()),
@@ -456,6 +482,7 @@ pub fn text_of(name: &str, format: &str, data: &[u8]) -> String {
         }
         "pdf" | "docx" => crate::project_files::extract(name, data).unwrap_or_else(|e| e),
         "html" => crate::project_files::html_to_text(&String::from_utf8_lossy(data)),
+        "svg" => svg_text(data),
         _ => String::from_utf8_lossy(data).to_string(),
     }
 }

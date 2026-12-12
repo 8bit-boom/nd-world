@@ -141,7 +141,7 @@ a.wb-cite[href]:hover{background:var(--bg3)}
 .wb-msg-body li>ul,.wb-msg-body li>ol{margin:.15rem 0 .15rem 1.1rem}
 .wb-tbl,.wb-chart{margin:.55rem 0;border:1px solid var(--border);border-radius:8px;background:var(--bg2);max-width:100%;overflow:hidden}
 .wb-viz-bar{display:flex;align-items:center;flex-wrap:wrap;gap:.25rem;padding:.2rem .4rem;border-bottom:1px solid var(--border);background:var(--bg3);font-size:.74rem;color:var(--text-dim)}
-.wb-viz-cap{flex:1 1 auto;min-width:5rem;text-transform:capitalize}
+.wb-viz-cap{flex:1 1 auto;min-width:5rem}.wb-viz-cap::first-letter{text-transform:uppercase}
 .wb-viz-btn,.wb-viz-menu>summary{display:inline-flex;align-items:center;justify-content:center;min-width:1.9rem;min-height:1.9rem;padding:0 .4rem;border:1px solid transparent;border-radius:5px;background:none;color:var(--text-dim);cursor:pointer;font:inherit;font-size:.74rem;list-style:none}
 .wb-viz-menu>summary::-webkit-details-marker{display:none}
 .wb-viz-btn:hover,.wb-viz-menu>summary:hover,.wb-viz-menu[open]>summary{color:var(--text);border-color:var(--border);background:var(--bg2)}
@@ -180,5 +180,5 @@ a.wb-cite[href]:hover{background:var(--bg3)}
 .wb-viz-full.wb-chart-body .wb-chart-svg{max-height:80vh}
 .wb-viz-full table{width:max-content;min-width:100%;font-size:.95rem}
 .wb-chart-gen{margin:0}
-@media (max-width:760px){.wb-viz-cap{flex-basis:100%}.wb-tbl th,.wb-tbl td{padding:.35rem .5rem;min-width:3.5rem}}
+@media (max-width:760px){.wb-tbl th,.wb-tbl td{padding:.35rem .5rem;min-width:3.5rem}}
 .wb-viz-shell{border:0;overflow:auto;max-height:80vh;background:none}

@@ -34,6 +34,7 @@ None of them changes world data. World changes stay the staged-changes flow (dra
 | `csv` | `rows` (array of arrays) or `content` (CSV text) | a text cell starting with `=`, `+`, `-`, `@` gets a leading `'` so a spreadsheet does not run it |
 | `xlsx` | `sheets: [{name, rows, header?}]`, or `rows` / CSV `content` | header row bold and frozen, column widths from the content, numbers and booleans typed, text always literal. A formula is the object `{"f": "B2*2"}` and only when it passes a safe list (no `HYPERLINK`, `WEBSERVICE`, `INDIRECT`, other-sheet references ...); others become the text "(formula not allowed)" |
 | `json` | `data` or `content` (must parse) | pretty-printed |
+| `svg` | `chart` / `spec` / `data` (object) or `content` = chart spec JSON; or `content` = SVG markup | a spec is drawn by `chart.rs` (light theme, white background, 640 wide). SVG markup goes through the prop library's allow-list (no script, event handler, external reference or embedded HTML; refused with the reason, not rewritten). Served as `image/svg+xml` with `nosniff` and the sandbox CSP; GM only |
 | `zip` | `include: [ids or names of earlier files]`, `entries: [{name, content}]` | names are flattened (no folders), duplicates get `-2` |
 
 `replaces: <file id>` marks a revision: the new file is added (the old one stays, nothing is overwritten) and records which it replaces. `read_file {name}` finds the newest file of that name.
@@ -63,6 +64,18 @@ A made file can become one of the project's sources (kind `made_file`, ref = the
 * **Policy:** the `world_only` source policy leaves project files out, so adding is refused (409) and an existing made-file source is not searched under it. `explicit_sources` and `project_files_only` keep it (an added file is an explicit choice).
 * **A refusal never loses the file:** the file is stored first; if the source cannot be added the result carries `source_error` (shown on the chip, and as a line in the chat answer) and `in_project: false`.
 * GM only, like the files; a copied project does not copy made-file sources (the files stay with the original).
+
+## Tables and charts in answers
+
+The Chat renders with `static/js/workbench-markdown.js` (pure; saved chats, the turn-polling view and streaming all go through it, so a half-written table or chart block is drawn as far as it goes, and a half-written chart shows "Drawing the chart…" instead of an error). Everything is escaped (no raw HTML, no images); links are http(s), mailto or on this site.
+
+* **Tables** (GFM): delimiter row with `:---:`/`---:`, escaped `\|`, no leading/trailing pipes, no blank line before the table, a table right after a paragraph line, tables inside lists and quotes; bold, italic, code, strikethrough, citations (`[S5]`) and `<br>` in cells. A row without a pipe ends the table. Toolbar: Copy (Markdown or TSV), Download CSV (formula-looking cells get a leading `'`), **Chart this** (first column = labels, every mostly-numeric column = a series; a type menu), Expand. Up to 1000 rows and 40 columns are drawn.
+* **Charts**: a ```` ```chart ```` block with one JSON object:
+  `{"type":"bar|line|area|pie|donut|scatter", "title":"", "x":{"label":"","values":[...]} | "labels":[...], "y":{"label":""}, "series":[{"name":"","values":[...]}], "stacked":false, "horizontal":false, "unit":""}`.
+  Scatter: `x.values` numeric and each series' `values` the y numbers, or `series[].points: [[x,y],...]`. Pie/donut: `labels` + the first series. Numbers may be strings (`"1,200"`, `"45%"`); anything else is a gap. Limits: 200 labels, 12 series, 1000 marks, 1500 scatter points, 12 pie slices (the rest become "Other"). A bad spec shows a readable box with the reason, never an exception. SVG only (viewBox, so it scales; `<title>` tooltips; role/title/desc for screen readers; theme from CSS variables). Toolbar: Download SVG, PNG (canvas, 2x, white background), Copy image (where `ClipboardItem` exists), Expand, **Save to files** (POSTs the spec to `.../files` as `svg`, so the Rust renderer draws the file and it appears in Reports).
+* **From a script**: a `run_script` can compute and print the spec: `print(to_json(#{"type": "bar", labels: ["a","b"], series: [#{name: "n", values: [1, 2 * 3]}]}))` (quote `"type"`, a Rhai keyword). When an `nd-output` block is exactly such a spec, the page folds the output as before and draws the chart under it.
+* **Teaching the model**: `tools::CHAT_TEXT` explains tables, the chart spec, "chart only numbers from the evidence, the GM or script output" and `nd-file svg`; `AGENT_TEXT` lists `svg` / `chart`.
+* Code: `workbench-chart.js` (spec check + SVG), `workbench-markdown.js`, `workbench-viz.js` (the buttons), styles in `workbench.css`; Rust `world_workbench/chart.rs`. Tests: `tests/workbench_markdown.js`, `workbench_chart.js`, `world_workbench_tools.rs` (svg cases). The AI Chat page (`ai-chat-core.js`) keeps its own small renderer without tables.
 
 ## Chat: the script feedback loop
 

@@ -196,7 +196,15 @@
     }
     const WF = root.wbFiles;
     const f = WF && WF.fence(info, text);
-    if (f) return f;
+    if (f) {
+      // a script that printed a chart spec: the output stays folded and the chart is drawn below it
+      const C = CH();
+      if (kind === "nd-output" && C && /^\s*\{[\s\S]*"series"/.test(text)) {
+        const p = C.parseJson(text);
+        if (p.ok && p.value && typeof p.value === "object" && C.normalize(p.value).ok) return f + renderChart(text, true, ctx);
+      }
+      return f;
+    }
     const lang = /^[\w+#.-]{1,20}$/.test(kind) ? ' class="language-' + kind + '"' : "";
     return "<pre><code" + lang + ">" + esc(text) + "</code></pre>";
   }

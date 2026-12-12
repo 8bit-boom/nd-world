@@ -119,3 +119,11 @@ test('everything from the old renderer still works: file chips and script folds'
   const h = md('Done.\n[[file:3|a.pdf|pdf|2048]]\n```nd-script\nprint(1)\n```\n```nd-output\n1\n```', [], { pid: 5 });
   assert.ok(h.includes('class="wb-file"') && h.includes('/files/3/download') && h.includes('<summary>Script</summary>') && h.includes('<summary>Script output</summary>'), h);
 });
+
+test('a script that prints a chart spec gets the chart drawn below its folded output', () => {
+  globalThis.wbFiles = require('../../../static/js/workbench-files.js');
+  const spec = '{"type":"bar","labels":["a","b"],"series":[{"name":"s","values":[1,2]}]}';
+  const h = md('```nd-script\nprint(1)\n```\n```nd-output\n' + spec + '\n```', [], { pid: 3 });
+  assert.ok(h.includes('<summary>Script output</summary>') && h.includes('<figure class="wb-chart"'), h);
+  assert.ok(!md('```nd-output\n{"a": 1}\n```').includes('<figure'), 'other JSON output is just output');
+});

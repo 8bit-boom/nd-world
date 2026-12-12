@@ -19,6 +19,7 @@ use crate::writes;
 
 mod agent;
 mod docs;
+mod chart;
 mod files;
 mod pdfdoc;
 mod script;

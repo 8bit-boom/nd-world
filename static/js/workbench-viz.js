@@ -74,11 +74,10 @@
     });
   }
   async function save(fig, pid) {
-    const svg = standaloneSvg(fig);
-    if (!svg) return "Chart too large to save";
-    const spec = jparse(fig.getAttribute("data-spec") || "") || {};
+    const spec = jparse(fig.getAttribute("data-spec") || "");
+    if (!spec) return "Chart too large to save";
     const title = spec.title || "Chart";
-    const r = await fetch("/api/ai/projects/" + Number(pid) + "/files", { method: "POST", credentials: "same-origin", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ name: fname(title, "svg"), format: "svg", title, content: svg }) });
+    const r = await fetch("/api/ai/projects/" + Number(pid) + "/files", { method: "POST", credentials: "same-origin", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ name: fname(title, "svg"), format: "svg", title, content: JSON.stringify(spec) }) });
     const j = await r.json().catch(() => ({}));
     if (!r.ok) return "Not saved: " + String(j.detail || r.status).slice(0, 60);
     if (typeof root.loadProjectReports === "function") { try { root.loadProjectReports(Number(pid)); } catch (e) { /* the Reports tab refreshes on its own */ } }

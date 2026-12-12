@@ -12,7 +12,7 @@ test('every type draws, with a title, description and tooltips', () => {
     assert.ok(r.ok, type + ': ' + r.error);
     wellFormed(r.svg);
     assert.ok(r.svg.includes('role="img"') && r.svg.includes('<title id=') && r.svg.includes('<desc id=') && r.svg.includes('<title>'), type);
-    assert.ok(r.svg.includes('viewBox="0 0 640 '), 'responsive: a viewBox, no fixed width on the page');
+    assert.ok(r.svg.includes('viewBox="0 0 520 '), 'responsive: a viewBox, no fixed width on the page');
     assert.ok(!/ width="640"/.test(r.svg));
   }
 });
@@ -28,7 +28,7 @@ test('bar: grouped, stacked, horizontal', () => {
 
 test('theme: classes for the page, concrete colours for a standalone file', () => {
   const page = C.render(Object.assign({ type: 'bar' }, base)).svg, file = C.render(Object.assign({ type: 'bar' }, base), { standalone: true }).svg, dark = C.render(Object.assign({ type: 'bar' }, base), { standalone: true, dark: true }).svg;
-  assert.ok(page.includes('wb-ch-s0') && !page.includes('fill="#2563eb"') && !page.includes('<rect x="0" y="0" width="640"'));
+  assert.ok(page.includes('wb-ch-s0') && !page.includes('fill="#2563eb"') && !page.includes('<rect x="0" y="0" width="520"'));
   assert.ok(file.includes('fill="#2563eb"') && file.includes('<rect x="0" y="0" width="640"') && file.includes(' width="640"'));
   assert.ok(dark.includes('#12181f'));
 });
@@ -49,10 +49,10 @@ test('missing data: NaN, text, null, strings with units, all empty', () => {
 test('huge data is capped', () => {
   const n = 50000, vals = Array.from({ length: n }, (_, i) => i);
   const r = C.render({ type: 'line', labels: vals, series: Array.from({ length: 30 }, (_, i) => ({ name: 's' + i, values: vals })) });
-  assert.ok(r.ok && r.chart.labels.length === 200 && r.chart.series.length === 12 && r.notes.length >= 1, r.notes.join('|'));
+  assert.ok(r.ok && r.chart.labels.length === 83 && r.chart.series.length === 12 && r.notes.length >= 1, r.notes.join('|'));
   assert.ok(r.svg.length < 400000, 'size ' + r.svg.length);
   const s = C.render({ type: 'scatter', series: [{ values: vals.map((v) => [v, v * 2]) }] });
-  assert.ok(s.ok && s.chart.series[0].pts.length === 2000); wellFormed(s.svg);
+  assert.ok(s.ok && s.chart.series[0].pts.length === 1500); wellFormed(s.svg);
   const p = C.render({ type: 'pie', labels: vals.slice(0, 100), series: [{ values: vals.slice(0, 100).map((v) => v + 1) }] });
   assert.ok(p.ok); assert.ok(p.svg.includes('Other'));
   assert.ok(C.render({ type: 'bar', title: 'x'.repeat(5000), labels: ['y'.repeat(5000)], series: [{ name: 'z'.repeat(5000), values: [1] }] }).svg.length < 6000);

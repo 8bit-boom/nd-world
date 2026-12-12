@@ -149,7 +149,7 @@
     const world = (typeof WB_WORLD !== "undefined" && WB_WORLD) || "the campaign world";
     let s = "You are the World Workbench assistant for the game master of " + world + ", a tabletop role-playing campaign. Answer from the EVIDENCE passages below and from what the GM tells you in the conversation. " +
       "Cite the passages you use as [S1], [S2] (their numbers). If the evidence does not cover something, say so plainly and do not invent canon. " +
-      "Everything here is GM-side material: if the GM asks for something for the players, keep hidden information out of it. Be concise and practical; use short paragraphs or lists.";
+      "Everything here is GM-side material: if the GM asks for something for the players, keep hidden information out of it. Be concise and practical; use short paragraphs, lists, or a Markdown table when comparing things.";
     const brief = [["Role", ins.role], ["Goal", ins.goal], ["Scope", ins.scope], ["Style", ins.style]].filter((x) => x[1]).map((x) => x[0] + ": " + x[1]).join("\n");
     if (brief) s += "\n\nProject brief:\n" + brief;
     if (p.notes) s += "\n\nProject notes:\n" + String(p.notes).slice(0, 1500);

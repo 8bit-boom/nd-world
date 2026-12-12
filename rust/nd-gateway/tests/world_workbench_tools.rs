@@ -544,3 +544,76 @@ async fn a_backup_without_made_files_has_no_made_files_folder() {
     let z = zip::ZipArchive::new(std::io::Cursor::new(body)).unwrap();
     assert!(!z.file_names().any(|n| n.starts_with("made-files/")));
 }
+
+// ── svg: charts as files ──────────────────────────────────────────────────────────────────────────────────────────
+
+#[tokio::test]
+async fn a_chart_spec_becomes_an_svg_file_served_with_safe_headers() {
+    let r = rig("svgchart").await;
+    let spec = json!({"type": "bar", "title": "Goblins <b>per</b> camp", "x": {"label": "Camp", "values": ["North", "East", "<script>x</script>"]}, "series": [{"name": "Count", "values": [12, 7, 3]}, {"name": "Seen", "values": [5, 6, "n/a"]}], "unit": "gp"});
+    let f = r.make(json!({"name": "Goblins", "format": "svg", "content": spec.to_string()})).await;
+    assert_eq!((f["format"].as_str(), f["name"].as_str(), f["mime"].as_str()), (Some("svg"), Some("Goblins.svg"), Some("image/svg+xml")));
+    let bytes = r.download(&f).await;
+    let svg = String::from_utf8(bytes).unwrap();
+    assert!(svg.starts_with("<svg ") && svg.ends_with("</svg>"));
+    assert!(roxmltree::Document::parse(&svg).is_ok(), "well-formed XML");
+    for bad in ["<script", "<b>", "javascript:", "onload", "foreignObject", "NaN"] { assert!(!svg.contains(bad), "{bad} in the svg"); }
+    assert!(svg.contains("Goblins &lt;b&gt;per&lt;/b&gt; camp") && svg.contains("North: 12 gp"));
+    // the same file by the tool route, from an object in `chart`, and a pie
+    let (s, v) = r.call("POST", "/api/ai/projects/11/tools/create_file/run", Some(json!({"name": "pie", "format": "svg", "chart": {"type": "donut", "labels": ["a", "b"], "series": [{"values": [1, 3]}]}}))).await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+    assert_eq!(v["ok"], json!(true), "{v}");
+    // read back as text: what the chart says
+    let (_, read) = r.call("POST", "/api/ai/projects/11/tools/read_file/run", Some(json!({"name": "Goblins.svg"}))).await;
+    assert!(read["text"].as_str().unwrap().contains("Count: North 12"), "{read}");
+    // inline view: sandboxed, nosniff, an image type, never a script
+    let (s, h, _) = r.raw(&r.t.gm, "GET", f["view_url"].as_str().unwrap(), None).await;
+    assert_eq!(s, StatusCode::OK);
+    assert_eq!(h.get(header::CONTENT_TYPE).unwrap(), "image/svg+xml");
+    assert_eq!(h.get("x-content-type-options").unwrap(), "nosniff");
+    let csp = h.get("content-security-policy").unwrap().to_str().unwrap();
+    assert!(csp.contains("default-src 'none'") && csp.contains("sandbox") && !csp.contains("script-src"), "{csp}");
+    assert_eq!(h.get(header::CACHE_CONTROL).unwrap(), "private, no-store");
+}
+
+#[tokio::test]
+async fn a_bad_chart_or_an_unsafe_svg_is_refused_and_a_clean_one_is_kept() {
+    let r = rig("svgbad").await;
+    for (content, why) in [
+        ("{\"type\":\"wat\",\"series\":[{\"values\":[1]}]}".to_string(), "Unknown chart type"),
+        ("{\"type\":\"bar\",\"series\":[]}".to_string(), "no series"),
+        ("not a chart".to_string(), "needs a chart spec"),
+        ("<svg viewBox=\"0 0 10 10\"><script>alert(1)</script></svg>".to_string(), "not allowed"),
+        ("<svg viewBox=\"0 0 10 10\" onload=\"alert(1)\"><rect width=\"5\" height=\"5\"/></svg>".to_string(), "not allowed"),
+        ("<svg viewBox=\"0 0 10 10\"><foreignObject><div>x</div></foreignObject></svg>".to_string(), "not allowed"),
+        ("<svg viewBox=\"0 0 10 10\"><a href=\"javascript:alert(1)\"><rect width=\"5\" height=\"5\"/></a></svg>".to_string(), "not allowed"),
+        ("<svg viewBox=\"0 0 10 10\"><image href=\"https://evil.example/x.png\"/></svg>".to_string(), "not allowed"),
+        ("<!DOCTYPE svg [<!ENTITY x SYSTEM \"file:///etc/passwd\">]><svg viewBox=\"0 0 10 10\"><text>&x;</text></svg>".to_string(), "entities"),
+    ] {
+        let (s, v) = r.call("POST", "/api/ai/projects/11/files", Some(json!({"name": "x", "format": "svg", "content": content}))).await;
+        assert_eq!(s, StatusCode::BAD_REQUEST, "{content}");
+        assert!(v["detail"].as_str().unwrap().contains(why), "{content} -> {v}");
+    }
+    let f = r.make(json!({"name": "mark", "format": "svg", "content": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 10 10\"><rect x=\"1\" y=\"1\" width=\"5\" height=\"5\" fill=\"#2563eb\"/></svg>"})).await;
+    let svg = String::from_utf8(r.download(&f).await).unwrap();
+    assert!(svg.contains("<rect") && !svg.contains("<script"));
+    // too many numbers are capped, not refused
+    let vals: Vec<i64> = (0..20_000).collect();
+    let big = r.make(json!({"name": "big", "format": "svg", "chart": {"type": "line", "labels": vals, "series": [{"name": "s", "values": vals}]}})).await;
+    assert!(big["size"].as_i64().unwrap() < 400_000);
+}
+
+#[tokio::test]
+async fn svg_files_are_gm_only() {
+    let r = rig("svggate").await;
+    let f = r.make(json!({"name": "c", "format": "svg", "chart": {"type": "pie", "title": "Secret hoard", "labels": ["a", "b"], "series": [{"values": [1, 2]}]}})).await;
+    common::add_user(&r.t, 7, "p@example.test", "player");
+    let cookie = common::login(&r.t, "p@example.test", "pw-p@example.test").await;
+    for p in [f["download_url"].as_str().unwrap(), f["view_url"].as_str().unwrap()] {
+        let (s, _, body) = r.raw(&cookie, "GET", p, None).await;
+        assert_eq!(s, StatusCode::FORBIDDEN);
+        assert!(!String::from_utf8_lossy(&body).contains("Secret hoard"));
+    }
+    let (s, _, _) = r.raw(&cookie, "POST", "/api/ai/projects/11/files", Some(json!({"name": "x", "format": "svg", "chart": {"type": "bar", "series": [{"values": [1]}]}}))).await;
+    assert_eq!(s, StatusCode::FORBIDDEN);
+}

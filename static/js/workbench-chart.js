@@ -6,7 +6,7 @@
 //        "series":[{"name":"","values":[...]}], "stacked":false, "horizontal":false, "unit":""}
 // scatter: x.values are numbers and each series' values are the y numbers (or series[].points [[x,y],...]). pie/donut: labels + the first series.
 (function (root) {
-  const LIMITS = { labels: 200, series: 12, points: 2000, slices: 12, text: 120, label: 40 };
+  const LIMITS = { labels: 200, series: 12, points: 1500, marks: 1000, slices: 12, text: 120, label: 40 };
   const TYPES = ["bar", "line", "area", "pie", "donut", "scatter"];
   const THEME = { text: "#1f2933", dim: "#52606d", grid: "#dde2e7", axis: "#8896a5", bg: "#ffffff", pal: ["#2563eb", "#e8590c", "#2f9e44", "#9c36b5", "#d6336c", "#0c8599", "#d98e04", "#5c7cfa", "#74b816", "#c92a2a", "#495057", "#087f5b"] };
 
@@ -100,8 +100,8 @@
       const vals = seriesValues(rs);
       if (!Array.isArray(vals)) return { ok: false, error: 'Series "' + name + '" needs "values": an array of numbers' };
       if (scatter) {
-        const pts = [];
-        for (let i = 0; i < vals.length && pts.length < LIMITS.points; i++) {
+        const pts = [], room = LIMITS.points - series.reduce((a, q) => a + q.pts.length, 0);
+        for (let i = 0; i < vals.length && pts.length < room; i++) {
           const v = vals[i];
           let x = null, y = null;
           if (Array.isArray(v)) { x = num(v[0]); y = num(v[1]); }
@@ -110,7 +110,7 @@
           else { x = i + 1; y = num(v); }
           if (x != null && y != null) pts.push({ x, y });
         }
-        if (vals.length > LIMITS.points) notes.push("Showing the first " + LIMITS.points + " points");
+        if (vals.length > pts.length) notes.push("Showing the first " + LIMITS.points + " points");
         series.push({ name, pts });
       } else {
         const values = vals.slice(0, LIMITS.labels).map((v) => (v && typeof v === "object" && !Array.isArray(v) && "value" in v) ? num(v.value) : num(v));
@@ -123,6 +123,8 @@
       const n = Math.max.apply(null, series.map((s) => s.values.length).concat([Array.isArray(labels) ? Math.min(labels.length, LIMITS.labels) : 0]));
       labs = Array.from({ length: n }, (_, i) => (Array.isArray(labels) && labels[i] != null && typeof labels[i] !== "object") ? clip(labels[i], LIMITS.label) : String(i + 1));
       series.forEach((s) => { while (s.values.length < n) s.values.push(null); });
+      const keep = Math.max(1, Math.floor(LIMITS.marks / series.length));
+      if (n > keep) { labs.length = keep; series.forEach((s) => { s.values.length = keep; }); notes.push("Showing the first " + keep + " of " + n + " values"); }
       if (!n) return { ok: false, error: "The chart has no values to draw" };
     }
     if (scatter ? !series.some((s) => s.pts.length) : !series.some((s) => s.values.some((v) => v != null))) return { ok: false, error: "The chart has no numeric values to draw (text and empty cells are skipped)" };
@@ -164,7 +166,7 @@
     const c = nz.chart, standalone = !!opts.standalone, dark = !!opts.dark;
     const T = dark ? { text: "#e4e7eb", dim: "#9aa5b1", grid: "#323f4b", axis: "#616e7c", bg: "#12181f", pal: THEME.pal } : THEME;
     const uid = "wbc" + (++counter);
-    const W = 640;
+    const W = opts.width || (standalone ? 640 : 520);
     // attribute helpers: a class always (the page's CSS themes it), concrete colours too when the SVG must stand alone
     const K = {
       text: (cls) => ' class="' + cls + '"' + (standalone ? ' fill="' + T.text + '"' : ""),
@@ -218,7 +220,7 @@
       if (vals.length > LIMITS.slices) { const rest = vals.slice(LIMITS.slices - 1).reduce((a, d) => a + d.v, 0); slices = vals.slice(0, LIMITS.slices - 1).concat([{ label: "Other", v: rest }]); }
       const total = slices.reduce((a, d) => a + d.v, 0);
       H = Math.max(300, top + 26 * slices.length + 30);
-      const cx = 190, cy = top + (H - top) / 2, R = Math.min(140, (H - top - 20) / 2);
+      const R = Math.min(140, (H - top - 20) / 2, W * 0.24), cx = R + 24, cy = top + (H - top) / 2;
       let ang = -Math.PI / 2;
       slices.forEach((d, i) => {
         const frac = d.v / total, a1 = ang + frac * Math.PI * 2;
@@ -237,10 +239,10 @@
         body += '<text x="' + cx + '" y="' + (cy + 2) + '" text-anchor="middle" font-size="16" font-weight="600"' + K.text("wb-ch-title") + ">" + esc(unitize(fmt(total, true), unit)) + '</text><text x="' + cx + '" y="' + (cy + 18) + '" text-anchor="middle" font-size="10"' + K.dim("wb-ch-t") + ">total</text>";
       }
       // legend on the right: swatch, label, value and share
-      const lx = 380;
+      const lx = cx + R + 36, lw = W < 600 ? 14 : 22;
       slices.forEach((d, i) => {
         const y = cy - (slices.length * 24) / 2 + i * 24 + 12;
-        body += '<g><rect x="' + lx + '" y="' + (y - 10) + '" width="12" height="12" rx="2"' + K.fill(i) + '/><text x="' + (lx + 18) + '" y="' + y + '" font-size="12"' + K.text("wb-ch-t") + ">" + esc(clip(d.label, 22)) + '<tspan' + K.dim("wb-ch-t") + ' dx="6">' + esc(unitize(fmt(d.v, true), unit)) + " · " + (d.v / total * 100).toFixed(d.v / total < 0.1 ? 1 : 0) + "%</tspan></text></g>";
+        body += '<g><rect x="' + lx + '" y="' + (y - 10) + '" width="12" height="12" rx="2"' + K.fill(i) + '/><text x="' + (lx + 18) + '" y="' + y + '" font-size="12"' + K.text("wb-ch-t") + ">" + esc(clip(d.label, lw)) + '<tspan' + K.dim("wb-ch-t") + ' dx="6">' + esc(unitize(fmt(d.v, true), unit)) + " · " + (d.v / total * 100).toFixed(d.v / total < 0.1 ? 1 : 0) + "%</tspan></text></g>";
       });
     } else {
       const scatter = c.type === "scatter", horiz = c.horizontal, n = c.labels.length;
@@ -344,13 +346,13 @@
       }
       // category labels
       if (horiz) {
-        for (let i = 0; i < n; i++) body += '<text x="' + (x0 - 6) + '" y="' + r1(y0 + 4 + i * bandH + bandH / 2 + 3.5) + '" text-anchor="end" font-size="11"' + K.text("wb-ch-t") + "><title>" + esc(c.labels[i]) + "</title>" + esc(clip(c.labels[i], 22)) + "</text>";
+        for (let i = 0; i < n; i++) body += "<g><title>" + esc(c.labels[i]) + '</title><text x="' + (x0 - 6) + '" y="' + r1(y0 + 4 + i * bandH + bandH / 2 + 3.5) + '" text-anchor="end" font-size="11"' + K.text("wb-ch-t") + ">" + esc(clip(c.labels[i], 22)) + "</text></g>";
       } else if (!scatter) {
         for (let i = 0; i < n; i += step) {
           const x = r1(x0 + (i + 0.5) * band), y = y1 + 15;
-          body += rotate
-            ? '<text x="' + x + '" y="' + y + '" text-anchor="end" font-size="10" transform="rotate(-35 ' + x + " " + y + ')"' + K.text("wb-ch-t") + "><title>" + esc(c.labels[i]) + "</title>" + esc(clip(c.labels[i], 16)) + "</text>"
-            : '<text x="' + x + '" y="' + y + '" text-anchor="middle" font-size="11"' + K.text("wb-ch-t") + "><title>" + esc(c.labels[i]) + "</title>" + esc(clip(c.labels[i], 16)) + "</text>";
+          body += "<g><title>" + esc(c.labels[i]) + "</title>" + (rotate
+            ? '<text x="' + x + '" y="' + y + '" text-anchor="end" font-size="10" transform="rotate(-35 ' + x + " " + y + ')"' + K.text("wb-ch-t") + ">" + esc(clip(c.labels[i], 16)) + "</text>"
+            : '<text x="' + x + '" y="' + y + '" text-anchor="middle" font-size="11"' + K.text("wb-ch-t") + ">" + esc(clip(c.labels[i], 16)) + "</text>") + "</g>";
         }
       }
       // axis titles
@@ -380,7 +382,7 @@
       const list = c.series.map((x) => (x.name ? x.name + ": " : "") + x.values.slice(0, 12).map((v, i) => c.labels[i] + " " + (v == null ? "n/a" : fmt(v, false))).join(", ") + (x.values.length > 12 ? ", and " + (x.values.length - 12) + " more" : ""));
       s += list.join("; ") + (c.unit ? " (" + c.unit + ")" : "") + ".";
     }
-    return s.slice(0, 900);
+    return s.slice(0, 480);
   }
 
   // ── from a table ──

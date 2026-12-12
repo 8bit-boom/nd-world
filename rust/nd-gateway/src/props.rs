@@ -212,6 +212,14 @@ fn sanitize_svg(raw: &[u8]) -> Result<Option<CleanSvg>, String> {
     Ok(Some(CleanSvg { bytes: out.into_bytes(), root_attrs }))
 }
 
+/// A cleaned copy of an SVG given as text (the Workbench's made `svg` files use the same allow-list as the prop library).
+pub fn sanitize_svg_text(raw: &str) -> Result<String, String> {
+    match sanitize_svg(raw.as_bytes())? {
+        Some(c) => String::from_utf8(c.bytes).map_err(|_| "That SVG is not valid".to_string()),
+        None => Err("That SVG is not valid".to_string()),
+    }
+}
+
 fn clean_node(node: roxmltree::Node, count: &mut usize) -> Result<Node, String> {
     *count += 1;
     if *count > MAX_SVG_NODES {
