@@ -247,6 +247,115 @@ async fn files_can_be_read_back_and_revised() {
     assert_eq!(none["ok"], json!(false));
 }
 
+async fn as_source(r: &Rig, f: &Value) -> (StatusCode, Value) {
+    r.call("POST", &format!("/api/ai/projects/11/files/{}/source", f["id"]), None).await
+}
+
+fn made_sources(v: &Value) -> Vec<Value> {
+    v["sources"].as_array().unwrap().iter().filter(|s| s["kind"] == "made_file").cloned().collect()
+}
+
+async fn evidence(r: &Rig, q: &str) -> Value {
+    let (_, v) = r.call("POST", "/api/ai/projects/11/evidence", Some(json!({"query": q, "limit": 10}))).await;
+    json!({"matches": v["matches"], "citations": v["citations"]})
+}
+
+#[tokio::test]
+async fn a_made_file_becomes_a_source_that_is_searched_and_follows_its_revisions() {
+    let r = rig("assrc").await;
+    let f = r.make(json!({"name": "Harbor notes", "format": "md", "content": "# Harbor\n\nThe smuggler Quillfeather hides amber in barrels."})).await;
+    let (s, v) = as_source(&r, &f).await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+    let ms = made_sources(&v);
+    assert_eq!(ms.len(), 1);
+    assert_eq!(ms[0]["title"], "Harbor notes.md");
+    assert_eq!(ms[0]["ref"], f["id"].to_string());
+    assert!(ms[0]["full_text"].as_str().unwrap().contains("Quillfeather"));
+    // twice is one source
+    let (_, v) = as_source(&r, &f).await;
+    assert_eq!(made_sources(&v).len(), 1);
+    let ev = evidence(&r, "Quillfeather amber").await;
+    assert!(ev["matches"].as_array().unwrap().iter().any(|m| m.to_string().contains("Quillfeather")), "{ev}");
+    // a revision refreshes the source text (and the old text stops matching)
+    let g = r.make(json!({"name": "Harbor notes", "format": "md", "content": "# Harbor\n\nThe fence Zorblax buys the amber now.", "replaces": f["id"]})).await;
+    let (_, v) = r.call("GET", "/api/ai/projects/11/sources", None).await;
+    let ms = made_sources(&v);
+    assert_eq!(ms.len(), 1);
+    assert_eq!(ms[0]["ref"], g["id"].to_string());
+    assert!(ms[0]["full_text"].as_str().unwrap().contains("Zorblax") && !ms[0]["full_text"].as_str().unwrap().contains("Quillfeather"));
+    assert!(evidence(&r, "Zorblax").await["matches"].as_array().unwrap().iter().any(|m| m.to_string().contains("Zorblax")));
+    assert!(!evidence(&r, "Quillfeather").await.to_string().contains("Quillfeather"));
+    // deleting the file removes the source and its chunks
+    let (s, _) = r.call("POST", &format!("/api/ai/projects/11/files/{}/delete", g["id"]), None).await;
+    assert_eq!(s, StatusCode::OK);
+    let (_, v) = r.call("GET", "/api/ai/projects/11/sources", None).await;
+    assert!(made_sources(&v).is_empty());
+    let db = rusqlite::Connection::open(&r.t.cfg.db_path).unwrap();
+    let chunks: i64 = db.query_row("SELECT COUNT(*) FROM ai_project_source_chunks WHERE project_id=11 AND source_id NOT IN (SELECT id FROM ai_project_sources)", [], |r| r.get(0)).unwrap();
+    assert_eq!(chunks, 0);
+    // deleting the report takes the source too
+    let h = r.make(json!({"name": "again", "format": "txt", "content": "Snorkelwick lives here"})).await;
+    as_source(&r, &h).await;
+    let (_, arts) = r.call("GET", "/api/ai/projects/11/artifacts", None).await;
+    let aid = arts["artifacts"].as_array().unwrap().iter().find(|a| a["kind"] == "file").unwrap()["id"].clone();
+    r.call("POST", &format!("/api/ai/projects/11/artifacts/{aid}/delete"), None).await;
+    let (_, v) = r.call("GET", "/api/ai/projects/11/sources", None).await;
+    assert!(made_sources(&v).is_empty());
+}
+
+#[tokio::test]
+async fn office_and_html_files_are_read_as_text_and_a_zip_is_refused() {
+    let r = rig("assrc2").await;
+    for (name, fmt, extra) in [("memo", "docx", json!({"content": "# Memo\n\nThe Gloamwatch guards the pass."})), ("page", "html", json!({"content": "The Gloamwatch sells maps."})),
+        ("sheet", "xlsx", json!({"rows": [["who", "what"], ["Gloamwatch", "pass"]]})), ("pdf1", "pdf", json!({"content": "The Gloamwatch writes reports."})), ("t", "csv", json!({"rows": [["a"], ["Gloamwatch"]]})), ("j", "json", json!({"data": {"k": "Gloamwatch"}}))] {
+        let mut spec = json!({"name": name, "format": fmt});
+        for (k, v) in extra.as_object().unwrap() { spec[k] = v.clone(); }
+        let f = r.make(spec).await;
+        let (s, v) = as_source(&r, &f).await;
+        assert_eq!(s, StatusCode::OK, "{fmt}: {v}");
+        assert!(made_sources(&v).last().unwrap()["full_text"].as_str().unwrap().contains("Gloamwatch"), "{fmt}");
+    }
+    let z = r.make(json!({"name": "pack", "format": "zip", "entries": [{"name": "a.txt", "content": "x"}]})).await;
+    let (s, _) = as_source(&r, &z).await;
+    assert_eq!(s, StatusCode::BAD_REQUEST);
+    let (s, _) = r.call("POST", "/api/ai/projects/11/files/99999/source", None).await;
+    assert_eq!(s, StatusCode::NOT_FOUND);
+}
+
+#[tokio::test]
+async fn made_file_sources_honour_the_policy_stay_gm_only_and_out_of_player_previews() {
+    let r = rig("assrc3").await;
+    let f = r.make(json!({"name": "secret", "format": "txt", "content": "The Vexmoor traitor is the mayor"})).await;
+    // the world-only policy leaves project files out
+    let db = rusqlite::Connection::open(&r.t.cfg.db_path).unwrap();
+    db.execute("UPDATE ai_projects SET instructions_json=?1 WHERE id=11", [json!({"source_policy": "world_only"}).to_string()]).unwrap();
+    let (s, _) = as_source(&r, &f).await;
+    assert_eq!(s, StatusCode::CONFLICT);
+    db.execute("UPDATE ai_projects SET instructions_json='{}' WHERE id=11", []).unwrap();
+    let (s, _) = as_source(&r, &f).await;
+    assert_eq!(s, StatusCode::OK);
+    // switched to world-only later: the source is not searched
+    assert!(evidence(&r, "Vexmoor traitor").await.to_string().contains("Vexmoor"));
+    db.execute("UPDATE ai_projects SET instructions_json=?1 WHERE id=11", [json!({"source_policy": "world_only"}).to_string()]).unwrap();
+    assert!(!evidence(&r, "Vexmoor traitor").await.to_string().contains("Vexmoor"));
+    db.execute("UPDATE ai_projects SET instructions_json=?1 WHERE id=11", [json!({"source_policy": "explicit_sources"}).to_string()]).unwrap();
+    assert!(evidence(&r, "Vexmoor traitor").await.to_string().contains("Vexmoor"), "an explicit source is the GM's own choice");
+    // a player cannot add it, read the sources, or see it in a preview
+    common::add_user(&r.t, 7, "p@example.test", "player");
+    let cookie = common::login(&r.t, "p@example.test", "pw-p@example.test").await;
+    for (m, p, b) in [("POST", format!("/api/ai/projects/11/files/{}/source", f["id"]), None), ("GET", "/api/ai/projects/11/sources".to_string(), None),
+        ("POST", "/api/ai/projects/11/evidence".to_string(), Some(json!({"query": "Vexmoor"})))] {
+        let (s, _, body) = r.raw(&cookie, m, &p, b).await;
+        assert_eq!(s, StatusCode::FORBIDDEN, "{p}");
+        assert!(!String::from_utf8_lossy(&body).contains("Vexmoor"));
+    }
+    db.execute("INSERT OR IGNORE INTO world_memberships (world_id, user_id, role) VALUES (1, 7, 'player')", []).ok();
+    let (s, _, body) = r.raw(&r.t.gm, "POST", "/api/ai/projects/11/player-evidence-preview", Some(json!({"player_id": 7, "query": "Vexmoor traitor mayor"}))).await;
+    assert!(s == StatusCode::OK || s == StatusCode::NOT_FOUND);
+    let pv: Value = serde_json::from_slice(&body).unwrap_or(Value::Null);
+    assert!(!json!({"m": pv["matches"], "c": pv["citations"]}).to_string().contains("Vexmoor"), "player preview must not carry a made file: {pv}");
+}
+
 /// A mock Studio that answers each model request with the next scripted reply.
 async fn mock(replies: Vec<String>) -> (String, Arc<Mutex<Vec<Value>>>) {
     let queue = Arc::new(Mutex::new(std::collections::VecDeque::from(replies)));

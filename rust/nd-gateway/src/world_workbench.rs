@@ -67,6 +67,7 @@ enum Route {
     FileCreate(i64),
     FileGet(i64, i64, bool),
     FileDelete(i64, i64),
+    FileUseAsSource(i64, i64),
     Refresh(i64),
     RunTool(i64, String),
     Plan(i64),
@@ -113,6 +114,7 @@ fn parse_route(method: &Method, path: &str) -> Option<Route> {
         ("GET", [pid, "files", fid, "download"]) => Some(Route::FileGet(num(pid)?, num(fid)?, false)),
         ("GET", [pid, "files", fid, "view"]) => Some(Route::FileGet(num(pid)?, num(fid)?, true)),
         ("POST", [pid, "files", fid, "delete"]) => Some(Route::FileDelete(num(pid)?, num(fid)?)),
+        ("POST", [pid, "files", fid, "source"]) => Some(Route::FileUseAsSource(num(pid)?, num(fid)?)),
         ("POST", [pid, "plan"]) => Some(Route::Plan(num(pid)?)),
         ("POST", [pid, "plan", "execute"]) => Some(Route::ExecutePlan(num(pid)?)),
         ("GET", [pid, "schedule"]) => Some(Route::Schedule(num(pid)?)),
@@ -1216,6 +1218,10 @@ fn resolve_source(
             .flatten()
             .map(|(title, text)| (title, "project_file".to_string(), clean(&text, 1200)))
         }
+        "made_file" => {
+            let (title, text) = files::source_text(db, wid, reference.parse::<i64>().unwrap_or(0))?;
+            Some((title, "made_file".to_string(), clean(&text, 1200)))
+        }
         "world" => {
             let (_, title, what) = WORLD_GROUPS.iter().find(|g| g.0 == reference).copied()?;
             Some((title.to_string(), "world".to_string(), what.to_string()))
@@ -1246,6 +1252,9 @@ fn full_text_for(db: &Connection, wid: i64, kind: &str, reference: &str) -> Opti
         return web::fetch_cached(reference.trim()).ok().map(|p| clean(&p.text, 12000));
     }
     let id = reference.parse::<i64>().unwrap_or(0);
+    if kind == "made_file" {
+        return files::source_text(db, wid, id).map(|(_, t)| t);
+    }
     let one = |sql: &str, p: &[&dyn rusqlite::ToSql]| -> Option<Vec<String>> {
         db.query_row(sql, p, |r| {
             let mut out = vec![];
@@ -1405,6 +1414,12 @@ fn policy_allows(db: &Connection, wid: i64, pid: i64, group: &str) -> bool {
     }
 }
 
+
+/// A made file may be a source unless the policy is "world only" (that leaves project files out); explicit sources are always the GM's own choice.
+fn made_file_policy_allows(db: &Connection, wid: i64, pid: i64) -> bool {
+    let raw: String = db.query_row("SELECT COALESCE(instructions_json,'{}') FROM ai_projects WHERE id=?1 AND world_id=?2", params![pid, wid], |r| r.get(0)).unwrap_or_default();
+    serde_json::from_str::<Value>(&raw).ok().and_then(|v| v.get("source_policy").and_then(Value::as_str).map(str::to_string)).as_deref() != Some("world_only")
+}
 
 fn list_sources(db: &Connection, wid: i64, pid: i64) -> Value {
     ensure_world_groups(db, wid, pid);
@@ -1824,7 +1839,7 @@ fn evidence_page(db: &Connection, wid: i64, pid: i64, query: &str, limit: usize,
     let groups_on: Vec<String> = rows.iter().filter(|r| r.1 != 0 && r.4 == "world").map(|r| r.5.clone()).collect();
     let explicit: std::collections::HashSet<(String, String)> = rows.iter().filter(|r| r.1 != 0 && r.4 != "world").map(|r| (r.4.clone(), r.5.clone())).collect();
     for (sid, included, pinned, title, kind, reference, full, excerpt) in rows {
-        if included == 0 || kind == "world" {
+        if included == 0 || kind == "world" || (kind == "made_file" && !made_file_policy_allows(db, wid, pid)) {
             continue;
         }
         let text = if full.is_empty() { excerpt } else { full };
@@ -2339,6 +2354,15 @@ fn blocking(
             }
             files::delete(&db, wid, pid, fid)
         }
+        Route::FileUseAsSource(pid, fid) => {
+            if !project_exists(&db, wid, pid) {
+                return detail(StatusCode::NOT_FOUND, "No such project in this world");
+            }
+            match files::use_as_source(&db, wid, pid, fid) {
+                Ok(()) => reply(StatusCode::OK, &list_sources(&db, wid, pid)),
+                Err((code, msg)) => detail(code, &msg),
+            }
+        }
         Route::DeleteArtifact(pid, aid) => {
             if !project_exists(&db, wid, pid) {
                 return detail(StatusCode::NOT_FOUND, "No such project in this world");
@@ -2399,13 +2423,13 @@ fn blocking(
                 return detail(StatusCode::INTERNAL_SERVER_ERROR, "Could not duplicate the project");
             }
             let new = db.last_insert_rowid();
-            // the sources (with what is included and pinned, and their cut-up text) come along; chats, reports, drafts and schedules stay with the original
+            // the sources (with what is included and pinned, and their cut-up text) come along (not a made file used as a source: the files stay with the original); chats, reports, drafts and schedules stay with the original
             let cols = |table: &str| -> Vec<String> {
                 db.prepare(&format!("PRAGMA table_info({table})")).and_then(|mut st| st.query_map([], |r| r.get::<_, String>(1)).map(|it| it.flatten().collect())).unwrap_or_default()
             };
             let src_cols: Vec<String> = cols("ai_project_sources").into_iter().filter(|c| c != "id").collect();
             let chunk_cols: Vec<String> = cols("ai_project_source_chunks").into_iter().filter(|c| c != "id").collect();
-            let old_sources: Vec<i64> = db.prepare("SELECT id FROM ai_project_sources WHERE project_id=?1 AND world_id=?2 ORDER BY id").and_then(|mut st| st.query_map(params![pid, wid], |r| r.get(0)).map(|it| it.flatten().collect())).unwrap_or_default();
+            let old_sources: Vec<i64> = db.prepare("SELECT id FROM ai_project_sources WHERE project_id=?1 AND world_id=?2 AND kind<>'made_file' ORDER BY id").and_then(|mut st| st.query_map(params![pid, wid], |r| r.get(0)).map(|it| it.flatten().collect())).unwrap_or_default();
             let sel_src: Vec<String> = src_cols.iter().map(|c| if c == "project_id" { new.to_string() } else { c.clone() }).collect();
             for old in old_sources {
                 let ok = db.execute(&format!("INSERT INTO ai_project_sources ({}) SELECT {} FROM ai_project_sources WHERE id=?1", src_cols.join(","), sel_src.join(",")), [old]).is_ok();

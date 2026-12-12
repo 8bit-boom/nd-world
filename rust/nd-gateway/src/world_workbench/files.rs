@@ -204,6 +204,7 @@ pub fn store(cfg: &Config, db: &Connection, wid: i64, pid: i64, name: &str, form
     }
     let replaces = if replaces > 0 && db.query_row("SELECT 1 FROM ai_made_files WHERE id=?1 AND world_id=?2 AND project_id=?3", params![replaces, wid, pid], |_| Ok(())).is_ok() { replaces } else { 0 };
     let now = now_secs();
+    let text_for_source = if replaces > 0 && source_of_file(db, wid, pid, replaces).is_some() { Some(text_of(name, format, &bytes)) } else { None };
     let size = bytes.len() as i64;
     let mime = mime_of(format);
     let body = format!("{name} ({format}, {} KB) made by the Workbench. Download it from Reports.", (size + 1023) / 1024);
@@ -217,7 +218,82 @@ pub fn store(cfg: &Config, db: &Connection, wid: i64, pid: i64, name: &str, form
         params![wid, pid, aid, name, format, mime, size, bytes, source, job_id, replaces, now],
     ).map_err(|e| e.to_string())?;
     let fid = db.last_insert_rowid();
+    // a revision of a file that is a project source: the source follows the new revision and its text is refreshed (its old chunks are dropped)
+    if let (Some(text), Some(sid)) = (text_for_source, if replaces > 0 { source_of_file(db, wid, pid, replaces) } else { None }) {
+        if source_text_ok(&text) {
+            let _ = db.execute("UPDATE ai_project_sources SET ref=?1 WHERE id=?2 AND project_id=?3 AND world_id=?4", params![fid.to_string(), sid, pid, wid]);
+            refresh_source(db, wid, pid, sid, fid, name, &text, now);
+        } else {
+            let _ = db.execute("UPDATE ai_project_sources SET ref=?1, status='missing', updated_at=?2 WHERE id=?3 AND project_id=?4 AND world_id=?5", params![fid.to_string(), now, sid, pid, wid]);
+        }
+    }
     Ok(file_json(pid, fid, aid, name, format, size, replaces, now))
+}
+
+/// The kind of project source a made file becomes (ref = the file's id).
+pub const SOURCE_KIND: &str = "made_file";
+/// The most of a made file's text a source keeps (the evidence search chunks it; the prompt stays bounded by the pieces kept per source)
+const SOURCE_CHARS: usize = 400_000;
+
+fn source_text_ok(text: &str) -> bool {
+    !text.trim().is_empty() && !text.starts_with("(could not read") && !text.starts_with("A zip with: ")
+}
+
+fn source_of_file(db: &Connection, wid: i64, pid: i64, fid: i64) -> Option<i64> {
+    db.query_row("SELECT id FROM ai_project_sources WHERE project_id=?1 AND world_id=?2 AND kind='made_file' AND ref=?3", params![pid, wid, fid.to_string()], |r| r.get(0)).optional().ok().flatten()
+}
+
+fn refresh_source(db: &Connection, wid: i64, pid: i64, sid: i64, fid: i64, name: &str, text: &str, now: i64) {
+    let excerpt: String = text.trim().chars().take(1200).collect();
+    let snapshot = json!({"kind": SOURCE_KIND, "ref": fid.to_string(), "title": name, "excerpt": excerpt, "captured_at": now});
+    let full: String = text.chars().take(SOURCE_CHARS).collect();
+    super::store_source_text(db, wid, pid, sid, name, &excerpt, &snapshot, &full, now);
+}
+
+/// Title, excerpt and full text of a made file for the generic source refresh (`resolve_source` / `full_text_for`): by id, in this world.
+pub fn source_text(db: &Connection, wid: i64, fid: i64) -> Option<(String, String)> {
+    let (name, format, data): (String, String, Vec<u8>) = db.query_row("SELECT name, format, data FROM ai_made_files WHERE id=?1 AND world_id=?2", params![fid, wid], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?))).optional().ok().flatten()?;
+    let text = text_of(&name, &format, &data);
+    source_text_ok(&text).then(|| (name, text.chars().take(SOURCE_CHARS).collect()))
+}
+
+/// "Use as source": the made file becomes a project source (its text extracted like `read_file` does), searched and cited like any source. GM only (the route is);
+/// the player preview never reads project sources. The source policy "world only" leaves project files out, so it refuses too.
+pub fn use_as_source(db: &Connection, wid: i64, pid: i64, fid: i64) -> Result<(), (StatusCode, String)> {
+    ensure_table(db);
+    let Some((name, format, data)) = db.query_row("SELECT name, format, data FROM ai_made_files WHERE id=?1 AND world_id=?2 AND project_id=?3", params![fid, wid, pid], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, Vec<u8>>(2)?))).optional().ok().flatten() else {
+        return Err((StatusCode::NOT_FOUND, "No such file in this project".into()));
+    };
+    if !super::made_file_policy_allows(db, wid, pid) {
+        return Err((StatusCode::CONFLICT, "This project's source policy leaves project files out, so a made file is not used as a source for it".into()));
+    }
+    let text = text_of(&name, &format, &data);
+    if !source_text_ok(&text) {
+        return Err((StatusCode::BAD_REQUEST, if format == "zip" { "A zip has no text of its own to search".into() } else { "No readable text in this file".into() }));
+    }
+    let now = now_secs();
+    if let Some(sid) = source_of_file(db, wid, pid, fid) {
+        let _ = db.execute("UPDATE ai_project_sources SET included=1 WHERE id=?1", params![sid]);
+        refresh_source(db, wid, pid, sid, fid, &name, &text, now);
+        return Ok(());
+    }
+    let sort: i64 = db.query_row("SELECT COALESCE(MAX(sort),0)+1 FROM ai_project_sources WHERE project_id=?1 AND kind<>'world'", [pid], |r| r.get(0)).unwrap_or(1);
+    db.execute(
+        "INSERT INTO ai_project_sources (world_id, project_id, kind, ref, title, excerpt, snapshot_json, included, pinned, status, sort, updated_at, full_text, hash, retrieved_at)
+         VALUES (?1,?2,'made_file',?3,?4,'','{}',1,0,'live',?5,?6,'','',?6)",
+        params![wid, pid, fid.to_string(), name, sort, now],
+    ).map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+    let sid = db.last_insert_rowid();
+    refresh_source(db, wid, pid, sid, fid, &name, &text, now);
+    Ok(())
+}
+
+/// A made file that is deleted is no longer a source (its chunks go too).
+fn drop_source(db: &Connection, wid: i64, pid: i64, fid: i64) {
+    if let Some(sid) = source_of_file(db, wid, pid, fid) {
+        let _ = db.execute("DELETE FROM ai_project_source_chunks WHERE source_id=?1 AND project_id=?2 AND world_id=?3", params![sid, pid, wid]);
+        let _ = db.execute("DELETE FROM ai_project_sources WHERE id=?1 AND project_id=?2 AND world_id=?3", params![sid, pid, wid]);
+    }
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -250,6 +326,8 @@ pub fn for_artifact(db: &Connection, pid: i64, aid: i64) -> Option<Value> {
 }
 
 pub fn delete_for_artifact(db: &Connection, pid: i64, aid: i64) {
+    let fids: Vec<(i64, i64)> = db.prepare("SELECT id, world_id FROM ai_made_files WHERE project_id=?1 AND artifact_id=?2").and_then(|mut st| st.query_map(params![pid, aid], |r| Ok((r.get(0)?, r.get(1)?))).map(|it| it.flatten().collect())).unwrap_or_default();
+    for (fid, wid) in fids { drop_source(db, wid, pid, fid); }
     let _ = db.execute("DELETE FROM ai_made_files WHERE project_id=?1 AND artifact_id=?2", params![pid, aid]);
 }
 
@@ -286,6 +364,7 @@ pub fn delete(db: &Connection, wid: i64, pid: i64, fid: i64) -> Response<Body> {
     ensure_table(db);
     let aid: Option<i64> = db.query_row("SELECT artifact_id FROM ai_made_files WHERE id=?1 AND world_id=?2 AND project_id=?3", params![fid, wid, pid], |r| r.get(0)).optional().ok().flatten();
     let Some(aid) = aid else { return detail(StatusCode::NOT_FOUND, "No such file in this project") };
+    drop_source(db, wid, pid, fid);
     let _ = db.execute("DELETE FROM ai_made_files WHERE id=?1", params![fid]);
     let _ = db.execute("DELETE FROM ai_project_artifacts WHERE id=?1 AND project_id=?2 AND world_id=?3 AND kind='file'", params![aid, pid, wid]);
     reply(StatusCode::OK, &list(db, wid, pid))
