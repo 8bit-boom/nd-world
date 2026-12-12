@@ -606,7 +606,7 @@ Status: DONE c873a666
 **Depends on:** CR-03 (409 handling).
 
 ### CR-21 Several summary kinds from the same notes: overview, open threads, NPC cheat sheet, secrets (M-L)
-Status: TODO
+Status: DONE def97e7c
 
 **Problem/evidence:** §1.2 fifth bullet. With CR-13 the chunk and merge notes are kept, so another kind costs one final call.
 
