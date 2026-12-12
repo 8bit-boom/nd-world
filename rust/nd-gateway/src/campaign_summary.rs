@@ -763,9 +763,11 @@ async fn run_job(cfg: Config, wid: i64, cid: i64, run: i64, name: String, p: Par
     let now = now_secs();
     match result {
         Ok(entity) => {
-            let _ = db.c().execute("UPDATE campaign_summary_runs SET status='done', phase='done', note='', entity_id=?1, updated_at=?2, finished_at=?2 WHERE id=?3 AND status='running'", params![entity, now, run]);
-            // the work is done and saved in the entity: the partials are not kept
-            let _ = db.c().execute("DELETE FROM campaign_summary_partials WHERE campaign_id=?1", params![cid]);
+            let changed = db.c().execute("UPDATE campaign_summary_runs SET status='done', phase='done', note='', entity_id=?1, updated_at=?2, finished_at=?2 WHERE id=?3 AND status='running'", params![entity, now, run]).unwrap_or(0);
+            // the work is done and saved in the entity: the partials are not kept (unless this run was cancelled meanwhile)
+            if changed > 0 {
+                let _ = db.c().execute("DELETE FROM campaign_summary_partials WHERE campaign_id=?1", params![cid]);
+            }
         }
         Err(e) if e == "gone" => {}
         Err(e) => {
@@ -887,7 +889,7 @@ async fn job_body(cfg: &Config, db: &Db, wid: i64, cid: i64, run: i64, name: &st
     if !step(db, run, "phase='saving', note='Saving the summary…'", &[]) {
         return Err(gone());
     }
-    save_result(&db.c(), wid, cid, name, &text, g, &skipped, p)
+    save_result(&db.c(), wid, cid, run, name, &text, g, &skipped, p)
 }
 
 // ── saving the result ──────────────────────────────────────────────────────────────────────────────────────────────
@@ -897,7 +899,7 @@ fn date_of(stamp: &str) -> String {
 }
 
 /// The entity (made, or on a re-run the same one updated, the old text kept in its revision history) and its pin in the "Summaries" section.
-fn save_result(db: &Connection, wid: i64, cid: i64, campaign: &str, text: &str, g: &Gathered, skipped: &[String], p: &Params) -> Result<i64, String> {
+fn save_result(db: &Connection, wid: i64, cid: i64, run: i64, campaign: &str, text: &str, g: &Gathered, skipped: &[String], p: &Params) -> Result<i64, String> {
     let title = clean(&format!("Campaign Summary — {campaign}"), 250);
     let now = crate::orm::now_stamp();
     let today = date_of(&now);
@@ -914,6 +916,11 @@ fn save_result(db: &Connection, wid: i64, cid: i64, campaign: &str, text: &str, 
     let existing: Option<(i64, String, String)> = linked.and_then(|id| db.query_row("SELECT id, COALESCE(body,''), COALESCE(updated_at,'') FROM entities WHERE id=?1 AND world_id=?2", params![id, wid], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?))).optional().ok().flatten());
     db.execute_batch("BEGIN IMMEDIATE").map_err(|e| e.to_string())?;
     let saved = (|| -> Result<i64, String> {
+        // a run that was cancelled (or replaced) while the final text was written saves nothing
+        let status: Option<String> = db.query_row("SELECT status FROM campaign_summary_runs WHERE id=?1", params![run], |r| r.get(0)).optional().ok().flatten();
+        if status.as_deref() != Some("running") {
+            return Err("gone".into());
+        }
         let id = match existing {
             Some((id, _old, _old_at)) => {
                 // the old text goes into the entity's revision history (source "Campaign Summary"); nothing is appended to the body any more.
@@ -942,6 +949,10 @@ fn save_result(db: &Connection, wid: i64, cid: i64, campaign: &str, text: &str, 
         Ok(id) => {
             db.execute_batch("COMMIT").map_err(|e| e.to_string())?;
             Ok(id)
+        }
+        Err(e) if e == "gone" => {
+            let _ = db.execute_batch("ROLLBACK");
+            Err(e)
         }
         Err(e) => {
             let _ = db.execute_batch("ROLLBACK");
@@ -1003,6 +1014,20 @@ fn start(cfg: &Config, db: &Connection, wid: i64, campaign: &Value, input: &Map<
         let why = if g.pins == 0 { "Nothing is pinned in this campaign yet: pin NPCs, places, quests, notes ... in the room, then ask for a summary.".to_string() } else { format!("None of the {} pinned things could be read: {}", g.pins, g.skipped.first().cloned().unwrap_or_default()) };
         return detail(StatusCode::BAD_REQUEST, &why);
     }
+    // The second check, the insert and the registration of the job are one transaction: two starts at the same moment (the early check above
+    // cannot see each other, `gather` is slow) make exactly one job. The job is registered before COMMIT, so the other start finds it alive.
+    if db.execute_batch("BEGIN IMMEDIATE").is_err() {
+        return detail(StatusCode::INTERNAL_SERVER_ERROR, "Could not start the summary");
+    }
+    if let Some(r) = latest(db, wid, cid) {
+        if r.status == "running" {
+            if alive(db, r.id) {
+                let _ = db.execute_batch("ROLLBACK");
+                return detail(StatusCode::CONFLICT, "A campaign summary is already being written for this campaign: wait for it, or cancel it first");
+            }
+            let _ = settle(db, r);
+        }
+    }
     if before.is_none() {
         // a new summary starts from nothing; only a Continue reuses what an earlier run saved
         let _ = db.execute("DELETE FROM campaign_summary_partials WHERE campaign_id=?1", params![cid]);
@@ -1012,19 +1037,29 @@ fn start(cfg: &Config, db: &Connection, wid: i64, campaign: &Value, input: &Map<
     let ins = db.execute("INSERT INTO campaign_summary_runs (world_id, campaign_id, status, phase, note, detail, focus, media, lang, lang_line, window, pins, resumed_from, created_at, updated_at) VALUES (?1,?2,'running','reading','Preparing…',?3,?4,?5,?6,?7,?8,?9,?10,?11,?11)",
         params![wid, cid, p.detail, p.focus, p.media as i64, p.lang, p.lang_line, p.window, g.pins as i64, before.as_ref().map(|r| r.id).unwrap_or(0), now]);
     if ins.is_err() {
+        let _ = db.execute_batch("ROLLBACK");
         return detail(StatusCode::INTERNAL_SERVER_ERROR, "Could not start the summary");
     }
     let run = db.last_insert_rowid();
     // old runs are not kept for ever: the newest ten of the campaign
     let _ = db.execute("DELETE FROM campaign_summary_runs WHERE campaign_id=?1 AND status<>'running' AND id NOT IN (SELECT id FROM campaign_summary_runs WHERE campaign_id=?1 ORDER BY id DESC LIMIT 10)", params![cid]);
     let Ok(handle) = tokio::runtime::Handle::try_current() else {
-        let _ = db.execute("UPDATE campaign_summary_runs SET status='error', error='The server could not start the job' WHERE id=?1", params![run]);
+        let _ = db.execute_batch("ROLLBACK");
         return detail(StatusCode::INTERNAL_SERVER_ERROR, "Could not start the summary");
     };
     let mut reg = registry().lock().unwrap_or_else(|e| e.into_inner());
     let task = handle.spawn(run_job(cfg.clone(), wid, cid, run, name, p, g));
-    reg.insert(key_of(db, run), task.abort_handle());
+    let abort = task.abort_handle();
+    reg.insert(key_of(db, run), abort.clone());
     drop(reg);
+    if db.execute_batch("COMMIT").is_err() {
+        abort.abort();
+        if let Ok(mut r) = registry().lock() {
+            r.remove(&key_of(db, run));
+        }
+        let _ = db.execute_batch("ROLLBACK");
+        return detail(StatusCode::INTERNAL_SERVER_ERROR, "Could not start the summary");
+    }
     let r = reload(db, run);
     reply(StatusCode::OK, &json!({"ok": true, "run": r.map(|r| view(db, &r)), "resumed": before.is_some()}))
 }

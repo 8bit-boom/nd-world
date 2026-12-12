@@ -18,6 +18,8 @@ struct Studio {
     chunk_calls: Arc<AtomicUsize>,
     /// chunk requests never end (until the reader leaves)
     hang: Arc<AtomicBool>,
+    /// the final-text request never ends (until the reader leaves)
+    hang_final: Arc<AtomicBool>,
     closed: Arc<AtomicBool>,
     /// characters of filler in a chunk / merge answer
     filler: Arc<AtomicUsize>,
@@ -40,6 +42,7 @@ fn studio_router(s: Studio) -> axum::Router {
             let titles: Vec<String> = user.lines().filter_map(|l| l.strip_prefix("### ").map(|t| t.split(" [").next().unwrap_or("").to_string())).collect();
             let mut hang = false;
             let text = if system.contains("You are writing the CAMPAIGN SUMMARY") {
+                hang = s.hang_final.load(Ordering::SeqCst);
                 "## Overview\nThe campaign is about the north gate and **Iron Guild**.\n\n## Key NPCs\n| Name | Role |\n|---|---|\n| Mara | gatekeeper |\n\n## Open questions and gaps\nNothing else is known.".to_string()
             } else {
                 if is_chunk {
@@ -602,4 +605,42 @@ async fn an_older_summary_that_already_has_a_previous_section_is_left_untouched_
     let (body, kept): (String, String) = db.query_row("SELECT e.body, (SELECT body FROM entity_revisions WHERE entity_id=e.id ORDER BY rev DESC LIMIT 1) FROM entities e WHERE e.id=?1", [eid], |x| Ok((x.get(0)?, x.get(1)?))).unwrap();
     assert!(!body.contains("Previous summary"));
     assert_eq!(kept, legacy, "the whole old body, section included, is in the history");
+}
+
+#[tokio::test]
+async fn two_starts_at_the_same_moment_make_one_job() {
+    let r = rig("sum_race").await;
+    let cid = r.default_campaign().await;
+    r.entity(1500, "event", "The Fall", "The gate fell.", true);
+    r.pin(cid, "entity", "1500").await;
+    r.s.hang.store(true, Ordering::SeqCst);
+    let ((a, va), (b, vb)) = tokio::join!(r.start(cid, json!({})), r.start(cid, json!({})));
+    let mut codes = [a, b];
+    codes.sort();
+    assert_eq!(codes, [200, 409], "{va} / {vb}");
+    let running: i64 = r.db().query_row("SELECT COUNT(*) FROM campaign_summary_runs WHERE status='running'", [], |x| x.get(0)).unwrap();
+    assert_eq!(running, 1);
+    let _ = r.call("POST", &format!("/api/campaign-room/{cid}/summary/cancel"), Some(json!({}))).await;
+}
+
+#[tokio::test]
+async fn a_cancel_while_the_final_text_is_written_saves_nothing() {
+    let r = rig("sum_cancel_final").await;
+    let cid = r.default_campaign().await;
+    r.entity(1510, "event", "The Fall", "The gate fell.", true);
+    r.pin(cid, "entity", "1510").await;
+    r.s.hang_final.store(true, Ordering::SeqCst);
+    let (st, v) = r.start(cid, json!({})).await;
+    assert_eq!(st, 200, "{v}");
+    r.wait_for(cid, |run| run["phase"] == "writing").await;
+    let (st, _) = r.call("POST", &format!("/api/campaign-room/{cid}/summary/cancel"), Some(json!({}))).await;
+    assert_eq!(st, 200);
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    let made: i64 = r.db().query_row("SELECT COUNT(*) FROM entities WHERE tags LIKE '%campaign-summary%'", [], |x| x.get(0)).unwrap();
+    assert_eq!(made, 0, "no summary was saved");
+    let run = r.status(cid).await;
+    assert_eq!(run["status"], "cancelled");
+    assert!(run["done_chunks"].as_i64().unwrap_or(0) > 0 || run["saved_chunks"].as_i64().unwrap_or(0) > 0, "{run}");
+    let partials: i64 = r.db().query_row("SELECT COUNT(*) FROM campaign_summary_partials WHERE campaign_id=?1", [cid], |x| x.get(0)).unwrap();
+    assert!(partials > 0, "what was read stays resumable");
 }
