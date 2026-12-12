@@ -1012,7 +1012,15 @@ async function removeModel(modelId, row, isLoaded) {
 
 loadModels();
 
+// The answer as HTML: the Workbench's Markdown (tables with a toolbar, lists, task lists, rules, safe links, charts; static/js/ai-chat-md.js). The converter
+// below is the old minimal one, kept for when those scripts did not load.
 function mdToHtml(text) {
+  const rich = window.NdChatMd ? window.NdChatMd.html(text) : null;
+  if (rich != null) return rich;
+  return legacyMdToHtml(text);
+}
+
+function legacyMdToHtml(text) {
   let h = text
     .replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;')
     .replace(/```[\s\S]*?```/g, m => '<pre><code>' + m.slice(3, -3).replace(/^\w+\n/,'') + '</code></pre>')
@@ -1731,6 +1739,7 @@ async function sendMessage() {
   // separate lexical scope from the sibling `catch`/`finally` blocks, so a
   // declaration left inside `try` silently no-ops there instead of erroring.
   let statsTimer = null;
+  let streamCtl = null;
 
   try {
     const { messages: messagesWithCtx, system: presetSystem } = await buildChatMessagesWithContext(undefined, _sendController.signal);
@@ -1759,6 +1768,8 @@ async function sendMessage() {
     let startTime = 0;
     let reasoning = '';
     let reasoningTextEl = null;
+    // The answer is drawn block by block, at most once per frame (static/js/ai-chat-md.js); without it the bubble is rewritten on every token as before.
+    streamCtl = window.NdChatMd && window.wbMarkdown ? window.NdChatMd.stream(thinking, { scroller: document.getElementById('ai-messages') }) : null;
     const statsEl = document.getElementById('gen-stats');
     statsEl.textContent = '⏳ Connecting…';
     statsEl.style.color = 'var(--text-dim)';
@@ -1788,7 +1799,9 @@ async function sendMessage() {
           // surface it instead of silently swapping (or, before this fix,
           // corrupting the reply with the literal string "undefined").
           noteText = _obj.note;
-          thinking.innerHTML = `<div style="font-size:.75rem;color:var(--text-dim);margin-bottom:.4rem">ℹ️ ${escHtml(noteText)}</div>` + mdToHtml(fullText);
+          const noteHtml = `<div style="font-size:.75rem;color:var(--text-dim);margin-bottom:.4rem">ℹ️ ${escHtml(noteText)}</div>`;
+          if (streamCtl) { streamCtl.note(noteHtml); streamCtl.set(fullText); }
+          else thinking.innerHTML = noteHtml + mdToHtml(fullText);
           continue;
         }
         if (typeof _obj.error === 'string') {
@@ -1828,20 +1841,23 @@ async function sendMessage() {
         }
         fullText += token;
         tokenCount++;
-        thinking.innerHTML = (noteText ? `<div style="font-size:.75rem;color:var(--text-dim);margin-bottom:.4rem">ℹ️ ${escHtml(noteText)}</div>` : '') + mdToHtml(fullText);
-        document.getElementById('ai-messages').scrollTop = 99999;
+        if (streamCtl) streamCtl.set(fullText);
+        else {
+          thinking.innerHTML = (noteText ? `<div style="font-size:.75rem;color:var(--text-dim);margin-bottom:.4rem">ℹ️ ${escHtml(noteText)}</div>` : '') + mdToHtml(fullText);
+          document.getElementById('ai-messages').scrollTop = 99999;
+        }
       }
     }
 
     clearInterval(statsTimer);
     if (_activeDot) _activeDot.classList.remove('model-dot--active');
+    if (streamCtl) { streamCtl.flush(); streamCtl = null; }
 
     if (streamError) {
       _announceChat('Reply failed: ' + streamError);
       statsEl.textContent = fullText ? '⚠ interrupted' : '';
       statsEl.style.color = '#c44';
-      thinking.innerHTML = (fullText ? mdToHtml(fullText) : '') +
-        '<div style="color:#c44;margin-top:.4rem">⚠ ' + (window.ndStudioHint ? ndStudioHint.html(streamError) : escHtml(streamError)) + '</div>';
+      thinking.insertAdjacentHTML('beforeend', '<div style="color:#c44;margin-top:.4rem">⚠ ' + (window.ndStudioHint ? ndStudioHint.html(streamError) : escHtml(streamError)) + '</div>');
     } else if (fullText && startTime) {
       const elapsedSec = (Date.now() - startTime) / 1000;
       const tps = elapsedSec > 0 ? (tokenCount / elapsedSec).toFixed(1) : '—';
@@ -1862,6 +1878,8 @@ async function sendMessage() {
     }
   } catch (e) {
     thinking.parentElement.classList.remove('ai-thinking');
+    // Stop: draw the words that arrived before it. Any other error replaces the bubble with the message below.
+    if (streamCtl) { try { if (e.name === 'AbortError') streamCtl.flush(); else streamCtl.cancel(); } catch (x) { /* nothing to draw */ } streamCtl = null; }
     if (e.name !== 'AbortError') {
       const msg = e.message || String(e);
       const isNet = msg.toLowerCase().includes('networkerror') || msg.toLowerCase().includes('fetch') || msg.toLowerCase().includes('failed to fetch');
@@ -1873,6 +1891,8 @@ async function sendMessage() {
       _announceChat('Reply stopped.');
     }
   } finally {
+    // A stop or an error mid-answer: draw what arrived (the catch above may already have replaced the bubble with its own message)
+    if (streamCtl) { try { streamCtl.cancel(); } catch (e) { /* the bubble is already replaced */ } streamCtl = null; }
     // Clean up any lingering timer / dot pulse
     if (statsTimer) clearInterval(statsTimer);
     const _dotFinal = document.getElementById('dot-' + btoa(activeModel || '').replace(/=/g,''));
@@ -2235,7 +2255,7 @@ function switchTab(tab) {
     sel.replaceChildren();
     const add = (v, text, title) => { const o = document.createElement('option'); o.value = v; o.textContent = text; if (title) o.title = title; sel.appendChild(o); };
     add('', 'Effort: default');
-    E.normalize(d.levels).forEach((l) => add(l, 'Effort: ' + E.label(l), E.hint(l, d)));
+    E.normalize(d.levels).forEach((l) => add(l, 'Effort: ' + E.levelLabel(l, d), E.hint(l, d)));
     sel.value = Array.prototype.some.call(sel.options, (o) => o.value === keep) ? keep : '';
     sel.title = 'How hard the model thinks for this reply: the levels ' + (d.model || 'the model') + ' offers' + (d.source === 'studio' ? ' (as Unsloth Studio reports them)' : '') + '. '
       + (E.hint('off', d)) + ' ' + (E.hint('max', d)) + ' "Default" uses Settings.';

@@ -143,10 +143,12 @@
   const FENCE = /^\s{0,3}(`{3,}|~{3,})\s*(.*)$/;
   const HR = /^\s{0,3}([-*_])(?:\s*\1){2,}\s*$/;
 
-  function blocks(lines, ctx, depth) {
+  function blocks(lines, ctx, depth) { return blocksArr(lines, ctx, depth).join(""); }
+  // the top-level blocks one by one (the AI Chat page patches a streaming answer block by block)
+  function blocksArr(lines, ctx, depth) {
     const out = [];
     let para = [];
-    const flush = () => { if (para.length) { out.push("<p>" + inline(para.join(" "), ctx.cites) + "</p>"); para = []; } };
+    const flush = () => { if (para.length) { out.push("<p>" + inline(para.join(ctx.breaks ? "<br>" : " "), ctx.cites) + "</p>"); para = []; } };
     const WF = root.wbFiles;
     let i = 0;
     while (i < lines.length) {
@@ -168,7 +170,7 @@
       if (!line.trim()) { flush(); i++; continue; }
       const chip = WF && ctx.pid ? WF.fileLine(ctx.pid, line) : null;
       if (chip) { flush(); out.push("<p>" + chip + "</p>"); i++; continue; }
-      if ((m = /^\s{0,3}(#{1,6})\s+(.*?)\s*#*\s*$/.exec(line))) { flush(); const lv = Math.min(m[1].length + 2, 6); out.push("<h" + lv + ">" + inline(m[2], ctx.cites) + "</h" + lv + ">"); i++; continue; }
+      if ((m = /^\s{0,3}(#{1,6})\s+(.*?)\s*#*\s*$/.exec(line))) { flush(); const lv = Math.min(m[1].length + (ctx.hshift == null ? 2 : ctx.hshift), 6); out.push("<h" + lv + ">" + inline(m[2], ctx.cites) + "</h" + lv + ">"); i++; continue; }
       if (HR.test(line)) { flush(); out.push("<hr>"); i++; continue; }
       const tb = tableAt(lines, i);
       if (tb) { flush(); out.push(renderTable(tb, ctx.cites, ctx.pid)); i = tb.end; continue; }
@@ -185,7 +187,7 @@
       para.push(line.trim()); i++;
     }
     flush();
-    return out.join("");
+    return out;
   }
 
   function fenceHtml(info, text, closed, ctx) {
@@ -260,13 +262,16 @@
     return { html, end: i };
   }
 
-  // opts.pid: the project (made-file chips and "Save to files" need it)
-  function render(text, cites, opts) {
+  // opts.pid: the project (made-file chips and "Save to files" need it). opts.breaks: a single line break inside a paragraph stays a line break (the AI Chat page's
+// stories and poems); opts.hshift: how many levels a heading moves down (default 2: # is an h3 in the Workbench; the chat page passes 0).
+  function setup(text, cites, opts) {
     const lines = String(text == null ? "" : text).replace(/\r/g, "").split("\n").map(detab);
-    return blocks(lines, { cites: cites || [], pid: opts && opts.pid ? Number(opts.pid) : 0 }, 0);
+    return [lines, { cites: cites || [], pid: opts && opts.pid ? Number(opts.pid) : 0, breaks: !!(opts && opts.breaks), hshift: opts && opts.hshift != null ? Number(opts.hshift) || 0 : 2 }];
   }
+  function render(text, cites, opts) { const a = setup(text, cites, opts); return blocks(a[0], a[1], 0); }
+  function renderBlocks(text, cites, opts) { const a = setup(text, cites, opts); return blocksArr(a[0], a[1], 0); }
 
-  const api = { render, inline, esc, splitRow, tableCsv, tableTsv, tableMd, plain, safeUrl };
+  const api = { render, renderBlocks, inline, esc, splitRow, tableCsv, tableTsv, tableMd, plain, safeUrl };
   root.wbMarkdown = api;
   root.wbChatMarkdown = render;
   if (typeof module !== "undefined" && module.exports) module.exports = api;
