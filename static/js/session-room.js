@@ -783,6 +783,7 @@
     const line = el('div', 'sr-sum-line', d.line); line.setAttribute('role', 'status'); box.appendChild(line);
     const facts = [d.progress, d.reused, d.meta].filter(Boolean).join(' · ');
     if (facts) box.appendChild(el('div', 'sr-sum-meta', facts));
+    if (d.warning) box.appendChild(el('div', 'sr-sum-warn', '⚠ ' + d.warning + ' (they are not in the pinned text; see the note’s last lines)'));
     const row = el('div', 'sr-sum-actions');
     const btn = (text, title, fn, cls) => { const b = el('button', 'sr-btn' + (cls ? ' ' + cls : ''), text); b.type = 'button'; b.title = title; b.addEventListener('click', fn); row.appendChild(b); return b; };
     if (d.link) { const a = el('a', 'sr-btn sr-sum-open', d.link.text + ' ↗'); a.href = d.link.href; a.title = 'Opens the GM-only note “Campaign Summary” like any other entity'; row.appendChild(a); }

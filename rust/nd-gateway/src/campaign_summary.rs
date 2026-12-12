@@ -209,6 +209,8 @@ pub(crate) fn ensure_tables(db: &Connection) -> bool {
     .is_ok()
         && ensure_column(db, "campaign_summary_runs", "model", "TEXT NOT NULL DEFAULT ''")
         && ensure_column(db, "campaign_summary_runs", "reused_merges", "INTEGER NOT NULL DEFAULT 0")
+        && ensure_column(db, "campaign_summary_runs", "unsupported", "INTEGER NOT NULL DEFAULT 0")
+        && ensure_column(db, "campaign_summary_runs", "unsupported_json", "TEXT NOT NULL DEFAULT '[]'")
 }
 
 /// `ALTER TABLE … ADD COLUMN` once (checked with `PRAGMA table_info`), so that databases made by an older binary get the column and a second call does nothing
@@ -264,9 +266,11 @@ struct Run {
     finished_at: i64,
     model: String,
     reused_merges: i64,
+    unsupported: i64,
+    unsupported_names: Vec<String>,
 }
 
-const RUN_COLS: &str = "id, campaign_id, status, phase, note, detail, focus, media, lang, lang_line, window, total_chunks, done_chunks, reused_chunks, merge_round, merge_done, merge_total, pins, skipped_json, entity_id, error, created_at, updated_at, finished_at, model, reused_merges";
+const RUN_COLS: &str = "id, campaign_id, status, phase, note, detail, focus, media, lang, lang_line, window, total_chunks, done_chunks, reused_chunks, merge_round, merge_done, merge_total, pins, skipped_json, entity_id, error, created_at, updated_at, finished_at, model, reused_merges, unsupported, unsupported_json";
 
 fn run_from(r: &rusqlite::Row) -> rusqlite::Result<Run> {
     Ok(Run {
@@ -296,6 +300,8 @@ fn run_from(r: &rusqlite::Row) -> rusqlite::Result<Run> {
         finished_at: r.get(23)?,
         model: r.get(24)?,
         reused_merges: r.get(25)?,
+        unsupported: r.get(26)?,
+        unsupported_names: serde_json::from_str::<Vec<String>>(&r.get::<_, String>(27)?).unwrap_or_default(),
     })
 }
 
@@ -345,6 +351,7 @@ fn view(db: &Connection, r: &Run) -> Value {
         "id": r.id, "campaign_id": r.campaign_id, "status": r.status, "phase": r.phase, "note": r.note, "detail": r.detail, "focus": r.focus, "media": r.media,
         "language": if r.lang.is_empty() { "English" } else { r.lang.as_str() }, "window": r.window,
         "total_chunks": r.total_chunks, "done_chunks": r.done_chunks, "reused_chunks": r.reused_chunks, "reused_merges": r.reused_merges,
+        "unsupported": r.unsupported, "unsupported_names": r.unsupported_names,
         "merge_round": r.merge_round, "merge_done": r.merge_done, "merge_total": r.merge_total,
         "pins": r.pins, "skipped": r.skipped, "error": r.error,
         "entity_id": r.entity_id, "entity_url": if r.entity_id > 0 { format!("/entity/{}", r.entity_id) } else { String::new() },
@@ -1056,6 +1063,71 @@ async fn job_body(cfg: &Config, db: &Db, wid: i64, cid: i64, run: i64, name: &st
     save_result(&db.c(), wid, cid, run, name, &text, g, &skipped, p)
 }
 
+// ── checking the names ─────────────────────────────────────────────────────────────────────────────────────────────
+
+/// Words a summary puts in bold that are not names of anything
+const NOT_NAMES: [&str; 14] = ["overview", "unknown", "gm-only", "gm only", "note", "notes", "warning", "important", "name", "role", "status", "none", "nothing", "unclear"];
+
+/// The things the final text names: every `**bold**` span (2-80 characters) and the first cell of every table row (not the header row, not the separator)
+fn named_things(markdown: &str) -> Vec<String> {
+    let mut out: Vec<String> = vec![];
+    let mut add = |n: &str| {
+        let n = n.trim().trim_matches('*').trim();
+        if (2..=80).contains(&n.chars().count()) && !NOT_NAMES.contains(&n.to_lowercase().as_str()) && !out.iter().any(|o| o.eq_ignore_ascii_case(n)) {
+            out.push(n.to_string());
+        }
+    };
+    for (i, part) in markdown.split("**").enumerate() {
+        if i % 2 == 1 && !part.contains('\n') {
+            add(part);
+        }
+    }
+    let mut row_in_table = 0usize;
+    for l in markdown.lines() {
+        let t = l.trim();
+        if !t.starts_with('|') {
+            row_in_table = 0;
+            continue;
+        }
+        row_in_table += 1;
+        let cells: Vec<&str> = t.trim_matches('|').split('|').map(str::trim).collect();
+        let separator = cells.iter().all(|c| !c.is_empty() && c.chars().all(|ch| matches!(ch, '-' | ':' | ' ')));
+        if row_in_table == 1 || separator {
+            continue; // the header row and the line under it
+        }
+        if let Some(first) = cells.first() {
+            add(first);
+        }
+    }
+    out
+}
+
+/// The names whose whole (lower-cased) text is not found in the pinned text: the AI may have invented or misspelt them. At most 30.
+fn unsupported(names: &[String], corpus_lower: &str) -> Vec<String> {
+    let mut out: Vec<String> = vec![];
+    for n in names {
+        if !corpus_lower.contains(&n.to_lowercase()) && !out.iter().any(|o| o.eq_ignore_ascii_case(n)) {
+            out.push(n.clone());
+            if out.len() >= 30 {
+                break;
+            }
+        }
+    }
+    out
+}
+
+/// Everything the model was given, lower-cased: titles, texts, aliases, sections and kinds (relations are part of an entity's text)
+fn corpus_of(g: &Gathered, campaign: &str) -> String {
+    let mut c = campaign.to_lowercase();
+    for d in &g.docs {
+        for part in [d.title.as_str(), d.text.as_str(), d.aliases.as_str(), d.section.as_str(), d.kind.as_str()] {
+            c.push('\n');
+            c.push_str(&part.to_lowercase());
+        }
+    }
+    c
+}
+
 // ── saving the result ──────────────────────────────────────────────────────────────────────────────────────────────
 
 fn date_of(stamp: &str) -> String {
@@ -1083,6 +1155,11 @@ fn save_result(db: &Connection, wid: i64, cid: i64, run: i64, campaign: &str, te
     let today = date_of(&now);
     let mut body = text.trim().to_string();
     body.push_str(&format!("{FOOT_MARK} on {today} from {} pinned things ({} detail). It can be wrong: check it against the things it names. Run “✨ Campaign summary” again to refresh it._", g.docs.len(), p.detail));
+    // names the pinned text never mentions: flagged, never removed
+    let check = unsupported(&named_things(text), &corpus_of(g, campaign));
+    if !check.is_empty() {
+        body.push_str(&format!("\n\n_Check these names: they are not found in the pinned text (the AI may have invented or misspelt them): {}._", check.join(", ")));
+    }
     if !skipped.is_empty() {
         body.push_str("\n\n_Not read:_\n");
         for s in skipped.iter().take(MAX_SKIPPED) {
@@ -1103,6 +1180,7 @@ fn save_result(db: &Connection, wid: i64, cid: i64, run: i64, campaign: &str, te
         if db.query_row("SELECT 1 FROM campaigns WHERE id=?1 AND world_id=?2", params![cid, wid], |_| Ok(())).optional().ok().flatten().is_none() {
             return Err("gone".into());
         }
+        db.execute("UPDATE campaign_summary_runs SET unsupported=?1, unsupported_json=?2 WHERE id=?3", params![check.len() as i64, serde_json::to_string(&check).unwrap_or_else(|_| "[]".into()), run]).map_err(|e| e.to_string())?;
         let id = match existing {
             Some((id, old_tags, _old_at)) => {
                 let tags = merge_tags(&old_tags);
@@ -1340,6 +1418,19 @@ mod tests {
         let line = names_line(&many);
         assert!(line.contains("Name 79") && !line.contains("Name 80,") && line.ends_with("and 20 more"), "{line}");
         assert!(chunk_system(2, 1, &Params { detail: "standard".into(), focus: String::new(), media: true, lang: String::new(), lang_line: String::new(), window: 8192, model: String::new() }, 100, &["A [entity]".to_string()]).contains("NAMES IN THIS PART (keep each one exactly, with its [kind]): A [entity]"));
+    }
+
+    #[test]
+    fn bold_names_and_table_first_cells_are_found() {
+        let md = "## Overview\nThe **Iron Guild** rules; **Overview** and **GM-only** are not names.\n\n| Name | Role |\n|---|---|\n| **Mara** | gatekeeper |\n| Old Tom | smith |\n\nText after.\n| Zed | x |";
+        assert_eq!(named_things(md), vec!["Iron Guild".to_string(), "Mara".to_string(), "Old Tom".to_string()], "{:?}", named_things(md));
+    }
+
+    #[test]
+    fn names_found_in_the_pinned_text_are_not_flagged() {
+        let corpus = "### iron guild [entity]\nkind: organization. mara guards the gate.";
+        let names: Vec<String> = ["Iron Guild", "MARA", "Zorblax", "zorblax", "Gate Mara"].iter().map(|s| s.to_string()).collect();
+        assert_eq!(unsupported(&names, corpus), vec!["Zorblax".to_string(), "Gate Mara".to_string()], "the whole name must occur, not its words");
     }
 
     #[test]

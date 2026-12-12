@@ -300,6 +300,30 @@ async fn each_chunk_and_merge_prompt_lists_the_names_it_must_keep() {
 }
 
 #[tokio::test]
+async fn a_name_the_pins_never_mention_is_flagged_in_the_note() {
+    let r = rig("sum_unsupported").await;
+    let cid = r.default_campaign().await;
+    r.entity(901, "organization", "Iron Guild", "The Iron Guild rules the north gate.", true);
+    r.pin(cid, "entity", "901").await;
+    *r.s.final_text.lock().unwrap() = Some("## Overview\nThe **Iron Guild** fears **Zorblax**.\n\n## Key NPCs\n| Name | Role |\n|---|---|\n| Quillon | spy |".to_string());
+    r.start(cid, json!({})).await;
+    let run = r.finished(cid).await;
+    assert_eq!(run["status"], "done", "{run}");
+    assert_eq!(run["unsupported"], 2, "{run}");
+    assert_eq!(run["unsupported_names"], json!(["Zorblax", "Quillon"]));
+    let body: String = r.db().query_row("SELECT body FROM entities WHERE id=?1", [run["entity_id"].as_i64().unwrap()], |x| x.get(0)).unwrap();
+    let check = body.lines().find(|l| l.contains("Check these names")).expect("the check line");
+    assert!(check.contains("Zorblax") && check.contains("Quillon") && !check.contains("Iron Guild"), "{check}");
+    // a text that names only pinned things is not flagged
+    *r.s.final_text.lock().unwrap() = Some("## Overview\nOnly the **Iron Guild** and the **north gate** are known.".to_string());
+    r.start(cid, json!({})).await;
+    let run = r.finished(cid).await;
+    assert_eq!(run["unsupported"], 0, "{run}");
+    let body: String = r.db().query_row("SELECT body FROM entities WHERE id=?1", [run["entity_id"].as_i64().unwrap()], |x| x.get(0)).unwrap();
+    assert!(!body.contains("Check these names"));
+}
+
+#[tokio::test]
 async fn saved_partials_are_reused_after_an_interrupted_run() {
     let r = rig("sum_resume").await;
     let cid = r.default_campaign().await;

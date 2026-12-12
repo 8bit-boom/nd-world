@@ -75,6 +75,7 @@
       d.title = 'Campaign summary failed';
       d.line = (run.error || 'The model did not answer.') + (n(run.saved_chunks) ? ' ' + n(run.saved_chunks) + ' part(s) are saved: Continue retries from there.' : '');
     }
+    if (n(run.unsupported) > 0) d.warning = n(run.unsupported) + ' name(s) to check' + (Array.isArray(run.unsupported_names) && run.unsupported_names.length ? ': ' + run.unsupported_names.slice(0, 8).join(', ') : '');
     return d;
   }
 

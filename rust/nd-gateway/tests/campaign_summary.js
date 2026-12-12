@@ -16,6 +16,12 @@ test('progress is X of N chunks with the current step and the time so far', () =
   assert.match(d.meta, /40 pinned things/);
 });
 
+test('a run with names to check says so', () => {
+  const done = { id: 5, status: 'done', phase: 'done', elapsed: 90, entity_url: '/entity/9', unsupported: 2, unsupported_names: ['Zorblax', 'Quill'] };
+  assert.equal(cs.describe(done).warning, '2 name(s) to check: Zorblax, Quill');
+  assert.equal(cs.describe(Object.assign({}, done, { unsupported: 0, unsupported_names: [] })).warning, undefined);
+});
+
 test('the percentage grows through reading, merging, writing and saving, and is 100 only when done', () => {
   const p = (o) => cs.percent(Object.assign({}, running, o));
   assert.equal(p({ done_chunks: 0, total_chunks: 0 }), 5);
