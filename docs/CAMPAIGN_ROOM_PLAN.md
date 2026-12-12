@@ -275,7 +275,7 @@ Status: DONE c90b7467
 **Depends on:** none.
 
 ### CR-11 Markdown export: escaped titles, gone pins marked (S)
-Status: TODO
+Status: DONE 221fae8a
 
 **Problem/evidence:** B12.
 
