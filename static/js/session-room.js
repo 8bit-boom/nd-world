@@ -156,7 +156,24 @@
   // "3 of 12" when something is filtered, else "12".
   function filterCount(shown, total, active) { return active ? shown + ' of ' + total : String(total); }
 
-  const core = { hasRelated, RELATED_KINDS, normalizeText, kindChips, filterItems, filterActive, filterCount, KIND_LABELS, campaignKey, pickCampaign, collapseKey, groupBySection, moveItem, drawnOrder, step, reorderSections, sortSection, moveMany, sessionAction, cardMenuItems, menuKey, menuPlace, TOUCH_QUERY, MAX_VIEWER_TABS };
+  // ---- tonight's session strip ----
+  function prepProgress(prep) {
+    const list = Array.isArray(prep) ? prep : [];
+    return { done: list.filter((p) => p && p.done).length, total: list.length };
+  }
+  // The one line shown when the strip is folded: "Session #12 · 3 of 7 prep done · 5 log lines".
+  function tonightSummary(t) {
+    if (!t || !t.session) return 'No session yet';
+    const s = t.session, out = [s.num != null ? 'Session #' + s.num : (s.title || 'Session')];
+    const p = prepProgress(t.prep);
+    if (p.total) out.push(p.done + ' of ' + p.total + ' prep done');
+    const log = t.log || {};
+    const n = log.count != null ? log.count : (log.lines || []).length;
+    if (n) out.push(n + (n === 1 ? ' log line' : ' log lines'));
+    return out.join(' · ');
+  }
+
+  const core = { prepProgress, tonightSummary, hasRelated, RELATED_KINDS, normalizeText, kindChips, filterItems, filterActive, filterCount, KIND_LABELS, campaignKey, pickCampaign, collapseKey, groupBySection, moveItem, drawnOrder, step, reorderSections, sortSection, moveMany, sessionAction, cardMenuItems, menuKey, menuPlace, TOUCH_QUERY, MAX_VIEWER_TABS };
   if (typeof module !== 'undefined' && module.exports) module.exports = core;
   root.sessionRoomCore = core;
   if (typeof document === 'undefined') return;
@@ -170,7 +187,7 @@
   const qs = new URLSearchParams(location.search);
   const IN_COCKPIT = qs.get('cockpit') === '1' && window.parent !== window;   // shown as a window of the GM Cockpit: a click opens a cockpit window
   const store = { get(k) { try { return localStorage.getItem(k); } catch (e) { return null; } }, set(k, v) { try { localStorage.setItem(k, v); } catch (e) { /* ok */ } }, remove(k) { try { localStorage.removeItem(k); } catch (e) { /* ok */ } } };
-  if (IN_COCKPIT) ['sr-layout', 'sr-addsec', 'sr-mode', 'sr-open-session', 'sr-dock-toggle', 'sr-title'].forEach((i) => { const n = document.getElementById(i); if (n) n.style.display = 'none'; });
+  if (IN_COCKPIT) ['sr-layout', 'sr-addsec', 'sr-mode', 'sr-open-session', 'sr-dock-toggle', 'sr-title', 'sr-tonight'].forEach((i) => { const n = document.getElementById(i); if (n) n.style.display = 'none'; });
   const WORLD = (document.body && document.body.dataset && document.body.dataset.worldSlug) || '';
   const CKEY = campaignKey(WORLD);
   let CID = pickCampaign(qs.get('c'), store.get(CKEY) || store.get('nd_campaign_id'));     // 0 = the world's first campaign
@@ -202,6 +219,7 @@
     runMode = !runMode;
     store.set('nd_session_room_mode', runMode ? 'run' : 'prepare');
     applyMode();
+    if (typeof drawTonight === 'function' && room) drawTonight();
   });
 
   async function api(method, path, body) {
@@ -220,6 +238,7 @@
     draw();
     restoreWindows();
     if (!IN_COCKPIT && sumFor !== CID) loadSummary();
+    if (!IN_COCKPIT) loadTonight();
     return data;
   }
   async function change(job, okText) {
@@ -486,6 +505,7 @@
   async function loadCampaign(id) {
     stopSumPolling(); sumFor = null; closeAllWindows(); tabs = []; active = null; $('sr-view').removeAttribute('data-shown');
     CID = id;
+    if ($('sr-tn-log')) $('sr-tn-log').value = '';
     try { await fetchRoom(); if (!/gone/.test($('sr-status').textContent)) say(''); } catch (e) { say('⚠ ' + e.message); }
   }
   $('sr-campaign').addEventListener('change', (e) => loadCampaign(Number(e.target.value)));
@@ -874,6 +894,92 @@
     async (v) => { const d = await add({ kind: 'note', label: v.label, note: v.note }, 'Note added.'); if (d && d.added) open(d.added); }));
   $('sr-link').addEventListener('click', () => modal('Link to a page of this site', [{ name: 'ref', label: 'Address, e.g. /tables/12 or /handouts', placeholder: '/…', max: 300 }, { name: 'label', label: 'Label', max: 120 }],
     async (v) => { const d = await add({ kind: 'link', ref: v.ref.trim(), label: v.label }, 'Link added.'); if (d && d.added) open(d.added); }));
+
+  // ---- 🎲 Tonight: the session this campaign runs (prep checklist, featured entities, open quests) and a quick play log -------------------------------
+
+  let tn = null, tnSeq = 0;
+  const tnKey = () => 'nd_sr_tonight:' + CID, logDraftKey = () => 'nd_sr_logdraft:' + CID;
+  // open by default in Run mode, folded in Prepare mode; what the GM chose for this campaign wins
+  function tnIsOpen() { const v = store.get(tnKey()); return v === null ? runMode : v === '1'; }
+  async function loadTonight() {
+    if (IN_COCKPIT || !$('sr-tonight')) return;
+    const my = ++tnSeq;
+    try { const d = await api('GET', base() + '/tonight'); if (my === tnSeq) { tn = d; drawTonight(); } }
+    catch (e) { if (my === tnSeq) { tn = null; drawTonight(); } }
+  }
+  function tnChip(text, title, fn) { const b = el('button', 'sr-chip sr-tn-chip', text); b.type = 'button'; b.title = title; b.addEventListener('click', fn); return b; }
+  function drawTonight() {
+    const box = $('sr-tonight'); if (!box || !room) return;
+    box.hidden = false;
+    const open = tnIsOpen();
+    $('sr-tn-body').hidden = !open;
+    const toggle = $('sr-tn-toggle');
+    toggle.setAttribute('aria-expanded', String(open));
+    $('sr-tn-caret').textContent = open ? '▾' : '▸';
+    $('sr-tn-label').textContent = tn ? tonightSummary(tn) : '';
+    if (!open || !tn) return;
+    const s = tn.session;
+    // the session and "change…"
+    const sess = $('sr-tn-session'); sess.replaceChildren();
+    sess.appendChild(el('strong', '', s ? ((s.num != null ? '#' + s.num + ' · ' : '') + (s.title || 'Untitled session') + (s.date ? ' · ' + s.date : '')) : 'No session yet'));
+    if (s) { const a = el('a', 'sr-btn', 'Open the session'); a.href = '/sessions/' + s.id; sess.appendChild(a); }
+    const pick = document.createElement('select'); pick.setAttribute('aria-label', 'Which session this campaign runs tonight'); pick.title = 'Change the session this campaign runs tonight';
+    const dflt = el('option', '', 'Newest session (default)'); dflt.value = '0'; pick.appendChild(dflt);
+    (room.sessions || []).forEach((x) => { const o = el('option', '', (x.num != null ? '#' + x.num + ' · ' : '') + x.title); o.value = x.id; pick.appendChild(o); });
+    pick.value = tn.chosen && s ? String(s.id) : '0';
+    pick.addEventListener('change', () => change(() => api('POST', '/api/campaign-room/campaigns/' + CID, { session_id: Number(pick.value) }), 'Tonight now follows that session.').catch(() => {}));
+    sess.appendChild(pick);
+    // prep checklist (the session page's own routes)
+    const prepBox = $('sr-tn-prep'); prepBox.replaceChildren();
+    if (!tn.prep.length) prepBox.appendChild(el('p', 'sr-sum-help', s ? 'No prep tasks yet.' : 'Start a session to keep a prep list.'));
+    tn.prep.forEach((p, i) => {
+      const row = el('label', 'sr-tn-prepitem'); const cb = document.createElement('input'); cb.type = 'checkbox'; cb.checked = !!p.done;
+      cb.addEventListener('change', async () => {
+        try { const d = await api('POST', '/api/sessions/' + s.id + '/prep/toggle', { index: i }); tn.prep = d.prep; drawTonight(); } catch (e) { cb.checked = !cb.checked; say('⚠ ' + e.message); }
+      });
+      const t = el('span', p.done ? 'sr-tn-done' : '', p.task); row.append(cb, t); prepBox.appendChild(row);
+    });
+    $('sr-tn-prepadd').hidden = !s;
+    // featured entities and open quests: tap = open (pin it first when it is not pinned yet)
+    const feat = $('sr-tn-feat'); feat.replaceChildren();
+    if (!tn.featured.length) feat.appendChild(el('span', 'sr-sum-help', 'No entities featured by this session.'));
+    tn.featured.forEach((f) => feat.appendChild(tnChip((f.pinned_item_id ? '' : '＋ ') + f.title, f.pinned_item_id ? 'Open it in the viewer' : 'Pin it to the room and open it', async () => {
+      if (f.pinned_item_id) { open(f.pinned_item_id); return; }
+      try { const d = await change(() => api('POST', base() + '/items', { kind: 'entity', ref: String(f.entity_id) }), 'Pinned “' + f.title + '”.'); if (d && d.added) open(d.added); } catch (e) { /* said */ }
+    })));
+    const qs2 = $('sr-tn-quests'); qs2.replaceChildren();
+    if (!tn.open_quests.length) qs2.appendChild(el('span', 'sr-sum-help', 'No open quests are pinned.'));
+    tn.open_quests.forEach((q) => qs2.appendChild(tnChip('🎯 ' + q.title, q.status ? 'Status: ' + q.status : 'Open it in the viewer', () => open(q.pinned_item_id))));
+    // the play log: the last five lines, and a way to open the whole note
+    const lines = $('sr-tn-lines'); lines.replaceChildren();
+    (tn.log.lines || []).slice(-5).forEach((l) => lines.appendChild(el('li', '', l)));
+    const ol = $('sr-tn-openlog'); ol.hidden = !tn.log.item_id; ol.onclick = () => { if (tn.log.item_id) open(tn.log.item_id); };
+    $('sr-tn-log').disabled = !s;
+    if (!$('sr-tn-log').value) { const dr = store.get(logDraftKey()); if (dr) $('sr-tn-log').value = dr; }
+  }
+  $('sr-tn-toggle').addEventListener('click', () => { store.set(tnKey(), tnIsOpen() ? '0' : '1'); drawTonight(); });
+  $('sr-tn-prepadd').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const input = $('sr-tn-prepin'), task = input.value.trim();
+    if (!task || !tn || !tn.session) return;
+    try { const d = await api('POST', '/api/sessions/' + tn.session.id + '/prep/add', { task }); tn.prep = d.prep; input.value = ''; drawTonight(); } catch (x) { say('⚠ ' + x.message); }
+  });
+  // "What just happened?": Enter sends one line; an unsent line stays in the box (and in this browser) until it has been saved
+  let logBusy = false;
+  $('sr-tn-log').addEventListener('input', (e) => { const v = e.target.value; if (v) store.set(logDraftKey(), v); else store.remove(logDraftKey()); $('sr-tn-logmsg').textContent = ''; });
+  $('sr-tn-logform').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const input = $('sr-tn-log'), text = input.value.trim();
+    if (!text || logBusy) return;
+    logBusy = true;
+    const now = new Date(), at = String(now.getHours()).padStart(2, '0') + ':' + String(now.getMinutes()).padStart(2, '0');
+    try {
+      const d = await api('POST', base() + '/log', { text, at });
+      input.value = ''; store.remove(logDraftKey()); $('sr-tn-logmsg').textContent = '';
+      take(d);
+    } catch (x) { $('sr-tn-logmsg').textContent = 'Not sent — kept here, press Enter to retry. (' + x.message + ')'; }
+    finally { logBusy = false; }
+  });
 
   // ---- ✨ Campaign summary: a server-side job (the page only starts it and follows it; closing the page does not stop it) ------------------------
 

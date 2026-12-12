@@ -45,6 +45,20 @@
     <button type="button" class="sr-btn" id="sr-dock-toggle" aria-pressed="true" title="Show or hide the viewer (Esc)">▥ Viewer</button>
   </header>
   <div id="sr-status" aria-live="polite"></div>
+<section id="sr-tonight" aria-label="Tonight's session" hidden>
+  <h2><button type="button" id="sr-tn-toggle" aria-expanded="false" aria-controls="sr-tn-body"><span class="sr-tn-title">🎲 Tonight</span><small id="sr-tn-label"></small><span id="sr-tn-caret" aria-hidden="true">▸</span></button></h2>
+  <div id="sr-tn-body" hidden>
+    <div id="sr-tn-session"></div>
+    <div id="sr-tn-cols">
+      <div class="sr-tn-col"><h3>Prep</h3><div id="sr-tn-prep"></div>
+        <form id="sr-tn-prepadd" hidden><input id="sr-tn-prepin" maxlength="200" placeholder="Add a prep task…" aria-label="Add a prep task"><button type="submit" class="sr-btn">Add</button></form></div>
+      <div class="sr-tn-col"><h3>Featured</h3><div class="sr-tn-chips" id="sr-tn-feat"></div><h3>Open quests</h3><div class="sr-tn-chips" id="sr-tn-quests"></div></div>
+      <div class="sr-tn-col"><h3>Play log</h3>
+        <form id="sr-tn-logform"><input id="sr-tn-log" maxlength="500" placeholder="What just happened?" autocomplete="off" aria-label="Add a line to the play log"><button type="submit" class="sr-btn">Log</button></form>
+        <div id="sr-tn-logmsg" role="status"></div><ol id="sr-tn-lines"></ol><button type="button" class="sr-btn" id="sr-tn-openlog" hidden>Open the log</button></div>
+    </div>
+  </div>
+</section>
 <section id="sr-sum" class="sr-sum" aria-label="Campaign summary" hidden></section>
 <div id="sr-filterbar" role="search" aria-label="Filter the room" hidden>
   <div id="sr-filter-row">
@@ -227,6 +241,34 @@ body.sr-fs-lock { overflow: hidden; }
 .sr-rel-t small { color: var(--text-dim); font-size: .72rem; }
 .sr-rel-row .sr-btn { display: inline-flex; align-items: center; flex: 0 0 auto; }
 .sr-view-nav .sr-wbtn-rel { flex: 0 0 auto; padding: .2rem .55rem; }
+/* 🎲 Tonight */
+#sr-tonight { margin: 0 0 .6rem; background: var(--bg2); border: 1px solid var(--border); border-radius: 8px; }
+#sr-tonight[hidden], #sr-tn-body[hidden], #sr-tn-prepadd[hidden], #sr-tn-openlog[hidden] { display: none; }
+#sr-tonight h2 { margin: 0; font-size: .9rem; }
+#sr-tn-toggle { display: flex; align-items: center; gap: .6rem; width: 100%; min-height: 44px; padding: .4rem .7rem; background: none; border: 0; color: var(--text); font: inherit; cursor: pointer; text-align: left; }
+#sr-tn-toggle:focus-visible { outline: 2px solid var(--neon); outline-offset: -2px; }
+.sr-tn-title { font-weight: 600; color: var(--neon); white-space: nowrap; }
+#sr-tn-label { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-dim); font-size: .78rem; }
+#sr-tn-body { padding: 0 .7rem .7rem; display: flex; flex-direction: column; gap: .5rem; }
+#sr-tn-session { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; font-size: .85rem; }
+#sr-tn-session select { background: var(--bg3); border: 1px solid var(--border); color: var(--text); padding: .35rem .5rem; border-radius: 5px; font-size: .8rem; max-width: 100%; }
+#sr-tn-session .sr-btn { display: inline-flex; align-items: center; }
+#sr-tn-cols { display: grid; grid-template-columns: repeat(auto-fit, minmax(15rem, 1fr)); gap: .6rem .9rem; }
+.sr-tn-col { min-width: 0; display: flex; flex-direction: column; gap: .3rem; }
+.sr-tn-col h3 { margin: .1rem 0 0; font-size: .7rem; text-transform: uppercase; letter-spacing: .07em; color: var(--text-dim); }
+.sr-tn-prepitem { display: flex; align-items: center; gap: .5rem; min-height: 32px; font-size: .84rem; }
+.sr-tn-prepitem input { width: 1.1rem; height: 1.1rem; flex: 0 0 auto; }
+.sr-tn-done { text-decoration: line-through; color: var(--text-dim); }
+.sr-tn-chips { display: flex; gap: .3rem; overflow-x: auto; padding-bottom: .15rem; }
+.sr-tn-chip { color: var(--text); }
+#sr-tn-prepadd, #sr-tn-logform { display: flex; gap: .35rem; }
+#sr-tn-prepin, #sr-tn-log { flex: 1; min-width: 0; background: var(--bg3); border: 1px solid var(--border); color: var(--text); padding: .4rem .5rem; border-radius: 5px; font-size: .85rem; }
+#sr-tn-logmsg { font-size: .76rem; color: var(--danger, #e5484d); }
+#sr-tn-logmsg:empty { display: none; }
+#sr-tn-lines { margin: 0; padding-left: 1.1rem; font-size: .8rem; color: var(--text-dim); }
+#sr-tn-lines li { overflow-wrap: anywhere; }
+#sr-tn-openlog { align-self: flex-start; }
+@media (max-width: 720px) { #sr-tn-session select, #sr-tn-prepin, #sr-tn-log { min-height: 44px; } .sr-tn-prepitem { min-height: 44px; } .sr-tn-prepitem input { width: 1.4rem; height: 1.4rem; } #sr-tn-session .sr-btn { min-height: 44px; } }
 /* ✨ the campaign summary box */
 .sr-sum { margin: 0 0 .6rem; padding: .55rem .7rem .65rem; background: var(--bg2); border: 1px solid var(--neon); border-radius: 8px; display: flex; flex-direction: column; gap: .35rem; }
 .sr-sum[hidden] { display: none; }

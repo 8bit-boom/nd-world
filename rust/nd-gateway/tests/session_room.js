@@ -173,3 +173,18 @@ test('numbers follow the filtered order', () => {
   const only = core.filterItems(items, { kinds: new Set(['entity']) });
   assert.deepEqual(core.drawnOrder(only).map((i) => i.id), [1, 4, 3], 'Alt+1 is the first card that is still shown');
 });
+
+test('prep progress counts done items', () => {
+  assert.deepEqual(core.prepProgress([{ task: 'a', done: true }, { task: 'b', done: false }, { task: 'c', done: true }]), { done: 2, total: 3 });
+  assert.deepEqual(core.prepProgress(null), { done: 0, total: 0 });
+  assert.deepEqual(core.prepProgress([]), { done: 0, total: 0 });
+});
+
+test('the folded Tonight strip says the session, prep progress and log size', () => {
+  const t = { session: { id: 3, num: 12, title: 'The Heist' }, prep: [{ done: true }, { done: true }, { done: true }, { done: false }, { done: false }, { done: false }, { done: false }], log: { lines: ['a', 'b', 'c', 'd', 'e'], count: 5 } };
+  assert.equal(core.tonightSummary(t), 'Session #12 · 3 of 7 prep done · 5 log lines');
+  assert.equal(core.tonightSummary({ session: { id: 1, num: null, title: 'Prologue' }, prep: [], log: { lines: ['x'] } }), 'Prologue · 1 log line', 'no number: the title; no prep: nothing said about it; the count falls back to the lines sent');
+  assert.equal(core.tonightSummary({ session: null }), 'No session yet');
+  assert.equal(core.tonightSummary(null), 'No session yet');
+  assert.equal(core.tonightSummary({ session: { id: 1, num: 2 }, prep: [], log: { lines: [], count: 40 } }), 'Session #2 · 40 log lines', 'the real count, not the 20 lines sent');
+});
