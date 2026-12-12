@@ -434,7 +434,7 @@ Status: DONE 7a6f23da
 **Depends on:** CR-13 (reuse is only meaningful with kept partials).
 
 ### CR-19 ETA during the run (S)
-Status: TODO
+Status: DONE ab8cde83
 
 **Problem/evidence:** only elapsed time is shown (`campaign-summary.js:59-62`).
 
