@@ -679,3 +679,19 @@ async fn deleting_a_campaign_stops_its_summary_and_leaves_no_orphan_rows() {
     assert_eq!(made, 0);
     assert_ne!(first, second);
 }
+
+#[tokio::test]
+async fn a_rerun_keeps_the_gms_own_tags() {
+    let r = rig("sum_tags").await;
+    let cid = r.default_campaign().await;
+    r.entity(1700, "organization", "Red Hand", "The Red Hand smuggles salt.", true);
+    r.pin(cid, "entity", "1700").await;
+    r.start(cid, json!({})).await;
+    let eid = r.finished(cid).await["entity_id"].as_i64().unwrap();
+    r.db().execute("UPDATE entities SET tags='campaign-summary, prep, act 2' WHERE id=?1", [eid]).unwrap();
+    r.start(cid, json!({})).await;
+    assert_eq!(r.finished(cid).await["status"], "done");
+    let tags: String = r.db().query_row("SELECT tags FROM entities WHERE id=?1", [eid], |x| x.get(0)).unwrap();
+    assert_eq!(tags, "campaign-summary, prep, act 2");
+    assert_eq!(tags.matches("campaign-summary").count(), 1);
+}

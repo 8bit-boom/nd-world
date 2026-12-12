@@ -915,6 +915,20 @@ fn date_of(stamp: &str) -> String {
     stamp.chars().take(10).collect()
 }
 
+/// The tags a re-run saves: the GM's own tags are kept (de-duplicated, case-insensitively) and `campaign-summary` is there exactly once.
+fn merge_tags(existing: &str) -> String {
+    let mut out: Vec<String> = vec![];
+    for t in existing.split(',').map(str::trim).filter(|t| !t.is_empty()) {
+        if !out.iter().any(|o| o.eq_ignore_ascii_case(t)) {
+            out.push(t.to_string());
+        }
+    }
+    if !out.iter().any(|o| o.eq_ignore_ascii_case(TAG)) {
+        out.push(TAG.to_string());
+    }
+    out.join(", ")
+}
+
 /// The entity (made, or on a re-run the same one updated, the old text kept in its revision history) and its pin in the "Summaries" section.
 fn save_result(db: &Connection, wid: i64, cid: i64, run: i64, campaign: &str, text: &str, g: &Gathered, skipped: &[String], p: &Params) -> Result<i64, String> {
     let title = clean(&format!("Campaign Summary — {campaign}"), 250);
@@ -930,7 +944,7 @@ fn save_result(db: &Connection, wid: i64, cid: i64, run: i64, campaign: &str, te
     }
     let summary = clean(&format!("AI-written overview of the campaign “{campaign}”: {} pinned things, {} detail, {today}. GM only.", g.docs.len(), p.detail), 500);
     let linked: Option<i64> = db.query_row("SELECT entity_id FROM campaign_summary_links WHERE campaign_id=?1 AND world_id=?2", params![cid, wid], |r| r.get(0)).optional().ok().flatten();
-    let existing: Option<(i64, String, String)> = linked.and_then(|id| db.query_row("SELECT id, COALESCE(body,''), COALESCE(updated_at,'') FROM entities WHERE id=?1 AND world_id=?2", params![id, wid], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?))).optional().ok().flatten());
+    let existing: Option<(i64, String, String)> = linked.and_then(|id| db.query_row("SELECT id, COALESCE(tags,''), COALESCE(updated_at,'') FROM entities WHERE id=?1 AND world_id=?2", params![id, wid], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?))).optional().ok().flatten());
     db.execute_batch("BEGIN IMMEDIATE").map_err(|e| e.to_string())?;
     let saved = (|| -> Result<i64, String> {
         // a run that was cancelled (or replaced) while the final text was written saves nothing
@@ -943,12 +957,13 @@ fn save_result(db: &Connection, wid: i64, cid: i64, run: i64, campaign: &str, te
             return Err("gone".into());
         }
         let id = match existing {
-            Some((id, _old, _old_at)) => {
+            Some((id, old_tags, _old_at)) => {
+                let tags = merge_tags(&old_tags);
                 // the old text goes into the entity's revision history (source "Campaign Summary"); nothing is appended to the body any more.
                 // An older summary that already carries a "Previous summary" section keeps it until it is replaced by this run's text.
                 crate::entity_history::record_change(db, id, &[("name", title.clone().into()), ("summary", summary.clone().into()), ("body", body.clone().into()),
-                    ("tags", TAG.to_string().into()), ("visible_to_players", 0i64.into())], Some(crate::entity_history::SRC_SUMMARY));
-                db.execute("UPDATE entities SET name=?1, summary=?2, body=?3, tags=?4, visible_to_players=0, updated_at=?5 WHERE id=?6 AND world_id=?7", params![title, summary, body, TAG, now, id, wid]).map_err(|e| e.to_string())?;
+                    ("tags", tags.clone().into()), ("visible_to_players", 0i64.into())], Some(crate::entity_history::SRC_SUMMARY));
+                db.execute("UPDATE entities SET name=?1, summary=?2, body=?3, tags=?4, visible_to_players=0, updated_at=?5 WHERE id=?6 AND world_id=?7", params![title, summary, body, tags, now, id, wid]).map_err(|e| e.to_string())?;
                 id
             }
             None => {
@@ -1127,6 +1142,14 @@ mod tests {
         assert_eq!(unfence("```markdown\n## Overview\nx\n```"), "## Overview\nx");
         assert_eq!(unfence("## Overview"), "## Overview");
         assert!(is_summary_tag("lore, Campaign-Summary") && !is_summary_tag("campaign-summaries"));
+    }
+
+    #[test]
+    fn a_rerun_keeps_other_tags_and_has_the_summary_tag_once() {
+        assert_eq!(merge_tags(""), "campaign-summary");
+        assert_eq!(merge_tags("campaign-summary, prep, act 2"), "campaign-summary, prep, act 2");
+        assert_eq!(merge_tags("prep,Prep, Campaign-Summary"), "prep, Campaign-Summary");
+        assert_eq!(merge_tags("prep"), "prep, campaign-summary");
     }
 
     #[test]
