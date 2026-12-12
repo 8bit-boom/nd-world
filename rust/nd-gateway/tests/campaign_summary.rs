@@ -324,6 +324,25 @@ async fn a_name_the_pins_never_mention_is_flagged_in_the_note() {
 }
 
 #[tokio::test]
+async fn the_saved_summary_links_the_pins_it_names() {
+    let r = rig("sum_links").await;
+    let cid = r.default_campaign().await;
+    r.entity(901, "organization", "Iron Guild", "The Iron Guild rules the north gate.", true);
+    r.pin(cid, "entity", "901").await;
+    r.start(cid, json!({})).await;
+    let run = r.finished(cid).await;
+    assert_eq!(run["status"], "done", "{run}");
+    let eid = run["entity_id"].as_i64().unwrap();
+    let body: String = r.db().query_row("SELECT body FROM entities WHERE id=?1", [eid], |x| x.get(0)).unwrap();
+    assert!(body.contains("[**Iron Guild**](/entity/901)"), "{body}");
+    assert!(body.contains("| Mara | gatekeeper |") && !body.contains("](/entity/901)](") , "{body}");
+    // the page of the note renders the link for the GM
+    let (st, page) = r.call("GET", &format!("/entity/{eid}"), None).await;
+    assert_eq!(st, 200);
+    assert!(page.as_str().unwrap_or("").contains("href=\"/entity/901\""), "the rendered note links the pin");
+}
+
+#[tokio::test]
 async fn saved_partials_are_reused_after_an_interrupted_run() {
     let r = rig("sum_resume").await;
     let cid = r.default_campaign().await;

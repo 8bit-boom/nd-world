@@ -370,6 +370,8 @@ struct Doc {
     text: String,
     /// the entity's other names (empty for anything else)
     aliases: String,
+    /// the page of the thing (a path of this site, from the room's own lookup; empty when it has none)
+    url: String,
 }
 
 #[derive(Default)]
@@ -563,7 +565,7 @@ fn gather(db: &Connection, cfg: &Config, wid: i64, cid: i64, media: bool) -> Gat
             }
         }
         match read_pin(db, &lookups, wid, it, media, &ent_media, &resolved) {
-            Some(text) => g.docs.push(Doc { section: if it.section.is_empty() { "Pinned".into() } else { it.section.clone() }, kind: it.kind.clone(), title, text, aliases }),
+            Some(text) => g.docs.push(Doc { section: if it.section.is_empty() { "Pinned".into() } else { it.section.clone() }, kind: it.kind.clone(), title, text, aliases, url: resolved.get("url").and_then(Value::as_str).unwrap_or("").to_string() }),
             None => {
                 if g.skipped.len() < MAX_SKIPPED {
                     g.skipped.push(format!("{} “{}” could not be read (it is gone or unreadable)", it.kind, if title.is_empty() { it.reference.clone() } else { title }));
@@ -649,12 +651,12 @@ fn pack(docs: &[Doc], budget: i64) -> Vec<String> {
             continue;
         }
         // too big for one chunk: parts, each with its own header so the model knows what it is reading
-        let head = est(&render(&Doc { section: d.section.clone(), kind: d.kind.clone(), title: d.title.clone(), text: String::new(), aliases: String::new() }, Some((99, 99)))) + 8;
+        let head = est(&render(&Doc { section: d.section.clone(), kind: d.kind.clone(), title: d.title.clone(), text: String::new(), aliases: String::new(), url: String::new() }, Some((99, 99)))) + 8;
         let size = (((budget - head).max(200)) * chars_per_token(&d.text)) as usize;
         let parts = split_chunks(&d.text, size);
         let m = parts.len();
         for (k, p) in parts.into_iter().enumerate() {
-            let r = render(&Doc { section: d.section.clone(), kind: d.kind.clone(), title: d.title.clone(), text: p, aliases: String::new() }, Some((k + 1, m)));
+            let r = render(&Doc { section: d.section.clone(), kind: d.kind.clone(), title: d.title.clone(), text: p, aliases: String::new(), url: String::new() }, Some((k + 1, m)));
             let t = est(&r);
             push(r, t, &mut chunks, &mut cur, &mut used, new_section && k == 0);
         }
@@ -1057,6 +1059,7 @@ async fn job_body(cfg: &Config, db: &Db, wid: i64, cid: i64, run: i64, name: &st
     }
     let user = format!("THE PINNED THINGS (by name):\n{index}\nNOTES WRITTEN FROM READING THEM:\n\n{}", partials.join("\n\n---\n\n"));
     let text = ask(cfg, db, &final_system(p, name, w_final), &user, b.final_out, true).await.map_err(|e| format!("The final summary: {e}"))?;
+    let text = link_citations(&text, &link_targets(g));
     if !step(db, run, "phase='saving', note='Saving the summary…'", &[]) {
         return Err(gone());
     }
@@ -1126,6 +1129,73 @@ fn corpus_of(g: &Gathered, campaign: &str) -> String {
         }
     }
     c
+}
+
+// ── linking what the summary names ─────────────────────────────────────────────────────────────────────────────────
+
+/// A path of this site that is safe inside a Markdown link
+fn site_path(u: &str) -> bool {
+    u.starts_with('/') && !u.starts_with("//") && !u.contains(|c: char| c.is_whitespace() || matches!(c, '(' | ')' | '[' | ']' | '<' | '>' | '"' | '\\'))
+}
+
+/// (name, page) of every gathered thing that has a page: its title and each of its aliases
+fn link_targets(g: &Gathered) -> Vec<(String, String)> {
+    let mut out = vec![];
+    for d in &g.docs {
+        if !site_path(&d.url) {
+            continue;
+        }
+        out.push((d.title.clone(), d.url.clone()));
+        for a in d.aliases.split(',').map(str::trim).filter(|a| a.chars().count() >= 3) {
+            out.push((a.to_string(), d.url.clone()));
+        }
+    }
+    out
+}
+
+/// `**Title**` becomes `[**Title**](/entity/12)` when the bold text is the title (or an alias) of a pinned thing with a page: the first 3 times per thing,
+/// never in a heading line, a code span or an existing link. The addresses come from the room's lookup, never from the model's text.
+fn link_citations(markdown: &str, targets: &[(String, String)]) -> String {
+    let mut by_name: HashMap<String, (usize, &str)> = HashMap::new();
+    for (i, (name, url)) in targets.iter().enumerate() {
+        if site_path(url) {
+            by_name.entry(name.to_lowercase()).or_insert((i, url.as_str()));
+        }
+    }
+    let mut used: HashMap<usize, usize> = HashMap::new();
+    let mut out = String::with_capacity(markdown.len() + 64);
+    for (n, line) in markdown.split('\n').enumerate() {
+        if n > 0 {
+            out.push('\n');
+        }
+        if line.trim_start().starts_with('#') {
+            out.push_str(line);
+            continue;
+        }
+        let mut rest = line;
+        let mut done = String::new();
+        while let Some(open) = rest.find("**") {
+            let after = &rest[open + 2..];
+            let Some(close) = after.find("**") else { break };
+            let name = &after[..close];
+            let before = format!("{done}{}", &rest[..open]);
+            let in_code = before.matches('`').count() % 2 == 1;
+            let in_link_text = before.rfind('[').is_some_and(|b| before.rfind(']').is_none_or(|c| c < b));
+            let is_link_after = after[close + 2..].starts_with("](");
+            let hit = if in_code || in_link_text || is_link_after || name.is_empty() || name.contains('\n') { None } else { by_name.get(&name.to_lowercase()) };
+            match hit {
+                Some((i, url)) if *used.get(i).unwrap_or(&0) < 3 => {
+                    *used.entry(*i).or_insert(0) += 1;
+                    done.push_str(&format!("{}[**{name}**]({url})", &rest[..open]));
+                }
+                _ => done.push_str(&format!("{}**{name}**", &rest[..open])),
+            }
+            rest = &after[close + 2..];
+        }
+        out.push_str(&done);
+        out.push_str(rest);
+    }
+    out
 }
 
 // ── saving the result ──────────────────────────────────────────────────────────────────────────────────────────────
@@ -1328,7 +1398,7 @@ mod tests {
     use super::*;
 
     fn doc(title: &str, n: usize) -> Doc {
-        Doc { section: "NPCs".into(), kind: "entity".into(), title: title.into(), text: format!("{} ", "word").repeat(n), aliases: String::new() }
+        Doc { section: "NPCs".into(), kind: "entity".into(), title: title.into(), text: format!("{} ", "word").repeat(n), aliases: String::new(), url: String::new() }
     }
 
     #[test]
@@ -1387,7 +1457,7 @@ mod tests {
     }
 
     fn sdoc(section: &str, title: &str, word: &str, n: usize) -> Doc {
-        Doc { section: section.into(), kind: "entity".into(), title: title.into(), text: format!("{word} ").repeat(n), aliases: String::new() }
+        Doc { section: section.into(), kind: "entity".into(), title: title.into(), text: format!("{word} ").repeat(n), aliases: String::new(), url: String::new() }
     }
 
     #[test]
@@ -1431,6 +1501,29 @@ mod tests {
         let corpus = "### iron guild [entity]\nkind: organization. mara guards the gate.";
         let names: Vec<String> = ["Iron Guild", "MARA", "Zorblax", "zorblax", "Gate Mara"].iter().map(|s| s.to_string()).collect();
         assert_eq!(unsupported(&names, corpus), vec!["Zorblax".to_string(), "Gate Mara".to_string()], "the whole name must occur, not its words");
+    }
+
+    fn targets() -> Vec<(String, String)> {
+        vec![("Iron Guild".into(), "/entity/7".into()), ("The Guild".into(), "/entity/7".into()), ("Evil".into(), "http://evil.example/".into())]
+    }
+
+    #[test]
+    fn a_bold_name_of_a_pin_becomes_a_link() {
+        assert_eq!(link_citations("The **Iron Guild** and **iron guild** meet **The Guild**.", &targets()), "The [**Iron Guild**](/entity/7) and [**iron guild**](/entity/7) meet [**The Guild**](/entity/7).");
+        let four = "**Iron Guild** **Iron Guild** **Iron Guild** **Iron Guild**";
+        assert_eq!(link_citations(four, &targets()).matches("](/entity/7)").count(), 3, "at most three links per thing");
+    }
+
+    #[test]
+    fn a_name_in_a_heading_or_link_is_left_alone() {
+        let md = "## **Iron Guild**\nA `**Iron Guild**` code, [**Iron Guild**](/x) and [the **Iron Guild** page](/y).";
+        assert_eq!(link_citations(md, &targets()), md);
+    }
+
+    #[test]
+    fn only_known_paths_are_linked() {
+        assert_eq!(link_citations("**Zorblax** and **Evil**", &targets()), "**Zorblax** and **Evil**");
+        assert!(site_path("/entity/12") && !site_path("//evil.example") && !site_path("https://x") && !site_path("/a b") && !site_path("/a)b"));
     }
 
     #[test]
