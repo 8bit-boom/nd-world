@@ -95,17 +95,21 @@ fn model_override_save(pages: &Pages, cfg: &Config, uri: &Uri, headers: &HeaderM
     // what the form has no field for stays as it was: the model profile's switch, and options set another way
     let old = overrides.get(&model).and_then(Value::as_object).cloned().unwrap_or_default();
     let profile_flag = old.get("profile").cloned();
+    let short_none = old.get("short_none").cloned();
     if let Some(Value::Object(o)) = old.get("options") {
         for (k, v) in o {
             if !FIELDS.iter().any(|f| f.0 == k) { options.entry(k.clone()).or_insert(v.clone()); }
         }
     }
-    if !options.is_empty() || !keep_alive.is_empty() || thinks || !effort.is_empty() || !levels.is_empty() || profile_flag.is_some() {
+    if !options.is_empty() || !keep_alive.is_empty() || thinks || !effort.is_empty() || !levels.is_empty() || profile_flag.is_some() || short_none.is_some() {
         let mut entry = serde_json::Map::new();
         entry.insert("options".into(), Value::Object(options));
         entry.insert("keep_alive".into(), json!(keep_alive));
         if let Some(f) = profile_flag {
             entry.insert("profile".into(), f);
+        }
+        if let Some(f) = short_none {
+            entry.insert("short_none".into(), f);
         }
         if thinks {
             entry.insert("thinking".into(), json!(true));

@@ -13,6 +13,7 @@
     { key: "seed", label: "Seed", step: "1", min: 0 },
   ];
   const SOURCES = { request: "this request", project: "this project", model: "the model's override in Settings", global: "your global AI setting", profile: "the model profile's recommendation" };
+  const LABEL = {}; FIELDS.forEach((f) => { LABEL[f.key] = f.label; });
 
   // text fields -> the object the server wants: empty fields are left out (= the model default)
   function payload(values) {
@@ -52,7 +53,12 @@
     return r.length ? r.map((x) => x.label + " " + x.value + " (" + x.from + ")").join(" · ") : "the model's own defaults";
   }
 
-  const api = { FIELDS, payload, problem, rows, summary };
+  // the server's notices (a Settings value the profile replaces, a profile value this project replaces) as plain lines
+  function noticeLines(notices) {
+    return (notices || []).map((n) => n.message || ((LABEL[n.key] || n.key) + " " + n.value + " (" + (SOURCES[n.source] || n.source) + ") is replaced by " + (SOURCES[n.by] || n.by) + " (" + n.by_value + ")"));
+  }
+
+  const api = { FIELDS, payload, problem, rows, summary, noticeLines };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   root.wbSampling = api;
 
@@ -74,8 +80,9 @@
     });
     if ($("wb-script-followup")) $("wb-script-followup").checked = s.script_followup !== false;
     $("wb-s-sum").textContent = (d.profile ? "Profile: " + d.profile.name + (d.profile.off ? " (off)" : "") + ". " : "") + "In use: " + summary(d.effective);
+    if ($("wb-s-notes")) $("wb-s-notes").textContent = noticeLines(d.notices).join("\n");
     $("wb-s-rec").style.display = d.recommended ? "" : "none";
-    $("wb-s-rec").textContent = d.profile ? "Use recommended for " + d.profile.name : "Use recommended";
+    $("wb-s-rec").textContent = d.profile ? (d.profile.off ? "Use recommended for " + d.profile.name + " (stores its values here)" : "Use the profile's values for " + d.profile.name) : "Use recommended";
     $("wb-s-msg").textContent = "";
   }
 

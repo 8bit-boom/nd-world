@@ -43,14 +43,17 @@ The page's evidence lookup, history fitting (`wbBudget.plan` / `fitHistory`, por
 The Workbench has a collapsed "Sampling & scripts" control next to Effort. Its values are stored **per project on the server** (`ai_projects.wb_settings_json`,
 `GET/POST /api/ai/projects/{pid}/wb-settings`, GM only), so they apply on every device and to turns written in the background. Fields: temperature (0-2), top_p
 (0-1), top_k (>= 0), min_p (0-1), repetition penalty (0-5), max output tokens, seed; empty = the next layer. A value out of range is a 422 with the field named.
-`action: "recommended"` stores the active model profile's values, `action: "reset"` clears them.
+`action: "recommended"`: while the model's profile is on it clears the project's own values for the four profile keys (the profile's then apply live and follow
+the thinking state); with the profile switched off it stores the recommendation as the project's values. `action: "reset"` clears all the project's values.
 
-Layers, strongest first: this request's one-off `sampling` > the project's setting > the model's override in Settings > the instance-wide Settings value > the model
-profile's recommendation (`docs/MODEL_PROFILES.md`) > nothing. The page shows the value in force and the layer it came from.
+Layers, strongest first: this request's one-off `sampling` > the project's setting > the active model profile's recommendation (`docs/MODEL_PROFILES.md`, unless
+switched off for the model) > the model's own override in Settings > the instance-wide Settings value > nothing. A model without a profile skips the profile
+layer, so for it Settings apply as they always did. The page shows the value in force, the layer it came from, and plain notices ("top_k 40 (your global Settings
+value) is overridden by the model profile (0) - switch the profile off to use this"; "the profile recommends temperature 1.0, but this project sets 0.8").
 
 Where it applies: the answer, the thinking and review passes, script follow-up rounds, the agent loop and audits (`Think::extra`), and the Deep read's extract
 passes (which use temperature 0.2 unless the user set a temperature). It does not apply to: the vision description of an image (`media.rs`, deterministic), and
-calls outside the Workbench (recaps, translation, tag suggestions keep their own values). A structured (JSON schema) step on a profile model with effort none still skips reasoning.
+calls outside the Workbench (recaps, translation, tag suggestions keep their own values). A structured (JSON schema) or short step on a profile model runs as "not thinking": the lowest effort level the model offers (never effort none unless that model's experimental switch is on), or the template's thinking switch off for Qwen3.x.
 
 The answer's meta line shows what it was sampled with ("t1.0 p1.0 k0 m0.0"); the explicit options are kept on the message (`sampling_opts`) so "ask again" reuses
 them unless the request brings its own.

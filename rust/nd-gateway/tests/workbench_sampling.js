@@ -24,3 +24,18 @@ test("the effective values are listed with the layer they came from", () => {
   assert.match(s.summary(eff), /Top K 40 \(your global AI setting\)/);
   assert.equal(s.summary({}), "the model's own defaults");
 });
+
+test("notices about overridden values are shown as the server worded them", () => {
+  const lines = s.noticeLines([
+    { key: "top_k", value: 40, source: "global", by: "profile", by_value: 0, message: "top_k 40 (your global Settings value) is overridden by the model profile (0) \u2014 switch the profile off to use this" },
+    { key: "top_p", value: 0.5, source: "model", by: "profile", by_value: 1 },
+  ]);
+  assert.match(lines[0], /switch the profile off to use this/);
+  assert.equal(lines[1], "Top P 0.5 (the model's override in Settings) is replaced by the model profile's recommendation (1)");
+  assert.deepEqual(s.noticeLines(null), []);
+});
+
+test("the sources read in the new order of strength", () => {
+  const r = s.rows({ temperature: { value: 1, source: "profile" }, top_k: { value: 0, source: "profile" }, top_p: { value: 0.9, source: "project" } });
+  assert.deepEqual(r.map((x) => x.key + ":" + x.from), ["temperature:the model profile's recommendation", "top_p:this project", "top_k:the model profile's recommendation"]);
+});

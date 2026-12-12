@@ -6,6 +6,7 @@ use serde_json::{json, Value};
 use std::sync::{Arc, Mutex};
 
 const INK: &str = "unsloth/Inkling-2-Mini-GGUF";
+const QWEN: &str = "unsloth/Qwen3.8-27B-GGUF";
 
 async fn rig(name: &str, status: Value) -> (common::TestApp, Arc<Mutex<Vec<(String, Value)>>>) {
     let seen: Arc<Mutex<Vec<(String, Value)>>> = Default::default();
@@ -79,34 +80,114 @@ async fn a_matching_model_gets_its_profile_a_preset_and_an_honest_estimate() {
 }
 
 #[tokio::test]
-async fn recommended_reset_and_off_edit_the_models_override_and_the_form_keeps_them() {
+async fn the_profile_beats_settings_says_so_and_off_gives_the_settings_values_back() {
     let (t, _) = rig("mp_actions", json!({})).await;
     let db = || rusqlite::Connection::open(&t.cfg.db_path).unwrap();
     db().execute("UPDATE app_settings SET ollama_top_k = 40", []).unwrap();
     let (_, v) = call(&t, "GET", &format!("/api/ai/unsloth/profile?model={INK}"), None).await;
-    assert_eq!(v["conflicts"][0]["key"], "top_k", "a global top_k that differs from the recommendation is named: {v}");
-    let (st, v) = call(&t, "POST", "/api/ai/unsloth/profile", Some(json!({"model": INK, "action": "recommended"}))).await;
-    assert_eq!(st, 200, "{v}");
-    assert_eq!(v["effective"]["top_k"], json!({"value": 0, "source": "model"}), "the model's own override now beats the global one: {v}");
-    assert!(v["conflicts"].as_array().unwrap().is_empty());
-    let stored = || -> Value { serde_json::from_str(&db().query_row("SELECT ollama_model_overrides_json FROM app_settings", [], |r| r.get::<_, String>(0)).unwrap()).unwrap() };
-    assert_eq!(stored()[INK]["options"], json!({"temperature": 1.0, "top_p": 1.0, "top_k": 0, "min_p": 0.0}));
-    // saving the override form keeps min_p (no field of its own once) and the profile switch
-    call(&t, "POST", "/api/ai/unsloth/profile", Some(json!({"model": INK, "action": "off"}))).await;
-    assert_eq!(stored()[INK]["profile"], false);
+    assert_eq!(v["effective"]["top_k"], json!({"value": 0, "source": "profile"}), "the profile beats the global value: {v}");
+    assert_eq!(v["conflicts"][0]["key"], "top_k", "the Settings value it replaces is named: {v}");
+    let msg = v["conflicts"][0]["message"].as_str().unwrap();
+    assert!(msg.contains("top_k 40") && msg.contains("overridden by the model profile") && msg.contains("switch the profile off to use this"), "{msg}");
+    // the model's own override loses too (the form saves it as before)
     let (st, _, _) = common::send_form(&t.app, "/settings/system/model-override", &t.gm, &format!("model={}&temperature=0.9&top_p=&top_k=", INK.replace('/', "%2F"))).await;
     assert!(st.is_redirection() || st.is_success(), "{st}");
-    let after = stored();
-    assert_eq!(after[INK]["profile"], false, "{after}");
-    assert_eq!(after[INK]["options"]["temperature"], 0.9);
-    // reset: the sampling goes, the profile is back on
-    let (_, v) = call(&t, "POST", "/api/ai/unsloth/profile", Some(json!({"model": INK, "action": "on"}))).await;
-    assert_eq!(v["off"], false);
+    let stored = || -> Value { serde_json::from_str(&db().query_row("SELECT ollama_model_overrides_json FROM app_settings", [], |r| r.get::<_, String>(0)).unwrap()).unwrap() };
+    assert_eq!(stored()[INK]["options"]["temperature"], 0.9);
+    let (_, v) = call(&t, "GET", &format!("/api/ai/unsloth/profile?model={INK}"), None).await;
+    assert_eq!(v["effective"]["temperature"], json!({"value": 1.0, "source": "profile"}), "{v}");
+    assert!(v["conflicts"].as_array().unwrap().iter().any(|c| c["key"] == "temperature" && c["source"] == "model"), "{v}");
+    // "recommended" does not touch the Settings values: it only makes sure the profile is on
+    let (st, v) = call(&t, "POST", "/api/ai/unsloth/profile", Some(json!({"model": INK, "action": "recommended"}))).await;
+    assert_eq!(st, 200, "{v}");
+    assert_eq!(stored()[INK]["options"]["temperature"], 0.9, "the user's own value is left alone");
+    // switching the profile off gives the Settings values back (and keeps the other switches the form has no field for)
+    let (_, v) = call(&t, "POST", "/api/ai/unsloth/profile", Some(json!({"model": INK, "action": "off"}))).await;
+    assert_eq!(v["off"], true);
+    assert_eq!((v["effective"]["temperature"].clone(), v["effective"]["top_k"].clone()), (json!({"value": 0.9, "source": "model"}), json!({"value": 40, "source": "global"})), "{v}");
+    assert!(v["conflicts"].as_array().unwrap().is_empty() && v.get("preset").is_none(), "{v}");
+    assert_eq!(stored()[INK]["profile"], false);
+    let (st, _, _) = common::send_form(&t.app, "/settings/system/model-override", &t.gm, &format!("model={}&temperature=0.8&top_p=&top_k=", INK.replace('/', "%2F"))).await;
+    assert!(st.is_redirection() || st.is_success(), "{st}");
+    assert_eq!(stored()[INK]["profile"], false, "{}", stored());
+    assert_eq!(stored()[INK]["options"]["temperature"], 0.8);
+    // on again, then reset: the model's own sampling goes; the global one stays, replaced by the profile
+    call(&t, "POST", "/api/ai/unsloth/profile", Some(json!({"model": INK, "action": "on"}))).await;
     let (_, v) = call(&t, "POST", "/api/ai/unsloth/profile", Some(json!({"model": INK, "action": "reset"}))).await;
-    assert_eq!(v["effective"]["top_k"]["source"], "global", "{v}");
+    assert_eq!(v["off"], false);
+    assert_eq!(v["effective"]["top_k"]["source"], "profile", "{v}");
     assert!(stored().get(INK).is_none(), "an entry with nothing left is dropped: {}", stored());
     let (st, _) = call(&t, "POST", "/api/ai/unsloth/profile", Some(json!({"model": INK, "action": "bogus"}))).await;
     assert_eq!(st, 422);
+    // a model without a profile: Settings alone, no conflicts, nothing to switch
+    let (_, other) = call(&t, "GET", "/api/ai/unsloth/profile?model=gemma-4", None).await;
+    assert!(other["profile"].is_null() && other.get("conflicts").is_none(), "{other}");
+}
+
+#[tokio::test]
+async fn the_experimental_no_thinking_switch_is_off_by_default_and_kept_by_the_form() {
+    let (t, _) = rig("mp_shortnone", json!({})).await;
+    let db = || rusqlite::Connection::open(&t.cfg.db_path).unwrap();
+    let stored = || -> Value { serde_json::from_str(&db().query_row("SELECT ollama_model_overrides_json FROM app_settings", [], |r| r.get::<_, String>(0)).unwrap()).unwrap_or(Value::Null) };
+    let (_, v) = call(&t, "GET", &format!("/api/ai/unsloth/profile?model={INK}"), None).await;
+    assert_eq!((v["short_none"].clone(), v["short_none_available"].clone()), (json!(false), json!(true)), "{v}");
+    let (st, v) = call(&t, "POST", "/api/ai/unsloth/profile", Some(json!({"model": INK, "action": "short_none_on"}))).await;
+    assert_eq!((st, v["short_none"].clone()), (200, json!(true)), "{v}");
+    assert_eq!(stored()[INK]["short_none"], true);
+    let (st, _, _) = common::send_form(&t.app, "/settings/system/model-override", &t.gm, &format!("model={}&temperature=0.9&top_p=&top_k=", INK.replace('/', "%2F"))).await;
+    assert!(st.is_redirection() || st.is_success(), "{st}");
+    assert_eq!(stored()[INK]["short_none"], true, "the override form keeps it");
+    let (_, v) = call(&t, "POST", "/api/ai/unsloth/profile", Some(json!({"model": INK, "action": "short_none_off"}))).await;
+    assert_eq!(v["short_none"], false);
+    assert!(stored()[INK].get("short_none").is_none());
+    // Qwen3.8 has no effort none: the switch is refused, and the panel says it is not available
+    let (st, v) = call(&t, "POST", "/api/ai/unsloth/profile", Some(json!({"model": QWEN, "action": "short_none_on"}))).await;
+    assert_eq!(st, 422, "{v}");
+    let (_, q) = call(&t, "GET", &format!("/api/ai/unsloth/profile?model={QWEN}"), None).await;
+    assert_eq!(q["short_none_available"], false, "{q}");
+}
+
+#[tokio::test]
+async fn the_qwen_preset_is_a_valid_load_with_an_honest_dense_estimate() {
+    let (t, seen) = rig("mp_qwen", json!({})).await;
+    let (st, v) = call(&t, "GET", &format!("/api/ai/unsloth/profile?model={QWEN}%3AUD-Q4_K_XL"), None).await;
+    assert_eq!(st, 200, "{v}");
+    assert_eq!((v["profile"]["id"].as_str(), v["profile"]["thinking_switch"].as_bool(), v["profile"]["none_supported"].as_bool()), (Some("qwen3.8"), Some(true), Some(false)), "{v}");
+    assert_eq!(v["profile"]["effort_levels"], json!(["low", "medium", "xhigh"]));
+    let pre = &v["preset"];
+    assert_eq!(pre["label"], "Qwen3.8 27B \u{2014} 16 GB");
+    assert_eq!(pre["gguf_variant"], "UD-Q4_K_XL");
+    assert_eq!(pre["estimate"]["label"], "rough estimate, not a measurement");
+    assert_eq!((pre["estimate"]["kind"].as_str(), pre["estimate"]["fits_whole"].as_bool(), pre["estimate"]["fits"].as_bool()), (Some("dense"), Some(false), Some(true)), "{pre}");
+    let s = &pre["settings"];
+    assert_eq!((s["cache_type_kv"].as_str(), s["n_parallel"].as_i64(), s["disable_vision"].as_bool(), s["gpu_memory_mode"].as_str()), (Some("q8_0"), Some(1), Some(true), Some("manual")), "{pre}");
+    assert!(s["gpu_layers"].as_i64().unwrap() < 64 && s.get("n_cpu_moe").is_none(), "{pre}");
+    // the typed settings are re-estimated: all 64 layers with a long context is called out as not fitting
+    let (_, all) = call(&t, "GET", &format!("/api/ai/unsloth/profile?model={QWEN}&gpu_layers=64&ctx=65536&kv=f16&vision=1"), None).await;
+    assert_eq!(all["estimate"]["fits"], false, "{all}");
+    assert!(all["estimate"]["warnings"][0].as_str().unwrap().contains("Lower the GPU layers"), "{all}");
+    // the preset goes to Studio as it is
+    let mut body = s.clone();
+    body["repo_id"] = json!(QWEN);
+    body["gguf_variant"] = pre["gguf_variant"].clone();
+    let (st, op) = call(&t, "POST", "/api/ai/unsloth/chat/load", Some(body)).await;
+    assert_eq!(st, 200, "{op}");
+    for _ in 0..60 {
+        if seen.lock().unwrap().iter().any(|c| c.0 == "/api/inference/load") { break; }
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    }
+    let sent = seen.lock().unwrap().iter().find(|c| c.0 == "/api/inference/load").unwrap().1.clone();
+    assert_eq!((sent["max_seq_length"].as_i64(), sent["cache_type_kv"].as_str(), sent["gpu_memory_mode"].as_str(), sent["gpu_layers"].as_i64(), sent["disable_vision"].as_bool(), sent["speculative_type"].as_str()),
+        (Some(32768), Some("q8_0"), Some("manual"), s["gpu_layers"].as_i64(), Some(true), Some("off")), "{sent}");
+    // validation: a layer count without manual placement, or out of range, is refused
+    for bad in [json!({"repo_id": QWEN, "gpu_layers": 40}), json!({"repo_id": QWEN, "gpu_memory_mode": "manual", "gpu_layers": 5000})] {
+        let (st, v) = call(&t, "POST", "/api/ai/unsloth/chat/load", Some(bad.clone())).await;
+        assert_eq!(st, 400, "{bad}: {v}");
+    }
+    // the profile switched off: no preset
+    call(&t, "POST", "/api/ai/unsloth/profile", Some(json!({"model": QWEN, "action": "off"}))).await;
+    let (_, off) = call(&t, "GET", &format!("/api/ai/unsloth/profile?model={QWEN}"), None).await;
+    assert!(off.get("preset").is_none() && off["off"] == true, "{off}");
 }
 
 #[tokio::test]
@@ -118,7 +199,7 @@ async fn the_capability_report_names_the_profile_and_the_warnings() {
     let rt = v["features"].as_array().unwrap().iter().find(|f| f["feature"] == "chat_runtime").unwrap().clone();
     let notes: Vec<String> = rt["notes"].as_array().unwrap().iter().map(|n| n.as_str().unwrap().to_string()).collect();
     let all = notes.join("\n");
-    assert!(all.contains("profile Inkling 2 Mini") && all.contains("effort none supported"), "{all}");
+    assert!(all.contains("profile Inkling 2 Mini") && all.contains("effort none exists (not used unless switched on for short steps)"), "{all}");
     assert!(all.contains("drafter was dropped (drafter_moe_spill)"), "{all}");
     assert!(all.contains("KV cache is q4_0, not the q8_0"), "{all}");
     assert!(all.contains("context granted is 32768 tokens, below this profile's 65536"), "{all}");

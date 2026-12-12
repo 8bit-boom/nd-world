@@ -104,14 +104,15 @@ impl Backend {
         o
     }
 
-    /// The options a call sends: the instance-wide and the model's own settings, the model's PROFILE for what neither sets (`model_profile`), then the request's own
-    /// (`extra`, which wins over all). With no profile for the model this is the same as before.
+    /// The options a call sends, strongest first: the request's own (`extra`, which carries the Workbench project's sampling too) > the model's PROFILE
+    /// (`model_profile`, unless switched off for the model) > this model's own override in Settings > the instance-wide Settings value. With no profile for the
+    /// model this is the same as it always was.
     pub(crate) fn call_options(&self, model: &str, think: bool, extra: &Map<String, Value>) -> Map<String, Value> {
         let mut o = self.options_for(model);
         let on = think && effort_for(self, model, extra) != "off";
         if let Some(p) = crate::model_profile::active(&self.per_model, model) {
             for (k, v) in p.sampling(on).to_options() {
-                o.entry(k).or_insert(v);
+                o.insert(k, v);
             }
         }
         for (k, v) in extra {
@@ -163,21 +164,35 @@ pub(crate) fn effort_for(b: &Backend, model: &str, extra: &Map<String, Value>) -
     b.thinking_effort.clone()
 }
 
-/// Short and structured steps (a JSON answer, a title, a tag list) gain nothing from a reasoning phase: for a model whose profile accepts effort `none` they
-/// run without one, unless the request chose a level itself (`_effort`). Other models keep what the caller asked.
+/// Short and structured steps (a JSON answer, a title, a tag list) gain nothing from a long reasoning phase: for a model with a profile they run as "not
+/// thinking", unless the request chose a level itself (`_effort`). What "not thinking" sends is `thinking_params`' business: a template with an on/off switch
+/// (Qwen3.x) gets the switch off; an effort-only template (Inkling) gets the lowest level it offers, and effort `none` only when that model's experimental
+/// "no-thinking for short steps" switch is on. Models without a profile keep what the caller asked.
 pub(crate) fn task_think(b: &Backend, model: &str, think: bool, extra: &Map<String, Value>, structured: bool) -> bool {
     let task = extra.get("_task").and_then(Value::as_str).unwrap_or("");
     if !think || !(structured || matches!(task, "structured" | "short")) || extra.get("_effort").is_some_and(|e| !clean_effort(e.as_str().unwrap_or("")).is_empty()) {
         return think;
     }
-    !crate::model_profile::active(&b.per_model, model).is_some_and(|p| p.none_supported)
+    !crate::model_profile::active(&b.per_model, model).is_some_and(|p| p.none_supported || p.thinking_switch)
+}
+
+/// The lowest effort level that is not `none` the model offers: its own list (Settings), what Studio reported, else the profile's levels. None when it has no levels.
+fn lowest_effort(b: &Backend, model: &str) -> Option<String> {
+    let from_levels = crate::world_workbench::model_levels(b, model).into_iter().find(|l| !matches!(l.as_str(), "off" | "none"));
+    from_levels.or_else(|| crate::model_profile::active(&b.per_model, model).and_then(|p| p.lowest_effort()).map(str::to_string))
 }
 
 /// What a request sends to switch thinking on or off and set its level: the chat template's kwargs, and the OpenAI-style `reasoning_effort`.
 /// An effort of `off` is thinking off; no effort leaves the level to the model. Models whose template has no such setting ignore the extra field.
+/// Effort `none` is never sent on the model's behalf: not-thinking on an effort-only template is the lowest level (or nothing when it has none); the model's opt-in
+/// "no-thinking for short steps" switch brings `none` back. A level a profile's template would reject is not sent.
 pub(crate) fn thinking_params(b: &Backend, model: &str, think: bool, extra: &Map<String, Value>) -> (Value, Option<String>) {
-    let effort = effort_for(b, model, extra);
+    let mut effort = effort_for(b, model, extra);
     let on = think && effort != "off";
+    let prof = crate::model_profile::active(&b.per_model, model);
+    if let Some(p) = prof.filter(|p| !p.effort_levels.is_empty()) {
+        if effort != "off" && !p.accepts_effort(&effort) { effort.clear(); }
+    }
     let mut kwargs = Map::new();
     kwargs.insert("enable_thinking".into(), json!(on));
     // Qwen3.x templates: keep the earlier turns' reasoning in the history (Unsloth Studio's "Preserve thinking")
@@ -188,10 +203,13 @@ pub(crate) fn thinking_params(b: &Backend, model: &str, think: bool, extra: &Map
         kwargs.insert("reasoning_effort".into(), json!(effort));
         return (Value::Object(kwargs), Some(effort));
     }
-    // a model whose reasoning is set by its effort alone (no on/off switch in its template): "not thinking" is effort none
-    if !on && crate::model_profile::active(&b.per_model, model).is_some_and(|p| p.effort_only && p.none_supported) {
-        kwargs.insert("reasoning_effort".into(), json!("none"));
-        return (Value::Object(kwargs), Some("none".into()));
+    // a model whose reasoning is set by its effort alone (no on/off switch in its template): "not thinking" is its lowest level, or `none` only when switched on
+    if !on && prof.is_some_and(|p| p.effort_only) {
+        let level = if crate::model_profile::short_none(&b.per_model, model) { Some("none".to_string()) } else { lowest_effort(b, model) };
+        if let Some(e) = level {
+            kwargs.insert("reasoning_effort".into(), json!(e));
+            return (Value::Object(kwargs), Some(e));
+        }
     }
     (Value::Object(kwargs), None)
 }
@@ -815,6 +833,8 @@ fn run_channel(job: Job) -> tokio::sync::mpsc::Receiver<String> {
                 }
             }
         }
+        // what is saved or cached is the answer without any reasoning block the server failed to split (the live stream already went out)
+        let answer = if strip_leaked_reasoning(&answer).1 { strip_leaked_reasoning_logged(&answer, &requested, "a streamed answer") } else { answer };
         if let (Some(key), false) = (key, had_error) {
             if let Ok(mut c) = cache().lock() {
                 c.retain(|_, (at, _)| at.elapsed() < CACHE_TTL);
@@ -1449,9 +1469,8 @@ pub(crate) async fn generate_chat_format(b: &Backend, model: &str, system: &str,
     let content = msg.get("content").and_then(|c| c.as_str()).unwrap_or("").to_string();
     let mut inline = 0;
     if !content.is_empty() {
-        static THINK: OnceLock<regex::Regex> = OnceLock::new();
-        let stripped = crate::edits::py_strip_pub(&THINK.get_or_init(|| regex::Regex::new(r"(?s)<think>.*?</think>").unwrap()).replace_all(&content, ""));
-        inline = content.chars().count() - stripped.chars().count();
+        let stripped = strip_leaked_reasoning_logged(&content, model, "a saved answer");
+        inline = content.chars().count().saturating_sub(stripped.chars().count());
         if !stripped.is_empty() {
             return stripped;
         }
@@ -1465,6 +1484,41 @@ pub(crate) async fn generate_chat_format(b: &Backend, model: &str, system: &str,
         None => "no done_reason reported".into(),
     };
     format!("[empty response from {model} ({detail}) — try a different model, or check the Unsloth server logs]")
+}
+
+/// Reasoning that reached the text an answer is made of (a server that did not split it into `reasoning_content`): a closed `<think>` / `<thinking>` /
+/// `<reasoning>` / `<thought>` span, a span that never closed (cut from its opening to the end), a lone closing tag (Qwen3.x's template opens the block in the
+/// prompt, so only `</think>` comes back: everything before the last one is reasoning), and Inkling's `<|content_thinking|>`..`<|end_message|>` span. Returns the
+/// trimmed text and whether anything was removed.
+pub(crate) fn strip_leaked_reasoning(text: &str) -> (String, bool) {
+    const SPANS: [(&str, &str); 5] = [("<think>", "</think>"), ("<thinking>", "</thinking>"), ("<reasoning>", "</reasoning>"), ("<thought>", "</thought>"), ("<|content_thinking|>", "<|end_message|>")];
+    let mut t = text.to_string();
+    let mut hit = false;
+    for (open, close) in SPANS {
+        while let Some(i) = t.find(open) {
+            hit = true;
+            match t[i + open.len()..].find(close) {
+                Some(j) => t.replace_range(i..i + open.len() + j + close.len(), ""),
+                None => { t.truncate(i); break; }
+            }
+        }
+        if close.starts_with("</") {
+            if let Some(i) = t.rfind(close) {
+                hit = true;
+                t.replace_range(..i + close.len(), "");
+            }
+        }
+    }
+    (crate::edits::py_strip_pub(&t), hit)
+}
+
+/// `strip_leaked_reasoning` with the warning in the log when something was removed (`what` names the call)
+pub(crate) fn strip_leaked_reasoning_logged(text: &str, model: &str, what: &str) -> String {
+    let (clean, hit) = strip_leaked_reasoning(text);
+    if hit {
+        eprintln!("nd-gateway: warning: reasoning leaked into {what} from {model} ({} characters); it was removed from the answer", text.chars().count().saturating_sub(clean.chars().count()));
+    }
+    clean
 }
 
 /// `_clean_degenerate_recap`: leaked chat-template tokens removed, a hallucinated new turn cut off, repeated lines collapsed
@@ -2319,41 +2373,96 @@ mod effort_tests {
     }
 
     const INK: &str = "unsloth/Inkling-2-Mini-GGUF";
+    const QWEN: &str = "unsloth/Qwen3.8-27B-GGUF";
 
     #[test]
-    fn a_model_without_a_thinking_switch_is_told_effort_none_when_not_thinking() {
+    fn effort_none_is_never_sent_by_default_not_thinking_is_the_lowest_level() {
         let b = backend_with("", json!({}));
         let (k, e) = thinking_params(&b, INK, false, &ask(json!({})));
-        assert_eq!((k, e), (json!({"enable_thinking": false, "reasoning_effort": "none"}), Some("none".to_string())));
+        assert_eq!((k, e), (json!({"enable_thinking": false, "reasoning_effort": "minimal"}), Some("minimal".to_string())), "the lowest level the template has, not none");
+        // the model's own list of levels decides what the lowest is
+        let own = backend_with("", json!({INK: {"thinking_levels": ["low", "medium", "high"]}}));
+        assert_eq!(thinking_params(&own, INK, false, &ask(json!({}))).1, Some("low".to_string()));
+        // the experimental per-model switch brings the old effort none back
+        let opt = backend_with("", json!({INK: {"short_none": true}}));
+        assert_eq!(thinking_params(&opt, INK, false, &ask(json!({}))), (json!({"enable_thinking": false, "reasoning_effort": "none"}), Some("none".to_string())));
         // thinking on keeps the user's level; an ordinary model is unchanged
         let b2 = backend_with("high", json!({}));
         assert_eq!(thinking_params(&b2, INK, true, &ask(json!({}))).1, Some("high".to_string()));
         assert_eq!(thinking_params(&b, "gemma", false, &ask(json!({}))), (json!({"enable_thinking": false}), None));
-        // the profile switched off in Settings: as for any model
-        let off = backend_with("", json!({INK: {"profile": false}}));
+        // the profile switched off in Settings: as for any model (nothing sent), even with the switch left on
+        let off = backend_with("", json!({INK: {"profile": false, "short_none": true}}));
         assert_eq!(thinking_params(&off, INK, false, &ask(json!({}))).1, None);
+        // the switch means nothing on a model whose template has no effort none
+        let q = backend_with("", json!({QWEN: {"short_none": true}}));
+        assert_eq!(thinking_params(&q, QWEN, false, &ask(json!({}))), (json!({"enable_thinking": false}), None));
     }
 
     #[test]
-    fn structured_steps_skip_reasoning_only_where_the_profile_allows_it() {
+    fn qwen_thinks_by_its_switch_and_only_gets_levels_its_template_accepts() {
+        let b = backend_with("", json!({}));
+        assert_eq!(thinking_params(&b, QWEN, false, &ask(json!({}))), (json!({"enable_thinking": false}), None), "off is the switch, no effort");
+        assert_eq!(thinking_params(&b, QWEN, true, &ask(json!({"_effort": "medium"}))), (json!({"enable_thinking": true, "reasoning_effort": "medium"}), Some("medium".to_string())));
+        assert_eq!(thinking_params(&b, QWEN, true, &ask(json!({"_effort": "xhigh"}))).1, Some("xhigh".to_string()));
+        assert_eq!(thinking_params(&b, QWEN, true, &ask(json!({"_effort": "high"}))).1, Some("high".to_string()), "Unsloth's template reads high as xhigh");
+        for bad in ["none", "minimal", "max"] {
+            assert_eq!(thinking_params(&b, QWEN, true, &ask(json!({"_effort": bad}))), (json!({"enable_thinking": true}), None), "{bad} would be a template error for Qwen3.8");
+        }
+        // a Settings default the template would reject is dropped too
+        let g = backend_with("max", json!({}));
+        assert_eq!(thinking_params(&g, QWEN, true, &ask(json!({}))).1, None);
+        assert_eq!(thinking_params(&g, "gemma", true, &ask(json!({}))).1, Some("max".to_string()), "another model keeps it as it was");
+    }
+
+    #[test]
+    fn short_steps_run_as_not_thinking_on_profile_models_only() {
         let b = backend_with("high", json!({}));
-        assert!(!task_think(&b, INK, true, &ask(json!({})), true), "a JSON step on Inkling: no reasoning");
+        assert!(!task_think(&b, INK, true, &ask(json!({})), true), "a JSON step on Inkling: the lowest level, not the user's");
         assert!(!task_think(&b, INK, true, &ask(json!({"_task": "short"})), false));
+        assert!(!task_think(&b, QWEN, true, &ask(json!({})), true), "Qwen: the thinking switch goes off");
         assert!(task_think(&b, INK, true, &ask(json!({})), false), "chat keeps its level");
         assert!(task_think(&b, INK, true, &ask(json!({"_effort": "high"})), true), "a level chosen for the request stays");
         assert!(task_think(&b, "gemma", true, &ask(json!({})), true), "no profile: unchanged");
+        let off = backend_with("high", json!({INK: {"profile": false}}));
+        assert!(task_think(&off, INK, true, &ask(json!({})), true), "profile off: unchanged");
     }
 
     #[test]
-    fn the_profile_fills_only_what_nobody_set() {
-        let mut b = backend_with("", json!({INK: {"options": {"top_p": 0.8}}}));
+    fn precedence_request_then_profile_then_the_models_override_then_global() {
+        let mut b = backend_with("", json!({INK: {"options": {"top_p": 0.8, "temperature": 0.4}}}));
         b.options.insert("top_k".into(), json!(40));
+        b.options.insert("repeat_penalty".into(), json!(1.1));
         let o = b.call_options(INK, false, &ask(json!({"temperature": 0.2})));
-        assert_eq!((o["temperature"].clone(), o["top_p"].clone(), o["top_k"].clone(), o["min_p"].clone()), (json!(0.2), json!(0.8), json!(40), json!(0.0)));
+        assert_eq!((o["temperature"].clone(), o["top_p"].clone(), o["top_k"].clone(), o["min_p"].clone()), (json!(0.2), json!(1.0), json!(0), json!(0.0)), "the request wins; the profile beats the model's override and the global value");
+        assert_eq!(o["repeat_penalty"], json!(1.1), "what the profile has no opinion on is left to Settings");
+        // switched off: the Settings values come back
+        b.per_model.insert(INK.into(), json!({"profile": false, "options": {"top_p": 0.8, "temperature": 0.4}}));
+        let o = b.call_options(INK, false, &ask(json!({})));
+        assert_eq!((o["temperature"].clone(), o["top_p"].clone(), o["top_k"].clone()), (json!(0.4), json!(0.8), json!(40)));
+        assert!(!o.contains_key("min_p"));
+        // a model without a profile is exactly what it was
         assert!(backend_with("", json!({})).call_options("gemma", false, &ask(json!({}))).is_empty());
+        let mut g = backend_with("", json!({"gemma": {"options": {"top_k": 7}}}));
+        g.options.insert("top_k".into(), json!(40));
+        g.options.insert("temperature".into(), json!(0.5));
+        let o = g.call_options("gemma", true, &ask(json!({"temperature": 0.9})));
+        assert_eq!((o["top_k"].clone(), o["temperature"].clone()), (json!(7), json!(0.9)));
     }
 
-    /// what Studio sees for a structured step on Inkling: effort none, the profile's sampling, and the schema; the reasoning comes back separately and is dropped
+    #[test]
+    fn a_leaked_reasoning_block_is_taken_out_of_the_answer() {
+        let t = |s: &str| strip_leaked_reasoning(s);
+        assert_eq!(t("<think>plan it</think>The answer."), ("The answer.".to_string(), true));
+        assert_eq!(t("reasoning without an opening tag\n</think>\n\nThe answer."), ("The answer.".to_string(), true), "Qwen3.x: the template opened the block");
+        assert_eq!(t("Before <think>never closed"), ("Before".to_string(), true));
+        assert_eq!(t("<think>one</think>A <think>two</think>B"), ("A B".to_string(), true));
+        assert_eq!(t("<|content_thinking|>hmm<|end_message|>Hello"), ("Hello".to_string(), true));
+        assert_eq!(t("<thinking>x</thinking>Y"), ("Y".to_string(), true));
+        assert_eq!(t("  A plain answer.  "), ("A plain answer.".to_string(), false));
+        assert_eq!(t("<think>all thoughts</think>"), (String::new(), true));
+    }
+
+    /// what Studio sees for a structured step on Inkling: the lowest effort (never none), the profile's sampling, and the schema; the reasoning comes back separately and is dropped
     #[tokio::test]
     async fn a_structured_request_on_inkling_reaches_studio_without_reasoning() {
         let seen: std::sync::Arc<std::sync::Mutex<Vec<Value>>> = Default::default();
@@ -2375,8 +2484,13 @@ mod effort_tests {
         let out = generate_chat_format(&b, INK, "sys", &[json!({"role": "user", "content": "x"})], true, &Map::new(), Some(&schema)).await;
         assert_eq!(out, "{\"ok\":true}", "the reasoning_content is not part of the answer");
         let sent = seen.lock().unwrap()[0].clone();
-        assert_eq!((sent["reasoning_effort"].as_str(), sent["temperature"].as_f64(), sent["top_p"].as_f64(), sent["top_k"].as_i64(), sent["min_p"].as_f64()), (Some("none"), Some(1.0), Some(1.0), Some(0), Some(0.0)), "{sent}");
+        assert_eq!((sent["reasoning_effort"].as_str(), sent["temperature"].as_f64(), sent["top_p"].as_f64(), sent["top_k"].as_i64(), sent["min_p"].as_f64()), (Some("minimal"), Some(1.0), Some(1.0), Some(0), Some(0.0)), "{sent}");
         assert!(sent["response_format"].is_object());
+        // the experimental per-model switch sends none again
+        b.per_model.insert(INK.into(), json!({"short_none": true}));
+        let _ = generate_chat_format(&b, INK, "sys", &[json!({"role": "user", "content": "x"})], true, &Map::new(), Some(&schema)).await;
+        assert_eq!(seen.lock().unwrap()[1]["reasoning_effort"], "none");
+        b.per_model.clear();
         // a reply with only reasoning is reported as empty, never returned as the answer
         let only = axum::Router::new().fallback(axum::routing::any(|| async { axum::response::Response::builder().header("content-type", "application/json")
             .body(axum::body::Body::from(json!({"choices": [{"message": {"content": "", "reasoning_content": "only thoughts"}}]}).to_string())).unwrap() }));

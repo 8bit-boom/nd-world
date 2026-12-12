@@ -1,5 +1,6 @@
 //! Per-model PROFILES: what is known about how a particular model wants to be run (sampling, how its reasoning works, a sensible Studio load for a 16 GB card,
-//! quirks). A profile is advice with a source: it fills in only what the user has not set, it never overrides an explicit setting, and a model that matches
+//! quirks). A profile is advice with a source. Sampling order, strongest first: a request's own options > the Workbench project's > the profile's recommendation
+//! (unless the user switched the profile off for that model) > the model's own override in Settings > the global Settings values > nothing. A model that matches
 //! no profile behaves exactly as before. Add a profile by adding a `Profile` to `PROFILES` (see docs/MODEL_PROFILES.md: sources, verified vs assumed).
 use serde_json::{json, Map, Value};
 
@@ -40,8 +41,23 @@ pub struct LoadAdvice {
     pub assumed_moe_layers: i64,
     /// Share of the weight file that is expert weights (an assumption: experts are most of a MoE's size)
     pub expert_share: f64,
-    /// A starting `n_cpu_moe` for a 16 GB card when the numbers above cannot be used (one community guide's figure, unverified)
+    /// A starting `n_cpu_moe` for a 16 GB card when the numbers above cannot be used (Unsloth's T4 benchmark ran this many expert layers on the CPU)
     pub starter_n_cpu_moe: i64,
+    /// A dense (not mixture-of-experts) model: its layers are placed on the GPU or the CPU whole (`gpu_layers`), and the context cache is sized from its attention layout
+    pub dense: Option<DenseAdvice>,
+}
+
+/// What a fit estimate for a dense model needs, from the model's own config
+#[derive(Clone, Copy, Debug)]
+pub struct DenseAdvice {
+    /// transformer layers (the weight file is spread over them evenly in the estimate)
+    pub layers: i64,
+    /// the K+V cache bytes one token costs at f16 (only the full-attention layers have one)
+    pub kv_bytes_per_token_f16: i64,
+    /// GB kept for compute buffers, the CUDA context and the display: an assumption
+    pub other_gb: f64,
+    /// the mmproj (vision) file, GB, freed when vision is off
+    pub mmproj_gb: f64,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -55,10 +71,18 @@ pub struct Profile {
     pub sampling_plain: Sampling,
     /// the model's reasoning is set by its effort level alone (its template has no on/off switch), so "not thinking" must be sent as effort `none`
     pub effort_only: bool,
-    /// the template accepts the effort `none` (a short answer without a reasoning phase)
+    /// the template accepts the effort `none` (a short answer without a reasoning phase). nd-world sends it only when the model's "no-thinking for short steps" switch is on
     pub none_supported: bool,
-    /// the levels to offer when Studio has not reported them
+    /// the template has an on/off switch (`enable_thinking`), as Qwen3.x's does: "not thinking" is that switch, never an effort level
+    pub thinking_switch: bool,
+    /// the template opens the reasoning block itself (the prompt ends in `<think>`), so a server that does not split it returns the reasoning with only a closing tag
+    pub think_open_in_prompt: bool,
+    /// the levels to offer when Studio has not reported them, lowest first (without `none`)
     pub effort_levels: &'static [&'static str],
+    /// other spellings the template accepts (Qwen3.8 reads `high` as `xhigh`)
+    pub effort_aliases: &'static [&'static str],
+    /// the context the model supports natively (tokens)
+    pub native_context: i64,
     /// where the reasoning comes back (`reasoning_content` on the message / delta)
     pub reasoning_field: &'static str,
     pub load: Option<LoadAdvice>,
@@ -99,7 +123,12 @@ pub const PROFILES: &[Profile] = &[
         sampling_plain: INKLING_SAMPLING,
         effort_only: true,
         none_supported: true,
-        effort_levels: &["low", "medium", "high", "xhigh", "max"],
+        thinking_switch: false,
+        think_open_in_prompt: false,
+        // the chat template's own map (the GGUF carries the identical template): none 0, minimal 0.1, low 0.2, medium 0.7, high 0.9, xhigh 0.99, max 0.99; unset = 0.9
+        effort_levels: &["minimal", "low", "medium", "high", "xhigh", "max"],
+        effort_aliases: &[],
+        native_context: 1_048_576,
         reasoning_field: "reasoning_content",
         load: Some(LoadAdvice {
             preset_label: "Inkling 2 Mini \u{2014} 16 GB",
@@ -108,25 +137,29 @@ pub const PROFILES: &[Profile] = &[
             n_parallel: 1,
             disable_vision: true,
             speculative_type: "off",
-            file_gb: 17.6,
+            file_gb: 17.63,
             file_quant: "UD-Q4_K_XL",
             assumed_moe_layers: 24,
-            expert_share: 0.9,
-            starter_n_cpu_moe: 8,
+            // 128 experts x 3 matrices x 2304 x 1152 x 24 layers = 24.5 B of the 26.2 B parameters (config.json): about 93 %
+            expert_share: 0.93,
+            starter_n_cpu_moe: 5,
+            dense: None,
         }),
         quirks: &[
             "A mixture-of-experts thinking model: its reasoning comes back separately (reasoning_content), the answer in content.",
-            "Reasoning is controlled by the effort level alone (none, low, medium, high, xhigh, max); the template has no separate thinking on/off switch. Effort none gives short answers.",
-            "Unsloth recommends temperature 1.0, top_p 1.0, top_k 0 (off), min_p 0.0 and running with --jinja.",
-            "Layers 6-17 of its 24 are looped (run three times per token). With some llama.cpp builds, keeping looped layers' experts on the CPU (n_cpu_moe) gave garbage output on long prompts (llama.cpp issue 32755, reported fixed in a later build). If long prompts turn to repeated characters, update Studio's llama.cpp or lower n_cpu_moe.",
-            "Studio drops the DSpark drafter when experts spill to the CPU, so no speed-up from it on a 16 GB card.",
-            "It accepts images (vision) but not audio; turning vision off frees the memory its image part uses.",
-            "A third-party Studio benchmark reported effort none broke Studio's reasoning parser (thinking leaked into the answer). Unverified here: if you see it, set the model's profile to Off in Settings.",
+            "Reasoning is set by the effort level alone: the template maps none, minimal, low, medium, high, xhigh and max to numbers (xhigh and max are both 0.99; with no level it uses 0.9, which is high) and has no thinking on/off switch. An unknown level is a template error.",
+            "The model card says setting the effort to its minimum does not fully disable reasoning. nd-world therefore never sends effort none by itself: short and structured steps use the lowest level the model offers (minimal), and chat keeps the Effort you chose. A per-model switch (\"no-thinking for short steps\", off by default) brings the old effort none back; it is experimental because one unverified report says Studio then leaks thinking into the answer. If a leaked reasoning block does reach an answer, nd-world strips it and logs a warning.",
+            "Unsloth recommends temperature 1.0, top_p 1.0, top_k 0 (off), min_p 0.0 and running with --jinja; the model's own generation_config says temperature 1.0. These values beat the Settings tab while the profile is on.",
+            "Layers 6-17 of its 24 (the middle twelve) run three times per token (5.4 B effective active parameters, 3.4 B per pass). The model card warns it can get stuck in long reasoning loops: keep an output limit.",
+            "Looped-layer support is new in runtimes. Unsloth's page says its prebuilt llama.cpp and Studio load the root GGUFs; mainline llama.cpp reads the Mainline_Support files from build b12611 on (older builds give wrong output). A report (llama.cpp issue 32755, not re-read: github.com was not reachable) says experts kept on the CPU gave garbage on long prompts; if long prompts turn to repeated characters, update Studio's llama.cpp or lower n_cpu_moe.",
+            "Studio drops the DSpark drafter when experts spill to the CPU (not stated on the Unsloth pages; Studio's status report says so when it does), so the preset turns it off.",
+            "It accepts images (vision, text out) but not audio (the template refuses audio parts); turning vision off frees the memory the mmproj (0.64 GB) and image part use.",
         ],
         sources: &[
-            "Unsloth Inkling 2 Mini guide (unsloth.ai/docs/models/inkling-2-mini): sampling, quant, effort levels (via web search summary, page not fetched)",
-            "Thinking Machines model card (thinkingmachines.ai/model-card/inkling-2-mini): architecture, text+image input (via web search summary)",
-            "llama.cpp issue 32755 / PR 32809: looped layers with CPU experts (via web search summary)",
+            "Unsloth Inkling 2 Mini guide (unsloth.ai/docs/models/inkling-2-mini): recommended sampling, UD-Q4_K_XL 17.63 GB, Q8_0 KV costs 3-7 % speed, T4 16 GB benchmark with 5 MoE layers on the CPU (read)",
+            "Hugging Face unsloth/Inkling-2-Mini-GGUF README and chat template, Mainline_Support/README.md (read)",
+            "Hugging Face thinkingmachines/Inkling-2-Mini README, chat_template.jinja, config.json, generation_config.json (read)",
+            "llama.cpp issue 32755 (not read: github.com not reachable from the session)",
         ],
     },
     Profile {
@@ -137,14 +170,40 @@ pub const PROFILES: &[Profile] = &[
         sampling_plain: Sampling { temperature: Some(0.7), top_p: Some(0.8), top_k: Some(20), min_p: Some(0.0) },
         effort_only: false,
         none_supported: false,
-        effort_levels: &["low", "medium", "high", "xhigh"],
+        thinking_switch: true,
+        think_open_in_prompt: true,
+        // the template accepts xhigh (default), medium and low, and reads `high` as xhigh; anything else (none, minimal, max) raises an error
+        effort_levels: &["low", "medium", "xhigh"],
+        effort_aliases: &["high"],
+        native_context: 262_144,
         reasoning_field: "reasoning_content",
-        load: None,
+        load: Some(LoadAdvice {
+            preset_label: "Qwen3.8 27B \u{2014} 16 GB",
+            context: 32768,
+            cache_type_kv: "q8_0",
+            n_parallel: 1,
+            disable_vision: true,
+            speculative_type: "off",
+            file_gb: 17.66,
+            file_quant: "UD-Q4_K_XL",
+            assumed_moe_layers: 0,
+            expert_share: 0.0,
+            starter_n_cpu_moe: 0,
+            // config.json: 64 layers, every 4th is full attention (16), 4 KV heads, head_dim 256: 16 x 2 x 4 x 256 x 2 bytes = 65,536 bytes per token at f16
+            dense: Some(DenseAdvice { layers: 64, kv_bytes_per_token_f16: 65_536, other_gb: 1.5, mmproj_gb: 0.93 }),
+        }),
         quirks: &[
-            "Unsloth lists presence penalty 0 for thinking and 1.5 for non-thinking; nd-world does not send a presence penalty, so only temperature, top_p, top_k and min_p are applied.",
-            "The official Qwen page labels the non-thinking set as the thinking one (probably a typo); the Unsloth labels are used here.",
+            "A dense 27B vision-language model (64 layers, 262,144 tokens native context, extendable to 1M with YaRN). Thinking is ON by default and is switched per request with the template's enable_thinking; when it is off the template adds an empty think block and the model answers directly.",
+            "Reasoning depth is reasoning_effort, only while thinking is on: xhigh (default), medium, low (Unsloth's GGUF template also reads high as xhigh; Qwen's own template rejects it). Effort none, minimal or max is a template error, so nd-world never sends them to this model and \"off\" means thinking switched off, not an effort level.",
+            "With thinking on the template ends the prompt with an opening <think>, so the reasoning arrives with only a closing </think> unless the server splits it into reasoning_content. nd-world strips either form from saved answers.",
+            "The template keeps earlier turns' reasoning unless preserve_thinking is false; nd-world does not send reasoning back in the history.",
+            "Sampling (Unsloth and the official page agree): thinking 1.0 / 0.95 / top_k 20 / min_p 0; non-thinking 0.7 / 0.8 / 20 / 0. The sets also list presence penalty 0 (thinking) and 1.5 (non-thinking); nd-world does not send a presence penalty.",
+            "Unsloth: 4-bit quants need 16-19 GB of memory in total (RAM + VRAM); MTP (the drafter) needs 1-2 GB more. UD-Q4_K_XL is 17.66 GB, so on a 16 GB card some layers stay on the CPU; UD-IQ4_XS (14.35 GB) or UD-Q3_K_XL (13.15 GB) fit much more of the model on the GPU.",
         ],
-        sources: &["Unsloth Qwen3.8 27B guide and Hugging Face model page (via web search summary, pages not fetched)"],
+        sources: &[
+            "Unsloth Qwen3.8 guide (unsloth.ai/docs/models/qwen3.8): sampling sets, reasoning_effort levels, memory table, MTP headroom (read)",
+            "Hugging Face unsloth/Qwen3.8-27B-GGUF and Qwen/Qwen3.8-27B README, chat template (the GGUF carries Qwen's own), config.json, file sizes (read)",
+        ],
     },
 ];
 
@@ -158,6 +217,18 @@ pub fn for_model(model: &str) -> Option<&'static Profile> {
 impl Profile {
     pub fn sampling(&self, think: bool) -> Sampling {
         if think { self.sampling_think } else { self.sampling_plain }
+    }
+    /// The template handles the reasoning itself (an effort-only template, or an on/off switch with levels): the Workbench needs no extra written-notes passes
+    pub fn native_reasoning(&self) -> bool {
+        self.effort_only || self.thinking_switch
+    }
+    /// The level the template accepts (its own levels, an alias, and `none` where it exists)
+    pub fn accepts_effort(&self, e: &str) -> bool {
+        self.effort_levels.contains(&e) || self.effort_aliases.contains(&e) || (self.none_supported && e == "none")
+    }
+    /// The lowest level that is not `none`: what short steps use on an effort-only model
+    pub fn lowest_effort(&self) -> Option<&'static str> {
+        self.effort_levels.first().copied()
     }
 }
 
@@ -176,6 +247,12 @@ pub fn active(per_model: &Map<String, Value>, model: &str) -> Option<&'static Pr
     for_model(model)
 }
 
+/// The model's opt-in "use no-thinking (effort none) for short steps" switch (off unless the override entry says `"short_none": true`); only meaningful for a profile whose template has `none`
+pub fn short_none(per_model: &Map<String, Value>, model: &str) -> bool {
+    per_model.get(model).and_then(|m| m.get("short_none")).and_then(Value::as_bool).unwrap_or(false)
+        && for_model(model).is_some_and(|p| p.none_supported)
+}
+
 /// Where each sampling value comes from
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Layer { Request, Project, Model, Global, Profile }
@@ -188,19 +265,56 @@ impl Layer {
 
 pub const SAMPLING_KEYS: [&str; 4] = ["temperature", "top_p", "top_k", "min_p"];
 
-/// Each sampling key's value and the layer it came from: the request's own (`explicit`) > this model's override > the instance-wide setting > the profile
+/// Each sampling key's value and the layer it came from. Strongest first: the request's own and the Workbench project's (`explicit`) > the active profile >
+/// this model's override in Settings > the instance-wide Settings value. With no profile (none matches, or it is switched off) the profile layer is simply absent.
 pub fn resolve(global: &Map<String, Value>, per_model: &Map<String, Value>, model: &str, think: bool, explicit: &Map<String, Value>) -> Vec<(&'static str, Value, Layer)> {
-    let model_opts = per_model.get(model).and_then(|m| m.get("options")).and_then(Value::as_object);
-    let prof = active(per_model, model).map(|p| p.sampling(think).to_options()).unwrap_or_default();
     let mut out = vec![];
     for k in SAMPLING_KEYS {
-        let hit = explicit.get(k).filter(|v| !v.is_null()).map(|v| (v.clone(), Layer::Request))
-            .or_else(|| model_opts.and_then(|m| m.get(k)).filter(|v| !v.is_null()).map(|v| (v.clone(), Layer::Model)))
-            .or_else(|| global.get(k).filter(|v| !v.is_null()).map(|v| (v.clone(), Layer::Global)))
-            .or_else(|| prof.get(k).map(|v| (v.clone(), Layer::Profile)));
-        if let Some((v, l)) = hit { out.push((k, v, l)); }
+        if let Some((v, l)) = candidates(global, per_model, model, think, explicit, k).into_iter().next() { out.push((k, v, l)); }
     }
     out
+}
+
+fn candidates(global: &Map<String, Value>, per_model: &Map<String, Value>, model: &str, think: bool, explicit: &Map<String, Value>, k: &str) -> Vec<(Value, Layer)> {
+    let model_opts = per_model.get(model).and_then(|m| m.get("options")).and_then(Value::as_object);
+    let prof = active(per_model, model).map(|p| p.sampling(think).to_options()).unwrap_or_default();
+    let mut v = vec![];
+    if let Some(x) = explicit.get(k).filter(|x| !x.is_null()) { v.push((x.clone(), Layer::Request)); }
+    if let Some(x) = prof.get(k) { v.push((x.clone(), Layer::Profile)); }
+    if let Some(x) = model_opts.and_then(|m| m.get(k)).filter(|x| !x.is_null()) { v.push((x.clone(), Layer::Model)); }
+    if let Some(x) = global.get(k).filter(|x| !x.is_null()) { v.push((x.clone(), Layer::Global)); }
+    v
+}
+
+/// A value that lost to a stronger layer
+#[derive(Clone, Debug, PartialEq)]
+pub struct Overridden { pub key: &'static str, pub value: Value, pub layer: Layer, pub winner: Layer, pub winner_value: Value }
+
+fn same(a: &Value, b: &Value) -> bool {
+    match (a.as_f64(), b.as_f64()) { (Some(x), Some(y)) => (x - y).abs() < 1e-9, _ => a == b }
+}
+
+/// Every value some layer holds that a stronger layer replaces with a different one (equal values are not a conflict)
+pub fn overridden(global: &Map<String, Value>, per_model: &Map<String, Value>, model: &str, think: bool, explicit: &Map<String, Value>) -> Vec<Overridden> {
+    let mut out = vec![];
+    for k in SAMPLING_KEYS {
+        let c = candidates(global, per_model, model, think, explicit, k);
+        let Some((wv, wl)) = c.first().cloned() else { continue };
+        for (v, l) in c.into_iter().skip(1) {
+            if !same(&v, &wv) { out.push(Overridden { key: k, value: v, layer: l, winner: wl.clone(), winner_value: wv.clone() }); }
+        }
+    }
+    out
+}
+
+/// The plain sentence for a Settings value the profile replaces
+pub fn overridden_text(o: &Overridden) -> String {
+    let who = match o.layer { Layer::Model => "this model's override in Settings", Layer::Global => "your global Settings value", Layer::Profile => "the profile's recommendation", Layer::Project => "this project", Layer::Request => "this request" };
+    match o.winner {
+        Layer::Profile => format!("{} {} ({}) is overridden by the model profile ({}) \u{2014} switch the profile off to use this", o.key, o.value, who, o.winner_value),
+        Layer::Request | Layer::Project => format!("the profile recommends {} {}, but {} sets {}", o.key, o.value, if o.winner == Layer::Project { "this project" } else { "this request" }, o.winner_value),
+        _ => format!("{} {} ({}) is not used; {} wins", o.key, o.value, who, o.winner_value),
+    }
 }
 
 /// The Settings page's view of a profile
@@ -208,8 +322,8 @@ pub fn describe(p: &Profile) -> Value {
     json!({
         "id": p.id, "name": p.name,
         "sampling_think": p.sampling_think.to_options(), "sampling_plain": p.sampling_plain.to_options(),
-        "effort_only": p.effort_only, "none_supported": p.none_supported, "effort_levels": p.effort_levels,
-        "reasoning_field": p.reasoning_field, "quirks": p.quirks, "sources": p.sources,
+        "effort_only": p.effort_only, "none_supported": p.none_supported, "thinking_switch": p.thinking_switch, "effort_levels": p.effort_levels, "effort_aliases": p.effort_aliases,
+        "native_context": p.native_context, "reasoning_field": p.reasoning_field, "quirks": p.quirks, "sources": p.sources,
         "has_preset": p.load.is_some(),
     })
 }
@@ -230,7 +344,7 @@ pub fn estimate(l: &LoadAdvice, vram_gb: f64, n_moe_layers: Option<i64>, n_cpu_m
     else if headroom < reserve { warnings.push(format!("About {headroom:.1} GB would be left for the context cache and compute buffers; a long context usually needs more than {reserve:.0} GB, so this may not fit. Raise experts-on-CPU or lower the context.")); }
     if n_cpu_moe > layers { warnings.push(format!("Experts on CPU ({n_cpu_moe}) is more than the model's {layers} expert layers; that is all of them.")); }
     json!({
-        "label": "rough estimate, not a measurement",
+        "label": "rough estimate, not a measurement", "kind": "moe",
         "file_gb": l.file_gb, "quant": l.file_quant,
         "moe_layers": layers, "moe_layers_from": if n_moe_layers.filter(|n| *n > 0).is_some() { "studio" } else { "assumed" },
         "n_cpu_moe": n_cpu_moe, "gpu_weights_gb": (gpu_weights * 10.0).round() / 10.0, "cpu_weights_gb": (on_cpu * 10.0).round() / 10.0,
@@ -240,9 +354,43 @@ pub fn estimate(l: &LoadAdvice, vram_gb: f64, n_moe_layers: Option<i64>, n_cpu_m
     })
 }
 
+/// How much of f16's size a KV cache of this type takes (bytes per value over 2): ggml's block sizes
+pub fn kv_factor(kind: &str) -> f64 {
+    match kind { "f32" => 2.0, "f16" | "bf16" => 1.0, "q8_0" => 0.531, "q5_1" => 0.375, "q5_0" => 0.344, "q4_1" | "iq4_nl" => 0.3125, "q4_0" => 0.281, _ => 1.0 }
+}
+
+/// A rough, labelled estimate for a dense model: the weights are spread evenly over the layers, `gpu_layers` of them sit on the GPU, the context cache is sized from
+/// the attention layout, and a fixed share is kept for compute buffers. `vision` adds the mmproj file.
+pub fn estimate_dense(l: &LoadAdvice, vram_gb: f64, ctx: i64, kv: &str, gpu_layers: i64, vision: bool) -> Option<Value> {
+    let d = l.dense.as_ref()?;
+    let layers = d.layers.max(1);
+    let per_layer = l.file_gb / layers as f64;
+    let on_gpu = gpu_layers.clamp(0, layers);
+    let gpu_weights = on_gpu as f64 * per_layer;
+    let kv_gb = ctx.max(0) as f64 * d.kv_bytes_per_token_f16 as f64 * kv_factor(kv) / 1e9;
+    let mmproj = if vision { d.mmproj_gb } else { 0.0 };
+    let used = gpu_weights + kv_gb + d.other_gb + mmproj;
+    let headroom = vram_gb - used;
+    let whole = l.file_gb + kv_gb + d.other_gb + mmproj <= vram_gb;
+    // the most layers that leave room for the cache and buffers
+    let suggested = (((vram_gb - d.other_gb - kv_gb - mmproj) / per_layer).floor() as i64).clamp(0, layers);
+    let mut warnings: Vec<String> = vec![];
+    if headroom < 0.0 { warnings.push(format!("About {used:.1} GB would be needed on the GPU ({gpu_weights:.1} weights + {kv_gb:.1} context cache + {:.1} buffers), more than the {vram_gb:.0} GB card. Lower the GPU layers (to about {suggested}) or the context.", d.other_gb)); }
+    if !whole { warnings.push(format!("The whole {} file ({:.1} GB) does not fit with this context on a {vram_gb:.0} GB card, so {} of {layers} layers stay on the CPU, which slows generation a lot (dense layers are read from system memory for every token). A smaller quant keeps more on the GPU.", l.file_quant, l.file_gb, layers - on_gpu)); }
+    Some(json!({
+        "label": "rough estimate, not a measurement", "kind": "dense",
+        "file_gb": l.file_gb, "quant": l.file_quant, "layers": layers, "gpu_layers": on_gpu,
+        "gpu_weights_gb": (gpu_weights * 10.0).round() / 10.0, "cpu_weights_gb": ((l.file_gb - gpu_weights).max(0.0) * 10.0).round() / 10.0,
+        "kv_gb": (kv_gb * 10.0).round() / 10.0, "other_gb": d.other_gb, "mmproj_gb": mmproj,
+        "headroom_gb": (headroom * 10.0).round() / 10.0, "suggested_gpu_layers": suggested, "fits": headroom >= 0.0, "fits_whole": whole, "warnings": warnings,
+        "note": "Weights are the published file size spread evenly over the layers; the context cache is computed from the model's attention layout (only its full-attention layers keep one) and its recurrent state is ignored; buffers and the display are a fixed guess. After loading, \"Show what Studio runs\" gives the real figures.",
+    }))
+}
+
 /// The preset the Settings button fills in, with the plain-words notes, for a card of `vram_gb`
 pub fn preset(p: &Profile, vram_gb: f64, n_moe_layers: Option<i64>) -> Option<Value> {
     let l = p.load.as_ref()?;
+    if l.dense.is_some() { return dense_preset(p, l, vram_gb); }
     let est0 = estimate(l, vram_gb, n_moe_layers, 0);
     let by_numbers = est0["suggested_n_cpu_moe"].as_i64().unwrap_or(l.starter_n_cpu_moe);
     let n_cpu_moe = if by_numbers > 0 { by_numbers } else { 0 };
@@ -267,12 +415,38 @@ pub fn preset(p: &Profile, vram_gb: f64, n_moe_layers: Option<i64>) -> Option<Va
     }))
 }
 
+fn dense_preset(_p: &Profile, l: &LoadAdvice, vram_gb: f64) -> Option<Value> {
+    let d = l.dense.as_ref()?;
+    let est0 = estimate_dense(l, vram_gb, l.context, l.cache_type_kv, d.layers, !l.disable_vision)?;
+    let gpu_layers = est0["suggested_gpu_layers"].as_i64().unwrap_or(d.layers);
+    let est = estimate_dense(l, vram_gb, l.context, l.cache_type_kv, gpu_layers, !l.disable_vision)?;
+    let mut settings = json!({
+        "max_seq_length": l.context, "cache_type_kv": l.cache_type_kv, "n_parallel": l.n_parallel, "disable_vision": l.disable_vision, "speculative_type": l.speculative_type,
+    });
+    // only a model that does not fit whole needs manual placement; otherwise Studio's own choice is best
+    if gpu_layers < d.layers {
+        settings["gpu_memory_mode"] = json!("manual");
+        settings["gpu_layers"] = json!(gpu_layers);
+    }
+    Some(json!({
+        "label": l.preset_label, "settings": settings, "gguf_variant": l.file_quant, "estimate": est,
+        "explain": [
+            format!("A dense model keeps all of its {} GB ({}) in use for every token, so unlike a mixture-of-experts model it cannot spill cheaply: the whole file does not fit a {:.0} GB card, and {} of {} layers stay on the CPU in this preset. That works but is slow. A smaller quant keeps more on the GPU: UD-IQ4_XS is 14.35 GB, UD-Q3_K_XL 13.15 GB, UD-IQ3_XXS 10.93 GB (sizes from the Unsloth GGUF repository; lower quality for each step down).", l.file_gb, l.file_quant, vram_gb, d.layers - gpu_layers.min(d.layers), d.layers),
+            format!("GPU layers {gpu_layers}: the most layers that leave room for the {} context cache and about {} GB of buffers (an estimate: the cache is computed from the model's layout, the buffers are a guess).", l.cache_type_kv, d.other_gb),
+            format!("Context {}: the model supports 262,144 tokens natively, but the cache grows with it (about {:.1} GB per 32k tokens at f16, half that at q8_0); on a 16 GB card a long context is paid for with layers moved to the CPU.", l.context, 32768.0 * d.kv_bytes_per_token_f16 as f64 / 1e9),
+            format!("KV cache {}: about half of f16 with little quality cost.", l.cache_type_kv),
+            "One slot, text only: vision is off (its projector file is about 0.9 GB); turn it back on if you send pictures to this model. The drafter (MTP) is off because it needs 1-2 GB more (Unsloth).".to_string(),
+            "Thinking is a switch in this model's template (the Workbench Effort control sets it); short steps run with thinking off.".to_string(),
+        ],
+    }))
+}
+
 /// The capability report's lines about the loaded model: the profile in force and what Studio's own status says that matters for it
 pub fn runtime_notes(p: &Profile, status: &Value) -> Vec<String> {
     let s = p.sampling_plain;
     let f = |v: Option<f64>| v.map(|x| format!("{x}")).unwrap_or_else(|| "-".into());
     let mut out = vec![format!("profile {}: sampling {}/{}/{}/{} (temperature/top_p/top_k/min_p); reasoning in {}{}", p.name, f(s.temperature), f(s.top_p), s.top_k.map(|k| k.to_string()).unwrap_or("-".into()), f(s.min_p), p.reasoning_field,
-        if p.none_supported { "; effort none supported" } else { "" })];
+        if p.none_supported { "; effort none exists (not used unless switched on for short steps)" } else if p.thinking_switch { "; thinking is an on/off switch plus effort levels (never effort none)" } else { "" })];
     let text = |k: &str| status.get(k).and_then(Value::as_str).filter(|t| !t.is_empty());
     let int = |k: &str| status.get(k).and_then(Value::as_i64).filter(|n| *n > 0);
     if let Some(why) = text("spec_fallback_reason") { out.push(format!("warning: the drafter was dropped ({why})")); }
@@ -282,7 +456,15 @@ pub fn runtime_notes(p: &Profile, status: &Value) -> Vec<String> {
     if let (Some(l), Some(got)) = (p.load.as_ref(), int("context_length")) {
         if got < l.context { out.push(format!("warning: the context granted is {got} tokens, below this profile's {} target", l.context)); }
     }
-    if let (Some(_), Some(n)) = (p.load.as_ref(), int("n_cpu_moe")) {
+    if let (Some(d), Some(g), Some(n)) = (p.load.as_ref().and_then(|l| l.dense.as_ref()), status.get("gpu_layers").and_then(Value::as_i64).filter(|g| *g >= 0), int("n_layers").or_else(|| int("n_moe_layers"))) {
+        if g < n.min(d.layers + 1) { out.push(format!("note: {g} of {n} layers are on the GPU, the rest on the CPU (a dense model reads those from system memory for every token, so generation is slower)")); }
+    }
+    if p.thinking_switch {
+        if let Some(true) = status.get("supports_reasoning").and_then(Value::as_bool) {
+            out.push("note: thinking is switched per request (enable_thinking); the Effort levels are low, medium and xhigh, and none or max would be a template error".into());
+        }
+    }
+    if let (Some(_), Some(n)) = (p.load.as_ref().filter(|l| l.dense.is_none()), int("n_cpu_moe")) {
         out.push(format!("note: {n} expert layer(s) on the CPU; {}", p.quirks.iter().find(|q| q.contains("issue 32755")).copied().unwrap_or("")));
     }
     if p.load.as_ref().is_some_and(|l| l.disable_vision) && status.get("is_vision").and_then(Value::as_bool) == Some(true) {
@@ -304,25 +486,47 @@ mod tests {
             assert!(for_model(m).is_none(), "{m}");
         }
         assert_eq!(for_model("unsloth/Qwen3.8-27B-GGUF:UD-Q4_K_XL").map(|p| p.id), Some("qwen3.8"));
+        assert_eq!(for_model("Qwen3.8-27B-UD-Q4_K_XL.gguf").map(|p| p.id), Some("qwen3.8"));
         assert!(for_model("Qwen3-8B").is_none() && for_model("qwen3.6-27b").is_none());
     }
 
     #[test]
-    fn precedence_runs_request_model_global_profile() {
+    fn precedence_runs_request_profile_model_global() {
         let m = |v: Value| v.as_object().unwrap().clone();
-        let per = m(json!({"unsloth/Inkling-2-Mini-GGUF": {"options": {"top_p": 0.9}}}));
-        let global = m(json!({"temperature": 0.5, "top_k": 40}));
+        let per = m(json!({"unsloth/Inkling-2-Mini-GGUF": {"options": {"top_p": 0.9, "top_k": 7}}}));
+        let global = m(json!({"temperature": 0.5, "top_k": 40, "repeat_penalty": 1.1}));
         let r = resolve(&global, &per, "unsloth/Inkling-2-Mini-GGUF", true, &m(json!({"temperature": 0.2})));
         let get = |k: &str| r.iter().find(|x| x.0 == k).map(|x| (x.1.clone(), x.2.clone()));
         assert_eq!(get("temperature"), Some((json!(0.2), Layer::Request)));
-        assert_eq!(get("top_p"), Some((json!(0.9), Layer::Model)));
-        assert_eq!(get("top_k"), Some((json!(40), Layer::Global)));
+        assert_eq!(get("top_p"), Some((json!(1.0), Layer::Profile)), "the profile beats the model's own override");
+        assert_eq!(get("top_k"), Some((json!(0), Layer::Profile)), "and the global value");
         assert_eq!(get("min_p"), Some((json!(0.0), Layer::Profile)));
-        // switched off: no profile layer
-        let off = m(json!({"unsloth/Inkling-2-Mini-GGUF": {"profile": false}}));
-        assert!(resolve(&Map::new(), &off, "unsloth/Inkling-2-Mini-GGUF", true, &Map::new()).is_empty());
-        // another model: nothing
+        // switched off: the Settings values return, the model's own over the global
+        let off = m(json!({"unsloth/Inkling-2-Mini-GGUF": {"profile": false, "options": {"top_p": 0.9, "top_k": 7}}}));
+        let r = resolve(&global, &off, "unsloth/Inkling-2-Mini-GGUF", true, &Map::new());
+        let get = |k: &str| r.iter().find(|x| x.0 == k).map(|x| (x.1.clone(), x.2.clone()));
+        assert_eq!((get("temperature"), get("top_p"), get("top_k"), get("min_p")), (Some((json!(0.5), Layer::Global)), Some((json!(0.9), Layer::Model)), Some((json!(7), Layer::Model)), None));
+        // a model with no profile: Settings only, the model's own over the global one
+        let r = resolve(&global, &m(json!({"gemma": {"options": {"top_k": 9}}})), "gemma", true, &Map::new());
+        assert_eq!(r.iter().map(|x| (x.0, x.2.clone())).collect::<Vec<_>>(), vec![("temperature", Layer::Global), ("top_k", Layer::Model)]);
         assert!(resolve(&Map::new(), &Map::new(), "gemma", true, &Map::new()).is_empty());
+    }
+
+    #[test]
+    fn a_settings_value_the_profile_replaces_is_named_and_equal_values_are_not_conflicts() {
+        let m = |v: Value| v.as_object().unwrap().clone();
+        let per = m(json!({"inkling-2-mini": {"options": {"temperature": 1}}}));
+        let global = m(json!({"top_k": 40, "top_p": 1.0}));
+        let o = overridden(&global, &per, "inkling-2-mini", false, &Map::new());
+        assert_eq!(o.len(), 1, "{o:?}");
+        assert_eq!((o[0].key, o[0].layer.clone(), o[0].winner.clone()), ("top_k", Layer::Global, Layer::Profile));
+        let t = overridden_text(&o[0]);
+        assert!(t.contains("top_k 40") && t.contains("your global Settings value") && t.contains("overridden by the model profile (0)") && t.contains("switch the profile off to use this"), "{t}");
+        // an explicit project value over the profile is named the other way round
+        let o = overridden(&Map::new(), &Map::new(), "inkling-2-mini", false, &m(json!({"temperature": 0.3})));
+        assert_eq!((o[0].layer.clone(), o[0].winner.clone()), (Layer::Profile, Layer::Request));
+        assert!(overridden(&global, &per, "gemma", false, &Map::new()).is_empty());
+        assert!(overridden(&global, &m(json!({"inkling-2-mini": {"profile": false}})), "inkling-2-mini", false, &Map::new()).is_empty(), "profile off: nothing overrides");
     }
 
     #[test]
@@ -349,5 +553,45 @@ mod tests {
         assert!(big["settings"].get("n_cpu_moe").is_none(), "{big}");
         // more than the model has is called out
         assert!(!estimate(l, 16.0, Some(24), 30)["warnings"].as_array().unwrap().is_empty());
+    }
+
+    #[test]
+    fn the_qwen_preset_is_honest_about_a_dense_27b_on_16_gb() {
+        let p = for_model("unsloth/Qwen3.8-27B-GGUF").unwrap();
+        let pre = preset(p, 16.0, None).unwrap();
+        assert_eq!(pre["label"], "Qwen3.8 27B \u{2014} 16 GB");
+        let s = &pre["settings"];
+        assert_eq!((s["max_seq_length"].as_i64(), s["cache_type_kv"].as_str(), s["n_parallel"].as_i64(), s["disable_vision"].as_bool(), s["speculative_type"].as_str(), s["gpu_memory_mode"].as_str()),
+            (Some(32768), Some("q8_0"), Some(1), Some(true), Some("off"), Some("manual")), "{pre}");
+        let g = s["gpu_layers"].as_i64().unwrap();
+        assert!((20..64).contains(&g), "a Q4 dense 27B does not fit whole, so some layers stay on the CPU: {pre}");
+        assert!(s.get("n_cpu_moe").is_none(), "no experts in a dense model");
+        let e = &pre["estimate"];
+        assert_eq!((e["kind"].as_str(), e["fits"].as_bool(), e["fits_whole"].as_bool()), (Some("dense"), Some(true), Some(false)), "{e}");
+        assert_eq!(e["label"], "rough estimate, not a measurement");
+        assert!(e["warnings"][0].as_str().unwrap().contains("does not fit"), "{e}");
+        // the cache is computed from the layout: 32k tokens at q8_0 is about 1.1 GB, at f16 about 2.1 GB
+        let l = p.load.as_ref().unwrap();
+        let f16 = estimate_dense(l, 16.0, 32768, "f16", 64, false).unwrap();
+        let q8 = estimate_dense(l, 16.0, 32768, "q8_0", 64, false).unwrap();
+        assert!((f16["kv_gb"].as_f64().unwrap() - 2.1).abs() < 0.11 && (q8["kv_gb"].as_f64().unwrap() - 1.1).abs() < 0.11, "{f16} {q8}");
+        // all layers on a 16 GB card with this quant is called out; a 24 GB card needs no manual placement
+        assert_eq!(f16["fits"], false);
+        let big = preset(p, 24.0, None).unwrap();
+        assert!(big["settings"].get("gpu_layers").is_none() && big["estimate"]["fits_whole"] == true, "{big}");
+        assert!(pre["explain"].as_array().unwrap().iter().any(|x| x.as_str().unwrap().contains("UD-IQ4_XS is 14.35 GB")), "{pre}");
+    }
+
+    #[test]
+    fn effort_levels_are_what_each_template_accepts() {
+        let ink = for_model("Inkling-2-Mini").unwrap();
+        assert_eq!(ink.lowest_effort(), Some("minimal"));
+        for e in ["none", "minimal", "low", "medium", "high", "xhigh", "max"] { assert!(ink.accepts_effort(e), "{e}"); }
+        assert!(!ink.accepts_effort("extreme"));
+        let q = for_model("Qwen3.8-27B").unwrap();
+        for e in ["low", "medium", "xhigh", "high"] { assert!(q.accepts_effort(e), "{e}"); }
+        for e in ["none", "minimal", "max"] { assert!(!q.accepts_effort(e), "{e}"); }
+        assert!(q.native_reasoning() && ink.native_reasoning());
+        assert!(q.thinking_switch && !q.none_supported && !q.effort_only);
     }
 }

@@ -853,7 +853,9 @@ pub(crate) async fn chat_with_schema(b: &Backend, model: &str, messages: &[Value
     };
     let content = |bytes: &[u8]| -> Result<String, String> {
         let v: Value = serde_json::from_slice(bytes).map_err(|_| "AI unavailable: JSONDecodeError: the backend's answer is not JSON".to_string())?;
-        Ok(v.pointer("/choices/0/message/content").and_then(|c| c.as_str()).unwrap_or("").to_string())
+        let text = v.pointer("/choices/0/message/content").and_then(|c| c.as_str()).unwrap_or("");
+        // a reasoning block the server did not split off must not reach the JSON that is parsed and saved
+        Ok(if crate::ai::strip_leaked_reasoning(text).1 { crate::ai::strip_leaked_reasoning_logged(text, model, "a structured answer") } else { text.to_string() })
     };
     let (status, bytes) = call(send(messages.to_vec(), think)).await?;
     if status < 400 {

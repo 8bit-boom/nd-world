@@ -2,8 +2,9 @@
 //! the SAMPLING the model is asked for (temperature, top_p, top_k, min_p, repetition penalty, max output tokens, seed) and whether a chat answer that ran
 //! scripts gets a follow-up pass with their output (`script_followup`, default on).
 //!
-//! Sampling layers, strongest first: this request's one-off override > this project's setting > the model's own override in Settings > the user's global AI
-//! sampling setting > the active model profile's recommendation (`model_profile`) > nothing (the model's default). Empty = not set = the next layer.
+//! Sampling layers, strongest first: this request's one-off override > this project's setting > the active model profile's recommendation (`model_profile`, unless
+//! switched off for the model) > the model's own override in Settings > the user's global AI sampling setting > nothing (the model's default). Empty = not set =
+//! the next layer. A model without a profile (or with it switched off) has no profile layer, so Settings values apply as they always did.
 use rusqlite::{params, Connection};
 use serde_json::{json, Map, Value};
 
@@ -74,12 +75,10 @@ pub(crate) fn explicit(db: &Connection, wid: i64, pid: i64, input: &Map<String, 
     m
 }
 
-/// Each sampling value that will be used and the layer it came from (`request` / `project` / `model` / `global` / `profile`)
+/// Each sampling value that will be used and the layer it came from (`request` / `project` / `profile` / `model` / `global`)
 pub(crate) fn effective(b: &crate::ai::Backend, model: &str, think: bool, one_off: &Map<String, Value>, project: &Map<String, Value>) -> Map<String, Value> {
     let mut out = Map::new();
-    let mut explicit = Map::new();
-    for (k, v) in project { explicit.insert(k.clone(), v.clone()); }
-    for (k, v) in one_off { explicit.insert(k.clone(), v.clone()); }
+    let explicit = merged(one_off, project);
     let on = think && crate::ai::effort_for(b, model, &Map::new()) != "off";
     let lower = crate::model_profile::resolve(&b.options, &b.per_model, model, on, &Map::new());
     for (k, v, layer) in lower { out.insert(k.into(), json!({"value": v, "source": layer.name()})); }
@@ -94,6 +93,27 @@ pub(crate) fn effective(b: &crate::ai::Backend, model: &str, think: bool, one_of
         out.insert(k.clone(), json!({"value": v, "source": source}));
     }
     out
+}
+
+fn merged(one_off: &Map<String, Value>, project: &Map<String, Value>) -> Map<String, Value> {
+    let mut m = project.clone();
+    for (k, v) in one_off { m.insert(k.clone(), v.clone()); }
+    m
+}
+
+/// Plain-words notices about values that lose to a stronger layer: a Settings value the profile replaces ("switch the profile off to use this"), and a profile
+/// recommendation this project's own value replaces
+pub(crate) fn notices(b: &crate::ai::Backend, model: &str, think: bool, one_off: &Map<String, Value>, project: &Map<String, Value>) -> Vec<Value> {
+    if crate::model_profile::active(&b.per_model, model).is_none() { return vec![]; }
+    let on = think && crate::ai::effort_for(b, model, &Map::new()) != "off";
+    let explicit = merged(one_off, project);
+    crate::model_profile::overridden(&b.options, &b.per_model, model, on, &explicit).into_iter()
+        .filter(|o| matches!(o.layer, crate::model_profile::Layer::Model | crate::model_profile::Layer::Global | crate::model_profile::Layer::Profile))
+        .map(|o| {
+            let mut o = o;
+            if o.winner == crate::model_profile::Layer::Request && !one_off.contains_key(o.key) { o.winner = crate::model_profile::Layer::Project; }
+            json!({"key": o.key, "value": o.value, "source": o.layer.name(), "by": o.winner.name(), "by_value": o.winner_value, "message": crate::model_profile::overridden_text(&o)})
+        }).collect()
 }
 
 fn short(v: &Value) -> String {
@@ -129,10 +149,19 @@ pub(super) fn serve(db: &Connection, wid: i64, pid: i64, post: bool, query_think
         let think = input.get("think").and_then(Value::as_bool).unwrap_or(false);
         match input.get("action").and_then(Value::as_str).unwrap_or("") {
             "reset" => { saved["sampling"] = json!({}); }
+            // "Use recommended": while the profile is on it already beats Settings, so the project's own values for the profile's keys are cleared and the profile's
+            // apply live (and follow the thinking state); with the profile switched off the recommendation is stored as the project's own values
             "recommended" => {
                 let prof = b.as_ref().and_then(|b| crate::model_profile::for_model(&b.model));
                 let Some(p) = prof else { return detail(StatusCode::UNPROCESSABLE_ENTITY, &format!("There is no recommendation for {}", if model.is_empty() { "this model" } else { &model })) };
-                saved["sampling"] = Value::Object(p.sampling(think).to_options());
+                let off = b.as_ref().is_some_and(|b| crate::model_profile::is_off(&b.per_model, &b.model));
+                if off {
+                    let mut m = saved.get("sampling").and_then(Value::as_object).cloned().unwrap_or_default();
+                    m.extend(p.sampling(think).to_options());
+                    saved["sampling"] = Value::Object(m);
+                } else if let Some(Value::Object(m)) = saved.get_mut("sampling") {
+                    for k in crate::model_profile::SAMPLING_KEYS { m.remove(k); }
+                }
             }
             "" => {}
             other => return detail(StatusCode::UNPROCESSABLE_ENTITY, &format!("Unknown action {}", clean(other, 40))),
@@ -162,7 +191,7 @@ pub(super) fn serve(db: &Connection, wid: i64, pid: i64, post: bool, query_think
     reply(StatusCode::OK, &json!({
         "ok": true, "model": model,
         "settings": {"sampling": project, "script_followup": project_followup(db, wid, pid)},
-        "effective": eff, "line": line(&eff),
+        "effective": eff, "line": line(&eff), "notices": b.as_ref().map(|b| notices(b, &model, think, &Map::new(), &project)).unwrap_or_default(),
         "profile": prof.map(|p| json!({"id": p.id, "name": p.name, "off": off})),
         "recommended": prof.map(|p| Value::Object(p.sampling(think).to_options())),
     }))

@@ -31,7 +31,7 @@
     </div>
     <details id="wb-sampling" class="wb-sampling">
       <summary>🎛 Sampling &amp; scripts <span id="wb-s-sum" class="wb-sub"></span></summary>
-      <p class="wb-sub" style="margin:.3rem 0">Empty = the model's default. Saved for this project on the server, so it applies on every device and to answers written in the background. Extract passes of a Deep read keep a low temperature (0.2) unless you set one here.</p>
+      <p class="wb-sub" style="margin:.3rem 0">Empty = the next layer: the model profile's recommendation when the model has one (and it is on), else your Settings values, else the model's default. Values here replace the profile. Saved for this project on the server, so it applies on every device and to answers written in the background. Extract passes of a Deep read keep a low temperature (0.2) unless you set one here.</p>
       <div class="wb-sampling-grid">
         {% for k, l, st in [('temperature','Temperature (0–2)','0.05'),('top_p','Top P (0–1)','0.05'),('top_k','Top K (0 = off)','1'),('min_p','Min P (0–1)','0.01'),('repeat_penalty','Repetition penalty','0.05'),('num_predict','Max output tokens','1'),('seed','Seed','1')] %}
         <label>{{ l }} <input type="number" id="wb-s-{{ k }}" step="{{ st }}" inputmode="decimal" placeholder="model default"></label>
@@ -43,6 +43,7 @@
         <button type="button" class="save-chat-btn" id="wb-s-reset">Reset</button>
         <span id="wb-s-msg" class="wb-sub"></span>
       </div>
+      <p id="wb-s-notes" class="wb-sub" style="margin:.3rem 0;white-space:pre-line" aria-live="polite"></p>
       <label class="wb-think-keep" title="When an answer ran a script, the model gets the output in up to 2 more requests and finishes its answer. Off: the answer stays as first written, with the output under it."><input type="checkbox" id="wb-script-followup" checked> Run scripts, then let the model see the output <small>(up to 2 extra model requests per answer when a script ran)</small></label>
     </details>
 {% include "workbench/_panels.html" %}

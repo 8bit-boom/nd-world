@@ -478,11 +478,9 @@ pub(crate) fn model_levels(b: &crate::ai::Backend, model: &str) -> Vec<String> {
                 }
             }
         }
-        // Qwen3.8's template knows low / medium / high / xhigh (Unsloth Studio's "Extra High"); other models get the usual three until their override says
-        _ if !studio_levels(model).is_empty() => out.extend(studio_levels(model)),
-        // a model with a profile: the levels its template is known to have (before Studio has said)
-        _ if crate::model_profile::active(&b.per_model, model).is_some_and(|p| p.effort_only) => out.extend(crate::model_profile::active(&b.per_model, model).map(|p| p.effort_levels.iter().map(|s| s.to_string()).collect::<Vec<_>>()).unwrap_or_default()),
-        _ if model.to_lowercase().contains("qwen3.8") => out.extend(["low", "medium", "high", "xhigh"].iter().map(|s| s.to_string())),
+        // a model with a profile: the levels its template is known to have (before Studio has said): Inkling's none-less list, Qwen3.8's low / medium / xhigh
+        _ if crate::model_profile::active(&b.per_model, model).is_some_and(|p| !p.effort_levels.is_empty()) => out.extend(crate::model_profile::active(&b.per_model, model).map(|p| p.effort_levels.iter().map(|s| s.to_string()).collect::<Vec<_>>()).unwrap_or_default()),
+        _ if model.to_lowercase().contains("qwen3.8") => out.extend(["low", "medium", "xhigh"].iter().map(|s| s.to_string())),
         _ => out.extend(DEFAULT_LEVELS[1..].iter().map(|s| s.to_string())),
     }
     out
@@ -2485,7 +2483,7 @@ fn blocking(
             let levels = current_levels(&db);
             let model = crate::ai::backend(&db).map(|b| b.model).unwrap_or_default();
             // native: the model has Effort levels of its own (what Studio reported, or an override) - the page then skips the extra written-notes passes
-            let native = crate::ai::backend(&db).map(|b| !studio_levels(&b.model).is_empty() || crate::model_profile::active(&b.per_model, &b.model).is_some_and(|p| p.effort_only) || b.per_model.get(&b.model).and_then(|m| m.get("thinking_levels")).and_then(Value::as_array).is_some_and(|l| !l.is_empty())).unwrap_or(false);
+            let native = crate::ai::backend(&db).map(|b| !studio_levels(&b.model).is_empty() || crate::model_profile::active(&b.per_model, &b.model).is_some_and(|p| p.native_reasoning()) || b.per_model.get(&b.model).and_then(|m| m.get("thinking_levels")).and_then(Value::as_array).is_some_and(|l| !l.is_empty())).unwrap_or(false);
             reply(StatusCode::OK, &json!({"ok": true, "levels": levels, "model": model, "native": native}))
         }
         Route::DeepAudit(pid) => {

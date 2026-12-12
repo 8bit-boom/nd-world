@@ -1,57 +1,102 @@
 # Model profiles
 
 A **profile** is what is known about how one particular model wants to be run: sampling, how its reasoning is switched and returned, a Studio load that
-fits a 16 GB card, quirks. It lives in `rust/nd-gateway/src/model_profile.rs`. Profiles are advice with a source: they fill in only what nobody has set,
-and a model that matches no profile is sent exactly what it was before.
+fits a 16 GB card, quirks. It lives in `rust/nd-gateway/src/model_profile.rs`. A model that matches no profile is sent exactly what it was before.
 
-Profiles today: **Inkling 2 Mini** (full) and **Qwen3.8** (sampling only).
+Profiles today: **Inkling 2 Mini** (full: sampling, effort-only reasoning, MoE load preset) and **Qwen3.8 27B** (sampling, thinking switch + effort levels, dense load preset).
+The facts were re-read from the primary Hugging Face and Unsloth pages on 2026-12-12 (see "Sources and what is verified").
 
 ## How a profile is used
 
 * **Matching.** The model name is lower-cased, its folder (`unsloth/`, `C:\models\`) removed, and tested: `Inkling-2-Mini-GGUF:UD-Q4_K_XL`, `Inkling_2_Mini`,
   `inkling2mini` match Inkling 2 Mini; `Inkling-2-Small`, `Inkling-2`, `mini-inkling` do not. Qwen3.8 needs the literal `qwen3.8` (so `Qwen3-8B` does not match).
-* **Sampling layers**, strongest first: this request's own options > the project's Workbench Sampling (`wb-settings`) > this model's override in Settings >
-  the instance-wide Settings value > the profile's recommendation > nothing (the model's default). A global setting that differs from the recommendation is
-  *kept* (it is explicit) and shown as a conflict in Settings > "Model profile"; "Use recommended" stores the recommendation as the model's own override, which then beats the global one. "Switch profile off" (`"profile": false` in the model's override) removes the profile layer.
-* **Reasoning.** For Inkling the template has no thinking on/off switch; the level alone decides. So "not thinking" is sent as `reasoning_effort: "none"` (and
-  `enable_thinking: false`), and short or structured steps (a call with a JSON schema, `_task: short|structured`, Deep-read extracts) run with effort none unless the
-  request chose a level itself. Chat keeps the level from Studio's Effort list. The reasoning comes back as `reasoning_content`; it is shown as thinking, never
-  put in a saved answer or in the history sent back, and a reply that has only reasoning is reported as an empty response.
-  The Workbench treats such a model as having native effort (no extra written-notes passes) even before Studio has reported its levels.
-* **Load preset** (Settings > Studio > chat model memory): "Preset: Inkling 2 Mini - 16 GB" fills in 65,536 context, KV `q8_0`, 1 slot, text only, drafter off, and
-  `n_cpu_moe` (manual placement, 99 GPU layers). It is suggested when the typed or loaded model matches; nothing loads until you press Load and confirm.
-  The `n_cpu_moe` and fit check use a **rough estimate**: weights from the published file size (17.6 GB), the share that is experts (assumed 90%) and the
-  number of expert layers (Studio's `n_moe_layers` when known, else assumed 24), against a 16 GB card with 3 GB kept for cache and buffers. The context cache
-  is not estimated (its size depends on the model layout, which only Studio knows after loading).
-* **Capability report** ("What can Studio do?") adds the profile line and warnings from Studio's status: drafter dropped (with Studio's reason), effective KV
-  type differs from the requested one, granted context below the profile's target, experts on the CPU (with the llama.cpp caveat), vision loaded.
+* **Sampling order, strongest first:**
+  1. this request's own options / a one-off override;
+  2. the Workbench project's Sampling (`wb-settings`);
+  3. the active model **profile** (unless switched off for that model);
+  4. this model's own override in Settings;
+  5. the global Settings values;
+  6. nothing (the model's own default).
+
+  So while a profile is on, its recommended values **replace** the Settings values (both the global ones and the model's own override), and a Workbench project's
+  own values replace the profile. Values the profile has no opinion on (repetition penalty, max output tokens, seed) still come from Settings. "Switch profile
+  off" (`"profile": false` in the model's override entry) removes the profile layer and the Settings values apply again; nothing in Settings is ever deleted by a
+  profile. A model with no profile has no profile layer: Settings apply exactly as they always did.
+* **What the pages say.** Settings > Studio > "Model profile" lists the value in force with its layer and, for each Settings value the profile replaces, a plain
+  sentence ("top_k 40 (your global setting) is overridden by the model profile (0) - switch the profile off to use this"). The Workbench Sampling control shows the
+  same notices, plus "the profile recommends temperature 1.0, but this project sets 0.8". **Use recommended**: in Settings it only makes sure the profile is on (the
+  values in Settings stay as they are); in the Workbench it clears the project's own values for the profile's keys when the profile is on (the profile's apply live
+  and follow the thinking state), and stores the recommendation as the project's values when the profile is off. "Clear this model's own sampling values" removes
+  the model's override sampling in Settings and switches the profile on.
+* **Reasoning and effort `none`.** nd-world **never sends effort `none` by default.** (The model card says the lowest effort does not fully disable reasoning, and an unverified third-party
+  report says Studio leaks thinking into answers with `none`.)
+  * *Chat* keeps the Effort you chose. A Workbench Effort of Off on Inkling means "the lowest level" (`minimal`), because the template has no on/off switch; on Qwen3.8 it
+    means the template's `enable_thinking` switch off.
+  * *Short and structured steps* (a call with a JSON schema, `_task: short|structured`, recap schema calls, Deep-read extracts) run as "not thinking" **unless the request chose
+    a level itself**: Inkling gets the lowest non-none level the model offers (the model's own `thinking_levels`, else what Studio reported, else the profile's list: `minimal`),
+    Qwen3.8 gets `enable_thinking: false` and no level. A model that offers no levels gets nothing sent. A model without a profile keeps what the caller asked.
+  * *Opt-in:* in the profile panel, "Use no-thinking for short steps (experimental)" (per model, default OFF, only shown where the template has `none`) restores the old behaviour:
+    `reasoning_effort: none` for short steps and for Off. The panel carries a one-line warning about the reported leak.
+  * *A level the template would reject is not sent*: Qwen3.8 raises an error for `none`, `minimal` or `max`, so a Settings default of `max` is dropped for it.
+  * *Leaked reasoning guard.* Reasoning comes back as `reasoning_content` and is shown as thinking, never saved. If a reasoning block still ends up in the answer text (a server that did not
+    split it) nd-world removes it from the saved answer and logs `nd-gateway: warning: reasoning leaked into ...`: a closed `<think>`/`<thinking>`/`<reasoning>`/`<thought>`
+    span, a span that never closed, a lone `</think>` (Qwen3.x's template opens the block in the prompt, so only the closing tag comes back: everything before it is dropped), and
+    Inkling's `<|content_thinking|>...<|end_message|>` span. Applies to non-streamed answers, structured/recap answers, Workbench passes and turns, and the saved/cached copy of a streamed
+    answer; the live stream of a streamed answer is not retroactively changed (the page shows the saved text when it finishes). A reply that has only reasoning is reported as an empty response.
+  * The Workbench treats a profile model as having native reasoning (no extra written-notes passes) even before Studio has reported its levels.
+* **Load presets** (Settings > Studio > chat model memory). Suggested when the typed or loaded model matches; nothing loads until you press Load and confirm. All fit figures are a **rough
+  estimate, labelled as one**; "Show what Studio runs" gives the real numbers after loading.
+  * *Inkling 2 Mini - 16 GB*: 65,536 context, KV `q8_0`, 1 slot, text only, drafter off, manual placement with 99 GPU layers and `n_cpu_moe` from the estimate: weights from the published file
+    size (UD-Q4_K_XL 17.63 GB), experts about 93 % of the weights (computed from config.json), 24 expert layers (Studio's `n_moe_layers` when known), against a 16 GB card with 3 GB reserved.
+    The cache is not estimated. Unsloth's own T4 (16 GB) benchmark of this quant ran 5 MoE layers on the CPU (at a short context); the estimate asks for more because of the 64k context.
+  * *Qwen3.8 27B - 16 GB*: a **dense** model, so there are no experts to spill: the preset is 32,768 context, KV `q8_0`, 1 slot, text only (the mmproj is about 0.93 GB), drafter (MTP) off
+    (Unsloth: it needs 1-2 GB more), and manual `gpu_layers` = the most layers that leave room for the cache and buffers. Weights are the file size (UD-Q4_K_XL 17.66 GB) spread evenly over
+    64 layers; the cache is computed from the layout (only the 16 full-attention layers keep one: 16 x 2 x 4 KV heads x 256 x 2 bytes = 64 KiB per token at f16, about 1.1 GB per 32k at `q8_0`);
+    the recurrent state is ignored; 1.5 GB is a guess for buffers. **A dense 27B at Q4 does not fit 16 GB whole**: the preset leaves about a quarter of the layers on the CPU, which is slow, and says
+    so; a smaller quant keeps more on the GPU (UD-IQ4_XS 14.35 GB, UD-Q3_K_XL 13.15 GB, UD-IQ3_XXS 10.93 GB). The fields can be edited and the estimate follows them.
+* **Capability report** ("What can Studio do?") adds the profile line and notes from Studio's status: drafter dropped (with Studio's reason), effective KV type differs from the requested one,
+  granted context below the profile's target, experts on the CPU (Inkling) or layers on the CPU (Qwen), vision loaded, and for Qwen the reminder that thinking is a switch plus low / medium / xhigh.
 
 ## Sources and what is verified
 
-Nothing below was checked against a real Inkling or Studio. The session that wrote this could not open huggingface.co, unsloth.ai, dev.to or crewmark.ai
-(blocked network); facts come from **web search result summaries** of those pages and of the model card, not from the pages themselves.
+Read on 2026-12-12 (raw files, API and rendered pages; "read" means the text itself, not a summary):
 
-| Fact | Source | Status |
+| Fact | Source (read) | Status |
 |---|---|---|
-| Sampling temperature 1.0, top_p 1.0, top_k 0, min_p 0.0; run with `--jinja` | Unsloth Inkling 2 Mini guide (unsloth.ai/docs/models/inkling-2-mini), its llama.cpp / Studio commands | stated by the guide per search summary; page not read |
-| Effort levels none / low / medium / high / xhigh / max (numbers 0, 0.2, 0.7, 0.9, 0.99); template default 0.9; `enable_thinking` not used by this template | Unsloth Inkling guide and fine-tuning page, Hugging Face blog; a third-party docs issue agrees; one package card disagrees on `enable_thinking` | mostly agreed; `enable_thinking` conflict unresolved (nd-world sends both) |
-| Recommended quant UD-Q4_K_XL about 17.6 GB | Unsloth guide (another page says 16.61 GB for the same file) | sizes disagree; 17.6 used as the task stated |
-| 26.4B total parameters, MoE, 24 layers, layers 6-17 looped (run 3 times), text and image input, no audio, Apache 2.0, ~1M context | Thinking Machines model card, aggregator pages | search summary; active-parameter figure differs between sources (3.4B vs 5.4B effective) |
-| Looped layers with experts on the CPU (`--n-cpu-moe`) gave garbage on long prompts (about 4-6K tokens); fix in llama.cpp PR 32809 / 32807, not in a numbered release at the time | llama.cpp issue 32755 | reported; fix state uncertain. The preset warns about it |
-| `n_cpu_moe` about 8 for a 16 GB card | one community guide | unverified; used only as a starting point |
-| Studio drops the DSpark drafter when experts spill | the task brief from the owner | not independently confirmed; the status report's `spec_fallback_reason` is shown when Studio says so |
-| `reasoning_effort: none` broke Studio's reasoning parser (thinking leaked into the answer) | one third-party Studio benchmark | **unverified and worrying**: if you see thinking in answers, switch the profile off for the model |
-| Qwen3.8-27B: thinking 1.0 / 0.95 / top_k 20 / min_p 0; non-thinking 0.7 / 0.8 / 20 / 0 (presence penalty 0 / 1.5 not sent by nd-world) | Unsloth Qwen3.8 guide and HF page; the official Qwen page labels the sets differently | labels conflict; Unsloth's used |
+| Inkling sampling temperature 1.0, top_p 1.0, top_k 0, min_p 0.0; run with `--jinja` | https://unsloth.ai/docs/models/inkling-2-mini ("Recommended Settings", llama.cpp and `unsloth run` commands); https://huggingface.co/unsloth/Inkling-2-Mini-GGUF/raw/main/Mainline_Support/README.md; https://huggingface.co/thinkingmachines/Inkling-2-Mini/raw/main/generation_config.json (temperature 1.0) | **verified** |
+| Inkling effort levels none 0.0, minimal 0.1, low 0.2, medium 0.7, high 0.9, xhigh 0.99, **max 0.99**; unset = 0.9; unknown name or number outside 0..0.99 raises; no `enable_thinking` in the template | https://huggingface.co/thinkingmachines/Inkling-2-Mini/raw/main/chat_template.jinja; the GGUF's embedded template (`gguf.chat_template` in https://huggingface.co/api/models/unsloth/Inkling-2-Mini-GGUF) is identical | **verified** (corrects the earlier list: `minimal` exists, `max` equals `xhigh`) |
+| Reasoning comes back as `reasoning_content` in the history format (`<\|content_thinking\|>...<\|end_message\|>`); stop/EOS is `<\|content_model_end_sampling\|>` (id 200006), set by the template/GGUF, nothing for nd-world to send | chat_template.jinja, special_tokens_map.json, config.json, GGUF `eos_token` | **verified** for the template; the field name Studio uses on the wire (`reasoning_content`) is not on these pages: **unverified** (nd-world also splits inline spans) |
+| "Setting reasoning effort to its minimum does not fully disable reasoning" | https://huggingface.co/thinkingmachines/Inkling-2-Mini (model card, section 7, limitations) | **verified** (basis of decision: never send `none` by default) |
+| Inkling can get stuck in long reasoning loops: set output limits | same model card | **verified** |
+| Recommended quant UD-Q4_K_XL **17.63 GB** (the guide also says "17.6"); Q4_K_M 16.61, IQ4_XS 15.73, Q3_K_XL 13.63, Q8_K_XL 22.87; mmproj-F16 0.64 GB; drafter Q8_0 0.5 GB (0.4 old format) | Unsloth guide table; HF file tree https://huggingface.co/api/models/unsloth/Inkling-2-Mini-GGUF/tree/main | **verified** (the earlier "17.6 vs 16.61 disagree" was two different quants) |
+| 24 layers, middle 12 (layers 6-17) run 3 times, 128 experts / 8 routed per token, hybrid local/global attention, 1,048,576 context, text + image in, text out, **no audio** (template refuses audio parts), Apache 2.0 | model card; config.json (`core_start 6`, `core_end 18`, `num_passes 3`, `n_routed_experts 128`, `model_max_length 1048576`); template | **verified**. Total parameters: card says 26.2B (3.4B active per pass, 5.4B effective), Unsloth page and a dev.to summary say 26.4B: the sources differ, not used by nd-world |
+| Hardware: the official card says 32 GB class (DGX Spark, 32 GB+ Apple silicon, 32 GB+ VRAM recommended); Unsloth: 4-bit needs 17-18 GB of RAM + VRAM total | model card; Unsloth guide table | **verified** (so 16 GB means experts on the CPU) |
+| Q8_0 KV cache works (an earlier extra-memory bug is fixed) and costs 3-7 % decode speed for 2x context | Unsloth guide ("Inference optimizations") | **verified** (basis for KV `q8_0`) |
+| Unsloth's T4 16 GB run of UD-Q4_K_XL used "5 MoE layers on CPU" (about 19.7-23.9 tokens/s) | Unsloth guide table | **verified** as a benchmark; the context used is not stated. It is the only primary `n_cpu_moe` figure; the "about 8" of one community guide is dropped |
+| Root GGUFs need Unsloth Studio / Desktop or Unsloth's llama.cpp prebuilts (looped layout); mainline llama.cpp reads the files in `Mainline_Support/` from **build b12611**; older builds give wrong output (perplexity about 130 instead of 7.65) | https://huggingface.co/unsloth/Inkling-2-Mini-GGUF/raw/main/Mainline_Support/README.md; Unsloth guide ("all quants are updated so mainline llama.cpp can load them") | **verified**. Replaces the earlier "PR 32809 / 32807" note |
+| Experts kept on the CPU gave garbage on long prompts (about 4-6K tokens) | llama.cpp issue 32755 | **unverified**: github.com is not reachable from the session; not on any page read. Kept as a warning in the profile |
+| DSpark drafter: Unsloth's builds/Studio use the old drafter format, mainline needs its own files; best depth 2 (Unsloth) / 3-5 (mainline) | Unsloth guide; Mainline_Support README | **verified**. "Studio drops the drafter when experts spill to the CPU" is **not on these pages** (it came from the task brief); Studio's `spec_fallback_reason` is shown when it says so |
+| Effort `none` leaks thinking into answers in Studio | one third-party Studio benchmark (reported to the owner) | **unverified**; no primary page mentions it. Hence the opt-in switch and the leak guard |
+| Qwen3.8-27B sampling: thinking 1.0 / 0.95 / top_k 20 / min_p 0 (presence penalty 0), non-thinking 0.7 / 0.8 / 20 / 0 (presence penalty 1.5), repetition penalty 1.0 | https://huggingface.co/Qwen/Qwen3.8-27B (README "Best Practices"); https://unsloth.ai/docs/models/qwen3.8 ("Recommended Settings") | **verified**: the two pages agree (the earlier note that Qwen's page mislabels the sets was wrong). nd-world does not send presence penalty |
+| Qwen3.8 thinking is **on by default**, switched per request with `enable_thinking`; with it off the template inserts an empty `<think></think>`; with it on the prompt ends in `<think>` | chat template (https://huggingface.co/api/models/unsloth/Qwen3.8-27B-GGUF `gguf.chat_template`; Qwen's own https://huggingface.co/Qwen/Qwen3.8-27B/raw/main/chat_template.jinja differs only in system-message merging and the `high` alias) | **verified** |
+| Qwen3.8 `reasoning_effort`: **xhigh (default), medium, low**; applies only while thinking is on; any other value (none, minimal, max) raises a template error; Unsloth's GGUF template additionally reads `high` as `xhigh` (Qwen's own does not); `preserve_thinking` is on unless set false | Qwen README ("supported levels are xhigh, medium, and low"); both templates; Unsloth guide ("xhigh (default), medium, low, none" is the guide's list; the template does not accept `none`) | **verified** (contradiction: the Unsloth guide's list names `none`, the template it ships raises on it; the template wins, nd-world never sends it). The earlier profile's `high` / "low, medium, high, xhigh" list is corrected to low / medium / xhigh |
+| Qwen3.8-27B: dense, 64 layers (every 4th full attention: 16), 4 KV heads, head_dim 256, native context 262,144 (YaRN to 1M), vision-language, MTP trained, Apache 2.0 | Qwen README; config.json of both repos | **verified** |
+| Qwen3.8-27B GGUF sizes: UD-Q4_K_XL 17.66, Q4_K_M 16.56, Q4_K_S 15.36, IQ4_XS 14.35, Q3_K_XL 13.15, IQ3_S 12.04, IQ3_XXS 10.93, Q2_K_XL 9.95 GB; mmproj 0.93 GB | HF file tree https://huggingface.co/api/models/unsloth/Qwen3.8-27B-GGUF/tree/main | **verified** |
+| Qwen3.8 memory: 4-bit quants "work on 16-19 GB" of total memory (RAM + VRAM); MTP needs 1-2 GB extra | https://unsloth.ai/docs/models/qwen3.8 | **verified**. Unsloth gives no 16 GB-VRAM load recipe for the 27B: the context target, KV type and GPU-layer count in the preset are **nd-world's estimate**, not a published setting |
+| Qwen3.8 stop token | GGUF `eos_token` `<\|im_end\|>` | **verified**, handled by the template |
+| https://crewmark.ai | the page answers "Crewmark is offline - the service has been shut down" | **not available**; nothing taken from it |
+| dev.to guide | https://dev.to/aistudio_video/check-hardware-and-context-caps-before-you-run-inkling-2-mini-locally-2j9j (the most relevant of the articles found by search; it restates the model card: 32 GB class, 1M local vs 256K hosted cap, effort minimum does not fully disable reasoning, 26.4B vs 3.4B / 5.4B) | **read**, secondary source; adds nothing the model card does not say |
+| llama.cpp issue 32755 | https://github.com/ggml-org/llama.cpp/issues/32755 | **not read** (blocked) |
 
-Not found: Inkling's stop tokens and end-of-turn markers (nothing is set; Studio's template handles them), a native context limit Studio will actually grant on a
-16 GB card, and whether Studio's reasoning field name is always `reasoning_content` (nd-world also splits inline `<think>` blocks).
+Not found on any page: how Studio names the reasoning field on the wire, whether Studio's own Effort list for Inkling includes `minimal`, and a context Studio will actually grant on a 16 GB card.
+Studio's own status report (`reasoning_effort_levels`, `context_length`) is used when it is available, and the Settings page shows what Studio really runs.
 
 ## Adding a profile
 
 1. Add a `Profile` to `PROFILES` in `model_profile.rs`: a `matches` function over the base name (see `is_inkling_mini`; test non-matches too), `sampling_think` /
-   `sampling_plain` (only values you have a source for), `effort_only` / `none_supported` / `effort_levels` if the template is effort-only, optional `load: LoadAdvice`,
-   `quirks` and `sources`.
-2. Add the facts to the table above with their status. Mark anything you did not read yourself as unverified.
-3. Tests: name matching (odd spellings and near misses) in `model_profile.rs`, request bodies in `tests/workbench_sampling.rs` / `tests/model_profile.rs`.
+   `sampling_plain` (only values you have a source for), `effort_only` / `none_supported` / `thinking_switch` / `effort_levels` (lowest first, without `none`) / `effort_aliases`
+   to match the template, optional `load: LoadAdvice` (`dense: Some(..)` for a non-MoE model), `quirks` and `sources`.
+2. Add the facts to the table above with their status and the URL you read. Mark anything you did not read yourself as unverified.
+3. Tests: name matching (odd spellings and near misses) in `model_profile.rs`, request bodies in `tests/workbench_sampling.rs` / `tests/model_profile.rs` / the `effort_tests` in `ai.rs`.
 
 Workbench sampling and the script follow-up setting are in `docs/WORKBENCH_BACKGROUND.md`.

@@ -384,7 +384,7 @@ async fn collect(cfg: &Config, db: &Db, body: Map<String, Value>) -> Result<Stri
             out.push_str(&t);
         }
     }
-    Ok(out.trim().to_string())
+    Ok(crate::ai::strip_leaked_reasoning_logged(&out, "the model", "a working pass"))
 }
 
 // ── the turn ───────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -413,6 +413,7 @@ async fn run_turn(cfg: Config, wid: i64, pid: i64, tid: i64, cid: i64, req: Req)
 async fn stream_answer(cfg: &Config, db: &Db, body: Map<String, Value>, p: &mut Progress) -> Result<String, String> {
     let mut rx = crate::ai::turn_stream(cfg, &db.c(), &body).ok_or_else(|| NO_MODEL.to_string())?;
     let mut error = String::new();
+    let start = p.text.len();
     loop {
         let line = match tokio::time::timeout(Duration::from_secs(5), rx.recv()).await {
             Ok(Some(l)) => l,
@@ -426,6 +427,13 @@ async fn stream_answer(cfg: &Config, db: &Db, body: Map<String, Value>, p: &mut 
             Ev::Other => {}
         }
         if !p.flush(&db.c(), false) { return Err("gone".into()); }
+    }
+    // a reasoning block the server failed to split off (a <think> span, or only its closing tag) is not part of the saved answer
+    if start <= p.text.len() && p.text.is_char_boundary(start) && crate::ai::strip_leaked_reasoning(&p.text[start..]).1 {
+        let cleaned = crate::ai::strip_leaked_reasoning_logged(&p.text[start..], "the model", "a chat answer");
+        p.text.truncate(start);
+        p.text.push_str(&cleaned);
+        p.dirty = true;
     }
     Ok(error)
 }
@@ -708,7 +716,7 @@ pub(super) fn start(cfg: &Config, db: &Connection, wid: i64, pid: i64, input: &M
             }
         };
         let _ = db.execute("UPDATE ai_chat_turns SET chat_id=?1 WHERE id=?2", params![cid, tid]);
-        let req = Req { messages: history, question: text.clone(), level: level.clone(), tier, native: flag("native") || crate::ai::backend(db).is_some_and(|b| crate::model_profile::active(&b.per_model, &b.model).is_some_and(|p| p.effort_only)), extra_passes: flag("extra_passes"), preserve: flag("preserve"), deep: flag("deep"), window, template, add_files: flag("add_files_to_sources") || flag("add_to_project"), script_followup, sampling, sampling_line };
+        let req = Req { messages: history, question: text.clone(), level: level.clone(), tier, native: flag("native") || crate::ai::backend(db).is_some_and(|b| crate::model_profile::active(&b.per_model, &b.model).is_some_and(|p| p.native_reasoning())), extra_passes: flag("extra_passes"), preserve: flag("preserve"), deep: flag("deep"), window, template, add_files: flag("add_files_to_sources") || flag("add_to_project"), script_followup, sampling, sampling_line };
         Ok((tid, cid, req))
     })();
     match made {

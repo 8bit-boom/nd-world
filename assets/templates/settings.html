@@ -424,7 +424,7 @@
         </div>
         <div id="studio-update-status" style="font-size:.75rem;color:var(--text-dim);margin:.3rem 0 0"></div>
         <details id="mp-card" style="margin:.5rem 0;max-width:640px"><summary style="cursor:pointer;font-size:.8rem">Model profile — recommended settings for a known model</summary>
-          <div style="font-size:.74rem;color:var(--text-dim);margin:.3rem 0">Some models are known to want particular settings (sampling, how their reasoning works). A profile only fills in what you have not set: your own settings always win, and a model with no profile is sent exactly what it always was. Written down with sources in docs/MODEL_PROFILES.md.</div>
+          <div style="font-size:.74rem;color:var(--text-dim);margin:.3rem 0">Some models are known to want particular settings (sampling, how their reasoning works). While a profile is on, its sampling <b>replaces</b> the sampling values in Settings (the global ones and this model’s own override), and a Workbench project’s own Sampling replaces the profile; switch the profile off to use your Settings values again. A model with no profile, or with its profile off, is sent exactly what it always was. Written down with sources in docs/MODEL_PROFILES.md.</div>
           <input type="text" id="mp-model" class="input" value="{{ settings.llm_model or '' }}" placeholder="Model as Studio names it" style="width:100%;margin:.15rem 0">
           <div id="mp-body" style="font-size:.78rem"></div>
         </details>
