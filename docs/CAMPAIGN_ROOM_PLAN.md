@@ -451,7 +451,7 @@ Status: DONE ab8cde83
 **Depends on:** none.
 
 ### CR-20 Leave out chosen pins; never drop the room's tail silently (M)
-Status: TODO
+Status: DONE 5294c742
 
 **Problem/evidence:** B14, and no cost control.
 
