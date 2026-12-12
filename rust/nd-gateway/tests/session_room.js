@@ -96,3 +96,13 @@ test('the touch query in the script is the one the page CSS uses, and the old al
   assert.ok(/\.sr-cardmenu button, \.sr-cardmenu a \{[^}]*min-height: 44px/.test(html), 'menu items are at least 44px tall');
   assert.ok(/\.sr-card \.sr-more \{[^}]*width: 44px; height: 44px/.test(html));
 });
+
+test('a stale or foreign campaign id falls back to the first campaign', () => {
+  assert.equal(core.pickCampaign('', '7'), 7);
+  assert.equal(core.pickCampaign('x', ''), 0);
+  assert.equal(core.pickCampaign('3', '7'), 3);
+  assert.equal(core.pickCampaign('-2', null), 0);
+  assert.equal(core.pickCampaign('1.5', '4'), 4);
+  assert.equal(core.campaignKey('yorm'), 'nd_campaign_id:yorm');
+  assert.equal(core.campaignKey(), 'nd_campaign_id:');
+});

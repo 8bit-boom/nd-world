@@ -19,3 +19,10 @@ test('addresses of pinnable things', () => {
 test('everything else, and other sites, are not pinnable', () => {
   for (const h of ['/', '/maps/new', '/maps/schematic', '/quests', '/quests/new', '/entity/abc', '/cartographer', 'https://evil.test/entity/1', '//evil.test/entity/1']) assert.equal(targetOf(h, O), null, h);
 });
+
+test('the pin script remembers the campaign per world and posts without an id when none is known', () => {
+  const { itemsUrl, campaignKey } = require('../../../static/js/campaign-pin.js');
+  assert.equal(itemsUrl('7'), '/api/campaign-room/7/items');
+  assert.equal(itemsUrl(''), '/api/campaign-room/items');
+  assert.equal(campaignKey('yorm'), 'nd_campaign_id:yorm');
+});

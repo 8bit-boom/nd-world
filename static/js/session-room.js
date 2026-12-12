@@ -108,7 +108,15 @@
     return { left, top };
   }
 
-  const core = { groupBySection, moveItem, drawnOrder, step, reorderSections, sortSection, moveMany, sessionAction, cardMenuItems, menuKey, menuPlace, TOUCH_QUERY, MAX_VIEWER_TABS };
+  // The campaign the page remembers is kept per world (one global key made a campaign of another world answer 404 after a world switch).
+  function campaignKey(world) { return 'nd_campaign_id:' + (world || ''); }
+  // The first positive whole number of the address value and the stored value, else 0 (= the world's first campaign).
+  function pickCampaign(qsValue, stored) {
+    for (const v of [qsValue, stored]) { const n = Number(v); if (Number.isInteger(n) && n > 0) return n; }
+    return 0;
+  }
+
+  const core = { campaignKey, pickCampaign, groupBySection, moveItem, drawnOrder, step, reorderSections, sortSection, moveMany, sessionAction, cardMenuItems, menuKey, menuPlace, TOUCH_QUERY, MAX_VIEWER_TABS };
   if (typeof module !== 'undefined' && module.exports) module.exports = core;
   root.sessionRoomCore = core;
   if (typeof document === 'undefined') return;
@@ -123,7 +131,9 @@
   const IN_COCKPIT = qs.get('cockpit') === '1' && window.parent !== window;   // shown as a window of the GM Cockpit: a click opens a cockpit window
   const store = { get(k) { try { return localStorage.getItem(k); } catch (e) { return null; } }, set(k, v) { try { localStorage.setItem(k, v); } catch (e) { /* ok */ } } };
   if (IN_COCKPIT) ['sr-layout', 'sr-addsec', 'sr-mode', 'sr-open-session', 'sr-dock-toggle', 'sr-title'].forEach((i) => { const n = document.getElementById(i); if (n) n.style.display = 'none'; });
-  let CID = Number(qs.get('c') || store.get('nd_campaign_id') || 0) || 0;     // 0 = the world's first campaign
+  const WORLD = (document.body && document.body.dataset && document.body.dataset.worldSlug) || '';
+  const CKEY = campaignKey(WORLD);
+  let CID = pickCampaign(qs.get('c'), store.get(CKEY) || store.get('nd_campaign_id'));     // 0 = the world's first campaign
   let room = null, tabs = [], active = null, dockOn = true, undo = null;
   let runMode = localStorage.getItem('nd_session_room_mode') === 'run';
   let searchKind = '';
@@ -145,14 +155,14 @@
   async function api(method, path, body) {
     const res = await fetch(path, { method, headers: { 'Content-Type': 'application/json' }, credentials: 'same-origin', body: body === undefined ? undefined : JSON.stringify(body) });
     const data = await res.json().catch(() => ({}));
-    if (!res.ok) throw new Error(data.detail || ('HTTP ' + res.status));
+    if (!res.ok) { const e = new Error(data.detail || ('HTTP ' + res.status)); e.status = res.status; e.data = data; throw e; }
     return data;
   }
   const base = () => '/api/campaign-room/' + CID;
 
   function take(data) {
     room = data;
-    if (room.campaign) { CID = room.campaign.id; store.set('nd_campaign_id', String(CID)); }
+    if (room.campaign) { CID = room.campaign.id; store.set(CKEY, String(CID)); }
     tabs = tabs.filter((id) => room.items.some((i) => i.id === id));
     if (active != null && !tabs.includes(active)) active = tabs[tabs.length - 1] || null;
     draw();
@@ -358,10 +368,22 @@
     // windows of things that are no longer pinned close
     Object.keys(wins).forEach((k) => { if (!room.items.some((i) => i.id === Number(k))) closeWindow(Number(k)); });
   }
+  // Loads the room of CID. A campaign that is gone (deleted elsewhere, or of another world) falls back once to the world's first campaign.
+  async function fetchRoom() {
+    try { return take(await api('GET', base())); }
+    catch (e) {
+      if (e.status !== 404 || !CID) throw e;
+      CID = 0;
+      try { localStorage.removeItem(CKEY); localStorage.removeItem('nd_campaign_id'); } catch (x) { /* ok */ }
+      const d = take(await api('GET', base()));
+      say('That campaign is gone; showing ' + ((d.campaign && d.campaign.name) || 'the first campaign') + '.');
+      return d;
+    }
+  }
   async function loadCampaign(id) {
     stopSumPolling(); sumFor = null; closeAllWindows(); tabs = []; active = null; $('sr-view').removeAttribute('data-shown');
     CID = id;
-    try { take(await api('GET', base())); say(''); } catch (e) { say('⚠ ' + e.message); }
+    try { await fetchRoom(); if (!/gone/.test($('sr-status').textContent)) say(''); } catch (e) { say('⚠ ' + e.message); }
   }
   $('sr-campaign').addEventListener('change', (e) => loadCampaign(Number(e.target.value)));
   $('sr-layout').addEventListener('change', async (e) => {
@@ -867,5 +889,5 @@
     if (e.key === 'Escape' && !typing && !e.defaultPrevented && !document.querySelector('.sr-modal')) { toggleDock(false); }
   });
 
-  api('GET', base()).then(take).catch((e) => say('⚠ ' + e.message));
+  fetchRoom().catch((e) => say('⚠ ' + e.message));
 })(typeof window !== 'undefined' ? window : globalThis);

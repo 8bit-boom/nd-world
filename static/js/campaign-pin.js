@@ -20,7 +20,10 @@
     if (p === "/cartographer" && u.searchParams.get("project")) return { kind: "project", ref: u.searchParams.get("project") };
     return null;
   }
-  const core = { targetOf };
+  // The per-world key the room remembers its campaign under, and the address pins are posted to (no id = the world's first campaign).
+  function campaignKey(world) { return "nd_campaign_id:" + (world || ""); }
+  function itemsUrl(cid) { return cid ? "/api/campaign-room/" + cid + "/items" : "/api/campaign-room/items"; }
+  const core = { targetOf, campaignKey, itemsUrl };
   if (typeof module !== "undefined" && module.exports) module.exports = core;
   root.ndCampaignPinCore = core;
   if (typeof document === "undefined" || document.documentElement.getAttribute("data-gm") !== "1") return;
@@ -38,9 +41,15 @@
   async function pin(t, label) {
     if (!t || busy) return;
     busy = true;
-    let cid = ""; try { cid = localStorage.getItem("nd_campaign_id") || ""; } catch (e) { /* default campaign */ }
+    const key = campaignKey((document.body.dataset || {}).worldSlug);
+    let cid = ""; try { cid = localStorage.getItem(key) || localStorage.getItem("nd_campaign_id") || ""; } catch (e) { /* default campaign */ }
     try {
-      const r = await fetch("/api/campaign-room" + (cid ? "/" + cid : "") + "/items", { method: "POST", credentials: "same-origin", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ kind: t.kind, ref: t.ref }) });
+      const post = (c) => fetch(itemsUrl(c), { method: "POST", credentials: "same-origin", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ kind: t.kind, ref: t.ref }) });
+      let r = await post(cid);
+      if (r.status === 404 && cid) {   // the remembered campaign is gone: forget it and use the world's first one
+        try { localStorage.removeItem(key); localStorage.removeItem("nd_campaign_id"); } catch (e) { /* ok */ }
+        cid = ""; r = await post("");
+      }
       const d = await r.json().catch(() => ({}));
       const room = { label: "Open the room", run: () => { window.location.href = "/campaign" + (cid ? "?c=" + cid : ""); } };
       if (r.ok) {

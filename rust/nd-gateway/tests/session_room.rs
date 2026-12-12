@@ -1,4 +1,5 @@
 //! The Session Room: the GM pins things for a session, arranges them, copies them to another session; nobody else can; the page opens.
+mod common;
 use axum::body::{to_bytes, Body};
 use axum::http::{header, Request, StatusCode};
 use serde_json::{json, Value};
@@ -478,4 +479,57 @@ async fn the_gm_prepares_the_campaign_room() {
     assert_eq!(ids.len(), 2);
     let (_, room, _) = call(&app, "POST", "/api/campaign-room/bulk-delete", &gm, json!({"ids": ids})).await;
     assert!(!room["items"].as_array().unwrap().iter().any(|i| i["section"] == "NPCs"), "{room}");
+}
+
+// ---- small rig for the focused tests below -------------------------------------------------------------------------------------------------
+
+async fn gm_call(t: &common::TestApp, method: &str, path: &str, body: Option<Value>) -> (u16, Value) {
+    let (status, _, text) = common::send(&t.app, method, path, &t.gm, body, &[]).await;
+    (status.as_u16(), serde_json::from_str(&text).unwrap_or(Value::String(text)))
+}
+
+fn db_of(t: &common::TestApp) -> rusqlite::Connection {
+    rusqlite::Connection::open(&t.cfg.db_path).unwrap()
+}
+
+fn add_entity(t: &common::TestApp, id: i64, kind: &str, name: &str) {
+    db_of(t)
+        .execute(
+            "INSERT INTO entities (id, world_id, kind, name, summary, body, tags, visible_to_players, created_at, updated_at) VALUES (?1, 1, ?2, ?3, '', '', '', 1, '2026-12-02 10:00:00', '2026-12-02 10:00:00')",
+            rusqlite::params![id, kind, name],
+        )
+        .unwrap();
+}
+
+async fn pin_entity(t: &common::TestApp, cid: i64, id: i64) -> i64 {
+    let (st, v) = gm_call(t, "POST", &format!("/api/campaign-room/{cid}/items"), Some(json!({"kind": "entity", "ref": id.to_string()}))).await;
+    assert_eq!(st, 200, "{v}");
+    v["added"].as_i64().unwrap()
+}
+
+async fn first_campaign(t: &common::TestApp) -> i64 {
+    let (_, v) = gm_call(t, "GET", "/api/campaign-room", None).await;
+    v["campaign"]["id"].as_i64().unwrap()
+}
+
+#[tokio::test]
+async fn another_worlds_campaign_is_not_found_and_no_id_means_the_first_campaign() {
+    let t = common::start("room-stale.db").await;
+    let first = first_campaign(&t).await;
+    // a campaign of another world (or one deleted on another device) answers 404, never somebody else's room
+    db_of(&t).execute("INSERT INTO worlds (id, name, slug) VALUES (2, 'Other', 'other')", []).ok();
+    db_of(&t).execute("INSERT INTO campaigns (id, world_id, name, layout, created_at) VALUES (900, 2, 'Foreign', 'board', 1)", []).ok();
+    for id in [999_999, 900] {
+        let (st, _) = gm_call(&t, "GET", &format!("/api/campaign-room/{id}"), None).await;
+        assert_eq!(st, 404, "campaign {id}");
+    }
+    let (st, v) = gm_call(&t, "GET", "/api/campaign-room", None).await;
+    assert_eq!(st, 200);
+    assert_eq!(v["campaign"]["id"].as_i64().unwrap(), first);
+    assert_eq!(v["world"].as_str().unwrap().is_empty(), false, "the room names its world so the page can remember the campaign per world");
+    // pinning without an id lands in the first campaign (what the pin script falls back to)
+    add_entity(&t, 801, "npc", "Mara");
+    let (st, v) = gm_call(&t, "POST", "/api/campaign-room/items", Some(json!({"kind": "entity", "ref": "801"}))).await;
+    assert_eq!(st, 200, "{v}");
+    assert_eq!(v["campaign"]["id"].as_i64().unwrap(), first);
 }
