@@ -258,7 +258,7 @@ Status: DONE 87e15f52
 **Depends on:** none.
 
 ### CR-10 Browser state: no bare localStorage, collapse state per campaign (S)
-Status: TODO
+Status: DONE c90b7467
 
 **Problem/evidence:** B11.
 
