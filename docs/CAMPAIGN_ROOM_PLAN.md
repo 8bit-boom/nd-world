@@ -469,7 +469,7 @@ Status: DONE 5294c742
 **Depends on:** CR-18 for the UI part (the API part stands alone).
 
 ### CR-22 A finished summary is announced in a background tab (S)
-Status: TODO
+Status: DONE c9da6ee3
 
 **Problem/evidence:** §1.2 last bullet. A real push with the browser closed needs a push server (OWNER DECISION OD-5); this item only covers the open-but-hidden page.
 
