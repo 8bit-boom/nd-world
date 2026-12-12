@@ -316,3 +316,15 @@ saving saves nothing; deleting a campaign stops its summary and removes its rows
 reaches none of the summary/room surfaces; map and Map Maker lookups are read once per request; the room script uses its storage wrapper and remembers folded sections per campaign; the Markdown export escapes titles.
 Tests: targeted Rust (`--test session_room`, `--test campaign_summary`, `--lib session_room::` / `campaign_summary::` / `world_workbench::agent::`, the four `world_workbench*` / `workbench_job_sweep` tests) and `node --test rust/nd-gateway/tests/*.js`, all passing.
 Not verified: nothing was run against a real Unsloth Studio, a real model, a browser or a phone; the mock Studio stands in for the model and the JS changes are covered only by Node tests of their pure parts.
+
+## Campaign Room plan, pass 2 (Campaign Summary)
+
+Pass 2 of `docs/CAMPAIGN_ROOM_PLAN.md` (CR-12 to CR-20, docs in CR-30) is done: the summary reads pins in the page's order and packs them per section so a change in one section leaves earlier chunks unchanged (CR-12);
+chunks are capped at 16,384 tokens and notes are sized to their chunk (CR-14); saved notes are kept after a run and keyed by text, model, prompt version and choices, so a re-run asks the model only for what changed, and
+the notes a run did not use are deleted (CR-13); prompts list the names to keep and merges may not drop one (CR-15); names in the final text that the pinned text never mentions are flagged in a "Check these names" line,
+on the run and in the box (CR-16); bold names of pinned things become links to their pages (CR-17); `GET /api/campaign-room/<cid>/summary/estimate` shows parts, reuse, a rough time, the biggest pins and what changed since
+the last summary, and the dialog shows it (CR-18); a running job reports `eta` (CR-19); `exclude` leaves chosen pins out and a room that needs more than 150 parts is shortened (12,000 / 6,000 / 3,000 characters per
+document) instead of losing its tail, refused with a plain 400 only if even that does not fit (CR-20). New run columns (`model`, `reused_merges`, `unsupported`, `unsupported_json`, `pin_ids_json`, `computed_secs`,
+`computed_steps`, `exclude_json`) are added idempotently. Two older assertions changed on purpose (a new run reuses saved notes; a finished run keeps its notes). Details and API: `docs/CAMPAIGN_ROOM.md`.
+Tests: targeted Rust (`--lib campaign_summary::`, `--test campaign_summary`, 29 integration tests) and `node --test rust/nd-gateway/tests/*.js` (225), all passing.
+Not verified: nothing was run against a real Unsloth Studio, a real model (the 16,384-token cap, the note sizes, the prompts and the time estimates are untested guesses), a browser or a phone; the mock Studio stands in for the model and the JS changes are covered only by Node tests of their pure parts.
