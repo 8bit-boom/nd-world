@@ -656,7 +656,7 @@ Status: TODO
 **Depends on:** CR-23, CR-25 (skip the corresponding checkbox if either is not done).
 
 ### CR-30 Docs and status (S)
-Status: TODO
+Status: DONE cf44a833 (pass 1 items only; run again at the end of passes 2 and 3)
 
 **Change:** update `docs/CAMPAIGN_ROOM.md` (every route, limit and behaviour changed above; the Summary API section with `estimate`, `kind`, `exclude`, `eta`, `unsupported`), `docs/FORK_STATUS.md` (one new paragraph at the end: what was done, the tests, "not verified against a real model / phone"), and `docs/API_REFERENCE.md` if it lists the campaign-room routes (grep). Mark this plan's items DONE/SKIPPED (the executor does this per item anyway; here check that nothing is left TODO without a reason).
 
