@@ -156,6 +156,27 @@
   // "3 of 12" when something is filtered, else "12".
   function filterCount(shown, total, active) { return active ? shown + ' of ' + total : String(total); }
 
+  // The arrangement after a card is moved one place with the keyboard: up (-1) or down (1) inside its section, or (`acrossSections`) to the end of the
+  // previous / next section. Returns [{id, section}] for the whole room, or null when nothing would change (first card up, last card down, no such section).
+  function moveByStep(items, id, dir, acrossSections) {
+    const groups = groupBySection(items);
+    const gi = groups.findIndex((g) => g.items.some((i) => i.id === id));
+    if (gi < 0 || (dir !== -1 && dir !== 1)) return null;
+    const g = groups[gi], idx = g.items.findIndex((i) => i.id === id);
+    let next;
+    if (acrossSections) {
+      const target = groups[gi + dir];
+      if (!target) return null;
+      next = moveItem(items, id, target.name, null);
+    } else {
+      const to = idx + dir;
+      if (to < 0 || to >= g.items.length) return null;
+      next = moveItem(items, id, g.name, dir < 0 ? g.items[to].id : (g.items[to + 1] ? g.items[to + 1].id : null));
+    }
+    const same = next.length === items.length && next.every((n, k) => n.id === items[k].id && (n.section || UNSORTED) === (items[k].section || UNSORTED));
+    return same ? null : next;
+  }
+
   // ---- undo ----
   // What is needed to put pins back in their places: kind, thing, section, label, note and sort, in the order they had.
   function undoRecords(items, ids) {
@@ -185,7 +206,7 @@
     return out.join(' · ');
   }
 
-  const core = { undoRecords, previousOrder, undoOrder, prepProgress, tonightSummary, hasRelated, RELATED_KINDS, normalizeText, kindChips, filterItems, filterActive, filterCount, KIND_LABELS, campaignKey, pickCampaign, collapseKey, groupBySection, moveItem, drawnOrder, step, reorderSections, sortSection, moveMany, sessionAction, cardMenuItems, menuKey, menuPlace, TOUCH_QUERY, MAX_VIEWER_TABS };
+  const core = { moveByStep, undoRecords, previousOrder, undoOrder, prepProgress, tonightSummary, hasRelated, RELATED_KINDS, normalizeText, kindChips, filterItems, filterActive, filterCount, KIND_LABELS, campaignKey, pickCampaign, collapseKey, groupBySection, moveItem, drawnOrder, step, reorderSections, sortSection, moveMany, sessionAction, cardMenuItems, menuKey, menuPlace, TOUCH_QUERY, MAX_VIEWER_TABS };
   if (typeof module !== 'undefined' && module.exports) module.exports = core;
   root.sessionRoomCore = core;
   if (typeof document === 'undefined') return;
@@ -328,6 +349,7 @@
     try { await removePins(gone, gone.length + ' gone pins removed.'); } catch (e) { /* said */ }
   }
 
+  let secSeq = 0;
   function drawSection(g, numbered) {
     const sec = el('section', 'sr-sec'); sec.dataset.section = g.name;
     const collapsedKey = collapseKey(CID, g.name);
@@ -340,8 +362,12 @@
     grip.addEventListener('dragstart', (e) => { dragSec = g.name; e.dataTransfer.effectAllowed = 'move'; try { e.dataTransfer.setData('text/plain', 'section'); } catch (x) { /* ok */ } });
     grip.addEventListener('dragend', () => { dragSec = null; document.querySelectorAll('.sr-sec-over').forEach((s) => s.classList.remove('sr-sec-over')); });
     h.append(grip, el('span', '', g.name || 'Pinned'), el('span', 'sr-count', String(g.items.length)));
+    const shownName = g.name || 'Pinned';
+    const cardsId = 'sr-cards-' + (++secSeq);
     const collapse = el('button', 'sr-btn sr-collapse', sec.classList.contains('sr-collapsed') ? '▸' : '▾');
     collapse.type = 'button'; collapse.title = sec.classList.contains('sr-collapsed') ? 'Expand section' : 'Collapse section';
+    collapse.setAttribute('aria-expanded', String(!sec.classList.contains('sr-collapsed'))); collapse.setAttribute('aria-controls', cardsId);
+    collapse.setAttribute('aria-label', 'Section ' + shownName);
     collapse.addEventListener('click', () => {
       const on = !sec.classList.contains('sr-collapsed');
       sec.classList.toggle('sr-collapsed', on);
@@ -352,15 +378,15 @@
       if (!on) fill();
     });
     h.appendChild(collapse);
-    const rename = el('button', 'sr-btn', '✏'); rename.type = 'button'; rename.title = 'Rename this section'; rename.style.cssText = 'padding:0 .35rem;font-size:.7rem';
+    const rename = el('button', 'sr-btn', '✏'); rename.type = 'button'; rename.title = 'Rename this section'; rename.setAttribute('aria-label', 'Rename section ' + shownName); rename.style.cssText = 'padding:0 .35rem;font-size:.7rem';
     rename.addEventListener('click', () => editSection(g));
     h.appendChild(rename);
     if (g.items.length > 1) {
-      const az = el('button', 'sr-btn', 'A–Z'); az.type = 'button'; az.title = 'Sort this section by name'; az.style.cssText = 'padding:0 .35rem;font-size:.7rem';
+      const az = el('button', 'sr-btn', 'A–Z'); az.type = 'button'; az.title = 'Sort this section by name'; az.setAttribute('aria-label', 'Sort section ' + shownName + ' by name'); az.style.cssText = 'padding:0 .35rem;font-size:.7rem';
       az.addEventListener('click', () => arrange(sortSection(room.items, g.name), 'Sorted.').catch(() => {}));
       h.appendChild(az);
     }
-    const cards = el('div', 'sr-cards');
+    const cards = el('div', 'sr-cards'); cards.id = cardsId;
     // a folded section does not build its cards until it is opened (cheap for a big room)
     const fill = () => { if (!cards.childElementCount) g.items.forEach((it) => cards.appendChild(drawCard(it, numbered.indexOf(it.id) + 1))); };
     if (!sec.classList.contains('sr-collapsed')) fill();
@@ -414,7 +440,18 @@
     if (picked.has(it.id)) c.classList.add('sr-picked');
     c.addEventListener('click', () => { if (selecting) togglePick(it.id); else open(it.id); });
     // only keys pressed on the card itself: Enter on one of its buttons is that button's, not "open the card"
-    c.addEventListener('keydown', (e) => { if (e.target !== c) return; if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); if (selecting) togglePick(it.id); else open(it.id); } if (e.key === 'Delete') remove(it); });
+    c.addEventListener('keydown', (e) => {
+      if (e.target !== c) return;
+      // Alt+Up / Alt+Down move the card one place; with Shift to the end of the previous / next section (only when a card has focus)
+      if (e.altKey && !e.ctrlKey && !e.metaKey && (e.key === 'ArrowUp' || e.key === 'ArrowDown')) {
+        e.preventDefault();
+        if (filterOn()) { say('Moving cards with the keyboard is off while the room is filtered.'); return; }
+        const order = moveByStep(room.items, it.id, e.key === 'ArrowUp' ? -1 : 1, e.shiftKey);
+        if (!order) { say(e.shiftKey ? 'There is no section that way.' : 'It is already ' + (e.key === 'ArrowUp' ? 'first' : 'last') + ' in its section.'); return; }
+        arrange(order, 'Moved “' + it.title + '”.').then(() => { const n = document.querySelector('.sr-card[data-id="' + it.id + '"]'); if (n) n.focus(); }).catch(() => {});
+        return;
+      }
+      if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); if (selecting) togglePick(it.id); else open(it.id); } if (e.key === 'Delete') remove(it); });
     c.addEventListener('dragstart', (e) => { dragId = it.id; c.classList.add('sr-dragging'); e.dataTransfer.effectAllowed = 'move'; try { e.dataTransfer.setData('text/plain', String(it.id)); } catch (x) { /* ok */ } });
     c.addEventListener('dragend', () => { dragId = null; c.classList.remove('sr-dragging'); document.querySelectorAll('.sr-over').forEach((s) => s.classList.remove('sr-over')); });
     return c;

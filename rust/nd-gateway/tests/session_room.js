@@ -205,3 +205,22 @@ test('undo records keep what is needed to put pins back in place', () => {
   assert.deepEqual(core.undoOrder(prev, items.filter((i) => i.id !== 2)), [{ id: 1, section: 'NPCs' }, { id: 3, section: 'Maps' }], 'a pin that is gone drops out');
   assert.deepEqual(core.undoOrder(prev, items.concat([{ id: 9, section: 'x' }])), prev, 'a new pin is not in the old arrangement (the server will answer 409)');
 });
+
+test('Alt+arrows move a card one place, and across sections with Shift', () => {
+  const r = [it(1, 'NPCs'), it(2, 'NPCs'), it(3, 'NPCs'), it(4, 'Maps'), it(5, 'Maps')];
+  const ids = (o) => o && o.map((x) => x.id);
+  assert.equal(core.moveByStep(r, 1, -1, false), null, 'the first card up changes nothing');
+  assert.equal(core.moveByStep(r, 3, 1, false), null, 'the last card of a section down changes nothing');
+  assert.deepEqual(ids(core.moveByStep(r, 2, -1, false)), [2, 1, 3, 4, 5]);
+  assert.deepEqual(ids(core.moveByStep(r, 2, 1, false)), [1, 3, 2, 4, 5]);
+  assert.deepEqual(ids(core.moveByStep(r, 4, 1, false)), [1, 2, 3, 5, 4]);
+  // Shift: to the end of the next / previous section
+  const down = core.moveByStep(r, 3, 1, true);
+  assert.deepEqual(down, [it(1, 'NPCs'), it(2, 'NPCs'), it(4, 'Maps'), it(5, 'Maps'), it(3, 'Maps')], 'the last card moves to the next section\'s end');
+  const up = core.moveByStep(r, 4, -1, true);
+  assert.deepEqual(up, [it(1, 'NPCs'), it(2, 'NPCs'), it(3, 'NPCs'), it(4, 'NPCs'), it(5, 'Maps')], 'to the previous section\'s end');
+  assert.equal(core.moveByStep(r, 1, -1, true), null, 'no section before the first');
+  assert.equal(core.moveByStep(r, 5, 1, true), null, 'no section after the last');
+  assert.equal(core.moveByStep(r, 99, 1, false), null, 'an unknown card');
+  assert.equal(core.moveByStep(r, 1, 0, false), null);
+});

@@ -16,7 +16,7 @@ draggable there, so a tap can never start a drag (Edit has the section field); i
 
 **Quick access:** `/` or `Ctrl+K` focuses the add box (the kind filter can narrow to NPCs, Locations, Organizations, Creatures, Items ...);
 click a card to open it in the viewer beside the board (up to 16 tabs); `Alt+1` ... `Alt+9` open the first nine; `Esc` hides the viewer;
-**Prepare / Run** switches layouts; sections collapse (browser-only state). The header links to the latest session.
+**Prepare / Run** switches layouts; sections collapse (browser-only state). The header links to the latest session. **On a focused card:** `Alt+↑` / `Alt+↓` move it one place inside its section, `Alt+Shift+↑` / `Alt+Shift+↓` to the end of the previous / next section (focus stays on the card; off while the room is filtered; the browser's Alt+Arrow history keys are only used when no card has focus). The section buttons announce folded/unfolded (`aria-expanded`) and ✏ / A–Z have names for screen readers.
 
 **Several campaigns:** a world can keep up to 30 campaigns, each with its own pins and its own **layout**, saved with the campaign. The switcher and the ⋯ menu
 create, rename, duplicate (notes are copied as new notes) and delete them (a world keeps at least one; deleting removes the pins, not the things).
