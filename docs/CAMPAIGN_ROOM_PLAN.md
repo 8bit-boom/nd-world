@@ -353,7 +353,7 @@ Status: DONE 19b348b8
 **Depends on:** none. Do it before CR-13's tests are finalised, or re-run CR-13's tests after it.
 
 ### CR-15 Prompt hardening for small models: names to keep, no dropped names in merges (S)
-Status: TODO
+Status: DONE 2016ac12
 
 **Problem/evidence:** small models drop names when compressing; the final index lists only titles (`campaign_summary.rs:826-835`); merges say "keep every name" but give no list.
 
