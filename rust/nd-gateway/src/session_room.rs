@@ -11,6 +11,7 @@
 //! * `POST /api/session-room/<sid>/order`           `{order: [{id, section}]}` the whole arrangement, after a drag
 //! * `POST /api/session-room/<sid>/copy-from`       `{from}` pin what another session of this world had pinned (what is already here is skipped)
 //! * `GET  /api/campaign-room/<cid>/items/<iid>/related`   what a pin is connected to (relations, parties, quests), each with `pinned_item_id` when already pinned
+//! * `POST /api/campaign-room/<cid>/items/restore`   `{items: [{kind, ref, section, label, note, sort}]}` put removed pins back in their old places (undo)
 //! * `GET  /api/campaign-room/<cid>/tonight`   tonight's session: prep, featured entities, open quests, play log
 //! * `POST /api/campaign-room/<cid>/log`       `{text, at?}` append a timestamped line to the play-log note of tonight's session
 //! * `GET  /api/session-room/search?q=&kind=`       what can be pinned, found by name
@@ -57,6 +58,7 @@ enum Route {
     Related(i64, i64),
     Tonight(i64),
     Log(i64),
+    Restore(i64),
     Export(i64),
     Search,
     Campaigns,
@@ -96,6 +98,7 @@ fn parse_route(method: &Method, path: &str) -> Option<Route> {
     match (method.as_str(), parts.as_slice()) {
         ("GET", [sid]) => Some(Route::Room(num(sid)?)),
         ("POST", [sid, "items"]) => Some(Route::Add(num(sid)?)),
+        ("POST", [sid, "items", "restore"]) => Some(Route::Restore(num(sid)?)),
         ("POST", [sid, "items", iid]) => Some(Route::Update(num(sid)?, num(iid)?)),
         ("POST", [sid, "items", iid, "delete"]) => Some(Route::Delete(num(sid)?, num(iid)?)),
         ("POST", [sid, "order"]) => Some(Route::Order(num(sid)?)),
@@ -883,6 +886,7 @@ fn blocking(
         Route::Related(0, i) => Route::Related(dflt, i),
         Route::Tonight(0) => Route::Tonight(dflt),
         Route::Log(0) => Route::Log(dflt),
+        Route::Restore(0) => Route::Restore(dflt),
         Route::Export(0) => Route::Export(dflt),
         other => other,
     };
@@ -1206,6 +1210,54 @@ fn blocking(
                 return detail(StatusCode::NOT_FOUND, "No such item");
             };
             reply(StatusCode::OK, &json!({"ok": true, "item_id": iid, "related": related_to(&db, wid, sid, &kind, &reference)}))
+        }
+        Route::Restore(sid) => {
+            if campaign_row(&db, wid, sid).is_none() {
+                return not_found();
+            }
+            let Some(Value::Array(records)) = input.get("items") else { return detail(StatusCode::BAD_REQUEST, "items must be a list") };
+            let restored = in_tx(&db, || {
+                let mut count: i64 = db.query_row("SELECT COUNT(*) FROM session_room_items WHERE game_session_id = ?1", [sid], |r| r.get(0)).unwrap_or(0);
+                let mut restored = 0;
+                for (k, rec) in records.iter().take(MAX_ITEMS as usize).enumerate() {
+                    if count >= MAX_ITEMS {
+                        break;
+                    }
+                    let kind = rec.get("kind").and_then(Value::as_str).unwrap_or("");
+                    if !KINDS.contains(&kind) {
+                        continue;
+                    }
+                    let given = rec.get("ref").and_then(Value::as_str).unwrap_or("").trim().to_string();
+                    // the same checks as pinning: a thing must exist in this world, a link must be a page of this site, a note is always a new note
+                    let reference = match kind {
+                        "note" => format!("n{}", now_secs() * 1000 + (k as i64 % 1000)),
+                        "link" if link_ok(&given) => given,
+                        "link" => continue,
+                        _ if exists(&db, cfg, wid, kind, &given) => given,
+                        _ => continue,
+                    };
+                    if kind != "note" && db.query_row("SELECT 1 FROM session_room_items WHERE game_session_id = ?1 AND kind = ?2 AND ref = ?3", params![sid, kind, reference], |_| Ok(())).is_ok() {
+                        continue;
+                    }
+                    let mut section = clean_section(rec.get("section").and_then(Value::as_str).unwrap_or(""));
+                    if section.is_empty() {
+                        section = default_section(&db, wid, kind, &reference);
+                    }
+                    let label = clean(rec.get("label").and_then(Value::as_str).unwrap_or(""), 120);
+                    // a note may have been a long play-log note: keep what it held
+                    let note = clean(rec.get("note").and_then(Value::as_str).unwrap_or(""), if kind == "note" { LOG_NOTE_MAX } else { 4000 });
+                    let sort = rec.get("sort").and_then(Value::as_i64).filter(|s| (0..1_000_000_000).contains(s)).unwrap_or_else(|| next_sort(&db, sid));
+                    db.execute("INSERT INTO session_room_items (world_id, game_session_id, kind, ref, section, label, note, sort, created_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+                        params![wid, sid, kind, reference, section, label, note, sort, now_secs()]).map_err(|e| e.to_string())?;
+                    restored += 1;
+                    count += 1;
+                }
+                Ok(restored)
+            });
+            let Ok(restored) = restored else { return detail(StatusCode::INTERNAL_SERVER_ERROR, "Could not save") };
+            let mut v = room_json(&db, cfg, wid, sid).unwrap_or(Value::Null);
+            v["restored"] = json!(restored);
+            reply(StatusCode::OK, &v)
         }
         Route::Tonight(sid) => {
             let Some(campaign) = campaign_row(&db, wid, sid) else { return not_found() };

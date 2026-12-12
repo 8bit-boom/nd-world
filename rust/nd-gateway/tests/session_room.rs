@@ -857,3 +857,52 @@ async fn the_campaigns_table_gets_its_session_column_once() {
     assert_eq!(st, 200, "{v}");
     assert!(v["campaign"]["session_id"].is_null());
 }
+
+#[tokio::test]
+async fn removed_pins_come_back_in_their_places() {
+    let t = common::start("room-restore.db").await;
+    let cid = first_campaign(&t).await;
+    for (id, name) in [(861, "Aaa"), (862, "Bbb"), (863, "Ccc")] {
+        add_entity(&t, id, "npc", name);
+    }
+    let a = pin_entity(&t, cid, 861).await;
+    pin_entity(&t, cid, 862).await;
+    let c = pin_entity(&t, cid, 863).await;
+    let (st, v) = gm_call(&t, "POST", &format!("/api/campaign-room/{cid}/items"), Some(json!({"kind": "note", "label": "Remember", "note": "the safe word is plum", "section": "NPCs"}))).await;
+    assert_eq!(st, 200, "{v}");
+    let note = v["added"].as_i64().unwrap();
+    let (_, room) = gm_call(&t, "GET", &format!("/api/campaign-room/{cid}"), None).await;
+    assert_eq!(titles(&room), ["Aaa", "Bbb", "Ccc", "Remember"]);
+    // what the page keeps before removing: kind, ref, section, label, note and sort
+    let records: Vec<Value> = room["items"].as_array().unwrap().iter().filter(|i| [a, c, note].contains(&i["id"].as_i64().unwrap()))
+        .map(|i| json!({"kind": i["kind"], "ref": i["ref"], "section": i["section"], "label": i["label"], "note": i["note"], "sort": i["sort"]})).collect();
+    assert_eq!(records.len(), 3);
+    let (st, v) = gm_call(&t, "POST", &format!("/api/campaign-room/{cid}/bulk-delete"), Some(json!({"ids": [a, c, note]}))).await;
+    assert_eq!(st, 200, "{v}");
+    assert_eq!(titles(&v), ["Bbb"]);
+    // a thing of another world and a thing that does not exist are skipped, as is a repeat of what is pinned
+    db_of(&t).execute("INSERT INTO worlds (id, name, slug) VALUES (2, 'Other', 'other')", []).ok();
+    db_of(&t).execute("INSERT INTO entities (id, world_id, kind, name, summary, body, tags, visible_to_players, created_at, updated_at) VALUES (995, 2, 'npc', 'Foreign', '', '', '', 1, '2026-12-02 10:00:00', '2026-12-02 10:00:00')", []).unwrap();
+    let mut body = records.clone();
+    body.push(json!({"kind": "entity", "ref": "995", "section": "NPCs", "label": "", "note": "", "sort": 1}));
+    body.push(json!({"kind": "entity", "ref": "424242", "section": "NPCs", "label": "", "note": "", "sort": 1}));
+    body.push(json!({"kind": "link", "ref": "//evil.example", "section": "Links", "label": "x", "note": "", "sort": 1}));
+    body.push(json!({"kind": "nonsense", "ref": "1"}));
+    let bbb = room["items"].as_array().unwrap().iter().find(|i| i["title"] == "Bbb").unwrap().clone();
+    body.push(json!({"kind": "entity", "ref": "862", "section": bbb["section"], "label": "", "note": "", "sort": 99}));
+    let (st, v) = gm_call(&t, "POST", &format!("/api/campaign-room/{cid}/items/restore"), Some(json!({"items": body}))).await;
+    assert_eq!(st, 200, "{v}");
+    assert_eq!(v["restored"], 3, "{v}");
+    assert_eq!(titles(&v), ["Aaa", "Bbb", "Ccc", "Remember"], "back in their old places");
+    let remembered = v["items"].as_array().unwrap().iter().find(|i| i["title"] == "Remember").unwrap();
+    assert_eq!(remembered["note"], "the safe word is plum");
+    assert_eq!(remembered["section"], "NPCs");
+    assert_ne!(remembered["id"].as_i64().unwrap(), note, "a note comes back as a new note");
+    let (st, _) = gm_call(&t, "POST", &format!("/api/campaign-room/{cid}/items/restore"), Some(json!({"items": "no"}))).await;
+    assert_eq!(st, 400);
+    let (st, _) = gm_call(&t, "POST", "/api/campaign-room/999999/items/restore", Some(json!({"items": []}))).await;
+    assert_eq!(st, 404);
+    let player = player_cookie(&t).await;
+    let (st, _, _) = common::send(&t.app, "POST", &format!("/api/campaign-room/{cid}/items/restore"), &player, Some(json!({"items": []})), &[]).await;
+    assert_eq!(st.as_u16(), 403);
+}

@@ -156,6 +156,18 @@
   // "3 of 12" when something is filtered, else "12".
   function filterCount(shown, total, active) { return active ? shown + ' of ' + total : String(total); }
 
+  // ---- undo ----
+  // What is needed to put pins back in their places: kind, thing, section, label, note and sort, in the order they had.
+  function undoRecords(items, ids) {
+    const want = new Set(ids);
+    return (items || []).filter((i) => want.has(i.id)).sort((a, b) => (a.sort - b.sort) || (a.id - b.id))
+      .map((i) => ({ kind: i.kind, ref: i.ref, section: i.section, label: i.label, note: i.note, sort: i.sort }));
+  }
+  // The whole arrangement as it is now, to be sent back by Undo.
+  function previousOrder(items) { return (items || []).map((i) => ({ id: i.id, section: i.section })); }
+  // The earlier arrangement limited to pins that are still in the room (a pin added meanwhile makes the server answer 409: nothing is undone then).
+  function undoOrder(prev, items) { const here = new Set((items || []).map((i) => i.id)); return (prev || []).filter((p) => here.has(p.id)); }
+
   // ---- tonight's session strip ----
   function prepProgress(prep) {
     const list = Array.isArray(prep) ? prep : [];
@@ -173,7 +185,7 @@
     return out.join(' · ');
   }
 
-  const core = { prepProgress, tonightSummary, hasRelated, RELATED_KINDS, normalizeText, kindChips, filterItems, filterActive, filterCount, KIND_LABELS, campaignKey, pickCampaign, collapseKey, groupBySection, moveItem, drawnOrder, step, reorderSections, sortSection, moveMany, sessionAction, cardMenuItems, menuKey, menuPlace, TOUCH_QUERY, MAX_VIEWER_TABS };
+  const core = { undoRecords, previousOrder, undoOrder, prepProgress, tonightSummary, hasRelated, RELATED_KINDS, normalizeText, kindChips, filterItems, filterActive, filterCount, KIND_LABELS, campaignKey, pickCampaign, collapseKey, groupBySection, moveItem, drawnOrder, step, reorderSections, sortSection, moveMany, sessionAction, cardMenuItems, menuKey, menuPlace, TOUCH_QUERY, MAX_VIEWER_TABS };
   if (typeof module !== 'undefined' && module.exports) module.exports = core;
   root.sessionRoomCore = core;
   if (typeof document === 'undefined') return;
@@ -191,7 +203,7 @@
   const WORLD = (document.body && document.body.dataset && document.body.dataset.worldSlug) || '';
   const CKEY = campaignKey(WORLD);
   let CID = pickCampaign(qs.get('c'), store.get(CKEY) || store.get('nd_campaign_id'));     // 0 = the world's first campaign
-  let room = null, tabs = [], active = null, dockOn = true, undo = null;
+  let room = null, tabs = [], active = null, dockOn = true;
   let runMode = store.get('nd_session_room_mode') === 'run';
   let searchKind = '';
   // The filter row (per viewer, per campaign, kept in sessionStorage for the tab only; a convenience, never state that matters)
@@ -313,7 +325,7 @@
     if (!gone.length) return;
     if (!confirm('Take ' + gone.length + ' gone pin' + (gone.length === 1 ? '' : 's') + ' (things that no longer exist) out of the room?')) return;
     filt.gone = false; saveFilter();
-    try { await change(() => api('POST', base() + '/bulk-delete', { ids: gone.map((i) => i.id) }), gone.length + ' gone pins removed.'); } catch (e) { /* said */ }
+    try { await removePins(gone, gone.length + ' gone pins removed.'); } catch (e) { /* said */ }
   }
 
   function drawSection(g, numbered) {
@@ -345,7 +357,7 @@
     h.appendChild(rename);
     if (g.items.length > 1) {
       const az = el('button', 'sr-btn', 'A–Z'); az.type = 'button'; az.title = 'Sort this section by name'; az.style.cssText = 'padding:0 .35rem;font-size:.7rem';
-      az.addEventListener('click', () => change(() => api('POST', base() + '/order', { order: sortSection(room.items, g.name) }), 'Sorted.').catch(() => {}));
+      az.addEventListener('click', () => arrange(sortSection(room.items, g.name), 'Sorted.').catch(() => {}));
       h.appendChild(az);
     }
     const cards = el('div', 'sr-cards');
@@ -359,7 +371,7 @@
       if (dragSec != null) {
         e.preventDefault(); sec.classList.remove('sr-sec-over');
         const name = dragSec; dragSec = null;
-        if (name !== g.name) change(() => api('POST', base() + '/order', { order: reorderSections(room.items, name, g.name) })).catch(() => {});
+        if (name !== g.name) arrange(reorderSections(room.items, name, g.name), 'Section moved.').catch(() => {});
         return;
       }
       if (dragId == null) return;
@@ -375,7 +387,7 @@
   async function dropOn(section, beforeId) {
     const id = dragId; dragId = null;
     const order = moveItem(room.items, id, section, beforeId);
-    try { await change(() => api('POST', base() + '/order', { order })); } catch (e) { /* said */ }
+    try { await arrange(order, 'Moved.'); } catch (e) { /* said */ }
   }
 
   function drawCard(it, n) {
@@ -548,9 +560,9 @@
     const all = el('button', 'sr-btn', 'All'); all.type = 'button'; all.onclick = () => { visibleItems().forEach((i) => picked.add(i.id)); draw(); drawSelBar(); };
     const sec = document.createElement('input'); sec.setAttribute('list', 'sr-seclist'); sec.placeholder = 'Move to section…'; sec.maxLength = 60;
     const mv = el('button', 'sr-btn', 'Move'); mv.type = 'button';
-    mv.onclick = async () => { if (!picked.size) return; try { await change(() => api('POST', base() + '/order', { order: moveMany(room.items, Array.from(picked), sec.value.trim()) }), 'Moved.'); picked.clear(); drawSelBar(); } catch (e) { /* said */ } };
+    mv.onclick = async () => { if (!picked.size) return; try { await arrange(moveMany(room.items, Array.from(picked), sec.value.trim()), 'Moved.'); picked.clear(); drawSelBar(); } catch (e) { /* said */ } };
     const del = el('button', 'sr-btn', 'Remove'); del.type = 'button';
-    del.onclick = async () => { if (!picked.size) return; const ids = Array.from(picked); if (!confirm('Take ' + ids.length + ' pin' + (ids.length === 1 ? '' : 's') + ' out of the room?')) return; try { await change(() => api('POST', base() + '/bulk-delete', { ids }), ids.length + ' removed.'); picked.clear(); drawSelBar(); } catch (e) { /* said */ } };
+    del.onclick = async () => { if (!picked.size) return; const ids = Array.from(picked); if (!confirm('Take ' + ids.length + ' pin' + (ids.length === 1 ? '' : 's') + ' out of the room?')) return; try { await removePins(room.items.filter((i) => ids.includes(i.id)), ids.length + ' removed.'); picked.clear(); drawSelBar(); } catch (e) { /* said */ } };
     const done = el('button', 'sr-btn', 'Done'); done.type = 'button'; done.onclick = () => setSelecting(false);
     bar.append(all, sec, mv, del, done);
   }
@@ -812,13 +824,39 @@
     const d = await change(() => api('POST', base() + '/items', Object.assign({ section }, payload)), okText);
     return d;
   }
-  async function remove(it) {
-    undo = { kind: it.kind, ref: it.ref, section: it.section, label: it.label, note: it.note };
-    await change(() => api('POST', base() + '/items/' + it.id + '/delete', {}));
-    const s = $('sr-status'); s.textContent = 'Removed “' + it.title + '”. ';
-    const b = el('button', 'sr-btn', 'Undo'); b.type = 'button'; b.addEventListener('click', async () => { if (!undo) return; const u = undo; undo = null; try { await change(() => api('POST', base() + '/items', u), 'Put back.'); } catch (e) { /* said */ } });
-    s.appendChild(b);
+  // Undo lives in the status line for 30 seconds (per page: it is lost on reload). `fn` does the undoing and says what happened.
+  let undoToken = 0, undoTimer = null;
+  function offerUndo(text, fn) {
+    const my = ++undoToken; clearTimeout(undoTimer);
+    const st = $('sr-status'); st.textContent = text + ' ';
+    const b = el('button', 'sr-btn', 'Undo'); b.type = 'button';
+    b.addEventListener('click', async () => { if (my !== undoToken) return; undoToken++; clearTimeout(undoTimer); b.disabled = true; try { await fn(); } catch (e) { /* said */ } });
+    st.appendChild(b);
+    undoTimer = setTimeout(() => { if (my === undoToken) { undoToken++; b.remove(); } }, 30000);
   }
+  // Takes pins out; Undo puts them back where they were (kind, thing, section, label, note and place are kept by the page).
+  async function removePins(list, okText) {
+    const records = undoRecords(room.items, list.map((i) => i.id));
+    await change(() => api('POST', base() + '/bulk-delete', { ids: list.map((i) => i.id) }), okText);
+    offerUndo(okText, async () => {
+      const d = await change(() => api('POST', base() + '/items/restore', { items: records }));
+      say(d.restored === records.length ? 'Put back.' : d.restored + ' of ' + records.length + ' put back (the rest are pinned again already, or gone).');
+    });
+  }
+  // One arrangement change (drag, A–Z, section drag, rename, Move) with an Undo that posts the previous arrangement back.
+  async function arrange(order, okText) {
+    const prev = previousOrder(room.items);
+    const d = await change(() => api('POST', base() + '/order', { order }), okText);
+    offerUndo(okText || 'Rearranged.', async () => {
+      try { take(await api('POST', base() + '/order', { order: undoOrder(prev, room.items) })); say('Undone.'); }
+      catch (e) {
+        if (e.status === 409) { if (e.data && e.data.room) { try { take(e.data.room); } catch (x) { /* next load */ } } say('The room changed; cannot undo.'); }
+        else say('⚠ ' + e.message);
+      }
+    });
+    return d;
+  }
+  async function remove(it) { await removePins([it], 'Removed “' + it.title + '”.'); }
 
   function modal(title, fields, onSave) {
     const back = el('div', 'sr-modal'); const f = el('form');
@@ -887,7 +925,7 @@
   function editSection(g) {
     modal('Rename section', [{ name: 'name', label: 'Section name (empty = “Pinned”)', value: g.name, list: 'sr-seclist', max: 60 }], async (v) => {
       const order = room.items.map((i) => ({ id: i.id, section: i.section === g.name ? v.name.trim() : i.section }));
-      await change(() => api('POST', base() + '/order', { order }), 'Renamed.');
+      await arrange(order, 'Renamed.');
     });
   }
   $('sr-note').addEventListener('click', () => modal('New note', [{ name: 'label', label: 'Title', max: 120 }, { name: 'note', label: 'Note', area: true, max: 4000 }],

@@ -188,3 +188,20 @@ test('the folded Tonight strip says the session, prep progress and log size', ()
   assert.equal(core.tonightSummary(null), 'No session yet');
   assert.equal(core.tonightSummary({ session: { id: 1, num: 2 }, prep: [], log: { lines: [], count: 40 } }), 'Session #2 · 40 log lines', 'the real count, not the 20 lines sent');
 });
+
+test('undo records keep what is needed to put pins back in place', () => {
+  const items = [
+    { id: 1, kind: 'entity', ref: '7', section: 'NPCs', label: '', note: '', sort: 3, title: 'A' },
+    { id: 2, kind: 'note', ref: 'n1', section: 'NPCs', label: 'Plan', note: 'the safe word', sort: 1, title: 'Plan' },
+    { id: 3, kind: 'map', ref: 'cave', section: 'Maps', label: 'x', note: 'n', sort: 2, title: 'Cave' },
+  ];
+  assert.deepEqual(core.undoRecords(items, [1, 2]), [
+    { kind: 'note', ref: 'n1', section: 'NPCs', label: 'Plan', note: 'the safe word', sort: 1 },
+    { kind: 'entity', ref: '7', section: 'NPCs', label: '', note: '', sort: 3 },
+  ], 'in their old order, with only the fields the server needs');
+  assert.deepEqual(core.undoRecords(items, [99]), []);
+  const prev = core.previousOrder(items);
+  assert.deepEqual(prev, [{ id: 1, section: 'NPCs' }, { id: 2, section: 'NPCs' }, { id: 3, section: 'Maps' }]);
+  assert.deepEqual(core.undoOrder(prev, items.filter((i) => i.id !== 2)), [{ id: 1, section: 'NPCs' }, { id: 3, section: 'Maps' }], 'a pin that is gone drops out');
+  assert.deepEqual(core.undoOrder(prev, items.concat([{ id: 9, section: 'x' }])), prev, 'a new pin is not in the old arrangement (the server will answer 409)');
+});
