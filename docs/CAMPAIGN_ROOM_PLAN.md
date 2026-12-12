@@ -488,7 +488,7 @@ Status: TODO
 ### Phase 3: Campaign Room
 
 ### CR-23 Find and filter inside the room; tidy gone pins (M)
-Status: TODO
+Status: DONE 36a90966
 
 **Problem/evidence:** with hundreds of pins the only navigation is scrolling and folding; there is no filter of what is pinned (`session-room.js:170-194`). Gone pins (`missing`) stay until removed one by one.
 
