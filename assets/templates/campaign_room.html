@@ -221,6 +221,12 @@ body.sr-fs-lock { overflow: hidden; }
 #sr-dock.sr-dock-full { position: fixed; inset: 0; z-index: 11000; width: 100vw; height: 100vh; height: 100dvh; min-height: 0; border-radius: 0; border-width: 0; padding-bottom: env(safe-area-inset-bottom); }
 #sr-dock.sr-dock-full .sr-view-nav { padding-top: max(.35rem, env(safe-area-inset-top)); }
 #sr-dock.sr-dock-full .sr-view-nav span { font-weight: 600; font-size: .9rem; }
+.sr-related { display: flex; flex-direction: column; gap: .3rem; max-height: 60vh; overflow: auto; }
+.sr-rel-row { display: flex; align-items: center; gap: .4rem; padding: .3rem 0; border-bottom: 1px solid var(--border); }
+.sr-rel-t { flex: 1; min-width: 0; display: flex; flex-direction: column; font-size: .85rem; overflow-wrap: anywhere; }
+.sr-rel-t small { color: var(--text-dim); font-size: .72rem; }
+.sr-rel-row .sr-btn { display: inline-flex; align-items: center; flex: 0 0 auto; }
+.sr-view-nav .sr-wbtn-rel { flex: 0 0 auto; padding: .2rem .55rem; }
 /* ✨ the campaign summary box */
 .sr-sum { margin: 0 0 .6rem; padding: .55rem .7rem .65rem; background: var(--bg2); border: 1px solid var(--neon); border-radius: 8px; display: flex; flex-direction: column; gap: .35rem; }
 .sr-sum[hidden] { display: none; }

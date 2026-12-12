@@ -507,6 +507,11 @@ async fn pin_entity(t: &common::TestApp, cid: i64, id: i64) -> i64 {
     v["added"].as_i64().unwrap()
 }
 
+async fn player_cookie(t: &common::TestApp) -> String {
+    common::add_user(t, 7, "player@example.test", "player");
+    common::login(t, "player@example.test", "pw-player@example.test").await
+}
+
 async fn first_campaign(t: &common::TestApp) -> i64 {
     let (_, v) = gm_call(t, "GET", "/api/campaign-room", None).await;
     v["campaign"]["id"].as_i64().unwrap()
@@ -643,4 +648,65 @@ async fn the_markdown_export_escapes_titles_and_marks_gone_pins() {
     assert!(text.contains("~~(gone: entity 832)~~ (gone)"), "{text}");
     let disposition = headers.get("content-disposition").unwrap().to_str().unwrap();
     assert!(disposition.contains("campaign-room-"), "{disposition}");
+}
+
+#[tokio::test]
+async fn a_pin_shows_what_is_connected_to_it() {
+    let t = common::start("room-related.db").await;
+    let cid = first_campaign(&t).await;
+    add_entity(&t, 841, "npc", "Mara");
+    add_entity(&t, 842, "organization", "Iron Guild");
+    add_entity(&t, 843, "npc", "Unrelated Stranger");
+    {
+        let db = db_of(&t);
+        db.execute("INSERT INTO entity_relations (world_id, source_id, target_id, relation) VALUES (1, 841, 842, 'member of')", []).unwrap();
+        db.execute("INSERT INTO quests (id, world_id, title, status, summary, body, created_at, updated_at) VALUES (61, 1, 'Find Mara', 'active', 'Somebody must find mara before dawn', '', '2026-12-02 10:00:00', '2026-12-02 10:00:00')", []).unwrap();
+        db.execute("INSERT INTO parties (id, world_id, name, member_entity_ids_json, created_at, updated_at) VALUES (71, 1, 'The Crew', '[841]', '2026-12-02 10:00:00', '2026-12-02 10:00:00')", []).unwrap();
+        // another world: an entity with the same name and a relation to Mara must never show up
+        db.execute("INSERT INTO worlds (id, name, slug) VALUES (2, 'Other', 'other')", []).ok();
+        db.execute("INSERT INTO entities (id, world_id, kind, name, summary, body, tags, visible_to_players, created_at, updated_at) VALUES (990, 2, 'npc', 'Foreign Friend', '', '', '', 1, '2026-12-02 10:00:00', '2026-12-02 10:00:00')", []).unwrap();
+        db.execute("INSERT INTO entity_relations (world_id, source_id, target_id, relation) VALUES (2, 841, 990, 'knows')", []).unwrap();
+        db.execute("INSERT INTO entity_relations (world_id, source_id, target_id, relation) VALUES (1, 841, 990, 'knows')", []).unwrap();
+    }
+    let mara = pin_entity(&t, cid, 841).await;
+    let guild = pin_entity(&t, cid, 842).await;
+    let (st, v) = gm_call(&t, "GET", &format!("/api/campaign-room/{cid}/items/{mara}/related"), None).await;
+    assert_eq!(st, 200, "{v}");
+    let rel = v["related"].as_array().unwrap();
+    let find = |kind: &str, title: &str| rel.iter().find(|r| r["kind"] == kind && r["title"] == title).cloned();
+    let g = find("entity", "Iron Guild").unwrap_or_else(|| panic!("{v}"));
+    assert_eq!(g["pinned_item_id"].as_i64(), Some(guild), "already pinned, so the panel can say so");
+    assert_eq!(g["url"], "/entity/842");
+    assert!(g["why"].as_str().unwrap().contains("member of"), "{g}");
+    let q = find("quest", "Find Mara").unwrap_or_else(|| panic!("{v}"));
+    assert!(q["pinned_item_id"].is_null());
+    assert_eq!(q["url"], "/quests/61");
+    let p = find("party", "The Crew").unwrap_or_else(|| panic!("{v}"));
+    assert!(p["pinned_item_id"].is_null());
+    assert!(find("entity", "Unrelated Stranger").is_none());
+    assert!(find("entity", "Foreign Friend").is_none(), "an entity of another world never appears, even through a stray relation row");
+    // a party lists its members, a quest the entities named in it, a note nothing
+    pin_entity(&t, cid, 843).await;
+    let (_, room) = gm_call(&t, "GET", &format!("/api/campaign-room/{cid}"), None).await;
+    let (st, v) = gm_call(&t, "POST", &format!("/api/campaign-room/{cid}/items"), Some(json!({"kind": "party", "ref": "71"}))).await;
+    assert_eq!(st, 200, "{v}");
+    let party = v["added"].as_i64().unwrap();
+    let (_, v) = gm_call(&t, "GET", &format!("/api/campaign-room/{cid}/items/{party}/related"), None).await;
+    assert_eq!(v["related"][0]["title"], "Mara", "{v}");
+    assert_eq!(v["related"][0]["pinned_item_id"].as_i64(), Some(mara));
+    let (_, v) = gm_call(&t, "POST", &format!("/api/campaign-room/{cid}/items"), Some(json!({"kind": "quest", "ref": "61"}))).await;
+    let quest = v["added"].as_i64().unwrap();
+    let (_, v) = gm_call(&t, "GET", &format!("/api/campaign-room/{cid}/items/{quest}/related"), None).await;
+    assert!(v["related"].as_array().unwrap().iter().any(|r| r["title"] == "Mara"), "{v}");
+    let (_, v) = gm_call(&t, "POST", &format!("/api/campaign-room/{cid}/items"), Some(json!({"kind": "note", "label": "n"}))).await;
+    let note = v["added"].as_i64().unwrap();
+    let (st, v) = gm_call(&t, "GET", &format!("/api/campaign-room/{cid}/items/{note}/related"), None).await;
+    assert_eq!((st, v["related"].as_array().unwrap().len()), (200, 0));
+    let (st, _) = gm_call(&t, "GET", &format!("/api/campaign-room/{cid}/items/999999/related"), None).await;
+    assert_eq!(st, 404);
+    let _ = room;
+    // a player may not ask
+    let player = player_cookie(&t).await;
+    let (st, _, _) = common::send(&t.app, "GET", &format!("/api/campaign-room/{cid}/items/{mara}/related"), &player, None, &[]).await;
+    assert_eq!(st.as_u16(), 403);
 }

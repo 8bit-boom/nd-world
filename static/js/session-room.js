@@ -80,10 +80,16 @@
   // large tap target that opens it, and ↗ ✏ ✕ live in one ⋯ menu (the same query is in campaign_room.html's CSS).
   const TOUCH_QUERY = '(max-width: 720px), (hover: none), (pointer: coarse)';
 
-  // What a card's ⋯ menu offers, in order: open in a new window (only when the pin has a page of its own), edit, remove.
+  // The kinds of pin that can show what they are connected to (relations, parties, quests).
+  const RELATED_KINDS = ['entity', 'party', 'quest'];
+  const hasRelated = (it) => !!(it && RELATED_KINDS.includes(it.kind) && !it.missing);
+
+  // What a card's ⋯ menu offers, in order: open in a new window (only when the pin has a page of its own), what it is connected to (entities, parties and
+  // quests), edit, remove.
   function cardMenuItems(it) {
     const out = [];
     if (it && it.url) out.push({ key: 'new-window', label: 'Open in a new window', href: it.url });
+    if (hasRelated(it)) out.push({ key: 'related', label: '🔗 Connected…' });
     out.push({ key: 'edit', label: 'Edit label, section, note…' });
     out.push({ key: 'remove', label: 'Remove from the room', danger: true });
     return out;
@@ -150,7 +156,7 @@
   // "3 of 12" when something is filtered, else "12".
   function filterCount(shown, total, active) { return active ? shown + ' of ' + total : String(total); }
 
-  const core = { normalizeText, kindChips, filterItems, filterActive, filterCount, KIND_LABELS, campaignKey, pickCampaign, collapseKey, groupBySection, moveItem, drawnOrder, step, reorderSections, sortSection, moveMany, sessionAction, cardMenuItems, menuKey, menuPlace, TOUCH_QUERY, MAX_VIEWER_TABS };
+  const core = { hasRelated, RELATED_KINDS, normalizeText, kindChips, filterItems, filterActive, filterCount, KIND_LABELS, campaignKey, pickCampaign, collapseKey, groupBySection, moveItem, drawnOrder, step, reorderSections, sortSection, moveMany, sessionAction, cardMenuItems, menuKey, menuPlace, TOUCH_QUERY, MAX_VIEWER_TABS };
   if (typeof module !== 'undefined' && module.exports) module.exports = core;
   root.sessionRoomCore = core;
   if (typeof document === 'undefined') return;
@@ -364,6 +370,7 @@
     if (n && n <= 9) c.appendChild(el('span', 'sr-num', 'Alt+' + n));
     const k = el('div', 'sr-k');
     if (it.url) { const a = el('a', '', '↗'); a.href = it.url; a.target = '_blank'; a.rel = 'noopener'; a.title = 'Open in a new tab'; a.addEventListener('click', (e) => e.stopPropagation()); k.appendChild(a); }
+    if (hasRelated(it)) { const rl = el('button', '', '🔗'); rl.type = 'button'; rl.title = 'Connected to this: relations, parties, quests'; rl.setAttribute('aria-label', 'Connected to ' + it.title); rl.addEventListener('click', (e) => { e.stopPropagation(); showRelated(it); }); k.appendChild(rl); }
     const ed = el('button', '', '✏'); ed.type = 'button'; ed.title = 'Label, section, note'; ed.addEventListener('click', (e) => { e.stopPropagation(); editItem(it); });
     const rm = el('button', '', '✕'); rm.type = 'button'; rm.title = 'Take it out of the room'; rm.addEventListener('click', (e) => { e.stopPropagation(); remove(it); });
     k.append(ed, rm); c.appendChild(k);
@@ -410,8 +417,8 @@
       n.setAttribute('role', 'menuitem'); n.tabIndex = -1; n.dataset.act = mi.key;
       n.addEventListener('click', (e) => {
         e.stopPropagation();
-        closeCardMenu(!mi.href && mi.key !== 'edit' && mi.key !== 'remove');
-        if (mi.key === 'edit') editItem(it); else if (mi.key === 'remove') remove(it);
+        closeCardMenu(!mi.href && mi.key !== 'edit' && mi.key !== 'remove' && mi.key !== 'related');
+        if (mi.key === 'edit') editItem(it); else if (mi.key === 'remove') remove(it); else if (mi.key === 'related') showRelated(it);
       });
       m.appendChild(n);
     });
@@ -687,6 +694,7 @@
     const it = room && room.items.find((i) => i.id === active);
     if (full) { paintFullButton(full, dockFull); full.disabled = !it; }
     if (neu) neu.disabled = !(it && RW.pageUrl(it));
+    const relBtn = document.querySelector('.sr-view-nav .sr-wbtn-rel'); if (relBtn) relBtn.disabled = !hasRelated(it);
     const label = document.querySelector('.sr-view-nav span');
     if (label && it && dockFull) label.textContent = it.icon + ' ' + it.title;
   }
@@ -733,9 +741,11 @@
       next.addEventListener('click', () => stepViewer(1));
       const neu = el('button', 'sr-btn sr-wbtn-new', '↗'); neu.type = 'button'; neu.title = 'Open in a new browser window'; neu.setAttribute('aria-label', 'Open in a new browser window');
       neu.addEventListener('click', () => { const cur = room.items.find((i) => i.id === active); if (cur) openInBrowserWindow(cur); });
+      const rel = el('button', 'sr-btn sr-wbtn-rel', '🔗'); rel.type = 'button'; rel.title = 'Connected to this card'; rel.setAttribute('aria-label', 'Connected to this card');
+      rel.addEventListener('click', () => { const cur = room.items.find((i) => i.id === active); if (cur) showRelated(cur); });
       const full = el('button', 'sr-btn sr-wbtn-full', '⤢'); full.type = 'button';
       full.addEventListener('click', () => setDockFull(!dockFull));
-      nav.append(prev, label, next, neu, full); $('sr-dock').insertBefore(nav, $('sr-view'));
+      nav.append(prev, label, next, rel, neu, full); $('sr-dock').insertBefore(nav, $('sr-view'));
     }
     const navLabel = nav.querySelector('span');
     const itNav = room.items.find((i) => i.id === active);
@@ -822,6 +832,37 @@
       { name: 'section', label: 'Section', value: it.section, list: 'sr-seclist', max: 60 }, { name: 'note', label: 'Note (what you want to remember at the table)', value: it.note, area: true, max: 4000 }];
     if (it.kind === 'link') fields.splice(1, 0, { name: 'ref', label: 'Address (a page of this site)', value: it.ref, max: 300 });
     modal('Edit ' + it.title, fields, (v) => change(() => api('POST', base() + '/items/' + it.id, v), 'Saved.'));
+  }
+  // 🔗 "Connected…": what the pin is related to (the server reads relations, parties and quests), each with Open and ＋ Pin.
+  async function showRelated(it) {
+    const back = el('div', 'sr-modal'); const f = el('form'); f.setAttribute('role', 'dialog'); f.setAttribute('aria-label', 'Connected to ' + it.title);
+    f.appendChild(el('strong', '', '🔗 Connected to ' + it.title));
+    const list = el('div', 'sr-related'); list.setAttribute('role', 'list'); list.appendChild(el('p', 'sr-sum-help', 'Looking…')); f.appendChild(list);
+    const row = el('div', 'sr-row'); const close = el('button', 'sr-btn', 'Close'); close.type = 'button'; row.appendChild(close); f.appendChild(row);
+    back.appendChild(f); document.body.appendChild(back);
+    const shut = () => { back.remove(); document.removeEventListener('keydown', onKey, true); };
+    const onKey = (e) => { if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); shut(); } };
+    document.addEventListener('keydown', onKey, true);
+    close.addEventListener('click', shut);
+    back.addEventListener('mousedown', (e) => { if (e.target === back) shut(); });
+    close.focus();
+    try {
+      const d = await api('GET', base() + '/items/' + it.id + '/related');
+      list.replaceChildren();
+      if (!d.related.length) list.appendChild(el('p', 'sr-sum-help', 'Nothing is connected to this yet (no relations, no party, no quest that names it).'));
+      d.related.forEach((r) => {
+        const line = el('div', 'sr-rel-row'); line.setAttribute('role', 'listitem');
+        const txt = el('div', 'sr-rel-t'); txt.append(el('strong', '', r.title), el('small', '', [r.subtitle, r.why].filter(Boolean).join(' · ')));
+        const open = el('a', 'sr-btn', 'Open'); open.href = r.url; open.target = '_blank'; open.rel = 'noopener';
+        const pin = el('button', 'sr-btn', r.pinned_item_id ? 'Pinned' : '＋ Pin'); pin.type = 'button'; pin.disabled = !!r.pinned_item_id;
+        pin.addEventListener('click', async () => {
+          pin.disabled = true;
+          try { await change(() => api('POST', base() + '/items', { kind: r.kind, ref: r.ref }), 'Pinned “' + r.title + '”.'); pin.textContent = 'Pinned'; }
+          catch (e) { pin.disabled = false; }
+        });
+        line.append(txt, open, pin); list.appendChild(line);
+      });
+    } catch (e) { list.replaceChildren(el('p', 'sr-sum-help', '⚠ ' + e.message)); }
   }
   function editSection(g) {
     modal('Rename section', [{ name: 'name', label: 'Section name (empty = “Pinned”)', value: g.name, list: 'sr-seclist', max: 60 }], async (v) => {

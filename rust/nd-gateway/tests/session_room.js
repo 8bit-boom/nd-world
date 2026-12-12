@@ -67,6 +67,15 @@ test('a card menu offers open-in-a-new-window only for a pin that has a page, th
   assert.equal(core.cardMenuItems({ url: '/x' }).find((m) => m.key === 'remove').danger, true);
 });
 
+test('a card menu offers "Connected" for entities, parties and quests that still exist, and not for a note', () => {
+  assert.deepEqual(core.cardMenuItems({ kind: 'entity', url: '/entity/12' }).map((m) => m.key), ['new-window', 'related', 'edit', 'remove']);
+  assert.deepEqual(core.cardMenuItems({ kind: 'party', url: '/parties/2' }).map((m) => m.key), ['new-window', 'related', 'edit', 'remove']);
+  assert.deepEqual(core.cardMenuItems({ kind: 'quest', url: '/quests/2' }).map((m) => m.key).includes('related'), true);
+  assert.deepEqual(core.cardMenuItems({ kind: 'note', url: '' }).map((m) => m.key), ['edit', 'remove'], 'a note is connected to nothing');
+  assert.deepEqual(core.cardMenuItems({ kind: 'map', url: '/maps/x' }).map((m) => m.key).includes('related'), false);
+  assert.equal(core.hasRelated({ kind: 'entity', missing: true }), false, 'a gone pin has nothing to look up');
+});
+
 test('arrow keys move through the card menu, wrap, and ignore other keys', () => {
   assert.equal(core.menuKey(0, 3, 'ArrowDown'), 1);
   assert.equal(core.menuKey(2, 3, 'ArrowDown'), 0);

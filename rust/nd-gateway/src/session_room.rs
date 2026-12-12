@@ -10,6 +10,7 @@
 //! * `POST /api/session-room/<sid>/items/<iid>/delete`
 //! * `POST /api/session-room/<sid>/order`           `{order: [{id, section}]}` the whole arrangement, after a drag
 //! * `POST /api/session-room/<sid>/copy-from`       `{from}` pin what another session of this world had pinned (what is already here is skipped)
+//! * `GET  /api/campaign-room/<cid>/items/<iid>/related`   what a pin is connected to (relations, parties, quests), each with `pinned_item_id` when already pinned
 //! * `GET  /api/session-room/search?q=&kind=`       what can be pinned, found by name
 
 use axum::body::Body;
@@ -51,6 +52,7 @@ enum Route {
     Order(i64),
     Bulk(i64),
     BulkDelete(i64),
+    Related(i64, i64),
     Export(i64),
     Search,
     Campaigns,
@@ -95,6 +97,7 @@ fn parse_route(method: &Method, path: &str) -> Option<Route> {
         ("POST", [sid, "order"]) => Some(Route::Order(num(sid)?)),
         ("POST", [sid, "bulk"]) => Some(Route::Bulk(num(sid)?)),
         ("POST", [sid, "bulk-delete"]) => Some(Route::BulkDelete(num(sid)?)),
+        ("GET", [sid, "items", iid, "related"]) => Some(Route::Related(num(sid)?, num(iid)?)),
         ("GET", [sid, "export.md"]) => Some(Route::Export(num(sid)?)),
         _ => None,
     }
@@ -627,6 +630,92 @@ fn search(db: &Connection, cfg: &Config, wid: i64, q: &str, kind: &str, etype: &
     out
 }
 
+const MAX_RELATED: usize = 60;
+
+/// What a pin is connected to, for the "Connected…" panel: an entity's relations (both ways), the parties it belongs to and the quests that mention it;
+/// a party's members; a quest's mentioned entities. Everything is of this world; each result says whether it is already pinned in campaign `cid`.
+/// Other kinds of pin answer an empty list. At most 60 results.
+fn related_to(db: &Connection, wid: i64, cid: i64, kind: &str, reference: &str) -> Vec<Value> {
+    let id = reference.parse::<i64>().unwrap_or(0);
+    let pinned = |k: &str, r: &str| -> Value {
+        db.query_row("SELECT id FROM session_room_items WHERE game_session_id = ?1 AND world_id = ?2 AND kind = ?3 AND ref = ?4", params![cid, wid, k, r], |x| x.get::<_, i64>(0)).optional().ok().flatten().map_or(Value::Null, |n| json!(n))
+    };
+    let mut out: Vec<Value> = vec![];
+    let mut seen: HashSet<(String, i64)> = HashSet::new();
+    let mut push = |out: &mut Vec<Value>, k: &str, rid: i64, title: String, subtitle: String, why: String| {
+        if out.len() >= MAX_RELATED || !seen.insert((k.to_string(), rid)) {
+            return;
+        }
+        let url = match k {
+            "entity" => format!("/entity/{rid}"),
+            "party" => format!("/parties/{rid}"),
+            _ => format!("/quests/{rid}"),
+        };
+        let r = rid.to_string();
+        out.push(json!({"kind": k, "ref": r, "title": title, "subtitle": subtitle, "why": why, "url": url, "pinned_item_id": pinned(k, &r)}));
+    };
+    let ent = |rid: i64| -> Option<(String, String)> { db.query_row("SELECT name, kind FROM entities WHERE id = ?1 AND world_id = ?2", params![rid, wid], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))).optional().ok().flatten() };
+    match kind {
+        "entity" => {
+            let Some((name, _)) = ent(id) else { return out };
+            if let Ok(mut st) = db.prepare("SELECT r.relation, e.id, e.name, e.kind, 1 FROM entity_relations r JOIN entities e ON e.id = r.target_id AND e.world_id = ?2 WHERE r.source_id = ?1 AND r.world_id = ?2 UNION ALL SELECT r.relation, e.id, e.name, e.kind, 0 FROM entity_relations r JOIN entities e ON e.id = r.source_id AND e.world_id = ?2 WHERE r.target_id = ?1 AND r.world_id = ?2 LIMIT 40") {
+                let rows: Vec<(String, i64, String, String, i64)> = st.query_map(params![id, wid], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?))).map(|it| it.flatten().collect()).unwrap_or_default();
+                for (rel, rid, n, k, outgoing) in rows {
+                    let why = if outgoing == 1 { format!("{rel} →") } else { format!("→ {rel} (this)") };
+                    push(&mut out, "entity", rid, n, k, why);
+                }
+            }
+            if let Ok(mut st) = db.prepare("SELECT id, name, member_entity_ids_json FROM parties WHERE world_id = ?1 ORDER BY id") {
+                let rows: Vec<(i64, String, Option<String>)> = st.query_map([wid], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?))).map(|it| it.flatten().collect()).unwrap_or_default();
+                for (pid, pname, members) in rows {
+                    let has = members.and_then(|m| serde_json::from_str::<Vec<Value>>(&m).ok()).is_some_and(|v| v.iter().any(|x| x.as_i64() == Some(id)));
+                    if has {
+                        push(&mut out, "party", pid, pname, "party".into(), "party member".into());
+                    }
+                }
+            }
+            let like = format!("%{}%", name.replace('\\', "\\\\").replace('%', "\\%").replace('_', "\\_"));
+            if let Ok(mut st) = db.prepare("SELECT id, title, COALESCE(status, '') FROM quests WHERE world_id = ?1 AND (COALESCE(body, '') LIKE ?2 ESCAPE '\\' OR COALESCE(summary, '') LIKE ?2 ESCAPE '\\') ORDER BY id LIMIT 10") {
+                let rows: Vec<(i64, String, String)> = st.query_map(params![wid, like], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?))).map(|it| it.flatten().collect()).unwrap_or_default();
+                for (qid, title, status) in rows {
+                    push(&mut out, "quest", qid, title, if status.is_empty() { "quest".into() } else { format!("quest · {status}") }, "mentions it".into());
+                }
+            }
+        }
+        "party" => {
+            let members: Option<String> = db.query_row("SELECT member_entity_ids_json FROM parties WHERE id = ?1 AND world_id = ?2", params![id, wid], |r| r.get::<_, Option<String>>(0)).optional().ok().flatten().flatten();
+            let ids: Vec<i64> = members.and_then(|m| serde_json::from_str::<Vec<Value>>(&m).ok()).unwrap_or_default().iter().filter_map(Value::as_i64).collect();
+            for m in ids {
+                if let Some((n, k)) = ent(m) {
+                    push(&mut out, "entity", m, n, k, "member".into());
+                }
+            }
+        }
+        "quest" => {
+            let text: Option<String> = db.query_row("SELECT COALESCE(title, '') || ' ' || COALESCE(summary, '') || ' ' || COALESCE(body, '') FROM quests WHERE id = ?1 AND world_id = ?2", params![id, wid], |r| r.get::<_, String>(0)).optional().ok().flatten();
+            let Some(text) = text else { return out };
+            let hay = text.to_lowercase();
+            // longest names first, so "Iron Guild" is found before "Iron"; names under 3 characters match too much
+            if let Ok(mut st) = db.prepare("SELECT id, name, kind FROM entities WHERE world_id = ?1 AND LENGTH(name) >= 3 ORDER BY LENGTH(name) DESC, id LIMIT 5000") {
+                let rows: Vec<(i64, String, String)> = st.query_map([wid], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?))).map(|it| it.flatten().collect()).unwrap_or_default();
+                let mut found = 0;
+                for (eid, n, k) in rows {
+                    if found >= 20 {
+                        break;
+                    }
+                    if hay.contains(&n.trim().to_lowercase()) && n.trim().chars().count() >= 3 {
+                        push(&mut out, "entity", eid, n, k, "named in it".into());
+                        found += 1;
+                    }
+                }
+            }
+        }
+        _ => {}
+    }
+    out.truncate(MAX_RELATED);
+    out
+}
+
 fn blocking(
     cfg: &Config,
     route: Route,
@@ -687,6 +776,7 @@ fn blocking(
         Route::Order(0) => Route::Order(dflt),
         Route::Bulk(0) => Route::Bulk(dflt),
         Route::BulkDelete(0) => Route::BulkDelete(dflt),
+        Route::Related(0, i) => Route::Related(dflt, i),
         Route::Export(0) => Route::Export(dflt),
         other => other,
     };
@@ -984,6 +1074,15 @@ fn blocking(
                 return detail(StatusCode::INTERNAL_SERVER_ERROR, "Could not save");
             }
             ok_room(sid)
+        }
+        Route::Related(sid, iid) => {
+            if campaign_row(&db, wid, sid).is_none() {
+                return not_found();
+            }
+            let Some((kind, reference)) = db.query_row("SELECT kind, ref FROM session_room_items WHERE id = ?1 AND game_session_id = ?2 AND world_id = ?3", params![iid, sid, wid], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))).optional().ok().flatten() else {
+                return detail(StatusCode::NOT_FOUND, "No such item");
+            };
+            reply(StatusCode::OK, &json!({"ok": true, "item_id": iid, "related": related_to(&db, wid, sid, &kind, &reference)}))
         }
         Route::Export(sid) => {
             let Some(room) = room_json(&db, cfg, wid, sid) else { return not_found() };
