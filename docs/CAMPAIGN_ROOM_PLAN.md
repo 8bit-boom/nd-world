@@ -87,7 +87,7 @@ The mock Studio in `tests/campaign_summary.rs` (`studio_router`, lines 26-84) re
 ### Phase 1: bug fixes and safety/quality guards
 
 ### CR-01 The room and Alt+P survive a deleted or foreign campaign id (S)
-Status: TODO
+Status: DONE 6155a5bb
 
 **Problem/evidence:** B1.
 
