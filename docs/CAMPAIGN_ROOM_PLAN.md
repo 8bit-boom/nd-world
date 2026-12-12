@@ -413,7 +413,7 @@ Status: DONE 5f043aa3
 **Depends on:** CR-16 (shares the `Doc` fields); can be done alone if `url` is added here.
 
 ### CR-18 Estimate before starting: chunks, reuse, time, biggest pins, what changed since the last summary (M)
-Status: TODO
+Status: DONE 7a6f23da
 
 **Problem/evidence:** §1.2 fourth bullet.
 
