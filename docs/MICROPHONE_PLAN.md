@@ -257,7 +257,7 @@ Status: DONE ecf059e2
 **Depends on:** MIC-01 (the `send_multipart` helper).
 
 ### MIC-03 `nd-mic-core.js`: the pure microphone logic, tested under Node (M)
-Status: TODO
+Status: DONE 6d2d618c
 
 **Problem/evidence:** device choice, presets, bandwidth, level math and error advice do not exist (section 1.3). They must be pure so Node can test them.
 
