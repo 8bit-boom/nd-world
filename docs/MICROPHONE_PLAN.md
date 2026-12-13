@@ -218,7 +218,7 @@ add a `// MIC-xx changes this` note, and record it in the commit message.
 **Depends on:** none.
 
 ### MIC-02 A Rust transcription route, and audio attachments that transcribe in the Rust-only image (M)
-Status: TODO
+Status: DONE ecf059e2
 
 **Problem/evidence:** B1. Dictation and the mic test (MIC-11, MIC-21) also need a "transcribe this clip, store nothing" route.
 
