@@ -943,7 +943,7 @@ Status: DONE 47952cae
 **Depends on:** MIC-18.
 
 ### MIC-21 Dictation for the AI Chat and Workbench composers: push-to-talk and hands-free, Esc or a cancel word (M-L)
-Status: TODO
+Status: DONE aec199d0
 
 **Problem/evidence:** the AI Chat mic attaches an audio file (`nd-base-fetch-guard.js:220-246`). The Workbench has no mic (`workbench-chat.js:340-349`). Talking to the AI at the table should put
 words in the box.
