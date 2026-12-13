@@ -694,7 +694,7 @@ function liveSay(text, holdMs) {
 // last thing the GM sees before closing the tab.
 let _liveDoneAnnounced = true;
 function liveAnnounceIfDone() {
-  if (_liveRecording || _liveFinalizing || _liveQueue.length || _liveQueueBusy || _liveFailedChunks.length) return;
+  if (_liveRecording || _liveFinalizing || _liveQueue.length || _liveQueueBusy || _liveFailedChunks.length || liveServerWaiting().chunks > 0) return;
   if (_liveDoneAnnounced || _liveRecordedSeconds <= 0) return;
   _liveDoneAnnounced = true;
   let text = ndLiveHealth.summarize(liveHealthState()).text.replace(/^✔\s*/, '');
@@ -706,7 +706,68 @@ function liveAnnounceIfDone() {
   }
 }
 
+// ── The server-side segment store (rust live_segments.rs): uploads are STORED at once, the server transcribes later and keeps going without this page ──
+// _liveUseLegacy: an older server without /live/segments (the first upload answered 404/501): the old append route is used for the page's life.
+let _liveUseLegacy = false, _liveFirstUploadOk = false;
+const _liveUploaded = {};        // 'rid:index' -> {sec, status} for every segment this page sent: status stored | transcribing | done | silent | failed
+const _liveForeign = {};         // 'rid:index' -> true: segments of an earlier visit the server still has to transcribe (only keeps the poll going)
+const _liveServerFailed = {};    // 'rid:index' -> the server's error, for every failed segment of the session (this visit or an earlier one)
+let _liveStatusSince = 0, _liveStatusTimer = null, _liveStatusBusy = false;
+function liveServerWaiting() {
+  let sec = 0, chunks = 0;
+  for (const k in _liveUploaded) { const u = _liveUploaded[k]; if (u.status === 'stored' || u.status === 'transcribing') { sec += u.sec || 0; chunks++; } }
+  return { sec: sec, chunks: chunks };
+}
+function liveRecomputeDone() {
+  let sec = 0;
+  for (const k in _liveUploaded) { const u = _liveUploaded[k]; if (u.status === 'done' || u.status === 'silent') sec += u.sec || 0; }
+  _liveDoneSeconds = sec;
+}
+// Applies one answer of GET /live/status: what became of this page's segments, the failed ones, and the transcript.
+function liveApplyStatus(data) {
+  (data.segments || []).forEach(sg => {
+    const key = sg.recording_id + ':' + sg.index;
+    if (typeof sg.updated_at === 'number' && sg.updated_at > _liveStatusSince) _liveStatusSince = sg.updated_at;
+    if (_liveUploaded[key]) _liveUploaded[key].status = sg.status;
+    else if (sg.status === 'stored' || sg.status === 'transcribing') _liveForeign[key] = true; else delete _liveForeign[key];
+    if (sg.status === 'failed') _liveServerFailed[key] = sg.error || 'failed'; else delete _liveServerFailed[key];
+  });
+  liveRecomputeDone();
+  if (typeof data.transcript === 'string') { try { liveSetTranscriptDisplay(data.transcript, data.segments); } catch (e) { /* display only */ } }
+  liveRefreshStatus();
+  liveAnnounceIfDone();
+}
+async function liveStatusPoll() {
+  if (_liveStatusBusy || _liveUseLegacy) return;
+  _liveStatusBusy = true;
+  try {
+    const res = await fetch(`/api/sessions/${SESSION_ID}/live/status?since=${_liveStatusSince}`);
+    if (res.ok) liveApplyStatus(await res.json());
+  } catch (e) { /* offline or restarting: the next poll tries again */ }
+  finally { _liveStatusBusy = false; }
+}
+// Every 4 s (15 s while the tab is hidden) while recording or while the server still has work; it stops by itself when there is none.
+function liveStartStatusPoll() {
+  if (_liveStatusTimer || _liveUseLegacy) return;
+  const tick = async () => {
+    _liveStatusTimer = null;
+    await liveStatusPoll();
+    const w = liveServerWaiting();
+    if (_liveRecording || _liveFinalizing || w.chunks > 0 || Object.keys(_liveForeign).length || _liveQueue.length || _liveQueueBusy) {
+      _liveStatusTimer = setTimeout(tick, document.hidden ? 15000 : 4000);
+    }
+  };
+  _liveStatusTimer = setTimeout(tick, 0);
+}
+async function liveRetryOnServer() {
+  try {
+    const res = await fetch(`/api/sessions/${SESSION_ID}/live/segments/retry`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' });
+    if (res.ok) { Object.keys(_liveServerFailed).forEach(k => { delete _liveServerFailed[k]; if (_liveUploaded[k]) _liveUploaded[k].status = 'stored'; }); liveRefreshStatus(); liveStartStatusPoll(); }
+  } catch (e) { /* the button stays */ }
+}
+
 function liveHealthState() {
+  const srv = liveServerWaiting();
   const secs = list => list.reduce((sum, f) => sum + (f.ndSeconds || 0), 0);
   return {
     recording: _liveRecording, finalizing: _liveFinalizing, doneSec: _liveDoneSeconds,
@@ -716,6 +777,7 @@ function liveHealthState() {
     queuedSec: secs(_liveQueue), chunksWaiting: _liveQueue.length, uploading: _liveQueueBusy,
     offline: _liveOffline || navigator.onLine === false,
     failedChunks: _liveFailedChunks.length, failedSec: secs(_liveFailedChunks), speed: _liveSpeed,
+    serverWaitingSec: srv.sec, serverWaitingChunks: srv.chunks,
   };
 }
 // Chunks that failed all 3 upload attempts — kept (not discarded) so the GM
@@ -959,6 +1021,17 @@ function liveRefreshStatus(tick) {
     status.appendChild(retryBtn);
     return;
   }
+  const srvFailed = Object.keys(_liveServerFailed);
+  if (srvFailed.length) {
+    if (tick) return;
+    status.textContent = '';
+    status.append(`⚠ ${srvFailed.length} segment(s) could not be transcribed on the server — ${String(_liveServerFailed[srvFailed[0]]).slice(0, 300)} `);
+    const b = document.createElement('button');
+    b.type = 'button'; b.className = 'bg-job-btn'; b.textContent = 'Retry on the server';
+    b.onclick = liveRetryOnServer;
+    status.appendChild(b);
+    return;
+  }
   // A sticky mic-recovery failure (liveHandleMicFailure gave up) takes
   // priority over the reassuring default below — cleared only by starting a
   // fresh recording, so it doesn't get silently overwritten mid-display.
@@ -1009,6 +1082,7 @@ window.addEventListener('online', () => { liveRefreshStatus(true); });
 // failure that spends one of the three ladder slots.
 function liveUploadFailureKind(e) {
   const st = e && e.httpStatus;
+  if (st === 507) return 'park';   // the server's disk is full: repeating cannot fix it; the chunk stays in this browser
   if (st === 502 || st === 503 || st === 504 || (st >= 520 && st <= 524)) return 'wait';
   if (e instanceof TypeError && !st) return 'wait';
   if (st >= 400 && st < 500) return 'park';
@@ -1059,6 +1133,31 @@ async function liveProcessQueue() {
         try {
           const fd = new FormData();
           fd.append('file', file, file.name);
+          if (!_liveUseLegacy) {
+            // The segment store: STORED at once (the server transcribes later, even when this page is gone).
+            fd.append('keep_audio', saveChk && saveChk.checked ? '1' : '');
+            fd.append('recording_id', file.ndRecordingId || '');
+            fd.append('segment_index', String(typeof file.ndSegmentIndex === 'number' ? file.ndSegmentIndex : -1));
+            fd.append('started_at_ms', String(Math.round(file.ndStartedAt || 0)));
+            fd.append('duration_ms', String(Math.round((file.ndSeconds || 0) * 1000)));
+            fd.append('stats', JSON.stringify(Object.assign({}, file.ndStats || {}, { gap_before_ms: file.ndGapBeforeMs || 0, gap_kinds: file.ndGapKinds || [] })));
+            _liveUploadAbort = new AbortController();
+            const res = await fetch(`/api/sessions/${SESSION_ID}/live/segments`, { method: 'POST', body: fd, signal: _liveUploadAbort.signal });
+            if (!_liveFirstUploadOk && (res.status === 404 || res.status === 501)) {
+              _liveUseLegacy = true;   // an older server: the old append route from now on
+              continue;                // attempt NOT incremented
+            }
+            if (!res.ok) {
+              const err = await ndApiErrorFrom(res);
+              err.httpStatus = res.status;
+              throw err;
+            }
+            await res.json();
+            _liveFirstUploadOk = true;
+            _liveUploaded[(file.ndRecordingId || '') + ':' + file.ndSegmentIndex] = { sec: file.ndSeconds || 0, status: 'stored' };
+            uploaded = true;
+            continue;
+          }
           // Raw-audio archive tagging: the checkbox is read at upload time (the
           // GM can toggle it mid-recording), while recording_id/segment_index
           // were stamped onto the File at capture time — so a chunk retried
@@ -1128,7 +1227,13 @@ async function liveProcessQueue() {
       // failure, which would re-upload a chunk the server already saved and
       // duplicate its text in the transcript (docs/LIVE_RECORDING_AUDIT.md
       // items 3 and 4).
-      if (uploaded) {
+      if (uploaded && !_liveUseLegacy) {
+        _liveSayUntil = 0;
+        _liveOffline = false; _liveOfflineSince = 0; _liveOfflineAlerted = false;
+        _liveSpeed = ndLiveHealth.updateSpeed(_liveSpeed, file.ndSeconds, (Date.now() - uploadStartedAt) / 1000) || _liveSpeed;
+        if (_liveStore && file.ndStoreKey) _liveStore.remove(file.ndStoreKey);   // the server has it on disk: the local copy can go
+        liveStartStatusPoll();
+      } else if (uploaded) {
         _liveDoneSeconds += file.ndSeconds || 0;
         _liveSayUntil = 0;   // a success makes any "retrying…" message obsolete
         _liveOffline = false; _liveOfflineSince = 0; _liveOfflineAlerted = false;   // the connection works again
@@ -1187,6 +1292,7 @@ function liveStartSegment() {
       // The chunk's REAL length (the final one is shorter, a throttled tab's can be longer) — feeds the
       // recorded / transcribed counters and the "transcription is slower than the recording" hint.
       segFile.ndSeconds = Math.max(1, Math.round((Date.now() - segStartedAt) / 1000));
+      segFile.ndStartedAt = segStartedAt;   // client epoch ms when this segment began (the server orders the transcript by it)
       segFile.ndStoreKey = ndLiveHealth.storeKey(SESSION_ID, segFile.ndRecordingId, segFile.ndSegmentIndex);
       segFile.ndGapBeforeMs = _liveSegStats.gapBeforeMs || 0;
       segFile.ndGapKinds = (_liveSegStats.gapKinds || []).slice();
@@ -1536,6 +1642,7 @@ async function toggleLiveRecording() {
   liveShowMicInfo(_liveMicInfo);
   liveStartMeter(_liveMicStream);
   liveStartSegment();
+  liveStartStatusPoll();
   liveSetWarning('');
   _liveSlowStreak = 0;
   liveCheckBackend();   // non-blocking — recording is already running
@@ -1583,6 +1690,7 @@ async function liveRecoverUnsent() {
     rows.forEach(r => {
       const f = new File([r.blob], r.name || 'recovered.webm', { type: r.mimeType || r.blob.type || 'audio/webm' });
       f.ndRecordingId = r.recordingId; f.ndSegmentIndex = r.index; f.ndSeconds = r.seconds || 0; f.ndStoreKey = r.key;
+      f.ndStartedAt = Math.max(0, (r.savedAt || 0) - (r.seconds || 0) * 1000);
       _liveRecordedSeconds += f.ndSeconds;
       _liveQueue.push(f);
     });
@@ -1602,6 +1710,7 @@ async function liveRecoverUnsent() {
 }
 
 if (_liveStore) liveRecoverUnsent();
+liveStatusPoll().then(() => { if (Object.keys(_liveForeign).length) liveStartStatusPoll(); });   // what the server still has to transcribe from an earlier visit (starts the poll when there is work)
 _liveBeatTimer = setInterval(liveBeat, 1000);
 
 async function clearLiveTranscript() {

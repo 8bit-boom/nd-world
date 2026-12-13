@@ -65,3 +65,28 @@ test('no audio clock falls back to the wall clock', () => {
   assert.deepEqual(H.detectPauseByAudio(0, 5000, null, null), { paused: false, seconds: 0 });
   assert.equal(H.detectPauseByAudio(0, 5000, 1, 1).paused, false, 'a short gap is never a pause');
 });
+
+test('after stop, server-side work alone says safe and closable', () => {
+  const s = H.summarize({ recording: false, recordedSec: 300, chunksWaiting: 0, queuedSec: 0, uploading: false, serverWaitingSec: 120, serverWaitingChunks: 2, speed: 2 });
+  assert.equal(s.level, 'busy');
+  assert.match(s.text, /safe on the server/);
+  assert.match(s.text, /2:00 still to transcribe/);
+  assert.match(s.text, /about 1 min/);
+  assert.match(s.text, /close this tab/);
+  assert.doesNotMatch(s.text, /keep this page open/i);
+  const done = H.summarize({ recording: false, recordedSec: 300, serverWaitingSec: 0, serverWaitingChunks: 0 });
+  assert.match(done.text, /transcribed and saved/);
+  const rec = H.summarize({ recording: true, recordedSec: 90, serverWaitingSec: 60, serverWaitingChunks: 1 });
+  assert.match(rec.text, /1:00 safe on the server/);
+});
+
+test('browser-held chunks still say keep the page open', () => {
+  const s = H.summarize({ recording: false, recordedSec: 300, chunksWaiting: 2, queuedSec: 120, speed: 2, serverWaitingSec: 60, serverWaitingChunks: 1 });
+  assert.equal(s.level, 'warn');
+  assert.match(s.text, /Keep this page open/);
+  assert.doesNotMatch(s.text, /close this tab/);
+  const up = H.summarize({ recording: false, recordedSec: 300, uploading: true, serverWaitingSec: 60, serverWaitingChunks: 1 });
+  assert.match(up.text, /Keep this page open/);
+  const off = H.summarize({ recording: false, recordedSec: 300, offline: true, chunksWaiting: 1, queuedSec: 60 });
+  assert.match(off.text, /NOT on the server yet/);
+});
