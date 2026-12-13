@@ -541,7 +541,7 @@ Status: DONE a7b1d36d
 **Depends on:** MIC-01.
 
 ### MIC-10 Raw recordings for session editors only, in-browser playback (Range), and a pre-flight check that works (S)
-Status: TODO
+Status: DONE 31fcadb2
 
 **Problem/evidence:** B2, B3, B4.
 
