@@ -519,7 +519,7 @@ Status: DONE 0cac3546
 **Depends on:** MIC-04, MIC-07 (the meter events), MIC-06 (browser part).
 
 ### MIC-09 Gap detection by the audio clock, and an honest background-tab status (S)
-Status: TODO
+Status: DONE a7b1d36d
 
 **Problem/evidence:** B8. Plus the Wake Lock can fail silently (`:1273-1277`).
 
