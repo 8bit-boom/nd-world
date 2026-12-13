@@ -196,6 +196,8 @@
       const h = renderChart(text, closed, ctx);
       if (h) return h;
     }
+    // a question for the GM: the card is drawn from the saved message, so the JSON never shows (an unfinished block says what is happening)
+    if (kind === "nd-ask") return closed ? "" : '<div class="wb-ask-pending" role="status">The AI is preparing questions…</div>';
     const WF = root.wbFiles;
     const f = WF && WF.fence(info, text);
     if (f) {

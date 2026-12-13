@@ -1,0 +1,60 @@
+// Answer variants: splitting the model's ::: variant sections, tab keys, the Combine and More-like-this texts and the history text.
+const test = require('node:test');
+const assert = require('node:assert');
+const V = require('../../../static/js/workbench-variants.js');
+
+test('two variants are split out with an intro and an outro', () => {
+  const r = V.splitInline('Here are two takes.\n\n::: variant Glass cannon\nHits hard, dies fast.\n:::\n\n::: variant Tank:\nSoaks everything.\n:::\n\nTell me which.');
+  assert.equal(r.intro, 'Here are two takes.');
+  assert.equal(r.outro, 'Tell me which.');
+  assert.deepEqual(r.variants.map((v) => [v.label, v.body, v.closed]), [['Glass cannon', 'Hits hard, dies fast.', true], ['Tank', 'Soaks everything.', true]]);
+});
+
+test('the last variant may still be open while the answer streams', () => {
+  const r = V.splitInline('::: variant One\nfirst\n:::\n::: variant Two\nhalf writ');
+  assert.equal(r.variants.length, 2);
+  assert.equal(r.variants[1].closed, false);
+  assert.equal(r.variants[1].body, 'half writ');
+});
+
+test('a variant without a label is numbered, and prose without sections has none', () => {
+  assert.equal(V.splitInline('::: variant\nbody\n:::').variants[0].label, 'Variant 1');
+  assert.deepEqual(V.splitInline('Just an answer.\n\nWith two paragraphs.'), { intro: 'Just an answer.\n\nWith two paragraphs.', variants: [], outro: '' });
+});
+
+test('::: inside a code fence is ignored', () => {
+  const r = V.splitInline('Example:\n```\n::: variant Fake\nnot a variant\n:::\n```\n::: variant Real\nreal body\n:::');
+  assert.equal(r.variants.length, 1);
+  assert.equal(r.variants[0].label, 'Real');
+  assert.ok(r.intro.includes('::: variant Fake'));
+  // a fence inside a variant stays inside it
+  const inner = V.splitInline('::: variant A\n```\n:::\n```\nafter\n:::');
+  assert.equal(inner.variants.length, 1);
+  assert.ok(inner.variants[0].body.includes('after'));
+});
+
+test('arrow keys move between tabs and wrap', () => {
+  assert.equal(V.keyNav('ArrowRight', 2, 3), 0);
+  assert.equal(V.keyNav('ArrowLeft', 0, 3), 2);
+  assert.equal(V.keyNav('Home', 2, 3), 0);
+  assert.equal(V.keyNav('End', 0, 3), 2);
+  assert.equal(V.keyNav('x', 1, 3), 1);
+  assert.equal(V.keyNav('ArrowRight', 0, 0), 0);
+});
+
+test('Combine and More like this write the next message', () => {
+  const vs = [{ n: 1, label: 'Glass cannon', content: 'A' }, { n: 2, label: 'Tank', content: 'B' }, { n: 3, label: 'Control', content: 'C' }];
+  const c = V.combineText(vs, [0, 2]);
+  assert.ok(c.startsWith('Combine these variants') && c.includes('Variant A — Glass cannon:\nA') && c.includes('Variant C — Control:\nC') && !c.includes('Tank'), c);
+  const m = V.moreLikeText(vs[1]);
+  assert.ok(m.includes('“Tank”') && m.endsWith('B'));
+  assert.ok(V.moreLikeText({ label: 'x', content: 'y'.repeat(3000) }).length < 1700);
+});
+
+test('in the history a chosen variant stands alone and unchosen ones are short', () => {
+  const vs = [{ n: 1, label: 'One', content: 'x'.repeat(900) }, { n: 2, label: 'Two', content: 'second' }];
+  assert.equal(V.historyText({ variants: vs, chosen: 2 }), 'second');
+  const h = V.historyText({ variants: vs, chosen: null });
+  assert.ok(h.includes('Variant A — One:') && h.includes('Variant B — Two:\nsecond') && h.length < 800);
+  assert.equal(V.historyText({ content: 'plain' }), 'plain');
+});
