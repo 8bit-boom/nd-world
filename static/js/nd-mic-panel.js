@@ -288,7 +288,7 @@
     analyser.fftSize = 2048; analyser.smoothingTimeConstant = 0.5;
     source.connect(analyser);
     var time = new Float32Array(analyser.fftSize), freq = new Float32Array(analyser.frequencyBinCount);
-    var tracker = core.createLevelTracker();
+    var tracker = core.createLevelTracker(opts.tracker);
     var newBand = function () { return core.createBandwidthEstimator({ sampleRate: ctx.sampleRate || 48000, fftSize: analyser.fftSize }); };
     var band = newBand(), bandSince = Date.now(), lastCls = null, lastQuality = null;
     var showBadges = opts.badges !== false;

@@ -153,6 +153,27 @@ async function openPage(browser, base, opts) {
   return page;
 }
 
+// Chooses a microphone by its label in Settings > Microphone (what a person does once), so recorders remember it.
+async function chooseMic(page, labelPart) {
+  await page.goto('/settings#mic-settings');
+  await page.waitForSelector('#nd-mic-device');
+  const allow = page.getByRole('button', { name: /Allow microphone/ });
+  if (await allow.isVisible().catch(() => false)) await allow.click();
+  await page.waitForFunction((l) => [...document.querySelectorAll('#nd-mic-device option')].some((o) => o.textContent.includes(l)), labelPart);
+  const label = await page.$$eval('#nd-mic-device option', (os, l) => os.map((o) => o.textContent).find((t) => t.includes(l)), labelPart);
+  await page.selectOption('#nd-mic-device', { label });
+  return label;
+}
+
+// An init script that lets a test hide devices from enumerateDevices: window.__ndHide = /regex/ (null shows everything).
+const HIDE_DEVICES_INIT = () => {
+  window.__ndHide = null;
+  const md = navigator.mediaDevices;
+  if (!md || !md.enumerateDevices) return;
+  const orig = md.enumerateDevices.bind(md);
+  md.enumerateDevices = async () => (await orig()).filter((d) => !(window.__ndHide && window.__ndHide.test(d.label)));
+};
+
 // A temp WAV file for the fake microphone.
 function writeWav(buf, name) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'nd-mic-wav-'));
@@ -170,4 +191,4 @@ function prerequisites() {
   return { pw };
 }
 
-module.exports = { REPO, GM, findPlaywright, findGateway, startMockStudio, startGateway, launch, login, tune, trackStreams, simulateUnplug, openPage, writeWav, prerequisites };
+module.exports = { REPO, GM, findPlaywright, findGateway, startMockStudio, startGateway, launch, login, tune, trackStreams, simulateUnplug, openPage, writeWav, prerequisites, chooseMic, HIDE_DEVICES_INIT };
