@@ -174,9 +174,8 @@
       <button type="button" id="ai-attach-btn" title="Attach an image, audio clip, or document (audio needs a .wav model with audio support to be understood, not just uploaded)"
               aria-label="Attach a file"
               onclick="document.getElementById('ai-attach-input').click()">📎</button>
-      <button type="button" id="ai-mic-btn" title="Record a voice message — transcribed by Unsloth Studio and sent to the model as text"
-              aria-label="Record a voice message"
-              onclick="ndToggleAttachMic('ai-mic-btn', chatAttachments)">🎤</button>
+      <button type="button" id="ai-mic-btn" title="Dictate: click to talk hands-free, or hold to talk (Alt+M). The words are typed into the box; nothing is sent until you press Enter. The ⚙ next to it records a voice memo as an attachment."
+              aria-label="Dictate into the message box" aria-pressed="false" data-nd-dictate-for="ai-input">🎤</button>
       <button type="button" id="ai-bgjob-btn" title="Process a voice memo as a background job — keeps running even if you close this tab"
               aria-label="Process a voice memo in the background"
               onclick="document.getElementById('ai-bgjob-input').click()">🔒</button>

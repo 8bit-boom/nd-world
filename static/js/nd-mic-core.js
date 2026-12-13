@@ -390,8 +390,15 @@
     return k === 'm' ? 'mark' : k === 'n' ? 'note' : null;
   }
 
+  // Dictation (MIC-21): saying one of these alone (case and punctuation ignored) drops the clip instead of typing it.
+  var CANCEL_WORDS = ['cancel', 'отмена', 'abbrechen', 'annuler', 'cancelar', 'キャンセル', '取消'];
+  function isCancelWord(text) {
+    var t = String(text || '').toLowerCase().replace(/[\s.,!?;:"'`´“”‘’«»()\[\]{}\-–—…。、！？，]+/g, ' ').trim();
+    return CANCEL_WORDS.indexOf(t) !== -1;
+  }
+
   var api = {
-    isMarkKey: isMarkKey,
+    isMarkKey: isMarkKey, CANCEL_WORDS: CANCEL_WORDS, isCancelWord: isCancelWord,
     PREFS_KEY: PREFS_KEY, DEFAULTS: DEFAULTS, PRESETS: PRESETS, BITRATES: BITRATES,
     resolvePreset: resolvePreset, buildConstraints: buildConstraints,
     normLabel: normLabel, matchDevice: matchDevice, isWrongDevice: isWrongDevice,

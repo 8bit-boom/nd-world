@@ -519,9 +519,8 @@
         <button type="button" id="ep-attach-btn" title="Attach an image, audio clip, or document (audio needs a .wav file and an audio-capable model to be understood)"
                 aria-label="Attach a file"
                 onclick="document.getElementById('ep-attach-input').click()">📎</button>
-        <button type="button" id="ep-mic-btn" title="Record a voice message — transcribed by Unsloth Studio and sent to the model as text"
-                aria-label="Record a voice message"
-                onclick="ndToggleAttachMic('ep-mic-btn', epAttachments)">🎤</button>
+        <button type="button" id="ep-mic-btn" title="Dictate: click to talk hands-free, or hold to talk (Alt+M). The words are typed into the box; nothing is sent until you press Enter. The ⚙ next to it records a voice memo as an attachment."
+                aria-label="Dictate into the question box" aria-pressed="false" data-nd-dictate-for="ep-input">🎤</button>
         <button type="button" id="ep-bgjob-btn" title="Process a voice memo as a background job — keeps running even if you close this tab"
                 aria-label="Process a voice memo in the background"
                 onclick="document.getElementById('ep-bgjob-input').click()">🔒</button>
@@ -669,6 +668,8 @@
 <script src="/static/js/progress-bar.js?v={{ asset_v('js/progress-bar.js') }}"></script>
 <script src="/static/js/audio-jobs.js?v={{ asset_v('js/audio-jobs.js') }}"></script>
 <script src="/static/js/ai-attachments.js?v={{ asset_v('js/ai-attachments.js') }}"></script>
+<script src="/static/js/nd-dictate.js?v={{ asset_v('js/nd-dictate.js') }}"></script>
+<script src="/static/js/nd-dictation.js?v={{ asset_v('js/nd-dictation.js') }}"></script>
 <script src="/static/js/entity-picker.js?v={{ asset_v('js/entity-picker.js') }}"></script>
 <script src="/static/js/nd-views.js?v={{ asset_v('js/nd-views.js') }}"></script>
 <script src="/static/js/entity-page.js?v={{ asset_v('js/entity-page.js') }}"></script>
