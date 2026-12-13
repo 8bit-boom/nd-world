@@ -314,6 +314,11 @@
         <div style="font-size:.82rem;color:var(--text-dim);margin-bottom:.5rem">Which microphone every recorder here uses (live session recording, the AI chat mic, the speech tab), and how the browser cleans the sound. It is kept in this browser only.</div>
         <div id="mic-panel-mount"></div>
       </div>
+      <div class="form-group" id="mic-stt-block" style="display:none">
+        <label>Speech-to-text for this world</label>
+        <div style="font-size:.82rem;color:var(--text-dim);margin-bottom:.5rem">What Unsloth Studio is told about the recordings of the active world (the GM's choice, kept on the server for this world).</div>
+        <div id="mic-stt-mount"></div>
+      </div>
       <h2 id="studio-server" style="font-size:.9rem;color:var(--text-dim);margin:1.5rem 0 .5rem">Unsloth Studio server</h2>
       <div id="studio-setup" class="studio-setup" role="status" hidden></div>
       <div id="studio-auth-banner" style="display:none;border:1px solid #a33;background:rgba(170,51,51,.12);border-radius:6px;padding:.7rem .9rem;margin-bottom:1rem;font-size:.85rem">
@@ -1959,5 +1964,7 @@ function ndCopyRestartCmd() {
 })();
 </script>
 <script>if (window.ndMicPanel) ndMicPanel.mount(document.getElementById('mic-panel-mount'));</script>
+<script src="/static/js/nd-mic-stt.js?v={{ asset_v('js/nd-mic-stt.js') }}"></script>
+<script>if (window.ndMicStt) ndMicStt.mount(document.getElementById('mic-stt-mount'));</script>
 <script src="/static/js/settings-onepage.js?v={{ asset_v('js/settings-onepage.js') }}"></script>
 {% endblock %}
