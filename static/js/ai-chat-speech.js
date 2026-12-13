@@ -113,10 +113,14 @@ function spToggleMic() {
     (err) => {
       micBtn.textContent = '🎤 Record';
       document.getElementById('sp-result').style.display = 'block';
-      document.getElementById('sp-result-text').textContent = '✗ Microphone error: ' + err.message;
+      document.getElementById('sp-result-text').textContent = '✗ ' + ndMicErrorText(err, ' ');
     },
   );
-  _spMicRecorder.start().then(started => { if (started) micBtn.textContent = '⏹ Stop'; });
+  _spMicRecorder.start().then(started => { if (started) micBtn.textContent = '⏹ Stop'; }).catch(err => {
+    micBtn.textContent = '🎤 Record';
+    document.getElementById('sp-result').style.display = 'block';
+    document.getElementById('sp-result-text').textContent = '✗ ' + ndMicErrorText(err, ' ');
+  });
 }
 
 const spJobs = ndAudioJobs(document.getElementById('sp-jobs-panel'), {

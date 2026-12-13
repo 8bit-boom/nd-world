@@ -133,24 +133,119 @@ function ndAccentFromHex(hexInput) {
 // particular) — can silently kill the recording between segments. The
 // one-shot 🎤 Record button still calls this with no third argument and
 // keeps its existing self-contained (acquire-then-release) behavior.
-function ndMicRecorder(onStop, onError, existingStream) {
+// The browser's environment as nd-mic-core.js' micErrorAdvice wants it.
+function ndMicEnv() {
+  return {
+    secure: window.isSecureContext !== false, hasMediaDevices: !!navigator.mediaDevices, hasMediaRecorder: !!window.MediaRecorder,
+    ua: navigator.userAgent || '', host: location.hostname,
+  };
+}
+
+// An error as one readable text: nd-mic-core's title and the steps to take ("sep" between them).
+function ndMicErrorText(err, sep) {
+  sep = sep == null ? '\n' : sep;
+  if (err && err.ndAdvice) return sep === '\n' ? err.ndAdvice : err.ndAdvice.split('\n').join(sep);   // already worded by ndMicRecorder
+  try {
+    var a = window.ndMicCore && ndMicCore.micErrorAdvice(err, ndMicEnv());
+    if (a) return [a.title].concat(a.steps || []).join(sep);
+  } catch (e) { /* fall through */ }
+  return (err && err.message) || 'Microphone error';
+}
+
+function ndMicStorage() {
+  try { return window.localStorage; } catch (e) { return null; }
+}
+
+// Opens the microphone the way the person chose it (Settings > Microphone, or the ⚙ next to a mic button): the remembered device
+// (found again by id, then by label, then by a normalised label - ids change between visits, labels do not), the preset's
+// processing (echo cancellation / noise suppression / auto gain), mono. Resolves to
+//   {stream, track, label, settings, preset, fallback, wrongDevice, savedLabel, deviceId}
+// `fallback` = the remembered device could not be opened, so the browser's default is used instead; `wrongDevice` = what opened
+// is not the remembered device. opts.requireLabel: never fall back to the default - throw a DeviceMissingError instead (a
+// reconnect after a Bluetooth drop must not quietly continue on the laptop's own microphone).
+async function ndMicOpen(opts) {
+  opts = opts || {};
+  var core = window.ndMicCore;
+  var store = ndMicStorage();
+  var prefs = core ? core.readPrefs(store) : { deviceId: '', label: '', groupId: '', preset: 'laptop', overrides: {} };
+  var preset = core ? core.resolvePreset(prefs.preset, prefs.overrides) : { ec: true, ns: true, agc: true, bitrate: 32000 };
+  var constraints = core ? core.buildConstraints(preset, '') : { audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true } };
+  var devices = [];
+  try { devices = await navigator.mediaDevices.enumerateDevices(); } catch (e) { devices = []; }
+  var want = opts.requireLabel ? { deviceId: opts.requireDeviceId || '', label: opts.requireLabel } : prefs;
+  var m = core ? core.matchDevice(devices, want) : { device: null };
+  // labels stay empty until the page has been given the microphone once: ask for it, let go and look again
+  if (core && !m.device && (want.label || want.deviceId) && devices.length && devices.every(function (d) { return !d.label; })) {
+    try {
+      var probe = await navigator.mediaDevices.getUserMedia({ audio: true });
+      probe.getTracks().forEach(function (t) { t.stop(); });
+      devices = await navigator.mediaDevices.enumerateDevices();
+      m = core.matchDevice(devices, want);
+    } catch (e) { /* the real open below reports it */ }
+  }
+  var deviceId = m.device ? m.device.deviceId : '';
+  if (opts.requireLabel && !deviceId) {
+    var missing = new Error('The microphone "' + opts.requireLabel + '" is not connected');
+    missing.name = 'DeviceMissingError';
+    throw missing;
+  }
+  var fallback = false, stream;
+  try {
+    stream = await navigator.mediaDevices.getUserMedia(core ? core.buildConstraints(preset, deviceId) : constraints);
+  } catch (e) {
+    if (deviceId && !opts.requireLabel && (e.name === 'OverconstrainedError' || e.name === 'NotFoundError')) {
+      fallback = true;
+      stream = await navigator.mediaDevices.getUserMedia(constraints);
+    } else throw e;
+  }
+  var track = stream.getAudioTracks()[0];
+  var label = (track && track.label) || '';
+  var settings = {};
+  try { settings = track && track.getSettings ? track.getSettings() : {}; } catch (e) { settings = {}; }
+  var savedLabel = prefs.label || '';
+  var wrong = !!core && core.isWrongDevice(label, savedLabel);
+  if (core && !savedLabel && label && !opts.requireLabel) {
+    // nothing remembered yet: what opened first becomes the remembered device
+    core.writePrefs(store, Object.assign({}, prefs, { deviceId: settings.deviceId || '', label: label, groupId: settings.groupId || '' }));
+  }
+  return { stream: stream, track: track, label: label, settings: settings, preset: preset, fallback: fallback, wrongDevice: wrong, savedLabel: savedLabel, deviceId: settings.deviceId || '' };
+}
+
+function ndMicRecorder(onStop, onError, existingStream, opts) {
   var mediaRecorder = null;
   var chunks = [];
   var stream = existingStream || null;
   var ownsStream = !existingStream;
+  var openInfo = null;
+
+  function recorderOptions() {
+    var core = window.ndMicCore, o = {};
+    if (!core) return o;
+    var prefs = core.readPrefs(ndMicStorage());
+    var preset = (openInfo && openInfo.preset) || core.resolvePreset(prefs.preset, prefs.overrides);
+    var mime = core.pickMime(function (t) { return window.MediaRecorder.isTypeSupported && MediaRecorder.isTypeSupported(t); });
+    if (mime) o.mimeType = mime;
+    if (preset && preset.bitrate) o.audioBitsPerSecond = preset.bitrate;
+    return o;
+  }
 
   async function start() {
     if (!navigator.mediaDevices || !window.MediaRecorder) {
-      if (onError) onError(new Error('Microphone recording is not supported in this browser'));
+      var why = new Error('Microphone recording is not supported in this browser');
+      why.ndAdvice = ndMicErrorText(why);
+      why.message = why.ndAdvice.split('\n').join(' ');
+      if (onError) onError(why);
       return false;
     }
     if (!stream) {
       try {
-        stream = await navigator.mediaDevices.getUserMedia({
-          audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
-        });
+        openInfo = await ndMicOpen(opts);
+        stream = openInfo.stream;
       } catch (e) {
-        if (onError) onError(e);
+        var friendly = new Error(ndMicErrorText(e, ' '));
+        friendly.name = (e && e.name) || 'Error';
+        friendly.ndAdvice = ndMicErrorText(e);
+        if (onError) onError(friendly);
         return false;
       }
     }
@@ -167,7 +262,8 @@ function ndMicRecorder(onStop, onError, existingStream) {
     // item 1 — this is the actual cause of a live recording silently stopping
     // after one chunk with the UI still claiming "Recording…".
     try {
-      mediaRecorder = new MediaRecorder(stream);
+      // The preset's mime type and bitrate; a browser that rejects them (old Safari) gets a recorder with no options.
+      try { mediaRecorder = new MediaRecorder(stream, recorderOptions()); } catch (optErr) { mediaRecorder = new MediaRecorder(stream); }
       mediaRecorder.ondataavailable = function (e) { if (e.data && e.data.size) chunks.push(e.data); };
       mediaRecorder.onstop = function () {
         if (ownsStream) stream.getTracks().forEach(function (t) { t.stop(); });
@@ -198,15 +294,16 @@ function ndMicRecorder(onStop, onError, existingStream) {
     return !!mediaRecorder && mediaRecorder.state === 'recording';
   }
 
-  return { start: start, stop: stop, isRecording: isRecording };
+  return { start: start, stop: stop, isRecording: isRecording, info: function () { return openInfo; } };
 }
 
 // Picks a filename+extension the server's extension allowlists (all of
 // which include .webm/.ogg/.wav) will accept, based on the MediaRecorder
 // mimeType actually used — browsers don't agree on one default.
 function ndMicFilename(mimeType) {
+  if (window.ndMicCore) return ndMicCore.filenameFor(mimeType);
   var m = (mimeType || '').toLowerCase();
-  var ext = m.indexOf('ogg') !== -1 ? 'ogg' : (m.indexOf('wav') !== -1 ? 'wav' : 'webm');
+  var ext = m.indexOf('ogg') !== -1 ? 'ogg' : (m.indexOf('wav') !== -1 ? 'wav' : (m.indexOf('mp4') !== -1 ? 'm4a' : 'webm'));
   return 'recording.' + ext;
 }
 
@@ -230,7 +327,7 @@ function ndToggleAttachMic(btnId, attachments) {
     function (err) {
       btn.textContent = '🎤';
       btn.style.color = '';
-      alert('Microphone error: ' + err.message);
+      alert(ndMicErrorText(err));
     }
   );
   _ndMicRecorders[btnId] = rec;
@@ -241,6 +338,6 @@ function ndToggleAttachMic(btnId, attachments) {
   }).catch(function (err) {
     btn.textContent = '🎤';
     btn.style.color = '';
-    alert('Microphone error: ' + err.message);
+    alert(ndMicErrorText(err));
   });
 }
