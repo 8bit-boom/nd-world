@@ -11,6 +11,8 @@
 //! * `POST /api/sessions/<sid>/live/segments/retry`: `{recording_id?, index?}`: failed segments go back to `stored`
 //! * `POST /api/sessions/<sid>/live-audio/delete`: deletes the raw audio files, keeps every text (refused while segments are still waiting)
 //! * `POST /api/sessions/<sid>/live/retranscribe`: `{model?, recording_id?}`: queues the segments that still have audio again, with another model
+//! * `GET  /api/sessions/<sid>/live/segments/<rid>/<idx>/audio`: one stored segment's audio (Range works: an `<audio>` element seeks) (MIC-22)
+//! * `POST /api/sessions/<sid>/live/segments/<rid>/<idx>/meta`: `{speaker?, kind?: "ic"|"table"|"rules"|"", text?}` the GM's tags and text fix for one segment (MIC-22)
 //! * `POST /api/sessions/<sid>/live/marks`: `{recording_id?, at_ms, kind: "bookmark"|"note", text}` a bookmark or a quick note at a moment (MIC-20); `POST .../live/marks/<id>/delete`
 //!
 //! Audio and text are sensitive: nothing here logs them (ids and sizes only), and no route is reachable by a player.
@@ -35,6 +37,8 @@ enum Route {
     Retranscribe(i64),
     Marks(i64),
     MarkDelete(i64, i64),
+    SegAudio(i64, String, i64),
+    SegMeta(i64, String, i64),
 }
 
 fn sid_of(s: &str) -> Option<i64> {
@@ -52,6 +56,18 @@ fn parse(method: &Method, path: &str) -> Option<Route> {
         ("POST", "live-audio/delete") => Some(Route::DeleteAudio(sid)),
         ("POST", "live/retranscribe") => Some(Route::Retranscribe(sid)),
         ("POST", "live/marks") => Some(Route::Marks(sid)),
+        (m, t) if (m == "GET" || m == "POST") && t.starts_with("live/segments/") => {
+            let parts: Vec<&str> = t.split('/').collect();
+            if parts.len() != 5 || !is_rid(parts[2]) {
+                return None;
+            }
+            let idx = sid_of(parts[3])?;
+            match (m, parts[4]) {
+                ("GET", "audio") => Some(Route::SegAudio(sid, parts[2].to_string(), idx)),
+                ("POST", "meta") => Some(Route::SegMeta(sid, parts[2].to_string(), idx)),
+                _ => None,
+            }
+        }
         ("POST", t) if t.starts_with("live/marks/") && t.ends_with("/delete") => {
             let mid = t.strip_prefix("live/marks/")?.strip_suffix("/delete")?;
             Some(Route::MarkDelete(sid, sid_of(mid)?))
@@ -186,6 +202,24 @@ pub async fn serve(cfg: Arc<Config>, req: Request<Body>) -> Option<Response<Body
     } else {
         bytes::Bytes::new()
     };
+    if let Route::SegAudio(sid, rid, idx) = &route {
+        let (c2, m2, u2, h2, rid2, sid2, idx2) = (cfg.clone(), method.clone(), uri.clone(), headers.clone(), rid.clone(), *sid, *idx);
+        let found = tokio::task::spawn_blocking(move || segment_audio_path(&c2, &m2, &u2, &h2, sid2, &rid2, idx2)).await.ok()?;
+        return Some(match found {
+            Err(r) => r,
+            Ok(path) => {
+                let ctype = match path.extension().and_then(|e| e.to_str()).unwrap_or("") {
+                    "webm" => Some("audio/webm"),
+                    "ogg" => Some("audio/ogg"),
+                    "m4a" | "mp4" => Some("audio/mp4"),
+                    "wav" => Some("audio/wav"),
+                    _ => None,
+                };
+                let extra = crate::files::Extra { content_type: ctype.map(str::to_string), headers: vec![(header::CACHE_CONTROL, header::HeaderValue::from_static("private, no-store"))] };
+                crate::files::send(&method, &headers, &path, extra).await.unwrap_or_else(|| detail(StatusCode::NOT_FOUND, "The audio of this segment is gone"))
+            }
+        });
+    }
     let c2 = cfg.clone();
     let (resp, kick_now) = tokio::task::spawn_blocking(move || blocking(&c2, route, &method, &uri, &headers, &body)).await.ok()?;
     if kick_now {
@@ -197,7 +231,7 @@ pub async fn serve(cfg: Arc<Config>, req: Request<Body>) -> Option<Response<Body
 fn blocking(cfg: &Config, route: Route, method: &Method, uri: &axum::http::Uri, headers: &axum::http::HeaderMap, body: &[u8]) -> (Response<Body>, bool) {
     let Some(db) = crate::writes::open(cfg) else { return (detail(StatusCode::SERVICE_UNAVAILABLE, "Database unavailable"), false) };
     let sid = match route {
-        Route::Upload(s) | Route::Status(s) | Route::Retry(s) | Route::DeleteAudio(s) | Route::Retranscribe(s) | Route::Marks(s) | Route::MarkDelete(s, _) => s,
+        Route::Upload(s) | Route::Status(s) | Route::Retry(s) | Route::DeleteAudio(s) | Route::Retranscribe(s) | Route::Marks(s) | Route::MarkDelete(s, _) | Route::SegAudio(s, _, _) | Route::SegMeta(s, _, _) => s,
     };
     let acc = match access(&db, cfg, method, uri, headers, sid) {
         Ok(a) => a,
@@ -214,6 +248,9 @@ fn blocking(cfg: &Config, route: Route, method: &Method, uri: &axum::http::Uri, 
         Route::Retranscribe(_) => retranscribe(&db, sid, body),
         Route::Marks(_) => (add_mark(&db, sid, &acc, body), false),
         Route::MarkDelete(_, id) => (delete_mark(&db, sid, id), false),
+        Route::SegMeta(_, rid, idx) => (segment_meta(&db, sid, &rid, idx, body), false),
+        // the audio is answered by `serve` (an async file send); only the access check is made here
+        Route::SegAudio(..) => (reply(StatusCode::OK, &json!({})), false),
     }
 }
 
@@ -340,11 +377,15 @@ fn upload(cfg: &Config, db: &Connection, sid: i64, acc: &Access, headers: &axum:
 }
 
 fn status(db: &Connection, sid: i64, uri: &axum::http::Uri) -> Response<Body> {
+    let detail_on = crate::pages::query_param(uri, "detail").is_some_and(|v| v == "1");
     let since = crate::pages::query_param(uri, "since").and_then(|v| v.trim().parse::<i64>().ok()).unwrap_or(0);
     // a segment that was waited for in vain (an earlier one never arrived) lets the later ones through after a while
+    // counted BEFORE the rows are read: a segment that finishes in between then shows as done with "waiting" still above 0 (the next poll settles it),
+    // never as "transcribing" with nothing waiting
+    let waiting = waiting_count(db, sid);
     let committed = commit_ready(db, sid);
     let mut stmt = match db.prepare(
-        "SELECT recording_id, seg_index, status, text, error, duration_ms, started_at_ms, updated_at, stats_json, meta_json FROM live_segments
+        "SELECT recording_id, seg_index, status, text, error, duration_ms, started_at_ms, updated_at, stats_json, meta_json, audio_rel FROM live_segments
          WHERE game_session_id = ?1 AND updated_at > ?2 ORDER BY started_at_ms, recording_id, seg_index",
     ) {
         Ok(s) => s,
@@ -356,7 +397,8 @@ fn status(db: &Connection, sid: i64, uri: &axum::http::Uri) -> Response<Body> {
             let meta = obj(r.get::<_, String>(9)?);
             Ok(json!({"recording_id": r.get::<_, String>(0)?, "index": r.get::<_, i64>(1)?, "status": r.get::<_, String>(2)?, "text": r.get::<_, String>(3)?,
                 "error": r.get::<_, String>(4)?, "duration_ms": r.get::<_, i64>(5)?, "started_at_ms": r.get::<_, i64>(6)?, "updated_at": r.get::<_, i64>(7)?,
-                "stats": obj(r.get::<_, String>(8)?), "flags": meta.get("flags").cloned().unwrap_or_else(|| json!([]))}))
+                "stats": obj(r.get::<_, String>(8)?), "flags": meta.get("flags").cloned().unwrap_or_else(|| json!([])),
+                "audio": !r.get::<_, String>(10)?.is_empty(), "tags": segment_tags(&meta, detail_on)}))
         })
         .map(|it| it.filter_map(|x| x.ok()).collect())
         .unwrap_or_default();
@@ -367,7 +409,91 @@ fn status(db: &Connection, sid: i64, uri: &axum::http::Uri) -> Response<Body> {
         None
     };
     let legacy: Option<String> = if transcript.is_some() { db.query_row("SELECT COALESCE(live_transcript_legacy, '') FROM game_sessions WHERE id = ?1", [sid], |r| r.get(0)).ok() } else { None };
-    reply(StatusCode::OK, &json!({"segments": rows, "transcript": transcript, "legacy": legacy, "marks": marks_json(db, sid), "waiting": waiting_count(db, sid), "failed": failed, "now": now_secs(), "now_ms": now_ms()}))
+    reply(StatusCode::OK, &json!({"segments": rows, "transcript": transcript, "legacy": legacy, "marks": marks_json(db, sid), "waiting": waiting, "failed": failed, "now": now_secs(), "now_ms": now_ms()}))
+}
+
+/// What the review view needs of a segment's meta: the GM's tags and text fix, the AI's guess (kind_source "ai"), the name suggestions; the timed pieces
+/// (`words`, can be long) only when asked for (`?detail=1`)
+fn segment_tags(meta: &Value, with_words: bool) -> Value {
+    let mut o = Map::new();
+    for k in ["speaker", "kind", "kind_source", "text_edited", "name_suggestions"] {
+        if let Some(v) = meta.get(k) {
+            o.insert(k.into(), v.clone());
+        }
+    }
+    if with_words {
+        if let Some(v) = meta.get("words") {
+            o.insert("words".into(), v.clone());
+        }
+    }
+    Value::Object(o)
+}
+
+/// The file of one stored segment, for an editor; the error is the answer to give
+fn segment_audio_path(cfg: &Config, method: &Method, uri: &axum::http::Uri, headers: &axum::http::HeaderMap, sid: i64, rid: &str, idx: i64) -> Result<std::path::PathBuf, Response<Body>> {
+    let db = crate::writes::open(cfg).ok_or_else(|| detail(StatusCode::SERVICE_UNAVAILABLE, "Database unavailable"))?;
+    access(&db, cfg, method, uri, headers, sid)?;
+    if !ensure_tables(&db) {
+        return Err(detail(StatusCode::INTERNAL_SERVER_ERROR, "Could not prepare the recording tables"));
+    }
+    let rel: String = db.query_row("SELECT audio_rel FROM live_segments WHERE game_session_id = ?1 AND recording_id = ?2 AND seg_index = ?3", params![sid, rid, idx], |r| r.get(0)).optional().ok().flatten().unwrap_or_default();
+    if rel.is_empty() || rel.starts_with('/') || rel.contains("..") || rel.contains('\\') {
+        return Err(detail(StatusCode::NOT_FOUND, "No audio is stored for this segment"));
+    }
+    let root = cfg.db_path.parent().ok_or_else(|| detail(StatusCode::NOT_FOUND, "No uploads folder"))?.join("uploads");
+    let path = root.join(&rel);
+    if path.is_file() { Ok(path) } else { Err(detail(StatusCode::NOT_FOUND, "The audio of this segment is gone")) }
+}
+
+/// `{speaker?, kind?, text?}`: only the keys that are sent change. A kind set here is the GM's (`kind_source` "gm") and always wins over an AI label;
+/// a text fix is kept apart (`text_edited`) and the original stays in `text`; sending the original text (or an empty one) removes the fix.
+fn segment_meta(db: &Connection, sid: i64, rid: &str, idx: i64, body: &[u8]) -> Response<Body> {
+    let Ok(Value::Object(o)) = serde_json::from_slice::<Value>(body) else { return detail(StatusCode::BAD_REQUEST, "Send a JSON object") };
+    let Some((id, text, meta_raw)) = db
+        .query_row("SELECT id, text, meta_json FROM live_segments WHERE game_session_id = ?1 AND recording_id = ?2 AND seg_index = ?3", params![sid, rid, idx], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?)))
+        .optional()
+        .ok()
+        .flatten()
+    else {
+        return detail(StatusCode::NOT_FOUND, "No such segment");
+    };
+    let mut meta = serde_json::from_str::<Value>(&meta_raw).ok().filter(|v| v.is_object()).unwrap_or_else(|| json!({}));
+    if let Some(v) = o.get("speaker") {
+        let Some(sp) = v.as_str() else { return detail(StatusCode::BAD_REQUEST, "speaker must be text") };
+        let sp: String = sp.chars().filter(|c| !c.is_control() && *c != '*').collect::<String>().split_whitespace().collect::<Vec<_>>().join(" ");
+        if sp.chars().count() > 60 {
+            return detail(StatusCode::BAD_REQUEST, "A speaker name is at most 60 characters");
+        }
+        if sp.is_empty() { meta.as_object_mut().map(|m| m.remove("speaker")); } else { meta["speaker"] = json!(sp); }
+    }
+    if let Some(v) = o.get("kind") {
+        match v.as_str() {
+            Some("") => {
+                if let Some(m) = meta.as_object_mut() {
+                    m.remove("kind");
+                    m.remove("kind_source");
+                }
+            }
+            Some(k @ ("ic" | "table" | "rules")) => {
+                meta["kind"] = json!(k);
+                meta["kind_source"] = json!("gm");
+            }
+            _ => return detail(StatusCode::BAD_REQUEST, "kind must be ic, table, rules or empty"),
+        }
+    }
+    if let Some(v) = o.get("text") {
+        let Some(t) = v.as_str() else { return detail(StatusCode::BAD_REQUEST, "text must be text") };
+        if t.chars().count() > 20000 {
+            return detail(StatusCode::BAD_REQUEST, "A text fix is at most 20000 characters");
+        }
+        let t = t.trim();
+        if t.is_empty() || t == text.trim() { meta.as_object_mut().map(|m| m.remove("text_edited")); } else { meta["text_edited"] = json!(t); }
+    }
+    if db.execute("UPDATE live_segments SET meta_json = ?1, updated_at = ?2 WHERE id = ?3", params![meta.to_string(), now_ms(), id]).is_err() {
+        return detail(StatusCode::INTERNAL_SERVER_ERROR, "Could not save the change");
+    }
+    commit_ready(db, sid);
+    reply(StatusCode::OK, &json!({"tags": segment_tags(&meta, false), "transcript": db.query_row("SELECT COALESCE(live_transcript, '') FROM game_sessions WHERE id = ?1", [sid], |r| r.get::<_, String>(0)).unwrap_or_default()}))
 }
 
 // ── bookmarks and notes (MIC-20) ───────────────────────────────────────────────────────────────────────────────────
@@ -641,7 +767,8 @@ pub(crate) fn render_transcript(db: &Connection, sid: i64) -> String {
             let text = sg.shown().unwrap_or_default();
             let text = text.trim();
             if !text.is_empty() {
-                paragraphs.push(format!("[{}] {}", clock((sg.started_at_ms - base) / 1000, true), text));
+                let who = sg.meta.get("speaker").and_then(|v| v.as_str()).filter(|v| !v.is_empty()).map(|v| format!("**{v}:** ")).unwrap_or_default();
+                paragraphs.push(format!("[{}] {}{}", clock((sg.started_at_ms - base) / 1000, true), who, text));
             }
         }
         let rest: Vec<&&Mark> = mine.iter().filter(|m| !placed.contains(&m.id)).collect();

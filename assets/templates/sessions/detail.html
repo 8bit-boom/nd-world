@@ -370,6 +370,15 @@
     </div>
     <div id="live-stt-warning" style="display:none;font-size:.78rem;color:#e0b050;margin-bottom:.6rem;line-height:1.45"></div>
     <div id="live-transcript-text" style="background:var(--bg3);border:1px solid var(--border);border-radius:4px;padding:.6rem .75rem;font-size:.82rem;color:var(--text-dim);white-space:pre-wrap;max-height:200px;overflow-y:auto">{{ 'Loading the transcript…' if gsession.has_live_transcript else '(nothing recorded yet)' }}</div>
+    <div style="margin-top:.5rem;display:flex;gap:.6rem;align-items:center;flex-wrap:wrap">
+      <button type="button" id="live-review-toggle" class="ai-recap-btn" aria-expanded="false" aria-controls="live-review" title="Listen to a passage again, say who spoke and whether it was in character, fix the text. Only people who can edit this world's sessions see this.">📝 Review transcript</button>
+      <button type="button" id="live-review-refresh" class="ai-recap-btn" title="Reload the segments">↻</button>
+      <span id="live-review-status" aria-live="polite" style="font-size:.78rem;color:var(--text-dim)"></span>
+    </div>
+    <div id="live-review" hidden style="margin-top:.5rem;background:var(--bg3);border:1px solid var(--border);border-radius:4px;padding:.6rem .75rem">
+      <audio id="live-review-audio" controls preload="none" style="width:100%;margin-bottom:.5rem"></audio>
+      <div id="live-review-list" style="max-height:60vh;overflow-y:auto;font-size:.84rem"></div>
+    </div>
   </div>
 
   <!-- Facts — logged directly against this session, or drafted from a
@@ -566,6 +575,8 @@
 <script src="/static/js/facts-recap-parser.js?v={{ asset_v('js/facts-recap-parser.js') }}"></script>
 <script src="/static/js/live-health.js?v={{ asset_v('js/live-health.js') }}"></script>
 <script src="/static/js/live-store.js?v={{ asset_v('js/live-store.js') }}"></script>
+<script src="/static/js/live-review.js?v={{ asset_v('js/live-review.js') }}"></script>
+<script>if (window.ndLiveReview) ndLiveReview.mount({ sessionId: {{ gsession.id|tojson }} });</script>
 <script type="application/json" id="nd-session-data">{{ {
   "id": gsession.id if gsession else none,
   "title": gsession.title if gsession else "",
