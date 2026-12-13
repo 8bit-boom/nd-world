@@ -147,3 +147,114 @@ async fn clear_empties_text_and_keys() {
     assert_eq!(calls.load(Ordering::SeqCst), 2, "the same segment can be appended again after a clear");
     assert_eq!(transcript(&t, SID), "chunk 2");
 }
+
+#[tokio::test]
+async fn raw_audio_is_for_session_editors_only() {
+    const SID: i64 = 707;
+    let t = start("live7.db").await;
+    add_session(&t, SID);
+    let (url, _c) = studio(0).await;
+    point_ai_at(&t, &url);
+    let (s, b) = append(&t, &t.gm, SID, 0, true, "recording.webm").await;
+    assert_eq!(s, 200, "{b}");
+    add_user(&t, 50, "p@x.test", "player");
+    add_user(&t, 51, "a@x.test", "assistant");
+    let player = login(&t, "p@x.test", "pw-p@x.test").await;
+    let assistant = login(&t, "a@x.test", "pw-a@x.test").await;
+    let set_access = |json: &str| {
+        let db = rusqlite::Connection::open(&t.cfg.db_path).unwrap();
+        db.execute("UPDATE worlds SET section_access_json = ?1", [json]).unwrap();
+    };
+    let list = format!("/api/sessions/{SID}/live-audio");
+    let download = format!("/api/sessions/{SID}/live-audio/download");
+    // players may VIEW sessions in this world, assistants only view them: neither may hear the table (a player is stopped by the global gate, 403;
+    // an assistant with view access used to get through to the audio)
+    set_access(r#"{"sessions": {"player": "read", "assistant": "read"}}"#);
+    let (s, _, _) = send(&t.app, "GET", &format!("/sessions/{SID}"), &player, None, &[]).await;
+    assert_eq!(s, 200, "the player has view access to sessions");
+    for path in [&list, &download] {
+        let (s, _, b) = send(&t.app, "GET", path, &player, None, &[]).await;
+        assert!(s == 403 || s == 404, "player {path}: {s} {b}");
+        let (s, _, b) = send(&t.app, "GET", path, &assistant, None, &[]).await;
+        assert_eq!(s, 404, "a view-only assistant gets the answer a missing session gets: {path}: {b}");
+    }
+    let (s, _, _) = send(&t.app, "GET", "/api/sessions/99999/live-audio/download", &assistant, None, &[]).await;
+    assert_eq!(s, 404, "same answer as the unknown session");
+    // the GM, and an assistant who may edit sessions, hear it
+    for cookie in [&t.gm] {
+        let (s, _, b) = send(&t.app, "GET", &list, cookie, None, &[]).await;
+        assert_eq!(s, 200, "{b}");
+        let (s, _, b) = send(&t.app, "GET", &download, cookie, None, &[]).await;
+        assert_eq!(s, 200, "{b}");
+    }
+    set_access(r#"{"sessions": {"player": "read", "assistant": "edit"}}"#);
+    let (s, _, b) = send(&t.app, "GET", &list, &assistant, None, &[]).await;
+    assert_eq!(s, 200, "{b}");
+    let (s, _, b) = send(&t.app, "GET", &download, &assistant, None, &[]).await;
+    assert_eq!(s, 200, "{b}");
+}
+
+#[tokio::test]
+async fn the_download_answers_a_range() {
+    const SID: i64 = 708;
+    let t = start("live8.db").await;
+    add_session(&t, SID);
+    let (url, _c) = studio(0).await;
+    point_ai_at(&t, &url);
+    let (s, b) = append(&t, &t.gm, SID, 0, true, "recording.webm").await;
+    assert_eq!(s, 200, "{b}");
+    let (s, h, b) = send(&t.app, "GET", &format!("/api/sessions/{SID}/live-audio/download"), &t.gm, None, &[("range", "bytes=0-3")]).await;
+    assert_eq!(s, 206, "{b}");
+    assert_eq!(b.len(), 4);
+    let cr = h.get("content-range").and_then(|v| v.to_str().ok()).unwrap_or("");
+    assert!(cr.starts_with("bytes 0-3/"), "{cr}");
+}
+
+#[tokio::test]
+async fn the_check_reports_a_missing_model() {
+    const SID: i64 = 709;
+    let t = start("live9.db").await;
+    add_session(&t, SID);
+    let path = format!("/api/sessions/{SID}/live-transcript/check");
+    let (url, calls) = studio(409).await;
+    point_ai_at(&t, &url);
+    let (s, _, b) = send(&t.app, "GET", &path, &t.gm, None, &[]).await;
+    assert_eq!(s, 200, "{b}");
+    let v: serde_json::Value = serde_json::from_str(&b).unwrap();
+    assert_eq!(v["ok"], false, "{b}");
+    assert!(v["message"].as_str().unwrap().contains("not downloaded"), "{b}");
+    assert_eq!(v["model"], "small");
+    assert_eq!(calls.load(Ordering::SeqCst), 1);
+    // a working Studio
+    let (url, _c) = studio(0).await;
+    point_ai_at(&t, &url);
+    let (s, _, b) = send(&t.app, "GET", &path, &t.gm, None, &[]).await;
+    assert_eq!(s, 200, "{b}");
+    let v: serde_json::Value = serde_json::from_str(&b).unwrap();
+    assert_eq!(v["ok"], true, "{b}");
+    // nobody else may probe it, and an unknown session is a 404
+    add_user(&t, 50, "p@x.test", "player");
+    let player = login(&t, "p@x.test", "pw-p@x.test").await;
+    let (s, _, _) = send(&t.app, "GET", &path, &player, None, &[]).await;
+    assert!(s == 403 || s == 404, "a player never reaches the probe: {s}");
+    let (s, _, _) = send(&t.app, "GET", &path, "", None, &[]).await;
+    assert_eq!(s, 401);
+    let (s, _, _) = send(&t.app, "GET", "/api/sessions/99999/live-transcript/check", &t.gm, None, &[]).await;
+    assert_eq!(s, 404);
+}
+
+#[tokio::test]
+async fn the_check_without_a_key_says_so() {
+    const SID: i64 = 710;
+    let t = start("live10.db").await;
+    add_session(&t, SID);
+    std::env::remove_var("UNSLOTH_API_KEY");
+    let db = rusqlite::Connection::open(&t.cfg.db_path).unwrap();
+    let _ = db.execute("UPDATE app_settings SET llm_api_key = ''", []);
+    drop(db);
+    let (s, _, b) = send(&t.app, "GET", &format!("/api/sessions/{SID}/live-transcript/check"), &t.gm, None, &[]).await;
+    assert_eq!(s, 200, "{b}");
+    let v: serde_json::Value = serde_json::from_str(&b).unwrap();
+    assert_eq!(v["ok"], false);
+    assert!(v["message"].as_str().unwrap().contains("Studio API key"), "{b}");
+}

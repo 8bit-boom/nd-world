@@ -3119,7 +3119,8 @@ pub async fn concat_live_segments(segs: &[std::path::PathBuf], out: &std::path::
 /// Several segments are concatenated by Python; Range / conditional requests are Python's too.
 pub fn live_audio_download(cfg: &Config, uri: &Uri, headers: &HeaderMap) -> Option<LiveDownload> {
     use axum::http::header;
-    if [header::RANGE, header::IF_NONE_MATCH, header::IF_MODIFIED_SINCE, header::IF_MATCH, header::IF_UNMODIFIED_SINCE, header::IF_RANGE].iter().any(|h| headers.contains_key(h)) {
+    // The Rust-only image serves Range / conditional requests itself (files::send): an <audio> element always sends Range.
+    if !crate::config::python_free() && [header::RANGE, header::IF_NONE_MATCH, header::IF_MODIFIED_SINCE, header::IF_MATCH, header::IF_UNMODIFIED_SINCE, header::IF_RANGE].iter().any(|h| headers.contains_key(h)) {
         return None;
     }
     let sid = id_between(uri.path(), "/api/sessions/", "/live-audio/download")?;
@@ -3127,8 +3128,10 @@ pub fn live_audio_download(cfg: &Config, uri: &Uri, headers: &HeaderMap) -> Opti
     let Some(gs) = rows_of(&db, "SELECT * FROM game_sessions WHERE id = ?1", &[&sid])?.into_iter().next() else {
         return Some(LiveDownload::Answer(crate::idpages::refusal(404)));
     };
-    if let Some(r) = crate::edits::session_view_gate(&db, &p, gs.get("world_id")?.as_i64()?)? {
-        return Some(LiveDownload::Answer(r));
+    // session editors only (see live_audio_list): everyone else gets the answer a missing session gets
+    let world = rows_of(&db, "SELECT * FROM worlds WHERE id = ?1", &[&gs.get("world_id")?.as_i64()?])?.into_iter().next();
+    if !world.as_ref().is_some_and(|w| crate::mic::is_session_editor(&p, w)) {
+        return Some(LiveDownload::Answer(crate::idpages::refusal(404)));
     }
     let uploads = cfg.db_path.parent()?.join("uploads");
     let mut segs = vec![];
