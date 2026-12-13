@@ -80,6 +80,9 @@ pub fn is_player_safe(method: &str, path: &str) -> bool {
             | "/api/ai/attachments/audio-jobs"
             | "/api/ai/attachments/audio-jobs/chunk"
             | "/api/ai/attachments/audio-jobs/complete"
+            // transcribe a clip / an attached clip (mic.rs); the handler itself requires the world's ask-AI opt-in
+            | "/api/stt/transcribe"
+            | "/api/stt/transcribe-upload"
     ) {
         return true;
     }

@@ -72,6 +72,16 @@ async function spTranscribeFile(file) {
       onProgress: (e) => ndProgressFromUpload(bar, e, 'Transcribing through Unsloth Studio…'),
     });
     if (data.kind !== 'audio') throw new Error(`Not recognized as audio (got kind=${data.kind})`);
+    if (data.needs_transcript) {
+      // the Rust-only image stores the clip, then transcribes it in a second call
+      bar.setPercent(100, 'Transcribing through Unsloth Studio…');
+      const r = await fetch('/api/stt/transcribe-upload', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ url: data.url }),
+      });
+      const j = await r.json().catch(() => ({}));
+      if (!r.ok) throw new Error(j.detail || ('transcription failed (HTTP ' + r.status + ')'));
+      data.text = j.text || '';
+    }
     resultText.textContent = data.text
       ? data.text
       : '(empty transcript — Studio may be unreachable, still loading the speech model, or the clip has no detected speech; check Status above)';
