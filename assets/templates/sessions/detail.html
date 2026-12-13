@@ -344,6 +344,7 @@
     </div>
     <div style="display:flex;gap:.6rem;align-items:center;flex-wrap:wrap;margin-bottom:.6rem">
       <button type="button" id="live-record-btn" class="ai-recap-btn" onclick="toggleLiveRecording()">🔴 Start Recording</button>
+      <a href="#" id="live-test-mic-link" class="ai-recap-btn" style="text-decoration:none" title="Check the level, noise, clipping and quality of your microphone, and compare presets, before the session starts" onclick="if (window.ndMicPanel) { ndMicPanel.open(this, {test: true}); } return false;">🧪 Test mic</a>
       <button type="button" class="ai-recap-btn" onclick="summarizeLiveTranscript()">✨ Summarize transcript</button>
       <button type="button" class="ai-recap-btn" onclick="summarizeLiveTranscript(true)"
               title="Keeps running even if you close this tab, with the same checkpointing/RAG/retry protection a long uploaded recording gets. Best for a multi-hour transcript, where summarizing inline in one request risks timing out.">🔒 Summarize in Background</button>

@@ -194,3 +194,26 @@ test('digital silence triggers after the configured seconds, a quiet room does n
   r = t.push({ rms: 0.1, peak: 0.2, clipped: 0, zeros: false, now: 3000 });
   assert.equal(r.digitalSilence, false, 'real samples clear it');
 });
+
+test('the mic test summary flags a high noise floor, clipping and phone-call quality', () => {
+  const good = M.summarizeMicTest({ label: 'Headset', noiseFloorDb: -62, peakDb: -12, cls: 'wideband', settings: { sampleRate: 48000, channelCount: 1 } });
+  assert.ok(good.items.every((i) => i.ok), JSON.stringify(good));
+  const bad = M.summarizeMicTest({ label: 'Headset', noiseFloorDb: -38, peakDb: -1, clipping: true, cls: 'narrowband' });
+  const warn = bad.items.filter((i) => !i.ok).map((i) => i.text).join('|');
+  assert.match(warn, /noisy/);
+  assert.match(warn, /Clipping/);
+  assert.match(warn, /Phone-call quality/);
+  const wrong = M.summarizeMicTest({ label: 'Laptop mic', savedLabel: 'M0 Plus', wrongDevice: true, noiseFloorDb: -60, peakDb: -10 });
+  assert.equal(wrong.items[0].ok, false);
+  const mute = M.summarizeMicTest({ label: 'x', digitalSilence: true, peakDb: -120, noiseFloorDb: -120 });
+  assert.ok(mute.items.some((i) => !i.ok && /No sound at all/.test(i.text)));
+  const quiet = M.summarizeMicTest({ label: 'x', noiseFloorDb: -70, peakDb: -45 });
+  assert.ok(quiet.items.some((i) => !i.ok && /Too quiet/.test(i.text)));
+});
+
+test('the test sentence uses campaign names when there are at least two', () => {
+  assert.match(M.testSentence([]), /Varga Orlov/);
+  const s = M.testSentence(['Mira', 'Thorn Vale', 'The Rusty Cup', 'Gob']);
+  assert.match(s, /^Mira met Thorn Vale at The Rusty Cup/);
+  assert.match(s, /Gob/);
+});

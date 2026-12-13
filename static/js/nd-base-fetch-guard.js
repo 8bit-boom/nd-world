@@ -168,7 +168,8 @@ async function ndMicOpen(opts) {
   var core = window.ndMicCore;
   var store = ndMicStorage();
   var prefs = core ? core.readPrefs(store) : { deviceId: '', label: '', groupId: '', preset: 'laptop', overrides: {} };
-  var preset = core ? core.resolvePreset(prefs.preset, prefs.overrides) : { ec: true, ns: true, agc: true, bitrate: 32000 };
+  // opts.presetId: use this preset instead of the remembered one (the mic test's A/B of presets); the device is still the remembered one
+  var preset = core ? (opts.presetId ? core.resolvePreset(opts.presetId) : core.resolvePreset(prefs.preset, prefs.overrides)) : { ec: true, ns: true, agc: true, bitrate: 32000 };
   var constraints = core ? core.buildConstraints(preset, '') : { audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true } };
   var devices = [];
   try { devices = await navigator.mediaDevices.enumerateDevices(); } catch (e) { devices = []; }
@@ -222,7 +223,7 @@ function ndMicRecorder(onStop, onError, existingStream, opts) {
     var core = window.ndMicCore, o = {};
     if (!core) return o;
     var prefs = core.readPrefs(ndMicStorage());
-    var preset = (openInfo && openInfo.preset) || core.resolvePreset(prefs.preset, prefs.overrides);
+    var preset = (openInfo && openInfo.preset) || (opts && opts.presetId && core.resolvePreset(opts.presetId)) || core.resolvePreset(prefs.preset, prefs.overrides);
     var mime = core.pickMime(function (t) { return window.MediaRecorder.isTypeSupported && MediaRecorder.isTypeSupported(t); });
     if (mime) o.mimeType = mime;
     if (preset && preset.bitrate) o.audioBitsPerSecond = preset.bitrate;

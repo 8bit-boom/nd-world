@@ -24,7 +24,7 @@
   function render(container) {
     var prefs = core.readPrefs(store());
     var stream = null, meter = null, destroyed = false;
-    var devices = [];
+    var devices = [], summaryTimer = null, lastOpened = null, busyAB = false;
 
     var wrap = el('div', { className: 'nd-mic-panel', style: 'display:flex;flex-direction:column;gap:.7rem' });
 
@@ -63,7 +63,12 @@
     var testBtn = el('button', { type: 'button', className: 'ai-recap-btn', style: 'align-self:flex-start' }, '🎙 Test microphone');
     var openedBox = el('div', { style: SMALL + ';display:none;border:1px solid var(--border);border-radius:4px;padding:.45rem .6rem;background:var(--bg3)' });
     var meterBox = el('div', { style: 'display:none' });
-    testRow.appendChild(testBtn); testRow.appendChild(meterBox); testRow.appendChild(openedBox);
+    var summaryBox = el('ul', { id: 'nd-mic-summary', style: SMALL + ';display:none;margin:0;padding-left:1.1rem;list-style:none' });
+    var abBtn = el('button', { type: 'button', id: 'nd-mic-ab-btn', className: 'ai-recap-btn', style: 'align-self:flex-start' }, '🧪 A/B presets (3 × 5 s)');
+    var abNote = el('div', { id: 'nd-mic-ab-note', style: SMALL + ';display:none' });
+    var abTable = el('table', { id: 'nd-mic-ab-table', style: SMALL + ';display:none;border-collapse:collapse;width:100%' });
+    testRow.appendChild(testBtn); testRow.appendChild(meterBox); testRow.appendChild(openedBox); testRow.appendChild(summaryBox);
+    testRow.appendChild(abBtn); testRow.appendChild(abNote); testRow.appendChild(abTable);
 
     // BLUETOOTH NOTE. "A Bluetooth speakerphone drops to call quality while its microphone is on, music through it too" is general Bluetooth
     // (HFP/HSP) behaviour assumed for the EMEET M0 Plus, and the iOS sentence is WebKit behaviour as commonly reported: both UNVERIFIED here.
@@ -146,6 +151,7 @@
     }
 
     function stopTest() {
+      if (summaryTimer) { clearTimeout(summaryTimer); summaryTimer = null; }
       if (meter) { try { meter.stop(); } catch (e) { /* gone */ } meter = null; }
       if (stream) { stream.getTracks().forEach(function (t) { t.stop(); }); stream = null; }
       meterBox.style.display = 'none'; meterBox.textContent = '';
@@ -153,6 +159,7 @@
     }
 
     function showOpened(info) {
+      lastOpened = info;
       openedBox.style.display = '';
       openedBox.textContent = '';
       var s = info.settings || {};
@@ -168,6 +175,112 @@
       }
     }
 
+    function tuning() { return Object.assign({ testSeconds: 10, abSeconds: 5, abLeadSeconds: 3 }, root.__ndMicTuning || {}); }
+    function testSeconds() { return tuning().testSeconds; }
+
+    // After the test seconds: the checklist (pure summarizeMicTest). Nothing is uploaded.
+    function showSummary() {
+      summaryTimer = null;
+      if (!meter || destroyed) return;
+      var st = meter.stats() || {}, info = lastOpened || {}, s = info.settings || {};
+      var res = core.summarizeMicTest({
+        label: info.label, savedLabel: info.savedLabel, wrongDevice: info.wrongDevice || info.fallback,
+        noiseFloorDb: st.noiseFloorDb, peakDb: st.peakDb, clipping: st.state && st.state.clipping, tooQuiet: st.state && st.state.tooQuiet,
+        digitalSilence: st.state && st.state.digitalSilence, cls: st.cls, settings: s,
+      });
+      summaryBox.textContent = '';
+      res.items.forEach(function (it) {
+        var li = el('li', { style: 'color:' + (it.ok ? 'var(--text)' : '#e0b050') }, (it.ok ? '✔ ' : '⚠ ') + it.text);
+        summaryBox.appendChild(li);
+      });
+      summaryBox.style.display = '';
+    }
+
+    // The A/B: for each preset reopen the stream with it, record abSeconds, send the clip to /api/stt/transcribe (stores nothing), show a row.
+    function recordClip(info, presetId, seconds) {
+      return new Promise(function (resolve) {
+        var done = false;
+        var rec = root.ndMicRecorder(function (blob, mime) { if (!done) { done = true; resolve({ blob: blob, mime: mime }); } },
+          function (e) { if (!done) { done = true; resolve({ error: e }); } }, info.stream, { presetId: presetId });
+        rec.start().then(function (ok) {
+          if (!ok) return;
+          setTimeout(function () { rec.stop(); }, seconds * 1000);
+        });
+      });
+    }
+    function abRow(cells) {
+      var tr = el('tr');
+      cells.forEach(function (c, i) {
+        var td = el('td', { style: 'border-top:1px solid var(--border);padding:.25rem .4rem;vertical-align:top' + (i === 1 ? ';color:var(--text)' : '') });
+        if (c && c.node) td.appendChild(c.node); else td.textContent = c == null ? '' : String(c);
+        tr.appendChild(td);
+      });
+      return tr;
+    }
+    function runAB() {
+      if (busyAB) return;
+      busyAB = true; abBtn.disabled = true;
+      stopTest();
+      var seconds = tuning().abSeconds;
+      abTable.style.display = ''; abTable.textContent = '';
+      var head = el('tr'); ['Preset', 'What Studio heard', 'Seconds', 'Levels', ''].forEach(function (h) { head.appendChild(el('th', { style: 'text-align:left;padding:.25rem .4rem' }, h)); });
+      abTable.appendChild(head);
+      var slow = null;
+      var order = ['laptop', 'speakerphone', 'studio'];
+      var chain = loadNames().then(function () { abNote.style.display = ''; abNote.textContent = 'Read the same sentence each time: ' + core.testSentence(abNames) + ' (starting in ' + tuning().abLeadSeconds + ' s)'; })
+        .then(function () { return new Promise(function (r) { setTimeout(r, tuning().abLeadSeconds * 1000); }); });
+      order.forEach(function (id) {
+        chain = chain.then(function () {
+          if (destroyed) return;
+          var row = abRow([core.PRESETS[id].label, 'recording ' + seconds + ' s…', '', '', '']);
+          abTable.appendChild(row);
+          var local = null, m = null;
+          return root.ndMicOpen({ presetId: id }).then(function (info) {
+            local = info;
+            m = root.ndMicPanel.meter(info.stream, null, null);
+            return recordClip(info, id, seconds);
+          }).then(function (clip) {
+            var st = m && m.stats(); if (m) m.stop();
+            if (local) local.stream.getTracks().forEach(function (t) { t.stop(); });
+            var levels = st ? Math.round(st.peakDb) + ' dB peak, floor ' + Math.round(st.noiseFloorDb) + ' dB' : '';
+            if (clip.error) { row.replaceWith(abRow([core.PRESETS[id].label, '⚠ ' + (clip.error.message || clip.error), '', levels, ''])); return; }
+            var t0 = Date.now();
+            row.cells[1].textContent = 'transcribing…';
+            slow = setTimeout(function () { abNote.textContent = 'Studio may need a minute to load the speech model.'; }, 10000);
+            var fd = new FormData();
+            fd.append('file', clip.blob, root.ndMicFilename ? root.ndMicFilename(clip.mime) : 'recording.webm');
+            return fetch('/api/stt/transcribe', { method: 'POST', body: fd, credentials: 'same-origin' }).then(function (r) {
+              return r.json().catch(function () { return {}; }).then(function (j) { return { ok: r.ok, j: j }; });
+            }).then(function (res) {
+              clearTimeout(slow);
+              var secs = ((Date.now() - t0) / 1000).toFixed(1);
+              var text = res.ok ? (res.j.text || '(nothing heard)') : '⚠ ' + (res.j.detail || res.j.message || 'Studio did not answer');
+              var pick = el('button', { type: 'button', className: 'ai-recap-btn', style: 'padding:.15rem .5rem' }, 'Use this');
+              pick.setAttribute('data-preset', id);
+              pick.onclick = function () {
+                prefs.preset = id; prefs.overrides = {}; save(); syncPreset();
+                abNote.textContent = 'Preset set to “' + core.PRESETS[id].label + '”.';
+              };
+              row.replaceWith(abRow([core.PRESETS[id].label, text, secs, levels, { node: pick }]));
+            });
+          }).catch(function (e) {
+            if (m) m.stop();
+            if (local) local.stream.getTracks().forEach(function (t) { t.stop(); });
+            row.replaceWith(abRow([core.PRESETS[id].label, '⚠ ' + (root.ndMicErrorText ? root.ndMicErrorText(e, ' ') : (e && e.message)), '', '', '']));
+          });
+        });
+      });
+      chain.then(function () { busyAB = false; abBtn.disabled = false; if (!/Preset set/.test(abNote.textContent)) abNote.textContent += ' — pick the winner with “Use this”.'; });
+    }
+    abBtn.onclick = runAB;
+    var abNames = [];
+    // names from the campaign (MIC-17's /api/stt/vocabulary); an older server or a 4xx leaves the fixed sentence
+    function loadNames() {
+      var sidm = /\/sessions\/(\d+)/.exec(location.pathname);
+      return fetch('/api/stt/vocabulary' + (sidm ? '?session_id=' + sidm[1] : ''), { credentials: 'same-origin' }).then(function (r) { return r.ok ? r.json() : null; })
+        .then(function (j) { if (j && j.names) abNames = j.names; }).catch(function () { /* the fixed sentence stays */ });
+    }
+
     function startTest() {
       stopTest();
       testBtn.disabled = true;
@@ -181,6 +294,8 @@
         listDevices();   // labels are known now
         if (root.ndMicPanel && root.ndMicPanel.meter) {
           meterBox.style.display = '';
+          summaryBox.style.display = 'none'; summaryBox.textContent = '';
+          summaryTimer = setTimeout(showSummary, testSeconds() * 1000);
           meter = root.ndMicPanel.meter(stream, meterBox, function (ev) {
             if (ev.type === 'quality' || ev.type === 'qualityDrop') {
               var q = document.getElementById('nd-mic-quality');
@@ -202,7 +317,7 @@
 
     syncPreset();
     listDevices();
-    return { destroy: function () { destroyed = true; stopTest(); if (navigator.mediaDevices && navigator.mediaDevices.removeEventListener) navigator.mediaDevices.removeEventListener('devicechange', listDevices); } };
+    return { startTest: function () { if (!stream) startTest(); }, destroy: function () { destroyed = true; stopTest(); if (navigator.mediaDevices && navigator.mediaDevices.removeEventListener) navigator.mediaDevices.removeEventListener('devicechange', listDevices); } };
   }
 
   var popover = null;
@@ -216,7 +331,7 @@
     popover = null;
   }
 
-  function open(anchor) {
+  function open(anchor, opts) {
     var wasOpen = popover && popover.anchor === anchor;
     closePopover();
     if (wasOpen) return;
@@ -232,6 +347,7 @@
     node.appendChild(body);
     document.body.appendChild(node);
     var inst = render(body);
+    if (opts && opts.test) inst.startTest();
     var r = anchor && anchor.getBoundingClientRect ? anchor.getBoundingClientRect() : { left: 16, bottom: 16, top: 16 };
     var left = Math.max(16, Math.min(r.left, (window.innerWidth || 800) - node.offsetWidth - 16));
     var top = r.bottom + 6;
