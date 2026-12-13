@@ -1102,7 +1102,7 @@ Status: DONE 918ae481
 **Depends on:** MIC-05.
 
 ### MIC-26 Accessibility, keyboard, phone layout and translations (S-M)
-Status: TODO
+Status: DONE 5dda7745
 
 **Change:**
 * `aria-live="assertive"` on `#live-alert` (it has `role="alert"` already), `role="meter"` with `aria-valuemin/max/now` (dBFS) on the meter, `aria-pressed` on mic toggles, visible focus,
