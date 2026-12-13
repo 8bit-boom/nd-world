@@ -2159,14 +2159,14 @@ pub use recap_routes::*;
 // One recorded chunk: its raw audio is kept first (when "Save raw audio" is ticked), then it is transcribed and the text appended to the session's live
 // transcript, once per (recording id, segment) - a retry of a chunk the server already committed adds nothing. Python-free image only.
 
-const LIVE_AUDIO_EXTS: &[&str] = &[".mp3", ".ogg", ".oga", ".wav", ".m4a", ".flac", ".opus", ".webm", ".aac"];
+pub(crate) const LIVE_AUDIO_EXTS: &[&str] = &[".mp3", ".ogg", ".oga", ".wav", ".m4a", ".flac", ".opus", ".webm", ".aac"];
 
 fn live_inflight() -> &'static std::sync::Mutex<std::collections::HashMap<String, std::time::Instant>> {
     static M: std::sync::OnceLock<std::sync::Mutex<std::collections::HashMap<String, std::time::Instant>>> = std::sync::OnceLock::new();
     M.get_or_init(Default::default)
 }
 
-fn live_stt_lock() -> &'static tokio::sync::Mutex<()> {
+pub(crate) fn live_stt_lock() -> &'static tokio::sync::Mutex<()> {
     static L: std::sync::OnceLock<tokio::sync::Mutex<()>> = std::sync::OnceLock::new();
     L.get_or_init(|| tokio::sync::Mutex::new(()))
 }
@@ -2252,6 +2252,14 @@ fn live_plan(cfg: &Config, uri: &Uri, headers: &HeaderMap, body: &[u8]) -> Optio
             return Some(LivePlan::Answer(crate::ai_more::detail(S::PAYLOAD_TOO_LARGE, "File too large")));
         }
         let uploads = cfg.db_path.parent()?.join("uploads");
+        // the free-space guard (ND_MIN_FREE_MB) every write of audio honours
+        if let Some(free) = crate::disk::free_bytes(crate::disk::existing_dir(&uploads)) {
+            let reserve = crate::disk::reserve_bytes();
+            if free < (file.data.len() as u64).saturating_add(reserve) {
+                return Some(LivePlan::Answer(crate::ai_more::detail(S::from_u16(507).ok()?, format!(
+                    "Not enough free disk space to save this segment's raw audio (ND_MIN_FREE_MB={}). Nothing was transcribed; free some space and the chunk will be sent again.", reserve / (1024 * 1024)))));
+            }
+        }
         let dir = uploads.join("live").join(sid.to_string()).join(&recording_id);
         let dest = dir.join(format!("{segment_index:06}{ext}"));
         if let Err(e) = std::fs::create_dir_all(&dir).and_then(|_| std::fs::write(&dest, &file.data)) {

@@ -186,6 +186,10 @@ pub(super) fn session_recap_publish(c: &mut Ctx, ids: &[i64]) -> Option<Response
 pub(super) fn session_live_clear(c: &mut Ctx, ids: &[i64]) -> Option<Response<Body>> {
     editable_session(c, ids[0])?;
     orm::update(&c.db, "game_sessions", ids[0], &[("live_transcript", s("")), ("live_transcript_segments_json", s(""))])?;
+    // the stored segments' texts go with it (the raw audio files stay listed, as before)
+    if crate::live_segments::ensure_tables(&c.db) {
+        c.db.execute("DELETE FROM live_segments WHERE game_session_id = ?1", [ids[0]]).ok()?;
+    }
     json_response(&json!({"transcript": ""}))
 }
 

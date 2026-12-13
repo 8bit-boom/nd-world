@@ -1,0 +1,253 @@
+//! The live recording's segment store: segments are stored first and transcribed by a background worker, in order, surviving Studio being down.
+mod common;
+use axum::body::{to_bytes, Body};
+use axum::response::Response;
+use common::*;
+use serde_json::{json, Value};
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
+
+const RID: &str = "0123456789abcdef0123456789abcdef";
+
+/// A mock Studio: answers "seg <index from the file name>", counts calls, records the model and the other form fields, and can answer 503 a number of times or 409.
+#[derive(Clone)]
+struct Mock {
+    url: String,
+    calls: Arc<AtomicUsize>,
+    fail_503: Arc<AtomicUsize>,
+    mode_409: Arc<AtomicUsize>,
+    models: Arc<Mutex<Vec<String>>>,
+}
+
+fn field(body: &str, name: &str) -> Option<String> {
+    let k = format!("name=\"{name}\"\r\n\r\n");
+    let i = body.find(&k)? + k.len();
+    Some(body[i..].split("\r\n").next()?.to_string())
+}
+
+async fn studio() -> Mock {
+    let m = Mock { url: String::new(), calls: Arc::new(AtomicUsize::new(0)), fail_503: Arc::new(AtomicUsize::new(0)), mode_409: Arc::new(AtomicUsize::new(0)), models: Arc::new(Mutex::new(vec![])) };
+    let m2 = m.clone();
+    let router = axum::Router::new().fallback(move |req: axum::extract::Request| {
+        let m = m2.clone();
+        async move {
+            let path = req.uri().path().to_string();
+            let bytes = to_bytes(req.into_body(), 1 << 24).await.unwrap_or_default();
+            let j = |s: u16, v: Value| Response::builder().status(s).header("content-type", "application/json").body(Body::from(v.to_string())).unwrap();
+            if path == "/v1/models" {
+                return j(200, json!({"data": [{"id": "m"}]}));
+            }
+            let body = String::from_utf8_lossy(&bytes).to_string();
+            m.calls.fetch_add(1, Ordering::SeqCst);
+            m.models.lock().unwrap().push(field(&body, "model").unwrap_or_default());
+            if m.fail_503.load(Ordering::SeqCst) > 0 {
+                m.fail_503.fetch_sub(1, Ordering::SeqCst);
+                return j(503, json!({"error": {"message": "busy"}}));
+            }
+            if m.mode_409.load(Ordering::SeqCst) > 0 {
+                return j(409, json!({"error": {"message": "STT model 'small' is not downloaded"}}));
+            }
+            let idx = body.split("filename=\"").nth(1).and_then(|s| s.split('"').next()).and_then(|f| f.split('.').next()).and_then(|n| n.trim_start_matches('0').parse::<i64>().ok().or(Some(0))).unwrap_or(-1);
+            j(200, json!({"text": format!("seg {idx}")}))
+        }
+    });
+    Mock { url: mock_studio(router).await, ..m }
+}
+
+async fn rig(db: &str) -> (TestApp, Mock) {
+    std::env::set_var("ND_LIVE_RETRY_BASE_MS", "10");
+    let t = start(db).await;
+    let m = studio().await;
+    point_ai_at(&t, &m.url);
+    let c = rusqlite::Connection::open(&t.cfg.db_path).unwrap();
+    c.execute("INSERT INTO game_sessions (id, world_id, session_num, title) VALUES (801, 1, 801, 'Mic')", []).unwrap();
+    (t, m)
+}
+
+const SID: i64 = 801;
+
+async fn upload(t: &TestApp, cookie: &str, sid: i64, idx: i64, keep: &str, stats: &str, data: Vec<u8>) -> (axum::http::StatusCode, Value) {
+    let idx_s = idx.to_string();
+    let started = (idx * 60_000).to_string();
+    let fields = vec![("recording_id", RID), ("segment_index", idx_s.as_str()), ("started_at_ms", started.as_str()), ("duration_ms", "60000"), ("keep_audio", keep), ("stats", stats)];
+    let (s, _, body) = send_multipart(&t.app, &format!("/api/sessions/{sid}/live/segments"), cookie, &fields, Some(("file", "recording.webm", "audio/webm", data))).await;
+    (s, serde_json::from_str(&body).unwrap_or(json!({"raw": body})))
+}
+
+async fn status(t: &TestApp) -> Value {
+    let (s, _, body) = send(&t.app, "GET", &format!("/api/sessions/{SID}/live/status"), &t.gm, None, &[]).await;
+    assert_eq!(s, 200, "{body}");
+    serde_json::from_str(&body).unwrap()
+}
+
+/// Polls the status until nothing is waiting (at most `secs`)
+async fn settle(t: &TestApp, secs: u64) -> Value {
+    let start = std::time::Instant::now();
+    loop {
+        let v = status(t).await;
+        if v["waiting"] == 0 || start.elapsed().as_secs() >= secs {
+            return v;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    }
+}
+
+fn row(t: &TestApp, idx: i64) -> (String, i64, String, String, String) {
+    let db = rusqlite::Connection::open(&t.cfg.db_path).unwrap();
+    db.query_row("SELECT status, attempts, text, error, audio_rel FROM live_segments WHERE game_session_id = ?1 AND seg_index = ?2", [SID, idx],
+        |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?))).unwrap()
+}
+
+fn bytes() -> Vec<u8> {
+    vec![1, 2, 3, 4, 5, 6, 7, 8]
+}
+
+#[tokio::test]
+async fn a_stored_segment_is_transcribed_after_the_upload_returns() {
+    let (t, _m) = rig("ls1.db").await;
+    let (s, v) = upload(&t, &t.gm, SID, 0, "1", "{}", bytes()).await;
+    assert_eq!(s, 200, "{v}");
+    assert_eq!(v["stored"], true);
+    assert_eq!(v["status"], "stored");
+    let v = settle(&t, 5).await;
+    assert_eq!(v["transcript"], "seg 0", "{v}");
+    assert_eq!(v["segments"][0]["status"], "done");
+    assert_eq!(v["waiting"], 0);
+    // the raw audio is listed for the download route
+    assert!(t.dir.path().join(format!("uploads/live/{SID}/{RID}/000000.webm")).is_file());
+}
+
+#[tokio::test]
+async fn segments_commit_in_index_order_even_when_uploaded_out_of_order() {
+    let (t, _m) = rig("ls2.db").await;
+    assert_eq!(upload(&t, &t.gm, SID, 1, "1", "{}", bytes()).await.0, 200);
+    let v = settle(&t, 5).await;
+    assert_eq!(v["segments"][0]["status"], "done");
+    assert_eq!(v["transcript"], "", "segment 1 waits for segment 0: {v}");
+    assert_eq!(upload(&t, &t.gm, SID, 0, "1", "{}", bytes()).await.0, 200);
+    let v = settle(&t, 5).await;
+    assert_eq!(v["transcript"], "seg 0 seg 1", "{v}");
+}
+
+#[tokio::test]
+async fn a_duplicate_upload_is_harmless() {
+    let (t, m) = rig("ls3.db").await;
+    assert_eq!(upload(&t, &t.gm, SID, 0, "1", "{}", bytes()).await.0, 200);
+    settle(&t, 5).await;
+    let (s, v) = upload(&t, &t.gm, SID, 0, "1", "{}", bytes()).await;
+    assert_eq!(s, 200);
+    assert_eq!(v["duplicate"], true, "{v}");
+    assert_eq!(v["status"], "done");
+    tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+    assert_eq!(m.calls.load(Ordering::SeqCst), 1, "Studio is called once");
+    assert_eq!(status(&t).await["transcript"], "seg 0");
+}
+
+#[tokio::test]
+async fn studio_down_keeps_segments_stored_then_transcribes() {
+    let (t, m) = rig("ls4.db").await;
+    m.fail_503.store(2, Ordering::SeqCst);
+    assert_eq!(upload(&t, &t.gm, SID, 0, "1", "{}", bytes()).await.0, 200);
+    let v = settle(&t, 10).await;
+    assert_eq!(v["segments"][0]["status"], "done", "{v}");
+    let r = row(&t, 0);
+    assert_eq!(r.0, "done");
+    assert_eq!(r.1, 2, "two retries");
+    assert_eq!(r.3, "", "the error is cleared once it works");
+    assert_eq!(m.calls.load(Ordering::SeqCst), 3);
+}
+
+#[tokio::test]
+async fn a_bad_model_fails_the_segment_with_the_reason() {
+    let (t, m) = rig("ls5.db").await;
+    m.mode_409.store(1, Ordering::SeqCst);
+    assert_eq!(upload(&t, &t.gm, SID, 0, "1", "{}", bytes()).await.0, 200);
+    let v = settle(&t, 5).await;
+    assert_eq!(v["segments"][0]["status"], "failed", "{v}");
+    assert!(v["segments"][0]["error"].as_str().unwrap().contains("not downloaded"), "{v}");
+    assert_eq!(v["failed"], 1);
+    // the model is fixed: retry on the server
+    m.mode_409.store(0, Ordering::SeqCst);
+    let (s, _, b) = send(&t.app, "POST", &format!("/api/sessions/{SID}/live/segments/retry"), &t.gm, Some(json!({})), &[]).await;
+    assert_eq!(s, 200, "{b}");
+    let v = settle(&t, 5).await;
+    assert_eq!(v["segments"][0]["status"], "done", "{v}");
+    assert_eq!(v["transcript"], "seg 0");
+    assert_eq!(v["failed"], 0);
+}
+
+#[tokio::test]
+async fn keep_audio_off_deletes_the_file_after_transcription() {
+    let (t, _m) = rig("ls6.db").await;
+    assert_eq!(upload(&t, &t.gm, SID, 0, "", "{}", bytes()).await.0, 200);
+    let file = t.dir.path().join(format!("uploads/live/{SID}/{RID}/000000.webm"));
+    assert!(file.is_file() || row(&t, 0).0 != "stored", "the audio is on disk until it is transcribed");
+    settle(&t, 5).await;
+    let r = row(&t, 0);
+    assert_eq!(r.0, "done");
+    assert_eq!(r.4, "", "no audio path any more");
+    assert!(!file.exists());
+    let db = rusqlite::Connection::open(&t.cfg.db_path).unwrap();
+    let list: String = db.query_row("SELECT COALESCE(live_audio_files_json, '') FROM game_sessions WHERE id = ?1", [SID], |r| r.get(0)).unwrap();
+    assert!(!list.contains("000000"), "{list}");
+}
+
+#[tokio::test]
+async fn a_player_is_refused_and_signed_out_gets_401_and_another_worlds_session_is_refused() {
+    let (t, m) = rig("ls7.db").await;
+    {
+        let db = rusqlite::Connection::open(&t.cfg.db_path).unwrap();
+        db.execute("INSERT INTO worlds (id, name, slug) VALUES (2, 'Other', 'other')", []).ok();
+        db.execute("INSERT INTO game_sessions (id, world_id, session_num, title) VALUES (802, 2, 1, 'Elsewhere')", []).unwrap();
+        db.execute("UPDATE worlds SET section_access_json = '{\"sessions\": {\"player\": \"read\"}}' WHERE id = 1", []).unwrap();
+    }
+    add_user(&t, 50, "p@x.test", "player");
+    let player = login(&t, "p@x.test", "pw-p@x.test").await;
+    assert!(!player.is_empty());
+    // a player: refused on every route, nothing stored, Studio never called
+    let (s, v) = upload(&t, &player, SID, 0, "1", "{}", bytes()).await;
+    assert!(s == 403 || s == 404, "{s} {v}");
+    let (s, _, _) = send(&t.app, "GET", &format!("/api/sessions/{SID}/live/status"), &player, None, &[]).await;
+    assert!(s == 403 || s == 404, "{s}");
+    let (s, _, _) = send(&t.app, "POST", &format!("/api/sessions/{SID}/live/segments/retry"), &player, Some(json!({})), &[]).await;
+    assert!(s == 403 || s == 404, "{s}");
+    // signed out
+    let (s, _) = upload(&t, "", SID, 0, "1", "{}", bytes()).await;
+    assert!(s == 401 || s == 403, "{s}");
+    let (s, _, _) = send(&t.app, "GET", &format!("/api/sessions/{SID}/live/status"), "", None, &[]).await;
+    assert!(s == 401 || s == 403, "{s}");
+    // a session that does not exist, and a session of another world
+    let (s, _, _) = send(&t.app, "GET", "/api/sessions/99999/live/status", &t.gm, None, &[]).await;
+    assert_eq!(s, 404);
+    let (s, _, _) = send(&t.app, "GET", "/api/sessions/802/live/status", &player, None, &[]).await;
+    assert!(s == 403 || s == 404, "{s}");
+    let db = rusqlite::Connection::open(&t.cfg.db_path).unwrap();
+    let n: i64 = db.query_row("SELECT COUNT(*) FROM live_segments", [], |r| r.get(0)).unwrap();
+    assert_eq!(n, 0);
+    assert_eq!(m.calls.load(Ordering::SeqCst), 0);
+}
+
+#[tokio::test]
+async fn restart_sweep_requeues_transcribing_rows() {
+    let (t, _m) = rig("ls8.db").await;
+    let db = rusqlite::Connection::open(&t.cfg.db_path).unwrap();
+    assert!(nd_gateway::startup::ensure_live_segments(&db));
+    db.execute("INSERT INTO live_segments (world_id, game_session_id, recording_id, seg_index, status) VALUES (1, ?1, ?2, 0, 'transcribing')", rusqlite::params![SID, RID]).unwrap();
+    assert_eq!(nd_gateway::live_segments::sweep(&db), 1);
+    let st: String = db.query_row("SELECT status FROM live_segments WHERE seg_index = 0", [], |r| r.get(0)).unwrap();
+    assert_eq!(st, "stored");
+    // the schema step is idempotent
+    assert!(nd_gateway::startup::ensure_live_segments(&db));
+}
+
+#[tokio::test]
+async fn clearing_the_transcript_drops_the_stored_texts() {
+    let (t, _m) = rig("ls9.db").await;
+    assert_eq!(upload(&t, &t.gm, SID, 0, "1", "{}", bytes()).await.0, 200);
+    settle(&t, 5).await;
+    let (s, _, b) = send_form(&t.app, &format!("/api/sessions/{SID}/live-transcript/clear"), &t.gm, "").await;
+    assert!(s == 200 || s == 303, "{s} {b}");
+    let v = status(&t).await;
+    assert_eq!(v["transcript"], "");
+    assert_eq!(v["segments"].as_array().unwrap().len(), 0, "{v}");
+}
