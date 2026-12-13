@@ -1057,7 +1057,7 @@ Tables are additive; revert to roll back.
 **Depends on:** MIC-18 (MIC-20 and MIC-22 optional).
 
 ### MIC-24 In-character / table talk / rules: an AI labelling step, overridable, and a recap option to leave table talk out (M)
-Status: TODO
+Status: DONE b827872e
 
 **Problem/evidence:** recaps of raw table audio mix the story with pizza orders and rules lookups.
 
