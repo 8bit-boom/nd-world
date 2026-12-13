@@ -485,11 +485,14 @@ phase, a mic that never comes back, a simulated sleep, and the network switched 
 
 **Not changed:** the 25 MiB per-chunk cap and the server routes — the loss was client-side.
 
-## Superseded by the microphone plan (docs/MICROPHONE_PLAN.md, pass 1)
+## Superseded by the microphone plan (docs/MICROPHONE_PLAN.md, passes 1 and 2)
 
-The plan's findings B2-B8 build on this audit and are fixed in pass 1 (see `docs/MICROPHONE.md`):
+The plan's findings B2-B13 build on this audit and are fixed in passes 1 and 2 (see `docs/MICROPHONE.md`):
 * Superseded by MIC-10: the raw-audio list and download were readable by anyone with view access to sessions (a view-only assistant; players are stopped earlier by the global gate), the download answered 501 to `Range` (so `<audio>` could not play it), and the pre-flight check was dead whenever a Studio key was set.
 * Superseded by MIC-04: Safari / iOS `audio/mp4` recordings were named `.webm`; every recorder now opens the chosen device and preset, mono, 32 kbps by default.
 * Superseded by MIC-08: a reconnect after a Bluetooth drop could open the default (laptop) microphone without telling anyone, a mute was not counted as lost time, and exact digital silence took 150 s to be noticed. Reconnects now stay on the same device by label, a fallback after 3 minutes is announced loudly, mutes of 5 s or more and 8 s of exact zeros are gaps with a kind.
 * Superseded by MIC-09: a throttled background tab could be reported as a paused computer; the pause check now also reads the audio clock.
-* Still open (pass 2): B9 (cuts mid-word), B10 (silent chunks sent to the GPU), B11-B13 (flat transcript, free-space guard, upload tied to transcription).
+* Superseded by MIC-12 / MIC-13 (pass 2, B12, B13): the upload no longer waits for Studio. A segment is stored on the server at once and a background worker transcribes it, so the page can be closed ("safe on the server"); saving live audio now honours `ND_MIN_FREE_MB` (the old append route too). The 409 "still transcribing this segment" wait of finding 1 is not used by the new route (a duplicate answers 200); the old route stays for an older page.
+* Superseded by MIC-14 (B9): chunks end at the first pause after the target length (at most 20 s later), not at a timer in the middle of a word.
+* Superseded by MIC-15 (B10): a segment the browser measured as silent is checked by ffmpeg and not sent to the GPU; known silence phrases on mostly silent audio are removed (the raw text is kept).
+* Superseded by MIC-18 (B11): the live transcript is rendered from the stored segments with `[h:mm:ss]` timestamps and "not recorded" lines; a retried chunk lands in its place by index (the "retried chunks append at the current end" caveat of finding 3 no longer applies on the new route).

@@ -1,7 +1,7 @@
 # Microphone, recording and speech-to-text: the user guide
 
-Written for the GM. The plan behind it is `docs/MICROPHONE_PLAN.md`; the older recorder audit is `docs/LIVE_RECORDING_AUDIT.md`. This guide covers what pass 1
-shipped (MIC-01 to MIC-10). Parts that come with later passes are marked "planned".
+Written for the GM. The plan behind it is `docs/MICROPHONE_PLAN.md`; the older recorder audit is `docs/LIVE_RECORDING_AUDIT.md`. This guide covers what passes 1 and 2
+shipped (MIC-01 to MIC-19). Parts that come with the last pass are marked "planned".
 
 Speech-to-text and the LLM run on Unsloth Studio. Everything here is per browser (the choices are kept in this browser's `localStorage`, key `ndMic:v1`).
 
@@ -82,12 +82,72 @@ Raw table audio contains everything said at the table, including GM secrets. Sin
 * The download answers `Range`, so the recording can be played and seeked in a browser.
 * The pre-flight check (`/live-transcript/check`) now really probes Studio and shows "Transcription isn't ready" with Studio's message (for example a speech
   model that is not downloaded).
+* The new routes of pass 2 (`/api/sessions/{id}/live/*`, `/live-audio/delete`, `/api/stt/capabilities*`, `/api/stt/settings`, `/api/stt/vocabulary`, `/api/stt/storage`) are GM / session-editor only: a signed-out caller gets 401, a player of the same world 403 (the global gate or the handler), anybody else 404.
 * Not decided yet (owner decision OD-3): the live *transcript* (`/sessions/{id}/transcript.md`) is still readable by players with session view access.
 
-## Planned (later passes)
+## Testing the microphone before the session (MIC-11)
 
-Storage and deleting audio while keeping the transcript; the Studio language and vocabulary settings; the post-session pipeline; pause-aware cutting, silent
-segments skipping the GPU, timestamps and gap markers in the transcript. They are described in `docs/MICROPHONE_PLAN.md`.
+On the session page, **🧪 Test mic** (next to Start Recording) opens the Microphone panel and starts the test; the same test is in **Settings > Microphone**.
+
+* **Test microphone** listens for 10 seconds with your chosen device and preset and then shows a checklist: which device opened (and a warning when it is not the chosen one),
+  the noise floor, clipping, "too quiet", the measured quality class (phone-call / wide-band / full) and whether noise suppression and auto gain are off.
+  Nothing is uploaded.
+* **A/B presets (3 x 5 s)** records 5 seconds with each preset (laptop, speakerphone, studio), sends each clip to speech-to-text (`POST /api/stt/transcribe`, which stores
+  nothing) and shows a table: what Studio heard, how long it took, the peak and noise levels. Read **the same sentence** each time; the page shows one built from your
+  campaign's names when it knows some (MIC-17), else a fixed fantasy sentence. **Use this** on the winning row sets your preset. The first call can take a minute while Studio
+  loads the speech model; the page says so after 10 seconds.
+
+## How a live recording is stored and transcribed (MIC-12 to MIC-15)
+
+* **Store first, transcribe later.** Each segment is uploaded to `POST /api/sessions/{id}/live/segments` and answered at once with "stored". The server transcribes the
+  segments one at a time in the background (the same single-call lock as before), retries with a growing pause (5 s up to 60 s, 20 tries) while Studio is down, and
+  appends the text in segment order. After you stop, the page says **"All recorded audio is safe on the server ... You can close this tab"** as soon as nothing is left in
+  the browser. A gateway restart puts segments that were mid-transcription back in the queue. A segment whose earlier neighbour never arrived waits two minutes for it
+  (`ND_LIVE_GAP_WAIT_SECS`), then goes on without it.
+* **A full server disk** (below `ND_MIN_FREE_MB`, default 512 MB) answers 507 and the segment stays in your browser until there is room. The older append route honours the same guard.
+* **A segment Studio cannot transcribe** (for example the speech model is not downloaded) is marked failed with Studio's message; fix the cause and press **Retry on the server**.
+* **Cuts at pauses.** The chunk length is now a *target*: the recorder cuts at the first pause of at least half a second after it (at most 20 seconds later), using a cheap
+  loudness-based voice detector, so words are not cut in half. A noisy room with no pauses gets the hard cut at +20 s.
+* **Silent segments skip the GPU.** When the browser measured almost no speech and a peak below -45 dB, the server checks the file with ffmpeg and, if it agrees, marks the
+  segment silent without calling Studio (a loud file is always transcribed, whatever the browser said). Known Whisper "silence phrases" (for example "Редактор субтитров",
+  "Thanks for watching") on a mostly silent segment are removed from the transcript; the raw text stays in the segment's details. On a segment with real speech they are
+  only flagged.
+
+## Studio language and vocabulary (MIC-16, MIC-17)
+
+**Settings > Microphone > Speech-to-text for this world** (GM only, per world):
+
+* **Table language**: tells Studio which language is spoken, so short noisy chunks are not guessed wrong. Auto-detect by default.
+* **🔬 Probe Studio**: five short test calls (the baseline, then one with each of `language`, `prompt`, `temperature` and `response_format=verbose_json`) that find out which
+  fields Studio **accepts** (does not refuse). Until you probe, nothing new is sent to Studio. **What is not verified:** "accepted" is not "used". An OpenAI-style server may
+  take a field and silently ignore it; the only way to learn whether Studio *uses* the language or the names is to compare real recordings (step 9 of the owner's test script
+  in the plan). Nobody has run the probe against a real Studio yet.
+* **Names as a hint**: when switched on and Studio accepts a `prompt`, the transcription request carries "Names: ..." built from the campaign's pins, the parties'
+  members, the session's NPC picks and your extra terms (at most 120 names, about 600 characters; the length limit is assumed to match Whisper's). It is off by default
+  because a prompt can bias the model into repeating names on silence.
+* **Name suggestions** work with or without the hint: the server compares each transcribed segment with the names and stores pairs like "warga orlof" / "Varga Orlov" in the
+  segment's details. It never edits the text.
+* With a timed answer (`verbose_json` supported) the pieces' start and end times are kept per segment for later click-to-seek.
+
+## The transcript format (MIC-18)
+
+The live transcript is plain text built from the stored segments: each segment is its own paragraph `[h:mm:ss] text` (the offset from the recording's first segment), a line
+`[— 0:15 not recorded (mic-lost) —]` marks 5 seconds or more of lost audio, and text the session had before this system (older recordings) stays in front. The download
+and the recap read this text; recaps therefore now see the `[0:12:00]` markers. The page shows the same as a list with small flag icons: 📞 phone-call quality, 📢
+clipped, 🔈 very quiet, 🤫 mostly silence, 🔁 repeats collapsed, 🚫 / ❓ a known silence phrase removed / suspected.
+
+## Storage and deleting audio (MIC-19)
+
+* **Settings > Microphone > Recordings on the server** (GM): the raw audio each session of this world holds, the total, the free disk space and the reserve below which new audio
+  is refused, with **🗑 Delete audio** per session. `/admin/backup.zip` includes these recordings (owner decision OD-7 is open).
+* On the session page, next to the raw-audio line: **🗑 Delete audio (keep transcript)** removes the files and keeps every text (it asks first; it cannot be undone; it is
+  refused while segments are still waiting), and **🔁 Re-transcribe...** runs the speech model again over the stored audio with a model you name (the downloaded ones are
+  listed). The old text of each segment is kept (and shown until the new text arrives). A segment saved with "Save raw audio" off has no audio and is not re-transcribed.
+
+## Planned (the last pass)
+
+Bookmarks and quick notes while recording, dictation in the AI Chat and Workbench, segment review (playback, speaker and kind tags, text fixes, name suggestions), the post-session
+cleaning pipeline, account-level defaults, keyboard, phone layout and translations. They are described in `docs/MICROPHONE_PLAN.md`.
 
 ## Browser tests
 
