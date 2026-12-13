@@ -805,7 +805,7 @@ Short chunks auto-detect the wrong language.
 **Depends on:** MIC-02, MIC-12.
 
 ### MIC-17 Campaign vocabulary: a prompt when Studio takes one, name suggestions when it does not (M)
-Status: TODO
+Status: DONE 47abed98
 
 **Problem/evidence:** fantasy names are what STT gets wrong, and the app knows them all (entities, Campaign Room pins, party members).
 
