@@ -3063,6 +3063,19 @@ fn blocking(
             if !project_exists(&db, wid, pid) {
                 return detail(StatusCode::NOT_FOUND, "No such project in this world");
             }
+            // a rename sends only {id, title}: change the title and leave every saved message exactly as it is
+            if input.get("messages").is_none() {
+                if let (Some(cid), Some(title)) = (input.get("id").and_then(Value::as_i64), input.get("title").and_then(Value::as_str).filter(|t| !t.trim().is_empty())) {
+                    let title = clean(title, 80).replace('\n', " ");
+                    let n = db.execute("UPDATE ai_project_chats SET title=?1, updated_at=?2 WHERE id=?3 AND project_id=?4 AND world_id=?5", params![title, now_secs(), cid, pid, wid]).unwrap_or(0);
+                    if n == 0 {
+                        return detail(StatusCode::NOT_FOUND, "No such chat");
+                    }
+                    let mut out = list_chats(&db, wid, pid);
+                    out["id"] = json!(cid);
+                    return reply(StatusCode::OK, &out);
+                }
+            }
             // messages: [{role: "user"|"assistant", content, citations?}] - kept as the page sent them, bounded
             let Some(list) = input.get("messages").and_then(Value::as_array) else { return detail(StatusCode::BAD_REQUEST, "messages must be a list") };
             let mut kept: Vec<Value> = Vec::new();
@@ -3070,7 +3083,7 @@ fn blocking(
                 let role = m.get("role").and_then(Value::as_str).unwrap_or("");
                 let content = m.get("content").and_then(Value::as_str).unwrap_or("");
                 // an answer still being written by a server-side turn has no text yet but is kept (its turn id and state say what it is)
-                let running_turn = role == "assistant" && m.get("state").and_then(Value::as_str) == Some("running") && m.get("turn").and_then(Value::as_i64).is_some();
+                let running_turn = role == "assistant" && ["running", "waiting"].contains(&m.get("state").and_then(Value::as_str).unwrap_or("")) && m.get("turn").and_then(Value::as_i64).is_some();
                 if !["user", "assistant"].contains(&role) || (content.is_empty() && !running_turn) {
                     continue;
                 }
@@ -3084,6 +3097,31 @@ fn blocking(
                     if !kept_att.is_empty() {
                         one["attachments"] = json!(kept_att);
                     }
+                }
+                // questions the model asked, the GM's structured answers, and the variants of an answer (kept whole, bounded)
+                if let Some(a) = m.get("ask").filter(|a| a.is_object()).filter(|a| a.to_string().len() <= 20_000) {
+                    one["ask"] = a.clone();
+                }
+                if let Some(a) = m.get("answers").filter(|a| a.is_object()).filter(|a| a.to_string().len() <= 5_000) {
+                    one["answers"] = a.clone();
+                }
+                if let Some(i) = m.get("ask_id").and_then(Value::as_i64) {
+                    one["ask_id"] = json!(i);
+                }
+                if let Some(vs) = m.get("variants").and_then(Value::as_array).filter(|v| !v.is_empty()) {
+                    let vs: Vec<Value> = vs.iter().take(4).filter(|v| v.is_object()).map(|v| {
+                        let mut v = v.clone();
+                        if let Some(c) = v.get("content").and_then(Value::as_str) { v["content"] = json!(clean(c, 60000)); }
+                        if let Some(c) = v.get("label").and_then(Value::as_str) { v["label"] = json!(clean(c, 60)); }
+                        v
+                    }).collect();
+                    one["variants"] = json!(vs);
+                }
+                if let Some(n) = m.get("chosen").and_then(Value::as_i64).filter(|n| (1..=4).contains(n)) {
+                    one["chosen"] = json!(n);
+                }
+                if let Some(n) = m.get("parent").and_then(Value::as_i64) {
+                    one["parent"] = json!(n);
                 }
                 // what the Think levels add to an answer: the working notes, the level, how long it took
                 if role == "assistant" {
@@ -3106,7 +3144,7 @@ fn blocking(
                     // which server-side turn wrote it and how it ended (running / done / error / cancelled / interrupted)
                     if let Some(tid) = m.get("turn").and_then(Value::as_i64) {
                         one["turn"] = json!(tid);
-                        if let Some(s) = m.get("state").and_then(Value::as_str).filter(|s| ["running", "done", "error", "cancelled", "interrupted"].contains(s)) {
+                        if let Some(s) = m.get("state").and_then(Value::as_str).filter(|s| ["running", "done", "error", "cancelled", "interrupted", "waiting", "answered", "superseded"].contains(s)) {
                             one["state"] = json!(s);
                         }
                         if let Some(e) = m.get("error").and_then(Value::as_str).filter(|e| !e.is_empty()) {

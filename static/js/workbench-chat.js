@@ -134,7 +134,7 @@
     chatId = cid || null; messages = [];
     if (cid) {
       const r = await json("GET", API(pid, "/chats/" + cid));
-      if (r.ok) messages = (r.data.messages || []).map((m) => ({ role: m.role, content: m.content, citations: m.citations || [], notes: m.notes, think: m.think, ms: m.ms, sampling: m.sampling, sampling_opts: m.sampling_opts, attachments: m.attachments, state: m.state, turn: m.turn, error: m.error }));
+      if (r.ok) messages = (r.data.messages || []).map((m) => Object.assign({ citations: [] }, m));
     }
     render();
     const run = window.wbTurn && wbTurn.running(messages);
@@ -217,7 +217,7 @@
     const cid = chatId;
     const m = d.message;
     if (m && messages.length) {
-      messages[messages.length - 1] = { role: "assistant", content: m.content || "", citations: m.citations || [], notes: m.notes, think: m.think, ms: m.ms, sampling: m.sampling, sampling_opts: m.sampling_opts, state: m.state, turn: m.turn, error: m.error };
+      messages[messages.length - 1] = Object.assign({ citations: [] }, m, { role: "assistant", content: m.content || "" });
     } else if (messages.length && messages[messages.length - 1].state === "running") {
       messages.pop();   // stopped before anything was written
     }
@@ -376,7 +376,7 @@
       const cur = ($("wb-chat-list").selectedOptions[0] || {}).textContent || "";
       const t = (prompt("Name for this chat?", cur) || "").trim();
       if (!t) return;
-      await json("POST", API(pid, "/chats"), { id: chatId, title: t, messages });
+      await json("POST", API(pid, "/chats"), { id: chatId, title: t });
       await loadList(chatId);
     };
     $("wb-chat-download").onclick = () => {
