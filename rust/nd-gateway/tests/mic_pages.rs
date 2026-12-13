@@ -27,3 +27,20 @@ async fn session_page_has_the_mic_label_slot() {
     assert!(body.contains("id=\"live-mic-label\""), "the opened-device label next to the meter");
     assert!(body.contains("id=\"live-level\""));
 }
+
+#[tokio::test]
+async fn alerts_are_announced() {
+    let t = start("micpages3.db").await;
+    let db = rusqlite::Connection::open(&t.cfg.db_path).unwrap();
+    db.execute("INSERT INTO game_sessions (id, world_id, session_num, title) VALUES (701, 1, 1, 'Mic')", []).unwrap();
+    drop(db);
+    let (s, _, body) = send(&t.app, "GET", "/sessions/701", &t.gm, None, &[]).await;
+    assert_eq!(s, 200);
+    let alert = &body[body.find("id=\"live-alert\"").unwrap()..];
+    let alert = &alert[..alert.find('>').unwrap()];
+    assert!(alert.contains("role=\"alert\"") && alert.contains("aria-live=\"assertive\""), "{alert}");
+    let rec = &body[body.find("id=\"live-record-btn\"").unwrap()..];
+    assert!(rec[..rec.find('>').unwrap()].contains("aria-pressed=\"false\""), "the record button is a toggle");
+    // the new live-panel controls announce themselves
+    assert!(body.contains("id=\"live-mark-status\" aria-live=\"polite\"") && body.contains("id=\"live-review-status\" aria-live=\"polite\""));
+}
