@@ -288,6 +288,46 @@
     } catch (e) { return false; }
   }
 
+  // ── the pre-session mic test ──
+  // readings: {label, savedLabel, wrongDevice, noiseFloorDb, peakDb, clipping, tooQuiet, digitalSilence, cls, settings:{echoCancellation,noiseSuppression,autoGainControl,sampleRate,channelCount}}
+  // -> {items: [{ok, text}]}: a short checklist (ok true = a tick, false = a warning). The thresholds are heuristics (see DEFAULTS).
+  function summarizeMicTest(r) {
+    r = r || {};
+    var items = [], s = r.settings || {};
+    function add(ok, text) { items.push({ ok: !!ok, text: text }); }
+    var label = r.label || 'an unnamed input';
+    if (r.wrongDevice) add(false, 'Opened ' + label + ', which is not your chosen microphone' + (r.savedLabel ? ' (' + r.savedLabel + ')' : '') + '.');
+    else add(true, 'Opened ' + label + '.');
+    if (r.digitalSilence || (r.peakDb != null && r.peakDb <= -80)) {
+      add(false, 'No sound at all: the microphone is muted on the device or this is the wrong input.');
+    } else {
+      var floor = num(r.noiseFloorDb);
+      if (r.noiseFloorDb == null) { /* not measured */ }
+      else if (floor > -45) add(false, 'The room is noisy: noise floor ' + Math.round(floor) + ' dBFS (aim for -50 or lower). Move the mic closer to the speakers or away from fans.');
+      else add(true, 'Noise floor ' + Math.round(floor) + ' dBFS.');
+      if (r.clipping) add(false, 'Clipping: move the mic away or turn its gain down.');
+      else if (r.tooQuiet || (r.peakDb != null && r.peakDb < -35)) add(false, 'Too quiet (peak ' + Math.round(num(r.peakDb)) + ' dBFS): speakers far from the mic? Raise the input volume.');
+      else if (r.peakDb != null) add(true, 'Level fine (peak ' + Math.round(num(r.peakDb)) + ' dBFS).');
+    }
+    if (r.cls) {
+      var q = describeQuality(r.cls);
+      add(q.level !== 'warn', q.short + (q.text ? '. ' + q.text : ''));
+    } else add(true, 'Quality not measured yet (speak for a few seconds).');
+    var procs = [];
+    if (s.noiseSuppression === false && s.autoGainControl === false) procs.push('noise suppression and auto gain are off');
+    if (s.sampleRate) procs.push(s.sampleRate + ' Hz, ' + (s.channelCount || '?') + ' channel(s)');
+    if (procs.length) add(true, procs.join('; ') + '.');
+    return { items: items };
+  }
+
+  // The sentence to read in the A/B test: it holds campaign names when there are any (so the transcript shows which preset gets names right).
+  function testSentence(names) {
+    var n = (names || []).filter(function (x) { return x && String(x).trim(); }).map(function (x) { return String(x).trim(); }).slice(0, 4);
+    if (n.length < 2) return 'Captain Varga Orlov met the Silver Wardens at Kessa Morn’s tavern. Roll initiative: fourteen plus three, the goblin shaman casts Frostbite.';
+    var s = n[0] + ' met ' + n[1] + (n[2] ? ' at ' + n[2] : '') + '. Roll initiative: fourteen plus three' + (n[3] ? ', then ' + n[3] + ' answers' : '') + '.';
+    return s;
+  }
+
   var api = {
     PREFS_KEY: PREFS_KEY, DEFAULTS: DEFAULTS, PRESETS: PRESETS, BITRATES: BITRATES,
     resolvePreset: resolvePreset, buildConstraints: buildConstraints,
@@ -296,6 +336,7 @@
     createLevelTracker: createLevelTracker, createBandwidthEstimator: createBandwidthEstimator, describeQuality: describeQuality,
     platformOf: platformOf, micErrorAdvice: micErrorAdvice, pickMime: pickMime, filenameFor: filenameFor,
     readPrefs: readPrefs, writePrefs: writePrefs,
+    summarizeMicTest: summarizeMicTest, testSentence: testSentence,
   };
   root.ndMicCore = api;
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
