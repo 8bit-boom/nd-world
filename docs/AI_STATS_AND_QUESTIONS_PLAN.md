@@ -333,7 +333,7 @@ Common names used below: `WB` = `rust/nd-gateway/src/world_workbench.rs`; `TURN`
 and `a_saved_chat_keeps_ask_variants_and_answers` (POST with messages that carry them; GET returns them). Player 403 on SaveChat.
 **Verify:** `cd rust && cargo test -p nd-gateway --test world_workbench -- renaming_a_chat a_saved_chat` ; `node --test rust/nd-gateway/tests/*.js`
 **Risks/Rollback:** an old page open in another tab still posts messages on rename; that path keeps working. Revert the two files.
-**Depends on:** none. `Status: TODO`
+**Depends on:** none. `Status: DONE 717793e2`
 
 ### AQ-02 The ask block: Rust parser, validator and answer formatter (M)
 **Problem/evidence:** nothing parses a question today. D1 is the spec.
