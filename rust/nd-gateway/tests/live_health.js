@@ -1,0 +1,52 @@
+// The live recording's pure decisions (static/js/live-health.js).
+const { test } = require('node:test');
+const assert = require('node:assert/strict');
+require('../../../static/js/live-health.js');
+const H = globalThis.ndLiveHealth;
+
+test('summarize says saved only when nothing is waiting', () => {
+  const idle = H.summarize({ recording: false, recordedSec: 125, chunksWaiting: 0, queuedSec: 0 });
+  assert.equal(idle.level, 'ok');
+  assert.match(idle.text, /transcribed and saved/);
+  const waiting = H.summarize({ recording: false, recordedSec: 125, chunksWaiting: 2, queuedSec: 120, speed: 2 });
+  assert.equal(waiting.level, 'warn');
+  assert.doesNotMatch(waiting.text, /transcribed and saved/);
+  const uploading = H.summarize({ recording: false, recordedSec: 125, uploading: true });
+  assert.doesNotMatch(uploading.text, /transcribed and saved/);
+  const failed = H.summarize({ recording: false, recordedSec: 125, failedChunks: 1, failedSec: 60 });
+  assert.equal(failed.level, 'bad');
+  assert.match(failed.text, /NOT saved/);
+  const finalizing = H.summarize({ finalizing: true, recordedSec: 10 });
+  assert.match(finalizing.text, /finishing the last chunk/);
+});
+
+test('silence monitor fires once after the threshold and recovers', () => {
+  const m = H.createSilenceMonitor({ thresholdRms: 0.004, silentAfterSec: 150 });
+  assert.equal(m.push(0.0001, 0).silent, false);
+  assert.equal(m.push(0.0001, 100000).silent, false);
+  const hit = m.push(0.0001, 150000);
+  assert.equal(hit.silent, true);
+  assert.equal(hit.justBecameSilent, true);
+  assert.equal(m.push(0.0001, 160000).justBecameSilent, false);
+  const back = m.push(0.2, 170000);
+  assert.equal(back.silent, false);
+  assert.equal(back.justRecovered, true);
+});
+
+test('reconnect delays are 1,2,3 s then 15 s', () => {
+  assert.deepEqual([1, 2, 3, 4, 50].map(H.reconnectDelayMs), [1000, 2000, 3000, 15000, 15000]);
+  assert.equal(H.RECONNECT_ATTEMPTS, 123);
+});
+
+test('detectPause needs more than the grace', () => {
+  assert.equal(H.detectPause(0, 15000).paused, false);
+  assert.deepEqual(H.detectPause(0, 60000), { paused: true, seconds: 60 });
+  assert.equal(H.detectPause(0, 20000, 30000).paused, false);
+});
+
+test('storeKey round-trips through parseStoreKey', () => {
+  const key = H.storeKey(701, 'abc123', 7);
+  assert.equal(key, '701:abc123:000007');
+  assert.deepEqual(H.parseStoreKey(key), { sessionId: 701, recordingId: 'abc123', index: 7 });
+  assert.equal(H.parseStoreKey('nonsense'), null);
+});

@@ -1,4 +1,4 @@
-// Live recording health - pure functions, no DOM, so every decision is tested under Node (tests/test_live_health.py).
+// Live recording health - pure functions, no DOM, so every decision is tested under Node (rust/nd-gateway/tests/live_health.js).
 //
 // The session page's live recording used to say "Stopped - transcript saved." the moment Stop was pressed, while the
 // last chunk had not been cut yet and a backlog (a speech model slower than the table talks) still sat in the browser's

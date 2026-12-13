@@ -636,7 +636,7 @@ function liveStopMicStream() {
 let _liveQueue = [];
 let _liveQueueBusy = false;
 
-// ── Honest counters (static/js/live-health.js, tests/test_live_health.py) ──
+// ── Honest counters (static/js/live-health.js, rust/nd-gateway/tests/live_health.js) ──
 // Audio captured / transcribed this page load, in seconds, from each chunk's REAL length. The status line used to say
 // "saved" the instant Stop was pressed, while the last chunk had not even been cut and a whole backlog could still be
 // waiting in this tab.
