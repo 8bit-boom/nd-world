@@ -106,3 +106,29 @@ test('closing the tab after stop loses nothing', { skip: pre.skip }, async () =>
   assert.ok(rows.length >= 2 && rows.every((r) => r.status === 'done'), JSON.stringify(rows));
   delayMs = 0;
 });
+
+test('re-transcribing with another model and deleting the audio from the session page', { skip: pre.skip }, async () => {
+  delayMs = 0;
+  const before = dbRows().length;
+  const page = await H.openPage(browser, gw.base, { tuning: { chunkSeconds: 4 } });
+  await record(page, 6);
+  let rows = [];
+  for (let i = 0; i < 60; i++) { rows = dbRows().slice(before); if (rows.length >= 2 && rows.every((r) => r.status === 'done')) break; await new Promise((r) => setTimeout(r, 500)); }
+  assert.ok(rows.length >= 2 && rows.every((r) => r.status === 'done'), JSON.stringify(rows));
+  await page.waitForSelector('#live-retranscribe-btn', { timeout: 20000 });
+  const calls0 = studio.calls.length;
+  page.once('dialog', (d) => d.accept('large-v3'));
+  await page.click('#live-retranscribe-btn');
+  for (let i = 0; i < 60 && studio.calls.length < calls0 + rows.length; i++) await new Promise((r) => setTimeout(r, 250));
+  assert.ok(studio.calls.slice(calls0).every((c) => c.model === 'large-v3'), JSON.stringify(studio.calls.slice(calls0).map((c) => c.model)));
+  for (let i = 0; i < 60; i++) { rows = dbRows().slice(before); if (rows.every((r) => r.status === 'done')) break; await new Promise((r) => setTimeout(r, 500)); }
+  await page.waitForFunction(() => /segment/.test(document.getElementById('live-transcript-text').textContent) && !/waiting for the transcription/.test(document.getElementById('live-transcript-text').textContent), null, { timeout: 20000 });
+  // delete the audio, keep the transcript
+  page.once('dialog', (d) => d.accept());
+  await page.click('#live-audio-delete-btn');
+  await page.waitForFunction(() => getComputedStyle(document.getElementById('live-audio-status')).display === 'none', null, { timeout: 15000 });
+  const kept = await page.textContent('#live-transcript-text');
+  assert.match(kept, /segment/, 'the transcript stays: ' + JSON.stringify(kept));
+  assert.deepEqual(page.__errors || [], []);
+  await page.context().close();
+});
