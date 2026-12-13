@@ -482,7 +482,7 @@ Status: DONE 15103f43
 **Depends on:** MIC-03, MIC-05, MIC-06.
 
 ### MIC-08 Device loss: reconnect to the same device, notice a fallback, count mute as lost time, detect digital silence fast (M)
-Status: TODO
+Status: DONE 0cac3546
 
 **Problem/evidence:** B6, B7.
 
