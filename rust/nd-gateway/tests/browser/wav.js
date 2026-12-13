@@ -12,9 +12,13 @@ function lcg(seed) {
 
 function speechSamples(n, rate, opts) {
   const f0 = opts.f0 || 140, maxHz = Math.min(opts.maxHz || 7000, rate / 2 - 200);
-  const harmonics = [];
-  for (let k = 1; k * f0 <= maxHz; k++) harmonics.push(k * f0);
-  const amp = Math.pow(10, (opts.db == null ? -18 : opts.db) / 20) * (opts.gain || 1);
+  // Voiced part: harmonics of f0. Plus a dense, fixed set of "breath" partials every ~28 Hz with seeded random frequencies and phases up to
+  // maxHz, so the spectrum is filled like real speech (a bare harmonic comb has near-empty bins between the harmonics, which no real voice has).
+  const partials = [];
+  for (let k = 1; k * f0 <= maxHz; k++) partials.push({ f: k * f0, a: 1 / (1 + k * 0.05), p: 0 });
+  const rnd = lcg(777);
+  for (let f = 150; f <= maxHz; f += 28) partials.push({ f: f + rnd() * 20, a: 0.6 / (1 + f / 4000), p: rnd() * 2 * Math.PI });
+  const amp = Math.pow(10, (opts.db == null ? -18 : opts.db) / 20);
   const out = new Float32Array(n);
   for (let i = 0; i < n; i++) {
     const t = i / rate;
@@ -22,8 +26,8 @@ function speechSamples(n, rate, opts) {
     const gate = burstPos < 0.30 ? 1 : 0;                       // 300 ms on, 150 ms gap
     const am = 0.55 + 0.45 * Math.sin(2 * Math.PI * 4 * t);     // 4 Hz amplitude modulation
     let v = 0;
-    for (let h = 0; h < harmonics.length; h++) v += Math.sin(2 * Math.PI * harmonics[h] * t) / (1 + h * 0.15);
-    out[i] = gate * am * amp * v / Math.sqrt(harmonics.length || 1) * 2.2;
+    for (let h = 0; h < partials.length; h++) v += partials[h].a * Math.sin(2 * Math.PI * partials[h].f * t + partials[h].p);
+    out[i] = gate * am * amp * v / Math.sqrt(partials.length) * 2.2;
   }
   return out;
 }

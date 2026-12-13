@@ -760,43 +760,55 @@ function liveMicWarning(text) {
   if (el) el.textContent = text ? '⚠ ' + text : '';
 }
 
-// What the microphone is hearing (the meter) — and the warning when it has heard nothing for minutes, which is what a
+let _liveMeter = null, _liveSilence = null;
+// Latest readings of the meter, kept for the per-segment stats the server will get (MIC-14/18): quality class, level, noise floor.
+let _liveSegStats = { quality: null, peakDb: null, noiseFloorDb: null };
+let _liveMeterWarn = { clipping: false, tooQuiet: false };
+function liveShowMeterWarning() {
+  const el = document.getElementById('live-meter-warning');
+  if (!el) return;
+  const parts = [];
+  if (_liveMeterWarn.clipping) parts.push('CLIPPING: move the mic away or turn its gain down');
+  if (_liveMeterWarn.tooQuiet) parts.push('Too quiet: speakers far from the mic?');
+  el.textContent = parts.length ? '⚠ ' + parts.join(' · ') : '';
+}
+function liveOnMeterEvent(ev) {
+  if (ev.type === 'clipping' || ev.type === 'tooQuiet') { _liveMeterWarn[ev.type] = ev.on; liveShowMeterWarning(); return; }
+  if (ev.type === 'quality' || ev.type === 'qualityDrop') {
+    _liveSegStats.quality = ev.cls;
+    const q = document.getElementById('live-quality');
+    if (q && ev.quality) { q.textContent = ev.quality.short; q.title = ev.quality.text; q.style.color = ev.quality.level === 'warn' ? '#e0b050' : ''; }
+    if (ev.type === 'qualityDrop') {
+      liveRaiseAlert('⚠ The microphone dropped to phone-call quality. A Bluetooth device switched to hands-free mode, or another device took over.', { beep: false });
+    }
+  }
+}
+
+// What the microphone is hearing (the meter, nd-mic-panel.js) — and the warning when it has heard nothing for minutes, which is what a
 // muted or wrong device looks like: the recording "runs" but every chunk transcribes to nothing.
-let _liveMeterTimer = null, _liveMeterSource = null, _liveSilence = null;
 function liveStartMeter(stream) {
   liveStopMeter();
   try {
-    const AC = window.AudioContext || window.webkitAudioContext;
-    if (!AC || !stream) return;
-    _liveAudioCtx = _liveAudioCtx || new AC();
-    if (_liveAudioCtx.state === 'suspended') _liveAudioCtx.resume().catch(() => {});
-    _liveMeterSource = _liveAudioCtx.createMediaStreamSource(stream);
-    const analyser = _liveAudioCtx.createAnalyser();
-    analyser.fftSize = 2048;
-    _liveMeterSource.connect(analyser);
-    const buf = new Float32Array(analyser.fftSize);
-    const bar = document.querySelector('#live-level > span');
+    if (!stream || !window.ndMicPanel) return;
+    _liveAudioCtx = _liveAudioCtx || ndMicPanel.audioContext();
     _liveSilence = ndLiveHealth.createSilenceMonitor({ thresholdRms: 0.004, silentAfterSec: 150 });
-    let shown = 0;   // the bar falls slowly, so a short word is still visible a moment later
-    _liveMeterTimer = setInterval(() => {
-      analyser.getFloatTimeDomainData(buf);
-      let sum = 0;
-      for (let i = 0; i < buf.length; i++) sum += buf[i] * buf[i];
-      const rms = Math.sqrt(sum / buf.length);
-      shown = Math.max(shown * 0.85, Math.min(100, Math.sqrt(rms) * 140));
-      if (bar) bar.style.width = Math.round(shown) + '%';
-      const r = _liveSilence.push(rms, Date.now());
-      if (r.justBecameSilent) liveMicWarning('No sound from the microphone for ' + ndLiveHealth.humanDuration(r.silentForSec) + ' — is it muted, or the wrong device?');
-      if (r.justRecovered) liveMicWarning('');
-    }, 100);
+    _liveMeter = ndMicPanel.meter(stream, document.getElementById('live-level'), liveOnMeterEvent, {
+      badges: false, ctx: _liveAudioCtx,
+      onFrame: (f) => {
+        _liveSegStats.peakDb = f.reading.peakDb; _liveSegStats.noiseFloorDb = f.reading.noiseFloorDb;
+        const r = _liveSilence.push(f.rms, f.now);
+        if (r.justBecameSilent) liveMicWarning('No sound from the microphone for ' + ndLiveHealth.humanDuration(r.silentForSec) + ' — is it muted, or the wrong device?');
+        if (r.justRecovered) liveMicWarning('');
+      },
+    });
   } catch (e) { /* the meter is a bonus: recording never depends on it */ }
 }
 function liveStopMeter() {
-  clearInterval(_liveMeterTimer); _liveMeterTimer = null;
-  try { if (_liveMeterSource) _liveMeterSource.disconnect(); } catch (e) { /* already gone */ }
-  _liveMeterSource = null;
-  const bar = document.querySelector('#live-level > span');
-  if (bar) bar.style.width = '0';
+  if (_liveMeter) { try { _liveMeter.stop(); } catch (e) { /* already gone */ } _liveMeter = null; }
+  _liveMeterWarn = { clipping: false, tooQuiet: false };
+  liveShowMeterWarning();
+  const q = document.getElementById('live-quality');
+  if (q) q.textContent = '';
   liveMicWarning('');
 }
 
