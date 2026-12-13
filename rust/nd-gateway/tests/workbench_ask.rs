@@ -180,3 +180,73 @@ async fn a_player_cannot_save_or_rename_a_chat() {
     let (st, _, _) = common::send(&r.t.app, "POST", "/api/ai/projects/11/chats", "", Some(json!({"id": 1, "title": "x"})), &[]).await;
     assert_eq!(st.as_u16(), 401);
 }
+
+/// the system prompt of the last chat request the model saw
+fn last_system(r: &Rig) -> String {
+    r.s.seen.lock().unwrap().last().unwrap()["messages"][0]["content"].as_str().unwrap_or("").to_string()
+}
+
+async fn set(r: &Rig, body: Value) {
+    let (st, v) = r.call("POST", "/api/ai/projects/11/wb-settings", Some(body)).await;
+    assert_eq!(st, 200, "{v}");
+}
+
+#[tokio::test]
+async fn the_ask_text_follows_the_project_setting() {
+    let r = rig("ask_text", vec!["Fine."], 0).await;
+    // the shipped default: ask when needed, two rounds
+    let (_, v) = r.ask(json!({})).await;
+    r.finished(v["turn_id"].as_i64().unwrap()).await;
+    let sys = last_system(&r);
+    assert!(sys.contains("```nd-ask") && !sys.contains("Do not ask the GM questions"), "{sys}");
+    assert!(sys.contains("::: variant"), "inline variants are on by default");
+    set(&r, json!({"ask_mode": "never", "inline_variants": false})).await;
+    let (_, v) = r.ask(json!({})).await;
+    r.finished(v["turn_id"].as_i64().unwrap()).await;
+    let sys = last_system(&r);
+    assert!(sys.contains("Do not ask the GM questions") && !sys.contains("```nd-ask") && !sys.contains("::: variant"), "{sys}");
+    set(&r, json!({"ask_mode": "creation"})).await;
+    let (_, v) = r.ask(json!({})).await;
+    r.finished(v["turn_id"].as_i64().unwrap()).await;
+    assert!(last_system(&r).contains("asks before creating"));
+    // no rounds left: the same as never
+    set(&r, json!({"ask_mode": "when_needed", "max_asks": 0})).await;
+    let (_, v) = r.ask(json!({})).await;
+    r.finished(v["turn_id"].as_i64().unwrap()).await;
+    assert!(last_system(&r).contains("Do not ask the GM questions"));
+}
+
+#[tokio::test]
+async fn ask_me_first_adds_its_line() {
+    let r = rig("ask_first", vec!["Fine."], 0).await;
+    let (_, v) = r.ask(json!({"ask_first": true})).await;
+    r.finished(v["turn_id"].as_i64().unwrap()).await;
+    assert!(last_system(&r).contains("The GM wants you to ask your clarifying questions first, before answering."));
+    let (_, v) = r.ask(json!({})).await;
+    r.finished(v["turn_id"].as_i64().unwrap()).await;
+    assert!(!last_system(&r).contains("clarifying questions first"), "it applies to one message only");
+}
+
+#[tokio::test]
+async fn wb_settings_keeps_and_checks_the_ask_settings() {
+    let r = rig("ask_settings", vec!["x"], 0).await;
+    let (st, v) = r.call("GET", "/api/ai/projects/11/wb-settings", None).await;
+    assert_eq!(st, 200);
+    assert_eq!(v["settings"]["ask_mode"], "when_needed");
+    assert_eq!(v["settings"]["max_asks"], 2);
+    assert_eq!(v["settings"]["variants"], 1);
+    assert_eq!(v["settings"]["inline_variants"], true);
+    for bad in [json!({"ask_mode": "sometimes"}), json!({"max_asks": 9}), json!({"variants": 7}), json!({"inline_variants": "yes"})] {
+        let (st, _) = r.call("POST", "/api/ai/projects/11/wb-settings", Some(bad.clone())).await;
+        assert_eq!(st, 422, "{bad}");
+    }
+    let (st, v) = r.call("POST", "/api/ai/projects/11/wb-settings", Some(json!({"ask_mode": "creation", "max_asks": 3, "variants": 3, "inline_variants": false}))).await;
+    assert_eq!(st, 200, "{v}");
+    let (_, v) = r.call("GET", "/api/ai/projects/11/wb-settings", None).await;
+    assert_eq!((v["settings"]["ask_mode"].as_str(), v["settings"]["max_asks"].as_i64(), v["settings"]["variants"].as_i64(), v["settings"]["inline_variants"].as_bool()), (Some("creation"), Some(3), Some(3), Some(false)));
+    // the sampling saved earlier is not lost by saving these
+    let (_, _) = r.call("POST", "/api/ai/projects/11/wb-settings", Some(json!({"sampling": {"temperature": 0.5}}))).await;
+    let (_, v) = r.call("POST", "/api/ai/projects/11/wb-settings", Some(json!({"max_asks": 1}))).await;
+    assert_eq!(v["settings"]["sampling"]["temperature"], 0.5);
+    assert_eq!(v["settings"]["ask_mode"], "creation");
+}
