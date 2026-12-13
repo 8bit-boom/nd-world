@@ -58,13 +58,50 @@ pub async fn duration(path: &Path) -> Option<f64> {
 
 /// The loudest sample of a file in dB (ffmpeg `volumedetect`, `max_volume: -NN.N dB`), or None when ffmpeg is missing or cannot read it.
 /// The live recorder uses it to confirm a segment the browser called silent before the GPU is spared.
+/// Without ffmpeg (or when it cannot read the file) a 16-bit PCM WAV is measured here, see `wav_max_db`.
 pub async fn max_volume_db(path: &Path) -> Option<f64> {
-    let out = tokio::process::Command::new("ffmpeg").args(["-hide_banner", "-nostats", "-i"]).arg(path).args(["-af", "volumedetect", "-f", "null", "-"])
-        .stdout(std::process::Stdio::null()).output().await.ok()?;
-    if !out.status.success() {
+    let ff = match tokio::process::Command::new("ffmpeg").args(["-hide_banner", "-nostats", "-i"]).arg(path).args(["-af", "volumedetect", "-f", "null", "-"])
+        .stdout(std::process::Stdio::null()).output().await
+    {
+        Ok(out) if out.status.success() => parse_max_volume(&String::from_utf8_lossy(&out.stderr)),
+        _ => None,
+    };
+    if ff.is_some() {
+        return ff;
+    }
+    let p = path.to_path_buf();
+    tokio::task::spawn_blocking(move || std::fs::read(&p).ok().and_then(|b| wav_max_db(&b))).await.ok().flatten()
+}
+
+/// The loudest sample (dBFS) of a 16-bit PCM WAV, any channel count; None for anything else (other formats, a broken header, no samples).
+pub fn wav_max_db(bytes: &[u8]) -> Option<f64> {
+    if bytes.len() < 12 || &bytes[0..4] != b"RIFF" || &bytes[8..12] != b"WAVE" {
         return None;
     }
-    parse_max_volume(&String::from_utf8_lossy(&out.stderr))
+    let (mut pos, mut pcm16) = (12usize, false);
+    while pos + 8 <= bytes.len() {
+        let id = &bytes[pos..pos + 4];
+        let size = u32::from_le_bytes(bytes[pos + 4..pos + 8].try_into().ok()?) as usize;
+        let body = pos + 8;
+        if id == b"fmt " && body + 16 <= bytes.len() {
+            let fmt = u16::from_le_bytes(bytes[body..body + 2].try_into().ok()?);
+            let bits = u16::from_le_bytes(bytes[body + 14..body + 16].try_into().ok()?);
+            pcm16 = fmt == 1 && bits == 16;
+        } else if id == b"data" {
+            if !pcm16 {
+                return None;
+            }
+            let end = body.saturating_add(size).min(bytes.len());
+            let data = &bytes[body..end];
+            if data.len() < 2 {
+                return None;
+            }
+            let peak = data.chunks_exact(2).map(|c| i16::from_le_bytes([c[0], c[1]]).unsigned_abs() as f64).fold(0.0, f64::max);
+            return Some(if peak <= 0.0 { -91.0 } else { 20.0 * (peak / 32768.0).log10() });
+        }
+        pos = body.saturating_add(size).saturating_add(size & 1);
+    }
+    None
 }
 
 /// `max_volume: -12.3 dB` out of ffmpeg's stderr
@@ -399,6 +436,44 @@ pub fn stt_model(cfg: &crate::config::Config) -> String {
 
 #[cfg(test)]
 mod tests {
+    fn wav16(samples: &[i16], channels: u16) -> Vec<u8> {
+        let data: Vec<u8> = samples.iter().flat_map(|v| v.to_le_bytes()).collect();
+        let mut b = b"RIFF".to_vec();
+        b.extend((36 + data.len() as u32).to_le_bytes());
+        b.extend(b"WAVEfmt ");
+        b.extend(16u32.to_le_bytes());
+        b.extend(1u16.to_le_bytes());
+        b.extend(channels.to_le_bytes());
+        b.extend(16000u32.to_le_bytes());
+        b.extend((16000 * 2 * channels as u32).to_le_bytes());
+        b.extend((2 * channels).to_le_bytes());
+        b.extend(16u16.to_le_bytes());
+        b.extend(b"data");
+        b.extend((data.len() as u32).to_le_bytes());
+        b.extend(data);
+        b
+    }
+
+    #[test]
+    fn a_pcm_wav_is_measured_without_ffmpeg() {
+        let quiet = super::wav_max_db(&wav16(&[0, 3, -3, 0], 1)).unwrap();
+        assert!(quiet < -75.0 && quiet > -85.0, "{quiet}");
+        let loud = super::wav_max_db(&wav16(&[100, -16384, 5, 5], 2)).unwrap();
+        assert!((loud + 6.02).abs() < 0.05, "{loud}");
+        assert_eq!(super::wav_max_db(&wav16(&[0, 0], 1)), Some(-91.0));
+        assert!(super::wav_max_db(&wav16(&[], 1)).is_none());
+    }
+
+    #[test]
+    fn anything_but_16_bit_pcm_wav_is_not_measured() {
+        assert!(super::wav_max_db(b"not a wav at all").is_none());
+        assert!(super::wav_max_db(b"RIFF\0\0\0\0WAVE").is_none());
+        let mut float = wav16(&[1, 2], 1);
+        float[20] = 3; // format 3 (float)
+        assert!(super::wav_max_db(&float).is_none());
+        assert!(super::wav_max_db(&[1, 2, 3, 4, 5, 6, 7, 8]).is_none());
+    }
+
     use super::*;
 
     #[test]
