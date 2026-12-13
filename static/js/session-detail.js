@@ -737,6 +737,7 @@ function liveApplyStatus(data) {
     if (sg.status === 'failed') _liveServerFailed[key] = sg.error || 'failed'; else delete _liveServerFailed[key];
   });
   liveRecomputeDone();
+  if (_liveMarkQueue.length) liveMarkFlush();
   if (typeof data.legacy === 'string') _liveLegacyText = data.legacy;
   if (typeof data.transcript === 'string') { try { liveSetTranscriptDisplay(data.transcript, data.segments); } catch (e) { /* display only */ } }
   liveRefreshStatus();
@@ -1651,6 +1652,82 @@ document.addEventListener('visibilitychange', () => {
 // chains wrote colliding segment_index values into the same recording folder.
 let _liveStarting = false;
 
+// ── bookmarks and quick notes while recording (MIC-20) ──
+// A mark is stamped with the moment it was made (client epoch ms, the same clock as a segment's started_at_ms) and kept in memory until the server has it:
+// offline, it shows "1 mark waiting" and goes out with the next status poll that gets through. Never lost silently, never sent twice.
+let _liveMarkQueue = [], _liveMarkBusy = false;
+const LIVE_MARK_LOG_KEY = 'ndLiveMarkLog';
+function liveMarksSync() {
+  const row = document.getElementById('live-mark-row');
+  if (row) row.style.display = (_liveRecording || _liveMarkQueue.length) ? 'flex' : 'none';
+  liveMarkStatus();
+}
+function liveMarkStatus(msg) {
+  const el = document.getElementById('live-mark-status');
+  if (!el) return;
+  el.textContent = msg || (_liveMarkQueue.length ? `⚠ ${_liveMarkQueue.length} mark${_liveMarkQueue.length === 1 ? '' : 's'} waiting to be sent` : '');
+}
+async function liveMarkFlush() {
+  if (_liveMarkBusy || !_liveMarkQueue.length) return;
+  _liveMarkBusy = true;
+  try {
+    while (_liveMarkQueue.length) {
+      const m = _liveMarkQueue[0];
+      let res;
+      try { res = await fetch(`/api/sessions/${SESSION_ID}/live/marks`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ recording_id: m.recording_id, at_ms: m.at_ms, kind: m.kind, text: m.text }) }); }
+      catch (e) { break; }   // offline: kept, the next poll tries again
+      if (res.ok || (res.status >= 400 && res.status < 500 && res.status !== 408 && res.status !== 429)) {
+        _liveMarkQueue.shift();   // saved - or refused for good (a bad request would only fail again)
+        if (res.ok) { _liveStatusSince = 0; liveStartStatusPoll(); }
+      } else break;
+    }
+  } finally { _liveMarkBusy = false; liveMarksSync(); }
+}
+function liveAddMark(kind, text) {
+  if (!_liveRecording) return false;
+  text = (text || '').trim().slice(0, 500);
+  if (kind === 'note' && !text) return false;
+  _liveMarkQueue.push({ recording_id: _liveRecordingId || '', at_ms: Date.now(), kind, text });
+  liveMarksSync();
+  liveMarkStatus(kind === 'note' ? '✓ note added' : '★ marked');
+  setTimeout(() => liveMarkStatus(), 1800);
+  if (kind === 'note') {
+    let alsoLog = false;
+    try { alsoLog = localStorage.getItem(LIVE_MARK_LOG_KEY) === '1'; } catch (e) { /* optional */ }
+    if (alsoLog) {
+      const d = new Date(), at = String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0');
+      fetch('/api/campaign-room/0/log', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ text, at }) }).catch(() => { /* best effort: the note is saved with the transcript anyway */ });
+    }
+  }
+  liveMarkFlush();
+  return true;
+}
+(function liveMarkWire() {
+  const input = document.getElementById('live-note-input');
+  const cb = document.getElementById('live-mark-log');
+  const btn = document.getElementById('live-mark-btn');
+  if (btn) btn.addEventListener('click', () => liveAddMark('bookmark', ''));
+  if (cb) {
+    try { cb.checked = localStorage.getItem(LIVE_MARK_LOG_KEY) === '1'; } catch (e) { /* optional */ }
+    cb.addEventListener('change', () => { try { localStorage.setItem(LIVE_MARK_LOG_KEY, cb.checked ? '1' : '0'); } catch (e) { /* optional */ } });
+  }
+  if (input) input.addEventListener('keydown', e => {
+    if (e.key === 'Enter') { e.preventDefault(); if (liveAddMark('note', input.value)) input.value = ''; }
+    else if (e.key === 'Escape') input.blur();
+  });
+  document.addEventListener('keydown', e => {
+    if (!_liveRecording || !window.ndMicCore || !ndMicCore.isMarkKey) return;
+    const a = document.activeElement;
+    const tag = a ? (a.isContentEditable ? 'EDITABLE' : a.tagName) : '';
+    const act = ndMicCore.isMarkKey(e, tag);
+    if (!act) return;
+    e.preventDefault();
+    if (act === 'mark') liveAddMark('bookmark', '');
+    else if (input) input.focus();
+  });
+  window.addEventListener('online', liveMarkFlush);
+})();
+
 async function toggleLiveRecording() {
   const btn = document.getElementById('live-record-btn');
   const status = document.getElementById('live-record-status');
@@ -1678,6 +1755,7 @@ async function toggleLiveRecording() {
     }
     liveReleaseWakeLock();
     btn.textContent = '🔴 Start Recording';
+    liveMarksSync();
     // Refresh the raw-audio line now; if a segment is still uploading, the
     // queue drain below refreshes it again once the server's count/bytes
     // have actually settled.
@@ -1727,6 +1805,7 @@ async function toggleLiveRecording() {
   _liveRecordingId = ndChunkUploadRandomId();
   _liveSegmentIndex = 0;
   btn.textContent = '⏹ Stop Recording';
+  liveMarksSync();
   btn.disabled = false;
   _liveStarting = false;
   status.textContent = 'Recording…';

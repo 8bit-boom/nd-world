@@ -263,3 +263,18 @@ test('a silent segment is flagged, a quiet speaker is not', () => {
   assert.equal(M.segmentStats({}).silent, false, 'nothing measured: never flagged');
   assert.deepEqual(Object.keys(M.segmentStats({})), ['silent']);
 });
+
+test('mark keys are ignored while typing', () => {
+  const k = (key, extra) => Object.assign({ key }, extra || {});
+  assert.equal(M.isMarkKey(k('m'), 'BODY'), 'mark');
+  assert.equal(M.isMarkKey(k('M'), 'DIV'), 'mark');
+  assert.equal(M.isMarkKey(k('n'), 'BODY'), 'note');
+  assert.equal(M.isMarkKey(k('m'), 'INPUT'), null);
+  assert.equal(M.isMarkKey(k('n'), 'TEXTAREA'), null);
+  assert.equal(M.isMarkKey(k('m'), 'EDITABLE'), null);
+  assert.equal(M.isMarkKey(k('m', { altKey: true }), 'INPUT'), 'mark');
+  assert.equal(M.isMarkKey(k('n', { altKey: true }), 'BODY'), null);
+  assert.equal(M.isMarkKey(k('m', { ctrlKey: true }), 'BODY'), null);
+  assert.equal(M.isMarkKey(k('m', { metaKey: true }), 'BODY'), null);
+  assert.equal(M.isMarkKey(k('x'), 'BODY'), null);
+});
