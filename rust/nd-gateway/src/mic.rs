@@ -5,6 +5,7 @@
 //! * `POST /api/stt/transcribe`: multipart `file` (+ optional `language`, `prompt`, ignored until the Studio probe says Studio takes them) -> `{text, model, seconds}`.
 //! * `POST /api/stt/capabilities/probe` (GM): five short test calls to Studio; which optional form fields it ACCEPTS (not whether it uses them)
 //! * `GET /api/stt/capabilities` (GM): what the last probe found for the current model
+//! * `GET /api/stt/vocabulary?session_id=` (GM): the campaign's names and the hint that would be sent
 //! * `GET|POST /api/stt/settings` (GM): the active world's language, vocabulary switch and extra terms
 //! * `POST /api/stt/transcribe-upload`: JSON `{"url": "/uploads/ai_attachments/<name>"}`, a file the attachment upload already stored -> the same answer.
 //!
@@ -32,6 +33,7 @@ enum Route {
     CapsGet,
     SettingsGet,
     SettingsSet,
+    Vocabulary,
     /// `GET /api/sessions/<id>/live-transcript/check`
     Check(i64),
 }
@@ -43,6 +45,7 @@ fn parse(method: &Method, path: &str) -> Option<Route> {
         ("POST", "/api/stt/capabilities/probe") => Some(Route::Probe),
         ("GET", "/api/stt/capabilities") => Some(Route::CapsGet),
         ("GET", "/api/stt/settings") => Some(Route::SettingsGet),
+        ("GET", "/api/stt/vocabulary") => Some(Route::Vocabulary),
         ("POST", "/api/stt/settings") => Some(Route::SettingsSet),
         ("GET", p) => {
             let id = p.strip_prefix("/api/sessions/")?.strip_suffix("/live-transcript/check")?;
@@ -142,7 +145,7 @@ fn plan(cfg: &Config, route: &Route, uri: &axum::http::Uri, headers: &axum::http
     if let Route::Check(sid) = route {
         return check_plan(&db, cfg, *sid, uri, headers);
     }
-    if matches!(route, Route::Probe | Route::CapsGet | Route::SettingsGet | Route::SettingsSet) {
+    if matches!(route, Route::Probe | Route::CapsGet | Route::SettingsGet | Route::SettingsSet | Route::Vocabulary) {
         return gm_plan(&db, cfg, route, uri, headers, body);
     }
     let wid = match gate(&db, cfg, uri, headers) {
@@ -177,7 +180,7 @@ fn plan(cfg: &Config, route: &Route, uri: &axum::http::Uri, headers: &axum::http
             }
             Plan::Go { b, path, model, remove: true, opts: options_for(&db, wid, &crate::stt::stt_model(cfg), None) }
         }
-        Route::Check(_) | Route::Probe | Route::CapsGet | Route::SettingsGet | Route::SettingsSet => unreachable!("handled above"),
+        Route::Check(_) | Route::Probe | Route::CapsGet | Route::SettingsGet | Route::SettingsSet | Route::Vocabulary => unreachable!("handled above"),
         Route::TranscribeUpload => {
             let url = serde_json::from_slice::<Value>(body).ok().and_then(|v| v.get("url").and_then(|u| u.as_str()).map(str::to_string)).unwrap_or_default();
             let Some(name) = url.strip_prefix(UPLOAD_PREFIX) else {
@@ -268,13 +271,12 @@ fn whisper_code(code: &str) -> String {
 /// The options a transcription of this world's audio carries: the language only when it is set AND the probe showed Studio accepts it, timed segments only when
 /// the probe showed they are supported. `session_id` is for the vocabulary hint (only when that switch is on and Studio accepts a prompt).
 pub(crate) fn options_for(db: &rusqlite::Connection, wid: i64, model: &str, session_id: Option<i64>) -> SttOptions {
-    let _ = session_id;
-    let (language, _vocab_on, _extra) = world_settings(db, wid);
+    let (language, vocab_on, _extra) = world_settings(db, wid);
     let caps = caps_for(db, model);
     let accepted = |k: &str| caps.as_ref().and_then(|c| c.get("accepted")).and_then(|a| a.get(k)).and_then(|v| v.as_bool()).unwrap_or(false);
     SttOptions {
         language: (!language.is_empty() && accepted("language")).then(|| whisper_code(&language)),
-        prompt: None,
+        prompt: if vocab_on && accepted("prompt") { Some(prompt_for(&vocabulary(db, wid, session_id))).filter(|p| !p.is_empty()) } else { None },
         verbose: caps.as_ref().and_then(|c| c.get("verbose")).and_then(|v| v.as_bool()).unwrap_or(false),
         temperature: None,
     }
@@ -297,6 +299,13 @@ fn gm_plan(db: &rusqlite::Connection, cfg: &Config, route: &Route, uri: &axum::h
             None => Plan::Answer(detail(StatusCode::BAD_REQUEST, "Unsloth Studio STT: no Studio API key is set (Settings \u{2192} System).")),
             Some(b) => Plan::ProbeCaps { b, model },
         },
+        Route::Vocabulary => {
+            let sid = crate::pages::query_param(uri, "session_id").and_then(|v| v.trim().parse::<i64>().ok()).filter(|s| *s > 0);
+            let names = vocabulary(db, wid, sid);
+            let (_, vocab_on, _) = world_settings(db, wid);
+            let accepts = caps_for(db, &model).and_then(|c| c.get("accepted").and_then(|a| a.get("prompt")).and_then(|v| v.as_bool())).unwrap_or(false);
+            Plan::Answer(answer(&json!({"names": names, "prompt": prompt_for(&names), "will_send_prompt": vocab_on && accepts && !names.is_empty()})))
+        }
         Route::CapsGet => Plan::Answer(answer(&caps_for(db, &model).unwrap_or_else(|| json!({"probed": false})))),
         Route::SettingsGet => {
             let (language, vocabulary, extra_terms) = world_settings(db, wid);
@@ -367,4 +376,185 @@ async fn probe_caps(cfg: &Arc<Config>, b: &Backend, model: &str) -> Response<Bod
     })
     .await;
     answer(&json!({"ok": true, "caps": caps}))
+}
+
+// ── Campaign vocabulary: a prompt when Studio takes one, name suggestions when it does not ─────────────────────────────────────────────────────
+
+const MAX_NAMES: usize = 120;
+const PROMPT_CHARS: usize = 600;
+
+fn push_name(out: &mut Vec<String>, seen: &mut std::collections::HashSet<String>, name: &str) {
+    let n = name.split_whitespace().collect::<Vec<_>>().join(" ");
+    if n.chars().count() < 3 || out.len() >= MAX_NAMES || n.chars().count() > 80 {
+        return;
+    }
+    if seen.insert(n.to_lowercase()) {
+        out.push(n);
+    }
+}
+
+/// The names the table is likely to say, at most 120, most important first: the campaign's pins, the parties' members, the session's NPC picks, the extra terms.
+pub(crate) fn vocabulary(db: &rusqlite::Connection, wid: i64, session_id: Option<i64>) -> Vec<String> {
+    let (mut out, mut seen) = (vec![], std::collections::HashSet::new());
+    let text = |sql: &str, p: &[&dyn rusqlite::ToSql]| -> Option<String> { db.query_row(sql, p, |r| r.get::<_, Option<String>>(0)).ok().flatten() };
+    // 1. the campaign's pins (the session's campaign, else the world's first)
+    let campaign: Option<i64> = session_id
+        .and_then(|sid| db.query_row("SELECT id FROM campaigns WHERE world_id = ?1 AND session_id = ?2 ORDER BY id LIMIT 1", rusqlite::params![wid, sid], |r| r.get(0)).ok())
+        .or_else(|| db.query_row("SELECT MIN(id) FROM campaigns WHERE world_id = ?1", [wid], |r| r.get::<_, Option<i64>>(0)).ok().flatten());
+    if let Some(cid) = campaign {
+        if let Ok(mut st) = db.prepare("SELECT kind, ref FROM session_room_items WHERE world_id = ?1 AND game_session_id = ?2 AND kind IN ('entity', 'party', 'quest') ORDER BY sort, id") {
+            let pins: Vec<(String, String)> = st.query_map(rusqlite::params![wid, cid], |r| Ok((r.get(0)?, r.get(1)?))).map(|it| it.flatten().collect()).unwrap_or_default();
+            for (kind, r) in pins {
+                let id: i64 = r.parse().unwrap_or(0);
+                let sql = match kind.as_str() {
+                    "entity" => "SELECT name FROM entities WHERE id = ?1 AND world_id = ?2",
+                    "party" => "SELECT name FROM parties WHERE id = ?1 AND world_id = ?2",
+                    _ => "SELECT title FROM quests WHERE id = ?1 AND world_id = ?2",
+                };
+                if let Some(n) = text(sql, &[&id, &wid]) {
+                    push_name(&mut out, &mut seen, &n);
+                }
+            }
+        }
+    }
+    // 2. the party members of the world's parties (player characters, and entities listed as members)
+    if let Ok(mut st) = db.prepare("SELECT member_pc_ids_json, member_entity_ids_json FROM parties WHERE world_id = ?1 ORDER BY id") {
+        let lists: Vec<(Option<String>, Option<String>)> = st.query_map([wid], |r| Ok((r.get(0)?, r.get(1)?))).map(|it| it.flatten().collect()).unwrap_or_default();
+        let ids_of = |raw: Option<String>| -> Vec<i64> {
+            match raw.and_then(|r| serde_json::from_str::<Value>(&r).ok()) {
+                Some(Value::Array(ids)) => ids.iter().filter_map(|v| v.as_i64().or_else(|| v.as_str().and_then(|s| s.parse().ok()))).collect(),
+                _ => vec![],
+            }
+        };
+        for (pcs, ents) in lists {
+            for id in ids_of(pcs) {
+                if let Some(n) = text("SELECT name FROM player_characters WHERE id = ?1", &[&id]) {
+                    push_name(&mut out, &mut seen, &n);
+                }
+            }
+            for id in ids_of(ents) {
+                if let Some(n) = text("SELECT name FROM entities WHERE id = ?1 AND world_id = ?2", &[&id, &wid]) {
+                    push_name(&mut out, &mut seen, &n);
+                }
+            }
+        }
+    }
+    // 3. the session's own NPC picks
+    if let Some(sid) = session_id {
+        if let Some(Value::Array(picks)) = text("SELECT npcs_json FROM game_sessions WHERE id = ?1 AND world_id = ?2", &[&sid, &wid]).filter(|r| !r.is_empty()).and_then(|r| serde_json::from_str::<Value>(&r).ok()) {
+            for n in picks {
+                let Some(eid) = n.get("entity_id").and_then(|v| v.as_i64()) else { continue };
+                let sql = if n.get("kind").and_then(|k| k.as_str()) == Some("player_character") { "SELECT name FROM player_characters WHERE id = ?1" } else { "SELECT name FROM entities WHERE id = ?1" };
+                if let Some(name) = text(sql, &[&eid]) {
+                    push_name(&mut out, &mut seen, &name);
+                }
+            }
+        }
+    }
+    // 4. the GM's extra terms
+    let (_, _, extra) = world_settings(db, wid);
+    for t in extra.split(|c| c == ',' || c == '\n') {
+        push_name(&mut out, &mut seen, t);
+    }
+    out
+}
+
+/// "Names: A, B, C", cut at a name boundary to about 600 characters (Whisper prompts are limited to about 224 tokens; assumed to hold for Studio's model). Empty for no names.
+pub(crate) fn prompt_for(names: &[String]) -> String {
+    if names.is_empty() {
+        return String::new();
+    }
+    let mut out = String::from("Names: ");
+    for (i, n) in names.iter().enumerate() {
+        let add = if i == 0 { n.clone() } else { format!(", {n}") };
+        if out.chars().count() + add.chars().count() > PROMPT_CHARS {
+            break;
+        }
+        out.push_str(&add);
+    }
+    out
+}
+
+fn levenshtein(a: &[char], b: &[char]) -> usize {
+    let mut prev: Vec<usize> = (0..=b.len()).collect();
+    for (i, ca) in a.iter().enumerate() {
+        let mut cur = vec![i + 1];
+        for (j, cb) in b.iter().enumerate() {
+            cur.push((prev[j] + usize::from(ca != cb)).min(prev[j + 1] + 1).min(cur[j] + 1));
+        }
+        prev = cur;
+    }
+    prev[b.len()]
+}
+
+/// Letters a speech model hears as one another at the start of a word (v/w, b/p, c/k/s ...)
+fn first_letters_alike(a: char, b: char) -> bool {
+    a == b || ["vw", "bp", "ck", "ks", "cs", "sz", "dt", "gk", "fv", "jy", "ae", "io"].iter().any(|g| g.contains(a) && g.contains(b))
+}
+
+const COMMON_WORDS: &[&str] = &[
+    "that", "this", "with", "from", "have", "were", "they", "them", "then", "than", "what", "when", "where", "will", "would", "could", "should", "there", "their", "about", "which",
+    "into", "your", "just", "over", "also", "some", "been", "does", "back", "here", "very", "only", "like", "come", "goes", "went", "take", "make", "know", "okay", "yeah", "well",
+    "roll", "dice", "turn", "attack", "damage", "check", "save", "move", "that's", "его", "это", "как", "что", "когда", "тогда", "потом", "здесь", "очень", "можно",
+];
+
+/// A deterministic fuzzy match of the transcript against the campaign's names: pairs (what was heard, the name) where a word or word group of the text
+/// is close to a name (edit distance at most 34 % of the name's length, a first letter that sounds the same, at least 4 letters), not an exact match and not a
+/// common word. It never changes the text; the pairs are shown to the GM (MIC-22).
+pub(crate) fn suggest_names(text: &str, names: &[String]) -> Vec<(String, String)> {
+    let tokens: Vec<String> = text.split(|c: char| !c.is_alphanumeric() && c != '\'' && c != '-').filter(|t| !t.is_empty()).map(|t| t.trim_matches(|c| c == '\'' || c == '-').to_string()).filter(|t| !t.is_empty()).collect();
+    let mut out: Vec<(String, String)> = vec![];
+    for name in names {
+        let words: Vec<&str> = name.split_whitespace().collect();
+        let n = words.len().clamp(1, 3);
+        let target: Vec<char> = name.to_lowercase().chars().filter(|c| c.is_alphanumeric() || *c == ' ').collect();
+        if target.len() < 4 || tokens.len() < n {
+            continue;
+        }
+        for w in tokens.windows(n) {
+            let heard = w.join(" ");
+            let cand: Vec<char> = heard.to_lowercase().chars().collect();
+            if cand == target || cand.len() < 4 {
+                continue;
+            }
+            if n == 1 && COMMON_WORDS.contains(&heard.to_lowercase().as_str()) {
+                continue;
+            }
+            if !first_letters_alike(cand[0], target[0]) {
+                continue;
+            }
+            let d = levenshtein(&cand, &target);
+            if (d as f64) <= 0.34 * target.len() as f64 && !out.iter().any(|(h, nm)| h.eq_ignore_ascii_case(&heard) && nm == name) {
+                out.push((heard, name.clone()));
+            }
+        }
+    }
+    out
+}
+
+#[cfg(test)]
+mod vocab_tests {
+    use super::*;
+
+    #[test]
+    fn suggest_names_finds_close_misspellings() {
+        let names = vec!["Varga Orlov".to_string(), "Kessa Morn".to_string()];
+        let s = suggest_names("warga orlof drew his blade", &names);
+        assert_eq!(s, vec![("warga orlof".to_string(), "Varga Orlov".to_string())]);
+        assert!(suggest_names("the cat sat", &names).is_empty());
+        assert!(suggest_names("Varga Orlov drew his blade", &names).is_empty(), "an exact match needs no suggestion");
+        let one = suggest_names("we met Kesa at the inn", &["Kessa".to_string()]);
+        assert_eq!(one, vec![("Kesa".to_string(), "Kessa".to_string())]);
+        assert!(suggest_names("then", &["Thorn".to_string()]).is_empty(), "common words are skipped");
+    }
+
+    #[test]
+    fn the_prompt_is_short_and_cut_at_a_name() {
+        assert_eq!(prompt_for(&[]), "");
+        assert_eq!(prompt_for(&["Varga Orlov".into(), "Kessa Morn".into()]), "Names: Varga Orlov, Kessa Morn");
+        let many: Vec<String> = (0..200).map(|i| format!("Name{i:03}")).collect();
+        let p = prompt_for(&many);
+        assert!(p.chars().count() <= 600, "{}", p.len());
+        assert!(p.ends_with(|c: char| c.is_ascii_digit()), "cut between names, not inside one");
+    }
 }
