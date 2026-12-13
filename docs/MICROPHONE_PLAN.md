@@ -400,7 +400,7 @@ Status: DONE 4f9e0309
 **Depends on:** MIC-03, MIC-04.
 
 ### MIC-06 Browser test harness: real Chromium, fake microphones, a mock Studio, the real gateway binary (M)
-Status: TODO
+Status: DONE 0966cc51
 
 **Problem/evidence:** recording, meters, silence and uploads can only be proven in a browser. The fake-device flags work here (section 1.5).
 
