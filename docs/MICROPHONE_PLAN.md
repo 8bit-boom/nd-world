@@ -836,7 +836,7 @@ Status: DONE 47abed98
 **Depends on:** MIC-16.
 
 ### MIC-18 A structured transcript: segment timestamps, paragraphs, gap markers and quality flags (M)
-Status: TODO
+Status: DONE 57f42796
 
 **Problem/evidence:** B11.
 
