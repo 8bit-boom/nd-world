@@ -15,8 +15,28 @@
 //! unique ids and labels, and no question asked twice in one chat.
 //!
 //! Not tried with a real model: how Inkling or Qwen follow this format is unverified; the parser is lenient on purpose.
+use rusqlite::Connection;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
+
+/// The table of questions waiting for, or given, an answer. One table for chat turns now and agent jobs, stats runs and bulk items later.
+pub(crate) fn ensure_table(db: &Connection) -> bool {
+    db.execute_batch(
+        "CREATE TABLE IF NOT EXISTS ai_asks (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            world_id INTEGER NOT NULL,
+            origin TEXT NOT NULL,
+            project_id INTEGER NOT NULL DEFAULT 0, chat_id INTEGER NOT NULL DEFAULT 0, turn_id INTEGER NOT NULL DEFAULT 0,
+            job_id INTEGER NOT NULL DEFAULT 0, run_id INTEGER NOT NULL DEFAULT 0, entity_id INTEGER NOT NULL DEFAULT 0,
+            round INTEGER NOT NULL DEFAULT 1,
+            status TEXT NOT NULL DEFAULT 'waiting',
+            preface TEXT NOT NULL DEFAULT '', questions_json TEXT NOT NULL DEFAULT '{}', answers_json TEXT NOT NULL DEFAULT '',
+            answered_by INTEGER NOT NULL DEFAULT 0, created_at INTEGER NOT NULL DEFAULT 0, answered_at INTEGER NOT NULL DEFAULT 0
+        );
+        CREATE INDEX IF NOT EXISTS ix_ai_asks_world ON ai_asks(world_id, status);",
+    )
+    .is_ok()
+}
 
 pub(crate) const MAX_QUESTIONS: usize = 4;
 pub(crate) const MAX_OPTIONS: usize = 4;
