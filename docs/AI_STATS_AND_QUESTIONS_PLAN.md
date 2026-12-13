@@ -419,7 +419,7 @@ message with "My answers to your questions" and "Tier 2", and an earlier assista
 open last variant, `:::` inside a code fence ignored, keyNav wraps, combine/more texts); `T/workbench_markdown.js` add `an nd-ask fence never shows its JSON`.
 **Verify:** `node --test rust/nd-gateway/tests/workbench_ask.js rust/nd-gateway/tests/workbench_variants.js rust/nd-gateway/tests/workbench_markdown.js && node --test rust/nd-gateway/tests/*.js`
 **Risks/Rollback:** none (new files plus one branch in `fenceHtml`).
-**Depends on:** none. `Status: TODO`
+**Depends on:** none. `Status: DONE c3cc47a5`
 
 ### AQ-06 The question card in the Workbench chat (UI, keyboard, phone, reopen) (M)
 **Problem/evidence:** the chat bubble knows nothing about questions (`workbench-chat.js:33-96`).
