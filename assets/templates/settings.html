@@ -309,6 +309,11 @@
         <div style="font-size:.82rem;color:var(--text-dim);margin-bottom:.5rem">Paint battle maps and whole worlds, publish them here, and press ▶ Play on a map to run it with your party, the rooms' NPCs and their treasure. The studio is built into nd-world — no separate install.</div>
         <a href="{{ '/cartographer'|wq }}" style="display:inline-block;padding:.4rem .9rem;border:1px solid var(--neon,#5fd3ff);color:var(--neon,#5fd3ff);border-radius:3px;font-size:.82rem;text-decoration:none">🗺 Open Map Maker</a>
       </div>
+      <h2 id="mic-settings" style="font-size:.9rem;color:var(--text-dim);margin:1.5rem 0 .5rem">🎙 Microphone</h2>
+      <div class="form-group">
+        <div style="font-size:.82rem;color:var(--text-dim);margin-bottom:.5rem">Which microphone every recorder here uses (live session recording, the AI chat mic, the speech tab), and how the browser cleans the sound. It is kept in this browser only.</div>
+        <div id="mic-panel-mount"></div>
+      </div>
       <h2 id="studio-server" style="font-size:.9rem;color:var(--text-dim);margin:1.5rem 0 .5rem">Unsloth Studio server</h2>
       <div id="studio-setup" class="studio-setup" role="status" hidden></div>
       <div id="studio-auth-banner" style="display:none;border:1px solid #a33;background:rgba(170,51,51,.12);border-radius:6px;padding:.7rem .9rem;margin-bottom:1rem;font-size:.85rem">
@@ -1953,5 +1958,6 @@ function ndCopyRestartCmd() {
   syncSectionAccessHidden();
 })();
 </script>
+<script>if (window.ndMicPanel) ndMicPanel.mount(document.getElementById('mic-panel-mount'));</script>
 <script src="/static/js/settings-onepage.js?v={{ asset_v('js/settings-onepage.js') }}"></script>
 {% endblock %}
