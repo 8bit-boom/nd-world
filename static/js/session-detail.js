@@ -581,7 +581,12 @@ function esc(s) { return String(s).replace(/"/g,'&quot;').replace(/</g,'&lt;'); 
 // start), so a change applies from the next chunk, mid-recording included.
 // The value persists in localStorage and is validated against the select's
 // own options, so a stale/hand-edited entry falls back to the 60s default.
+// Thresholds a TEST may shorten through window.__ndMicTuning (an init script in the browser tests); the app never sets it.
+const LIVE_TUNING_DEFAULTS = { digitalSilenceSec: 8, chunkSeconds: 0, fallbackAfterSec: 180, fallbackCheckSec: 15, silentAfterSec: 150 };
+function liveTuning() { return Object.assign({}, LIVE_TUNING_DEFAULTS, window.__ndMicTuning || {}); }
 function liveChunkSeconds() {
+  const t = liveTuning().chunkSeconds;
+  if (t > 0) return t;
   const v = parseInt(localStorage.getItem('liveChunkSeconds'), 10);
   return [60, 120, 180, 300, 600, 900].includes(v) ? v : 60;
 }
@@ -662,7 +667,13 @@ let _liveFinalizing = false;        // Stop pressed, the last chunk not yet cut 
 let _liveSegStartedAt = 0;          // when the chunk being recorded right now began (0 between chunks / while the mic is lost)
 let _liveSpeed = null;              // audio seconds the speech model gets through per second of waiting
 let _liveSayUntil = 0;              // a transient message ("retrying in 20 s…") owns the status line until then
-let _liveGaps = [];                 // [{at, seconds}] stretches that were not recorded (computer asleep, mic gone)
+let _liveGaps = [];                 // [{at, seconds, kind}] stretches that were not recorded; kind: 'paused' | 'mic-lost' | 'muted' | 'digital-silence'
+// A gap, with its kind; the segment cut next remembers the total and the kinds (ndGapBeforeMs / ndGapKinds on the file) for the server.
+function liveAddGap(seconds, kind) {
+  _liveGaps.push({ at: Date.now(), seconds: seconds, kind: kind });
+  _liveSegStats.gapBeforeMs = (_liveSegStats.gapBeforeMs || 0) + seconds * 1000;
+  (_liveSegStats.gapKinds = _liveSegStats.gapKinds || []).push(kind);
+}
 let _liveOffline = false;           // the last upload could not reach the server at all (no internet, Wi-Fi gone, VPN down)
 let _liveOfflineSince = 0, _liveOfflineAlerted = false;
 let _liveUploadAbort = null;        // aborts the upload in flight when the browser goes offline (it would hang until a TCP timeout)
@@ -687,7 +698,7 @@ function liveAnnounceIfDone() {
   let text = ndLiveHealth.summarize(liveHealthState()).text.replace(/^✔\s*/, '');
   if (_liveGaps.length) {
     const lost = _liveGaps.reduce((sum, g) => sum + g.seconds, 0);
-    liveRaiseAlert('✔ ' + text + ' BUT ' + ndLiveHealth.clock(lost) + ' in ' + _liveGaps.length + ' stretch(es) was NOT recorded (this computer was paused or the microphone was lost).', { beep: false });
+    liveRaiseAlert('✔ ' + text + ' BUT ' + ndLiveHealth.clock(lost) + ' in ' + _liveGaps.length + ' stretch(es) was NOT recorded (this computer was paused, or the microphone was lost, muted or sending silence).', { beep: false });
   } else {
     liveRaiseAlert('✔ ' + text, { good: true });
   }
@@ -761,6 +772,7 @@ function liveMicWarning(text) {
 }
 
 let _liveMeter = null, _liveSilence = null;
+let _liveFallback = null;   // {label, deviceId} of the chosen microphone that did not come back (recording on the default meanwhile)
 // Latest readings of the meter, kept for the per-segment stats the server will get (MIC-14/18): quality class, level, noise floor.
 let _liveSegStats = { quality: null, peakDb: null, noiseFloorDb: null };
 let _liveMeterWarn = { clipping: false, tooQuiet: false };
@@ -772,7 +784,20 @@ function liveShowMeterWarning() {
   if (_liveMeterWarn.tooQuiet) parts.push('Too quiet: speakers far from the mic?');
   el.textContent = parts.length ? '⚠ ' + parts.join(' · ') : '';
 }
+let _liveDigitalSince = 0;
 function liveOnMeterEvent(ev) {
+  if (ev.type === 'digitalSilence') {
+    // every sample exactly 0: muted on the device (a speakerphone's mute button) or the wrong input - not a quiet room
+    if (ev.on && _liveRecording) {
+      _liveDigitalSince = Date.now() - liveTuning().digitalSilenceSec * 1000;
+      liveRaiseAlert('⚠ The microphone is sending pure digital silence: muted on the device, or the wrong input. Nothing useful is being recorded.', { beep: true });
+    } else if (!ev.on && _liveDigitalSince) {
+      const sec = Math.round((Date.now() - _liveDigitalSince) / 1000);
+      _liveDigitalSince = 0;
+      if (_liveRecording) liveAddGap(sec, 'digital-silence');
+    }
+    return;
+  }
   if (ev.type === 'clipping' || ev.type === 'tooQuiet') { _liveMeterWarn[ev.type] = ev.on; liveShowMeterWarning(); return; }
   if (ev.type === 'quality' || ev.type === 'qualityDrop') {
     _liveSegStats.quality = ev.cls;
@@ -791,9 +816,10 @@ function liveStartMeter(stream) {
   try {
     if (!stream || !window.ndMicPanel) return;
     _liveAudioCtx = _liveAudioCtx || ndMicPanel.audioContext();
-    _liveSilence = ndLiveHealth.createSilenceMonitor({ thresholdRms: 0.004, silentAfterSec: 150 });
+    const tuning = liveTuning();
+    _liveSilence = ndLiveHealth.createSilenceMonitor({ thresholdRms: 0.004, silentAfterSec: tuning.silentAfterSec });
     _liveMeter = ndMicPanel.meter(stream, document.getElementById('live-level'), liveOnMeterEvent, {
-      badges: false, ctx: _liveAudioCtx,
+      badges: false, ctx: _liveAudioCtx, tracker: { digitalSilenceSec: tuning.digitalSilenceSec },
       onFrame: (f) => {
         _liveSegStats.peakDb = f.reading.peakDb; _liveSegStats.noiseFloorDb = f.reading.noiseFloorDb;
         const r = _liveSilence.push(f.rms, f.now);
@@ -820,7 +846,7 @@ function liveBeat() {
   const pause = ndLiveHealth.detectPause(_liveLastBeat, now);
   _liveLastBeat = now;
   if (_liveRecording && pause.paused) {
-    _liveGaps.push({ at: now, seconds: pause.seconds });
+    liveAddGap(pause.seconds, 'paused');
     liveRaiseAlert(ndLiveHealth.pauseMessage(pause.seconds), { beep: false });
   }
   if (_liveRecording && !_liveRecovering && _liveMicStream) {
@@ -1152,6 +1178,9 @@ function liveStartSegment() {
       // recorded / transcribed counters and the "transcription is slower than the recording" hint.
       segFile.ndSeconds = Math.max(1, Math.round((Date.now() - segStartedAt) / 1000));
       segFile.ndStoreKey = ndLiveHealth.storeKey(SESSION_ID, segFile.ndRecordingId, segFile.ndSegmentIndex);
+      segFile.ndGapBeforeMs = _liveSegStats.gapBeforeMs || 0;
+      segFile.ndGapKinds = (_liveSegStats.gapKinds || []).slice();
+      _liveSegStats.gapBeforeMs = 0; _liveSegStats.gapKinds = [];
       _liveRecordedSeconds += segFile.ndSeconds;
       _liveSegStartedAt = 0;   // that chunk is counted above; the next one starts the clock again
       // A copy in this browser until the server has transcribed it: a reload, a crash or a long outage no longer
@@ -1222,6 +1251,7 @@ async function liveHandleMicFailure(err) {
   const lostAt = Date.now();
   const lostLabel = _liveMicInfo ? _liveMicInfo.label : '';
   const lostDeviceId = _liveMicInfo ? _liveMicInfo.deviceId : '';
+  let fellBack = false;
   clearTimeout(_liveChunkTimer);
   _liveSegStartedAt = 0;
   // Loud, at once: from this moment NOTHING is being recorded, and a grey status line is not how anyone should learn it.
@@ -1250,9 +1280,12 @@ async function liveHandleMicFailure(err) {
       liveSay(`⚠ Mic dropped — reconnecting (${_liveRecoverAttempts}/${LIVE_MAX_RECOVER_ATTEMPTS}${_liveRecoverAttempts > LIVE_MAX_RECOVER_ATTEMPTS ? '+' : ''})…`, 4000);
       liveStopMicStream();  // drop the dead stream before asking for a new one
       try {
-        // the SAME device (by label): a Bluetooth drop often leaves the browser on the laptop's own microphone
-        _liveMicInfo = await ndMicOpen({ requireLabel: lostLabel, requireDeviceId: lostDeviceId });
+        // the SAME device (by label): a Bluetooth drop often leaves the browser on the laptop's own microphone. Only after
+        // fallbackAfterSec (3 minutes) without it is the default opened, once, with a loud warning (below).
+        const mayFallBack = !!lostLabel && (Date.now() - lostAt) >= liveTuning().fallbackAfterSec * 1000;
+        _liveMicInfo = await ndMicOpen(mayFallBack ? {} : { requireLabel: lostLabel, requireDeviceId: lostDeviceId });
         _liveMicStream = _liveMicInfo.stream;
+        fellBack = mayFallBack && ndMicCore.isWrongDevice(_liveMicInfo.label, lostLabel);
         break;  // re-acquired
       } catch (e) {
         err = e;  // report the LATEST failure if the ladder gives up
@@ -1271,8 +1304,15 @@ async function liveHandleMicFailure(err) {
     liveShowMicInfo(_liveMicInfo);
     liveStartMeter(_liveMicStream);
     const lostFor = Math.max(1, Math.round((Date.now() - lostAt) / 1000));
-    _liveGaps.push({ at: Date.now(), seconds: lostFor });
-    liveRaiseAlert(`The microphone is back after ${ndLiveHealth.clock(lostFor)} — that stretch was not recorded. Recording continues.`, { beep: false });
+    liveAddGap(lostFor, 'mic-lost');
+    if (fellBack) {
+      _liveFallback = { label: lostLabel, deviceId: lostDeviceId };
+      liveRaiseAlert('⚠ "' + lostLabel + '" did not come back: recording from "' + _liveMicInfo.label + '" instead. Check the Bluetooth device.');
+      liveWatchFallback();
+    } else {
+      _liveFallback = null;
+      liveRaiseAlert(`The microphone is back after ${ndLiveHealth.clock(lostFor)} — that stretch was not recorded. Recording continues.`, { beep: false });
+    }
     liveSay('Recording… (mic reconnected)', 4000);
     liveStartSegment();
   } finally {
@@ -1280,9 +1320,67 @@ async function liveHandleMicFailure(err) {
   }
 }
 
+// The chosen microphone vanished from the device list while recording (a Bluetooth drop often leaves the track alive for a while):
+// treat it like `ended`. And while recording on a fallback, notice the chosen one coming back.
+async function liveOnDeviceChange() {
+  if (!_liveRecording || _liveRecovering) return;
+  try {
+    const devices = await navigator.mediaDevices.enumerateDevices();
+    if (_liveMicInfo && devices.some(d => d.label) && !_liveFallback) {
+      const m = ndMicCore.matchDevice(devices, { deviceId: _liveMicInfo.deviceId, label: _liveMicInfo.label });
+      if (!m.device) { liveHandleMicFailure(new Error('Microphone disconnected')); return; }
+    }
+    if (_liveFallback) liveCheckFallbackBack(devices);
+  } catch (e) { /* best effort */ }
+}
+if (navigator.mediaDevices && navigator.mediaDevices.addEventListener) navigator.mediaDevices.addEventListener('devicechange', liveOnDeviceChange);
+
+let _liveFallbackTimer = null, _liveSwitchOffered = false;
+function liveWatchFallback() {
+  clearInterval(_liveFallbackTimer);
+  _liveSwitchOffered = false;
+  _liveFallbackTimer = setInterval(() => { if (_liveFallback && _liveRecording) liveCheckFallbackBack(); else { clearInterval(_liveFallbackTimer); _liveFallbackTimer = null; } }, liveTuning().fallbackCheckSec * 1000);
+}
+async function liveCheckFallbackBack(devices) {
+  if (!_liveFallback || _liveSwitchOffered || _liveRecovering) return;
+  try {
+    devices = devices || await navigator.mediaDevices.enumerateDevices();
+    const m = ndMicCore.matchDevice(devices, { deviceId: _liveFallback.deviceId, label: _liveFallback.label });
+    if (!m.device) return;
+    _liveSwitchOffered = true;
+    liveRaiseAlert('"' + _liveFallback.label + '" is back. Recording continues on "' + (_liveMicInfo ? _liveMicInfo.label : 'the default microphone') + '" until you switch.', { beep: false, good: true });
+    const alertEl = document.getElementById('live-alert');
+    const btn = document.createElement('button');
+    btn.type = 'button'; btn.id = 'live-switch-back'; btn.textContent = 'Switch back';
+    btn.style.cssText = 'margin-left:.8rem;padding:.2rem .6rem;cursor:pointer';
+    btn.onclick = liveSwitchBack;
+    alertEl.appendChild(btn);
+  } catch (e) { /* try again at the next check */ }
+}
+// Not automatic and not mid-segment: the current segment is stopped (it is kept), the new stream takes over, and a new segment starts on it.
+async function liveSwitchBack() {
+  if (!_liveRecording || !_liveFallback || _liveRecovering) return;
+  const want = _liveFallback;
+  let info;
+  try { info = await ndMicOpen({ requireLabel: want.label, requireDeviceId: want.deviceId }); }
+  catch (e) { liveRaiseAlert('⚠ Could not switch back: ' + ndMicErrorText(e, ' '), { beep: false }); _liveSwitchOffered = false; return; }
+  const oldStream = _liveMicStream, oldRec = _liveCurrentRecorder;
+  clearTimeout(_liveChunkTimer);
+  _liveMicStream = info.stream; _liveMicInfo = info; _liveFallback = null;
+  clearInterval(_liveFallbackTimer); _liveFallbackTimer = null;
+  if (oldRec && oldRec.isRecording()) oldRec.stop();   // its onStop queues what it has and, being a superseded stream, chains nothing
+  setTimeout(() => { if (oldStream) oldStream.getTracks().forEach(t => t.stop()); }, 1500);
+  liveWatchMicTracks();
+  liveShowMicInfo(_liveMicInfo);
+  liveStartMeter(_liveMicStream);
+  liveStartSegment();
+  liveRaiseAlert('✔ Switched back to "' + info.label + '".', { good: true });
+}
+
 // Detects the mic dying DURING a segment (not just at the next chunk
 // boundary, which could be up to 15 minutes away) by listening for the
 // underlying track ending.
+let _liveMuteSince = 0;
 function liveWatchMicTracks() {
   if (!_liveMicStream) return;
   _liveMicStream.getAudioTracks().forEach(t => {
@@ -1290,8 +1388,16 @@ function liveWatchMicTracks() {
       if (_liveRecording) liveHandleMicFailure(new Error('Microphone disconnected'));
     };
     // A system- or app-level mute keeps the track alive and delivers silence: the recording "runs" and says nothing.
-    t.onmute = () => { if (_liveRecording) liveMicWarning('The microphone is muted (by the system or another app) — it is sending silence.'); };
-    t.onunmute = () => liveMicWarning('');
+    // A mute is lost time: it is counted as a gap when it ends (5 s or more).
+    t.onmute = () => { if (_liveRecording) { _liveMuteSince = _liveMuteSince || Date.now(); liveMicWarning('The microphone is muted (by the system or another app) — it is sending silence.'); } };
+    t.onunmute = () => {
+      liveMicWarning('');
+      if (_liveMuteSince) {
+        const sec = Math.round((Date.now() - _liveMuteSince) / 1000);
+        _liveMuteSince = 0;
+        if (_liveRecording && sec >= 5) liveAddGap(sec, 'muted');
+      }
+    };
   });
 }
 
@@ -1385,6 +1491,8 @@ async function toggleLiveRecording() {
   _liveRecording = true;
   liveClearAlert();
   _liveGaps = [];
+  _liveFallback = null;
+  _liveSegStats.gapBeforeMs = 0; _liveSegStats.gapKinds = [];
   _liveFinalizing = false;
   _liveDoneAnnounced = false;
   // A fresh set of counters, unless the previous recording's backlog is still being worked off in this tab.
