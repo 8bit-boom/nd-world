@@ -64,6 +64,7 @@ fn run_schema(db: &rusqlite::Connection) -> Option<()> {
     ensure_session_room(db).ok()?;
     crate::campaign_summary::ensure_tables(db);
     ensure_live_segments(db);
+    crate::live_pipeline::ensure_tables(db);
     crate::mic::ensure_stt_settings(db);
     crate::entity_history::ensure_table(db);
     ensure_world_workbench(db).ok()?;
@@ -1847,6 +1848,10 @@ pub fn sweep_interrupted(cfg: &Config) {
     let segments = crate::live_segments::sweep(&db);
     if segments > 0 {
         eprintln!("nd-gateway: {segments} live recording segment(s) will be transcribed again");
+    }
+    let pipelines = crate::live_pipeline::sweep(&db);
+    if pipelines > 0 {
+        eprintln!("nd-gateway: marked {pipelines} interrupted post-session pipeline run(s)");
     }
     let summaries = crate::campaign_summary::sweep(&db);
     if summaries > 0 {

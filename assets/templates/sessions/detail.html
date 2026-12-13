@@ -379,6 +379,13 @@
       <audio id="live-review-audio" controls preload="none" style="width:100%;margin-bottom:.5rem"></audio>
       <div id="live-review-list" style="max-height:60vh;overflow-y:auto;font-size:.84rem"></div>
     </div>
+    {% if request.state.user and request.state.user.is_gm %}
+    <div style="margin-top:.8rem;padding-top:.6rem;border-top:1px solid var(--border)">
+      <h3 style="font-size:.88rem;margin:0 0 .5rem;color:var(--neon)">✨ After the session</h3>
+      <p style="font-size:.78rem;color:var(--text-dim);margin:0 0 .5rem">One job on the server: waits for the transcription, cleans the transcript, writes the recap (the same background job as above) and can pin a note in the Campaign Room. It keeps going if you close this page. Your original transcript is never changed.</p>
+      <div id="live-pipeline"></div>
+    </div>
+    {% endif %}
   </div>
 
   <!-- Facts — logged directly against this session, or drafted from a
@@ -576,7 +583,8 @@
 <script src="/static/js/live-health.js?v={{ asset_v('js/live-health.js') }}"></script>
 <script src="/static/js/live-store.js?v={{ asset_v('js/live-store.js') }}"></script>
 <script src="/static/js/live-review.js?v={{ asset_v('js/live-review.js') }}"></script>
-<script>if (window.ndLiveReview) ndLiveReview.mount({ sessionId: {{ gsession.id|tojson }} });</script>
+<script src="/static/js/live-pipeline.js?v={{ asset_v('js/live-pipeline.js') }}"></script>
+<script>if (window.ndLiveReview) ndLiveReview.mount({ sessionId: {{ gsession.id|tojson }} }); if (window.ndLivePipeline && document.getElementById('live-pipeline')) ndLivePipeline.mount({{ gsession.id|tojson }});</script>
 <script type="application/json" id="nd-session-data">{{ {
   "id": gsession.id if gsession else none,
   "title": gsession.title if gsession else "",
