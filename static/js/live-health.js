@@ -9,6 +9,7 @@
 //   createSilenceMonitor - "the mic has heard nothing for N minutes" from a stream of loudness samples
 //   reconnectDelayMs  - pacing for getting a lost mic back: quick at first, then every 15 s for about half an hour
 //   detectPause       - the computer / tab being suspended (laptop sleep) from a gap between heartbeats
+//   detectPauseByAudio- the same, but a throttled background tab whose audio clock kept running is not a pause
 //   storeKey          - the key a chunk is kept under in the local store (live-store.js)
 (function (root) {
   'use strict';
@@ -134,6 +135,17 @@
     return gap > grace ? { paused: true, seconds: Math.round(gap / 1000) } : { paused: false, seconds: 0 };
   }
 
+  // The same, but a throttled background tab is not a pause: Chrome may space 1 s timers a minute apart while the audio keeps running.
+  // A pause is a wall-clock gap AND an audio clock (AudioContext.currentTime of the running meter) that advanced less than half of it.
+  // No audio clock (null) falls back to the wall clock alone.
+  function detectPauseByAudio(lastBeatMs, nowMs, lastAudioSec, nowAudioSec, graceMs) {
+    var wall = detectPause(lastBeatMs, nowMs, graceMs);
+    if (!wall.paused) return wall;
+    if (lastAudioSec == null || nowAudioSec == null || !isFinite(lastAudioSec) || !isFinite(nowAudioSec)) return wall;
+    var advanced = nowAudioSec - lastAudioSec, gapSec = (nowMs - lastBeatMs) / 1000;
+    return advanced >= gapSec * 0.5 ? { paused: false, seconds: 0 } : wall;
+  }
+
   function pauseMessage(seconds) {
     return '⚠ This computer (or this tab) was paused for ' + clock(seconds) + ' — that stretch was not recorded.';
   }
@@ -147,6 +159,6 @@
   root.ndLiveHealth = {
     clock: clock, humanDuration: humanDuration, updateSpeed: updateSpeed, etaSec: etaSec, summarize: summarize,
     createSilenceMonitor: createSilenceMonitor, reconnectDelayMs: reconnectDelayMs, RECONNECT_ATTEMPTS: RECONNECT_ATTEMPTS,
-    detectPause: detectPause, pauseMessage: pauseMessage, storeKey: storeKey, parseStoreKey: parseStoreKey,
+    detectPause: detectPause, detectPauseByAudio: detectPauseByAudio, pauseMessage: pauseMessage, storeKey: storeKey, parseStoreKey: parseStoreKey,
   };
 })(typeof window !== 'undefined' ? window : globalThis);

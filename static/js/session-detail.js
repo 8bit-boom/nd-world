@@ -634,14 +634,16 @@ let _liveMicStream = null;
 let _liveMicInfo = null;
 
 // "🎙 <device> · <preset>" next to the meter, and a loud line when the browser opened something other than the chosen microphone.
-function liveShowMicInfo(info) {
+function liveShowMicInfo(info, onlyTitle) {
   const el = document.getElementById('live-mic-label');
   if (!info) { if (el) el.textContent = ''; return; }
   if (el) {
-    el.textContent = '🎙 ' + (info.label || 'default microphone') + ' · ' + (info.preset && info.preset.label || '');
-    el.title = info.settings ? 'sample rate ' + (info.settings.sampleRate || '?') + ' Hz, ' + (info.settings.channelCount || '?') + ' channel(s), echo cancel '
-      + info.settings.echoCancellation + ', noise suppression ' + info.settings.noiseSuppression + ', auto gain ' + info.settings.autoGainControl : '';
+    if (!onlyTitle) el.textContent = '🎙 ' + (info.label || 'default microphone') + ' · ' + (info.preset && info.preset.label || '');
+    const st = info.settings || {};
+    el.title = 'sample rate ' + (st.sampleRate || '?') + ' Hz, ' + (st.channelCount || '?') + ' channel(s), echo cancel '
+      + st.echoCancellation + ', noise suppression ' + st.noiseSuppression + ', auto gain ' + st.autoGainControl + (_liveWakeText ? ' · ' + _liveWakeText : '');
   }
+  if (onlyTitle) return;
   if (info.wrongDevice || info.fallback) {
     liveRaiseAlert('\u26A0 Recording from "' + info.label + '", not your chosen microphone "' + info.savedLabel + '". Change it in \uD83C\uDF99 Microphone settings.', { beep: false });
   }
@@ -841,10 +843,18 @@ function liveStopMeter() {
 // A heartbeat every second: keeps the counters ticking, notices the computer or tab being suspended (a sleeping laptop
 // records nothing, and used to say nothing), and restarts a recorder that died without telling anyone.
 let _liveBeatTimer = null, _liveLastBeat = Date.now(), _liveRecorderIdle = 0;
+let _liveLastAudio = null;   // the meter AudioContext's clock at the previous beat
 function liveBeat() {
   const now = Date.now();
-  const pause = ndLiveHealth.detectPause(_liveLastBeat, now);
+  // A suspended computer stops the audio clock too; a merely throttled background tab does not (see detectPauseByAudio).
+  if (_liveRecording && _liveAudioCtx && _liveAudioCtx.state === 'suspended') {
+    console.warn('live recording: the audio context was suspended - resuming it');
+    _liveAudioCtx.resume().catch(() => {});
+  }
+  const audioNow = _liveAudioCtx ? _liveAudioCtx.currentTime : null;
+  const pause = ndLiveHealth.detectPauseByAudio(_liveLastBeat, now, _liveLastAudio, audioNow);
   _liveLastBeat = now;
+  _liveLastAudio = audioNow;
   if (_liveRecording && pause.paused) {
     liveAddGap(pause.seconds, 'paused');
     liveRaiseAlert(ndLiveHealth.pauseMessage(pause.seconds), { beep: false });
@@ -1407,16 +1417,30 @@ function liveWatchMicTracks() {
 // doesn't depend on it. The lock is released automatically by the browser
 // whenever the tab is hidden, so it's re-requested on visibilitychange.
 let _liveWakeLock = null;
+let _liveWakeText = '';
 async function liveAcquireWakeLock() {
   try {
-    if ('wakeLock' in navigator) _liveWakeLock = await navigator.wakeLock.request('screen');
-  } catch (e) { /* best-effort only */ }
+    if ('wakeLock' in navigator) { _liveWakeLock = await navigator.wakeLock.request('screen'); _liveWakeText = '🔆 screen kept awake'; }
+    else _liveWakeText = 'screen may sleep (this browser has no screen wake lock)';
+  } catch (e) { _liveWakeText = 'screen may sleep (browser refused the wake lock)'; /* best-effort only */ }
+  liveShowMicInfo(_liveMicInfo, true);
 }
 function liveReleaseWakeLock() {
   if (_liveWakeLock) { _liveWakeLock.release().catch(() => {}); _liveWakeLock = null; }
 }
+// Phones may stop the microphone of a background tab (unverified: it differs by system and browser version), so say it once per stay in the background.
+let _liveBgShown = false;
 document.addEventListener('visibilitychange', () => {
   if (_liveRecording && document.visibilityState === 'visible') liveAcquireWakeLock();
+  if (_liveRecording && document.visibilityState === 'hidden' && !_liveBgShown) {
+    _liveBgShown = true;
+    liveMicWarning('This tab is in the background. Phones may stop the microphone; keep nd-world in front.');
+  }
+  if (document.visibilityState === 'visible' && _liveBgShown) {
+    _liveBgShown = false;
+    const w = document.getElementById('live-mic-warning');
+    if (w && /in the background/.test(w.textContent)) liveMicWarning('');
+  }
 });
 
 // Guards the async gap between clicking Start and getUserMedia resolving —

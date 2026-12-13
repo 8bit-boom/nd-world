@@ -50,3 +50,18 @@ test('storeKey round-trips through parseStoreKey', () => {
   assert.deepEqual(H.parseStoreKey(key), { sessionId: 701, recordingId: 'abc123', index: 7 });
   assert.equal(H.parseStoreKey('nonsense'), null);
 });
+
+test('a throttled tab whose audio clock kept running is not a pause', () => {
+  // wall gap 60 s, the audio clock advanced 59 s: the page was throttled, not suspended
+  assert.deepEqual(H.detectPauseByAudio(0, 60000, 100, 159), { paused: false, seconds: 0 });
+});
+
+test('a suspended computer is a pause', () => {
+  assert.deepEqual(H.detectPauseByAudio(0, 60000, 100, 100.5), { paused: true, seconds: 60 });
+});
+
+test('no audio clock falls back to the wall clock', () => {
+  assert.deepEqual(H.detectPauseByAudio(0, 60000, null, null), { paused: true, seconds: 60 });
+  assert.deepEqual(H.detectPauseByAudio(0, 5000, null, null), { paused: false, seconds: 0 });
+  assert.equal(H.detectPauseByAudio(0, 5000, 1, 1).paused, false, 'a short gap is never a pause');
+});
