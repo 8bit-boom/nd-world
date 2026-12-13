@@ -1209,28 +1209,41 @@
     lab('Focus or instructions (optional)', focus);
     const media = document.createElement('input'); media.type = 'checkbox'; media.checked = true;
     const ml = el('label', 'sr-check'); ml.append(media, document.createTextNode(' Include cached picture descriptions and clip transcripts')); f.appendChild(ml);
-    const estBox = el('div', 'sr-sum-est', 'Estimating…'); estBox.setAttribute('role', 'status'); f.appendChild(estBox);
+    const estBox = el('div', 'sr-sum-est'); estBox.setAttribute('role', 'status'); f.appendChild(estBox);
+    // the text lines refresh with every estimate; the list of big pins is kept between them (a ticked pin leaves the server's "biggest" list,
+    // so it must stay here, ticked, or it could never be unticked)
+    const estText = el('div', '', 'Estimating…'), estChanged = el('div', 'sr-sum-meta', ''), estHead = el('div', 'sr-sum-meta', ''), estList = el('div', 'sr-sum-pins');
+    estHead.hidden = true; estChanged.hidden = true;
+    estBox.append(estText, estChanged, estHead, estList);
     let estTimer = null, estSeq = 0;
     const leftOut = new Set();
+    const known = new Map();   // item_id -> { title, tokens } of every big pin seen in an estimate
+    const paintPins = () => {
+      const rows = [...known.entries()].map(([id, b]) => ({ id, title: b.title, tokens: b.tokens }));
+      rows.sort((a, b) => (b.tokens - a.tokens) || String(a.title).localeCompare(String(b.title)));
+      const shown = rows.filter((r, i) => i < 8 || leftOut.has(r.id));
+      estHead.hidden = !shown.length;
+      estHead.textContent = 'Biggest pins (tick the ones to leave out of this summary):';
+      estList.replaceChildren(...shown.map((b) => {
+        const cb = document.createElement('input'); cb.type = 'checkbox'; cb.checked = leftOut.has(b.id);
+        cb.addEventListener('change', () => { if (cb.checked) leftOut.add(b.id); else leftOut.delete(b.id); askEstimate(); });
+        const l = el('label', 'sr-check'); l.append(cb, document.createTextNode(' ' + b.title + ' (' + b.tokens + ' tokens)'));
+        return l;
+      }));
+    };
     const askEstimate = () => {
       clearTimeout(estTimer);
       estTimer = setTimeout(async () => {
         const my = ++estSeq;
-        estBox.replaceChildren(document.createTextNode('Estimating…'));
+        estText.textContent = 'Estimating…';
         try {
           const e = await api('GET', sumUrl() + '/estimate?' + CS.estimateQuery({ detail: detail.value, focus: focus.value, media: media.checked, exclude: [...leftOut] }));
           if (my !== estSeq) return;
-          estBox.replaceChildren(el('div', '', CS.estimateText(e)));
-          const ch = CS.changedText(e); if (ch) estBox.appendChild(el('div', 'sr-sum-meta', ch));
-          if (Array.isArray(e.biggest) && e.biggest.length) {
-            estBox.appendChild(el('div', 'sr-sum-meta', 'Biggest pins (tick the ones to leave out of this summary):'));
-            e.biggest.slice(0, 8).forEach((b) => {
-              const cb = document.createElement('input'); cb.type = 'checkbox'; cb.checked = leftOut.has(b.item_id);
-              cb.addEventListener('change', () => { if (cb.checked) leftOut.add(b.item_id); else leftOut.delete(b.item_id); askEstimate(); });
-              const l = el('label', 'sr-check'); l.append(cb, document.createTextNode(' ' + b.title + ' (' + b.tokens + ' tokens)')); estBox.appendChild(l);
-            });
-          }
-        } catch (err) { if (my === estSeq) estBox.replaceChildren(document.createTextNode('No estimate: ' + err.message)); }
+          estText.textContent = CS.estimateText(e);
+          const ch = CS.changedText(e); estChanged.textContent = ch || ''; estChanged.hidden = !ch;
+          if (Array.isArray(e.biggest)) e.biggest.forEach((b) => { if (b && b.item_id != null) known.set(b.item_id, { title: b.title, tokens: b.tokens }); });
+          paintPins();
+        } catch (err) { if (my === estSeq) estText.textContent = 'No estimate: ' + err.message; }
       }, 300);
     };
     detail.addEventListener('change', askEstimate); media.addEventListener('change', askEstimate); askEstimate();
