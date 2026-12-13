@@ -908,7 +908,7 @@ Status: DONE 816c076b
 ### Phase 3: table-top features and the post-session job
 
 ### MIC-20 Bookmarks ("mark this moment") and quick timestamped notes while recording (M)
-Status: TODO
+Status: DONE 47952cae
 
 **Problem/evidence:** the GM cannot flag "this was important" or jot a note at the right moment during play.
 
