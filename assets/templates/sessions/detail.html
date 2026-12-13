@@ -352,6 +352,12 @@
       <a id="live-transcript-download-link" class="ai-recap-btn" href="{{ ('/sessions/' + gsession.id|string + '/transcript.md')|wq }}" style="display:none;text-decoration:none">⬇ Download .md</a>
       <span id="live-record-status" style="font-size:.78rem;color:var(--text-dim)"></span>
     </div>
+    <div id="live-mark-row" style="display:none;gap:.6rem;align-items:center;flex-wrap:wrap;margin-bottom:.6rem;font-size:.78rem;color:var(--text-dim)">
+      <button type="button" id="live-mark-btn" class="ai-recap-btn" title="Mark this moment in the transcript (key M or Alt+M)" aria-keyshortcuts="M Alt+M">★ Mark</button>
+      <input type="text" id="live-note-input" maxlength="500" placeholder="Note… (press N, Enter to save)" aria-label="Quick note, saved at this moment in the transcript" title="A quick note, placed in the transcript at this moment (key N, Enter to save)" aria-keyshortcuts="N" style="flex:1 1 220px;min-width:160px;background:var(--bg3);border:1px solid var(--border);color:var(--text);padding:.3rem .5rem;font-family:var(--font);font-size:.82rem;border-radius:3px"/>
+      <label style="display:flex;align-items:center;gap:.35rem" title="Also add each note to tonight's play log in the Campaign Room"><input type="checkbox" id="live-mark-log" style="width:auto"/> Also add notes to tonight's play log</label>
+      <span id="live-mark-status" aria-live="polite"></span>
+    </div>
     <div id="live-alert" role="alert" style="display:none;font-size:.85rem;font-weight:bold;color:#fff;background:#8a1c2b;border:1px solid #e55;border-radius:4px;padding:.55rem .8rem;margin-bottom:.6rem;line-height:1.45"></div>
     <div id="live-recover" style="display:none;font-size:.82rem;color:var(--text);background:var(--bg3);border:1px solid #e0b050;border-radius:4px;padding:.55rem .8rem;margin-bottom:.6rem;line-height:1.5"></div>
     <div style="display:flex;align-items:center;gap:.6rem;margin-bottom:.5rem;font-size:.75rem;color:var(--text-dim)" title="What the microphone is hearing right now. If it stays flat while people are talking, the wrong device is selected or it is muted.">

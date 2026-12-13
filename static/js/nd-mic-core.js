@@ -379,7 +379,19 @@
     return out;
   }
 
+  // Keyboard shortcuts while recording (MIC-20): 'mark' = M or Alt+M, 'note' = N. Plain letters are ignored while typing (activeTag is the focused
+  // element's tag name, or 'EDITABLE' for a contenteditable); Alt+M works anywhere. Ctrl/Meta combinations are never ours.
+  function isMarkKey(ev, activeTag) {
+    if (!ev || ev.ctrlKey || ev.metaKey) return null;
+    var k = String(ev.key || '').toLowerCase();
+    var typing = /^(input|textarea|select|editable)$/i.test(String(activeTag || ''));
+    if (ev.altKey) return k === 'm' && !ev.shiftKey ? 'mark' : null;
+    if (typing || ev.shiftKey) return null;
+    return k === 'm' ? 'mark' : k === 'n' ? 'note' : null;
+  }
+
   var api = {
+    isMarkKey: isMarkKey,
     PREFS_KEY: PREFS_KEY, DEFAULTS: DEFAULTS, PRESETS: PRESETS, BITRATES: BITRATES,
     resolvePreset: resolvePreset, buildConstraints: buildConstraints,
     normLabel: normLabel, matchDevice: matchDevice, isWrongDevice: isWrongDevice,

@@ -11,6 +11,7 @@
 //! * `POST /api/sessions/<sid>/live/segments/retry`: `{recording_id?, index?}`: failed segments go back to `stored`
 //! * `POST /api/sessions/<sid>/live-audio/delete`: deletes the raw audio files, keeps every text (refused while segments are still waiting)
 //! * `POST /api/sessions/<sid>/live/retranscribe`: `{model?, recording_id?}`: queues the segments that still have audio again, with another model
+//! * `POST /api/sessions/<sid>/live/marks`: `{recording_id?, at_ms, kind: "bookmark"|"note", text}` a bookmark or a quick note at a moment (MIC-20); `POST .../live/marks/<id>/delete`
 //!
 //! Audio and text are sensitive: nothing here logs them (ids and sizes only), and no route is reachable by a player.
 use axum::body::Body;
@@ -32,6 +33,8 @@ enum Route {
     Retry(i64),
     DeleteAudio(i64),
     Retranscribe(i64),
+    Marks(i64),
+    MarkDelete(i64, i64),
 }
 
 fn sid_of(s: &str) -> Option<i64> {
@@ -48,6 +51,11 @@ fn parse(method: &Method, path: &str) -> Option<Route> {
         ("POST", "live/segments/retry") => Some(Route::Retry(sid)),
         ("POST", "live-audio/delete") => Some(Route::DeleteAudio(sid)),
         ("POST", "live/retranscribe") => Some(Route::Retranscribe(sid)),
+        ("POST", "live/marks") => Some(Route::Marks(sid)),
+        ("POST", t) if t.starts_with("live/marks/") && t.ends_with("/delete") => {
+            let mid = t.strip_prefix("live/marks/")?.strip_suffix("/delete")?;
+            Some(Route::MarkDelete(sid, sid_of(mid)?))
+        }
         _ => None,
     }
 }
@@ -105,7 +113,12 @@ pub(crate) fn ensure_tables(db: &Connection) -> bool {
                 meta_json TEXT NOT NULL DEFAULT '{}',
                 created_at INTEGER NOT NULL DEFAULT 0, updated_at INTEGER NOT NULL DEFAULT 0,
                 UNIQUE(game_session_id, recording_id, seg_index));
-            CREATE INDEX IF NOT EXISTS ix_live_segments_queue ON live_segments(status, game_session_id, recording_id, seg_index);",
+            CREATE INDEX IF NOT EXISTS ix_live_segments_queue ON live_segments(status, game_session_id, recording_id, seg_index);
+            CREATE TABLE IF NOT EXISTS live_marks (
+                id INTEGER PRIMARY KEY AUTOINCREMENT, world_id INTEGER NOT NULL, game_session_id INTEGER NOT NULL,
+                recording_id TEXT NOT NULL DEFAULT '', at_ms INTEGER NOT NULL, kind TEXT NOT NULL DEFAULT 'bookmark', text TEXT NOT NULL DEFAULT '',
+                user_id INTEGER NOT NULL DEFAULT 0, created_at INTEGER NOT NULL DEFAULT 0);
+            CREATE INDEX IF NOT EXISTS ix_live_marks_session ON live_marks(game_session_id, at_ms);",
         )
         .is_ok();
     if ok {
@@ -130,6 +143,7 @@ pub fn sweep(db: &Connection) -> usize {
 
 struct Access {
     wid: i64,
+    uid: i64,
 }
 
 /// The session editor rule. 401 signed out; 404 for a missing session or a session of a world the person cannot edit; 403 for a member of the same (active) world.
@@ -143,7 +157,7 @@ fn access(db: &Connection, cfg: &Config, method: &Method, uri: &axum::http::Uri,
     let world = db.query_row("SELECT * FROM worlds WHERE id = ?1", [wid], |r| crate::layout::row_map(r)).ok();
     let Some(world) = world else { return Err(crate::idpages::refusal(404)) };
     if crate::mic::is_session_editor(&p, &world) {
-        return Ok(Access { wid });
+        return Ok(Access { wid, uid: p.user_id });
     }
     let active = p.world.as_ref().and_then(|w| w.get("id")).and_then(|v| v.as_i64());
     if active == Some(wid) {
@@ -183,7 +197,7 @@ pub async fn serve(cfg: Arc<Config>, req: Request<Body>) -> Option<Response<Body
 fn blocking(cfg: &Config, route: Route, method: &Method, uri: &axum::http::Uri, headers: &axum::http::HeaderMap, body: &[u8]) -> (Response<Body>, bool) {
     let Some(db) = crate::writes::open(cfg) else { return (detail(StatusCode::SERVICE_UNAVAILABLE, "Database unavailable"), false) };
     let sid = match route {
-        Route::Upload(s) | Route::Status(s) | Route::Retry(s) | Route::DeleteAudio(s) | Route::Retranscribe(s) => s,
+        Route::Upload(s) | Route::Status(s) | Route::Retry(s) | Route::DeleteAudio(s) | Route::Retranscribe(s) | Route::Marks(s) | Route::MarkDelete(s, _) => s,
     };
     let acc = match access(&db, cfg, method, uri, headers, sid) {
         Ok(a) => a,
@@ -198,6 +212,8 @@ fn blocking(cfg: &Config, route: Route, method: &Method, uri: &axum::http::Uri, 
         Route::Retry(_) => retry(&db, sid, body),
         Route::DeleteAudio(_) => (delete_audio(cfg, &db, sid), false),
         Route::Retranscribe(_) => retranscribe(&db, sid, body),
+        Route::Marks(_) => (add_mark(&db, sid, &acc, body), false),
+        Route::MarkDelete(_, id) => (delete_mark(&db, sid, id), false),
     }
 }
 
@@ -351,7 +367,67 @@ fn status(db: &Connection, sid: i64, uri: &axum::http::Uri) -> Response<Body> {
         None
     };
     let legacy: Option<String> = if transcript.is_some() { db.query_row("SELECT COALESCE(live_transcript_legacy, '') FROM game_sessions WHERE id = ?1", [sid], |r| r.get(0)).ok() } else { None };
-    reply(StatusCode::OK, &json!({"segments": rows, "transcript": transcript, "legacy": legacy, "waiting": waiting_count(db, sid), "failed": failed, "now": now_secs(), "now_ms": now_ms()}))
+    reply(StatusCode::OK, &json!({"segments": rows, "transcript": transcript, "legacy": legacy, "marks": marks_json(db, sid), "waiting": waiting_count(db, sid), "failed": failed, "now": now_secs(), "now_ms": now_ms()}))
+}
+
+// ── bookmarks and notes (MIC-20) ───────────────────────────────────────────────────────────────────────────────────
+
+struct Mark {
+    id: i64,
+    rid: String,
+    at_ms: i64,
+    kind: String,
+    text: String,
+}
+
+fn load_marks(db: &Connection, sid: i64) -> Vec<Mark> {
+    let Ok(mut st) = db.prepare("SELECT id, recording_id, at_ms, kind, text FROM live_marks WHERE game_session_id = ?1 ORDER BY at_ms, id") else { return vec![] };
+    st.query_map([sid], |r| Ok(Mark { id: r.get(0)?, rid: r.get(1)?, at_ms: r.get(2)?, kind: r.get(3)?, text: r.get(4)? })).map(|it| it.flatten().collect()).unwrap_or_default()
+}
+
+fn marks_json(db: &Connection, sid: i64) -> Value {
+    Value::Array(load_marks(db, sid).iter().map(|m| json!({"id": m.id, "recording_id": m.rid, "at_ms": m.at_ms, "kind": m.kind, "text": m.text})).collect())
+}
+
+/// `{recording_id?, at_ms, kind, text}`: a bookmark (text optional) or a note at the client's clock time of the moment
+fn add_mark(db: &Connection, sid: i64, acc: &Access, body: &[u8]) -> Response<Body> {
+    let Ok(Value::Object(o)) = serde_json::from_slice::<Value>(body) else { return detail(StatusCode::BAD_REQUEST, "Send a JSON object") };
+    let rid = o.get("recording_id").and_then(|v| v.as_str()).unwrap_or("");
+    if !rid.is_empty() && !is_rid(rid) {
+        return detail(StatusCode::BAD_REQUEST, "Invalid recording id");
+    }
+    let kind = o.get("kind").and_then(|v| v.as_str()).unwrap_or("bookmark");
+    if kind != "bookmark" && kind != "note" {
+        return detail(StatusCode::BAD_REQUEST, "kind must be bookmark or note");
+    }
+    let text: String = o.get("text").and_then(|v| v.as_str()).unwrap_or("").split_whitespace().collect::<Vec<_>>().join(" ");
+    if text.chars().count() > 500 {
+        return detail(StatusCode::BAD_REQUEST, "A note is at most 500 characters");
+    }
+    if kind == "note" && text.is_empty() {
+        return detail(StatusCode::BAD_REQUEST, "A note needs some text");
+    }
+    let at_ms = o.get("at_ms").and_then(|v| v.as_i64()).filter(|n| *n >= 0).unwrap_or_else(now_ms);
+    if db.execute("INSERT INTO live_marks (world_id, game_session_id, recording_id, at_ms, kind, text, user_id, created_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)", params![acc.wid, sid, rid, at_ms, kind, text, acc.uid, now_ms()]).is_err() {
+        return detail(StatusCode::INTERNAL_SERVER_ERROR, "Could not save the mark");
+    }
+    let id = db.last_insert_rowid();
+    commit_ready(db, sid);
+    reply(StatusCode::OK, &json!({"id": id}))
+}
+
+fn delete_mark(db: &Connection, sid: i64, id: i64) -> Response<Body> {
+    let n = db.execute("DELETE FROM live_marks WHERE id = ?1 AND game_session_id = ?2", params![id, sid]).unwrap_or(0);
+    if n == 0 {
+        return detail(StatusCode::NOT_FOUND, "No such mark");
+    }
+    commit_ready(db, sid);
+    reply(StatusCode::OK, &json!({"deleted": id}))
+}
+
+fn mark_line(m: &Mark, base: i64) -> String {
+    let at = clock((m.at_ms - base) / 1000, true);
+    if m.text.is_empty() { format!("[\u{2605} {at}] bookmark") } else { format!("[\u{2605} {at}] {}", m.text) }
 }
 
 fn retry(db: &Connection, sid: i64, body: &[u8]) -> (Response<Body>, bool) {
@@ -534,6 +610,9 @@ pub(crate) fn render_transcript(db: &Connection, sid: i64) -> String {
         .map(|it| it.filter_map(|x| x.ok()).collect())
         .unwrap_or_default();
     let now = now_secs();
+    let marks = load_marks(db, sid);
+    let mut placed: Vec<i64> = vec![];
+    let global_base = all.iter().map(|(_, s)| s.started_at_ms).min().or_else(|| marks.first().map(|m| m.at_ms)).unwrap_or(0);
     let mut paragraphs: Vec<String> = vec![];
     if !legacy.trim().is_empty() {
         paragraphs.push(legacy.trim().to_string());
@@ -546,10 +625,16 @@ pub(crate) fn render_transcript(db: &Connection, sid: i64) -> String {
             _ => recordings.push((rid, vec![sg])),
         }
     }
-    for (_rid, segs) in recordings {
+    for (rid, segs) in recordings {
         let base = segs.iter().map(|s| s.started_at_ms).min().unwrap_or(0);
         let visible = visible_indexes(&segs, now, gap_wait_secs());
+        let mine: Vec<&Mark> = marks.iter().filter(|m| m.rid == rid).collect();
         for sg in segs.iter().filter(|s| visible.contains(&s.idx)) {
+            let due: Vec<&&Mark> = mine.iter().filter(|m| m.at_ms < sg.started_at_ms && !placed.contains(&m.id)).collect();
+            for m in due {
+                paragraphs.push(mark_line(m, base));
+                placed.push(m.id);
+            }
             if let Some(g) = gap_line(&sg.stats) {
                 paragraphs.push(g);
             }
@@ -559,6 +644,15 @@ pub(crate) fn render_transcript(db: &Connection, sid: i64) -> String {
                 paragraphs.push(format!("[{}] {}", clock((sg.started_at_ms - base) / 1000, true), text));
             }
         }
+        let rest: Vec<&&Mark> = mine.iter().filter(|m| !placed.contains(&m.id)).collect();
+        for m in rest {
+            paragraphs.push(mark_line(m, base));
+            placed.push(m.id);
+        }
+    }
+    // marks of a recording that has no segments (yet): by their own time, from the first recording's start
+    for m in marks.iter().filter(|m| !placed.contains(&m.id)) {
+        paragraphs.push(mark_line(m, global_base));
     }
     paragraphs.join("\n\n")
 }

@@ -550,3 +550,64 @@ async fn storage_totals_are_per_world_and_gm_only() {
     assert!(s == 403 || s == 404, "{s}");
     assert!(live_dir(&t, 802).exists());
 }
+
+// ── MIC-20: bookmarks and notes ──
+
+async fn mark(t: &TestApp, cookie: &str, body: Value) -> (u16, Value) {
+    let (s, _, b) = send(&t.app, "POST", &format!("/api/sessions/{SID}/live/marks"), cookie, Some(body), &[]).await;
+    (s.as_u16(), serde_json::from_str(&b).unwrap_or(json!({"raw": b})))
+}
+
+#[tokio::test]
+async fn marks_appear_in_the_transcript_at_their_time() {
+    let (t, _m) = rig("ls20.db").await;
+    assert_eq!(upload_at(&t, &t.gm, SID, 0, 0, "1", "{}", bytes()).await.0, 200);
+    assert_eq!(upload_at(&t, &t.gm, SID, 1, 60_000, "1", "{}", bytes()).await.0, 200);
+    settle(&t, 10).await;
+    let (s, v) = mark(&t, &t.gm, json!({"recording_id": RID, "at_ms": 30_000, "kind": "note", "text": "  ambush   planned "})).await;
+    assert_eq!(s, 200, "{v}");
+    let id = v["id"].as_i64().unwrap();
+    let (s, _) = mark(&t, &t.gm, json!({"recording_id": RID, "at_ms": 90_000, "kind": "bookmark"})).await;
+    assert_eq!(s, 200);
+    let v = status(&t).await;
+    assert_eq!(v["transcript"], "[0:00:00] seg 0\n\n[\u{2605} 0:00:30] ambush planned\n\n[0:01:00] seg 1\n\n[\u{2605} 0:01:30] bookmark", "{v}");
+    assert_eq!(v["marks"].as_array().unwrap().len(), 2);
+    // the stored plain text is what the download and the recap read
+    let db = rusqlite::Connection::open(&t.cfg.db_path).unwrap();
+    let stored: String = db.query_row("SELECT live_transcript FROM game_sessions WHERE id = ?1", [SID], |r| r.get(0)).unwrap();
+    assert!(stored.contains("ambush planned"));
+    // bad input
+    assert_eq!(mark(&t, &t.gm, json!({"kind": "note", "text": ""})).await.0, 400);
+    assert_eq!(mark(&t, &t.gm, json!({"kind": "shout", "text": "x"})).await.0, 400);
+    assert_eq!(mark(&t, &t.gm, json!({"kind": "note", "text": "x".repeat(501)})).await.0, 400);
+    assert_eq!(mark(&t, &t.gm, json!({"recording_id": "nope", "kind": "note", "text": "x"})).await.0, 400);
+    // delete
+    let (s, _, _) = send(&t.app, "POST", &format!("/api/sessions/{SID}/live/marks/{id}/delete"), &t.gm, Some(json!({})), &[]).await;
+    assert_eq!(s, 200);
+    assert!(!status(&t).await["transcript"].as_str().unwrap().contains("ambush"));
+    let (s, _, _) = send(&t.app, "POST", &format!("/api/sessions/{SID}/live/marks/{id}/delete"), &t.gm, Some(json!({})), &[]).await;
+    assert_eq!(s, 404);
+}
+
+#[tokio::test]
+async fn marks_are_editor_only() {
+    let (t, _m) = rig("ls21.db").await;
+    {
+        let db = rusqlite::Connection::open(&t.cfg.db_path).unwrap();
+        db.execute("UPDATE worlds SET section_access_json = '{\"sessions\": {\"player\": \"read\"}}' WHERE id = 1", []).unwrap();
+    }
+    add_user(&t, 50, "p@x.test", "player");
+    let player = login(&t, "p@x.test", "pw-p@x.test").await;
+    assert_eq!(mark(&t, &t.gm, json!({"kind": "note", "text": "secret plan", "at_ms": 5})).await.0, 200);
+    let (s, _) = mark(&t, &player, json!({"kind": "note", "text": "x"})).await;
+    assert!(s == 403 || s == 404, "{s}");
+    let (s, _, _) = send(&t.app, "POST", &format!("/api/sessions/{SID}/live/marks/1/delete"), &player, Some(json!({})), &[]).await;
+    assert!(s == 403 || s == 404, "{s}");
+    let (s, _) = mark(&t, "", json!({"kind": "note", "text": "x"})).await;
+    assert!(s == 401 || s == 403, "{s}");
+    let (s, _, b) = send(&t.app, "GET", &format!("/api/sessions/{SID}/live/status"), &player, None, &[]).await;
+    assert!(s == 403 || s == 404, "{s} {b}");
+    let db = rusqlite::Connection::open(&t.cfg.db_path).unwrap();
+    let n: i64 = db.query_row("SELECT COUNT(*) FROM live_marks", [], |r| r.get(0)).unwrap();
+    assert_eq!(n, 1);
+}

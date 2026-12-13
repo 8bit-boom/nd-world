@@ -132,3 +132,43 @@ test('re-transcribing with another model and deleting the audio from the session
   assert.deepEqual(page.__errors || [], []);
   await page.context().close();
 });
+
+// MIC-20: bookmarks and quick notes while recording
+test('pressing M while recording adds a bookmark', { skip: pre.skip }, async () => {
+  delayMs = 0;
+  const { DatabaseSync } = require('node:sqlite');
+  const marks = () => {
+    for (let i = 0; i < 40; i++) {
+      let db;
+      try { db = new DatabaseSync(path.join(gw.dir, 'world.db')); return db.prepare('SELECT kind, text, recording_id FROM live_marks WHERE game_session_id = 701 ORDER BY id').all(); }
+      catch (e) { if (!/locked|busy|no such table/i.test(String(e.message))) throw e; Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 100); }
+      finally { if (db) try { db.close(); } catch (e) { /* closed */ } }
+    }
+    return [];
+  };
+  const before = marks().length;
+  const page = await H.openPage(browser, gw.base, { tuning: { chunkSeconds: 30 } });
+  await page.goto('/sessions/701');
+  await page.click('#live-record-btn');
+  await page.waitForFunction(() => document.getElementById('live-mic-label') && document.getElementById('live-mic-label').textContent.length > 0, null, { timeout: 15000 });
+  assert.equal(await page.isVisible('#live-mark-row'), true);
+  await page.locator('body').click({ position: { x: 2, y: 2 } });
+  await page.keyboard.press('m');
+  await page.waitForFunction(() => /marked/.test(document.getElementById('live-mark-status').textContent), null, { timeout: 5000 });
+  // typing an "m" in the note box is not a mark; N focuses the box, Enter saves a note
+  await page.keyboard.press('n');
+  assert.equal(await page.evaluate(() => document.activeElement && document.activeElement.id), 'live-note-input');
+  await page.keyboard.type('ambush at the bridge');
+  await page.keyboard.press('Enter');
+  await page.waitForFunction(() => /note added/.test(document.getElementById('live-mark-status').textContent), null, { timeout: 5000 });
+  await page.click('#live-record-btn');
+  let rows = [];
+  for (let i = 0; i < 40 && rows.length < before + 2; i++) { rows = marks(); await new Promise((r) => setTimeout(r, 250)); }
+  const mine = rows.slice(before);
+  assert.equal(mine.length, 2, JSON.stringify(rows));
+  assert.deepEqual(mine.map((r) => r.kind), ['bookmark', 'note']);
+  assert.equal(mine[1].text, 'ambush at the bridge');
+  assert.match(mine[0].recording_id, /^[0-9a-f]{32}$/);
+  assert.deepEqual(page.__errors || [], []);
+  await page.context().close();
+});
