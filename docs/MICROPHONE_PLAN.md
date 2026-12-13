@@ -738,7 +738,7 @@ Browser: extend `mic_live.test.js` with `test('segments end in pauses')`: WAV wi
 **Depends on:** MIC-07, MIC-13.
 
 ### MIC-15 Silent segments skip the GPU; known hallucination phrases are flagged (S)
-Status: TODO
+Status: DONE dedfac86
 
 **Problem/evidence:** B10.
 
