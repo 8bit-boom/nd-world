@@ -1083,7 +1083,7 @@ Status: DONE b827872e
 ### Phase 4: polish
 
 ### MIC-25 Per-user defaults on the account; per-browser device choices stay local (S)
-Status: TODO
+Status: DONE 918ae481
 
 **Problem/evidence:** device ids and labels are per machine, but the preferred preset and the dictation behaviour are per person (phone and PC).
 
