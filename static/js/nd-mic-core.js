@@ -274,6 +274,13 @@
           out.overrides = ov;
         }
         if (typeof o.updatedAt === 'number') out.updatedAt = o.updatedAt;
+        if (o.presetChosenHere === true) out.presetChosenHere = true;
+        if (o.dictation && typeof o.dictation === 'object') {
+          var d = {};
+          if (isFinite(o.dictation.holdMs)) d.holdMs = Math.max(150, Math.min(1500, Math.round(o.dictation.holdMs)));
+          if (isFinite(o.dictation.silenceStopSec)) d.silenceStopSec = Math.max(5, Math.min(120, Math.round(o.dictation.silenceStopSec)));
+          out.dictation = d;
+        }
       }
     } catch (e) { /* defaults */ }
     return out;
@@ -283,6 +290,8 @@
       var p = Object.assign(defaultPrefs(), prefs || {});
       var clean = { deviceId: String(p.deviceId || ''), label: String(p.label || ''), groupId: String(p.groupId || ''),
         preset: p.preset, overrides: p.overrides || {}, updatedAt: Date.now() };
+      if (p.presetChosenHere === true) clean.presetChosenHere = true;
+      if (p.dictation && typeof p.dictation === 'object') clean.dictation = p.dictation;
       storage.setItem(PREFS_KEY, JSON.stringify(clean));
       return true;
     } catch (e) { return false; }
@@ -397,8 +406,23 @@
     return CANCEL_WORDS.indexOf(t) !== -1;
   }
 
+  // The prefs a recorder uses: the DEVICE always comes from this browser (ids and labels are per machine); the preset and its overrides come from this browser
+  // when the person chose them here (`local.presetChosenHere`), else from the account (`GET /api/mic/prefs`), else what the browser has.
+  function effectivePrefs(local, account) {
+    local = local || {};
+    var out = {}, k;
+    for (k in local) out[k] = local[k];
+    var acc = account && typeof account === 'object' ? account : {};
+    if (!local.presetChosenHere && acc.preset) {
+      out.preset = acc.preset;
+      out.overrides = acc.overrides && typeof acc.overrides === 'object' ? acc.overrides : {};
+    }
+    out.dictation = acc.dictation && typeof acc.dictation === 'object' ? acc.dictation : {};
+    return out;
+  }
+
   var api = {
-    isMarkKey: isMarkKey, CANCEL_WORDS: CANCEL_WORDS, isCancelWord: isCancelWord,
+    effectivePrefs: effectivePrefs, isMarkKey: isMarkKey, CANCEL_WORDS: CANCEL_WORDS, isCancelWord: isCancelWord,
     PREFS_KEY: PREFS_KEY, DEFAULTS: DEFAULTS, PRESETS: PRESETS, BITRATES: BITRATES,
     resolvePreset: resolvePreset, buildConstraints: buildConstraints,
     normLabel: normLabel, matchDevice: matchDevice, isWrongDevice: isWrongDevice,

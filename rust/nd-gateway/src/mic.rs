@@ -8,6 +8,7 @@
 //! * `GET /api/stt/storage` (GM): how much recorded audio each session of the active world holds, and the free disk space
 //! * `GET /api/stt/vocabulary?session_id=` (GM): the campaign's names and the hint that would be sent
 //! * `GET|POST /api/stt/settings` (GM): the active world's language, vocabulary switch and extra terms
+//! * `GET|POST /api/mic/prefs` (any signed-in user): the person's microphone defaults `{preset, overrides, dictation}`; the device choice stays in the browser
 //! * `POST /api/stt/transcribe-upload`: JSON `{"url": "/uploads/ai_attachments/<name>"}`, a file the attachment upload already stored -> the same answer.
 //!
 //! Access (both): the GM, or a member of the active world whose world opted into `players_can_ask_ai` or `players_can_use_ai_chat`
@@ -36,6 +37,8 @@ enum Route {
     SettingsSet,
     Vocabulary,
     Storage,
+    PrefsGet,
+    PrefsSet,
     /// `GET /api/sessions/<id>/live-transcript/check`
     Check(i64),
 }
@@ -50,6 +53,8 @@ fn parse(method: &Method, path: &str) -> Option<Route> {
         ("GET", "/api/stt/vocabulary") => Some(Route::Vocabulary),
         ("GET", "/api/stt/storage") => Some(Route::Storage),
         ("POST", "/api/stt/settings") => Some(Route::SettingsSet),
+        ("GET", "/api/mic/prefs") => Some(Route::PrefsGet),
+        ("POST", "/api/mic/prefs") => Some(Route::PrefsSet),
         ("GET", p) => {
             let id = p.strip_prefix("/api/sessions/")?.strip_suffix("/live-transcript/check")?;
             (!id.is_empty() && id.len() <= 15 && id.bytes().all(|b| b.is_ascii_digit())).then(|| id.parse().ok()).flatten().map(Route::Check)
@@ -148,6 +153,9 @@ fn plan(cfg: &Config, route: &Route, uri: &axum::http::Uri, headers: &axum::http
     if let Route::Check(sid) = route {
         return check_plan(&db, cfg, *sid, uri, headers);
     }
+    if matches!(route, Route::PrefsGet | Route::PrefsSet) {
+        return prefs_plan(&db, cfg, route, uri, headers, body);
+    }
     if matches!(route, Route::Probe | Route::CapsGet | Route::SettingsGet | Route::SettingsSet | Route::Vocabulary | Route::Storage) {
         return gm_plan(&db, cfg, route, uri, headers, body);
     }
@@ -183,7 +191,7 @@ fn plan(cfg: &Config, route: &Route, uri: &axum::http::Uri, headers: &axum::http
             }
             Plan::Go { b, path, model, remove: true, opts: options_for(&db, wid, &crate::stt::stt_model(cfg), None) }
         }
-        Route::Check(_) | Route::Probe | Route::CapsGet | Route::SettingsGet | Route::SettingsSet | Route::Vocabulary | Route::Storage => unreachable!("handled above"),
+        Route::Check(_) | Route::PrefsGet | Route::PrefsSet | Route::Probe | Route::CapsGet | Route::SettingsGet | Route::SettingsSet | Route::Vocabulary | Route::Storage => unreachable!("handled above"),
         Route::TranscribeUpload => {
             let url = serde_json::from_slice::<Value>(body).ok().and_then(|v| v.get("url").and_then(|u| u.as_str()).map(str::to_string)).unwrap_or_default();
             let Some(name) = url.strip_prefix(UPLOAD_PREFIX) else {
@@ -204,6 +212,72 @@ fn plan(cfg: &Config, route: &Route, uri: &axum::http::Uri, headers: &axum::http
             Plan::Go { b, path, model: model.clone(), remove: false, opts: options_for(&db, wid, &model, None) }
         }
     }
+}
+
+// ── per-account microphone defaults (MIC-25) ──
+
+const PRESET_IDS: [&str; 4] = ["laptop", "speakerphone", "studio", "custom"];
+const BITRATES: [i64; 5] = [16000, 24000, 32000, 48000, 64000];
+
+/// `{preset, overrides: {ec, ns, agc, bitrate}, dictation: {holdMs, silenceStopSec}}` with the rules of `resolvePreset` (an unknown preset is dropped, an override of the
+/// wrong type or an unlisted bitrate is dropped, numbers are clamped); every other key is dropped. Pure, tested.
+pub(crate) fn clean_prefs(raw: &Value) -> Value {
+    let mut out = serde_json::Map::new();
+    let Some(o) = raw.as_object() else { return Value::Object(out) };
+    if let Some(p) = o.get("preset").and_then(|v| v.as_str()).filter(|p| PRESET_IDS.contains(p)) {
+        out.insert("preset".into(), json!(p));
+    }
+    if let Some(ov) = o.get("overrides").and_then(|v| v.as_object()) {
+        let mut m = serde_json::Map::new();
+        for k in ["ec", "ns", "agc"] {
+            if let Some(b) = ov.get(k).and_then(|v| v.as_bool()) {
+                m.insert(k.into(), json!(b));
+            }
+        }
+        if let Some(b) = ov.get("bitrate").and_then(|v| v.as_i64()).filter(|b| BITRATES.contains(b)) {
+            m.insert("bitrate".into(), json!(b));
+        }
+        out.insert("overrides".into(), Value::Object(m));
+    }
+    if let Some(d) = o.get("dictation").and_then(|v| v.as_object()) {
+        let mut m = serde_json::Map::new();
+        if let Some(n) = d.get("holdMs").and_then(|v| v.as_f64()).filter(|n| n.is_finite()) {
+            m.insert("holdMs".into(), json!((n as i64).clamp(150, 1500)));
+        }
+        if let Some(n) = d.get("silenceStopSec").and_then(|v| v.as_f64()).filter(|n| n.is_finite()) {
+            m.insert("silenceStopSec".into(), json!((n as i64).clamp(5, 120)));
+        }
+        out.insert("dictation".into(), Value::Object(m));
+    }
+    Value::Object(out)
+}
+
+/// Stored in `user_view_prefs` with section 'mic' (written directly: `view_clean` only knows the layout sections)
+fn prefs_plan(db: &rusqlite::Connection, cfg: &Config, route: &Route, uri: &axum::http::Uri, headers: &axum::http::HeaderMap, body: &[u8]) -> Plan {
+    let now = SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
+    let Some(p) = crate::layout::build(db, cfg, "POST", uri, headers, now).filter(|p| p.user_id > 0) else {
+        return Plan::Answer(detail(StatusCode::UNAUTHORIZED, "Authentication required"));
+    };
+    let uid = p.user_id;
+    if matches!(route, Route::PrefsSet) {
+        let Ok(v) = serde_json::from_slice::<Value>(body) else { return Plan::Answer(detail(StatusCode::BAD_REQUEST, "Send a JSON object")) };
+        if !v.is_object() {
+            return Plan::Answer(detail(StatusCode::BAD_REQUEST, "Send a JSON object"));
+        }
+        let text = clean_prefs(&v).to_string();
+        use rusqlite::types::Value as Sql;
+        let row: Option<i64> = db.query_row("SELECT id FROM user_view_prefs WHERE user_id = ?1 AND section = 'mic' LIMIT 1", [uid], |r| r.get(0)).ok();
+        let ok = match row {
+            Some(id) => crate::orm::update(db, "user_view_prefs", id, &[("prefs_json", Sql::Text(text))]).is_some(),
+            None => crate::orm::insert(db, "user_view_prefs", &[("user_id", Sql::Integer(uid)), ("section", Sql::Text("mic".into())), ("prefs_json", Sql::Text(text))]).is_some(),
+        };
+        if !ok {
+            return Plan::Answer(detail(StatusCode::INTERNAL_SERVER_ERROR, "Could not save"));
+        }
+    }
+    let raw: Option<String> = db.query_row("SELECT prefs_json FROM user_view_prefs WHERE user_id = ?1 AND section = 'mic' LIMIT 1", [uid], |r| r.get::<_, Option<String>>(0)).ok().flatten();
+    let prefs = clean_prefs(&raw.and_then(|r| serde_json::from_str::<Value>(&r).ok()).unwrap_or(json!({})));
+    Plan::Answer(answer(&json!({"prefs": prefs})))
 }
 
 /// The session editor rule (the same as the live recorder's append route): a signed-in member who may edit the world's sessions section.

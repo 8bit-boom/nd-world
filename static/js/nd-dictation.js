@@ -17,7 +17,16 @@
 (function (root) {
   'use strict';
   var DEFAULTS = { pauseMs: 1200, idleStopMs: 30000, holdMs: 300, discardAfterMs: 10000, tickMs: 100 };
-  function tuning() { return Object.assign({}, DEFAULTS, root.__ndMicTuning || {}); }
+  // the account's choices (nd-mic-core readPrefs().dictation: holdMs, silenceStopSec), then the test overrides
+  function tuning() {
+    var acc = {};
+    try {
+      var d = root.ndMicCore && root.localStorage ? ndMicCore.readPrefs(root.localStorage).dictation : null;
+      if (d && d.holdMs) acc.holdMs = d.holdMs;
+      if (d && d.silenceStopSec) acc.idleStopMs = d.silenceStopSec * 1000;
+    } catch (e) { /* defaults */ }
+    return Object.assign({}, DEFAULTS, acc, root.__ndMicTuning || {});
+  }
 
   function joinText(before, spoken) {
     if (root.ndDictate && root.ndDictate.join) return root.ndDictate.join(before, spoken);
