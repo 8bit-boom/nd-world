@@ -1014,7 +1014,7 @@ Browser `rust/nd-gateway/tests/browser/mic_review.test.js`: `test('clicking a ti
 **Depends on:** MIC-18, MIC-10, MIC-17 (suggestions; optional).
 
 ### MIC-23 The post-session pipeline: a server job that cleans the transcript and hands it to the recap, chunked, resumable, cancellable, GM-only (L)
-Status: TODO
+Status: DONE 147dc84f
 
 **Problem/evidence:** today the GM presses "Summarize transcript" on the raw text. The goal is: transcript → cleaned transcript → session summary (and optionally a
 Campaign Room note), as one job that survives the page closing (the `campaign_summary.rs` pattern).
