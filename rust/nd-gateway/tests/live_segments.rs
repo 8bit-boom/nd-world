@@ -351,3 +351,19 @@ async fn timed_pieces_are_kept_in_meta_when_studio_supports_them() {
     assert_eq!(v["transcript"], "seg timed", "{v}");
     assert_eq!(meta(&t, 0)["words"], json!([[0.0, 2.5, "seg timed"]]));
 }
+
+#[tokio::test]
+async fn name_suggestions_are_stored_per_segment_and_the_text_is_untouched() {
+    let (t, m) = rig("ls14.db").await;
+    {
+        let db = rusqlite::Connection::open(&t.cfg.db_path).unwrap();
+        db.execute("INSERT INTO entities (id, world_id, kind, name, visible_to_players, created_at, updated_at) VALUES (901, 1, 'character', 'Varga Orlov', 0, '2026-12-01 10:00:00', '2026-12-01 10:00:00')", []).unwrap();
+        db.execute("INSERT INTO campaigns (id, world_id, name, layout, created_at) VALUES (31, 1, 'Main campaign', 'board', 0)", []).unwrap();
+        db.execute("INSERT INTO session_room_items (world_id, game_session_id, kind, ref, section, label, note, sort, created_at) VALUES (1, 31, 'entity', '901', 'Cast', '', '', 1, 0)", []).unwrap();
+    }
+    *m.text.lock().unwrap() = Some("warga orlof drew his blade".into());
+    assert_eq!(upload(&t, &t.gm, SID, 0, "1", "{}", bytes()).await.0, 200);
+    let v = settle(&t, 10).await;
+    assert_eq!(v["transcript"], "warga orlof drew his blade", "the text is never edited: {v}");
+    assert_eq!(meta(&t, 0)["name_suggestions"], json!([["warga orlof", "Varga Orlov"]]));
+}

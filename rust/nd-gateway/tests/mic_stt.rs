@@ -259,3 +259,65 @@ async fn settings_are_gm_only_and_per_world() {
     let v: Value = serde_json::from_str(&b).unwrap();
     assert_eq!((v["language"].as_str(), v["vocabulary"].as_bool()), (Some("de"), Some(false)));
 }
+
+// ── MIC-17: campaign vocabulary ──
+
+fn seed_world_names(t: &TestApp) {
+    let db = rusqlite::Connection::open(&t.cfg.db_path).unwrap();
+    db.execute("INSERT INTO entities (id, world_id, kind, name, visible_to_players, created_at, updated_at) VALUES (901, 1, 'character', 'Varga Orlov', 0, '2026-12-01 10:00:00', '2026-12-01 10:00:00')", []).unwrap();
+    db.execute("INSERT INTO campaigns (id, world_id, name, layout, created_at) VALUES (31, 1, 'Main campaign', 'board', 0)", []).unwrap();
+    db.execute("INSERT INTO session_room_items (world_id, game_session_id, kind, ref, section, label, note, sort, created_at) VALUES (1, 31, 'entity', '901', 'Cast', '', '', 1, 0)", []).unwrap();
+    db.execute("INSERT INTO player_characters (id, world_id, name) VALUES (551, 1, 'Kessa Morn')", []).unwrap();
+    db.execute("INSERT INTO parties (id, world_id, name, member_pc_ids_json, member_entity_ids_json, created_at, updated_at) VALUES (61, 1, 'The Crew', '[551]', '[]', '2026-12-02 10:00:00', '2026-12-02 10:00:00')", []).unwrap();
+}
+
+#[tokio::test]
+async fn vocabulary_comes_from_pins_parties_and_extra_terms() {
+    let t = start("stt20.db").await;
+    seed_world_names(&t);
+    let (s, _, b) = send(&t.app, "POST", "/api/stt/settings", &t.gm, Some(json!({"extra_terms": "Silver Wardens,\nVarga Orlov, ab"})), &[]).await;
+    assert_eq!(s, 200, "{b}");
+    let (s, _, b) = send(&t.app, "GET", "/api/stt/vocabulary", &t.gm, None, &[]).await;
+    assert_eq!(s, 200, "{b}");
+    let v: Value = serde_json::from_str(&b).unwrap();
+    assert_eq!(v["names"], json!(["Varga Orlov", "Kessa Morn", "Silver Wardens"]), "pins first, then the party, then the extra terms; duplicates and short words dropped: {b}");
+    assert_eq!(v["prompt"], "Names: Varga Orlov, Kessa Morn, Silver Wardens");
+    assert_eq!(v["will_send_prompt"], false, "the switch is off and Studio was not probed");
+    // GM only
+    add_user(&t, 62, "p@x.test", "player");
+    let player = login(&t, "p@x.test", "pw-p@x.test").await;
+    let (s, _, _) = send(&t.app, "GET", "/api/stt/vocabulary", &player, None, &[]).await;
+    assert_eq!(s, 403);
+    let (s, _, _) = send(&t.app, "GET", "/api/stt/vocabulary", "", None, &[]).await;
+    assert!(s == 401 || s == 403);
+}
+
+#[tokio::test]
+async fn the_prompt_is_sent_only_when_on_and_accepted() {
+    let t = start("stt21.db").await;
+    seed_world_names(&t);
+    let (url, seen) = studio().await;
+    point_ai_at(&t, &url);
+    let caps = |prompt: bool| {
+        let db = rusqlite::Connection::open(&t.cfg.db_path).unwrap();
+        let c = json!({"model": "small", "accepted": {"language": false, "prompt": prompt, "temperature": true}, "verbose": false, "probed_at": 1}).to_string();
+        db.execute("INSERT INTO nd_prefs (key, value) VALUES ('stt_caps:small', ?1) ON CONFLICT(key) DO UPDATE SET value = excluded.value", [c]).unwrap();
+    };
+    let last_has_prompt = |seen: &Arc<Mutex<Vec<String>>>| seen.lock().unwrap().last().unwrap().contains("name=\"prompt\"");
+    // switch off, Studio accepts: nothing sent
+    caps(true);
+    send_multipart(&t.app, "/api/stt/transcribe", &t.gm, &[], clip()).await;
+    assert!(!last_has_prompt(&seen));
+    // switch on, Studio does not accept: nothing sent
+    send(&t.app, "POST", "/api/stt/settings", &t.gm, Some(json!({"vocabulary": true})), &[]).await;
+    caps(false);
+    send_multipart(&t.app, "/api/stt/transcribe", &t.gm, &[], clip()).await;
+    assert!(!last_has_prompt(&seen));
+    // both: sent
+    caps(true);
+    send_multipart(&t.app, "/api/stt/transcribe", &t.gm, &[], clip()).await;
+    let last = seen.lock().unwrap().last().unwrap().clone();
+    assert!(last.contains("name=\"prompt\"\r\n\r\nNames: Varga Orlov, Kessa Morn"), "{last}");
+    let (_, _, b) = send(&t.app, "GET", "/api/stt/vocabulary", &t.gm, None, &[]).await;
+    assert_eq!(serde_json::from_str::<Value>(&b).unwrap()["will_send_prompt"], true);
+}

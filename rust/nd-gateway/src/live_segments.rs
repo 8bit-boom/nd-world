@@ -592,6 +592,14 @@ async fn worker(cfg: &Arc<Config>) -> bool {
             Ok(r) => {
                 let text = crate::edits::py_strip_pub(&crate::stt::collapse_repeats(&r.text));
                 let (text, mut meta) = judge_text(text, &row.stats, row.meta.clone());
+                // names the campaign knows that the text seems to misspell (never edits the text; shown in the review view)
+                let (wid1, sid1, heard) = (row.wid, row.sid, text.clone());
+                if !heard.is_empty() {
+                    let sugg = blocking_db(cfg, move |db| { let names = crate::mic::vocabulary(db, wid1, Some(sid1)); crate::mic::suggest_names(&heard, &names) }).await.unwrap_or_default();
+                    if !sugg.is_empty() {
+                        meta["name_suggestions"] = json!(sugg.iter().map(|(h, n)| json!([h, n])).collect::<Vec<_>>());
+                    }
+                }
                 // timed pieces (for click-to-seek, MIC-22): [[start s, end s, text], ...]
                 if let Some(segs) = &r.segments {
                     meta["words"] = json!(segs.iter().map(|(a, b, t)| json!([a, b, t])).collect::<Vec<_>>());
