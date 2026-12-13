@@ -570,7 +570,7 @@ Status: DONE 31fcadb2
 **Depends on:** MIC-01, MIC-02 (the `mic.rs` module).
 
 ### MIC-11 Pre-session mic test: level, clipping, noise floor, quality, and a 5-second A/B of presets with the STT result (M)
-Status: TODO
+Status: DONE da86f43e
 
 **Problem/evidence:** nothing lets the GM check the setup before the table starts. Which preset suits the M0 Plus is unknown (section 2.2).
 
