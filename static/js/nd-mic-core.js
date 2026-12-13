@@ -328,6 +328,57 @@
     return s;
   }
 
+  // ── pause-aware cutting (a cheap energy VAD) ──
+  // createVad({noiseFloorDb, hangoverMs}) -> {push({rmsDb, now}) -> {speaking, silentForMs, voicedRatio}, setNoiseFloor(db), threshold(), reset()}
+  // A frame is voiced when its RMS is above max(noiseFloor + 8 dB, -50 dBFS); "speaking" lasts hangoverMs (300) past the last voiced frame, so a breath
+  // between two words is not a pause. silentForMs counts from the last voiced frame (from the first frame when none was voiced yet).
+  function createVad(opts) {
+    opts = opts || {};
+    var floor = opts.noiseFloorDb == null ? -70 : num(opts.noiseFloorDb), hang = opts.hangoverMs >= 0 ? opts.hangoverMs : 300;
+    var lastVoiced = null, first = null, voiced = 0, total = 0;
+    function threshold() { return Math.max(floor + 8, -50); }
+    return {
+      push: function (f) {
+        var now = num(f.now), db = num(f.rmsDb);
+        if (first == null) first = now;
+        total++;
+        if (db > threshold()) { lastVoiced = now; voiced++; }
+        var since = now - (lastVoiced == null ? first : lastVoiced);
+        return { speaking: lastVoiced != null && since <= hang, silentForMs: lastVoiced == null || since > hang ? since : 0, voicedRatio: total ? voiced / total : 0 };
+      },
+      setNoiseFloor: function (db) { if (isFinite(db)) floor = db; },
+      threshold: threshold,
+      reset: function () { lastVoiced = null; first = null; voiced = 0; total = 0; },
+    };
+  }
+
+  // 'cut' once the target length is reached AND the speaker has paused for minPauseMs, or at target + maxOverrunMs whatever happens.
+  function planCut(o) {
+    o = o || {};
+    var elapsed = num(o.elapsedMs), target = num(o.targetMs), silent = num(o.silentForMs);
+    var minPause = o.minPauseMs >= 0 ? o.minPauseMs : 500, over = o.maxOverrunMs >= 0 ? o.maxOverrunMs : 20000;
+    if (elapsed >= target + over) return 'cut';
+    return elapsed >= target && silent >= minPause ? 'cut' : 'continue';
+  }
+
+  // The per-segment measurements the server stores (MIC-15 skips a segment flagged silent, MIC-18 shows the flags).
+  // acc: {speechRatio, peakDb, noiseFloorDb, clippedRatio, quality, label, preset}; unknown values are left out.
+  function segmentStats(acc) {
+    acc = acc || {};
+    var out = {};
+    function r(v, d) { var m = Math.pow(10, d); return Math.round(v * m) / m; }
+    if (acc.speechRatio != null && isFinite(acc.speechRatio)) out.speech_ratio = r(acc.speechRatio, 3);
+    if (acc.peakDb != null && isFinite(acc.peakDb)) out.peak_db = r(acc.peakDb, 1);
+    if (acc.noiseFloorDb != null && isFinite(acc.noiseFloorDb)) out.noise_db = r(acc.noiseFloorDb, 1);
+    if (acc.clippedRatio != null && isFinite(acc.clippedRatio)) out.clipped_ratio = r(acc.clippedRatio, 4);
+    if (acc.quality) out.quality = String(acc.quality);
+    if (acc.label) out.label = String(acc.label).slice(0, 120);
+    if (acc.preset) out.preset = String(acc.preset);
+    // silent: almost no voiced frames AND never loud. A quiet speaker still has voiced frames, so is not flagged.
+    out.silent = out.speech_ratio != null && out.peak_db != null && out.speech_ratio < 0.02 && out.peak_db < -45;
+    return out;
+  }
+
   var api = {
     PREFS_KEY: PREFS_KEY, DEFAULTS: DEFAULTS, PRESETS: PRESETS, BITRATES: BITRATES,
     resolvePreset: resolvePreset, buildConstraints: buildConstraints,
@@ -337,6 +388,7 @@
     platformOf: platformOf, micErrorAdvice: micErrorAdvice, pickMime: pickMime, filenameFor: filenameFor,
     readPrefs: readPrefs, writePrefs: writePrefs,
     summarizeMicTest: summarizeMicTest, testSentence: testSentence,
+    createVad: createVad, planCut: planCut, segmentStats: segmentStats,
   };
   root.ndMicCore = api;
   if (typeof module !== 'undefined' && module.exports) module.exports = api;

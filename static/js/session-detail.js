@@ -839,6 +839,27 @@ let _liveMeter = null, _liveSilence = null;
 let _liveFallback = null;   // {label, deviceId} of the chosen microphone that did not come back (recording on the default meanwhile)
 // Latest readings of the meter, kept for the per-segment stats the server will get (MIC-14/18): quality class, level, noise floor.
 let _liveSegStats = { quality: null, peakDb: null, noiseFloorDb: null };
+// Pause-aware cutting (MIC-14): a cheap energy VAD fed by the meter's 10 Hz frames, and what this segment looked like (speech share, peak, clipped frames).
+let _liveVad = null, _liveVadState = { speaking: false, silentForMs: 0, voicedRatio: 0 }, _liveVadAt = 0;
+let _liveSegAcc = { frames: 0, clipped: 0, peakDb: -180 };
+function liveResetSegAcc() { _liveSegAcc = { frames: 0, clipped: 0, peakDb: -180 }; if (_liveVad) _liveVad.reset(); _liveVadState = { speaking: false, silentForMs: 0, voicedRatio: 0 }; }
+// The stats of the segment that just ended (null when there is no meter: the server then sees no stats and never skips the segment)
+function liveSnapshotSegStats() {
+  if (!_liveVadAt || !window.ndMicCore || !_liveSegAcc.frames) return {};
+  const info = _liveMicInfo || {};
+  return ndMicCore.segmentStats({
+    speechRatio: _liveVadState.voicedRatio, peakDb: _liveSegAcc.peakDb, noiseFloorDb: _liveSegStats.noiseFloorDb,
+    clippedRatio: _liveSegAcc.clipped / _liveSegAcc.frames, quality: _liveSegStats.quality, label: info.label || '', preset: (info.preset && info.preset.id) || '',
+  });
+}
+// Called every 100 ms while a segment records: cut at the target length once the speaker pauses (or at target + 20 s regardless).
+function liveCutTick(segStartedAt) {
+  if (!_liveCurrentRecorder || !_liveCurrentRecorder.isRecording()) return;
+  const now = Date.now();
+  const fresh = _liveVadAt && now - _liveVadAt < 1500;   // no meter frames: the old fixed cut at the target length
+  const verdict = ndMicCore.planCut({ elapsedMs: now - segStartedAt, targetMs: liveChunkSeconds() * 1000, silentForMs: fresh ? _liveVadState.silentForMs : Infinity });
+  if (verdict === 'cut') { clearInterval(_liveChunkTimer); _liveCurrentRecorder.stop(); }
+}
 let _liveMeterWarn = { clipping: false, tooQuiet: false };
 function liveShowMeterWarning() {
   const el = document.getElementById('live-meter-warning');
@@ -886,6 +907,13 @@ function liveStartMeter(stream) {
       badges: false, ctx: _liveAudioCtx, tracker: { digitalSilenceSec: tuning.digitalSilenceSec },
       onFrame: (f) => {
         _liveSegStats.peakDb = f.reading.peakDb; _liveSegStats.noiseFloorDb = f.reading.noiseFloorDb;
+        if (window.ndMicCore) {
+          if (!_liveVad) _liveVad = ndMicCore.createVad({ noiseFloorDb: f.reading.noiseFloorDb });
+          _liveVad.setNoiseFloor(f.reading.noiseFloorDb);
+          _liveVadState = _liveVad.push({ rmsDb: ndMicCore.dbfs(f.rms), now: f.now }); _liveVadAt = f.now;
+          _liveSegAcc.frames++; if (f.peak >= 0.99) _liveSegAcc.clipped++;
+          if (f.reading.peakDb > _liveSegAcc.peakDb) _liveSegAcc.peakDb = f.reading.peakDb;
+        }
         const r = _liveSilence.push(f.rms, f.now);
         if (r.justBecameSilent) liveMicWarning('No sound from the microphone for ' + ndLiveHealth.humanDuration(r.silentForSec) + ' — is it muted, or the wrong device?');
         if (r.justRecovered) liveMicWarning('');
@@ -894,6 +922,7 @@ function liveStartMeter(stream) {
   } catch (e) { /* the meter is a bonus: recording never depends on it */ }
 }
 function liveStopMeter() {
+  _liveVad = null; _liveVadAt = 0;   // the next recording starts a fresh voice detector
   if (_liveMeter) { try { _liveMeter.stop(); } catch (e) { /* already gone */ } _liveMeter = null; }
   _liveMeterWarn = { clipping: false, tooQuiet: false };
   liveShowMeterWarning();
@@ -1294,6 +1323,7 @@ function liveStartSegment() {
       segFile.ndSeconds = Math.max(1, Math.round((Date.now() - segStartedAt) / 1000));
       segFile.ndStartedAt = segStartedAt;   // client epoch ms when this segment began (the server orders the transcript by it)
       segFile.ndStoreKey = ndLiveHealth.storeKey(SESSION_ID, segFile.ndRecordingId, segFile.ndSegmentIndex);
+      segFile.ndStats = liveSnapshotSegStats(); liveResetSegAcc();
       segFile.ndGapBeforeMs = _liveSegStats.gapBeforeMs || 0;
       segFile.ndGapKinds = (_liveSegStats.gapKinds || []).slice();
       _liveSegStats.gapBeforeMs = 0; _liveSegStats.gapKinds = [];
@@ -1323,13 +1353,12 @@ function liveStartSegment() {
     segStartedAt = Date.now();
     _liveSegStartedAt = segStartedAt;
     _liveRecoverAttempts = 0;  // a segment started cleanly — reset the retry ladder
-    clearTimeout(_liveChunkTimer);
-    // liveChunkSeconds() is read HERE, per segment, not once at recording
-    // start — a GM changing the selector mid-recording applies from the
-    // very next segment.
-    _liveChunkTimer = setTimeout(() => {
-      if (_liveCurrentRecorder) _liveCurrentRecorder.stop();
-    }, liveChunkSeconds() * 1000);
+    clearInterval(_liveChunkTimer);
+    liveResetSegAcc();
+    // liveChunkSeconds() is read on every tick, not once at recording start — a GM changing the selector
+    // mid-recording applies at once. It is a TARGET now: the segment ends at the first pause after it (liveCutTick).
+    const startedAt = segStartedAt;
+    _liveChunkTimer = setInterval(() => liveCutTick(startedAt), 100);
   }).catch(err => liveHandleMicFailure(err));
 }
 
@@ -1368,7 +1397,7 @@ async function liveHandleMicFailure(err) {
   const lostLabel = _liveMicInfo ? _liveMicInfo.label : '';
   const lostDeviceId = _liveMicInfo ? _liveMicInfo.deviceId : '';
   let fellBack = false;
-  clearTimeout(_liveChunkTimer);
+  clearInterval(_liveChunkTimer);
   _liveSegStartedAt = 0;
   // Loud, at once: from this moment NOTHING is being recorded, and a grey status line is not how anyone should learn it.
   liveRaiseAlert('⚠ The microphone stopped — nothing is being recorded until it is back. Trying to reconnect…');
@@ -1379,7 +1408,7 @@ async function liveHandleMicFailure(err) {
       if (_liveRecoverAttempts >= LIVE_RECOVER_BUDGET) {
         _liveRecording = false;
         _liveFinalizing = false;
-        clearTimeout(_liveChunkTimer);
+        clearInterval(_liveChunkTimer);
         liveStopMicStream();
         liveReleaseWakeLock();
         document.getElementById('live-record-btn').textContent = '🔴 Start Recording';
@@ -1481,7 +1510,7 @@ async function liveSwitchBack() {
   try { info = await ndMicOpen({ requireLabel: want.label, requireDeviceId: want.deviceId }); }
   catch (e) { liveRaiseAlert('⚠ Could not switch back: ' + ndMicErrorText(e, ' '), { beep: false }); _liveSwitchOffered = false; return; }
   const oldStream = _liveMicStream, oldRec = _liveCurrentRecorder;
-  clearTimeout(_liveChunkTimer);
+  clearInterval(_liveChunkTimer);
   _liveMicStream = info.stream; _liveMicInfo = info; _liveFallback = null;
   clearInterval(_liveFallbackTimer); _liveFallbackTimer = null;
   if (oldRec && oldRec.isRecording()) oldRec.stop();   // its onStop queues what it has and, being a superseded stream, chains nothing
@@ -1563,7 +1592,7 @@ async function toggleLiveRecording() {
   const status = document.getElementById('live-record-status');
   if (_liveRecording) {
     _liveRecording = false;
-    clearTimeout(_liveChunkTimer);
+    clearInterval(_liveChunkTimer);
     // Ask the recorder whether it's actually capturing rather than just
     // checking it exists — after a failed segment start (see
     // liveHandleMicFailure) the object can be non-null but its inner
