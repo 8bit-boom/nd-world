@@ -660,6 +660,7 @@ pub(crate) fn clock(secs: i64, with_hours: bool) -> String {
 
 /// One stored segment as the transcript sees it
 pub(crate) struct Seg {
+    pub row_id: i64,
     pub idx: i64,
     pub status: String,
     pub text: String,
@@ -723,25 +724,51 @@ fn gap_line(stats: &Value) -> Option<String> {
 /// `[h:mm:ss] text` (the offset from the recording's first segment), with `[— 0:15 not recorded (mic-lost) —]` lines where audio is missing.
 /// Bookmarks and notes (`meta.marks`, MIC-20) are interleaved by time as `[★ h:mm:ss] text`.
 pub(crate) fn render_transcript(db: &Connection, sid: i64) -> String {
+    render_parts(db, sid).iter().map(|p| p.line.as_str()).collect::<Vec<_>>().join("\n\n")
+}
+
+/// One paragraph of the rendered transcript with what the post-session pipeline needs to know about it
+pub(crate) struct Part {
+    pub line: String,
+    /// just the words (no timestamp, no speaker); empty for a gap line, a mark or the older text
+    pub body: String,
+    /// `live_segments.id`, 0 when the paragraph is not a segment
+    pub seg_row: i64,
+    /// the segment's kind tag ("ic", "table", "rules" or ""), whoever set it
+    pub kind: String,
+    pub name_suggestions: Vec<(String, String)>,
+    pub mark: Option<(String, String)>,
+}
+
+fn plain(line: String) -> Part {
+    Part { line, body: String::new(), seg_row: 0, kind: String::new(), name_suggestions: vec![], mark: None }
+}
+
+fn mark_part(m: &Mark, base: i64) -> Part {
+    Part { mark: Some((clock((m.at_ms - base) / 1000, true), if m.text.is_empty() { "bookmark".into() } else { m.text.clone() })), ..plain(mark_line(m, base)) }
+}
+
+/// The transcript's paragraphs in order (see `render_transcript`)
+pub(crate) fn render_parts(db: &Connection, sid: i64) -> Vec<Part> {
     let legacy: String = db.query_row("SELECT COALESCE(live_transcript_legacy, '') FROM game_sessions WHERE id = ?1", [sid], |r| r.get(0)).unwrap_or_default();
     let Ok(mut stmt) = db.prepare(
-        "SELECT recording_id, seg_index, status, text, created_at, started_at_ms, stats_json, meta_json FROM live_segments WHERE game_session_id = ?1
+        "SELECT recording_id, seg_index, status, text, created_at, started_at_ms, stats_json, meta_json, id FROM live_segments WHERE game_session_id = ?1
          ORDER BY (SELECT MIN(s2.started_at_ms) FROM live_segments s2 WHERE s2.game_session_id = live_segments.game_session_id AND s2.recording_id = live_segments.recording_id), recording_id, seg_index",
     ) else {
-        return legacy;
+        return if legacy.trim().is_empty() { vec![] } else { vec![plain(legacy.trim().to_string())] };
     };
     let obj = |s: String| serde_json::from_str::<Value>(&s).ok().filter(|v| v.is_object()).unwrap_or_else(|| json!({}));
     let all: Vec<(String, Seg)> = stmt
-        .query_map([sid], |r| Ok((r.get::<_, String>(0)?, Seg { idx: r.get(1)?, status: r.get(2)?, text: r.get(3)?, created_at: r.get(4)?, started_at_ms: r.get(5)?, stats: obj(r.get(6)?), meta: obj(r.get(7)?) })))
+        .query_map([sid], |r| Ok((r.get::<_, String>(0)?, Seg { row_id: r.get(8)?, idx: r.get(1)?, status: r.get(2)?, text: r.get(3)?, created_at: r.get(4)?, started_at_ms: r.get(5)?, stats: obj(r.get(6)?), meta: obj(r.get(7)?) })))
         .map(|it| it.filter_map(|x| x.ok()).collect())
         .unwrap_or_default();
     let now = now_secs();
     let marks = load_marks(db, sid);
     let mut placed: Vec<i64> = vec![];
     let global_base = all.iter().map(|(_, s)| s.started_at_ms).min().or_else(|| marks.first().map(|m| m.at_ms)).unwrap_or(0);
-    let mut paragraphs: Vec<String> = vec![];
+    let mut paragraphs: Vec<Part> = vec![];
     if !legacy.trim().is_empty() {
-        paragraphs.push(legacy.trim().to_string());
+        paragraphs.push(plain(legacy.trim().to_string()));
     }
     // the recordings in the order of their first segment, each with its segments in index order
     let mut recordings: Vec<(String, Vec<Seg>)> = vec![];
@@ -758,30 +785,32 @@ pub(crate) fn render_transcript(db: &Connection, sid: i64) -> String {
         for sg in segs.iter().filter(|s| visible.contains(&s.idx)) {
             let due: Vec<&&Mark> = mine.iter().filter(|m| m.at_ms < sg.started_at_ms && !placed.contains(&m.id)).collect();
             for m in due {
-                paragraphs.push(mark_line(m, base));
+                paragraphs.push(mark_part(m, base));
                 placed.push(m.id);
             }
             if let Some(g) = gap_line(&sg.stats) {
-                paragraphs.push(g);
+                paragraphs.push(plain(g));
             }
             let text = sg.shown().unwrap_or_default();
             let text = text.trim();
             if !text.is_empty() {
                 let who = sg.meta.get("speaker").and_then(|v| v.as_str()).filter(|v| !v.is_empty()).map(|v| format!("**{v}:** ")).unwrap_or_default();
-                paragraphs.push(format!("[{}] {}{}", clock((sg.started_at_ms - base) / 1000, true), who, text));
+                let sugg = sg.meta.get("name_suggestions").and_then(|v| v.as_array()).map(|a| a.iter().filter_map(|p| Some((p.get(0)?.as_str()?.to_string(), p.get(1)?.as_str()?.to_string()))).collect()).unwrap_or_default();
+                paragraphs.push(Part { line: format!("[{}] {}{}", clock((sg.started_at_ms - base) / 1000, true), who, text), body: text.to_string(), seg_row: sg.row_id,
+                    kind: sg.meta.get("kind").and_then(|v| v.as_str()).unwrap_or("").to_string(), name_suggestions: sugg, mark: None });
             }
         }
         let rest: Vec<&&Mark> = mine.iter().filter(|m| !placed.contains(&m.id)).collect();
         for m in rest {
-            paragraphs.push(mark_line(m, base));
+            paragraphs.push(mark_part(m, base));
             placed.push(m.id);
         }
     }
     // marks of a recording that has no segments (yet): by their own time, from the first recording's start
     for m in marks.iter().filter(|m| !placed.contains(&m.id)) {
-        paragraphs.push(mark_line(m, global_base));
+        paragraphs.push(mark_part(m, global_base));
     }
-    paragraphs.join("\n\n")
+    paragraphs
 }
 
 /// Writes the rendered transcript to `live_transcript` (and the keys of the segments in it to `live_transcript_segments_json`, so the older route's idempotency stays
@@ -1029,7 +1058,7 @@ mod tests {
     use super::*;
 
     fn seg(idx: i64, st: &str, text: &str, created: i64) -> Seg {
-        Seg { idx, status: st.into(), text: text.into(), created_at: created, started_at_ms: idx * 60_000, stats: json!({}), meta: json!({}) }
+        Seg { row_id: 0, idx, status: st.into(), text: text.into(), created_at: created, started_at_ms: idx * 60_000, stats: json!({}), meta: json!({}) }
     }
 
     #[test]

@@ -1222,6 +1222,21 @@ pub async fn text_recap_job_create(cfg: std::sync::Arc<Config>, uri: Uri, header
     crate::edits::json_response(&json!({"job_id": id}))
 }
 
+/// The post-session pipeline's recap: the same `audio_jobs` row `text_recap_plan` makes (purpose `session_recap`, the transcript on the row), so the durable
+/// recap job (checkpoints, retry ladder, the Thinking ladder) writes the summary. None when no AI model is set up. Not started here: see `start_session_recap`.
+pub(crate) fn queue_session_recap(db: &rusqlite::Connection, wid: i64, sid: i64, user_id: i64, transcript: &str, model: &str) -> Option<i64> {
+    backend(db)?;
+    use rusqlite::types::Value as Sql;
+    crate::orm::insert(db, "audio_jobs", &[("world_id", Sql::Integer(wid)), ("purpose", Sql::Text("session_recap".into())), ("filename", Sql::Text("Live Transcript".into())),
+        ("status", Sql::Text("pending".into())), ("game_session_id", Sql::Integer(sid)), ("created_by_user_id", Sql::Integer(user_id)),
+        ("model", if model.is_empty() { Sql::Null } else { Sql::Text(model.into()) }), ("think", Sql::Integer(1)), ("use_rag", Sql::Integer(0)),
+        ("transcript", Sql::Text(transcript.into())), ("audio_path", Sql::Text(String::new())), ("delete_after", Sql::Integer(0))])
+}
+
+pub(crate) fn start_session_recap(id: i64) {
+    start_text_recap_job(id)
+}
+
 pub(super) fn start_text_recap_job(id: i64) {
     crate::jobs::spawn("audio_jobs", id, async move {
         run_text_recap_job(id).await;
