@@ -364,7 +364,7 @@ a warning. Revert to roll back; the prefs key is new, so nothing to migrate.
 **Depends on:** MIC-03.
 
 ### MIC-05 The Microphone panel: device picker, preset, what was actually opened; in Settings and in every mic button's menu (M)
-Status: TODO
+Status: DONE 4f9e0309
 
 **Problem/evidence:** there is no place to choose a device or to see what the browser opened (section 1.3).
 
