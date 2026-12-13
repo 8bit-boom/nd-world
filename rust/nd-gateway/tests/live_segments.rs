@@ -17,6 +17,8 @@ struct Mock {
     fail_503: Arc<AtomicUsize>,
     mode_409: Arc<AtomicUsize>,
     models: Arc<Mutex<Vec<String>>>,
+    /// when set, every answer carries this text instead of "seg N"
+    text: Arc<Mutex<Option<String>>>,
 }
 
 fn field(body: &str, name: &str) -> Option<String> {
@@ -26,7 +28,7 @@ fn field(body: &str, name: &str) -> Option<String> {
 }
 
 async fn studio() -> Mock {
-    let m = Mock { url: String::new(), calls: Arc::new(AtomicUsize::new(0)), fail_503: Arc::new(AtomicUsize::new(0)), mode_409: Arc::new(AtomicUsize::new(0)), models: Arc::new(Mutex::new(vec![])) };
+    let m = Mock { url: String::new(), calls: Arc::new(AtomicUsize::new(0)), fail_503: Arc::new(AtomicUsize::new(0)), mode_409: Arc::new(AtomicUsize::new(0)), models: Arc::new(Mutex::new(vec![])), text: Arc::new(Mutex::new(None)) };
     let m2 = m.clone();
     let router = axum::Router::new().fallback(move |req: axum::extract::Request| {
         let m = m2.clone();
@@ -48,6 +50,9 @@ async fn studio() -> Mock {
                 return j(409, json!({"error": {"message": "STT model 'small' is not downloaded"}}));
             }
             let idx = body.split("filename=\"").nth(1).and_then(|s| s.split('"').next()).and_then(|f| f.split('.').next()).and_then(|n| n.trim_start_matches('0').parse::<i64>().ok().or(Some(0))).unwrap_or(-1);
+            if let Some(t) = m.text.lock().unwrap().clone() {
+                return j(200, json!({"text": t}));
+            }
             j(200, json!({"text": format!("seg {idx}")}))
         }
     });
@@ -250,4 +255,82 @@ async fn clearing_the_transcript_drops_the_stored_texts() {
     let v = status(&t).await;
     assert_eq!(v["transcript"], "");
     assert_eq!(v["segments"].as_array().unwrap().len(), 0, "{v}");
+}
+
+/// A 16-bit mono 16 kHz WAV of `secs` seconds: silence, or a sine of the given amplitude
+fn wav(secs: usize, amp: f64) -> Vec<u8> {
+    let n = 16000 * secs;
+    let mut b = Vec::with_capacity(44 + 2 * n);
+    b.extend(b"RIFF");
+    b.extend(((36 + 2 * n) as u32).to_le_bytes());
+    b.extend(b"WAVEfmt ");
+    b.extend(16u32.to_le_bytes());
+    b.extend(1u16.to_le_bytes());
+    b.extend(1u16.to_le_bytes());
+    b.extend(16000u32.to_le_bytes());
+    b.extend(32000u32.to_le_bytes());
+    b.extend(2u16.to_le_bytes());
+    b.extend(16u16.to_le_bytes());
+    b.extend(b"data");
+    b.extend(((2 * n) as u32).to_le_bytes());
+    for i in 0..n {
+        let v = (amp * (2.0 * std::f64::consts::PI * 440.0 * i as f64 / 16000.0).sin() * 32767.0) as i16;
+        b.extend(v.to_le_bytes());
+    }
+    b
+}
+
+fn meta(t: &TestApp, idx: i64) -> Value {
+    let db = rusqlite::Connection::open(&t.cfg.db_path).unwrap();
+    let m: String = db.query_row("SELECT meta_json FROM live_segments WHERE game_session_id = ?1 AND seg_index = ?2", [SID, idx], |r| r.get(0)).unwrap();
+    serde_json::from_str(&m).unwrap()
+}
+
+#[tokio::test]
+async fn a_silent_segment_is_not_sent_to_studio() {
+    let (t, m) = rig("ls10.db").await;
+    let (s, v) = upload(&t, &t.gm, SID, 0, "1", r#"{"silent": true, "speech_ratio": 0, "peak_db": -90}"#, wav(2, 0.0)).await;
+    assert_eq!(s, 200, "{v}");
+    let v = settle(&t, 10).await;
+    assert_eq!(v["segments"][0]["status"], "silent", "{v}");
+    assert_eq!(m.calls.load(Ordering::SeqCst), 0, "the GPU is spared");
+    assert_eq!(v["transcript"], "");
+    assert_eq!(meta(&t, 0)["flags"], json!(["mostly_silence"]));
+    // a later segment still commits behind it
+    assert_eq!(upload(&t, &t.gm, SID, 1, "1", "{}", bytes()).await.0, 200);
+    let v = settle(&t, 10).await;
+    assert_eq!(v["transcript"], "seg 1", "{v}");
+}
+
+#[tokio::test]
+async fn a_client_claim_of_silence_is_checked() {
+    let (t, m) = rig("ls11.db").await;
+    let (s, v) = upload(&t, &t.gm, SID, 0, "1", r#"{"silent": true}"#, wav(2, 0.5)).await;
+    assert_eq!(s, 200, "{v}");
+    let v = settle(&t, 10).await;
+    assert_eq!(v["segments"][0]["status"], "done", "{v}");
+    assert_eq!(m.calls.load(Ordering::SeqCst), 1, "a loud tone is transcribed whatever the browser said");
+    // a claim on a file ffmpeg cannot read is not trusted either
+    assert_eq!(upload(&t, &t.gm, SID, 1, "1", r#"{"silent": true}"#, bytes()).await.0, 200);
+    settle(&t, 10).await;
+    assert_eq!(m.calls.load(Ordering::SeqCst), 2);
+}
+
+#[tokio::test]
+async fn a_hallucination_on_quiet_audio_is_removed_but_kept_in_meta() {
+    let (t, m) = rig("ls12.db").await;
+    *m.text.lock().unwrap() = Some("Редактор субтитров А.Семкин Корректор А.Егорова".into());
+    assert_eq!(upload(&t, &t.gm, SID, 0, "1", r#"{"speech_ratio": 0.04, "peak_db": -40, "silent": false}"#, bytes()).await.0, 200);
+    let v = settle(&t, 10).await;
+    assert_eq!(v["segments"][0]["status"], "done");
+    assert_eq!(v["segments"][0]["text"], "", "{v}");
+    let md = meta(&t, 0);
+    assert_eq!(md["raw_text"], "Редактор субтитров А.Семкин Корректор А.Егорова");
+    assert_eq!(md["flags"], json!(["hallucination_removed"]));
+    // the same phrase on a segment with real speech is kept and flagged
+    *m.text.lock().unwrap() = Some("Thanks for watching!".into());
+    assert_eq!(upload(&t, &t.gm, SID, 1, "1", r#"{"speech_ratio": 0.7}"#, bytes()).await.0, 200);
+    let v = settle(&t, 10).await;
+    assert_eq!(v["transcript"], "Thanks for watching!", "{v}");
+    assert_eq!(meta(&t, 1)["flags"], json!(["hallucination_suspect"]));
 }

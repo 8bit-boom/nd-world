@@ -56,6 +56,51 @@ pub async fn duration(path: &Path) -> Option<f64> {
     String::from_utf8_lossy(&out.stdout).trim().parse().ok()
 }
 
+/// The loudest sample of a file in dB (ffmpeg `volumedetect`, `max_volume: -NN.N dB`), or None when ffmpeg is missing or cannot read it.
+/// The live recorder uses it to confirm a segment the browser called silent before the GPU is spared.
+pub async fn max_volume_db(path: &Path) -> Option<f64> {
+    let out = tokio::process::Command::new("ffmpeg").args(["-hide_banner", "-nostats", "-i"]).arg(path).args(["-af", "volumedetect", "-f", "null", "-"])
+        .stdout(std::process::Stdio::null()).output().await.ok()?;
+    if !out.status.success() {
+        return None;
+    }
+    parse_max_volume(&String::from_utf8_lossy(&out.stderr))
+}
+
+/// `max_volume: -12.3 dB` out of ffmpeg's stderr
+pub fn parse_max_volume(stderr: &str) -> Option<f64> {
+    let rest = stderr.split("max_volume:").nth(1)?;
+    rest.split_whitespace().next()?.parse().ok()
+}
+
+/// Well-known Whisper outputs on silence or music (credits and sign-offs learnt from subtitle data), lower-case, without punctuation.
+pub const HALLUCINATION_PHRASES: &[&str] = &[
+    "редактор субтитров", "субтитры сделал", "субтитры создавал", "продолжение следует", "спасибо за просмотр",
+    "корректор", "семкин", "егорова", // the credit line that follows "Редактор субтитров"
+    "thank you for watching", "thanks for watching",
+    "subtitles by the amara org community", "untertitel im auftrag des zdf", "sous titrage st 501",
+];
+
+fn normalise_words(text: &str) -> String {
+    let lower: String = text.to_lowercase().chars().map(|c| if c.is_alphanumeric() { c } else { ' ' }).collect();
+    lower.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+/// True when the text is nothing but known silence-hallucinations: after removing every listed phrase fewer than 3 letters remain.
+pub fn hallucination_only(text: &str) -> bool {
+    let mut t = format!(" {} ", normalise_words(text));
+    if t.trim().is_empty() {
+        return false; // nothing at all is not a hallucination, just empty
+    }
+    let mut phrases: Vec<String> = HALLUCINATION_PHRASES.iter().map(|p| normalise_words(p)).collect();
+    phrases.sort_by_key(|p| std::cmp::Reverse(p.len()));
+    for p in &phrases {
+        t = t.replace(&format!(" {p} "), "  ");
+        t = t.replace(&format!(" {p} "), "  "); // the replacement shares a space with a neighbour
+    }
+    t.chars().filter(|c| c.is_alphabetic()).count() < 3
+}
+
 /// `_split_audio_into_chunks`: the pieces (stream-copied) and their folder, or just the file when ffmpeg cannot split it
 async fn split(path: &Path, seconds: f64) -> (Vec<PathBuf>, Option<tempfile::TempDir>) {
     let Ok(dir) = tempfile::Builder::new().prefix("nd-stt-chunks-").tempdir() else { return (vec![path.to_path_buf()], None) };
@@ -285,4 +330,27 @@ pub fn stt_model(cfg: &crate::config::Config) -> String {
     cfg.db_path.parent().map(|p| p.join("ai_models.json")).and_then(|p| std::fs::read_to_string(p).ok())
         .and_then(|t| serde_json::from_str::<Value>(&t).ok()).and_then(|v| v.get("stt_model").and_then(|m| m.as_str()).filter(|m| !m.is_empty()).map(str::to_string))
         .unwrap_or_else(|| "small".into())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn hallucination_only_spots_the_classic_phrases() {
+        assert!(hallucination_only("Редактор субтитров А.Семкин Корректор А.Егорова"));
+        assert!(hallucination_only("Thanks for watching!"));
+        assert!(hallucination_only("Продолжение следует... Спасибо за просмотр!"));
+        assert!(hallucination_only("Thank you for watching. Thanks for watching!"));
+        assert!(!hallucination_only("The goblin thanks you for watching the gate"));
+        assert!(!hallucination_only("We roll initiative. Thanks for watching, goblin."));
+        assert!(!hallucination_only(""), "empty is empty, not a hallucination");
+        assert!(!hallucination_only("Капитан Варга достал меч"));
+    }
+
+    #[test]
+    fn the_loudest_sample_is_read_from_ffmpegs_report() {
+        assert_eq!(parse_max_volume("[Parsed_volumedetect_0 @ 0x1] mean_volume: -91.0 dB\n[Parsed_volumedetect_0 @ 0x1] max_volume: -12.5 dB\n"), Some(-12.5));
+        assert_eq!(parse_max_volume("nothing here"), None);
+    }
 }
