@@ -121,3 +121,141 @@ async fn no_key_is_a_clear_400() {
     assert_eq!(s, 400, "{body}");
     assert!(body.contains("Studio API key"), "{body}");
 }
+
+// ── MIC-16: the Studio probe and the per-world language ──
+
+/// A mock Studio that refuses (400) any request carrying a `prompt` field, and gives `segments` only for `verbose_json`.
+async fn picky_studio() -> (String, Arc<Mutex<Vec<String>>>) {
+    let seen: Arc<Mutex<Vec<String>>> = Arc::new(Mutex::new(vec![]));
+    let s2 = seen.clone();
+    let router = axum::Router::new().fallback(move |req: axum::extract::Request| {
+        let s = s2.clone();
+        async move {
+            let path = req.uri().path().to_string();
+            let bytes = to_bytes(req.into_body(), 1 << 22).await.unwrap();
+            let j = |st: u16, v: Value| Response::builder().status(st).header("content-type", "application/json").body(Body::from(v.to_string())).unwrap();
+            if path == "/v1/models" {
+                return j(200, json!({"data": [{"id": "m"}]}));
+            }
+            let body = String::from_utf8_lossy(&bytes).to_string();
+            s.lock().unwrap().push(body.clone());
+            if body.contains("name=\"prompt\"") {
+                return j(400, json!({"error": {"message": "unknown field prompt"}}));
+            }
+            if body.contains("verbose_json") {
+                return j(200, json!({"text": "hello table", "segments": [{"start": 0.0, "end": 1.2, "text": " hello table"}]}));
+            }
+            j(200, json!({"text": "hello table"}))
+        }
+    });
+    (mock_studio(router).await, seen)
+}
+
+fn store_caps(t: &TestApp, language: bool) {
+    let db = rusqlite::Connection::open(&t.cfg.db_path).unwrap();
+    let caps = json!({"model": "small", "accepted": {"language": language, "prompt": false, "temperature": true}, "verbose": false, "probed_at": 1}).to_string();
+    db.execute("INSERT INTO nd_prefs (key, value) VALUES ('stt_caps:small', ?1) ON CONFLICT(key) DO UPDATE SET value = excluded.value", [caps]).unwrap();
+}
+
+#[tokio::test]
+async fn the_probe_records_what_studio_accepts() {
+    let t = start("stt10.db").await;
+    let (url, seen) = picky_studio().await;
+    point_ai_at(&t, &url);
+    let (s, _, b) = send(&t.app, "GET", "/api/stt/capabilities", &t.gm, None, &[]).await;
+    assert_eq!(s, 200, "{b}");
+    assert_eq!(serde_json::from_str::<Value>(&b).unwrap()["probed"], false);
+    let (s, _, b) = send(&t.app, "POST", "/api/stt/capabilities/probe", &t.gm, Some(json!({})), &[]).await;
+    assert_eq!(s, 200, "{b}");
+    let v: Value = serde_json::from_str(&b).unwrap();
+    assert_eq!(v["ok"], true, "{b}");
+    assert_eq!(v["caps"]["accepted"]["prompt"], false, "{b}");
+    assert_eq!(v["caps"]["accepted"]["language"], true, "{b}");
+    assert_eq!(v["caps"]["accepted"]["temperature"], true, "{b}");
+    assert_eq!(v["caps"]["verbose"], true, "{b}");
+    assert_eq!(seen.lock().unwrap().len(), 5, "the baseline and four fields");
+    let (_, _, b) = send(&t.app, "GET", "/api/stt/capabilities", &t.gm, None, &[]).await;
+    let g: Value = serde_json::from_str(&b).unwrap();
+    assert_eq!(g["accepted"]["language"], true);
+    assert_eq!(g["model"], "small");
+}
+
+#[tokio::test]
+async fn a_probe_with_a_failing_baseline_stores_nothing() {
+    let t = start("stt11.db").await;
+    let router = axum::Router::new().fallback(|_req: axum::extract::Request| async {
+        Response::builder().status(409).header("content-type", "application/json").body(Body::from(json!({"error": {"message": "STT model 'small' is not downloaded"}}).to_string())).unwrap()
+    });
+    let url = mock_studio(router).await;
+    point_ai_at(&t, &url);
+    let (s, _, b) = send(&t.app, "POST", "/api/stt/capabilities/probe", &t.gm, Some(json!({})), &[]).await;
+    assert_eq!(s, 200, "{b}");
+    let v: Value = serde_json::from_str(&b).unwrap();
+    assert_eq!(v["ok"], false);
+    assert!(v["message"].as_str().unwrap().contains("not downloaded"), "{b}");
+    let (_, _, b) = send(&t.app, "GET", "/api/stt/capabilities", &t.gm, None, &[]).await;
+    assert_eq!(serde_json::from_str::<Value>(&b).unwrap()["probed"], false);
+}
+
+#[tokio::test]
+async fn language_is_sent_only_when_set_and_accepted() {
+    let t = start("stt12.db").await;
+    let (url, seen) = picky_studio().await;
+    point_ai_at(&t, &url);
+    let (s, _, b) = send(&t.app, "POST", "/api/stt/settings", &t.gm, Some(json!({"language": "ru"})), &[]).await;
+    assert_eq!(s, 200, "{b}");
+    // not probed yet: nothing new is sent
+    let (s, _, b) = send_multipart(&t.app, "/api/stt/transcribe", &t.gm, &[], clip()).await;
+    assert_eq!(s, 200, "{b}");
+    assert!(!seen.lock().unwrap()[0].contains("name=\"language\""), "no probe, no language");
+    store_caps(&t, true);
+    let (s, _, b) = send_multipart(&t.app, "/api/stt/transcribe", &t.gm, &[], clip()).await;
+    assert_eq!(s, 200, "{b}");
+    let last = seen.lock().unwrap().last().unwrap().clone();
+    assert!(last.contains("name=\"language\"\r\n\r\nru"), "the world's language goes to Studio: {last}");
+    assert!(!last.contains("response_format"), "timed segments are only for the live recorder's pieces that ask for them");
+    store_caps(&t, false);
+    let n = seen.lock().unwrap().len();
+    let (s, _, _) = send_multipart(&t.app, "/api/stt/transcribe", &t.gm, &[], clip()).await;
+    assert_eq!(s, 200);
+    assert!(!seen.lock().unwrap()[n].contains("name=\"language\""), "Studio does not accept it: not sent");
+    // auto again
+    store_caps(&t, true);
+    send(&t.app, "POST", "/api/stt/settings", &t.gm, Some(json!({"language": ""})), &[]).await;
+    let n = seen.lock().unwrap().len();
+    send_multipart(&t.app, "/api/stt/transcribe", &t.gm, &[], clip()).await;
+    assert!(!seen.lock().unwrap()[n].contains("name=\"language\""));
+}
+
+#[tokio::test]
+async fn settings_are_gm_only_and_per_world() {
+    let t = start("stt13.db").await;
+    add_user(&t, 60, "p@x.test", "player");
+    let player = login(&t, "p@x.test", "pw-p@x.test").await;
+    for (m, path, body) in [("GET", "/api/stt/settings", None), ("POST", "/api/stt/settings", Some(json!({"language": "de"}))), ("GET", "/api/stt/capabilities", None), ("POST", "/api/stt/capabilities/probe", Some(json!({})))] {
+        let (s, _, b) = send(&t.app, m, path, &player, body.clone(), &[]).await;
+        assert_eq!(s, 403, "player {m} {path}: {b}");
+        let (s, _, b) = send(&t.app, m, path, "", body, &[]).await;
+        assert!(s == 401 || s == 403, "signed out {m} {path}: {s} {b}");
+    }
+    let (s, _, b) = send(&t.app, "POST", "/api/stt/settings", &t.gm, Some(json!({"language": "de", "vocabulary": true, "extra_terms": "Silver Wardens, Kessa Morn"})), &[]).await;
+    assert_eq!(s, 200, "{b}");
+    let (_, _, b) = send(&t.app, "GET", "/api/stt/settings", &t.gm, None, &[]).await;
+    let v: Value = serde_json::from_str(&b).unwrap();
+    assert_eq!((v["language"].as_str(), v["vocabulary"].as_bool(), v["extra_terms"].as_str()), (Some("de"), Some(true), Some("Silver Wardens, Kessa Morn")));
+    // kept for the active world only
+    let db = rusqlite::Connection::open(&t.cfg.db_path).unwrap();
+    let rows: Vec<(i64, String)> = db.prepare("SELECT world_id, language FROM stt_world_settings").unwrap().query_map([], |r| Ok((r.get(0)?, r.get(1)?))).unwrap().flatten().collect();
+    assert_eq!(rows, vec![(1, "de".to_string())]);
+    assert_eq!(nd_gateway::mic::world_settings_pub(&db, 2).0, "", "another world has its own, empty, settings");
+    // bad input
+    let (s, _, _) = send(&t.app, "POST", "/api/stt/settings", &t.gm, Some(json!({"language": "xx-nope"})), &[]).await;
+    assert_eq!(s, 400);
+    let (s, _, _) = send(&t.app, "POST", "/api/stt/settings", &t.gm, Some(json!({"extra_terms": "x".repeat(2001)})), &[]).await;
+    assert_eq!(s, 400);
+    // a partial update keeps the rest
+    send(&t.app, "POST", "/api/stt/settings", &t.gm, Some(json!({"vocabulary": false})), &[]).await;
+    let (_, _, b) = send(&t.app, "GET", "/api/stt/settings", &t.gm, None, &[]).await;
+    let v: Value = serde_json::from_str(&b).unwrap();
+    assert_eq!((v["language"].as_str(), v["vocabulary"].as_bool()), (Some("de"), Some(false)));
+}

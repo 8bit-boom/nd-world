@@ -194,22 +194,69 @@ fn studio_message(bytes: &[u8], status: u16) -> String {
     if msg.is_empty() { format!("HTTP {status}") } else { msg.chars().take(300).collect() }
 }
 
+/// What a request to Studio may carry besides `model` and `file`. Every field is optional and sent only when set: Studio may or may not accept it
+/// (the probe in `mic.rs` finds out), and an OpenAI-style server may take a field and ignore it. `temperature` is only used by that probe.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct SttOptions {
+    pub language: Option<String>,
+    pub prompt: Option<String>,
+    pub verbose: bool,
+    pub temperature: Option<f64>,
+}
+
+/// One transcription: the text, and the timed segments when Studio answered `verbose_json` (start s, end s, text)
+#[derive(Clone, Debug, Default)]
+pub struct SttResult {
+    pub text: String,
+    pub segments: Option<Vec<(f64, f64, String)>>,
+}
+
+/// The multipart body of a transcription request (pure, tested): `model`, then each optional field that is set, then `file`
+pub fn multipart_body(boundary: &str, model: &str, filename: &str, audio: &[u8], opts: &SttOptions) -> Vec<u8> {
+    let mut body = Vec::with_capacity(audio.len() + 768);
+    let mut field = |name: &str, value: &str| body.extend_from_slice(format!("--{boundary}\r\nContent-Disposition: form-data; name=\"{name}\"\r\n\r\n{value}\r\n").as_bytes());
+    field("model", model);
+    if let Some(l) = opts.language.as_deref().filter(|l| !l.is_empty()) {
+        field("language", l);
+    }
+    if let Some(p) = opts.prompt.as_deref().filter(|p| !p.is_empty()) {
+        field("prompt", p);
+    }
+    if let Some(t) = opts.temperature {
+        field("temperature", &t.to_string());
+    }
+    if opts.verbose {
+        field("response_format", "verbose_json");
+    }
+    body.extend_from_slice(format!("--{boundary}\r\nContent-Disposition: form-data; name=\"file\"; filename=\"{}\"\r\nContent-Type: application/octet-stream\r\n\r\n",
+        filename.replace('"', "%22")).as_bytes());
+    body.extend_from_slice(audio);
+    body.extend_from_slice(format!("\r\n--{boundary}--\r\n").as_bytes());
+    body
+}
+
+/// `segments[].start/end/text` of a verbose_json answer
+fn parse_segments(o: &serde_json::Map<String, Value>) -> Option<Vec<(f64, f64, String)>> {
+    let arr = o.get("segments")?.as_array()?;
+    Some(arr.iter().filter_map(|s| Some((s.get("start")?.as_f64()?, s.get("end")?.as_f64()?, s.get("text")?.as_str()?.trim().to_string()))).collect())
+}
+
 /// `unsloth_extras.stt`: one file to /v1/audio/transcriptions (multipart), its text; Err((status, message))
 pub async fn stt_call_pub(b: &Backend, audio: Vec<u8>, filename: &str, model: &str) -> Result<String, (u16, String, bool)> {
     stt_call(b, audio, filename, model).await
 }
 
 async fn stt_call(b: &Backend, audio: Vec<u8>, filename: &str, model: &str) -> Result<String, (u16, String, bool)> {
+    stt_call_with(b, audio, filename, model, &SttOptions::default()).await.map(|r| r.text)
+}
+
+/// The same with options; Err((status, message, retryable))
+pub async fn stt_call_with(b: &Backend, audio: Vec<u8>, filename: &str, model: &str, opts: &SttOptions) -> Result<SttResult, (u16, String, bool)> {
     if audio.is_empty() {
         return Err((400, "No audio to transcribe".into(), false));
     }
     let boundary = format!("nd-{:032x}", rand::random::<u128>());
-    let mut body = Vec::with_capacity(audio.len() + 512);
-    body.extend_from_slice(format!("--{boundary}\r\nContent-Disposition: form-data; name=\"model\"\r\n\r\n{model}\r\n").as_bytes());
-    body.extend_from_slice(format!("--{boundary}\r\nContent-Disposition: form-data; name=\"file\"; filename=\"{}\"\r\nContent-Type: application/octet-stream\r\n\r\n",
-        filename.replace('"', "%22")).as_bytes());
-    body.extend_from_slice(&audio);
-    body.extend_from_slice(format!("\r\n--{boundary}--\r\n").as_bytes());
+    let body = multipart_body(&boundary, model, filename, &audio, opts);
     let req = hyper::Request::builder().method("POST").uri(format!("{}/v1/audio/transcriptions", b.base_url()))
         .header("authorization", format!("Bearer {}", b.key)).header("content-type", format!("multipart/form-data; boundary={boundary}"))
         .body(http_body_util::Full::new(bytes::Bytes::from(body))).map_err(|e| (503, e.to_string(), true))?;
@@ -220,20 +267,26 @@ async fn stt_call(b: &Backend, audio: Vec<u8>, filename: &str, model: &str) -> R
         return Err((status, studio_message(&bytes, status), false));
     }
     match serde_json::from_slice::<Value>(&bytes) {
-        Ok(Value::Object(o)) => Ok(o.get("text").and_then(|t| t.as_str()).unwrap_or("").to_string()),
+        Ok(Value::Object(o)) => Ok(SttResult { text: o.get("text").and_then(|t| t.as_str()).unwrap_or("").to_string(), segments: if opts.verbose { parse_segments(&o) } else { None } }),
         Ok(_) => Err((502, "Studio returned an unexpected transcription response".into(), false)),
         Err(_) => Err((502, "Studio returned a non-JSON transcription response".into(), false)),
     }
 }
 
 /// `_stt_send_parts`: each part in order, the texts joined by newlines
-async fn send_parts(b: &Backend, parts: &[PathBuf], opus: bool, model: &str) -> Result<String, Failure> {
+async fn send_parts(b: &Backend, parts: &[PathBuf], opus: bool, model: &str, opts: &SttOptions) -> Result<SttResult, Failure> {
     let mut texts = vec![];
+    let mut segments = None;
     for p in parts {
         let audio = tokio::fs::read(p).await.unwrap_or_default();
         let name = p.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
-        match stt_call(b, audio, &name, model).await {
-            Ok(t) => texts.push(crate::edits::py_strip_pub(&t)),
+        match stt_call_with(b, audio, &name, model, opts).await {
+            Ok(r) => {
+                if parts.len() == 1 {
+                    segments = r.segments; // timed segments only for a single piece (a split recording would need each piece's offset)
+                }
+                texts.push(crate::edits::py_strip_pub(&r.text))
+            }
             Err((status, _, _)) if opus && [400, 415, 422, 500].contains(&status) => return Err(Failure::OpusUnusable),
             Err((status, message, unreachable)) => {
                 let mut e = err(format!("Unsloth Studio STT: {message}"));
@@ -242,10 +295,10 @@ async fn send_parts(b: &Backend, parts: &[PathBuf], opus: bool, model: &str) -> 
             }
         }
     }
-    Ok(texts.into_iter().filter(|t| !t.is_empty()).collect::<Vec<_>>().join("\n"))
+    Ok(SttResult { text: texts.into_iter().filter(|t| !t.is_empty()).collect::<Vec<_>>().join("\n"), segments })
 }
 
-async fn reencoded(b: &Backend, path: &Path, duration: f64, fmt: &str, model: &str) -> Result<String, Failure> {
+async fn reencoded(b: &Backend, path: &Path, duration: f64, fmt: &str, model: &str, opts: &SttOptions) -> Result<SttResult, Failure> {
     let dir = tempfile::Builder::new().prefix("nd-stt-").tempdir().map_err(|e| Failure::Stt(err(e.to_string())))?;
     let small = transcode(path, dir.path(), fmt).await?;
     let size = std::fs::metadata(&small).map(|m| m.len()).unwrap_or(0);
@@ -258,39 +311,51 @@ async fn reencoded(b: &Backend, path: &Path, duration: f64, fmt: &str, model: &s
         _split_dir = d;
         pieces
     };
-    send_parts(b, &parts, fmt == "opus", model).await
+    send_parts(b, &parts, fmt == "opus", model, opts).await
 }
 
 /// `_transcribe_one_file`
 pub async fn one_file(b: &Backend, path: &Path, model: &str) -> Result<String, SttError> {
+    one_file_with(b, path, model, &SttOptions::default()).await.map(|r| r.text)
+}
+
+/// `_transcribe_one_file` with options (language, prompt, verbose segments)
+pub async fn one_file_with(b: &Backend, path: &Path, model: &str, opts: &SttOptions) -> Result<SttResult, SttError> {
     if !path.is_file() {
         return Err(err(format!("Audio file not found: {}", path.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default())));
     }
     let size = std::fs::metadata(path).map(|m| m.len()).unwrap_or(0);
     let dur = duration(path).await;
-    let unwrap = |r: Result<String, Failure>| match r { Ok(t) => Ok(t), Err(Failure::Stt(e)) => Err(e), Err(Failure::OpusUnusable) => Err(err("Unsloth Studio STT: the audio was refused")) };
+    let unwrap = |r: Result<SttResult, Failure>| match r { Ok(t) => Ok(t), Err(Failure::Stt(e)) => Err(e), Err(Failure::OpusUnusable) => Err(err("Unsloth Studio STT: the audio was refused")) };
     if !(size > STUDIO_MAX_BYTES || dur.is_some_and(|d| d > STUDIO_CHUNK_SECONDS * 1.5)) {
-        return unwrap(send_parts(b, &[path.to_path_buf()], false, model).await);
+        return unwrap(send_parts(b, &[path.to_path_buf()], false, model, opts).await);
     }
     let Some(d) = dur.filter(|d| *d > 0.0) else {
         return Err(err(format!("{} is {} MiB — over Unsloth Studio's 25 MiB transcription request limit — and its duration couldn't be read to split it (ffmpeg/ffprobe missing?). Convert it to MP3/OGG first.",
             path.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default(), (size + 1048575) / 1048576)));
     };
     if upload_format() == "opus" {
-        match reencoded(b, path, d, "opus", model).await {
+        match reencoded(b, path, d, "opus", model, opts).await {
             Err(Failure::OpusUnusable) => {}
             other => return unwrap(other),
         }
-        let text = unwrap(reencoded(b, path, d, "mp3", model).await)?;
+        let text = unwrap(reencoded(b, path, d, "mp3", model, opts).await)?;
         OPUS_REJECTED.store(true, Ordering::Relaxed);
         return Ok(text);
     }
-    unwrap(reencoded(b, path, d, "mp3", model).await)
+    unwrap(reencoded(b, path, d, "mp3", model, opts).await)
 }
 
 /// `transcribe_audio`: the recording's transcript (a checkpoint after each piece of a long one, resumed from `resume`)
 pub async fn transcribe(b: &Backend, path: &Path, model: &str, resume: Option<&Value>, progress: &(dyn Fn(usize, usize) + Sync),
                         checkpoint: &(dyn Fn(Value) + Sync)) -> Result<String, SttError> {
+    transcribe_with(b, path, model, resume, progress, checkpoint, &SttOptions::default()).await
+}
+
+/// `transcribe_audio` with options (the world's language and vocabulary prompt)
+pub async fn transcribe_with(b: &Backend, path: &Path, model: &str, resume: Option<&Value>, progress: &(dyn Fn(usize, usize) + Sync),
+                             checkpoint: &(dyn Fn(Value) + Sync), opts: &SttOptions) -> Result<String, SttError> {
+    let one_file = |b: &Backend, p: &Path, m: &str| { let o = opts.clone(); let (b, p, m) = (b.clone(), p.to_path_buf(), m.to_string()); async move { one_file_with(&b, &p, &m, &o).await.map(|r| r.text) } };
     let secs = chunk_seconds();
     let dur = duration(path).await;
     if !dur.is_some_and(|d| d > (15.0 * 60.0f64).max(secs * 1.5)) {
@@ -346,6 +411,25 @@ mod tests {
         assert!(!hallucination_only("We roll initiative. Thanks for watching, goblin."));
         assert!(!hallucination_only(""), "empty is empty, not a hallucination");
         assert!(!hallucination_only("Капитан Варга достал меч"));
+    }
+
+    #[test]
+    fn multipart_has_optional_fields_only_when_set() {
+        let plain = String::from_utf8_lossy(&multipart_body("B", "small", "a.wav", b"AUDIO", &SttOptions::default())).to_string();
+        assert!(plain.contains("name=\"model\"\r\n\r\nsmall"));
+        assert!(plain.contains("name=\"file\"; filename=\"a.wav\"") && plain.contains("AUDIO"));
+        for f in ["language", "prompt", "response_format", "temperature"] {
+            assert!(!plain.contains(&format!("name=\"{f}\"")), "{f} must not be sent by default");
+        }
+        let empty = SttOptions { language: Some(String::new()), prompt: Some(String::new()), ..Default::default() };
+        assert_eq!(multipart_body("B", "small", "a.wav", b"AUDIO", &empty), multipart_body("B", "small", "a.wav", b"AUDIO", &SttOptions::default()), "empty strings are not sent");
+        let full = SttOptions { language: Some("ru".into()), prompt: Some("Names: Varga".into()), verbose: true, temperature: Some(0.0) };
+        let t = String::from_utf8_lossy(&multipart_body("B", "small", "a.wav", b"AUDIO", &full)).to_string();
+        assert!(t.contains("name=\"language\"\r\n\r\nru"));
+        assert!(t.contains("name=\"prompt\"\r\n\r\nNames: Varga"));
+        assert!(t.contains("name=\"response_format\"\r\n\r\nverbose_json"));
+        assert!(t.contains("name=\"temperature\"\r\n\r\n0"));
+        assert!(t.find("name=\"model\"").unwrap() < t.find("name=\"file\"").unwrap(), "the file part comes last");
     }
 
     #[test]

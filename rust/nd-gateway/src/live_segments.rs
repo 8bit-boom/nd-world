@@ -500,6 +500,7 @@ pub(crate) fn backoff_ms(attempts: i64, base: u64) -> u64 {
 struct Row {
     id: i64,
     sid: i64,
+    wid: i64,
     audio_rel: String,
     keep_audio: bool,
     model: String,
@@ -510,12 +511,12 @@ struct Row {
 
 fn next_row(db: &Connection) -> Option<Row> {
     db.query_row(
-        "SELECT id, game_session_id, audio_rel, keep_audio, model, attempts, stats_json, meta_json FROM live_segments WHERE status = 'stored'
+        "SELECT id, game_session_id, world_id, audio_rel, keep_audio, model, attempts, stats_json, meta_json FROM live_segments WHERE status = 'stored'
          ORDER BY game_session_id, (SELECT MIN(s2.started_at_ms) FROM live_segments s2 WHERE s2.game_session_id = live_segments.game_session_id AND s2.recording_id = live_segments.recording_id), recording_id, seg_index LIMIT 1",
         [],
         |r| {
             let obj = |s: String| serde_json::from_str::<Value>(&s).ok().filter(|v| v.is_object()).unwrap_or_else(|| json!({}));
-            Ok(Row { id: r.get(0)?, sid: r.get(1)?, audio_rel: r.get(2)?, keep_audio: r.get::<_, i64>(3)? != 0, model: r.get(4)?, attempts: r.get(5)?, stats: obj(r.get(6)?), meta: obj(r.get(7)?) })
+            Ok(Row { id: r.get(0)?, sid: r.get(1)?, wid: r.get(2)?, audio_rel: r.get(3)?, keep_audio: r.get::<_, i64>(4)? != 0, model: r.get(5)?, attempts: r.get(6)?, stats: obj(r.get(7)?), meta: obj(r.get(8)?) })
         },
     )
     .optional()
@@ -579,15 +580,22 @@ async fn worker(cfg: &Arc<Config>) -> bool {
                 continue;
             }
         }
+        // the world's language (and timed segments) when Studio was probed to accept them
+        let (wid, sid0, m2) = (row.wid, row.sid, model.clone());
+        let opts = blocking_db(cfg, move |db| crate::mic::options_for(db, wid, &m2, Some(sid0))).await.unwrap_or_default();
         let result = {
             let _one_at_a_time = crate::ai::live_stt_lock().lock().await;
-            crate::stt::one_file(&backend, &path, &model).await
+            crate::stt::one_file_with(&backend, &path, &model, &opts).await
         };
         let (sid, keep, attempts, rel) = (row.sid, row.keep_audio, row.attempts, row.audio_rel.clone());
         match result {
-            Ok(t) => {
-                let text = crate::edits::py_strip_pub(&crate::stt::collapse_repeats(&t));
-                let (text, meta) = judge_text(text, &row.stats, row.meta.clone());
+            Ok(r) => {
+                let text = crate::edits::py_strip_pub(&crate::stt::collapse_repeats(&r.text));
+                let (text, mut meta) = judge_text(text, &row.stats, row.meta.clone());
+                // timed pieces (for click-to-seek, MIC-22): [[start s, end s, text], ...]
+                if let Some(segs) = &r.segments {
+                    meta["words"] = json!(segs.iter().map(|(a, b, t)| json!([a, b, t])).collect::<Vec<_>>());
+                }
                 if !keep {
                     let _ = std::fs::remove_file(&path);
                 }

@@ -64,6 +64,7 @@ fn run_schema(db: &rusqlite::Connection) -> Option<()> {
     ensure_session_room(db).ok()?;
     crate::campaign_summary::ensure_tables(db);
     ensure_live_segments(db);
+    crate::mic::ensure_stt_settings(db);
     crate::entity_history::ensure_table(db);
     ensure_world_workbench(db).ok()?;
     ensure_cartographer_links(db).ok()?;

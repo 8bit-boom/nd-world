@@ -3,6 +3,9 @@
 //!
 //! Routes:
 //! * `POST /api/stt/transcribe`: multipart `file` (+ optional `language`, `prompt`, ignored until the Studio probe says Studio takes them) -> `{text, model, seconds}`.
+//! * `POST /api/stt/capabilities/probe` (GM): five short test calls to Studio; which optional form fields it ACCEPTS (not whether it uses them)
+//! * `GET /api/stt/capabilities` (GM): what the last probe found for the current model
+//! * `GET|POST /api/stt/settings` (GM): the active world's language, vocabulary switch and extra terms
 //! * `POST /api/stt/transcribe-upload`: JSON `{"url": "/uploads/ai_attachments/<name>"}`, a file the attachment upload already stored -> the same answer.
 //!
 //! Access (both): the GM, or a member of the active world whose world opted into `players_can_ask_ai` or `players_can_use_ai_chat`
@@ -14,6 +17,7 @@ use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use crate::ai::Backend;
+use crate::stt::SttOptions;
 use crate::ai_more::detail;
 use crate::config::Config;
 
@@ -24,6 +28,10 @@ const LONG_CLIP_HINT: &str = " For recordings longer than about a minute, use th
 enum Route {
     Transcribe,
     TranscribeUpload,
+    Probe,
+    CapsGet,
+    SettingsGet,
+    SettingsSet,
     /// `GET /api/sessions/<id>/live-transcript/check`
     Check(i64),
 }
@@ -32,6 +40,10 @@ fn parse(method: &Method, path: &str) -> Option<Route> {
     match (method.as_str(), path) {
         ("POST", "/api/stt/transcribe") => Some(Route::Transcribe),
         ("POST", "/api/stt/transcribe-upload") => Some(Route::TranscribeUpload),
+        ("POST", "/api/stt/capabilities/probe") => Some(Route::Probe),
+        ("GET", "/api/stt/capabilities") => Some(Route::CapsGet),
+        ("GET", "/api/stt/settings") => Some(Route::SettingsGet),
+        ("POST", "/api/stt/settings") => Some(Route::SettingsSet),
         ("GET", p) => {
             let id = p.strip_prefix("/api/sessions/")?.strip_suffix("/live-transcript/check")?;
             (!id.is_empty() && id.len() <= 15 && id.bytes().all(|b| b.is_ascii_digit())).then(|| id.parse().ok()).flatten().map(Route::Check)
@@ -47,7 +59,9 @@ pub fn handles(method: &Method, path: &str) -> bool {
 /// What the blocking front half decided: an answer, or a clip to transcribe
 enum Plan {
     Answer(Response<Body>),
-    Go { b: Backend, path: std::path::PathBuf, model: String, remove: bool },
+    Go { b: Backend, path: std::path::PathBuf, model: String, remove: bool, opts: SttOptions },
+    /// the Studio capability probe (GM): the world it was asked in
+    ProbeCaps { b: Backend, model: String },
     /// the live recording's pre-flight: one second of tone to Studio's transcription
     Probe { b: Backend, model: String },
 }
@@ -67,13 +81,14 @@ pub async fn serve(cfg: Arc<Config>, req: Request<Body>) -> Option<Response<Body
     let c2 = cfg.clone();
     let (uri, headers) = (parts.uri.clone(), parts.headers.clone());
     let plan = tokio::task::spawn_blocking(move || plan(&c2, &route, &uri, &headers, &bytes)).await.ok()?;
-    let (b, path, model, remove) = match plan {
+    let (b, path, model, remove, opts) = match plan {
         Plan::Answer(r) => return Some(r),
         Plan::Probe { b, model } => return Some(probe(&b, &model).await),
-        Plan::Go { b, path, model, remove } => (b, path, model, remove),
+        Plan::ProbeCaps { b, model } => return Some(probe_caps(&cfg, &b, &model).await),
+        Plan::Go { b, path, model, remove, opts } => (b, path, model, remove, opts),
     };
     let seconds = crate::stt::duration(&path).await;
-    let result = crate::stt::one_file(&b, &path, &model).await;
+    let result = crate::stt::one_file_with(&b, &path, &model, &opts).await.map(|r| r.text);
     if remove {
         let _ = std::fs::remove_file(&path);
     }
@@ -106,17 +121,18 @@ fn answer(v: &Value) -> Response<Body> {
 }
 
 /// The ask-AI rule: a GM always; a member only when the active world opted in. Err = the refusal to send.
-fn gate(db: &rusqlite::Connection, cfg: &Config, uri: &axum::http::Uri, headers: &axum::http::HeaderMap) -> Result<(), Response<Body>> {
+fn gate(db: &rusqlite::Connection, cfg: &Config, uri: &axum::http::Uri, headers: &axum::http::HeaderMap) -> Result<i64, Response<Body>> {
     let now = SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
     let Some(p) = crate::layout::build(db, cfg, "POST", uri, headers, now).filter(|p| p.user_id > 0) else {
         return Err(detail(StatusCode::UNAUTHORIZED, "Authentication required"));
     };
+    let wid = p.world.as_ref().and_then(|w| w.get("id")).and_then(|v| v.as_i64()).unwrap_or(0);
     if p.is_gm {
-        return Ok(());
+        return Ok(wid);
     }
     let flag = |k: &str| p.world.as_ref().and_then(|w| w.get(k)).and_then(|v| v.as_i64()).unwrap_or(0) != 0;
     if flag("players_can_ask_ai") || flag("players_can_use_ai_chat") {
-        return Ok(());
+        return Ok(wid);
     }
     Err(detail(StatusCode::FORBIDDEN, "Speech-to-text is not available to you in this world."))
 }
@@ -126,9 +142,13 @@ fn plan(cfg: &Config, route: &Route, uri: &axum::http::Uri, headers: &axum::http
     if let Route::Check(sid) = route {
         return check_plan(&db, cfg, *sid, uri, headers);
     }
-    if let Err(r) = gate(&db, cfg, uri, headers) {
-        return Plan::Answer(r);
+    if matches!(route, Route::Probe | Route::CapsGet | Route::SettingsGet | Route::SettingsSet) {
+        return gm_plan(&db, cfg, route, uri, headers, body);
     }
+    let wid = match gate(&db, cfg, uri, headers) {
+        Ok(w) => w,
+        Err(r) => return Plan::Answer(r),
+    };
     let Some(b) = crate::ai::backend(&db) else {
         return Plan::Answer(detail(StatusCode::BAD_REQUEST, "Unsloth Studio STT: no Studio API key is set (Settings \u{2192} System)."));
     };
@@ -155,9 +175,9 @@ fn plan(cfg: &Config, route: &Route, uri: &axum::http::Uri, headers: &axum::http
             if std::fs::write(&path, &file.data).is_err() {
                 return Plan::Answer(detail(StatusCode::INTERNAL_SERVER_ERROR, "Could not write the clip to a temporary file"));
             }
-            Plan::Go { b, path, model, remove: true }
+            Plan::Go { b, path, model, remove: true, opts: options_for(&db, wid, &crate::stt::stt_model(cfg), None) }
         }
-        Route::Check(_) => unreachable!("handled above"),
+        Route::Check(_) | Route::Probe | Route::CapsGet | Route::SettingsGet | Route::SettingsSet => unreachable!("handled above"),
         Route::TranscribeUpload => {
             let url = serde_json::from_slice::<Value>(body).ok().and_then(|v| v.get("url").and_then(|u| u.as_str()).map(str::to_string)).unwrap_or_default();
             let Some(name) = url.strip_prefix(UPLOAD_PREFIX) else {
@@ -175,7 +195,7 @@ fn plan(cfg: &Config, route: &Route, uri: &axum::http::Uri, headers: &axum::http
             if !path.is_file() {
                 return Plan::Answer(detail(StatusCode::NOT_FOUND, "No such uploaded file"));
             }
-            Plan::Go { b, path, model, remove: false }
+            Plan::Go { b, path, model: model.clone(), remove: false, opts: options_for(&db, wid, &model, None) }
         }
     }
 }
@@ -201,4 +221,150 @@ fn check_plan(db: &rusqlite::Connection, cfg: &Config, sid: i64, uri: &axum::htt
             "message": "Speech-to-text runs on Unsloth Studio, but no Studio API key is set (Settings \u{2192} System)."}))),
         Some(b) => Plan::Probe { b, model },
     }
+}
+
+// ── Studio capabilities and the per-world speech-to-text settings (GM only) ──────────────────────────────────────────────────────────────────────
+
+/// `stt_world_settings` (idempotent; also made at start-up)
+pub(crate) fn ensure_stt_settings(db: &rusqlite::Connection) -> bool {
+    db.execute_batch(
+        "CREATE TABLE IF NOT EXISTS stt_world_settings (
+            world_id INTEGER PRIMARY KEY,
+            language TEXT NOT NULL DEFAULT '',
+            vocabulary INTEGER NOT NULL DEFAULT 0,
+            extra_terms TEXT NOT NULL DEFAULT '',
+            updated_at INTEGER NOT NULL DEFAULT 0)",
+    )
+    .is_ok()
+}
+
+fn now_secs() -> i64 {
+    SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs() as i64).unwrap_or(0)
+}
+
+/// (language code or "", vocabulary on, extra terms) for a world
+pub(crate) fn world_settings(db: &rusqlite::Connection, wid: i64) -> (String, bool, String) {
+    ensure_stt_settings(db);
+    db.query_row("SELECT language, vocabulary, extra_terms FROM stt_world_settings WHERE world_id = ?1", [wid], |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)? != 0, r.get::<_, String>(2)?)))
+        .unwrap_or_default()
+}
+
+/// The same, for the integration tests
+pub fn world_settings_pub(db: &rusqlite::Connection, wid: i64) -> (String, bool, String) {
+    world_settings(db, wid)
+}
+
+/// What the last probe stored for this model, or None
+pub(crate) fn caps_for(db: &rusqlite::Connection, model: &str) -> Option<Value> {
+    let raw: String = db.query_row("SELECT value FROM nd_prefs WHERE key = ?1", [format!("stt_caps:{model}")], |r| r.get(0)).ok()?;
+    serde_json::from_str(&raw).ok().filter(|v: &Value| v.is_object())
+}
+
+/// The picker's code as Whisper-style servers know it ("zh-TW" has no code of its own: Chinese)
+fn whisper_code(code: &str) -> String {
+    if code == "zh-TW" { "zh".into() } else { code.to_string() }
+}
+
+/// The options a transcription of this world's audio carries: the language only when it is set AND the probe showed Studio accepts it, timed segments only when
+/// the probe showed they are supported. `session_id` is for the vocabulary hint (only when that switch is on and Studio accepts a prompt).
+pub(crate) fn options_for(db: &rusqlite::Connection, wid: i64, model: &str, session_id: Option<i64>) -> SttOptions {
+    let _ = session_id;
+    let (language, _vocab_on, _extra) = world_settings(db, wid);
+    let caps = caps_for(db, model);
+    let accepted = |k: &str| caps.as_ref().and_then(|c| c.get("accepted")).and_then(|a| a.get(k)).and_then(|v| v.as_bool()).unwrap_or(false);
+    SttOptions {
+        language: (!language.is_empty() && accepted("language")).then(|| whisper_code(&language)),
+        prompt: None,
+        verbose: caps.as_ref().and_then(|c| c.get("verbose")).and_then(|v| v.as_bool()).unwrap_or(false),
+        temperature: None,
+    }
+}
+
+fn gm_plan(db: &rusqlite::Connection, cfg: &Config, route: &Route, uri: &axum::http::Uri, headers: &axum::http::HeaderMap, body: &[u8]) -> Plan {
+    let method = if matches!(route, Route::Probe | Route::SettingsSet) { "POST" } else { "GET" };
+    let Some(p) = crate::layout::build(db, cfg, method, uri, headers, now_secs() as u64).filter(|p| p.user_id > 0) else {
+        return Plan::Answer(detail(StatusCode::UNAUTHORIZED, "Authentication required"));
+    };
+    if !p.is_gm {
+        return Plan::Answer(detail(StatusCode::FORBIDDEN, "Only the GM can change speech-to-text settings."));
+    }
+    let Some(wid) = p.world.as_ref().and_then(|w| w.get("id")).and_then(|v| v.as_i64()) else {
+        return Plan::Answer(detail(StatusCode::BAD_REQUEST, "No active world"));
+    };
+    let model = crate::stt::stt_model(cfg);
+    match route {
+        Route::Probe => match crate::ai::backend(db) {
+            None => Plan::Answer(detail(StatusCode::BAD_REQUEST, "Unsloth Studio STT: no Studio API key is set (Settings \u{2192} System).")),
+            Some(b) => Plan::ProbeCaps { b, model },
+        },
+        Route::CapsGet => Plan::Answer(answer(&caps_for(db, &model).unwrap_or_else(|| json!({"probed": false})))),
+        Route::SettingsGet => {
+            let (language, vocabulary, extra_terms) = world_settings(db, wid);
+            Plan::Answer(answer(&json!({"language": language, "vocabulary": vocabulary, "extra_terms": extra_terms})))
+        }
+        Route::SettingsSet => {
+            let Ok(Value::Object(o)) = serde_json::from_slice::<Value>(body) else { return Plan::Answer(detail(StatusCode::BAD_REQUEST, "Send a JSON object")) };
+            let (mut language, mut vocabulary, mut extra) = world_settings(db, wid);
+            if let Some(l) = o.get("language") {
+                let l = l.as_str().unwrap_or("").trim().to_string();
+                if !l.is_empty() && crate::i18n::language_name(&l).is_none() {
+                    return Plan::Answer(detail(StatusCode::BAD_REQUEST, "Unknown language"));
+                }
+                language = l;
+            }
+            if let Some(v) = o.get("vocabulary") {
+                vocabulary = v.as_bool().unwrap_or(false);
+            }
+            if let Some(t) = o.get("extra_terms") {
+                let t = t.as_str().unwrap_or("");
+                if t.chars().count() > 2000 {
+                    return Plan::Answer(detail(StatusCode::BAD_REQUEST, "Extra terms: at most 2000 characters"));
+                }
+                extra = t.to_string();
+            }
+            ensure_stt_settings(db);
+            let ok = db.execute(
+                "INSERT INTO stt_world_settings (world_id, language, vocabulary, extra_terms, updated_at) VALUES (?1, ?2, ?3, ?4, ?5)
+                 ON CONFLICT(world_id) DO UPDATE SET language = excluded.language, vocabulary = excluded.vocabulary, extra_terms = excluded.extra_terms, updated_at = excluded.updated_at",
+                rusqlite::params![wid, language, vocabulary as i64, extra, now_secs()],
+            ).is_ok();
+            if !ok {
+                return Plan::Answer(detail(StatusCode::INTERNAL_SERVER_ERROR, "Could not save the settings"));
+            }
+            Plan::Answer(answer(&json!({"language": language, "vocabulary": vocabulary, "extra_terms": extra})))
+        }
+        _ => unreachable!("only the GM routes come here"),
+    }
+}
+
+/// Five short test calls (a second of tone): the baseline, then one optional field each. A field counts as ACCEPTED when its call answers 2xx;
+/// `verbose_json` counts as supported only when the answer carries a `segments` array. Whether Studio actually USES a field is not something a tone can show.
+async fn probe_caps(cfg: &Arc<Config>, b: &Backend, model: &str) -> Response<Body> {
+    use std::time::Duration;
+    let wav = crate::studio::tone_wav();
+    let call = |opts: SttOptions, secs: u64| {
+        let (b, wav, model) = (b.clone(), wav.clone(), model.to_string());
+        async move { tokio::time::timeout(Duration::from_secs(secs), crate::stt::stt_call_with(&b, wav, "nd-probe.wav", &model, &opts)).await }
+    };
+    // the first call may have to wait for Studio to load the speech model
+    match call(SttOptions::default(), 120).await {
+        Ok(Ok(_)) => {}
+        Ok(Err((_, msg, _))) => return answer(&json!({"ok": false, "model": model, "message": msg})),
+        Err(_) => return answer(&json!({"ok": false, "model": model, "message": "Studio did not answer within 120 s; it may still be loading the speech model."})),
+    }
+    let accepted = |r: Result<Result<crate::stt::SttResult, (u16, String, bool)>, tokio::time::error::Elapsed>| matches!(r, Ok(Ok(_)));
+    let verbose = matches!(call(SttOptions { verbose: true, ..Default::default() }, 40).await, Ok(Ok(r)) if r.segments.is_some());
+    let language = accepted(call(SttOptions { language: Some("en".into()), ..Default::default() }, 40).await);
+    let prompt = accepted(call(SttOptions { prompt: Some("Test".into()), ..Default::default() }, 40).await);
+    let temperature = accepted(call(SttOptions { temperature: Some(0.0), ..Default::default() }, 40).await);
+    let caps = json!({"model": model, "accepted": {"language": language, "prompt": prompt, "temperature": temperature}, "verbose": verbose, "probed_at": now_secs(),
+        "note": "accepted means Studio did not refuse the field; whether it uses it is not verified"});
+    let (c, key, val) = (cfg.clone(), format!("stt_caps:{model}"), caps.to_string());
+    let _ = tokio::task::spawn_blocking(move || {
+        if let Some(db) = crate::writes::open(&c) {
+            let _ = db.execute("INSERT INTO nd_prefs (key, value) VALUES (?1, ?2) ON CONFLICT(key) DO UPDATE SET value = excluded.value", [key, val]);
+        }
+    })
+    .await;
+    answer(&json!({"ok": true, "caps": caps}))
 }

@@ -1463,14 +1463,24 @@ pub(super) async fn run_audio_job(id: i64) {
     if transcript.as_deref().unwrap_or("").is_empty() || in_transcribe {
         write(vec![("status", Sql::Text("transcribing".into())), ("run_started_at", Sql::Text(crate::orm::now_stamp())), ("finished_at", Sql::Null)]);
         let c = cfg.clone();
-        let b = tokio::task::spawn_blocking(move || crate::writes::open(&c).and_then(|db| backend(&db))).await.ok().flatten();
+        // the backend, and the language/vocabulary options of the job's world (sent only where the Studio probe showed they are accepted)
+        let model = crate::stt::stt_model(&cfg);
+        let m2 = model.clone();
+        let got = tokio::task::spawn_blocking(move || crate::writes::open(&c).and_then(|db| {
+            let b = backend(&db)?;
+            let wid: i64 = db.query_row("SELECT COALESCE(world_id, 0) FROM audio_jobs WHERE id = ?1", [id], |r| r.get(0)).unwrap_or(0);
+            let mut opts = crate::mic::options_for(&db, wid, &m2, None);
+            opts.verbose = false;
+            Some((b, opts))
+        })).await.ok().flatten();
+        let b = got.as_ref().map(|g| g.0.clone());
+        let stt_opts = got.map(|g| g.1).unwrap_or_default();
         let Some(b) = b else {
             write(vec![("status", Sql::Text("error".into())), ("error", Sql::Text("STT backend is set to Unsloth but no UNSLOTH_API_KEY is configured (Settings → System).".into())),
                 ("finished_at", Sql::Text(crate::orm::now_stamp())), ("checkpoint_json", Sql::Text(String::new()))]);
             remove_audio();
             return;
         };
-        let model = crate::stt::stt_model(&cfg);
         let path = audio.clone().unwrap_or_default();
         let progress = |cur: usize, total: usize| write(vec![("chunk_current", Sql::Integer(cur as i64)), ("chunk_total", Sql::Integer(total as i64))]);
         let save = |state: Value| {
@@ -1478,7 +1488,7 @@ pub(super) async fn run_audio_job(id: i64) {
             write(vec![("checkpoint_json", Sql::Text(nd_render::py_dumps(&state))), ("transcript", Sql::Text(text))]);
         };
         let resume = checkpoint.as_ref().filter(|_| in_transcribe);
-        match crate::stt::transcribe(&b, &path, &model, resume, &progress, &save).await {
+        match crate::stt::transcribe_with(&b, &path, &model, resume, &progress, &save, &stt_opts).await {
             Err(e) => {
                 let mut f = vec![("status", Sql::Text("error".into())), ("error", Sql::Text(e.message)), ("finished_at", Sql::Text(crate::orm::now_stamp())),
                     ("checkpoint_json", Sql::Text(String::new()))];

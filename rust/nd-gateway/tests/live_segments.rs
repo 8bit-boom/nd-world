@@ -50,6 +50,9 @@ async fn studio() -> Mock {
                 return j(409, json!({"error": {"message": "STT model 'small' is not downloaded"}}));
             }
             let idx = body.split("filename=\"").nth(1).and_then(|s| s.split('"').next()).and_then(|f| f.split('.').next()).and_then(|n| n.trim_start_matches('0').parse::<i64>().ok().or(Some(0))).unwrap_or(-1);
+            if body.contains("verbose_json") {
+                return j(200, json!({"text": "seg timed", "segments": [{"start": 0.0, "end": 2.5, "text": " seg timed"}]}));
+            }
             if let Some(t) = m.text.lock().unwrap().clone() {
                 return j(200, json!({"text": t}));
             }
@@ -333,4 +336,18 @@ async fn a_hallucination_on_quiet_audio_is_removed_but_kept_in_meta() {
     let v = settle(&t, 10).await;
     assert_eq!(v["transcript"], "Thanks for watching!", "{v}");
     assert_eq!(meta(&t, 1)["flags"], json!(["hallucination_suspect"]));
+}
+
+#[tokio::test]
+async fn timed_pieces_are_kept_in_meta_when_studio_supports_them() {
+    let (t, _m) = rig("ls13.db").await;
+    {
+        let db = rusqlite::Connection::open(&t.cfg.db_path).unwrap();
+        let caps = json!({"model": "small", "accepted": {"language": true, "prompt": false, "temperature": true}, "verbose": true, "probed_at": 1}).to_string();
+        db.execute("INSERT INTO nd_prefs (key, value) VALUES ('stt_caps:small', ?1)", [caps]).unwrap();
+    }
+    assert_eq!(upload(&t, &t.gm, SID, 0, "1", "{}", bytes()).await.0, 200);
+    let v = settle(&t, 10).await;
+    assert_eq!(v["transcript"], "seg timed", "{v}");
+    assert_eq!(meta(&t, 0)["words"], json!([[0.0, 2.5, "seg timed"]]));
 }
