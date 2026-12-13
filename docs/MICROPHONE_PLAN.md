@@ -679,7 +679,7 @@ worker) share the lock. Schema changes are additive. To roll back, revert; the t
 **Depends on:** MIC-01, MIC-10 (the module layout and the async route wiring it established).
 
 ### MIC-13 The live recorder uploads to the store; "safe on the server, you can close this tab"; server-side failed-segment recovery (M)
-Status: TODO
+Status: DONE b0a87ada
 
 **Problem/evidence:** B13. The client still waits for Studio per upload.
 
