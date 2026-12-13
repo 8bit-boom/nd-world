@@ -100,6 +100,25 @@ struct Req {
     sampling: Map<String, Value>,
     /// the values that will really be used, as the meta line shows them ("t1.0 p1.0 k0")
     sampling_line: String,
+    /// the project's question setting (`never`, `when_needed`, `creation`), the ask rounds this task may still use, and whether the GM ticked "Ask me first"
+    ask_mode: String,
+    asks_left: i64,
+    ask_first: bool,
+    /// the model may offer `::: variant` sections in one answer
+    inline_variants: bool,
+}
+
+/// The ask rounds a task has used: the asking answers since the last user message that is not itself an answer to a question
+fn asks_used(msgs: &[Value]) -> i64 {
+    let mut n = 0;
+    for m in msgs.iter().rev() {
+        match m.get("role").and_then(Value::as_str) {
+            Some("user") if m.get("answers").is_none() && m.get("ask_id").is_none() => break,
+            Some("assistant") if m.get("ask").is_some() && m.get("state").and_then(Value::as_str) != Some("superseded") => n += 1,
+            _ => {}
+        }
+    }
+    n
 }
 
 // ── small ports of the page's own helpers (workbench-budget.js, workbench-chat.js) ─────────────────────────────────
@@ -478,6 +497,8 @@ async fn turn_body(cfg: &Config, db: &Db, wid: i64, pid: i64, req: &Req, p: &mut
     let mut system = build(&cites);
     // the model may ask for files and calculations with fenced blocks the server runs when the answer is finished (tools.rs)
     system.push_str(super::tools::CHAT_TEXT);
+    // whether the model may stop and ask the GM questions (the project's setting, the rounds left, "Ask me first"), and whether it may offer inline variants
+    system.push_str(&super::ask::prompt_text(&req.ask_mode, req.asks_left, req.ask_first, req.inline_variants));
     // extract passes stay low-temperature unless the user set a temperature themselves
     let mut low_sampling = req.sampling.clone();
     low_sampling.entry("temperature").or_insert(json!(0.2));
@@ -645,6 +666,7 @@ pub(super) fn start(cfg: &Config, db: &Connection, wid: i64, pid: i64, input: &M
     if let Some(v) = &prior_sampling {
         if let Err(e) = super::settings::validate(v) { return detail(StatusCode::UNPROCESSABLE_ENTITY, &e); }
     }
+    let ask_cfg = super::settings::project_ask(db, wid, pid);
     let script_followup = input.get("script_followup").and_then(Value::as_bool).unwrap_or_else(|| super::settings::project_followup(db, wid, pid));
     let _ = db.execute_batch("BEGIN IMMEDIATE");
     let made = (|| -> Result<(i64, i64, Req), (StatusCode, &'static str)> {
@@ -700,6 +722,7 @@ pub(super) fn start(cfg: &Config, db: &Connection, wid: i64, pid: i64, input: &M
         db.execute("INSERT INTO ai_chat_turns (world_id, project_id, chat_id, client_key, status, phase, note, think, created_at, updated_at, sampling_json) VALUES (?1,?2,?3,?4,'running','sources','Looking through the sources…',?5,?6,?6,?7)", params![wid, pid, chat_id.unwrap_or(0), key, level, now, sampling_json]).map_err(|_| (StatusCode::INTERNAL_SERVER_ERROR, "Could not start the turn"))?;
         let tid = db.last_insert_rowid();
         let history = msgs.clone();
+        let asks_left = (ask_cfg.max_asks - asks_used(&history)).max(0);
         msgs.push(json!({"role": "assistant", "content": "", "citations": [], "think": level, "turn": tid, "state": "running"}));
         if nd_render::py_dumps_compact(&Value::Array(msgs.clone())).len() > CHAT_MAX {
             return Err((StatusCode::PAYLOAD_TOO_LARGE, "This chat is too long to continue; start a new one"));
@@ -716,7 +739,8 @@ pub(super) fn start(cfg: &Config, db: &Connection, wid: i64, pid: i64, input: &M
             }
         };
         let _ = db.execute("UPDATE ai_chat_turns SET chat_id=?1 WHERE id=?2", params![cid, tid]);
-        let req = Req { messages: history, question: text.clone(), level: level.clone(), tier, native: flag("native") || crate::ai::backend(db).is_some_and(|b| crate::model_profile::active(&b.per_model, &b.model).is_some_and(|p| p.native_reasoning())), extra_passes: flag("extra_passes"), preserve: flag("preserve"), deep: flag("deep"), window, template, add_files: flag("add_files_to_sources") || flag("add_to_project"), script_followup, sampling, sampling_line };
+        let req = Req { messages: history, question: text.clone(), level: level.clone(), tier, native: flag("native") || crate::ai::backend(db).is_some_and(|b| crate::model_profile::active(&b.per_model, &b.model).is_some_and(|p| p.native_reasoning())), extra_passes: flag("extra_passes"), preserve: flag("preserve"), deep: flag("deep"), window, template, add_files: flag("add_files_to_sources") || flag("add_to_project"), script_followup, sampling, sampling_line,
+            ask_mode: ask_cfg.mode.clone(), asks_left, ask_first: flag("ask_first"), inline_variants: ask_cfg.inline };
         Ok((tid, cid, req))
     })();
     match made {

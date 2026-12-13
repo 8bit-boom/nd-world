@@ -66,6 +66,57 @@ pub(crate) fn project_followup(db: &Connection, wid: i64, pid: i64) -> bool {
     load_raw(db, wid, pid).get("script_followup").and_then(Value::as_bool).unwrap_or(true)
 }
 
+/// OWNER DECISION OD-1/OD-9/OD-12: these are the shipped defaults of the question and variant settings (the plan's recommended values); each project can change them.
+pub(crate) const DEFAULT_ASK_MODE: &str = "when_needed";
+pub(crate) const DEFAULT_MAX_ASKS: i64 = 2;
+pub(crate) const DEFAULT_VARIANTS: i64 = 1;
+pub(crate) const DEFAULT_INLINE_VARIANTS: bool = true;
+
+/// How the model may ask questions and offer variants in this project's chats
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct AskCfg {
+    /// `never`, `when_needed` or `creation`
+    pub mode: String,
+    /// ask rounds allowed per task (0-3)
+    pub max_asks: i64,
+    /// variants written per answer (1-4)
+    pub variants: i64,
+    /// the model may offer `::: variant` sections in one answer
+    pub inline: bool,
+}
+
+pub(crate) fn project_ask(db: &Connection, wid: i64, pid: i64) -> AskCfg {
+    let raw = load_raw(db, wid, pid);
+    let mode = raw.get("ask_mode").and_then(Value::as_str).filter(|m| ["never", "when_needed", "creation"].contains(m)).unwrap_or(DEFAULT_ASK_MODE).to_string();
+    let num = |k: &str, lo: i64, hi: i64, d: i64| raw.get(k).and_then(Value::as_i64).filter(|n| (lo..=hi).contains(n)).unwrap_or(d);
+    AskCfg { mode, max_asks: num("max_asks", 0, 3, DEFAULT_MAX_ASKS), variants: num("variants", 1, 4, DEFAULT_VARIANTS), inline: raw.get("inline_variants").and_then(Value::as_bool).unwrap_or(DEFAULT_INLINE_VARIANTS) }
+}
+
+/// Check and store the ask and variant keys of a settings POST into `saved`
+fn save_ask_keys(saved: &mut Value, input: &Map<String, Value>) -> Result<(), String> {
+    if let Some(v) = input.get("ask_mode") {
+        match v.as_str() {
+            Some(m) if ["never", "when_needed", "creation"].contains(&m) => saved["ask_mode"] = json!(m),
+            _ => return Err("ask_mode must be never, when_needed or creation".into()),
+        }
+    }
+    for (k, lo, hi) in [("max_asks", 0, 3), ("variants", 1, 4)] {
+        if let Some(v) = input.get(k) {
+            match v.as_i64().filter(|n| (lo..=hi).contains(n)) {
+                Some(n) => saved[k] = json!(n),
+                None => return Err(format!("{k} must be a whole number from {lo} to {hi}")),
+            }
+        }
+    }
+    if let Some(v) = input.get("inline_variants") {
+        match v.as_bool() {
+            Some(f) => saved["inline_variants"] = json!(f),
+            None => return Err("inline_variants must be true or false".into()),
+        }
+    }
+    Ok(())
+}
+
 /// What a request explicitly asks for: its one-off `sampling` over the project's. A one-off that is not valid is ignored here (the route rejects it first).
 pub(crate) fn explicit(db: &Connection, wid: i64, pid: i64, input: &Map<String, Value>) -> Map<String, Value> {
     let mut m = project_sampling(db, wid, pid);
@@ -178,6 +229,9 @@ pub(super) fn serve(db: &Connection, wid: i64, pid: i64, post: bool, query_think
                 None => return detail(StatusCode::UNPROCESSABLE_ENTITY, "script_followup must be true or false"),
             }
         }
+        if let Err(e) = save_ask_keys(&mut saved, input) {
+            return detail(StatusCode::UNPROCESSABLE_ENTITY, &e);
+        }
         let text = nd_render::py_dumps_compact(&saved);
         if db.execute("UPDATE ai_projects SET wb_settings_json=?1 WHERE id=?2 AND world_id=?3", params![text, pid, wid]).is_err() {
             return detail(StatusCode::INTERNAL_SERVER_ERROR, "Could not save the settings");
@@ -185,12 +239,13 @@ pub(super) fn serve(db: &Connection, wid: i64, pid: i64, post: bool, query_think
     }
     let think = if post { input.get("think").and_then(Value::as_bool).unwrap_or(false) } else { query_think };
     let project = project_sampling(db, wid, pid);
+    let ask = project_ask(db, wid, pid);
     let eff = b.as_ref().map(|b| effective(b, &model, think, &Map::new(), &project)).unwrap_or_default();
     let prof = b.as_ref().and_then(|b| crate::model_profile::for_model(&b.model));
     let off = b.as_ref().is_some_and(|b| crate::model_profile::is_off(&b.per_model, &b.model));
     reply(StatusCode::OK, &json!({
         "ok": true, "model": model,
-        "settings": {"sampling": project, "script_followup": project_followup(db, wid, pid)},
+        "settings": {"sampling": project, "script_followup": project_followup(db, wid, pid), "ask_mode": ask.mode, "max_asks": ask.max_asks, "variants": ask.variants, "inline_variants": ask.inline},
         "effective": eff, "line": line(&eff), "notices": b.as_ref().map(|b| notices(b, &model, think, &Map::new(), &project)).unwrap_or_default(),
         "profile": prof.map(|p| json!({"id": p.id, "name": p.name, "off": off})),
         "recommended": prof.map(|p| Value::Object(p.sampling(think).to_options())),
@@ -213,6 +268,17 @@ mod tests {
             let e = validate(&bad).unwrap_err();
             assert!(e.contains(word), "{bad}: {e}");
         }
+    }
+
+    #[test]
+    fn ask_keys_are_checked_and_defaults_are_the_recommended_ones() {
+        let mut saved = json!({});
+        assert!(save_ask_keys(&mut saved, json!({"ask_mode": "creation", "max_asks": 3, "variants": 4, "inline_variants": false}).as_object().unwrap()).is_ok());
+        assert_eq!(saved, json!({"ask_mode": "creation", "max_asks": 3, "variants": 4, "inline_variants": false}));
+        for bad in [json!({"ask_mode": "always"}), json!({"max_asks": 9}), json!({"max_asks": "2"}), json!({"variants": 0}), json!({"inline_variants": "yes"})] {
+            assert!(save_ask_keys(&mut json!({}), bad.as_object().unwrap()).is_err(), "{bad}");
+        }
+        assert_eq!((DEFAULT_ASK_MODE, DEFAULT_MAX_ASKS, DEFAULT_VARIANTS, DEFAULT_INLINE_VARIANTS), ("when_needed", 2, 1, true));
     }
 
     #[test]
