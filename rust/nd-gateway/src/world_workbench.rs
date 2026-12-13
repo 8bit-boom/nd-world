@@ -18,6 +18,7 @@ use crate::direct_interactions as di;
 use crate::writes;
 
 mod agent;
+pub(crate) mod ask;
 mod docs;
 mod chart;
 mod files;
