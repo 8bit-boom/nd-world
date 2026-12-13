@@ -873,13 +873,13 @@ impl Db {
     }
 }
 
-enum Ev {
+pub(crate) enum Ev {
     Token(String),
     Error(String),
     Other,
 }
 
-fn parse_event(line: &str) -> Ev {
+pub(crate) fn parse_event(line: &str) -> Ev {
     let Some(rest) = line.trim_start().strip_prefix("data: ") else { return Ev::Other };
     let Ok(v) = serde_json::from_str::<Value>(rest.trim()) else { return Ev::Other };
     if let Some(e) = v.get("error").and_then(Value::as_str) {
@@ -928,7 +928,7 @@ async fn ask(cfg: &Config, db: &Db, system: &str, user: &str, out_tokens: i64, k
 }
 
 /// A whole answer wrapped in one ```markdown fence is the answer without it
-fn unfence(t: &str) -> String {
+pub(crate) fn unfence(t: &str) -> String {
     let t = t.trim();
     if let Some(rest) = t.strip_prefix("```") {
         if let Some(nl) = rest.find('\n') {
