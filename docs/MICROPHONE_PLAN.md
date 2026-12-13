@@ -1123,7 +1123,7 @@ Status: TODO
 **Depends on:** MIC-05, MIC-07, MIC-20, MIC-21 (only the parts that exist; skip missing ones).
 
 ### MIC-27 Docs and status (S), at the end of every pass
-Status: TODO
+Status: DONE b6e169ee
 
 **Change:** create or extend `docs/MICROPHONE.md`. It is the user guide:
 * choosing a mic and preset;
