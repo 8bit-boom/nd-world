@@ -322,11 +322,13 @@ function ndToggleAttachMic(btnId, attachments) {
   rec = ndMicRecorder(
     function (blob, mimeType) {
       btn.textContent = '🎤';
+      btn.setAttribute('aria-pressed', 'false');
       btn.style.color = '';
       attachments.addFiles([new File([blob], ndMicFilename(mimeType), { type: mimeType })]);
     },
     function (err) {
       btn.textContent = '🎤';
+      btn.setAttribute('aria-pressed', 'false');
       btn.style.color = '';
       alert(ndMicErrorText(err));
     }
@@ -335,9 +337,11 @@ function ndToggleAttachMic(btnId, attachments) {
   rec.start().then(function (started) {
     if (!started) return;  // ndMicRecorder already invoked the onError above
     btn.textContent = '⏺';
+    btn.setAttribute('aria-pressed', 'true');
     btn.style.color = '#ff2d78';
   }).catch(function (err) {
     btn.textContent = '🎤';
+    btn.setAttribute('aria-pressed', 'false');
     btn.style.color = '';
     alert(ndMicErrorText(err));
   });

@@ -1755,6 +1755,7 @@ async function toggleLiveRecording() {
     }
     liveReleaseWakeLock();
     btn.textContent = '🔴 Start Recording';
+    btn.setAttribute('aria-pressed', 'false');
     liveMarksSync();
     // Refresh the raw-audio line now; if a segment is still uploading, the
     // queue drain below refreshes it again once the server's count/bytes
@@ -1805,6 +1806,7 @@ async function toggleLiveRecording() {
   _liveRecordingId = ndChunkUploadRandomId();
   _liveSegmentIndex = 0;
   btn.textContent = '⏹ Stop Recording';
+  btn.setAttribute('aria-pressed', 'true');
   liveMarksSync();
   btn.disabled = false;
   _liveStarting = false;

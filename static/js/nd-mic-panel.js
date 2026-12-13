@@ -406,6 +406,12 @@
       var b = document.getElementById(id);
       if (!b || b.__ndMicGear) return;
       b.__ndMicGear = true;
+      // a record button is a toggle: its pressed state follows its label (⏹ / ⏺ while recording), whichever script changes the label
+      if (id !== 'ai-mic-btn' && id !== 'ep-mic-btn' && typeof MutationObserver === 'function') {
+        var sync = function () { b.setAttribute('aria-pressed', /[\u23F9\u23FA]/.test(b.textContent) ? 'true' : 'false'); };
+        sync();
+        new MutationObserver(sync).observe(b, { childList: true, characterData: true, subtree: true });
+      }
       var g = el('button', { type: 'button', id: id + '-gear', title: 'Microphone settings: choose the input and the processing preset', className: b.className, style: 'padding:.4rem .5rem' }, '⚙');
       g.setAttribute('aria-label', 'Microphone settings');
       var memoFor = { 'ai-mic-btn': function () { return typeof chatAttachments !== 'undefined' ? chatAttachments : null; }, 'ep-mic-btn': function () { return typeof epAttachments !== 'undefined' ? epAttachments : null; } }[id];
@@ -457,6 +463,8 @@
       var row = document.createElement('div');
       row.style.cssText = 'display:flex;align-items:center;gap:.5rem;width:100%';
       var track = document.createElement('div');
+      track.setAttribute('role', 'meter'); track.setAttribute('aria-label', 'Microphone level in dBFS');
+      track.setAttribute('aria-valuemin', '-60'); track.setAttribute('aria-valuemax', '0'); track.setAttribute('aria-valuenow', '-60');
       track.style.cssText = 'position:relative;flex:1 1 auto;min-width:80px;height:8px;background:var(--bg3);border:1px solid var(--border);border-radius:4px;overflow:hidden';
       bar = document.createElement('span'); bar.style.cssText = 'display:block;height:100%;width:0;background:var(--neon);transition:width .08s';
       tick = document.createElement('span'); tick.style.cssText = 'position:absolute;top:0;bottom:0;width:2px;left:0;background:#fff;opacity:.85';
@@ -493,6 +501,8 @@
         bar.style.background = r.clipping ? '#e04b5a' : 'var(--neon)';
         tick.style.left = Math.max(0, Math.min(99, (hold + 60) / 60 * 100)) + '%';
         dbText.textContent = (r.db <= -90 ? '-∞' : Math.round(r.db)) + ' dB';
+        track.setAttribute('aria-valuenow', String(Math.max(-60, Math.min(0, Math.round(r.db)))));
+        track.setAttribute('aria-valuetext', dbText.textContent);
       }
       ['clipping', 'tooQuiet', 'digitalSilence'].forEach(function (k) {
         if (r[k] !== state[k]) { state[k] = r[k]; emit({ type: k, on: r[k] }); }
@@ -523,6 +533,21 @@
       },
     };
   }
+
+  // Keyboard focus is always visible on the microphone controls, and on a phone the settings popover is a bottom sheet with 40 px tap targets.
+  (function addStyle() {
+    if (document.getElementById('nd-mic-a11y-style')) return;
+    var st = document.createElement('style');
+    st.id = 'nd-mic-a11y-style';
+    st.textContent =
+      '.nd-mic-panel :focus-visible,#live-mark-row :focus-visible,#live-review :focus-visible,#live-pipeline :focus-visible,#live-record-btn:focus-visible,#ai-mic-btn:focus-visible,#ep-mic-btn:focus-visible,#wb-chat-mic:focus-visible,[role=dialog][aria-label="Microphone settings"] :focus-visible{outline:2px solid var(--neon,#0ff);outline-offset:2px}' +
+      '@media (max-width:600px){' +
+      '[role=dialog][aria-label="Microphone settings"]{left:0!important;right:0!important;top:auto!important;bottom:0!important;width:100%!important;max-width:none!important;max-height:85vh!important;border-radius:12px 12px 0 0!important;box-sizing:border-box}' +
+      '[role=dialog][aria-label="Microphone settings"] button,[role=dialog][aria-label="Microphone settings"] select,[role=dialog][aria-label="Microphone settings"] input{min-height:40px}' +
+      '#live-mark-row button,#live-mark-row input[type=text],#live-review button,#live-review select,#live-pipeline button,#live-record-btn,#live-test-mic-link{min-height:40px}' +
+      '#live-mark-row,#live-pipeline,#live-review-list{max-width:100%}}';
+    document.head.appendChild(st);
+  })();
 
   var api = root.ndMicPanel || {};
   api.meter = meter; api.audioContext = audioContext;

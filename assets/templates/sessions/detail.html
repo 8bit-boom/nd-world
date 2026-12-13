@@ -343,7 +343,7 @@
       <span id="live-audio-status" style="display:none;font-size:.78rem;color:var(--text-dim)"></span>
     </div>
     <div style="display:flex;gap:.6rem;align-items:center;flex-wrap:wrap;margin-bottom:.6rem">
-      <button type="button" id="live-record-btn" class="ai-recap-btn" onclick="toggleLiveRecording()">🔴 Start Recording</button>
+      <button type="button" id="live-record-btn" class="ai-recap-btn" aria-pressed="false" aria-keyshortcuts="M N Alt+M" title="Start or stop the recording. While recording: M or Alt+M marks the moment, N writes a note." onclick="toggleLiveRecording()">🔴 Start Recording</button>
       <a href="#" id="live-test-mic-link" class="ai-recap-btn" style="text-decoration:none" title="Check the level, noise, clipping and quality of your microphone, and compare presets, before the session starts" onclick="if (window.ndMicPanel) { ndMicPanel.open(this, {test: true}); } return false;">🧪 Test mic</a>
       <button type="button" class="ai-recap-btn" onclick="summarizeLiveTranscript()">✨ Summarize transcript</button>
       <button type="button" class="ai-recap-btn" onclick="summarizeLiveTranscript(true)"
@@ -358,7 +358,7 @@
       <label style="display:flex;align-items:center;gap:.35rem" title="Also add each note to tonight's play log in the Campaign Room"><input type="checkbox" id="live-mark-log" style="width:auto"/> Also add notes to tonight's play log</label>
       <span id="live-mark-status" aria-live="polite"></span>
     </div>
-    <div id="live-alert" role="alert" style="display:none;font-size:.85rem;font-weight:bold;color:#fff;background:#8a1c2b;border:1px solid #e55;border-radius:4px;padding:.55rem .8rem;margin-bottom:.6rem;line-height:1.45"></div>
+    <div id="live-alert" role="alert" aria-live="assertive" aria-atomic="true" style="display:none;font-size:.85rem;font-weight:bold;color:#fff;background:#8a1c2b;border:1px solid #e55;border-radius:4px;padding:.55rem .8rem;margin-bottom:.6rem;line-height:1.45"></div>
     <div id="live-recover" style="display:none;font-size:.82rem;color:var(--text);background:var(--bg3);border:1px solid #e0b050;border-radius:4px;padding:.55rem .8rem;margin-bottom:.6rem;line-height:1.5"></div>
     <div style="display:flex;align-items:center;gap:.6rem;margin-bottom:.5rem;font-size:.75rem;color:var(--text-dim)" title="What the microphone is hearing right now. If it stays flat while people are talking, the wrong device is selected or it is muted.">
       <span>🎙 Mic</span>
