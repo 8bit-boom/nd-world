@@ -101,7 +101,15 @@
     const att = await ndChunkedUpload(file, { directUrl: '/api/ai/attachments/upload', chunkUrl: '/api/ai/attachments/upload/chunk', completeUrl: '/api/ai/attachments/upload/complete' });
     let text = '';
     if (att.kind === 'image') { say('👁 ' + file.name + ': describing the picture…'); text = await describeImage({ kind: att.kind, url: att.url, name: file.name, text: '' }, file.name); }
-    else if (att.kind === 'audio') { text = (att.text || '').trim(); if (!text) throw new Error('no transcript (audio needs Studio speech-to-text)'); }
+    else if (att.kind === 'audio') {
+      if (att.needs_transcript) { // the Rust-only image transcribes in a second call
+        say('🎵 ' + file.name + ': transcribing…');
+        const tr = await fetch('/api/stt/transcribe-upload', { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ url: att.url }) });
+        const tj = await tr.json().catch(() => ({}));
+        if (!tr.ok) throw new Error(tj.detail || 'transcription failed');
+        att.text = tj.text || '';
+      }
+      text = (att.text || '').trim(); if (!text) throw new Error('no transcript (audio needs Studio speech-to-text)'); }
     else text = (att.text || '').trim();
     if (!text) throw new Error('nothing readable in it');
     const base = file.name.replace(/\.[^.]+$/, '');

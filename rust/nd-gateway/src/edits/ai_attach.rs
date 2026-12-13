@@ -60,7 +60,12 @@ pub(super) fn attach_finish(c: &Ctx, dest: &std::path::Path, ext: &str, kind: &s
         }
         "audio" => {
             if studio_key_set(c) {
-                return None;
+                if !crate::config::python_free() {
+                    return None; // Python transcribes it inline
+                }
+                // the Rust-only image: the page asks POST /api/stt/transcribe-upload for the text next (a long clip does not hold this upload open)
+                let url = format!("/uploads/ai_attachments/{}", dest.file_name()?.to_string_lossy());
+                return json_response(&json!({"kind": "audio", "url": url, "name": original, "text": "", "needs_transcript": true}));
             }
             String::new()
         }

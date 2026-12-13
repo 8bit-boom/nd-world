@@ -41,7 +41,7 @@ function ndAiAttachments(pendingListEl, jobsPanelEl, onChange) {
     pending.forEach((att, i) => {
       const chip = document.createElement("div");
       chip.className = "ai-attach-chip"
-        + (att.uploading ? " ai-attach-chip--uploading" : "")
+        + (att.uploading || att.transcribing ? " ai-attach-chip--uploading" : "")
         + (att.error ? " ai-attach-chip--error" : "");
       const icon = ICONS[att.kind] || "📎";
       const transcribed = att.kind === "audio" && !att.uploading && !att.error && att.text ? " (transcribed)" : "";
@@ -49,7 +49,9 @@ function ndAiAttachments(pendingListEl, jobsPanelEl, onChange) {
         ? (att.progress.phase === "upload" ? ` ${att.progress.percent}%` : "… processing")
         : "…";
       const label = document.createElement("span");
-      label.textContent = att.uploading
+      label.textContent = att.transcribing
+        ? `${icon} ${att.name} (transcribing…)`
+        : att.uploading
         ? `${icon} ${att.name}${progressSuffix}`
         : (att.error ? `⚠ ${att.name}: ${att.error}` : `${icon} ${att.name}${transcribed}`);
       chip.appendChild(label);
@@ -80,6 +82,22 @@ function ndAiAttachments(pendingListEl, jobsPanelEl, onChange) {
         entry.url = data.url;
         entry.text = data.text || "";
         entry.uploading = false;
+        // the Rust-only image stores the clip first and transcribes in a second call (so a slow Studio does not hold the upload open)
+        if (data.needs_transcript) {
+          entry.transcribing = true;
+          render();
+          try {
+            const r = await fetch("/api/stt/transcribe-upload", {
+              method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ url: data.url }),
+            });
+            const j = await r.json().catch(() => ({}));
+            if (!r.ok) throw new Error(j.detail || ("transcription failed (HTTP " + r.status + ")"));
+            entry.text = j.text || "";
+          } catch (terr) {
+            entry.error = (terr && terr.message) || "transcription failed";
+          }
+          entry.transcribing = false;
+        }
       } catch (err) {
         entry.error = (err && err.message) || "upload failed";
         entry.uploading = false;
@@ -100,13 +118,13 @@ function ndAiAttachments(pendingListEl, jobsPanelEl, onChange) {
   return {
     addFiles,
     startBackgroundJob,
-    hasPending() { return pending.some((a) => a.uploading); },
+    hasPending() { return pending.some((a) => a.uploading || a.transcribing); },
     hasAny() { return pending.length > 0; },
     // Attachments ready to send — drops any still-uploading/errored ones —
     // and clears the pending list (the caller is expected to send now).
     take() {
       const ready = pending
-        .filter((a) => !a.uploading && !a.error)
+        .filter((a) => !a.uploading && !a.transcribing && !a.error)
         .map((a) => ({ kind: a.kind, url: a.url, name: a.name, text: a.text }));
       pending = [];
       render();
