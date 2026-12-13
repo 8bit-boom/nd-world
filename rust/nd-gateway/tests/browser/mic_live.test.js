@@ -51,7 +51,12 @@ test('a live recording stores segments and the transcript fills from the server'
   delayMs = 0;
   const page = await H.openPage(browser, gw.base, { tuning: { chunkSeconds: 4 } });
   await record(page, 10);
-  await page.waitForFunction(() => /segment 1/.test(document.getElementById('live-transcript-text').textContent), null, { timeout: 25000 });
+  await page.waitForFunction(() => /segment 2/.test(document.getElementById('live-transcript-text').textContent), null, { timeout: 25000 });
+  // the list: a timestamp in front of each paragraph, built from the segments the server reported
+  const shown = await page.textContent('#live-transcript-text');
+  assert.match(shown, /\[0:00:0\d\] segment 1/);
+  const paras = await page.$$eval('#live-transcript-text > div', (ds) => ds.map((d) => d.textContent));
+  assert.ok(paras.length >= 2, 'one paragraph per segment: ' + JSON.stringify(paras));
   await page.waitForFunction(() => /safe on the server|saved/.test(document.getElementById('live-record-status').textContent), null, { timeout: 25000 });
   // "safe on the server" comes first; the last segment finishes a moment later
   let rows = [];

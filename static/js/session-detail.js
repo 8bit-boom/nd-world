@@ -2,6 +2,9 @@
 // (session id, title, prep, loot, ...) come from the <script type="application/json" id="nd-session-data"> block as ND_SESSION.
 // The transcript (often hundreds of KB) is not embedded in the page: it is fetched once, after the page is up (efficiency plan, step 6).
 let _liveTranscriptShown = false;
+// the segments the server told us about (MIC-18), kept across polls; declared here because the first display runs a few lines below
+const _liveSegCache = {};        // 'rid:index' -> the server's row for it (a poll only carries what changed since the last one)
+let _liveLegacyText = '';        // the text the session had before structured segments
 if (ND_SESSION.has_live_transcript) {
 fetch('/sessions/' + ND_SESSION.id + '/transcript.md').then(r => r.ok ? r.text() : '').then(t => { if (!_liveTranscriptShown) liveSetTranscriptDisplay(t); }).catch(() => {});
 } else {
@@ -728,11 +731,13 @@ function liveApplyStatus(data) {
   (data.segments || []).forEach(sg => {
     const key = sg.recording_id + ':' + sg.index;
     if (typeof sg.updated_at === 'number' && sg.updated_at > _liveStatusSince) _liveStatusSince = sg.updated_at;
+    _liveSegCache[key] = sg;
     if (_liveUploaded[key]) _liveUploaded[key].status = sg.status;
     else if (sg.status === 'stored' || sg.status === 'transcribing') _liveForeign[key] = true; else delete _liveForeign[key];
     if (sg.status === 'failed') _liveServerFailed[key] = sg.error || 'failed'; else delete _liveServerFailed[key];
   });
   liveRecomputeDone();
+  if (typeof data.legacy === 'string') _liveLegacyText = data.legacy;
   if (typeof data.transcript === 'string') { try { liveSetTranscriptDisplay(data.transcript, data.segments); } catch (e) { /* display only */ } }
   liveRefreshStatus();
   liveAnnounceIfDone();
@@ -762,7 +767,7 @@ function liveStartStatusPoll() {
 async function liveRetryOnServer() {
   try {
     const res = await fetch(`/api/sessions/${SESSION_ID}/live/segments/retry`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' });
-    if (res.ok) { Object.keys(_liveServerFailed).forEach(k => { delete _liveServerFailed[k]; if (_liveUploaded[k]) _liveUploaded[k].status = 'stored'; }); liveRefreshStatus(); liveStartStatusPoll(); }
+    if (res.ok) { _liveStatusSince = 0; Object.keys(_liveServerFailed).forEach(k => { delete _liveServerFailed[k]; if (_liveUploaded[k]) _liveUploaded[k].status = 'stored'; }); liveRefreshStatus(); liveStartStatusPoll(); }
   } catch (e) { /* the button stays */ }
 }
 
@@ -1013,10 +1018,69 @@ function liveNoteTranscriptionSpeed(file, tookSeconds) {
   }
 }
 
+// The segments the server told us about (MIC-18): kept across polls (a poll only carries what changed) and drawn as a list of timestamped paragraphs.
+const LIVE_FLAG_ICONS = {
+  narrowband: ['📞', 'Phone-call quality: a Bluetooth hands-free profile. Some words may be missed.'],
+  clipped: ['📢', 'The sound clipped (too loud here).'],
+  quiet: ['🔈', 'Very quiet: the speakers were far from the microphone.'],
+  mostly_silence: ['🤫', 'Mostly silence.'],
+  repeats_collapsed: ['🔁', 'Repeated lines were collapsed into one.'],
+  hallucination_removed: ['🚫', 'The speech model wrote a known "silence phrase" on near-silent audio: removed (kept in the segment details).'],
+  hallucination_suspect: ['❓', 'This looks like a known "silence phrase" of the speech model; check it.'],
+};
+function liveClockHMS(sec) {
+  sec = Math.max(0, Math.floor(sec));
+  const h = Math.floor(sec / 3600), m = Math.floor(sec % 3600 / 60), s = sec % 60;
+  return h + ':' + String(m).padStart(2, '0') + ':' + String(s).padStart(2, '0');
+}
+// Draws the cached segments into #live-transcript-text with textContent only (the text is never HTML). True when it drew anything.
+function liveRenderSegments(el) {
+  const segs = Object.values(_liveSegCache);
+  if (!segs.length) return false;
+  const base = {};
+  segs.forEach(sg => { base[sg.recording_id] = Math.min(base[sg.recording_id] == null ? Infinity : base[sg.recording_id], sg.started_at_ms || 0); });
+  segs.sort((a, b) => (base[a.recording_id] - base[b.recording_id]) || (a.recording_id < b.recording_id ? -1 : a.recording_id > b.recording_id ? 1 : 0) || (a.index - b.index));
+  el.textContent = '';
+  if (_liveLegacyText && _liveLegacyText.trim()) {
+    const d = document.createElement('div'); d.textContent = _liveLegacyText.trim(); d.style.marginBottom = '.5rem'; el.appendChild(d);
+  }
+  segs.forEach(sg => {
+    const gap = sg.stats && sg.stats.gap_before_ms >= 5000;
+    if (gap) {
+      const kinds = Array.from(new Set((sg.stats.gap_kinds || []))).join(', ') || 'gap';
+      const g = document.createElement('div');
+      g.textContent = '— ' + ndLiveHealth.clock(Math.round(sg.stats.gap_before_ms / 1000)) + ' not recorded (' + kinds + ') —';
+      g.style.cssText = 'color:#e0b050;font-size:.76rem;margin:.3rem 0';
+      el.appendChild(g);
+    }
+    if (sg.status === 'silent') return;
+    const row = document.createElement('div');
+    row.style.margin = '0 0 .45rem';
+    const ts = document.createElement('span');
+    ts.textContent = '[' + liveClockHMS(((sg.started_at_ms || 0) - base[sg.recording_id]) / 1000) + '] ';
+    ts.style.cssText = 'color:var(--text-dim);font-variant-numeric:tabular-nums;font-size:.76rem';
+    row.appendChild(ts);
+    const body = document.createElement('span');
+    if (sg.status === 'done') body.textContent = sg.text || '';
+    else if (sg.status === 'failed') { body.textContent = '⚠ could not be transcribed: ' + (sg.error || ''); body.style.color = '#e07070'; }
+    else { body.textContent = '… waiting for the transcription'; body.style.color = 'var(--text-dim)'; }
+    row.appendChild(body);
+    (sg.flags || []).forEach(f => {
+      const ic = LIVE_FLAG_ICONS[f];
+      if (!ic) return;
+      const i = document.createElement('span');
+      i.textContent = ' ' + ic[0]; i.title = ic[1]; i.setAttribute('role', 'img'); i.setAttribute('aria-label', ic[1]); i.style.cursor = 'help';
+      row.appendChild(i);
+    });
+    el.appendChild(row);
+  });
+  return true;
+}
 function liveSetTranscriptDisplay(text) {
   _liveTranscriptShown = true;
   const el = document.getElementById('live-transcript-text');
-  el.textContent = text && text.trim() ? text : '(nothing recorded yet)';
+  // a server with structured segments: the list (timestamps, flags, gap lines); the plain text stays for the download and the counts
+  if (!(window.ndLiveHealth && liveRenderSegments(el))) el.textContent = text && text.trim() ? text : '(nothing recorded yet)';
   el.scrollTop = el.scrollHeight;
   const countEl = document.getElementById('live-transcript-token-count');
   if (countEl) countEl.textContent = text ? `(${ndTokenLabel(text)})` : '';
@@ -1746,6 +1810,7 @@ async function clearLiveTranscript() {
   if (!confirm('Clear the live transcript? This cannot be undone.')) return;
   const res = await fetch(`/api/sessions/${SESSION_ID}/live-transcript/clear`, { method: 'POST' });
   const data = await res.json();
+  Object.keys(_liveSegCache).forEach(k => delete _liveSegCache[k]); _liveLegacyText = '';
   liveSetTranscriptDisplay(data.transcript);
 }
 

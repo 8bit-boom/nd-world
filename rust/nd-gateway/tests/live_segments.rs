@@ -75,8 +75,12 @@ async fn rig(db: &str) -> (TestApp, Mock) {
 const SID: i64 = 801;
 
 async fn upload(t: &TestApp, cookie: &str, sid: i64, idx: i64, keep: &str, stats: &str, data: Vec<u8>) -> (axum::http::StatusCode, Value) {
+    upload_at(t, cookie, sid, idx, idx * 60_000, keep, stats, data).await
+}
+
+async fn upload_at(t: &TestApp, cookie: &str, sid: i64, idx: i64, started_ms: i64, keep: &str, stats: &str, data: Vec<u8>) -> (axum::http::StatusCode, Value) {
     let idx_s = idx.to_string();
-    let started = (idx * 60_000).to_string();
+    let started = started_ms.to_string();
     let fields = vec![("recording_id", RID), ("segment_index", idx_s.as_str()), ("started_at_ms", started.as_str()), ("duration_ms", "60000"), ("keep_audio", keep), ("stats", stats)];
     let (s, _, body) = send_multipart(&t.app, &format!("/api/sessions/{sid}/live/segments"), cookie, &fields, Some(("file", "recording.webm", "audio/webm", data))).await;
     (s, serde_json::from_str(&body).unwrap_or(json!({"raw": body})))
@@ -118,7 +122,7 @@ async fn a_stored_segment_is_transcribed_after_the_upload_returns() {
     assert_eq!(v["stored"], true);
     assert_eq!(v["status"], "stored");
     let v = settle(&t, 5).await;
-    assert_eq!(v["transcript"], "seg 0", "{v}");
+    assert_eq!(v["transcript"], "[0:00:00] seg 0", "{v}");
     assert_eq!(v["segments"][0]["status"], "done");
     assert_eq!(v["waiting"], 0);
     // the raw audio is listed for the download route
@@ -134,7 +138,7 @@ async fn segments_commit_in_index_order_even_when_uploaded_out_of_order() {
     assert_eq!(v["transcript"], "", "segment 1 waits for segment 0: {v}");
     assert_eq!(upload(&t, &t.gm, SID, 0, "1", "{}", bytes()).await.0, 200);
     let v = settle(&t, 5).await;
-    assert_eq!(v["transcript"], "seg 0 seg 1", "{v}");
+    assert_eq!(v["transcript"], "[0:00:00] seg 0\n\n[0:01:00] seg 1", "{v}");
 }
 
 #[tokio::test]
@@ -148,7 +152,7 @@ async fn a_duplicate_upload_is_harmless() {
     assert_eq!(v["status"], "done");
     tokio::time::sleep(std::time::Duration::from_millis(200)).await;
     assert_eq!(m.calls.load(Ordering::SeqCst), 1, "Studio is called once");
-    assert_eq!(status(&t).await["transcript"], "seg 0");
+    assert_eq!(status(&t).await["transcript"], "[0:00:00] seg 0");
 }
 
 #[tokio::test]
@@ -180,7 +184,7 @@ async fn a_bad_model_fails_the_segment_with_the_reason() {
     assert_eq!(s, 200, "{b}");
     let v = settle(&t, 5).await;
     assert_eq!(v["segments"][0]["status"], "done", "{v}");
-    assert_eq!(v["transcript"], "seg 0");
+    assert_eq!(v["transcript"], "[0:00:00] seg 0");
     assert_eq!(v["failed"], 0);
 }
 
@@ -302,7 +306,7 @@ async fn a_silent_segment_is_not_sent_to_studio() {
     // a later segment still commits behind it
     assert_eq!(upload(&t, &t.gm, SID, 1, "1", "{}", bytes()).await.0, 200);
     let v = settle(&t, 10).await;
-    assert_eq!(v["transcript"], "seg 1", "{v}");
+    assert_eq!(v["transcript"], "[0:01:00] seg 1", "{v}");
 }
 
 #[tokio::test]
@@ -329,12 +333,13 @@ async fn a_hallucination_on_quiet_audio_is_removed_but_kept_in_meta() {
     assert_eq!(v["segments"][0]["text"], "", "{v}");
     let md = meta(&t, 0);
     assert_eq!(md["raw_text"], "Редактор субтитров А.Семкин Корректор А.Егорова");
-    assert_eq!(md["flags"], json!(["hallucination_removed"]));
+    let flags: Vec<&str> = md["flags"].as_array().unwrap().iter().map(|f| f.as_str().unwrap()).collect();
+    assert!(flags.contains(&"hallucination_removed"), "{flags:?}");
     // the same phrase on a segment with real speech is kept and flagged
     *m.text.lock().unwrap() = Some("Thanks for watching!".into());
     assert_eq!(upload(&t, &t.gm, SID, 1, "1", r#"{"speech_ratio": 0.7}"#, bytes()).await.0, 200);
     let v = settle(&t, 10).await;
-    assert_eq!(v["transcript"], "Thanks for watching!", "{v}");
+    assert_eq!(v["transcript"], "[0:01:00] Thanks for watching!", "{v}");
     assert_eq!(meta(&t, 1)["flags"], json!(["hallucination_suspect"]));
 }
 
@@ -348,7 +353,7 @@ async fn timed_pieces_are_kept_in_meta_when_studio_supports_them() {
     }
     assert_eq!(upload(&t, &t.gm, SID, 0, "1", "{}", bytes()).await.0, 200);
     let v = settle(&t, 10).await;
-    assert_eq!(v["transcript"], "seg timed", "{v}");
+    assert_eq!(v["transcript"], "[0:00:00] seg timed", "{v}");
     assert_eq!(meta(&t, 0)["words"], json!([[0.0, 2.5, "seg timed"]]));
 }
 
@@ -364,6 +369,65 @@ async fn name_suggestions_are_stored_per_segment_and_the_text_is_untouched() {
     *m.text.lock().unwrap() = Some("warga orlof drew his blade".into());
     assert_eq!(upload(&t, &t.gm, SID, 0, "1", "{}", bytes()).await.0, 200);
     let v = settle(&t, 10).await;
-    assert_eq!(v["transcript"], "warga orlof drew his blade", "the text is never edited: {v}");
+    assert_eq!(v["transcript"], "[0:00:00] warga orlof drew his blade", "the text is never edited: {v}");
     assert_eq!(meta(&t, 0)["name_suggestions"], json!([["warga orlof", "Varga Orlov"]]));
+}
+
+#[tokio::test]
+async fn the_transcript_has_timestamps_and_gap_markers() {
+    let (t, _m) = rig("ls15.db").await;
+    assert_eq!(upload_at(&t, &t.gm, SID, 0, 0, "1", "{}", bytes()).await.0, 200);
+    assert_eq!(upload_at(&t, &t.gm, SID, 1, 65_000, "1", r#"{"gap_before_ms": 15000, "gap_kinds": ["mic-lost"]}"#, bytes()).await.0, 200);
+    let v = settle(&t, 10).await;
+    let tr = v["transcript"].as_str().unwrap();
+    assert_eq!(tr, "[0:00:00] seg 0\n\n[\u{2014} 0:15 not recorded (mic-lost) \u{2014}]\n\n[0:01:05] seg 1", "{tr}");
+    // short gaps are not marked
+    assert_eq!(upload_at(&t, &t.gm, SID, 2, 130_000, "1", r#"{"gap_before_ms": 3000, "gap_kinds": ["paused"]}"#, bytes()).await.0, 200);
+    let v = settle(&t, 10).await;
+    assert!(v["transcript"].as_str().unwrap().ends_with("\n\n[0:02:10] seg 2"), "{v}");
+    assert_eq!(v["transcript"].as_str().unwrap().matches("not recorded").count(), 1);
+    // the plain text is what the download and the recap read
+    let db = rusqlite::Connection::open(&t.cfg.db_path).unwrap();
+    let stored: String = db.query_row("SELECT live_transcript FROM game_sessions WHERE id = ?1", [SID], |r| r.get(0)).unwrap();
+    assert_eq!(stored, v["transcript"].as_str().unwrap());
+}
+
+#[tokio::test]
+async fn legacy_text_is_kept_before_structured_segments() {
+    let (t, _m) = rig("ls16.db").await;
+    {
+        let db = rusqlite::Connection::open(&t.cfg.db_path).unwrap();
+        db.execute("UPDATE game_sessions SET live_transcript = 'old words' WHERE id = ?1", [SID]).unwrap();
+    }
+    assert_eq!(upload(&t, &t.gm, SID, 0, "1", "{}", bytes()).await.0, 200);
+    let v = settle(&t, 10).await;
+    assert_eq!(v["transcript"], "old words\n\n[0:00:00] seg 0", "{v}");
+    assert_eq!(v["legacy"], "old words");
+    // clearing removes everything, the legacy part too
+    let (s, _, b) = send(&t.app, "POST", &format!("/api/sessions/{SID}/live-transcript/clear"), &t.gm, Some(json!({})), &[]).await;
+    assert!(s == 200, "{s} {b}");
+    assert_eq!(status(&t).await["transcript"], "");
+}
+
+#[tokio::test]
+async fn flags_are_reported() {
+    let (t, _m) = rig("ls17.db").await;
+    assert_eq!(upload(&t, &t.gm, SID, 0, "1", r#"{"quality": "narrowband", "peak_db": -40, "speech_ratio": 0.5}"#, bytes()).await.0, 200);
+    let v = settle(&t, 10).await;
+    let flags = v["segments"][0]["flags"].as_array().unwrap().iter().map(|f| f.as_str().unwrap()).collect::<Vec<_>>();
+    assert!(flags.contains(&"narrowband") && flags.contains(&"quiet"), "{v}");
+    assert_eq!(v["segments"][0]["stats"]["quality"], "narrowband");
+}
+
+#[tokio::test]
+async fn an_edited_text_is_what_the_transcript_shows() {
+    let (t, _m) = rig("ls18.db").await;
+    assert_eq!(upload(&t, &t.gm, SID, 0, "1", "{}", bytes()).await.0, 200);
+    settle(&t, 10).await;
+    {
+        let db = rusqlite::Connection::open(&t.cfg.db_path).unwrap();
+        db.execute("UPDATE live_segments SET meta_json = '{\"text_edited\": \"Varga draws\"}' WHERE seg_index = 0", []).unwrap();
+        assert!(nd_gateway::live_segments::commit_ready_pub(&db, SID));
+    }
+    assert_eq!(status(&t).await["transcript"], "[0:00:00] Varga draws");
 }
