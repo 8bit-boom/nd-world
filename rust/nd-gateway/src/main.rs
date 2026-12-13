@@ -62,6 +62,7 @@ async fn main() {
     if ai_jobs {
         tokio::spawn(nd_gateway::world_workbench::keep_window_fresh(cfg.clone()));
     }
+    let app_cfg = cfg.clone();
     let app = router(cfg).into_make_service_with_connect_info::<SocketAddr>();
     if let Some(c) = &fans {
         // "follow the GPU temperature", when it was saved as on (docs/RUST_FANS.md)
@@ -70,6 +71,8 @@ async fn main() {
     if ai_jobs {
         // the background jobs a previous gateway held (docs/RUST_JOBS.md)
         tokio::task::spawn_blocking(nd_gateway::jobs::adopt);
+        // live recording segments stored before the last stop that still need their text
+        nd_gateway::live_segments::kick(app_cfg.clone());
     }
     let (tx, rx) = tokio::sync::oneshot::channel::<()>();
     let serve = axum::serve(listener, app).with_graceful_shutdown(async move {

@@ -63,6 +63,7 @@ fn run_schema(db: &rusqlite::Connection) -> Option<()> {
     ensure_entity_media_meta(db).ok()?;
     ensure_session_room(db).ok()?;
     crate::campaign_summary::ensure_tables(db);
+    ensure_live_segments(db);
     crate::entity_history::ensure_table(db);
     ensure_world_workbench(db).ok()?;
     ensure_cartographer_links(db).ok()?;
@@ -1718,6 +1719,11 @@ pub(crate) fn civil_from_days(z: i64) -> (i64, i64, i64) {
     (if m <= 2 { y + 1 } else { y }, m, d)
 }
 
+/// The live recording's segment table (idempotent): see `live_segments.rs`
+pub fn ensure_live_segments(db: &rusqlite::Connection) -> bool {
+    crate::live_segments::ensure_tables(db)
+}
+
 pub fn sweep_interrupted(cfg: &Config) {
     let Some(db) = crate::writes::open(cfg) else {
         return;
@@ -1837,6 +1843,10 @@ pub fn sweep_interrupted(cfg: &Config) {
         eprintln!("nd-gateway: marked {turns} interrupted Workbench chat turn(s)");
     }
     // Campaign Room summaries being written (their saved partials stay, so Continue picks up where they stopped)
+    let segments = crate::live_segments::sweep(&db);
+    if segments > 0 {
+        eprintln!("nd-gateway: {segments} live recording segment(s) will be transcribed again");
+    }
     let summaries = crate::campaign_summary::sweep(&db);
     if summaries > 0 {
         eprintln!("nd-gateway: marked {summaries} interrupted Campaign summary job(s)");

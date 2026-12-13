@@ -13,6 +13,7 @@ pub mod entity_media_text;
 pub mod entity_media_meta;
 pub mod session_room;
 pub mod campaign_summary;
+pub mod live_segments;
 pub mod mic;
 pub mod entity_history;
 pub mod calendar;
@@ -352,6 +353,11 @@ async fn handle_inner(State(app): State<App>, req: Request<Body>) -> Response {
     }
     if mic::handles(req.method(), req.uri().path()) {
         return mic::serve(app.cfg.clone(), req).await.unwrap_or_else(|| {
+            axum::http::Response::builder().status(axum::http::StatusCode::NOT_IMPLEMENTED).body(axum::body::Body::empty()).unwrap()
+        });
+    }
+    if live_segments::handles(req.method(), req.uri().path()) {
+        return live_segments::serve(app.cfg.clone(), req).await.unwrap_or_else(|| {
             axum::http::Response::builder().status(axum::http::StatusCode::NOT_IMPLEMENTED).body(axum::body::Body::empty()).unwrap()
         });
     }
