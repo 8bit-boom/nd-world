@@ -184,7 +184,7 @@ Common names used below:
 ### Phase 1: reliability and visibility
 
 ### MIC-01 Safety net: tests for the recorder that exists today (M)
-Status: TODO
+Status: DONE 5fc4d084
 
 **Problem/evidence:** B14. Every later item changes this code, and none of it is covered.
 
