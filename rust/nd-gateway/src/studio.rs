@@ -1272,7 +1272,7 @@ fn checks() -> &'static std::sync::Mutex<std::collections::HashMap<String, Check
 }
 
 /// a second of a soft 220 Hz tone, 16 kHz mono 16-bit WAV: the HTTP status is the signal, never the transcript
-fn tone_wav() -> Vec<u8> {
+pub(crate) fn tone_wav() -> Vec<u8> {
     let n = 16000usize;
     let mut out = Vec::with_capacity(44 + n * 2);
     out.extend_from_slice(b"RIFF");
