@@ -1,9 +1,9 @@
 # Microphone, recording and speech-to-text: the user guide
 
-Written for the GM. The plan behind it is `docs/MICROPHONE_PLAN.md`; the older recorder audit is `docs/LIVE_RECORDING_AUDIT.md`. This guide covers what passes 1 and 2
-shipped (MIC-01 to MIC-19). Parts that come with the last pass are marked "planned".
+Written for the GM. The plan behind it is `docs/MICROPHONE_PLAN.md`; the older recorder audit is `docs/LIVE_RECORDING_AUDIT.md`. This guide covers everything the three passes
+shipped (MIC-01 to MIC-26).
 
-Speech-to-text and the LLM run on Unsloth Studio. Everything here is per browser (the choices are kept in this browser's `localStorage`, key `ndMic:v1`).
+Speech-to-text and the LLM run on Unsloth Studio. The device choice is per browser (this browser's `localStorage`, key `ndMic:v1`: device ids and labels belong to one machine). The preset, its overrides and the dictation timings are also kept on your account (see *Account defaults*), so a second device starts with the same preset.
 
 ## Choosing a microphone and a preset
 
@@ -144,10 +144,53 @@ clipped, 🔈 very quiet, 🤫 mostly silence, 🔁 repeats collapsed, 🚫 / �
   refused while segments are still waiting), and **🔁 Re-transcribe...** runs the speech model again over the stored audio with a model you name (the downloaded ones are
   listed). The old text of each segment is kept (and shown until the new text arrives). A segment saved with "Save raw audio" off has no audio and is not re-transcribed.
 
-## Planned (the last pass)
+## Bookmarks and quick notes while recording (MIC-20)
 
-Bookmarks and quick notes while recording, dictation in the AI Chat and Workbench, segment review (playback, speaker and kind tags, text fixes, name suggestions), the post-session
-cleaning pipeline, account-level defaults, keyboard, phone layout and translations. They are described in `docs/MICROPHONE_PLAN.md`.
+While a recording runs, the live panel shows **★ Mark** and a one-line note box. Keys (only when you are not typing in a box): **M** or **Alt+M** marks the moment, **N** jumps to the note box (Enter saves).
+A mark is a `[★ h:mm:ss]` line in the transcript at its moment (a note shows its text, a bookmark says "bookmark"). Tick **Also add notes to tonight's play log** to copy each note into the Campaign Room's play log
+(remembered per browser). A mark made while the server cannot be reached waits in the page ("1 mark waiting to be sent") and goes out with the next poll that gets through; close the page first and it is lost, like the audio in the browser.
+Marks belong to the session editors only.
+
+## Dictation in the AI Chat, entity Ask-AI and the Workbench (MIC-21)
+
+The 🎤 button next to those boxes now **types what you say into the box**:
+
+* **Click**: hands-free. A pause of about 1.2 seconds after you spoke cuts a clip, Studio transcribes it and the text goes in at the cursor; it keeps listening and stops after 30 seconds without speech, on a second click or on **Esc**.
+* **Press and hold** (300 ms or more): push-to-talk, transcribed on release. **Alt+M** in the box toggles hands-free.
+* **Esc** throws away the clip in progress (and does not also stop a running AI turn). Saying only "cancel" (or отмена, abbrechen, annuler, cancelar, キャンセル, 取消) drops that clip.
+* It **never sends**: you press Enter. (Auto-send is an open owner decision, OD-5.)
+* The state shows on the button (🎤 idle, 🔴 listening, ⏳ transcribing). **Recording a voice memo as an attachment** moved into the ⚙ menu next to the button.
+
+## Reviewing the transcript (MIC-22, MIC-24)
+
+On the session page, **📝 Review transcript** lists the segments (50 at a time). Click a timestamp, or a timed phrase when Studio gave timings, to hear that part (one shared player; only session editors can fetch the audio, and a segment saved without raw audio has none).
+Per segment: **who spoke** (GM, Table, the party's names, or "Other…"), **In character / Table talk / Rules**, **✎ Edit** (your fix is kept apart, the original stays, "Use the original" undoes it) and chips like "warga orlof → Varga Orlov?" that
+fix that name in that segment only. A tagged speaker shows as `**Varga:**` in the transcript. A label the AI guessed shows as "🤖 table talk (guess)"; one click confirms it as yours. Your own tags always win over an AI guess.
+
+## After the session: the pipeline (MIC-23, MIC-24)
+
+**✨ After the session** (GM) starts one job on the server (it keeps going if you close the page):
+
+1. waits until every segment is transcribed;
+2. makes a **cleaned copy** of the transcript (a passage that repeats the one before is left out; names the speech model seems to have misspelt are listed under "Names to check", never applied). Your original transcript is never changed. **⬇ Download cleaned transcript** gives the copy;
+3. optionally **labels** each passage (in character / table talk / rules) with the AI model, as a guess;
+4. starts the usual **background recap job** on the cleaned text (the same one as "Summarize in the background"; it shows in Background Jobs) and waits for it. "Leave table talk out of the recap" (off by default) sends only passages not labelled table talk; unlabelled ones stay;
+5. optionally pins a GM-only note "Session N: transcript notes" in the Campaign Room (names to check and your bookmarks; updated, not duplicated, on a re-run).
+
+One run per session at a time. **Cancel** stops it (and the recap job it started); after a stop or a server restart **Continue** picks up where it stopped (labels already made are not asked for again). If the page is open when it ends you get a desktop notification (when allowed) and the tab title changes. Nothing is sent to anything but your own Studio.
+
+## Account defaults (MIC-25)
+
+`GET/POST /api/mic/prefs` keeps your preset, its overrides and the dictation timings (hold time, silence stop) on your account. The device is never stored there. A preset chosen in this browser wins here; a browser where you never chose one takes the account's.
+
+## Keyboard, screen readers, phones, languages (MIC-26)
+
+Alerts are announced (assertive live region), the level meter is a `role=meter` in dBFS, record buttons are toggles with `aria-pressed`, focus is always visible, shortcuts are in the buttons' titles. At phone width the microphone panel is a bottom sheet and the live controls are 40 px high.
+About 20 fixed words (panel, presets, quality names, Mark, Review, After the session) are in the six built-in dictionaries; the translations are not reviewed by native speakers. Long messages use the AI translation path.
+
+## Not verified (honest limits)
+
+Nothing in these three passes was tried on a real Bluetooth device, the EMEET M0 Plus, a phone, a screen reader or a real Unsloth Studio. Dictation, labelling and the recap were tested against mock servers and Chromium's fake microphone only; how good the real model's labels and recaps are is unknown. Click-to-seek on timed phrases is covered by Node tests of its logic, not in a browser.
 
 ## Browser tests
 
