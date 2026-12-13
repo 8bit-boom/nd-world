@@ -600,7 +600,7 @@ Status: DONE da86f43e
 ### Phase 2: capture and STT quality, storage, upload resilience
 
 ### MIC-12 Store first, transcribe later: a server-side segment store and a transcription queue that survives the page closing (L)
-Status: TODO
+Status: DONE 273e176f
 
 **Problem/evidence:** B11, B12, B13.
 
