@@ -484,3 +484,12 @@ Stop with a backlog, an outage followed by closing the tab and recovering the ch
 phase, a mic that never comes back, a simulated sleep, and the network switched off - idle and mid-upload - then back on).
 
 **Not changed:** the 25 MiB per-chunk cap and the server routes — the loss was client-side.
+
+## Superseded by the microphone plan (docs/MICROPHONE_PLAN.md, pass 1)
+
+The plan's findings B2-B8 build on this audit and are fixed in pass 1 (see `docs/MICROPHONE.md`):
+* Superseded by MIC-10: the raw-audio list and download were readable by anyone with view access to sessions (a view-only assistant; players are stopped earlier by the global gate), the download answered 501 to `Range` (so `<audio>` could not play it), and the pre-flight check was dead whenever a Studio key was set.
+* Superseded by MIC-04: Safari / iOS `audio/mp4` recordings were named `.webm`; every recorder now opens the chosen device and preset, mono, 32 kbps by default.
+* Superseded by MIC-08: a reconnect after a Bluetooth drop could open the default (laptop) microphone without telling anyone, a mute was not counted as lost time, and exact digital silence took 150 s to be noticed. Reconnects now stay on the same device by label, a fallback after 3 minutes is announced loudly, mutes of 5 s or more and 8 s of exact zeros are gaps with a kind.
+* Superseded by MIC-09: a throttled background tab could be reported as a paused computer; the pause check now also reads the audio clock.
+* Still open (pass 2): B9 (cuts mid-word), B10 (silent chunks sent to the GPU), B11-B13 (flat transcript, free-space guard, upload tied to transcription).

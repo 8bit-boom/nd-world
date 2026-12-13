@@ -185,7 +185,7 @@ them after each batch; the phase is done when both are empty and the steps below
   (ffmpeg), a missing part and anything over a cap stay Python's.
 - **AI attachment uploads** (`POST /api/ai/attachments/upload`, `/chunk`, `/complete`; edits.rs `attach_*`): a picture, a text / markdown document
   (read as `read_text(errors="replace")` does, newlines translated) and audio when no Studio key is set (text ""), through the Ask-AI gate;
-  the chunk store is `<uploads>/ai_attachments/_chunks`. A PDF (pypdf) and audio with a Studio key (transcription inline) stay Python's.
+  the chunk store is `<uploads>/ai_attachments/_chunks`. A PDF (pypdf) stays Python's. Audio with a Studio key: in the Rust-only image the upload answers `needs_transcript` and the page then calls `POST /api/stt/transcribe-upload` (mic.rs; MIC-02); the inline transcription is Python's only when Python runs.
 - **Map tiles** (tiles.rs): `GET /map-tiles/<key>/<z>/<x>_<y>.webp` (signed-in viewers; static/map_tiles first, then the data dir's; Python's
   immutable cache header, 404 for anything else) and the pyramid cut itself. The first view of a map whose picture is a PNG / JPEG / WebP and
   fits the memory budget (`workers.tiling_fits`, from the saved res_* settings and the machine) queues a background cut (Lanczos3 levels, lossy
