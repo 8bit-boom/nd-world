@@ -767,7 +767,7 @@ Status: DONE dedfac86
 **Depends on:** MIC-12, MIC-14.
 
 ### MIC-16 Studio STT capability probe, and a per-world language setting (M)
-Status: TODO
+Status: DONE 093ab033
 
 **Problem/evidence:** only `model` and `file` are sent (`stt.rs:163-167`). Studio may accept `language`, `prompt`, `temperature` and `response_format`, but this is **not verified**.
 Short chunks auto-detect the wrong language.
