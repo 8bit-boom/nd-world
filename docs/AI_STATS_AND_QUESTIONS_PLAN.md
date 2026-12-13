@@ -401,7 +401,7 @@ message with "My answers to your questions" and "Tier 2", and an earlier assista
 `questions_off_means_no_waiting`; `the_same_client_key_answers_once`; `a_player_or_a_stranger_cannot_answer` (403/401).
 **Verify:** `cd rust && cargo test -p nd-gateway --test workbench_ask && cargo test -p nd-gateway --test workbench_turns`
 **Risks/Rollback:** `begin` is a refactor of the busiest route. Keep the `workbench_turns` suite green; if it fails twice, revert the whole item.
-**Depends on:** AQ-01, AQ-02, AQ-03. `Status: TODO`
+**Depends on:** AQ-01, AQ-02, AQ-03. `Status: DONE a145db7c`
 
 ### AQ-05 Pure front-end helpers: `workbench-ask.js` and `workbench-variants.js` with Node tests (M)
 **Problem/evidence:** the page needs to hide partial JSON while streaming, draw the card, collect answers and split inline variants. This must stay testable without a browser (house rule).
