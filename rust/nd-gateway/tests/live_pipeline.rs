@@ -15,9 +15,10 @@ const SID: i64 = 901;
 struct Studio {
     /// every chat request's user message
     chats: Arc<Mutex<Vec<String>>>,
-    /// what a chat answer says (default: a short recap); `{"i": n, "k": ...}` lines are made for the classify step when `label` is set
+    /// how the labelling answers: "all_table", "odd_table" (odd segment ids only) or anything else = prose that is no labels
     label: Arc<Mutex<Option<String>>>,
     transcriptions: Arc<AtomicUsize>,
+    label_calls: Arc<AtomicUsize>,
 }
 
 fn studio_router(s: Studio) -> axum::Router {
@@ -38,9 +39,17 @@ fn studio_router(s: Studio) -> axum::Router {
                 let v: Value = serde_json::from_slice(&bytes).unwrap_or(Value::Null);
                 let user = v["messages"].as_array().and_then(|m| m.iter().rev().find(|m| m["role"] == "user")).and_then(|m| m["content"].as_str()).unwrap_or("").to_string();
                 s.chats.lock().unwrap().push(user.clone());
-                let text = match s.label.lock().unwrap().clone() {
-                    Some(l) if user.contains("\"i\"") || user.contains("label") || user.contains("Label") => l,
-                    _ => "The party met at the gate and planned an ambush.".to_string(),
+                let raw = String::from_utf8_lossy(&bytes).to_string();
+                let text = if raw.contains("label passages") {
+                    s.label_calls.fetch_add(1, Ordering::SeqCst);
+                    let ids: Vec<i64> = user.lines().filter_map(|l| l.strip_prefix('[')?.split(']').next()?.parse().ok()).collect();
+                    match s.label.lock().unwrap().clone().as_deref() {
+                        Some("all_table") => ids.iter().map(|i| format!("{{\"i\": {i}, \"k\": \"table\"}}\n")).collect::<String>(),
+                        Some("odd_table") => ids.iter().filter(|i| **i % 2 == 1).map(|i| format!("{{\"i\": {i}, \"k\": \"table\"}}\n")).collect::<String>(),
+                        _ => "I am sorry, I cannot label these.".to_string(),
+                    }
+                } else {
+                    "The party met at the gate and planned an ambush.".to_string()
                 };
                 if v["stream"] == json!(true) {
                     let body = format!("data: {}\n\ndata: [DONE]\n\n", json!({"choices": [{"delta": {"content": text}}]}));
@@ -313,4 +322,104 @@ async fn nothing_recorded_and_no_model_are_clear_400s() {
     assert_eq!(s, 400, "{v}");
     assert!(v["detail"].as_str().unwrap().contains("not set up"), "{v}");
     assert_eq!(r.start(json!({"model": "bad model!;"})).await.0, 400);
+}
+
+// ── MIC-24: labels ──
+
+fn meta_of(r: &Rig, idx: i64) -> Value {
+    let raw: String = r.db().query_row("SELECT meta_json FROM live_segments WHERE game_session_id = ?1 AND seg_index = ?2", rusqlite::params![SID, idx], |x| x.get(0)).unwrap();
+    serde_json::from_str(&raw).unwrap()
+}
+
+#[tokio::test]
+async fn classify_labels_segments_but_never_overrides_the_gm() {
+    let r = rig("lp8.db", true).await;
+    *r.s.label.lock().unwrap() = Some("all_table".into());
+    r.seg(0, "Varga draws his blade.", json!({"kind": "ic", "kind_source": "gm", "speaker": "Varga"}));
+    r.seg(1, "Who wants pizza?", json!({}));
+    r.seg(2, "Roll for initiative.", json!({}));
+    assert_eq!(r.start(json!({"recap": false, "classify": true})).await.0, 200);
+    let v = r.finished(30).await;
+    assert_eq!(v["run"]["status"], "done", "{v}");
+    assert_eq!(v["run"]["labelled"], 2);
+    let m0 = meta_of(&r, 0);
+    assert_eq!((m0["kind"].as_str(), m0["kind_source"].as_str(), m0["speaker"].as_str()), (Some("ic"), Some("gm"), Some("Varga")), "the GM's tag stays");
+    for i in [1, 2] {
+        let m = meta_of(&r, i);
+        assert_eq!((m["kind"].as_str(), m["kind_source"].as_str()), (Some("table"), Some("ai")));
+    }
+    // the review view shows them as a guess; the GM confirms one and it becomes theirs, and a re-run leaves it
+    let (s, st) = r.call("GET", &format!("/api/sessions/{SID}/live/status?since=0"), None).await;
+    assert_eq!(s, 200);
+    let seg1 = st["segments"].as_array().unwrap().iter().find(|x| x["index"] == 1).unwrap();
+    assert_eq!(seg1["tags"]["kind_source"], "ai");
+    let (s, _) = r.call("POST", &format!("/api/sessions/{SID}/live/segments/{RID}/1/meta"), Some(json!({"kind": "ic"}))).await;
+    assert_eq!(s, 200);
+    assert_eq!(r.start(json!({"recap": false, "classify": true})).await.0, 200);
+    assert_eq!(r.finished(30).await["run"]["status"], "done");
+    assert_eq!(meta_of(&r, 1)["kind"], "ic");
+    assert_eq!(meta_of(&r, 1)["kind_source"], "gm");
+    // the labels are not in the transcript text, and the transcript is untouched
+    assert!(!r.cleaned().contains("table"));
+}
+
+#[tokio::test]
+async fn classify_works_in_chunks_and_continue_reuses_the_answers() {
+    std::env::set_var("ND_PIPELINE_CLASSIFY_CHARS", "90");
+    let r = rig("lp8b.db", true).await;
+    *r.s.label.lock().unwrap() = Some("all_table".into());
+    for i in 0..6 {
+        r.seg(i, &format!("Passage number {i} of the evening."), json!({}));
+    }
+    assert_eq!(r.start(json!({"recap": false, "classify": true})).await.0, 200);
+    let v = r.finished(30).await;
+    assert_eq!(v["run"]["status"], "done", "{v}");
+    let calls = r.s.label_calls.load(Ordering::SeqCst);
+    assert!(calls >= 3, "{calls}");
+    let saved: i64 = r.db().query_row("SELECT COUNT(*) FROM live_pipeline_partials WHERE stage = 'classify'", [], |x| x.get(0)).unwrap();
+    assert_eq!(saved as usize, calls);
+    assert_eq!(v["run"]["labelled"], 6);
+    // a continued run does not ask again
+    r.db().execute("UPDATE live_pipeline_runs SET status = 'interrupted'", []).unwrap();
+    assert_eq!(r.start(json!({"continue": true})).await.0, 200);
+    assert_eq!(r.finished(30).await["run"]["status"], "done");
+    assert_eq!(r.s.label_calls.load(Ordering::SeqCst), calls);
+    std::env::remove_var("ND_PIPELINE_CLASSIFY_CHARS");
+}
+
+#[tokio::test]
+async fn skip_table_talk_leaves_it_out_of_the_recap_input() {
+    let r = rig("lp9.db", true).await;
+    pretend_recap_jobs_finish(&r);
+    *r.s.label.lock().unwrap() = Some("odd_table".into());
+    // segment row ids 1..4: 1 and 3 are labelled table talk, 2 and 4 get no label
+    r.seg(0, "Pizza is here.", json!({}));
+    r.seg(1, "The gate creaked open.", json!({}));
+    r.seg(2, "Who has the dip?", json!({}));
+    r.seg(3, "Varga stepped inside.", json!({}));
+    assert_eq!(r.start(json!({"classify": true, "recap": true, "recap_skip_table_talk": true})).await.0, 200);
+    let v = r.finished(30).await;
+    assert_eq!(v["run"]["status"], "done", "{v}");
+    let t: String = r.db().query_row("SELECT COALESCE(transcript, '') FROM audio_jobs WHERE game_session_id = ?1", [SID], |x| x.get(0)).unwrap();
+    assert!(!t.contains("Pizza") && !t.contains("dip"), "{t}");
+    assert!(t.contains("gate creaked") && t.contains("Varga stepped"), "unlabelled passages stay: {t}");
+    // the downloadable cleaned copy has everything
+    assert!(r.cleaned().contains("Pizza is here."));
+    // off by default: a plain run keeps the table talk in the recap
+    assert_eq!(r.start(json!({"recap": true})).await.0, 200);
+    assert_eq!(r.finished(30).await["run"]["status"], "done");
+    let t2: String = r.db().query_row("SELECT COALESCE(transcript, '') FROM audio_jobs WHERE game_session_id = ?1 ORDER BY id DESC LIMIT 1", [SID], |x| x.get(0)).unwrap();
+    assert!(t2.contains("Pizza is here."), "{t2}");
+}
+
+#[tokio::test]
+async fn a_garbled_answer_leaves_segments_unlabelled() {
+    let r = rig("lp10.db", true).await;
+    r.seg(0, "Something said.", json!({}));
+    r.seg(1, "Something else.", json!({}));
+    assert_eq!(r.start(json!({"recap": false, "classify": true})).await.0, 200);
+    let v = r.finished(30).await;
+    assert_eq!(v["run"]["status"], "done", "{v}");
+    assert_eq!(v["run"]["labelled"], 0);
+    assert!(meta_of(&r, 0).get("kind").is_none() && meta_of(&r, 1).get("kind").is_none());
 }

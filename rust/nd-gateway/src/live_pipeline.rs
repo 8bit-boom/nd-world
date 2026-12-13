@@ -36,7 +36,6 @@ use crate::writes;
 const MAX_NAMES: usize = 100;
 const NO_MODEL: &str = "The AI is not set up: choose a model in Settings first";
 /// Part of every saved label answer's key: bump it when the prompt changes
-#[allow(dead_code)]
 const PROMPT_VERSION: &str = "lp1";
 
 // ── routes ─────────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -540,14 +539,143 @@ pub(crate) fn clean_parts(parts: &[Part], dedupe: bool) -> Cleaned {
 
 // ── classify (MIC-24) ──────────────────────────────────────────────────────────────────────────────────────────────
 
-async fn classify_phase(_cfg: &Config, _db: &Db, _sid: i64, _run: i64) -> Result<(), String> {
+const SYSTEM_PROMPT: &str = "You label passages of a tabletop role-playing session recording that was transcribed by a speech model. \
+Label each passage with exactly one of: \"ic\" (in character: the story, what characters say and do), \"table\" (table talk: jokes, food, breaks, phones, anything outside the game) or \"rules\" (rules talk: dice, \
+rulings, game mechanics, character sheets). Each passage starts with its id in square brackets. Answer with one JSON object per line and nothing else, like {\"i\": 12, \"k\": \"ic\"}. \
+Label every passage you can; skip a passage you cannot judge.";
+
+/// Characters of passages in one request (the model's window, half of it for the input; `ND_PIPELINE_CLASSIFY_CHARS` for tests)
+fn classify_chars() -> usize {
+    if let Some(n) = std::env::var("ND_PIPELINE_CLASSIFY_CHARS").ok().and_then(|v| v.trim().parse::<usize>().ok()).filter(|n| *n >= 50) {
+        return n;
+    }
+    let window = match crate::long_io::known_window() { 0 => 16384, w => w.max(2048) };
+    (((window / 2 - 600).max(400)) as usize) * 3
+}
+
+/// The passages (segment row id, words) cut into requests: whole passages only, at most 120 per request. Pure, tested.
+pub(crate) fn classify_chunks(items: &[(i64, String)], max_chars: usize) -> Vec<Vec<(i64, String)>> {
+    let (mut out, mut cur, mut size): (Vec<Vec<(i64, String)>>, Vec<(i64, String)>, usize) = (vec![], vec![], 0);
+    for (id, body) in items {
+        let body: String = body.chars().take(600).collect();
+        let len = body.chars().count() + 12;
+        if !cur.is_empty() && (size + len > max_chars || cur.len() >= 120) {
+            out.push(std::mem::take(&mut cur));
+            size = 0;
+        }
+        size += len;
+        cur.push((*id, body));
+    }
+    if !cur.is_empty() {
+        out.push(cur);
+    }
+    out
+}
+
+/// `{"i": 12, "k": "table"}` lines out of a model's answer: only ids that were asked about and the three kinds; anything else (prose, broken lines) is ignored. Pure, tested.
+pub(crate) fn parse_labels(answer: &str, asked: &[i64]) -> Vec<(i64, String)> {
+    let mut out: Vec<(i64, String)> = vec![];
+    for l in answer.lines() {
+        let l = l.trim().trim_end_matches(',');
+        let Some(start) = l.find('{') else { continue };
+        let Some(end) = l.rfind('}') else { continue };
+        let Ok(v) = serde_json::from_str::<Value>(&l[start..=end]) else { continue };
+        let (Some(i), Some(k)) = (v.get("i").and_then(Value::as_i64), v.get("k").and_then(Value::as_str)) else { continue };
+        let k = k.trim().to_lowercase();
+        if asked.contains(&i) && matches!(k.as_str(), "ic" | "table" | "rules") && !out.iter().any(|(x, _)| *x == i) {
+            out.push((i, k));
+        }
+    }
+    out
+}
+
+async fn classify_ask(cfg: &Config, db: &Db, user: &str) -> Result<String, String> {
+    let mut opts = Map::new();
+    opts.insert("temperature".into(), json!(0.1));
+    opts.insert("num_predict".into(), json!(4096));
+    let mut b = Map::new();
+    b.insert("messages".into(), json!([{"role": "user", "content": user}]));
+    b.insert("system".into(), json!(SYSTEM_PROMPT));
+    b.insert("model".into(), json!(""));
+    b.insert("surface".into(), json!("chat"));
+    b.insert("think".into(), json!(false));
+    b.insert("effort".into(), json!(""));
+    b.insert("preserve_thinking".into(), json!(false));
+    b.insert("options".into(), Value::Object(opts));
+    b.insert("continue_rounds".into(), json!(0));
+    let mut rx = crate::ai::turn_stream(cfg, &db.c(), &b).ok_or_else(|| NO_MODEL.to_string())?;
+    let (mut out, mut error) = (String::new(), String::new());
+    while let Some(line) = rx.recv().await {
+        match crate::campaign_summary::parse_event(&line) {
+            crate::campaign_summary::Ev::Token(t) => out.push_str(&t),
+            crate::campaign_summary::Ev::Error(e) => error = e,
+            crate::campaign_summary::Ev::Other => {}
+        }
+    }
+    if !error.is_empty() {
+        return Err(error);
+    }
+    // the leak guard: a reasoning block the server failed to split off is never read as labels
+    let text = crate::ai::strip_leaked_reasoning_logged(&out, "the model", "labelling a session transcript");
+    Ok(crate::campaign_summary::unfence(text.trim()))
+}
+
+/// One label per passage, by the model, in requests sized to its window. Each answer is saved as it comes (`live_pipeline_partials`), so a restart or Continue costs nothing
+/// already done. A label goes into `meta.kind` (`kind_source` "ai") only where the GM has not set one; an unparsable answer leaves its passages unlabelled.
+async fn classify_phase(cfg: &Config, db: &Db, sid: i64, run: i64) -> Result<(), String> {
+    let model = crate::ai::backend(&db.c()).map(|b| b.model).unwrap_or_default();
+    let items: Vec<(i64, String)> = render_parts(&db.c(), sid).into_iter().filter(|p| p.seg_row > 0 && !p.body.trim().is_empty()).map(|p| (p.seg_row, p.body)).collect();
+    let chunks = classify_chunks(&items, classify_chars());
+    let total = chunks.len() as i64;
+    let mut labelled = 0usize;
+    for (n, chunk) in chunks.iter().enumerate() {
+        if !step(db, run, "classify", "", Some((n as i64, total))) {
+            return Err("gone".into());
+        }
+        let user: String = chunk.iter().map(|(id, b)| format!("[{id}] {}\n", b.replace('\n', " "))).collect();
+        let key = sha(&[PROMPT_VERSION, &model, &user]);
+        let saved: Option<String> = db.c().query_row("SELECT text FROM live_pipeline_partials WHERE run_id=?1 AND stage='classify' AND idx=?2 AND key=?3", params![run, n as i64, key], |r| r.get(0)).optional().ok().flatten();
+        let answer = match saved {
+            Some(a) => a,
+            None => {
+                let a = classify_ask(cfg, db, &user).await?;
+                let _ = db.c().execute("INSERT OR REPLACE INTO live_pipeline_partials (run_id, stage, idx, key, text) VALUES (?1,'classify',?2,?3,?4)", params![run, n as i64, key, a]);
+                a
+            }
+        };
+        let asked: Vec<i64> = chunk.iter().map(|(id, _)| *id).collect();
+        for (id, kind) in parse_labels(&answer, &asked) {
+            if apply_label(&db.c(), id, &kind) {
+                labelled += 1;
+            }
+        }
+    }
+    if !step(db, run, "classify", "", Some((total, total))) || !set_result(db, run, &[("labelled", json!(labelled))]) {
+        return Err("gone".into());
+    }
     Ok(())
+}
+
+/// Sets an AI label on a segment unless the GM tagged it (read again here, so a tag made while the run was going still wins). True when it was set.
+pub(crate) fn apply_label(db: &Connection, seg_row: i64, kind: &str) -> bool {
+    let Some(raw) = db.query_row("SELECT meta_json FROM live_segments WHERE id = ?1", [seg_row], |r| r.get::<_, String>(0)).optional().ok().flatten() else { return false };
+    let mut meta = serde_json::from_str::<Value>(&raw).ok().filter(|v| v.is_object()).unwrap_or_else(|| json!({}));
+    if meta.get("kind_source").and_then(Value::as_str) == Some("gm") {
+        return false;
+    }
+    meta["kind"] = json!(kind);
+    meta["kind_source"] = json!("ai");
+    db.execute("UPDATE live_segments SET meta_json = ?1, updated_at = ?2 WHERE id = ?3", params![meta.to_string(), now_secs() * 1000, seg_row]).is_ok()
 }
 
 // ── recap ──────────────────────────────────────────────────────────────────────────────────────────────────────────
 
-/// The text the recap reads: the cleaned transcript (without the table talk when asked, MIC-24)
-fn recap_text(result: &Value, _options: &Value) -> String {
+/// The text the recap reads: the cleaned transcript; with `recap_skip_table_talk` the passages whose kind is table talk (whoever set it) are left out, unlabelled ones stay
+fn recap_text(db: &Db, sid: i64, result: &Value, options: &Value) -> String {
+    if options.get("recap_skip_table_talk").and_then(Value::as_bool).unwrap_or(false) {
+        let parts: Vec<Part> = render_parts(&db.c(), sid).into_iter().filter(|p| p.kind != "table").collect();
+        return clean_parts(&parts, options.get("clean").and_then(Value::as_bool).unwrap_or(true)).text;
+    }
     result.get("cleaned").and_then(Value::as_str).unwrap_or("").to_string()
 }
 
@@ -567,7 +695,7 @@ async fn recap_phase(_cfg: &Config, db: &Db, wid: i64, sid: i64, run: i64, uid: 
     let job = match job {
         Some(j) => j,
         None => {
-            let text = recap_text(&result, options);
+            let text = recap_text(db, sid, &result, options);
             if text.trim().is_empty() {
                 return Err("There is no text to summarize".into());
             }
@@ -644,7 +772,6 @@ fn room_note(db: &Connection, wid: i64, sid: i64, result: &Value) -> Result<Valu
     Ok(json!({"campaign_id": cid, "pin_id": pin, "label": label}))
 }
 
-#[allow(dead_code)]
 fn sha(parts: &[&str]) -> String {
     let mut h = Sha256::new();
     for p in parts {
@@ -671,6 +798,23 @@ mod tests {
         let raw = clean_parts(&parts, false);
         assert_eq!(raw.dropped, 0);
         assert_eq!(raw.text.matches("\n\n").count(), 2);
+    }
+
+    #[test]
+    fn passages_are_cut_into_whole_requests() {
+        let items: Vec<(i64, String)> = (1..=7).map(|i| (i, "x".repeat(40))).collect();
+        let c = classify_chunks(&items, 120);
+        assert!(c.len() >= 3 && c.iter().all(|ch| ch.len() <= 2), "{}", c.len());
+        assert_eq!(c.iter().map(|x| x.len()).sum::<usize>(), 7);
+        assert_eq!(classify_chunks(&items, 100_000).len(), 1);
+        assert!(classify_chunks(&[], 100).is_empty());
+    }
+
+    #[test]
+    fn labels_are_read_leniently_and_only_for_asked_ids() {
+        let a = "Sure!\n{\"i\": 1, \"k\": \"table\"},\n{\"i\": 2, \"k\": \"IC\"}\n{\"i\": 3, \"k\": \"loud\"}\n{\"i\": 99, \"k\": \"ic\"}\n{\"i\": 1, \"k\": \"rules\"}\nnot json {";
+        assert_eq!(parse_labels(a, &[1, 2, 3]), vec![(1, "table".to_string()), (2, "ic".to_string())]);
+        assert!(parse_labels("I cannot help with that.", &[1]).is_empty());
     }
 
     #[test]
