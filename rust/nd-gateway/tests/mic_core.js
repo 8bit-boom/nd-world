@@ -1,0 +1,196 @@
+// The microphone logic (static/js/nd-mic-core.js): presets, devices, levels, bandwidth, error advice, containers, prefs.
+const { test } = require('node:test');
+const assert = require('node:assert/strict');
+const M = require('../../../static/js/nd-mic-core.js');
+
+test('presets resolve with overrides and unknown ids fall back to laptop', () => {
+  assert.equal(M.resolvePreset('nope').id, 'laptop');
+  assert.equal(M.resolvePreset('speakerphone').ns, false);
+  assert.equal(M.resolvePreset('speakerphone').agc, false);
+  const o = M.resolvePreset('speakerphone', { ns: true, bitrate: 999 });
+  assert.equal(o.ns, true);
+  assert.equal(o.bitrate, 32000, 'an unknown bitrate keeps the preset default');
+  assert.equal(M.resolvePreset('laptop', { bitrate: 64000 }).bitrate, 64000);
+  assert.equal(M.resolvePreset('studio').bitrate, 48000);
+  assert.equal(M.resolvePreset('custom', { ec: false }).id, 'custom');
+  for (const id of ['laptop', 'speakerphone', 'studio']) {
+    const p = M.resolvePreset(id);
+    assert.equal(p.channelCount, 1);
+    assert.deepEqual(p.sampleRate, { ideal: 48000 });
+    assert.equal(p.voiceIsolation, false);
+  }
+});
+
+test('constraints carry an exact device only when given and always ask for mono', () => {
+  const none = M.buildConstraints({ preset: 'speakerphone' });
+  assert.equal(none.audio.deviceId, undefined);
+  assert.equal(none.audio.noiseSuppression, false);
+  assert.equal(none.audio.echoCancellation, true);
+  assert.deepEqual(none.audio.channelCount, { ideal: 1 });
+  assert.deepEqual(none.audio.sampleRate, { ideal: 48000 });
+  const withId = M.buildConstraints(M.resolvePreset('laptop'), 'abc');
+  assert.deepEqual(withId.audio.deviceId, { exact: 'abc' });
+  assert.equal(withId.audio.autoGainControl, true);
+});
+
+test('devices match by id, then label, then normalised label', () => {
+  const devices = [
+    { kind: 'audioinput', deviceId: 'd1', label: 'Default - Headset (EMEET M0 Plus)' },
+    { kind: 'audioinput', deviceId: 'd2', label: 'MacBook Pro Microphone' },
+    { kind: 'videoinput', deviceId: 'v1', label: 'Camera' },
+  ];
+  assert.equal(M.matchDevice(devices, { deviceId: 'd2', label: 'x' }).how, 'id');
+  assert.equal(M.matchDevice(devices, { deviceId: 'gone', label: 'MacBook Pro Microphone' }).how, 'label');
+  const fuzzy = M.matchDevice(devices, { deviceId: 'gone', label: 'Headset (EMEET M0 Plus)' });
+  assert.equal(fuzzy.how, 'fuzzy');
+  assert.equal(fuzzy.device.deviceId, 'd1');
+  assert.deepEqual(M.matchDevice(devices, { deviceId: 'gone', label: 'Other mic' }), { device: null, how: null });
+  assert.deepEqual(M.matchDevice(devices, {}), { device: null, how: null });
+  assert.equal(M.normLabel('Communications - USB Mic (046d:0825)  '), 'usb mic');
+  assert.equal(M.isWrongDevice('MacBook Pro Microphone', 'Headset (EMEET M0 Plus)'), true);
+  assert.equal(M.isWrongDevice('Default - Headset (EMEET M0 Plus)', 'Headset (EMEET M0 Plus)'), false);
+  assert.equal(M.isWrongDevice('', 'Headset'), false);
+});
+
+test('level math on buffers', () => {
+  const buf = Float32Array.from([0.5, -0.5, 0.5, -0.5]);
+  assert.equal(M.rmsOf(buf), 0.5);
+  assert.equal(M.peakOf(buf), 0.5);
+  assert.ok(Math.abs(M.dbfs(0.5) + 6.02) < 0.01);
+  assert.equal(M.dbfs(0), -180);
+  assert.equal(M.clippedRatio(Float32Array.from([1, 0, -1, 0.2])), 0.5);
+  assert.equal(M.allZero(new Float32Array(8)), true);
+  assert.equal(M.allZero(Float32Array.from([0, 0.0001])), false);
+});
+
+test('level tracker flags clipping, too quiet and digital silence', () => {
+  // clipping: 0.5 % of the samples at full scale for 2 s
+  let t = M.createLevelTracker();
+  let r;
+  for (let i = 0; i < 25; i++) r = t.push({ rms: 0.3, peak: 1, clipped: 0.005, zeros: false, now: i * 100 });
+  assert.equal(r.clipping, true);
+  t = M.createLevelTracker();
+  for (let i = 0; i < 25; i++) r = t.push({ rms: 0.3, peak: 0.6, clipped: 0, zeros: false, now: i * 100 });
+  assert.equal(r.clipping, false);
+  // too quiet: speech whose peaks stay at -40 dBFS, over a -70 dB room
+  t = M.createLevelTracker();
+  for (let i = 0; i < 300; i++) {
+    const talking = i % 3 !== 0;
+    r = t.push({ rms: talking ? 0.006 : 0.0003, peak: talking ? 0.01 : 0.0006, clipped: 0, zeros: false, now: i * 100 });
+  }
+  assert.equal(r.tooQuiet, true);
+  assert.ok(r.noiseFloorDb < -60);
+  // normal speech is not "too quiet"
+  t = M.createLevelTracker();
+  for (let i = 0; i < 300; i++) {
+    const talking = i % 3 !== 0;
+    r = t.push({ rms: talking ? 0.08 : 0.0003, peak: talking ? 0.3 : 0.0006, clipped: 0, zeros: false, now: i * 100 });
+  }
+  assert.equal(r.tooQuiet, false);
+  // digital silence: every sample exactly 0 for 9 s
+  t = M.createLevelTracker();
+  for (let i = 0; i <= 90; i++) r = t.push({ rms: 0, peak: 0, clipped: 0, zeros: true, now: i * 100 });
+  assert.equal(r.digitalSilence, true);
+});
+
+function spectrum(cutoffHz, sampleRate = 48000, fftSize = 2048) {
+  const bins = fftSize / 2, a = new Float32Array(bins);
+  for (let i = 0; i < bins; i++) a[i] = (i * sampleRate / fftSize) <= cutoffHz ? -40 : -120;
+  return a;
+}
+
+test('bandwidth estimator classifies synthetic spectra', () => {
+  const run = (hz, frames = 30) => {
+    const e = M.createBandwidthEstimator({ sampleRate: 48000, fftSize: 2048 });
+    for (let i = 0; i < frames; i++) e.push(spectrum(hz));
+    return e.result();
+  };
+  assert.equal(run(3400).cls, 'narrowband');
+  assert.equal(run(7500).cls, 'wideband');
+  assert.equal(run(10000).cls, 'superwide');
+  assert.equal(run(16000).cls, 'fullband');
+  assert.ok(Math.abs(run(3400).cutoffHz - 3400) < 50);
+  assert.equal(run(16000, 19), null, 'fewer than 20 voiced frames');
+  // silent frames are not counted
+  const e = M.createBandwidthEstimator({ sampleRate: 48000, fftSize: 2048 });
+  for (let i = 0; i < 50; i++) e.push(new Float32Array(1024).fill(-100));
+  assert.equal(e.result(), null);
+  // one isolated bin high up is ignored
+  const e2 = M.createBandwidthEstimator({ sampleRate: 48000, fftSize: 2048 });
+  for (let i = 0; i < 30; i++) { const s = spectrum(3400); s[600] = -40; e2.push(s); }
+  assert.equal(e2.result().cls, 'narrowband');
+  assert.equal(M.describeQuality('narrowband').level, 'warn');
+  assert.match(M.describeQuality('narrowband').short, /Phone-call/);
+  assert.equal(M.describeQuality('wideband').level, 'ok');
+  assert.equal(M.describeQuality('fullband').short, 'Full quality');
+});
+
+test('error advice names the fix per platform', () => {
+  const win = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/130';
+  const iphone = 'Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) Safari/605';
+  const mac = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) Safari/605';
+  const android = 'Mozilla/5.0 (Linux; Android 14) Chrome/130 Mobile';
+  const insecure = M.micErrorAdvice({ name: 'TypeError' }, { secure: false, hasMediaDevices: false, host: '192.168.1.5', ua: win });
+  assert.match(insecure.title, /not secure/);
+  assert.match(insecure.steps.join(' '), /https/);
+  const denied = (ua) => M.micErrorAdvice({ name: 'NotAllowedError' }, { secure: true, hasMediaDevices: true, hasMediaRecorder: true, ua, host: 'x.test' });
+  assert.match(denied(win).steps.join('\n'), /Privacy & security/);
+  assert.match(denied(iphone).steps.join('\n'), /Settings → Safari/);
+  assert.match(denied(mac).steps.join('\n'), /System Settings/);
+  assert.match(denied(android).steps.join('\n'), /Apps/);
+  const env = { secure: true, hasMediaDevices: true, hasMediaRecorder: true, ua: win };
+  assert.match(M.micErrorAdvice({ name: 'NotReadableError' }, env).title, /busy/);
+  assert.match(M.micErrorAdvice({ name: 'NotFoundError' }, env).steps.join(' '), /Bluetooth/);
+  assert.match(M.micErrorAdvice({ name: 'OverconstrainedError' }, env).title, /not available/);
+  assert.match(M.micErrorAdvice({ name: 'NotAllowedError' }, { ...env, hasMediaRecorder: false }).title, /cannot record audio/);
+  assert.equal(M.micErrorAdvice({ name: 'Weird', message: 'boom' }, env).title, 'Weird: boom');
+  assert.equal(M.platformOf('Mozilla/5.0 (Macintosh) Mobile'), 'ios', 'iPadOS pretends to be a Mac');
+});
+
+test('mime and filename: mp4 is m4a', () => {
+  assert.equal(M.filenameFor('audio/mp4'), 'recording.m4a');
+  assert.equal(M.filenameFor('audio/mp4;codecs=mp4a.40.2'), 'recording.m4a');
+  assert.equal(M.filenameFor('audio/webm;codecs=opus'), 'recording.webm');
+  assert.equal(M.filenameFor('audio/ogg;codecs=opus'), 'recording.ogg');
+  assert.equal(M.filenameFor(''), 'recording.webm');
+  assert.equal(M.pickMime((t) => t === 'audio/mp4'), 'audio/mp4');
+  assert.equal(M.pickMime(() => false), '');
+  assert.equal(M.pickMime((t) => true), 'audio/webm;codecs=opus');
+});
+
+test('preset bitrate and mime are what the recorder will ask for', () => {
+  assert.equal(M.pickMime((t) => t === 'audio/mp4'), 'audio/mp4');
+  assert.equal(M.resolvePreset('laptop').bitrate, 32000);
+});
+
+test('prefs survive a throwing storage', () => {
+  const boom = { getItem() { throw new Error('blocked'); }, setItem() { throw new Error('full'); } };
+  const p = M.readPrefs(boom);
+  assert.equal(p.preset, 'laptop');
+  assert.equal(p.deviceId, '');
+  assert.equal(M.writePrefs(boom, p), false);
+  const mem = {}; const st = { getItem: (k) => (k in mem ? mem[k] : null), setItem: (k, v) => { mem[k] = v; } };
+  assert.equal(M.writePrefs(st, { deviceId: 'a', label: 'L', preset: 'studio', overrides: { ns: true, evil: 1 }, extra: 'x' }), true);
+  const back = M.readPrefs(st);
+  assert.equal(back.deviceId, 'a');
+  assert.equal(back.preset, 'studio');
+  assert.deepEqual(back.overrides, { ns: true });
+  assert.equal(back.extra, undefined);
+  mem[M.PREFS_KEY] = '{not json';
+  assert.equal(M.readPrefs(st).preset, 'laptop');
+});
+
+test('digital silence triggers after the configured seconds, a quiet room does not', () => {
+  let t = M.createLevelTracker();
+  let r;
+  for (let i = 0; i < 600; i++) r = t.push({ rms: 0.0005, peak: 0.001, clipped: 0, zeros: false, now: i * 100 });
+  assert.equal(r.digitalSilence, false);
+  t = M.createLevelTracker();
+  for (let i = 0; i < 90; i++) r = t.push({ rms: 0, peak: 0, clipped: 0, zeros: true, now: i * 100 });
+  assert.equal(r.digitalSilence, true);
+  t = M.createLevelTracker({ digitalSilenceSec: 2 });
+  for (let i = 0; i < 25; i++) r = t.push({ rms: 0, peak: 0, clipped: 0, zeros: true, now: i * 100 });
+  assert.equal(r.digitalSilence, true);
+  r = t.push({ rms: 0.1, peak: 0.2, clipped: 0, zeros: false, now: 3000 });
+  assert.equal(r.digitalSilence, false, 'real samples clear it');
+});
