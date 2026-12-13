@@ -431,3 +431,122 @@ async fn an_edited_text_is_what_the_transcript_shows() {
     }
     assert_eq!(status(&t).await["transcript"], "[0:00:00] Varga draws");
 }
+
+// ── MIC-19: storage ──
+
+fn live_dir(t: &TestApp, sid: i64) -> std::path::PathBuf {
+    t.dir.path().join(format!("uploads/live/{sid}"))
+}
+
+#[tokio::test]
+async fn deleting_audio_keeps_the_transcript() {
+    let (t, _m) = rig("ls20.db").await;
+    assert_eq!(upload(&t, &t.gm, SID, 0, "1", "{}", bytes()).await.0, 200);
+    settle(&t, 10).await;
+    let before = status(&t).await["transcript"].clone();
+    assert!(live_dir(&t, SID).exists());
+    let (s, _, b) = send(&t.app, "GET", &format!("/api/sessions/{SID}/live-audio"), &t.gm, None, &[]).await;
+    assert_eq!(s, 200);
+    assert_eq!(serde_json::from_str::<Value>(&b).unwrap()["count"], 1);
+    let (s, _, b) = send(&t.app, "POST", &format!("/api/sessions/{SID}/live-audio/delete"), &t.gm, Some(json!({})), &[]).await;
+    assert_eq!(s, 200, "{b}");
+    assert_eq!(serde_json::from_str::<Value>(&b).unwrap()["deleted_bytes"], 8);
+    assert!(!live_dir(&t, SID).exists(), "the files are gone");
+    let (_, _, b) = send(&t.app, "GET", &format!("/api/sessions/{SID}/live-audio"), &t.gm, None, &[]).await;
+    assert_eq!(serde_json::from_str::<Value>(&b).unwrap()["count"], 0);
+    assert_eq!(status(&t).await["transcript"], before, "every text stays");
+    assert_eq!(row(&t, 0).4, "", "no audio path any more");
+    // nothing left to re-transcribe
+    let (s, _, b) = send(&t.app, "POST", &format!("/api/sessions/{SID}/live/retranscribe"), &t.gm, Some(json!({})), &[]).await;
+    assert_eq!(s, 200, "{b}");
+    assert_eq!(serde_json::from_str::<Value>(&b).unwrap()["queued"], 0);
+}
+
+#[tokio::test]
+async fn delete_is_refused_while_transcribing() {
+    let (t, _m) = rig("ls21.db").await;
+    {
+        let db = rusqlite::Connection::open(&t.cfg.db_path).unwrap();
+        assert!(nd_gateway::startup::ensure_live_segments(&db));
+        // a stored segment the worker is not asked to take (no kick: it was never uploaded through the route)
+        db.execute("INSERT INTO live_segments (world_id, game_session_id, recording_id, seg_index, status, audio_rel) VALUES (1, ?1, ?2, 0, 'stored', 'live/801/x/000000.webm')", rusqlite::params![SID, RID]).unwrap();
+    }
+    std::fs::create_dir_all(live_dir(&t, SID)).unwrap();
+    std::fs::write(live_dir(&t, SID).join("a.webm"), b"audio").unwrap();
+    let (s, _, b) = send(&t.app, "POST", &format!("/api/sessions/{SID}/live-audio/delete"), &t.gm, Some(json!({})), &[]).await;
+    assert_eq!(s, 409, "{b}");
+    assert!(b.contains("Still transcribing"), "{b}");
+    assert!(live_dir(&t, SID).join("a.webm").exists(), "nothing was deleted");
+}
+
+#[tokio::test]
+async fn retranscribe_uses_the_chosen_model() {
+    let (t, m) = rig("ls22.db").await;
+    assert_eq!(upload(&t, &t.gm, SID, 0, "1", "{}", bytes()).await.0, 200);
+    assert_eq!(upload(&t, &t.gm, SID, 1, "1", "{}", bytes()).await.0, 200);
+    settle(&t, 10).await;
+    assert_eq!(status(&t).await["transcript"], "[0:00:00] seg 0\n\n[0:01:00] seg 1");
+    *m.text.lock().unwrap() = Some("better words".into());
+    let (s, _, b) = send(&t.app, "POST", &format!("/api/sessions/{SID}/live/retranscribe"), &t.gm, Some(json!({"model": "large-v3"})), &[]).await;
+    assert_eq!(s, 200, "{b}");
+    let v: Value = serde_json::from_str(&b).unwrap();
+    assert_eq!(v["queued"], 2, "{b}");
+    assert_eq!(v["audio_seconds"], 120);
+    let v = settle(&t, 10).await;
+    assert_eq!(v["transcript"], "[0:00:00] better words\n\n[0:01:00] better words", "{v}");
+    let models = m.models.lock().unwrap().clone();
+    assert_eq!(&models[models.len() - 2..], ["large-v3", "large-v3"], "{models:?}");
+    let md = meta(&t, 0);
+    assert_eq!(md["prev_text"], "seg 0", "the old text is kept per segment");
+    // a bad model name is refused; "" means the configured model
+    let (s, _, _) = send(&t.app, "POST", &format!("/api/sessions/{SID}/live/retranscribe"), &t.gm, Some(json!({"model": "a b;rm"})), &[]).await;
+    assert_eq!(s, 400);
+    let (s, _, b) = send(&t.app, "POST", &format!("/api/sessions/{SID}/live/retranscribe"), &t.gm, Some(json!({"recording_id": RID})), &[]).await;
+    assert_eq!(s, 200, "{b}");
+    settle(&t, 10).await;
+    assert_eq!(m.models.lock().unwrap().last().unwrap(), "small");
+}
+
+#[tokio::test]
+async fn storage_totals_are_per_world_and_gm_only() {
+    let (t, _m) = rig("ls23.db").await;
+    assert_eq!(upload(&t, &t.gm, SID, 0, "1", "{}", vec![9u8; 100]).await.0, 200);
+    settle(&t, 10).await;
+    {
+        // a session of another world with audio on disk
+        let db = rusqlite::Connection::open(&t.cfg.db_path).unwrap();
+        db.execute("INSERT INTO worlds (id, name, slug) VALUES (2, 'Other', 'other')", []).ok();
+        db.execute("INSERT INTO game_sessions (id, world_id, session_num, title) VALUES (802, 2, 1, 'Elsewhere')", []).unwrap();
+    }
+    std::fs::create_dir_all(live_dir(&t, 802)).unwrap();
+    std::fs::write(live_dir(&t, 802).join("x.webm"), vec![1u8; 5000]).unwrap();
+    let (s, _, b) = send(&t.app, "GET", "/api/stt/storage", &t.gm, None, &[]).await;
+    assert_eq!(s, 200, "{b}");
+    let v: Value = serde_json::from_str(&b).unwrap();
+    assert_eq!(v["total_bytes"], 100, "only the active world's sessions: {b}");
+    assert_eq!(v["sessions"].as_array().unwrap().len(), 1);
+    assert_eq!(v["sessions"][0]["id"], SID);
+    assert_eq!(v["sessions"][0]["bytes"], 100);
+    assert_eq!(v["sessions"][0]["segments"], 1);
+    assert!(v["free_bytes"].as_u64().unwrap() > 0);
+    assert!(v["reserve_bytes"].as_u64().is_some());
+    // GM only
+    add_user(&t, 70, "p@x.test", "player");
+    let player = login(&t, "p@x.test", "pw-p@x.test").await;
+    let (s, _, _) = send(&t.app, "GET", "/api/stt/storage", &player, None, &[]).await;
+    assert_eq!(s, 403);
+    let (s, _, _) = send(&t.app, "GET", "/api/stt/storage", "", None, &[]).await;
+    assert!(s == 401 || s == 403);
+    // and the delete / re-transcribe routes refuse a player and a signed-out caller
+    for path in [format!("/api/sessions/{SID}/live-audio/delete"), format!("/api/sessions/{SID}/live/retranscribe")] {
+        let (s, _, _) = send(&t.app, "POST", &path, &player, Some(json!({})), &[]).await;
+        assert!(s == 403 || s == 404, "player {path}: {s}");
+        let (s, _, _) = send(&t.app, "POST", &path, "", Some(json!({})), &[]).await;
+        assert!(s == 401 || s == 403, "signed out {path}: {s}");
+    }
+    assert!(live_dir(&t, SID).exists(), "a refused delete removes nothing");
+    // a member of this world cannot touch the other world's session (the GM is the one global role, as everywhere else)
+    let (s, _, _) = send(&t.app, "POST", "/api/sessions/802/live-audio/delete", &player, Some(json!({})), &[]).await;
+    assert!(s == 403 || s == 404, "{s}");
+    assert!(live_dir(&t, 802).exists());
+}

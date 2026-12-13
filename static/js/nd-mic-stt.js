@@ -48,7 +48,34 @@
     var save = el('button', { type: 'button', id: 'stt-save-btn', className: 'ai-recap-btn' }, 'Save');
     var saved = el('span', { id: 'stt-saved', style: SMALL });
     saveRow.appendChild(save); saveRow.appendChild(saved);
-    [langRow, langNote, probeRow, vocabRow, terms, vocabOut, saveRow].forEach(function (n) { wrap.appendChild(n); });
+    // — recordings on the server (storage) —
+    var storeHead = el('div', { style: 'font-weight:bold;font-size:.85rem;margin-top:.4rem' }, 'Recordings on the server');
+    var storeOut = el('div', { id: 'stt-storage', style: SMALL });
+    var storeTable = el('table', { id: 'stt-storage-table', style: SMALL + ';border-collapse:collapse;width:100%;max-width:40rem;display:none' });
+    function fmtBytes(n) { n = Number(n) || 0; return n < 1048576 ? Math.round(n / 1024) + ' KB' : n < 1073741824 ? (n / 1048576).toFixed(1) + ' MB' : (n / 1073741824).toFixed(2) + ' GB'; }
+    function refreshStorage() {
+      json('GET', '/api/stt/storage').then(function (r) {
+        if (!r.ok) { storeOut.textContent = ''; return; }
+        var j = r.j;
+        storeOut.textContent = fmtBytes(j.total_bytes) + ' of raw audio in this world · ' + (j.free_bytes == null ? 'free space unknown' : fmtBytes(j.free_bytes) + ' free on the disk (new audio is refused below ' + fmtBytes(j.reserve_bytes) + ')') +
+          '. Backups include these recordings.';
+        storeTable.textContent = '';
+        storeTable.style.display = (j.sessions || []).length ? '' : 'none';
+        (j.sessions || []).forEach(function (s) {
+          var tr = el('tr');
+          [('#' + (s.session_num || s.id) + ' ' + (s.title || '')), fmtBytes(s.bytes), s.segments + ' file(s)'].forEach(function (c) { tr.appendChild(el('td', { style: 'padding:.2rem .4rem;border-top:1px solid var(--border)' }, c)); });
+          var td = el('td', { style: 'padding:.2rem .4rem;border-top:1px solid var(--border)' });
+          var b = el('button', { type: 'button', className: 'ai-recap-btn', style: 'padding:.15rem .5rem' }, '🗑 Delete audio');
+          b.setAttribute('data-session', s.id);
+          b.onclick = function () {
+            if (!confirm('Delete the raw audio of this session? This cannot be undone. The transcript stays.')) return;
+            json('POST', '/api/sessions/' + s.id + '/live-audio/delete', {}).then(function (r2) { if (!r2.ok) alert(r2.j.detail || 'Could not delete'); refreshStorage(); });
+          };
+          td.appendChild(b); tr.appendChild(td); storeTable.appendChild(tr);
+        });
+      });
+    }
+    [langRow, langNote, probeRow, vocabRow, terms, vocabOut, saveRow, storeHead, storeOut, storeTable].forEach(function (n) { wrap.appendChild(n); });
     box.appendChild(wrap);
 
     function showCaps(c) {
@@ -73,6 +100,7 @@
     });
     json('GET', '/api/stt/capabilities').then(function (r) { if (r.ok) showCaps(r.j); });
     refreshVocab();
+    refreshStorage();
     probeBtn.onclick = function () {
       probeBtn.disabled = true; probeOut.textContent = 'Asking Studio (five short test calls; the first may take a minute while it loads the speech model)…';
       json('POST', '/api/stt/capabilities/probe', {}).then(function (r) {

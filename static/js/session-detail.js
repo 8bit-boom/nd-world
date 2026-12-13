@@ -1760,7 +1760,45 @@ async function liveRefreshAudioStatus() {
     a.href = `/api/sessions/${SESSION_ID}/live-audio/download`;
     a.textContent = 'Download recording';
     el.appendChild(a);
+    // storage (MIC-19): delete the audio but keep every text, or run the speech model again with another model
+    const del = document.createElement('button');
+    del.type = 'button'; del.id = 'live-audio-delete-btn'; del.className = 'bg-job-btn'; del.style.marginLeft = '.5rem';
+    del.textContent = '🗑 Delete audio (keep transcript)';
+    del.onclick = liveDeleteAudio;
+    const re = document.createElement('button');
+    re.type = 'button'; re.id = 'live-retranscribe-btn'; re.className = 'bg-job-btn'; re.style.marginLeft = '.3rem';
+    re.textContent = '🔁 Re-transcribe…';
+    re.onclick = liveRetranscribe;
+    el.append(del, re);
   } catch (e) { /* best-effort: the transcript itself never depends on this */ }
+}
+
+// Deleting the raw audio cannot be undone; every text stays. The server refuses while segments are still waiting for the transcription.
+async function liveDeleteAudio() {
+  if (!confirm('Delete the raw audio of this session? This cannot be undone. The transcript stays, but it can no longer be re-transcribed with another model.')) return;
+  try {
+    const res = await fetch(`/api/sessions/${SESSION_ID}/live-audio/delete`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) { alert(data.detail || ('Could not delete the audio (HTTP ' + res.status + ')')); return; }
+    liveRefreshAudioStatus();
+  } catch (e) { alert('Could not reach the server: ' + e); }
+}
+// Runs the speech model again over the stored audio. The old text of each segment is kept (the transcript shows it until the new text is there).
+async function liveRetranscribe() {
+  let models = [];
+  try { const r = await fetch('/api/ai/unsloth/audio-models'); if (r.ok) models = ((await r.json()).stt || []).map(m => m.repo_id).filter(Boolean); } catch (e) { /* the box below still takes a name */ }
+  const audioSec = Object.values(_liveSegCache).reduce((sum, sg) => sum + ((sg.duration_ms || 0) / 1000), 0);
+  const eta = _liveSpeed > 0 && audioSec > 0 ? ' (about ' + ndLiveHealth.humanDuration(audioSec / _liveSpeed) + ' at this page\'s measured speed)' : '';
+  const model = prompt('Speech model for the new transcription (leave empty for the configured one).' + (models.length ? '\nDownloaded in Studio: ' + models.join(', ') : '') +
+    '\n\nThis re-transcribes ' + ndLiveHealth.clock(audioSec) + ' of audio' + eta + '. The old text of each segment is kept and replaced as the new text arrives.', '');
+  if (model === null) return;
+  try {
+    const res = await fetch(`/api/sessions/${SESSION_ID}/live/retranscribe`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ model: model.trim() }) });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) { alert(data.detail || ('Could not start (HTTP ' + res.status + ')')); return; }
+    liveSay(data.queued ? `Re-transcribing ${data.queued} segment(s) (${ndLiveHealth.clock(data.audio_seconds)} of audio)…` : 'Nothing to re-transcribe: the audio has been deleted or is still being transcribed.', 8000);
+    _liveStatusSince = 0; liveStartStatusPoll();
+  } catch (e) { alert('Could not reach the server: ' + e); }
 }
 
 // ── Chunks that never reached the server (tab closed or crashed mid-backlog, a long outage): offered on the next visit ──

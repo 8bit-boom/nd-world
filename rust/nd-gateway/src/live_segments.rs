@@ -9,6 +9,8 @@
 //! * `POST /api/sessions/<sid>/live/segments`: multipart `file` + `recording_id` (32 hex), `segment_index`, `started_at_ms`, `duration_ms`, `keep_audio`, `stats` (JSON)
 //! * `GET  /api/sessions/<sid>/live/status?since=<updated_at ms>`: the segments changed since, the transcript, and counts of waiting and failed ones
 //! * `POST /api/sessions/<sid>/live/segments/retry`: `{recording_id?, index?}`: failed segments go back to `stored`
+//! * `POST /api/sessions/<sid>/live-audio/delete`: deletes the raw audio files, keeps every text (refused while segments are still waiting)
+//! * `POST /api/sessions/<sid>/live/retranscribe`: `{model?, recording_id?}`: queues the segments that still have audio again, with another model
 //!
 //! Audio and text are sensitive: nothing here logs them (ids and sizes only), and no route is reachable by a player.
 use axum::body::Body;
@@ -28,6 +30,8 @@ enum Route {
     Upload(i64),
     Status(i64),
     Retry(i64),
+    DeleteAudio(i64),
+    Retranscribe(i64),
 }
 
 fn sid_of(s: &str) -> Option<i64> {
@@ -42,6 +46,8 @@ fn parse(method: &Method, path: &str) -> Option<Route> {
         ("POST", "live/segments") => Some(Route::Upload(sid)),
         ("GET", "live/status") => Some(Route::Status(sid)),
         ("POST", "live/segments/retry") => Some(Route::Retry(sid)),
+        ("POST", "live-audio/delete") => Some(Route::DeleteAudio(sid)),
+        ("POST", "live/retranscribe") => Some(Route::Retranscribe(sid)),
         _ => None,
     }
 }
@@ -177,7 +183,7 @@ pub async fn serve(cfg: Arc<Config>, req: Request<Body>) -> Option<Response<Body
 fn blocking(cfg: &Config, route: Route, method: &Method, uri: &axum::http::Uri, headers: &axum::http::HeaderMap, body: &[u8]) -> (Response<Body>, bool) {
     let Some(db) = crate::writes::open(cfg) else { return (detail(StatusCode::SERVICE_UNAVAILABLE, "Database unavailable"), false) };
     let sid = match route {
-        Route::Upload(s) | Route::Status(s) | Route::Retry(s) => s,
+        Route::Upload(s) | Route::Status(s) | Route::Retry(s) | Route::DeleteAudio(s) | Route::Retranscribe(s) => s,
     };
     let acc = match access(&db, cfg, method, uri, headers, sid) {
         Ok(a) => a,
@@ -190,6 +196,8 @@ fn blocking(cfg: &Config, route: Route, method: &Method, uri: &axum::http::Uri, 
         Route::Upload(_) => upload(cfg, &db, sid, &acc, headers, body),
         Route::Status(_) => (status(&db, sid, uri), false),
         Route::Retry(_) => retry(&db, sid, body),
+        Route::DeleteAudio(_) => (delete_audio(cfg, &db, sid), false),
+        Route::Retranscribe(_) => retranscribe(&db, sid, body),
     }
 }
 
@@ -362,6 +370,77 @@ fn retry(db: &Connection, sid: i64, body: &[u8]) -> (Response<Body>, bool) {
         )
         .unwrap_or(0);
     (reply(StatusCode::OK, &json!({"requeued": n, "waiting": waiting_count(db, sid)})), n > 0)
+}
+
+/// Deletes the raw audio of a session (every file under \`uploads/live/<sid>\`) and keeps every text. Refused while a segment is still to be transcribed.
+fn delete_audio(cfg: &Config, db: &Connection, sid: i64) -> Response<Body> {
+    if waiting_count(db, sid) > 0 {
+        return detail(StatusCode::CONFLICT, "Still transcribing: try again when it is done");
+    }
+    let Some(root) = cfg.db_path.parent() else { return detail(StatusCode::INTERNAL_SERVER_ERROR, "No uploads folder") };
+    let dir = root.join("uploads").join("live").join(sid.to_string());
+    let (bytes, _, _, _) = dir_stats(&dir);
+    if dir.exists() && std::fs::remove_dir_all(&dir).is_err() {
+        return detail(StatusCode::INTERNAL_SERVER_ERROR, "Could not delete the audio files");
+    }
+    let _ = db.execute("UPDATE game_sessions SET live_audio_files_json = '[]' WHERE id = ?1", [sid]);
+    let _ = db.execute("UPDATE live_segments SET audio_rel = '', audio_bytes = 0 WHERE game_session_id = ?1", [sid]);
+    reply(StatusCode::OK, &json!({"deleted_bytes": bytes}))
+}
+
+/// (bytes, files, oldest, newest modification time in seconds) of every file below a folder
+pub(crate) fn dir_stats(dir: &std::path::Path) -> (u64, u64, i64, i64) {
+    fn walk(d: &std::path::Path, acc: &mut (u64, u64, i64, i64)) {
+        let Ok(rd) = std::fs::read_dir(d) else { return };
+        for e in rd.flatten() {
+            let p = e.path();
+            if p.is_dir() {
+                walk(&p, acc);
+            } else if let Ok(m) = e.metadata() {
+                let t = m.modified().ok().and_then(|t| t.duration_since(UNIX_EPOCH).ok()).map(|d| d.as_secs() as i64).unwrap_or(0);
+                acc.0 += m.len();
+                acc.1 += 1;
+                acc.2 = if acc.2 == 0 { t } else { acc.2.min(t) };
+                acc.3 = acc.3.max(t);
+            }
+        }
+    }
+    let mut acc = (0, 0, 0, 0);
+    walk(dir, &mut acc);
+    acc
+}
+
+/// Every finished segment that still has its audio goes back to \`stored\` to be transcribed again (with \`model\`, else the configured one); its old text is kept in
+/// \`meta.prev_text\` and is what the transcript shows until the new text is there.
+fn retranscribe(db: &Connection, sid: i64, body: &[u8]) -> (Response<Body>, bool) {
+    let Value::Object(o) = (if body.is_empty() { json!({}) } else { serde_json::from_slice(body).unwrap_or(Value::Null) }) else { return (detail(StatusCode::BAD_REQUEST, "Send a JSON object"), false) };
+    let model = o.get("model").and_then(|v| v.as_str()).unwrap_or("").trim().to_string();
+    if model.len() > 120 || !model.chars().all(|c| c.is_ascii_alphanumeric() || "._:/@+-".contains(c)) {
+        return (detail(StatusCode::BAD_REQUEST, "Unknown speech model name"), false);
+    }
+    let rid = o.get("recording_id").and_then(|v| v.as_str()).map(str::to_string);
+    if rid.as_deref().is_some_and(|r| !is_rid(r)) {
+        return (detail(StatusCode::BAD_REQUEST, "Invalid recording id"), false);
+    }
+    if waiting_count(db, sid) > 0 {
+        return (detail(StatusCode::CONFLICT, "Still transcribing: try again when it is done"), false);
+    }
+    let Ok(mut st) = db.prepare("SELECT id, text, meta_json, duration_ms FROM live_segments WHERE game_session_id = ?1 AND status IN ('done', 'failed', 'silent') AND audio_rel != '' AND (?2 IS NULL OR recording_id = ?2)") else {
+        return (detail(StatusCode::INTERNAL_SERVER_ERROR, "Could not read the segments"), false);
+    };
+    let rows: Vec<(i64, String, String, i64)> = st.query_map(params![sid, rid], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?))).map(|it| it.flatten().collect()).unwrap_or_default();
+    let (mut queued, mut ms) = (0i64, 0i64);
+    for (id, text, meta, dur) in rows {
+        let mut m = serde_json::from_str::<Value>(&meta).ok().filter(|v| v.is_object()).unwrap_or_else(|| json!({}));
+        if !text.is_empty() {
+            m["prev_text"] = json!(text);
+        }
+        if db.execute("UPDATE live_segments SET status = 'stored', model = ?1, attempts = 0, error = '', meta_json = ?2, updated_at = ?3 WHERE id = ?4", params![model, m.to_string(), now_ms(), id]).is_ok() {
+            queued += 1;
+            ms += dur;
+        }
+    }
+    (reply(StatusCode::OK, &json!({"queued": queued, "audio_seconds": ms / 1000})), queued > 0)
 }
 
 // ── the transcript in order ────────────────────────────────────────────────────────────────────────────────────────

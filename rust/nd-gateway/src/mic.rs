@@ -5,6 +5,7 @@
 //! * `POST /api/stt/transcribe`: multipart `file` (+ optional `language`, `prompt`, ignored until the Studio probe says Studio takes them) -> `{text, model, seconds}`.
 //! * `POST /api/stt/capabilities/probe` (GM): five short test calls to Studio; which optional form fields it ACCEPTS (not whether it uses them)
 //! * `GET /api/stt/capabilities` (GM): what the last probe found for the current model
+//! * `GET /api/stt/storage` (GM): how much recorded audio each session of the active world holds, and the free disk space
 //! * `GET /api/stt/vocabulary?session_id=` (GM): the campaign's names and the hint that would be sent
 //! * `GET|POST /api/stt/settings` (GM): the active world's language, vocabulary switch and extra terms
 //! * `POST /api/stt/transcribe-upload`: JSON `{"url": "/uploads/ai_attachments/<name>"}`, a file the attachment upload already stored -> the same answer.
@@ -34,6 +35,7 @@ enum Route {
     SettingsGet,
     SettingsSet,
     Vocabulary,
+    Storage,
     /// `GET /api/sessions/<id>/live-transcript/check`
     Check(i64),
 }
@@ -46,6 +48,7 @@ fn parse(method: &Method, path: &str) -> Option<Route> {
         ("GET", "/api/stt/capabilities") => Some(Route::CapsGet),
         ("GET", "/api/stt/settings") => Some(Route::SettingsGet),
         ("GET", "/api/stt/vocabulary") => Some(Route::Vocabulary),
+        ("GET", "/api/stt/storage") => Some(Route::Storage),
         ("POST", "/api/stt/settings") => Some(Route::SettingsSet),
         ("GET", p) => {
             let id = p.strip_prefix("/api/sessions/")?.strip_suffix("/live-transcript/check")?;
@@ -145,7 +148,7 @@ fn plan(cfg: &Config, route: &Route, uri: &axum::http::Uri, headers: &axum::http
     if let Route::Check(sid) = route {
         return check_plan(&db, cfg, *sid, uri, headers);
     }
-    if matches!(route, Route::Probe | Route::CapsGet | Route::SettingsGet | Route::SettingsSet | Route::Vocabulary) {
+    if matches!(route, Route::Probe | Route::CapsGet | Route::SettingsGet | Route::SettingsSet | Route::Vocabulary | Route::Storage) {
         return gm_plan(&db, cfg, route, uri, headers, body);
     }
     let wid = match gate(&db, cfg, uri, headers) {
@@ -180,7 +183,7 @@ fn plan(cfg: &Config, route: &Route, uri: &axum::http::Uri, headers: &axum::http
             }
             Plan::Go { b, path, model, remove: true, opts: options_for(&db, wid, &crate::stt::stt_model(cfg), None) }
         }
-        Route::Check(_) | Route::Probe | Route::CapsGet | Route::SettingsGet | Route::SettingsSet | Route::Vocabulary => unreachable!("handled above"),
+        Route::Check(_) | Route::Probe | Route::CapsGet | Route::SettingsGet | Route::SettingsSet | Route::Vocabulary | Route::Storage => unreachable!("handled above"),
         Route::TranscribeUpload => {
             let url = serde_json::from_slice::<Value>(body).ok().and_then(|v| v.get("url").and_then(|u| u.as_str()).map(str::to_string)).unwrap_or_default();
             let Some(name) = url.strip_prefix(UPLOAD_PREFIX) else {
@@ -299,6 +302,23 @@ fn gm_plan(db: &rusqlite::Connection, cfg: &Config, route: &Route, uri: &axum::h
             None => Plan::Answer(detail(StatusCode::BAD_REQUEST, "Unsloth Studio STT: no Studio API key is set (Settings \u{2192} System).")),
             Some(b) => Plan::ProbeCaps { b, model },
         },
+        Route::Storage => {
+            let Some(root) = cfg.db_path.parent().map(|p| p.join("uploads")) else { return Plan::Answer(detail(StatusCode::INTERNAL_SERVER_ERROR, "No uploads folder")) };
+            let mut sessions = vec![];
+            let mut total = 0u64;
+            if let Ok(mut st) = db.prepare("SELECT id, COALESCE(title, ''), COALESCE(session_num, 0) FROM game_sessions WHERE world_id = ?1 ORDER BY id DESC") {
+                let rows: Vec<(i64, String, i64)> = st.query_map([wid], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?))).map(|it| it.flatten().collect()).unwrap_or_default();
+                for (id, title, num) in rows {
+                    let (bytes, files, oldest, newest) = crate::live_segments::dir_stats(&root.join("live").join(id.to_string()));
+                    if files > 0 {
+                        total += bytes;
+                        sessions.push(json!({"id": id, "title": title, "session_num": num, "bytes": bytes, "segments": files, "oldest": oldest, "newest": newest}));
+                    }
+                }
+            }
+            let free = crate::disk::free_bytes(crate::disk::existing_dir(&root));
+            Plan::Answer(answer(&json!({"sessions": sessions, "total_bytes": total, "free_bytes": free, "reserve_bytes": crate::disk::reserve_bytes()})))
+        }
         Route::Vocabulary => {
             let sid = crate::pages::query_param(uri, "session_id").and_then(|v| v.trim().parse::<i64>().ok()).filter(|s| *s > 0);
             let names = vocabulary(db, wid, sid);
