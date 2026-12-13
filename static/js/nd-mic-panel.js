@@ -21,8 +21,34 @@
   var FIELD = 'width:100%;max-width:26rem;padding:.35rem .5rem;background:var(--bg3);color:var(--text);border:1px solid var(--border);border-radius:4px;font-size:.85rem';
   var SMALL = 'font-size:.78rem;color:var(--text-dim);line-height:1.45';
 
+  // The account's defaults (GET/POST /api/mic/prefs): fetched once per page, applied to this browser unless the preset was chosen here; failures are ignored
+  // (signed out, offline, an old server): the browser's own choice always works.
+  function pushAccount(prefs) {
+    try {
+      fetch('/api/mic/prefs', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ preset: prefs.preset, overrides: prefs.overrides || {}, dictation: prefs.dictation || {} }) }).catch(function () { /* optional */ });
+    } catch (e) { /* optional */ }
+  }
+  var accountSynced = null;
+  function syncFromAccount() {
+    if (accountSynced) return accountSynced;
+    accountSynced = (typeof fetch !== 'function' ? Promise.resolve(null) : fetch('/api/mic/prefs', { credentials: 'same-origin' })
+      .then(function (r) { return r.ok ? r.json() : null; })
+      .then(function (d) {
+        if (!d || !d.prefs || !core.effectivePrefs) return null;
+        var local = core.readPrefs(store());
+        var eff = core.effectivePrefs(local, d.prefs);
+        if (eff.preset !== local.preset || JSON.stringify(eff.overrides || {}) !== JSON.stringify(local.overrides || {}) || JSON.stringify(eff.dictation || {}) !== JSON.stringify(local.dictation || {})) {
+          core.writePrefs(store(), Object.assign({}, local, { preset: eff.preset, overrides: eff.overrides || {}, dictation: eff.dictation || {} }));
+        }
+        return eff;
+      })
+      .catch(function () { return null; }));
+    return accountSynced;
+  }
+
   function render(container) {
     var prefs = core.readPrefs(store());
+    syncFromAccount().then(function (eff) { if (eff && !destroyed) { var cur = core.readPrefs(store()); prefs.preset = cur.preset; prefs.overrides = cur.overrides; prefs.dictation = cur.dictation; syncPreset(); } });
     var stream = null, meter = null, destroyed = false;
     var devices = [], summaryTimer = null, lastOpened = null, busyAB = false;
 
@@ -81,6 +107,8 @@
     container.appendChild(wrap);
 
     function save() { core.writePrefs(store(), prefs); }
+    // a preset chosen here is this browser's choice and also the account's default (the device never leaves the browser)
+    function saveChosen() { prefs.presetChosenHere = true; save(); pushAccount(prefs); }
 
     function syncPreset() {
       preSel.value = prefs.preset;
@@ -136,12 +164,12 @@
       prefs.preset = preSel.value;
       if (prefs.preset !== 'custom') prefs.overrides = {};
       else if (!Object.keys(prefs.overrides).length) { var b = core.resolvePreset(prev); prefs.overrides = { ec: b.ec, ns: b.ns, agc: b.agc, bitrate: b.bitrate }; }
-      save(); syncPreset();
+      saveChosen(); syncPreset();
       if (stream) startTest();
     };
     function customChanged() {
       prefs.overrides = { ec: boxes.ec.checked, ns: boxes.ns.checked, agc: boxes.agc.checked, bitrate: parseInt(brSel.value, 10) };
-      save();
+      saveChosen();
       if (stream) startTest();
     }
     ['ec', 'ns', 'agc'].forEach(function (k) { boxes[k].onchange = customChanged; });
@@ -258,7 +286,7 @@
               var pick = el('button', { type: 'button', className: 'ai-recap-btn', style: 'padding:.15rem .5rem' }, 'Use this');
               pick.setAttribute('data-preset', id);
               pick.onclick = function () {
-                prefs.preset = id; prefs.overrides = {}; save(); syncPreset();
+                prefs.preset = id; prefs.overrides = {}; saveChosen(); syncPreset();
                 abNote.textContent = 'Preset set to “' + core.PRESETS[id].label + '”.';
               };
               row.replaceWith(abRow([core.PRESETS[id].label, text, secs, levels, { node: pick }]));
@@ -373,6 +401,7 @@
 
   // Adds a small ⚙ after every mic button (the buttons are in templates of their own; this keeps them as they are).
   function decorate() {
+    if (document.getElementById('ai-mic-btn') || document.getElementById('ep-mic-btn') || document.getElementById('mic-record-btn') || document.getElementById('sp-mic-btn') || document.getElementById('live-record-btn') || document.getElementById('wb-chat-mic')) syncFromAccount();
     ['ai-mic-btn', 'ep-mic-btn', 'mic-record-btn', 'sp-mic-btn', 'live-record-btn'].forEach(function (id) {
       var b = document.getElementById(id);
       if (!b || b.__ndMicGear) return;

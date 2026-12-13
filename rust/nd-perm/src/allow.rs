@@ -83,6 +83,8 @@ pub fn is_player_safe(method: &str, path: &str) -> bool {
             // transcribe a clip / an attached clip (mic.rs); the handler itself requires the world's ask-AI opt-in
             | "/api/stt/transcribe"
             | "/api/stt/transcribe-upload"
+            // a person's own microphone defaults (mic.rs): any signed-in user, their own row only
+            | "/api/mic/prefs"
     ) {
         return true;
     }

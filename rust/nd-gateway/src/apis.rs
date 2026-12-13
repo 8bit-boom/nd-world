@@ -622,7 +622,9 @@ fn view_prefs(cfg: &Config, uri: &Uri, headers: &HeaderMap) -> Option<Response<B
             Ok(v) => v,
             Err(_) => continue,
         };
-        out.insert(section.clone(), nd_render::app::clean(&section, &raw)?);
+        // a section that is not a layout one (the microphone defaults, 'mic') is not part of this answer
+        let Some(cleaned) = nd_render::app::clean(&section, &raw) else { continue };
+        out.insert(section.clone(), cleaned);
     }
     crate::edits::json_response(&Value::Object(out))
 }

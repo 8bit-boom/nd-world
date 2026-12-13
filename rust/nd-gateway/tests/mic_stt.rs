@@ -321,3 +321,41 @@ async fn the_prompt_is_sent_only_when_on_and_accepted() {
     let (_, _, b) = send(&t.app, "GET", "/api/stt/vocabulary", &t.gm, None, &[]).await;
     assert_eq!(serde_json::from_str::<Value>(&b).unwrap()["will_send_prompt"], true);
 }
+
+// ── MIC-25: per-account microphone defaults ──
+
+#[tokio::test]
+async fn mic_prefs_round_trip_and_are_per_user() {
+    let t = start("stt_prefs.db").await;
+    add_user(&t, 50, "p@x.test", "player");
+    let player = login(&t, "p@x.test", "pw-p@x.test").await;
+    let get = |c: String| { let app = t.app.clone(); async move { let (s, _, b) = send(&app, "GET", "/api/mic/prefs", &c, None, &[]).await; (s.as_u16(), serde_json::from_str::<serde_json::Value>(&b).unwrap_or_default()) } };
+    // nothing saved yet
+    assert_eq!(get(t.gm.clone()).await, (200, serde_json::json!({"prefs": {}})));
+    let junk = serde_json::json!({"preset": "speakerphone", "overrides": {"ns": true, "ec": "yes", "bitrate": 999, "evil": 1}, "dictation": {"holdMs": 5, "silenceStopSec": 9999, "x": 1}, "device": "abc", "deviceId": "z"});
+    let (s, _, b) = send(&t.app, "POST", "/api/mic/prefs", &t.gm, Some(junk), &[]).await;
+    assert_eq!(s, 200, "{b}");
+    let got = get(t.gm.clone()).await.1;
+    assert_eq!(got, serde_json::json!({"prefs": {"preset": "speakerphone", "overrides": {"ns": true}, "dictation": {"holdMs": 150, "silenceStopSec": 120}}}), "junk is dropped, numbers clamped, no device kept");
+    // another person has their own
+    assert_eq!(get(player.clone()).await.1, serde_json::json!({"prefs": {}}));
+    let (s, _, _) = send(&t.app, "POST", "/api/mic/prefs", &player, Some(serde_json::json!({"preset": "studio", "overrides": {"bitrate": 48000}})), &[]).await;
+    assert_eq!(s, 200);
+    assert_eq!(get(player).await.1["prefs"]["preset"], "studio");
+    assert_eq!(get(t.gm.clone()).await.1["prefs"]["preset"], "speakerphone");
+    // a second save replaces the first (one row), an unknown preset is dropped
+    let (s, _, _) = send(&t.app, "POST", "/api/mic/prefs", &t.gm, Some(serde_json::json!({"preset": "karaoke"})), &[]).await;
+    assert_eq!(s, 200);
+    assert_eq!(get(t.gm.clone()).await.1, serde_json::json!({"prefs": {}}));
+    let db = rusqlite::Connection::open(&t.cfg.db_path).unwrap();
+    let n: i64 = db.query_row("SELECT COUNT(*) FROM user_view_prefs WHERE section = 'mic' AND user_id = (SELECT id FROM users WHERE email = 'gm@example.test')", [], |r| r.get(0)).unwrap();
+    assert_eq!(n, 1);
+    // not an object, and signed out
+    assert_eq!(send(&t.app, "POST", "/api/mic/prefs", &t.gm, Some(serde_json::json!([1])), &[]).await.0, 400);
+    assert_eq!(send(&t.app, "GET", "/api/mic/prefs", "", None, &[]).await.0, 401);
+    assert_eq!(send(&t.app, "POST", "/api/mic/prefs", "", Some(serde_json::json!({})), &[]).await.0, 401);
+    // the layout-preferences route still answers (the mic row is not a layout section)
+    let (s, _, b) = send(&t.app, "GET", "/api/view-prefs", &t.gm, None, &[]).await;
+    assert_eq!(s, 200, "{b}");
+    assert!(!b.contains("\"mic\""), "{b}");
+}

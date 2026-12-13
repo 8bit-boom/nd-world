@@ -289,3 +289,19 @@ test('cancel words are recognised in several languages and ordinary text is not'
   assert.equal(M.isCancelWord('roll for initiative'), false);
   assert.ok(M.CANCEL_WORDS.includes('annuler') && M.CANCEL_WORDS.includes('取消') && M.CANCEL_WORDS.includes('cancelar'));
 });
+
+test('the device is local and the preset falls back to the account', () => {
+  const local = { deviceId: 'dev1', label: 'Headset', preset: 'laptop', overrides: {} };
+  const account = { preset: 'speakerphone', overrides: { ns: true }, dictation: { holdMs: 400 } };
+  const e = M.effectivePrefs(local, account);
+  assert.equal(e.deviceId, 'dev1');
+  assert.equal(e.label, 'Headset');
+  assert.equal(e.preset, 'speakerphone', 'not chosen in this browser: the account decides');
+  assert.deepEqual(e.overrides, { ns: true });
+  assert.deepEqual(e.dictation, { holdMs: 400 });
+  const here = M.effectivePrefs(Object.assign({ presetChosenHere: true }, local, { preset: 'studio' }), account);
+  assert.equal(here.preset, 'studio', 'chosen here wins');
+  assert.equal(here.deviceId, 'dev1');
+  assert.equal(M.effectivePrefs(local, null).preset, 'laptop');
+  assert.equal(M.effectivePrefs(null, { preset: 'studio' }).preset, 'studio');
+});
