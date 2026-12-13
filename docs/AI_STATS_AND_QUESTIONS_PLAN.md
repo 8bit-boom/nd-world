@@ -370,7 +370,7 @@ single → Err; nothing and no other → Err; other alone → Ok); `answer_text_
 never → contains "Do not ask the GM questions"; creation → contains the creation sentence); `ask_me_first_adds_its_line`; `wb_settings_keeps_and_checks_the_ask_settings` (bogus mode → 422; max_asks 9 → 422; valid values saved and returned).
 **Verify:** `cd rust && cargo test -p nd-gateway --test workbench_ask && cargo test -p nd-gateway --lib world_workbench::settings`
 **Risks/Rollback:** longer system prompts (about 250 tokens). Revert.
-**Depends on:** AQ-02. `Status: TODO`
+**Depends on:** AQ-02. `Status: DONE 6eded982`
 
 ### AQ-04 A question is persisted state: `ai_asks`, turn status `waiting`, answer/skip continue the chat (L)
 **Problem/evidence:** D2 and D3. Turns know only running/done/error/cancelled/interrupted (`TURN:306-330`, `:775-800`).
