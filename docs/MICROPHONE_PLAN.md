@@ -450,7 +450,7 @@ NODE_PATH=/opt/node-tools/node_modules PLAYWRIGHT_BROWSERS_PATH=/opt/pw-browsers
 **Depends on:** MIC-05 (for the scenarios; `wav.js` has no dependency).
 
 ### MIC-07 Meter v2: dBFS, peak hold, clipping, too quiet and a live quality readout (S)
-Status: TODO
+Status: DONE 15103f43
 
 **Problem/evidence:** the meter is a bare bar (`session-detail.js:750-777`). Clipping, a too-quiet far end of the table and narrow-band audio are invisible.
 
