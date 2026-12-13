@@ -711,7 +711,7 @@ Status: DONE b0a87ada
 **Depends on:** MIC-12; MIC-06 (browser part).
 
 ### MIC-14 Pause-aware cutting with a cheap browser VAD, and per-segment speech stats (M)
-Status: TODO
+Status: DONE ff506008
 
 **Problem/evidence:** B9.
 
