@@ -444,6 +444,36 @@ pub(crate) fn commit_ready(db: &Connection, sid: i64) -> bool {
 
 // ── the worker ─────────────────────────────────────────────────────────────────────────────────────────────────────
 
+/// ffmpeg's loudest sample at or below this (dB) confirms a segment the browser called silent
+const SILENT_MAX_DB: f64 = -45.0;
+
+fn add_flag(meta: &mut Value, flag: &str) {
+    if !meta.is_object() {
+        *meta = json!({});
+    }
+    let flags = meta["flags"].as_array().cloned().unwrap_or_default();
+    if !flags.iter().any(|f| f.as_str() == Some(flag)) {
+        let mut f = flags;
+        f.push(json!(flag));
+        meta["flags"] = Value::Array(f);
+    }
+}
+
+/// What to keep of a transcribed text: a known silence-hallucination on a mostly silent segment is dropped (the raw text stays in `meta.raw_text`);
+/// the same phrase on a segment with speech is kept and only flagged. Returns the text to store and the new meta.
+pub(crate) fn judge_text(text: String, stats: &Value, mut meta: Value) -> (String, Value) {
+    if crate::stt::hallucination_only(&text) {
+        let ratio = stats.get("speech_ratio").and_then(|v| v.as_f64());
+        if ratio.is_some_and(|r| r < 0.2) {
+            meta["raw_text"] = json!(text);
+            add_flag(&mut meta, "hallucination_removed");
+            return (String::new(), meta);
+        }
+        add_flag(&mut meta, "hallucination_suspect");
+    }
+    (text, meta)
+}
+
 /// One worker per database file (a process has one in production; a test run has one per temporary database)
 fn running() -> &'static std::sync::Mutex<std::collections::HashSet<std::path::PathBuf>> {
     static R: std::sync::OnceLock<std::sync::Mutex<std::collections::HashSet<std::path::PathBuf>>> = std::sync::OnceLock::new();
@@ -474,14 +504,19 @@ struct Row {
     keep_audio: bool,
     model: String,
     attempts: i64,
+    stats: Value,
+    meta: Value,
 }
 
 fn next_row(db: &Connection) -> Option<Row> {
     db.query_row(
-        "SELECT id, game_session_id, audio_rel, keep_audio, model, attempts FROM live_segments WHERE status = 'stored'
+        "SELECT id, game_session_id, audio_rel, keep_audio, model, attempts, stats_json, meta_json FROM live_segments WHERE status = 'stored'
          ORDER BY game_session_id, (SELECT MIN(s2.started_at_ms) FROM live_segments s2 WHERE s2.game_session_id = live_segments.game_session_id AND s2.recording_id = live_segments.recording_id), recording_id, seg_index LIMIT 1",
         [],
-        |r| Ok(Row { id: r.get(0)?, sid: r.get(1)?, audio_rel: r.get(2)?, keep_audio: r.get::<_, i64>(3)? != 0, model: r.get(4)?, attempts: r.get(5)? }),
+        |r| {
+            let obj = |s: String| serde_json::from_str::<Value>(&s).ok().filter(|v| v.is_object()).unwrap_or_else(|| json!({}));
+            Ok(Row { id: r.get(0)?, sid: r.get(1)?, audio_rel: r.get(2)?, keep_audio: r.get::<_, i64>(3)? != 0, model: r.get(4)?, attempts: r.get(5)?, stats: obj(r.get(6)?), meta: obj(r.get(7)?) })
+        },
     )
     .optional()
     .ok()
@@ -523,6 +558,27 @@ async fn worker(cfg: &Arc<Config>) -> bool {
         let _ = blocking_db(cfg, move |db| db.execute("UPDATE live_segments SET status = 'transcribing', updated_at = ?1 WHERE id = ?2", params![now_ms(), id])).await;
         let Some(root) = cfg.db_path.parent().map(|p| p.join("uploads")) else { return true };
         let path = root.join(&row.audio_rel);
+        // A segment the browser called silent is checked by ffmpeg before the GPU is spared (the client alone is never trusted)
+        if row.stats.get("silent").and_then(|v| v.as_bool()) == Some(true) {
+            if let Some(loudest) = crate::stt::max_volume_db(&path).await.filter(|v| *v <= SILENT_MAX_DB) {
+                let mut meta = row.meta.clone();
+                add_flag(&mut meta, "mostly_silence");
+                meta["max_volume_db"] = json!(loudest);
+                let (sid, keep) = (row.sid, row.keep_audio);
+                if !keep {
+                    let _ = std::fs::remove_file(&path);
+                }
+                let _ = blocking_db(cfg, move |db| {
+                    let _ = db.execute(
+                        "UPDATE live_segments SET status = 'silent', text = '', error = '', meta_json = ?1, audio_rel = CASE WHEN ?2 = 0 THEN '' ELSE audio_rel END, updated_at = ?3 WHERE id = ?4",
+                        params![meta.to_string(), keep as i64, now_ms(), id],
+                    );
+                    commit_ready(db, sid);
+                })
+                .await;
+                continue;
+            }
+        }
         let result = {
             let _one_at_a_time = crate::ai::live_stt_lock().lock().await;
             crate::stt::one_file(&backend, &path, &model).await
@@ -531,13 +587,14 @@ async fn worker(cfg: &Arc<Config>) -> bool {
         match result {
             Ok(t) => {
                 let text = crate::edits::py_strip_pub(&crate::stt::collapse_repeats(&t));
+                let (text, meta) = judge_text(text, &row.stats, row.meta.clone());
                 if !keep {
                     let _ = std::fs::remove_file(&path);
                 }
                 let _ = blocking_db(cfg, move |db| {
                     let _ = db.execute(
-                        "UPDATE live_segments SET status = 'done', text = ?1, error = '', audio_rel = CASE WHEN ?2 = 0 THEN '' ELSE audio_rel END, updated_at = ?3 WHERE id = ?4",
-                        params![text, keep as i64, now_ms(), id],
+                        "UPDATE live_segments SET status = 'done', text = ?1, error = '', meta_json = ?5, audio_rel = CASE WHEN ?2 = 0 THEN '' ELSE audio_rel END, updated_at = ?3 WHERE id = ?4",
+                        params![text, keep as i64, now_ms(), id, meta.to_string()],
                     );
                     commit_ready(db, sid);
                 })
@@ -589,6 +646,22 @@ mod tests {
         // a failed segment lets the later ones through and is not appended; a silent one is remembered with no text
         let mixed = plan_commit(&rid, &[row(0, "failed", "", 1000), row(1, "silent", "", 1000), row(2, "done", "three", 1000)], &[], 1010, 120);
         assert_eq!(mixed, vec![(1, String::new()), (2, "three".to_string())]);
+    }
+
+    #[test]
+    fn a_hallucination_is_dropped_only_on_mostly_silent_audio() {
+        let (t, m) = judge_text("Thanks for watching!".into(), &json!({"speech_ratio": 0.05}), json!({}));
+        assert_eq!(t, "");
+        assert_eq!(m["raw_text"], "Thanks for watching!");
+        assert_eq!(m["flags"], json!(["hallucination_removed"]));
+        let (t, m) = judge_text("Thanks for watching!".into(), &json!({"speech_ratio": 0.6}), json!({}));
+        assert_eq!(t, "Thanks for watching!");
+        assert_eq!(m["flags"], json!(["hallucination_suspect"]));
+        let (t, m) = judge_text("Thanks for watching!".into(), &json!({}), json!({}));
+        assert_eq!((t.as_str(), m["flags"].clone()), ("Thanks for watching!", json!(["hallucination_suspect"])), "no stats: keep it, flag it");
+        let (t, m) = judge_text("The goblin attacks".into(), &json!({"speech_ratio": 0.0}), json!({}));
+        assert_eq!(t, "The goblin attacks");
+        assert!(m.get("flags").is_none());
     }
 
     #[test]
