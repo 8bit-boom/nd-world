@@ -127,3 +127,10 @@ test('a script that prints a chart spec gets the chart drawn below its folded ou
   assert.ok(h.includes('<summary>Script output</summary>') && h.includes('<figure class="wb-chart"'), h);
   assert.ok(!md('```nd-output\n{"a": 1}\n```').includes('<figure'), 'other JSON output is just output');
 });
+
+test('an nd-ask fence never shows its JSON', () => {
+  const closed = md('I need a choice.\n```nd-ask\n{"questions": [{"question": "Which?", "options": ["a", "b"]}]}\n```\n');
+  assert.ok(closed.includes('I need a choice.') && !closed.includes('questions') && !closed.includes('<pre'), closed);
+  const open = md('I need a choice.\n```nd-ask\n{"questions": [{"quest');
+  assert.ok(open.includes('wb-ask-pending') && open.includes('The AI is preparing questions') && !open.includes('quest"'), open);
+});

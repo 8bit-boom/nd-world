@@ -1,0 +1,83 @@
+// The question card helpers of the Workbench chat: hiding the half-written block, the card, the answers, the summary and the keys.
+const test = require('node:test');
+const assert = require('node:assert');
+const A = require('../../../static/js/workbench-ask.js');
+
+const ASK = {
+  id: 7, status: 'waiting', reason: 'The rules define tiers.',
+  questions: [
+    { id: 'tier', header: 'Tier', question: 'Which tier?', multi: false, options: [{ label: 'Tier 1', description: 'Street level' }, { label: 'Tier 2', description: 'Veterans' }] },
+    { id: 'role', header: 'Role', question: 'What job?', multi: true, options: [{ label: 'Bruiser', description: '' }, { label: 'Sniper', description: 'Range' }] },
+    { id: 'name', header: 'Name', question: 'What is it called?', multi: false, options: [] },
+  ],
+};
+
+test('streamState hides the block while it is written and after it is finished', () => {
+  assert.deepEqual(A.streamState('Just text.'), { before: 'Just text.', open: false, closed: false });
+  const part = A.streamState('I need a choice.\n```nd-ask\n{"questions": [{"quest');
+  assert.deepEqual(part, { before: 'I need a choice.', open: true, closed: false });
+  const done = A.streamState('I need a choice.\n```nd-ask\n{"questions": []}\n```\nThanks.');
+  assert.equal(done.open, false);
+  assert.equal(done.closed, true);
+  assert.equal(done.before, 'I need a choice.\n\nThanks.');
+  // another kind of fence is not a question
+  assert.deepEqual(A.streamState('```js\nlet a = 1;\n```'), { before: '```js\nlet a = 1;\n```', open: false, closed: false });
+  // an nd-ask shown inside another fence is only an example
+  const inner = A.streamState('```text\n```nd-ask\n{}\n```\n');
+  assert.equal(inner.closed, false);
+});
+
+test('the card has one fieldset per question, radio or checkbox, and an Other box for each', () => {
+  const h = A.cardHtml(ASK);
+  assert.ok(h.startsWith('<form class="wb-ask" data-ask-id="7"'));
+  assert.equal((h.match(/<fieldset/g) || []).length, 3);
+  assert.equal((h.match(/type="radio" name="q-tier"/g) || []).length, 2, 'single choice: radio');
+  assert.equal((h.match(/type="checkbox" name="q-role"/g) || []).length, 2, 'several allowed: checkbox');
+  assert.equal((h.match(/name="o-/g) || []).length, 3, 'Other is always there');
+  assert.ok(h.includes('<span class="wb-ask-desc">Street level</span>') && h.includes('The rules define tiers.'));
+  assert.ok(h.includes('Send answers') && h.includes('Just answer (skip)'));
+  assert.ok(h.includes('Your answer'), 'a question without options is answered in text');
+  assert.equal(A.cardHtml({ questions: [] }), '');
+});
+
+test('everything shown is escaped', () => {
+  const evil = { id: 1, questions: [{ id: 'q1', header: '<b>', question: '<script>alert(1)</script>', options: [{ label: '<img src=x onerror=1>', description: '"><svg>' }, { label: 'ok', description: '' }] }], reason: '<i>x</i>' };
+  const h = A.cardHtml(evil);
+  assert.ok(!h.includes('<script>') && !h.includes('<img') && !h.includes('<svg>') && !h.includes('<i>'), h);
+  assert.ok(h.includes('&lt;script&gt;'));
+});
+
+test('a finished card is disabled, shows the answers and has no buttons', () => {
+  const answers = { items: [{ id: 'tier', choices: ['Tier 2'], other: '' }, { id: 'role', choices: ['Sniper'], other: 'and it poisons' }, { id: 'name', choices: [], other: 'Grey' }] };
+  const h = A.cardHtml(ASK, { disabled: true, answers, status: 'answered' });
+  assert.ok(h.includes('<fieldset class="wb-ask-q" data-q="tier" disabled>'));
+  assert.ok(h.includes('value="Tier 2" data-n="2" checked') && !h.includes('Send answers'));
+  assert.ok(h.includes('Tier: Tier 2'));
+  assert.ok(A.cardHtml(ASK, { disabled: true, status: 'superseded' }).includes('you wrote a new message'));
+});
+
+test('collect makes the request body and validate names what is missing', () => {
+  const payload = A.collect([{ id: 'tier', choices: ['Tier 2'], other: ' ' }, { id: 'role', choices: [], other: ' and it poisons ' }], '  quick ');
+  assert.deepEqual(payload, { answers: [{ id: 'tier', choices: ['Tier 2'], other: '' }, { id: 'role', choices: [], other: 'and it poisons' }], note: 'quick' });
+  assert.equal(A.collect([], '').note, undefined);
+  const v = A.validate(ASK, payload);
+  assert.equal(v.ok, false);
+  assert.deepEqual(v.missing, ['name']);
+  assert.deepEqual(A.validate(ASK, A.collect([{ id: 'tier', choices: ['Tier 1'] }, { id: 'role', choices: ['Bruiser'] }, { id: 'name', other: 'x' }])), { ok: true, missing: [] });
+});
+
+test('the summary reads on one line', () => {
+  const answers = { items: [{ id: 'tier', choices: ['Tier 2'], other: '' }, { id: 'role', choices: ['Sniper'], other: 'and it poisons' }, { id: 'name', choices: [], other: '' }] };
+  assert.equal(A.summary(ASK, answers), 'Tier: Tier 2 · Role: Sniper, Other — “and it poisons” · Name: ');
+  assert.equal(A.summary(ASK, { skipped: true }), 'Skipped — the AI decided.');
+});
+
+test('keys: digits pick an option, Ctrl or Cmd with Enter sends', () => {
+  assert.deepEqual(A.keyAction('2', { options: 3 }), { type: 'select', n: 2 });
+  assert.equal(A.keyAction('4', { options: 3 }), null, 'there is no fourth option');
+  assert.equal(A.keyAction('7', { options: 4 }), null);
+  assert.deepEqual(A.keyAction({ key: 'Enter', ctrlKey: true }, {}), { type: 'submit' });
+  assert.deepEqual(A.keyAction({ key: 'Enter', metaKey: true }, {}), { type: 'submit' });
+  assert.equal(A.keyAction({ key: 'Enter' }, {}), null, 'plain Enter is left to the field');
+  assert.equal(A.keyAction('2', { focusInQuestion: false, options: 3 }), null);
+});
