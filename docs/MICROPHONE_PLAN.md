@@ -985,7 +985,7 @@ still in `ndToggleAttachMic`).
 **Depends on:** MIC-02, MIC-04, MIC-14.
 
 ### MIC-22 Segment review: playback with click-to-seek, manual speaker and kind tags, text fixes, name suggestions (M)
-Status: TODO
+Status: DONE ee56573e~0
 
 **Problem/evidence:** after the session the GM cannot hear a passage again, or say who spoke or whether it was in character.
 
