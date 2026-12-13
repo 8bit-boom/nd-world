@@ -250,3 +250,278 @@ async fn wb_settings_keeps_and_checks_the_ask_settings() {
     assert_eq!(v["settings"]["sampling"]["temperature"], 0.5);
     assert_eq!(v["settings"]["ask_mode"], "creation");
 }
+
+// ── the question flow ─────────────────────────────────────────────────────────────────────────────────────────────
+
+const ASKING: &str = "I need two choices.\n```nd-ask\n{\"questions\": [{\"id\": \"tier\", \"header\": \"Tier\", \"question\": \"Which tier should this enemy be built for?\", \"options\": [{\"label\": \"Tier 1\", \"description\": \"Street level\"}, {\"label\": \"Tier 2\", \"description\": \"Veterans\"}]}, {\"id\": \"role\", \"header\": \"Role\", \"question\": \"What is its job in the fight?\", \"multi\": true, \"options\": [{\"label\": \"Bruiser\", \"description\": \"Soaks hits\"}, {\"label\": \"Sniper\", \"description\": \"Range\"}]}], \"reason\": \"The rules define tiers.\"}\n```";
+
+fn answers() -> Value {
+    json!({"answers": [{"id": "tier", "choices": ["Tier 2"], "other": ""}, {"id": "role", "choices": ["Sniper"], "other": "and it poisons"}], "note": "keep it short"})
+}
+
+impl Rig {
+    fn queue(&self, text: &str) {
+        self.s.queue.lock().unwrap().push_back((vec![text.to_string()], 0));
+    }
+    /// ask a question and wait until the turn has left `running`
+    async fn asked(&self, extra: Value) -> (i64, i64, Value) {
+        let (st, v) = self.ask(extra).await;
+        assert_eq!(st, 200, "{v}");
+        let (tid, cid) = (v["turn_id"].as_i64().unwrap(), v["chat_id"].as_i64().unwrap());
+        let done = self.finished(tid).await;
+        (tid, cid, done)
+    }
+    async fn answer(&self, tid: i64, body: Value) -> (u16, Value) {
+        self.call("POST", &format!("/api/ai/projects/11/turns/{tid}/answer"), Some(body)).await
+    }
+}
+
+#[tokio::test]
+async fn an_answer_that_asks_ends_waiting_and_the_chat_keeps_the_questions() {
+    let r = rig("ask_waiting", vec![], 0).await;
+    r.queue(ASKING);
+    let (tid, cid, v) = r.asked(json!({})).await;
+    assert_eq!(v["status"], "waiting", "{v}");
+    assert_eq!(v["message"]["state"], "waiting");
+    assert_eq!(v["message"]["content"], "I need two choices.", "the content is the preface, not the JSON");
+    assert_eq!(v["ask"]["questions"].as_array().unwrap().len(), 2);
+    assert_eq!(v["message"]["ask"]["status"], "waiting");
+    let status: String = r.db().query_row("SELECT status FROM ai_asks WHERE turn_id=?1", [tid], |x| x.get(0)).unwrap();
+    assert_eq!(status, "waiting");
+    let msgs = r.chat(cid).await;
+    assert_eq!(msgs[1]["state"], "waiting");
+    assert_eq!(msgs[1]["ask"]["questions"][1]["multi"], true);
+    assert_eq!(msgs[1]["content"], "I need two choices.");
+}
+
+#[tokio::test]
+async fn a_waiting_question_survives_the_restart_sweep() {
+    let r = rig("ask_sweep", vec![], 0).await;
+    r.queue(ASKING);
+    let (tid, cid, _) = r.asked(json!({})).await;
+    nd_gateway::startup::sweep_interrupted(&r.t.cfg);
+    let (_, v) = r.call("GET", &format!("/api/ai/projects/11/turns/{tid}"), None).await;
+    assert_eq!(v["status"], "waiting");
+    assert_eq!(v["ask"]["questions"][0]["id"], "tier");
+    assert_eq!(r.chat(cid).await[1]["state"], "waiting");
+    // and it can still be answered afterwards
+    r.queue("Built for tier 2.");
+    let (st, v) = r.answer(tid, answers()).await;
+    assert_eq!(st, 200, "{v}");
+}
+
+#[tokio::test]
+async fn answering_continues_the_chat_and_the_model_sees_the_answers() {
+    let r = rig("ask_answer", vec![], 0).await;
+    r.queue(ASKING);
+    let (tid, cid, _) = r.asked(json!({"ask_first": true, "think": "off"})).await;
+    r.queue("A tier 2 sniper, as asked.");
+    let (st, v) = r.answer(tid, answers()).await;
+    assert_eq!(st, 200, "{v}");
+    assert_eq!(v["chat_id"], cid);
+    let next = v["turn_id"].as_i64().unwrap();
+    let done = r.finished(next).await;
+    assert_eq!(done["status"], "done", "{done}");
+    // the model's last request: the answers as a user message, and its own earlier question in the history
+    let seen = r.s.seen.lock().unwrap().clone();
+    let last = seen.last().unwrap()["messages"].as_array().unwrap().clone();
+    let user = last.last().unwrap();
+    assert_eq!(user["role"], "user");
+    let text = user["content"].as_str().unwrap();
+    assert!(text.contains("My answers to your questions") && text.contains("Tier 2") && text.contains("Other: \"and it poisons\""), "{text}");
+    let earlier = last.iter().find(|m| m["role"] == "assistant").unwrap()["content"].as_str().unwrap().to_string();
+    assert!(earlier.contains("Which tier should this enemy be built for?") && earlier.contains("Tier 1"), "{earlier}");
+    // the continuation keeps the options of the first turn: "Ask me first" was for that message only
+    assert!(!seen.last().unwrap()["messages"][0]["content"].as_str().unwrap().contains("clarifying questions first"));
+    // the chat: question, answered card, answers, answer
+    let msgs = r.chat(cid).await;
+    assert_eq!(msgs.len(), 4, "{msgs:?}");
+    assert_eq!(msgs[1]["state"], "answered");
+    assert_eq!(msgs[1]["ask"]["status"], "answered");
+    assert_eq!(msgs[2]["role"], "user");
+    assert_eq!(msgs[2]["answers"]["items"][0]["choices"][0], "Tier 2");
+    assert_eq!(msgs[3]["content"], "A tier 2 sniper, as asked.");
+    assert_eq!(msgs[3]["state"], "done");
+    let (kind, parent): (String, i64) = r.db().query_row("SELECT kind, parent_id FROM ai_chat_turns WHERE id=?1", [next], |x| Ok((x.get(0)?, x.get(1)?))).unwrap();
+    assert_eq!((kind.as_str(), parent), ("answer", tid));
+}
+
+#[tokio::test]
+async fn answering_twice_is_refused() {
+    let r = rig("ask_twice", vec![], 0).await;
+    r.queue(ASKING);
+    let (tid, _, _) = r.asked(json!({})).await;
+    r.queue("Done.");
+    let (st, v) = r.answer(tid, answers()).await;
+    assert_eq!(st, 200, "{v}");
+    r.finished(v["turn_id"].as_i64().unwrap()).await;
+    let (st, _) = r.answer(tid, answers()).await;
+    assert_eq!(st, 409);
+    let (st, _) = r.call("POST", &format!("/api/ai/projects/11/turns/{tid}/skip"), Some(json!({}))).await;
+    assert_eq!(st, 409);
+    let (st, _) = r.answer(99999, answers()).await;
+    assert_eq!(st, 404);
+}
+
+#[tokio::test]
+async fn a_bad_answer_is_refused() {
+    let r = rig("ask_bad", vec![], 0).await;
+    r.queue(ASKING);
+    let (tid, cid, _) = r.asked(json!({})).await;
+    for bad in [
+        json!({"answers": [{"id": "tier", "choices": ["Tier 9"]}, {"id": "role", "choices": ["Sniper"]}]}),
+        json!({"answers": [{"id": "tier", "choices": ["Tier 1", "Tier 2"]}, {"id": "role", "choices": ["Sniper"]}]}),
+        json!({"answers": [{"id": "tier", "choices": ["Tier 1"]}]}),
+        json!({"answers": "no"}),
+    ] {
+        let (st, _) = r.answer(tid, bad.clone()).await;
+        assert_eq!(st, 422, "{bad}");
+    }
+    let (_, v) = r.call("GET", &format!("/api/ai/projects/11/turns/{tid}"), None).await;
+    assert_eq!(v["status"], "waiting", "nothing changed");
+    assert_eq!(r.chat(cid).await.len(), 2);
+}
+
+#[tokio::test]
+async fn skip_lets_the_model_decide() {
+    let r = rig("ask_skip", vec![], 0).await;
+    r.queue(ASKING);
+    let (tid, cid, _) = r.asked(json!({})).await;
+    r.queue("I assumed tier 1.");
+    let (st, v) = r.call("POST", &format!("/api/ai/projects/11/turns/{tid}/skip"), Some(json!({}))).await;
+    assert_eq!(st, 200, "{v}");
+    r.finished(v["turn_id"].as_i64().unwrap()).await;
+    let last = r.s.seen.lock().unwrap().last().unwrap()["messages"].as_array().unwrap().clone();
+    assert!(last.last().unwrap()["content"].as_str().unwrap().contains("Decide yourself"));
+    let msgs = r.chat(cid).await;
+    assert_eq!(msgs[1]["ask"]["status"], "skipped");
+    assert_eq!(msgs[3]["content"], "I assumed tier 1.");
+}
+
+#[tokio::test]
+async fn a_new_message_supersedes_the_waiting_question() {
+    let r = rig("ask_supersede", vec![], 0).await;
+    r.queue(ASKING);
+    let (tid, cid, _) = r.asked(json!({})).await;
+    r.queue("Just a plain answer.");
+    let (st, v) = r.ask(json!({"chat_id": cid, "text": "Never mind, make it a tavern instead."})).await;
+    assert_eq!(st, 200, "{v}");
+    r.finished(v["turn_id"].as_i64().unwrap()).await;
+    let msgs = r.chat(cid).await;
+    assert_eq!(msgs[1]["state"], "superseded");
+    assert_eq!(msgs[1]["ask"]["status"], "superseded");
+    let st: String = r.db().query_row("SELECT status FROM ai_asks WHERE turn_id=?1", [tid], |x| x.get(0)).unwrap();
+    assert_eq!(st, "superseded");
+    // it can no longer be answered; the model still saw what it had asked
+    let (code, _) = r.answer(tid, answers()).await;
+    assert_eq!(code, 409);
+    let last = r.s.seen.lock().unwrap().last().unwrap()["messages"].as_array().unwrap().clone();
+    assert!(last.iter().any(|m| m["content"].as_str().unwrap_or("").contains("Which tier should this enemy be built for?")));
+}
+
+#[tokio::test]
+async fn stopping_a_waiting_turn_cancels_its_question() {
+    let r = rig("ask_stop", vec![], 0).await;
+    r.queue(ASKING);
+    let (tid, cid, _) = r.asked(json!({})).await;
+    let (st, v) = r.call("POST", &format!("/api/ai/projects/11/turns/{tid}/cancel"), Some(json!({}))).await;
+    assert_eq!(st, 200, "{v}");
+    assert_eq!(v["status"], "cancelled");
+    assert_eq!(r.chat(cid).await[1]["state"], "cancelled");
+    let (code, _) = r.answer(tid, answers()).await;
+    assert_eq!(code, 409);
+}
+
+#[tokio::test]
+async fn asking_past_the_limit_becomes_assumptions() {
+    let r = rig("ask_limit", vec![], 0).await;
+    set(&r, json!({"max_asks": 1})).await;
+    r.queue(ASKING);
+    let (tid, _, _) = r.asked(json!({})).await;
+    // the GM answers; the model asks again with a different question: the limit is used up, so one follow-up tells it to decide
+    r.queue("Now which colour is the cloak?\n```nd-ask\n{\"questions\": [{\"question\": \"What colour is its cloak?\", \"options\": [\"red\", \"blue\"]}]}\n```");
+    r.queue("Assuming a red cloak. A tier 2 sniper.");
+    let (_, v) = r.answer(tid, answers()).await;
+    let done = r.finished(v["turn_id"].as_i64().unwrap()).await;
+    assert_eq!(done["status"], "done", "{done}");
+    let text = done["message"]["content"].as_str().unwrap();
+    assert!(text.contains("Assuming a red cloak") && !text.contains("nd-ask"), "{text}");
+    let seen = r.s.seen.lock().unwrap().clone();
+    let last = seen.last().unwrap()["messages"].as_array().unwrap().clone();
+    assert!(last.last().unwrap()["content"].as_str().unwrap().contains("decide yourself") || last.last().unwrap()["content"].as_str().unwrap().contains("Decide yourself"), "{:?}", last.last());
+    let waiting: i64 = r.db().query_row("SELECT COUNT(*) FROM ai_asks WHERE status='waiting'", [], |x| x.get(0)).unwrap();
+    assert_eq!(waiting, 0);
+}
+
+#[tokio::test]
+async fn the_same_question_is_not_asked_twice() {
+    let r = rig("ask_dup", vec![], 0).await;
+    r.queue(ASKING);
+    let (tid, _, _) = r.asked(json!({})).await;
+    // after the answer the model asks the tier question again, reworded: it is dropped and a follow-up brings the earlier answer
+    r.queue("One more thing.\n```nd-ask\n{\"questions\": [{\"question\": \"For which tier should this enemy be built?\", \"options\": [\"Tier 1\", \"Tier 2\"]}]}\n```");
+    r.queue("Built for tier 2, as you said.");
+    let (_, v) = r.answer(tid, answers()).await;
+    let done = r.finished(v["turn_id"].as_i64().unwrap()).await;
+    assert_eq!(done["status"], "done", "{done}");
+    assert!(done["message"]["content"].as_str().unwrap().contains("Built for tier 2"));
+    let seen = r.s.seen.lock().unwrap().clone();
+    let nudge = seen.last().unwrap()["messages"].as_array().unwrap().last().unwrap()["content"].as_str().unwrap().to_string();
+    assert!(nudge.contains("already asked") && nudge.contains("Tier 2"), "{nudge}");
+}
+
+#[tokio::test]
+async fn questions_off_means_no_waiting() {
+    let r = rig("ask_off", vec![], 0).await;
+    set(&r, json!({"ask_mode": "never"})).await;
+    r.queue(ASKING);
+    r.queue("I assumed tier 1 and wrote it.");
+    let (_, _, v) = r.asked(json!({})).await;
+    assert_eq!(v["status"], "done", "{v}");
+    let text = v["message"]["content"].as_str().unwrap();
+    assert!(text.contains("I assumed tier 1") && !text.contains("nd-ask"), "{text}");
+    let seen = r.s.seen.lock().unwrap().clone();
+    assert_eq!(seen.len(), 2, "one follow-up request");
+    assert!(seen[1]["messages"].as_array().unwrap().last().unwrap()["content"].as_str().unwrap().contains("switched off"));
+    let n: i64 = r.db().query_row("SELECT COUNT(*) FROM ai_asks", [], |x| x.get(0)).unwrap();
+    assert_eq!(n, 0);
+}
+
+#[tokio::test]
+async fn the_same_client_key_answers_once() {
+    let r = rig("ask_key", vec![], 0).await;
+    r.queue(ASKING);
+    let (tid, _, _) = r.asked(json!({})).await;
+    r.queue("Done once.");
+    let mut body = answers();
+    body["client_key"] = json!("k-1");
+    let (st, first) = r.answer(tid, body.clone()).await;
+    assert_eq!(st, 200, "{first}");
+    let (st, again) = r.answer(tid, body).await;
+    assert_eq!(st, 200, "{again}");
+    assert_eq!(again["turn_id"], first["turn_id"]);
+    assert_eq!(again["resumed"], true);
+    r.finished(first["turn_id"].as_i64().unwrap()).await;
+    let n: i64 = r.db().query_row("SELECT COUNT(*) FROM ai_chat_turns WHERE parent_id=?1", [tid], |x| x.get(0)).unwrap();
+    assert_eq!(n, 1);
+}
+
+#[tokio::test]
+async fn a_player_or_a_stranger_cannot_answer() {
+    let r = rig("ask_access", vec![], 0).await;
+    r.queue(ASKING);
+    let (tid, _, _) = r.asked(json!({})).await;
+    common::add_user(&r.t, 7, "player@example.test", "player");
+    let cookie = common::login(&r.t, "player@example.test", "pw-player@example.test").await;
+    for path in [format!("/api/ai/projects/11/turns/{tid}/answer"), format!("/api/ai/projects/11/turns/{tid}/skip")] {
+        let (st, _, _) = common::send(&r.t.app, "POST", &path, &cookie, Some(answers()), &[]).await;
+        assert_eq!(st.as_u16(), 403, "{path}");
+        let (st, _, _) = common::send(&r.t.app, "POST", &path, "", Some(answers()), &[]).await;
+        assert_eq!(st.as_u16(), 401, "{path}");
+    }
+    // a turn belongs to its project
+    let (st, _) = r.call("POST", &format!("/api/ai/projects/12/turns/{tid}/answer"), Some(answers())).await;
+    assert_eq!(st, 404);
+    let (_, v) = r.call("GET", &format!("/api/ai/projects/11/turns/{tid}"), None).await;
+    assert_eq!(v["status"], "waiting");
+}

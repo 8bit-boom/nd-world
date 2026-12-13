@@ -84,6 +84,7 @@ enum Route {
     WbSettings(i64),
     TurnGet(i64, i64),
     TurnCancel(i64, i64),
+    TurnAnswer(i64, i64, bool),
 }
 
 fn num(s: &str) -> Option<i64> {
@@ -144,6 +145,8 @@ fn parse_route(method: &Method, path: &str) -> Option<Route> {
         ("POST", [pid, "turns"]) => Some(Route::TurnStart(num(pid)?)),
         ("GET", [pid, "turns", tid]) => Some(Route::TurnGet(num(pid)?, num(tid)?)),
         ("POST", [pid, "turns", tid, "cancel"]) => Some(Route::TurnCancel(num(pid)?, num(tid)?)),
+        ("POST", [pid, "turns", tid, "answer"]) => Some(Route::TurnAnswer(num(pid)?, num(tid)?, false)),
+        ("POST", [pid, "turns", tid, "skip"]) => Some(Route::TurnAnswer(num(pid)?, num(tid)?, true)),
         ("POST", [pid, "chats", cid, "delete"]) => Some(Route::DeleteChat(num(pid)?, num(cid)?)),
         ("POST", [pid, "media", "read"]) => Some(Route::MediaRead(num(pid)?)),
         ("GET", [pid, "media", "coverage"]) => Some(Route::MediaCoverage(num(pid)?)),
@@ -3046,6 +3049,7 @@ fn blocking(
         Route::TurnStart(pid) => turn::start(cfg, &db, wid, pid, &input),
         Route::TurnGet(pid, tid) => turn::get(&db, wid, pid, tid, uri),
         Route::TurnCancel(pid, tid) => turn::cancel(&db, wid, pid, tid),
+        Route::TurnAnswer(pid, tid, skip) => turn::answer(cfg, &db, wid, pid, tid, actor.user_id, &input, skip),
         Route::ListChats(pid) => {
             if !project_exists(&db, wid, pid) {
                 return detail(StatusCode::NOT_FOUND, "No such project in this world");

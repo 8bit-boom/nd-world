@@ -63,6 +63,12 @@ pub(crate) fn ensure_table(db: &Connection) -> bool {
         let has: i64 = db.query_row("SELECT COUNT(*) FROM pragma_table_info('ai_chat_turns') WHERE name='sampling_json'", [], |r| r.get(0)).unwrap_or(1);
         has > 0 || db.execute_batch("ALTER TABLE ai_chat_turns ADD COLUMN sampling_json TEXT NOT NULL DEFAULT ''").is_ok()
     })
+    // what a continuation needs: the request options (req_json), the turn it continues (parent_id), the question the turn is waiting on (ask_id), and what kind of turn it is
+    && [("req_json", "TEXT NOT NULL DEFAULT ''"), ("parent_id", "INTEGER NOT NULL DEFAULT 0"), ("ask_id", "INTEGER NOT NULL DEFAULT 0"), ("kind", "TEXT NOT NULL DEFAULT 'answer'")].iter().all(|(name, ty)| {
+        let has: i64 = db.query_row("SELECT COUNT(*) FROM pragma_table_info('ai_chat_turns') WHERE name=?1", [name], |r| r.get(0)).unwrap_or(1);
+        has > 0 || db.execute_batch(&format!("ALTER TABLE ai_chat_turns ADD COLUMN {name} {ty}")).is_ok()
+    })
+    && super::ask::ensure_table(db)
 }
 
 /// the running turns' tasks, by (database file, turn id): turn ids count from 1 in every database
@@ -79,10 +85,15 @@ fn alive(db: &Connection, tid: i64) -> bool {
     registry().lock().map(|r| r.get(&key_of(db, tid)).is_some_and(|h| !h.is_finished())).unwrap_or(false)
 }
 
-/// What one turn is asked to do (the page's choices; the question and the history come from the saved chat)
+/// What one turn is asked to do (the page's choices; the question and the history come from the saved chat). Saved with the turn (`req_json`), so a question the
+/// model asks can be answered later and the chat goes on with the same options.
+#[derive(Clone, Default, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
 struct Req {
     /// the chat up to and including the question (the answer being written is not in it)
+    #[serde(skip)]
     messages: Vec<Value>,
+    #[serde(skip)]
     question: String,
     level: String,
     tier: String,
@@ -226,6 +237,17 @@ pub(super) fn kept_attachments(list: Option<&Value>) -> Vec<Value> {
     }).collect()).unwrap_or_default()
 }
 
+/// The questions of this chat that were answered or skipped, with the answer text (for the no-repeat check)
+fn earlier_asks(db: &Connection, cid: i64) -> Vec<(super::ask::Ask, Option<String>)> {
+    let rows: Vec<(String, String, String)> = db.prepare("SELECT questions_json, answers_json, status FROM ai_asks WHERE chat_id=?1 AND status IN ('answered','skipped') ORDER BY id")
+        .and_then(|mut st| st.query_map(params![cid], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?))).map(|it| it.flatten().collect())).unwrap_or_default();
+    rows.into_iter().filter_map(|(q, a, status)| {
+        let ask = super::ask::Ask::from_value(&serde_json::from_str::<Value>(&q).ok()?)?;
+        let text = if status == "skipped" { None } else { serde_json::from_str::<super::ask::Answers>(&a).ok().map(|ans| super::ask::answer_text(&ask, &ans)) };
+        Some((ask, text))
+    }).collect()
+}
+
 // ── the saved chat ──────────────────────────────────────────────────────────────────────────────────────────────────
 
 fn chat_messages(db: &Connection, wid: i64, pid: i64, cid: i64) -> Option<Vec<Value>> {
@@ -270,11 +292,17 @@ struct Progress {
     cites_dirty: bool,
     last_row: Instant,
     last_chat: Option<Instant>,
+    /// the questions this turn stops on (the turn then ends `waiting`): `{id, status, questions, reason}`
+    ask: Option<Value>,
 }
 
 impl Progress {
     fn message(&self, state: &str, error: &str) -> Value {
         let mut m = json!({"role": "assistant", "content": self.text, "citations": self.cites, "think": self.level, "turn": self.tid, "state": state});
+        if let Some(a) = &self.ask {
+            m["ask"] = a.clone();
+            m["ask_id"] = a.get("id").cloned().unwrap_or(json!(0));
+        }
         if !self.notes.is_empty() {
             m["notes"] = json!(clean(&self.notes, 20000));
         }
@@ -332,8 +360,8 @@ impl Progress {
         }
         let _ = db.execute_batch("BEGIN IMMEDIATE");
         let updated = db.execute(
-            "UPDATE ai_chat_turns SET status=?1, text=?2, notes=?3, note='', phase=?4, citations_json=?5, error=?6, ms=?7, updated_at=?8 WHERE id=?9 AND status='running'",
-            params![status, self.text, self.notes, status, nd_render::py_dumps_compact(&Value::Array(self.cites.clone())), error, self.started.elapsed().as_millis() as i64, now_secs(), self.tid],
+            "UPDATE ai_chat_turns SET status=?1, text=?2, notes=?3, note='', phase=?4, citations_json=?5, error=?6, ms=?7, updated_at=?8, ask_id=?10 WHERE id=?9 AND status='running'",
+            params![status, self.text, self.notes, status, nd_render::py_dumps_compact(&Value::Array(self.cites.clone())), error, self.started.elapsed().as_millis() as i64, now_secs(), self.tid, self.ask.as_ref().and_then(|a| a.get("id")).and_then(Value::as_i64).unwrap_or(0)],
         ).unwrap_or(0);
         if updated > 0 {
             put_message(db, self.cid, self.tid, Some(msg));
@@ -411,9 +439,18 @@ async fn collect(cfg: &Config, db: &Db, body: Map<String, Value>) -> Result<Stri
 async fn run_turn(cfg: Config, wid: i64, pid: i64, tid: i64, cid: i64, req: Req) {
     let Some(conn) = crate::writes::open(&cfg) else { return };
     let db = Db(Mutex::new(conn));
-    let mut p = Progress { tid, cid, level: req.level.clone(), sampling_line: req.sampling_line.clone(), sampling: req.sampling.clone(), started: Instant::now(), text: String::new(), notes: String::new(), note: String::new(), phase: "sources".into(), cites: vec![], dirty: true, cites_dirty: false, last_row: Instant::now(), last_chat: None };
+    let mut p = Progress { tid, cid, level: req.level.clone(), sampling_line: req.sampling_line.clone(), sampling: req.sampling.clone(), started: Instant::now(), text: String::new(), notes: String::new(), note: String::new(), phase: "sources".into(), cites: vec![], dirty: true, cites_dirty: false, last_row: Instant::now(), last_chat: None, ask: None };
     let result = turn_body(&cfg, &db, wid, pid, &req, &mut p).await;
     match result {
+        // the model stopped to ask the GM: the turn waits (it is not running, so a restart and the one-turn-per-chat rule leave it alone)
+        Ok(()) if p.ask.is_some() => {
+            if !p.finish(&db.c(), "waiting", "") {
+                // stopped meanwhile: nobody will answer these questions
+                if let Some(id) = p.ask.as_ref().and_then(|a| a.get("id")).and_then(Value::as_i64) {
+                    let _ = db.c().execute("UPDATE ai_asks SET status='cancelled' WHERE id=?1 AND status='waiting'", params![id]);
+                }
+            }
+        }
         Ok(()) => {
             let (status, error) = if p.text.trim().is_empty() { ("error", "The model sent back an empty answer".to_string()) } else { ("done", String::new()) };
             p.finish(&db.c(), status, &error);
@@ -485,8 +522,13 @@ async fn turn_body(cfg: &Config, db: &Db, wid: i64, pid: i64, req: &Req, p: &mut
     sync(p, true)?;
     // the newest turns that fit the history share of the window; older ones are condensed into a few lines instead of vanishing
     let (kept, digest, dropped) = if pl.dynamic { fit_history(&req.messages, pl.history_tokens) } else { (req.messages[req.messages.len().saturating_sub(HISTORY)..].to_vec(), String::new(), 0) };
-    let history: Vec<Value> = kept.iter().enumerate().filter(|(_, m)| !m.get("content").and_then(Value::as_str).unwrap_or("").is_empty()).map(|(i, m)| {
-        let (role, content) = (m.get("role").cloned().unwrap_or(json!("user")), m.get("content").cloned().unwrap_or(json!("")));
+    // a message that asked the GM questions is sent as its preface plus the plain list of what it asked (the model must know what it asked)
+    let sent = |m: &Value| -> String {
+        let text = m.get("content").and_then(Value::as_str).unwrap_or("");
+        match m.get("ask").and_then(super::ask::Ask::from_value) { Some(a) => super::ask::history_text(text, &a), None => text.to_string() }
+    };
+    let history: Vec<Value> = kept.iter().enumerate().filter(|(_, m)| !sent(m).is_empty()).map(|(i, m)| {
+        let (role, content) = (m.get("role").cloned().unwrap_or(json!("user")), json!(sent(m)));
         match m.get("attachments").filter(|a| a.as_array().is_some_and(|a| !a.is_empty()) && i + 3 >= kept.len()) {
             Some(a) => json!({"role": role, "content": content, "attachments": a}),
             None => json!({"role": role, "content": content}),
@@ -581,10 +623,63 @@ async fn turn_body(cfg: &Config, db: &Db, wid: i64, pid: i64, req: &Req, p: &mut
     // the answer, streamed: written into the turn as it arrives
     let body = body_for(&history, &system, req.level != "off", &req.level, req.preserve, &req.sampling);
     let mut error = stream_answer(cfg, db, body, p).await?;
+    // the model may have stopped to ask the GM questions instead of answering
+    let mut asked_again: Option<String> = None;
+    if error.is_empty() {
+        if let Some((preface, ask)) = super::ask::split_answer(&p.text) {
+            let earlier = earlier_asks(&db.c(), p.cid);
+            let (kept_ask, _) = super::ask::dedupe(ask.clone(), &earlier.iter().map(|e| e.0.clone()).collect::<Vec<_>>());
+            let off = req.ask_mode == "never" || req.asks_left <= 0;
+            if !off && !kept_ask.questions.is_empty() {
+                // park the turn: the questions are saved, the turn ends `waiting`, and the GM's answer starts the continuation
+                let round = asks_used(&req.messages) + 1;
+                let ask_id = {
+                    let c = db.c();
+                    c.execute("INSERT INTO ai_asks (world_id, origin, project_id, chat_id, turn_id, round, status, preface, questions_json, created_at) VALUES (?1,'turn',?2,?3,?4,?5,'waiting',?6,?7,?8)",
+                        params![wid, pid, p.cid, p.tid, round, preface, kept_ask.to_value().to_string(), now_secs()]).map_err(|_| "Could not save the questions".to_string())?;
+                    c.last_insert_rowid()
+                };
+                p.text = preface;
+                p.ask = Some(super::ask::message_ask(ask_id, "waiting", &kept_ask));
+                p.dirty = true;
+                return Ok(());
+            }
+            // asking is off, used up, or the questions were asked before: one follow-up request in this turn tells the model to decide itself
+            let nudge = if req.ask_mode == "never" { super::ask::FOLLOWUP_NO_ASKS.to_string() }
+                else if off { super::ask::FOLLOWUP_ENOUGH_ASKS.to_string() }
+                else { match earlier.iter().rev().find_map(|e| e.1.clone()) {
+                    Some(answer) => format!("You already asked that; the GM answered earlier:\n{answer}\nContinue the task with that answer and do not ask it again."),
+                    None => "You already asked that earlier in this conversation. Continue the task and do not ask it again.".to_string(),
+                } };
+            let mut again = history.clone();
+            again.push(json!({"role": "assistant", "content": super::ask::history_text(&preface, &ask)}));
+            again.push(json!({"role": "user", "content": nudge}));
+            p.text = if preface.is_empty() { String::new() } else { format!("{preface}\n\n") };
+            p.note = "Answering without asking…".into();
+            p.dirty = true;
+            sync(p, true)?;
+            let seg0 = p.text.len();
+            let more = body_for(&again, &system, req.level != "off", &req.level, req.preserve, &req.sampling);
+            error = stream_answer(cfg, db, more, p).await?;
+            // a second ask is shown as a plain list of its questions, not run
+            if let Some((pre2, ask2)) = super::ask::split_answer(&p.text[seg0..]) {
+                let shown = if pre2.is_empty() { super::ask::quoted_list(&ask2) } else { format!("{pre2}\n\n{}", super::ask::quoted_list(&ask2)) };
+                p.text.truncate(seg0);
+                p.text.push_str(&shown);
+                p.dirty = true;
+            }
+            asked_again = Some(p.text[seg0..].to_string());
+        }
+    }
     // `nd-file` blocks become files in Reports, `nd-script` blocks are run and their output is added below them; the saved answer carries the result.
     // When scripts ran, the model gets their output in a follow-up request of the same turn (at most FOLLOWUPS times) and its continued answer is appended.
     let mut seg = 0usize; // where the part of p.text written by the latest request starts
     let mut raw = p.text.clone();
+    if let Some(a) = asked_again {
+        // the answer is what the follow-up wrote; what came before it (the preface) stays outside the scripts' reach
+        seg = p.text.len() - a.len();
+        raw = a;
+    }
     let mut convo = history.clone();
     let mut round = 0usize;
     while error.is_empty() && raw.contains("```nd-") {
@@ -631,8 +726,23 @@ async fn turn_body(cfg: &Config, db: &Db, wid: i64, pid: i64, req: &Req, p: &mut
 
 // ── the routes ─────────────────────────────────────────────────────────────────────────────────────────────────────
 
+/// What `begin` takes besides the page's input: a continuation of a waiting turn brings its own text, extra fields for the user message, and the options of the turn it continues
+#[derive(Default)]
+struct Begin {
+    text: Option<String>,
+    user_extra: Option<Map<String, Value>>,
+    req: Option<Req>,
+    parent_id: i64,
+    kind: &'static str,
+}
+
 /// `POST /api/ai/projects/{pid}/turns`: save the question into the chat and start the turn. `{turn_id, chat_id}`.
 pub(super) fn start(cfg: &Config, db: &Connection, wid: i64, pid: i64, input: &Map<String, Value>) -> Response<Body> {
+    begin(cfg, db, wid, pid, input, Begin::default())
+}
+
+/// Save the user's message into the chat and run a turn for it (`start`, and the answer to a question)
+fn begin(cfg: &Config, db: &Connection, wid: i64, pid: i64, input: &Map<String, Value>, a: Begin) -> Response<Body> {
     if !project_exists(db, wid, pid) {
         return detail(StatusCode::NOT_FOUND, "No such project in this world");
     }
@@ -646,11 +756,12 @@ pub(super) fn start(cfg: &Config, db: &Connection, wid: i64, pid: i64, input: &M
             return reply(StatusCode::OK, &json!({"ok": true, "turn_id": tid, "chat_id": cid, "resumed": true}));
         }
     }
-    let level = { let l = clean(input.get("think").and_then(Value::as_str).unwrap_or("off"), 24); if l.is_empty() || l.eq_ignore_ascii_case("none") { "off".to_string() } else { l } }; // `none` is Off, never a level
+    let base = a.req.clone();
+    let level = if let Some(b) = &base { b.level.clone() } else { let l = clean(input.get("think").and_then(Value::as_str).unwrap_or("off"), 24); if l.is_empty() || l.eq_ignore_ascii_case("none") { "off".to_string() } else { l } }; // `none` is Off, never a level
     let tier = match input.get("tier").and_then(Value::as_str) { Some(t @ ("off" | "low" | "medium" | "high")) => t.to_string(), _ => if level == "off" { "off".into() } else { "medium".into() } };
     let regenerate = input.get("regenerate").and_then(Value::as_bool).unwrap_or(false);
     let flag = |k: &str| input.get(k).and_then(Value::as_bool).unwrap_or(false);
-    let mut text = clean(input.get("text").and_then(Value::as_str).unwrap_or(""), 60000);
+    let mut text = a.text.clone().unwrap_or_else(|| clean(input.get("text").and_then(Value::as_str).unwrap_or(""), 60000));
     let attachments = kept_attachments(input.get("attachments"));
     if !regenerate && text.is_empty() && attachments.is_empty() {
         return detail(StatusCode::BAD_REQUEST, "Write a question first");
@@ -684,6 +795,19 @@ pub(super) fn start(cfg: &Config, db: &Connection, wid: i64, pid: i64, input: &M
                 let _ = db.execute("UPDATE ai_chat_turns SET status='interrupted', error='Stopped by a server restart.' WHERE id=?1 AND status='running'", params![t]);
             }
         }
+        // a new message while a question waits: the question is dropped (the model still sees it in the history), the card is greyed out
+        if a.parent_id == 0 {
+            for m in msgs.iter_mut() {
+                if m.get("state").and_then(Value::as_str) == Some("waiting") {
+                    m["state"] = json!("superseded");
+                    if let Some(ask) = m.get_mut("ask").and_then(Value::as_object_mut) { ask.insert("status".into(), json!("superseded")); }
+                    if let Some(t) = m.get("turn").and_then(Value::as_i64) {
+                        let _ = db.execute("UPDATE ai_asks SET status='superseded' WHERE turn_id=?1 AND status='waiting'", params![t]);
+                        let _ = db.execute("UPDATE ai_chat_turns SET status='superseded', updated_at=?1 WHERE id=?2 AND status='waiting'", params![now_secs(), t]);
+                    }
+                }
+            }
+        }
         // an answer left "running" in the chat by a turn that is no longer running is an interrupted one
         for m in msgs.iter_mut() {
             if m.get("state").and_then(Value::as_str) == Some("running") {
@@ -704,12 +828,17 @@ pub(super) fn start(cfg: &Config, db: &Connection, wid: i64, pid: i64, input: &M
             if !attachments.is_empty() {
                 u["attachments"] = json!(attachments);
             }
+            for (k, v) in a.user_extra.iter().flatten() {
+                u[k] = v.clone();
+            }
             msgs.push(u);
         }
         let mut one_off = Map::new();
         one_off.insert("sampling".into(), prior_sampling.clone().unwrap_or(Value::Null));
         let sampling = super::settings::explicit(db, wid, pid, &one_off);
         let sampling_line = match crate::ai::backend(db) {
+            // a continuation is sampled as the turn it continues was
+            Some(_) if base.is_some() => base.as_ref().map(|b| b.sampling_line.clone()).unwrap_or_default(),
             Some(b) => {
                 let project = super::settings::project_sampling(db, wid, pid);
                 let one = super::settings::validate(prior_sampling.as_ref().unwrap_or(&Value::Null)).unwrap_or_default();
@@ -718,8 +847,10 @@ pub(super) fn start(cfg: &Config, db: &Connection, wid: i64, pid: i64, input: &M
             None => String::new(),
         };
         let now = now_secs();
+        let sampling = match &base { Some(b) => b.sampling.clone(), None => sampling };
         let sampling_json = json!({"line": sampling_line, "opts": sampling}).to_string();
-        db.execute("INSERT INTO ai_chat_turns (world_id, project_id, chat_id, client_key, status, phase, note, think, created_at, updated_at, sampling_json) VALUES (?1,?2,?3,?4,'running','sources','Looking through the sources…',?5,?6,?6,?7)", params![wid, pid, chat_id.unwrap_or(0), key, level, now, sampling_json]).map_err(|_| (StatusCode::INTERNAL_SERVER_ERROR, "Could not start the turn"))?;
+        let kind = if a.kind.is_empty() { "answer" } else { a.kind };
+        db.execute("INSERT INTO ai_chat_turns (world_id, project_id, chat_id, client_key, status, phase, note, think, created_at, updated_at, sampling_json, parent_id, kind) VALUES (?1,?2,?3,?4,'running','sources','Looking through the sources…',?5,?6,?6,?7,?8,?9)", params![wid, pid, chat_id.unwrap_or(0), key, level, now, sampling_json, a.parent_id, kind]).map_err(|_| (StatusCode::INTERNAL_SERVER_ERROR, "Could not start the turn"))?;
         let tid = db.last_insert_rowid();
         let history = msgs.clone();
         let asks_left = (ask_cfg.max_asks - asks_used(&history)).max(0);
@@ -739,8 +870,11 @@ pub(super) fn start(cfg: &Config, db: &Connection, wid: i64, pid: i64, input: &M
             }
         };
         let _ = db.execute("UPDATE ai_chat_turns SET chat_id=?1 WHERE id=?2", params![cid, tid]);
-        let req = Req { messages: history, question: text.clone(), level: level.clone(), tier, native: flag("native") || crate::ai::backend(db).is_some_and(|b| crate::model_profile::active(&b.per_model, &b.model).is_some_and(|p| p.native_reasoning())), extra_passes: flag("extra_passes"), preserve: flag("preserve"), deep: flag("deep"), window, template, add_files: flag("add_files_to_sources") || flag("add_to_project"), script_followup, sampling, sampling_line,
-            ask_mode: ask_cfg.mode.clone(), asks_left, ask_first: flag("ask_first"), inline_variants: ask_cfg.inline };
+        let req = if let Some(b) = &base {
+            Req { messages: history, question: text.clone(), asks_left, ask_first: false, ask_mode: ask_cfg.mode.clone(), inline_variants: ask_cfg.inline, ..b.clone() }
+        } else { Req { messages: history, question: text.clone(), level: level.clone(), tier, native: flag("native") || crate::ai::backend(db).is_some_and(|b| crate::model_profile::active(&b.per_model, &b.model).is_some_and(|p| p.native_reasoning())), extra_passes: flag("extra_passes"), preserve: flag("preserve"), deep: flag("deep"), window, template, add_files: flag("add_files_to_sources") || flag("add_to_project"), script_followup, sampling, sampling_line,
+            ask_mode: ask_cfg.mode.clone(), asks_left, ask_first: flag("ask_first"), inline_variants: ask_cfg.inline } };
+        let _ = db.execute("UPDATE ai_chat_turns SET req_json=?1 WHERE id=?2", params![serde_json::to_string(&req).unwrap_or_default(), tid]);
         Ok((tid, cid, req))
     })();
     match made {
@@ -750,7 +884,7 @@ pub(super) fn start(cfg: &Config, db: &Connection, wid: i64, pid: i64, input: &M
         }
         Ok((tid, cid, req)) => {
             let _ = db.execute_batch("COMMIT");
-            let _ = db.execute("DELETE FROM ai_chat_turns WHERE status<>'running' AND updated_at < ?1", params![now_secs() - 14 * 86400]);
+            let _ = db.execute("DELETE FROM ai_chat_turns WHERE status NOT IN ('running','waiting') AND updated_at < ?1", params![now_secs() - 14 * 86400]);
             let Ok(handle) = tokio::runtime::Handle::try_current() else {
                 let _ = db.execute("UPDATE ai_chat_turns SET status='error', error='The server could not start the turn' WHERE id=?1", params![tid]);
                 return detail(StatusCode::INTERNAL_SERVER_ERROR, "Could not start the turn");
@@ -779,6 +913,8 @@ struct Row {
     ms: i64,
     created_at: i64,
     sampling: Value,
+    /// the questions this turn stopped on (`{id, status, questions, reason}`), when it has any
+    ask: Option<Value>,
 }
 
 /// the sampling line and the explicit options kept with an answer, put on its message
@@ -788,11 +924,25 @@ fn with_sampling(mut m: Value, s: &Value) -> Value {
     m
 }
 
+/// The saved questions with the id and the status they have now
+fn ask_value(db: &Connection, ask_id: i64) -> Option<Value> {
+    if ask_id <= 0 {
+        return None;
+    }
+    let (q, status, answers): (String, String, String) = db.query_row("SELECT questions_json, status, answers_json FROM ai_asks WHERE id=?1", params![ask_id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?))).optional().ok().flatten()?;
+    let ask = super::ask::Ask::from_value(&serde_json::from_str::<Value>(&q).ok()?)?;
+    let mut v = super::ask::message_ask(ask_id, &status, &ask);
+    if let Ok(a) = serde_json::from_str::<Value>(&answers) {
+        v["answers"] = a;
+    }
+    Some(v)
+}
+
 fn load(db: &Connection, wid: i64, pid: i64, tid: i64) -> Option<Row> {
     db.query_row(
-        "SELECT id, chat_id, status, phase, note, text, notes, citations_json, think, error, ms, created_at, sampling_json FROM ai_chat_turns WHERE id=?1 AND project_id=?2 AND world_id=?3",
+        "SELECT id, chat_id, status, phase, note, text, notes, citations_json, think, error, ms, created_at, sampling_json, ask_id FROM ai_chat_turns WHERE id=?1 AND project_id=?2 AND world_id=?3",
         params![tid, pid, wid],
-        |r| Ok(Row { id: r.get(0)?, chat_id: r.get(1)?, status: r.get(2)?, phase: r.get(3)?, note: r.get(4)?, text: r.get(5)?, notes: r.get(6)?, cites: serde_json::from_str::<Value>(&r.get::<_, String>(7)?).ok().and_then(|v| v.as_array().cloned()).unwrap_or_default(), think: r.get(8)?, error: r.get(9)?, ms: r.get(10)?, created_at: r.get(11)?, sampling: serde_json::from_str(&r.get::<_, String>(12)?).unwrap_or(Value::Null) }),
+        |r| Ok(Row { id: r.get(0)?, chat_id: r.get(1)?, status: r.get(2)?, phase: r.get(3)?, note: r.get(4)?, text: r.get(5)?, notes: r.get(6)?, cites: serde_json::from_str::<Value>(&r.get::<_, String>(7)?).ok().and_then(|v| v.as_array().cloned()).unwrap_or_default(), think: r.get(8)?, error: r.get(9)?, ms: r.get(10)?, created_at: r.get(11)?, sampling: serde_json::from_str(&r.get::<_, String>(12)?).unwrap_or(Value::Null), ask: ask_value(db, r.get(13)?) }),
     ).optional().ok().flatten()
 }
 
@@ -819,6 +969,11 @@ fn view(row: &Row, from: usize, known_cites: usize, known_notes: usize) -> Value
             m["error"] = json!(row.error);
             m["content"] = json!(if row.text.is_empty() { format!("⚠ {}", row.error) } else { format!("{}\n\n⚠ {}", row.text, row.error) });
         }
+        if let Some(a) = &row.ask {
+            m["ask"] = a.clone();
+            m["ask_id"] = a.get("id").cloned().unwrap_or(json!(0));
+            v["ask"] = a.clone();
+        }
         v["message"] = with_sampling(m, &row.sampling);
     }
     v
@@ -842,6 +997,13 @@ pub(super) fn get(db: &Connection, wid: i64, pid: i64, tid: i64, uri: &Uri) -> R
 /// `POST /api/ai/projects/{pid}/turns/{tid}/cancel`: stop the turn (and the model call at Studio); what was written so far stays in the chat
 pub(super) fn cancel(db: &Connection, wid: i64, pid: i64, tid: i64) -> Response<Body> {
     let Some(row) = load(db, wid, pid, tid) else { return detail(StatusCode::NOT_FOUND, "No such turn") };
+    // Stop on a turn that waits for an answer: nobody will answer now, the card is greyed out
+    if row.status == "waiting" {
+        let _ = db.execute("UPDATE ai_chat_turns SET status='cancelled', updated_at=?1 WHERE id=?2 AND status='waiting'", params![now_secs(), tid]);
+        let _ = db.execute("UPDATE ai_asks SET status='cancelled' WHERE turn_id=?1 AND status='waiting'", params![tid]);
+        mark_message(db, row.chat_id, tid, "cancelled", "cancelled", None);
+        return match load(db, wid, pid, tid) { Some(row) => reply(StatusCode::OK, &view(&row, 0, 0, 0)), None => detail(StatusCode::NOT_FOUND, "No such turn") };
+    }
     if row.status != "running" {
         return reply(StatusCode::OK, &view(&row, 0, 0, 0));
     }
@@ -867,6 +1029,72 @@ pub(super) fn cancel(db: &Connection, wid: i64, pid: i64, tid: i64) -> Response<
     }
 }
 
+/// The saved message of turn `tid` gets a new state and its card a new status (and the answers it was given)
+fn mark_message(db: &Connection, cid: i64, tid: i64, state: &str, ask_status: &str, answers: Option<&Value>) {
+    let Some(mut msgs) = db.query_row("SELECT messages_json FROM ai_project_chats WHERE id=?1", params![cid], |r| r.get::<_, String>(0)).optional().ok().flatten().and_then(|raw| serde_json::from_str::<Value>(&raw).ok()).and_then(|v| v.as_array().cloned()) else { return };
+    if let Some(m) = msgs.iter_mut().find(|m| m.get("turn").and_then(Value::as_i64) == Some(tid)) {
+        m["state"] = json!(state);
+        if let Some(ask) = m.get_mut("ask").and_then(Value::as_object_mut) {
+            ask.insert("status".into(), json!(ask_status));
+            if let Some(a) = answers { ask.insert("answers".into(), a.clone()); }
+        }
+        store_chat(db, cid, &msgs);
+    }
+}
+
+/// `POST /api/ai/projects/{pid}/turns/{tid}/answer` (`skip` false) or `.../skip`: the GM answers the questions a turn stopped on, and the chat goes on in a new turn
+/// that continues it (same options, the answers as the next message). `{ok, turn_id, chat_id}`.
+pub(super) fn answer(cfg: &Config, db: &Connection, wid: i64, pid: i64, tid: i64, user_id: i64, input: &Map<String, Value>, skip: bool) -> Response<Body> {
+    if !ensure_table(db) {
+        return detail(StatusCode::INTERNAL_SERVER_ERROR, "Could not prepare the turns table");
+    }
+    let Some(row) = load(db, wid, pid, tid) else { return detail(StatusCode::NOT_FOUND, "No such turn") };
+    let key = clean(input.get("client_key").and_then(Value::as_str).unwrap_or(""), 64);
+    let cont_key = if key.is_empty() { String::new() } else { format!("answer{tid}-{key}") };
+    if !cont_key.is_empty() {
+        // the same answer sent again (a retry after the connection dropped): the continuation it already started
+        if let Some((ntid, cid)) = db.query_row("SELECT id, chat_id FROM ai_chat_turns WHERE project_id=?1 AND client_key=?2", params![pid, cont_key], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, i64>(1)?))).optional().ok().flatten() {
+            return reply(StatusCode::OK, &json!({"ok": true, "turn_id": ntid, "chat_id": cid, "resumed": true}));
+        }
+    }
+    let (Some(ask_val), "waiting") = (row.ask.clone(), row.status.as_str()) else { return detail(StatusCode::CONFLICT, "These questions were already answered, or are no longer waiting") };
+    let Some(ask) = super::ask::Ask::from_value(&ask_val) else { return detail(StatusCode::CONFLICT, "These questions can no longer be answered") };
+    let ask_id = ask_val.get("id").and_then(Value::as_i64).unwrap_or(0);
+    let (text, answers_value) = if skip {
+        (super::ask::skip_text().to_string(), json!({"skipped": true}))
+    } else {
+        match super::ask::validate_answers(&ask, &Value::Object(input.clone())) {
+            Ok(a) => (super::ask::answer_text(&ask, &a), serde_json::to_value(&a).unwrap_or(Value::Null)),
+            Err(e) => return detail(StatusCode::UNPROCESSABLE_ENTITY, &e),
+        }
+    };
+    let status = if skip { "skipped" } else { "answered" };
+    // answered once: the first answer wins, a second one finds the row no longer waiting
+    let n = db.execute("UPDATE ai_asks SET status=?1, answers_json=?2, answered_by=?3, answered_at=?4 WHERE id=?5 AND status='waiting'", params![status, answers_value.to_string(), user_id, now_secs(), ask_id]).unwrap_or(0);
+    if n == 0 {
+        return detail(StatusCode::CONFLICT, "These questions were already answered");
+    }
+    let _ = db.execute("UPDATE ai_chat_turns SET status='answered', updated_at=?1 WHERE id=?2 AND status='waiting'", params![now_secs(), tid]);
+    mark_message(db, row.chat_id, tid, "answered", status, Some(&answers_value));
+    let base: Req = db.query_row("SELECT req_json FROM ai_chat_turns WHERE id=?1", params![tid], |r| r.get::<_, String>(0)).ok().and_then(|j| serde_json::from_str(&j).ok()).unwrap_or_default();
+    let mut extra = Map::new();
+    extra.insert("answers".into(), answers_value);
+    extra.insert("ask_id".into(), json!(ask_id));
+    let mut next = Map::new();
+    next.insert("chat_id".into(), json!(row.chat_id));
+    if !cont_key.is_empty() {
+        next.insert("client_key".into(), json!(cont_key));
+    }
+    let resp = begin(cfg, db, wid, pid, &next, Begin { text: Some(text), user_extra: Some(extra), req: Some(base), parent_id: tid, kind: "answer" });
+    if resp.status() != StatusCode::OK {
+        // the chat could not go on (another answer is being written, the chat is too long): the questions wait again
+        let _ = db.execute("UPDATE ai_asks SET status='waiting', answers_json='', answered_at=0 WHERE id=?1", params![ask_id]);
+        let _ = db.execute("UPDATE ai_chat_turns SET status='waiting' WHERE id=?1 AND status='answered'", params![tid]);
+        mark_message(db, row.chat_id, tid, "waiting", "waiting", None);
+    }
+    resp
+}
+
 /// The saved chat of an interrupted turn says so (the written part stays)
 fn sweep_one(db: &Connection, tid: i64) {
     let Some((cid, text, notes, cites, think, created)) = db.query_row("SELECT chat_id, text, notes, citations_json, think, created_at FROM ai_chat_turns WHERE id=?1", params![tid], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?, r.get::<_, String>(3)?, r.get::<_, String>(4)?, r.get::<_, i64>(5)?))).optional().ok().flatten() else { return };
@@ -877,6 +1105,7 @@ fn sweep_one(db: &Connection, tid: i64) {
 }
 
 /// At start-up: the turns that were running when the server stopped did not finish (their tasks are gone). Their rows and their saved chats say so.
+/// (Only `running` turns are touched: a `waiting` turn is a question for the GM that is meant to outlive a restart.)
 pub(crate) fn sweep(db: &Connection) -> usize {
     let ids: Vec<i64> = match db.prepare("SELECT id FROM ai_chat_turns WHERE status='running'").and_then(|mut s| s.query_map([], |r| r.get(0)).map(|it| it.flatten().collect())) {
         Ok(v) => v,
