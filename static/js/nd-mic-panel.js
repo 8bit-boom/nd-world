@@ -261,7 +261,114 @@
     });
   }
 
+
+  // ── the meter ──
+  // ndMicPanel.meter(stream, el, onEvent, opts) -> {stop(), stats(), ctx}
+  // Draws a bar (-60..0 dBFS) with a peak-hold tick and "-NN dB" into `el`, 10 times a second, from one AnalyserNode (fftSize 2048) and
+  // the nd-mic-core trackers. opts.ctx: an AudioContext to reuse (else one shared here); opts.badges === false: draw no badges (the caller
+  // shows them its own way). onEvent fires on CHANGES only:
+  //   {type:'clipping'|'tooQuiet'|'digitalSilence', on:boolean}
+  //   {type:'quality', cls, cutoffHz, quality:{short,text,level}}    when the measured class changes
+  //   {type:'qualityDrop', cls, quality}   narrow-band right after a wide or full reading: probably a Bluetooth profile switch
+  var _sharedCtx = null;
+  function audioContext() {
+    var AC = root.AudioContext || root.webkitAudioContext;
+    if (!AC) return null;
+    if (!_sharedCtx || _sharedCtx.state === 'closed') _sharedCtx = new AC();
+    return _sharedCtx;
+  }
+  var BAND_RESET_MS = 60000;
+  function meter(stream, el, onEvent, opts) {
+    opts = opts || {};
+    var ctx = opts.ctx || audioContext();
+    if (!ctx || !stream) return { stop: function () {}, stats: function () { return null; }, ctx: ctx };
+    if (ctx.state === 'suspended') ctx.resume().catch(function () {});
+    var source = ctx.createMediaStreamSource(stream);
+    var analyser = ctx.createAnalyser();
+    analyser.fftSize = 2048; analyser.smoothingTimeConstant = 0.5;
+    source.connect(analyser);
+    var time = new Float32Array(analyser.fftSize), freq = new Float32Array(analyser.frequencyBinCount);
+    var tracker = core.createLevelTracker();
+    var newBand = function () { return core.createBandwidthEstimator({ sampleRate: ctx.sampleRate || 48000, fftSize: analyser.fftSize }); };
+    var band = newBand(), bandSince = Date.now(), lastCls = null, lastQuality = null;
+    var showBadges = opts.badges !== false;
+
+    var bar = null, tick = null, dbText = null, badges = null;
+    if (el) {
+      el.textContent = '';
+      el.style.display = el.style.display === 'none' ? '' : el.style.display;
+      var row = document.createElement('div');
+      row.style.cssText = 'display:flex;align-items:center;gap:.5rem;width:100%';
+      var track = document.createElement('div');
+      track.style.cssText = 'position:relative;flex:1 1 auto;min-width:80px;height:8px;background:var(--bg3);border:1px solid var(--border);border-radius:4px;overflow:hidden';
+      bar = document.createElement('span'); bar.style.cssText = 'display:block;height:100%;width:0;background:var(--neon);transition:width .08s';
+      tick = document.createElement('span'); tick.style.cssText = 'position:absolute;top:0;bottom:0;width:2px;left:0;background:#fff;opacity:.85';
+      track.appendChild(bar); track.appendChild(tick);
+      dbText = document.createElement('span'); dbText.style.cssText = 'font-size:.72rem;color:var(--text-dim);min-width:3.6rem;text-align:right;font-variant-numeric:tabular-nums';
+      row.appendChild(track); row.appendChild(dbText);
+      el.appendChild(row);
+      if (showBadges) { badges = document.createElement('div'); badges.style.cssText = 'font-size:.74rem;display:flex;gap:.6rem;flex-wrap:wrap;margin-top:.2rem'; el.appendChild(badges); }
+    }
+    var state = { clipping: false, tooQuiet: false, digitalSilence: false };
+    var badgeEls = {};
+    function badge(key, text, color) {
+      if (!badges) return;
+      var b = badgeEls[key];
+      if (!text) { if (b) { b.remove(); delete badgeEls[key]; } return; }
+      if (!b) { b = document.createElement('span'); b.setAttribute('data-badge', key); badges.appendChild(b); badgeEls[key] = b; }
+      b.textContent = text; b.style.color = color;
+    }
+    var hold = -90, holdAt = 0, last = null;
+    function emitFrame(rms, peak, now, r) { try { opts.onFrame({ rms: rms, peak: peak, now: now, reading: r }); } catch (e) { /* the meter carries on */ } }
+    function emit(ev) { if (onEvent) { try { onEvent(ev); } catch (e) { /* a handler must not stop the meter */ } } }
+    var timer = setInterval(function () {
+      analyser.getFloatTimeDomainData(time);
+      var now = Date.now();
+      var rms = core.rmsOf(time), peak = core.peakOf(time);
+      var r = tracker.push({ rms: rms, peak: peak, clipped: core.clippedRatio(time), zeros: core.allZero(time), now: now });
+      last = r;
+      if (opts.onFrame) emitFrame(rms, peak, now, r);
+      var pk = core.dbfs(peak);
+      if (pk >= hold || now - holdAt > 1500) { hold = pk; holdAt = now; }
+      if (bar) {
+        var pct = Math.max(0, Math.min(100, (r.db + 60) / 60 * 100));
+        bar.style.width = Math.round(pct) + '%';
+        bar.style.background = r.clipping ? '#e04b5a' : 'var(--neon)';
+        tick.style.left = Math.max(0, Math.min(99, (hold + 60) / 60 * 100)) + '%';
+        dbText.textContent = (r.db <= -90 ? '-∞' : Math.round(r.db)) + ' dB';
+      }
+      ['clipping', 'tooQuiet', 'digitalSilence'].forEach(function (k) {
+        if (r[k] !== state[k]) { state[k] = r[k]; emit({ type: k, on: r[k] }); }
+      });
+      badge('clipping', state.clipping ? 'CLIPPING: move the mic away or turn its gain down' : '', '#e04b5a');
+      badge('tooQuiet', state.tooQuiet ? 'Too quiet: speakers far from the mic?' : '', '#e0b050');
+      // the spectrum (voiced frames only count inside the estimator)
+      analyser.getFloatFrequencyData(freq);
+      band.push(freq);
+      if (now - bandSince > BAND_RESET_MS) { band = newBand(); bandSince = now; }
+      var res = band.result();
+      if (res && res.cls !== lastCls) {
+        var q = core.describeQuality(res.cls);
+        var drop = res.cls === 'narrowband' && lastCls && lastCls !== 'narrowband';
+        lastCls = res.cls; lastQuality = q;
+        emit({ type: 'quality', cls: res.cls, cutoffHz: res.cutoffHz, quality: q });
+        if (drop) emit({ type: 'qualityDrop', cls: res.cls, quality: q });
+        badge('quality', q.short, q.level === 'warn' ? '#e0b050' : 'var(--text-dim)');
+      }
+    }, 100);
+    return {
+      ctx: ctx,
+      stats: function () { return last ? { db: last.db, peakDb: last.peakDb, noiseFloorDb: last.noiseFloorDb, cls: lastCls, quality: lastQuality, state: Object.assign({}, state) } : null; },
+      stop: function () {
+        clearInterval(timer);
+        try { source.disconnect(); } catch (e) { /* already gone */ }
+        if (bar) { bar.style.width = '0'; }
+      },
+    };
+  }
+
   var api = root.ndMicPanel || {};
+  api.meter = meter; api.audioContext = audioContext;
   api.open = open; api.mount = mount; api.decorate = decorate; api.close = closePopover;
   root.ndMicPanel = api;
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', decorate); else decorate();
