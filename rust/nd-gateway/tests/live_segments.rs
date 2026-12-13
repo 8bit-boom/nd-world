@@ -611,3 +611,93 @@ async fn marks_are_editor_only() {
     let n: i64 = db.query_row("SELECT COUNT(*) FROM live_marks", [], |r| r.get(0)).unwrap();
     assert_eq!(n, 1);
 }
+
+// ── MIC-22: segment review ──
+
+async fn meta_post(t: &TestApp, cookie: &str, idx: i64, body: Value) -> (u16, Value) {
+    let (s, _, b) = send(&t.app, "POST", &format!("/api/sessions/{SID}/live/segments/{RID}/{idx}/meta"), cookie, Some(body), &[]).await;
+    (s.as_u16(), serde_json::from_str(&b).unwrap_or(json!({"raw": b})))
+}
+
+#[tokio::test]
+async fn segment_audio_is_served_with_range_to_editors_only() {
+    let (t, _m) = rig("ls22.db").await;
+    {
+        let db = rusqlite::Connection::open(&t.cfg.db_path).unwrap();
+        db.execute("UPDATE worlds SET section_access_json = '{\"sessions\": {\"player\": \"read\"}}' WHERE id = 1", []).unwrap();
+    }
+    assert_eq!(upload(&t, &t.gm, SID, 0, "1", "{}", bytes()).await.0, 200);
+    assert_eq!(upload(&t, &t.gm, SID, 1, "0", "{}", bytes()).await.0, 200);
+    settle(&t, 10).await;
+    let url = format!("/api/sessions/{SID}/live/segments/{RID}/0/audio");
+    let (s, h, body) = send(&t.app, "GET", &url, &t.gm, None, &[("range", "bytes=2-5")]).await;
+    assert_eq!(s, 206, "{body}");
+    assert_eq!(h.get("content-range").unwrap(), "bytes 2-5/8");
+    assert_eq!(h.get("content-type").unwrap(), "audio/webm");
+    let (s, _, _) = send(&t.app, "GET", &url, &t.gm, None, &[]).await;
+    assert_eq!(s, 200);
+    // a segment whose audio was not kept has none to play
+    let (s, _, _) = send(&t.app, "GET", &format!("/api/sessions/{SID}/live/segments/{RID}/1/audio"), &t.gm, None, &[]).await;
+    assert_eq!(s, 404);
+    let (s, _, _) = send(&t.app, "GET", &format!("/api/sessions/{SID}/live/segments/{RID}/9/audio"), &t.gm, None, &[]).await;
+    assert_eq!(s, 404);
+    // the status says which segments have audio
+    let v = status(&t).await;
+    assert_eq!(v["segments"][0]["audio"], true);
+    assert_eq!(v["segments"][1]["audio"], false);
+    // a player of the same world and a signed-out visitor never get the audio
+    add_user(&t, 50, "p@x.test", "player");
+    let player = login(&t, "p@x.test", "pw-p@x.test").await;
+    let (s, _, _) = send(&t.app, "GET", &url, &player, None, &[]).await;
+    assert!(s == 403 || s == 404, "{s}");
+    let (s, _, _) = send(&t.app, "GET", &url, "", None, &[]).await;
+    assert!(s == 401 || s == 403, "{s}");
+    // and cannot tag or edit either
+    let (s, _) = meta_post(&t, &player, 0, json!({"speaker": "Evil"})).await;
+    assert!(s == 403 || s == 404, "{s}");
+    let (s, _) = meta_post(&t, "", 0, json!({"speaker": "Evil"})).await;
+    assert!(s == 401 || s == 403, "{s}");
+    assert!(status(&t).await["segments"][0]["tags"].get("speaker").is_none());
+}
+
+#[tokio::test]
+async fn meta_sets_speaker_and_kind_and_rerenders() {
+    let (t, _m) = rig("ls23.db").await;
+    assert_eq!(upload_at(&t, &t.gm, SID, 0, 0, "1", "{}", bytes()).await.0, 200);
+    settle(&t, 10).await;
+    let (s, v) = meta_post(&t, &t.gm, 0, json!({"speaker": " *Varga*  ", "kind": "ic"})).await;
+    assert_eq!(s, 200, "{v}");
+    assert_eq!(v["transcript"], "[0:00:00] **Varga:** seg 0");
+    assert_eq!(v["tags"]["kind"], "ic");
+    assert_eq!(v["tags"]["kind_source"], "gm");
+    let seg = &status(&t).await["segments"][0];
+    assert_eq!(seg["tags"]["speaker"], "Varga");
+    // a speaker can be removed and the kind cleared
+    let (s, v) = meta_post(&t, &t.gm, 0, json!({"speaker": "", "kind": ""})).await;
+    assert_eq!(s, 200);
+    assert_eq!(v["transcript"], "[0:00:00] seg 0");
+    assert!(v["tags"].get("kind").is_none() && v["tags"].get("kind_source").is_none());
+    // bad input and missing segments
+    assert_eq!(meta_post(&t, &t.gm, 0, json!({"kind": "loud"})).await.0, 400);
+    assert_eq!(meta_post(&t, &t.gm, 0, json!({"speaker": "x".repeat(61)})).await.0, 400);
+    assert_eq!(meta_post(&t, &t.gm, 7, json!({"speaker": "A"})).await.0, 404);
+}
+
+#[tokio::test]
+async fn edited_text_is_used_and_the_original_kept() {
+    let (t, _m) = rig("ls24.db").await;
+    assert_eq!(upload_at(&t, &t.gm, SID, 0, 0, "1", "{}", bytes()).await.0, 200);
+    settle(&t, 10).await;
+    let (s, v) = meta_post(&t, &t.gm, 0, json!({"text": "  Varga draws his blade  "})).await;
+    assert_eq!(s, 200, "{v}");
+    assert_eq!(v["transcript"], "[0:00:00] Varga draws his blade");
+    let db = rusqlite::Connection::open(&t.cfg.db_path).unwrap();
+    let text: String = db.query_row("SELECT text FROM live_segments WHERE seg_index = 0", [], |r| r.get(0)).unwrap();
+    assert_eq!(text, "seg 0", "the original stays");
+    assert_eq!(status(&t).await["segments"][0]["tags"]["text_edited"], "Varga draws his blade");
+    // sending the original text again removes the fix
+    let (s, v) = meta_post(&t, &t.gm, 0, json!({"text": "seg 0"})).await;
+    assert_eq!(s, 200);
+    assert_eq!(v["transcript"], "[0:00:00] seg 0");
+    assert_eq!(meta_post(&t, &t.gm, 0, json!({"text": "y".repeat(20001)})).await.0, 400);
+}
