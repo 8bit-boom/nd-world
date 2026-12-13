@@ -348,6 +348,7 @@
       ["dragleave", "drop"].forEach((t) => comp.addEventListener(t, () => comp.classList.remove("wb-drop")));
       comp.addEventListener("drop", (e) => { const fs = Array.from((e.dataTransfer && e.dataTransfer.files) || []); if (fs.length) { e.preventDefault(); attach.addFiles(fs); } });
     }
+    if (root.ndDictation && $("wb-chat-mic")) root.ndDictation.attach(input, $("wb-chat-mic"), { onError: (m) => { const n = $("wb-chat-note"); if (n) n.textContent = m; } });
     $("wb-chat-send").onclick = send;
     input.addEventListener("keydown", (e) => {
       if (e.key === "Escape" && busy) { e.preventDefault(); cancelTurn(); return; }

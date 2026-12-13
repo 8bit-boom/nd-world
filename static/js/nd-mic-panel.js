@@ -347,6 +347,13 @@
     node.appendChild(body);
     document.body.appendChild(node);
     var inst = render(body);
+    if (opts && opts.memo) {
+      // dictation owns the main mic button of the AI composers; recording a clip that is attached as a file lives here
+      var memo = el('button', { type: 'button', style: 'margin-top:.7rem;padding:.35rem .6rem;cursor:pointer;background:var(--bg3);color:var(--text);border:1px solid var(--border);border-radius:4px' }, '🎤 Record a voice memo as an attachment');
+      memo.title = 'Records one clip and attaches it to the message as audio (transcribed on the server); the main 🎤 button types what you say into the box instead';
+      memo.onclick = function () { closePopover(); try { opts.memo(); } catch (e) { /* the page has no attachments */ } };
+      node.appendChild(memo);
+    }
     if (opts && opts.test) inst.startTest();
     var r = anchor && anchor.getBoundingClientRect ? anchor.getBoundingClientRect() : { left: 16, bottom: 16, top: 16 };
     var left = Math.max(16, Math.min(r.left, (window.innerWidth || 800) - node.offsetWidth - 16));
@@ -372,7 +379,12 @@
       b.__ndMicGear = true;
       var g = el('button', { type: 'button', id: id + '-gear', title: 'Microphone settings: choose the input and the processing preset', className: b.className, style: 'padding:.4rem .5rem' }, '⚙');
       g.setAttribute('aria-label', 'Microphone settings');
-      g.onclick = function (ev) { ev.preventDefault(); open(g); };
+      var memoFor = { 'ai-mic-btn': function () { return typeof chatAttachments !== 'undefined' ? chatAttachments : null; }, 'ep-mic-btn': function () { return typeof epAttachments !== 'undefined' ? epAttachments : null; } }[id];
+      g.onclick = function (ev) {
+        ev.preventDefault();
+        var att = memoFor && memoFor();
+        open(g, att && typeof ndToggleAttachMic === 'function' ? { memo: function () { ndToggleAttachMic(id, att); } } : undefined);
+      };
       if (b.parentNode) b.parentNode.insertBefore(g, b.nextSibling);
     });
   }

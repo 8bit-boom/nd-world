@@ -278,3 +278,14 @@ test('mark keys are ignored while typing', () => {
   assert.equal(M.isMarkKey(k('m', { metaKey: true }), 'BODY'), null);
   assert.equal(M.isMarkKey(k('x'), 'BODY'), null);
 });
+
+test('cancel words are recognised in several languages and ordinary text is not', () => {
+  assert.equal(M.isCancelWord('Cancel.'), true);
+  assert.equal(M.isCancelWord('  отмена! '), true);
+  assert.equal(M.isCancelWord('Abbrechen'), true);
+  assert.equal(M.isCancelWord('キャンセル。'), true);
+  assert.equal(M.isCancelWord('cancel the order'), false);
+  assert.equal(M.isCancelWord(''), false);
+  assert.equal(M.isCancelWord('roll for initiative'), false);
+  assert.ok(M.CANCEL_WORDS.includes('annuler') && M.CANCEL_WORDS.includes('取消') && M.CANCEL_WORDS.includes('cancelar'));
+});
