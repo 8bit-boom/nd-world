@@ -100,3 +100,24 @@ pub fn point_ai_at(t: &TestApp, url: &str) {
         db.execute("INSERT INTO app_settings (llm_url, llm_api_key, llm_model) VALUES (?1, 'k', 'qwen-test')", [url]).unwrap();
     }
 }
+
+/// A multipart POST: text fields plus an optional file `(field name, filename, content type, bytes)`.
+pub async fn send_multipart(app: &axum::Router, path: &str, cookie: &str, fields: &[(&str, &str)], file: Option<(&str, &str, &str, Vec<u8>)>) -> (StatusCode, HeaderMap, String) {
+    let b = "ndtestboundary";
+    let mut body: Vec<u8> = vec![];
+    for (k, v) in fields {
+        body.extend(format!("--{b}\r\nContent-Disposition: form-data; name=\"{k}\"\r\n\r\n{v}\r\n").into_bytes());
+    }
+    if let Some((name, filename, ctype, bytes)) = file {
+        body.extend(format!("--{b}\r\nContent-Disposition: form-data; name=\"{name}\"; filename=\"{filename}\"\r\nContent-Type: {ctype}\r\n\r\n").into_bytes());
+        body.extend(bytes);
+        body.extend(b"\r\n");
+    }
+    body.extend(format!("--{b}--\r\n").into_bytes());
+    let mut builder = Request::builder().method("POST").uri(path)
+        .header(header::CONTENT_TYPE, format!("multipart/form-data; boundary={b}")).header(header::CONTENT_LENGTH, body.len());
+    if !cookie.is_empty() { builder = builder.header(header::COOKIE, cookie); }
+    let response = app.clone().oneshot(builder.body(Body::from(body)).unwrap()).await.unwrap();
+    let (parts, body) = response.into_parts();
+    (parts.status, parts.headers, String::from_utf8_lossy(&to_bytes(body, 8 * 1024 * 1024).await.unwrap()).to_string())
+}

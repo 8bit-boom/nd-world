@@ -7,7 +7,7 @@
 //
 // Everything is best-effort and never throws: no IndexedDB (a private window), a full quota, a blocked database - the
 // recording itself must never depend on this, so every method just resolves false / [] / 0. Keyed by
-// ndLiveHealth.storeKey. Tested under Node with an in-memory fake (tests/test_live_health.py).
+// ndLiveHealth.storeKey. Tested under Node with an in-memory fake (rust/nd-gateway/tests/live_store.js).
 (function (root) {
   'use strict';
   var DB_NAME = 'nd-live-recording', STORE = 'segments';
