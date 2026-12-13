@@ -323,7 +323,7 @@ Status: DONE 6d2d618c
 **Depends on:** none.
 
 ### MIC-04 Every recorder uses the chosen device and preset, mono, low bitrate and the right filename (M)
-Status: TODO
+Status: DONE e2be2130
 
 **Problem/evidence:** B5, B6, the 128 kbps default, the fixed constraints (section 1.3).
 
