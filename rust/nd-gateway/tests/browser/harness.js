@@ -40,6 +40,7 @@ function freePort() {
 }
 
 // A mock Studio. POST /v1/audio/transcriptions records {model, bytes, fields, filename} and answers script(call) or {"text": "segment N"}.
+// A script answer may carry delayMs (a slow Studio) and status/body.
 async function startMockStudio(script) {
   const calls = [];
   const server = http.createServer((req, res) => {
@@ -58,7 +59,9 @@ async function startMockStudio(script) {
         const call = { model: fields.model, bytes: body.length, fields, filename: fields.__filename };
         calls.push(call);
         const out = script ? script(call, calls) : { text: 'segment ' + calls.length };
-        return send(out && out.status ? out.status : 200, out && out.body ? out.body : out);
+        const answer = () => send(out && out.status ? out.status : 200, out && out.body ? out.body : out);
+        if (out && out.delayMs) { setTimeout(answer, out.delayMs); return; }   // a slow Studio
+        return answer();
       }
       send(404, { detail: 'no' });
     });

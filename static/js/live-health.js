@@ -49,7 +49,8 @@
     return speed > 0 ? queuedSec / speed : null;
   }
 
-  // state: {recording, finalizing, recordedSec, doneSec, queuedSec, chunksWaiting, uploading, failedChunks, failedSec, speed, offline}
+  // state: {recording, finalizing, recordedSec, doneSec, queuedSec, chunksWaiting, uploading, failedChunks, failedSec, speed, offline, serverWaitingSec, serverWaitingChunks}
+  //   serverWaitingSec / serverWaitingChunks - audio the SERVER already holds but has not transcribed yet (it keeps going without this page)
   //   recordedSec - audio captured so far; doneSec - audio the server has transcribed; queuedSec - audio cut and waiting
   //   finalizing  - Stop was pressed and the last chunk has not been cut and queued yet
   //   offline     - the server cannot be reached: recording carries on, chunks wait in the browser and send themselves
@@ -58,6 +59,8 @@
     var rec = num(state.recordedSec), behind = num(state.queuedSec), waiting = Math.max(0, Math.floor(num(state.chunksWaiting)));
     var failed = Math.max(0, Math.floor(num(state.failedChunks)));
     var eta = etaSec(behind, state.speed);
+    var srvSec = num(state.serverWaitingSec), srvChunks = Math.max(0, Math.floor(num(state.serverWaitingChunks)));
+    var srvEta = srvSec > 0 ? etaSec(srvSec, state.speed) : 0;
     var out = { text: '', level: 'ok', behindSec: behind, etaSec: eta };
 
     if (failed) {
@@ -77,7 +80,8 @@
         out.text += ' · transcript is ' + clock(behind) + ' behind (' + plural(waiting, 'chunk') + ' waiting)';
         out.level = behind > 300 ? 'warn' : 'busy';
       } else {
-        out.text += num(state.doneSec) > 0 ? ' · transcript saved up to ' + clock(state.doneSec) : ' · nothing sent to the transcriber yet';
+        out.text += num(state.doneSec) > 0 ? ' · transcript saved up to ' + clock(state.doneSec) : (srvChunks > 0 ? '' : ' · nothing sent to the transcriber yet');
+        if (srvChunks > 0) out.text += ' · ' + clock(srvSec) + ' safe on the server, being transcribed';
       }
       return out;
     }
@@ -96,6 +100,12 @@
       out.level = 'warn';
       out.text = 'Stopped — still transcribing ' + plural(waiting, 'chunk') + ' (' + clock(behind) + ' of audio' +
         (eta ? (eta < 60 ? ', ' : ', about ') + humanDuration(eta) + ' left' : '') + '). Keep this page open until it says saved.';
+      return out;
+    }
+    if (srvChunks > 0 || srvSec > 0) {
+      // everything left the browser: the server has the audio and keeps transcribing without this page
+      out.level = 'busy';
+      out.text = '✔ All recorded audio is safe on the server: ' + clock(srvSec) + ' still to transcribe' + (srvEta ? ' (' + (srvEta < 60 ? '' : 'about ') + humanDuration(srvEta) + ')' : '') + '. You can close this tab.';
       return out;
     }
     if (rec > 0) out.text = '✔ Stopped — all ' + clock(rec) + ' transcribed and saved.';
