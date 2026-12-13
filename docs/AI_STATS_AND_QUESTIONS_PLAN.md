@@ -352,7 +352,7 @@ a 30-character header → 16; duplicate ids → q2); `a_question_with_one_option
 single → Err; nothing and no other → Err; other alone → Ok); `answer_text_reads_as_specified`; `the_same_question_twice_is_found` (reworded with the same words in another order → dropped).
 **Verify:** `cd rust && cargo test -p nd-gateway --lib world_workbench::ask`
 **Risks/Rollback:** pure code; delete the module.
-**Depends on:** none. `Status: TODO`
+**Depends on:** none. `Status: DONE c113704c`
 
 ### AQ-03 Per-project ask/variant settings and the server-side prompt text (M)
 **Problem/evidence:** `wb-settings` holds only sampling and `script_followup` (`world_workbench/settings.rs:141-200`). The chat's system template comes from the page, plus `CHAT_TEXT` added by the server (`TURN:480`).
