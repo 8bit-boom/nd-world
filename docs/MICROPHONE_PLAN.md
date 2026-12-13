@@ -872,7 +872,7 @@ markers in `text_recap_plan` with a regex (one line) instead of changing the sto
 **Depends on:** MIC-12 (and MIC-08 for gap stats; works without them).
 
 ### MIC-19 Storage: size accounting, delete audio but keep the transcript, the free-space view, re-transcribe with another model (M)
-Status: TODO
+Status: DONE 816c076b
 
 **Problem/evidence:** section 1.3 (no delete, no totals, backups grow). Keeping the raw audio is only worth it if it can be re-transcribed with a better model.
 
