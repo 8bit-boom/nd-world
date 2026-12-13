@@ -217,3 +217,49 @@ test('the test sentence uses campaign names when there are at least two', () => 
   assert.match(s, /^Mira met Thorn Vale at The Rusty Cup/);
   assert.match(s, /Gob/);
 });
+
+test('the cut waits for a pause after the target', () => {
+  assert.equal(M.planCut({ elapsedMs: 59000, targetMs: 60000, silentForMs: 5000 }), 'continue', 'before the target nothing is cut');
+  assert.equal(M.planCut({ elapsedMs: 61000, targetMs: 60000, silentForMs: 100 }), 'continue', 'mid-sentence: wait');
+  assert.equal(M.planCut({ elapsedMs: 61000, targetMs: 60000, silentForMs: 500 }), 'cut');
+  assert.equal(M.planCut({ elapsedMs: 75000, targetMs: 60000, silentForMs: 700, minPauseMs: 1000 }), 'continue');
+});
+
+test('the cut is forced after the overrun', () => {
+  assert.equal(M.planCut({ elapsedMs: 79999, targetMs: 60000, silentForMs: 0 }), 'continue');
+  assert.equal(M.planCut({ elapsedMs: 80000, targetMs: 60000, silentForMs: 0 }), 'cut');
+  assert.equal(M.planCut({ elapsedMs: 70000, targetMs: 60000, silentForMs: 0, maxOverrunMs: 5000 }), 'cut');
+});
+
+test('vad threshold follows the noise floor', () => {
+  const quiet = M.createVad({ noiseFloorDb: -70 });
+  assert.equal(quiet.threshold(), -50, 'a very quiet room: the absolute floor of -50');
+  const noisy = M.createVad({ noiseFloorDb: -30 });
+  assert.equal(noisy.threshold(), -22);
+  // a -35 dB sound is speech in the quiet room and noise in the noisy one
+  assert.equal(quiet.push({ rmsDb: -35, now: 0 }).speaking, true);
+  assert.equal(noisy.push({ rmsDb: -35, now: 0 }).speaking, false);
+  noisy.setNoiseFloor(-60);
+  assert.equal(noisy.threshold(), -50);
+  // the hangover: 300 ms after the last voiced frame still counts as speaking, then silence is counted
+  const v = M.createVad({ noiseFloorDb: -70 });
+  v.push({ rmsDb: -20, now: 1000 });
+  assert.equal(v.push({ rmsDb: -80, now: 1200 }).speaking, true);
+  const gone = v.push({ rmsDb: -80, now: 1900 });
+  assert.equal(gone.speaking, false);
+  assert.equal(gone.silentForMs, 900);
+  assert.ok(gone.voicedRatio > 0 && gone.voicedRatio < 1);
+  v.reset();
+  assert.equal(v.push({ rmsDb: -80, now: 5000 }).voicedRatio, 0);
+});
+
+test('a silent segment is flagged, a quiet speaker is not', () => {
+  assert.equal(M.segmentStats({ speechRatio: 0, peakDb: -60, noiseFloorDb: -70 }).silent, true);
+  const quiet = M.segmentStats({ speechRatio: 0.3, peakDb: -40, noiseFloorDb: -65, quality: 'wideband', label: 'Headset', preset: 'speakerphone', clippedRatio: 0 });
+  assert.equal(quiet.silent, false);
+  assert.equal(quiet.speech_ratio, 0.3);
+  assert.equal(quiet.quality, 'wideband');
+  assert.equal(M.segmentStats({ speechRatio: 0.01, peakDb: -20 }).silent, false, 'a loud sound that is not speech is not "silent"');
+  assert.equal(M.segmentStats({}).silent, false, 'nothing measured: never flagged');
+  assert.deepEqual(Object.keys(M.segmentStats({})), ['silent']);
+});

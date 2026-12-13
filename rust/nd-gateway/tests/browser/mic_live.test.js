@@ -61,6 +61,29 @@ test('a live recording stores segments and the transcript fills from the server'
   await page.context().close();
 });
 
+test('segments end in pauses', { skip: pre.skip }, async () => {
+  delayMs = 0;
+  const before = dbRows().length;
+  // speech bursts of 5.5 s with 0.8 s pauses and a target of 4 s: a timer cut would land at 4 s in the middle of a burst;
+  // waiting for the pause puts every cut after the burst ends (5.5 s + the 0.5 s pause)
+  const spec = [];
+  for (let i = 0; i < 30; i++) spec.push({ speech: 5.5 }, { silence: 0.8 });
+  const b2 = await H.launch(pre.pw, H.writeWav(makeWav(spec)));
+  try {
+    const page = await H.openPage(b2, gw.base, { tuning: { chunkSeconds: 4 } });
+    const calls0 = studio.calls.length;
+    await record(page, 28);
+    let rows = [];
+    for (let i = 0; i < 60; i++) { rows = dbRows().slice(before); if (rows.length >= 3 && rows.every((r) => r.status === 'done')) break; await new Promise((r) => setTimeout(r, 500)); }
+    assert.ok(rows.length >= 3, JSON.stringify(rows));
+    // the last segment is whatever was left when Stop was pressed
+    for (const r of rows.slice(0, -1)) assert.ok(r.duration_ms >= 5500 && r.duration_ms < 24000, 'cut in a pause, not at the 4 s timer: ' + JSON.stringify(rows));
+    assert.ok(studio.calls.length - calls0 >= 3);
+    assert.deepEqual(page.__errors || [], []);
+    await page.context().close();
+  } finally { await b2.close(); }
+});
+
 test('closing the tab after stop loses nothing', { skip: pre.skip }, async () => {
   delayMs = 3000;
   const before = dbRows().length;
