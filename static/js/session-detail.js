@@ -625,6 +625,22 @@ chunkSel.addEventListener('change', () => {
 // fires (not immediately on Stop — the in-flight segment still needs the
 // stream alive to finish flushing its last chunk).
 let _liveMicStream = null;
+// What ndMicOpen() reported for that stream: the device label, the preset, whether it is the remembered device.
+let _liveMicInfo = null;
+
+// "🎙 <device> · <preset>" next to the meter, and a loud line when the browser opened something other than the chosen microphone.
+function liveShowMicInfo(info) {
+  const el = document.getElementById('live-mic-label');
+  if (!info) { if (el) el.textContent = ''; return; }
+  if (el) {
+    el.textContent = '🎙 ' + (info.label || 'default microphone') + ' · ' + (info.preset && info.preset.label || '');
+    el.title = info.settings ? 'sample rate ' + (info.settings.sampleRate || '?') + ' Hz, ' + (info.settings.channelCount || '?') + ' channel(s), echo cancel '
+      + info.settings.echoCancellation + ', noise suppression ' + info.settings.noiseSuppression + ', auto gain ' + info.settings.autoGainControl : '';
+  }
+  if (info.wrongDevice || info.fallback) {
+    liveRaiseAlert('\u26A0 Recording from "' + info.label + '", not your chosen microphone "' + info.savedLabel + '". Change it in \uD83C\uDF99 Microphone settings.', { beep: false });
+  }
+}
 
 function liveStopMicStream() {
   liveStopMeter();
@@ -1192,6 +1208,8 @@ async function liveHandleMicFailure(err) {
   _liveRecovering = true;
   const status = document.getElementById('live-record-status');
   const lostAt = Date.now();
+  const lostLabel = _liveMicInfo ? _liveMicInfo.label : '';
+  const lostDeviceId = _liveMicInfo ? _liveMicInfo.deviceId : '';
   clearTimeout(_liveChunkTimer);
   _liveSegStartedAt = 0;
   // Loud, at once: from this moment NOTHING is being recorded, and a grey status line is not how anyone should learn it.
@@ -1220,9 +1238,9 @@ async function liveHandleMicFailure(err) {
       liveSay(`⚠ Mic dropped — reconnecting (${_liveRecoverAttempts}/${LIVE_MAX_RECOVER_ATTEMPTS}${_liveRecoverAttempts > LIVE_MAX_RECOVER_ATTEMPTS ? '+' : ''})…`, 4000);
       liveStopMicStream();  // drop the dead stream before asking for a new one
       try {
-        _liveMicStream = await navigator.mediaDevices.getUserMedia({
-          audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
-        });
+        // the SAME device (by label): a Bluetooth drop often leaves the browser on the laptop's own microphone
+        _liveMicInfo = await ndMicOpen({ requireLabel: lostLabel, requireDeviceId: lostDeviceId });
+        _liveMicStream = _liveMicInfo.stream;
         break;  // re-acquired
       } catch (e) {
         err = e;  // report the LATEST failure if the ladder gives up
@@ -1238,6 +1256,7 @@ async function liveHandleMicFailure(err) {
     }
     if (!_liveRecording) { liveStopMicStream(); return; }  // GM pressed Stop while we were reconnecting
     liveWatchMicTracks();
+    liveShowMicInfo(_liveMicInfo);
     liveStartMeter(_liveMicStream);
     const lostFor = Math.max(1, Math.round((Date.now() - lostAt) / 1000));
     _liveGaps.push({ at: Date.now(), seconds: lostFor });
@@ -1327,7 +1346,8 @@ async function toggleLiveRecording() {
   }
   if (_liveStarting) return;
   if (!navigator.mediaDevices || !window.MediaRecorder) {
-    status.textContent = 'Microphone recording is not supported in this browser';
+    // an http:// LAN address has no microphone API at all - say so, instead of sending the GM looking for another browser
+    status.textContent = ndMicErrorText(new Error('Microphone recording is not supported in this browser'), ' ');
     return;
   }
   _liveStarting = true;
@@ -1339,11 +1359,11 @@ async function toggleLiveRecording() {
     // Acquired ONCE here for the whole recording — see _liveMicStream's
     // own comment for why, and ndMicRecorder's own comment (base.html) for
     // how each segment reuses it instead of re-acquiring.
-    _liveMicStream = await navigator.mediaDevices.getUserMedia({
-      audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
-    });
+    // ndMicOpen: the microphone and preset chosen in Settings > Microphone (default device + all processing until then).
+    _liveMicInfo = await ndMicOpen();
+    _liveMicStream = _liveMicInfo.stream;
   } catch (e) {
-    status.textContent = 'Mic error: ' + e.message;
+    status.textContent = 'Mic error: ' + ndMicErrorText(e, ' ');
     btn.disabled = false;
     _liveStarting = false;
     return;
@@ -1369,6 +1389,7 @@ async function toggleLiveRecording() {
   status.textContent = 'Recording…';
   liveAcquireWakeLock();
   liveWatchMicTracks();
+  liveShowMicInfo(_liveMicInfo);
   liveStartMeter(_liveMicStream);
   liveStartSegment();
   liveSetWarning('');

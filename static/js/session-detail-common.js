@@ -491,7 +491,7 @@ function toggleMicRecording() {
     },
     (err) => {
       micBtn.textContent = '🎤 Record';
-      micStatus.textContent = 'Mic error: ' + err.message;
+      micStatus.textContent = 'Mic error: ' + ndMicErrorText(err, ' ');
     },
   );
   _micRecorder.start().then(started => {
@@ -504,7 +504,7 @@ function toggleMicRecording() {
     }, 500);
   }).catch(err => {
     micBtn.textContent = '🎤 Record';
-    micStatus.textContent = 'Mic error: ' + err.message;
+    micStatus.textContent = 'Mic error: ' + ndMicErrorText(err, ' ');
   });
 }
 
