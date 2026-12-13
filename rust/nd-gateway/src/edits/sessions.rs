@@ -189,6 +189,7 @@ pub(super) fn session_live_clear(c: &mut Ctx, ids: &[i64]) -> Option<Response<Bo
     // the stored segments' texts go with it (the raw audio files stay listed, as before)
     if crate::live_segments::ensure_tables(&c.db) {
         c.db.execute("DELETE FROM live_segments WHERE game_session_id = ?1", [ids[0]]).ok()?;
+        c.db.execute("UPDATE game_sessions SET live_transcript_legacy = NULL WHERE id = ?1", [ids[0]]).ok()?;
     }
     json_response(&json!({"transcript": ""}))
 }

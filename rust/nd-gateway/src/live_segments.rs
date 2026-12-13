@@ -102,6 +102,13 @@ pub(crate) fn ensure_tables(db: &Connection) -> bool {
             CREATE INDEX IF NOT EXISTS ix_live_segments_queue ON live_segments(status, game_session_id, recording_id, seg_index);",
         )
         .is_ok();
+    if ok {
+        // the text the session had before it got structured segments (written by the older route); kept apart so the rendered transcript can start with it
+        let has: i64 = db.query_row("SELECT COUNT(*) FROM pragma_table_info('game_sessions') WHERE name = 'live_transcript_legacy'", [], |r| r.get(0)).unwrap_or(1);
+        if has == 0 {
+            let _ = db.execute("ALTER TABLE game_sessions ADD COLUMN live_transcript_legacy TEXT", []);
+        }
+    }
     ok
 }
 
@@ -293,6 +300,8 @@ fn upload(cfg: &Config, db: &Connection, sid: i64, acc: &Access, headers: &axum:
     if r.is_err() {
         return (detail(StatusCode::INTERNAL_SERVER_ERROR, "Could not record the segment"), false);
     }
+    // the first structured segment of a session: whatever text it had so far becomes its "legacy" start (the transcript is rendered from the segments from now on)
+    let _ = db.execute("UPDATE game_sessions SET live_transcript_legacy = COALESCE(live_transcript, '') WHERE id = ?1 AND live_transcript_legacy IS NULL", [sid]);
     if keep {
         if let Some(gs) = db.query_row("SELECT * FROM game_sessions WHERE id = ?1", [sid], |r| crate::layout::row_map(r)).ok() {
             if let Some(mut list) = crate::edits::live_audio_files(&gs) {
@@ -333,7 +342,8 @@ fn status(db: &Connection, sid: i64, uri: &axum::http::Uri) -> Response<Body> {
     } else {
         None
     };
-    reply(StatusCode::OK, &json!({"segments": rows, "transcript": transcript, "waiting": waiting_count(db, sid), "failed": failed, "now": now_secs(), "now_ms": now_ms()}))
+    let legacy: Option<String> = if transcript.is_some() { db.query_row("SELECT COALESCE(live_transcript_legacy, '') FROM game_sessions WHERE id = ?1", [sid], |r| r.get(0)).ok() } else { None };
+    reply(StatusCode::OK, &json!({"segments": rows, "transcript": transcript, "legacy": legacy, "waiting": waiting_count(db, sid), "failed": failed, "now": now_secs(), "now_ms": now_ms()}))
 }
 
 fn retry(db: &Connection, sid: i64, body: &[u8]) -> (Response<Body>, bool) {
@@ -360,86 +370,139 @@ fn gap_wait_secs() -> i64 {
     std::env::var("ND_LIVE_GAP_WAIT_SECS").ok().and_then(|v| v.trim().parse().ok()).unwrap_or(120)
 }
 
-fn terminal(status: &str) -> bool {
-    matches!(status, "done" | "silent" | "failed")
+/// `3725` -> "1:02:05", `15` -> "0:15" (an hour or more has hours; the offsets in a transcript always do)
+pub(crate) fn clock(secs: i64, with_hours: bool) -> String {
+    let secs = secs.max(0);
+    let (h, m, s) = (secs / 3600, secs % 3600 / 60, secs % 60);
+    if h > 0 || with_hours { format!("{h}:{m:02}:{s:02}") } else { format!("{m}:{s:02}") }
 }
 
-/// What `commit_ready` decides, pure so it is tested alone: given a recording's segments `(index, status, text, created_at)` in index order, the keys already
-/// in the transcript and the time, which segments to append now (their index, text), and which keys to remember.
-pub(crate) fn plan_commit(rid: &str, rows: &[(i64, String, String, i64)], keys: &[String], now: i64, gap_wait: i64) -> Vec<(i64, String)> {
+/// One stored segment as the transcript sees it
+pub(crate) struct Seg {
+    pub idx: i64,
+    pub status: String,
+    pub text: String,
+    pub created_at: i64,
+    pub started_at_ms: i64,
+    pub stats: Value,
+    pub meta: Value,
+}
+
+impl Seg {
+    /// The text this segment contributes, or None while it is not ready (stored/transcribing/failed with nothing to show).
+    /// A segment being redone (re-transcribed) still shows its previous text until the new one is there.
+    fn shown(&self) -> Option<String> {
+        let edited = self.meta.get("text_edited").and_then(|v| v.as_str()).filter(|t| !t.trim().is_empty());
+        match self.status.as_str() {
+            "done" => Some(edited.map(str::to_string).unwrap_or_else(|| self.text.clone())),
+            "silent" => Some(String::new()),
+            _ => self.meta.get("prev_text").and_then(|v| v.as_str()).map(str::to_string),
+        }
+    }
+}
+
+/// Which segments of one recording (in index order) may be in the transcript now: stop at the first segment that is not ready, and at a missing earlier one
+/// until it has been waited for. A failed segment is passed over (the GM sees it and can retry it). Pure, tested.
+pub(crate) fn visible_indexes(segs: &[Seg], now: i64, gap_wait: i64) -> Vec<i64> {
     let mut out = vec![];
     let mut next = 0i64;
-    for (idx, status, text, created) in rows {
-        if *idx > next && now - *created < gap_wait {
+    for sg in segs {
+        if sg.idx > next && now - sg.created_at < gap_wait {
             break; // an earlier segment has not arrived yet
         }
-        if !terminal(status) {
-            break;
-        }
-        next = idx + 1;
-        let key = format!("{rid}:{idx}");
-        if keys.contains(&key) {
+        if sg.status == "failed" && sg.shown().is_none() {
+            next = sg.idx + 1;
             continue;
         }
-        if status == "done" || status == "silent" {
-            out.push((*idx, if status == "done" { text.clone() } else { String::new() }));
+        if sg.shown().is_none() {
+            break;
         }
+        next = sg.idx + 1;
+        out.push(sg.idx);
     }
     out
 }
 
-/// Appends every segment that became eligible to `live_transcript` (a space between texts, as the older route did) and remembers its key in
-/// `live_transcript_segments_json`. True when the transcript changed.
-pub(crate) fn commit_ready(db: &Connection, sid: i64) -> bool {
-    let Some((mut transcript, raw_keys)) = db
-        .query_row("SELECT COALESCE(live_transcript, ''), COALESCE(live_transcript_segments_json, '') FROM game_sessions WHERE id = ?1", [sid], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))
-        .ok()
-    else {
-        return false;
-    };
-    let mut keys: Vec<String> = match serde_json::from_str::<Value>(&raw_keys) {
-        Ok(Value::Array(a)) => a.iter().map(|k| match k { Value::String(s) => s.clone(), o => o.to_string() }).collect(),
-        _ => vec![],
-    };
+fn gap_line(stats: &Value) -> Option<String> {
+    let ms = stats.get("gap_before_ms").and_then(|v| v.as_f64()).unwrap_or(0.0);
+    if ms < 5000.0 {
+        return None;
+    }
+    let mut kinds: Vec<String> = vec![];
+    for k in stats.get("gap_kinds").and_then(|v| v.as_array()).into_iter().flatten().filter_map(|v| v.as_str()) {
+        if !kinds.iter().any(|x| x == k) {
+            kinds.push(k.to_string());
+        }
+    }
+    let why = if kinds.is_empty() { "gap".to_string() } else { kinds.join(", ") };
+    Some(format!("[\u{2014} {} not recorded ({why}) \u{2014}]", clock((ms / 1000.0).round() as i64, false)))
+}
+
+/// The session's transcript as plain text (no HTML): the older text first, then each recording in order, each segment as its own paragraph
+/// `[h:mm:ss] text` (the offset from the recording's first segment), with `[— 0:15 not recorded (mic-lost) —]` lines where audio is missing.
+/// Bookmarks and notes (`meta.marks`, MIC-20) are interleaved by time as `[★ h:mm:ss] text`.
+pub(crate) fn render_transcript(db: &Connection, sid: i64) -> String {
+    let legacy: String = db.query_row("SELECT COALESCE(live_transcript_legacy, '') FROM game_sessions WHERE id = ?1", [sid], |r| r.get(0)).unwrap_or_default();
     let Ok(mut stmt) = db.prepare(
-        "SELECT recording_id, seg_index, status, text, created_at FROM live_segments WHERE game_session_id = ?1
+        "SELECT recording_id, seg_index, status, text, created_at, started_at_ms, stats_json, meta_json FROM live_segments WHERE game_session_id = ?1
          ORDER BY (SELECT MIN(s2.started_at_ms) FROM live_segments s2 WHERE s2.game_session_id = live_segments.game_session_id AND s2.recording_id = live_segments.recording_id), recording_id, seg_index",
     ) else {
-        return false;
+        return legacy;
     };
-    let all: Vec<(String, i64, String, String, i64)> = stmt
-        .query_map([sid], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)))
+    let obj = |s: String| serde_json::from_str::<Value>(&s).ok().filter(|v| v.is_object()).unwrap_or_else(|| json!({}));
+    let all: Vec<(String, Seg)> = stmt
+        .query_map([sid], |r| Ok((r.get::<_, String>(0)?, Seg { idx: r.get(1)?, status: r.get(2)?, text: r.get(3)?, created_at: r.get(4)?, started_at_ms: r.get(5)?, stats: obj(r.get(6)?), meta: obj(r.get(7)?) })))
         .map(|it| it.filter_map(|x| x.ok()).collect())
         .unwrap_or_default();
     let now = now_secs();
-    let mut changed = false;
-    let mut i = 0;
-    while i < all.len() {
-        let rid = all[i].0.clone();
-        let mut j = i;
-        while j < all.len() && all[j].0 == rid {
-            j += 1;
+    let mut paragraphs: Vec<String> = vec![];
+    if !legacy.trim().is_empty() {
+        paragraphs.push(legacy.trim().to_string());
+    }
+    // the recordings in the order of their first segment, each with its segments in index order
+    let mut recordings: Vec<(String, Vec<Seg>)> = vec![];
+    for (rid, sg) in all {
+        match recordings.last_mut() {
+            Some((r, v)) if *r == rid => v.push(sg),
+            _ => recordings.push((rid, vec![sg])),
         }
-        let rows: Vec<(i64, String, String, i64)> = all[i..j].iter().map(|(_, idx, st, tx, c)| (*idx, st.clone(), tx.clone(), *c)).collect();
-        for (idx, text) in plan_commit(&rid, &rows, &keys, now, gap_wait_secs()) {
-            if !text.is_empty() {
-                if !transcript.is_empty() {
-                    transcript.push(' ');
-                }
-                transcript.push_str(&text);
+    }
+    for (_rid, segs) in recordings {
+        let base = segs.iter().map(|s| s.started_at_ms).min().unwrap_or(0);
+        let visible = visible_indexes(&segs, now, gap_wait_secs());
+        for sg in segs.iter().filter(|s| visible.contains(&s.idx)) {
+            if let Some(g) = gap_line(&sg.stats) {
+                paragraphs.push(g);
             }
-            keys.push(format!("{rid}:{idx}"));
-            changed = true;
+            let text = sg.shown().unwrap_or_default();
+            let text = text.trim();
+            if !text.is_empty() {
+                paragraphs.push(format!("[{}] {}", clock((sg.started_at_ms - base) / 1000, true), text));
+            }
         }
-        i = j;
     }
-    if changed {
-        let _ = db.execute(
-            "UPDATE game_sessions SET live_transcript = ?1, live_transcript_segments_json = ?2 WHERE id = ?3",
-            params![transcript, nd_render::py_dumps(&json!(keys)), sid],
-        );
+    paragraphs.join("\n\n")
+}
+
+/// Writes the rendered transcript to `live_transcript` (and the keys of the segments in it to `live_transcript_segments_json`, so the older route's idempotency stays
+/// coherent). True when the transcript changed.
+/// For the integration tests (an edit made in the database)
+pub fn commit_ready_pub(db: &Connection, sid: i64) -> bool {
+    commit_ready(db, sid)
+}
+
+pub(crate) fn commit_ready(db: &Connection, sid: i64) -> bool {
+    let Some(current) = db.query_row("SELECT COALESCE(live_transcript, '') FROM game_sessions WHERE id = ?1", [sid], |r| r.get::<_, String>(0)).ok() else { return false };
+    let rendered = render_transcript(db, sid);
+    let keys: Vec<String> = {
+        let Ok(mut st) = db.prepare("SELECT recording_id, seg_index FROM live_segments WHERE game_session_id = ?1 AND status IN ('done', 'silent') ORDER BY recording_id, seg_index") else { return false };
+        st.query_map([sid], |r| Ok(format!("{}:{}", r.get::<_, String>(0)?, r.get::<_, i64>(1)?))).map(|it| it.flatten().collect()).unwrap_or_default()
+    };
+    let _ = db.execute("UPDATE game_sessions SET live_transcript_segments_json = ?1 WHERE id = ?2 AND COALESCE(live_transcript_segments_json, '') != ?1", params![nd_render::py_dumps(&json!(keys)), sid]);
+    if rendered == current {
+        return false;
     }
-    changed
+    db.execute("UPDATE game_sessions SET live_transcript = ?1 WHERE id = ?2", params![rendered, sid]).is_ok()
 }
 
 // ── the worker ─────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -457,6 +520,28 @@ fn add_flag(meta: &mut Value, flag: &str) {
         f.push(json!(flag));
         meta["flags"] = Value::Array(f);
     }
+}
+
+/// The quality flags of a segment (shown as small icons): from the browser's measurements and from what the text went through
+pub(crate) fn quality_flags(stats: &Value, raw: &str, kept: &str) -> Vec<&'static str> {
+    let num = |k: &str| stats.get(k).and_then(|v| v.as_f64());
+    let mut out = vec![];
+    if stats.get("quality").and_then(|v| v.as_str()) == Some("narrowband") {
+        out.push("narrowband");
+    }
+    if num("clipped_ratio").is_some_and(|r| r > 0.001) {
+        out.push("clipped");
+    }
+    if num("peak_db").is_some_and(|p| p < -35.0) {
+        out.push("quiet");
+    }
+    if num("speech_ratio").is_some_and(|r| r < 0.1) {
+        out.push("mostly_silence");
+    }
+    if !kept.is_empty() && crate::edits::py_strip_pub(raw) != kept && crate::edits::py_strip_pub(raw).split('\n').count() > kept.split('\n').count() {
+        out.push("repeats_collapsed");
+    }
+    out
 }
 
 /// What to keep of a transcribed text: a known silence-hallucination on a mostly silent segment is dropped (the raw text stays in `meta.raw_text`);
@@ -592,6 +677,9 @@ async fn worker(cfg: &Arc<Config>) -> bool {
             Ok(r) => {
                 let text = crate::edits::py_strip_pub(&crate::stt::collapse_repeats(&r.text));
                 let (text, mut meta) = judge_text(text, &row.stats, row.meta.clone());
+                for f in quality_flags(&row.stats, &r.text, &text) {
+                    add_flag(&mut meta, f);
+                }
                 // names the campaign knows that the text seems to misspell (never edits the text; shown in the review view)
                 let (wid1, sid1, heard) = (row.wid, row.sid, text.clone());
                 if !heard.is_empty() {
@@ -640,28 +728,51 @@ async fn worker(cfg: &Arc<Config>) -> bool {
 mod tests {
     use super::*;
 
-    fn row(idx: i64, st: &str, text: &str, created: i64) -> (i64, String, String, i64) {
-        (idx, st.into(), text.into(), created)
+    fn seg(idx: i64, st: &str, text: &str, created: i64) -> Seg {
+        Seg { idx, status: st.into(), text: text.into(), created_at: created, started_at_ms: idx * 60_000, stats: json!({}), meta: json!({}) }
     }
 
     #[test]
     fn commit_waits_for_earlier_segments() {
-        let rid = "a".repeat(32);
         // segment 1 is done but 0 has not arrived: nothing yet
-        assert!(plan_commit(&rid, &[row(1, "done", "two", 1000)], &[], 1010, 120).is_empty());
+        assert!(visible_indexes(&[seg(1, "done", "two", 1000)], 1010, 120).is_empty());
         // 0 is still being transcribed: nothing
-        assert!(plan_commit(&rid, &[row(0, "transcribing", "", 1000), row(1, "done", "two", 1000)], &[], 1010, 120).is_empty());
+        assert!(visible_indexes(&[seg(0, "transcribing", "", 1000), seg(1, "done", "two", 1000)], 1010, 120).is_empty());
         // 0 done: both, in order
-        let both = plan_commit(&rid, &[row(0, "done", "one", 1000), row(1, "done", "two", 1000)], &[], 1010, 120);
-        assert_eq!(both, vec![(0, "one".to_string()), (1, "two".to_string())]);
-        // a key already in the transcript is not appended again
-        let again = plan_commit(&rid, &[row(0, "done", "one", 1000), row(1, "done", "two", 1000)], &[format!("{rid}:0")], 1010, 120);
-        assert_eq!(again, vec![(1, "two".to_string())]);
+        assert_eq!(visible_indexes(&[seg(0, "done", "one", 1000), seg(1, "done", "two", 1000)], 1010, 120), vec![0, 1]);
         // a missing segment that never comes stops blocking after the wait
-        assert_eq!(plan_commit(&rid, &[row(1, "done", "two", 1000)], &[], 1200, 120), vec![(1, "two".to_string())]);
-        // a failed segment lets the later ones through and is not appended; a silent one is remembered with no text
-        let mixed = plan_commit(&rid, &[row(0, "failed", "", 1000), row(1, "silent", "", 1000), row(2, "done", "three", 1000)], &[], 1010, 120);
-        assert_eq!(mixed, vec![(1, String::new()), (2, "three".to_string())]);
+        assert_eq!(visible_indexes(&[seg(1, "done", "two", 1000)], 1200, 120), vec![1]);
+        // a failed segment lets the later ones through and is not shown; a silent one is passed with no text
+        let mixed = visible_indexes(&[seg(0, "failed", "", 1000), seg(1, "silent", "", 1000), seg(2, "done", "three", 1000)], 1010, 120);
+        assert_eq!(mixed, vec![1, 2]);
+        // a segment being redone still shows its previous text and does not block the ones after it
+        let mut redo = seg(0, "stored", "", 1000);
+        redo.meta = json!({"prev_text": "old words"});
+        assert_eq!(visible_indexes(&[redo, seg(1, "done", "two", 1000)], 1010, 120), vec![0, 1]);
+    }
+
+    #[test]
+    fn clock_formats_offsets() {
+        assert_eq!(clock(0, true), "0:00:00");
+        assert_eq!(clock(65, true), "0:01:05");
+        assert_eq!(clock(3725, true), "1:02:05");
+        assert_eq!(clock(15, false), "0:15");
+        assert_eq!(clock(3725, false), "1:02:05");
+        assert_eq!(clock(-4, false), "0:00");
+    }
+
+    #[test]
+    fn gaps_of_five_seconds_or_more_get_a_line() {
+        assert_eq!(gap_line(&json!({"gap_before_ms": 15000, "gap_kinds": ["mic-lost", "mic-lost", "muted"]})).unwrap(), "[\u{2014} 0:15 not recorded (mic-lost, muted) \u{2014}]");
+        assert!(gap_line(&json!({"gap_before_ms": 4999})).is_none());
+        assert!(gap_line(&json!({})).is_none());
+    }
+
+    #[test]
+    fn quality_flags_come_from_the_measurements() {
+        assert_eq!(quality_flags(&json!({"quality": "narrowband", "peak_db": -40.0, "speech_ratio": 0.05, "clipped_ratio": 0.01}), "x", "x"), vec!["narrowband", "clipped", "quiet", "mostly_silence"]);
+        assert!(quality_flags(&json!({"quality": "fullband", "peak_db": -10.0, "speech_ratio": 0.5}), "x", "x").is_empty());
+        assert_eq!(quality_flags(&json!({}), "a\na\na\na\na", "a"), vec!["repeats_collapsed"]);
     }
 
     #[test]
