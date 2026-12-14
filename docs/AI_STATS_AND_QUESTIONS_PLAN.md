@@ -566,7 +566,7 @@ and `the_player_preview_never_carries_custom_fields`. Unit tests in `entity_fiel
 (contains "Health (HP)"); `examples_are_same_kind_with_stats_only`; `the_budget_respects_a_small_window` (window 8192 → total estimate under 6,000); `a_pending_picture_with_a_non_vision_model_gives_a_note` (mock `/api/inference/status` → `is_vision: false`;
 `complete` sends no chat call); `world_workbench_media` still passes.
 **Verify:** `cd rust && cargo test -p nd-gateway --test ai_stats -- gather rules_ empty_world examples_ the_budget a_pending && cargo test -p nd-gateway --test world_workbench_media`
-**Depends on:** AQ-13, AQ-14. `Status: TODO`
+**Depends on:** AQ-13, AQ-14. `Status: DONE 5c2df04b`
 
 ### AQ-16 Consistency checks in Rust, flag not block (`STATS/check.rs`) (M)
 **Problem/evidence:** D9.
