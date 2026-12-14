@@ -531,7 +531,7 @@ appends `\n\nStat block (<template name>):\n<fields_text>` when it is not empty.
 **Tests:** `T/world_workbench.rs` add `get_entity_and_the_corpus_carry_the_stat_block_fields` (an entity with the Stat Block template and health 18: `/evidence` for "health 18" finds it; `tools/get_entity/run` returns fields_text containing "Health / HP: 18")
 and `the_player_preview_never_carries_custom_fields`. Unit tests in `entity_fields.rs` for `fields_text`.
 **Verify:** `cd rust && cargo test -p nd-gateway --test world_workbench -- get_entity_and_the_corpus the_player_preview && cargo test -p nd-gateway --lib entity_fields`
-**Depends on:** none. `Status: TODO`
+**Depends on:** none. `Status: DONE b252e04e`
 
 ### AQ-14 Stat targets and formatting, pure Rust (`STATS/format.rs`) (M)
 **Problem/evidence:** D5. No code finds or replaces a stats section today, and HTML-comment markers would be visible (`md.rs:4`).
