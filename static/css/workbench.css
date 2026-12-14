@@ -17,8 +17,9 @@
 .wb-main #project-workbench-tabs button{margin:0}
 .wb-empty{text-align:center;padding:3rem 1rem;color:var(--text-dim)}
 @media (max-width:760px){
-  .wb-page{grid-template-columns:1fr;padding:.6rem}
-  .wb-side{position:static}
+  /* minmax(0,1fr): a plain 1fr track grows to the widest nowrap project button, so the sidebar and the page spilled past a 390 px phone */
+  .wb-page{grid-template-columns:minmax(0,1fr);padding:.6rem}
+  .wb-side{position:static;min-width:0}
   .wb-grid2{grid-template-columns:1fr}
   .wb-main button{min-height:44px}
 }
@@ -154,6 +155,8 @@ a.wb-cite[href]:hover{background:var(--bg3)}
 .wb-ask-desc{font-size:.76rem;color:var(--text-dim)}
 .wb-ask-other,.wb-ask-note{display:flex;gap:.4rem;align-items:center;margin-top:.25rem;font-size:.78rem;color:var(--text-dim)}
 .wb-ask-other input,.wb-ask-note input{flex:1;min-width:0}
+.wb-ask input[type="text"]{background:var(--bg);color:var(--text);border:1px solid var(--border);border-radius:4px;padding:.3rem .45rem;font:inherit;font-size:.82rem}
+.wb-ask input[type="text"]:focus-visible{outline:2px solid var(--neon);outline-offset:1px}
 .wb-ask-reason,.wb-ask-summary{margin:.2rem 0;font-size:.76rem;color:var(--text-dim)}
 .wb-ask-actions{display:flex;gap:.4rem;margin-top:.5rem}
 .wb-ask-actions button{background:none;border:1px solid var(--neon);color:var(--neon);border-radius:4px;padding:.25rem .7rem;font:inherit;font-size:.8rem;cursor:pointer}
@@ -168,8 +171,10 @@ a.wb-cite[href]:hover{background:var(--bg3)}
 .wb-ask-settings input,.wb-ask-settings select{width:100%;box-sizing:border-box}
 @media (max-width:640px){
 .wb-ask-opt{align-items:center;min-height:44px}
+.wb-ask input[type="text"]{min-height:44px}
 .wb-ask-other,.wb-ask-note{flex-wrap:wrap}
 .wb-ask-actions{position:sticky;bottom:0;padding:.4rem 0;background:var(--bg2)}
+.wb-chat-log{scroll-padding-bottom:4.5rem}   /* a field focused behind the sticky buttons scrolls clear of them */
 .wb-ask-actions button{flex:1;min-height:44px}
 }
 

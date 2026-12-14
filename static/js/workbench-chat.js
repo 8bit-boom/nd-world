@@ -154,6 +154,7 @@
     const cid = chatId, tid = r.data.turn_id;
     await open(cid);                       // the answered card and the answer message come from the server
     if (chatId !== cid) return;            // another chat was opened meanwhile
+    if (follower && turnNow === tid) return;   // open() already found the continuing turn saved in the chat and follows it: a second bubble would stay empty
     const live = { role: "assistant", content: "", citations: [], think: wbThink(), state: "running" };
     messages.push(live);
     render();
@@ -226,7 +227,7 @@
       const l = document.createElement("label");
       const c = document.createElement("input");
       c.type = "checkbox"; c.checked = picks.indexOf(k) >= 0;
-      c.onchange = () => { const at = picks.indexOf(k); if (at >= 0) picks.splice(at, 1); else picks.push(k); const b = row.querySelector(".wb-vcombine"); if (b) b.style.display = picks.length > 1 ? "" : "none"; };
+      c.onchange = () => { const at = picks.indexOf(k); if (at >= 0) picks.splice(at, 1); else picks.push(k); picks.sort((x, y) => x - y); const b = bar.querySelector(".wb-vcombine"); if (b) { b.style.display = picks.length > 1 ? "" : "none"; b.textContent = "Combine " + picks.map((q) => wbVariants.letter(q)).join("+"); } };
       l.append(c, document.createTextNode(" " + wbVariants.letter(k)));
       row.appendChild(l);
     });
@@ -248,7 +249,11 @@
     const r = await json("POST", API(pid, "/turns/" + m.turn + "/choose"), { n });
     if (!r.ok) { say(r.status === 409 ? "The answers are still being written." : ((r.data && r.data.detail) || "The server refused.")); return; }
     const at = messages.indexOf(m);
-    if (at >= 0) messages[at] = Object.assign({ citations: [] }, r.data.message, { role: "assistant" });
+    if (at >= 0) {
+      // stay on the take that was just used (the saved message does not know which tab was open)
+      const tab = ((r.data.message && r.data.message.variants) || []).findIndex((x) => x.n === n);
+      messages[at] = Object.assign({ citations: [] }, r.data.message, { role: "assistant", tab: tab >= 0 ? tab : 0 });
+    }
     render();
   }
   async function regenVariant(m, n, label) {
@@ -264,6 +269,10 @@
     m.regen = 0;
     const cid = chatId;
     if (cid) await open(cid);   // the rewritten tab comes back with the chat
+    // and it is the tab shown, so the GM sees what was written (a reloaded message opens on the first tab)
+    const back = chatId === cid ? messages.find((x) => x.turn === m.turn) : null;
+    const at = back ? (back.variants || []).findIndex((x) => x.n === n) : -1;
+    if (at >= 0) { back.tab = at; render(); }
   }
   function render() {
     const log = $("wb-chat-log");
