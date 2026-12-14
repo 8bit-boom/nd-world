@@ -619,7 +619,7 @@ custom fields and parsed sections; dice by their mean through `script::distribut
 `apply_refuses_when_the_entity_changed_since` (409); `re_running_replaces_only_the_stats_section` (the intro and `## Lore` are intact after two applies); `the_diff_route_shows_added_and_removed_lines`; `staging_the_same_build_twice_replays`;
 `auto_apply_projects_never_apply_stats`; `a_player_cannot_stage_apply_or_read_the_diff` (403).
 **Verify:** `cd rust && cargo test -p nd-gateway --test ai_stats_apply && cargo test -p nd-gateway --test world_workbench_apply && cargo test -p nd-gateway --test entity_history`
-**Depends on:** AQ-17. `Status: TODO`
+**Depends on:** AQ-17. `Status: DONE 411f811b`
 
 ### AQ-19 The entity page: the "🎲 AI stats" dialog (L)
 **Problem/evidence:** no entry point. Pattern to follow: `🌐 Translate with AI` (`detail.html:63`, `static/js/entity-translate.js`).
