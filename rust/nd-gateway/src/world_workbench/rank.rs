@@ -4,7 +4,7 @@ use std::collections::HashMap;
 
 /// The words of `text`, lower-cased, as `(unit, is_unspaced_script)`. Chinese / Japanese / Korean runs (no spaces between words) become
 /// overlapping character pairs (one lone character stays as it is); everything else stays a whole word.
-pub(super) fn units(text: &str) -> Vec<(String, bool)> {
+pub(crate) fn units(text: &str) -> Vec<(String, bool)> {
     let mut out: Vec<(String, bool)> = Vec::new();
     for w in text.to_lowercase().split(|c: char| !c.is_alphanumeric() && c != '\'' && c != '-') {
         let w = w.trim_matches(|c: char| c == '\'' || c == '-');
@@ -39,7 +39,7 @@ pub(super) fn units(text: &str) -> Vec<(String, bool)> {
 
 /// The whole-word tokens of a text: lower-case, a trailing plural "s" removed (`retrieval::stem`). Unspaced-script text gives its
 /// character pairs and its single characters, so a one-character question word still finds it.
-pub(super) fn tokens(text: &str) -> Vec<String> {
+pub(crate) fn tokens(text: &str) -> Vec<String> {
     let mut out = Vec::new();
     for (u, cjk) in units(text) {
         if cjk {
@@ -56,7 +56,7 @@ pub(super) fn tokens(text: &str) -> Vec<String> {
     out
 }
 
-pub(super) struct Bm25 {
+pub(crate) struct Bm25 {
     k1: f64,
     b: f64,
     df: HashMap<String, usize>,
@@ -66,7 +66,7 @@ pub(super) struct Bm25 {
 
 impl Bm25 {
     /// Document frequencies over every candidate piece of this question.
-    pub(super) fn new(pieces: &[&[String]]) -> Self {
+    pub(crate) fn new(pieces: &[&[String]]) -> Self {
         let mut df: HashMap<String, usize> = HashMap::new();
         let mut total = 0usize;
         for p in pieces {
@@ -82,7 +82,7 @@ impl Bm25 {
         Bm25 { k1: 1.2, b: 0.75, df, n, avg_len: if n == 0 { 1.0 } else { (total as f64 / n as f64).max(1.0) } }
     }
 
-    pub(super) fn score(&self, piece: &[String], terms: &[String]) -> f64 {
+    pub(crate) fn score(&self, piece: &[String], terms: &[String]) -> f64 {
         let len = piece.len() as f64;
         let mut s = 0.0;
         for t in terms {
