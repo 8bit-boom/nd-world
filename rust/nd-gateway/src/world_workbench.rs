@@ -252,8 +252,13 @@ pub(crate) fn run_read_tool(db: &Connection, wid: i64, pid: i64, name: &str, inp
         }
         "get_entity" => {
             let id = input.get("entity_id").and_then(Value::as_i64).unwrap_or(0);
-            match db.query_row("SELECT id,name,kind,COALESCE(summary,''),COALESCE(body,''),COALESCE(visible_to_players,1), COALESCE(tags,'') FROM entities WHERE id=?1 AND world_id=?2",params![id,wid],|r|Ok(json!({"id":r.get::<_,i64>(0)?,"name":r.get::<_,String>(1)?,"kind":r.get::<_,String>(2)?,"summary":r.get::<_,String>(3)?,"body":r.get::<_,String>(4)?,"visible_to_players":r.get::<_,i64>(5)?!=0,"ai_summary":crate::campaign_summary::is_summary_tag(&r.get::<_,String>(6)?)}))) {
-                Ok(mut row)=>{ if row["ai_summary"]==json!(false) { row.as_object_mut().map(|o| o.remove("ai_summary")); } row["media"]=media::describe(db,wid,id); json!({"ok":true,"operation_id":operation_id,"entity":row}) },
+            match db.query_row("SELECT id,name,kind,COALESCE(summary,''),COALESCE(body,''),COALESCE(visible_to_players,1), COALESCE(tags,''), COALESCE(template_id,0), COALESCE(custom_fields_json,'{}') FROM entities WHERE id=?1 AND world_id=?2",params![id,wid],|r|Ok(json!({"id":r.get::<_,i64>(0)?,"name":r.get::<_,String>(1)?,"kind":r.get::<_,String>(2)?,"summary":r.get::<_,String>(3)?,"body":r.get::<_,String>(4)?,"visible_to_players":r.get::<_,i64>(5)?!=0,"ai_summary":crate::campaign_summary::is_summary_tag(&r.get::<_,String>(6)?),"template_id":r.get::<_,i64>(7)?,"custom_fields_json":r.get::<_,String>(8)?}))) {
+                Ok(mut row)=>{ if row["ai_summary"]==json!(false) { row.as_object_mut().map(|o| o.remove("ai_summary")); } row["media"]=media::describe(db,wid,id);
+                    // the stat block of an entity is in its custom fields: without this the Workbench cannot see or reuse one
+                    let tpl = row["template_id"].as_i64().unwrap_or(0);
+                    let fields = crate::entity_fields::entity_fields_text(db, tpl, row["custom_fields_json"].as_str().unwrap_or(""));
+                    row.as_object_mut().map(|o| { o.remove("custom_fields_json"); o.insert("template".into(), json!(crate::entity_fields::template_name(db, tpl))); o.insert("fields_text".into(), json!(fields)); });
+                    json!({"ok":true,"operation_id":operation_id,"entity":row}) },
                 Err(_)=>json!({"ok":false,"operation_id":operation_id,"detail":"No such entity"})
             }
         }
@@ -1401,10 +1406,14 @@ fn world_corpus(db: &Connection, wid: i64, pid: i64, group: &str) -> Vec<(&'stat
             // what was read from the entities' pictures and clips (the cache and stored transcripts only: building the corpus never calls a model)
             let media_text = media::corpus_texts(db, wid);
             // the Campaign Room's generated summary is never a source on its own (it is made from the pins; it would be read back into itself)
-            if let Ok(mut st) = db.prepare(&format!("SELECT id, name, kind, COALESCE(summary,''), COALESCE(body,'') FROM entities WHERE world_id=?1 AND {}", crate::campaign_summary::NOT_SUMMARY_SQL)) {
-                for (id, name, kind, sum, body) in st.query_map(params![wid], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?, r.get::<_, String>(3)?, r.get::<_, String>(4)?))).map(|it| it.flatten().collect::<Vec<_>>()).unwrap_or_default() {
+            let mut stat_cache = crate::entity_fields::Cache::default();
+            if let Ok(mut st) = db.prepare(&format!("SELECT id, name, kind, COALESCE(summary,''), COALESCE(body,''), COALESCE(template_id,0), COALESCE(custom_fields_json,'{{}}') FROM entities WHERE world_id=?1 AND {}", crate::campaign_summary::NOT_SUMMARY_SQL)) {
+                for (id, name, kind, sum, body, tpl, cf) in st.query_map(params![wid], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?, r.get::<_, String>(3)?, r.get::<_, String>(4)?, r.get::<_, i64>(5)?, r.get::<_, String>(6)?))).map(|it| it.flatten().collect::<Vec<_>>()).unwrap_or_default() {
                     let media = media_text.get(&id).map(|m| format!("\n\n{m}")).unwrap_or_default();
-                    out.push(("entity", id.to_string(), format!("{name} ({kind})"), format!("{sum}\n\n{body}{media}")));
+                    // an existing stat block is the world's own format: the AI needs it to copy the scale and names
+                    let fields = stat_cache.text(db, tpl, &cf);
+                    let stats = if fields.is_empty() { String::new() } else { match stat_cache.name(db, tpl) { Some(t) => format!("\n\nStat block ({t}):\n{fields}"), None => format!("\n\nStat block:\n{fields}") } };
+                    out.push(("entity", id.to_string(), format!("{name} ({kind})"), format!("{sum}\n\n{body}{media}{stats}")));
                 }
             }
         }
