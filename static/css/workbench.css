@@ -49,8 +49,8 @@
 .wb-cite{display:inline-block;font-size:.72rem;padding:0 .3rem;margin:0 .1rem;border:1px solid var(--neon3,#4a6a78);border-radius:4px;color:var(--neon);text-decoration:none;vertical-align:baseline}
 a.wb-cite[href]:hover{background:var(--bg3)}
 .wb-msg-cites{font-size:.74rem;color:var(--text-dim);display:flex;gap:.3rem;flex-wrap:wrap;align-items:center}
-.wb-msg-actions{display:flex;gap:.35rem}
-.wb-msg-actions button{background:none;border:1px solid var(--border);color:var(--text-dim);border-radius:4px;padding:.1rem .45rem;font:inherit;font-size:.72rem;cursor:pointer}
+.wb-msg-actions{display:flex;flex-wrap:wrap;gap:.35rem;min-width:0;max-width:100%}
+.wb-msg-actions button{white-space:nowrap;background:none;border:1px solid var(--border);color:var(--text-dim);border-radius:4px;padding:.1rem .45rem;font:inherit;font-size:.72rem;cursor:pointer}
 .wb-msg-actions button:hover{color:var(--neon);border-color:var(--neon)}
 .wb-chat-compose{display:flex;gap:.5rem;align-items:flex-end;margin-top:.5rem}
 .wb-chat-compose textarea{margin:0;resize:vertical;min-height:3.2rem}
@@ -59,7 +59,7 @@ a.wb-cite[href]:hover{background:var(--bg3)}
 .wb-dots span{display:inline-block;width:6px;height:6px;margin:0 2px;border-radius:50%;background:var(--text-dim);animation:wbdot 1s infinite}
 .wb-dots span:nth-child(2){animation-delay:.15s}.wb-dots span:nth-child(3){animation-delay:.3s}
 @keyframes wbdot{0%,80%,100%{opacity:.25}40%{opacity:1}}
-@media (max-width:760px){.wb-msg{max-width:100%}.wb-chat-log{height:50vh}.wb-chat-compose{flex-direction:column;align-items:stretch}}
+@media (max-width:760px){.wb-msg-actions button{min-height:44px;padding:.2rem .7rem}.wb-msg{max-width:100%}.wb-chat-log{height:50vh}.wb-chat-compose{flex-direction:column;align-items:stretch}}
 
 .wb-toast{position:fixed;left:50%;transform:translateX(-50%);bottom:1.2rem;z-index:100050;background:var(--bg2);border:1px solid var(--neon);color:var(--text);border-radius:8px;padding:.55rem .9rem;font-size:.85rem;box-shadow:0 6px 22px rgba(0,0,0,.5);max-width:90vw}
 .wb-toast-bad{border-color:#ff6b6b}
@@ -192,7 +192,6 @@ a.wb-cite[href]:hover{background:var(--bg3)}
 @media (max-width:640px){
 .wb-vtab{min-height:44px;flex:1 0 auto}
 .wb-vactions button{min-height:44px}
-.wb-vpicks label{min-height:44px;display:inline-flex;align-items:center;gap:.25rem}
 }
 
 /* Questions waiting for the GM, wherever they were asked from (GET /api/ai/asks). */
@@ -207,7 +206,8 @@ a.wb-cite[href]:hover{background:var(--bg3)}
 /* Coarse pointers: every control in the question card, the variant tabs and the stats dialogs is a real tap target. */
 @media (pointer:coarse){
 .wb-ask-opt{min-height:44px}
-.wb-vtab,.wb-vactions button,.wb-ask-jump{min-height:44px}
+.wb-vtab,.wb-msg-actions button,.wb-ask-jump{min-height:44px}
+.wb-vpicks label{min-height:44px;display:inline-flex;align-items:center;gap:.25rem}
 .nd-stats-tab,.nd-stats-actions button,.nd-bulk-open,.nd-bulk-row{min-height:44px}
 .nd-bulk-pick{width:24px;height:24px}
 }
