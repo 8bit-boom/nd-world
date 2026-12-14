@@ -18,6 +18,7 @@ pub mod live_segments;
 pub mod mic;
 pub mod entity_history;
 pub mod entity_fields;
+pub mod ai_stats;
 pub mod calendar;
 pub mod misc_apis;
 pub mod tiles;
