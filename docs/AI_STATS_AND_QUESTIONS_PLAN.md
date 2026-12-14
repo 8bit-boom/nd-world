@@ -648,7 +648,7 @@ Campaign source: the entity pins of `session_room::items_of(db, cid)`. Sweep: ru
 **Tests** (`T/ai_stats_bulk.rs`): `a_bulk_run_stages_one_draft_per_entity_without_stats_and_applies_none`; `entities_with_stats_are_skipped`; `cancel_stops_between_entities_and_continue_does_not_redo_staged_ones`; `a_restart_marks_it_interrupted_and_continue_resumes`;
 `a_question_marks_the_item_and_the_rest_go_on`; `one_bulk_per_world`; `campaign_pins_as_the_source`; `the_limit_is_enforced`; `gm_only`.
 **Verify:** `cd rust && cargo test -p nd-gateway --test ai_stats_bulk && cargo test -p nd-gateway --test ai_stats`
-**Depends on:** AQ-17, AQ-18. `Status: TODO`
+**Depends on:** AQ-17, AQ-18. `Status: DONE d93ad90e`
 
 ### AQ-21 The review list for bulk drafts (M)
 **Change:** `entity-ai-stats.js` exports `ndAiStatsReview.open(bulkId)`, a dialog listing the items (entity link, status, label, flag count, an expandable diff, a question card for `needs_answer`), with select all, **Apply selected** (sequential apply
