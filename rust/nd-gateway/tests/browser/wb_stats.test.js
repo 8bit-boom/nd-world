@@ -223,6 +223,7 @@ test('Campaign Room: AI stats for pinned entries, then the review list', { skip:
       await page.waitForFunction(() => document.querySelectorAll('.nd-bulk-row.done').length === 2, null, { timeout: 20000 })
         .catch(async (e) => { throw new Error(e.message + '\n' + await page.locator('#nd-bulk-body').innerText()); });
       // the list is drawn again after an apply: the rows say what happened and no longer offer the applied drafts
+      await page.waitForFunction(() => [...document.querySelectorAll('.nd-bulk-status')].map((e) => e.textContent).join() === 'applied,staged,applied', null, { timeout: 10000 });   // the list is fetched again after the applies
       assert.deepEqual(await page.locator('.nd-bulk-status').allInnerTexts(), ['applied', 'staged', 'applied']);
       assert.equal(await page.locator('.nd-bulk-pick').count(), 1, 'only the draft that is still staged can be ticked');
       assert.match(await page.locator('.nd-bulk-row').first().locator('.nd-bulk-rowmsg').innerText(), /Applied/);
