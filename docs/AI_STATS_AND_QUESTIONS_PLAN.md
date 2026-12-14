@@ -498,7 +498,7 @@ harness's temp DB (`DB_PATH` in a fresh temp dir).
 **Tests:** as listed.
 **Verify:** `cd rust && cargo build -p nd-gateway --bin nd-gateway && cd .. && NODE_PATH=/opt/node-tools/node_modules PLAYWRIGHT_BROWSERS_PATH=/opt/pw-browsers node --test rust/nd-gateway/tests/browser/wb_*.test.js`
 **Risks/Rollback:** test-only files.
-**Depends on:** AQ-06, AQ-08. `Status: SKIPPED (no Playwright package on this machine; the browser tests self-skip)`
+**Depends on:** AQ-06, AQ-08. `Status: DONE ef5f41cb` (tests; the product fixes they found are in eb81bb70). Playwright is found through NODE_PATH, `npm root -g` and the usual global folders (`harness.js` `findPlaywright`); `wb_harness.js` adds the fake model, the four looks and the screenshots; also `T/workbench_layout.js` (CSS rules, runs in CI). 17 browser tests in `wb_questions` and `wb_variants`; they skip when Playwright, Chromium or the binary are missing.
 
 ### AQ-11 "Waiting for your answer" everywhere: pending-asks route, badge, notification (S)
 **Problem/evidence:** a question asked while the GM is on another page (or in a background job) is easy to miss.
