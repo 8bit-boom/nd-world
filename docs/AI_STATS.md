@@ -49,12 +49,30 @@ belongs to the Attributes rows. It used to scan the whole body for `* **Key**: v
 new block on every submit, which duplicated mid-body blocks and deleted the text that stood above them. The
 rows are only written back for kinds that show the Attributes editor (`item`, `feat`).
 
+## The run, and what it writes
+
+`ai_stats::run` starts a detached run per entity (`POST /api/entities/{id}/ai-stats`, GM only): it gathers the
+context, asks the model once per build with a JSON schema (`prompt::schema`, the system text is `D8`'s verbatim),
+repairs a non-JSON answer once, then runs `format::build` and `check::check` on what came back and stores the
+result in `ai_stat_runs.drafts_json`. Closing the page loses nothing; a restart marks the run `interrupted` so
+the GM can start it again.
+
+A build carries `built` (the exact body text and field values), `flags` (what looks off, never blocking) and a
+`diff` against the entity as it is now. `POST /api/ai-stats/runs/{id}/stage {n}` puts that build in the world's
+**AI stats (drafts)** project as an `entity_stats` change — nothing else in the app can stage custom fields, so
+this is a new change kind, with its own apply (drift-checked: `409` and the current values if the entity moved)
+and undo (an entity revision labelled **AI stats**). The agent never auto-applies an `entity_stats` change, even
+in an auto-apply project: the GM reads the diff and clicks Apply once (plan OD-2).
+
+If the model decides a choice belongs to the GM, the run goes `waiting` with its questions in `ai_asks`
+(`origin: "stats"`) and continues when they are answered — the same table and the same card the chat uses.
+
 ## Not built yet
 
-The stats run and its routes, the staged `entity_stats` change with its diff / apply / undo, the entity page's
-"🎲 AI stats" dialog, the consistency checks, the bulk job, the Campaign Room and Workbench hooks (AQ-15…AQ-25).
-The prompts, the context budget and the draft schema are specified in the plan document (D6, D8, D9) and are not
-in the app.
+The entity page's "🎲 AI stats" dialog (AQ-19), the bulk job and its review list (AQ-20, AQ-21), the Campaign
+Room and Workbench hooks (AQ-22, AQ-23), the browser coverage (AQ-10, AQ-24) and the accessibility and
+translation pass (AQ-25). Today a draft can be produced and applied through the API and seen in the Workbench's
+Drafts & Changes tab, but there is no button on the entity page yet.
 
 Nothing here has been tried against a real model: how well Inkling 2 Mini and Qwen3.8 27B follow the `nd-ask`
 format, and whether Unsloth Studio honours `response_format: json_schema` for them, are both unverified.

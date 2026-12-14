@@ -100,6 +100,32 @@ The server cleans it (`world_workbench/ask.rs`): 1 to 4 questions (more are cut)
 
 What happens to a finished block is the chat's business, not a tool's: see *Questions: a turn may stop and ask* in `docs/WORKBENCH_BACKGROUND.md`. The page never rewrites the block into the answer; the model gets the GM's choices back as one user message.
 
+## Several takes of one answer: `::: variant` sections
+
+When the GM asks for options, the model may write the takes inside one answer:
+
+```
+Three ways to hold the gate:
+
+::: variant Wall
+Shields locked, nobody gets past.
+:::
+
+::: variant Gate
+Let them come in and count the ones that do not leave.
+:::
+
+Pick one, or mix them.
+```
+
+`ask::split_variants` splits them when the answer is finished: only a **closed** section outside a code fence
+counts, at least two of them make a set (one is only text), and the surrounding sentences stay as the answer's
+content. The page draws them as tabs. This is the cheap path — the same request, no extra GPU time; the
+requested kind (several full answers, one request each) is in `docs/WORKBENCH_BACKGROUND.md`.
+
+The model is told about both forms by `VARIANTS_TEXT`, which `ask::prompt_text` appends only while
+`inline_variants` is on for the project and the turn is not already writing variants.
+
 ## Chat: the script feedback loop
 
 When a finished chat answer contained `nd-script` blocks, the server runs them as before, then (setting `script_followup`, default on; the project's checkbox "Run scripts, then let the model see the output" stores it per project, `wb-settings`; a request's own `script_followup` wins over it) asks the model again in the same turn: its own answer plus a user message with every script's code and output. The continued answer is appended to the saved message below the first one (the first part keeps its folded `nd-output` blocks). Bounds: at most 2 follow-up rounds (a script in the first follow-up gets one more); a follow-up that would take the conversation past 85% of the model window is not sent (a line says so); the same streaming, idle timeout and long-answer rules as the first request; stopping the turn closes Studio and keeps everything written; a failing follow-up keeps the finished answer and adds a line. No script, no extra request. Code: `turn.rs` (`stream_answer`, `FOLLOWUPS`).

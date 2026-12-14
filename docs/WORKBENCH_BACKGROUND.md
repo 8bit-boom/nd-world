@@ -76,3 +76,46 @@ Limits are the server's, not the model's: `ask_mode` (`never` / `when_needed` / 
 Files: `rust/nd-gateway/src/world_workbench/ask.rs` (parser, validator, prompt texts), `world_workbench/turn.rs` (waiting, answer, continuation), `static/js/workbench-ask.js` (card, collected answers, summary — Node test `rust/nd-gateway/tests/workbench_ask.js`), wiring in `static/js/workbench-chat.js`. Tests: `rust/nd-gateway/tests/workbench_ask.rs`.
 
 **Not verified with a real model:** how well Inkling 2 Mini and Qwen3.8 27B follow the `nd-ask` format (the tests use a scripted Studio).
+
+## Variants: several takes of one answer
+
+The GM can ask for options instead of one answer, and the model can offer them itself. Both end in the same
+structure: the saved chat message carries `variants: [{n, label, content, sampling, ms, state, source}]` and
+`chosen: n | null`, and the turn row keeps the same in `variants_json`, so the tabs survive a reload, a device
+change and a restart.
+
+**Requested** (`variants: 1-4` in `POST …/turns`, the project's default in `wb-settings`, or the composer's
+"Variants" pick): the passages and the thinking passes happen once, then the model writes the takes **one
+after another** — never in parallel, because there is one GPU and parallel slots would each need the whole
+context (`docs/CONTEXT_BUDGET.md`). Take 1 is an ordinary answer. Each later request is told what the earlier
+ones were ("VARIANT 2 of 3 … a clearly different approach from: "Steady": …") and is sampled looser:
+`base + 0.15·(k-1)` capped at 1.3, with a set seed walking forward (`seed + k - 1`). The request layer wins, so
+this beats the project and the model profile — that is what makes the takes differ. Each one opens with a line
+`Label: <2-5 words>`, which becomes its tab name and is taken out of the text. A take that failed is kept as an
+error tab and the loop goes on.
+
+**Offered by the model** (`inline_variants`, on by default): when the GM asks for options in words, the answer
+may contain `::: variant <label>` … `:::` sections. The server splits them out when the answer finishes
+(`ask::split_variants` — closed sections outside code fences only, at least two of them) and the remaining text
+stays the answer. This costs no extra request.
+
+Asking is switched off for a variant turn: a turn that will write four answers does not also stop to ask.
+
+What the GM can do (workbench-chat.js): **Use this** (`POST …/turns/{id}/choose {n}`) makes that take the
+message's content and runs its script blocks — nothing of a variant is written while the GM is choosing;
+**Regenerate this one** (`POST …/turns/{id}/variants/{n}/regenerate`) starts a hidden turn of kind `regen`
+that reuses the parent's evidence and request options and replaces only that tab (it never becomes a chat
+message); **Combine…** sends the ticked takes back as one new question (`wbVariants.combineText`); **More like
+this** sends `wbVariants.moreLikeText` asking for three in that spirit.
+
+History: a message with `variants` is sent to the model as the chosen text, or — while nothing is chosen — as
+each label with the first 600 characters of its take, so the model knows what it already offered.
+
+Files: `world_workbench/ask.rs` (`split_variants`), `world_workbench/turn.rs` (`variant_sampling`,
+`variants_sequential`, `apply_regen`, `choose`, `regenerate`), `static/js/workbench-variants.js` (pure:
+`splitInline`, `keyNav`, `tabLabel`, `metaText`, `combineText`, `moreLikeText`, `historyText` — Node test
+`rust/nd-gateway/tests/workbench_variants.js`), wiring in `static/js/workbench-chat.js`. Rust tests:
+`rust/nd-gateway/tests/workbench_variants.rs`.
+
+**Not verified with a real model:** that Inkling 2 Mini and Qwen3.8 27B write the `Label:` line and honour the
+`::: variant` sections, and how different the takes really are at +0.15 temperature per slot.
