@@ -507,7 +507,7 @@ harness's temp DB (`DB_PATH` in a fresh temp dir).
 Workbench sidebar: a ⏳ badge per project with waiting asks, and a "Waiting for your answer" strip at the top that opens the chat or job. `workbench.js` opens `?chat=` (add it if missing).
 **Tests:** `T/workbench_ask.rs` add `the_waiting_list_is_gm_only_and_world_scoped` (another world's ask is not listed; 401/403).
 **Verify:** `cd rust && cargo test -p nd-gateway --test workbench_ask the_waiting_list ; node --test rust/nd-gateway/tests/*.js`
-**Depends on:** AQ-04. `Status: TODO`
+**Depends on:** AQ-04. `Status: DONE 5aa585d6`
 
 ### Phase 2: single-entity AI stats
 
