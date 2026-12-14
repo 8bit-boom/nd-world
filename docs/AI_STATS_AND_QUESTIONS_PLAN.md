@@ -680,7 +680,7 @@ under the header (like the summary box), and **Review drafts** → `ndAiStatsRev
 **Change:** `T/browser/wb_stats.test.js` on `wb_harness.js`. Seed an entity with a GM note, a relation and world rules through the app's own routes. The fake model returns a stats JSON with one invented value. Open the entity, then AI stats → run →
 the draft with cite chips and a flag → Stage → Apply → History lists "AI stats". Screenshots at desktop and phone sizes. A bulk test from the Campaign Room → the review dialog screenshot.
 **Verify:** as in AQ-10, with `wb_stats.test.js`.
-**Depends on:** AQ-10, AQ-19, AQ-22. `Status: SKIPPED (no Playwright package on this machine; the browser tests self-skip)`
+**Depends on:** AQ-10, AQ-19, AQ-22. `Status: DONE ab1d7ac3` (`wb_stats.test.js`, 8 browser tests; the product fixes they found are in fdad1de1: unstyled dialog, missing diff, applied rows, console 404). Not covered: the Workbench strip/badge for a waiting stats question (AQ-11) and the "Regenerate this build" button.
 
 ### AQ-25 Accessibility, phone layout and translations pass (S-M)
 **Change:** check the question card, the variant tabs, the stats dialog and the review list. Every control gets a name, focus order and focus return on close, `aria-live` for progress, visible focus, ≥ 44 px on coarse pointers, no horizontal page scroll at 360 px,
