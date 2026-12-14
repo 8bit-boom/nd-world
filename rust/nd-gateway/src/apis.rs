@@ -3215,7 +3215,8 @@ fn backups_list(cfg: &Config, uri: &Uri, headers: &HeaderMap) -> Option<Response
         }
         out.push((name, meta.len(), iso));
     }
-    out.sort_by(|a, b| b.0.cmp(&a.0));
+    // newest first; compare without ".db" (as the pruning does) so a same-second "-1" copy counts as newer than the plain name
+    out.sort_by(|a, b| b.0.trim_end_matches(".db").cmp(a.0.trim_end_matches(".db")));
     let list: Vec<Value> = out.into_iter().map(|(n, size, at)| json!({"name": n, "size_bytes": size, "created_at": at})).collect();
     crate::edits::json_response(&json!({"backups": list, "last_run": crate::startup::last_backup()}))
 }
