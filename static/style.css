@@ -3154,3 +3154,9 @@ body.home-night-on .home-edit-link { display: none; }
 .nd-bulk-rowmsg{flex:1 1 100%;font-size:.75rem;color:var(--text-dim)}
 .nd-bulk-rowmsg.bad{color:#e05a5a}
 .nd-bulk-open{background:none;border:1px solid var(--border);color:var(--text-dim);border-radius:4px;padding:.1rem .45rem;font:inherit;font-size:.74rem;cursor:pointer}
+
+/* The statistics dialogs keep the page from scrolling sideways on a phone. */
+.nd-stats,.nd-stats table,.nd-bulk-list{max-width:100%}
+.nd-stats table{display:block;overflow-x:auto}
+.nd-bulk-row{overflow-wrap:anywhere}
+@media (max-width:360px){.nd-stats-grid{grid-template-columns:1fr}}

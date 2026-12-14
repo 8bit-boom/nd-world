@@ -187,6 +187,7 @@ a.wb-cite[href]:hover{background:var(--bg3)}
 @media (max-width:640px){
 .wb-vtab{min-height:44px;flex:1 0 auto}
 .wb-vactions button{min-height:44px}
+.wb-vpicks label{min-height:44px;display:inline-flex;align-items:center;gap:.25rem}
 }
 
 /* Questions waiting for the GM, wherever they were asked from (GET /api/ai/asks). */
@@ -196,4 +197,12 @@ a.wb-cite[href]:hover{background:var(--bg3)}
 .wb-ask-badge{margin-left:.35rem;font-size:.7rem;color:var(--neon)}
 @media (max-width:640px){
 .wb-ask-jump{min-height:44px;white-space:normal}
+}
+
+/* Coarse pointers: every control in the question card, the variant tabs and the stats dialogs is a real tap target. */
+@media (pointer:coarse){
+.wb-ask-opt{min-height:44px}
+.wb-vtab,.wb-vactions button,.wb-ask-jump{min-height:44px}
+.nd-stats-tab,.nd-stats-actions button,.nd-bulk-open,.nd-bulk-row{min-height:44px}
+.nd-bulk-pick{width:24px;height:24px}
 }
