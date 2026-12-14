@@ -108,7 +108,7 @@ fn blocking(cfg: &Config, route: Route, method: &Method, uri: &Uri, headers: &He
         Route::Cancel(rid) => body_of(StatusCode::OK, &json!({"ok": run::cancel(&db, wid, rid)})),
         Route::Stage(rid) => {
             let n = input.get("n").and_then(Value::as_i64).unwrap_or(1);
-            match run::stage(&db, wid, rid, n, input.get("edits")) {
+            match run::stage(&db, wid, 0, rid, n, input.get("edits")) {
                 Ok(mut v) => {
                     if let Some(cid) = v["change_id"].as_i64() {
                         let pid = v["project_id"].as_i64().unwrap_or(0);
