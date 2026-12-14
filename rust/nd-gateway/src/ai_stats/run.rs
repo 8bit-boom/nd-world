@@ -129,13 +129,14 @@ pub fn stage(db: &Connection, wid: i64, pid: i64, rid: i64, n: i64, edits: Optio
 
 /// Run one build for one entity, wait for it, and stage it in `pid` (0 = the world's drafts project). This is
 /// what the agent's `make_stats` action uses: it needs the draft inside its own loop, so the waiting happens
-/// here rather than in a second task.
-pub async fn build_and_stage(cfg: &Config, wid: i64, pid: i64, entity_id: i64, args: &Value) -> Result<(i64, String), String> {
-    let db = crate::writes::open(cfg).ok_or_else(|| "The database is unavailable".to_string())?;
+/// here rather than in a second task. Err carries the run id too, so a run that stopped to ask the GM can
+/// still be opened from the list that called it.
+pub async fn build_and_stage(cfg: &Config, wid: i64, pid: i64, entity_id: i64, args: &Value) -> Result<(i64, String), (String, i64)> {
+    let db = crate::writes::open(cfg).ok_or_else(|| ("The database is unavailable".to_string(), 0))?;
     let mut input = args.clone();
     input["variants"] = json!(1);
     input["read_media"] = json!(input.get("read_media").and_then(Value::as_bool).unwrap_or(false));
-    let rid = start(cfg, &db, wid, 0, entity_id, &input, "").map_err(|(_, m)| m)?;
+    let rid = start(cfg, &db, wid, 0, entity_id, &input, "").map_err(|(_, m)| (m, 0))?;
     for _ in 0..240 {
         let (status, drafts) = db.query_row("SELECT status, drafts_json FROM ai_stat_runs WHERE id=?1", params![rid], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))).unwrap_or_default();
         match status.as_str() {
@@ -143,15 +144,15 @@ pub async fn build_and_stage(cfg: &Config, wid: i64, pid: i64, entity_id: i64, a
                 let first = serde_json::from_str::<Value>(&drafts).ok().and_then(|v| v.as_array().and_then(|a| a.first().cloned())).unwrap_or(json!({}));
                 let n = first.get("n").and_then(Value::as_i64).unwrap_or(1);
                 let label = first.get("label").and_then(Value::as_str).unwrap_or("stats").to_string();
-                let out = stage(&db, wid, pid, rid, n, None).map_err(|(_, m)| m)?;
+                let out = stage(&db, wid, pid, rid, n, None).map_err(|(_, m)| (m, rid))?;
                 return Ok((out["change_id"].as_i64().unwrap_or(0), label));
             }
-            "waiting" => return Err("The GM must choose first".into()),
-            "error" | "cancelled" | "interrupted" => return Err(format!("The draft run ended ({status})")),
+            "waiting" => return Err(("The GM must choose first".into(), rid)),
+            "error" | "cancelled" | "interrupted" => return Err((format!("The draft run ended ({status})"), rid)),
             _ => tokio::time::sleep(std::time::Duration::from_millis(500)).await,
         }
     }
-    Err("The draft did not finish in time".into())
+    Err(("The draft did not finish in time".into(), rid))
 }
 
 /// `POST /api/entities/{id}/ai-stats`. Err is (status, reason). The same `client_key` returns the run it

@@ -5,6 +5,7 @@
 //! HTTP surface: every route is GM-only and world-scoped, and nothing here writes to the world — a draft is
 //! applied through a staged change (AQ-18).
 
+pub mod bulk;
 pub mod check;
 pub mod context;
 pub mod format;
@@ -26,6 +27,10 @@ enum Route {
     Start(i64),
     Get(i64),
     Stage(i64),
+    BulkStart,
+    BulkGet(Option<i64>),
+    BulkCancel(i64),
+    BulkContinue(i64),
     Cancel(i64),
     Answer(i64, bool),
 }
@@ -44,6 +49,11 @@ fn parse(method: &Method, path: &str) -> Option<Route> {
         ("POST", ["api", "ai-stats", "runs", rid, "answer"]) => Some(Route::Answer(num(rid)?, false)),
         ("POST", ["api", "ai-stats", "runs", rid, "skip"]) => Some(Route::Answer(num(rid)?, true)),
         ("POST", ["api", "ai-stats", "runs", rid, "stage"]) => Some(Route::Stage(num(rid)?)),
+        ("POST", ["api", "ai-stats", "bulk"]) => Some(Route::BulkStart),
+        ("GET", ["api", "ai-stats", "bulk"]) => Some(Route::BulkGet(None)),
+        ("GET", ["api", "ai-stats", "bulk", bid]) => Some(Route::BulkGet(num(bid))),
+        ("POST", ["api", "ai-stats", "bulk", bid, "cancel"]) => Some(Route::BulkCancel(num(bid)?)),
+        ("POST", ["api", "ai-stats", "bulk", bid, "continue"]) => Some(Route::BulkContinue(num(bid)?)),
         _ => None,
     }
 }
@@ -120,6 +130,19 @@ fn blocking(cfg: &Config, route: Route, method: &Method, uri: &Uri, headers: &He
             }
         }
         Route::Answer(rid, skip) => answer(cfg, &db, wid, actor.user_id, rid, &input, skip),
+        Route::BulkStart => {
+            let lang = crate::i18n::chosen_language(headers).unwrap_or("").to_string();
+            match bulk::start(cfg, &db, wid, actor.user_id, &input, &lang) {
+                Ok(bid) => body_of(StatusCode::OK, &json!({"ok": true, "bulk_id": bid})),
+                Err((code, msg)) => detail(StatusCode::from_u16(code).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR), &msg),
+            }
+        }
+        Route::BulkGet(bid) => match bulk::view(&db, wid, bid) {
+            Some(v) => body_of(StatusCode::OK, &v),
+            None => detail(StatusCode::NOT_FOUND, "No bulk run in this world"),
+        },
+        Route::BulkCancel(bid) => body_of(StatusCode::OK, &json!({"ok": bulk::cancel(&db, wid, bid)})),
+        Route::BulkContinue(bid) => body_of(StatusCode::OK, &json!({"ok": bulk::resume(cfg, &db, wid, bid)})),
     }
 }
 
