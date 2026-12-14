@@ -98,3 +98,32 @@ test('the action bar is unchanged in size on a desktop (no forced 44 px)', { ski
   await clean(page, 'desktop bar');
   await page.context().close();
 });
+
+for (const look of [PHONE_DARK, PHONE_LIGHT]) {
+  test('the variant tick boxes have a 44 x 44 hit area and the tabs still work by keyboard, ' + look.name, { skip: pre.skip }, async () => {
+    const page = await variants(look, 'Layout ticks ' + look.name);
+    const boxes = await page.evaluate(() => [...document.querySelectorAll('.wb-vpicks label')].map((l) => {
+      const r = l.getBoundingClientRect(), c = l.querySelector('input').getBoundingClientRect();
+      return { t: l.textContent.trim(), w: r.width, h: r.height, inside: c.left >= r.left && c.right <= r.right && c.top >= r.top && c.bottom <= r.bottom, right: r.right, vw: document.documentElement.clientWidth };
+    }));
+    assert.equal(boxes.length, 3);
+    for (const b of boxes) {
+      assert.ok(b.w >= 43.5 && b.h >= 43.5, b.t + ' hit area is ' + b.w + ' x ' + b.h);
+      assert.ok(b.inside && b.right <= b.vw, b.t + ' box is not inside its hit area / the screen');
+    }
+    // a tap at the edge of the hit area (not on the box itself) toggles it
+    await page.locator('.wb-vpicks label').nth(1).tap({ position: { x: 40, y: 22 } });
+    assert.equal(await page.locator('.wb-vpicks input').nth(1).isChecked(), true, 'a tap on the padding ticks the box');
+    // tabs: arrow / Home / End keep working
+    await page.locator('.wb-vtab').first().focus();
+    await page.keyboard.press('ArrowRight');
+    assert.equal(await page.locator('.wb-vtab[aria-selected=true]').innerText(), 'B · Sneaky');
+    await page.keyboard.press('End');
+    assert.equal(await page.locator('.wb-vtab[aria-selected=true]').innerText(), 'C · Loud');
+    await page.keyboard.press('Home');
+    assert.equal(await page.locator('.wb-vtab[aria-selected=true]').innerText(), 'A · Steady');
+    await clean(page, look.name + ' ticks');
+    await W.shot(page, 'layout-ticks-' + look.name);
+    await page.context().close();
+  });
+}

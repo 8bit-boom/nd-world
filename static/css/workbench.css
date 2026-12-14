@@ -207,7 +207,8 @@ a.wb-cite[href]:hover{background:var(--bg3)}
 @media (pointer:coarse){
 .wb-ask-opt{min-height:44px}
 .wb-vtab,.wb-msg-actions button,.wb-ask-jump{min-height:44px}
-.wb-vpicks label{min-height:44px;display:inline-flex;align-items:center;gap:.25rem}
+.wb-vpicks label{min-height:44px;min-width:44px;box-sizing:border-box;padding:0 .6rem;display:inline-flex;align-items:center;justify-content:center;gap:.25rem;cursor:pointer}
+.wb-vpicks label{min-height:44px;min-width:44px;box-sizing:border-box;padding:0 .6rem;display:inline-flex;align-items:center;justify-content:center;gap:.25rem;cursor:pointer}
 .nd-stats-tab,.nd-stats-actions button,.nd-bulk-open,.nd-bulk-row{min-height:44px}
 .nd-bulk-pick{width:24px;height:24px}
 }
