@@ -56,6 +56,7 @@ enum Route {
     RunPlaybook(i64, String),
     ListJobs(i64),
     CancelJob(i64, i64),
+    AnswerJob(i64, i64, bool),
     RestartJob(i64, i64),
     ListMedia(i64),
     ListChats(i64),
@@ -146,6 +147,8 @@ fn parse_route(method: &Method, path: &str) -> Option<Route> {
         }
         ("GET", [pid, "jobs"]) => Some(Route::ListJobs(num(pid)?)),
         ("POST", [pid, "jobs", jid, "cancel"]) => Some(Route::CancelJob(num(pid)?, num(jid)?)),
+        ("POST", [pid, "jobs", jid, "answer"]) => Some(Route::AnswerJob(num(pid)?, num(jid)?, false)),
+        ("POST", [pid, "jobs", jid, "skip"]) => Some(Route::AnswerJob(num(pid)?, num(jid)?, true)),
         ("POST", [pid, "jobs", jid, "restart"]) => Some(Route::RestartJob(num(pid)?, num(jid)?)),
         ("GET", [pid, "chats"]) => Some(Route::ListChats(num(pid)?)),
         ("GET", [pid, "chats", cid]) => Some(Route::GetChat(num(pid)?, num(cid)?)),
@@ -596,6 +599,21 @@ pub(crate) fn model_levels(b: &crate::ai::Backend, model: &str) -> Vec<String> {
 }
 
 impl Think {
+    /// Saved on a job that stopped to ask the GM, so the job that carries on thinks exactly as it did.
+    pub(crate) fn to_value(&self) -> Value {
+        json!({"on": self.on, "effort": self.effort, "preserve": self.preserve, "sampling": self.sampling, "tier": self.tier})
+    }
+
+    pub(crate) fn from_value(v: &Value) -> Think {
+        let tier = match v.get("tier").and_then(Value::as_str).unwrap_or("off") {
+            "low" => "low",
+            "medium" => "medium",
+            "high" => "high",
+            _ => "off",
+        };
+        Think { on: v.get("on").and_then(Value::as_bool).unwrap_or(false), effort: v.get("effort").and_then(Value::as_str).unwrap_or("").to_string(), preserve: v.get("preserve").and_then(Value::as_bool).unwrap_or(false), sampling: v.get("sampling").cloned().and_then(|x| x.as_object().cloned()).unwrap_or_default(), tier }
+    }
+
     /// A level of `levels` (any case); `None` when the model has no such level.
     pub(crate) fn level(s: &str, levels: &[String]) -> Option<Think> {
         let l = crate::ai::clean_effort(s);
@@ -633,8 +651,7 @@ impl Think {
     /// The tier that decides how much extra work is done: off / low / medium / high.
     pub(crate) fn name(&self) -> &str {
         self.tier
-    }
-    /// The level as the model knows it, for display.
+    }    /// The level as the model knows it, for display.
     pub(crate) fn label(&self) -> &str {
         if self.on { &self.effort } else { "off" }
     }
@@ -3156,7 +3173,35 @@ fn blocking(
             }
             reply(StatusCode::OK, &list_jobs(&db, wid, pid))
         }
+        Route::AnswerJob(pid, jid, skip) => {
+            let Some((ask_id, status)) = db.query_row("SELECT COALESCE(json_extract(result_json,'$.ask_id'),0), status FROM ai_project_jobs WHERE id=?1 AND project_id=?2 AND world_id=?3", params![jid, pid, wid], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?))).ok() else {
+                return detail(StatusCode::NOT_FOUND, "No such job in this project");
+            };
+            if status != "waiting" || ask_id <= 0 {
+                return detail(StatusCode::CONFLICT, "This job is not waiting for an answer");
+            }
+            let Some(ask) = ask::saved(&db, ask_id).and_then(|v| ask::Ask::from_value(&v)) else {
+                return detail(StatusCode::CONFLICT, "The questions are gone");
+            };
+            let (text, row) = if skip {
+                (ask::skip_text().to_string(), "skipped")
+            } else {
+                match ask::validate_answers(&ask, &Value::Object(input.clone())).map(|a| ask::answer_text(&ask, &a)) {
+                    Ok(t) => (t, "answered"),
+                    Err(e) => return detail(StatusCode::UNPROCESSABLE_ENTITY, &e),
+                }
+            };
+            let claimed = db.execute("UPDATE ai_asks SET status=?1, answers_json=?2, answered_by=?3, answered_at=?4 WHERE id=?5 AND status='waiting'", params![row, input.get("answers").map(|a| a.to_string()).unwrap_or_default(), actor.user_id, now_secs(), ask_id]).unwrap_or(0);
+            if claimed == 0 {
+                return detail(StatusCode::CONFLICT, "Those questions were already answered");
+            }
+            if !agent::resume_agent(cfg, &db, wid, pid, jid, text) {
+                return detail(StatusCode::CONFLICT, "The job could not be continued");
+            }
+            reply(StatusCode::OK, &json!({"ok": true, "job_id": jid}))
+        }
         Route::CancelJob(pid, jid) => {
+            let _ = db.execute("UPDATE ai_asks SET status='cancelled' WHERE job_id=?1 AND status='waiting'", params![jid]);
             if let Ok(result_text) = db.query_row(
                 "SELECT result_json FROM ai_project_jobs WHERE id=?1 AND project_id=?2 AND world_id=?3",
                 params![jid,pid,wid],

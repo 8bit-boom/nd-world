@@ -70,8 +70,34 @@ pub(super) fn start_agent(cfg: &Config, db: &Connection, wid: i64, pid: i64, goa
     let max_steps = max_steps.clamp(1, MAX_STEPS);
     let jid = insert_job(db, wid, pid, "agent", &json!([{"step":"goal","detail":clean(goal,300)}]), &json!({"goal":clean(goal,500),"done":0,"total":max_steps,"think":think.label(),"log":[]}))?;
     let (cfg, goal) = (cfg.clone(), goal.to_string());
-    tokio::runtime::Handle::try_current().ok()?.spawn(async move { run_agent(cfg, wid, pid, jid, goal, max_steps, lang, think).await });
+    tokio::runtime::Handle::try_current().ok()?.spawn(async move { run_agent(cfg, wid, pid, jid, goal, max_steps, lang, think, None).await });
     Some(jid)
+}
+
+/// Continuing a job that stopped to ask: its state comes back from the job row, the GM's answer (or the skip
+/// line) is pushed as the next observation, and the loop carries on at the step after the ask.
+pub(super) fn resume_agent(cfg: &Config, db: &Connection, wid: i64, pid: i64, jid: i64, answer: String) -> bool {
+    let Some((status, blob)) = db.query_row("SELECT status, result_json FROM ai_project_jobs WHERE id=?1 AND world_id=?2 AND project_id=?3", params![jid, wid, pid], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))).ok() else {
+        return false;
+    };
+    if status != "waiting" {
+        return false;
+    }
+    let saved = serde_json::from_str::<Value>(&blob).unwrap_or(json!({}));
+    let mut state: AgentState = saved.get("state").cloned().and_then(|v| serde_json::from_value(v).ok()).unwrap_or_default();
+    state.messages.push(json!({"role": "user", "content": format!("Observation (the GM answered):\n{answer}")}));
+    let goal = clean(saved["goal"].as_str().unwrap_or(""), 500);
+    let lang = saved["lang"].as_str().unwrap_or("").to_string();
+    let max_steps = saved["total"].as_i64().unwrap_or(6).clamp(1, MAX_STEPS as i64);
+    let think = super::Think::from_value(&saved.get("think_state").cloned().unwrap_or(json!({})));
+    let _ = db.execute("UPDATE ai_project_jobs SET status='running', updated_at=?1 WHERE id=?2", params![now_secs(), jid]);
+    let Some(handle) = tokio::runtime::Handle::try_current().ok() else {
+        let _ = db.execute("UPDATE ai_project_jobs SET status='running', updated_at=?1 WHERE id=?2", params![now_secs(), jid]);
+        return true;
+    };
+    let (cfg, wid, pid) = (cfg.clone(), wid, pid);
+    handle.spawn(async move { run_agent(cfg, wid, pid, jid, goal, max_steps, lang, think, Some(state)).await });
+    true
 }
 
 fn agent_system(max_steps: i64) -> String {
@@ -88,11 +114,51 @@ fn agent_system(max_steps: i64) -> String {
 }
 
 /// `reasoning` comes first: a model that does not think on its own writes its working there before it picks the action.
-fn agent_schema() -> Value {
+/// `ask` is offered only while the project allows questions and the job has rounds left (plan D3, AQ-09).
+fn agent_schema(allow_ask: bool) -> Value {
     let mut names: Vec<&str> = READ_TOOLS.to_vec();
     names.extend(super::tools::WORK_TOOLS);
     names.extend(["stage", "finish"]);
+    if allow_ask {
+        names.push("ask");
+    }
     json!({"type":"object","properties":{"reasoning":{"type":"string"},"action":{"type":"string","enum":names},"args":{"type":"object"},"note":{"type":"string"}},"required":["action"]})
+}
+
+/// What the loop needs to carry on where it stopped, saved on the job (`result_json.state`) so closing the
+/// page, or restarting the server, loses nothing.
+#[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize)]
+pub(crate) struct AgentState {
+    pub messages: Vec<Value>,
+    pub log: Vec<Value>,
+    pub staged: Vec<i64>,
+    pub applied: Vec<i64>,
+    pub made: Vec<Value>,
+    pub cites: Vec<Value>,
+    pub seen: Vec<String>,
+    pub source_labels: Vec<String>,
+    pub step: i64,
+    pub asks: i64,
+}
+
+const STATE_MESSAGE_CHARS: usize = 4000;
+const STATE_TOTAL_CHARS: usize = 200_000;
+
+impl AgentState {
+    /// Capped on the way in: a long observation is shortened, and the oldest messages go first when the whole
+    /// state would not fit a job row.
+    fn to_value(&self) -> Value {
+        let mut s = self.clone();
+        for m in s.messages.iter_mut() {
+            if let Some(t) = m.get("content").and_then(Value::as_str) {
+                m["content"] = json!(clean(t, STATE_MESSAGE_CHARS));
+            }
+        }
+        while serde_json::to_string(&s).map(|j| j.len()).unwrap_or(0) > STATE_TOTAL_CHARS && s.messages.len() > 2 {
+            s.messages.remove(0);
+        }
+        serde_json::to_value(&s).unwrap_or(json!({}))
+    }
 }
 
 /// Citation labels shared by a whole run: `[S1]` for a project source, `[E12]` for an entity, the same label every time the same thing is seen again.
@@ -137,22 +203,27 @@ fn relabel_sources(result: &mut Value, source_labels: &mut Vec<String>, labels: 
     }
 }
 
-async fn run_agent(cfg: Config, wid: i64, pid: i64, jid: i64, goal: String, max_steps: i64, lang: String, think: super::Think) {
-    let mut log: Vec<Value> = Vec::new();
-    let mut staged: Vec<i64> = Vec::new();
-    let mut made: Vec<Value> = Vec::new();
+async fn run_agent(cfg: Config, wid: i64, pid: i64, jid: i64, goal: String, max_steps: i64, lang: String, think: super::Think, resume: Option<AgentState>) {
+    let mut log: Vec<Value> = resume.as_ref().map(|s| s.log.clone()).unwrap_or_default();
+    let mut staged: Vec<i64> = resume.as_ref().map(|s| s.staged.clone()).unwrap_or_default();
+    let mut made: Vec<Value> = resume.as_ref().map(|s| s.made.clone()).unwrap_or_default();
     let mut labels = Labels::default();
-    let mut source_labels: Vec<String> = Vec::new();
+    if let Some(s) = resume.as_ref() {
+        labels.cites = s.cites.clone();
+        labels.seen = s.seen.iter().cloned().collect();
+    }
+    let mut source_labels: Vec<String> = resume.as_ref().map(|s| s.source_labels.clone()).unwrap_or_default();
     let mut answer = String::new();
     let mut failure = String::new();
+    let mut asks = resume.as_ref().map(|s| s.asks).unwrap_or(0);
 
     let setup = {
         let Some(db) = writes::open(&cfg) else { return };
         let b = crate::ai::backend(&db);
         let notes: String = db.query_row("SELECT COALESCE(notes,'') FROM ai_projects WHERE id=?1 AND world_id=?2", params![pid, wid], |r| r.get(0)).unwrap_or_default();
-        (b, notes)
+        (b, notes, super::settings::project_ask(&db, wid, pid))
     };
-    let (Some(backend), notes) = setup else {
+    let (Some(backend), notes, ask_cfg) = setup else {
         if let Some(db) = writes::open(&cfg) {
             job_finish(&db, jid, "failed", &json!({"ok":false,"log":[]}), "The AI backend is not configured (Settings > System)");
         }
@@ -160,15 +231,22 @@ async fn run_agent(cfg: Config, wid: i64, pid: i64, jid: i64, goal: String, max_
     };
     let (model, _) = crate::ai::resolve_model(&backend, "").await;
     let auto_apply = match writes::open(&cfg) { Some(db) => write_policy(&db, wid, pid) == "auto_apply", None => false };
-    let mut applied: Vec<i64> = Vec::new();
-    let system = format!("{}{}{}{lang}", agent_system(max_steps),
+    let mut applied: Vec<i64> = resume.as_ref().map(|s| s.applied.clone()).unwrap_or_default();
+    let allow_ask = ask_cfg.mode != "never" && asks < ask_cfg.max_asks;
+    let system = format!("{}{}{}{}{lang}", agent_system(max_steps),
         if think.name() != "low" { "" } else { " Method: in `reasoning`, first work through the step: what you know so far from the observations, what is still missing, and why this action is the right next one; check anything you are about to stage or claim against what you have actually read." },
-        if auto_apply { " IMPORTANT: this project auto-applies: every draft you stage is written into the world at once (the GM can undo it afterwards), so stage only what the goal asks for, once, and correctly." } else { "" });
-    let mut messages: Vec<Value> = vec![json!({"role":"user","content":format!("Goal: {goal}\n\nProject notes: {}", if notes.trim().is_empty() { "(none)".to_string() } else { clean(&notes, 2000) })})];
-    let schema = agent_schema();
+        if auto_apply { " IMPORTANT: this project auto-applies: every draft you stage is written into the world at once (the GM can undo it afterwards), so stage only what the goal asks for, once, and correctly." } else { "" },
+        // the agent can pause and ask, but only for a choice that truly belongs to the GM
+        if allow_ask { " You may also stop and ASK the GM: {\"action\":\"ask\",\"args\":{\"preface\":\"one line\",\"questions\":[{\"id\":\"tier\",\"question\":\"…\",\"options\":[{\"label\":\"…\",\"description\":\"…\"}]}]}} — 2 to 4 options each, at most 4 questions. Use it only for a choice only the GM can make (which tier, which tone, which of two things the world leaves open), never for permission, never twice for the same thing, and never when the evidence already answers it." } else { "" });
+    let mut messages: Vec<Value> = match resume.as_ref() {
+        Some(s) if !s.messages.is_empty() => s.messages.clone(),
+        _ => vec![json!({"role":"user","content":format!("Goal: {goal}\n\nProject notes: {}", if notes.trim().is_empty() { "(none)".to_string() } else { clean(&notes, 2000) })})],
+    };
+    let schema = agent_schema(ask_cfg.mode != "never" && asks < ask_cfg.max_asks);
 
-    let mut steps_done = 0;
-    for step in 1..=max_steps {
+    let start_step = resume.as_ref().map(|s| s.step).unwrap_or(0);
+    let mut steps_done = start_step;
+    for step in (start_step + 1)..=max_steps {
         {
             let Some(db) = writes::open(&cfg) else { return };
             if job_status(&db, jid) != "running" {
@@ -260,13 +338,41 @@ async fn run_agent(cfg: Config, wid: i64, pid: i64, jid: i64, goal: String, max_
             }
             log.push(entry);
             observation = clean(&nd_render::py_dumps_compact(&result), OBSERVATION_CHARS);
+        } else if action == "ask" {
+            // the agent stops and asks the GM, exactly like a chat turn: the job waits, its state is saved on
+            // the job row, and answering resumes the same loop at the next step
+            let raw = args.get("ask").cloned().filter(|v| v.is_object()).unwrap_or(args.clone());
+            match super::ask::normalize(&raw) {
+                Err(e) => {
+                    log.push(json!({"step":step,"action":"ask","summary":format!("Not a valid question set: {}", clean(&e, 120))}));
+                    observation = format!("That ask was not valid: {e}. Ask with {{\"questions\":[{{\"id\":\"…\",\"question\":\"…\",\"options\":[{{\"label\":\"…\"}}]}}]}} (2 to 4 options each, at most 4 questions), or decide yourself and state the assumption.");
+                }
+                Ok(a) => {
+                    let earlier: Vec<super::ask::Ask> = writes::open(&cfg).map(|db| db.prepare("SELECT questions_json FROM ai_asks WHERE job_id=?1 AND status IN ('answered','skipped')").and_then(|mut s| s.query_map(params![jid], |r| r.get::<_, String>(0)).map(|it| it.flatten().filter_map(|j| serde_json::from_str::<Value>(&j).ok()).filter_map(|v| super::ask::Ask::from_value(&v)).collect::<Vec<_>>())).unwrap_or_default()).unwrap_or_default();
+                    let (kept, dropped) = super::ask::dedupe(a, &earlier);
+                    if kept.questions.is_empty() {
+                        log.push(json!({"step":step,"action":"ask","summary":"Already asked".to_string()}));
+                        observation = format!("You already asked that ({dropped} duplicate question(s)). Decide yourself, state the assumption, and carry on.");
+                    } else {
+                        let Some(db) = writes::open(&cfg) else { return };
+                        let now = now_secs();
+                        let _ = db.execute("INSERT INTO ai_asks (world_id, origin, project_id, job_id, round, status, preface, questions_json, created_at) VALUES (?1,'job',?2,?3,?4,'waiting',?5,?6,?7)", params![wid, pid, jid, asks + 1, args.get("preface").and_then(Value::as_str).unwrap_or(""), kept.to_value().to_string(), now]);
+                        let aid = db.last_insert_rowid();
+                        let state = AgentState { messages: messages.clone(), log: log.clone(), staged: staged.clone(), applied: applied.clone(), made: made.clone(), cites: labels.cites.clone(), seen: labels.seen.iter().cloned().collect(), source_labels: source_labels.clone(), step, asks: asks + 1 };
+                        let result = json!({"goal":clean(&goal,500),"done":step,"total":max_steps,"think":think.label(),"think_state":think.to_value(),"lang":lang.clone(),"staged":staged,"applied":applied,"files":made,"log":log,"ask_id":aid,"state":state.to_value()});
+                        let _ = db.execute("UPDATE ai_project_jobs SET status='waiting', result_json=?1 WHERE id=?2 AND status='running'", params![result.to_string(), jid]);
+                        return;
+                    }
+                }
+            }
         } else {
             log.push(json!({"step":step,"action":"refused","summary":format!("Unknown action \"{}\"", clean(&action,60))}));
             observation = format!("\"{}\" is not a tool. Use one of: {}, {}, stage, finish.", clean(&action, 60), READ_TOOLS.join(", "), super::tools::WORK_TOOLS.join(", "));
         }
         messages.push(json!({"role":"user","content":format!("Observation (step {step} of {max_steps}):\n{observation}")}));
         if let Some(db) = writes::open(&cfg) {
-            job_progress(&db, jid, &json!({"goal":clean(&goal,500),"done":step,"total":max_steps,"think":think.label(),"staged":staged,"applied":applied,"files":made,"log":log}));
+            let state = AgentState { messages: messages.clone(), log: log.clone(), staged: staged.clone(), applied: applied.clone(), made: made.clone(), cites: labels.cites.clone(), seen: labels.seen.iter().cloned().collect(), source_labels: source_labels.clone(), step, asks };
+            job_progress(&db, jid, &json!({"goal":clean(&goal,500),"done":step,"total":max_steps,"think":think.label(),"staged":staged,"applied":applied,"files":made,"log":log,"state":state.to_value()}));
         }
     }
 
