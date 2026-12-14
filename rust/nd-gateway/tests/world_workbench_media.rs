@@ -1,5 +1,6 @@
 //! World Workbench: reading the media of entities (portrait, kept pictures, pictures in the text and notes, audio, video): the cache, the vision call,
 //! the transcription, the corpus, the read tool, and what a player never sees. Mock Studio only; temp databases.
+mod common;
 use axum::body::{to_bytes, Body};
 use axum::http::{header, Request, StatusCode};
 use serde_json::{json, Value};
@@ -19,8 +20,6 @@ const DESCRIPTION: &str = "A red door carved with the words OPEN AT DAWN, a lant
 
 /// A gateway on a temp DB with one project (id 11) and a mock Studio: `vision` is what /api/inference/status reports as is_vision.
 async fn rig(name: &str, vision: Option<bool>, description: &'static str) -> Rig {
-    let dir = tempfile::tempdir().unwrap();
-    let repo = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let seen: Arc<Mutex<Vec<(String, Value)>>> = Arc::new(Mutex::new(vec![]));
     let s2 = seen.clone();
     let mock = axum::Router::new().fallback(axum::routing::any(move |req: axum::extract::Request| {
@@ -50,16 +49,7 @@ async fn rig(name: &str, vision: Option<bool>, description: &'static str) -> Rig
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let port = listener.local_addr().unwrap().port();
     tokio::spawn(async move { axum::serve(listener, mock).await.unwrap() });
-    std::env::set_var("ND_PYTHON_FREE", "1");
-    std::env::set_var("GM_EMAIL", "gm@example.test");
-    std::env::set_var("GM_PASSWORD", "isolated-test-password");
-    let cfg = nd_gateway::Config {
-        listen: "127.0.0.1:8000".into(), static_dir: repo.join("static"), templates_dir: repo.join("assets/templates"), accel_root: dir.path().to_path_buf(),
-        db_path: dir.path().join(format!("{name}.db")), accel_token: String::new(), trust_proxy: false,
-        rust_routes: ["login", "pages", "writes", "ai", "auth"].iter().map(|s| s.to_string()).collect(), secret_key: Some("k".into()),
-    };
-    nd_render::set_paths(repo.join("static"), dir.path().join("uploads"));
-    nd_gateway::startup::init_db(&cfg);
+    let common::TestApp { app, cfg, dir, gm } = common::start_with(&format!("{name}.db"), &["login", "pages", "writes", "ai", "auth"], "k").await;
     std::fs::create_dir_all(dir.path().join("uploads")).unwrap();
     let db = rusqlite::Connection::open(&cfg.db_path).unwrap();
     db.execute("INSERT INTO ai_projects (id, world_id, name, notes, created_at, updated_at) VALUES (11, 1, 'P', '', '2026-12-02 10:00:00', '2026-12-02 10:00:00')", []).unwrap();
@@ -68,10 +58,6 @@ async fn rig(name: &str, vision: Option<bool>, description: &'static str) -> Rig
         db.execute("INSERT INTO app_settings (llm_url, llm_api_key, llm_model) VALUES (?1, 'k', 'test-model')", [&url]).unwrap();
     }
     drop(db);
-    let app = nd_gateway::router(Arc::new(cfg.clone()));
-    let login = Request::builder().method("POST").uri("/api/login").header(header::CONTENT_TYPE, "application/json")
-        .body(Body::from(r#"{"email":"gm@example.test","password":"isolated-test-password"}"#)).unwrap();
-    let gm = app.clone().oneshot(login).await.unwrap().headers().get(header::SET_COOKIE).unwrap().to_str().unwrap().split(';').next().unwrap().to_string();
     Rig { app, gm, cfg, dir, seen }
 }
 

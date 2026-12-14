@@ -1,4 +1,5 @@
 //! Applying a staged World Workbench change makes a normal row: real dates (so the page opens), a known kind, and for a random table its slug.
+mod common;
 use axum::body::{to_bytes, Body};
 use axum::http::{header, Request, StatusCode};
 use serde_json::{json, Value};
@@ -14,25 +15,10 @@ async fn call(app: &axum::Router, method: &str, path: &str, cookie: &str, body: 
 
 #[tokio::test]
 async fn applied_changes_make_normal_rows() {
-    let dir = tempfile::tempdir().unwrap();
-    let repo = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-    std::env::set_var("ND_PYTHON_FREE", "1");
-    std::env::set_var("GM_EMAIL", "gm@example.test");
-    std::env::set_var("GM_PASSWORD", "isolated-test-password");
-    let cfg = nd_gateway::Config {
-        listen: "127.0.0.1:8000".into(), static_dir: repo.join("static"), templates_dir: repo.join("assets/templates"), accel_root: dir.path().to_path_buf(),
-        db_path: dir.path().join("wba.db"), accel_token: String::new(), trust_proxy: false,
-        rust_routes: ["login", "pages", "writes", "ai", "auth"].iter().map(|s| s.to_string()).collect(), secret_key: Some("k".into()),
-    };
-    nd_render::set_paths(repo.join("static"), dir.path().join("uploads"));
-    nd_gateway::startup::init_db(&cfg);
+    let common::TestApp { app, cfg, dir: _dir, gm } = common::start_with("wba.db", &["login", "pages", "writes", "ai", "auth"], "k").await;
     let db = rusqlite::Connection::open(&cfg.db_path).unwrap();
     db.execute("INSERT INTO ai_projects (id, world_id, name, notes, created_at, updated_at) VALUES (11, 1, 'P', '', '2026-12-02 10:00:00', '2026-12-02 10:00:00')", []).unwrap();
     drop(db);
-    let app = nd_gateway::router(std::sync::Arc::new(cfg.clone()));
-    let login = Request::builder().method("POST").uri("/api/login").header(header::CONTENT_TYPE, "application/json")
-        .body(Body::from(r#"{"email":"gm@example.test","password":"isolated-test-password"}"#)).unwrap();
-    let gm = app.clone().oneshot(login).await.unwrap().headers().get(header::SET_COOKIE).unwrap().to_str().unwrap().split(';').next().unwrap().to_string();
 
     let stage = |op: &'static str, kind: &'static str, payload: Value| {
         let (app, gm) = (app.clone(), gm.clone());
@@ -80,25 +66,10 @@ async fn applied_changes_make_normal_rows() {
 
 #[tokio::test]
 async fn evidence_quotes_the_body_where_it_matches() {
-    let dir = tempfile::tempdir().unwrap();
-    let repo = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-    std::env::set_var("ND_PYTHON_FREE", "1");
-    std::env::set_var("GM_EMAIL", "gm@example.test");
-    std::env::set_var("GM_PASSWORD", "isolated-test-password");
-    let cfg = nd_gateway::Config {
-        listen: "127.0.0.1:8000".into(), static_dir: repo.join("static"), templates_dir: repo.join("assets/templates"), accel_root: dir.path().to_path_buf(),
-        db_path: dir.path().join("wbe.db"), accel_token: String::new(), trust_proxy: false,
-        rust_routes: ["login", "pages", "writes", "ai", "auth"].iter().map(|s| s.to_string()).collect(), secret_key: Some("k".into()),
-    };
-    nd_render::set_paths(repo.join("static"), dir.path().join("uploads"));
-    nd_gateway::startup::init_db(&cfg);
+    let common::TestApp { app, cfg, dir: _dir, gm } = common::start_with("wbe.db", &["login", "pages", "writes", "ai", "auth"], "k").await;
     let db = rusqlite::Connection::open(&cfg.db_path).unwrap();
     db.execute("INSERT INTO ai_projects (id, world_id, name, notes, created_at, updated_at) VALUES (11, 1, 'P', '', '2026-12-02 10:00:00', '2026-12-02 10:00:00')", []).unwrap();
     drop(db);
-    let app = nd_gateway::router(std::sync::Arc::new(cfg.clone()));
-    let login = Request::builder().method("POST").uri("/api/login").header(header::CONTENT_TYPE, "application/json")
-        .body(Body::from(r#"{"email":"gm@example.test","password":"isolated-test-password"}"#)).unwrap();
-    let gm = app.clone().oneshot(login).await.unwrap().headers().get(header::SET_COOKIE).unwrap().to_str().unwrap().split(';').next().unwrap().to_string();
 
     let db = rusqlite::Connection::open(&cfg.db_path).unwrap();
     let body = format!("{} The silver unicorn drinks only at the cold spring. {}", "Dust and old stone. ".repeat(200), "Nothing more to say. ".repeat(50));
@@ -128,25 +99,10 @@ async fn evidence_quotes_the_body_where_it_matches() {
 /// The continuity audit does not cry wolf at the hiding blocks the app is built on; it reports the ones that would leak.
 #[tokio::test]
 async fn the_audit_flags_unclosed_hiding_blocks_only() {
-    let dir = tempfile::tempdir().unwrap();
-    let repo = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-    std::env::set_var("ND_PYTHON_FREE", "1");
-    std::env::set_var("GM_EMAIL", "gm@example.test");
-    std::env::set_var("GM_PASSWORD", "isolated-test-password");
-    let cfg = nd_gateway::Config {
-        listen: "127.0.0.1:8000".into(), static_dir: repo.join("static"), templates_dir: repo.join("assets/templates"), accel_root: dir.path().to_path_buf(),
-        db_path: dir.path().join("wau.db"), accel_token: String::new(), trust_proxy: false,
-        rust_routes: ["login", "pages", "writes", "ai", "auth"].iter().map(|s| s.to_string()).collect(), secret_key: Some("k".into()),
-    };
-    nd_render::set_paths(repo.join("static"), dir.path().join("uploads"));
-    nd_gateway::startup::init_db(&cfg);
+    let common::TestApp { app, cfg, dir: _dir, gm } = common::start_with("wau.db", &["login", "pages", "writes", "ai", "auth"], "k").await;
     let db = rusqlite::Connection::open(&cfg.db_path).unwrap();
     db.execute("INSERT INTO ai_projects (id, world_id, name, notes, created_at, updated_at) VALUES (11, 1, 'P', '', '2026-12-02 10:00:00', '2026-12-02 10:00:00')", []).unwrap();
     drop(db);
-    let app = nd_gateway::router(std::sync::Arc::new(cfg.clone()));
-    let login = Request::builder().method("POST").uri("/api/login").header(header::CONTENT_TYPE, "application/json")
-        .body(Body::from(r#"{"email":"gm@example.test","password":"isolated-test-password"}"#)).unwrap();
-    let gm = app.clone().oneshot(login).await.unwrap().headers().get(header::SET_COOKIE).unwrap().to_str().unwrap().split(';').next().unwrap().to_string();
 
     let db = rusqlite::Connection::open(&cfg.db_path).unwrap();
     for (id, name, body) in [(901, "Fine Page", "Public text. [gmonly]the secret[/gmonly] more public."), (902, "Leaky Page", "Public text. [gmonly]the secret that never ends"),

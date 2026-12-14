@@ -41,27 +41,7 @@ async fn call(
 
 #[tokio::test]
 async fn the_gm_manages_project_evidence() {
-    let dir = tempfile::tempdir().unwrap();
-    let repo = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-    std::env::set_var("ND_PYTHON_FREE", "1");
-    std::env::set_var("GM_EMAIL", "gm@example.test");
-    std::env::set_var("GM_PASSWORD", "isolated-test-password");
-    let cfg = nd_gateway::Config {
-        listen: "127.0.0.1:8000".into(),
-        static_dir: repo.join("static"),
-        templates_dir: repo.join("assets/templates"),
-        accel_root: dir.path().to_path_buf(),
-        db_path: dir.path().join("workbench.db"),
-        accel_token: String::new(),
-        trust_proxy: false,
-        rust_routes: ["login", "pages", "writes", "ai", "auth"]
-            .iter()
-            .map(|s| s.to_string())
-            .collect(),
-        secret_key: Some("isolated-workbench-key".into()),
-    };
-    nd_render::set_paths(repo.join("static"), dir.path().join("uploads"));
-    nd_gateway::startup::init_db(&cfg);
+    let common::TestApp { app, cfg, dir, gm } = common::start_with("workbench.db", &["login", "pages", "writes", "ai", "auth"], "isolated-workbench-key").await;
     let db = rusqlite::Connection::open(&cfg.db_path).unwrap();
     db.execute("INSERT INTO users (id, email, password_hash, display_name, is_gm, session_version, totp_enabled) VALUES (50, 'p@example.test', 'x', 'Pia', 0, 0, 0)", []).unwrap();
     db.execute(
@@ -73,29 +53,6 @@ async fn the_gm_manages_project_evidence() {
     db.execute("INSERT INTO entities (id, world_id, kind, name, summary, visible_to_players, created_at, updated_at) VALUES (701, 1, 'location', 'Ironhold Vault', 'A dwarven bank', 1, '2026-12-02 10:00:00', '2026-12-02 10:00:00')", []).unwrap();
     drop(db);
 
-    let app = nd_gateway::router(std::sync::Arc::new(cfg.clone()));
-    let login = Request::builder()
-        .method("POST")
-        .uri("/api/login")
-        .header(header::CONTENT_TYPE, "application/json")
-        .body(Body::from(
-            r#"{"email":"gm@example.test","password":"isolated-test-password"}"#,
-        ))
-        .unwrap();
-    let gm = app
-        .clone()
-        .oneshot(login)
-        .await
-        .unwrap()
-        .headers()
-        .get(header::SET_COOKIE)
-        .unwrap()
-        .to_str()
-        .unwrap()
-        .split(';')
-        .next()
-        .unwrap()
-        .to_string();
     let now = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .unwrap()
@@ -432,24 +389,6 @@ async fn the_gm_manages_project_evidence() {
     assert_eq!(status, StatusCode::OK, "{schedule}");
     assert_eq!(schedule["enabled"], true);
 
-    let cfg = nd_gateway::Config {
-        listen: "127.0.0.1:8000".into(),
-        static_dir: std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../..")
-            .join("static"),
-        templates_dir: std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../..")
-            .join("assets/templates"),
-        accel_root: dir.path().to_path_buf(),
-        db_path: dir.path().join("workbench.db"),
-        accel_token: String::new(),
-        trust_proxy: false,
-        rust_routes: ["login", "pages", "writes", "ai", "auth"]
-            .iter()
-            .map(|s| s.to_string())
-            .collect(),
-        secret_key: Some("isolated-workbench-key".into()),
-    };
     let db = rusqlite::Connection::open(dir.path().join("workbench.db")).unwrap();
     db.execute(
         "UPDATE ai_project_schedules SET next_run_at=?1 WHERE project_id=11",
