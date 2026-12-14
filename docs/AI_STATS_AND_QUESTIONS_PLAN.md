@@ -486,7 +486,7 @@ sent as `variants`. Phone: the tab strip scrolls inside the bubble (no page-wide
 `cancel_ends_a_waiting_agent`; `asks_off_removes_the_action_from_the_schema` (the sent `response_format` enum lacks "ask"); `a_player_cannot_answer_a_job` (403).
 **Verify:** `cd rust && cargo test -p nd-gateway --test workbench_agent_ask && cargo test -p nd-gateway --test world_workbench_agent && cargo test -p nd-gateway --test workbench_job_sweep`
 **Risks/Rollback:** the refactor of `run_agent`. Keep `world_workbench_agent` green or revert.
-**Depends on:** AQ-02, AQ-03, AQ-04 (table). `Status: TODO`
+**Depends on:** AQ-02, AQ-03, AQ-04 (table). `Status: DONE 5a7baa28`
 
 ### AQ-10 Browser harness for the Workbench (fake LLM) and screenshots of questions and variants (M)
 **Problem/evidence:** `T/browser/harness.js` (mic plan) exports `startGateway({studioUrl})`, `login`, `findPlaywright` and `findGateway` (`:197`). Its mock Studio only speaks speech-to-text.
