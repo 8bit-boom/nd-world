@@ -49,6 +49,7 @@ enum Route {
     ListChanges(i64),
     AddChange(i64),
     ApplyChange(i64, i64),
+    ChangeDiff(i64, i64),
     UndoChange(i64, i64),
     DiscardChange(i64, i64),
     ListPlaybooks(i64),
@@ -136,6 +137,7 @@ fn parse_route(method: &Method, path: &str) -> Option<Route> {
         ("GET", [pid, "changes"]) => Some(Route::ListChanges(num(pid)?)),
         ("POST", [pid, "changes"]) => Some(Route::AddChange(num(pid)?)),
         ("POST", [pid, "changes", cid, "apply"]) => Some(Route::ApplyChange(num(pid)?, num(cid)?)),
+        ("GET", [pid, "changes", cid, "diff"]) => Some(Route::ChangeDiff(num(pid)?, num(cid)?)),
         ("POST", [pid, "changes", cid, "undo"]) => Some(Route::UndoChange(num(pid)?, num(cid)?)),
         ("POST", [pid, "changes", cid, "discard"]) => Some(Route::DiscardChange(num(pid)?, num(cid)?)),
         ("GET", [pid, "playbooks"]) => Some(Route::ListPlaybooks(num(pid)?)),
@@ -307,22 +309,87 @@ pub(crate) fn run_read_tool(db: &Connection, wid: i64, pid: i64, name: &str, inp
     }
 }
 
+/// The project AI stats drafts land in: one per world, named "AI stats (drafts)", write policy forced to
+/// propose_only. Its Drafts & Changes tab is the review screen for a bulk run too.
+pub(crate) fn stats_project(db: &Connection, wid: i64) -> Option<i64> {
+    if let Some(pid) = db.query_row("SELECT id FROM ai_projects WHERE world_id=?1 AND instructions_json LIKE '%\"ai_stats\"%' ORDER BY id LIMIT 1", params![wid], |r| r.get::<_, i64>(0)).optional().ok().flatten() {
+        return Some(pid);
+    }
+    let now = now_secs();
+    db.execute(
+        "INSERT INTO ai_projects (world_id, name, notes, instructions_json, created_at, updated_at) VALUES (?1,'AI stats (drafts)','Drafts the AI wrote for entities. Nothing here is applied until the GM clicks Apply.','{\"system\":\"ai_stats\",\"write_policy\":\"propose_only\"}',?2,?2)",
+        params![wid, now],
+    ).ok()?;
+    Some(db.last_insert_rowid())
+}
+
+/// Stage an AI stats draft. Same validation as `POST /changes`, from the stats route.
+pub(crate) fn stage_stats(db: &Connection, wid: i64, input: &Value) -> Result<Value, (StatusCode, String)> {
+    let pid = stats_project(db, wid).ok_or((StatusCode::INTERNAL_SERVER_ERROR, "Could not prepare the drafts project".to_string()))?;
+    stage_change(db, wid, pid, input)
+}
+
+/// What a staged change would write, as lines: the body as a compact diff, the fields as a table.
+pub(crate) fn change_diff(db: &Connection, wid: i64, pid: i64, cid: i64) -> Option<Value> {
+    let change = change_row(db, wid, pid, cid)?;
+    let kind = change["kind"].as_str().unwrap_or("");
+    if !matches!(kind, "entity" | "entity_stats") || change["action"].as_str() != Some("update") {
+        return None;
+    }
+    let before = change["before"].clone();
+    let payload = change["payload"].clone();
+    let b = before.get("body").and_then(Value::as_str).unwrap_or("");
+    let a = payload.get("body").and_then(Value::as_str).unwrap_or("");
+    let mut out = Vec::new();
+    if a != b {
+        let d = crate::entity_history::compact_diff(&crate::entity_history::diff_lines(b, a), 2);
+        out.push(json!({"field": "body", "lines": d}));
+    }
+    if kind == "entity_stats" {
+        let old: Map<String, Value> = before.get("custom_fields_json").and_then(Value::as_str).and_then(|s| serde_json::from_str::<Value>(s).ok()).and_then(|v| v.as_object().cloned()).unwrap_or_default();
+        let new = payload.get("custom_fields").and_then(Value::as_object).cloned().unwrap_or_default();
+        let tpl = before.get("template_id").and_then(Value::as_i64).unwrap_or(0);
+        let fields = crate::entity_fields::template_fields(db, payload.get("template_id").and_then(Value::as_i64).filter(|t| *t > 0).unwrap_or(tpl));
+        let rows: Vec<Value> = fields.iter().filter_map(|f| {
+            let o = old.get(&f.id).map(|v| v.to_string()).unwrap_or_default();
+            let n = new.get(&f.id).map(|v| v.to_string()).unwrap_or_default();
+            (o != n).then(|| json!({"id": f.id, "label": f.label, "before": o, "after": n}))
+        }).collect();
+        if !rows.is_empty() {
+            out.push(json!({"field": "custom_fields", "rows": rows}));
+        }
+    }
+    Some(json!({"ok": true, "changes": out}))
+}
+
 /// Stage one draft change (never applies it): the validation and the row `POST /changes` and the agent share. Err is the HTTP status and message.
-fn stage_change(db: &Connection, wid: i64, pid: i64, input: &Value) -> Result<Value, (StatusCode, String)> {
-    let kind = input.get("kind").and_then(Value::as_str).unwrap_or("");
+fn stage_change(db: &Connection, wid: i64, pid: i64, input: &Value) -> Result<Value, (StatusCode, String)> {    let kind = input.get("kind").and_then(Value::as_str).unwrap_or("");
     let action = input
         .get("action")
         .and_then(Value::as_str)
         .unwrap_or("create");
-    if !["entity", "quest", "fact", "rule", "session", "random_table"].contains(&kind)
+    if !["entity", "entity_stats", "quest", "fact", "rule", "session", "random_table"].contains(&kind)
         || !["create", "update"].contains(&action)
+        || (kind == "entity_stats" && action != "update")
     {
         return Err((StatusCode::BAD_REQUEST, ("Unknown staged change kind/action").to_string()));
     }
+    // an AI stats draft carries its own shape, checked here so applying it later cannot write anything odd
     let payload = input.get("payload").and_then(Value::as_object).cloned();
     let Some(mut payload) = payload else {
         return Err((StatusCode::BAD_REQUEST, ("payload must be a JSON object").to_string()));
     };
+    if kind == "entity_stats" {
+        if payload.get("body").and_then(Value::as_str).map(|b| b.chars().count() > 400_000).unwrap_or(true) {
+            return Err((StatusCode::BAD_REQUEST, "payload.body must be the entity's whole text (at most 400,000 characters)".to_string()));
+        }
+        if !payload.get("custom_fields").map(|v| v.is_object()).unwrap_or(false) {
+            return Err((StatusCode::BAD_REQUEST, "payload.custom_fields must be an object".to_string()));
+        }
+        if payload.contains_key("template_id") && !matches!(payload.get("template_id"), Some(Value::Null) | Some(Value::Number(_))) {
+            return Err((StatusCode::BAD_REQUEST, "payload.template_id must be a number or null".to_string()));
+        }
+    }
     // a new entity's kind must be one this world knows ("npc", "monster", "place" ... are mapped to the real ones)
     if kind == "entity" && action == "create" {
         let asked = payload.get("kind").and_then(Value::as_str).unwrap_or("location").to_string();
@@ -369,6 +436,11 @@ fn stage_change(db: &Connection, wid: i64, pid: i64, input: &Value) -> Result<Va
                  FROM entities WHERE id=?1 AND world_id=?2",
                 params![id,wid],
                 |r| Ok(json!({"name":r.get::<_,String>(0)?,"summary":r.get::<_,String>(1)?,"body":r.get::<_,String>(2)?,"subtype":r.get::<_,String>(3)?,"tags":r.get::<_,String>(4)?,"folder":r.get::<_,String>(5)?,"visible_to_players":r.get::<_,i64>(6)?!=0}))
+            ).optional().ok().flatten().unwrap_or(json!({})),
+            "entity_stats" => db.query_row(
+                "SELECT name, COALESCE(body,''), COALESCE(custom_fields_json,'{}'), COALESCE(template_id,0), COALESCE(updated_at,'') FROM entities WHERE id=?1 AND world_id=?2",
+                params![id,wid],
+                |r| Ok(json!({"name":r.get::<_,String>(0)?,"body":r.get::<_,String>(1)?,"custom_fields_json":r.get::<_,String>(2)?,"template_id":r.get::<_,i64>(3)?,"updated_at":r.get::<_,String>(4)?}))
             ).optional().ok().flatten().unwrap_or(json!({})),
             "quest" => db.query_row(
                 "SELECT title, COALESCE(summary,''), COALESCE(body,''), COALESCE(status,''), COALESCE(category,''), COALESCE(visible_to_players,1)
@@ -961,6 +1033,37 @@ pub(crate) fn apply_change_response(db: &Connection, wid: i64, pid: i64, cid: i6
             match db.execute("UPDATE entities SET name=?1, summary=?2, body=?3, subtype=?4, tags=?5, folder=?6, visible_to_players=?7, updated_at=?8 WHERE id=?9 AND world_id=?10",
                 params![name, summary, body, subtype, tags, folder, visible as i64, now_text, id, wid]) {
                 Ok(n) if n > 0 => { result_ref = id.to_string(); Ok(()) }, Ok(_) => Err("No such entity".into()), Err(e) => Err(e.to_string())
+            }
+        }
+        ("entity_stats", "update") => {
+            let id = reference.parse::<i64>().unwrap_or(0);
+            let old = db.query_row(
+                "SELECT COALESCE(body,''), COALESCE(custom_fields_json,'{}'), COALESCE(template_id,0) FROM entities WHERE id=?1 AND world_id=?2",
+                params![id, wid],
+                |r| Ok(json!({"body": r.get::<_, String>(0)?, "custom_fields_json": r.get::<_, String>(1)?, "template_id": r.get::<_, i64>(2)?})),
+            ).optional().ok().flatten();
+            let Some(old) = old else {
+                return detail(StatusCode::NOT_FOUND, "No such entity");
+            };
+            if let Some(expected) = change["before"].as_object() {
+                let drifted = ["body", "custom_fields_json", "template_id"].iter().any(|f| expected.get(*f).map(|v| Some(v) != old.get(*f)).unwrap_or(false));
+                if drifted {
+                    return reply(StatusCode::CONFLICT, &json!({"ok":false,"detail":"The entity's stats changed since this draft was staged","current":old,"draft":change}));
+                }
+            }
+            before = old.clone();
+            let body = payload.get("body").and_then(Value::as_str).unwrap_or(old["body"].as_str().unwrap_or("")).to_string();
+            let cf_text = payload.get("custom_fields").map(|v| nd_render::py_dumps_compact(v)).unwrap_or_else(|| old["custom_fields_json"].as_str().unwrap_or("{}").to_string());
+            let template_id = match payload.get("template_id") {
+                Some(Value::Number(n)) => n.as_i64().unwrap_or(0),
+                Some(Value::String(s)) => s.parse::<i64>().unwrap_or_else(|_| old["template_id"].as_i64().unwrap_or(0)),
+                _ => old["template_id"].as_i64().unwrap_or(0),
+            };
+            crate::entity_history::record_change(&db, id, &[("body", body.clone().into()), ("custom_fields_json", cf_text.clone().into()), ("template_id", template_id.into())], Some(crate::entity_history::SRC_AI_STATS));
+            match db.execute("UPDATE entities SET body=?1, custom_fields_json=?2, template_id=?3, updated_at=?4 WHERE id=?5 AND world_id=?6", params![body, cf_text, template_id, now_text, id, wid]) {
+                Ok(n) if n > 0 => { result_ref = id.to_string(); Ok(()) },
+                Ok(_) => Err("No such entity".into()),
+                Err(e) => Err(e.to_string()),
             }
         }
         ("quest", "update") => {
@@ -2777,6 +2880,10 @@ fn blocking(
             }
         }
         Route::ApplyChange(pid, cid) => apply_change_response(&db, wid, pid, cid),
+        Route::ChangeDiff(pid, cid) => match change_diff(&db, wid, pid, cid) {
+            Some(v) => reply(StatusCode::OK, &v),
+            None => detail(StatusCode::NOT_FOUND, "No such change, or it is not one that changes text"),
+        },
         Route::DiscardChange(pid, cid) => {
             if !project_exists(&db, wid, pid) {
                 return detail(StatusCode::NOT_FOUND, "No such project in this world");
@@ -2833,6 +2940,15 @@ fn blocking(
                             crate::orm::now_stamp(), id, wid
                         ],
                     ).is_ok()
+                } else {
+                    false
+                }
+            } else if action == "update" && kind == "entity_stats" {
+                let before = change["before"].as_object();
+                if let Some(b) = before {
+                    crate::entity_history::record_change(&db, id, &[("body", b.get("body").and_then(Value::as_str).unwrap_or("").to_string().into()), ("custom_fields_json", b.get("custom_fields_json").and_then(Value::as_str).unwrap_or("{}").to_string().into()), ("template_id", b.get("template_id").and_then(Value::as_i64).unwrap_or(0).into())], Some("Workbench undo"));
+                    db.execute("UPDATE entities SET body=?1, custom_fields_json=?2, template_id=?3, updated_at=?4 WHERE id=?5 AND world_id=?6",
+                        params![b.get("body").and_then(Value::as_str).unwrap_or(""), b.get("custom_fields_json").and_then(Value::as_str).unwrap_or("{}"), b.get("template_id").and_then(Value::as_i64).unwrap_or(0), crate::orm::now_stamp(), id, wid]).is_ok()
                 } else {
                     false
                 }

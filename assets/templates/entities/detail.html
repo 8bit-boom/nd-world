@@ -61,6 +61,8 @@
       {% if request.state.user and request.state.user.is_gm and not view_as_player %}
       <a href="/workbench?source=entity:{{ entity.id }}" class="btn-edit" style="background:var(--bg3);border:1px solid var(--border);color:var(--text-dim)" title="Open this entity in AI Chat / World Workbench">World Workbench</a>
       <button type="button" class="btn-edit" style="background:var(--bg3);border:1px solid var(--border);color:var(--text-dim)" onclick="ndTranslateEntity({{ entity.id }})" title="Translate this page into another language with the AI (saved as a new page only if you ask)">🌐 Translate with AI</button>
+      {# Statistics: the AI reads this entity (text, notes, pictures) and the world's own rules, then drafts a stat block the GM stages and applies. #}
+      <button type="button" class="btn-edit" style="background:var(--bg3);border:1px solid var(--border);color:var(--text-dim)" data-ai-stats="{{ entity.id }}" title="Draft statistics for this entry from what the world already says">🎲 AI stats</button>
       <a href="/entity/{{ entity.id }}?as=player" class="btn-edit" style="background:var(--bg3);border:1px solid var(--border);color:var(--text-dim)" title="Preview this page as a player sees it">👁 As players</a>
       {# Second screen: show this on the other monitor (its image if it has one, else its text). #}
       <button type="button" class="btn-edit" style="background:var(--bg3);border:1px solid var(--border);color:var(--text-dim)" onclick="ndStage.showEntity({{ entity.id }})" title="Show this on the second monitor">📺 Show</button>
@@ -1117,4 +1119,5 @@ ndAiAssist('entn', {
 <script src="/static/js/text-format-toolbar.js?v={{ asset_v('js/text-format-toolbar.js') }}"></script>
 <script src="/static/js/entity-translate.js?v={{ asset_v('js/entity-translate.js') }}"></script>
 {% if request.state.user and request.state.user.is_gm and not view_as_player %}<script src="/static/js/entity-history.js?v={{ asset_v('js/entity-history.js') }}" defer></script>{% endif %}
+{% if request.state.user and request.state.user.is_gm and not view_as_player %}<script src="/static/js/workbench-ask.js?v={{ asset_v('js/workbench-ask.js') }}"></script><script src="/static/js/ai-stats-core.js?v={{ asset_v('js/ai-stats-core.js') }}"></script><script src="/static/js/entity-ai-stats.js?v={{ asset_v('js/entity-ai-stats.js') }}"></script>{% endif %}
 {% endblock %}

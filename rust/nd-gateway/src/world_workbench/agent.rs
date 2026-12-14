@@ -210,9 +210,10 @@ async fn run_agent(cfg: Config, wid: i64, pid: i64, jid: i64, goal: String, max_
                     if let Some(id) = id {
                         staged.push(id);
                     }
-                    // an auto-applying project writes the draft at once (undo stays available in Drafts & Changes); a refusal (a conflict ...) leaves it a draft
+                    // an auto-applying project writes the draft at once (undo stays available in Drafts & Changes); a refusal (a conflict ...) leaves it a draft.
+                    // AI statistics are never auto-applied: the GM reads the diff and clicks Apply (plan D7, OD-2).
                     let did_apply = match (auto_apply, id) {
-                        (true, Some(id)) => apply_change_response(&db, wid, pid, id).status() == StatusCode::OK,
+                        (true, Some(id)) if input.get("kind").and_then(Value::as_str) != Some("entity_stats") => apply_change_response(&db, wid, pid, id).status() == StatusCode::OK,
                         _ => false,
                     };
                     if did_apply {

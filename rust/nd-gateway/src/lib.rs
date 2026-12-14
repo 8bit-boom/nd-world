@@ -369,6 +369,11 @@ async fn handle_inner(State(app): State<App>, req: Request<Body>) -> Response {
             axum::http::Response::builder().status(axum::http::StatusCode::NOT_IMPLEMENTED).body(axum::body::Body::empty()).unwrap()
         });
     }
+    if ai_stats::handles(req.method(), req.uri().path()) {
+        return ai_stats::serve(app.cfg.clone(), req).await.unwrap_or_else(|| {
+            axum::http::Response::builder().status(axum::http::StatusCode::NOT_IMPLEMENTED).body(axum::body::Body::empty()).unwrap()
+        });
+    }
     if campaign_summary::handles(req.method(), req.uri().path()) {
         return campaign_summary::serve(app.cfg.clone(), req).await.unwrap_or_else(|| {
             axum::http::Response::builder().status(axum::http::StatusCode::NOT_IMPLEMENTED).body(axum::body::Body::empty()).unwrap()

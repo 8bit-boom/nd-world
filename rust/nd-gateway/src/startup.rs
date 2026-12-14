@@ -1841,6 +1841,8 @@ pub fn sweep_interrupted(cfg: &Config) {
     }
     // chat turns the server was writing (the answer is saved in the chat as far as it got)
     let turns = crate::world_workbench::sweep_turns(&db);
+    let _ = crate::ai_stats::run::ensure_tables(&db);
+    let _ = crate::ai_stats::run::sweep(&db);
     if turns > 0 {
         eprintln!("nd-gateway: marked {turns} interrupted Workbench chat turn(s)");
     }

@@ -36,6 +36,8 @@ pub const SRC_AI: &str = "AI assist";
 pub const SRC_WORKBENCH: &str = "Workbench change";
 pub const SRC_SUMMARY: &str = "Campaign Summary";
 pub const SRC_BULK: &str = "Bulk edit";
+/// Statistics an AI draft wrote into the entity, applied by the GM from the stats dialog.
+pub const SRC_AI_STATS: &str = "AI stats";
 pub const SRC_IMPORT: &str = "Import";
 pub const SRC_RESTORE: &str = "Restore";
 

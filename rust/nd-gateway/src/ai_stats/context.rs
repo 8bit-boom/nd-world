@@ -301,6 +301,7 @@ pub fn gather(db: &Connection, wid: i64, entity_id: i64, opts: &Opts) -> Result<
     };
     let mut ctx = Ctx {
         entity_name: entity.get("name").and_then(Value::as_str).unwrap_or("").to_string(),
+        entity_kind: kind.clone(),
         entity_block,
         media,
         media_note,
@@ -362,6 +363,7 @@ pub async fn complete(cfg: &crate::config::Config, b: &crate::ai::Backend, model
 #[derive(Debug, Clone, Default)]
 pub struct Ctx {
     pub entity_name: String,
+    pub entity_kind: String,
     pub entity_block: String,
     pub media: Vec<Passage>,
     pub media_note: String,

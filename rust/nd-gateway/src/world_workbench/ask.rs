@@ -559,6 +559,23 @@ pub(crate) fn split_variants(text: &str) -> (String, Vec<(String, String)>) {
     (rest.trim().to_string(), out)
 }
 
+/// The saved questions of an ask row with the id and the status they have now, for a run or a job view.
+pub(crate) fn saved(db: &Connection, ask_id: i64) -> Option<Value> {
+    if ask_id <= 0 {
+        return None;
+    }
+    let (q, status, answers): (String, String, String) = db.query_row("SELECT questions_json, status, answers_json FROM ai_asks WHERE id=?1", rusqlite::params![ask_id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?))).ok()?;
+    let mut out = serde_json::from_str::<Value>(&q).ok()?;
+    out["id"] = json!(ask_id);
+    out["status"] = json!(status);
+    if let Ok(a) = serde_json::from_str::<Value>(&answers) {
+        if a.is_object() {
+            out["answers"] = a;
+        }
+    }
+    Some(out)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
