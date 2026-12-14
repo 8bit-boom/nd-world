@@ -70,7 +70,7 @@ fn sub_text(field: &Field, item: &Value) -> Option<String> {
     scalar_text(&raw)
 }
 
-fn parse_fields(blob: &str) -> Vec<Field> {
+pub(crate) fn parse_fields(blob: &str) -> Vec<Field> {
     let Ok(Value::Array(list)) = serde_json::from_str::<Value>(blob) else { return Vec::new() };
     list.iter()
         .filter_map(|f| {

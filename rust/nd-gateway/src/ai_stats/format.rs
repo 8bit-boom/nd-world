@@ -168,6 +168,24 @@ pub fn replace_section(body: &str, names: &[&str], heading: &str, inner: &str) -
     out
 }
 
+/// Take a section out of a body completely (the AI is shown its own current stats separately, as the thing to
+/// replace, so reading them twice would only waste the window). Text around it is kept.
+pub fn remove_section(body: &str, names: &[&str]) -> String {
+    match find_section(body, names) {
+        None => body.to_string(),
+        Some(r) => {
+            let before = body[..r.start].trim_end();
+            let after = body[r.end..].trim_start_matches(['\r', '\n']);
+            match (before.is_empty(), after.is_empty()) {
+                (true, true) => String::new(),
+                (true, false) => after.to_string(),
+                (false, true) => format!("{before}\n"),
+                (false, false) => format!("{before}\n\n{after}"),
+            }
+        }
+    }
+}
+
 /// Does this entity already have statistics somewhere the AI could reuse or replace.
 pub fn has_stats(db: &Connection, entity: &Map<String, Value>) -> bool {
     let body = entity.get("body").and_then(Value::as_str).unwrap_or("");
@@ -532,6 +550,14 @@ mod tests {
         assert!(text.contains(r"* **A \* B**: "), "{text}");
         assert!(text.chars().count() < 9100);
         assert_eq!(section_md(&[], &[], None), "");
+    }
+
+    #[test]
+    fn removing_a_section_leaves_the_rest_alone() {
+        let body = "Intro.\n\n## Stats\n* **Health**: 10\n\n## Lore\nSecret.\n";
+        assert_eq!(remove_section(body, &["Stats", "Stat block", "Statistics"]), "Intro.\n\n## Lore\nSecret.\n");
+        assert_eq!(remove_section("Only prose.\n", &["Stats"]), "Only prose.\n");
+        assert_eq!(remove_section("## Stats\n* **Health**: 10\n", &["Stats"]), "");
     }
 
     #[test]
