@@ -173,7 +173,7 @@ test('light theme: every chip, link, tab and question-card text meets WCAG AA (4
   assert.deepEqual(bad, [], 'below 4.5:1 in the light theme');
   assert.ok(res['c-cite'].ratio >= 4.5 && res['c-link'].ratio >= 4.5);
   await clean(page, 'light contrast');
-  await W.shot(page, 'layout-contrast-desktop-light');
+  await W.shotOf(page, '#wb-contrast-host', 'layout-contrast-desktop-light');
   await page.context().close();
 });
 
