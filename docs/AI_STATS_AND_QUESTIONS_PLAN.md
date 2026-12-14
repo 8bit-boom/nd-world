@@ -634,7 +634,7 @@ custom fields and parsed sections; dice by their mean through `script::distribut
 * Phone: full-screen dialog, controls ≥ 44 px, Esc closes (the run goes on), focus trapped (the existing modal focus helper, see `T/modal_focus.js`).
 **Tests:** `T/ai_stats_core.js` (≥ 6); `T/ai_stats.rs` add `the_entity_page_shows_the_button_to_the_gm_only` (GET `/entity/{id}` as GM contains `data-ai-stats`; as a player it does not).
 **Verify:** `node --test rust/nd-gateway/tests/*.js && cd rust && cargo test -p nd-gateway --test ai_stats the_entity_page && cargo test -p nd-gateway --test page_crawl`
-**Depends on:** AQ-05, AQ-17, AQ-18. `Status: TODO`
+**Depends on:** AQ-05, AQ-17, AQ-18. `Status: DONE 411f811b`
 
 ### Phase 3: bulk and integrations
 
