@@ -67,12 +67,36 @@ in an auto-apply project: the GM reads the diff and clicks Apply once (plan OD-2
 If the model decides a choice belongs to the GM, the run goes `waiting` with its questions in `ai_asks`
 (`origin: "stats"`) and continues when they are answered — the same table and the same card the chat uses.
 
+## Many entities at once
+
+`POST /api/ai-stats/bulk` drafts statistics for a list of entities, a Campaign Room's pinned entries, or whole
+kinds — at most 50 per run, 25 by default, skipping anything that already has statistics unless told otherwise.
+One bulk per world, one entity at a time, each draft auto-staged and **never applied**. An entity whose draft
+asked a question is marked `needs_answer` with its run id and the rest carry on; answering that run stages it.
+The job is cancellable between items, resumable (Continue skips staged items), and a restart marks it
+interrupted rather than half-done.
+
+The Campaign Room's ⋯ More menu starts one for the room's pins, and `ndAiStatsReview.open(bulkId)` lists the
+results: status and note per entity, a tick box on every staged draft, **Apply ticked** (one at a time, so a
+conflict is reported on that row alone) and **Discard ticked**, plus **Read the draft** into the entity dialog.
+
+## From the Workbench
+
+Two ways in, both staging and never writing:
+
+* the agent's `make_stats` action `{entity_id, tier?, power?, role?, party_size?, instruction?, read_media?}` —
+  one build, waited for inside the loop, staged into **that project's** Drafts & Changes;
+* an ```` ```nd-stats ```` block in a chat answer holding `{"entity_id": 12, …}` — the run starts detached and
+  the block becomes a chip that opens the entity's dialog at that draft.
+
+Both are told to use these instead of inventing numbers, and an auto-apply project still never applies a
+statistics draft.
+
 ## Not built yet
 
-The entity page's "🎲 AI stats" dialog (AQ-19), the bulk job and its review list (AQ-20, AQ-21), the Campaign
-Room and Workbench hooks (AQ-22, AQ-23), the browser coverage (AQ-10, AQ-24) and the accessibility and
-translation pass (AQ-25). Today a draft can be produced and applied through the API and seen in the Workbench's
-Drafts & Changes tab, but there is no button on the entity page yet.
+The browser coverage (AQ-10, AQ-24): this machine has Chromium cached but no `playwright` package, so
+`rust/nd-gateway/tests/browser/*.test.js` cannot run here and the dialogs have not been looked at in a browser.
+Everything else in the plan is in.
 
 Nothing here has been tried against a real model: how well Inkling 2 Mini and Qwen3.8 27B follow the `nd-ask`
 format, and whether Unsloth Studio honours `response_format: json_schema` for them, are both unverified.

@@ -126,6 +126,23 @@ requested kind (several full answers, one request each) is in `docs/WORKBENCH_BA
 The model is told about both forms by `VARIANTS_TEXT`, which `ask::prompt_text` appends only while
 `inline_variants` is on for the project and the turn is not already writing variants.
 
+## Statistics: `make_stats` and the `nd-stats` block
+
+Neither writes to the world — both end in a staged `entity_stats` draft the GM reviews (see `docs/AI_STATS.md`).
+
+* **Agent action** `make_stats {entity_id, tier?, power?, role?, party_size?, instruction?, read_media?}`: one
+  build is run and waited for inside the loop, then staged in the **agent's own project**. The observation says
+  a draft was staged and tells the model not to write numbers itself; a bad entity id comes back as a readable
+  refusal rather than a failed job.
+* **Chat block** ```` ```nd-stats ```` holding one JSON object (`{"entity_id": 12, "tier": "2", …}`): the run is
+  started detached — the answer does not wait on the GPU — and the block is replaced by
+  `[[stats:RUN|Name|ENTITY]]`, which `workbench-markdown.js` draws as a chip linking to
+  `/entity/ENTITY#ai-stats=RUN`. An entity that is not in this world leaves `[stats not started: …]` in the text
+  instead of silently dropping the request.
+
+`AGENT_TEXT` and `CHAT_TEXT` both carry the instruction to use these rather than invent numbers, and the tool
+registry lists `make_stats` as `write_preview` / `writes_world: false`.
+
 ## Chat: the script feedback loop
 
 When a finished chat answer contained `nd-script` blocks, the server runs them as before, then (setting `script_followup`, default on; the project's checkbox "Run scripts, then let the model see the output" stores it per project, `wb-settings`; a request's own `script_followup` wins over it) asks the model again in the same turn: its own answer plus a user message with every script's code and output. The continued answer is appended to the saved message below the first one (the first part keeps its folded `nd-output` blocks). Bounds: at most 2 follow-up rounds (a script in the first follow-up gets one more); a follow-up that would take the conversation past 85% of the model window is not sent (a line says so); the same streaming, idle timeout and long-answer rules as the first request; stopping the turn closes Studio and keeps everything written; a failing follow-up keeps the finished answer and adds a line. No script, no extra request. Code: `turn.rs` (`stream_answer`, `FOLLOWUPS`).
