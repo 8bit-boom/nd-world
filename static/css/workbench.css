@@ -3,7 +3,7 @@
 .wb-side h2{font-size:.8rem;text-transform:uppercase;letter-spacing:.06em;color:var(--text-dim);margin:.2rem 0 .5rem}
 .wb-proj{display:block;width:100%;text-align:left;background:transparent;border:1px solid transparent;color:var(--text);border-radius:5px;padding:.4rem .5rem;margin:.1rem 0;cursor:pointer;font:inherit;font-size:.85rem}
 .wb-proj:hover{background:var(--bg3)}
-.wb-proj.active{border-color:var(--neon);color:var(--neon)}
+.wb-proj.active{border-color:var(--neon-text,var(--neon));color:var(--neon-text,var(--neon))}
 .wb-main{background:var(--bg2);border:1px solid var(--border);border-radius:8px;padding:1rem 1.2rem;min-width:0}
 .wb-head{display:flex;align-items:baseline;gap:.75rem;flex-wrap:wrap}
 .wb-head h1{font-size:1.2rem;margin:0}
@@ -28,7 +28,7 @@
 
 /* ai-chat.css draws these buttons in #555 on near-black (sidebar style): readable here */
 .wb-page .new-chat-btn{color:var(--text);border-color:var(--neon3,#4a6a78);background:var(--bg3)}
-.wb-page .new-chat-btn:hover,.wb-page .new-chat-btn[aria-selected="true"]{border-color:var(--neon);color:var(--neon)}
+.wb-page .new-chat-btn:hover,.wb-page .new-chat-btn[aria-selected="true"]{border-color:var(--neon-text,var(--neon));color:var(--neon-text,var(--neon))}
 .wb-side .new-chat-btn{font-size:.85rem;padding:.45rem .6rem}
 
 /* the Chat tab */
@@ -42,16 +42,16 @@
 .wb-msg-user .wb-msg-body{background:var(--bg3);border:1px solid var(--border);border-radius:12px 12px 2px 12px;padding:.5rem .75rem;white-space:pre-wrap}
 .wb-msg-assistant .wb-msg-body{padding:.1rem .2rem;line-height:1.5}
 .wb-msg-body p{margin:.35rem 0}.wb-msg-body ul,.wb-msg-body ol{margin:.3rem 0 .3rem 1.2rem;padding:0}
-.wb-msg-body h3,.wb-msg-body h4,.wb-msg-body h5{margin:.6rem 0 .2rem;color:var(--neon)}
+.wb-msg-body h3,.wb-msg-body h4,.wb-msg-body h5{margin:.6rem 0 .2rem;color:var(--neon-text,var(--neon))}
 .wb-msg-body pre{background:var(--bg2);border:1px solid var(--border);border-radius:6px;padding:.5rem;overflow:auto}
 .wb-msg-body code{background:var(--bg2);padding:0 .25rem;border-radius:3px}
 .wb-msg-body blockquote{border-left:3px solid var(--border);margin:.3rem 0;padding-left:.6rem;color:var(--text-dim)}
-.wb-cite{display:inline-block;font-size:.72rem;padding:0 .3rem;margin:0 .1rem;border:1px solid var(--neon3,#4a6a78);border-radius:4px;color:var(--neon);text-decoration:none;vertical-align:baseline}
+.wb-cite{display:inline-block;font-size:.72rem;padding:0 .3rem;margin:0 .1rem;border:1px solid var(--neon3,#4a6a78);border-radius:4px;color:var(--neon-text,var(--neon));text-decoration:none;vertical-align:baseline}
 a.wb-cite[href]:hover{background:var(--bg3)}
 .wb-msg-cites{font-size:.74rem;color:var(--text-dim);display:flex;gap:.3rem;flex-wrap:wrap;align-items:center}
 .wb-msg-actions{display:flex;flex-wrap:wrap;gap:.35rem;min-width:0;max-width:100%}
 .wb-msg-actions button{white-space:nowrap;background:none;border:1px solid var(--border);color:var(--text-dim);border-radius:4px;padding:.1rem .45rem;font:inherit;font-size:.72rem;cursor:pointer}
-.wb-msg-actions button:hover{color:var(--neon);border-color:var(--neon)}
+.wb-msg-actions button:hover{color:var(--neon-text,var(--neon));border-color:var(--neon-text,var(--neon))}
 .wb-chat-compose{display:flex;gap:.5rem;align-items:flex-end;margin-top:.5rem}
 .wb-chat-compose textarea{margin:0;resize:vertical;min-height:3.2rem}
 .wb-chat-note{font-size:.76rem;color:var(--text-dim);min-height:1.1rem;margin-top:.2rem}
@@ -69,7 +69,7 @@ a.wb-cite[href]:hover{background:var(--bg3)}
 .wb-dialog h3{margin:0 0 .6rem;font-size:1rem}
 .wb-templates{display:grid;gap:.4rem;margin:.5rem 0}
 .wb-template{text-align:left;background:var(--bg3);border:1px solid var(--border);color:var(--text);border-radius:6px;padding:.45rem .6rem;cursor:pointer;font:inherit;font-size:.82rem}
-.wb-template[aria-pressed="true"]{border-color:var(--neon);color:var(--neon)}
+.wb-template[aria-pressed="true"]{border-color:var(--neon-text,var(--neon));color:var(--neon-text,var(--neon))}
 .wb-template small{display:block;color:var(--text-dim);font-size:.72rem}
 
 .wb-think { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem .7rem; margin: 0 0 .7rem; }
@@ -147,7 +147,7 @@ a.wb-cite[href]:hover{background:var(--bg3)}
 .wb-ask-done{border-color:var(--border);opacity:.9}
 .wb-ask-q{min-width:0;margin:0 0 .55rem;padding:0;border:0}
 .wb-ask-q legend{margin-bottom:.25rem;padding:0;font-size:.85rem;color:var(--text)}
-.wb-ask-head{display:inline-block;margin-right:.3rem;padding:0 .3rem;border:1px solid var(--border);border-radius:3px;font-size:.68rem;letter-spacing:.06em;text-transform:uppercase;color:var(--neon)}
+.wb-ask-head{display:inline-block;margin-right:.3rem;padding:0 .3rem;border:1px solid var(--border);border-radius:3px;font-size:.68rem;letter-spacing:.06em;text-transform:uppercase;color:var(--neon-text,var(--neon))}
 .wb-ask-opt{display:flex;gap:.45rem;align-items:baseline;padding:.3rem .4rem;border:1px solid transparent;border-radius:5px;cursor:pointer}
 .wb-ask-opt:hover{border-color:var(--border);background:var(--bg3)}
 .wb-ask-opt input{margin-top:.25rem;flex:none}
@@ -159,12 +159,12 @@ a.wb-cite[href]:hover{background:var(--bg3)}
 .wb-ask input[type="text"]:focus-visible{outline:2px solid var(--neon);outline-offset:1px}
 .wb-ask-reason,.wb-ask-summary{margin:.2rem 0;font-size:.76rem;color:var(--text-dim)}
 .wb-ask-actions{display:flex;gap:.4rem;margin-top:.5rem}
-.wb-ask-actions button{background:none;border:1px solid var(--neon);color:var(--neon);border-radius:4px;padding:.25rem .7rem;font:inherit;font-size:.8rem;cursor:pointer}
+.wb-ask-actions button{background:none;border:1px solid var(--neon);color:var(--neon-text,var(--neon));border-radius:4px;padding:.25rem .7rem;font:inherit;font-size:.8rem;cursor:pointer}
 .wb-ask-actions button:hover{background:var(--bg3)}
 .wb-ask-pending{font-size:.8rem;color:var(--text-dim)}
-.wb-chat-ask{font-size:.78rem;color:var(--neon);min-height:1.1rem}
+.wb-chat-ask{font-size:.78rem;color:var(--neon-text,var(--neon));min-height:1.1rem}
 .wb-ask-first{background:none;border:1px solid var(--border);color:var(--text-dim);border-radius:4px;padding:.15rem .5rem;font:inherit;font-size:.76rem;cursor:pointer}
-.wb-ask-first[aria-pressed="true"]{border-color:var(--neon);color:var(--neon)}
+.wb-ask-first[aria-pressed="true"]{border-color:var(--neon-text,var(--neon));color:var(--neon-text,var(--neon))}
 .wb-ask-settings{display:flex;flex-wrap:wrap;gap:.6rem;align-items:flex-end;margin-top:.6rem;padding-top:.5rem;border-top:1px solid var(--border)}
 .wb-ask-settings label{display:flex;flex-direction:column;gap:.2rem;font-size:.75rem;color:var(--text-dim)}
 .wb-ask-settings label.wb-think-keep{flex-direction:row;align-items:center}
@@ -182,7 +182,7 @@ a.wb-cite[href]:hover{background:var(--bg3)}
 .wb-variants{margin:.5rem 0;border:1px solid var(--border);border-radius:8px;background:var(--bg2);max-width:100%}
 .wb-vtabs{display:flex;gap:.25rem;padding:.35rem .4rem;border-bottom:1px solid var(--border);overflow-x:auto;scrollbar-width:thin}
 .wb-vtab{flex:none;background:none;border:1px solid var(--border);color:var(--text-dim);border-radius:5px;padding:.25rem .6rem;font:inherit;font-size:.78rem;cursor:pointer;white-space:nowrap}
-.wb-vtab[aria-selected="true"]{border-color:var(--neon);color:var(--neon);background:var(--bg3)}
+.wb-vtab[aria-selected="true"]{border-color:var(--neon-text,var(--neon));color:var(--neon-text,var(--neon));background:var(--bg3)}
 .wb-vpanel{padding:.5rem .7rem;min-width:0;overflow-wrap:anywhere}
 .wb-vpicks{display:flex;gap:.6rem;padding:0 .7rem .3rem;font-size:.75rem;color:var(--text-dim)}
 .wb-vpicks input{width:auto;margin:0}
@@ -196,9 +196,9 @@ a.wb-cite[href]:hover{background:var(--bg3)}
 
 /* Questions waiting for the GM, wherever they were asked from (GET /api/ai/asks). */
 .wb-ask-strip{display:flex;flex-wrap:wrap;align-items:center;gap:.35rem;margin:.4rem 0;padding:.4rem .6rem;border:1px solid var(--neon);border-radius:8px;background:var(--bg2);font-size:.8rem;color:var(--text-dim)}
-.wb-ask-jump{background:none;border:1px solid var(--border);color:var(--neon);border-radius:5px;padding:.2rem .5rem;font:inherit;font-size:.76rem;cursor:pointer;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.wb-ask-jump:hover{border-color:var(--neon)}
-.wb-ask-badge{margin-left:.35rem;font-size:.7rem;color:var(--neon)}
+.wb-ask-jump{background:none;border:1px solid var(--border);color:var(--neon-text,var(--neon));border-radius:5px;padding:.2rem .5rem;font:inherit;font-size:.76rem;cursor:pointer;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.wb-ask-jump:hover{border-color:var(--neon-text,var(--neon))}
+.wb-ask-badge{margin-left:.35rem;font-size:.7rem;color:var(--neon-text,var(--neon))}
 @media (max-width:640px){
 .wb-ask-jump{min-height:44px;white-space:normal}
 }
@@ -212,3 +212,6 @@ a.wb-cite[href]:hover{background:var(--bg3)}
 .nd-stats-tab,.nd-stats-actions button,.nd-bulk-open,.nd-bulk-row{min-height:44px}
 .nd-bulk-pick{width:24px;height:24px}
 }
+
+/* Links inside an answer, a variant, the stats dialog and a question card use the readable accent (--neon-text, defined in style.css). */
+.wb-msg-body a,.wb-vpanel a,.wb-ask a,.nd-stats a,a.wb-stats-chip,a.wb-cite{color:var(--neon-text,var(--neon))}

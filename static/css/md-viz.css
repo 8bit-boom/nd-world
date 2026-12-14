@@ -54,5 +54,5 @@
 .ai-bubble blockquote{border-left:3px solid var(--border);margin:.3rem 0;padding-left:.6rem;color:var(--text-dim)}
 .ai-bubble pre{background:var(--bg3);border:1px solid var(--border);border-radius:6px;padding:.5rem;overflow:auto;max-width:100%}
 .ai-bubble pre code{background:none;padding:0}
-.ai-bubble a{color:var(--neon);overflow-wrap:anywhere}
+.ai-bubble a{color:var(--neon-text,var(--neon));overflow-wrap:anywhere}
 .ai-msg--assistant,.ai-bubble{min-width:0}
