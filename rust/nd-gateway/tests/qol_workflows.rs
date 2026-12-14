@@ -1,5 +1,6 @@
 //! Cross-page QoL workflows: recoverable drafts, complete search paging, bulk
 //! media organization, repeat schedule candidates and named delete review.
+mod common;
 use axum::body::{to_bytes, Body};
 use axum::http::{header, Request, StatusCode};
 use serde_json::{json, Value};
@@ -26,24 +27,7 @@ async fn call(app: &axum::Router, method: &str, path: &str, cookie: &str, body: 
 }
 
 async fn fixture() -> (tempfile::TempDir, nd_gateway::Config, axum::Router, String, String) {
-    let dir = tempfile::tempdir().unwrap();
-    let repo = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-    std::env::set_var("ND_PYTHON_FREE", "1");
-    std::env::set_var("GM_EMAIL", "gm@example.test");
-    std::env::set_var("GM_PASSWORD", "isolated-test-password");
-    let cfg = nd_gateway::Config {
-        listen: "127.0.0.1:8000".into(),
-        static_dir: repo.join("static"),
-        templates_dir: repo.join("assets/templates"),
-        accel_root: dir.path().to_path_buf(),
-        db_path: dir.path().join("qol.db"),
-        accel_token: String::new(),
-        trust_proxy: false,
-        rust_routes: ["login", "pages", "writes", "live", "auth"].iter().map(|s| s.to_string()).collect(),
-        secret_key: Some("isolated-qol-key".into()),
-    };
-    nd_render::set_paths(repo.join("static"), dir.path().join("uploads"));
-    nd_gateway::startup::init_db(&cfg);
+    let common::TestApp { app, cfg, dir, gm } = common::start_with("qol.db", &["login", "pages", "writes", "live", "auth"], "isolated-qol-key").await;
     let db = rusqlite::Connection::open(&cfg.db_path).unwrap();
     db.execute(
         "INSERT INTO users (id, email, password_hash, display_name, is_gm, session_version, totp_enabled) VALUES (50, 'player@example.test', 'x', 'Pia', 0, 0, 0)",
@@ -94,27 +78,6 @@ async fn fixture() -> (tempfile::TempDir, nd_gateway::Config, axum::Router, Stri
     }
     drop(db);
 
-    let app = nd_gateway::router(std::sync::Arc::new(cfg.clone()));
-    let login = Request::builder()
-        .method("POST")
-        .uri("/api/login")
-        .header(header::CONTENT_TYPE, "application/json")
-        .body(Body::from(r#"{"email":"gm@example.test","password":"isolated-test-password"}"#))
-        .unwrap();
-    let gm = app
-        .clone()
-        .oneshot(login)
-        .await
-        .unwrap()
-        .headers()
-        .get(header::SET_COOKIE)
-        .unwrap()
-        .to_str()
-        .unwrap()
-        .split(';')
-        .next()
-        .unwrap()
-        .to_string();
     let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs();
     let player = format!("session={}", nd_gateway::session::sign(r#"{"user_id":50,"session_version":0}"#, "isolated-qol-key", now));
     (dir, cfg, app, gm, player)

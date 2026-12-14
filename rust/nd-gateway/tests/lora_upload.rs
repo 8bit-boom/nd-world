@@ -1,9 +1,9 @@
 //! Uploading an image LoRA to the folder Unsloth Studio reads (UNSLOTH_LORA_DIR): direct and chunked, name cleaning, a sidecar for the family and default strength,
 //! no overwriting, only .safetensors / .gguf, GM only, and a clear message when the folder is not shared with the gateway.
+mod common;
 use axum::body::{to_bytes, Body};
 use axum::http::{header, Request, StatusCode};
 use serde_json::{json, Value};
-use std::sync::Arc;
 use tower::ServiceExt;
 
 fn multipart(fields: &[(&str, &str)], file: Option<(&str, &[u8])>) -> (String, Vec<u8>) {
@@ -23,24 +23,9 @@ fn multipart(fields: &[(&str, &str)], file: Option<(&str, &[u8])>) -> (String, V
 
 #[tokio::test]
 async fn a_lora_can_be_uploaded_into_studios_folder() {
-    let dir = tempfile::tempdir().unwrap();
-    let lora_dir = dir.path().join("studio-loras");
-    let repo = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-    std::env::set_var("ND_PYTHON_FREE", "1");
-    std::env::set_var("GM_EMAIL", "gm@example.test");
-    std::env::set_var("GM_PASSWORD", "isolated-test-password");
     std::env::remove_var("UNSLOTH_LORA_DIR");
-    let cfg = nd_gateway::Config {
-        listen: "127.0.0.1:8000".into(), static_dir: repo.join("static"), templates_dir: repo.join("assets/templates"), accel_root: dir.path().to_path_buf(),
-        db_path: dir.path().join("lora.db"), accel_token: String::new(), trust_proxy: false,
-        rust_routes: ["login", "pages", "writes", "ai", "auth"].iter().map(|s| s.to_string()).collect(), secret_key: Some("k".into()),
-    };
-    nd_render::set_paths(repo.join("static"), dir.path().join("uploads"));
-    nd_gateway::startup::init_db(&cfg);
-    let app = nd_gateway::router(Arc::new(cfg.clone()));
-    let login = Request::builder().method("POST").uri("/api/login").header(header::CONTENT_TYPE, "application/json")
-        .body(Body::from(r#"{"email":"gm@example.test","password":"isolated-test-password"}"#)).unwrap();
-    let gm = app.clone().oneshot(login).await.unwrap().headers().get(header::SET_COOKIE).unwrap().to_str().unwrap().split(';').next().unwrap().to_string();
+    let common::TestApp { app, cfg: _cfg, dir, gm } = common::start_with("lora.db", &["login", "pages", "writes", "ai", "auth"], "k").await;
+    let lora_dir = dir.path().join("studio-loras");
 
     let post = |path: &str, ct: String, body: Vec<u8>, cookie: Option<String>| {
         let app = app.clone();
