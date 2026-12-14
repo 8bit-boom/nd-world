@@ -5,6 +5,7 @@
 //! HTTP surface: every route is GM-only and world-scoped, and nothing here writes to the world — a draft is
 //! applied through a staged change (AQ-18).
 
+pub mod answer;
 pub mod bulk;
 pub mod check;
 pub mod context;
@@ -32,6 +33,7 @@ enum Route {
     BulkCancel(i64),
     BulkContinue(i64),
     Cancel(i64),
+    Retry(i64),
     Answer(i64, bool),
 }
 
@@ -46,6 +48,7 @@ fn parse(method: &Method, path: &str) -> Option<Route> {
         ("POST", ["api", "entities", id, "ai-stats"]) => Some(Route::Start(num(id)?)),
         ("GET", ["api", "ai-stats", "runs", rid]) => Some(Route::Get(num(rid)?)),
         ("POST", ["api", "ai-stats", "runs", rid, "cancel"]) => Some(Route::Cancel(num(rid)?)),
+        ("POST", ["api", "ai-stats", "runs", rid, "retry"]) => Some(Route::Retry(num(rid)?)),
         ("POST", ["api", "ai-stats", "runs", rid, "answer"]) => Some(Route::Answer(num(rid)?, false)),
         ("POST", ["api", "ai-stats", "runs", rid, "skip"]) => Some(Route::Answer(num(rid)?, true)),
         ("POST", ["api", "ai-stats", "runs", rid, "stage"]) => Some(Route::Stage(num(rid)?)),
@@ -114,6 +117,10 @@ fn blocking(cfg: &Config, route: Route, method: &Method, uri: &Uri, headers: &He
         Route::Get(rid) => match run::view(&db, wid, rid) {
             Some(v) => body_of(StatusCode::OK, &v),
             None => detail(StatusCode::NOT_FOUND, "No such run in this world"),
+        },
+        Route::Retry(rid) => match run::retry(cfg, &db, wid, rid, input.get("n").and_then(Value::as_i64).unwrap_or(1)) {
+            Ok(()) => body_of(StatusCode::OK, &json!({"ok": true, "run_id": rid})),
+            Err((code, msg)) => detail(StatusCode::from_u16(code).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR), &msg),
         },
         Route::Cancel(rid) => body_of(StatusCode::OK, &json!({"ok": run::cancel(&db, wid, rid)})),
         Route::Stage(rid) => {

@@ -16,8 +16,6 @@ fn now_secs() -> i64 {
 
 /// How many runs are kept per entity (the oldest finished ones go first).
 const KEEP: i64 = 120;
-/// Room each build asks the model for.
-const BUILD_TOKENS: i64 = 1500;
 
 pub fn ensure_tables(db: &Connection) -> bool {
     db.execute_batch(
@@ -47,6 +45,14 @@ pub fn ensure_tables(db: &Connection) -> bool {
          CREATE UNIQUE INDEX IF NOT EXISTS ux_ai_stat_runs_key ON ai_stat_runs(entity_id, client_key) WHERE client_key <> '';",
     )
     .is_ok()
+        && add_column(db, "attempts_json", "TEXT NOT NULL DEFAULT '{}'")
+        && add_column(db, "staged_change_id", "INTEGER NOT NULL DEFAULT 0")
+}
+
+/// A column added after the table first shipped (what each try of a build got back; the change a draft was staged as).
+fn add_column(db: &Connection, name: &str, decl: &str) -> bool {
+    let has = db.prepare("PRAGMA table_info(ai_stat_runs)").ok().and_then(|mut st| st.query_map([], |r| r.get::<_, String>(1)).ok().map(|rows| rows.flatten().any(|c| c == name))).unwrap_or(false);
+    has || db.execute(&format!("ALTER TABLE ai_stat_runs ADD COLUMN {name} {decl}"), []).is_ok()
 }
 
 fn opts_from(input: &Value) -> Opts {
@@ -148,7 +154,10 @@ pub async fn build_and_stage(cfg: &Config, wid: i64, pid: i64, entity_id: i64, a
                 return Ok((out["change_id"].as_i64().unwrap_or(0), label));
             }
             "waiting" => return Err(("The GM must choose first".into(), rid)),
-            "error" | "cancelled" | "interrupted" => return Err((format!("The draft run ended ({status})"), rid)),
+            "error" | "cancelled" | "interrupted" => {
+                let why: String = db.query_row("SELECT error FROM ai_stat_runs WHERE id=?1", params![rid], |r| r.get(0)).unwrap_or_default();
+                return Err((if why.is_empty() { format!("The draft run ended ({status})") } else { format!("The draft run ended ({status}): {why}") }, rid));
+            }
             _ => tokio::time::sleep(std::time::Duration::from_millis(500)).await,
         }
     }
@@ -190,12 +199,36 @@ pub fn start(cfg: &Config, db: &Connection, wid: i64, user_id: i64, entity_id: i
 
 /// The run goes on its own worker, so it does not depend on the request that started it or on a tokio
 /// runtime the caller may not have.
-fn spawn(cfg: Config, wid: i64, rid: i64, answered: Option<String>) {
+fn spawn(cfg: Config, wid: i64, rid: i64, redo: Option<(usize, u8)>) {
     std::thread::spawn(move || {
         if let Ok(rt) = tokio::runtime::Builder::new_current_thread().enable_all().build() {
-            rt.block_on(async move { run(cfg, wid, rid, answered).await });
+            rt.block_on(async move { run(cfg, wid, rid, redo).await });
         }
     });
+}
+
+/// "Try again" on one build of a finished run: only that build is asked for again, and the ladder starts at plain mode (the structured-output option
+/// is what most often fails on a real server). The other builds stay as they are.
+pub fn retry(cfg: &Config, db: &Connection, wid: i64, rid: i64, n: i64) -> Result<(), (u16, String)> {
+    let Some((status, entity_id, opts)) = db.query_row("SELECT status, entity_id, options_json FROM ai_stat_runs WHERE id=?1 AND world_id=?2", params![rid, wid], |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?, r.get::<_, String>(2)?))).ok() else {
+        return Err((404, "No such run in this world".into()));
+    };
+    if matches!(status.as_str(), "running" | "waiting") {
+        return Err((409, "This run is still going".into()));
+    }
+    if db.query_row("SELECT 1 FROM ai_stat_runs WHERE entity_id=?1 AND status IN ('running','waiting') AND id<>?2", params![entity_id, rid], |_| Ok(())).is_ok() {
+        return Err((409, "A draft for this entity is already being written".into()));
+    }
+    let builds = serde_json::from_str::<Opts>(&opts).map(|o| o.variants.max(1)).unwrap_or(1) as i64;
+    if n < 1 || n > builds {
+        return Err((400, "No such build in this run".into()));
+    }
+    if crate::ai::backend(db).is_none() {
+        return Err((400, "The AI is not set up: choose a model in Settings first".into()));
+    }
+    let _ = db.execute("UPDATE ai_stat_runs SET status='running', phase='writing', note='Asking again…', error='', updated_at=?1 WHERE id=?2", params![now_secs(), rid]);
+    spawn(cfg.clone(), wid, rid, Some((n as usize, 2)));
+    Ok(())
 }
 
 /// Answering the question a run asked: the answer is added to its saved conversation and it carries on.
@@ -205,7 +238,7 @@ pub fn resume(cfg: &Config, db: &Connection, wid: i64, rid: i64, answer: String)
     spawn(cfg.clone(), wid, rid, None);
 }
 
-async fn run(cfg: Config, wid: i64, rid: i64, answered: Option<String>) {
+async fn run(cfg: Config, wid: i64, rid: i64, redo: Option<(usize, u8)>) {
     let Some(db) = crate::writes::open(&cfg) else { return };
     let (entity_id, oblob, lang, mblob) = match db.query_row("SELECT entity_id, options_json, lang, messages_json FROM ai_stat_runs WHERE id=?1 AND world_id=?2", params![rid, wid], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?, r.get::<_, String>(3)?))) {
         Ok(v) => v,
@@ -245,30 +278,88 @@ async fn run(cfg: Config, wid: i64, rid: i64, answered: Option<String>) {
     let world: WorldStats = check::world_stats(&db, wid, entity.get("kind").and_then(Value::as_str).unwrap_or(""));
     let schema = prompt::schema(&target, None);
     let builds = opts.variants.max(1);
+    let fields: Vec<(String, String)> = match &target.mode {
+        format::Mode::Fields { fields, .. } => fields.iter().map(|f| (f.id.clone(), f.label.clone())).collect(),
+        _ => Vec::new(),
+    };
+    // what the GM answered since the run asked (usually one message) goes into the same user message as the task: one user turn, whatever the chat template
+    let prior_text: String = prior.iter().filter_map(|m| m.get("content").and_then(Value::as_str)).collect::<Vec<_>>().join("\n\n");
+    let window = context::window_for(opts.window);
+    let level = super::answer::level_for(&backend, &model, &opts.think);
+    // a re-run of one build keeps the others as they are
     let mut drafts: Vec<Value> = Vec::new();
+    let mut attempts_all: Map<String, Value> = Map::new();
+    if redo.is_some() {
+        if let Ok((d, a)) = db.query_row("SELECT drafts_json, attempts_json FROM ai_stat_runs WHERE id=?1", params![rid], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))) {
+            drafts = serde_json::from_str::<Value>(&d).ok().and_then(|v| v.as_array().cloned()).unwrap_or_default().into_iter().filter(|x| x.get("n").is_some()).collect();
+            attempts_all = serde_json::from_str::<Value>(&a).ok().and_then(|v| v.as_object().cloned()).unwrap_or_default();
+        }
+    }
     for k in 1..=builds {
         if stopped(&db, rid) {
             return;
         }
-        let user = prompt::user_message(&ctx, &opts, &target, k, builds, &drafts, builds == 1);
-        let mut extra = Map::new();
-        extra.insert("num_predict".into(), json!(BUILD_TOKENS));
-        extra.insert("temperature".into(), json!((0.3 + 0.25 * (k - 1) as f64).min(1.0)));
-        let mut convo = prior.clone();
-        convo.push(json!({"role": "user", "content": user}));
-        let raw = crate::ai::generate_chat_format(&backend, &model, prompt::STATS_SYSTEM, &convo, opts.think == "medium" || opts.think == "high", &extra, Some(&schema)).await;
-        let parsed = parse_object(&raw).or_else(|| {
-            None
-        });
-        let mut draft = match parsed {
-            Some(d) => Some(d),
-            None => {
-                let again = crate::ai::generate_chat_format(&backend, &model, prompt::REPAIR, &[json!({"role": "assistant", "content": raw.clone()}), json!({"role": "user", "content": prompt::REPAIR})], false, &extra, Some(&schema)).await;
-                parse_object(&again)
+        if redo.is_some_and(|(n, _)| n != k) {
+            continue;
+        }
+        let earlier: Vec<Value> = drafts.iter().filter(|d| d.get("n").and_then(Value::as_u64).is_some_and(|n| (n as usize) < k)).cloned().collect();
+        let compose = |ctx: &context::Ctx| -> String {
+            let mut u = prompt::user_message(ctx, &opts, &target, k, builds, &earlier, builds == 1);
+            if !prior_text.trim().is_empty() {
+                u.push_str("\n\n");
+                u.push_str(prior_text.trim());
             }
+            u
         };
-        let Some(mut d) = draft.take() else {
-            drafts.push(json!({"n": k, "label": format!("Build {k}"), "state": "error", "error": "The model did not answer with the JSON object, even when asked again", "raw": raw.chars().take(600).collect::<String>()}));
+        // the prompt must leave room for the answer and its thinking: evidence goes before the answer is squeezed (examples, then the catalog, pictures, rules)
+        let need = super::answer::json_need(fields.len()) + super::answer::think_room(level);
+        let allowed = (window - super::answer::MARGIN - need.min(window * 7 / 10)).max(1_024);
+        let mut user = compose(&ctx);
+        let mut shrunk = false;
+        for _ in 0..60 {
+            if crate::long_io::est(&user) + crate::long_io::est(prompt::STATS_SYSTEM) <= allowed {
+                break;
+            }
+            if ctx.examples.pop().is_some() || ctx.data.pop().is_some() || ctx.media.pop().is_some() {
+            } else if ctx.rules.len() > 1 {
+                ctx.rules.truncate((ctx.rules.len() + 1) / 2);
+            } else if let Some(r) = ctx.rules.first_mut() {
+                let keep = r.text.chars().count() / 2;
+                if keep < 200 {
+                    break;
+                }
+                r.text = r.text.chars().take(keep).collect();
+            } else {
+                break;
+            }
+            shrunk = true;
+            user = compose(&ctx);
+        }
+        if shrunk {
+            let evidence: Vec<Value> = ctx.rules.iter().chain(ctx.examples.iter()).chain(ctx.data.iter()).chain(ctx.media.iter())
+                .map(|p| json!({"id": p.id, "kind": p.kind, "title": p.title, "excerpt": p.text.chars().take(400).collect::<String>(), "url": p.url})).collect();
+            let _ = db.execute("UPDATE ai_stat_runs SET evidence_json=?1 WHERE id=?2", params![serde_json::to_string(&evidence).unwrap_or_default(), rid]);
+        }
+        let prompt_tokens = crate::long_io::est(&user) + crate::long_io::est(prompt::STATS_SYSTEM) + 60;
+        let ask = super::answer::Ask {
+            backend: &backend, model: &model, system: prompt::STATS_SYSTEM, user: &user, schema: &schema, fields: fields.clone(),
+            think: &opts.think, window, prompt_tokens, temperature: (0.3 + 0.25 * (k - 1) as f64).min(1.0),
+            start_try: redo.map(|(_, t)| t).unwrap_or(1),
+        };
+        let note_prefix = if builds > 1 { format!("Build {k} of {builds}: ") } else { String::new() };
+        let ans = super::answer::ask_build(&ask, &|_, words| {
+            set(&db, rid, "writing", &format!("{note_prefix}{words}"), None);
+            !stopped(&db, rid)
+        }).await;
+        if stopped(&db, rid) {
+            return;
+        }
+        attempts_all.insert(k.to_string(), json!(ans.attempts));
+        let _ = db.execute("UPDATE ai_stat_runs SET attempts_json=?1 WHERE id=?2", params![Value::Object(attempts_all.clone()).to_string(), rid]);
+        let Some(mut d) = ans.draft.clone() else {
+            let f = ans.failure.clone().unwrap_or(super::answer::Failure { code: "empty", text: "The model did not answer".into(), hint: String::new() });
+            let raw = ans.attempts.iter().rev().filter_map(|a| a.get("raw").and_then(Value::as_str)).find(|r| !r.is_empty()).unwrap_or("").chars().take(600).collect::<String>();
+            put(&mut drafts, json!({"n": k, "label": format!("Build {k}"), "state": "error", "error": f.text, "error_code": f.code, "hint": f.hint, "raw": raw}));
             set(&db, rid, "writing", &format!("Build {k} failed"), Some(&json!(drafts)));
             continue;
         };
@@ -292,21 +383,40 @@ async fn run(cfg: Config, wid: i64, rid: i64, answered: Option<String>) {
         }
         let built = format::build(&target, &entity, &d);
         let flags = check::check(&built, &d, &target, &ctx, &world, &check::caps_from_rules(&caps));
+        let mut flag_values: Vec<Value> = flags.iter().map(|f| json!({"field": f.field, "level": f.level, "code": f.code, "message": f.message})).collect();
+        if ans.cut {
+            flag_values.insert(0, json!({"field": "", "level": "warn", "code": "cut_short", "message": "The model's answer was cut off (it ran out of room), so this draft may be missing values. Check it, or press Try again."}));
+        }
+        if ans.via > 1 {
+            flag_values.push(json!({"field": "", "level": "info", "code": "fallback_mode", "message": format!("Written in {} mode (try {}): the model did not manage the structured format on the first try.", if ans.via == 2 { "plain-JSON" } else { "plain-list" }, ans.via)}));
+        }
         d["state"] = json!("ready");
         d["n"] = json!(k);
+        d["cut"] = json!(ans.cut);
+        d["via"] = json!({"try": ans.via, "mode": ans.mode});
         d["summary"] = json!(built.section_md.chars().take(200).collect::<String>());
         d["built"] = json!({"body": built.body, "custom_fields": Value::Object(built.custom_fields.clone()), "template_id": built.template_id, "section_md": built.section_md, "warnings": built.warnings});
-        d["flags"] = json!(flags.iter().map(|f| json!({"field": f.field, "level": f.level, "code": f.code, "message": f.message})).collect::<Vec<_>>());
-        drafts.push(d);
+        d["flags"] = json!(flag_values);
+        put(&mut drafts, d);
         set(&db, rid, "checking", &format!("Build {k} of {builds} is ready"), Some(&json!(drafts)));
     }
     let any = drafts.iter().any(|d| d["state"] == json!("ready"));
+    let why = drafts.iter().find(|d| d["state"] == json!("error")).and_then(|d| d["error"].as_str()).unwrap_or("The model did not answer with a usable draft").to_string();
     let _ = db.execute(
         "UPDATE ai_stat_runs SET status=?1, phase='done', note=?2, drafts_json=?3, error=?4, updated_at=?5 WHERE id=?6",
-        params![if any { "done" } else { "error" }, if any { "Drafts ready — nothing has been changed yet" } else { "No draft came back" }, serde_json::to_string(&drafts).unwrap_or_default(), if any { "" } else { "The model did not answer with a usable draft" }, now_secs(), rid],
+        params![if any { "done" } else { "error" }, if any { "Drafts ready — nothing has been changed yet" } else { "No draft came back" }, serde_json::to_string(&drafts).unwrap_or_default(), if any { "" } else { why.as_str() }, now_secs(), rid],
     );
     let _ = lang;
-    let _ = answered;
+}
+
+/// Put a build into the list in its place (a re-run replaces the build of the same number).
+fn put(drafts: &mut Vec<Value>, d: Value) {
+    let n = d.get("n").and_then(Value::as_i64);
+    match drafts.iter().position(|x| x.get("n").and_then(Value::as_i64) == n) {
+        Some(i) => drafts[i] = d,
+        None => drafts.push(d),
+    }
+    drafts.sort_by_key(|x| x.get("n").and_then(Value::as_i64).unwrap_or(0));
 }
 
 fn entity_row(db: &Connection, wid: i64, entity_id: i64) -> Option<Map<String, Value>> {
@@ -323,26 +433,18 @@ fn target_json(t: &format::Target) -> String {
     json!({"mode": match &t.mode { format::Mode::Fields { template_id, fields } => json!({"fields_for": template_id, "count": fields.len()}), format::Mode::Attributes => json!("attributes"), format::Mode::Section => json!("section") }, "heading": t.heading, "describe": t.describe()}).to_string()
 }
 
-/// The model's answer, taken out of a fence or of surrounding prose the way the other structured calls do.
+/// The model's answer, taken out of a fence or of surrounding prose and repaired the way `answer::parse_lenient` does (also used by the Workbench's
+/// `stats` block).
 pub(crate) fn parse_object(raw: &str) -> Option<Value> {
-    let t = raw.trim();
-    if let Ok(v) = serde_json::from_str::<Value>(t) {
-        return v.is_object().then_some(v);
-    }
-    let start = t.find('{')?;
-    let end = t.rfind('}')?;
-    if end <= start {
-        return None;
-    }
-    serde_json::from_str::<Value>(&t[start..=end]).ok().filter(|v| v.is_object())
+    super::answer::parse_object(raw)
 }
 
 /// `GET /api/ai-stats/runs/{rid}` — the drafts, the evidence, the question if it is waiting.
 pub fn view(db: &Connection, wid: i64, rid: i64) -> Option<Value> {
     let r = db.query_row(
-        "SELECT entity_id, status, phase, note, drafts_json, ask_id, evidence_json, media_note, error, options_json, target_json FROM ai_stat_runs WHERE id=?1 AND world_id=?2",
+        "SELECT entity_id, status, phase, note, drafts_json, ask_id, evidence_json, media_note, error, options_json, target_json, attempts_json FROM ai_stat_runs WHERE id=?1 AND world_id=?2",
         params![rid, wid],
-        |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?, r.get::<_, String>(3)?, r.get::<_, String>(4)?, r.get::<_, i64>(5)?, r.get::<_, String>(6)?, r.get::<_, String>(7)?, r.get::<_, String>(8)?, r.get::<_, String>(9)?, r.get::<_, String>(10)?)),
+        |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?, r.get::<_, String>(3)?, r.get::<_, String>(4)?, r.get::<_, i64>(5)?, r.get::<_, String>(6)?, r.get::<_, String>(7)?, r.get::<_, String>(8)?, r.get::<_, String>(9)?, r.get::<_, String>(10)?, r.get::<_, String>(11)?)),
     ).ok()?;
     Some(json!({
         "ok": true, "id": rid, "entity_id": r.0, "status": r.1, "phase": r.2, "note": r.3,
@@ -352,6 +454,8 @@ pub fn view(db: &Connection, wid: i64, rid: i64) -> Option<Value> {
         "media_note": r.7, "error": r.8,
         "options": serde_json::from_str::<Value>(&r.9).unwrap_or(json!({})),
         "target": serde_json::from_str::<Value>(&r.10).unwrap_or(json!(null)),
+        // what each try of each build got back (GM-only, like the whole run): the dialog's "What the model said"
+        "attempts": serde_json::from_str::<Value>(&r.11).unwrap_or(json!({})),
     }))
 }
 

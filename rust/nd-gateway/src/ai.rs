@@ -214,6 +214,22 @@ pub(crate) fn thinking_params(b: &Backend, model: &str, think: bool, extra: &Map
     (Value::Object(kwargs), None)
 }
 
+/// How much a call will reason, as a word for sizing its output budget: `none` (a template switch is off and no level is sent), `low` (minimal / low),
+/// `medium`, or `high` (anything above, or the template's own default when thinking is simply on).
+pub(crate) fn reasoning_level(b: &Backend, model: &str, think: bool, extra: &Map<String, Value>, structured: bool) -> &'static str {
+    let think = task_think(b, model, think, extra, structured);
+    let (kwargs, effort) = thinking_params(b, model, think, extra);
+    let on = kwargs.get("enable_thinking").and_then(Value::as_bool).unwrap_or(false);
+    match effort.as_deref() {
+        Some("none") => "none",
+        Some("minimal") | Some("low") => "low",
+        Some("medium") => "medium",
+        Some(_) => "high",
+        None if on => "high",
+        None => "none",
+    }
+}
+
 fn env(k: &str) -> String {
     std::env::var(k).unwrap_or_default()
 }
@@ -1403,10 +1419,9 @@ pub(crate) async fn generate_chat(b: &Backend, model: &str, system: &str, messag
     generate_chat_format(b, model, system, messages, think, extra, None).await
 }
 
-/// `generate_chat(..., format=schema)`: structured output as `response_format`, retried in plain mode when the backend has no grammar
-/// engine for it
-pub(crate) async fn generate_chat_format(b: &Backend, model: &str, system: &str, messages: &[Value], think: bool, extra: &Map<String, Value>,
-                                         format: Option<&Value>) -> String {
+/// The body of one non-streamed chat call, and what it settled on: whether the model thinks (a structured call is "not thinking" for a profile model unless
+/// the request chose a level) and the full message list (system first). Shared by `generate_chat_format` and `chat_detail`.
+fn chat_request(b: &Backend, model: &str, system: &str, messages: &[Value], think: bool, extra: &Map<String, Value>, format: Option<&Value>) -> (Map<String, Value>, bool, Vec<Value>) {
     let mut full: Vec<Value> = if system.is_empty() { vec![] } else { vec![json!({"role": "system", "content": system})] };
     full.extend(messages.iter().cloned());
     let think = task_think(b, model, think, extra, format.is_some());
@@ -1422,6 +1437,103 @@ pub(crate) async fn generate_chat_format(b: &Backend, model: &str, system: &str,
     if let Some(f) = format {
         body.insert("response_format".into(), json!({"type": "json_schema", "json_schema": {"name": "response", "schema": f}}));
     }
+    (body, think, full)
+}
+
+/// What one chat call came back with, in pieces (the stats run keeps them to tell the GM what the model did).
+#[derive(Debug, Clone, Default)]
+pub(crate) struct ChatOut {
+    /// the answer text with any leaked reasoning removed ("" when there is none)
+    pub text: String,
+    /// the answer text as the server sent it
+    pub content: String,
+    /// `reasoning_content` (or `reasoning`) as the server sent it
+    pub reasoning: String,
+    /// `finish_reason`, "" when not reported
+    pub finish: String,
+    /// HTTP status; 0 = the server was not reached or its answer could not be read
+    pub status: u16,
+    /// the transport / HTTP error text ("" when the call succeeded)
+    pub error: String,
+    /// characters of reasoning that were inside the answer text and were removed
+    pub leaked: usize,
+    /// what the request asked for: max_tokens, thinking switch, effort, schema
+    pub sent: Value,
+}
+
+/// One non-streamed chat call that reports everything instead of a sentinel text: no automatic retries (the caller owns the ladder), only the
+/// retry of a refused Thinking request. `format` is sent as `response_format`; an HTTP error is returned, never hidden.
+pub(crate) async fn chat_detail(b: &Backend, model: &str, system: &str, messages: &[Value], think: bool, extra: &Map<String, Value>, format: Option<&Value>) -> ChatOut {
+    let (mut body, think, _full) = chat_request(b, model, system, messages, think, extra, format);
+    let mut out = ChatOut::default();
+    let mut retried = false;
+    loop {
+        out.sent = json!({
+            "max_tokens": body.get("max_tokens").cloned().unwrap_or(Value::Null),
+            "enable_thinking": body.get("chat_template_kwargs").and_then(|k| k.get("enable_thinking")).cloned().unwrap_or(Value::Null),
+            "reasoning_effort": body.get("reasoning_effort").cloned().unwrap_or(Value::Null),
+            "response_format": body.contains_key("response_format"),
+        });
+        let Some(req) = backend_request(b, "POST", "/v1/chat/completions", Some(&Value::Object(body.clone()))) else {
+            out.error = "could not build the request".into();
+            return out;
+        };
+        let resp = match client().request(req).await {
+            Ok(r) => r,
+            Err(e) => { out.error = format!("could not reach the model server: {e}"); return out; }
+        };
+        out.status = resp.status().as_u16();
+        let bytes = match resp.into_body().collect().await {
+            Ok(c) => c.to_bytes(),
+            Err(e) => { out.status = 0; out.error = format!("the model server's answer could not be read: {e}"); return out; }
+        };
+        if out.status >= 400 {
+            let message = match serde_json::from_slice::<Value>(&bytes) {
+                Ok(Value::Object(o)) => match o.get("error") {
+                    Some(Value::Object(e)) => e.get("message").map(|m| match m { Value::String(s) => s.clone(), other => other.to_string() }).unwrap_or_default(),
+                    Some(Value::String(s)) if !s.is_empty() => s.clone(),
+                    _ => o.get("detail").map(|d| d.to_string()).unwrap_or_default(),
+                },
+                _ => String::from_utf8_lossy(&bytes).chars().take(500).collect(),
+            };
+            let message = if message.is_empty() { format!("HTTP {}", out.status) } else { message };
+            if think && !retried && thinking_rejection(out.status as i64, &message) {
+                // a model that refuses the thinking switch: the same call once without it
+                retried = true;
+                body.insert("chat_template_kwargs".into(), json!({"enable_thinking": false}));
+                body.remove("reasoning_effort");
+                continue;
+            }
+            out.error = message.chars().take(500).collect();
+            return out;
+        }
+        let Ok(data) = serde_json::from_slice::<Value>(&bytes) else {
+            out.error = "the model server's answer is not JSON".into();
+            return out;
+        };
+        let choice = data.get("choices").and_then(|c| c.as_array()).and_then(|c| c.first()).cloned().unwrap_or(json!({}));
+        let msg = choice.get("message").cloned().unwrap_or(json!({}));
+        out.content = match msg.get("content") {
+            Some(Value::String(s)) => s.clone(),
+            // a list of parts ([{type: text, text}]) as some servers send
+            Some(Value::Array(parts)) => parts.iter().filter_map(|p| p.get("text").and_then(Value::as_str)).collect::<Vec<_>>().join(""),
+            _ => String::new(),
+        };
+        out.reasoning = ["reasoning_content", "reasoning"].iter().find_map(|k| msg.get(*k).and_then(Value::as_str).filter(|s| !s.is_empty())).unwrap_or("").to_string();
+        out.finish = choice.get("finish_reason").and_then(Value::as_str).unwrap_or("").to_string();
+        if !out.content.is_empty() {
+            out.text = strip_leaked_reasoning_logged(&out.content, model, "a stats draft");
+            out.leaked = out.content.chars().count().saturating_sub(out.text.chars().count());
+        }
+        return out;
+    }
+}
+
+/// `generate_chat(..., format=schema)`: structured output as `response_format`, retried in plain mode when the backend has no grammar
+/// engine for it
+pub(crate) async fn generate_chat_format(b: &Backend, model: &str, system: &str, messages: &[Value], think: bool, extra: &Map<String, Value>,
+                                         format: Option<&Value>) -> String {
+    let (body, think, full) = chat_request(b, model, system, messages, think, extra, format);
     let Some(req) = backend_request(b, "POST", "/v1/chat/completions", Some(&Value::Object(body))) else { return "[AI unavailable: request]".into() };
     let resp = match client().request(req).await {
         Ok(r) => r,

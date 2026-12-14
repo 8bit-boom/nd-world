@@ -200,15 +200,19 @@ async fn a_run_sends_the_entity_its_note_the_rules_and_an_example() {
     assert!(body_now.contains("## Stats\n* **Health**: 18") && cf.contains("\"18\""), "a draft is only a draft: {body_now} {cf}");
 }
 
+// Behaviour changed on purpose (AI stats hardening): the single "repair" request that fed the bad answer back with no task is replaced by a ladder of
+// three tries (schema, plain JSON, plain list), so a model that answers in prose three times is asked three times, and the error says what happened.
+// The cases that do recover are in `ai_stats_ladder.rs`.
 #[tokio::test]
-async fn invalid_json_gets_one_repair_and_then_an_error_build() {
-    let (t, s) = world("run_repair.db", vec!["Armor 2, healthy like a horse.", "still not json"]).await;
+async fn invalid_json_climbs_the_ladder_and_then_is_an_error_build_with_a_reason() {
+    let (t, s) = world("run_repair.db", vec!["Armor 2, healthy like a horse.", "still not json", "no luck either"]).await;
     let (_, body) = call(&t, "POST", "/api/entities/601/ai-stats", &t.gm, Some(json!({"client_key": "c2"}))).await;
     let rid = body["run_id"].as_i64().unwrap();
     let done = poll(&t, rid).await;
     assert_eq!(done["status"], "error", "{done}");
     assert_eq!(done["drafts"][0]["state"], "error");
-    assert_eq!(s.seen.lock().unwrap().len(), 2, "one repair request was asked for");
+    assert_eq!(done["drafts"][0]["error_code"], "not_json");
+    assert_eq!(s.seen.lock().unwrap().len(), 3, "schema, plain JSON, plain list");
 }
 
 #[tokio::test]

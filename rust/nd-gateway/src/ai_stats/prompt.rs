@@ -8,8 +8,23 @@ use serde_json::{json, Value};
 
 pub const STATS_SYSTEM: &str = "You write game statistics for a tabletop role-playing game master, in THIS WORLD'S OWN FORMAT AND NUMBERS.\nUse the RULES and the EXAMPLES below as the source of every number. Copy their scale, names and style: if the examples give Health 10-30, stay in that range for a similar creature; if the rules give a formula, apply it and show it. For every value say where it came from: \"cite\" is the label of the passage ([R2], [X1], [G3], [M1], [E]).\nIf no passage supports a value, you may still give one, but set \"invented\": true and say in \"why\", in one sentence, what you based it on. Never leave a required field empty: estimate and label it. Write numbers as plain numbers and dice as 2d6+1. Use exactly the keys listed in TARGET. Keep GM secrets from the entity out of values a player could read; put them in \"assumptions\" if they matter. If a choice only the GM can make is missing (the tier, the role, the party size) and the OPTIONS do not give it, return \"ask\" with at most 4 questions (2-4 options each) instead of guessing, unless ASKING is off. Reply with the JSON object only.";
 
-/// What to send when the model answered with something that is not the JSON object.
-pub const REPAIR: &str = "Reply with only the JSON object for the schema. No prose, no code fence.";
+/// The system text of the last try: the same instruction, but the answer is a plain list of `key: value` lines.
+pub const STATS_SYSTEM_LINES: &str = "You write game statistics for a tabletop role-playing game master, in THIS WORLD'S OWN FORMAT AND NUMBERS.\nUse the RULES and the EXAMPLES below as the source of every number. Copy their scale, names and style. For every value say where it came from by ending the line with the label of the passage in square brackets, like [R2], [X1], [G3], [M1] or [E]. If no passage supports a value you may still give one, but end that line with [invented: one sentence on what you based it on]. Never leave a required field empty: estimate and label it. Write numbers as plain numbers and dice as 2d6+1. Use exactly the keys listed in TARGET. Do not ask questions: decide, and list what you assumed. Reply with the plain list described at the end, nothing else: no JSON, no code fence.";
+
+/// The format block of the last try, with the template's own field ids when there are any.
+pub fn lines_format(fields: &[(String, String)]) -> String {
+    let mut out = String::from("\n\nANSWER FORMAT (plain text, not JSON, no code fence). One line per value, `key: value`, then the citation in square brackets:\nlabel: a short name for this build\n");
+    if fields.is_empty() {
+        out.push_str("Health: 24 [R1]\nArmor: 3 [X1]\nSpeed: 6 m [invented: based on similar creatures]\n");
+    } else {
+        for (id, label) in fields.iter().take(40) {
+            out.push_str(&format!("{id}: <value> [R1]    (that is {label})\n"));
+        }
+        out.push_str("Then any further line you want to add as `Name: value [cite]`.\n");
+    }
+    out.push_str("Then, if there is more to say (tactics, abilities, loot), a `## Tactics` heading (or any other title) followed by Markdown text, and last a `## Assumptions` heading with one `- ` line per assumption.");
+    out
+}
 
 /// The draft's shape (D6). A field template gets its own ids as properties, so a small model cannot invent one.
 pub fn schema(target: &super::format::Target, ask: Option<&Value>) -> Value {

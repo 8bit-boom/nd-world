@@ -132,7 +132,9 @@ pub fn gather(db: &Connection, wid: i64, entity_id: i64, opts: &Opts) -> Result<
         .ok()
         .and_then(|v| v.as_object().cloned())
         .ok_or_else(|| "No such entity in this world".to_string())?;
-    let window = window_for(opts.window);
+    // the evidence gets the window minus what the answer and its thinking may need (the model's answer is part of the same window)
+    let full = window_for(opts.window);
+    let window = (full - super::answer::answer_reserve(full, &opts.think)).max(1_024);
     let template_id = entity.get("template_id").and_then(Value::as_i64).unwrap_or(0);
     let mut fields = entity_fields::template_fields(db, template_id);
     if fields.is_empty() {
