@@ -58,3 +58,16 @@ test('in the history a chosen variant stands alone and unchosen ones are short',
   assert.ok(h.includes('Variant A — One:') && h.includes('Variant B — Two:\nsecond') && h.length < 800);
   assert.equal(V.historyText({ content: 'plain' }), 'plain');
 });
+
+test('tabLabel names a take, ticks the chosen one and warns a failed one', () => {
+  assert.equal(V.tabLabel({ n: 1, label: 'Steady' }, 0), 'A · Steady');
+  assert.equal(V.tabLabel({ n: 2, label: 'Sneaky' }, 1, 2), 'B · Sneaky ✓');
+  assert.equal(V.tabLabel({ n: 3, state: 'error' }, 2), 'C · Variant 3 ⚠');
+});
+
+test('metaText joins seconds, sampling and where the take came from', () => {
+  assert.equal(V.metaText({ ms: 4200, sampling: 't0.85 p1.0 k0' }), '4.2 s · t0.85 p1.0 k0');
+  assert.equal(V.metaText({ ms: 25400 }), '25 s');
+  assert.equal(V.metaText({ source: 'inline' }), 'offered by the AI');
+  assert.equal(V.metaText({}), '');
+});
