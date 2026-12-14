@@ -458,7 +458,7 @@ medium); `the_poll_shows_finished_variants_and_resets_the_text_between_them`; `c
 `inline_variant_sections_become_variants`; `variants_write_no_files_until_chosen`; `a_player_cannot_choose_or_regenerate` (403).
 **Verify:** `cd rust && cargo test -p nd-gateway --test workbench_variants && cargo test -p nd-gateway --test workbench_turns && cargo test -p nd-gateway --test workbench_ask`
 **Risks/Rollback:** GPU time grows n times; the default stays 1. Revert the item's commits.
-**Depends on:** AQ-04 (`begin`, `req_json`), AQ-05. `Status: TODO`
+**Depends on:** AQ-04 (`begin`, `req_json`), AQ-05. `Status: DONE 23575356`
 
 ### AQ-08 The variants UI: tabs, Use this, Combine, Regenerate this one, More like this; inline answers (M)
 **Problem/evidence:** D4 actions need a UI. `bubble()` draws one body.
