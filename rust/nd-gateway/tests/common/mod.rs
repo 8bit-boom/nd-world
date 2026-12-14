@@ -12,7 +12,15 @@ pub struct TestApp {
     pub gm: String,
 }
 
+/// Every route group the gateway serves; what `start` turns on.
+pub const ALL_ROUTES: [&str; 9] = ["login", "dice_roll", "live", "pages", "writes", "ai", "mcp", "fans", "auth"];
+
 pub async fn start(db_name: &str) -> TestApp {
+    start_with(db_name, &ALL_ROUTES, "isolated-test-key").await
+}
+
+/// Like `start`, for a test that needs a smaller route set or its own secret key (what it asserts may depend on them).
+pub async fn start_with(db_name: &str, routes: &[&str], secret_key: &str) -> TestApp {
     let dir = tempfile::tempdir().unwrap();
     let repo = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     std::env::set_var("ND_PYTHON_FREE", "1");
@@ -27,9 +35,8 @@ pub async fn start(db_name: &str) -> TestApp {
         db_path: dir.path().join(db_name),
         accel_token: String::new(),
         trust_proxy: false,
-        rust_routes: ["login", "dice_roll", "live", "pages", "writes", "ai", "mcp", "fans", "auth"]
-            .iter().map(|s| s.to_string()).collect(),
-        secret_key: Some("isolated-test-key".into()),
+        rust_routes: routes.iter().map(|s| s.to_string()).collect(),
+        secret_key: Some(secret_key.into()),
     };
     nd_render::set_paths(repo.join("static"), dir.path().join("uploads"));
     nd_gateway::startup::init_db(&cfg);

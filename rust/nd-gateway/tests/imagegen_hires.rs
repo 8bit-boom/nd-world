@@ -1,5 +1,7 @@
 //! Highres fix on Unsloth Studio: Studio generates at the asked size only, so the second pass (the upscaled picture back through img2img at the
 //! target size) and the plain upscale factor are done by the gateway. The saved picture must have the target size, not the base one.
+
+mod common;
 use axum::body::{to_bytes, Body};
 use axum::http::{header, Request, StatusCode};
 use serde_json::{json, Value};
@@ -52,29 +54,14 @@ async fn highres_fix_and_upscale_factor_make_the_bigger_picture() {
     let port = listener.local_addr().unwrap().port();
     tokio::spawn(async move { axum::serve(listener, mock).await.unwrap() });
 
-    let dir = tempfile::tempdir().unwrap();
-    let repo = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-    std::env::set_var("ND_PYTHON_FREE", "1");
-    std::env::set_var("GM_EMAIL", "gm@example.test");
-    std::env::set_var("GM_PASSWORD", "isolated-test-password");
     std::env::set_var("UNSLOTH_IMAGE_MODEL", "test-image-model");
-    let cfg = nd_gateway::Config {
-        listen: "127.0.0.1:8000".into(), static_dir: repo.join("static"), templates_dir: repo.join("assets/templates"), accel_root: dir.path().to_path_buf(),
-        db_path: dir.path().join("img.db"), accel_token: String::new(), trust_proxy: false,
-        rust_routes: ["login", "pages", "writes", "ai", "auth"].iter().map(|s| s.to_string()).collect(), secret_key: Some("k".into()),
-    };
-    nd_render::set_paths(repo.join("static"), dir.path().join("uploads"));
-    nd_gateway::startup::init_db(&cfg);
+    let common::TestApp { app, cfg, dir, gm } = common::start_with("img.db", &["login", "pages", "writes", "ai", "auth"], "k").await;
     let db = rusqlite::Connection::open(&cfg.db_path).unwrap();
     let url = format!("http://127.0.0.1:{port}");
     if db.execute("UPDATE app_settings SET llm_url = ?1, llm_api_key = 'k', llm_model = 'm'", [&url]).unwrap() == 0 {
         db.execute("INSERT INTO app_settings (llm_url, llm_api_key, llm_model) VALUES (?1, 'k', 'm')", [&url]).unwrap();
     }
     drop(db);
-    let app = nd_gateway::router(Arc::new(cfg.clone()));
-    let login = Request::builder().method("POST").uri("/api/login").header(header::CONTENT_TYPE, "application/json")
-        .body(Body::from(r#"{"email":"gm@example.test","password":"isolated-test-password"}"#)).unwrap();
-    let gm = app.clone().oneshot(login).await.unwrap().headers().get(header::SET_COOKIE).unwrap().to_str().unwrap().split(';').next().unwrap().to_string();
 
     let run = |body: Value| {
         let (app, gm) = (app.clone(), gm.clone());

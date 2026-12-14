@@ -1,4 +1,6 @@
 //! "Make a map with AI": a Location's words and pictures become a room-graph spec for the Map Maker studio.
+
+mod common;
 use axum::body::{to_bytes, Body};
 use axum::http::{header, Request, StatusCode};
 use serde_json::{json, Value};
@@ -14,8 +16,6 @@ struct Rig {
 }
 
 async fn rig(name: &str, replies: Vec<String>) -> Rig {
-    let dir = tempfile::tempdir().unwrap();
-    let repo = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let queue = Arc::new(Mutex::new(std::collections::VecDeque::from(replies)));
     let seen: Arc<Mutex<Vec<Value>>> = Arc::new(Mutex::new(vec![]));
     let (q2, s2) = (queue.clone(), seen.clone());
@@ -35,16 +35,7 @@ async fn rig(name: &str, replies: Vec<String>) -> Rig {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let port = listener.local_addr().unwrap().port();
     tokio::spawn(async move { axum::serve(listener, mock).await.unwrap() });
-    std::env::set_var("ND_PYTHON_FREE", "1");
-    std::env::set_var("GM_EMAIL", "gm@example.test");
-    std::env::set_var("GM_PASSWORD", "isolated-test-password");
-    let cfg = nd_gateway::Config {
-        listen: "127.0.0.1:8000".into(), static_dir: repo.join("static"), templates_dir: repo.join("assets/templates"), accel_root: dir.path().to_path_buf(),
-        db_path: dir.path().join(format!("{name}.db")), accel_token: String::new(), trust_proxy: false,
-        rust_routes: ["login", "pages", "writes", "ai", "auth"].iter().map(|s| s.to_string()).collect(), secret_key: Some("k".into()),
-    };
-    nd_render::set_paths(repo.join("static"), dir.path().join("uploads"));
-    nd_gateway::startup::init_db(&cfg);
+    let common::TestApp { app, cfg, dir, gm } = common::start_with(&format!("{name}.db"), &["login", "pages", "writes", "ai", "auth"], "k").await;
     let db = rusqlite::Connection::open(&cfg.db_path).unwrap();
     let url = format!("http://127.0.0.1:{port}");
     if db.execute("UPDATE app_settings SET llm_url = ?1, llm_api_key = 'k', llm_model = 'm'", [&url]).unwrap() == 0 {
@@ -54,10 +45,6 @@ async fn rig(name: &str, replies: Vec<String>) -> Rig {
     drop(db);
     std::fs::create_dir_all(dir.path().join("uploads")).unwrap();
     image::RgbImage::from_pixel(64, 48, image::Rgb([30, 90, 160])).save(dir.path().join("uploads/gate.png")).unwrap();
-    let app = nd_gateway::router(Arc::new(cfg.clone()));
-    let login = Request::builder().method("POST").uri("/api/login").header(header::CONTENT_TYPE, "application/json")
-        .body(Body::from(r#"{"email":"gm@example.test","password":"isolated-test-password"}"#)).unwrap();
-    let gm = app.clone().oneshot(login).await.unwrap().headers().get(header::SET_COOKIE).unwrap().to_str().unwrap().split(';').next().unwrap().to_string();
     Rig { app, gm, db_path: cfg.db_path.clone(), seen, _dir: dir }
 }
 

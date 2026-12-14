@@ -1,54 +1,11 @@
+mod common;
 use axum::body::{Body, to_bytes};
 use axum::http::{Request, StatusCode, header};
-use std::sync::Arc;
 use tower::ServiceExt;
 
 #[tokio::test]
 async fn entity_forms_can_save_and_return_to_the_same_kind_and_folder() {
-    let dir = tempfile::tempdir().unwrap();
-    let repo = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-    std::env::set_var("ND_PYTHON_FREE", "1");
-    std::env::set_var("GM_EMAIL", "gm@example.test");
-    std::env::set_var("GM_PASSWORD", "isolated-test-password");
-    let cfg = nd_gateway::Config {
-        listen: "127.0.0.1:8000".into(),
-        static_dir: repo.join("static"),
-        templates_dir: repo.join("assets/templates"),
-        accel_root: dir.path().to_path_buf(),
-        db_path: dir.path().join("save-return.db"),
-        accel_token: String::new(),
-        trust_proxy: false,
-        rust_routes: ["login", "pages", "writes", "auth"]
-            .iter()
-            .map(|s| s.to_string())
-            .collect(),
-        secret_key: Some("isolated-save-return-key".into()),
-    };
-    nd_render::set_paths(repo.join("static"), dir.path().join("uploads"));
-    nd_gateway::startup::init_db(&cfg);
-    let app = nd_gateway::router(Arc::new(cfg.clone()));
-    let login = Request::builder()
-        .method("POST")
-        .uri("/api/login")
-        .header(header::CONTENT_TYPE, "application/json")
-        .body(Body::from(
-            r#"{"email":"gm@example.test","password":"isolated-test-password"}"#,
-        ))
-        .unwrap();
-    let cookie = app
-        .clone()
-        .oneshot(login)
-        .await
-        .unwrap()
-        .headers()
-        .get(header::SET_COOKIE)
-        .unwrap()
-        .to_str()
-        .unwrap()
-        .split(';')
-        .next()
-        .unwrap()
-        .to_string();
+    let common::TestApp { app, cfg, dir: _dir, gm: cookie } = common::start_with("save-return.db", &["login", "pages", "writes", "auth"], "isolated-save-return-key").await;
     let form = |path: String, fields: &[(&str, &str)]| {
         let boundary = "----nd-save-return-boundary";
         let mut body = String::new();
