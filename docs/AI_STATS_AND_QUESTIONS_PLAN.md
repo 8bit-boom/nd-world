@@ -601,7 +601,7 @@ custom fields and parsed sections; dice by their mean through `script::distribut
 `one_running_run_per_entity`; `gm_only` (401, 403 player, 404 entity of another world).
 **Verify:** `cd rust && cargo test -p nd-gateway --test ai_stats && cargo test -p nd-gateway --lib ai_stats`
 **Risks/Rollback:** the new module is isolated. Remove the `lib.rs` block to switch it off.
-**Depends on:** AQ-02, AQ-04 (`ai_asks`), AQ-14, AQ-15, AQ-16. `Status: TODO`
+**Depends on:** AQ-02, AQ-04 (`ai_asks`), AQ-14, AQ-15, AQ-16. `Status: DONE 411f811b`
 
 ### AQ-18 Staging and applying: `entity_stats` changes, diff, revision, undo (L)
 **Problem/evidence:** D7. Entity changes cannot carry custom fields today (`WB:346-356, 880-945, 2772-2795`).
