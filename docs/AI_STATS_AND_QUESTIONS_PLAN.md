@@ -648,21 +648,21 @@ Campaign source: the entity pins of `session_room::items_of(db, cid)`. Sweep: ru
 **Tests** (`T/ai_stats_bulk.rs`): `a_bulk_run_stages_one_draft_per_entity_without_stats_and_applies_none`; `entities_with_stats_are_skipped`; `cancel_stops_between_entities_and_continue_does_not_redo_staged_ones`; `a_restart_marks_it_interrupted_and_continue_resumes`;
 `a_question_marks_the_item_and_the_rest_go_on`; `one_bulk_per_world`; `campaign_pins_as_the_source`; `the_limit_is_enforced`; `gm_only`.
 **Verify:** `cd rust && cargo test -p nd-gateway --test ai_stats_bulk && cargo test -p nd-gateway --test ai_stats`
-**Depends on:** AQ-17, AQ-18. `Status: DONE d93ad90e`
+**Depends on:** AQ-17, AQ-18. `Status: DONE f73f2647`
 
 ### AQ-21 The review list for bulk drafts (M)
 **Change:** `entity-ai-stats.js` exports `ndAiStatsReview.open(bulkId)`, a dialog listing the items (entity link, status, label, flag count, an expandable diff, a question card for `needs_answer`), with select all, **Apply selected** (sequential apply
 calls; per-row 409 shown with "Reload"), **Discard selected**, and progress while the bulk runs. Pure helpers in `ai-stats-core.js` (`groupItems`, `counts`).
 **Tests:** `T/ai_stats_core.js` add the helpers' tests.
 **Verify:** `node --test rust/nd-gateway/tests/*.js`
-**Depends on:** AQ-19, AQ-20. `Status: TODO`
+**Depends on:** AQ-19, AQ-20. `Status: DONE 42d39387`
 
 ### AQ-22 Campaign Room hook (M)
 **Change:** `static/js/session-room.js`: ⋯ More → **🎲 AI stats for pinned…** dialog (kinds with counts from the room, "only those without stats" on, limit, tier, role, party size, instruction, read media off) → `POST /api/ai-stats/bulk {campaign_id}`, a progress box
 under the header (like the summary box), and **Review drafts** → `ndAiStatsReview.open`. The card ⋯ menu of an entity pin gets **🎲 AI stats…** (opens the entity dialog). `campaign_room.html` includes the scripts. The Cockpit is unchanged.
 **Tests:** `T/ai_stats_core.js` add `pinnedKinds(room)`; `T/session_room.js` keeps passing.
 **Verify:** `node --test rust/nd-gateway/tests/*.js && cd rust && cargo test -p nd-gateway --test session_room`
-**Depends on:** AQ-21. `Status: TODO`
+**Depends on:** AQ-21. `Status: DONE 42d39387`
 
 ### AQ-23 Workbench hooks: agent action, tool registry, chat directive (M)
 **Change:**
@@ -672,7 +672,7 @@ under the header (like the summary box), and **Review drafts** → `ndAiStatsRev
   a chip "🎲 Stats draft for X — open" → `/entity/ID#ai-stats=RID`. `CHAT_TEXT` gets one sentence about it.
 **Tests:** `T/workbench_agent_ask.rs` or `T/ai_stats.rs` add `the_agent_can_stage_stats` (an entity_stats change exists; the entity is unchanged) and `a_chat_stats_block_starts_a_run_and_leaves_a_chip`. `T/workbench_markdown.js` adds the chip test.
 **Verify:** `cd rust && cargo test -p nd-gateway --test ai_stats -- the_agent a_chat_stats && cargo test -p nd-gateway --test world_workbench_tools ; node --test rust/nd-gateway/tests/*.js`
-**Depends on:** AQ-17, AQ-18. `Status: TODO`
+**Depends on:** AQ-17, AQ-18. `Status: DONE d93ad90e`
 
 ### Phase 4: polish and docs
 
