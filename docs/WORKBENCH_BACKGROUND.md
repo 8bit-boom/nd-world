@@ -60,3 +60,19 @@ them unless the request brings its own.
 
 The same store holds `script_followup` ("Run scripts, then let the model see the output", default on): the turn uses the request's explicit `script_followup`
 when it has one, else the project's value.
+
+## Questions: a turn may stop and ask instead of answering
+
+The model can end its answer with one fenced `nd-ask` block (the format and the cleaning rules are in `docs/WORKBENCH_TOOLS.md`). The server then does not finish the turn normally:
+
+1. `world_workbench/ask.rs` takes the block out of the text, cleans it (`normalize`: 1-4 questions, 2-4 options each, an "Other" option removed because the page always offers one, ids and headers repaired) and drops questions this chat already asked (`dedupe`).
+2. The questions are saved in `ai_asks` (`origin: "turn"`, the round number, the preface, `questions_json`), the turn row gets status **`waiting`**, and the saved chat keeps the assistant message as the preface with `state: "waiting"`, `ask` and `ask_id`. The task ends — nothing waits on a connection.
+3. `GET .../turns/{id}` on a waiting turn answers with `ask`, so the card is there when the page is reopened, on another device, or after a restart: the start-up sweep only touches `running` rows, and `waiting` is deliberately left alone.
+4. `POST .../turns/{id}/answer` (or `/skip`) claims the ask row atomically (`409` when it is no longer `waiting`), marks the old turn `answered`, writes the answers onto the saved message, and starts a **continuation turn** with `begin`: the answer text becomes a user message and the parent's stored `req_json` (Effort, tier, Deep read, window, template, sampling) is reused, so it reads as one conversation that paused. The same `client_key` yields the same continuation.
+5. The model sees its own questions as a plain list (`ask::history_text`) and the answers as one message, with "Do not ask these questions again".
+
+Limits are the server's, not the model's: `ask_mode` (`never` / `when_needed` / `creation`), `max_asks` rounds per task and `ask_first` from the composer are resolved in `settings::project_ask` and put into the prompt; a block that arrives when asking is off or out of rounds is stripped and one automatic follow-up request tells the model to decide and state its assumptions. A new message typed while a question waits marks it `superseded` (the card is greyed out and the model still sees what it asked).
+
+Files: `rust/nd-gateway/src/world_workbench/ask.rs` (parser, validator, prompt texts), `world_workbench/turn.rs` (waiting, answer, continuation), `static/js/workbench-ask.js` (card, collected answers, summary — Node test `rust/nd-gateway/tests/workbench_ask.js`), wiring in `static/js/workbench-chat.js`. Tests: `rust/nd-gateway/tests/workbench_ask.rs`.
+
+**Not verified with a real model:** how well Inkling 2 Mini and Qwen3.8 27B follow the `nd-ask` format (the tests use a scripted Studio).
