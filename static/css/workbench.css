@@ -140,3 +140,35 @@ a.wb-cite[href]:hover{background:var(--bg3)}
 .wb-msg-body li.wb-task input{margin-right:.35rem;vertical-align:middle}
 .wb-msg-body li>ul,.wb-msg-body li>ol{margin:.15rem 0 .15rem 1.1rem}
 /* the table / chart / toolbar rules are in md-viz.css (shared with the AI Chat page) */
+
+/* The questions the AI stops on (workbench-ask.js) and the project's questions/variants settings. */
+.wb-ask{max-width:100%;margin:.5rem 0;padding:.6rem .7rem;border:1px solid var(--neon);border-radius:8px;background:var(--bg2)}
+.wb-ask-done{border-color:var(--border);opacity:.9}
+.wb-ask-q{min-width:0;margin:0 0 .55rem;padding:0;border:0}
+.wb-ask-q legend{margin-bottom:.25rem;padding:0;font-size:.85rem;color:var(--text)}
+.wb-ask-head{display:inline-block;margin-right:.3rem;padding:0 .3rem;border:1px solid var(--border);border-radius:3px;font-size:.68rem;letter-spacing:.06em;text-transform:uppercase;color:var(--neon)}
+.wb-ask-opt{display:flex;gap:.45rem;align-items:baseline;padding:.3rem .4rem;border:1px solid transparent;border-radius:5px;cursor:pointer}
+.wb-ask-opt:hover{border-color:var(--border);background:var(--bg3)}
+.wb-ask-opt input{margin-top:.25rem;flex:none}
+.wb-ask-label{font-size:.85rem}
+.wb-ask-desc{font-size:.76rem;color:var(--text-dim)}
+.wb-ask-other,.wb-ask-note{display:flex;gap:.4rem;align-items:center;margin-top:.25rem;font-size:.78rem;color:var(--text-dim)}
+.wb-ask-other input,.wb-ask-note input{flex:1;min-width:0}
+.wb-ask-reason,.wb-ask-summary{margin:.2rem 0;font-size:.76rem;color:var(--text-dim)}
+.wb-ask-actions{display:flex;gap:.4rem;margin-top:.5rem}
+.wb-ask-actions button{background:none;border:1px solid var(--neon);color:var(--neon);border-radius:4px;padding:.25rem .7rem;font:inherit;font-size:.8rem;cursor:pointer}
+.wb-ask-actions button:hover{background:var(--bg3)}
+.wb-ask-pending{font-size:.8rem;color:var(--text-dim)}
+.wb-chat-ask{font-size:.78rem;color:var(--neon);min-height:1.1rem}
+.wb-ask-first{background:none;border:1px solid var(--border);color:var(--text-dim);border-radius:4px;padding:.15rem .5rem;font:inherit;font-size:.76rem;cursor:pointer}
+.wb-ask-first[aria-pressed="true"]{border-color:var(--neon);color:var(--neon)}
+.wb-ask-settings{display:flex;flex-wrap:wrap;gap:.6rem;align-items:flex-end;margin-top:.6rem;padding-top:.5rem;border-top:1px solid var(--border)}
+.wb-ask-settings label{display:flex;flex-direction:column;gap:.2rem;font-size:.75rem;color:var(--text-dim)}
+.wb-ask-settings label.wb-think-keep{flex-direction:row;align-items:center}
+.wb-ask-settings input,.wb-ask-settings select{width:100%;box-sizing:border-box}
+@media (max-width:640px){
+.wb-ask-opt{align-items:center;min-height:44px}
+.wb-ask-other,.wb-ask-note{flex-wrap:wrap}
+.wb-ask-actions{position:sticky;bottom:0;padding:.4rem 0;background:var(--bg2)}
+.wb-ask-actions button{flex:1;min-height:44px}
+}

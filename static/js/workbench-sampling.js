@@ -79,6 +79,11 @@
       inp.placeholder = e && e.value != null ? String(e.value) + " (" + (SOURCES[e.source] || e.source) + ")" : "model default";
     });
     if ($("wb-script-followup")) $("wb-script-followup").checked = s.script_followup !== false;
+    // the same store also keeps how far the AI may ask and how many answers it may offer (ask_mode, max_asks, variants, inline_variants)
+    if ($("wb-ask-mode")) $("wb-ask-mode").value = ["never", "when_needed", "creation"].indexOf(s.ask_mode) >= 0 ? s.ask_mode : "when_needed";
+    if ($("wb-ask-rounds")) $("wb-ask-rounds").value = s.max_asks == null ? "" : s.max_asks;
+    if ($("wb-variants-count")) $("wb-variants-count").value = s.variants == null ? "" : s.variants;
+    if ($("wb-inline-variants")) $("wb-inline-variants").checked = s.inline_variants !== false;
     $("wb-s-sum").textContent = (d.profile ? "Profile: " + d.profile.name + (d.profile.off ? " (off)" : "") + ". " : "") + "In use: " + summary(d.effective);
     if ($("wb-s-notes")) $("wb-s-notes").textContent = noticeLines(d.notices).join("\n");
     $("wb-s-rec").style.display = d.recommended ? "" : "none";
@@ -115,7 +120,20 @@
     if ($("wb-script-followup")) $("wb-script-followup").addEventListener("change", async (e) => {
       try { await call("POST", { script_followup: e.target.checked }); } catch (err) { $("wb-s-msg").textContent = "⚠ " + err.message; e.target.checked = !e.target.checked; }
     });
+    if ($("wb-ask-save")) $("wb-ask-save").addEventListener("click", saveAsk);
     root.wbSamplingLoad = load;
+  }
+
+  // the questions/variants block posts only its own keys, so it never rewrites the sampling fields
+  async function saveAsk() {
+    const msg = $("wb-ask-msg");
+    const body = { ask_mode: $("wb-ask-mode").value, inline_variants: $("wb-inline-variants").checked };
+    const rounds = $("wb-ask-rounds").value.trim(), builds = $("wb-variants-count").value.trim();
+    if (rounds !== "" && (!/^\d$/.test(rounds) || +rounds > 3)) { msg.textContent = "⚠ Question rounds are 0 to 3."; return; }
+    if (builds !== "" && (!/^\d$/.test(builds) || +builds < 1 || +builds > 4)) { msg.textContent = "⚠ Variants per answer are 1 to 4."; return; }
+    if (rounds !== "") body.max_asks = +rounds;
+    if (builds !== "") body.variants = +builds;
+    try { show(await call("POST", body)); msg.textContent = "Saved for this project."; } catch (e) { msg.textContent = "⚠ " + e.message; }
   }
   if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", init); else init();
 })(typeof window !== "undefined" ? window : globalThis);

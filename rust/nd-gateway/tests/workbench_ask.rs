@@ -525,3 +525,16 @@ async fn a_player_or_a_stranger_cannot_answer() {
     let (_, v) = r.call("GET", &format!("/api/ai/projects/11/turns/{tid}"), None).await;
     assert_eq!(v["status"], "waiting");
 }
+
+/// The questions are a project setting and a composer switch, not a prompt the GM has to remember to type.
+#[tokio::test]
+async fn the_settings_page_controls_exist() {
+    let r = rig("wb_ask_controls.db", vec![], 0).await;
+    let (status, page) = r.call("GET", "/workbench?project=11", None).await;
+    assert_eq!(status, 200, "{status}");
+    let html = page.as_str().unwrap_or_default().to_string();
+    for id in ["wb-ask-first", "wb-ask-mode", "wb-ask-rounds", "wb-variants-count", "wb-inline-variants", "wb-ask-save", "wb-chat-ask"] {
+        assert!(html.contains(&format!("id=\"{id}\"")), "the Workbench page is missing #{id}");
+    }
+    assert!(html.contains("workbench-ask.js") && html.contains("workbench-variants.js"), "the question helpers are not loaded");
+}
