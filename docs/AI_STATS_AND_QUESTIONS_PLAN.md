@@ -575,7 +575,7 @@ custom fields and parsed sections; dice by their mean through `script::distribut
 `invented_without_reason`, `outside_world_range`, `over_rule_cap`.
 **Tests (unit):** one per code; `core_rules_stat_cap_is_found` (`nd_render::app::data()["core_rules_md"]` gives a cap of 10 for "stat"); `range_needs_three_examples`; `dice_use_their_mean`.
 **Verify:** `cd rust && cargo test -p nd-gateway --lib ai_stats::check`
-**Depends on:** AQ-14, AQ-15 (`Ctx`). `Status: TODO`
+**Depends on:** AQ-14, AQ-15 (`Ctx`). `Status: DONE 51ee3385`
 
 ### AQ-17 The stats run: detached job, prompts, variants, questions, routes (L)
 **Problem/evidence:** D6, D8 and D2 for stats.
