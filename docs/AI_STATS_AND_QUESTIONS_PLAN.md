@@ -469,7 +469,7 @@ sent as `variants`. Phone: the tab strip scrolls inside the bubble (no page-wide
 **Tests:** `T/workbench_variants.js` add tests for any new pure helper (`tabLabel(v, i)`). Browser coverage in AQ-10.
 **Verify:** `node --test rust/nd-gateway/tests/*.js`
 **Risks/Rollback:** UI only.
-**Depends on:** AQ-07. `Status: TODO`
+**Depends on:** AQ-07. `Status: DONE c64f02cc`
 
 ### AQ-09 The agent can ask: job status `waiting`, saved agent state, answer resumes the job (L)
 **Problem/evidence:** `run_agent` keeps its state in local variables (`agent.rs:140-170`), so a pause would lose it. The enum of actions is fixed (`:91-96`).
