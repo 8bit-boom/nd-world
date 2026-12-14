@@ -54,37 +54,7 @@ fn titles(v: &Value) -> Vec<String> {
 
 #[tokio::test]
 async fn the_gm_prepares_the_campaign_room() {
-    let dir = tempfile::tempdir().unwrap();
-    let repo = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-    std::env::set_var("ND_PYTHON_FREE", "1");
-    std::env::set_var("GM_EMAIL", "gm@example.test");
-    std::env::set_var("GM_PASSWORD", "isolated-test-password");
-    let cfg = nd_gateway::Config {
-        listen: "127.0.0.1:8000".into(),
-        static_dir: repo.join("static"),
-        templates_dir: repo.join("assets/templates"),
-        accel_root: dir.path().to_path_buf(),
-        db_path: dir.path().join("room.db"),
-        accel_token: String::new(),
-        trust_proxy: false,
-        rust_routes: [
-            "login",
-            "dice_roll",
-            "live",
-            "pages",
-            "writes",
-            "ai",
-            "mcp",
-            "fans",
-            "auth",
-        ]
-        .iter()
-        .map(|s| s.to_string())
-        .collect(),
-        secret_key: Some("isolated-room-key".into()),
-    };
-    nd_render::set_paths(repo.join("static"), dir.path().join("uploads"));
-    nd_gateway::startup::init_db(&cfg);
+    let common::TestApp { app, cfg, dir: _dir, gm } = common::start_with("room.db", &["login", "dice_roll", "live", "pages", "writes", "ai", "mcp", "fans", "auth"], "isolated-room-key").await;
     let db = rusqlite::Connection::open(&cfg.db_path).unwrap();
     db.execute("INSERT INTO users (id, email, password_hash, display_name, is_gm, session_version, totp_enabled) VALUES (50, 'p@example.test', 'x', 'Pia', 0, 0, 0)", []).unwrap();
     db.execute(
@@ -106,29 +76,6 @@ async fn the_gm_prepares_the_campaign_room() {
     db.execute("INSERT INTO audio_clips (id, world_id, name, file_url, visible_to_players, created_at) VALUES (9, 1, 'Heist theme', '/uploads/heist.mp3', 0, '2026-12-01 10:00:00.000000')", []).unwrap();
     db.execute("INSERT INTO schematics (world_id, name, slug, is_html, canvas_width, canvas_height, canvas_bg, elements_json, grid_type, grid_config_json) VALUES (1, 'Vault floor', 'vault-floor', 0, 800, 600, 'dark', '[]', 'square', '{}')", []).unwrap();
     drop(db);
-    let app = nd_gateway::router(std::sync::Arc::new(cfg.clone()));
-    let login = Request::builder()
-        .method("POST")
-        .uri("/api/login")
-        .header(header::CONTENT_TYPE, "application/json")
-        .body(Body::from(
-            r#"{"email":"gm@example.test","password":"isolated-test-password"}"#,
-        ))
-        .unwrap();
-    let gm = app
-        .clone()
-        .oneshot(login)
-        .await
-        .unwrap()
-        .headers()
-        .get(header::SET_COOKIE)
-        .unwrap()
-        .to_str()
-        .unwrap()
-        .split(';')
-        .next()
-        .unwrap()
-        .to_string();
     let now = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .unwrap()

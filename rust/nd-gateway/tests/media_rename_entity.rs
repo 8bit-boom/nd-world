@@ -1,4 +1,5 @@
 //! The AI rename of an entity's Media tab reads the page: the prompt a (mock) model receives names the entity and quotes its text.
+mod common;
 use axum::body::{to_bytes, Body};
 use axum::http::{header, Request, StatusCode};
 use serde_json::{json, Value};
@@ -7,8 +8,6 @@ use tower::ServiceExt;
 
 #[tokio::test]
 async fn the_model_is_told_what_the_page_says() {
-    let dir = tempfile::tempdir().unwrap();
-    let repo = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     // a mock model that records what it is asked and names everything "Mock Name"
     let seen: Arc<Mutex<Vec<Value>>> = Arc::new(Mutex::new(vec![]));
     let seen2 = seen.clone();
@@ -25,17 +24,7 @@ async fn the_model_is_told_what_the_page_says() {
     let port = listener.local_addr().unwrap().port();
     tokio::spawn(async move { axum::serve(listener, mock).await.unwrap() });
 
-    std::env::set_var("ND_PYTHON_FREE", "1");
-    std::env::set_var("GM_EMAIL", "gm@example.test");
-    std::env::set_var("GM_PASSWORD", "isolated-test-password");
-    let cfg = nd_gateway::Config {
-        listen: "127.0.0.1:8000".into(), static_dir: repo.join("static"), templates_dir: repo.join("assets/templates"), accel_root: dir.path().to_path_buf(),
-        db_path: dir.path().join("mr.db"), accel_token: String::new(), trust_proxy: false,
-        rust_routes: ["login", "dice_roll", "live", "pages", "writes", "ai", "mcp", "fans", "auth"].iter().map(|s| s.to_string()).collect(),
-        secret_key: Some("isolated-mr-key".into()),
-    };
-    nd_render::set_paths(repo.join("static"), dir.path().join("uploads"));
-    nd_gateway::startup::init_db(&cfg);
+    let common::TestApp { app, cfg, dir, gm } = common::start_with("mr.db", &["login", "dice_roll", "live", "pages", "writes", "ai", "mcp", "fans", "auth"], "isolated-mr-key").await;
     std::fs::create_dir_all(dir.path().join("uploads")).unwrap();
     image::RgbImage::new(8, 8).save(dir.path().join("uploads/IMG_0042.png")).unwrap();
     let db = rusqlite::Connection::open(&cfg.db_path).unwrap();
@@ -47,10 +36,6 @@ async fn the_model_is_told_what_the_page_says() {
     db.execute("INSERT INTO entities (id, world_id, kind, name, summary, body, visible_to_players, media_images_json, created_at, updated_at)
                 VALUES (901, 1, 'location', 'Ironhold Vault', 'A dwarven bank under the mountain', 'The cellar door is warded with a rune of silence. Only the key opens it.', 1, ?1, '2026-12-02 10:00:00.000000', '2026-12-02 10:00:00.000000')", [pics]).unwrap();
     drop(db);
-    let app = nd_gateway::router(Arc::new(cfg.clone()));
-    let login = Request::builder().method("POST").uri("/api/login").header(header::CONTENT_TYPE, "application/json")
-        .body(Body::from(r#"{"email":"gm@example.test","password":"isolated-test-password"}"#)).unwrap();
-    let gm = app.clone().oneshot(login).await.unwrap().headers().get(header::SET_COOKIE).unwrap().to_str().unwrap().split(';').next().unwrap().to_string();
 
     let req = Request::builder().method("POST").uri("/api/media-rename/suggest").header(header::CONTENT_TYPE, "application/json").header(header::COOKIE, &gm)
         .body(Body::from(json!({"items": [{"kind": "image", "url": "/uploads/IMG_0042.png"}], "entity_id": 901, "preset": "descriptive"}).to_string())).unwrap();
@@ -69,8 +54,6 @@ async fn the_model_is_told_what_the_page_says() {
 
 #[tokio::test]
 async fn a_long_page_is_read_in_pieces_once() {
-    let dir = tempfile::tempdir().unwrap();
-    let repo = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     // a mock model that records what it is asked and names everything "Mock Name"
     let seen: Arc<Mutex<Vec<Value>>> = Arc::new(Mutex::new(vec![]));
     let seen2 = seen.clone();
@@ -93,17 +76,7 @@ async fn a_long_page_is_read_in_pieces_once() {
     let port = listener.local_addr().unwrap().port();
     tokio::spawn(async move { axum::serve(listener, mock).await.unwrap() });
 
-    std::env::set_var("ND_PYTHON_FREE", "1");
-    std::env::set_var("GM_EMAIL", "gm@example.test");
-    std::env::set_var("GM_PASSWORD", "isolated-test-password");
-    let cfg = nd_gateway::Config {
-        listen: "127.0.0.1:8000".into(), static_dir: repo.join("static"), templates_dir: repo.join("assets/templates"), accel_root: dir.path().to_path_buf(),
-        db_path: dir.path().join("mr2.db"), accel_token: String::new(), trust_proxy: false,
-        rust_routes: ["login", "dice_roll", "live", "pages", "writes", "ai", "mcp", "fans", "auth"].iter().map(|s| s.to_string()).collect(),
-        secret_key: Some("isolated-mr-key".into()),
-    };
-    nd_render::set_paths(repo.join("static"), dir.path().join("uploads"));
-    nd_gateway::startup::init_db(&cfg);
+    let common::TestApp { app, cfg, dir, gm } = common::start_with("mr2.db", &["login", "dice_roll", "live", "pages", "writes", "ai", "mcp", "fans", "auth"], "isolated-mr-key").await;
     std::fs::create_dir_all(dir.path().join("uploads")).unwrap();
     image::RgbImage::new(8, 8).save(dir.path().join("uploads/IMG_0042.png")).unwrap();
     let long: String = (0..14).map(|i| format!("## Section {i}\n\n**Creature {i}**: {}\n\n", "A dark thing of the wood that hunts at night. ".repeat(30))).collect::<String>() + "**Charcoal-Stag**: massive stags with dark antlers.";
@@ -116,10 +89,6 @@ async fn a_long_page_is_read_in_pieces_once() {
     db.execute("INSERT INTO entities (id, world_id, kind, name, summary, body, visible_to_players, media_images_json, created_at, updated_at)
                 VALUES (901, 1, 'region', 'Blackwood', 'A cursed forest', ?2, 1, ?1, '2026-12-02 10:00:00.000000', '2026-12-02 10:00:00.000000')", rusqlite::params![pics, long]).unwrap();
     drop(db);
-    let app = nd_gateway::router(Arc::new(cfg.clone()));
-    let login = Request::builder().method("POST").uri("/api/login").header(header::CONTENT_TYPE, "application/json")
-        .body(Body::from(r#"{"email":"gm@example.test","password":"isolated-test-password"}"#)).unwrap();
-    let gm = app.clone().oneshot(login).await.unwrap().headers().get(header::SET_COOKIE).unwrap().to_str().unwrap().split(';').next().unwrap().to_string();
 
     let req = Request::builder().method("POST").uri("/api/media-rename/suggest").header(header::CONTENT_TYPE, "application/json").header(header::COOKIE, &gm)
         .body(Body::from(json!({"items": [{"kind": "image", "url": "/uploads/IMG_0042.png"}], "entity_id": 901, "preset": "descriptive"}).to_string())).unwrap();
@@ -153,8 +122,6 @@ fn pictures_are_on_by_default_in_the_dialog() {
 /// Two pictures of one page: each is described first, then named from the page, and a name the model repeats is asked for again.
 #[tokio::test]
 async fn pictures_are_described_first_and_names_are_not_reused() {
-    let dir = tempfile::tempdir().unwrap();
-    let repo = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let seen: Arc<Mutex<Vec<Value>>> = Arc::new(Mutex::new(vec![]));
     let seen2 = seen.clone();
     let mock = axum::Router::new().fallback(axum::routing::any(move |body: axum::body::Bytes| {
@@ -178,17 +145,7 @@ async fn pictures_are_described_first_and_names_are_not_reused() {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let port = listener.local_addr().unwrap().port();
     tokio::spawn(async move { axum::serve(listener, mock).await.unwrap() });
-    std::env::set_var("ND_PYTHON_FREE", "1");
-    std::env::set_var("GM_EMAIL", "gm@example.test");
-    std::env::set_var("GM_PASSWORD", "isolated-test-password");
-    let cfg = nd_gateway::Config {
-        listen: "127.0.0.1:8000".into(), static_dir: repo.join("static"), templates_dir: repo.join("assets/templates"), accel_root: dir.path().to_path_buf(),
-        db_path: dir.path().join("mr3.db"), accel_token: String::new(), trust_proxy: false,
-        rust_routes: ["login", "dice_roll", "live", "pages", "writes", "ai", "mcp", "fans", "auth"].iter().map(|s| s.to_string()).collect(),
-        secret_key: Some("isolated-mr3-key".into()),
-    };
-    nd_render::set_paths(repo.join("static"), dir.path().join("uploads"));
-    nd_gateway::startup::init_db(&cfg);
+    let common::TestApp { app, cfg, dir, gm } = common::start_with("mr3.db", &["login", "dice_roll", "live", "pages", "writes", "ai", "mcp", "fans", "auth"], "isolated-mr3-key").await;
     std::fs::create_dir_all(dir.path().join("uploads")).unwrap();
     for n in ["a", "b"] {
         image::RgbImage::new(8, 8).save(dir.path().join(format!("uploads/{n}.png"))).unwrap();
@@ -202,10 +159,6 @@ async fn pictures_are_described_first_and_names_are_not_reused() {
     db.execute("INSERT INTO entities (id, world_id, kind, name, summary, body, visible_to_players, media_images_json, created_at, updated_at)
                 VALUES (901, 1, 'region', 'Blackwood', 'A forest', '**Charcoal-Stag**: massive stags. **Bark-Mimic Owl**: silent owls.', 1, ?1, '2026-12-02 10:00:00.000000', '2026-12-02 10:00:00.000000')", [pics]).unwrap();
     drop(db);
-    let app = nd_gateway::router(Arc::new(cfg.clone()));
-    let login = Request::builder().method("POST").uri("/api/login").header(header::CONTENT_TYPE, "application/json")
-        .body(Body::from(r#"{"email":"gm@example.test","password":"isolated-test-password"}"#)).unwrap();
-    let gm = app.clone().oneshot(login).await.unwrap().headers().get(header::SET_COOKIE).unwrap().to_str().unwrap().split(';').next().unwrap().to_string();
     let req = Request::builder().method("POST").uri("/api/media-rename/suggest").header(header::CONTENT_TYPE, "application/json").header(header::COOKIE, &gm)
         .body(Body::from(json!({"items": [{"kind": "image", "url": "/uploads/a.png"}, {"kind": "image", "url": "/uploads/b.png"}], "entity_id": 901, "pictures": true, "taken": ["Blackwood Sap-Heart"]}).to_string())).unwrap();
     let response = app.clone().oneshot(req).await.unwrap();
@@ -235,8 +188,6 @@ async fn an_avif_picture_is_read_through_ffmpeg() {
         eprintln!("ffmpeg is not installed: skipping");
         return;
     }
-    let dir = tempfile::tempdir().unwrap();
-    let repo = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let seen: Arc<Mutex<Vec<Value>>> = Arc::new(Mutex::new(vec![]));
     let seen2 = seen.clone();
     let mock = axum::Router::new().fallback(axum::routing::any(move |body: axum::body::Bytes| {
@@ -260,17 +211,7 @@ async fn an_avif_picture_is_read_through_ffmpeg() {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let port = listener.local_addr().unwrap().port();
     tokio::spawn(async move { axum::serve(listener, mock).await.unwrap() });
-    std::env::set_var("ND_PYTHON_FREE", "1");
-    std::env::set_var("GM_EMAIL", "gm@example.test");
-    std::env::set_var("GM_PASSWORD", "isolated-test-password");
-    let cfg = nd_gateway::Config {
-        listen: "127.0.0.1:8000".into(), static_dir: repo.join("static"), templates_dir: repo.join("assets/templates"), accel_root: dir.path().to_path_buf(),
-        db_path: dir.path().join("mr5.db"), accel_token: String::new(), trust_proxy: false,
-        rust_routes: ["login", "dice_roll", "live", "pages", "writes", "ai", "mcp", "fans", "auth"].iter().map(|s| s.to_string()).collect(),
-        secret_key: Some("isolated-mr5-key".into()),
-    };
-    nd_render::set_paths(repo.join("static"), dir.path().join("uploads"));
-    nd_gateway::startup::init_db(&cfg);
+    let common::TestApp { app, cfg, dir, gm } = common::start_with("mr5.db", &["login", "dice_roll", "live", "pages", "writes", "ai", "mcp", "fans", "auth"], "isolated-mr5-key").await;
     std::fs::create_dir_all(dir.path().join("uploads")).unwrap();
     image::RgbImage::new(16, 16).save(dir.path().join("uploads/a.avif")).unwrap();
     image::RgbImage::new(8, 8).save(dir.path().join("uploads/b.png")).unwrap();
@@ -283,10 +224,6 @@ async fn an_avif_picture_is_read_through_ffmpeg() {
     db.execute("INSERT INTO entities (id, world_id, kind, name, summary, body, visible_to_players, media_images_json, created_at, updated_at)
                 VALUES (901, 1, 'region', 'Blackwood', 'A forest', '**Charcoal-Stag**: massive stags. **Bark-Mimic Owl**: silent owls.', 1, ?1, '2026-12-02 10:00:00.000000', '2026-12-02 10:00:00.000000')", [pics]).unwrap();
     drop(db);
-    let app = nd_gateway::router(Arc::new(cfg.clone()));
-    let login = Request::builder().method("POST").uri("/api/login").header(header::CONTENT_TYPE, "application/json")
-        .body(Body::from(r#"{"email":"gm@example.test","password":"isolated-test-password"}"#)).unwrap();
-    let gm = app.clone().oneshot(login).await.unwrap().headers().get(header::SET_COOKIE).unwrap().to_str().unwrap().split(';').next().unwrap().to_string();
     let req = Request::builder().method("POST").uri("/api/media-rename/suggest").header(header::CONTENT_TYPE, "application/json").header(header::COOKIE, &gm)
         .body(Body::from(json!({"items": [{"kind": "image", "url": "/uploads/a.avif"}, {"kind": "image", "url": "/uploads/b.png"}], "entity_id": 901, "pictures": true, "taken": ["Blackwood Sap-Heart"]}).to_string())).unwrap();
     let response = app.clone().oneshot(req).await.unwrap();
@@ -305,8 +242,6 @@ async fn an_avif_picture_is_read_through_ffmpeg() {
 
 #[tokio::test]
 async fn an_unreadable_picture_is_reported_not_silently_skipped() {
-    let dir = tempfile::tempdir().unwrap();
-    let repo = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let seen: Arc<Mutex<Vec<Value>>> = Arc::new(Mutex::new(vec![]));
     let seen2 = seen.clone();
     let mock = axum::Router::new().fallback(axum::routing::any(move |body: axum::body::Bytes| {
@@ -330,17 +265,7 @@ async fn an_unreadable_picture_is_reported_not_silently_skipped() {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let port = listener.local_addr().unwrap().port();
     tokio::spawn(async move { axum::serve(listener, mock).await.unwrap() });
-    std::env::set_var("ND_PYTHON_FREE", "1");
-    std::env::set_var("GM_EMAIL", "gm@example.test");
-    std::env::set_var("GM_PASSWORD", "isolated-test-password");
-    let cfg = nd_gateway::Config {
-        listen: "127.0.0.1:8000".into(), static_dir: repo.join("static"), templates_dir: repo.join("assets/templates"), accel_root: dir.path().to_path_buf(),
-        db_path: dir.path().join("mr4.db"), accel_token: String::new(), trust_proxy: false,
-        rust_routes: ["login", "dice_roll", "live", "pages", "writes", "ai", "mcp", "fans", "auth"].iter().map(|s| s.to_string()).collect(),
-        secret_key: Some("isolated-mr3-key".into()),
-    };
-    nd_render::set_paths(repo.join("static"), dir.path().join("uploads"));
-    nd_gateway::startup::init_db(&cfg);
+    let common::TestApp { app, cfg, dir, gm } = common::start_with("mr4.db", &["login", "dice_roll", "live", "pages", "writes", "ai", "mcp", "fans", "auth"], "isolated-mr3-key").await;
     std::fs::create_dir_all(dir.path().join("uploads")).unwrap();
     std::fs::write(dir.path().join("uploads/a.png"), b"this is not a picture").unwrap();
     let db = rusqlite::Connection::open(&cfg.db_path).unwrap();
@@ -352,10 +277,6 @@ async fn an_unreadable_picture_is_reported_not_silently_skipped() {
     db.execute("INSERT INTO entities (id, world_id, kind, name, summary, body, visible_to_players, media_images_json, created_at, updated_at)
                 VALUES (901, 1, 'region', 'Blackwood', 'A forest', '**Charcoal-Stag**: massive stags. **Bark-Mimic Owl**: silent owls.', 1, ?1, '2026-12-02 10:00:00.000000', '2026-12-02 10:00:00.000000')", [pics]).unwrap();
     drop(db);
-    let app = nd_gateway::router(Arc::new(cfg.clone()));
-    let login = Request::builder().method("POST").uri("/api/login").header(header::CONTENT_TYPE, "application/json")
-        .body(Body::from(r#"{"email":"gm@example.test","password":"isolated-test-password"}"#)).unwrap();
-    let gm = app.clone().oneshot(login).await.unwrap().headers().get(header::SET_COOKIE).unwrap().to_str().unwrap().split(';').next().unwrap().to_string();
     let req = Request::builder().method("POST").uri("/api/media-rename/suggest").header(header::CONTENT_TYPE, "application/json").header(header::COOKIE, &gm)
         .body(Body::from(json!({"items": [{"kind": "image", "url": "/uploads/a.png"}], "entity_id": 901, "pictures": true}).to_string())).unwrap();
     let response = app.clone().oneshot(req).await.unwrap();
