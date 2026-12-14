@@ -53,9 +53,34 @@ rows are only written back for kinds that show the Attributes editor (`item`, `f
 
 `ai_stats::run` starts a detached run per entity (`POST /api/entities/{id}/ai-stats`, GM only): it gathers the
 context, asks the model once per build with a JSON schema (`prompt::schema`, the system text is `D8`'s verbatim),
-repairs a non-JSON answer once, then runs `format::build` and `check::check` on what came back and stores the
+climbing a ladder of tries when the answer is not usable (see below), then runs `format::build` and `check::check` on what came back and stores the
 result in `ai_stat_runs.drafts_json`. Closing the page loses nothing; a restart marks the run `interrupted` so
 the GM can start it again.
+
+### Reading real models, and the ladder (`ai_stats/answer.rs`)
+
+The first real try (Unsloth Studio, Inkling 2 Mini) failed with "did not answer with the JSON object, even when asked again". What was wrong, and what is done now:
+
+* **The budget.** Every build asked for `max_tokens` 1500. A stat block with its citations is about 2,600 tokens, and a reasoning model spends thousands on hidden thinking first (Inkling's lowest
+  level "does not fully disable reasoning"). Now try 1 gets `json_need + think_room`: 3,500 tokens plus 60 per template field (at most 6,000) plus room for the thinking it runs at
+  (none/off 1,500, minimal/low 3,000, medium 6,000, high 10,000, from the model's profile and the dialog's Thinking), capped by the window minus the prompt minus 400 and at most 24,576.
+  Tries 2 and 3 get 1.5x (at least json + 4,500) and then +2,048 more.
+* **The prompt leaves room.** The evidence is gathered for the window minus the answer's share (`answer_reserve`, at most 45 %), and if the assembled prompt still does not leave
+  `json_need + thinking` free, examples go first, then the catalog, pictures and half of the rules; the entity itself is never cut.
+* **The ladder.** Try 1: the JSON schema (`response_format`), the Thinking the GM chose. Try 2 (an empty answer, `finish_reason: length`, an HTTP 400/5xx or text that is not JSON): no `response_format`, the whole task again with
+  "reply with only the JSON object", the lowest thinking the model offers, a bigger budget. Try 3: a plain `key: value` list with `## Notes` sections, parsed into the same draft. A refused key (401/403/404/429) or an
+  unreachable server is not asked again. The draft says which try made it (`via`), and a try 2/3 draft carries an info flag.
+* **The reader.** `parse_lenient` takes the largest object that closes (strings respected), drops leaked reasoning (`<think>`, a lone `</think>`, Inkling's markers) and fences, repairs trailing commas, comments,
+  single and smart quotes, raw newlines and unescaped quotes in strings, missing commas, bare keys and `True`/`None`; a cut-off object is closed at its last complete part and the draft is marked `cut` with a warning flag.
+  A cut draft is kept while the next try runs; if no try does better it is the result. An answer found only in `reasoning_content` is used. `normalize_draft` turns numbers into text and lines/sections given as an object into lists.
+* **The log.** `ai_stat_runs.attempts_json` keeps, per build and try: mode, outcome (ok / cut / ran_out / empty / not_json / server / unreachable), HTTP status, `finish_reason`, the limit sent, thinking switch and effort,
+  characters of answer and of reasoning, the error text, the first 2,000 characters of what the model wrote (or the first 600 of its thinking when it wrote nothing). `GET /api/ai-stats/runs/{id}` returns it as `attempts`
+  (GM only, like the whole run). The dialog shows it under the error in a collapsed **What the model said** with a Copy button and a plain-words hint; **Try again**
+  (`POST /api/ai-stats/runs/{id}/retry {n}`) re-runs only that build, starting at try 2.
+* One function serves the dialog, bulk and the Workbench `make_stats` hook; a failing run's specific reason is what the bulk item and the agent log show.
+* The single request that fed the bad answer back as an assistant turn under a replaced system text is gone; a GM's answer to a question is now added to the same user turn as the task.
+
+Not verified against a real Studio: the token figures are estimates (3 characters per token), whether Studio accepts `response_format` together with a reasoning model is unknown (the ladder copes either way).
 
 A build carries `built` (the exact body text and field values), `flags` (what looks off, never blocking) and a
 `diff` against the entity as it is now. `POST /api/ai-stats/runs/{id}/stage {n}` puts that build in the world's

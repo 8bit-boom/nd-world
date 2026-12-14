@@ -120,7 +120,34 @@
     return { changed: changed, text: text };
   }
 
-  var api = { diffText, optionsPayload, draftRows, citeFor, flagText, pollDelay, groupItems, counts, summaryText, esc, escAttr, bulkPayload };
+  // "What the model said": one line per try of a build, in plain words (also the text the Copy button puts on the clipboard).
+  var OUTCOME = { ok: "gave a usable answer", cut: "gave an answer that was cut off", ran_out: "ran out of room", empty: "sent an empty answer", not_json: "answered in text that was not usable", server: "was refused by the server", unreachable: "could not be reached" };
+  var MODE = { schema: "structured JSON", plain: "plain JSON", lines: "plain list" };
+  function attemptLine(a) {
+    if (!a) { return ""; }
+    var bits = [];
+    if (a.status) { bits.push("HTTP " + a.status); }
+    if (a.finish) { bits.push("finish: " + a.finish); }
+    if (a.max_tokens) { bits.push("limit " + a.max_tokens + " tokens"); }
+    bits.push((a.thinking === true ? "thinking on" : a.thinking === false ? "thinking off" : "thinking default") + (a.effort ? " (" + a.effort + ")" : ""));
+    bits.push((a.reasoning_chars | 0) + " characters of thinking, " + (a.content_chars | 0) + " of answer");
+    if (a.error) { bits.push("error: " + a.error); }
+    return "Try " + a.try + " (" + (MODE[a.mode] || a.mode) + ") " + (OUTCOME[a.outcome] || a.outcome || "") + " — " + bits.join("; ");
+  }
+  function attemptsText(attempts, draft) {
+    var out = [];
+    if (draft && draft.error) { out.push("Problem: " + draft.error); }
+    if (draft && draft.hint) { out.push("Hint: " + draft.hint); }
+    (attempts || []).forEach(function (a) {
+      out.push("", attemptLine(a));
+      if (a.raw) { out.push("What the model wrote:", a.raw); }
+      else if (a.reasoning_head) { out.push("Nothing was written; its thinking began:", a.reasoning_head); }
+      else { out.push("(nothing came back)"); }
+    });
+    return out.join("\n").trim();
+  }
+
+  var api = { attemptLine, attemptsText, diffText, optionsPayload, draftRows, citeFor, flagText, pollDelay, groupItems, counts, summaryText, esc, escAttr, bulkPayload };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   root.ndAiStatsCore = api;
 })(typeof window !== "undefined" ? window : globalThis);

@@ -115,8 +115,14 @@
     var drafts = (state.view.drafts || []).filter(function (d) { return d && d.n; });
     var d = drafts[state.tab];
     if (!d) return "";
-    if (d.state === "error") return '<p class="nd-stats-err">⚠ ' + esc(d.error || "That build failed.") + "</p>";
     var core = root.ndAiStatsCore;
+    var tries = (state.view.attempts || {})[String(d.n)] || [];
+    if (d.state === "error") {
+      return '<p class="nd-stats-err" role="alert">⚠ ' + esc(d.error || "That build failed.") + "</p>" +
+        (d.hint ? '<p class="nd-stats-hint">' + esc(d.hint) + "</p>" : "") + saidBlock(d, tries) +
+        '<div class="nd-stats-actions"><button type="button" class="btn-save" id="nd-stats-retry" data-n="' + d.n + '">Try again</button>' +
+        '<span class="nd-stats-sub">asks again in plain mode, with a bigger answer budget</span></div>';
+    }
     var rows = core.draftRows(d, state.view.target).map(function (r) {
       var cite = core.citeFor(r.cite, state.view.evidence);
       return "<tr><td>" + esc(r.label) + "</td><td>" + esc(r.value) +
@@ -131,13 +137,38 @@
       (sections.length ? '<p class="nd-stats-sub">Also writes: ' + sections.map(function (s) { return esc(s.replace(/^### /, "")); }).join(", ") + "</p>" : "") +
       (flags ? '<ul class="nd-stats-flags">' + flags + "</ul>" : "") +
       ((d.assumptions || []).length ? '<p class="nd-stats-sub">Assumptions: ' + d.assumptions.map(esc).join("; ") + "</p>" : "") +
-      diffHtml +
+      diffHtml + ((d.cut || (d.via && d.via.try > 1)) ? saidBlock(d, tries) : "") +
       '<div class="nd-stats-actions">' +
       (d.staged_change_id || state.view.staged_change_id
         ? "<span class=\"nd-stats-note\" role=\"status\">Staged as change #" + esc(String(d.staged_change_id || state.view.staged_change_id)) + " — nothing is written until you apply it in Drafts &amp; Changes. " + '<button type="button" class="btn-save" id="nd-stats-open">Open in Workbench</button></span>'
         : '<button type="button" class="btn-save" id="nd-stats-stage">Stage this draft</button>') +
       '<button type="button" id="nd-stats-regen">Regenerate this build</button>' +
       "</div>";
+  }
+
+  // "What the model said": the tries of one build, GM-only like the whole run. Collapsed; Copy puts the plain text on the clipboard.
+  function saidBlock(d, tries) {
+    if (!tries.length) return "";
+    var core = root.ndAiStatsCore;
+    var items = tries.map(function (a) {
+      return "<li><b>" + esc(core.attemptLine(a)) + "</b>" +
+        (a.raw ? '<pre class="nd-stats-raw">' + esc(a.raw) + "</pre>" : a.reasoning_head ? '<p class="nd-stats-sub">Nothing was written. Its thinking began:</p><pre class="nd-stats-raw">' + esc(a.reasoning_head) + "</pre>" : '<p class="nd-stats-sub">Nothing came back.</p>') + "</li>";
+    }).join("");
+    return '<details class="nd-stats-said" id="nd-stats-said"><summary>What the model said</summary><ol>' + items + '</ol>' +
+      '<button type="button" id="nd-stats-copy" data-n="' + d.n + '">Copy</button> <span id="nd-stats-copied" class="nd-stats-sub" role="status" aria-live="polite"></span></details>';
+  }
+
+  async function copyText(text) {
+    try {
+      if (navigator.clipboard && navigator.clipboard.writeText) { await navigator.clipboard.writeText(text); return true; }
+    } catch (e) { /* fall through to the old way */ }
+    var ta = document.createElement("textarea");
+    ta.value = text; ta.setAttribute("readonly", ""); ta.style.position = "fixed"; ta.style.opacity = "0";
+    document.body.appendChild(ta); ta.select();
+    var ok = false;
+    try { ok = document.execCommand("copy"); } catch (e) { ok = false; }
+    ta.remove();
+    return ok;
   }
 
   function askCard() {
@@ -159,7 +190,7 @@
     var statusLine = v.status === "running" ? '<p class="nd-stats-note" role="status">⏳ ' + esc(v.note || "Working…") + " " + esc(v.phase || "") + ' <button type="button" id="nd-stats-stop">Stop</button></p>'
       : v.status === "waiting" ? "" : "";
     body.innerHTML = (v.status && v.status !== "running" && v.status !== "waiting" ? "" : optionsForm(v)) + statusLine +
-      (v.error && v.status === "error" ? '<p class="nd-stats-err">⚠ ' + esc(v.error) + "</p>" : "") +
+      (v.error && v.status === "error" && !(v.drafts || []).some(function (d) { return d && d.n; }) ? '<p class="nd-stats-err">⚠ ' + esc(v.error) + "</p>" : "") +
       head + draftTabs() + draftPanel() + askCard() +
       (v.media_note ? '<p class="nd-stats-sub">' + esc(v.media_note) + "</p>" : "");
     wire();
@@ -169,10 +200,12 @@
     var b;
     if ((b = $("nd-stats-run"))) b.onclick = startRun;
     if ((b = $("nd-stats-stop"))) b.onclick = async function () { await json("POST", "/api/ai-stats/runs/" + state.run + "/cancel", {}); follow(); };
+    // each handler uses its own button (`this`): `b` is reused for the next lookup, so a closure over it would see a later (maybe missing) button
     if ((b = $("nd-stats-stage"))) b.onclick = async function () {
-      b.disabled = true;
+      var btn = this;
+      btn.disabled = true;
       var r = await json("POST", "/api/ai-stats/runs/" + state.run + "/stage", { n: (state.view.drafts[state.tab] || {}).n });
-      if (!r.ok) { note((r.data && r.data.detail) || "The server refused the draft."); b.disabled = false; return; }
+      if (!r.ok) { note((r.data && r.data.detail) || "The server refused the draft."); btn.disabled = false; return; }
       state.view.staged_change_id = r.data.change_id;
       state.view.project_id = r.data.project_id;
       state.view.diff = r.data.diff;
@@ -181,6 +214,19 @@
     };
     if ((b = $("nd-stats-open"))) b.onclick = function () { location.href = "/workbench?project=" + (state.view.project_id || "") + "#changes"; };
     if ((b = $("nd-stats-regen"))) b.onclick = async function () { await startRun(); };
+    if ((b = $("nd-stats-retry"))) b.onclick = async function () {
+      var btn = this;
+      btn.disabled = true;
+      var r = await json("POST", "/api/ai-stats/runs/" + state.run + "/retry", { n: Number(btn.dataset.n) || 1 });
+      if (!r.ok) { btn.disabled = false; var e = document.createElement("p"); e.className = "nd-stats-err"; e.setAttribute("role", "alert"); e.textContent = (r.data && r.data.detail) || "The server refused to try again."; btn.parentNode.appendChild(e); return; }
+      follow();
+    };
+    if ((b = $("nd-stats-copy"))) b.onclick = async function () {
+      var n = Number(this.dataset.n) || 1;
+      var d = (state.view.drafts || []).filter(function (x) { return x && x.n === n; })[0];
+      var ok = await copyText(root.ndAiStatsCore.attemptsText((state.view.attempts || {})[String(n)] || [], d));
+      var c = $("nd-stats-copied"); if (c) c.textContent = ok ? "Copied." : "Could not copy — select the text and copy it by hand.";
+    };
     document.querySelectorAll(".nd-stats-tab").forEach(function (t) {
       t.onclick = function () { state.tab = Number(t.dataset.n) - 1; render(); };
     });

@@ -92,3 +92,25 @@ test('the draft diff from the server reads as plain text with a changed-line cou
   assert.deepEqual(C.diffText({ body: [] }), { changed: 0, text: '' });
   assert.match(C.diffText({ body: [{ t: 'add', x: 'a' }], cut: true }).text, /the rest is cut/);
 });
+
+test('"What the model said" reads each try in plain words and copies as one text', () => {
+  const tries = [
+    { try: 1, mode: 'schema', outcome: 'ran_out', status: 200, finish: 'length', max_tokens: 5120, thinking: false, effort: 'minimal', reasoning_chars: 4300, content_chars: 0, reasoning_head: 'Let me think about the spider' },
+    { try: 2, mode: 'plain', outcome: 'not_json', status: 200, finish: 'stop', max_tokens: 8120, thinking: false, reasoning_chars: 0, content_chars: 30, raw: 'Armor 2, healthy like a horse.' },
+    { try: 3, mode: 'lines', outcome: 'server', status: 400, error: 'bad grammar', content_chars: 0, reasoning_chars: 0 },
+  ];
+  const l1 = C.attemptLine(tries[0]);
+  assert.match(l1, /^Try 1 \(structured JSON\) ran out of room/);
+  assert.match(l1, /finish: length/);
+  assert.match(l1, /limit 5120 tokens/);
+  assert.match(l1, /thinking off \(minimal\)/);
+  assert.match(l1, /4300 characters of thinking, 0 of answer/);
+  assert.match(C.attemptLine(tries[2]), /was refused by the server.*HTTP 400.*error: bad grammar/);
+  const text = C.attemptsText(tries, { error: 'The model ran out of room', hint: 'Set Thinking to Off' });
+  assert.match(text, /^Problem: The model ran out of room\nHint: Set Thinking to Off/);
+  assert.match(text, /Nothing was written; its thinking began:\nLet me think about the spider/);
+  assert.match(text, /What the model wrote:\nArmor 2, healthy like a horse\./);
+  assert.match(text, /\(nothing came back\)/);
+  assert.equal(C.attemptLine(null), '');
+  assert.equal(C.attemptsText([], null), '');
+});

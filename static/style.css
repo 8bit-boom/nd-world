@@ -3133,6 +3133,8 @@ body.home-night-on .home-edit-link { display: none; }
 .nd-stats-note{font-size:.78rem;color:var(--text-dim)}
 .nd-stats-sub{font-size:.78rem;color:var(--text-dim)}
 .nd-stats-err{font-size:.82rem;color:#e05a5a}
+.nd-stats-hint{font-size:.8rem;opacity:.85;margin:.2rem 0 .5rem}
+.nd-stats-said{margin:.5rem 0;font-size:.8rem}.nd-stats-said summary{cursor:pointer;padding:.55rem 0}.nd-stats-said ol{margin:.3rem 0;padding-left:1.1rem}.nd-stats-said li{margin-bottom:.5rem;overflow-wrap:anywhere}.nd-stats-raw{white-space:pre-wrap;overflow-wrap:anywhere;font-size:.74rem;max-height:200px;overflow:auto;margin:.25rem 0}.nd-stats-said button{min-height:2.25rem}
 .nd-stats-tabs{display:flex;gap:.25rem;flex-wrap:wrap;margin:.5rem 0 .2rem}
 .nd-stats-tab{background:none;border:1px solid var(--border);color:var(--text-dim);border-radius:5px;padding:.2rem .6rem;font:inherit;font-size:.8rem;cursor:pointer}
 .nd-stats-tab.on{border-color:var(--neon);color:var(--neon-text,var(--neon))}

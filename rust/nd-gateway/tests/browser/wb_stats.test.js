@@ -120,6 +120,69 @@ test('three builds are tabs; each shows its own values', { skip: pre.skip }, asy
   await page.context().close();
 });
 
+// The first real try on Unsloth Studio ended in "The model did not answer with a usable draft". Now the dialog says what happened, shows what the model
+// said (GM only, collapsed, with a Copy button) and "Try again" recovers from plain mode.
+test('a build that fails says why, shows what the model said, and Try again recovers', { skip: pre.skip }, async () => {
+  studio.reset();
+  // try 1: all thinking, no answer, out of room; try 2: prose; try 3: prose again
+  studio.push(
+    { choice: { message: { content: '', reasoning_content: 'Let me think about the spider and its pier. '.repeat(40) }, finish_reason: 'length' } },
+    { reply: 'I would make the widow tough, maybe armor 3.' },
+    { reply: 'Sorry, I cannot format this.' },
+  );
+  const eid = creature('Cistern Widow failing');
+  const page = await openDialog(W.LOOKS[2], eid);
+  await page.context().grantPermissions(['clipboard-read', 'clipboard-write']).catch(() => {});
+  await page.fill('#nd-stats-tier', '2');
+  await page.click('#nd-stats-run');
+  await page.waitForSelector('#nd-stats-body .nd-stats-err', { timeout: 20000 });
+  const err = await page.locator('#nd-stats-body .nd-stats-err').first().innerText();
+  assert.match(err, /ran out of room/, 'a specific reason, not the generic one: ' + err);
+  assert.doesNotMatch(await page.locator('#nd-stats-body').innerText(), /even when asked again/);
+  assert.equal(await page.locator('#nd-stats-body .nd-stats-err').count(), 1, 'the reason is said once');
+  assert.match(await page.locator('.nd-stats-hint').innerText(), /Thinking to Off/, 'a hint in plain words');
+  // "What the model said" is there, collapsed
+  assert.equal(await page.locator('#nd-stats-said').getAttribute('open'), null, 'collapsed by default');
+  await page.click('#nd-stats-said summary');
+  const said = await page.locator('#nd-stats-said').innerText();
+  assert.match(said, /Try 1 \(structured JSON\) ran out of room/);
+  assert.match(said, /finish: length/);
+  assert.match(said, /Try 2 \(plain JSON\)/);
+  assert.match(said, /I would make the widow tough/, 'what it wrote is shown');
+  assert.match(said, /Let me think about the spider/, 'and how its thinking began when it wrote nothing');
+  assert.match(said, /Try 3 \(plain list\)/);
+  await clean(page, 'failure phone dark');
+  await W.shot(page, 'stats-said-phone-dark');
+  // Copy
+  await page.click('#nd-stats-copy');
+  await page.waitForFunction(() => /Copied|Could not copy/.test(document.getElementById('nd-stats-copied').textContent), null, { timeout: 5000 });
+  assert.match(await page.locator('#nd-stats-copied').innerText(), /Copied/);
+  const clip = await page.evaluate(() => navigator.clipboard.readText()).catch(() => null);
+  if (clip !== null) {
+    assert.match(clip, /Problem: The model ran out of room/);
+    assert.match(clip, /I would make the widow tough/);
+  }
+  // nothing was drafted, nothing was touched
+  assert.match(row('SELECT body FROM entities WHERE id=?', eid).body, /\*\*Health\*\*: 18/);
+  // the three requests: the schema first, then no schema with a bigger budget, then the plain list
+  const sent = studio.requests.slice(-3);
+  assert.ok(sent[0].response_format && !sent[1].response_format && !sent[2].response_format, 'the order of the ladder');
+  assert.ok(sent[1].max_tokens > sent[0].max_tokens && sent[0].max_tokens >= 4000, 'the budget: ' + sent.map((r) => r.max_tokens));
+  // Try again: the model now answers
+  studio.push({ reply: TANK });
+  await page.click('#nd-stats-retry');
+  await page.waitForSelector('#nd-stats-body .nd-stats-table', { timeout: 20000 });
+  assert.match(await page.locator('.nd-stats-table').innerText(), /24/);
+  const again = studio.requests[studio.requests.length - 1];
+  assert.equal(again.response_format, undefined, 'Try again starts in plain mode');
+  assert.ok(again.max_tokens > sent[0].max_tokens, 'with a bigger budget');
+  assert.match(await page.locator('.nd-stats-flags').innerText(), /plain-JSON mode \(try 2\)/, 'the draft says how it was made');
+  assert.equal(row('SELECT status FROM ai_stat_runs ORDER BY id DESC LIMIT 1').status, 'done');
+  await clean(page, 'recovered phone dark');
+  await W.shot(page, 'stats-recovered-phone-dark');
+  await page.context().close();
+});
+
 test('the model can ask a question; the answer continues the run', { skip: pre.skip }, async () => {
   studio.reset();
   studio.push({ reply: ASKING }, { match: 'My answers to your questions', reply: TANK });

@@ -54,6 +54,8 @@ async function startChatStudio(initial) {
       let entry = { reply: fallback };
       if (i >= 0) { entry = queue[i]; if (!entry.repeat) queue.splice(i, 1); }
       const go = () => {
+        // a whole choice as a real server sends it ({message: {content, reasoning_content}, finish_reason}), for models that think or run out of room
+        if (entry.choice) return json(200, { choices: [entry.choice] });
         if (entry.reply && typeof entry.reply === 'object' && entry.reply.status) return json(entry.reply.status, entry.reply.body || { error: { message: 'fake model error' } });
         const text = typeof entry.reply === 'string' ? entry.reply : JSON.stringify(entry.reply);
         if (body.stream) {
