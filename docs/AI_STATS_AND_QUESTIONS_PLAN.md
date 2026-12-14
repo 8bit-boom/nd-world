@@ -692,7 +692,7 @@ and Esc behaviour as specified. New UI strings follow `docs/I18N.md`. Fix what i
 **Change:** new `docs/AI_STATS.md` (targets, prompts, checks, staging, bulk, limits, "not tried with a real model"); `docs/WORKBENCH_BACKGROUND.md` (waiting, answer, continuation, variants) and `docs/WORKBENCH_TOOLS.md` (`nd-ask`, `::: variant`, `nd-stats`, `make_stats`);
 `docs/ENTITY_HISTORY.md` (source "AI stats" in the write-path table); `docs/CAMPAIGN_ROOM.md` (the hook); `docs/API_REFERENCE.md` (every new route); a short `docs/FORK_STATUS.md` paragraph per pass with commits. Only document what is DONE.
 **Verify:** `git diff --stat` shows docs only.
-**Depends on:** the pass's items. `Status: DONE 1ea40f84 (pass 1)`
+**Depends on:** the pass's items. `Status: DONE 1ea40f84 (pass 1), 7a0f9833 (pass 2)`
 
 ---
 
