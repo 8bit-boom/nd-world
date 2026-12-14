@@ -235,3 +235,263 @@
     if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", init); else init();
   }
 })(typeof window !== "undefined" ? window : globalThis);
+
+
+// ── the bulk review list ─────────────────────────────────────────────────────────
+// One dialog for a bulk run: what was drafted for each entity, a tick box per row, and Apply / Discard for
+// the ticked ones. Applying is sequential, so a conflict on one row is reported on that row only.
+(function (root) {
+  var $ = function (id) { return document.getElementById(id); };
+  var state = { bulk: 0, project: 0, view: null, poll: null };
+  var esc = function (s) { return root.ndAiStatsCore.esc(s); };
+  var attr = function (s) { return root.ndAiStatsCore.escAttr(s); };
+
+  async function json(method, url, body) {
+    var r = await fetch(url, { method: method, credentials: "same-origin", headers: { "Content-Type": "application/json" }, body: body === undefined ? undefined : JSON.stringify(body) });
+    var d = await r.json().catch(function () { return {}; });
+    return { ok: r.ok, status: r.status, data: d };
+  }
+
+  function build() {
+    if ($("nd-bulk-dialog")) return;
+    var d = document.createElement("dialog");
+    d.id = "nd-bulk-dialog";
+    d.className = "nd-stats";
+    d.setAttribute("aria-label", "Statistics drafts");
+    d.innerHTML = '<form method="dialog" class="nd-stats-head"><h3>🎲 Statistics drafts</h3><button type="button" id="nd-bulk-close" aria-label="Close">✕</button></form><div id="nd-bulk-body"></div>';
+    document.body.appendChild(d);
+    $("nd-bulk-close").onclick = close;
+  }
+
+  function close() {
+    if (state.poll) { clearTimeout(state.poll); state.poll = null; }
+    var d = $("nd-bulk-dialog");
+    if (d && d.open) d.close();
+  }
+
+  function rows(v) {
+    var items = v.items || [];
+    if (!items.length) return '<p class="nd-stats-sub">Nothing has been drafted yet.</p>';
+    var counts = root.ndAiStatsCore.counts(items);
+    var head = '<p class="nd-stats-sub">' + items.length + " entit" + (items.length === 1 ? "y" : "ies") + ": " +
+      ["staged", "needs_answer", "queued", "running", "error", "skipped"].filter(function (k) { return counts[k]; })
+        .map(function (k) { return counts[k] + " " + k.replace("_", " "); }).join(" · ") + "</p>";
+    var body = items.map(function (it, i) {
+      var tick = it.status === "staged" && it.change_id
+        ? '<input type="checkbox" class="nd-bulk-pick" data-cid="' + attr(it.change_id) + '" data-i="' + i + '" checked aria-label="Apply the draft for this entity">'
+        : '<span class="nd-bulk-none" aria-hidden="true"></span>';
+      var open = it.run_id ? '<button type="button" class="nd-bulk-open" data-eid="' + attr(it.entity_id) + '" data-rid="' + attr(it.run_id) + '">Read the draft</button>' : "";
+      return '<li class="nd-bulk-row" data-i="' + i + '">' + tick +
+        '<a class="nd-bulk-name" href="/entity/' + attr(it.entity_id) + '">' + esc(it.name) + "</a>" +
+        '<span class="nd-bulk-status ' + attr(it.status) + '">' + esc(String(it.status).replace("_", " ")) + "</span>" +
+        '<span class="nd-bulk-note">' + esc(it.note || "") + "</span>" + open +
+        '<span class="nd-bulk-rowmsg" role="status"></span></li>';
+    }).join("");
+    return head + '<ul class="nd-bulk-list">' + body + "</ul>" +
+      '<div class="nd-stats-actions">' +
+      '<button type="button" class="nd-bulk-all">Tick all drafts</button>' +
+      '<button type="button" class="btn-save nd-bulk-apply">Apply ticked</button>' +
+      '<button type="button" class="nd-bulk-discard">Discard ticked</button>' +
+      '<span class="nd-stats-note" id="nd-bulk-note" role="status" aria-live="polite"></span>' +
+      "</div>";
+  }
+
+  function render() {
+    var body = $("nd-bulk-body");
+    if (!body || !state.view) return;
+    var v = state.view;
+    var head = v.status === "running"
+      ? '<p class="nd-stats-note" role="status">⏳ ' + esc(v.note || "Drafting…") + " " + (v.done || 0) + " of " + (v.total || 0) + ' <button type="button" id="nd-bulk-stop">Stop</button></p>'
+      : '<p class="nd-stats-sub">' + esc(v.note || v.status) + " — " + (v.done || 0) + " of " + (v.total || 0) + " done, " + (v.staged || 0) + " staged, " + (v.errors || 0) + " failed.</p>";
+    var tail = v.status === "interrupted" || v.status === "cancelled"
+      ? '<div class="nd-stats-actions"><button type="button" class="btn-save" id="nd-bulk-continue">Continue</button></div>' : "";
+    body.innerHTML = head + rows(v) + tail;
+    wire();
+  }
+
+  function picked() {
+    return Array.prototype.slice.call(document.querySelectorAll(".nd-bulk-pick:checked")).map(function (c) {
+      return { cid: Number(c.dataset.cid), row: c.closest(".nd-bulk-row") };
+    });
+  }
+
+  function say(row, text, bad) {
+    if (!row) return;
+    var m = row.querySelector(".nd-bulk-rowmsg");
+    if (m) { m.textContent = text; m.classList.toggle("bad", !!bad); }
+  }
+
+  function note(t) { var n = $("nd-bulk-note"); if (n) n.textContent = t || ""; }
+
+  async function applyPicked() {
+    var list = picked();
+    if (!list.length) { note("Tick the drafts to apply."); return; }
+    for (var i = 0; i < list.length; i++) {
+      say(list[i].row, "Applying…");
+      var r = await json("POST", "/api/ai/projects/" + state.project + "/changes/" + list[i].cid + "/apply", {});
+      if (r.ok) { say(list[i].row, "Applied — undo it in Drafts & Changes or in the entry's history."); list[i].row.classList.add("done"); }
+      else if (r.status === 409) { say(list[i].row, "That entry changed since: read it again.", true); }
+      else { say(list[i].row, (r.data && r.data.detail) || "Could not apply.", true); }
+    }
+    refresh();
+  }
+
+  async function discardPicked() {
+    var list = picked();
+    if (!list.length) { note("Tick the drafts to discard."); return; }
+    for (var i = 0; i < list.length; i++) {
+      var r = await json("POST", "/api/ai/projects/" + state.project + "/changes/" + list[i].cid + "/discard", {});
+      say(list[i].row, r.ok ? "Discarded." : ((r.data && r.data.detail) || "Could not discard."), !r.ok);
+    }
+    refresh();
+  }
+
+  function wire() {
+    var b;
+    if ((b = $("nd-bulk-stop"))) b.onclick = async function () { await json("POST", "/api/ai-stats/bulk/" + state.bulk + "/cancel", {}); refresh(); };
+    if ((b = $("nd-bulk-continue"))) b.onclick = async function () { await json("POST", "/api/ai-stats/bulk/" + state.bulk + "/continue", {}); refresh(); follow(); };
+    document.querySelectorAll(".nd-bulk-all").forEach(function (btn) {
+      btn.onclick = function () {
+        var boxes = Array.prototype.slice.call(document.querySelectorAll(".nd-bulk-pick"));
+        var all = boxes.every(function (c) { return c.checked; });
+        boxes.forEach(function (c) { c.checked = !all; });
+      };
+    });
+    var ap = document.querySelector(".nd-bulk-apply"); if (ap) ap.onclick = applyPicked;
+    var di = document.querySelector(".nd-bulk-discard"); if (di) di.onclick = discardPicked;
+    document.querySelectorAll(".nd-bulk-open").forEach(function (btn) {
+      btn.onclick = function () { if (root.ndAiStats) root.ndAiStats.open(btn.dataset.eid, btn.dataset.rid); };
+    });
+  }
+
+  function follow() {
+    if (state.poll) clearTimeout(state.poll);
+    var tick = async function () {
+      var r = await json("GET", "/api/ai-stats/bulk/" + state.bulk);
+      if (r.ok) {
+        state.view = r.data;
+        state.project = r.data.project_id || state.project;
+        render();
+        if (r.data.status === "running") state.poll = setTimeout(tick, 1500);
+      }
+    };
+    tick();
+  }
+
+  async function refresh() {
+    var r = await json("GET", "/api/ai-stats/bulk/" + (state.bulk || ""));
+    if (!r.ok) return;
+    state.view = r.data;
+    state.project = r.data.project_id || state.project;
+    render();
+  }
+
+  /// Open the review list for one bulk run (or the world's newest when no id is given).
+  async function open(bulkId) {
+    build();
+    state.bulk = bulkId || 0;
+    var r = await json("GET", "/api/ai-stats/bulk/" + (bulkId || ""));
+    if (!r.ok) return;
+    state.view = r.data;
+    state.project = r.data.project_id || 0;
+    $("nd-bulk-dialog").showModal();
+    render();
+    if (r.data.status === "running") follow();
+  }
+
+  root.ndAiStatsReview = { open: open, close: close };
+})(typeof window !== "undefined" ? window : globalThis);
+
+
+// ── the bulk run dialog (AQ-22) ──────────────────────────────────────────────────
+// Started from the Campaign Room's ⋯ More menu (or anywhere with a list of entity ids): drafts statistics
+// for many entities at once, one after another, and stages every draft. Nothing here applies a draft.
+(function (root) {
+  var $ = function (id) { return document.getElementById(id); };
+  var core = root.ndAiStatsCore;
+  var state = { poll: null, bulk: 0 };
+
+  async function json(method, url, body) {
+    var r = await fetch(url, { method: method, credentials: "same-origin", headers: { "Content-Type": "application/json" }, body: body === undefined ? undefined : JSON.stringify(body) });
+    var d = await r.json().catch(function () { return {}; });
+    return { ok: r.ok, status: r.status, data: d };
+  }
+
+  function build() {
+    if ($("nd-bulkstart-dialog")) return;
+    var d = document.createElement("dialog");
+    d.id = "nd-bulkstart-dialog";
+    d.className = "nd-stats";
+    d.setAttribute("aria-label", "Statistics for many entries");
+    d.innerHTML = '<form method="dialog" class="nd-stats-head"><h3>🎲 Statistics for many entries</h3><button type="button" id="nd-bulkstart-close" aria-label="Close">✕</button></form>' +
+      '<div id="nd-bulkstart-body">' +
+      '<p class="nd-stats-sub">One draft per entry, written one after another and staged for review. Nothing is applied here.</p>' +
+      '<div class="nd-stats-grid">' +
+      '<label>How many <input id="nd-bulk-limit" type="number" min="1" max="50" step="1" value="25"></label>' +
+      '<label>Tier <input id="nd-bulk-tier" maxlength="60"></label>' +
+      '<label>Role <input id="nd-bulk-role" maxlength="60"></label>' +
+      '<label>Party size <input id="nd-bulk-party" type="number" min="1" max="12" step="1"></label>' +
+      '</div>' +
+      '<label class="nd-stats-wide">Instruction <textarea id="nd-bulk-instruction" rows="2" maxlength="1500"></textarea></label>' +
+      '<label class="nd-stats-opt"><input type="checkbox" id="nd-bulk-only" checked> Skip entries that already have statistics</label>' +
+      '<label class="nd-stats-opt"><input type="checkbox" id="nd-bulk-media"> Read unread pictures and clips first <small>(one picture call per item — slow)</small></label>' +
+      '<div class="nd-stats-actions"><button type="button" class="btn-save" id="nd-bulk-go">Start</button><span class="nd-stats-note" id="nd-bulk-msg" role="status" aria-live="polite"></span></div>' +
+      "</div>";
+    document.body.appendChild(d);
+    $("nd-bulkstart-close").onclick = close;
+  }
+
+  function close() {
+    var d = $("nd-bulkstart-dialog");
+    if (d && d.open) d.close();
+  }
+
+  function say(t) { var m = $("nd-bulk-msg"); if (m) m.textContent = t || ""; }
+
+  function val(id) { var e = $(id); return e ? (e.type === "checkbox" ? e.checked : e.value) : ""; }
+
+  function watch(bulk) {
+    state.bulk = bulk;
+    if (state.poll) clearTimeout(state.poll);
+    say("Drafting…");
+    var tick = async function () {
+      var r = await json("GET", "/api/ai-stats/bulk/" + bulk);
+      if (!r.ok) { say("The run is gone."); return; }
+      var v = r.data;
+      say((v.note || "") + " — " + (v.done || 0) + " of " + (v.total || 0) + " done, " + (v.staged || 0) + " staged" + (v.errors ? ", " + v.errors + " failed" : "") + (v.needs_answer ? ", " + v.needs_answer + " waiting for you" : ""));
+      if (v.status === "running") { state.poll = setTimeout(tick, 1500); return; }
+      var b = $("nd-bulk-go");
+      if (b) { b.textContent = "Review the drafts"; b.onclick = function () { close(); if (root.ndAiStatsReview) root.ndAiStatsReview.open(bulk); }; }
+    };
+    tick();
+  }
+
+  /// `campaignId` drafts the room's pinned entries; `entityIds` drafts an explicit list instead.
+  async function open(campaignId, entityIds) {
+    build();
+    $("nd-bulkstart-dialog").showModal();
+    var go = $("nd-bulk-go");
+    go.textContent = "Start";
+    go.disabled = false;
+    go.onclick = async function () {
+      go.disabled = true;
+      var payload = core.bulkPayload({
+        campaign_id: campaignId, entity_ids: entityIds, limit: val("nd-bulk-limit"),
+        tier: val("nd-bulk-tier"), role: val("nd-bulk-role"), party_size: val("nd-bulk-party"),
+        instruction: val("nd-bulk-instruction"), only_missing: val("nd-bulk-only"), read_media: val("nd-bulk-media"),
+      });
+      var r = await json("POST", "/api/ai-stats/bulk", payload);
+      go.disabled = false;
+      if (!r.ok) { say((r.data && r.data.detail) || "The server refused the run."); return; }
+      watch(r.data.bulk_id);
+    };
+    // whatever the last run did is one click away
+    var last = await json("GET", "/api/ai-stats/bulk/");
+    if (last.ok && last.data && last.data.id) {
+      var b = $("nd-bulk-go");
+      if (b) b.title = "The last run drafted " + (last.data.staged || 0) + " of " + (last.data.total || 0) + " entries";
+    }
+  }
+
+  root.ndAiStatsBulk = { open: open };
+})(typeof window !== "undefined" ? window : globalThis);

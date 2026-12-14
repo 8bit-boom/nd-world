@@ -81,7 +81,30 @@
     return bits.join(" · ");
   }
 
-  var api = { optionsPayload, draftRows, citeFor, flagText, pollDelay, groupItems, counts, summaryText };
+  // Everything the dialogs write into the DOM goes through these: entity names, notes and model text are
+  // never trusted.
+  function esc(s) { return String(s == null ? "" : s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;"); }
+  function escAttr(s) { return esc(s).replace(/'/g, "&#39;"); }
+
+  // The bulk dialog's request: the campaign (or the entity ids), what to skip, and the same options as one.
+  function bulkPayload(f) {
+    var out = { client_key: "b" + Date.now().toString(36) + Math.random().toString(36).slice(2, 10) };
+    if (f.campaign_id) out.campaign_id = Number(f.campaign_id);
+    if (Array.isArray(f.entity_ids) && f.entity_ids.length) out.entity_ids = f.entity_ids.map(Number);
+    if (Array.isArray(f.kinds) && f.kinds.length) out.kinds = f.kinds;
+    out.only_missing = f.only_missing !== false;
+    var limit = Number(f.limit) || 25;
+    out.limit = Math.max(1, Math.min(50, limit));
+    ["tier", "power", "role", "instruction"].forEach(function (k) {
+      var v = String(f[k] == null ? "" : f[k]).trim();
+      if (v) out[k] = v.slice(0, k === "instruction" ? 1500 : 60);
+    });
+    if (Number(f.party_size) >= 1) out.party_size = Number(f.party_size);
+    if (f.read_media) out.read_media = true;
+    return out;
+  }
+
+  var api = { optionsPayload, draftRows, citeFor, flagText, pollDelay, groupItems, counts, summaryText, esc, escAttr, bulkPayload };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   root.ndAiStatsCore = api;
 })(typeof window !== "undefined" ? window : globalThis);

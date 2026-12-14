@@ -66,3 +66,19 @@ test('the summary line says what needs looking at', () => {
   assert.equal(C.summaryText({ state: 'error', error: 'The model did not answer' }), 'The model did not answer');
   assert.equal(C.summaryText(null), 'No draft.');
 });
+
+test('the bulk payload keeps its limits and only sends what was filled in', () => {
+  const p = C.bulkPayload({ campaign_id: 12, limit: 900, tier: ' 3 ', instruction: 'x'.repeat(3000), party_size: 0 });
+  assert.equal(p.campaign_id, 12);
+  assert.equal(p.limit, 50, 'fifty entities is the most a bulk drafts');
+  assert.equal(p.only_missing, true, 'the default skips entities that already have stats');
+  assert.equal(p.tier, '3');
+  assert.equal(p.instruction.length, 1500);
+  assert.equal(p.party_size, undefined);
+  const q = C.bulkPayload({ entity_ids: ['4', '5'], kinds: [], limit: 0, only_missing: false });
+  assert.deepEqual(q.entity_ids, [4, 5]);
+  assert.equal(q.kinds, undefined);
+  assert.equal(q.limit, 25, 'a nonsense limit falls back to the default');
+  assert.equal(q.only_missing, false);
+  assert.match(q.client_key, /^b/);
+});

@@ -3139,3 +3139,18 @@ body.home-night-on .home-edit-link { display: none; }
 .nd-stats-actions .btn-save,.nd-stats-actions button{min-height:44px}
 .nd-stats-tab{min-height:44px}
 }
+
+/* The bulk statistics review list (ndAiStatsReview). */
+.nd-bulk-list{list-style:none;margin:.4rem 0;padding:0}
+.nd-bulk-row{display:flex;gap:.5rem;align-items:center;flex-wrap:wrap;padding:.35rem 0;border-bottom:1px solid var(--border);font-size:.82rem}
+.nd-bulk-row.done{opacity:.75}
+.nd-bulk-none{width:1em}
+.nd-bulk-pick{width:auto;margin:0}
+.nd-bulk-name{flex:1 1 12rem;min-width:0;overflow:hidden;text-overflow:ellipsis}
+.nd-bulk-status{font-size:.72rem;border:1px solid var(--border);border-radius:3px;padding:0 .3rem;color:var(--text-dim)}
+.nd-bulk-status.staged{color:var(--neon);border-color:var(--neon)}
+.nd-bulk-status.error,.nd-bulk-status.needs_answer{color:#e0a33d}
+.nd-bulk-note{font-size:.74rem;color:var(--text-dim);flex:1 1 10rem;min-width:0}
+.nd-bulk-rowmsg{flex:1 1 100%;font-size:.75rem;color:var(--text-dim)}
+.nd-bulk-rowmsg.bad{color:#e05a5a}
+.nd-bulk-open{background:none;border:1px solid var(--border);color:var(--text-dim);border-radius:4px;padding:.1rem .45rem;font:inherit;font-size:.74rem;cursor:pointer}
