@@ -1,0 +1,318 @@
+//! Workbench variants: several takes of one answer, chosen and rewritten one at a time (plan D4, AQ-07).
+mod common;
+use axum::body::Body;
+use bytes::Bytes;
+use serde_json::{json, Value};
+use std::convert::Infallible;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+#[derive(Clone)]
+struct Studio {
+    /// every chat request the mock saw
+    seen: Arc<Mutex<Vec<Value>>>,
+    /// the answer's pieces, and the wait before each one (ms)
+    pieces: Arc<Mutex<(Vec<String>, u64)>>,
+    /// answer every chat request with this status instead
+    fail: Arc<Mutex<u16>>,
+    /// a streaming answer found its reader gone
+    closed: Arc<AtomicBool>,
+    /// answers to the next chat requests, in order (then `pieces` again)
+    queue: Arc<Mutex<std::collections::VecDeque<(Vec<String>, u64)>>>,
+}
+
+fn studio_router(s: Studio) -> axum::Router {
+    axum::Router::new().fallback(axum::routing::any(move |req: axum::extract::Request| {
+        let s = s.clone();
+        async move {
+            let json_reply = |status: u16, v: Value| axum::response::Response::builder().status(status).header("content-type", "application/json").body(Body::from(v.to_string())).unwrap();
+            if !req.uri().path().ends_with("/chat/completions") {
+                return json_reply(404, json!({}));
+            }
+            let body = axum::body::to_bytes(req.into_body(), 8 << 20).await.unwrap();
+            let v: Value = serde_json::from_slice(&body).unwrap_or(Value::Null);
+            s.seen.lock().unwrap().push(v.clone());
+            let fail = *s.fail.lock().unwrap();
+            if fail != 0 {
+                return json_reply(fail, json!({"error": {"message": "the model fell over"}}));
+            }
+            let system = v["messages"][0]["content"].as_str().unwrap_or("").to_string();
+            let sse = |t: &str| format!("data: {}\n\n", json!({"choices": [{"delta": {"content": t}}]}));
+            let (pieces, wait) = if system.contains("extracting facts") {
+                // one fact, labelled with the first passage of the page it was given
+                let label = system.split("PASSAGES:").nth(1).and_then(|p| p.find("[S").map(|i| p[i..].split(']').next().unwrap_or("[S1").to_string())).unwrap_or("[S1".into());
+                (vec![format!("- The north gate is taxed {label}].")], 0)
+            } else if system.contains("THINKING phase") { (vec!["1. The Iron Guild rules the gate [S1].".to_string()], 0) } else { let next = s.queue.lock().unwrap().pop_front(); next.unwrap_or_else(|| s.pieces.lock().unwrap().clone()) };
+            let (tx, rx) = tokio::sync::mpsc::channel::<Result<Bytes, Infallible>>(1);
+            let closed = s.closed.clone();
+            tokio::spawn(async move {
+                for p in pieces {
+                    if tx.send(Ok(Bytes::from(sse(&p)))).await.is_err() {
+                        closed.store(true, Ordering::SeqCst);
+                        return;
+                    }
+                    if wait < 10_000 {
+                        tokio::time::sleep(Duration::from_millis(wait)).await;
+                    }
+                }
+                if wait >= 10_000 {
+                    // an answer that never ends (until its reader leaves)
+                    loop {
+                        if tx.send(Ok(Bytes::from(sse("."))) ).await.is_err() {
+                            closed.store(true, Ordering::SeqCst);
+                            return;
+                        }
+                        tokio::time::sleep(Duration::from_millis(100)).await;
+                    }
+                }
+                let _ = tx.send(Ok(Bytes::from("data: [DONE]\n\n"))).await;
+            });
+            let stream = futures_util::stream::unfold(rx, |mut rx| async move { rx.recv().await.map(|v| (v, rx)) });
+            axum::response::Response::builder().header("content-type", "text/event-stream").body(Body::from_stream(stream)).unwrap()
+        }
+    }))
+}
+
+struct Rig {
+    t: common::TestApp,
+    s: Studio,
+}
+
+async fn rig(name: &str, pieces: Vec<&str>, wait: u64) -> Rig {
+    let s = Studio { seen: Default::default(), pieces: Arc::new(Mutex::new((pieces.into_iter().map(String::from).collect(), wait))), fail: Default::default(), closed: Default::default(), queue: Default::default() };
+    let url = common::mock_studio(studio_router(s.clone())).await;
+    let t = common::start(name).await;
+    common::point_ai_at(&t, &url);
+    {
+        let db = rusqlite::Connection::open(&t.cfg.db_path).unwrap();
+        db.execute("INSERT INTO ai_projects (id, world_id, name, notes, created_at, updated_at) VALUES (11, 1, 'P', '', '2026-12-02 10:00:00', '2026-12-02 10:00:00')", []).unwrap();
+        db.execute("INSERT INTO ai_projects (id, world_id, name, notes, created_at, updated_at) VALUES (12, 1, 'Other', '', '2026-12-02 10:00:00', '2026-12-02 10:00:00')", []).unwrap();
+        db.execute("INSERT INTO entities (id, world_id, kind, name, summary, body, visible_to_players, created_at, updated_at) VALUES (901, 1, 'organization', 'Iron Guild', 'Rulers of the north gate', 'The Iron Guild rules the north gate and taxes every caravan.', 1, '2026-12-01 10:00:00.000000', '2026-12-01 10:00:00.000000')", []).unwrap();
+    }
+    Rig { t, s }
+}
+
+impl Rig {
+    async fn call(&self, method: &str, path: &str, body: Option<Value>) -> (u16, Value) {
+        let (status, _, text) = common::send(&self.t.app, method, path, &self.t.gm, body, &[]).await;
+        (status.as_u16(), serde_json::from_str(&text).unwrap_or(Value::String(text)))
+    }
+    async fn ask(&self, extra: Value) -> (u16, Value) {
+        let mut body = json!({"text": "Who rules the north gate?", "think": "off", "tier": "off", "window": 0, "system_template": "You answer for the GM.\n\nEVIDENCE for the latest question:\n{{EVIDENCE}}\n\nBe brief."});
+        for (k, v) in extra.as_object().unwrap() {
+            body[k] = v.clone();
+        }
+        self.call("POST", "/api/ai/projects/11/turns", Some(body)).await
+    }
+    /// the turn once it is no longer running
+    async fn finished(&self, tid: i64) -> Value {
+        for _ in 0..300 {
+            let (_, v) = self.call("GET", &format!("/api/ai/projects/11/turns/{tid}"), None).await;
+            if v["status"] != "running" {
+                return v;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        panic!("turn {tid} never finished");
+    }
+    async fn chat(&self, cid: i64) -> Vec<Value> {
+        let (st, v) = self.call("GET", &format!("/api/ai/projects/11/chats/{cid}"), None).await;
+        assert_eq!(st, 200, "{v}");
+        v["messages"].as_array().cloned().unwrap_or_default()
+    }
+    fn db(&self) -> rusqlite::Connection {
+        rusqlite::Connection::open(&self.t.cfg.db_path).unwrap()
+    }
+}
+
+impl Rig {
+    /// the answer the mock gives to the next chat request
+    fn push(&self, text: &str) {
+        self.s.queue.lock().unwrap().push_back((vec![text.to_string()], 0));
+    }
+    /// the bodies of every chat request the mock saw, in order
+    fn seen(&self) -> Vec<Value> {
+        self.s.seen.lock().unwrap().clone()
+    }
+    /// the system text of request i (the gateway sends it as the first message)
+    fn sys(&self, i: usize) -> String {
+        self.seen().get(i).and_then(|b| b["messages"][0]["content"].as_str().map(str::to_string)).unwrap_or_default()
+    }
+    async fn three(&self) -> (i64, i64, Value) {
+        let (st, v) = self.ask(json!({"variants": 3, "client_key": "k1"})).await;
+        assert_eq!(st, 200, "{v}");
+        let tid = v["turn_id"].as_i64().unwrap();
+        let cid = v["chat_id"].as_i64().unwrap();
+        let done = self.finished(tid).await;
+        (tid, cid, done)
+    }
+}
+
+const V1: &str = "Label: Steady\nA shield wall at the gate.";
+const V2: &str = "Label: Sneaky\nAn ambush in the alley.";
+const V3: &str = "Label: Loud\nThe watch is called and bluffed.";
+
+#[tokio::test]
+async fn three_variants_are_written_one_after_another_with_rising_temperature() {
+    let r = rig("variants_three", vec![], 0).await;
+    r.push(V1);
+    r.push(V2);
+    r.push(V3);
+    let (tid, _cid, done) = r.three().await;
+    assert_eq!(done["status"], "done", "{done}");
+    let vs = done["variants"].as_array().cloned().unwrap_or_default();
+    assert_eq!(vs.len(), 3, "{done}");
+    assert_eq!(vs[0]["label"], "Steady");
+    assert_eq!(vs[0]["source"], "sequential");
+    assert_eq!(vs[1]["label"], "Sneaky");
+    assert_eq!(vs[1]["content"], "An ambush in the alley.", "the Label line is not part of the answer");
+    assert_eq!(vs[2]["state"], "done");
+    let seen = r.seen();
+    assert_eq!(seen.len(), 3, "one request per variant");    assert!(!r.sys(0).contains("VARIANT 1 of 3"), "the first take is an ordinary answer");
+    assert!(r.sys(1).contains("VARIANT 2 of 3"), "the second is told what the first was");
+    assert!(r.sys(1).contains("Steady"));
+    assert!(r.sys(2).contains("VARIANT 3 of 3"));
+    let temps: Vec<f64> = r.seen().iter().map(|b| b["temperature"].as_f64().unwrap_or(0.0)).collect();
+    assert_eq!(temps, vec![0.7, 0.85, 1.0], "each take is sampled looser ({temps:?})");
+    let db = r.db();
+    let blob: String = db.query_row("SELECT variants_json FROM ai_chat_turns WHERE id=?1", rusqlite::params![tid], |r| r.get(0)).unwrap();
+    assert_eq!(serde_json::from_str::<Value>(&blob).unwrap().as_array().unwrap().len(), 3, "the tabs are saved with the turn");
+    let msgs = r.chat(1).await;
+    let last = msgs.iter().rev().find(|m| m["role"] == "assistant").unwrap();
+    assert_eq!(last["variants"].as_array().unwrap().len(), 3);
+    assert_eq!(last["content"], "A shield wall at the gate.", "the bubble shows the first take until one is chosen");
+}
+
+#[tokio::test]
+async fn a_seed_and_an_explicit_temperature_move_per_variant() {
+    let r = rig("variants_seed", vec![], 0).await;
+    r.push(V1);
+    r.push(V2);
+    r.push(V3);
+    let (st, v) = r.ask(json!({"variants": 3, "sampling": {"seed": 10, "temperature": 0.5}})).await;
+    assert_eq!(st, 200, "{v}");
+    r.finished(v["turn_id"].as_i64().unwrap()).await;
+    let seen = r.seen();
+    let temps: Vec<f64> = seen.iter().map(|b| b["temperature"].as_f64().unwrap_or(0.0)).collect();
+    assert_eq!(temps, vec![0.5, 0.65, 0.8], "they rise from what the GM set ({temps:?})");
+    let seeds: Vec<i64> = seen.iter().map(|b| b["seed"].as_i64().unwrap_or(0)).collect();
+    assert_eq!(seeds, vec![10, 11, 12]);
+}
+
+#[tokio::test]
+async fn choosing_a_variant_makes_it_what_the_model_sees_next() {
+    let r = rig("variants_choose", vec![], 0).await;
+    r.push(V1);
+    r.push(V2);
+    r.push(V3);
+    let (tid, cid, _) = r.three().await;
+    let (st, v) = r.call("POST", &format!("/api/ai/projects/11/turns/{tid}/choose"), Some(json!({"n": 2}))).await;
+    assert_eq!(st, 200, "{v}");
+    assert_eq!(v["message"]["content"], "An ambush in the alley.");
+    let msgs = r.chat(1).await;
+    let last = msgs.iter().rev().find(|m| m["role"] == "assistant").unwrap();
+    assert_eq!(last["chosen"], 2);
+    assert_eq!(last["content"], "An ambush in the alley.");
+    // the next question is asked with the chosen take in its history, not the two that were left
+    r.push("The guard captain fears the alley.");
+    let (st, v2) = r.ask(json!({"text": "And what is its weakness?", "client_key": "k2", "chat_id": cid})).await;
+    assert_eq!(st, 200, "{v2}");
+    r.finished(v2["turn_id"].as_i64().unwrap()).await;
+    let hist = r.seen().last().unwrap()["messages"].to_string();
+    assert!(hist.contains("An ambush in the alley"), "{hist}");
+    assert!(!hist.contains("shield wall"), "the take that was not chosen is no longer the answer");
+}
+
+#[tokio::test]
+async fn regenerating_one_variant_replaces_only_that_one() {
+    let r = rig("variants_regen", vec![], 0).await;
+    r.push(V1);
+    r.push(V2);
+    r.push(V3);
+    let (tid, _cid, _) = r.three().await;
+    r.push("Label: Quieter\nSilent alarms, no watch called.");
+    let (st, v) = r.call("POST", &format!("/api/ai/projects/11/turns/{tid}/variants/3/regenerate"), Some(json!({}))).await;
+    assert_eq!(st, 200, "{v}");
+    let new_tid = v["turn_id"].as_i64().unwrap();
+    assert_ne!(new_tid, tid);
+    let done = r.finished(new_tid).await;
+    assert_eq!(done["status"], "done", "{done}");
+    assert!(r.sys(r.seen().len() - 1).contains("REWRITE ONE ANSWER"), "{:?}", r.seen().last());
+    let (_, v) = r.call("GET", &format!("/api/ai/projects/11/turns/{tid}"), None).await;
+    let vs = v["variants"].as_array().cloned().unwrap_or_default();
+    assert_eq!(vs.len(), 3, "no tab was added");
+    assert_eq!(vs[0]["label"], "Steady");
+    assert_eq!(vs[1]["content"], "An ambush in the alley.");
+    assert_eq!(vs[2]["label"], "Quieter");
+    assert_eq!(vs[2]["content"], "Silent alarms, no watch called.");
+    // the rewrite is not a message of its own in the chat
+    let msgs = r.chat(1).await;
+    assert!(!msgs.iter().any(|m| m["turn"] == json!(new_tid)), "{msgs:?}");
+    let last = msgs.iter().rev().find(|m| m["role"] == "assistant").unwrap();
+    assert_eq!(last["variants"].as_array().unwrap()[2]["label"], "Quieter");
+}
+
+#[tokio::test]
+async fn inline_variant_sections_become_variants() {
+    let answer = "Three ways to hold the gate:\n\n::: variant Wall\nShields locked.\n:::\n\n::: variant Gate\nLet them come in.\n:::\n\nPick one.";
+    let r = rig("variants_inline", vec![answer], 0).await;
+    let (st, v) = r.ask(json!({"client_key": "ki"})).await;
+    assert_eq!(st, 200, "{v}");
+    let done = r.finished(v["turn_id"].as_i64().unwrap()).await;
+    let vs = done["variants"].as_array().cloned().unwrap_or_default();
+    assert_eq!(vs.len(), 2, "{done}");
+    assert_eq!(vs[0]["source"], "inline");
+    assert_eq!(vs[1]["content"], "Let them come in.");
+    assert_eq!(done["message"]["content"], "Three ways to hold the gate:\n\nPick one.");
+}
+
+#[tokio::test]
+async fn variants_write_no_files_until_one_is_chosen() {
+    let r = rig("variants_files", vec![], 0).await;
+    let with_file = "Label: Ledger\n```nd-file\n{\"name\":\"guard roster\",\"format\":\"md\",\"body\":\"Two on the wall.\"}\n```";
+    r.push(with_file);
+    r.push(V2);
+    r.push(V3);
+    let (tid, _cid, done) = r.three().await;
+    assert!(!done["message"]["content"].as_str().unwrap_or("").contains("[[file:"), "no file was made while the GM was choosing");
+    let (_, files) = r.call("GET", "/api/ai/projects/11/files", None).await;
+    assert_eq!(files["files"].as_array().unwrap().len(), 0, "{files}");
+    let (st, _) = r.call("POST", &format!("/api/ai/projects/11/turns/{tid}/choose"), Some(json!({"n": 1}))).await;
+    assert_eq!(st, 200);
+    let (_, files) = r.call("GET", "/api/ai/projects/11/files", None).await;
+    assert_eq!(files["files"].as_array().unwrap().len(), 1, "the chosen take writes its file: {files}");
+}
+
+#[tokio::test]
+async fn a_player_cannot_choose_or_regenerate() {
+    let r = rig("variants_access", vec![], 0).await;
+    r.push(V1);
+    r.push(V2);
+    r.push(V3);
+    let (tid, _cid, _) = r.three().await;
+    common::add_user(&r.t, 8, "pw@example.test", "player");
+    let cookie = common::login(&r.t, "pw@example.test", "pw-pw@example.test").await;
+    for path in [format!("/api/ai/projects/11/turns/{tid}/choose"), format!("/api/ai/projects/11/turns/{tid}/variants/1/regenerate")] {
+        let (st, _, _) = common::send(&r.t.app, "POST", &path, &cookie, Some(json!({"n": 1})), &[]).await;
+        assert_eq!(st.as_u16(), 403, "{path}");
+        let (st, _, _) = common::send(&r.t.app, "POST", &path, "", Some(json!({"n": 1})), &[]).await;
+        assert_eq!(st.as_u16(), 401, "{path}");
+    }
+    // a turn of another project is not there
+    let (st, _) = r.call("POST", "/api/ai/projects/12/turns/1/choose", Some(json!({"n": 1}))).await;
+    assert_eq!(st, 404);
+}
+
+#[tokio::test]
+async fn choosing_waits_until_the_takes_are_written() {
+    let r = rig("variants_busy", vec!["Label: Slow\nStill writing."], 60_000).await;
+    let (_, v) = r.ask(json!({"variants": 2, "client_key": "kb"})).await;
+    let tid = v["turn_id"].as_i64().unwrap();
+    let cid = v["chat_id"].as_i64().unwrap();
+    let (st, _) = r.ask(json!({"text": "Second question", "client_key": "kb2", "chat_id": cid})).await;
+    assert_eq!(st, 409, "the chat is busy with the takes");
+    let (st, _) = r.call("POST", &format!("/api/ai/projects/11/turns/{tid}/choose"), Some(json!({"n": 1}))).await;
+    assert_eq!(st, 409, "choosing waits for the writing");
+    r.call("POST", &format!("/api/ai/projects/11/turns/{tid}/cancel"), Some(json!({}))).await;
+}

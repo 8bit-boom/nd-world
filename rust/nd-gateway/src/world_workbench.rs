@@ -25,8 +25,8 @@ mod files;
 mod pdfdoc;
 mod script;
 pub(crate) mod tools;
-mod media;
-mod rank;
+pub(crate) mod media;
+pub(crate) mod rank;
 pub(crate) mod settings;
 mod turn;
 pub(crate) mod think;
@@ -85,6 +85,9 @@ enum Route {
     TurnGet(i64, i64),
     TurnCancel(i64, i64),
     TurnAnswer(i64, i64, bool),
+    TurnChoose(i64, i64),
+    TurnRegenerate(i64, i64, i64),
+    PendingAsks,
 }
 
 fn num(s: &str) -> Option<i64> {
@@ -95,6 +98,9 @@ fn num(s: &str) -> Option<i64> {
 }
 
 fn parse_route(method: &Method, path: &str) -> Option<Route> {
+    if path == "/api/ai/asks" && method == Method::GET {
+        return Some(Route::PendingAsks);
+    }
     let rest = path.strip_prefix("/api/ai/projects/")?;
     let parts: Vec<&str> = rest.split('/').collect();
     match (method.as_str(), parts.as_slice()) {
@@ -147,6 +153,8 @@ fn parse_route(method: &Method, path: &str) -> Option<Route> {
         ("POST", [pid, "turns", tid, "cancel"]) => Some(Route::TurnCancel(num(pid)?, num(tid)?)),
         ("POST", [pid, "turns", tid, "answer"]) => Some(Route::TurnAnswer(num(pid)?, num(tid)?, false)),
         ("POST", [pid, "turns", tid, "skip"]) => Some(Route::TurnAnswer(num(pid)?, num(tid)?, true)),
+        ("POST", [pid, "turns", tid, "choose"]) => Some(Route::TurnChoose(num(pid)?, num(tid)?)),
+        ("POST", [pid, "turns", tid, "variants", slot, "regenerate"]) => Some(Route::TurnRegenerate(num(pid)?, num(tid)?, num(slot)?)),
         ("POST", [pid, "chats", cid, "delete"]) => Some(Route::DeleteChat(num(pid)?, num(cid)?)),
         ("POST", [pid, "media", "read"]) => Some(Route::MediaRead(num(pid)?)),
         ("GET", [pid, "media", "coverage"]) => Some(Route::MediaCoverage(num(pid)?)),
@@ -2098,6 +2106,29 @@ pub async fn serve(cfg: Arc<Config>, req: Request<Body>) -> Option<Response<Body
         .ok()
 }
 
+/// Questions the AI asked that nobody has answered yet, across the world. A job or a stats run can ask while
+/// the GM is on another page, so the Workbench asks for this list and shows a badge.
+fn pending_asks(db: &Connection, wid: i64) -> Value {
+    let mut st = match db.prepare("SELECT id, origin, project_id, chat_id, turn_id, job_id, run_id, entity_id, questions_json, created_at FROM ai_asks WHERE world_id=?1 AND status='waiting' ORDER BY created_at DESC LIMIT 60") {
+        Ok(s) => s,
+        Err(_) => return json!({"ok": true, "asks": []}),
+    };
+    let rows = st.query_map(params![wid], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?, r.get::<_, i64>(2)?, r.get::<_, i64>(3)?, r.get::<_, i64>(4)?, r.get::<_, i64>(5)?, r.get::<_, i64>(6)?, r.get::<_, i64>(7)?, r.get::<_, String>(8)?, r.get::<_, i64>(9)?))).map(|it| it.flatten().collect::<Vec<_>>()).unwrap_or_default();
+    let asks = rows.into_iter().map(|(id, origin, pid, cid, tid, jid, rid, eid, blob, created)| {
+        let v = serde_json::from_str::<Value>(&blob).unwrap_or(Value::Null);
+        let qs = v.get("questions").and_then(Value::as_array).cloned().unwrap_or_default();
+        let url = match origin.as_str() {
+            "stats" | "stats_bulk" => format!("/entity/{eid}#ai-stats={rid}"),
+            "job" => format!("/workbench?project={pid}&job={jid}#agent"),
+            _ => format!("/workbench?project={pid}&chat={cid}#chat"),
+        };
+        json!({"id": id, "origin": origin, "project_id": pid, "chat_id": cid, "turn_id": tid, "job_id": jid, "run_id": rid, "entity_id": eid,
+               "first_question": qs.first().and_then(|q| q.get("question").and_then(Value::as_str)).unwrap_or("").chars().take(200).collect::<String>(),
+               "count": qs.len(), "created_at": created, "url": url})
+    }).collect::<Vec<Value>>();
+    json!({"ok": true, "asks": asks})
+}
+
 fn blocking(
     cfg: &Config,
     route: Route,
@@ -2135,6 +2166,7 @@ fn blocking(
     };
 
     match route {
+        Route::PendingAsks => reply(StatusCode::OK, &pending_asks(&db, wid)),
         Route::PlayerEvidencePreview(pid) => {
             if !project_exists(&db, wid, pid) {
                 return detail(StatusCode::NOT_FOUND, "No such project in this world");
@@ -3059,6 +3091,8 @@ fn blocking(
         Route::TurnGet(pid, tid) => turn::get(&db, wid, pid, tid, uri),
         Route::TurnCancel(pid, tid) => turn::cancel(&db, wid, pid, tid),
         Route::TurnAnswer(pid, tid, skip) => turn::answer(cfg, &db, wid, pid, tid, actor.user_id, &input, skip),
+        Route::TurnChoose(pid, tid) => turn::choose(cfg, &db, wid, pid, tid, &input),
+        Route::TurnRegenerate(pid, tid, slot) => turn::regenerate(cfg, &db, wid, pid, tid, slot, &input),
         Route::ListChats(pid) => {
             if !project_exists(&db, wid, pid) {
                 return detail(StatusCode::NOT_FOUND, "No such project in this world");

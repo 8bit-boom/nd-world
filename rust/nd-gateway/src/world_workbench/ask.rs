@@ -505,6 +505,60 @@ pub(crate) fn message_ask(id: i64, status: &str, ask: &Ask) -> Value {
     v
 }
 
+/// `::: variant <label>` … `:::` sections the model wrote in one answer (D4). Only a closed section outside a
+/// code fence is a variant, and a single one is not a set: then the text stands as it is. Returns the text
+/// with the sections taken out, and the `(label, body)` pairs in order.
+pub(crate) fn split_variants(text: &str) -> (String, Vec<(String, String)>) {
+    let mut out: Vec<(String, String)> = Vec::new();
+    let mut keep: Vec<String> = Vec::new();
+    let mut fence = false;
+    let mut open: Option<(String, Vec<String>)> = None;
+    for line in text.lines() {
+        let t = line.trim_end();
+        if t.starts_with("```") || t.starts_with("~~~") {
+            fence = !fence;
+            match &mut open { Some(o) => o.1.push(line.to_string()), None => keep.push(line.to_string()) }
+            continue;
+        }
+        if fence {
+            // inside a code block: `:::` means nothing here
+            match &mut open { Some(o) => o.1.push(line.to_string()), None => keep.push(line.to_string()) }
+            continue;
+        }
+        if let Some(o) = &mut open {
+            if t.trim() == ":::" {
+                out.push((o.0.clone(), o.1.join("\n").trim().to_string()));
+                open = None;
+                continue;
+            }
+            o.1.push(line.to_string());
+            continue;
+        }
+        if let Some(rest) = t.trim().strip_prefix("::: variant") {
+            let label: String = rest.trim().chars().take(60).collect();
+            if !label.is_empty() {
+                open = Some((label, Vec::new()));
+                continue;
+            }
+        }
+        keep.push(line.to_string());
+    }
+    // an unclosed last section was still being written: it stays in the text where it is
+    if let Some((label, body)) = open {
+        keep.push(format!("::: variant {label}"));
+        keep.extend(body);
+    }
+    if out.len() < 2 {
+        return (text.to_string(), Vec::new());
+    }
+    // the parts around the sections are joined with one blank line, not with the paragraphs they left behind
+    let mut rest = keep.join("\n");
+    while rest.contains("\n\n\n") {
+        rest = rest.replace("\n\n\n", "\n\n");
+    }
+    (rest.trim().to_string(), out)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -648,5 +702,35 @@ mod tests {
         assert!(prompt_text("when_needed", 2, true, false).contains("ask your clarifying questions first"));
         assert!(prompt_text("never", 2, true, true).contains("::: variant") && !prompt_text("never", 2, true, false).contains("::: variant"));
         assert!(!prompt_text("never", 2, true, false).contains("clarifying questions first"), "ask first does nothing when asking is off");
+    }
+
+    #[test]
+    fn two_closed_variant_sections_become_variants_and_the_text_keeps_the_rest() {
+        let (rest, vs) = split_variants("Here are two takes.\n\n::: variant Glass cannon\nFast, fragile.\n:::\n\n::: variant Tank\nSlow, tough.\n:::\n\nPick one.");
+        assert_eq!(vs.len(), 2, "{vs:?}");
+        assert_eq!(vs[0].0, "Glass cannon");
+        assert_eq!(vs[1].1, "Slow, tough.");
+        assert!(rest.contains("Here are two takes.") && rest.contains("Pick one."), "{rest}");
+        assert!(!rest.contains("Glass cannon") && !rest.contains(":::"), "{rest}");
+    }
+
+    #[test]
+    fn one_section_a_fenced_one_and_an_unclosed_one_stay_text() {
+        let only = "One only.\n::: variant A\nbody\n:::";
+        let (rest, vs) = split_variants(only);
+        assert!(vs.is_empty(), "{vs:?}");
+        assert_eq!(rest, only);
+        // inside a code fence it is an example of the format, not a variant
+        let (rest2, vs2) = split_variants("```md\n::: variant X\nno\n:::\n```\n::: variant Y\nno\n:::");
+        assert!(vs2.is_empty(), "{vs2:?}");
+        assert!(rest2.contains("::: variant X"), "{rest2}");
+        // an unclosed last section was still being written
+        let (rest3, vs3) = split_variants("::: variant A\nx\n:::\n::: variant B\nnever closed");
+        assert!(vs3.is_empty(), "{vs3:?}");
+        assert!(rest3.contains("never closed"), "{rest3}");
+        // a code block inside a variant belongs to it
+        let (_r4, vs4) = split_variants("::: variant A\nlook:\n```\ndice\n```\n:::\n::: variant B\nb\n:::");
+        assert_eq!(vs4.len(), 2, "{vs4:?}");
+        assert!(vs4[0].1.contains("```"), "{:?}", vs4[0].1);
     }
 }
