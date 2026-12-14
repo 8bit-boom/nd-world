@@ -83,9 +83,10 @@ fn set(db: &Connection, rid: i64, phase: &str, note: &str, drafts: Option<&Value
     );
 }
 
-/// Stage one draft of a run as a change in the world's "AI stats (drafts)" project. `edits` re-merges the
-/// GM's own changes to a build before it is staged (the same checks run again on it).
-pub fn stage(db: &Connection, wid: i64, rid: i64, n: i64, edits: Option<&Value>) -> Result<Value, (u16, String)> {
+/// Stage one draft of a run as a change. `pid` 0 means the world's "AI stats (drafts)" project; the agent
+/// stages into its own project so the GM reviews it where the rest of the job's drafts are. `edits` re-merges
+/// the GM's own changes to a build before it is staged (the same checks run again on it).
+pub fn stage(db: &Connection, wid: i64, pid: i64, rid: i64, n: i64, edits: Option<&Value>) -> Result<Value, (u16, String)> {
     let Some((entity_id, drafts)) = db.query_row("SELECT entity_id, drafts_json FROM ai_stat_runs WHERE id=?1 AND world_id=?2", params![rid, wid], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?))).ok() else {
         return Err((404, "No such run in this world".into()));
     };
@@ -117,13 +118,40 @@ pub fn stage(db: &Connection, wid: i64, rid: i64, n: i64, edits: Option<&Value>)
         "payload": {"body": built.body, "custom_fields": Value::Object(built.custom_fields), "template_id": built.template_id, "section_md": built.section_md, "flags": draft.get("flags").cloned().unwrap_or(json!([]))},
         "checks": draft.get("checks").cloned().unwrap_or(json!([]))
     });
-    let out = crate::world_workbench::stage_stats(db, wid, &input).map_err(|(s, m)| (s.as_u16(), m))?;
+    let pid = if pid > 0 { pid } else { crate::world_workbench::stats_project(db, wid).ok_or((500, "Could not prepare the drafts project".to_string()))? };
+    let out = crate::world_workbench::stage_change_in(db, wid, pid, &input).map_err(|(s, m)| (s.as_u16(), m))?;
     let changes = out.get("changes").and_then(Value::as_array).cloned().unwrap_or_default();
     let want = format!("stats-{rid}-{n}");
     let cid = changes.iter().find(|c| c["operation_id"].as_str() == Some(want.as_str())).or_else(|| changes.last()).and_then(|c| c["id"].as_i64()).ok_or((500, "The draft was staged but not listed".to_string()))?;
     let _ = db.execute("UPDATE ai_stat_runs SET staged_change_id=?1, updated_at=?2 WHERE id=?3", params![cid, now_secs(), rid]);
-    let pid = crate::world_workbench::stats_project(db, wid).unwrap_or(0);
     Ok(json!({"ok": true, "change_id": cid, "project_id": pid, "run_id": rid, "staged": out}))
+}
+
+/// Run one build for one entity, wait for it, and stage it in `pid` (0 = the world's drafts project). This is
+/// what the agent's `make_stats` action uses: it needs the draft inside its own loop, so the waiting happens
+/// here rather than in a second task.
+pub async fn build_and_stage(cfg: &Config, wid: i64, pid: i64, entity_id: i64, args: &Value) -> Result<(i64, String), String> {
+    let db = crate::writes::open(cfg).ok_or_else(|| "The database is unavailable".to_string())?;
+    let mut input = args.clone();
+    input["variants"] = json!(1);
+    input["read_media"] = json!(input.get("read_media").and_then(Value::as_bool).unwrap_or(false));
+    let rid = start(cfg, &db, wid, 0, entity_id, &input, "").map_err(|(_, m)| m)?;
+    for _ in 0..240 {
+        let (status, drafts) = db.query_row("SELECT status, drafts_json FROM ai_stat_runs WHERE id=?1", params![rid], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))).unwrap_or_default();
+        match status.as_str() {
+            "done" => {
+                let first = serde_json::from_str::<Value>(&drafts).ok().and_then(|v| v.as_array().and_then(|a| a.first().cloned())).unwrap_or(json!({}));
+                let n = first.get("n").and_then(Value::as_i64).unwrap_or(1);
+                let label = first.get("label").and_then(Value::as_str).unwrap_or("stats").to_string();
+                let out = stage(&db, wid, pid, rid, n, None).map_err(|(_, m)| m)?;
+                return Ok((out["change_id"].as_i64().unwrap_or(0), label));
+            }
+            "waiting" => return Err("The GM must choose first".into()),
+            "error" | "cancelled" | "interrupted" => return Err(format!("The draft run ended ({status})")),
+            _ => tokio::time::sleep(std::time::Duration::from_millis(500)).await,
+        }
+    }
+    Err("The draft did not finish in time".into())
 }
 
 /// `POST /api/entities/{id}/ai-stats`. Err is (status, reason). The same `client_key` returns the run it
@@ -295,7 +323,7 @@ fn target_json(t: &format::Target) -> String {
 }
 
 /// The model's answer, taken out of a fence or of surrounding prose the way the other structured calls do.
-fn parse_object(raw: &str) -> Option<Value> {
+pub(crate) fn parse_object(raw: &str) -> Option<Value> {
     let t = raw.trim();
     if let Ok(v) = serde_json::from_str::<Value>(t) {
         return v.is_object().then_some(v);

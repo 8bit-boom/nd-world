@@ -118,7 +118,7 @@ fn agent_system(max_steps: i64) -> String {
 fn agent_schema(allow_ask: bool) -> Value {
     let mut names: Vec<&str> = READ_TOOLS.to_vec();
     names.extend(super::tools::WORK_TOOLS);
-    names.extend(["stage", "finish"]);
+    names.extend(["stage", "finish", "make_stats"]);
     if allow_ask {
         names.push("ask");
     }
@@ -306,6 +306,25 @@ async fn run_agent(cfg: Config, wid: i64, pid: i64, jid: i64, goal: String, max_
                 Err((_, message)) => {
                     log.push(json!({"step":step,"action":"stage","summary":format!("Refused: {message}")}));
                     observation = format!("The draft was refused: {message}");
+                }
+            }
+        } else if action == "make_stats" {
+            // one build, waited for here, staged in THIS project's Drafts & Changes — never applied (D7, OD-2)
+            let eid = args.get("entity_id").and_then(Value::as_i64).unwrap_or(0);
+            if eid <= 0 {
+                log.push(json!({"step":step,"action":"make_stats","summary":"no entity_id"}));
+                observation = "\"make_stats\" needs args {entity_id}, the id of an entity of this world.".to_string();
+            } else {
+                match crate::ai_stats::run::build_and_stage(&cfg, wid, pid, eid, &args).await {
+                    Ok((cid, label)) => {
+                        staged.push(cid);
+                        log.push(json!({"step":step,"action":"make_stats","summary":format!("Staged stats draft #{cid} ({label})")}));
+                        observation = format!("Staged statistics draft #{cid} for entity {eid} (“{label}”). It is a draft: the GM reads the diff and applies it, or discards it. Do not write the numbers yourself.");
+                    }
+                    Err(e) => {
+                        log.push(json!({"step":step,"action":"make_stats","summary":format!("Failed: {}", clean(&e, 160))}));
+                        observation = format!("The statistics could not be made: {}.", clean(&e, 200));
+                    }
                 }
             }
         } else if READ_TOOLS.contains(&action.as_str()) {

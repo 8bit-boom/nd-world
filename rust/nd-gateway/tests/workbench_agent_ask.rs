@@ -217,3 +217,44 @@ async fn a_player_cannot_answer_a_job() {
         assert_eq!(r.app.clone().oneshot(anon).await.unwrap().status(), StatusCode::UNAUTHORIZED, "{suffix} signed out");
     }
 }
+
+const STATS_DRAFT: &str = "{\"label\":\"Tank\",\"fields\":{\"health\":\"24\",\"armor\":\"3\"},\"lines\":[{\"key\":\"Health\",\"value\":\"24\",\"cite\":\"R1\"}],\"sections\":[]}";
+
+#[tokio::test]
+async fn the_agent_can_stage_statistics_for_an_entity() {
+    let make = "{\"action\":\"make_stats\",\"args\":{\"entity_id\":801,\"tier\":\"2\",\"instruction\":\"a hard fight\"}}";
+    let r = started(vec![
+        (0, make.to_string()),
+        (0, STATS_DRAFT.to_string()),
+        (0, FINISH_REPLY.to_string()),
+    ]).await;
+    let db = r.db();
+    db.execute("INSERT INTO entities (id, world_id, kind, name, summary, body, visible_to_players, created_at, updated_at) VALUES (801, 1, 'creature', 'Brindle Watch', 'A big guard dog', 'It waits at the gate.\n\n## Lore\nFed by the miller.', 1, '2026-12-03 10:00:00', '2026-12-03 10:00:00')", []).unwrap();
+    drop(db);
+    let jid = begin(&r, 4).await;
+    let job = r.job_after(jid).await;
+    assert_eq!(job["status"], "completed", "{job}");
+    let log = job["result"]["log"].as_array().cloned().unwrap_or_default();
+    assert!(log.iter().any(|e| e["action"] == "make_stats" && e["summary"].as_str().unwrap_or("").starts_with("Staged stats draft #")), "{log:?}");
+    // a staged change of the new kind, in this project, and the entity itself untouched
+    let db = r.db();
+    let (kind, status, payload): (String, String, String) = db.query_row("SELECT kind, status, payload_json FROM ai_project_changes WHERE project_id=11 AND kind='entity_stats'", [], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?))).unwrap();
+    assert_eq!((kind.as_str(), status.as_str()), ("entity_stats", "draft"));
+    assert!(payload.contains("Health**: 24") && payload.contains("## Lore"), "an entity without a template gets a written section: {payload}");
+    let body: String = db.query_row("SELECT body FROM entities WHERE id=801", [], |r| r.get(0)).unwrap();
+    assert!(body.contains("It waits at the gate.") && !body.contains("Health**: 24"), "a draft never writes the entity: {body}");
+    let obs = r.seen.lock().unwrap().last().cloned().unwrap_or(json!({})).to_string();
+    assert!(obs.contains("Staged statistics draft #"), "the agent is told what happened: {obs}");
+}
+
+#[tokio::test]
+async fn make_stats_says_when_the_entity_is_not_there() {
+    let make = "{\"action\":\"make_stats\",\"args\":{\"entity_id\":9999}}";
+    let r = started(vec![(0, make.to_string()), (0, FINISH_REPLY.to_string())]).await;
+    let jid = begin(&r, 3).await;
+    let job = r.job_after(jid).await;
+    let log = job["result"]["log"].as_array().cloned().unwrap_or_default();
+    assert!(log.iter().any(|e| e["action"] == "make_stats" && e["summary"].as_str().unwrap_or("").starts_with("Failed:")), "{log:?}");
+    let obs = r.seen.lock().unwrap().last().cloned().unwrap_or(json!({})).to_string();
+    assert!(obs.contains("could not be made"), "{obs}");
+}

@@ -316,3 +316,23 @@ async fn choosing_waits_until_the_takes_are_written() {
     assert_eq!(st, 409, "choosing waits for the writing");
     r.call("POST", &format!("/api/ai/projects/11/turns/{tid}/cancel"), Some(json!({}))).await;
 }
+
+#[tokio::test]
+async fn a_chat_stats_block_starts_a_run_and_leaves_a_chip() {
+    let answer = "Drafting those now.\n\n```nd-stats\n{\"entity_id\": 901, \"tier\": \"2\"}\n```\n";
+    let r = rig("chat_stats", vec![answer], 0).await;
+    let (st, v) = r.ask(json!({"client_key": "cs1"})).await;
+    assert_eq!(st, 200, "{v}");
+    let done = r.finished(v["turn_id"].as_i64().unwrap()).await;
+    let content = done["message"]["content"].as_str().unwrap_or("").to_string();
+    assert!(content.contains("[[stats:") && content.contains("|901]]"), "the block became a chip: {content}");
+    assert!(!content.contains("nd-stats"), "the request itself is gone: {content}");
+    let db = r.db();
+    let n: i64 = db.query_row("SELECT COUNT(*) FROM ai_stat_runs WHERE entity_id=901", [], |r| r.get(0)).unwrap();
+    assert_eq!(n, 1, "one draft run was started for that entity");
+    // and a block the model made up for an entity of another world is refused in words, not dropped
+    let r2 = rig("chat_stats_bad", vec!["```nd-stats\n{\"entity_id\": 9999}\n```"], 0).await;
+    let (_, v2) = r2.ask(json!({"client_key": "cs2"})).await;
+    let d2 = r2.finished(v2["turn_id"].as_i64().unwrap()).await;
+    assert!(d2["message"]["content"].as_str().unwrap_or("").contains("[stats not started"), "{d2}");
+}

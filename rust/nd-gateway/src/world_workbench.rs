@@ -332,6 +332,11 @@ pub(crate) fn stage_stats(db: &Connection, wid: i64, input: &Value) -> Result<Va
     stage_change(db, wid, pid, input)
 }
 
+/// Stage one change into a named project — how the agent stages an `entity_stats` draft into its own project.
+pub(crate) fn stage_change_in(db: &Connection, wid: i64, pid: i64, input: &Value) -> Result<Value, (StatusCode, String)> {
+    stage_change(db, wid, pid, input)
+}
+
 /// What a staged change would write, as lines: the body as a compact diff, the fields as a table.
 pub(crate) fn change_diff(db: &Connection, wid: i64, pid: i64, cid: i64) -> Option<Value> {
     let change = change_row(db, wid, pid, cid)?;
