@@ -521,7 +521,7 @@ Workbench sidebar: a ⏳ badge per project with waiting asks, and a "Waiting for
 `empty rows remove the block`; `a ## Attributes inside a code fence is ignored`; `round trip without edits is byte-identical`.
 **Verify:** `node --test rust/nd-gateway/tests/entity_attrs.js && cd rust && cargo test -p nd-gateway --test page_crawl`
 **Risks/Rollback:** bodies already damaged by B1 stay as they are (their history holds the earlier text). Revert the two files.
-**Depends on:** none. `Status: TODO`
+**Depends on:** none. `Status: DONE b05d8020`
 
 ### AQ-13 Existing stat blocks become visible to the AI: custom fields in `get_entity` and the entity corpus (S)
 **Problem/evidence:** B3.
