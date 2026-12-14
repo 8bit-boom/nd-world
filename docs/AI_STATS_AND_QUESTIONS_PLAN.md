@@ -545,7 +545,7 @@ and `the_player_preview_never_carries_custom_fields`. Unit tests in `entity_fiel
 **Tests (unit):** `a_stats_section_is_replaced_in_place_and_the_rest_is_untouched`; `a_missing_section_is_appended`; `headings_in_code_fences_are_ignored`; `h3_inside_the_section_stays_inside`; `items_target_attributes_and_creatures_with_a_template_target_fields`;
 `merge_keeps_only_template_fields_and_checks_selects`; `an_attributes_block_we_write_is_read_back_by_parse_stats` (`nd_render::text::parse_stats` returns the keys); `ai_notes_are_gm_only`.
 **Verify:** `cd rust && cargo test -p nd-gateway --lib ai_stats::format`
-**Depends on:** AQ-13 (`entity_fields`). `Status: TODO`
+**Depends on:** AQ-13 (`entity_fields`). `Status: DONE 6b544c1e`
 
 ### AQ-15 Context assembly: entity, media on demand, rules, examples, game data, budget (`STATS/context.rs`) (L)
 **Problem/evidence:** D8. The media reader can only run as a project job (`media.rs:418-512`).
