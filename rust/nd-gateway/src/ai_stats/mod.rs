@@ -3,5 +3,6 @@
 //! writes them, `context.rs` assembles what the model reads, `check.rs` flags what looks wrong,
 //! `prompt.rs` holds the texts, `run.rs` runs one entity, `bulk.rs` runs many.
 
+pub mod check;
 pub mod context;
 pub mod format;

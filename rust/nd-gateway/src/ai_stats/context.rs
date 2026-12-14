@@ -359,6 +359,7 @@ pub async fn complete(cfg: &crate::config::Config, b: &crate::ai::Backend, model
     ctx.trim_to_window();
 }
 
+#[derive(Debug, Clone, Default)]
 pub struct Ctx {
     pub entity_name: String,
     pub entity_block: String,

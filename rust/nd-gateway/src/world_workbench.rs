@@ -23,7 +23,7 @@ mod docs;
 mod chart;
 mod files;
 mod pdfdoc;
-mod script;
+pub(crate) mod script;
 pub(crate) mod tools;
 pub(crate) mod media;
 pub(crate) mod rank;
