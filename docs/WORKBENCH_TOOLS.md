@@ -80,6 +80,69 @@ The Chat renders with `static/js/workbench-markdown.js` (pure; saved chats, the 
 * **The AI Chat page** (`ai-chat.html`) uses the same renderer through `static/js/ai-chat-md.js` (no citations, no project: no file chips and no "Save to files"; a single line break stays a line break and `#` stays an h1, as before). While a reply streams, the page paints at most once per animation frame and only the blocks whose HTML changed (finished blocks keep their DOM node, so an open table menu, a "Chart this" chart and a text selection survive; a block under a selection is left until the reply ends); it follows the text only while the reader is at the bottom. The old minimal converter (`legacyMdToHtml` in `ai-chat-core.js`) stays as the fallback when the scripts do not load. Tests: `tests/chat_markdown.js`, `tests/chat_markdown.rs`.
 * **Preview of made files**: pdf, html, txt, md, csv, json and svg have a Preview button (the server shows an svg inline under `sandbox` and a CSP with no script).
 
+## Questions in answers: the `nd-ask` block
+
+Like the `nd-file` and `chart` blocks, a question set is a fenced block in the answer text — no tool call, so it streams and small models can write it:
+
+````
+I need two choices before I build this.
+```nd-ask
+{"questions": [
+  {"id": "tier", "header": "Tier", "question": "Which tier should this enemy be built for?", "multi": false,
+   "options": [{"label": "Tier 1", "description": "Street level: a fair fight for a new party"},
+               {"label": "Tier 2", "description": "Veterans: needs teamwork"}]}
+ ],
+ "reason": "The rules define four tiers and the entity does not say which."}
+```
+````
+
+The server cleans it (`world_workbench/ask.rs`): 1 to 4 questions (more are cut), `id` `[a-z0-9_-]{1,32}` (a missing or repeated one becomes `q1`…`q4`), `header` at most 16 characters, `question` 3-300 characters, 2-4 options with a unique `label` (1-60) and a `description` (0-200), `multi` for checkboxes, `reason` optional and at most 300 characters. An option named "Other" / "Something else" / "Other (specify)" is removed — the page always adds its own free-text box. Parsing is lenient (a top-level array, `choices` as an alias of `options`, plain strings as options, trailing commas, a `json` fence inside), and only a **closed** `nd-ask` fence at top level counts: one inside another fence is an example, an unclosed one is still being written and the page shows "The AI is preparing questions…" instead of raw JSON.
+
+What happens to a finished block is the chat's business, not a tool's: see *Questions: a turn may stop and ask* in `docs/WORKBENCH_BACKGROUND.md`. The page never rewrites the block into the answer; the model gets the GM's choices back as one user message.
+
+## Several takes of one answer: `::: variant` sections
+
+When the GM asks for options, the model may write the takes inside one answer:
+
+```
+Three ways to hold the gate:
+
+::: variant Wall
+Shields locked, nobody gets past.
+:::
+
+::: variant Gate
+Let them come in and count the ones that do not leave.
+:::
+
+Pick one, or mix them.
+```
+
+`ask::split_variants` splits them when the answer is finished: only a **closed** section outside a code fence
+counts, at least two of them make a set (one is only text), and the surrounding sentences stay as the answer's
+content. The page draws them as tabs. This is the cheap path — the same request, no extra GPU time; the
+requested kind (several full answers, one request each) is in `docs/WORKBENCH_BACKGROUND.md`.
+
+The model is told about both forms by `VARIANTS_TEXT`, which `ask::prompt_text` appends only while
+`inline_variants` is on for the project and the turn is not already writing variants.
+
+## Statistics: `make_stats` and the `nd-stats` block
+
+Neither writes to the world — both end in a staged `entity_stats` draft the GM reviews (see `docs/AI_STATS.md`).
+
+* **Agent action** `make_stats {entity_id, tier?, power?, role?, party_size?, instruction?, read_media?}`: one
+  build is run and waited for inside the loop, then staged in the **agent's own project**. The observation says
+  a draft was staged and tells the model not to write numbers itself; a bad entity id comes back as a readable
+  refusal rather than a failed job.
+* **Chat block** ```` ```nd-stats ```` holding one JSON object (`{"entity_id": 12, "tier": "2", …}`): the run is
+  started detached — the answer does not wait on the GPU — and the block is replaced by
+  `[[stats:RUN|Name|ENTITY]]`, which `workbench-markdown.js` draws as a chip linking to
+  `/entity/ENTITY#ai-stats=RUN`. An entity that is not in this world leaves `[stats not started: …]` in the text
+  instead of silently dropping the request.
+
+`AGENT_TEXT` and `CHAT_TEXT` both carry the instruction to use these rather than invent numbers, and the tool
+registry lists `make_stats` as `write_preview` / `writes_world: false`.
+
 ## Chat: the script feedback loop
 
 When a finished chat answer contained `nd-script` blocks, the server runs them as before, then (setting `script_followup`, default on; the project's checkbox "Run scripts, then let the model see the output" stores it per project, `wb-settings`; a request's own `script_followup` wins over it) asks the model again in the same turn: its own answer plus a user message with every script's code and output. The continued answer is appended to the saved message below the first one (the first part keeps its folded `nd-output` blocks). Bounds: at most 2 follow-up rounds (a script in the first follow-up gets one more); a follow-up that would take the conversation past 85% of the model window is not sent (a line says so); the same streaming, idle timeout and long-answer rules as the first request; stopping the turn closes Studio and keeps everything written; a failing follow-up keeps the finished answer and adds a line. No script, no extra request. Code: `turn.rs` (`stream_answer`, `FOLLOWUPS`).

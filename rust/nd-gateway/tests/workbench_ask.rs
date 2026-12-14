@@ -525,3 +525,53 @@ async fn a_player_or_a_stranger_cannot_answer() {
     let (_, v) = r.call("GET", &format!("/api/ai/projects/11/turns/{tid}"), None).await;
     assert_eq!(v["status"], "waiting");
 }
+
+/// The questions are a project setting and a composer switch, not a prompt the GM has to remember to type.
+#[tokio::test]
+async fn the_settings_page_controls_exist() {
+    let r = rig("wb_ask_controls.db", vec![], 0).await;
+    let (status, page) = r.call("GET", "/workbench?project=11", None).await;
+    assert_eq!(status, 200, "{status}");
+    let html = page.as_str().unwrap_or_default().to_string();
+    for id in ["wb-ask-first", "wb-ask-mode", "wb-ask-rounds", "wb-variants-count", "wb-inline-variants", "wb-ask-save", "wb-chat-ask"] {
+        assert!(html.contains(&format!("id=\"{id}\"")), "the Workbench page is missing #{id}");
+    }
+    assert!(html.contains("workbench-ask.js") && html.contains("workbench-variants.js"), "the question helpers are not loaded");
+}
+
+/// A question asked by a job or a run while the GM is elsewhere must be findable, and only by the GM of
+/// the world it belongs to.
+#[tokio::test]
+async fn the_waiting_list_is_gm_only_and_world_scoped() {
+    let r = rig("wb_ask_waiting", vec![], 0).await;
+    r.queue(ASKING);
+    let (tid, cid, _) = r.asked(json!({})).await;
+    let db = r.db();
+    // a waiting question of another world, and an answered one of this world: neither belongs on the list
+    db.execute(
+        "INSERT INTO ai_asks (world_id, origin, project_id, chat_id, status, questions_json, created_at) VALUES (2,'turn',1,1,'waiting','{\"questions\":[{\"id\":\"x\",\"question\":\"Elsewhere?\"}]}',1)",
+        [],
+    ).unwrap();
+    db.execute(
+        "INSERT INTO ai_asks (world_id, origin, project_id, chat_id, status, questions_json, created_at) VALUES (1,'job',11,0,'answered','{\"questions\":[{\"id\":\"y\",\"question\":\"Already answered\"}]}',2)",
+        [],
+    ).unwrap();
+    drop(db);
+
+    let (st, v) = r.call("GET", "/api/ai/asks", None).await;
+    assert_eq!(st, 200, "{v}");
+    let asks = v["asks"].as_array().cloned().unwrap_or_default();
+    assert_eq!(asks.len(), 1, "only this world's waiting questions: {asks:?}");
+    assert_eq!(asks[0]["origin"], "turn");
+    assert_eq!(asks[0]["first_question"], "Which tier should this enemy be built for?");
+    assert_eq!(asks[0]["count"], 2);
+    assert_eq!(asks[0]["url"], format!("/workbench?project=11&chat={cid}#chat"));
+    let _ = tid;
+
+    common::add_user(&r.t, 9, "askwatch@example.test", "player");
+    let cookie = common::login(&r.t, "askwatch@example.test", "pw-askwatch@example.test").await;
+    let (st, _, _) = common::send(&r.t.app, "GET", "/api/ai/asks", &cookie, None, &[]).await;
+    assert_eq!(st.as_u16(), 403);
+    let (st, _, _) = common::send(&r.t.app, "GET", "/api/ai/asks", "", None, &[]).await;
+    assert_eq!(st.as_u16(), 401);
+}

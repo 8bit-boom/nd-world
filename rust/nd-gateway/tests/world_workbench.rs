@@ -502,3 +502,66 @@ async fn a_refresh_that_changes_the_text_drops_the_old_chunk_rows() {
     assert_eq!(status, StatusCode::OK);
     assert!(!chunks(sid).is_empty());
 }
+
+/// A request as the GM, answered as (status, parsed body).
+async fn gmcall(app: &axum::Router, cookie: &str, method: &str, path: &str, body: Option<Value>) -> (u16, Value) {
+    let (status, _, text) = common::send(app, method, path, cookie, body, &[]).await;
+    (status.as_u16(), serde_json::from_str(&text).unwrap_or(Value::String(text)))
+}
+
+/// A stat block kept in custom fields is the world's own format. The Workbench used to read only name,
+/// summary and body, so it could neither see one nor copy its scale (plan §1.2, B3).
+#[tokio::test]
+async fn get_entity_and_the_corpus_carry_the_stat_block_fields() {
+    let t = common::start("statfields.db").await;
+    let db = rusqlite::Connection::open(&t.cfg.db_path).unwrap();
+    db.execute("INSERT INTO ai_projects (id, world_id, name, notes, created_at, updated_at) VALUES (14, 1, 'Stat review', '', '2026-12-02 10:00:00', '2026-12-02 10:00:00')", []).unwrap();
+    db.execute(
+        "INSERT INTO entity_templates (world_id, name, slug, kind, description, is_builtin, fields_json) VALUES (NULL, 'Stat Block Test', 'stat-block-test', NULL, '', 1, ?1)",
+        rusqlite::params![r#"[{"id":"health","label":"Health / HP","type":"number","section":"Stat Block"},{"id":"armor","label":"Armor","type":"number","section":"Stat Block"},{"id":"abilities","label":"Abilities","type":"list","section":"Stat Block","item_fields":[{"id":"name","label":"Name","type":"text"},{"id":"effect","label":"Effect","type":"textarea"}]}]"#.to_string()],
+    ).unwrap();
+    let tpl: i64 = db.query_row("SELECT id FROM entity_templates WHERE slug='stat-block-test'", [], |r| r.get(0)).unwrap();
+    db.execute(
+        "INSERT INTO entities (id, world_id, kind, name, summary, body, visible_to_players, template_id, custom_fields_json, created_at, updated_at) VALUES (711, 1, 'creature', 'Cistern Widow', 'A big spider', 'It waits under the pier.', 1, ?1, '{\"health\":\"18\",\"armor\":\"2\",\"abilities\":[{\"name\":\"Web shot\",\"effect\":\"restrains\"}]}', '2026-12-02 10:00:00', '2026-12-02 10:00:00')",
+        rusqlite::params![tpl],
+    ).unwrap();
+    drop(db);
+
+    let (status, body) = gmcall(&t.app, &t.gm, "POST", "/api/ai/projects/14/tools/get_entity/run", Some(json!({"entity_id": 711}))).await;
+    assert_eq!(status, 200, "{body}");
+    let entity = body["entity"].clone();
+    assert_eq!(entity["template"], "Stat Block Test");
+    let fields = entity["fields_text"].as_str().unwrap_or("");
+    assert!(fields.contains("Health / HP: 18") && fields.contains("Armor: 2") && fields.contains("- Web shot — restrains"), "{fields}");
+    assert!(entity.get("custom_fields_json").is_none(), "the raw blob is not handed out");
+
+    let (status, ev) = gmcall(&t.app, &t.gm, "POST", "/api/ai/projects/14/evidence", Some(json!({"query": "health 18 armor spider"}))).await;
+    assert_eq!(status, 200, "{ev}");
+    let hits: Vec<&str> = ev.get("matches").and_then(Value::as_array).map(|a| a.iter().filter_map(|m| m["excerpt"].as_str()).collect()).unwrap_or_default();
+    assert!(hits.iter().any(|h| h.contains("Health / HP: 18")), "the stat block is searchable: {hits:?}");
+}
+
+/// The player preview keeps its promise: what a player may see, and never a field value.
+#[tokio::test]
+async fn the_player_preview_never_carries_custom_fields() {
+    let t = common::start("statfields_player.db").await;
+    common::add_user(&t, 61, "pv@example.test", "player");
+    let db = rusqlite::Connection::open(&t.cfg.db_path).unwrap();
+    db.execute("INSERT INTO ai_projects (id, world_id, name, notes, created_at, updated_at) VALUES (15, 1, 'Preview', '', '2026-12-02 10:00:00', '2026-12-02 10:00:00')", []).unwrap();
+    db.execute(
+        "INSERT INTO entity_templates (world_id, name, slug, kind, description, is_builtin, fields_json) VALUES (NULL, 'Secret Stat Block', 'secret-stat-block', NULL, '', 1, '[{\"id\":\"weakness\",\"label\":\"Weakness\",\"type\":\"text\",\"section\":\"Stat Block\"}]')",
+        [],
+    ).unwrap();
+    let tpl: i64 = db.query_row("SELECT id FROM entity_templates WHERE slug='secret-stat-block'", [], |r| r.get(0)).unwrap();
+    db.execute(
+        "INSERT INTO entities (id, world_id, kind, name, summary, body, visible_to_players, template_id, custom_fields_json, created_at, updated_at) VALUES (712, 1, 'creature', 'Pier Lurker', 'It waits in the water', 'A skinny thing with a health of 9 words.', 1, ?1, '{\"weakness\":\"salt water, the widow fears it\"}', '2026-12-02 10:00:00', '2026-12-02 10:00:00')",
+        rusqlite::params![tpl],
+    ).unwrap();
+    drop(db);
+
+    let (status, ev) = gmcall(&t.app, &t.gm, "POST", "/api/ai/projects/15/player-evidence-preview", Some(json!({"player_id": 61, "query": "weakness salt water fears"}))).await;
+    assert_eq!(status, 200, "{ev}");
+    let text = ev.to_string();
+    assert!(!text.contains("salt water, the widow fears"), "a field value never reaches a player preview: {text}");
+    assert!(!text.contains("Weakness"), "{text}");
+}

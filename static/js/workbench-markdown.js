@@ -22,6 +22,8 @@
     s = s.replace(/\\([\\`*_{}\[\]()#+\-.!|~<>])/g, (m, ch) => hold(esc(ch)));
     s = s.replace(/<br\s*\/?>/gi, () => hold("<br>"));
     s = s.replace(/`([^`\n]+)`/g, (m, c) => hold("<code>" + esc(c) + "</code>"));
+    // a statistics draft the server started for a ```nd-stats block: one chip that opens it on the entity page
+    s = s.replace(/\[\[stats:(\d+)\|([^|\]\n]*)\|(\d+)\]\]/g, (m, rid, name, eid) => hold('<a class="wb-stats-chip" href="/entity/' + esc(eid) + '#ai-stats=' + esc(rid) + '" target="_blank" rel="noopener">🎲 Statistics drafted for ' + esc(name || ("entity " + eid)) + " — open</a>"));
     s = s.replace(/!\[([^\]\n]*)\]\([^)\n]*\)/g, (m, alt) => hold(esc(alt)));
     s = s.replace(/\[([^\]\n]+)\]\(\s*((?:[^()\s]|\([^()\s]*\))+)(?:\s+"[^"\n]*")?\s*\)/g, (m, label, url) => {
       const u = safeUrl(url);

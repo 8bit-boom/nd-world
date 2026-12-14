@@ -64,7 +64,7 @@ pub(crate) fn ensure_table(db: &Connection) -> bool {
         has > 0 || db.execute_batch("ALTER TABLE ai_chat_turns ADD COLUMN sampling_json TEXT NOT NULL DEFAULT ''").is_ok()
     })
     // what a continuation needs: the request options (req_json), the turn it continues (parent_id), the question the turn is waiting on (ask_id), and what kind of turn it is
-    && [("req_json", "TEXT NOT NULL DEFAULT ''"), ("parent_id", "INTEGER NOT NULL DEFAULT 0"), ("ask_id", "INTEGER NOT NULL DEFAULT 0"), ("kind", "TEXT NOT NULL DEFAULT 'answer'")].iter().all(|(name, ty)| {
+    && [("req_json", "TEXT NOT NULL DEFAULT ''"), ("parent_id", "INTEGER NOT NULL DEFAULT 0"), ("ask_id", "INTEGER NOT NULL DEFAULT 0"), ("kind", "TEXT NOT NULL DEFAULT 'answer'"), ("variants_json", "TEXT NOT NULL DEFAULT ''")].iter().all(|(name, ty)| {
         let has: i64 = db.query_row("SELECT COUNT(*) FROM pragma_table_info('ai_chat_turns') WHERE name=?1", [name], |r| r.get(0)).unwrap_or(1);
         has > 0 || db.execute_batch(&format!("ALTER TABLE ai_chat_turns ADD COLUMN {name} {ty}")).is_ok()
     })
@@ -117,6 +117,16 @@ struct Req {
     ask_first: bool,
     /// the model may offer `::: variant` sections in one answer
     inline_variants: bool,
+    /// how many complete answers to write, one after another (D4); 1 means the ordinary single answer
+    variants: usize,
+    /// an optional nudge per extra variant ("make the second one sneakier"), at most 60 characters each
+    variant_hints: Vec<String>,
+    /// the temperature the first variant starts from (the effective one, or 0.7), so the later ones rise from it
+    variant_base: f64,
+    /// a "regenerate this one" turn: which variant of which turn it replaces (0 = an ordinary turn)
+    regen_of: i64,
+    regen_slot: usize,
+    regen_label: String,
 }
 
 /// The ask rounds a task has used: the asking answers since the last user message that is not itself an answer to a question
@@ -294,6 +304,12 @@ struct Progress {
     last_chat: Option<Instant>,
     /// the questions this turn stops on (the turn then ends `waiting`): `{id, status, questions, reason}`
     ask: Option<Value>,
+    /// a "rewrite this one" turn: its text goes back into another turn's tab, so nothing is written into the chat
+    silent: bool,
+    /// the answers written for one question (`{n, label, content, sampling, ms, state, source}`) and the slot being written now
+    variants: Vec<Value>,
+    variant_at: usize,
+    variants_dirty: bool,
 }
 
 impl Progress {
@@ -302,6 +318,10 @@ impl Progress {
         if let Some(a) = &self.ask {
             m["ask"] = a.clone();
             m["ask_id"] = a.get("id").cloned().unwrap_or(json!(0));
+        }
+        if !self.variants.is_empty() {
+            m["variants"] = json!(self.variants);
+            m["chosen"] = Value::Null;
         }
         if !self.notes.is_empty() {
             m["notes"] = json!(clean(&self.notes, 20000));
@@ -338,7 +358,11 @@ impl Progress {
                 let _ = db.execute("UPDATE ai_chat_turns SET citations_json=?1 WHERE id=?2", params![nd_render::py_dumps_compact(&Value::Array(self.cites.clone())), self.tid]);
                 self.cites_dirty = false;
             }
-            if force || self.last_chat.map_or(true, |t| t.elapsed() >= CHAT_EVERY) {
+            if self.variants_dirty {
+                let _ = db.execute("UPDATE ai_chat_turns SET variants_json=?1 WHERE id=?2", params![nd_render::py_dumps_compact(&Value::Array(self.variants.clone())), self.tid]);
+                self.variants_dirty = false;
+            }
+            if !self.silent && (force || self.last_chat.map_or(true, |t| t.elapsed() >= CHAT_EVERY)) {
                 ok = put_message(db, self.cid, self.tid, Some(self.message("running", "")));
                 self.last_chat = Some(Instant::now());
             }
@@ -360,10 +384,10 @@ impl Progress {
         }
         let _ = db.execute_batch("BEGIN IMMEDIATE");
         let updated = db.execute(
-            "UPDATE ai_chat_turns SET status=?1, text=?2, notes=?3, note='', phase=?4, citations_json=?5, error=?6, ms=?7, updated_at=?8, ask_id=?10 WHERE id=?9 AND status='running'",
-            params![status, self.text, self.notes, status, nd_render::py_dumps_compact(&Value::Array(self.cites.clone())), error, self.started.elapsed().as_millis() as i64, now_secs(), self.tid, self.ask.as_ref().and_then(|a| a.get("id")).and_then(Value::as_i64).unwrap_or(0)],
+            "UPDATE ai_chat_turns SET status=?1, text=?2, notes=?3, note='', phase=?4, citations_json=?5, error=?6, ms=?7, updated_at=?8, ask_id=?10, variants_json=?11 WHERE id=?9 AND status='running'",
+            params![status, self.text, self.notes, status, nd_render::py_dumps_compact(&Value::Array(self.cites.clone())), error, self.started.elapsed().as_millis() as i64, now_secs(), self.tid, self.ask.as_ref().and_then(|a| a.get("id")).and_then(Value::as_i64).unwrap_or(0), nd_render::py_dumps_compact(&Value::Array(self.variants.clone()))],
         ).unwrap_or(0);
-        if updated > 0 {
+        if updated > 0 && !self.silent {
             put_message(db, self.cid, self.tid, Some(msg));
         }
         let _ = db.execute_batch("COMMIT");
@@ -439,9 +463,14 @@ async fn collect(cfg: &Config, db: &Db, body: Map<String, Value>) -> Result<Stri
 async fn run_turn(cfg: Config, wid: i64, pid: i64, tid: i64, cid: i64, req: Req) {
     let Some(conn) = crate::writes::open(&cfg) else { return };
     let db = Db(Mutex::new(conn));
-    let mut p = Progress { tid, cid, level: req.level.clone(), sampling_line: req.sampling_line.clone(), sampling: req.sampling.clone(), started: Instant::now(), text: String::new(), notes: String::new(), note: String::new(), phase: "sources".into(), cites: vec![], dirty: true, cites_dirty: false, last_row: Instant::now(), last_chat: None, ask: None };
+    let mut p = Progress { tid, cid, level: req.level.clone(), sampling_line: req.sampling_line.clone(), sampling: req.sampling.clone(), started: Instant::now(), text: String::new(), notes: String::new(), note: String::new(), phase: "sources".into(), cites: vec![], dirty: true, cites_dirty: false, last_row: Instant::now(), last_chat: None, ask: None, variants: vec![], variant_at: 1, variants_dirty: false, silent: req.regen_slot > 0 };
     let result = turn_body(&cfg, &db, wid, pid, &req, &mut p).await;
     match result {
+        // one tab was rewritten: it replaces its slot in the turn it came from, and this turn leaves no message
+        Ok(()) if req.regen_slot > 0 => {
+            apply_regen(&db.c(), wid, pid, &req, &p);
+            p.finish(&db.c(), if p.text.trim().is_empty() { "error" } else { "done" }, if p.text.trim().is_empty() { "The model sent back an empty answer" } else { "" });
+        }
         // the model stopped to ask the GM: the turn waits (it is not running, so a restart and the one-turn-per-chat rule leave it alone)
         Ok(()) if p.ask.is_some() => {
             if !p.finish(&db.c(), "waiting", "") {
@@ -525,7 +554,13 @@ async fn turn_body(cfg: &Config, db: &Db, wid: i64, pid: i64, req: &Req, p: &mut
     // a message that asked the GM questions is sent as its preface plus the plain list of what it asked (the model must know what it asked)
     let sent = |m: &Value| -> String {
         let text = m.get("content").and_then(Value::as_str).unwrap_or("");
-        match m.get("ask").and_then(super::ask::Ask::from_value) { Some(a) => super::ask::history_text(text, &a), None => text.to_string() }
+        if let Some(a) = m.get("ask").and_then(super::ask::Ask::from_value) { return super::ask::history_text(text, &a); }
+        // an answer the GM never chose from: the model sees what each take was, not three full texts
+        match (m.get("variants").and_then(Value::as_array), m.get("chosen").and_then(Value::as_i64).unwrap_or(0)) {
+            (Some(vs), 0) if !vs.is_empty() => return variants_note(vs),
+            _ => {}
+        }
+        text.to_string()
     };
     let history: Vec<Value> = kept.iter().enumerate().filter(|(_, m)| !sent(m).is_empty()).map(|(i, m)| {
         let (role, content) = (m.get("role").cloned().unwrap_or(json!("user")), json!(sent(m)));
@@ -537,10 +572,16 @@ async fn turn_body(cfg: &Config, db: &Db, wid: i64, pid: i64, req: &Req, p: &mut
     let block = |cs: &[Value]| if cs.is_empty() { "(nothing in the sources matched this question)".to_string() } else { passages(cs) };
     let build = |cs: &[Value]| if req.template.contains(EVIDENCE_MARK) { req.template.replacen(EVIDENCE_MARK, &block(cs), 1) } else { format!("{}\n\nEVIDENCE for the latest question:\n{}", req.template, block(cs)) };
     let mut system = build(&cites);
+    if req.regen_slot > 0 {
+        // a rewrite of one tab: the earlier takes are named so the new one goes a different way
+        let seen = req.messages.iter().rev().find_map(|m| m.get("variants").and_then(Value::as_array)).map(|vs| variants_note(vs)).unwrap_or_default();
+        system.push_str(&format!("\n\nREWRITE ONE ANSWER. Replace the variant called “{}” with a different take on the same question (the others stay as they are). Do not repeat these: {seen}. Start with one line \"Label: <2-5 words naming the approach>\".", req.regen_label));
+    }
     // the model may ask for files and calculations with fenced blocks the server runs when the answer is finished (tools.rs)
     system.push_str(super::tools::CHAT_TEXT);
     // whether the model may stop and ask the GM questions (the project's setting, the rounds left, "Ask me first"), and whether it may offer inline variants
-    system.push_str(&super::ask::prompt_text(&req.ask_mode, req.asks_left, req.ask_first, req.inline_variants));
+    // a turn that will write several complete answers does not ask on the way (D4)
+    system.push_str(&super::ask::prompt_text(if req.variants > 1 { "never" } else { &req.ask_mode }, if req.variants > 1 { 0 } else { req.asks_left }, req.ask_first && req.variants <= 1, req.inline_variants));
     // extract passes stay low-temperature unless the user set a temperature themselves
     let mut low_sampling = req.sampling.clone();
     low_sampling.entry("temperature").or_insert(json!(0.2));
@@ -620,8 +661,9 @@ async fn turn_body(cfg: &Config, db: &Db, wid: i64, pid: i64, req: &Req, p: &mut
     }
     p.phase = "writing".into();
     sync(p, true)?;
-    // the answer, streamed: written into the turn as it arrives
-    let body = body_for(&history, &system, req.level != "off", &req.level, req.preserve, &req.sampling);
+    // the answer, streamed: written into the turn as it arrives (slot 1 of a variant set is sampled as one)
+    let answer_sampling = if req.variants > 1 { variant_sampling(&req.sampling, req.variant_base, 1) } else { req.sampling.clone() };
+    let body = body_for(&history, &system, req.level != "off", &req.level, req.preserve, &answer_sampling);
     let mut error = stream_answer(cfg, db, body, p).await?;
     // the model may have stopped to ask the GM questions instead of answering
     let mut asked_again: Option<String> = None;
@@ -669,6 +711,22 @@ async fn turn_body(cfg: &Config, db: &Db, wid: i64, pid: i64, req: &Req, p: &mut
                 p.dirty = true;
             }
             asked_again = Some(p.text[seg0..].to_string());
+        }
+    }
+    // D4: several complete answers to one question, written one after another (a 16 GB GPU has no room for
+    // parallel slots). Nothing is applied in variant mode: no file block, no script — the GM chooses first.
+    if error.is_empty() && req.variants > 1 {
+        return variants_sequential(cfg, db, req, p, &system, &history).await;
+    }
+    // the model may also have offered options inside one answer: the same tabs, for the price of one request
+    if error.is_empty() && req.inline_variants && p.variants.is_empty() {
+        let (rest, list) = super::ask::split_variants(&p.text);
+        if !list.is_empty() {
+            p.text = rest;
+            p.variants = list.iter().enumerate().map(|(i, (label, body))| json!({"n": i + 1, "label": label, "content": body, "sampling": "", "ms": 0, "state": "done", "source": "inline"})).collect();
+            p.variant_at = p.variants.len();
+            p.dirty = true;
+            p.variants_dirty = true;
         }
     }
     // `nd-file` blocks become files in Reports, `nd-script` blocks are run and their output is added below them; the saved answer carries the result.
@@ -724,6 +782,102 @@ async fn turn_body(cfg: &Config, db: &Db, wid: i64, pid: i64, req: &Req, p: &mut
     if error.is_empty() { Ok(()) } else { Err(error) }
 }
 
+// ── variants (plan D4) ─────────────────────────────────────────────────────────
+
+/// Slot k is sampled a little looser than the one before it, and a fixed seed walks forward. The request
+/// layer beats the project and the profile, which is what makes the answers actually differ.
+fn variant_sampling(s: &Map<String, Value>, base: f64, k: usize) -> Map<String, Value> {
+    let mut out = s.clone();
+    let t = (base + 0.15 * (k - 1) as f64).min(1.3);
+    out.insert("temperature".into(), json!((t * 100.0).round() / 100.0));
+    if let Some(seed) = s.get("seed").and_then(Value::as_i64) {
+        out.insert("seed".into(), json!(seed + (k - 1) as i64));
+    }
+    out
+}
+
+/// What the model sees of an earlier answer that offered variants and was never decided: each label with
+/// the opening of its text, so it does not write the same three takes again.
+fn variants_note(vs: &[Value]) -> String {
+    vs.iter().map(|v| format!("{}: {}", v.get("label").and_then(Value::as_str).unwrap_or("Variant"), v.get("content").and_then(Value::as_str).unwrap_or("").chars().take(600).collect::<String>())).collect::<Vec<_>>().join("\n\n")
+}
+
+/// What the extra requests are told, and why they must name their own approach.
+fn variant_text(k: usize, n: usize, earlier: &[(String, String)], hint: &str) -> String {
+    let list = earlier.iter().map(|(l, o)| format!("“{l}”: {}", o.chars().take(120).collect::<String>())).collect::<Vec<_>>().join("; ");
+    let hint = if hint.is_empty() { String::new() } else { format!(" {hint}.") };
+    format!("VARIANT {k} of {n}. Write a complete answer that takes a clearly different approach from the earlier variants ({list}).{hint} Start with one line \"Label: <2-5 words naming the approach>\", then the answer. Do not write nd-file blocks.")
+}
+
+/// "Label: <2-5 words>" as the model was told to open with; without it the tab is numbered.
+fn take_label(text: String, n: usize) -> (String, String) {
+    let trimmed = text.trim_start_matches(['\n', ' ']).to_string();
+    let mut lines = trimmed.lines();
+    if let Some(first) = lines.next() {
+        if let Some(rest) = first.trim().strip_prefix("Label:") {
+            let label: String = rest.trim().chars().take(60).collect();
+            if !label.is_empty() {
+                return (label, lines.collect::<Vec<_>>().join("\n").trim().to_string());
+            }
+        }
+    }
+    (format!("Variant {n}"), text.trim().to_string())
+}
+
+/// The n answers of one question, one request after another. The first has already been streamed into
+/// `p.text`; a failed slot is kept as an error tab and the loop goes on, because the GM may want the rest.
+async fn variants_sequential(cfg: &Config, db: &Db, req: &Req, p: &mut Progress, system: &str, history: &[Value]) -> Result<(), String> {
+    let sync = |p: &mut Progress, force: bool| -> Result<(), String> { if p.flush(&db.c(), force) { Ok(()) } else { Err("gone".into()) } };
+    let n = req.variants.clamp(2, 4);
+    let first_ms = p.started.elapsed().as_millis() as i64;
+    let (label, body) = take_label(std::mem::take(&mut p.text), 1);
+    let mut earlier: Vec<(String, String)> = vec![(label.clone(), body.chars().take(200).collect())];
+    p.variants.push(json!({"n": 1, "label": label, "content": body, "sampling": super::settings::line(&variant_sampling(&req.sampling, req.variant_base, 1)), "ms": first_ms, "state": "done", "source": "sequential"}));
+    p.variant_at = 2;
+    p.dirty = true;
+    p.variants_dirty = true;
+    sync(p, true)?;
+    for k in 2..=n {
+        let started = Instant::now();
+        let sys = format!("{system}\n\n{}", variant_text(k, n, &earlier, req.variant_hints.get(k - 1).map(|s| s.as_str()).unwrap_or("")));
+        p.text.clear();
+        p.note = format!("Writing variant {k} of {n}…");
+        p.phase = "writing".into();
+        sync(p, true)?;
+        let sampling = variant_sampling(&req.sampling, req.variant_base, k);
+        let line = super::settings::line(&sampling);
+        let body = body_for(history, &sys, req.level != "off", &req.level, req.preserve, &sampling);
+        let error = stream_answer(cfg, db, body, p).await?;
+        let raw = std::mem::take(&mut p.text);
+        let (label, content, state) = if error.is_empty() && !raw.trim().is_empty() {
+            let (l, c) = take_label(raw, k);
+            let st = if c.trim().is_empty() { "error" } else { "done" };
+            (l, c, st)
+        } else if error.is_empty() {
+            (format!("Variant {k}"), String::new(), "error")
+        } else {
+            (format!("Variant {k}"), format!("⚠ {error}"), "error")
+        };
+        earlier.push((label.clone(), content.chars().take(200).collect()));
+        let mut v = json!({"n": k, "label": label, "content": content, "sampling": line, "ms": started.elapsed().as_millis() as i64, "state": state, "source": "sequential"});
+        if !error.is_empty() {
+            v["error"] = json!(error);
+        }
+        p.variants.push(v);
+        p.variant_at = k + 1;
+        p.dirty = true;
+        p.variants_dirty = true;
+        sync(p, true)?;
+    }
+    if p.variants.iter().all(|v| v["state"] == json!("error")) {
+        return Err("Every variant failed".into());
+    }
+    // until the GM chooses, the bubble shows the first take, so the answer reads without the tabs too
+    p.text = p.variants.iter().find(|v| v["state"] == json!("done")).and_then(|v| v.get("content")).and_then(Value::as_str).unwrap_or_default().to_string();
+    p.dirty = true;
+    Ok(())
+}
+
 // ── the routes ─────────────────────────────────────────────────────────────────────────────────────────────────────
 
 /// What `begin` takes besides the page's input: a continuation of a waiting turn brings its own text, extra fields for the user message, and the options of the turn it continues
@@ -734,6 +888,8 @@ struct Begin {
     req: Option<Req>,
     parent_id: i64,
     kind: &'static str,
+    /// read the chat for its history, write nothing into it (a rewrite of one variant)
+    no_chat: bool,
 }
 
 /// `POST /api/ai/projects/{pid}/turns`: save the question into the chat and start the turn. `{turn_id, chat_id}`.
@@ -836,17 +992,32 @@ fn begin(cfg: &Config, db: &Connection, wid: i64, pid: i64, input: &Map<String, 
         let mut one_off = Map::new();
         one_off.insert("sampling".into(), prior_sampling.clone().unwrap_or(Value::Null));
         let sampling = super::settings::explicit(db, wid, pid, &one_off);
-        let sampling_line = match crate::ai::backend(db) {
-            // a continuation is sampled as the turn it continues was
-            Some(_) if base.is_some() => base.as_ref().map(|b| b.sampling_line.clone()).unwrap_or_default(),
-            Some(b) => {
+        let effective = match crate::ai::backend(db) {
+            Some(b) if base.is_none() => {
                 let project = super::settings::project_sampling(db, wid, pid);
                 let one = super::settings::validate(prior_sampling.as_ref().unwrap_or(&Value::Null)).unwrap_or_default();
-                super::settings::line(&super::settings::effective(&b, &b.model, level != "off", &one, &project))
+                super::settings::effective(&b, &b.model, level != "off", &one, &project)
             }
-            None => String::new(),
+            _ => Map::new(),
         };
+        // a continuation is sampled as the turn it continues was
+        let sampling_line = match &base {
+            Some(b) => b.sampling_line.clone(),
+            None if effective.is_empty() => String::new(),
+            None => super::settings::line(&effective),
+        };
+        // extra variants rise from the temperature that is really in force (D4): what this request or the
+        // project set, else what the effective layers give, else a plain 0.7
+        let variant_base = sampling.get("temperature").and_then(Value::as_f64)
+            .or_else(|| effective.get("temperature").and_then(Value::as_f64))
+            .unwrap_or(0.7);
         let now = now_secs();
+        // a continuation rewrites one answer, it does not start a new set of variants
+        let variants = match &base { Some(b) => b.variants, None => input.get("variants").and_then(Value::as_i64).unwrap_or(ask_cfg.variants).clamp(1, 4) as usize };
+        let variant_hints: Vec<String> = match &base {
+            Some(b) => b.variant_hints.clone(),
+            None => input.get("variant_hints").and_then(Value::as_array).map(|a| a.iter().filter_map(Value::as_str).map(|s| clean(s, 60)).filter(|s| !s.is_empty()).take(4).collect()).unwrap_or_default(),
+        };
         let sampling = match &base { Some(b) => b.sampling.clone(), None => sampling };
         let sampling_json = json!({"line": sampling_line, "opts": sampling}).to_string();
         let kind = if a.kind.is_empty() { "answer" } else { a.kind };
@@ -854,11 +1025,15 @@ fn begin(cfg: &Config, db: &Connection, wid: i64, pid: i64, input: &Map<String, 
         let tid = db.last_insert_rowid();
         let history = msgs.clone();
         let asks_left = (ask_cfg.max_asks - asks_used(&history)).max(0);
+        let cid = if a.no_chat {
+            // a rewrite of one variant: the chat is only read, for the history this answer needs
+            chat_id.unwrap_or(0)
+        } else {
         msgs.push(json!({"role": "assistant", "content": "", "citations": [], "think": level, "turn": tid, "state": "running"}));
         if nd_render::py_dumps_compact(&Value::Array(msgs.clone())).len() > CHAT_MAX {
             return Err((StatusCode::PAYLOAD_TOO_LARGE, "This chat is too long to continue; start a new one"));
         }
-        let cid = match chat_id {
+        match chat_id {
             Some(cid) => {
                 if !store_chat(db, cid, &msgs) { return Err((StatusCode::NOT_FOUND, "No such chat")); }
                 cid
@@ -868,12 +1043,13 @@ fn begin(cfg: &Config, db: &Connection, wid: i64, pid: i64, input: &Map<String, 
                 db.execute("INSERT INTO ai_project_chats (world_id, project_id, title, messages_json, created_at, updated_at) VALUES (?1,?2,?3,?4,?5,?5)", params![wid, pid, title, nd_render::py_dumps_compact(&Value::Array(msgs)), now]).map_err(|_| (StatusCode::INTERNAL_SERVER_ERROR, "Could not save the chat"))?;
                 db.last_insert_rowid()
             }
+        }
         };
         let _ = db.execute("UPDATE ai_chat_turns SET chat_id=?1 WHERE id=?2", params![cid, tid]);
         let req = if let Some(b) = &base {
             Req { messages: history, question: text.clone(), asks_left, ask_first: false, ask_mode: ask_cfg.mode.clone(), inline_variants: ask_cfg.inline, ..b.clone() }
         } else { Req { messages: history, question: text.clone(), level: level.clone(), tier, native: flag("native") || crate::ai::backend(db).is_some_and(|b| crate::model_profile::active(&b.per_model, &b.model).is_some_and(|p| p.native_reasoning())), extra_passes: flag("extra_passes"), preserve: flag("preserve"), deep: flag("deep"), window, template, add_files: flag("add_files_to_sources") || flag("add_to_project"), script_followup, sampling, sampling_line,
-            ask_mode: ask_cfg.mode.clone(), asks_left, ask_first: flag("ask_first"), inline_variants: ask_cfg.inline } };
+            ask_mode: ask_cfg.mode.clone(), asks_left, ask_first: flag("ask_first"), inline_variants: ask_cfg.inline, variants, variant_hints, variant_base, regen_of: 0, regen_slot: 0, regen_label: String::new() } };
         let _ = db.execute("UPDATE ai_chat_turns SET req_json=?1 WHERE id=?2", params![serde_json::to_string(&req).unwrap_or_default(), tid]);
         Ok((tid, cid, req))
     })();
@@ -915,6 +1091,8 @@ struct Row {
     sampling: Value,
     /// the questions this turn stopped on (`{id, status, questions, reason}`), when it has any
     ask: Option<Value>,
+    /// the answers written for one question (`{n, label, content, …}`), when there are several
+    variants: Vec<Value>,
 }
 
 /// the sampling line and the explicit options kept with an answer, put on its message
@@ -940,13 +1118,13 @@ fn ask_value(db: &Connection, ask_id: i64) -> Option<Value> {
 
 fn load(db: &Connection, wid: i64, pid: i64, tid: i64) -> Option<Row> {
     db.query_row(
-        "SELECT id, chat_id, status, phase, note, text, notes, citations_json, think, error, ms, created_at, sampling_json, ask_id FROM ai_chat_turns WHERE id=?1 AND project_id=?2 AND world_id=?3",
+        "SELECT id, chat_id, status, phase, note, text, notes, citations_json, think, error, ms, created_at, sampling_json, ask_id, variants_json FROM ai_chat_turns WHERE id=?1 AND project_id=?2 AND world_id=?3",
         params![tid, pid, wid],
-        |r| Ok(Row { id: r.get(0)?, chat_id: r.get(1)?, status: r.get(2)?, phase: r.get(3)?, note: r.get(4)?, text: r.get(5)?, notes: r.get(6)?, cites: serde_json::from_str::<Value>(&r.get::<_, String>(7)?).ok().and_then(|v| v.as_array().cloned()).unwrap_or_default(), think: r.get(8)?, error: r.get(9)?, ms: r.get(10)?, created_at: r.get(11)?, sampling: serde_json::from_str(&r.get::<_, String>(12)?).unwrap_or(Value::Null), ask: ask_value(db, r.get(13)?) }),
+        |r| Ok(Row { id: r.get(0)?, chat_id: r.get(1)?, status: r.get(2)?, phase: r.get(3)?, note: r.get(4)?, text: r.get(5)?, notes: r.get(6)?, cites: serde_json::from_str::<Value>(&r.get::<_, String>(7)?).ok().and_then(|v| v.as_array().cloned()).unwrap_or_default(), think: r.get(8)?, error: r.get(9)?, ms: r.get(10)?, created_at: r.get(11)?, sampling: serde_json::from_str(&r.get::<_, String>(12)?).unwrap_or(Value::Null), ask: ask_value(db, r.get(13)?), variants: serde_json::from_str::<Value>(&r.get::<_, String>(14)?).ok().and_then(|v| v.as_array().cloned()).unwrap_or_default() }),
     ).optional().ok().flatten()
 }
 
-fn view(row: &Row, from: usize, known_cites: usize, known_notes: usize) -> Value {
+fn view(row: &Row, from: usize, known_cites: usize, known_notes: usize, known_variants: usize) -> Value {
     let total = row.text.chars().count();
     let (from, reset) = if from > total { (0, true) } else { (from, false) };
     let delta: String = if from == 0 { row.text.clone() } else { row.text.chars().skip(from).collect() };
@@ -955,12 +1133,17 @@ fn view(row: &Row, from: usize, known_cites: usize, known_notes: usize) -> Value
         "ok": true, "id": row.id, "chat_id": row.chat_id, "status": row.status, "phase": row.phase, "note": row.note,
         "offset": total, "from": from, "reset": reset, "text": delta, "think": row.think, "error": row.error,
         "elapsed_ms": if running { (now_secs() - row.created_at).max(0) * 1000 } else { row.ms }, "ms": row.ms,
+        "variant_at": row.variants.len() + usize::from(running && !row.variants.is_empty()),
     });
     if row.cites.len() != known_cites || !running {
         v["citations"] = json!(row.cites);
     }
     if row.notes.chars().count() != known_notes {
         v["notes"] = json!(row.notes);
+    }
+    // the finished tabs are sent when they appeared, not with every second's poll
+    if row.variants.len() != known_variants || !running {
+        v["variants"] = json!(row.variants);
     }
     if !running {
         let mut m = json!({"role": "assistant", "content": row.text, "citations": row.cites, "think": row.think, "ms": row.ms, "turn": row.id, "state": row.status});
@@ -973,6 +1156,10 @@ fn view(row: &Row, from: usize, known_cites: usize, known_notes: usize) -> Value
             m["ask"] = a.clone();
             m["ask_id"] = a.get("id").cloned().unwrap_or(json!(0));
             v["ask"] = a.clone();
+        }
+        if !row.variants.is_empty() {
+            m["variants"] = json!(row.variants);
+            m["chosen"] = Value::Null;
         }
         v["message"] = with_sampling(m, &row.sampling);
     }
@@ -988,10 +1175,10 @@ pub(super) fn get(db: &Connection, wid: i64, pid: i64, tid: i64, uri: &Uri) -> R
         let _ = db.execute("UPDATE ai_chat_turns SET status='interrupted', error='Stopped by a server restart.' WHERE id=?1 AND status='running'", params![tid]);
         sweep_one(db, tid);
         if let Some(row) = load(db, wid, pid, tid) {
-            return reply(StatusCode::OK, &view(&row, n("from"), n("cites"), n("notes")));
+            return reply(StatusCode::OK, &view(&row, n("from"), n("cites"), n("notes"), n("variants")));
         }
     }
-    reply(StatusCode::OK, &view(&row, n("from"), n("cites"), n("notes")))
+    reply(StatusCode::OK, &view(&row, n("from"), n("cites"), n("notes"), n("variants")))
 }
 
 /// `POST /api/ai/projects/{pid}/turns/{tid}/cancel`: stop the turn (and the model call at Studio); what was written so far stays in the chat
@@ -1002,10 +1189,10 @@ pub(super) fn cancel(db: &Connection, wid: i64, pid: i64, tid: i64) -> Response<
         let _ = db.execute("UPDATE ai_chat_turns SET status='cancelled', updated_at=?1 WHERE id=?2 AND status='waiting'", params![now_secs(), tid]);
         let _ = db.execute("UPDATE ai_asks SET status='cancelled' WHERE turn_id=?1 AND status='waiting'", params![tid]);
         mark_message(db, row.chat_id, tid, "cancelled", "cancelled", None);
-        return match load(db, wid, pid, tid) { Some(row) => reply(StatusCode::OK, &view(&row, 0, 0, 0)), None => detail(StatusCode::NOT_FOUND, "No such turn") };
+        return match load(db, wid, pid, tid) { Some(row) => reply(StatusCode::OK, &view(&row, 0, 0, 0, 0)), None => detail(StatusCode::NOT_FOUND, "No such turn") };
     }
     if row.status != "running" {
-        return reply(StatusCode::OK, &view(&row, 0, 0, 0));
+        return reply(StatusCode::OK, &view(&row, 0, 0, 0, 0));
     }
     if let Some(h) = registry().lock().ok().and_then(|mut r| r.remove(&key_of(db, tid))) {
         h.abort();
@@ -1024,7 +1211,7 @@ pub(super) fn cancel(db: &Connection, wid: i64, pid: i64, tid: i64) -> Response<
     }
     let _ = db.execute_batch("COMMIT");
     match load(db, wid, pid, tid) {
-        Some(row) => reply(StatusCode::OK, &view(&row, 0, 0, 0)),
+        Some(row) => reply(StatusCode::OK, &view(&row, 0, 0, 0, 0)),
         None => detail(StatusCode::NOT_FOUND, "No such turn"),
     }
 }
@@ -1085,7 +1272,7 @@ pub(super) fn answer(cfg: &Config, db: &Connection, wid: i64, pid: i64, tid: i64
     if !cont_key.is_empty() {
         next.insert("client_key".into(), json!(cont_key));
     }
-    let resp = begin(cfg, db, wid, pid, &next, Begin { text: Some(text), user_extra: Some(extra), req: Some(base), parent_id: tid, kind: "answer" });
+    let resp = begin(cfg, db, wid, pid, &next, Begin { text: Some(text), user_extra: Some(extra), req: Some(base), parent_id: tid, kind: "answer", no_chat: false });
     if resp.status() != StatusCode::OK {
         // the chat could not go on (another answer is being written, the chat is too long): the questions wait again
         let _ = db.execute("UPDATE ai_asks SET status='waiting', answers_json='', answered_at=0 WHERE id=?1", params![ask_id]);
@@ -1155,4 +1342,108 @@ mod tests {
         assert_eq!(url_for("web", "https://a.test/x"), "https://a.test/x");
         assert_eq!(url_for("fact", ""), "/facts");
     }
+}
+
+// ── choosing among variants ────────────────────────────────────────────────────
+
+/// The tabs of a turn, with the slot replaced. Used by "regenerate this one" when its turn has written.
+fn apply_regen(db: &Connection, wid: i64, pid: i64, req: &Req, p: &Progress) {
+    let Ok((chat_id, blob)) = db.query_row("SELECT chat_id, variants_json FROM ai_chat_turns WHERE id=?1 AND project_id=?2 AND world_id=?3", params![req.regen_of, pid, wid], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?))) else { return };
+    let mut vs: Vec<Value> = serde_json::from_str::<Value>(&blob).ok().and_then(|v| v.as_array().cloned()).unwrap_or_default();
+    let (label, content) = take_label(p.text.clone(), req.regen_slot);
+    let state = if content.trim().is_empty() { "error" } else { "done" };
+    let slot = json!({"n": req.regen_slot, "label": label, "content": content, "sampling": super::settings::line(&variant_sampling(&req.sampling, req.variant_base, req.regen_slot)), "ms": p.started.elapsed().as_millis() as i64, "state": state, "source": "sequential"});
+    let mut replaced = false;
+    for s in vs.iter_mut() {
+        if s.get("n").and_then(Value::as_i64) == Some(req.regen_slot as i64) {
+            *s = slot.clone();
+            replaced = true;
+            break;
+        }
+    }
+    if !replaced {
+        vs.push(slot.clone());
+        vs.sort_by_key(|s| s.get("n").and_then(Value::as_i64).unwrap_or(0));
+    }
+    let _ = db.execute("UPDATE ai_chat_turns SET variants_json=?1, updated_at=?2 WHERE id=?3", params![nd_render::py_dumps_compact(&Value::Array(vs.clone())), now_secs(), req.regen_of]);
+    if chat_id > 0 {
+        if let Some(mut msgs) = chat_messages(db, wid, pid, chat_id) {
+            let mut touched = false;
+            for m in msgs.iter_mut() {
+                if m.get("turn").and_then(Value::as_i64) == Some(req.regen_of) {
+                    m["variants"] = json!(vs.clone());
+                    if m.get("chosen").and_then(Value::as_i64).unwrap_or(0) == req.regen_slot as i64 {
+                        m["content"] = json!(slot.get("content").and_then(Value::as_str).unwrap_or(""));
+                    }
+                    touched = true;
+                }
+            }
+            if touched {
+                let _ = store_chat(db, chat_id, &msgs);
+            }
+        }
+    }
+}
+
+/// `POST …/turns/{tid}/choose` `{n}`: this take becomes the answer. Its script blocks run and its file
+/// blocks are made now — nothing of a variant was written while the GM was still reading them.
+pub(super) fn choose(cfg: &Config, db: &Connection, wid: i64, pid: i64, tid: i64, input: &Map<String, Value>) -> Response<Body> {
+    let Some(mut row) = load(db, wid, pid, tid) else { return detail(StatusCode::NOT_FOUND, "No such turn") };
+    if row.status == "running" {
+        return detail(StatusCode::CONFLICT, "The answers are still being written");
+    }
+    let n = input.get("n").and_then(Value::as_i64).unwrap_or(0);
+    let Some(v) = row.variants.iter().find(|v| v.get("n").and_then(Value::as_i64) == Some(n)).cloned() else { return detail(StatusCode::BAD_REQUEST, "No such variant of this answer") };
+    if v.get("state").and_then(Value::as_str) != Some("done") {
+        return detail(StatusCode::BAD_REQUEST, "That answer failed — rewrite it or choose another");
+    }
+    let raw = v.get("content").and_then(Value::as_str).unwrap_or("").to_string();
+    let applied = super::tools::apply_directives(cfg, db, wid, pid, &raw, "chat", tid, false);
+    let _ = db.execute("UPDATE ai_chat_turns SET text=?1, updated_at=?2 WHERE id=?3", params![applied.text, now_secs(), tid]);
+    row.text = applied.text.clone();
+    mark_chosen(db, wid, pid, row.chat_id, tid, n, &row.text);
+    reply(StatusCode::OK, &json!({"ok": true, "chosen": n, "message": {"role": "assistant", "content": row.text, "citations": row.cites, "think": row.think, "ms": row.ms, "turn": tid, "state": row.status, "variants": row.variants, "chosen": n}}))
+}
+
+/// The saved chat's message says which take was chosen and carries its text.
+fn mark_chosen(db: &Connection, wid: i64, pid: i64, cid: i64, tid: i64, n: i64, text: &str) {
+    if cid <= 0 {
+        return;
+    }
+    let Some(mut msgs) = chat_messages(db, wid, pid, cid) else { return };
+    for m in msgs.iter_mut() {
+        if m.get("turn").and_then(Value::as_i64) == Some(tid) {
+            m["chosen"] = json!(n);
+            m["content"] = json!(text);
+        }
+    }
+    let _ = store_chat(db, cid, &msgs);
+}
+
+/// `POST …/turns/{tid}/variants/{n}/regenerate`: a new turn of kind `regen` that reuses the parent's
+/// evidence and request options and rewrites only slot n. It is not a message of its own.
+pub(super) fn regenerate(cfg: &Config, db: &Connection, wid: i64, pid: i64, tid: i64, slot: i64, input: &Map<String, Value>) -> Response<Body> {
+    let Some(row) = load(db, wid, pid, tid) else { return detail(StatusCode::NOT_FOUND, "No such turn") };
+    if row.status == "running" {
+        return detail(StatusCode::CONFLICT, "The answers are still being written");
+    }
+    if slot < 1 || slot > 4 {
+        return detail(StatusCode::BAD_REQUEST, "No such variant of this answer");
+    }
+    let Some(v) = row.variants.iter().find(|v| v.get("n").and_then(Value::as_i64) == Some(slot)).cloned() else { return detail(StatusCode::BAD_REQUEST, "No such variant of this answer") };
+    let label = v.get("label").and_then(Value::as_str).unwrap_or("").to_string();
+    let mut base: Req = db.query_row("SELECT req_json FROM ai_chat_turns WHERE id=?1", params![tid], |r| r.get::<_, String>(0)).ok().and_then(|j| serde_json::from_str(&j).ok()).unwrap_or_default();
+    base.variants = 1;
+    base.ask_mode = "never".into();
+    base.asks_left = 0;
+    base.ask_first = false;
+    base.inline_variants = false;
+    base.regen_of = tid;
+    base.regen_slot = slot as usize;
+    base.regen_label = label.clone();
+    base.variant_hints = input.get("hint").and_then(Value::as_str).map(|h| vec![clean(h, 60)]).unwrap_or_default();
+    let mut next = Map::new();
+    next.insert("chat_id".into(), json!(row.chat_id));
+    next.insert("think".into(), json!(base.level.clone()));
+    begin(cfg, db, wid, pid, &next, Begin { text: Some(format!("Rewrite “{label}” with a different take.")), user_extra: None, req: Some(base), parent_id: tid, kind: "regen", no_chat: true })
 }

@@ -134,3 +134,13 @@ test('an nd-ask fence never shows its JSON', () => {
   const open = md('I need a choice.\n```nd-ask\n{"questions": [{"quest');
   assert.ok(open.includes('wb-ask-pending') && open.includes('The AI is preparing questions') && !open.includes('quest"'), open);
 });
+
+test('a stats draft chip opens the entity page at that draft', () => {
+  const html = M.render('Done.\n\n[[stats:7|Cistern Widow|601]]', [], {});
+  assert.match(html, /class="wb-stats-chip"/);
+  assert.match(html, /href="\/entity\/601#ai-stats=7"/);
+  assert.match(html, /Statistics drafted for Cistern Widow/);
+  // hostile text stays text
+  const bad = M.render('[[stats:7|<img src=x onerror=alert(1)>|601]]', [], {});
+  assert.ok(!bad.includes('<img'), bad);
+});

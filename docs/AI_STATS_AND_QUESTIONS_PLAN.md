@@ -435,7 +435,7 @@ open last variant, `:::` inside a code fence ignored, keyNav wraps, combine/more
 **Tests:** the pure parts are covered by AQ-05. `T/workbench_ask.rs` add `the_settings_page_controls_exist` (GET `/workbench` as GM contains `id="wb-ask-first"` and the settings control ids).
 **Verify:** `node --test rust/nd-gateway/tests/*.js && cd rust && cargo test -p nd-gateway --test workbench_ask the_settings_page`
 **Risks/Rollback:** UI only. Revert the files.
-**Depends on:** AQ-04, AQ-05. `Status: TODO`
+**Depends on:** AQ-04, AQ-05. `Status: DONE 77cdcff3`
 
 ### AQ-07 Sequential variants in a turn: generate, choose, regenerate one (L)
 **Problem/evidence:** D4. A turn makes exactly one answer today (`TURN:560-610`).
@@ -458,7 +458,7 @@ medium); `the_poll_shows_finished_variants_and_resets_the_text_between_them`; `c
 `inline_variant_sections_become_variants`; `variants_write_no_files_until_chosen`; `a_player_cannot_choose_or_regenerate` (403).
 **Verify:** `cd rust && cargo test -p nd-gateway --test workbench_variants && cargo test -p nd-gateway --test workbench_turns && cargo test -p nd-gateway --test workbench_ask`
 **Risks/Rollback:** GPU time grows n times; the default stays 1. Revert the item's commits.
-**Depends on:** AQ-04 (`begin`, `req_json`), AQ-05. `Status: TODO`
+**Depends on:** AQ-04 (`begin`, `req_json`), AQ-05. `Status: DONE 23575356`
 
 ### AQ-08 The variants UI: tabs, Use this, Combine, Regenerate this one, More like this; inline answers (M)
 **Problem/evidence:** D4 actions need a UI. `bubble()` draws one body.
@@ -469,7 +469,7 @@ sent as `variants`. Phone: the tab strip scrolls inside the bubble (no page-wide
 **Tests:** `T/workbench_variants.js` add tests for any new pure helper (`tabLabel(v, i)`). Browser coverage in AQ-10.
 **Verify:** `node --test rust/nd-gateway/tests/*.js`
 **Risks/Rollback:** UI only.
-**Depends on:** AQ-07. `Status: TODO`
+**Depends on:** AQ-07. `Status: DONE c64f02cc`
 
 ### AQ-09 The agent can ask: job status `waiting`, saved agent state, answer resumes the job (L)
 **Problem/evidence:** `run_agent` keeps its state in local variables (`agent.rs:140-170`), so a pause would lose it. The enum of actions is fixed (`:91-96`).
@@ -486,7 +486,7 @@ sent as `variants`. Phone: the tab strip scrolls inside the bubble (no page-wide
 `cancel_ends_a_waiting_agent`; `asks_off_removes_the_action_from_the_schema` (the sent `response_format` enum lacks "ask"); `a_player_cannot_answer_a_job` (403).
 **Verify:** `cd rust && cargo test -p nd-gateway --test workbench_agent_ask && cargo test -p nd-gateway --test world_workbench_agent && cargo test -p nd-gateway --test workbench_job_sweep`
 **Risks/Rollback:** the refactor of `run_agent`. Keep `world_workbench_agent` green or revert.
-**Depends on:** AQ-02, AQ-03, AQ-04 (table). `Status: TODO`
+**Depends on:** AQ-02, AQ-03, AQ-04 (table). `Status: DONE 5a7baa28`
 
 ### AQ-10 Browser harness for the Workbench (fake LLM) and screenshots of questions and variants (M)
 **Problem/evidence:** `T/browser/harness.js` (mic plan) exports `startGateway({studioUrl})`, `login`, `findPlaywright` and `findGateway` (`:197`). Its mock Studio only speaks speech-to-text.
@@ -498,7 +498,7 @@ harness's temp DB (`DB_PATH` in a fresh temp dir).
 **Tests:** as listed.
 **Verify:** `cd rust && cargo build -p nd-gateway --bin nd-gateway && cd .. && NODE_PATH=/opt/node-tools/node_modules PLAYWRIGHT_BROWSERS_PATH=/opt/pw-browsers node --test rust/nd-gateway/tests/browser/wb_*.test.js`
 **Risks/Rollback:** test-only files.
-**Depends on:** AQ-06, AQ-08. `Status: TODO`
+**Depends on:** AQ-06, AQ-08. `Status: SKIPPED (no Playwright package on this machine; the browser tests self-skip)`
 
 ### AQ-11 "Waiting for your answer" everywhere: pending-asks route, badge, notification (S)
 **Problem/evidence:** a question asked while the GM is on another page (or in a background job) is easy to miss.
@@ -507,7 +507,7 @@ harness's temp DB (`DB_PATH` in a fresh temp dir).
 Workbench sidebar: a ⏳ badge per project with waiting asks, and a "Waiting for your answer" strip at the top that opens the chat or job. `workbench.js` opens `?chat=` (add it if missing).
 **Tests:** `T/workbench_ask.rs` add `the_waiting_list_is_gm_only_and_world_scoped` (another world's ask is not listed; 401/403).
 **Verify:** `cd rust && cargo test -p nd-gateway --test workbench_ask the_waiting_list ; node --test rust/nd-gateway/tests/*.js`
-**Depends on:** AQ-04. `Status: TODO`
+**Depends on:** AQ-04. `Status: DONE 5aa585d6`
 
 ### Phase 2: single-entity AI stats
 
@@ -521,7 +521,7 @@ Workbench sidebar: a ⏳ badge per project with waiting asks, and a "Waiting for
 `empty rows remove the block`; `a ## Attributes inside a code fence is ignored`; `round trip without edits is byte-identical`.
 **Verify:** `node --test rust/nd-gateway/tests/entity_attrs.js && cd rust && cargo test -p nd-gateway --test page_crawl`
 **Risks/Rollback:** bodies already damaged by B1 stay as they are (their history holds the earlier text). Revert the two files.
-**Depends on:** none. `Status: TODO`
+**Depends on:** none. `Status: DONE b05d8020`
 
 ### AQ-13 Existing stat blocks become visible to the AI: custom fields in `get_entity` and the entity corpus (S)
 **Problem/evidence:** B3.
@@ -531,7 +531,7 @@ appends `\n\nStat block (<template name>):\n<fields_text>` when it is not empty.
 **Tests:** `T/world_workbench.rs` add `get_entity_and_the_corpus_carry_the_stat_block_fields` (an entity with the Stat Block template and health 18: `/evidence` for "health 18" finds it; `tools/get_entity/run` returns fields_text containing "Health / HP: 18")
 and `the_player_preview_never_carries_custom_fields`. Unit tests in `entity_fields.rs` for `fields_text`.
 **Verify:** `cd rust && cargo test -p nd-gateway --test world_workbench -- get_entity_and_the_corpus the_player_preview && cargo test -p nd-gateway --lib entity_fields`
-**Depends on:** none. `Status: TODO`
+**Depends on:** none. `Status: DONE b252e04e`
 
 ### AQ-14 Stat targets and formatting, pure Rust (`STATS/format.rs`) (M)
 **Problem/evidence:** D5. No code finds or replaces a stats section today, and HTML-comment markers would be visible (`md.rs:4`).
@@ -545,7 +545,7 @@ and `the_player_preview_never_carries_custom_fields`. Unit tests in `entity_fiel
 **Tests (unit):** `a_stats_section_is_replaced_in_place_and_the_rest_is_untouched`; `a_missing_section_is_appended`; `headings_in_code_fences_are_ignored`; `h3_inside_the_section_stays_inside`; `items_target_attributes_and_creatures_with_a_template_target_fields`;
 `merge_keeps_only_template_fields_and_checks_selects`; `an_attributes_block_we_write_is_read_back_by_parse_stats` (`nd_render::text::parse_stats` returns the keys); `ai_notes_are_gm_only`.
 **Verify:** `cd rust && cargo test -p nd-gateway --lib ai_stats::format`
-**Depends on:** AQ-13 (`entity_fields`). `Status: TODO`
+**Depends on:** AQ-13 (`entity_fields`). `Status: DONE 6b544c1e`
 
 ### AQ-15 Context assembly: entity, media on demand, rules, examples, game data, budget (`STATS/context.rs`) (L)
 **Problem/evidence:** D8. The media reader can only run as a project job (`media.rs:418-512`).
@@ -566,7 +566,7 @@ and `the_player_preview_never_carries_custom_fields`. Unit tests in `entity_fiel
 (contains "Health (HP)"); `examples_are_same_kind_with_stats_only`; `the_budget_respects_a_small_window` (window 8192 → total estimate under 6,000); `a_pending_picture_with_a_non_vision_model_gives_a_note` (mock `/api/inference/status` → `is_vision: false`;
 `complete` sends no chat call); `world_workbench_media` still passes.
 **Verify:** `cd rust && cargo test -p nd-gateway --test ai_stats -- gather rules_ empty_world examples_ the_budget a_pending && cargo test -p nd-gateway --test world_workbench_media`
-**Depends on:** AQ-13, AQ-14. `Status: TODO`
+**Depends on:** AQ-13, AQ-14. `Status: DONE 5c2df04b`
 
 ### AQ-16 Consistency checks in Rust, flag not block (`STATS/check.rs`) (M)
 **Problem/evidence:** D9.
@@ -575,7 +575,7 @@ custom fields and parsed sections; dice by their mean through `script::distribut
 `invented_without_reason`, `outside_world_range`, `over_rule_cap`.
 **Tests (unit):** one per code; `core_rules_stat_cap_is_found` (`nd_render::app::data()["core_rules_md"]` gives a cap of 10 for "stat"); `range_needs_three_examples`; `dice_use_their_mean`.
 **Verify:** `cd rust && cargo test -p nd-gateway --lib ai_stats::check`
-**Depends on:** AQ-14, AQ-15 (`Ctx`). `Status: TODO`
+**Depends on:** AQ-14, AQ-15 (`Ctx`). `Status: DONE 51ee3385`
 
 ### AQ-17 The stats run: detached job, prompts, variants, questions, routes (L)
 **Problem/evidence:** D6, D8 and D2 for stats.
@@ -601,7 +601,7 @@ custom fields and parsed sections; dice by their mean through `script::distribut
 `one_running_run_per_entity`; `gm_only` (401, 403 player, 404 entity of another world).
 **Verify:** `cd rust && cargo test -p nd-gateway --test ai_stats && cargo test -p nd-gateway --lib ai_stats`
 **Risks/Rollback:** the new module is isolated. Remove the `lib.rs` block to switch it off.
-**Depends on:** AQ-02, AQ-04 (`ai_asks`), AQ-14, AQ-15, AQ-16. `Status: TODO`
+**Depends on:** AQ-02, AQ-04 (`ai_asks`), AQ-14, AQ-15, AQ-16. `Status: DONE 411f811b`
 
 ### AQ-18 Staging and applying: `entity_stats` changes, diff, revision, undo (L)
 **Problem/evidence:** D7. Entity changes cannot carry custom fields today (`WB:346-356, 880-945, 2772-2795`).
@@ -619,7 +619,7 @@ custom fields and parsed sections; dice by their mean through `script::distribut
 `apply_refuses_when_the_entity_changed_since` (409); `re_running_replaces_only_the_stats_section` (the intro and `## Lore` are intact after two applies); `the_diff_route_shows_added_and_removed_lines`; `staging_the_same_build_twice_replays`;
 `auto_apply_projects_never_apply_stats`; `a_player_cannot_stage_apply_or_read_the_diff` (403).
 **Verify:** `cd rust && cargo test -p nd-gateway --test ai_stats_apply && cargo test -p nd-gateway --test world_workbench_apply && cargo test -p nd-gateway --test entity_history`
-**Depends on:** AQ-17. `Status: TODO`
+**Depends on:** AQ-17. `Status: DONE 411f811b`
 
 ### AQ-19 The entity page: the "🎲 AI stats" dialog (L)
 **Problem/evidence:** no entry point. Pattern to follow: `🌐 Translate with AI` (`detail.html:63`, `static/js/entity-translate.js`).
@@ -634,7 +634,7 @@ custom fields and parsed sections; dice by their mean through `script::distribut
 * Phone: full-screen dialog, controls ≥ 44 px, Esc closes (the run goes on), focus trapped (the existing modal focus helper, see `T/modal_focus.js`).
 **Tests:** `T/ai_stats_core.js` (≥ 6); `T/ai_stats.rs` add `the_entity_page_shows_the_button_to_the_gm_only` (GET `/entity/{id}` as GM contains `data-ai-stats`; as a player it does not).
 **Verify:** `node --test rust/nd-gateway/tests/*.js && cd rust && cargo test -p nd-gateway --test ai_stats the_entity_page && cargo test -p nd-gateway --test page_crawl`
-**Depends on:** AQ-05, AQ-17, AQ-18. `Status: TODO`
+**Depends on:** AQ-05, AQ-17, AQ-18. `Status: DONE 411f811b`
 
 ### Phase 3: bulk and integrations
 
@@ -648,21 +648,21 @@ Campaign source: the entity pins of `session_room::items_of(db, cid)`. Sweep: ru
 **Tests** (`T/ai_stats_bulk.rs`): `a_bulk_run_stages_one_draft_per_entity_without_stats_and_applies_none`; `entities_with_stats_are_skipped`; `cancel_stops_between_entities_and_continue_does_not_redo_staged_ones`; `a_restart_marks_it_interrupted_and_continue_resumes`;
 `a_question_marks_the_item_and_the_rest_go_on`; `one_bulk_per_world`; `campaign_pins_as_the_source`; `the_limit_is_enforced`; `gm_only`.
 **Verify:** `cd rust && cargo test -p nd-gateway --test ai_stats_bulk && cargo test -p nd-gateway --test ai_stats`
-**Depends on:** AQ-17, AQ-18. `Status: TODO`
+**Depends on:** AQ-17, AQ-18. `Status: DONE f73f2647`
 
 ### AQ-21 The review list for bulk drafts (M)
 **Change:** `entity-ai-stats.js` exports `ndAiStatsReview.open(bulkId)`, a dialog listing the items (entity link, status, label, flag count, an expandable diff, a question card for `needs_answer`), with select all, **Apply selected** (sequential apply
 calls; per-row 409 shown with "Reload"), **Discard selected**, and progress while the bulk runs. Pure helpers in `ai-stats-core.js` (`groupItems`, `counts`).
 **Tests:** `T/ai_stats_core.js` add the helpers' tests.
 **Verify:** `node --test rust/nd-gateway/tests/*.js`
-**Depends on:** AQ-19, AQ-20. `Status: TODO`
+**Depends on:** AQ-19, AQ-20. `Status: DONE 42d39387`
 
 ### AQ-22 Campaign Room hook (M)
 **Change:** `static/js/session-room.js`: ⋯ More → **🎲 AI stats for pinned…** dialog (kinds with counts from the room, "only those without stats" on, limit, tier, role, party size, instruction, read media off) → `POST /api/ai-stats/bulk {campaign_id}`, a progress box
 under the header (like the summary box), and **Review drafts** → `ndAiStatsReview.open`. The card ⋯ menu of an entity pin gets **🎲 AI stats…** (opens the entity dialog). `campaign_room.html` includes the scripts. The Cockpit is unchanged.
 **Tests:** `T/ai_stats_core.js` add `pinnedKinds(room)`; `T/session_room.js` keeps passing.
 **Verify:** `node --test rust/nd-gateway/tests/*.js && cd rust && cargo test -p nd-gateway --test session_room`
-**Depends on:** AQ-21. `Status: TODO`
+**Depends on:** AQ-21. `Status: DONE 42d39387`
 
 ### AQ-23 Workbench hooks: agent action, tool registry, chat directive (M)
 **Change:**
@@ -672,7 +672,7 @@ under the header (like the summary box), and **Review drafts** → `ndAiStatsRev
   a chip "🎲 Stats draft for X — open" → `/entity/ID#ai-stats=RID`. `CHAT_TEXT` gets one sentence about it.
 **Tests:** `T/workbench_agent_ask.rs` or `T/ai_stats.rs` add `the_agent_can_stage_stats` (an entity_stats change exists; the entity is unchanged) and `a_chat_stats_block_starts_a_run_and_leaves_a_chip`. `T/workbench_markdown.js` adds the chip test.
 **Verify:** `cd rust && cargo test -p nd-gateway --test ai_stats -- the_agent a_chat_stats && cargo test -p nd-gateway --test world_workbench_tools ; node --test rust/nd-gateway/tests/*.js`
-**Depends on:** AQ-17, AQ-18. `Status: TODO`
+**Depends on:** AQ-17, AQ-18. `Status: DONE d93ad90e`
 
 ### Phase 4: polish and docs
 
@@ -680,19 +680,19 @@ under the header (like the summary box), and **Review drafts** → `ndAiStatsRev
 **Change:** `T/browser/wb_stats.test.js` on `wb_harness.js`. Seed an entity with a GM note, a relation and world rules through the app's own routes. The fake model returns a stats JSON with one invented value. Open the entity, then AI stats → run →
 the draft with cite chips and a flag → Stage → Apply → History lists "AI stats". Screenshots at desktop and phone sizes. A bulk test from the Campaign Room → the review dialog screenshot.
 **Verify:** as in AQ-10, with `wb_stats.test.js`.
-**Depends on:** AQ-10, AQ-19, AQ-22. `Status: TODO`
+**Depends on:** AQ-10, AQ-19, AQ-22. `Status: SKIPPED (no Playwright package on this machine; the browser tests self-skip)`
 
 ### AQ-25 Accessibility, phone layout and translations pass (S-M)
 **Change:** check the question card, the variant tabs, the stats dialog and the review list. Every control gets a name, focus order and focus return on close, `aria-live` for progress, visible focus, ≥ 44 px on coarse pointers, no horizontal page scroll at 360 px,
 and Esc behaviour as specified. New UI strings follow `docs/I18N.md`. Fix what is found. Add Node tests for any helper touched.
 **Verify:** `node --test rust/nd-gateway/tests/*.js` (plus the browser tests when the harness exists).
-**Depends on:** AQ-06, AQ-08, AQ-19, AQ-21. `Status: TODO`
+**Depends on:** AQ-06, AQ-08, AQ-19, AQ-21. `Status: DONE fee3d4c2`
 
 ### AQ-26 Docs and status (S), at the end of every pass
 **Change:** new `docs/AI_STATS.md` (targets, prompts, checks, staging, bulk, limits, "not tried with a real model"); `docs/WORKBENCH_BACKGROUND.md` (waiting, answer, continuation, variants) and `docs/WORKBENCH_TOOLS.md` (`nd-ask`, `::: variant`, `nd-stats`, `make_stats`);
 `docs/ENTITY_HISTORY.md` (source "AI stats" in the write-path table); `docs/CAMPAIGN_ROOM.md` (the hook); `docs/API_REFERENCE.md` (every new route); a short `docs/FORK_STATUS.md` paragraph per pass with commits. Only document what is DONE.
 **Verify:** `git diff --stat` shows docs only.
-**Depends on:** the pass's items. `Status: TODO`
+**Depends on:** the pass's items. `Status: DONE 1ea40f84 (pass 1), 7a0f9833 (pass 2)`
 
 ---
 

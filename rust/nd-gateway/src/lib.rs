@@ -17,6 +17,8 @@ pub mod live_pipeline;
 pub mod live_segments;
 pub mod mic;
 pub mod entity_history;
+pub mod entity_fields;
+pub mod ai_stats;
 pub mod calendar;
 pub mod misc_apis;
 pub mod tiles;
@@ -364,6 +366,11 @@ async fn handle_inner(State(app): State<App>, req: Request<Body>) -> Response {
     }
     if live_segments::handles(req.method(), req.uri().path()) {
         return live_segments::serve(app.cfg.clone(), req).await.unwrap_or_else(|| {
+            axum::http::Response::builder().status(axum::http::StatusCode::NOT_IMPLEMENTED).body(axum::body::Body::empty()).unwrap()
+        });
+    }
+    if ai_stats::handles(req.method(), req.uri().path()) {
+        return ai_stats::serve(app.cfg.clone(), req).await.unwrap_or_else(|| {
             axum::http::Response::builder().status(axum::http::StatusCode::NOT_IMPLEMENTED).body(axum::body::Body::empty()).unwrap()
         });
     }

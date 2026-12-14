@@ -60,3 +60,62 @@ them unless the request brings its own.
 
 The same store holds `script_followup` ("Run scripts, then let the model see the output", default on): the turn uses the request's explicit `script_followup`
 when it has one, else the project's value.
+
+## Questions: a turn may stop and ask instead of answering
+
+The model can end its answer with one fenced `nd-ask` block (the format and the cleaning rules are in `docs/WORKBENCH_TOOLS.md`). The server then does not finish the turn normally:
+
+1. `world_workbench/ask.rs` takes the block out of the text, cleans it (`normalize`: 1-4 questions, 2-4 options each, an "Other" option removed because the page always offers one, ids and headers repaired) and drops questions this chat already asked (`dedupe`).
+2. The questions are saved in `ai_asks` (`origin: "turn"`, the round number, the preface, `questions_json`), the turn row gets status **`waiting`**, and the saved chat keeps the assistant message as the preface with `state: "waiting"`, `ask` and `ask_id`. The task ends — nothing waits on a connection.
+3. `GET .../turns/{id}` on a waiting turn answers with `ask`, so the card is there when the page is reopened, on another device, or after a restart: the start-up sweep only touches `running` rows, and `waiting` is deliberately left alone.
+4. `POST .../turns/{id}/answer` (or `/skip`) claims the ask row atomically (`409` when it is no longer `waiting`), marks the old turn `answered`, writes the answers onto the saved message, and starts a **continuation turn** with `begin`: the answer text becomes a user message and the parent's stored `req_json` (Effort, tier, Deep read, window, template, sampling) is reused, so it reads as one conversation that paused. The same `client_key` yields the same continuation.
+5. The model sees its own questions as a plain list (`ask::history_text`) and the answers as one message, with "Do not ask these questions again".
+
+Limits are the server's, not the model's: `ask_mode` (`never` / `when_needed` / `creation`), `max_asks` rounds per task and `ask_first` from the composer are resolved in `settings::project_ask` and put into the prompt; a block that arrives when asking is off or out of rounds is stripped and one automatic follow-up request tells the model to decide and state its assumptions. A new message typed while a question waits marks it `superseded` (the card is greyed out and the model still sees what it asked).
+
+Files: `rust/nd-gateway/src/world_workbench/ask.rs` (parser, validator, prompt texts), `world_workbench/turn.rs` (waiting, answer, continuation), `static/js/workbench-ask.js` (card, collected answers, summary — Node test `rust/nd-gateway/tests/workbench_ask.js`), wiring in `static/js/workbench-chat.js`. Tests: `rust/nd-gateway/tests/workbench_ask.rs`.
+
+**Not verified with a real model:** how well Inkling 2 Mini and Qwen3.8 27B follow the `nd-ask` format (the tests use a scripted Studio).
+
+## Variants: several takes of one answer
+
+The GM can ask for options instead of one answer, and the model can offer them itself. Both end in the same
+structure: the saved chat message carries `variants: [{n, label, content, sampling, ms, state, source}]` and
+`chosen: n | null`, and the turn row keeps the same in `variants_json`, so the tabs survive a reload, a device
+change and a restart.
+
+**Requested** (`variants: 1-4` in `POST …/turns`, the project's default in `wb-settings`, or the composer's
+"Variants" pick): the passages and the thinking passes happen once, then the model writes the takes **one
+after another** — never in parallel, because there is one GPU and parallel slots would each need the whole
+context (`docs/CONTEXT_BUDGET.md`). Take 1 is an ordinary answer. Each later request is told what the earlier
+ones were ("VARIANT 2 of 3 … a clearly different approach from: "Steady": …") and is sampled looser:
+`base + 0.15·(k-1)` capped at 1.3, with a set seed walking forward (`seed + k - 1`). The request layer wins, so
+this beats the project and the model profile — that is what makes the takes differ. Each one opens with a line
+`Label: <2-5 words>`, which becomes its tab name and is taken out of the text. A take that failed is kept as an
+error tab and the loop goes on.
+
+**Offered by the model** (`inline_variants`, on by default): when the GM asks for options in words, the answer
+may contain `::: variant <label>` … `:::` sections. The server splits them out when the answer finishes
+(`ask::split_variants` — closed sections outside code fences only, at least two of them) and the remaining text
+stays the answer. This costs no extra request.
+
+Asking is switched off for a variant turn: a turn that will write four answers does not also stop to ask.
+
+What the GM can do (workbench-chat.js): **Use this** (`POST …/turns/{id}/choose {n}`) makes that take the
+message's content and runs its script blocks — nothing of a variant is written while the GM is choosing;
+**Regenerate this one** (`POST …/turns/{id}/variants/{n}/regenerate`) starts a hidden turn of kind `regen`
+that reuses the parent's evidence and request options and replaces only that tab (it never becomes a chat
+message); **Combine…** sends the ticked takes back as one new question (`wbVariants.combineText`); **More like
+this** sends `wbVariants.moreLikeText` asking for three in that spirit.
+
+History: a message with `variants` is sent to the model as the chosen text, or — while nothing is chosen — as
+each label with the first 600 characters of its take, so the model knows what it already offered.
+
+Files: `world_workbench/ask.rs` (`split_variants`), `world_workbench/turn.rs` (`variant_sampling`,
+`variants_sequential`, `apply_regen`, `choose`, `regenerate`), `static/js/workbench-variants.js` (pure:
+`splitInline`, `keyNav`, `tabLabel`, `metaText`, `combineText`, `moreLikeText`, `historyText` — Node test
+`rust/nd-gateway/tests/workbench_variants.js`), wiring in `static/js/workbench-chat.js`. Rust tests:
+`rust/nd-gateway/tests/workbench_variants.rs`.
+
+**Not verified with a real model:** that Inkling 2 Mini and Qwen3.8 27B write the `Label:` line and honour the
+`::: variant` sections, and how different the takes really are at +0.15 temperature per slot.

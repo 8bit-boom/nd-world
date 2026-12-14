@@ -254,6 +254,7 @@
    shared with every other page using the picker (see _gallery_picker_modal.html) —
    this template used to hand-duplicate them here. */
 </style>
+<script src="/static/js/entity-attrs.js?v={{ asset_v('js/entity-attrs.js') }}"></script>
 <script>
 function previewImage(input) {
   const preview = document.getElementById('img-preview');
@@ -475,59 +476,24 @@ function escHtml(s) {
   return s.replace(/&/g,'&amp;').replace(/"/g,'&quot;').replace(/</g,'&lt;');
 }
 
-// Parse existing body into (attrs, rest) and populate the editor
+// Populate the editor from the body's `## Attributes` block only (static/js/entity-attrs.js). Bullets
+// elsewhere are prose: reading them as stats used to duplicate the block on every save and delete the
+// text that stood above it.
 function parseBodyIntoEditor() {
-  const body = document.getElementById('body-field').value;
-  const attrRe = /^\*\s+\*\*([^*]+)\*\*:\s*(.+)/;
-  const lines = body.split('\n');
-  const attrLines = [];
-  const restLines = [];
-  let inAttrsBlock = false;
-
-  for (const ln of lines) {
-    if (/^##\s+attributes/i.test(ln)) { inAttrsBlock = true; continue; }
-    if (inAttrsBlock && /^##/.test(ln)) inAttrsBlock = false;
-    if (inAttrsBlock) {
-      const m = ln.match(attrRe);
-      if (m) { attrLines.push([m[1].trim(), m[2].trim()]); continue; }
-      if (ln.trim()) { inAttrsBlock = false; }
-    }
-    if (!inAttrsBlock) restLines.push(ln);
-  }
-
-  // If no ## Attributes block, scan top-level bullet stats
-  if (!attrLines.length) {
-    const remaining = [];
-    for (const ln of lines) {
-      const m = ln.match(attrRe);
-      if (m) attrLines.push([m[1].trim(), m[2].trim()]);
-      else remaining.push(ln);
-    }
-  }
-
-  attrLines.forEach(([k, v]) => addAttrRow(k, v));
+  ndAttrs.parse(document.getElementById('body-field').value).rows.forEach(([k, v]) => addAttrRow(k, v));
 }
 
-// Before submit: write attr rows back into body textarea
+// Before submit: write the rows back into the block, in place. Hidden means this kind has no
+// Attributes editor, so its body is left exactly as it is.
 document.querySelector('.entity-form').addEventListener('submit', function() {
-  const rows = document.querySelectorAll('.attr-row');
+  const section = document.getElementById('attrs-section');
+  if (section.style.display === 'none') return;
   const pairs = [];
-  rows.forEach(r => {
-    const k = r.querySelector('.attr-key').value.trim();
-    const v = r.querySelector('.attr-val').value.trim();
-    if (k && v) pairs.push(`* **${k}**: ${v}`);
+  section.querySelectorAll('.attr-row').forEach(r => {
+    pairs.push([r.querySelector('.attr-key').value, r.querySelector('.attr-val').value]);
   });
-
   const bodyField = document.getElementById('body-field');
-  let body = bodyField.value;
-
-  // Strip existing ## Attributes block
-  body = body.replace(/^##\s+[Aa]ttributes[\s\S]*?(?=\n##\s|\n# |\s*$)/, '').trim();
-
-  if (pairs.length) {
-    body = '## Attributes\n' + pairs.join('\n') + (body ? '\n\n' + body : '');
-  }
-  bodyField.value = body;
+  bodyField.value = ndAttrs.write(bodyField.value, pairs);
 });
 
 document.querySelector('.entity-form').addEventListener('submit', function() {

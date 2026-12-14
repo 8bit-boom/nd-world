@@ -295,4 +295,8 @@ body.sr-fs-lock { overflow: hidden; }
 <script src="/static/js/nd-notify-core.js?v={{ asset_v('js/nd-notify-core.js') }}"></script>
 <script src="/static/js/nd-notify.js?v={{ asset_v('js/nd-notify.js') }}"></script>
 <script src="/static/js/session-room.js?v={{ asset_v('js/session-room.js') }}"></script>
+{# This page is GM-only, so the statistics dialogs are safe to load here: the routes are GM-only too. #}
+<script src="/static/js/workbench-ask.js?v={{ asset_v('js/workbench-ask.js') }}"></script>
+<script src="/static/js/ai-stats-core.js?v={{ asset_v('js/ai-stats-core.js') }}"></script>
+<script src="/static/js/entity-ai-stats.js?v={{ asset_v('js/entity-ai-stats.js') }}"></script>
 {% endblock %}

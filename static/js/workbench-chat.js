@@ -7,6 +7,7 @@
   const API = (pid, path) => "/api/ai/projects/" + pid + path;
   const HISTORY = 14;          // how many earlier messages go with each question
   let pid = null, chatId = null, messages = [], busy = false;
+  let askFirst = false;         // the composer's "Ask me first": one message only
 
   // Markdown, tables and charts: workbench-markdown.js / workbench-chart.js (pure, shared with the node tests)
   const md = (text, cites) => root.wbMarkdown.render(text, cites, { pid });
@@ -36,12 +37,18 @@
     const body = document.createElement("div");
     body.className = "wb-msg-body";
     if (m.role === "assistant") {
-      body.innerHTML = m.content ? md(m.content, m.citations) : (m.state === "running" ? '<span class="wb-dots"><span></span><span></span><span></span></span>' : "");
+      // when the answer came as variants, the tabs hold the text: showing the content too would repeat one of them
+      const asVariants = root.wbVariants && Array.isArray(m.variants) && m.variants.length;
+      const dup = asVariants && m.variants.some((v) => (v.content || "") === (m.content || ""));
+      body.innerHTML = m.content && !dup ? md(m.content, m.citations) : (m.state === "running" && !asVariants ? '<span class="wb-dots"><span></span><span></span><span></span></span>' : "");
       // a failed turn: the same "open Studio" hint a failed answer always had
       const h = (m.state === "error" || m.state === "interrupted") && m.error && window.ndStudioHint && window.ndStudioHint.hint(m.error);
       if (h) { const a = document.createElement("a"); a.href = h.href; a.textContent = " — " + h.label; body.appendChild(a); }
     } else body.textContent = m.content;
     wrap.appendChild(body);
+    // the questions the AI stopped on (workbench-ask.js): an answer card, or what was answered
+    if (m.role === "assistant" && m.ask && root.wbAsk) wrap.appendChild(askCard(m));
+    if (m.role === "assistant" && root.wbVariants && Array.isArray(m.variants) && m.variants.length) wrap.appendChild(variantsBlock(m, i));
     if (m.role === "user" && m.attachments && m.attachments.length && typeof ndAiRenderAttachmentChips === "function") wrap.appendChild(ndAiRenderAttachmentChips(m.attachments));
     if (m.role === "assistant") {
       if (m.ms) {
@@ -94,6 +101,170 @@
     }
     return wrap;
   }
+  // ── the questions the AI stopped on ──
+  // The card itself is workbench-ask.js (pure, node-tested); this is the wiring: read the form, send the
+  // answers, and continue the same chat with the turn the server starts.
+  function askCard(m) {
+    const wrapEl = document.createElement("div");
+    wrapEl.className = "wb-ask-wrap";
+    wrapEl.innerHTML = root.wbAsk.cardHtml(m.ask, { disabled: !askWaiting(m), answers: m.answers, status: m.state });
+    const form = wrapEl.querySelector("form.wb-ask");
+    if (form && askWaiting(m)) {
+      form.addEventListener("submit", (e) => { e.preventDefault(); answerAsk(m, form, false); });
+      const skip = form.querySelector(".wb-ask-skip");
+      if (skip) skip.onclick = () => answerAsk(m, null, true);
+      form.addEventListener("keydown", (e) => {
+        const fs = e.target.closest ? e.target.closest("fieldset") : null;
+        const typing = e.target.tagName === "INPUT" && (e.target.type === "text" || e.target.type === "textarea");
+        const opts = fs ? fs.querySelectorAll("input[type=radio],input[type=checkbox]").length : 0;
+        const act = root.wbAsk.keyAction(e, { options: opts, focusInQuestion: !!fs && !typing });
+        if (!act) return;
+        if (act.type === "submit") { e.preventDefault(); answerAsk(m, form, false); return; }
+        const inputs = fs ? fs.querySelectorAll("input[type=radio],input[type=checkbox]") : [];
+        const el = inputs[act.n - 1];
+        if (el) { e.preventDefault(); el.checked = true; el.focus(); }
+      });
+    }
+    return wrapEl;
+  }
+  function askWaiting(m) { return m.state === "waiting" && ((m.ask && m.ask.status) || "waiting") === "waiting"; }
+  function askValues(form, ask) {
+    return ((ask && ask.questions) || []).map((q) => ({
+      id: q.id,
+      choices: Array.prototype.slice.call(form.querySelectorAll('fieldset[data-q="' + q.id + '"] input:checked')).map((i) => i.value),
+      other: (form.querySelector('input[name="o-' + q.id + '"]') || {}).value || "",
+    }));
+  }
+  async function answerAsk(m, form, skipped) {
+    if (!pid || !m.turn) return;
+    const body = { client_key: "a" + Date.now().toString(36) + Math.random().toString(36).slice(2, 10) };
+    if (!skipped && form) {
+      const payload = root.wbAsk.collect(askValues(form, m.ask), (form.querySelector('input[name="note"]') || {}).value);
+      const v = root.wbAsk.validate(m.ask, payload);
+      if (!v.ok) { say("Answer every question — or skip them."); return; }
+      Object.assign(body, payload);
+    }
+    const r = await json("POST", API(pid, "/turns/" + m.turn + (skipped ? "/skip" : "/answer")), body);
+    if (!r.ok) {
+      say(r.status === 409 ? "Those questions are already answered." : ((r.data && r.data.detail) || "The server refused the answers."));
+      return;
+    }
+    announce("");
+    if (typeof dispatchEvent === "function") dispatchEvent(new Event("wb-asks-changed"));
+    const cid = chatId, tid = r.data.turn_id;
+    await open(cid);                       // the answered card and the answer message come from the server
+    if (chatId !== cid) return;            // another chat was opened meanwhile
+    const live = { role: "assistant", content: "", citations: [], think: wbThink(), state: "running" };
+    messages.push(live);
+    render();
+    followTurn(tid);
+  }
+  function announce(text) {
+    const el = $("wb-chat-ask");
+    if (el) el.textContent = text || "";
+  }
+  // take the GM to the first option, but never steal focus from something they are using
+  function focusAsk() {
+    const ae = document.activeElement, input = $("wb-chat-input");
+    if (ae && ae !== document.body && ae !== input) return;
+    if (ae === input && input.value.trim()) return;
+    const first = $("wb-chat-log") && $("wb-chat-log").querySelector(".wb-ask:not(.wb-ask-done) input");
+    if (first) first.focus();
+  }
+  // ── the takes of one answer ──
+  // Tabs (A · Steady, B · Sneaky …), one panel, and the four things the GM can do with them: use one,
+  // rewrite one, combine a few, ask for more like one. Nothing is written to the world until a take is used.
+  function variantsBlock(m, i) {
+    const el = document.createElement("div");
+    el.className = "wb-variants";
+    const vs = m.variants || [];
+    const writing = m.state === "running" && m.variant_at > vs.length;
+    const active = Math.min(Math.max(0, m.tab | 0), vs.length - (writing ? 1 : 0));
+    const tabs = document.createElement("div");
+    tabs.className = "wb-vtabs";
+    tabs.setAttribute("role", "tablist");
+    tabs.setAttribute("aria-label", "Answers to choose from");
+    const mkTab = (label, selected, onSelect, key) => {
+      const b = document.createElement("button");
+      b.type = "button"; b.className = "wb-vtab"; b.setAttribute("role", "tab"); b.id = "wb-vtab-" + i + "-" + key;
+      b.textContent = label;
+      b.setAttribute("aria-selected", selected ? "true" : "false");
+      b.tabIndex = selected ? 0 : -1;
+      if (onSelect) b.onclick = onSelect; else b.disabled = true;
+      b.onkeydown = (e) => {
+        const n = wbVariants.keyNav(e.key, active, vs.length + (writing ? 1 : 0));
+        if (n === active) return;
+        e.preventDefault();
+        m.tab = n; render();
+        const t = document.getElementById("wb-vtab-" + i + "-" + (n === vs.length ? "w" : n));
+        if (t) t.focus();
+      };
+      tabs.appendChild(b);
+    };
+    vs.forEach((v, k) => mkTab(wbVariants.tabLabel(v, k, m.chosen), k === active && !writing, () => { m.tab = k; render(); }, k));
+    if (writing) mkTab("Writing variant " + Math.min(m.variant_at, (m.variantsTotal || vs.length + 1)) + "…", true, null, "w");
+    el.appendChild(tabs);
+    const v = writing ? { label: "", content: m.content || "" } : (vs[active] || {});
+    const panel = document.createElement("div");
+    panel.className = "wb-vpanel";
+    panel.setAttribute("role", "tabpanel");
+    panel.setAttribute("aria-labelledby", "wb-vtab-" + i + "-" + (writing ? "w" : active));
+    panel.innerHTML = v.content ? md(v.content, m.citations) : (v.error ? "⚠ " + wbAsk.esc(v.error) : '<span class="wb-dots"><span></span><span></span><span></span></span>');
+    el.appendChild(panel);
+    const meta = wbVariants.metaText(v);
+    if (meta) {
+      const line = document.createElement("div");
+      line.className = "wb-msg-meta";
+      line.textContent = meta;
+      el.appendChild(line);
+    }
+    if (writing) return el;
+    const picks = m.picks || (m.picks = []);
+    const row = document.createElement("div");
+    row.className = "wb-vpicks";
+    vs.forEach((x, k) => {
+      const l = document.createElement("label");
+      const c = document.createElement("input");
+      c.type = "checkbox"; c.checked = picks.indexOf(k) >= 0;
+      c.onchange = () => { const at = picks.indexOf(k); if (at >= 0) picks.splice(at, 1); else picks.push(k); const b = row.querySelector(".wb-vcombine"); if (b) b.style.display = picks.length > 1 ? "" : "none"; };
+      l.append(c, document.createTextNode(" " + wbVariants.letter(k)));
+      row.appendChild(l);
+    });
+    el.appendChild(row);
+    const bar = document.createElement("div");
+    bar.className = "wb-msg-actions wb-vactions";
+    const mk = (label, title, fn, cls) => { const b = document.createElement("button"); b.type = "button"; b.textContent = label; b.title = title; b.onclick = fn; if (cls) b.className = cls; bar.appendChild(b); return b; };
+    if (m.chosen === v.n) mk("✓ Used", "This is the answer the chat continues from", null);
+    else mk("Use this", "Make this take the answer: the chat continues from it, and its scripts run", () => useVariant(m, v.n));
+    mk("Regenerate this one", "Write this tab again with a different take (the others stay)", () => regenVariant(m, v.n, v.label));
+    const combine = mk("Combine…", "Send the ticked takes back as one new question: keep the best of each", () => { if (!busy) ask(wbVariants.combineText(vs, picks), { variants: 1 }); }, "wb-vcombine");
+    combine.style.display = picks.length > 1 ? "" : "none";
+    combine.textContent = "Combine " + picks.map((k) => wbVariants.letter(k)).join("+");
+    mk("More like this", "Ask for three more takes in the spirit of this one", () => { if (!busy) ask(wbVariants.moreLikeText(v), { variants: 3 }); });
+    el.appendChild(bar);
+    return el;
+  }
+  async function useVariant(m, n) {
+    const r = await json("POST", API(pid, "/turns/" + m.turn + "/choose"), { n });
+    if (!r.ok) { say(r.status === 409 ? "The answers are still being written." : ((r.data && r.data.detail) || "The server refused.")); return; }
+    const at = messages.indexOf(m);
+    if (at >= 0) messages[at] = Object.assign({ citations: [] }, r.data.message, { role: "assistant" });
+    render();
+  }
+  async function regenVariant(m, n, label) {
+    const r = await json("POST", API(pid, "/turns/" + m.turn + "/variants/" + n + "/regenerate"), {});
+    if (!r.ok) { say((r.data && r.data.detail) || "The server refused the rewrite."); return; }
+    m.regen = n;
+    render();
+    for (let k = 0; k < 600; k++) {
+      await sleep(1000);
+      const p = await json("GET", API(pid, "/turns/" + r.data.turn_id) + "?from=0");
+      if (!p.ok || (p.data.status && p.data.status !== "running")) break;
+    }
+    m.regen = 0;
+    const cid = chatId;
+    if (cid) await open(cid);   // the rewritten tab comes back with the chat
+  }
   function render() {
     const log = $("wb-chat-log");
     log.replaceChildren();
@@ -138,7 +309,13 @@
     }
     render();
     const run = window.wbTurn && wbTurn.running(messages);
-    if (run && chatId === cid) resume(run);
+    if (run && chatId === cid) { resume(run); return; }
+    // a question left waiting when the chat was closed is waiting still: say it out loud for the reader
+    const last = messages[messages.length - 1];
+    if (last && last.role === "assistant" && askWaiting(last)) {
+      const n = (last.ask.questions || []).length;
+      announce("The AI has " + n + (n === 1 ? " question" : " questions") + " for you.");
+    } else announce("");
   }
 
   // ── asking ──
@@ -209,7 +386,9 @@
     paintAt = now;
     const h = holderOf(msg), log = $("wb-chat-log");
     if (!h) return;
-    h.innerHTML = msg.content ? md(msg.content, msg.citations) : '<span class="wb-dots"><span></span><span></span><span></span></span>';
+    // a half-written nd-ask block is never shown as JSON: the text before it, then a waiting line
+    const st = root.wbAsk ? wbAsk.streamState(msg.content) : { before: msg.content, open: false };
+    h.innerHTML = st.before ? md(st.before, msg.citations) : (st.open ? '<div class="wb-ask-pending" role="status">The AI is preparing questions…</div>' : '<span class="wb-dots"><span></span><span></span><span></span></span>');
     log.scrollTop = log.scrollHeight;
   }
   // the turn is over (finished, failed, stopped, interrupted): the saved answer replaces the one being written
@@ -226,6 +405,12 @@
     say("");
     render();
     if (d.status === "done" && typeof wbNotify === "function") wbNotify("Your answer is ready.");
+    if (d.status === "waiting" && m && m.ask) {
+      const n = (m.ask.questions || []).length;
+      announce("The AI has " + n + (n === 1 ? " question" : " questions") + " for you.");
+      if (typeof wbNotify === "function") wbNotify("The AI has a question for you.");
+      focusAsk();
+    } else if (m && !m.ask) announce("");
     if (cid) loadList(cid);
   }
   function followTurn(tid) {
@@ -238,6 +423,8 @@
         if (mine !== msg) return;
         msg.content = st.text;
         if (Array.isArray(d.citations)) msg.citations = d.citations;
+        if (Array.isArray(d.variants)) msg.variants = d.variants;
+        if (d.variant_at != null) msg.variant_at = d.variant_at;
         if (typeof d.notes === "string") msg.notes = d.notes;
         if (d.note != null) say(d.note);
         paint(msg, false);
@@ -275,6 +462,11 @@
     setBusy(true); say("Reconnecting…");
     followTurn(run.turn);
   }
+  // how many takes this message asks for: the composer's pick, or what a button asked for ("More like this")
+  function takeVariants(opts) {
+    const n = opts.variants || Number(($("wb-variants-pick") || {}).value) || 1;
+    return n > 1 ? Math.min(4, n) : undefined;
+  }
   async function ask(text, opts) {
     opts = opts || {};
     const regen = !!opts.regenerate;
@@ -293,7 +485,11 @@
       chat_id: chatId || undefined, text: regen ? undefined : text, regenerate: regen, attachments: atts.length ? atts : undefined,
       think: wbThink(), tier, native: typeof _wbNative !== "undefined" && !!_wbNative, extra_passes: typeof wbExtraPasses === "function" && wbExtraPasses(),
       preserve: wbPreserve(), deep: !!($("wb-deep") && $("wb-deep").checked), add_files_to_sources: !!($("wb-add-files") && $("wb-add-files").checked), window: await windowTokens(), system_template: systemPrompt(null),
+      ask_first: askFirst || undefined,
+      variants: takeVariants(opts),
+      variant_hints: opts.variant_hints || undefined,
     };
+    if (askFirst) { askFirst = false; const b = $("wb-ask-first"); if (b) b.setAttribute("aria-pressed", "false"); }
     // submitted (again, with the same key, when the connection drops: the server starts it only once)
     let r = null;
     for (let attempt = 1; attempt <= 7; attempt++) {
@@ -322,16 +518,16 @@
   // ── wiring ──
   // an unsent question survives a reload (this browser only), per user and project
   function draftKey() { return root.ndComposer && typeof document !== "undefined" ? root.ndComposer.key("wb", document.body.dataset.userId, pid) : ""; }
-  root.wbChatLoad = async function (projectId) {
-    pid = projectId; chatId = null; messages = [];
+  root.wbChatLoad = async function (projectId, chatId) {
+    pid = projectId; chatId = chatId || null; messages = [];
     stopFollowing();
     try {
       const box = $("wb-chat-input");
       if (pid && box && !box.value && root.ndComposer) box.value = root.ndComposer.read(localStorage, draftKey());
     } catch (e) { /* optional */ }
     if (!pid) return;
-    const first = await loadList();
-    await open(first);
+    const first = await loadList(chatId || undefined);
+    await open(chatId || first);
   };
   let attach = null;
   function init() {
@@ -350,6 +546,8 @@
     }
     if (root.ndDictation && $("wb-chat-mic")) root.ndDictation.attach(input, $("wb-chat-mic"), { onError: (m) => { const n = $("wb-chat-note"); if (n) n.textContent = m; } });
     $("wb-chat-send").onclick = send;
+    const askFirstBtn = $("wb-ask-first");
+    if (askFirstBtn) askFirstBtn.onclick = () => { askFirst = !askFirst; askFirstBtn.setAttribute("aria-pressed", askFirst ? "true" : "false"); };
     input.addEventListener("keydown", (e) => {
       if (e.key === "Escape" && busy) { e.preventDefault(); cancelTurn(); return; }
       if (e.key === "ArrowUp" && !input.value && !e.shiftKey && !e.altKey && !e.ctrlKey && !e.metaKey && root.ndComposer) {

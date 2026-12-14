@@ -23,10 +23,10 @@ mod docs;
 mod chart;
 mod files;
 mod pdfdoc;
-mod script;
+pub(crate) mod script;
 pub(crate) mod tools;
-mod media;
-mod rank;
+pub(crate) mod media;
+pub(crate) mod rank;
 pub(crate) mod settings;
 mod turn;
 pub(crate) mod think;
@@ -49,12 +49,14 @@ enum Route {
     ListChanges(i64),
     AddChange(i64),
     ApplyChange(i64, i64),
+    ChangeDiff(i64, i64),
     UndoChange(i64, i64),
     DiscardChange(i64, i64),
     ListPlaybooks(i64),
     RunPlaybook(i64, String),
     ListJobs(i64),
     CancelJob(i64, i64),
+    AnswerJob(i64, i64, bool),
     RestartJob(i64, i64),
     ListMedia(i64),
     ListChats(i64),
@@ -85,6 +87,9 @@ enum Route {
     TurnGet(i64, i64),
     TurnCancel(i64, i64),
     TurnAnswer(i64, i64, bool),
+    TurnChoose(i64, i64),
+    TurnRegenerate(i64, i64, i64),
+    PendingAsks,
 }
 
 fn num(s: &str) -> Option<i64> {
@@ -95,6 +100,9 @@ fn num(s: &str) -> Option<i64> {
 }
 
 fn parse_route(method: &Method, path: &str) -> Option<Route> {
+    if path == "/api/ai/asks" && method == Method::GET {
+        return Some(Route::PendingAsks);
+    }
     let rest = path.strip_prefix("/api/ai/projects/")?;
     let parts: Vec<&str> = rest.split('/').collect();
     match (method.as_str(), parts.as_slice()) {
@@ -130,6 +138,7 @@ fn parse_route(method: &Method, path: &str) -> Option<Route> {
         ("GET", [pid, "changes"]) => Some(Route::ListChanges(num(pid)?)),
         ("POST", [pid, "changes"]) => Some(Route::AddChange(num(pid)?)),
         ("POST", [pid, "changes", cid, "apply"]) => Some(Route::ApplyChange(num(pid)?, num(cid)?)),
+        ("GET", [pid, "changes", cid, "diff"]) => Some(Route::ChangeDiff(num(pid)?, num(cid)?)),
         ("POST", [pid, "changes", cid, "undo"]) => Some(Route::UndoChange(num(pid)?, num(cid)?)),
         ("POST", [pid, "changes", cid, "discard"]) => Some(Route::DiscardChange(num(pid)?, num(cid)?)),
         ("GET", [pid, "playbooks"]) => Some(Route::ListPlaybooks(num(pid)?)),
@@ -138,6 +147,8 @@ fn parse_route(method: &Method, path: &str) -> Option<Route> {
         }
         ("GET", [pid, "jobs"]) => Some(Route::ListJobs(num(pid)?)),
         ("POST", [pid, "jobs", jid, "cancel"]) => Some(Route::CancelJob(num(pid)?, num(jid)?)),
+        ("POST", [pid, "jobs", jid, "answer"]) => Some(Route::AnswerJob(num(pid)?, num(jid)?, false)),
+        ("POST", [pid, "jobs", jid, "skip"]) => Some(Route::AnswerJob(num(pid)?, num(jid)?, true)),
         ("POST", [pid, "jobs", jid, "restart"]) => Some(Route::RestartJob(num(pid)?, num(jid)?)),
         ("GET", [pid, "chats"]) => Some(Route::ListChats(num(pid)?)),
         ("GET", [pid, "chats", cid]) => Some(Route::GetChat(num(pid)?, num(cid)?)),
@@ -147,6 +158,8 @@ fn parse_route(method: &Method, path: &str) -> Option<Route> {
         ("POST", [pid, "turns", tid, "cancel"]) => Some(Route::TurnCancel(num(pid)?, num(tid)?)),
         ("POST", [pid, "turns", tid, "answer"]) => Some(Route::TurnAnswer(num(pid)?, num(tid)?, false)),
         ("POST", [pid, "turns", tid, "skip"]) => Some(Route::TurnAnswer(num(pid)?, num(tid)?, true)),
+        ("POST", [pid, "turns", tid, "choose"]) => Some(Route::TurnChoose(num(pid)?, num(tid)?)),
+        ("POST", [pid, "turns", tid, "variants", slot, "regenerate"]) => Some(Route::TurnRegenerate(num(pid)?, num(tid)?, num(slot)?)),
         ("POST", [pid, "chats", cid, "delete"]) => Some(Route::DeleteChat(num(pid)?, num(cid)?)),
         ("POST", [pid, "media", "read"]) => Some(Route::MediaRead(num(pid)?)),
         ("GET", [pid, "media", "coverage"]) => Some(Route::MediaCoverage(num(pid)?)),
@@ -252,8 +265,13 @@ pub(crate) fn run_read_tool(db: &Connection, wid: i64, pid: i64, name: &str, inp
         }
         "get_entity" => {
             let id = input.get("entity_id").and_then(Value::as_i64).unwrap_or(0);
-            match db.query_row("SELECT id,name,kind,COALESCE(summary,''),COALESCE(body,''),COALESCE(visible_to_players,1), COALESCE(tags,'') FROM entities WHERE id=?1 AND world_id=?2",params![id,wid],|r|Ok(json!({"id":r.get::<_,i64>(0)?,"name":r.get::<_,String>(1)?,"kind":r.get::<_,String>(2)?,"summary":r.get::<_,String>(3)?,"body":r.get::<_,String>(4)?,"visible_to_players":r.get::<_,i64>(5)?!=0,"ai_summary":crate::campaign_summary::is_summary_tag(&r.get::<_,String>(6)?)}))) {
-                Ok(mut row)=>{ if row["ai_summary"]==json!(false) { row.as_object_mut().map(|o| o.remove("ai_summary")); } row["media"]=media::describe(db,wid,id); json!({"ok":true,"operation_id":operation_id,"entity":row}) },
+            match db.query_row("SELECT id,name,kind,COALESCE(summary,''),COALESCE(body,''),COALESCE(visible_to_players,1), COALESCE(tags,''), COALESCE(template_id,0), COALESCE(custom_fields_json,'{}') FROM entities WHERE id=?1 AND world_id=?2",params![id,wid],|r|Ok(json!({"id":r.get::<_,i64>(0)?,"name":r.get::<_,String>(1)?,"kind":r.get::<_,String>(2)?,"summary":r.get::<_,String>(3)?,"body":r.get::<_,String>(4)?,"visible_to_players":r.get::<_,i64>(5)?!=0,"ai_summary":crate::campaign_summary::is_summary_tag(&r.get::<_,String>(6)?),"template_id":r.get::<_,i64>(7)?,"custom_fields_json":r.get::<_,String>(8)?}))) {
+                Ok(mut row)=>{ if row["ai_summary"]==json!(false) { row.as_object_mut().map(|o| o.remove("ai_summary")); } row["media"]=media::describe(db,wid,id);
+                    // the stat block of an entity is in its custom fields: without this the Workbench cannot see or reuse one
+                    let tpl = row["template_id"].as_i64().unwrap_or(0);
+                    let fields = crate::entity_fields::entity_fields_text(db, tpl, row["custom_fields_json"].as_str().unwrap_or(""));
+                    row.as_object_mut().map(|o| { o.remove("custom_fields_json"); o.insert("template".into(), json!(crate::entity_fields::template_name(db, tpl))); o.insert("fields_text".into(), json!(fields)); });
+                    json!({"ok":true,"operation_id":operation_id,"entity":row}) },
                 Err(_)=>json!({"ok":false,"operation_id":operation_id,"detail":"No such entity"})
             }
         }
@@ -294,22 +312,92 @@ pub(crate) fn run_read_tool(db: &Connection, wid: i64, pid: i64, name: &str, inp
     }
 }
 
+/// The project AI stats drafts land in: one per world, named "AI stats (drafts)", write policy forced to
+/// propose_only. Its Drafts & Changes tab is the review screen for a bulk run too.
+pub(crate) fn stats_project(db: &Connection, wid: i64) -> Option<i64> {
+    if let Some(pid) = db.query_row("SELECT id FROM ai_projects WHERE world_id=?1 AND instructions_json LIKE '%\"ai_stats\"%' ORDER BY id LIMIT 1", params![wid], |r| r.get::<_, i64>(0)).optional().ok().flatten() {
+        return Some(pid);
+    }
+    let now = now_secs();
+    db.execute(
+        "INSERT INTO ai_projects (world_id, name, notes, instructions_json, created_at, updated_at) VALUES (?1,'AI stats (drafts)','Drafts the AI wrote for entities. Nothing here is applied until the GM clicks Apply.','{\"system\":\"ai_stats\",\"write_policy\":\"propose_only\"}',?2,?2)",
+        params![wid, now],
+    ).ok()?;
+    Some(db.last_insert_rowid())
+}
+
+/// Stage an AI stats draft. Same validation as `POST /changes`, from the stats route.
+pub(crate) fn stage_stats(db: &Connection, wid: i64, input: &Value) -> Result<Value, (StatusCode, String)> {
+    let pid = stats_project(db, wid).ok_or((StatusCode::INTERNAL_SERVER_ERROR, "Could not prepare the drafts project".to_string()))?;
+    stage_change(db, wid, pid, input)
+}
+
+/// Stage one change into a named project — how the agent stages an `entity_stats` draft into its own project.
+pub(crate) fn stage_change_in(db: &Connection, wid: i64, pid: i64, input: &Value) -> Result<Value, (StatusCode, String)> {
+    stage_change(db, wid, pid, input)
+}
+
+/// What a staged change would write, as lines: the body as a compact diff, the fields as a table.
+pub(crate) fn change_diff(db: &Connection, wid: i64, pid: i64, cid: i64) -> Option<Value> {
+    let change = change_row(db, wid, pid, cid)?;
+    let kind = change["kind"].as_str().unwrap_or("");
+    if !matches!(kind, "entity" | "entity_stats") || change["action"].as_str() != Some("update") {
+        return None;
+    }
+    let before = change["before"].clone();
+    let payload = change["payload"].clone();
+    let b = before.get("body").and_then(Value::as_str).unwrap_or("");
+    let a = payload.get("body").and_then(Value::as_str).unwrap_or("");
+    let mut out = Vec::new();
+    if a != b {
+        let d = crate::entity_history::compact_diff(&crate::entity_history::diff_lines(b, a), 2);
+        out.push(json!({"field": "body", "lines": d}));
+    }
+    if kind == "entity_stats" {
+        let old: Map<String, Value> = before.get("custom_fields_json").and_then(Value::as_str).and_then(|s| serde_json::from_str::<Value>(s).ok()).and_then(|v| v.as_object().cloned()).unwrap_or_default();
+        let new = payload.get("custom_fields").and_then(Value::as_object).cloned().unwrap_or_default();
+        let tpl = before.get("template_id").and_then(Value::as_i64).unwrap_or(0);
+        let fields = crate::entity_fields::template_fields(db, payload.get("template_id").and_then(Value::as_i64).filter(|t| *t > 0).unwrap_or(tpl));
+        let rows: Vec<Value> = fields.iter().filter_map(|f| {
+            let o = old.get(&f.id).map(|v| v.to_string()).unwrap_or_default();
+            let n = new.get(&f.id).map(|v| v.to_string()).unwrap_or_default();
+            (o != n).then(|| json!({"id": f.id, "label": f.label, "before": o, "after": n}))
+        }).collect();
+        if !rows.is_empty() {
+            out.push(json!({"field": "custom_fields", "rows": rows}));
+        }
+    }
+    Some(json!({"ok": true, "changes": out}))
+}
+
 /// Stage one draft change (never applies it): the validation and the row `POST /changes` and the agent share. Err is the HTTP status and message.
-fn stage_change(db: &Connection, wid: i64, pid: i64, input: &Value) -> Result<Value, (StatusCode, String)> {
-    let kind = input.get("kind").and_then(Value::as_str).unwrap_or("");
+fn stage_change(db: &Connection, wid: i64, pid: i64, input: &Value) -> Result<Value, (StatusCode, String)> {    let kind = input.get("kind").and_then(Value::as_str).unwrap_or("");
     let action = input
         .get("action")
         .and_then(Value::as_str)
         .unwrap_or("create");
-    if !["entity", "quest", "fact", "rule", "session", "random_table"].contains(&kind)
+    if !["entity", "entity_stats", "quest", "fact", "rule", "session", "random_table"].contains(&kind)
         || !["create", "update"].contains(&action)
+        || (kind == "entity_stats" && action != "update")
     {
         return Err((StatusCode::BAD_REQUEST, ("Unknown staged change kind/action").to_string()));
     }
+    // an AI stats draft carries its own shape, checked here so applying it later cannot write anything odd
     let payload = input.get("payload").and_then(Value::as_object).cloned();
     let Some(mut payload) = payload else {
         return Err((StatusCode::BAD_REQUEST, ("payload must be a JSON object").to_string()));
     };
+    if kind == "entity_stats" {
+        if payload.get("body").and_then(Value::as_str).map(|b| b.chars().count() > 400_000).unwrap_or(true) {
+            return Err((StatusCode::BAD_REQUEST, "payload.body must be the entity's whole text (at most 400,000 characters)".to_string()));
+        }
+        if !payload.get("custom_fields").map(|v| v.is_object()).unwrap_or(false) {
+            return Err((StatusCode::BAD_REQUEST, "payload.custom_fields must be an object".to_string()));
+        }
+        if payload.contains_key("template_id") && !matches!(payload.get("template_id"), Some(Value::Null) | Some(Value::Number(_))) {
+            return Err((StatusCode::BAD_REQUEST, "payload.template_id must be a number or null".to_string()));
+        }
+    }
     // a new entity's kind must be one this world knows ("npc", "monster", "place" ... are mapped to the real ones)
     if kind == "entity" && action == "create" {
         let asked = payload.get("kind").and_then(Value::as_str).unwrap_or("location").to_string();
@@ -356,6 +444,11 @@ fn stage_change(db: &Connection, wid: i64, pid: i64, input: &Value) -> Result<Va
                  FROM entities WHERE id=?1 AND world_id=?2",
                 params![id,wid],
                 |r| Ok(json!({"name":r.get::<_,String>(0)?,"summary":r.get::<_,String>(1)?,"body":r.get::<_,String>(2)?,"subtype":r.get::<_,String>(3)?,"tags":r.get::<_,String>(4)?,"folder":r.get::<_,String>(5)?,"visible_to_players":r.get::<_,i64>(6)?!=0}))
+            ).optional().ok().flatten().unwrap_or(json!({})),
+            "entity_stats" => db.query_row(
+                "SELECT name, COALESCE(body,''), COALESCE(custom_fields_json,'{}'), COALESCE(template_id,0), COALESCE(updated_at,'') FROM entities WHERE id=?1 AND world_id=?2",
+                params![id,wid],
+                |r| Ok(json!({"name":r.get::<_,String>(0)?,"body":r.get::<_,String>(1)?,"custom_fields_json":r.get::<_,String>(2)?,"template_id":r.get::<_,i64>(3)?,"updated_at":r.get::<_,String>(4)?}))
             ).optional().ok().flatten().unwrap_or(json!({})),
             "quest" => db.query_row(
                 "SELECT title, COALESCE(summary,''), COALESCE(body,''), COALESCE(status,''), COALESCE(category,''), COALESCE(visible_to_players,1)
@@ -511,6 +604,21 @@ pub(crate) fn model_levels(b: &crate::ai::Backend, model: &str) -> Vec<String> {
 }
 
 impl Think {
+    /// Saved on a job that stopped to ask the GM, so the job that carries on thinks exactly as it did.
+    pub(crate) fn to_value(&self) -> Value {
+        json!({"on": self.on, "effort": self.effort, "preserve": self.preserve, "sampling": self.sampling, "tier": self.tier})
+    }
+
+    pub(crate) fn from_value(v: &Value) -> Think {
+        let tier = match v.get("tier").and_then(Value::as_str).unwrap_or("off") {
+            "low" => "low",
+            "medium" => "medium",
+            "high" => "high",
+            _ => "off",
+        };
+        Think { on: v.get("on").and_then(Value::as_bool).unwrap_or(false), effort: v.get("effort").and_then(Value::as_str).unwrap_or("").to_string(), preserve: v.get("preserve").and_then(Value::as_bool).unwrap_or(false), sampling: v.get("sampling").cloned().and_then(|x| x.as_object().cloned()).unwrap_or_default(), tier }
+    }
+
     /// A level of `levels` (any case); `None` when the model has no such level.
     pub(crate) fn level(s: &str, levels: &[String]) -> Option<Think> {
         let l = crate::ai::clean_effort(s);
@@ -548,8 +656,7 @@ impl Think {
     /// The tier that decides how much extra work is done: off / low / medium / high.
     pub(crate) fn name(&self) -> &str {
         self.tier
-    }
-    /// The level as the model knows it, for display.
+    }    /// The level as the model knows it, for display.
     pub(crate) fn label(&self) -> &str {
         if self.on { &self.effort } else { "off" }
     }
@@ -948,6 +1055,37 @@ pub(crate) fn apply_change_response(db: &Connection, wid: i64, pid: i64, cid: i6
             match db.execute("UPDATE entities SET name=?1, summary=?2, body=?3, subtype=?4, tags=?5, folder=?6, visible_to_players=?7, updated_at=?8 WHERE id=?9 AND world_id=?10",
                 params![name, summary, body, subtype, tags, folder, visible as i64, now_text, id, wid]) {
                 Ok(n) if n > 0 => { result_ref = id.to_string(); Ok(()) }, Ok(_) => Err("No such entity".into()), Err(e) => Err(e.to_string())
+            }
+        }
+        ("entity_stats", "update") => {
+            let id = reference.parse::<i64>().unwrap_or(0);
+            let old = db.query_row(
+                "SELECT COALESCE(body,''), COALESCE(custom_fields_json,'{}'), COALESCE(template_id,0) FROM entities WHERE id=?1 AND world_id=?2",
+                params![id, wid],
+                |r| Ok(json!({"body": r.get::<_, String>(0)?, "custom_fields_json": r.get::<_, String>(1)?, "template_id": r.get::<_, i64>(2)?})),
+            ).optional().ok().flatten();
+            let Some(old) = old else {
+                return detail(StatusCode::NOT_FOUND, "No such entity");
+            };
+            if let Some(expected) = change["before"].as_object() {
+                let drifted = ["body", "custom_fields_json", "template_id"].iter().any(|f| expected.get(*f).map(|v| Some(v) != old.get(*f)).unwrap_or(false));
+                if drifted {
+                    return reply(StatusCode::CONFLICT, &json!({"ok":false,"detail":"The entity's stats changed since this draft was staged","current":old,"draft":change}));
+                }
+            }
+            before = old.clone();
+            let body = payload.get("body").and_then(Value::as_str).unwrap_or(old["body"].as_str().unwrap_or("")).to_string();
+            let cf_text = payload.get("custom_fields").map(|v| nd_render::py_dumps_compact(v)).unwrap_or_else(|| old["custom_fields_json"].as_str().unwrap_or("{}").to_string());
+            let template_id = match payload.get("template_id") {
+                Some(Value::Number(n)) => n.as_i64().unwrap_or(0),
+                Some(Value::String(s)) => s.parse::<i64>().unwrap_or_else(|_| old["template_id"].as_i64().unwrap_or(0)),
+                _ => old["template_id"].as_i64().unwrap_or(0),
+            };
+            crate::entity_history::record_change(&db, id, &[("body", body.clone().into()), ("custom_fields_json", cf_text.clone().into()), ("template_id", template_id.into())], Some(crate::entity_history::SRC_AI_STATS));
+            match db.execute("UPDATE entities SET body=?1, custom_fields_json=?2, template_id=?3, updated_at=?4 WHERE id=?5 AND world_id=?6", params![body, cf_text, template_id, now_text, id, wid]) {
+                Ok(n) if n > 0 => { result_ref = id.to_string(); Ok(()) },
+                Ok(_) => Err("No such entity".into()),
+                Err(e) => Err(e.to_string()),
             }
         }
         ("quest", "update") => {
@@ -1401,10 +1539,14 @@ fn world_corpus(db: &Connection, wid: i64, pid: i64, group: &str) -> Vec<(&'stat
             // what was read from the entities' pictures and clips (the cache and stored transcripts only: building the corpus never calls a model)
             let media_text = media::corpus_texts(db, wid);
             // the Campaign Room's generated summary is never a source on its own (it is made from the pins; it would be read back into itself)
-            if let Ok(mut st) = db.prepare(&format!("SELECT id, name, kind, COALESCE(summary,''), COALESCE(body,'') FROM entities WHERE world_id=?1 AND {}", crate::campaign_summary::NOT_SUMMARY_SQL)) {
-                for (id, name, kind, sum, body) in st.query_map(params![wid], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?, r.get::<_, String>(3)?, r.get::<_, String>(4)?))).map(|it| it.flatten().collect::<Vec<_>>()).unwrap_or_default() {
+            let mut stat_cache = crate::entity_fields::Cache::default();
+            if let Ok(mut st) = db.prepare(&format!("SELECT id, name, kind, COALESCE(summary,''), COALESCE(body,''), COALESCE(template_id,0), COALESCE(custom_fields_json,'{{}}') FROM entities WHERE world_id=?1 AND {}", crate::campaign_summary::NOT_SUMMARY_SQL)) {
+                for (id, name, kind, sum, body, tpl, cf) in st.query_map(params![wid], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?, r.get::<_, String>(3)?, r.get::<_, String>(4)?, r.get::<_, i64>(5)?, r.get::<_, String>(6)?))).map(|it| it.flatten().collect::<Vec<_>>()).unwrap_or_default() {
                     let media = media_text.get(&id).map(|m| format!("\n\n{m}")).unwrap_or_default();
-                    out.push(("entity", id.to_string(), format!("{name} ({kind})"), format!("{sum}\n\n{body}{media}")));
+                    // an existing stat block is the world's own format: the AI needs it to copy the scale and names
+                    let fields = stat_cache.text(db, tpl, &cf);
+                    let stats = if fields.is_empty() { String::new() } else { match stat_cache.name(db, tpl) { Some(t) => format!("\n\nStat block ({t}):\n{fields}"), None => format!("\n\nStat block:\n{fields}") } };
+                    out.push(("entity", id.to_string(), format!("{name} ({kind})"), format!("{sum}\n\n{body}{media}{stats}")));
                 }
             }
         }
@@ -2089,6 +2231,29 @@ pub async fn serve(cfg: Arc<Config>, req: Request<Body>) -> Option<Response<Body
         .ok()
 }
 
+/// Questions the AI asked that nobody has answered yet, across the world. A job or a stats run can ask while
+/// the GM is on another page, so the Workbench asks for this list and shows a badge.
+fn pending_asks(db: &Connection, wid: i64) -> Value {
+    let mut st = match db.prepare("SELECT id, origin, project_id, chat_id, turn_id, job_id, run_id, entity_id, questions_json, created_at FROM ai_asks WHERE world_id=?1 AND status='waiting' ORDER BY created_at DESC LIMIT 60") {
+        Ok(s) => s,
+        Err(_) => return json!({"ok": true, "asks": []}),
+    };
+    let rows = st.query_map(params![wid], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?, r.get::<_, i64>(2)?, r.get::<_, i64>(3)?, r.get::<_, i64>(4)?, r.get::<_, i64>(5)?, r.get::<_, i64>(6)?, r.get::<_, i64>(7)?, r.get::<_, String>(8)?, r.get::<_, i64>(9)?))).map(|it| it.flatten().collect::<Vec<_>>()).unwrap_or_default();
+    let asks = rows.into_iter().map(|(id, origin, pid, cid, tid, jid, rid, eid, blob, created)| {
+        let v = serde_json::from_str::<Value>(&blob).unwrap_or(Value::Null);
+        let qs = v.get("questions").and_then(Value::as_array).cloned().unwrap_or_default();
+        let url = match origin.as_str() {
+            "stats" | "stats_bulk" => format!("/entity/{eid}#ai-stats={rid}"),
+            "job" => format!("/workbench?project={pid}&job={jid}#agent"),
+            _ => format!("/workbench?project={pid}&chat={cid}#chat"),
+        };
+        json!({"id": id, "origin": origin, "project_id": pid, "chat_id": cid, "turn_id": tid, "job_id": jid, "run_id": rid, "entity_id": eid,
+               "first_question": qs.first().and_then(|q| q.get("question").and_then(Value::as_str)).unwrap_or("").chars().take(200).collect::<String>(),
+               "count": qs.len(), "created_at": created, "url": url})
+    }).collect::<Vec<Value>>();
+    json!({"ok": true, "asks": asks})
+}
+
 fn blocking(
     cfg: &Config,
     route: Route,
@@ -2126,6 +2291,7 @@ fn blocking(
     };
 
     match route {
+        Route::PendingAsks => reply(StatusCode::OK, &pending_asks(&db, wid)),
         Route::PlayerEvidencePreview(pid) => {
             if !project_exists(&db, wid, pid) {
                 return detail(StatusCode::NOT_FOUND, "No such project in this world");
@@ -2736,6 +2902,10 @@ fn blocking(
             }
         }
         Route::ApplyChange(pid, cid) => apply_change_response(&db, wid, pid, cid),
+        Route::ChangeDiff(pid, cid) => match change_diff(&db, wid, pid, cid) {
+            Some(v) => reply(StatusCode::OK, &v),
+            None => detail(StatusCode::NOT_FOUND, "No such change, or it is not one that changes text"),
+        },
         Route::DiscardChange(pid, cid) => {
             if !project_exists(&db, wid, pid) {
                 return detail(StatusCode::NOT_FOUND, "No such project in this world");
@@ -2792,6 +2962,15 @@ fn blocking(
                             crate::orm::now_stamp(), id, wid
                         ],
                     ).is_ok()
+                } else {
+                    false
+                }
+            } else if action == "update" && kind == "entity_stats" {
+                let before = change["before"].as_object();
+                if let Some(b) = before {
+                    crate::entity_history::record_change(&db, id, &[("body", b.get("body").and_then(Value::as_str).unwrap_or("").to_string().into()), ("custom_fields_json", b.get("custom_fields_json").and_then(Value::as_str).unwrap_or("{}").to_string().into()), ("template_id", b.get("template_id").and_then(Value::as_i64).unwrap_or(0).into())], Some("Workbench undo"));
+                    db.execute("UPDATE entities SET body=?1, custom_fields_json=?2, template_id=?3, updated_at=?4 WHERE id=?5 AND world_id=?6",
+                        params![b.get("body").and_then(Value::as_str).unwrap_or(""), b.get("custom_fields_json").and_then(Value::as_str).unwrap_or("{}"), b.get("template_id").and_then(Value::as_i64).unwrap_or(0), crate::orm::now_stamp(), id, wid]).is_ok()
                 } else {
                     false
                 }
@@ -2999,7 +3178,35 @@ fn blocking(
             }
             reply(StatusCode::OK, &list_jobs(&db, wid, pid))
         }
+        Route::AnswerJob(pid, jid, skip) => {
+            let Some((ask_id, status)) = db.query_row("SELECT COALESCE(json_extract(result_json,'$.ask_id'),0), status FROM ai_project_jobs WHERE id=?1 AND project_id=?2 AND world_id=?3", params![jid, pid, wid], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?))).ok() else {
+                return detail(StatusCode::NOT_FOUND, "No such job in this project");
+            };
+            if status != "waiting" || ask_id <= 0 {
+                return detail(StatusCode::CONFLICT, "This job is not waiting for an answer");
+            }
+            let Some(ask) = ask::saved(&db, ask_id).and_then(|v| ask::Ask::from_value(&v)) else {
+                return detail(StatusCode::CONFLICT, "The questions are gone");
+            };
+            let (text, row) = if skip {
+                (ask::skip_text().to_string(), "skipped")
+            } else {
+                match ask::validate_answers(&ask, &Value::Object(input.clone())).map(|a| ask::answer_text(&ask, &a)) {
+                    Ok(t) => (t, "answered"),
+                    Err(e) => return detail(StatusCode::UNPROCESSABLE_ENTITY, &e),
+                }
+            };
+            let claimed = db.execute("UPDATE ai_asks SET status=?1, answers_json=?2, answered_by=?3, answered_at=?4 WHERE id=?5 AND status='waiting'", params![row, input.get("answers").map(|a| a.to_string()).unwrap_or_default(), actor.user_id, now_secs(), ask_id]).unwrap_or(0);
+            if claimed == 0 {
+                return detail(StatusCode::CONFLICT, "Those questions were already answered");
+            }
+            if !agent::resume_agent(cfg, &db, wid, pid, jid, text) {
+                return detail(StatusCode::CONFLICT, "The job could not be continued");
+            }
+            reply(StatusCode::OK, &json!({"ok": true, "job_id": jid}))
+        }
         Route::CancelJob(pid, jid) => {
+            let _ = db.execute("UPDATE ai_asks SET status='cancelled' WHERE job_id=?1 AND status='waiting'", params![jid]);
             if let Ok(result_text) = db.query_row(
                 "SELECT result_json FROM ai_project_jobs WHERE id=?1 AND project_id=?2 AND world_id=?3",
                 params![jid,pid,wid],
@@ -3050,6 +3257,8 @@ fn blocking(
         Route::TurnGet(pid, tid) => turn::get(&db, wid, pid, tid, uri),
         Route::TurnCancel(pid, tid) => turn::cancel(&db, wid, pid, tid),
         Route::TurnAnswer(pid, tid, skip) => turn::answer(cfg, &db, wid, pid, tid, actor.user_id, &input, skip),
+        Route::TurnChoose(pid, tid) => turn::choose(cfg, &db, wid, pid, tid, &input),
+        Route::TurnRegenerate(pid, tid, slot) => turn::regenerate(cfg, &db, wid, pid, tid, slot, &input),
         Route::ListChats(pid) => {
             if !project_exists(&db, wid, pid) {
                 return detail(StatusCode::NOT_FOUND, "No such project in this world");

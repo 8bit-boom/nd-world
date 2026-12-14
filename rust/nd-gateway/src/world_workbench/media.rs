@@ -24,7 +24,7 @@ const VISION_SYSTEM: &str = "You describe pictures for a tabletop campaign's ref
 
 /// One picture, clip or poster that belongs to an entity.
 #[derive(Clone, Debug)]
-pub(super) struct Medium {
+pub(crate) struct Medium {
     pub entity_id: i64,
     pub entity: String,
     /// "image" | "audio" | "video"
@@ -54,7 +54,7 @@ impl Medium {
     }
 }
 
-pub(super) enum State {
+pub(crate) enum State {
     Read { text: String, source: &'static str },
     Pending,
     Unreadable(String),
@@ -110,7 +110,7 @@ fn stat(path: &Path) -> Option<(i64, i64)> {
     Some((m.len() as i64, ms))
 }
 
-fn uploads_of(db: &Connection) -> PathBuf {
+pub(crate) fn uploads_of(db: &Connection) -> PathBuf {
     db.path().map(Path::new).and_then(Path::parent).map(|p| p.join("uploads")).unwrap_or_else(|| PathBuf::from("uploads"))
 }
 
@@ -409,6 +409,45 @@ async fn describe_image(b: &crate::ai::Backend, model: &str, path: &Path, mime: 
     Ok(out.trim().to_string())
 }
 
+/// Read one picture or clip into the world's media cache: a picture through the vision model, a clip
+/// through speech-to-text. Ok(the text) when it was stored; Err((why, backend_down)) when it was skipped —
+/// `why` is what the job lists, and `backend_down` says the loop should stop rather than try again.
+/// The media read job and a single entity's stats run both come through here, so one item never needs a job.
+pub(crate) async fn read_one(cfg: &Config, b: &crate::ai::Backend, model: &str, uploads: &Path, wid: i64, m: &Medium, vision: &mut Option<Option<bool>>) -> Result<String, (String, bool)> {
+    let Some((url, kind)) = target(m) else { return Err(("nothing to read".into(), false)) };
+    let Some(path) = disk(uploads, url) else { return Err(("the file is missing".into(), false)) };
+    let Some((size, mtime)) = stat(&path) else { return Err(("the file is missing".into(), false)) };
+    let stt_model = crate::stt::stt_model(cfg);
+    let result: Result<String, String> = if kind == "image" {
+        if vision.is_none() {
+            *vision = Some(vision_capable(b).await);
+        }
+        if *vision == Some(Some(false)) {
+            return Err(("the loaded model cannot read pictures".to_string(), false));
+        }
+        describe_image(b, model, &path, image_mime(url).unwrap_or("image/png"), &format!("{} ({})", m.entity, m.place)).await
+    } else {
+        match crate::stt::duration(&path).await {
+            Some(d) if d > MAX_AUDIO_SECONDS => Err(format!("the recording is longer than {} minutes", (MAX_AUDIO_SECONDS / 60.0) as i64)),
+            _ => crate::stt::transcribe(b, &path, &stt_model, None, &|_, _| {}, &|_| {}).await.map_err(|e| clean(&e.message, 240)),
+        }
+    };
+    match result {
+        Ok(text) if !text.trim().is_empty() => {
+            let Some(db) = writes::open(cfg) else { return Err(("the database is busy".into(), false)) };
+            store(&db, wid, url, kind, size, mtime, &text, if kind == "audio" { &stt_model } else { model });
+            Ok(text.trim().to_string())
+        }
+        Ok(_) => Err(("the model returned no text".into(), false)),
+        Err(why) => Err((why, false)),
+    }
+}
+
+/// What is known and what is waiting about one entity's media, for a single-entity run.
+pub(crate) fn entity_media(db: &Connection, wid: i64, entity_id: i64) -> Vec<(Medium, State)> {
+    load(db, wid, None).entity(entity_id)
+}
+
 /// Start a read: the job row, then the work in the background. Returns the job id.
 pub(super) fn start(cfg: &Config, db: &Connection, wid: i64, pid: i64, only: Option<Vec<i64>>, max_items: usize) -> Option<i64> {
     let pending = pending_count(db, wid, only.as_deref());
@@ -433,7 +472,6 @@ async fn run(cfg: Config, wid: i64, pid: i64, jid: i64, only: Option<Vec<i64>>, 
     let mut skipped: Vec<Value> = vec![];
     let mut vision: Option<Option<bool>> = None;
     let mut model: Option<String> = None;
-    let stt_model = crate::stt::stt_model(&cfg);
     let progress = |db: &Connection, phase: &str, done: usize, read: usize, notes: &[String], skipped: &[Value]| {
         super::agent::job_progress(db, jid, &json!({"phase": phase, "done": done, "total": total, "unread_in_world": work.len(), "read": read, "notes": notes, "skipped": skipped}));
     };
@@ -451,9 +489,6 @@ async fn run(cfg: Config, wid: i64, pid: i64, jid: i64, only: Option<Vec<i64>>, 
                 skipped.push(json!({"entity": m.entity, "label": m.label(), "url": m.url, "reason": why}));
             }
         };
-        let Some((url, kind)) = target(m) else { continue };
-        let Some(path) = disk(&uploads, url) else { skip(&mut skipped, "the file is missing".into()); continue };
-        let Some((size, mtime)) = stat(&path) else { skip(&mut skipped, "the file is missing".into()); continue };
         let Some(b) = backend.clone() else {
             let n = "The AI backend is not configured (Settings > System), so nothing was read.".to_string();
             if !notes.contains(&n) { notes.push(n); }
@@ -463,32 +498,14 @@ async fn run(cfg: Config, wid: i64, pid: i64, jid: i64, only: Option<Vec<i64>>, 
             model = Some(crate::ai::resolve_model(&b, "").await.0);
         }
         let model_name = model.clone().unwrap_or_default();
-        let result: Result<String, String> = if kind == "image" {
-            if vision.is_none() {
-                vision = Some(vision_capable(&b).await);
-            }
-            if vision == Some(Some(false)) {
-                let n = "The loaded Studio model is not vision-capable (Studio reports is_vision=false), so pictures were not read. Load a vision model (and do not start it with vision disabled), then read again.".to_string();
-                if !notes.contains(&n) { notes.push(n); }
-                skip(&mut skipped, "the loaded model cannot read pictures".into());
-                continue;
-            }
-            describe_image(&b, &model_name, &path, image_mime(url).unwrap_or("image/png"), &format!("{} ({})", m.entity, m.place)).await
-        } else {
-            match crate::stt::duration(&path).await {
-                Some(d) if d > MAX_AUDIO_SECONDS => Err(format!("the recording is longer than {} minutes", (MAX_AUDIO_SECONDS / 60.0) as i64)),
-                _ => crate::stt::transcribe(&b, &path, &stt_model, None, &|_, _| {}, &|_| {}).await.map_err(|e| clean(&e.message, 240)),
-            }
-        };
-        match result {
-            Ok(text) if !text.trim().is_empty() => {
-                let Some(db) = writes::open(&cfg) else { return };
-                store(&db, wid, url, kind, size, mtime, &text, if kind == "audio" { &stt_model } else { &model_name });
-                read += 1;
-            }
-            Ok(_) => skip(&mut skipped, "the model returned no text".into()),
-            Err(why) => {
+        match read_one(&cfg, &b, &model_name, &uploads, wid, m, &mut vision).await {
+            Ok(_) => read += 1,
+            Err((why, _)) => {
                 let down = why.starts_with("[AI unavailable");
+                if why == "the loaded model cannot read pictures" {
+                    let n = "The loaded Studio model is not vision-capable (Studio reports is_vision=false), so pictures were not read. Load a vision model (and do not start it with vision disabled), then read again.".to_string();
+                    if !notes.contains(&n) { notes.push(n); }
+                }
                 skip(&mut skipped, why.clone());
                 if down {
                     notes.push(format!("Stopped: {why}"));

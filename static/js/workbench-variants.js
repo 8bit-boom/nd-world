@@ -40,6 +40,23 @@
 
   const letter = (i) => String.fromCharCode(65 + i);
 
+  // A tab's words: "B · Sneaky ✓", with a ⚠ when that take failed.
+  function tabLabel(v, i, chosen) {
+    return letter(i) + " · " + ((v && v.label) || "Variant " + ((v && v.n) || (i + 1)))
+      + (chosen && chosen === (v && v.n) ? " ✓" : "")
+      + (v && v.state === "error" ? " ⚠" : "");
+  }
+
+  // The line under a panel: how long it took, what it was sampled with, and whether the AI offered it itself.
+  function metaText(v) {
+    if (!v) return "";
+    const bits = [];
+    if (v.ms) bits.push((v.ms / 1000).toFixed(v.ms < 10000 ? 1 : 0) + " s");
+    if (v.sampling) bits.push(v.sampling);
+    if (v.source === "inline") bits.push("offered by the AI");
+    return bits.join(" · ");
+  }
+
   // "Combine": the GM ticked some tabs (picks = their indexes)
   function combineText(variants, picks) {
     const list = (picks || []).filter((i) => variants[i]);
@@ -61,7 +78,7 @@
     return m.variants.map((v, i) => "Variant " + letter(i) + " — " + (v.label || "") + ":\n" + String(v.content || "").slice(0, 600)).join("\n\n");
   }
 
-  const api = { splitInline, keyNav, combineText, moreLikeText, historyText };
+  const api = { splitInline, keyNav, combineText, moreLikeText, historyText, tabLabel, metaText, letter };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   root.wbVariants = api;
 })(typeof window !== "undefined" ? window : globalThis);
