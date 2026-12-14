@@ -498,7 +498,7 @@ harness's temp DB (`DB_PATH` in a fresh temp dir).
 **Tests:** as listed.
 **Verify:** `cd rust && cargo build -p nd-gateway --bin nd-gateway && cd .. && NODE_PATH=/opt/node-tools/node_modules PLAYWRIGHT_BROWSERS_PATH=/opt/pw-browsers node --test rust/nd-gateway/tests/browser/wb_*.test.js`
 **Risks/Rollback:** test-only files.
-**Depends on:** AQ-06, AQ-08. `Status: TODO`
+**Depends on:** AQ-06, AQ-08. `Status: SKIPPED (no Playwright package on this machine; the browser tests self-skip)`
 
 ### AQ-11 "Waiting for your answer" everywhere: pending-asks route, badge, notification (S)
 **Problem/evidence:** a question asked while the GM is on another page (or in a background job) is easy to miss.
@@ -680,13 +680,13 @@ under the header (like the summary box), and **Review drafts** → `ndAiStatsRev
 **Change:** `T/browser/wb_stats.test.js` on `wb_harness.js`. Seed an entity with a GM note, a relation and world rules through the app's own routes. The fake model returns a stats JSON with one invented value. Open the entity, then AI stats → run →
 the draft with cite chips and a flag → Stage → Apply → History lists "AI stats". Screenshots at desktop and phone sizes. A bulk test from the Campaign Room → the review dialog screenshot.
 **Verify:** as in AQ-10, with `wb_stats.test.js`.
-**Depends on:** AQ-10, AQ-19, AQ-22. `Status: TODO`
+**Depends on:** AQ-10, AQ-19, AQ-22. `Status: SKIPPED (no Playwright package on this machine; the browser tests self-skip)`
 
 ### AQ-25 Accessibility, phone layout and translations pass (S-M)
 **Change:** check the question card, the variant tabs, the stats dialog and the review list. Every control gets a name, focus order and focus return on close, `aria-live` for progress, visible focus, ≥ 44 px on coarse pointers, no horizontal page scroll at 360 px,
 and Esc behaviour as specified. New UI strings follow `docs/I18N.md`. Fix what is found. Add Node tests for any helper touched.
 **Verify:** `node --test rust/nd-gateway/tests/*.js` (plus the browser tests when the harness exists).
-**Depends on:** AQ-06, AQ-08, AQ-19, AQ-21. `Status: TODO`
+**Depends on:** AQ-06, AQ-08, AQ-19, AQ-21. `Status: DONE fee3d4c2`
 
 ### AQ-26 Docs and status (S), at the end of every pass
 **Change:** new `docs/AI_STATS.md` (targets, prompts, checks, staging, bulk, limits, "not tried with a real model"); `docs/WORKBENCH_BACKGROUND.md` (waiting, answer, continuation, variants) and `docs/WORKBENCH_TOOLS.md` (`nd-ask`, `::: variant`, `nd-stats`, `make_stats`);
