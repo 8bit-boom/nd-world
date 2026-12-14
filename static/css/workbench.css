@@ -172,3 +172,28 @@ a.wb-cite[href]:hover{background:var(--bg3)}
 .wb-ask-actions{position:sticky;bottom:0;padding:.4rem 0;background:var(--bg2)}
 .wb-ask-actions button{flex:1;min-height:44px}
 }
+
+/* The takes of one answer (workbench-variants.js): tabs, one panel, and what to do with them. */
+.wb-variants{margin:.5rem 0;border:1px solid var(--border);border-radius:8px;background:var(--bg2);max-width:100%}
+.wb-vtabs{display:flex;gap:.25rem;padding:.35rem .4rem;border-bottom:1px solid var(--border);overflow-x:auto;scrollbar-width:thin}
+.wb-vtab{flex:none;background:none;border:1px solid var(--border);color:var(--text-dim);border-radius:5px;padding:.25rem .6rem;font:inherit;font-size:.78rem;cursor:pointer;white-space:nowrap}
+.wb-vtab[aria-selected="true"]{border-color:var(--neon);color:var(--neon);background:var(--bg3)}
+.wb-vpanel{padding:.5rem .7rem;min-width:0;overflow-wrap:anywhere}
+.wb-vpicks{display:flex;gap:.6rem;padding:0 .7rem .3rem;font-size:.75rem;color:var(--text-dim)}
+.wb-vpicks input{width:auto;margin:0}
+.wb-vactions{padding:.2rem .7rem .5rem}
+.wb-variants-pick{display:inline-flex;align-items:center;gap:.3rem;font-size:.76rem;color:var(--text-dim)}
+.wb-variants-pick select{width:auto;padding:.1rem .3rem;font:inherit;font-size:.76rem}
+@media (max-width:640px){
+.wb-vtab{min-height:44px;flex:1 0 auto}
+.wb-vactions button{min-height:44px}
+}
+
+/* Questions waiting for the GM, wherever they were asked from (GET /api/ai/asks). */
+.wb-ask-strip{display:flex;flex-wrap:wrap;align-items:center;gap:.35rem;margin:.4rem 0;padding:.4rem .6rem;border:1px solid var(--neon);border-radius:8px;background:var(--bg2);font-size:.8rem;color:var(--text-dim)}
+.wb-ask-jump{background:none;border:1px solid var(--border);color:var(--neon);border-radius:5px;padding:.2rem .5rem;font:inherit;font-size:.76rem;cursor:pointer;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.wb-ask-jump:hover{border-color:var(--neon)}
+.wb-ask-badge{margin-left:.35rem;font-size:.7rem;color:var(--neon)}
+@media (max-width:640px){
+.wb-ask-jump{min-height:44px;white-space:normal}
+}

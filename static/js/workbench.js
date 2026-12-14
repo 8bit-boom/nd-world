@@ -21,7 +21,8 @@ async function wbLoadProjects(selectId) {
   });
   _wbEl('wb-empty').style.display = _wbProjects.length ? 'none' : '';
   _wbEl('wb-work').style.display = _wbProjects.length ? '' : 'none';
-  if (!_wbProjects.length) return;
+  if (!_wbProjects.length) { _wbEl("wb-ask-strip").style.display = "none"; return; }
+  wbLoadAsks();
   let want = selectId || Number(new URLSearchParams(location.search).get('project')) || 0;
   if (!want) { try { want = Number(localStorage.getItem('wb-project')) || 0; } catch (_) {} }
   const p = _wbProjects.find((x) => x.id === want) || _wbProjects[0];
@@ -66,9 +67,51 @@ function wbSelect(id) {
   loadProjectMedia(id);
   loadProjectSchedule(id);
   loadProjectReports(id);
-  if (typeof wbChatLoad === 'function') wbChatLoad(id);
+  if (typeof wbChatLoad === 'function') wbChatLoad(id, Number(new URLSearchParams(location.search).get('chat')) || 0);
   const hash = (location.hash || '').replace('#', '');
   showProjectWorkbenchPanel(document.querySelector('[data-wb-section="' + hash + '"]') ? hash : 'chat');
+}
+
+// ── questions waiting for the GM ────────────────────────────────────────────────────────────────────────────────
+// An agent job or a stats run can ask while the GM is on another page; the list makes it visible here.
+let _wbAsks = [];
+async function wbLoadAsks() {
+  const strip = _wbEl('wb-ask-strip');
+  if (!strip) return;
+  let list = [];
+  try {
+    const r = await fetch('/api/ai/asks', { credentials: 'same-origin' });
+    list = (await r.json()).asks || [];
+  } catch (_) { return; }
+  _wbAsks = list;
+  strip.replaceChildren();
+  const head = document.createElement('span');
+  head.textContent = '⏳ Waiting for your answer: ';
+  strip.appendChild(head);
+  list.slice(0, 6).forEach((a) => {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.className = 'wb-ask-jump';
+    b.textContent = (a.count > 1 ? a.first_question + ' (+' + (a.count - 1) + ')' : a.first_question) || 'A question';
+    b.title = a.origin === 'job' ? 'An agent job is waiting' : a.origin === 'turn' ? 'A chat answer is waiting' : 'A stats draft is waiting';
+    b.onclick = () => { location.href = a.url; };
+    strip.appendChild(b);
+  });
+  strip.style.display = list.length ? 'flex' : 'none';
+  document.querySelectorAll('#wb-project-list .wb-proj').forEach((btn, i) => {
+    const p = _wbProjects[i];
+    const n = list.filter((a) => a.project_id === (p && p.id)).length;
+    let badge = btn.querySelector('.wb-ask-badge');
+    if (!n && badge) badge.remove();
+    if (n) {
+      if (!badge) { badge = document.createElement('span'); badge.className = 'wb-ask-badge'; btn.appendChild(badge); }
+      badge.textContent = '⏳' + n;
+    }
+  });
+}
+if (typeof document !== 'undefined') {
+  document.addEventListener('DOMContentLoaded', () => { wbLoadAsks(); setInterval(wbLoadAsks, 60000); });
+  window.addEventListener('wb-asks-changed', wbLoadAsks);
 }
 
 // what a new project can start as: its role, goal and style are filled in (all of it can be changed in the Project tab)
