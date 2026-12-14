@@ -18,8 +18,19 @@ const { spawn } = require('node:child_process');
 const REPO = path.resolve(__dirname, '../../../..');
 const GM = { email: 'gm@e2e.local', password: 'gm-e2e-12345' };
 
+// Playwright is not a dependency of the repository: it is found where a machine usually keeps it. The plain `require('playwright')`
+// only looks upwards from this file (and in NODE_PATH), which is empty on a machine that installed Playwright globally, so the
+// other places are tried too: every NODE_PATH entry, the global `npm root -g`, the common global folders, and the working directory.
 function findPlaywright() {
-  for (const spec of ['playwright', '/opt/node-tools/node_modules/playwright']) {
+  const dirs = [];
+  for (const d of String(process.env.NODE_PATH || '').split(path.delimiter)) if (d) dirs.push(d);
+  dirs.push('/opt/node-tools/node_modules', '/usr/local/lib/node_modules_global', '/usr/local/lib/node_modules', '/usr/lib/node_modules', path.join(process.cwd(), 'node_modules'), path.join(REPO, 'node_modules'));
+  try {
+    const root = require('node:child_process').execFileSync('npm', ['root', '-g'], { encoding: 'utf8', timeout: 5000, stdio: ['ignore', 'pipe', 'ignore'] }).trim();
+    if (root) dirs.push(root);
+  } catch (e) { /* no npm */ }
+  const specs = ['playwright'].concat(dirs.map((d) => path.join(d, 'playwright')));
+  for (const spec of specs) {
     try { return require(spec); } catch (e) { /* next */ }
   }
   return null;
