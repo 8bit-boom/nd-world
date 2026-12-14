@@ -1,4 +1,5 @@
 //! The agent that stops and asks the GM: a waiting job, its saved state, and the answer that resumes it (plan AQ-09).
+mod common;
 use axum::body::{to_bytes, Body};
 use axum::http::{header, Request, StatusCode};
 use serde_json::{json, Value};
@@ -15,8 +16,6 @@ struct Rig {
 
 /// A gateway on a temp DB with one project (id 11) and a mock model that answers each request with the next scripted (delay in ms, reply text).
 async fn rig(name: &str, replies: Vec<(u64, String)>) -> Rig {
-    let dir = tempfile::tempdir().unwrap();
-    let repo = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let queue = Arc::new(Mutex::new(std::collections::VecDeque::from(replies)));
     let seen: Arc<Mutex<Vec<Value>>> = Arc::new(Mutex::new(vec![]));
     let (q2, s2) = (queue.clone(), seen.clone());
@@ -42,16 +41,7 @@ async fn rig(name: &str, replies: Vec<(u64, String)>) -> Rig {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let port = listener.local_addr().unwrap().port();
     tokio::spawn(async move { axum::serve(listener, mock).await.unwrap() });
-    std::env::set_var("ND_PYTHON_FREE", "1");
-    std::env::set_var("GM_EMAIL", "gm@example.test");
-    std::env::set_var("GM_PASSWORD", "isolated-test-password");
-    let cfg = nd_gateway::Config {
-        listen: "127.0.0.1:8000".into(), static_dir: repo.join("static"), templates_dir: repo.join("assets/templates"), accel_root: dir.path().to_path_buf(),
-        db_path: dir.path().join(format!("{name}.db")), accel_token: String::new(), trust_proxy: false,
-        rust_routes: ["login", "pages", "writes", "ai", "auth"].iter().map(|s| s.to_string()).collect(), secret_key: Some("k".into()),
-    };
-    nd_render::set_paths(repo.join("static"), dir.path().join("uploads"));
-    nd_gateway::startup::init_db(&cfg);
+    let common::TestApp { app, cfg, dir, gm } = common::start_with(&format!("{name}.db"), &["login", "pages", "writes", "ai", "auth"], "k").await;
     let db = rusqlite::Connection::open(&cfg.db_path).unwrap();
     db.execute("INSERT INTO ai_projects (id, world_id, name, notes, created_at, updated_at) VALUES (11, 1, 'P', '', '2026-12-02 10:00:00', '2026-12-02 10:00:00')", []).unwrap();
     // the mock model is configured on the settings row (not env vars: parallel tests would race)
@@ -60,10 +50,6 @@ async fn rig(name: &str, replies: Vec<(u64, String)>) -> Rig {
         db.execute("INSERT INTO app_settings (llm_url, llm_api_key, llm_model) VALUES (?1, 'k', 'test-model')", [&url]).unwrap();
     }
     drop(db);
-    let app = nd_gateway::router(Arc::new(cfg.clone()));
-    let login = Request::builder().method("POST").uri("/api/login").header(header::CONTENT_TYPE, "application/json")
-        .body(Body::from(r#"{"email":"gm@example.test","password":"isolated-test-password"}"#)).unwrap();
-    let gm = app.clone().oneshot(login).await.unwrap().headers().get(header::SET_COOKIE).unwrap().to_str().unwrap().split(';').next().unwrap().to_string();
     Rig { app, gm, cfg, _dir: dir, seen }
 }
 

@@ -1,24 +1,13 @@
 //! Studio operations (GGUF export, audio, chat-model load) are listed on the Background Jobs page's feed for the GM, for 24 hours.
+mod common;
 use axum::body::{to_bytes, Body};
 use axum::http::{header, Request, StatusCode};
 use serde_json::{json, Value};
-use std::sync::Arc;
 use tower::ServiceExt;
 
 #[tokio::test]
 async fn studio_operations_are_listed_in_live_jobs() {
-    let dir = tempfile::tempdir().unwrap();
-    let repo = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-    std::env::set_var("ND_PYTHON_FREE", "1");
-    std::env::set_var("GM_EMAIL", "gm@example.test");
-    std::env::set_var("GM_PASSWORD", "isolated-test-password");
-    let cfg = nd_gateway::Config {
-        listen: "127.0.0.1:8000".into(), static_dir: repo.join("static"), templates_dir: repo.join("assets/templates"), accel_root: dir.path().to_path_buf(),
-        db_path: dir.path().join("ops.db"), accel_token: String::new(), trust_proxy: false,
-        rust_routes: ["login", "pages", "writes", "ai", "auth"].iter().map(|s| s.to_string()).collect(), secret_key: Some("k".into()),
-    };
-    nd_render::set_paths(repo.join("static"), dir.path().join("uploads"));
-    nd_gateway::startup::init_db(&cfg);
+    let common::TestApp { app, cfg, dir: _dir, gm } = common::start_with("ops.db", &["login", "pages", "writes", "ai", "auth"], "k").await;
     let db = rusqlite::Connection::open(&cfg.db_path).unwrap();
     db.execute("CREATE TABLE IF NOT EXISTS studio_ops (id TEXT PRIMARY KEY, kind TEXT NOT NULL DEFAULT 'export', state TEXT NOT NULL, json TEXT NOT NULL, updated_at INTEGER NOT NULL)", []).unwrap();
     let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs() as i64;
@@ -29,10 +18,6 @@ async fn studio_operations_are_listed_in_live_jobs() {
     put(json!({"id": "nda-run", "kind": "audio", "state": "running", "workflow": "music", "message": "Studio is making the audio", "started_at": now - 30}), now);
     put(json!({"id": "ndc-old", "kind": "chat_load", "state": "failed", "model": "unsloth/x", "message": "old", "started_at": now - 3 * 86400}), now - 3 * 86400);
     drop(db);
-    let app = nd_gateway::router(Arc::new(cfg.clone()));
-    let login = Request::builder().method("POST").uri("/api/login").header(header::CONTENT_TYPE, "application/json")
-        .body(Body::from(r#"{"email":"gm@example.test","password":"isolated-test-password"}"#)).unwrap();
-    let gm = app.clone().oneshot(login).await.unwrap().headers().get(header::SET_COOKIE).unwrap().to_str().unwrap().split(';').next().unwrap().to_string();
 
     let studio_rows = |resp: axum::response::Response| async move {
         if resp.status() != StatusCode::OK { return vec![]; }
