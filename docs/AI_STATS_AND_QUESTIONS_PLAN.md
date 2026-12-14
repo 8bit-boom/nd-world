@@ -435,7 +435,7 @@ open last variant, `:::` inside a code fence ignored, keyNav wraps, combine/more
 **Tests:** the pure parts are covered by AQ-05. `T/workbench_ask.rs` add `the_settings_page_controls_exist` (GET `/workbench` as GM contains `id="wb-ask-first"` and the settings control ids).
 **Verify:** `node --test rust/nd-gateway/tests/*.js && cd rust && cargo test -p nd-gateway --test workbench_ask the_settings_page`
 **Risks/Rollback:** UI only. Revert the files.
-**Depends on:** AQ-04, AQ-05. `Status: TODO`
+**Depends on:** AQ-04, AQ-05. `Status: DONE 77cdcff3`
 
 ### AQ-07 Sequential variants in a turn: generate, choose, regenerate one (L)
 **Problem/evidence:** D4. A turn makes exactly one answer today (`TURN:560-610`).
