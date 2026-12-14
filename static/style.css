@@ -3110,7 +3110,14 @@ body.home-night-on .home-edit-link { display: none; }
 #mp-body .mp-warn { color: #e8a33d; margin: .2rem 0; }
 
 /* The entity page's "🎲 AI stats" dialog (static/js/entity-ai-stats.js). */
-.nd-stats{width:min(760px,94vw);max-height:88vh;overflow:auto;border:1px solid var(--border);border-radius:10px;background:var(--bg2);color:var(--text)}
+.nd-stats{width:min(760px,94vw);max-height:88vh;overflow:auto;margin:auto;padding:.9rem 1rem;border:1px solid var(--border);border-radius:10px;background:var(--bg2);color:var(--text)}   /* the global reset zeroes a dialog's centring margin and padding */
+.nd-stats::backdrop{background:rgba(0,0,0,.6)}
+.nd-stats input:not([type="checkbox"]):not([type="radio"]),.nd-stats select,.nd-stats textarea{width:100%;background:var(--bg);color:var(--text);border:1px solid var(--border);border-radius:4px;padding:.35rem .45rem;font:inherit;font-size:.85rem}
+.nd-stats input:focus-visible,.nd-stats select:focus-visible,.nd-stats textarea:focus-visible,.nd-stats button:focus-visible{outline:2px solid var(--neon);outline-offset:1px}
+.nd-stats-head button{background:none;border:1px solid var(--border);color:var(--text-dim);border-radius:4px;min-width:36px;min-height:36px;cursor:pointer}
+.nd-stats-actions button:not(.btn-save),.nd-stats-diff summary{cursor:pointer}
+.nd-stats-actions button:not(.btn-save){background:none;border:1px solid var(--border);color:var(--text);border-radius:4px;padding:.3rem .7rem;font:inherit;font-size:.82rem}
+.nd-stats-table td:first-child{white-space:nowrap}
 .nd-stats-head{display:flex;align-items:center;justify-content:space-between;gap:.6rem;border-bottom:1px solid var(--border);padding-bottom:.4rem;margin-bottom:.5rem}
 .nd-stats-head h3{margin:0;font-size:1rem}
 .nd-stats-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:.5rem;margin:.4rem 0}
@@ -3134,7 +3141,7 @@ body.home-night-on .home-edit-link { display: none; }
 .nd-stats-diff pre{white-space:pre-wrap;overflow-wrap:anywhere;font-size:.76rem;max-height:220px;overflow:auto}
 .nd-stats-ask{margin-top:.6rem}
 @media (max-width:720px){
-.nd-stats{width:100vw;max-height:100vh;height:100vh;border-radius:0}
+.nd-stats{width:100vw;max-width:100vw;max-height:100vh;height:100vh;border-radius:0;padding:.7rem .75rem}
 .nd-stats-grid{grid-template-columns:1fr 1fr}
 .nd-stats-actions .btn-save,.nd-stats-actions button{min-height:44px}
 .nd-stats-tab{min-height:44px}

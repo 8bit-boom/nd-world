@@ -404,7 +404,8 @@ fn drafts_view(db: &Connection, wid: i64, entity_id: i64, blob: &str) -> Value {
         if let Some(b) = d.get("built").cloned() {
             let after = b.get("body").and_then(Value::as_str).unwrap_or("").to_string();
             if after != now {
-                d["diff"] = json!({"body": crate::entity_history::compact_diff(&crate::entity_history::diff_lines(&now, &after), 2)});
+                let (lines, added, removed, cut) = crate::entity_history::compact_diff(&crate::entity_history::diff_lines(&now, &after), 2);
+                d["diff"] = json!({"body": lines, "added": added, "removed": removed, "cut": cut});
             }
         }
         d

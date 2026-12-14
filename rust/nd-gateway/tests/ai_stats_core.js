@@ -82,3 +82,13 @@ test('the bulk payload keeps its limits and only sends what was filled in', () =
   assert.equal(q.only_missing, false);
   assert.match(q.client_key, /^b/);
 });
+
+test('the draft diff from the server reads as plain text with a changed-line count', () => {
+  const d = { body: [{ t: 'eq', x: 'It waits.', a: 1, b: 1 }, { t: 'del', x: '* **Health**: 18', a: 2 }, { t: 'add', x: '* **Health**: 24', b: 2 }, { t: 'add', x: 'Holds the door.', b: 3 }, { t: 'gap', n: 1 }], added: 31, removed: 16, cut: false };
+  const r = C.diffText(d);
+  assert.equal(r.changed, 3);
+  assert.equal(r.text, '  It waits.\n\u2212 * **Health**: 18\n+ * **Health**: 24\n+ Holds the door.\n\u2026 1 unchanged line \u2026');
+  assert.deepEqual(C.diffText(undefined), { changed: 0, text: '' });
+  assert.deepEqual(C.diffText({ body: [] }), { changed: 0, text: '' });
+  assert.match(C.diffText({ body: [{ t: 'add', x: 'a' }], cut: true }).text, /the rest is cut/);
+});

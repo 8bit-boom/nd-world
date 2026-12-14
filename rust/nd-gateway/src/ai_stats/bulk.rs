@@ -216,6 +216,16 @@ pub fn view(db: &Connection, wid: i64, bid: Option<i64>) -> Option<Value> {
         .into_iter()
         .map(|(eid, status, cid, rid, note)| {
             let name: String = db.query_row("SELECT name FROM entities WHERE id=?1", params![eid], |r| r.get(0)).unwrap_or_else(|_| format!("entity {eid}"));
+            // a staged draft that was since applied or discarded (in the Workbench or in this list) says so, instead of offering to apply it again
+            let status = if status == "staged" {
+                match db.query_row("SELECT status FROM ai_project_changes WHERE id=?1", params![cid], |r| r.get::<_, String>(0)).ok().as_deref() {
+                    Some("applied") => "applied".to_string(),
+                    Some("discarded") => "discarded".to_string(),
+                    _ => status,
+                }
+            } else {
+                status
+            };
             json!({"entity_id": eid, "name": name, "status": status, "change_id": cid, "run_id": rid, "note": note, "url": format!("/entity/{eid}#ai-stats={rid}")})
         })
         .collect();

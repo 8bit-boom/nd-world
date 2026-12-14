@@ -1119,5 +1119,5 @@ ndAiAssist('entn', {
 <script src="/static/js/text-format-toolbar.js?v={{ asset_v('js/text-format-toolbar.js') }}"></script>
 <script src="/static/js/entity-translate.js?v={{ asset_v('js/entity-translate.js') }}"></script>
 {% if request.state.user and request.state.user.is_gm and not view_as_player %}<script src="/static/js/entity-history.js?v={{ asset_v('js/entity-history.js') }}" defer></script>{% endif %}
-{% if request.state.user and request.state.user.is_gm and not view_as_player %}<script src="/static/js/workbench-ask.js?v={{ asset_v('js/workbench-ask.js') }}"></script><script src="/static/js/ai-stats-core.js?v={{ asset_v('js/ai-stats-core.js') }}"></script><script src="/static/js/entity-ai-stats.js?v={{ asset_v('js/entity-ai-stats.js') }}"></script>{% endif %}
+{% if request.state.user and request.state.user.is_gm and not view_as_player %}<link rel="stylesheet" href="/static/css/workbench.css?v={{ asset_v('css/workbench.css') }}"><script src="/static/js/workbench-ask.js?v={{ asset_v('js/workbench-ask.js') }}"></script><script src="/static/js/ai-stats-core.js?v={{ asset_v('js/ai-stats-core.js') }}"></script><script src="/static/js/entity-ai-stats.js?v={{ asset_v('js/entity-ai-stats.js') }}"></script>{% endif %}
 {% endblock %}

@@ -17,3 +17,16 @@ test('the one-column phone layout uses minmax(0,1fr) so a long project strip can
 test('the text boxes on a question card follow the theme instead of the browser white', () => {
   assert.match(css, /\.wb-ask input\[type="text"\]\{[^}]*background:var\(--bg\)[^}]*color:var\(--text\)/);
 });
+
+test('the AI stats dialogs keep their centring margin and padding (the global reset zeroes both) and style their own text boxes', () => {
+  const main = fs.readFileSync(path.join(__dirname, '../../../static/style.css'), 'utf8');
+  assert.match(main, /\.nd-stats\{[^}]*margin:auto;padding:/);
+  assert.match(main, /\.nd-stats input:not\(\[type="checkbox"\]\)[^{]*\{[^}]*background:var\(--bg\)/);
+});
+
+test('the pages that open the stats dialog also load the stylesheet of the question card inside it', () => {
+  for (const f of ['assets/templates/entities/detail.html', 'assets/templates/campaign_room.html']) {
+    const html = fs.readFileSync(path.join(__dirname, '../../..', f), 'utf8');
+    assert.match(html, /\/static\/css\/workbench\.css/, f);
+  }
+});

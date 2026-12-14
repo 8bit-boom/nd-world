@@ -169,3 +169,34 @@ async fn a_campaign_room_pin_is_a_source_and_a_player_is_refused() {
         assert_eq!(st.as_u16(), 401, "{method} {path} signed out");
     }
 }
+
+#[tokio::test]
+async fn the_newest_run_before_any_run_is_an_empty_answer_and_a_missing_id_is_404() {
+    let (t, _s) = world("bulk_none", 1, vec![]).await;
+    let (st, v) = send(&t, "GET", "/api/ai-stats/bulk", &t.gm, None).await;
+    assert_eq!(st, 200, "{v}");
+    assert_eq!(v["none"], true, "{v}");
+    assert!(v["id"].is_null());
+    let (st, _) = send(&t, "GET", "/api/ai-stats/bulk/999", &t.gm, None).await;
+    assert_eq!(st, 404, "a run that does not exist is still not found");
+}
+
+#[tokio::test]
+async fn an_applied_or_discarded_draft_is_listed_as_such_not_as_staged_again() {
+    let (t, _s) = world("bulk_applied", 3, vec![]).await;
+    let (_, v) = send(&t, "POST", "/api/ai-stats/bulk", &t.gm, Some(json!({"kinds": ["creature"], "limit": 10}))).await;
+    let bid = v["bulk_id"].as_i64().unwrap();
+    let done = bulk(&t, bid).await;
+    let pid = done["project_id"].as_i64().unwrap();
+    let items = done["items"].as_array().cloned().unwrap();
+    let (c0, c1) = (items[0]["change_id"].as_i64().unwrap(), items[1]["change_id"].as_i64().unwrap());
+    let (st, v) = send(&t, "POST", &format!("/api/ai/projects/{pid}/changes/{c0}/apply"), &t.gm, Some(json!({}))).await;
+    assert_eq!(st, 200, "{v}");
+    let (st, v) = send(&t, "POST", &format!("/api/ai/projects/{pid}/changes/{c1}/discard"), &t.gm, Some(json!({}))).await;
+    assert_eq!(st, 200, "{v}");
+    let (_, now) = send(&t, "GET", &format!("/api/ai-stats/bulk/{bid}"), &t.gm, None).await;
+    let status: Vec<&str> = now["items"].as_array().unwrap().iter().map(|i| i["status"].as_str().unwrap()).collect();
+    assert_eq!(status, vec!["applied", "discarded", "staged"], "{now}");
+    // the counters of the run itself are about drafting, and stay as they were
+    assert_eq!(now["staged"], 3);
+}

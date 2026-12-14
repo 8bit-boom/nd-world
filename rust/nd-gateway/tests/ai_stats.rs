@@ -189,6 +189,11 @@ async fn a_run_sends_the_entity_its_note_the_rules_and_an_example() {
     assert!(draft["built"]["body"].as_str().unwrap_or("").contains("Holds the door"), "tactics go into the body");
     assert!(draft["built"]["body"].as_str().unwrap_or("").contains("It waits under the pier"), "and the prose survives");
     assert!(draft["flags"].as_array().unwrap().iter().any(|f| f["code"] == "invented_without_reason"), "{:?}", draft["flags"]);
+    // the dialog's "text it would write": a list of line objects, not a bare tuple (the page reads {t, x} lines)
+    let lines = draft["diff"]["body"].as_array().unwrap_or_else(|| panic!("diff.body is a list of lines: {}", draft["diff"]));
+    assert!(lines.iter().any(|l| l["t"] == "add" && l["x"].as_str().unwrap_or("").contains("Holds the door")), "{lines:?}");
+    assert!(lines.iter().any(|l| l["t"] == "del"), "the old stats line is shown as removed: {lines:?}");
+    assert!(draft["diff"]["added"].as_u64().unwrap_or(0) > 0 && draft["diff"]["cut"] == false, "{}", draft["diff"]);
     // and the entity itself was not touched
     let db = rusqlite::Connection::open(&t.cfg.db_path).unwrap();
     let (body_now, cf): (String, String) = db.query_row("SELECT body, custom_fields_json FROM entities WHERE id=601", [], |r| Ok((r.get(0)?, r.get(1)?))).unwrap();

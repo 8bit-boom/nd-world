@@ -124,8 +124,8 @@
         "</td><td>" + (cite ? '<a class="nd-stats-cite" href="' + esc(cite.url || "#") + '" title="' + esc(cite.excerpt || "") + '">' + esc(r.cite) + " " + esc(cite.title) + "</a>" : (r.cite ? esc(r.cite) : "—")) + "</td></tr>";
     }).join("");
     var flags = (d.flags || []).map(function (f) { return "<li>" + esc(core.flagText(f)) + "</li>"; }).join("");
-    var diff = d.diff && d.diff.body && d.diff.body.filter ? d.diff.body.filter(function (l) { return l && (l[0] === "+" || l[0] === "-"); }) : [];
-    var diffHtml = diff.length ? '<details class="nd-stats-diff" open><summary>Text it would write (' + diff.length + " line" + (diff.length === 1 ? "" : "s") + ')</summary><pre>' + d.diff.body.map(function (l) { return esc(Array.isArray(l) ? l.join("") : l); }).join("\n") + "</pre></details>" : "";
+    var dt = core.diffText(d.diff);
+    var diffHtml = dt.changed ? '<details class="nd-stats-diff" open><summary>Text it would write (' + dt.changed + " line" + (dt.changed === 1 ? "" : "s") + ')</summary><pre>' + esc(dt.text) + "</pre></details>" : "";
     var sections = (d.built && d.built.section_md || "").match(/^### (.+)$/gm) || [];
     return '<table class="nd-stats-table"><thead><tr><th>Field</th><th>Value</th><th>From</th></tr></thead><tbody>' + rows + "</tbody></table>" +
       (sections.length ? '<p class="nd-stats-sub">Also writes: ' + sections.map(function (s) { return esc(s.replace(/^### /, "")); }).join(", ") + "</p>" : "") +
@@ -134,7 +134,7 @@
       diffHtml +
       '<div class="nd-stats-actions">' +
       (d.staged_change_id || state.view.staged_change_id
-        ? "<span class=\"nd-stats-note\">Staged as change #" + esc(String(d.staged_change_id || state.view.staged_change_id)) + ' <button type="button" class="btn-save" id="nd-stats-open">Open in Workbench</button></span>'
+        ? "<span class=\"nd-stats-note\" role=\"status\">Staged as change #" + esc(String(d.staged_change_id || state.view.staged_change_id)) + " — nothing is written until you apply it in Drafts &amp; Changes. " + '<button type="button" class="btn-save" id="nd-stats-open">Open in Workbench</button></span>'
         : '<button type="button" class="btn-save" id="nd-stats-stage">Stage this draft</button>') +
       '<button type="button" id="nd-stats-regen">Regenerate this build</button>' +
       "</div>";
@@ -242,7 +242,7 @@
 // the ticked ones. Applying is sequential, so a conflict on one row is reported on that row only.
 (function (root) {
   var $ = function (id) { return document.getElementById(id); };
-  var state = { bulk: 0, project: 0, view: null, poll: null };
+  var state = { bulk: 0, project: 0, view: null, poll: null, msgs: {} };
   var esc = function (s) { return root.ndAiStatsCore.esc(s); };
   var attr = function (s) { return root.ndAiStatsCore.escAttr(s); };
 
@@ -274,7 +274,7 @@
     if (!items.length) return '<p class="nd-stats-sub">Nothing has been drafted yet.</p>';
     var counts = root.ndAiStatsCore.counts(items);
     var head = '<p class="nd-stats-sub">' + items.length + " entit" + (items.length === 1 ? "y" : "ies") + ": " +
-      ["staged", "needs_answer", "queued", "running", "error", "skipped"].filter(function (k) { return counts[k]; })
+      ["staged", "applied", "discarded", "needs_answer", "queued", "running", "error", "skipped"].filter(function (k) { return counts[k]; })
         .map(function (k) { return counts[k] + " " + k.replace("_", " "); }).join(" · ") + "</p>";
     var body = items.map(function (it, i) {
       var tick = it.status === "staged" && it.change_id
@@ -306,7 +306,17 @@
     var tail = v.status === "interrupted" || v.status === "cancelled"
       ? '<div class="nd-stats-actions"><button type="button" class="btn-save" id="nd-bulk-continue">Continue</button></div>' : "";
     body.innerHTML = head + rows(v) + tail;
+    // what was said about a row (applied, conflict, ...) is put back: the list is drawn again after every apply
+    Object.keys(state.msgs).forEach(function (i) {
+      var row = body.querySelector('.nd-bulk-row[data-i="' + i + '"]');
+      if (row) { say(row, state.msgs[i].text, state.msgs[i].bad); if (state.msgs[i].done) row.classList.add("done"); }
+    });
     wire();
+  }
+
+  function remember(row, text, bad, done) {
+    if (row && row.dataset) state.msgs[row.dataset.i] = { text: text, bad: !!bad, done: !!done };
+    say(row, text, bad);
   }
 
   function picked() {
@@ -329,9 +339,9 @@
     for (var i = 0; i < list.length; i++) {
       say(list[i].row, "Applying…");
       var r = await json("POST", "/api/ai/projects/" + state.project + "/changes/" + list[i].cid + "/apply", {});
-      if (r.ok) { say(list[i].row, "Applied — undo it in Drafts & Changes or in the entry's history."); list[i].row.classList.add("done"); }
-      else if (r.status === 409) { say(list[i].row, "That entry changed since: read it again.", true); }
-      else { say(list[i].row, (r.data && r.data.detail) || "Could not apply.", true); }
+      if (r.ok) { list[i].row.classList.add("done"); remember(list[i].row, "Applied — undo it in Drafts & Changes or in the entry's history.", false, true); }
+      else if (r.status === 409) { remember(list[i].row, "That entry changed since: read it again.", true); }
+      else { remember(list[i].row, (r.data && r.data.detail) || "Could not apply.", true); }
     }
     refresh();
   }
@@ -341,7 +351,7 @@
     if (!list.length) { note("Tick the drafts to discard."); return; }
     for (var i = 0; i < list.length; i++) {
       var r = await json("POST", "/api/ai/projects/" + state.project + "/changes/" + list[i].cid + "/discard", {});
-      say(list[i].row, r.ok ? "Discarded." : ((r.data && r.data.detail) || "Could not discard."), !r.ok);
+      remember(list[i].row, r.ok ? "Discarded." : ((r.data && r.data.detail) || "Could not discard."), !r.ok, r.ok);
     }
     refresh();
   }
@@ -390,6 +400,7 @@
   async function open(bulkId) {
     build();
     state.bulk = bulkId || 0;
+    state.msgs = {};
     var r = await json("GET", "/api/ai-stats/bulk/" + (bulkId || ""));
     if (!r.ok) return;
     state.view = r.data;

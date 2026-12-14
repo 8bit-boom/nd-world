@@ -104,7 +104,23 @@
     return out;
   }
 
-  var api = { optionsPayload, draftRows, citeFor, flagText, pollDelay, groupItems, counts, summaryText, esc, escAttr, bulkPayload };
+  // The body diff of a draft (server: {body: [{t: add|del|eq|gap, x, a, b, n}], added, removed, cut}) as plain text for a <pre>:
+  // "+ new line", "− old line", two spaces for context, "… N unchanged lines …" for a gap. changed = how many lines it adds or removes.
+  function diffText(diff) {
+    var lines = diff && Array.isArray(diff.body) ? diff.body : [];
+    var changed = 0;
+    var text = lines.map(function (l) {
+      if (!l) return "";
+      if (l.t === "gap") return "… " + (l.n | 0) + " unchanged line" + (l.n === 1 ? "" : "s") + " …";
+      if (l.t === "add") { changed += 1; return "+ " + (l.x == null ? "" : l.x); }
+      if (l.t === "del") { changed += 1; return "− " + (l.x == null ? "" : l.x); }
+      return "  " + (l.x == null ? "" : l.x);
+    }).join("\n");
+    if (diff && diff.cut) text += "\n… the rest is cut (very long) …";
+    return { changed: changed, text: text };
+  }
+
+  var api = { diffText, optionsPayload, draftRows, citeFor, flagText, pollDelay, groupItems, counts, summaryText, esc, escAttr, bulkPayload };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   root.ndAiStatsCore = api;
 })(typeof window !== "undefined" ? window : globalThis);

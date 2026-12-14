@@ -139,6 +139,8 @@ fn blocking(cfg: &Config, route: Route, method: &Method, uri: &Uri, headers: &He
         }
         Route::BulkGet(bid) => match bulk::view(&db, wid, bid) {
             Some(v) => body_of(StatusCode::OK, &v),
+            // "the newest run" before any run was made is an answer, not an error (the dialog asks it every time it opens, and a 404 shows as a console error)
+            None if bid.is_none() => body_of(StatusCode::OK, &json!({"ok": true, "none": true})),
             None => detail(StatusCode::NOT_FOUND, "No bulk run in this world"),
         },
         Route::BulkCancel(bid) => body_of(StatusCode::OK, &json!({"ok": bulk::cancel(&db, wid, bid)})),
