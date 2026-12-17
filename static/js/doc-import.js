@@ -316,8 +316,8 @@
     if (!r.ok) { body().innerHTML = '<p class="nd-stats-err">' + esc((r.data && r.data.detail) || "The import is not available.") + "</p>"; return; }
     S.opts = r.data;
     var a = r.data.active_job, banner = "";
-    if (a && a.status !== "applied") {
-      banner = '<p class="nd-di-banner">You have an import in progress or waiting for review. <button type="button" id="nd-di-open-last" data-id="' + attr(a.id) + '">Open it</button></p>';
+    if (a) {
+      banner = '<p class="nd-di-banner">' + (a.status === "applied" ? "Your last import is written; you can still undo it. " : "You have an import in progress or waiting for review. ") + '<button type="button" id="nd-di-open-last" data-id="' + attr(a.id) + '">Open it</button></p>';
     }
     setup(banner);
     if (a && a.status === "running") { follow(a.id); }
