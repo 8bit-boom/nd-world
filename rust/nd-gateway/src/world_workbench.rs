@@ -21,7 +21,7 @@ mod agent;
 pub(crate) mod ask;
 mod docs;
 mod chart;
-mod files;
+pub(crate) mod files;
 mod pdfdoc;
 pub(crate) mod script;
 pub(crate) mod tools;

@@ -35,6 +35,12 @@ pub fn is_draft(v: &Value) -> bool {
 /// repairs trailing commas, comments, single and smart quotes, raw newlines in strings, missing commas, bare keys; an object that is cut off is closed
 /// at its last complete part and marked `cut`. A draft-shaped object is preferred over any other.
 pub fn parse_lenient(raw: &str) -> Option<Parsed> {
+    parse_lenient_with(raw, &is_draft)
+}
+
+/// `parse_lenient` for another kind of object (the document importer's `{"entities": [...]}`): `is_shape` says which object is the one wanted, so it
+/// is preferred over any other object in the text. Everything else (reasoning strip, fences, repairs, a cut-off object closed and marked) is the same.
+pub fn parse_lenient_with(raw: &str, is_shape: &dyn Fn(&Value) -> bool) -> Option<Parsed> {
     let (t, _) = crate::ai::strip_leaked_reasoning(raw);
     let t = t.trim();
     if let Ok(v) = serde_json::from_str::<Value>(t) {
@@ -56,7 +62,7 @@ pub fn parse_lenient(raw: &str) -> Option<Parsed> {
         match parsed {
             Some((v, _)) => {
                 // a draft-shaped object beats any other, a complete one beats a cut one, then the larger wins
-                let score = (is_draft(&v), f.complete, f.consumed);
+                let score = (is_shape(&v), f.complete, f.consumed);
                 if best.as_ref().map_or(true, |b| score > b.0) {
                     best = Some((score, Parsed { value: v, cut: !f.complete, fixed: true }));
                 }
@@ -603,8 +609,12 @@ pub const MARGIN: i64 = 400;
 /// The `max_tokens` of the three tries: the first leaves room for the thinking it is run with and the JSON; the later ones are larger (the first one
 /// failed, often for lack of room) and run at the lowest effort, so most of it goes to the answer. All stay inside what the window has left.
 pub fn budgets(window: i64, prompt_tokens: i64, field_count: usize, level: &str) -> [i64; 3] {
+    budgets_for(window, prompt_tokens, json_need(field_count), level)
+}
+
+/// `budgets` for an answer of a known size (`need` tokens of JSON, as the document importer sizes it from the text it sends).
+pub fn budgets_for(window: i64, prompt_tokens: i64, need: i64, level: &str) -> [i64; 3] {
     let cap = (window - prompt_tokens - MARGIN).clamp(1_024, HARD_CAP);
-    let need = json_need(field_count);
     let b1 = (need + think_room(level)).min(cap);
     let b2 = (b1 * 3 / 2).max(need + 4_500).min(cap);
     let b3 = (b2 + 2_048).max(need + 5_000).min(cap);
@@ -612,6 +622,17 @@ pub fn budgets(window: i64, prompt_tokens: i64, field_count: usize, level: &str)
 }
 
 // ── the ladder ───────────────────────────────────────────────────────────────────────
+
+/// What makes the ladder work for another kind of answer than a stat block (the document importer): how its JSON and its plain list are read, how the
+/// result is made regular, the plain-list instruction of the last try, and how many tokens a full answer needs. `Ask::kit` None = a stats build.
+pub struct Kit<'a> {
+    pub parse_json: &'a dyn Fn(&str) -> Option<Parsed>,
+    pub parse_lines: &'a dyn Fn(&str) -> Option<Value>,
+    pub normalize: fn(Value) -> Value,
+    pub system_lines: &'a str,
+    pub lines_suffix: String,
+    pub need: i64,
+}
 
 /// What one build asks the model.
 pub struct Ask<'a> {
@@ -629,6 +650,7 @@ pub struct Ask<'a> {
     pub temperature: f64,
     /// 1 = start with the schema; 2 = start in plain mode (the "Try again" button)
     pub start_try: u8,
+    pub kit: Option<&'a Kit<'a>>,
 }
 
 /// Why a build failed, in words for the GM.
@@ -718,7 +740,11 @@ const PLAIN_NOTE: &str = "\n\nReply with only the JSON object for the schema abo
 /// starting and returns false when the run was stopped.
 pub async fn ask_build(a: &Ask<'_>, progress: &dyn Fn(u8, &str) -> bool) -> Answer {
     let level = level_for(a.backend, a.model, a.think);
-    let nb = budgets(a.window, a.prompt_tokens, a.fields.len(), level);
+    let nb = match a.kit {
+        Some(k) => budgets_for(a.window, a.prompt_tokens, k.need, level),
+        None => budgets(a.window, a.prompt_tokens, a.fields.len(), level),
+    };
+    let norm = |v: Value| -> Value { match a.kit { Some(k) => (k.normalize)(v), None => normalize_draft(v) } };
     let mut attempts: Vec<Value> = Vec::new();
     let mut fallback: Option<(Value, u8)> = None;
     let mut outs: Vec<(&'static str, ChatOut)> = Vec::new();
@@ -753,24 +779,39 @@ pub async fn ask_build(a: &Ask<'_>, progress: &dyn Fn(u8, &str) -> bool) -> Answ
             }
             _ => {
                 extra.insert("_task".into(), json!("structured"));
-                (prompt::STATS_SYSTEM_LINES, format!("{}{}", a.user, prompt::lines_format(&a.fields)), None, false)
+                match a.kit {
+                    Some(k) => (k.system_lines, format!("{}{}", a.user, k.lines_suffix), None, false),
+                    None => (prompt::STATS_SYSTEM_LINES, format!("{}{}", a.user, prompt::lines_format(&a.fields)), None, false),
+                }
             }
         };
         let out = chat_detail(a.backend, a.model, system, &[json!({"role": "user", "content": user})], think, &extra, format).await;
         // what to read: the answer text; when there is none, a model that put its answer in its reasoning
         let mut from_reasoning = false;
         let mut parsed: Option<(Value, bool)> = None;
+        let read_json = |text: &str| -> Option<(Value, bool)> {
+            match a.kit {
+                Some(k) => (k.parse_json)(text).map(|p| (p.value, p.cut)),
+                None => parse_lenient(text).filter(|p| is_draft(&p.value)).map(|p| (p.value, p.cut)),
+            }
+        };
+        let read_lines = |text: &str| -> Option<Value> {
+            match a.kit {
+                Some(k) => (k.parse_lines)(text),
+                None => parse_lines(text, &a.fields),
+            }
+        };
         let read = |text: &str| -> Option<(Value, bool)> {
             if t == 3 {
-                parse_lines(text, &a.fields).map(|v| (v, false)).or_else(|| parse_lenient(text).filter(|p| is_draft(&p.value)).map(|p| (p.value, p.cut)))
+                read_lines(text).map(|v| (v, false)).or_else(|| read_json(text))
             } else {
-                parse_lenient(text).filter(|p| is_draft(&p.value)).map(|p| (p.value, p.cut)).or_else(|| if t == 2 { parse_lines(text, &a.fields).map(|v| (v, false)) } else { None })
+                read_json(text).or_else(|| if t == 2 { read_lines(text).map(|v| (v, false)) } else { None })
             }
         };
         if out.status > 0 && out.status < 400 {
             parsed = read(&out.text);
             if parsed.is_none() && out.text.trim().is_empty() && !out.reasoning.is_empty() {
-                parsed = parse_lenient(&out.reasoning).filter(|p| is_draft(&p.value) && !p.cut).map(|p| (p.value, false));
+                parsed = read_json(&out.reasoning).filter(|(_, cut)| !*cut).map(|(v, _)| (v, false));
                 from_reasoning = parsed.is_some();
             }
         }
@@ -789,7 +830,7 @@ pub async fn ask_build(a: &Ask<'_>, progress: &dyn Fn(u8, &str) -> bool) -> Answ
         match code {
             "ok" => {
                 let (d, _) = parsed.unwrap();
-                return Answer { draft: Some(normalize_draft(d)), cut: false, via: t, mode: mode_name(t), attempts, failure: None };
+                return Answer { draft: Some(norm(d)), cut: false, via: t, mode: mode_name(t), attempts, failure: None };
             }
             "cut" => {
                 let (d, _) = parsed.unwrap();
@@ -807,7 +848,7 @@ pub async fn ask_build(a: &Ask<'_>, progress: &dyn Fn(u8, &str) -> bool) -> Answ
         }
     }
     if let Some((d, t)) = fallback {
-        return Answer { draft: Some(normalize_draft(d)), cut: true, via: t, mode: mode_name(t), attempts, failure: None };
+        return Answer { draft: Some(norm(d)), cut: true, via: t, mode: mode_name(t), attempts, failure: None };
     }
     // the most useful reason: a model that ran out of room says so even when a later try only left an empty answer
     let pick = outs.iter().find(|o| o.0 == "ran_out").or(outs.last());

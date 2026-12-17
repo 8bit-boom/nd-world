@@ -1,0 +1,606 @@
+//! The detached job (docs/DOCUMENT_IMPORT.md): read the staged files' text part by part, ask the model for entity proposals in each part, keep every part's
+//! result as it comes (so a stopped or interrupted job continues from what it has), and when all parts are in, offer the merged list for review.
+//!
+//! One running job per person and world; it survives closing the page; a restart marks it interrupted (`sweep`); Continue picks up the parts that are not
+//! done; Cancel stops it between parts. Nothing in this file writes to the world's entities — that is `apply.rs`, on the GM's click.
+
+use super::chunk::{self, Chunk, Split};
+use super::dupes;
+use super::proposal::{self, Proposal};
+use super::prompt;
+use super::text::{self, Segment};
+use crate::ai_stats::answer;
+use crate::config::Config;
+use rusqlite::{params, Connection, OptionalExtension};
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
+use std::collections::VecDeque;
+use std::time::{SystemTime, UNIX_EPOCH};
+
+pub fn now_secs() -> i64 {
+    SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs() as i64).unwrap_or(0)
+}
+
+/// How long a job's text and results are kept when nobody applies or discards them.
+pub const KEEP_SECS: i64 = 7 * 24 * 3600;
+/// How long an uploaded file waits for a job to be started with it.
+pub const STAGED_SECS: i64 = 24 * 3600;
+
+pub fn ensure_tables(db: &Connection) -> bool {
+    db.execute_batch(
+        "CREATE TABLE IF NOT EXISTS doc_import_files (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            world_id INTEGER NOT NULL,
+            user_id INTEGER NOT NULL DEFAULT 0,
+            job_id INTEGER NOT NULL DEFAULT 0,
+            name TEXT NOT NULL DEFAULT '',
+            format TEXT NOT NULL DEFAULT '',
+            size INTEGER NOT NULL DEFAULT 0,
+            pages INTEGER NOT NULL DEFAULT 0,
+            chars INTEGER NOT NULL DEFAULT 0,
+            notes_json TEXT NOT NULL DEFAULT '[]',
+            segments_json TEXT NOT NULL DEFAULT '[]',
+            keep INTEGER NOT NULL DEFAULT 0,
+            original BLOB,
+            created_at INTEGER NOT NULL DEFAULT 0);
+         CREATE INDEX IF NOT EXISTS ix_doc_import_files_job ON doc_import_files(job_id);
+         CREATE TABLE IF NOT EXISTS doc_import_jobs (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            world_id INTEGER NOT NULL,
+            created_by INTEGER NOT NULL DEFAULT 0,
+            status TEXT NOT NULL DEFAULT 'running',
+            phase TEXT NOT NULL DEFAULT '',
+            note TEXT NOT NULL DEFAULT '',
+            error TEXT NOT NULL DEFAULT '',
+            options_json TEXT NOT NULL DEFAULT '{}',
+            files_json TEXT NOT NULL DEFAULT '[]',
+            total INTEGER NOT NULL DEFAULT 0,
+            done INTEGER NOT NULL DEFAULT 0,
+            failed INTEGER NOT NULL DEFAULT 0,
+            applied_json TEXT NOT NULL DEFAULT '{}',
+            lang TEXT NOT NULL DEFAULT '',
+            created_at INTEGER NOT NULL DEFAULT 0,
+            updated_at INTEGER NOT NULL DEFAULT 0);
+         CREATE INDEX IF NOT EXISTS ix_doc_import_jobs_world ON doc_import_jobs(world_id, created_by, status);
+         CREATE TABLE IF NOT EXISTS doc_import_parts (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            job_id INTEGER NOT NULL,
+            idx INTEGER NOT NULL,
+            file_idx INTEGER NOT NULL DEFAULT 0,
+            label TEXT NOT NULL DEFAULT '',
+            status TEXT NOT NULL DEFAULT 'queued',
+            proposals_json TEXT NOT NULL DEFAULT '[]',
+            note TEXT NOT NULL DEFAULT '',
+            attempts_json TEXT NOT NULL DEFAULT '[]',
+            cut INTEGER NOT NULL DEFAULT 0,
+            left_out INTEGER NOT NULL DEFAULT 0,
+            UNIQUE(job_id, idx));",
+    )
+    .is_ok()
+}
+
+/// What the GM chose in the dialog (every field capped; unknown ones ignored).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Opts {
+    /// the kinds to extract (empty = all of the world's)
+    pub kinds: Vec<String>,
+    /// "ai", "heading" or "list"
+    pub split: String,
+    pub default_kind: String,
+    pub tags: Vec<String>,
+    pub folder: String,
+    /// "gm" (default) or "players"
+    pub visibility: String,
+    /// "" = follow the document
+    pub language: String,
+    pub instruction: String,
+    /// "update" = merge into an existing entity when the name matches; "create" = always a new one
+    pub mode: String,
+    pub keep_file: bool,
+    pub think: String,
+    pub window: i64,
+}
+
+impl Default for Opts {
+    fn default() -> Self {
+        Opts { kinds: vec![], split: "ai".into(), default_kind: "note".into(), tags: vec![], folder: String::new(), visibility: "gm".into(), language: String::new(), instruction: String::new(), mode: "update".into(), keep_file: false, think: String::new(), window: 0 }
+    }
+}
+
+/// The kinds of this world: the built-in ones and its own, (id, label, subtypes).
+pub fn world_kinds(db: &Connection, wid: i64) -> Vec<(String, String, Vec<String>)> {
+    let custom: Option<String> = db.query_row("SELECT custom_kinds_json FROM worlds WHERE id=?1", params![wid], |r| r.get(0)).optional().ok().flatten().flatten();
+    let ids = nd_perm::sections::effective_kinds(custom.as_deref()).unwrap_or_default();
+    let data = nd_render::app::data();
+    let custom_list: Vec<Value> = custom.as_deref().and_then(|c| serde_json::from_str::<Value>(c).ok()).and_then(|v| v.as_array().cloned()).unwrap_or_default();
+    ids.into_iter()
+        .map(|id| {
+            let label = match id.as_str() {
+                "character" => "Characters / NPCs".to_string(),
+                "location" => "Locations".to_string(),
+                "organization" => "Organizations".to_string(),
+                "creature" => "Creatures".to_string(),
+                "event" => "Events".to_string(),
+                "item" => "Items".to_string(),
+                "feat" => "Feats".to_string(),
+                "note" => "Notes (quests, hooks, lore)".to_string(),
+                "race" => "Races".to_string(),
+                "profession" => "Professions".to_string(),
+                other => custom_list.iter().find(|c| c["id"].as_str() == Some(other)).and_then(|c| c["label"].as_str()).unwrap_or(other).to_string(),
+            };
+            let subs: Vec<String> = data["subtypes"][id.as_str()].as_array().map(|a| a.iter().filter_map(|s| s.as_str().map(str::to_string)).collect()).unwrap_or_default();
+            (id, label, subs)
+        })
+        .collect()
+}
+
+pub fn opts_from(db: &Connection, wid: i64, input: &Value) -> Opts {
+    let take = |k: &str, n: usize| input.get(k).and_then(Value::as_str).unwrap_or("").chars().filter(|c| !c.is_control() || *c == '\n').take(n).collect::<String>().trim().to_string();
+    let world = world_kinds(db, wid);
+    let known = |k: &str| world.iter().any(|w| w.0 == k);
+    let kinds: Vec<String> = input.get("kinds").and_then(Value::as_array).map(|a| a.iter().filter_map(Value::as_str).filter(|k| known(k)).map(str::to_string).collect()).unwrap_or_default();
+    let default_kind = Some(take("default_kind", 40)).filter(|k| known(k)).unwrap_or_else(|| if known("note") { "note".into() } else { world.first().map(|w| w.0.clone()).unwrap_or_default() });
+    let tags: Vec<String> = input.get("tags").map(|t| match t {
+        Value::Array(a) => a.iter().filter_map(Value::as_str).map(str::to_string).collect::<Vec<_>>(),
+        Value::String(s) => s.split(',').map(str::to_string).collect(),
+        _ => vec![],
+    }).unwrap_or_default().into_iter().map(|t| proposal::one_line(&t, 40).to_lowercase()).filter(|t| !t.is_empty()).take(12).collect();
+    Opts {
+        kinds,
+        split: match take("split", 12).as_str() { "heading" => "heading", "list" => "list", _ => "ai" }.to_string(),
+        default_kind,
+        tags,
+        folder: take("folder", 200).replace('\\', "/").trim_matches('/').to_string(),
+        visibility: if take("visibility", 12) == "players" { "players".into() } else { "gm".into() },
+        language: take("language", 40),
+        instruction: take("instruction", 1500),
+        mode: if take("mode", 12) == "create" { "create".into() } else { "update".into() },
+        keep_file: input.get("keep_file").and_then(Value::as_bool).unwrap_or(false),
+        think: take("think", 24),
+        window: input.get("window").and_then(Value::as_i64).unwrap_or(0).clamp(0, 65_536),
+    }
+}
+
+fn row_status(db: &Connection, jid: i64) -> String {
+    db.query_row("SELECT status FROM doc_import_jobs WHERE id=?1", params![jid], |r| r.get(0)).unwrap_or_default()
+}
+
+fn stopped(db: &Connection, jid: i64) -> bool {
+    row_status(db, jid) != "running"
+}
+
+fn set_note(db: &Connection, jid: i64, phase: &str, note: &str) {
+    let _ = db.execute("UPDATE doc_import_jobs SET phase=?1, note=?2, updated_at=?3 WHERE id=?4", params![phase, note, now_secs(), jid]);
+}
+
+/// Old jobs and uploads go: a job's text and results after 7 days, a staged file nobody started a job with after a day. A running job is never touched.
+pub fn purge(db: &Connection) {
+    let now = now_secs();
+    let old: Vec<i64> = db.prepare("SELECT id FROM doc_import_jobs WHERE status<>'running' AND updated_at < ?1").and_then(|mut s| s.query_map(params![now - KEEP_SECS], |r| r.get(0)).map(|it| it.flatten().collect())).unwrap_or_default();
+    for id in old {
+        scrub(db, id);
+        let _ = db.execute("DELETE FROM doc_import_jobs WHERE id=?1", params![id]);
+    }
+    let _ = db.execute("DELETE FROM doc_import_files WHERE job_id=0 AND created_at < ?1", params![now - STAGED_SECS]);
+    // files of a job that is gone
+    let _ = db.execute("DELETE FROM doc_import_files WHERE job_id<>0 AND job_id NOT IN (SELECT id FROM doc_import_jobs)", []);
+    let _ = db.execute("DELETE FROM doc_import_parts WHERE job_id NOT IN (SELECT id FROM doc_import_jobs)", []);
+}
+
+/// The document text, the parts' results and the kept original of a job are deleted (what stays: the job row with its counts and, after an apply, the ids).
+pub fn scrub(db: &Connection, jid: i64) {
+    let _ = db.execute("DELETE FROM doc_import_parts WHERE job_id=?1", params![jid]);
+    let _ = db.execute("DELETE FROM doc_import_files WHERE job_id=?1", params![jid]);
+}
+
+/// At start-up: a job that was running when the server stopped did not finish.
+pub fn sweep(db: &Connection) -> usize {
+    let n = db.execute("UPDATE doc_import_jobs SET status='interrupted', note='The server restarted. Continue to pick up where it stopped.', updated_at=?1 WHERE status='running'", params![now_secs()]).unwrap_or(0);
+    purge(db);
+    n
+}
+
+/// `POST /api/doc-import/jobs`. Err is (status, reason).
+pub fn start(cfg: &Config, db: &Connection, wid: i64, user_id: i64, input: &Value, lang: &str) -> Result<i64, (u16, String)> {
+    if !ensure_tables(db) {
+        return Err((500, "Could not prepare the import tables".into()));
+    }
+    purge(db);
+    if db.query_row("SELECT 1 FROM doc_import_jobs WHERE world_id=?1 AND created_by=?2 AND status='running'", params![wid, user_id], |_| Ok(())).is_ok() {
+        return Err((409, "A document import is already running in this world. Wait for it, or stop it first.".into()));
+    }
+    if crate::ai::backend(db).is_none() {
+        return Err((400, "The AI is not set up: choose a model in Settings first".into()));
+    }
+    let ids: Vec<i64> = input.get("file_ids").and_then(Value::as_array).map(|a| a.iter().filter_map(Value::as_i64).collect()).unwrap_or_default();
+    if ids.is_empty() {
+        return Err((400, "Add at least one document first".into()));
+    }
+    if ids.len() > text::MAX_FILES {
+        return Err((400, format!("At most {} documents at a time", text::MAX_FILES)));
+    }
+    let mut files: Vec<(i64, String, i64, i64)> = Vec::new();
+    for id in &ids {
+        let row = db.query_row("SELECT id, name, chars, keep FROM doc_import_files WHERE id=?1 AND world_id=?2 AND user_id=?3 AND job_id=0", params![id, wid, user_id], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?, r.get::<_, i64>(2)?, r.get::<_, i64>(3)?))).optional().ok().flatten();
+        match row {
+            Some(r) if !files.iter().any(|f| f.0 == r.0) => files.push(r),
+            Some(_) => {}
+            None => return Err((404, "One of the documents is not there any more (uploads are kept for a day). Add it again.".into())),
+        }
+    }
+    let total_chars: i64 = files.iter().map(|f| f.2).sum();
+    if total_chars as usize > text::MAX_JOB_CHARS {
+        return Err((413, format!("Together the documents hold {total_chars} characters; the limit for one import is {}. Import them in two goes.", text::MAX_JOB_CHARS)));
+    }
+    let opts = opts_from(db, wid, input.get("options").unwrap_or(&json!({})));
+    let now = now_secs();
+    db.execute(
+        "INSERT INTO doc_import_jobs (world_id, created_by, status, phase, note, options_json, files_json, lang, created_at, updated_at) VALUES (?1,?2,'running','prepare','Reading the documents…',?3,?4,?5,?6,?6)",
+        params![wid, user_id, serde_json::to_string(&opts).unwrap_or_default(), json!(files.iter().map(|f| json!({"id": f.0, "name": f.1})).collect::<Vec<_>>()).to_string(), lang, now],
+    )
+    .map_err(|_| (500, "Could not start the import".to_string()))?;
+    let jid = db.last_insert_rowid();
+    for f in &files {
+        let _ = db.execute("UPDATE doc_import_files SET job_id=?1 WHERE id=?2", params![jid, f.0]);
+        // the original is only kept when the GM ticked it
+        if !opts.keep_file || f.3 == 0 {
+            let _ = db.execute("UPDATE doc_import_files SET original=NULL WHERE id=?1", params![f.0]);
+        }
+    }
+    spawn(cfg.clone(), wid, jid);
+    Ok(jid)
+}
+
+fn spawn(cfg: Config, wid: i64, jid: i64) {
+    std::thread::spawn(move || {
+        if let Ok(rt) = tokio::runtime::Builder::new_current_thread().enable_all().build() {
+            rt.block_on(async move { worker(cfg, wid, jid).await });
+        }
+    });
+}
+
+pub fn cancel(db: &Connection, wid: i64, jid: i64) -> bool {
+    db.execute("UPDATE doc_import_jobs SET status='cancelled', note='Stopped. What was read so far is kept; Continue picks up the rest.', updated_at=?1 WHERE id=?2 AND world_id=?3 AND status='running'", params![now_secs(), jid, wid]).unwrap_or(0) > 0
+}
+
+/// Continue a job that was interrupted, stopped or failed: the parts that are done stay as they are, the others are asked again.
+pub fn resume(cfg: &Config, db: &Connection, wid: i64, user_id: i64, jid: i64) -> Result<(), (u16, String)> {
+    if db.query_row("SELECT 1 FROM doc_import_jobs WHERE world_id=?1 AND created_by=?2 AND status='running' AND id<>?3", params![wid, user_id, jid], |_| Ok(())).is_ok() {
+        return Err((409, "Another document import is running in this world".into()));
+    }
+    if crate::ai::backend(db).is_none() {
+        return Err((400, "The AI is not set up: choose a model in Settings first".into()));
+    }
+    let n = db.execute("UPDATE doc_import_jobs SET status='running', phase='prepare', error='', note='Carrying on…', updated_at=?1 WHERE id=?2 AND world_id=?3 AND status IN ('interrupted','cancelled','error','done')", params![now_secs(), jid, wid]).unwrap_or(0);
+    if n == 0 {
+        return Err((409, "This import cannot be continued (it is running, or already imported or discarded)".into()));
+    }
+    let _ = db.execute("UPDATE doc_import_parts SET status='queued' WHERE job_id=?1 AND status IN ('running','error')", params![jid]);
+    spawn(cfg.clone(), wid, jid);
+    Ok(())
+}
+
+/// Throw the import away: the text and the results are deleted, nothing was written to the world.
+pub fn discard(db: &Connection, wid: i64, jid: i64) -> bool {
+    let n = db.execute("UPDATE doc_import_jobs SET status='discarded', note='Discarded', updated_at=?1 WHERE id=?2 AND world_id=?3 AND status IN ('done','cancelled','error','interrupted')", params![now_secs(), jid, wid]).unwrap_or(0);
+    if n > 0 {
+        scrub(db, jid);
+    }
+    n > 0
+}
+
+struct Ctx<'a> {
+    backend: &'a crate::ai::Backend,
+    model: &'a str,
+    window: i64,
+    opts: &'a Opts,
+    kinds: Vec<(String, String, Vec<String>)>,
+    allowed: Vec<String>,
+    split: Split,
+    fence: String,
+    subtypes: std::collections::HashMap<String, Vec<String>>,
+}
+
+/// The parts of every file of a job, numbered in order; the same inputs always give the same parts.
+fn build_chunks(files: &[(String, Vec<Segment>)], tokens: i64, split: Split) -> Vec<Chunk> {
+    let mut out: Vec<Chunk> = Vec::new();
+    for (fi, (_, segs)) in files.iter().enumerate() {
+        let sample: String = segs.iter().take(4).map(|s| s.text.chars().take(1000).collect::<String>()).collect();
+        let cpt = crate::ai::chars_per_token(&sample).min(3);
+        let max_chars = (tokens * cpt) as usize;
+        let overlap = (max_chars / 10).clamp(150, 600);
+        let first = out.len();
+        out.extend(chunk::chunks_for_file(fi, segs, max_chars, overlap, split, first));
+    }
+    out
+}
+
+struct PartOut {
+    proposals: Vec<Proposal>,
+    left_out: usize,
+    cut: bool,
+    attempts: Vec<Value>,
+    failure: Option<String>,
+    hopeless: bool,
+    mode: String,
+}
+
+fn hopeless(attempts: &[Value]) -> bool {
+    attempts.iter().any(|a| a["outcome"] == "unreachable" || (a["outcome"] == "server" && matches!(a["status"].as_i64(), Some(401 | 403 | 404 | 429))))
+}
+
+/// One part, asked for. A part whose answer was cut off is cut in two and each half asked again (twice at most).
+async fn ask_part(ctx: &Ctx<'_>, db: &Connection, jid: i64, file_name: &str, chunk: &Chunk) -> PartOut {
+    let mut queue: VecDeque<(String, u8)> = VecDeque::from([(chunk.text.clone(), 0u8)]);
+    let mut all: Vec<Proposal> = Vec::new();
+    let mut attempts: Vec<Value> = Vec::new();
+    let mut left_out = 0;
+    let mut cut_any = false;
+    let mut failure: Option<String> = None;
+    let mut mode = String::new();
+    let mut asked = 0;
+    while let Some((text, depth)) = queue.pop_front() {
+        if stopped(db, jid) {
+            break;
+        }
+        asked += 1;
+        let od = prompt::Options { kinds: &ctx.kinds, default_kind: &ctx.opts.default_kind, split: ctx.split, language: &ctx.opts.language, instruction: &ctx.opts.instruction };
+        let user = prompt::user_message(&od, file_name, &chunk.label, &text, &ctx.fence);
+        let prompt_tokens = crate::long_io::est(&user) + crate::long_io::est(prompt::SYSTEM) + 60;
+        let need = (1_200 + crate::long_io::est(&text)).clamp(1_500, 16_000);
+        let schema = prompt::schema(&ctx.allowed);
+        let parse_json = |raw: &str| proposal::read_json(raw);
+        let parse_lines = |raw: &str| if raw.trim().eq_ignore_ascii_case("none") { Some(json!({"entities": []})) } else { proposal::read_lines(raw) };
+        let kit = answer::Kit { parse_json: &parse_json, parse_lines: &parse_lines, normalize: proposal::normalize, system_lines: prompt::SYSTEM_LINES, lines_suffix: prompt::lines_format(), need };
+        let ask = answer::Ask {
+            backend: ctx.backend, model: ctx.model, system: prompt::SYSTEM, user: &user, schema: &schema, fields: vec![], think: &ctx.opts.think, window: ctx.window,
+            prompt_tokens, temperature: 0.2, start_try: 1, kit: Some(&kit),
+        };
+        let ans = answer::ask_build(&ask, &|_, words| {
+            set_note(db, jid, "reading", &format!("Part {} of {}: {words}", chunk.idx + 1, ctx.total_hint(db, jid)));
+            !stopped(db, jid)
+        }).await;
+        attempts.extend(ans.attempts.iter().cloned());
+        let Some(d) = ans.draft else {
+            failure = Some(ans.failure.map(|f| if f.hint.is_empty() { f.text } else { format!("{} {}", f.text, f.hint) }).unwrap_or_else(|| "The model did not answer".into()));
+            break;
+        };
+        mode = ans.mode.to_string();
+        if ans.cut && depth < 2 && text.chars().count() > 1_600 {
+            // cut in two at a paragraph end and ask for each half; what was complete in this answer is dropped, the halves repeat it
+            let half = text.chars().count() / 2 + 200;
+            let parts = crate::ai::split_chunks(&text, half);
+            if parts.len() >= 2 {
+                for p in parts.into_iter().rev() {
+                    queue.push_front((p, depth + 1));
+                }
+                continue;
+            }
+        }
+        // where this text starts inside the part (a half of a part that was cut in two does not start at its beginning)
+        let base = if text == chunk.text { 0 } else { chunk.text.find(&text.chars().take(60).collect::<String>()).map(|b| chunk.text[..b].chars().count()).unwrap_or(0) };
+        let (mut list, lo) = proposal::proposals_from(&d, &text, &ctx.allowed, &ctx.opts.default_kind, &|k| ctx.subtypes.get(k).cloned().unwrap_or_default(), chunk, base);
+        left_out += lo;
+        if ans.cut {
+            cut_any = true;
+            if let Some(last) = list.last_mut() {
+                last.cut = true;
+                last.warnings.push("The model's answer was cut off here: this entry may be incomplete.".into());
+            }
+        }
+        all.extend(list);
+    }
+    let _ = asked;
+    let hl = hopeless(&attempts);
+    PartOut { proposals: all, left_out, cut: cut_any, attempts, failure, hopeless: hl, mode }
+}
+
+impl Ctx<'_> {
+    fn total_hint(&self, db: &Connection, jid: i64) -> i64 {
+        db.query_row("SELECT total FROM doc_import_jobs WHERE id=?1", params![jid], |r| r.get(0)).unwrap_or(0)
+    }
+}
+
+fn clip_attempts(attempts: &[Value]) -> Value {
+    let keep: Vec<Value> = attempts.iter().rev().take(4).rev().map(|a| {
+        let mut a = a.clone();
+        if let Some(o) = a.as_object_mut() {
+            if let Some(r) = o.get("raw").and_then(Value::as_str) {
+                let c: String = r.chars().take(500).collect();
+                o.insert("raw".into(), json!(c));
+            }
+        }
+        a
+    }).collect();
+    json!(keep)
+}
+
+async fn worker(cfg: Config, wid: i64, jid: i64) {
+    let Some(db) = crate::writes::open(&cfg) else { return };
+    let Ok((oblob, fblob)) = db.query_row("SELECT options_json, files_json FROM doc_import_jobs WHERE id=?1 AND world_id=?2", params![jid, wid], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))) else { return };
+    let opts: Opts = serde_json::from_str(&oblob).unwrap_or_default();
+    let fail = |why: &str| {
+        let _ = db.execute("UPDATE doc_import_jobs SET status='error', error=?1, note=?1, updated_at=?2 WHERE id=?3 AND status='running'", params![why, now_secs(), jid]);
+    };
+    let ids: Vec<i64> = serde_json::from_str::<Value>(&fblob).ok().and_then(|v| v.as_array().cloned()).unwrap_or_default().iter().filter_map(|f| f["id"].as_i64()).collect();
+    let mut files: Vec<(String, Vec<Segment>)> = Vec::new();
+    for id in &ids {
+        let row = db.query_row("SELECT name, segments_json FROM doc_import_files WHERE id=?1 AND job_id=?2", params![id, jid], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))).optional().ok().flatten();
+        match row {
+            Some((name, blob)) => files.push((name, serde_json::from_str(&blob).unwrap_or_default())),
+            None => return fail("The document text is gone (it is only kept for a short time). Start again with the documents."),
+        }
+    }
+    let (backend, model) = match crate::ai::backend(&db) {
+        Some(b) => {
+            let m = crate::ai::resolve_model(&b, "").await.0;
+            (b, m)
+        }
+        None => return fail("The AI is not set up: choose a model in Settings first"),
+    };
+    let window = crate::ai_stats::context::window_for(opts.window);
+    let level = answer::level_for(&backend, &model, &opts.think);
+    let split = Split::from_str(&opts.split);
+    let tokens = chunk::part_tokens(window, answer::think_room(level));
+    let chunks = build_chunks(&files, tokens, split);
+    if chunks.is_empty() {
+        return fail("There is no text to read in these documents");
+    }
+    for c in &chunks {
+        let _ = db.execute("INSERT OR IGNORE INTO doc_import_parts (job_id, idx, file_idx, label) VALUES (?1,?2,?3,?4)", params![jid, c.idx as i64, c.file as i64, c.label]);
+    }
+    let _ = db.execute("UPDATE doc_import_jobs SET total=?1, updated_at=?2 WHERE id=?3", params![chunks.len() as i64, now_secs(), jid]);
+    let world = world_kinds(&db, wid);
+    let wanted: Vec<(String, String, Vec<String>)> = world.iter().filter(|k| opts.kinds.is_empty() || opts.kinds.contains(&k.0)).cloned().collect();
+    let allowed: Vec<String> = wanted.iter().map(|k| k.0.clone()).collect();
+    let mut opts2 = opts.clone();
+    if !allowed.contains(&opts2.default_kind) {
+        opts2.default_kind = allowed.first().cloned().unwrap_or_default();
+    }
+    let ctx = Ctx {
+        backend: &backend, model: &model, window, opts: &opts2, subtypes: world.iter().map(|k| (k.0.clone(), k.2.clone())).collect(), kinds: wanted, allowed, split,
+        fence: format!("DOC-{:08x}", rand::random::<u32>()),
+    };
+    let total = chunks.len();
+    for c in &chunks {
+        if stopped(&db, jid) {
+            return;
+        }
+        let st: String = db.query_row("SELECT status FROM doc_import_parts WHERE job_id=?1 AND idx=?2", params![jid, c.idx as i64], |r| r.get(0)).unwrap_or_default();
+        if st == "done" {
+            continue;
+        }
+        set_note(&db, jid, "reading", &format!("Reading part {} of {}…", c.idx + 1, total));
+        let _ = db.execute("UPDATE doc_import_parts SET status='running' WHERE job_id=?1 AND idx=?2", params![jid, c.idx as i64]);
+        let out = ask_part(&ctx, &db, jid, &files[c.file].0, c).await;
+        if stopped(&db, jid) {
+            // the answer of a part that was still being asked when the GM stopped is dropped: Continue asks it again
+            let _ = db.execute("UPDATE doc_import_parts SET status='queued' WHERE job_id=?1 AND idx=?2 AND status='running'", params![jid, c.idx as i64]);
+            return;
+        }
+        match out.failure {
+            None => {
+                let note = format!("{} entries{}{}", out.proposals.len(), if out.left_out > 0 { format!(", {} of other kinds left out", out.left_out) } else { String::new() }, if out.mode.is_empty() { String::new() } else { format!(" ({} mode)", out.mode) });
+                let _ = db.execute(
+                    "UPDATE doc_import_parts SET status='done', proposals_json=?1, note=?2, attempts_json=?3, cut=?4, left_out=?5 WHERE job_id=?6 AND idx=?7",
+                    params![serde_json::to_string(&out.proposals).unwrap_or_default(), note, clip_attempts(&out.attempts).to_string(), out.cut as i64, out.left_out as i64, jid, c.idx as i64],
+                );
+                let _ = db.execute("UPDATE doc_import_jobs SET done=done+1, updated_at=?1 WHERE id=?2", params![now_secs(), jid]);
+            }
+            Some(why) => {
+                let _ = db.execute("UPDATE doc_import_parts SET status='error', note=?1, attempts_json=?2 WHERE job_id=?3 AND idx=?4", params![why, clip_attempts(&out.attempts).to_string(), jid, c.idx as i64]);
+                let _ = db.execute("UPDATE doc_import_jobs SET failed=failed+1, updated_at=?1 WHERE id=?2", params![now_secs(), jid]);
+                if out.hopeless {
+                    return fail(&why);
+                }
+            }
+        }
+    }
+    // every part is in (some may have failed)
+    let (done, failed): (i64, i64) = db.query_row("SELECT COALESCE(SUM(status='done'),0), COALESCE(SUM(status='error'),0) FROM doc_import_parts WHERE job_id=?1", params![jid], |r| Ok((r.get(0)?, r.get(1)?))).unwrap_or((0, 0));
+    let _ = db.execute("UPDATE doc_import_jobs SET done=?1, failed=?2 WHERE id=?3", params![done, failed, jid]);
+    if done == 0 {
+        let why: String = db.query_row("SELECT note FROM doc_import_parts WHERE job_id=?1 AND status='error' ORDER BY idx LIMIT 1", params![jid], |r| r.get(0)).unwrap_or_default();
+        return fail(&if why.is_empty() { "No part came back usable".to_string() } else { why });
+    }
+    let n = review(&db, wid, jid).map(|r| r.0.len()).unwrap_or(0);
+    let note = if failed > 0 { format!("{n} entries found; {failed} of {total} parts failed. Review what was found, or Continue to ask the failed parts again.") } else { format!("{n} entries found. Nothing has been written yet: review the list and import what you want.") };
+    let _ = db.execute("UPDATE doc_import_jobs SET status='done', phase='review', note=?1, updated_at=?2 WHERE id=?3 AND status='running'", params![note, now_secs(), jid]);
+}
+
+// ── the review list ────────────────────────────────────────────────────────────────────────────────────────────────
+
+/// The merged proposals of a job (every part that is done), each with what the world already has under that name. (rows, meta)
+pub fn review(db: &Connection, wid: i64, jid: i64) -> Option<(Vec<Value>, Value)> {
+    let mode: String = db.query_row("SELECT options_json FROM doc_import_jobs WHERE id=?1 AND world_id=?2", params![jid, wid], |r| r.get::<_, String>(0)).ok().and_then(|o| serde_json::from_str::<Opts>(&o).ok()).map(|o| o.mode).unwrap_or_else(|| "update".into());
+    let parts: Vec<(i64, String, String, i64, String)> = db.prepare("SELECT idx, label, proposals_json, cut, status FROM doc_import_parts WHERE job_id=?1 ORDER BY idx").ok()?.query_map(params![jid], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?))).ok()?.flatten().collect();
+    let mut all: Vec<Proposal> = Vec::new();
+    let mut cut_parts = 0;
+    for (_, _, blob, cut, status) in &parts {
+        if status != "done" {
+            continue;
+        }
+        if *cut != 0 {
+            cut_parts += 1;
+        }
+        all.extend(serde_json::from_str::<Vec<Proposal>>(blob).unwrap_or_default());
+    }
+    let merged = dupes::merge(all);
+    let existing = dupes::existing_of(db, wid);
+    let rows: Vec<Value> = merged
+        .iter()
+        .enumerate()
+        .map(|(i, p)| {
+            let hits = dupes::find_existing(&existing, p);
+            let h = dupes::hint(&hits, mode == "update");
+            let low = p.confidence == "low" || (p.body.trim().is_empty() && p.summary.trim().is_empty());
+            json!({
+                "id": format!("r{}", i + 1), "name": p.name, "kind": p.kind, "subtype": p.subtype, "aliases": p.aliases, "summary": p.summary, "body": p.body, "tags": p.tags,
+                "relations": p.relations, "pages": p.pages, "sections": p.sections, "quote": p.quote, "confidence": p.confidence, "warnings": p.warnings, "cut": p.cut,
+                "body_chars": p.body.chars().count(), "tick": !low,
+                "decision": {"action": h["decision"], "target_id": h.get("target_id").cloned().unwrap_or(json!(0))}, "candidates": h["candidates"],
+            })
+        })
+        .collect();
+    let failed_parts: Vec<Value> = parts.iter().filter(|p| p.4 == "error").map(|p| json!({"idx": p.0 + 1, "label": p.1})).collect();
+    Some((rows, json!({"parts": parts.len(), "cut_parts": cut_parts, "failed_parts": failed_parts})))
+}
+
+/// `GET /api/doc-import/jobs/{id}`.
+pub fn view(db: &Connection, wid: i64, jid: i64) -> Option<Value> {
+    #[allow(clippy::type_complexity)]
+    let r: (String, String, String, String, String, i64, i64, i64, String, i64, i64, String) = db
+        .query_row(
+            "SELECT status, phase, note, error, files_json, total, done, failed, options_json, created_at, updated_at, applied_json FROM doc_import_jobs WHERE id=?1 AND world_id=?2",
+            params![jid, wid],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?, r.get(6)?, r.get(7)?, r.get(8)?, r.get(9)?, r.get(10)?, r.get(11)?)),
+        )
+        .ok()?;
+    let mut v = json!({
+        "ok": true, "id": jid, "status": r.0, "phase": r.1, "note": r.2, "error": r.3, "files": serde_json::from_str::<Value>(&r.4).unwrap_or(json!([])),
+        "total": r.5, "done": r.6, "failed": r.7, "options": serde_json::from_str::<Value>(&r.8).unwrap_or(json!({})), "created_at": r.9, "updated_at": r.10,
+        "expires_at": r.10 + KEEP_SECS,
+    });
+    let applied = serde_json::from_str::<Value>(&r.11).unwrap_or(json!({}));
+    if applied.as_object().is_some_and(|o| !o.is_empty()) {
+        v["applied"] = applied_public(&applied);
+    }
+    if matches!(r.0.as_str(), "done" | "cancelled" | "interrupted" | "error") {
+        if let Some((rows, meta)) = review(db, wid, jid) {
+            v["review"] = json!(rows);
+            v["meta"] = meta;
+        }
+    } else if r.0 == "running" {
+        let n: i64 = db.query_row("SELECT COALESCE(SUM(json_array_length(proposals_json)),0) FROM doc_import_parts WHERE job_id=?1 AND status='done'", params![jid], |r| r.get(0)).unwrap_or(0);
+        v["found_so_far"] = json!(n);
+    }
+    // the last answers (to see what the model said when a part failed)
+    if let Ok(mut st) = db.prepare("SELECT idx, label, status, note, attempts_json FROM doc_import_parts WHERE job_id=?1 AND (status='error' OR cut=1) ORDER BY idx LIMIT 6") {
+        let list: Vec<Value> = st.query_map(params![jid], |r| Ok(json!({"part": r.get::<_, i64>(0)? + 1, "label": r.get::<_, String>(1)?, "status": r.get::<_, String>(2)?, "note": r.get::<_, String>(3)?, "attempts": serde_json::from_str::<Value>(&r.get::<_, String>(4)?).unwrap_or(json!([]))}))).map(|it| it.flatten().collect()).unwrap_or_default();
+        v["problems"] = json!(list);
+    }
+    Some(v)
+}
+
+/// The apply record without internals the page does not need.
+fn applied_public(a: &Value) -> Value {
+    json!({
+        "created": a["created"], "merged": a["merged"], "skipped": a["skipped"], "failed": a["failed"], "unresolved": a["unresolved"], "relations": a["relations"].as_array().map(|x| x.len()).unwrap_or(0),
+        "kept": a["kept"], "undone": a["undone"], "undo": a["undo_result"], "at": a["at"],
+    })
+}
+
+/// The jobs of this person in this world, newest first, without their lists.
+pub fn list(db: &Connection, wid: i64, user_id: i64) -> Value {
+    let rows: Vec<Value> = db
+        .prepare("SELECT id, status, note, total, done, failed, files_json, created_at, updated_at FROM doc_import_jobs WHERE world_id=?1 AND created_by=?2 ORDER BY id DESC LIMIT 10")
+        .and_then(|mut s| {
+            s.query_map(params![wid, user_id], |r| {
+                Ok(json!({"id": r.get::<_, i64>(0)?, "status": r.get::<_, String>(1)?, "note": r.get::<_, String>(2)?, "total": r.get::<_, i64>(3)?, "done": r.get::<_, i64>(4)?, "failed": r.get::<_, i64>(5)?,
+                    "files": serde_json::from_str::<Value>(&r.get::<_, String>(6)?).unwrap_or(json!([])), "created_at": r.get::<_, i64>(7)?, "updated_at": r.get::<_, i64>(8)?}))
+            })
+            .map(|it| it.flatten().collect())
+        })
+        .unwrap_or_default();
+    json!({"ok": true, "jobs": rows})
+}

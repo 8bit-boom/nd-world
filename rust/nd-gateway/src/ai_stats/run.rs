@@ -344,7 +344,7 @@ async fn run(cfg: Config, wid: i64, rid: i64, redo: Option<(usize, u8)>) {
         let ask = super::answer::Ask {
             backend: &backend, model: &model, system: prompt::STATS_SYSTEM, user: &user, schema: &schema, fields: fields.clone(),
             think: &opts.think, window, prompt_tokens, temperature: (0.3 + 0.25 * (k - 1) as f64).min(1.0),
-            start_try: redo.map(|(_, t)| t).unwrap_or(1),
+            start_try: redo.map(|(_, t)| t).unwrap_or(1), kit: None,
         };
         let note_prefix = if builds > 1 { format!("Build {k} of {builds}: ") } else { String::new() };
         let ans = super::answer::ask_build(&ask, &|_, words| {

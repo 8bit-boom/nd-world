@@ -420,6 +420,24 @@ fn show(col: &str, v: &str) -> String {
     }
 }
 
+/// Put the entity back to what revision `rev` saved (the current state is saved first as a "Restore" revision, as the Restore route does). The CALLER owns the
+/// transaction. Err says why not: no such revision, or one that was cut short when it was saved.
+pub fn restore_revision(db: &Connection, entity_id: i64, world_id: i64, rev: i64) -> Result<i64, &'static str> {
+    let Some((vals, _, truncated, _)) = revision_values(db, entity_id, rev) else { return Err("that revision is gone") };
+    if truncated != 0 {
+        return Err("that revision was cut short when it was saved");
+    }
+    let new_rev = snapshot(db, entity_id, SRC_RESTORE, false).ok_or("the current state could not be saved first")?;
+    let sets: Vec<String> = TRACKED.iter().enumerate().map(|(i, c)| format!("{c} = ?{}", i + 1)).collect();
+    let mut all: Vec<Sql> = vals;
+    all.push(Sql::Text(crate::orm::now_stamp()));
+    all.push(Sql::Integer(entity_id));
+    all.push(Sql::Integer(world_id));
+    let sql = format!("UPDATE entities SET {}, updated_at = ?{} WHERE id = ?{} AND world_id = ?{}", sets.join(", "), TRACKED.len() + 1, TRACKED.len() + 2, TRACKED.len() + 3);
+    db.execute(&sql, rusqlite::params_from_iter(all.iter())).map_err(|_| "the entity could not be written")?;
+    Ok(new_rev)
+}
+
 fn revision_values(db: &Connection, entity_id: i64, rev: i64) -> Option<(Vec<Sql>, String, i64, String)> {
     let sql = format!("SELECT {}, source, truncated, created_at FROM entity_revisions WHERE entity_id = ?1 AND rev = ?2", TRACKED.join(", "));
     db.query_row(&sql, params![entity_id, rev], |r| {

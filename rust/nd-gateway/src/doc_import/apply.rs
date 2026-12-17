@@ -1,0 +1,522 @@
+//! Writing the reviewed proposals into the world, and taking them out again (docs/DOCUMENT_IMPORT.md, "Apply" and "Undo").
+//!
+//! Nothing here runs until the GM presses Import. Every entity is written in its own transaction with the entity-history source “Import (document name)”:
+//! a new entity gets its first revision (so its history says where it came from), a merge saves the state before it as a revision and changes only what
+//! was empty or adds a clearly marked section to the body, never overwriting. Each entity also gets a GM-only note naming the document, the pages and the
+//! quote (a note is never shown to players; the body is, when the entity is visible). Relations between the imported entities, and to ones that already
+//! existed, are the app's own typed relations (`entity_relations`, no `source_path`, so a vault sync leaves them). The record of what was made is kept for
+//! the undo window: ids and the `updated_at` each row had right after the import, which is how “unchanged since” is decided.
+
+use super::dupes;
+use super::job::{self, Opts};
+use super::proposal::{clean_body, one_line};
+use crate::config::Config;
+use rusqlite::types::Value as Sql;
+use rusqlite::{params, Connection, OptionalExtension};
+use serde_json::{json, Value};
+use std::collections::HashMap;
+
+/// Most rows one apply takes.
+pub const MAX_ROWS: usize = 1_000;
+
+fn s_of(v: &Value, k: &str) -> String {
+    v.get(k).and_then(Value::as_str).unwrap_or("").to_string()
+}
+
+fn strings(v: &Value, k: &str, n: usize, each: usize) -> Vec<String> {
+    v.get(k).and_then(Value::as_array).map(|a| a.iter().filter_map(Value::as_str).map(|s| one_line(s, each)).filter(|s| !s.is_empty()).take(n).collect()).unwrap_or_default()
+}
+
+fn union(base: &str, extra: &[String], max_chars: usize) -> String {
+    let mut have: Vec<String> = base.split([',', ';']).map(|t| t.trim().to_string()).filter(|t| !t.is_empty()).collect();
+    for e in extra {
+        if !have.iter().any(|h| h.eq_ignore_ascii_case(e)) {
+            have.push(e.clone());
+        }
+    }
+    let mut out = String::new();
+    for h in have {
+        let next = if out.is_empty() { h.clone() } else { format!("{out}, {h}") };
+        if next.chars().count() > max_chars {
+            break;
+        }
+        out = next;
+    }
+    out
+}
+
+/// The history label: "Import (Notes.docx)" / "Import (Notes.docx +2)", at most 60 characters.
+pub fn label_for(files: &[String]) -> String {
+    let first: String = files.first().map(|f| f.chars().take(40).collect()).unwrap_or_else(|| "document".into());
+    let more = if files.len() > 1 { format!(" +{}", files.len() - 1) } else { String::new() };
+    format!("Import ({first}{more})")
+}
+
+fn loc_text(row: &Value) -> String {
+    let pages: Vec<String> = row.get("pages").and_then(Value::as_array).map(|a| a.iter().filter_map(Value::as_u64).map(|p| p.to_string()).collect()).unwrap_or_default();
+    let sections = strings(row, "sections", 3, 200);
+    let mut bits = Vec::new();
+    if !pages.is_empty() {
+        bits.push(format!("page{} {}", if pages.len() > 1 { "s" } else { "" }, pages.join(", ")));
+    }
+    if !sections.is_empty() {
+        bits.push(format!("section {}", sections.join("; ")));
+    }
+    bits.join(", ")
+}
+
+fn norm_text(s: &str) -> String {
+    s.to_lowercase().split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+fn add_note(db: &Connection, entity_id: i64, user_id: i64, content: &str) -> Option<i64> {
+    crate::orm::insert(db, "entity_notes", &[("entity_id", Sql::Integer(entity_id)), ("author_id", Sql::Integer(user_id)), ("content", Sql::Text(content.to_string())), ("visible_to_players", Sql::Integer(0)), ("content_is_html", Sql::Integer(0))])
+}
+
+fn source_note(doc: &str, row: &Value, merged: bool) -> String {
+    let loc = loc_text(row);
+    let mut s = format!("{} “{doc}”{}.", if merged { "Merged in from the document" } else { "Imported from the document" }, if loc.is_empty() { String::new() } else { format!(" ({loc})") });
+    let q = s_of(row, "quote");
+    if !q.is_empty() {
+        s.push_str(&format!(" Quote: “{q}”."));
+    }
+    s.push_str(" Check it against the source before sharing it with the players.");
+    s
+}
+
+struct Applied {
+    created: Vec<Value>,
+    merged: Vec<Value>,
+    skipped: usize,
+    failed: Vec<Value>,
+    /// (entity id, its normalised names) of everything written or merged into, for the relations
+    named: Vec<(i64, Vec<String>)>,
+    /// (entity id, relations asked for)
+    wanted: Vec<(i64, Vec<(String, String)>)>,
+}
+
+fn entity_updated(db: &Connection, id: i64) -> String {
+    db.query_row("SELECT COALESCE(updated_at,'') FROM entities WHERE id=?1", params![id], |r| r.get(0)).unwrap_or_default()
+}
+
+fn begin(db: &Connection) -> bool {
+    db.execute_batch("BEGIN IMMEDIATE").is_ok()
+}
+
+fn rollback(db: &Connection) {
+    let _ = db.execute_batch("ROLLBACK");
+}
+
+#[allow(clippy::too_many_arguments)]
+fn create_one(db: &Connection, wid: i64, user_id: i64, opts: &Opts, label: &str, doc: &str, row: &Value, kinds: &[String]) -> Result<Value, String> {
+    let name = one_line(&s_of(row, "name"), 256);
+    if name.is_empty() {
+        return Err("The name is empty".into());
+    }
+    let kind = s_of(row, "kind");
+    let kind = if kinds.contains(&kind) { kind } else { return Err(format!("“{kind}” is not one of this world's kinds")) };
+    let body = clean_body(&s_of(row, "body"), super::proposal::MAX_BODY);
+    let summary = one_line(&s_of(row, "summary"), 512);
+    let subtype = one_line(&s_of(row, "subtype"), 64);
+    let mut tags = strings(row, "tags", 12, 40);
+    for t in opts.tags.iter().map(|t| t.as_str()).chain(["imported"]) {
+        if !tags.iter().any(|x| x.eq_ignore_ascii_case(t)) {
+            tags.push(t.to_string());
+        }
+    }
+    let aliases = strings(row, "aliases", 8, 80);
+    let opt = |s: String| if s.is_empty() { Sql::Null } else { Sql::Text(s) };
+    if !begin(db) {
+        return Err("The database is busy; try again".into());
+    }
+    let done = (|| -> Option<(i64, i64)> {
+        let id = crate::orm::insert(db, "entities", &[
+            ("world_id", Sql::Integer(wid)),
+            ("kind", Sql::Text(kind.clone())),
+            ("subtype", opt(subtype)),
+            ("name", Sql::Text(name.clone())),
+            ("folder", opt(opts.folder.clone())),
+            ("tags", opt(union("", &tags, 500))),
+            ("aliases", opt(union("", &aliases, 500))),
+            ("summary", opt(summary)),
+            ("body", Sql::Text(body)),
+            ("visible_to_players", Sql::Integer(i64::from(opts.visibility == "players"))),
+        ])?;
+        // the first revision: the entity as it was imported, labelled with where it came from
+        crate::entity_history::snapshot(db, id, label, false)?;
+        let note = add_note(db, id, user_id, &source_note(doc, row, false))?;
+        Some((id, note))
+    })();
+    match done {
+        Some((id, note)) => {
+            if db.execute_batch("COMMIT").is_err() {
+                rollback(db);
+                return Err("The entity could not be saved".into());
+            }
+            Ok(json!({"row": s_of(row, "id"), "id": id, "name": name, "kind": kind, "updated_at": entity_updated(db, id), "note_id": note}))
+        }
+        None => {
+            rollback(db);
+            Err("The entity could not be saved".into())
+        }
+    }
+}
+
+fn merge_one(db: &Connection, wid: i64, user_id: i64, label: &str, doc: &str, row: &Value, target: i64, merge_body: bool, extra_tags: &[String], folder: &str) -> Result<Value, String> {
+    type Cur = (String, Option<String>, Option<String>, Option<String>, Option<String>, Option<String>, Option<String>);
+    let cur: Cur = db
+        .query_row("SELECT name, subtype, summary, body, tags, aliases, folder FROM entities WHERE id=?1 AND world_id=?2", params![target, wid], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?, r.get(6)?)))
+        .optional()
+        .ok()
+        .flatten()
+        .ok_or("The entity to merge into is not in this world any more")?;
+    let empty = |o: &Option<String>| o.as_deref().is_none_or(|s| s.trim().is_empty());
+    let mut sets: Vec<(&str, Sql)> = Vec::new();
+    let mut changes: Vec<String> = Vec::new();
+    let summary = one_line(&s_of(row, "summary"), 512);
+    if empty(&cur.2) && !summary.is_empty() {
+        sets.push(("summary", Sql::Text(summary)));
+        changes.push("summary".into());
+    }
+    let subtype = one_line(&s_of(row, "subtype"), 64);
+    if empty(&cur.1) && !subtype.is_empty() {
+        sets.push(("subtype", Sql::Text(subtype)));
+        changes.push("subtype".into());
+    }
+    if empty(&cur.6) && !folder.is_empty() {
+        sets.push(("folder", Sql::Text(folder.to_string())));
+        changes.push("folder".into());
+    }
+    let mut tags = strings(row, "tags", 12, 40);
+    tags.extend(extra_tags.iter().cloned());
+    let new_tags = union(cur.4.as_deref().unwrap_or(""), &tags, 500);
+    if new_tags != cur.4.clone().unwrap_or_default().trim() && !tags.is_empty() {
+        sets.push(("tags", Sql::Text(new_tags)));
+        changes.push("tags".into());
+    }
+    let new_aliases = union(cur.5.as_deref().unwrap_or(""), &strings(row, "aliases", 8, 80).into_iter().filter(|a| !a.eq_ignore_ascii_case(&cur.0)).collect::<Vec<_>>(), 500);
+    if new_aliases != cur.5.clone().unwrap_or_default().trim() && !strings(row, "aliases", 8, 80).is_empty() {
+        sets.push(("aliases", Sql::Text(new_aliases)));
+        changes.push("aliases".into());
+    }
+    let body = clean_body(&s_of(row, "body"), super::proposal::MAX_BODY);
+    let have = cur.3.clone().unwrap_or_default();
+    if merge_body && !body.trim().is_empty() && !norm_text(&have).contains(&norm_text(&body)) {
+        let loc = loc_text(row);
+        let added = format!("{}## Imported from “{doc}”{}\n\n{}\n", if have.trim().is_empty() { String::new() } else { format!("{}\n\n", have.trim_end()) }, if loc.is_empty() { String::new() } else { format!(" ({loc})") }, body.trim());
+        sets.push(("body", Sql::Text(added)));
+        changes.push("body".into());
+    }
+    if sets.is_empty() {
+        return Ok(json!({"row": s_of(row, "id"), "id": target, "name": cur.0, "changed": false, "changes": [], "updated_at": entity_updated(db, target)}));
+    }
+    if !begin(db) {
+        return Err("The database is busy; try again".into());
+    }
+    let done = (|| -> Option<(i64, i64)> {
+        // the state before is a revision (labelled with the import): that is what Undo puts back
+        let rev = crate::entity_history::snapshot(db, target, label, false)?;
+        let mut cols: Vec<String> = sets.iter().enumerate().map(|(i, (c, _))| format!("{c} = ?{}", i + 1)).collect();
+        cols.push(format!("updated_at = ?{}", sets.len() + 1));
+        let mut vals: Vec<Sql> = sets.iter().map(|(_, v)| v.clone()).collect();
+        vals.push(Sql::Text(crate::orm::now_stamp()));
+        vals.push(Sql::Integer(target));
+        vals.push(Sql::Integer(wid));
+        db.execute(&format!("UPDATE entities SET {} WHERE id = ?{} AND world_id = ?{}", cols.join(", "), sets.len() + 2, sets.len() + 3), rusqlite::params_from_iter(vals.iter())).ok()?;
+        let note = add_note(db, target, user_id, &source_note(doc, row, true))?;
+        Some((rev, note))
+    })();
+    match done {
+        Some((rev, note)) => {
+            if db.execute_batch("COMMIT").is_err() {
+                rollback(db);
+                return Err("The entity could not be saved".into());
+            }
+            Ok(json!({"row": s_of(row, "id"), "id": target, "name": cur.0, "changed": true, "changes": changes, "rev": rev, "updated_at": entity_updated(db, target), "note_id": note}))
+        }
+        None => {
+            rollback(db);
+            Err("The entity could not be saved".into())
+        }
+    }
+}
+
+/// The Workbench project the kept originals go to: one per world, "Document imports".
+fn import_project(db: &Connection, wid: i64) -> Option<i64> {
+    if let Some(pid) = db.query_row("SELECT id FROM ai_projects WHERE world_id=?1 AND instructions_json LIKE '%\"doc_import\"%' ORDER BY id LIMIT 1", params![wid], |r| r.get::<_, i64>(0)).optional().ok().flatten() {
+        return Some(pid);
+    }
+    let now = job::now_secs();
+    db.execute(
+        "INSERT INTO ai_projects (world_id, name, notes, instructions_json, created_at, updated_at) VALUES (?1,'Document imports','The documents the GM chose to keep when importing entities from them.','{\"system\":\"doc_import\"}',?2,?2)",
+        params![wid, now],
+    ).ok()?;
+    Some(db.last_insert_rowid())
+}
+
+fn keep_files(cfg: &Config, db: &Connection, wid: i64, jid: i64) -> Value {
+    crate::world_workbench::files::ensure_table(db);
+    let rows: Vec<(i64, String, Option<Vec<u8>>, i64)> = db.prepare("SELECT id, name, original, keep FROM doc_import_files WHERE job_id=?1 ORDER BY id").and_then(|mut s| s.query_map(params![jid], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?))).map(|it| it.flatten().collect())).unwrap_or_default();
+    let mut kept = Vec::new();
+    let mut skipped = Vec::new();
+    for (_, name, original, keep) in rows {
+        if keep == 0 {
+            continue;
+        }
+        let Some(bytes) = original else { skipped.push(json!({"name": name, "why": "the original was not kept"})); continue };
+        let ext = name.rsplit_once('.').map(|(_, e)| e.to_lowercase()).unwrap_or_default();
+        let fmt = match ext.as_str() { "md" | "markdown" => "md", "txt" | "text" => "txt", "html" | "htm" => "html", "pdf" => "pdf", "docx" => "docx", _ => "" };
+        if fmt.is_empty() {
+            skipped.push(json!({"name": name, "why": format!("a .{ext} file cannot be kept as a Workbench file (only md, txt, html, pdf and docx)")}));
+            continue;
+        }
+        let Some(pid) = import_project(db, wid) else { skipped.push(json!({"name": name, "why": "the Workbench project could not be made"})); continue };
+        match crate::world_workbench::files::store(cfg, db, wid, pid, &crate::world_workbench::files::safe_name(&name, fmt), fmt, bytes, "Document import", jid, 0, &name) {
+            Ok(f) => kept.push(json!({"name": name, "project_id": pid, "file": f})),
+            Err(why) => skipped.push(json!({"name": name, "why": why})),
+        }
+    }
+    json!({"kept": kept, "not_kept": skipped})
+}
+
+/// `POST /api/doc-import/jobs/{id}/apply`. Err is (status, reason).
+pub fn apply(cfg: &Config, db: &Connection, wid: i64, user_id: i64, jid: i64, input: &Value) -> Result<Value, (u16, String)> {
+    let Some((status, oblob, fblob)) = db.query_row("SELECT status, options_json, files_json FROM doc_import_jobs WHERE id=?1 AND world_id=?2", params![jid, wid], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?))).optional().ok().flatten() else {
+        return Err((404, "No such import in this world".into()));
+    };
+    if !matches!(status.as_str(), "done" | "cancelled" | "interrupted" | "error") {
+        return Err((409, match status.as_str() {
+            "running" => "The import is still reading. Wait for it to finish, or stop it first.".to_string(),
+            "applied" | "undone" => "This import was already written to the world.".to_string(),
+            _ => "This import cannot be applied (it was discarded).".to_string(),
+        }));
+    }
+    let rows = input.get("rows").and_then(Value::as_array).cloned().unwrap_or_default();
+    if rows.is_empty() {
+        return Err((400, "Nothing to import: tick at least one entry".into()));
+    }
+    if rows.len() > MAX_ROWS {
+        return Err((400, format!("At most {MAX_ROWS} entries at a time")));
+    }
+    // claim the job so a second click (or a second tab) cannot write the same list twice
+    let claimed = db.execute("UPDATE doc_import_jobs SET status='applying', note='Writing the entries…', updated_at=?1 WHERE id=?2 AND world_id=?3 AND status IN ('done','cancelled','interrupted','error')", params![job::now_secs(), jid, wid]).unwrap_or(0);
+    if claimed == 0 {
+        return Err((409, "This import is already being written".into()));
+    }
+    let opts: Opts = serde_json::from_str(&oblob).unwrap_or_default();
+    let files: Vec<String> = serde_json::from_str::<Value>(&fblob).ok().and_then(|v| v.as_array().cloned()).unwrap_or_default().iter().filter_map(|f| f["name"].as_str().map(str::to_string)).collect();
+    let doc = if files.len() == 1 { files[0].clone() } else { format!("{} (and {} more)", files.first().cloned().unwrap_or_default(), files.len().saturating_sub(1)) };
+    let label = label_for(&files);
+    let kinds: Vec<String> = job::world_kinds(db, wid).into_iter().map(|k| k.0).collect();
+    let mut a = Applied { created: vec![], merged: vec![], skipped: 0, failed: vec![], named: vec![], wanted: vec![] };
+    for row in &rows {
+        let action = s_of(row, "action");
+        let include = row.get("include").and_then(Value::as_bool).unwrap_or(true);
+        if !include || action == "skip" {
+            a.skipped += 1;
+            continue;
+        }
+        let id_s = s_of(row, "id");
+        let rels: Vec<(String, String)> = row.get("relations").and_then(Value::as_array).map(|x| x.iter().filter_map(|r| Some((one_line(r.get("to")?.as_str()?, 120), one_line(r.get("type").and_then(Value::as_str).unwrap_or(""), 64)))).filter(|r| !r.0.is_empty()).take(12).collect()).unwrap_or_default();
+        let names: Vec<String> = std::iter::once(s_of(row, "name")).chain(strings(row, "aliases", 8, 80)).map(|n| dupes::norm_name(&n)).filter(|n| !n.is_empty()).collect();
+        let result = if action == "merge" {
+            let target = row.get("target_id").and_then(Value::as_i64).unwrap_or(0);
+            merge_one(db, wid, user_id, &label, &doc, row, target, row.get("merge_body").and_then(Value::as_bool).unwrap_or(true), &opts.tags, &opts.folder).map(|v| (true, v))
+        } else {
+            create_one(db, wid, user_id, &opts, &label, &doc, row, &kinds).map(|v| (false, v))
+        };
+        match result {
+            Ok((merged, v)) => {
+                let eid = v["id"].as_i64().unwrap_or(0);
+                a.named.push((eid, names));
+                a.wanted.push((eid, rels));
+                if merged { a.merged.push(v) } else { a.created.push(v) }
+            }
+            Err(e) => a.failed.push(json!({"row": id_s, "name": s_of(row, "name"), "error": e})),
+        }
+    }
+    // the relations: between what was just written, and to what the world already had
+    let (relations, unresolved, notes) = relate(db, wid, user_id, &a);
+    let kept = if opts.keep_file { keep_files(cfg, db, wid, jid) } else { json!({"kept": [], "not_kept": []}) };
+    let any = !a.created.is_empty() || !a.merged.is_empty();
+    let record = json!({
+        "at": job::now_secs(), "label": label, "created": a.created, "merged": a.merged, "skipped": a.skipped, "failed": a.failed, "relations": relations, "unresolved": unresolved,
+        "extra_notes": notes, "kept": kept, "undone": false,
+    });
+    let summary = format!("Imported: {} created, {} merged, {} skipped{}", a.created.len(), a.merged.len(), a.skipped, if a.failed.is_empty() { String::new() } else { format!(", {} failed", a.failed.len()) });
+    if any {
+        let _ = db.execute("UPDATE doc_import_jobs SET status='applied', phase='done', note=?1, applied_json=?2, updated_at=?3 WHERE id=?4", params![summary, record.to_string(), job::now_secs(), jid]);
+        // the document text and the model's partial results are not needed any more
+        job::scrub(db, jid);
+    } else {
+        // nothing was written (every row failed): the list is still there to try again
+        let _ = db.execute("UPDATE doc_import_jobs SET status=?1, note=?2, updated_at=?3 WHERE id=?4", params![status, summary, job::now_secs(), jid]);
+    }
+    Ok(json!({"ok": true, "created": a.created, "merged": a.merged, "skipped": a.skipped, "failed": a.failed, "relations": record["relations"].as_array().map(|x| x.len()).unwrap_or(0),
+        "unresolved": record["unresolved"], "kept": record["kept"], "can_undo": any, "summary": summary}))
+}
+
+/// (relation ids made, relations that matched nothing, note ids made for them)
+fn relate(db: &Connection, wid: i64, user_id: i64, a: &Applied) -> (Vec<i64>, Vec<Value>, Vec<i64>) {
+    let existing = dupes::existing_of(db, wid);
+    let mut by_name: HashMap<String, i64> = HashMap::new();
+    for e in &existing {
+        by_name.entry(e.norm.clone()).or_insert(e.id);
+        for al in &e.aliases {
+            by_name.entry(dupes::norm_name(al)).or_insert(e.id);
+        }
+    }
+    // what was just written wins over what was there
+    for (id, names) in &a.named {
+        for n in names {
+            by_name.insert(n.clone(), *id);
+        }
+    }
+    let mut made = Vec::new();
+    let mut unresolved: Vec<Value> = Vec::new();
+    let mut notes = Vec::new();
+    for (src, rels) in &a.wanted {
+        let mut missed: Vec<String> = Vec::new();
+        for (to, ty) in rels {
+            let relation = if ty.is_empty() { "related to".to_string() } else { ty.clone() };
+            match by_name.get(&dupes::norm_name(to)) {
+                Some(t) if t != src => {
+                    let have: bool = db.query_row("SELECT 1 FROM entity_relations WHERE world_id=?1 AND source_id=?2 AND target_id=?3 AND lower(relation)=lower(?4)", params![wid, src, t, relation], |_| Ok(())).is_ok();
+                    if have {
+                        continue;
+                    }
+                    if let Some(id) = crate::orm::insert(db, "entity_relations", &[("world_id", Sql::Integer(wid)), ("source_id", Sql::Integer(*src)), ("target_id", Sql::Integer(*t)), ("relation", Sql::Text(relation))]) {
+                        made.push(id);
+                    }
+                }
+                Some(_) => {}
+                None => {
+                    unresolved.push(json!({"from": *src, "to": to, "type": ty}));
+                    missed.push(if ty.is_empty() { to.clone() } else { format!("{to} ({ty})") });
+                }
+            }
+        }
+        if !missed.is_empty() {
+            if let Some(n) = add_note(db, *src, user_id, &format!("The document names these connections, but no entry of that name exists in the world: {}.", missed.join("; "))) {
+                notes.push(n);
+            }
+        }
+    }
+    (made, unresolved, notes)
+}
+
+/// `POST /api/doc-import/jobs/{id}/undo`: what this import created is deleted and what it merged into is put back, each only when it has not been changed
+/// since (its `updated_at` is still the one it had right after the import, and nothing else was attached to it).
+pub fn undo(db: &Connection, wid: i64, jid: i64) -> Result<Value, (u16, String)> {
+    let Some((status, blob)) = db.query_row("SELECT status, applied_json FROM doc_import_jobs WHERE id=?1 AND world_id=?2", params![jid, wid], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))).optional().ok().flatten() else {
+        return Err((404, "No such import in this world".into()));
+    };
+    if status != "applied" {
+        return Err((409, if status == "undone" { "This import was already undone.".into() } else { "This import has not been written, so there is nothing to undo.".into() }));
+    }
+    let rec: Value = serde_json::from_str(&blob).unwrap_or(json!({}));
+    let ours_rel: Vec<i64> = rec["relations"].as_array().map(|a| a.iter().filter_map(Value::as_i64).collect()).unwrap_or_default();
+    let mut removed: Vec<Value> = Vec::new();
+    let mut restored: Vec<Value> = Vec::new();
+    let mut kept: Vec<Value> = Vec::new();
+    for c in rec["created"].as_array().cloned().unwrap_or_default() {
+        let id = c["id"].as_i64().unwrap_or(0);
+        let name = c["name"].as_str().unwrap_or("").to_string();
+        let exists: Option<String> = db.query_row("SELECT COALESCE(updated_at,'') FROM entities WHERE id=?1 AND world_id=?2", params![id, wid], |r| r.get(0)).optional().ok().flatten();
+        let Some(upd) = exists else {
+            kept.push(json!({"id": id, "name": name, "why": "it is already gone"}));
+            continue;
+        };
+        if upd != c["updated_at"].as_str().unwrap_or("") {
+            kept.push(json!({"id": id, "name": name, "why": "it was edited after the import"}));
+            continue;
+        }
+        let our_notes: Vec<i64> = std::iter::once(c["note_id"].as_i64().unwrap_or(0)).chain(rec["extra_notes"].as_array().cloned().unwrap_or_default().iter().filter_map(Value::as_i64)).collect();
+        let note_ids: Vec<i64> = db.prepare("SELECT id FROM entity_notes WHERE entity_id=?1").and_then(|mut s| s.query_map(params![id], |r| r.get(0)).map(|it| it.flatten().collect())).unwrap_or_default();
+        let rel_ids: Vec<i64> = db.prepare("SELECT id FROM entity_relations WHERE source_id=?1 OR target_id=?1").and_then(|mut s| s.query_map(params![id], |r| r.get(0)).map(|it| it.flatten().collect())).unwrap_or_default();
+        let linked: bool = db.query_row("SELECT 1 FROM entity_links WHERE source_id=?1 OR target_id=?1", params![id], |_| Ok(())).is_ok();
+        let revs: i64 = db.query_row("SELECT COUNT(*) FROM entity_revisions WHERE entity_id=?1", params![id], |r| r.get(0)).unwrap_or(0);
+        if note_ids.iter().any(|n| !our_notes.contains(n) && !is_extra(&rec, *n)) || rel_ids.iter().any(|r| !ours_rel.contains(r)) || linked || revs > 1 {
+            kept.push(json!({"id": id, "name": name, "why": "something was added to it after the import"}));
+            continue;
+        }
+        if !begin(db) {
+            kept.push(json!({"id": id, "name": name, "why": "the database was busy"}));
+            continue;
+        }
+        let ok = (|| -> Option<()> {
+            db.execute("DELETE FROM entity_notes WHERE entity_id=?1", params![id]).ok()?;
+            db.execute("DELETE FROM entity_relations WHERE source_id=?1 OR target_id=?1", params![id]).ok()?;
+            db.execute("DELETE FROM entities WHERE id=?1 AND world_id=?2", params![id, wid]).ok()?;
+            Some(())
+        })();
+        if ok.is_some() && db.execute_batch("COMMIT").is_ok() {
+            removed.push(json!({"id": id, "name": name}));
+        } else {
+            rollback(db);
+            kept.push(json!({"id": id, "name": name, "why": "it could not be deleted"}));
+        }
+    }
+    for m in rec["merged"].as_array().cloned().unwrap_or_default() {
+        let id = m["id"].as_i64().unwrap_or(0);
+        let name = m["name"].as_str().unwrap_or("").to_string();
+        if m["changed"] != json!(true) {
+            continue;
+        }
+        let upd: Option<String> = db.query_row("SELECT COALESCE(updated_at,'') FROM entities WHERE id=?1 AND world_id=?2", params![id, wid], |r| r.get(0)).optional().ok().flatten();
+        let Some(upd) = upd else {
+            kept.push(json!({"id": id, "name": name, "why": "it is gone"}));
+            continue;
+        };
+        if upd != m["updated_at"].as_str().unwrap_or("") {
+            kept.push(json!({"id": id, "name": name, "why": "it was edited after the import"}));
+            continue;
+        }
+        if !begin(db) {
+            kept.push(json!({"id": id, "name": name, "why": "the database was busy"}));
+            continue;
+        }
+        let ok = (|| -> Result<(), &'static str> {
+            crate::entity_history::restore_revision(db, id, wid, m["rev"].as_i64().unwrap_or(0))?;
+            if let Some(n) = m["note_id"].as_i64() {
+                let _ = db.execute("DELETE FROM entity_notes WHERE id=?1 AND entity_id=?2", params![n, id]);
+            }
+            Ok(())
+        })();
+        match ok {
+            Ok(()) if db.execute_batch("COMMIT").is_ok() => restored.push(json!({"id": id, "name": name})),
+            Ok(()) => {
+                rollback(db);
+                kept.push(json!({"id": id, "name": name, "why": "it could not be written"}));
+            }
+            Err(why) => {
+                rollback(db);
+                kept.push(json!({"id": id, "name": name, "why": why}));
+            }
+        }
+    }
+    // what the import attached to the entries it took out or put back: its relations and the notes about connections that matched nothing
+    let undone: std::collections::HashSet<i64> = removed.iter().chain(restored.iter()).filter_map(|v| v["id"].as_i64()).collect();
+    for r in &ours_rel {
+        let src: Option<i64> = db.query_row("SELECT source_id FROM entity_relations WHERE id=?1", params![r], |x| x.get(0)).optional().ok().flatten();
+        if src.is_some_and(|s| undone.contains(&s)) {
+            let _ = db.execute("DELETE FROM entity_relations WHERE id=?1", params![r]);
+        }
+    }
+    for n in rec["extra_notes"].as_array().cloned().unwrap_or_default().iter().filter_map(Value::as_i64) {
+        let owner: Option<i64> = db.query_row("SELECT entity_id FROM entity_notes WHERE id=?1", params![n], |x| x.get(0)).optional().ok().flatten();
+        if owner.is_some_and(|o| undone.contains(&o)) {
+            let _ = db.execute("DELETE FROM entity_notes WHERE id=?1", params![n]);
+        }
+    }
+    let result = json!({"removed": removed, "restored": restored, "kept": kept});
+    let mut rec = rec;
+    rec["undone"] = json!(true);
+    rec["undo_result"] = result.clone();
+    let _ = db.execute("UPDATE doc_import_jobs SET status='undone', note=?1, applied_json=?2, updated_at=?3 WHERE id=?4", params![format!("Undone: {} removed, {} put back, {} left as they are", removed.len(), restored.len(), kept.len()), rec.to_string(), job::now_secs(), jid]);
+    Ok(json!({"ok": true, "removed": result["removed"], "restored": result["restored"], "kept": result["kept"]}))
+}
+
+fn is_extra(rec: &Value, note: i64) -> bool {
+    rec["merged"].as_array().is_some_and(|m| m.iter().any(|x| x["note_id"].as_i64() == Some(note))) || rec["extra_notes"].as_array().is_some_and(|m| m.iter().any(|x| x.as_i64() == Some(note)))
+}
