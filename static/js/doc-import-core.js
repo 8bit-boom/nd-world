@@ -1,0 +1,153 @@
+"use strict";
+// The words and numbers of the "Import from a document" dialog, apart from the DOM that shows them (docs/DOCUMENT_IMPORT.md).
+// Pure: the node tests in rust/nd-gateway/tests/doc_import_core.js run the same functions the page calls.
+(function (root) {
+  function esc(s) { return String(s == null ? "" : s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;"); }
+  function escAttr(s) { return esc(s).replace(/'/g, "&#39;"); }
+
+  // What POST /api/doc-import/jobs gets from the setup form.
+  function startPayload(fileIds, f) {
+    var s = function (k, n) { return String(f[k] == null ? "" : f[k]).trim().slice(0, n); };
+    var o = {
+      kinds: Array.isArray(f.kinds) ? f.kinds.slice(0, 40) : [],
+      split: ["ai", "heading", "list"].indexOf(f.split) >= 0 ? f.split : "ai",
+      default_kind: s("default_kind", 40),
+      tags: String(f.tags == null ? "" : f.tags).split(",").map(function (t) { return t.trim().toLowerCase(); }).filter(Boolean).slice(0, 12),
+      folder: s("folder", 200),
+      visibility: f.visibility === "players" ? "players" : "gm",
+      language: s("language", 40),
+      instruction: s("instruction", 1500),
+      mode: f.mode === "create" ? "create" : "update",
+      keep_file: !!f.keep_file,
+    };
+    return { file_ids: fileIds.slice(0, 10), options: o };
+  }
+
+  function mb(n) { return n >= 1048576 ? (n / 1048576).toFixed(1) + " MB" : Math.max(1, Math.round(n / 1024)) + " KB"; }
+
+  // One line about an uploaded file: what was read, and what to know about it.
+  function fileLine(file) {
+    if (!file) { return ""; }
+    var bits = [String(file.format || "").toUpperCase(), mb(file.size | 0)];
+    if (file.pages) { bits.push(file.pages + (file.pages === 1 ? " page" : " pages")); }
+    bits.push((file.chars | 0).toLocaleString("en-US") + " characters");
+    return bits.join(" · ");
+  }
+
+  // "Reading part 3 of 9 · 12 entries so far"
+  function progressText(job) {
+    if (!job) { return ""; }
+    var done = job.done | 0, total = job.total | 0;
+    var bits = [];
+    if (job.status === "running") {
+      bits.push(total ? "Part " + Math.min(total, done + 1) + " of " + total : (job.note || "Reading the documents…"));
+      if (job.found_so_far) { bits.push(job.found_so_far + " found so far"); }
+    } else {
+      bits.push(done + " of " + total + " parts read");
+      if (job.failed) { bits.push(job.failed + " failed"); }
+    }
+    return bits.join(" · ");
+  }
+
+  // ── the review list ──────────────────────────────────────────────────────────────────────────────────────────────
+
+  // The server's rows as the page edits them.
+  function reviewState(rows) {
+    return (rows || []).map(function (r) {
+      return {
+        id: r.id, tick: !!r.tick, name: r.name || "", kind: r.kind || "note", subtype: r.subtype || "", tags: (r.tags || []).join(", "), aliases: (r.aliases || []).join(", "),
+        summary: r.summary || "", body: r.body || "", relations: r.relations || [], pages: r.pages || [], sections: r.sections || [], quote: r.quote || "",
+        confidence: r.confidence || "medium", warnings: r.warnings || [], cut: !!r.cut, bodyChars: r.body_chars | 0,
+        candidates: r.candidates || [], action: (r.decision && r.decision.action) || "create", target: (r.decision && r.decision.target_id) | 0,
+      };
+    });
+  }
+
+  function setAll(state, on, visible) {
+    state.forEach(function (r) { if (!visible || visible.indexOf(r.id) >= 0) { r.tick = !!on; } });
+    return state;
+  }
+
+  // Which rows a filter shows: a kind ("" = all), words in the name / summary / body, only the rows with something to look at.
+  function filterRows(state, f) {
+    f = f || {};
+    var q = String(f.text || "").trim().toLowerCase();
+    return state.filter(function (r) {
+      if (f.kind && r.kind !== f.kind) { return false; }
+      if (f.onlyWarn && !r.warnings.length && r.confidence !== "low" && r.action !== "merge" && !r.candidates.length) { return false; }
+      if (q && (r.name + " " + r.summary + " " + r.body + " " + r.tags).toLowerCase().indexOf(q) < 0) { return false; }
+      return true;
+    });
+  }
+
+  function counts(state) {
+    var out = { total: state.length, ticked: 0, create: 0, merge: 0, skip: 0, warn: 0, kinds: {} };
+    state.forEach(function (r) {
+      out.kinds[r.kind] = (out.kinds[r.kind] || 0) + 1;
+      if (r.warnings.length) { out.warn += 1; }
+      if (!r.tick || r.action === "skip") { out.skip += 1; return; }
+      out.ticked += 1;
+      if (r.action === "merge" && r.target > 0) { out.merge += 1; } else { out.create += 1; }
+    });
+    return out;
+  }
+
+  // What the choice box of one row offers: new, merge into each candidate, skip.
+  function choices(row) {
+    var out = [{ value: "create", label: "Create a new entity" }];
+    (row.candidates || []).forEach(function (c) {
+      var how = { exact: "same name", alias: "same alias", normalised: "same name, other spelling", similar: "similar name" }[c.how] || c.how;
+      out.push({ value: "merge:" + c.id, label: "Merge into “" + c.name + "” (#" + c.id + ", " + how + ")" });
+    });
+    out.push({ value: "skip", label: "Skip this one" });
+    return out;
+  }
+  function choiceValue(row) { return row.action === "merge" && row.target > 0 ? "merge:" + row.target : row.action === "skip" ? "skip" : "create"; }
+  function setChoice(row, value) {
+    if (value === "skip") { row.action = "skip"; row.target = 0; row.tick = false; return row; }
+    var m = /^merge:(\d+)$/.exec(String(value));
+    if (m) { row.action = "merge"; row.target = Number(m[1]); row.tick = true; return row; }
+    row.action = "create"; row.target = 0; return row;
+  }
+
+  function list(s) { return String(s || "").split(",").map(function (t) { return t.trim(); }).filter(Boolean); }
+
+  // The body of POST .../apply: the ticked rows with the GM's edits.
+  function applyPayload(state) {
+    return {
+      rows: state.map(function (r) {
+        return {
+          id: r.id, include: !!r.tick && r.action !== "skip", action: r.action === "merge" && r.target > 0 ? "merge" : r.action === "skip" ? "skip" : "create", target_id: r.target | 0,
+          name: r.name, kind: r.kind, subtype: r.subtype, aliases: list(r.aliases), summary: r.summary, body: r.body, tags: list(r.tags),
+          relations: r.relations, pages: r.pages, sections: r.sections, quote: r.quote, confidence: r.confidence,
+        };
+      }).filter(function (r) { return r.include; }),
+    };
+  }
+
+  // The line after an import.
+  function resultText(a) {
+    if (!a) { return ""; }
+    var n = function (x) { return Array.isArray(x) ? x.length : (x | 0); };
+    var bits = [n(a.created) + " created", n(a.merged) + " merged", n(a.skipped) + " skipped"];
+    if (n(a.failed)) { bits.push(n(a.failed) + " failed"); }
+    var rel = a.relations | 0;
+    if (rel) { bits.push(rel + (rel === 1 ? " relation" : " relations")); }
+    return bits.join(" · ");
+  }
+
+  function undoText(u) {
+    if (!u) { return ""; }
+    var n = function (x) { return Array.isArray(x) ? x.length : 0; };
+    var s = n(u.removed) + " removed, " + n(u.restored) + " put back";
+    if (n(u.kept)) { s += ", " + n(u.kept) + " left as they are (" + u.kept.map(function (k) { return k.name + ": " + k.why; }).join("; ") + ")"; }
+    return s;
+  }
+
+  var POLLS = [1000, 1500, 2500, 4000, 6000];
+  function pollDelay(failures) { return POLLS[Math.min(POLLS.length - 1, Math.max(0, failures || 0))]; }
+
+  var api = { esc: esc, escAttr: escAttr, startPayload: startPayload, fileLine: fileLine, progressText: progressText, reviewState: reviewState, setAll: setAll, filterRows: filterRows, counts: counts, choices: choices, choiceValue: choiceValue, setChoice: setChoice, applyPayload: applyPayload, resultText: resultText, undoText: undoText, pollDelay: pollDelay, mb: mb };
+  if (typeof module !== "undefined" && module.exports) { module.exports = api; }
+  root.ndDocImportCore = api;
+})(typeof window !== "undefined" ? window : globalThis);

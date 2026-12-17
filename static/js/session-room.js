@@ -705,6 +705,7 @@
     const item = (label, fn) => { const b = el('button', '', label); b.type = 'button'; b.setAttribute('role', 'menuitem'); b.addEventListener('click', () => { closeCampMenu(); fn(); }); m.appendChild(b); };
     item('✨ Campaign summary…', summaryDialog);
     if (window.ndAiStatsBulk) item('🎲 AI stats for pinned…', () => window.ndAiStatsBulk.open(CID));
+    if (window.ndDocImport) item('📄 Import entities from a document…', () => window.ndDocImport.open());
     item('＋ Add many…', addMany);
     item(selecting ? '☑ Stop selecting' : '☑ Select pins…', () => setSelecting(!selecting));
     item('⬇ Export as Markdown', () => { window.location.href = base() + '/export.md'; });

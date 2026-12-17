@@ -3173,3 +3173,29 @@ body.home-night-on .home-edit-link { display: none; }
 .nd-stats table{display:block;overflow-x:auto}
 .nd-bulk-row{overflow-wrap:anywhere}
 @media (max-width:360px){.nd-stats-grid{grid-template-columns:1fr}}
+
+/* The "Import from a document" dialog (static/js/doc-import.js). */
+.nd-di{width:min(900px,96vw)}
+.nd-di-kinds{border:1px solid var(--border);border-radius:6px;margin:.5rem 0;padding:.3rem .6rem}
+.nd-di-kinds legend{font-size:.75rem;color:var(--text-dim);padding:0 .3rem}
+.nd-di-kindgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(190px,1fr));gap:0 .6rem}
+.nd-di-files{list-style:none;margin:.3rem 0;padding:0;font-size:.82rem}
+.nd-di-file{padding:.3rem 0;border-bottom:1px solid var(--border);overflow-wrap:anywhere}
+.nd-di-rm{background:none;border:1px solid var(--border);color:var(--text-dim);border-radius:4px;min-width:32px;min-height:32px;cursor:pointer;float:right}
+.nd-di-banner{background:var(--bg);border:1px solid var(--neon);border-radius:6px;padding:.4rem .6rem;font-size:.82rem}
+.nd-di-banner button,.nd-di-tools button{background:none;border:1px solid var(--border);color:var(--text);border-radius:4px;padding:.25rem .6rem;font:inherit;font-size:.8rem;cursor:pointer}
+.nd-di-bar{height:.6rem;border:1px solid var(--border);border-radius:4px;overflow:hidden;margin:.6rem 0}
+.nd-di-bar span{display:block;height:100%;background:var(--neon);transition:width .4s}
+.nd-di-tools{display:flex;gap:.5rem;flex-wrap:wrap;align-items:center;margin:.4rem 0}
+.nd-di-tools select,.nd-di-tools input[type="search"]{width:auto!important;min-width:9rem}
+.nd-di-list{list-style:none;margin:.3rem 0;padding:0}
+.nd-di-row{display:flex;flex-direction:column;gap:.3rem;padding:.55rem 0;border-bottom:1px solid var(--border);font-size:.82rem}
+.nd-di-row.off{opacity:.55}
+.nd-di-top{display:flex;gap:.4rem;align-items:center}
+.nd-di-top .nd-di-name{flex:1 1 auto;min-width:0}
+.nd-di-top .nd-di-kind{flex:0 0 auto;width:auto!important;max-width:42%}
+.nd-di-pick{width:1.2rem!important;height:1.2rem;flex:0 0 auto}
+.nd-di-dup{display:flex;flex-direction:column;gap:.15rem;font-size:.75rem;color:var(--text-dim)}
+.nd-di-more summary{cursor:pointer;font-size:.76rem;color:var(--text-dim);padding:.3rem 0;overflow-wrap:anywhere}
+.nd-di-body{font-family:inherit}
+@media (max-width:720px){.nd-di-pick{width:1.5rem!important;height:1.5rem}.nd-di-tools button,.nd-di-banner button{min-height:44px}.nd-di-top .nd-di-kind{max-width:48%}}
