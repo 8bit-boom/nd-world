@@ -858,7 +858,7 @@ bodies unchanged).
 **Depends on:** IM-10.
 
 ### IM-19 Better duplicate detection across files and against the world (M)
-Status: TODO
+Status: DONE 7c987a40
 
 **Problem/evidence:** `dupes::find_existing` (`dupes.rs:207`) compares name/alias/normalised/similar per proposal; across files only by name/alias
 (`dupes.rs:104`); transliteration variants (й → y/i/j, х → kh/h/x, ё → e/yo, ц → ts/c/tz) are not equalised; the similarity threshold is fixed (0.85).
