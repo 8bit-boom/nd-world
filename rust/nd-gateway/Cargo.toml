@@ -59,11 +59,16 @@ rhai = { version = "1", default-features = false, features = ["std", "no_module"
 pulldown-cmark = { version = "0.12", default-features = false, features = ["html"] }
 ttf-parser = { version = "0.25", default-features = false, features = ["std", "glyph-names"] }
 webp = { version = "0.3", default-features = false }
+# archive import (archive_import/): names of zip entries written without the UTF-8 flag (CP866 / CP1251), and 7z read-only (LZMA/LZMA2/BCJ/Delta; always opened with a memory limit)
+encoding_rs = "0.8"
+sevenz-rust2 = { version = "0.28", default-features = false }
 
 [dev-dependencies]
 reqwest = { version = "0.12", default-features = false, features = ["stream", "json"] }
 tempfile = "3"
 flate2 = "1"
+# test archives are built in the tests (7z writer)
+sevenz-rust2 = { version = "0.28", default-features = false, features = ["compress", "aes256"] }
 
 [features]
 # heap profile for a hunt for big allocations: cargo build --release --features dhat-heap; run with ND_DHAT_SECS=<n>, it writes dhat-heap.json after n seconds and exits
