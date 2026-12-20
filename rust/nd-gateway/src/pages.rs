@@ -717,22 +717,8 @@ pub fn entity_detail(pages: &Pages, cfg: &Config, uri: &Uri, headers: &HeaderMap
         None => return None,
     };
     let ewid = ewid.or_else(|| dtrace(679))?;
-    if !p.is_gm {
-        let member: i64 = db.query_row("SELECT count(*) FROM world_memberships WHERE world_id = ?1 AND user_id = ?2", [ewid, p.user_id], |r| r.get(0)).ok().or_else(|| dtrace(681))?;
-        if member == 0 {
-            return None;
-        }
-        let s = |k: &str| ent_world.get(k).and_then(|v| v.as_str());
-        let kind = entity.get("kind").and_then(|v| v.as_str()).unwrap_or("");
-        if nd_perm::sections::section_level(false, p.role.as_deref(), s("section_access_json"), s("custom_kinds_json"), &format!("kind_{kind}")).or_else(|| dtrace(687))? == "none" {
-            return None;
-        }
-        if !truthy_json(entity.get("visible_to_players")) {
-            let shared: i64 = db.query_row("SELECT count(*) FROM entity_player_access WHERE entity_id = ?1 AND user_id = ?2", [id, p.user_id], |r| r.get(0)).ok().or_else(|| dtrace(691))?;
-            if shared == 0 {
-                return None;
-            }
-        }
+    if !crate::audience::can_see_entity(&db, &ent_world, &entity, if p.is_gm { crate::audience::Viewer::Gm } else { crate::audience::Viewer::Player(p.user_id) }) {
+        return None;
     }
     let view_as_player = p.is_gm && query_param(uri, "as").as_deref() == Some("player");
     let is_gm = p.is_gm && !view_as_player;
@@ -741,7 +727,8 @@ pub fn entity_detail(pages: &Pages, cfg: &Config, uri: &Uri, headers: &HeaderMap
     } else {
         Some(p.user_id)
     };
-    let strip = |t: &str| -> Option<String> { nd_perm::gmonly::strip_gm_only(t, viewer_id, nd_render::now_minute()) };
+    let page_viewer = if is_gm { crate::audience::Viewer::Gm } else { viewer_id.map_or(crate::audience::Viewer::Table, crate::audience::Viewer::Player) };
+    let strip = |t: &str| -> Option<String> { crate::audience::text_for(t, page_viewer) };
     // the request's own visibility rule (filter_visible_entities) goes by the REAL viewer, not the preview
     let vis = if p.is_gm { "1".to_string() } else { format!("(e.visible_to_players IS NOT 0 OR e.id IN (SELECT entity_id FROM entity_player_access WHERE user_id = {}))", p.user_id) };
     let backlinks = rows(&format!("SELECT e.* FROM entities e JOIN entity_links l ON l.source_id = e.id WHERE l.target_id = ?1 AND {vis} ORDER BY e.kind, e.name"), &[&id]).or_else(|| dtrace(714))?;
@@ -803,6 +790,8 @@ pub fn entity_detail(pages: &Pages, cfg: &Config, uri: &Uri, headers: &HeaderMap
             }
         }
     }
+    // a custom field's text is filtered like the body: a player never sees [gmonly] text in a field value (docs/IMPORT_PLAN.md EX-01)
+    custom_fields = crate::audience::fields_for(&custom_fields, page_viewer);
     let body = entity.get("body").and_then(|v| v.as_str()).unwrap_or("").to_string();
     let summary = entity.get("summary").and_then(|v| v.as_str()).map(str::to_string);
     let safe_body = if is_gm { body.clone() } else { strip(&body).or_else(|| dtrace(747))? };

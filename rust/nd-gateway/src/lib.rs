@@ -20,6 +20,7 @@ pub mod entity_history;
 pub mod entity_fields;
 pub mod ai_stats;
 pub mod archive_import;
+pub mod audience;
 pub mod doc_import;
 pub mod calendar;
 pub mod misc_apis;

@@ -717,18 +717,11 @@ fn entity_preview(cfg: &Config, uri: &Uri, headers: &HeaderMap, id: i64) -> Opti
     let Some(wid) = e.get("world_id").and_then(|v| v.as_i64()) else { return None };
     let Some(w) = rows_of(&db, "SELECT * FROM worlds WHERE id = ?1", &[&wid])?.into_iter().next() else { return Some(crate::idpages::refusal(404)) };
     let t = |k: &str| e.get(k).and_then(|v| v.as_str()).unwrap_or("").to_string();
-    if !p.is_gm {
-        let member = db.query_row("SELECT 1 FROM world_memberships WHERE world_id = ?1 AND user_id = ?2", [wid, p.user_id], |_| Ok(())).is_ok();
-        let s = |k: &str| w.get(k).and_then(|v| v.as_str());
-        if !member || nd_perm::sections::section_level(false, p.role.as_deref(), s("section_access_json"), s("custom_kinds_json"), &format!("kind_{}", t("kind")))? == "none" {
-            return Some(crate::idpages::refusal(404));
-        }
-        if e.get("visible_to_players").and_then(|v| v.as_i64()).unwrap_or(0) == 0
-            && db.query_row("SELECT 1 FROM entity_player_access WHERE entity_id = ?1 AND user_id = ?2", [id, p.user_id], |_| Ok(())).is_err() {
-            return Some(crate::idpages::refusal(404));
-        }
+    let viewer = if p.is_gm { crate::audience::Viewer::Gm } else { crate::audience::Viewer::Player(p.user_id) };
+    if !crate::audience::can_see_entity(&db, &w, &e, viewer) {
+        return Some(crate::idpages::refusal(404));
     }
-    let strip = |text: &str| nd_perm::gmonly::strip_gm_only(text, Some(p.user_id), nd_render::now_minute());
+    let strip = |text: &str| crate::audience::text_for(text, viewer);
     let body = if p.is_gm { e.get("body").cloned().unwrap_or(Value::Null) } else {
         match e.get("body") {
             Some(Value::String(b)) => json!(strip(b)?),
@@ -755,17 +748,9 @@ pub(crate) fn entity_gate(db: &rusqlite::Connection, p: &crate::layout::PageCtx,
     let Some(e) = rows_of(db, "SELECT * FROM entities WHERE id = ?1", &[&id])?.into_iter().next() else { return Some(Err(crate::idpages::refusal(404))) };
     let wid = e.get("world_id").and_then(|v| v.as_i64())?;
     let Some(w) = rows_of(db, "SELECT * FROM worlds WHERE id = ?1", &[&wid])?.into_iter().next() else { return Some(Err(crate::idpages::refusal(404))) };
-    if !p.is_gm {
-        let kind = e.get("kind").and_then(|v| v.as_str()).unwrap_or("").to_string();
-        let member = db.query_row("SELECT 1 FROM world_memberships WHERE world_id = ?1 AND user_id = ?2", [wid, p.user_id], |_| Ok(())).is_ok();
-        let s = |k: &str| w.get(k).and_then(|v| v.as_str());
-        if !member || nd_perm::sections::section_level(false, p.role.as_deref(), s("section_access_json"), s("custom_kinds_json"), &format!("kind_{kind}"))? == "none" {
-            return Some(Err(crate::idpages::refusal(404)));
-        }
-        if e.get("visible_to_players").and_then(|v| v.as_i64()).unwrap_or(0) == 0
-            && db.query_row("SELECT 1 FROM entity_player_access WHERE entity_id = ?1 AND user_id = ?2", [id, p.user_id], |_| Ok(())).is_err() {
-            return Some(Err(crate::idpages::refusal(404)));
-        }
+    let viewer = if p.is_gm { crate::audience::Viewer::Gm } else { crate::audience::Viewer::Player(p.user_id) };
+    if !crate::audience::can_see_entity(db, &w, &e, viewer) {
+        return Some(Err(crate::idpages::refusal(404)));
     }
     Some(Ok((e, w)))
 }
@@ -2623,11 +2608,11 @@ fn hover_preview_config(cfg: &Config, uri: &Uri, headers: &HeaderMap) -> Option<
 /// `_entity_to_markdown(db, e, request)` (the entity .md download's text, shared by the kind zips); None for anything
 /// Python would render its own way
 pub(crate) fn entity_markdown(db: &rusqlite::Connection, p: &crate::layout::PageCtx, e: &Map<String, Value>, w: &Map<String, Value>, id: i64) -> Option<String> {
+    let viewer = if p.is_gm { crate::audience::Viewer::Gm } else { crate::audience::Viewer::Player(p.user_id) };
     let strip = |v: Option<&Value>| -> Option<Option<String>> {
         match v {
             None | Some(Value::Null) => Some(None),
-            Some(Value::String(s)) if p.is_gm || s.is_empty() => Some(Some(s.clone())),
-            Some(Value::String(s)) => Some(Some(nd_perm::gmonly::strip_gm_only(s, Some(p.user_id), nd_render::now_minute())?)),
+            Some(Value::String(s)) => Some(Some(crate::audience::text_for(s, viewer)?)),
             _ => None,
         }
     };
@@ -2655,12 +2640,14 @@ pub(crate) fn entity_markdown(db: &rusqlite::Connection, p: &crate::layout::Page
         parts.push(String::new());
     }
     parts.extend(["---".to_string(), String::new(), body, String::new()]);
-    let vis = if p.is_gm { "" } else { " AND visible_to_players IS 1" };
-    let notes = rows_of(db, &format!("SELECT * FROM entity_notes WHERE entity_id = ?1{vis} ORDER BY created_at"), &[&id])?;
+    let notes = crate::audience::notes_for(db, id, viewer)?;
     if !notes.is_empty() {
         parts.extend(["## Notes".to_string(), String::new()]);
         for n in &notes {
-            let content = strip(n.get("content"))??; // a None note is Python's TypeError
+            let content = match n.get("content") {
+                Some(Value::String(c)) => c.clone(),
+                _ => return None, // a None note is Python's TypeError
+            };
             parts.extend([content, String::new(), "---".to_string(), String::new()]);
         }
     }
@@ -2710,24 +2697,15 @@ pub(crate) fn kind_download_zip(cfg: &Config, uri: &Uri, headers: &HeaderMap, ki
             }
         }
     }
-    let vis = if p.is_gm { String::new() } else {
-        " AND (visible_to_players IS NOT 0 OR id IN (SELECT entity_id FROM entity_player_access WHERE user_id = ?2))".to_string()
-    };
     let sql = if selected {
         let list = ids.iter().map(|i| i.to_string()).collect::<Vec<_>>().join(",");
-        if ids.is_empty() {
-            format!("SELECT * FROM entities WHERE world_id = ?1 AND kind = '{kind}' AND id IN () {vis} ORDER BY name")
-        } else {
-            format!("SELECT * FROM entities WHERE world_id = ?1 AND kind = '{kind}' AND id IN ({list}) {vis} ORDER BY name")
-        }
+        format!("SELECT * FROM entities WHERE world_id = ?1 AND kind = ?2 AND id IN ({list}) ORDER BY name")
     } else {
-        format!("SELECT * FROM entities WHERE world_id = ?1 AND kind = '{kind}' {vis} ORDER BY name")
+        format!("SELECT * FROM entities WHERE world_id = ?1 AND kind = ?2 ORDER BY name")
     };
-    let rows: Vec<Map<String, Value>> = if p.is_gm {
-        rows_of(&db, &sql, &[&wid])?
-    } else {
-        rows_of(&db, &sql, &[&wid, &p.user_id])?
-    };
+    let viewer = if p.is_gm { crate::audience::Viewer::Gm } else { crate::audience::Viewer::Player(p.user_id) };
+    // who may see which entity is decided in one place (audience.rs), the same as on the entity page
+    let rows: Vec<Map<String, Value>> = rows_of(&db, &sql, &[&wid, &kind])?.into_iter().filter(|e| crate::audience::can_see_entity(&db, &w, e, viewer)).collect();
     let mut buf = std::io::Cursor::new(Vec::new());
     {
         let mut zf = zip::ZipWriter::new(&mut buf);
