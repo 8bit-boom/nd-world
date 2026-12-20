@@ -622,7 +622,30 @@ fn list_into_db(cfg: &Config, db: &Connection, bid: i64, format: detect::Format,
     let counts = json!({"entries": entries.len(), "files": f.files, "folders": f.folders, "refused": f.refused, "special": f.special, "encrypted": f.encrypted, "bytes": f.bytes});
     tx.execute("UPDATE archive_imports SET format=?1, name_encoding=?2, counts_json=?3 WHERE id=?4", params![format.word(), encoding, counts.to_string(), bid]).map_err(|_| safety::Refusal::new(500, "Could not record the files"))?;
     tx.commit().map_err(|_| safety::Refusal::new(500, "Could not record the files"))?;
+    recognise_nd_export(db, bid, reader.as_mut(), &mut budget, &entries);
     Ok(())
+}
+
+/// An archive whose root `manifest.json` says it is an nd-world export (docs/IMPORT_PLAN.md EX-09): the manifest is kept at once (the dialog shows
+/// "nd-world export from …" before Start), every entity file is an `ndexport` file read exactly (never by the AI), and the files that only describe the
+/// export (README, manifest, templates) are left alone.
+fn recognise_nd_export(db: &Connection, bid: i64, reader: &mut dyn safety::ArchiveReader, budget: &mut safety::Budget, entries: &[safety::Entry]) {
+    let Some(e) = entries.iter().find(|e| !e.is_dir && e.refused.is_none() && e.path == "manifest.json" && e.size > 0 && e.size <= 64 * 1024) else { return };
+    let mut manifest: Option<Value> = None;
+    let _ = reader.heads(&[(e.idx, 64 * 1024)], budget, &mut |_, head| {
+        manifest = serde_json::from_slice::<Value>(head).ok();
+    });
+    let Some(m) = manifest.filter(|m| m["app"] == "nd-world" && m["format"] == "nd-export") else { return };
+    let _ = db.execute("UPDATE archive_imports SET manifest_json=?1 WHERE id=?2", params![m.to_string(), bid]);
+    let _ = db.execute(
+        "UPDATE archive_import_items SET class='ignored', reason='Describes the nd-world export; nothing to import' WHERE batch_id=?1 AND parent_idx=-1 AND (path IN ('manifest.json','README.md') OR path LIKE 'templates/%.json')",
+        params![bid],
+    );
+    // the entries: notes of a vault, rows of tables (the entity files of a bundle are `ndexport` already); the AI is never offered for them
+    let _ = db.execute(
+        "UPDATE archive_import_items SET class='ndexport', reason='' WHERE batch_id=?1 AND parent_idx=-1 AND class IN ('structured','prose') AND format IN ('md','csv','tsv') AND path NOT IN ('README.md')",
+        params![bid],
+    );
 }
 
 /// `POST batches/{id}/encoding {encoding}`: read the names again from the stored raw bytes with another code page (zip names only).

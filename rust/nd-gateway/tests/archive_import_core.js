@@ -198,3 +198,9 @@ test('startOptions carries the chosen model', () => {
   assert.equal(core.startOptions({ model: '  m-1 ' }).model, 'm-1');
   assert.equal(core.startOptions({}).model, '');
 });
+
+test('startOptions carries the merge mode of an nd-world export', () => {
+  assert.equal(core.startOptions({}).merge, 'update');
+  assert.equal(core.startOptions({ merge: 'new_only' }).merge, 'new_only');
+  assert.equal(core.startOptions({ merge: 'overwrite' }).merge, 'update');
+});

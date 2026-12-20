@@ -724,3 +724,88 @@ async fn the_export_page_renders_the_card_for_the_gm() {
     assert_eq!(st, 200);
     assert!(String::from_utf8_lossy(&list).contains("bulk-export-btn"));
 }
+
+// ── EX-09: an nd-world export is recognised in the inventory ───────────────────────────────────────────────────────────
+
+fn item<'a>(v: &'a Value, path: &str) -> &'a Value {
+    v["items"].as_array().unwrap().iter().find(|i| i["path"] == path).unwrap_or_else(|| panic!("no {path} in {}", v["items"]))
+}
+
+#[tokio::test]
+async fn an_nd_export_is_recognised_and_preselected() {
+    let a = common::start("ex09-a.db").await;
+    seed_rich(&a);
+    let mut seen = 0;
+    for layout in ["vault", "bundle", "tables"] {
+        let (_, files) = export(&a, json!({"layout": layout, "include": {"clips": true}})).await;
+        let bid = upload_zip(&a, &format!("gull-{layout}.zip"), rezip(&files)).await;
+        // right after listing, before Start: the banner and the choices are there
+        let (_, v) = call(&a, "GET", &format!("/api/archive-import/batches/{bid}"), None).await;
+        assert_eq!(v["batch"]["status"], "listed", "{layout}");
+        let banner = v["batch"]["nd_export"]["text"].as_str().unwrap_or_else(|| panic!("{layout}: no banner in {}", v["batch"]));
+        assert!(banner.starts_with("nd-world export from ") && banner.contains("(GM copy)"), "{banner}");
+        assert_eq!(v["batch"]["nd_export"]["audience"], "gm");
+        for it in v["items"].as_array().unwrap() {
+            let path = it["path"].as_str().unwrap();
+            let (class, eff) = (it["class"].as_str().unwrap(), it["effective"].as_str().unwrap());
+            if path == "manifest.json" || path == "README.md" || path.starts_with("templates/") {
+                assert_eq!((class, eff), ("ignored", "skip"), "{layout}: {path}");
+            } else if path.ends_with(".md") || path.ends_with(".csv") || path.ends_with(".json") {
+                // an entity file is read exactly: never by the AI, even when the AI is set up
+                assert_eq!((class, eff), ("ndexport", "structured"), "{layout}: {path}");
+                assert_eq!(it["allowed"], json!(["skip", "structured"]), "{layout}: {path}");
+                seen += 1;
+            } else if path.starts_with("attachments/") {
+                assert!(matches!(eff, "picture" | "clip"), "{layout}: {path} {it}");
+            }
+        }
+        call(&a, "POST", &format!("/api/archive-import/batches/{bid}/discard"), None).await;
+    }
+    assert!(seen >= 5, "entity files of three layouts were seen: {seen}");
+    // a player copy says so
+    let (_, files) = export(&a, json!({"layout": "vault", "audience": "players"})).await;
+    let bid = upload_zip(&a, "gull-players.zip", rezip(&files)).await;
+    let (_, v) = call(&a, "GET", &format!("/api/archive-import/batches/{bid}"), None).await;
+    assert!(v["batch"]["nd_export"]["text"].as_str().unwrap().contains("player copy"), "{}", v["batch"]["nd_export"]);
+    // an archive that is not an export has no banner
+    let mut plain = std::collections::BTreeMap::new();
+    plain.insert("notes/Mira.md".to_string(), b"---\ntype: npc\n---\nA captain.\n".to_vec());
+    plain.insert("manifest.json".to_string(), br#"{"app":"something-else"}"#.to_vec());
+    call(&a, "POST", &format!("/api/archive-import/batches/{bid}/discard"), None).await;
+    let bid = upload_zip(&a, "plain.zip", rezip(&plain)).await;
+    let (_, v) = call(&a, "GET", &format!("/api/archive-import/batches/{bid}"), None).await;
+    assert!(v["batch"]["nd_export"].is_null(), "{}", v["batch"]);
+    assert_eq!(item(&v, "notes/Mira.md")["class"], "structured");
+}
+
+#[tokio::test]
+async fn re_importing_an_unchanged_export_shows_all_unchanged() {
+    let a = common::start("ex09-re-a.db").await;
+    seed_rich(&a);
+    let (_, files) = export(&a, json!({"layout": "vault"})).await;
+    let zip_bytes = rezip(&files);
+    let b = common::start("ex09-re-b.db").await;
+    import_all(&b, "gull-vault.zip", zip_bytes.clone(), json!({"default_kind": "note"})).await;
+    let (bid, jid, job) = review_with(&b, "gull-vault.zip", zip_bytes, json!({"default_kind": "note"})).await;
+    assert_eq!(job["meta"]["reimport"], json!({"new": 0, "changed": 0, "unchanged": 3}), "{}", job["meta"]);
+    assert!(job["review"].as_array().unwrap().iter().all(|r| r["tick"] == false && r["decision"]["action"] == "skip"));
+    let _ = jid;
+    call(&b, "POST", &format!("/api/archive-import/batches/{bid}/discard"), None).await;
+    // one entry edited and one added in the source world; the second world takes the export twice, with each merge mode
+    db(&a).execute("UPDATE entities SET body = body || ' Edited.' WHERE id = 902", []).unwrap();
+    insert_entity(&db(&a), 950, "npc", "Newcomer", "", "", 1, "A new face.");
+    let (_, files2) = export(&a, json!({"layout": "vault"})).await;
+    let zip2 = rezip(&files2);
+    let (bid, _, job) = review_with(&b, "gull-vault-2.zip", zip2.clone(), json!({"default_kind": "note"})).await;
+    assert_eq!(job["meta"]["reimport"], json!({"new": 1, "changed": 1, "unchanged": 2}), "{}", job["meta"]);
+    let by_name = |job: &Value, n: &str| job["review"].as_array().unwrap().iter().find(|r| r["name"] == n).unwrap().clone();
+    let changed = by_name(&job, "Pier 9");
+    assert_eq!((changed["tick"].clone(), changed["decision"]["action"].clone()), (json!(true), json!("merge")), "update changed, add new is the default");
+    assert_eq!(by_name(&job, "Newcomer")["reimport"]["state"], "new");
+    call(&b, "POST", &format!("/api/archive-import/batches/{bid}/discard"), None).await;
+    let (_, _, job) = review_with(&b, "gull-vault-2.zip", zip2, json!({"default_kind": "note", "merge": "new_only"})).await;
+    let changed = by_name(&job, "Pier 9");
+    assert_eq!((changed["tick"].clone(), changed["decision"]["action"].clone(), changed["reimport"]["state"].clone()), (json!(false), json!("skip"), json!("changed")), "add new only leaves a changed entry alone");
+    let newcomer = by_name(&job, "Newcomer");
+    assert_eq!(newcomer["tick"], true, "a new entry is still added");
+}

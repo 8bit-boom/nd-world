@@ -240,7 +240,8 @@ async fn a_world_json_export_becomes_proposals_with_fields_and_pictures() {
     let (_, v) = call(&t, "GET", &format!("/api/archive-import/batches/{bid}"), None).await;
     assert_eq!(item(&v, "gull-export.json")["class"], "ndexport");
     assert_eq!(item(&v, "gull-export.json")["effective"], "structured");
-    assert_eq!(item(&v, "manifest.json")["class"], "ndexport");
+    assert_eq!(item(&v, "manifest.json")["class"], "ignored", "the manifest describes the export (EX-09): it is read when the archive is listed, not imported");
+    assert!(v["batch"]["nd_export"]["text"].as_str().unwrap().contains("from Gull"), "the banner is there before Start");
     let (st, r) = call(&t, "POST", &format!("/api/archive-import/batches/{bid}/start"), Some(json!({"options": {}}))).await;
     assert_eq!(st, 200, "{r}");
     let v = settle(&t, bid).await;

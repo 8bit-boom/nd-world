@@ -180,9 +180,6 @@
     if (c.byChoice.map) { parts.push(plural(c.byChoice.map, "map", "maps") + " to import (GM-only)"); }
     if (c.byChoice.open) { parts.push(plural(c.byChoice.open, "inner archive", "inner archives") + " to open"); }
     var later = [];
-    [["ndexport", "nd-world export", "nd-world exports"]].forEach(function (p) {
-      if (c.byClass[p[0]]) { later.push(plural(c.byClass[p[0]], p[1], p[2])); }
-    });
     var skipped = c.byChoice.skip || 0;
     var s = plural(c.files, "file", "files") + (parts.length || later.length || skipped ? ": " : "") + parts.join(" · ");
     if (later.length) { s += (parts.length ? " · " : "") + later.join(", ") + " are not read in this version"; }
@@ -216,6 +213,7 @@
       language: s("language", 40),
       instruction: s("instruction", 1500),
       mode: f.mode === "create" ? "create" : "update",
+      merge: f.merge === "new_only" ? "new_only" : "update",
       think: ["low", "medium", "high"].indexOf(f.think) >= 0 ? f.think : "",
       keep_visibility: f.keep_visibility === true,
       model: s("model", 300),

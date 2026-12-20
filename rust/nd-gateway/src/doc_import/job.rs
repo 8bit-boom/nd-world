@@ -127,6 +127,9 @@ pub struct Opts {
     /// keep the `visible to players` an nd-world export saved (off: everything imported is GM-only, D-13)
     #[serde(default)]
     pub keep_visibility: bool,
+    /// a second import of an nd-world export: "" / "update" = update what changed and add what is new; "new_only" = only add what is new (docs/IMPORT_PLAN.md EX-09)
+    #[serde(default)]
+    pub merge: String,
     pub think: String,
     pub window: i64,
     /// the model chosen in the dialog ("" = the Import default, then the Assist default, then the system default)
@@ -139,7 +142,7 @@ pub struct Opts {
 
 impl Default for Opts {
     fn default() -> Self {
-        Opts { kinds: vec![], split: "ai".into(), default_kind: "note".into(), tags: vec![], folder: String::new(), visibility: "gm".into(), language: String::new(), instruction: String::new(), mode: "update".into(), keep_file: false, keep_visibility: false, think: String::new(), window: 0, model: String::new(), model_used: String::new() }
+        Opts { kinds: vec![], split: "ai".into(), default_kind: "note".into(), tags: vec![], folder: String::new(), visibility: "gm".into(), language: String::new(), instruction: String::new(), mode: "update".into(), keep_file: false, keep_visibility: false, merge: String::new(), think: String::new(), window: 0, model: String::new(), model_used: String::new() }
     }
 }
 
@@ -193,6 +196,7 @@ pub fn opts_from(db: &Connection, wid: i64, input: &Value) -> Opts {
         mode: if take("mode", 12) == "create" { "create".into() } else { "update".into() },
         keep_file: input.get("keep_file").and_then(Value::as_bool).unwrap_or(false),
         keep_visibility: input.get("keep_visibility").and_then(Value::as_bool).unwrap_or(false),
+        merge: if take("merge", 12) == "new_only" { "new_only".into() } else { String::new() },
         think: take("think", 24),
         window: input.get("window").and_then(Value::as_i64).unwrap_or(0).clamp(0, 65_536),
         model: input.get("model").and_then(Value::as_str).unwrap_or("").trim().to_string(),
@@ -675,7 +679,9 @@ async fn worker(cfg: Config, wid: i64, jid: i64) {
 
 /// The merged proposals of a job (every part that is done), each with what the world already has under that name. (rows, meta)
 pub fn review(db: &Connection, wid: i64, jid: i64) -> Option<(Vec<Value>, Value)> {
-    let mode: String = db.query_row("SELECT options_json FROM doc_import_jobs WHERE id=?1 AND world_id=?2", params![jid, wid], |r| r.get::<_, String>(0)).ok().and_then(|o| serde_json::from_str::<Opts>(&o).ok()).map(|o| o.mode).unwrap_or_else(|| "update".into());
+    let job_opts: Option<Opts> = db.query_row("SELECT options_json FROM doc_import_jobs WHERE id=?1 AND world_id=?2", params![jid, wid], |r| r.get::<_, String>(0)).ok().and_then(|o| serde_json::from_str::<Opts>(&o).ok());
+    let mode: String = job_opts.as_ref().map(|o| o.mode.clone()).unwrap_or_else(|| "update".into());
+    let new_only = job_opts.as_ref().is_some_and(|o| o.merge == "new_only");
     let parts: Vec<(i64, String, String, i64, String, String)> = db.prepare("SELECT idx, label, proposals_json, cut, status, kind FROM doc_import_parts WHERE job_id=?1 ORDER BY idx").ok()?.query_map(params![jid], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?))).ok()?.flatten().collect();
     let mut all: Vec<Proposal> = Vec::new();
     // what a structured reader found is never merged by name: each note or row is its own entry, with its own source
@@ -739,6 +745,14 @@ pub fn review(db: &Connection, wid: i64, jid: i64) -> Option<(Vec<Value>, Value)
         let key = crate::archive_import::sources::key_for_batch(db, batch_id);
         for r in rows.iter_mut() {
             let state = crate::archive_import::sources::annotate(db, wid, &key, r);
+            // "add new only": an entry that changed since the last import is left as it is (it stays in the list, unticked, so it can still be ticked by hand)
+            if new_only && state == "changed" {
+                r["tick"] = json!(false);
+                r["decision"] = json!({"action": "skip", "target_id": 0});
+                if let Some(w) = r["warnings"].as_array_mut() {
+                    w.push(json!("Changed since the last import, but “Add new only” is chosen: the entity is left as it is."));
+                }
+            }
             if !state.is_empty() {
                 let n = reimport[state].as_i64().unwrap_or(0) + 1;
                 reimport[state] = json!(n);

@@ -352,7 +352,8 @@ fn work(cfg: &Config, db: &Connection, wid: i64, user_id: i64, bid: i64, lang: &
     }
     let _ = embedded;
     if let Some(m) = &read.manifest {
-        let _ = db.execute("UPDATE archive_imports SET manifest_json=?1 WHERE id=?2", params![m.to_string(), bid]);
+        // the root manifest.json kept at listing time (EX-09) is the export's own word; an entity file's is only the fallback
+        let _ = db.execute("UPDATE archive_imports SET manifest_json=?1 WHERE id=?2 AND manifest_json IN ('', '{}')", params![m.to_string(), bid]);
     }
     set_note(db, bid, if file_ids.is_empty() { "Reading the notes…" } else { "Starting the AI…" });
     let jid = job::start_for_batch(cfg, db, wid, user_id, bid, &file_ids, parts, &row.options, lang).map_err(|(_, m)| m)?;
