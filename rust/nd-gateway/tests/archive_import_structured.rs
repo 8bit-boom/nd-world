@@ -54,7 +54,7 @@ async fn structured_parts_appear_in_the_review_without_any_model_call() {
     let t = common::start("ais_struct_review.db").await;
     let bid = upload(&t, "vault.zip", zip_of(&[("a.md", b"x")])).await;
     let c = db(&t);
-    let parts = vec![StructuredPart { label: "Мира.md".into(), file_idx: 1, proposals: vec![prop("Мира", "character", "Персонажи/Мира.md", "Персонажи")] }, StructuredPart { label: "Pier.md".into(), file_idx: 2, proposals: vec![prop("Pier 9", "location", "Pier.md", "")] }];
+    let parts = vec![StructuredPart { label: "Мира.md".into(), heading: false, file_idx: 1, proposals: vec![prop("Мира", "character", "Персонажи/Мира.md", "Персонажи")] }, StructuredPart { label: "Pier.md".into(), heading: false, file_idx: 2, proposals: vec![prop("Pier 9", "location", "Pier.md", "")] }];
     let jid = job::start_for_batch(&t.cfg, &c, 1, 1, bid, &[], parts, &json!({}), "en").unwrap();
     let (st, v) = call(&t, "GET", &format!("/api/doc-import/jobs/{jid}"), None).await;
     assert_eq!(st, 200, "{v}");
@@ -84,7 +84,7 @@ async fn apply_writes_folder_fields_and_the_source_note() {
     wolf.fields.insert("Habitat".into(), json!("forest"));
     wolf.fields.insert("Loot table".into(), json!("pelt | fang"));
     wolf.visibility = "players".into();
-    let jid = job::start_for_batch(&t.cfg, &c, 1, 1, bid, &[], vec![StructuredPart { label: "wolf.md".into(), file_idx: 1, proposals: vec![wolf] }], &json!({"tags": ["beasts"]}), "en").unwrap();
+    let jid = job::start_for_batch(&t.cfg, &c, 1, 1, bid, &[], vec![StructuredPart { label: "wolf.md".into(), heading: false, file_idx: 1, proposals: vec![wolf] }], &json!({"tags": ["beasts"]}), "en").unwrap();
     let (_, v) = call(&t, "GET", &format!("/api/doc-import/jobs/{jid}"), None).await;
     let mut rows = rows_of(&v);
     // the page cannot change what the reader found: a forged folder / fields in the request are ignored
