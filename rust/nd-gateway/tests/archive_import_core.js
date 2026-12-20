@@ -141,3 +141,10 @@ test('video and map files have choices, defaults and a summary line', () => {
   assert.match(text, /1 picture or clip/);
   assert.doesNotMatch(text, /not read in this version/);
 });
+
+test('the options box says "for the AI" only while a file goes to the AI', () => {
+  const doc = { idx: 0, class: 'prose', format: 'txt', size: 5 };
+  assert.equal(core.optionsLabel(core.countsOf([doc], true)), 'Options for the AI');
+  assert.equal(core.optionsLabel(core.countsOf([doc], false)), 'Import options');
+  assert.equal(core.optionsLabel(core.countsOf([{ idx: 1, class: 'structured', format: 'md', size: 5 }], true)), 'Import options');
+});

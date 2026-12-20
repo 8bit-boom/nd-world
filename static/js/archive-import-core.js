@@ -159,6 +159,9 @@
     return s;
   }
 
+  // The heading of the options box: "for the AI" only while some file is going to the AI.
+  function optionsLabel(counts) { return counts && counts.byChoice && counts.byChoice.ai > 0 ? "Options for the AI" : "Import options"; }
+
   // The status line of a batch.
   function statusText(b) {
     if (!b) { return ""; }
@@ -187,7 +190,7 @@
     };
   }
 
-  var api = { esc: esc, escAttr: escAttr, allowedChoices: allowedChoices, allowedOf: allowedOf, effectiveOf: effectiveOf, choiceLabel: choiceLabel, classIcon: classIcon, formatSize: formatSize, formatEta: formatEta, buildTree: buildTree, filesOf: filesOf, applyFolderChoice: applyFolderChoice, countsOf: countsOf, choicesPayload: choicesPayload, summaryText: summaryText, statusText: statusText, pollDelay: pollDelay, startOptions: startOptions };
+  var api = { esc: esc, escAttr: escAttr, allowedChoices: allowedChoices, allowedOf: allowedOf, effectiveOf: effectiveOf, choiceLabel: choiceLabel, classIcon: classIcon, formatSize: formatSize, formatEta: formatEta, buildTree: buildTree, filesOf: filesOf, applyFolderChoice: applyFolderChoice, countsOf: countsOf, choicesPayload: choicesPayload, summaryText: summaryText, optionsLabel: optionsLabel, statusText: statusText, pollDelay: pollDelay, startOptions: startOptions };
   if (typeof module !== "undefined" && module.exports) { module.exports = api; }
   root.ndArchiveImportCore = api;
 })(typeof window !== "undefined" ? window : globalThis);

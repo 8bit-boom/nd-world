@@ -318,11 +318,11 @@
     var keptLines = (kept.kept || []).map(function (k) { return "<li>Kept “" + esc(k.name) + "” in Workbench › Document imports.</li>"; }).concat((kept.not_kept || []).map(function (k) { return '<li>“' + esc(k.name) + "” was not kept: " + esc(k.why) + "</li>"; })).join("");
     var undone = v.status === "undone";
     body().innerHTML = '<p class="nd-stats-note" role="status"><strong>' + (undone ? "Undone. " : "") + esc(core.resultText(a)) + "</strong></p>" +
-      ((a.created || []).length ? "<h4>Created</h4><ul>" + a.created.map(link).join("") + "</ul>" : "") +
-      ((a.merged || []).length ? "<h4>Merged into existing</h4><ul>" + a.merged.map(link).join("") + "</ul>" : "") +
-      (failed ? '<h4>Failed</h4><ul class="nd-stats-err">' + failed + "</ul>" : "") +
+      ((a.created || []).length ? "<h4>Created</h4><ul class=\"nd-di-res\">" + a.created.map(link).join("") + "</ul>" : "") +
+      ((a.merged || []).length ? "<h4>Merged into existing</h4><ul class=\"nd-di-res\">" + a.merged.map(link).join("") + "</ul>" : "") +
+      (failed ? '<h4>Failed</h4><ul class="nd-di-res nd-stats-err">' + failed + "</ul>" : "") +
       ((a.unresolved || []).length ? '<p class="nd-stats-sub">' + a.unresolved.length + " connections named in the document matched no entry; they are noted on the entity (GM-only).</p>" : "") +
-      (keptLines ? "<ul>" + keptLines + "</ul>" : "") +
+      (keptLines ? "<ul class=\"nd-di-res\">" + keptLines + "</ul>" : "") +
       (undone ? '<p class="nd-stats-sub">' + esc(core.undoText(a.undo)) + "</p>" : '<p class="nd-stats-sub">Every new entity says where it came from in its History and in a GM-only note.</p>') +
       '<div class="nd-stats-actions">' + (undone ? "" : '<button type="button" id="nd-di-undo">Undo this import</button>') + '<button type="button" id="nd-di-new">Import another document</button></div>';
     var u = $("nd-di-undo");

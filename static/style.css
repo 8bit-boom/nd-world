@@ -3227,6 +3227,9 @@ body.home-night-on .home-edit-link { display: none; }
 .nd-ai-opts{margin:.5rem 0}
 .nd-ai-opts summary{cursor:pointer;min-height:32px;display:flex;align-items:center}
 @media (max-width:720px){.nd-ai-tog{min-width:44px;min-height:44px}.nd-ai-sel,.nd-ai-fsel{flex:1 1 100%;min-height:44px}.nd-ai-drop{min-height:9rem}}
+.nd-di-res{margin:.3rem 0;padding:0 0 0 1.3rem;list-style:disc outside}
+.nd-di-res li{overflow-wrap:anywhere}
+@media (max-width:720px){.nd-di-res{padding-left:1.5rem}}
 .nd-di-rep{list-style:none;margin:.3rem 0;padding:0;font-size:.8rem;display:flex;flex-direction:column;gap:.25rem}
 .nd-di-rep li{overflow-wrap:anywhere}
 .nd-di-rep-failed{color:var(--danger,#c0392b)}

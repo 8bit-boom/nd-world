@@ -86,6 +86,7 @@ for (const look of W.LOOKS) {
     assert.match(sum, /3 notes and tables as entities \(no AI\)/, sum);
     assert.match(sum, /3 pictures and clips to attach where they match/, sum);
     assert.match(sum, /1 map to import \(GM-only\)/, sum);
+    assert.equal((await page.locator('#nd-ai-opts-label').innerText()).trim(), 'Import options', 'no file goes to the AI, so the options are not "for the AI"');
     const choices = await page.locator('.nd-ai-sel[aria-label*="wolves.csv"]').innerText();
     assert.match(choices, /Make entities \(no AI\)/);
     assert.match(await page.locator('.nd-ai-sel[aria-label*="stray.png"]').innerText(), /Attach to the entity it matches/);
@@ -121,6 +122,9 @@ for (const look of W.LOOKS) {
     assert.match(rep, /clips\/Мира\.mp4 — attached/);
     assert.equal(row("SELECT COUNT(*) AS n FROM schematics WHERE image_url LIKE '/uploads/schematics/%'").n, 1, 'the map became a schematic');
     assert.equal(row("SELECT COUNT(*) AS n FROM video_clips WHERE entity_id IS NOT NULL AND visible_to_players=0").n, 1, 'the clip is attached hidden');
+    // the Created list keeps its bullets inside the screen
+    const bullets = await page.locator('ul.nd-di-res').first().evaluate((u) => { const cs = getComputedStyle(u), r = u.getBoundingClientRect(); return { type: cs.listStyleType, pad: parseFloat(cs.paddingLeft), left: r.left, width: innerWidth }; });
+    assert.equal(bullets.type, 'disc'); assert.ok(bullets.pad >= 16 && bullets.left + bullets.pad > 8 && bullets.left < bullets.width, 'bullets: ' + JSON.stringify(bullets));
     await W.shot(page, 'pass2-' + look.name + '-3-report');
     await clean(page, look.name + ' report');
 

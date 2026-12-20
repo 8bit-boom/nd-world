@@ -143,6 +143,8 @@
     n.textContent = core.summaryText(c, S.view && S.view.estimate);
     var go = $("nd-ai-go");
     if (go) { go.disabled = ((c.byChoice.ai || 0) + (c.byChoice.open || 0) + (c.byChoice.structured || 0) + (c.byChoice.picture || 0) + (c.byChoice.clip || 0) === 0) || (c.byChoice.ai > 0 && !S.aiReady); }
+    var ol = $("nd-ai-opts-label");
+    if (ol) { ol.textContent = core.optionsLabel(c); }
     var warn = $("nd-ai-warn");
     if (warn) { var e = S.view && S.view.estimate; warn.textContent = e && e.warning ? e.warning : ""; }
   }
@@ -159,7 +161,7 @@
     var kinds = o.kinds.map(function (k) { var on = ["race", "profession", "feat"].indexOf(k.id) < 0; return '<label class="nd-stats-opt"><input type="checkbox" class="nd-ai-kindbox" value="' + attr(k.id) + '"' + (on ? " checked" : "") + "> " + esc((k.icon || "") + " " + k.label) + "</label>"; }).join("");
     var kindOpts = o.kinds.map(function (k) { return '<option value="' + attr(k.id) + '"' + (k.id === "note" ? " selected" : "") + ">" + esc(k.label) + "</option>"; }).join("");
     var folders = (o.folders || []).map(function (f) { return '<option value="' + attr(f) + '">'; }).join("");
-    return '<details class="nd-ai-opts"><summary>Options for the AI</summary><fieldset class="nd-di-kinds"><legend>What to extract</legend><div class="nd-di-kindgrid">' + kinds + "</div></fieldset>" +
+    return '<details class="nd-ai-opts"><summary id="nd-ai-opts-label">' + esc(core.optionsLabel(core.countsOf(S.items, S.aiReady))) + '</summary><fieldset class="nd-di-kinds"><legend>What to extract</legend><div class="nd-di-kindgrid">' + kinds + "</div></fieldset>" +
       '<div class="nd-stats-grid">' +
       '<label>How to split <select id="nd-ai-split"><option value="ai">The AI decides</option><option value="heading">One entity per heading</option><option value="list">One per list item or table row</option></select></label>' +
       '<label>Kind when unclear <select id="nd-ai-default">' + kindOpts + "</select></label>" +
