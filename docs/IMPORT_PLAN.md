@@ -793,7 +793,7 @@ tags, aliases, summary, body, custom fields, visibility (when OD-13 allows; else
 **Risks/Rollback:** none beyond the module. **Depends on:** EX-02, IM-13, IM-16.
 
 ### EX-05 CSV / TSV per kind (S)
-Status: TODO
+Status: DONE 9d5aacf2
 
 **Change:** `archive_export/tables.rs`: `<kind>.csv` (UTF-8 with BOM so Excel opens Cyrillic) per kind in the selection: columns `id, name, kind, subtype,
 folder, tags, aliases, summary, body, visible_to_players (GM copy only)` then one column per template field of that kind (`entity_templates.fields_json`
