@@ -27,6 +27,9 @@ pub const MAX_PARALLEL: usize = 2;
 /// Item numbers of the pictures found inside an nd-world export's JSON start here (far above any archive's own numbers).
 pub const EMBEDDED_BASE: i64 = 4_000_000_000_000;
 
+/// Item numbers of the pictures found inside a .docx / .odt start here: `DOC_PICTURE_BASE + the document's item number * 100 + the picture's number`.
+pub const DOC_PICTURE_BASE: i64 = 8_000_000_000_000;
+
 /// Item numbers of the files of an inner archive start here: `(parent idx + 1) * 1,000,000 + the file's number inside it`.
 pub fn base_of(parent_idx: i64) -> i64 {
     (parent_idx + 1) * 1_000_000
@@ -444,7 +447,7 @@ impl Pass<'_> {
                 let (status, note) = match res {
                     // a file read without the AI (or attached as it is) stays on disk until Apply
                     Ok(_) if keep2.contains(&idx) => ("extracted".to_string(), String::new()),
-                    Ok(_) => member_to_text(&db, wid, user_id, bid, idx, &path, &safety::member_path(&target2, inner)),
+                    Ok(_) => member_to_text(&db, wid, user_id, bid, idx, &path, &safety::member_path(&target2, inner), &store::tmp_dir(&cfg2, bid)),
                     Err(m) if m == "Stopped" => ("queued".to_string(), String::new()),
                     Err(m) => ("failed".to_string(), m.clone()),
                 };
@@ -473,7 +476,7 @@ fn doc_file_of(db: &Connection, bid: i64, idx: i64) -> Option<i64> {
 }
 
 /// One unpacked member: read it into text, stage the text for the job, delete the member file. Returns the item's new status and note.
-fn member_to_text(db: &Connection, wid: i64, user_id: i64, bid: i64, idx: i64, path: &str, file: &Path) -> (String, String) {
+fn member_to_text(db: &Connection, wid: i64, user_id: i64, bid: i64, idx: i64, path: &str, file: &Path, tmp_root: &Path) -> (String, String) {
     let bytes = match std::fs::read(file) {
         Ok(b) => b,
         Err(_) => return ("failed".into(), "The unpacked file could not be read back".into()),
@@ -495,7 +498,43 @@ fn member_to_text(db: &Connection, wid: i64, user_id: i64, bid: i64, idx: i64, p
     }
     let fid = db.last_insert_rowid();
     let _ = db.execute("UPDATE archive_import_items SET sha256=?1, doc_file_id=?2, format=?3 WHERE batch_id=?4 AND idx=?5", params![sha, fid, ex.format, bid, idx]);
-    ("extracted".into(), ex.notes.join(" "))
+    let mut notes = ex.notes.clone();
+    notes.extend(keep_document_pictures(db, bid, idx, path, &name, &bytes, tmp_root));
+    ("extracted".into(), notes.join(" "))
+}
+
+/// The pictures inside a .docx / .odt become items of the batch of their own (class `image`, found under a heading, never matched by name), kept on disk until
+/// Apply attaches them to the entry of their section (IM-25). Returns the notes for the document (what was left out).
+fn keep_document_pictures(db: &Connection, bid: i64, idx: i64, path: &str, name: &str, bytes: &[u8], tmp_root: &Path) -> Vec<String> {
+    let found = text::pictures(name, bytes);
+    let mut notes = vec![];
+    let mut under_no_heading = 0;
+    for (n, pic) in found.kept.iter().enumerate() {
+        if pic.path.is_empty() {
+            under_no_heading += 1;
+            continue;
+        }
+        let item_idx = DOC_PICTURE_BASE + idx * 100 + n as i64;
+        let Ok(mut f) = safety::create_member(tmp_root, item_idx as usize) else { continue };
+        if std::io::Write::write_all(&mut f, &pic.bytes).is_err() {
+            continue;
+        }
+        let result = json!({"doc_idx": idx, "doc_path": path, "heading": pic.path.join(" > ")}).to_string();
+        let _ = db.execute(
+            "INSERT OR IGNORE INTO archive_import_items (batch_id, idx, parent_idx, path, folder, size, packed, class, format, status, choice, note, result_json) VALUES (?1,?2,-1,?3,'',?4,?4,'image',?5,'extracted','',?6,?7)",
+            params![bid, item_idx, format!("{path}/{}", pic.name), pic.bytes.len() as i64, pic.ext, format!("Picture inside {name}, under “{}”", pic.path.join(" > ")), result],
+        );
+    }
+    if under_no_heading > 0 {
+        notes.push(format!("{under_no_heading} {} before the first heading {} not attached to anything.", if under_no_heading == 1 { "picture" } else { "pictures" }, if under_no_heading == 1 { "was" } else { "were" }));
+    }
+    if found.over_cap > 0 {
+        notes.push(format!("{} {} past the first {} {} not kept.", found.over_cap, if found.over_cap == 1 { "picture" } else { "pictures" }, text::MAX_PICTURES, if found.over_cap == 1 { "was" } else { "were" }));
+    }
+    if found.unusable > 0 {
+        notes.push(format!("{} embedded {} too large or not a picture and {} left out.", found.unusable, if found.unusable == 1 { "file was" } else { "files were" }, if found.unusable == 1 { "was" } else { "were" }));
+    }
+    notes
 }
 
 /// Open an archive found inside the upload: unpack it (as `m<idx>.bin`), list it, and add its files as items under it. Returns the number of files.

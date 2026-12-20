@@ -872,6 +872,7 @@ pub fn review(db: &Connection, wid: i64, jid: i64) -> Option<(Vec<Value>, Value)
     // an archive's pictures and clips: what each entry named, and what the matching rules found among the unpacked files
     let batch_id: i64 = db.query_row("SELECT batch_id FROM doc_import_jobs WHERE id=?1", params![jid], |r| r.get(0)).unwrap_or(0);
     let media_rows: Vec<Vec<Value>> = if batch_id > 0 {
+        let doc_pics = crate::archive_import::media::document_pictures(db, batch_id);
         let keys: Vec<(Vec<String>, String, String, Vec<proposal::MediaRef>)> = merged
             .iter()
             .map(|p| {
@@ -879,7 +880,14 @@ pub fn review(db: &Connection, wid: i64, jid: i64) -> Option<(Vec<Value>, Value)
                 let path = p.source.as_ref().map(|s| s.path.clone()).unwrap_or_default();
                 let folder = path.rsplit_once('/').map(|(f, _)| f.to_string()).unwrap_or_default();
                 let stem = path.rsplit('/').next().unwrap_or("").rsplit_once('.').map(|(a, _)| a.to_string()).unwrap_or_default();
-                (names, folder, stem, p.media.clone())
+                // the pictures that sat in the entry's own section of a Word / OpenDocument file (IM-25)
+                let mut media = p.media.clone();
+                for m in crate::archive_import::media::document_media(&doc_pics, &p.sections, p.source.as_ref().map(|s| s.path.as_str())) {
+                    if !media.iter().any(|x| x.item_idx == m.item_idx) {
+                        media.push(m);
+                    }
+                }
+                (names, folder, stem, media)
             })
             .collect();
         crate::archive_import::media::decorate(db, batch_id, &keys)

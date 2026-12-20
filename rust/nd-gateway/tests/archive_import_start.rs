@@ -509,3 +509,83 @@ async fn the_heading_split_without_ai_works_on_an_archive_batch_and_never_calls_
     assert_eq!(job["review"][0]["source"]["path"], "Харбор/notes.md");
     assert!(studio.seen.lock().unwrap().is_empty());
 }
+
+// ── IM-25: pictures inside a .docx ──────────────────────────────────────────────────────────────────────────────────
+
+fn png_bytes(shade: u8) -> Vec<u8> {
+    let img = image::RgbImage::from_pixel(8, 8, image::Rgb([shade, 30, 30]));
+    let mut buf = std::io::Cursor::new(Vec::new());
+    img.write_to(&mut buf, image::ImageFormat::Png).unwrap();
+    buf.into_inner()
+}
+
+/// A Word file: `blocks` are (style, text) paragraphs; a text starting with `@` is a paragraph holding the picture `rIdN` instead.
+fn docx_with_pictures(blocks: &[(&str, &str)], pics: &[(&str, Vec<u8>)]) -> Vec<u8> {
+    use std::io::Write;
+    let mut buf = Vec::new();
+    {
+        let mut z = zip::ZipWriter::new(std::io::Cursor::new(&mut buf));
+        let o = zip::write::SimpleFileOptions::default();
+        let mut xml = String::from("<?xml version=\"1.0\"?><w:document xmlns:w=\"http://schemas.openxmlformats.org/wordprocessingml/2006/main\" xmlns:r=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships\" xmlns:a=\"http://schemas.openxmlformats.org/drawingml/2006/main\"><w:body>");
+        for (style, text) in blocks {
+            if let Some(rid) = text.strip_prefix('@') {
+                xml.push_str(&format!("<w:p><w:r><w:drawing><a:graphic><a:graphicData><a:blip r:embed=\"{rid}\"/></a:graphicData></a:graphic></w:drawing></w:r></w:p>"));
+            } else {
+                let ppr = if style.is_empty() { String::new() } else { format!("<w:pPr><w:pStyle w:val=\"{style}\"/></w:pPr>") };
+                xml.push_str(&format!("<w:p>{ppr}<w:r><w:t>{text}</w:t></w:r></w:p>"));
+            }
+        }
+        xml.push_str("</w:body></w:document>");
+        z.start_file("word/document.xml", o).unwrap();
+        z.write_all(xml.as_bytes()).unwrap();
+        let mut rels = String::from("<?xml version=\"1.0\"?><Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\">");
+        for (rid, _) in pics {
+            rels.push_str(&format!("<Relationship Id=\"{rid}\" Type=\"image\" Target=\"media/{rid}.png\"/>"));
+        }
+        rels.push_str("</Relationships>");
+        z.start_file("word/_rels/document.xml.rels", o).unwrap();
+        z.write_all(rels.as_bytes()).unwrap();
+        for (rid, bytes) in pics {
+            z.start_file(format!("word/media/{rid}.png"), o).unwrap();
+            z.write_all(bytes).unwrap();
+        }
+        z.finish().unwrap();
+    }
+    buf
+}
+
+#[tokio::test]
+async fn a_docx_picture_under_a_heading_attaches_to_that_entity() {
+    let (t, studio) = world("ais_docx_picture.db", by_words(vec![])).await;
+    let docx = docx_with_pictures(
+        &[("Heading1", "Harbor"), ("Heading2", "Mira"), ("", "Captain of the Gull."), ("Heading2", "Pier 9"), ("", "Where the ferry ends."), ("", "@rId7"), ("Heading2", "Lighthouse"), ("", "Dark after dusk.")],
+        &[("rId7", png_bytes(210))],
+    );
+    let (_, v) = upload(&t, "book.zip", zip_of(&[("Харбор/book.docx", &docx)])).await;
+    let id = v["batch"]["id"].as_i64().unwrap();
+    let (st, v) = start(&t, id, json!({"split": "heading_noai", "heading_level": 2, "default_kind": "note"})).await;
+    assert_eq!(st, 200, "{v}");
+    let v = settle(&t, id).await;
+    assert_eq!(v["batch"]["status"], "review", "{}", v["batch"]);
+    let jid = v["batch"]["doc_job_id"].as_i64().unwrap();
+    let job = wait_job(&t, jid).await;
+    let rows = job["review"].as_array().unwrap();
+    let by = |n: &str| rows.iter().find(|r| r["name"] == n).unwrap_or_else(|| panic!("no row {n}: {job}")).clone();
+    assert_eq!(by("Pier 9")["media"].as_array().unwrap().len(), 1, "{job}");
+    assert_eq!(by("Pier 9")["media"][0]["how"], "document");
+    assert!(by("Mira")["media"].as_array().unwrap().is_empty() && by("Lighthouse")["media"].as_array().unwrap().is_empty(), "only the section the picture sits in");
+    let payload: Vec<Value> = rows.iter().map(|r| { let mut r = r.clone(); r["include"] = r["tick"].clone(); r["action"] = r["decision"]["action"].clone(); r["target_id"] = r["decision"]["target_id"].clone(); r }).collect();
+    let (st, a) = call(&t, "POST", &format!("/api/doc-import/jobs/{jid}/apply"), Some(json!({"rows": payload}))).await;
+    assert_eq!(st, 200, "{a}");
+    assert_eq!((a["media"]["portraits"].as_i64(), a["media"]["pictures"].as_i64()), (Some(0), Some(1)), "a Media picture, never the portrait: {a}");
+    let c = db(&t);
+    let (img, media): (Option<String>, String) = c.query_row("SELECT image_url, COALESCE(media_images_json,'[]') FROM entities WHERE name='Pier 9'", [], |r| Ok((r.get(0)?, r.get(1)?))).unwrap();
+    assert!(img.unwrap_or_default().is_empty());
+    let list: Value = serde_json::from_str(&media).unwrap();
+    assert_eq!((list.as_array().unwrap().len(), &list[0]["visible"]), (1, &json!(false)), "hidden from players: {media}");
+    assert!(studio.seen.lock().unwrap().is_empty(), "no model was asked");
+    // Undo takes the picture back
+    let (st, u) = call(&t, "POST", &format!("/api/doc-import/jobs/{jid}/undo"), Some(json!({}))).await;
+    assert_eq!(st, 200, "{u}");
+    assert_eq!(u["media_removed"], 1, "{u}");
+}

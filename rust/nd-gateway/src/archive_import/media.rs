@@ -97,9 +97,39 @@ pub fn auto_match(cands: &[Cand], rows: &[RowKey], explicit: &[Vec<MediaRef>]) -
     out
 }
 
+/// A picture found inside a document: which document, under which headings (`A > B`), and its item.
+#[derive(Debug, Clone, PartialEq)]
+pub struct DocPicture {
+    pub doc_path: String,
+    pub heading: String,
+    pub item_idx: i64,
+}
+
+/// The pictures of the batch that sat inside its .docx / .odt files (IM-25).
+pub fn document_pictures(db: &Connection, bid: i64) -> Vec<DocPicture> {
+    db.prepare("SELECT idx, result_json FROM archive_import_items WHERE batch_id=?1 AND idx>=?2 AND class='image' AND status='extracted' ORDER BY idx")
+        .and_then(|mut s| {
+            s.query_map(params![bid, super::run::DOC_PICTURE_BASE], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?)))
+                .map(|it| it.flatten().filter_map(|(idx, j)| {
+                    let v: Value = serde_json::from_str(&j).ok()?;
+                    Some(DocPicture { doc_path: v["doc_path"].as_str()?.to_string(), heading: v["heading"].as_str()?.to_string(), item_idx: idx })
+                }).collect())
+        })
+        .unwrap_or_default()
+}
+
+/// The media an entry gets from the pictures of its own section: pictures of a document whose headings are one of the entry's sections (and, when the
+/// entry knows its file, that file). How is `document`: a picture of the Media tab, never the portrait.
+pub fn document_media(pics: &[DocPicture], sections: &[String], source_path: Option<&str>) -> Vec<MediaRef> {
+    pics.iter()
+        .filter(|p| sections.iter().any(|s| *s == p.heading) && source_path.is_none_or(|sp| sp.is_empty() || p.doc_path.chars().take(200).collect::<String>() == sp))
+        .map(|p| MediaRef { item_idx: p.item_idx, how: "document".into() })
+        .collect()
+}
+
 /// The files of a batch that are unpacked and may be attached.
 pub fn candidates(items: &[Item]) -> Vec<Cand> {
-    items.iter().filter(|i| matches!(i.class.as_str(), "image" | "audio" | "video") && i.status == "extracted").map(|i| Cand { idx: i.idx, path: i.path.clone(), class: i.class.clone() }).collect()
+    items.iter().filter(|i| i.idx < super::run::DOC_PICTURE_BASE && matches!(i.class.as_str(), "image" | "audio" | "video") && i.status == "extracted").map(|i| Cand { idx: i.idx, path: i.path.clone(), class: i.class.clone() }).collect()
 }
 
 /// The unpacked file of an item.

@@ -191,6 +191,8 @@ pub(crate) enum Block {
     Text(String),
     /// the following blocks are on this page
     Page(u32),
+    /// a picture the paragraph holds: how the file is named inside the document (`word/media/image1.png` once resolved), for `pictures`
+    Picture(String),
 }
 
 fn from_blocks(format: &str, blocks: Vec<Block>, notes: Vec<String>) -> Extracted {
@@ -233,6 +235,7 @@ fn from_blocks(format: &str, blocks: Vec<Block>, notes: Vec<String>) -> Extracte
                     s.page_end = page;
                 }
             }
+            Block::Picture(_) => {}
             Block::Text(t) => {
                 let s = cur.get_or_insert_with(|| fresh(page, &path, 0));
                 s.text.push_str(&t);
@@ -425,11 +428,10 @@ fn heading_level_of(style_id: &str, style_name: &str) -> Option<u8> {
     None
 }
 
-fn read_docx(name: &str, bytes: &[u8]) -> Result<Extracted, Refusal> {
-    let bad = || refuse(422, "unreadable", format!("“{name}” could not be read as a Word document (damaged?)"));
-    let mut z = zip::ZipArchive::new(std::io::Cursor::new(bytes)).map_err(|_| bad())?;
-    let xml = zip_text(&mut z, "word/document.xml").ok_or_else(bad)?;
-    let styles_xml = zip_text(&mut z, "word/styles.xml").unwrap_or_default();
+/// The blocks of a Word file, with the relationship ids of its pictures (`Block::Picture("rId5")`).
+fn docx_blocks(z: &mut zip::ZipArchive<std::io::Cursor<&[u8]>>) -> Option<Vec<Block>> {
+    let xml = zip_text(z, "word/document.xml")?;
+    let styles_xml = zip_text(z, "word/styles.xml").unwrap_or_default();
     let mut style_names: std::collections::HashMap<String, String> = std::collections::HashMap::new();
     if let Ok(sd) = roxmltree::Document::parse(&styles_xml) {
         for s in sd.descendants().filter(|n| n.has_tag_name("style")) {
@@ -438,8 +440,8 @@ fn read_docx(name: &str, bytes: &[u8]) -> Result<Extracted, Refusal> {
             }
         }
     }
-    let doc = roxmltree::Document::parse(&xml).map_err(|_| bad())?;
-    let Some(body) = doc.descendants().find(|n| n.has_tag_name("body")) else { return Err(bad()) };
+    let doc = roxmltree::Document::parse(&xml).ok()?;
+    let body = doc.descendants().find(|n| n.has_tag_name("body"))?;
     let mut blocks: Vec<Block> = Vec::new();
     let mut page = 1u32;
     let mut saw_break = false;
@@ -453,6 +455,13 @@ fn read_docx(name: &str, bytes: &[u8]) -> Result<Extracted, Refusal> {
     if saw_break {
         blocks.insert(0, Block::Page(1));
     }
+    Some(blocks)
+}
+
+fn read_docx(name: &str, bytes: &[u8]) -> Result<Extracted, Refusal> {
+    let bad = || refuse(422, "unreadable", format!("“{name}” could not be read as a Word document (damaged?)"));
+    let mut z = zip::ZipArchive::new(std::io::Cursor::new(bytes)).map_err(|_| bad())?;
+    let blocks = docx_blocks(&mut z).ok_or_else(bad)?;
     Ok(from_blocks("docx", blocks, vec![]))
 }
 
@@ -493,8 +502,11 @@ fn docx_paragraph(p: roxmltree::Node, styles: &std::collections::HashMap<String,
     let text = docx_runs(p, page, saw_break, &mut pre);
     // a page break inside the paragraph moves the page for what follows (the text itself stays with the paragraph's start)
     let t = text.trim().to_string();
+    // the pictures of this paragraph sit under the heading above it (or this very heading)
+    let pics: Vec<Block> = p.descendants().filter(|n| n.tag_name().name() == "blip").filter_map(|n| n.attributes().find(|a| a.name() == "embed").map(|a| Block::Picture(a.value().to_string()))).collect();
     if t.is_empty() {
         blocks.extend(pre);
+        blocks.extend(pics);
         blocks.push(Block::Text(String::new()));
         return;
     }
@@ -509,6 +521,7 @@ fn docx_paragraph(p: roxmltree::Node, styles: &std::collections::HashMap<String,
     } else {
         blocks.push(Block::Text(t));
     }
+    blocks.extend(pics);
     blocks.extend(pre);
 }
 
@@ -572,8 +585,18 @@ fn odt_walk(n: roxmltree::Node, blocks: &mut Vec<Block>, depth: usize) {
                 if !t.is_empty() {
                     blocks.push(Block::Heading(l, t));
                 }
+                for img in c.descendants().filter(|n| n.tag_name().name() == "image") {
+                    if let Some(h) = img.attributes().find(|a| a.name() == "href") {
+                        blocks.push(Block::Picture(h.value().to_string()));
+                    }
+                }
             }
             "p" => {
+                for img in c.descendants().filter(|n| n.tag_name().name() == "image") {
+                    if let Some(h) = img.attributes().find(|a| a.name() == "href") {
+                        blocks.push(Block::Picture(h.value().to_string()));
+                    }
+                }
                 let t = odt_text(c).trim().to_string();
                 let in_list = depth > 0;
                 if t.is_empty() {
@@ -604,15 +627,156 @@ fn odt_walk(n: roxmltree::Node, blocks: &mut Vec<Block>, depth: usize) {
     }
 }
 
+fn odt_blocks(z: &mut zip::ZipArchive<std::io::Cursor<&[u8]>>) -> Option<Vec<Block>> {
+    let xml = zip_text(z, "content.xml")?;
+    let doc = roxmltree::Document::parse(&xml).ok()?;
+    let body = doc.descendants().find(|n| n.has_tag_name("text") && n.parent().is_some_and(|p| p.has_tag_name("body")))?;
+    let mut blocks = Vec::new();
+    odt_walk(body, &mut blocks, 0);
+    Some(blocks)
+}
+
 fn read_odt(name: &str, bytes: &[u8]) -> Result<Extracted, Refusal> {
     let bad = || refuse(422, "unreadable", format!("“{name}” could not be read as an OpenDocument text file (damaged?)"));
     let mut z = zip::ZipArchive::new(std::io::Cursor::new(bytes)).map_err(|_| bad())?;
-    let xml = zip_text(&mut z, "content.xml").ok_or_else(bad)?;
-    let doc = roxmltree::Document::parse(&xml).map_err(|_| bad())?;
-    let Some(body) = doc.descendants().find(|n| n.has_tag_name("text") && n.parent().is_some_and(|p| p.has_tag_name("body"))) else { return Err(bad()) };
-    let mut blocks = Vec::new();
-    odt_walk(body, &mut blocks, 0);
+    let blocks = odt_blocks(&mut z).ok_or_else(bad)?;
     Ok(from_blocks("odt", blocks, vec![]))
+}
+
+// ── pictures inside a document (IM-25) ──────────────────────────────────────────────────────────────────────────────
+
+/// Pictures kept of one document (the rest are counted).
+pub const MAX_PICTURES: usize = 50;
+/// Bytes of one embedded picture.
+pub const MAX_PICTURE_BYTES: usize = 20 * 1024 * 1024;
+
+/// A picture found inside a Word or OpenDocument file, with the headings it sits under (outermost first; empty = before the first heading).
+#[derive(Debug, Clone, PartialEq)]
+pub struct Embedded {
+    pub path: Vec<String>,
+    /// the file name inside the document (`image1.png`)
+    pub name: String,
+    pub ext: String,
+    pub bytes: Vec<u8>,
+}
+
+/// What `pictures` found: the ones kept, and how many were left out and why.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Pictures {
+    pub kept: Vec<Embedded>,
+    /// past the cap of `MAX_PICTURES`
+    pub over_cap: usize,
+    /// larger than `MAX_PICTURE_BYTES`, not a picture (no image magic) or not readable
+    pub unusable: usize,
+}
+
+/// The extension of a picture by its first bytes (`None`: not a picture the Media tab keeps).
+pub fn image_ext(b: &[u8]) -> Option<&'static str> {
+    if b.starts_with(b"\x89PNG\r\n\x1a\n") {
+        Some("png")
+    } else if b.starts_with(&[0xFF, 0xD8, 0xFF]) {
+        Some("jpg")
+    } else if b.starts_with(b"GIF87a") || b.starts_with(b"GIF89a") {
+        Some("gif")
+    } else if b.len() > 12 && &b[0..4] == b"RIFF" && &b[8..12] == b"WEBP" {
+        Some("webp")
+    } else {
+        None
+    }
+}
+
+fn rel_targets(z: &mut zip::ZipArchive<std::io::Cursor<&[u8]>>) -> std::collections::HashMap<String, String> {
+    let mut out = std::collections::HashMap::new();
+    let Some(xml) = zip_text(z, "word/_rels/document.xml.rels") else { return out };
+    let Ok(doc) = roxmltree::Document::parse(&xml) else { return out };
+    for r in doc.descendants().filter(|n| n.has_tag_name("Relationship")) {
+        let (Some(id), Some(target)) = (r.attribute("Id"), r.attribute("Target")) else { continue };
+        if r.attribute("TargetMode") == Some("External") {
+            continue;
+        }
+        let full = if let Some(t) = target.strip_prefix('/') { t.to_string() } else { format!("word/{target}") };
+        // `word/../x` is `x`; a path that climbs out of the archive is dropped
+        let mut parts: Vec<&str> = vec![];
+        let mut ok = true;
+        for p in full.split('/') {
+            match p {
+                "" | "." => {}
+                ".." => ok &= parts.pop().is_some(),
+                x => parts.push(x),
+            }
+        }
+        if ok {
+            out.insert(id.to_string(), parts.join("/"));
+        }
+    }
+    out
+}
+
+/// The pictures embedded in a .docx or .odt, each with the headings above it: at most `MAX_PICTURES` of at most `MAX_PICTURE_BYTES`, with image magic
+/// (png, jpg, gif, webp). Anything else (or any other format) gives nothing. Never fails: a picture that cannot be read is counted.
+pub fn pictures(name: &str, bytes: &[u8]) -> Pictures {
+    let mut out = Pictures::default();
+    let Ok(kind) = sniff(name, bytes) else { return out };
+    if kind != "docx" && kind != "odt" {
+        return out;
+    }
+    let Ok(mut z) = zip::ZipArchive::new(std::io::Cursor::new(bytes)) else { return out };
+    let (blocks, rels) = if kind == "docx" {
+        let Some(b) = docx_blocks(&mut z) else { return out };
+        (b, rel_targets(&mut z))
+    } else {
+        let Some(b) = odt_blocks(&mut z) else { return out };
+        (b, std::collections::HashMap::new())
+    };
+    let mut path: Vec<(u8, String)> = Vec::new();
+    let mut seen: std::collections::HashSet<String> = std::collections::HashSet::new();
+    for b in blocks {
+        match b {
+            Block::Heading(level, title) => {
+                while path.last().is_some_and(|p| p.0 >= level) {
+                    path.pop();
+                }
+                path.push((level, title));
+            }
+            Block::Picture(r) => {
+                let member = if kind == "docx" { rels.get(&r).cloned() } else { Some(r.trim_start_matches("./").to_string()) };
+                let Some(member) = member else {
+                    out.unusable += 1;
+                    continue;
+                };
+                // the same picture used twice under the same headings is kept once
+                let key = format!("{member}|{}", path.iter().map(|p| p.1.as_str()).collect::<Vec<_>>().join(" > "));
+                if !seen.insert(key) {
+                    continue;
+                }
+                if out.kept.len() >= MAX_PICTURES {
+                    out.over_cap += 1;
+                    continue;
+                }
+                let Ok(f) = z.by_name(&member) else {
+                    out.unusable += 1;
+                    continue;
+                };
+                if f.size() as usize > MAX_PICTURE_BYTES {
+                    out.unusable += 1;
+                    continue;
+                }
+                let mut data = Vec::new();
+                if f.take(MAX_PICTURE_BYTES as u64 + 1).read_to_end(&mut data).is_err() || data.len() > MAX_PICTURE_BYTES {
+                    out.unusable += 1;
+                    continue;
+                }
+                let Some(ext) = image_ext(&data) else {
+                    out.unusable += 1;
+                    continue;
+                };
+                let file = member.rsplit('/').next().unwrap_or("picture").to_string();
+                out.kept.push(Embedded { path: path.iter().map(|p| p.1.clone()).collect(), name: file, ext: ext.to_string(), bytes: data });
+            }
+            _ => {}
+        }
+    }
+    out
 }
 
 // ── rtf ────────────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -812,5 +976,81 @@ mod tests {
         let big = "word ".repeat(MAX_DOC_CHARS / 4);
         let e = extract("big.txt", big.as_bytes()).unwrap();
         assert!(e.truncated && e.chars == MAX_DOC_CHARS && e.notes[0].contains("only the first"), "{:?}", e.notes);
+    }
+}
+
+#[cfg(test)]
+mod picture_tests {
+    use super::*;
+    use std::io::Write;
+
+    fn png(shade: u8) -> Vec<u8> {
+        // a minimal PNG header is all the magic check needs
+        let mut v = b"\x89PNG\r\n\x1a\n".to_vec();
+        v.extend_from_slice(&[0, 0, 0, shade]);
+        v
+    }
+
+    fn docx(n: usize, extra: Option<(&str, Vec<u8>)>) -> Vec<u8> {
+        let mut buf = Vec::new();
+        {
+            let mut z = zip::ZipWriter::new(std::io::Cursor::new(&mut buf));
+            let o = zip::write::SimpleFileOptions::default();
+            let mut xml = String::from("<w:document xmlns:w=\"http://schemas.openxmlformats.org/wordprocessingml/2006/main\" xmlns:r=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships\" xmlns:a=\"http://schemas.openxmlformats.org/drawingml/2006/main\"><w:body><w:p><w:pPr><w:pStyle w:val=\"Heading1\"/></w:pPr><w:r><w:t>Gallery</w:t></w:r></w:p>");
+            let mut rels = String::from("<Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\">");
+            for i in 0..n {
+                xml.push_str(&format!("<w:p><w:r><w:drawing><a:blip r:embed=\"r{i}\"/></w:drawing></w:r></w:p>"));
+                rels.push_str(&format!("<Relationship Id=\"r{i}\" Type=\"image\" Target=\"media/p{i}.png\"/>"));
+            }
+            if let Some((name, _)) = &extra {
+                xml.push_str(&format!("<w:p><w:r><w:drawing><a:blip r:embed=\"rx\"/></w:drawing></w:r></w:p>"));
+                rels.push_str(&format!("<Relationship Id=\"rx\" Type=\"image\" Target=\"media/{name}\"/>"));
+            }
+            xml.push_str("</w:body></w:document>");
+            rels.push_str("</Relationships>");
+            z.start_file("word/document.xml", o).unwrap();
+            z.write_all(xml.as_bytes()).unwrap();
+            z.start_file("word/_rels/document.xml.rels", o).unwrap();
+            z.write_all(rels.as_bytes()).unwrap();
+            for i in 0..n {
+                z.start_file(format!("word/media/p{i}.png"), o).unwrap();
+                z.write_all(&png(i as u8)).unwrap();
+            }
+            if let Some((name, bytes)) = &extra {
+                z.start_file(format!("word/media/{name}"), o).unwrap();
+                z.write_all(bytes).unwrap();
+            }
+            z.finish().unwrap();
+        }
+        buf
+    }
+
+    #[test]
+    fn pictures_beyond_the_cap_are_counted_not_kept() {
+        let p = pictures("big.docx", &docx(MAX_PICTURES + 3, None));
+        assert_eq!(p.kept.len(), MAX_PICTURES);
+        assert_eq!(p.over_cap, 3);
+        assert_eq!(p.kept[0].path, vec!["Gallery".to_string()]);
+        assert_eq!((p.kept[0].ext.as_str(), p.kept[0].name.as_str()), ("png", "p0.png"));
+    }
+
+    #[test]
+    fn pictures_that_are_not_pictures_or_too_big_are_counted_not_kept() {
+        let p = pictures("x.docx", &docx(1, Some(("evil.png", b"MZ not an image".to_vec()))));
+        assert_eq!((p.kept.len(), p.unusable), (1, 1));
+        let mut huge = png(1);
+        huge.resize(MAX_PICTURE_BYTES + 1, 0);
+        let p = pictures("x.docx", &docx(0, Some(("huge.png", huge))));
+        assert_eq!((p.kept.len(), p.unusable), (0, 1));
+        assert_eq!(pictures("a.txt", b"hello"), Pictures::default());
+    }
+
+    #[test]
+    fn picture_magic_is_checked_by_bytes_not_by_name() {
+        assert_eq!(image_ext(b"\x89PNG\r\n\x1a\nxxxx"), Some("png"));
+        assert_eq!(image_ext(&[0xFF, 0xD8, 0xFF, 0xE0]), Some("jpg"));
+        assert_eq!(image_ext(b"GIF89a.."), Some("gif"));
+        assert_eq!(image_ext(b"RIFF\0\0\0\0WEBPVP8 "), Some("webp"));
+        assert_eq!(image_ext(b"<svg onload=alert(1)>"), None);
     }
 }
