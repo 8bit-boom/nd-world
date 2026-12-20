@@ -1021,7 +1021,7 @@ If Playwright/Chromium is missing locally the tests skip; mark the item DONE onl
 **Depends on:** IM-08, IM-17, EX-06.
 
 ### IM-27 Documentation (S)
-Status: TODO
+Status: DONE 26167cb6
 
 **Change:** new `docs/ARCHIVE_IMPORT_EXPORT.md` (formats, limits table of 2.2, classes, choices, structured readers and their column/frontmatter sets,
 pictures and links rules, re-import tracking, export layouts, audience rules with D-01, round trip, privacy/retention, API routes, honest limits incl. RAR
