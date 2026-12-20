@@ -166,6 +166,7 @@
       instruction: s("instruction", 1500),
       mode: f.mode === "create" ? "create" : "update",
       think: ["low", "medium", "high"].indexOf(f.think) >= 0 ? f.think : "",
+      keep_visibility: f.keep_visibility === true,
     };
   }
 

@@ -24,6 +24,9 @@ use std::time::Duration;
 /// How many batches unpack at the same time, server-wide.
 pub const MAX_PARALLEL: usize = 2;
 
+/// Item numbers of the pictures found inside an nd-world export's JSON start here (far above any archive's own numbers).
+pub const EMBEDDED_BASE: i64 = 4_000_000_000_000;
+
 /// Item numbers of the files of an inner archive start here: `(parent idx + 1) * 1,000,000 + the file's number inside it`.
 pub fn base_of(parent_idx: i64) -> i64 {
     (parent_idx + 1) * 1_000_000
@@ -361,8 +364,30 @@ fn work(cfg: &Config, db: &Connection, wid: i64, user_id: i64, bid: i64, lang: &
         let why = now_items.iter().find(|i| i.status == "failed" && !i.note.is_empty()).map(|i| format!(" First problem: {} — {}", i.path, i.note)).unwrap_or_default();
         return Err(format!("None of the chosen files could be read.{why}"));
     }
+    // pictures an nd-world export carried inside its JSON become files of the batch (items of their own) and media of the entry they belong to
+    let mut parts = read.parts;
+    let mut embedded = 0i64;
+    for (part, which, ext, bytes) in read.pictures {
+        let idx = EMBEDDED_BASE + db.query_row("SELECT COUNT(*) FROM archive_import_items WHERE batch_id=?1 AND idx>=?2", params![bid, EMBEDDED_BASE], |r| r.get::<_, i64>(0)).unwrap_or(0);
+        let Some(p) = parts.get_mut(part).and_then(|p| p.proposals.get_mut(which)) else { continue };
+        let Ok(mut f) = safety::create_member(&tmp, idx as usize) else { continue };
+        if std::io::Write::write_all(&mut f, &bytes).is_err() {
+            continue;
+        }
+        let name = format!("{}/{} ({}).{ext}", p.source.as_ref().map(|s| s.path.as_str()).unwrap_or("export"), p.name, idx - EMBEDDED_BASE + 1);
+        let _ = db.execute(
+            "INSERT INTO archive_import_items (batch_id, idx, parent_idx, path, folder, size, packed, class, format, status, choice) VALUES (?1,?2,-1,?3,'',?4,?4,'image',?5,'extracted','')",
+            params![bid, idx, name, bytes.len() as i64, ext],
+        );
+        p.media.push(crate::doc_import::proposal::MediaRef { item_idx: idx, how: "explicit".into() });
+        embedded += 1;
+    }
+    let _ = embedded;
+    if let Some(m) = &read.manifest {
+        let _ = db.execute("UPDATE archive_imports SET manifest_json=?1 WHERE id=?2", params![m.to_string(), bid]);
+    }
     set_note(db, bid, if file_ids.is_empty() { "Reading the notes…" } else { "Starting the AI…" });
-    let jid = job::start_for_batch(cfg, db, wid, user_id, bid, &file_ids, read.parts, &row.options, lang).map_err(|(_, m)| m)?;
+    let jid = job::start_for_batch(cfg, db, wid, user_id, bid, &file_ids, parts, &row.options, lang).map_err(|(_, m)| m)?;
     // the entries are in the job now; the unpacked notes are not needed any more
     for (idx, status, _) in &read.results {
         if status == "read" {

@@ -41,7 +41,7 @@ pub fn allowed(class: &str, format: &str) -> Vec<&'static str> {
     match class {
         "prose" => vec!["skip", "ai"],
         "structured" if format == "md" => vec!["skip", "structured", "ai"],
-        "structured" if structured_supported(format) => vec!["skip", "structured"],
+        "structured" | "ndexport" if structured_supported(format) => vec!["skip", "structured"],
         "archive" => vec!["skip", "open"],
         _ => vec!["skip"],
     }
@@ -65,7 +65,7 @@ pub fn effective(it: &Item, ai_ready: bool) -> String {
     if it.class == "prose" && ai_ready {
         return "ai".into();
     }
-    if it.class == "structured" && structured_supported(&it.format) {
+    if matches!(it.class.as_str(), "structured" | "ndexport") && structured_supported(&it.format) {
         return "structured".into();
     }
     "skip".into()
@@ -76,7 +76,6 @@ pub fn default_note(it: &Item, ai_ready: bool) -> String {
     match it.class.as_str() {
         "prose" if !ai_ready => "The AI is not set up (choose a model in Settings), so documents are skipped for now".into(),
         "structured" => "This kind of file is read without the AI in a later version".into(),
-        "ndexport" => "nd-world exports are read in a later version".into(),
         "image" => "Pictures are matched to entities by name in a later version".into(),
         "audio" | "video" => "Clips are attached to entities in a later version".into(),
         "map" => "Battle maps are imported in a later version".into(),

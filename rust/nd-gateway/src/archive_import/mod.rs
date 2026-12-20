@@ -18,6 +18,7 @@ pub mod sevenz_read;
 pub mod store;
 pub mod structured;
 pub mod structured_md;
+pub mod structured_nd;
 pub mod structured_table;
 pub mod zip_read;
 
@@ -232,9 +233,28 @@ fn batch_json(r: &rusqlite::Row) -> rusqlite::Result<Value> {
 
 const BATCH_COLS: &str = "id, status, phase, note, error, name, format, size, sha256, name_encoding, counts_json, doc_job_id, created_at, updated_at";
 
+/// What the dialog says about an nd-world export: where it came from, when, for whom.
+fn nd_export_info(m: &Value) -> Value {
+    let world = m["world"]["name"].as_str().unwrap_or("").to_string();
+    let audience = m["audience"].as_str().unwrap_or("gm").to_string();
+    let created = m["created_at"].as_str().unwrap_or("").to_string();
+    let mut text = format!("nd-world export{}{} ({} copy)", if world.is_empty() { String::new() } else { format!(" from {world}") }, if created.is_empty() { String::new() } else { format!(" on {created}") }, if audience == "players" { "player" } else { "GM" });
+    if audience == "players" {
+        text.push_str(": this is a player copy, the GM-only text is not in it");
+    }
+    json!({"text": text, "world": world, "audience": audience, "created_at": created, "format": m["format"], "export_id": m["export_id"]})
+}
+
 /// One batch of this world as the dialog reads it: the batch, the files with their class and choice, the folder tree, the counts and the rough AI estimate.
 pub fn view(db: &Connection, wid: i64, id: i64) -> Option<Value> {
     let batch = db.query_row(&format!("SELECT {BATCH_COLS} FROM archive_imports WHERE id=?1 AND world_id=?2"), params![id, wid], batch_json).optional().ok().flatten()?;
+    let mut batch = batch;
+    if let Ok(m) = db.query_row("SELECT manifest_json FROM archive_imports WHERE id=?1", params![id], |r| r.get::<_, String>(0)) {
+        let m: Value = serde_json::from_str(&m).unwrap_or(json!({}));
+        if m.as_object().is_some_and(|o| !o.is_empty()) {
+            batch["nd_export"] = nd_export_info(&m);
+        }
+    }
     let items = load_items(db, id);
     let ai_ready = crate::ai::backend(db).is_some();
     let window = crate::ai_stats::context::window_for(0);

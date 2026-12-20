@@ -209,3 +209,98 @@ async fn a_bestiary_csv_becomes_creatures_with_fields() {
     let body: String = c.query_row("SELECT body FROM entities WHERE name='Волк'", [], |r| r.get(0)).unwrap();
     assert!(body.contains("Ловкость | 14"), "{body}");
 }
+
+// ── IM-13: nd-world exports ─────────────────────────────────────────────────────────────────────────────────────
+
+const PNG: &[u8] = b"\x89PNG\r\n\x1a\n\0\0\0\rIHDRxxxxxxxxxxxxxxxx";
+
+/// A world with two entities (one visible with a picture and a template field, one hidden), exported with the app's own route.
+async fn exported_world() -> Vec<u8> {
+    let a = common::start("ais_nd_a.db").await;
+    let c = db(&a);
+    c.execute("INSERT INTO entity_templates (world_id, name, slug, kind, fields_json, is_builtin) VALUES (1, 'NPC sheet', 'npc-sheet-nd', 'character', ?1, 0)", [json!([{"id": "rank", "label": "Rank", "type": "text"}, {"id": "traits", "label": "Traits", "type": "list"}]).to_string()]).unwrap();
+    let tid: i64 = c.query_row("SELECT id FROM entity_templates WHERE slug='npc-sheet-nd'", [], |r| r.get(0)).unwrap();
+    std::fs::create_dir_all(a.cfg.db_path.parent().unwrap().join("uploads")).unwrap();
+    std::fs::write(a.cfg.db_path.parent().unwrap().join("uploads/mira.png"), PNG).unwrap();
+    c.execute("INSERT INTO entities (world_id, kind, name, folder, tags, summary, body, visible_to_players, image_url, template_id, custom_fields_json) VALUES (1,'character','Мира','Cast','crew, ship','Captain','Commands the Gull.',1,'/uploads/mira.png',?1,?2)", rusqlite::params![tid, json!({"rank": "Captain", "traits": ["brave", "loud"]}).to_string()]).unwrap();
+    c.execute("INSERT INTO entities (world_id, kind, name, summary, body, visible_to_players) VALUES (1,'location','Secret cove','hidden','The GM only knows.',0)", []).unwrap();
+    let (st, _, text) = common::send(&a.app, "GET", "/worlds/1/export", &a.gm, None, &[]).await;
+    assert_eq!(st.as_u16(), 200, "{text}");
+    text.into_bytes()
+}
+
+#[tokio::test]
+async fn a_world_json_export_becomes_proposals_with_fields_and_pictures() {
+    let export = exported_world().await;
+    let t = common::start("ais_nd_b.db").await;
+    let c = db(&t);
+    c.execute("INSERT INTO entity_templates (world_id, name, slug, kind, fields_json, is_builtin) VALUES (1, 'NPC sheet', 'npc-sheet-nd', 'character', ?1, 0)", [json!([{"id": "rank", "label": "Rank", "type": "text"}, {"id": "traits", "label": "Traits", "type": "list"}]).to_string()]).unwrap();
+    let manifest = json!({"app": "nd-world", "format": "nd-export", "format_version": 1, "export_id": "ab12", "world": {"name": "Gull"}, "created_at": "2026-12-20", "audience": "players"}).to_string();
+    let bid = upload(&t, "gull.zip", zip_of(&[("gull-export.json", &export), ("manifest.json", manifest.as_bytes())])).await;
+    let (_, v) = call(&t, "GET", &format!("/api/archive-import/batches/{bid}"), None).await;
+    assert_eq!(item(&v, "gull-export.json")["class"], "ndexport");
+    assert_eq!(item(&v, "gull-export.json")["effective"], "structured");
+    assert_eq!(item(&v, "manifest.json")["class"], "ndexport");
+    let (st, r) = call(&t, "POST", &format!("/api/archive-import/batches/{bid}/start"), Some(json!({"options": {}}))).await;
+    assert_eq!(st, 200, "{r}");
+    let v = settle(&t, bid).await;
+    assert_eq!(v["batch"]["status"], "review", "{}", v["batch"]);
+    let banner = v["batch"]["nd_export"]["text"].as_str().unwrap();
+    assert!(banner.contains("from Gull") && banner.contains("player copy"), "{banner}");
+    let jid = v["batch"]["doc_job_id"].as_i64().unwrap();
+    let (_, job) = call(&t, "GET", &format!("/api/doc-import/jobs/{jid}"), None).await;
+    let review = job["review"].as_array().unwrap();
+    assert_eq!(review.len(), 2, "{review:?}");
+    let mira = review.iter().find(|r| r["name"] == "Мира").unwrap();
+    assert_eq!((mira["kind"].as_str(), mira["folder"].as_str(), mira["template"].as_str()), (Some("character"), Some("Cast"), Some("npc-sheet-nd")));
+    assert_eq!(mira["fields"]["traits"], json!(["brave", "loud"]));
+    assert_eq!(mira["media"].as_array().unwrap().len(), 1, "the embedded picture became a media ref");
+    assert!(mira["external_id"].as_str().unwrap().starts_with("nd-json:"));
+    // the picture is a file of the batch
+    let (_, v) = call(&t, "GET", &format!("/api/archive-import/batches/{bid}"), None).await;
+    assert!(v["items"].as_array().unwrap().iter().any(|i| i["class"] == "image" && i["path"].as_str().unwrap().contains("Мира")), "{}", v["items"]);
+    // apply: the visible entity stays GM-only (D-13), the template fields land in their fields
+    let (st, a) = call(&t, "POST", &format!("/api/doc-import/jobs/{jid}/apply"), Some(json!({"rows": rows_of(&job)}))).await;
+    assert_eq!(st, 200, "{a}");
+    let (vis, cf, tpl): (i64, String, Option<i64>) = c.query_row("SELECT visible_to_players, custom_fields_json, template_id FROM entities WHERE name='Мира'", [], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?))).unwrap();
+    assert_eq!(vis, 0);
+    assert!(tpl.is_some());
+    assert_eq!(serde_json::from_str::<Value>(&cf).unwrap(), json!({"rank": "Captain", "traits": ["brave", "loud"]}));
+}
+
+#[tokio::test]
+async fn visibility_saved_in_an_export_is_kept_only_when_the_gm_asks() {
+    let export = exported_world().await;
+    let t = common::start("ais_nd_vis.db").await;
+    let c = db(&t);
+    let bid = upload(&t, "gull.zip", zip_of(&[("gull-export.json", &export)])).await;
+    call(&t, "POST", &format!("/api/archive-import/batches/{bid}/start"), Some(json!({"options": {"keep_visibility": true}}))).await;
+    let v = settle(&t, bid).await;
+    let jid = v["batch"]["doc_job_id"].as_i64().unwrap();
+    let (_, job) = call(&t, "GET", &format!("/api/doc-import/jobs/{jid}"), None).await;
+    let mut rows = rows_of(&job);
+    // a forged visibility in the request changes nothing: it comes from the stored entry
+    for r in rows.iter_mut() {
+        r["visibility"] = json!("players");
+    }
+    let (st, a) = call(&t, "POST", &format!("/api/doc-import/jobs/{jid}/apply"), Some(json!({"rows": rows}))).await;
+    assert_eq!(st, 200, "{a}");
+    let vis = |n: &str| -> i64 { c.query_row("SELECT visible_to_players FROM entities WHERE name=?1", [n], |r| r.get(0)).unwrap() };
+    assert_eq!(vis("Мира"), 1, "the export said visible and the GM kept it");
+    assert_eq!(vis("Secret cove"), 0, "the export said hidden: forging the request does not make it visible");
+}
+
+#[tokio::test]
+async fn an_entity_bulk_json_is_read() {
+    let t = common::start("ais_nd_bulk.db").await;
+    let j = json!([{"kind": "character", "name": "Bob", "summary": "s", "body": "b"}, {"kind": "note", "name": "Rumour", "summary": "s", "body": "b"}]).to_string();
+    let bid = upload(&t, "bulk.zip", zip_of(&[("people/bulk.json", j.as_bytes())])).await;
+    let (_, v) = call(&t, "GET", &format!("/api/archive-import/batches/{bid}"), None).await;
+    assert_eq!(item(&v, "people/bulk.json")["effective"], "structured");
+    call(&t, "POST", &format!("/api/archive-import/batches/{bid}/start"), Some(json!({"options": {}}))).await;
+    let v = settle(&t, bid).await;
+    assert_eq!(v["batch"]["status"], "review", "{}", v["batch"]);
+    let jid = v["batch"]["doc_job_id"].as_i64().unwrap();
+    let (_, job) = call(&t, "GET", &format!("/api/doc-import/jobs/{jid}"), None).await;
+    assert_eq!(job["review"].as_array().unwrap().len(), 2);
+}

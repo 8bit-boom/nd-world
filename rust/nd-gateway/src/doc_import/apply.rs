@@ -127,17 +127,32 @@ fn text_of_value(v: &Value) -> String {
 
 /// Custom fields of a structured entry against the kind's template: (template id, values by field id, the ones that match no field as (label, text)).
 /// A key matches a field by id or by label, ignoring case; list fields are left to the leftovers (a text cell cannot fill a list of items).
-fn match_fields(db: &Connection, wid: i64, kind: &str, fields: &serde_json::Map<String, Value>) -> (Option<i64>, serde_json::Map<String, Value>, Vec<(String, String)>) {
+fn match_fields(db: &Connection, wid: i64, kind: &str, slug: &str, fields: &serde_json::Map<String, Value>) -> (Option<i64>, serde_json::Map<String, Value>, Vec<(String, String)>) {
     let mut values = serde_json::Map::new();
     let mut left: Vec<(String, String)> = Vec::new();
-    let tpl = if fields.is_empty() { None } else { template_for(db, wid, kind) };
+    // the template the entry had where it came from, when this world has one of that slug; else the kind's own
+    let by_slug = if slug.is_empty() {
+        None
+    } else {
+        db.query_row("SELECT id, COALESCE(fields_json,'[]') FROM entity_templates WHERE slug=?1 AND (world_id IS NULL OR world_id=?2)", params![slug, wid], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?)))
+            .optional()
+            .ok()
+            .flatten()
+            .map(|(id, blob)| (id, crate::entity_fields::parse_fields(&blob)))
+    };
+    let tpl = if fields.is_empty() { None } else { by_slug.or_else(|| template_for(db, wid, kind)) };
     for (k, v) in fields {
         let text = text_of_value(v);
         if text.is_empty() {
             continue;
         }
-        let hit = tpl.as_ref().and_then(|(_, fs)| fs.iter().find(|f| f.ftype != "list" && (f.id.eq_ignore_ascii_case(k) || f.label.to_lowercase() == k.to_lowercase())));
+        // a list field takes a list (an nd-world export keeps them as lists); every other field takes one value
+        let is_list_value = matches!(v, Value::Array(_) | Value::Object(_));
+        let hit = tpl.as_ref().and_then(|(_, fs)| fs.iter().find(|f| (f.ftype == "list") == is_list_value && (f.id.eq_ignore_ascii_case(k) || f.label.to_lowercase() == k.to_lowercase())));
         match hit {
+            Some(f) if is_list_value => {
+                values.insert(f.id.clone(), v.clone());
+            }
             Some(f) => {
                 let val = if f.ftype == "number" { text.replace(',', ".").parse::<f64>().ok().filter(|n| n.is_finite()).map(|n| if n.fract() == 0.0 && n.abs() < 1e15 { json!(n as i64) } else { json!(n) }).unwrap_or(json!(text)) } else { json!(text) };
                 values.insert(f.id.clone(), val);
@@ -177,7 +192,7 @@ fn create_one(db: &Connection, wid: i64, user_id: i64, opts: &Opts, label: &str,
     let kind = if kinds.contains(&kind) { kind } else { return Err(format!("“{kind}” is not one of this world's kinds")) };
     let mut body = clean_body(&s_of(row, "body"), super::proposal::MAX_BODY);
     let (template_id, field_values, left) = match row.get("fields").and_then(Value::as_object) {
-        Some(f) if !f.is_empty() => match_fields(db, wid, &kind, f),
+        Some(f) if !f.is_empty() => match_fields(db, wid, &kind, &s_of(row, "template"), f),
         _ => (None, serde_json::Map::new(), vec![]),
     };
     let table = fields_table(&left);
@@ -214,7 +229,7 @@ fn create_one(db: &Connection, wid: i64, user_id: i64, opts: &Opts, label: &str,
             ("summary", opt(summary)),
             ("body", Sql::Text(body)),
             // visibility is the GM's choice for the whole import, never the file's (D-13: everything imported is GM-only unless the GM ticked otherwise)
-            ("visible_to_players", Sql::Integer(i64::from(opts.visibility == "players"))),
+            ("visible_to_players", Sql::Integer(i64::from(opts.visibility == "players" || (opts.keep_visibility && s_of(row, "visibility") == "players")))),
         ])?;
         // the first revision: the entity as it was imported, labelled with where it came from
         crate::entity_history::snapshot(db, id, label, false)?;
@@ -389,7 +404,7 @@ pub fn apply(cfg: &Config, db: &Connection, wid: i64, user_id: i64, jid: i64, in
         .into_iter()
         .map(|mut row| {
             if let (Some(srv), Some(o)) = (server.get(&s_of(&row, "id")), row.as_object_mut()) {
-                for k in ["structured", "folder", "source", "external_id", "fields", "media", "links", "content_sha256"] {
+                for k in ["structured", "folder", "source", "external_id", "fields", "media", "links", "content_sha256", "visibility", "template"] {
                     o.insert(k.into(), srv.get(k).cloned().unwrap_or(Value::Null));
                 }
             }

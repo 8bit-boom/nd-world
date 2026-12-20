@@ -68,6 +68,9 @@ pub struct Proposal {
     /// sha256 of the source text (a note, a table row), for re-import tracking
     #[serde(default)]
     pub content_sha256: String,
+    /// the slug of the field template the entry used in the world it was exported from
+    #[serde(default)]
+    pub template: String,
 }
 
 /// Where a structured entry was read from.

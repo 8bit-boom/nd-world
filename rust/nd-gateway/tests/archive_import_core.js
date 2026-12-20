@@ -118,4 +118,6 @@ test('the start options are capped and cleaned', () => {
   assert.equal(o.mode, 'create');
   assert.equal(o.think, '');
   assert.equal(core.startOptions({ visibility: 'players', think: 'low' }).visibility, 'players');
+  assert.equal(core.startOptions({ keep_visibility: true }).keep_visibility, true);
+  assert.equal(core.startOptions({ keep_visibility: 'yes' }).keep_visibility, false);
 });

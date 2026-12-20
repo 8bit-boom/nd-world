@@ -99,13 +99,16 @@ pub struct Opts {
     /// "update" = merge into an existing entity when the name matches; "create" = always a new one
     pub mode: String,
     pub keep_file: bool,
+    /// keep the `visible to players` an nd-world export saved (off: everything imported is GM-only, D-13)
+    #[serde(default)]
+    pub keep_visibility: bool,
     pub think: String,
     pub window: i64,
 }
 
 impl Default for Opts {
     fn default() -> Self {
-        Opts { kinds: vec![], split: "ai".into(), default_kind: "note".into(), tags: vec![], folder: String::new(), visibility: "gm".into(), language: String::new(), instruction: String::new(), mode: "update".into(), keep_file: false, think: String::new(), window: 0 }
+        Opts { kinds: vec![], split: "ai".into(), default_kind: "note".into(), tags: vec![], folder: String::new(), visibility: "gm".into(), language: String::new(), instruction: String::new(), mode: "update".into(), keep_file: false, keep_visibility: false, think: String::new(), window: 0 }
     }
 }
 
@@ -158,6 +161,7 @@ pub fn opts_from(db: &Connection, wid: i64, input: &Value) -> Opts {
         instruction: take("instruction", 1500),
         mode: if take("mode", 12) == "create" { "create".into() } else { "update".into() },
         keep_file: input.get("keep_file").and_then(Value::as_bool).unwrap_or(false),
+        keep_visibility: input.get("keep_visibility").and_then(Value::as_bool).unwrap_or(false),
         think: take("think", 24),
         window: input.get("window").and_then(Value::as_i64).unwrap_or(0).clamp(0, 65_536),
     }
@@ -627,7 +631,7 @@ pub fn review(db: &Connection, wid: i64, jid: i64) -> Option<(Vec<Value>, Value)
                 "relations": p.relations, "pages": p.pages, "sections": p.sections, "quote": p.quote, "confidence": p.confidence, "warnings": p.warnings, "cut": p.cut,
                 "body_chars": p.body.chars().count(), "tick": !low,
                 "structured": is_structured, "folder": p.folder, "source": p.source, "external_id": p.external_id, "fields": p.fields, "media": p.media, "links": p.links,
-                "visibility": p.visibility, "content_sha256": p.content_sha256,
+                "visibility": p.visibility, "content_sha256": p.content_sha256, "template": p.template,
                 "decision": {"action": h["decision"], "target_id": h.get("target_id").cloned().unwrap_or(json!(0))}, "candidates": h["candidates"],
             })
         })
