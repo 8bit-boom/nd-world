@@ -4,10 +4,16 @@
 //! An archive is untrusted input: see `safety.rs` for the rules (path rules, limits, budgets, generated file names), `store.rs` for the tables and the
 //! private temp area. The routes (all under `/api/archive-import/`): `GET options`, `POST uploads?name=` (the raw archive as the body, streamed to disk),
 //! `POST uploads/chunk` and `POST uploads/complete` (the chunked-upload protocol for archives over 100 MB), `GET batches`, `GET batches/{id}`,
-//! `POST batches/{id}/discard`.
+//! `POST batches/{id}/encoding` (read the names again with another code page), `POST batches/{id}/discard`.
 
+pub mod names;
 pub mod safety;
 pub mod store;
+pub mod zip_read;
+
+#[cfg(test)]
+#[path = "../../tests/archive_helpers/mod.rs"]
+pub(crate) mod testutil;
 
 use axum::body::Body;
 use axum::http::{HeaderMap, Method, Request, Response, StatusCode, Uri};
@@ -33,6 +39,7 @@ enum Route {
     Complete,
     List,
     Get(i64),
+    Encoding(i64),
     Discard(i64),
 }
 
@@ -49,6 +56,7 @@ fn parse(method: &Method, path: &str) -> Option<Route> {
         ("POST", ["api", "archive-import", "uploads", "complete"]) => Some(Route::Complete),
         ("GET", ["api", "archive-import", "batches"]) => Some(Route::List),
         ("GET", ["api", "archive-import", "batches", id]) => Some(Route::Get(num(id)?)),
+        ("POST", ["api", "archive-import", "batches", id, "encoding"]) => Some(Route::Encoding(num(id)?)),
         ("POST", ["api", "archive-import", "batches", id, "discard"]) => Some(Route::Discard(num(id)?)),
         _ => None,
     }
@@ -145,7 +153,8 @@ pub async fn serve(cfg: Arc<Config>, req: Request<Body>) -> Option<Response<Body
     }
 }
 
-fn blocking(cfg: &Config, route: Route, wid: i64, user_id: i64, _body: &[u8]) -> Response<Body> {
+fn blocking(cfg: &Config, route: Route, wid: i64, user_id: i64, body: &[u8]) -> Response<Body> {
+    let input: Value = if body.is_empty() { json!({}) } else { serde_json::from_slice(body).unwrap_or(json!({})) };
     let db = match open_db(cfg) {
         Ok(d) => d,
         Err(r) => return r,
@@ -157,6 +166,7 @@ fn blocking(cfg: &Config, route: Route, wid: i64, user_id: i64, _body: &[u8]) ->
             Some(v) => body_of(StatusCode::OK, &v),
             None => detail(StatusCode::NOT_FOUND, "No such archive import in this world"),
         },
+        Route::Encoding(id) => set_encoding(cfg, &db, wid, id, &input),
         Route::Discard(id) => discard(cfg, &db, wid, id),
         Route::Upload | Route::Chunk | Route::Complete => detail(StatusCode::NOT_IMPLEMENTED, "Not here"),
     }
@@ -195,8 +205,25 @@ const BATCH_COLS: &str = "id, status, phase, note, error, name, format, size, sh
 /// One batch of this world as the dialog reads it.
 pub fn view(db: &Connection, wid: i64, id: i64) -> Option<Value> {
     let batch = db.query_row(&format!("SELECT {BATCH_COLS} FROM archive_imports WHERE id=?1 AND world_id=?2"), params![id, wid], batch_json).optional().ok().flatten()?;
-    let items_total: i64 = db.query_row("SELECT COUNT(*) FROM archive_import_items WHERE batch_id=?1", params![id], |r| r.get(0)).unwrap_or(0);
-    Some(json!({"ok": true, "batch": batch, "items_total": items_total}))
+    let items = items_json(db, id);
+    Some(json!({"ok": true, "batch": batch, "items_total": items.len(), "items": items}))
+}
+
+/// The files of a batch as the dialog lists them.
+fn items_json(db: &Connection, bid: i64) -> Vec<Value> {
+    db.prepare("SELECT idx, path, folder, size, packed, class, format, reason, warnings_json, choice, status, note FROM archive_import_items WHERE batch_id=?1 ORDER BY idx")
+        .and_then(|mut s| {
+            s.query_map(params![bid], |r| {
+                let warnings: Value = serde_json::from_str(&r.get::<_, String>(8)?).unwrap_or(json!([]));
+                Ok(json!({
+                    "idx": r.get::<_, i64>(0)?, "path": r.get::<_, String>(1)?, "folder": r.get::<_, String>(2)?, "size": r.get::<_, i64>(3)?, "packed": r.get::<_, i64>(4)?,
+                    "class": r.get::<_, String>(5)?, "format": r.get::<_, String>(6)?, "reason": r.get::<_, String>(7)?, "warnings": warnings, "choice": r.get::<_, String>(9)?,
+                    "status": r.get::<_, String>(10)?, "note": r.get::<_, String>(11)?,
+                }))
+            })
+            .map(|it| it.flatten().collect())
+        })
+        .unwrap_or_default()
 }
 
 fn list(db: &Connection, wid: i64, user_id: i64) -> Value {
@@ -337,7 +364,7 @@ async fn finish_in_blocking(cfg: Arc<Config>, wid: i64, bid: i64, size: u64, sha
     }
 }
 
-/// The archive is on disk: record it, say what it is. (Listing its files comes next.)
+/// The archive is on disk: say what it is, list it, and record the files. A refused archive is deleted at once.
 fn finish_upload(cfg: &Config, wid: i64, bid: i64, size: u64, sha: &str, name: &str) -> Response<Body> {
     let db = match open_db(cfg) {
         Ok(d) => d,
@@ -348,10 +375,123 @@ fn finish_upload(cfg: &Config, wid: i64, bid: i64, size: u64, sha: &str, name: &
         store::purge_batch(cfg, &db, bid);
         return detail(StatusCode::BAD_REQUEST, &format!("“{name}” is empty"));
     }
-    let _ = db.execute("UPDATE archive_imports SET size=?1, sha256=?2, status='listed', phase='listed', note='', updated_at=?3 WHERE id=?4", params![size as i64, sha, now, bid]);
-    match view(&db, wid, bid) {
+    let _ = db.execute("UPDATE archive_imports SET size=?1, sha256=?2, phase='listing', note='Listing the archive…', updated_at=?3 WHERE id=?4", params![size as i64, sha, now, bid]);
+    let path = store::tmp_dir(cfg, bid).join("archive.bin");
+    let mut head = vec![0u8; 8];
+    if let Ok(mut f) = std::fs::File::open(&path) {
+        use std::io::Read;
+        let n = f.read(&mut head).unwrap_or(0);
+        head.truncate(n);
+    }
+    if !head.starts_with(b"PK\x03\x04") && !head.starts_with(b"PK\x05\x06") {
+        return refuse(cfg, &db, wid, bid, safety::Refusal::new(415, "This file is not an archive nd-world can open (.zip or .7z)."));
+    }
+    match list_into_db(cfg, &db, bid, None) {
+        Ok(()) => {
+            let _ = db.execute("UPDATE archive_imports SET status='listed', phase='listed', note='', updated_at=?1 WHERE id=?2", params![store::now(), bid]);
+            match view(&db, wid, bid) {
+                Some(v) => body_of(StatusCode::OK, &v),
+                None => detail(StatusCode::INTERNAL_SERVER_ERROR, "The import was lost"),
+            }
+        }
+        Err(r) => refuse(cfg, &db, wid, bid, r),
+    }
+}
+
+/// The archive cannot be used: keep the row (with the reason, so the dialog can say it), delete the file and the folder.
+fn refuse(cfg: &Config, db: &Connection, wid: i64, bid: i64, r: safety::Refusal) -> Response<Body> {
+    store::remove_tmp(cfg, bid);
+    let _ = db.execute("DELETE FROM archive_import_items WHERE batch_id=?1", params![bid]);
+    let _ = db.execute("UPDATE archive_imports SET status='refused', phase='', note='', error=?1, updated_at=?2 WHERE id=?3", params![r.message, store::now(), bid]);
+    let mut v = view(db, wid, bid).unwrap_or(json!({}));
+    v["ok"] = json!(false);
+    v["detail"] = json!(r.message);
+    body_of(code(r.status), &v)
+}
+
+/// Read the archive's headers and write one item per file (folders only count). Names are decoded per archive; `enc` forces a code page.
+fn list_into_db(cfg: &Config, db: &Connection, bid: i64, enc: Option<&str>) -> Result<(), safety::Refusal> {
+    use base64::Engine;
+    use safety::ArchiveReader;
+    let path = store::tmp_dir(cfg, bid).join("archive.bin");
+    let limits = Limits::from_env();
+    let mut budget = safety::Budget::new(limits.clone(), limits.list_secs, Arc::new(std::sync::atomic::AtomicBool::new(false)));
+    let mut reader = zip_read::ZipReader::open(&path, enc)?;
+    let entries = reader.list(&mut budget)?;
+    let encoding = reader.encoding.clone();
+    let tx = db.unchecked_transaction().map_err(|_| safety::Refusal::new(500, "Could not record the files"))?;
+    let _ = tx.execute("DELETE FROM archive_import_items WHERE batch_id=?1", params![bid]);
+    let (mut files, mut folders, mut refused, mut special, mut encrypted, mut bytes) = (0i64, 0i64, 0i64, 0i64, 0i64, 0u64);
+    for e in &entries {
+        if e.is_dir {
+            folders += 1;
+            continue;
+        }
+        files += 1;
+        bytes += e.size;
+        if e.refused.is_some() {
+            refused += 1;
+        }
+        special += e.special.is_some() as i64;
+        encrypted += e.encrypted as i64;
+        let mut warnings: Vec<String> = e.notes.clone();
+        if e.case_collision {
+            warnings.push("Another file has the same name apart from capital letters".into());
+        }
+        let folder = e.path.rsplit_once('/').map(|(f, _)| f.to_string()).unwrap_or_default();
+        let class = if e.refused.is_some() { "unsupported" } else { "" };
+        tx.execute(
+            "INSERT INTO archive_import_items (batch_id, idx, path, raw_name_b64, folder, size, packed, class, reason, warnings_json, status) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,'listed')",
+            params![bid, e.idx as i64, e.path, base64::engine::general_purpose::STANDARD.encode(&e.raw_name), folder, e.size as i64, e.packed as i64, class, e.refused.clone().unwrap_or_default(), json!(warnings).to_string()],
+        )
+        .map_err(|_| safety::Refusal::new(500, "Could not record the files"))?;
+    }
+    let counts = json!({"entries": entries.len(), "files": files, "folders": folders, "refused": refused, "special": special, "encrypted": encrypted, "bytes": bytes});
+    tx.execute("UPDATE archive_imports SET format='zip', name_encoding=?1, counts_json=?2 WHERE id=?3", params![encoding, counts.to_string(), bid]).map_err(|_| safety::Refusal::new(500, "Could not record the files"))?;
+    tx.commit().map_err(|_| safety::Refusal::new(500, "Could not record the files"))?;
+    Ok(())
+}
+
+/// `POST batches/{id}/encoding {encoding}`: read the names again from the stored raw bytes with another code page (zip names only).
+fn set_encoding(cfg: &Config, db: &Connection, wid: i64, id: i64, input: &Value) -> Response<Body> {
+    use base64::Engine;
+    let Some(enc) = input.get("encoding").and_then(Value::as_str).filter(|e| names::is_known(e)) else {
+        return detail(StatusCode::BAD_REQUEST, "encoding must be one of utf8, cp866, cp1251, cp437");
+    };
+    let row: Option<(String, String)> = db.query_row("SELECT status, format FROM archive_imports WHERE id=?1 AND world_id=?2", params![id, wid], |r| Ok((r.get(0)?, r.get(1)?))).optional().ok().flatten();
+    match row {
+        None => return detail(StatusCode::NOT_FOUND, "No such archive import in this world"),
+        Some((st, _)) if st != "listed" => return detail(StatusCode::CONFLICT, "The names can only be changed before the import is started"),
+        Some((_, f)) if f != "zip" => return detail(StatusCode::BAD_REQUEST, "The names in this archive are Unicode already"),
+        _ => {}
+    }
+    let limits = Limits::from_env();
+    let rows: Vec<(i64, String, String, String)> = db
+        .prepare("SELECT idx, raw_name_b64, reason, class FROM archive_import_items WHERE batch_id=?1")
+        .and_then(|mut s| s.query_map(params![id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?))).map(|it| it.flatten().collect()))
+        .unwrap_or_default();
+    let Ok(tx) = db.unchecked_transaction() else { return detail(StatusCode::INTERNAL_SERVER_ERROR, "Could not change the names") };
+    for (idx, b64, reason, class) in rows {
+        let Ok(raw) = base64::engine::general_purpose::STANDARD.decode(b64) else { continue };
+        let decoded = if raw.is_ascii() { String::from_utf8_lossy(&raw).into_owned() } else { names::decode(&raw, enc) };
+        let (path, new_reason, new_class) = match safety::clean_path(&decoded, &limits) {
+            Ok((p, _)) => {
+                // a name that was refused only for its path is usable now; other reasons stay
+                if reason.starts_with("Not opened:") { (p, String::new(), if class == "unsupported" { String::new() } else { class }) } else { (p, reason, class) }
+            }
+            Err(why) => (safety::display_name(&decoded), format!("Not opened: {why}"), "unsupported".to_string()),
+        };
+        let folder = path.rsplit_once('/').map(|(f, _)| f.to_string()).unwrap_or_default();
+        let _ = tx.execute("UPDATE archive_import_items SET path=?1, folder=?2, reason=?3, class=?4 WHERE batch_id=?5 AND idx=?6", params![path, folder, new_reason, new_class, id, idx]);
+    }
+    let _ = tx.execute("UPDATE archive_imports SET name_encoding=?1, updated_at=?2 WHERE id=?3", params![enc, store::now(), id]);
+    if tx.commit().is_err() {
+        return detail(StatusCode::INTERNAL_SERVER_ERROR, "Could not change the names");
+    }
+    let _ = cfg;
+    match view(db, wid, id) {
         Some(v) => body_of(StatusCode::OK, &v),
-        None => detail(StatusCode::INTERNAL_SERVER_ERROR, "The import was lost"),
+        None => detail(StatusCode::NOT_FOUND, "No such archive import in this world"),
     }
 }
 

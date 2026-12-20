@@ -210,3 +210,196 @@ async fn bad_chunk_requests_are_refused() {
     assert_eq!(st, 400, "{v}");
     assert_eq!(count(&t, "SELECT COUNT(*) FROM archive_imports"), 0);
 }
+
+// ── listing a zip ────────────────────────────────────────────────────────────────────────────────────────────────────
+
+fn item<'a>(v: &'a Value, path: &str) -> &'a Value {
+    v["items"].as_array().unwrap().iter().find(|i| i["path"] == path).unwrap_or_else(|| panic!("no item {path} in {}", v["items"]))
+}
+
+async fn discard_all(t: &common::TestApp) {
+    let (_, v) = call(t, "GET", "/api/archive-import/batches", None).await;
+    for b in v["batches"].as_array().unwrap() {
+        let _ = call(t, "POST", &format!("/api/archive-import/batches/{}/discard", b["id"]), Some(json!({}))).await;
+    }
+}
+
+#[tokio::test]
+async fn a_zip_is_listed_with_sizes_and_folders() {
+    let t = common::start("ai_list.db").await;
+    let body = vec![b'm'; 4000];
+    let (st, v) = upload(&t, "vault.zip", zip_of(&[("Harbor/", b""), ("Harbor/Mira.md", &body), ("Harbor/Docks/Pier 9.md", b"Pier"), ("readme.txt", b"hi")])).await;
+    assert_eq!(st, 200, "{v}");
+    assert_eq!(v["batch"]["format"], "zip");
+    assert_eq!(v["batch"]["name_encoding"], "utf8");
+    assert_eq!(v["batch"]["counts"]["files"], 3);
+    assert_eq!(v["batch"]["counts"]["folders"], 1);
+    assert_eq!(v["items_total"], 3);
+    let m = item(&v, "Harbor/Mira.md");
+    assert_eq!((m["size"].as_i64(), m["folder"].as_str()), (Some(4000), Some("Harbor")));
+    assert!(m["packed"].as_i64().unwrap() > 0 && m["packed"].as_i64().unwrap() < 4000);
+    assert_eq!(item(&v, "Harbor/Docks/Pier 9.md")["folder"], "Harbor/Docks");
+    assert_eq!(item(&v, "readme.txt")["folder"], "");
+    // nothing was unpacked: the private folder holds only the archive
+    let id = v["batch"]["id"].as_i64().unwrap();
+    let names: Vec<String> = std::fs::read_dir(tmp_root(&t).join(id.to_string())).unwrap().flatten().map(|e| e.file_name().to_string_lossy().to_string()).collect();
+    assert_eq!(names, vec!["archive.bin"]);
+    assert_eq!(count(&t, "SELECT COUNT(*) FROM entities WHERE name LIKE '%Mira%'"), 0, "nothing is written to the world");
+}
+
+#[tokio::test]
+async fn a_cp866_zip_shows_russian_names_and_can_be_switched_to_cp1251() {
+    let t = common::start("ai_cp866.db").await;
+    let (a, b, c) = (cp866("Персонажи/Мира.md"), cp866("Локации/Гавань.md"), cp866("Заметки.txt"));
+    let (st, v) = upload(&t, "ru.zip", zip_raw_names(&[(&a, b"1"), (&b, b"2"), (&c, b"3")])).await;
+    assert_eq!(st, 200, "{v}");
+    let id = v["batch"]["id"].as_i64().unwrap();
+    assert_eq!(v["batch"]["name_encoding"], "cp866");
+    assert_eq!(item(&v, "Персонажи/Мира.md")["folder"], "Персонажи");
+    assert_eq!(item(&v, "Заметки.txt")["size"], 1);
+    // wrong guess? read the same bytes as CP1251
+    let (st, v) = call(&t, "POST", &format!("/api/archive-import/batches/{id}/encoding"), Some(json!({"encoding": "cp1251"}))).await;
+    assert_eq!(st, 200, "{v}");
+    assert_eq!(v["batch"]["name_encoding"], "cp1251");
+    assert!(v["items"].as_array().unwrap().iter().all(|i| i["path"] != "Персонажи/Мира.md"));
+    // and back
+    let (_, v) = call(&t, "POST", &format!("/api/archive-import/batches/{id}/encoding"), Some(json!({"encoding": "cp866"}))).await;
+    assert_eq!(item(&v, "Персонажи/Мира.md")["size"], 1);
+    // bad requests
+    assert_eq!(call(&t, "POST", &format!("/api/archive-import/batches/{id}/encoding"), Some(json!({"encoding": "klingon"}))).await.0, 400);
+    assert_eq!(call(&t, "POST", "/api/archive-import/batches/999/encoding", Some(json!({"encoding": "utf8"}))).await.0, 404);
+}
+
+#[tokio::test]
+async fn cp1251_utf8_flagged_and_unflagged_names_are_all_read() {
+    let t = common::start("ai_enc.db").await;
+    let (a, b) = (cp1251("Фракции/Стража порта.md"), cp1251("Заметки сессии 3.txt"));
+    let (st, v) = upload(&t, "w.zip", zip_raw_names(&[(&a, b"1"), (&b, b"2")])).await;
+    assert_eq!(st, 200, "{v}");
+    assert_eq!(v["batch"]["name_encoding"], "cp1251");
+    item(&v, "Фракции/Стража порта.md");
+    discard_all(&t).await;
+    let (_, v) = upload(&t, "u.zip", zip_of(&[("Персонажи/Мира.md", b"x")])).await;
+    assert_eq!(v["batch"]["name_encoding"], "utf8");
+    item(&v, "Персонажи/Мира.md");
+    discard_all(&t).await;
+    let n = "Локации/Гавань.md".as_bytes();
+    let (_, v) = upload(&t, "n.zip", zip_raw_names(&[(n, b"x")])).await;
+    assert_eq!(v["batch"]["name_encoding"], "utf8");
+    item(&v, "Локации/Гавань.md");
+}
+
+#[tokio::test]
+async fn zip_slip_entries_are_refused_and_listed() {
+    let t = common::start("ai_slip.db").await;
+    let (st, v) = upload(&t, "slip.zip", zip_raw_names(&[(b"../evil.md", b"x"), (b"/abs.md", b"x"), (b"ok.md", b"fine")])).await;
+    assert_eq!(st, 200, "{v}");
+    let evil = item(&v, "../evil.md");
+    assert_eq!(evil["class"], "unsupported");
+    assert!(evil["reason"].as_str().unwrap().contains("goes up a folder"), "{evil}");
+    let abs = item(&v, "abs.md");
+    assert_eq!(abs["reason"], "");
+    assert!(abs["warnings"][0].as_str().unwrap().contains("leading slash"), "{abs}");
+    assert_eq!(item(&v, "ok.md")["class"], "");
+    assert_eq!(v["batch"]["counts"]["refused"], 1);
+    // no file was created outside the private folder, and none with the archive's names inside it
+    assert!(!tmp_root(&t).join("evil.md").exists() && !tmp_root(&t).parent().unwrap().join("evil.md").exists());
+}
+
+#[tokio::test]
+async fn a_symlink_entry_is_special_and_not_extracted() {
+    let t = common::start("ai_link.db").await;
+    let (st, v) = upload(&t, "l.zip", zip_with_symlink()).await;
+    assert_eq!(st, 200, "{v}");
+    let link = item(&v, "link.md");
+    assert_eq!(link["class"], "unsupported");
+    assert!(link["reason"].as_str().unwrap().contains("symbolic link"), "{link}");
+    assert_eq!(v["batch"]["counts"]["special"], 1);
+}
+
+#[tokio::test]
+async fn an_encrypted_entry_is_unsupported() {
+    let t = common::start("ai_enc_entry.db").await;
+    let mut e = ZE::new(b"secret.md", b"ciphertext");
+    e.flags = 1;
+    let (st, v) = upload(&t, "p.zip", zip_raw(&[e, ZE::new(b"open.md", b"plain")])).await;
+    assert_eq!(st, 200, "{v}");
+    assert!(item(&v, "secret.md")["reason"].as_str().unwrap().contains("password-protected"));
+    assert_eq!(item(&v, "open.md")["reason"], "");
+    assert_eq!(v["batch"]["counts"]["encrypted"], 1);
+}
+
+#[tokio::test]
+async fn a_bomb_by_ratio_is_listed_as_refused_and_the_rest_stays_usable() {
+    let t = common::start("ai_bomb.db").await;
+    let mut e = ZE::new(b"bomb.txt", b"0123456789012345678901234567890123456789");
+    e.claim_size = Some(300 * 1024 * 1024);
+    let (st, v) = upload(&t, "b.zip", zip_raw(&[e, ZE::new(b"fine.md", b"ok")])).await;
+    assert_eq!(st, 200, "{v}");
+    assert!(item(&v, "bomb.txt")["reason"].as_str().unwrap().contains("zip bomb"));
+    assert_eq!(item(&v, "fine.md")["reason"], "");
+}
+
+#[tokio::test]
+async fn a_bomb_by_total_size_refuses_the_whole_archive_and_deletes_it() {
+    let t = common::start("ai_bomb_total.db").await;
+    let data = [0u8; 8];
+    let mut es: Vec<ZE> = Vec::new();
+    for n in [&b"a"[..], b"b", b"c"] {
+        let mut e = ZE::new(n, &data);
+        e.claim_size = Some(800 * 1024 * 1024);
+        e.claim_packed = Some(8 * 1024 * 1024);
+        es.push(e);
+    }
+    let (st, v) = upload(&t, "total.zip", zip_raw(&es)).await;
+    assert_eq!(st, 413, "{v}");
+    assert!(v["detail"].as_str().unwrap().contains("unpacks to more than 2 GB"), "{v}");
+    assert_eq!(v["batch"]["status"], "refused");
+    let id = v["batch"]["id"].as_i64().unwrap();
+    assert!(!tmp_root(&t).join(id.to_string()).exists(), "a refused archive is deleted at once");
+    // a refused batch does not block the next upload
+    assert_eq!(upload(&t, "ok.zip", small_zip()).await.0, 200);
+}
+
+#[tokio::test]
+async fn too_many_files_refuse_the_archive() {
+    let t = common::start("ai_many.db").await;
+    let names: Vec<String> = (0..5001).map(|i| format!("n/{i}.md")).collect();
+    let es: Vec<ZE> = names.iter().map(|n| ZE::new(n.as_bytes(), b"x")).collect();
+    let (st, v) = upload(&t, "many.zip", zip_raw(&es)).await;
+    assert_eq!(st, 413, "{v}");
+    assert!(v["detail"].as_str().unwrap().contains("more than 5000 files"), "{v}");
+    assert_eq!(count(&t, "SELECT COUNT(*) FROM archive_import_items"), 0);
+}
+
+#[tokio::test]
+async fn a_zip64_archive_is_read() {
+    let t = common::start("ai_zip64.db").await;
+    let mut buf = Vec::new();
+    {
+        use std::io::Write;
+        let mut zw = zip::ZipWriter::new(std::io::Cursor::new(&mut buf));
+        zw.start_file("big.md", zip::write::SimpleFileOptions::default().large_file(true)).unwrap();
+        zw.write_all(b"zip64 entry").unwrap();
+        zw.finish().unwrap();
+    }
+    let (st, v) = upload(&t, "z64.zip", buf).await;
+    assert_eq!(st, 200, "{v}");
+    assert_eq!(item(&v, "big.md")["size"], 11);
+}
+
+#[tokio::test]
+async fn a_damaged_zip_is_refused_plainly() {
+    let t = common::start("ai_damaged.db").await;
+    let z = zip_of(&[("a.md", &vec![b'q'; 4000]), ("b.md", b"two")]);
+    let (st, v) = upload(&t, "cut.zip", z[..z.len() / 2].to_vec()).await;
+    assert_eq!(st, 422, "{v}");
+    assert!(v["detail"].as_str().unwrap().contains("may be damaged"), "{v}");
+    assert_eq!(v["batch"]["status"], "refused");
+    let id = v["batch"]["id"].as_i64().unwrap();
+    assert!(!tmp_root(&t).join(id.to_string()).exists());
+    // and a file that is not an archive at all
+    let (st, v) = upload(&t, "fake.zip", b"just some notes, renamed".to_vec()).await;
+    assert_eq!(st, 415, "{v}");
+    assert!(v["detail"].as_str().unwrap().contains("not an archive nd-world can open"), "{v}");
+}
