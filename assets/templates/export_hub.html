@@ -88,12 +88,58 @@
     Pick a world from the nav bar to see its export options below.
   </p>
   {% else %}
+  <div class="export-option" id="archive-export-card">
+    <h2>🗃 Export entities as an archive</h2>
+    <p>
+      <strong>{{ world.name }}</strong>'s entities as a zip you can open elsewhere and import back into nd-world:
+      a vault of Markdown notes (Obsidian), the exact nd-world bundle, or one table per kind.
+      The <strong>GM copy</strong> is the default; make a <strong>Player copy</strong> for anything players will see.
+    </p>
+    <div class="ax-grid">
+      <label>What
+        <select name="what">
+          <option value="all">The whole world</option>
+          <option value="kind">One kind</option>
+          <option value="folder">A folder</option>
+          <option value="tag">A tag</option>
+          <option value="campaign">A campaign</option>
+          <option value="ids">Picked entities</option>
+        </select>
+      </label>
+      <label data-for="kind folder">Kind <select name="kind"><option value="">— any —</option></select></label>
+      <label data-for="folder" style="display:none">Folder <input type="text" name="folder" placeholder="Harbor/Docks"/></label>
+      <label data-for="tag" style="display:none">Tag <input type="text" name="tag" placeholder="pirates"/></label>
+      <label data-for="campaign" style="display:none">Campaign <select name="campaign_id"></select></label>
+      <label data-for="ids" style="display:none">Entity ids <input type="text" name="ids" placeholder="12, 15, 20"/></label>
+    </div>
+    <fieldset class="ax-set"><legend>Layout</legend>
+      <label><input type="radio" name="layout" value="vault" checked/> Vault of notes (Obsidian)</label>
+      <label><input type="radio" name="layout" value="bundle"/> nd-world bundle (exact)</label>
+      <label><input type="radio" name="layout" value="tables"/> Tables (CSV / TSV)</label>
+    </fieldset>
+    <fieldset class="ax-set"><legend>Who is it for</legend>
+      <label><input type="radio" name="audience" value="gm" checked/> GM copy</label>
+      <label><input type="radio" name="audience" value="players"/> Player copy</label>
+    </fieldset>
+    <fieldset class="ax-set"><legend>Include</legend>
+      <label><input type="checkbox" name="inc_pictures" checked/> Pictures</label>
+      <label><input type="checkbox" name="inc_notes" checked/> Notes</label>
+      <label><input type="checkbox" name="inc_clips"/> Audio and video clips</label>
+      <label><input type="checkbox" name="inc_summary"/> Campaign Summary</label>
+      <label><input type="checkbox" name="inc_transcripts"/> Transcripts</label>
+    </fieldset>
+    <div id="ax-warning" class="ax-warning" role="alert"></div>
+    <div id="ax-estimate" class="ax-estimate" role="status" aria-live="polite"></div>
+    <button type="button" id="ax-download" class="btn-primary" disabled>⬇ Download archive</button>
+  </div>
+
   <div class="export-option">
     <h2>📖 World Book</h2>
     <p>
       A readable, self-contained zip of <strong>{{ world.name }}</strong>'s lore — every
       entity, board, and map, plus the rules — as browsable HTML. Good for sharing with
-      players offline, printing, or archiving a snapshot of the setting itself. Doesn't
+      players offline, printing, or archiving a snapshot of the setting itself. It contains
+      GM-only text and hidden entities, so keep it to yourself or use a Player copy above. Doesn't
       include characters, sessions, or anything re-importable.
     </p>
     <a href="/export/book.zip" class="btn-primary">⬇ Download World Book</a>
@@ -278,6 +324,13 @@
 </div>
 
 <style>
+.ax-grid { display:flex; flex-wrap:wrap; gap:.6rem 1rem; margin-bottom:.6rem; }
+.ax-grid label, .ax-set label { font-size:.82rem; color:var(--text-dim); display:flex; align-items:center; gap:.4rem; }
+.ax-grid input, .ax-grid select { max-width:100%; }
+.ax-set { border:1px solid var(--border); border-radius:4px; margin:0 0 .6rem; padding:.3rem .8rem .5rem; display:flex; flex-wrap:wrap; gap:.3rem 1.2rem; }
+.ax-set legend { font-size:.75rem; color:var(--text-dim); padding:0 .3rem; }
+.ax-warning { border:2px solid var(--danger, #d94848); border-radius:4px; color:var(--danger, #d94848); font-size:.82rem; padding:.5rem .7rem; margin-bottom:.6rem; }
+.ax-estimate { font-size:.82rem; color:var(--text-dim); margin-bottom:.6rem; min-height:1.2em; }
 .export-option { background: var(--bg2); border: 1px solid var(--border); border-radius: 6px; padding: 1rem 1.2rem; margin-bottom: 1rem; }
 .export-option h2 { font-size: .95rem; margin: 0 0 .5rem; display: flex; align-items: center; gap: .5rem; flex-wrap: wrap; }
 .export-option p { font-size: .82rem; color: var(--text-dim); margin: 0 0 .8rem; line-height: 1.5; }
@@ -286,6 +339,8 @@
 .restore-preview[data-state="ok"] { color: var(--neon); }
 .restore-preview[data-state="error"] { color: var(--neon2); }
 </style>
+<script src="/static/js/archive-export-core.js?v={{ asset_v('js/archive-export-core.js') }}"></script>
+<script src="/static/js/archive-export.js?v={{ asset_v('js/archive-export.js') }}" defer></script>
 <script src="/static/js/file-dropzone.js?v={{ asset_v('js/file-dropzone.js') }}"></script>
 <script src="/static/js/export-snapshots.js?v={{ asset_v('js/export-snapshots.js') }}" defer></script>
 <script src="/static/js/restore-preview.js?v={{ asset_v('js/restore-preview.js') }}" defer></script>

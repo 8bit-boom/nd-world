@@ -78,6 +78,7 @@
       <button type="button" id="bulk-select-all-btn">☑ Select All</button>
       <span><span id="bulk-count">0</span> selected</span>
       <button type="button" id="bulk-download-btn" disabled>⬇ Download Selected</button>
+      <button type="button" id="bulk-export-btn" disabled title="Vault, bundle or tables, with the choice of GM or Player copy">🗃 Export selected…</button>
       <button type="button" id="bulk-vis-toggle-btn" disabled>👁 Set Visibility</button>
       <button type="button" id="bulk-folder-toggle-btn" disabled>📁 Move to Folder</button>
       <button type="button" id="bulk-tag-toggle-btn" disabled>✨ Auto-tag</button>
@@ -308,6 +309,9 @@
   padding:.3rem .7rem; font-size:.8rem; cursor:pointer;
 }
 #bulk-download-btn:hover:not(:disabled) { border-color:var(--neon); color:var(--neon); }
+#bulk-export-btn { background:var(--bg3); border:1px solid var(--border); color:var(--text-dim); padding:.3rem .7rem; font-size:.8rem; border-radius:3px; cursor:pointer; }
+#bulk-export-btn:hover:not(:disabled) { border-color:var(--neon); color:var(--neon); }
+#bulk-export-btn:disabled { opacity:.5; cursor:default; }
 #bulk-download-btn:disabled { opacity:.5; cursor:default; }
 #bulk-vis-toggle-btn, #bulk-folder-toggle-btn {
   background:var(--bg3); color:var(--text-dim); border:1px solid var(--border); border-radius:3px;
@@ -578,6 +582,7 @@ function updateBulkBar() {
   bar.style.display = all.length ? 'flex' : 'none';
   document.getElementById('bulk-count').textContent = checked.length;
   document.getElementById('bulk-download-btn').disabled = checked.length === 0;
+  document.getElementById('bulk-export-btn').disabled = checked.length === 0;
   document.getElementById('bulk-delete-btn').disabled = checked.length === 0;
   document.getElementById('bulk-vis-toggle-btn').disabled = checked.length === 0;
   document.getElementById('bulk-folder-toggle-btn').disabled = checked.length === 0;
@@ -628,6 +633,10 @@ function downloadSelection() {
 }
 
 document.getElementById('bulk-download-btn').addEventListener('click', downloadSelection);
+document.getElementById('bulk-export-btn').addEventListener('click', () => {
+  const ids = allRowCbs().filter(cb => cb.checked).map(cb => cb.dataset.id);
+  if (ids.length) window.location.href = '/export?ids=' + ids.join(',');
+});
 
 document.getElementById('bulk-delete-btn').addEventListener('click', async () => {
   const btn = document.getElementById('bulk-delete-btn');

@@ -703,3 +703,24 @@ async fn a_bestiary_exports_with_stat_columns_and_reimports() {
     let pc = text_of(&p, "creature.csv");
     assert!(!pc.contains("visible_to_players") && !pc.contains("Cave bear"), "{pc}");
 }
+
+#[tokio::test]
+async fn the_export_page_renders_the_card_for_the_gm() {
+    let t = common::start("ex06-page.db").await;
+    let (st, body) = get_bytes(&t, "/export", &t.gm).await;
+    assert_eq!(st, 200);
+    let html = String::from_utf8_lossy(&body).to_string();
+    let card = html.find("id=\"archive-export-card\"").expect("the card is on the page");
+    // it comes first among the export options, before the World Book
+    assert!(html.find("export-option\" id=\"archive-export-card\"").unwrap() < html.find("📖 World Book").unwrap());
+    assert!(card < html.find("📖 World Book").unwrap());
+    for needle in ["Export entities as an archive", "name=\"audience\" value=\"gm\" checked", "name=\"layout\" value=\"vault\" checked", "id=\"ax-warning\"", "archive-export-core.js", "archive-export.js"] {
+        assert!(html.contains(needle), "missing {needle}");
+    }
+    // the World Book no longer claims to be safe for players
+    assert!(html.contains("GM-only text and hidden entities, so keep it to yourself"));
+    // the entity list pages have the action that opens the card with the picked ids
+    let (st, list) = get_bytes(&t, "/kind/npc", &t.gm).await;
+    assert_eq!(st, 200);
+    assert!(String::from_utf8_lossy(&list).contains("bulk-export-btn"));
+}
