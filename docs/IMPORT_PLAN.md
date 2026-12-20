@@ -620,7 +620,7 @@ so IM-14 attaches it; relations from the bundle → `links`. The batch `manifest
 **Risks/Rollback:** large data URIs — the 25 MiB per-JSON limit applies. **Depends on:** IM-10.
 
 ### IM-14 Pictures and clips: match and attach (M)
-Status: DONE 92cc2dc (maps skipped: import_uvtt is tied to the request context; see commit)
+Status: DONE 92cc2dc (pictures, audio). FOLLOW-UP DONE (owner: yes to maps and video): `import_uvtt` is split into `uvtt_prepare` / `uvtt_insert_schematic` / `import_uvtt_file` (`edits/props.rs`, shared by the route and the archive importer); maps are attached as GM-only schematics (`media::attach_maps`, undo per file with `media::undo_maps`); video clips (`entity_media::attach_video`, 1 GiB, 300 per world) are attached hidden like audio.
 
 **Problem/evidence:** the bulk image import matches by file name in the page only (`import.html:142-147`); `em_ingest` (`edits/entity_media.rs:347`)
 is tied to `Ctx`; pictures are capped at 100 per entity (`entity_media.rs:7`).

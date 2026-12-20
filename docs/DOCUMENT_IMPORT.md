@@ -162,3 +162,21 @@ escapes raw HTML); HTML input is reduced to text before it ever reaches the mode
 * Entities are created without a field template (no custom fields are filled), and no pictures are attached.
 * The model proposes at most what fits its answer budget per part; very dense parts are cut in two and asked again, but a model that ignores the format
   entirely fails that part (it is listed, and Continue asks it again).
+
+## Import from an archive (`archive_import/`, docs/IMPORT_PLAN.md)
+
+A `.zip`, `.7z` or **`.rar`** (the image is built with the `rar` cargo feature: the owner decided yes; a plain `cargo build` has no RAR, and then the dialog
+does not list `.rar` and a RAR upload is refused with "repack it as .zip or .7z") is listed first; the GM chooses per file or folder. What it can carry:
+
+| File | Becomes |
+|---|---|
+| prose (`.md`, `.txt`, `.docx`, `.pdf`…) | read by the AI into entries (the review below) |
+| notes with frontmatter, `.csv` / `.tsv` / `.json` tables, nd-world exports | entries without the AI |
+| pictures (png, jpg, gif, webp, avif) | the portrait (only when the entity has none and the match is explicit or by name), else a hidden picture on its Media tab |
+| audio (mp3, ogg, wav, m4a, flac, opus, aac) and **video** (mp4, webm, mov, mkv) | a clip attached to the entity it matches, **hidden from players**; a video is copied as it is (no conversion, no poster), at most 1 GiB each, at most 300 video clips in a world |
+| **maps** (`.dd2vtt`, `.uvtt`) | a new **schematic** (GM-only until shown to players), through the same core as `POST /maps/schematic/import-uvtt` (`edits/props.rs`: `import_uvtt_file`); at most 50 per import, 50 MB each |
+
+Matched media follow the entry they belong to. A map belongs to no entry, so it is unpacked and imported whenever its choice is "Import as a map" (the
+default). Maps are written by the same Import click as the entries, so an archive of maps only (no note, table or document to read) has nothing to apply: put a
+note in it or add the maps through Maps › Import. The batch report has one line per file ("map X (GM-only)" for a map) and **Undo this file** takes a map back
+(its picture too) unless it was edited since; "Undo this import" takes back the maps with the entries.
