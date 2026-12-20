@@ -356,7 +356,9 @@ pub fn merge_plan(db: &Connection, wid: i64, cur: &EntityNow, row: &Value, strat
         }
     } else if (merge_body || strategy == "append") && !body.trim().is_empty() && !norm_text(&have).contains(&norm_text(&body)) {
         let loc = loc_text(row);
-        let doc = s_of(row, "doc");
+        // an entry read from a file of an archive names that file; the model's entries name the job's document
+        let src = row["source"]["path"].as_str().unwrap_or("").to_string();
+        let doc = if src.is_empty() { s_of(row, "doc") } else { src };
         let doc = if doc.is_empty() { "the document".to_string() } else { doc };
         let added = format!("{}## Imported from “{doc}”{}\n\n{}\n", if have.trim().is_empty() { String::new() } else { format!("{}\n\n", have.trim_end()) }, if loc.is_empty() { String::new() } else { format!(" ({loc})") }, body.trim());
         sets.push(("body", Sql::Text(added)));

@@ -15,22 +15,7 @@ const MD = '# Harbor\nHARBORDOC The harbor town of Gullhaven.\n\n## Crew\nCaptai
 const MIRA = { name: 'Captain Mira', kind: 'character', subtype: 'NPC', aliases: ['Cap'], summary: 'Commands the Gull.', body: 'Captain Mira commands the ship Gull from Pier 9. She distrusts the harbor master.', tags: ['ship'], quote: 'Captain Mira commands the ship Gull', confidence: 'high' };
 const PIER = { name: 'Pier 9', kind: 'location', summary: 'Where the ferry ends.', body: 'Pier 9 is where the ferry ends and the gulls begin.', quote: 'Pier 9 is where the ferry ends', confidence: 'high' };
 
-// A zip with stored (uncompressed) entries; names are UTF-8 (valid UTF-8 without the flag is read as UTF-8).
-function zipStore(files) {
-  const parts = [], central = [];
-  let offset = 0;
-  for (const [name, content] of Object.entries(files)) {
-    const data = Buffer.isBuffer(content) ? content : Buffer.from(content), nm = Buffer.from(name), crc = zlib.crc32(data);
-    const local = Buffer.alloc(30); local.writeUInt32LE(0x04034b50, 0); local.writeUInt16LE(20, 4); local.writeUInt32LE(crc, 14); local.writeUInt32LE(data.length, 18); local.writeUInt32LE(data.length, 22); local.writeUInt16LE(nm.length, 26);
-    parts.push(local, nm, data);
-    const c = Buffer.alloc(46); c.writeUInt32LE(0x02014b50, 0); c.writeUInt16LE(20, 4); c.writeUInt16LE(20, 6); c.writeUInt32LE(crc, 16); c.writeUInt32LE(data.length, 20); c.writeUInt32LE(data.length, 24); c.writeUInt16LE(nm.length, 28); c.writeUInt32LE(offset, 42);
-    central.push(c, nm);
-    offset += 30 + nm.length + data.length;
-  }
-  const cd = Buffer.concat(central), end = Buffer.alloc(22), n = Object.keys(files).length;
-  end.writeUInt32LE(0x06054b50, 0); end.writeUInt16LE(n, 8); end.writeUInt16LE(n, 10); end.writeUInt32LE(cd.length, 12); end.writeUInt32LE(offset, 16);
-  return Buffer.concat([...parts, cd, end]);
-}
+const { zipStore } = require('./zip.js');
 const PNG = Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), Buffer.alloc(60)]);
 const OLE = Buffer.concat([Buffer.from([0xD0, 0xCF, 0x11, 0xE0, 0xA1, 0xB1, 0x1A, 0xE1]), Buffer.alloc(300)]);
 const ZIP = zipStore({
@@ -141,7 +126,7 @@ for (const look of W.LOOKS) {
     assert.equal(await page.locator('#nd-ai-dialog[open]').count(), 0, 'the archive dialog handed over to the review');
     const names = await page.locator('.nd-di-name').evaluateAll((els) => els.map((e) => e.value));
     assert.deepEqual(names.sort(), ['Boris', 'Captain Mira', 'Goblin', 'Pier 9']);
-    assert.equal(await page.locator('.nd-di-badge').count(), 2, 'the two read without the AI say so');
+    assert.equal(await page.locator('.nd-di-row .nd-di-badge').count(), 2, 'the two read without the AI say so');
     assert.equal(row('SELECT COUNT(*) AS n FROM entities WHERE name IN (\'Captain Mira\',\'Pier 9\')').n, 0, 'nothing is written before Import');
     await W.shot(page, 'archive-' + look.name + '-5-review');
     await clean(page, look.name + ' review');

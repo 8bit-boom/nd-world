@@ -13,26 +13,11 @@ let studio, gw, browser;
 
 const MD = '# Harbor\nHARBORDOC The harbor town of Gullhaven.\n\n## Crew\nCaptain Mira commands the ship Gull from Pier 9. She distrusts the harbor master.\n\n## Docks\nPier 9 is where the ferry ends and the gulls begin.\n\n## Loot\nThe Rusty Blade hangs over the bar.\n';
 const MIRA = { name: 'Captain Mira', kind: 'character', subtype: 'NPC', aliases: ['Cap'], summary: 'Commands the Gull.', body: 'Captain Mira commands the ship Gull from Pier 9. She distrusts the harbor master.', tags: ['ship'], relations: [{ to: 'Pier 9', type: 'docks at' }], quote: 'Captain Mira commands the ship Gull', confidence: 'high' };
-const PIER = { name: 'Pier 9', kind: 'location', summary: 'Where the ferry ends.', body: 'Pier 9 is where the ferry ends and the gulls begin.', confidence: 'medium' };
+const PIER = { name: 'Pier 9', kind: 'location', summary: 'Where the ferry ends.', body: 'Pier 9 is where the ferry ends and the gulls begin.', quote: 'Pier 9 is where the ferry ends', confidence: 'medium' };
 const BLADE = { name: 'Rusty Blade', kind: 'item', summary: 'A sword over the bar.', body: 'The Rusty Blade hangs over the bar.', confidence: 'low' };
-const KETCH = { name: 'Old Ketch', kind: 'creature', summary: 'A sea monster.', body: 'The Old Ketch is a sea monster that haunts the bay.', confidence: 'high' };
+const KETCH = { name: 'Old Ketch', kind: 'creature', summary: 'A sea monster.', body: 'The Old Ketch is a sea monster that haunts the bay.', quote: 'The Old Ketch is a sea monster', confidence: 'high' };
 
-// A zip with stored (uncompressed) entries: enough for a .docx the server can read.
-function zipStore(files) {
-  const parts = [], central = [];
-  let offset = 0;
-  for (const [name, text] of Object.entries(files)) {
-    const data = Buffer.from(text), nm = Buffer.from(name), crc = zlib.crc32(data);
-    const local = Buffer.alloc(30); local.writeUInt32LE(0x04034b50, 0); local.writeUInt16LE(20, 4); local.writeUInt32LE(crc, 14); local.writeUInt32LE(data.length, 18); local.writeUInt32LE(data.length, 22); local.writeUInt16LE(nm.length, 26);
-    parts.push(local, nm, data);
-    const c = Buffer.alloc(46); c.writeUInt32LE(0x02014b50, 0); c.writeUInt16LE(20, 4); c.writeUInt16LE(20, 6); c.writeUInt32LE(crc, 16); c.writeUInt32LE(data.length, 20); c.writeUInt32LE(data.length, 24); c.writeUInt16LE(nm.length, 28); c.writeUInt32LE(offset, 42);
-    central.push(c, nm);
-    offset += 30 + nm.length + data.length;
-  }
-  const cd = Buffer.concat(central), end = Buffer.alloc(22);
-  end.writeUInt32LE(0x06054b50, 0); end.writeUInt16LE(Object.keys(files).length, 8); end.writeUInt16LE(Object.keys(files).length, 10); end.writeUInt32LE(cd.length, 12); end.writeUInt32LE(offset, 16);
-  return Buffer.concat([...parts, cd, end]);
-}
+const { zipStore } = require('./zip.js');
 const DOCX = zipStore({ 'word/document.xml': '<?xml version="1.0"?><w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:p><w:pPr><w:pStyle w:val="Heading1"/></w:pPr><w:r><w:t>Bestiary</w:t></w:r></w:p><w:p><w:r><w:t>KETCHDOC The Old Ketch is a sea monster that haunts the bay.</w:t></w:r></w:p></w:body></w:document>' });
 
 before(async () => {

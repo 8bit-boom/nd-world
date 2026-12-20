@@ -11,21 +11,7 @@ const W = require('./wb_harness.js');
 const pre = W.prerequisites();
 let studio, gw, browser;
 
-function zipStore(files) {
-  const parts = [], central = [];
-  let offset = 0;
-  for (const [name, content] of Object.entries(files)) {
-    const data = Buffer.isBuffer(content) ? content : Buffer.from(content), nm = Buffer.from(name), crc = zlib.crc32(data);
-    const local = Buffer.alloc(30); local.writeUInt32LE(0x04034b50, 0); local.writeUInt16LE(20, 4); local.writeUInt32LE(crc, 14); local.writeUInt32LE(data.length, 18); local.writeUInt32LE(data.length, 22); local.writeUInt16LE(nm.length, 26);
-    parts.push(local, nm, data);
-    const c = Buffer.alloc(46); c.writeUInt32LE(0x02014b50, 0); c.writeUInt16LE(20, 4); c.writeUInt16LE(20, 6); c.writeUInt32LE(crc, 16); c.writeUInt32LE(data.length, 20); c.writeUInt32LE(data.length, 24); c.writeUInt16LE(nm.length, 28); c.writeUInt32LE(offset, 42);
-    central.push(c, nm);
-    offset += 30 + nm.length + data.length;
-  }
-  const cd = Buffer.concat(central), end = Buffer.alloc(22), n = Object.keys(files).length;
-  end.writeUInt32LE(0x06054b50, 0); end.writeUInt16LE(n, 8); end.writeUInt16LE(n, 10); end.writeUInt32LE(cd.length, 12); end.writeUInt32LE(offset, 16);
-  return Buffer.concat([...parts, cd, end]);
-}
+const { zipStore } = require('./zip.js');
 
 // A real little PNG (a flat colour), so the thumbnail in the review is a picture and not a broken image.
 function png(w, h, rgb) {
@@ -117,7 +103,7 @@ for (const look of W.LOOKS) {
     await page.waitForSelector('#nd-di-dialog[open] .nd-di-row', { timeout: 25000 });
     const names = await page.locator('.nd-di-name').evaluateAll((els) => els.map((e) => e.value));
     assert.deepEqual(names.sort(), ['Pier 9', 'Волк', 'Медведь', 'Мира']);
-    assert.equal(await page.locator('.nd-di-badge').count(), 4, 'every row says it was read without the AI');
+    assert.equal(await page.locator('.nd-di-row .nd-di-badge').count(), 4, 'every row says it was read without the AI');
     assert.equal(studio.requests.length, 0, 'no model was asked');
     await page.waitForSelector('.nd-di-media img');
     assert.equal(await page.locator('.nd-di-media img').count(), 1, 'one picture matched (the stray one matched nothing)');

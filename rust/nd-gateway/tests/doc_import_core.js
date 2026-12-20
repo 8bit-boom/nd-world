@@ -188,6 +188,8 @@ test('groupRows by file and kind keeps the order of first appearance and labels 
   assert.equal(core.defaultGroup(one), 'none');
   const long = Array.from({ length: 201 }, (_, i) => ({ id: 'r' + i, name: 'N' + i, kind: 'note', source: { path: 'a.md' } }));
   assert.equal(core.defaultGroup(core.reviewState(long)), 'kind', 'one file but long: by kind');
+  const manyFiles = Array.from({ length: 160 }, (_, i) => ({ id: 'r' + i, name: 'n' + i, kind: 'note', source: { path: 'Notes/n' + i + '.md' } }));
+  assert.equal(core.defaultGroup(core.reviewState(manyFiles)), 'kind', 'a hundred files of one note each are not a hundred groups: by kind');
 });
 
 test('applyBulk changes only ticked rows', () => {

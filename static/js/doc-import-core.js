@@ -139,12 +139,15 @@
     return order.map(function (k) { return map[k]; });
   }
 
-  // How a long list is grouped before the GM chooses: by file when several files are in it, by kind when it is long, else not at all.
+  // How a long list is grouped before the GM chooses: by file when a few files are in it (a group per file of a hundred notes would be a hundred groups of one),
+  // by kind when it is long, else not at all.
   var LONG_LIST = 150;
+  var MAX_FILE_GROUPS = 30;
   function defaultGroup(state) {
     var files = {};
     state.forEach(function (r) { files[r.file || r.sourcePath || ""] = 1; });
-    if (Object.keys(files).length > 1) { return "file"; }
+    var n = Object.keys(files).length;
+    if (n > 1 && n <= MAX_FILE_GROUPS) { return "file"; }
     return state.length > LONG_LIST ? "kind" : "none";
   }
 
