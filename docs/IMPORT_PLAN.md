@@ -500,7 +500,7 @@ Status: TODO
 **Risks/Rollback:** large trees (5,000 rows): render folders collapsed and only expand on click; revert the JS/template commits. **Depends on:** IM-07.
 
 ### IM-09 Batch start: extract the chosen files, feed prose to a linked doc-import job, per-file progress (M)
-Status: TODO
+Status: DONE ceac193
 
 **Problem/evidence:** `job::start` needs uploaded `doc_import_files` rows, requires the AI (`job.rs:212`) and caps 10 files (`job.rs:218`).
 
