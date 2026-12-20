@@ -1,9 +1,9 @@
-//! Pictures and clips of an archive attached to the entities they belong to (docs/IMPORT_PLAN.md IM-14).
+//! Pictures, audio and video clips of an archive attached to the entities they belong to (docs/IMPORT_PLAN.md IM-14).
 //!
 //! Matching (`auto_match`, pure): (1) what a note, table row or export names (explicit), (2) a file named like the entity or one of its aliases,
 //! (3) the only picture in a folder named like the entity, (4) the pictures beside a note that sits in a folder of its own name. A file goes to one
 //! entity only. After Apply (`attach`): a picture becomes the portrait only when the entity has none and the match is (1) or (2) (OD-04); every other
-//! picture is kept on the Media tab, hidden from players; clips are attached hidden. Battle maps (.dd2vtt / .uvtt) belong to no entity: each becomes
+//! picture is kept on the Media tab, hidden from players; clips (audio and video) are attached hidden. Battle maps (.dd2vtt / .uvtt) belong to no entity: each becomes
 //! a new schematic, the GM's until they show it (`attach_maps`). Everything made is recorded for Undo (`undo`, `undo_maps`).
 
 use super::inventory::Item;
@@ -99,7 +99,7 @@ pub fn auto_match(cands: &[Cand], rows: &[RowKey], explicit: &[Vec<MediaRef>]) -
 
 /// The files of a batch that are unpacked and may be attached.
 pub fn candidates(items: &[Item]) -> Vec<Cand> {
-    items.iter().filter(|i| matches!(i.class.as_str(), "image" | "audio") && i.status == "extracted").map(|i| Cand { idx: i.idx, path: i.path.clone(), class: i.class.clone() }).collect()
+    items.iter().filter(|i| matches!(i.class.as_str(), "image" | "audio" | "video") && i.status == "extracted").map(|i| Cand { idx: i.idx, path: i.path.clone(), class: i.class.clone() }).collect()
 }
 
 /// The unpacked file of an item.
@@ -127,7 +127,7 @@ pub fn attach(cfg: &Config, db: &Connection, wid: i64, bid: i64, rows: &std::col
     let tmp = super::store::tmp_dir(cfg, bid);
     let uploads = uploads_of(cfg);
     let mut records: Vec<Value> = Vec::new();
-    let (mut portraits, mut pictures, mut clips) = (0, 0, 0);
+    let (mut portraits, mut pictures, mut clips, mut videos) = (0, 0, 0, 0);
     let mut skipped: Vec<Value> = Vec::new();
     for (row_id, eid, ename) in written {
         let Some(row) = rows.get(row_id) else { continue };
@@ -172,11 +172,18 @@ pub fn attach(cfg: &Config, db: &Connection, wid: i64, bid: i64, rows: &std::col
                     }
                     Err(why) => skipped.push(why_not(&why)),
                 },
+                "video" => match crate::entity_media::attach_video(db, &uploads, wid, *eid, ename, &src, &filename, false) {
+                    Ok(a) => {
+                        records.push(json!({"entity_id": eid, "kind": "video", "clip_id": a.uid.parse::<i64>().unwrap_or(0), "url": a.url, "files": a.files, "item_idx": idx}));
+                        videos += 1;
+                    }
+                    Err(why) => skipped.push(why_not(&why)),
+                },
                 _ => {}
             }
         }
     }
-    (records, json!({"portraits": portraits, "pictures": pictures, "clips": clips, "skipped": skipped}))
+    (records, json!({"portraits": portraits, "pictures": pictures, "clips": clips, "videos": videos, "skipped": skipped}))
 }
 
 /// The most maps one archive import adds to a world.
@@ -280,6 +287,9 @@ pub fn undo(db: &Connection, wid: i64, records: &[Value], unedited: &dyn Fn(i64)
             }
             "clip" => {
                 let _ = db.execute("DELETE FROM audio_clips WHERE id=?1 AND world_id=?2 AND entity_id=?3", params![r["clip_id"].as_i64().unwrap_or(0), wid, eid]);
+            }
+            "video" => {
+                let _ = db.execute("DELETE FROM video_clips WHERE id=?1 AND world_id=?2 AND entity_id=?3", params![r["clip_id"].as_i64().unwrap_or(0), wid, eid]);
             }
             _ => {}
         }

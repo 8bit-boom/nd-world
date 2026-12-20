@@ -226,8 +226,17 @@ pub fn state(db: &Connection, entity: &Map<String, Value>, gm: bool, libraries: 
 pub const PICTURE_EXTS: [&str; 6] = ["jpg", "jpeg", "png", "gif", "webp", "avif"];
 pub const AUDIO_EXTS: [&str; 8] = ["mp3", "ogg", "oga", "wav", "m4a", "flac", "opus", "aac"];
 
+/// The video formats an archive import attaches (the ones the archive classifier calls `video`).
+pub const VIDEO_EXTS: [&str; 4] = ["mp4", "webm", "mov", "mkv"];
+
 /// Most audio clips a world keeps (the Media tab's own limit).
 pub const MAX_AUDIO_CLIPS: i64 = 300;
+
+/// Most video clips a world keeps through an archive import (the Video library has no limit of its own; this keeps one import from filling the disk).
+pub const MAX_VIDEO_CLIPS: i64 = 300;
+
+/// The largest video an archive import attaches (docs/IMPORT_PLAN.md: 1 GiB).
+pub const MAX_ARCHIVE_VIDEO_BYTES: u64 = 1024 * 1024 * 1024;
 
 /// A file this program wrote for an attachment.
 pub struct Attached {
@@ -324,6 +333,38 @@ pub fn attach_audio(db: &Connection, uploads: &std::path::Path, wid: i64, entity
     let desc: String = format!("Media for {entity_name}").chars().take(512).collect();
     use rusqlite::types::Value as Sql;
     let id = crate::orm::insert(db, "audio_clips", &[("world_id", Sql::Integer(wid)), ("name", Sql::Text(name)), ("description", Sql::Text(desc)), ("file_url", Sql::Text(url.clone())), ("visible_to_players", Sql::Integer(visible as i64)), ("entity_id", Sql::Integer(entity_id))]);
+    let Some(id) = id else {
+        let _ = std::fs::remove_file(&dest);
+        return Err("the clip could not be saved".into());
+    };
+    Ok(Attached { uid: id.to_string(), url, files: vec![dest] })
+}
+
+/// A video clip of the world that names this entity (`visible` = to players). The file is copied (streamed by the operating system, never read into
+/// memory) and kept as it is: no conversion and no poster. Err is a plain reason.
+pub fn attach_video(db: &Connection, uploads: &std::path::Path, wid: i64, entity_id: i64, entity_name: &str, src: &std::path::Path, filename: &str, visible: bool) -> Result<Attached, String> {
+    let ext = ext_of(filename);
+    if !VIDEO_EXTS.contains(&ext.as_str()) {
+        return Err(format!("a .{ext} video cannot be attached (mp4, webm, mov and mkv can)"));
+    }
+    let size = std::fs::metadata(src).map_err(|_| "the video was not unpacked".to_string())?.len();
+    if size > MAX_ARCHIVE_VIDEO_BYTES {
+        return Err(format!("the video is {} MB; the limit is {} MB", size.div_ceil(1024 * 1024), MAX_ARCHIVE_VIDEO_BYTES / (1024 * 1024)));
+    }
+    let n: i64 = db.query_row("SELECT COUNT(*) FROM video_clips WHERE world_id=?1", [wid], |r| r.get(0)).unwrap_or(0);
+    if n >= MAX_VIDEO_CLIPS {
+        return Err(format!("the world already has {MAX_VIDEO_CLIPS} video clips"));
+    }
+    let dir = uploads.join("video");
+    std::fs::create_dir_all(&dir).map_err(|_| "the uploads folder is not writable".to_string())?;
+    let dest = dir.join(unique_name(filename, &ext));
+    std::fs::copy(src, &dest).map_err(|_| "the video could not be copied".to_string())?;
+    let url = format!("/uploads/video/{}", dest.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default());
+    let stem = filename.rsplit('/').next().unwrap_or(filename).rsplit_once('.').map(|(s, _)| s).unwrap_or(filename);
+    let name: String = stem.chars().take(200).collect();
+    let desc: String = format!("Media for {entity_name}").chars().take(512).collect();
+    use rusqlite::types::Value as Sql;
+    let id = crate::orm::insert(db, "video_clips", &[("world_id", Sql::Integer(wid)), ("name", Sql::Text(name)), ("description", Sql::Text(desc)), ("file_url", Sql::Text(url.clone())), ("visible_to_players", Sql::Integer(visible as i64)), ("entity_id", Sql::Integer(entity_id))]);
     let Some(id) = id else {
         let _ = std::fs::remove_file(&dest);
         return Err("the clip could not be saved".into());

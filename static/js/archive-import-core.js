@@ -12,6 +12,7 @@
     if (cls === "structured" && STRUCTURED_FORMATS.indexOf(format) >= 0) { return ["skip", "structured"]; }
     if (cls === "image" && PICTURE_FORMATS.indexOf(format) >= 0) { return ["skip", "picture"]; }
     if (cls === "audio" && CLIP_FORMATS.indexOf(format) >= 0) { return ["skip", "clip"]; }
+    if (cls === "video" && VIDEO_FORMATS.indexOf(format) >= 0) { return ["skip", "clip"]; }
     if (cls === "map" && MAP_FORMATS.indexOf(format) >= 0) { return ["skip", "map"]; }
     if (cls === "archive") { return ["skip", "open"]; }
     return ["skip"];
@@ -22,6 +23,7 @@
   // The pictures a Media tab keeps and the clips it plays.
   var PICTURE_FORMATS = ["png", "jpg", "jpeg", "gif", "webp", "avif"];
   var CLIP_FORMATS = ["mp3", "ogg", "oga", "wav", "m4a", "flac", "opus", "aac"];
+  var VIDEO_FORMATS = ["mp4", "webm", "mov", "mkv"];
   // Battle maps (Universal VTT) become schematics of their own.
   var MAP_FORMATS = ["dd2vtt", "uvtt"];
 
@@ -33,7 +35,7 @@
     if (item.class === "structured" && STRUCTURED_FORMATS.indexOf(item.format) >= 0) { return "structured"; }
     var allowed = allowedOf(item);
     if (item.class === "image" && allowed.indexOf("picture") >= 0) { return "picture"; }
-    if (item.class === "audio" && allowed.indexOf("clip") >= 0) { return "clip"; }
+    if ((item.class === "audio" || item.class === "video") && allowed.indexOf("clip") >= 0) { return "clip"; }
     if (item.class === "map" && allowed.indexOf("map") >= 0) { return "map"; }
     return item.class === "prose" && aiReady ? "ai" : "skip";
   }
@@ -147,7 +149,7 @@
     if (c.byChoice.map) { parts.push(plural(c.byChoice.map, "map", "maps") + " to import (GM-only)"); }
     if (c.byChoice.open) { parts.push(plural(c.byChoice.open, "inner archive", "inner archives") + " to open"); }
     var later = [];
-    [["ndexport", "nd-world export", "nd-world exports"], ["video", "video", "videos"]].forEach(function (p) {
+    [["ndexport", "nd-world export", "nd-world exports"]].forEach(function (p) {
       if (c.byClass[p[0]]) { later.push(plural(c.byClass[p[0]], p[1], p[2])); }
     });
     var skipped = c.byChoice.skip || 0;

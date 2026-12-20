@@ -343,7 +343,7 @@
     var m = t.media || {};
     var files = rep.files.filter(function (f) { return f.class !== "ignored"; });
     var line = (t.files | 0) + " files: " + (t.imported | 0) + " imported, " + (t.skipped | 0) + " skipped, " + (t.failed | 0) + " failed · " + (t.created | 0) + " created, " + (t.merged | 0) + " merged · " + (t.relations | 0) + " relations" +
-      ((m.portraits | 0) + (m.pictures | 0) + (m.clips | 0) ? " · " + (m.portraits | 0) + " portraits, " + (m.pictures | 0) + " pictures, " + (m.clips | 0) + " clips attached" : "") +
+      ((m.portraits | 0) + (m.pictures | 0) + (m.clips | 0) + (m.videos | 0) ? " · " + (m.portraits | 0) + " portraits, " + (m.pictures | 0) + " pictures, " + (m.clips | 0) + " audio clips, " + (m.videos | 0) + " video clips attached" : "") +
       ((m.maps | 0) ? " · " + (m.maps | 0) + (m.maps === 1 ? " map" : " maps") + " imported (GM-only)" : "");
     box.innerHTML = '<h4>What happened to each file</h4><p class="nd-stats-sub" role="status">' + esc(line) + "</p><ul class=\"nd-di-rep\">" + files.map(function (f) {
       var ents = (f.entities || []).map(function (e) { return e.undone ? esc(e.name) + " (taken back)" : '<a href="/entity/' + attr(e.id) + '">' + esc(e.name) + "</a>"; }).join(", ");

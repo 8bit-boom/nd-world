@@ -44,6 +44,7 @@ pub fn allowed(class: &str, format: &str) -> Vec<&'static str> {
         "structured" | "ndexport" if structured_supported(format) => vec!["skip", "structured"],
         "image" if matches!(format, "png" | "jpg" | "jpeg" | "gif" | "webp" | "avif") => vec!["skip", "picture"],
         "audio" if matches!(format, "mp3" | "ogg" | "oga" | "wav" | "m4a" | "flac" | "opus" | "aac") => vec!["skip", "clip"],
+        "video" if matches!(format, "mp4" | "webm" | "mov" | "mkv") => vec!["skip", "clip"],
         "map" if matches!(format, "dd2vtt" | "uvtt") => vec!["skip", "map"],
         "archive" => vec!["skip", "open"],
         _ => vec!["skip"],
@@ -88,7 +89,7 @@ pub fn default_note(it: &Item, ai_ready: bool) -> String {
         "structured" => "This kind of file is read without the AI in a later version".into(),
         "image" => "This kind of picture cannot be kept on an entity (jpg, png, gif, webp and avif can)".into(),
         "audio" => "This kind of clip cannot be attached (mp3, ogg, wav, m4a, flac, opus and aac can)".into(),
-        "video" => "Video clips are not attached from an archive in this version".into(),
+        "video" => "This kind of video cannot be attached (mp4, webm, mov and mkv can)".into(),
         "map" => "This kind of map cannot be imported (dd2vtt and uvtt can)".into(),
         "archive" if it.parent_idx >= 0 => "An archive inside an inner archive is not opened (one level only)".into(),
         "archive" => "An archive inside the archive: choose “open” to list it".into(),
@@ -201,9 +202,12 @@ mod tests {
         assert_eq!(allowed("image", "png"), vec!["skip", "picture"]);
         assert_eq!(allowed("image", "bmp"), vec!["skip"]);
         assert_eq!(allowed("audio", "mp3"), vec!["skip", "clip"]);
+        assert_eq!(allowed("video", "mp4"), vec!["skip", "clip"]);
+        assert_eq!(allowed("video", "avi"), vec!["skip"]);
         assert_eq!(allowed("map", "dd2vtt"), vec!["skip", "map"]);
         assert_eq!(allowed("map", "uvtt"), vec!["skip", "map"]);
         assert_eq!(allowed("map", "png"), vec!["skip"]);
+        assert_eq!(effective(&it(3, "a.mp4", "video", "mp4", 1), true), "clip", "a video goes where it matches");
         assert_eq!(effective(&it(4, "a.dd2vtt", "map", "dd2vtt", 1), false), "map", "a map is imported unless skipped");
         let p = it(1, "a.md", "prose", "md", 100);
         assert_eq!(effective(&p, true), "ai");

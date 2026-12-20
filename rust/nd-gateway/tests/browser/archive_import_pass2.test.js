@@ -42,6 +42,7 @@ const UVTT = Buffer.from(JSON.stringify({ format: 0.3, resolution: { map_origin:
 
 const ZIP = zipStore({
   'maps/Арена.dd2vtt': UVTT,
+  'clips/Мира.mp4': Buffer.concat([Buffer.from([0, 0, 0, 0x18]), Buffer.from('ftypmp42'), Buffer.alloc(64)]),
   'Cast/Мира.md': '---\ntype: npc\naliases: [Кэп]\ntags: [crew]\nlocation: "[[Pier 9]]"\n---\nКапитан «Чайки». Friend of [[Bob]].\n',
   'Places/Pier 9.md': '---\ntype: location\n---\nWhere the ferry ends. [[Мира]] docks here.\n',
   'Bestiary/wolves.csv': 'Название;Тип;Описание;HP\nВолк;существо;Серый хищник;37\nМедведь;;Большой;60\n',
@@ -83,7 +84,7 @@ for (const look of W.LOOKS) {
     await page.waitForSelector('#nd-ai-tree');
     const sum = await page.locator('#nd-ai-summary').innerText();
     assert.match(sum, /3 notes and tables as entities \(no AI\)/, sum);
-    assert.match(sum, /2 pictures and clips to attach where they match/, sum);
+    assert.match(sum, /3 pictures and clips to attach where they match/, sum);
     assert.match(sum, /1 map to import \(GM-only\)/, sum);
     const choices = await page.locator('.nd-ai-sel[aria-label*="wolves.csv"]').innerText();
     assert.match(choices, /Make entities \(no AI\)/);
@@ -117,7 +118,9 @@ for (const look of W.LOOKS) {
     assert.match(rep, /Cast\/Мира\.md — imported/);
     assert.match(rep, /maps\/Арена\.dd2vtt — imported.*map Арена \(GM-only\)/);
     assert.match(rep, /1 map imported \(GM-only\)/);
+    assert.match(rep, /clips\/Мира\.mp4 — attached/);
     assert.equal(row("SELECT COUNT(*) AS n FROM schematics WHERE image_url LIKE '/uploads/schematics/%'").n, 1, 'the map became a schematic');
+    assert.equal(row("SELECT COUNT(*) AS n FROM video_clips WHERE entity_id IS NOT NULL AND visible_to_players=0").n, 1, 'the clip is attached hidden');
     await W.shot(page, 'pass2-' + look.name + '-3-report');
     await clean(page, look.name + ' report');
 
