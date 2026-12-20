@@ -58,7 +58,7 @@ pub fn sniff(head: &[u8], name: &str) -> Format {
 
 /// Whether this version opens the format.
 pub fn supported(f: Format) -> bool {
-    matches!(f, Format::Zip)
+    matches!(f, Format::Zip | Format::SevenZ)
 }
 
 /// The refusal for a format that cannot be opened: (status, plain message).
@@ -72,7 +72,7 @@ pub fn refusal(f: Format) -> (u16, &'static str) {
 
 /// The extensions the dialog offers.
 pub fn formats() -> Vec<&'static str> {
-    vec![".zip"]
+    vec![".zip", ".7z"]
 }
 
 #[cfg(test)]
@@ -97,12 +97,12 @@ mod tests {
     }
 
     #[test]
-    fn only_zip_is_supported_until_7z_arrives() {
-        assert!(supported(Format::Zip));
-        for f in [Format::SevenZ, Format::Rar, Format::Tar, Format::Gzip, Format::Bzip2, Format::Xz, Format::Other] {
+    fn only_zip_and_7z_are_supported() {
+        assert!(supported(Format::Zip) && supported(Format::SevenZ));
+        for f in [Format::Rar, Format::Tar, Format::Gzip, Format::Bzip2, Format::Xz, Format::Other] {
             assert!(!supported(f));
         }
         assert!(refusal(Format::Rar).1.contains("repack it as .zip or .7z"));
-        assert_eq!(formats(), vec![".zip"]);
+        assert_eq!(formats(), vec![".zip", ".7z"]);
     }
 }

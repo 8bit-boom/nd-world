@@ -82,7 +82,7 @@ async fn the_options_say_what_this_version_reads() {
     let t = common::start("ai_opts.db").await;
     let (st, v) = call(&t, "GET", "/api/archive-import/options", None).await;
     assert_eq!(st, 200, "{v}");
-    assert_eq!(v["formats"], json!([".zip"]));
+    assert_eq!(v["formats"], json!([".zip", ".7z"]));
     assert_eq!(v["limits"]["max_upload_mb"], 512);
     assert_eq!(v["limits"]["max_files"], 5000);
     assert_eq!(v["limits"]["max_unpacked_mb"], 2048);
@@ -451,4 +451,60 @@ async fn a_renamed_txt_called_zip_is_refused() {
     assert_eq!(st, 415, "{v}");
     assert!(v["detail"].as_str().unwrap().contains("not an archive nd-world can open"), "{v}");
     assert_eq!(v["batch"]["format"], "other");
+}
+
+// ── 7z ───────────────────────────────────────────────────────────────────────────────────────────────────────────────
+
+#[tokio::test]
+async fn a_7z_is_listed_with_cyrillic_names_and_sizes() {
+    let t = common::start("ai_7z.db").await;
+    let (st, v) = upload(&t, "vault.7z", seven_of(&[("Персонажи/Мира.md", "Капитан Гавани".as_bytes()), ("readme.txt", &vec![b'r'; 2500])])).await;
+    assert_eq!(st, 200, "{v}");
+    assert_eq!(v["batch"]["format"], "7z");
+    assert_eq!(v["batch"]["name_encoding"], "utf8");
+    assert_eq!(v["batch"]["counts"]["files"], 2);
+    assert_eq!(item(&v, "Персонажи/Мира.md")["folder"], "Персонажи");
+    assert_eq!(item(&v, "readme.txt")["size"], 2500);
+    // names are Unicode in a 7z: the code page switch does not apply
+    let id = v["batch"]["id"].as_i64().unwrap();
+    assert_eq!(call(&t, "POST", &format!("/api/archive-import/batches/{id}/encoding"), Some(json!({"encoding": "cp866"}))).await.0, 400);
+    let (_, o) = call(&t, "GET", "/api/archive-import/options", None).await;
+    assert_eq!(o["formats"], json!([".zip", ".7z"]));
+}
+
+#[tokio::test]
+async fn a_password_protected_7z_is_refused_plainly() {
+    let t = common::start("ai_7z_pw.db").await;
+    for (i, header) in [true, false].into_iter().enumerate() {
+        let (st, v) = upload(&t, "p.7z", seven_encrypted(&[("secret.md", b"top secret text")], "hunter2", header)).await;
+        assert_eq!(st, 422, "{v}");
+        assert!(v["detail"].as_str().unwrap().contains("password-protected"), "{v}");
+        assert_eq!(v["batch"]["status"], "refused");
+        assert_eq!(count(&t, "SELECT COUNT(*) FROM archive_imports WHERE status='refused'"), i as i64 + 1);
+        let id = v["batch"]["id"].as_i64().unwrap();
+        assert!(!tmp_root(&t).join(id.to_string()).exists(), "the refused archive is deleted");
+    }
+}
+
+#[tokio::test]
+async fn a_7z_with_a_disallowed_method_is_refused_naming_it() {
+    let t = common::start("ai_7z_method.db").await;
+    let (st, v) = upload(&t, "m.7z", seven_with_method(&[("a.md", b"x"), ("b.md", b"y")], 0x0B)).await;
+    assert_eq!(st, 422, "{v}");
+    assert!(v["detail"].as_str().unwrap().contains("compression method this version cannot read (BCJ_RISCV)"), "{v}");
+}
+
+#[tokio::test]
+async fn a_7z_bomb_and_a_damaged_7z_are_refused() {
+    let t = common::start("ai_7z_bomb.db").await;
+    let zeros = vec![0u8; 8 * 1024 * 1024];
+    let (st, v) = upload(&t, "bomb.7z", seven_of(&[("zeros.txt", &zeros), ("fine.md", b"ok")])).await;
+    assert_eq!(st, 200, "{v}");
+    assert!(item(&v, "zeros.txt")["reason"].as_str().unwrap().contains("zip bomb"), "{v}");
+    assert_eq!(item(&v, "fine.md")["reason"], "");
+    discard_all(&t).await;
+    let z = seven_of(&[("a.md", &vec![b'q'; 4000]), ("b.md", b"two")]);
+    let (st, v) = upload(&t, "cut.7z", z[..z.len() / 2].to_vec()).await;
+    assert_eq!(st, 422, "{v}");
+    assert!(v["detail"].as_str().unwrap().contains("may be damaged"), "{v}");
 }

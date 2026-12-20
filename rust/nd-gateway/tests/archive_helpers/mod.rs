@@ -166,15 +166,17 @@ pub fn seven_encrypted(entries: &[(&str, &[u8])], password: &str, encrypt_header
 }
 
 /// A 7z whose content coder id was changed to `new_id` (one byte) after writing, with the header CRCs fixed: a method nd-world does not read.
-/// Only works while the header is stored plain (a few tiny files). Panics when the LZMA2 coder is not found exactly once.
+/// Only works while the header is stored plain (a few tiny files). Panics when no LZMA2 coder is found.
 pub fn seven_with_method(entries: &[(&str, &[u8])], new_id: u8) -> Vec<u8> {
     let mut b = seven_of(entries);
     let off = u64::from_le_bytes(b[12..20].try_into().unwrap()) as usize + 32;
     let len = u64::from_le_bytes(b[20..28].try_into().unwrap()) as usize;
     assert_eq!(b[off], 0x01, "the header must be plain (kHeader) for this helper");
     let hits: Vec<usize> = (off..off + len - 2).filter(|i| b[*i..*i + 3] == [0x21, 0x21, 0x01]).collect();
-    assert_eq!(hits.len(), 1, "one LZMA2 coder in the header");
-    b[hits[0] + 1] = new_id;
+    assert!(!hits.is_empty(), "an LZMA2 coder in the header");
+    for h in hits {
+        b[h + 1] = new_id;
+    }
     let crc = crc32(&b[off..off + len]);
     b[28..32].copy_from_slice(&crc.to_le_bytes());
     let crc = crc32(&b[12..32]);
