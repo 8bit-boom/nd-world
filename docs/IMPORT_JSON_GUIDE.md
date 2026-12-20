@@ -283,3 +283,5 @@ one per item in order. Every item is its own savepoint: a bad item is rolled bac
 > stat spread and currency stamped on it when `stats` / `currency` are omitted — its `custom_fields` are the
 > character. Native characters (no template, or an `nd`-mode one) still default to the standard spread.
 
+
+Importing whole archives (zip / 7z / rar) or exporting a vault or book: see [`ARCHIVE_IMPORT_EXPORT.md`](ARCHIVE_IMPORT_EXPORT.md).

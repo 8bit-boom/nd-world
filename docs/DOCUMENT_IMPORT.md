@@ -156,10 +156,10 @@ escapes raw HTML); HTML input is reduced to text before it ever reaches the mode
 
 * Nothing has been verified against a real Unsloth Studio, Inkling or Qwen model, nor on real-world documents: the tests use a mock Studio that
   answers the way real models were seen to answer. Extraction quality on long, messy documents is unknown; expect to review and edit.
-* No OCR (scanned PDFs are refused), no legacy `.doc`, no password-protected PDFs, no images inside documents, no tables other than as Markdown rows.
+* No OCR (scanned PDFs are refused), no legacy `.doc`, no password-protected PDFs, images inside Word / ODT files are kept only for documents inside an archive (see below), none from PDFs, no tables other than as Markdown rows.
 * PDF text comes from `lopdf` and can have odd spacing or missing characters for some fonts; headings are not detected in PDFs (pages are the structure).
 * Word page numbers are approximate (explicit page breaks and Word's rendered-break marks only).
-* Entities are created without a field template (no custom fields are filled), and no pictures are attached.
+* Entities are created without a field template (no custom fields are filled), and pictures are attached only for documents inside an archive.
 * The model proposes at most what fits its answer budget per part; very dense parts are cut in two and asked again, but a model that ignores the format
   entirely fails that part (it is listed, and Continue asks it again).
 
@@ -197,3 +197,15 @@ note in it or add the maps through Maps › Import. The batch report has one lin
   and a method (read with the AI, make entities without the AI, attach to the entity it matches, import as a map, skip, back to the defaults). It changes every file of
   that kind whose list of methods allows it and says "Changed 14, 3 could not use it"; the others keep what they had. The per-folder "Set all in this folder…" stays.
   The document-import dialog has no per-file methods (every file goes to the AI), so it has nothing to set in bulk.
+
+## Added in pass 4 (docs/ARCHIVE_IMPORT_EXPORT.md)
+
+* **Split by headings without the AI** (`split: heading_noai`, `headings.rs`): chosen automatically when a document has at least 3 headings; one entry per
+  heading, and the AI (when set up) only fills kind and summary, 40 headings per request, 600 characters of each. Without an AI the kind is the default kind.
+* **Outline context**: each part is sent with an outline of the headings around it (≤60 lines, ≤400 tokens) so the model knows where it is.
+* **Quote guard**: an AI row whose quote cannot be found in the source is shown unticked with a warning.
+* **Duplicates**: similarity threshold 0.80 / 0.85 (default) / 0.90, and a transliteration hint (Ivan ↔ Иван, score 0.93) that never merges by itself.
+* **Merge strategies**: *fill* (default), *append*, *replace*; replace needs `confirm_replace: true` in apply and never empties a field.
+  `GET /api/doc-import/jobs/{id}/diff` shows the stored proposal against the entity.
+* **Review list**: grouped, paged (100), bulk bar, filters and keyboard; the folder picked on the page wins.
+* **Pictures** in `.docx` / `.odt` inside an archive: see `ARCHIVE_IMPORT_EXPORT.md`.
