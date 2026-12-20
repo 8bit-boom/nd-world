@@ -670,7 +670,7 @@ Integration: `links_become_relations_after_all_files_are_created` (A links B, B 
 **Risks/Rollback:** many `mentions` relations clutter the graph — label from frontmatter only, else `mentions`; the GM can delete. **Depends on:** IM-11.
 
 ### IM-16 Re-import tracking: new / changed / unchanged, update instead of duplicate (M)
-Status: TODO
+Status: DONE 78a67d5
 
 **Problem/evidence:** importing the same archive twice today would create duplicates or, with doc-import merge, append sections (`apply.rs` merge only
 avoids repeating identical text).
