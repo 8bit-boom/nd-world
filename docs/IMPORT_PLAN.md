@@ -1127,3 +1127,10 @@ Each pass starts with the fetch/merge of rule 1 and ends with rule 17.
 * **Pass 4 — AI importer quality, book, export jobs, polish, docs (11 items):** IM-18, IM-19, IM-20, IM-21, IM-22, EX-07, EX-08, IM-24, IM-25, IM-26, IM-27.
 
 Item count: 36 (27 IM, 9 EX), of which IM-06 is blocked on OD-01.
+
+## Owner request E (model choice, AI as default, bulk method) - DONE
+
+E1 Default Models has an **Import** row (order: dialog choice → Import → Assist → system). E2 both import dialogs have an AI model select, validated on the server, the
+used model shown in the review and the batch report. E3 notes with frontmatter default to the AI when it is set up (tables and nd-world exports stay exact, see
+docs/DOCUMENT_IMPORT.md). E4 "Set all files to…" with a count of what changed and what could not use the method. Tests: `tests/import_model.rs`, node tests in
+`archive_import_core.js` / `doc_import_core.js`, the browser tests (archive, pass 2, document import).
