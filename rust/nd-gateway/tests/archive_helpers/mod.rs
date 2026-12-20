@@ -202,3 +202,72 @@ pub fn cp866(s: &str) -> Vec<u8> {
 pub fn cp1251(s: &str) -> Vec<u8> {
     encoding_rs::WINDOWS_1251.encode(s).0.into_owned()
 }
+
+// ── RAR (the `rars` crate's own writer; dev-dependency, never in the shipped program) ─────────────────────────────────────────────────
+
+/// A RAR archive of the given files. `v` is the RAR format (`Rar29` = RAR 4 family, `Rar50` = RAR 5). Names are bytes so legacy code pages can be tried.
+pub fn rar_with(v: rars::ArchiveVersion, entries: &[(&[u8], &[u8])], solid: bool, password: Option<&str>, header_encryption: bool) -> Vec<u8> {
+    let mut b = rars::Builder::new(v).solid(solid);
+    if let Some(p) = password {
+        b = b.password(Some(p.as_bytes().to_vec())).header_encryption(header_encryption);
+    }
+    for (name, data) in entries {
+        b.add_bytes(name.to_vec(), data.to_vec(), None, None).unwrap();
+    }
+    b.to_bytes().unwrap()
+}
+
+pub fn rar_of(v: rars::ArchiveVersion, entries: &[(&str, &[u8])]) -> Vec<u8> {
+    let list: Vec<(&[u8], &[u8])> = entries.iter().map(|(n, d)| (n.as_bytes(), *d)).collect();
+    rar_with(v, &list, false, None, false)
+}
+
+/// Replace `from` by `to` (the same length) in the first header that holds it and write the header's checksum again (RAR 4: the low 16 bits of the CRC-32
+/// after the checksum field; RAR 5: the CRC-32 of the size field and what follows). The builder refuses unsafe names, so a test that needs one patches it in.
+pub fn rar_patch_name(bytes: &mut [u8], from: &[u8], to: &[u8], rar5: bool) {
+    assert_eq!(from.len(), to.len());
+    let at = bytes.windows(from.len()).position(|w| w == from).expect("the name is in the archive");
+    for p in at.saturating_sub(400)..=at {
+        let ok = if rar5 {
+            // CRC32 (4), size (vint), then `size` bytes
+            let (size, vlen) = if bytes[p + 4] & 0x80 == 0 { (bytes[p + 4] as usize, 1) } else { (((bytes[p + 5] as usize) << 7) | (bytes[p + 4] & 0x7f) as usize, 2) };
+            let end = p + 4 + vlen + size;
+            end >= at + from.len() && end <= bytes.len() && u32::from_le_bytes(bytes[p..p + 4].try_into().unwrap()) == rars::crc32::crc32(&bytes[p + 4..end]) && {
+                bytes[at..at + to.len()].copy_from_slice(to);
+                let c = rars::crc32::crc32(&bytes[p + 4..end]);
+                bytes[p..p + 4].copy_from_slice(&c.to_le_bytes());
+                true
+            }
+        } else {
+            // CRC16 (2), type 0x74 (file), flags (2), size (2)
+            let size = u16::from_le_bytes([bytes[p + 5], bytes[p + 6]]) as usize;
+            let end = p + size;
+            bytes[p + 2] == 0x74 && end >= at + from.len() && end <= bytes.len() && u16::from_le_bytes([bytes[p], bytes[p + 1]]) == (rars::crc32::crc32(&bytes[p + 2..end]) & 0xffff) as u16 && {
+                bytes[at..at + to.len()].copy_from_slice(to);
+                let c = (rars::crc32::crc32(&bytes[p + 2..end]) & 0xffff) as u16;
+                bytes[p..p + 2].copy_from_slice(&c.to_le_bytes());
+                true
+            }
+        };
+        if ok {
+            return;
+        }
+    }
+    panic!("no header with a good checksum holds that name");
+}
+
+/// A RAR 4 file header's declared unpacked size (a u32) set to `size`, the header checksum written again.
+pub fn rar4_set_unpacked(bytes: &mut [u8], name: &[u8], size: u32) {
+    let at = bytes.windows(name.len()).position(|w| w == name).expect("the name is in the archive");
+    for p in at.saturating_sub(400)..=at {
+        let hsize = u16::from_le_bytes([bytes[p + 5], bytes[p + 6]]) as usize;
+        let end = p + hsize;
+        if bytes[p + 2] == 0x74 && end >= at + name.len() && end <= bytes.len() && u16::from_le_bytes([bytes[p], bytes[p + 1]]) == (rars::crc32::crc32(&bytes[p + 2..end]) & 0xffff) as u16 {
+            bytes[p + 11..p + 15].copy_from_slice(&size.to_le_bytes());
+            let c = (rars::crc32::crc32(&bytes[p + 2..end]) & 0xffff) as u16;
+            bytes[p..p + 2].copy_from_slice(&c.to_le_bytes());
+            return;
+        }
+    }
+    panic!("no header with a good checksum holds that name");
+}

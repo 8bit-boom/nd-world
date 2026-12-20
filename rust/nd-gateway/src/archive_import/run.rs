@@ -95,7 +95,11 @@ impl Drop for SlotGuard {
 }
 
 fn format_of(word: &str) -> detect::Format {
-    if word == "7z" { detect::Format::SevenZ } else { detect::Format::Zip }
+    match word {
+        "7z" => detect::Format::SevenZ,
+        "rar" => detect::Format::Rar,
+        _ => detect::Format::Zip,
+    }
 }
 
 struct BatchRow {

@@ -42,7 +42,7 @@
   function setup(banner) {
     var o = S.opts, lim = o.limits;
     body().innerHTML = (banner || "") +
-      '<p class="nd-stats-sub">Drop a ' + esc(o.formats.join(" or ")) + ' file. nd-world lists what is inside, you choose what to import, and the AI reads the documents you choose. Nothing is added to your world until you review the proposals and press Import. Up to ' + lim.max_upload_mb + " MB, " + lim.max_files.toLocaleString("en-US") + " files, " + (lim.max_unpacked_mb / 1024) + " GB unpacked. Password-protected archives and RAR files cannot be opened: unpack or repack them as .zip or .7z first.</p>" +
+      '<p class="nd-stats-sub">Drop a ' + esc(o.formats.join(" or ")) + ' file. nd-world lists what is inside, you choose what to import, and the AI reads the documents you choose. Nothing is added to your world until you review the proposals and press Import. Up to ' + lim.max_upload_mb + " MB, " + lim.max_files.toLocaleString("en-US") + " files, " + (lim.max_unpacked_mb / 1024) + " GB unpacked. " + (o.formats.indexOf(".rar") >= 0 ? "Password-protected archives cannot be opened: unpack them first." : "Password-protected archives and RAR files cannot be opened: unpack or repack them as .zip or .7z first.") + "</p>" +
       (S.aiReady ? "" : '<p class="nd-stats-sub">The AI is not set up yet (Settings): you can still list an archive and see what is in it.</p>') +
       '<label class="nd-ai-drop" id="nd-ai-drop"><span>Choose an archive, or drag it here</span><input id="nd-ai-file" type="file" accept="' + attr(o.formats.join(",")) + '"></label>' +
       '<div id="nd-ai-up"></div>';
@@ -142,7 +142,7 @@
     var c = core.countsOf(S.items, S.aiReady);
     n.textContent = core.summaryText(c, S.view && S.view.estimate);
     var go = $("nd-ai-go");
-    if (go) { go.disabled = (c.byChoice.ai + c.byChoice.open === 0) || (c.byChoice.ai > 0 && !S.aiReady); }
+    if (go) { go.disabled = ((c.byChoice.ai || 0) + (c.byChoice.open || 0) + (c.byChoice.structured || 0) + (c.byChoice.picture || 0) + (c.byChoice.clip || 0) === 0) || (c.byChoice.ai > 0 && !S.aiReady); }
     var warn = $("nd-ai-warn");
     if (warn) { var e = S.view && S.view.estimate; warn.textContent = e && e.warning ? e.warning : ""; }
   }

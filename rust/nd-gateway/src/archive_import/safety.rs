@@ -231,6 +231,12 @@ impl Budget {
         Budget { limits, entries: 0, files: 0, declared: 0, written: 0, deadline: Instant::now() + Duration::from_secs(secs), cancel, disk_dir: None, on_member: None }
     }
 
+    /// A copy of what a writer that outlives this borrow needs: the stop flag, the deadline and the disk folder (a library that writes through its own
+    /// `Box<dyn Write>` cannot hold `&mut Budget`).
+    pub fn guard(&self) -> Guard {
+        Guard { cancel: self.cancel.clone(), deadline: self.deadline, disk_dir: self.disk_dir.clone() }
+    }
+
     /// A reader finished a member.
     pub fn member_done(&mut self, idx: usize, result: &Result<u64, String>) {
         if let Some(f) = self.on_member.as_mut() {
@@ -281,6 +287,37 @@ impl Budget {
         self.written = self.written.saturating_add(n);
         if self.written > self.limits.max_written_total {
             return Err(format!("More than {} GB were unpacked, which is the limit for one import, so it was stopped.", self.limits.max_written_total / (1024 * MIB)));
+        }
+        Ok(())
+    }
+}
+
+/// The stop flag, deadline and disk folder of a budget, owned (see `Budget::guard`).
+#[derive(Clone)]
+pub struct Guard {
+    cancel: Arc<AtomicBool>,
+    deadline: Instant,
+    disk_dir: Option<PathBuf>,
+}
+
+impl Guard {
+    pub fn check_alive(&self) -> Result<(), String> {
+        if self.cancel.load(Ordering::Relaxed) {
+            return Err("Stopped".into());
+        }
+        if Instant::now() > self.deadline {
+            return Err("Reading this archive took too long, so it was given up. Try a smaller archive.".into());
+        }
+        Ok(())
+    }
+
+    pub fn disk_ok(&self, extra: u64) -> Result<(), String> {
+        if let Some(dir) = &self.disk_dir {
+            if let Some(free) = crate::disk::free_bytes(crate::disk::existing_dir(dir)) {
+                if free < extra.saturating_add(crate::disk::reserve_bytes()) {
+                    return Err(format!("Not enough free disk space ({} MB free; {} MB are kept in reserve)", free / MIB, crate::disk::reserve_bytes() / MIB));
+                }
+            }
         }
         Ok(())
     }
