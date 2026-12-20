@@ -178,3 +178,34 @@ async fn an_obsidian_vault_zip_becomes_reviewable_entities_without_ai() {
     let hidden: i64 = c.query_row("SELECT COUNT(*) FROM entities WHERE name IN ('Мира','Pier 9','Dire wolf','Day 1','loose') AND visible_to_players=0", [], |r| r.get(0)).unwrap();
     assert_eq!(hidden, 5, "everything imported is GM-only");
 }
+
+// ── IM-12: a bestiary table ─────────────────────────────────────────────────────────────────────────────────────
+
+#[tokio::test]
+async fn a_bestiary_csv_becomes_creatures_with_fields() {
+    let t = common::start("ais_table.db").await;
+    let c = db(&t);
+    c.execute("INSERT INTO entity_templates (world_id, name, slug, kind, fields_json, is_builtin) VALUES (1, 'Stat block', 'stat-block-csv', 'creature', ?1, 0)", [json!([{"id": "hp", "label": "HP", "type": "number"}]).to_string()]).unwrap();
+    let csv = "Название;Тип;Описание;HP;Ловкость\nВолк;существо;Серый хищник;37;14\n;;;;\nМедведь;;Большой;60;8\n";
+    let bid = upload(&t, "zoo.zip", zip_of(&[("Бестиарий/звери.csv", csv.as_bytes()), ("nameless.csv", b"colour,size\nred,1\n")])).await;
+    let (_, v) = call(&t, "GET", &format!("/api/archive-import/batches/{bid}"), None).await;
+    assert_eq!(item(&v, "Бестиарий/звери.csv")["effective"], "structured");
+    assert_eq!(item(&v, "nameless.csv")["class"], "unsupported", "no name column");
+    let (st, r) = call(&t, "POST", &format!("/api/archive-import/batches/{bid}/start"), Some(json!({"options": {"default_kind": "creature"}}))).await;
+    assert_eq!(st, 200, "{r}");
+    let v = settle(&t, bid).await;
+    assert_eq!(v["batch"]["status"], "review", "{}", v["batch"]);
+    assert_eq!(item(&v, "Бестиарий/звери.csv")["note"], "2 entries");
+    let jid = v["batch"]["doc_job_id"].as_i64().unwrap();
+    let (_, job) = call(&t, "GET", &format!("/api/doc-import/jobs/{jid}"), None).await;
+    assert_eq!(job["review"].as_array().unwrap().len(), 2);
+    let (st, a) = call(&t, "POST", &format!("/api/doc-import/jobs/{jid}/apply"), Some(json!({"rows": rows_of(&job)}))).await;
+    assert_eq!(st, 200, "{a}");
+    assert!(a["failed"].as_array().unwrap().is_empty() && a["created"].as_array().unwrap().len() == 2, "{a}");
+    let (cf, kind): (String, String) = c.query_row("SELECT custom_fields_json, kind FROM entities WHERE name='Волк'", [], |r| Ok((r.get(0)?, r.get(1)?))).unwrap();
+    assert_eq!(kind, "creature");
+    let cf: Value = serde_json::from_str(&cf).unwrap();
+    assert_eq!(cf, json!({"hp": 37}));
+    let body: String = c.query_row("SELECT body FROM entities WHERE name='Волк'", [], |r| r.get(0)).unwrap();
+    assert!(body.contains("Ловкость | 14"), "{body}");
+}

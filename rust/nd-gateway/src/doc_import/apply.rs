@@ -17,7 +17,7 @@ use serde_json::{json, Value};
 use std::collections::HashMap;
 
 /// Most rows one apply takes.
-pub const MAX_ROWS: usize = 1_000;
+pub const MAX_ROWS: usize = 5_000;
 
 fn s_of(v: &Value, k: &str) -> String {
     v.get(k).and_then(Value::as_str).unwrap_or("").to_string()

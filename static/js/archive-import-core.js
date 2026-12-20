@@ -9,12 +9,13 @@
   function allowedChoices(cls, format) {
     if (cls === "prose") { return ["skip", "ai"]; }
     if (cls === "structured" && format === "md") { return ["skip", "structured", "ai"]; }
+    if (cls === "structured" && STRUCTURED_FORMATS.indexOf(format) >= 0) { return ["skip", "structured"]; }
     if (cls === "archive") { return ["skip", "open"]; }
     return ["skip"];
   }
 
   // The formats of notes and tables this version reads without the AI.
-  var STRUCTURED_FORMATS = ["md"];
+  var STRUCTURED_FORMATS = ["md", "csv", "tsv", "json"];
 
   function allowedOf(item) { return Array.isArray(item.allowed) ? item.allowed : allowedChoices(item.class, item.format); }
 
@@ -128,9 +129,10 @@
       if (estimate && estimate.parts) { t += " (" + plural(estimate.parts, "part", "parts") + ", " + formatEta(estimate.est_seconds) + " of AI time, rough)"; }
       parts.push(t);
     }
+    if (c.byChoice.structured) { parts.push(plural(c.byChoice.structured, "note or table", "notes and tables") + " as entities (no AI)"); }
     if (c.byChoice.open) { parts.push(plural(c.byChoice.open, "inner archive", "inner archives") + " to open"); }
     var later = [];
-    [["structured", "note or table", "notes and tables"], ["ndexport", "nd-world export", "nd-world exports"], ["image", "picture", "pictures"], ["audio", "audio file", "audio files"], ["video", "video", "videos"], ["map", "map", "maps"]].forEach(function (p) {
+    [["ndexport", "nd-world export", "nd-world exports"], ["image", "picture", "pictures"], ["audio", "audio file", "audio files"], ["video", "video", "videos"], ["map", "map", "maps"]].forEach(function (p) {
       if (c.byClass[p[0]]) { later.push(plural(c.byClass[p[0]], p[1], p[2])); }
     });
     var skipped = c.byChoice.skip || 0;

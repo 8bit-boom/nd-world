@@ -32,7 +32,7 @@ const CHARS_PER_TOKEN: f64 = 3.5;
 
 /// The formats of the class `structured` that have a reader in this version (notes now; tables, JSON and nd-world exports come with their readers).
 pub fn structured_supported(format: &str) -> bool {
-    matches!(format, "md")
+    matches!(format, "md" | "csv" | "tsv" | "json")
 }
 
 /// The choices this version can carry out for a class. (`picture`, `clip` and `map` are the plan's later steps; a note can be read as an entity without
@@ -186,7 +186,7 @@ mod tests {
     fn choices_per_class_and_the_defaults() {
         assert_eq!(allowed("prose", "pdf"), vec!["skip", "ai"]);
         assert_eq!(allowed("structured", "md"), vec!["skip", "structured", "ai"]);
-        assert_eq!(allowed("structured", "csv"), vec!["skip"]);
+        assert_eq!(allowed("structured", "csv"), vec!["skip", "structured"]);
         assert_eq!(allowed("archive", "zip"), vec!["skip", "open"]);
         assert_eq!(allowed("image", "png"), vec!["skip"]);
         let p = it(1, "a.md", "prose", "md", 100);

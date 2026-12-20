@@ -2,7 +2,7 @@
 //! format into a part of the linked document-import job. Pure over the bytes it is given, so it is testable without a database or an archive.
 
 use super::inventory::Item;
-use super::structured_md;
+use super::{structured_md, structured_table};
 use crate::doc_import::job::{self, StructuredPart};
 use rusqlite::Connection;
 use serde_json::Value;
@@ -32,6 +32,28 @@ pub fn build(db: &Connection, wid: i64, items: &[&Item], all: &[Item], options: 
                 let p = structured_md::note_to_proposal(&it.path, it.idx, &text, &ctx, &[]);
                 out.parts.push(StructuredPart { label: it.path.clone(), file_idx: it.idx as usize, proposals: vec![p] });
                 out.results.push((it.idx, "read".into(), String::new()));
+            }
+            "csv" | "tsv" | "json" => {
+                let table = if it.format == "json" {
+                    structured_table::read_json(&it.path, it.idx, &bytes, &ctx)
+                } else {
+                    Ok(structured_table::read_csv(&it.path, it.idx, &bytes, &it.format, &ctx))
+                };
+                match table {
+                    Ok(t) if t.proposals.is_empty() => out.results.push((it.idx, "failed".into(), format!("No rows with a name were found{}", if t.skipped > 0 { format!(" ({} rows have no name)", t.skipped) } else { String::new() }))),
+                    Ok(t) => {
+                        let mut note = format!("{} entries", t.proposals.len());
+                        if t.skipped > 0 {
+                            note.push_str(&format!("; {} rows without a name were left out", t.skipped));
+                        }
+                        if t.cut > 0 {
+                            note.push_str(&format!("; {} rows past the limit of {} were not read", t.cut, structured_table::MAX_ROWS));
+                        }
+                        out.parts.push(StructuredPart { label: it.path.clone(), file_idx: it.idx as usize, proposals: t.proposals });
+                        out.results.push((it.idx, "read".into(), note));
+                    }
+                    Err(m) => out.results.push((it.idx, "failed".into(), m)),
+                }
             }
             other => out.results.push((it.idx, "failed".into(), format!("There is no reader for .{other} files in this version"))),
         }

@@ -95,13 +95,14 @@ test('sizes, summary and status words', () => {
   its.push({ idx: 5, path: 'x/b.csv', folder: 'x', size: 5, class: 'structured', format: 'csv', allowed: ['skip'] });
   const s = core.summaryText(core.countsOf(its, true), { parts: 2, est_seconds: 240 });
   assert.match(s, /^6 files: 3 files for the AI \(2 parts, about 4 min of AI time, rough\)/);
-  assert.match(s, /1 note or table, 1 picture are not read in this version/);
-  assert.match(s, /3 skipped$/);
+  assert.match(s, /1 note or table as entities \(no AI\)/);
+  assert.match(s, /1 picture are not read in this version/);
+  assert.match(s, /2 skipped$/);
   assert.equal(core.statusText({ status: 'extracting', note: 'Unpacked 2 of 5' }), 'Unpacking… — Unpacked 2 of 5');
   assert.equal(core.statusText({ status: 'listed', note: 'x' }), 'Choose what to import');
   assert.deepEqual(core.allowedChoices('image'), ['skip']);
   assert.deepEqual(core.allowedChoices('structured', 'md'), ['skip', 'structured', 'ai']);
-  assert.deepEqual(core.allowedChoices('structured', 'csv'), ['skip']);
+  assert.deepEqual(core.allowedChoices('structured', 'csv'), ['skip', 'structured']);
   assert.equal(core.classIcon('prose'), '📄');
   assert.equal(core.choiceLabel('ai'), 'Read with the AI');
   assert.equal(core.pollDelay(0), 1000);

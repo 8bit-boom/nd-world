@@ -356,6 +356,7 @@ fn work(cfg: &Config, db: &Connection, wid: i64, user_id: i64, bid: i64, lang: &
             set_item(db, bid, *idx, "failed", note);
         }
     }
+    let notes: HashMap<i64, String> = read.results.iter().map(|(i, _, n)| (*i, n.clone())).collect();
     if file_ids.is_empty() && read.parts.is_empty() {
         let why = now_items.iter().find(|i| i.status == "failed" && !i.note.is_empty()).map(|i| format!(" First problem: {} — {}", i.path, i.note)).unwrap_or_default();
         return Err(format!("None of the chosen files could be read.{why}"));
@@ -365,7 +366,7 @@ fn work(cfg: &Config, db: &Connection, wid: i64, user_id: i64, bid: i64, lang: &
     // the entries are in the job now; the unpacked notes are not needed any more
     for (idx, status, _) in &read.results {
         if status == "read" {
-            set_item(db, bid, *idx, "read", "");
+            set_item(db, bid, *idx, "read", notes.get(idx).map(String::as_str).unwrap_or(""));
             if let Some(it) = now_items.iter().find(|i| i.idx == *idx) {
                 let _ = std::fs::remove_file(member_file(it));
             }
