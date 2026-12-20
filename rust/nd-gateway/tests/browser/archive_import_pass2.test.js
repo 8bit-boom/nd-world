@@ -82,7 +82,27 @@ for (const look of W.LOOKS) {
     await page.waitForSelector('#nd-ai-dialog[open] #nd-ai-file');
     await page.setInputFiles('#nd-ai-file', { name: 'harbor-vault.zip', mimeType: 'application/zip', buffer: ZIP });
     await page.waitForSelector('#nd-ai-tree');
+    // notes are read by the AI by default now (the AI is set up in this world); tables stay exact
+    let sum0 = await page.locator('#nd-ai-summary').innerText();
+    assert.match(sum0, /2 files for the AI/, sum0);
+    assert.match(sum0, /1 note or table as entities \(no AI\)/, sum0);
+    assert.match(await page.locator('.nd-ai-sel[aria-label*="Мира.md"]').innerText(), /Read with the AI \(default\)/);
+    assert.match((await page.locator('#nd-ai-opts-label').innerText()).trim(), /^Options for the AI$/, 'a file goes to the AI');
+    // the model picker lists the models and defaults to the server's choice
+    await page.click('.nd-ai-opts > summary');
+    assert.match(await page.locator('#nd-ai-model option').first().innerText(), /^Use the (system|Assist|Import) default/);
+    assert.ok(await page.locator('#nd-ai-model option').count() >= 1);
+    await W.shot(page, 'pass2-' + look.name + '-0-options-model');
+    // "Set all files to…": the notes go without the AI; pictures cannot use that method and are counted
+    assert.equal(await page.locator('#nd-ai-bgroup option[value="audio"]').count(), 0, 'only the kinds that are in the archive are offered');
+    await page.selectOption('#nd-ai-bgroup', 'all');
+    await page.selectOption('#nd-ai-bmethod', 'structured');
+    await page.click('#nd-ai-bapply');
+    assert.match(await page.locator('#nd-ai-bmsg').innerText(), /^Changed 3, \d+ could not use it$/);
+    await W.shot(page, 'pass2-' + look.name + '-0-bulk');
+    await clean(page, look.name + ' bulk');
     const sum = await page.locator('#nd-ai-summary').innerText();
+    assert.match((await page.locator('#nd-ai-opts-label').innerText()).trim(), /^Import options$/, 'no file goes to the AI now');
     assert.match(sum, /3 notes and tables as entities \(no AI\)/, sum);
     assert.match(sum, /3 pictures and clips to attach where they match/, sum);
     assert.match(sum, /1 map to import \(GM-only\)/, sum);

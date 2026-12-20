@@ -155,6 +155,14 @@
     return '<label class="nd-ai-enc">Names look wrong? Try: <select id="nd-ai-enc" aria-label="Character set of the file names">' + encs.map(function (e) { return '<option value="' + e[0] + '"' + (e[0] === b.name_encoding ? " selected" : "") + ">" + esc(e[1]) + (e[0] === b.name_encoding ? " (in use)" : "") + "</option>"; }).join("") + "</select></label>";
   }
 
+  // "Set all files to…": one method for every file of a kind (or all), where its list allows it.
+  function bulkHtml() {
+    var groups = core.BULK_GROUPS.filter(function (g) { return g[0] === "all" || S.items.some(function (i) { return core.inGroup(i, g[0]); }); }).map(function (g) { return '<option value="' + attr(g[0]) + '">' + esc(g[1]) + "</option>"; }).join("");
+    return '<div class="nd-ai-bulk"><label>Set <select id="nd-ai-bgroup" aria-label="Which files">' + groups + '</select></label><label>to <select id="nd-ai-bmethod" aria-label="Which method">' +
+      '<option value="ai">Read with the AI</option><option value="structured">Make entities (no AI)</option><option value="attach">Attach to the entity it matches</option><option value="map">Import as a map</option><option value="skip">Skip</option><option value="default">Back to the defaults</option></select></label>' +
+      '<button type="button" id="nd-ai-bapply">Set</button><span class="nd-ai-bmsg" id="nd-ai-bmsg" role="status"></span></div>';
+  }
+
   function optionsHtml() {
     var o = S.docOpts;
     if (!o) { return ""; }
@@ -169,6 +177,7 @@
       '<label>Folder <input id="nd-ai-folder" list="nd-ai-folders" placeholder="Imports/Harbor" maxlength="200"><datalist id="nd-ai-folders">' + folders + "</datalist></label>" +
       '<label>Who can see them <select id="nd-ai-vis"><option value="gm">GM only (default)</option><option value="players">Visible to players</option></select></label>' +
       '<label>Language <input id="nd-ai-lang" placeholder="follow the document" maxlength="40"></label>' +
+      '<label>AI model <select id="nd-ai-model">' + root.ndDocImportCore.modelOptionsHtml(S.model ? [{ id: S.model }] : [], o.model_default, S.model || "") + "</select></label>" +
       '<label>Thinking <select id="nd-ai-think"><option value="">The model\'s default</option><option value="low">Little</option><option value="medium">Some</option><option value="high">A lot (slower)</option></select></label></div>' +
       '<label class="nd-stats-wide">Instruction <textarea id="nd-ai-instr" rows="2" maxlength="1500" placeholder="These are my session notes, mostly NPCs."></textarea></label>' +
       '<label class="nd-stats-wide">When a name matches an entity you already have <select id="nd-ai-mode"><option value="update">Offer to update it (merge)</option><option value="create">Always create a new entity</option></select></label>' +
@@ -177,7 +186,7 @@
 
   function formValues() {
     var v = function (id) { var e = $(id); return e ? e.value : ""; };
-    return { kinds: Array.prototype.map.call(document.querySelectorAll(".nd-ai-kindbox:checked"), function (c) { return c.value; }), split: v("nd-ai-split"), default_kind: v("nd-ai-default"), tags: v("nd-ai-tags"), folder: v("nd-ai-folder"), visibility: v("nd-ai-vis"), language: v("nd-ai-lang"), instruction: v("nd-ai-instr"), mode: v("nd-ai-mode"), think: v("nd-ai-think"), keep_visibility: !!($("nd-ai-keepvis") && $("nd-ai-keepvis").checked) };
+    return { kinds: Array.prototype.map.call(document.querySelectorAll(".nd-ai-kindbox:checked"), function (c) { return c.value; }), split: v("nd-ai-split"), default_kind: v("nd-ai-default"), tags: v("nd-ai-tags"), folder: v("nd-ai-folder"), visibility: v("nd-ai-vis"), language: v("nd-ai-lang"), model: v("nd-ai-model"), instruction: v("nd-ai-instr"), mode: v("nd-ai-mode"), think: v("nd-ai-think"), keep_visibility: !!($("nd-ai-keepvis") && $("nd-ai-keepvis").checked) };
   }
 
   function inventory() {
@@ -189,18 +198,28 @@
       (b.nd_export ? '<p class="nd-stats-sub" id="nd-ai-ndbanner">📦 ' + esc(b.nd_export.text) + "</p>" : "") +
       encodingHtml(b) +
       '<p class="nd-stats-note nd-ai-summary" id="nd-ai-summary" role="status"></p><p class="nd-stats-err" id="nd-ai-warn" role="alert"></p>' +
-      '<div id="nd-ai-tree" class="nd-ai-tree">' + treeHtml() + "</div>" + optionsHtml() +
+      bulkHtml() + '<div id="nd-ai-tree" class="nd-ai-tree">' + treeHtml() + "</div>" + optionsHtml() +
       '<div class="nd-stats-actions"><button type="button" class="btn-save" id="nd-ai-go">Start import</button><button type="button" id="nd-ai-discard">Discard this archive</button></div>';
     summary();
     wireInventory();
+    loadModels();
     if (v && v.view_note) { say(v.view_note); }
   }
 
+  // The models the AI Chat tab lists, for the "AI model" select (the choice is kept while the dialog redraws).
+  async function loadModels() {
+    var sel = $("nd-ai-model");
+    if (!sel) { return; }
+    sel.onchange = function () { S.model = sel.value; };
+    var r = await api("GET", "/api/ai/models");
+    if (r.ok && r.data && $("nd-ai-model") === sel) { sel.innerHTML = root.ndDocImportCore.modelOptionsHtml(r.data.models, S.docOpts && S.docOpts.model_default, S.model || ""); }
+  }
+
   function saveChoices() {
-    var payload = core.choicesPayload(S.items, S.original);
-    if (!payload.items.length) { return S.saving; }
-    var sent = payload.items.slice();
+    // the difference is worked out when the earlier save has finished, so a quick skip-then-default is not lost
     S.saving = S.saving.then(async function () {
+      var sent = core.choicesPayload(S.items, S.original).items.slice();
+      if (!sent.length) { return; }
       var r = await api("POST", "/api/archive-import/batches/" + S.batch.id + "/choices", { items: sent });
       if (!r.ok) { say((r.data && r.data.detail) || "The choice could not be saved.", true); return; }
       sent.forEach(function (c) { S.original[c.idx] = c.choice; });
@@ -238,6 +257,11 @@
         tree.innerHTML = treeHtml(); saveChoices(); summary();
       }
     });
+    $("nd-ai-bapply").onclick = function () {
+      var r = core.applyBulkChoice(S.items, $("nd-ai-bgroup").value, $("nd-ai-bmethod").value);
+      $("nd-ai-bmsg").textContent = core.bulkText(r);
+      tree.innerHTML = treeHtml(); saveChoices(); summary();
+    };
     var enc = $("nd-ai-enc");
     if (enc) { enc.onchange = async function () { var r = await api("POST", "/api/archive-import/batches/" + S.batch.id + "/encoding", { encoding: enc.value }); if (!r.ok) { say(r.data.detail, true); return; } say(""); S.expanded = {}; show(r.data); }; }
     $("nd-ai-go").onclick = startNow;

@@ -137,6 +137,7 @@ pub fn resume(cfg: &Config, db: &Connection, wid: i64, user_id: i64, bid: i64, l
 }
 
 fn launch(cfg: &Config, db: &Connection, wid: i64, user_id: i64, bid: i64, options: Value, lang: &str) -> Result<Value, (u16, String)> {
+    crate::doc_import::job::check_model(&options)?;
     let items = super::load_items(db, bid);
     let ai_ready = crate::ai::backend(db).is_some();
     let opens: Vec<&Item> = items.iter().filter(|i| inventory::effective(i, ai_ready) == "open" && i.status != "opened").collect();

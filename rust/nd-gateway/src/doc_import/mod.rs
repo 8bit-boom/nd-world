@@ -145,7 +145,7 @@ fn blocking(cfg: &Config, route: Route, wid: i64, user_id: i64, uri: &Uri, heade
     }
     let input: Value = if matches!(route, Route::Upload) || body.is_empty() { json!({}) } else { serde_json::from_slice(body).unwrap_or(json!({})) };
     match route {
-        Route::Options => body_of(StatusCode::OK, &options(&db, wid, user_id)),
+        Route::Options => body_of(StatusCode::OK, &options(cfg, &db, wid, user_id)),
         Route::Upload => upload(cfg, &db, wid, user_id, uri, body),
         Route::RemoveFile(id) => {
             let n = db.execute("DELETE FROM doc_import_files WHERE id=?1 AND world_id=?2 AND user_id=?3 AND job_id=0", params![id, wid, user_id]).unwrap_or(0);
@@ -184,7 +184,7 @@ fn blocking(cfg: &Config, route: Route, wid: i64, user_id: i64, uri: &Uri, heade
 }
 
 /// What the dialog needs before it opens: the kinds, the limits, whether the AI is set up, the folders, and the import the GM left unfinished.
-fn options(db: &Connection, wid: i64, user_id: i64) -> Value {
+fn options(cfg: &Config, db: &Connection, wid: i64, user_id: i64) -> Value {
     job::purge(db);
     let kinds: Vec<Value> = job::world_kinds(db, wid)
         .into_iter()
@@ -193,7 +193,7 @@ fn options(db: &Connection, wid: i64, user_id: i64) -> Value {
     let folders: Vec<String> = db.prepare("SELECT DISTINCT folder FROM entities WHERE world_id=?1 AND folder IS NOT NULL AND folder<>'' ORDER BY folder LIMIT 300").and_then(|mut s| s.query_map(params![wid], |r| r.get(0)).map(|it| it.flatten().collect())).unwrap_or_default();
     let active: Option<(i64, String)> = db.query_row("SELECT id, status FROM doc_import_jobs WHERE world_id=?1 AND created_by=?2 AND status IN ('running','done','cancelled','interrupted','error','applied') ORDER BY id DESC LIMIT 1", params![wid, user_id], |r| Ok((r.get(0)?, r.get(1)?))).ok();
     json!({
-        "ok": true, "kinds": kinds, "folders": folders, "ai_ready": crate::ai::backend(db).is_some(),
+        "ok": true, "kinds": kinds, "folders": folders, "ai_ready": crate::ai::backend(db).is_some(), "model_default": job::model_default(cfg, db),
         "limits": {"max_file_mb": text::MAX_FILE_BYTES / 1024 / 1024, "max_files": text::MAX_FILES, "max_pages": text::MAX_PAGES, "max_chars": text::MAX_DOC_CHARS, "max_job_chars": text::MAX_JOB_CHARS, "keep_days": job::KEEP_SECS / 86400},
         "formats": [".md", ".markdown", ".txt", ".docx", ".pdf", ".rtf", ".odt", ".html"],
         "active_job": active.map(|a| json!({"id": a.0, "status": a.1})),

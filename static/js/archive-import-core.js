@@ -9,7 +9,7 @@
   function allowedChoices(cls, format) {
     if (cls === "prose") { return ["skip", "ai"]; }
     if (cls === "structured" && format === "md") { return ["skip", "structured", "ai"]; }
-    if (cls === "structured" && STRUCTURED_FORMATS.indexOf(format) >= 0) { return ["skip", "structured"]; }
+    if ((cls === "structured" || cls === "ndexport") && STRUCTURED_FORMATS.indexOf(format) >= 0) { return ["skip", "structured"]; }
     if (cls === "image" && PICTURE_FORMATS.indexOf(format) >= 0) { return ["skip", "picture"]; }
     if (cls === "audio" && CLIP_FORMATS.indexOf(format) >= 0) { return ["skip", "clip"]; }
     if (cls === "video" && VIDEO_FORMATS.indexOf(format) >= 0) { return ["skip", "clip"]; }
@@ -32,7 +32,9 @@
   // The choice that applies to a file: what was chosen, else the default of its class (documents go to the AI when it is set up).
   function effectiveOf(item, aiReady) {
     if (item.choice && allowedOf(item).indexOf(item.choice) >= 0) { return item.choice; }
-    if (item.class === "structured" && STRUCTURED_FORMATS.indexOf(item.format) >= 0) { return "structured"; }
+    // a note the AI can read is read by the AI when it is set up (tables and nd-world exports have exact fields, so they stay without it)
+    if (item.class === "structured" && item.format === "md" && aiReady && allowedOf(item).indexOf("ai") >= 0) { return "ai"; }
+    if ((item.class === "structured" || item.class === "ndexport") && STRUCTURED_FORMATS.indexOf(item.format) >= 0) { return "structured"; }
     var allowed = allowedOf(item);
     if (item.class === "image" && allowed.indexOf("picture") >= 0) { return "picture"; }
     if ((item.class === "audio" || item.class === "video") && allowed.indexOf("clip") >= 0) { return "clip"; }
@@ -108,6 +110,35 @@
     });
     return { changed: changed, skipped: skipped };
   }
+
+  // The groups the top-level "Set all files to…" can aim at, and what each holds.
+  var BULK_GROUPS = [["all", "All files"], ["documents", "Documents"], ["notes", "Notes"], ["tables", "Tables"], ["pictures", "Pictures"], ["audio", "Audio"], ["video", "Video"], ["maps", "Maps"]];
+  function inGroup(it, group) {
+    switch (group) {
+      case "all": return true;
+      case "documents": return it.class === "prose";
+      case "notes": return it.class === "structured" && it.format === "md";
+      case "tables": return it.class === "structured" && it.format !== "md";
+      case "pictures": return it.class === "image";
+      case "audio": return it.class === "audio";
+      case "video": return it.class === "video";
+      case "maps": return it.class === "map";
+      default: return false;
+    }
+  }
+  // Give every file of a group a method where its list allows it ("attach" means the picture / clip method of the file; "default" clears the choice).
+  // Returns { changed: n, couldNot: n, items: [changed files] }; files that cannot use the method are left as they are.
+  function applyBulkChoice(items, group, method) {
+    var out = { changed: 0, couldNot: 0, items: [] };
+    (items || []).forEach(function (it) {
+      if (!inGroup(it, group)) { return; }
+      var allowed = allowedOf(it);
+      var choice = method === "default" ? "" : method === "attach" ? (allowed.indexOf("picture") >= 0 ? "picture" : allowed.indexOf("clip") >= 0 ? "clip" : "") : method;
+      if (method === "default" || (choice && allowed.indexOf(choice) >= 0)) { it.choice = choice; out.changed += 1; out.items.push(it); } else { out.couldNot += 1; }
+    });
+    return out;
+  }
+  function bulkText(r) { return "Changed " + r.changed + (r.couldNot ? ", " + r.couldNot + " could not use it" : ""); }
 
   // What the choices add up to: files by effective choice and by class, and the bytes of what is chosen.
   function countsOf(items, aiReady) {
@@ -187,10 +218,11 @@
       mode: f.mode === "create" ? "create" : "update",
       think: ["low", "medium", "high"].indexOf(f.think) >= 0 ? f.think : "",
       keep_visibility: f.keep_visibility === true,
+      model: s("model", 300),
     };
   }
 
-  var api = { esc: esc, escAttr: escAttr, allowedChoices: allowedChoices, allowedOf: allowedOf, effectiveOf: effectiveOf, choiceLabel: choiceLabel, classIcon: classIcon, formatSize: formatSize, formatEta: formatEta, buildTree: buildTree, filesOf: filesOf, applyFolderChoice: applyFolderChoice, countsOf: countsOf, choicesPayload: choicesPayload, summaryText: summaryText, optionsLabel: optionsLabel, statusText: statusText, pollDelay: pollDelay, startOptions: startOptions };
+  var api = { esc: esc, escAttr: escAttr, allowedChoices: allowedChoices, allowedOf: allowedOf, effectiveOf: effectiveOf, choiceLabel: choiceLabel, classIcon: classIcon, formatSize: formatSize, formatEta: formatEta, buildTree: buildTree, filesOf: filesOf, applyFolderChoice: applyFolderChoice, BULK_GROUPS: BULK_GROUPS, inGroup: inGroup, applyBulkChoice: applyBulkChoice, bulkText: bulkText, countsOf: countsOf, choicesPayload: choicesPayload, summaryText: summaryText, optionsLabel: optionsLabel, statusText: statusText, pollDelay: pollDelay, startOptions: startOptions };
   if (typeof module !== "undefined" && module.exports) { module.exports = api; }
   root.ndArchiveImportCore = api;
 })(typeof window !== "undefined" ? window : globalThis);

@@ -1124,7 +1124,7 @@ fn ai_defaults_set(cfg: &Config, uri: &Uri, headers: &HeaderMap, raw: &[u8]) -> 
         Some(Value::String(s)) => crate::edits::py_strip_pub(s),
         _ => return None,
     };
-    if !["chat", "ask_ai", "image", "recap", "assist"].contains(&surface.as_str()) {
+    if !["chat", "ask_ai", "image", "recap", "assist", "import"].contains(&surface.as_str()) {
         if surface.bytes().any(|c| !(0x20..0x7f).contains(&c) || c == b'\'' || c == b'\\') {
             return None; // Python's repr() of it
         }
@@ -3783,7 +3783,7 @@ pub(crate) fn model_defaults(cfg: &Config) -> Option<Value> {
         Some(_) => return None,
     };
     let mut out = Map::new();
-    for surface in ["chat", "ask_ai", "image", "recap", "assist"] {
+    for surface in ["chat", "ask_ai", "image", "recap", "assist", "import"] {
         out.insert(surface.into(), defaults.get(surface).cloned().unwrap_or(json!("")));
     }
     Some(Value::Object(out))

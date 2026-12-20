@@ -104,11 +104,17 @@ pub struct Opts {
     pub keep_visibility: bool,
     pub think: String,
     pub window: i64,
+    /// the model chosen in the dialog ("" = the Import default, then the Assist default, then the system default)
+    #[serde(default)]
+    pub model: String,
+    /// the model the job really used (set by the job when it starts; shown in the job and the report)
+    #[serde(default)]
+    pub model_used: String,
 }
 
 impl Default for Opts {
     fn default() -> Self {
-        Opts { kinds: vec![], split: "ai".into(), default_kind: "note".into(), tags: vec![], folder: String::new(), visibility: "gm".into(), language: String::new(), instruction: String::new(), mode: "update".into(), keep_file: false, keep_visibility: false, think: String::new(), window: 0 }
+        Opts { kinds: vec![], split: "ai".into(), default_kind: "note".into(), tags: vec![], folder: String::new(), visibility: "gm".into(), language: String::new(), instruction: String::new(), mode: "update".into(), keep_file: false, keep_visibility: false, think: String::new(), window: 0, model: String::new(), model_used: String::new() }
     }
 }
 
@@ -164,6 +170,34 @@ pub fn opts_from(db: &Connection, wid: i64, input: &Value) -> Opts {
         keep_visibility: input.get("keep_visibility").and_then(Value::as_bool).unwrap_or(false),
         think: take("think", 24),
         window: input.get("window").and_then(Value::as_i64).unwrap_or(0).clamp(0, 65_536),
+        model: input.get("model").and_then(Value::as_str).unwrap_or("").trim().to_string(),
+        model_used: String::new(),
+    }
+}
+
+/// The model an import uses when the dialog names none, and where that comes from: `{model, source: "import" | "assist" | "system", ready}`.
+pub fn model_default(cfg: &Config, db: &Connection) -> Value {
+    let imp = crate::ai::surface_default(cfg, "import").unwrap_or_default();
+    let assist = crate::ai::surface_default(cfg, "assist").unwrap_or_default();
+    let system = crate::ai::backend(db).map(|b| b.model.clone()).unwrap_or_default();
+    json!({"model": crate::ai::first_set(&[&imp, &assist, &system]), "source": if !imp.trim().is_empty() { "import" } else if !assist.trim().is_empty() { "assist" } else { "system" }, "ready": !system.is_empty()})
+}
+
+/// The longest model id the dialog may send.
+pub const MAX_MODEL_ID: usize = 300;
+
+/// The model named in the options: "" (use the default) or an id with no control characters, at most `MAX_MODEL_ID` long. Err is the plain refusal (400).
+pub fn check_model(options: &Value) -> Result<String, (u16, String)> {
+    match options.get("model") {
+        None | Some(Value::Null) => Ok(String::new()),
+        Some(Value::String(m)) => {
+            let m = m.trim();
+            if m.chars().count() > MAX_MODEL_ID || m.chars().any(|c| c.is_control()) {
+                return Err((400, "That model name is not valid. Pick one from the list.".into()));
+            }
+            Ok(m.to_string())
+        }
+        Some(_) => Err((400, "That model name is not valid. Pick one from the list.".into())),
     }
 }
 
@@ -238,6 +272,7 @@ pub fn start(cfg: &Config, db: &Connection, wid: i64, user_id: i64, input: &Valu
     if total_chars as usize > text::MAX_JOB_CHARS {
         return Err((413, format!("Together the documents hold {total_chars} characters; the limit for one import is {}. Import them in two goes.", text::MAX_JOB_CHARS)));
     }
+    check_model(input.get("options").unwrap_or(&json!({})))?;
     let opts = opts_from(db, wid, input.get("options").unwrap_or(&json!({})));
     let now = now_secs();
     db.execute(
@@ -301,6 +336,7 @@ pub fn start_for_batch(cfg: &Config, db: &Connection, wid: i64, user_id: i64, ba
     if total_chars as usize > text::MAX_JOB_CHARS {
         return Err((413, format!("Together the documents hold {total_chars} characters; the limit for one import is {}. Choose fewer files and import the rest in another go.", text::MAX_JOB_CHARS)));
     }
+    check_model(options)?;
     let opts = opts_from(db, wid, options);
     let now = now_secs();
     let mut listed: Vec<Value> = files.iter().map(|f| json!({"id": f.0, "name": f.1})).collect();
@@ -527,11 +563,18 @@ async fn worker(cfg: Config, wid: i64, jid: i64) {
     }
     let (backend, model) = match crate::ai::backend(&db) {
         Some(b) => {
-            let m = crate::ai::resolve_model(&b, "").await.0;
+            // the dialog's choice, else the Import default, else the Assist default, else the system default
+            let asked = crate::ai::import_model_choice(&cfg, &opts.model);
+            let m = crate::ai::resolve_model(&b, &asked).await.0;
             (b, m)
         }
         None => return fail("The AI is not set up: choose a model in Settings first"),
     };
+    {
+        let mut with_model = opts.clone();
+        with_model.model_used = model.clone();
+        let _ = db.execute("UPDATE doc_import_jobs SET options_json=?1 WHERE id=?2 AND world_id=?3", params![serde_json::to_string(&with_model).unwrap_or_default(), jid, wid]);
+    }
     let window = crate::ai_stats::context::window_for(opts.window);
     let level = answer::level_for(&backend, &model, &opts.think);
     let split = Split::from_str(&opts.split);

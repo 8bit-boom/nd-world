@@ -83,7 +83,15 @@ pub fn build(db: &Connection, wid: i64, bid: i64) -> Value {
         files.push(json!({"idx": it.idx, "path": it.path, "class": it.class, "status": status, "why": why, "entities": mine, "maps": maps, "note": if status == "imported" { it.note.clone() } else { String::new() }}));
     }
     let n = |v: &Value| v.as_array().map(|a| a.len()).unwrap_or(0);
+    // the model that read the documents (set by the job when it started; empty when no file went to the AI)
+    let model: String = db
+        .query_row("SELECT options_json FROM doc_import_jobs WHERE id=?1 AND world_id=?2", params![jid, wid], |r| r.get::<_, String>(0))
+        .ok()
+        .and_then(|o| serde_json::from_str::<Value>(&o).ok())
+        .and_then(|o| o["model_used"].as_str().map(str::to_string))
+        .unwrap_or_default();
     json!({
+        "model": model,
         "applied": applied, "undone": rec["undone"] == json!(true), "job_status": jstatus,
         "totals": {
             "files": items.len(), "imported": imported, "skipped": skipped, "failed": failed, "waiting": waiting,

@@ -61,12 +61,16 @@ pub fn known_choice(c: &str) -> bool {
     matches!(c, "skip" | "ai" | "open" | "structured" | "picture" | "clip" | "map")
 }
 
-/// The choice that applies: what the GM chose, else the default of the class (prose: the AI, when it is set up).
+/// The choice that applies: what the GM chose, else the default of the class (prose and notes: the AI, when it is set up).
 pub fn effective(it: &Item, ai_ready: bool) -> String {
     if !it.choice.is_empty() && allowed_item(it).contains(&it.choice.as_str()) {
         return it.choice.clone();
     }
     if it.class == "prose" && ai_ready {
+        return "ai".into();
+    }
+    // a note the AI can read is read by the AI when it is set up; tables and nd-world exports carry exact fields, so they stay without it
+    if it.class == "structured" && it.format == "md" && ai_ready && allowed_item(it).contains(&"ai") {
         return "ai".into();
     }
     if matches!(it.class.as_str(), "structured" | "ndexport") && structured_supported(&it.format) {
@@ -208,6 +212,11 @@ mod tests {
         assert_eq!(allowed("map", "uvtt"), vec!["skip", "map"]);
         assert_eq!(allowed("map", "png"), vec!["skip"]);
         assert_eq!(effective(&it(3, "a.mp4", "video", "mp4", 1), true), "clip", "a video goes where it matches");
+        let note = it(5, "n.md", "structured", "md", 10);
+        assert_eq!(effective(&note, true), "ai", "a note is read by the AI when it is set up");
+        assert_eq!(effective(&note, false), "structured", "and without it when the AI is not set up");
+        assert_eq!(effective(&it(6, "t.csv", "structured", "csv", 10), true), "structured", "tables stay exact");
+        assert_eq!(effective(&it(7, "x.json", "ndexport", "json", 10), true), "structured", "nd-world exports stay exact");
         assert_eq!(effective(&it(4, "a.dd2vtt", "map", "dd2vtt", 1), false), "map", "a map is imported unless skipped");
         let p = it(1, "a.md", "prose", "md", 100);
         assert_eq!(effective(&p, true), "ai");

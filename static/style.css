@@ -3224,9 +3224,13 @@ body.home-night-on .home-edit-link { display: none; }
 .nd-ai-why{flex:1 1 100%;color:var(--text-dim);font-size:.74rem;overflow-wrap:anywhere}
 .nd-ai-tog{background:none;border:1px solid var(--border);color:var(--text);border-radius:4px;min-width:32px;min-height:32px;cursor:pointer}
 .nd-ai-file.cls-ignored,.nd-ai-file.cls-unsupported{opacity:.7}
+.nd-ai-bulk{display:flex;flex-wrap:wrap;gap:.4rem .6rem;align-items:center;font-size:.82rem;margin:.4rem 0}
+.nd-ai-bulk label{display:flex;align-items:center;gap:.3rem}
+.nd-ai-bulk select{width:auto!important;max-width:100%}
+.nd-ai-bmsg{color:var(--text-dim);flex:1 1 100%}
 .nd-ai-opts{margin:.5rem 0}
 .nd-ai-opts summary{cursor:pointer;min-height:32px;display:flex;align-items:center}
-@media (max-width:720px){.nd-ai-tog{min-width:44px;min-height:44px}.nd-ai-sel,.nd-ai-fsel{flex:1 1 100%;min-height:44px}.nd-ai-drop{min-height:9rem}}
+@media (max-width:720px){.nd-ai-bulk select,.nd-ai-bulk button{min-height:44px}.nd-ai-tog{min-width:44px;min-height:44px}.nd-ai-sel,.nd-ai-fsel{flex:1 1 100%;min-height:44px}.nd-ai-drop{min-height:9rem}}
 .nd-di-res{margin:.3rem 0;padding:0 0 0 1.3rem;list-style:disc outside}
 .nd-di-res li{overflow-wrap:anywhere}
 @media (max-width:720px){.nd-di-res{padding-left:1.5rem}}

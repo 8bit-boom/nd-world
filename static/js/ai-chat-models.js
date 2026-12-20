@@ -108,12 +108,14 @@ async function mpLoadDefaults(defaults) {
   const imgSel   = document.getElementById('mp-default-image');
   const recapSel = document.getElementById('mp-default-recap');
   const assistSel = document.getElementById('mp-default-assist');
+  const importSel = document.getElementById('mp-default-import');
 
   const llmOptions = _mpModels.map(m => `<option value="${m.id}">${m.label || m.id}</option>`).join('');
   chatSel.innerHTML  = '<option value="">— use system default —</option>' + llmOptions;
   askSel.innerHTML   = '<option value="">— use system default —</option>' + llmOptions;
   recapSel.innerHTML = '<option value="">— use system default —</option>' + llmOptions;
   assistSel.innerHTML = '<option value="">— use system default —</option>' + llmOptions;
+  if (importSel) { importSel.innerHTML = '<option value="">— use Assist / system default —</option>' + llmOptions; importSel.value = defaults.import || ''; }
   chatSel.value  = defaults.chat || '';
   askSel.value   = defaults.ask_ai || '';
   recapSel.value = defaults.recap || '';
