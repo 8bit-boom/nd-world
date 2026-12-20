@@ -64,6 +64,8 @@ async fn players_get_403_and_nobody_signed_in_gets_401() {
         ("GET", "/api/archive-import/batches"),
         ("GET", "/api/archive-import/batches/1"),
         ("POST", "/api/archive-import/batches/1/discard"),
+        ("POST", "/api/archive-import/batches/1/choices"),
+        ("POST", "/api/archive-import/batches/1/encoding"),
         ("POST", "/api/archive-import/uploads/chunk"),
         ("POST", "/api/archive-import/uploads/complete"),
     ] {
@@ -300,7 +302,7 @@ async fn zip_slip_entries_are_refused_and_listed() {
     let abs = item(&v, "abs.md");
     assert_eq!(abs["reason"], "");
     assert!(abs["warnings"][0].as_str().unwrap().contains("leading slash"), "{abs}");
-    assert_eq!(item(&v, "ok.md")["class"], "");
+    assert_eq!(item(&v, "ok.md")["class"], "prose");
     assert_eq!(v["batch"]["counts"]["refused"], 1);
     // no file was created outside the private folder, and none with the archive's names inside it
     assert!(!tmp_root(&t).join("evil.md").exists() && !tmp_root(&t).parent().unwrap().join("evil.md").exists());
@@ -507,4 +509,162 @@ async fn a_7z_bomb_and_a_damaged_7z_are_refused() {
     let (st, v) = upload(&t, "cut.7z", z[..z.len() / 2].to_vec()).await;
     assert_eq!(st, 422, "{v}");
     assert!(v["detail"].as_str().unwrap().contains("may be damaged"), "{v}");
+}
+
+// ── the inventory: classes, choices, counts, the estimate (IM-07) ────────────────────────────────────────────────────
+
+fn mixed_zip() -> Vec<u8> {
+    let png = b"\x89PNG\r\n\x1a\n\0\0\0\rIHDRxxxxxxxxxxxxxxxx".to_vec();
+    let mut ole = vec![0xD0u8, 0xCF, 0x11, 0xE0, 0xA1, 0xB1, 0x1A, 0xE1];
+    ole.extend(vec![0u8; 200]);
+    let inner = zip_of(&[("deep.md", b"deep")]);
+    zip_of(&[
+        ("Харбор/", b""),
+        ("Харбор/Мира.md", "Капитан Мира командует кораблём «Чайка» из порта номер девять.".as_bytes()),
+        ("Харбор/NPC/Boris.md", b"---\ntitle: Boris\ntags: [npc]\n---\nHarbor master."),
+        ("Харбор/portrait.txt", &png),
+        ("Харбор/Доки/Пирс 9.txt", b"Pier 9 is where the ferry ends."),
+        ("bestiary.csv", b"name,hp\nGoblin,7\n"),
+        ("stats.csv", b"id,hp\n1,7\n"),
+        ("old/sheet.doc", &ole),
+        ("model.xyz", b"\x01\x02\x03"),
+        ("__MACOSX/Харбор/._Мира.md", b"junk"),
+        (".obsidian/app.json", b"{}"),
+        ("song.mp3", b"ID3\x03\0\0\0\0\0\0data"),
+        ("inner.zip", &inner),
+        ("world.json", br#"{"world":{"name":"W"},"entities":[]}"#),
+    ])
+}
+
+fn class_of(v: &Value, path: &str) -> String {
+    item(v, path)["class"].as_str().unwrap().to_string()
+}
+
+#[tokio::test]
+async fn the_inventory_counts_every_class_and_folders_aggregate() {
+    let t = common::start("ai_inv.db").await;
+    let (st, v) = upload(&t, "mixed.zip", mixed_zip()).await;
+    assert_eq!(st, 200, "{v}");
+    let expect = [
+        ("Харбор/Мира.md", "prose"),
+        ("Харбор/NPC/Boris.md", "structured"),
+        ("Харбор/portrait.txt", "image"),
+        ("Харбор/Доки/Пирс 9.txt", "prose"),
+        ("bestiary.csv", "structured"),
+        ("stats.csv", "unsupported"),
+        ("old/sheet.doc", "unsupported"),
+        ("model.xyz", "unsupported"),
+        ("__MACOSX/Харбор/._Мира.md", "ignored"),
+        (".obsidian/app.json", "ignored"),
+        ("song.mp3", "audio"),
+        ("inner.zip", "archive"),
+        ("world.json", "ndexport"),
+    ];
+    for (p, c) in expect {
+        assert_eq!(class_of(&v, p), c, "{p}");
+    }
+    assert!(item(&v, "old/sheet.doc")["reason"].as_str().unwrap().contains("save it as .docx or PDF"));
+    assert_eq!(item(&v, "model.xyz")["reason"], "nd-world cannot read .xyz files");
+    assert_eq!(item(&v, "Харбор/portrait.txt")["format"], "png");
+    assert_eq!(v["counts"]["files"], 13);
+    assert_eq!(v["counts"]["by_class"]["prose"], 2);
+    assert_eq!(v["counts"]["by_class"]["ignored"], 2);
+    assert_eq!(v["counts"]["by_class"]["unsupported"], 3);
+    // folders aggregate: the root holds everything, a folder its descendants
+    let folder = |p: &str| v["tree"].as_array().unwrap().iter().find(|f| f["path"] == p).unwrap_or_else(|| panic!("no folder {p}")).clone();
+    assert_eq!(folder("")["files"], 13);
+    assert_eq!(folder("Харбор")["files"], 4);
+    assert_eq!(folder("Харбор/NPC")["files"], 1);
+    assert_eq!(folder("Харбор")["classes"]["prose"], 2);
+    // no AI is set up: documents are skipped by default, with the reason
+    assert_eq!(v["ai_ready"], false);
+    assert_eq!(item(&v, "Харбор/Мира.md")["effective"], "skip");
+    assert!(item(&v, "Харбор/Мира.md")["default_note"].as_str().unwrap().contains("AI is not set up"));
+    // junk is collapsed (skip) with its reason
+    assert_eq!(item(&v, ".obsidian/app.json")["effective"], "skip");
+    // set up the AI: prose is read by it by default, the rest is still skipped
+    common::point_ai_at(&t, "http://127.0.0.1:9");
+    let id = v["batch"]["id"].as_i64().unwrap();
+    let (_, v) = call(&t, "GET", &format!("/api/archive-import/batches/{id}"), None).await;
+    assert_eq!(v["ai_ready"], true);
+    assert_eq!(item(&v, "Харбор/Мира.md")["effective"], "ai");
+    assert_eq!(item(&v, "Харбор/portrait.txt")["effective"], "skip");
+    assert_eq!(v["counts"]["by_choice"]["ai"], 2);
+    assert_eq!(item(&v, "Харбор/NPC/Boris.md")["allowed"], json!(["skip", "ai"]));
+    assert_eq!(item(&v, "inner.zip")["allowed"], json!(["skip", "open"]));
+    // nothing was unpacked and nothing was written to the world
+    assert_eq!(std::fs::read_dir(tmp_root(&t).join(id.to_string())).unwrap().count(), 1);
+    assert_eq!(count(&t, "SELECT COUNT(*) FROM entities WHERE name LIKE '%Мира%'"), 0);
+}
+
+#[tokio::test]
+async fn folder_choice_applies_to_compatible_children_only() {
+    let t = common::start("ai_choices.db").await;
+    common::point_ai_at(&t, "http://127.0.0.1:9");
+    let (_, v) = upload(&t, "mixed.zip", mixed_zip()).await;
+    let id = v["batch"]["id"].as_i64().unwrap();
+    let url = format!("/api/archive-import/batches/{id}/choices");
+    // skip the whole Харбор folder: every class can be skipped
+    let (st, v) = call(&t, "POST", &url, Some(json!({"folders": [{"path": "Харбор", "choice": "skip"}]}))).await;
+    assert_eq!(st, 200, "{v}");
+    assert_eq!(v["folder_files_changed"], 4);
+    assert_eq!(item(&v, "Харбор/Мира.md")["choice"], "skip");
+    assert_eq!(item(&v, "Харбор/Мира.md")["effective"], "skip");
+    // "ai" on the folder: prose and notes accept it, the picture does not and keeps its choice
+    let (_, v) = call(&t, "POST", &url, Some(json!({"folders": [{"path": "Харбор", "choice": "ai"}]}))).await;
+    assert_eq!(v["folder_files_changed"], 3, "{v}");
+    assert_eq!(v["folder_files_skipped"], 1);
+    assert_eq!(item(&v, "Харбор/Мира.md")["effective"], "ai");
+    assert_eq!(item(&v, "Харбор/NPC/Boris.md")["effective"], "ai");
+    assert_eq!(item(&v, "Харбор/portrait.txt")["choice"], "skip", "the picture kept the earlier choice");
+    // one file back to its default, one explicitly skipped
+    let idx_boris = item(&v, "Харбор/NPC/Boris.md")["idx"].as_i64().unwrap();
+    let idx_mira = item(&v, "Харбор/Мира.md")["idx"].as_i64().unwrap();
+    let (_, v) = call(&t, "POST", &url, Some(json!({"items": [{"idx": idx_boris, "choice": "default"}, {"idx": idx_mira, "choice": "skip"}]}))).await;
+    assert_eq!(item(&v, "Харбор/NPC/Boris.md")["choice"], "");
+    assert_eq!(item(&v, "Харбор/NPC/Boris.md")["effective"], "skip", "a note's default is to wait for the no-AI reader");
+    assert_eq!(item(&v, "Харбор/Мира.md")["effective"], "skip");
+    // refused: a choice the class does not allow, one that is not a choice, one that exists later, an unknown file
+    let idx_png = item(&v, "Харбор/portrait.txt")["idx"].as_i64().unwrap();
+    for (idx, choice, want) in [(idx_png, "ai", 400), (idx_png, "picture", 400), (idx_mira, "delete", 400), (9999, "skip", 404)] {
+        let (st, r) = call(&t, "POST", &url, Some(json!({"items": [{"idx": idx, "choice": choice}]}))).await;
+        assert_eq!(st, want, "{choice}: {r}");
+    }
+    let (_, r) = call(&t, "POST", &url, Some(json!({"items": [{"idx": idx_png, "choice": "picture"}]}))).await;
+    assert!(r["detail"].as_str().unwrap().contains("not available in this version"), "{r}");
+    // an archive inside may be opened; nothing else may
+    let idx_inner = item(&v, "inner.zip")["idx"].as_i64().unwrap();
+    assert_eq!(call(&t, "POST", &url, Some(json!({"items": [{"idx": idx_inner, "choice": "open"}]}))).await.0, 200);
+    // after the import started the choices are closed
+    db(&t).execute("UPDATE archive_imports SET status='extracting' WHERE id=?1", [id]).unwrap();
+    assert_eq!(call(&t, "POST", &url, Some(json!({"items": []}))).await.0, 409);
+}
+
+#[tokio::test]
+async fn the_estimate_is_rough_and_uses_the_default_when_no_history() {
+    let t = common::start("ai_est.db").await;
+    common::point_ai_at(&t, "http://127.0.0.1:9");
+    let big = "Captain Mira commands the Gull from Pier 9 and she distrusts the harbor master. ".repeat(2500); // about 200 KB
+    let (_, v) = upload(&t, "notes.zip", zip_of(&[("big.md", big.as_bytes()), ("small.txt", b"Pier 9 is where the ferry ends."), ("pic.png", b"\x89PNG\r\n\x1a\n\0\0\0\rIHDRxxxxxxxxxxxxxxxx")])).await;
+    let e = &v["estimate"];
+    assert_eq!(e["est_is_rough"], true);
+    assert_eq!(e["ai_files"], 2);
+    assert_eq!(e["per_part_seconds"], 120, "no history: two minutes a part");
+    let parts = e["parts"].as_i64().unwrap();
+    assert!(parts >= 5, "200 KB of text is several parts of a 16K window: {e}");
+    assert_eq!(e["est_seconds"].as_i64().unwrap(), parts * 120);
+    assert_eq!(e["too_large"], false);
+    // choosing only the small file shrinks it
+    let id = v["batch"]["id"].as_i64().unwrap();
+    let big_idx = item(&v, "big.md")["idx"].as_i64().unwrap();
+    let (_, v) = call(&t, "POST", &format!("/api/archive-import/batches/{id}/choices"), Some(json!({"items": [{"idx": big_idx, "choice": "skip"}]}))).await;
+    assert_eq!((v["estimate"]["ai_files"].as_i64(), v["estimate"]["parts"].as_i64()), (Some(1), Some(1)));
+    // more text than the job cap: said plainly
+    discard_all(&t).await;
+    // text that does not compress to nothing (a repeated word would trip the zip-bomb ratio)
+    let mut x: u64 = 88172645463325252;
+    let huge: String = (0..260_000).map(|_| { x ^= x << 13; x ^= x >> 7; x ^= x << 17; format!("{:04x} ", x & 0xffff) }).collect();
+    let (_, v) = upload(&t, "huge.zip", zip_of(&[("huge.md", huge.as_bytes())])).await;
+    assert_eq!(v["estimate"]["too_large"], true);
+    assert!(v["estimate"]["warning"].as_str().unwrap().contains("too large for one import"), "{v}");
 }

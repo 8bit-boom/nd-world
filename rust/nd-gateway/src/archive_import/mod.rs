@@ -4,9 +4,12 @@
 //! An archive is untrusted input: see `safety.rs` for the rules (path rules, limits, budgets, generated file names), `store.rs` for the tables and the
 //! private temp area. The routes (all under `/api/archive-import/`): `GET options`, `POST uploads?name=` (the raw archive as the body, streamed to disk),
 //! `POST uploads/chunk` and `POST uploads/complete` (the chunked-upload protocol for archives over 100 MB), `GET batches`, `GET batches/{id}`,
-//! `POST batches/{id}/encoding` (read the names again with another code page), `POST batches/{id}/discard`.
+//! `POST batches/{id}/encoding` (read the names again with another code page), `POST batches/{id}/choices` (what to do with each file or folder),
+//! `POST batches/{id}/discard`.
 
+pub mod classify;
 pub mod detect;
+pub mod inventory;
 pub mod names;
 pub mod safety;
 pub mod sevenz_read;
@@ -42,6 +45,7 @@ enum Route {
     List,
     Get(i64),
     Encoding(i64),
+    Choices(i64),
     Discard(i64),
 }
 
@@ -59,6 +63,7 @@ fn parse(method: &Method, path: &str) -> Option<Route> {
         ("GET", ["api", "archive-import", "batches"]) => Some(Route::List),
         ("GET", ["api", "archive-import", "batches", id]) => Some(Route::Get(num(id)?)),
         ("POST", ["api", "archive-import", "batches", id, "encoding"]) => Some(Route::Encoding(num(id)?)),
+        ("POST", ["api", "archive-import", "batches", id, "choices"]) => Some(Route::Choices(num(id)?)),
         ("POST", ["api", "archive-import", "batches", id, "discard"]) => Some(Route::Discard(num(id)?)),
         _ => None,
     }
@@ -169,6 +174,7 @@ fn blocking(cfg: &Config, route: Route, wid: i64, user_id: i64, body: &[u8]) -> 
             None => detail(StatusCode::NOT_FOUND, "No such archive import in this world"),
         },
         Route::Encoding(id) => set_encoding(cfg, &db, wid, id, &input),
+        Route::Choices(id) => set_choices(&db, wid, id, &input),
         Route::Discard(id) => discard(cfg, &db, wid, id),
         Route::Upload | Route::Chunk | Route::Complete => detail(StatusCode::NOT_IMPLEMENTED, "Not here"),
     }
@@ -204,28 +210,59 @@ fn batch_json(r: &rusqlite::Row) -> rusqlite::Result<Value> {
 
 const BATCH_COLS: &str = "id, status, phase, note, error, name, format, size, sha256, name_encoding, counts_json, doc_job_id, created_at, updated_at";
 
-/// One batch of this world as the dialog reads it.
+/// One batch of this world as the dialog reads it: the batch, the files with their class and choice, the folder tree, the counts and the rough AI estimate.
 pub fn view(db: &Connection, wid: i64, id: i64) -> Option<Value> {
     let batch = db.query_row(&format!("SELECT {BATCH_COLS} FROM archive_imports WHERE id=?1 AND world_id=?2"), params![id, wid], batch_json).optional().ok().flatten()?;
-    let items = items_json(db, id);
-    Some(json!({"ok": true, "batch": batch, "items_total": items.len(), "items": items}))
+    let items = load_items(db, id);
+    let ai_ready = crate::ai::backend(db).is_some();
+    let window = crate::ai_stats::context::window_for(0);
+    let est = inventory::estimate(&items, ai_ready, window, crate::ai_stats::answer::think_room(""), inventory::DEFAULT_PART_SECONDS);
+    Some(json!({
+        "ok": true, "batch": batch, "items_total": items.len(), "items": items_json(&items, ai_ready), "tree": inventory::tree(&items),
+        "counts": inventory::counts(&items, ai_ready), "estimate": est, "ai_ready": ai_ready,
+    }))
 }
 
-/// The files of a batch as the dialog lists them.
-fn items_json(db: &Connection, bid: i64) -> Vec<Value> {
-    db.prepare("SELECT idx, path, folder, size, packed, class, format, reason, warnings_json, choice, status, note FROM archive_import_items WHERE batch_id=?1 ORDER BY idx")
+/// The files of a batch, in archive order.
+fn load_items(db: &Connection, bid: i64) -> Vec<inventory::Item> {
+    db.prepare("SELECT idx, path, folder, size, packed, parent_idx, class, format, reason, warnings_json, choice, status, note FROM archive_import_items WHERE batch_id=?1 ORDER BY idx")
         .and_then(|mut s| {
             s.query_map(params![bid], |r| {
-                let warnings: Value = serde_json::from_str(&r.get::<_, String>(8)?).unwrap_or(json!([]));
-                Ok(json!({
-                    "idx": r.get::<_, i64>(0)?, "path": r.get::<_, String>(1)?, "folder": r.get::<_, String>(2)?, "size": r.get::<_, i64>(3)?, "packed": r.get::<_, i64>(4)?,
-                    "class": r.get::<_, String>(5)?, "format": r.get::<_, String>(6)?, "reason": r.get::<_, String>(7)?, "warnings": warnings, "choice": r.get::<_, String>(9)?,
-                    "status": r.get::<_, String>(10)?, "note": r.get::<_, String>(11)?,
-                }))
+                Ok(inventory::Item {
+                    idx: r.get(0)?,
+                    path: r.get(1)?,
+                    folder: r.get(2)?,
+                    size: r.get(3)?,
+                    packed: r.get(4)?,
+                    parent_idx: r.get(5)?,
+                    class: r.get(6)?,
+                    format: r.get(7)?,
+                    reason: r.get(8)?,
+                    warnings: serde_json::from_str(&r.get::<_, String>(9)?).unwrap_or_default(),
+                    choice: r.get(10)?,
+                    status: r.get(11)?,
+                    note: r.get(12)?,
+                })
             })
             .map(|it| it.flatten().collect())
         })
         .unwrap_or_default()
+}
+
+/// The files as the dialog lists them: `choice` is what the GM chose ("" = nothing), `effective` what will happen, `allowed` what may be chosen.
+fn items_json(items: &[inventory::Item], ai_ready: bool) -> Vec<Value> {
+    items
+        .iter()
+        .map(|it| {
+            let eff = inventory::effective(it, ai_ready);
+            let note = if it.choice.is_empty() && eff == "skip" { inventory::default_note(it, ai_ready) } else { String::new() };
+            json!({
+                "idx": it.idx, "path": it.path, "folder": it.folder, "size": it.size, "packed": it.packed, "parent_idx": it.parent_idx, "class": it.class, "format": it.format,
+                "reason": it.reason, "warnings": it.warnings, "choice": it.choice, "effective": eff, "allowed": inventory::allowed_item(it), "default_note": note,
+                "status": it.status, "note": it.note,
+            })
+        })
+        .collect()
 }
 
 fn list(db: &Connection, wid: i64, user_id: i64) -> Value {
@@ -421,14 +458,44 @@ fn list_into_db(cfg: &Config, db: &Connection, bid: i64, format: detect::Format,
     let path = store::tmp_dir(cfg, bid).join("archive.bin");
     let limits = Limits::from_env();
     let mut budget = safety::Budget::new(limits.clone(), limits.list_secs, Arc::new(std::sync::atomic::AtomicBool::new(false)));
-    let (entries, encoding) = match format {
-        detect::Format::SevenZ => (sevenz_read::SevenReader::new(&path).list(&mut budget)?, "utf8".to_string()),
+    let mut zip;
+    let mut seven;
+    let reader: &mut dyn ArchiveReader = match format {
+        detect::Format::SevenZ => {
+            seven = sevenz_read::SevenReader::new(&path);
+            &mut seven
+        }
         _ => {
-            let mut reader = zip_read::ZipReader::open(&path, enc)?;
-            let entries = reader.list(&mut budget)?;
-            (entries, reader.encoding.clone())
+            zip = zip_read::ZipReader::open(&path, enc)?;
+            &mut zip
         }
     };
+    let entries = reader.list(&mut budget)?;
+    let encoding = reader.encoding();
+    // the start of every file that could be anything: what it holds decides its class (a PNG called x.txt is a picture)
+    let wanted: Vec<(usize, usize)> = entries
+        .iter()
+        .filter(|e| !e.is_dir && e.refused.is_none() && e.size > 0 && !classify::is_junk(&e.path))
+        .map(|e| (e.idx, if classify::ext_of(&e.path) == "json" { 64 * 1024 } else { limits.head_bytes }))
+        .collect();
+    let mut classes: std::collections::HashMap<usize, classify::Classified> = std::collections::HashMap::new();
+    {
+        let by_idx: std::collections::HashMap<usize, &safety::Entry> = entries.iter().map(|e| (e.idx, e)).collect();
+        reader.heads(&wanted, &mut budget, &mut |idx, head| {
+            if let Some(e) = by_idx.get(&idx) {
+                classes.insert(idx, classify::classify(&e.path, head, e.size));
+            }
+        })?;
+    }
+    let mut sorted: Vec<(String, classify::Classified)> = Vec::new();
+    let mut order: Vec<usize> = Vec::new();
+    for e in entries.iter().filter(|e| !e.is_dir) {
+        let k = classes.remove(&e.idx).unwrap_or_else(|| classify::classify(&e.path, &[], e.size));
+        sorted.push((e.path.clone(), k));
+        order.push(e.idx);
+    }
+    classify::promote_linked_notes(&mut sorted);
+    let mut classified: std::collections::HashMap<usize, classify::Classified> = order.into_iter().zip(sorted.into_iter().map(|(_, k)| k)).collect();
     let tx = db.unchecked_transaction().map_err(|_| safety::Refusal::new(500, "Could not record the files"))?;
     let _ = tx.execute("DELETE FROM archive_import_items WHERE batch_id=?1", params![bid]);
     let (mut files, mut folders, mut refused, mut special, mut encrypted, mut bytes) = (0i64, 0i64, 0i64, 0i64, 0i64, 0u64);
@@ -449,10 +516,15 @@ fn list_into_db(cfg: &Config, db: &Connection, bid: i64, format: detect::Format,
             warnings.push("Another file has the same name apart from capital letters".into());
         }
         let folder = e.path.rsplit_once('/').map(|(f, _)| f.to_string()).unwrap_or_default();
-        let class = if e.refused.is_some() { "unsupported" } else { "" };
+        let mut k = classified.remove(&e.idx).unwrap_or_else(|| classify::classify(&e.path, &[], e.size));
+        if let Some(why) = &e.refused {
+            k = classify::Classified { class: "unsupported", format: k.format, reason: why.clone(), frontmatter: false, wikilink: false };
+        } else if let Err(msg) = safety::check_entry(e, &limits, k.class) {
+            k = classify::Classified { class: "unsupported", format: k.format, reason: msg, frontmatter: false, wikilink: false };
+        }
         tx.execute(
-            "INSERT INTO archive_import_items (batch_id, idx, path, raw_name_b64, folder, size, packed, class, reason, warnings_json, status) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,'listed')",
-            params![bid, e.idx as i64, e.path, base64::engine::general_purpose::STANDARD.encode(&e.raw_name), folder, e.size as i64, e.packed as i64, class, e.refused.clone().unwrap_or_default(), json!(warnings).to_string()],
+            "INSERT INTO archive_import_items (batch_id, idx, path, raw_name_b64, folder, size, packed, class, format, reason, warnings_json, status) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,'listed')",
+            params![bid, e.idx as i64, e.path, base64::engine::general_purpose::STANDARD.encode(&e.raw_name), folder, e.size as i64, e.packed as i64, k.class, k.format, k.reason, json!(warnings).to_string()],
         )
         .map_err(|_| safety::Refusal::new(500, "Could not record the files"))?;
     }
@@ -608,4 +680,71 @@ fn chunk_complete(cfg: &Config, wid: i64, user_id: i64, headers: &HeaderMap, bod
             detail(StatusCode::INSUFFICIENT_STORAGE, "The parts could not be joined (is the disk full?)")
         }
     }
+}
+
+/// `POST batches/{id}/choices {items:[{idx, choice}], folders:[{path, choice}]}`: folders first (only the files whose class allows the choice change), then
+/// single files (a choice the class does not allow is refused). `""` or `"default"` takes a choice back.
+fn set_choices(db: &Connection, wid: i64, id: i64, input: &Value) -> Response<Body> {
+    let status: Option<String> = db.query_row("SELECT status FROM archive_imports WHERE id=?1 AND world_id=?2", params![id, wid], |r| r.get(0)).optional().ok().flatten();
+    match status.as_deref() {
+        None => return detail(StatusCode::NOT_FOUND, "No such archive import in this world"),
+        Some("listed") => {}
+        Some(_) => return detail(StatusCode::CONFLICT, "The choices can only be changed before the import is started"),
+    }
+    let norm = |c: &str| if c == "default" { String::new() } else { c.to_string() };
+    let check = |c: &str| -> Result<(), String> {
+        if c.is_empty() || inventory::known_choice(c) {
+            Ok(())
+        } else {
+            Err(format!("“{c}” is not a choice"))
+        }
+    };
+    let items = load_items(db, id);
+    let by_idx: std::collections::HashMap<i64, &inventory::Item> = items.iter().map(|i| (i.idx, i)).collect();
+    let mut changes: std::collections::BTreeMap<i64, String> = std::collections::BTreeMap::new();
+    let (mut skipped_folder_files, mut applied_folder_files) = (0, 0);
+    for f in input.get("folders").and_then(Value::as_array).cloned().unwrap_or_default() {
+        let path = f.get("path").and_then(Value::as_str).unwrap_or("").trim_matches('/').to_string();
+        let choice = norm(f.get("choice").and_then(Value::as_str).unwrap_or(""));
+        if let Err(m) = check(&choice) {
+            return detail(StatusCode::BAD_REQUEST, &m);
+        }
+        let prefix = format!("{path}/");
+        for it in &items {
+            if !(path.is_empty() || it.folder == path || it.folder.starts_with(&prefix)) {
+                continue;
+            }
+            if choice.is_empty() || inventory::allowed_item(it).contains(&choice.as_str()) {
+                changes.insert(it.idx, choice.clone());
+                applied_folder_files += 1;
+            } else {
+                skipped_folder_files += 1;
+            }
+        }
+    }
+    for c in input.get("items").and_then(Value::as_array).cloned().unwrap_or_default() {
+        let (Some(idx), choice) = (c.get("idx").and_then(Value::as_i64), norm(c.get("choice").and_then(Value::as_str).unwrap_or(""))) else { return detail(StatusCode::BAD_REQUEST, "Each item needs an idx and a choice") };
+        if let Err(m) = check(&choice) {
+            return detail(StatusCode::BAD_REQUEST, &m);
+        }
+        let Some(it) = by_idx.get(&idx) else { return detail(StatusCode::NOT_FOUND, &format!("There is no file number {idx} in this archive")) };
+        if !choice.is_empty() && !inventory::allowed_item(it).contains(&choice.as_str()) {
+            let msg = if matches!(choice.as_str(), "structured" | "picture" | "clip" | "map") { format!("“{choice}” is not available in this version for {}", it.path) } else { format!("“{choice}” is not a choice for {} ({} file)", it.path, it.class) };
+            return detail(StatusCode::BAD_REQUEST, &msg);
+        }
+        changes.insert(idx, choice);
+    }
+    let Ok(tx) = db.unchecked_transaction() else { return detail(StatusCode::INTERNAL_SERVER_ERROR, "Could not save the choices") };
+    for (idx, choice) in &changes {
+        let _ = tx.execute("UPDATE archive_import_items SET choice=?1 WHERE batch_id=?2 AND idx=?3", params![choice, id, idx]);
+    }
+    let _ = tx.execute("UPDATE archive_imports SET updated_at=?1 WHERE id=?2", params![store::now(), id]);
+    if tx.commit().is_err() {
+        return detail(StatusCode::INTERNAL_SERVER_ERROR, "Could not save the choices");
+    }
+    let mut v = view(db, wid, id).unwrap_or(json!({}));
+    v["changed"] = json!(changes.len());
+    v["folder_files_changed"] = json!(applied_folder_files);
+    v["folder_files_skipped"] = json!(skipped_folder_files);
+    body_of(StatusCode::OK, &v)
 }
