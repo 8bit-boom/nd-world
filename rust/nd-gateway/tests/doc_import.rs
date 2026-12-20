@@ -895,3 +895,31 @@ async fn a_failing_model_leaves_the_plain_heading_entries() {
     assert!(v["note"].as_str().unwrap().contains("failed"), "{v}");
     assert!(v["review"].as_array().unwrap().iter().all(|r| r["kind"] == "note" && r["summary"] == ""));
 }
+
+// ── IM-19: other spellings and the near-name threshold ───────────────────────────────────────────────────────────────
+
+#[tokio::test]
+async fn dupes_find_another_transliteration_and_the_threshold_is_the_gms_choice() {
+    let khalid = json!({"name": "Khalid", "kind": "character", "body": "Khalid commands the ship Gull from Pier 9.", "confidence": "high"});
+    let master = json!({"name": "Harbor Master", "kind": "character", "body": "The harbor master distrusts everyone.", "confidence": "high"});
+    let (t, _) = world("di_dupes_translit.db", by_words(vec![("Captain Mira", khalid), ("Pier 9 is where", master)])).await;
+    db(&t).execute_batch(
+        "INSERT INTO entities (id, world_id, kind, name, summary, visible_to_players, created_at, updated_at) VALUES (801, 1, 'character', 'Halid', 'The skipper.', 1, '2026-12-01 10:00:00', '2026-12-01 10:00:00');
+         INSERT INTO entities (id, world_id, kind, name, visible_to_players, created_at, updated_at) VALUES (802, 1, 'character', 'Harbour Master', 1, '2026-12-01 10:00:00', '2026-12-01 10:00:00');",
+    ).unwrap();
+    let (_, v) = run(&t, "n.md", NOTES_MD.as_bytes().to_vec(), json!({"mode": "update"})).await;
+    let rows = v["review"].as_array().unwrap();
+    let k = rows.iter().find(|r| r["name"] == "Khalid").unwrap();
+    assert_eq!((k["candidates"][0]["id"].as_i64(), k["candidates"][0]["how"].as_str()), (Some(801), Some("translit")), "{k}");
+    assert_eq!(k["decision"]["action"], "create", "another spelling is a hint, never a default merge");
+    let m = rows.iter().find(|r| r["name"] == "Harbor Master").unwrap();
+    assert_eq!((m["candidates"][0]["id"].as_i64(), m["candidates"][0]["how"].as_str()), (Some(802), Some("similar")), "{m}");
+    assert!(m["candidates"][0]["score"].as_f64().unwrap() >= 0.85);
+    // a stricter threshold drops the near-name hint, a looser one keeps it; an unknown value is the default
+    let (_, strict) = run(&t, "n2.md", NOTES_MD.as_bytes().to_vec(), json!({"similar_min": 0.99})).await;
+    assert_eq!(strict["options"]["similar_min"], 0.85, "only the three offered values count");
+    let (_, v3) = run(&t, "n3.md", NOTES_MD.as_bytes().to_vec(), json!({"similar_min": 0.9})).await;
+    assert_eq!(v3["options"]["similar_min"], 0.9);
+    let m = v3["review"].as_array().unwrap().iter().find(|r| r["name"] == "Harbor Master").unwrap();
+    assert!(m["candidates"][0]["score"].as_f64().unwrap() >= 0.9 || m["candidates"].as_array().unwrap().is_empty(), "{m}");
+}

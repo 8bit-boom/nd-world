@@ -14,6 +14,12 @@
       '<label>Heading level <select id="' + prefix + '-hlevel"><option value="">The level the document uses most</option><option value="1">1 (#)</option><option value="2">2 (##)</option><option value="3">3 (###)</option><option value="4">4 (####)</option></select></label>' +
       '<label class="nd-stats-opt"><input type="checkbox" id="' + prefix + '-aifill"> Let the AI write summaries and pick kinds (it never changes the text)</label></div>';
   }
+  // How alike a near name must be to be offered as "similar" (the default is the middle one).
+  var SIMILAR = [0.8, 0.85, 0.9];
+  function similarValue(v) { var n = parseFloat(v); return SIMILAR.indexOf(n) >= 0 ? n : 0.85; }
+  function similarOptionsHtml(prefix) {
+    return '<label>Near names are offered as similar from <select id="' + prefix + '-similar">' + SIMILAR.map(function (n) { return '<option value="' + n + '"' + (n === 0.85 ? " selected" : "") + ">" + n.toFixed(2) + (n === 0.85 ? " (default)" : n < 0.85 ? " (more hints)" : " (fewer hints)") + "</option>"; }).join("") + "</select></label>";
+  }
   function toggleHeadingOptions(prefix) {
     var sel = typeof document !== "undefined" && document.getElementById(prefix + "-split"), box = typeof document !== "undefined" && document.getElementById(prefix + "-hbox");
     if (sel && box) { box.hidden = sel.value !== "heading_noai"; }
@@ -27,6 +33,7 @@
       split: ["ai", "heading", "list", "heading_noai"].indexOf(f.split) >= 0 ? f.split : "ai",
       ai_fill: f.split === "heading_noai" && f.ai_fill === true,
       heading_level: f.split === "heading_noai" ? headingLevel(f.heading_level) : 0,
+      similar_min: similarValue(f.similar_min),
       default_kind: s("default_kind", 40),
       tags: String(f.tags == null ? "" : f.tags).split(",").map(function (t) { return t.trim().toLowerCase(); }).filter(Boolean).slice(0, 12),
       folder: s("folder", 200),
@@ -127,7 +134,7 @@
   function choices(row) {
     var out = [{ value: "create", label: "Create a new entity" }];
     (row.candidates || []).forEach(function (c) {
-      var how = { exact: "same name", alias: "same alias", normalised: "same name, other spelling", similar: "similar name", tracked: "imported from this file before" }[c.how] || c.how;
+      var how = { exact: "same name", alias: "same alias", normalised: "same name, other spelling", translit: "same name, other transliteration", similar: "similar name" + (typeof c.score === "number" ? " (" + c.score.toFixed(2) + ")" : ""), tracked: "imported from this file before" }[c.how] || c.how;
       out.push({ value: "merge:" + c.id, label: "Merge into “" + c.name + "” (#" + c.id + ", " + how + ")" });
     });
     out.push({ value: "skip", label: "Skip this one" });
@@ -178,7 +185,7 @@
   var POLLS = [1000, 1500, 2500, 4000, 6000];
   function pollDelay(failures) { return POLLS[Math.min(POLLS.length - 1, Math.max(0, failures || 0))]; }
 
-  var api = { headingLevel: headingLevel, headingOptionsHtml: headingOptionsHtml, toggleHeadingOptions: toggleHeadingOptions, esc: esc, escAttr: escAttr, startPayload: startPayload, fileLine: fileLine, progressText: progressText, reviewState: reviewState, setAll: setAll, filterRows: filterRows, counts: counts, choices: choices, choiceValue: choiceValue, setChoice: setChoice, applyPayload: applyPayload, modelDefaultLabel: modelDefaultLabel, modelOptionsHtml: modelOptionsHtml, modelLine: modelLine, resultText: resultText, undoText: undoText, pollDelay: pollDelay, mb: mb };
+  var api = { similarValue: similarValue, similarOptionsHtml: similarOptionsHtml, headingLevel: headingLevel, headingOptionsHtml: headingOptionsHtml, toggleHeadingOptions: toggleHeadingOptions, esc: esc, escAttr: escAttr, startPayload: startPayload, fileLine: fileLine, progressText: progressText, reviewState: reviewState, setAll: setAll, filterRows: filterRows, counts: counts, choices: choices, choiceValue: choiceValue, setChoice: setChoice, applyPayload: applyPayload, modelDefaultLabel: modelDefaultLabel, modelOptionsHtml: modelOptionsHtml, modelLine: modelLine, resultText: resultText, undoText: undoText, pollDelay: pollDelay, mb: mb };
   if (typeof module !== "undefined" && module.exports) { module.exports = api; }
   root.ndDocImportCore = api;
 })(typeof window !== "undefined" ? window : globalThis);

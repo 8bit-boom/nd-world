@@ -208,6 +208,7 @@
       split: ["ai", "heading", "list", "heading_noai"].indexOf(f.split) >= 0 ? f.split : "ai",
       ai_fill: f.split === "heading_noai" && f.ai_fill === true,
       heading_level: f.split === "heading_noai" && parseInt(f.heading_level, 10) >= 1 && parseInt(f.heading_level, 10) <= 6 ? parseInt(f.heading_level, 10) : 0,
+      similar_min: [0.8, 0.85, 0.9].indexOf(parseFloat(f.similar_min)) >= 0 ? parseFloat(f.similar_min) : 0.85,
       default_kind: s("default_kind", 40),
       tags: String(f.tags == null ? "" : f.tags).split(",").map(function (t) { return t.trim().toLowerCase(); }).filter(Boolean).slice(0, 12),
       folder: s("folder", 200),

@@ -119,6 +119,9 @@ pub struct Opts {
     /// with "heading_noai": the heading level that makes an entry (0 = the level the document uses most)
     #[serde(default)]
     pub heading_level: u8,
+    /// how alike a near name must be to be offered as "similar": 0.80, 0.85 (default) or 0.90 (docs/IMPORT_PLAN.md IM-19)
+    #[serde(default = "default_similar")]
+    pub similar_min: f64,
     pub default_kind: String,
     pub tags: Vec<String>,
     pub folder: String,
@@ -146,9 +149,13 @@ pub struct Opts {
     pub model_used: String,
 }
 
+fn default_similar() -> f64 {
+    dupes::SIMILAR_DEFAULT
+}
+
 impl Default for Opts {
     fn default() -> Self {
-        Opts { kinds: vec![], split: "ai".into(), ai_fill: false, heading_level: 0, default_kind: "note".into(), tags: vec![], folder: String::new(), visibility: "gm".into(), language: String::new(), instruction: String::new(), mode: "update".into(), keep_file: false, keep_visibility: false, merge: String::new(), think: String::new(), window: 0, model: String::new(), model_used: String::new() }
+        Opts { kinds: vec![], split: "ai".into(), ai_fill: false, heading_level: 0, similar_min: dupes::SIMILAR_DEFAULT, default_kind: "note".into(), tags: vec![], folder: String::new(), visibility: "gm".into(), language: String::new(), instruction: String::new(), mode: "update".into(), keep_file: false, keep_visibility: false, merge: String::new(), think: String::new(), window: 0, model: String::new(), model_used: String::new() }
     }
 }
 
@@ -195,6 +202,7 @@ pub fn opts_from(db: &Connection, wid: i64, input: &Value) -> Opts {
         split: match take("split", 14).as_str() { "heading" => "heading", "list" => "list", "heading_noai" => "heading_noai", _ => "ai" }.to_string(),
         ai_fill: input.get("ai_fill").and_then(Value::as_bool).unwrap_or(false),
         heading_level: input.get("heading_level").and_then(Value::as_u64).unwrap_or(0).min(6) as u8,
+        similar_min: dupes::similar_threshold(input.get("similar_min").and_then(Value::as_f64).unwrap_or(dupes::SIMILAR_DEFAULT)),
         default_kind,
         tags,
         folder: take("folder", 200).replace('\\', "/").trim_matches('/').to_string(),
@@ -853,7 +861,8 @@ pub fn review(db: &Connection, wid: i64, jid: i64) -> Option<(Vec<Value>, Value)
     let ai_count = n_ai.len();
     let mut merged = n_ai;
     merged.extend(structured);
-    let existing = dupes::existing_of(db, wid);
+    let existing = dupes::Index::new(dupes::existing_of(db, wid));
+    let similar_min = job_opts.as_ref().map(|o| o.similar_min).unwrap_or(dupes::SIMILAR_DEFAULT);
     // an archive's pictures and clips: what each entry named, and what the matching rules found among the unpacked files
     let batch_id: i64 = db.query_row("SELECT batch_id FROM doc_import_jobs WHERE id=?1", params![jid], |r| r.get(0)).unwrap_or(0);
     let media_rows: Vec<Vec<Value>> = if batch_id > 0 {
@@ -876,7 +885,7 @@ pub fn review(db: &Connection, wid: i64, jid: i64) -> Option<(Vec<Value>, Value)
         .enumerate()
         .map(|(i, p)| {
             let is_structured = i >= ai_count;
-            let hits = dupes::find_existing(&existing, p);
+            let hits = existing.find(p, similar_min);
             let h = dupes::hint(&hits, mode == "update");
             let low = p.confidence == "low" || (p.body.trim().is_empty() && p.summary.trim().is_empty());
             json!({

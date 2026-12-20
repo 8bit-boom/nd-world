@@ -122,3 +122,13 @@ test('the heading split without AI is a start option with a level and an optiona
   assert.equal(other.heading_level, 0);
   assert.match(core.headingOptionsHtml('nd-di'), /id="nd-di-hlevel"[\s\S]*id="nd-di-aifill"/);
 });
+
+test('near names: the threshold is one of three, the choice shows its score and the transliteration level has words', () => {
+  assert.equal(core.startPayload([1], { similar_min: '0.9' }).options.similar_min, 0.9);
+  assert.equal(core.startPayload([1], { similar_min: '0.5' }).options.similar_min, 0.85);
+  assert.equal(core.startPayload([1], {}).options.similar_min, 0.85);
+  assert.match(core.similarOptionsHtml('nd-di'), /id="nd-di-similar"[\s\S]*0\.80[\s\S]*0\.85 \(default\)[\s\S]*0\.90/);
+  const labels = core.choices({ candidates: [{ id: 7, name: 'Halid', how: 'translit', score: 0.93 }, { id: 8, name: 'Harbor Master', how: 'similar', score: 0.8666 }] }).map((c) => c.label);
+  assert.match(labels[1], /same name, other transliteration/);
+  assert.match(labels[2], /similar name \(0\.87\)/);
+});

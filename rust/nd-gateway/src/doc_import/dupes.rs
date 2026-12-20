@@ -5,7 +5,7 @@ use super::proposal::{Proposal, Relation};
 use rusqlite::{params, Connection};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 /// A name as it is compared: accents and case folded, a leading article and punctuation dropped, spaces collapsed.
 pub fn norm_name(s: &str) -> String {
@@ -16,6 +16,37 @@ pub fn norm_name(s: &str) -> String {
         words.remove(0);
     }
     words.join(" ")
+}
+
+/// The spellings one name may be written in, folded to one key (docs/IMPORT_PLAN.md IM-19): "Khalid" and "Halid", "Tsar" and "Czar", "Yolka" and "Elka",
+/// "Wolf" and "Volf", "Mara" and "Marra" give the same key. Works on a normalised name (`norm_name` already turns Cyrillic into Latin, so й / х / ё / ц arrive
+/// as y / kh / yo / ts). Returns the keys to compare (today one); a key is never empty for a non-empty name.
+pub fn variant_keys(norm: &str) -> Vec<String> {
+    let mut s = norm.to_string();
+    for (from, to) in [("kh", "h"), ("ts", "c"), ("tz", "c"), ("cz", "c"), ("yo", "e"), ("iy", "i"), ("yi", "i"), ("y", "i"), ("w", "v")] {
+        s = s.replace(from, to);
+    }
+    let mut out = String::with_capacity(s.len());
+    let mut last = ' ';
+    for c in s.chars() {
+        if c == last && c != ' ' {
+            continue;
+        }
+        out.push(c);
+        last = c;
+    }
+    if out.trim().is_empty() {
+        return vec![];
+    }
+    vec![out]
+}
+
+/// All the translit keys of a proposal's or entity's names (already normalised).
+fn translit_keys(norms: &[String]) -> Vec<String> {
+    let mut out: Vec<String> = norms.iter().flat_map(|n| variant_keys(n)).collect();
+    out.sort();
+    out.dedup();
+    out
 }
 
 fn levenshtein(a: &[char], b: &[char]) -> usize {
@@ -41,10 +72,13 @@ pub fn similarity(a: &str, b: &str) -> f64 {
     if a == b {
         return 1.0;
     }
-    let (ta, tb): (HashSet<&str>, HashSet<&str>) = (a.split(' ').collect(), b.split(' ').collect());
-    let (small, big) = if ta.len() <= tb.len() { (&ta, &tb) } else { (&tb, &ta) };
-    if small.len() >= 2 && small.iter().all(|t| big.contains(t)) {
-        return 0.9;
+    // token containment needs two words on both sides: skip the sets for the (many) one-word names
+    if a.contains(' ') && b.contains(' ') {
+        let (ta, tb): (HashSet<&str>, HashSet<&str>) = (a.split(' ').collect(), b.split(' ').collect());
+        let (small, big) = if ta.len() <= tb.len() { (&ta, &tb) } else { (&tb, &ta) };
+        if small.len() >= 2 && small.iter().all(|t| big.contains(t)) {
+            return 0.9;
+        }
     }
     let (ca, cb): (Vec<char>, Vec<char>) = (a.chars().collect(), b.chars().collect());
     if ca.len().abs_diff(cb.len()) > 3 || ca.len().min(cb.len()) < 4 {
@@ -103,12 +137,19 @@ fn names_of(p: &Proposal) -> Vec<String> {
 /// otherwise the kinds must agree), bodies joined paragraph by paragraph, tags / aliases / relations / pages / sections united, the lowest confidence kept.
 pub fn merge(all: Vec<Proposal>) -> Vec<Proposal> {
     let mut out: Vec<Proposal> = Vec::new();
+    // the file an entry came from (empty when unknown)
+    let file_of = |p: &Proposal| p.source.as_ref().map(|s| s.path.clone()).unwrap_or_default();
     'next: for p in all {
         let mine = names_of(&p);
+        let mine_t = translit_keys(&mine);
         for q in out.iter_mut() {
             let same_kind = q.kind == p.kind || q.kind == "note" || p.kind == "note";
             let theirs = names_of(q);
-            if same_kind && mine.iter().any(|n| theirs.contains(n)) {
+            // another spelling of a name (Khalid / Halid) joins entries of different files only: inside one file the same name is written the same way
+            let (fp, fq) = (file_of(&p), file_of(q));
+            let other_file = !fp.is_empty() && !fq.is_empty() && fp != fq;
+            let translit = other_file && { let tq = translit_keys(&theirs); mine_t.iter().any(|k| tq.contains(k)) };
+            if same_kind && (mine.iter().any(|n| theirs.contains(n)) || translit) {
                 if q.kind == "note" && p.kind != "note" {
                     q.kind = p.kind.clone();
                     q.subtype = p.subtype.clone();
@@ -196,40 +237,131 @@ pub struct Hit {
     pub id: i64,
     pub name: String,
     pub kind: String,
-    /// "exact", "alias", "normalised" or "similar"
+    /// "exact", "alias", "normalised", "translit" or "similar"
     pub how: String,
     pub score: f64,
 }
 
-/// The existing entities this proposal may be the same as, best first (at most 3). `exact`: the same name apart from case; `alias`: one of its names is an
-/// alias of the entity or the entity's name is one of its aliases; `normalised`: the same once accents, articles and punctuation are gone; `similar`:
-/// a near name (token containment or a small edit distance, at least 0.85).
-pub fn find_existing(existing: &[Existing], p: &Proposal) -> Vec<Hit> {
-    let mine = names_of(p);
-    let own = norm_name(&p.name);
-    let mut hits: Vec<Hit> = Vec::new();
-    for e in existing {
-        let alias_norms: Vec<String> = e.aliases.iter().map(|a| norm_name(a)).collect();
-        let (how, score) = if e.name.trim().to_lowercase() == p.name.trim().to_lowercase() {
-            ("exact", 1.0)
-        } else if mine.iter().any(|n| alias_norms.contains(n)) || alias_norms.contains(&own) || p.aliases.iter().any(|a| e.name.trim().to_lowercase() == a.trim().to_lowercase()) {
-            ("alias", 0.98)
-        } else if mine.contains(&e.norm) {
-            ("normalised", 0.95)
-        } else {
-            let s = mine.iter().map(|n| similarity(n, &e.norm)).fold(0.0, f64::max);
-            if s >= 0.85 { ("similar", s) } else { continue }
-        };
-        // a character is not a location: only the same kind (or a note, which may be anything) counts for the weaker matches
-        let same_kind = e.kind == p.kind || e.kind == "note" || p.kind == "note";
-        if !same_kind && how != "exact" {
-            continue;
+/// The default threshold of the "similar" hint and the three the dialog offers.
+pub const SIMILAR_DEFAULT: f64 = 0.85;
+pub const SIMILAR_CHOICES: [f64; 3] = [0.80, 0.85, 0.90];
+/// What a "translit" match scores (between normalised 0.95 and the best similar).
+pub const TRANSLIT_SCORE: f64 = 0.93;
+
+/// The world's names, indexed once per review (docs/IMPORT_PLAN.md IM-19): the exact, alias, normalised and translit levels are hash lookups, so a world
+/// of thousands of entities costs a proposal a few lookups plus the cheap scan of the near-name hint.
+pub struct Index {
+    items: Vec<Existing>,
+    exact: HashMap<String, Vec<usize>>,
+    alias_norm: HashMap<String, Vec<usize>>,
+    norm: HashMap<String, Vec<usize>>,
+    translit: HashMap<String, Vec<usize>>,
+}
+
+fn lower(s: &str) -> String {
+    s.trim().to_lowercase()
+}
+
+impl Index {
+    pub fn new(items: Vec<Existing>) -> Index {
+        let mut ix = Index { items: Vec::new(), exact: HashMap::new(), alias_norm: HashMap::new(), norm: HashMap::new(), translit: HashMap::new() };
+        for (i, e) in items.iter().enumerate() {
+            ix.exact.entry(lower(&e.name)).or_default().push(i);
+            ix.norm.entry(e.norm.clone()).or_default().push(i);
+            let alias_norms: Vec<String> = e.aliases.iter().map(|a| norm_name(a)).collect();
+            for a in alias_norms.iter().filter(|a| !a.is_empty()) {
+                ix.alias_norm.entry(a.clone()).or_default().push(i);
+            }
+            let mut all = vec![e.norm.clone()];
+            all.extend(alias_norms);
+            for k in translit_keys(&all) {
+                ix.translit.entry(k).or_default().push(i);
+            }
         }
-        hits.push(Hit { id: e.id, name: e.name.clone(), kind: e.kind.clone(), how: how.into(), score });
+        ix.items = items;
+        ix
     }
-    hits.sort_by(|a, b| b.score.partial_cmp(&a.score).unwrap_or(std::cmp::Ordering::Equal).then(a.id.cmp(&b.id)));
-    hits.truncate(3);
-    hits
+
+    pub fn len(&self) -> usize {
+        self.items.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.items.is_empty()
+    }
+
+    /// The existing entities this proposal may be the same as, best first (at most 3). `exact`: the same name apart from case; `alias`: one of its names is
+    /// an alias of the entity or the entity's name is one of its aliases; `normalised`: the same once accents, articles and punctuation are gone; `translit`:
+    /// the same once other spellings of a transliteration are folded (Khalid / Halid); `similar`: a near name (token containment or a small edit distance,
+    /// at least `min_similar`). A character is not a location: only the same kind (or a note) counts for the weaker matches.
+    pub fn find(&self, p: &Proposal, min_similar: f64) -> Vec<Hit> {
+        let mine = names_of(p);
+        let own = norm_name(&p.name);
+        let mine_t = translit_keys(&mine);
+        let mut level: HashMap<usize, (&'static str, f64)> = HashMap::new();
+        let mut put = |i: usize, how: &'static str, score: f64| {
+            let e = level.entry(i).or_insert((how, score));
+            if score > e.1 {
+                *e = (how, score);
+            }
+        };
+        let get = |m: &HashMap<String, Vec<usize>>, k: &str| m.get(k).cloned().unwrap_or_default();
+        for i in get(&self.exact, &lower(&p.name)) {
+            put(i, "exact", 1.0);
+        }
+        for n in mine.iter().chain(std::iter::once(&own)) {
+            for i in get(&self.alias_norm, n) {
+                put(i, "alias", 0.98);
+            }
+        }
+        for a in &p.aliases {
+            for i in get(&self.exact, &lower(a)) {
+                put(i, "alias", 0.98);
+            }
+        }
+        for n in &mine {
+            for i in get(&self.norm, n) {
+                put(i, "normalised", 0.95);
+            }
+        }
+        for k in &mine_t {
+            for i in get(&self.translit, k) {
+                put(i, "translit", TRANSLIT_SCORE);
+            }
+        }
+        let mut hits: Vec<Hit> = Vec::new();
+        let same_kind = |e: &Existing| e.kind == p.kind || e.kind == "note" || p.kind == "note";
+        for (i, (how, score)) in &level {
+            let e = &self.items[*i];
+            if !same_kind(e) && *how != "exact" {
+                continue;
+            }
+            hits.push(Hit { id: e.id, name: e.name.clone(), kind: e.kind.clone(), how: (*how).into(), score: *score });
+        }
+        // the near-name hint: only entities no stronger level found, of a kind that fits
+        for (i, e) in self.items.iter().enumerate() {
+            if level.contains_key(&i) || !same_kind(e) {
+                continue;
+            }
+            let s = mine.iter().map(|n| similarity(n, &e.norm)).fold(0.0, f64::max);
+            if s >= min_similar {
+                hits.push(Hit { id: e.id, name: e.name.clone(), kind: e.kind.clone(), how: "similar".into(), score: s });
+            }
+        }
+        hits.sort_by(|a, b| b.score.partial_cmp(&a.score).unwrap_or(std::cmp::Ordering::Equal).then(a.id.cmp(&b.id)));
+        hits.truncate(3);
+        hits
+    }
+}
+
+/// The same as `Index::find` for one proposal against a plain list, at the default threshold (for callers with a single proposal).
+pub fn find_existing(existing: &[Existing], p: &Proposal) -> Vec<Hit> {
+    Index::new(existing.to_vec()).find(p, SIMILAR_DEFAULT)
+}
+
+/// The threshold the GM chose, held to the values the dialog offers (anything else is the default).
+pub fn similar_threshold(v: f64) -> f64 {
+    SIMILAR_CHOICES.iter().copied().find(|c| (c - v).abs() < 0.001).unwrap_or(SIMILAR_DEFAULT)
 }
 
 /// The hit as the review list shows it, with what the default decision should be: a sure match (exact / alias / normalised) merges when the GM chose
@@ -313,5 +445,84 @@ mod tests {
         assert_eq!(hint(&find_existing(&ex, &p("Captain Mira", "character", "")), true)["decision"], "merge");
         assert_eq!(hint(&find_existing(&ex, &p("Captain Mira", "character", "")), false)["decision"], "create");
         assert_eq!(hint(&near, true)["decision"], "create", "a near name is only a hint");
+    }
+
+    fn world(names: &[(&str, &str, &[&str])]) -> Vec<Existing> {
+        names.iter().enumerate().map(|(i, (n, k, al))| Existing { id: i as i64 + 1, name: n.to_string(), kind: k.to_string(), norm: norm_name(n), aliases: al.iter().map(|a| a.to_string()).collect() }).collect()
+    }
+
+    #[test]
+    fn khalid_and_halid_match_as_translit() {
+        assert_eq!(variant_keys(&norm_name("Khalid")), variant_keys(&norm_name("Halid")));
+        assert_eq!(variant_keys(&norm_name("Халид")), variant_keys(&norm_name("Halid")), "Cyrillic is folded first");
+        assert_ne!(variant_keys("khalid"), variant_keys("kamil"));
+        let ex = world(&[("Halid", "character", &[]), ("Pier 9", "location", &[])]);
+        let h = find_existing(&ex, &p("Khalid", "character", ""));
+        assert_eq!((h[0].id, h[0].how.as_str()), (1, "translit"), "{h:?}");
+        assert!(h[0].score > 0.9 && h[0].score < 0.95);
+        // a place is not a person
+        assert!(find_existing(&ex, &p("Khalid", "location", "")).is_empty());
+        // the default decision never merges on a transliteration alone: it is a hint
+        assert_eq!(hint(&h, true)["decision"], "create");
+    }
+
+    #[test]
+    fn tsar_and_czar_match() {
+        assert_eq!(variant_keys("tsar"), variant_keys("czar"));
+        assert_eq!(variant_keys("wolf"), variant_keys("volf"));
+        assert_eq!(variant_keys("mara"), variant_keys("marra"));
+        assert_eq!(variant_keys("yolka"), variant_keys("elka"));
+        let ex = world(&[("Czar Boris", "character", &[])]);
+        assert_eq!(find_existing(&ex, &p("Tsar Boris", "character", ""))[0].how, "translit");
+        assert!(variant_keys("   ").is_empty());
+    }
+
+    #[test]
+    fn alias_index_finds_aliases_fast() {
+        let mut names: Vec<(String, String, Vec<String>)> = (0..5_000).map(|i| (format!("Person Number{i} Unique{}", i * 7), "character".to_string(), vec![])).collect();
+        names[4_321].2 = vec!["Old Cap".to_string()];
+        let ex: Vec<Existing> = names.iter().enumerate().map(|(i, (n, k, a))| Existing { id: i as i64 + 1, name: n.clone(), kind: k.clone(), norm: norm_name(n), aliases: a.clone() }).collect();
+        let ix = Index::new(ex);
+        assert_eq!(ix.len(), 5_000);
+        let started = std::time::Instant::now();
+        let mut by_alias = p("Old Cap", "character", "");
+        by_alias.aliases = vec![];
+        let h = ix.find(&by_alias, SIMILAR_DEFAULT);
+        assert_eq!((h[0].id, h[0].how.as_str()), (4_322, "alias"));
+        let h = ix.find(&p("person number77 unique539", "character", ""), SIMILAR_DEFAULT);
+        assert_eq!((h[0].id, h[0].how.as_str()), (78, "exact"));
+        assert!(ix.find(&p("Nobody At All", "character", ""), SIMILAR_DEFAULT).is_empty());
+        if !cfg!(debug_assertions) {
+            assert!(started.elapsed() < std::time::Duration::from_millis(50), "{:?}", started.elapsed());
+        }
+    }
+
+    #[test]
+    fn similar_is_never_merged_automatically() {
+        // across files: another spelling merges, a near name does not
+        let mut a = p("Khalid", "character", "From the first file.");
+        a.source = Some(super::super::proposal::Source { item_idx: -1, path: "a.md".into(), line: 0 });
+        let mut b = p("Halid", "character", "From the second file.");
+        b.source = Some(super::super::proposal::Source { item_idx: -1, path: "b.md".into(), line: 0 });
+        let mut c = p("Harbor Masters", "character", "Near.");
+        c.source = b.source.clone();
+        let mut d = p("Harbour Master", "character", "Near too.");
+        d.source = a.source.clone();
+        let m = merge(vec![a.clone(), b.clone(), c, d]);
+        assert_eq!(m.len(), 3, "{:?}", m.iter().map(|x| &x.name).collect::<Vec<_>>());
+        assert!(m[0].body.contains("first") && m[0].body.contains("second"));
+        // inside one file the other spelling stays a separate entry
+        let mut b_same = b.clone();
+        b_same.source = a.source.clone();
+        assert_eq!(merge(vec![a, b_same]).len(), 2);
+        // against the world: a near name is a hint with its score, below the threshold it is nothing
+        let ex = world(&[("Harbour Master", "character", &[])]);
+        let near = p("Harbor Master", "character", "");
+        let h = Index::new(ex.clone()).find(&near, 0.80);
+        assert_eq!((h[0].how.as_str(), h[0].score > 0.85), ("similar", true), "{h:?}");
+        assert!(Index::new(ex.clone()).find(&near, 0.99).is_empty());
+        assert_eq!(hint(&h, true)["decision"], "create");
+        assert_eq!(similar_threshold(0.9), 0.9);
+        assert_eq!(similar_threshold(0.5), SIMILAR_DEFAULT);
     }
 }

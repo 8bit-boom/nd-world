@@ -212,3 +212,8 @@ test('the archive dialog sends the heading split option too', () => {
   assert.equal(o.heading_level, 2);
   assert.equal(core.startOptions({ split: 'ai', ai_fill: true }).ai_fill, false);
 });
+
+test('the archive dialog sends the near-name threshold', () => {
+  assert.equal(core.startOptions({ similar_min: '0.8' }).similar_min, 0.8);
+  assert.equal(core.startOptions({ similar_min: 'x' }).similar_min, 0.85);
+});

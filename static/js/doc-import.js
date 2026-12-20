@@ -57,6 +57,7 @@
       '<div class="nd-stats-grid">' +
       '<label>How to split <select id="nd-di-split"><option value="ai">The AI decides</option><option value="heading">One entity per heading</option><option value="heading_noai">One entity per heading, no AI</option><option value="list">One per list item or table row</option></select></label>' +
       core.headingOptionsHtml("nd-di") +
+      core.similarOptionsHtml("nd-di") +
       '<label>Kind when unclear <select id="nd-di-default">' + kindOpts + "</select></label>" +
       '<label>Tags to add <input id="nd-di-tags" placeholder="harbor, session 4" maxlength="200"></label>' +
       '<label>Folder <input id="nd-di-folder" list="nd-di-folders" placeholder="Imports/Harbor" maxlength="200"><datalist id="nd-di-folders">' + folders + "</datalist></label>" +
@@ -123,7 +124,7 @@
     return {
       kinds: Array.prototype.map.call(document.querySelectorAll(".nd-di-kindbox:checked"), function (c) { return c.value; }),
       split: v("nd-di-split"), default_kind: v("nd-di-default"), tags: v("nd-di-tags"), folder: v("nd-di-folder"), visibility: v("nd-di-vis"), language: v("nd-di-lang"),
-      instruction: v("nd-di-instr"), mode: v("nd-di-mode"), model: v("nd-di-model"), ai_fill: !!($("nd-di-aifill") && $("nd-di-aifill").checked), heading_level: v("nd-di-hlevel"), keep_file: $("nd-di-keep") && $("nd-di-keep").checked,
+      instruction: v("nd-di-instr"), mode: v("nd-di-mode"), model: v("nd-di-model"), ai_fill: !!($("nd-di-aifill") && $("nd-di-aifill").checked), heading_level: v("nd-di-hlevel"), similar_min: v("nd-di-similar"), keep_file: $("nd-di-keep") && $("nd-di-keep").checked,
     };
   }
 
