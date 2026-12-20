@@ -8,6 +8,7 @@
 
 pub mod book;
 pub mod bundle;
+pub mod job;
 pub mod plan;
 pub mod tables;
 pub mod vault;
@@ -37,6 +38,8 @@ enum Route {
     Create,
     Get(i64),
     Download(i64),
+    Cancel(i64),
+    Recent,
 }
 
 fn num(s: &str) -> Option<i64> {
@@ -49,6 +52,8 @@ fn parse(method: &Method, path: &str) -> Option<Route> {
         ("GET", ["api", "archive-export", "options"]) => Some(Route::Options),
         ("POST", ["api", "archive-export", "estimate"]) => Some(Route::Estimate),
         ("POST", ["api", "archive-export"]) => Some(Route::Create),
+        ("GET", ["api", "archive-export", "recent"]) => Some(Route::Recent),
+        ("POST", ["api", "archive-export", id, "cancel"]) => Some(Route::Cancel(num(id)?)),
         ("GET", ["api", "archive-export", id]) => Some(Route::Get(num(id)?)),
         ("GET", ["api", "archive-export", id, "download"]) => Some(Route::Download(num(id)?)),
         _ => None,
@@ -149,12 +154,14 @@ struct Request2 {
     layout: Layout,
     selection: Selection,
     include: Include,
+    /// the GM asked for the export to be made in the background
+    background: bool,
 }
 
 fn read_request(input: &Value) -> Result<Request2, String> {
     let audience = Audience::parse(input["audience"].as_str().unwrap_or("")).ok_or("The audience is \"gm\" or \"players\"")?;
     let layout = Layout::parse(input["layout"].as_str().unwrap_or("")).ok_or("The layout is \"vault\", \"bundle\", \"tables\", \"book_pdf\" or \"book_docx\"")?;
-    Ok(Request2 { audience, layout, selection: Selection::from_json(&input["selection"]), include: Include::from_json(&input["include"]) })
+    Ok(Request2 { audience, layout, selection: Selection::from_json(&input["selection"]), include: Include::from_json(&input["include"]), background: input["background"].as_bool().unwrap_or(false) })
 }
 
 fn uploads_of(cfg: &Config) -> std::path::PathBuf {
@@ -239,13 +246,24 @@ fn blocking(cfg: &Config, route: Route, wid: i64, user_id: i64, body: &[u8]) -> 
     match route {
         Route::Options => body_of(StatusCode::OK, &options(&db, wid)),
         Route::Estimate => match read_request(&input).and_then(|r| plan::build(&db, &uploads_of(cfg), wid, r.audience, &r.selection, &r.include).map(|p| (r, p))) {
-            Ok((r, p)) => match if r.layout.is_book() { book::check(&p) } else { Ok(()) } {
-                Ok(()) => body_of(StatusCode::OK, &json!({"ok": true, "estimate": estimate_of(&p, r.layout)})),
+            Ok((r, p)) => match if r.layout.is_book() { book::check(&p, job::needs_job(&p, r.background)) } else { Ok(()) } {
+                Ok(()) => body_of(StatusCode::OK, &json!({"ok": true, "estimate": estimate_of(&p, r.layout), "job": job::needs_job(&p, r.background)})),
                 Err(m) => detail(StatusCode::BAD_REQUEST, &m),
             },
             Err(m) => detail(StatusCode::BAD_REQUEST, &m),
         },
-        Route::Create => create(cfg, &db, wid, user_id, &input),
+        Route::Create => {
+            job::purge(cfg, &db);
+            create(cfg, &db, wid, user_id, &input)
+        }
+        Route::Recent => {
+            job::purge(cfg, &db);
+            body_of(StatusCode::OK, &job::recent(&db, wid, user_id))
+        }
+        Route::Cancel(id) => match job::cancel(cfg, &db, wid, id) {
+            Ok(()) => body_of(StatusCode::OK, &json!({"ok": true})),
+            Err(m) => detail(StatusCode::CONFLICT, &m),
+        },
         Route::Get(id) => match row_json(&db, wid, id) {
             Some(v) => body_of(StatusCode::OK, &v),
             None => detail(StatusCode::NOT_FOUND, "No such export in this world"),
@@ -281,14 +299,33 @@ fn create(cfg: &Config, db: &Connection, wid: i64, user_id: i64, input: &Value) 
     if p.ents.is_empty() {
         return detail(StatusCode::BAD_REQUEST, "Nothing to export: the selection holds no entity");
     }
+    let as_job = job::needs_job(&p, r.background);
     if r.layout.is_book() {
-        if let Err(m) = book::check(&p) {
+        if let Err(m) = book::check(&p, as_job) {
             return detail(StatusCode::BAD_REQUEST, &m);
         }
     }
     let t = now();
     let name = file_name(&p.world_slug, r.layout, t);
     let counts = counts_json(&p);
+    if as_job {
+        let ok = db.execute(
+            "INSERT INTO archive_exports (world_id, created_by, status, audience, layout, selection_json, include_json, counts_json, file_name, created_at, expires_at) VALUES (?1,?2,'running',?3,?4,?5,?6,?7,?8,?9,?10)",
+            params![wid, user_id, r.audience.word(), r.layout.word(), r.selection.to_json().to_string(), r.include.to_json().to_string(), counts.to_string(), name, t, t + job::KEEP_SECONDS],
+        );
+        if ok.is_err() {
+            return detail(StatusCode::INTERNAL_SERVER_ERROR, "Could not record the export");
+        }
+        let id = db.last_insert_rowid();
+        eprintln!("nd-gateway: export {id} by user {user_id} world {wid} audience={} layout={} entities={} at={} (as a job)", r.audience.word(), r.layout.word(), p.ents.len(), iso(t));
+        let estimate = estimate_of(&p, r.layout);
+        let _ = db.execute("UPDATE archive_exports SET tmp_path=?1 WHERE id=?2", params![job::path_for(cfg, id, r.layout).to_string_lossy().to_string(), id]);
+        if let Err(m) = job::spawn(cfg, id, p, r.layout, r.selection.clone()) {
+            let _ = db.execute("DELETE FROM archive_exports WHERE id=?1", params![id]);
+            return detail(StatusCode::INSUFFICIENT_STORAGE, &m);
+        }
+        return body_of(StatusCode::OK, &json!({"ok": true, "id": id, "job": true, "status_url": format!("/api/archive-export/{id}"), "download_url": format!("/api/archive-export/{id}/download"), "file_name": name, "estimate": estimate}));
+    }
     let ok = db.execute(
         "INSERT INTO archive_exports (world_id, created_by, status, audience, layout, selection_json, include_json, counts_json, file_name, created_at, expires_at) VALUES (?1,?2,'prepared',?3,?4,?5,?6,?7,?8,?9,?10)",
         params![wid, user_id, r.audience.word(), r.layout.word(), r.selection.to_json().to_string(), r.include.to_json().to_string(), counts.to_string(), name, t, t + PREPARED_SECONDS],
@@ -302,6 +339,30 @@ fn create(cfg: &Config, db: &Connection, wid: i64, user_id: i64, input: &Value) 
     body_of(StatusCode::OK, &json!({"ok": true, "id": id, "stream": true, "download_url": format!("/api/archive-export/{id}/download"), "file_name": name, "estimate": estimate_of(&p, r.layout)}))
 }
 
+/// The finished file of a job: as often as wanted until it expires, then 410.
+fn serve_job_file(cfg: &Config, db: &Connection, id: i64, layout: &str, file_name: &str, expires: i64) -> Response<Body> {
+    let Some(layout) = Layout::parse(layout) else { return detail(StatusCode::INTERNAL_SERVER_ERROR, "The export record is damaged") };
+    if expires < now() {
+        job::purge(cfg, db);
+        return detail(StatusCode::GONE, "This export has expired and its file was deleted. Prepare it again.");
+    }
+    let Some(path) = job::finished_file(cfg, id, layout) else {
+        return detail(StatusCode::GONE, "The file of this export is gone. Prepare it again.");
+    };
+    let Ok(f) = std::fs::File::open(&path) else { return detail(StatusCode::GONE, "The file of this export is gone. Prepare it again.") };
+    let len = f.metadata().map(|m| m.len()).unwrap_or(0);
+    let stream = tokio_util::io::ReaderStream::with_capacity(tokio::fs::File::from_std(f), 256 * 1024);
+    Response::builder()
+        .status(StatusCode::OK)
+        .header("content-type", layout.mime())
+        .header("content-length", len)
+        .header("content-disposition", format!("attachment; filename=\"{file_name}\""))
+        .header("cache-control", "private, no-store")
+        .header("x-nd-served-by", "gateway")
+        .body(Body::from_stream(stream))
+        .unwrap_or_else(|_| detail(StatusCode::INTERNAL_SERVER_ERROR, "Could not start the download"))
+}
+
 fn download(cfg: &Config, db: &Connection, wid: i64, user_id: i64, id: i64) -> Response<Body> {
     let row: Option<(String, String, String, String, String, String, i64)> = db
         .query_row("SELECT status, audience, layout, selection_json, include_json, file_name, expires_at FROM archive_exports WHERE id=?1 AND world_id=?2", params![id, wid], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?, r.get(6)?)))
@@ -309,6 +370,15 @@ fn download(cfg: &Config, db: &Connection, wid: i64, user_id: i64, id: i64) -> R
         .ok()
         .flatten();
     let Some((status, audience, layout, sel, inc, file_name, expires)) = row else { return detail(StatusCode::NOT_FOUND, "No such export in this world") };
+    if status == "running" {
+        return detail(StatusCode::CONFLICT, "This export is still being made. Try again when it is done.");
+    }
+    if status == "expired" {
+        return detail(StatusCode::GONE, "This export has expired and its file was deleted. Prepare it again.");
+    }
+    if status == "done" {
+        return serve_job_file(cfg, db, id, &layout, &file_name, expires);
+    }
     if status != "prepared" {
         return detail(StatusCode::GONE, "This download link was used already. Prepare the export again.");
     }

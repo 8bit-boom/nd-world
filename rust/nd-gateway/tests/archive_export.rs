@@ -919,18 +919,127 @@ async fn a_docx_book_has_headings() {
 }
 
 #[tokio::test]
-async fn a_book_over_the_size_ceiling_is_refused_with_advice() {
-    use nd_gateway::archive_export::{book, plan};
+async fn a_book_over_two_thousand_entities_runs_as_a_job() {
     let t = common::start("ex07-big.db").await;
     let c = db(&t);
-    for i in 0..(book::BOOK_MAX_ENTITIES as i64 + 1) {
+    for i in 0..(nd_gateway::archive_export::book::BOOK_MAX_ENTITIES as i64 + 1) {
         c.execute("INSERT INTO entities (world_id, kind, name, visible_to_players, created_at, updated_at) VALUES (1, 'note', ?1, 1, '2026-12-01 10:00:00', '2026-12-01 10:00:00')", [format!("N{i}")]).unwrap();
     }
+    // too many for a book made while the request waits: it is made in the background instead of being refused (EX-08)
     let (st, v) = call(&t, "POST", "/api/archive-export", Some(json!({"layout": "book_pdf"}))).await;
-    assert_eq!(st, 400, "{v}");
-    assert!(v.to_string().contains("choose fewer") || v.to_string().contains("Choose fewer"), "{v}");
-    let _ = plan::Layout::BookPdf;
-    // the same selection is fine as a vault
-    let (st, _) = call(&t, "POST", "/api/archive-export/estimate", Some(json!({"layout": "vault"}))).await;
-    assert_eq!(st, 200);
+    assert_eq!((st, &v["job"]), (200, &json!(true)), "{v}");
+}
+
+// ---- EX-08: large exports as a job ----
+
+async fn wait_export(t: &common::TestApp, id: i64, want: &str) -> Value {
+    for _ in 0..200 {
+        let (_, v) = call(t, "GET", &format!("/api/archive-export/{id}"), None).await;
+        if v["export"]["status"] == want {
+            return v;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    }
+    panic!("export {id} never reached {want}");
+}
+
+fn tmp_dir(t: &common::TestApp) -> std::path::PathBuf {
+    t.dir.path().join("export_tmp")
+}
+
+#[tokio::test]
+async fn a_big_export_runs_as_a_job_and_is_downloadable() {
+    let t = common::start("ex08-job.db").await;
+    seed_selection(&db(&t));
+    // the "background" choice stands in for the 2,000-entity / 200 MB thresholds (the same code path)
+    let (st, made) = call(&t, "POST", "/api/archive-export", Some(json!({"layout": "vault", "background": true}))).await;
+    assert_eq!(st, 200, "{made}");
+    assert_eq!(made["job"], true, "{made}");
+    let id = made["id"].as_i64().unwrap();
+    let done = wait_export(&t, id, "done").await;
+    assert!(done["export"]["size"].as_i64().unwrap() > 0);
+    // not once: as often as wanted while it is kept
+    for _ in 0..2 {
+        let (st, bytes) = get_bytes(&t, &format!("/api/archive-export/{id}/download"), &t.gm).await;
+        assert_eq!(st, 200);
+        assert!(unzip(&bytes).contains_key("manifest.json"));
+    }
+    let (_, list) = call(&t, "GET", "/api/archive-export/recent", None).await;
+    let row = &list["exports"][0];
+    assert_eq!((row["id"].as_i64(), row["status"].as_str()), (Some(id), Some("done")), "{list}");
+    assert!(row["download_url"].as_str().unwrap().ends_with("/download"));
+    let kept = done["export"]["expires_at"].as_i64().unwrap() - done["export"]["finished_at"].as_i64().unwrap();
+    assert_eq!(kept, 24 * 3600, "kept 24 hours");
+    // a player gets nothing of it
+    let (st, _) = get_bytes(&t, &format!("/api/archive-export/{id}/download"), "").await;
+    assert_eq!(st, 401);
+    // a book as a job: a bare PDF
+    seed_book(&db(&t));
+    let (_, made) = call(&t, "POST", "/api/archive-export", Some(json!({"layout": "book_pdf", "background": true}))).await;
+    let id = made["id"].as_i64().unwrap();
+    wait_export(&t, id, "done").await;
+    let (_, bytes) = get_bytes(&t, &format!("/api/archive-export/{id}/download"), &t.gm).await;
+    assert!(bytes.starts_with(b"%PDF"));
+}
+
+#[tokio::test]
+async fn cancel_deletes_the_partial_file() {
+    let t = common::start("ex08-cancel.db").await;
+    seed_selection(&db(&t));
+    let (_, made) = call(&t, "POST", "/api/archive-export", Some(json!({"layout": "vault", "background": true}))).await;
+    wait_export(&t, made["id"].as_i64().unwrap(), "done").await;
+    // a job that is mid-flight in an earlier process (no thread owns it here): its row and partial file
+    let c = db(&t);
+    c.execute("INSERT INTO archive_exports (id, world_id, created_by, status, layout, file_name, created_at) VALUES (900, 1, 1, 'running', 'vault', 'x.zip', 1)", []).unwrap();
+    std::fs::create_dir_all(tmp_dir(&t)).unwrap();
+    std::fs::write(tmp_dir(&t).join("900.zip"), b"partial").unwrap();
+    let (st, v) = call(&t, "POST", "/api/archive-export/900/cancel", Some(json!({}))).await;
+    assert_eq!(st, 200, "{v}");
+    assert!(!tmp_dir(&t).join("900.zip").exists());
+    let (_, v) = call(&t, "GET", "/api/archive-export/900", None).await;
+    assert_eq!(v["export"]["status"], "cancelled");
+    // a finished export cannot be cancelled
+    let (st, _) = call(&t, "POST", &format!("/api/archive-export/{}/cancel", made["id"]), Some(json!({}))).await;
+    assert_eq!(st, 409);
+}
+
+#[tokio::test]
+async fn an_expired_export_is_gone_and_410() {
+    let t = common::start("ex08-expired.db").await;
+    seed_selection(&db(&t));
+    let (_, made) = call(&t, "POST", "/api/archive-export", Some(json!({"layout": "tables", "background": true}))).await;
+    let id = made["id"].as_i64().unwrap();
+    wait_export(&t, id, "done").await;
+    assert!(tmp_dir(&t).join(format!("{id}.zip")).exists());
+    db(&t).execute("UPDATE archive_exports SET expires_at = 5 WHERE id = ?1", [id]).unwrap();
+    let (st, _) = get_bytes(&t, &format!("/api/archive-export/{id}/download"), &t.gm).await;
+    assert_eq!(st, 410);
+    assert!(!tmp_dir(&t).join(format!("{id}.zip")).exists(), "the file is deleted");
+    let (st, _) = get_bytes(&t, &format!("/api/archive-export/{id}/download"), &t.gm).await;
+    assert_eq!(st, 410, "still gone after the purge marked it");
+    let (_, list) = call(&t, "GET", "/api/archive-export/recent", None).await;
+    assert_eq!(list["exports"][0]["status"], "expired");
+    assert!(list["exports"][0]["download_url"].is_null());
+}
+
+#[tokio::test]
+async fn the_restart_sweep_cleans_up() {
+    let t = common::start("ex08-sweep.db").await;
+    let c = db(&t);
+    nd_gateway::archive_export::ensure_tables(&c);
+    c.execute("INSERT INTO archive_exports (id, world_id, created_by, status, layout, file_name, created_at) VALUES (910, 1, 1, 'running', 'vault', 'x.zip', 1)", []).unwrap();
+    c.execute("INSERT INTO archive_exports (id, world_id, created_by, status, layout, file_name, created_at, expires_at) VALUES (911, 1, 1, 'done', 'vault', 'y.zip', 1, 5)", []).unwrap();
+    c.execute("INSERT INTO archive_exports (id, world_id, created_by, status, layout, file_name, created_at, expires_at) VALUES (912, 1, 1, 'done', 'vault', 'z.zip', 1, 99999999999)", []).unwrap();
+    let d = tmp_dir(&t);
+    std::fs::create_dir_all(&d).unwrap();
+    for f in ["910.zip", "911.zip", "912.zip", "999.zip", "junk.txt"] {
+        std::fs::write(d.join(f), b"data").unwrap();
+    }
+    nd_gateway::archive_export::job::sweep(&t.cfg, &c);
+    let status = |id: i64| -> (String, String) { c.query_row("SELECT status, error FROM archive_exports WHERE id=?1", [id], |r| Ok((r.get(0)?, r.get(1)?))).unwrap() };
+    assert_eq!(status(910), ("error".to_string(), "interrupted by a restart".to_string()));
+    assert_eq!(status(911).0, "expired");
+    assert_eq!(status(912).0, "done");
+    assert!(!d.join("910.zip").exists() && !d.join("911.zip").exists() && !d.join("999.zip").exists() && !d.join("junk.txt").exists());
+    assert!(d.join("912.zip").exists(), "a finished export that is still kept stays");
 }

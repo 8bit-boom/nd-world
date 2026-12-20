@@ -3259,3 +3259,10 @@ body.home-night-on .home-edit-link { display: none; }
 .nd-di-rep-failed{color:var(--danger,#c0392b)}
 .nd-di-rep-skipped,.nd-di-rep-undone{color:var(--text-dim)}
 .nd-di-fundo{margin-left:.4rem;font-size:.75rem}
+
+/* Export card: the background option and the recent exports (EX-08) */
+.ax-bg { display: block; margin: .5rem 0; }
+.ax-recent h3 { margin: 1rem 0 .4rem; font-size: 1rem; }
+.ax-recent ul { list-style: none; margin: 0; padding: 0; }
+.ax-recent li { padding: .35rem 0; border-top: 1px solid var(--border, rgba(128, 128, 128, .3)); overflow-wrap: anywhere; }
+.ax-recent li a, .ax-recent li button { margin-left: .5rem; }

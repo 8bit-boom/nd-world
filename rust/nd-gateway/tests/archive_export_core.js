@@ -34,3 +34,21 @@ test('estimateText says counts and size', () => {
   assert.equal(core.estimateText({ counts: { entities: 1 }, estimate_bytes: 500 }), '1 entity, about 500 B');
   assert.equal(core.estimateText({ counts: { entities: 12, pictures: 3, left_out: 2 }, estimate_bytes: 1258291 }), '12 entities, 3 pictures, about 1.2 MB (2 left out of this copy)');
 });
+
+test('the background choice is sent only when it is on', () => {
+  assert.equal(core.selectionPayload({ include: INC }).background, undefined);
+  assert.equal(core.selectionPayload({ include: INC, background: true }).background, true);
+});
+
+test('a job row says its state in one line', () => {
+  const base = { file_name: 'w-vault.zip', layout: 'vault', audience: 'gm' };
+  assert.equal(core.percent({ done: 50, total: 200 }), 25);
+  assert.equal(core.percent({ done: 500, total: 200 }), 99, 'never 100 until it is done');
+  assert.equal(core.percent({}), 0);
+  assert.match(core.jobText({ ...base, status: 'running', done: 1, total: 4 }), /being made, 25%/);
+  assert.match(core.jobText({ ...base, status: 'done', size: 2097152 }), /ready \(2\.0 MB\), kept for 24 hours/);
+  assert.match(core.jobText({ ...base, status: 'cancelled' }), /cancelled/);
+  assert.match(core.jobText({ ...base, status: 'expired' }), /file was deleted/);
+  assert.match(core.jobText({ ...base, status: 'error', error: 'interrupted by a restart' }), /failed: interrupted by a restart/);
+  assert.match(core.jobText({ ...base, layout: 'book_pdf', audience: 'players', status: 'done', size: 1 }), /Book \(PDF\), Player copy/);
+});

@@ -22,7 +22,9 @@
     if (what === "ids") { sel.ids = Array.isArray(f.ids) ? f.ids.slice() : ids(f.ids); }
     var include = {};
     INCLUDE_KEYS.forEach(function (k) { include[k] = !!(f.include && f.include[k]); });
-    return { audience: f.audience === "players" ? "players" : "gm", layout: f.layout || "vault", selection: sel, include: include };
+    var out = { audience: f.audience === "players" ? "players" : "gm", layout: f.layout || "vault", selection: sel, include: include };
+    if (f.background) { out.background = true; }
+    return out;
   }
 
   function warningFor(audience) { return audience === "players" ? "" : GM_COPY_WARNING; }
@@ -47,7 +49,28 @@
     return s;
   }
 
-  var api = { GM_COPY_WARNING: GM_COPY_WARNING, selectionPayload: selectionPayload, warningFor: warningFor, estimateText: estimateText, sizeText: sizeText, idsOf: ids };
+  // progress of a running job, 0-99 (100 only when it is done)
+  function percent(row) {
+    var total = Number(row && row.total) || 0, done = Number(row && row.done) || 0;
+    if (!total) { return 0; }
+    return Math.max(0, Math.min(99, Math.floor(done * 100 / total)));
+  }
+
+  // One line for the "Recent exports" list.
+  function jobText(row) {
+    var r = row || {};
+    var layout = { vault: "Vault", bundle: "Bundle", tables: "Tables", book_pdf: "Book (PDF)", book_docx: "Book (Word)" }[r.layout] || r.layout || "";
+    var who = r.audience === "players" ? "Player copy" : "GM copy";
+    var head = (r.file_name || "export") + " \u2014 " + layout + ", " + who;
+    if (r.status === "running") { return head + " \u2014 being made, " + percent(r) + "%"; }
+    if (r.status === "done") { return head + " \u2014 ready (" + sizeText(r.size) + "), kept for 24 hours"; }
+    if (r.status === "cancelled") { return head + " \u2014 cancelled"; }
+    if (r.status === "expired") { return head + " \u2014 expired, the file was deleted"; }
+    if (r.status === "error") { return head + " \u2014 failed: " + (r.error || "unknown error"); }
+    return head;
+  }
+
+  var api = { percent: percent, jobText: jobText, GM_COPY_WARNING: GM_COPY_WARNING, selectionPayload: selectionPayload, warningFor: warningFor, estimateText: estimateText, sizeText: sizeText, idsOf: ids };
   if (typeof module !== "undefined" && module.exports) { module.exports = api; }
   root.ndArchiveExportCore = api;
 })(typeof window !== "undefined" ? window : globalThis);

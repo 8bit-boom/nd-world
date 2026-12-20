@@ -130,9 +130,11 @@
       <label><input type="checkbox" name="inc_summary"/> Campaign Summary</label>
       <label><input type="checkbox" name="inc_transcripts"/> Transcripts</label>
     </fieldset>
+    <label class="ax-bg"><input type="checkbox" name="background"/> Make it in the background (big exports always are)</label>
     <div id="ax-warning" class="ax-warning" role="alert"></div>
     <div id="ax-estimate" class="ax-estimate" role="status" aria-live="polite"></div>
     <button type="button" id="ax-download" class="btn-primary" disabled>⬇ Download archive</button>
+    <div class="ax-recent" style="display:none"><h3>Recent exports</h3><ul id="ax-recent"></ul></div>
   </div>
 
   <div class="export-option">

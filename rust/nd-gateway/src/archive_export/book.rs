@@ -5,12 +5,20 @@ use super::plan::{Audience, Ent, Layout, Plan};
 use crate::world_workbench::{docs, pdfdoc};
 use std::collections::BTreeMap;
 
-/// Until a big export runs as a job (EX-08) a book is made while the request waits, so it has a ceiling.
+/// A book is made while the request waits unless it is big enough to run as a job (EX-08), so that has a ceiling; a job has a larger one.
 pub const BOOK_MAX_ENTITIES: usize = 2_000;
 pub const BOOK_MAX_TEXT_BYTES: usize = 20 * 1024 * 1024;
 
 /// Is this selection small enough for a book? Err is the plain message for the GM.
-pub fn check(plan: &Plan) -> Result<(), String> {
+pub fn check(plan: &Plan, as_job: bool) -> Result<(), String> {
+    if as_job {
+        // a job lifts the request-time ceiling; what stays is the memory of the writer
+        let bytes: usize = plan.ents.iter().map(|e| e.name.len() + e.summary.len() + e.body.len() + e.notes.iter().map(|n| n.content.len()).sum::<usize>()).sum();
+        if bytes > super::job::BOOK_JOB_MAX_TEXT_BYTES {
+            return Err("The text of this selection is larger than 100 MB, too big for one book. Choose fewer entities (a kind or a folder).".into());
+        }
+        return Ok(());
+    }
     if plan.ents.len() > BOOK_MAX_ENTITIES {
         return Err(format!("A book holds at most {BOOK_MAX_ENTITIES} entities and this selection has {}. Choose fewer entities (a kind or a folder).", plan.ents.len()));
     }

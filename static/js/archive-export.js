@@ -15,7 +15,7 @@
   function form() {
     return {
       what: state.value, kind: $("kind").value, folder: $("folder").value, tag: $("tag").value, campaign_id: $("campaign_id").value, ids: $("ids").value,
-      layout: checked("layout"), audience: checked("audience"),
+      layout: checked("layout"), audience: checked("audience"), background: $("background").checked,
       include: { pictures: $("inc_pictures").checked, notes: $("inc_notes").checked, clips: $("inc_clips").checked, summary: $("inc_summary").checked, transcripts: $("inc_transcripts").checked },
     };
   }
@@ -51,11 +51,43 @@
     btn.disabled = true;
     try {
       var j = await post("/api/archive-export", core.selectionPayload(form()));
-      window.location.href = j.download_url;
-      est.textContent = "Download started: " + j.file_name;
+      if (j.job) {
+        est.textContent = "Making " + j.file_name + " in the background. It appears in the list below when it is ready.";
+        recent();
+      } else {
+        window.location.href = j.download_url;
+        est.textContent = "Download started: " + j.file_name;
+      }
     } catch (e) { est.textContent = e.message; }
     setTimeout(function () { btn.disabled = false; }, 1500);
   });
+  var listEl = document.getElementById("ax-recent");
+  var pollTimer = null;
+  async function recent() {
+    clearTimeout(pollTimer);
+    try {
+      var r = await fetch("/api/archive-export/recent");
+      var o = await r.json();
+      var rows = (o && o.exports) || [];
+      listEl.textContent = "";
+      var running = false;
+      rows.forEach(function (row) {
+        var li = document.createElement("li");
+        li.textContent = core.jobText(row) + " ";
+        if (row.download_url) { var a = document.createElement("a"); a.href = row.download_url; a.textContent = "Download"; li.appendChild(a); }
+        if (row.status === "running") {
+          running = true;
+          var b = document.createElement("button");
+          b.type = "button"; b.textContent = "Cancel"; b.className = "btn-secondary";
+          b.addEventListener("click", async function () { b.disabled = true; try { await post("/api/archive-export/" + row.id + "/cancel", {}); } catch (e) { /* already finished */ } recent(); });
+          li.appendChild(b);
+        }
+        listEl.appendChild(li);
+      });
+      listEl.parentNode.style.display = rows.length ? "" : "none";
+      if (running) { pollTimer = setTimeout(recent, 1500); }
+    } catch (e) { /* the list is a convenience */ }
+  }
   card.addEventListener("input", later);
   card.addEventListener("change", later);
 
@@ -68,5 +100,6 @@
     var pre = new URLSearchParams(window.location.search).get("ids");
     if (pre) { state.value = "ids"; $("ids").value = pre; }
     refresh();
+    recent();
   }).catch(function () { est.textContent = "The export options could not be loaded."; });
 })();
