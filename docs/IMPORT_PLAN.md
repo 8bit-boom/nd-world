@@ -420,7 +420,7 @@ file is deleted at once. `GET /options` returns `formats: [".zip", ".7z"]` (+ `"
 **Risks/Rollback:** none. **Depends on:** IM-01.
 
 ### IM-06 RAR extraction with the pure-Rust `rars` crate (M)
-Status: TODO (no longer blocked: the owner decided OD-01 (a) `rars`, read-only, behind a cargo feature with strict limits)
+Status: DONE aaa00f0 (rars =0.13.5, feature rar, off by default)
 
 **Problem/evidence:** 1.4 (RAR rows).
 
