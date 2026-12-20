@@ -5,7 +5,7 @@
   var core = root.ndDocImportCore;
   var $ = function (id) { return document.getElementById(id); };
   var esc = core.esc, attr = core.escAttr;
-  var S = { opts: null, files: [], job: 0, state: [], view: null, poll: null, failures: 0, filter: { kind: "", text: "", onlyWarn: false }, busy: false };
+  var S = { opts: null, files: [], job: 0, state: [], view: null, poll: null, failures: 0, filter: { kind: "", text: "", onlyWarn: false, onlyDupes: false, onlyChanged: false }, busy: false, group: "none", shown: {}, open: {}, cursor: "" };
 
   async function api(method, url, body, raw) {
     var init = { method: method, credentials: "same-origin" };
@@ -167,7 +167,7 @@
       return;
     }
     if (v.status === "applied" || v.status === "undone") { return result(v); }
-    if (v.review) { S.state = core.reviewState(v.review); S.filter = { kind: "", text: "", onlyWarn: false }; return review(v); }
+    if (v.review) { S.state = core.reviewState(v.review); S.filter = { kind: "", text: "", onlyWarn: false, onlyDupes: false, onlyChanged: false }; S.group = core.defaultGroup(S.state); S.shown = {}; S.open = {}; S.cursor = ""; return review(v); }
     body().innerHTML = '<p class="nd-stats-err">' + esc(v.error || v.note || "The import did not finish.") + "</p>" + problems(v) +
       '<div class="nd-stats-actions"><button type="button" class="btn-save" id="nd-di-cont">Continue</button><button type="button" id="nd-di-disc">Discard</button><button type="button" id="nd-di-again">Start over</button></div>';
     wireJobButtons();
@@ -249,9 +249,89 @@
       '<details class="nd-di-more"><summary>Text (' + r.bodyChars.toLocaleString("en-US") + " characters)" + (source(r) ? " · " + esc(source(r)) : "") + '</summary><textarea class="nd-di-body" rows="8" aria-label="Body">' + esc(r.body) + "</textarea></details></li>";
   }
 
+  // The list, in groups of at most PAGE rows shown at a time (a long import has hundreds of rows).
+  var PAGE = 100;
+  function groupHtml(g, i, total) {
+    var key = g.key, shown = S.shown[key] || PAGE, rows = g.rows.slice(0, shown);
+    var ticked = g.rows.filter(function (r) { return r.tick && r.action !== "skip"; }).length;
+    var more = g.rows.length > shown ? '<li class="nd-di-more-row"><button type="button" class="nd-di-showmore" data-g="' + attr(key) + '">Show ' + Math.min(PAGE, g.rows.length - shown) + " more (" + (g.rows.length - shown) + " not shown)</button></li>" : "";
+    if (S.group === "none") { return rows.map(rowHtml).join("") + more; }
+    var open = S.open[key] === undefined ? i < 3 || total <= 3 : S.open[key];
+    return '<li class="nd-di-group"><details class="nd-di-grp" data-g="' + attr(key) + '"' + (open ? " open" : "") + "><summary>" + esc(g.label) + ' <span class="nd-di-badge">' + g.rows.length + " entries · " + ticked + ' ticked</span></summary><ul class="nd-di-list nd-di-sub">' + rows.map(rowHtml).join("") + more + "</ul></details></li>";
+  }
+
   function listHtml() {
     var rows = core.filterRows(S.state, S.filter);
-    return rows.length ? rows.map(rowHtml).join("") : '<li class="nd-stats-sub">Nothing matches this filter.</li>';
+    if (!rows.length) { return '<li class="nd-stats-sub">Nothing matches this filter.</li>'; }
+    var groups = core.groupRows(rows, S.group);
+    return groups.map(function (g, i) { return groupHtml(g, i, groups.length); }).join("");
+  }
+
+  function shownIds() { return core.filterRows(S.state, S.filter).map(function (r) { return r.id; }); }
+
+  function redraw() {
+    var ul = $("nd-di-list");
+    if (!ul) { return; }
+    ul.innerHTML = listHtml();
+    markCursor(false);
+    summaryBar();
+  }
+
+  // ── the keys: j / k move, space ticks, e opens the text, / searches ────────────────────────────────────────────
+
+  function markCursor(scroll) {
+    var cur = document.querySelector(".nd-di-row.nd-di-cur");
+    if (cur) { cur.classList.remove("nd-di-cur"); }
+    if (!S.cursor) { return; }
+    var rows = document.querySelectorAll(".nd-di-row");
+    for (var i = 0; i < rows.length; i++) {
+      if (rows[i].dataset.id === S.cursor) { rows[i].classList.add("nd-di-cur"); if (scroll && rows[i].scrollIntoView) { rows[i].scrollIntoView({ block: "nearest" }); } return; }
+    }
+  }
+
+  function onKey(e) {
+    var d = $("nd-di-dialog");
+    if (!d || !d.open || !$("nd-di-list")) { return; }
+    var t = e.target || {};
+    var cmd = core.keyCommand(e.key, t.tagName, t.isContentEditable, e.ctrlKey || e.metaKey || e.altKey);
+    if (!cmd) { return; }
+    // a button or link has its own use of the space bar
+    if (cmd === "tick" && (t.tagName === "BUTTON" || t.tagName === "A" || t.tagName === "SUMMARY")) { return; }
+    var rendered = Array.prototype.map.call(document.querySelectorAll("#nd-di-list .nd-di-row"), function (li) { return li.dataset.id; });
+    if (cmd === "search") { e.preventDefault(); $("nd-di-ftext").focus(); return; }
+    if (cmd === "next" || cmd === "prev") { e.preventDefault(); S.cursor = core.moveCursor(rendered, S.cursor, cmd === "next" ? 1 : -1); markCursor(true); return; }
+    var row = S.cursor && S.state.filter(function (r) { return r.id === S.cursor; })[0];
+    if (!row) { return; }
+    e.preventDefault();
+    var li = document.querySelector('.nd-di-row[data-id="' + S.cursor.replace(/"/g, "") + '"]');
+    if (cmd === "tick" && li) { row.tick = !row.tick; li.querySelector(".nd-di-pick").checked = row.tick; li.classList.toggle("off", !row.tick); summaryBar(); }
+    if (cmd === "expand" && li) { var det = li.querySelector(".nd-di-more"); if (det) { det.open = !det.open; } }
+  }
+
+  // ── bulk changes on the ticked rows ──────────────────────────────────────────────────────────────────────────────
+
+  function bulkBarHtml() {
+    return '<div class="nd-di-bulk"><span>For the ticked ones:</span><select id="nd-di-bwhat" aria-label="What to change"><option value="kind">Set the kind</option><option value="folder">Set the folder</option><option value="tag">Add a tag</option><option value="action">Set what happens</option></select>' +
+      '<select id="nd-di-bkind" aria-label="Kind">' + S.opts.kinds.map(function (k) { return '<option value="' + attr(k.id) + '">' + esc(k.label) + "</option>"; }).join("") + "</select>" +
+      '<input id="nd-di-bfolder" placeholder="Imports/Harbor" maxlength="200" aria-label="Folder" hidden><input id="nd-di-btag" placeholder="tag" maxlength="40" aria-label="Tag" hidden>' +
+      '<select id="nd-di-baction" aria-label="What happens" hidden><option value="create">Create new entities</option><option value="merge">Merge into the best match</option><option value="skip">Skip them</option></select>' +
+      '<button type="button" id="nd-di-bapply">Apply</button><span class="nd-di-bmsg" id="nd-di-bmsg" role="status"></span></div>';
+  }
+
+  function bulkShow() {
+    var w = $("nd-di-bwhat").value;
+    $("nd-di-bkind").hidden = w !== "kind"; $("nd-di-bfolder").hidden = w !== "folder"; $("nd-di-btag").hidden = w !== "tag"; $("nd-di-baction").hidden = w !== "action";
+  }
+
+  function bulkApply() {
+    var w = $("nd-di-bwhat").value, change = {};
+    if (w === "kind") { change.kind = $("nd-di-bkind").value; }
+    else if (w === "folder") { change.folder = $("nd-di-bfolder").value; }
+    else if (w === "tag") { change.addTag = $("nd-di-btag").value; if (!change.addTag.trim()) { $("nd-di-bmsg").textContent = "Type a tag first."; return; } }
+    else { change.action = $("nd-di-baction").value; }
+    var res = core.applyBulk(S.state, shownIds(), change);
+    $("nd-di-bmsg").textContent = "Changed " + res.changed + (res.untouched ? "; " + res.untouched + (w === "action" ? " had nothing to merge into" : " could not take it") : "") + ". Only ticked entries are changed.";
+    redraw();
   }
 
   function summaryBar() {
@@ -277,13 +357,18 @@
     if (v.status === "cancelled" || v.status === "interrupted") { notes.push("The import stopped early. What it read is listed; Continue reads the rest."); }
     body().innerHTML = '<p class="nd-stats-sub">Nothing has been added yet. Untick what you do not want, fix names, kinds, tags and text, then press Import.' + " Kept for " + (S.opts.limits.keep_days) + " days.</p>" +
       (notes.length ? '<ul class="nd-stats-flags">' + notes.map(function (n) { return "<li>" + esc(n) + "</li>"; }).join("") + "</ul>" : "") +
-      '<div class="nd-di-tools"><select id="nd-di-fkind" aria-label="Show only one kind">' + kindFilter + '</select><input id="nd-di-ftext" type="search" placeholder="Find…" aria-label="Find in the list">' +
-      '<label class="nd-stats-opt"><input type="checkbox" id="nd-di-fwarn"> Only ones to look at</label>' +
-      '<button type="button" id="nd-di-all">Tick all shown</button><button type="button" id="nd-di-none">Untick all shown</button></div>' +
+      '<div class="nd-di-tools"><select id="nd-di-fkind" aria-label="Show only one kind">' + kindFilter + '</select><input id="nd-di-ftext" type="search" placeholder="Find in names, text and files…" aria-label="Find in the list (press / to jump here)">' +
+      '<select id="nd-di-group" aria-label="Group the list"><option value="none">No groups</option><option value="file">Group by file</option><option value="kind">Group by kind</option></select>' +
+      '<label class="nd-stats-opt"><input type="checkbox" id="nd-di-fwarn"> With warnings</label>' +
+      '<label class="nd-stats-opt"><input type="checkbox" id="nd-di-fdupe"> Already in the world</label>' +
+      (meta.reimport && (meta.reimport.new || meta.reimport.changed) ? '<label class="nd-stats-opt"><input type="checkbox" id="nd-di-fchg"> New or changed</label>' : "") +
+      '<button type="button" id="nd-di-all">Tick all shown</button><button type="button" id="nd-di-none">Untick all shown</button></div>' + bulkBarHtml() +
+      '<p class="nd-stats-sub nd-di-keys">Keys: <kbd>j</kbd>/<kbd>k</kbd> next and previous entry, <kbd>space</kbd> tick, <kbd>e</kbd> show the text, <kbd>/</kbd> search.</p>' +
       '<ul class="nd-di-list" id="nd-di-list">' + listHtml() + "</ul>" +
       '<p class="nd-stats-note" id="nd-di-count" role="status"></p>' +
       '<div class="nd-stats-actions"><button type="button" class="btn-save" id="nd-di-apply">Import</button>' +
       (v.failed || v.status !== "done" ? '<button type="button" id="nd-di-cont">Continue</button>' : "") + '<button type="button" id="nd-di-disc">Discard</button></div>';
+    $("nd-di-group").value = S.group;
     summaryBar();
     wireReview();
     wireJobButtons();
@@ -303,7 +388,7 @@
       var t = e.target, li = t.closest(".nd-di-row");
       if (t.classList.contains("nd-di-pick")) { r.tick = t.checked; li.classList.toggle("off", !r.tick); }
       else if (t.classList.contains("nd-di-kind")) { r.kind = t.value; }
-      else if (t.classList.contains("nd-di-choice")) { core.setChoice(r, t.value); r.strategy = "fill"; r.diff = null; ul.innerHTML = listHtml(); }
+      else if (t.classList.contains("nd-di-choice")) { core.setChoice(r, t.value); r.strategy = "fill"; r.diff = null; redraw(); }
       else if (t.classList.contains("nd-di-strategy")) { r.strategy = core.strategyValue(t.value); var box = li.querySelector(".nd-di-diff"); if (box && r.diff) { box.innerHTML = core.diffHtml(r.diff, r.strategy); } }
       summaryBar();
     });
@@ -317,11 +402,15 @@
       r.diff = d.data;
       box.innerHTML = core.diffHtml(r.diff, r.strategy) + '<p class="nd-stats-sub">Shown for the entry as the reader found it; edits you made in this list are applied when you press Import.</p>';
     });
-    var refilter = function () { S.filter = { kind: $("nd-di-fkind").value, text: $("nd-di-ftext").value, onlyWarn: $("nd-di-fwarn").checked }; ul.innerHTML = listHtml(); };
-    $("nd-di-fkind").onchange = refilter; $("nd-di-ftext").oninput = refilter; $("nd-di-fwarn").onchange = refilter;
-    var shown = function () { return core.filterRows(S.state, S.filter).map(function (r) { return r.id; }); };
-    $("nd-di-all").onclick = function () { core.setAll(S.state, true, shown()); ul.innerHTML = listHtml(); summaryBar(); };
-    $("nd-di-none").onclick = function () { core.setAll(S.state, false, shown()); ul.innerHTML = listHtml(); summaryBar(); };
+    var refilter = function () { S.filter = { kind: $("nd-di-fkind").value, text: $("nd-di-ftext").value, onlyWarn: $("nd-di-fwarn").checked, onlyDupes: $("nd-di-fdupe").checked, onlyChanged: !!($("nd-di-fchg") && $("nd-di-fchg").checked) }; S.shown = {}; redraw(); };
+    $("nd-di-fkind").onchange = refilter; $("nd-di-ftext").oninput = refilter; $("nd-di-fwarn").onchange = refilter; $("nd-di-fdupe").onchange = refilter;
+    if ($("nd-di-fchg")) { $("nd-di-fchg").onchange = refilter; }
+    $("nd-di-group").onchange = function () { S.group = $("nd-di-group").value; S.shown = {}; S.open = {}; redraw(); };
+    $("nd-di-bwhat").onchange = bulkShow; $("nd-di-bapply").onclick = bulkApply; bulkShow();
+    $("nd-di-all").onclick = function () { core.setAll(S.state, true, shownIds()); redraw(); };
+    $("nd-di-none").onclick = function () { core.setAll(S.state, false, shownIds()); redraw(); };
+    ul.addEventListener("toggle", function (e) { var d = e.target; if (d.classList && d.classList.contains("nd-di-grp")) { S.open[d.dataset.g] = d.open; } }, true);
+    ul.addEventListener("click", function (e) { var b = e.target.closest && e.target.closest(".nd-di-showmore"); if (b) { S.shown[b.dataset.g] = (S.shown[b.dataset.g] || PAGE) + PAGE; redraw(); } });
     $("nd-di-apply").onclick = applyNow;
   }
 
@@ -425,6 +514,7 @@
     follow(Number(id));
   }
 
+  document.addEventListener("keydown", onKey);
   root.ndDocImport = { open: open, openJob: openJob };
   document.addEventListener("click", function (e) {
     var b = e.target.closest && e.target.closest("[data-doc-import]");

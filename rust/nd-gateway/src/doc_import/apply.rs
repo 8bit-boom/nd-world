@@ -538,8 +538,12 @@ pub fn apply(cfg: &Config, db: &Connection, wid: i64, user_id: i64, jid: i64, in
         .into_iter()
         .map(|mut row| {
             if let (Some(srv), Some(o)) = (server.get(&s_of(&row, "id")), row.as_object_mut()) {
-                for k in ["structured", "folder", "source", "external_id", "fields", "media", "links", "content_sha256", "visibility", "template", "notes"] {
+                for k in ["structured", "source", "external_id", "fields", "media", "links", "content_sha256", "visibility", "template", "notes"] {
                     o.insert(k.into(), srv.get(k).cloned().unwrap_or(Value::Null));
+                }
+                // the folder is the GM's to change (a bulk "set folder" in the list); the reader's own is the start
+                if !o.get("folder").is_some_and(Value::is_string) {
+                    o.insert("folder".into(), srv.get("folder").cloned().unwrap_or(Value::Null));
                 }
             }
             row

@@ -166,3 +166,88 @@ test('the diff of a strategy is shown field by field, escaped, and says so when 
   assert.ok(!html.includes('<i>'));
   assert.deepEqual(core.diffLines(d.strategies.replace.fields[1]).map((l) => l.cls), ['eq', 'del', 'add', 'gap']);
 });
+
+// ── IM-22: a long review list ─────────────────────────────────────────────────────────────────────────────────────────
+
+const many = () => core.reviewState([
+  { id: 'a1', name: 'Капитан Мира', kind: 'character', tags: ['флот'], summary: 'Командует «Чайкой».', body: 'text', confidence: 'high', warnings: [], tick: true, candidates: [{ id: 5, name: 'Мира', how: 'exact', score: 1 }], decision: { action: 'create', target_id: 0 }, source: { path: 'Харбор/crew.md' } },
+  { id: 'a2', name: 'Pier 9', kind: 'location', tags: [], summary: 'Docks.', body: 'b', confidence: 'high', warnings: ['No quote'], tick: true, candidates: [], decision: { action: 'create', target_id: 0 }, source: { path: 'Харбор/crew.md' } },
+  { id: 'b1', name: 'Neon Wolf', kind: 'creature', tags: [], summary: '', body: 'chrome', confidence: 'high', warnings: [], tick: false, candidates: [], decision: { action: 'create', target_id: 0 }, source: { path: 'bestiary.md' }, reimport: { state: 'changed' } },
+  { id: 'b2', name: 'Gull', kind: 'creature', tags: ['bird'], summary: '', body: 'loud', confidence: 'high', warnings: [], tick: true, candidates: [], decision: { action: 'create', target_id: 0 }, source: { path: 'bestiary.md' }, reimport: { state: 'unchanged' } },
+]);
+
+test('groupRows by file and kind keeps the order of first appearance and labels the groups', () => {
+  const byFile = core.groupRows(many(), 'file');
+  assert.deepEqual(byFile.map((g) => [g.label, g.rows.length]), [['Харбор/crew.md', 2], ['bestiary.md', 2]]);
+  const byKind = core.groupRows(many(), 'kind');
+  assert.deepEqual(byKind.map((g) => [g.key, g.rows.length]), [['character', 1], ['location', 1], ['creature', 2]]);
+  assert.equal(core.groupRows(many(), 'none').length, 1);
+  assert.equal(core.groupRows(core.reviewState([{ id: 'x', name: 'N', kind: 'note' }]), 'file')[0].label, '(no file)');
+  assert.equal(core.defaultGroup(many()), 'file', 'several files: by file');
+  const one = core.reviewState([{ id: 'x', name: 'N', kind: 'note', source: { path: 'a.md' } }]);
+  assert.equal(core.defaultGroup(one), 'none');
+  const long = Array.from({ length: 201 }, (_, i) => ({ id: 'r' + i, name: 'N' + i, kind: 'note', source: { path: 'a.md' } }));
+  assert.equal(core.defaultGroup(core.reviewState(long)), 'kind', 'one file but long: by kind');
+});
+
+test('applyBulk changes only ticked rows', () => {
+  const st = many();
+  const ids = st.map((r) => r.id);
+  let res = core.applyBulk(st, ids, { kind: 'item' });
+  assert.deepEqual(st.map((r) => r.kind), ['item', 'item', 'creature', 'item']);
+  assert.deepEqual(res, { changed: 3, untouched: 0 });
+  res = core.applyBulk(st, ids, { addTag: ' Harbor ' });
+  assert.equal(st[0].tags, 'флот, harbor');
+  assert.equal(st[2].tags, '', 'the unticked row is untouched');
+  core.applyBulk(st, ids, { addTag: 'harbor' });
+  assert.equal(st[0].tags, 'флот, harbor', 'a tag is never added twice');
+  core.applyBulk(st, ids, { folder: ' /Imports\\Harbor/ ' });
+  assert.deepEqual(st.map((r) => r.folder), ['Imports/Harbor', 'Imports/Harbor', '', 'Imports/Harbor']);
+  // merge goes to the best match and says who had none; skip unticks; create undoes a merge
+  res = core.applyBulk(st, ids, { action: 'merge' });
+  assert.deepEqual(res, { changed: 1, untouched: 2 });
+  assert.equal(st[0].action, 'merge'); assert.equal(st[0].target, 5);
+  core.applyBulk(st, ids, { action: 'skip' });
+  assert.ok(st.filter((r, i) => i !== 2).every((r) => r.action === 'skip' && !r.tick));
+  assert.equal(st[2].action, 'create', 'untouched');
+  assert.deepEqual(core.applyBulk(st, ['nope'], { kind: 'note' }), { changed: 0, untouched: 0 });
+});
+
+test('filterRows matches Cyrillic case-insensitively, searches the file, and the flags narrow the list', () => {
+  const st = many();
+  assert.deepEqual(core.filterRows(st, { text: 'КАПИТАН' }).map((r) => r.id), ['a1']);
+  assert.deepEqual(core.filterRows(st, 'чайкой').map((r) => r.id), ['a1'], 'the summary, in the plain (rows, text) form');
+  assert.deepEqual(core.filterRows(st, { text: 'BESTIARY.md' }).map((r) => r.id), ['b1', 'b2'], 'the file counts');
+  assert.deepEqual(core.filterRows(st, '', { onlyWarn: true }).map((r) => r.id), ['a1', 'a2'], 'a duplicate candidate is something to look at too');
+  assert.deepEqual(core.filterRows(st, { onlyDupes: true }).map((r) => r.id), ['a1']);
+  assert.deepEqual(core.filterRows(st, { onlyChanged: true }).map((r) => r.id), ['b1']);
+  assert.deepEqual(core.filterRows(st, { kind: 'creature', text: 'loud' }).map((r) => r.id), ['b2']);
+  assert.equal(core.filterRows(st, {}).length, 4);
+});
+
+test('the keys act only outside input fields, and the cursor stays inside the list', () => {
+  assert.equal(core.keyCommand('j', 'DIV', false, false), 'next');
+  assert.equal(core.keyCommand('k', 'LI', false, false), 'prev');
+  assert.equal(core.keyCommand(' ', 'DIV', false, false), 'tick');
+  assert.equal(core.keyCommand('e', 'DIV', false, false), 'expand');
+  assert.equal(core.keyCommand('/', 'BODY', false, false), 'search');
+  for (const tag of ['INPUT', 'TEXTAREA', 'SELECT', 'input']) { assert.equal(core.keyCommand('j', tag, false, false), '', tag); }
+  assert.equal(core.keyCommand('j', 'DIV', true, false), '', 'an editable region is a field too');
+  assert.equal(core.keyCommand('j', 'DIV', false, true), '', 'Ctrl+J is the browser\'s');
+  assert.equal(core.keyCommand('x', 'DIV', false, false), '');
+  const ids = ['a', 'b', 'c'];
+  assert.equal(core.moveCursor(ids, '', 1), 'a');
+  assert.equal(core.moveCursor(ids, '', -1), 'c');
+  assert.equal(core.moveCursor(ids, 'a', -1), 'a');
+  assert.equal(core.moveCursor(ids, 'b', 1), 'c');
+  assert.equal(core.moveCursor(ids, 'c', 1), 'c');
+  assert.equal(core.moveCursor([], 'a', 1), '');
+});
+
+test('the apply payload carries the folder the GM set', () => {
+  const st = many();
+  core.applyBulk(st, ['a1'], { folder: 'Imports/Harbor' });
+  const p = core.applyPayload(st);
+  assert.equal(p.rows.find((r) => r.id === 'a1').folder, 'Imports/Harbor');
+  assert.equal(p.rows.find((r) => r.id === 'a2').folder, '');
+});

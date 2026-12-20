@@ -1059,3 +1059,22 @@ async fn an_entry_without_a_quote_is_unticked() {
     assert_eq!(st, 200, "{a}");
     assert_eq!(a["created"].as_array().unwrap().len(), 3);
 }
+
+// ── IM-22: what the review list's bulk actions send ──────────────────────────────────────────────────────────────────
+
+#[tokio::test]
+async fn a_folder_set_in_the_list_is_where_the_entity_goes() {
+    let (t, _) = world("di_bulk_folder.db", by_words(vec![("Captain Mira", mira()), ("Pier 9 is where", pier())])).await;
+    let (jid, v) = run(&t, "n.md", NOTES_MD.as_bytes().to_vec(), json!({"folder": "Imports/Job"})).await;
+    let mut rows = rows_of(&v);
+    for r in rows.iter_mut() {
+        if r["name"] == "Captain Mira" {
+            r["folder"] = json!("Cast/Harbor");
+        }
+    }
+    let (st, a) = apply(&t, jid, rows).await;
+    assert_eq!(st, 200, "{a}");
+    let folder = |n: &str| -> Option<String> { db(&t).query_row("SELECT folder FROM entities WHERE name=?1", [n], |r| r.get(0)).unwrap() };
+    assert_eq!(folder("Captain Mira").as_deref(), Some("Cast/Harbor"), "the folder the GM set in the list");
+    assert_eq!(folder("Pier 9").as_deref(), Some("Imports/Job"), "an empty one falls back to the folder of the import");
+}

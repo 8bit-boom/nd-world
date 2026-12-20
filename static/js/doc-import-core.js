@@ -88,6 +88,9 @@
 
   // ── the review list ──────────────────────────────────────────────────────────────────────────────────────────────
 
+  // The file a row came from ("" when the server does not say).
+  function fileOf(r) { return (r.source && r.source.path) || ""; }
+
   // The server's rows as the page edits them.
   function reviewState(rows) {
     return (rows || []).map(function (r) {
@@ -97,6 +100,7 @@
         confidence: r.confidence || "medium", warnings: r.warnings || [], cut: !!r.cut, bodyChars: r.body_chars | 0,
         structured: !!r.structured, sourcePath: (r.source && r.source.path) || "", folder: r.folder || "", mediaCount: (r.media || []).length, media: r.media || [],
         candidates: r.candidates || [], action: (r.decision && r.decision.action) || "create", target: (r.decision && r.decision.target_id) | 0, strategy: "fill",
+        reimport: (r.reimport && r.reimport.state) || "", file: fileOf(r),
       };
     });
   }
@@ -106,16 +110,86 @@
     return state;
   }
 
-  // Which rows a filter shows: a kind ("" = all), words in the name / summary / body, only the rows with something to look at.
-  function filterRows(state, f) {
+  // Which rows a filter shows: a kind ("" = all), words in the name / summary / tags / body / file, and the flags "only the rows with something to look at"
+  // (onlyWarn), "only those that match something you already have" (onlyDupes) and "only what changed since the last import" (onlyChanged).
+  // Also callable as filterRows(rows, text, flags). Case-insensitive in every alphabet the browser knows (Cyrillic included).
+  function filterRows(state, f, flags) {
+    if (typeof f === "string") { f = Object.assign({ text: f }, flags || {}); }
     f = f || {};
     var q = String(f.text || "").trim().toLowerCase();
     return state.filter(function (r) {
       if (f.kind && r.kind !== f.kind) { return false; }
       if (f.onlyWarn && !r.warnings.length && r.confidence !== "low" && r.action !== "merge" && !r.candidates.length) { return false; }
-      if (q && (r.name + " " + r.summary + " " + r.body + " " + r.tags).toLowerCase().indexOf(q) < 0) { return false; }
+      if (f.onlyDupes && !r.candidates.length && r.action !== "merge") { return false; }
+      if (f.onlyChanged && r.reimport !== "changed" && r.reimport !== "new") { return false; }
+      if (q && (r.name + " " + r.summary + " " + r.body + " " + r.tags + " " + (r.file || r.sourcePath || "")).toLowerCase().indexOf(q) < 0) { return false; }
       return true;
     });
+  }
+
+  // Rows in groups for a long list: by "file" (the document or archive file each came from), by "kind", or "none" (one group). Groups keep the order in which
+  // their first row appears; each is { key, label, rows }.
+  function groupRows(state, by) {
+    var order = [], map = {};
+    state.forEach(function (r) {
+      var key = by === "file" ? (r.file || r.sourcePath || "") : by === "kind" ? r.kind : "";
+      if (!map[key]) { map[key] = { key: key, label: by === "file" ? (key || "(no file)") : by === "kind" ? key : "All entries", rows: [] }; order.push(key); }
+      map[key].rows.push(r);
+    });
+    return order.map(function (k) { return map[k]; });
+  }
+
+  // How a long list is grouped before the GM chooses: by file when several files are in it, by kind when it is long, else not at all.
+  var LONG_LIST = 150;
+  function defaultGroup(state) {
+    var files = {};
+    state.forEach(function (r) { files[r.file || r.sourcePath || ""] = 1; });
+    if (Object.keys(files).length > 1) { return "file"; }
+    return state.length > LONG_LIST ? "kind" : "none";
+  }
+
+  // One bulk change on the ticked rows among `ids`: { kind }, { folder }, { addTag }, { action: "create" | "merge" | "skip" }. Rows that are not ticked are never
+  // touched. "merge" needs an entity the entry could be merged into (its best match); a row without one keeps what it had. Returns { changed, untouched }.
+  function applyBulk(state, ids, change) {
+    var res = { changed: 0, untouched: 0 };
+    var want = {};
+    (ids || []).forEach(function (id) { want[id] = true; });
+    state.forEach(function (r) {
+      if (!want[r.id] || !r.tick) { return; }
+      var did = false;
+      if (change.kind) { r.kind = change.kind; did = true; }
+      if (typeof change.folder === "string") { r.folder = change.folder.trim().replace(/\\/g, "/").replace(/^\/+|\/+$/g, ""); did = true; }
+      if (change.addTag) {
+        var tag = String(change.addTag).trim().toLowerCase();
+        if (tag && list(r.tags).map(function (t) { return t.toLowerCase(); }).indexOf(tag) < 0) { r.tags = list(r.tags).concat(tag).join(", "); }
+        did = !!tag;
+      }
+      if (change.action === "skip") { r.action = "skip"; r.target = 0; r.tick = false; did = true; }
+      else if (change.action === "create") { r.action = "create"; r.target = 0; r.strategy = "fill"; did = true; }
+      else if (change.action === "merge") {
+        var c = (r.candidates || [])[0];
+        if (c) { r.action = "merge"; r.target = c.id; did = true; } else { did = false; }
+      }
+      if (did) { res.changed += 1; } else { res.untouched += 1; }
+    });
+    return res;
+  }
+
+  // The keys of the list: j / k move, space ticks, e expands, / searches. None of them act while the GM types in a field.
+  function isTyping(tag, editable) {
+    var t = String(tag || "").toUpperCase();
+    return t === "INPUT" || t === "TEXTAREA" || t === "SELECT" || !!editable;
+  }
+  function keyCommand(key, tag, editable, modified) {
+    if (modified || isTyping(tag, editable)) { return ""; }
+    return { j: "next", k: "prev", " ": "tick", e: "expand", "/": "search" }[key] || "";
+  }
+  // The row after / before `cur` among the shown ids (the first one when nothing is current).
+  function moveCursor(ids, cur, dir) {
+    if (!ids.length) { return ""; }
+    var i = ids.indexOf(cur);
+    if (i < 0) { return ids[dir < 0 ? ids.length - 1 : 0]; }
+    return ids[Math.max(0, Math.min(ids.length - 1, i + dir))];
   }
 
   function counts(state) {
@@ -189,7 +263,7 @@
         var merge = r.action === "merge" && r.target > 0;
         return {
           id: r.id, include: !!r.tick && r.action !== "skip", action: merge ? "merge" : r.action === "skip" ? "skip" : "create", target_id: r.target | 0, strategy: merge ? strategyValue(r.strategy) : "fill",
-          name: r.name, kind: r.kind, subtype: r.subtype, aliases: list(r.aliases), summary: r.summary, body: r.body, tags: list(r.tags),
+          name: r.name, kind: r.kind, subtype: r.subtype, folder: r.folder || "", aliases: list(r.aliases), summary: r.summary, body: r.body, tags: list(r.tags),
           relations: r.relations, pages: r.pages, sections: r.sections, quote: r.quote, confidence: r.confidence,
         };
       }).filter(function (r) { return r.include; }),
@@ -218,7 +292,7 @@
   var POLLS = [1000, 1500, 2500, 4000, 6000];
   function pollDelay(failures) { return POLLS[Math.min(POLLS.length - 1, Math.max(0, failures || 0))]; }
 
-  var api = { STRATEGIES: STRATEGIES, strategyValue: strategyValue, replaceCount: replaceCount, diffLines: diffLines, diffHtml: diffHtml, similarValue: similarValue, similarOptionsHtml: similarOptionsHtml, headingLevel: headingLevel, headingOptionsHtml: headingOptionsHtml, toggleHeadingOptions: toggleHeadingOptions, esc: esc, escAttr: escAttr, startPayload: startPayload, fileLine: fileLine, progressText: progressText, reviewState: reviewState, setAll: setAll, filterRows: filterRows, counts: counts, choices: choices, choiceValue: choiceValue, setChoice: setChoice, applyPayload: applyPayload, modelDefaultLabel: modelDefaultLabel, modelOptionsHtml: modelOptionsHtml, modelLine: modelLine, resultText: resultText, undoText: undoText, pollDelay: pollDelay, mb: mb };
+  var api = { groupRows: groupRows, defaultGroup: defaultGroup, applyBulk: applyBulk, keyCommand: keyCommand, isTyping: isTyping, moveCursor: moveCursor, fileOf: fileOf, LONG_LIST: LONG_LIST, STRATEGIES: STRATEGIES, strategyValue: strategyValue, replaceCount: replaceCount, diffLines: diffLines, diffHtml: diffHtml, similarValue: similarValue, similarOptionsHtml: similarOptionsHtml, headingLevel: headingLevel, headingOptionsHtml: headingOptionsHtml, toggleHeadingOptions: toggleHeadingOptions, esc: esc, escAttr: escAttr, startPayload: startPayload, fileLine: fileLine, progressText: progressText, reviewState: reviewState, setAll: setAll, filterRows: filterRows, counts: counts, choices: choices, choiceValue: choiceValue, setChoice: setChoice, applyPayload: applyPayload, modelDefaultLabel: modelDefaultLabel, modelOptionsHtml: modelOptionsHtml, modelLine: modelLine, resultText: resultText, undoText: undoText, pollDelay: pollDelay, mb: mb };
   if (typeof module !== "undefined" && module.exports) { module.exports = api; }
   root.ndDocImportCore = api;
 })(typeof window !== "undefined" ? window : globalThis);

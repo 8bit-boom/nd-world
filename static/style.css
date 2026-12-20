@@ -3203,6 +3203,17 @@ body.home-night-on .home-edit-link { display: none; }
 .nd-di-media span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:14rem}
 .nd-di-more summary{cursor:pointer;font-size:.76rem;color:var(--text-dim);padding:.3rem 0;overflow-wrap:anywhere}
 .nd-di-body{font-family:inherit}
+.nd-di-group{list-style:none;border:1px solid var(--border);border-radius:6px;margin:.4rem 0;padding:0 .5rem}
+.nd-di-group>details>summary{cursor:pointer;padding:.45rem 0;font-weight:600;overflow-wrap:anywhere}
+.nd-di-sub{margin:0;padding:0;list-style:none}
+.nd-di-more-row{list-style:none;padding:.4rem 0}
+.nd-di-more-row button,.nd-di-bulk button{background:none;border:1px solid var(--border);color:var(--text);border-radius:4px;padding:.25rem .6rem;font:inherit;font-size:.8rem;cursor:pointer}
+.nd-di-bulk{display:flex;flex-wrap:wrap;gap:.4rem;align-items:center;margin:.3rem 0;font-size:.8rem}
+.nd-di-bulk select,.nd-di-bulk input{width:auto!important;min-width:7rem;max-width:100%}
+.nd-di-bmsg{color:var(--text-dim);font-size:.75rem}
+.nd-di-row.nd-di-cur{outline:2px solid var(--accent,#7aa2ff);outline-offset:-2px;border-radius:4px}
+.nd-di-keys kbd{font-family:ui-monospace,monospace;font-size:.72rem;border:1px solid var(--border);border-radius:3px;padding:0 .25rem}
+@media (max-width:720px){.nd-di-more-row button,.nd-di-bulk button{min-height:44px}.nd-di-keys{display:none}}
 .nd-di-strat{display:flex;flex-direction:column;gap:.3rem;margin:.2rem 0}
 .nd-di-strat label{display:flex;flex-wrap:wrap;gap:.4rem;align-items:center}
 .nd-di-strat select{width:auto!important;max-width:100%}
