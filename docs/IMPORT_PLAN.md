@@ -706,7 +706,7 @@ the report with "Undo this import" and per-file "Undo".
 **Risks/Rollback:** keep the old undo path when the job has no `batch_id`. **Depends on:** IM-14, IM-15, IM-16.
 
 ### EX-01 One audience filter for players, shared with the existing player views (M)
-Status: TODO
+Status: DONE a70ccff7
 
 **Problem/evidence:** 1.3 "Player-view code paths". A player export must not be a second hand-written filter; today the rules are inline in
 `apis.rs:720-748`, `apis.rs:2625-2668`, `pages.rs:720-780`, `entity_media.rs:112-171`.
