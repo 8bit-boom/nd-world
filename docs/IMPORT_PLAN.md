@@ -839,7 +839,7 @@ entity file as `structured`, attachments as `picture`/`clip`, and the re-import 
 ### Phase 3 — AI importer improvements, the campaign book, export jobs
 
 ### IM-18 Split by headings without the model; AI only fills gaps (M)
-Status: TODO
+Status: DONE 5fb61068
 
 **Problem/evidence:** split "One entity per heading" still asks the model (`DOCUMENT_IMPORT.md` "How to split"); `md_catalogue::parse` (`md_catalogue.rs:73`)
 already splits catalogues without AI.
