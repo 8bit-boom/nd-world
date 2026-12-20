@@ -529,7 +529,7 @@ Status: DONE ceac193
 ### Phase 2 — structured importers, pictures and clips, links, re-import tracking, export basics
 
 ### IM-10 Proposals carry their source; structured (no-model) parts in the review list (M)
-Status: TODO
+Status: DONE 1a19436
 
 **Problem/evidence:** `Proposal` has no source/folder/fields/media (`proposal.rs:29-46`); review derives from parts (`job.rs:514`).
 
