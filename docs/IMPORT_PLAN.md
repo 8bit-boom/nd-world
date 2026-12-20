@@ -376,7 +376,7 @@ header, or use zip 2 `with_deprecated_encryption` if available in 2.6.1 — chec
 **Risks/Rollback:** the heuristic may pick the wrong code page for mixed archives → the GM switch. **Depends on:** IM-02.
 
 ### IM-04 7z reader (sevenz-rust2, read-only, memory limit) (M)
-Status: TODO
+Status: DONE 9f7759d
 
 **Problem/evidence:** 1.4 (7z row).
 
