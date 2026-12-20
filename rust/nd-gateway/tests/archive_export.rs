@@ -655,3 +655,51 @@ async fn a_player_copy_has_no_gm_only_data_in_any_layout() {
     let all: String = gm.values().map(|d| String::from_utf8_lossy(d).to_string()).collect::<Vec<_>>().join("\n");
     assert!(all.contains("secret") && all.contains("hidden note text") && all.contains("Hidden one") && all.contains("TRAITOR"));
 }
+
+// ── EX-05: tables ───────────────────────────────────────────────────────────────────────────────────────────────────────
+
+fn seed_bestiary(c: &rusqlite::Connection) {
+    c.execute("INSERT INTO entity_templates (id, world_id, name, slug, kind, fields_json, is_builtin) VALUES (91, 1, 'Stat sheet', 'sheet-rt', 'creature', ?1, 0)", [SHEET_FIELDS]).unwrap();
+    c.execute("INSERT INTO entities (id, world_id, kind, subtype, name, folder, tags, aliases, summary, body, visible_to_players, template_id, custom_fields_json, created_at, updated_at) VALUES (951, 1, 'creature', 'beast', 'Dire wolf', 'Bestiary/Wild', 'beast, forest', 'Grey, Howler', 'Grey and hungry', 'Hunts in packs.', 1, 91, ?1, '2026-12-01 10:00:00', '2026-12-02 11:00:00')", [json!({"hp": 37, "habitat": "Forest, north"}).to_string()]).unwrap();
+    c.execute("INSERT INTO entities (id, world_id, kind, name, folder, tags, summary, body, visible_to_players, template_id, custom_fields_json, created_at, updated_at) VALUES (952, 1, 'creature', 'Cave bear', 'Bestiary', 'beast', '=SUM(1,2) is not a formula', '- claws\n- bite\n\n+ a second list', 0, 91, ?1, '2026-12-01 10:00:00', '2026-12-02 11:00:00')", [json!({"hp": 60, "habitat": "Mountain \"Grey\" caves"}).to_string()]).unwrap();
+    c.execute("INSERT INTO entities (id, world_id, kind, name, folder, tags, summary, body, visible_to_players, created_at, updated_at) VALUES (953, 1, 'character', 'Мира', 'Cast', 'crew', 'Captain', 'Captain of the Gull.', 1, '2026-12-01 10:00:00', '2026-12-02 11:00:00')", []).unwrap();
+}
+
+#[tokio::test]
+async fn a_bestiary_exports_with_stat_columns_and_reimports() {
+    let a = common::start("ex05-a.db").await;
+    seed_bestiary(&db(&a));
+    let (_, files) = export(&a, json!({"layout": "tables"})).await;
+    assert!(files.contains_key("creature.csv") && files.contains_key("character.csv") && files.contains_key("README.md") && files.contains_key("manifest.json"), "{:?}", files.keys().collect::<Vec<_>>());
+    let csv = text_of(&files, "creature.csv");
+    assert!(csv.starts_with('\u{feff}'), "a byte-order mark so Excel opens Cyrillic");
+    let head = csv.trim_start_matches('\u{feff}').lines().next().unwrap();
+    assert_eq!(head, "id,name,kind,subtype,folder,tags,aliases,summary,body,visible_to_players,HP,Habitat", "the stat columns are the template's labels");
+    assert!(csv.contains("'=SUM(1,2) is not a formula") && csv.contains("\"'- claws"), "a cell a spreadsheet would run is guarded:\n{csv}");
+    assert!(!text_of(&files, "character.csv").contains("HP"), "a kind without that template has no stat columns");
+    assert!(text_of(&files, "README.md").contains("GM copy"));
+    // import it into an empty world with the same template, in CSV and in TSV
+    for (tsv, name) in [(false, "bestiary-csv.zip"), (true, "bestiary-tsv.zip")] {
+        let (_, f) = export(&a, json!({"layout": "tables", "include": {"tsv": tsv}})).await;
+        assert_eq!(f.contains_key("creature.tsv"), tsv);
+        let b = common::start(if tsv { "ex05-b-tsv.db" } else { "ex05-b-csv.db" }).await;
+        db(&b).execute("INSERT INTO entity_templates (id, world_id, name, slug, kind, fields_json, is_builtin) VALUES (91, 1, 'Stat sheet', 'sheet-rt', 'creature', ?1, 0)", [SHEET_FIELDS]).unwrap();
+        let applied = import_all(&b, name, rezip(&f), json!({"default_kind": "note"})).await;
+        assert_eq!(applied["created"].as_array().unwrap().len(), 3, "{applied}");
+        let (sa, sb) = (snapshot(&db(&a)), snapshot(&db(&b)));
+        for n in ["Dire wolf", "Cave bear", "Мира"] {
+            for k in ["kind", "subtype", "folder", "tags", "aliases", "summary", "body", "fields"] {
+                assert_eq!(sa[n][k], sb[n][k], "{name} {n}: {k}\nA {}\nB {}", sa[n], sb[n]);
+            }
+        }
+        assert_eq!(sb["Cave bear"]["fields"], json!({"hp": "60", "habitat": "Mountain \"Grey\" caves"}));
+        assert_eq!(sb["Cave bear"]["summary"], "=SUM(1,2) is not a formula", "the guard is taken off again");
+        // a second import of the same tables finds the rows again
+        let again = import_all(&b, name, rezip(&f), json!({"default_kind": "note"})).await;
+        assert_eq!((again["created"].as_array().unwrap().len(), again["merged"].as_array().unwrap().len()), (0, 0), "{again}");
+    }
+    // a player copy has no visibility column and no hidden row
+    let (_, p) = export(&a, json!({"layout": "tables", "audience": "players"})).await;
+    let pc = text_of(&p, "creature.csv");
+    assert!(!pc.contains("visible_to_players") && !pc.contains("Cave bear"), "{pc}");
+}

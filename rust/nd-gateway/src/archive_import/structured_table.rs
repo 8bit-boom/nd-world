@@ -96,6 +96,8 @@ enum Col {
     Aliases,
     Image,
     Id,
+    /// `visible_to_players` of an nd-world GM copy (read, and honoured only when the GM ticks "keep the visibility saved in the export")
+    Visible,
     Field(String),
 }
 
@@ -112,6 +114,7 @@ fn col_of(header: &str) -> Col {
         "aliases" | "alias" | "псевдонимы" | "алиасы" => Col::Aliases,
         "image" | "picture" | "портрет" | "картинка" | "изображение" => Col::Image,
         "id" => Col::Id,
+        "visible_to_players" => Col::Visible,
         _ => Col::Field(header.trim().to_string()),
     }
 }
@@ -171,6 +174,7 @@ fn rows_to_proposals(path: &str, item_idx: i64, rows: Vec<(usize, Vec<(Col, Stri
             folder: get(&Col::Folder).unwrap_or_else(|| folder_of_file.to_string()),
             source: Some(Source { item_idx, path: path.to_string(), line: line as u32 }),
             external_id: get(&Col::Id).unwrap_or_default(),
+            visibility: if get(&Col::Visible).is_some_and(|v| matches!(v.to_lowercase().as_str(), "true" | "1" | "yes")) { "players".to_string() } else { String::new() },
             fields,
             media,
             content_sha256: sha_hex(norm.as_bytes()),
@@ -181,10 +185,20 @@ fn rows_to_proposals(path: &str, item_idx: i64, rows: Vec<(usize, Vec<(Col, Stri
 }
 
 /// A CSV / TSV file. `ext` is "csv" or "tsv".
+/// The cell as it was before a spreadsheet guard: `'=A1` and `'- item` lose the leading apostrophe, `'tis` and `'42` keep it.
+pub fn unguard(cell: &str) -> String {
+    let mut ch = cell.chars();
+    match (ch.next(), ch.next()) {
+        (Some('\''), Some(c)) if matches!(c, '=' | '+' | '-' | '@') => cell[1..].to_string(),
+        _ => cell.to_string(),
+    }
+}
+
 pub fn read_csv(path: &str, item_idx: i64, bytes: &[u8], ext: &str, ctx: &Ctx) -> Table {
     let text = decode(bytes);
     let delim = delimiter(&text, ext);
-    let mut it = parse_rows(&text, delim).into_iter();
+    // a cell that began with `=`, `+`, `-` or `@` was written with a leading `'` so a spreadsheet would not run it (nd-world's own tables do this): take it off
+    let mut it = parse_rows(&text, delim).into_iter().map(|(line, cells)| (line, cells.into_iter().map(|c| unguard(&c)).collect::<Vec<_>>()));
     let Some((_, head)) = it.next() else { return Table { proposals: vec![], skipped: 0, cut: 0 } };
     let cols: Vec<Col> = head.iter().take(MAX_COLS).map(|h| col_of(h)).collect();
     let rows = it.map(|(line, cells)| (line, cols.iter().cloned().zip(cells).collect::<Vec<_>>())).collect();
@@ -282,6 +296,15 @@ mod tests {
         assert_eq!(t.proposals[0].tags, vec!["a", "b"]);
         assert_eq!(t.proposals[0].fields.get("ac").and_then(|v| v.as_str()), Some("13"));
         assert!(read_json("x.json", 0, b"{\"a\":1}", &ctx(&k)).is_err());
+    }
+
+    #[test]
+    fn a_spreadsheet_guard_is_taken_off_and_visibility_is_read() {
+        assert_eq!((unguard("'=A1").as_str(), unguard("'- item").as_str(), unguard("'tis").as_str(), unguard("'42").as_str(), unguard("plain").as_str()), ("=A1", "- item", "'tis", "'42", "plain"));
+        let k = kinds();
+        let t = read_csv("a.csv", 1, "name,visible_to_players,summary\nWolf,true,'-x\nBear,false,y\n".as_bytes(), "csv", &ctx(&k));
+        assert_eq!((t.proposals[0].visibility.as_str(), t.proposals[1].visibility.as_str(), t.proposals[0].summary.as_str()), ("players", "", "-x"));
+        assert!(!t.proposals[0].fields.contains_key("visible_to_players"));
     }
 
     #[test]
