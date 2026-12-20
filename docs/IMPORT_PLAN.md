@@ -581,7 +581,7 @@ never create entities.
 **Risks/Rollback:** mapping guesses — the review list lets the GM change kind; revert. **Depends on:** IM-10.
 
 ### IM-12 CSV / TSV / JSON tables importer (M)
-Status: TODO
+Status: DONE 6779d36
 
 **Problem/evidence:** no CSV import exists (1.2); `world_workbench/docs.rs:413` `parse_csv` is a reusable reader.
 
