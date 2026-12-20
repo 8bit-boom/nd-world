@@ -346,7 +346,7 @@ Status: DONE a8e86d7
 **Risks/Rollback:** none beyond the module. **Depends on:** IM-01.
 
 ### IM-03 Zip reader with name decoding (M)
-Status: TODO
+Status: DONE 9116235
 
 **Problem/evidence:** zip 2.6.1 decodes non-flagged names as CP437 (`zip-2.6.1/src/read.rs:1299`), which turns Russian Windows zips (CP866) into
 `ÅÑ…` noise; 1.4/2.3.
