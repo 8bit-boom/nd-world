@@ -824,7 +824,7 @@ with players — choose Player copy for that."), and a "Download" button. `stati
 **Depends on:** EX-02 (EX-03..05 for the layouts to be selectable; hide unfinished ones).
 
 ### EX-09 Round trip in the inventory: restore or merge from an nd-world export (S)
-Status: TODO
+Status: DONE 12338a11
 
 **Change:** when the batch manifest says `nd-export`, the dialog shows a banner "nd-world export from <world> (<date>, <audience>)" and preselects every
 entity file as `structured`, attachments as `picture`/`clip`, and the re-import defaults of IM-16 (new / changed / unchanged counts). A "Merge mode" select:
