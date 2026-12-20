@@ -4,6 +4,8 @@
 # copies are made by the Rust nd-assets program (rust/nd-gateway/src/assets.rs) in the gateway stage; the JavaScript is minified by esbuild in its own throw-away stage
 # (white space and comments only). The encoders are Rust's (the pictures are equivalent, not byte-identical).
 #
+# RAR archives are read by the pure-Rust `rars` crate (cargo feature `rar`, owner decision OD-01; the import dialog lists .rar only in a build that has it).
+#
 # Served here since the first draft: an https:// Studio (rustls; the system CA store, SSL_CERT_FILE honoured), video uploads' ffmpeg conversions and
 # posters, GIF / AVIF / animated pictures (ffmpeg's first frame) and PDF text (lopdf; spacing can differ from pypdf's), TZ-aware local times.
 # Not served here (no Python to forward to; they answer 501 with the reason): the legacy Ollama back end's routes (a Studio key is served), FastAPI's
@@ -29,14 +31,14 @@ COPY rust/nd-gateway/Cargo.toml nd-gateway/Cargo.toml
 COPY rust/nd-render/Cargo.toml nd-render/Cargo.toml
 COPY rust/nd-perm/Cargo.toml nd-perm/Cargo.toml
 RUN mkdir -p nd-gateway/src nd-render/src nd-perm/src && echo "fn main() {}" > nd-gateway/src/main.rs && touch nd-gateway/src/lib.rs nd-render/src/lib.rs nd-perm/src/lib.rs \
-    && cargo build --release --locked --target "$(uname -m)-unknown-linux-musl" -p nd-gateway; \
+    && cargo build --release --locked --target "$(uname -m)-unknown-linux-musl" -p nd-gateway --features rar; \
     rm -rf nd-gateway/src nd-render/src nd-perm/src
 COPY rust/nd-gateway/src nd-gateway/src
 COPY rust/nd-render/src nd-render/src
 COPY rust/nd-render/data nd-render/data
 COPY rust/nd-perm/src nd-perm/src
 RUN touch nd-gateway/src/main.rs nd-gateway/src/lib.rs nd-render/src/lib.rs nd-perm/src/lib.rs \
-    && cargo build --release --locked --target "$(uname -m)-unknown-linux-musl" -p nd-gateway --bins \
+    && cargo build --release --locked --target "$(uname -m)-unknown-linux-musl" -p nd-gateway --features rar --bins \
     && cp "target/$(uname -m)-unknown-linux-musl/release/nd-gateway" /nd-gateway \
     && cp "target/$(uname -m)-unknown-linux-musl/release/nd-assets" /nd-assets
 

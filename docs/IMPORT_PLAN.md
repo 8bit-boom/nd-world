@@ -420,7 +420,7 @@ file is deleted at once. `GET /options` returns `formats: [".zip", ".7z"]` (+ `"
 **Risks/Rollback:** none. **Depends on:** IM-01.
 
 ### IM-06 RAR extraction with the pure-Rust `rars` crate (M)
-Status: DONE aaa00f0 (rars =0.13.5, feature rar, off by default)
+Status: DONE aaa00f0 (rars =0.13.5, feature `rar`); the image is built with `--features rar` (owner: yes), see the Dockerfile and docs/FORK_STATUS.md
 
 **Problem/evidence:** 1.4 (RAR rows).
 
@@ -1100,7 +1100,7 @@ import for vaults and bundles).
 
 | Id | Question | Options | Recommendation |
 |---|---|---|---|
-| OD-01 | **DECIDED (a) `rars`** — RAR support | (a) `rars` pure-Rust read-only behind a cargo feature; (b) detect and refuse "repack as zip/7z"; (c) `unrar` (C++ UnRAR via `cc`) | **(a) `rars`**: pure Rust, Apache-2.0, no Dockerfile change, +~2.4 MB unoptimised, tests can build RAR4/RAR5 fixtures. Risk: a 7-month-old crate ("could use more testing at volume"), so keep it behind strict limits and the `rar` feature. If unsure: **(b)** (IM-05 already does it). Not (c): needs a C++ toolchain in the static musl build stage and carries the non-OSI UnRAR licence. IM-06 waits for this. |
+| OD-01 | **DECIDED (a) `rars`, enabled in the Docker image** — RAR support | (a) `rars` pure-Rust read-only behind a cargo feature; (b) detect and refuse "repack as zip/7z"; (c) `unrar` (C++ UnRAR via `cc`) | **(a) `rars`**: pure Rust, Apache-2.0, no Dockerfile change, +~2.4 MB unoptimised, tests can build RAR4/RAR5 fixtures. Risk: a 7-month-old crate ("could use more testing at volume"), so keep it behind strict limits and the `rar` feature. If unsure: **(b)** (IM-05 already does it). Not (c): needs a C++ toolchain in the static musl build stage and carries the non-OSI UnRAR licence. IM-06 waits for this. |
 | OD-02 | Password-protected archives | refuse / password field | **Refuse in v1.** A later password field is cheap for 7z AES (`aes256` feature) and zip AES (`aes-crypto`), but passwords must never be stored; decide later. |
 | OD-03 | Size limits | 2.2 defaults | **512 MiB upload, 2 GiB unpacked, 5,000 files, per-class per-file caps**; raise via `ND_ARCHIVE_MAX_MB` if audio-heavy archives are common. |
 | OD-04 | Pictures become portraits automatically? | always / only when empty and exact / never | **Only when the entity has no picture and the match is explicit or by exact name/alias; otherwise a hidden Media picture.** |
