@@ -924,7 +924,7 @@ changed". Pure helpers: `groupRows(rows, by)`, `applyBulk(rows, ids, change)`, `
 **Depends on:** IM-10.
 
 ### IM-23 Per-part timing for honest GPU-time estimates (S)
-Status: TODO
+Status: DONE
 
 **Change:** `doc_import_parts.started_at/finished_at` (2.4) set by the worker; `doc_import::job::seconds_per_part(db, model)` = median of the last 50 done
 AI parts of the same model (from `options_json.think` + backend model name if stored; else all), clamped 5..1800, else 120. Used by IM-07's estimate and
