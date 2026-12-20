@@ -441,7 +441,7 @@ refused "multi-part RAR archives are not supported: join or repack them". `detec
 **Risks/Rollback:** young crate (1.4); hostile input. Rollback: `default-features` without `rar`, or revert. **Depends on:** IM-02, IM-05.
 
 ### IM-07 Classification, inventory tree and the AI estimate (M)
-Status: TODO
+Status: DONE 8c3239e
 
 **Problem/evidence:** Part B; classes in 2.6; the Campaign Summary estimate pattern `campaign_summary.rs:1452-1476`.
 
