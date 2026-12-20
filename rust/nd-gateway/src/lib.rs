@@ -20,6 +20,7 @@ pub mod entity_history;
 pub mod entity_fields;
 pub mod ai_stats;
 pub mod archive_import;
+pub mod archive_export;
 pub mod audience;
 pub mod doc_import;
 pub mod calendar;
@@ -379,6 +380,11 @@ async fn handle_inner(State(app): State<App>, req: Request<Body>) -> Response {
     }
     if archive_import::handles(req.method(), req.uri().path()) {
         return archive_import::serve(app.cfg.clone(), req).await.unwrap_or_else(|| {
+            axum::http::Response::builder().status(axum::http::StatusCode::NOT_IMPLEMENTED).body(axum::body::Body::empty()).unwrap()
+        });
+    }
+    if archive_export::handles(req.method(), req.uri().path()) {
+        return archive_export::serve(app.cfg.clone(), req).await.unwrap_or_else(|| {
             axum::http::Response::builder().status(axum::http::StatusCode::NOT_IMPLEMENTED).body(axum::body::Body::empty()).unwrap()
         });
     }

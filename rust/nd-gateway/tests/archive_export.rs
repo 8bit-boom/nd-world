@@ -121,3 +121,195 @@ async fn the_download_and_preview_routes_still_filter_through_the_shared_audienc
     let (st, _, _) = common::send(&t.app, "GET", "/kind/character/download.zip", &player, None, &[]).await;
     assert_eq!(st.as_u16(), 200);
 }
+
+// ── EX-02: the export engine ──────────────────────────────────────────────────────────────────────────────────────────
+
+use axum::body::{to_bytes, Body};
+use axum::http::{header, Request};
+use std::io::Read;
+use tower::ServiceExt;
+
+/// Raw bytes of a GET (the common helper turns the body into text).
+async fn get_bytes(t: &common::TestApp, path: &str, cookie: &str) -> (u16, Vec<u8>) {
+    let mut b = Request::builder().method("GET").uri(path);
+    if !cookie.is_empty() {
+        b = b.header(header::COOKIE, cookie);
+    }
+    let resp = t.app.clone().oneshot(b.body(Body::empty()).unwrap()).await.unwrap();
+    let st = resp.status().as_u16();
+    (st, to_bytes(resp.into_body(), 256 << 20).await.unwrap().to_vec())
+}
+
+async fn call(t: &common::TestApp, method: &str, path: &str, body: Option<Value>) -> (u16, Value) {
+    let (st, _, text) = common::send(&t.app, method, path, &t.gm, body, &[]).await;
+    (st.as_u16(), serde_json::from_str(&text).unwrap_or(Value::String(text)))
+}
+
+/// Prepare an export and download it: (the create answer, the zip's entries by name).
+async fn export(t: &common::TestApp, body: Value) -> (Value, std::collections::BTreeMap<String, Vec<u8>>) {
+    let (st, made) = call(t, "POST", "/api/archive-export", Some(body)).await;
+    assert_eq!(st, 200, "{made}");
+    let (st, bytes) = get_bytes(t, made["download_url"].as_str().unwrap(), &t.gm).await;
+    assert_eq!(st, 200, "{}", String::from_utf8_lossy(&bytes));
+    (made, unzip(&bytes))
+}
+
+fn unzip(bytes: &[u8]) -> std::collections::BTreeMap<String, Vec<u8>> {
+    let mut z = zip::ZipArchive::new(std::io::Cursor::new(bytes.to_vec())).expect("the download is a zip");
+    let mut out = std::collections::BTreeMap::new();
+    for i in 0..z.len() {
+        let mut f = z.by_index(i).unwrap();
+        let mut data = vec![];
+        f.read_to_end(&mut data).unwrap();
+        out.insert(f.name().to_string(), data);
+    }
+    out
+}
+
+fn text_of(files: &std::collections::BTreeMap<String, Vec<u8>>, name: &str) -> String {
+    String::from_utf8_lossy(files.get(name).unwrap_or_else(|| panic!("no entry {name}: {:?}", files.keys().collect::<Vec<_>>()))).to_string()
+}
+
+fn insert_entity(c: &rusqlite::Connection, id: i64, kind: &str, name: &str, folder: &str, tags: &str, visible: i64, body: &str) {
+    c.execute(
+        "INSERT INTO entities (id, world_id, kind, name, folder, tags, summary, body, visible_to_players, created_at, updated_at) VALUES (?1, 1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, '2026-12-01 10:00:00', '2026-12-02 11:00:00')",
+        rusqlite::params![id, kind, name, folder, tags, format!("About {name}"), body, visible],
+    ).unwrap();
+}
+
+fn seed_selection(c: &rusqlite::Connection) {
+    insert_entity(c, 801, "character", "Мира", "Cast/Crew", "ship, crew", 1, "Captain of the Gull.");
+    insert_entity(c, 802, "character", "Bob", "Cast", "crew", 0, "Secret cook.");
+    insert_entity(c, 803, "creature", "Dire wolf", "Bestiary/Beasts", "beast", 1, "Grey.");
+    insert_entity(c, 804, "location", "Pier 9", "", "harbor", 1, "Where the ferry ends.");
+    insert_entity(c, 805, "note", "Campaign Summary — Gull", "", "lore, campaign-summary", 0, "Generated summary.");
+    c.execute("INSERT INTO campaigns (id, world_id, name, layout, created_at) VALUES (7, 1, 'Gull run', '', 0)", []).unwrap();
+    for (i, id) in [801, 804, 805].iter().enumerate() {
+        c.execute("INSERT INTO session_room_items (world_id, game_session_id, kind, ref, section, sort, created_at) VALUES (1, 7, 'entity', ?1, 'Cast', ?2, 0)", rusqlite::params![id.to_string(), i as i64]).unwrap();
+    }
+    c.execute("INSERT INTO session_room_items (world_id, game_session_id, kind, ref, section, sort, created_at) VALUES (1, 7, 'note', 'free text', 'Cast', 9, 0)", []).unwrap();
+}
+
+fn names_in(files: &std::collections::BTreeMap<String, Vec<u8>>) -> Vec<String> {
+    let mut v: Vec<String> = files.iter().filter(|(n, _)| n.ends_with(".md") && *n != "README.md").map(|(n, _)| n.rsplit('/').next().unwrap().trim_end_matches(".md").to_string()).collect();
+    v.sort();
+    v
+}
+
+#[tokio::test]
+async fn players_get_403_and_nobody_gets_401() {
+    let t = common::start("ex02-auth.db").await;
+    common::add_user(&t, 20, "p20@example.test", "player");
+    let player = common::login(&t, "p20@example.test", "pw-p20@example.test").await;
+    for (m, p, b) in [("GET", "/api/archive-export/options", None), ("POST", "/api/archive-export/estimate", Some(json!({}))), ("POST", "/api/archive-export", Some(json!({}))), ("GET", "/api/archive-export/1", None), ("GET", "/api/archive-export/1/download", None)] {
+        let (st, _, _) = common::send(&t.app, m, p, &player, b.clone(), &[]).await;
+        assert_eq!(st.as_u16(), 403, "{m} {p}");
+        let (st, _, _) = common::send(&t.app, m, p, "", b, &[]).await;
+        assert_eq!(st.as_u16(), 401, "{m} {p}");
+    }
+}
+
+#[tokio::test]
+async fn the_selection_by_kind_folder_tag_campaign_is_exact() {
+    let t = common::start("ex02-select.db").await;
+    seed_selection(&db(&t));
+    let names = |sel: Value| {
+        let t = &t;
+        async move {
+            let (_, files) = export(t, json!({"layout": "vault", "selection": sel})).await;
+            names_in(&files)
+        }
+    };
+    assert_eq!(names(json!({})).await, vec!["Bob", "Dire wolf", "Pier 9", "Мира"], "the whole world; the Campaign Summary is left out unless asked for");
+    assert_eq!(names(json!({"kind": "character"})).await, vec!["Bob", "Мира"]);
+    assert_eq!(names(json!({"folder": "Cast"})).await, vec!["Bob", "Мира"], "a folder includes what is below it");
+    assert_eq!(names(json!({"folder": "Cast/Crew"})).await, vec!["Мира"]);
+    assert_eq!(names(json!({"tag": "CREW"})).await, vec!["Bob", "Мира"], "a tag, any case");
+    assert_eq!(names(json!({"campaign_id": 7})).await, vec!["Pier 9", "Мира"], "what the campaign pinned, not the summary");
+    assert_eq!(names(json!({"ids": [803, 804, 99999]})).await, vec!["Dire wolf", "Pier 9"]);
+    assert_eq!(names(json!({"kind": "character", "tag": "ship"})).await, vec!["Мира"], "filters combine");
+    let (_, files) = export(&t, json!({"layout": "vault", "include": {"summary": true}})).await;
+    assert!(names_in(&files).contains(&"Campaign Summary — Gull".to_string()));
+    // a campaign of another world is refused, an empty selection is refused
+    let (st, v) = call(&t, "POST", "/api/archive-export", Some(json!({"selection": {"campaign_id": 424242}}))).await;
+    assert_eq!(st, 400, "{v}");
+    let (st, _) = call(&t, "POST", "/api/archive-export", Some(json!({"selection": {"kind": "feat"}}))).await;
+    assert_eq!(st, 400, "nothing to export");
+    let (st, _) = call(&t, "POST", "/api/archive-export", Some(json!({"layout": "pdf"}))).await;
+    assert_eq!(st, 400);
+}
+
+#[tokio::test]
+async fn the_zip_has_a_manifest_and_a_stable_order() {
+    let t = common::start("ex02-stable.db").await;
+    seed_selection(&db(&t));
+    let (made, a) = export(&t, json!({"layout": "vault"})).await;
+    std::thread::sleep(std::time::Duration::from_millis(1100));
+    let (_, b) = export(&t, json!({"layout": "vault"})).await;
+    assert_eq!(a.keys().collect::<Vec<_>>(), b.keys().collect::<Vec<_>>(), "the same entries");
+    for (name, data) in &a {
+        if name != "manifest.json" {
+            assert_eq!(data, &b[name], "{name} differs between two exports of unchanged data");
+        }
+    }
+    let m: Value = serde_json::from_slice(&a["manifest.json"]).unwrap();
+    assert_eq!((m["app"].as_str(), m["format"].as_str(), m["format_version"].as_i64()), (Some("nd-world"), Some("nd-export"), Some(1)));
+    assert_eq!((m["audience"].as_str(), m["layout"].as_str(), m["counts"]["entities"].as_i64()), (Some("gm"), Some("vault"), Some(4)));
+    assert_eq!(m["export_id"].as_str().unwrap().len(), 32);
+    let mb: Value = serde_json::from_slice(&b["manifest.json"]).unwrap();
+    assert_eq!(m["export_id"], mb["export_id"], "one id for the world, so a later export is recognised on import");
+    assert!(m["created_at"].as_str().unwrap().ends_with('Z'));
+    // the file name, Cyrillic kept inside, one folder per kind
+    let name = made["file_name"].as_str().unwrap();
+    assert!(name.starts_with("neon-dragons-vault-") && name.ends_with(".zip") && name.is_ascii(), "{name}");
+    assert!(a.keys().any(|k| k.ends_with("/Мира.md")), "{:?}", a.keys().collect::<Vec<_>>());
+    assert!(a.keys().all(|k| !k.contains("..") && !k.starts_with('/')));
+}
+
+#[tokio::test]
+async fn a_download_link_works_once() {
+    let t = common::start("ex02-once.db").await;
+    seed_selection(&db(&t));
+    let (st, made) = call(&t, "POST", "/api/archive-export", Some(json!({"layout": "tables"}))).await;
+    assert_eq!(st, 200, "{made}");
+    let url = made["download_url"].as_str().unwrap().to_string();
+    let (st, bytes) = get_bytes(&t, &url, &t.gm).await;
+    assert_eq!(st, 200);
+    assert_eq!(&bytes[..2], b"PK");
+    let (st, _) = get_bytes(&t, &url, &t.gm).await;
+    assert_eq!(st, 410, "a second GET is gone");
+    // an unknown id, and a prepared link that ran out
+    let (st, _) = get_bytes(&t, "/api/archive-export/9999/download", &t.gm).await;
+    assert_eq!(st, 404);
+    let (_, made) = call(&t, "POST", "/api/archive-export", Some(json!({"layout": "tables"}))).await;
+    db(&t).execute("UPDATE archive_exports SET expires_at = 1 WHERE id = ?1", [made["id"].as_i64().unwrap()]).unwrap();
+    let (st, _) = get_bytes(&t, made["download_url"].as_str().unwrap(), &t.gm).await;
+    assert_eq!(st, 410, "expired");
+}
+
+#[tokio::test]
+async fn the_export_is_logged_in_archive_exports() {
+    let t = common::start("ex02-log.db").await;
+    seed_selection(&db(&t));
+    let (made, _) = export(&t, json!({"layout": "bundle", "audience": "players", "selection": {"kind": "character"}, "include": {"clips": true}})).await;
+    let (st, row) = call(&t, "GET", &format!("/api/archive-export/{}", made["id"]), None).await;
+    assert_eq!(st, 200, "{row}");
+    let e = &row["export"];
+    assert_eq!((e["status"].as_str(), e["audience"].as_str(), e["layout"].as_str()), (Some("streamed"), Some("players"), Some("bundle")));
+    assert_eq!(e["selection"]["kind"], "character");
+    assert_eq!(e["include"]["clips"], true);
+    assert_eq!(e["counts"]["entities"], 1, "only Мира is visible to players");
+    assert_eq!(e["counts"]["left_out"], 1, "the GM is told one entity was left out");
+    assert!(e["size"].as_i64().unwrap() > 0 && e["created_at"].as_i64().unwrap() > 0 && e["finished_at"].as_i64().unwrap() > 0, "{e}");
+    let (db_audience, by): (String, i64) = db(&t).query_row("SELECT audience, created_by FROM archive_exports WHERE id=?1", [made["id"].as_i64().unwrap()], |r| Ok((r.get(0)?, r.get(1)?))).unwrap();
+    assert_eq!(db_audience, "players");
+    assert!(by > 0, "who");
+    // the default audience is the GM copy, with the warning
+    let (_, made2) = (0, call(&t, "POST", "/api/archive-export", Some(json!({}))).await.1);
+    assert_eq!(made2["estimate"]["audience"], "gm");
+    assert!(made2["estimate"]["warning"].as_str().unwrap().contains("GM-only text"));
+    let (_, opts) = call(&t, "GET", "/api/archive-export/options", None).await;
+    assert_eq!(opts["default_audience"], "gm");
+    let (_, player_copy) = call(&t, "POST", "/api/archive-export/estimate", Some(json!({"audience": "players"}))).await;
+    assert!(player_copy["estimate"]["warning"].is_null());
+}

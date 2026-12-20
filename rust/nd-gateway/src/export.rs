@@ -329,7 +329,7 @@ pub fn admin_backup(pages: &crate::pages::Pages, cfg: &Config, uri: &Uri, header
     let (tx, mut rx) = tokio::sync::mpsc::channel::<Result<bytes::Bytes, std::io::Error>>(8);
     let snap_t = snap.clone();
     std::thread::spawn(move || {
-        let mut w = ChanWriter { tx: tx.clone(), buf: Vec::with_capacity(CHUNK) };
+        let mut w = ChanWriter::new(tx.clone());
         let res = write_backup_zip(&mut w, &snap_t, &manifest_text, &uploads, &maps_dir, &cartographer_dir).and_then(|_| w.flush());
         let _ = std::fs::remove_file(&snap_t);
         if let Err(e) = res {
@@ -352,37 +352,7 @@ pub fn admin_backup(pages: &crate::pages::Pages, cfg: &Config, uri: &Uri, header
         .ok()
 }
 
-const CHUNK: usize = 256 * 1024;
-
-/// A `Write` that hands the zip to the response in 256 KiB pieces (it blocks while the client reads slower than the zip is made)
-struct ChanWriter {
-    tx: tokio::sync::mpsc::Sender<Result<bytes::Bytes, std::io::Error>>,
-    buf: Vec<u8>,
-}
-
-impl Write for ChanWriter {
-    fn write(&mut self, data: &[u8]) -> std::io::Result<usize> {
-        self.buf.extend_from_slice(data);
-        if self.buf.len() >= CHUNK {
-            self.flush()?;
-        }
-        Ok(data.len())
-    }
-    fn flush(&mut self) -> std::io::Result<()> {
-        if self.buf.is_empty() {
-            return Ok(());
-        }
-        let piece = bytes::Bytes::from(std::mem::replace(&mut self.buf, Vec::with_capacity(CHUNK)));
-        self.tx.blocking_send(Ok(piece)).map_err(|_| std::io::Error::new(std::io::ErrorKind::BrokenPipe, "the download was closed"))
-    }
-}
-
-/// Media that is compressed already goes in stored: deflating it again costs minutes on a big instance and saves nothing
-fn stored_kind(name: &str) -> bool {
-    let ext = name.rsplit('.').next().unwrap_or("").to_ascii_lowercase();
-    matches!(ext.as_str(), "jpg" | "jpeg" | "png" | "webp" | "avif" | "gif" | "mp3" | "mp4" | "m4a" | "webm" | "ogg" | "opus" | "mkv" | "mov"
-        | "wav" | "flac" | "zip" | "gz" | "7z" | "pdf" | "glb")
-}
+pub(crate) use crate::archive_export::zipout::{stored_kind, ChanWriter};
 
 /// The backup zip: world.db (the VACUUM INTO snapshot), manifest.json, every uploaded file, every map json - the entry names Python's had
 fn write_backup_zip(w: &mut ChanWriter, snap: &std::path::Path, manifest: &str, uploads: &std::path::Path, maps_dir: &std::path::Path, cartographer_dir: &std::path::Path) -> std::io::Result<()> {
@@ -491,7 +461,7 @@ mod backup_tests {
         std::fs::create_dir_all(cartographer.join("doc_test")).unwrap();
         std::fs::write(cartographer.join("doc_test/manifest.json"), r#"{"id":"doc_test"}"#).unwrap();
         let (tx, mut rx) = tokio::sync::mpsc::channel::<Result<bytes::Bytes, std::io::Error>>(64);
-        let mut writer = ChanWriter { tx, buf: Vec::with_capacity(CHUNK) };
+        let mut writer = ChanWriter::new(tx);
         write_backup_zip(&mut writer, &snap, r#"{"app":"nd-world"}"#, &uploads, &maps, &cartographer).unwrap();
         writer.flush().unwrap();
         drop(writer);

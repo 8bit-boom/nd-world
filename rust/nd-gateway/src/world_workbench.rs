@@ -19,7 +19,7 @@ use crate::writes;
 
 mod agent;
 pub(crate) mod ask;
-mod docs;
+pub(crate) mod docs;
 mod chart;
 pub(crate) mod files;
 mod pdfdoc;

@@ -391,6 +391,11 @@ pub fn to_xlsx(sheets: &[Sheet]) -> Vec<u8> {
 
 /// CSV text from rows. A text cell that starts with `=`, `+`, `-` or `@` (and is not a number) gets a leading `'` so a spreadsheet will not run it as a formula.
 pub fn to_csv(rows: &[Vec<serde_json::Value>]) -> String {
+    to_delimited(rows, ',')
+}
+
+/// `to_csv` with another delimiter (a tab for TSV); a cell with the delimiter, a quote or a line break is quoted.
+pub fn to_delimited(rows: &[Vec<serde_json::Value>], delim: char) -> String {
     use serde_json::Value as V;
     rows.iter()
         .map(|r| {
@@ -399,10 +404,10 @@ pub fn to_csv(rows: &[Vec<serde_json::Value>]) -> String {
                     let t = match v { V::Null => String::new(), V::String(s) => {
                         if s.starts_with(['=', '+', '-', '@']) && s.trim().parse::<f64>().is_err() { format!("'{s}") } else { s.clone() }
                     } o => o.to_string() };
-                    if t.contains([',', '"', '\n', '\r']) { format!("\"{}\"", t.replace('"', "\"\"")) } else { t }
+                    if t.contains([delim, '"', '\n', '\r']) { format!("\"{}\"", t.replace('"', "\"\"")) } else { t }
                 })
                 .collect::<Vec<_>>()
-                .join(",")
+                .join(&delim.to_string())
         })
         .collect::<Vec<_>>()
         .join("\r\n")
