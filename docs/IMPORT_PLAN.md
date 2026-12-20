@@ -892,7 +892,7 @@ second click in the UI. `GET /api/doc-import/jobs/{id}/diff?row=<id>` returns a 
 **Depends on:** none.
 
 ### IM-21 Outline context per part and the quote guard (S-M)
-Status: TODO
+Status: DONE 0ddf1425
 
 **Problem/evidence:** each part knows its label and the end of the previous part (`DOCUMENT_IMPORT.md` "Chunking"), but not the document's outline;
 quotes not found are dropped with a warning (`DOCUMENT_IMPORT.md` "Never invent"), yet a proposal without any quote stays ticked.
