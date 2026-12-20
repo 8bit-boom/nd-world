@@ -50,6 +50,10 @@ fn special_of(mode: Option<u32>, symlink: bool) -> Option<&'static str> {
 }
 
 impl ArchiveReader for ZipReader {
+    fn encoding(&self) -> String {
+        self.encoding.clone()
+    }
+
     fn list(&mut self, budget: &mut Budget) -> Result<Vec<Entry>, Refusal> {
         let n = self.za.len();
         if n > budget.limits.max_entries {

@@ -342,6 +342,10 @@ pub trait ArchiveReader {
     fn list(&mut self, budget: &mut Budget) -> Result<Vec<Entry>, Refusal>;
     /// The start of some members, for classification: (idx, bytes wanted). `f` is called once per member read.
     fn heads(&mut self, wanted: &[(usize, usize)], budget: &mut Budget, f: &mut dyn FnMut(usize, &[u8])) -> Result<(), Refusal>;
+    /// The code page the names were read with (`utf8` unless the format has legacy names).
+    fn encoding(&self) -> String {
+        "utf8".into()
+    }
     /// Write the wanted members to `m<idx>.bin` files in `tmp`.
     fn extract(&mut self, wanted: &[usize], tmp: &Path, budget: &mut Budget) -> Result<Extracted, Refusal>;
 }
