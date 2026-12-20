@@ -132,3 +132,37 @@ test('near names: the threshold is one of three, the choice shows its score and 
   assert.match(labels[1], /same name, other transliteration/);
   assert.match(labels[2], /similar name \(0\.87\)/);
 });
+
+test('merge strategies: a row keeps its strategy only while it merges, and replacing needs the second confirmation', () => {
+  const st = rows();
+  assert.equal(st[0].strategy, 'fill', 'the default is today\'s behaviour');
+  st[0].strategy = 'replace';
+  assert.equal(core.replaceCount(st), 1);
+  st[0].tick = false;
+  assert.equal(core.replaceCount(st), 0, 'an unticked row replaces nothing');
+  st[0].tick = true;
+  const p = core.applyPayload(st, true);
+  assert.equal(p.confirm_replace, true);
+  assert.equal(p.rows.find((r) => r.id === 'r1').strategy, 'replace');
+  assert.equal(p.rows.find((r) => r.id === 'r3').strategy, 'fill', 'a row that creates has no strategy');
+  assert.equal(core.applyPayload(st).confirm_replace, false);
+  core.setChoice(st[0], 'create');
+  assert.equal(core.replaceCount(st), 0, 'choosing a new entity is not a replace');
+  assert.equal(core.strategyValue('delete everything'), 'fill');
+  assert.deepEqual(core.STRATEGIES.map((s) => s.value), ['fill', 'append', 'replace']);
+});
+
+test('the diff of a strategy is shown field by field, escaped, and says so when nothing changes', () => {
+  const d = { target: { id: 7, name: 'Mira <b>' }, strategies: {
+    fill: { changed: false, fields: [] },
+    replace: { changed: true, fields: [
+      { field: 'summary', before: 'Old.', after: 'New <i>.', added: 8, removed: 4, lines: [] },
+      { field: 'body', before: null, after: null, added: 20, removed: 10, lines: [{ t: 'eq', x: 'same', a: 1, b: 1 }, { t: 'del', x: 'old line', a: 2 }, { t: 'add', x: 'new line', b: 2 }, { t: 'gap', n: 3 }] },
+    ] } } };
+  assert.match(core.diffHtml(d, 'fill'), /Nothing would change in “Mira &lt;b&gt;”/);
+  const html = core.diffHtml(d, 'replace');
+  assert.match(html, /<strong>summary<\/strong>[\s\S]*- Old\.[\s\S]*\+ New &lt;i&gt;\./);
+  assert.match(html, /<strong>body<\/strong>[\s\S]*- old line[\s\S]*\+ new line[\s\S]*… 3 unchanged lines/);
+  assert.ok(!html.includes('<i>'));
+  assert.deepEqual(core.diffLines(d.strategies.replace.fields[1]).map((l) => l.cls), ['eq', 'del', 'add', 'gap']);
+});

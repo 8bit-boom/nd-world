@@ -923,3 +923,83 @@ async fn dupes_find_another_transliteration_and_the_threshold_is_the_gms_choice(
     let m = v3["review"].as_array().unwrap().iter().find(|r| r["name"] == "Harbor Master").unwrap();
     assert!(m["candidates"][0]["score"].as_f64().unwrap() >= 0.9 || m["candidates"].as_array().unwrap().is_empty(), "{m}");
 }
+
+// ── IM-20: merge strategies and the field-level diff ─────────────────────────────────────────────────────────────────
+
+const OLD_MIRA: &str = "INSERT INTO entities (id, world_id, kind, name, aliases, summary, body, tags, folder, visible_to_players, created_at, updated_at) VALUES (701, 1, 'character', 'Captain Mira', 'Skipper', 'The old skipper.', 'Her own words here.', 'ship', 'Old', 1, '2026-12-01 10:00:00', '2026-12-01 10:00:00')";
+
+fn merge_rows(v: &Value, strategy: &str) -> Vec<Value> {
+    rows_of(v).into_iter().map(|mut r| {
+        r["strategy"] = json!(strategy);
+        r
+    }).collect()
+}
+
+#[tokio::test]
+async fn merge_replace_needs_confirmation() {
+    let (t, _) = world("di_merge_confirm.db", by_words(vec![("Captain Mira", mira())])).await;
+    db(&t).execute(OLD_MIRA, []).unwrap();
+    let (jid, v) = run(&t, "Crew.md", NOTES_MD.as_bytes().to_vec(), json!({})).await;
+    let (st, e) = apply(&t, jid, merge_rows(&v, "replace")).await;
+    assert_eq!(st, 400, "{e}");
+    assert!(e["detail"].as_str().unwrap().contains("Replace") && e["detail"].as_str().unwrap().contains("Confirm"), "{e}");
+    let body: String = db(&t).query_row("SELECT body FROM entities WHERE id=701", [], |r| r.get(0)).unwrap();
+    assert_eq!(body, "Her own words here.", "nothing was written");
+    // the job was not claimed by the refused request: the confirmed one goes through
+    let (st, a) = call(&t, "POST", &format!("/api/doc-import/jobs/{jid}/apply"), Some(json!({"rows": merge_rows(&v, "replace"), "confirm_replace": true}))).await;
+    assert_eq!(st, 200, "{a}");
+    assert_eq!(a["merged"][0]["strategy"], "replace");
+    // fill and append never need it
+    let (jid2, v2) = run(&t, "Crew2.md", NOTES_MD.as_bytes().to_vec(), json!({})).await;
+    assert_eq!(apply(&t, jid2, merge_rows(&v2, "append")).await.0, 200);
+}
+
+#[tokio::test]
+async fn merge_replace_overwrites_and_undo_restores() {
+    let (t, _) = world("di_merge_replace.db", by_words(vec![("Captain Mira", mira())])).await;
+    db(&t).execute(OLD_MIRA, []).unwrap();
+    let (jid, v) = run(&t, "Crew.md", NOTES_MD.as_bytes().to_vec(), json!({"tags": ["harbor"], "folder": "Imports"})).await;
+    let (st, a) = call(&t, "POST", &format!("/api/doc-import/jobs/{jid}/apply"), Some(json!({"rows": merge_rows(&v, "replace"), "confirm_replace": true}))).await;
+    assert_eq!(st, 200, "{a}");
+    let d = db(&t);
+    let (summary, subtype, body, tags, aliases, folder): (String, Option<String>, String, String, String, String) = d.query_row("SELECT summary, subtype, body, tags, aliases, folder FROM entities WHERE id=701", [], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?))).unwrap();
+    assert_eq!(summary, "Commands the Gull.", "replaced");
+    assert_eq!(subtype.as_deref(), Some("NPC"));
+    assert_eq!(body, "Captain Mira commands the ship Gull from Pier 9.", "the body is the entry's, with no marked section");
+    assert_eq!(folder, "Imports");
+    assert!(tags.contains("ship") && tags.contains("harbor"), "tags are united: {tags}");
+    assert_eq!(aliases, "Skipper, Cap", "aliases are united");
+    let (st, u) = call(&t, "POST", &format!("/api/doc-import/jobs/{jid}/undo"), Some(json!({}))).await;
+    assert_eq!(st, 200, "{u}");
+    assert_eq!(u["restored"].as_array().unwrap().len(), 1, "{u}");
+    let (summary, body, folder): (String, String, String) = d.query_row("SELECT summary, body, folder FROM entities WHERE id=701", [], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?))).unwrap();
+    assert_eq!((summary.as_str(), body.as_str(), folder.as_str()), ("The old skipper.", "Her own words here.", "Old"));
+}
+
+#[tokio::test]
+async fn merge_the_diff_shows_changed_fields_only() {
+    let (t, _) = world("di_merge_diff.db", by_words(vec![("Captain Mira", mira())])).await;
+    db(&t).execute(OLD_MIRA, []).unwrap();
+    let (jid, v) = run(&t, "Crew.md", NOTES_MD.as_bytes().to_vec(), json!({})).await;
+    let rid = v["review"][0]["id"].as_str().unwrap().to_string();
+    let (st, d) = call(&t, "GET", &format!("/api/doc-import/jobs/{jid}/diff?row={rid}"), None).await;
+    assert_eq!(st, 200, "{d}");
+    assert_eq!((d["target"]["id"].as_i64(), d["target"]["name"].as_str()), (Some(701), Some("Captain Mira")));
+    let names = |s: &str| -> Vec<String> { d["strategies"][s]["fields"].as_array().unwrap().iter().map(|f| f["field"].as_str().unwrap().to_string()).collect() };
+    // fill: the subtype was empty, the aliases get "Cap", the body gets the marked section; the summary is kept as it is
+    assert_eq!(names("fill"), vec!["subtype", "aliases", "body"], "{d}");
+    assert_eq!(names("append"), vec!["aliases", "body"], "append does not fill empty fields");
+    assert!(names("replace").contains(&"summary".to_string()) && names("replace").contains(&"body".to_string()));
+    assert!(!names("replace").contains(&"folder".to_string()), "nothing to change, nothing shown");
+    let body = d["strategies"]["replace"]["fields"].as_array().unwrap().iter().find(|f| f["field"] == "body").unwrap();
+    assert!(body["added"].as_i64().unwrap() > 0 && body["removed"].as_i64().unwrap() > 0 && !body["lines"].as_array().unwrap().is_empty(), "{body}");
+    // the diff writes nothing
+    assert_eq!(count(&t, "SELECT COUNT(*) FROM entity_revisions WHERE entity_id=701"), 0);
+    // an unknown row, a row with nothing to merge into, a player, nobody
+    assert_eq!(call(&t, "GET", &format!("/api/doc-import/jobs/{jid}/diff?row=r999"), None).await.0, 404);
+    common::add_user(&t, 2, "player@example.test", "player");
+    let player = common::login(&t, "player@example.test", "pw-player@example.test").await;
+    let p = format!("/api/doc-import/jobs/{jid}/diff?row={rid}");
+    assert_eq!(common::send(&t.app, "GET", &p, &player, None, &[]).await.0.as_u16(), 403);
+    assert_eq!(common::send(&t.app, "GET", &p, "", None, &[]).await.0.as_u16(), 401);
+}

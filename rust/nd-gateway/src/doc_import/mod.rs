@@ -43,6 +43,7 @@ enum Route {
     Discard(i64),
     Apply(i64),
     Undo(i64),
+    Diff(i64),
 }
 
 fn num(s: &str) -> Option<i64> {
@@ -63,6 +64,7 @@ fn parse(method: &Method, path: &str) -> Option<Route> {
         ("POST", ["api", "doc-import", "jobs", id, "discard"]) => Some(Route::Discard(num(id)?)),
         ("POST", ["api", "doc-import", "jobs", id, "apply"]) => Some(Route::Apply(num(id)?)),
         ("POST", ["api", "doc-import", "jobs", id, "undo"]) => Some(Route::Undo(num(id)?)),
+        ("GET", ["api", "doc-import", "jobs", id, "diff"]) => Some(Route::Diff(num(id)?)),
         _ => None,
     }
 }
@@ -174,6 +176,10 @@ fn blocking(cfg: &Config, route: Route, wid: i64, user_id: i64, uri: &Uri, heade
         },
         Route::Discard(id) => body_of(StatusCode::OK, &json!({"ok": job::discard(&db, wid, id)})),
         Route::Apply(id) => match apply::apply(cfg, &db, wid, user_id, id, &input) {
+            Ok(v) => body_of(StatusCode::OK, &v),
+            Err((c, msg)) => detail(code(c), &msg),
+        },
+        Route::Diff(id) => match apply::diff(&db, wid, id, &query_param(uri, "row").unwrap_or_default(), query_param(uri, "target").and_then(|t| t.parse().ok())) {
             Ok(v) => body_of(StatusCode::OK, &v),
             Err((c, msg)) => detail(code(c), &msg),
         },

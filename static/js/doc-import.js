@@ -236,13 +236,16 @@
     var dup = r.candidates.length || r.action !== "create"
       ? '<label class="nd-di-dup">Already in your world? <select class="nd-di-choice" aria-label="What to do with ' + attr(r.name) + '">' + ch.map(function (c) { return '<option value="' + attr(c.value) + '"' + (c.value === cur ? " selected" : "") + ">" + esc(c.label) + "</option>"; }).join("") + "</select></label>"
       : "";
+    var strat = r.action === "merge" && r.target > 0
+      ? '<div class="nd-di-strat"><label>How to merge <select class="nd-di-strategy" aria-label="How to merge ' + attr(r.name) + '">' + core.STRATEGIES.map(function (o) { return '<option value="' + o.value + '"' + (o.value === r.strategy ? " selected" : "") + ">" + esc(o.label) + "</option>"; }).join("") + '</select></label> <button type="button" class="nd-di-showdiff">Show the changes</button><div class="nd-di-diff" aria-live="polite"></div></div>'
+      : "";
     return '<li class="nd-di-row' + (r.tick ? "" : " off") + '" data-id="' + attr(r.id) + '">' +
       '<div class="nd-di-top"><input type="checkbox" class="nd-di-pick" ' + (r.tick ? "checked" : "") + ' aria-label="Import ' + attr(r.name) + '">' +
       '<input class="nd-di-name" value="' + attr(r.name) + '" maxlength="256" aria-label="Name"><select class="nd-di-kind" aria-label="Kind">' + kindSelect(r.kind) + "</select></div>" +
       (r.structured ? '<p class="nd-stats-sub"><span class="nd-di-badge">No AI</span> Read from ' + esc(r.sourcePath || "the archive") + (r.mediaCount ? " · " + r.mediaCount + " picture(s)/clip(s)" : "") + "</p>" : "") +
       '<input class="nd-di-tags" value="' + attr(r.tags) + '" placeholder="tags, comma separated" aria-label="Tags">' +
       '<textarea class="nd-di-summary" rows="2" placeholder="Summary" aria-label="Summary">' + esc(r.summary) + "</textarea>" +
-      (flags ? '<ul class="nd-stats-flags">' + flags + "</ul>" : "") + mediaHtml(r) + dup +
+      (flags ? '<ul class="nd-stats-flags">' + flags + "</ul>" : "") + mediaHtml(r) + dup + strat +
       '<details class="nd-di-more"><summary>Text (' + r.bodyChars.toLocaleString("en-US") + " characters)" + (source(r) ? " · " + esc(source(r)) : "") + '</summary><textarea class="nd-di-body" rows="8" aria-label="Body">' + esc(r.body) + "</textarea></details></li>";
   }
 
@@ -300,8 +303,19 @@
       var t = e.target, li = t.closest(".nd-di-row");
       if (t.classList.contains("nd-di-pick")) { r.tick = t.checked; li.classList.toggle("off", !r.tick); }
       else if (t.classList.contains("nd-di-kind")) { r.kind = t.value; }
-      else if (t.classList.contains("nd-di-choice")) { core.setChoice(r, t.value); li.querySelector(".nd-di-pick").checked = r.tick; li.classList.toggle("off", !r.tick); }
+      else if (t.classList.contains("nd-di-choice")) { core.setChoice(r, t.value); r.strategy = "fill"; r.diff = null; ul.innerHTML = listHtml(); }
+      else if (t.classList.contains("nd-di-strategy")) { r.strategy = core.strategyValue(t.value); var box = li.querySelector(".nd-di-diff"); if (box && r.diff) { box.innerHTML = core.diffHtml(r.diff, r.strategy); } }
       summaryBar();
+    });
+    ul.addEventListener("click", async function (e) {
+      if (!e.target.classList || !e.target.classList.contains("nd-di-showdiff")) { return; }
+      var r = rowOf(e.target); if (!r) { return; }
+      var box = e.target.closest(".nd-di-row").querySelector(".nd-di-diff");
+      box.textContent = "Looking…";
+      var d = await api("GET", "/api/doc-import/jobs/" + S.job + "/diff?row=" + encodeURIComponent(r.id) + "&target=" + (r.target | 0));
+      if (!d.ok) { box.innerHTML = '<span class="nd-stats-err">' + esc((d.data && d.data.detail) || "The changes could not be worked out.") + "</span>"; return; }
+      r.diff = d.data;
+      box.innerHTML = core.diffHtml(r.diff, r.strategy) + '<p class="nd-stats-sub">Shown for the entry as the reader found it; edits you made in this list are applied when you press Import.</p>';
     });
     var refilter = function () { S.filter = { kind: $("nd-di-fkind").value, text: $("nd-di-ftext").value, onlyWarn: $("nd-di-fwarn").checked }; ul.innerHTML = listHtml(); };
     $("nd-di-fkind").onchange = refilter; $("nd-di-ftext").oninput = refilter; $("nd-di-fwarn").onchange = refilter;
@@ -312,7 +326,9 @@
   }
 
   async function applyNow() {
-    var payload = core.applyPayload(S.state);
+    var replacing = core.replaceCount(S.state);
+    if (replacing && !confirm(replacing + (replacing === 1 ? " entry will REPLACE" : " entries will REPLACE") + " the summary, text and fields of an entity you already have. Its history keeps the old version and Undo puts it back. Replace?")) { return; }
+    var payload = core.applyPayload(S.state, replacing > 0);
     if (!payload.rows.length) { say("Tick at least one entry.", true); return; }
     S.busy = true; summaryBar(); say("Writing " + payload.rows.length + " entries…");
     var r = await api("POST", "/api/doc-import/jobs/" + S.job + "/apply", payload);

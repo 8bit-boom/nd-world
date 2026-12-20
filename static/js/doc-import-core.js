@@ -96,7 +96,7 @@
         summary: r.summary || "", body: r.body || "", relations: r.relations || [], pages: r.pages || [], sections: r.sections || [], quote: r.quote || "",
         confidence: r.confidence || "medium", warnings: r.warnings || [], cut: !!r.cut, bodyChars: r.body_chars | 0,
         structured: !!r.structured, sourcePath: (r.source && r.source.path) || "", folder: r.folder || "", mediaCount: (r.media || []).length, media: r.media || [],
-        candidates: r.candidates || [], action: (r.decision && r.decision.action) || "create", target: (r.decision && r.decision.target_id) | 0,
+        candidates: r.candidates || [], action: (r.decision && r.decision.action) || "create", target: (r.decision && r.decision.target_id) | 0, strategy: "fill",
       };
     });
   }
@@ -150,12 +150,45 @@
 
   function list(s) { return String(s || "").split(",").map(function (t) { return t.trim(); }).filter(Boolean); }
 
-  // The body of POST .../apply: the ticked rows with the GM's edits.
-  function applyPayload(state) {
+  // How a row that merges into an entity you already have is written (docs/IMPORT_PLAN.md IM-20).
+  var STRATEGIES = [
+    { value: "fill", label: "Fill empty fields and add the text as a section (default)" },
+    { value: "append", label: "Only add the text as a section" },
+    { value: "replace", label: "Replace summary, text and fields…" },
+  ];
+  function strategyValue(v) { return v === "append" || v === "replace" ? v : "fill"; }
+  // How many ticked rows would overwrite an existing entity (they need a second, explicit confirmation).
+  function replaceCount(state) {
+    return state.filter(function (r) { return r.tick && r.action === "merge" && r.target > 0 && r.strategy === "replace"; }).length;
+  }
+
+  // One field of the server's diff as text lines: "+ added", "- removed", "  kept" and "…" for what is left out.
+  function diffLines(field) {
+    return (field.lines || []).map(function (l) {
+      return l.t === "gap" ? { cls: "gap", text: "… " + l.n + " unchanged line" + (l.n === 1 ? "" : "s") } : { cls: l.t, text: (l.t === "add" ? "+ " : l.t === "del" ? "- " : "  ") + l.x };
+    });
+  }
+  function diffHtml(d, strategy) {
+    var st = d && d.strategies && d.strategies[strategyValue(strategy)];
+    if (!st) { return ""; }
+    if (!st.fields.length) { return '<p class="nd-stats-sub">Nothing would change in “' + esc(d.target.name) + '” with this choice.</p>'; }
+    return '<p class="nd-stats-sub">What this does to “' + esc(d.target.name) + '” (#' + (d.target.id | 0) + "):</p>" + st.fields.map(function (f) {
+      var small = f.before != null && f.after != null && f.before.indexOf("\n") < 0 && f.after.indexOf("\n") < 0;
+      var body = small
+        ? '<div class="nd-di-df-line del">- ' + esc(f.before || "(empty)") + '</div><div class="nd-di-df-line add">+ ' + esc(f.after) + "</div>"
+        : diffLines(f).map(function (l) { return '<div class="nd-di-df-line ' + l.cls + '">' + esc(l.text) + "</div>"; }).join("");
+      return '<div class="nd-di-df"><strong>' + esc(f.field) + "</strong> <span class=\"nd-stats-sub\">+" + (f.added | 0) + " / −" + (f.removed | 0) + " characters</span>" + body + "</div>";
+    }).join("");
+  }
+
+  // The body of POST .../apply: the ticked rows with the GM's edits. `confirmReplace` is the second click of a Replace.
+  function applyPayload(state, confirmReplace) {
     return {
+      confirm_replace: confirmReplace === true,
       rows: state.map(function (r) {
+        var merge = r.action === "merge" && r.target > 0;
         return {
-          id: r.id, include: !!r.tick && r.action !== "skip", action: r.action === "merge" && r.target > 0 ? "merge" : r.action === "skip" ? "skip" : "create", target_id: r.target | 0,
+          id: r.id, include: !!r.tick && r.action !== "skip", action: merge ? "merge" : r.action === "skip" ? "skip" : "create", target_id: r.target | 0, strategy: merge ? strategyValue(r.strategy) : "fill",
           name: r.name, kind: r.kind, subtype: r.subtype, aliases: list(r.aliases), summary: r.summary, body: r.body, tags: list(r.tags),
           relations: r.relations, pages: r.pages, sections: r.sections, quote: r.quote, confidence: r.confidence,
         };
@@ -185,7 +218,7 @@
   var POLLS = [1000, 1500, 2500, 4000, 6000];
   function pollDelay(failures) { return POLLS[Math.min(POLLS.length - 1, Math.max(0, failures || 0))]; }
 
-  var api = { similarValue: similarValue, similarOptionsHtml: similarOptionsHtml, headingLevel: headingLevel, headingOptionsHtml: headingOptionsHtml, toggleHeadingOptions: toggleHeadingOptions, esc: esc, escAttr: escAttr, startPayload: startPayload, fileLine: fileLine, progressText: progressText, reviewState: reviewState, setAll: setAll, filterRows: filterRows, counts: counts, choices: choices, choiceValue: choiceValue, setChoice: setChoice, applyPayload: applyPayload, modelDefaultLabel: modelDefaultLabel, modelOptionsHtml: modelOptionsHtml, modelLine: modelLine, resultText: resultText, undoText: undoText, pollDelay: pollDelay, mb: mb };
+  var api = { STRATEGIES: STRATEGIES, strategyValue: strategyValue, replaceCount: replaceCount, diffLines: diffLines, diffHtml: diffHtml, similarValue: similarValue, similarOptionsHtml: similarOptionsHtml, headingLevel: headingLevel, headingOptionsHtml: headingOptionsHtml, toggleHeadingOptions: toggleHeadingOptions, esc: esc, escAttr: escAttr, startPayload: startPayload, fileLine: fileLine, progressText: progressText, reviewState: reviewState, setAll: setAll, filterRows: filterRows, counts: counts, choices: choices, choiceValue: choiceValue, setChoice: setChoice, applyPayload: applyPayload, modelDefaultLabel: modelDefaultLabel, modelOptionsHtml: modelOptionsHtml, modelLine: modelLine, resultText: resultText, undoText: undoText, pollDelay: pollDelay, mb: mb };
   if (typeof module !== "undefined" && module.exports) { module.exports = api; }
   root.ndDocImportCore = api;
 })(typeof window !== "undefined" ? window : globalThis);

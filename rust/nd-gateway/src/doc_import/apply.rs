@@ -254,53 +254,129 @@ fn create_one(db: &Connection, wid: i64, user_id: i64, opts: &Opts, label: &str,
     }
 }
 
-fn merge_one(db: &Connection, wid: i64, user_id: i64, label: &str, doc: &str, archive: &str, row: &Value, target: i64, merge_body: bool, extra_tags: &[String], folder: &str) -> Result<Value, String> {
-    type Cur = (String, Option<String>, Option<String>, Option<String>, Option<String>, Option<String>, Option<String>);
-    let cur: Cur = db
-        .query_row("SELECT name, subtype, summary, body, tags, aliases, folder FROM entities WHERE id=?1 AND world_id=?2", params![target, wid], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?, r.get(6)?)))
-        .optional()
-        .ok()
-        .flatten()
-        .ok_or("The entity to merge into is not in this world any more")?;
+/// How a merge treats the entity: `fill` fills what is empty and adds the marked section (the behaviour before IM-20), `append` only adds the marked
+/// section (and unites tags and aliases), `replace` overwrites summary / body / subtype / folder / custom fields with the entry's non-empty values.
+pub const STRATEGIES: [&str; 3] = ["fill", "append", "replace"];
+
+pub fn strategy_of(row: &Value) -> &'static str {
+    match row.get("strategy").and_then(Value::as_str).unwrap_or("fill") {
+        "append" => "append",
+        "replace" => "replace",
+        _ => "fill",
+    }
+}
+
+/// The entity as a merge sees it.
+pub struct EntityNow {
+    pub kind: String,
+    pub name: String,
+    pub subtype: Option<String>,
+    pub summary: Option<String>,
+    pub body: Option<String>,
+    pub tags: Option<String>,
+    pub aliases: Option<String>,
+    pub folder: Option<String>,
+    pub template_id: Option<i64>,
+    pub fields: Option<String>,
+}
+
+pub fn load_entity(db: &Connection, wid: i64, id: i64) -> Option<EntityNow> {
+    db.query_row("SELECT kind, name, subtype, summary, body, tags, aliases, folder, template_id, custom_fields_json FROM entities WHERE id=?1 AND world_id=?2", params![id, wid], |r| {
+        Ok(EntityNow { kind: r.get(0)?, name: r.get(1)?, subtype: r.get(2)?, summary: r.get(3)?, body: r.get(4)?, tags: r.get(5)?, aliases: r.get(6)?, folder: r.get(7)?, template_id: r.get(8)?, fields: r.get(9)? })
+    })
+    .optional()
+    .ok()
+    .flatten()
+}
+
+/// What a merge would write: (column, new value) pairs and the names of the fields that change. Pure apart from reading the field template; used by the
+/// merge itself and by the diff the GM looks at first, so the two can never disagree.
+#[allow(clippy::too_many_arguments)]
+pub fn merge_plan(db: &Connection, wid: i64, cur: &EntityNow, row: &Value, strategy: &str, merge_body: bool, extra_tags: &[String], folder: &str) -> (Vec<(&'static str, Sql)>, Vec<String>) {
     let empty = |o: &Option<String>| o.as_deref().is_none_or(|s| s.trim().is_empty());
-    let mut sets: Vec<(&str, Sql)> = Vec::new();
+    let mut sets: Vec<(&'static str, Sql)> = Vec::new();
     let mut changes: Vec<String> = Vec::new();
+    let replace = strategy == "replace";
+    let fill = strategy == "fill";
     let summary = one_line(&s_of(row, "summary"), 512);
-    if empty(&cur.2) && !summary.is_empty() {
+    if !summary.is_empty() && ((fill && empty(&cur.summary)) || (replace && cur.summary.as_deref().map(str::trim) != Some(summary.as_str()))) {
         sets.push(("summary", Sql::Text(summary)));
         changes.push("summary".into());
     }
     let subtype = one_line(&s_of(row, "subtype"), 64);
-    if empty(&cur.1) && !subtype.is_empty() {
+    if !subtype.is_empty() && ((fill && empty(&cur.subtype)) || (replace && cur.subtype.as_deref().map(str::trim) != Some(subtype.as_str()))) {
         sets.push(("subtype", Sql::Text(subtype)));
         changes.push("subtype".into());
     }
-    if empty(&cur.6) && !folder.is_empty() {
-        sets.push(("folder", Sql::Text(folder.to_string())));
+    let own_folder = one_line(&s_of(row, "folder"), 256);
+    let new_folder = if replace && !own_folder.is_empty() { own_folder } else { folder.to_string() };
+    if !new_folder.is_empty() && ((fill && empty(&cur.folder)) || (replace && cur.folder.as_deref().map(str::trim) != Some(new_folder.as_str()))) {
+        sets.push(("folder", Sql::Text(new_folder)));
         changes.push("folder".into());
     }
+    // tags and aliases are united by every strategy
     let mut tags = strings(row, "tags", 12, 40);
     tags.extend(extra_tags.iter().cloned());
-    let new_tags = union(cur.4.as_deref().unwrap_or(""), &tags, 500);
-    if new_tags != cur.4.clone().unwrap_or_default().trim() && !tags.is_empty() {
+    let new_tags = union(cur.tags.as_deref().unwrap_or(""), &tags, 500);
+    if new_tags != cur.tags.clone().unwrap_or_default().trim() && !tags.is_empty() {
         sets.push(("tags", Sql::Text(new_tags)));
         changes.push("tags".into());
     }
-    let new_aliases = union(cur.5.as_deref().unwrap_or(""), &strings(row, "aliases", 8, 80).into_iter().filter(|a| !a.eq_ignore_ascii_case(&cur.0)).collect::<Vec<_>>(), 500);
-    if new_aliases != cur.5.clone().unwrap_or_default().trim() && !strings(row, "aliases", 8, 80).is_empty() {
+    let new_aliases = union(cur.aliases.as_deref().unwrap_or(""), &strings(row, "aliases", 8, 80).into_iter().filter(|a| !a.eq_ignore_ascii_case(&cur.name)).collect::<Vec<_>>(), 500);
+    if new_aliases != cur.aliases.clone().unwrap_or_default().trim() && !strings(row, "aliases", 8, 80).is_empty() {
         sets.push(("aliases", Sql::Text(new_aliases)));
         changes.push("aliases".into());
     }
     let body = clean_body(&s_of(row, "body"), super::proposal::MAX_BODY);
-    let have = cur.3.clone().unwrap_or_default();
-    if merge_body && !body.trim().is_empty() && !norm_text(&have).contains(&norm_text(&body)) {
+    let have = cur.body.clone().unwrap_or_default();
+    if replace {
+        if !body.trim().is_empty() && have.trim() != body.trim() {
+            sets.push(("body", Sql::Text(body.clone())));
+            changes.push("body".into());
+        }
+        // custom fields: the entry's values go over the entity's, the others stay
+        if let Some(f) = row.get("fields").and_then(Value::as_object).filter(|f| !f.is_empty()) {
+            let (tpl, values, _left) = match_fields(db, wid, &cur.kind, &s_of(row, "template"), f);
+            if !values.is_empty() {
+                let mut now: serde_json::Map<String, Value> = cur.fields.as_deref().and_then(|b| serde_json::from_str(b).ok()).unwrap_or_default();
+                let before = now.clone();
+                for (k, v) in values {
+                    now.insert(k, v);
+                }
+                if now != before {
+                    sets.push(("custom_fields_json", Sql::Text(Value::Object(now).to_string())));
+                    changes.push("fields".into());
+                    if cur.template_id.is_none() {
+                        if let Some(t) = tpl {
+                            sets.push(("template_id", Sql::Integer(t)));
+                        }
+                    }
+                }
+            }
+        }
+    } else if (merge_body || strategy == "append") && !body.trim().is_empty() && !norm_text(&have).contains(&norm_text(&body)) {
         let loc = loc_text(row);
+        let doc = s_of(row, "doc");
+        let doc = if doc.is_empty() { "the document".to_string() } else { doc };
         let added = format!("{}## Imported from “{doc}”{}\n\n{}\n", if have.trim().is_empty() { String::new() } else { format!("{}\n\n", have.trim_end()) }, if loc.is_empty() { String::new() } else { format!(" ({loc})") }, body.trim());
         sets.push(("body", Sql::Text(added)));
         changes.push("body".into());
     }
+    (sets, changes)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn merge_one(db: &Connection, wid: i64, user_id: i64, label: &str, doc: &str, archive: &str, row: &Value, target: i64, merge_body: bool, extra_tags: &[String], folder: &str) -> Result<Value, String> {
+    let cur = load_entity(db, wid, target).ok_or("The entity to merge into is not in this world any more")?;
+    let strategy = strategy_of(row);
+    // the marked section names the document: the plan reads it from the row
+    let mut with_doc = row.clone();
+    if let Some(o) = with_doc.as_object_mut() {
+        o.insert("doc".into(), json!(doc));
+    }
+    let (sets, changes) = merge_plan(db, wid, &cur, &with_doc, strategy, merge_body, extra_tags, folder);
     if sets.is_empty() {
-        return Ok(json!({"row": s_of(row, "id"), "id": target, "name": cur.0, "changed": false, "changes": [], "updated_at": entity_updated(db, target)}));
+        return Ok(json!({"row": s_of(row, "id"), "id": target, "name": cur.name, "changed": false, "changes": [], "strategy": strategy, "updated_at": entity_updated(db, target)}));
     }
     if !begin(db) {
         return Err("The database is busy; try again".into());
@@ -324,13 +400,63 @@ fn merge_one(db: &Connection, wid: i64, user_id: i64, label: &str, doc: &str, ar
                 rollback(db);
                 return Err("The entity could not be saved".into());
             }
-            Ok(json!({"row": s_of(row, "id"), "id": target, "name": cur.0, "changed": true, "changes": changes, "rev": rev, "updated_at": entity_updated(db, target), "note_id": note}))
+            Ok(json!({"row": s_of(row, "id"), "id": target, "name": cur.name, "changed": true, "changes": changes, "strategy": strategy, "rev": rev, "updated_at": entity_updated(db, target), "note_id": note}))
         }
         None => {
             rollback(db);
             Err("The entity could not be saved".into())
         }
     }
+}
+
+/// What each merge strategy would do to the entity this entry would be merged into: `GET /api/doc-import/jobs/{id}/diff?row=<id>[&target=<entity id>]`.
+/// Only the fields that change are listed, each with a compact line diff (`entity_history::diff_lines`). The entry is the one the reader found (edits made in
+/// the page are not known to the server until Import).
+pub fn diff(db: &Connection, wid: i64, jid: i64, row_id: &str, target: Option<i64>) -> Result<Value, (u16, String)> {
+    use crate::entity_history::{compact_diff, diff_lines};
+    let Some((rows, _)) = job::review(db, wid, jid) else { return Err((404, "No such import in this world".into())) };
+    let Some(row) = rows.into_iter().find(|r| r["id"].as_str() == Some(row_id)) else { return Err((404, "No such entry in this import".into())) };
+    let tid = target.filter(|t| *t > 0).or_else(|| row["decision"]["target_id"].as_i64().filter(|t| *t > 0)).or_else(|| row["candidates"][0]["id"].as_i64());
+    let Some(tid) = tid else { return Err((400, "This entry has no entity to merge into: choose one first".into())) };
+    let Some(cur) = load_entity(db, wid, tid) else { return Err((404, "The entity to merge into is not in this world".into())) };
+    let (oblob, fblob): (String, String) = db.query_row("SELECT options_json, files_json FROM doc_import_jobs WHERE id=?1 AND world_id=?2", params![jid, wid], |r| Ok((r.get(0)?, r.get(1)?))).map_err(|_| (404, "No such import in this world".to_string()))?;
+    let opts: Opts = serde_json::from_str(&oblob).unwrap_or_default();
+    let doc = serde_json::from_str::<Value>(&fblob).ok().and_then(|v| v[0]["name"].as_str().map(str::to_string)).unwrap_or_else(|| "the document".into());
+    let mut with_doc = row.clone();
+    with_doc["doc"] = json!(doc);
+    let before = |col: &str| -> String {
+        match col {
+            "summary" => cur.summary.clone(),
+            "subtype" => cur.subtype.clone(),
+            "folder" => cur.folder.clone(),
+            "body" => cur.body.clone(),
+            "tags" => cur.tags.clone(),
+            "aliases" => cur.aliases.clone(),
+            "custom_fields_json" => cur.fields.clone(),
+            _ => None,
+        }
+        .unwrap_or_default()
+    };
+    let mut out = serde_json::Map::new();
+    for strategy in STRATEGIES {
+        let (sets, _) = merge_plan(db, wid, &cur, &with_doc, strategy, true, &opts.tags, &opts.folder);
+        let fields: Vec<Value> = sets
+            .iter()
+            .filter_map(|(col, v)| {
+                let Sql::Text(after) = v else { return None };
+                let b = before(col);
+                if b.trim() == after.trim() {
+                    return None;
+                }
+                let (lines, added, removed, cut) = compact_diff(&diff_lines(&b, after), 2);
+                let name = if *col == "custom_fields_json" { "fields" } else { col };
+                Some(json!({"field": name, "before_chars": b.chars().count(), "after_chars": after.chars().count(), "lines": lines, "added": added, "removed": removed, "cut": cut,
+                    "before": if b.chars().count() <= 400 { json!(b) } else { Value::Null }, "after": if after.chars().count() <= 400 { json!(after) } else { Value::Null }}))
+            })
+            .collect();
+        out.insert(strategy.to_string(), json!({"changed": !fields.is_empty(), "fields": fields}));
+    }
+    Ok(json!({"ok": true, "row": row_id, "target": {"id": tid, "name": cur.name}, "strategies": out}))
 }
 
 /// The Workbench project the kept originals go to: one per world, "Document imports".
@@ -389,6 +515,11 @@ pub fn apply(cfg: &Config, db: &Connection, wid: i64, user_id: i64, jid: i64, in
     }
     if rows.len() > MAX_ROWS {
         return Err((400, format!("At most {MAX_ROWS} entries at a time")));
+    }
+    // replacing the text of existing entities needs the GM's explicit second confirmation (docs/IMPORT_PLAN.md IM-20)
+    let replacing = rows.iter().filter(|r| r.get("include").and_then(Value::as_bool).unwrap_or(true) && s_of(r, "action") == "merge" && strategy_of(r) == "replace").count();
+    if replacing > 0 && input.get("confirm_replace").and_then(Value::as_bool) != Some(true) {
+        return Err((400, format!("{replacing} {} set to Replace, which overwrites the text of an entity you already have. Confirm it to go on (the entity's history keeps what was there, and Undo puts it back).", if replacing == 1 { "entry is" } else { "entries are" })));
     }
     // claim the job so a second click (or a second tab) cannot write the same list twice
     let claimed = db.execute("UPDATE doc_import_jobs SET status='applying', note='Writing the entries…', updated_at=?1 WHERE id=?2 AND world_id=?3 AND status IN ('done','cancelled','interrupted','error')", params![job::now_secs(), jid, wid]).unwrap_or(0);
