@@ -331,7 +331,18 @@
     await start();
   }
 
-  root.ndDocImport = { open: open };
+  // Open the dialog straight on a job that already exists (the archive import hands its job over here).
+  async function openJob(id) {
+    build();
+    $("nd-di-dialog").showModal();
+    say("");
+    S.files = [];
+    var r = await api("GET", "/api/doc-import/options");
+    if (r.ok) { S.opts = r.data; }
+    follow(Number(id));
+  }
+
+  root.ndDocImport = { open: open, openJob: openJob };
   document.addEventListener("click", function (e) {
     var b = e.target.closest && e.target.closest("[data-doc-import]");
     if (b) { e.preventDefault(); open(); }

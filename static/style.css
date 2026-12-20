@@ -3199,3 +3199,26 @@ body.home-night-on .home-edit-link { display: none; }
 .nd-di-more summary{cursor:pointer;font-size:.76rem;color:var(--text-dim);padding:.3rem 0;overflow-wrap:anywhere}
 .nd-di-body{font-family:inherit}
 @media (max-width:720px){.nd-di-pick{width:1.5rem!important;height:1.5rem}.nd-di-tools button,.nd-di-banner button{min-height:44px}.nd-di-top .nd-di-kind{max-width:48%}}
+
+/* Import from an archive (docs/IMPORT_PLAN.md IM-08): the drop zone, the inventory tree */
+.nd-ai{width:min(960px,96vw)}
+.nd-ai-drop{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:.5rem;min-height:7rem;border:2px dashed var(--border);border-radius:8px;padding:1rem;text-align:center;color:var(--text-dim);cursor:pointer}
+.nd-ai-drop.over,.nd-ai-drop:focus-within{border-color:var(--neon);color:var(--text)}
+.nd-ai-drop input{max-width:100%}
+.nd-ai-summary{font-size:.85rem;color:var(--text)}
+.nd-ai-enc{display:flex;flex-wrap:wrap;gap:.4rem;align-items:center;font-size:.78rem;color:var(--text-dim);margin:.3rem 0}
+.nd-ai-enc select{width:auto!important;max-width:100%}
+.nd-ai-tree{max-height:46vh;overflow:auto;border:1px solid var(--border);border-radius:6px;padding:.3rem .5rem;margin:.4rem 0}
+.nd-ai-list{list-style:none;margin:0;padding:0 0 0 1rem}
+.nd-ai-tree>.nd-ai-list{padding-left:0}
+.nd-ai-file,.nd-ai-frow{display:flex;flex-wrap:wrap;gap:.3rem .6rem;align-items:center;padding:.3rem 0;border-bottom:1px solid var(--border);font-size:.82rem}
+.nd-ai-name{flex:1 1 12rem;min-width:0;overflow-wrap:anywhere}
+.nd-ai-size{flex:0 0 auto;color:var(--text-dim);font-size:.75rem}
+.nd-ai-sel,.nd-ai-fsel{width:auto!important;max-width:100%;flex:0 1 15rem}
+.nd-ai-fixed{flex:0 1 15rem;color:var(--text-dim);font-size:.78rem}
+.nd-ai-why{flex:1 1 100%;color:var(--text-dim);font-size:.74rem;overflow-wrap:anywhere}
+.nd-ai-tog{background:none;border:1px solid var(--border);color:var(--text);border-radius:4px;min-width:32px;min-height:32px;cursor:pointer}
+.nd-ai-file.cls-ignored,.nd-ai-file.cls-unsupported{opacity:.7}
+.nd-ai-opts{margin:.5rem 0}
+.nd-ai-opts summary{cursor:pointer;min-height:32px;display:flex;align-items:center}
+@media (max-width:720px){.nd-ai-tog{min-width:44px;min-height:44px}.nd-ai-sel,.nd-ai-fsel{flex:1 1 100%;min-height:44px}.nd-ai-drop{min-height:9rem}}

@@ -1,0 +1,169 @@
+"use strict";
+// The words and numbers of the "Import from an archive" dialog, apart from the DOM that shows them (docs/IMPORT_PLAN.md IM-08).
+// Pure: the node tests in rust/nd-gateway/tests/archive_import_core.js run the same functions the page calls.
+(function (root) {
+  function esc(s) { return String(s == null ? "" : s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;"); }
+  function escAttr(s) { return esc(s).replace(/'/g, "&#39;"); }
+
+  // What each class of file may be told to do in this version (the server decides too; this is the dialog's fallback when a row has no `allowed`).
+  function allowedChoices(cls, format) {
+    if (cls === "prose") { return ["skip", "ai"]; }
+    if (cls === "structured" && format === "md") { return ["skip", "ai"]; }
+    if (cls === "archive") { return ["skip", "open"]; }
+    return ["skip"];
+  }
+
+  function allowedOf(item) { return Array.isArray(item.allowed) ? item.allowed : allowedChoices(item.class, item.format); }
+
+  // The choice that applies to a file: what was chosen, else the default of its class (documents go to the AI when it is set up).
+  function effectiveOf(item, aiReady) {
+    if (item.choice && allowedOf(item).indexOf(item.choice) >= 0) { return item.choice; }
+    return item.class === "prose" && aiReady ? "ai" : "skip";
+  }
+
+  var CHOICE_LABEL = { skip: "Skip", ai: "Read with the AI", open: "Open it and list what is inside" };
+  function choiceLabel(c) { return CHOICE_LABEL[c] || c; }
+
+  var ICON = { prose: "📄", structured: "🗒", ndexport: "📦", image: "🖼", audio: "🎵", video: "🎬", map: "🗺", archive: "🗜", ignored: "🧹", unsupported: "🚫" };
+  function classIcon(cls) { return ICON[cls] || "📎"; }
+
+  function formatSize(n) {
+    n = Number(n) || 0;
+    if (n >= 1073741824) { return (n / 1073741824).toFixed(1) + " GB"; }
+    if (n >= 1048576) { return (n / 1048576).toFixed(1) + " MB"; }
+    if (n >= 1024) { return Math.round(n / 1024) + " KB"; }
+    return n + " B";
+  }
+
+  // "about 25 min", "about 2 h 10 min", "less than a minute"
+  function formatEta(sec) {
+    sec = Number(sec) || 0;
+    if (sec < 60) { return "less than a minute"; }
+    var min = Math.round(sec / 60);
+    if (min < 60) { return "about " + min + " min"; }
+    var h = Math.floor(min / 60), m = min % 60;
+    return "about " + h + " h" + (m ? " " + m + " min" : "");
+  }
+
+  // The folders of a flat file list as a tree: { name, path, folders: [...], files: [...], size, count, byClass }. A folder's size and count include everything below it.
+  function buildTree(items) {
+    var root = { name: "", path: "", folders: [], files: [], size: 0, count: 0, byClass: {} };
+    var index = { "": root };
+    function folder(path) {
+      if (index[path]) { return index[path]; }
+      var cut = path.lastIndexOf("/");
+      var parent = folder(cut < 0 ? "" : path.slice(0, cut));
+      var node = { name: cut < 0 ? path : path.slice(cut + 1), path: path, folders: [], files: [], size: 0, count: 0, byClass: {} };
+      parent.folders.push(node);
+      index[path] = node;
+      return node;
+    }
+    (items || []).forEach(function (it) {
+      var node = folder(it.folder || "");
+      node.files.push(it);
+      for (var p = it.folder || ""; ; p = p.lastIndexOf("/") < 0 ? "" : p.slice(0, p.lastIndexOf("/"))) {
+        var n = index[p];
+        n.size += it.size | 0; n.count += 1; n.byClass[it.class] = (n.byClass[it.class] || 0) + 1;
+        if (p === "") { break; }
+      }
+    });
+    // folders that hold only junk go last
+    var junk = function (n) { return Object.keys(n.byClass).length === 1 && !!n.byClass.ignored; };
+    var byName = function (a, b) { return (junk(a) - junk(b)) || a.name.localeCompare(b.name); };
+    (function sort(n) { n.folders.sort(byName); n.files.sort(function (a, b) { return String(a.path).localeCompare(String(b.path)); }); n.folders.forEach(sort); })(root);
+    return root;
+  }
+
+  // Every file below a folder node.
+  function filesOf(node) {
+    var out = node.files.slice();
+    node.folders.forEach(function (f) { out = out.concat(filesOf(f)); });
+    return out;
+  }
+
+  // Give every file below a folder a choice, where its class allows it. Returns { changed: [items], skipped: n }.
+  function applyFolderChoice(node, choice) {
+    var changed = [], skipped = 0;
+    filesOf(node).forEach(function (it) {
+      if (!choice || allowedOf(it).indexOf(choice) >= 0) { it.choice = choice || ""; changed.push(it); } else { skipped += 1; }
+    });
+    return { changed: changed, skipped: skipped };
+  }
+
+  // What the choices add up to: files by effective choice and by class, and the bytes of what is chosen.
+  function countsOf(items, aiReady) {
+    var out = { files: 0, byChoice: { skip: 0, ai: 0, open: 0 }, byClass: {}, bytesChosen: 0 };
+    (items || []).forEach(function (it) {
+      var e = effectiveOf(it, aiReady);
+      out.files += 1;
+      out.byChoice[e] = (out.byChoice[e] || 0) + 1;
+      out.byClass[it.class] = (out.byClass[it.class] || 0) + 1;
+      if (e !== "skip") { out.bytesChosen += it.size | 0; }
+    });
+    return out;
+  }
+
+  // The body of POST .../choices: only the files whose choice differs from what the server has.
+  function choicesPayload(items, original) {
+    original = original || {};
+    var rows = [];
+    (items || []).forEach(function (it) {
+      var was = original[it.idx] == null ? "" : original[it.idx];
+      if ((it.choice || "") !== was) { rows.push({ idx: it.idx, choice: it.choice || "" }); }
+    });
+    return { items: rows };
+  }
+
+  function plural(n, one, many) { return n + " " + (n === 1 ? one : many); }
+
+  // "312 files: 12 documents for the AI (about 25 min of AI time, rough) · 85 pictures, 3 clips not read in this version · 170 skipped"
+  function summaryText(counts, estimate) {
+    var c = counts, parts = [];
+    if (c.byChoice.ai) {
+      var t = plural(c.byChoice.ai, "file", "files") + " for the AI";
+      if (estimate && estimate.parts) { t += " (" + plural(estimate.parts, "part", "parts") + ", " + formatEta(estimate.est_seconds) + " of AI time, rough)"; }
+      parts.push(t);
+    }
+    if (c.byChoice.open) { parts.push(plural(c.byChoice.open, "inner archive", "inner archives") + " to open"); }
+    var later = [];
+    [["structured", "note or table", "notes and tables"], ["ndexport", "nd-world export", "nd-world exports"], ["image", "picture", "pictures"], ["audio", "audio file", "audio files"], ["video", "video", "videos"], ["map", "map", "maps"]].forEach(function (p) {
+      if (c.byClass[p[0]]) { later.push(plural(c.byClass[p[0]], p[1], p[2])); }
+    });
+    var skipped = c.byChoice.skip || 0;
+    var s = plural(c.files, "file", "files") + (parts.length || later.length || skipped ? ": " : "") + parts.join(" · ");
+    if (later.length) { s += (parts.length ? " · " : "") + later.join(", ") + " are not read in this version"; }
+    if (skipped) { s += (parts.length || later.length ? " · " : "") + skipped + " skipped"; }
+    return s;
+  }
+
+  // The status line of a batch.
+  function statusText(b) {
+    if (!b) { return ""; }
+    var s = { uploading: "Receiving the archive…", listed: "Choose what to import", extracting: "Unpacking…", review: "Ready to review", interrupted: "Stopped", error: "Did not finish", applied: "Imported", undone: "Undone", discarded: "Discarded", refused: "Refused" }[b.status] || b.status;
+    return b.note && b.status !== "listed" ? s + " — " + b.note : s;
+  }
+
+  var POLLS = [1000, 1500, 2500, 4000, 6000];
+  function pollDelay(failures) { return POLLS[Math.min(POLLS.length - 1, Math.max(0, failures || 0))]; }
+
+  // The options the dialog sends with Start (the same ones the document import takes).
+  function startOptions(f) {
+    var s = function (k, n) { return String(f[k] == null ? "" : f[k]).trim().slice(0, n); };
+    return {
+      kinds: Array.isArray(f.kinds) ? f.kinds.slice(0, 40) : [],
+      split: ["ai", "heading", "list"].indexOf(f.split) >= 0 ? f.split : "ai",
+      default_kind: s("default_kind", 40),
+      tags: String(f.tags == null ? "" : f.tags).split(",").map(function (t) { return t.trim().toLowerCase(); }).filter(Boolean).slice(0, 12),
+      folder: s("folder", 200),
+      visibility: f.visibility === "players" ? "players" : "gm",
+      language: s("language", 40),
+      instruction: s("instruction", 1500),
+      mode: f.mode === "create" ? "create" : "update",
+      think: ["low", "medium", "high"].indexOf(f.think) >= 0 ? f.think : "",
+    };
+  }
+
+  var api = { esc: esc, escAttr: escAttr, allowedChoices: allowedChoices, allowedOf: allowedOf, effectiveOf: effectiveOf, choiceLabel: choiceLabel, classIcon: classIcon, formatSize: formatSize, formatEta: formatEta, buildTree: buildTree, filesOf: filesOf, applyFolderChoice: applyFolderChoice, countsOf: countsOf, choicesPayload: choicesPayload, summaryText: summaryText, statusText: statusText, pollDelay: pollDelay, startOptions: startOptions };
+  if (typeof module !== "undefined" && module.exports) { module.exports = api; }
+  root.ndArchiveImportCore = api;
+})(typeof window !== "undefined" ? window : globalThis);

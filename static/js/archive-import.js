@@ -1,0 +1,339 @@
+"use strict";
+// "Import from an archive" (docs/IMPORT_PLAN.md IM-08): the GM drops a .zip or .7z, the server lists what is in it and sorts the files into classes, the GM
+// chooses what to do with each file or folder, and Start unpacks the chosen ones into a document-import job that is reviewed in the usual dialog.
+// GM only (the routes are too). The words and numbers are in archive-import-core.js.
+(function (root) {
+  var core = root.ndArchiveImportCore;
+  var $ = function (id) { return document.getElementById(id); };
+  var esc = core.esc, attr = core.escAttr;
+  var S = { opts: null, docOpts: null, batch: null, items: [], original: {}, view: null, poll: null, failures: 0, expanded: {}, aiReady: false, save: null, saving: Promise.resolve(), tree: null };
+
+  async function api(method, url, body) {
+    var init = { method: method, credentials: "same-origin" };
+    if (body !== undefined) { init.headers = { "Content-Type": "application/json" }; init.body = JSON.stringify(body); }
+    var r;
+    try { r = await fetch(url, init); } catch (e) { return { ok: false, status: 0, data: { detail: "The server could not be reached." } }; }
+    var d = await r.json().catch(function () { return {}; });
+    return { ok: r.ok, status: r.status, data: d };
+  }
+
+  function say(t, bad) { var n = $("nd-ai-msg"); if (n) { n.textContent = t || ""; n.className = "nd-stats-note" + (bad ? " nd-stats-err" : ""); } }
+  function body() { return $("nd-ai-body"); }
+  function dlg() { return $("nd-ai-dialog"); }
+
+  function build() {
+    if (dlg()) { return; }
+    var d = document.createElement("dialog");
+    d.id = "nd-ai-dialog"; d.className = "nd-stats nd-di nd-ai";
+    d.setAttribute("aria-label", "Import entities from an archive");
+    d.innerHTML = '<form method="dialog" class="nd-stats-head"><h3>📦 Import from an archive</h3><button type="button" id="nd-ai-close" aria-label="Close">✕</button></form>' +
+      '<div id="nd-ai-body"></div><p class="nd-stats-note" id="nd-ai-msg" role="status" aria-live="polite"></p>';
+    document.body.appendChild(d);
+    $("nd-ai-close").onclick = close;
+  }
+
+  function close() {
+    if (S.poll) { clearTimeout(S.poll); S.poll = null; }
+    if (dlg() && dlg().open) { dlg().close(); }
+  }
+
+  // ── step 1: choose an archive ──────────────────────────────────────────────────────────────────────────────────
+
+  function setup(banner) {
+    var o = S.opts, lim = o.limits;
+    body().innerHTML = (banner || "") +
+      '<p class="nd-stats-sub">Drop a ' + esc(o.formats.join(" or ")) + ' file. nd-world lists what is inside, you choose what to import, and the AI reads the documents you choose. Nothing is added to your world until you review the proposals and press Import. Up to ' + lim.max_upload_mb + " MB, " + lim.max_files.toLocaleString("en-US") + " files, " + (lim.max_unpacked_mb / 1024) + " GB unpacked. Password-protected archives and RAR files cannot be opened: unpack or repack them as .zip or .7z first.</p>" +
+      (S.aiReady ? "" : '<p class="nd-stats-sub">The AI is not set up yet (Settings): you can still list an archive and see what is in it.</p>') +
+      '<label class="nd-ai-drop" id="nd-ai-drop"><span>Choose an archive, or drag it here</span><input id="nd-ai-file" type="file" accept="' + attr(o.formats.join(",")) + '"></label>' +
+      '<div id="nd-ai-up"></div>';
+    var input = $("nd-ai-file");
+    input.onchange = function (e) { var f = e.target.files[0]; e.target.value = ""; if (f) { upload(f); } };
+    var drop = $("nd-ai-drop");
+    ["dragenter", "dragover"].forEach(function (n) { drop.addEventListener(n, function (e) { e.preventDefault(); drop.classList.add("over"); }); });
+    ["dragleave", "drop"].forEach(function (n) { drop.addEventListener(n, function (e) { e.preventDefault(); drop.classList.remove("over"); }); });
+    drop.addEventListener("drop", function (e) { var f = e.dataTransfer && e.dataTransfer.files[0]; if (f) { upload(f); } });
+    var last = $("nd-ai-open-last");
+    if (last) { last.onclick = function () { follow(Number(last.dataset.id)); }; }
+  }
+
+  function upProgress(text, pct) {
+    var n = $("nd-ai-up");
+    if (!n) { return; }
+    n.innerHTML = '<div class="nd-di-bar" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="' + (pct | 0) + '"><span style="width:' + (pct | 0) + '%"></span></div><p class="nd-stats-note">' + esc(text) + "</p>";
+  }
+
+  function xhrUpload(file) {
+    return new Promise(function (resolve) {
+      var x = new XMLHttpRequest();
+      x.open("POST", "/api/archive-import/uploads?name=" + encodeURIComponent(file.name));
+      x.upload.onprogress = function (e) { if (e.lengthComputable) { var p = Math.round(100 * e.loaded / e.total); upProgress(p >= 100 ? "Listing the archive…" : "Uploading " + file.name + " · " + p + "%", p); } };
+      x.onload = function () { var d = {}; try { d = JSON.parse(x.responseText || "{}"); } catch (e) { /* not JSON */ } resolve({ ok: x.status >= 200 && x.status < 300, status: x.status, data: d }); };
+      x.onerror = function () { resolve({ ok: false, status: 0, data: { detail: "The upload was interrupted." } }); };
+      x.send(file);
+    });
+  }
+
+  async function upload(file) {
+    var lim = S.opts.limits;
+    if (file.size > lim.max_upload_mb * 1048576) { say(file.name + " is " + core.formatSize(file.size) + "; the limit is " + lim.max_upload_mb + " MB.", true); return; }
+    say("");
+    upProgress("Uploading " + file.name + "…", 0);
+    var r;
+    if (file.size > lim.chunk_over_mb * 1048576 && typeof root.ndChunkedUpload === "function") {
+      // a proxy may cap one request: the file goes in parts and the server joins them
+      try {
+        var data = await root.ndChunkedUpload(file, { directUrl: "/api/archive-import/uploads", chunkUrl: "/api/archive-import/uploads/chunk", completeUrl: "/api/archive-import/uploads/complete", onProgress: function (p) { upProgress(p.phase === "upload" ? "Uploading " + file.name + " · " + p.percent + "%" : "Putting the parts together and listing the archive…", p.percent || 100); } });
+        r = { ok: true, status: 200, data: data };
+      } catch (e) { r = { ok: false, status: 0, data: { detail: String(e && e.message || e) } }; }
+    } else {
+      r = await xhrUpload(file);
+    }
+    if (!r.ok) { var n = $("nd-ai-up"); if (n) { n.innerHTML = ""; } say((r.data && r.data.detail) || "The archive could not be uploaded.", true); return; }
+    say("");
+    show(r.data);
+  }
+
+  // ── step 2: the inventory ──────────────────────────────────────────────────────────────────────────────────────
+
+  function show(v) {
+    S.view = v; S.batch = v.batch;
+    var b = v.batch;
+    if (b.status === "listed") { S.items = v.items || []; S.original = {}; S.items.forEach(function (i) { S.original[i.idx] = i.choice || ""; }); S.aiReady = !!v.ai_ready; S.expanded = S.expanded || {}; return inventory(); }
+    if (b.status === "extracting") { return progress(v); }
+    if (b.status === "review") { return toReview(v); }
+    return ended(v);
+  }
+
+  function selectHtml(it) {
+    var allowed = core.allowedOf(it), eff = core.effectiveOf(it, S.aiReady);
+    if (allowed.length < 2) { return '<span class="nd-ai-fixed">Skipped</span>'; }
+    return '<select class="nd-ai-sel" aria-label="What to do with ' + attr(it.path) + '">' + allowed.map(function (c) { return '<option value="' + attr(c) + '"' + (c === eff ? " selected" : "") + ">" + esc(core.choiceLabel(c)) + (!it.choice && c === eff ? " (default)" : "") + "</option>"; }).join("") + "</select>";
+  }
+
+  function fileRow(it) {
+    var name = String(it.path).split("/").pop();
+    var grey = it.reason || it.default_note || "";
+    var warn = (it.warnings || []).map(function (w) { return " ⚠ " + esc(w); }).join("");
+    return '<li class="nd-ai-file cls-' + attr(it.class) + '" data-idx="' + attr(it.idx) + '"><span class="nd-ai-ico" aria-hidden="true">' + core.classIcon(it.class) + '</span><span class="nd-ai-name" title="' + attr(it.path) + '">' + esc(name) + '</span><span class="nd-ai-size">' + esc(core.formatSize(it.size)) + "</span>" + selectHtml(it) +
+      (grey || warn ? '<span class="nd-ai-why">' + esc(grey) + warn + "</span>" : "") + "</li>";
+  }
+
+  function folderHtml(node) {
+    var open = !!S.expanded[node.path];
+    var classes = Object.keys(node.byClass).map(function (c) { return node.byClass[c] + " " + c; }).join(", ");
+    return '<li class="nd-ai-folder"><div class="nd-ai-frow"><button type="button" class="nd-ai-tog" data-path="' + attr(node.path) + '" aria-expanded="' + open + '" aria-label="' + attr((open ? "Collapse " : "Expand ") + node.name) + '">' + (open ? "▾" : "▸") + "</button>" +
+      '<span class="nd-ai-name">📁 ' + esc(node.name) + '</span><span class="nd-ai-size">' + node.count + (node.count === 1 ? " file · " : " files · ") + esc(core.formatSize(node.size)) + "</span>" +
+      '<select class="nd-ai-fsel" data-path="' + attr(node.path) + '" aria-label="Set a choice for everything in ' + attr(node.name) + '"><option value="">Set all in this folder…</option><option value="skip">Skip all</option><option value="ai">Read all documents with the AI</option><option value="default">Back to the defaults</option></select>' +
+      '<span class="nd-ai-why">' + esc(classes) + "</span></div>" + (open ? listHtml(node) : "") + "</li>";
+  }
+
+  function listHtml(node) {
+    return '<ul class="nd-ai-list">' + node.folders.map(folderHtml).join("") + node.files.map(fileRow).join("") + "</ul>";
+  }
+
+  function treeHtml() {
+    S.tree = core.buildTree(S.items);
+    return listHtml(S.tree);
+  }
+
+  function summary() {
+    var n = $("nd-ai-summary");
+    if (!n) { return; }
+    var c = core.countsOf(S.items, S.aiReady);
+    n.textContent = core.summaryText(c, S.view && S.view.estimate);
+    var go = $("nd-ai-go");
+    if (go) { go.disabled = (c.byChoice.ai + c.byChoice.open === 0) || (c.byChoice.ai > 0 && !S.aiReady); }
+    var warn = $("nd-ai-warn");
+    if (warn) { var e = S.view && S.view.estimate; warn.textContent = e && e.warning ? e.warning : ""; }
+  }
+
+  function encodingHtml(b) {
+    if (b.format !== "zip") { return ""; }
+    var encs = [["utf8", "UTF-8"], ["cp866", "CP866 (Russian DOS / Windows Explorer)"], ["cp1251", "CP1251 (Russian Windows)"], ["cp437", "CP437 (old DOS)"]];
+    return '<label class="nd-ai-enc">Names look wrong? Try: <select id="nd-ai-enc" aria-label="Character set of the file names">' + encs.map(function (e) { return '<option value="' + e[0] + '"' + (e[0] === b.name_encoding ? " selected" : "") + ">" + esc(e[1]) + (e[0] === b.name_encoding ? " (in use)" : "") + "</option>"; }).join("") + "</select></label>";
+  }
+
+  function optionsHtml() {
+    var o = S.docOpts;
+    if (!o) { return ""; }
+    var kinds = o.kinds.map(function (k) { var on = ["race", "profession", "feat"].indexOf(k.id) < 0; return '<label class="nd-stats-opt"><input type="checkbox" class="nd-ai-kindbox" value="' + attr(k.id) + '"' + (on ? " checked" : "") + "> " + esc((k.icon || "") + " " + k.label) + "</label>"; }).join("");
+    var kindOpts = o.kinds.map(function (k) { return '<option value="' + attr(k.id) + '"' + (k.id === "note" ? " selected" : "") + ">" + esc(k.label) + "</option>"; }).join("");
+    var folders = (o.folders || []).map(function (f) { return '<option value="' + attr(f) + '">'; }).join("");
+    return '<details class="nd-ai-opts"><summary>Options for the AI</summary><fieldset class="nd-di-kinds"><legend>What to extract</legend><div class="nd-di-kindgrid">' + kinds + "</div></fieldset>" +
+      '<div class="nd-stats-grid">' +
+      '<label>How to split <select id="nd-ai-split"><option value="ai">The AI decides</option><option value="heading">One entity per heading</option><option value="list">One per list item or table row</option></select></label>' +
+      '<label>Kind when unclear <select id="nd-ai-default">' + kindOpts + "</select></label>" +
+      '<label>Tags to add <input id="nd-ai-tags" placeholder="harbor, session 4" maxlength="200"></label>' +
+      '<label>Folder <input id="nd-ai-folder" list="nd-ai-folders" placeholder="Imports/Harbor" maxlength="200"><datalist id="nd-ai-folders">' + folders + "</datalist></label>" +
+      '<label>Who can see them <select id="nd-ai-vis"><option value="gm">GM only (default)</option><option value="players">Visible to players</option></select></label>' +
+      '<label>Language <input id="nd-ai-lang" placeholder="follow the document" maxlength="40"></label>' +
+      '<label>Thinking <select id="nd-ai-think"><option value="">The model\'s default</option><option value="low">Little</option><option value="medium">Some</option><option value="high">A lot (slower)</option></select></label></div>' +
+      '<label class="nd-stats-wide">Instruction <textarea id="nd-ai-instr" rows="2" maxlength="1500" placeholder="These are my session notes, mostly NPCs."></textarea></label>' +
+      '<label class="nd-stats-wide">When a name matches an entity you already have <select id="nd-ai-mode"><option value="update">Offer to update it (merge)</option><option value="create">Always create a new entity</option></select></label></details>';
+  }
+
+  function formValues() {
+    var v = function (id) { var e = $(id); return e ? e.value : ""; };
+    return { kinds: Array.prototype.map.call(document.querySelectorAll(".nd-ai-kindbox:checked"), function (c) { return c.value; }), split: v("nd-ai-split"), default_kind: v("nd-ai-default"), tags: v("nd-ai-tags"), folder: v("nd-ai-folder"), visibility: v("nd-ai-vis"), language: v("nd-ai-lang"), instruction: v("nd-ai-instr"), mode: v("nd-ai-mode"), think: v("nd-ai-think") };
+  }
+
+  function inventory() {
+    var b = S.batch, v = S.view;
+    var ignored = S.items.filter(function (i) { return i.class === "ignored"; }).length;
+    if (S.items.length <= 60) { var t = core.buildTree(S.items); (function open(n) { var onlyJunk = Object.keys(n.byClass).length === 1 && n.byClass.ignored; if (!onlyJunk) { S.expanded[n.path] = true; } n.folders.forEach(open); })(t); }
+    body().innerHTML = '<p class="nd-stats-sub"><strong>' + esc(b.name) + "</strong> · " + esc(b.format.toUpperCase()) + " · " + esc(core.formatSize(b.size)) + " · " + S.items.length.toLocaleString("en-US") + " files" + (ignored ? " (" + ignored + " of them junk, skipped)" : "") + "." + (b.note ? " " + esc(b.note) : "") + "</p>" +
+      encodingHtml(b) +
+      '<p class="nd-stats-note nd-ai-summary" id="nd-ai-summary" role="status"></p><p class="nd-stats-err" id="nd-ai-warn" role="alert"></p>' +
+      '<div id="nd-ai-tree" class="nd-ai-tree">' + treeHtml() + "</div>" + optionsHtml() +
+      '<div class="nd-stats-actions"><button type="button" class="btn-save" id="nd-ai-go">Start import</button><button type="button" id="nd-ai-discard">Discard this archive</button></div>';
+    summary();
+    wireInventory();
+    if (v && v.view_note) { say(v.view_note); }
+  }
+
+  function saveChoices() {
+    var payload = core.choicesPayload(S.items, S.original);
+    if (!payload.items.length) { return S.saving; }
+    var sent = payload.items.slice();
+    S.saving = S.saving.then(async function () {
+      var r = await api("POST", "/api/archive-import/batches/" + S.batch.id + "/choices", { items: sent });
+      if (!r.ok) { say((r.data && r.data.detail) || "The choice could not be saved.", true); return; }
+      sent.forEach(function (c) { S.original[c.idx] = c.choice; });
+      S.view = Object.assign({}, S.view, { estimate: r.data.estimate });
+      summary();
+    });
+    return S.saving;
+  }
+
+  function nodeAt(path) {
+    var n = S.tree;
+    if (!path) { return n; }
+    path.split("/").forEach(function (part, i, all) { var p = all.slice(0, i + 1).join("/"); n = n && n.folders.filter(function (f) { return f.path === p; })[0]; });
+    return n;
+  }
+
+  function wireInventory() {
+    var tree = $("nd-ai-tree");
+    tree.addEventListener("click", function (e) {
+      var t = e.target.closest(".nd-ai-tog");
+      if (!t) { return; }
+      S.expanded[t.dataset.path] = !S.expanded[t.dataset.path];
+      tree.innerHTML = treeHtml();
+    });
+    tree.addEventListener("change", function (e) {
+      var t = e.target;
+      if (t.classList.contains("nd-ai-sel")) {
+        var idx = Number(t.closest(".nd-ai-file").dataset.idx), it = S.items.filter(function (i) { return i.idx === idx; })[0];
+        if (it) { it.choice = t.value; saveChoices(); summary(); }
+      } else if (t.classList.contains("nd-ai-fsel")) {
+        var node = nodeAt(t.dataset.path), val = t.value === "default" ? "" : t.value;
+        if (!node || (!t.value)) { return; }
+        var r = core.applyFolderChoice(node, val);
+        if (r.skipped) { say(r.changed.length + " files changed; " + r.skipped + " cannot be given that choice (for example pictures cannot be read by the AI).", false); } else { say(""); }
+        tree.innerHTML = treeHtml(); saveChoices(); summary();
+      }
+    });
+    var enc = $("nd-ai-enc");
+    if (enc) { enc.onchange = async function () { var r = await api("POST", "/api/archive-import/batches/" + S.batch.id + "/encoding", { encoding: enc.value }); if (!r.ok) { say(r.data.detail, true); return; } say(""); S.expanded = {}; show(r.data); }; }
+    $("nd-ai-go").onclick = startNow;
+    $("nd-ai-discard").onclick = async function () { if (!confirm("Delete this uploaded archive from the server? Nothing was added to your world.")) { return; } await api("POST", "/api/archive-import/batches/" + S.batch.id + "/discard", {}); S.batch = null; say("Discarded. The archive was deleted."); start(); };
+  }
+
+  async function startNow() {
+    $("nd-ai-go").disabled = true;
+    await saveChoices();
+    var r = await api("POST", "/api/archive-import/batches/" + S.batch.id + "/start", { options: core.startOptions(formValues()) });
+    if (!r.ok) { say((r.data && r.data.detail) || "The server refused to start.", true); summary(); return; }
+    say("");
+    follow(S.batch.id);
+  }
+
+  // ── step 3: unpacking ──────────────────────────────────────────────────────────────────────────────────────────
+
+  function follow(id) {
+    S.failures = 0;
+    if (S.poll) { clearTimeout(S.poll); }
+    tick(id);
+  }
+
+  async function tick(id) {
+    var r = await api("GET", "/api/archive-import/batches/" + id);
+    if (!r.ok) {
+      S.failures += 1;
+      say(r.status === 404 ? "This import is gone." : "The server did not answer; trying again…", r.status === 404);
+      if (r.status !== 404 && dlg() && dlg().open) { S.poll = setTimeout(function () { tick(id); }, core.pollDelay(S.failures)); }
+      return;
+    }
+    S.failures = 0;
+    show(r.data);
+    if (r.data.batch.status === "extracting" && dlg() && dlg().open) { S.poll = setTimeout(function () { tick(id); }, core.pollDelay(0)); }
+  }
+
+  function progress(v) {
+    var b = v.batch, items = v.items || [];
+    var chosen = items.filter(function (i) { return ["queued", "extracting", "extracted", "failed"].indexOf(i.status) >= 0; });
+    var done = chosen.filter(function (i) { return i.status === "extracted" || i.status === "failed"; }).length;
+    var pct = chosen.length ? Math.round(100 * done / chosen.length) : 0;
+    body().innerHTML = '<p class="nd-stats-sub">You can close this window: the unpacking goes on, and Import from an archive shows it again.</p>' +
+      '<div class="nd-di-bar" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="' + pct + '"><span style="width:' + pct + '%"></span></div>' +
+      '<p class="nd-stats-note" role="status">⏳ ' + esc(done + " of " + chosen.length + " files") + " · " + esc(b.note || "Unpacking…") + "</p>" +
+      '<ul class="nd-ai-list">' + chosen.filter(function (i) { return i.status === "failed"; }).map(function (i) { return '<li class="nd-ai-file"><span class="nd-ai-name">' + esc(i.path) + '</span><span class="nd-ai-why nd-stats-err">' + esc(i.note) + "</span></li>"; }).join("") + "</ul>" +
+      '<div class="nd-stats-actions"><button type="button" id="nd-ai-stop">Stop</button></div>';
+    $("nd-ai-stop").onclick = async function () { await api("POST", "/api/archive-import/batches/" + b.id + "/cancel", {}); tick(b.id); };
+  }
+
+  function failedList(v) {
+    var f = (v.items || []).filter(function (i) { return i.status === "failed"; });
+    return f.length ? '<h4>These files could not be read</h4><ul class="nd-ai-list">' + f.map(function (i) { return '<li class="nd-ai-file"><span class="nd-ai-name" title="' + attr(i.path) + '">' + esc(i.path) + '</span><span class="nd-ai-why nd-stats-err">' + esc(i.note) + "</span></li>"; }).join("") + "</ul>" : "";
+  }
+
+  function toReview(v) {
+    var jid = v.batch.doc_job_id;
+    var failed = failedList(v);
+    if (!failed && root.ndDocImport && root.ndDocImport.openJob) { close(); root.ndDocImport.openJob(jid); return; }
+    body().innerHTML = '<p class="nd-stats-note" role="status"><strong>The documents are being read.</strong></p>' + failed +
+      '<div class="nd-stats-actions"><button type="button" class="btn-save" id="nd-ai-review">Review the proposals</button><button type="button" id="nd-ai-discard">Discard this archive</button></div>';
+    $("nd-ai-review").onclick = function () { if (root.ndDocImport && root.ndDocImport.openJob) { close(); root.ndDocImport.openJob(jid); } else { location.href = "/kind/character"; } };
+    $("nd-ai-discard").onclick = async function () { await api("POST", "/api/doc-import/jobs/" + jid + "/discard", {}); S.batch = null; start(); };
+  }
+
+  function ended(v) {
+    var b = v.batch;
+    var again = b.status === "interrupted" || b.status === "error";
+    body().innerHTML = '<p class="' + (b.status === "error" || b.status === "refused" ? "nd-stats-err" : "nd-stats-note") + '" role="status">' + esc(b.error || core.statusText(b)) + "</p>" + failedList(v) +
+      '<div class="nd-stats-actions">' + (again ? '<button type="button" class="btn-save" id="nd-ai-cont">Continue</button>' : "") +
+      (again ? '<button type="button" id="nd-ai-discard">Discard this archive</button>' : "") + '<button type="button" id="nd-ai-new">Import another archive</button></div>';
+    var c = $("nd-ai-cont");
+    if (c) { c.onclick = async function () { var r = await api("POST", "/api/archive-import/batches/" + b.id + "/continue", {}); if (!r.ok) { say(r.data.detail, true); return; } say(""); follow(b.id); }; }
+    var d = $("nd-ai-discard");
+    if (d) { d.onclick = async function () { await api("POST", "/api/archive-import/batches/" + b.id + "/discard", {}); say("Discarded. The archive was deleted."); S.batch = null; start(); }; }
+    $("nd-ai-new").onclick = function () { S.batch = null; start(); };
+  }
+
+  // ── opening ─────────────────────────────────────────────────────────────────────────────────────────────────────
+
+  async function start() {
+    var r = await api("GET", "/api/archive-import/options");
+    if (!r.ok) { body().innerHTML = '<p class="nd-stats-err">' + esc((r.data && r.data.detail) || "The archive import is not available.") + "</p>"; return; }
+    S.opts = r.data;
+    var d = await api("GET", "/api/doc-import/options");
+    S.docOpts = d.ok ? d.data : null;
+    S.aiReady = !!(d.ok && d.data.ai_ready);
+    var a = r.data.active_batch, banner = "";
+    if (a) { banner = '<p class="nd-di-banner">You have an archive import in progress. <button type="button" id="nd-ai-open-last" data-id="' + attr(a.id) + '">Open it</button></p>'; }
+    setup(banner);
+  }
+
+  async function open() {
+    build();
+    dlg().showModal();
+    say("");
+    await start();
+  }
+
+  root.ndArchiveImport = { open: open };
+  document.addEventListener("click", function (e) {
+    var b = e.target.closest && e.target.closest("[data-archive-import]");
+    if (b) { e.preventDefault(); open(); }
+  });
+})(typeof window !== "undefined" ? window : globalThis);
