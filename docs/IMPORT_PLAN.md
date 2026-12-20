@@ -937,7 +937,7 @@ shown in the doc-import dialog before Start ("about 12 parts, ~25 min, rough").
 **Depends on:** none (IM-07 uses it when present).
 
 ### EX-07 Campaign book: one PDF or DOCX of a selection (L)
-Status: TODO
+Status: DONE 08bc7923
 
 **Problem/evidence:** `pdfdoc::render(title, &docs::parse(md))` (`pdfdoc.rs:253`, DejaVu: Latin/Cyrillic/Greek, no images) and `docs::to_docx(title, md)`
 (`docs.rs:272`) already turn Markdown into PDF/DOCX for the Workbench.
