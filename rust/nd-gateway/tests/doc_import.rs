@@ -87,7 +87,7 @@ fn mira() -> Value {
 }
 
 fn pier() -> Value {
-    json!({"name": "Pier 9", "kind": "location", "summary": "Where the ferry ends.", "body": "Pier 9 is where the ferry ends and the gulls begin.", "confidence": "medium"})
+    json!({"name": "Pier 9", "kind": "location", "summary": "Where the ferry ends.", "body": "Pier 9 is where the ferry ends and the gulls begin.", "quote": "Pier 9 is where the ferry ends and the gulls begin.", "confidence": "medium"})
 }
 
 // ── fixtures built here ──────────────────────────────────────────────────────────────────────────────────────────────
@@ -1002,4 +1002,60 @@ async fn merge_the_diff_shows_changed_fields_only() {
     let p = format!("/api/doc-import/jobs/{jid}/diff?row={rid}");
     assert_eq!(common::send(&t.app, "GET", &p, &player, None, &[]).await.0.as_u16(), 403);
     assert_eq!(common::send(&t.app, "GET", &p, "", None, &[]).await.0.as_u16(), 401);
+}
+
+// ── IM-21: the outline as context, and the quote guard ───────────────────────────────────────────────────────────────
+
+#[tokio::test]
+async fn the_outline_is_sent_once_per_part_and_marked_context() {
+    // the model "quotes" the outline: that is not the document's text, so it must not count as a verified quote
+    let from_outline = json!({"name": "Chapter Five", "kind": "note", "body": "The harbor of Gullhaven is busy.", "quote": "Gullhaven > Chapter 5", "confidence": "high"});
+    let (t, studio) = world("di_outline.db", by_words(vec![("Chapter 5:", from_outline)])).await;
+    let mut md = String::from("# Gullhaven\n");
+    for i in 1..=8 {
+        md.push_str(&format!("## Chapter {i}\n{}\n\n", format!("Chapter {i}: the harbor of Gullhaven is busy with ships and gulls and many sailors. ").repeat(8)));
+    }
+    let (_, v) = run(&t, "long.md", md.into_bytes(), json!({"window": 2048})).await;
+    assert_eq!(v["status"], "done", "{v}");
+    let total = v["total"].as_i64().unwrap();
+    assert!(total >= 3, "several parts: {total}");
+    let seen = studio.seen.lock().unwrap().clone();
+    assert_eq!(seen.len() as i64, total);
+    for r in &seen {
+        let u = user_text(r);
+        assert_eq!(u.matches("OUTLINE OF THE WHOLE FILE").count(), 1, "once per part: {u}");
+        let (o, d) = (u.find("OUTLINE OF THE WHOLE FILE").unwrap(), u.find("DOCUMENT PART").unwrap());
+        assert!(o < d, "the outline comes before the part");
+        let outline = &u[o..d];
+        assert!(outline.contains("context only") && outline.contains("Gullhaven > Chapter 1") && outline.contains("Gullhaven > Chapter 8"), "{outline}");
+        assert!(!u[d..].split("<<<DOC-").nth(1).unwrap().contains("Gullhaven > Chapter"), "the outline is not part of the document text");
+    }
+    assert!(seen[0]["messages"][0]["content"].as_str().unwrap().contains("outline of the whole file"));
+    let e = v["review"].as_array().unwrap().iter().find(|r| r["name"] == "Chapter Five").unwrap();
+    assert_eq!(e["quote"], "", "a quote that is only in the outline is not verified");
+    assert_eq!(e["tick"], false, "{e}");
+}
+
+#[tokio::test]
+async fn an_entry_without_a_quote_is_unticked() {
+    let no_quote = json!({"name": "Harbor Master", "kind": "character", "body": "The harbor master distrusts everyone who arrives.", "confidence": "high"});
+    let loose = json!({"name": "Old Gull", "kind": "creature", "body": "Dragons wearing orange scarves guard invisible treasure beneath singing walls at midnight.", "quote": "Pier 9 is where the ferry ends", "confidence": "high"});
+    let (t, _) = world("di_quote.db", by_words(vec![("Captain Mira", mira()), ("Captain Mira", no_quote), ("Captain Mira", loose)])).await;
+    let (_, v) = run(&t, "n.md", NOTES_MD.as_bytes().to_vec(), json!({})).await;
+    let rows = v["review"].as_array().unwrap();
+    let by = |n: &str| rows.iter().find(|r| r["name"] == n).unwrap().clone();
+    let (mira, hm, gull) = (by("Captain Mira"), by("Harbor Master"), by("Old Gull"));
+    assert_eq!(mira["tick"], true, "a verified quote keeps the default: {mira}");
+    assert_eq!(hm["tick"], false, "{hm}");
+    assert!(hm["warnings"].as_array().unwrap().iter().any(|w| w.as_str().unwrap().starts_with("No quote from the document")), "{hm}");
+    assert_eq!(gull["tick"], false, "wording that is mostly not in the text is unticked even with a quote: {gull}");
+    assert!(gull["warnings"].as_array().unwrap().iter().any(|w| w.as_str().unwrap().starts_with("Much of the wording")), "{gull}");
+    // they can still be ticked by hand: the server takes what the GM sends
+    let mut rows = rows_of(&v);
+    for r in rows.iter_mut() {
+        r["include"] = json!(true);
+    }
+    let (st, a) = apply(&t, v["id"].as_i64().unwrap(), rows).await;
+    assert_eq!(st, 200, "{a}");
+    assert_eq!(a["created"].as_array().unwrap().len(), 3);
 }

@@ -605,12 +605,19 @@ struct Ctx<'a> {
     split: Split,
     fence: String,
     subtypes: std::collections::HashMap<String, Vec<String>>,
+    /// the outline of each file, sent with every part of it as context
+    outlines: Vec<String>,
 }
 
-/// The parts of every file of a job, numbered in order; the same inputs always give the same parts.
-fn build_chunks(files: &[(String, Vec<Segment>)], tokens: i64, split: Split) -> Vec<Chunk> {
+/// The parts of every file of a job, numbered in order; the same inputs always give the same parts. Each file's outline (docs/IMPORT_PLAN.md IM-21) is
+/// paid for out of its part size, and returned for the prompt (it is context, never part of the text a quote is checked against).
+fn build_chunks(files: &[(String, Vec<Segment>)], window: i64, think_room: i64, split: Split) -> (Vec<Chunk>, Vec<String>) {
     let mut out: Vec<Chunk> = Vec::new();
+    let mut outlines: Vec<String> = Vec::new();
     for (fi, (_, segs)) in files.iter().enumerate() {
+        let outline = chunk::outline_of(segs);
+        let tokens = chunk::part_tokens_for(window, think_room, &outline);
+        outlines.push(outline);
         let sample: String = segs.iter().take(4).map(|s| s.text.chars().take(1000).collect::<String>()).collect();
         let cpt = crate::ai::chars_per_token(&sample).min(3);
         let max_chars = (tokens * cpt) as usize;
@@ -618,7 +625,7 @@ fn build_chunks(files: &[(String, Vec<Segment>)], tokens: i64, split: Split) -> 
         let first = out.len();
         out.extend(chunk::chunks_for_file(fi, segs, max_chars, overlap, split, first));
     }
-    out
+    (out, outlines)
 }
 
 struct PartOut {
@@ -651,7 +658,7 @@ async fn ask_part(ctx: &Ctx<'_>, db: &Connection, jid: i64, file_name: &str, chu
         }
         asked += 1;
         let od = prompt::Options { kinds: &ctx.kinds, default_kind: &ctx.opts.default_kind, split: ctx.split, language: &ctx.opts.language, instruction: &ctx.opts.instruction };
-        let user = prompt::user_message(&od, file_name, &chunk.label, &text, &ctx.fence);
+        let user = prompt::user_message(&od, file_name, &chunk.label, &text, &ctx.fence, ctx.outlines.get(chunk.file).map(String::as_str).unwrap_or(""));
         let prompt_tokens = crate::long_io::est(&user) + crate::long_io::est(prompt::SYSTEM) + 60;
         let need = (1_200 + crate::long_io::est(&text)).clamp(1_500, 16_000);
         let schema = prompt::schema(&ctx.allowed);
@@ -767,8 +774,7 @@ async fn worker(cfg: Config, wid: i64, jid: i64) {
     let window = crate::ai_stats::context::window_for(opts.window);
     let level = answer::level_for(&backend, &model, &opts.think);
     let split = Split::from_str(&opts.split);
-    let tokens = chunk::part_tokens(window, answer::think_room(level));
-    let chunks = build_chunks(&files, tokens, split);
+    let (chunks, outlines) = build_chunks(&files, window, answer::think_room(level), split);
     if chunks.is_empty() {
         return fail("There is no text to read in these documents");
     }
@@ -785,7 +791,7 @@ async fn worker(cfg: Config, wid: i64, jid: i64) {
     }
     let ctx = Ctx {
         backend: &backend, model: &model, window, opts: &opts2, subtypes: world.iter().map(|k| (k.0.clone(), k.2.clone())).collect(), kinds: wanted, allowed, split,
-        fence: format!("DOC-{:08x}", rand::random::<u32>()),
+        fence: format!("DOC-{:08x}", rand::random::<u32>()), outlines,
     };
     let total = chunks.len();
     for c in &chunks {
@@ -888,10 +894,12 @@ pub fn review(db: &Connection, wid: i64, jid: i64) -> Option<(Vec<Value>, Value)
             let hits = existing.find(p, similar_min);
             let h = dupes::hint(&hits, mode == "update");
             let low = p.confidence == "low" || (p.body.trim().is_empty() && p.summary.trim().is_empty());
+            // an entry the model read (not a structured reader) with no quote that is in the document, or whose wording mostly is not, starts unticked (IM-21)
+            let unverified = !is_structured && (p.quote.trim().is_empty() || p.warnings.iter().any(|w| w.starts_with(proposal::WORDING_WARNING)));
             json!({
                 "id": format!("r{}", i + 1), "name": p.name, "kind": p.kind, "subtype": p.subtype, "aliases": p.aliases, "summary": p.summary, "body": p.body, "tags": p.tags,
                 "relations": p.relations, "pages": p.pages, "sections": p.sections, "quote": p.quote, "confidence": p.confidence, "warnings": p.warnings, "cut": p.cut,
-                "body_chars": p.body.chars().count(), "tick": !low,
+                "body_chars": p.body.chars().count(), "tick": !low && !unverified,
                 "structured": is_structured, "folder": p.folder, "source": p.source, "external_id": p.external_id, "fields": p.fields, "media": media_rows.get(i).cloned().unwrap_or_else(|| p.media.iter().map(|m| json!({"item_idx": m.item_idx, "how": m.how})).collect()), "links": p.links,
                 "visibility": p.visibility, "content_sha256": p.content_sha256, "template": p.template, "notes": p.notes,
                 "decision": {"action": h["decision"], "target_id": h.get("target_id").cloned().unwrap_or(json!(0))}, "candidates": h["candidates"],

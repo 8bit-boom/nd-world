@@ -43,6 +43,46 @@ pub fn part_tokens(window: i64, think_room: i64) -> i64 {
     (left * 10 / 19).clamp(MIN_TOKENS, MAX_TOKENS)
 }
 
+/// The document outline sent as context with every part (docs/IMPORT_PLAN.md IM-21): at most this many heading paths and this many tokens.
+pub const OUTLINE_MAX_LINES: usize = 60;
+pub const OUTLINE_MAX_TOKENS: i64 = 400;
+
+/// The heading paths of a document, one per line ("Harbor > Crew"), in reading order and without repeats, cut at [`OUTLINE_MAX_LINES`] lines or
+/// [`OUTLINE_MAX_TOKENS`] tokens with a closing "… and N more headings". Empty when the document has fewer than two headings (nothing to orient by).
+pub fn outline_of(segs: &[Segment]) -> String {
+    let mut paths: Vec<String> = Vec::new();
+    for s in segs.iter().filter(|s| s.level > 0 && !s.path.is_empty()) {
+        let p = s.path.join(" > ");
+        if !paths.contains(&p) {
+            paths.push(p);
+        }
+    }
+    if paths.len() < 2 {
+        return String::new();
+    }
+    let total = paths.len();
+    let mut lines: Vec<String> = Vec::new();
+    let mut tokens = 0;
+    for p in paths {
+        let line: String = p.chars().take(160).collect();
+        let t = crate::long_io::est(&line) + 1;
+        if lines.len() >= OUTLINE_MAX_LINES - 1 && total > OUTLINE_MAX_LINES || tokens + t > OUTLINE_MAX_TOKENS - 12 {
+            break;
+        }
+        tokens += t;
+        lines.push(line);
+    }
+    if lines.len() < total {
+        lines.push(format!("… and {} more headings", total - lines.len()));
+    }
+    lines.join("\n")
+}
+
+/// [`part_tokens`] for a document that sends `outline` with every part: the outline's tokens are paid for before the part text.
+pub fn part_tokens_for(window: i64, think_room: i64, outline: &str) -> i64 {
+    part_tokens(window, think_room + crate::long_io::est(outline))
+}
+
 /// One part of one file.
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
 pub struct Chunk {
@@ -211,6 +251,25 @@ mod tests {
         assert!(parts[0].label.contains("Book > Chapter 1") && parts[0].label.contains("page"), "{}", parts[0].label);
         // the same input gives the same parts (what Continue relies on)
         assert_eq!(parts, chunks_for_file(0, &segs, 1_000, 200, Split::Ai, 0));
+    }
+
+    #[test]
+    fn the_outline_is_the_heading_paths_within_its_budget() {
+        let segs: Vec<Segment> = (1..=5).map(|i| seg(&["Book", &format!("Chapter {i}")], None, &format!("## Chapter {i}\ntext"), 2)).collect();
+        let o = outline_of(&segs);
+        assert_eq!(o.lines().count(), 5);
+        assert!(o.starts_with("Book > Chapter 1\nBook > Chapter 2"));
+        assert_eq!(outline_of(&segs[..1]), "", "one heading is no outline");
+        assert_eq!(outline_of(&[seg(&[], None, "plain", 0)]), "");
+        // a huge document is cut at 60 lines / 400 tokens and says how many headings are left out
+        let many: Vec<Segment> = (0..300).map(|i| seg(&["Book", &format!("A fairly long chapter title number {i} about the harbor and its many docks")], None, "## x\ny", 2)).collect();
+        let o = outline_of(&many);
+        assert!(o.lines().count() <= OUTLINE_MAX_LINES, "{}", o.lines().count());
+        assert!(crate::long_io::est(&o) <= OUTLINE_MAX_TOKENS + 20, "{}", crate::long_io::est(&o));
+        assert!(o.lines().last().unwrap().starts_with("… and ") && o.lines().last().unwrap().ends_with(" more headings"));
+        // its tokens are taken from the part budget
+        assert!(part_tokens_for(8_192, 1_500, &o) < part_tokens(8_192, 1_500));
+        assert_eq!(part_tokens_for(8_192, 1_500, ""), part_tokens(8_192, 1_500));
     }
 
     #[test]

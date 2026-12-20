@@ -16,6 +16,9 @@ pub const MAX_SUMMARY: usize = 500;
 pub const MAX_BODY: usize = 60_000;
 pub const LONG_BODY: usize = 8_000;
 pub const MAX_QUOTE: usize = 300;
+/// The warnings of the quote guard (docs/IMPORT_PLAN.md IM-21): an entry that has either starts unticked in the review.
+pub const NO_QUOTE_WARNING: &str = "No quote from the document: check it against the source.";
+pub const WORDING_WARNING: &str = "Much of the wording is not in the document text";
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
 pub struct Relation {
@@ -398,6 +401,9 @@ pub fn proposals_from(v: &Value, chunk_text: &str, kinds: &[String], default_kin
             warnings.push("The quote the model gave is not in the document text.".into());
             quote.clear();
         }
+        if quote.is_empty() {
+            warnings.push(NO_QUOTE_WARNING.into());
+        }
         let confidence = match s("confidence").to_lowercase().as_str() {
             "high" => "high",
             "low" => "low",
@@ -411,7 +417,7 @@ pub fn proposals_from(v: &Value, chunk_text: &str, kinds: &[String], default_kin
         if bw.len() >= 8 {
             let found = bw.iter().filter(|w| hay_words.contains(*w)).count();
             if (found as f64) < 0.6 * bw.len() as f64 {
-                warnings.push("Much of the wording is not in the document text: check it against the source.".into());
+                warnings.push(format!("{WORDING_WARNING}: check it against the source."));
             }
         }
         if body.chars().count() > LONG_BODY {
