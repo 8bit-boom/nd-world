@@ -107,3 +107,74 @@ async fn apply_writes_folder_fields_and_the_source_note() {
     let gm_only: i64 = c.query_row("SELECT n.visible_to_players FROM entity_notes n JOIN entities e ON e.id=n.entity_id WHERE e.name='Dire wolf'", [], |r| r.get(0)).unwrap();
     assert_eq!(gm_only, 0);
 }
+
+// ── IM-11: an Obsidian vault without any model ──────────────────────────────────────────────────────────────────
+
+async fn settle(t: &common::TestApp, id: i64) -> Value {
+    for _ in 0..400 {
+        let (st, v) = call(t, "GET", &format!("/api/archive-import/batches/{id}"), None).await;
+        assert_eq!(st, 200, "{v}");
+        if v["batch"]["status"] != "extracting" {
+            return v;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    }
+    panic!("batch {id} never left extracting");
+}
+
+fn item<'a>(v: &'a Value, path: &str) -> &'a Value {
+    v["items"].as_array().unwrap().iter().find(|i| i["path"] == path).unwrap_or_else(|| panic!("no item {path}"))
+}
+
+pub fn vault_zip() -> Vec<u8> {
+    zip_of(&[
+        ("Персонажи/Мира.md", "---\naliases: [Кэп]\ntags: [crew]\nlocation: \"[[Pier 9]]\"\n---\nКапитан Мира командует «Чайкой». ![[mira.png]]\n".as_bytes()),
+        ("Места/Pier 9.md", "---\ntype: location\n---\nWhere the ferry ends. See [[Мира]].\n".as_bytes()),
+        ("Bestiary/wolf.md", "---\ntitle: Dire wolf\nhp: 37\n---\nA big wolf.\n".as_bytes()),
+        ("Sessions/Day 1.md", "---\ndate: 2026-01-01\n---\nThe crew met.\n".as_bytes()),
+        ("Notes/loose.md", "---\nstatus: draft\n---\nA loose thought.\n".as_bytes()),
+        ("Персонажи/mira.png", b"\x89PNG\r\n\x1a\n\0\0\0\rIHDRxxxxxxxxxxxxxxxx"),
+        (".obsidian/app.json", b"{}"),
+    ])
+}
+
+#[tokio::test]
+async fn an_obsidian_vault_zip_becomes_reviewable_entities_without_ai() {
+    let t = common::start("ais_vault.db").await;
+    let bid = upload(&t, "vault.zip", vault_zip()).await;
+    let (_, v) = call(&t, "GET", &format!("/api/archive-import/batches/{bid}"), None).await;
+    assert_eq!(v["ai_ready"], false, "no model is set up in this test");
+    for p in ["Персонажи/Мира.md", "Места/Pier 9.md", "Bestiary/wolf.md", "Sessions/Day 1.md", "Notes/loose.md"] {
+        assert_eq!(item(&v, p)["effective"], "structured", "{p}");
+    }
+    assert_eq!(item(&v, ".obsidian/app.json")["effective"], "skip");
+    let (st, r) = call(&t, "POST", &format!("/api/archive-import/batches/{bid}/start"), Some(json!({"options": {"default_kind": "note"}}))).await;
+    assert_eq!(st, 200, "{r}");
+    let v = settle(&t, bid).await;
+    assert_eq!(v["batch"]["status"], "review", "{}", v["batch"]);
+    assert_eq!(item(&v, "Персонажи/Мира.md")["status"], "read");
+    let jid = v["batch"]["doc_job_id"].as_i64().unwrap();
+    let (_, job) = call(&t, "GET", &format!("/api/doc-import/jobs/{jid}"), None).await;
+    assert_eq!(job["status"], "done", "{job}");
+    let review = job["review"].as_array().unwrap();
+    assert_eq!(review.len(), 5);
+    let by = |n: &str| review.iter().find(|r| r["name"] == n).unwrap_or_else(|| panic!("no row {n}")).clone();
+    assert_eq!((by("Мира")["kind"].as_str(), by("Мира")["folder"].as_str()), (Some("character"), Some("Персонажи")));
+    assert_eq!(by("Мира")["aliases"], json!(["Кэп"]));
+    assert_eq!(by("Мира")["links"][0]["target"], "Pier 9");
+    assert_eq!(by("Мира")["media"].as_array().unwrap().len(), 1);
+    assert_eq!(by("Pier 9")["kind"], "location");
+    assert_eq!(by("Dire wolf")["kind"], "creature");
+    assert_eq!(by("Dire wolf")["fields"]["hp"], "37");
+    assert!(by("Day 1")["tags"].as_array().unwrap().contains(&json!("session")));
+    // nothing in the world yet
+    let c = db(&t);
+    let n: i64 = c.query_row("SELECT COUNT(*) FROM entities WHERE name IN ('Мира','Pier 9','Dire wolf','Day 1','loose')", [], |r| r.get(0)).unwrap();
+    assert_eq!(n, 0);
+    let rows = rows_of(&job);
+    let (st, a) = call(&t, "POST", &format!("/api/doc-import/jobs/{jid}/apply"), Some(json!({"rows": rows}))).await;
+    assert_eq!(st, 200, "{a}");
+    assert_eq!(a["created"].as_array().unwrap().len(), 5, "{a}");
+    let hidden: i64 = c.query_row("SELECT COUNT(*) FROM entities WHERE name IN ('Мира','Pier 9','Dire wolf','Day 1','loose') AND visible_to_players=0", [], |r| r.get(0)).unwrap();
+    assert_eq!(hidden, 5, "everything imported is GM-only");
+}

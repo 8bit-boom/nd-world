@@ -135,17 +135,18 @@ fn launch(cfg: &Config, db: &Connection, wid: i64, user_id: i64, bid: i64, optio
     let opens: Vec<&Item> = items.iter().filter(|i| inventory::effective(i, ai_ready) == "open" && i.status != "opened").collect();
     let ais: Vec<&Item> = items.iter().filter(|i| inventory::effective(i, ai_ready) == "ai" && i.status != "extracted").collect();
     let already = items.iter().filter(|i| inventory::effective(i, ai_ready) == "ai" && i.status == "extracted").count();
-    if opens.is_empty() && ais.is_empty() && already == 0 {
+    let structs: Vec<&Item> = items.iter().filter(|i| inventory::effective(i, ai_ready) == "structured" && i.status != "read").collect();
+    if opens.is_empty() && ais.is_empty() && already == 0 && structs.is_empty() {
         return Err((400, "Choose at least one file to import".into()));
     }
-    if opens.is_empty() && !ai_ready {
+    if opens.is_empty() && !ai_ready && (!ais.is_empty() || already > 0) {
         return Err((400, "The AI is not set up: choose a model in Settings first".into()));
     }
     if db.query_row("SELECT 1 FROM archive_imports WHERE world_id=?1 AND status='extracting' AND id<>?2 AND created_by=?3", params![wid, bid, user_id], |_| Ok(())).is_ok() {
         return Err((409, "Another archive import of yours is unpacking right now. Wait for it.".into()));
     }
     // the disk guard: what will be written, plus a tenth, plus the reserve
-    let need: u64 = opens.iter().chain(ais.iter()).map(|i| i.size.max(0) as u64).sum();
+    let need: u64 = opens.iter().chain(ais.iter()).chain(structs.iter()).map(|i| i.size.max(0) as u64).sum();
     if let Some(free) = crate::disk::free_bytes(crate::disk::existing_dir(&store::data_dir(cfg))) {
         if free < need.saturating_add(need / 10).saturating_add(crate::disk::reserve_bytes()) {
             return Err((507, format!("Not enough free disk space to unpack these files ({} MB free; they need about {} MB and {} MB are kept in reserve)", free / safety::MIB, need / safety::MIB, crate::disk::reserve_bytes() / safety::MIB)));
@@ -158,7 +159,7 @@ fn launch(cfg: &Config, db: &Connection, wid: i64, user_id: i64, bid: i64, optio
     if n == 0 {
         return Err((409, "This import cannot be started now".into()));
     }
-    for i in opens.iter().chain(ais.iter()) {
+    for i in opens.iter().chain(ais.iter()).chain(structs.iter()) {
         let _ = db.execute("UPDATE archive_import_items SET status='queued', note='' WHERE batch_id=?1 AND idx=?2", params![bid, i.idx]);
     }
     let (cfg2, lang2) = (cfg.clone(), lang.to_string());
@@ -264,7 +265,8 @@ fn work(cfg: &Config, db: &Connection, wid: i64, user_id: i64, bid: i64, lang: &
     }
 
     // 2. the documents for the AI: one pass per archive, each file read into text as soon as it is unpacked
-    let ais: Vec<&Item> = items.iter().filter(|i| chosen(i, "ai") && i.status != "extracted").collect();
+    let ais: Vec<&Item> = items.iter().filter(|i| (chosen(i, "ai") && i.status != "extracted") || (chosen(i, "structured") && i.status != "read" && i.status != "extracted")).collect();
+    let structured_idx: std::collections::HashSet<i64> = items.iter().filter(|i| chosen(i, "structured")).map(|i| i.idx).collect();
     let total = ais.len();
     let done = Arc::new(Mutex::new(0usize));
     let mut groups: BTreeMap<i64, Vec<&Item>> = BTreeMap::new();
@@ -306,12 +308,14 @@ fn work(cfg: &Config, db: &Connection, wid: i64, user_id: i64, bid: i64, lang: &
         let info: HashMap<i64, String> = members.iter().map(|m| (m.idx, m.path.clone())).collect();
         let mut budget = Budget::new(limits.clone(), limits.extract_secs, cancel.clone()).with_disk(&store::data_dir(cfg));
         budget.written = written_so_far;
-        let (cfg2, target2, done2) = (cfg.clone(), target.clone(), done.clone());
+        let (cfg2, target2, done2, structured2) = (cfg.clone(), target.clone(), done.clone(), structured_idx.clone());
         budget.on_member = Some(Box::new(move |inner, res| {
             let idx = base + inner as i64;
             let Some(db) = writes::open(&cfg2) else { return };
             let path = info.get(&idx).cloned().unwrap_or_default();
             let (status, note) = match res {
+                // a file read without the AI stays on disk until its entries are made
+                Ok(_) if structured2.contains(&idx) => ("extracted".to_string(), String::new()),
                 Ok(_) => member_to_text(&db, wid, user_id, bid, idx, &path, &safety::member_path(&target2, inner)),
                 Err(m) if m == "Stopped" => ("queued".to_string(), String::new()),
                 Err(m) => ("failed".to_string(), m.clone()),
@@ -335,15 +339,38 @@ fn work(cfg: &Config, db: &Connection, wid: i64, user_id: i64, bid: i64, lang: &
         return Ok(Outcome::Stopped);
     }
 
-    // 3. the job: every file that has its text
+    // 3. the job: every file that has its text, and the entries read without the AI
     let now_items = super::load_items(db, bid);
     let file_ids: Vec<i64> = now_items.iter().filter(|i| inventory::effective(i, ai_ready) == "ai" && i.status == "extracted").filter_map(|i| doc_file_of(db, bid, i.idx)).collect();
-    if file_ids.is_empty() {
+    let to_read: Vec<&Item> = now_items.iter().filter(|i| inventory::effective(i, ai_ready) == "structured" && i.status == "extracted").collect();
+    let member_file = |it: &Item| -> std::path::PathBuf {
+        if it.parent_idx < 0 {
+            safety::member_path(&tmp, (it.idx - base_of(-1)) as usize)
+        } else {
+            safety::member_path(&tmp.join(format!("n{}", it.parent_idx)), (it.idx - base_of(it.parent_idx)) as usize)
+        }
+    };
+    let read = super::structured::build(db, wid, &to_read, &now_items, &row.options, &|it| std::fs::read(member_file(it)).ok());
+    for (idx, status, note) in &read.results {
+        if status == "failed" {
+            set_item(db, bid, *idx, "failed", note);
+        }
+    }
+    if file_ids.is_empty() && read.parts.is_empty() {
         let why = now_items.iter().find(|i| i.status == "failed" && !i.note.is_empty()).map(|i| format!(" First problem: {} — {}", i.path, i.note)).unwrap_or_default();
         return Err(format!("None of the chosen files could be read.{why}"));
     }
-    set_note(db, bid, "Starting the AI…");
-    let jid = job::start_for_batch(cfg, db, wid, user_id, bid, &file_ids, Vec::new(), &row.options, lang).map_err(|(_, m)| m)?;
+    set_note(db, bid, if file_ids.is_empty() { "Reading the notes…" } else { "Starting the AI…" });
+    let jid = job::start_for_batch(cfg, db, wid, user_id, bid, &file_ids, read.parts, &row.options, lang).map_err(|(_, m)| m)?;
+    // the entries are in the job now; the unpacked notes are not needed any more
+    for (idx, status, _) in &read.results {
+        if status == "read" {
+            set_item(db, bid, *idx, "read", "");
+            if let Some(it) = now_items.iter().find(|i| i.idx == *idx) {
+                let _ = std::fs::remove_file(member_file(it));
+            }
+        }
+    }
     Ok(Outcome::Review(jid))
 }
 

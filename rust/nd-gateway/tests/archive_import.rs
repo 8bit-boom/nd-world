@@ -590,7 +590,7 @@ async fn the_inventory_counts_every_class_and_folders_aggregate() {
     assert_eq!(item(&v, "Харбор/Мира.md")["effective"], "ai");
     assert_eq!(item(&v, "Харбор/portrait.txt")["effective"], "skip");
     assert_eq!(v["counts"]["by_choice"]["ai"], 2);
-    assert_eq!(item(&v, "Харбор/NPC/Boris.md")["allowed"], json!(["skip", "ai"]));
+    assert_eq!(item(&v, "Харбор/NPC/Boris.md")["allowed"], json!(["skip", "structured", "ai"]));
     assert_eq!(item(&v, "inner.zip")["allowed"], json!(["skip", "open"]));
     // nothing was unpacked and nothing was written to the world
     assert_eq!(std::fs::read_dir(tmp_root(&t).join(id.to_string())).unwrap().count(), 1);
@@ -622,7 +622,7 @@ async fn folder_choice_applies_to_compatible_children_only() {
     let idx_mira = item(&v, "Харбор/Мира.md")["idx"].as_i64().unwrap();
     let (_, v) = call(&t, "POST", &url, Some(json!({"items": [{"idx": idx_boris, "choice": "default"}, {"idx": idx_mira, "choice": "skip"}]}))).await;
     assert_eq!(item(&v, "Харбор/NPC/Boris.md")["choice"], "");
-    assert_eq!(item(&v, "Харбор/NPC/Boris.md")["effective"], "skip", "a note's default is to wait for the no-AI reader");
+    assert_eq!(item(&v, "Харбор/NPC/Boris.md")["effective"], "structured", "a note with frontmatter is read without the AI by default");
     assert_eq!(item(&v, "Харбор/Мира.md")["effective"], "skip");
     // refused: a choice the class does not allow, one that is not a choice, one that exists later, an unknown file
     let idx_png = item(&v, "Харбор/portrait.txt")["idx"].as_i64().unwrap();

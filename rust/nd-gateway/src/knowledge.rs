@@ -26,7 +26,7 @@ fn re(cell: &'static OnceLock<Regex>, pat: &str) -> &'static Regex {
     cell.get_or_init(|| Regex::new(pat).unwrap())
 }
 
-fn extract_wikilinks(text: &str) -> Vec<String> {
+pub(crate) fn extract_wikilinks(text: &str) -> Vec<String> {
     static R: OnceLock<Regex> = OnceLock::new();
     let mut seen: Vec<String> = vec![];
     for m in re(&R, r"\[\[([^\]|#]+)(?:[|#][^\]]*)?\]\]").captures_iter(text) {
@@ -48,13 +48,13 @@ fn strip_value_quotes(v: &str) -> String {
 }
 
 #[derive(Clone)]
-enum Fm {
+pub(crate) enum Fm {
     One(String),
     Many(Vec<String>),
 }
 
 /// `parse_frontmatter`: (fields in insertion order, body)
-fn parse_frontmatter(md: &str) -> (Vec<(String, Fm)>, String) {
+pub(crate) fn parse_frontmatter(md: &str) -> (Vec<(String, Fm)>, String) {
     static FM: OnceLock<Regex> = OnceLock::new();
     static ITEM: OnceLock<Regex> = OnceLock::new();
     let Some(m) = re(&FM, r"(?s)\A---\s*\n(.*?)\n---\s*\n?").captures(md) else { return (vec![], md.to_string()) };

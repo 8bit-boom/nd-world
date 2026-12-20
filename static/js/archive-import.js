@@ -123,7 +123,7 @@
     var classes = Object.keys(node.byClass).map(function (c) { return node.byClass[c] + " " + c; }).join(", ");
     return '<li class="nd-ai-folder"><div class="nd-ai-frow"><button type="button" class="nd-ai-tog" data-path="' + attr(node.path) + '" aria-expanded="' + open + '" aria-label="' + attr((open ? "Collapse " : "Expand ") + node.name) + '">' + (open ? "▾" : "▸") + "</button>" +
       '<span class="nd-ai-name">📁 ' + esc(node.name) + '</span><span class="nd-ai-size">' + node.count + (node.count === 1 ? " file · " : " files · ") + esc(core.formatSize(node.size)) + "</span>" +
-      '<select class="nd-ai-fsel" data-path="' + attr(node.path) + '" aria-label="Set a choice for everything in ' + attr(node.name) + '"><option value="">Set all in this folder…</option><option value="skip">Skip all</option><option value="ai">Read all documents with the AI</option><option value="default">Back to the defaults</option></select>' +
+      '<select class="nd-ai-fsel" data-path="' + attr(node.path) + '" aria-label="Set a choice for everything in ' + attr(node.name) + '"><option value="">Set all in this folder…</option><option value="skip">Skip all</option><option value="structured">Make entities from all notes (no AI)</option><option value="ai">Read all documents with the AI</option><option value="default">Back to the defaults</option></select>' +
       '<span class="nd-ai-why">' + esc(classes) + "</span></div>" + (open ? listHtml(node) : "") + "</li>";
   }
 

@@ -8,20 +8,24 @@
   // What each class of file may be told to do in this version (the server decides too; this is the dialog's fallback when a row has no `allowed`).
   function allowedChoices(cls, format) {
     if (cls === "prose") { return ["skip", "ai"]; }
-    if (cls === "structured" && format === "md") { return ["skip", "ai"]; }
+    if (cls === "structured" && format === "md") { return ["skip", "structured", "ai"]; }
     if (cls === "archive") { return ["skip", "open"]; }
     return ["skip"];
   }
+
+  // The formats of notes and tables this version reads without the AI.
+  var STRUCTURED_FORMATS = ["md"];
 
   function allowedOf(item) { return Array.isArray(item.allowed) ? item.allowed : allowedChoices(item.class, item.format); }
 
   // The choice that applies to a file: what was chosen, else the default of its class (documents go to the AI when it is set up).
   function effectiveOf(item, aiReady) {
     if (item.choice && allowedOf(item).indexOf(item.choice) >= 0) { return item.choice; }
+    if (item.class === "structured" && STRUCTURED_FORMATS.indexOf(item.format) >= 0) { return "structured"; }
     return item.class === "prose" && aiReady ? "ai" : "skip";
   }
 
-  var CHOICE_LABEL = { skip: "Skip", ai: "Read with the AI", open: "Open it and list what is inside" };
+  var CHOICE_LABEL = { skip: "Skip", structured: "Make entities (no AI)", ai: "Read with the AI", open: "Open it and list what is inside" };
   function choiceLabel(c) { return CHOICE_LABEL[c] || c; }
 
   var ICON = { prose: "📄", structured: "🗒", ndexport: "📦", image: "🖼", audio: "🎵", video: "🎬", map: "🗺", archive: "🗜", ignored: "🧹", unsupported: "🚫" };

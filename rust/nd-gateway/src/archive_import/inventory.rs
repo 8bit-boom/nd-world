@@ -30,12 +30,18 @@ pub const DEFAULT_PART_SECONDS: i64 = 120;
 /// Characters per token the estimate assumes
 const CHARS_PER_TOKEN: f64 = 3.5;
 
-/// The choices this version can carry out for a class. (`structured`, `picture`, `clip` and `map` are the plan's later steps: a file of those classes
-/// can only be skipped here — or, for a note, read by the AI like prose.)
+/// The formats of the class `structured` that have a reader in this version (notes now; tables, JSON and nd-world exports come with their readers).
+pub fn structured_supported(format: &str) -> bool {
+    matches!(format, "md")
+}
+
+/// The choices this version can carry out for a class. (`picture`, `clip` and `map` are the plan's later steps; a note can be read as an entity without
+/// the AI (`structured`) or by the AI like prose.)
 pub fn allowed(class: &str, format: &str) -> Vec<&'static str> {
     match class {
         "prose" => vec!["skip", "ai"],
-        "structured" if format == "md" => vec!["skip", "ai"],
+        "structured" if format == "md" => vec!["skip", "structured", "ai"],
+        "structured" if structured_supported(format) => vec!["skip", "structured"],
         "archive" => vec!["skip", "open"],
         _ => vec!["skip"],
     }
@@ -59,6 +65,9 @@ pub fn effective(it: &Item, ai_ready: bool) -> String {
     if it.class == "prose" && ai_ready {
         return "ai".into();
     }
+    if it.class == "structured" && structured_supported(&it.format) {
+        return "structured".into();
+    }
     "skip".into()
 }
 
@@ -66,7 +75,7 @@ pub fn effective(it: &Item, ai_ready: bool) -> String {
 pub fn default_note(it: &Item, ai_ready: bool) -> String {
     match it.class.as_str() {
         "prose" if !ai_ready => "The AI is not set up (choose a model in Settings), so documents are skipped for now".into(),
-        "structured" => "Notes and tables are read without the AI in a later version; tick “AI” to read a note as a document".into(),
+        "structured" => "This kind of file is read without the AI in a later version".into(),
         "ndexport" => "nd-world exports are read in a later version".into(),
         "image" => "Pictures are matched to entities by name in a later version".into(),
         "audio" | "video" => "Clips are attached to entities in a later version".into(),
@@ -176,7 +185,7 @@ mod tests {
     #[test]
     fn choices_per_class_and_the_defaults() {
         assert_eq!(allowed("prose", "pdf"), vec!["skip", "ai"]);
-        assert_eq!(allowed("structured", "md"), vec!["skip", "ai"]);
+        assert_eq!(allowed("structured", "md"), vec!["skip", "structured", "ai"]);
         assert_eq!(allowed("structured", "csv"), vec!["skip"]);
         assert_eq!(allowed("archive", "zip"), vec!["skip", "open"]);
         assert_eq!(allowed("image", "png"), vec!["skip"]);

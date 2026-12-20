@@ -16,6 +16,8 @@ pub mod run;
 pub mod safety;
 pub mod sevenz_read;
 pub mod store;
+pub mod structured;
+pub mod structured_md;
 pub mod zip_read;
 
 #[cfg(test)]

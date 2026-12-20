@@ -100,7 +100,7 @@ test('sizes, summary and status words', () => {
   assert.equal(core.statusText({ status: 'extracting', note: 'Unpacked 2 of 5' }), 'Unpacking… — Unpacked 2 of 5');
   assert.equal(core.statusText({ status: 'listed', note: 'x' }), 'Choose what to import');
   assert.deepEqual(core.allowedChoices('image'), ['skip']);
-  assert.deepEqual(core.allowedChoices('structured', 'md'), ['skip', 'ai']);
+  assert.deepEqual(core.allowedChoices('structured', 'md'), ['skip', 'structured', 'ai']);
   assert.deepEqual(core.allowedChoices('structured', 'csv'), ['skip']);
   assert.equal(core.classIcon('prose'), '📄');
   assert.equal(core.choiceLabel('ai'), 'Read with the AI');
