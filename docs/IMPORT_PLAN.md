@@ -731,7 +731,7 @@ plus the existing test files that cover entity download and preview (grep `downl
 **Risks/Rollback:** refactor of security-relevant code — move code verbatim, run every grepped test; revert on any difference. **Depends on:** none.
 
 ### EX-02 Export engine: selection, streamed zip, manifest, deterministic order, log (M)
-Status: TODO
+Status: DONE 6ba7ee88
 
 **Problem/evidence:** exports exist per format but none is selection-based, audience-aware and re-importable (1.3); `admin_backup` already streams with
 `ChanWriter` + `zip9::ZipWriter::new_stream` (`export.rs:357-391`).
