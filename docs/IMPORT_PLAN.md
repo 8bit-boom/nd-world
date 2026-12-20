@@ -600,7 +600,7 @@ rows without a name are skipped and counted. JSON array of objects: same keys. O
 **Risks/Rollback:** odd CSVs — failures isolated per file. **Depends on:** IM-10.
 
 ### IM-13 nd-world exports importer (world JSON, entity arrays, the export bundle) (M)
-Status: TODO
+Status: DONE f3e2edc
 
 **Problem/evidence:** `world_import` (`edits/ai_attach.rs:407`) overwrites every field by (name, kind) with no review; `importer::detect_kind`
 (`importer.rs:99`) recognises entity JSON.
