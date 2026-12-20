@@ -499,6 +499,16 @@ fn clip_attempts(attempts: &[Value]) -> Value {
     json!(keep)
 }
 
+/// The proposals of a part, each marked with the document it came from (kept for the batch report and the per-file undo; the model never sees or sets it).
+fn with_file(list: &[Proposal], file: &str) -> Vec<Proposal> {
+    list.iter().cloned().map(|mut p| {
+        if p.source.is_none() {
+            p.source = Some(proposal::Source { item_idx: -1, path: file.to_string(), line: 0 });
+        }
+        p
+    }).collect()
+}
+
 async fn worker(cfg: Config, wid: i64, jid: i64) {
     let Some(db) = crate::writes::open(&cfg) else { return };
     let Ok((oblob, fblob)) = db.query_row("SELECT options_json, files_json FROM doc_import_jobs WHERE id=?1 AND world_id=?2", params![jid, wid], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))) else { return };
@@ -567,7 +577,7 @@ async fn worker(cfg: Config, wid: i64, jid: i64) {
                 let note = format!("{} entries{}{}", out.proposals.len(), if out.left_out > 0 { format!(", {} of other kinds left out", out.left_out) } else { String::new() }, if out.mode.is_empty() { String::new() } else { format!(" ({} mode)", out.mode) });
                 let _ = db.execute(
                     "UPDATE doc_import_parts SET status='done', proposals_json=?1, note=?2, attempts_json=?3, cut=?4, left_out=?5 WHERE job_id=?6 AND idx=?7",
-                    params![serde_json::to_string(&out.proposals).unwrap_or_default(), note, clip_attempts(&out.attempts).to_string(), out.cut as i64, out.left_out as i64, jid, c.idx as i64],
+                    params![serde_json::to_string(&with_file(&out.proposals, &files[c.file].0)).unwrap_or_default(), note, clip_attempts(&out.attempts).to_string(), out.cut as i64, out.left_out as i64, jid, c.idx as i64],
                 );
                 let _ = db.execute("UPDATE doc_import_jobs SET done=done+1, updated_at=?1 WHERE id=?2", params![now_secs(), jid]);
             }
@@ -685,6 +695,7 @@ pub fn view(db: &Connection, wid: i64, jid: i64) -> Option<Value> {
         "ok": true, "id": jid, "status": r.0, "phase": r.1, "note": r.2, "error": r.3, "files": serde_json::from_str::<Value>(&r.4).unwrap_or(json!([])),
         "total": r.5, "done": r.6, "failed": r.7, "options": serde_json::from_str::<Value>(&r.8).unwrap_or(json!({})), "created_at": r.9, "updated_at": r.10,
         "expires_at": r.10 + KEEP_SECS,
+        "batch_id": db.query_row("SELECT batch_id FROM doc_import_jobs WHERE id=?1", params![jid], |x| x.get::<_, i64>(0)).unwrap_or(0),
     });
     let applied = serde_json::from_str::<Value>(&r.11).unwrap_or(json!({}));
     if applied.as_object().is_some_and(|o| !o.is_empty()) {

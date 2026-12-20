@@ -15,6 +15,7 @@ pub mod links;
 pub mod media;
 pub mod names;
 pub mod run;
+pub mod report;
 pub mod safety;
 pub mod sources;
 pub mod sevenz_read;
@@ -289,7 +290,7 @@ pub fn view(db: &Connection, wid: i64, id: i64) -> Option<Value> {
     let est = inventory::estimate(&items, ai_ready, window, crate::ai_stats::answer::think_room(""), inventory::DEFAULT_PART_SECONDS);
     Some(json!({
         "ok": true, "batch": batch, "items_total": items.len(), "items": items_json(&items, ai_ready), "tree": inventory::tree(&items),
-        "counts": inventory::counts(&items, ai_ready), "estimate": est, "ai_ready": ai_ready,
+        "counts": inventory::counts(&items, ai_ready), "estimate": est, "ai_ready": ai_ready, "report": report::build(db, wid, id),
     }))
 }
 

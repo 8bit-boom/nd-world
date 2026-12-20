@@ -178,6 +178,9 @@ fn fields_table(left: &[(String, String)]) -> String {
 
 /// The line of the GM-only source note for an entry read from an archive file.
 fn archive_source_note(archive: &str, row: &Value, merged: bool) -> Option<String> {
+    if row["structured"] != json!(true) {
+        return None;
+    }
     let path = row.get("source").and_then(|s| s.get("path")).and_then(Value::as_str).filter(|p| !p.is_empty())?;
     Some(format!("{} “{archive}” › {path}. Read without the AI; check it before sharing it with the players.", if merged { "Merged in from the archive" } else { "Imported from the archive" }))
 }
@@ -429,7 +432,10 @@ pub fn apply(cfg: &Config, db: &Connection, wid: i64, user_id: i64, jid: i64, in
             create_one(db, wid, user_id, &opts, &label, &doc, &archive, row, &kinds).map(|v| (false, v))
         };
         match result {
-            Ok((merged, v)) => {
+            Ok((merged, mut v)) => {
+                // where the entry was read from (for the batch report and the per-file undo)
+                v["source_path"] = row["source"]["path"].clone();
+                v["source_idx"] = row["source"]["item_idx"].clone();
                 let eid = v["id"].as_i64().unwrap_or(0);
                 a.named.push((eid, names));
                 a.wanted.push((eid, rels));
@@ -546,7 +552,18 @@ fn relate(db: &Connection, wid: i64, user_id: i64, a: &Applied) -> (Vec<i64>, Ve
 
 /// `POST /api/doc-import/jobs/{id}/undo`: what this import created is deleted and what it merged into is put back, each only when it has not been changed
 /// since (its `updated_at` is still the one it had right after the import, and nothing else was attached to it).
-pub fn undo(db: &Connection, wid: i64, jid: i64) -> Result<Value, (u16, String)> {
+pub fn undo(db: &Connection, wid: i64, jid: i64, file: Option<i64>) -> Result<Value, (u16, String)> {
+    // `file`: only what came from this file of the archive (the item number); everything else stays
+    let file_path: Option<String> = match file {
+        None => None,
+        Some(idx) => Some(
+            db.query_row("SELECT i.path FROM archive_import_items i JOIN doc_import_jobs j ON j.batch_id=i.batch_id WHERE j.id=?1 AND j.world_id=?2 AND i.idx=?3", params![jid, wid, idx], |r| r.get::<_, String>(0))
+                .optional()
+                .ok()
+                .flatten()
+                .ok_or((404, "This import has no such file".to_string()))?,
+        ),
+    };
     let Some((status, blob)) = db.query_row("SELECT status, applied_json FROM doc_import_jobs WHERE id=?1 AND world_id=?2", params![jid, wid], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))).optional().ok().flatten() else {
         return Err((404, "No such import in this world".into()));
     };
@@ -554,8 +571,11 @@ pub fn undo(db: &Connection, wid: i64, jid: i64) -> Result<Value, (u16, String)>
         return Err((409, if status == "undone" { "This import was already undone.".into() } else { "This import has not been written, so there is nothing to undo.".into() }));
     }
     let mut rec: Value = serde_json::from_str(&blob).unwrap_or(json!({}));
+    // which entries are taken back: not the ones already undone, and with a file only the ones read from it
+    let want = |c: &Value| c["undone"] != json!(true) && file_path.as_deref().is_none_or(|p| c["source_path"].as_str() == Some(p));
+    let selected: std::collections::HashSet<i64> = rec["created"].as_array().into_iter().flatten().chain(rec["merged"].as_array().into_iter().flatten()).filter(|c| want(c)).filter_map(|c| c["id"].as_i64()).collect();
     // pictures and clips an archive import attached go first, for the entities nobody edited since
-    let media: Vec<Value> = rec["media"].as_array().cloned().unwrap_or_default();
+    let media: Vec<Value> = rec["media"].as_array().cloned().unwrap_or_default().into_iter().filter(|m| m["entity_id"].as_i64().is_some_and(|e| selected.contains(&e))).collect();
     let (mut media_removed, mut media_left) = (0, 0);
     if !media.is_empty() {
         let recorded: HashMap<i64, String> = rec["created"].as_array().into_iter().flatten().chain(rec["merged"].as_array().into_iter().flatten()).filter_map(|v| Some((v["id"].as_i64()?, v["updated_at"].as_str()?.to_string()))).collect();
@@ -579,6 +599,9 @@ pub fn undo(db: &Connection, wid: i64, jid: i64) -> Result<Value, (u16, String)>
     let mut restored: Vec<Value> = Vec::new();
     let mut kept: Vec<Value> = Vec::new();
     for c in rec["created"].as_array().cloned().unwrap_or_default() {
+        if !want(&c) {
+            continue;
+        }
         let id = c["id"].as_i64().unwrap_or(0);
         let name = c["name"].as_str().unwrap_or("").to_string();
         let exists: Option<String> = db.query_row("SELECT COALESCE(updated_at,'') FROM entities WHERE id=?1 AND world_id=?2", params![id, wid], |r| r.get(0)).optional().ok().flatten();
@@ -617,6 +640,9 @@ pub fn undo(db: &Connection, wid: i64, jid: i64) -> Result<Value, (u16, String)>
         }
     }
     for m in rec["merged"].as_array().cloned().unwrap_or_default() {
+        if !want(&m) {
+            continue;
+        }
         let id = m["id"].as_i64().unwrap_or(0);
         let name = m["name"].as_str().unwrap_or("").to_string();
         if m["changed"] != json!(true) {
@@ -673,9 +699,24 @@ pub fn undo(db: &Connection, wid: i64, jid: i64) -> Result<Value, (u16, String)>
     }
     let result = json!({"removed": removed, "restored": restored, "kept": kept, "media_removed": media_removed, "media_left": media_left});
     let mut rec = rec;
-    rec["undone"] = json!(true);
+    // what is taken back is marked, so a later undo (of one file, or of the rest) leaves it alone
+    for key in ["created", "merged"] {
+        if let Some(list) = rec[key].as_array_mut() {
+            for v in list.iter_mut() {
+                if v["id"].as_i64().is_some_and(|id| undone.contains(&id)) {
+                    v["undone"] = json!(true);
+                }
+            }
+        }
+    }
+    let left_over = rec["created"].as_array().into_iter().flatten().chain(rec["merged"].as_array().into_iter().flatten()).filter(|c| c["undone"] != json!(true) && c["changed"] != json!(false)).count();
+    let finished = file_path.is_none() || left_over == 0;
+    if finished {
+        rec["undone"] = json!(true);
+    }
     rec["undo_result"] = result.clone();
-    let _ = db.execute("UPDATE doc_import_jobs SET status='undone', note=?1, applied_json=?2, updated_at=?3 WHERE id=?4", params![format!("Undone: {} removed, {} put back, {} left as they are", removed.len(), restored.len(), kept.len()), rec.to_string(), job::now_secs(), jid]);
+    let new_status = if finished { "undone" } else { "applied" };
+    let _ = db.execute("UPDATE doc_import_jobs SET status=?5, note=?1, applied_json=?2, updated_at=?3 WHERE id=?4", params![format!("Undone: {} removed, {} put back, {} left as they are", removed.len(), restored.len(), kept.len()), rec.to_string(), job::now_secs(), jid, new_status]);
     Ok(json!({"ok": true, "removed": result["removed"], "restored": result["restored"], "kept": result["kept"], "media_removed": media_removed, "media_left": media_left}))
 }
 

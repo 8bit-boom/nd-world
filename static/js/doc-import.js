@@ -328,6 +328,35 @@
     var u = $("nd-di-undo");
     if (u) { u.onclick = async function () { if (!confirm("Delete the entities this import created, and put back the ones it merged into? Anything you changed since is left alone.")) { return; } var r = await api("POST", "/api/doc-import/jobs/" + S.job + "/undo", {}); if (!r.ok) { say(r.data.detail, true); return; } tick(); }; }
     $("nd-di-new").onclick = function () { S.job = 0; start(); };
+    if (v.batch_id) { loadReport(v.batch_id); }
+  }
+
+  // What became of each file of an archive (GM only): imported (with a link to each entity), skipped and why, failed and why, with an Undo for one file.
+  var ICON = { imported: "✅", attached: "🖼", skipped: "⏭", failed: "⚠", undone: "↩", waiting: "⏳" };
+  async function loadReport(bid) {
+    var box = document.createElement("div");
+    box.id = "nd-di-report";
+    body().appendChild(box);
+    var r = await api("GET", "/api/archive-import/batches/" + bid);
+    if (!r.ok || !r.data.report || !r.data.report.files) { box.remove(); return; }
+    var rep = r.data.report, t = rep.totals || {};
+    var m = t.media || {};
+    var files = rep.files.filter(function (f) { return f.class !== "ignored"; });
+    var line = (t.files | 0) + " files: " + (t.imported | 0) + " imported, " + (t.skipped | 0) + " skipped, " + (t.failed | 0) + " failed · " + (t.created | 0) + " created, " + (t.merged | 0) + " merged · " + (t.relations | 0) + " relations" +
+      ((m.portraits | 0) + (m.pictures | 0) + (m.clips | 0) ? " · " + (m.portraits | 0) + " portraits, " + (m.pictures | 0) + " pictures, " + (m.clips | 0) + " clips attached" : "");
+    box.innerHTML = '<h4>What happened to each file</h4><p class="nd-stats-sub" role="status">' + esc(line) + "</p><ul class=\"nd-di-rep\">" + files.map(function (f) {
+      var ents = (f.entities || []).map(function (e) { return e.undone ? esc(e.name) + " (taken back)" : '<a href="/entity/' + attr(e.id) + '">' + esc(e.name) + "</a>"; }).join(", ");
+      var undo = f.status === "imported" ? ' <button type="button" class="nd-di-fundo" data-idx="' + attr(f.idx) + '" aria-label="Undo ' + attr(f.path) + '">Undo this file</button>' : "";
+      return '<li class="nd-di-rep-' + attr(f.status) + '"><span aria-hidden="true">' + (ICON[f.status] || "•") + "</span> <strong>" + esc(f.path) + "</strong> — " + esc(f.status) + (f.why ? ": " + esc(f.why) : "") + (ents ? " · " + ents : "") + undo + "</li>";
+    }).join("") + "</ul>";
+    Array.prototype.forEach.call(box.querySelectorAll(".nd-di-fundo"), function (b) {
+      b.onclick = async function () {
+        if (!confirm("Take back what this file made? Anything you changed since is left alone.")) { return; }
+        var u = await api("POST", "/api/doc-import/jobs/" + S.job + "/undo", { file: Number(b.dataset.idx) });
+        if (!u.ok) { say((u.data && u.data.detail) || "Undo failed.", true); return; }
+        tick();
+      };
+    });
   }
 
   // ── opening ─────────────────────────────────────────────────────────────────────────────────────────────────────

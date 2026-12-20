@@ -140,6 +140,9 @@ pub fn record(db: &Connection, wid: i64, bid: i64, key: &str, rows: &std::collec
     let mut out = Vec::new();
     for (rid, eid) in written {
         let Some(row) = rows.get(rid) else { continue };
+        if row["structured"] != json!(true) {
+            continue;
+        }
         let ident = identity(row);
         let ext = row["external_id"].as_str().unwrap_or("").to_string();
         if ident.is_empty() && ext.is_empty() {
