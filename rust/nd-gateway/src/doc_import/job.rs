@@ -79,6 +79,31 @@ pub fn ensure_tables(db: &Connection) -> bool {
     .is_ok()
         // a part read by a model ('ai') or without one ('structured', docs/IMPORT_PLAN.md IM-10)
         && crate::archive_import::store::add_column(db, "doc_import_parts", "kind", "TEXT NOT NULL DEFAULT 'ai'")
+        // when the model started and finished a part, and which model it was (docs/IMPORT_PLAN.md IM-23)
+        && crate::archive_import::store::add_column(db, "doc_import_parts", "started_at", "INTEGER NOT NULL DEFAULT 0")
+        && crate::archive_import::store::add_column(db, "doc_import_parts", "finished_at", "INTEGER NOT NULL DEFAULT 0")
+        && crate::archive_import::store::add_column(db, "doc_import_parts", "model", "TEXT NOT NULL DEFAULT ''")
+}
+
+/// The part times the estimate may use: how many finished parts are looked at, and the bounds of the answer.
+pub const TIMING_SAMPLE: i64 = 50;
+pub const PART_SECONDS_MIN: i64 = 5;
+pub const PART_SECONDS_MAX: i64 = 1800;
+
+/// Seconds one part of AI reading takes, from the last [`TIMING_SAMPLE`] finished AI parts of `model` (any model when `model` is empty):
+/// their median, clamped to 5..1800; no history gives `DEFAULT_PART_SECONDS` (120).
+pub fn seconds_per_part(db: &Connection, model: &str) -> i64 {
+    let mut secs: Vec<i64> = db
+        .prepare("SELECT finished_at - started_at FROM doc_import_parts WHERE kind='ai' AND status='done' AND started_at > 0 AND finished_at >= started_at AND (?1 = '' OR model = ?1) ORDER BY finished_at DESC, id DESC LIMIT ?2")
+        .and_then(|mut st| st.query_map(params![model, TIMING_SAMPLE], |r| r.get::<_, i64>(0)).map(|it| it.flatten().collect()))
+        .unwrap_or_default();
+    if secs.is_empty() {
+        return crate::archive_import::inventory::DEFAULT_PART_SECONDS;
+    }
+    secs.sort_unstable();
+    let n = secs.len();
+    let median = if n % 2 == 1 { secs[n / 2] } else { (secs[n / 2 - 1] + secs[n / 2]) / 2 };
+    median.clamp(PART_SECONDS_MIN, PART_SECONDS_MAX)
 }
 
 /// What the GM chose in the dialog (every field capped; unknown ones ignored).
@@ -608,7 +633,7 @@ async fn worker(cfg: Config, wid: i64, jid: i64) {
             continue;
         }
         set_note(&db, jid, "reading", &format!("Reading part {} of {}…", c.idx + 1, total));
-        let _ = db.execute("UPDATE doc_import_parts SET status='running' WHERE job_id=?1 AND idx=?2", params![jid, c.idx as i64]);
+        let _ = db.execute("UPDATE doc_import_parts SET status='running', started_at=?3, finished_at=0, model=?4 WHERE job_id=?1 AND idx=?2", params![jid, c.idx as i64, now_secs(), model]);
         let out = ask_part(&ctx, &db, jid, &files[c.file].0, c).await;
         if stopped(&db, jid) {
             // the answer of a part that was still being asked when the GM stopped is dropped: Continue asks it again
@@ -619,8 +644,8 @@ async fn worker(cfg: Config, wid: i64, jid: i64) {
             None => {
                 let note = format!("{} entries{}{}", out.proposals.len(), if out.left_out > 0 { format!(", {} of other kinds left out", out.left_out) } else { String::new() }, if out.mode.is_empty() { String::new() } else { format!(" ({} mode)", out.mode) });
                 let _ = db.execute(
-                    "UPDATE doc_import_parts SET status='done', proposals_json=?1, note=?2, attempts_json=?3, cut=?4, left_out=?5 WHERE job_id=?6 AND idx=?7",
-                    params![serde_json::to_string(&with_file(&out.proposals, &files[c.file].0)).unwrap_or_default(), note, clip_attempts(&out.attempts).to_string(), out.cut as i64, out.left_out as i64, jid, c.idx as i64],
+                    "UPDATE doc_import_parts SET status='done', proposals_json=?1, note=?2, attempts_json=?3, cut=?4, left_out=?5, finished_at=?8 WHERE job_id=?6 AND idx=?7",
+                    params![serde_json::to_string(&with_file(&out.proposals, &files[c.file].0)).unwrap_or_default(), note, clip_attempts(&out.attempts).to_string(), out.cut as i64, out.left_out as i64, jid, c.idx as i64, now_secs()],
                 );
                 let _ = db.execute("UPDATE doc_import_jobs SET done=done+1, updated_at=?1 WHERE id=?2", params![now_secs(), jid]);
             }

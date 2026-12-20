@@ -290,7 +290,7 @@ pub fn view(db: &Connection, wid: i64, id: i64) -> Option<Value> {
     let items = load_items(db, id);
     let ai_ready = crate::ai::backend(db).is_some();
     let window = crate::ai_stats::context::window_for(0);
-    let est = inventory::estimate(&items, ai_ready, window, crate::ai_stats::answer::think_room(""), inventory::DEFAULT_PART_SECONDS);
+    let est = inventory::estimate(&items, ai_ready, window, crate::ai_stats::answer::think_room(""), crate::doc_import::job::seconds_per_part(db, ""));
     Some(json!({
         "ok": true, "batch": batch, "items_total": items.len(), "items": items_json(&items, ai_ready), "tree": inventory::tree(&items),
         "counts": inventory::counts(&items, ai_ready), "estimate": est, "ai_ready": ai_ready, "report": report::build(db, wid, id),

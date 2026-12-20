@@ -770,3 +770,55 @@ async fn a_job_over_the_character_limit_is_refused_and_the_ai_must_be_set_up() {
     assert_eq!(st, 400, "{v}");
     assert!(v["detail"].as_str().unwrap().contains("not set up"));
 }
+
+#[tokio::test]
+async fn timing_is_recorded_and_the_median_is_used() {
+    let (t, _) = world("di_timing.db", by_words(vec![("Captain Mira", mira())])).await;
+    let (_, v) = run(&t, "crew.md", b"Captain Mira commands the ship Gull from Pier 9.".to_vec(), json!({})).await;
+    assert_eq!(v["status"], "done", "{v}");
+    // the worker wrote when the part started and finished, and which model read it
+    let (started, finished, model): (i64, i64, String) = db(&t).query_row("SELECT started_at, finished_at, model FROM doc_import_parts WHERE kind='ai'", [], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?))).unwrap();
+    assert!(started > 0 && finished >= started, "{started} {finished}");
+    assert!(!model.is_empty(), "the model is stored with the part");
+    // history: model A took 10, 20, 30, 40 s (median 25); model B took 600 s; an unfinished part and a structured part do not count
+    let c = db(&t);
+    c.execute("DELETE FROM doc_import_parts", []).unwrap();
+    let mut idx = 0;
+    let mut add = |kind: &str, status: &str, model: &str, secs: i64| {
+        idx += 1;
+        c.execute("INSERT INTO doc_import_parts (job_id, idx, status, kind, model, started_at, finished_at) VALUES (1, ?1, ?2, ?3, ?4, 1000, ?5)", rusqlite::params![idx, status, kind, model, 1000 + secs]).unwrap();
+    };
+    for s in [10, 20, 30, 40] {
+        add("ai", "done", "model-a", s);
+    }
+    add("ai", "done", "model-b", 600);
+    add("ai", "running", "model-a", 9000);
+    add("structured", "done", "model-a", 9000);
+    assert_eq!(nd_gateway::doc_import::job::seconds_per_part(&c, "model-a"), 25, "the median of the same model");
+    assert_eq!(nd_gateway::doc_import::job::seconds_per_part(&c, "model-b"), 600);
+    assert_eq!(nd_gateway::doc_import::job::seconds_per_part(&c, "model-c"), 120, "a model with no history falls back");
+    // any model when none is named: 10 20 30 40 600 -> 30
+    assert_eq!(nd_gateway::doc_import::job::seconds_per_part(&c, ""), 30);
+    // clamped to 5..1800
+    c.execute("DELETE FROM doc_import_parts", []).unwrap();
+    add("ai", "done", "fast", 1);
+    add("ai", "done", "slow", 99_999);
+    assert_eq!(nd_gateway::doc_import::job::seconds_per_part(&c, "fast"), 5);
+    assert_eq!(nd_gateway::doc_import::job::seconds_per_part(&c, "slow"), 1800);
+    // only the last 50 parts are looked at: 50 recent fast ones outweigh 60 old slow ones
+    c.execute("DELETE FROM doc_import_parts", []).unwrap();
+    for i in 0..60 {
+        c.execute("INSERT INTO doc_import_parts (job_id, idx, status, kind, model, started_at, finished_at) VALUES (2, ?1, 'done', 'ai', 'm', 100, 700)", rusqlite::params![i]).unwrap();
+    }
+    for i in 100..150 {
+        c.execute("INSERT INTO doc_import_parts (job_id, idx, status, kind, model, started_at, finished_at) VALUES (2, ?1, 'done', 'ai', 'm', 5000, 5012)", rusqlite::params![i]).unwrap();
+    }
+    assert_eq!(nd_gateway::doc_import::job::seconds_per_part(&c, "m"), 12);
+}
+
+#[tokio::test]
+async fn no_history_falls_back_to_120_seconds() {
+    let (t, _) = world("di_timing0.db", by_words(vec![])).await;
+    assert_eq!(nd_gateway::doc_import::job::seconds_per_part(&db(&t), "anything"), 120);
+    assert_eq!(nd_gateway::doc_import::job::seconds_per_part(&db(&t), ""), 120);
+}
