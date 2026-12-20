@@ -318,7 +318,7 @@ Status: DONE ef20970
 **Depends on:** none.
 
 ### IM-02 Safe extraction core: entries, path rules, limits, generated names (M)
-Status: TODO
+Status: DONE a8e86d7
 
 **Problem/evidence:** archives are untrusted (zip-slip, bombs, links); nothing in the code base guards this (`text.rs:400-402` only caps one XML member at 40 MB).
 
