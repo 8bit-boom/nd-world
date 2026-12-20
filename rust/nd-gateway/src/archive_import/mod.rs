@@ -9,6 +9,7 @@
 pub mod detect;
 pub mod names;
 pub mod safety;
+pub mod sevenz_read;
 pub mod store;
 pub mod zip_read;
 
@@ -390,7 +391,7 @@ fn finish_upload(cfg: &Config, wid: i64, bid: i64, size: u64, sha: &str, name: &
         let _ = db.execute("UPDATE archive_imports SET format=?1 WHERE id=?2", params![format.word(), bid]);
         return refuse(cfg, &db, wid, bid, safety::Refusal::new(status, message));
     }
-    match list_into_db(cfg, &db, bid, None) {
+    match list_into_db(cfg, &db, bid, format, None) {
         Ok(()) => {
             let _ = db.execute("UPDATE archive_imports SET status='listed', phase='listed', note='', updated_at=?1 WHERE id=?2", params![store::now(), bid]);
             match view(&db, wid, bid) {
@@ -414,15 +415,20 @@ fn refuse(cfg: &Config, db: &Connection, wid: i64, bid: i64, r: safety::Refusal)
 }
 
 /// Read the archive's headers and write one item per file (folders only count). Names are decoded per archive; `enc` forces a code page.
-fn list_into_db(cfg: &Config, db: &Connection, bid: i64, enc: Option<&str>) -> Result<(), safety::Refusal> {
+fn list_into_db(cfg: &Config, db: &Connection, bid: i64, format: detect::Format, enc: Option<&str>) -> Result<(), safety::Refusal> {
     use base64::Engine;
     use safety::ArchiveReader;
     let path = store::tmp_dir(cfg, bid).join("archive.bin");
     let limits = Limits::from_env();
     let mut budget = safety::Budget::new(limits.clone(), limits.list_secs, Arc::new(std::sync::atomic::AtomicBool::new(false)));
-    let mut reader = zip_read::ZipReader::open(&path, enc)?;
-    let entries = reader.list(&mut budget)?;
-    let encoding = reader.encoding.clone();
+    let (entries, encoding) = match format {
+        detect::Format::SevenZ => (sevenz_read::SevenReader::new(&path).list(&mut budget)?, "utf8".to_string()),
+        _ => {
+            let mut reader = zip_read::ZipReader::open(&path, enc)?;
+            let entries = reader.list(&mut budget)?;
+            (entries, reader.encoding.clone())
+        }
+    };
     let tx = db.unchecked_transaction().map_err(|_| safety::Refusal::new(500, "Could not record the files"))?;
     let _ = tx.execute("DELETE FROM archive_import_items WHERE batch_id=?1", params![bid]);
     let (mut files, mut folders, mut refused, mut special, mut encrypted, mut bytes) = (0i64, 0i64, 0i64, 0i64, 0i64, 0u64);
@@ -451,7 +457,7 @@ fn list_into_db(cfg: &Config, db: &Connection, bid: i64, enc: Option<&str>) -> R
         .map_err(|_| safety::Refusal::new(500, "Could not record the files"))?;
     }
     let counts = json!({"entries": entries.len(), "files": files, "folders": folders, "refused": refused, "special": special, "encrypted": encrypted, "bytes": bytes});
-    tx.execute("UPDATE archive_imports SET format='zip', name_encoding=?1, counts_json=?2 WHERE id=?3", params![encoding, counts.to_string(), bid]).map_err(|_| safety::Refusal::new(500, "Could not record the files"))?;
+    tx.execute("UPDATE archive_imports SET format=?1, name_encoding=?2, counts_json=?3 WHERE id=?4", params![format.word(), encoding, counts.to_string(), bid]).map_err(|_| safety::Refusal::new(500, "Could not record the files"))?;
     tx.commit().map_err(|_| safety::Refusal::new(500, "Could not record the files"))?;
     Ok(())
 }
