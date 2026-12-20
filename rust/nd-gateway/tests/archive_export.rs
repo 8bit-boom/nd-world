@@ -809,3 +809,128 @@ async fn re_importing_an_unchanged_export_shows_all_unchanged() {
     let newcomer = by_name(&job, "Newcomer");
     assert_eq!(newcomer["tick"], true, "a new entry is still added");
 }
+
+// ---- EX-07: the campaign book ----
+
+/// Every text shown in a PDF made by the Workbench writer: the hex glyph strings decoded through each page font's ToUnicode map.
+fn pdf_text(bytes: &[u8]) -> String {
+    use lopdf::{Document, Object};
+    let doc = Document::load_mem(bytes).expect("the book is a readable PDF");
+    let mut out = String::new();
+    for (_, page) in doc.get_pages() {
+        let mut maps: std::collections::HashMap<Vec<u8>, std::collections::HashMap<u16, char>> = Default::default();
+        for (name, font) in doc.get_page_fonts(page).unwrap_or_default() {
+            let Ok(Object::Reference(r)) = font.get(b"ToUnicode") else { continue };
+            let st = doc.get_object(*r).unwrap().as_stream().unwrap();
+            let cmap = st.decompressed_content().unwrap_or_else(|_| st.content.clone());
+            let cmap = String::from_utf8_lossy(&cmap).to_string();
+            let mut m = std::collections::HashMap::new();
+            for l in cmap.lines() {
+                let t: Vec<&str> = l.split(['<', '>']).filter(|x| !x.trim().is_empty()).collect();
+                if t.len() == 2 {
+                    if let (Ok(g), Ok(c)) = (u16::from_str_radix(t[0], 16), u32::from_str_radix(t[1], 16)) {
+                        if let Some(ch) = char::from_u32(c) {
+                            m.insert(g, ch);
+                        }
+                    }
+                }
+            }
+            maps.insert(name, m);
+        }
+        let content = String::from_utf8_lossy(&doc.get_page_content(page).unwrap()).to_string();
+        let content = content.replace("ET", "ET\n");
+        for l in content.lines() {
+            let Some(f) = l.split_whitespace().find(|w| w.starts_with("/F")) else { continue };
+            let Some(m) = maps.get(f[1..].as_bytes()) else { continue };
+            let (Some(a), Some(b)) = (l.find('<'), l.find('>')) else { continue };
+            let hex = &l[a + 1..b];
+            for i in (0..hex.len() / 4).map(|i| i * 4) {
+                if let Ok(g) = u16::from_str_radix(&hex[i..i + 4], 16) {
+                    out.push(*m.get(&g).unwrap_or(&'?'));
+                }
+            }
+            out.push(' ');
+        }
+    }
+    out
+}
+
+fn seed_book(c: &rusqlite::Connection) {
+    seed_audience(c);
+    insert_entity(c, 710, "character", "Мира Волкова", "", "", 1, "Капитан порта. Любит чай.");
+    insert_entity(c, 711, "place", "Гавань", "", "", 1, "# Подзаголовок\nСтарый порт.");
+    c.execute("INSERT INTO entity_relations (world_id, source_id, target_id, relation) VALUES (1, 710, 711, 'captain_of')", []).unwrap();
+}
+
+#[tokio::test]
+async fn a_cyrillic_book_pdf_opens_and_contains_the_names() {
+    let t = common::start("ex07-pdf.db").await;
+    seed_book(&db(&t));
+    let (st, made) = call(&t, "POST", "/api/archive-export", Some(json!({"layout": "book_pdf", "audience": "gm"}))).await;
+    assert_eq!(st, 200, "{made}");
+    assert!(made["file_name"].as_str().unwrap().ends_with(".pdf"), "{made}");
+    let (st, bytes) = get_bytes(&t, made["download_url"].as_str().unwrap(), &t.gm).await;
+    assert_eq!(st, 200);
+    assert!(bytes.starts_with(b"%PDF"), "a bare PDF, not a zip");
+    let text = pdf_text(&bytes);
+    for w in ["Мира Волкова", "Гавань", "Капитан порта", "Подзаголовок", "captain of", "Contents"] {
+        assert!(text.contains(w), "{w} missing from {text}");
+    }
+}
+
+#[tokio::test]
+async fn a_player_book_has_no_gm_text() {
+    let t = common::start("ex07-player.db").await;
+    seed_book(&db(&t));
+    c_relation_secret(&db(&t));
+    for layout in ["book_pdf", "book_docx"] {
+        let (st, made) = call(&t, "POST", "/api/archive-export", Some(json!({"layout": layout, "audience": "players", "include": {"notes": true}}))).await;
+        assert_eq!(st, 200, "{made}");
+        let (_, bytes) = get_bytes(&t, made["download_url"].as_str().unwrap(), &t.gm).await;
+        let text = if layout == "book_pdf" { pdf_text(&bytes) } else { String::from_utf8_lossy(unzip(&bytes).get("word/document.xml").unwrap()).to_string() };
+        assert!(text.contains("Mira") && text.contains("Open."), "{layout}: the visible text is there: {text}");
+        for secret in ["secret", "for-nine", "hidden note text", "Hidden one", "GM only entity", "slip", "sum secret", "secret_ally", "secret ally", "GM only"] {
+            assert!(!text.contains(secret), "{layout} leaks {secret}");
+        }
+    }
+    // the GM copy does carry them
+    let (_, made) = call(&t, "POST", "/api/archive-export", Some(json!({"layout": "book_pdf", "audience": "gm", "include": {"notes": true}}))).await;
+    let (_, bytes) = get_bytes(&t, made["download_url"].as_str().unwrap(), &t.gm).await;
+    let text = pdf_text(&bytes);
+    assert!(text.contains("hidden note text") && text.contains("Hidden one"), "{text}");
+}
+
+fn c_relation_secret(c: &rusqlite::Connection) {
+    c.execute("INSERT INTO entity_relations (world_id, source_id, target_id, relation) VALUES (1, 701, 702, 'secret_ally')", []).unwrap();
+}
+
+#[tokio::test]
+async fn a_docx_book_has_headings() {
+    let t = common::start("ex07-docx.db").await;
+    seed_book(&db(&t));
+    let (st, made) = call(&t, "POST", "/api/archive-export", Some(json!({"layout": "book_docx"}))).await;
+    assert_eq!(st, 200, "{made}");
+    assert!(made["file_name"].as_str().unwrap().ends_with(".docx"));
+    let (_, bytes) = get_bytes(&t, made["download_url"].as_str().unwrap(), &t.gm).await;
+    let files = unzip(&bytes);
+    let xml = text_of(&files, "word/document.xml");
+    assert!(xml.contains("Heading1") && xml.contains("Heading2"), "{xml}");
+    assert!(xml.contains("Мира Волкова") && xml.contains("Гавань"));
+}
+
+#[tokio::test]
+async fn a_book_over_the_size_ceiling_is_refused_with_advice() {
+    use nd_gateway::archive_export::{book, plan};
+    let t = common::start("ex07-big.db").await;
+    let c = db(&t);
+    for i in 0..(book::BOOK_MAX_ENTITIES as i64 + 1) {
+        c.execute("INSERT INTO entities (world_id, kind, name, visible_to_players, created_at, updated_at) VALUES (1, 'note', ?1, 1, '2026-12-01 10:00:00', '2026-12-01 10:00:00')", [format!("N{i}")]).unwrap();
+    }
+    let (st, v) = call(&t, "POST", "/api/archive-export", Some(json!({"layout": "book_pdf"}))).await;
+    assert_eq!(st, 400, "{v}");
+    assert!(v.to_string().contains("choose fewer") || v.to_string().contains("Choose fewer"), "{v}");
+    let _ = plan::Layout::BookPdf;
+    // the same selection is fine as a vault
+    let (st, _) = call(&t, "POST", "/api/archive-export/estimate", Some(json!({"layout": "vault"}))).await;
+    assert_eq!(st, 200);
+}

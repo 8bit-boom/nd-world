@@ -22,7 +22,7 @@ pub(crate) mod ask;
 pub(crate) mod docs;
 mod chart;
 pub(crate) mod files;
-mod pdfdoc;
+pub(crate) mod pdfdoc;
 pub(crate) mod script;
 pub(crate) mod tools;
 pub(crate) mod media;

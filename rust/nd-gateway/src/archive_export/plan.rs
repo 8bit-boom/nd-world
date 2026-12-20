@@ -86,6 +86,10 @@ pub enum Layout {
     Vault,
     Bundle,
     Tables,
+    /// the campaign book as one PDF (EX-07)
+    BookPdf,
+    /// the campaign book as one Word file (EX-07)
+    BookDocx,
 }
 
 impl Layout {
@@ -97,6 +101,8 @@ impl Layout {
             "vault" => Some(Layout::Vault),
             "bundle" => Some(Layout::Bundle),
             "tables" => Some(Layout::Tables),
+            "book_pdf" => Some(Layout::BookPdf),
+            "book_docx" => Some(Layout::BookDocx),
             _ => None,
         }
     }
@@ -106,6 +112,29 @@ impl Layout {
             Layout::Vault => "vault",
             Layout::Bundle => "bundle",
             Layout::Tables => "tables",
+            Layout::BookPdf => "book_pdf",
+            Layout::BookDocx => "book_docx",
+        }
+    }
+
+    /// A book is one file, not a zip.
+    pub fn is_book(self) -> bool {
+        matches!(self, Layout::BookPdf | Layout::BookDocx)
+    }
+
+    pub fn extension(self) -> &'static str {
+        match self {
+            Layout::BookPdf => "pdf",
+            Layout::BookDocx => "docx",
+            _ => "zip",
+        }
+    }
+
+    pub fn mime(self) -> &'static str {
+        match self {
+            Layout::BookPdf => "application/pdf",
+            Layout::BookDocx => "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+            _ => "application/zip",
         }
     }
 }

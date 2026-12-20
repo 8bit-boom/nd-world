@@ -6,6 +6,7 @@
 //! Routes: `GET /api/archive-export/options`, `POST /api/archive-export/estimate`, `POST /api/archive-export` (prepares the export and returns its download link),
 //! `GET /api/archive-export/{id}` (the row), `GET /api/archive-export/{id}/download` (the zip, streamed while it is made; once: a second GET is 410).
 
+pub mod book;
 pub mod bundle;
 pub mod plan;
 pub mod tables;
@@ -108,7 +109,7 @@ pub fn file_name(slug: &str, layout: Layout, secs: i64) -> String {
     let (y, m, d) = crate::export::civil_from_days(secs.div_euclid(86400));
     let rem = secs.rem_euclid(86400);
     let slug: String = slug.chars().map(|c| if c.is_ascii_alphanumeric() || c == '-' || c == '_' { c } else { '_' }).collect();
-    format!("{}-{}-{y:04}{m:02}{d:02}-{:02}{:02}.zip", if slug.is_empty() { "world".to_string() } else { slug }, layout.word(), rem / 3600, rem % 3600 / 60)
+    format!("{}-{}-{y:04}{m:02}{d:02}-{:02}{:02}.{}", if slug.is_empty() { "world".to_string() } else { slug }, layout.word(), rem / 3600, rem % 3600 / 60, layout.extension())
 }
 
 /// Write the whole export into `w` (a streamed zip) and hand `w` back so the caller can flush it.
@@ -121,12 +122,26 @@ pub fn write_zip<W: Write>(w: W, plan: &Plan, layout: Layout, selection: &Select
             vault::write(&mut zip, plan)?;
         }
         Layout::Bundle => bundle::write(&mut zip, plan, selection, &created)?,
+        Layout::BookPdf | Layout::BookDocx => {
+            // normally a book is sent as the bare file (`write_export`); inside a zip it comes with the manifest
+            zip.add_bytes("manifest.json", (serde_json::to_string_pretty(&plan.manifest(layout, selection, &created)).unwrap_or_default() + "\n").as_bytes())?;
+            zip.add_bytes(&format!("{}-book.{}", plan.world_slug, layout.extension()), &book::render(plan, layout, secs))?;
+        }
         Layout::Tables => {
             zip.add_bytes("manifest.json", (serde_json::to_string_pretty(&plan.manifest(layout, selection, &created)).unwrap_or_default() + "\n").as_bytes())?;
             tables::write(&mut zip, plan)?;
         }
     }
     zip.finish()
+}
+
+/// What the download sends: a zip, or for a book the one PDF / Word file.
+pub fn write_export<W: Write>(mut w: W, plan: &Plan, layout: Layout, selection: &Selection, secs: i64) -> std::io::Result<W> {
+    if layout.is_book() {
+        w.write_all(&book::render(plan, layout, secs))?;
+        return Ok(w);
+    }
+    write_zip(w, plan, layout, selection, secs)
 }
 
 struct Request2 {
@@ -138,7 +153,7 @@ struct Request2 {
 
 fn read_request(input: &Value) -> Result<Request2, String> {
     let audience = Audience::parse(input["audience"].as_str().unwrap_or("")).ok_or("The audience is \"gm\" or \"players\"")?;
-    let layout = Layout::parse(input["layout"].as_str().unwrap_or("")).ok_or("The layout is \"vault\", \"bundle\" or \"tables\"")?;
+    let layout = Layout::parse(input["layout"].as_str().unwrap_or("")).ok_or("The layout is \"vault\", \"bundle\", \"tables\", \"book_pdf\" or \"book_docx\"")?;
     Ok(Request2 { audience, layout, selection: Selection::from_json(&input["selection"]), include: Include::from_json(&input["include"]) })
 }
 
@@ -176,6 +191,8 @@ fn options(db: &Connection, wid: i64) -> Value {
             {"id": "vault", "label": "Vault of notes (Obsidian)", "hint": "One Markdown note per entity, with links and pictures. Opens in Obsidian and comes back into nd-world."},
             {"id": "bundle", "label": "nd-world bundle (exact)", "hint": "One JSON file per entity with every field, notes, pictures and relations. The exact copy."},
             {"id": "tables", "label": "Tables (CSV / TSV)", "hint": "One spreadsheet per kind, with a column per template field. No pictures."},
+            {"id": "book_pdf", "label": "Campaign book (PDF)", "hint": "One printable document: contents, then every entity with its text, notes and relations. Text only, up to 2,000 entities."},
+            {"id": "book_docx", "label": "Campaign book (Word)", "hint": "The same book as a Word file you can edit. Text only, up to 2,000 entities."},
         ],
         "audiences": [
             {"id": "gm", "label": "GM copy", "hint": "Everything you can see, including GM-only text and hidden entities."},
@@ -222,7 +239,10 @@ fn blocking(cfg: &Config, route: Route, wid: i64, user_id: i64, body: &[u8]) -> 
     match route {
         Route::Options => body_of(StatusCode::OK, &options(&db, wid)),
         Route::Estimate => match read_request(&input).and_then(|r| plan::build(&db, &uploads_of(cfg), wid, r.audience, &r.selection, &r.include).map(|p| (r, p))) {
-            Ok((r, p)) => body_of(StatusCode::OK, &json!({"ok": true, "estimate": estimate_of(&p, r.layout)})),
+            Ok((r, p)) => match if r.layout.is_book() { book::check(&p) } else { Ok(()) } {
+                Ok(()) => body_of(StatusCode::OK, &json!({"ok": true, "estimate": estimate_of(&p, r.layout)})),
+                Err(m) => detail(StatusCode::BAD_REQUEST, &m),
+            },
             Err(m) => detail(StatusCode::BAD_REQUEST, &m),
         },
         Route::Create => create(cfg, &db, wid, user_id, &input),
@@ -260,6 +280,11 @@ fn create(cfg: &Config, db: &Connection, wid: i64, user_id: i64, input: &Value) 
     };
     if p.ents.is_empty() {
         return detail(StatusCode::BAD_REQUEST, "Nothing to export: the selection holds no entity");
+    }
+    if r.layout.is_book() {
+        if let Err(m) = book::check(&p) {
+            return detail(StatusCode::BAD_REQUEST, &m);
+        }
     }
     let t = now();
     let name = file_name(&p.world_slug, r.layout, t);
@@ -316,7 +341,7 @@ fn download(cfg: &Config, db: &Connection, wid: i64, user_id: i64, id: i64) -> R
     std::thread::spawn(move || {
         let size = Arc::new(std::sync::atomic::AtomicU64::new(0));
         let w = zipout::CountWriter { inner: zipout::ChanWriter::new(tx.clone()), n: size.clone() };
-        let res = write_zip(w, &p, layout, &selection, started).and_then(|mut w| w.flush());
+        let res = write_export(w, &p, layout, &selection, started).and_then(|mut w| w.flush());
         let t = now();
         if let Some(db) = writes::open(&cfg2) {
             match &res {
@@ -335,7 +360,7 @@ fn download(cfg: &Config, db: &Connection, wid: i64, user_id: i64, id: i64) -> R
     let stream = futures_util::stream::poll_fn(move |cx| rx.poll_recv(cx));
     Response::builder()
         .status(StatusCode::OK)
-        .header("content-type", "application/zip")
+        .header("content-type", layout.mime())
         .header("content-disposition", format!("attachment; filename=\"{file_name}\""))
         .header("cache-control", "private, no-store")
         .header("x-accel-buffering", "no")
