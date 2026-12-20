@@ -1,0 +1,120 @@
+// The pure helpers of the "Import from an archive" dialog (static/js/archive-import-core.js): the folder tree, folder choices, counts, the payload of changed
+// choices, sizes and times in words. Run: node --test rust/nd-gateway/tests/*.js
+'use strict';
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const core = require('../../../static/js/archive-import-core.js');
+
+const items = () => [
+  { idx: 0, path: 'Харбор/Мира.md', folder: 'Харбор', size: 100, class: 'prose', format: 'md', choice: '', allowed: ['skip', 'ai'] },
+  { idx: 1, path: 'Харбор/Доки/Пирс.txt', folder: 'Харбор/Доки', size: 50, class: 'prose', format: 'txt', choice: '', allowed: ['skip', 'ai'] },
+  { idx: 2, path: 'Харбор/pic.png', folder: 'Харбор', size: 2000, class: 'image', format: 'png', choice: '', allowed: ['skip'] },
+  { idx: 3, path: 'readme.txt', folder: '', size: 10, class: 'prose', format: 'txt', choice: '', allowed: ['skip', 'ai'] },
+  { idx: 4, path: 'inner.zip', folder: '', size: 900, class: 'archive', format: 'zip', choice: '', allowed: ['skip', 'open'] },
+];
+
+test('buildTree nests folders and sums sizes', () => {
+  const t = core.buildTree(items());
+  assert.equal(t.count, 5);
+  assert.equal(t.size, 3060);
+  assert.deepEqual(t.folders.map((f) => f.path), ['Харбор']);
+  const h = t.folders[0];
+  assert.equal(h.count, 3);
+  assert.equal(h.size, 2150);
+  assert.deepEqual(h.folders.map((f) => f.path), ['Харбор/Доки']);
+  assert.equal(h.folders[0].files[0].path, 'Харбор/Доки/Пирс.txt');
+  assert.equal(h.byClass.image, 1);
+  assert.deepEqual(t.files.map((f) => f.path).sort(), ['inner.zip', 'readme.txt']);
+  assert.equal(core.filesOf(t).length, 5);
+  assert.equal(core.buildTree([]).count, 0);
+});
+
+test('folders that hold only junk are listed last', () => {
+  const t = core.buildTree([{ idx: 0, path: '.obsidian/a.json', folder: '.obsidian', size: 1, class: 'ignored' }, { idx: 1, path: 'Zeta/a.md', folder: 'Zeta', size: 1, class: 'prose' }, { idx: 2, path: 'Alpha/a.md', folder: 'Alpha', size: 1, class: 'prose' }]);
+  assert.deepEqual(t.folders.map((f) => f.name), ['Alpha', 'Zeta', '.obsidian']);
+});
+
+test('applyFolderChoice skips incompatible classes', () => {
+  const its = items();
+  const t = core.buildTree(its);
+  const r = core.applyFolderChoice(t.folders[0], 'ai');
+  assert.equal(r.changed.length, 2);
+  assert.equal(r.skipped, 1, 'the picture cannot be read by the AI');
+  assert.equal(its[0].choice, 'ai');
+  assert.equal(its[2].choice, '');
+  const r2 = core.applyFolderChoice(t.folders[0], 'skip');
+  assert.equal(r2.changed.length, 3);
+  assert.equal(its[2].choice, 'skip');
+  // an empty choice takes back whatever was chosen
+  core.applyFolderChoice(t, '');
+  assert.ok(its.every((i) => i.choice === ''));
+});
+
+test('countsOf counts by choice', () => {
+  const its = items();
+  let c = core.countsOf(its, true);
+  assert.deepEqual([c.files, c.byChoice.ai, c.byChoice.skip, c.byChoice.open], [5, 3, 2, 0]);
+  assert.equal(c.bytesChosen, 160);
+  assert.equal(c.byClass.prose, 3);
+  c = core.countsOf(its, false);
+  assert.equal(c.byChoice.ai, 0, 'no AI set up: documents are skipped by default');
+  its[4].choice = 'open';
+  its[3].choice = 'ai';
+  c = core.countsOf(its, false);
+  assert.deepEqual([c.byChoice.ai, c.byChoice.open], [1, 1]);
+  // a choice the class does not allow is ignored
+  its[2].choice = 'ai';
+  assert.equal(core.effectiveOf(its[2], true), 'skip');
+});
+
+test('choicesPayload lists only changed rows', () => {
+  const its = items();
+  const original = { 0: '', 1: 'skip' };
+  its[0].choice = 'skip';
+  its[1].choice = 'skip';
+  its[3].choice = '';
+  assert.deepEqual(core.choicesPayload(its, original), { items: [{ idx: 0, choice: 'skip' }] });
+  its[1].choice = '';
+  assert.deepEqual(core.choicesPayload(its, original).items.map((i) => i.idx), [0, 1]);
+});
+
+test('formatEta says about N min', () => {
+  assert.equal(core.formatEta(20), 'less than a minute');
+  assert.equal(core.formatEta(1500), 'about 25 min');
+  assert.equal(core.formatEta(60), 'about 1 min');
+  assert.equal(core.formatEta(7800), 'about 2 h 10 min');
+  assert.equal(core.formatEta(7200), 'about 2 h');
+});
+
+test('sizes, summary and status words', () => {
+  assert.equal(core.formatSize(512), '512 B');
+  assert.equal(core.formatSize(2048), '2 KB');
+  assert.equal(core.formatSize(5 * 1048576), '5.0 MB');
+  assert.equal(core.formatSize(3 * 1073741824), '3.0 GB');
+  const its = items();
+  its.push({ idx: 5, path: 'x/b.csv', folder: 'x', size: 5, class: 'structured', format: 'csv', allowed: ['skip'] });
+  const s = core.summaryText(core.countsOf(its, true), { parts: 2, est_seconds: 240 });
+  assert.match(s, /^6 files: 3 files for the AI \(2 parts, about 4 min of AI time, rough\)/);
+  assert.match(s, /1 note or table, 1 picture are not read in this version/);
+  assert.match(s, /3 skipped$/);
+  assert.equal(core.statusText({ status: 'extracting', note: 'Unpacked 2 of 5' }), 'Unpacking… — Unpacked 2 of 5');
+  assert.equal(core.statusText({ status: 'listed', note: 'x' }), 'Choose what to import');
+  assert.deepEqual(core.allowedChoices('image'), ['skip']);
+  assert.deepEqual(core.allowedChoices('structured', 'md'), ['skip', 'ai']);
+  assert.deepEqual(core.allowedChoices('structured', 'csv'), ['skip']);
+  assert.equal(core.classIcon('prose'), '📄');
+  assert.equal(core.choiceLabel('ai'), 'Read with the AI');
+  assert.equal(core.pollDelay(0), 1000);
+  assert.equal(core.pollDelay(99), 6000);
+});
+
+test('the start options are capped and cleaned', () => {
+  const o = core.startOptions({ kinds: ['character'], split: 'bogus', default_kind: ' note ', tags: ' Harbor, ,Session 4 ', folder: 'Imports', visibility: 'world', instruction: 'x'.repeat(2000), mode: 'create', think: 'extreme' });
+  assert.deepEqual(o.tags, ['harbor', 'session 4']);
+  assert.equal(o.split, 'ai');
+  assert.equal(o.visibility, 'gm', 'GM only unless asked');
+  assert.equal(o.instruction.length, 1500);
+  assert.equal(o.mode, 'create');
+  assert.equal(o.think, '');
+  assert.equal(core.startOptions({ visibility: 'players', think: 'low' }).visibility, 'players');
+});

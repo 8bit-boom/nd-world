@@ -668,3 +668,26 @@ async fn the_estimate_is_rough_and_uses_the_default_when_no_history() {
     assert_eq!(v["estimate"]["too_large"], true);
     assert!(v["estimate"]["warning"].as_str().unwrap().contains("too large for one import"), "{v}");
 }
+
+// ── where the dialog is offered ──────────────────────────────────────────────────────────────────────────────────────
+
+#[tokio::test]
+async fn the_pages_offer_the_dialog_to_the_gm_only_and_its_scripts_are_served() {
+    let t = common::start("ai_pages.db").await;
+    common::add_user(&t, 2, "player@example.test", "player");
+    let player = common::login(&t, "player@example.test", "pw-player@example.test").await;
+    let (st, _, import) = common::send(&t.app, "GET", "/import", &t.gm, None, &[]).await;
+    assert_eq!(st.as_u16(), 200);
+    assert!(import.contains("data-archive-import") && import.contains("/static/js/archive-import.js") && import.contains("/static/js/archive-import-core.js"), "the Import page has the card and the scripts");
+    assert!(import.contains("chunked-upload.js") && import.contains("doc-import.js"), "and what the dialog hands over to");
+    let (st, _, list) = common::send(&t.app, "GET", "/kind/character", &t.gm, None, &[]).await;
+    assert_eq!(st.as_u16(), 200);
+    assert!(list.contains("data-archive-import") && list.contains("Import from archive"), "the Entities list has the button for the GM");
+    let (_, _, plist) = common::send(&t.app, "GET", "/kind/character", &player, None, &[]).await;
+    assert!(!plist.contains("data-archive-import") && !plist.contains("archive-import.js"), "a player sees neither the button nor the script");
+    for js in ["/static/js/archive-import.js", "/static/js/archive-import-core.js"] {
+        let (st, _, body) = common::send(&t.app, "GET", js, "", None, &[]).await;
+        assert_eq!(st.as_u16(), 200, "{js}");
+        assert!(body.contains("ndArchiveImport"), "{js}");
+    }
+}
