@@ -6,6 +6,7 @@
 //! `POST uploads/chunk` and `POST uploads/complete` (the chunked-upload protocol for archives over 100 MB), `GET batches`, `GET batches/{id}`,
 //! `POST batches/{id}/encoding` (read the names again with another code page), `POST batches/{id}/discard`.
 
+pub mod detect;
 pub mod names;
 pub mod safety;
 pub mod store;
@@ -181,7 +182,7 @@ fn options(db: &Connection, wid: i64, user_id: i64) -> Value {
         .ok();
     json!({
         "ok": true,
-        "formats": [".zip", ".7z"],
+        "formats": detect::formats(),
         "limits": {
             "max_upload_mb": l.upload_bytes / MIB, "max_unpacked_mb": l.max_declared_total / MIB, "max_files": l.max_files, "max_entries": l.max_entries,
             "max_text_file_mb": l.max_text_file / MIB, "ratio": l.ratio, "nested_depth": l.max_depth, "keep_hours": l.keep_secs / 3600,
@@ -377,14 +378,17 @@ fn finish_upload(cfg: &Config, wid: i64, bid: i64, size: u64, sha: &str, name: &
     }
     let _ = db.execute("UPDATE archive_imports SET size=?1, sha256=?2, phase='listing', note='Listing the archive…', updated_at=?3 WHERE id=?4", params![size as i64, sha, now, bid]);
     let path = store::tmp_dir(cfg, bid).join("archive.bin");
-    let mut head = vec![0u8; 8];
+    let mut head = vec![0u8; 512];
     if let Ok(mut f) = std::fs::File::open(&path) {
         use std::io::Read;
         let n = f.read(&mut head).unwrap_or(0);
         head.truncate(n);
     }
-    if !head.starts_with(b"PK\x03\x04") && !head.starts_with(b"PK\x05\x06") {
-        return refuse(cfg, &db, wid, bid, safety::Refusal::new(415, "This file is not an archive nd-world can open (.zip or .7z)."));
+    let format = detect::sniff(&head, name);
+    if !detect::supported(format) {
+        let (status, message) = detect::refusal(format);
+        let _ = db.execute("UPDATE archive_imports SET format=?1 WHERE id=?2", params![format.word(), bid]);
+        return refuse(cfg, &db, wid, bid, safety::Refusal::new(status, message));
     }
     match list_into_db(cfg, &db, bid, None) {
         Ok(()) => {
