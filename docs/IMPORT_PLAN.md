@@ -957,7 +957,7 @@ job.
 **Risks:** PDF memory for big books (the writer builds in memory) — the limits above. **Depends on:** EX-02.
 
 ### EX-08 Large exports as a detached job, retention and download link (M)
-Status: TODO
+Status: DONE 752c0932
 
 **Change:** exports over 200 MB estimated or over 2,000 entities run as a job (thread like `job::spawn`) writing `export_tmp/<id>.zip` (disk guard: refuse
 if free < estimate × 1.2 + reserve; re-check every 64 MiB); progress in `archive_exports` (`counts_json.done/total`), cancel flag, start-up sweep marks
