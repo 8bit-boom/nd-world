@@ -71,6 +71,9 @@ pub struct Proposal {
     /// the slug of the field template the entry used in the world it was exported from
     #[serde(default)]
     pub template: String,
+    /// GM-only notes an nd-world export carried for the entry (imported as GM-only notes, once each)
+    #[serde(default)]
+    pub notes: Vec<String>,
 }
 
 /// Where a structured entry was read from.

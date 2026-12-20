@@ -12,10 +12,8 @@ use super::zipout::{safe_component, unique_path, ZipOut};
 use std::collections::{HashMap, HashSet};
 use std::io::Write;
 
-/// The separator between notes in the `## Notes` section (and what the importer splits them on).
-pub const NOTE_SEPARATOR: &str = "\n\n---\n\n";
-/// The heading of the notes section.
-pub const NOTES_HEADING: &str = "## Notes";
+/// The heading of the notes section and the separator between notes: the importer's own constants, so both sides split in the same place.
+pub use crate::archive_import::structured_md::{NOTES_HEADING, NOTE_SEPARATOR};
 
 /// Frontmatter keys the note reader gives a meaning of its own: a relation or a custom field called like one cannot be written under its own name.
 const RESERVED: &[&str] = &[

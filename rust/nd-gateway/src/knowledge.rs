@@ -98,6 +98,12 @@ pub(crate) fn parse_frontmatter(md: &str) -> (Vec<(String, Fm)>, String) {
     (fields, body)
 }
 
+/// `parse_frontmatter` for other crates and tests: each value as text (a list joined with ", ").
+pub fn parse_frontmatter_pub(md: &str) -> (Vec<(String, String)>, String) {
+    let (fm, body) = parse_frontmatter(md);
+    (fm.into_iter().map(|(k, v)| (k, match v { Fm::One(s) => s, Fm::Many(m) => m.join(", ") })).collect(), body)
+}
+
 /// `_iter_vault_notes`: (relative path, text) for every .md, directories pruned and sorted as os.walk does
 fn vault_notes(root: &Path) -> Vec<(String, String)> {
     fn walk(dir: &Path, root: &Path, out: &mut Vec<(String, String)>) {

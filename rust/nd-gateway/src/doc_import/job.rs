@@ -701,7 +701,7 @@ pub fn review(db: &Connection, wid: i64, jid: i64) -> Option<(Vec<Value>, Value)
                 "relations": p.relations, "pages": p.pages, "sections": p.sections, "quote": p.quote, "confidence": p.confidence, "warnings": p.warnings, "cut": p.cut,
                 "body_chars": p.body.chars().count(), "tick": !low,
                 "structured": is_structured, "folder": p.folder, "source": p.source, "external_id": p.external_id, "fields": p.fields, "media": media_rows.get(i).cloned().unwrap_or_else(|| p.media.iter().map(|m| json!({"item_idx": m.item_idx, "how": m.how})).collect()), "links": p.links,
-                "visibility": p.visibility, "content_sha256": p.content_sha256, "template": p.template,
+                "visibility": p.visibility, "content_sha256": p.content_sha256, "template": p.template, "notes": p.notes,
                 "decision": {"action": h["decision"], "target_id": h.get("target_id").cloned().unwrap_or(json!(0))}, "candidates": h["candidates"],
             })
         })

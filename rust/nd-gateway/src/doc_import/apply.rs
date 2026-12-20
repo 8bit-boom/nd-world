@@ -407,7 +407,7 @@ pub fn apply(cfg: &Config, db: &Connection, wid: i64, user_id: i64, jid: i64, in
         .into_iter()
         .map(|mut row| {
             if let (Some(srv), Some(o)) = (server.get(&s_of(&row, "id")), row.as_object_mut()) {
-                for k in ["structured", "folder", "source", "external_id", "fields", "media", "links", "content_sha256", "visibility", "template"] {
+                for k in ["structured", "folder", "source", "external_id", "fields", "media", "links", "content_sha256", "visibility", "template", "notes"] {
                     o.insert(k.into(), srv.get(k).cloned().unwrap_or(Value::Null));
                 }
             }
@@ -484,6 +484,8 @@ pub fn apply(cfg: &Config, db: &Connection, wid: i64, user_id: i64, jid: i64, in
         relations.extend(rel);
         notes.extend(note_ids);
         unresolved.extend(missed);
+        // the notes an nd-world export carried (GM-only, once each)
+        notes.extend(crate::archive_import::notes::apply(db, user_id, &server, &written));
     }
     // remember what each entry became, so the next import of the same source can tell new from changed from unchanged
     let sources_rec = if batch_id > 0 {

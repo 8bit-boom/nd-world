@@ -14,6 +14,7 @@ pub mod inventory;
 pub mod links;
 pub mod media;
 pub mod names;
+pub mod notes;
 pub mod run;
 pub mod report;
 #[cfg(feature = "rar")]

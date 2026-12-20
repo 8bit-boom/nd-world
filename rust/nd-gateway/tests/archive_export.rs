@@ -313,3 +313,209 @@ async fn the_export_is_logged_in_archive_exports() {
     let (_, player_copy) = call(&t, "POST", "/api/archive-export/estimate", Some(json!({"audience": "players"}))).await;
     assert!(player_copy["estimate"]["warning"].is_null());
 }
+
+// ── round trip helpers: export world A, import into an empty world B ──────────────────────────────────────────────────────
+
+fn png(shade: u8) -> Vec<u8> {
+    let img = image::RgbImage::from_fn(6, 6, |x, y| image::Rgb([shade, (x * 30) as u8, (y * 30) as u8]));
+    let mut out = std::io::Cursor::new(vec![]);
+    img.write_to(&mut out, image::ImageFormat::Png).unwrap();
+    out.into_inner()
+}
+
+const SHEET_FIELDS: &str = r#"[{"id":"hp","label":"HP","type":"number"},{"id":"habitat","label":"Habitat","type":"text"}]"#;
+
+/// World A: the data every round-trip test exports. Pictures are real files in the instance's uploads folder.
+fn seed_rich(t: &common::TestApp) {
+    let c = db(t);
+    let up = t.dir.path().join("uploads");
+    std::fs::create_dir_all(&up).unwrap();
+    std::fs::write(up.join("mira.png"), png(10)).unwrap();
+    std::fs::write(up.join("flag.png"), png(200)).unwrap();
+    c.execute("INSERT INTO entity_templates (id, world_id, name, slug, kind, fields_json, is_builtin) VALUES (91, 1, 'Stat sheet', 'sheet-rt', 'creature', ?1, 0)", [SHEET_FIELDS]).unwrap();
+    c.execute(
+        "INSERT INTO entities (id, world_id, kind, subtype, name, folder, tags, aliases, summary, body, visible_to_players, image_url, media_images_json, created_at, updated_at) VALUES (901, 1, 'character', 'captain', 'Мира', 'Cast', 'ship, crew', 'Cap, Gull-Mother', 'Captain of the Gull', 'Captain of the Gull.\n\n- first\n- second\n\nShe trusts [[Pier 9]] more than anyone.', 1, '/uploads/mira.png', ?1, '2026-12-01 10:00:00', '2026-12-02 11:00:00')",
+        [json!([{"uid": "kept1", "url": "/uploads/flag.png", "caption": "Her flag", "visible": false}]).to_string()],
+    ).unwrap();
+    c.execute("INSERT INTO entities (id, world_id, kind, name, folder, tags, summary, body, visible_to_players, created_at, updated_at) VALUES (902, 1, 'location', 'Pier 9', 'Places', 'harbor', 'Where the ferry ends', 'Wooden and cold. The ferry leaves at dawn.', 0, '2026-12-01 10:00:00', '2026-12-02 11:00:00')", []).unwrap();
+    c.execute("INSERT INTO entities (id, world_id, kind, name, folder, tags, summary, body, visible_to_players, template_id, custom_fields_json, created_at, updated_at) VALUES (903, 1, 'creature', 'Dire wolf', 'Bestiary', 'beast', 'Grey and hungry', 'Hunts in packs.', 1, 91, ?1, '2026-12-01 10:00:00', '2026-12-02 11:00:00')", [json!({"hp": 37, "habitat": "Forest"}).to_string()]).unwrap();
+    c.execute("INSERT INTO entity_notes (entity_id, content, content_is_html, visible_to_players, created_at) VALUES (901, 'GM note: owes the harbor master.', 0, 0, '2026-12-01 10:00:00')", []).unwrap();
+    c.execute("INSERT INTO entity_notes (entity_id, content, content_is_html, visible_to_players, created_at) VALUES (901, 'Public note: seen at the pier.', 0, 1, '2026-12-01 10:05:00')", []).unwrap();
+    c.execute("INSERT INTO entity_relations (world_id, source_id, target_id, relation) VALUES (1, 901, 902, 'works_for')", []).unwrap();
+}
+
+async fn upload_zip(t: &common::TestApp, name: &str, bytes: Vec<u8>) -> i64 {
+    let req = Request::builder().method("POST").uri(format!("/api/archive-import/uploads?name={name}")).header(header::COOKIE, &t.gm).header(header::CONTENT_LENGTH, bytes.len()).body(Body::from(bytes)).unwrap();
+    let resp = t.app.clone().oneshot(req).await.unwrap();
+    let v: Value = serde_json::from_slice(&to_bytes(resp.into_body(), 8 << 20).await.unwrap()).unwrap();
+    v["batch"]["id"].as_i64().unwrap_or_else(|| panic!("{v}"))
+}
+
+async fn settle(t: &common::TestApp, id: i64) -> Value {
+    for _ in 0..600 {
+        let (_, v) = call(t, "GET", &format!("/api/archive-import/batches/{id}"), None).await;
+        if v["batch"]["status"] != "extracting" {
+            return v;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    }
+    panic!("never left extracting");
+}
+
+/// Upload, start with `options`, wait for the review: (batch id, job id, the job as the page reads it).
+async fn review_with(t: &common::TestApp, name: &str, zip: Vec<u8>, options: Value) -> (i64, i64, Value) {
+    let bid = upload_zip(t, name, zip).await;
+    let (st, r) = call(t, "POST", &format!("/api/archive-import/batches/{bid}/start"), Some(json!({"options": options}))).await;
+    assert_eq!(st, 200, "{r}");
+    let v = settle(t, bid).await;
+    assert_eq!(v["batch"]["status"], "review", "{}", v["batch"]);
+    let jid = v["batch"]["doc_job_id"].as_i64().unwrap();
+    let (_, job) = call(t, "GET", &format!("/api/doc-import/jobs/{jid}"), None).await;
+    (bid, jid, job)
+}
+
+fn rows_of(job: &Value) -> Vec<Value> {
+    job["review"].as_array().unwrap().iter().map(|r| {
+        let mut r = r.clone();
+        r["include"] = r["tick"].clone();
+        r["action"] = r["decision"]["action"].clone();
+        r["target_id"] = r["decision"]["target_id"].clone();
+        r
+    }).collect()
+}
+
+/// Import an archive into `t` with the defaults and apply every ticked row.
+async fn import_all(t: &common::TestApp, name: &str, zip: Vec<u8>, options: Value) -> Value {
+    let (_, jid, job) = review_with(t, name, zip, options).await;
+    let (st, a) = call(t, "POST", &format!("/api/doc-import/jobs/{jid}/apply"), Some(json!({"rows": rows_of(&job)}))).await;
+    assert_eq!(st, 200, "{a}");
+    a
+}
+
+fn norm_ws(s: &str) -> String {
+    s.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+fn as_text(v: &Value) -> String {
+    match v {
+        Value::String(s) => s.clone(),
+        Value::Null => String::new(),
+        o => o.to_string().trim_matches('"').to_string(),
+    }
+}
+
+/// Everything about a world's entities that must survive an export and an import, by name.
+fn snapshot(c: &rusqlite::Connection) -> std::collections::BTreeMap<String, Value> {
+    let mut out = std::collections::BTreeMap::new();
+    let mut st = c.prepare("SELECT id, kind, COALESCE(subtype,''), name, COALESCE(folder,''), COALESCE(tags,''), COALESCE(aliases,''), COALESCE(summary,''), COALESCE(body,''), COALESCE(image_url,''), COALESCE(media_images_json,''), COALESCE(custom_fields_json,''), visible_to_players FROM entities ORDER BY name").unwrap();
+    let rows: Vec<(i64, Vec<String>, i64)> = st.query_map([], |r| {
+        let mut f: Vec<String> = vec![];
+        for i in 1..12 {
+            f.push(r.get::<_, String>(i)?);
+        }
+        Ok((r.get(0)?, f, r.get::<_, i64>(12)?))
+    }).unwrap().flatten().collect();
+    for (id, f, visible) in rows {
+        // the importer's own provenance (the `imported` tag and a note saying where it came from) is not part of the export
+        let list = |s: &str| -> Vec<String> { let mut v: Vec<String> = s.split(',').map(|x| x.trim().to_lowercase()).filter(|x| !x.is_empty() && x != "imported").collect(); v.sort(); v };
+        let aliases: Vec<String> = { let mut v: Vec<String> = f[5].split(',').map(|x| x.trim().to_string()).filter(|x| !x.is_empty()).collect(); v.sort(); v };
+        let kept = serde_json::from_str::<Value>(&f[9]).ok().and_then(|v| v.as_array().map(|a| a.len())).unwrap_or(0);
+        let cf: Value = serde_json::from_str(&f[10]).unwrap_or(json!({}));
+        let cf: std::collections::BTreeMap<String, String> = cf.as_object().cloned().unwrap_or_default().iter().map(|(k, v)| (k.clone(), as_text(v))).collect();
+        let mut notes: Vec<String> = c.prepare("SELECT content FROM entity_notes WHERE entity_id=?1").unwrap().query_map([id], |r| r.get::<_, String>(0)).unwrap().flatten().filter(|n| !n.starts_with("Imported from the archive")).collect();
+        notes.sort();
+        let mut rels: Vec<String> = c.prepare("SELECT t.name, r.relation FROM entity_relations r JOIN entities t ON t.id=r.target_id WHERE r.source_id=?1").unwrap().query_map([id], |r| Ok(format!("{}|{}", r.get::<_, String>(0)?, r.get::<_, String>(1)?))).unwrap().flatten().collect();
+        rels.sort();
+        let clips: i64 = c.query_row("SELECT (SELECT COUNT(*) FROM audio_clips WHERE entity_id=?1) + (SELECT COUNT(*) FROM video_clips WHERE entity_id=?1)", [id], |r| r.get(0)).unwrap();
+        out.insert(f[2].clone(), json!({
+            "kind": f[0], "subtype": f[1], "folder": f[3], "tags": list(&f[4]), "aliases": aliases,
+            "summary": f[6], "body": norm_ws(&f[7]), "pictures": (!f[8].is_empty()) as usize + kept, "fields": cf, "notes": notes, "relations": rels, "clips": clips, "visible": visible,
+        }));
+    }
+    out
+}
+
+// ── EX-03: the vault layout ─────────────────────────────────────────────────────────────────────────────────────────────
+
+#[tokio::test]
+async fn the_vault_has_frontmatter_links_and_attachments() {
+    let t = common::start("ex03-vault.db").await;
+    seed_rich(&t);
+    let (_, files) = export(&t, json!({"layout": "vault", "include": {"pictures": true, "notes": true}})).await;
+    let names: Vec<&String> = files.keys().collect();
+    assert!(files.contains_key("README.md") && files.contains_key("manifest.json"), "{names:?}");
+    let mira = text_of(&files, "Characters _ NPCs/Cast/Мира.md");
+    let (fm, body) = nd_gateway::knowledge::parse_frontmatter_pub(&mira);
+    let get = |k: &str| fm.iter().find(|(key, _)| key == k).map(|(_, v)| v.clone());
+    assert!(get("nd_id").unwrap().starts_with("nd:") && get("nd_id").unwrap().ends_with(":901"), "{mira}");
+    assert_eq!((get("title").as_deref(), get("kind").as_deref(), get("subtype").as_deref(), get("folder").as_deref()), (Some("Мира"), Some("character"), Some("captain"), Some("Cast")));
+    assert_eq!(get("visible_to_players").as_deref(), Some("true"), "a GM copy says so");
+    assert!(mira.contains("aliases:\n  - \"Cap\"\n  - \"Gull-Mother\"\n"), "{mira}");
+    assert!(mira.contains("works_for:\n  - \"[[Pier 9]]\"\n"), "a relation is a link under its own name:\n{mira}");
+    assert!(get("image").unwrap().starts_with("attachments/901-"), "the portrait: {mira}");
+    assert!(body.contains("She trusts [[Pier 9]]") && body.contains("![[attachments/901-2.png]]"), "the other picture is an embed:\n{body}");
+    assert!(body.contains("## Notes\n\nGM note: owes the harbor master.") && body.contains("Public note"), "{body}");
+    assert!(files.keys().any(|k| k == "attachments/901-1.png") && files.contains_key("attachments/901-2.png"));
+    assert_eq!(files["attachments/901-1.png"], png(10), "the picture bytes are the uploaded file");
+    // the wolf keeps its fields, the template, and no portrait line
+    let wolf = text_of(&files, "Creatures/Bestiary/Dire wolf.md");
+    assert!(wolf.contains("template_slug: \"sheet-rt\"") && wolf.contains("fields:\n  hp: \"37\"\n  habitat: \"Forest\"\n") && !wolf.contains("image:"), "{wolf}");
+    // a wiki link by the note's stem
+    assert!(files.keys().any(|k| k == "Locations/Places/Pier 9.md"));
+    // pictures can be left out
+    let (_, plain) = export(&t, json!({"layout": "vault", "include": {"pictures": false, "notes": false}})).await;
+    assert!(!plain.keys().any(|k| k.starts_with("attachments/")));
+    assert!(!text_of(&plain, "Characters _ NPCs/Cast/Мира.md").contains("## Notes"));
+}
+
+#[tokio::test]
+async fn names_that_collide_get_the_kind_then_the_id() {
+    let t = common::start("ex03-collide.db").await;
+    let c = db(&t);
+    insert_entity(&c, 1, "character", "Mira", "", "", 1, "a");
+    insert_entity(&c, 2, "location", "Mira", "", "", 1, "b");
+    insert_entity(&c, 3, "location", "Mira", "", "", 1, "c");
+    insert_entity(&c, 4, "note", "AUX", "", "", 1, "x/y: z? \"q\"");
+    let (_, files) = export(&t, json!({"layout": "vault"})).await;
+    let mut notes: Vec<&String> = files.keys().filter(|k| k.ends_with(".md") && *k != "README.md").collect();
+    notes.sort();
+    assert_eq!(notes.len(), 4, "{notes:?}");
+    let stems: Vec<String> = notes.iter().map(|k| k.rsplit('/').next().unwrap().to_string()).collect();
+    assert!(stems.contains(&"Mira.md".to_string()) && stems.contains(&"Mira (location).md".to_string()) && stems.contains(&"Mira (3).md".to_string()), "{stems:?}");
+}
+
+#[tokio::test]
+async fn the_vault_round_trips_through_the_archive_importer() {
+    let a = common::start("ex03-round-a.db").await;
+    seed_rich(&a);
+    let (_, files) = export(&a, json!({"layout": "vault"})).await;
+    let zip_bytes = {
+        let mut out = std::io::Cursor::new(vec![]);
+        let mut z = zip::ZipWriter::new(&mut out);
+        for (n, d) in &files {
+            z.start_file(n.as_str(), zip::write::SimpleFileOptions::default()).unwrap();
+            std::io::Write::write_all(&mut z, d).unwrap();
+        }
+        z.finish().unwrap();
+        out.into_inner()
+    };
+    let b = common::start("ex03-round-b.db").await;
+    db(&b).execute("INSERT INTO entity_templates (id, world_id, name, slug, kind, fields_json, is_builtin) VALUES (91, 1, 'Stat sheet', 'sheet-rt', 'creature', ?1, 0)", [SHEET_FIELDS]).unwrap();
+    let applied = import_all(&b, "gull-vault.zip", zip_bytes.clone(), json!({"default_kind": "note"})).await;
+    assert_eq!(applied["created"].as_array().unwrap().len(), 3, "{applied}");
+    let (sa, sb) = (snapshot(&db(&a)), snapshot(&db(&b)));
+    for name in ["Мира", "Pier 9", "Dire wolf"] {
+        let (x, y) = (&sa[name], &sb[name]);
+        for k in ["kind", "subtype", "folder", "tags", "aliases", "summary", "body", "fields", "pictures", "relations", "notes"] {
+            assert_eq!(x[k], y[k], "{name}: {k}\nA {x}\nB {y}");
+        }
+    }
+    assert_eq!(sb["Мира"]["relations"], json!(["Pier 9|works_for"]), "the relation keeps its label");
+    assert_eq!(sb["Мира"]["pictures"], 2);
+    // everything imported is GM-only (OD-13), whatever the export said
+    assert!(sb.values().all(|e| e["visible"] == 0));
+    // and a second import of the same vault changes nothing
+    let again = import_all(&b, "gull-vault.zip", zip_bytes, json!({"default_kind": "note"})).await;
+    assert_eq!((again["created"].as_array().unwrap().len(), again["merged"].as_array().unwrap().len()), (0, 0), "{again}");
+    assert_eq!(snapshot(&db(&b)), sb);
+}

@@ -11,6 +11,24 @@ use std::sync::OnceLock;
 
 /// How many characters of the first paragraph become the summary.
 pub const SUMMARY_CHARS: usize = 300;
+/// The summary an nd-world export wrote is the entity's own: it keeps the length the entity may have.
+pub const ND_SUMMARY_CHARS: usize = 500;
+/// The heading an nd-world note puts its notes under (see `archive_export::vault`), and what separates two notes.
+pub const NOTES_HEADING: &str = "## Notes";
+pub const NOTE_SEPARATOR: &str = "\n\n---\n\n";
+
+/// The body of an nd-world note without its notes, and the notes: the last `## Notes` heading on a line of its own starts them.
+pub fn split_notes(body: &str) -> (String, Vec<String>) {
+    let marker = format!("\n{NOTES_HEADING}\n");
+    let padded = format!("\n{}", body.trim_end());
+    let Some(i) = padded.rfind(&marker) else { return (body.trim().to_string(), vec![]) };
+    let tail = &padded[i + marker.len()..];
+    let notes: Vec<String> = tail.split(NOTE_SEPARATOR).map(|n| n.trim().to_string()).filter(|n| !n.is_empty()).collect();
+    if notes.is_empty() {
+        return (body.trim().to_string(), vec![]);
+    }
+    (padded[1..i.max(1)].trim().to_string(), notes)
+}
 
 /// What the reader needs to know about the world and the archive.
 pub struct Ctx<'a> {
@@ -223,6 +241,13 @@ pub fn note_to_proposal(path: &str, item_idx: i64, text: &str, ctx: &Ctx, mappin
             media.push(MediaRef { item_idx: idx, how: how.into() });
         }
     };
+    if let Some(v) = fm_get(&fm, &["image", "cover", "portrait", "picture", "картинка", "портрет", "изображение"]) {
+        let t = fm_text(v);
+        let t = t.trim_start_matches("![[").trim_start_matches("[[").trim_end_matches("]]").to_string();
+        if let Some(i) = resolve_media(path, &t, ctx.media) {
+            push_media(i, "explicit");
+        }
+    }
     let body_nocomment = clean_obsidian(&body_raw);
     let mut body = body_nocomment.clone();
     for c in re(&EMBED, r"!\[\[([^\]\n]+)\]\]").captures_iter(&body_nocomment) {
@@ -238,12 +263,14 @@ pub fn note_to_proposal(path: &str, item_idx: i64, text: &str, ctx: &Ctx, mappin
             body = body.replace(&c[0], "");
         }
     }
-    if let Some(v) = fm_get(&fm, &["image", "cover", "portrait", "picture", "картинка", "портрет", "изображение"]) {
-        let t = fm_text(v);
-        let t = t.trim_start_matches("![[").trim_start_matches("[[").trim_end_matches("]]").to_string();
-        if let Some(i) = resolve_media(path, &t, ctx.media) {
-            push_media(i, "explicit");
-        }
+
+    // an nd-world note (it has an `nd_id`): its last `## Notes` section holds the entity's notes, not more body text
+    let is_nd = fm_get(&fm, &["nd_id"]).is_some_and(|v| !fm_text(v).is_empty());
+    let mut notes: Vec<String> = Vec::new();
+    if is_nd {
+        let (head, found) = split_notes(&body);
+        body = head;
+        notes = found;
     }
 
     // links: frontmatter values that are links (label = the key), then links in the text
@@ -268,8 +295,13 @@ pub fn note_to_proposal(path: &str, item_idx: i64, text: &str, ctx: &Ctx, mappin
         }
     }
     let body_links_src = re(&EMBED, r"!\[\[([^\]\n]+)\]\]").replace_all(&body, "").into_owned();
+    // in an nd-world note a link in the text to what a frontmatter relation names is the same relation, not a second one that "mentions" it
+    let in_front = |links: &[LinkRef], t: &str| is_nd && links.iter().any(|l| !l.label.is_empty() && l.target.eq_ignore_ascii_case(t));
     for t in extract_wikilinks(&body_links_src) {
-        add_link(link_target(&t), "", &mut links);
+        let t = link_target(&t);
+        if !in_front(&links, &t) {
+            add_link(t, "", &mut links);
+        }
     }
     for c in re(&MDLINK, r"\[[^\]\n]*\]\(([^)\n]+\.md)(?:#[^)\n]*)?\)").captures_iter(&body_links_src) {
         let t = c[1].trim().replace("%20", " ");
@@ -297,13 +329,13 @@ pub fn note_to_proposal(path: &str, item_idx: i64, text: &str, ctx: &Ctx, mappin
         .unwrap_or("")
         .replace('\n', " ");
     let summary = fm_get(&fm, &["summary", "description", "описание", "кратко"]).map(fm_text).filter(|s| !s.is_empty()).unwrap_or(first_para);
-    let summary: String = summary.chars().take(SUMMARY_CHARS).collect();
+    let summary: String = summary.chars().take(if is_nd { ND_SUMMARY_CHARS } else { SUMMARY_CHARS }).collect();
 
     // everything else in the frontmatter is a custom field (links stay links; keys that decide visibility are read and ignored)
     const USED: &[&str] = &[
         "title", "name", "название", "имя", "kind", "type", "category", "тип", "категория", "aliases", "alias", "псевдонимы", "алиасы", "tags", "tag", "теги",
         "summary", "description", "описание", "кратко", "image", "cover", "portrait", "picture", "картинка", "портрет", "изображение", "nd_id", "nd_world", "folder", "subtype",
-        "visibility", "visible_to_players", "public", "published", "created", "updated", "cssclasses", "cssclass",
+        "visibility", "visible_to_players", "public", "published", "created", "updated", "cssclasses", "cssclass", "template_slug", "fields",
     ];
     let mut fields = serde_json::Map::new();
     for (k, v) in &fm {
@@ -339,6 +371,8 @@ pub fn note_to_proposal(path: &str, item_idx: i64, text: &str, ctx: &Ctx, mappin
         fields,
         media,
         links,
+        notes,
+        template: fm_get(&fm, &["template_slug"]).map(fm_text).unwrap_or_default(),
         content_sha256: sha_hex(raw.as_bytes()),
         ..Default::default()
     }
@@ -429,6 +463,26 @@ mod tests {
         let k = kinds();
         let p = note_to_proposal("x.md", 0, "---\ntitle: T\n---\nShown %%secret%% text ==big==.", &ctx(&k, &[]), &[]);
         assert_eq!(p.body, "Shown  text **big**.");
+    }
+
+    #[test]
+    fn an_nd_world_note_gives_back_its_notes_template_and_portrait_first() {
+        let k = kinds();
+        let media = vec![(1, "attachments/9-1.png".to_string()), (2, "attachments/9-2.png".to_string())];
+        let md = "---\nnd_id: \"nd:abc:9\"\ntitle: \"Mira\"\nkind: \"character\"\ntemplate_slug: \"sheet\"\nimage: \"attachments/9-2.png\"\nworks_for:\n  - \"[[Pier 9]]\"\n---\nShe trusts [[Pier 9]] and [[Bob]].\n\n![[attachments/9-1.png]]\n\n## Notes\n\nfirst\nline two\n\n---\n\nsecond\n";
+        let p = note_to_proposal("Characters/Mira.md", 3, md, &ctx(&k, &media), &[]);
+        assert_eq!(p.notes, vec!["first\nline two", "second"]);
+        assert_eq!(p.body, "She trusts [[Pier 9]] and [[Bob]].");
+        assert_eq!(p.template, "sheet");
+        assert_eq!(p.media.iter().map(|m| m.item_idx).collect::<Vec<_>>(), vec![2, 1], "the note's own image first: it becomes the portrait");
+        let t: Vec<(&str, &str)> = p.links.iter().map(|l| (l.target.as_str(), l.label.as_str())).collect();
+        assert_eq!(t, vec![("Pier 9", "works_for"), ("Bob", "")], "the text's link to what a relation already names is not a second relation");
+        assert!(!p.fields.contains_key("template_slug") && !p.fields.contains_key("fields"));
+        // a plain note (no nd_id) keeps its `## Notes` heading as text
+        let q = note_to_proposal("x.md", 0, "---\ntitle: T\n---\nText\n\n## Notes\n\nkept\n", &ctx(&k, &[]), &[]);
+        assert!(q.notes.is_empty() && q.body.contains("## Notes"));
+        assert_eq!(split_notes("a\n\n## Notes\n\n").1, Vec::<String>::new());
+        assert_eq!(split_notes("## Notes\n\nonly").0, "");
     }
 
     #[test]
