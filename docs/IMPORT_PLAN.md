@@ -777,7 +777,7 @@ bodies (normalised whitespace), relations, picture count).
 **Risks/Rollback:** YAML quoting bugs → the round-trip test catches them. **Depends on:** EX-02, IM-11, IM-15.
 
 ### EX-04 JSON bundle layout (lossless) and the round-trip test (M)
-Status: TODO
+Status: DONE 6a68a643
 
 **Change:** `archive_export/bundle.rs`: `manifest.json`, `entities/<id>.json` (every column of `export_dict` (`export.rs:32`) without the data URI, plus
 `template_slug`, `notes` (filtered), `pictures` (uid, caption, visible, `file`), `clips` (name, description, visible, `file`, transcript only in the GM copy
