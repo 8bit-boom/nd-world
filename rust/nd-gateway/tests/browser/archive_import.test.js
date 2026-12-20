@@ -78,10 +78,10 @@ for (const look of W.LOOKS) {
     await W.shot(page, 'archive-' + look.name + '-1-setup');
     await clean(page, look.name + ' setup');
 
-    // a RAR is refused with a plain message (the browser logs the refusal it was meant to get)
+    // a damaged RAR is refused with a plain message (415 in a build without the rar feature, 422 in the image, which has it; the browser logs the refusal it was meant to get)
     await page.setInputFiles('#nd-ai-file', { name: 'vault.rar', mimeType: 'application/octet-stream', buffer: RAR });
-    await page.waitForFunction(() => /This is a RAR archive/.test(document.getElementById('nd-ai-msg').innerText));
-    page.__problems = page.__problems.filter((x) => !/status of 415/.test(x));
+    await page.waitForFunction(() => /This is a RAR archive|not a RAR archive/.test(document.getElementById('nd-ai-msg').innerText));
+    page.__problems = page.__problems.filter((x) => !/status of 4(15|22)/.test(x));
     await W.shot(page, 'archive-' + look.name + '-2-rar');
 
     // the real archive
@@ -157,7 +157,7 @@ test('archive: the Import page has the card for the GM', { skip: pre.skip }, asy
   assert.ok(await page.locator('#nd-ai-open').isVisible());
   await page.click('#nd-ai-open');
   await page.waitForSelector('#nd-ai-dialog[open] #nd-ai-file');
-  assert.match(await page.locator('#nd-ai-body').innerText(), /RAR files cannot be opened/);
+  assert.match(await page.locator('#nd-ai-body').innerText(), /RAR files cannot be opened|Password-protected archives cannot be opened/);
   await clean(page, 'import page');
   await page.context().close();
 });
