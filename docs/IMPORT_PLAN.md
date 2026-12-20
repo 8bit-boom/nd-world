@@ -403,7 +403,7 @@ a few seconds; if too slow, 60 MB with the per-file limit lowered through `Limit
 **Risks/Rollback:** compile time +~20 s; binary +~0.5 MB. Remove the dependency and the module to roll back. **Depends on:** IM-02.
 
 ### IM-05 RAR and other formats: detect and refuse with a plain message (S)
-Status: TODO
+Status: DONE 451bb6e
 
 **Problem/evidence:** 1.4; OD-01 is open. A RAR upload must never be misread or crash the listing.
 
