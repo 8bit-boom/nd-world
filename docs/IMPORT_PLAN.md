@@ -419,8 +419,8 @@ file is deleted at once. `GET /options` returns `formats: [".zip", ".7z"]` (+ `"
 
 **Risks/Rollback:** none. **Depends on:** IM-01.
 
-### IM-06 RAR extraction with the pure-Rust `rars` crate (M) — BLOCKED on OD-01
-Status: BLOCKED (OD-01) — the executor skips this item unless section 5 shows OD-01 as DECIDED "rars".
+### IM-06 RAR extraction with the pure-Rust `rars` crate (M)
+Status: TODO (no longer blocked: the owner decided OD-01 (a) `rars`, read-only, behind a cargo feature with strict limits)
 
 **Problem/evidence:** 1.4 (RAR rows).
 
@@ -1090,6 +1090,8 @@ import for vaults and bundles).
 
 ### Decided
 
+(OD-01 below is also DECIDED: (a) `rars`.)
+
 | Id | Decision | Safeguards that go with it (implemented in EX-02 / EX-06) |
 |---|---|---|
 | **D-01** | **The default export audience is "GM copy" (everything the GM can see).** DECIDED by the owner. | a visible warning on every GM-copy download that it contains GM-only text and hidden entities; the Player copy one click away (a radio on the same card); every export logged in `archive_exports` plus a server log line (who, when, audience, layout, counts). |
@@ -1098,7 +1100,7 @@ import for vaults and bundles).
 
 | Id | Question | Options | Recommendation |
 |---|---|---|---|
-| OD-01 | RAR support | (a) `rars` pure-Rust read-only behind a cargo feature; (b) detect and refuse "repack as zip/7z"; (c) `unrar` (C++ UnRAR via `cc`) | **(a) `rars`**: pure Rust, Apache-2.0, no Dockerfile change, +~2.4 MB unoptimised, tests can build RAR4/RAR5 fixtures. Risk: a 7-month-old crate ("could use more testing at volume"), so keep it behind strict limits and the `rar` feature. If unsure: **(b)** (IM-05 already does it). Not (c): needs a C++ toolchain in the static musl build stage and carries the non-OSI UnRAR licence. IM-06 waits for this. |
+| OD-01 | **DECIDED (a) `rars`** — RAR support | (a) `rars` pure-Rust read-only behind a cargo feature; (b) detect and refuse "repack as zip/7z"; (c) `unrar` (C++ UnRAR via `cc`) | **(a) `rars`**: pure Rust, Apache-2.0, no Dockerfile change, +~2.4 MB unoptimised, tests can build RAR4/RAR5 fixtures. Risk: a 7-month-old crate ("could use more testing at volume"), so keep it behind strict limits and the `rar` feature. If unsure: **(b)** (IM-05 already does it). Not (c): needs a C++ toolchain in the static musl build stage and carries the non-OSI UnRAR licence. IM-06 waits for this. |
 | OD-02 | Password-protected archives | refuse / password field | **Refuse in v1.** A later password field is cheap for 7z AES (`aes256` feature) and zip AES (`aes-crypto`), but passwords must never be stored; decide later. |
 | OD-03 | Size limits | 2.2 defaults | **512 MiB upload, 2 GiB unpacked, 5,000 files, per-class per-file caps**; raise via `ND_ARCHIVE_MAX_MB` if audio-heavy archives are common. |
 | OD-04 | Pictures become portraits automatically? | always / only when empty and exact / never | **Only when the entity has no picture and the match is explicit or by exact name/alias; otherwise a hidden Media picture.** |
