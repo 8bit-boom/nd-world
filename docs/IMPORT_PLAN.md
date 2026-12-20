@@ -471,7 +471,7 @@ Status: DONE 8c3239e
 **Risks/Rollback:** misclassification → the GM can change the choice per file. **Depends on:** IM-03 (IM-04 for 7z heads).
 
 ### IM-08 The "Import from archive" dialog: tree, choices, counts, estimate (L)
-Status: TODO
+Status: DONE a68248b
 
 **Problem/evidence:** Part B UI; the doc-import dialog pattern `static/js/doc-import.js` (339 lines) and `doc-import-core.js`.
 
