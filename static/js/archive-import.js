@@ -183,6 +183,7 @@
     var ignored = S.items.filter(function (i) { return i.class === "ignored"; }).length;
     if (S.items.length <= 60) { var t = core.buildTree(S.items); (function open(n) { var onlyJunk = Object.keys(n.byClass).length === 1 && n.byClass.ignored; if (!onlyJunk) { S.expanded[n.path] = true; } n.folders.forEach(open); })(t); }
     body().innerHTML = '<p class="nd-stats-sub"><strong>' + esc(b.name) + "</strong> · " + esc(b.format.toUpperCase()) + " · " + esc(core.formatSize(b.size)) + " · " + S.items.length.toLocaleString("en-US") + " files" + (ignored ? " (" + ignored + " of them junk, skipped)" : "") + "." + (b.note ? " " + esc(b.note) : "") + "</p>" +
+      (b.same_archive ? '<p class="nd-stats-sub" id="nd-ai-same" role="status">♻ ' + esc(b.same_archive.text) + "</p>" : "") +
       (b.nd_export ? '<p class="nd-stats-sub" id="nd-ai-ndbanner">📦 ' + esc(b.nd_export.text) + "</p>" : "") +
       encodingHtml(b) +
       '<p class="nd-stats-note nd-ai-summary" id="nd-ai-summary" role="status"></p><p class="nd-stats-err" id="nd-ai-warn" role="alert"></p>' +

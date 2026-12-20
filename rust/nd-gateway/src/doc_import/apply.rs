@@ -468,11 +468,19 @@ pub fn apply(cfg: &Config, db: &Connection, wid: i64, user_id: i64, jid: i64, in
         notes.extend(note_ids);
         unresolved.extend(missed);
     }
+    // remember what each entry became, so the next import of the same source can tell new from changed from unchanged
+    let sources_rec = if batch_id > 0 {
+        let written: Vec<(String, i64)> = a.created.iter().chain(a.merged.iter()).filter_map(|v| Some((v["row"].as_str()?.to_string(), v["id"].as_i64()?))).collect();
+        let key = crate::archive_import::sources::key_for_batch(db, batch_id);
+        crate::archive_import::sources::record(db, wid, batch_id, &key, &server, &written)
+    } else {
+        vec![]
+    };
     let kept = if opts.keep_file { keep_files(cfg, db, wid, jid) } else { json!({"kept": [], "not_kept": []}) };
     let any = !a.created.is_empty() || !a.merged.is_empty();
     let record = json!({
         "at": job::now_secs(), "label": label, "created": a.created, "merged": a.merged, "skipped": a.skipped, "failed": a.failed, "relations": relations, "unresolved": unresolved,
-        "extra_notes": notes, "kept": kept, "undone": false, "media": media_records, "media_report": media_report, "links_resolved": links_made,
+        "extra_notes": notes, "kept": kept, "undone": false, "media": media_records, "media_report": media_report, "links_resolved": links_made, "sources": sources_rec,
     });
     let summary = format!("Imported: {} created, {} merged, {} skipped{}", a.created.len(), a.merged.len(), a.skipped, if a.failed.is_empty() { String::new() } else { format!(", {} failed", a.failed.len()) });
     if any {
@@ -648,6 +656,9 @@ pub fn undo(db: &Connection, wid: i64, jid: i64) -> Result<Value, (u16, String)>
     }
     // what the import attached to the entries it took out or put back: its relations and the notes about connections that matched nothing
     let undone: std::collections::HashSet<i64> = removed.iter().chain(restored.iter()).filter_map(|v| v["id"].as_i64()).collect();
+    if let Some(recs) = rec["sources"].as_array() {
+        crate::archive_import::sources::undo(db, wid, recs, &undone);
+    }
     for r in &ours_rel {
         let src: Option<i64> = db.query_row("SELECT source_id FROM entity_relations WHERE id=?1", params![r], |x| x.get(0)).optional().ok().flatten();
         if src.is_some_and(|s| undone.contains(&s)) {

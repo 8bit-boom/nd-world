@@ -253,6 +253,9 @@
     S.batchId = meta.batch_id || 0;
     var notes = [];
     if (v.failed) { notes.push(v.failed + " of " + v.total + " parts failed — Continue asks them again."); }
+    if (meta.reimport && (meta.reimport.new || meta.reimport.changed || meta.reimport.unchanged)) {
+      notes.push("Compared with earlier imports of this source: " + (meta.reimport.new | 0) + " new, " + (meta.reimport.changed | 0) + " changed (offered as updates), " + (meta.reimport.unchanged | 0) + " unchanged (skipped by default).");
+    }
     if (meta.cut_parts) { notes.push(meta.cut_parts + " answers were cut off: the last entry of each is flagged."); }
     if (v.status === "cancelled" || v.status === "interrupted") { notes.push("The import stopped early. What it read is listed; Continue reads the rest."); }
     body().innerHTML = '<p class="nd-stats-sub">Nothing has been added yet. Untick what you do not want, fix names, kinds, tags and text, then press Import.' + " Kept for " + (S.opts.limits.keep_days) + " days.</p>" +

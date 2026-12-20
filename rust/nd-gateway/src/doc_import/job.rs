@@ -653,8 +653,22 @@ pub fn review(db: &Connection, wid: i64, jid: i64) -> Option<(Vec<Value>, Value)
             })
         })
         .collect();
+    // a second import of the same source: what is new, changed or unchanged since the last time (docs/IMPORT_PLAN.md IM-16)
+    let mut rows = rows;
+    let mut reimport = json!({"new": 0, "changed": 0, "unchanged": 0});
+    if batch_id > 0 {
+        crate::archive_import::store::ensure_tables(db);
+        let key = crate::archive_import::sources::key_for_batch(db, batch_id);
+        for r in rows.iter_mut() {
+            let state = crate::archive_import::sources::annotate(db, wid, &key, r);
+            if !state.is_empty() {
+                let n = reimport[state].as_i64().unwrap_or(0) + 1;
+                reimport[state] = json!(n);
+            }
+        }
+    }
     let failed_parts: Vec<Value> = parts.iter().filter(|p| p.4 == "error").map(|p| json!({"idx": p.0 + 1, "label": p.1})).collect();
-    Some((rows, json!({"parts": parts.len(), "cut_parts": cut_parts, "failed_parts": failed_parts, "batch_id": batch_id})))
+    Some((rows, json!({"parts": parts.len(), "cut_parts": cut_parts, "failed_parts": failed_parts, "batch_id": batch_id, "reimport": reimport})))
 }
 
 /// `GET /api/doc-import/jobs/{id}`.

@@ -255,7 +255,7 @@ pub fn book_zip(pages: &crate::pages::Pages, cfg: &Config, uri: &Uri, headers: &
 }
 
 /// the civil date of a days-since-epoch count (Howard Hinnant's civil_from_days)
-fn civil_from_days(z: i64) -> (i64, i64, i64) {
+pub(crate) fn civil_from_days(z: i64) -> (i64, i64, i64) {
     let z = z + 719468;
     let era = z.div_euclid(146097);
     let doe = z.rem_euclid(146097);

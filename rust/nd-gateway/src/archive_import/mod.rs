@@ -16,6 +16,7 @@ pub mod media;
 pub mod names;
 pub mod run;
 pub mod safety;
+pub mod sources;
 pub mod sevenz_read;
 pub mod store;
 pub mod structured;
@@ -278,6 +279,9 @@ pub fn view(db: &Connection, wid: i64, id: i64) -> Option<Value> {
         if m.as_object().is_some_and(|o| !o.is_empty()) {
             batch["nd_export"] = nd_export_info(&m);
         }
+    }
+    if let Some((other, at)) = sources::same_archive(db, wid, id, batch["sha256"].as_str().unwrap_or("")) {
+        batch["same_archive"] = json!({"batch_id": other, "date": sources::date_of(at), "text": format!("This exact archive was imported on {}. Entries that have not changed since are skipped by default.", sources::date_of(at))});
     }
     let items = load_items(db, id);
     let ai_ready = crate::ai::backend(db).is_some();

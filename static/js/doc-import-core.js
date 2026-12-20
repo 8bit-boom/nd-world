@@ -97,7 +97,7 @@
   function choices(row) {
     var out = [{ value: "create", label: "Create a new entity" }];
     (row.candidates || []).forEach(function (c) {
-      var how = { exact: "same name", alias: "same alias", normalised: "same name, other spelling", similar: "similar name" }[c.how] || c.how;
+      var how = { exact: "same name", alias: "same alias", normalised: "same name, other spelling", similar: "similar name", tracked: "imported from this file before" }[c.how] || c.how;
       out.push({ value: "merge:" + c.id, label: "Merge into “" + c.name + "” (#" + c.id + ", " + how + ")" });
     });
     out.push({ value: "skip", label: "Skip this one" });
