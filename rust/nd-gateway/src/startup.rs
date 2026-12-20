@@ -1847,6 +1847,8 @@ pub fn sweep_interrupted(cfg: &Config) {
     let _ = crate::ai_stats::bulk::sweep(&db);
     let _ = crate::doc_import::job::ensure_tables(&db);
     let _ = crate::doc_import::job::sweep(&db);
+    let _ = crate::archive_import::store::ensure_tables(&db);
+    let _ = crate::archive_import::store::sweep(cfg, &db);
     if turns > 0 {
         eprintln!("nd-gateway: marked {turns} interrupted Workbench chat turn(s)");
     }
