@@ -82,7 +82,7 @@ async fn the_options_say_what_this_version_reads() {
     let t = common::start("ai_opts.db").await;
     let (st, v) = call(&t, "GET", "/api/archive-import/options", None).await;
     assert_eq!(st, 200, "{v}");
-    assert_eq!(v["formats"], json!([".zip", ".7z"]));
+    assert_eq!(v["formats"], json!([".zip"]));
     assert_eq!(v["limits"]["max_upload_mb"], 512);
     assert_eq!(v["limits"]["max_files"], 5000);
     assert_eq!(v["limits"]["max_unpacked_mb"], 2048);
@@ -402,4 +402,53 @@ async fn a_damaged_zip_is_refused_plainly() {
     let (st, v) = upload(&t, "fake.zip", b"just some notes, renamed".to_vec()).await;
     assert_eq!(st, 415, "{v}");
     assert!(v["detail"].as_str().unwrap().contains("not an archive nd-world can open"), "{v}");
+}
+
+// ── other formats: detected and refused with a plain message (IM-05) ─────────────────────────────────────────────────
+
+#[tokio::test]
+async fn a_rar4_and_a_rar5_are_refused_with_the_repack_message() {
+    let t = common::start("ai_rar.db").await;
+    for (name, sig) in [("old.rar", vec![0x52u8, 0x61, 0x72, 0x21, 0x1A, 0x07, 0x00]), ("new.rar", vec![0x52, 0x61, 0x72, 0x21, 0x1A, 0x07, 0x01, 0x00])] {
+        let mut bytes = sig.clone();
+        bytes.extend(vec![0xABu8; 300]);
+        let (st, v) = upload(&t, name, bytes).await;
+        assert_eq!(st, 415, "{name}: {v}");
+        let d = v["detail"].as_str().unwrap();
+        assert!(d.contains("This is a RAR archive") && d.contains("repack it as .zip or .7z"), "{d}");
+        assert_eq!(v["batch"]["status"], "refused");
+        assert_eq!(v["batch"]["format"], "rar");
+        let id = v["batch"]["id"].as_i64().unwrap();
+        assert!(!tmp_root(&t).join(id.to_string()).exists(), "the refused file is deleted at once");
+    }
+    // a refusal never blocks the next upload
+    assert_eq!(upload(&t, "ok.zip", small_zip()).await.0, 200);
+}
+
+#[tokio::test]
+async fn a_tar_gz_is_refused() {
+    let t = common::start("ai_targz.db").await;
+    let mut gz = vec![0x1F, 0x8B, 8, 0, 0, 0, 0, 0, 0, 3];
+    gz.extend(vec![1u8; 200]);
+    let (st, v) = upload(&t, "vault.tar.gz", gz).await;
+    assert_eq!(st, 415, "{v}");
+    assert!(v["detail"].as_str().unwrap().contains("tar and gzip archives"), "{v}");
+    let mut tar = vec![0u8; 1024];
+    tar[257..262].copy_from_slice(b"ustar");
+    let (st, v) = upload(&t, "vault.tar", tar).await;
+    assert_eq!(st, 415, "{v}");
+    assert_eq!(v["batch"]["format"], "tar");
+    let mut xz = vec![0xFD, 0x37, 0x7A, 0x58, 0x5A, 0x00];
+    xz.extend(vec![2u8; 100]);
+    assert_eq!(upload(&t, "x.xz", xz).await.0, 415);
+    assert_eq!(upload(&t, "x.bz2", b"BZh91AY&SYxxxxxxxxxxxxxxxx".to_vec()).await.0, 415);
+}
+
+#[tokio::test]
+async fn a_renamed_txt_called_zip_is_refused() {
+    let t = common::start("ai_fakezip.db").await;
+    let (st, v) = upload(&t, "notes.zip", b"Captain Mira commands the Gull.".to_vec()).await;
+    assert_eq!(st, 415, "{v}");
+    assert!(v["detail"].as_str().unwrap().contains("not an archive nd-world can open"), "{v}");
+    assert_eq!(v["batch"]["format"], "other");
 }
