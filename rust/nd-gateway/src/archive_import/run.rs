@@ -137,6 +137,7 @@ pub fn resume(cfg: &Config, db: &Connection, wid: i64, user_id: i64, bid: i64, l
 }
 
 fn launch(cfg: &Config, db: &Connection, wid: i64, user_id: i64, bid: i64, options: Value, lang: &str) -> Result<Value, (u16, String)> {
+    crate::doc_import::job::check_model(&options)?;
     let items = super::load_items(db, bid);
     let ai_ready = crate::ai::backend(db).is_some();
     let opens: Vec<&Item> = items.iter().filter(|i| inventory::effective(i, ai_ready) == "open" && i.status != "opened").collect();
@@ -318,11 +319,12 @@ fn work(cfg: &Config, db: &Connection, wid: i64, user_id: i64, bid: i64, lang: &
             })
             .collect();
         let explicit: Vec<Vec<crate::doc_import::proposal::MediaRef>> = read.parts.iter().flat_map(|p| p.proposals.iter()).map(|p| p.media.clone()).collect();
-        let cands: Vec<super::media::Cand> = now_items.iter().filter(|i| matches!(i.class.as_str(), "image" | "audio") && i.status != "extracted" && matches!(inventory::effective(i, ai_ready).as_str(), "picture" | "clip")).map(|i| super::media::Cand { idx: i.idx, path: i.path.clone(), class: i.class.clone() }).collect();
+        let cands: Vec<super::media::Cand> = now_items.iter().filter(|i| matches!(i.class.as_str(), "image" | "audio" | "video") && i.status != "extracted" && matches!(inventory::effective(i, ai_ready).as_str(), "picture" | "clip")).map(|i| super::media::Cand { idx: i.idx, path: i.path.clone(), class: i.class.clone() }).collect();
         let matched: std::collections::HashSet<i64> = super::media::auto_match(&cands, &keys, &explicit).into_iter().flatten().map(|m| m.item_idx).collect();
-        let wanted: Vec<&Item> = now_items.iter().filter(|i| cands.iter().any(|c| c.idx == i.idx) && (matched.contains(&i.idx) || !i.choice.is_empty())).collect();
+        // a battle map belongs to no entity, so it is unpacked whenever it is to be imported
+        let wanted: Vec<&Item> = now_items.iter().filter(|i| (cands.iter().any(|c| c.idx == i.idx) && (matched.contains(&i.idx) || !i.choice.is_empty())) || (i.class == "map" && i.status != "extracted" && inventory::effective(i, ai_ready) == "map")).collect();
         if !wanted.is_empty() {
-            set_note(db, bid, "Unpacking the pictures and clips that belong to the entries…");
+            set_note(db, bid, "Unpacking the pictures, clips and maps…");
             let keep: std::collections::HashSet<i64> = wanted.iter().map(|i| i.idx).collect();
             let pass = Pass { cfg, db, wid, user_id, bid, tmp: &tmp, main: &main, main_format, limits: &limits, cancel, all: &now_items };
             if pass.run(&wanted, &keep, &mut written_so_far) || cancel.load(Ordering::Relaxed) {

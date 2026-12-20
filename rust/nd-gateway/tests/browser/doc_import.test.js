@@ -70,6 +70,9 @@ for (const look of W.LOOKS) {
     assert.ok(await page.locator('#nd-di-open').isVisible(), 'the GM sees the Import from document button');
     await page.click('#nd-di-open');
     await page.waitForSelector('#nd-di-dialog[open] #nd-di-file');
+    // the AI model picker: the default says where it comes from; the models of the Models tab follow
+    await page.waitForFunction(() => document.querySelectorAll('#nd-di-model option').length >= 1);
+    assert.match(await page.locator('#nd-di-model option').first().innerText(), /^Use the (system|Assist|Import) default \(.+\)$/);
     await W.shot(page, 'docimport-' + look.name + '-1-setup');
     await clean(page, look.name + ' setup');
 
@@ -104,6 +107,7 @@ for (const look of W.LOOKS) {
 
     // review: one row per proposal, the duplicate hint, the warning
     await page.waitForSelector('.nd-di-row', { timeout: 20000 });
+    assert.match(await page.locator('#nd-di-body').innerText(), /Read with the model qwen-test/, 'the review says which model read the documents');
     const names = await page.locator('.nd-di-name').evaluateAll((els) => els.map((e) => e.value));
     assert.deepEqual(names.sort(), ['Captain Mira', 'Old Ketch', 'Pier 9', 'Rusty Blade']);
     const pier = page.locator('.nd-di-row', { has: page.locator('.nd-di-name[value="Pier 9"]') });

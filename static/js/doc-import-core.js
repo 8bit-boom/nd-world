@@ -19,9 +19,23 @@
       instruction: s("instruction", 1500),
       mode: f.mode === "create" ? "create" : "update",
       keep_file: !!f.keep_file,
+      model: s("model", 300),
     };
     return { file_ids: fileIds.slice(0, 10), options: o };
   }
+
+  // The model picker both import dialogs share. `def` is the server's `model_default` ({model, source}); `models` is what /api/ai/models lists.
+  function modelDefaultLabel(def) {
+    var src = def && def.source === "import" ? "Import default" : def && def.source === "assist" ? "Assist default" : "system default";
+    return "Use the " + src + (def && def.model ? " (" + def.model + ")" : "");
+  }
+  function modelOptionsHtml(models, def, selected) {
+    var list = (Array.isArray(models) ? models : []).filter(function (m) { return m && m.id; });
+    var out = '<option value="">' + esc(modelDefaultLabel(def)) + "</option>";
+    list.forEach(function (m) { out += '<option value="' + escAttr(m.id) + '"' + (m.id === selected ? " selected" : "") + ">" + esc(m.label || m.id) + "</option>"; });
+    return out;
+  }
+  function modelLine(options) { return options && options.model_used ? "Read with the model " + options.model_used : ""; }
 
   function mb(n) { return n >= 1048576 ? (n / 1048576).toFixed(1) + " MB" : Math.max(1, Math.round(n / 1024)) + " KB"; }
 
@@ -148,7 +162,7 @@
   var POLLS = [1000, 1500, 2500, 4000, 6000];
   function pollDelay(failures) { return POLLS[Math.min(POLLS.length - 1, Math.max(0, failures || 0))]; }
 
-  var api = { esc: esc, escAttr: escAttr, startPayload: startPayload, fileLine: fileLine, progressText: progressText, reviewState: reviewState, setAll: setAll, filterRows: filterRows, counts: counts, choices: choices, choiceValue: choiceValue, setChoice: setChoice, applyPayload: applyPayload, resultText: resultText, undoText: undoText, pollDelay: pollDelay, mb: mb };
+  var api = { esc: esc, escAttr: escAttr, startPayload: startPayload, fileLine: fileLine, progressText: progressText, reviewState: reviewState, setAll: setAll, filterRows: filterRows, counts: counts, choices: choices, choiceValue: choiceValue, setChoice: setChoice, applyPayload: applyPayload, modelDefaultLabel: modelDefaultLabel, modelOptionsHtml: modelOptionsHtml, modelLine: modelLine, resultText: resultText, undoText: undoText, pollDelay: pollDelay, mb: mb };
   if (typeof module !== "undefined" && module.exports) { module.exports = api; }
   root.ndDocImportCore = api;
 })(typeof window !== "undefined" ? window : globalThis);

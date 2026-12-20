@@ -78,18 +78,20 @@ for (const look of W.LOOKS) {
     await W.shot(page, 'archive-' + look.name + '-1-setup');
     await clean(page, look.name + ' setup');
 
-    // a RAR is refused with a plain message (the browser logs the refusal it was meant to get)
+    // a damaged RAR is refused with a plain message (415 in a build without the rar feature, 422 in the image, which has it; the browser logs the refusal it was meant to get)
     await page.setInputFiles('#nd-ai-file', { name: 'vault.rar', mimeType: 'application/octet-stream', buffer: RAR });
-    await page.waitForFunction(() => /This is a RAR archive/.test(document.getElementById('nd-ai-msg').innerText));
-    page.__problems = page.__problems.filter((x) => !/status of 415/.test(x));
+    await page.waitForFunction(() => /This is a RAR archive|not a RAR archive/.test(document.getElementById('nd-ai-msg').innerText));
+    page.__problems = page.__problems.filter((x) => !/status of 4(15|22)/.test(x));
     await W.shot(page, 'archive-' + look.name + '-2-rar');
 
     // the real archive
     await page.setInputFiles('#nd-ai-file', { name: 'vault.zip', mimeType: 'application/zip', buffer: ZIP });
     await page.waitForSelector('#nd-ai-tree');
+    // the note with frontmatter (Boris) is read by the AI by default now, the table stays without it
     const sum = await page.locator('#nd-ai-summary').innerText();
-    assert.match(sum, /^8 files: 2 files for the AI/, sum);
-    assert.match(sum, /2 notes and tables as entities \(no AI\)/, sum);
+    assert.match(await page.locator('.nd-ai-sel[aria-label*="Boris.md"]').innerText(), /Read with the AI \(default\)/);
+    assert.match(sum, /^8 files: 3 files for the AI/, sum);
+    assert.match(sum, /1 note or table as entities \(no AI\)/, sum);
     assert.match(sum, /1 picture or clip to attach where they match/, sum);
     const text = await page.locator('#nd-ai-body').innerText();
     assert.match(text, /VAULT\.ZIP|vault\.zip/i);
@@ -124,7 +126,14 @@ for (const look of W.LOOKS) {
     await clean(page, look.name + ' choices');
     // the choices reached the server
     await page.waitForTimeout(400);
-    assert.equal(row("SELECT COUNT(*) AS n FROM archive_import_items WHERE choice<>''").n, 0, 'skip-all then back to the defaults left no explicit choice on the server');
+    assert.equal(row("SELECT COUNT(*) AS n FROM archive_import_items WHERE choice<>'' AND batch_id=(SELECT MAX(id) FROM archive_imports)").n, 0, 'skip-all then back to the defaults left no explicit choice on the server');
+    // this scenario wants the note without the AI: "Set all files to…" does that for the notes, and says how many it changed
+    await page.selectOption('#nd-ai-bgroup', 'notes');
+    await page.selectOption('#nd-ai-bmethod', 'structured');
+    await page.click('#nd-ai-bapply');
+    assert.equal((await page.locator('#nd-ai-bmsg').innerText()).trim(), 'Changed 1');
+    await page.waitForFunction(() => /^8 files: 2 files for the AI/.test(document.getElementById('nd-ai-summary').innerText) && /2 notes and tables as entities \(no AI\)/.test(document.getElementById('nd-ai-summary').innerText));
+    await W.shot(page, 'archive-' + look.name + '-5-bulk');
 
     // start: unpacking, then the usual review dialog opens on the linked job
     await page.click('#nd-ai-go');
@@ -157,7 +166,7 @@ test('archive: the Import page has the card for the GM', { skip: pre.skip }, asy
   assert.ok(await page.locator('#nd-ai-open').isVisible());
   await page.click('#nd-ai-open');
   await page.waitForSelector('#nd-ai-dialog[open] #nd-ai-file');
-  assert.match(await page.locator('#nd-ai-body').innerText(), /RAR files cannot be opened/);
+  assert.match(await page.locator('#nd-ai-body').innerText(), /RAR files cannot be opened|Password-protected archives cannot be opened/);
   await clean(page, 'import page');
   await page.context().close();
 });

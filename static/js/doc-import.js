@@ -61,15 +61,24 @@
       '<label>Folder <input id="nd-di-folder" list="nd-di-folders" placeholder="Imports/Harbor" maxlength="200"><datalist id="nd-di-folders">' + folders + "</datalist></label>" +
       '<label>Who can see them <select id="nd-di-vis"><option value="gm">GM only (default)</option><option value="players">Visible to players</option></select></label>' +
       '<label>Language <input id="nd-di-lang" placeholder="follow the document" maxlength="40"></label>' +
+      '<label>AI model <select id="nd-di-model">' + core.modelOptionsHtml([], o.model_default, "") + "</select></label>" +
       "</div>" +
       '<label class="nd-stats-wide">Instruction <textarea id="nd-di-instr" rows="2" maxlength="1500" placeholder="These are my session notes, mostly NPCs."></textarea></label>' +
       '<label class="nd-stats-wide">When a name matches an entity you already have <select id="nd-di-mode"><option value="update">Offer to update it (merge)</option><option value="create">Always create a new entity</option></select></label>' +
       '<div class="nd-stats-actions"><button type="button" class="btn-save" id="nd-di-go"' + (o.ai_ready ? "" : " disabled") + '>Read the documents</button></div>';
+    loadModels();
     $("nd-di-file").onchange = function (e) { addFiles(Array.prototype.slice.call(e.target.files)); e.target.value = ""; };
     $("nd-di-go").onclick = startJob;
     renderFiles();
     var open = $("nd-di-open-last");
     if (open) { open.onclick = function () { follow(Number(open.dataset.id)); }; }
+  }
+
+  // The models the AI Chat tab lists (GM only), so the GM may use another one for this import.
+  async function loadModels() {
+    var r = await api("GET", "/api/ai/models");
+    var sel = $("nd-di-model");
+    if (r.ok && r.data && sel) { var cur = sel.value; sel.innerHTML = core.modelOptionsHtml(r.data.models, S.opts && S.opts.model_default, cur); }
   }
 
   function renderFiles() {
@@ -111,7 +120,7 @@
     return {
       kinds: Array.prototype.map.call(document.querySelectorAll(".nd-di-kindbox:checked"), function (c) { return c.value; }),
       split: v("nd-di-split"), default_kind: v("nd-di-default"), tags: v("nd-di-tags"), folder: v("nd-di-folder"), visibility: v("nd-di-vis"), language: v("nd-di-lang"),
-      instruction: v("nd-di-instr"), mode: v("nd-di-mode"), keep_file: $("nd-di-keep") && $("nd-di-keep").checked,
+      instruction: v("nd-di-instr"), mode: v("nd-di-mode"), model: v("nd-di-model"), keep_file: $("nd-di-keep") && $("nd-di-keep").checked,
     };
   }
 
@@ -256,6 +265,7 @@
     if (meta.reimport && (meta.reimport.new || meta.reimport.changed || meta.reimport.unchanged)) {
       notes.push("Compared with earlier imports of this source: " + (meta.reimport.new | 0) + " new, " + (meta.reimport.changed | 0) + " changed (offered as updates), " + (meta.reimport.unchanged | 0) + " unchanged (skipped by default).");
     }
+    if (core.modelLine(v.options)) { notes.push(core.modelLine(v.options)); }
     if (meta.cut_parts) { notes.push(meta.cut_parts + " answers were cut off: the last entry of each is flagged."); }
     if (v.status === "cancelled" || v.status === "interrupted") { notes.push("The import stopped early. What it read is listed; Continue reads the rest."); }
     body().innerHTML = '<p class="nd-stats-sub">Nothing has been added yet. Untick what you do not want, fix names, kinds, tags and text, then press Import.' + " Kept for " + (S.opts.limits.keep_days) + " days.</p>" +
@@ -318,11 +328,11 @@
     var keptLines = (kept.kept || []).map(function (k) { return "<li>Kept “" + esc(k.name) + "” in Workbench › Document imports.</li>"; }).concat((kept.not_kept || []).map(function (k) { return '<li>“' + esc(k.name) + "” was not kept: " + esc(k.why) + "</li>"; })).join("");
     var undone = v.status === "undone";
     body().innerHTML = '<p class="nd-stats-note" role="status"><strong>' + (undone ? "Undone. " : "") + esc(core.resultText(a)) + "</strong></p>" +
-      ((a.created || []).length ? "<h4>Created</h4><ul>" + a.created.map(link).join("") + "</ul>" : "") +
-      ((a.merged || []).length ? "<h4>Merged into existing</h4><ul>" + a.merged.map(link).join("") + "</ul>" : "") +
-      (failed ? '<h4>Failed</h4><ul class="nd-stats-err">' + failed + "</ul>" : "") +
+      ((a.created || []).length ? "<h4>Created</h4><ul class=\"nd-di-res\">" + a.created.map(link).join("") + "</ul>" : "") +
+      ((a.merged || []).length ? "<h4>Merged into existing</h4><ul class=\"nd-di-res\">" + a.merged.map(link).join("") + "</ul>" : "") +
+      (failed ? '<h4>Failed</h4><ul class="nd-di-res nd-stats-err">' + failed + "</ul>" : "") +
       ((a.unresolved || []).length ? '<p class="nd-stats-sub">' + a.unresolved.length + " connections named in the document matched no entry; they are noted on the entity (GM-only).</p>" : "") +
-      (keptLines ? "<ul>" + keptLines + "</ul>" : "") +
+      (keptLines ? "<ul class=\"nd-di-res\">" + keptLines + "</ul>" : "") +
       (undone ? '<p class="nd-stats-sub">' + esc(core.undoText(a.undo)) + "</p>" : '<p class="nd-stats-sub">Every new entity says where it came from in its History and in a GM-only note.</p>') +
       '<div class="nd-stats-actions">' + (undone ? "" : '<button type="button" id="nd-di-undo">Undo this import</button>') + '<button type="button" id="nd-di-new">Import another document</button></div>';
     var u = $("nd-di-undo");
@@ -342,10 +352,13 @@
     var rep = r.data.report, t = rep.totals || {};
     var m = t.media || {};
     var files = rep.files.filter(function (f) { return f.class !== "ignored"; });
-    var line = (t.files | 0) + " files: " + (t.imported | 0) + " imported, " + (t.skipped | 0) + " skipped, " + (t.failed | 0) + " failed · " + (t.created | 0) + " created, " + (t.merged | 0) + " merged · " + (t.relations | 0) + " relations" +
-      ((m.portraits | 0) + (m.pictures | 0) + (m.clips | 0) ? " · " + (m.portraits | 0) + " portraits, " + (m.pictures | 0) + " pictures, " + (m.clips | 0) + " clips attached" : "");
+    var line = (t.files | 0) + " files: " + (t.imported | 0) + " imported, " + (t.skipped | 0) + " skipped, " + (t.failed | 0) + " failed · " + (t.created | 0) + " created, " + (t.merged | 0) + " merged · " + (t.relations | 0) + " relations" + (rep.model ? " · model: " + rep.model : "") +
+      ((m.portraits | 0) + (m.pictures | 0) + (m.clips | 0) + (m.videos | 0) ? " · " + (m.portraits | 0) + " portraits, " + (m.pictures | 0) + " pictures, " + (m.clips | 0) + " audio clips, " + (m.videos | 0) + " video clips attached" : "") +
+      ((m.maps | 0) ? " · " + (m.maps | 0) + (m.maps === 1 ? " map" : " maps") + " imported (GM-only)" : "");
     box.innerHTML = '<h4>What happened to each file</h4><p class="nd-stats-sub" role="status">' + esc(line) + "</p><ul class=\"nd-di-rep\">" + files.map(function (f) {
       var ents = (f.entities || []).map(function (e) { return e.undone ? esc(e.name) + " (taken back)" : '<a href="/entity/' + attr(e.id) + '">' + esc(e.name) + "</a>"; }).join(", ");
+      var maps = (f.maps || []).map(function (e) { return e.undone ? esc(e.name) + " (taken back)" : 'map <a href="/maps/schematic/' + attr(e.slug) + '">' + esc(e.name) + "</a> (GM-only)"; }).join(", ");
+      ents = ents ? ents + (maps ? ", " + maps : "") : maps;
       var undo = f.status === "imported" ? ' <button type="button" class="nd-di-fundo" data-idx="' + attr(f.idx) + '" aria-label="Undo ' + attr(f.path) + '">Undo this file</button>' : "";
       return '<li class="nd-di-rep-' + attr(f.status) + '"><span aria-hidden="true">' + (ICON[f.status] || "•") + "</span> <strong>" + esc(f.path) + "</strong> — " + esc(f.status) + (f.why ? ": " + esc(f.why) : "") + (ents ? " · " + ents : "") + undo + "</li>";
     }).join("") + "</ul>";

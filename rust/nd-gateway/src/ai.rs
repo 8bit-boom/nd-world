@@ -955,7 +955,7 @@ pub(crate) fn surface_default(cfg: &Config, surface: &str) -> Option<String> {
         Some(Value::Object(d)) => d,
         Some(_) => return None, // Python's AttributeError
     };
-    if !["chat", "ask_ai", "image", "recap", "assist"].contains(&surface) {
+    if !["chat", "ask_ai", "image", "recap", "assist", "import"].contains(&surface) {
         return Some(String::new());
     }
     match defaults.get(surface) {
@@ -963,6 +963,19 @@ pub(crate) fn surface_default(cfg: &Config, surface: &str) -> Option<String> {
         Some(Value::String(s)) => Some(s.clone()),
         Some(_) => None,
     }
+}
+
+/// The first of these that is not empty ("" when all are): the order of fallbacks for a model choice.
+pub(crate) fn first_set(order: &[&str]) -> String {
+    order.iter().find(|m| !m.trim().is_empty()).map(|m| m.trim().to_string()).unwrap_or_default()
+}
+
+/// The model an import asks for: the one chosen in the dialog, else the Import default (AI Chat > Models > Default Models), else the Assist default;
+/// "" = the system default (`Backend::model`).
+pub(crate) fn import_model_choice(cfg: &Config, requested: &str) -> String {
+    let imp = surface_default(cfg, "import").unwrap_or_default();
+    let assist = surface_default(cfg, "assist").unwrap_or_default();
+    first_set(&[requested, &imp, &assist])
 }
 
 fn stream_plan(cfg: &Config, uri: &Uri, headers: &HeaderMap, body: &[u8]) -> Option<Job> {

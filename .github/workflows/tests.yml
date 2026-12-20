@@ -22,5 +22,8 @@ jobs:
       - name: Rust tests
         working-directory: rust
         run: cargo test --locked
+      - name: Rust tests, RAR reading (the feature the image is built with)
+        working-directory: rust
+        run: cargo test --locked -p nd-gateway --features rar --lib archive_import::rar_read && cargo test --locked -p nd-gateway --features rar --test archive_import_rar --test archive_import
       - name: Browser-side logic (Node tests)
         run: node --test rust/nd-gateway/tests/*.js

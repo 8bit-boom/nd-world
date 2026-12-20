@@ -37,7 +37,12 @@ function png(w, h, rgb) {
   return Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), chunk('IHDR', ihdr), chunk('IDAT', zlib.deflateSync(raw)), chunk('IEND', Buffer.alloc(0))]);
 }
 
+// A Universal VTT map with a real 320 x 320 picture (10 x 10 squares).
+const UVTT = Buffer.from(JSON.stringify({ format: 0.3, resolution: { map_origin: { x: 0, y: 0 }, map_size: { x: 10, y: 10 }, pixels_per_grid: 32 }, line_of_sight: [[{ x: 1, y: 1 }, { x: 5, y: 1 }]], portals: [], lights: [], environment: { baked_lighting: true, ambient_light: 'ffffffff' }, image: png(320, 320, [30, 60, 120]).toString('base64') }));
+
 const ZIP = zipStore({
+  'maps/Арена.dd2vtt': UVTT,
+  'clips/Мира.mp4': Buffer.concat([Buffer.from([0, 0, 0, 0x18]), Buffer.from('ftypmp42'), Buffer.alloc(64)]),
   'Cast/Мира.md': '---\ntype: npc\naliases: [Кэп]\ntags: [crew]\nlocation: "[[Pier 9]]"\n---\nКапитан «Чайки». Friend of [[Bob]].\n',
   'Places/Pier 9.md': '---\ntype: location\n---\nWhere the ferry ends. [[Мира]] docks here.\n',
   'Bestiary/wolves.csv': 'Название;Тип;Описание;HP\nВолк;существо;Серый хищник;37\nМедведь;;Большой;60\n',
@@ -77,9 +82,31 @@ for (const look of W.LOOKS) {
     await page.waitForSelector('#nd-ai-dialog[open] #nd-ai-file');
     await page.setInputFiles('#nd-ai-file', { name: 'harbor-vault.zip', mimeType: 'application/zip', buffer: ZIP });
     await page.waitForSelector('#nd-ai-tree');
+    // notes are read by the AI by default now (the AI is set up in this world); tables stay exact
+    let sum0 = await page.locator('#nd-ai-summary').innerText();
+    assert.match(sum0, /2 files for the AI/, sum0);
+    assert.match(sum0, /1 note or table as entities \(no AI\)/, sum0);
+    assert.match(await page.locator('.nd-ai-sel[aria-label*="Мира.md"]').innerText(), /Read with the AI \(default\)/);
+    assert.match((await page.locator('#nd-ai-opts-label').innerText()).trim(), /^Options for the AI$/, 'a file goes to the AI');
+    // the model picker lists the models and defaults to the server's choice
+    await page.click('.nd-ai-opts > summary');
+    assert.match(await page.locator('#nd-ai-model option').first().innerText(), /^Use the (system|Assist|Import) default/);
+    assert.ok(await page.locator('#nd-ai-model option').count() >= 1);
+    await W.shot(page, 'pass2-' + look.name + '-0-options-model');
+    // "Set all files to…": the notes go without the AI; pictures cannot use that method and are counted
+    assert.equal(await page.locator('#nd-ai-bgroup option[value="audio"]').count(), 0, 'only the kinds that are in the archive are offered');
+    await page.selectOption('#nd-ai-bgroup', 'all');
+    await page.selectOption('#nd-ai-bmethod', 'structured');
+    await page.click('#nd-ai-bapply');
+    assert.match(await page.locator('#nd-ai-bmsg').innerText(), /^Changed 3, \d+ could not use it$/);
+    await W.shot(page, 'pass2-' + look.name + '-0-bulk');
+    await clean(page, look.name + ' bulk');
     const sum = await page.locator('#nd-ai-summary').innerText();
+    assert.match((await page.locator('#nd-ai-opts-label').innerText()).trim(), /^Import options$/, 'no file goes to the AI now');
     assert.match(sum, /3 notes and tables as entities \(no AI\)/, sum);
-    assert.match(sum, /2 pictures and clips to attach where they match/, sum);
+    assert.match(sum, /3 pictures and clips to attach where they match/, sum);
+    assert.match(sum, /1 map to import \(GM-only\)/, sum);
+    assert.equal((await page.locator('#nd-ai-opts-label').innerText()).trim(), 'Import options', 'no file goes to the AI, so the options are not "for the AI"');
     const choices = await page.locator('.nd-ai-sel[aria-label*="wolves.csv"]').innerText();
     assert.match(choices, /Make entities \(no AI\)/);
     assert.match(await page.locator('.nd-ai-sel[aria-label*="stray.png"]').innerText(), /Attach to the entity it matches/);
@@ -110,8 +137,23 @@ for (const look of W.LOOKS) {
     assert.match(rep, /art\/stray\.png — skipped/);
     assert.match(rep, /old\/sheet\.doc — skipped: .*save it as \.docx/);
     assert.match(rep, /Cast\/Мира\.md — imported/);
+    assert.match(rep, /maps\/Арена\.dd2vtt — imported.*map Арена \(GM-only\)/);
+    assert.match(rep, /1 map imported \(GM-only\)/);
+    assert.match(rep, /clips\/Мира\.mp4 — attached/);
+    assert.equal(row("SELECT COUNT(*) AS n FROM schematics WHERE image_url LIKE '/uploads/schematics/%'").n, 1, 'the map became a schematic');
+    assert.equal(row("SELECT COUNT(*) AS n FROM video_clips WHERE entity_id IS NOT NULL AND visible_to_players=0").n, 1, 'the clip is attached hidden');
+    // the Created list keeps its bullets inside the screen
+    const bullets = await page.locator('ul.nd-di-res').first().evaluate((u) => { const cs = getComputedStyle(u), r = u.getBoundingClientRect(); return { type: cs.listStyleType, pad: parseFloat(cs.paddingLeft), left: r.left, width: innerWidth }; });
+    assert.equal(bullets.type, 'disc'); assert.ok(bullets.pad >= 16 && bullets.left + bullets.pad > 8 && bullets.left < bullets.width, 'bullets: ' + JSON.stringify(bullets));
     await W.shot(page, 'pass2-' + look.name + '-3-report');
     await clean(page, look.name + ' report');
+
+    // undo the map file: the map goes, the entries stay
+    page.once('dialog', (d) => d.accept());
+    await page.locator('.nd-di-fundo[aria-label$="maps/Арена.dd2vtt"]').click();
+    await page.waitForFunction(() => /maps\/Арена\.dd2vtt — undone/.test(document.getElementById('nd-di-report') ? document.getElementById('nd-di-report').innerText : ''));
+    assert.equal(row("SELECT COUNT(*) AS n FROM schematics WHERE image_url LIKE '/uploads/schematics/%'").n, 0, 'the map is taken back');
+    assert.equal(row("SELECT COUNT(*) AS n FROM entities WHERE name='Pier 9'").n, 1);
 
     // undo one file: the other entries stay
     page.once('dialog', (d) => d.accept());

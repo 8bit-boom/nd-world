@@ -162,3 +162,38 @@ escapes raw HTML); HTML input is reduced to text before it ever reaches the mode
 * Entities are created without a field template (no custom fields are filled), and no pictures are attached.
 * The model proposes at most what fits its answer budget per part; very dense parts are cut in two and asked again, but a model that ignores the format
   entirely fails that part (it is listed, and Continue asks it again).
+
+## Import from an archive (`archive_import/`, docs/IMPORT_PLAN.md)
+
+A `.zip`, `.7z` or **`.rar`** (the image is built with the `rar` cargo feature: the owner decided yes; a plain `cargo build` has no RAR, and then the dialog
+does not list `.rar` and a RAR upload is refused with "repack it as .zip or .7z") is listed first; the GM chooses per file or folder. What it can carry:
+
+| File | Becomes |
+|---|---|
+| prose (`.md`, `.txt`, `.docx`, `.pdf`…) | read by the AI into entries (the review below) |
+| notes with frontmatter, `.csv` / `.tsv` / `.json` tables, nd-world exports | entries without the AI |
+| pictures (png, jpg, gif, webp, avif) | the portrait (only when the entity has none and the match is explicit or by name), else a hidden picture on its Media tab |
+| audio (mp3, ogg, wav, m4a, flac, opus, aac) and **video** (mp4, webm, mov, mkv) | a clip attached to the entity it matches, **hidden from players**; a video is copied as it is (no conversion, no poster), at most 1 GiB each, at most 300 video clips in a world |
+| **maps** (`.dd2vtt`, `.uvtt`) | a new **schematic** (GM-only until shown to players), through the same core as `POST /maps/schematic/import-uvtt` (`edits/props.rs`: `import_uvtt_file`); at most 50 per import, 50 MB each |
+
+Matched media follow the entry they belong to. A map belongs to no entry, so it is unpacked and imported whenever its choice is "Import as a map" (the
+default). Maps are written by the same Import click as the entries, so an archive of maps only (no note, table or document to read) has nothing to apply: put a
+note in it or add the maps through Maps › Import. The batch report has one line per file ("map X (GM-only)" for a map) and **Undo this file** takes a map back
+(its picture too) unless it was edited since; "Undo this import" takes back the maps with the entries.
+
+## Which model an import uses, and how the method is chosen
+
+* **Default Models › Import** (AI Chat › Models; stored like the other surfaces in `ai_models.json` beside the database, `POST /api/ai/defaults` with surface `import`).
+  Order: the model chosen in the dialog → the Import default → the **Assist** default → the system default (`ai::import_model_choice`; the job asks
+  `resolve_model` with the result, so an id the Studio does not list falls back to its closest match, as everywhere else).
+* Both dialogs (document import and Import from an archive) have an **AI model** select: "Use the Import default (<name>)" (it says where the default comes from) and
+  the models of the Models tab (`GET /api/ai/models`). The choice travels as `options.model`; the server refuses a name over 300 characters or with control
+  characters (400, "That model name is not valid"). The job records the model it really used (`options.model_used`): the review lists it ("Read with the model …")
+  and the archive report line ends with "model: …". The estimate does not depend on the model, only on the context window.
+* **The AI is the default method wherever it can read the file**: a note with frontmatter (`structured` + `md`) is read by the AI when one is set up (without one it is read without
+  the AI, as before). Tables (`.csv`, `.tsv`, `.json`) and nd-world exports stay *without* the AI: the text reader has no table or JSON reader, and their columns and
+  ids are exact data an AI would only blur. The estimate, the summary and the Start button count the notes as AI files.
+* **Set all files to…** (archive dialog, above the tree): a kind (all files, documents, notes, tables, pictures, audio, video, maps; only kinds that are in the archive)
+  and a method (read with the AI, make entities without the AI, attach to the entity it matches, import as a map, skip, back to the defaults). It changes every file of
+  that kind whose list of methods allows it and says "Changed 14, 3 could not use it"; the others keep what they had. The per-folder "Set all in this folder…" stays.
+  The document-import dialog has no per-file methods (every file goes to the AI), so it has nothing to set in bulk.

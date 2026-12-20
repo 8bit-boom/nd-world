@@ -420,7 +420,7 @@ file is deleted at once. `GET /options` returns `formats: [".zip", ".7z"]` (+ `"
 **Risks/Rollback:** none. **Depends on:** IM-01.
 
 ### IM-06 RAR extraction with the pure-Rust `rars` crate (M)
-Status: DONE aaa00f0 (rars =0.13.5, feature rar, off by default)
+Status: DONE aaa00f0 (rars =0.13.5, feature `rar`); the image is built with `--features rar` (owner: yes), see the Dockerfile and docs/FORK_STATUS.md
 
 **Problem/evidence:** 1.4 (RAR rows).
 
@@ -620,7 +620,7 @@ so IM-14 attaches it; relations from the bundle → `links`. The batch `manifest
 **Risks/Rollback:** large data URIs — the 25 MiB per-JSON limit applies. **Depends on:** IM-10.
 
 ### IM-14 Pictures and clips: match and attach (M)
-Status: DONE 92cc2dc (maps skipped: import_uvtt is tied to the request context; see commit)
+Status: DONE 92cc2dc (pictures, audio). FOLLOW-UP DONE (owner: yes to maps and video): `import_uvtt` is split into `uvtt_prepare` / `uvtt_insert_schematic` / `import_uvtt_file` (`edits/props.rs`, shared by the route and the archive importer); maps are attached as GM-only schematics (`media::attach_maps`, undo per file with `media::undo_maps`); video clips (`entity_media::attach_video`, 1 GiB, 300 per world) are attached hidden like audio.
 
 **Problem/evidence:** the bulk image import matches by file name in the page only (`import.html:142-147`); `em_ingest` (`edits/entity_media.rs:347`)
 is tied to `Ctx`; pictures are capped at 100 per entity (`entity_media.rs:7`).
@@ -1100,7 +1100,7 @@ import for vaults and bundles).
 
 | Id | Question | Options | Recommendation |
 |---|---|---|---|
-| OD-01 | **DECIDED (a) `rars`** — RAR support | (a) `rars` pure-Rust read-only behind a cargo feature; (b) detect and refuse "repack as zip/7z"; (c) `unrar` (C++ UnRAR via `cc`) | **(a) `rars`**: pure Rust, Apache-2.0, no Dockerfile change, +~2.4 MB unoptimised, tests can build RAR4/RAR5 fixtures. Risk: a 7-month-old crate ("could use more testing at volume"), so keep it behind strict limits and the `rar` feature. If unsure: **(b)** (IM-05 already does it). Not (c): needs a C++ toolchain in the static musl build stage and carries the non-OSI UnRAR licence. IM-06 waits for this. |
+| OD-01 | **DECIDED (a) `rars`, enabled in the Docker image** — RAR support | (a) `rars` pure-Rust read-only behind a cargo feature; (b) detect and refuse "repack as zip/7z"; (c) `unrar` (C++ UnRAR via `cc`) | **(a) `rars`**: pure Rust, Apache-2.0, no Dockerfile change, +~2.4 MB unoptimised, tests can build RAR4/RAR5 fixtures. Risk: a 7-month-old crate ("could use more testing at volume"), so keep it behind strict limits and the `rar` feature. If unsure: **(b)** (IM-05 already does it). Not (c): needs a C++ toolchain in the static musl build stage and carries the non-OSI UnRAR licence. IM-06 waits for this. |
 | OD-02 | Password-protected archives | refuse / password field | **Refuse in v1.** A later password field is cheap for 7z AES (`aes256` feature) and zip AES (`aes-crypto`), but passwords must never be stored; decide later. |
 | OD-03 | Size limits | 2.2 defaults | **512 MiB upload, 2 GiB unpacked, 5,000 files, per-class per-file caps**; raise via `ND_ARCHIVE_MAX_MB` if audio-heavy archives are common. |
 | OD-04 | Pictures become portraits automatically? | always / only when empty and exact / never | **Only when the entity has no picture and the match is explicit or by exact name/alias; otherwise a hidden Media picture.** |
@@ -1127,3 +1127,10 @@ Each pass starts with the fetch/merge of rule 1 and ends with rule 17.
 * **Pass 4 — AI importer quality, book, export jobs, polish, docs (11 items):** IM-18, IM-19, IM-20, IM-21, IM-22, EX-07, EX-08, IM-24, IM-25, IM-26, IM-27.
 
 Item count: 36 (27 IM, 9 EX), of which IM-06 is blocked on OD-01.
+
+## Owner request E (model choice, AI as default, bulk method) - DONE
+
+E1 Default Models has an **Import** row (order: dialog choice → Import → Assist → system). E2 both import dialogs have an AI model select, validated on the server, the
+used model shown in the review and the batch report. E3 notes with frontmatter default to the AI when it is set up (tables and nd-world exports stay exact, see
+docs/DOCUMENT_IMPORT.md). E4 "Set all files to…" with a count of what changed and what could not use the method. Tests: `tests/import_model.rs`, node tests in
+`archive_import_core.js` / `doc_import_core.js`, the browser tests (archive, pass 2, document import).

@@ -88,20 +88,12 @@ pub(super) fn import_uvtt(c: &mut Ctx, _: &[i64]) -> Option<Response<Body>> {
         }
     }
     let raw = { let up = c.upload.as_ref()?; up.read_part(&up.files[0], 80 * 1024 * 1024 + 1)? };
-    let parsed = match crate::uvtt::parse_uvtt(&raw) {
+    let prep = match uvtt_prepare(&raw) {
         Ok(Some(p)) => p,
         Ok(None) => return None,
         Err(msg) => return Some(bad400(&msg)),
     };
-    let had_alpha = parsed.image.color().has_alpha();
-    let webp = crate::uvtt::encode_webp(&parsed.image, had_alpha)?;
-    let mut dims = Map::new();
-    dims.insert("canvas_width".into(), json!(parsed.width));
-    dims.insert("canvas_height".into(), json!(parsed.height));
-    let (walls, wwarn) = clean_walls(&parsed.walls, &dims)?;
-    let (lights, lwarn) = clean_lights(&parsed.lights, &dims)?;
-    let walls_json = nd_render::py_dumps(&Value::Array(walls.clone()));
-    let lights_json = nd_render::py_dumps(&Value::Array(lights));
+    let UvttPrepared { parsed, webp, walls, wwarn, lwarn, walls_json, lights_json } = prep;
     if linked {
         let resolution: Value = match serde_json::from_slice::<Value>(&raw).ok().and_then(|v| v.get("resolution").cloned()) {
             Some(r) => r,
@@ -261,38 +253,7 @@ pub(super) fn import_uvtt(c: &mut Ctx, _: &[i64]) -> Option<Response<Body>> {
             Some(Value::Object(token))
         })
         .collect();
-    // title: the name, else the file's stem with _ and - as spaces; white space folded, 120 characters at most
-    let base_title = if !name_field.is_empty() { name_field } else { let (stem, _) = py_path_parts(&filename)?; stem.replace('_', " ").replace('-', " ") };
-    let title: String = nd_render::text::py_split_join(&base_title).chars().take(120).collect();
-    let title = if title.is_empty() { "Imported map".to_string() } else { title };
-    let slug = py_slug(&title, usize::MAX)?;
-    let slug = if slug.is_empty() { "imported-map".to_string() } else { slug };
-    let mut unique = slug.clone();
-    let mut i = 2;
-    loop {
-        let taken: bool = c.db.query_row("SELECT 1 FROM schematics WHERE slug = ?1", [&unique], |r| r.get::<_, i64>(0)).map(|_| true).unwrap_or(false);
-        if !taken {
-            break;
-        }
-        unique = format!("{slug}-{i}");
-        i += 1;
-    }
-    let dir = uploads_root(c)?.join("schematics");
-    std::fs::create_dir_all(&dir).ok()?;
-    let dest = dir.join(format!("{unique}.webp"));
-    c.created.push(dest.clone());
-    std::fs::write(&dest, &webp).ok()?;
-    let mut fog_in = Map::new();
-    fog_in.insert("darkness".into(), json!(parsed.darkness));
-    let fog = clean_fog(&fog_in)?;
-    let grid = json!({"cell_size": parsed.cell, "offset_x": 0, "offset_y": 0, "unit_per_cell": 5, "unit_label": "ft"});
-    let schematic_id = orm::insert(&c.db, "schematics", &[
-        ("world_id", Sql::Integer(wid)), ("name", s(&title)), ("slug", s(&unique)), ("is_html", Sql::Integer(0)),
-        ("canvas_width", Sql::Integer(parsed.width)), ("canvas_height", Sql::Integer(parsed.height)), ("canvas_bg", s("dark")), ("elements_json", s(&nd_render::py_dumps(&Value::Array(rich_elements.clone())))),
-        ("image_url", s(&format!("/uploads/schematics/{unique}.webp"))), ("grid_type", s("square")), ("grid_config_json", s(&nd_render::py_dumps(&grid))),
-        ("walls_json", s(&walls_json)), ("lights_json", s(&lights_json)),
-        ("fog_json", s(&nd_render::py_dumps(&Value::Object(fog)))),
-    ])?;
+    let (schematic_id, unique) = uvtt_insert_schematic(&c.db, &uploads_root(c)?, wid, &parsed, &webp, &walls_json, &lights_json, &name_field, &filename, &rich_elements, &mut c.created)?;
     if linked {
         c.db.execute("INSERT INTO cartographer_playable(project_id, floor_id, world_id, schematic_id, image_url, walls_json, lights_json, source_rev) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
             rusqlite::params![project, floor, wid, schematic_id, format!("/uploads/schematics/{unique}.webp"), walls_json, lights_json, source_rev.unwrap_or(0)]).ok()?;
@@ -310,6 +271,100 @@ pub(super) fn import_uvtt(c: &mut Ctx, _: &[i64]) -> Option<Response<Body>> {
         result["image_url"] = json!(format!("/uploads/schematics/{unique}.webp"));
     }
     json_response(&result)
+}
+
+/// A Universal VTT file read and cleaned, ready to become a schematic (shared by the `import-uvtt` route and the archive importer).
+pub(crate) struct UvttPrepared {
+    pub(crate) parsed: crate::uvtt::Parsed,
+    pub(crate) webp: Vec<u8>,
+    pub(crate) walls: Vec<Value>,
+    pub(crate) wwarn: Vec<String>,
+    pub(crate) lwarn: Vec<String>,
+    pub(crate) walls_json: String,
+    pub(crate) lights_json: String,
+}
+
+/// Parse the file and clean its walls and lights. `Err` is a message for the GM; `Ok(None)` is what the route leaves to Python.
+pub(crate) fn uvtt_prepare(raw: &[u8]) -> Result<Option<UvttPrepared>, String> {
+    let Some(parsed) = crate::uvtt::parse_uvtt(raw)? else { return Ok(None) };
+    let had_alpha = parsed.image.color().has_alpha();
+    let Some(webp) = crate::uvtt::encode_webp(&parsed.image, had_alpha) else { return Err("The picture in that file could not be converted".into()) };
+    let mut dims = Map::new();
+    dims.insert("canvas_width".into(), json!(parsed.width));
+    dims.insert("canvas_height".into(), json!(parsed.height));
+    let Some((walls, wwarn)) = clean_walls(&parsed.walls, &dims) else { return Err("The walls in that file could not be read".into()) };
+    let Some((lights, lwarn)) = clean_lights(&parsed.lights, &dims) else { return Err("The lights in that file could not be read".into()) };
+    let walls_json = nd_render::py_dumps(&Value::Array(walls.clone()));
+    let lights_json = nd_render::py_dumps(&Value::Array(lights));
+    Ok(Some(UvttPrepared { parsed, webp, walls, wwarn, lwarn, walls_json, lights_json }))
+}
+
+/// Write the picture and add the `schematics` row (a new schematic is the GM's until they show it to players). Returns (id, slug). Every file written is
+/// pushed to `created` so a failed request can remove it.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn uvtt_insert_schematic(db: &Connection, uploads: &std::path::Path, wid: i64, parsed: &crate::uvtt::Parsed, webp: &[u8], walls_json: &str, lights_json: &str,
+    name_field: &str, filename: &str, rich_elements: &[Value], created: &mut Vec<std::path::PathBuf>) -> Option<(i64, String)> {
+    // title: the name, else the file's stem with _ and - as spaces; white space folded, 120 characters at most
+    let base_title = if !name_field.is_empty() { name_field.to_string() } else { let (stem, _) = py_path_parts(filename)?; stem.replace('_', " ").replace('-', " ") };
+    let title: String = nd_render::text::py_split_join(&base_title).chars().take(120).collect();
+    let title = if title.is_empty() { "Imported map".to_string() } else { title };
+    let slug = py_slug(&title, usize::MAX)?;
+    let slug = if slug.is_empty() { "imported-map".to_string() } else { slug };
+    let mut unique = slug.clone();
+    let mut i = 2;
+    loop {
+        let taken: bool = db.query_row("SELECT 1 FROM schematics WHERE slug = ?1", [&unique], |r| r.get::<_, i64>(0)).map(|_| true).unwrap_or(false);
+        if !taken {
+            break;
+        }
+        unique = format!("{slug}-{i}");
+        i += 1;
+    }
+    let dir = uploads.join("schematics");
+    std::fs::create_dir_all(&dir).ok()?;
+    let dest = dir.join(format!("{unique}.webp"));
+    created.push(dest.clone());
+    std::fs::write(&dest, webp).ok()?;
+    let mut fog_in = Map::new();
+    fog_in.insert("darkness".into(), json!(parsed.darkness));
+    let fog = clean_fog(&fog_in)?;
+    let grid = json!({"cell_size": parsed.cell, "offset_x": 0, "offset_y": 0, "unit_per_cell": 5, "unit_label": "ft"});
+    let schematic_id = orm::insert(db, "schematics", &[
+        ("world_id", Sql::Integer(wid)), ("name", s(&title)), ("slug", s(&unique)), ("is_html", Sql::Integer(0)),
+        ("canvas_width", Sql::Integer(parsed.width)), ("canvas_height", Sql::Integer(parsed.height)), ("canvas_bg", s("dark")), ("elements_json", s(&nd_render::py_dumps(&Value::Array(rich_elements.to_vec())))),
+        ("image_url", s(&format!("/uploads/schematics/{unique}.webp"))), ("grid_type", s("square")), ("grid_config_json", s(&nd_render::py_dumps(&grid))),
+        ("walls_json", s(walls_json)), ("lights_json", s(lights_json)),
+        ("fog_json", s(&nd_render::py_dumps(&Value::Object(fog)))),
+    ])?;
+    Some((schematic_id, unique))
+}
+
+/// What the archive importer needs of a map it made.
+pub(crate) struct ImportedMap {
+    pub(crate) id: i64,
+    pub(crate) slug: String,
+    /// the picture written under uploads/ (for Undo)
+    pub(crate) files: Vec<std::path::PathBuf>,
+    pub(crate) warnings: Vec<String>,
+}
+
+/// A Universal VTT file as a new schematic, without a request: the core of the `import-uvtt` route (no Map Maker link, no tokens). `uploads` is the
+/// uploads folder. Err is a plain reason for the batch report.
+pub(crate) fn import_uvtt_file(db: &Connection, uploads: &std::path::Path, wid: i64, raw: &[u8], name: &str, filename: &str) -> Result<ImportedMap, String> {
+    let prep = uvtt_prepare(raw)?.ok_or_else(|| "That file could not be read as a Universal VTT map".to_string())?;
+    let UvttPrepared { parsed, webp, walls: _, wwarn, lwarn, walls_json, lights_json } = prep;
+    let mut created: Vec<std::path::PathBuf> = Vec::new();
+    let Some((id, slug)) = uvtt_insert_schematic(db, uploads, wid, &parsed, &webp, &walls_json, &lights_json, name, filename, &[], &mut created) else {
+        for f in &created {
+            let _ = std::fs::remove_file(f);
+        }
+        return Err("The map could not be saved".into());
+    };
+    orm::touch(db, wid);
+    let mut warnings = parsed.warnings.clone();
+    warnings.extend(wwarn);
+    warnings.extend(lwarn);
+    Ok(ImportedMap { id, slug, files: created, warnings })
 }
 
 /// `POST /api/maps/props/upload` (app/routers/map_props.py `props_upload`): several pictures at once, each processed on its own - the answer lists what

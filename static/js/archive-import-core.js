@@ -9,9 +9,11 @@
   function allowedChoices(cls, format) {
     if (cls === "prose") { return ["skip", "ai"]; }
     if (cls === "structured" && format === "md") { return ["skip", "structured", "ai"]; }
-    if (cls === "structured" && STRUCTURED_FORMATS.indexOf(format) >= 0) { return ["skip", "structured"]; }
+    if ((cls === "structured" || cls === "ndexport") && STRUCTURED_FORMATS.indexOf(format) >= 0) { return ["skip", "structured"]; }
     if (cls === "image" && PICTURE_FORMATS.indexOf(format) >= 0) { return ["skip", "picture"]; }
     if (cls === "audio" && CLIP_FORMATS.indexOf(format) >= 0) { return ["skip", "clip"]; }
+    if (cls === "video" && VIDEO_FORMATS.indexOf(format) >= 0) { return ["skip", "clip"]; }
+    if (cls === "map" && MAP_FORMATS.indexOf(format) >= 0) { return ["skip", "map"]; }
     if (cls === "archive") { return ["skip", "open"]; }
     return ["skip"];
   }
@@ -21,20 +23,26 @@
   // The pictures a Media tab keeps and the clips it plays.
   var PICTURE_FORMATS = ["png", "jpg", "jpeg", "gif", "webp", "avif"];
   var CLIP_FORMATS = ["mp3", "ogg", "oga", "wav", "m4a", "flac", "opus", "aac"];
+  var VIDEO_FORMATS = ["mp4", "webm", "mov", "mkv"];
+  // Battle maps (Universal VTT) become schematics of their own.
+  var MAP_FORMATS = ["dd2vtt", "uvtt"];
 
   function allowedOf(item) { return Array.isArray(item.allowed) ? item.allowed : allowedChoices(item.class, item.format); }
 
   // The choice that applies to a file: what was chosen, else the default of its class (documents go to the AI when it is set up).
   function effectiveOf(item, aiReady) {
     if (item.choice && allowedOf(item).indexOf(item.choice) >= 0) { return item.choice; }
-    if (item.class === "structured" && STRUCTURED_FORMATS.indexOf(item.format) >= 0) { return "structured"; }
+    // a note the AI can read is read by the AI when it is set up (tables and nd-world exports have exact fields, so they stay without it)
+    if (item.class === "structured" && item.format === "md" && aiReady && allowedOf(item).indexOf("ai") >= 0) { return "ai"; }
+    if ((item.class === "structured" || item.class === "ndexport") && STRUCTURED_FORMATS.indexOf(item.format) >= 0) { return "structured"; }
     var allowed = allowedOf(item);
     if (item.class === "image" && allowed.indexOf("picture") >= 0) { return "picture"; }
-    if (item.class === "audio" && allowed.indexOf("clip") >= 0) { return "clip"; }
+    if ((item.class === "audio" || item.class === "video") && allowed.indexOf("clip") >= 0) { return "clip"; }
+    if (item.class === "map" && allowed.indexOf("map") >= 0) { return "map"; }
     return item.class === "prose" && aiReady ? "ai" : "skip";
   }
 
-  var CHOICE_LABEL = { skip: "Skip", structured: "Make entities (no AI)", picture: "Attach to the entity it matches", clip: "Attach to the entity it matches", ai: "Read with the AI", open: "Open it and list what is inside" };
+  var CHOICE_LABEL = { skip: "Skip", structured: "Make entities (no AI)", picture: "Attach to the entity it matches", clip: "Attach to the entity it matches", map: "Import as a map (GM-only)", ai: "Read with the AI", open: "Open it and list what is inside" };
   function choiceLabel(c) { return CHOICE_LABEL[c] || c; }
 
   var ICON = { prose: "📄", structured: "🗒", ndexport: "📦", image: "🖼", audio: "🎵", video: "🎬", map: "🗺", archive: "🗜", ignored: "🧹", unsupported: "🚫" };
@@ -103,6 +111,35 @@
     return { changed: changed, skipped: skipped };
   }
 
+  // The groups the top-level "Set all files to…" can aim at, and what each holds.
+  var BULK_GROUPS = [["all", "All files"], ["documents", "Documents"], ["notes", "Notes"], ["tables", "Tables"], ["pictures", "Pictures"], ["audio", "Audio"], ["video", "Video"], ["maps", "Maps"]];
+  function inGroup(it, group) {
+    switch (group) {
+      case "all": return true;
+      case "documents": return it.class === "prose";
+      case "notes": return it.class === "structured" && it.format === "md";
+      case "tables": return it.class === "structured" && it.format !== "md";
+      case "pictures": return it.class === "image";
+      case "audio": return it.class === "audio";
+      case "video": return it.class === "video";
+      case "maps": return it.class === "map";
+      default: return false;
+    }
+  }
+  // Give every file of a group a method where its list allows it ("attach" means the picture / clip method of the file; "default" clears the choice).
+  // Returns { changed: n, couldNot: n, items: [changed files] }; files that cannot use the method are left as they are.
+  function applyBulkChoice(items, group, method) {
+    var out = { changed: 0, couldNot: 0, items: [] };
+    (items || []).forEach(function (it) {
+      if (!inGroup(it, group)) { return; }
+      var allowed = allowedOf(it);
+      var choice = method === "default" ? "" : method === "attach" ? (allowed.indexOf("picture") >= 0 ? "picture" : allowed.indexOf("clip") >= 0 ? "clip" : "") : method;
+      if (method === "default" || (choice && allowed.indexOf(choice) >= 0)) { it.choice = choice; out.changed += 1; out.items.push(it); } else { out.couldNot += 1; }
+    });
+    return out;
+  }
+  function bulkText(r) { return "Changed " + r.changed + (r.couldNot ? ", " + r.couldNot + " could not use it" : ""); }
+
   // What the choices add up to: files by effective choice and by class, and the bytes of what is chosen.
   function countsOf(items, aiReady) {
     var out = { files: 0, byChoice: { skip: 0, ai: 0, open: 0 }, byClass: {}, bytesChosen: 0 };
@@ -140,9 +177,10 @@
     if (c.byChoice.structured) { parts.push(plural(c.byChoice.structured, "note or table", "notes and tables") + " as entities (no AI)"); }
     var media = (c.byChoice.picture || 0) + (c.byChoice.clip || 0);
     if (media) { parts.push(plural(media, "picture or clip", "pictures and clips") + " to attach where they match (the rest stay in the archive)"); }
+    if (c.byChoice.map) { parts.push(plural(c.byChoice.map, "map", "maps") + " to import (GM-only)"); }
     if (c.byChoice.open) { parts.push(plural(c.byChoice.open, "inner archive", "inner archives") + " to open"); }
     var later = [];
-    [["ndexport", "nd-world export", "nd-world exports"], ["video", "video", "videos"], ["map", "map", "maps"]].forEach(function (p) {
+    [["ndexport", "nd-world export", "nd-world exports"]].forEach(function (p) {
       if (c.byClass[p[0]]) { later.push(plural(c.byClass[p[0]], p[1], p[2])); }
     });
     var skipped = c.byChoice.skip || 0;
@@ -151,6 +189,9 @@
     if (skipped) { s += (parts.length || later.length ? " · " : "") + skipped + " skipped"; }
     return s;
   }
+
+  // The heading of the options box: "for the AI" only while some file is going to the AI.
+  function optionsLabel(counts) { return counts && counts.byChoice && counts.byChoice.ai > 0 ? "Options for the AI" : "Import options"; }
 
   // The status line of a batch.
   function statusText(b) {
@@ -177,10 +218,11 @@
       mode: f.mode === "create" ? "create" : "update",
       think: ["low", "medium", "high"].indexOf(f.think) >= 0 ? f.think : "",
       keep_visibility: f.keep_visibility === true,
+      model: s("model", 300),
     };
   }
 
-  var api = { esc: esc, escAttr: escAttr, allowedChoices: allowedChoices, allowedOf: allowedOf, effectiveOf: effectiveOf, choiceLabel: choiceLabel, classIcon: classIcon, formatSize: formatSize, formatEta: formatEta, buildTree: buildTree, filesOf: filesOf, applyFolderChoice: applyFolderChoice, countsOf: countsOf, choicesPayload: choicesPayload, summaryText: summaryText, statusText: statusText, pollDelay: pollDelay, startOptions: startOptions };
+  var api = { esc: esc, escAttr: escAttr, allowedChoices: allowedChoices, allowedOf: allowedOf, effectiveOf: effectiveOf, choiceLabel: choiceLabel, classIcon: classIcon, formatSize: formatSize, formatEta: formatEta, buildTree: buildTree, filesOf: filesOf, applyFolderChoice: applyFolderChoice, BULK_GROUPS: BULK_GROUPS, inGroup: inGroup, applyBulkChoice: applyBulkChoice, bulkText: bulkText, countsOf: countsOf, choicesPayload: choicesPayload, summaryText: summaryText, optionsLabel: optionsLabel, statusText: statusText, pollDelay: pollDelay, startOptions: startOptions };
   if (typeof module !== "undefined" && module.exports) { module.exports = api; }
   root.ndArchiveImportCore = api;
 })(typeof window !== "undefined" ? window : globalThis);

@@ -126,3 +126,75 @@ test('the start options are capped and cleaned', () => {
   assert.equal(core.startOptions({ keep_visibility: true }).keep_visibility, true);
   assert.equal(core.startOptions({ keep_visibility: 'yes' }).keep_visibility, false);
 });
+
+test('video and map files have choices, defaults and a summary line', () => {
+  assert.deepEqual(core.allowedChoices('video', 'mp4'), ['skip', 'clip']);
+  assert.deepEqual(core.allowedChoices('video', 'avi'), ['skip']);
+  assert.deepEqual(core.allowedChoices('map', 'dd2vtt'), ['skip', 'map']);
+  assert.equal(core.effectiveOf({ class: 'video', format: 'mkv' }, false), 'clip');
+  assert.equal(core.effectiveOf({ class: 'map', format: 'uvtt' }, false), 'map');
+  assert.equal(core.effectiveOf({ class: 'map', format: 'uvtt', choice: 'skip' }, false), 'skip');
+  assert.match(core.choiceLabel('map'), /map/i);
+  const its = [{ idx: 0, class: 'map', format: 'dd2vtt', size: 5 }, { idx: 1, class: 'map', format: 'uvtt', size: 5 }, { idx: 2, class: 'video', format: 'mp4', size: 5 }];
+  const text = core.summaryText(core.countsOf(its, false), null);
+  assert.match(text, /2 maps to import \(GM-only\)/);
+  assert.match(text, /1 picture or clip/);
+  assert.doesNotMatch(text, /not read in this version/);
+});
+
+test('the options box says "for the AI" only while a file goes to the AI', () => {
+  const doc = { idx: 0, class: 'prose', format: 'txt', size: 5 };
+  assert.equal(core.optionsLabel(core.countsOf([doc], true)), 'Options for the AI');
+  assert.equal(core.optionsLabel(core.countsOf([doc], false)), 'Import options');
+  assert.equal(core.optionsLabel(core.countsOf([{ idx: 1, class: 'structured', format: 'csv', size: 5 }], true)), 'Import options');
+});
+
+test('a note the AI can read goes to the AI by default; tables and exports stay exact', () => {
+  const note = { idx: 0, class: 'structured', format: 'md', size: 5 };
+  assert.equal(core.effectiveOf(note, true), 'ai');
+  assert.equal(core.effectiveOf(note, false), 'structured', 'without a model the note is read without one');
+  assert.equal(core.effectiveOf({ idx: 1, class: 'structured', format: 'csv', size: 5 }, true), 'structured');
+  assert.equal(core.effectiveOf({ idx: 2, class: 'ndexport', format: 'json', size: 5 }, true), 'structured');
+  assert.equal(core.effectiveOf({ ...note, choice: 'structured' }, true), 'structured', 'a choice of the GM wins');
+  const c = core.countsOf([note, { idx: 3, class: 'prose', format: 'txt', size: 5 }], true);
+  assert.equal(c.byChoice.ai, 2, 'the estimate and the Start button count the note as an AI file');
+});
+
+test('"Set all files to…" changes what can use the method and counts what cannot', () => {
+  const mk = () => [
+    { idx: 0, class: 'structured', format: 'md', size: 1 }, { idx: 1, class: 'structured', format: 'md', size: 1 },
+    { idx: 2, class: 'structured', format: 'csv', size: 1 }, { idx: 3, class: 'prose', format: 'txt', size: 1 },
+    { idx: 4, class: 'image', format: 'png', size: 1 }, { idx: 5, class: 'audio', format: 'mp3', size: 1 },
+    { idx: 6, class: 'video', format: 'mp4', size: 1 }, { idx: 7, class: 'map', format: 'dd2vtt', size: 1 }, { idx: 8, class: 'image', format: 'bmp', size: 1 },
+  ];
+  let its = mk();
+  // notes -> no AI: both notes change
+  let r = core.applyBulkChoice(its, 'notes', 'structured');
+  assert.deepEqual([r.changed, r.couldNot], [2, 0]);
+  assert.deepEqual(its.filter((i) => i.choice === 'structured').map((i) => i.idx), [0, 1]);
+  // all -> AI: the notes, the document; the table, pictures, audio, video and maps cannot
+  its = mk();
+  r = core.applyBulkChoice(its, 'all', 'ai');
+  assert.deepEqual([r.changed, r.couldNot], [3, 6]);
+  assert.equal(core.bulkText(r), 'Changed 3, 6 could not use it');
+  assert.equal(its[2].choice, undefined, 'a file that cannot use it is left as it was');
+  // "attach" picks the picture or clip method of each file
+  its = mk();
+  r = core.applyBulkChoice(its, 'all', 'attach');
+  assert.deepEqual(its.filter((i) => i.choice).map((i) => i.choice), ['picture', 'clip', 'clip']);
+  assert.deepEqual([r.changed, r.couldNot], [3, 6], 'the bmp picture cannot be attached');
+  // by kind
+  its = mk();
+  assert.deepEqual([core.applyBulkChoice(its, 'tables', 'skip').changed, core.applyBulkChoice(its, 'maps', 'skip').changed, core.applyBulkChoice(its, 'video', 'skip').changed], [1, 1, 1]);
+  assert.equal(core.bulkText({ changed: 5, couldNot: 0 }), 'Changed 5');
+  // back to the defaults clears the choices
+  r = core.applyBulkChoice(its, 'all', 'default');
+  assert.equal(r.changed, 9);
+  assert.ok(its.every((i) => !i.choice));
+  assert.equal(core.applyBulkChoice(its, 'nope', 'skip').changed, 0);
+});
+
+test('startOptions carries the chosen model', () => {
+  assert.equal(core.startOptions({ model: '  m-1 ' }).model, 'm-1');
+  assert.equal(core.startOptions({}).model, '');
+});

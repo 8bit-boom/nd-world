@@ -93,3 +93,18 @@ test('text from a document is escaped before it goes into the page', () => {
   assert.deepEqual([0, 1, 2, 3, 4, 5, 6].map((n) => core.pollDelay(n)), [1000, 1500, 2500, 4000, 6000, 6000, 6000]);
   assert.equal(core.pollDelay(0), 1000);
 });
+
+test('the model picker shows the default and its source, and the chosen model is sent', () => {
+  assert.equal(core.modelDefaultLabel({ model: 'm-import', source: 'import' }), 'Use the Import default (m-import)');
+  assert.equal(core.modelDefaultLabel({ model: 'm-a', source: 'assist' }), 'Use the Assist default (m-a)');
+  assert.equal(core.modelDefaultLabel({ model: 'q', source: 'system' }), 'Use the system default (q)');
+  assert.equal(core.modelDefaultLabel(null), 'Use the system default');
+  const html = core.modelOptionsHtml([{ id: 'a<b', label: 'A' }, { id: 'c' }, { label: 'no id' }], { model: 'm', source: 'import' }, 'c');
+  assert.match(html, /^<option value="">Use the Import default \(m\)<\/option>/);
+  assert.match(html, /<option value="a&lt;b">A<\/option>/);
+  assert.match(html, /<option value="c" selected>c<\/option>/);
+  assert.equal((html.match(/<option/g) || []).length, 3, 'a model with no id is not listed');
+  assert.equal(core.startPayload([1], { model: ' m-x ' }).options.model, 'm-x');
+  assert.equal(core.modelLine({ model_used: 'm-x' }), 'Read with the model m-x');
+  assert.equal(core.modelLine({}), '');
+});
