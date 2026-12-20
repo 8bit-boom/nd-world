@@ -457,12 +457,22 @@ pub fn apply(cfg: &Config, db: &Connection, wid: i64, user_id: i64, jid: i64, in
         }
     }
     // the relations: between what was just written, and to what the world already had
-    let (relations, unresolved, notes) = relate(db, wid, user_id, &a);
+    let (mut relations, mut unresolved, mut notes) = relate(db, wid, user_id, &a);
+    // the links between an archive's notes, once every entry exists (no source_path on them: the vault sync would delete those)
+    let mut links_made = 0usize;
+    if batch_id > 0 {
+        let written: Vec<(String, i64)> = a.created.iter().chain(a.merged.iter()).filter_map(|v| Some((v["row"].as_str()?.to_string(), v["id"].as_i64()?))).collect();
+        let (rel, note_ids, missed, resolved) = crate::archive_import::links::apply(db, wid, user_id, &server, &written);
+        links_made = resolved;
+        relations.extend(rel);
+        notes.extend(note_ids);
+        unresolved.extend(missed);
+    }
     let kept = if opts.keep_file { keep_files(cfg, db, wid, jid) } else { json!({"kept": [], "not_kept": []}) };
     let any = !a.created.is_empty() || !a.merged.is_empty();
     let record = json!({
         "at": job::now_secs(), "label": label, "created": a.created, "merged": a.merged, "skipped": a.skipped, "failed": a.failed, "relations": relations, "unresolved": unresolved,
-        "extra_notes": notes, "kept": kept, "undone": false, "media": media_records, "media_report": media_report,
+        "extra_notes": notes, "kept": kept, "undone": false, "media": media_records, "media_report": media_report, "links_resolved": links_made,
     });
     let summary = format!("Imported: {} created, {} merged, {} skipped{}", a.created.len(), a.merged.len(), a.skipped, if a.failed.is_empty() { String::new() } else { format!(", {} failed", a.failed.len()) });
     if any {
@@ -474,7 +484,7 @@ pub fn apply(cfg: &Config, db: &Connection, wid: i64, user_id: i64, jid: i64, in
         let _ = db.execute("UPDATE doc_import_jobs SET status=?1, note=?2, updated_at=?3 WHERE id=?4", params![status, summary, job::now_secs(), jid]);
     }
     Ok(json!({"ok": true, "created": a.created, "merged": a.merged, "skipped": a.skipped, "failed": a.failed, "relations": record["relations"].as_array().map(|x| x.len()).unwrap_or(0),
-        "unresolved": record["unresolved"], "kept": record["kept"], "can_undo": any, "summary": summary, "media": record["media_report"]}))
+        "unresolved": record["unresolved"], "kept": record["kept"], "can_undo": any, "summary": summary, "media": record["media_report"], "links_resolved": links_made}))
 }
 
 /// (relation ids made, relations that matched nothing, note ids made for them)

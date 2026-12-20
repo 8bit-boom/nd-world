@@ -11,6 +11,7 @@
 pub mod classify;
 pub mod detect;
 pub mod inventory;
+pub mod links;
 pub mod media;
 pub mod names;
 pub mod run;
