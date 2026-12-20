@@ -285,7 +285,7 @@ Test helpers to write once (IM-01) in `rust/nd-gateway/tests/archive_import.rs`:
 ### Phase 1 — safe archive intake, inventory, classification, UI
 
 ### IM-01 Archive batch module, tables, private temp area, sweep, streamed upload (M)
-Status: TODO
+Status: DONE ef20970
 
 **Problem/evidence:** there is no archive intake; the doc importer buffers the whole body in memory and stops at 25 MB (`doc_import/mod.rs:132-140`).
 
