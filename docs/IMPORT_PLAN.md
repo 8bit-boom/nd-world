@@ -975,7 +975,7 @@ lists the GM's recent exports with status and download links.
 ### Phase 4 — presets, embedded pictures, browser tests, docs
 
 ### IM-24 Folder mapping profile per world and import presets (S-M)
-Status: TODO
+Status: DONE 1b71e5be
 
 **Change:** `archive_import_profiles (world_id, name, mapping_json, updated_at)`: the folder → kind/folder/tags mapping the GM confirmed in the last batch
 is saved as the world's profile and pre-applied next time (shown and editable in the dialog: "Folder `Персонажи` → Characters, tag `npc`"). Presets in the
