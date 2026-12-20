@@ -342,6 +342,21 @@ fn seed_rich(t: &common::TestApp) {
     c.execute("INSERT INTO entity_notes (entity_id, content, content_is_html, visible_to_players, created_at) VALUES (901, 'GM note: owes the harbor master.', 0, 0, '2026-12-01 10:00:00')", []).unwrap();
     c.execute("INSERT INTO entity_notes (entity_id, content, content_is_html, visible_to_players, created_at) VALUES (901, 'Public note: seen at the pier.', 0, 1, '2026-12-01 10:05:00')", []).unwrap();
     c.execute("INSERT INTO entity_relations (world_id, source_id, target_id, relation) VALUES (1, 901, 902, 'works_for')", []).unwrap();
+    std::fs::create_dir_all(up.join("audio")).unwrap();
+    std::fs::write(up.join("audio/theme.mp3"), b"ID3\x03\0\0\0\0\0\0fake audio").unwrap();
+    c.execute("INSERT INTO audio_clips (world_id, name, file_url, visible_to_players, entity_id, created_at, transcript) VALUES (1, 'Mira theme', '/uploads/audio/theme.mp3', 0, 901, '2026-12-01 10:00:00', 'GM transcript text')", []).unwrap();
+}
+
+/// The entries of an export as one zip again (what the GM would upload).
+fn rezip(files: &std::collections::BTreeMap<String, Vec<u8>>) -> Vec<u8> {
+    let mut out = std::io::Cursor::new(vec![]);
+    let mut z = zip::ZipWriter::new(&mut out);
+    for (n, d) in files {
+        z.start_file(n.as_str(), zip::write::SimpleFileOptions::default()).unwrap();
+        std::io::Write::write_all(&mut z, d).unwrap();
+    }
+    z.finish().unwrap();
+    out.into_inner()
 }
 
 async fn upload_zip(t: &common::TestApp, name: &str, bytes: Vec<u8>) -> i64 {
@@ -489,16 +504,7 @@ async fn the_vault_round_trips_through_the_archive_importer() {
     let a = common::start("ex03-round-a.db").await;
     seed_rich(&a);
     let (_, files) = export(&a, json!({"layout": "vault"})).await;
-    let zip_bytes = {
-        let mut out = std::io::Cursor::new(vec![]);
-        let mut z = zip::ZipWriter::new(&mut out);
-        for (n, d) in &files {
-            z.start_file(n.as_str(), zip::write::SimpleFileOptions::default()).unwrap();
-            std::io::Write::write_all(&mut z, d).unwrap();
-        }
-        z.finish().unwrap();
-        out.into_inner()
-    };
+    let zip_bytes = rezip(&files);
     let b = common::start("ex03-round-b.db").await;
     db(&b).execute("INSERT INTO entity_templates (id, world_id, name, slug, kind, fields_json, is_builtin) VALUES (91, 1, 'Stat sheet', 'sheet-rt', 'creature', ?1, 0)", [SHEET_FIELDS]).unwrap();
     let applied = import_all(&b, "gull-vault.zip", zip_bytes.clone(), json!({"default_kind": "note"})).await;
@@ -518,4 +524,134 @@ async fn the_vault_round_trips_through_the_archive_importer() {
     let again = import_all(&b, "gull-vault.zip", zip_bytes, json!({"default_kind": "note"})).await;
     assert_eq!((again["created"].as_array().unwrap().len(), again["merged"].as_array().unwrap().len()), (0, 0), "{again}");
     assert_eq!(snapshot(&db(&b)), sb);
+}
+
+// ── EX-04: the bundle layout ──────────────────────────────────────────────────────────────────────────────────────────────
+
+#[tokio::test]
+async fn the_bundle_has_every_field_and_its_pictures_clips_notes_and_relations() {
+    let t = common::start("ex04-shape.db").await;
+    seed_rich(&t);
+    let (_, files) = export(&t, json!({"layout": "bundle", "include": {"clips": true, "transcripts": true}})).await;
+    assert!(files.contains_key("manifest.json") && files.contains_key("templates/sheet-rt.json") && files.contains_key("entities/901.json"), "{:?}", files.keys().collect::<Vec<_>>());
+    let m: Value = serde_json::from_slice(&files["entities/901.json"]).unwrap();
+    assert_eq!((m["name"].as_str(), m["kind"].as_str(), m["subtype"].as_str(), m["folder"].as_str()), (Some("Мира"), Some("character"), Some("captain"), Some("Cast")));
+    assert_eq!(m["aliases"], json!(["Cap", "Gull-Mother"]));
+    assert_eq!(m["visible_to_players"], true);
+    assert_eq!(m["pictures"].as_array().unwrap().len(), 2);
+    assert_eq!((m["pictures"][0]["portrait"].clone(), m["pictures"][0]["file"].clone()), (json!(true), json!("attachments/901-1.png")));
+    assert_eq!(m["pictures"][1]["visible"], false);
+    assert_eq!(m["clips"][0]["transcript"], "GM transcript text", "a GM copy carries the transcript when asked");
+    assert_eq!(m["notes"].as_array().unwrap().len(), 2);
+    assert_eq!(m["relations"], json!([{"to": "Pier 9", "to_id": 902, "type": "works_for"}]));
+    let wolf: Value = serde_json::from_slice(&files["entities/903.json"]).unwrap();
+    assert_eq!((wolf["template_slug"].clone(), wolf["custom_fields_json"].clone()), (json!("sheet-rt"), json!({"hp": 37, "habitat": "Forest"})));
+    let tpl: Value = serde_json::from_slice(&files["templates/sheet-rt.json"]).unwrap();
+    assert_eq!(tpl["fields"].as_array().unwrap().len(), 2);
+}
+
+#[tokio::test]
+async fn the_bundle_round_trips_into_an_empty_world() {
+    let a = common::start("ex04-round-a.db").await;
+    seed_rich(&a);
+    let (_, files) = export(&a, json!({"layout": "bundle", "include": {"clips": true}})).await;
+    let zip_bytes = rezip(&files);
+    let b = common::start("ex04-round-b.db").await;
+    db(&b).execute("INSERT INTO entity_templates (id, world_id, name, slug, kind, fields_json, is_builtin) VALUES (91, 1, 'Stat sheet', 'sheet-rt', 'creature', ?1, 0)", [SHEET_FIELDS]).unwrap();
+    // the GM ticks "keep the visibility saved in the export" (OD-13), which a bundle may offer
+    let applied = import_all(&b, "gull-bundle.zip", zip_bytes.clone(), json!({"default_kind": "note", "keep_visibility": true})).await;
+    assert_eq!(applied["created"].as_array().unwrap().len(), 3, "{applied}");
+    let (sa, sb) = (snapshot(&db(&a)), snapshot(&db(&b)));
+    for name in ["Мира", "Pier 9", "Dire wolf"] {
+        assert_eq!(sa[name], sb[name], "{name}\nA {}\nB {}", sa[name], sb[name]);
+    }
+    assert_eq!((sb["Мира"]["pictures"].clone(), sb["Мира"]["clips"].clone(), sb["Мира"]["notes"].as_array().unwrap().len()), (json!(2), json!(1), 2));
+    assert_eq!(sb["Dire wolf"]["fields"], json!({"hp": "37", "habitat": "Forest"}));
+    assert_eq!(sb["Мира"]["relations"], json!(["Pier 9|works_for"]));
+    // by default everything imported is GM-only, whatever the bundle said
+    let c = common::start("ex04-round-c.db").await;
+    import_all(&c, "gull-bundle.zip", zip_bytes, json!({"default_kind": "note"})).await;
+    assert!(snapshot(&db(&c)).values().all(|e| e["visible"] == 0));
+}
+
+#[tokio::test]
+async fn a_second_import_of_the_same_bundle_changes_nothing() {
+    let a = common::start("ex04-twice-a.db").await;
+    seed_rich(&a);
+    let (_, files) = export(&a, json!({"layout": "bundle"})).await;
+    let zip_bytes = rezip(&files);
+    let b = common::start("ex04-twice-b.db").await;
+    import_all(&b, "gull-bundle.zip", zip_bytes.clone(), json!({"default_kind": "note"})).await;
+    let before = snapshot(&db(&b));
+    let (bid, jid, job) = review_with(&b, "gull-bundle.zip", zip_bytes.clone(), json!({"default_kind": "note"})).await;
+    assert_eq!(job["meta"]["reimport"]["unchanged"], 3, "{}", job["meta"]);
+    let (_, a2) = call(&b, "POST", &format!("/api/doc-import/jobs/{jid}/apply"), Some(json!({"rows": rows_of(&job)}))).await;
+    assert_eq!((a2["created"].as_array().unwrap().len(), a2["merged"].as_array().unwrap().len()), (0, 0), "{a2}");
+    assert_eq!(snapshot(&db(&b)), before);
+    call(&b, "POST", &format!("/api/archive-import/batches/{bid}/discard"), None).await;
+    // the same world exported again later (a new zip, the same ids) is recognised too, and an edit shows as changed
+    db(&a).execute("UPDATE entities SET body = body || ' Edited.' WHERE id = 902", []).unwrap();
+    let (_, files2) = export(&a, json!({"layout": "bundle"})).await;
+    let (_, _, job2) = review_with(&b, "gull-bundle-2.zip", rezip(&files2), json!({"default_kind": "note"})).await;
+    let states: std::collections::BTreeMap<String, String> = job2["review"].as_array().unwrap().iter().map(|r| (r["name"].as_str().unwrap().to_string(), r["reimport"]["state"].as_str().unwrap_or("").to_string())).collect();
+    assert_eq!((states["Мира"].as_str(), states["Pier 9"].as_str(), states["Dire wolf"].as_str()), ("unchanged", "changed", "unchanged"), "{states:?}");
+}
+
+// ── private data never reaches a player copy, in any layout ─────────────────────────────────────────────────────────────
+
+#[tokio::test]
+async fn a_player_copy_has_no_gm_only_data_in_any_layout() {
+    let t = common::start("ex-leak.db").await;
+    let c = db(&t);
+    seed_audience(&c);
+    let up = t.dir.path().join("uploads");
+    std::fs::create_dir_all(up.join("audio")).unwrap();
+    for (f, shade) in [("portrait.png", 11u8), ("shown.png", 22), ("hidden.png", 233)] {
+        std::fs::write(up.join(f), png(shade)).unwrap();
+    }
+    std::fs::write(up.join("a.mp3"), b"ID3shown-clip-bytes").unwrap();
+    std::fs::write(up.join("b.mp3"), b"ID3HIDDEN-CLIP-BYTES").unwrap();
+    std::fs::write(up.join("c.png"), png(77)).unwrap();
+    c.execute("UPDATE audio_clips SET file_url = '/uploads/a.mp3', transcript = 'GM TRANSCRIPT' WHERE name = 'Shown clip'", []).unwrap();
+    c.execute("UPDATE audio_clips SET file_url = '/uploads/b.mp3', transcript = 'HIDDEN TRANSCRIPT' WHERE name = 'Hidden clip'", []).unwrap();
+    c.execute("INSERT INTO entity_relations (world_id, source_id, target_id, relation) VALUES (1, 701, 702, 'secret_ally')", []).unwrap();
+    c.execute("INSERT INTO entities (id, world_id, kind, name, folder, tags, body, visible_to_players, created_at, updated_at) VALUES (703, 1, 'character', 'Pier 9', 'Places', 'campaign-summary', 'A generated summary', 0, '2026-12-01 10:00:00', '2026-12-01 10:00:00')", []).unwrap();
+    c.execute("INSERT INTO entity_relations (world_id, source_id, target_id, relation) VALUES (1, 701, 703, 'knows')", []).unwrap();
+    c.execute("INSERT INTO entity_templates (id, world_id, name, slug, kind, fields_json, is_builtin) VALUES (92, 1, 'Sheet', 'sheet-leak', 'character', ?1, 0)", [json!([{"id": "rank", "label": "Rank", "type": "text"}, {"id": "hp", "label": "HP", "type": "number"}]).to_string()]).unwrap();
+    c.execute("UPDATE entities SET template_id = 92, custom_fields_json = ?1 WHERE id = 701", [json!({"rank": "Captain [gmonly]TRAITOR[/gmonly]", "hp": 7}).to_string()]).unwrap();
+    let secrets = ["secret", "for-nine", "hidden note text", "Hidden one", "TRANSCRIPT", "TRAITOR", "Hidden clip", "HIDDEN-CLIP", "slip", "secret_ally", "sum secret", "Generated summary", "campaign-summary"];
+    for layout in ["vault", "bundle", "tables"] {
+        let (made, files) = export(&t, json!({"layout": layout, "audience": "players", "include": {"pictures": true, "clips": true, "notes": true, "summary": true, "transcripts": true}})).await;
+        let hidden_png = png(233);
+        let mut seen_shown = false;
+        for (name, data) in &files {
+            if data.windows(hidden_png.len()).any(|w| w == hidden_png.as_slice()) {
+                panic!("{layout}: the hidden picture is in {name}");
+            }
+            if data == &png(22) {
+                seen_shown = true;
+            }
+            let text = String::from_utf8_lossy(data);
+            for s in secrets {
+                assert!(!text.contains(s), "{layout}: {s:?} is in {name}:\n{}", text.chars().take(600).collect::<String>());
+            }
+            assert!(!text.contains("visible_to_players") || name.ends_with(".png"), "{layout}: a player copy has no visibility flag ({name})");
+        }
+        assert!(seen_shown || layout == "tables", "{layout}: the visible picture should be in the copy");
+        // what players may see is there
+        let all: String = files.values().map(|d| String::from_utf8_lossy(d).to_string()).collect::<Vec<_>>().join("\n");
+        assert!(all.contains("Open.") && all.contains("Done.") && all.contains("Mira"), "{layout}");
+        if layout != "tables" {
+            assert!(all.contains("player note"), "{layout}: the visible note");
+        }
+        let m: Value = serde_json::from_slice(&files["manifest.json"]).unwrap();
+        assert_eq!((m["audience"].as_str(), m["counts"]["entities"].as_i64(), m["counts"]["left_out"].as_i64()), (Some("players"), Some(1), Some(0)), "{layout}: {m}");
+        assert_eq!(m["left_out"], json!([]), "a player copy does not say what was left out");
+        // the GM was told in the answer to the request
+        assert!(made["estimate"]["counts"]["left_out"].as_i64().unwrap() >= 2, "{}", made["estimate"]);
+    }
+    // the GM copy of the same data does carry it (so the test above can fail)
+    let (_, gm) = export(&t, json!({"layout": "vault", "include": {"clips": true, "transcripts": true}})).await;
+    let all: String = gm.values().map(|d| String::from_utf8_lossy(d).to_string()).collect::<Vec<_>>().join("\n");
+    assert!(all.contains("secret") && all.contains("hidden note text") && all.contains("Hidden one") && all.contains("TRAITOR"));
 }

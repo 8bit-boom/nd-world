@@ -2,8 +2,8 @@
 //! per-kind export), one entity object, and the bundle's `manifest.json`. Every entry goes through the review like any other; nothing is overwritten.
 //! A picture embedded as a data URI is handed back as bytes so the importer can attach it like any picture of the archive.
 
-use super::structured_md::{sha_hex, Ctx};
-use crate::doc_import::proposal::{Proposal, Relation, Source};
+use super::structured_md::{resolve_media, sha_hex, Ctx};
+use crate::doc_import::proposal::{MediaRef, Proposal, Relation, Source};
 use base64::Engine;
 use serde_json::{json, Map, Value};
 
@@ -22,6 +22,9 @@ pub struct Read {
     pub manifest: Option<Value>,
     pub skipped: usize,
 }
+
+/// Most relations one entry of an export brings.
+pub const MAX_RELATIONS: usize = 60;
 
 /// Most bytes of one embedded picture.
 pub const MAX_PICTURE: usize = 20 * 1024 * 1024;
@@ -84,12 +87,36 @@ fn entity(o: &Map<String, Value>, path: &str, item_idx: i64, n: usize, ctx: &Ctx
     let relations: Vec<Relation> = o
         .get("relations")
         .and_then(Value::as_array)
-        .map(|a| a.iter().filter_map(|r| Some(Relation { to: r.get("to").or_else(|| r.get("target_name"))?.as_str()?.trim().to_string(), kind: r.get("type").or_else(|| r.get("relation")).and_then(Value::as_str).unwrap_or("").trim().to_string() })).filter(|r| !r.to.is_empty()).take(12).collect())
+        .map(|a| a.iter().filter_map(|r| Some(Relation { to: r.get("to").or_else(|| r.get("target_name"))?.as_str()?.trim().to_string(), kind: r.get("type").or_else(|| r.get("relation")).and_then(Value::as_str).unwrap_or("").trim().to_string() })).filter(|r| !r.to.is_empty()).take(MAX_RELATIONS).collect())
+        .unwrap_or_default();
+    // the pictures and clips an export bundle carries as files of the archive (`file` is a path from the archive's root); the portrait comes first
+    let mut media: Vec<MediaRef> = Vec::new();
+    for key in ["pictures", "clips"] {
+        for item in o.get(key).and_then(Value::as_array).into_iter().flatten() {
+            if let Some(i) = item.get("file").and_then(Value::as_str).and_then(|f| resolve_media("", f, ctx.media)) {
+                if !media.iter().any(|m| m.item_idx == i) {
+                    media.push(MediaRef { item_idx: i, how: "explicit".into() });
+                }
+            }
+        }
+    }
+    // the notes an export carried (text ones; they come back GM-only)
+    let notes: Vec<String> = o
+        .get("notes")
+        .and_then(Value::as_array)
+        .map(|a| {
+            a.iter()
+                .filter(|n| n.get("content_is_html").and_then(Value::as_bool) != Some(true))
+                .filter_map(|n| n.get("content").and_then(Value::as_str).or_else(|| n.as_str()))
+                .map(|t| t.trim().to_string())
+                .filter(|t| !t.is_empty())
+                .collect()
+        })
         .unwrap_or_default();
     // an id the export gave it (a bundle's `nd_id`), else one made from what identifies it (name and kind), so a second import finds it again
     let external_id = Some(s(o, "nd_id")).filter(|x| !x.is_empty()).or_else(|| Some(s(o, "external_id")).filter(|x| !x.is_empty())).unwrap_or_else(|| format!("nd-json:{}", &sha_hex(format!("{}\u{1f}{}", name.to_lowercase(), kind).as_bytes())[..16]));
     let visible = o.get("visible_to_players").map(|v| v.as_bool().unwrap_or_else(|| v.as_i64() == Some(1))).unwrap_or(false);
-    let norm = serde_json::to_string(&json!([name, kind, s(o, "subtype"), s(o, "folder"), list(o, "tags"), list(o, "aliases"), s(o, "summary"), s(o, "body"), fields])).unwrap_or_default();
+    let norm = serde_json::to_string(&json!([name, kind, s(o, "subtype"), s(o, "folder"), list(o, "tags"), list(o, "aliases"), s(o, "summary"), s(o, "body"), fields, notes, relations])).unwrap_or_default();
     let picture = o.get("image_data").and_then(Value::as_str).and_then(data_uri_picture);
     let p = Proposal {
         name: name.chars().take(120).collect(),
@@ -108,6 +135,8 @@ fn entity(o: &Map<String, Value>, path: &str, item_idx: i64, n: usize, ctx: &Ctx
         // only set when the export says so; Apply honours it only when the GM ticked "keep the visibility saved in the export"
         visibility: if visible { "players".into() } else { String::new() },
         content_sha256: sha_hex(norm.as_bytes()),
+        media,
+        notes,
         template: Some(s(o, "template_slug")).filter(|x| !x.is_empty()).unwrap_or_else(|| s(o, "template")),
         ..Default::default()
     };

@@ -22,10 +22,19 @@ pub fn entity_json(e: &Ent, plan: &Plan) -> Value {
         "tags": e.tags.join(", "), "aliases": e.aliases, "summary": e.summary, "body": e.body,
         "template_slug": if e.template_slug.is_empty() { Value::Null } else { json!(e.template_slug) },
         "custom_fields_json": e.fields, "created_at": e.created, "updated_at": e.updated,
-        "notes": e.notes.iter().map(|n| json!({"content": n.content, "content_is_html": n.html, "visible_to_players": n.visible, "created_at": n.created})).collect::<Vec<_>>(),
-        "pictures": e.pictures.iter().map(|p| json!({"uid": p.uid, "caption": p.caption, "visible": p.visible, "portrait": p.portrait, "file": p.file})).collect::<Vec<_>>(),
+        "notes": e.notes.iter().map(|n| {
+            let mut m = json!({"content": n.content, "content_is_html": n.html, "created_at": n.created});
+            if gm { m["visible_to_players"] = json!(n.visible); }
+            m
+        }).collect::<Vec<_>>(),
+        "pictures": e.pictures.iter().map(|p| {
+            let mut m = json!({"uid": p.uid, "caption": p.caption, "portrait": p.portrait, "file": p.file});
+            if gm { m["visible"] = json!(p.visible); }
+            m
+        }).collect::<Vec<_>>(),
         "clips": e.clips.iter().map(|c| {
-            let mut m = json!({"kind": c.kind, "name": c.name, "description": c.description, "visible_to_players": c.visible, "file": c.file});
+            let mut m = json!({"kind": c.kind, "name": c.name, "description": c.description, "file": c.file});
+            if gm { m["visible_to_players"] = json!(c.visible); }
             if !c.transcript.is_empty() { m["transcript"] = json!(c.transcript); }
             m
         }).collect::<Vec<_>>(),

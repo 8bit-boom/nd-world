@@ -77,7 +77,7 @@ pub fn stems(ents: &[Ent]) -> Vec<String> {
 }
 
 /// The text of one note.
-pub fn note_text(e: &Ent, plan: &Plan, stem: &str, stems_by_id: &HashMap<i64, String>) -> String {
+pub fn note_text(e: &Ent, plan: &Plan, stems_by_id: &HashMap<i64, String>) -> String {
     let mut fm = String::from("---\n");
     fm.push_str(&format!("nd_id: {}\n", yq(&plan.nd_id(e.id))));
     fm.push_str(&format!("nd_world: {}\n", yq(&plan.world_slug)));
@@ -187,7 +187,7 @@ pub fn write<W: Write>(zip: &mut ZipOut<W>, plan: &Plan) -> std::io::Result<()> 
         parts.extend(e.folder.split('/').filter(|p| !p.trim().is_empty()).map(safe_component));
         parts.push(format!("{stem}.md"));
         let path = unique_path(&mut used, &parts.join("/"));
-        zip.add_bytes(&path, note_text(e, plan, stem, &stems_by_id).as_bytes())?;
+        zip.add_bytes(&path, note_text(e, plan, &stems_by_id).as_bytes())?;
         for p in &e.pictures {
             let name = unique_path(&mut used, &p.file);
             zip.add_file(&name, &p.path)?;
