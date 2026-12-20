@@ -126,3 +126,14 @@ test('the start options are capped and cleaned', () => {
   assert.equal(core.startOptions({ keep_visibility: true }).keep_visibility, true);
   assert.equal(core.startOptions({ keep_visibility: 'yes' }).keep_visibility, false);
 });
+
+test('map files have choices, defaults and a summary line', () => {
+  assert.deepEqual(core.allowedChoices('map', 'dd2vtt'), ['skip', 'map']);
+  assert.equal(core.effectiveOf({ class: 'map', format: 'uvtt' }, false), 'map');
+  assert.equal(core.effectiveOf({ class: 'map', format: 'uvtt', choice: 'skip' }, false), 'skip');
+  assert.match(core.choiceLabel('map'), /map/i);
+  const its = [{ idx: 0, class: 'map', format: 'dd2vtt', size: 5 }, { idx: 1, class: 'map', format: 'uvtt', size: 5 }];
+  const text = core.summaryText(core.countsOf(its, false), null);
+  assert.match(text, /2 maps to import \(GM-only\)/);
+  assert.doesNotMatch(text, /not read in this version/);
+});

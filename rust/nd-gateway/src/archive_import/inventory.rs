@@ -35,7 +35,7 @@ pub fn structured_supported(format: &str) -> bool {
     matches!(format, "md" | "csv" | "tsv" | "json")
 }
 
-/// The choices this version can carry out for a class. (`picture`, `clip` and `map` are the plan's later steps; a note can be read as an entity without
+/// The choices this version can carry out for a class. (a note can be read as an entity without
 /// the AI (`structured`) or by the AI like prose.)
 pub fn allowed(class: &str, format: &str) -> Vec<&'static str> {
     match class {
@@ -44,6 +44,7 @@ pub fn allowed(class: &str, format: &str) -> Vec<&'static str> {
         "structured" | "ndexport" if structured_supported(format) => vec!["skip", "structured"],
         "image" if matches!(format, "png" | "jpg" | "jpeg" | "gif" | "webp" | "avif") => vec!["skip", "picture"],
         "audio" if matches!(format, "mp3" | "ogg" | "oga" | "wav" | "m4a" | "flac" | "opus" | "aac") => vec!["skip", "clip"],
+        "map" if matches!(format, "dd2vtt" | "uvtt") => vec!["skip", "map"],
         "archive" => vec!["skip", "open"],
         _ => vec!["skip"],
     }
@@ -74,6 +75,7 @@ pub fn effective(it: &Item, ai_ready: bool) -> String {
     match allowed_item(it).as_slice() {
         [_, "picture"] => return "picture".into(),
         [_, "clip"] => return "clip".into(),
+        [_, "map"] => return "map".into(),
         _ => {}
     }
     "skip".into()
@@ -87,7 +89,7 @@ pub fn default_note(it: &Item, ai_ready: bool) -> String {
         "image" => "This kind of picture cannot be kept on an entity (jpg, png, gif, webp and avif can)".into(),
         "audio" => "This kind of clip cannot be attached (mp3, ogg, wav, m4a, flac, opus and aac can)".into(),
         "video" => "Video clips are not attached from an archive in this version".into(),
-        "map" => "Battle maps are imported in a later version".into(),
+        "map" => "This kind of map cannot be imported (dd2vtt and uvtt can)".into(),
         "archive" if it.parent_idx >= 0 => "An archive inside an inner archive is not opened (one level only)".into(),
         "archive" => "An archive inside the archive: choose “open” to list it".into(),
         _ => String::new(),
@@ -199,6 +201,10 @@ mod tests {
         assert_eq!(allowed("image", "png"), vec!["skip", "picture"]);
         assert_eq!(allowed("image", "bmp"), vec!["skip"]);
         assert_eq!(allowed("audio", "mp3"), vec!["skip", "clip"]);
+        assert_eq!(allowed("map", "dd2vtt"), vec!["skip", "map"]);
+        assert_eq!(allowed("map", "uvtt"), vec!["skip", "map"]);
+        assert_eq!(allowed("map", "png"), vec!["skip"]);
+        assert_eq!(effective(&it(4, "a.dd2vtt", "map", "dd2vtt", 1), false), "map", "a map is imported unless skipped");
         let p = it(1, "a.md", "prose", "md", 100);
         assert_eq!(effective(&p, true), "ai");
         assert_eq!(effective(&p, false), "skip");

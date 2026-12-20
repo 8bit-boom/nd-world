@@ -343,9 +343,12 @@
     var m = t.media || {};
     var files = rep.files.filter(function (f) { return f.class !== "ignored"; });
     var line = (t.files | 0) + " files: " + (t.imported | 0) + " imported, " + (t.skipped | 0) + " skipped, " + (t.failed | 0) + " failed · " + (t.created | 0) + " created, " + (t.merged | 0) + " merged · " + (t.relations | 0) + " relations" +
-      ((m.portraits | 0) + (m.pictures | 0) + (m.clips | 0) ? " · " + (m.portraits | 0) + " portraits, " + (m.pictures | 0) + " pictures, " + (m.clips | 0) + " clips attached" : "");
+      ((m.portraits | 0) + (m.pictures | 0) + (m.clips | 0) ? " · " + (m.portraits | 0) + " portraits, " + (m.pictures | 0) + " pictures, " + (m.clips | 0) + " clips attached" : "") +
+      ((m.maps | 0) ? " · " + (m.maps | 0) + (m.maps === 1 ? " map" : " maps") + " imported (GM-only)" : "");
     box.innerHTML = '<h4>What happened to each file</h4><p class="nd-stats-sub" role="status">' + esc(line) + "</p><ul class=\"nd-di-rep\">" + files.map(function (f) {
       var ents = (f.entities || []).map(function (e) { return e.undone ? esc(e.name) + " (taken back)" : '<a href="/entity/' + attr(e.id) + '">' + esc(e.name) + "</a>"; }).join(", ");
+      var maps = (f.maps || []).map(function (e) { return e.undone ? esc(e.name) + " (taken back)" : 'map <a href="/maps/schematic/' + attr(e.slug) + '">' + esc(e.name) + "</a> (GM-only)"; }).join(", ");
+      ents = ents ? ents + (maps ? ", " + maps : "") : maps;
       var undo = f.status === "imported" ? ' <button type="button" class="nd-di-fundo" data-idx="' + attr(f.idx) + '" aria-label="Undo ' + attr(f.path) + '">Undo this file</button>' : "";
       return '<li class="nd-di-rep-' + attr(f.status) + '"><span aria-hidden="true">' + (ICON[f.status] || "•") + "</span> <strong>" + esc(f.path) + "</strong> — " + esc(f.status) + (f.why ? ": " + esc(f.why) : "") + (ents ? " · " + ents : "") + undo + "</li>";
     }).join("") + "</ul>";

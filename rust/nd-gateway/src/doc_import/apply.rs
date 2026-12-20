@@ -452,6 +452,17 @@ pub fn apply(cfg: &Config, db: &Connection, wid: i64, user_id: i64, jid: i64, in
     } else {
         (vec![], json!({}))
     };
+    // the battle maps of the archive belong to no entity: each becomes a schematic (GM-only), recorded apart for Undo
+    let (map_records, map_skipped) = if batch_id > 0 { crate::archive_import::media::attach_maps(cfg, db, wid, batch_id) } else { (vec![], vec![]) };
+    let mut media_report = media_report;
+    if batch_id > 0 {
+        media_report["maps"] = json!(map_records.len());
+        if let Some(list) = media_report["skipped"].as_array_mut() {
+            list.extend(map_skipped);
+        } else if !map_skipped.is_empty() {
+            media_report["skipped"] = json!(map_skipped);
+        }
+    }
     if !media_records.is_empty() {
         // attaching changed the entities: what they look like now is what Undo compares against
         for v in a.created.iter_mut().chain(a.merged.iter_mut()) {
@@ -486,7 +497,7 @@ pub fn apply(cfg: &Config, db: &Connection, wid: i64, user_id: i64, jid: i64, in
     let any = !a.created.is_empty() || !a.merged.is_empty();
     let record = json!({
         "at": job::now_secs(), "label": label, "created": a.created, "merged": a.merged, "skipped": a.skipped, "failed": a.failed, "relations": relations, "unresolved": unresolved,
-        "extra_notes": notes, "kept": kept, "undone": false, "media": media_records, "media_report": media_report, "links_resolved": links_made, "sources": sources_rec,
+        "extra_notes": notes, "kept": kept, "undone": false, "media": media_records, "maps": map_records, "media_report": media_report, "links_resolved": links_made, "sources": sources_rec,
     });
     let summary = format!("Imported: {} created, {} merged, {} skipped{}", a.created.len(), a.merged.len(), a.skipped, if a.failed.is_empty() { String::new() } else { format!(", {} failed", a.failed.len()) });
     if any {
@@ -594,6 +605,13 @@ pub fn undo(db: &Connection, wid: i64, jid: i64, file: Option<i64>) -> Result<Va
             }
         }
     }
+    // the maps: with a file, only that file's; otherwise all of them (a map belongs to no entity)
+    let (mut maps_removed, mut maps_left) = (0, 0);
+    if let Some(list) = rec["maps"].as_array_mut() {
+        let (r, l) = crate::archive_import::media::undo_maps(db, wid, list, file_path.as_deref());
+        maps_removed = r;
+        maps_left = l;
+    }
     let ours_rel: Vec<i64> = rec["relations"].as_array().map(|a| a.iter().filter_map(Value::as_i64).collect()).unwrap_or_default();
     let mut removed: Vec<Value> = Vec::new();
     let mut restored: Vec<Value> = Vec::new();
@@ -697,7 +715,7 @@ pub fn undo(db: &Connection, wid: i64, jid: i64, file: Option<i64>) -> Result<Va
             let _ = db.execute("DELETE FROM entity_notes WHERE id=?1", params![n]);
         }
     }
-    let result = json!({"removed": removed, "restored": restored, "kept": kept, "media_removed": media_removed, "media_left": media_left});
+    let result = json!({"removed": removed, "restored": restored, "kept": kept, "media_removed": media_removed, "media_left": media_left, "maps_removed": maps_removed, "maps_left": maps_left});
     let mut rec = rec;
     // what is taken back is marked, so a later undo (of one file, or of the rest) leaves it alone
     for key in ["created", "merged"] {
@@ -717,7 +735,7 @@ pub fn undo(db: &Connection, wid: i64, jid: i64, file: Option<i64>) -> Result<Va
     rec["undo_result"] = result.clone();
     let new_status = if finished { "undone" } else { "applied" };
     let _ = db.execute("UPDATE doc_import_jobs SET status=?5, note=?1, applied_json=?2, updated_at=?3 WHERE id=?4", params![format!("Undone: {} removed, {} put back, {} left as they are", removed.len(), restored.len(), kept.len()), rec.to_string(), job::now_secs(), jid, new_status]);
-    Ok(json!({"ok": true, "removed": result["removed"], "restored": result["restored"], "kept": result["kept"], "media_removed": media_removed, "media_left": media_left}))
+    Ok(json!({"ok": true, "removed": result["removed"], "restored": result["restored"], "kept": result["kept"], "media_removed": media_removed, "media_left": media_left, "maps_removed": maps_removed, "maps_left": maps_left}))
 }
 
 fn is_extra(rec: &Value, note: i64) -> bool {

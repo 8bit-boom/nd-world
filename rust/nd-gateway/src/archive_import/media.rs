@@ -3,7 +3,8 @@
 //! Matching (`auto_match`, pure): (1) what a note, table row or export names (explicit), (2) a file named like the entity or one of its aliases,
 //! (3) the only picture in a folder named like the entity, (4) the pictures beside a note that sits in a folder of its own name. A file goes to one
 //! entity only. After Apply (`attach`): a picture becomes the portrait only when the entity has none and the match is (1) or (2) (OD-04); every other
-//! picture is kept on the Media tab, hidden from players; clips are attached hidden. Everything made is recorded for Undo (`undo`).
+//! picture is kept on the Media tab, hidden from players; clips are attached hidden. Battle maps (.dd2vtt / .uvtt) belong to no entity: each becomes
+//! a new schematic, the GM's until they show it (`attach_maps`). Everything made is recorded for Undo (`undo`, `undo_maps`).
 
 use super::inventory::Item;
 use crate::config::Config;
@@ -176,6 +177,82 @@ pub fn attach(cfg: &Config, db: &Connection, wid: i64, bid: i64, rows: &std::col
         }
     }
     (records, json!({"portraits": portraits, "pictures": pictures, "clips": clips, "skipped": skipped}))
+}
+
+/// The most maps one archive import adds to a world.
+pub const MAX_MAPS_PER_IMPORT: usize = 50;
+
+/// The battle maps of the batch (class `map`, choice `map`, unpacked): each becomes a new schematic, the GM's until they show it to players. Returns
+/// `(records for Undo, the maps that could not be imported as {path, entity: "", why})`. A record is `{kind: "map", schematic_id, slug, name, files,
+/// item_idx, path, scene_rev}`.
+pub fn attach_maps(cfg: &Config, db: &Connection, wid: i64, bid: i64) -> (Vec<Value>, Vec<Value>) {
+    let items = super::load_items(db, bid);
+    let tmp = super::store::tmp_dir(cfg, bid);
+    let uploads = uploads_of(cfg);
+    let mut records: Vec<Value> = Vec::new();
+    let mut skipped: Vec<Value> = Vec::new();
+    for it in items.iter().filter(|i| i.class == "map" && i.status == "extracted" && super::inventory::effective(i, false) == "map") {
+        let why_not = |why: &str| json!({"path": it.path, "entity": "", "why": why});
+        if records.len() >= MAX_MAPS_PER_IMPORT {
+            skipped.push(why_not(&format!("at most {MAX_MAPS_PER_IMPORT} maps are imported at once")));
+            continue;
+        }
+        let src = file_of(&tmp, it);
+        // streamed: the file is read by the importer from disk, at most the map size limit of the class (never the whole archive)
+        let raw = match std::fs::File::open(&src).and_then(|f| {
+            let mut buf = Vec::new();
+            std::io::Read::read_to_end(&mut std::io::Read::take(f, super::safety::Limits::from_env().max_map_file + 1), &mut buf).map(|_| buf)
+        }) {
+            Ok(b) if b.len() as u64 <= super::safety::Limits::from_env().max_map_file => b,
+            Ok(_) => {
+                skipped.push(why_not("the map file is too large"));
+                continue;
+            }
+            Err(_) => {
+                skipped.push(why_not("the file was not unpacked"));
+                continue;
+            }
+        };
+        let filename = it.path.rsplit('/').next().unwrap_or(&it.path);
+        match crate::edits::import_uvtt_file(db, &uploads, wid, &raw, "", filename) {
+            Ok(m) => {
+                let scene_rev: i64 = db.query_row("SELECT COALESCE(scene_rev,0) FROM schematics WHERE id=?1", params![m.id], |r| r.get(0)).unwrap_or(0);
+                records.push(json!({"kind": "map", "schematic_id": m.id, "slug": m.slug, "name": stem_of(filename), "files": m.files, "item_idx": it.idx, "path": it.path, "scene_rev": scene_rev, "warnings": m.warnings}));
+            }
+            Err(why) => skipped.push(why_not(&why)),
+        }
+    }
+    (records, skipped)
+}
+
+/// Take back the maps `attach_maps` made, for one file of the archive (`only_path`) or all of them; a map the GM changed since (its scene revision moved,
+/// elements were added, or it is gone) is left. Marks what it handled `undone`. Returns (removed, left).
+pub fn undo_maps(db: &Connection, wid: i64, records: &mut [Value], only_path: Option<&str>) -> (usize, usize) {
+    let (mut removed, mut left) = (0, 0);
+    for r in records.iter_mut() {
+        if r["undone"] == json!(true) || only_path.is_some_and(|p| r["path"].as_str() != Some(p)) {
+            continue;
+        }
+        let id = r["schematic_id"].as_i64().unwrap_or(0);
+        let now: Option<(i64, String)> = db.query_row("SELECT COALESCE(scene_rev,0), COALESCE(elements_json,'[]') FROM schematics WHERE id=?1 AND world_id=?2", params![id, wid], |x| Ok((x.get(0)?, x.get(1)?))).optional().ok().flatten();
+        match now {
+            None => {
+                r["undone"] = json!(true);
+            }
+            Some((rev, elements)) if rev == r["scene_rev"].as_i64().unwrap_or(0) && elements.trim() == "[]" => {
+                let _ = db.execute("DELETE FROM schematic_floors WHERE schematic_id=?1", params![id]);
+                let _ = db.execute("DELETE FROM schematics WHERE id=?1 AND world_id=?2", params![id, wid]);
+                for f in r["files"].as_array().into_iter().flatten().filter_map(Value::as_str) {
+                    let _ = std::fs::remove_file(f);
+                }
+                let _ = crate::orm::touch(db, wid);
+                r["undone"] = json!(true);
+                removed += 1;
+            }
+            Some(_) => left += 1,
+        }
+    }
+    (removed, left)
 }
 
 /// Take back what `attach` made, for the entities that have not been edited since (`unedited(entity id)`); the entities' recorded `updated_at` are

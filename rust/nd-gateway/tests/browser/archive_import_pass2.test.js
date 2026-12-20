@@ -37,7 +37,11 @@ function png(w, h, rgb) {
   return Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), chunk('IHDR', ihdr), chunk('IDAT', zlib.deflateSync(raw)), chunk('IEND', Buffer.alloc(0))]);
 }
 
+// A Universal VTT map with a real 320 x 320 picture (10 x 10 squares).
+const UVTT = Buffer.from(JSON.stringify({ format: 0.3, resolution: { map_origin: { x: 0, y: 0 }, map_size: { x: 10, y: 10 }, pixels_per_grid: 32 }, line_of_sight: [[{ x: 1, y: 1 }, { x: 5, y: 1 }]], portals: [], lights: [], environment: { baked_lighting: true, ambient_light: 'ffffffff' }, image: png(320, 320, [30, 60, 120]).toString('base64') }));
+
 const ZIP = zipStore({
+  'maps/Арена.dd2vtt': UVTT,
   'Cast/Мира.md': '---\ntype: npc\naliases: [Кэп]\ntags: [crew]\nlocation: "[[Pier 9]]"\n---\nКапитан «Чайки». Friend of [[Bob]].\n',
   'Places/Pier 9.md': '---\ntype: location\n---\nWhere the ferry ends. [[Мира]] docks here.\n',
   'Bestiary/wolves.csv': 'Название;Тип;Описание;HP\nВолк;существо;Серый хищник;37\nМедведь;;Большой;60\n',
@@ -80,6 +84,7 @@ for (const look of W.LOOKS) {
     const sum = await page.locator('#nd-ai-summary').innerText();
     assert.match(sum, /3 notes and tables as entities \(no AI\)/, sum);
     assert.match(sum, /2 pictures and clips to attach where they match/, sum);
+    assert.match(sum, /1 map to import \(GM-only\)/, sum);
     const choices = await page.locator('.nd-ai-sel[aria-label*="wolves.csv"]').innerText();
     assert.match(choices, /Make entities \(no AI\)/);
     assert.match(await page.locator('.nd-ai-sel[aria-label*="stray.png"]').innerText(), /Attach to the entity it matches/);
@@ -110,8 +115,18 @@ for (const look of W.LOOKS) {
     assert.match(rep, /art\/stray\.png — skipped/);
     assert.match(rep, /old\/sheet\.doc — skipped: .*save it as \.docx/);
     assert.match(rep, /Cast\/Мира\.md — imported/);
+    assert.match(rep, /maps\/Арена\.dd2vtt — imported.*map Арена \(GM-only\)/);
+    assert.match(rep, /1 map imported \(GM-only\)/);
+    assert.equal(row("SELECT COUNT(*) AS n FROM schematics WHERE image_url LIKE '/uploads/schematics/%'").n, 1, 'the map became a schematic');
     await W.shot(page, 'pass2-' + look.name + '-3-report');
     await clean(page, look.name + ' report');
+
+    // undo the map file: the map goes, the entries stay
+    page.once('dialog', (d) => d.accept());
+    await page.locator('.nd-di-fundo[aria-label$="maps/Арена.dd2vtt"]').click();
+    await page.waitForFunction(() => /maps\/Арена\.dd2vtt — undone/.test(document.getElementById('nd-di-report') ? document.getElementById('nd-di-report').innerText : ''));
+    assert.equal(row("SELECT COUNT(*) AS n FROM schematics WHERE image_url LIKE '/uploads/schematics/%'").n, 0, 'the map is taken back');
+    assert.equal(row("SELECT COUNT(*) AS n FROM entities WHERE name='Pier 9'").n, 1);
 
     // undo one file: the other entries stay
     page.once('dialog', (d) => d.accept());

@@ -1010,7 +1010,7 @@ mod settings_saves;
 use settings_saves::*;
 
 mod props;
-use props::*;
+pub(crate) use props::*;
 
 mod entity_media;
 use entity_media::*;
