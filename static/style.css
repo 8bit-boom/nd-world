@@ -3266,3 +3266,10 @@ body.home-night-on .home-edit-link { display: none; }
 .ax-recent ul { list-style: none; margin: 0; padding: 0; }
 .ax-recent li { padding: .35rem 0; border-top: 1px solid var(--border, rgba(128, 128, 128, .3)); overflow-wrap: anywhere; }
 .ax-recent li a, .ax-recent li button { margin-left: .5rem; }
+
+/* Archive import: presets and the folder mapping (IM-24) */
+.nd-ai-presets { margin: .4rem 0; }
+.nd-ai-map { margin: .6rem 0; border: 1px solid var(--border, rgba(128, 128, 128, .35)); border-radius: 6px; }
+.nd-ai-maprow { display: grid; grid-template-columns: minmax(8rem, 1.4fr) minmax(8rem, 1.2fr) minmax(6rem, 1fr) minmax(6rem, 1fr); gap: .4rem; align-items: center; padding: .25rem 0; }
+.nd-ai-maprow .nd-ai-name { overflow-wrap: anywhere; }
+@media (max-width: 640px) { .nd-ai-maprow { grid-template-columns: 1fr; } }

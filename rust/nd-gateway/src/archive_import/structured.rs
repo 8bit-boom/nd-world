@@ -24,6 +24,7 @@ pub fn build(db: &Connection, wid: i64, items: &[&Item], all: &[Item], options: 
     let kinds: Vec<(String, String)> = world.iter().filter(|k| opts.kinds.is_empty() || opts.kinds.contains(&k.0) || k.0 == opts.default_kind).map(|k| (k.0.clone(), k.1.clone())).collect();
     let media: Vec<(i64, String)> = all.iter().filter(|i| matches!(i.class.as_str(), "image" | "audio" | "video")).map(|i| (i.idx, i.path.clone())).collect();
     let ctx = structured_md::Ctx { kinds: &kinds, default_kind: &opts.default_kind, media: &media };
+    let map = super::profile::clean(&options["folder_map"]);
     let mut out = Read { parts: vec![], results: vec![], manifest: None, pictures: vec![] };
     for it in items {
         let Some(bytes) = bytes_of(it) else {
@@ -33,7 +34,21 @@ pub fn build(db: &Connection, wid: i64, items: &[&Item], all: &[Item], options: 
         match it.format.as_str() {
             "md" => {
                 let text = String::from_utf8_lossy(&bytes);
-                let p = structured_md::note_to_proposal(&it.path, it.idx, &text, &ctx, &[]);
+                let folder = it.path.rsplit_once('/').map(|(f, _)| f).unwrap_or("");
+                let hit = super::profile::applicable(&map, folder);
+                // the kind goes in by the folder's own name (the note's frontmatter still wins); tags and the target folder are added after
+                let pairs: Vec<(String, String)> = hit.iter().filter(|r| !r.kind.is_empty() && !r.folder.is_empty()).map(|r| (r.folder.rsplit('/').next().unwrap_or("").to_string(), r.kind.clone())).collect();
+                let mut p = structured_md::note_to_proposal(&it.path, it.idx, &text, &ctx, &pairs);
+                for r in &hit {
+                    for t in &r.tags {
+                        if !p.tags.iter().any(|x| x.to_lowercase() == *t) {
+                            p.tags.push(t.clone());
+                        }
+                    }
+                }
+                if let Some(to) = hit.iter().find(|r| !r.to_folder.is_empty()) {
+                    p.folder = to.to_folder.clone();
+                }
                 out.parts.push(StructuredPart { label: it.path.clone(), heading: false, file_idx: it.idx as usize, proposals: vec![p] });
                 out.results.push((it.idx, "read".into(), String::new()));
             }

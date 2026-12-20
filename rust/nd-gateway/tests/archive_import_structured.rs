@@ -87,7 +87,7 @@ async fn apply_writes_folder_fields_and_the_source_note() {
     let jid = job::start_for_batch(&t.cfg, &c, 1, 1, bid, &[], vec![StructuredPart { label: "wolf.md".into(), heading: false, file_idx: 1, proposals: vec![wolf] }], &json!({"tags": ["beasts"]}), "en").unwrap();
     let (_, v) = call(&t, "GET", &format!("/api/doc-import/jobs/{jid}"), None).await;
     let mut rows = rows_of(&v);
-    // the page cannot change what the reader found: a forged folder / fields in the request are ignored
+    // the page may choose the folder (IM-22, the bulk "move to folder"), but it cannot change the fields the reader found
     rows[0]["folder"] = json!("Elsewhere");
     rows[0]["fields"] = json!({"hp": "9999"});
     let (st, a) = call(&t, "POST", &format!("/api/doc-import/jobs/{jid}/apply"), Some(json!({"rows": rows}))).await;
@@ -96,7 +96,7 @@ async fn apply_writes_folder_fields_and_the_source_note() {
     let (folder, cf, tpl, vis, body): (String, String, Option<i64>, i64, String) = c
         .query_row("SELECT folder, custom_fields_json, template_id, visible_to_players, body FROM entities WHERE name='Dire wolf'", [], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)))
         .unwrap();
-    assert_eq!(folder, "Bestiary/Beasts");
+    assert_eq!(folder, "Elsewhere");
     let cf: Value = serde_json::from_str(&cf).unwrap();
     assert_eq!(cf, json!({"hp": 37, "habitat": "forest"}));
     assert!(tpl.is_some());
@@ -304,4 +304,49 @@ async fn an_entity_bulk_json_is_read() {
     let jid = v["batch"]["doc_job_id"].as_i64().unwrap();
     let (_, job) = call(&t, "GET", &format!("/api/doc-import/jobs/{jid}"), None).await;
     assert_eq!(job["review"].as_array().unwrap().len(), 2);
+}
+
+// ── IM-24: the folder mapping is remembered per world ───────────────────────────────────────────────────────────
+
+#[tokio::test]
+async fn profile_the_mapping_is_remembered_per_world() {
+    let t = common::start("ais_profile.db").await;
+    let (_, o) = call(&t, "GET", "/api/archive-import/options", None).await;
+    assert_eq!(o["profile"], json!([]), "nothing remembered yet");
+    let bid = upload(&t, "vault.zip", vault_zip()).await;
+    let map = json!([
+        {"folder": "Notes", "kind": "creature", "tags": ["Loose", "#odd"], "to_folder": "Odds"},
+        {"folder": "Места", "kind": "creature"},
+        {"folder": "", "tags": ["vault"]}
+    ]);
+    let (st, r) = call(&t, "POST", &format!("/api/archive-import/batches/{bid}/start"), Some(json!({"options": {"default_kind": "note", "folder_map": map}}))).await;
+    assert_eq!(st, 200, "{r}");
+    let v = settle(&t, bid).await;
+    let jid = v["batch"]["doc_job_id"].as_i64().unwrap();
+    let (_, job) = call(&t, "GET", &format!("/api/doc-import/jobs/{jid}"), None).await;
+    let review = job["review"].as_array().unwrap();
+    let by = |n: &str| review.iter().find(|r| r["name"] == n).unwrap_or_else(|| panic!("no row {n}")).clone();
+    let loose = by("loose");
+    assert_eq!((loose["kind"].as_str(), loose["folder"].as_str()), (Some("creature"), Some("Odds")), "{loose}");
+    assert!(loose["tags"].as_array().unwrap().contains(&json!("loose")) && loose["tags"].as_array().unwrap().contains(&json!("odd")) && loose["tags"].as_array().unwrap().contains(&json!("vault")), "{loose}");
+    assert_eq!(by("Pier 9")["kind"], "location", "the note's own type wins over the folder mapping");
+    assert_eq!(by("Мира")["kind"], "character", "a folder with no mapping row keeps the heuristic");
+    assert!(by("Мира")["tags"].as_array().unwrap().contains(&json!("vault")), "the top-level row tags everything");
+    // remembered for this world, offered again next time
+    let (_, o) = call(&t, "GET", "/api/archive-import/options", None).await;
+    let rows = o["profile"].as_array().unwrap();
+    assert_eq!(rows.len(), 3, "{o}");
+    assert_eq!((rows[0]["folder"].as_str(), rows[0]["kind"].as_str(), rows[0]["to_folder"].as_str()), (Some("Notes"), Some("creature"), Some("Odds")));
+    assert_eq!(rows[0]["tags"], json!(["loose", "odd"]));
+    // another world has its own (none)
+    let c = db(&t);
+    assert!(nd_gateway::archive_import::profile::load(&c, 2, "default").is_empty());
+    assert_eq!(nd_gateway::archive_import::profile::load(&c, 1, "default").len(), 3);
+    // a second archive started with an emptied mapping clears the profile
+    call(&t, "POST", &format!("/api/archive-import/batches/{bid}/discard"), Some(json!({}))).await;
+    let bid2 = upload(&t, "vault2.zip", vault_zip()).await;
+    let (st, _) = call(&t, "POST", &format!("/api/archive-import/batches/{bid2}/start"), Some(json!({"options": {"default_kind": "note", "folder_map": []}}))).await;
+    assert_eq!(st, 200);
+    let (_, o) = call(&t, "GET", "/api/archive-import/options", None).await;
+    assert_eq!(o["profile"], json!([]));
 }

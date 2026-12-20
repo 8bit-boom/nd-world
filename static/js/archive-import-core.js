@@ -197,6 +197,74 @@
     return b.note && b.status !== "listed" ? s + " — " + b.note : s;
   }
 
+  // ── presets and the folder mapping (IM-24) ──────────────────────────────────────────────────────────────────────
+
+  var PRESETS = [
+    ["obsidian", "Obsidian vault", "Notes and tables become entities without the AI, pictures and clips attach to the entity they match."],
+    ["session", "Session notes", "Documents and notes go to the AI, split by headings, kind Note, tag session."],
+    ["bestiary", "Bestiary table", "CSV, TSV and JSON tables become entities of kind Creature, columns become fields."],
+    ["ndexport", "nd-world export", "An export of this app: exact fields, pictures attached, nothing read by the AI."]
+  ];
+
+  // What a preset sets, for these files: { label, choices: { idx: choice }, options: {...}, changed: n }. It only sets choices and options (the
+  // dialog applies them); every file the preset does not name goes back to its default, so choosing a preset twice gives the same result.
+  function presetChoices(preset, items) {
+    var def = null;
+    PRESETS.forEach(function (p) { if (p[0] === preset) { def = p; } });
+    if (!def) { return null; }
+    var choices = {}, changed = 0;
+    (items || []).forEach(function (it) {
+      var allowed = allowedOf(it), want = "";
+      var table = (it.class === "structured" || it.class === "ndexport") && it.format !== "md";
+      var note = it.class === "structured" && it.format === "md";
+      var media = it.class === "image" ? "picture" : (it.class === "audio" || it.class === "video") ? "clip" : "";
+      if (preset === "obsidian") { want = note || table ? "structured" : media; }
+      else if (preset === "session") { want = (it.class === "prose" || note) ? "ai" : ""; }
+      else if (preset === "bestiary") { want = table ? "structured" : ""; }
+      else if (preset === "ndexport") { want = it.class === "ndexport" ? "structured" : media; }
+      if (want && allowed.indexOf(want) < 0) { want = ""; }
+      choices[it.idx] = want;
+      if ((it.choice || "") !== want) { changed += 1; }
+    });
+    var options = {};
+    if (preset === "session") { options = { split: "heading", default_kind: "note", tags: "session" }; }
+    if (preset === "bestiary") { options = { default_kind: "creature" }; }
+    return { label: def[1], hint: def[2], choices: choices, options: options, changed: changed };
+  }
+
+  // The folders of an archive that hold notes made without the AI, with what the world's profile remembers for each (exact path first, else the same
+  // folder name when it is the only one of that name): [{ folder, count, kind, tags, to_folder, remembered }].
+  function mappingRows(items, profile, kindIds) {
+    var count = {};
+    (items || []).forEach(function (it) { if (it.class === "structured" && it.format === "md" && it.folder) { count[it.folder] = (count[it.folder] || 0) + 1; } });
+    var folders = Object.keys(count).sort(function (a, b) { return a.localeCompare(b); }).slice(0, 60);
+    var last = function (p) { return String(p).split("/").pop().toLowerCase(); };
+    var known = function (k) { return !k || !Array.isArray(kindIds) || kindIds.indexOf(k) >= 0; };
+    return folders.map(function (f) {
+      var hit = (profile || []).filter(function (r) { return String(r.folder).toLowerCase() === f.toLowerCase(); })[0];
+      if (!hit) {
+        var same = (profile || []).filter(function (r) { return last(r.folder) === last(f); });
+        var here = folders.filter(function (g) { return last(g) === last(f); });
+        if (same.length === 1 && here.length === 1) { hit = same[0]; }
+      }
+      hit = hit || {};
+      return { folder: f, count: count[f], kind: known(hit.kind) ? (hit.kind || "") : "", tags: (hit.tags || []).join(", "), to_folder: hit.to_folder || "", remembered: !!hit.folder };
+    });
+  }
+
+  // The `folder_map` sent with Start: the rows that set something, plus what the profile remembers for folders this archive does not have.
+  function folderMapPayload(rows, profile) {
+    var out = [], here = {};
+    (rows || []).forEach(function (r) {
+      here[String(r.folder).toLowerCase()] = true;
+      var tags = String(r.tags || "").split(",").map(function (t) { return t.trim().replace(/^#/, "").toLowerCase(); }).filter(Boolean);
+      var to = String(r.to_folder || "").trim();
+      if (r.kind || tags.length || to) { out.push({ folder: r.folder, kind: r.kind || "", tags: tags, to_folder: to }); }
+    });
+    (profile || []).forEach(function (p) { if (!here[String(p.folder).toLowerCase()]) { out.push({ folder: p.folder, kind: p.kind || "", tags: p.tags || [], to_folder: p.to_folder || "" }); } });
+    return out.slice(0, 100);
+  }
+
   var POLLS = [1000, 1500, 2500, 4000, 6000];
   function pollDelay(failures) { return POLLS[Math.min(POLLS.length - 1, Math.max(0, failures || 0))]; }
 
@@ -220,10 +288,11 @@
       think: ["low", "medium", "high"].indexOf(f.think) >= 0 ? f.think : "",
       keep_visibility: f.keep_visibility === true,
       model: s("model", 300),
+      folder_map: Array.isArray(f.folder_map) ? f.folder_map.slice(0, 100) : undefined,
     };
   }
 
-  var api = { esc: esc, escAttr: escAttr, allowedChoices: allowedChoices, allowedOf: allowedOf, effectiveOf: effectiveOf, choiceLabel: choiceLabel, classIcon: classIcon, formatSize: formatSize, formatEta: formatEta, buildTree: buildTree, filesOf: filesOf, applyFolderChoice: applyFolderChoice, BULK_GROUPS: BULK_GROUPS, inGroup: inGroup, applyBulkChoice: applyBulkChoice, bulkText: bulkText, countsOf: countsOf, choicesPayload: choicesPayload, summaryText: summaryText, optionsLabel: optionsLabel, statusText: statusText, pollDelay: pollDelay, startOptions: startOptions };
+  var api = { esc: esc, escAttr: escAttr, allowedChoices: allowedChoices, allowedOf: allowedOf, effectiveOf: effectiveOf, choiceLabel: choiceLabel, classIcon: classIcon, formatSize: formatSize, formatEta: formatEta, buildTree: buildTree, filesOf: filesOf, applyFolderChoice: applyFolderChoice, BULK_GROUPS: BULK_GROUPS, inGroup: inGroup, applyBulkChoice: applyBulkChoice, bulkText: bulkText, countsOf: countsOf, choicesPayload: choicesPayload, summaryText: summaryText, optionsLabel: optionsLabel, statusText: statusText, pollDelay: pollDelay, startOptions: startOptions, PRESETS: PRESETS, presetChoices: presetChoices, mappingRows: mappingRows, folderMapPayload: folderMapPayload };
   if (typeof module !== "undefined" && module.exports) { module.exports = api; }
   root.ndArchiveImportCore = api;
 })(typeof window !== "undefined" ? window : globalThis);

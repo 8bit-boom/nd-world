@@ -163,6 +163,25 @@
       '<button type="button" id="nd-ai-bapply">Set</button><span class="nd-ai-bmsg" id="nd-ai-bmsg" role="status"></span></div>';
   }
 
+  // Presets (IM-24): they set the choices of the files and a few options, nothing else.
+  function presetHtml() {
+    return '<div class="nd-ai-presets"><label>Preset <select id="nd-ai-preset" aria-label="Preset"><option value="">— choose a preset —</option>' + core.PRESETS.map(function (p) { return '<option value="' + attr(p[0]) + '" title="' + attr(p[2]) + '">' + esc(p[1]) + "</option>"; }).join("") + '</select></label><span class="nd-ai-bmsg" id="nd-ai-pmsg" role="status"></span></div>';
+  }
+
+  // The folder mapping box (IM-24): a kind, tags and a target folder per folder of notes, filled in from what the world remembers.
+  function mappingHtml(o) {
+    if (!S.mapRows || !S.mapRows.length) { return ""; }
+    var remembered = S.mapRows.some(function (r) { return r.remembered; });
+    var kindOpts = function (cur) { return '<option value="">— by the note or its folder —</option>' + o.kinds.map(function (k) { return '<option value="' + attr(k.id) + '"' + (k.id === cur ? " selected" : "") + ">" + esc(k.label) + "</option>"; }).join(""); };
+    return '<fieldset class="nd-ai-map"><legend>Folder mapping</legend><p class="nd-stats-sub">' + (remembered ? "Filled in from your earlier imports into this world. " : "") + "A note's own kind always wins. What you set here is remembered for the next archive.</p>" +
+      S.mapRows.map(function (r, i) {
+        return '<div class="nd-ai-maprow" data-i="' + i + '"><span class="nd-ai-name" title="' + attr(r.folder) + '">📁 ' + esc(r.folder) + ' <small>(' + r.count + ')</small></span>' +
+          '<select class="nd-ai-mkind" aria-label="Kind for ' + attr(r.folder) + '">' + kindOpts(r.kind) + "</select>" +
+          '<input class="nd-ai-mtags" placeholder="tags" aria-label="Tags for ' + attr(r.folder) + '" maxlength="200" value="' + attr(r.tags) + '">' +
+          '<input class="nd-ai-mto" placeholder="put in folder" aria-label="Folder in the world for ' + attr(r.folder) + '" maxlength="200" value="' + attr(r.to_folder) + '"></div>';
+      }).join("") + "</fieldset>";
+  }
+
   function optionsHtml() {
     var o = S.docOpts;
     if (!o) { return ""; }
@@ -181,6 +200,7 @@
       '<label>Language <input id="nd-ai-lang" placeholder="follow the document" maxlength="40"></label>' +
       '<label>AI model <select id="nd-ai-model">' + root.ndDocImportCore.modelOptionsHtml(S.model ? [{ id: S.model }] : [], o.model_default, S.model || "") + "</select></label>" +
       '<label>Thinking <select id="nd-ai-think"><option value="">The model\'s default</option><option value="low">Little</option><option value="medium">Some</option><option value="high">A lot (slower)</option></select></label></div>' +
+      mappingHtml(o) +
       '<label class="nd-stats-wide">Instruction <textarea id="nd-ai-instr" rows="2" maxlength="1500" placeholder="These are my session notes, mostly NPCs."></textarea></label>' +
       '<label class="nd-stats-wide">When a name matches an entity you already have <select id="nd-ai-mode"><option value="update">Offer to update it (merge)</option><option value="create">Always create a new entity</option></select></label>' +
       ((S.view && S.view.batch && S.view.batch.nd_export) ? '<label class="nd-stats-wide">Merge mode (nd-world export) <select id="nd-ai-merge"><option value="update">Update what changed, add what is new</option><option value="new_only">Add new only (leave changed entries alone)</option></select></label>' : "") + ((S.view && S.view.counts && S.view.counts.by_class && S.view.counts.by_class.ndexport) ? '<label class="nd-stats-wide"><input type="checkbox" id="nd-ai-keepvis"> Keep the “visible to players” saved in the nd-world export (off: everything imported is GM-only)</label>' : "") + "</details>";
@@ -188,19 +208,20 @@
 
   function formValues() {
     var v = function (id) { var e = $(id); return e ? e.value : ""; };
-    return { kinds: Array.prototype.map.call(document.querySelectorAll(".nd-ai-kindbox:checked"), function (c) { return c.value; }), split: v("nd-ai-split"), default_kind: v("nd-ai-default"), tags: v("nd-ai-tags"), folder: v("nd-ai-folder"), visibility: v("nd-ai-vis"), language: v("nd-ai-lang"), model: v("nd-ai-model"), instruction: v("nd-ai-instr"), mode: v("nd-ai-mode"), merge: $("nd-ai-merge") ? v("nd-ai-merge") : "", think: v("nd-ai-think"), ai_fill: !!($("nd-ai-aifill") && $("nd-ai-aifill").checked), heading_level: v("nd-ai-hlevel"), similar_min: v("nd-ai-similar"), keep_visibility: !!($("nd-ai-keepvis") && $("nd-ai-keepvis").checked) };
+    return { kinds: Array.prototype.map.call(document.querySelectorAll(".nd-ai-kindbox:checked"), function (c) { return c.value; }), split: v("nd-ai-split"), default_kind: v("nd-ai-default"), tags: v("nd-ai-tags"), folder: v("nd-ai-folder"), visibility: v("nd-ai-vis"), language: v("nd-ai-lang"), model: v("nd-ai-model"), instruction: v("nd-ai-instr"), mode: v("nd-ai-mode"), merge: $("nd-ai-merge") ? v("nd-ai-merge") : "", think: v("nd-ai-think"), ai_fill: !!($("nd-ai-aifill") && $("nd-ai-aifill").checked), heading_level: v("nd-ai-hlevel"), similar_min: v("nd-ai-similar"), keep_visibility: !!($("nd-ai-keepvis") && $("nd-ai-keepvis").checked), folder_map: S.mapRows ? core.folderMapPayload(S.mapRows, S.opts && S.opts.profile) : undefined };
   }
 
   function inventory() {
     var b = S.batch, v = S.view;
     var ignored = S.items.filter(function (i) { return i.class === "ignored"; }).length;
     if (S.items.length <= 60) { var t = core.buildTree(S.items); (function open(n) { var onlyJunk = Object.keys(n.byClass).length === 1 && n.byClass.ignored; if (!onlyJunk) { S.expanded[n.path] = true; } n.folders.forEach(open); })(t); }
+    S.mapRows = core.mappingRows(S.items, S.opts && S.opts.profile, S.docOpts ? S.docOpts.kinds.map(function (k) { return k.id; }) : null);
     body().innerHTML = '<p class="nd-stats-sub"><strong>' + esc(b.name) + "</strong> · " + esc(b.format.toUpperCase()) + " · " + esc(core.formatSize(b.size)) + " · " + S.items.length.toLocaleString("en-US") + " files" + (ignored ? " (" + ignored + " of them junk, skipped)" : "") + "." + (b.note ? " " + esc(b.note) : "") + "</p>" +
       (b.same_archive ? '<p class="nd-stats-sub" id="nd-ai-same" role="status">♻ ' + esc(b.same_archive.text) + "</p>" : "") +
       (b.nd_export ? '<p class="nd-stats-sub" id="nd-ai-ndbanner">📦 ' + esc(b.nd_export.text) + "</p>" : "") +
       encodingHtml(b) +
       '<p class="nd-stats-note nd-ai-summary" id="nd-ai-summary" role="status"></p><p class="nd-stats-err" id="nd-ai-warn" role="alert"></p>' +
-      bulkHtml() + '<div id="nd-ai-tree" class="nd-ai-tree">' + treeHtml() + "</div>" + optionsHtml() +
+      presetHtml() + bulkHtml() + '<div id="nd-ai-tree" class="nd-ai-tree">' + treeHtml() + "</div>" + optionsHtml() +
       '<div class="nd-stats-actions"><button type="button" class="btn-save" id="nd-ai-go">Start import</button><button type="button" id="nd-ai-discard">Discard this archive</button></div>';
     summary();
     wireInventory();
@@ -260,6 +281,25 @@
         tree.innerHTML = treeHtml(); saveChoices(); summary();
       }
     });
+    $("nd-ai-preset").onchange = function () {
+      var val = $("nd-ai-preset").value, r = val ? core.presetChoices(val, S.items) : null;
+      if (!r) { return; }
+      S.items.forEach(function (it) { if (Object.prototype.hasOwnProperty.call(r.choices, it.idx)) { it.choice = r.choices[it.idx]; } });
+      var set = function (id, v) { var e = $(id); if (e && v != null) { e.value = v; } };
+      set("nd-ai-split", r.options.split); set("nd-ai-default", r.options.default_kind); set("nd-ai-tags", r.options.tags);
+      if (r.options.split && root.ndDocImportCore) { root.ndDocImportCore.toggleHeadingOptions("nd-ai"); }
+      $("nd-ai-pmsg").textContent = r.label + ": " + r.changed + (r.changed === 1 ? " file" : " files") + " set. " + r.hint + (/AI/.test(r.hint) && !S.aiReady ? " (The AI is not set up, so documents stay skipped.)" : "");
+      tree.innerHTML = treeHtml(); saveChoices(); summary();
+    };
+    var map = document.querySelector(".nd-ai-map");
+    if (map) {
+      var upd = function (e) {
+        var row = e.target.closest(".nd-ai-maprow"); if (!row) { return; }
+        var r = S.mapRows[Number(row.dataset.i)]; if (!r) { return; }
+        r.kind = row.querySelector(".nd-ai-mkind").value; r.tags = row.querySelector(".nd-ai-mtags").value; r.to_folder = row.querySelector(".nd-ai-mto").value;
+      };
+      map.addEventListener("input", upd); map.addEventListener("change", upd);
+    }
     $("nd-ai-bapply").onclick = function () {
       var r = core.applyBulkChoice(S.items, $("nd-ai-bgroup").value, $("nd-ai-bmethod").value);
       $("nd-ai-bmsg").textContent = core.bulkText(r);

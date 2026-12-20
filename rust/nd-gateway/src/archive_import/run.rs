@@ -123,7 +123,14 @@ pub fn start(cfg: &Config, db: &Connection, wid: i64, user_id: i64, bid: i64, in
     if b.status != "listed" {
         return Err((409, "This import has been started already (or is finished). Use Continue to pick it up.".into()));
     }
-    let options = input.get("options").cloned().unwrap_or(json!({}));
+    let mut options = input.get("options").cloned().unwrap_or(json!({}));
+    // the folder mapping the GM confirmed: cleaned, kept in the options (a Continue reuses it) and remembered as the world's profile (IM-24)
+    if options.get("folder_map").is_some() {
+        let rows = super::profile::clean(&options["folder_map"]);
+        options["folder_map"] = Value::Array(rows.iter().map(super::profile::MapRow::to_json).collect());
+        super::profile::ensure_table(db);
+        super::profile::save(db, wid, super::profile::DEFAULT_NAME, &rows, store::now());
+    }
     launch(cfg, db, wid, user_id, bid, options, lang)
 }
 

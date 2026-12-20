@@ -217,3 +217,57 @@ test('the archive dialog sends the near-name threshold', () => {
   assert.equal(core.startOptions({ similar_min: '0.8' }).similar_min, 0.8);
   assert.equal(core.startOptions({ similar_min: 'x' }).similar_min, 0.85);
 });
+
+// ── IM-24: presets and the folder mapping ───────────────────────────────────────────────────────────────────────
+const vaultItems = () => [
+  { idx: 0, path: 'Персонажи/Мира.md', folder: 'Персонажи', class: 'structured', format: 'md', choice: '', allowed: ['skip', 'structured', 'ai'] },
+  { idx: 1, path: 'Notes/a.md', folder: 'Notes', class: 'structured', format: 'md', choice: 'skip', allowed: ['skip', 'structured', 'ai'] },
+  { idx: 2, path: 'zoo.csv', folder: '', class: 'structured', format: 'csv', choice: '', allowed: ['skip', 'structured'] },
+  { idx: 3, path: 'Персонажи/mira.png', folder: 'Персонажи', class: 'image', format: 'png', choice: '', allowed: ['skip', 'picture'] },
+  { idx: 4, path: 'doc.pdf', folder: '', class: 'prose', format: 'pdf', choice: '', allowed: ['skip', 'ai'] },
+  { idx: 5, path: 'export.json', folder: '', class: 'ndexport', format: 'json', choice: '', allowed: ['skip', 'structured'] },
+];
+
+test('presets set the expected choices and options', () => {
+  const ob = core.presetChoices('obsidian', vaultItems());
+  assert.deepEqual(ob.choices, { 0: 'structured', 1: 'structured', 2: 'structured', 3: 'picture', 4: '', 5: 'structured' });
+  assert.equal(ob.changed, 5, 'the skipped note is set again; the pdf stays at its default');
+  assert.deepEqual(ob.options, {});
+  const se = core.presetChoices('session', vaultItems());
+  assert.deepEqual(se.choices, { 0: 'ai', 1: 'ai', 2: '', 3: '', 4: 'ai', 5: '' });
+  assert.deepEqual(se.options, { split: 'heading', default_kind: 'note', tags: 'session' });
+  const be = core.presetChoices('bestiary', vaultItems());
+  assert.deepEqual(be.choices, { 0: '', 1: '', 2: 'structured', 3: '', 4: '', 5: 'structured' });
+  assert.equal(be.options.default_kind, 'creature');
+  const nd = core.presetChoices('ndexport', vaultItems());
+  assert.deepEqual(nd.choices, { 0: '', 1: '', 2: '', 3: 'picture', 4: '', 5: 'structured' });
+  assert.equal(core.presetChoices('nope', vaultItems()), null);
+  // a choice a file cannot take is left at its default
+  const pdf = [{ idx: 0, path: 'a.png', folder: '', class: 'image', format: 'png', choice: '', allowed: ['skip'] }];
+  assert.deepEqual(core.presetChoices('obsidian', pdf).choices, { 0: '' });
+  assert.deepEqual(core.PRESETS.map((p) => p[0]), ['obsidian', 'session', 'bestiary', 'ndexport']);
+});
+
+test('the mapping rows are the folders with notes, filled in from the remembered profile', () => {
+  const profile = [{ folder: 'Персонажи', kind: 'character', tags: ['npc'], to_folder: '' }, { folder: 'Old/Notes', kind: 'creature', tags: [], to_folder: 'Odds' }, { folder: 'Gone', kind: 'item', tags: [], to_folder: '' }];
+  const rows = core.mappingRows(vaultItems(), profile, ['character', 'creature', 'note']);
+  assert.deepEqual(rows.map((r) => r.folder), ['Notes', 'Персонажи']);
+  assert.deepEqual(rows[1], { folder: 'Персонажи', count: 1, kind: 'character', tags: 'npc', to_folder: '', remembered: true });
+  assert.equal(rows[0].kind, 'creature', 'the same folder name in another place is remembered when it is unique');
+  assert.equal(rows[0].to_folder, 'Odds');
+  // a remembered kind this world does not have any more is dropped
+  assert.equal(core.mappingRows(vaultItems(), profile, ['note'])[1].kind, '');
+  assert.deepEqual(core.mappingRows([], profile, []), []);
+});
+
+test('the folder map sent with Start keeps what is set and what was remembered for other folders', () => {
+  const rows = [{ folder: 'Персонажи', kind: 'character', tags: 'NPC, #crew', to_folder: ' Cast ' }, { folder: 'Notes', kind: '', tags: '', to_folder: '' }];
+  const profile = [{ folder: 'Notes', kind: 'creature', tags: [], to_folder: '' }, { folder: 'Gone', kind: 'item', tags: ['x'], to_folder: '' }];
+  assert.deepEqual(core.folderMapPayload(rows, profile), [
+    { folder: 'Персонажи', kind: 'character', tags: ['npc', 'crew'], to_folder: 'Cast' },
+    { folder: 'Gone', kind: 'item', tags: ['x'], to_folder: '' },
+  ]);
+  assert.deepEqual(core.folderMapPayload([], []), []);
+  assert.deepEqual(core.startOptions({ folder_map: [{ folder: 'A', kind: 'note' }] }).folder_map, [{ folder: 'A', kind: 'note' }]);
+  assert.equal(core.startOptions({}).folder_map, undefined);
+});

@@ -15,6 +15,7 @@ pub mod links;
 pub mod media;
 pub mod names;
 pub mod notes;
+pub mod profile;
 pub mod run;
 pub mod report;
 #[cfg(feature = "rar")]
@@ -248,6 +249,7 @@ fn options(db: &Connection, wid: i64, user_id: i64) -> Value {
             "chunk_over_mb": 100,
         },
         "active_batch": active,
+        "profile": profile::load(db, wid, profile::DEFAULT_NAME).iter().map(profile::MapRow::to_json).collect::<Vec<_>>(),
     })
 }
 
