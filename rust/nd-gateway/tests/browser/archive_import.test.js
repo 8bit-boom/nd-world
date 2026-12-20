@@ -89,7 +89,8 @@ for (const look of W.LOOKS) {
     await page.waitForSelector('#nd-ai-tree');
     const sum = await page.locator('#nd-ai-summary').innerText();
     assert.match(sum, /^8 files: 2 files for the AI/, sum);
-    assert.match(sum, /not read in this version/);
+    assert.match(sum, /2 notes and tables as entities \(no AI\)/, sum);
+    assert.match(sum, /1 picture or clip to attach where they match/, sum);
     const text = await page.locator('#nd-ai-body').innerText();
     assert.match(text, /VAULT\.ZIP|vault\.zip/i);
     assert.match(text, /2 of them junk/);
@@ -103,7 +104,7 @@ for (const look of W.LOOKS) {
     const list = await page.locator('#nd-ai-tree').innerText();
     assert.match(list, /harbor-notes\.md/);
     assert.match(list, /portrait\.png/);
-    assert.match(list, /Pictures are matched to entities by name in a later version/);
+    assert.match(await page.locator('.nd-ai-sel[aria-label*="portrait.png"]').innerText(), /Attach to the entity it matches/, 'a picture is attached to the entity it matches');
     assert.match(list, /save it as \.docx or PDF/, 'the old .doc says what to do');
     assert.doesNotMatch(list, /\._notes\.md/, 'the junk file is hidden inside its closed folder');
     await W.shot(page, 'archive-' + look.name + '-4-folder');
@@ -116,8 +117,8 @@ for (const look of W.LOOKS) {
 
     // a folder choice: skip all of Харбор, then back to the defaults for just the documents
     await page.locator('.nd-ai-fsel[data-path="Харбор"]').selectOption('skip');
-    assert.match(await page.locator('#nd-ai-summary').innerText(), /0 files for the AI|^8 files:.*skipped/);
-    assert.equal(await page.locator('#nd-ai-go').isDisabled(), true, 'nothing is chosen: Start is off');
+    assert.match(await page.locator('#nd-ai-summary').innerText(), /^8 files: 1 note or table as entities \(no AI\)/);
+    assert.equal(await page.locator('#nd-ai-go').isDisabled(), false, 'the table at the top is still chosen');
     await page.locator('.nd-ai-fsel[data-path="Харбор"]').selectOption('default');
     assert.equal(await page.locator('#nd-ai-go').isDisabled(), false);
     await clean(page, look.name + ' choices');
@@ -130,7 +131,8 @@ for (const look of W.LOOKS) {
     await page.waitForSelector('#nd-di-dialog[open] .nd-di-row', { timeout: 25000 });
     assert.equal(await page.locator('#nd-ai-dialog[open]').count(), 0, 'the archive dialog handed over to the review');
     const names = await page.locator('.nd-di-name').evaluateAll((els) => els.map((e) => e.value));
-    assert.deepEqual(names.sort(), ['Captain Mira', 'Pier 9']);
+    assert.deepEqual(names.sort(), ['Boris', 'Captain Mira', 'Goblin', 'Pier 9']);
+    assert.equal(await page.locator('.nd-di-badge').count(), 2, 'the two read without the AI say so');
     assert.equal(row('SELECT COUNT(*) AS n FROM entities WHERE name IN (\'Captain Mira\',\'Pier 9\')').n, 0, 'nothing is written before Import');
     await W.shot(page, 'archive-' + look.name + '-5-review');
     await clean(page, look.name + ' review');

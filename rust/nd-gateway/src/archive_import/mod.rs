@@ -16,6 +16,8 @@ pub mod media;
 pub mod names;
 pub mod run;
 pub mod report;
+#[cfg(feature = "rar")]
+pub mod rar_read;
 pub mod safety;
 pub mod sources;
 pub mod sevenz_read;
@@ -526,6 +528,8 @@ fn refuse(cfg: &Config, db: &Connection, wid: i64, bid: i64, r: safety::Refusal)
 pub(crate) fn open_reader(format: detect::Format, path: &std::path::Path, enc: Option<&str>) -> Result<Box<dyn safety::ArchiveReader>, safety::Refusal> {
     Ok(match format {
         detect::Format::SevenZ => Box::new(sevenz_read::SevenReader::new(path)),
+        #[cfg(feature = "rar")]
+        detect::Format::Rar => Box::new(rar_read::RarReader::new(path, enc)),
         _ => Box::new(zip_read::ZipReader::open(path, enc)?),
     })
 }

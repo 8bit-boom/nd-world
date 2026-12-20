@@ -63,13 +63,21 @@ webp = { version = "0.3", default-features = false }
 encoding_rs = "0.8"
 sevenz-rust2 = { version = "0.28", default-features = false }
 
+# RAR reader (read-only: no writer, no encryption, no recovery, no threads, no CJK name detection)
+rars = { version = "=0.13.5", default-features = false, optional = true }
+
 [dev-dependencies]
 reqwest = { version = "0.12", default-features = false, features = ["stream", "json"] }
 tempfile = "3"
 flate2 = "1"
 # test archives are built in the tests (7z writer)
 sevenz-rust2 = { version = "0.28", default-features = false, features = ["compress", "aes256"] }
+# test RAR archives are built in the tests with the crate's own writer (never shipped: `rars` is a dev-dependency here, and an optional one above)
+rars = { version = "=0.13.5", default-features = false, features = ["write", "encryption"], optional = false }
 
 [features]
+# RAR archives (docs/IMPORT_PLAN.md IM-06, the owner's decision OD-01): read-only, pure Rust (`rars`, no C). Off in the default build until the
+# musl / Docker build has been run with it (see docs/FORK_STATUS.md); build with `--features rar` to get it.
+rar = ["dep:rars"]
 # heap profile for a hunt for big allocations: cargo build --release --features dhat-heap; run with ND_DHAT_SECS=<n>, it writes dhat-heap.json after n seconds and exits
 dhat-heap = ["dep:dhat"]

@@ -58,21 +58,21 @@ pub fn sniff(head: &[u8], name: &str) -> Format {
 
 /// Whether this version opens the format.
 pub fn supported(f: Format) -> bool {
-    matches!(f, Format::Zip | Format::SevenZ)
+    matches!(f, Format::Zip | Format::SevenZ) || (cfg!(feature = "rar") && f == Format::Rar)
 }
 
 /// The refusal for a format that cannot be opened: (status, plain message).
 pub fn refusal(f: Format) -> (u16, &'static str) {
     match f {
-        Format::Rar => (415, "This is a RAR archive. This version cannot open RAR files: repack it as .zip or .7z and upload that."),
+        Format::Rar => (415, "This is a RAR archive. This version cannot open RAR files (it was built without RAR support): repack it as .zip or .7z and upload that."),
         Format::Tar | Format::Gzip | Format::Bzip2 | Format::Xz => (415, "tar and gzip archives (.tar, .tar.gz, .tgz, .bz2, .xz) are not supported yet: repack it as .zip or .7z and upload that."),
-        _ => (415, "This file is not an archive nd-world can open (.zip or .7z)."),
+        _ => (415, if cfg!(feature = "rar") { "This file is not an archive nd-world can open (.zip, .7z or .rar)." } else { "This file is not an archive nd-world can open (.zip or .7z)." }),
     }
 }
 
 /// The extensions the dialog offers.
 pub fn formats() -> Vec<&'static str> {
-    vec![".zip", ".7z"]
+    if cfg!(feature = "rar") { vec![".zip", ".7z", ".rar"] } else { vec![".zip", ".7z"] }
 }
 
 #[cfg(test)]
@@ -99,10 +99,11 @@ mod tests {
     #[test]
     fn only_zip_and_7z_are_supported() {
         assert!(supported(Format::Zip) && supported(Format::SevenZ));
-        for f in [Format::Rar, Format::Tar, Format::Gzip, Format::Bzip2, Format::Xz, Format::Other] {
+        assert_eq!(supported(Format::Rar), cfg!(feature = "rar"), "RAR is read only when the build has the rar feature");
+        for f in [Format::Tar, Format::Gzip, Format::Bzip2, Format::Xz, Format::Other] {
             assert!(!supported(f));
         }
         assert!(refusal(Format::Rar).1.contains("repack it as .zip or .7z"));
-        assert_eq!(formats(), vec![".zip", ".7z"]);
+        assert_eq!(formats().contains(&".rar"), cfg!(feature = "rar"));
     }
 }

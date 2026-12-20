@@ -84,7 +84,8 @@ async fn the_options_say_what_this_version_reads() {
     let t = common::start("ai_opts.db").await;
     let (st, v) = call(&t, "GET", "/api/archive-import/options", None).await;
     assert_eq!(st, 200, "{v}");
-    assert_eq!(v["formats"], json!([".zip", ".7z"]));
+    let want = if cfg!(feature = "rar") { json!([".zip", ".7z", ".rar"]) } else { json!([".zip", ".7z"]) };
+    assert_eq!(v["formats"], want);
     assert_eq!(v["limits"]["max_upload_mb"], 512);
     assert_eq!(v["limits"]["max_files"], 5000);
     assert_eq!(v["limits"]["max_unpacked_mb"], 2048);
@@ -408,6 +409,8 @@ async fn a_damaged_zip_is_refused_plainly() {
 
 // ── other formats: detected and refused with a plain message (IM-05) ─────────────────────────────────────────────────
 
+// without the `rar` feature (the default build) a RAR is refused; with it, RAR is read (tests/archive_import_rar.rs)
+#[cfg(not(feature = "rar"))]
 #[tokio::test]
 async fn a_rar4_and_a_rar5_are_refused_with_the_repack_message() {
     let t = common::start("ai_rar.db").await;
@@ -471,7 +474,8 @@ async fn a_7z_is_listed_with_cyrillic_names_and_sizes() {
     let id = v["batch"]["id"].as_i64().unwrap();
     assert_eq!(call(&t, "POST", &format!("/api/archive-import/batches/{id}/encoding"), Some(json!({"encoding": "cp866"}))).await.0, 400);
     let (_, o) = call(&t, "GET", "/api/archive-import/options", None).await;
-    assert_eq!(o["formats"], json!([".zip", ".7z"]));
+    let want = if cfg!(feature = "rar") { json!([".zip", ".7z", ".rar"]) } else { json!([".zip", ".7z"]) };
+    assert_eq!(o["formats"], want);
 }
 
 #[tokio::test]
