@@ -588,7 +588,7 @@ async fn the_inventory_counts_every_class_and_folders_aggregate() {
     let (_, v) = call(&t, "GET", &format!("/api/archive-import/batches/{id}"), None).await;
     assert_eq!(v["ai_ready"], true);
     assert_eq!(item(&v, "Харбор/Мира.md")["effective"], "ai");
-    assert_eq!(item(&v, "Харбор/portrait.txt")["effective"], "skip");
+    assert_eq!(item(&v, "Харбор/portrait.txt")["effective"], "picture", "a picture is attached to the entity it matches (what matches nothing stays in the archive)");
     assert_eq!(v["counts"]["by_choice"]["ai"], 2);
     assert_eq!(item(&v, "Харбор/NPC/Boris.md")["allowed"], json!(["skip", "structured", "ai"]));
     assert_eq!(item(&v, "inner.zip")["allowed"], json!(["skip", "open"]));
@@ -626,11 +626,11 @@ async fn folder_choice_applies_to_compatible_children_only() {
     assert_eq!(item(&v, "Харбор/Мира.md")["effective"], "skip");
     // refused: a choice the class does not allow, one that is not a choice, one that exists later, an unknown file
     let idx_png = item(&v, "Харбор/portrait.txt")["idx"].as_i64().unwrap();
-    for (idx, choice, want) in [(idx_png, "ai", 400), (idx_png, "picture", 400), (idx_mira, "delete", 400), (9999, "skip", 404)] {
+    for (idx, choice, want) in [(idx_png, "ai", 400), (idx_png, "clip", 400), (idx_mira, "delete", 400), (9999, "skip", 404)] {
         let (st, r) = call(&t, "POST", &url, Some(json!({"items": [{"idx": idx, "choice": choice}]}))).await;
         assert_eq!(st, want, "{choice}: {r}");
     }
-    let (_, r) = call(&t, "POST", &url, Some(json!({"items": [{"idx": idx_png, "choice": "picture"}]}))).await;
+    let (_, r) = call(&t, "POST", &url, Some(json!({"items": [{"idx": idx_png, "choice": "clip"}]}))).await;
     assert!(r["detail"].as_str().unwrap().contains("not available in this version"), "{r}");
     // an archive inside may be opened; nothing else may
     let idx_inner = item(&v, "inner.zip")["idx"].as_i64().unwrap();

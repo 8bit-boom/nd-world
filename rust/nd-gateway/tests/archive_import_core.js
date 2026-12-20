@@ -96,11 +96,16 @@ test('sizes, summary and status words', () => {
   const s = core.summaryText(core.countsOf(its, true), { parts: 2, est_seconds: 240 });
   assert.match(s, /^6 files: 3 files for the AI \(2 parts, about 4 min of AI time, rough\)/);
   assert.match(s, /1 note or table as entities \(no AI\)/);
-  assert.match(s, /1 picture are not read in this version/);
+  const withPic = its.concat([{ idx: 9, path: 'x/p.png', folder: 'x', size: 5, class: 'image', format: 'png' }, { idx: 10, path: 'x/p.bmp', folder: 'x', size: 5, class: 'image', format: 'bmp' }]);
+  assert.deepEqual(core.allowedChoices('audio', 'mp3'), ['skip', 'clip']);
+  assert.equal(core.effectiveOf(withPic[6], true), 'picture');
+  assert.equal(core.effectiveOf(withPic[7], true), 'skip');
+  assert.match(core.summaryText(core.countsOf(withPic, true), null), /1 picture or clip to attach where they match/);
   assert.match(s, /2 skipped$/);
   assert.equal(core.statusText({ status: 'extracting', note: 'Unpacked 2 of 5' }), 'Unpacking… — Unpacked 2 of 5');
   assert.equal(core.statusText({ status: 'listed', note: 'x' }), 'Choose what to import');
-  assert.deepEqual(core.allowedChoices('image'), ['skip']);
+  assert.deepEqual(core.allowedChoices('image', 'bmp'), ['skip']);
+  assert.deepEqual(core.allowedChoices('image', 'png'), ['skip', 'picture']);
   assert.deepEqual(core.allowedChoices('structured', 'md'), ['skip', 'structured', 'ai']);
   assert.deepEqual(core.allowedChoices('structured', 'csv'), ['skip', 'structured']);
   assert.equal(core.classIcon('prose'), '📄');

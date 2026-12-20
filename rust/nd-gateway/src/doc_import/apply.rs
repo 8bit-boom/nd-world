@@ -438,13 +438,31 @@ pub fn apply(cfg: &Config, db: &Connection, wid: i64, user_id: i64, jid: i64, in
             Err(e) => a.failed.push(json!({"row": id_s, "name": s_of(row, "name"), "error": e})),
         }
     }
+    // an archive's pictures and clips go to the entries just written (before the relations: both are recorded for Undo)
+    let batch_id: i64 = db.query_row("SELECT batch_id FROM doc_import_jobs WHERE id=?1", params![jid], |r| r.get(0)).unwrap_or(0);
+    let (media_records, media_report) = if batch_id > 0 {
+        let written: Vec<(String, i64, String)> = a.created.iter().chain(a.merged.iter()).filter_map(|v| Some((v["row"].as_str()?.to_string(), v["id"].as_i64()?, v["name"].as_str().unwrap_or("").to_string()))).collect();
+        crate::archive_import::media::attach(cfg, db, wid, batch_id, &server, &written)
+    } else {
+        (vec![], json!({}))
+    };
+    if !media_records.is_empty() {
+        // attaching changed the entities: what they look like now is what Undo compares against
+        for v in a.created.iter_mut().chain(a.merged.iter_mut()) {
+            if let Some(id) = v["id"].as_i64() {
+                if media_records.iter().any(|r| r["entity_id"].as_i64() == Some(id)) {
+                    v["updated_at"] = json!(entity_updated(db, id));
+                }
+            }
+        }
+    }
     // the relations: between what was just written, and to what the world already had
     let (relations, unresolved, notes) = relate(db, wid, user_id, &a);
     let kept = if opts.keep_file { keep_files(cfg, db, wid, jid) } else { json!({"kept": [], "not_kept": []}) };
     let any = !a.created.is_empty() || !a.merged.is_empty();
     let record = json!({
         "at": job::now_secs(), "label": label, "created": a.created, "merged": a.merged, "skipped": a.skipped, "failed": a.failed, "relations": relations, "unresolved": unresolved,
-        "extra_notes": notes, "kept": kept, "undone": false,
+        "extra_notes": notes, "kept": kept, "undone": false, "media": media_records, "media_report": media_report,
     });
     let summary = format!("Imported: {} created, {} merged, {} skipped{}", a.created.len(), a.merged.len(), a.skipped, if a.failed.is_empty() { String::new() } else { format!(", {} failed", a.failed.len()) });
     if any {
@@ -456,7 +474,7 @@ pub fn apply(cfg: &Config, db: &Connection, wid: i64, user_id: i64, jid: i64, in
         let _ = db.execute("UPDATE doc_import_jobs SET status=?1, note=?2, updated_at=?3 WHERE id=?4", params![status, summary, job::now_secs(), jid]);
     }
     Ok(json!({"ok": true, "created": a.created, "merged": a.merged, "skipped": a.skipped, "failed": a.failed, "relations": record["relations"].as_array().map(|x| x.len()).unwrap_or(0),
-        "unresolved": record["unresolved"], "kept": record["kept"], "can_undo": any, "summary": summary}))
+        "unresolved": record["unresolved"], "kept": record["kept"], "can_undo": any, "summary": summary, "media": record["media_report"]}))
 }
 
 /// (relation ids made, relations that matched nothing, note ids made for them)
@@ -517,7 +535,27 @@ pub fn undo(db: &Connection, wid: i64, jid: i64) -> Result<Value, (u16, String)>
     if status != "applied" {
         return Err((409, if status == "undone" { "This import was already undone.".into() } else { "This import has not been written, so there is nothing to undo.".into() }));
     }
-    let rec: Value = serde_json::from_str(&blob).unwrap_or(json!({}));
+    let mut rec: Value = serde_json::from_str(&blob).unwrap_or(json!({}));
+    // pictures and clips an archive import attached go first, for the entities nobody edited since
+    let media: Vec<Value> = rec["media"].as_array().cloned().unwrap_or_default();
+    let (mut media_removed, mut media_left) = (0, 0);
+    if !media.is_empty() {
+        let recorded: HashMap<i64, String> = rec["created"].as_array().into_iter().flatten().chain(rec["merged"].as_array().into_iter().flatten()).filter_map(|v| Some((v["id"].as_i64()?, v["updated_at"].as_str()?.to_string()))).collect();
+        let unedited = |id: i64| recorded.get(&id).is_some_and(|u| *u == entity_updated(db, id));
+        let mut touched: Vec<i64> = Vec::new();
+        let (r, l) = crate::archive_import::media::undo(db, wid, &media, &unedited, &mut touched);
+        media_removed = r;
+        media_left = l;
+        for key in ["created", "merged"] {
+            if let Some(list) = rec[key].as_array_mut() {
+                for v in list.iter_mut() {
+                    if v["id"].as_i64().is_some_and(|id| touched.contains(&id)) {
+                        v["updated_at"] = json!(entity_updated(db, v["id"].as_i64().unwrap_or(0)));
+                    }
+                }
+            }
+        }
+    }
     let ours_rel: Vec<i64> = rec["relations"].as_array().map(|a| a.iter().filter_map(Value::as_i64).collect()).unwrap_or_default();
     let mut removed: Vec<Value> = Vec::new();
     let mut restored: Vec<Value> = Vec::new();
@@ -612,12 +650,12 @@ pub fn undo(db: &Connection, wid: i64, jid: i64) -> Result<Value, (u16, String)>
             let _ = db.execute("DELETE FROM entity_notes WHERE id=?1", params![n]);
         }
     }
-    let result = json!({"removed": removed, "restored": restored, "kept": kept});
+    let result = json!({"removed": removed, "restored": restored, "kept": kept, "media_removed": media_removed, "media_left": media_left});
     let mut rec = rec;
     rec["undone"] = json!(true);
     rec["undo_result"] = result.clone();
     let _ = db.execute("UPDATE doc_import_jobs SET status='undone', note=?1, applied_json=?2, updated_at=?3 WHERE id=?4", params![format!("Undone: {} removed, {} put back, {} left as they are", removed.len(), restored.len(), kept.len()), rec.to_string(), job::now_secs(), jid]);
-    Ok(json!({"ok": true, "removed": result["removed"], "restored": result["restored"], "kept": result["kept"]}))
+    Ok(json!({"ok": true, "removed": result["removed"], "restored": result["restored"], "kept": result["kept"], "media_removed": media_removed, "media_left": media_left}))
 }
 
 fn is_extra(rec: &Value, note: i64) -> bool {

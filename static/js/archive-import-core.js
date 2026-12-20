@@ -10,12 +10,17 @@
     if (cls === "prose") { return ["skip", "ai"]; }
     if (cls === "structured" && format === "md") { return ["skip", "structured", "ai"]; }
     if (cls === "structured" && STRUCTURED_FORMATS.indexOf(format) >= 0) { return ["skip", "structured"]; }
+    if (cls === "image" && PICTURE_FORMATS.indexOf(format) >= 0) { return ["skip", "picture"]; }
+    if (cls === "audio" && CLIP_FORMATS.indexOf(format) >= 0) { return ["skip", "clip"]; }
     if (cls === "archive") { return ["skip", "open"]; }
     return ["skip"];
   }
 
   // The formats of notes and tables this version reads without the AI.
   var STRUCTURED_FORMATS = ["md", "csv", "tsv", "json"];
+  // The pictures a Media tab keeps and the clips it plays.
+  var PICTURE_FORMATS = ["png", "jpg", "jpeg", "gif", "webp", "avif"];
+  var CLIP_FORMATS = ["mp3", "ogg", "oga", "wav", "m4a", "flac", "opus", "aac"];
 
   function allowedOf(item) { return Array.isArray(item.allowed) ? item.allowed : allowedChoices(item.class, item.format); }
 
@@ -23,10 +28,13 @@
   function effectiveOf(item, aiReady) {
     if (item.choice && allowedOf(item).indexOf(item.choice) >= 0) { return item.choice; }
     if (item.class === "structured" && STRUCTURED_FORMATS.indexOf(item.format) >= 0) { return "structured"; }
+    var allowed = allowedOf(item);
+    if (item.class === "image" && allowed.indexOf("picture") >= 0) { return "picture"; }
+    if (item.class === "audio" && allowed.indexOf("clip") >= 0) { return "clip"; }
     return item.class === "prose" && aiReady ? "ai" : "skip";
   }
 
-  var CHOICE_LABEL = { skip: "Skip", structured: "Make entities (no AI)", ai: "Read with the AI", open: "Open it and list what is inside" };
+  var CHOICE_LABEL = { skip: "Skip", structured: "Make entities (no AI)", picture: "Attach to the entity it matches", clip: "Attach to the entity it matches", ai: "Read with the AI", open: "Open it and list what is inside" };
   function choiceLabel(c) { return CHOICE_LABEL[c] || c; }
 
   var ICON = { prose: "📄", structured: "🗒", ndexport: "📦", image: "🖼", audio: "🎵", video: "🎬", map: "🗺", archive: "🗜", ignored: "🧹", unsupported: "🚫" };
@@ -130,9 +138,11 @@
       parts.push(t);
     }
     if (c.byChoice.structured) { parts.push(plural(c.byChoice.structured, "note or table", "notes and tables") + " as entities (no AI)"); }
+    var media = (c.byChoice.picture || 0) + (c.byChoice.clip || 0);
+    if (media) { parts.push(plural(media, "picture or clip", "pictures and clips") + " to attach where they match (the rest stay in the archive)"); }
     if (c.byChoice.open) { parts.push(plural(c.byChoice.open, "inner archive", "inner archives") + " to open"); }
     var later = [];
-    [["ndexport", "nd-world export", "nd-world exports"], ["image", "picture", "pictures"], ["audio", "audio file", "audio files"], ["video", "video", "videos"], ["map", "map", "maps"]].forEach(function (p) {
+    [["ndexport", "nd-world export", "nd-world exports"], ["video", "video", "videos"], ["map", "map", "maps"]].forEach(function (p) {
       if (c.byClass[p[0]]) { later.push(plural(c.byClass[p[0]], p[1], p[2])); }
     });
     var skipped = c.byChoice.skip || 0;

@@ -11,6 +11,7 @@
 pub mod classify;
 pub mod detect;
 pub mod inventory;
+pub mod media;
 pub mod names;
 pub mod run;
 pub mod safety;
@@ -56,6 +57,7 @@ enum Route {
     Cancel(i64),
     Continue(i64),
     Discard(i64),
+    Thumb(i64, i64),
 }
 
 fn num(s: &str) -> Option<i64> {
@@ -77,6 +79,7 @@ fn parse(method: &Method, path: &str) -> Option<Route> {
         ("POST", ["api", "archive-import", "batches", id, "cancel"]) => Some(Route::Cancel(num(id)?)),
         ("POST", ["api", "archive-import", "batches", id, "continue"]) => Some(Route::Continue(num(id)?)),
         ("POST", ["api", "archive-import", "batches", id, "discard"]) => Some(Route::Discard(num(id)?)),
+        ("GET", ["api", "archive-import", "batches", id, "items", idx, "thumb"]) => Some(Route::Thumb(num(id)?, idx.parse::<i64>().ok().filter(|n| *n >= 0)?)),
         _ => None,
     }
 }
@@ -199,8 +202,28 @@ fn blocking(cfg: &Config, route: Route, wid: i64, user_id: i64, body: &[u8], lan
         },
         Route::Cancel(id) => body_of(StatusCode::OK, &json!({"ok": run::cancel(&db, wid, id)})),
         Route::Discard(id) => discard(cfg, &db, wid, id),
+        Route::Thumb(id, idx) => thumb(cfg, &db, wid, id, idx),
         Route::Upload | Route::Chunk | Route::Complete => detail(StatusCode::NOT_IMPLEMENTED, "Not here"),
     }
+}
+
+/// `GET batches/{id}/items/{idx}/thumb`: an unpacked picture of this batch, for the review list (GM only; never cached).
+fn thumb(cfg: &Config, db: &Connection, wid: i64, id: i64, idx: i64) -> Response<Body> {
+    let ours: bool = db.query_row("SELECT 1 FROM archive_imports WHERE id=?1 AND world_id=?2", params![id, wid], |_| Ok(())).is_ok();
+    let items = load_items(db, id);
+    let Some(it) = items.iter().find(|i| i.idx == idx).filter(|i| ours && i.class == "image" && i.status == "extracted" && i.size <= Limits::from_env().max_image_file as i64) else {
+        return detail(StatusCode::NOT_FOUND, "No such picture in this import");
+    };
+    let file = media::file_of(&store::tmp_dir(cfg, id), it);
+    let Ok(bytes) = std::fs::read(&file) else { return detail(StatusCode::NOT_FOUND, "The picture is not unpacked") };
+    let mime = match image::guess_format(&bytes) {
+        Ok(image::ImageFormat::Png) => "image/png",
+        Ok(image::ImageFormat::Jpeg) => "image/jpeg",
+        Ok(image::ImageFormat::Gif) => "image/gif",
+        Ok(image::ImageFormat::WebP) => "image/webp",
+        _ => "application/octet-stream",
+    };
+    Response::builder().status(StatusCode::OK).header("content-type", mime).header("cache-control", "private, no-store").header("x-content-type-options", "nosniff").header("content-security-policy", "default-src 'none'; sandbox").body(Body::from(bytes)).unwrap_or_else(|_| detail(StatusCode::INTERNAL_SERVER_ERROR, "Could not send the picture"))
 }
 
 // ── what the dialog needs ───────────────────────────────────────────────────────────────────────────────────────────

@@ -3197,6 +3197,10 @@ body.home-night-on .home-edit-link { display: none; }
 .nd-di-pick{width:1.2rem!important;height:1.2rem;flex:0 0 auto}
 .nd-di-dup{display:flex;flex-direction:column;gap:.15rem;font-size:.75rem;color:var(--text-dim)}
 .nd-di-badge{display:inline-block;padding:0 .4rem;border:1px solid var(--border);border-radius:999px;font-size:.7rem;color:var(--text-dim);margin-right:.25rem}
+.nd-di-media{list-style:none;margin:.2rem 0;padding:0;display:flex;flex-wrap:wrap;gap:.4rem;font-size:.7rem;color:var(--text-dim)}
+.nd-di-media li{display:flex;align-items:center;gap:.3rem;max-width:100%}
+.nd-di-media img{width:48px;height:48px;object-fit:cover;border-radius:4px;border:1px solid var(--border)}
+.nd-di-media span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:14rem}
 .nd-di-more summary{cursor:pointer;font-size:.76rem;color:var(--text-dim);padding:.3rem 0;overflow-wrap:anywhere}
 .nd-di-body{font-family:inherit}
 @media (max-width:720px){.nd-di-pick{width:1.5rem!important;height:1.5rem}.nd-di-tools button,.nd-di-banner button{min-height:44px}.nd-di-top .nd-di-kind{max-width:48%}}

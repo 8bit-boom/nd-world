@@ -202,7 +202,7 @@ async fn prose_files_become_a_doc_import_job_linked_to_the_batch() {
     assert_eq!(st, 200, "{v}");
     let id = v["batch"]["id"].as_i64().unwrap();
     assert_eq!(item(&v, "Харбор/notes.md")["effective"], "ai");
-    assert_eq!(item(&v, "pic.png")["effective"], "skip");
+    assert_eq!(item(&v, "pic.png")["effective"], "picture");
     let (st, v) = start(&t, id, json!({"default_kind": "note", "tags": ["vault"]})).await;
     assert_eq!(st, 200, "{v}");
     let v = settle(&t, id).await;

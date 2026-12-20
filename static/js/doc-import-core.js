@@ -58,7 +58,7 @@
         id: r.id, tick: !!r.tick, name: r.name || "", kind: r.kind || "note", subtype: r.subtype || "", tags: (r.tags || []).join(", "), aliases: (r.aliases || []).join(", "),
         summary: r.summary || "", body: r.body || "", relations: r.relations || [], pages: r.pages || [], sections: r.sections || [], quote: r.quote || "",
         confidence: r.confidence || "medium", warnings: r.warnings || [], cut: !!r.cut, bodyChars: r.body_chars | 0,
-        structured: !!r.structured, sourcePath: (r.source && r.source.path) || "", folder: r.folder || "", mediaCount: (r.media || []).length,
+        structured: !!r.structured, sourcePath: (r.source && r.source.path) || "", folder: r.folder || "", mediaCount: (r.media || []).length, media: r.media || [],
         candidates: r.candidates || [], action: (r.decision && r.decision.action) || "create", target: (r.decision && r.decision.target_id) | 0,
       };
     });

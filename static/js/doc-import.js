@@ -201,6 +201,21 @@
     return s;
   }
 
+  var HOW = { explicit: "named in the file", name: "same name", folder: "same folder" };
+
+  // The pictures and clips an archive import matched to this entry (GM only; the thumbnails come from the batch's private folder).
+  function mediaHtml(r) {
+    if (!r.media || !r.media.length || !S.batchId) { return ""; }
+    return '<ul class="nd-di-media">' + r.media.slice(0, 6).map(function (m) {
+      var how = HOW[m.how] || m.how;
+      var label = esc(m.path) + " · " + esc(how) + (m.ready ? "" : " · not unpacked");
+      if (m.class === "image" && m.ready) {
+        return '<li title="' + attr(m.path + " · " + how) + '"><img loading="lazy" alt="' + attr(m.path) + '" width="48" height="48" src="/api/archive-import/batches/' + S.batchId + "/items/" + m.item_idx + '/thumb"><span>' + label + "</span></li>";
+      }
+      return "<li>" + (m.class === "audio" ? "🎵 " : "🖼 ") + "<span>" + label + "</span></li>";
+    }).join("") + "</ul>";
+  }
+
   function rowHtml(r) {
     var flags = r.warnings.map(function (w) { return '<li>⚠ ' + esc(w) + "</li>"; }).join("");
     if (r.confidence === "low" && !r.warnings.length) { flags += "<li>⚠ The model is not sure about this one.</li>"; }
@@ -214,7 +229,7 @@
       (r.structured ? '<p class="nd-stats-sub"><span class="nd-di-badge">No AI</span> Read from ' + esc(r.sourcePath || "the archive") + (r.mediaCount ? " · " + r.mediaCount + " picture(s)/clip(s)" : "") + "</p>" : "") +
       '<input class="nd-di-tags" value="' + attr(r.tags) + '" placeholder="tags, comma separated" aria-label="Tags">' +
       '<textarea class="nd-di-summary" rows="2" placeholder="Summary" aria-label="Summary">' + esc(r.summary) + "</textarea>" +
-      (flags ? '<ul class="nd-stats-flags">' + flags + "</ul>" : "") + dup +
+      (flags ? '<ul class="nd-stats-flags">' + flags + "</ul>" : "") + mediaHtml(r) + dup +
       '<details class="nd-di-more"><summary>Text (' + r.bodyChars.toLocaleString("en-US") + " characters)" + (source(r) ? " · " + esc(source(r)) : "") + '</summary><textarea class="nd-di-body" rows="8" aria-label="Body">' + esc(r.body) + "</textarea></details></li>";
   }
 
@@ -235,6 +250,7 @@
     var c = core.counts(S.state);
     var kindFilter = '<option value="">All kinds (' + c.total + ")</option>" + Object.keys(c.kinds).map(function (k) { return '<option value="' + attr(k) + '">' + esc(k) + " (" + c.kinds[k] + ")</option>"; }).join("");
     var meta = v.meta || {};
+    S.batchId = meta.batch_id || 0;
     var notes = [];
     if (v.failed) { notes.push(v.failed + " of " + v.total + " parts failed — Continue asks them again."); }
     if (meta.cut_parts) { notes.push(meta.cut_parts + " answers were cut off: the last entry of each is flagged."); }

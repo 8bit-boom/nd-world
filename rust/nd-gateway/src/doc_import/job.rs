@@ -618,6 +618,23 @@ pub fn review(db: &Connection, wid: i64, jid: i64) -> Option<(Vec<Value>, Value)
     let mut merged = n_ai;
     merged.extend(structured);
     let existing = dupes::existing_of(db, wid);
+    // an archive's pictures and clips: what each entry named, and what the matching rules found among the unpacked files
+    let batch_id: i64 = db.query_row("SELECT batch_id FROM doc_import_jobs WHERE id=?1", params![jid], |r| r.get(0)).unwrap_or(0);
+    let media_rows: Vec<Vec<Value>> = if batch_id > 0 {
+        let keys: Vec<(Vec<String>, String, String, Vec<proposal::MediaRef>)> = merged
+            .iter()
+            .map(|p| {
+                let names = std::iter::once(&p.name).chain(p.aliases.iter()).map(|n| dupes::norm_name(n)).filter(|n| !n.is_empty()).collect();
+                let path = p.source.as_ref().map(|s| s.path.clone()).unwrap_or_default();
+                let folder = path.rsplit_once('/').map(|(f, _)| f.to_string()).unwrap_or_default();
+                let stem = path.rsplit('/').next().unwrap_or("").rsplit_once('.').map(|(a, _)| a.to_string()).unwrap_or_default();
+                (names, folder, stem, p.media.clone())
+            })
+            .collect();
+        crate::archive_import::media::decorate(db, batch_id, &keys)
+    } else {
+        vec![]
+    };
     let rows: Vec<Value> = merged
         .iter()
         .enumerate()
@@ -630,14 +647,14 @@ pub fn review(db: &Connection, wid: i64, jid: i64) -> Option<(Vec<Value>, Value)
                 "id": format!("r{}", i + 1), "name": p.name, "kind": p.kind, "subtype": p.subtype, "aliases": p.aliases, "summary": p.summary, "body": p.body, "tags": p.tags,
                 "relations": p.relations, "pages": p.pages, "sections": p.sections, "quote": p.quote, "confidence": p.confidence, "warnings": p.warnings, "cut": p.cut,
                 "body_chars": p.body.chars().count(), "tick": !low,
-                "structured": is_structured, "folder": p.folder, "source": p.source, "external_id": p.external_id, "fields": p.fields, "media": p.media, "links": p.links,
+                "structured": is_structured, "folder": p.folder, "source": p.source, "external_id": p.external_id, "fields": p.fields, "media": media_rows.get(i).cloned().unwrap_or_else(|| p.media.iter().map(|m| json!({"item_idx": m.item_idx, "how": m.how})).collect()), "links": p.links,
                 "visibility": p.visibility, "content_sha256": p.content_sha256, "template": p.template,
                 "decision": {"action": h["decision"], "target_id": h.get("target_id").cloned().unwrap_or(json!(0))}, "candidates": h["candidates"],
             })
         })
         .collect();
     let failed_parts: Vec<Value> = parts.iter().filter(|p| p.4 == "error").map(|p| json!({"idx": p.0 + 1, "label": p.1})).collect();
-    Some((rows, json!({"parts": parts.len(), "cut_parts": cut_parts, "failed_parts": failed_parts})))
+    Some((rows, json!({"parts": parts.len(), "cut_parts": cut_parts, "failed_parts": failed_parts, "batch_id": batch_id})))
 }
 
 /// `GET /api/doc-import/jobs/{id}`.
