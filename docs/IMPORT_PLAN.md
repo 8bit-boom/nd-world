@@ -876,7 +876,7 @@ assert correctness in debug); `similar_is_never_merged_automatically`.
 **Depends on:** none.
 
 ### IM-20 Merge strategies with a field-level diff (M)
-Status: TODO
+Status: DONE ec1a484e
 
 **Problem/evidence:** merge only fills empty fields and appends a section (`DOCUMENT_IMPORT.md` "Apply and undo").
 
