@@ -251,6 +251,64 @@ pub fn start(cfg: &Config, db: &Connection, wid: i64, user_id: i64, input: &Valu
     Ok(jid)
 }
 
+/// A part found without any model (a note with frontmatter, a table row). The archive import's structured readers fill these in a later step; until then
+/// `start_for_batch` accepts none.
+pub struct StructuredPart {
+    pub label: String,
+    pub file_idx: usize,
+    pub proposals: Vec<Proposal>,
+}
+
+/// The job of an archive batch: like `start`, for files the archive import staged (`doc_import_files` with `job_id=0`). There is no ten-file cap (the
+/// character cap of the job stays), the AI is needed only because these files are read by it, and the job remembers its batch in `batch_id`.
+/// `options` is the dialog's options object, read by `opts_from`.
+#[allow(clippy::too_many_arguments)]
+pub fn start_for_batch(cfg: &Config, db: &Connection, wid: i64, user_id: i64, batch_id: i64, file_ids: &[i64], structured: Vec<StructuredPart>, options: &Value, lang: &str) -> Result<i64, (u16, String)> {
+    if !structured.is_empty() {
+        return Err((501, "Notes and tables read without the AI are not available in this version".into()));
+    }
+    if !ensure_tables(db) {
+        return Err((500, "Could not prepare the import tables".into()));
+    }
+    purge(db);
+    if db.query_row("SELECT 1 FROM doc_import_jobs WHERE world_id=?1 AND created_by=?2 AND status='running'", params![wid, user_id], |_| Ok(())).is_ok() {
+        return Err((409, "A document import is already running in this world. Wait for it, or stop it first.".into()));
+    }
+    if file_ids.is_empty() {
+        return Err((400, "There are no documents to read".into()));
+    }
+    if crate::ai::backend(db).is_none() {
+        return Err((400, "The AI is not set up: choose a model in Settings first".into()));
+    }
+    let mut files: Vec<(i64, String, i64)> = Vec::new();
+    for id in file_ids {
+        let row = db.query_row("SELECT id, name, chars FROM doc_import_files WHERE id=?1 AND world_id=?2 AND user_id=?3 AND job_id=0", params![id, wid, user_id], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?, r.get::<_, i64>(2)?))).optional().ok().flatten();
+        match row {
+            Some(r) if !files.iter().any(|f| f.0 == r.0) => files.push(r),
+            Some(_) => {}
+            None => return Err((404, "The text of one of the files is not there any more (it is kept for a day). Continue the import to read it again.".into())),
+        }
+    }
+    let total_chars: i64 = files.iter().map(|f| f.2).sum();
+    if total_chars as usize > text::MAX_JOB_CHARS {
+        return Err((413, format!("Together the documents hold {total_chars} characters; the limit for one import is {}. Choose fewer files and import the rest in another go.", text::MAX_JOB_CHARS)));
+    }
+    let opts = opts_from(db, wid, options);
+    let now = now_secs();
+    db.execute(
+        "INSERT INTO doc_import_jobs (world_id, created_by, status, phase, note, options_json, files_json, lang, created_at, updated_at) VALUES (?1,?2,'running','prepare','Reading the documents…',?3,?4,?5,?6,?6)",
+        params![wid, user_id, serde_json::to_string(&opts).unwrap_or_default(), json!(files.iter().map(|f| json!({"id": f.0, "name": f.1})).collect::<Vec<_>>()).to_string(), lang, now],
+    )
+    .map_err(|_| (500, "Could not start the import".to_string()))?;
+    let jid = db.last_insert_rowid();
+    let _ = db.execute("UPDATE doc_import_jobs SET batch_id=?1 WHERE id=?2", params![batch_id, jid]);
+    for f in &files {
+        let _ = db.execute("UPDATE doc_import_files SET job_id=?1, original=NULL WHERE id=?2", params![jid, f.0]);
+    }
+    spawn(cfg.clone(), wid, jid);
+    Ok(jid)
+}
+
 fn spawn(cfg: Config, wid: i64, jid: i64) {
     std::thread::spawn(move || {
         if let Ok(rt) = tokio::runtime::Builder::new_current_thread().enable_all().build() {

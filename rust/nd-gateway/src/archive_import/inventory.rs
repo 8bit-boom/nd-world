@@ -71,6 +71,7 @@ pub fn default_note(it: &Item, ai_ready: bool) -> String {
         "image" => "Pictures are matched to entities by name in a later version".into(),
         "audio" | "video" => "Clips are attached to entities in a later version".into(),
         "map" => "Battle maps are imported in a later version".into(),
+        "archive" if it.parent_idx >= 0 => "An archive inside an inner archive is not opened (one level only)".into(),
         "archive" => "An archive inside the archive: choose “open” to list it".into(),
         _ => String::new(),
     }

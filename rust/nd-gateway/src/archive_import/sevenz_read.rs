@@ -268,6 +268,7 @@ impl ArchiveReader for SevenReader {
                     }
                     r
                 })();
+                budget.member_done(i, &one);
                 out.push((i, one));
             }
             if let Err(m) = budget.check_alive() {
@@ -281,11 +282,15 @@ impl ArchiveReader for SevenReader {
                 Ok(()) => map_error(e).message,
             };
             for p in pending {
-                out.push((p, Err(format!("Not unpacked: {why}"))));
+                let res = Err(format!("Not unpacked: {why}"));
+                budget.member_done(p, &res);
+                out.push((p, res));
             }
         } else {
             for p in pending {
-                out.push((p, Err("It was not found in the archive".into())));
+                let res = Err("It was not found in the archive".to_string());
+                budget.member_done(p, &res);
+                out.push((p, res));
             }
         }
         Ok(out)

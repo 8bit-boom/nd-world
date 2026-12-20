@@ -14,7 +14,7 @@ pub fn now() -> i64 {
 }
 
 /// Statuses in which a batch still holds its private folder and blocks the next upload.
-pub const ACTIVE: &str = "'uploading','listed','extracting','review','interrupted'";
+pub const ACTIVE: &str = "'uploading','listed','extracting','review','interrupted','error'";
 
 pub fn ensure_tables(db: &Connection) -> bool {
     let ok = db
@@ -87,6 +87,27 @@ pub fn purge_batch(cfg: &Config, db: &Connection, batch_id: i64) {
     let _ = db.execute("DELETE FROM archive_imports WHERE id=?1", params![batch_id]);
 }
 
+/// A batch in review follows its document-import job: applied, undone or discarded there means finished here, and its private folder is deleted.
+pub fn reconcile(cfg: &Config, db: &Connection) {
+    let rows: Vec<(i64, String)> = db
+        .prepare("SELECT b.id, j.status FROM archive_imports b JOIN doc_import_jobs j ON j.id=b.doc_job_id WHERE b.status='review' AND j.status IN ('applied','undone','discarded')")
+        .and_then(|mut s| s.query_map([], |r| Ok((r.get(0)?, r.get(1)?))).map(|it| it.flatten().collect()))
+        .unwrap_or_default();
+    for (id, st) in rows {
+        let _ = db.execute("UPDATE archive_imports SET status=?1, phase='', updated_at=?2 WHERE id=?3", params![st, now(), id]);
+        remove_tmp(cfg, id);
+    }
+    // the job was purged (a week old) before anybody finished with it
+    let gone: Vec<i64> = db
+        .prepare("SELECT id FROM archive_imports WHERE status='review' AND doc_job_id>0 AND doc_job_id NOT IN (SELECT id FROM doc_import_jobs)")
+        .and_then(|mut s| s.query_map([], |r| r.get(0)).map(|it| it.flatten().collect()))
+        .unwrap_or_default();
+    for id in gone {
+        let _ = db.execute("UPDATE archive_imports SET status='discarded', phase='', updated_at=?1 WHERE id=?2", params![now(), id]);
+        remove_tmp(cfg, id);
+    }
+}
+
 /// At start-up and now and then: mark what was running as interrupted, drop what expired, and delete private folders nobody needs.
 /// Returns the number of folders removed.
 pub fn sweep(cfg: &Config, db: &Connection) -> usize {
@@ -97,6 +118,7 @@ pub fn sweep_at(root: &Path, cfg: &Config, db: &Connection, now: i64, keep: i64)
     if !ensure_tables(db) {
         return 0;
     }
+    reconcile(cfg, db);
     let _ = db.execute("UPDATE archive_imports SET status='interrupted', note='The server restarted while the files were being unpacked. Continue to pick up where it stopped.', updated_at=?1 WHERE status='extracting'", params![now]);
     let cutoff = now - keep;
     // batches nobody finished are dropped after the retention; batches in review / applied only lose their folder

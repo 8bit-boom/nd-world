@@ -222,11 +222,20 @@ pub struct Budget {
     cancel: Arc<AtomicBool>,
     /// where to look at free disk space while writing (None: not checked)
     pub disk_dir: Option<PathBuf>,
+    /// called by the readers when one member is done (its idx and what came of it), so a caller can show progress and use the file at once
+    pub on_member: Option<Box<dyn FnMut(usize, &Result<u64, String>)>>,
 }
 
 impl Budget {
     pub fn new(limits: Limits, secs: u64, cancel: Arc<AtomicBool>) -> Budget {
-        Budget { limits, entries: 0, files: 0, declared: 0, written: 0, deadline: Instant::now() + Duration::from_secs(secs), cancel, disk_dir: None }
+        Budget { limits, entries: 0, files: 0, declared: 0, written: 0, deadline: Instant::now() + Duration::from_secs(secs), cancel, disk_dir: None, on_member: None }
+    }
+
+    /// A reader finished a member.
+    pub fn member_done(&mut self, idx: usize, result: &Result<u64, String>) {
+        if let Some(f) = self.on_member.as_mut() {
+            f(idx, result);
+        }
     }
 
     pub fn with_disk(mut self, dir: &Path) -> Budget {

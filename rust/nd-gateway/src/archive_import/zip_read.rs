@@ -153,7 +153,9 @@ impl ArchiveReader for ZipReader {
         let mut fatal: Option<String> = None;
         for idx in wanted {
             if let Some(f) = &fatal {
-                out.push((*idx, Err(format!("Not unpacked: {f}"))));
+                let res = Err(format!("Not unpacked: {f}"));
+                budget.member_done(*idx, &res);
+                out.push((*idx, res));
                 continue;
             }
             let res = (|| -> Result<u64, String> {
@@ -177,6 +179,7 @@ impl ArchiveReader for ZipReader {
                     fatal = Some(m);
                 }
             }
+            budget.member_done(*idx, &res);
             out.push((*idx, res));
         }
         Ok(out)

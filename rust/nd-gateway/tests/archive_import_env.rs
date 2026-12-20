@@ -66,3 +66,22 @@ async fn the_disk_guard_refuses_with_507() {
     std::env::remove_var("ND_MIN_FREE_MB");
     assert_eq!(upload(&t, zip_of(&[("a.md", b"x")])).await.0, 200);
 }
+
+#[tokio::test]
+async fn extraction_refuses_when_the_disk_guard_trips() {
+    let _g = ENV.lock().unwrap_or_else(|e| e.into_inner());
+    let t = common::start("aie_start507.db").await;
+    common::point_ai_at(&t, "http://127.0.0.1:9");
+    let (st, v) = upload(&t, zip_of(&[("a.md", b"Captain Mira commands the Gull from Pier 9.")])).await;
+    assert_eq!(st, 200, "{v}");
+    let id = v["batch"]["id"].as_i64().unwrap();
+    std::env::set_var("ND_MIN_FREE_MB", "999999999");
+    let (status, _, text) = common::send(&t.app, "POST", &format!("/api/archive-import/batches/{id}/start"), &t.gm, Some(serde_json::json!({})), &[]).await;
+    std::env::remove_var("ND_MIN_FREE_MB");
+    assert_eq!(status.as_u16(), 507, "{text}");
+    assert!(text.contains("free disk space"), "{text}");
+    // nothing was started: still listed, nothing unpacked
+    let (_, _, text) = common::send(&t.app, "GET", &format!("/api/archive-import/batches/{id}"), &t.gm, None, &[]).await;
+    let v: Value = serde_json::from_str(&text).unwrap();
+    assert_eq!(v["batch"]["status"], "listed");
+}
