@@ -5,12 +5,28 @@
   function esc(s) { return String(s == null ? "" : s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;"); }
   function escAttr(s) { return esc(s).replace(/'/g, "&#39;"); }
 
+  // "" / "auto" / 0 = the level the document uses most; 1..6 = that heading level
+  function headingLevel(v) { var n = parseInt(v, 10); return n >= 1 && n <= 6 ? n : 0; }
+
+  // The two extra controls of "One entity per heading, no AI": the heading level, and the optional AI step (prefix: "nd-di" or "nd-ai").
+  function headingOptionsHtml(prefix) {
+    return '<div class="nd-di-heading" id="' + prefix + '-hbox" hidden>' +
+      '<label>Heading level <select id="' + prefix + '-hlevel"><option value="">The level the document uses most</option><option value="1">1 (#)</option><option value="2">2 (##)</option><option value="3">3 (###)</option><option value="4">4 (####)</option></select></label>' +
+      '<label class="nd-stats-opt"><input type="checkbox" id="' + prefix + '-aifill"> Let the AI write summaries and pick kinds (it never changes the text)</label></div>';
+  }
+  function toggleHeadingOptions(prefix) {
+    var sel = typeof document !== "undefined" && document.getElementById(prefix + "-split"), box = typeof document !== "undefined" && document.getElementById(prefix + "-hbox");
+    if (sel && box) { box.hidden = sel.value !== "heading_noai"; }
+  }
+
   // What POST /api/doc-import/jobs gets from the setup form.
   function startPayload(fileIds, f) {
     var s = function (k, n) { return String(f[k] == null ? "" : f[k]).trim().slice(0, n); };
     var o = {
       kinds: Array.isArray(f.kinds) ? f.kinds.slice(0, 40) : [],
-      split: ["ai", "heading", "list"].indexOf(f.split) >= 0 ? f.split : "ai",
+      split: ["ai", "heading", "list", "heading_noai"].indexOf(f.split) >= 0 ? f.split : "ai",
+      ai_fill: f.split === "heading_noai" && f.ai_fill === true,
+      heading_level: f.split === "heading_noai" ? headingLevel(f.heading_level) : 0,
       default_kind: s("default_kind", 40),
       tags: String(f.tags == null ? "" : f.tags).split(",").map(function (t) { return t.trim().toLowerCase(); }).filter(Boolean).slice(0, 12),
       folder: s("folder", 200),
@@ -162,7 +178,7 @@
   var POLLS = [1000, 1500, 2500, 4000, 6000];
   function pollDelay(failures) { return POLLS[Math.min(POLLS.length - 1, Math.max(0, failures || 0))]; }
 
-  var api = { esc: esc, escAttr: escAttr, startPayload: startPayload, fileLine: fileLine, progressText: progressText, reviewState: reviewState, setAll: setAll, filterRows: filterRows, counts: counts, choices: choices, choiceValue: choiceValue, setChoice: setChoice, applyPayload: applyPayload, modelDefaultLabel: modelDefaultLabel, modelOptionsHtml: modelOptionsHtml, modelLine: modelLine, resultText: resultText, undoText: undoText, pollDelay: pollDelay, mb: mb };
+  var api = { headingLevel: headingLevel, headingOptionsHtml: headingOptionsHtml, toggleHeadingOptions: toggleHeadingOptions, esc: esc, escAttr: escAttr, startPayload: startPayload, fileLine: fileLine, progressText: progressText, reviewState: reviewState, setAll: setAll, filterRows: filterRows, counts: counts, choices: choices, choiceValue: choiceValue, setChoice: setChoice, applyPayload: applyPayload, modelDefaultLabel: modelDefaultLabel, modelOptionsHtml: modelOptionsHtml, modelLine: modelLine, resultText: resultText, undoText: undoText, pollDelay: pollDelay, mb: mb };
   if (typeof module !== "undefined" && module.exports) { module.exports = api; }
   root.ndDocImportCore = api;
 })(typeof window !== "undefined" ? window : globalThis);

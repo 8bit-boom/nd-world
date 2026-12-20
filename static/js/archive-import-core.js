@@ -205,7 +205,9 @@
     var s = function (k, n) { return String(f[k] == null ? "" : f[k]).trim().slice(0, n); };
     return {
       kinds: Array.isArray(f.kinds) ? f.kinds.slice(0, 40) : [],
-      split: ["ai", "heading", "list"].indexOf(f.split) >= 0 ? f.split : "ai",
+      split: ["ai", "heading", "list", "heading_noai"].indexOf(f.split) >= 0 ? f.split : "ai",
+      ai_fill: f.split === "heading_noai" && f.ai_fill === true,
+      heading_level: f.split === "heading_noai" && parseInt(f.heading_level, 10) >= 1 && parseInt(f.heading_level, 10) <= 6 ? parseInt(f.heading_level, 10) : 0,
       default_kind: s("default_kind", 40),
       tags: String(f.tags == null ? "" : f.tags).split(",").map(function (t) { return t.trim().toLowerCase(); }).filter(Boolean).slice(0, 12),
       folder: s("folder", 200),

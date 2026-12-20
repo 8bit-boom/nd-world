@@ -491,3 +491,21 @@ async fn only_twenty_inner_archives_are_opened_and_a_non_archive_is_refused() {
     assert!(notes.iter().any(|n| n.contains("At most 20 inner archives")), "{notes:?}");
     assert!(notes.iter().any(|n| n.contains("not an archive nd-world can open")), "{notes:?}");
 }
+
+#[tokio::test]
+async fn the_heading_split_without_ai_works_on_an_archive_batch_and_never_calls_the_model() {
+    let (t, studio) = world("ais_headings.db", by_words(vec![])).await;
+    let (_, v) = upload(&t, "vault.zip", vault()).await;
+    let id = v["batch"]["id"].as_i64().unwrap();
+    let (st, v) = start(&t, id, json!({"split": "heading_noai", "heading_level": 2, "default_kind": "note"})).await;
+    assert_eq!(st, 200, "{v}");
+    let v = settle(&t, id).await;
+    let jid = v["batch"]["doc_job_id"].as_i64().unwrap();
+    let job = wait_job(&t, jid).await;
+    assert_eq!(job["status"], "done", "{job}");
+    let names: Vec<&str> = job["review"].as_array().unwrap().iter().map(|r| r["name"].as_str().unwrap()).collect();
+    assert_eq!(names, vec!["Crew"], "{job}");
+    assert!(job["note"].as_str().unwrap().contains("no heading with text"), "the files without headings are named: {job}");
+    assert_eq!(job["review"][0]["source"]["path"], "Харбор/notes.md");
+    assert!(studio.seen.lock().unwrap().is_empty());
+}

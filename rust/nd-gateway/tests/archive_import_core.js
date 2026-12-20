@@ -204,3 +204,11 @@ test('startOptions carries the merge mode of an nd-world export', () => {
   assert.equal(core.startOptions({ merge: 'new_only' }).merge, 'new_only');
   assert.equal(core.startOptions({ merge: 'overwrite' }).merge, 'update');
 });
+
+test('the archive dialog sends the heading split option too', () => {
+  const o = core.startOptions({ split: 'heading_noai', ai_fill: true, heading_level: '2' });
+  assert.equal(o.split, 'heading_noai');
+  assert.equal(o.ai_fill, true);
+  assert.equal(o.heading_level, 2);
+  assert.equal(core.startOptions({ split: 'ai', ai_fill: true }).ai_fill, false);
+});

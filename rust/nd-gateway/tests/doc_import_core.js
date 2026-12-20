@@ -108,3 +108,17 @@ test('the model picker shows the default and its source, and the chosen model is
   assert.equal(core.modelLine({ model_used: 'm-x' }), 'Read with the model m-x');
   assert.equal(core.modelLine({}), '');
 });
+
+test('the heading split without AI is a start option with a level and an optional AI step', () => {
+  const p = core.startPayload([1], { split: 'heading_noai', ai_fill: true, heading_level: '3' }).options;
+  assert.equal(p.split, 'heading_noai');
+  assert.equal(p.ai_fill, true);
+  assert.equal(p.heading_level, 3);
+  const q = core.startPayload([1], { split: 'heading_noai', heading_level: 'nine' }).options;
+  assert.equal(q.ai_fill, false);
+  assert.equal(q.heading_level, 0, 'automatic');
+  const other = core.startPayload([1], { split: 'heading', ai_fill: true, heading_level: 2 }).options;
+  assert.equal(other.ai_fill, false, 'the tick only means something with the heading split');
+  assert.equal(other.heading_level, 0);
+  assert.match(core.headingOptionsHtml('nd-di'), /id="nd-di-hlevel"[\s\S]*id="nd-di-aifill"/);
+});

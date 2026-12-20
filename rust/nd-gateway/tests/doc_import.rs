@@ -822,3 +822,76 @@ async fn no_history_falls_back_to_120_seconds() {
     assert_eq!(nd_gateway::doc_import::job::seconds_per_part(&db(&t), "anything"), 120);
     assert_eq!(nd_gateway::doc_import::job::seconds_per_part(&db(&t), ""), 120);
 }
+
+// ── IM-18: one entity per heading without the model ──────────────────────────────────────────────────────────────────
+
+const BESTIARY_MD: &str = "# Bestiary\nA few beasts of the harbor.\n\n## SC-001. Neon Wolf\nA wolf with chrome teeth. It hunts at night.\n\n### Habitat\nRooftops.\n\n## Pier Rat\nBig and smelly. Lives under Pier 9.\n\n## Empty\n\n## 4. Gull\nLoud and hungry.\n";
+
+#[tokio::test]
+async fn heading_split_without_ai_makes_one_entry_per_heading() {
+    let (t, studio) = world("di_heading.db", |_, _| Reply::Err(500)).await;
+    let (jid, v) = run(&t, "bestiary.md", BESTIARY_MD.as_bytes().to_vec(), json!({"split": "heading_noai", "default_kind": "creature"})).await;
+    assert_eq!(v["status"], "done", "{v}");
+    assert!(studio.seen.lock().unwrap().is_empty(), "no model call at all");
+    let review = v["review"].as_array().unwrap();
+    let names: Vec<&str> = review.iter().map(|r| r["name"].as_str().unwrap()).collect();
+    assert_eq!(names, vec!["Neon Wolf", "Pier Rat", "Gull"], "{v}");
+    let wolf = &review[0];
+    assert_eq!(wolf["kind"], "creature");
+    assert_eq!(wolf["structured"], true);
+    assert!(wolf["body"].as_str().unwrap().contains("chrome teeth") && wolf["body"].as_str().unwrap().contains("### Habitat"), "{wolf}");
+    assert_eq!(wolf["quote"], "A wolf with chrome teeth.");
+    assert!(wolf["sections"][0].as_str().unwrap().contains("Neon Wolf"));
+    // the reading was cheap and exact: the entries can be written as they are
+    let before = entity_count(&t);
+    let (st, a) = apply(&t, jid, rows_of(&v)).await;
+    assert_eq!(st, 200, "{a}");
+    assert_eq!(entity_count(&t), before + 3);
+    assert_eq!(count(&t, "SELECT COUNT(*) FROM entities WHERE name='Neon Wolf' AND body LIKE '%chrome teeth%'"), 1);
+}
+
+#[tokio::test]
+async fn the_heading_level_can_be_chosen_and_a_document_without_headings_is_refused() {
+    let (t, _) = world("di_heading_level.db", |_, _| Reply::Err(500)).await;
+    let (_, v) = run(&t, "bestiary.md", BESTIARY_MD.as_bytes().to_vec(), json!({"split": "heading_noai", "heading_level": 1})).await;
+    let names: Vec<String> = v["review"].as_array().unwrap().iter().map(|r| r["name"].as_str().unwrap().to_string()).collect();
+    assert_eq!(names, vec!["Bestiary"], "level 1 is one entry holding everything under it");
+    let id = file_id(&t, "plain.txt", b"Just some text.\nWithout any heading.\n".to_vec()).await;
+    let (st, e) = start(&t, &[id], json!({"split": "heading_noai"})).await;
+    assert_eq!(st, 400, "{e}");
+    assert!(e["detail"].as_str().unwrap().contains("No heading"), "{e}");
+}
+
+#[tokio::test]
+async fn ai_fill_only_sets_kind_and_summary() {
+    let (t, studio) = world("di_heading_fill.db", |_, user| {
+        if !user.contains("ENTRIES") {
+            return Reply::Err(500);
+        }
+        Reply::Say(json!({"entries": [
+            {"n": 1, "name": "Neon Wolf", "kind": "monster", "summary": "A chrome-toothed night hunter.", "body": "REWRITTEN BY THE MODEL"},
+            {"n": 2, "name": "Pier Rat", "kind": "creature", "summary": "A big rat."},
+            {"n": 3, "name": "Gull", "kind": "zorp", "summary": ""}]}).to_string())
+    }).await;
+    let (_, v) = run(&t, "bestiary.md", BESTIARY_MD.as_bytes().to_vec(), json!({"split": "heading_noai", "ai_fill": true, "default_kind": "note"})).await;
+    assert_eq!(v["status"], "done", "{v}");
+    let seen = studio.seen.lock().unwrap().clone();
+    assert_eq!(seen.len(), 1, "one compact request for the three entries");
+    let user = user_text(&seen[0]);
+    assert!(user.contains("[1] Neon Wolf") && user.contains("A wolf with chrome teeth") && !user.contains("SC-001"), "{user}");
+    let r: std::collections::HashMap<String, Value> = v["review"].as_array().unwrap().iter().map(|r| (r["name"].as_str().unwrap().to_string(), r.clone())).collect();
+    assert_eq!((r["Neon Wolf"]["kind"].as_str(), r["Neon Wolf"]["summary"].as_str()), (Some("creature"), Some("A chrome-toothed night hunter.")));
+    assert_eq!(r["Pier Rat"]["kind"], "creature");
+    assert_eq!(r["Gull"]["kind"], "note", "an unknown kind changes nothing");
+    assert!(r["Neon Wolf"]["body"].as_str().unwrap().contains("chrome teeth") && !r["Neon Wolf"]["body"].as_str().unwrap().contains("REWRITTEN"), "bodies are never touched");
+}
+
+#[tokio::test]
+async fn a_failing_model_leaves_the_plain_heading_entries() {
+    let (t, _) = world("di_heading_fill_fail.db", |_, _| Reply::Say("I cannot help with that.".into())).await;
+    let (_, v) = run(&t, "bestiary.md", BESTIARY_MD.as_bytes().to_vec(), json!({"split": "heading_noai", "ai_fill": true, "default_kind": "note"})).await;
+    assert_eq!(v["status"], "done", "{v}");
+    assert_eq!(v["review"].as_array().unwrap().len(), 3);
+    assert!(v["note"].as_str().unwrap().contains("failed"), "{v}");
+    assert!(v["review"].as_array().unwrap().iter().all(|r| r["kind"] == "note" && r["summary"] == ""));
+}

@@ -14,6 +14,7 @@
 pub mod apply;
 pub mod chunk;
 pub mod dupes;
+pub mod headings;
 pub mod job;
 pub mod prompt;
 pub mod proposal;

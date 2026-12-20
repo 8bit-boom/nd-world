@@ -55,7 +55,8 @@
       '<label class="nd-stats-opt"><input type="checkbox" id="nd-di-keep"> Keep the document as a file (Workbench › Document imports). Tick this before adding the files.</label>' +
       '<fieldset class="nd-di-kinds"><legend>What to extract</legend><div class="nd-di-kindgrid">' + kinds + "</div></fieldset>" +
       '<div class="nd-stats-grid">' +
-      '<label>How to split <select id="nd-di-split"><option value="ai">The AI decides</option><option value="heading">One entity per heading</option><option value="list">One per list item or table row</option></select></label>' +
+      '<label>How to split <select id="nd-di-split"><option value="ai">The AI decides</option><option value="heading">One entity per heading</option><option value="heading_noai">One entity per heading, no AI</option><option value="list">One per list item or table row</option></select></label>' +
+      core.headingOptionsHtml("nd-di") +
       '<label>Kind when unclear <select id="nd-di-default">' + kindOpts + "</select></label>" +
       '<label>Tags to add <input id="nd-di-tags" placeholder="harbor, session 4" maxlength="200"></label>' +
       '<label>Folder <input id="nd-di-folder" list="nd-di-folders" placeholder="Imports/Harbor" maxlength="200"><datalist id="nd-di-folders">' + folders + "</datalist></label>" +
@@ -69,6 +70,8 @@
     loadModels();
     $("nd-di-file").onchange = function (e) { addFiles(Array.prototype.slice.call(e.target.files)); e.target.value = ""; };
     $("nd-di-go").onclick = startJob;
+    $("nd-di-split").onchange = function () { core.toggleHeadingOptions("nd-di"); };
+    core.toggleHeadingOptions("nd-di");
     renderFiles();
     var open = $("nd-di-open-last");
     if (open) { open.onclick = function () { follow(Number(open.dataset.id)); }; }
@@ -120,7 +123,7 @@
     return {
       kinds: Array.prototype.map.call(document.querySelectorAll(".nd-di-kindbox:checked"), function (c) { return c.value; }),
       split: v("nd-di-split"), default_kind: v("nd-di-default"), tags: v("nd-di-tags"), folder: v("nd-di-folder"), visibility: v("nd-di-vis"), language: v("nd-di-lang"),
-      instruction: v("nd-di-instr"), mode: v("nd-di-mode"), model: v("nd-di-model"), keep_file: $("nd-di-keep") && $("nd-di-keep").checked,
+      instruction: v("nd-di-instr"), mode: v("nd-di-mode"), model: v("nd-di-model"), ai_fill: !!($("nd-di-aifill") && $("nd-di-aifill").checked), heading_level: v("nd-di-hlevel"), keep_file: $("nd-di-keep") && $("nd-di-keep").checked,
     };
   }
 

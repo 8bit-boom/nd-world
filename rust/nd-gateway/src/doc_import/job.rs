@@ -111,8 +111,14 @@ pub fn seconds_per_part(db: &Connection, model: &str) -> i64 {
 pub struct Opts {
     /// the kinds to extract (empty = all of the world's)
     pub kinds: Vec<String>,
-    /// "ai", "heading" or "list"
+    /// "ai", "heading", "list" or "heading_noai" (one entity per heading, no model; docs/IMPORT_PLAN.md IM-18)
     pub split: String,
+    /// with "heading_noai": let the AI write a summary and pick a kind for each entry (it never changes a body)
+    #[serde(default)]
+    pub ai_fill: bool,
+    /// with "heading_noai": the heading level that makes an entry (0 = the level the document uses most)
+    #[serde(default)]
+    pub heading_level: u8,
     pub default_kind: String,
     pub tags: Vec<String>,
     pub folder: String,
@@ -142,7 +148,7 @@ pub struct Opts {
 
 impl Default for Opts {
     fn default() -> Self {
-        Opts { kinds: vec![], split: "ai".into(), default_kind: "note".into(), tags: vec![], folder: String::new(), visibility: "gm".into(), language: String::new(), instruction: String::new(), mode: "update".into(), keep_file: false, keep_visibility: false, merge: String::new(), think: String::new(), window: 0, model: String::new(), model_used: String::new() }
+        Opts { kinds: vec![], split: "ai".into(), ai_fill: false, heading_level: 0, default_kind: "note".into(), tags: vec![], folder: String::new(), visibility: "gm".into(), language: String::new(), instruction: String::new(), mode: "update".into(), keep_file: false, keep_visibility: false, merge: String::new(), think: String::new(), window: 0, model: String::new(), model_used: String::new() }
     }
 }
 
@@ -186,7 +192,9 @@ pub fn opts_from(db: &Connection, wid: i64, input: &Value) -> Opts {
     }).unwrap_or_default().into_iter().map(|t| proposal::one_line(&t, 40).to_lowercase()).filter(|t| !t.is_empty()).take(12).collect();
     Opts {
         kinds,
-        split: match take("split", 12).as_str() { "heading" => "heading", "list" => "list", _ => "ai" }.to_string(),
+        split: match take("split", 14).as_str() { "heading" => "heading", "list" => "list", "heading_noai" => "heading_noai", _ => "ai" }.to_string(),
+        ai_fill: input.get("ai_fill").and_then(Value::as_bool).unwrap_or(false),
+        heading_level: input.get("heading_level").and_then(Value::as_u64).unwrap_or(0).min(6) as u8,
         default_kind,
         tags,
         folder: take("folder", 200).replace('\\', "/").trim_matches('/').to_string(),
@@ -278,7 +286,11 @@ pub fn start(cfg: &Config, db: &Connection, wid: i64, user_id: i64, input: &Valu
     if db.query_row("SELECT 1 FROM doc_import_jobs WHERE world_id=?1 AND created_by=?2 AND status='running'", params![wid, user_id], |_| Ok(())).is_ok() {
         return Err((409, "A document import is already running in this world. Wait for it, or stop it first.".into()));
     }
-    if crate::ai::backend(db).is_none() {
+    let heading_only = {
+        let o = opts_from(db, wid, input.get("options").unwrap_or(&json!({})));
+        o.split == "heading_noai" && !o.ai_fill
+    };
+    if !heading_only && crate::ai::backend(db).is_none() {
         return Err((400, "The AI is not set up: choose a model in Settings first".into()));
     }
     let ids: Vec<i64> = input.get("file_ids").and_then(Value::as_array).map(|a| a.iter().filter_map(Value::as_i64).collect()).unwrap_or_default();
@@ -303,6 +315,10 @@ pub fn start(cfg: &Config, db: &Connection, wid: i64, user_id: i64, input: &Valu
     }
     check_model(input.get("options").unwrap_or(&json!({})))?;
     let opts = opts_from(db, wid, input.get("options").unwrap_or(&json!({})));
+    if opts.split == "heading_noai" {
+        // one entity per heading: read without a model (the AI only fills kind and summary when asked); the batch job does the work
+        return start_for_batch(cfg, db, wid, user_id, 0, &files.iter().map(|f| f.0).collect::<Vec<_>>(), vec![], input.get("options").unwrap_or(&json!({})), lang);
+    }
     let now = now_secs();
     db.execute(
         "INSERT INTO doc_import_jobs (world_id, created_by, status, phase, note, options_json, files_json, lang, created_at, updated_at) VALUES (?1,?2,'running','prepare','Reading the documents…',?3,?4,?5,?6,?6)",
@@ -325,6 +341,8 @@ pub fn start(cfg: &Config, db: &Connection, wid: i64, user_id: i64, input: &Valu
 /// source, folder, custom fields and media (`Proposal`). They are stored as `doc_import_parts` rows of kind `structured`, already done.
 pub struct StructuredPart {
     pub label: String,
+    /// made by the heading split (IM-18): its entries may be filled in by the AI afterwards
+    pub heading: bool,
     /// the archive item the part was read from
     pub file_idx: usize,
     pub proposals: Vec<Proposal>,
@@ -349,7 +367,9 @@ pub fn start_for_batch(cfg: &Config, db: &Connection, wid: i64, user_id: i64, ba
     if file_ids.is_empty() && structured.is_empty() {
         return Err((400, "There are no documents to read".into()));
     }
-    if !file_ids.is_empty() && crate::ai::backend(db).is_none() {
+    let opts = opts_from(db, wid, options);
+    let heading = opts.split == "heading_noai";
+    if !file_ids.is_empty() && (!heading || opts.ai_fill) && crate::ai::backend(db).is_none() {
         return Err((400, "The AI is not set up: choose a model in Settings first".into()));
     }
     let mut files: Vec<(i64, String, i64)> = Vec::new();
@@ -366,13 +386,23 @@ pub fn start_for_batch(cfg: &Config, db: &Connection, wid: i64, user_id: i64, ba
         return Err((413, format!("Together the documents hold {total_chars} characters; the limit for one import is {}. Choose fewer files and import the rest in another go.", text::MAX_JOB_CHARS)));
     }
     check_model(options)?;
-    let opts = opts_from(db, wid, options);
+    let mut structured = structured;
+    let mut heading_notes: Vec<String> = Vec::new();
+    if heading && !files.is_empty() {
+        // one entity per heading: the documents' own headings are the split, no model involved
+        let (parts, notes) = heading_parts(db, &files, &opts);
+        if parts.is_empty() && structured.is_empty() {
+            return Err((400, format!("No heading with text was found, so nothing can be split by heading. {}", notes.join(" "))));
+        }
+        heading_notes = notes;
+        structured.extend(parts);
+    }
     let now = now_secs();
     let mut listed: Vec<Value> = files.iter().map(|f| json!({"id": f.0, "name": f.1})).collect();
     for sp in &structured {
         listed.push(json!({"id": 0, "name": sp.label, "structured": true}));
     }
-    let only_structured = files.is_empty();
+    let only_structured = files.is_empty() || (heading && !opts.ai_fill);
     let (status, phase, note) = if only_structured { ("done", "review", "Read without the AI. Nothing has been written yet: review the list and import what you want.") } else { ("running", "prepare", "Reading the documents…") };
     db.execute(
         "INSERT INTO doc_import_jobs (world_id, created_by, status, phase, note, options_json, files_json, lang, created_at, updated_at) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?9)",
@@ -382,22 +412,141 @@ pub fn start_for_batch(cfg: &Config, db: &Connection, wid: i64, user_id: i64, ba
     let jid = db.last_insert_rowid();
     let _ = db.execute("UPDATE doc_import_jobs SET batch_id=?1 WHERE id=?2", params![batch_id, jid]);
     for f in &files {
-        let _ = db.execute("UPDATE doc_import_files SET job_id=?1, original=NULL WHERE id=?2", params![jid, f.0]);
+        // the original is only kept when the GM ticked it (and the file was staged with it)
+        if opts.keep_file {
+            let _ = db.execute("UPDATE doc_import_files SET job_id=?1 WHERE id=?2", params![jid, f.0]);
+        } else {
+            let _ = db.execute("UPDATE doc_import_files SET job_id=?1, original=NULL WHERE id=?2", params![jid, f.0]);
+        }
     }
     for (i, sp) in structured.iter().enumerate() {
         let n = sp.proposals.len();
         let _ = db.execute(
-            "INSERT INTO doc_import_parts (job_id, idx, file_idx, label, status, proposals_json, note, kind) VALUES (?1,?2,?3,?4,'done',?5,?6,'structured')",
-            params![jid, STRUCTURED_BASE + i as i64, sp.file_idx as i64, sp.label, serde_json::to_string(&sp.proposals).unwrap_or_default(), format!("{n} entries, read without the AI")],
+            "INSERT INTO doc_import_parts (job_id, idx, file_idx, label, status, proposals_json, note, kind) VALUES (?1,?2,?3,?4,'done',?5,?6,?7)",
+            params![jid, STRUCTURED_BASE + i as i64, sp.file_idx as i64, sp.label, serde_json::to_string(&sp.proposals).unwrap_or_default(), format!("{n} entries, read without the AI"), if sp.heading { "heading" } else { "structured" }],
         );
     }
     if only_structured {
         let n = review(db, wid, jid).map(|r| r.0.len()).unwrap_or(0);
-        let _ = db.execute("UPDATE doc_import_jobs SET note=?1 WHERE id=?2", params![format!("{n} entries read without the AI. Nothing has been written yet: review the list and import what you want."), jid]);
+        let extra = if heading_notes.is_empty() { String::new() } else { format!(" {}", heading_notes.join(" ")) };
+        let _ = db.execute("UPDATE doc_import_jobs SET note=?1 WHERE id=?2", params![format!("{n} entries read without the AI. Nothing has been written yet: review the list and import what you want.{extra}"), jid]);
     } else {
         spawn(cfg.clone(), wid, jid);
     }
     Ok(jid)
+}
+
+/// The heading split of the staged files (IM-18): one part per file that has headings with text, and a note for each file that has none.
+fn heading_parts(db: &Connection, files: &[(i64, String, i64)], opts: &Opts) -> (Vec<StructuredPart>, Vec<String>) {
+    let mut parts = Vec::new();
+    let mut notes = Vec::new();
+    for (i, (id, name, _)) in files.iter().enumerate() {
+        let segs: Vec<Segment> = db.query_row("SELECT segments_json FROM doc_import_files WHERE id=?1", params![id], |r| r.get::<_, String>(0)).ok().and_then(|b| serde_json::from_str(&b).ok()).unwrap_or_default();
+        let (list, used) = super::headings::proposals(name, &segs, opts.heading_level, &opts.default_kind);
+        let list: Vec<Proposal> = list.into_iter().filter(|p| opts.kinds.is_empty() || opts.kinds.contains(&p.kind)).collect();
+        match used {
+            Some(l) if !list.is_empty() => {
+                notes.push(format!("“{name}”: {} entries at heading level {l}.", list.len()));
+                parts.push(StructuredPart { label: name.clone(), heading: true, file_idx: i, proposals: list });
+            }
+            _ => notes.push(format!("“{name}” has no heading with text{}.", if opts.heading_level > 0 { format!(" at level {}", opts.heading_level) } else { String::new() })),
+        }
+    }
+    (parts, notes)
+}
+
+/// The model and backend of a job, and the model's id recorded in the job's options (`model_used`).
+async fn job_model(cfg: &Config, db: &Connection, wid: i64, jid: i64, opts: &Opts) -> Option<(crate::ai::Backend, String)> {
+    let b = crate::ai::backend(db)?;
+    let asked = crate::ai::import_model_choice(cfg, &opts.model);
+    let m = crate::ai::resolve_model(&b, &asked).await.0;
+    let mut with_model = opts.clone();
+    with_model.model_used = m.clone();
+    let _ = db.execute("UPDATE doc_import_jobs SET options_json=?1 WHERE id=?2 AND world_id=?3", params![serde_json::to_string(&with_model).unwrap_or_default(), jid, wid]);
+    Some((b, m))
+}
+
+/// The optional AI step of "one entity per heading, no AI" (IM-18): kind and summary from each entry's name and first words, [`headings::FILL_BATCH`]
+/// entries per request. A model that fails leaves the plain proposals as they are; a stopped job stops between batches.
+async fn fill_worker(cfg: &Config, db: &Connection, wid: i64, jid: i64, opts: &Opts) {
+    use super::headings as h;
+    let finish = |note: String| {
+        let _ = db.execute("UPDATE doc_import_jobs SET status='done', phase='review', note=?1, updated_at=?2 WHERE id=?3 AND status='running'", params![note, now_secs(), jid]);
+    };
+    let mut parts: Vec<(i64, Vec<Proposal>)> = db
+        .prepare("SELECT idx, proposals_json FROM doc_import_parts WHERE job_id=?1 AND kind='heading' ORDER BY idx")
+        .and_then(|mut st| st.query_map(params![jid], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?))).map(|it| it.flatten().map(|(i, b)| (i, serde_json::from_str(&b).unwrap_or_default())).collect()))
+        .unwrap_or_default();
+    let total_entries: usize = parts.iter().map(|p| p.1.len()).sum();
+    let plain = |why: &str| format!("{total_entries} entries found by heading, without the AI ({why}). Nothing has been written yet: review the list and import what you want.");
+    let Some((backend, model)) = job_model(cfg, db, wid, jid, opts).await else {
+        return finish(plain("the AI is not set up, so kinds and summaries were not filled in"));
+    };
+    let world = world_kinds(db, wid);
+    let wanted: Vec<(String, String, Vec<String>)> = world.iter().filter(|k| opts.kinds.is_empty() || opts.kinds.contains(&k.0)).cloned().collect();
+    let allowed: Vec<String> = wanted.iter().map(|k| k.0.clone()).collect();
+    let mut default_kind = opts.default_kind.clone();
+    if !allowed.contains(&default_kind) {
+        default_kind = allowed.first().cloned().unwrap_or_default();
+    }
+    let window = crate::ai_stats::context::window_for(opts.window);
+    let fence = format!("DOC-{:08x}", rand::random::<u32>());
+    let order: Vec<(usize, usize)> = parts.iter().enumerate().flat_map(|(pi, p)| (0..p.1.len()).map(move |i| (pi, i))).collect();
+    let batches: Vec<&[(usize, usize)]> = order.chunks(h::FILL_BATCH).collect();
+    let _ = db.execute("UPDATE doc_import_jobs SET total=?1, done=0, updated_at=?2 WHERE id=?3", params![batches.len() as i64, now_secs(), jid]);
+    let (mut filled, mut failed) = (0usize, 0usize);
+    let mut last_why = String::new();
+    for (bi, batch) in batches.iter().enumerate() {
+        if stopped(db, jid) {
+            return;
+        }
+        set_note(db, jid, "reading", &format!("Asking the AI for kinds and summaries: group {} of {}…", bi + 1, batches.len()));
+        let items: Vec<(usize, String, String)> = batch.iter().enumerate().map(|(n, (pi, i))| (n + 1, parts[*pi].1[*i].name.clone(), parts[*pi].1[*i].body.clone())).collect();
+        let user = h::fill_user_message(&wanted, &default_kind, &opts.language, &items, &fence);
+        let prompt_tokens = crate::long_io::est(&user) + crate::long_io::est(h::FILL_SYSTEM) + 60;
+        let need = (600 + 140 * batch.len() as i64).clamp(1_500, 16_000);
+        let schema = h::fill_schema(&allowed);
+        let parse_json = |raw: &str| answer::parse_lenient_with(raw, &h::fill_is_shape).filter(|p| h::fill_is_shape(&p.value));
+        let kit = answer::Kit { parse_json: &parse_json, parse_lines: &h::fill_read_lines, normalize: h::fill_normalize, system_lines: h::FILL_SYSTEM_LINES, lines_suffix: h::fill_lines_format(), need };
+        let ask = answer::Ask { backend: &backend, model: &model, system: h::FILL_SYSTEM, user: &user, schema: &schema, fields: vec![], think: &opts.think, window, prompt_tokens, temperature: 0.2, start_try: 1, kit: Some(&kit) };
+        let ans = answer::ask_build(&ask, &|_, _| !stopped(db, jid)).await;
+        if stopped(db, jid) {
+            return;
+        }
+        let hl = hopeless(&ans.attempts);
+        match ans.draft {
+            Some(d) => {
+                // the proposals of this batch, one mutable borrow each (a batch never names the same entry twice)
+                let mut flat: Vec<Proposal> = batch.iter().map(|(pi, i)| parts[*pi].1[*i].clone()).collect();
+                let n = {
+                    let mut refs: Vec<&mut Proposal> = flat.iter_mut().collect();
+                    h::apply_fill(&mut refs, &d, &allowed)
+                };
+                for ((pi, i), p) in batch.iter().zip(flat) {
+                    parts[*pi].1[*i] = p;
+                }
+                filled += n;
+                for (pi, (idx, list)) in parts.iter().enumerate() {
+                    let _ = pi;
+                    let _ = db.execute("UPDATE doc_import_parts SET proposals_json=?1 WHERE job_id=?2 AND idx=?3", params![serde_json::to_string(list).unwrap_or_default(), jid, idx]);
+                }
+            }
+            None => {
+                failed += 1;
+                last_why = ans.failure.map(|f| f.text).unwrap_or_else(|| "The model did not answer".into());
+            }
+        }
+        let _ = db.execute("UPDATE doc_import_jobs SET done=?1, failed=?2, updated_at=?3 WHERE id=?4", params![(bi + 1 - failed) as i64, failed as i64, now_secs(), jid]);
+        if hl {
+            break;
+        }
+    }
+    let note = if failed == 0 {
+        format!("{total_entries} entries found by heading; the AI filled in a kind or summary for {filled}. Nothing has been written yet: review the list and import what you want.")
+    } else {
+        format!("{total_entries} entries found by heading; the AI filled in {filled}, and {failed} of {} requests failed ({last_why}), so the rest keep the plain proposal. Nothing has been written yet.", batches.len())
+    };
+    finish(note);
 }
 
 fn spawn(cfg: Config, wid: i64, jid: i64) {
@@ -578,6 +727,9 @@ async fn worker(cfg: Config, wid: i64, jid: i64) {
     let Some(db) = crate::writes::open(&cfg) else { return };
     let Ok((oblob, fblob)) = db.query_row("SELECT options_json, files_json FROM doc_import_jobs WHERE id=?1 AND world_id=?2", params![jid, wid], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))) else { return };
     let opts: Opts = serde_json::from_str(&oblob).unwrap_or_default();
+    if opts.split == "heading_noai" {
+        return fill_worker(&cfg, &db, wid, jid, &opts).await;
+    }
     let fail = |why: &str| {
         let _ = db.execute("UPDATE doc_import_jobs SET status='error', error=?1, note=?1, updated_at=?2 WHERE id=?3 AND status='running'", params![why, now_secs(), jid]);
     };
@@ -695,7 +847,7 @@ pub fn review(db: &Connection, wid: i64, jid: i64) -> Option<(Vec<Value>, Value)
             cut_parts += 1;
         }
         let list = serde_json::from_str::<Vec<Proposal>>(blob).unwrap_or_default();
-        if kind == "structured" { structured.extend(list) } else { all.extend(list) }
+        if kind == "ai" { all.extend(list) } else { structured.extend(list) }
     }
     let n_ai = dupes::merge(all);
     let ai_count = n_ai.len();

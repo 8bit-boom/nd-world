@@ -171,7 +171,8 @@
     var folders = (o.folders || []).map(function (f) { return '<option value="' + attr(f) + '">'; }).join("");
     return '<details class="nd-ai-opts"><summary id="nd-ai-opts-label">' + esc(core.optionsLabel(core.countsOf(S.items, S.aiReady))) + '</summary><fieldset class="nd-di-kinds"><legend>What to extract</legend><div class="nd-di-kindgrid">' + kinds + "</div></fieldset>" +
       '<div class="nd-stats-grid">' +
-      '<label>How to split <select id="nd-ai-split"><option value="ai">The AI decides</option><option value="heading">One entity per heading</option><option value="list">One per list item or table row</option></select></label>' +
+      '<label>How to split <select id="nd-ai-split"><option value="ai">The AI decides</option><option value="heading">One entity per heading</option><option value="heading_noai">One entity per heading, no AI</option><option value="list">One per list item or table row</option></select></label>' +
+      root.ndDocImportCore.headingOptionsHtml("nd-ai") +
       '<label>Kind when unclear <select id="nd-ai-default">' + kindOpts + "</select></label>" +
       '<label>Tags to add <input id="nd-ai-tags" placeholder="harbor, session 4" maxlength="200"></label>' +
       '<label>Folder <input id="nd-ai-folder" list="nd-ai-folders" placeholder="Imports/Harbor" maxlength="200"><datalist id="nd-ai-folders">' + folders + "</datalist></label>" +
@@ -186,7 +187,7 @@
 
   function formValues() {
     var v = function (id) { var e = $(id); return e ? e.value : ""; };
-    return { kinds: Array.prototype.map.call(document.querySelectorAll(".nd-ai-kindbox:checked"), function (c) { return c.value; }), split: v("nd-ai-split"), default_kind: v("nd-ai-default"), tags: v("nd-ai-tags"), folder: v("nd-ai-folder"), visibility: v("nd-ai-vis"), language: v("nd-ai-lang"), model: v("nd-ai-model"), instruction: v("nd-ai-instr"), mode: v("nd-ai-mode"), merge: $("nd-ai-merge") ? v("nd-ai-merge") : "", think: v("nd-ai-think"), keep_visibility: !!($("nd-ai-keepvis") && $("nd-ai-keepvis").checked) };
+    return { kinds: Array.prototype.map.call(document.querySelectorAll(".nd-ai-kindbox:checked"), function (c) { return c.value; }), split: v("nd-ai-split"), default_kind: v("nd-ai-default"), tags: v("nd-ai-tags"), folder: v("nd-ai-folder"), visibility: v("nd-ai-vis"), language: v("nd-ai-lang"), model: v("nd-ai-model"), instruction: v("nd-ai-instr"), mode: v("nd-ai-mode"), merge: $("nd-ai-merge") ? v("nd-ai-merge") : "", think: v("nd-ai-think"), ai_fill: !!($("nd-ai-aifill") && $("nd-ai-aifill").checked), heading_level: v("nd-ai-hlevel"), keep_visibility: !!($("nd-ai-keepvis") && $("nd-ai-keepvis").checked) };
   }
 
   function inventory() {
@@ -203,6 +204,7 @@
     summary();
     wireInventory();
     loadModels();
+    if ($("nd-ai-split")) { $("nd-ai-split").onchange = function () { root.ndDocImportCore.toggleHeadingOptions("nd-ai"); }; root.ndDocImportCore.toggleHeadingOptions("nd-ai"); }
     if (v && v.view_note) { say(v.view_note); }
   }
 

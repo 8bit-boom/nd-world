@@ -34,7 +34,7 @@ pub fn build(db: &Connection, wid: i64, items: &[&Item], all: &[Item], options: 
             "md" => {
                 let text = String::from_utf8_lossy(&bytes);
                 let p = structured_md::note_to_proposal(&it.path, it.idx, &text, &ctx, &[]);
-                out.parts.push(StructuredPart { label: it.path.clone(), file_idx: it.idx as usize, proposals: vec![p] });
+                out.parts.push(StructuredPart { label: it.path.clone(), heading: false, file_idx: it.idx as usize, proposals: vec![p] });
                 out.results.push((it.idx, "read".into(), String::new()));
             }
             "json" if it.class == "ndexport" => match structured_nd::read(&it.path, it.idx, &bytes, &ctx) {
@@ -54,7 +54,7 @@ pub fn build(db: &Connection, wid: i64, items: &[&Item], all: &[Item], options: 
                         if r.skipped > 0 {
                             note.push_str(&format!("; {} without a name were left out", r.skipped));
                         }
-                        out.parts.push(StructuredPart { label: it.path.clone(), file_idx: it.idx as usize, proposals: r.proposals });
+                        out.parts.push(StructuredPart { label: it.path.clone(), heading: false, file_idx: it.idx as usize, proposals: r.proposals });
                         out.results.push((it.idx, "read".into(), note));
                     }
                 }
@@ -76,7 +76,7 @@ pub fn build(db: &Connection, wid: i64, items: &[&Item], all: &[Item], options: 
                         if t.cut > 0 {
                             note.push_str(&format!("; {} rows past the limit of {} were not read", t.cut, structured_table::MAX_ROWS));
                         }
-                        out.parts.push(StructuredPart { label: it.path.clone(), file_idx: it.idx as usize, proposals: t.proposals });
+                        out.parts.push(StructuredPart { label: it.path.clone(), heading: false, file_idx: it.idx as usize, proposals: t.proposals });
                         out.results.push((it.idx, "read".into(), note));
                     }
                     Err(m) => out.results.push((it.idx, "failed".into(), m)),
