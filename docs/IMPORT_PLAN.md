@@ -989,7 +989,7 @@ split by headings, default kind note, tag `session`), **Bestiary table** (CSV/TS
 **Depends on:** IM-11, IM-12, IM-08.
 
 ### IM-25 Pictures embedded in .docx / .odt attached near their heading (S-M)
-Status: TODO
+Status: DONE d850b031
 
 **Problem/evidence:** "no images inside documents" (`DOCUMENT_IMPORT.md` "Honest limits"); docx keeps pictures in `word/media/*` referenced by `r:embed`
 in `word/document.xml` (relationship ids in `word/_rels/document.xml.rels`); odt in `Pictures/` referenced by `draw:image xlink:href`.
