@@ -1007,7 +1007,7 @@ need decoding many filters).
 **Depends on:** IM-14.
 
 ### IM-26 Browser tests: archive import and export (M)
-Status: TODO
+Status: DONE 111dedc5
 
 **Change:** `rust/nd-gateway/tests/browser/archive_import.test.js` (harness `wb_harness.js`, fake chat model `startChatStudio`, self-skipping like
 `doc_import.test.js`): build a zip in Node (reuse `zipStore` from `doc_import.test.js`, move it to a shared `tests/browser/zip.js`) with a vault (3 notes in
