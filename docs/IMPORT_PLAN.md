@@ -807,7 +807,7 @@ header names are exactly those IM-12 reads (round trip). Document the column set
 **Depends on:** EX-02, IM-12.
 
 ### EX-06 Export card on the Export page and "Export selected" (M)
-Status: TODO
+Status: DONE 02cb9ec8
 
 **Change:** `assets/templates/export_hub.html`: a new first card "🗃 Export entities as an archive" (style of `.export-option`, `export_hub.html:281`)
 with: what (whole world / kind / folder / tag / Campaign Room campaign / picked ids from the URL `?ids=`), layout (Vault / nd-world bundle / Tables), audience
