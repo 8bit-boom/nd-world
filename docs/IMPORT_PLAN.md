@@ -908,7 +908,7 @@ in the review; a body whose words are mostly not in the part (existing check) is
 **Risks:** the mock-recognition text in `tests/doc_import.rs` keys on prompt phrases — update the mock in the same commit. **Depends on:** none.
 
 ### IM-22 Review list at 200+ rows (M)
-Status: TODO
+Status: DONE 3b29c97c
 
 **Problem/evidence:** archives produce hundreds of proposals; `doc-import.js` renders every row.
 
