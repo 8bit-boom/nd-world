@@ -5,12 +5,14 @@
 //! private temp area. The routes (all under `/api/archive-import/`): `GET options`, `POST uploads?name=` (the raw archive as the body, streamed to disk),
 //! `POST uploads/chunk` and `POST uploads/complete` (the chunked-upload protocol for archives over 100 MB), `GET batches`, `GET batches/{id}`,
 //! `POST batches/{id}/encoding` (read the names again with another code page), `POST batches/{id}/choices` (what to do with each file or folder),
-//! `POST batches/{id}/discard`.
+//! `POST batches/{id}/start` (unpack the chosen files, read them, start the linked document-import job), `POST batches/{id}/cancel`,
+//! `POST batches/{id}/continue`, `POST batches/{id}/discard`.
 
 pub mod classify;
 pub mod detect;
 pub mod inventory;
 pub mod names;
+pub mod run;
 pub mod safety;
 pub mod sevenz_read;
 pub mod store;
@@ -46,6 +48,9 @@ enum Route {
     Get(i64),
     Encoding(i64),
     Choices(i64),
+    Start(i64),
+    Cancel(i64),
+    Continue(i64),
     Discard(i64),
 }
 
@@ -64,6 +69,9 @@ fn parse(method: &Method, path: &str) -> Option<Route> {
         ("GET", ["api", "archive-import", "batches", id]) => Some(Route::Get(num(id)?)),
         ("POST", ["api", "archive-import", "batches", id, "encoding"]) => Some(Route::Encoding(num(id)?)),
         ("POST", ["api", "archive-import", "batches", id, "choices"]) => Some(Route::Choices(num(id)?)),
+        ("POST", ["api", "archive-import", "batches", id, "start"]) => Some(Route::Start(num(id)?)),
+        ("POST", ["api", "archive-import", "batches", id, "cancel"]) => Some(Route::Cancel(num(id)?)),
+        ("POST", ["api", "archive-import", "batches", id, "continue"]) => Some(Route::Continue(num(id)?)),
         ("POST", ["api", "archive-import", "batches", id, "discard"]) => Some(Route::Discard(num(id)?)),
         _ => None,
     }
@@ -113,6 +121,7 @@ fn open_db(cfg: &Config) -> Result<writes::Pooled, Response<Body>> {
             return Err(detail(StatusCode::INTERNAL_SERVER_ERROR, "Could not prepare the archive import tables"));
         }
     }
+    store::reconcile(cfg, &db);
     Ok(db)
 }
 
@@ -153,14 +162,15 @@ pub async fn serve(cfg: Arc<Config>, req: Request<Body>) -> Option<Response<Body
     } else {
         bytes::Bytes::new()
     };
-    let work = tokio::task::spawn_blocking(move || blocking(&cfg, route, wid, user_id, &body));
+    let lang = crate::i18n::chosen_language(&headers).unwrap_or("").to_string();
+    let work = tokio::task::spawn_blocking(move || blocking(&cfg, route, wid, user_id, &body, &lang));
     match tokio::time::timeout(std::time::Duration::from_secs(150), work).await {
         Ok(r) => r.ok(),
         Err(_) => Some(detail(StatusCode::GATEWAY_TIMEOUT, "This took too long, so it was given up.")),
     }
 }
 
-fn blocking(cfg: &Config, route: Route, wid: i64, user_id: i64, body: &[u8]) -> Response<Body> {
+fn blocking(cfg: &Config, route: Route, wid: i64, user_id: i64, body: &[u8], lang: &str) -> Response<Body> {
     let input: Value = if body.is_empty() { json!({}) } else { serde_json::from_slice(body).unwrap_or(json!({})) };
     let db = match open_db(cfg) {
         Ok(d) => d,
@@ -175,6 +185,15 @@ fn blocking(cfg: &Config, route: Route, wid: i64, user_id: i64, body: &[u8]) -> 
         },
         Route::Encoding(id) => set_encoding(cfg, &db, wid, id, &input),
         Route::Choices(id) => set_choices(&db, wid, id, &input),
+        Route::Start(id) => match run::start(cfg, &db, wid, user_id, id, &input, lang) {
+            Ok(_) => view(&db, wid, id).map(|v| body_of(StatusCode::OK, &v)).unwrap_or_else(|| detail(StatusCode::NOT_FOUND, "No such archive import in this world")),
+            Err((c, m)) => detail(code(c), &m),
+        },
+        Route::Continue(id) => match run::resume(cfg, &db, wid, user_id, id, lang) {
+            Ok(_) => view(&db, wid, id).map(|v| body_of(StatusCode::OK, &v)).unwrap_or_else(|| detail(StatusCode::NOT_FOUND, "No such archive import in this world")),
+            Err((c, m)) => detail(code(c), &m),
+        },
+        Route::Cancel(id) => body_of(StatusCode::OK, &json!({"ok": run::cancel(&db, wid, id)})),
         Route::Discard(id) => discard(cfg, &db, wid, id),
         Route::Upload | Route::Chunk | Route::Complete => detail(StatusCode::NOT_IMPLEMENTED, "Not here"),
     }
@@ -224,7 +243,7 @@ pub fn view(db: &Connection, wid: i64, id: i64) -> Option<Value> {
 }
 
 /// The files of a batch, in archive order.
-fn load_items(db: &Connection, bid: i64) -> Vec<inventory::Item> {
+pub(crate) fn load_items(db: &Connection, bid: i64) -> Vec<inventory::Item> {
     db.prepare("SELECT idx, path, folder, size, packed, parent_idx, class, format, reason, warnings_json, choice, status, note FROM archive_import_items WHERE batch_id=?1 ORDER BY idx")
         .and_then(|mut s| {
             s.query_map(params![bid], |r| {
@@ -451,27 +470,17 @@ fn refuse(cfg: &Config, db: &Connection, wid: i64, bid: i64, r: safety::Refusal)
     body_of(code(r.status), &v)
 }
 
-/// Read the archive's headers and write one item per file (folders only count). Names are decoded per archive; `enc` forces a code page.
-fn list_into_db(cfg: &Config, db: &Connection, bid: i64, format: detect::Format, enc: Option<&str>) -> Result<(), safety::Refusal> {
-    use base64::Engine;
-    use safety::ArchiveReader;
-    let path = store::tmp_dir(cfg, bid).join("archive.bin");
-    let limits = Limits::from_env();
-    let mut budget = safety::Budget::new(limits.clone(), limits.list_secs, Arc::new(std::sync::atomic::AtomicBool::new(false)));
-    let mut zip;
-    let mut seven;
-    let reader: &mut dyn ArchiveReader = match format {
-        detect::Format::SevenZ => {
-            seven = sevenz_read::SevenReader::new(&path);
-            &mut seven
-        }
-        _ => {
-            zip = zip_read::ZipReader::open(&path, enc)?;
-            &mut zip
-        }
-    };
-    let entries = reader.list(&mut budget)?;
-    let encoding = reader.encoding();
+/// The reader for an archive file of a known format.
+pub(crate) fn open_reader(format: detect::Format, path: &std::path::Path, enc: Option<&str>) -> Result<Box<dyn safety::ArchiveReader>, safety::Refusal> {
+    Ok(match format {
+        detect::Format::SevenZ => Box::new(sevenz_read::SevenReader::new(path)),
+        _ => Box::new(zip_read::ZipReader::open(path, enc)?),
+    })
+}
+
+/// List an archive and sort its files into classes: the entries (names decoded and cleaned) and the class of every file, by what its first bytes hold.
+pub(crate) fn read_and_classify(reader: &mut dyn safety::ArchiveReader, budget: &mut safety::Budget, limits: &Limits) -> Result<(Vec<safety::Entry>, std::collections::HashMap<usize, classify::Classified>), safety::Refusal> {
+    let entries = reader.list(budget)?;
     // the start of every file that could be anything: what it holds decides its class (a PNG called x.txt is a picture)
     let wanted: Vec<(usize, usize)> = entries
         .iter()
@@ -481,7 +490,7 @@ fn list_into_db(cfg: &Config, db: &Connection, bid: i64, format: detect::Format,
     let mut classes: std::collections::HashMap<usize, classify::Classified> = std::collections::HashMap::new();
     {
         let by_idx: std::collections::HashMap<usize, &safety::Entry> = entries.iter().map(|e| (e.idx, e)).collect();
-        reader.heads(&wanted, &mut budget, &mut |idx, head| {
+        reader.heads(&wanted, budget, &mut |idx, head| {
             if let Some(e) = by_idx.get(&idx) {
                 classes.insert(idx, classify::classify(&e.path, head, e.size));
             }
@@ -495,22 +504,33 @@ fn list_into_db(cfg: &Config, db: &Connection, bid: i64, format: detect::Format,
         order.push(e.idx);
     }
     classify::promote_linked_notes(&mut sorted);
-    let mut classified: std::collections::HashMap<usize, classify::Classified> = order.into_iter().zip(sorted.into_iter().map(|(_, k)| k)).collect();
-    let tx = db.unchecked_transaction().map_err(|_| safety::Refusal::new(500, "Could not record the files"))?;
-    let _ = tx.execute("DELETE FROM archive_import_items WHERE batch_id=?1", params![bid]);
-    let (mut files, mut folders, mut refused, mut special, mut encrypted, mut bytes) = (0i64, 0i64, 0i64, 0i64, 0i64, 0u64);
-    for e in &entries {
+    Ok((entries, order.into_iter().zip(sorted.into_iter().map(|(_, k)| k)).collect()))
+}
+
+/// What listing found, for `counts_json`.
+pub(crate) struct Found {
+    pub files: i64,
+    pub folders: i64,
+    pub refused: i64,
+    pub special: i64,
+    pub encrypted: i64,
+    pub bytes: u64,
+}
+
+/// Write one item per file (folders only count). An archive found inside another has `parent_idx` = its item and item idx numbers from `base`.
+pub(crate) fn insert_entries(tx: &Connection, bid: i64, entries: &[safety::Entry], classified: &mut std::collections::HashMap<usize, classify::Classified>, limits: &Limits, parent_idx: i64, base: i64) -> Result<Found, safety::Refusal> {
+    use base64::Engine;
+    let mut f = Found { files: 0, folders: 0, refused: 0, special: 0, encrypted: 0, bytes: 0 };
+    for e in entries {
         if e.is_dir {
-            folders += 1;
+            f.folders += 1;
             continue;
         }
-        files += 1;
-        bytes += e.size;
-        if e.refused.is_some() {
-            refused += 1;
-        }
-        special += e.special.is_some() as i64;
-        encrypted += e.encrypted as i64;
+        f.files += 1;
+        f.bytes += e.size;
+        f.refused += e.refused.is_some() as i64;
+        f.special += e.special.is_some() as i64;
+        f.encrypted += e.encrypted as i64;
         let mut warnings: Vec<String> = e.notes.clone();
         if e.case_collision {
             warnings.push("Another file has the same name apart from capital letters".into());
@@ -519,16 +539,30 @@ fn list_into_db(cfg: &Config, db: &Connection, bid: i64, format: detect::Format,
         let mut k = classified.remove(&e.idx).unwrap_or_else(|| classify::classify(&e.path, &[], e.size));
         if let Some(why) = &e.refused {
             k = classify::Classified { class: "unsupported", format: k.format, reason: why.clone(), frontmatter: false, wikilink: false };
-        } else if let Err(msg) = safety::check_entry(e, &limits, k.class) {
+        } else if let Err(msg) = safety::check_entry(e, limits, k.class) {
             k = classify::Classified { class: "unsupported", format: k.format, reason: msg, frontmatter: false, wikilink: false };
         }
         tx.execute(
-            "INSERT INTO archive_import_items (batch_id, idx, path, raw_name_b64, folder, size, packed, class, format, reason, warnings_json, status) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,'listed')",
-            params![bid, e.idx as i64, e.path, base64::engine::general_purpose::STANDARD.encode(&e.raw_name), folder, e.size as i64, e.packed as i64, k.class, k.format, k.reason, json!(warnings).to_string()],
+            "INSERT INTO archive_import_items (batch_id, idx, parent_idx, path, raw_name_b64, folder, size, packed, class, format, reason, warnings_json, status) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,'listed')",
+            params![bid, base + e.idx as i64, parent_idx, e.path, base64::engine::general_purpose::STANDARD.encode(&e.raw_name), folder, e.size as i64, e.packed as i64, k.class, k.format, k.reason, json!(warnings).to_string()],
         )
         .map_err(|_| safety::Refusal::new(500, "Could not record the files"))?;
     }
-    let counts = json!({"entries": entries.len(), "files": files, "folders": folders, "refused": refused, "special": special, "encrypted": encrypted, "bytes": bytes});
+    Ok(f)
+}
+
+/// Read the archive's headers and write one item per file. Names are decoded per archive; `enc` forces a code page.
+fn list_into_db(cfg: &Config, db: &Connection, bid: i64, format: detect::Format, enc: Option<&str>) -> Result<(), safety::Refusal> {
+    let path = store::tmp_dir(cfg, bid).join("archive.bin");
+    let limits = Limits::from_env();
+    let mut budget = safety::Budget::new(limits.clone(), limits.list_secs, Arc::new(std::sync::atomic::AtomicBool::new(false)));
+    let mut reader = open_reader(format, &path, enc)?;
+    let (entries, mut classified) = read_and_classify(reader.as_mut(), &mut budget, &limits)?;
+    let encoding = reader.encoding();
+    let tx = db.unchecked_transaction().map_err(|_| safety::Refusal::new(500, "Could not record the files"))?;
+    let _ = tx.execute("DELETE FROM archive_import_items WHERE batch_id=?1", params![bid]);
+    let f = insert_entries(&tx, bid, &entries, &mut classified, &limits, -1, 0)?;
+    let counts = json!({"entries": entries.len(), "files": f.files, "folders": f.folders, "refused": f.refused, "special": f.special, "encrypted": f.encrypted, "bytes": f.bytes});
     tx.execute("UPDATE archive_imports SET format=?1, name_encoding=?2, counts_json=?3 WHERE id=?4", params![format.word(), encoding, counts.to_string(), bid]).map_err(|_| safety::Refusal::new(500, "Could not record the files"))?;
     tx.commit().map_err(|_| safety::Refusal::new(500, "Could not record the files"))?;
     Ok(())
