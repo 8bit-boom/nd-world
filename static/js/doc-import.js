@@ -196,6 +196,7 @@
     if (r.pages && r.pages.length) { bits.push("page" + (r.pages.length > 1 ? "s " : " ") + r.pages.join(", ")); }
     if (r.sections && r.sections.length) { bits.push("section " + r.sections.join("; ")); }
     var s = bits.join(" · ");
+    if (r.structured) { s = (r.sourcePath || "archive file") + (r.folder ? " · folder " + r.folder : ""); }
     if (r.quote) { s += (s ? " · " : "") + "“" + r.quote + "”"; }
     return s;
   }
@@ -210,6 +211,7 @@
     return '<li class="nd-di-row' + (r.tick ? "" : " off") + '" data-id="' + attr(r.id) + '">' +
       '<div class="nd-di-top"><input type="checkbox" class="nd-di-pick" ' + (r.tick ? "checked" : "") + ' aria-label="Import ' + attr(r.name) + '">' +
       '<input class="nd-di-name" value="' + attr(r.name) + '" maxlength="256" aria-label="Name"><select class="nd-di-kind" aria-label="Kind">' + kindSelect(r.kind) + "</select></div>" +
+      (r.structured ? '<p class="nd-stats-sub"><span class="nd-di-badge">No AI</span> Read from ' + esc(r.sourcePath || "the archive") + (r.mediaCount ? " · " + r.mediaCount + " picture(s)/clip(s)" : "") + "</p>" : "") +
       '<input class="nd-di-tags" value="' + attr(r.tags) + '" placeholder="tags, comma separated" aria-label="Tags">' +
       '<textarea class="nd-di-summary" rows="2" placeholder="Summary" aria-label="Summary">' + esc(r.summary) + "</textarea>" +
       (flags ? '<ul class="nd-stats-flags">' + flags + "</ul>" : "") + dup +

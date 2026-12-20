@@ -43,6 +43,56 @@ pub struct Proposal {
     pub warnings: Vec<String>,
     /// the answer that held this entry was cut off
     pub cut: bool,
+    // ── what a structured reader (docs/IMPORT_PLAN.md IM-10) knows and a model never does; every field has a default so stored proposals still read ──
+    /// the folder inside the archive the entry came from (empty = the job's folder)
+    #[serde(default)]
+    pub folder: String,
+    /// the archive file (and line) the entry was read from
+    #[serde(default)]
+    pub source: Option<Source>,
+    /// an id the source gave it (`nd_id` of an nd-world export, an `id` column), used by re-import tracking
+    #[serde(default)]
+    pub external_id: String,
+    /// custom fields by template field id or label
+    #[serde(default)]
+    pub fields: Map<String, Value>,
+    /// the archive items (pictures, clips) the entry names or sits beside
+    #[serde(default)]
+    pub media: Vec<MediaRef>,
+    /// raw link targets (`[[Target]]`, relative `.md` links) resolved after everything exists
+    #[serde(default)]
+    pub links: Vec<LinkRef>,
+    /// "" = follow the job (the GM-only default); an imported file never decides visibility on its own
+    #[serde(default)]
+    pub visibility: String,
+    /// sha256 of the source text (a note, a table row), for re-import tracking
+    #[serde(default)]
+    pub content_sha256: String,
+}
+
+/// Where a structured entry was read from.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+pub struct Source {
+    pub item_idx: i64,
+    pub path: String,
+    #[serde(default)]
+    pub line: u32,
+}
+
+/// A picture or clip a note or table row names: the archive item and how it was matched (`explicit` = the file says so, `name` = same name as the entity).
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+pub struct MediaRef {
+    pub item_idx: i64,
+    #[serde(default)]
+    pub how: String,
+}
+
+/// A link a note makes: the target as written, and the frontmatter key it came from (the relation label), if any.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+pub struct LinkRef {
+    pub target: String,
+    #[serde(default)]
+    pub label: String,
 }
 
 // ── reading the model's answer ───────────────────────────────────────────────────────────────────────────────────────
@@ -405,6 +455,7 @@ pub fn proposals_from(v: &Value, chunk_text: &str, kinds: &[String], default_kin
             confidence,
             warnings,
             cut: false,
+            ..Default::default()
         });
     }
     (out, left_out)
@@ -422,6 +473,22 @@ fn dedup(v: Vec<String>) -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn old_proposal_json_still_reads() {
+        // a proposal stored before the structured fields existed
+        let old = r#"{"name":"Mira","kind":"character","subtype":"","aliases":[],"summary":"s","body":"b","tags":["x"],"relations":[],"pages":[1],"sections":[],"quote":"q","confidence":"high","warnings":[],"cut":false}"#;
+        let p: Proposal = serde_json::from_str(old).unwrap();
+        assert_eq!(p.name, "Mira");
+        assert!(p.source.is_none() && p.fields.is_empty() && p.media.is_empty() && p.links.is_empty() && p.folder.is_empty() && p.external_id.is_empty());
+        // and a new one round-trips
+        let mut n = p.clone();
+        n.source = Some(Source { item_idx: 3, path: "a/b.md".into(), line: 2 });
+        n.fields.insert("hp".into(), json!("12"));
+        n.media.push(MediaRef { item_idx: 4, how: "name".into() });
+        let back: Proposal = serde_json::from_str(&serde_json::to_string(&n).unwrap()).unwrap();
+        assert_eq!(back, n);
+    }
 
     fn kinds() -> Vec<String> {
         ["character", "location", "organization", "creature", "event", "item", "note"].iter().map(|s| s.to_string()).collect()

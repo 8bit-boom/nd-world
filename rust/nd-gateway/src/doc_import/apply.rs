@@ -107,15 +107,86 @@ fn rollback(db: &Connection) {
     let _ = db.execute_batch("ROLLBACK");
 }
 
+/// The template an imported entity of this kind gets when it has custom fields: the world's own first, then a built-in one, the oldest first.
+fn template_for(db: &Connection, wid: i64, kind: &str) -> Option<(i64, Vec<crate::entity_fields::Field>)> {
+    let (id, blob): (i64, String) = db
+        .query_row("SELECT id, COALESCE(fields_json,'[]') FROM entity_templates WHERE kind=?1 AND (world_id IS NULL OR world_id=?2) ORDER BY (world_id IS NULL), id LIMIT 1", params![kind, wid], |r| Ok((r.get(0)?, r.get(1)?)))
+        .optional()
+        .ok()
+        .flatten()?;
+    Some((id, crate::entity_fields::parse_fields(&blob)))
+}
+
+fn text_of_value(v: &Value) -> String {
+    match v {
+        Value::String(s) => s.trim().to_string(),
+        Value::Null => String::new(),
+        other => other.to_string(),
+    }
+}
+
+/// Custom fields of a structured entry against the kind's template: (template id, values by field id, the ones that match no field as (label, text)).
+/// A key matches a field by id or by label, ignoring case; list fields are left to the leftovers (a text cell cannot fill a list of items).
+fn match_fields(db: &Connection, wid: i64, kind: &str, fields: &serde_json::Map<String, Value>) -> (Option<i64>, serde_json::Map<String, Value>, Vec<(String, String)>) {
+    let mut values = serde_json::Map::new();
+    let mut left: Vec<(String, String)> = Vec::new();
+    let tpl = if fields.is_empty() { None } else { template_for(db, wid, kind) };
+    for (k, v) in fields {
+        let text = text_of_value(v);
+        if text.is_empty() {
+            continue;
+        }
+        let hit = tpl.as_ref().and_then(|(_, fs)| fs.iter().find(|f| f.ftype != "list" && (f.id.eq_ignore_ascii_case(k) || f.label.to_lowercase() == k.to_lowercase())));
+        match hit {
+            Some(f) => {
+                let val = if f.ftype == "number" { text.replace(',', ".").parse::<f64>().ok().filter(|n| n.is_finite()).map(|n| if n.fract() == 0.0 && n.abs() < 1e15 { json!(n as i64) } else { json!(n) }).unwrap_or(json!(text)) } else { json!(text) };
+                values.insert(f.id.clone(), val);
+            }
+            None => left.push((k.clone(), text)),
+        }
+    }
+    (if values.is_empty() { None } else { tpl.map(|t| t.0) }, values, left)
+}
+
+/// "## Imported fields" with the fields no template field takes, as a Markdown table.
+fn fields_table(left: &[(String, String)]) -> String {
+    if left.is_empty() {
+        return String::new();
+    }
+    let cell = |s: &str| s.replace('|', "\\|").replace('\n', " ");
+    let mut out = String::from("## Imported fields\n\n| Field | Value |\n| --- | --- |\n");
+    for (k, v) in left {
+        out.push_str(&format!("| {} | {} |\n", cell(k), cell(v)));
+    }
+    out
+}
+
+/// The line of the GM-only source note for an entry read from an archive file.
+fn archive_source_note(archive: &str, row: &Value, merged: bool) -> Option<String> {
+    let path = row.get("source").and_then(|s| s.get("path")).and_then(Value::as_str).filter(|p| !p.is_empty())?;
+    Some(format!("{} “{archive}” › {path}. Read without the AI; check it before sharing it with the players.", if merged { "Merged in from the archive" } else { "Imported from the archive" }))
+}
+
 #[allow(clippy::too_many_arguments)]
-fn create_one(db: &Connection, wid: i64, user_id: i64, opts: &Opts, label: &str, doc: &str, row: &Value, kinds: &[String]) -> Result<Value, String> {
+fn create_one(db: &Connection, wid: i64, user_id: i64, opts: &Opts, label: &str, doc: &str, archive: &str, row: &Value, kinds: &[String]) -> Result<Value, String> {
     let name = one_line(&s_of(row, "name"), 256);
     if name.is_empty() {
         return Err("The name is empty".into());
     }
     let kind = s_of(row, "kind");
     let kind = if kinds.contains(&kind) { kind } else { return Err(format!("“{kind}” is not one of this world's kinds")) };
-    let body = clean_body(&s_of(row, "body"), super::proposal::MAX_BODY);
+    let mut body = clean_body(&s_of(row, "body"), super::proposal::MAX_BODY);
+    let (template_id, field_values, left) = match row.get("fields").and_then(Value::as_object) {
+        Some(f) if !f.is_empty() => match_fields(db, wid, &kind, f),
+        _ => (None, serde_json::Map::new(), vec![]),
+    };
+    let table = fields_table(&left);
+    if !table.is_empty() {
+        body = if body.trim().is_empty() { table } else { format!("{}\n\n{table}", body.trim_end()) };
+    }
+    // a structured entry's own folder (the folder it sat in) wins over the one chosen for the whole import
+    let own_folder = one_line(&s_of(row, "folder"), 256);
+    let folder = if own_folder.is_empty() { opts.folder.clone() } else { own_folder };
     let summary = one_line(&s_of(row, "summary"), 512);
     let subtype = one_line(&s_of(row, "subtype"), 64);
     let mut tags = strings(row, "tags", 12, 40);
@@ -135,16 +206,19 @@ fn create_one(db: &Connection, wid: i64, user_id: i64, opts: &Opts, label: &str,
             ("kind", Sql::Text(kind.clone())),
             ("subtype", opt(subtype)),
             ("name", Sql::Text(name.clone())),
-            ("folder", opt(opts.folder.clone())),
+            ("folder", opt(folder)),
+            ("template_id", template_id.map_or(Sql::Null, Sql::Integer)),
+            ("custom_fields_json", if field_values.is_empty() { Sql::Null } else { Sql::Text(Value::Object(field_values).to_string()) }),
             ("tags", opt(union("", &tags, 500))),
             ("aliases", opt(union("", &aliases, 500))),
             ("summary", opt(summary)),
             ("body", Sql::Text(body)),
+            // visibility is the GM's choice for the whole import, never the file's (D-13: everything imported is GM-only unless the GM ticked otherwise)
             ("visible_to_players", Sql::Integer(i64::from(opts.visibility == "players"))),
         ])?;
         // the first revision: the entity as it was imported, labelled with where it came from
         crate::entity_history::snapshot(db, id, label, false)?;
-        let note = add_note(db, id, user_id, &source_note(doc, row, false))?;
+        let note = add_note(db, id, user_id, &archive_source_note(archive, row, false).unwrap_or_else(|| source_note(doc, row, false)))?;
         Some((id, note))
     })();
     match done {
@@ -162,7 +236,7 @@ fn create_one(db: &Connection, wid: i64, user_id: i64, opts: &Opts, label: &str,
     }
 }
 
-fn merge_one(db: &Connection, wid: i64, user_id: i64, label: &str, doc: &str, row: &Value, target: i64, merge_body: bool, extra_tags: &[String], folder: &str) -> Result<Value, String> {
+fn merge_one(db: &Connection, wid: i64, user_id: i64, label: &str, doc: &str, archive: &str, row: &Value, target: i64, merge_body: bool, extra_tags: &[String], folder: &str) -> Result<Value, String> {
     type Cur = (String, Option<String>, Option<String>, Option<String>, Option<String>, Option<String>, Option<String>);
     let cur: Cur = db
         .query_row("SELECT name, subtype, summary, body, tags, aliases, folder FROM entities WHERE id=?1 AND world_id=?2", params![target, wid], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?, r.get(6)?)))
@@ -223,7 +297,7 @@ fn merge_one(db: &Connection, wid: i64, user_id: i64, label: &str, doc: &str, ro
         vals.push(Sql::Integer(target));
         vals.push(Sql::Integer(wid));
         db.execute(&format!("UPDATE entities SET {} WHERE id = ?{} AND world_id = ?{}", cols.join(", "), sets.len() + 2, sets.len() + 3), rusqlite::params_from_iter(vals.iter())).ok()?;
-        let note = add_note(db, target, user_id, &source_note(doc, row, true))?;
+        let note = add_note(db, target, user_id, &archive_source_note(archive, row, true).unwrap_or_else(|| source_note(doc, row, true)))?;
         Some((rev, note))
     })();
     match done {
@@ -308,6 +382,20 @@ pub fn apply(cfg: &Config, db: &Connection, wid: i64, user_id: i64, jid: i64, in
     let doc = if files.len() == 1 { files[0].clone() } else { format!("{} (and {} more)", files.first().cloned().unwrap_or_default(), files.len().saturating_sub(1)) };
     let label = label_for(&files);
     let kinds: Vec<String> = job::world_kinds(db, wid).into_iter().map(|k| k.0).collect();
+    let archive: String = db.query_row("SELECT COALESCE(a.name,'') FROM doc_import_jobs j JOIN archive_imports a ON a.id=j.batch_id WHERE j.id=?1", params![jid], |r| r.get(0)).unwrap_or_default();
+    // what a structured reader found (folder, fields, source, media, links) comes from the stored parts, never from the page
+    let server: HashMap<String, Value> = job::review(db, wid, jid).map(|(rows, _)| rows.into_iter().filter_map(|r| Some((r["id"].as_str()?.to_string(), r))).collect()).unwrap_or_default();
+    let rows: Vec<Value> = rows
+        .into_iter()
+        .map(|mut row| {
+            if let (Some(srv), Some(o)) = (server.get(&s_of(&row, "id")), row.as_object_mut()) {
+                for k in ["structured", "folder", "source", "external_id", "fields", "media", "links", "content_sha256"] {
+                    o.insert(k.into(), srv.get(k).cloned().unwrap_or(Value::Null));
+                }
+            }
+            row
+        })
+        .collect();
     let mut a = Applied { created: vec![], merged: vec![], skipped: 0, failed: vec![], named: vec![], wanted: vec![] };
     for row in &rows {
         let action = s_of(row, "action");
@@ -321,9 +409,9 @@ pub fn apply(cfg: &Config, db: &Connection, wid: i64, user_id: i64, jid: i64, in
         let names: Vec<String> = std::iter::once(s_of(row, "name")).chain(strings(row, "aliases", 8, 80)).map(|n| dupes::norm_name(&n)).filter(|n| !n.is_empty()).collect();
         let result = if action == "merge" {
             let target = row.get("target_id").and_then(Value::as_i64).unwrap_or(0);
-            merge_one(db, wid, user_id, &label, &doc, row, target, row.get("merge_body").and_then(Value::as_bool).unwrap_or(true), &opts.tags, &opts.folder).map(|v| (true, v))
+            merge_one(db, wid, user_id, &label, &doc, &archive, row, target, row.get("merge_body").and_then(Value::as_bool).unwrap_or(true), &opts.tags, &opts.folder).map(|v| (true, v))
         } else {
-            create_one(db, wid, user_id, &opts, &label, &doc, row, &kinds).map(|v| (false, v))
+            create_one(db, wid, user_id, &opts, &label, &doc, &archive, row, &kinds).map(|v| (false, v))
         };
         match result {
             Ok((merged, v)) => {
