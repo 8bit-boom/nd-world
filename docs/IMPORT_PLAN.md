@@ -553,7 +553,7 @@ Status: DONE 1a19436
 **Risks/Rollback:** schema of proposals_json grows — serde defaults keep compatibility. **Depends on:** IM-09.
 
 ### IM-11 Markdown / Obsidian notes importer (M)
-Status: TODO
+Status: DONE c245041
 
 **Problem/evidence:** vaults are folders of `.md` with frontmatter, tags, aliases, `[[links]]`; `knowledge.rs:29` / `:57` parse these but are private and
 never create entities.
