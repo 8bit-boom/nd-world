@@ -759,7 +759,7 @@ Status: DONE 6ba7ee88
 **Risks/Rollback:** moving `ChanWriter` — keep a re-export; revert. **Depends on:** EX-01.
 
 ### EX-03 Vault layout (Obsidian-style) (M)
-Status: TODO
+Status: DONE 197f4520
 
 **Change:** `archive_export/vault.rs`: one `.md` per entity at `<Kind label>/<folder>/<Name>.md` (names unique per vault: on collision `<Name> (<kind>)`,
 then `(id)`); YAML frontmatter written by hand with proper quoting (`nd_id: <export_id>:<id>`, `nd_world`, `kind`, `subtype`, `aliases: [...]`, `tags: [...]`,
