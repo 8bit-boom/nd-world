@@ -176,7 +176,7 @@ fn blocking(cfg: &Config, route: Route, wid: i64, user_id: i64, uri: &Uri, heade
             Ok(v) => body_of(StatusCode::OK, &v),
             Err((c, msg)) => detail(code(c), &msg),
         },
-        Route::Undo(id) => match apply::undo(&db, wid, id) {
+        Route::Undo(id) => match apply::undo(&db, wid, id, input.get("file").and_then(Value::as_i64)) {
             Ok(v) => body_of(StatusCode::OK, &v),
             Err((c, msg)) => detail(code(c), &msg),
         },

@@ -123,7 +123,7 @@
     var classes = Object.keys(node.byClass).map(function (c) { return node.byClass[c] + " " + c; }).join(", ");
     return '<li class="nd-ai-folder"><div class="nd-ai-frow"><button type="button" class="nd-ai-tog" data-path="' + attr(node.path) + '" aria-expanded="' + open + '" aria-label="' + attr((open ? "Collapse " : "Expand ") + node.name) + '">' + (open ? "▾" : "▸") + "</button>" +
       '<span class="nd-ai-name">📁 ' + esc(node.name) + '</span><span class="nd-ai-size">' + node.count + (node.count === 1 ? " file · " : " files · ") + esc(core.formatSize(node.size)) + "</span>" +
-      '<select class="nd-ai-fsel" data-path="' + attr(node.path) + '" aria-label="Set a choice for everything in ' + attr(node.name) + '"><option value="">Set all in this folder…</option><option value="skip">Skip all</option><option value="ai">Read all documents with the AI</option><option value="default">Back to the defaults</option></select>' +
+      '<select class="nd-ai-fsel" data-path="' + attr(node.path) + '" aria-label="Set a choice for everything in ' + attr(node.name) + '"><option value="">Set all in this folder…</option><option value="skip">Skip all</option><option value="structured">Make entities from all notes (no AI)</option><option value="ai">Read all documents with the AI</option><option value="default">Back to the defaults</option></select>' +
       '<span class="nd-ai-why">' + esc(classes) + "</span></div>" + (open ? listHtml(node) : "") + "</li>";
   }
 
@@ -169,12 +169,13 @@
       '<label>Language <input id="nd-ai-lang" placeholder="follow the document" maxlength="40"></label>' +
       '<label>Thinking <select id="nd-ai-think"><option value="">The model\'s default</option><option value="low">Little</option><option value="medium">Some</option><option value="high">A lot (slower)</option></select></label></div>' +
       '<label class="nd-stats-wide">Instruction <textarea id="nd-ai-instr" rows="2" maxlength="1500" placeholder="These are my session notes, mostly NPCs."></textarea></label>' +
-      '<label class="nd-stats-wide">When a name matches an entity you already have <select id="nd-ai-mode"><option value="update">Offer to update it (merge)</option><option value="create">Always create a new entity</option></select></label></details>';
+      '<label class="nd-stats-wide">When a name matches an entity you already have <select id="nd-ai-mode"><option value="update">Offer to update it (merge)</option><option value="create">Always create a new entity</option></select></label>' +
+      ((S.view && S.view.counts && S.view.counts.by_class && S.view.counts.by_class.ndexport) ? '<label class="nd-stats-wide"><input type="checkbox" id="nd-ai-keepvis"> Keep the “visible to players” saved in the nd-world export (off: everything imported is GM-only)</label>' : "") + "</details>";
   }
 
   function formValues() {
     var v = function (id) { var e = $(id); return e ? e.value : ""; };
-    return { kinds: Array.prototype.map.call(document.querySelectorAll(".nd-ai-kindbox:checked"), function (c) { return c.value; }), split: v("nd-ai-split"), default_kind: v("nd-ai-default"), tags: v("nd-ai-tags"), folder: v("nd-ai-folder"), visibility: v("nd-ai-vis"), language: v("nd-ai-lang"), instruction: v("nd-ai-instr"), mode: v("nd-ai-mode"), think: v("nd-ai-think") };
+    return { kinds: Array.prototype.map.call(document.querySelectorAll(".nd-ai-kindbox:checked"), function (c) { return c.value; }), split: v("nd-ai-split"), default_kind: v("nd-ai-default"), tags: v("nd-ai-tags"), folder: v("nd-ai-folder"), visibility: v("nd-ai-vis"), language: v("nd-ai-lang"), instruction: v("nd-ai-instr"), mode: v("nd-ai-mode"), think: v("nd-ai-think"), keep_visibility: !!($("nd-ai-keepvis") && $("nd-ai-keepvis").checked) };
   }
 
   function inventory() {
@@ -182,6 +183,8 @@
     var ignored = S.items.filter(function (i) { return i.class === "ignored"; }).length;
     if (S.items.length <= 60) { var t = core.buildTree(S.items); (function open(n) { var onlyJunk = Object.keys(n.byClass).length === 1 && n.byClass.ignored; if (!onlyJunk) { S.expanded[n.path] = true; } n.folders.forEach(open); })(t); }
     body().innerHTML = '<p class="nd-stats-sub"><strong>' + esc(b.name) + "</strong> · " + esc(b.format.toUpperCase()) + " · " + esc(core.formatSize(b.size)) + " · " + S.items.length.toLocaleString("en-US") + " files" + (ignored ? " (" + ignored + " of them junk, skipped)" : "") + "." + (b.note ? " " + esc(b.note) : "") + "</p>" +
+      (b.same_archive ? '<p class="nd-stats-sub" id="nd-ai-same" role="status">♻ ' + esc(b.same_archive.text) + "</p>" : "") +
+      (b.nd_export ? '<p class="nd-stats-sub" id="nd-ai-ndbanner">📦 ' + esc(b.nd_export.text) + "</p>" : "") +
       encodingHtml(b) +
       '<p class="nd-stats-note nd-ai-summary" id="nd-ai-summary" role="status"></p><p class="nd-stats-err" id="nd-ai-warn" role="alert"></p>' +
       '<div id="nd-ai-tree" class="nd-ai-tree">' + treeHtml() + "</div>" + optionsHtml() +

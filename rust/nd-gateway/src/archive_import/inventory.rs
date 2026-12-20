@@ -30,12 +30,20 @@ pub const DEFAULT_PART_SECONDS: i64 = 120;
 /// Characters per token the estimate assumes
 const CHARS_PER_TOKEN: f64 = 3.5;
 
-/// The choices this version can carry out for a class. (`structured`, `picture`, `clip` and `map` are the plan's later steps: a file of those classes
-/// can only be skipped here — or, for a note, read by the AI like prose.)
+/// The formats of the class `structured` that have a reader in this version (notes now; tables, JSON and nd-world exports come with their readers).
+pub fn structured_supported(format: &str) -> bool {
+    matches!(format, "md" | "csv" | "tsv" | "json")
+}
+
+/// The choices this version can carry out for a class. (`picture`, `clip` and `map` are the plan's later steps; a note can be read as an entity without
+/// the AI (`structured`) or by the AI like prose.)
 pub fn allowed(class: &str, format: &str) -> Vec<&'static str> {
     match class {
         "prose" => vec!["skip", "ai"],
-        "structured" if format == "md" => vec!["skip", "ai"],
+        "structured" if format == "md" => vec!["skip", "structured", "ai"],
+        "structured" | "ndexport" if structured_supported(format) => vec!["skip", "structured"],
+        "image" if matches!(format, "png" | "jpg" | "jpeg" | "gif" | "webp" | "avif") => vec!["skip", "picture"],
+        "audio" if matches!(format, "mp3" | "ogg" | "oga" | "wav" | "m4a" | "flac" | "opus" | "aac") => vec!["skip", "clip"],
         "archive" => vec!["skip", "open"],
         _ => vec!["skip"],
     }
@@ -59,6 +67,15 @@ pub fn effective(it: &Item, ai_ready: bool) -> String {
     if it.class == "prose" && ai_ready {
         return "ai".into();
     }
+    if matches!(it.class.as_str(), "structured" | "ndexport") && structured_supported(&it.format) {
+        return "structured".into();
+    }
+    // pictures and clips are attached to the entity they match (what matches nothing is left in the archive: see `run`)
+    match allowed_item(it).as_slice() {
+        [_, "picture"] => return "picture".into(),
+        [_, "clip"] => return "clip".into(),
+        _ => {}
+    }
     "skip".into()
 }
 
@@ -66,10 +83,10 @@ pub fn effective(it: &Item, ai_ready: bool) -> String {
 pub fn default_note(it: &Item, ai_ready: bool) -> String {
     match it.class.as_str() {
         "prose" if !ai_ready => "The AI is not set up (choose a model in Settings), so documents are skipped for now".into(),
-        "structured" => "Notes and tables are read without the AI in a later version; tick “AI” to read a note as a document".into(),
-        "ndexport" => "nd-world exports are read in a later version".into(),
-        "image" => "Pictures are matched to entities by name in a later version".into(),
-        "audio" | "video" => "Clips are attached to entities in a later version".into(),
+        "structured" => "This kind of file is read without the AI in a later version".into(),
+        "image" => "This kind of picture cannot be kept on an entity (jpg, png, gif, webp and avif can)".into(),
+        "audio" => "This kind of clip cannot be attached (mp3, ogg, wav, m4a, flac, opus and aac can)".into(),
+        "video" => "Video clips are not attached from an archive in this version".into(),
         "map" => "Battle maps are imported in a later version".into(),
         "archive" if it.parent_idx >= 0 => "An archive inside an inner archive is not opened (one level only)".into(),
         "archive" => "An archive inside the archive: choose “open” to list it".into(),
@@ -176,10 +193,12 @@ mod tests {
     #[test]
     fn choices_per_class_and_the_defaults() {
         assert_eq!(allowed("prose", "pdf"), vec!["skip", "ai"]);
-        assert_eq!(allowed("structured", "md"), vec!["skip", "ai"]);
-        assert_eq!(allowed("structured", "csv"), vec!["skip"]);
+        assert_eq!(allowed("structured", "md"), vec!["skip", "structured", "ai"]);
+        assert_eq!(allowed("structured", "csv"), vec!["skip", "structured"]);
         assert_eq!(allowed("archive", "zip"), vec!["skip", "open"]);
-        assert_eq!(allowed("image", "png"), vec!["skip"]);
+        assert_eq!(allowed("image", "png"), vec!["skip", "picture"]);
+        assert_eq!(allowed("image", "bmp"), vec!["skip"]);
+        assert_eq!(allowed("audio", "mp3"), vec!["skip", "clip"]);
         let p = it(1, "a.md", "prose", "md", 100);
         assert_eq!(effective(&p, true), "ai");
         assert_eq!(effective(&p, false), "skip");
@@ -189,7 +208,7 @@ mod tests {
         // a choice the class does not allow is ignored
         let mut bad = it(2, "a.png", "image", "png", 1);
         bad.choice = "ai".into();
-        assert_eq!(effective(&bad, true), "skip");
+        assert_eq!(effective(&bad, true), "picture", "the default of a picture");
         assert!(known_choice("picture") && !known_choice("delete"));
         let mut nested = it(3, "inner.zip", "archive", "zip", 10);
         assert_eq!(allowed_item(&nested), vec!["skip", "open"]);
@@ -220,8 +239,8 @@ mod tests {
         let v = counts(&[a, b, c], true);
         assert_eq!(v["files"], 3);
         assert_eq!(v["by_class"]["prose"], 2);
-        assert_eq!((v["by_choice"]["ai"].as_i64(), v["by_choice"]["skip"].as_i64()), (Some(1), Some(2)));
-        assert_eq!(v["bytes_chosen"], 1000);
+        assert_eq!((v["by_choice"]["ai"].as_i64(), v["by_choice"]["skip"].as_i64(), v["by_choice"]["picture"].as_i64()), (Some(1), Some(1), Some(1)));
+        assert_eq!(v["bytes_chosen"], 1005, "the picture is chosen by default too");
         assert_eq!(v["with_warnings"], 1);
     }
 

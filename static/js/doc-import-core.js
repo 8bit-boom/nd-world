@@ -58,6 +58,7 @@
         id: r.id, tick: !!r.tick, name: r.name || "", kind: r.kind || "note", subtype: r.subtype || "", tags: (r.tags || []).join(", "), aliases: (r.aliases || []).join(", "),
         summary: r.summary || "", body: r.body || "", relations: r.relations || [], pages: r.pages || [], sections: r.sections || [], quote: r.quote || "",
         confidence: r.confidence || "medium", warnings: r.warnings || [], cut: !!r.cut, bodyChars: r.body_chars | 0,
+        structured: !!r.structured, sourcePath: (r.source && r.source.path) || "", folder: r.folder || "", mediaCount: (r.media || []).length, media: r.media || [],
         candidates: r.candidates || [], action: (r.decision && r.decision.action) || "create", target: (r.decision && r.decision.target_id) | 0,
       };
     });
@@ -96,7 +97,7 @@
   function choices(row) {
     var out = [{ value: "create", label: "Create a new entity" }];
     (row.candidates || []).forEach(function (c) {
-      var how = { exact: "same name", alias: "same alias", normalised: "same name, other spelling", similar: "similar name" }[c.how] || c.how;
+      var how = { exact: "same name", alias: "same alias", normalised: "same name, other spelling", similar: "similar name", tracked: "imported from this file before" }[c.how] || c.how;
       out.push({ value: "merge:" + c.id, label: "Merge into “" + c.name + "” (#" + c.id + ", " + how + ")" });
     });
     out.push({ value: "skip", label: "Skip this one" });

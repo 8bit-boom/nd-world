@@ -77,6 +77,8 @@ pub fn ensure_tables(db: &Connection) -> bool {
             UNIQUE(job_id, idx));",
     )
     .is_ok()
+        // a part read by a model ('ai') or without one ('structured', docs/IMPORT_PLAN.md IM-10)
+        && crate::archive_import::store::add_column(db, "doc_import_parts", "kind", "TEXT NOT NULL DEFAULT 'ai'")
 }
 
 /// What the GM chose in the dialog (every field capped; unknown ones ignored).
@@ -97,13 +99,16 @@ pub struct Opts {
     /// "update" = merge into an existing entity when the name matches; "create" = always a new one
     pub mode: String,
     pub keep_file: bool,
+    /// keep the `visible to players` an nd-world export saved (off: everything imported is GM-only, D-13)
+    #[serde(default)]
+    pub keep_visibility: bool,
     pub think: String,
     pub window: i64,
 }
 
 impl Default for Opts {
     fn default() -> Self {
-        Opts { kinds: vec![], split: "ai".into(), default_kind: "note".into(), tags: vec![], folder: String::new(), visibility: "gm".into(), language: String::new(), instruction: String::new(), mode: "update".into(), keep_file: false, think: String::new(), window: 0 }
+        Opts { kinds: vec![], split: "ai".into(), default_kind: "note".into(), tags: vec![], folder: String::new(), visibility: "gm".into(), language: String::new(), instruction: String::new(), mode: "update".into(), keep_file: false, keep_visibility: false, think: String::new(), window: 0 }
     }
 }
 
@@ -156,6 +161,7 @@ pub fn opts_from(db: &Connection, wid: i64, input: &Value) -> Opts {
         instruction: take("instruction", 1500),
         mode: if take("mode", 12) == "create" { "create".into() } else { "update".into() },
         keep_file: input.get("keep_file").and_then(Value::as_bool).unwrap_or(false),
+        keep_visibility: input.get("keep_visibility").and_then(Value::as_bool).unwrap_or(false),
         think: take("think", 24),
         window: input.get("window").and_then(Value::as_i64).unwrap_or(0).clamp(0, 65_536),
     }
@@ -251,22 +257,24 @@ pub fn start(cfg: &Config, db: &Connection, wid: i64, user_id: i64, input: &Valu
     Ok(jid)
 }
 
-/// A part found without any model (a note with frontmatter, a table row). The archive import's structured readers fill these in a later step; until then
-/// `start_for_batch` accepts none.
+/// A part found without any model (a note with frontmatter, a table row, an nd-world export). One part per source file; the proposals carry their
+/// source, folder, custom fields and media (`Proposal`). They are stored as `doc_import_parts` rows of kind `structured`, already done.
 pub struct StructuredPart {
     pub label: String,
+    /// the archive item the part was read from
     pub file_idx: usize,
     pub proposals: Vec<Proposal>,
 }
 
-/// The job of an archive batch: like `start`, for files the archive import staged (`doc_import_files` with `job_id=0`). There is no ten-file cap (the
-/// character cap of the job stays), the AI is needed only because these files are read by it, and the job remembers its batch in `batch_id`.
-/// `options` is the dialog's options object, read by `opts_from`.
+/// Part numbers of the structured parts start here (the model's parts are numbered from 0, so the two never collide).
+pub const STRUCTURED_BASE: i64 = 1_000_000;
+
+/// The job of an archive batch: like `start`, for files the archive import staged (`doc_import_files` with `job_id=0`) and for structured parts. There is
+/// no ten-file cap (the character cap of the job stays), the AI is needed only when there are files for it to read (a job of structured parts alone is
+/// ready for review at once and never calls a model), and the job remembers its batch in `batch_id`. `options` is the dialog's options object, read by
+/// `opts_from`.
 #[allow(clippy::too_many_arguments)]
 pub fn start_for_batch(cfg: &Config, db: &Connection, wid: i64, user_id: i64, batch_id: i64, file_ids: &[i64], structured: Vec<StructuredPart>, options: &Value, lang: &str) -> Result<i64, (u16, String)> {
-    if !structured.is_empty() {
-        return Err((501, "Notes and tables read without the AI are not available in this version".into()));
-    }
     if !ensure_tables(db) {
         return Err((500, "Could not prepare the import tables".into()));
     }
@@ -274,10 +282,10 @@ pub fn start_for_batch(cfg: &Config, db: &Connection, wid: i64, user_id: i64, ba
     if db.query_row("SELECT 1 FROM doc_import_jobs WHERE world_id=?1 AND created_by=?2 AND status='running'", params![wid, user_id], |_| Ok(())).is_ok() {
         return Err((409, "A document import is already running in this world. Wait for it, or stop it first.".into()));
     }
-    if file_ids.is_empty() {
+    if file_ids.is_empty() && structured.is_empty() {
         return Err((400, "There are no documents to read".into()));
     }
-    if crate::ai::backend(db).is_none() {
+    if !file_ids.is_empty() && crate::ai::backend(db).is_none() {
         return Err((400, "The AI is not set up: choose a model in Settings first".into()));
     }
     let mut files: Vec<(i64, String, i64)> = Vec::new();
@@ -295,9 +303,15 @@ pub fn start_for_batch(cfg: &Config, db: &Connection, wid: i64, user_id: i64, ba
     }
     let opts = opts_from(db, wid, options);
     let now = now_secs();
+    let mut listed: Vec<Value> = files.iter().map(|f| json!({"id": f.0, "name": f.1})).collect();
+    for sp in &structured {
+        listed.push(json!({"id": 0, "name": sp.label, "structured": true}));
+    }
+    let only_structured = files.is_empty();
+    let (status, phase, note) = if only_structured { ("done", "review", "Read without the AI. Nothing has been written yet: review the list and import what you want.") } else { ("running", "prepare", "Reading the documents…") };
     db.execute(
-        "INSERT INTO doc_import_jobs (world_id, created_by, status, phase, note, options_json, files_json, lang, created_at, updated_at) VALUES (?1,?2,'running','prepare','Reading the documents…',?3,?4,?5,?6,?6)",
-        params![wid, user_id, serde_json::to_string(&opts).unwrap_or_default(), json!(files.iter().map(|f| json!({"id": f.0, "name": f.1})).collect::<Vec<_>>()).to_string(), lang, now],
+        "INSERT INTO doc_import_jobs (world_id, created_by, status, phase, note, options_json, files_json, lang, created_at, updated_at) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?9)",
+        params![wid, user_id, status, phase, note, serde_json::to_string(&opts).unwrap_or_default(), json!(listed).to_string(), lang, now],
     )
     .map_err(|_| (500, "Could not start the import".to_string()))?;
     let jid = db.last_insert_rowid();
@@ -305,7 +319,19 @@ pub fn start_for_batch(cfg: &Config, db: &Connection, wid: i64, user_id: i64, ba
     for f in &files {
         let _ = db.execute("UPDATE doc_import_files SET job_id=?1, original=NULL WHERE id=?2", params![jid, f.0]);
     }
-    spawn(cfg.clone(), wid, jid);
+    for (i, sp) in structured.iter().enumerate() {
+        let n = sp.proposals.len();
+        let _ = db.execute(
+            "INSERT INTO doc_import_parts (job_id, idx, file_idx, label, status, proposals_json, note, kind) VALUES (?1,?2,?3,?4,'done',?5,?6,'structured')",
+            params![jid, STRUCTURED_BASE + i as i64, sp.file_idx as i64, sp.label, serde_json::to_string(&sp.proposals).unwrap_or_default(), format!("{n} entries, read without the AI")],
+        );
+    }
+    if only_structured {
+        let n = review(db, wid, jid).map(|r| r.0.len()).unwrap_or(0);
+        let _ = db.execute("UPDATE doc_import_jobs SET note=?1 WHERE id=?2", params![format!("{n} entries read without the AI. Nothing has been written yet: review the list and import what you want."), jid]);
+    } else {
+        spawn(cfg.clone(), wid, jid);
+    }
     Ok(jid)
 }
 
@@ -473,6 +499,16 @@ fn clip_attempts(attempts: &[Value]) -> Value {
     json!(keep)
 }
 
+/// The proposals of a part, each marked with the document it came from (kept for the batch report and the per-file undo; the model never sees or sets it).
+fn with_file(list: &[Proposal], file: &str) -> Vec<Proposal> {
+    list.iter().cloned().map(|mut p| {
+        if p.source.is_none() {
+            p.source = Some(proposal::Source { item_idx: -1, path: file.to_string(), line: 0 });
+        }
+        p
+    }).collect()
+}
+
 async fn worker(cfg: Config, wid: i64, jid: i64) {
     let Some(db) = crate::writes::open(&cfg) else { return };
     let Ok((oblob, fblob)) = db.query_row("SELECT options_json, files_json FROM doc_import_jobs WHERE id=?1 AND world_id=?2", params![jid, wid], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))) else { return };
@@ -480,7 +516,7 @@ async fn worker(cfg: Config, wid: i64, jid: i64) {
     let fail = |why: &str| {
         let _ = db.execute("UPDATE doc_import_jobs SET status='error', error=?1, note=?1, updated_at=?2 WHERE id=?3 AND status='running'", params![why, now_secs(), jid]);
     };
-    let ids: Vec<i64> = serde_json::from_str::<Value>(&fblob).ok().and_then(|v| v.as_array().cloned()).unwrap_or_default().iter().filter_map(|f| f["id"].as_i64()).collect();
+    let ids: Vec<i64> = serde_json::from_str::<Value>(&fblob).ok().and_then(|v| v.as_array().cloned()).unwrap_or_default().iter().filter_map(|f| f["id"].as_i64()).filter(|id| *id > 0).collect();
     let mut files: Vec<(String, Vec<Segment>)> = Vec::new();
     for id in &ids {
         let row = db.query_row("SELECT name, segments_json FROM doc_import_files WHERE id=?1 AND job_id=?2", params![id, jid], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))).optional().ok().flatten();
@@ -541,7 +577,7 @@ async fn worker(cfg: Config, wid: i64, jid: i64) {
                 let note = format!("{} entries{}{}", out.proposals.len(), if out.left_out > 0 { format!(", {} of other kinds left out", out.left_out) } else { String::new() }, if out.mode.is_empty() { String::new() } else { format!(" ({} mode)", out.mode) });
                 let _ = db.execute(
                     "UPDATE doc_import_parts SET status='done', proposals_json=?1, note=?2, attempts_json=?3, cut=?4, left_out=?5 WHERE job_id=?6 AND idx=?7",
-                    params![serde_json::to_string(&out.proposals).unwrap_or_default(), note, clip_attempts(&out.attempts).to_string(), out.cut as i64, out.left_out as i64, jid, c.idx as i64],
+                    params![serde_json::to_string(&with_file(&out.proposals, &files[c.file].0)).unwrap_or_default(), note, clip_attempts(&out.attempts).to_string(), out.cut as i64, out.left_out as i64, jid, c.idx as i64],
                 );
                 let _ = db.execute("UPDATE doc_import_jobs SET done=done+1, updated_at=?1 WHERE id=?2", params![now_secs(), jid]);
             }
@@ -555,9 +591,10 @@ async fn worker(cfg: Config, wid: i64, jid: i64) {
         }
     }
     // every part is in (some may have failed)
-    let (done, failed): (i64, i64) = db.query_row("SELECT COALESCE(SUM(status='done'),0), COALESCE(SUM(status='error'),0) FROM doc_import_parts WHERE job_id=?1", params![jid], |r| Ok((r.get(0)?, r.get(1)?))).unwrap_or((0, 0));
+    let (done, failed): (i64, i64) = db.query_row("SELECT COALESCE(SUM(status='done'),0), COALESCE(SUM(status='error'),0) FROM doc_import_parts WHERE job_id=?1 AND kind='ai'", params![jid], |r| Ok((r.get(0)?, r.get(1)?))).unwrap_or((0, 0));
     let _ = db.execute("UPDATE doc_import_jobs SET done=?1, failed=?2 WHERE id=?3", params![done, failed, jid]);
-    if done == 0 {
+    let structured_parts: i64 = db.query_row("SELECT COUNT(*) FROM doc_import_parts WHERE job_id=?1 AND kind='structured'", params![jid], |r| r.get(0)).unwrap_or(0);
+    if done == 0 && structured_parts == 0 {
         let why: String = db.query_row("SELECT note FROM doc_import_parts WHERE job_id=?1 AND status='error' ORDER BY idx LIMIT 1", params![jid], |r| r.get(0)).unwrap_or_default();
         return fail(&if why.is_empty() { "No part came back usable".to_string() } else { why });
     }
@@ -571,24 +608,48 @@ async fn worker(cfg: Config, wid: i64, jid: i64) {
 /// The merged proposals of a job (every part that is done), each with what the world already has under that name. (rows, meta)
 pub fn review(db: &Connection, wid: i64, jid: i64) -> Option<(Vec<Value>, Value)> {
     let mode: String = db.query_row("SELECT options_json FROM doc_import_jobs WHERE id=?1 AND world_id=?2", params![jid, wid], |r| r.get::<_, String>(0)).ok().and_then(|o| serde_json::from_str::<Opts>(&o).ok()).map(|o| o.mode).unwrap_or_else(|| "update".into());
-    let parts: Vec<(i64, String, String, i64, String)> = db.prepare("SELECT idx, label, proposals_json, cut, status FROM doc_import_parts WHERE job_id=?1 ORDER BY idx").ok()?.query_map(params![jid], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?))).ok()?.flatten().collect();
+    let parts: Vec<(i64, String, String, i64, String, String)> = db.prepare("SELECT idx, label, proposals_json, cut, status, kind FROM doc_import_parts WHERE job_id=?1 ORDER BY idx").ok()?.query_map(params![jid], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?))).ok()?.flatten().collect();
     let mut all: Vec<Proposal> = Vec::new();
+    // what a structured reader found is never merged by name: each note or row is its own entry, with its own source
+    let mut structured: Vec<Proposal> = Vec::new();
     let mut cut_parts = 0;
-    for (_, _, blob, cut, status) in &parts {
+    for (_, _, blob, cut, status, kind) in &parts {
         if status != "done" {
             continue;
         }
         if *cut != 0 {
             cut_parts += 1;
         }
-        all.extend(serde_json::from_str::<Vec<Proposal>>(blob).unwrap_or_default());
+        let list = serde_json::from_str::<Vec<Proposal>>(blob).unwrap_or_default();
+        if kind == "structured" { structured.extend(list) } else { all.extend(list) }
     }
-    let merged = dupes::merge(all);
+    let n_ai = dupes::merge(all);
+    let ai_count = n_ai.len();
+    let mut merged = n_ai;
+    merged.extend(structured);
     let existing = dupes::existing_of(db, wid);
+    // an archive's pictures and clips: what each entry named, and what the matching rules found among the unpacked files
+    let batch_id: i64 = db.query_row("SELECT batch_id FROM doc_import_jobs WHERE id=?1", params![jid], |r| r.get(0)).unwrap_or(0);
+    let media_rows: Vec<Vec<Value>> = if batch_id > 0 {
+        let keys: Vec<(Vec<String>, String, String, Vec<proposal::MediaRef>)> = merged
+            .iter()
+            .map(|p| {
+                let names = std::iter::once(&p.name).chain(p.aliases.iter()).map(|n| dupes::norm_name(n)).filter(|n| !n.is_empty()).collect();
+                let path = p.source.as_ref().map(|s| s.path.clone()).unwrap_or_default();
+                let folder = path.rsplit_once('/').map(|(f, _)| f.to_string()).unwrap_or_default();
+                let stem = path.rsplit('/').next().unwrap_or("").rsplit_once('.').map(|(a, _)| a.to_string()).unwrap_or_default();
+                (names, folder, stem, p.media.clone())
+            })
+            .collect();
+        crate::archive_import::media::decorate(db, batch_id, &keys)
+    } else {
+        vec![]
+    };
     let rows: Vec<Value> = merged
         .iter()
         .enumerate()
         .map(|(i, p)| {
+            let is_structured = i >= ai_count;
             let hits = dupes::find_existing(&existing, p);
             let h = dupes::hint(&hits, mode == "update");
             let low = p.confidence == "low" || (p.body.trim().is_empty() && p.summary.trim().is_empty());
@@ -596,12 +657,28 @@ pub fn review(db: &Connection, wid: i64, jid: i64) -> Option<(Vec<Value>, Value)
                 "id": format!("r{}", i + 1), "name": p.name, "kind": p.kind, "subtype": p.subtype, "aliases": p.aliases, "summary": p.summary, "body": p.body, "tags": p.tags,
                 "relations": p.relations, "pages": p.pages, "sections": p.sections, "quote": p.quote, "confidence": p.confidence, "warnings": p.warnings, "cut": p.cut,
                 "body_chars": p.body.chars().count(), "tick": !low,
+                "structured": is_structured, "folder": p.folder, "source": p.source, "external_id": p.external_id, "fields": p.fields, "media": media_rows.get(i).cloned().unwrap_or_else(|| p.media.iter().map(|m| json!({"item_idx": m.item_idx, "how": m.how})).collect()), "links": p.links,
+                "visibility": p.visibility, "content_sha256": p.content_sha256, "template": p.template,
                 "decision": {"action": h["decision"], "target_id": h.get("target_id").cloned().unwrap_or(json!(0))}, "candidates": h["candidates"],
             })
         })
         .collect();
+    // a second import of the same source: what is new, changed or unchanged since the last time (docs/IMPORT_PLAN.md IM-16)
+    let mut rows = rows;
+    let mut reimport = json!({"new": 0, "changed": 0, "unchanged": 0});
+    if batch_id > 0 {
+        crate::archive_import::store::ensure_tables(db);
+        let key = crate::archive_import::sources::key_for_batch(db, batch_id);
+        for r in rows.iter_mut() {
+            let state = crate::archive_import::sources::annotate(db, wid, &key, r);
+            if !state.is_empty() {
+                let n = reimport[state].as_i64().unwrap_or(0) + 1;
+                reimport[state] = json!(n);
+            }
+        }
+    }
     let failed_parts: Vec<Value> = parts.iter().filter(|p| p.4 == "error").map(|p| json!({"idx": p.0 + 1, "label": p.1})).collect();
-    Some((rows, json!({"parts": parts.len(), "cut_parts": cut_parts, "failed_parts": failed_parts})))
+    Some((rows, json!({"parts": parts.len(), "cut_parts": cut_parts, "failed_parts": failed_parts, "batch_id": batch_id, "reimport": reimport})))
 }
 
 /// `GET /api/doc-import/jobs/{id}`.
@@ -618,6 +695,7 @@ pub fn view(db: &Connection, wid: i64, jid: i64) -> Option<Value> {
         "ok": true, "id": jid, "status": r.0, "phase": r.1, "note": r.2, "error": r.3, "files": serde_json::from_str::<Value>(&r.4).unwrap_or(json!([])),
         "total": r.5, "done": r.6, "failed": r.7, "options": serde_json::from_str::<Value>(&r.8).unwrap_or(json!({})), "created_at": r.9, "updated_at": r.10,
         "expires_at": r.10 + KEEP_SECS,
+        "batch_id": db.query_row("SELECT batch_id FROM doc_import_jobs WHERE id=?1", params![jid], |x| x.get::<_, i64>(0)).unwrap_or(0),
     });
     let applied = serde_json::from_str::<Value>(&r.11).unwrap_or(json!({}));
     if applied.as_object().is_some_and(|o| !o.is_empty()) {

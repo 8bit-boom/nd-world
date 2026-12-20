@@ -529,7 +529,7 @@ Status: DONE ceac193
 ### Phase 2 — structured importers, pictures and clips, links, re-import tracking, export basics
 
 ### IM-10 Proposals carry their source; structured (no-model) parts in the review list (M)
-Status: TODO
+Status: DONE 1a19436
 
 **Problem/evidence:** `Proposal` has no source/folder/fields/media (`proposal.rs:29-46`); review derives from parts (`job.rs:514`).
 
@@ -553,7 +553,7 @@ Status: TODO
 **Risks/Rollback:** schema of proposals_json grows — serde defaults keep compatibility. **Depends on:** IM-09.
 
 ### IM-11 Markdown / Obsidian notes importer (M)
-Status: TODO
+Status: DONE c245041
 
 **Problem/evidence:** vaults are folders of `.md` with frontmatter, tags, aliases, `[[links]]`; `knowledge.rs:29` / `:57` parse these but are private and
 never create entities.
@@ -581,7 +581,7 @@ never create entities.
 **Risks/Rollback:** mapping guesses — the review list lets the GM change kind; revert. **Depends on:** IM-10.
 
 ### IM-12 CSV / TSV / JSON tables importer (M)
-Status: TODO
+Status: DONE 6779d36
 
 **Problem/evidence:** no CSV import exists (1.2); `world_workbench/docs.rs:413` `parse_csv` is a reusable reader.
 
@@ -600,7 +600,7 @@ rows without a name are skipped and counted. JSON array of objects: same keys. O
 **Risks/Rollback:** odd CSVs — failures isolated per file. **Depends on:** IM-10.
 
 ### IM-13 nd-world exports importer (world JSON, entity arrays, the export bundle) (M)
-Status: TODO
+Status: DONE f3e2edc
 
 **Problem/evidence:** `world_import` (`edits/ai_attach.rs:407`) overwrites every field by (name, kind) with no review; `importer::detect_kind`
 (`importer.rs:99`) recognises entity JSON.
@@ -620,7 +620,7 @@ so IM-14 attaches it; relations from the bundle → `links`. The batch `manifest
 **Risks/Rollback:** large data URIs — the 25 MiB per-JSON limit applies. **Depends on:** IM-10.
 
 ### IM-14 Pictures and clips: match and attach (M)
-Status: TODO
+Status: DONE 92cc2dc (maps skipped: import_uvtt is tied to the request context; see commit)
 
 **Problem/evidence:** the bulk image import matches by file name in the page only (`import.html:142-147`); `em_ingest` (`edits/entity_media.rs:347`)
 is tied to `Ctx`; pictures are capped at 100 per entity (`entity_media.rs:7`).
@@ -649,7 +649,7 @@ is tied to `Ctx`; pictures are capped at 100 per entity (`entity_media.rs:7`).
 **Risks/Rollback:** the refactor of `em_ingest` — keep it mechanical; revert. **Depends on:** IM-10, IM-11.
 
 ### IM-15 Two-phase link resolution into relations (M)
-Status: TODO
+Status: DONE ff410dd
 
 **Problem/evidence:** doc-import resolves relations only by name/alias among written entities (`DOCUMENT_IMPORT.md` "Relations"); vault links need
 path-aware resolution after everything exists; vault sync deletes relations with `source_path` set (`knowledge.rs:361`).
@@ -670,7 +670,7 @@ Integration: `links_become_relations_after_all_files_are_created` (A links B, B 
 **Risks/Rollback:** many `mentions` relations clutter the graph — label from frontmatter only, else `mentions`; the GM can delete. **Depends on:** IM-11.
 
 ### IM-16 Re-import tracking: new / changed / unchanged, update instead of duplicate (M)
-Status: TODO
+Status: DONE 78a67d5
 
 **Problem/evidence:** importing the same archive twice today would create duplicates or, with doc-import merge, append sections (`apply.rs` merge only
 avoids repeating identical text).
@@ -690,7 +690,7 @@ archive was imported on <date>". The GM can always change the action. Counts `ne
 matching across any `source_key` when exactly one match exists. **Depends on:** IM-11, IM-12, IM-13.
 
 ### IM-17 Batch report and undo per batch and per file (S-M)
-Status: TODO
+Status: DONE a836f4d
 
 **Problem/evidence:** undo exists per doc-import job (`apply.rs:410`); a batch also attaches media and relations; the owner wants per-file failure isolation.
 

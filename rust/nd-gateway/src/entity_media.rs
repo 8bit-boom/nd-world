@@ -217,3 +217,116 @@ pub fn state(db: &Connection, entity: &Map<String, Value>, gm: bool, libraries: 
         "video": lib("video_clips", &here_video)?.iter().map(|c| clip(c, true)).collect::<Vec<_>>()}));
     Some(Value::Object(out))
 }
+
+// ── attaching a file that is already on this machine (the archive import, docs/IMPORT_PLAN.md IM-14) ───────────────────────────────────
+// The same result as dropping the file on the Media tab (a picture kept on the entity, an audio clip of the world that names the entity), without a request:
+// the file is copied into the uploads folder under a name of this program's own making, pictures go through the usual conversion and thumbnail.
+
+/// What may be attached: the extensions the Media tab takes.
+pub const PICTURE_EXTS: [&str; 6] = ["jpg", "jpeg", "png", "gif", "webp", "avif"];
+pub const AUDIO_EXTS: [&str; 8] = ["mp3", "ogg", "oga", "wav", "m4a", "flac", "opus", "aac"];
+
+/// Most audio clips a world keeps (the Media tab's own limit).
+pub const MAX_AUDIO_CLIPS: i64 = 300;
+
+/// A file this program wrote for an attachment.
+pub struct Attached {
+    /// the picture's uid, or the clip's id as text
+    pub uid: String,
+    pub url: String,
+    /// every file written (to delete again on undo)
+    pub files: Vec<std::path::PathBuf>,
+}
+
+fn unique_name(filename: &str, ext: &str) -> String {
+    use rand::Rng;
+    let stem = filename.rsplit('/').next().unwrap_or(filename).rsplit_once('.').map(|(s, _)| s).unwrap_or(filename);
+    let mut slug = String::new();
+    for ch in stem.chars().flat_map(|c| c.to_lowercase()) {
+        if ch.is_ascii_lowercase() || ch.is_ascii_digit() {
+            slug.push(ch);
+        } else if !slug.ends_with('-') {
+            slug.push('-');
+        }
+    }
+    let slug: String = slug.trim_matches('-').chars().take(40).collect();
+    format!("{}-{:08x}.{ext}", if slug.is_empty() { "file" } else { &slug }, rand::thread_rng().gen::<u32>())
+}
+
+fn ext_of(filename: &str) -> String {
+    filename.rsplit_once('.').map(|(_, e)| e.to_lowercase()).unwrap_or_default()
+}
+
+/// A picture kept on the entity (shown on its Media tab; `visible` = to players). Err is a plain reason.
+pub fn attach_picture(db: &Connection, uploads: &std::path::Path, entity_id: i64, src: &std::path::Path, filename: &str, caption: &str, visible: bool, keep_on_entity: bool) -> Result<Attached, String> {
+    let ext = ext_of(filename);
+    if !PICTURE_EXTS.contains(&ext.as_str()) {
+        return Err(format!("a .{ext} picture cannot be kept on an entity (the Media tab takes jpg, png, gif, webp and avif)"));
+    }
+    let stored: Option<String> = db.query_row("SELECT media_images_json FROM entities WHERE id=?1", [entity_id], |r| r.get(0)).map_err(|_| "the entity is gone".to_string())?;
+    let mut items = load_pictures(stored.as_deref()).ok_or("the entity's pictures could not be read")?;
+    if keep_on_entity && items.len() >= MAX_PICTURES {
+        return Err(format!("the entity already has {MAX_PICTURES} pictures"));
+    }
+    let dir = uploads.join("gallery");
+    std::fs::create_dir_all(&dir).map_err(|_| "the uploads folder is not writable".to_string())?;
+    let dest = dir.join(unique_name(filename, &ext));
+    std::fs::copy(src, &dest).map_err(|_| "the picture could not be copied".to_string())?;
+    let st: (Option<String>, Option<String>) = db.query_row("SELECT static_format, preview_format FROM app_settings LIMIT 1", [], |r| Ok((r.get(0)?, r.get(1)?))).unwrap_or((None, None));
+    let static_format = st.0.unwrap_or_else(|| "avif".into());
+    let preview = st.1.filter(|p| matches!(p.as_str(), "avif" | "webp" | "original")).unwrap_or_else(|| "avif".into());
+    let mut files = vec![dest.clone()];
+    let final_path = match crate::imaging::finish_upload(&dest, &static_format, &preview) {
+        Some(done) => {
+            files.extend(done.written.iter().cloned());
+            if let Some(r) = done.remove {
+                let _ = std::fs::remove_file(&r);
+                files.retain(|f| *f != r);
+            }
+            done.path
+        }
+        None => dest,
+    };
+    let url = format!("/uploads/gallery/{}", final_path.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default());
+    let uid = new_uid();
+    let mut m = Map::new();
+    m.insert("uid".into(), json!(uid));
+    m.insert("url".into(), json!(url));
+    m.insert("caption".into(), json!(caption.chars().take(MAX_CAPTION).collect::<String>()));
+    m.insert("visible".into(), json!(visible));
+    items.push(m);
+    if keep_on_entity && store_pictures(db, entity_id, &items).is_none() {
+        for f in &files {
+            let _ = std::fs::remove_file(f);
+        }
+        return Err("the picture could not be saved on the entity".into());
+    }
+    Ok(Attached { uid, url, files })
+}
+
+/// An audio clip of the world that names this entity (`visible` = to players).
+pub fn attach_audio(db: &Connection, uploads: &std::path::Path, wid: i64, entity_id: i64, entity_name: &str, src: &std::path::Path, filename: &str, visible: bool) -> Result<Attached, String> {
+    let ext = ext_of(filename);
+    if !AUDIO_EXTS.contains(&ext.as_str()) {
+        return Err(format!("a .{ext} clip cannot be attached (the Media tab takes mp3, ogg, wav, m4a, flac, opus and aac)"));
+    }
+    let n: i64 = db.query_row("SELECT COUNT(*) FROM audio_clips WHERE world_id=?1", [wid], |r| r.get(0)).unwrap_or(0);
+    if n >= MAX_AUDIO_CLIPS {
+        return Err(format!("the world already has {MAX_AUDIO_CLIPS} audio clips"));
+    }
+    let dir = uploads.join("audio");
+    std::fs::create_dir_all(&dir).map_err(|_| "the uploads folder is not writable".to_string())?;
+    let dest = dir.join(unique_name(filename, &ext));
+    std::fs::copy(src, &dest).map_err(|_| "the clip could not be copied".to_string())?;
+    let url = format!("/uploads/audio/{}", dest.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default());
+    let stem = filename.rsplit('/').next().unwrap_or(filename).rsplit_once('.').map(|(s, _)| s).unwrap_or(filename);
+    let name: String = stem.chars().take(200).collect();
+    let desc: String = format!("Media for {entity_name}").chars().take(512).collect();
+    use rusqlite::types::Value as Sql;
+    let id = crate::orm::insert(db, "audio_clips", &[("world_id", Sql::Integer(wid)), ("name", Sql::Text(name)), ("description", Sql::Text(desc)), ("file_url", Sql::Text(url.clone())), ("visible_to_players", Sql::Integer(visible as i64)), ("entity_id", Sql::Integer(entity_id))]);
+    let Some(id) = id else {
+        let _ = std::fs::remove_file(&dest);
+        return Err("the clip could not be saved".into());
+    };
+    Ok(Attached { uid: id.to_string(), url, files: vec![dest] })
+}

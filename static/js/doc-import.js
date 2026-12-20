@@ -196,8 +196,24 @@
     if (r.pages && r.pages.length) { bits.push("page" + (r.pages.length > 1 ? "s " : " ") + r.pages.join(", ")); }
     if (r.sections && r.sections.length) { bits.push("section " + r.sections.join("; ")); }
     var s = bits.join(" · ");
+    if (r.structured) { s = (r.sourcePath || "archive file") + (r.folder ? " · folder " + r.folder : ""); }
     if (r.quote) { s += (s ? " · " : "") + "“" + r.quote + "”"; }
     return s;
+  }
+
+  var HOW = { explicit: "named in the file", name: "same name", folder: "same folder" };
+
+  // The pictures and clips an archive import matched to this entry (GM only; the thumbnails come from the batch's private folder).
+  function mediaHtml(r) {
+    if (!r.media || !r.media.length || !S.batchId) { return ""; }
+    return '<ul class="nd-di-media">' + r.media.slice(0, 6).map(function (m) {
+      var how = HOW[m.how] || m.how;
+      var label = esc(m.path) + " · " + esc(how) + (m.ready ? "" : " · not unpacked");
+      if (m.class === "image" && m.ready) {
+        return '<li title="' + attr(m.path + " · " + how) + '"><img loading="lazy" alt="' + attr(m.path) + '" width="48" height="48" src="/api/archive-import/batches/' + S.batchId + "/items/" + m.item_idx + '/thumb"><span>' + label + "</span></li>";
+      }
+      return "<li>" + (m.class === "audio" ? "🎵 " : "🖼 ") + "<span>" + label + "</span></li>";
+    }).join("") + "</ul>";
   }
 
   function rowHtml(r) {
@@ -210,9 +226,10 @@
     return '<li class="nd-di-row' + (r.tick ? "" : " off") + '" data-id="' + attr(r.id) + '">' +
       '<div class="nd-di-top"><input type="checkbox" class="nd-di-pick" ' + (r.tick ? "checked" : "") + ' aria-label="Import ' + attr(r.name) + '">' +
       '<input class="nd-di-name" value="' + attr(r.name) + '" maxlength="256" aria-label="Name"><select class="nd-di-kind" aria-label="Kind">' + kindSelect(r.kind) + "</select></div>" +
+      (r.structured ? '<p class="nd-stats-sub"><span class="nd-di-badge">No AI</span> Read from ' + esc(r.sourcePath || "the archive") + (r.mediaCount ? " · " + r.mediaCount + " picture(s)/clip(s)" : "") + "</p>" : "") +
       '<input class="nd-di-tags" value="' + attr(r.tags) + '" placeholder="tags, comma separated" aria-label="Tags">' +
       '<textarea class="nd-di-summary" rows="2" placeholder="Summary" aria-label="Summary">' + esc(r.summary) + "</textarea>" +
-      (flags ? '<ul class="nd-stats-flags">' + flags + "</ul>" : "") + dup +
+      (flags ? '<ul class="nd-stats-flags">' + flags + "</ul>" : "") + mediaHtml(r) + dup +
       '<details class="nd-di-more"><summary>Text (' + r.bodyChars.toLocaleString("en-US") + " characters)" + (source(r) ? " · " + esc(source(r)) : "") + '</summary><textarea class="nd-di-body" rows="8" aria-label="Body">' + esc(r.body) + "</textarea></details></li>";
   }
 
@@ -233,8 +250,12 @@
     var c = core.counts(S.state);
     var kindFilter = '<option value="">All kinds (' + c.total + ")</option>" + Object.keys(c.kinds).map(function (k) { return '<option value="' + attr(k) + '">' + esc(k) + " (" + c.kinds[k] + ")</option>"; }).join("");
     var meta = v.meta || {};
+    S.batchId = meta.batch_id || 0;
     var notes = [];
     if (v.failed) { notes.push(v.failed + " of " + v.total + " parts failed — Continue asks them again."); }
+    if (meta.reimport && (meta.reimport.new || meta.reimport.changed || meta.reimport.unchanged)) {
+      notes.push("Compared with earlier imports of this source: " + (meta.reimport.new | 0) + " new, " + (meta.reimport.changed | 0) + " changed (offered as updates), " + (meta.reimport.unchanged | 0) + " unchanged (skipped by default).");
+    }
     if (meta.cut_parts) { notes.push(meta.cut_parts + " answers were cut off: the last entry of each is flagged."); }
     if (v.status === "cancelled" || v.status === "interrupted") { notes.push("The import stopped early. What it read is listed; Continue reads the rest."); }
     body().innerHTML = '<p class="nd-stats-sub">Nothing has been added yet. Untick what you do not want, fix names, kinds, tags and text, then press Import.' + " Kept for " + (S.opts.limits.keep_days) + " days.</p>" +
@@ -307,6 +328,35 @@
     var u = $("nd-di-undo");
     if (u) { u.onclick = async function () { if (!confirm("Delete the entities this import created, and put back the ones it merged into? Anything you changed since is left alone.")) { return; } var r = await api("POST", "/api/doc-import/jobs/" + S.job + "/undo", {}); if (!r.ok) { say(r.data.detail, true); return; } tick(); }; }
     $("nd-di-new").onclick = function () { S.job = 0; start(); };
+    if (v.batch_id) { loadReport(v.batch_id); }
+  }
+
+  // What became of each file of an archive (GM only): imported (with a link to each entity), skipped and why, failed and why, with an Undo for one file.
+  var ICON = { imported: "✅", attached: "🖼", skipped: "⏭", failed: "⚠", undone: "↩", waiting: "⏳" };
+  async function loadReport(bid) {
+    var box = document.createElement("div");
+    box.id = "nd-di-report";
+    body().appendChild(box);
+    var r = await api("GET", "/api/archive-import/batches/" + bid);
+    if (!r.ok || !r.data.report || !r.data.report.files) { box.remove(); return; }
+    var rep = r.data.report, t = rep.totals || {};
+    var m = t.media || {};
+    var files = rep.files.filter(function (f) { return f.class !== "ignored"; });
+    var line = (t.files | 0) + " files: " + (t.imported | 0) + " imported, " + (t.skipped | 0) + " skipped, " + (t.failed | 0) + " failed · " + (t.created | 0) + " created, " + (t.merged | 0) + " merged · " + (t.relations | 0) + " relations" +
+      ((m.portraits | 0) + (m.pictures | 0) + (m.clips | 0) ? " · " + (m.portraits | 0) + " portraits, " + (m.pictures | 0) + " pictures, " + (m.clips | 0) + " clips attached" : "");
+    box.innerHTML = '<h4>What happened to each file</h4><p class="nd-stats-sub" role="status">' + esc(line) + "</p><ul class=\"nd-di-rep\">" + files.map(function (f) {
+      var ents = (f.entities || []).map(function (e) { return e.undone ? esc(e.name) + " (taken back)" : '<a href="/entity/' + attr(e.id) + '">' + esc(e.name) + "</a>"; }).join(", ");
+      var undo = f.status === "imported" ? ' <button type="button" class="nd-di-fundo" data-idx="' + attr(f.idx) + '" aria-label="Undo ' + attr(f.path) + '">Undo this file</button>' : "";
+      return '<li class="nd-di-rep-' + attr(f.status) + '"><span aria-hidden="true">' + (ICON[f.status] || "•") + "</span> <strong>" + esc(f.path) + "</strong> — " + esc(f.status) + (f.why ? ": " + esc(f.why) : "") + (ents ? " · " + ents : "") + undo + "</li>";
+    }).join("") + "</ul>";
+    Array.prototype.forEach.call(box.querySelectorAll(".nd-di-fundo"), function (b) {
+      b.onclick = async function () {
+        if (!confirm("Take back what this file made? Anything you changed since is left alone.")) { return; }
+        var u = await api("POST", "/api/doc-import/jobs/" + S.job + "/undo", { file: Number(b.dataset.idx) });
+        if (!u.ok) { say((u.data && u.data.detail) || "Undo failed.", true); return; }
+        tick();
+      };
+    });
   }
 
   // ── opening ─────────────────────────────────────────────────────────────────────────────────────────────────────

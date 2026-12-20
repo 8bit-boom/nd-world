@@ -40,7 +40,7 @@ pub fn ensure_tables(db: &Connection) -> bool {
                 UNIQUE(batch_id, idx));",
         )
         .is_ok();
-    ok && add_column(db, "doc_import_jobs", "batch_id", "INTEGER NOT NULL DEFAULT 0")
+    ok && add_column(db, "doc_import_jobs", "batch_id", "INTEGER NOT NULL DEFAULT 0") && super::sources::ensure_table(db)
 }
 
 /// `ALTER TABLE ... ADD COLUMN` once (checked with PRAGMA table_info); false when the table is missing or the alter fails.

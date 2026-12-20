@@ -24,6 +24,9 @@ use std::time::Duration;
 /// How many batches unpack at the same time, server-wide.
 pub const MAX_PARALLEL: usize = 2;
 
+/// Item numbers of the pictures found inside an nd-world export's JSON start here (far above any archive's own numbers).
+pub const EMBEDDED_BASE: i64 = 4_000_000_000_000;
+
 /// Item numbers of the files of an inner archive start here: `(parent idx + 1) * 1,000,000 + the file's number inside it`.
 pub fn base_of(parent_idx: i64) -> i64 {
     (parent_idx + 1) * 1_000_000
@@ -135,17 +138,18 @@ fn launch(cfg: &Config, db: &Connection, wid: i64, user_id: i64, bid: i64, optio
     let opens: Vec<&Item> = items.iter().filter(|i| inventory::effective(i, ai_ready) == "open" && i.status != "opened").collect();
     let ais: Vec<&Item> = items.iter().filter(|i| inventory::effective(i, ai_ready) == "ai" && i.status != "extracted").collect();
     let already = items.iter().filter(|i| inventory::effective(i, ai_ready) == "ai" && i.status == "extracted").count();
-    if opens.is_empty() && ais.is_empty() && already == 0 {
+    let structs: Vec<&Item> = items.iter().filter(|i| inventory::effective(i, ai_ready) == "structured" && i.status != "read").collect();
+    if opens.is_empty() && ais.is_empty() && already == 0 && structs.is_empty() {
         return Err((400, "Choose at least one file to import".into()));
     }
-    if opens.is_empty() && !ai_ready {
+    if opens.is_empty() && !ai_ready && (!ais.is_empty() || already > 0) {
         return Err((400, "The AI is not set up: choose a model in Settings first".into()));
     }
     if db.query_row("SELECT 1 FROM archive_imports WHERE world_id=?1 AND status='extracting' AND id<>?2 AND created_by=?3", params![wid, bid, user_id], |_| Ok(())).is_ok() {
         return Err((409, "Another archive import of yours is unpacking right now. Wait for it.".into()));
     }
     // the disk guard: what will be written, plus a tenth, plus the reserve
-    let need: u64 = opens.iter().chain(ais.iter()).map(|i| i.size.max(0) as u64).sum();
+    let need: u64 = opens.iter().chain(ais.iter()).chain(structs.iter()).map(|i| i.size.max(0) as u64).sum();
     if let Some(free) = crate::disk::free_bytes(crate::disk::existing_dir(&store::data_dir(cfg))) {
         if free < need.saturating_add(need / 10).saturating_add(crate::disk::reserve_bytes()) {
             return Err((507, format!("Not enough free disk space to unpack these files ({} MB free; they need about {} MB and {} MB are kept in reserve)", free / safety::MIB, need / safety::MIB, crate::disk::reserve_bytes() / safety::MIB)));
@@ -158,7 +162,7 @@ fn launch(cfg: &Config, db: &Connection, wid: i64, user_id: i64, bid: i64, optio
     if n == 0 {
         return Err((409, "This import cannot be started now".into()));
     }
-    for i in opens.iter().chain(ais.iter()) {
+    for i in opens.iter().chain(ais.iter()).chain(structs.iter()) {
         let _ = db.execute("UPDATE archive_import_items SET status='queued', note='' WHERE batch_id=?1 AND idx=?2", params![bid, i.idx]);
     }
     let (cfg2, lang2) = (cfg.clone(), lang.to_string());
@@ -263,88 +267,189 @@ fn work(cfg: &Config, db: &Connection, wid: i64, user_id: i64, bid: i64, lang: &
         return Ok(Outcome::Reopened(opened));
     }
 
-    // 2. the documents for the AI: one pass per archive, each file read into text as soon as it is unpacked
-    let ais: Vec<&Item> = items.iter().filter(|i| chosen(i, "ai") && i.status != "extracted").collect();
-    let total = ais.len();
-    let done = Arc::new(Mutex::new(0usize));
-    let mut groups: BTreeMap<i64, Vec<&Item>> = BTreeMap::new();
-    for it in &ais {
-        groups.entry(it.parent_idx).or_default().push(it);
-    }
+    // 2. the documents for the AI and the notes: one pass per archive, each file read into text as soon as it is unpacked
+    let ais: Vec<&Item> = items.iter().filter(|i| (chosen(i, "ai") && i.status != "extracted") || (chosen(i, "structured") && i.status != "read" && i.status != "extracted")).collect();
+    let structured_idx: std::collections::HashSet<i64> = items.iter().filter(|i| chosen(i, "structured")).map(|i| i.idx).collect();
     let mut written_so_far = 0u64;
-    for (parent, members) in groups {
-        if cancel.load(Ordering::Relaxed) {
-            return Ok(Outcome::Stopped);
-        }
-        let (path, format, target) = if parent < 0 {
-            (main.clone(), main_format, tmp.clone())
-        } else {
-            let p = items.iter().find(|i| i.idx == parent);
-            (safety::member_path(&tmp, parent as usize), format_of(p.map(|p| p.format.as_str()).unwrap_or("zip")), tmp.join(format!("n{parent}")))
-        };
-        let fail_all = |why: &str| {
-            for m in &members {
-                set_item(db, bid, m.idx, "failed", why);
-            }
-        };
-        if !path.exists() {
-            fail_all("The inner archive is not there any more: open it again");
-            continue;
-        }
-        if parent >= 0 && store::make_private_dir(&target).is_err() {
-            fail_all("A folder for the inner archive could not be made");
-            continue;
-        }
-        let mut reader = match super::open_reader(format, &path, None) {
-            Ok(r) => r,
-            Err(r) => {
-                fail_all(&r.message);
-                continue;
-            }
-        };
-        let base = base_of(parent);
-        let info: HashMap<i64, String> = members.iter().map(|m| (m.idx, m.path.clone())).collect();
-        let mut budget = Budget::new(limits.clone(), limits.extract_secs, cancel.clone()).with_disk(&store::data_dir(cfg));
-        budget.written = written_so_far;
-        let (cfg2, target2, done2) = (cfg.clone(), target.clone(), done.clone());
-        budget.on_member = Some(Box::new(move |inner, res| {
-            let idx = base + inner as i64;
-            let Some(db) = writes::open(&cfg2) else { return };
-            let path = info.get(&idx).cloned().unwrap_or_default();
-            let (status, note) = match res {
-                Ok(_) => member_to_text(&db, wid, user_id, bid, idx, &path, &safety::member_path(&target2, inner)),
-                Err(m) if m == "Stopped" => ("queued".to_string(), String::new()),
-                Err(m) => ("failed".to_string(), m.clone()),
-            };
-            set_item(&db, bid, idx, &status, &note);
-            if status != "queued" {
-                if let Ok(mut d) = done2.lock() {
-                    *d += 1;
-                    set_note(&db, bid, &format!("Unpacked {} of {total}: {path}", *d));
-                }
-            }
-        }));
-        let wanted: Vec<usize> = members.iter().map(|m| (m.idx - base) as usize).collect();
-        match reader.extract(&wanted, &target, &mut budget) {
-            Ok(_) => {}
-            Err(r) => fail_all(&r.message),
-        }
-        written_so_far = budget.written;
+    let pass = Pass { cfg, db, wid, user_id, bid, tmp: &tmp, main: &main, main_format, limits: &limits, cancel, all: &items };
+    if pass.run(&ais, &structured_idx, &mut written_so_far) {
+        return Ok(Outcome::Stopped);
     }
     if cancel.load(Ordering::Relaxed) {
         return Ok(Outcome::Stopped);
     }
 
-    // 3. the job: every file that has its text
+    // 3. the job: every file that has its text, and the entries read without the AI
     let now_items = super::load_items(db, bid);
     let file_ids: Vec<i64> = now_items.iter().filter(|i| inventory::effective(i, ai_ready) == "ai" && i.status == "extracted").filter_map(|i| doc_file_of(db, bid, i.idx)).collect();
-    if file_ids.is_empty() {
+    let to_read: Vec<&Item> = now_items.iter().filter(|i| inventory::effective(i, ai_ready) == "structured" && i.status == "extracted").collect();
+    let member_file = |it: &Item| -> std::path::PathBuf {
+        if it.parent_idx < 0 {
+            safety::member_path(&tmp, (it.idx - base_of(-1)) as usize)
+        } else {
+            safety::member_path(&tmp.join(format!("n{}", it.parent_idx)), (it.idx - base_of(it.parent_idx)) as usize)
+        }
+    };
+    let read = super::structured::build(db, wid, &to_read, &now_items, &row.options, &|it| std::fs::read(member_file(it)).ok());
+    for (idx, status, note) in &read.results {
+        if status == "failed" {
+            set_item(db, bid, *idx, "failed", note);
+        }
+    }
+    let notes: HashMap<i64, String> = read.results.iter().map(|(i, _, n)| (*i, n.clone())).collect();
+    if file_ids.is_empty() && read.parts.is_empty() {
         let why = now_items.iter().find(|i| i.status == "failed" && !i.note.is_empty()).map(|i| format!(" First problem: {} — {}", i.path, i.note)).unwrap_or_default();
         return Err(format!("None of the chosen files could be read.{why}"));
     }
-    set_note(db, bid, "Starting the AI…");
-    let jid = job::start_for_batch(cfg, db, wid, user_id, bid, &file_ids, Vec::new(), &row.options, lang).map_err(|(_, m)| m)?;
+    // the pictures and clips that belong to an entry read above are unpacked now (the rest of them stay in the archive); their matching is `media::auto_match`
+    {
+        let keys: Vec<super::media::RowKey> = read
+            .parts
+            .iter()
+            .flat_map(|p| p.proposals.iter())
+            .map(|p| super::media::RowKey {
+                names: std::iter::once(&p.name).chain(p.aliases.iter()).map(|n| crate::doc_import::dupes::norm_name(n)).filter(|n| !n.is_empty()).collect(),
+                src_folder: p.source.as_ref().map(|s| s.path.rsplit_once('/').map(|(f, _)| f.to_string()).unwrap_or_default()).unwrap_or_default(),
+                src_stem: p.source.as_ref().map(|s| s.path.rsplit('/').next().unwrap_or("").rsplit_once('.').map(|(a, _)| a.to_string()).unwrap_or_default()).unwrap_or_default(),
+            })
+            .collect();
+        let explicit: Vec<Vec<crate::doc_import::proposal::MediaRef>> = read.parts.iter().flat_map(|p| p.proposals.iter()).map(|p| p.media.clone()).collect();
+        let cands: Vec<super::media::Cand> = now_items.iter().filter(|i| matches!(i.class.as_str(), "image" | "audio") && i.status != "extracted" && matches!(inventory::effective(i, ai_ready).as_str(), "picture" | "clip")).map(|i| super::media::Cand { idx: i.idx, path: i.path.clone(), class: i.class.clone() }).collect();
+        let matched: std::collections::HashSet<i64> = super::media::auto_match(&cands, &keys, &explicit).into_iter().flatten().map(|m| m.item_idx).collect();
+        let wanted: Vec<&Item> = now_items.iter().filter(|i| cands.iter().any(|c| c.idx == i.idx) && (matched.contains(&i.idx) || !i.choice.is_empty())).collect();
+        if !wanted.is_empty() {
+            set_note(db, bid, "Unpacking the pictures and clips that belong to the entries…");
+            let keep: std::collections::HashSet<i64> = wanted.iter().map(|i| i.idx).collect();
+            let pass = Pass { cfg, db, wid, user_id, bid, tmp: &tmp, main: &main, main_format, limits: &limits, cancel, all: &now_items };
+            if pass.run(&wanted, &keep, &mut written_so_far) || cancel.load(Ordering::Relaxed) {
+                return Ok(Outcome::Stopped);
+            }
+        }
+    }
+    // pictures an nd-world export carried inside its JSON become files of the batch (items of their own) and media of the entry they belong to
+    let mut parts = read.parts;
+    let mut embedded = 0i64;
+    for (part, which, ext, bytes) in read.pictures {
+        let idx = EMBEDDED_BASE + db.query_row("SELECT COUNT(*) FROM archive_import_items WHERE batch_id=?1 AND idx>=?2", params![bid, EMBEDDED_BASE], |r| r.get::<_, i64>(0)).unwrap_or(0);
+        let Some(p) = parts.get_mut(part).and_then(|p| p.proposals.get_mut(which)) else { continue };
+        let Ok(mut f) = safety::create_member(&tmp, idx as usize) else { continue };
+        if std::io::Write::write_all(&mut f, &bytes).is_err() {
+            continue;
+        }
+        let name = format!("{}/{} ({}).{ext}", p.source.as_ref().map(|s| s.path.as_str()).unwrap_or("export"), p.name, idx - EMBEDDED_BASE + 1);
+        let _ = db.execute(
+            "INSERT INTO archive_import_items (batch_id, idx, parent_idx, path, folder, size, packed, class, format, status, choice) VALUES (?1,?2,-1,?3,'',?4,?4,'image',?5,'extracted','')",
+            params![bid, idx, name, bytes.len() as i64, ext],
+        );
+        p.media.push(crate::doc_import::proposal::MediaRef { item_idx: idx, how: "explicit".into() });
+        embedded += 1;
+    }
+    let _ = embedded;
+    if let Some(m) = &read.manifest {
+        let _ = db.execute("UPDATE archive_imports SET manifest_json=?1 WHERE id=?2", params![m.to_string(), bid]);
+    }
+    set_note(db, bid, if file_ids.is_empty() { "Reading the notes…" } else { "Starting the AI…" });
+    let jid = job::start_for_batch(cfg, db, wid, user_id, bid, &file_ids, parts, &row.options, lang).map_err(|(_, m)| m)?;
+    // the entries are in the job now; the unpacked notes are not needed any more
+    for (idx, status, _) in &read.results {
+        if status == "read" {
+            set_item(db, bid, *idx, "read", notes.get(idx).map(String::as_str).unwrap_or(""));
+            if let Some(it) = now_items.iter().find(|i| i.idx == *idx) {
+                let _ = std::fs::remove_file(member_file(it));
+            }
+        }
+    }
     Ok(Outcome::Review(jid))
+}
+
+/// One extraction pass over the chosen files of a batch, archive by archive. A file in `keep` stays on disk (a note, a picture, a clip); any other is read
+/// into text at once and its unpacked file deleted.
+struct Pass<'a> {
+    cfg: &'a Config,
+    db: &'a Connection,
+    wid: i64,
+    user_id: i64,
+    bid: i64,
+    tmp: &'a PathBuf,
+    main: &'a PathBuf,
+    main_format: detect::Format,
+    limits: &'a Limits,
+    cancel: &'a Arc<AtomicBool>,
+    all: &'a [Item],
+}
+
+impl Pass<'_> {
+    /// True when the batch was stopped.
+    fn run(&self, wanted: &[&Item], keep: &std::collections::HashSet<i64>, written_so_far: &mut u64) -> bool {
+        let (cfg, db, wid, user_id, bid, tmp, main) = (self.cfg, self.db, self.wid, self.user_id, self.bid, self.tmp, self.main);
+        let total = wanted.len();
+        let done = Arc::new(Mutex::new(0usize));
+        let mut groups: BTreeMap<i64, Vec<&Item>> = BTreeMap::new();
+        for it in wanted {
+            groups.entry(it.parent_idx).or_default().push(it);
+        }
+        for (parent, members) in groups {
+            if self.cancel.load(Ordering::Relaxed) {
+                return true;
+            }
+            let (path, format, target) = if parent < 0 {
+                (main.clone(), self.main_format, tmp.clone())
+            } else {
+                let p = self.all.iter().find(|i| i.idx == parent);
+                (safety::member_path(tmp, parent as usize), format_of(p.map(|p| p.format.as_str()).unwrap_or("zip")), tmp.join(format!("n{parent}")))
+            };
+            let fail_all = |why: &str| {
+                for m in &members {
+                    set_item(db, bid, m.idx, "failed", why);
+                }
+            };
+            if !path.exists() {
+                fail_all("The inner archive is not there any more: open it again");
+                continue;
+            }
+            if parent >= 0 && store::make_private_dir(&target).is_err() {
+                fail_all("A folder for the inner archive could not be made");
+                continue;
+            }
+            let mut reader = match super::open_reader(format, &path, None) {
+                Ok(r) => r,
+                Err(r) => {
+                    fail_all(&r.message);
+                    continue;
+                }
+            };
+            let base = base_of(parent);
+            let info: HashMap<i64, String> = members.iter().map(|m| (m.idx, m.path.clone())).collect();
+            let mut budget = Budget::new(self.limits.clone(), self.limits.extract_secs, self.cancel.clone()).with_disk(&store::data_dir(cfg));
+            budget.written = *written_so_far;
+            let (cfg2, target2, done2, keep2) = (cfg.clone(), target.clone(), done.clone(), keep.clone());
+            budget.on_member = Some(Box::new(move |inner, res| {
+                let idx = base + inner as i64;
+                let Some(db) = writes::open(&cfg2) else { return };
+                let path = info.get(&idx).cloned().unwrap_or_default();
+                let (status, note) = match res {
+                    // a file read without the AI (or attached as it is) stays on disk until Apply
+                    Ok(_) if keep2.contains(&idx) => ("extracted".to_string(), String::new()),
+                    Ok(_) => member_to_text(&db, wid, user_id, bid, idx, &path, &safety::member_path(&target2, inner)),
+                    Err(m) if m == "Stopped" => ("queued".to_string(), String::new()),
+                    Err(m) => ("failed".to_string(), m.clone()),
+                };
+                set_item(&db, bid, idx, &status, &note);
+                if status != "queued" {
+                    if let Ok(mut d) = done2.lock() {
+                        *d += 1;
+                        set_note(&db, bid, &format!("Unpacked {} of {total}: {path}", *d));
+                    }
+                }
+            }));
+            let wanted_inner: Vec<usize> = members.iter().map(|m| (m.idx - base) as usize).collect();
+            if let Err(r) = reader.extract(&wanted_inner, &target, &mut budget) {
+                fail_all(&r.message);
+            }
+            *written_so_far = budget.written;
+        }
+        false
+    }
 }
 
 fn doc_file_of(db: &Connection, bid: i64, idx: i64) -> Option<i64> {

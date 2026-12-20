@@ -11,11 +11,19 @@
 pub mod classify;
 pub mod detect;
 pub mod inventory;
+pub mod links;
+pub mod media;
 pub mod names;
 pub mod run;
+pub mod report;
 pub mod safety;
+pub mod sources;
 pub mod sevenz_read;
 pub mod store;
+pub mod structured;
+pub mod structured_md;
+pub mod structured_nd;
+pub mod structured_table;
 pub mod zip_read;
 
 #[cfg(test)]
@@ -52,6 +60,7 @@ enum Route {
     Cancel(i64),
     Continue(i64),
     Discard(i64),
+    Thumb(i64, i64),
 }
 
 fn num(s: &str) -> Option<i64> {
@@ -73,6 +82,7 @@ fn parse(method: &Method, path: &str) -> Option<Route> {
         ("POST", ["api", "archive-import", "batches", id, "cancel"]) => Some(Route::Cancel(num(id)?)),
         ("POST", ["api", "archive-import", "batches", id, "continue"]) => Some(Route::Continue(num(id)?)),
         ("POST", ["api", "archive-import", "batches", id, "discard"]) => Some(Route::Discard(num(id)?)),
+        ("GET", ["api", "archive-import", "batches", id, "items", idx, "thumb"]) => Some(Route::Thumb(num(id)?, idx.parse::<i64>().ok().filter(|n| *n >= 0)?)),
         _ => None,
     }
 }
@@ -195,8 +205,28 @@ fn blocking(cfg: &Config, route: Route, wid: i64, user_id: i64, body: &[u8], lan
         },
         Route::Cancel(id) => body_of(StatusCode::OK, &json!({"ok": run::cancel(&db, wid, id)})),
         Route::Discard(id) => discard(cfg, &db, wid, id),
+        Route::Thumb(id, idx) => thumb(cfg, &db, wid, id, idx),
         Route::Upload | Route::Chunk | Route::Complete => detail(StatusCode::NOT_IMPLEMENTED, "Not here"),
     }
+}
+
+/// `GET batches/{id}/items/{idx}/thumb`: an unpacked picture of this batch, for the review list (GM only; never cached).
+fn thumb(cfg: &Config, db: &Connection, wid: i64, id: i64, idx: i64) -> Response<Body> {
+    let ours: bool = db.query_row("SELECT 1 FROM archive_imports WHERE id=?1 AND world_id=?2", params![id, wid], |_| Ok(())).is_ok();
+    let items = load_items(db, id);
+    let Some(it) = items.iter().find(|i| i.idx == idx).filter(|i| ours && i.class == "image" && i.status == "extracted" && i.size <= Limits::from_env().max_image_file as i64) else {
+        return detail(StatusCode::NOT_FOUND, "No such picture in this import");
+    };
+    let file = media::file_of(&store::tmp_dir(cfg, id), it);
+    let Ok(bytes) = std::fs::read(&file) else { return detail(StatusCode::NOT_FOUND, "The picture is not unpacked") };
+    let mime = match image::guess_format(&bytes) {
+        Ok(image::ImageFormat::Png) => "image/png",
+        Ok(image::ImageFormat::Jpeg) => "image/jpeg",
+        Ok(image::ImageFormat::Gif) => "image/gif",
+        Ok(image::ImageFormat::WebP) => "image/webp",
+        _ => "application/octet-stream",
+    };
+    Response::builder().status(StatusCode::OK).header("content-type", mime).header("cache-control", "private, no-store").header("x-content-type-options", "nosniff").header("content-security-policy", "default-src 'none'; sandbox").body(Body::from(bytes)).unwrap_or_else(|_| detail(StatusCode::INTERNAL_SERVER_ERROR, "Could not send the picture"))
 }
 
 // ── what the dialog needs ───────────────────────────────────────────────────────────────────────────────────────────
@@ -229,16 +259,38 @@ fn batch_json(r: &rusqlite::Row) -> rusqlite::Result<Value> {
 
 const BATCH_COLS: &str = "id, status, phase, note, error, name, format, size, sha256, name_encoding, counts_json, doc_job_id, created_at, updated_at";
 
+/// What the dialog says about an nd-world export: where it came from, when, for whom.
+fn nd_export_info(m: &Value) -> Value {
+    let world = m["world"]["name"].as_str().unwrap_or("").to_string();
+    let audience = m["audience"].as_str().unwrap_or("gm").to_string();
+    let created = m["created_at"].as_str().unwrap_or("").to_string();
+    let mut text = format!("nd-world export{}{} ({} copy)", if world.is_empty() { String::new() } else { format!(" from {world}") }, if created.is_empty() { String::new() } else { format!(" on {created}") }, if audience == "players" { "player" } else { "GM" });
+    if audience == "players" {
+        text.push_str(": this is a player copy, the GM-only text is not in it");
+    }
+    json!({"text": text, "world": world, "audience": audience, "created_at": created, "format": m["format"], "export_id": m["export_id"]})
+}
+
 /// One batch of this world as the dialog reads it: the batch, the files with their class and choice, the folder tree, the counts and the rough AI estimate.
 pub fn view(db: &Connection, wid: i64, id: i64) -> Option<Value> {
     let batch = db.query_row(&format!("SELECT {BATCH_COLS} FROM archive_imports WHERE id=?1 AND world_id=?2"), params![id, wid], batch_json).optional().ok().flatten()?;
+    let mut batch = batch;
+    if let Ok(m) = db.query_row("SELECT manifest_json FROM archive_imports WHERE id=?1", params![id], |r| r.get::<_, String>(0)) {
+        let m: Value = serde_json::from_str(&m).unwrap_or(json!({}));
+        if m.as_object().is_some_and(|o| !o.is_empty()) {
+            batch["nd_export"] = nd_export_info(&m);
+        }
+    }
+    if let Some((other, at)) = sources::same_archive(db, wid, id, batch["sha256"].as_str().unwrap_or("")) {
+        batch["same_archive"] = json!({"batch_id": other, "date": sources::date_of(at), "text": format!("This exact archive was imported on {}. Entries that have not changed since are skipped by default.", sources::date_of(at))});
+    }
     let items = load_items(db, id);
     let ai_ready = crate::ai::backend(db).is_some();
     let window = crate::ai_stats::context::window_for(0);
     let est = inventory::estimate(&items, ai_ready, window, crate::ai_stats::answer::think_room(""), inventory::DEFAULT_PART_SECONDS);
     Some(json!({
         "ok": true, "batch": batch, "items_total": items.len(), "items": items_json(&items, ai_ready), "tree": inventory::tree(&items),
-        "counts": inventory::counts(&items, ai_ready), "estimate": est, "ai_ready": ai_ready,
+        "counts": inventory::counts(&items, ai_ready), "estimate": est, "ai_ready": ai_ready, "report": report::build(db, wid, id),
     }))
 }
 
