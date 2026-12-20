@@ -649,7 +649,7 @@ is tied to `Ctx`; pictures are capped at 100 per entity (`entity_media.rs:7`).
 **Risks/Rollback:** the refactor of `em_ingest` — keep it mechanical; revert. **Depends on:** IM-10, IM-11.
 
 ### IM-15 Two-phase link resolution into relations (M)
-Status: TODO
+Status: DONE ff410dd
 
 **Problem/evidence:** doc-import resolves relations only by name/alias among written entities (`DOCUMENT_IMPORT.md` "Relations"); vault links need
 path-aware resolution after everything exists; vault sync deletes relations with `source_path` set (`knowledge.rs:361`).
