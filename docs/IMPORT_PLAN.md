@@ -690,7 +690,7 @@ archive was imported on <date>". The GM can always change the action. Counts `ne
 matching across any `source_key` when exactly one match exists. **Depends on:** IM-11, IM-12, IM-13.
 
 ### IM-17 Batch report and undo per batch and per file (S-M)
-Status: TODO
+Status: DONE a836f4d
 
 **Problem/evidence:** undo exists per doc-import job (`apply.rs:410`); a batch also attaches media and relations; the owner wants per-file failure isolation.
 
