@@ -155,3 +155,52 @@ async fn created_rows_are_hidden_unless_the_gm_shows_them() {
     assert_eq!(vis(&db, "entities", "name", "Auto flag"), 0);
     assert_eq!(vis(&db, "facts", "content", "Auto fact"), 0);
 }
+
+async fn change_id(app: &axum::Router, gm: &str, op: &str, kind: &str, action: &str, reference: &str, payload: Value) -> i64 {
+    let (s, draft) = call(app, "POST", "/api/ai/projects/11/changes", gm, json!({"operation_id": op, "kind": kind, "action": action, "ref": reference, "title": op, "payload": payload})).await;
+    assert_eq!(s, StatusCode::OK, "{draft}");
+    serde_json::from_str::<Value>(&draft).unwrap()["changes"].as_array().unwrap().iter().find(|c| c["operation_id"] == op).unwrap()["id"].as_i64().unwrap()
+}
+
+#[tokio::test]
+async fn a_rule_draft_appends_and_undo_restores() {
+    let t = common::start_with("wba_rules.db", &["login", "pages", "writes", "ai", "auth"], "k").await;
+    let (app, gm) = (t.app.clone(), t.gm.clone());
+    let db = rusqlite::Connection::open(&t.cfg.db_path).unwrap();
+    db.execute("INSERT INTO ai_projects (id, world_id, name, notes, created_at, updated_at) VALUES (11, 1, 'P', '', '2026-12-02 10:00:00', '2026-12-02 10:00:00')", []).unwrap();
+    let original = "# House rules\n\nCritical hits double the damage dice.\n\n## Healing\nShort rests heal 1d6.  \n";
+    db.execute("UPDATE worlds SET rules_md=?1 WHERE id=1", [original]).unwrap();
+    let rules = |db: &rusqlite::Connection| -> String { db.query_row("SELECT COALESCE(rules_md,'') FROM worlds WHERE id=1", [], |r| r.get(0)).unwrap() };
+    let cid = change_id(&app, &gm, "r1", "rule", "create", "", json!({"rules_md": "Fumbles lose a turn."})).await;
+    let (s, b) = call(&app, "POST", &format!("/api/ai/projects/11/changes/{cid}/apply"), &gm, json!({})).await;
+    assert_eq!(s, StatusCode::OK, "{b}");
+    let after = rules(&db);
+    assert!(after.starts_with(original.trim_end()) && after.contains("## r1\n\nFumbles lose a turn."), "the old rules stay and a section is added: {after}");
+    let (s, b) = call(&app, "POST", &format!("/api/ai/projects/11/changes/{cid}/undo"), &gm, json!({})).await;
+    assert_eq!(s, StatusCode::OK, "{b}");
+    assert_eq!(rules(&db), original, "byte-identical after undo");
+    // a draft that brings its own heading is added as it is; empty rules get just the section
+    db.execute("UPDATE worlds SET rules_md='' WHERE id=1", []).unwrap();
+    let c2 = change_id(&app, &gm, "r2", "rule", "create", "", json!({"rules_md": "## Armor\nHeavy armor slows you."})).await;
+    call(&app, "POST", &format!("/api/ai/projects/11/changes/{c2}/apply"), &gm, json!({})).await;
+    assert_eq!(rules(&db), "## Armor\nHeavy armor slows you.\n");
+    call(&app, "POST", &format!("/api/ai/projects/11/changes/{c2}/undo"), &gm, json!({})).await;
+    assert_eq!(rules(&db), "");
+}
+
+#[tokio::test]
+async fn rule_undo_after_an_edit_is_refused() {
+    let t = common::start_with("wba_rules2.db", &["login", "pages", "writes", "ai", "auth"], "k").await;
+    let (app, gm) = (t.app.clone(), t.gm.clone());
+    let db = rusqlite::Connection::open(&t.cfg.db_path).unwrap();
+    db.execute("INSERT INTO ai_projects (id, world_id, name, notes, created_at, updated_at) VALUES (11, 1, 'P', '', '2026-12-02 10:00:00', '2026-12-02 10:00:00')", []).unwrap();
+    db.execute("UPDATE worlds SET rules_md='Base rules.' WHERE id=1", []).unwrap();
+    let cid = change_id(&app, &gm, "r1", "rule", "create", "", json!({"rules_md": "Extra."})).await;
+    call(&app, "POST", &format!("/api/ai/projects/11/changes/{cid}/apply"), &gm, json!({})).await;
+    db.execute("UPDATE worlds SET rules_md = rules_md || ' The GM edited this.' WHERE id=1", []).unwrap();
+    let (s, b) = call(&app, "POST", &format!("/api/ai/projects/11/changes/{cid}/undo"), &gm, json!({})).await;
+    assert_eq!(s, StatusCode::CONFLICT, "{b}");
+    assert!(b.contains("edited after"), "{b}");
+    let now: String = db.query_row("SELECT rules_md FROM worlds WHERE id=1", [], |r| r.get(0)).unwrap();
+    assert!(now.contains("The GM edited this.") && now.contains("Extra."), "nothing was lost: {now}");
+}

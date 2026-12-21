@@ -803,23 +803,24 @@ pub(crate) fn apply_change_response(db: &Connection, wid: i64, pid: i64, cid: i6
             ) { Ok(_) => { result_ref = db.last_insert_rowid().to_string(); Ok(()) }, Err(e) => Err(e.to_string()) }
         }
         ("rule", "create") => {
-            let rules = payload
-                .get("rules_md")
-                .and_then(Value::as_str)
-                .unwrap_or("")
-                .chars()
-                .take(20000)
-                .collect::<String>();
-            match db.execute(
-                "UPDATE worlds SET rules_md=?1 WHERE id=?2",
-                params![rules, wid],
-            ) {
-                Ok(n) if n > 0 => {
-                    result_ref = wid.to_string();
-                    Ok(())
+            // (WB-03) a new rules draft ADDS a section; it never replaces the world's rules. What was there is kept for the undo.
+            let added = payload.get("rules_md").and_then(Value::as_str).unwrap_or("").chars().take(20000).collect::<String>();
+            let old: Option<String> = db.query_row("SELECT COALESCE(rules_md,'') FROM worlds WHERE id=?1", params![wid], |r| r.get(0)).optional().ok().flatten();
+            match old {
+                None => Err("No such world".into()),
+                Some(old) => {
+                    let section = if added.trim_start().starts_with('#') { added.trim().to_string() } else { format!("## {}\n\n{}", change["title"].as_str().unwrap_or("New rules").trim(), added.trim()) };
+                    let new = if old.trim().is_empty() { format!("{section}\n") } else { format!("{}\n\n{section}\n", old.trim_end()) };
+                    match db.execute("UPDATE worlds SET rules_md=?1 WHERE id=?2", params![new, wid]) {
+                        Ok(n) if n > 0 => {
+                            before = json!({"rules_md": old, "applied_rules_md": new});
+                            result_ref = wid.to_string();
+                            Ok(())
+                        }
+                        Ok(_) => Err("No such world".into()),
+                        Err(e) => Err(e.to_string()),
+                    }
                 }
-                Ok(_) => Err("No such world".into()),
-                Err(e) => Err(e.to_string()),
             }
         }
         ("rule", "update") => {
@@ -2931,6 +2932,20 @@ fn blocking(
             let action = change["action"].as_str().unwrap_or("");
             let result_ref = change["result_ref"].as_str().unwrap_or("");
             let id = result_ref.parse::<i64>().unwrap_or(0);
+            // (WB-03) undoing a rules draft puts back exactly what was there, and only while the rules are still what Apply wrote
+            if kind == "rule" && action == "create" {
+                let (old, written) = (change["before"]["rules_md"].as_str(), change["before"]["applied_rules_md"].as_str());
+                let current: String = db.query_row("SELECT COALESCE(rules_md,'') FROM worlds WHERE id=?1", params![wid], |r| r.get(0)).unwrap_or_default();
+                let (Some(old), Some(written)) = (old, written) else {
+                    return detail(StatusCode::CONFLICT, "This rules draft was applied before undo could keep the old rules, so it cannot be undone safely");
+                };
+                if current != written {
+                    return detail(StatusCode::CONFLICT, "The rules were edited after this draft was applied; undoing it would lose those edits");
+                }
+                let _ = db.execute("UPDATE worlds SET rules_md=?1 WHERE id=?2", params![old, wid]);
+                let _ = db.execute("UPDATE ai_project_changes SET status='undone', updated_at=?1 WHERE id=?2", params![now_secs(), cid]);
+                return reply(StatusCode::OK, &list_changes(&db, wid, pid));
+            }
             let undone = if action == "create" {
                 match kind {
                     "entity" => { crate::entity_history::record_change(&db, id, &[("name", "[Deleted draft]".to_string().into()), ("body", "Undo: staged draft removed.".to_string().into()), ("visible_to_players", 0i64.into())], Some("Workbench undo")); db.execute("UPDATE entities SET name='[Deleted draft]', body='Undo: staged draft removed.', visible_to_players=0, updated_at=?1 WHERE id=?2 AND world_id=?3", params![crate::orm::now_stamp(), id, wid]).is_ok() },
