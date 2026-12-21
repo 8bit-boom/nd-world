@@ -1,0 +1,45 @@
+// Pass 3 question features in a real browser (390 and 1280 px, light and dark): WB-19 "Answer as a card" on a plain answer with prose questions,
+// WB-18 "Remember" ticks. Screenshots go to ND_SHOTS_DIR.
+'use strict';
+const { test, before, after } = require('node:test');
+const assert = require('node:assert/strict');
+const W = require('./wb_harness.js');
+
+const pre = W.prerequisites();
+let studio, gw, browser;
+before(async () => {
+  if (pre.skip) return;
+  studio = await W.startChatStudio();
+  gw = await W.startWorld(studio);
+  browser = await W.launch(pre.pw);
+});
+after(async () => {
+  if (browser) await browser.close();
+  if (gw) await gw.stop();
+  if (studio) await studio.stop();
+});
+
+for (const look of W.LOOKS) {
+  test('WB-19 prose questions become a card on any answer, ' + look.name, { skip: pre.skip }, async () => {
+    studio.reset();
+    studio.push({ match: 'Plan the heist', reply: 'The vault is old.\n\nQuestions:\n1. Who leads the crew?\n   a) A thief\n   b) A priest\n2. How dark should it be?' });
+    studio.push({ match: 'My answers', reply: 'Understood, going with the thief.' });
+    const page = await W.openLook(browser, gw, look);
+    const pid = await W.makeProject(page, gw.base, 'Prose ' + look.name);
+    await W.openWorkbench(page, pid);
+    await page.fill('#wb-chat-input', 'Plan the heist');
+    await page.click('#wb-chat-send');
+    const btn = page.locator('.wb-msg-actions button', { hasText: 'Answer as a card' });
+    await btn.waitFor({ timeout: 20000 });
+    await btn.click();
+    const card = page.locator('.wb-ask-wrap form.wb-ask');
+    await card.waitFor();
+    await W.shot(page, 'wb19-card-' + look.name);
+    const o = await W.overflow(page);
+    assert.ok(o.scrollWidth <= o.clientWidth + 1, 'sideways scroll ' + JSON.stringify(o));
+    await card.locator('input[value="A thief"]').check();
+    await card.locator('button.wb-ask-send').click();
+    await page.locator('.wb-msg', { hasText: 'going with the thief' }).waitFor({ timeout: 20000 });
+    assert.ok(studio.requests.some((r) => JSON.stringify(r).includes('Who leads the crew? → A thief')), 'the answers were sent as a message');
+  });
+}

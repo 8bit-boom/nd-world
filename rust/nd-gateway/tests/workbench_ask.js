@@ -149,3 +149,8 @@ test("WB-18: every question but Take has a Remember tick", () => {
   assert.match(html, /name="r-tone"/);
   assert.doesNotMatch(html, /name="r-take"/);
 });
+
+test('WB-19: prose with a plain list and no question mark is not a card', () => {
+  assert.equal(A.fromProse('Here are three names:\n- Mara\n- Brokk\n- Ilse'), null);
+  assert.equal(A.fromProse('I think the thief is right. Done.'), null);
+});

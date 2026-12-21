@@ -203,6 +203,10 @@
         if (typeof loadProjectReports === "function") loadProjectReports(pid);
       });
       if (i === messages.length - 1) {
+        // (WB-19) questions the model wrote as plain text can be answered with taps, on any finished answer (variants have their own button)
+        const noVariants = !(Array.isArray(m.variants) && m.variants.length);
+        const pr = noVariants && m.state !== "running" && !askWaiting(m) && !m._prose && root.wbAsk && root.wbAsk.fromProse ? root.wbAsk.fromProse(m.content || "") : null;
+        if (pr) mk("Answer as a card", "Answer the questions in this message with taps", () => { m._prose = { ask: pr.ask, from: "" }; render(); });
         mk("↻ Regenerate", "Ask the same question again", () => { if (!busy) regenerate(); });
         const lv = (typeof _wbLevels !== "undefined" ? _wbLevels : []), at = lv.indexOf(wbThink());
         if (at >= 0 && at < lv.length - 1) mk("↻ Think deeper (" + lv[at + 1] + ")", "Ask again at the next Think level up", () => { if (!busy) { wbThinkSet(lv[at + 1], true); regenerate(); } });
