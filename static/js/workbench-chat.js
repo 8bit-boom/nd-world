@@ -241,7 +241,17 @@
     const form = wrapEl.querySelector("form.wb-ask");
     if (form && askWaiting(m)) {
       form.addEventListener("submit", (e) => { e.preventDefault(); answerAsk(m, form, false); });
-      form.addEventListener("change", (e) => { if (e.target && e.target.closest && e.target.closest('fieldset[data-q="take"]')) m._takeTouched = true; });
+      form.addEventListener("change", (e) => {
+        if (e.target && e.target.closest && e.target.closest('fieldset[data-q="take"]')) m._takeTouched = true;
+        // "You decide" and a pick exclude each other
+        const fs = e.target && e.target.closest ? e.target.closest("fieldset") : null;
+        if (!fs) return;
+        const dec = fs.querySelector(".wb-ask-decide input");
+        if (e.target === dec) { if (dec.checked) { fs.querySelectorAll("input[type=radio],input[type=checkbox]").forEach((i) => { if (i !== dec) i.checked = false; }); const t = fs.querySelector('input[type=text]'); if (t) t.value = ""; } }
+        else if (dec && (e.target.type === "radio" || e.target.type === "checkbox" || e.target.type === "text") && (e.target.type === "text" ? e.target.value : e.target.checked)) dec.checked = false;
+      });
+      const accept = form.querySelector(".wb-ask-accept");
+      if (accept) accept.onclick = () => answerAsk(m, form, false, false, true);
       const skip = form.querySelector(".wb-ask-skip");
       if (skip) skip.onclick = () => answerAsk(m, form, true);
       const dismiss = form.querySelector(".wb-ask-dismiss");
@@ -301,6 +311,7 @@
       id: q.id,
       choices: Array.prototype.slice.call(form.querySelectorAll('fieldset[data-q="' + q.id + '"] input:checked')).map((i) => i.value),
       other: (form.querySelector('input[name="o-' + q.id + '"]') || {}).value || "",
+      decide: !!(form.querySelector('input[name="d-' + q.id + '"]') || {}).checked,
     }));
   }
   // (WB-29) a problem with the card is said IN the card (a phone does not show the line under the composer), and the card is never left stuck
@@ -310,11 +321,16 @@
     if (e) { e.textContent = text; e.hidden = !text; if (text && e.scrollIntoView) e.scrollIntoView({ block: "center", behavior: "smooth" }); }
   }
   function askBusy(form, on) { if (form) form.querySelectorAll("button").forEach((b) => { b.disabled = on; }); }
-  async function answerAsk(m, form, skipped, dismissed) {
+  async function answerAsk(m, form, skipped, dismissed, accept) {
     if (!pid || !m.turn) return;
     const body = { client_key: "a" + Date.now().toString(36) + Math.random().toString(36).slice(2, 10) };
     const cardForm = form || document.querySelector('.wb-msg[data-msg="' + messages.indexOf(m) + '"] form.wb-ask:not(.wb-ask-done)');
-    if (!skipped && !dismissed && form) {
+    if (accept && form) {
+      // one tap: every question takes its recommended option; only the Take question keeps what the GM has open
+      body.accept_recommended = true;
+      const take = askValues(form, m.ask).filter((v) => v.id === "take" && v.choices.length);
+      if (take.length) body.answers = root.wbAsk.collect(take).answers;
+    } else if (!skipped && !dismissed && form) {
       const payload = root.wbAsk.collect(askValues(form, m.ask), (form.querySelector('input[name="note"]') || {}).value);
       const v = root.wbAsk.validate(m.ask, payload);
       if (!v.ok) { askError(form, root.wbAsk.NOTHING); return; }

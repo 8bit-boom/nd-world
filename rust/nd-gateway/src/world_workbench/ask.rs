@@ -53,6 +53,13 @@ pub(crate) struct Opt {
     pub label: String,
     #[serde(default)]
     pub description: String,
+    /// (WB-16) the option the model would pick; at most one per single-choice question; the card preselects it
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub recommended: bool,
+}
+
+fn is_false(b: &bool) -> bool {
+    !*b
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -80,6 +87,9 @@ pub(crate) struct AnswerItem {
     pub choices: Vec<String>,
     #[serde(default)]
     pub other: String,
+    /// (WB-16) "you decide": the model chooses and says what it chose
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub decide: bool,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -99,14 +109,14 @@ impl Ask {
 }
 
 /// The JSON schema of the ask object (for `response_format` of agent and stats calls).
-pub(crate) const ASK_SCHEMA: &str = r#"{"type":"object","properties":{"questions":{"type":"array","minItems":1,"maxItems":4,"items":{"type":"object","properties":{"id":{"type":"string"},"header":{"type":"string","maxLength":16},"question":{"type":"string","maxLength":300},"multi":{"type":"boolean"},"options":{"type":"array","minItems":2,"maxItems":4,"items":{"type":"object","properties":{"label":{"type":"string","maxLength":60},"description":{"type":"string","maxLength":200}},"required":["label","description"]}}},"required":["question","options"]}},"reason":{"type":"string","maxLength":300}},"required":["questions"]}"#;
+pub(crate) const ASK_SCHEMA: &str = r#"{"type":"object","properties":{"questions":{"type":"array","minItems":1,"maxItems":4,"items":{"type":"object","properties":{"id":{"type":"string"},"header":{"type":"string","maxLength":16},"question":{"type":"string","maxLength":300},"multi":{"type":"boolean"},"options":{"type":"array","minItems":2,"maxItems":4,"items":{"type":"object","properties":{"label":{"type":"string","maxLength":60},"description":{"type":"string","maxLength":200},"recommended":{"type":"boolean"}},"required":["label","description"]}}},"required":["question","options"]}},"reason":{"type":"string","maxLength":300}},"required":["questions"]}"#;
 
 // ── the texts the model is given (kept here so one place says what the model is told) ────────────────────────────
 
 /// Added to the system prompt when the project lets the model ask.
 pub(crate) const ASK_TEXT: &str = "\n\nASKING THE GM: when something you truly need is missing and the evidence and the conversation do not answer it, you may stop and ask the GM instead of guessing. \
 Write at most one short sentence of preface and then ONE fenced block, and nothing after it:\n```nd-ask\n{\"questions\": [{\"id\": \"tier\", \"header\": \"Tier\", \"question\": \"Which tier should this be built for?\", \"multi\": false, \"options\": [{\"label\": \"Tier 1\", \"description\": \"one line about this choice\"}, {\"label\": \"Tier 2\", \"description\": \"one line about this choice\"}]}], \"reason\": \"why you need it\"}\n```\n\
-Rules: at most 4 questions with 2 to 4 options each; do not write an \"Other\" option (the page always adds one); never ask what the evidence or the conversation already answers; never ask for permission; never ask the same thing twice; decide small things yourself and state your assumption in one line; if the GM says \"ask me first\", ask.";
+Rules: ask only questions whose answer changes the result; mark the option you would pick yourself with \"recommended\": true (one per question); at most 4 questions with 2 to 4 options each; do not write an \"Other\" option (the page always adds one); never ask what the evidence or the conversation already answers; never ask for permission; never ask the same thing twice; decide small things yourself and state your assumption in one line; if the GM says \"ask me first\", ask.";
 /// Added with the creation setting: ask before making new things.
 pub(crate) const ASK_CREATION_TEXT: &str = "\nThis project asks before creating: when the GM wants something NEW made (a character, a place, a creature, an item, a plot) and the request leaves its key choices open (tone, level, role, size, connection to the existing world), ask your clarifying questions first with an nd-ask block, then write it.";
 /// Added when questions are switched off, or no ask rounds are left.
@@ -209,7 +219,7 @@ pub(crate) fn take_letter(n: i64) -> char {
 pub(crate) fn take_question(takes: &[(i64, String)]) -> Question {
     let options = takes.iter().map(|(n, label)| {
         let text = if label.trim().is_empty() || is_generic_label(label) { take_letter(*n).to_string() } else { format!("{} — {}", take_letter(*n), label.trim()) };
-        Opt { label: text.chars().take(LABEL_MAX).collect(), description: String::new() }
+        Opt { label: text.chars().take(LABEL_MAX).collect(), description: String::new(), recommended: false }
     }).collect();
     Question { id: "take".into(), header: "Take".into(), question: "Which take should I continue from? (tick two or more to combine them)".into(), multi: true, options }
 }
@@ -465,19 +475,29 @@ pub(crate) fn normalize(v: &Value) -> Result<Ask, String> {
             if h.is_empty() { trunc(&text, HEADER_MAX).trim_end_matches(['?', ':', '.', ',', ' ']).to_string() } else { h }
         };
         let mut options: Vec<Opt> = Vec::new();
+        let multi = o.get("multi").and_then(Value::as_bool).unwrap_or(false);
         let raw_opts = o.get("options").or_else(|| o.get("choices")).and_then(Value::as_array).cloned().unwrap_or_default();
         for ro in raw_opts.iter() {
-            let (label, description) = match ro {
-                Value::String(s) => (trunc(s, LABEL_MAX), String::new()),
-                Value::Object(oo) => (trunc(&s_of(oo.get("label").or_else(|| oo.get("name")).or_else(|| oo.get("title"))), LABEL_MAX), trunc(&s_of(oo.get("description").or_else(|| oo.get("desc"))), DESC_MAX)),
+            let (label, description, recommended) = match ro {
+                Value::String(s) => (trunc(s, LABEL_MAX), String::new(), false),
+                Value::Object(oo) => (trunc(&s_of(oo.get("label").or_else(|| oo.get("name")).or_else(|| oo.get("title"))), LABEL_MAX), trunc(&s_of(oo.get("description").or_else(|| oo.get("desc"))), DESC_MAX),
+                    matches!(oo.get("recommended").or_else(|| oo.get("default")), Some(Value::Bool(true))) || oo.get("recommended").and_then(Value::as_str).is_some_and(|t| t.eq_ignore_ascii_case("true"))),
                 _ => continue,
             };
             if label.is_empty() || is_other(&label) || options.iter().any(|x| x.label.to_lowercase() == label.to_lowercase()) {
                 continue;
             }
-            options.push(Opt { label, description });
+            options.push(Opt { label, description, recommended });
         }
         options.truncate(MAX_OPTIONS);
+        // a single-choice question has at most one recommended option: the first one the model marked
+        if !multi {
+            let mut seen = false;
+            for op in options.iter_mut() {
+                if op.recommended && seen { op.recommended = false; }
+                seen |= op.recommended;
+            }
+        }
         if options.len() < 2 {
             // not enough real choices: the question is answered in free text
             options.clear();
@@ -617,6 +637,20 @@ pub(crate) fn dedupe(new: Ask, earlier: &[Ask]) -> (Ask, usize) {
 
 /// The GM's answers by the D1 rules: every question needs a choice or an Other text; choices are labels of that question; a single-choice question takes one.
 pub(crate) fn validate_answers(ask: &Ask, input: &Value) -> Result<Answers, String> {
+    // (WB-16) "Accept recommended": every question not answered explicitly takes its recommended option, and one without a recommendation is left to the model
+    let accepted: Value;
+    let input = if input.get("accept_recommended").and_then(Value::as_bool).unwrap_or(false) {
+        let given: Vec<Value> = input.get("answers").and_then(Value::as_array).cloned().unwrap_or_default();
+        let list: Vec<Value> = ask.questions.iter().map(|q| {
+            let mine = given.iter().find(|a| a.get("id").and_then(Value::as_str) == Some(q.id.as_str()));
+            let filled = mine.is_some_and(|a| a.get("decide").and_then(Value::as_bool).unwrap_or(false) || a.get("choices").and_then(Value::as_array).is_some_and(|c| !c.is_empty()) || a.get("other").and_then(Value::as_str).is_some_and(|o| !o.trim().is_empty()));
+            if filled { return mine.cloned().unwrap_or(Value::Null); }
+            let picks: Vec<String> = q.options.iter().filter(|o| o.recommended).map(|o| o.label.clone()).collect();
+            if picks.is_empty() { json!({"id": q.id, "decide": true}) } else { json!({"id": q.id, "choices": picks}) }
+        }).collect();
+        accepted = json!({"answers": list, "note": input.get("note").cloned().unwrap_or(Value::Null)});
+        &accepted
+    } else { input };
     let list = input.get("answers").and_then(Value::as_array).ok_or("answers must be a list")?;
     let note = input.get("note").and_then(Value::as_str).unwrap_or("").trim().to_string();
     if note.chars().count() > NOTE_MAX {
@@ -639,6 +673,7 @@ pub(crate) fn validate_answers(ask: &Ask, input: &Value) -> Result<Answers, Stri
         if other.chars().count() > OTHER_MAX {
             return Err(format!("The free-text answer to \"{}\" is too long ({OTHER_MAX} characters at most)", q.header));
         }
+        let decide = a.get("decide").and_then(Value::as_bool).unwrap_or(false);
         let mut choices: Vec<String> = Vec::new();
         for c in a.get("choices").and_then(Value::as_array).cloned().unwrap_or_default() {
             let c = c.as_str().unwrap_or("").trim().to_string();
@@ -653,9 +688,10 @@ pub(crate) fn validate_answers(ask: &Ask, input: &Value) -> Result<Answers, Stri
             return Err(format!("\"{}\" takes one choice", q.header));
         }
         // (WB-29) a question may stay open: the model decides it (a card the GM cannot finish must never trap them)
-        items.push(AnswerItem { id: q.id.clone(), choices, other });
+        if decide { choices.clear(); }
+        items.push(AnswerItem { id: q.id.clone(), choices, other, decide });
     }
-    if note.is_empty() && items.iter().all(|i| i.choices.is_empty() && i.other.is_empty()) {
+    if note.is_empty() && items.iter().all(|i| i.choices.is_empty() && i.other.is_empty() && !i.decide) {
         return Err("Answer at least one question, write a note, or skip the questions.".into());
     }
     Ok(Answers { items, note })
@@ -668,6 +704,9 @@ fn answer_line(item: &AnswerItem) -> String {
     }
     if !item.other.is_empty() {
         parts.push(format!("Other: \"{}\"", item.other));
+    }
+    if item.decide && parts.is_empty() {
+        return "(you decide; say in one line what you chose)".into();
     }
     if parts.is_empty() {
         return "(no answer: decide yourself)".into();
@@ -1072,5 +1111,48 @@ mod tests {
         let m = merge(vec![a, b], 3);
         assert_eq!(m.questions.len(), 2);
         assert_ne!(m.questions[0].id, m.questions[1].id);
+    }
+
+    const REC: &str = r#"{"questions": [
+        {"id": "tone", "header": "Tone", "question": "How dark should it be?", "options": [{"label": "Grim", "description": "", "recommended": true}, {"label": "Light", "description": "", "recommended": true}, {"label": "Mixed"}]},
+        {"id": "roles", "header": "Roles", "question": "Which roles?", "multi": true, "options": [{"label": "Bruiser", "recommended": true}, {"label": "Sniper", "recommended": true}]},
+        {"id": "name", "header": "Name", "question": "Any name in mind?"}]}"#;
+
+    #[test]
+    fn recommended_is_kept_once_per_single_question() {
+        let ask = normalize(&parse_lenient(REC).unwrap()).unwrap();
+        let rec = |q: usize| ask.questions[q].options.iter().filter(|o| o.recommended).map(|o| o.label.as_str()).collect::<Vec<_>>();
+        assert_eq!(rec(0), vec!["Grim"], "only the first of a single-choice question");
+        assert_eq!(rec(1), vec!["Bruiser", "Sniper"], "a multi question may recommend several");
+        assert!(ask.questions[2].options.is_empty());
+        // an option that is not recommended is not written out (old data stays the same)
+        assert!(!serde_json::to_string(&ask.questions[0].options[2]).unwrap().contains("recommended"));
+        assert!(ASK_SCHEMA.contains("\"recommended\""));
+    }
+
+    #[test]
+    fn decide_is_a_valid_answer() {
+        let ask = normalize(&parse_lenient(REC).unwrap()).unwrap();
+        let a = validate_answers(&ask, &json!({"answers": [{"id": "tone", "decide": true}]})).unwrap();
+        assert!(a.items[0].decide && a.items[0].choices.is_empty());
+        let text = answer_text(&ask, &a);
+        assert!(text.contains("How dark should it be? → (you decide; say in one line what you chose)"), "{text}");
+        // a choice and "decide" together: decide wins, the choice is dropped
+        let b = validate_answers(&ask, &json!({"answers": [{"id": "tone", "choices": ["Mixed"], "decide": true}]})).unwrap();
+        assert!(b.items[0].choices.is_empty() && b.items[0].decide);
+    }
+
+    #[test]
+    fn accept_recommended_answers_everything_and_keeps_explicit_answers() {
+        let ask = normalize(&parse_lenient(REC).unwrap()).unwrap();
+        let a = validate_answers(&ask, &json!({"accept_recommended": true})).unwrap();
+        assert_eq!(a.items[0].choices, vec!["Grim"]);
+        assert_eq!(a.items[1].choices, vec!["Bruiser", "Sniper"]);
+        assert!(a.items[2].decide, "no recommendation: the model decides");
+        // what the GM already chose is kept
+        let b = validate_answers(&ask, &json!({"accept_recommended": true, "answers": [{"id": "tone", "choices": ["Light"]}, {"id": "name", "other": "Mara"}]})).unwrap();
+        assert_eq!(b.items[0].choices, vec!["Light"]);
+        assert_eq!(b.items[2].other, "Mara");
+        assert!(!b.items[2].decide);
     }
 }

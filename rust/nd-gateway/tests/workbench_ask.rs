@@ -576,3 +576,51 @@ async fn the_waiting_list_is_gm_only_and_world_scoped() {
     let (st, _, _) = common::send(&r.t.app, "GET", "/api/ai/asks", "", None, &[]).await;
     assert_eq!(st.as_u16(), 401);
 }
+
+// ── WB-16: a recommended option, "you decide", Accept recommended ───────────────────────────────────────────────────────
+
+const RECOMMENDING: &str = "Three choices.\n```nd-ask\n{\"questions\": [{\"id\": \"tone\", \"header\": \"Tone\", \"question\": \"How dark should it be?\", \"options\": [{\"label\": \"Grim\", \"description\": \"Dark\", \"recommended\": true}, {\"label\": \"Light\", \"description\": \"Bright\"}]}, {\"id\": \"size\", \"header\": \"Size\", \"question\": \"How big is the place?\", \"options\": [{\"label\": \"Hamlet\", \"description\": \"\"}, {\"label\": \"City\", \"description\": \"\", \"recommended\": true}]}, {\"id\": \"name\", \"header\": \"Name\", \"question\": \"Any name in mind for it?\"}]}\n```";
+
+#[tokio::test]
+async fn the_card_carries_the_recommended_option() {
+    let r = rig("ask_recommended", vec![], 0).await;
+    r.queue(RECOMMENDING);
+    let (_, _, v) = r.asked(json!({})).await;
+    assert_eq!(v["ask"]["questions"][0]["options"][0]["recommended"], true, "{v}");
+    assert!(v["ask"]["questions"][0]["options"][1].get("recommended").is_none());
+    assert!(r.s.seen.lock().unwrap()[0]["messages"][0]["content"].as_str().unwrap().contains("recommended"));
+}
+
+#[tokio::test]
+async fn accept_recommended_answers_everything() {
+    let r = rig("ask_accept", vec![], 0).await;
+    r.queue(RECOMMENDING);
+    let (tid, _, _) = r.asked(json!({})).await;
+    r.queue("Built it grim, in a city.");
+    let (st, v) = r.answer(tid, json!({"accept_recommended": true})).await;
+    assert_eq!(st, 200, "{v}");
+    let done = r.finished(v["turn_id"].as_i64().unwrap()).await;
+    assert_eq!(done["status"], "done", "{done}");
+    let seen = r.s.seen.lock().unwrap().clone();
+    let text = seen.last().unwrap()["messages"].as_array().unwrap().last().unwrap()["content"].as_str().unwrap().to_string();
+    assert!(text.contains("How dark should it be? → Grim") && text.contains("How big is the place? → City"), "{text}");
+    assert!(text.contains("Any name in mind for it? → (you decide; say in one line what you chose)"), "{text}");
+}
+
+#[tokio::test]
+async fn you_decide_is_an_answer_and_a_player_cannot_use_it() {
+    let r = rig("ask_decide", vec![], 0).await;
+    r.queue(RECOMMENDING);
+    let (tid, _, _) = r.asked(json!({})).await;
+    common::add_user(&r.t, 7, "player@example.test", "player");
+    let cookie = common::login(&r.t, "player@example.test", "pw-player@example.test").await;
+    let (st, _, _) = common::send(&r.t.app, "POST", &format!("/api/ai/projects/11/turns/{tid}/answer"), &cookie, Some(json!({"accept_recommended": true})), &[]).await;
+    assert_eq!(st.as_u16(), 403);
+    r.queue("Decided.");
+    let (st, v) = r.answer(tid, json!({"answers": [{"id": "tone", "decide": true}]})).await;
+    assert_eq!(st, 200, "{v}");
+    r.finished(v["turn_id"].as_i64().unwrap()).await;
+    let seen = r.s.seen.lock().unwrap().clone();
+    let text = seen.last().unwrap()["messages"].as_array().unwrap().last().unwrap()["content"].as_str().unwrap().to_string();
+    assert!(text.contains("How dark should it be? → (you decide"), "{text}");
+}

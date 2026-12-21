@@ -106,3 +106,40 @@ test('proseAnswerText says where it continues from and what was answered', () =>
   assert.ok(t.startsWith('Continuing from take B (“Harbor feud”). My answers:'), t);
   assert.ok(t.includes('1. Which tone? → grim') && t.includes('Note: short'), t);
 });
+
+// ── WB-16: recommended option, "you decide", Accept recommended ──
+const REC = {
+  id: 9, status: 'waiting',
+  questions: [
+    { id: 'tone', header: 'Tone', question: 'How dark?', multi: false, options: [{ label: 'Grim', description: '', recommended: true }, { label: 'Light', description: '' }] },
+    { id: 'name', header: 'Name', question: 'A name?', multi: false, options: [] },
+  ],
+};
+
+test('a recommended option is preselected, marked, and the card offers Accept recommended and You decide', () => {
+  const html = A.cardHtml(REC, {});
+  assert.match(html, /<input type="radio" name="q-tone" value="Grim" data-n="1" checked>/);
+  assert.ok(!/value="Light"[^>]*checked/.test(html));
+  assert.match(html, /★ recommended/);
+  assert.match(html, /class="wb-ask-accept"/);
+  assert.match(html, /name="d-tone"/);
+  assert.ok(!html.includes('name="d-name"'), 'a free-text question has no You decide');
+  // no recommendation anywhere: no Accept button, nothing preselected
+  const plain = A.cardHtml(ASK, {});
+  assert.ok(!plain.includes('wb-ask-accept') && !/ checked>/.test(plain));
+  // what the GM already answered wins over the recommendation; an untouched draft entry does not hide it
+  assert.ok(/value="Light"[^>]*checked/.test(A.cardHtml(REC, { answers: { items: [{ id: 'tone', choices: ['Light'], other: '' }] } })));
+  assert.ok(/value="Grim"[^>]*checked/.test(A.cardHtml(REC, { answers: { items: [{ id: 'tone', choices: [], other: '' }] } })));
+  // a finished card shows no stars and no buttons
+  const done = A.cardHtml(REC, { disabled: true, answers: { items: [{ id: 'tone', choices: ['Grim'] }] }, status: 'answered' });
+  assert.ok(!done.includes('★') && !done.includes('wb-ask-accept') && !done.includes('d-tone'));
+});
+
+test('"you decide" is an answer: collected, valid on its own, and worded in the summary', () => {
+  const p = A.collect([{ id: 'tone', choices: ['Grim'], other: '', decide: true }, { id: 'name', choices: [], other: '' }]);
+  assert.deepEqual(p.answers[0], { id: 'tone', choices: [], other: '', decide: true });
+  assert.ok(!('decide' in p.answers[1]), 'old shape is unchanged');
+  assert.equal(A.validate(REC, A.collect([{ id: 'tone', choices: [], other: '', decide: true }])).ok, true);
+  assert.equal(A.validate(REC, A.collect([{ id: 'tone', choices: [], other: '' }])).ok, false);
+  assert.match(A.summary(REC, { items: [{ id: 'tone', choices: [], other: '', decide: true }] }), /Tone: you decide/);
+});

@@ -39,6 +39,7 @@
   // The words of one answer: "Sniper, Other — "and it poisons""
   function answerWords(a) {
     if (!a) return "";
+    if (a.decide && !(a.choices && a.choices.length) && !a.other) return "you decide";
     const parts = [];
     if (Array.isArray(a.choices) && a.choices.length) parts.push(a.choices.join(", "));
     if (a.other) parts.push("Other — “" + a.other + "”");
@@ -58,17 +59,23 @@
     if (!ask || !Array.isArray(ask.questions) || !ask.questions.length) return "";
     const disabled = !!opts.disabled;
     const id = esc(ask.id == null ? "" : ask.id);
+    const anyRec = !disabled && ask.questions.some((q) => (q.options || []).some((o) => o && o.recommended));
     const parts = ['<form class="wb-ask' + (disabled ? " wb-ask-done" : "") + '" data-ask-id="' + id + '" novalidate>'];
+    if (anyRec) parts.push('<div class="wb-ask-top"><button type="button" class="wb-ask-accept" title="Answer every question with the option marked ★ (the AI decides the ones without one)">Accept recommended</button></div>');
     ask.questions.forEach((q) => {
       const qid = esc(q.id);
       const given = answerOf(opts.answers, q.id);
       const type = q.multi ? "checkbox" : "radio";
       parts.push('<fieldset class="wb-ask-q" data-q="' + qid + '"' + (disabled ? " disabled" : "") + '><legend><span class="wb-ask-head">' + esc(q.header || q.id) + '</span> ' + esc(q.question) + "</legend>");
       (q.options || []).forEach((o, i) => {
-        const on = given && Array.isArray(given.choices) && given.choices.indexOf(o.label) >= 0;
+        // a recommended option is preselected until the GM answers this question (an answered card shows only what was chosen)
+        const touched = !!(given && ((given.choices && given.choices.length) || given.other || given.decide));
+        const on = touched ? (Array.isArray(given.choices) && given.choices.indexOf(o.label) >= 0) : (!disabled && !!o.recommended);
         parts.push('<label class="wb-ask-opt"><input type="' + type + '" name="q-' + qid + '" value="' + esc(o.label) + '" data-n="' + (i + 1) + '"' + (on ? " checked" : "") + '>'
-          + '<span class="wb-ask-label">' + esc(o.label) + "</span>" + (o.description ? '<span class="wb-ask-desc">' + esc(o.description) + "</span>" : "") + "</label>");
+          + '<span class="wb-ask-label">' + esc(o.label) + "</span>" + (o.recommended && !disabled ? '<span class="wb-ask-rec" title="The AI would pick this">★ recommended</span>' : "") + (o.description ? '<span class="wb-ask-desc">' + esc(o.description) + "</span>" : "") + "</label>");
       });
+      // "You decide": the AI picks and says what it picked
+      if (!disabled && (q.options || []).length) parts.push('<label class="wb-ask-decide"><input type="checkbox" name="d-' + qid + '"' + (given && given.decide ? " checked" : "") + '><span>You decide</span></label>');
       // the page always offers an Other text box (a question without options is answered here)
       parts.push('<label class="wb-ask-other"><span class="wb-ask-other-label">' + ((q.options || []).length ? "Other" : "Your answer") + '</span><input type="text" name="o-' + qid + '" maxlength="1000" autocomplete="off" value="' + esc(given ? given.other : "") + '"></label>');
       parts.push("</fieldset>");
@@ -93,6 +100,7 @@
     const answers = (Array.isArray(values) ? values : []).map((v) => ({
       id: String(v.id), choices: (Array.isArray(v.choices) ? v.choices : []).map(String), other: String(v.other == null ? "" : v.other).trim(),
     }));
+    (Array.isArray(values) ? values : []).forEach((v, i) => { if (v && v.decide) { answers[i].decide = true; answers[i].choices = []; } });
     const out = { answers };
     const n = String(note == null ? "" : note).trim();
     if (n) out.note = n;
@@ -105,7 +113,7 @@
     const missing = [];
     (ask && ask.questions || []).forEach((q) => {
       const a = given.find((x) => x.id === q.id);
-      if (!a || (!(a.choices && a.choices.length) && !String(a.other || "").trim())) missing.push(q.id);
+      if (!a || (!(a.choices && a.choices.length) && !String(a.other || "").trim() && !a.decide)) missing.push(q.id);
     });
     const total = (ask && ask.questions || []).length;
     const note = payload && String(payload.note || "").trim();

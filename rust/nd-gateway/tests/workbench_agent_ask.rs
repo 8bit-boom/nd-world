@@ -244,3 +244,17 @@ async fn make_stats_says_when_the_entity_is_not_there() {
     let obs = r.seen.lock().unwrap().last().cloned().unwrap_or(json!({})).to_string();
     assert!(obs.contains("could not be made"), "{obs}");
 }
+
+#[tokio::test]
+async fn accept_recommended_answers_a_job_too() {
+    let reply = json!({"action": "ask", "args": {"preface": "One thing.", "questions": [{"id": "tier", "question": "Which tier should this be?", "options": [{"label": "1", "description": "low"}, {"label": "2", "description": "mid", "recommended": true}]}]}}).to_string();
+    let r = started(vec![(0, reply), (0, FINISH_REPLY.to_string())]).await;
+    let jid = begin(&r, 4).await;
+    r.job_after(jid).await;
+    let (st, a) = r.call("POST", &format!("/api/ai/projects/11/jobs/{jid}/answer"), json!({"accept_recommended": true})).await;
+    assert_eq!(st, StatusCode::OK, "{a}");
+    let job = r.job_after(jid).await;
+    assert_eq!(job["status"], "completed", "{job}");
+    let text = r.seen.lock().unwrap().last().cloned().unwrap_or(json!({})).to_string();
+    assert!(text.contains("Which tier should this be? → 2"), "{text}");
+}
