@@ -412,7 +412,7 @@ changes the result"); `AnswerItem.decide`; `{"accept_recommended": true}` on the
 **Tests:** `T/workbench_ask.rs` `a_broken_ask_block_is_repaired`, `an_unrepairable_block_becomes_a_quoted_list` (no `{` in the saved content),
 `a_cut_off_ask_is_repaired`.
 **Acceptance:** the GM never sees raw `nd-ask` JSON.
-**Depends on:** WB-01 (`scan_prose_questions`). `Status: TODO`
+**Depends on:** WB-01 (`scan_prose_questions`). `Status: DONE`
 
 ### WB-18 Remembered choices per project (M)
 **Change:** `prefs` in `wb-settings` (≤30 × ≤200, 422 otherwise); `remember: [ids]` on the answer route; `GM PREFERENCES …` in chat, agent and stats prompts;
