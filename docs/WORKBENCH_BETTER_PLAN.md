@@ -302,7 +302,7 @@ suggesting an update or `allow_duplicate: true`; HTTP staging only flags.
 **Files:** `static/js/workbench-drafts.js` (new), `T/workbench_drafts.js`.
 **Tests:** Node: grouping, badges, `mix`, Cyrillic, escaping.
 **Acceptance:** helpers covered, no DOM access.
-**Depends on:** none. `Status: TODO`
+**Depends on:** none. `Status: DONE`
 
 ### WB-09 Drafts & Changes review that works on a phone (M)
 **Problem:** §1.1 Review.
