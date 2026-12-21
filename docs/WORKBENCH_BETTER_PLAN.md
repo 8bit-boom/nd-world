@@ -314,7 +314,7 @@ height, ≥44 px targets. Keep `#project-change-list`.
 `T/workbench_layout.js`.
 **Tests:** `B/wb_drafts.test.js` (edit, dupes badge, merge with diff, a drift error row, screenshots 390×844 and 1280×800); layout rules in Node.
 **Acceptance:** at phone width the GM can read, edit, merge and apply ten drafts and sees every error.
-**Depends on:** WB-07, WB-08. `Status: TODO`
+**Depends on:** WB-07, WB-08. `Status: DONE`
 
 ### WB-10 Docs and status for pass 1 (S)
 `docs/WORKBENCH_BACKGROUND.md` (variants with questions), `docs/WORKBENCH_TOOLS.md`, `docs/API_REFERENCE.md`, `docs/FORK_STATUS.md` (done, deviations, not
