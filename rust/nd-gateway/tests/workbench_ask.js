@@ -35,7 +35,7 @@ test('the card has one fieldset per question, radio or checkbox, and an Other bo
   assert.equal((h.match(/type="checkbox" name="q-role"/g) || []).length, 2, 'several allowed: checkbox');
   assert.equal((h.match(/name="o-/g) || []).length, 3, 'Other is always there');
   assert.ok(h.includes('<span class="wb-ask-desc">Street level</span>') && h.includes('The rules define tiers.'));
-  assert.ok(h.includes('Send answers') && h.includes('Just answer (skip)'));
+  assert.ok(h.includes('Send answers') && h.includes('Skip these, just continue'));
   assert.ok(h.includes('Your answer'), 'a question without options is answered in text');
   assert.equal(A.cardHtml({ questions: [] }), '');
 });
@@ -80,4 +80,26 @@ test('keys: digits pick an option, Ctrl or Cmd with Enter sends', () => {
   assert.deepEqual(A.keyAction({ key: 'Enter', metaKey: true }, {}), { type: 'submit' });
   assert.equal(A.keyAction({ key: 'Enter' }, {}), null, 'plain Enter is left to the field');
   assert.equal(A.keyAction('2', { focusInQuestion: false, options: 3 }), null);
+});
+
+test('fromProse finds questions written as plain text (en and ru) and leaves bullets alone', () => {
+  const r = A.fromProse('The guild is old.\n\nQuestions:\n1. Who leads the guild?\n   a) A merchant\n   b) A priest\n2. How dark should it be?');
+  assert.equal(r.rest, 'The guild is old.');
+  assert.equal(r.ask.questions.length, 2);
+  assert.deepEqual(r.ask.questions[0].options.map((o) => o.label), ['A merchant', 'A priest']);
+  assert.equal(r.ask.questions[1].options.length, 0);
+  const ru = A.fromProse('Описание.\n\nВопросы:\n1. Кто возглавляет гильдию?\n   а) Купец\n   б) Жрец');
+  assert.equal(ru.rest, 'Описание.');
+  assert.equal(ru.ask.questions[0].options.length, 2);
+  assert.equal(A.fromProse('Things:\n- one\n- two'), null);
+  assert.equal(A.fromProse('Just text.'), null);
+  const keep = A.fromProse('Ideas:\n- one\n- two\n\nWhich one?');
+  assert.equal(keep.rest, 'Ideas:\n- one\n- two');
+});
+
+test('proseAnswerText says where it continues from and what was answered', () => {
+  const { ask } = A.fromProse('Which tone?\n- grim\n- light');
+  const t = A.proseAnswerText(ask, { answers: [{ id: 'q1', choices: ['grim'], other: '' }], note: 'short' }, 'take B (“Harbor feud”)');
+  assert.ok(t.startsWith('Continuing from take B (“Harbor feud”). My answers:'), t);
+  assert.ok(t.includes('1. Which tone? → grim') && t.includes('Note: short'), t);
 });

@@ -40,9 +40,19 @@
 
   const letter = (i) => String.fromCharCode(65 + i);
 
-  // A tab's words: "B · Sneaky ✓", with a ⚠ when that take failed.
+  // A label that says nothing: a letter, a number, "Variant B", "Вариант 1" (the tab then shows the letter alone)
+  function generic(label) {
+    const l = String(label == null ? "" : label).trim().replace(/[:.)\-\s]+$/, "").toLowerCase();
+    if (!l) return true;
+    if (Array.from(l).length === 1 || /^\d+$/.test(l)) return true;
+    const m = /^(variant|option|take|version|вариант|опция|версия|вариация)\s*(\S{0,2})$/.exec(l);
+    return !!m;
+  }
+
+  // A tab's words: "B · Sneaky ✓", "B" when the label says nothing, with a ⚠ when that take failed.
   function tabLabel(v, i, chosen) {
-    return letter(i) + " · " + ((v && v.label) || "Variant " + ((v && v.n) || (i + 1)))
+    const label = v && v.label ? String(v.label) : "";
+    return letter(i) + (generic(label) ? "" : " · " + label)
       + (chosen && chosen === (v && v.n) ? " ✓" : "")
       + (v && v.state === "error" ? " ⚠" : "");
   }
@@ -78,7 +88,7 @@
     return m.variants.map((v, i) => "Variant " + letter(i) + " — " + (v.label || "") + ":\n" + String(v.content || "").slice(0, 600)).join("\n\n");
   }
 
-  const api = { splitInline, keyNav, combineText, moreLikeText, historyText, tabLabel, metaText, letter };
+  const api = { generic, splitInline, keyNav, combineText, moreLikeText, historyText, tabLabel, metaText, letter };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   root.wbVariants = api;
 })(typeof window !== "undefined" ? window : globalThis);

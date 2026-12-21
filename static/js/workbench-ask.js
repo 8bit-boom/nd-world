@@ -80,7 +80,7 @@
       if (text) parts.push('<p class="wb-ask-summary">' + esc(text) + "</p>");
     } else {
       parts.push('<label class="wb-ask-note"><span>Note (optional)</span><input type="text" name="note" maxlength="2000" autocomplete="off"></label>');
-      parts.push('<div class="wb-ask-actions"><button type="submit" class="wb-ask-send">Send answers</button><button type="button" class="wb-ask-skip">Just answer (skip)</button></div>');
+      parts.push('<div class="wb-ask-actions"><button type="submit" class="wb-ask-send">Send answers</button><button type="button" class="wb-ask-skip">Skip these, just continue</button></div>');
     }
     parts.push("</form>");
     return parts.join("");
@@ -120,7 +120,55 @@
     return null;
   }
 
-  const api = { esc, streamState, cardHtml, collect, validate, summary, keyAction };
+
+  // ── questions the model wrote as plain text (mirrors ask.rs scan_prose_questions) ──
+  const NUM = /^\s*(\d{1,2})[.)]\s+/;
+  const BULLET = /^\s*[-•*–—]\s+/;
+  const strip = (l) => String(l).replace(/\*\*/g, "").replace(/\*/g, "").replace(/^[>\s]+/, "").trim();
+  const isQ = (l) => { let t = strip(l); t = t.replace(NUM, "").replace(BULLET, ""); return /[?？]\s*$/.test(t); };
+  const optOf = (l) => { const t = String(l).trim(); let m = /^\p{L}[.)]\s+(.*)$/u.exec(t); if (m) return strip(m[1]); m = BULLET.exec(t); return m ? strip(t.replace(BULLET, "")) : null; };
+  const isHeader = (l) => { const t = strip(l).toLowerCase(); return /:$/.test(t) && /^(question|вопрос|a few questions|уточн|clarif|to decide)/.test(t); };
+  // { rest, ask } when the text ends with a run of question lines (numbered or not, with a)/- option lines), else null
+  function fromProse(text) {
+    const lines = String(text || "").split("\n");
+    let end = lines.length;
+    while (end > 0 && !lines[end - 1].trim()) end--;
+    let i = end;
+    while (i > 0 && (!lines[i - 1].trim() || isQ(lines[i - 1]) || optOf(lines[i - 1]) !== null)) i--;
+    let first = -1;
+    for (let k = i; k < end; k++) if (isQ(lines[k])) { first = k; break; }
+    if (first < 0) return null;
+    let start = first, above = first;
+    while (above > 0 && !lines[above - 1].trim()) above--;
+    if (above > 0 && isHeader(lines[above - 1])) start = above - 1;
+    const qs = [];
+    for (let k = first; k < end; k++) {
+      const l = lines[k];
+      if (!l.trim()) continue;
+      if (isQ(l)) qs.push({ q: strip(l).replace(NUM, "").replace(BULLET, ""), opts: [] });
+      else if (qs.length) { const o = optOf(l); if (o) qs[qs.length - 1].opts.push(o); }
+    }
+    const questions = qs.slice(0, 4).map((x, n) => ({
+      id: "q" + (n + 1), header: x.q.replace(/[?:.,\s]+$/, "").slice(0, 16), question: x.q.slice(0, 300), multi: false,
+      options: x.opts.length >= 2 ? x.opts.slice(0, 4).map((o) => ({ label: o.slice(0, 60), description: "" })) : [],
+    }));
+    if (!questions.length) return null;
+    return { rest: lines.slice(0, start).join("\n").trim(), ask: { id: "prose", questions } };
+  }
+  // The message sent for answers to prose questions: where it continues from, then each question and its answer
+  function proseAnswerText(ask, payload, from) {
+    const out = [from ? "Continuing from " + from + ". My answers:" : "My answers:"];
+    (ask.questions || []).forEach((q, n) => {
+      const a = ((payload && payload.answers) || []).find((x) => x.id === q.id) || {};
+      const parts = (a.choices || []).slice();
+      if (a.other) parts.push(a.other);
+      out.push((n + 1) + ". " + q.question + " → " + parts.join(", "));
+    });
+    if (payload && payload.note) out.push("Note: " + payload.note);
+    return out.join("\n");
+  }
+
+  const api = { fromProse, proseAnswerText, esc, streamState, cardHtml, collect, validate, summary, keyAction };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   root.wbAsk = api;
 })(typeof window !== "undefined" ? window : globalThis);

@@ -336,3 +336,106 @@ async fn a_chat_stats_block_starts_a_run_and_leaves_a_chip() {
     let d2 = r2.finished(v2["turn_id"].as_i64().unwrap()).await;
     assert!(d2["message"]["content"].as_str().unwrap_or("").contains("[stats not started"), "{d2}");
 }
+
+// ── WB-01: variants and questions in one answer (the owner's "stuck" report) ────────────────────────────────────────
+
+/// The shape of the owner's screenshot: three inline takes, the second one holds its questions as prose.
+const SCREENSHOT: &str = "Here are three:\n\n::: variant A\nThe guild is old money.\n:::\n\n::: variant B\nA feud in the harbor.\n\nQuestions:\n1. Who leads the guild?\n2. How dark should it be?\n:::\n\n::: variant C\nA guild of smugglers.\n:::";
+
+#[tokio::test]
+async fn repro_inline_variants_with_prose_questions_end_with_a_card() {
+    let r = rig("wb01_prose", vec![SCREENSHOT], 0).await;
+    let (st, v) = r.ask(json!({"client_key": "w1"})).await;
+    assert_eq!(st, 200, "{v}");
+    let done = r.finished(v["turn_id"].as_i64().unwrap()).await;
+    assert_eq!(done["status"], "waiting", "{done}");
+    let vs = done["variants"].as_array().cloned().unwrap_or_default();
+    assert_eq!(vs.len(), 3, "{done}");
+    assert!(!vs[1]["content"].as_str().unwrap().contains("Questions:"), "the questions left the take: {}", vs[1]);
+    let qs = done["ask"]["questions"].as_array().cloned().unwrap_or_default();
+    assert_eq!(qs.len(), 3, "the take question and the two prose questions: {done}");
+    assert_eq!(qs[0]["id"], "take");
+    assert_eq!(qs[0]["options"].as_array().unwrap().len(), 3);
+    assert!(qs[1]["question"].as_str().unwrap().contains("Who leads the guild"), "{qs:?}");
+    assert!(done["message"]["ask"].is_object() && done["message"]["variants"].is_array(), "the message carries both: {}", done["message"]);
+}
+
+#[tokio::test]
+async fn repro_variants_and_an_ask_block_after_them_are_both_kept() {
+    let a = "Two ways:\n\n::: variant Wall\nShields locked.\n:::\n\n::: variant Gate\nLet them come in.\n:::\n\n```nd-ask\n{\"questions\": [{\"id\": \"tone\", \"header\": \"Tone\", \"question\": \"How grim should it be?\", \"options\": [{\"label\": \"Grim\"}, {\"label\": \"Light\"}]}]}\n```";
+    let r = rig("wb01_block", vec![a], 0).await;
+    let (_, v) = r.ask(json!({"client_key": "w2"})).await;
+    let done = r.finished(v["turn_id"].as_i64().unwrap()).await;
+    let content = done["message"]["content"].as_str().unwrap_or("").to_string();
+    assert!(!content.contains("::: variant") && !content.contains(":::"), "no raw markup: {content}");
+    assert_eq!(done["status"], "waiting", "{done}");
+    assert_eq!(done["variants"].as_array().map(|a| a.len()), Some(2), "{done}");
+    let qs = done["ask"]["questions"].as_array().cloned().unwrap_or_default();
+    assert_eq!((qs[0]["id"].as_str(), qs[1]["id"].as_str()), (Some("take"), Some("tone")), "{qs:?}");
+}
+
+#[tokio::test]
+async fn an_ask_block_inside_a_take_is_lifted_out() {
+    let a = "::: variant Wall\nShields locked.\n\n```nd-ask\n{\"questions\": [{\"id\": \"tone\", \"header\": \"Tone\", \"question\": \"How grim should it be?\", \"options\": [\"Grim\", \"Light\"]}]}\n```\n:::\n\n::: variant Gate\nLet them come in.\n:::";
+    let r = rig("wb01_inside", vec![a], 0).await;
+    let (_, v) = r.ask(json!({"client_key": "w3"})).await;
+    let done = r.finished(v["turn_id"].as_i64().unwrap()).await;
+    assert_eq!(done["status"], "waiting", "{done}");
+    let vs = done["variants"].as_array().cloned().unwrap_or_default();
+    assert!(!vs[0]["content"].as_str().unwrap().contains("nd-ask"), "{}", vs[0]);
+    assert_eq!(done["ask"]["questions"].as_array().unwrap().len(), 2);
+}
+
+#[tokio::test]
+async fn requested_variants_may_ask_when_the_gm_wants_questions() {
+    let r = rig("wb01_requested", vec![], 0).await;
+    let ask_block = "Label: Wall\nShields locked.\n\n```nd-ask\n{\"questions\": [{\"id\": \"tone\", \"header\": \"Tone\", \"question\": \"How grim should it be?\", \"options\": [\"Grim\", \"Light\"]}]}\n```";
+    r.push(ask_block);
+    r.push("Label: Gate\nLet them come in.");
+    r.push("Label: Sneak\nOver the wall.");
+    let (st, v) = r.ask(json!({"variants": 3, "text": "Give me three takes and задай мне вопросы", "client_key": "w4"})).await;
+    assert_eq!(st, 200, "{v}");
+    let done = r.finished(v["turn_id"].as_i64().unwrap()).await;
+    assert!(!r.sys(0).contains("Do not ask the GM questions"), "{}", r.sys(0));
+    assert_eq!(done["status"], "waiting", "{done}");
+    assert_eq!(done["variants"].as_array().map(|a| a.len()), Some(3));
+    assert_eq!(done["ask"]["questions"].as_array().unwrap().len(), 2, "the take question and the lifted one: {done}");
+    // without a wish for questions, asking stays off for requested variants
+    let r2 = rig("wb01_requested_off", vec![], 0).await;
+    r2.push("Label: A1\none");
+    r2.push("Label: B1\ntwo");
+    let (_, v2) = r2.ask(json!({"variants": 2, "text": "Two takes please", "client_key": "w5"})).await;
+    r2.finished(v2["turn_id"].as_i64().unwrap()).await;
+    assert!(r2.sys(0).contains("Do not ask the GM questions"));
+}
+
+#[tokio::test]
+async fn answering_take_b_continues_from_the_whole_of_b() {
+    let long_b = format!("{}END-OF-B", "The feud runs deep. ".repeat(60));
+    let a = format!("::: variant A\nOld money.\n:::\n\n::: variant B\n{long_b}\n:::\n\n```nd-ask\n{{\"questions\": [{{\"id\": \"tone\", \"header\": \"Tone\", \"question\": \"How grim should it be?\", \"options\": [\"Grim\", \"Light\"]}}]}}\n```");
+    let r = rig("wb01_answer", vec![&a], 0).await;
+    let (_, v) = r.ask(json!({"client_key": "w6"})).await;
+    let tid = v["turn_id"].as_i64().unwrap();
+    let done = r.finished(tid).await;
+    let take_b = done["ask"]["questions"][0]["options"][1]["label"].as_str().unwrap().to_string();
+    assert!(take_b.starts_with('B'), "{take_b}");
+    r.push("Continuing with B.");
+    let (st, ans) = r.call("POST", &format!("/api/ai/projects/11/turns/{tid}/answer"), Some(json!({"answers": [{"id": "take", "choices": [take_b]}, {"id": "tone", "choices": ["Grim"]}], "client_key": "a1"}))).await;
+    assert_eq!(st, 200, "{ans}");
+    r.finished(ans["turn_id"].as_i64().unwrap()).await;
+    let last = r.seen().last().unwrap()["messages"].to_string();
+    assert!(last.contains("Continue from take B"), "{last}");
+    assert!(last.contains("END-OF-B"), "the whole of B reaches the model, not its first 600 characters");
+    let msgs = r.chat(1).await;
+    let m = msgs.iter().find(|m| m["turn"] == json!(tid)).unwrap();
+    assert_eq!(m["chosen"], 2, "{m}");
+}
+
+#[tokio::test]
+async fn letter_labels_are_replaced() {
+    let r = rig("wb01_labels", vec!["::: variant A\nThe old guild of the harbor.\n:::\n\n::: variant Вариант 2\n# Smugglers\nA band of thieves.\n:::\n\n::: variant Harbor feud\nWar.\n:::"], 0).await;
+    let (_, v) = r.ask(json!({"client_key": "w7"})).await;
+    let done = r.finished(v["turn_id"].as_i64().unwrap()).await;
+    let labels: Vec<String> = done["variants"].as_array().unwrap().iter().map(|v| v["label"].as_str().unwrap_or("").to_string()).collect();
+    assert_eq!(labels, vec!["The old guild of the harbor.", "Smugglers", "Harbor feud"], "{labels:?}");
+}

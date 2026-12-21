@@ -554,10 +554,15 @@ async fn turn_body(cfg: &Config, db: &Db, wid: i64, pid: i64, req: &Req, p: &mut
     // a message that asked the GM questions is sent as its preface plus the plain list of what it asked (the model must know what it asked)
     let sent = |m: &Value| -> String {
         let text = m.get("content").and_then(Value::as_str).unwrap_or("");
-        if let Some(a) = m.get("ask").and_then(super::ask::Ask::from_value) { return super::ask::history_text(text, &a); }
+        let (vs, chosen) = (m.get("variants").and_then(Value::as_array), m.get("chosen").and_then(Value::as_i64).unwrap_or(0));
+        // (WB-01) takes that came with questions: the model sees the whole of the takes (or of the chosen one, which is the content), not their openings
+        if let Some(a) = m.get("ask").and_then(super::ask::Ask::from_value) {
+            let body = match vs { Some(vs) if !vs.is_empty() && chosen == 0 => variants_full(vs), _ => text.to_string() };
+            return super::ask::history_text(&body, &a);
+        }
         // an answer the GM never chose from: the model sees what each take was, not three full texts
-        match (m.get("variants").and_then(Value::as_array), m.get("chosen").and_then(Value::as_i64).unwrap_or(0)) {
-            (Some(vs), 0) if !vs.is_empty() => return variants_note(vs),
+        match (vs, chosen) {
+            (Some(vs), 0) if !vs.is_empty() => return variants_note(vs, HISTORY_TAKE_CHARS),
             _ => {}
         }
         text.to_string()
@@ -574,14 +579,17 @@ async fn turn_body(cfg: &Config, db: &Db, wid: i64, pid: i64, req: &Req, p: &mut
     let mut system = build(&cites);
     if req.regen_slot > 0 {
         // a rewrite of one tab: the earlier takes are named so the new one goes a different way
-        let seen = req.messages.iter().rev().find_map(|m| m.get("variants").and_then(Value::as_array)).map(|vs| variants_note(vs)).unwrap_or_default();
+        let seen = req.messages.iter().rev().find_map(|m| m.get("variants").and_then(Value::as_array)).map(|vs| variants_note(vs, 600)).unwrap_or_default();
         system.push_str(&format!("\n\nREWRITE ONE ANSWER. Replace the variant called “{}” with a different take on the same question (the others stay as they are). Do not repeat these: {seen}. Start with one line \"Label: <2-5 words naming the approach>\".", req.regen_label));
     }
     // the model may ask for files and calculations with fenced blocks the server runs when the answer is finished (tools.rs)
     system.push_str(super::tools::CHAT_TEXT);
     // whether the model may stop and ask the GM questions (the project's setting, the rounds left, "Ask me first"), and whether it may offer inline variants
     // a turn that will write several complete answers does not ask on the way (D4)
-    system.push_str(&super::ask::prompt_text(if req.variants > 1 { "never" } else { &req.ask_mode }, if req.variants > 1 { 0 } else { req.asks_left }, req.ask_first && req.variants <= 1, req.inline_variants));
+    // (WB-01) unless the GM's own message asks for questions, or ticked "Ask me first": then each take may end with one small ask block
+    let requested = req.variants > 1;
+    let asks_ok = asks_allowed(req);
+    system.push_str(&super::ask::prompt_text(if asks_ok { &req.ask_mode } else { "never" }, if asks_ok { req.asks_left } else { 0 }, req.ask_first && asks_ok, req.inline_variants && !requested, requested, super::ask::wants_questions(&req.question) && asks_ok));
     // extract passes stay low-temperature unless the user set a temperature themselves
     let mut low_sampling = req.sampling.clone();
     low_sampling.entry("temperature").or_insert(json!(0.2));
@@ -665,25 +673,62 @@ async fn turn_body(cfg: &Config, db: &Db, wid: i64, pid: i64, req: &Req, p: &mut
     let answer_sampling = if req.variants > 1 { variant_sampling(&req.sampling, req.variant_base, 1) } else { req.sampling.clone() };
     let body = body_for(&history, &system, req.level != "off", &req.level, req.preserve, &answer_sampling);
     let mut error = stream_answer(cfg, db, body, p).await?;
+    // (WB-01) the model may have offered options inside one answer (`::: variant` sections): they are split off FIRST, so a question card
+    // never carries raw markup, and the questions are lifted out of wherever the model put them (outside the takes, inside a take, or as plain text)
+    let mut sections: Vec<(String, String)> = Vec::new();
+    if error.is_empty() && req.variants <= 1 && req.inline_variants {
+        let (rest, list) = super::ask::split_variants(&p.text);
+        if !list.is_empty() {
+            p.text = rest;
+            sections = list;
+        }
+    }
+    if !sections.is_empty() {
+        let mut found: Vec<super::ask::Ask> = Vec::new();
+        if let Some((pre, ask)) = super::ask::split_answer(&p.text) {
+            p.text = pre;
+            found.push(ask);
+        }
+        let mut takes: Vec<(i64, String)> = Vec::new();
+        let mut list: Vec<Value> = Vec::new();
+        for (i, (label, body)) in sections.iter().enumerate() {
+            let (clean_body, got) = lift_ask(body, true);
+            if let Some(a) = got { found.push(a); }
+            let label = super::ask::clean_label(label, &clean_body);
+            takes.push((i as i64 + 1, label.clone()));
+            list.push(json!({"n": i + 1, "label": label, "content": clean_body, "sampling": "", "ms": 0, "state": "done", "source": "inline"}));
+        }
+        // plain-text questions after the takes (outside every section)
+        if found.is_empty() {
+            if let Some((rest, ask)) = super::ask::scan_prose_questions(&p.text) {
+                p.text = rest;
+                found.push(ask);
+            }
+        }
+        p.variants = list;
+        p.variant_at = p.variants.len();
+        p.dirty = true;
+        p.variants_dirty = true;
+        let off = req.ask_mode == "never" || req.asks_left <= 0;
+        let earlier: Vec<super::ask::Ask> = earlier_asks(&db.c(), p.cid).into_iter().map(|e| e.0).collect();
+        let (kept, _) = super::ask::dedupe(super::ask::merge(found, super::ask::MAX_QUESTIONS - 1), &earlier);
+        if !off && !kept.questions.is_empty() {
+            let ask = super::ask::with_take(kept, &takes);
+            let preface = p.text.clone();
+            park_ask(db, wid, pid, req, p, &preface, &ask)?;
+            return Ok(());
+        }
+    }
     // the model may have stopped to ask the GM questions instead of answering
     let mut asked_again: Option<String> = None;
-    if error.is_empty() {
+    if error.is_empty() && req.variants <= 1 && sections.is_empty() {
         if let Some((preface, ask)) = super::ask::split_answer(&p.text) {
             let earlier = earlier_asks(&db.c(), p.cid);
             let (kept_ask, _) = super::ask::dedupe(ask.clone(), &earlier.iter().map(|e| e.0.clone()).collect::<Vec<_>>());
             let off = req.ask_mode == "never" || req.asks_left <= 0;
             if !off && !kept_ask.questions.is_empty() {
                 // park the turn: the questions are saved, the turn ends `waiting`, and the GM's answer starts the continuation
-                let round = asks_used(&req.messages) + 1;
-                let ask_id = {
-                    let c = db.c();
-                    c.execute("INSERT INTO ai_asks (world_id, origin, project_id, chat_id, turn_id, round, status, preface, questions_json, created_at) VALUES (?1,'turn',?2,?3,?4,?5,'waiting',?6,?7,?8)",
-                        params![wid, pid, p.cid, p.tid, round, preface, kept_ask.to_value().to_string(), now_secs()]).map_err(|_| "Could not save the questions".to_string())?;
-                    c.last_insert_rowid()
-                };
-                p.text = preface;
-                p.ask = Some(super::ask::message_ask(ask_id, "waiting", &kept_ask));
-                p.dirty = true;
+                park_ask(db, wid, pid, req, p, &preface, &kept_ask)?;
                 return Ok(());
             }
             // asking is off, used up, or the questions were asked before: one follow-up request in this turn tells the model to decide itself
@@ -716,18 +761,11 @@ async fn turn_body(cfg: &Config, db: &Db, wid: i64, pid: i64, req: &Req, p: &mut
     // D4: several complete answers to one question, written one after another (a 16 GB GPU has no room for
     // parallel slots). Nothing is applied in variant mode: no file block, no script — the GM chooses first.
     if error.is_empty() && req.variants > 1 {
-        return variants_sequential(cfg, db, req, p, &system, &history).await;
+        return variants_sequential(cfg, db, wid, pid, req, p, &system, &history).await;
     }
-    // the model may also have offered options inside one answer: the same tabs, for the price of one request
-    if error.is_empty() && req.inline_variants && p.variants.is_empty() {
-        let (rest, list) = super::ask::split_variants(&p.text);
-        if !list.is_empty() {
-            p.text = rest;
-            p.variants = list.iter().enumerate().map(|(i, (label, body))| json!({"n": i + 1, "label": label, "content": body, "sampling": "", "ms": 0, "state": "done", "source": "inline"})).collect();
-            p.variant_at = p.variants.len();
-            p.dirty = true;
-            p.variants_dirty = true;
-        }
+    // inline takes without questions: their tabs were made above
+    if !sections.is_empty() {
+        p.dirty = true;
     }
     // `nd-file` blocks become files in Reports, `nd-script` blocks are run and their output is added below them; the saved answer carries the result.
     // When scripts ran, the model gets their output in a follow-up request of the same turn (at most FOLLOWUPS times) and its continued answer is appended.
@@ -782,6 +820,58 @@ async fn turn_body(cfg: &Config, db: &Db, wid: i64, pid: i64, req: &Req, p: &mut
     if error.is_empty() { Ok(()) } else { Err(error) }
 }
 
+// ── asking inside a turn (WB-01) ──────────────────────────────────────────────
+
+/// How much of an undecided take the history carries when the GM writes on instead of choosing
+const HISTORY_TAKE_CHARS: usize = 1500;
+/// How much of one take is sent in full when the takes came with questions
+const FULL_TAKE_CHARS: usize = 6000;
+
+/// May this turn ask? Requested variants (the composer's 2-4) ask only when the GM's message wants questions or "Ask me first" is on.
+fn asks_allowed(req: &Req) -> bool {
+    if req.ask_mode == "never" || req.asks_left <= 0 {
+        return false;
+    }
+    req.variants <= 1 || super::ask::wants_questions(&req.question) || req.ask_first
+}
+
+/// The text without its ask block (a closed `nd-ask` fence, else questions written as plain text when `prose`), and the questions
+fn lift_ask(text: &str, prose: bool) -> (String, Option<super::ask::Ask>) {
+    if let Some((pre, ask)) = super::ask::split_answer(text) {
+        return (pre, Some(ask));
+    }
+    if prose {
+        if let Some((rest, ask)) = super::ask::scan_prose_questions(text) {
+            return (rest, Some(ask));
+        }
+    }
+    (text.to_string(), None)
+}
+
+/// Save the questions of this turn and make the turn end `waiting`: the row, the message's ask and the preface.
+fn park_ask(db: &Db, wid: i64, pid: i64, req: &Req, p: &mut Progress, preface: &str, ask: &super::ask::Ask) -> Result<(), String> {
+    let round = asks_used(&req.messages) + 1;
+    let ask_id = {
+        let c = db.c();
+        c.execute("INSERT INTO ai_asks (world_id, origin, project_id, chat_id, turn_id, round, status, preface, questions_json, created_at) VALUES (?1,'turn',?2,?3,?4,?5,'waiting',?6,?7,?8)",
+            params![wid, pid, p.cid, p.tid, round, preface, ask.to_value().to_string(), now_secs()]).map_err(|_| "Could not save the questions".to_string())?;
+        c.last_insert_rowid()
+    };
+    p.text = preface.to_string();
+    p.ask = Some(super::ask::message_ask(ask_id, "waiting", ask));
+    p.dirty = true;
+    Ok(())
+}
+
+/// Every take in full (capped), for the history of a message whose takes came with questions
+fn variants_full(vs: &[Value]) -> String {
+    vs.iter().enumerate().map(|(i, v)| {
+        let label = v.get("label").and_then(Value::as_str).unwrap_or("");
+        let head = if label.is_empty() { format!("Take {}", super::ask::take_letter(i as i64 + 1)) } else { format!("Take {} — {}", super::ask::take_letter(i as i64 + 1), label) };
+        format!("{head}:\n{}", v.get("content").and_then(Value::as_str).unwrap_or("").chars().take(FULL_TAKE_CHARS).collect::<String>())
+    }).collect::<Vec<_>>().join("\n\n")
+}
+
 // ── variants (plan D4) ─────────────────────────────────────────────────────────
 
 /// Slot k is sampled a little looser than the one before it, and a fixed seed walks forward. The request
@@ -798,8 +888,11 @@ fn variant_sampling(s: &Map<String, Value>, base: f64, k: usize) -> Map<String, 
 
 /// What the model sees of an earlier answer that offered variants and was never decided: each label with
 /// the opening of its text, so it does not write the same three takes again.
-fn variants_note(vs: &[Value]) -> String {
-    vs.iter().map(|v| format!("{}: {}", v.get("label").and_then(Value::as_str).unwrap_or("Variant"), v.get("content").and_then(Value::as_str).unwrap_or("").chars().take(600).collect::<String>())).collect::<Vec<_>>().join("\n\n")
+fn variants_note(vs: &[Value], chars: usize) -> String {
+    vs.iter().enumerate().map(|(i, v)| {
+        let label = v.get("label").and_then(Value::as_str).unwrap_or("");
+        format!("{}: {}", if label.is_empty() { format!("Take {}", super::ask::take_letter(i as i64 + 1)) } else { label.to_string() }, v.get("content").and_then(Value::as_str).unwrap_or("").chars().take(chars).collect::<String>())
+    }).collect::<Vec<_>>().join("\n\n")
 }
 
 /// What the extra requests are told, and why they must name their own approach.
@@ -817,20 +910,27 @@ fn take_label(text: String, n: usize) -> (String, String) {
         if let Some(rest) = first.trim().strip_prefix("Label:") {
             let label: String = rest.trim().chars().take(60).collect();
             if !label.is_empty() {
-                return (label, lines.collect::<Vec<_>>().join("\n").trim().to_string());
+                let body = lines.collect::<Vec<_>>().join("\n").trim().to_string();
+                return (super::ask::clean_label(&label, &body), body);
             }
         }
     }
-    (format!("Variant {n}"), text.trim().to_string())
+    let body = text.trim().to_string();
+    (super::ask::clean_label(&format!("Variant {n}"), &body), body)
 }
 
 /// The n answers of one question, one request after another. The first has already been streamed into
 /// `p.text`; a failed slot is kept as an error tab and the loop goes on, because the GM may want the rest.
-async fn variants_sequential(cfg: &Config, db: &Db, req: &Req, p: &mut Progress, system: &str, history: &[Value]) -> Result<(), String> {
+async fn variants_sequential(cfg: &Config, db: &Db, wid: i64, pid: i64, req: &Req, p: &mut Progress, system: &str, history: &[Value]) -> Result<(), String> {
     let sync = |p: &mut Progress, force: bool| -> Result<(), String> { if p.flush(&db.c(), force) { Ok(()) } else { Err("gone".into()) } };
     let n = req.variants.clamp(2, 4);
     let first_ms = p.started.elapsed().as_millis() as i64;
+    let asks_ok = asks_allowed(req);
+    let mut found: Vec<super::ask::Ask> = Vec::new();
     let (label, body) = take_label(std::mem::take(&mut p.text), 1);
+    // (WB-01) a take may end with an ask block: it is lifted out of the take (kept when the GM wants questions, dropped otherwise, never shown as JSON)
+    let (body, got) = lift_ask(&body, asks_ok);
+    if let (true, Some(a)) = (asks_ok, got) { found.push(a); }
     let mut earlier: Vec<(String, String)> = vec![(label.clone(), body.chars().take(200).collect())];
     p.variants.push(json!({"n": 1, "label": label, "content": body, "sampling": super::settings::line(&variant_sampling(&req.sampling, req.variant_base, 1)), "ms": first_ms, "state": "done", "source": "sequential"}));
     p.variant_at = 2;
@@ -851,6 +951,8 @@ async fn variants_sequential(cfg: &Config, db: &Db, req: &Req, p: &mut Progress,
         let raw = std::mem::take(&mut p.text);
         let (label, content, state) = if error.is_empty() && !raw.trim().is_empty() {
             let (l, c) = take_label(raw, k);
+            let (c, got) = lift_ask(&c, asks_ok);
+            if let (true, Some(a)) = (asks_ok, got) { found.push(a); }
             let st = if c.trim().is_empty() { "error" } else { "done" };
             (l, c, st)
         } else if error.is_empty() {
@@ -875,6 +977,17 @@ async fn variants_sequential(cfg: &Config, db: &Db, req: &Req, p: &mut Progress,
     // until the GM chooses, the bubble shows the first take, so the answer reads without the tabs too
     p.text = p.variants.iter().find(|v| v["state"] == json!("done")).and_then(|v| v.get("content")).and_then(Value::as_str).unwrap_or_default().to_string();
     p.dirty = true;
+    // one card for all the takes: the take question first, then the lifted questions without repeats
+    if !found.is_empty() {
+        let earlier: Vec<super::ask::Ask> = earlier_asks(&db.c(), p.cid).into_iter().map(|e| e.0).collect();
+        let (kept, _) = super::ask::dedupe(super::ask::merge(found, super::ask::MAX_QUESTIONS - 1), &earlier);
+        if !kept.questions.is_empty() {
+            let takes: Vec<(i64, String)> = p.variants.iter().filter(|v| v["state"] == json!("done")).map(|v| (v["n"].as_i64().unwrap_or(0), v["label"].as_str().unwrap_or("").to_string())).collect();
+            let ask = super::ask::with_take(kept, &takes);
+            let preface = p.text.clone();
+            park_ask(db, wid, pid, req, p, &preface, &ask)?;
+        }
+    }
     Ok(())
 }
 
@@ -1247,11 +1360,16 @@ pub(super) fn answer(cfg: &Config, db: &Connection, wid: i64, pid: i64, tid: i64
     let (Some(ask_val), "waiting") = (row.ask.clone(), row.status.as_str()) else { return detail(StatusCode::CONFLICT, "These questions were already answered, or are no longer waiting") };
     let Some(ask) = super::ask::Ask::from_value(&ask_val) else { return detail(StatusCode::CONFLICT, "These questions can no longer be answered") };
     let ask_id = ask_val.get("id").and_then(Value::as_i64).unwrap_or(0);
+    let mut chosen_take = 0i64;
     let (text, answers_value) = if skip {
-        (super::ask::skip_text().to_string(), json!({"skipped": true}))
+        (super::ask::skip_text_for(&ask), json!({"skipped": true}))
     } else {
         match super::ask::validate_answers(&ask, &Value::Object(input.clone())) {
-            Ok(a) => (super::ask::answer_text(&ask, &a), serde_json::to_value(&a).unwrap_or(Value::Null)),
+            Ok(a) => {
+                // exactly one take ticked: it becomes the answer of the turn, as "Use this" does
+                if let [n] = super::ask::take_numbers(&ask, &a)[..] { chosen_take = n; }
+                (super::ask::answer_text(&ask, &a), serde_json::to_value(&a).unwrap_or(Value::Null))
+            }
             Err(e) => return detail(StatusCode::UNPROCESSABLE_ENTITY, &e),
         }
     };
@@ -1263,7 +1381,14 @@ pub(super) fn answer(cfg: &Config, db: &Connection, wid: i64, pid: i64, tid: i64
     }
     let _ = db.execute("UPDATE ai_chat_turns SET status='answered', updated_at=?1 WHERE id=?2 AND status='waiting'", params![now_secs(), tid]);
     mark_message(db, row.chat_id, tid, "answered", status, Some(&answers_value));
-    let base: Req = db.query_row("SELECT req_json FROM ai_chat_turns WHERE id=?1", params![tid], |r| r.get::<_, String>(0)).ok().and_then(|j| serde_json::from_str(&j).ok()).unwrap_or_default();
+    let mut base: Req = db.query_row("SELECT req_json FROM ai_chat_turns WHERE id=?1", params![tid], |r| r.get::<_, String>(0)).ok().and_then(|j| serde_json::from_str(&j).ok()).unwrap_or_default();
+    // the continuation is one answer built on the chosen take(s), not a new set of takes
+    base.variants = 1;
+    if chosen_take > 0 {
+        let mut one = Map::new();
+        one.insert("n".into(), json!(chosen_take));
+        let _ = choose(cfg, db, wid, pid, tid, &one);
+    }
     let mut extra = Map::new();
     extra.insert("answers".into(), answers_value);
     extra.insert("ask_id".into(), json!(ask_id));

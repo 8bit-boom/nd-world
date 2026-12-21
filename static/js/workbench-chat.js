@@ -34,21 +34,24 @@
   function bubble(m, i) {
     const wrap = document.createElement("div");
     wrap.className = "wb-msg wb-msg-" + m.role;
+    wrap.dataset.msg = String(i);
     const body = document.createElement("div");
     body.className = "wb-msg-body";
     if (m.role === "assistant") {
       // when the answer came as variants, the tabs hold the text: showing the content too would repeat one of them
       const asVariants = root.wbVariants && Array.isArray(m.variants) && m.variants.length;
-      const dup = asVariants && m.variants.some((v) => (v.content || "") === (m.content || ""));
-      body.innerHTML = m.content && !dup ? md(m.content, m.citations) : (m.state === "running" && !asVariants ? '<span class="wb-dots"><span></span><span></span><span></span></span>' : "");
+      const text = m._live ? m._live.intro : m.content;
+      const dup = asVariants && m.variants.some((v) => (v.content || "") === (text || ""));
+      body.innerHTML = text && !dup ? md(text, m.citations) : (m.state === "running" && !asVariants ? '<span class="wb-dots"><span></span><span></span><span></span></span>' : "");
       // a failed turn: the same "open Studio" hint a failed answer always had
       const h = (m.state === "error" || m.state === "interrupted") && m.error && window.ndStudioHint && window.ndStudioHint.hint(m.error);
       if (h) { const a = document.createElement("a"); a.href = h.href; a.textContent = " — " + h.label; body.appendChild(a); }
     } else body.textContent = m.content;
     wrap.appendChild(body);
-    // the questions the AI stopped on (workbench-ask.js): an answer card, or what was answered
-    if (m.role === "assistant" && m.ask && root.wbAsk) wrap.appendChild(askCard(m));
+    // the takes first, and the questions the AI stopped on under them (workbench-ask.js): an answer card, or what was answered
     if (m.role === "assistant" && root.wbVariants && Array.isArray(m.variants) && m.variants.length) wrap.appendChild(variantsBlock(m, i));
+    if (m.role === "assistant" && m.ask && root.wbAsk) wrap.appendChild(askCard(m));
+    if (m.role === "assistant" && m._prose && root.wbAsk) wrap.appendChild(proseCard(m));
     if (m.role === "user" && m.attachments && m.attachments.length && typeof ndAiRenderAttachmentChips === "function") wrap.appendChild(ndAiRenderAttachmentChips(m.attachments));
     if (m.role === "assistant") {
       if (m.ms) {
@@ -107,10 +110,11 @@
   function askCard(m) {
     const wrapEl = document.createElement("div");
     wrapEl.className = "wb-ask-wrap";
-    wrapEl.innerHTML = root.wbAsk.cardHtml(m.ask, { disabled: !askWaiting(m), answers: m.answers, status: m.state });
+    wrapEl.innerHTML = root.wbAsk.cardHtml(m.ask, { disabled: !askWaiting(m), answers: askWaiting(m) ? draftAnswers(m) : (m.ask && m.ask.answers) || m.answers, status: m.state });
     const form = wrapEl.querySelector("form.wb-ask");
     if (form && askWaiting(m)) {
       form.addEventListener("submit", (e) => { e.preventDefault(); answerAsk(m, form, false); });
+      form.addEventListener("change", (e) => { if (e.target && e.target.closest && e.target.closest('fieldset[data-q="take"]')) m._takeTouched = true; });
       const skip = form.querySelector(".wb-ask-skip");
       if (skip) skip.onclick = () => answerAsk(m, null, true);
       form.addEventListener("keydown", (e) => {
@@ -125,6 +129,41 @@
         if (el) { e.preventDefault(); el.checked = true; el.focus(); }
       });
     }
+    return wrapEl;
+  }
+  // what a waiting card shows before the GM touched it: what they already ticked (kept across tab changes), and the open tab in the Take question
+  function draftAnswers(m) {
+    const kept = (m._draft && m._draft.items) || [];
+    const items = kept.filter((x) => x.id !== "take" || m._takeTouched);
+    const take = ((m.ask && m.ask.questions) || []).find((q) => q.id === "take");
+    if (take && !m._takeTouched && Array.isArray(m.variants) && m.variants.length) {
+      const at = Math.min(Math.max(0, m.tab | 0), m.variants.length - 1);
+      const opt = (take.options || []).find((o) => o.label.charAt(0) === wbVariants.letter(at));
+      if (opt) items.push({ id: "take", choices: [opt.label], other: "" });
+    }
+    return { items };
+  }
+  function saveDraft(m, i) {
+    const form = document.querySelector('.wb-msg[data-msg="' + i + '"] form.wb-ask:not(.wb-ask-done)');
+    if (form && m.ask) m._draft = { items: askValues(form, m.ask) };
+  }
+  // a local card for questions the model wrote as plain text inside a chosen take: its answers go as an ordinary message
+  function proseCard(m) {
+    const wrapEl = document.createElement("div");
+    wrapEl.className = "wb-ask-wrap";
+    wrapEl.innerHTML = root.wbAsk.cardHtml(m._prose.ask, { disabled: false });
+    const form = wrapEl.querySelector("form.wb-ask");
+    const ask_ = m._prose.ask;
+    form.addEventListener("submit", (e) => {
+      e.preventDefault();
+      const payload = root.wbAsk.collect(askValues(form, ask_), (form.querySelector('input[name="note"]') || {}).value);
+      if (!root.wbAsk.validate(ask_, payload).ok) { say("Answer every question — or skip them."); return; }
+      const from = m._prose.from;
+      m._prose = null; render();
+      if (!busy) ask(root.wbAsk.proseAnswerText(ask_, payload, from));
+    });
+    const skip = form.querySelector(".wb-ask-skip");
+    if (skip) skip.onclick = () => { m._prose = null; render(); };
     return wrapEl;
   }
   function askWaiting(m) { return m.state === "waiting" && ((m.ask && m.ask.status) || "waiting") === "waiting"; }
@@ -180,7 +219,7 @@
     el.className = "wb-variants";
     const vs = m.variants || [];
     const writing = m.state === "running" && m.variant_at > vs.length;
-    const active = Math.min(Math.max(0, m.tab | 0), vs.length - (writing ? 1 : 0));
+    const active = Math.max(0, Math.min(Math.max(0, m.tab | 0), vs.length - (writing ? 1 : 0)));
     const tabs = document.createElement("div");
     tabs.className = "wb-vtabs";
     tabs.setAttribute("role", "tablist");
@@ -196,16 +235,16 @@
         const n = wbVariants.keyNav(e.key, active, vs.length + (writing ? 1 : 0));
         if (n === active) return;
         e.preventDefault();
-        m.tab = n; render();
+        saveDraft(m, i); m.tab = n; render();
         const t = document.getElementById("wb-vtab-" + i + "-" + (n === vs.length ? "w" : n));
         if (t) t.focus();
       };
       tabs.appendChild(b);
     };
-    vs.forEach((v, k) => mkTab(wbVariants.tabLabel(v, k, m.chosen), k === active && !writing, () => { m.tab = k; render(); }, k));
+    vs.forEach((v, k) => mkTab(wbVariants.tabLabel(v, k, m.chosen), k === active && !writing, () => { saveDraft(m, i); m.tab = k; render(); }, k));
     if (writing) mkTab("Writing variant " + Math.min(m.variant_at, (m.variantsTotal || vs.length + 1)) + "…", true, null, "w");
     el.appendChild(tabs);
-    const v = writing ? { label: "", content: m.content || "" } : (vs[active] || {});
+    const v = writing ? { label: "", content: m.writingText != null ? m.writingText : (m.content || "") } : (vs[active] || {});
     const panel = document.createElement("div");
     panel.className = "wb-vpanel";
     panel.setAttribute("role", "tabpanel");
@@ -235,8 +274,14 @@
     const bar = document.createElement("div");
     bar.className = "wb-msg-actions wb-vactions";
     const mk = (label, title, fn, cls) => { const b = document.createElement("button"); b.type = "button"; b.textContent = label; b.title = title; b.onclick = fn; if (cls) b.className = cls; bar.appendChild(b); return b; };
-    if (m.chosen === v.n) mk("✓ Used", "This is the answer the chat continues from", null);
-    else mk("Use this", "Make this take the answer: the chat continues from it, and its scripts run", () => useVariant(m, v.n));
+    if (m.chosen === v.n) {
+      mk("✓ Used", "This is the answer the chat continues from", null);
+      // the take still has questions written as plain text: they can be answered with taps
+      const pr = !askWaiting(m) && root.wbAsk && root.wbAsk.fromProse ? root.wbAsk.fromProse(v.content || "") : null;
+      const from = "take " + wbVariants.letter(vs.indexOf(v)) + (wbVariants.generic(v.label) ? "" : " (“" + v.label + "”)");
+      if (pr) mk("Answer these", "Answer the questions in this take with taps", () => { m._prose = { ask: pr.ask, from }; render(); });
+      mk("Continue from this take…", "Write what should happen next, starting from this take", () => { const input = $("wb-chat-input"); if (input) { input.value = "Continuing from " + from + ": "; input.focus(); input.setSelectionRange(input.value.length, input.value.length); } });
+    } else mk("Use this", "Make this take the answer: the chat continues from it, and its scripts run", () => useVariant(m, v.n));
     mk("Regenerate this one", "Write this tab again with a different take (the others stay)", () => regenVariant(m, v.n, v.label));
     const combine = mk("Combine…", "Send the ticked takes back as one new question: keep the best of each", () => { if (!busy) ask(wbVariants.combineText(vs, picks), { variants: 1 }); }, "wb-vcombine");
     combine.style.display = picks.length > 1 ? "" : "none";
@@ -397,6 +442,20 @@
     if (!h) return;
     // a half-written nd-ask block is never shown as JSON: the text before it, then a waiting line
     const st = root.wbAsk ? wbAsk.streamState(msg.content) : { before: msg.content, open: false };
+    // takes the model writes inline (`::: variant`) become tabs as they close: no raw markup on the screen
+    const live = !msg._srv && root.wbVariants ? wbVariants.splitInline(st.before) : null;
+    if (live && live.variants.length) {
+      const closed = live.variants.filter((v) => v.closed), open = live.variants.find((v) => !v.closed);
+      msg.variants = closed.map((v, k) => ({ n: k + 1, label: v.label, content: v.body, state: "done", source: "inline" }));
+      msg.variant_at = closed.length + (open ? 1 : 0);
+      msg.writingText = open ? open.body : null;
+      msg._live = { intro: [live.intro, live.outro].filter(Boolean).join("\n\n") };
+      const key = closed.length + ":" + (open ? 1 : 0);
+      if (msg._vkey !== key) { msg._vkey = key; render(); return; }
+      const panel = log.lastChild && log.lastChild.querySelector(".wb-vpanel");
+      if (panel && open) panel.innerHTML = md(open.body, msg.citations);
+      return;
+    }
     h.innerHTML = st.before ? md(st.before, msg.citations) : (st.open ? '<div class="wb-ask-pending" role="status">The AI is preparing questions…</div>' : '<span class="wb-dots"><span></span><span></span><span></span></span>');
     log.scrollTop = log.scrollHeight;
   }
@@ -432,7 +491,7 @@
         if (mine !== msg) return;
         msg.content = st.text;
         if (Array.isArray(d.citations)) msg.citations = d.citations;
-        if (Array.isArray(d.variants)) msg.variants = d.variants;
+        if (Array.isArray(d.variants)) { msg.variants = d.variants; msg._srv = d.variants.length > 0; }
         if (d.variant_at != null) msg.variant_at = d.variant_at;
         if (typeof d.notes === "string") msg.notes = d.notes;
         if (d.note != null) say(d.note);

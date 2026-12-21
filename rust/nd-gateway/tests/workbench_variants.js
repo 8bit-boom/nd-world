@@ -62,7 +62,13 @@ test('in the history a chosen variant stands alone and unchosen ones are short',
 test('tabLabel names a take, ticks the chosen one and warns a failed one', () => {
   assert.equal(V.tabLabel({ n: 1, label: 'Steady' }, 0), 'A · Steady');
   assert.equal(V.tabLabel({ n: 2, label: 'Sneaky' }, 1, 2), 'B · Sneaky ✓');
-  assert.equal(V.tabLabel({ n: 3, state: 'error' }, 2), 'C · Variant 3 ⚠');
+  assert.equal(V.tabLabel({ n: 3, state: 'error' }, 2), 'C ⚠');
+  // a label that only repeats the letter or a number is not shown twice ("A · A")
+  assert.equal(V.tabLabel({ n: 1, label: 'A' }, 0), 'A');
+  assert.equal(V.tabLabel({ n: 2, label: 'B' }, 1, 2), 'B ✓');
+  assert.equal(V.tabLabel({ n: 1, label: 'Вариант 1' }, 0), 'A');
+  assert.equal(V.tabLabel({ n: 1, label: 'Variant A' }, 0), 'A');
+  assert.equal(V.tabLabel({ n: 1, label: 'Harbor feud' }, 0), 'A · Harbor feud');
 });
 
 test('metaText joins seconds, sampling and where the take came from', () => {
@@ -70,4 +76,15 @@ test('metaText joins seconds, sampling and where the take came from', () => {
   assert.equal(V.metaText({ ms: 25400 }), '25 s');
   assert.equal(V.metaText({ source: 'inline' }), 'offered by the AI');
   assert.equal(V.metaText({}), '');
+});
+
+test('splitInline fills the tabs as sections close while the answer streams', () => {
+  const t = 'Three takes:\n\n::: variant A\nOne.\n:::\n\n::: variant B\nTwo is being wri';
+  const r = V.splitInline(t);
+  assert.equal(r.intro, 'Three takes:');
+  assert.deepEqual(r.variants.map((x) => x.closed), [true, false]);
+  assert.equal(r.variants[1].body, 'Two is being wri');
+  assert.equal(V.splitInline('plain text').variants.length, 0);
+  assert.equal(V.generic('Вариант 2'), true);
+  assert.equal(V.generic('Harbor feud'), false);
 });

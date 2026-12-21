@@ -116,28 +116,242 @@ pub(crate) const ASK_FIRST_TEXT: &str = "\n\nThe GM wants you to ask your clarif
 /// Added when the model may offer inline variants.
 pub(crate) const VARIANTS_TEXT: &str = "\n\nOPTIONS AS VARIANTS: only when the GM asks for options, alternatives or several takes, you may write 2 to 4 variants in one answer, each as a section that starts with a line `::: variant <short label>` and ends with a line `:::`. Make them clearly different from one another. Do not use variants otherwise.";
 
+/// Added when both options and questions are possible: one set of takes, then ONE ask block outside every take (WB-01).
+pub(crate) const VARIANTS_WITH_QUESTIONS_TEXT: &str = "\n\nOPTIONS AND QUESTIONS TOGETHER: if the GM wants options AND you need answers, write the 2 to 4 takes first, then ONE nd-ask block AFTER the last take and outside every take, then nothing. Never write questions inside a take, and never as a numbered list of questions in the text: they go only in the nd-ask block (at most 3 questions). Each take must stand on its own.";
+/// The same for several complete answers written one after another (the composer's Variants 2-4): each may end with a small block.
+pub(crate) const REQUESTED_VARIANTS_WITH_QUESTIONS_TEXT: &str = "\n\nThe GM asked for several takes and also wants questions: write your take as usual and, only if you truly need an answer, end it with ONE nd-ask block of at most 2 questions (after the text of the take). Never write questions as plain text inside the take.";
+
 /// The follow-up request when the model asked but asking is off or used up.
 pub(crate) const FOLLOWUP_NO_ASKS: &str = "Questions are switched off for this answer. Decide yourself: state your assumptions in one line each, and answer now.";
 pub(crate) const FOLLOWUP_ENOUGH_ASKS: &str = "You have asked enough questions already. Decide yourself, state your assumptions in one line each, and answer now.";
 
-/// What the system prompt gets for the ask settings of this message.
-pub(crate) fn prompt_text(mode: &str, asks_left: i64, ask_first: bool, inline_variants: bool) -> String {
+/// What the system prompt gets for the ask settings of this message. `requested_variants`: the turn writes several complete answers;
+/// `wants_questions`: the GM's message asks for questions.
+pub(crate) fn prompt_text(mode: &str, asks_left: i64, ask_first: bool, inline_variants: bool, requested_variants: bool, wants_questions: bool) -> String {
     let mut out = String::new();
-    if mode == "never" || asks_left <= 0 {
+    let asking = !(mode == "never" || asks_left <= 0);
+    if !asking {
         out.push_str(NO_ASK_TEXT);
     } else {
         out.push_str(ASK_TEXT);
         if mode == "creation" {
             out.push_str(ASK_CREATION_TEXT);
         }
-        if ask_first {
+        if ask_first || (wants_questions && requested_variants) {
             out.push_str(ASK_FIRST_TEXT);
         }
     }
     if inline_variants {
         out.push_str(VARIANTS_TEXT);
     }
+    if asking && inline_variants {
+        out.push_str(VARIANTS_WITH_QUESTIONS_TEXT);
+    }
+    if asking && requested_variants {
+        out.push_str(REQUESTED_VARIANTS_WITH_QUESTIONS_TEXT);
+    }
     out
+}
+
+/// True when the GM's message asks for questions ("give me variants with questions", "задай мне вопросы", "ask me ...").
+pub(crate) fn wants_questions(text: &str) -> bool {
+    let t = text.to_lowercase();
+    ["question", "ask me", "ask first", "clarify", "clarifying", "вопрос", "спроси", "уточни", "спрашив"].iter().any(|w| t.contains(w))
+}
+
+// ── labels of takes ────────────────────────────────────────────────────────────────────────────────────────────────
+
+/// A label that says nothing: a letter, a number, "Variant B", "Вариант 2", "Option 1".
+pub(crate) fn is_generic_label(label: &str) -> bool {
+    let l = label.trim().trim_end_matches([':', '.', ')', '-']).trim().to_lowercase();
+    if l.is_empty() {
+        return true;
+    }
+    if l.chars().count() == 1 || l.chars().all(|c| c.is_ascii_digit()) {
+        return l.chars().all(|c| c.is_alphanumeric());
+    }
+    for w in ["variant", "option", "take", "version", "вариант", "опция", "версия", "вариация"] {
+        if let Some(rest) = l.strip_prefix(w) {
+            let r = rest.trim();
+            if r.is_empty() || (r.chars().count() <= 2 && r.chars().all(|c| c.is_alphanumeric())) {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+/// The label a take shows: the model's own when it says something, else the take's first heading or first line (40 characters at most), else "".
+pub(crate) fn clean_label(label: &str, body: &str) -> String {
+    if !is_generic_label(label) {
+        return label.split_whitespace().collect::<Vec<_>>().join(" ").chars().take(60).collect();
+    }
+    let strip = |l: &str| l.trim().trim_start_matches(['#', '>', '-', '*', '•', ' ']).trim().trim_end_matches(['*', ':', ' ']).trim().to_string();
+    let lines: Vec<&str> = body.lines().map(str::trim).filter(|l| !l.is_empty() && !l.starts_with("```") && !l.starts_with(":::")).collect();
+    let pick = lines.iter().find(|l| l.starts_with('#')).or_else(|| lines.first()).map(|l| strip(l)).unwrap_or_default();
+    let chars: Vec<char> = pick.chars().collect();
+    if chars.len() <= 40 {
+        return pick;
+    }
+    let cut: String = chars[..40].iter().collect();
+    match cut.rfind(' ') {
+        Some(i) if i >= 15 => cut[..i].trim_end_matches([',', ';', ':', '-']).to_string(),
+        _ => cut,
+    }
+}
+
+/// The letter of take `n` (1 = A)
+pub(crate) fn take_letter(n: i64) -> char {
+    char::from_u32(64 + n.clamp(1, 26) as u32).unwrap_or('A')
+}
+
+/// The first question of an ask that comes with takes: which one to continue from (several = combine). The options are the takes.
+pub(crate) fn take_question(takes: &[(i64, String)]) -> Question {
+    let options = takes.iter().map(|(n, label)| {
+        let text = if label.trim().is_empty() || is_generic_label(label) { take_letter(*n).to_string() } else { format!("{} — {}", take_letter(*n), label.trim()) };
+        Opt { label: text.chars().take(LABEL_MAX).collect(), description: String::new() }
+    }).collect();
+    Question { id: "take".into(), header: "Take".into(), question: "Which take should I continue from? (tick two or more to combine them)".into(), multi: true, options }
+}
+
+/// The takes an answer chose (their numbers), when the ask has a `take` question
+pub(crate) fn take_numbers(ask: &Ask, answers: &Answers) -> Vec<i64> {
+    let Some(q) = ask.questions.iter().find(|q| q.id == "take") else { return vec![] };
+    let Some(item) = answers.items.iter().find(|a| a.id == "take") else { return vec![] };
+    let mut out: Vec<i64> = item.choices.iter().filter(|c| q.options.iter().any(|o| &o.label == *c)).filter_map(|c| {
+        c.chars().next().filter(char::is_ascii_uppercase).map(|l| l as i64 - 64)
+    }).collect();
+    out.sort();
+    out.dedup();
+    out
+}
+
+/// Several asks as one: a question that repeats an earlier one is dropped, a clashing id is renamed, at most `cap` questions.
+pub(crate) fn merge(asks: Vec<Ask>, cap: usize) -> Ask {
+    let mut out = Ask::default();
+    for a in asks {
+        if out.reason.is_empty() {
+            out.reason = a.reason.clone();
+        }
+        for mut q in a.questions {
+            if out.questions.len() >= cap || out.questions.iter().any(|e| same_question(e, &q)) {
+                continue;
+            }
+            let mut n = out.questions.len() + 1;
+            while out.questions.iter().any(|e| e.id == q.id) {
+                q.id = format!("q{n}");
+                n += 1;
+            }
+            out.questions.push(q);
+        }
+    }
+    out
+}
+
+/// The `take` question first, then the model's questions (at most `MAX_QUESTIONS` in all)
+pub(crate) fn with_take(ask: Ask, takes: &[(i64, String)]) -> Ask {
+    let mut questions = vec![take_question(takes)];
+    questions.extend(ask.questions.into_iter().filter(|q| q.id != "take"));
+    questions.truncate(MAX_QUESTIONS);
+    Ask { questions, reason: ask.reason }
+}
+
+// ── questions written as prose ─────────────────────────────────────────────────────────────────────────────────────
+
+fn strip_marks(line: &str) -> String {
+    line.trim().trim_start_matches(['>', ' ']).replace("**", "").replace('*', "").trim().to_string()
+}
+
+fn strip_number(line: &str) -> Option<String> {
+    let t = line.trim();
+    let digits = t.chars().take_while(|c| c.is_ascii_digit()).count();
+    if digits > 0 && digits <= 2 {
+        let rest = &t[digits..];
+        if let Some(r) = rest.strip_prefix(['.', ')']) {
+            return Some(r.trim().to_string());
+        }
+    }
+    for b in ["- ", "• ", "* ", "– ", "— "] {
+        if let Some(r) = t.strip_prefix(b) {
+            return Some(r.trim().to_string());
+        }
+    }
+    None
+}
+
+fn option_text(line: &str) -> Option<String> {
+    let t = line.trim();
+    let mut cs = t.chars();
+    let (a, b) = (cs.next()?, cs.next()?);
+    if a.is_alphabetic() && (b == ')' || b == '.') && t.chars().nth(2).is_some_and(char::is_whitespace) {
+        return Some(t.chars().skip(3).collect::<String>().trim().to_string());
+    }
+    for bullet in ["- ", "• ", "* ", "– ", "— "] {
+        if let Some(r) = t.strip_prefix(bullet) {
+            return Some(r.trim().to_string());
+        }
+    }
+    None
+}
+
+fn is_question_line(line: &str) -> bool {
+    let t = strip_marks(line);
+    let body = strip_number(&t).unwrap_or(t);
+    body.trim_end().ends_with('?') || body.trim_end().ends_with('？')
+}
+
+fn is_questions_header(line: &str) -> bool {
+    let t = strip_marks(line).to_lowercase();
+    t.ends_with(':') && ["question", "вопрос", "a few questions", "уточн", "clarif", "to decide", "что нужно уточнить"].iter().any(|w| t.starts_with(w))
+}
+
+/// Questions the model wrote as plain text at the end of a text (a run of lines that end in "?", optionally numbered, each with `a)` / `-` option lines
+/// under it): the text without them, and the questions. None when the end of the text holds no such run.
+pub(crate) fn scan_prose_questions(text: &str) -> Option<(String, Ask)> {
+    let lines: Vec<&str> = text.lines().collect();
+    let mut end = lines.len();
+    while end > 0 && lines[end - 1].trim().is_empty() {
+        end -= 1;
+    }
+    let mut i = end;
+    while i > 0 {
+        let l = lines[i - 1];
+        if l.trim().is_empty() || is_question_line(l) || option_text(l).is_some() {
+            i -= 1;
+        } else {
+            break;
+        }
+    }
+    // the run starts at its first question; bullets above it belong to the text
+    let first_q = (i..end).find(|&k| is_question_line(lines[k]))?;
+    let mut start = first_q;
+    // a "Questions:" line right above stays with them
+    let mut above = start;
+    while above > 0 && lines[above - 1].trim().is_empty() {
+        above -= 1;
+    }
+    if above > 0 && is_questions_header(lines[above - 1]) {
+        start = above - 1;
+    }
+    let mut qs: Vec<Value> = Vec::new();
+    for l in &lines[first_q..end] {
+        if l.trim().is_empty() {
+            continue;
+        }
+        if is_question_line(l) {
+            let t = strip_marks(l);
+            let q = strip_number(&t).unwrap_or(t);
+            qs.push(json!({"question": q, "options": []}));
+        } else if let (Some(o), Some(last)) = (option_text(l), qs.last_mut()) {
+            let opt = strip_marks(&o);
+            if let Some(a) = last.get_mut("options").and_then(Value::as_array_mut) {
+                a.push(json!(opt));
+            }
+        }
+    }
+    let ask = normalize(&json!({"questions": qs})).ok()?;
+    let rest = lines[..start].join("\n").trim().to_string();
+    Some((rest, ask))
 }
 
 // ── parsing ────────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -457,18 +671,53 @@ fn answer_line(item: &AnswerItem) -> String {
     parts.join("; ")
 }
 
-/// The message the model sees as the GM's reply (D1).
+/// "Continue from take B (“Harbor feud”)" / "Combine takes A and C": what a `take` answer says
+fn take_sentence(ask: &Ask, answers: &Answers) -> String {
+    let nums = take_numbers(ask, answers);
+    let Some(q) = ask.questions.iter().find(|q| q.id == "take") else { return String::new() };
+    let name = |n: i64| -> String {
+        let l = q.options.iter().find(|o| o.label.starts_with(take_letter(n))).map(|o| o.label.clone()).unwrap_or_default();
+        match l.split_once(" — ") { Some((_, t)) => format!("take {} (“{}”)", take_letter(n), t), None => format!("take {}", take_letter(n)) }
+    };
+    match nums.len() {
+        0 => "Continue from the take you think best.".into(),
+        1 => format!("Continue from {}.", name(nums[0])),
+        _ => {
+            let letters: Vec<String> = nums.iter().map(|n| take_letter(*n).to_string()).collect();
+            let (last, head) = letters.split_last().map(|(l, h)| (l.clone(), h.join(", "))).unwrap_or_default();
+            format!("Combine takes {head} and {last}, keeping the best of each.")
+        }
+    }
+}
+
+/// The message the model sees as the GM's reply (D1). A `take` question (variants with questions) is answered first, as a sentence.
 pub(crate) fn answer_text(ask: &Ask, answers: &Answers) -> String {
-    let mut out = String::from("My answers to your questions:");
-    for (i, q) in ask.questions.iter().enumerate() {
-        let line = answers.items.iter().find(|a| a.id == q.id).map(answer_line).unwrap_or_default();
-        out.push_str(&format!("\n{}. {} → {}", i + 1, q.question, line));
+    let has_take = ask.questions.iter().any(|q| q.id == "take");
+    let mut out = String::new();
+    if has_take {
+        out.push_str(&take_sentence(ask, answers));
+        if let Some(o) = answers.items.iter().find(|a| a.id == "take").map(|a| a.other.clone()).filter(|o| !o.is_empty()) {
+            out.push_str(&format!(" Also: \"{o}\"."));
+        }
+        out.push('\n');
+    }
+    let rest: Vec<&Question> = ask.questions.iter().filter(|q| q.id != "take").collect();
+    if !rest.is_empty() || !has_take {
+        out.push_str("My answers to your questions:");
+        for (i, q) in rest.iter().enumerate() {
+            let line = answers.items.iter().find(|a| a.id == q.id).map(answer_line).unwrap_or_default();
+            out.push_str(&format!("\n{}. {} → {}", i + 1, q.question, line));
+        }
     }
     if !answers.note.is_empty() {
         out.push_str(&format!("\nNote: {}", answers.note));
     }
     out.push_str("\nContinue the task now with these answers. Do not ask these questions again.");
     out
+}
+
+pub(crate) fn skip_text_for(ask: &Ask) -> String {
+    if ask.questions.iter().any(|q| q.id == "take") { format!("{} Continue from the take you think best.", skip_text()) } else { skip_text().to_string() }
 }
 
 pub(crate) fn skip_text() -> &'static str {
@@ -712,13 +961,13 @@ mod tests {
 
     #[test]
     fn prompt_text_follows_the_mode() {
-        assert!(prompt_text("when_needed", 2, false, false).contains("```nd-ask"));
-        assert!(prompt_text("never", 2, false, false).contains("Do not ask the GM questions"));
-        assert!(prompt_text("when_needed", 0, false, false).contains("Do not ask the GM questions"));
-        assert!(prompt_text("creation", 2, false, false).contains("asks before creating"));
-        assert!(prompt_text("when_needed", 2, true, false).contains("ask your clarifying questions first"));
-        assert!(prompt_text("never", 2, true, true).contains("::: variant") && !prompt_text("never", 2, true, false).contains("::: variant"));
-        assert!(!prompt_text("never", 2, true, false).contains("clarifying questions first"), "ask first does nothing when asking is off");
+        assert!(prompt_text("when_needed", 2, false, false, false, false).contains("```nd-ask"));
+        assert!(prompt_text("never", 2, false, false, false, false).contains("Do not ask the GM questions"));
+        assert!(prompt_text("when_needed", 0, false, false, false, false).contains("Do not ask the GM questions"));
+        assert!(prompt_text("creation", 2, false, false, false, false).contains("asks before creating"));
+        assert!(prompt_text("when_needed", 2, true, false, false, false).contains("ask your clarifying questions first"));
+        assert!(prompt_text("never", 2, true, true, false, false).contains("::: variant") && !prompt_text("never", 2, true, false, false, false).contains("::: variant"));
+        assert!(!prompt_text("never", 2, true, false, false, false).contains("clarifying questions first"), "ask first does nothing when asking is off");
     }
 
     #[test]
@@ -749,5 +998,72 @@ mod tests {
         let (_r4, vs4) = split_variants("::: variant A\nlook:\n```\ndice\n```\n:::\n::: variant B\nb\n:::");
         assert_eq!(vs4.len(), 2, "{vs4:?}");
         assert!(vs4[0].1.contains("```"), "{:?}", vs4[0].1);
+    }
+
+    #[test]
+    fn prose_questions_are_found_at_the_end() {
+        let (rest, ask) = scan_prose_questions("The guild is old.\n\nQuestions:\n1. Who leads the guild?\n   a) A merchant\n   b) A priest\n2. How dark should it be?\n").unwrap();
+        assert_eq!(rest, "The guild is old.");
+        assert_eq!(ask.questions.len(), 2);
+        assert_eq!(ask.questions[0].options.iter().map(|o| o.label.as_str()).collect::<Vec<_>>(), vec!["A merchant", "A priest"]);
+        assert!(ask.questions[1].options.is_empty());
+        let (rest, ask) = scan_prose_questions("Описание гильдии.\n\nВопросы:\n1. Кто возглавляет гильдию?\n   а) Купец\n   б) Жрец").unwrap();
+        assert_eq!(rest, "Описание гильдии.");
+        assert_eq!((ask.questions.len(), ask.questions[0].options.len()), (1, 2), "{ask:?}");
+        // no question mark, no questions: a bullet list is only a list
+        assert!(scan_prose_questions("Things:\n- one\n- two\n").is_none());
+        assert!(scan_prose_questions("Plain text.").is_none());
+        // bullets above the questions stay in the text
+        let (rest, ask) = scan_prose_questions("Ideas:\n- one\n- two\n\nWhich one?").unwrap();
+        assert_eq!((rest.as_str(), ask.questions.len()), ("Ideas:\n- one\n- two", 1));
+    }
+
+    #[test]
+    fn generic_labels_are_replaced() {
+        for l in ["A", "b", "1", "Variant A", "variant 2", "Вариант 1", "Option B", "Take 3", ""] {
+            assert!(is_generic_label(l), "{l}");
+        }
+        for l in ["Harbor feud", "A cautious plan", "Вариант торговца"] {
+            assert!(!is_generic_label(l), "{l}");
+        }
+        assert_eq!(clean_label("A", "# Smugglers\nA band."), "Smugglers");
+        assert_eq!(clean_label("Вариант 2", "Старая гильдия порта."), "Старая гильдия порта.");
+        assert_eq!(clean_label("Harbor feud", "x"), "Harbor feud");
+        assert_eq!(clean_label("B", ""), "");
+        assert!(clean_label("B", &"word ".repeat(30)).chars().count() <= 40);
+    }
+
+    #[test]
+    fn wants_questions_reads_both_languages() {
+        for t in ["give me variants with questions", "Ask me first", "задай мне вопросы", "спроси меня", "уточни детали"] {
+            assert!(wants_questions(t), "{t}");
+        }
+        assert!(!wants_questions("Who rules the north gate?"));
+    }
+
+    #[test]
+    fn a_take_answer_says_which_take() {
+        let takes = vec![(1, "Old money".to_string()), (2, "Harbor feud".to_string()), (3, "".to_string())];
+        let ask = with_take(normalize(&json!({"questions": [{"id": "tone", "question": "How grim?", "options": ["Grim", "Light"]}]})).unwrap(), &takes);
+        assert_eq!(ask.questions[0].id, "take");
+        assert_eq!(ask.questions[0].options[1].label, "B — Harbor feud");
+        assert_eq!(ask.questions[0].options[2].label, "C");
+        let ans = validate_answers(&ask, &json!({"answers": [{"id": "take", "choices": ["B — Harbor feud"]}, {"id": "tone", "choices": ["Grim"]}]})).unwrap();
+        let t = answer_text(&ask, &ans);
+        assert!(t.starts_with("Continue from take B (“Harbor feud”)."), "{t}");
+        assert!(t.contains("1. How grim? → Grim"), "{t}");
+        let both = validate_answers(&ask, &json!({"answers": [{"id": "take", "choices": ["A — Old money", "C"]}, {"id": "tone", "choices": ["Light"]}]})).unwrap();
+        assert!(answer_text(&ask, &both).starts_with("Combine takes A and C"), "{}", answer_text(&ask, &both));
+        assert_eq!(take_numbers(&ask, &both), vec![1, 3]);
+        assert!(skip_text_for(&ask).contains("the take you think best"));
+    }
+
+    #[test]
+    fn merged_questions_drop_repeats_and_clashing_ids() {
+        let a = normalize(&json!({"questions": [{"id": "tone", "question": "How grim should it be?", "options": ["a", "b"]}]})).unwrap();
+        let b = normalize(&json!({"questions": [{"id": "tone", "question": "How grim should it be?", "options": ["a", "b"]}, {"id": "tone", "question": "Who leads it?", "options": ["x", "y"]}]})).unwrap();
+        let m = merge(vec![a, b], 3);
+        assert_eq!(m.questions.len(), 2);
+        assert_ne!(m.questions[0].id, m.questions[1].id);
     }
 }
