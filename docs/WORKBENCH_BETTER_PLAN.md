@@ -356,7 +356,7 @@ sections KINDS, FIELDS, FOLDERS, TAGS, NAMES OF THIS KIND, EXAMPLE, RULES HEADIN
 **Files:** `world_workbench/create_ctx.rs` (new), `WB` (`mod`).
 **Tests:** unit `the_brief_fits_its_budget` (200 entities), `kind_hint_reads_russian`, `campaign_summary_is_not_an_example`, `a_custom_kind_is_listed`.
 **Acceptance:** deterministic brief ≤ budget for any world size.
-**Depends on:** none. `Status: TODO`
+**Depends on:** none. `Status: DONE`
 
 ### WB-12 The `nd-draft` chat block and the ✨ Create toggle (L)
 **Change:** `TOOLS` `DRAFT_TEXT`; `apply_directives` handles closed ```` ```nd-draft ```` fences (lenient via `ai_stats::answer::parse_lenient_with`; object,
