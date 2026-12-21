@@ -1033,3 +1033,22 @@ async fn skipping_the_questions_skips_the_confirmation() {
     let done = r.finished(a["turn_id"].as_i64().unwrap()).await;
     assert_eq!(done["status"], "done", "{done}");
 }
+
+// ── WB-37: question templates per kind ────────────────────────────────────────────────────────────────────────────────────
+
+#[tokio::test]
+async fn a_creation_turn_gets_the_question_hints_of_its_kind() {
+    let r = rig("ask_hints", vec!["Fine."], 0).await;
+    let (_, v) = r.ask(json!({"create": true, "create_kind": "character", "ask_first": true, "text": "a sniper for the gate"})).await;
+    r.finished(v["turn_id"].as_i64().unwrap()).await;
+    let sys = last_system(&r);
+    assert!(sys.contains("QUESTIONS WORTH ASKING") || sys.to_lowercase().contains("role"), "{sys}");
+    // a Russian request gets Russian hints; questions off means no hints at all
+    let (_, v) = r.ask(json!({"create": true, "create_kind": "character", "ask_first": true, "text": "снайпер для ворот"})).await;
+    r.finished(v["turn_id"].as_i64().unwrap()).await;
+    assert!(last_system(&r).contains("роль"), "{}", last_system(&r));
+    set(&r, json!({"ask_mode": "never"})).await;
+    let (_, v) = r.ask(json!({"create": true, "create_kind": "character", "text": "a sniper"})).await;
+    r.finished(v["turn_id"].as_i64().unwrap()).await;
+    assert!(!last_system(&r).contains("role,"), "no hints when the AI may not ask");
+}
