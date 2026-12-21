@@ -14,6 +14,11 @@
     if (/^\/(?!\/)[^\s<>"]*$/.test(u)) return u;
     return null;
   }
+  function draftChip(cid, name, kind, flag) {
+    const badge = flag === "dup" ? ' <span class="wb-draft-badge" title="The world or another draft already has an entity with this name">possible duplicate</span>' : flag === "upd" ? ' <span class="wb-draft-badge wb-draft-upd">changes an existing entity</span>' : "";
+    const btn = (act, label) => '<button type="button" class="wb-draft-btn" data-act="' + act + '">' + label + "</button>";
+    return '<span class="wb-draft-chip" data-cid="' + esc(cid) + '"><span class="wb-draft-name">✨ ' + esc(name || "Draft") + "</span>" + (kind ? ' <span class="wb-draft-kind">' + esc(kind) + "</span>" : "") + badge + " " + btn("review", "Review") + btn("apply", flag === "upd" ? "Apply change" : "Create") + btn("discard", "Discard") + '<span class="wb-draft-result" role="status" aria-live="polite"></span></span>';
+  }
   function inline(t, cites, depth) {
     depth = depth || 0;
     const stash = [];
@@ -24,6 +29,8 @@
     s = s.replace(/`([^`\n]+)`/g, (m, c) => hold("<code>" + esc(c) + "</code>"));
     // a statistics draft the server started for a ```nd-stats block: one chip that opens it on the entity page
     s = s.replace(/\[\[stats:(\d+)\|([^|\]\n]*)\|(\d+)\]\]/g, (m, rid, name, eid) => hold('<a class="wb-stats-chip" href="/entity/' + esc(eid) + '#ai-stats=' + esc(rid) + '" target="_blank" rel="noopener">🎲 Statistics drafted for ' + esc(name || ("entity " + eid)) + " — open</a>"));
+    // (WB-13) a draft the chat staged from an `nd-draft` block: one chip with Review / Apply / Discard (the page wires the buttons; the result shows on the chip)
+    s = s.replace(/\[\[draft:(\d+)\|([^|\]\n]*)\|([^|\]\n]*)\|([^|\]\n]*)\]\]/g, (m, cid, name, kind, flag) => hold(draftChip(cid, name, kind, flag)));
     s = s.replace(/!\[([^\]\n]*)\]\([^)\n]*\)/g, (m, alt) => hold(esc(alt)));
     s = s.replace(/\[([^\]\n]+)\]\(\s*((?:[^()\s]|\([^()\s]*\))+)(?:\s+"[^"\n]*")?\s*\)/g, (m, label, url) => {
       const u = safeUrl(url);

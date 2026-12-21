@@ -282,3 +282,12 @@ div.wb-dr-warn{font-size:.76rem;color:var(--text-dim);border:0;margin:.15rem 0}
 .wb-ask-error{color:#e0706d;font-size:.82rem;margin:.4rem 0 0;overflow-wrap:anywhere}
 .wb-ask-optional{color:var(--text-dim);font-size:.74rem;margin:.3rem 0 0}
 .wb-ask-actions button[disabled]{opacity:.5;cursor:default}
+.wb-draft-chip{display:inline-flex;flex-wrap:wrap;align-items:center;gap:.3rem;padding:.2rem .45rem;margin:.1rem 0;border:1px solid var(--border);border-radius:6px;background:var(--surface-2,transparent);font-size:.85rem}
+.wb-draft-name{font-weight:600}
+.wb-draft-kind{color:var(--text-dim);font-size:.75rem}
+.wb-draft-badge{border:1px solid var(--warn,#c80);color:var(--warn,#c80);border-radius:999px;padding:0 .4rem;font-size:.7rem}
+.wb-draft-btn{background:none;border:1px solid var(--border);color:inherit;border-radius:4px;padding:.15rem .5rem;font:inherit;font-size:.78rem;cursor:pointer;min-height:2rem}
+.wb-draft-btn:hover:not(:disabled){border-color:var(--neon-text,var(--neon))}
+.wb-draft-btn:disabled{opacity:.55;cursor:default}
+.wb-draft-result{flex-basis:100%;font-size:.78rem;color:var(--text-dim)}
+@media (max-width:480px){.wb-draft-btn{min-height:2.6rem;padding:.3rem .7rem}}

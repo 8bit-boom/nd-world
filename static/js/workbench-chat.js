@@ -105,6 +105,32 @@
     block.appendChild(panel);
     fill();
   }
+  // (WB-13) the chip of a draft the chat staged: Review opens Drafts & Changes, Create/Apply writes it (GM-only until turned on), Discard drops it; the result stays on the chip
+  async function draftClick(e) {
+    const btn = e.target.closest && e.target.closest(".wb-draft-btn");
+    if (!btn) return;
+    const chip = btn.closest(".wb-draft-chip");
+    if (!chip) return;
+    const cid = chip.dataset.cid, out = chip.querySelector(".wb-draft-result");
+    const say2 = (t) => { if (out) out.textContent = " " + t; };
+    if (btn.dataset.act === "review") {
+      if (typeof showProjectWorkbenchPanel === "function") showProjectWorkbenchPanel("changes");
+      if (typeof loadProjectChanges === "function") loadProjectChanges(pid);
+      return;
+    }
+    const buttons = Array.from(chip.querySelectorAll(".wb-draft-btn"));
+    buttons.forEach((b) => { b.disabled = true; });
+    let r = null;
+    try { r = await json("POST", API(pid, "/changes/" + encodeURIComponent(cid) + "/" + (btn.dataset.act === "apply" ? "apply" : "discard")), {}); } catch (_) { r = null; }
+    if (r && r.ok) {
+      say2(btn.dataset.act === "apply" ? "Created, hidden from players. Turn it on in the entity if you want them to see it." : "Discarded.");
+      buttons.forEach((b) => { b.hidden = b.dataset.act !== "review"; b.disabled = false; });
+      if (typeof loadProjectChanges === "function") loadProjectChanges(pid);
+    } else {
+      say2((r && r.data && r.data.detail) || "That did not work. Open Review to see why.");
+      buttons.forEach((b) => { b.disabled = false; });
+    }
+  }
   function pasteClick(e) {
     const btn = e.target.closest && e.target.closest(".wb-paste-btn[data-paste]");
     if (!btn) return;
@@ -181,7 +207,22 @@
         const lv = (typeof _wbLevels !== "undefined" ? _wbLevels : []), at = lv.indexOf(wbThink());
         if (at >= 0 && at < lv.length - 1) mk("↻ Think deeper (" + lv[at + 1] + ")", "Ask again at the next Think level up", () => { if (!busy) { wbThinkSet(lv[at + 1], true); regenerate(); } });
       }
-      mk("Draft from this", "Give this to the agent as its goal, to stage drafts (entities, quests, facts ...) for you to review", () => {
+      mk("Make drafts from this", "Read this answer and stage a draft for each new thing it describes (character, place, faction ...). GM-only drafts for you to review; nothing is published", async (ev) => {
+        const btn = ev && ev.currentTarget;
+        if (busy || (btn && btn.disabled)) return;
+        const old = btn ? btn.textContent : ""; if (btn) { btn.disabled = true; btn.textContent = "Reading…"; }
+        let r = null;
+        try { r = await json("POST", API(pid, "/drafts/from-text"), { text: String(m.content || "").slice(0, 20000) }); } catch (_) { r = null; }
+        if (btn) { btn.disabled = false; btn.textContent = old; }
+        const chips = (r && r.ok && r.data && r.data.staged || []).map((d) => "[[draft:" + d.id + "|" + String(d.name || "").replace(/[|\]\n]/g, " ") + "|" + String(d.kind || "") + "|" + (d.flag || "") + "]]");
+        const skipped = (r && r.data && r.data.skipped || []).map((d) => "[not staged: " + String(d.name || "").replace(/[\]\n]/g, " ") + " — " + String(d.reason || "").replace(/[\]\n]/g, " ") + "]");
+        const out = r && r.ok ? (chips.length ? chips.join("\n\n") : "Nothing in this answer looked like a new entity.") + (skipped.length ? "\n\n" + skipped.join("\n") : "")
+          : (r && r.data && r.data.detail) || "Could not make drafts. Is the AI set up?";
+        const box = wrap.querySelector(".wb-from-text") || (() => { const d = document.createElement("div"); d.className = "wb-from-text"; wrap.insertBefore(d, bar); return d; })();
+        box.innerHTML = md(out, []);
+        if (chips.length && typeof loadProjectChanges === "function") loadProjectChanges(pid);
+      });
+      mk("Give to the agent…", "Give this to the agent as its goal: it researches the world first and stages drafts (entities, quests, facts ...) for you to review", () => {
         const g = $("project-agent-goal");
         if (g) g.value = "Using only what the world already says, stage drafts for what is described here (check the world first so nothing is duplicated):\n\n" + m.content.slice(0, 1500);
         if (typeof showProjectWorkbenchPanel === "function") showProjectWorkbenchPanel("agent");
@@ -733,7 +774,7 @@
     const pasteBtn = $("wb-paste-ready");
     if (pasteBtn) pasteBtn.onclick = () => { pasteReady = !pasteReady; pasteBtn.setAttribute("aria-pressed", pasteReady ? "true" : "false"); };
     const logBox = $("wb-chat-log");
-    if (logBox && !logBox.dataset.paste) { logBox.dataset.paste = "1"; logBox.addEventListener("click", pasteClick); }
+    if (logBox && !logBox.dataset.paste) { logBox.dataset.paste = "1"; logBox.addEventListener("click", pasteClick); logBox.addEventListener("click", draftClick); }
     const askFirstBtn = $("wb-ask-first");
     if (askFirstBtn) askFirstBtn.onclick = () => { askFirst = !askFirst; askFirstBtn.setAttribute("aria-pressed", askFirst ? "true" : "false"); };
     input.addEventListener("keydown", (e) => {

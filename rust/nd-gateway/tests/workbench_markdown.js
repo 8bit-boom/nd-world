@@ -157,3 +157,22 @@ test('an nd-text fence is a paste block with Copy and Put into; notes have no bu
   assert.match(h, /wb-paste-live/);
   delete global.wbPaste;
 });
+
+test('a staged-draft chip has Review, Create and Discard; the flag shows a badge; hostile text stays text', () => {
+  const html = M.render('Made it.\n\n[[draft:12|Brokk Anvilhand|character|dup]]', [], {});
+  assert.match(html, /class="wb-draft-chip" data-cid="12"/);
+  assert.match(html, /Brokk Anvilhand/);
+  assert.match(html, /possible duplicate/);
+  for (const act of ['review', 'apply', 'discard']) assert.ok(html.includes('data-act="' + act + '"'), act);
+  const upd = M.render('[[draft:3|Iron Guild|organization|upd]]', [], {});
+  assert.match(upd, /changes an existing entity/);
+  assert.match(upd, /Apply change/);
+  const plain = M.render('[[draft:4|Ana|character|]]', [], {});
+  assert.ok(!plain.includes('wb-draft-badge'), plain);
+  const bad = M.render('[[draft:7|<img src=x onerror=alert(1)>|<b>x</b>|]]', [], {});
+  assert.ok(!bad.includes('<img') && !bad.includes('<b>'), bad);
+  // not a draft chip: the id must be digits
+  assert.ok(!M.render('[[draft:abc|X|character|]]', [], {}).includes('wb-draft-chip'));
+  // a draft that was not staged is plain text with its reason
+  assert.match(M.render('[draft not staged: an entity needs a name]', [], {}), /an entity needs a name/);
+});

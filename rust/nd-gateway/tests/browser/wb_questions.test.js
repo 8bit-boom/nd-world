@@ -92,7 +92,7 @@ for (const look of W.LOOKS) {
     // the continuing answer is ONE new bubble: no empty placeholder is left beside it (this was a bug: the saved running turn and the live one both drew a bubble)
     const bubbles = await page.locator('#wb-chat-log .wb-msg-assistant').evaluateAll((els) => els.map((e) => e.innerText.trim()));
     assert.equal(bubbles.length, 2, 'the question bubble and the answer bubble: ' + JSON.stringify(bubbles));
-    assert.ok(bubbles.every((t) => t.replace(/Copy|Save to Reports|Draft from this|↻ Regenerate|↻ Think deeper \(low\)|0\.0 s/g, '').trim().length > 0), 'no empty bubble: ' + JSON.stringify(bubbles));
+    assert.ok(bubbles.every((t) => t.replace(/Copy|Save to Reports|Make drafts from this|Give to the agent…|↻ Regenerate|↻ Think deeper \(low\)|0\.0 s/g, '').trim().length > 0), 'no empty bubble: ' + JSON.stringify(bubbles));
     const sent = JSON.stringify(studio.requests.slice(before));
     assert.ok(sent.includes('My answers to your questions') && sent.includes('Which tier should this enemy be built for?') && sent.includes('Tier 2') && sent.includes('and it poisons') && sent.includes('keep it short'), sent.slice(0, 600));
     await clean(page, look.name + ' answered');

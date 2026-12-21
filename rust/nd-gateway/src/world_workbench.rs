@@ -20,6 +20,7 @@ use crate::writes;
 mod agent;
 mod paste;
 pub(crate) mod create_ctx;
+pub(crate) mod gen;
 pub(crate) mod drafts;
 pub(crate) mod ask;
 pub(crate) mod docs;
@@ -36,6 +37,7 @@ pub(crate) mod think;
 mod web;
 
 enum Route {
+    DraftsFromText(i64),
     ThinkLevels(i64),
     Duplicate(i64),
     List(i64),
@@ -146,6 +148,7 @@ fn parse_route(method: &Method, path: &str) -> Option<Route> {
         ("POST", [pid, "changes", cid, "apply"]) => Some(Route::ApplyChange(num(pid)?, num(cid)?)),
         ("GET", [pid, "changes", cid, "diff"]) => Some(Route::ChangeDiff(num(pid)?, num(cid)?)),
         ("POST", [pid, "changes", "apply-many"]) => Some(Route::ApplyMany(num(pid)?)),
+        ("POST", [pid, "drafts", "from-text"]) => Some(Route::DraftsFromText(num(pid)?)),
         ("POST", [pid, "changes", cid, "edit"]) => Some(Route::EditChange(num(pid)?, num(cid)?)),
         ("POST", [pid, "changes", cid, "retarget"]) => Some(Route::RetargetChange(num(pid)?, num(cid)?)),
         ("POST", [pid, "changes", cid, "undo"]) => Some(Route::UndoChange(num(pid)?, num(cid)?)),
@@ -3008,6 +3011,13 @@ fn blocking(
                 params![target.to_string(), clean(&title, 256), nd_render::py_dumps_compact(&Value::Object(payload)), nd_render::py_dumps_compact(&now_row), Value::Object(checks).to_string(), now_secs(), cid, pid, wid],
             );
             reply(StatusCode::OK, &list_changes(&db, wid, pid))
+        }
+        Route::DraftsFromText(pid) => {
+            if !project_exists(&db, wid, pid) {
+                return detail(StatusCode::NOT_FOUND, "No such project in this world");
+            }
+            let (status, body) = gen::from_text(cfg, &db, wid, pid, &input);
+            reply(StatusCode::from_u16(status).unwrap_or(StatusCode::OK), &body)
         }
         Route::ApplyMany(pid) => {
             if !project_exists(&db, wid, pid) {
