@@ -267,6 +267,28 @@ fn chat_messages(db: &Connection, wid: i64, pid: i64, cid: i64) -> Option<Vec<Va
     Some(serde_json::from_str::<Value>(&raw).ok().and_then(|v| v.as_array().cloned()).unwrap_or_default())
 }
 
+/// (WB-29) A message that still shows a question card as `waiting` while its turn is not waiting any more (a restart, another tab, an older build) would be a
+/// card that can never be answered. The saved chat is made to say what the turn row says; a turn row that is gone counts as cancelled. Returns whether
+/// anything changed (the chat is saved then).
+pub(super) fn reconcile_waiting(db: &Connection, cid: i64, msgs: &mut [Value]) -> bool {
+    let mut changed = false;
+    for m in msgs.iter_mut() {
+        if m.get("state").and_then(Value::as_str) != Some("waiting") { continue; }
+        let Some(tid) = m.get("turn").and_then(Value::as_i64) else { continue };
+        let now: Option<String> = db.query_row("SELECT status FROM ai_chat_turns WHERE id=?1", params![tid], |r| r.get(0)).optional().ok().flatten();
+        let status = now.unwrap_or_else(|| "cancelled".to_string());
+        if status == "waiting" { continue; }
+        m["state"] = json!(status);
+        if let Some(ask) = m.get_mut("ask").and_then(Value::as_object_mut) {
+            let ask_status = if ask.get("answers").is_some() { "answered" } else { status.as_str() };
+            ask.insert("status".into(), json!(ask_status));
+        }
+        changed = true;
+    }
+    if changed { store_chat(db, cid, msgs); }
+    changed
+}
+
 fn store_chat(db: &Connection, cid: i64, msgs: &[Value]) -> bool {
     let text = nd_render::py_dumps_compact(&Value::Array(msgs.to_vec()));
     db.execute("UPDATE ai_project_chats SET messages_json=?1, updated_at=?2 WHERE id=?3", params![text, now_secs(), cid]).map(|n| n > 0).unwrap_or(false)

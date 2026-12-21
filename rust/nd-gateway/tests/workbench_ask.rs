@@ -144,7 +144,8 @@ async fn a_saved_chat_keeps_ask_variants_and_answers() {
     let cid = v["id"].as_i64().unwrap();
     let msgs = r.chat(cid).await;
     assert_eq!(msgs.len(), 4, "a waiting assistant message with no text is kept: {msgs:?}");
-    assert_eq!(msgs[1]["state"], "waiting");
+    // (WB-29) turn 5 has no row on the server, so its card could never be answered: the chat shows it as cancelled instead of waiting
+    assert_eq!(msgs[1]["state"], "cancelled");
     assert_eq!(msgs[1]["ask"]["questions"][0]["options"][1]["label"], "Tier 2");
     assert_eq!(msgs[1]["ask_id"], 3);
     assert_eq!(msgs[2]["answers"]["items"][0]["choices"][0], "Tier 2");
@@ -371,7 +372,7 @@ async fn a_bad_answer_is_refused() {
     for bad in [
         json!({"answers": [{"id": "tier", "choices": ["Tier 9"]}, {"id": "role", "choices": ["Sniper"]}]}),
         json!({"answers": [{"id": "tier", "choices": ["Tier 1", "Tier 2"]}, {"id": "role", "choices": ["Sniper"]}]}),
-        json!({"answers": [{"id": "tier", "choices": ["Tier 1"]}]}),
+        json!({"answers": [{"id": "tier", "choices": []}, {"id": "role", "choices": []}]}),
         json!({"answers": "no"}),
     ] {
         let (st, _) = r.answer(tid, bad.clone()).await;

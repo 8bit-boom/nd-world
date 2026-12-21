@@ -652,10 +652,11 @@ pub(crate) fn validate_answers(ask: &Ask, input: &Value) -> Result<Answers, Stri
         if !q.multi && choices.len() > 1 {
             return Err(format!("\"{}\" takes one choice", q.header));
         }
-        if choices.is_empty() && other.is_empty() {
-            return Err(format!("Answer \"{}\" first", q.header));
-        }
+        // (WB-29) a question may stay open: the model decides it (a card the GM cannot finish must never trap them)
         items.push(AnswerItem { id: q.id.clone(), choices, other });
+    }
+    if note.is_empty() && items.iter().all(|i| i.choices.is_empty() && i.other.is_empty()) {
+        return Err("Answer at least one question, write a note, or skip the questions.".into());
     }
     Ok(Answers { items, note })
 }
@@ -667,6 +668,9 @@ fn answer_line(item: &AnswerItem) -> String {
     }
     if !item.other.is_empty() {
         parts.push(format!("Other: \"{}\"", item.other));
+    }
+    if parts.is_empty() {
+        return "(no answer: decide yourself)".into();
     }
     parts.join("; ")
 }
@@ -918,8 +922,11 @@ mod tests {
         let a = |v: Value| validate_answers(&ask, &v);
         assert!(a(json!({"answers": [{"id": "tier", "choices": ["Tier 9"]}, {"id": "role", "choices": ["Sniper"]}]})).is_err(), "unknown label");
         assert!(a(json!({"answers": [{"id": "tier", "choices": ["Tier 1", "Tier 2"]}, {"id": "role", "choices": ["Sniper"]}]})).is_err(), "two choices on a single question");
-        assert!(a(json!({"answers": [{"id": "tier", "choices": ["Tier 1"]}]})).is_err(), "a question left unanswered");
-        assert!(a(json!({"answers": [{"id": "tier", "choices": []}, {"id": "role", "choices": ["Sniper"]}]})).is_err(), "nothing and no other");
+        // (WB-29) a question may stay open, so a card can never trap the GM; but at least one answer or a note is needed
+        let part = a(json!({"answers": [{"id": "tier", "choices": ["Tier 1"]}]})).unwrap();
+        assert_eq!(answer_text(&ask, &part).matches("(no answer: decide yourself)").count(), 1);
+        assert!(a(json!({"answers": [{"id": "tier", "choices": []}, {"id": "role", "choices": []}]})).is_err(), "nothing at all");
+        assert!(a(json!({"answers": [], "note": "just do it"})).is_ok(), "a note alone is an answer");
         assert!(a(json!({"answers": [{"id": "nope", "choices": ["x"]}]})).is_err(), "unknown question");
         assert!(a(json!({"answers": [{"id": "tier", "other": "x".repeat(1001)}, {"id": "role", "choices": ["Sniper"]}]})).is_err());
         let ok = a(json!({"answers": [{"id": "tier", "other": "Tier 2.5"}, {"id": "role", "choices": ["sniper", "Bruiser"]}], "note": "quick"})).unwrap();

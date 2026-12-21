@@ -3441,7 +3441,12 @@ fn blocking(
             let row = db.query_row("SELECT id, title, messages_json, updated_at FROM ai_project_chats WHERE id=?1 AND project_id=?2 AND world_id=?3", params![cid, pid, wid],
                 |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?, r.get::<_, i64>(3)?))).optional().ok().flatten();
             match row {
-                Some((id, title, msgs, at)) => reply(StatusCode::OK, &json!({"ok": true, "id": id, "title": title, "updated_at": at, "messages": serde_json::from_str::<Value>(&msgs).unwrap_or(json!([]))})),
+                Some((id, title, msgs, at)) => {
+                    let mut list = serde_json::from_str::<Value>(&msgs).ok().and_then(|v| v.as_array().cloned()).unwrap_or_default();
+                    // (WB-29) a card the server no longer waits for is not shown as waiting
+                    turn::reconcile_waiting(&db, id, &mut list);
+                    reply(StatusCode::OK, &json!({"ok": true, "id": id, "title": title, "updated_at": at, "messages": list}))
+                }
                 None => detail(StatusCode::NOT_FOUND, "No such chat"),
             }
         }

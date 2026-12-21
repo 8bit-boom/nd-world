@@ -80,7 +80,9 @@
       if (text) parts.push('<p class="wb-ask-summary">' + esc(text) + "</p>");
     } else {
       parts.push('<label class="wb-ask-note"><span>Note (optional)</span><input type="text" name="note" maxlength="2000" autocomplete="off"></label>');
-      parts.push('<div class="wb-ask-actions"><button type="submit" class="wb-ask-send">Send answers</button><button type="button" class="wb-ask-skip">Skip these, just continue</button></div>');
+      parts.push('<div class="wb-ask-actions"><button type="submit" class="wb-ask-send">Send answers</button><button type="button" class="wb-ask-skip">Skip these, just continue</button>' + (opts.dismiss ? '<button type="button" class="wb-ask-dismiss" title="Close the questions without answering and keep chatting">Dismiss</button>' : "") + '</div>');
+      parts.push('<p class="wb-ask-error" role="alert" hidden></p>');
+      parts.push('<p class="wb-ask-optional">Leave a question empty and the AI decides it.</p>');
     }
     parts.push("</form>");
     return parts.join("");
@@ -97,7 +99,7 @@
     return out;
   }
 
-  // Every question needs a choice or an Other text. missing = the ids that have neither.
+  // (WB-29) A question may stay open (the AI decides it), so a card can never trap the GM: one answer, or a note, is enough. missing = the ids left open.
   function validate(ask, payload) {
     const given = payload && Array.isArray(payload.answers) ? payload.answers : [];
     const missing = [];
@@ -105,8 +107,11 @@
       const a = given.find((x) => x.id === q.id);
       if (!a || (!(a.choices && a.choices.length) && !String(a.other || "").trim())) missing.push(q.id);
     });
-    return { ok: missing.length === 0, missing };
+    const total = (ask && ask.questions || []).length;
+    const note = payload && String(payload.note || "").trim();
+    return { ok: missing.length < total || !!note, missing };
   }
+  const NOTHING = "Pick or type at least one answer, write a note, skip the questions or dismiss them.";
 
   // Keys on a question: 1-4 picks that option, Ctrl/Cmd+Enter sends. ctx: { options (how many the focused question has) }
   function keyAction(e, ctx) {
@@ -168,7 +173,7 @@
     return out.join("\n");
   }
 
-  const api = { fromProse, proseAnswerText, esc, streamState, cardHtml, collect, validate, summary, keyAction };
+  const api = { fromProse, proseAnswerText, esc, streamState, cardHtml, collect, validate, summary, keyAction, NOTHING };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   root.wbAsk = api;
 })(typeof window !== "undefined" ? window : globalThis);

@@ -275,3 +275,9 @@ div.wb-dr-warn{font-size:.76rem;color:var(--text-dim);border:0;margin:.15rem 0}
 .wb-paste-newname .wb-input{margin:0}
 .wb-paste-status{font-size:.78rem;color:var(--text);margin-top:.3rem;overflow-wrap:anywhere}
 @media (max-width:760px){.wb-paste-btn,.wb-paste-opt{min-height:44px;padding:.3rem .8rem}}
+
+/* a card can always be left (WB-29): its problems are said inside it, and its buttons wrap instead of running off a phone */
+.wb-ask-actions{flex-wrap:wrap}
+.wb-ask-error{color:#e0706d;font-size:.82rem;margin:.4rem 0 0;overflow-wrap:anywhere}
+.wb-ask-optional{color:var(--text-dim);font-size:.74rem;margin:.3rem 0 0}
+.wb-ask-actions button[disabled]{opacity:.5;cursor:default}

@@ -69,9 +69,9 @@ for (const look of W.LOOKS) {
     assert.equal(lum(bg) < 128, lum(page_bg) < 128, look.name + ': the Other box (' + bg + ') follows the theme (' + page_bg + ')');
     await clean(page, look.name + ' card');
     await W.shot(page, 'questions-card-' + look.name);
-    // sending with a missing answer is refused in words, nothing is sent
+    // sending with no answer at all is refused in words, inside the card (WB-29: one answer is enough, a question may stay open); nothing is sent
     await page.click('.wb-ask-send');
-    assert.match(await page.locator('#wb-chat-note').innerText(), /Answer every question/);
+    assert.match(await page.locator('.wb-ask-error').innerText(), /at least one answer/);
     const before = studio.requests.length;
     // pick: one tier, two roles, and an Other text
     await page.locator('.wb-ask input[type=radio][value="Tier 2"]').check();

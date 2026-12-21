@@ -135,3 +135,14 @@ GM asked for questions (`wants_questions`); otherwise they never stop to ask.
 
 Tab names: a generic label ("A", "Variant 2", "Option B") is replaced by the first line of the take (`clean_label` / `wbVariants.tabLabel`).
 
+
+### A question card never traps the chat (WB-29)
+
+The owner could not answer a card and the chat then seemed dead. Causes found and fixed: (1) every question was mandatory on both sides, and the refusal was one
+line under the composer, off screen on a phone: now **one answer, or a note, is enough** (a question left open is sent as "(no answer: decide yourself)"), and every
+problem is said **inside the card** (`.wb-ask-error`, scrolled into view); (2) a card whose turn the server no longer waits for (restart, another tab, an older
+build) stayed "waiting" in the saved chat for ever: `turn::reconcile_waiting` makes the chat say what the turn row says whenever it is loaded, and a 409/404 on
+Answer or Skip makes the page reload the chat instead of leaving the dead card; (3) a new message left the old card looking answerable until a reload: the page
+greys it out at once, as the server already did (`superseded`); (4) a network failure left the buttons disabled: they come back with the message. The card has
+**Send answers**, **Skip these, just continue** and **Dismiss** (stops the turn; the chat goes on with a normal message). A `waiting` turn survives a restart
+(only `running` ones are swept). Tests: `workbench_variants.rs` (WB-29 block), `workbench_ask.rs`, browser `wb_chat_unstuck.test.js` at 390 and 1280 px.

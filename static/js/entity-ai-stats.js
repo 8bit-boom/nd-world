@@ -239,7 +239,7 @@
           return { id: q.id, choices: Array.prototype.slice.call(form.querySelectorAll('fieldset[data-q="' + q.id + '"] input:checked')).map(function (i) { return i.value; }), other: (form.querySelector('input[name="o-' + q.id + '"]') || {}).value || "" };
         });
         var payload = root.wbAsk.collect(values, (form.querySelector('input[name="note"]') || {}).value);
-        if (!root.wbAsk.validate(a, payload).ok) { note("Answer every question, or skip them."); return; }
+        if (!root.wbAsk.validate(a, payload).ok) { note(root.wbAsk.NOTHING); return; }
         var r = await json("POST", "/api/ai-stats/runs/" + state.run + "/answer", payload);
         if (!r.ok) { note((r.data && r.data.detail) || "The server refused the answers."); return; }
         follow();

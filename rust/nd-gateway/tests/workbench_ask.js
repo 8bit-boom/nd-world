@@ -61,8 +61,11 @@ test('collect makes the request body and validate names what is missing', () => 
   assert.deepEqual(payload, { answers: [{ id: 'tier', choices: ['Tier 2'], other: '' }, { id: 'role', choices: [], other: 'and it poisons' }], note: 'quick' });
   assert.equal(A.collect([], '').note, undefined);
   const v = A.validate(ASK, payload);
-  assert.equal(v.ok, false);
+  assert.equal(v.ok, true, 'a question may stay open: the AI decides it');
   assert.deepEqual(v.missing, ['name']);
+  assert.equal(A.validate(ASK, A.collect([])).ok, false, 'nothing at all is not an answer');
+  assert.equal(A.validate(ASK, A.collect([], 'just do it')).ok, true, 'a note alone is');
+  assert.match(A.NOTHING, /skip the questions or dismiss them/);
   assert.deepEqual(A.validate(ASK, A.collect([{ id: 'tier', choices: ['Tier 1'] }, { id: 'role', choices: ['Bruiser'] }, { id: 'name', other: 'x' }])), { ok: true, missing: [] });
 });
 

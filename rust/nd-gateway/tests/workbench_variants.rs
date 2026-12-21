@@ -503,3 +503,108 @@ async fn every_variant_of_an_entity_text_is_clean_and_questions_still_come_first
     let done = r2.finished(v["turn_id"].as_i64().unwrap()).await;
     assert_eq!(done["status"], "waiting", "{done}");
 }
+
+// ── WB-29: the chat never stops working after a question card ─────────────────────────────────────────────────────
+
+const TWO_QUESTIONS: &str = "Two things first.\n```nd-ask\n{\"questions\": [{\"id\": \"tone\", \"header\": \"Tone\", \"question\": \"How grim should it be?\", \"options\": [\"Grim\", \"Light\"]}, {\"id\": \"size\", \"header\": \"Size\", \"question\": \"How big is the guild?\", \"options\": [\"Small\", \"Large\"]}]}\n```";
+
+/// a turn parked on a card: (turn id, chat id)
+async fn parked(r: &Rig, key: &str) -> (i64, i64) {
+    let (_, v) = r.ask(json!({"client_key": key})).await;
+    let tid = v["turn_id"].as_i64().unwrap();
+    let done = r.finished(tid).await;
+    assert_eq!(done["status"], "waiting", "{done}");
+    (tid, v["chat_id"].as_i64().unwrap())
+}
+
+#[tokio::test]
+async fn repro_a_partly_answered_card_can_still_be_sent() {
+    // the owner's "I could not answer": every question was mandatory, and the refusal showed only in a small line under the composer
+    let r = rig("wb29_partial", vec![TWO_QUESTIONS], 0).await;
+    let (tid, _) = parked(&r, "c1").await;
+    r.push("Going on.");
+    let (st, ans) = r.call("POST", &format!("/api/ai/projects/11/turns/{tid}/answer"), Some(json!({"answers": [{"id": "tone", "choices": ["Grim"]}], "client_key": "a1"}))).await;
+    assert_eq!(st, 200, "a half answered card is still an answer: {ans}");
+    r.finished(ans["turn_id"].as_i64().unwrap()).await;
+    let last = r.seen().last().unwrap()["messages"].to_string();
+    assert!(last.contains("Grim") && last.contains("How big is the guild?") && last.contains("decide yourself"), "the model is told what was left open: {last}");
+    // nothing answered and no note is still refused, in words
+    let r2 = rig("wb29_empty", vec![TWO_QUESTIONS], 0).await;
+    let (tid2, _) = parked(&r2, "c2").await;
+    let (st, ans) = r2.call("POST", &format!("/api/ai/projects/11/turns/{tid2}/answer"), Some(json!({"answers": [], "client_key": "a2"}))).await;
+    assert_eq!(st, 422, "{ans}");
+    assert!(ans["detail"].as_str().unwrap().contains("skip"), "{ans}");
+}
+
+#[tokio::test]
+async fn repro_a_card_the_server_no_longer_waits_for_does_not_stay_open_in_the_chat() {
+    let r = rig("wb29_stale", vec![TWO_QUESTIONS], 0).await;
+    let (tid, cid) = parked(&r, "c3").await;
+    // the turn row moved on (a restart, another tab, an old build) but the saved chat still shows the card as waiting
+    {
+        let db = rusqlite::Connection::open(&r.t.cfg.db_path).unwrap();
+        db.execute("UPDATE ai_chat_turns SET status='cancelled' WHERE id=?1", [tid]).unwrap();
+        db.execute("UPDATE ai_asks SET status='cancelled' WHERE turn_id=?1", [tid]).unwrap();
+    }
+    let msgs = r.chat(cid).await;
+    let m = msgs.iter().find(|m| m["turn"] == json!(tid)).unwrap();
+    assert_ne!(m["state"], "waiting", "the page would show a card that can never be answered: {m}");
+    assert_ne!(m["ask"]["status"], "waiting", "{m}");
+    // and answering it says what happened instead of wedging
+    let (st, ans) = r.call("POST", &format!("/api/ai/projects/11/turns/{tid}/skip"), Some(json!({"client_key": "s1"}))).await;
+    assert_eq!(st, 409, "{ans}");
+    assert!(ans["detail"].as_str().unwrap().len() > 10);
+}
+
+#[tokio::test]
+async fn a_new_message_while_a_card_is_open_supersedes_it_and_the_chat_goes_on() {
+    let r = rig("wb29_supersede", vec![TWO_QUESTIONS], 0).await;
+    let (tid, cid) = parked(&r, "c4").await;
+    r.push("The north gate is held by the guild.");
+    let (st, v) = r.ask(json!({"client_key": "c5", "chat_id": cid, "text": "Never mind, who holds the gate?"})).await;
+    assert_eq!(st, 200, "{v}");
+    let done = r.finished(v["turn_id"].as_i64().unwrap()).await;
+    assert_eq!(done["status"], "done", "{done}");
+    let msgs = r.chat(cid).await;
+    let old = msgs.iter().find(|m| m["turn"] == json!(tid)).unwrap();
+    assert_eq!(old["state"], "superseded", "{old}");
+    // the old card answered late: a clean 409, and the turn row says superseded
+    let (st, ans) = r.call("POST", &format!("/api/ai/projects/11/turns/{tid}/answer"), Some(json!({"answers": [{"id": "tone", "choices": ["Grim"]}], "client_key": "a9"}))).await;
+    assert_eq!(st, 409, "{ans}");
+    let (_, t) = r.call("GET", &format!("/api/ai/projects/11/turns/{tid}"), None).await;
+    assert_eq!(t["status"], "superseded");
+}
+
+#[tokio::test]
+async fn dismissing_a_card_frees_the_chat() {
+    let r = rig("wb29_dismiss", vec![TWO_QUESTIONS], 0).await;
+    let (tid, cid) = parked(&r, "c6").await;
+    let (st, v) = r.call("POST", &format!("/api/ai/projects/11/turns/{tid}/cancel"), Some(json!({}))).await;
+    assert_eq!(st, 200, "{v}");
+    assert_eq!(v["status"], "cancelled");
+    let msgs = r.chat(cid).await;
+    assert_eq!(msgs.iter().find(|m| m["turn"] == json!(tid)).unwrap()["state"], "cancelled");
+    r.push("Fine.");
+    let (st, v) = r.ask(json!({"client_key": "c7", "chat_id": cid, "text": "Carry on"})).await;
+    assert_eq!(st, 200, "{v}");
+    assert_eq!(r.finished(v["turn_id"].as_i64().unwrap()).await["status"], "done");
+}
+
+#[tokio::test]
+async fn a_waiting_card_survives_a_restart_and_can_be_skipped() {
+    let r = rig("wb29_restart", vec![TWO_QUESTIONS], 0).await;
+    let (tid, cid) = parked(&r, "c8").await;
+    nd_gateway::startup::sweep_interrupted(&r.t.cfg);
+    let (_, t) = r.call("GET", &format!("/api/ai/projects/11/turns/{tid}"), None).await;
+    assert_eq!(t["status"], "waiting", "{t}");
+    let msgs = r.chat(cid).await;
+    assert_eq!(msgs.iter().find(|m| m["turn"] == json!(tid)).unwrap()["state"], "waiting");
+    r.push("Decided myself.");
+    let (st, ans) = r.call("POST", &format!("/api/ai/projects/11/turns/{tid}/skip"), Some(json!({"client_key": "s2"}))).await;
+    assert_eq!(st, 200, "{ans}");
+    assert_eq!(r.finished(ans["turn_id"].as_i64().unwrap()).await["status"], "done");
+    // the same skip sent again (the connection dropped) is the same continuation, not a second one
+    let (st, again) = r.call("POST", &format!("/api/ai/projects/11/turns/{tid}/skip"), Some(json!({"client_key": "s2"}))).await;
+    assert_eq!(st, 200);
+    assert_eq!(again["turn_id"], ans["turn_id"]);
+}

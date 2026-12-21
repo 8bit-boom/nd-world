@@ -195,13 +195,15 @@
   function askCard(m) {
     const wrapEl = document.createElement("div");
     wrapEl.className = "wb-ask-wrap";
-    wrapEl.innerHTML = root.wbAsk.cardHtml(m.ask, { disabled: !askWaiting(m), answers: askWaiting(m) ? draftAnswers(m) : (m.ask && m.ask.answers) || m.answers, status: m.state });
+    wrapEl.innerHTML = root.wbAsk.cardHtml(m.ask, { disabled: !askWaiting(m), dismiss: true, answers: askWaiting(m) ? draftAnswers(m) : (m.ask && m.ask.answers) || m.answers, status: m.state });
     const form = wrapEl.querySelector("form.wb-ask");
     if (form && askWaiting(m)) {
       form.addEventListener("submit", (e) => { e.preventDefault(); answerAsk(m, form, false); });
       form.addEventListener("change", (e) => { if (e.target && e.target.closest && e.target.closest('fieldset[data-q="take"]')) m._takeTouched = true; });
       const skip = form.querySelector(".wb-ask-skip");
-      if (skip) skip.onclick = () => answerAsk(m, null, true);
+      if (skip) skip.onclick = () => answerAsk(m, form, true);
+      const dismiss = form.querySelector(".wb-ask-dismiss");
+      if (dismiss) dismiss.onclick = () => answerAsk(m, form, false, true);
       form.addEventListener("keydown", (e) => {
         const fs = e.target.closest ? e.target.closest("fieldset") : null;
         const typing = e.target.tagName === "INPUT" && (e.target.type === "text" || e.target.type === "textarea");
@@ -242,7 +244,7 @@
     form.addEventListener("submit", (e) => {
       e.preventDefault();
       const payload = root.wbAsk.collect(askValues(form, ask_), (form.querySelector('input[name="note"]') || {}).value);
-      if (!root.wbAsk.validate(ask_, payload).ok) { say("Answer every question — or skip them."); return; }
+      if (!root.wbAsk.validate(ask_, payload).ok) { askError(form, root.wbAsk.NOTHING); return; }
       const from = m._prose.from;
       m._prose = null; render();
       if (!busy) ask(root.wbAsk.proseAnswerText(ask_, payload, from));
@@ -259,23 +261,40 @@
       other: (form.querySelector('input[name="o-' + q.id + '"]') || {}).value || "",
     }));
   }
-  async function answerAsk(m, form, skipped) {
+  // (WB-29) a problem with the card is said IN the card (a phone does not show the line under the composer), and the card is never left stuck
+  function askError(form, text) {
+    say(text);
+    const e = form && form.querySelector(".wb-ask-error");
+    if (e) { e.textContent = text; e.hidden = !text; if (text && e.scrollIntoView) e.scrollIntoView({ block: "center", behavior: "smooth" }); }
+  }
+  function askBusy(form, on) { if (form) form.querySelectorAll("button").forEach((b) => { b.disabled = on; }); }
+  async function answerAsk(m, form, skipped, dismissed) {
     if (!pid || !m.turn) return;
     const body = { client_key: "a" + Date.now().toString(36) + Math.random().toString(36).slice(2, 10) };
-    if (!skipped && form) {
+    const cardForm = form || document.querySelector('.wb-msg[data-msg="' + messages.indexOf(m) + '"] form.wb-ask:not(.wb-ask-done)');
+    if (!skipped && !dismissed && form) {
       const payload = root.wbAsk.collect(askValues(form, m.ask), (form.querySelector('input[name="note"]') || {}).value);
       const v = root.wbAsk.validate(m.ask, payload);
-      if (!v.ok) { say("Answer every question — or skip them."); return; }
+      if (!v.ok) { askError(form, root.wbAsk.NOTHING); return; }
       Object.assign(body, payload);
     }
-    const r = await json("POST", API(pid, "/turns/" + m.turn + (skipped ? "/skip" : "/answer")), body);
+    askError(cardForm, "");
+    askBusy(cardForm, true);
+    const cid = chatId;
+    let r;
+    try { r = await json("POST", API(pid, "/turns/" + m.turn + (dismissed ? "/cancel" : skipped ? "/skip" : "/answer")), body); } catch (_) { r = null; }
+    if (!r) { askBusy(cardForm, false); askError(cardForm, "Could not reach the server. Your answers are still here: try again."); return; }
     if (!r.ok) {
-      say(r.status === 409 ? "Those questions are already answered." : ((r.data && r.data.detail) || "The server refused the answers."));
+      // the server no longer waits for this card (answered elsewhere, superseded, stopped): show what it says, not a card that can never work
+      if (r.status === 409 || r.status === 404) { say(""); if (cid) await open(cid); say((r.data && r.data.detail) || "Those questions are no longer waiting."); return; }
+      askBusy(cardForm, false);
+      askError(cardForm, (r.data && r.data.detail) || "The server refused the answers.");
       return;
     }
     announce("");
     if (typeof dispatchEvent === "function") dispatchEvent(new Event("wb-asks-changed"));
-    const cid = chatId, tid = r.data.turn_id;
+    if (dismissed) { await open(cid); say("Questions dismissed. Write your next message."); return; }
+    const tid = r.data.turn_id;
     await open(cid);                       // the answered card and the answer message come from the server
     if (chatId !== cid) return;            // another chat was opened meanwhile
     if (follower && turnNow === tid) return;   // open() already found the continuing turn saved in the chat and follows it: a second bubble would stay empty
@@ -625,7 +644,11 @@
     const regen = !!opts.regenerate;
     const atts = regen || !attach ? [] : attach.take();
     if (regen) messages.pop();   // the old answer; the question stays
-    else messages.push(atts.length ? { role: "user", content: text, attachments: atts } : { role: "user", content: text });
+    else {
+      // (WB-29) a new message drops any question card that was still open (the server does the same): grey it out now, it can never be answered later
+      messages.forEach((x) => { if (x.role === "assistant" && askWaiting(x)) { x.state = "superseded"; if (x.ask) x.ask.status = "superseded"; } });
+    }
+    if (!regen) messages.push(atts.length ? { role: "user", content: text, attachments: atts } : { role: "user", content: text });
     const live = { role: "assistant", content: "", citations: [], think: wbThink(), state: "running" };
     messages.push(live);
     render();
