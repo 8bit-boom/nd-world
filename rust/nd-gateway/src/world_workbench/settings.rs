@@ -87,7 +87,7 @@ pub(crate) struct AskCfg {
 
 pub(crate) fn project_ask(db: &Connection, wid: i64, pid: i64) -> AskCfg {
     let raw = load_raw(db, wid, pid);
-    let mode = raw.get("ask_mode").and_then(Value::as_str).filter(|m| ["never", "when_needed", "creation"].contains(m)).unwrap_or(DEFAULT_ASK_MODE).to_string();
+    let mode = raw.get("ask_mode").and_then(Value::as_str).filter(|m| ["never", "when_needed", "creation", "assume"].contains(m)).unwrap_or(DEFAULT_ASK_MODE).to_string();
     let num = |k: &str, lo: i64, hi: i64, d: i64| raw.get(k).and_then(Value::as_i64).filter(|n| (lo..=hi).contains(n)).unwrap_or(d);
     AskCfg { mode, max_asks: num("max_asks", 0, 3, DEFAULT_MAX_ASKS), variants: num("variants", 1, 4, DEFAULT_VARIANTS), inline: raw.get("inline_variants").and_then(Value::as_bool).unwrap_or(DEFAULT_INLINE_VARIANTS) }
 }
@@ -149,8 +149,8 @@ fn save_ask_keys(saved: &mut Value, input: &Map<String, Value>) -> Result<(), St
     }
     if let Some(v) = input.get("ask_mode") {
         match v.as_str() {
-            Some(m) if ["never", "when_needed", "creation"].contains(&m) => saved["ask_mode"] = json!(m),
-            _ => return Err("ask_mode must be never, when_needed or creation".into()),
+            Some(m) if ["never", "when_needed", "creation", "assume"].contains(&m) => saved["ask_mode"] = json!(m),
+            _ => return Err("ask_mode must be never, when_needed, creation or assume".into()),
         }
     }
     for (k, lo, hi) in [("max_asks", 0, 3), ("variants", 1, 4)] {

@@ -120,6 +120,9 @@ Rules: ask only questions whose answer changes the result; mark the option you w
 /// Added with the creation setting: ask before making new things.
 pub(crate) const ASK_CREATION_TEXT: &str = "\nThis project asks before creating: when the GM wants something NEW made (a character, a place, a creature, an item, a plot) and the request leaves its key choices open (tone, level, role, size, connection to the existing world), ask your clarifying questions first with an nd-ask block, then write it.";
 /// Added when questions are switched off, or no ask rounds are left.
+/// (WB-22) Assume mode: answer now, and list the two or three choices made as one question block the GM can change with a tap
+pub(crate) const ASSUME_TEXT: &str = "\n\nDo not stop to ask the GM questions: answer now. While answering you make two or three choices the GM may want different (tone, size, a name, a role). \
+After the whole answer, add ONE ```nd-ask block that lists exactly those choices: each question's options hold the choice you made, marked \"recommended\": true, and one or two real alternatives. Do not add the block when you made no real choice.";
 pub(crate) const NO_ASK_TEXT: &str = "\n\nDo not ask the GM questions; when something is unclear, decide and state your assumption in one line.";
 /// Added when the GM ticked "Ask me first" for this message.
 pub(crate) const ASK_FIRST_TEXT: &str = "\n\nThe GM wants you to ask your clarifying questions first, before answering.";
@@ -139,6 +142,11 @@ pub(crate) const FOLLOWUP_ENOUGH_ASKS: &str = "You have asked enough questions a
 /// `wants_questions`: the GM's message asks for questions.
 pub(crate) fn prompt_text(mode: &str, asks_left: i64, ask_first: bool, inline_variants: bool, requested_variants: bool, wants_questions: bool) -> String {
     let mut out = String::new();
+    if mode == "assume" {
+        out.push_str(ASSUME_TEXT);
+        if inline_variants { out.push_str(VARIANTS_TEXT); }
+        return out;
+    }
     let asking = !(mode == "never" || asks_left <= 0);
     if !asking {
         out.push_str(NO_ASK_TEXT);
@@ -1282,4 +1290,17 @@ mod tests {
         let lines = pref_lines(&ask, &a, &["tone".into(), "name".into(), "roles".into(), "nope".into()]);
         assert_eq!(lines, vec!["Tone: Grim".to_string(), "Name: Mara".to_string()]);
     }
+}
+
+/// (WB-22) What the GM changed in an assumed card: one line per question whose answer is not the option the AI marked, and the labels of those questions.
+/// Empty when everything stayed as assumed.
+pub(crate) fn assumed_changes(ask: &Ask, answers: &Answers) -> Vec<String> {
+    ask.questions.iter().filter_map(|q| {
+        let item = answers.items.iter().find(|a| a.id == q.id)?;
+        if item.decide { return None; }
+        let rec: Vec<&str> = q.options.iter().filter(|o| o.recommended).map(|o| o.label.as_str()).collect();
+        let same = item.other.is_empty() && !item.choices.is_empty() && item.choices.iter().map(String::as_str).collect::<Vec<_>>() == rec;
+        if same || (item.choices.is_empty() && item.other.is_empty()) { return None; }
+        Some(format!("- {} → {}", q.question, answer_words_plain(item)))
+    }).collect()
 }

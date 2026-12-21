@@ -312,3 +312,5 @@ div.wb-dr-warn{font-size:.76rem;color:var(--text-dim);border:0;margin:.15rem 0}
 .wb-sg-row{display:flex;flex-wrap:wrap;gap:.35rem;margin:.2rem 0 .5rem}
 .wb-sg-row:empty{display:none}
 .wb-sg-chip,.wb-sg-more{min-height:2.2rem;max-width:100%;text-align:left;overflow-wrap:anywhere;cursor:pointer}
+.wb-assumed{margin:.4rem 0;border:1px solid var(--border,#8884);border-radius:8px;padding:.3rem .6rem}
+.wb-assumed>summary{cursor:pointer;min-height:2.4rem;display:flex;align-items:center;overflow-wrap:anywhere}

@@ -58,8 +58,9 @@
     opts = opts || {};
     if (!ask || !Array.isArray(ask.questions) || !ask.questions.length) return "";
     const disabled = !!opts.disabled;
+    const assumed = !!opts.assumed;   // (WB-22) a finished answer's assumptions: the recommended options are preselected and Revise sends only what changed
     const id = esc(ask.id == null ? "" : ask.id);
-    const anyRec = !disabled && ask.questions.some((q) => (q.options || []).some((o) => o && o.recommended));
+    const anyRec = !disabled && !assumed && ask.questions.some((q) => (q.options || []).some((o) => o && o.recommended));
     const parts = ['<form class="wb-ask' + (disabled ? " wb-ask-done" : "") + '" data-ask-id="' + id + '" novalidate>'];
     if (anyRec) parts.push('<div class="wb-ask-top"><button type="button" class="wb-ask-accept" title="Answer every question with the option marked ★ (the AI decides the ones without one)">Accept recommended</button></div>');
     ask.questions.forEach((q) => {
@@ -89,9 +90,9 @@
       if (text) parts.push('<p class="wb-ask-summary">' + esc(text) + "</p>");
     } else {
       parts.push('<label class="wb-ask-note"><span>Note (optional)</span><input type="text" name="note" maxlength="2000" autocomplete="off"></label>');
-      parts.push('<div class="wb-ask-actions"><button type="submit" class="wb-ask-send">Send answers</button><button type="button" class="wb-ask-skip">Skip these, just continue</button>' + (opts.dismiss ? '<button type="button" class="wb-ask-dismiss" title="Close the questions without answering and keep chatting">Dismiss</button>' : "") + '</div>');
+      parts.push(assumed ? '<div class="wb-ask-actions"><button type="submit" class="wb-ask-send">Revise the answer</button></div>' : '<div class="wb-ask-actions"><button type="submit" class="wb-ask-send">Send answers</button><button type="button" class="wb-ask-skip">Skip these, just continue</button>' + (opts.dismiss ? '<button type="button" class="wb-ask-dismiss" title="Close the questions without answering and keep chatting">Dismiss</button>' : "") + '</div>');
       parts.push('<p class="wb-ask-error" role="alert" hidden></p>');
-      parts.push('<p class="wb-ask-optional">Leave a question empty and the AI decides it.</p>');
+      if (!assumed) parts.push('<p class="wb-ask-optional">Leave a question empty and the AI decides it.</p>');
     }
     parts.push("</form>");
     return parts.join("");

@@ -238,9 +238,30 @@
   // ── the questions the AI stopped on ──
   // The card itself is workbench-ask.js (pure, node-tested); this is the wiring: read the form, send the
   // answers, and continue the same chat with the turn the server starts.
+  // (WB-22) what the AI assumed, as one line: "Tone: Grim · Size: Small"
+  function assumedLine(ask) {
+    return ((ask && ask.questions) || []).map((q) => { const o = (q.options || []).find((x) => x.recommended); return o ? (q.header || q.id) + ": " + o.label : ""; }).filter(Boolean).join(" · ");
+  }
   function askCard(m) {
     const wrapEl = document.createElement("div");
     wrapEl.className = "wb-ask-wrap";
+    if (m.ask && m.ask.status === "assumed") {
+      // a finished answer with its assumptions: collapsed, one tap to change them
+      const d = document.createElement("details");
+      d.className = "wb-assumed";
+      const sm = document.createElement("summary");
+      sm.textContent = "Assumed: " + assumedLine(m.ask) + " — change";
+      d.appendChild(sm);
+      const box = document.createElement("div");
+      box.innerHTML = root.wbAsk.cardHtml(m.ask, { disabled: false, assumed: true });
+      d.appendChild(box);
+      const f = box.querySelector("form.wb-ask");
+      if (f) f.addEventListener("submit", (e) => { e.preventDefault(); answerAsk(m, f, false); });
+      if (m._assumedOpen) d.open = true;
+      d.addEventListener("toggle", () => { m._assumedOpen = d.open; });
+      wrapEl.appendChild(d);
+      return wrapEl;
+    }
     wrapEl.innerHTML = root.wbAsk.cardHtml(m.ask, { disabled: !askWaiting(m), dismiss: true, answers: askWaiting(m) ? draftAnswers(m) : (m.ask && m.ask.answers) || m.answers, status: m.state });
     const form = wrapEl.querySelector("form.wb-ask");
     if (form && askWaiting(m)) {
@@ -356,6 +377,7 @@
       askError(cardForm, (r.data && r.data.detail) || "The server refused the answers.");
       return;
     }
+    if (r.data && r.data.unchanged) { askBusy(cardForm, false); askError(cardForm, "Nothing changed: the answer stays as it is."); return; }
     announce("");
     if (typeof dispatchEvent === "function") dispatchEvent(new Event("wb-asks-changed"));
     if (dismissed) { await open(cid); say("Questions dismissed. Write your next message."); return; }

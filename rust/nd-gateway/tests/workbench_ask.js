@@ -154,3 +154,11 @@ test('WB-19: prose with a plain list and no question mark is not a card', () => 
   assert.equal(A.fromProse('Here are three names:\n- Mara\n- Brokk\n- Ilse'), null);
   assert.equal(A.fromProse('I think the thief is right. Done.'), null);
 });
+
+test('WB-22: an assumed card revises, has no Skip, and keeps the recommended options picked', () => {
+  const ask = { id: 3, status: 'assumed', questions: [{ id: 'tone', header: 'Tone', question: 'How dark?', options: [{ label: 'Grim', recommended: true }, { label: 'Cosy' }] }] };
+  const html = A.cardHtml(ask, { assumed: true });
+  assert.match(html, /Revise the answer/);
+  assert.doesNotMatch(html, /wb-ask-skip|wb-ask-accept|Leave a question empty/);
+  assert.match(html, /value="Grim"[^>]* checked/);
+});

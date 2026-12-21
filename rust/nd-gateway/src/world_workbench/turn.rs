@@ -141,7 +141,7 @@ fn asks_used(msgs: &[Value]) -> i64 {
     for m in msgs.iter().rev() {
         match m.get("role").and_then(Value::as_str) {
             Some("user") if m.get("answers").is_none() && m.get("ask_id").is_none() => break,
-            Some("assistant") if m.get("ask").is_some() && m.get("state").and_then(Value::as_str) != Some("superseded") => n += 1,
+            Some("assistant") if m.get("ask").is_some() && m.get("state").and_then(Value::as_str) != Some("superseded") && m.get("ask").and_then(|a| a.get("assumed")).and_then(Value::as_bool) != Some(true) => n += 1,
             _ => {}
         }
     }
@@ -500,7 +500,7 @@ async fn run_turn(cfg: Config, wid: i64, pid: i64, tid: i64, cid: i64, req: Req)
             p.finish(&db.c(), if p.text.trim().is_empty() { "error" } else { "done" }, if p.text.trim().is_empty() { "The model sent back an empty answer" } else { "" });
         }
         // the model stopped to ask the GM: the turn waits (it is not running, so a restart and the one-turn-per-chat rule leave it alone)
-        Ok(()) if p.ask.is_some() => {
+        Ok(()) if p.ask.as_ref().is_some_and(|a| a.get("assumed").and_then(Value::as_bool) != Some(true)) => {
             if !p.finish(&db.c(), "waiting", "") {
                 // stopped meanwhile: nobody will answer these questions
                 if let Some(id) = p.ask.as_ref().and_then(|a| a.get("id")).and_then(Value::as_i64) {
@@ -783,9 +783,31 @@ async fn turn_body(cfg: &Config, db: &Db, wid: i64, pid: i64, req: &Req, p: &mut
             sync(p, true)?;
         }
     }
+    // (WB-22) assume mode: the answer is complete; the choices the model made come as one card that stays under it (the turn ends done, no round is used)
+    if error.is_empty() && req.ask_mode == "assume" && req.variants <= 1 && sections.is_empty() {
+        if let Some((preface, ask)) = super::ask::split_answer(&p.text) {
+            let (ask, _) = super::ask::drop_decided(ask, &prefs);
+            if !ask.questions.is_empty() && ask.questions.iter().any(|q| q.options.iter().any(|o| o.recommended)) {
+                let ask_id = {
+                    let c = db.c();
+                    c.execute("INSERT INTO ai_asks (world_id, origin, project_id, chat_id, turn_id, round, status, preface, questions_json, created_at) VALUES (?1,'turn',?2,?3,?4,0,'assumed',?5,?6,?7)",
+                        params![wid, pid, p.cid, p.tid, preface, ask.to_value().to_string(), now_secs()]).map_err(|_| "Could not save the assumptions".to_string())?;
+                    c.last_insert_rowid()
+                };
+                p.text = preface;
+                let mut card = super::ask::message_ask(ask_id, "assumed", &ask);
+                card["assumed"] = json!(true);
+                p.ask = Some(card);
+                p.dirty = true;
+            } else {
+                p.text = preface;
+                p.dirty = true;
+            }
+        }
+    }
     // the model may have stopped to ask the GM questions instead of answering
     let mut asked_again: Option<String> = None;
-    if error.is_empty() && req.variants <= 1 && sections.is_empty() {
+    if error.is_empty() && req.variants <= 1 && sections.is_empty() && req.ask_mode != "assume" {
         if let Some((preface, ask)) = super::ask::split_answer(&p.text) {
             let earlier = earlier_asks(&db.c(), p.cid);
             let (kept_ask, _) = super::ask::dedupe(ask.clone(), &earlier.iter().map(|e| e.0.clone()).collect::<Vec<_>>());
@@ -1319,8 +1341,12 @@ fn begin(cfg: &Config, db: &Connection, wid: i64, pid: i64, input: &Map<String, 
         let _ = db.execute("UPDATE ai_chat_turns SET chat_id=?1 WHERE id=?2", params![cid, tid]);
         let req = if let Some(b) = &base {
             Req { messages: history, question: text.clone(), asks_left, ask_first: false, ask_mode: ask_cfg.mode.clone(), inline_variants: ask_cfg.inline, ..b.clone() }
-        } else { Req { messages: history, question: text.clone(), level: level.clone(), tier, native: flag("native") || crate::ai::backend(db).is_some_and(|b| crate::model_profile::active(&b.per_model, &b.model).is_some_and(|p| p.native_reasoning())), extra_passes: flag("extra_passes"), preserve: flag("preserve"), deep: flag("deep"), window, template, add_files: flag("add_files_to_sources") || flag("add_to_project"), script_followup, sampling, sampling_line,
-            ask_mode: ask_cfg.mode.clone(), asks_left, ask_first: flag("ask_first"), paste_ready: input.get("paste_ready").and_then(Value::as_bool).unwrap_or_else(|| super::paste::wants_entity_text(&text)),
+        } else {
+            // (OD-3) ✨ Create answers at once and lists what it assumed, unless "Ask me first" (or the project asks before creating) was chosen
+            let creating = input.get("create").and_then(Value::as_bool).unwrap_or_else(|| ask_cfg.mode == "creation" || super::create_ctx::is_creation_request(&text));
+            let mode = if creating && !flag("ask_first") && ask_cfg.mode == "when_needed" && variants <= 1 { "assume".to_string() } else { ask_cfg.mode.clone() };
+            Req { messages: history, question: text.clone(), level: level.clone(), tier, native: flag("native") || crate::ai::backend(db).is_some_and(|b| crate::model_profile::active(&b.per_model, &b.model).is_some_and(|p| p.native_reasoning())), extra_passes: flag("extra_passes"), preserve: flag("preserve"), deep: flag("deep"), window, template, add_files: flag("add_files_to_sources") || flag("add_to_project"), script_followup, sampling, sampling_line,
+            ask_mode: mode, asks_left, ask_first: flag("ask_first"), paste_ready: input.get("paste_ready").and_then(Value::as_bool).unwrap_or_else(|| super::paste::wants_entity_text(&text)),
             create: input.get("create").and_then(Value::as_bool).unwrap_or_else(|| ask_cfg.mode == "creation" || super::create_ctx::is_creation_request(&text)), create_kind: clean(input.get("create_kind").and_then(Value::as_str).unwrap_or(""), 40).to_lowercase(), inline_variants: ask_cfg.inline, variants, variant_hints, variant_base, regen_of: 0, regen_slot: 0, regen_label: String::new() } };
         let _ = db.execute("UPDATE ai_chat_turns SET req_json=?1 WHERE id=?2", params![serde_json::to_string(&req).unwrap_or_default(), tid]);
         Ok((tid, cid, req))
@@ -1379,9 +1405,10 @@ fn ask_value(db: &Connection, ask_id: i64) -> Option<Value> {
     if ask_id <= 0 {
         return None;
     }
-    let (q, status, answers): (String, String, String) = db.query_row("SELECT questions_json, status, answers_json FROM ai_asks WHERE id=?1", params![ask_id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?))).optional().ok().flatten()?;
+    let (q, status, answers, round): (String, String, String, i64) = db.query_row("SELECT questions_json, status, answers_json, round FROM ai_asks WHERE id=?1", params![ask_id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?))).optional().ok().flatten()?;
     let ask = super::ask::Ask::from_value(&serde_json::from_str::<Value>(&q).ok()?)?;
     let mut v = super::ask::message_ask(ask_id, &status, &ask);
+    if round == 0 { v["assumed"] = json!(true); }
     if let Ok(a) = serde_json::from_str::<Value>(&answers) {
         v["answers"] = a;
     }
@@ -1516,6 +1543,10 @@ pub(super) fn answer(cfg: &Config, db: &Connection, wid: i64, pid: i64, tid: i64
             return reply(StatusCode::OK, &json!({"ok": true, "turn_id": ntid, "chat_id": cid, "resumed": true}));
         }
     }
+    // (WB-22) an assumed card: changing an answer revises the finished answer; leaving everything as assumed starts nothing
+    if row.status == "done" && row.ask.as_ref().and_then(|a| a.get("status")).and_then(Value::as_str) == Some("assumed") {
+        return revise(cfg, db, wid, pid, tid, user_id, input, skip, &row, &cont_key);
+    }
     let (Some(ask_val), "waiting") = (row.ask.clone(), row.status.as_str()) else { return detail(StatusCode::CONFLICT, "These questions were already answered, or are no longer waiting") };
     let Some(ask) = super::ask::Ask::from_value(&ask_val) else { return detail(StatusCode::CONFLICT, "These questions can no longer be answered") };
     let ask_id = ask_val.get("id").and_then(Value::as_i64).unwrap_or(0);
@@ -1565,6 +1596,43 @@ pub(super) fn answer(cfg: &Config, db: &Connection, wid: i64, pid: i64, tid: i64
         let _ = db.execute("UPDATE ai_asks SET status='waiting', answers_json='', answered_at=0 WHERE id=?1", params![ask_id]);
         let _ = db.execute("UPDATE ai_chat_turns SET status='waiting' WHERE id=?1 AND status='answered'", params![tid]);
         mark_message(db, row.chat_id, tid, "waiting", "waiting", None);
+    }
+    resp
+}
+
+/// (WB-22) The GM changed some of the assumptions a finished answer listed: one continuation asks the model to revise that answer with exactly those changes.
+#[allow(clippy::too_many_arguments)]
+fn revise(cfg: &Config, db: &Connection, wid: i64, pid: i64, tid: i64, user_id: i64, input: &Map<String, Value>, skip: bool, row: &Row, cont_key: &str) -> Response<Body> {
+    let unchanged = || reply(StatusCode::OK, &json!({"ok": true, "unchanged": true}));
+    if skip { return unchanged(); }
+    let ask_val = row.ask.clone().unwrap_or(Value::Null);
+    let Some(ask) = super::ask::Ask::from_value(&ask_val) else { return detail(StatusCode::CONFLICT, "These assumptions can no longer be changed") };
+    let ask_id = ask_val.get("id").and_then(Value::as_i64).unwrap_or(0);
+    let answers = match super::ask::validate_answers(&ask, &Value::Object(input.clone())) {
+        Ok(a) => a,
+        Err(e) => return detail(StatusCode::UNPROCESSABLE_ENTITY, &e),
+    };
+    let changes = super::ask::assumed_changes(&ask, &answers);
+    if changes.is_empty() { return unchanged(); }
+    let answers_value = serde_json::to_value(&answers).unwrap_or(Value::Null);
+    let ids: Vec<String> = input.get("remember").and_then(Value::as_array).map(|l| l.iter().filter_map(|x| x.as_str().map(str::to_string)).collect()).unwrap_or_default();
+    let n = db.execute("UPDATE ai_asks SET status='answered', answers_json=?1, answered_by=?2, answered_at=?3 WHERE id=?4 AND status='assumed'", params![answers_value.to_string(), user_id, now_secs(), ask_id]).unwrap_or(0);
+    if n == 0 { return detail(StatusCode::CONFLICT, "These assumptions were already changed"); }
+    super::settings::remember(db, wid, pid, &super::ask::pref_lines(&ask, &answers, &ids));
+    mark_message(db, row.chat_id, tid, "done", "answered", Some(&answers_value));
+    let mut base: Req = db.query_row("SELECT req_json FROM ai_chat_turns WHERE id=?1", params![tid], |r| r.get::<_, String>(0)).ok().and_then(|j| serde_json::from_str(&j).ok()).unwrap_or_default();
+    base.variants = 1;
+    let mut extra = Map::new();
+    extra.insert("answers".into(), answers_value);
+    extra.insert("ask_id".into(), json!(ask_id));
+    let mut next = Map::new();
+    next.insert("chat_id".into(), json!(row.chat_id));
+    if !cont_key.is_empty() { next.insert("client_key".into(), json!(cont_key)); }
+    let text = format!("Revise your last answer with these changes:\n{}\nKeep everything else as it was, and write the whole revised answer.", changes.join("\n"));
+    let resp = begin(cfg, db, wid, pid, &next, Begin { text: Some(text), user_extra: Some(extra), req: Some(base), parent_id: tid, kind: "answer", no_chat: false });
+    if resp.status() != StatusCode::OK {
+        let _ = db.execute("UPDATE ai_asks SET status='assumed', answers_json='', answered_at=0 WHERE id=?1", params![ask_id]);
+        mark_message(db, row.chat_id, tid, "done", "assumed", None);
     }
     resp
 }

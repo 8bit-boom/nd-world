@@ -80,7 +80,7 @@
     });
     if ($("wb-script-followup")) $("wb-script-followup").checked = s.script_followup !== false;
     // the same store also keeps how far the AI may ask and how many answers it may offer (ask_mode, max_asks, variants, inline_variants)
-    if ($("wb-ask-mode")) $("wb-ask-mode").value = ["never", "when_needed", "creation"].indexOf(s.ask_mode) >= 0 ? s.ask_mode : "when_needed";
+    if ($("wb-ask-mode")) $("wb-ask-mode").value = ["never", "when_needed", "creation", "assume"].indexOf(s.ask_mode) >= 0 ? s.ask_mode : "when_needed";
     if ($("wb-ask-rounds")) $("wb-ask-rounds").value = s.max_asks == null ? "" : s.max_asks;
     if ($("wb-prefs")) $("wb-prefs").value = (s.prefs || []).join("\n");
     if ($("wb-variants-count")) $("wb-variants-count").value = s.variants == null ? "" : s.variants;

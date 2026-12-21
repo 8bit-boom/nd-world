@@ -43,3 +43,35 @@ for (const look of W.LOOKS) {
     assert.ok(studio.requests.some((r) => JSON.stringify(r).includes('Who leads the crew? → A thief')), 'the answers were sent as a message');
   });
 }
+
+// WB-22: assume mode in the browser
+const ASSUMING = 'The tavern is grim and small, run by Mara.\n```nd-ask\n{"questions": [{"id": "tone", "header": "Tone", "question": "How dark is the tavern?", "options": [{"label": "Grim", "recommended": true}, {"label": "Cosy"}]}, {"id": "size", "header": "Size", "question": "How big is it?", "options": [{"label": "Small", "recommended": true}, {"label": "Huge"}]}]}\n```';
+for (const look of W.LOOKS) {
+  test('WB-22 an answer with collapsed assumptions that can be changed, ' + look.name, { skip: pre.skip }, async () => {
+    studio.reset();
+    studio.push({ match: 'Revise your last answer', reply: 'The tavern is cosy and small, run by Mara.' });
+    studio.push({ match: 'Describe the tavern', reply: ASSUMING });
+    const page = await W.openLook(browser, gw, look);
+    const pid = await W.makeProject(page, gw.base, 'Assume ' + look.name);
+    const saved = await page.request.post(gw.base + '/api/ai/projects/' + pid + '/wb-settings', { data: { ask_mode: 'assume' } });
+    assert.equal(saved.status(), 200);
+    await W.openWorkbench(page, pid);
+    await page.fill('#wb-chat-input', 'Describe the tavern');
+    await page.click('#wb-chat-send');
+    const sum = page.locator('details.wb-assumed > summary');
+    await sum.waitFor({ timeout: 20000 });
+    assert.match(await sum.innerText(), /Assumed: Tone: Grim · Size: Small — change/);
+    assert.ok(!(await page.locator('#wb-chat-log').innerText()).includes('nd-ask'), 'no raw block');
+    assert.equal(await page.locator('#wb-chat-send').isDisabled(), false, 'the chat is not waiting');
+    await W.shot(page, 'wb22-collapsed-' + look.name);
+    await sum.click();
+    const form = page.locator('details.wb-assumed form.wb-ask');
+    await form.locator('input[value="Cosy"]').check();
+    await W.shot(page, 'wb22-open-' + look.name);
+    const o = await W.overflow(page);
+    assert.ok(o.scrollWidth <= o.clientWidth + 1, 'sideways scroll ' + JSON.stringify(o));
+    await form.locator('button.wb-ask-send').click();
+    await page.locator('.wb-msg', { hasText: 'The tavern is cosy and small' }).waitFor({ timeout: 20000 });
+    assert.ok(studio.requests.some((r) => JSON.stringify(r).includes('How dark is the tavern? → Cosy')), 'only the change was sent');
+  });
+}

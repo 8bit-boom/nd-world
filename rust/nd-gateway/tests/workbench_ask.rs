@@ -732,3 +732,100 @@ async fn prefs_are_validated_and_gm_only() {
     let (st, _, _) = common::send(&r.t.app, "POST", "/api/ai/projects/11/wb-settings", &cookie, Some(json!({"prefs": ["x"]})), &[]).await;
     assert_eq!(st.as_u16(), 403);
 }
+
+// ── WB-22: assume mode ────────────────────────────────────────────────────────────────────────────────────────────────
+
+const ASSUMING: &str = "The tavern is grim and small, run by Mara.\n```nd-ask\n{\"questions\": [{\"id\": \"tone\", \"header\": \"Tone\", \"question\": \"How dark is the tavern?\", \"options\": [{\"label\": \"Grim\", \"recommended\": true}, {\"label\": \"Cosy\"}]}, {\"id\": \"size\", \"header\": \"Size\", \"question\": \"How big is it?\", \"options\": [{\"label\": \"Small\", \"recommended\": true}, {\"label\": \"Huge\"}]}]}\n```";
+
+async fn assumed(name: &str) -> (Rig, i64, i64) {
+    let r = rig(name, vec![], 0).await;
+    set(&r, json!({"ask_mode": "assume"})).await;
+    r.queue(ASSUMING);
+    let (tid, cid, v) = r.asked(json!({})).await;
+    assert_eq!(v["status"], "done", "an assumed answer is finished, not waiting: {v}");
+    (r, tid, cid)
+}
+
+#[tokio::test]
+async fn assume_mode_answers_and_attaches_assumptions() {
+    let (r, tid, cid) = assumed("assume_attach").await;
+    assert!(last_system(&r).contains("Do not stop to ask the GM questions: answer now"), "the prompt tells it to answer and list its choices");
+    let msgs = r.chat(cid).await;
+    assert_eq!(msgs[1]["content"], "The tavern is grim and small, run by Mara.", "the card block is not in the text");
+    assert_eq!(msgs[1]["state"], "done");
+    assert_eq!(msgs[1]["ask"]["status"], "assumed");
+    assert_eq!(msgs[1]["ask"]["questions"][0]["options"][0]["recommended"], true);
+    let (status, round): (String, i64) = r.db().query_row("SELECT status, round FROM ai_asks WHERE turn_id=?1", [tid], |x| Ok((x.get(0)?, x.get(1)?))).unwrap();
+    assert_eq!((status.as_str(), round), ("assumed", 0));
+    // an assumed card never waits and uses no question round: the model may still ask later
+    let (_, v) = r.call("GET", "/api/ai/projects/11/asks/waiting", None).await;
+    assert!(!v.to_string().contains("How dark"), "{v}");
+}
+
+#[tokio::test]
+async fn revising_an_assumption_continues() {
+    let (r, tid, cid) = assumed("assume_revise").await;
+    r.queue("The tavern is cosy and small, run by Mara.");
+    let (st, v) = r.answer(tid, json!({"answers": [{"id": "tone", "choices": ["Cosy"]}, {"id": "size", "choices": ["Small"]}]})).await;
+    assert_eq!(st, 200, "{v}");
+    let done = r.finished(v["turn_id"].as_i64().unwrap()).await;
+    assert_eq!(done["status"], "done", "{done}");
+    let seen = r.s.seen.lock().unwrap().clone();
+    let text = seen.last().unwrap()["messages"].as_array().unwrap().last().unwrap()["content"].as_str().unwrap().to_string();
+    assert!(text.contains("Revise your last answer with these changes") && text.contains("How dark is the tavern? → Cosy"), "{text}");
+    assert!(!text.contains("How big is it?"), "only what changed is sent: {text}");
+    let msgs = r.chat(cid).await;
+    assert_eq!(msgs[1]["ask"]["status"], "answered");
+    assert_eq!(msgs.last().unwrap()["content"], "The tavern is cosy and small, run by Mara.");
+    // changed once: a second answer to the same card is refused
+    let (st, _) = r.answer(tid, json!({"answers": [{"id": "tone", "choices": ["Grim"]}]})).await;
+    assert_eq!(st, 409);
+}
+
+#[tokio::test]
+async fn unchanged_assumptions_start_nothing() {
+    let (r, tid, _) = assumed("assume_same").await;
+    let before = r.s.seen.lock().unwrap().len();
+    let (st, v) = r.answer(tid, json!({"answers": [{"id": "tone", "choices": ["Grim"]}, {"id": "size", "choices": ["Small"]}]})).await;
+    assert_eq!((st, &v["unchanged"]), (200, &json!(true)), "{v}");
+    assert!(v.get("turn_id").is_none());
+    let (st, v) = r.call("POST", &format!("/api/ai/projects/11/turns/{tid}/skip"), Some(json!({}))).await;
+    assert_eq!((st, &v["unchanged"]), (200, &json!(true)), "{v}");
+    assert_eq!(r.s.seen.lock().unwrap().len(), before, "no model request was made");
+    let status: String = r.db().query_row("SELECT status FROM ai_asks WHERE turn_id=?1", [tid], |x| x.get(0)).unwrap();
+    assert_eq!(status, "assumed", "the card can still be changed later");
+    // a bad answer is refused, a player cannot answer
+    let (st, _) = r.answer(tid, json!({"answers": [{"id": "tone", "choices": ["Nope"]}]})).await;
+    assert_eq!(st, 422);
+    common::add_user(&r.t, 7, "player@example.test", "player");
+    let cookie = common::login(&r.t, "player@example.test", "pw-player@example.test").await;
+    let (st, _, _) = common::send(&r.t.app, "POST", &format!("/api/ai/projects/11/turns/{tid}/answer"), &cookie, Some(json!({"answers": [{"id": "tone", "choices": ["Cosy"]}]})), &[]).await;
+    assert_eq!(st.as_u16(), 403);
+}
+
+#[tokio::test]
+async fn assume_mode_never_waits_after_a_restart_sweep() {
+    let (r, tid, cid) = assumed("assume_sweep").await;
+    nd_gateway::startup::sweep_interrupted(&r.t.cfg);
+    let (_, v) = r.call("GET", &format!("/api/ai/projects/11/turns/{tid}"), None).await;
+    assert_eq!(v["status"], "done");
+    assert_eq!(r.chat(cid).await[1]["ask"]["status"], "assumed");
+    // a new message leaves the card as it is
+    r.queue("Next.");
+    let (_, v) = r.ask(json!({"text": "and the cellar?"})).await;
+    r.finished(v["turn_id"].as_i64().unwrap()).await;
+    assert_eq!(r.chat(cid).await[1]["ask"]["status"], "assumed");
+}
+
+#[tokio::test]
+async fn a_creation_turn_assumes_unless_asked_first() {
+    let r = rig("assume_create", vec![], 0).await;
+    r.queue("Done.");
+    let (_, v) = r.ask(json!({"create": true})).await;
+    r.finished(v["turn_id"].as_i64().unwrap()).await;
+    assert!(last_system(&r).contains("Do not stop to ask the GM questions: answer now"), "✨ Create answers at once");
+    r.queue("Done.");
+    let (_, v) = r.ask(json!({"create": true, "ask_first": true})).await;
+    r.finished(v["turn_id"].as_i64().unwrap()).await;
+    assert!(!last_system(&r).contains("Do not stop to ask the GM questions: answer now"), "Ask me first keeps the questions");
+}
