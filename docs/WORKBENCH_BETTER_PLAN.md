@@ -515,7 +515,7 @@ ones optional; give a one-line why". Optional questions need no answer (validate
 **Files:** `ASK`, `TURN`, `static/js/workbench-ask.js`.
 **Tests:** `T/workbench_ask.rs` `a_confirm_card_does_not_use_a_round`; Node.
 **Acceptance:** the GM confirms the understanding before the entity text is written.
-**Depends on:** WB-12, WB-16. `Status: TODO`
+**Depends on:** WB-12, WB-16. `Status: DONE`
 
 ### WB-36 Question quality self-check for small models (S)
 **Change:** pure `ask::quality(&mut Ask, lang)`: drop duplicates (existing `dedupe`), turn yes/no questions into two options "Yes"/"No" with recommended, trim options to 60 characters, drop questions whose script (Latin/Cyrillic) differs from the GM's request language, cap options at 4. Report counts in the logs only (no text).
