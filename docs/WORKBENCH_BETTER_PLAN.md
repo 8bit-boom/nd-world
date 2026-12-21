@@ -478,7 +478,7 @@ without a card (one follow-up request with the assumptions).
 **Files:** `ASK`, `TURN`, `static/js/workbench-ask.js`, `static/css/workbench.css`.
 **Tests:** Rust unit (a question whose answer is in the evidence is dropped; one that is not is kept; Russian); `T/workbench_ask.rs` `a_question_the_lore_answers_is_not_asked`; Node card line.
 **Acceptance:** no question is asked whose answer is a plain fact in the sources; the GM sees what was assumed.
-**Depends on:** WB-01. `Status: TODO`
+**Depends on:** WB-01. `Status: DONE`
 
 ### WB-31 Fewer, sharper, ordered questions with "why I ask" (M)
 **Change:** `MAX_QUESTIONS` stays 4 on the wire for old data but new prompts ask for at most 5 ordered by importance (OD-15 decides 4 or 5); `Question.why` (one line, ≤120) and
