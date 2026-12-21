@@ -174,3 +174,11 @@ test('WB-31: why is shown, minor questions are folded under Optional, and open w
   assert.ok(html.indexOf('data-q="a"') < html.indexOf('wb-ask-optgroup'), 'the main question comes first');
   assert.match(A.cardHtml(ask, { disabled: true, answers: [{ id: 'b', choices: ['Chess'] }] }), /wb-ask-optgroup" open/);
 });
+
+test('WB-30: what the world answered is listed in a folded line, never asked', () => {
+  const ask = { id: 1, assumed_from_lore: [{ question: 'Who leads the Guild?', answer: 'Mara', source: 'Iron Guild' }], questions: [{ id: 'a', header: 'Tone', question: 'How dark?', options: [{ label: 'Grim' }, { label: 'Warm' }] }] };
+  const html = A.cardHtml(ask, {});
+  assert.match(html, /<details class="wb-ask-lore"><summary>Taken from your world \(1\)<\/summary>/);
+  assert.match(html, /Who leads the Guild\? → <b>Mara<\/b>/);
+  assert.doesNotMatch(A.cardHtml({ id: 2, questions: ask.questions }, {}), /wb-ask-lore/);
+});

@@ -760,6 +760,7 @@ async fn turn_body(cfg: &Config, db: &Db, wid: i64, pid: i64, req: &Req, p: &mut
         let (kept, _) = super::ask::dedupe(super::ask::merge(found, super::ask::MAX_QUESTIONS - 1), &earlier);
         let (mut kept, _) = super::ask::drop_decided(kept, &prefs);
         let _ = super::ask::quality(&mut kept, &req.question);
+        let kept = super::ask::answered_by_world(&db.c(), wid, kept);
         if !off && !kept.questions.is_empty() {
             let ask = super::ask::with_take(kept, &takes);
             let preface = p.text.clone();
@@ -789,6 +790,7 @@ async fn turn_body(cfg: &Config, db: &Db, wid: i64, pid: i64, req: &Req, p: &mut
         if let Some((preface, ask)) = super::ask::split_answer(&p.text) {
             let (mut ask, _) = super::ask::drop_decided(ask, &prefs);
             let _ = super::ask::quality(&mut ask, &req.question);
+            let ask = super::ask::answered_by_world(&db.c(), wid, ask);
             if !ask.questions.is_empty() && ask.questions.iter().any(|q| q.options.iter().any(|o| o.recommended)) {
                 let ask_id = {
                     let c = db.c();
@@ -815,6 +817,7 @@ async fn turn_body(cfg: &Config, db: &Db, wid: i64, pid: i64, req: &Req, p: &mut
             let (kept_ask, _) = super::ask::dedupe(ask.clone(), &earlier.iter().map(|e| e.0.clone()).collect::<Vec<_>>());
             let (mut kept_ask, _) = super::ask::drop_decided(kept_ask, &prefs);
             let _ = super::ask::quality(&mut kept_ask, &req.question);
+            let kept_ask = super::ask::answered_by_world(&db.c(), wid, kept_ask);
             let off = req.ask_mode == "never" || req.asks_left <= 0;
             if !off && !kept_ask.questions.is_empty() {
                 // park the turn: the questions are saved, the turn ends `waiting`, and the GM's answer starts the continuation
@@ -823,6 +826,11 @@ async fn turn_body(cfg: &Config, db: &Db, wid: i64, pid: i64, req: &Req, p: &mut
             }
             // asking is off, used up, or the questions were asked before: one follow-up request in this turn tells the model to decide itself
             let nudge = if req.ask_mode == "never" { super::ask::FOLLOWUP_NO_ASKS.to_string() }
+                else if kept_ask.questions.is_empty() && !kept_ask.assumed_from_lore.is_empty() {
+                    // (WB-30) the world already answers every question: no card, the answers go to the model
+                    let facts = kept_ask.assumed_from_lore.iter().map(|l| format!("- {} → {} (from {})", l["question"].as_str().unwrap_or(""), l["answer"].as_str().unwrap_or(""), l["source"].as_str().unwrap_or(""))).collect::<Vec<_>>().join("\n");
+                    format!("The world already answers these:\n{facts}\nContinue the task with these facts and do not ask about them.")
+                }
                 else if off { super::ask::FOLLOWUP_ENOUGH_ASKS.to_string() }
                 else { match earlier.iter().rev().find_map(|e| e.1.clone()) {
                     Some(answer) => format!("You already asked that; the GM answered earlier:\n{answer}\nContinue the task with that answer and do not ask it again."),
@@ -1161,6 +1169,7 @@ async fn variants_sequential(cfg: &Config, db: &Db, wid: i64, pid: i64, req: &Re
         let earlier: Vec<super::ask::Ask> = earlier_asks(&db.c(), p.cid).into_iter().map(|e| e.0).collect();
         let (mut kept, _) = super::ask::dedupe(super::ask::merge(found, super::ask::MAX_QUESTIONS - 1), &earlier);
         let _ = super::ask::quality(&mut kept, &req.question);
+        let kept = super::ask::answered_by_world(&db.c(), wid, kept);
         if !kept.questions.is_empty() {
             let takes: Vec<(i64, String)> = p.variants.iter().filter(|v| v["state"] == json!("done")).map(|v| (v["n"].as_i64().unwrap_or(0), v["label"].as_str().unwrap_or("").to_string())).collect();
             let ask = super::ask::with_take(kept, &takes);

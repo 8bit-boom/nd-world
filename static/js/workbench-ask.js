@@ -62,6 +62,9 @@
     const id = esc(ask.id == null ? "" : ask.id);
     const anyRec = !disabled && !assumed && ask.questions.some((q) => (q.options || []).some((o) => o && o.recommended));
     const parts = ['<form class="wb-ask' + (disabled ? " wb-ask-done" : "") + '" data-ask-id="' + id + '" novalidate>'];
+    // (WB-30) what the world already answered is not asked: one folded line says what was taken from it
+    const lore = Array.isArray(ask.assumed_from_lore) ? ask.assumed_from_lore.filter((l) => l && l.question && l.answer) : [];
+    if (lore.length) parts.push('<details class="wb-ask-lore"><summary>Taken from your world (' + lore.length + ")</summary><ul>" + lore.map((l) => "<li>" + esc(l.question) + " → <b>" + esc(l.answer) + "</b>" + (l.source ? " <span class=\"wb-ask-src\">(" + esc(l.source) + ")</span>" : "") + "</li>").join("") + "</ul></details>");
     if (anyRec) parts.push('<div class="wb-ask-top"><button type="button" class="wb-ask-accept" title="Answer every question with the option marked ★ (the AI decides the ones without one)">Accept recommended</button></div>');
     const optParts = [];
     let optOpen = false;

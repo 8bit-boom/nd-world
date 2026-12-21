@@ -317,3 +317,7 @@ div.wb-dr-warn{font-size:.76rem;color:var(--text-dim);border:0;margin:.15rem 0}
 .wb-ask-why{margin:.1rem 0 .4rem;font-size:.85rem;opacity:.75}
 .wb-ask-optgroup{margin:.5rem 0}
 .wb-ask-optgroup>summary{cursor:pointer;min-height:2.4rem;display:flex;align-items:center;opacity:.85}
+.wb-ask-lore{margin:.3rem 0 .5rem;font-size:.9rem}
+.wb-ask-lore>summary{cursor:pointer;min-height:2.2rem;display:flex;align-items:center;opacity:.85}
+.wb-ask-lore ul{margin:.2rem 0 0;padding-left:1.2rem}
+.wb-ask-src{opacity:.7}

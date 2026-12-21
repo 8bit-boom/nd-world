@@ -863,3 +863,33 @@ async fn the_card_carries_why_and_optional_and_a_fifth_optional_question() {
     let text = seen.last().unwrap()["messages"].as_array().unwrap().last().unwrap()["content"].as_str().unwrap().to_string();
     assert!(text.contains("Question number 5 please? → (your choice)"), "{text}");
 }
+
+// ── WB-30: do not ask what the world already answers ──────────────────────────────────────────────────────────────────────
+
+const LORE_Q: &str = "{\"id\": \"does\", \"header\": \"Guild\", \"question\": \"What does the Iron Guild do?\", \"options\": [{\"label\": \"Rules the north gate\"}, {\"label\": \"Guards the south road\"}]}";
+const TONE_Q: &str = "{\"id\": \"tone\", \"header\": \"Tone\", \"question\": \"How dark should it be?\", \"options\": [{\"label\": \"Grim\"}, {\"label\": \"Warm\"}]}";
+
+#[tokio::test]
+async fn a_question_the_lore_answers_is_not_asked() {
+    let r = rig("ask_lore", vec![], 0).await;
+    r.queue(&format!("Two things.\n```nd-ask\n{{\"questions\": [{LORE_Q}, {TONE_Q}]}}\n```"));
+    let (_, _, v) = r.asked(json!({})).await;
+    let qs = v["ask"]["questions"].as_array().unwrap();
+    assert_eq!(qs.len(), 1, "{v}");
+    assert_eq!(qs[0]["id"], "tone");
+    let lore = &v["ask"]["assumed_from_lore"][0];
+    assert_eq!((lore["answer"].as_str(), lore["source"].as_str()), (Some("Rules the north gate"), Some("Iron Guild")), "{v}");
+}
+
+#[tokio::test]
+async fn when_the_lore_answers_everything_there_is_no_card() {
+    let r = rig("ask_lore_all", vec![], 0).await;
+    r.queue(&format!("One thing.\n```nd-ask\n{{\"questions\": [{LORE_Q}]}}\n```"));
+    r.queue("Written with the gate in mind.");
+    let (_, _, v) = r.asked(json!({})).await;
+    assert_eq!(v["status"], "done", "{v}");
+    assert!(v["ask"].is_null(), "no card: {v}");
+    let seen = r.s.seen.lock().unwrap().clone();
+    let nudge = seen.last().unwrap()["messages"].as_array().unwrap().last().unwrap()["content"].as_str().unwrap().to_string();
+    assert!(nudge.contains("The world already answers these") && nudge.contains("Rules the north gate"), "{nudge}");
+}

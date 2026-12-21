@@ -85,6 +85,9 @@ pub(crate) struct Ask {
     pub questions: Vec<Question>,
     #[serde(default)]
     pub reason: String,
+    /// (WB-30) questions the world's own text already answers: `[{question, answer, source}]`, shown folded on the card, never asked
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub assumed_from_lore: Vec<Value>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -278,7 +281,7 @@ pub(crate) fn with_take(ask: Ask, takes: &[(i64, String)]) -> Ask {
     let mut questions = vec![take_question(takes)];
     questions.extend(ask.questions.into_iter().filter(|q| q.id != "take"));
     questions.truncate(MAX_QUESTIONS);
-    Ask { questions, reason: ask.reason }
+    Ask { questions, reason: ask.reason, assumed_from_lore: ask.assumed_from_lore }
 }
 
 // ── questions written as prose ─────────────────────────────────────────────────────────────────────────────────────
@@ -528,7 +531,7 @@ pub(crate) fn normalize(v: &Value) -> Result<Ask, String> {
     if questions.is_empty() {
         return Err("No valid question was found".into());
     }
-    Ok(Ask { questions, reason })
+    Ok(Ask { questions, reason, ..Default::default() })
 }
 
 /// The last CLOSED top-level `nd-ask` fence: its byte range in `text` and its body. A fence inside another fence, or one never closed, does not count.
@@ -705,7 +708,7 @@ pub(crate) fn dedupe(new: Ask, earlier: &[Ask]) -> (Ask, usize) {
     let total = new.questions.len();
     let kept: Vec<Question> = new.questions.into_iter().filter(|q| !earlier.iter().any(|a| a.questions.iter().any(|e| same_question(q, e)))).collect();
     let dropped = total - kept.len();
-    (Ask { questions: kept, reason: new.reason }, dropped)
+    (Ask { questions: kept, reason: new.reason, assumed_from_lore: new.assumed_from_lore }, dropped)
 }
 
 /// (WB-18) Questions the GM already decided for this project (a remembered "Tone: grim"): a question whose header, or whose wording, is the label of a
@@ -719,7 +722,7 @@ pub(crate) fn drop_decided(ask: Ask, prefs: &[String]) -> (Ask, usize) {
         !labels.iter().any(|l| *l == h || text.contains(&format!(" {l} ")))
     }).collect();
     let dropped = total - kept.len();
-    (Ask { questions: kept, reason: ask.reason }, dropped)
+    (Ask { questions: kept, reason: ask.reason, assumed_from_lore: ask.assumed_from_lore }, dropped)
 }
 
 /// (WB-18) What "Remember" stores: one line per ticked question, "Header: the answer" (the GM's choices and Other text). Questions the GM left to the AI are skipped.
@@ -1292,7 +1295,7 @@ mod tests {
         assert_eq!((dropped, kept.questions.len()), (1, 2));
         assert!(kept.questions.iter().all(|q| q.id != "tone"));
         // wording, not only the header
-        let q2 = Ask { questions: vec![Question { id: "x".into(), header: "Mood".into(), question: "What should the tone be like?".into(), ..Default::default() }], reason: String::new() };
+        let q2 = Ask { questions: vec![Question { id: "x".into(), header: "Mood".into(), question: "What should the tone be like?".into(), ..Default::default() }], reason: String::new(), ..Default::default() };
         assert_eq!(drop_decided(q2, &["Tone: grim".to_string()]).1, 1);
         assert_eq!(drop_decided(ask, &[]).1, 0);
     }
@@ -1387,7 +1390,7 @@ mod quality_tests {
 
     #[test]
     fn a_bare_yes_no_question_gets_buttons() {
-        let mut a = Ask { questions: vec![q("a", "Should the smith have a secret?", &[]), q("b", "Which tone?", &[])], reason: String::new() };
+        let mut a = Ask { questions: vec![q("a", "Should the smith have a secret?", &[]), q("b", "Which tone?", &[])], reason: String::new(), ..Default::default() };
         let r = quality(&mut a, "make a smith for my game");
         assert_eq!(r.yes_no, 1);
         assert_eq!(a.questions[0].options.iter().map(|o| o.label.as_str()).collect::<Vec<_>>(), vec!["Yes", "No"]);
@@ -1397,24 +1400,24 @@ mod quality_tests {
 
     #[test]
     fn russian_yes_no_gets_russian_buttons() {
-        let mut a = Ask { questions: vec![q("a", "Нужна ли кузнецу тайна?", &[])], reason: String::new() };
+        let mut a = Ask { questions: vec![q("a", "Нужна ли кузнецу тайна?", &[])], reason: String::new(), ..Default::default() };
         quality(&mut a, "придумай кузнеца для моей игры");
         assert_eq!(a.questions[0].options[0].label, "Да");
     }
 
     #[test]
     fn a_question_in_the_wrong_script_is_dropped_but_never_all() {
-        let mut a = Ask { questions: vec![q("a", "Which tone should the smith have?", &["Grim", "Warm"]), q("b", "Какой характер у кузнеца?", &["Мрачный", "Добрый"])], reason: String::new() };
+        let mut a = Ask { questions: vec![q("a", "Which tone should the smith have?", &["Grim", "Warm"]), q("b", "Какой характер у кузнеца?", &["Мрачный", "Добрый"])], reason: String::new(), ..Default::default() };
         let r = quality(&mut a, "придумай кузнеца для моей игры");
         assert_eq!((r.wrong_script, a.questions.len(), a.questions[0].id.as_str()), (1, 1, "b"));
-        let mut only = Ask { questions: vec![q("a", "Which tone should the smith have?", &["Grim", "Warm"])], reason: String::new() };
+        let mut only = Ask { questions: vec![q("a", "Which tone should the smith have?", &["Grim", "Warm"])], reason: String::new(), ..Default::default() };
         assert_eq!(quality(&mut only, "придумай кузнеца для моей игры").wrong_script, 0, "one question is kept even in the other script");
         assert_eq!(only.questions.len(), 1);
     }
 
     #[test]
     fn options_are_trimmed_and_capped() {
-        let mut a = Ask { questions: vec![q("a", "Which one?", &["a1", "a2", "a3", "a4", "a5", "a6"])], reason: String::new() };
+        let mut a = Ask { questions: vec![q("a", "Which one?", &["a1", "a2", "a3", "a4", "a5", "a6"])], reason: String::new(), ..Default::default() };
         a.questions[0].options[0].label = "x".repeat(90);
         quality(&mut a, "x");
         assert_eq!(a.questions[0].options.len(), 4);
@@ -1464,5 +1467,101 @@ mod why_tests {
         let text = answer_text(&a, &ans);
         assert!(text.contains("Any hobby? → (your choice)"), "{text}");
         assert!(text.contains("Which size? → (no answer: decide yourself)"), "{text}");
+    }
+}
+
+// ── WB-30: do not ask what the world already answers ──────────────────────────────────────────────────────────────────────
+
+/// The longest piece of an entity's text searched for an answer (characters), and the most entities looked at
+const LORE_TEXT_CHARS: usize = 6000;
+const LORE_MAX_ENTITIES: usize = 3000;
+
+/// A word-boundary test on normalised text: does `hay` hold the phrase `needle`?
+fn holds(hay: &str, needle: &str) -> bool {
+    !needle.is_empty() && format!(" {hay} ").contains(&format!(" {needle} "))
+}
+
+/// Does `hay` name `needle`? Latin words must match whole; a long Cyrillic word matches its stem, because Russian names change their ending ("Гильдия", "Гильдией")
+fn names(hay: &str, needle: &str) -> bool {
+    if holds(hay, needle) { return true; }
+    let hw: Vec<&str> = hay.split(' ').collect();
+    let mut any = false;
+    for w in needle.split(' ').filter(|w| !w.is_empty()) {
+        any = true;
+        let cyr = w.chars().any(|c| ('\u{0400}'..='\u{04FF}').contains(&c));
+        let n = w.chars().count();
+        let ok = if cyr && n >= 5 { let stem: String = w.chars().take(n - 2).collect(); hw.iter().any(|h| h.starts_with(&stem)) } else { hw.contains(&w) };
+        if !ok { return false; }
+    }
+    any
+}
+
+/// Questions whose answer the world's entities state plainly are removed from the card and listed in `assumed_from_lore`. A question goes only when it names an
+/// entity (by name or alias), exactly ONE of its options is stated in that entity's text and the other options are not. Everything else is asked.
+pub(crate) fn answered_by_world(db: &Connection, wid: i64, mut ask: Ask) -> Ask {
+    let Ok(mut st) = db.prepare("SELECT name, COALESCE(aliases,''), COALESCE(summary,''), COALESCE(body,'') FROM entities WHERE world_id=?1 LIMIT ?2") else { return ask };
+    let rows: Vec<(String, String, String, String)> = st.query_map(rusqlite::params![wid, LORE_MAX_ENTITIES as i64], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?))).map(|it| it.flatten().collect()).unwrap_or_default();
+    // [gmonly] parts are the GM's own: fine here (the card is GM-only) but a question is never dropped for a bare name
+    let lore: Vec<(String, Vec<String>, String)> = rows.into_iter().filter(|r| key(&r.0).len() >= 3).map(|(name, aliases, summary, body)| {
+        let mut names = vec![key(&name)];
+        names.extend(aliases.split([',', ';', '\n']).map(key).filter(|k| k.len() >= 3));
+        let text: String = format!("{summary} {body}").chars().take(LORE_TEXT_CHARS).collect();
+        (name, names, key(&text))
+    }).collect();
+    let mut kept = Vec::new();
+    for q in std::mem::take(&mut ask.questions) {
+        if q.id == "take" || q.multi || q.options.len() < 2 { kept.push(q); continue; }
+        let qk = key(&q.question);
+        let hit = lore.iter().find_map(|(name, names, text)| {
+            if !names.iter().any(|n| self::names(&qk, n)) { return None; }
+            let stated: Vec<&Opt> = q.options.iter().filter(|o| { let k = key(&o.label); k.len() >= 3 && holds(text, &k) }).collect();
+            if stated.len() == 1 { Some((name.clone(), stated[0].label.clone())) } else { None }
+        });
+        match hit {
+            Some((source, answer)) => ask.assumed_from_lore.push(json!({"question": q.question, "answer": answer, "source": source})),
+            None => kept.push(q),
+        }
+    }
+    ask.questions = kept;
+    ask
+}
+
+#[cfg(test)]
+mod lore_tests {
+    use super::*;
+
+    fn db() -> Connection {
+        let c = Connection::open_in_memory().unwrap();
+        c.execute_batch("CREATE TABLE entities (id INTEGER PRIMARY KEY, world_id INTEGER, name TEXT, aliases TEXT, summary TEXT, body TEXT);
+            INSERT INTO entities VALUES (1, 1, 'Iron Guild', 'The Guild', 'Rulers of the north gate', 'The Iron Guild is led by Mara Voss, a former smuggler.');
+            INSERT INTO entities VALUES (2, 1, 'Гильдия', '', 'Торговцы', 'Гильдией руководит Оррин, бывший купец.');").unwrap();
+        c
+    }
+    fn q(id: &str, text: &str, opts: &[&str]) -> Question {
+        Question { id: id.into(), header: id.into(), question: text.into(), options: opts.iter().map(|l| Opt { label: l.to_string(), ..Default::default() }).collect(), ..Default::default() }
+    }
+
+    #[test]
+    fn a_question_the_lore_answers_is_dropped_and_listed() {
+        let a = Ask { questions: vec![q("a", "Who leads the Iron Guild?", &["Mara Voss", "Orrin Cale"]), q("b", "How dark should it be?", &["Grim", "Warm"])], ..Default::default() };
+        let r = answered_by_world(&db(), 1, a);
+        assert_eq!(r.questions.len(), 1);
+        assert_eq!(r.questions[0].id, "b");
+        assert_eq!(r.assumed_from_lore[0]["answer"], "Mara Voss");
+        assert_eq!(r.assumed_from_lore[0]["source"], "Iron Guild");
+    }
+
+    #[test]
+    fn a_question_the_lore_does_not_answer_is_kept() {
+        let a = Ask { questions: vec![q("a", "Who leads the Iron Guild?", &["Orrin Cale", "Ilse Hart"]), q("b", "Who leads the Iron Guild?", &["Mara Voss", "a former smuggler"]), q("c", "Which city?", &["Mara Voss", "Other"])], ..Default::default() };
+        let r = answered_by_world(&db(), 1, a);
+        assert_eq!(r.questions.len(), 3, "no option stated, or both stated, or no entity named: asked");
+        assert!(r.assumed_from_lore.is_empty());
+    }
+
+    #[test]
+    fn russian_lore_works() {
+        let a = Ask { questions: vec![q("a", "Кто руководит Гильдией?", &["Оррин", "Мара"])], ..Default::default() };
+        assert_eq!(answered_by_world(&db(), 1, a).assumed_from_lore.len(), 1);
     }
 }
