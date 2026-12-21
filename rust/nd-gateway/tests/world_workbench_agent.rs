@@ -740,3 +740,19 @@ async fn the_effort_levels_are_the_ones_studio_reports_for_the_loaded_model() {
     let (_, b) = r.call("GET", "/api/ai/projects/11/think-levels", Value::Null).await;
     assert_eq!((b["levels"].clone(), b["native"].clone()), (json!(["off", "low", "medium", "high"]), json!(false)), "{b}");
 }
+
+#[tokio::test]
+async fn the_agent_is_told_about_an_existing_entity() {
+    let stage = |name: &str, extra: Value| { let mut p = json!({"kind": "note", "name": name, "summary": "s"}); for (k, v) in extra.as_object().unwrap() { p[k] = v.clone(); } json!({"action": "stage", "args": {"kind": "entity", "action": "create", "title": name, "payload": p}}).to_string() };
+    let finish = json!({"action": "finish", "args": {"answer": "Done"}}).to_string();
+    let r = rig("dupe_agent", vec![(0, stage("iron guild", json!({}))), (0, stage("Iron Guild", json!({"allow_duplicate": true}))), (0, finish)]).await;
+    r.db().execute("INSERT INTO entities (id, world_id, kind, name, summary, body, visible_to_players, created_at, updated_at) VALUES (31, 1, 'note', 'Iron Guild', 's', 'b', 1, '2026-12-03 10:00:00.000000', '2026-12-03 10:00:00.000000')", []).unwrap();
+    let (_, b) = r.call("POST", "/api/ai/projects/11/agent", json!({"goal": "add the guild"})).await;
+    let job = r.job_after(b["job_id"].as_i64().unwrap()).await;
+    assert_eq!(job["status"], "completed", "{job}");
+    let log = job["result"]["log"].to_string();
+    assert!(log.contains("already exists as entity #31"), "{log}");
+    let n: i64 = r.db().query_row("SELECT COUNT(*) FROM ai_project_changes WHERE kind='entity'", [], |x| x.get(0)).unwrap();
+    assert_eq!(n, 1, "the exact duplicate was refused, the one marked allow_duplicate was staged");
+    assert!(r.seen.lock().unwrap().iter().any(|q| q.to_string().contains("Stage an update of it instead")), "the model was told what to do");
+}

@@ -307,3 +307,27 @@ async fn undo_of_an_update_detects_drift_and_force_overrides() {
     let (s, _) = call(&app, "POST", &format!("/api/ai/projects/11/changes/{c2}/undo"), &gm, json!({})).await;
     assert_eq!(s, StatusCode::OK);
 }
+
+#[tokio::test]
+async fn a_staged_draft_carries_its_duplicates() {
+    let t = common::start_with("wba_dupes.db", &["login", "pages", "writes", "ai", "auth"], "k").await;
+    let (app, gm) = (t.app.clone(), t.gm.clone());
+    let db = rusqlite::Connection::open(&t.cfg.db_path).unwrap();
+    db.execute("INSERT INTO ai_projects (id, world_id, name, notes, created_at, updated_at) VALUES (11, 1, 'P', '', '2026-12-02 10:00:00', '2026-12-02 10:00:00')", []).unwrap();
+    db.execute("INSERT INTO entities (id, world_id, kind, name, summary, body, aliases, visible_to_players, created_at, updated_at) VALUES (901, 1, 'character', 'Ivan Petrov', 's', 'b', 'The Fox', 1, '2026-12-01 10:00:00.000000', '2026-12-01 10:00:00.000000')", []).unwrap();
+    let a = change_id(&app, &gm, "d1", "entity", "create", "", json!({"kind": "character", "name": "Иван Петров"})).await;
+    let b = change_id(&app, &gm, "d2", "entity", "create", "", json!({"kind": "character", "name": "Иван Петров"})).await;
+    let (_, list) = call(&app, "GET", "/api/ai/projects/11/changes", &gm, Value::Null).await;
+    let list: Value = serde_json::from_str(&list).unwrap();
+    let find = |id: i64| list["changes"].as_array().unwrap().iter().find(|c| c["id"] == id).unwrap().clone();
+    let da = find(a)["checks"]["dupes"].clone();
+    assert_eq!(da[0]["id"], 901, "the world's entity is found by its Cyrillic spelling: {da}");
+    let db2 = find(b)["checks"]["dupes"].clone();
+    assert!(db2.as_array().unwrap().iter().any(|h| h["change_id"] == a), "the second draft sees the first one: {db2}");
+    let none = change_id(&app, &gm, "d3", "entity", "create", "", json!({"kind": "character", "name": "Zzyzx Quill"})).await;
+    let (_, list) = call(&app, "GET", "/api/ai/projects/11/changes", &gm, Value::Null).await;
+    let list: Value = serde_json::from_str(&list).unwrap();
+    let find = |id: i64| list["changes"].as_array().unwrap().iter().find(|c| c["id"] == id).unwrap().clone();
+    assert!(find(none)["checks"].get("dupes").is_none());
+    drop(db);
+}

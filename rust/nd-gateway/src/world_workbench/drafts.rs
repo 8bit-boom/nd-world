@@ -293,6 +293,38 @@ pub(crate) fn apply_create(db: &Connection, wid: i64, pid: i64, cid: i64, user_i
     }
 }
 
+/// The likely duplicates of an entity draft, from the world AND this project's other pending create drafts (`exclude` = the draft's own id):
+/// `[{id, name, kind, how, score}]` for an existing entity, `[{change_id, ...}]` for another draft. `how`: exact, alias, normalised, translit, similar.
+pub(crate) fn dupes(db: &Connection, wid: i64, pid: i64, payload: &Map<String, Value>, exclude: i64) -> Vec<Value> {
+    let name = payload.get("name").and_then(Value::as_str).unwrap_or("").trim().to_string();
+    if name.is_empty() {
+        return vec![];
+    }
+    let mut items = dupes::existing_of(db, wid);
+    // other pending drafts are indexed with a negative id (minus the change id)
+    if let Ok(mut st) = db.prepare("SELECT id, payload_json FROM ai_project_changes WHERE project_id=?1 AND world_id=?2 AND kind='entity' AND action='create' AND status='draft' AND id<>?3") {
+        let rows: Vec<(i64, String)> = st.query_map(params![pid, wid, exclude], |r| Ok((r.get(0)?, r.get(1)?))).map(|it| it.flatten().collect()).unwrap_or_default();
+        for (cid, blob) in rows {
+            let Ok(p) = serde_json::from_str::<Value>(&blob) else { continue };
+            let n = p.get("name").and_then(Value::as_str).unwrap_or("").trim().to_string();
+            if n.is_empty() {
+                continue;
+            }
+            let kind = p.get("kind").and_then(Value::as_str).unwrap_or("").to_string();
+            items.push(dupes::Existing { id: -cid, norm: dupes::norm_name(&n), name: n, kind, aliases: list_of(p.get("aliases"), MAX_ALIASES, MAX_ALIAS_LEN) });
+        }
+    }
+    let prop = proposal::Proposal { name: name.clone(), kind: payload.get("kind").and_then(Value::as_str).unwrap_or("").to_string(), aliases: list_of(payload.get("aliases"), MAX_ALIASES, MAX_ALIAS_LEN), ..Default::default() };
+    dupes::Index::new(items).find(&prop, dupes::SIMILAR_DEFAULT).into_iter().map(|h| {
+        if h.id < 0 { json!({"change_id": -h.id, "name": h.name, "kind": h.kind, "how": h.how, "score": h.score}) } else { json!({"id": h.id, "name": h.name, "kind": h.kind, "how": h.how, "score": h.score}) }
+    }).collect()
+}
+
+/// True when a duplicate is certain (the same name, an alias or the same name once normalised), not just a near name
+pub(crate) fn sure_duplicate(hits: &[Value]) -> Option<&Value> {
+    hits.iter().find(|h| matches!(h["how"].as_str(), Some("exact" | "alias" | "normalised")))
+}
+
 /// The entity's fields as an update draft reads and writes them (also what an undo compares with)
 pub(crate) fn entity_now(db: &Connection, wid: i64, id: i64) -> Value {
     db.query_row(
@@ -374,6 +406,26 @@ mod tests {
         db.execute_batch("CREATE TABLE ai_projects (id INTEGER PRIMARY KEY, world_id INTEGER, name TEXT, instructions_json TEXT DEFAULT '{}'); CREATE TABLE worlds (id INTEGER PRIMARY KEY, name TEXT DEFAULT '', custom_kinds_json TEXT DEFAULT '[]');
             INSERT INTO worlds (id) VALUES (1); INSERT INTO ai_projects (id, world_id, name) VALUES (11, 1, 'P');").unwrap();
         db
+    }
+
+    #[test]
+    fn dupes_find_exact_alias_translit() {
+        let d = db();
+        d.execute_batch("CREATE TABLE entities (id INTEGER PRIMARY KEY, world_id INTEGER, name TEXT, kind TEXT, aliases TEXT);
+            CREATE TABLE ai_project_changes (id INTEGER PRIMARY KEY, world_id INTEGER, project_id INTEGER, kind TEXT, action TEXT, status TEXT, payload_json TEXT);
+            INSERT INTO entities VALUES (1, 1, 'Ivan Petrov', 'character', 'The Fox');
+            INSERT INTO entities VALUES (2, 1, 'Iron Guild', 'organization', '');
+            INSERT INTO ai_project_changes VALUES (7, 1, 11, 'entity', 'create', 'draft', '{\"name\":\"Mara Voss\",\"kind\":\"character\"}');").unwrap();
+        let hit = |name: &str, kind: &str| dupes(&d, 1, 11, &raw(json!({"name": name, "kind": kind})), 0);
+        assert_eq!(hit("ivan petrov", "character")[0]["how"], json!("exact"));
+        assert_eq!(hit("the fox", "character")[0]["how"], json!("alias"));
+        let tr = hit("Иван Петров", "character");
+        assert!(!tr.is_empty() && tr[0]["id"] == json!(1), "Cyrillic spelling of the same name is a hint: {tr:?}");
+        let pending = hit("Mara Voss", "character");
+        assert_eq!(pending[0]["change_id"], json!(7), "another pending draft counts");
+        assert!(hit("Completely New Name", "character").is_empty());
+        assert!(dupes(&d, 1, 11, &raw(json!({"name": "Mara Voss", "kind": "character"})), 7).is_empty(), "a draft is not its own duplicate");
+        assert!(sure_duplicate(&hit("ivan petrov", "character")).is_some());
     }
 
     #[test]

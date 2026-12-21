@@ -413,6 +413,13 @@ fn stage_change(db: &Connection, wid: i64, pid: i64, input: &Value) -> Result<Va
         let (clean_payload, found) = drafts::normalize_entity(db, wid, pid, &payload, action == "create");
         payload = clean_payload;
         checks = found;
+        // (WB-06) the likely duplicates, from the world and from this project's other pending drafts: shown before Apply, never a refusal here
+        if action == "create" {
+            let hits = drafts::dupes(db, wid, pid, &payload, 0);
+            if !hits.is_empty() {
+                checks["dupes"] = json!(hits);
+            }
+        }
     }
     let title = clean(
         input

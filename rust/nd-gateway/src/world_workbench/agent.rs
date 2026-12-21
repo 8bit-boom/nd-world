@@ -281,6 +281,15 @@ async fn run_agent(cfg: Config, wid: i64, pid: i64, jid: i64, goal: String, max_
             if input.get("title").and_then(Value::as_str).unwrap_or("").is_empty() {
                 input["title"] = json!(format!("Agent draft (job {jid})"));
             }
+            // (WB-06) a draft that is certainly an entity the world already has is refused, with the id, unless the agent says `allow_duplicate`
+            let sure = if input["kind"] == "entity" && input.get("action").and_then(Value::as_str).unwrap_or("create") == "create" && input["payload"]["allow_duplicate"] != json!(true) {
+                input["payload"].as_object().and_then(|p| { let h = super::drafts::dupes(&db, wid, pid, p, 0); super::drafts::sure_duplicate(&h).cloned() })
+            } else { None };
+            if let Some(h) = sure {
+                let target = if h["id"].is_i64() { format!("entity #{} “{}”", h["id"], h["name"].as_str().unwrap_or("")) } else { format!("draft #{} “{}”", h["change_id"], h["name"].as_str().unwrap_or("")) };
+                log.push(json!({"step":step,"action":"stage","summary":format!("Not staged: it already exists as {target}")}));
+                observation = format!("Not staged: this is already {target} ({}). Stage an update of it instead (action \"update\", ref = its id), or set payload.allow_duplicate to true only if it is really a different one.", h["how"].as_str().unwrap_or("same name"));
+            } else {
             match stage_change(&db, wid, pid, &input) {
                 Ok(list) => {
                     let op = input["operation_id"].as_str().unwrap_or("");
@@ -307,6 +316,7 @@ async fn run_agent(cfg: Config, wid: i64, pid: i64, jid: i64, goal: String, max_
                     log.push(json!({"step":step,"action":"stage","summary":format!("Refused: {message}")}));
                     observation = format!("The draft was refused: {message}");
                 }
+            }
             }
         } else if action == "make_stats" {
             // one build, waited for here, staged in THIS project's Drafts & Changes — never applied (D7, OD-2)
