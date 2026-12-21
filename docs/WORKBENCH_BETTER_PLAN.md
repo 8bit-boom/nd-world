@@ -261,7 +261,7 @@ it only if the rules still equal what Apply wrote (else 409). `rule` update keep
 `fields_only_for_the_template`, `secrets_become_a_closed_gmonly_block`, `russian_text_kept`); `T/world_workbench_apply.rs`
 `a_created_entity_has_aliases_relations_fields_a_revision_and_a_gm_note` (player view shows neither the note nor a hidden entity).
 **Acceptance:** nothing sent in D1 shape is dropped without a visible warning.
-**Depends on:** none. `Status: TODO`
+**Depends on:** none. `Status: DONE`
 
 ### WB-05 Safe undo: delete an unchanged created entity, refuse after edits (M)
 **Problem:** §1.1 Undo.
