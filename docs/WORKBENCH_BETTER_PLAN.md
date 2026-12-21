@@ -487,7 +487,7 @@ ones optional; give a one-line why". Optional questions need no answer (validate
 **Files:** `ASK`, `static/js/workbench-ask.js`, `static/css/workbench.css`.
 **Tests:** unit `why_and_optional_are_kept`, `optional_questions_may_stay_empty`; Node card order; browser 390 px.
 **Acceptance:** a card shows the 1-2 important questions open and the rest folded.
-**Depends on:** WB-16. `Status: TODO`
+**Depends on:** WB-16. `Status: DONE`
 
 ### WB-32 Options from the world itself (M)
 **Change:** `ASK_TEXT` + the creation brief (WB-11) tell the model to offer existing NPCs/locations/factions/races as options plus "a new one"; server `ask::ground_options(db, wid, &mut Ask)` marks an option `entity_id` when its label equals an entity name/alias (exact or normalised), so the card shows a small kind badge and a link. Free text stays; the recommended option stays (WB-16).
