@@ -19,6 +19,14 @@ list is dominated by invalid/test-only probes and the explicit exceptions above,
 - [x] Schedule polls can generate editable weekly or fortnightly candidates while preserving the browser's local wall-clock time through daylight-saving changes.
 - [x] Entity bulk deletion names every selected item and offers a selected-item backup download before permanent confirmation.
 
+## World Workbench: better (docs/WORKBENCH_BETTER_PLAN.md), pass 1 (branch `claude/github-repos-review-nett3f`)
+- [x] WB-01 variants and questions in one answer: one card under the tabs, a Take question, continue from / combine the whole takes.
+- [x] WB-02 created rows are GM-only unless the draft says a real `true` (and the project does not auto-apply). WB-03 rule drafts append a section; undo restores the exact old rules or refuses.
+- [x] WB-04 one normaliser for entity drafts (aliases, relations, template fields, first revision, GM-only note, warnings). WB-05 undo deletes an untouched created entity or says why not; update drift is detected, `force` overrides.
+- [x] WB-06 duplicate check at stage time; the agent is told about an existing entity. WB-07 edit / retarget (merge) / apply-many routes. WB-08 `wbDrafts` helpers. WB-09 Drafts & Changes review for a phone.
+- Deviations: the Take question counts toward the 4-question cap (the plan prepended it after the cap); `checks_json.applied` stores what Apply wrote (used by undo); the relation resolver lives in `drafts.rs` (the DI `relate` is tied to a job); undoing a quest/fact create keeps its tombstone but checks the row is unchanged; apply by the agent records author id 0; the review DOM is `static/js/workbench-review.js` (not inside `workbench-panels.js`).
+- Not verified: nothing was run against a real Inkling/Qwen model; all browser tests use the fake Studio.
+
 ## World Workbench (Rust-only MVP)
 - [x] GM project evidence sources, source pin/include controls and live/project-file/web source resolution.
 - [x] Source snapshots with normalized text, content hash and retrieval time; live-source refresh and missing-state detection.

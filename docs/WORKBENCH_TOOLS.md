@@ -173,3 +173,21 @@ Added functions: `d(sides)`, `roll("4d6kh3")` (a map with `total` and `detail`),
 ## Files
 
 `world_workbench/script.rs` (Rhai, dice), `docs.rs` (Markdown model, html, docx, xlsx, csv, zip), `pdfdoc.rs` (PDF writer and font subset), `files.rs` (storage, serving, reading), `tools.rs` (dispatch, chat blocks); UI in `static/js/workbench-files.js` (Node test `rust/nd-gateway/tests/workbench_files.js`); Rust tests in each module and `rust/nd-gateway/tests/world_workbench_tools.rs`, plus a chat case in `workbench_turns.rs`.
+
+## Drafts: how a staged world change is made, checked, reviewed and undone (WB-02 .. WB-09)
+
+- **Hidden by default (WB-02).** Anything the Workbench creates is GM-only. Only a payload with a real boolean `visible_to_players: true` on a project that does
+  not auto-apply is shown to players (`"true"` as text is not enough).
+- **One shape for an entity draft (WB-04).** `drafts::normalize_entity` cleans every entity draft when it is staged: kind (the project default, else
+  `character` with a warning), subtype, summary, tags and aliases as lists, folder, relations (`{to, type}`, resolved by id / exact name / alias only), template
+  fields and a GM-only provenance note. What was cut or left out is listed in `checks.warnings`. Apply writes the entity, its aliases, template fields, first revision
+  (source "Workbench (project)"), the note and the relations in one transaction. A rules draft appends a section to the rules (WB-03).
+- **Duplicates (WB-06).** A staged create carries `checks.dupes` (`[{id|change_id, name, kind, how, score}]`; `how`: exact, alias, normalised, translit, similar)
+  from the world and from the project's other pending drafts. The agent's `stage` action refuses a *sure* duplicate (exact / alias / normalised) and tells the
+  model which entity exists, unless the payload says `allow_duplicate: true`.
+- **Undo (WB-05).** Undoing a created entity deletes it (no tombstone) only while nothing happened to it since; otherwise 409 with `reasons`. Undoing an entity update
+  that drifted answers 409 with `current` and `fields`; `{"force": true}` puts the old text back anyway. The page asks before forcing.
+- **Review (WB-07 .. WB-09).** `…/edit`, `…/retarget` (merge a new-entity draft into an existing entity: fill, append or replace; replace needs `confirm_replace`)
+  and `…/apply-many` (a report per id). The page (`workbench-review.js` on `workbench-drafts.js`) groups drafts by kind, shows duplicate badges with
+  "Merge into #id instead" / "Keep as new", a diff for updates, an edit form, and a bar that applies or discards the ticked ones and says which failed and why.
+

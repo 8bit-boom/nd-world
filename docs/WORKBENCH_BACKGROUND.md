@@ -119,3 +119,19 @@ Files: `world_workbench/ask.rs` (`split_variants`), `world_workbench/turn.rs` (`
 
 **Not verified with a real model:** that Inkling 2 Mini and Qwen3.8 27B write the `Label:` line and honour the
 `::: variant` sections, and how different the takes really are at +0.15 temperature per slot.
+
+### Variants and questions in one answer (WB-01)
+
+The two used to exclude each other: an answer with `::: variant` takes never reached the question check, so questions the model wrote inside a take
+(or as prose after the takes) were lost and the turn ended `done`. Now the inline split runs **first**, then the asks are looked for in three places: after
+the takes (a closed `nd-ask` fence), inside a take (lifted out of it, so the take stays clean text), and as a numbered prose list under "Questions:". All
+of them are merged into ONE card (`ask::merge`, at most 4 questions in all) and the turn parks as `waiting` with the takes already saved on the message.
+
+The card starts with a **Take** question (`id: take`, multi, options "B — label") unless the model asked it itself. The page preselects the tab that is
+open and follows the GM to another tab until the GM touches the question. Answering continues from the take: one tick = "Continue from take B", two or
+more = "Combine takes A and C", and the model sees the **whole** of the chosen takes (`HISTORY_TAKE_CHARS` for earlier messages, `FULL_TAKE_CHARS` for the
+one being continued), not just the labels. "Skip these, just continue" works as before. Requested variants (the composer's 2-4) may also ask when the
+GM asked for questions (`wants_questions`); otherwise they never stop to ask.
+
+Tab names: a generic label ("A", "Variant 2", "Option B") is replaced by the first line of the take (`clean_label` / `wbVariants.tabLabel`).
+
