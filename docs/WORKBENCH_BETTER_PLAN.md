@@ -522,7 +522,7 @@ ones optional; give a one-line why". Optional questions need no answer (validate
 **Files:** `ASK`, `TURN`.
 **Tests:** unit for each rule (ru/en).
 **Acceptance:** a card never shows an English question to a Russian request or a bare yes/no without buttons.
-**Depends on:** WB-01. `Status: TODO`
+**Depends on:** WB-01. `Status: DONE`
 
 ### WB-37 Question templates per kind (S)
 **Change:** `create_ctx::question_hints(kind)` (character, location, faction, item, quest; en/ru) appended to `ASK_CREATION_TEXT` ("for a character: role, allegiance, secret; for a location: ..."); ≤120 tokens.
