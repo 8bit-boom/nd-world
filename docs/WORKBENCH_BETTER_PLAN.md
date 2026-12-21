@@ -272,7 +272,7 @@ same "unchanged since apply" check. Apply stores what it wrote (in `checks_json.
 **Tests:** `T/world_workbench_apply.rs` `undo_deletes_an_untouched_created_entity`, `undo_refuses_after_an_edit_and_says_why`,
 `undo_of_an_update_detects_drift_and_force_overrides`.
 **Acceptance:** no tombstones; no silent overwrite of GM edits.
-**Depends on:** WB-04. `Status: TODO`
+**Depends on:** WB-04. `Status: DONE`
 
 ### WB-06 Duplicate check at stage time (world and pending drafts) (M)
 **Problem:** §1.1 Duplicates.
