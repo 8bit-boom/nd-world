@@ -756,3 +756,53 @@ async fn the_agent_is_told_about_an_existing_entity() {
     assert_eq!(n, 1, "the exact duplicate was refused, the one marked allow_duplicate was staged");
     assert!(r.seen.lock().unwrap().iter().any(|q| q.to_string().contains("Stage an update of it instead")), "the model was told what to do");
 }
+
+#[tokio::test]
+async fn stage_many_stages_a_batch_in_one_step() {
+    let batch: Vec<Value> = (1..=10).map(|i| json!({"kind": "entity", "action": "create", "payload": {"kind": "npc", "name": format!("Missing page {i}"), "summary": "A page the wiki lacks", "tags": "harbour, missing"}})).collect();
+    let mut over = batch.clone();
+    over.push(json!({"payload": {"name": "Eleventh"}}));
+    // one exact duplicate of an existing entity, one bare object without a payload
+    let mut mixed = vec![json!({"kind": "entity", "action": "create", "payload": {"kind": "character", "name": "Warden Rusk"}}), json!({"name": "Bare Object", "kind": "location"})];
+    mixed.extend(over.iter().take(2).cloned());
+    let script = vec![
+        (0, json!({"action": "stage_many", "args": {"drafts": over}}).to_string()),
+        (0, json!({"action": "stage_many", "args": {"drafts": mixed}}).to_string()),
+        (0, json!({"action": "stage_many", "args": {"drafts": []}}).to_string()),
+        (0, json!({"action": "finish", "args": {"answer": "Staged the missing pages."}}).to_string()),
+    ];
+    let r = rig("agent_many", script).await;
+    r.db().execute("INSERT INTO entities (id, world_id, kind, name, summary, body, visible_to_players, created_at, updated_at) VALUES (701, 1, 'character', 'Warden Rusk', 'Keeps the gate', 'b', 1, '2026-12-03 10:00:00.000000', '2026-12-03 10:00:00.000000')", []).unwrap();
+    let (s, b) = r.call("POST", "/api/ai/projects/11/agent", json!({"goal": "Make the missing pages", "max_steps": 6})).await;
+    assert_eq!(s, StatusCode::OK, "{b}");
+    let job = r.job_after(b["job_id"].as_i64().unwrap()).await;
+    assert_eq!(job["status"], "completed", "{job}");
+    let drafts: Vec<(String, String)> = {
+        let db = r.db();
+        let mut st = db.prepare("SELECT status, payload_json FROM ai_project_changes ORDER BY id").unwrap();
+        st.query_map([], |x| Ok((x.get(0)?, x.get(1)?))).unwrap().flatten().collect()
+    };
+    // step 1: ten staged, the eleventh refused; step 2: the duplicate refused, the bare object and the two repeats of step 1 staged as other drafts
+    assert!(drafts.iter().all(|d| d.0 == "draft"), "{drafts:?}");
+    assert!(drafts.iter().filter(|d| d.1.contains("Missing page")).count() >= 10, "{drafts:?}");
+    assert!(!drafts.iter().any(|d| d.1.contains("Eleventh")), "the eleventh was refused");
+    assert!(drafts.iter().any(|d| d.1.contains("Bare Object")), "a bare entity object is an entity draft");
+    assert!(!drafts.iter().any(|d| d.1.contains("\"name\":\"Warden Rusk\"")), "an exact duplicate of an existing entity is not staged");
+    // the model saw one line per draft
+    let seen = r.seen.lock().unwrap();
+    let all = seen.iter().map(|x| x.to_string()).collect::<Vec<_>>().join("\n");
+    assert!(all.contains("1. Staged as draft change") && all.contains("at most 10 drafts per stage_many") && all.contains("already entity #701"), "{all}");
+}
+
+#[tokio::test]
+async fn the_agent_sees_the_draft_shape() {
+    let r = rig("agent_shape", vec![(0, json!({"action": "finish", "args": {"answer": "ok"}}).to_string())]).await;
+    r.db().execute("INSERT INTO entities (id, world_id, kind, name, summary, body, visible_to_players, created_at, updated_at) VALUES (701, 1, 'character', 'Warden Rusk', 'Keeps the gate', 'b', 1, '2026-12-03 10:00:00.000000', '2026-12-03 10:00:00.000000')", []).unwrap();
+    let (_, b) = r.call("POST", "/api/ai/projects/11/agent", json!({"goal": "Create a new character for the gate"})).await;
+    r.job_after(b["job_id"].as_i64().unwrap()).await;
+    let seen = r.seen.lock().unwrap();
+    let sys = seen[0]["messages"][0]["content"].as_str().unwrap_or("").to_string();
+    for needle in ["aliases", "relations", "secrets", "stage_many", "GM-only until the GM turns them on", "CREATION BRIEF", "Warden Rusk"] {
+        assert!(sys.contains(needle), "{needle} is missing from the agent's system text");
+    }
+}

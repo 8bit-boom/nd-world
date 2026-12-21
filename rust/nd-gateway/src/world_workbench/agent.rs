@@ -100,16 +100,60 @@ pub(super) fn resume_agent(cfg: &Config, db: &Connection, wid: i64, pid: i64, ji
     true
 }
 
+/// Drafts one `stage_many` step may stage
+pub(crate) const MAX_STAGE_MANY: usize = 10;
+/// The tokens of the creation brief the agent's system text carries (the chat's is larger)
+const AGENT_BRIEF_TOKENS: i64 = 800;
+
+/// The shape of an entity draft, told to the agent (WB-14): the fields the draft normaliser reads, so nothing is silently dropped.
+const DRAFT_SHAPE_TEXT: &str = "An entity draft's payload: {name (required), kind (one of the KINDS below), subtype, summary (one sentence), body (plain prose in the world's voice, no markers or citation chips), tags [..], aliases [..], folder, relations [{to: an existing name, type}], fields {template field label: text}, secrets (GM-only text; the server wraps it in a closed [gmonly] block)}. Drafts are GM-only until the GM turns them on; never put secrets in body. \"stage_many\" {drafts: [up to 10 of {kind: \"entity\", action: \"create\", title, payload}]} stages several in one step and answers one line per draft.";
+
+/// Stage one draft for the agent: (what the model is told, the change id when staged, whether it was applied, the line for the step log).
+fn stage_one(db: &Connection, wid: i64, pid: i64, input: &Value, auto_apply: bool) -> (String, Option<i64>, bool, String) {
+    // (WB-06) a draft that is certainly an entity the world already has is refused, with the id, unless the agent says `allow_duplicate`
+    let sure = if input["kind"] == "entity" && input.get("action").and_then(Value::as_str).unwrap_or("create") == "create" && input["payload"]["allow_duplicate"] != json!(true) {
+        input["payload"].as_object().and_then(|p| { let h = super::drafts::dupes(db, wid, pid, p, 0); super::drafts::sure_duplicate(&h).cloned() })
+    } else { None };
+    if let Some(h) = sure {
+        let target = if h["id"].is_i64() { format!("entity #{} “{}”", h["id"], h["name"].as_str().unwrap_or("")) } else { format!("draft #{} “{}”", h["change_id"], h["name"].as_str().unwrap_or("")) };
+        return (format!("Not staged: this is already {target} ({}). Stage an update of it instead (action \"update\", ref = its id), or set payload.allow_duplicate to true only if it is really a different one.", h["how"].as_str().unwrap_or("same name")), None, false, format!("Not staged: it already exists as {target}"));
+    }
+    match stage_change(db, wid, pid, input) {
+        Ok(list) => {
+            let op = input["operation_id"].as_str().unwrap_or("");
+            let id = list["changes"].as_array().and_then(|a| a.iter().find(|c| c["operation_id"] == op)).and_then(|c| c["id"].as_i64());
+            let warn: Vec<String> = id.and_then(|i| db.query_row("SELECT COALESCE(checks_json,'') FROM ai_project_changes WHERE id=?1", params![i], |r| r.get::<_, String>(0)).ok())
+                .and_then(|c| serde_json::from_str::<Value>(&c).ok()).and_then(|c| c["warnings"].as_array().map(|w| w.iter().filter_map(|x| x.as_str().map(|t| clean(t, 160))).take(3).collect())).unwrap_or_default();
+            let warn_text = if warn.is_empty() { String::new() } else { format!(" Warnings: {}", warn.join(" ")) };
+            // an auto-applying project writes the draft at once (undo stays available in Drafts & Changes); a refusal (a conflict ...) leaves it a draft.
+            // AI statistics are never auto-applied: the GM reads the diff and clicks Apply (plan D7, OD-2).
+            let did_apply = match (auto_apply, id) {
+                (true, Some(id)) if input.get("kind").and_then(Value::as_str) != Some("entity_stats") => apply_change_response(db, wid, pid, id).status() == StatusCode::OK,
+                _ => false,
+            };
+            let title = input["title"].as_str().unwrap_or("");
+            if did_apply {
+                (format!("Staged and applied as change #{} (applied hidden from players; the GM can show it and can undo it).{warn_text}", id.unwrap_or(0)), id, true, format!("Applied #{} ({title})", id.unwrap_or(0)))
+            } else {
+                let msg = if auto_apply { format!("Staged as draft change #{} but it could not be applied automatically; the GM reviews it.{warn_text}", id.unwrap_or(0)) } else { format!("Staged as draft change #{}. It is not applied; the GM reviews it.{warn_text}", id.unwrap_or(0)) };
+                (msg, id, false, format!("Staged draft #{} ({title})", id.unwrap_or(0)))
+            }
+        }
+        Err((_, message)) => (format!("The draft was refused: {message}"), None, false, format!("Refused: {message}")),
+    }
+}
+
 fn agent_system(max_steps: i64) -> String {
     format!(
         "You are the nd-world World Workbench agent. You work for the game master on their campaign world, in at most {max_steps} steps. Each step you answer with ONE JSON object:\n\
          {{\"action\": <name>, \"args\": {{...}}, \"note\": \"why\"}}\n\
          Read tools (they only look things up): search_entities {{query}}, get_entity {{entity_id}}, search_facts {{query}}, list_quests {{query}}, get_rules {{}}, list_sessions {{query}}, search_project_sources {{query}}.\n\
-         \"stage\" proposes a change for the GM to review; it never changes the world. args: {{kind: entity|quest|fact|rule|session|random_table, action: create|update, title, ref (the id when updating), payload: {{...the new row's fields...}}}}.\n\
+         \"stage\" proposes a change for the GM to review; it never changes the world. args: {{kind: entity|quest|fact|rule|session|random_table, action: create|update, title, ref (the id when updating), payload: {{...the new row's fields...}}}}. {draft_shape}\n\
          \"finish\" ends the job: args {{answer}} — your findings or what you staged, citing evidence as [S1]/[E12] labels shown in the observations. Say plainly what is unknown; never invent canon the observations do not show.\n\
          {}\n\
          Look things up before staging, stage only what the goal asks for, and finish before you run out of steps.",
-        super::tools::AGENT_TEXT
+        super::tools::AGENT_TEXT,
+        draft_shape = DRAFT_SHAPE_TEXT,
     )
 }
 
@@ -118,7 +162,7 @@ fn agent_system(max_steps: i64) -> String {
 fn agent_schema(allow_ask: bool) -> Value {
     let mut names: Vec<&str> = READ_TOOLS.to_vec();
     names.extend(super::tools::WORK_TOOLS);
-    names.extend(["stage", "finish", "make_stats"]);
+    names.extend(["stage", "stage_many", "finish", "make_stats"]);
     if allow_ask {
         names.push("ask");
     }
@@ -238,6 +282,14 @@ async fn run_agent(cfg: Config, wid: i64, pid: i64, jid: i64, goal: String, max_
         if auto_apply { " IMPORTANT: this project auto-applies: every draft you stage is written into the world at once (the GM can undo it afterwards), so stage only what the goal asks for, once, and correctly." } else { "" },
         // the agent can pause and ask, but only for a choice that truly belongs to the GM
         if allow_ask { " You may also stop and ASK the GM: {\"action\":\"ask\",\"args\":{\"preface\":\"one line\",\"questions\":[{\"id\":\"tier\",\"question\":\"…\",\"options\":[{\"label\":\"…\",\"description\":\"…\"}]}]}} — 2 to 4 options each, at most 4 questions. Use it only for a choice only the GM can make (which tier, which tone, which of two things the world leaves open), never for permission, never twice for the same thing, and never when the evidence already answers it." } else { "" });
+    // (WB-14) the facts a new entity must fit: kinds, template fields, names in use, tags (small: the agent's context also holds every observation)
+    let system = match writes::open(&cfg) {
+        Some(db) => {
+            let hint = super::create_ctx::kind_hint_of(&db, wid, &goal).unwrap_or_default();
+            format!("{system}\n\n{}", super::create_ctx::brief(&db, wid, pid, &hint, &goal, AGENT_BRIEF_TOKENS))
+        }
+        None => system,
+    };
     let mut messages: Vec<Value> = match resume.as_ref() {
         Some(s) if !s.messages.is_empty() => s.messages.clone(),
         _ => vec![json!({"role":"user","content":format!("Goal: {goal}\n\nProject notes: {}", if notes.trim().is_empty() { "(none)".to_string() } else { clean(&notes, 2000) })})],
@@ -281,42 +333,49 @@ async fn run_agent(cfg: Config, wid: i64, pid: i64, jid: i64, goal: String, max_
             if input.get("title").and_then(Value::as_str).unwrap_or("").is_empty() {
                 input["title"] = json!(format!("Agent draft (job {jid})"));
             }
-            // (WB-06) a draft that is certainly an entity the world already has is refused, with the id, unless the agent says `allow_duplicate`
-            let sure = if input["kind"] == "entity" && input.get("action").and_then(Value::as_str).unwrap_or("create") == "create" && input["payload"]["allow_duplicate"] != json!(true) {
-                input["payload"].as_object().and_then(|p| { let h = super::drafts::dupes(&db, wid, pid, p, 0); super::drafts::sure_duplicate(&h).cloned() })
-            } else { None };
-            if let Some(h) = sure {
-                let target = if h["id"].is_i64() { format!("entity #{} “{}”", h["id"], h["name"].as_str().unwrap_or("")) } else { format!("draft #{} “{}”", h["change_id"], h["name"].as_str().unwrap_or("")) };
-                log.push(json!({"step":step,"action":"stage","summary":format!("Not staged: it already exists as {target}")}));
-                observation = format!("Not staged: this is already {target} ({}). Stage an update of it instead (action \"update\", ref = its id), or set payload.allow_duplicate to true only if it is really a different one.", h["how"].as_str().unwrap_or("same name"));
+            let (obs, id, did_apply, summary) = stage_one(&db, wid, pid, &input, auto_apply);
+            if let Some(id) = id {
+                staged.push(id);
+                if did_apply { applied.push(id); }
+            }
+            log.push(json!({"step":step,"action":"stage","summary":summary}));
+            observation = obs;
+        } else if action == "stage_many" {
+            // (WB-14) up to MAX_STAGE_MANY drafts in one step: one observation line each, warnings included
+            let Some(db) = writes::open(&cfg) else { return };
+            let list: Vec<Value> = args.get("drafts").or_else(|| args.get("entities")).or_else(|| args.get("items")).and_then(Value::as_array).cloned().unwrap_or_default();
+            if list.is_empty() {
+                log.push(json!({"step":step,"action":"stage_many","summary":"no drafts"}));
+                observation = "\"stage_many\" needs args {drafts: [ {kind, action, title, payload} ... ]} with 1 to 10 drafts.".to_string();
             } else {
-            match stage_change(&db, wid, pid, &input) {
-                Ok(list) => {
-                    let op = input["operation_id"].as_str().unwrap_or("");
-                    let id = list["changes"].as_array().and_then(|a| a.iter().find(|c| c["operation_id"] == op)).and_then(|c| c["id"].as_i64());
+                let mut lines: Vec<String> = Vec::new();
+                let (mut ok, mut refused) = (0, 0);
+                for (k, d) in list.iter().enumerate() {
+                    if k >= MAX_STAGE_MANY {
+                        lines.push(format!("{}. Not staged: at most {MAX_STAGE_MANY} drafts per stage_many; send the rest in another step.", k + 1));
+                        refused += 1;
+                        continue;
+                    }
+                    let mut input = d.clone();
+                    // a bare entity object (name, kind, body ...) is an entity draft
+                    if !input.get("payload").is_some_and(Value::is_object) {
+                        if input.is_object() { input = json!({"kind": "entity", "action": "create", "payload": d}); } else { lines.push(format!("{}. Not staged: not an object.", k + 1)); refused += 1; continue; }
+                    }
+                    if input.get("kind").and_then(Value::as_str).unwrap_or("").is_empty() { input["kind"] = json!("entity"); }
+                    input["operation_id"] = json!(format!("agent-{jid}-{step}-{}", k + 1));
+                    if input.get("title").and_then(Value::as_str).unwrap_or("").is_empty() {
+                        input["title"] = json!(input["payload"].get("name").or_else(|| input["payload"].get("title")).and_then(Value::as_str).map(|n| format!("Create {n}")).unwrap_or_else(|| format!("Agent draft (job {jid})")));
+                    }
+                    let (obs, id, did_apply, _) = stage_one(&db, wid, pid, &input, auto_apply);
                     if let Some(id) = id {
                         staged.push(id);
-                    }
-                    // an auto-applying project writes the draft at once (undo stays available in Drafts & Changes); a refusal (a conflict ...) leaves it a draft.
-                    // AI statistics are never auto-applied: the GM reads the diff and clicks Apply (plan D7, OD-2).
-                    let did_apply = match (auto_apply, id) {
-                        (true, Some(id)) if input.get("kind").and_then(Value::as_str) != Some("entity_stats") => apply_change_response(&db, wid, pid, id).status() == StatusCode::OK,
-                        _ => false,
-                    };
-                    if did_apply {
-                        applied.push(id.unwrap_or(0));
-                        log.push(json!({"step":step,"action":"stage","summary":format!("Applied #{} ({})", id.unwrap_or(0), input["title"].as_str().unwrap_or(""))}));
-                        observation = format!("Staged and applied as change #{} (applied hidden from players; the GM can show it and can undo it).", id.unwrap_or(0));
-                    } else {
-                        log.push(json!({"step":step,"action":"stage","summary":format!("Staged draft #{} ({})", id.unwrap_or(0), input["title"].as_str().unwrap_or(""))}));
-                        observation = if auto_apply { format!("Staged as draft change #{} but it could not be applied automatically; the GM reviews it.", id.unwrap_or(0)) } else { format!("Staged as draft change #{}. It is not applied; the GM reviews it.", id.unwrap_or(0)) };
-                    }
+                        if did_apply { applied.push(id); }
+                        ok += 1;
+                    } else { refused += 1; }
+                    lines.push(format!("{}. {}", k + 1, clean(&obs, 400)));
                 }
-                Err((_, message)) => {
-                    log.push(json!({"step":step,"action":"stage","summary":format!("Refused: {message}")}));
-                    observation = format!("The draft was refused: {message}");
-                }
-            }
+                log.push(json!({"step":step,"action":"stage_many","summary":format!("Staged {ok} draft(s), {refused} not staged")}));
+                observation = lines.join("\n");
             }
         } else if action == "make_stats" {
             // one build, waited for here, staged in THIS project's Drafts & Changes — never applied (D7, OD-2)
