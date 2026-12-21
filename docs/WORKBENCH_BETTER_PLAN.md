@@ -449,7 +449,7 @@ names checked against the world (exact/alias removed, translit marked). "✨" ch
 **Files:** `WB`, `world_workbench/drafts.rs`, `static/js/workbench-drafts.js`, `static/js/workbench-panels.js`.
 **Tests:** `T/world_workbench.rs` `name_suggestions_skip_existing_names`, `suggest_refuses_bad_fields`, player 403; Node chips.
 **Acceptance:** five fresh names in one tap.
-**Depends on:** WB-04, WB-06, WB-11. `Status: TODO`
+**Depends on:** WB-04, WB-06, WB-11. `Status: DONE`
 
 ### WB-22 Assume mode (M)
 **Change:** `ask_mode = "assume"` (`ASSUME_TEXT`); the ask is stored `status='assumed'`, attached as `assumed`, the turn ends `done`, rounds not consumed;
