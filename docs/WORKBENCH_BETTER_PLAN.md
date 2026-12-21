@@ -369,7 +369,7 @@ toggle (one message, `aria-pressed`, optional kind select).
 sent), `variant_mode_stages_only_the_chosen_variant`, `a_regenerated_answer_discards_its_old_drafts`, `a_broken_draft_block_says_why`,
 `auto_apply_does_not_apply_chat_drafts`; unit `is_creation_request` en/ru.
 **Acceptance:** "Create a dwarven smith for Ironhold" ends with a staged, GM-only, dupe-checked draft one tap from Apply.
-**Depends on:** WB-04, WB-06, WB-11. `Status: TODO`
+**Depends on:** WB-04, WB-06, WB-11. `Status: DONE`
 
 ### WB-13 Draft chips, and "Make drafts from this" without the agent (M)
 **Change:** `workbench-markdown.js` renders `[[draft:…]]` chips (Review / Apply / Discard, dupe badge, result on the chip). Route
