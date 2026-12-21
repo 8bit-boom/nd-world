@@ -379,7 +379,7 @@ sent), `variant_mode_stages_only_the_chosen_variant`, `a_regenerated_answer_disc
 **Tests:** `T/world_workbench.rs` `drafts_from_text_stages_what_the_model_found` (player 403, signed out 401), `drafts_from_text_survives_plain_mode`; Node chip
 rendering and escaping.
 **Acceptance:** a prose answer becomes drafts in one request.
-**Depends on:** WB-04, WB-06, WB-11. `Status: TODO`
+**Depends on:** WB-04, WB-06, WB-11. `Status: DONE`
 
 ### WB-14 The agent learns the draft shape; `stage_many` (M)
 **Change:** `agent_system` gets the D1 fields and a ≤800-token brief; action `stage_many {drafts: [≤10]}` with one observation line each; warnings in
