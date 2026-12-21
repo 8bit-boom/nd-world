@@ -459,7 +459,7 @@ collapsed "Assumed: … — change".
 **Tests:** `T/workbench_ask.rs` `assume_mode_answers_and_attaches_assumptions`, `revising_an_assumption_continues`, `unchanged_assumptions_start_nothing`,
 `assume_mode_never_waits_after_a_restart_sweep`; Node.
 **Acceptance:** an immediate answer whose 2-3 key choices are one tap to change.
-**Depends on:** WB-16. `Status: TODO`
+**Depends on:** WB-16. `Status: DONE`
 
 ### WB-23 Docs and status for pass 3 (S)
 **Depends on:** the pass's items. `Status: TODO`
