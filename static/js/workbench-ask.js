@@ -89,7 +89,7 @@
       // "You decide": the AI picks and says what it picked
       if (!disabled && !confirm && (q.options || []).length) out.push('<label class="wb-ask-decide"><input type="checkbox" name="d-' + qid + '"' + (given && given.decide ? " checked" : "") + '><span>You decide</span></label>');
       // (WB-18) "Remember": this answer is kept for the project and the AI stops asking it (the Take question is never remembered)
-      if (!disabled && q.id !== "take" && !confirm) out.push('<label class="wb-ask-remember"><input type="checkbox" name="r-' + qid + '"><span>Remember for this project</span></label>');
+      if (!disabled && q.id !== "take" && !confirm) out.push('<label class="wb-ask-remember"><input type="checkbox" name="r-' + qid + '"><span>Always (remember for this project)</span></label>');
       // the page always offers an Other text box (a question without options is answered here)
       out.push('<label class="wb-ask-other"><span class="wb-ask-other-label">' + (confirm ? "What should change?" : (q.options || []).length ? "Other" : "Your answer") + '</span><input type="text" name="o-' + qid + '" maxlength="1000" autocomplete="off" value="' + esc(given ? given.other : "") + '"></label>');
       out.push("</fieldset>");

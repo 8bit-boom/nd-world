@@ -83,6 +83,7 @@
     if ($("wb-ask-mode")) $("wb-ask-mode").value = ["never", "when_needed", "creation", "assume"].indexOf(s.ask_mode) >= 0 ? s.ask_mode : "when_needed";
     if ($("wb-ask-rounds")) $("wb-ask-rounds").value = s.max_asks == null ? "" : s.max_asks;
     if ($("wb-prefs")) $("wb-prefs").value = (s.prefs || []).join("\n");
+    prefsList();
     if ($("wb-variants-count")) $("wb-variants-count").value = s.variants == null ? "" : s.variants;
     if ($("wb-inline-variants")) $("wb-inline-variants").checked = s.inline_variants !== false;
     $("wb-s-sum").textContent = (d.profile ? "Profile: " + d.profile.name + (d.profile.off ? " (off)" : "") + ". " : "") + "In use: " + summary(d.effective);
@@ -125,6 +126,22 @@
     root.wbSamplingLoad = load;
   }
 
+  // (WB-39) the remembered choices as a list, each with a Delete: it edits the text box and saves
+  function prefsList() {
+    const box = $("wb-prefs-list"), area = $("wb-prefs");
+    if (!box || !area) return;
+    box.textContent = "";
+    area.value.split("\n").map((l) => l.trim()).filter(Boolean).forEach((line) => {
+      const row = document.createElement("div");
+      row.className = "wb-prefs-row";
+      const t = document.createElement("span"); t.textContent = line;
+      const b = document.createElement("button");
+      b.type = "button"; b.textContent = "Delete"; b.setAttribute("aria-label", "Delete the remembered choice: " + line);
+      b.onclick = () => { area.value = area.value.split("\n").filter((l) => l.trim() !== line).join("\n"); prefsList(); saveAsk(); };
+      row.append(t, b);
+      box.appendChild(row);
+    });
+  }
   // the questions/variants block posts only its own keys, so it never rewrites the sampling fields
   async function saveAsk() {
     const msg = $("wb-ask-msg");

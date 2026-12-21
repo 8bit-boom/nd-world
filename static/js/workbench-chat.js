@@ -354,7 +354,7 @@
   function askValues(form, ask) {
     return ((ask && ask.questions) || []).map((q) => ({
       id: q.id,
-      choices: Array.prototype.slice.call(form.querySelectorAll('fieldset[data-q="' + q.id + '"] input:checked')).map((i) => i.value),
+      choices: Array.prototype.slice.call(form.querySelectorAll('fieldset[data-q="' + q.id + '"] input[name^="q-"]:checked')).map((i) => i.value),
       other: (form.querySelector('input[name="o-' + q.id + '"]') || {}).value || "",
       decide: !!(form.querySelector('input[name="d-' + q.id + '"]') || {}).checked,
       remember: !!(form.querySelector('input[name="r-' + q.id + '"]') || {}).checked,

@@ -343,3 +343,7 @@ div.wb-dr-warn{font-size:.76rem;color:var(--text-dim);border:0;margin:.15rem 0}
   .wb-ask-other{display:flex;align-items:center}
   .wb-ask-other input{flex:1 1 auto;min-width:0}
 }
+.wb-prefs-list{display:flex;flex-direction:column;gap:.3rem;margin:.3rem 0}
+.wb-prefs-row{display:flex;gap:.5rem;align-items:center;justify-content:space-between}
+.wb-prefs-row span{overflow-wrap:anywhere}
+.wb-prefs-row button{min-height:2.4rem;cursor:pointer}

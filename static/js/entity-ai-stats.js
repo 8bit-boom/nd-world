@@ -236,7 +236,7 @@
         e.preventDefault();
         var a = state.view.ask;
         var values = (a.questions || []).map(function (q) {
-          return { id: q.id, choices: Array.prototype.slice.call(form.querySelectorAll('fieldset[data-q="' + q.id + '"] input:checked')).map(function (i) { return i.value; }), other: (form.querySelector('input[name="o-' + q.id + '"]') || {}).value || "" };
+          return { id: q.id, choices: Array.prototype.slice.call(form.querySelectorAll('fieldset[data-q="' + q.id + '"] input[name^="q-"]:checked')).map(function (i) { return i.value; }), other: (form.querySelector('input[name="o-' + q.id + '"]') || {}).value || "" };
         });
         var payload = root.wbAsk.collect(values, (form.querySelector('input[name="note"]') || {}).value);
         if (!root.wbAsk.validate(a, payload).ok) { note(root.wbAsk.NOTHING); return; }

@@ -1052,3 +1052,27 @@ async fn a_creation_turn_gets_the_question_hints_of_its_kind() {
     r.finished(v["turn_id"].as_i64().unwrap()).await;
     assert!(!last_system(&r).contains("role,"), "no hints when the AI may not ask");
 }
+
+#[tokio::test]
+async fn a_remembered_choice_can_be_deleted() {
+    let r = rig("ask_pref_delete", vec![], 0).await;
+    r.queue(RECOMMENDING);
+    let (tid, _, _) = r.asked(json!({})).await;
+    r.queue("Grim it is.");
+    let (_, a) = r.answer(tid, json!({"answers": [{"id": "tone", "choices": ["Grim"]}, {"id": "size", "choices": ["City"]}], "remember": ["tone", "size"]})).await;
+    r.finished(a["turn_id"].as_i64().unwrap()).await;
+    let (_, v) = r.call("GET", "/api/ai/projects/11/wb-settings", None).await;
+    let prefs: Vec<String> = v["settings"]["prefs"].as_array().unwrap().iter().map(|x| x.as_str().unwrap().to_string()).collect();
+    assert_eq!(prefs.len(), 2, "{v}");
+    // delete one: the list shrinks and the model is no longer told about it
+    let keep = prefs.iter().find(|p| p.ends_with("City")).unwrap().clone();
+    set(&r, json!({"prefs": [keep.clone()]})).await;
+    r.queue("Ok.");
+    let (_, n) = r.ask(json!({})).await;
+    r.finished(n["turn_id"].as_i64().unwrap()).await;
+    let sys = last_system(&r);
+    assert!(sys.contains(&keep) && !sys.contains("Grim"), "{sys}");
+    set(&r, json!({"prefs": []})).await;
+    let (_, v) = r.call("GET", "/api/ai/projects/11/wb-settings", None).await;
+    assert_eq!(v["settings"]["prefs"], json!([]));
+}

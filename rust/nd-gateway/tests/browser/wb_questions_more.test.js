@@ -175,3 +175,36 @@ for (const look of W.LOOKS) {
     assert.ok(studio.requests.some((r) => JSON.stringify(r).includes('How big is the feast? → Huge')), 'hidden steps are still answered');
   });
 }
+
+// WB-18/39: tick "Always", see it in the settings list, delete it
+for (const look of W.LOOKS) {
+  test('WB-39 an Always tick is remembered and can be deleted from the list, ' + look.name, { skip: pre.skip }, async () => {
+    studio.reset();
+    studio.push({ match: 'My answers', reply: 'Grim feast.' });
+    studio.push({ match: 'Tell me about a banquet', reply: 'Tone?\n```nd-ask\n{"questions": [{"id": "tone", "header": "Tone", "question": "How dark should the banquet be?", "options": [{"label": "Grim"}, {"label": "Warm"}]}]}\n```' });
+    const page = await W.openLook(browser, gw, look);
+    const pid = await W.makeProject(page, gw.base, 'Always ' + look.name);
+    await W.openWorkbench(page, pid);
+    await page.fill('#wb-chat-input', 'Tell me about a banquet');
+    await page.click('#wb-chat-send');
+    const card = page.locator('form.wb-ask');
+    await card.waitFor({ timeout: 20000 });
+    await card.locator('input[value="Grim"]').check();
+    await card.locator('input[name="r-tone"]').check();
+    await card.locator('button.wb-ask-send').click();
+    await page.locator('.wb-msg', { hasText: 'Grim feast.' }).last().waitFor({ timeout: 20000 });
+    let s = await (await page.request.get(gw.base + '/api/ai/projects/' + pid + '/wb-settings')).json();
+    assert.deepEqual(s.settings.prefs, ['Tone: Grim']);
+    await page.reload();
+    await W.openWorkbench(page, pid);
+    await page.locator('summary', { hasText: 'Sampling' }).first().click();
+    const row = page.locator('#wb-prefs-list .wb-prefs-row', { hasText: 'Tone: Grim' });
+    await row.waitFor();
+    await W.shot(page, 'wb39-list-' + look.name);
+    await row.locator('button').click();
+    await page.waitForFunction(() => !document.querySelector('#wb-prefs-list .wb-prefs-row'));
+    await page.waitForTimeout(300);
+    s = await (await page.request.get(gw.base + '/api/ai/projects/' + pid + '/wb-settings')).json();
+    assert.deepEqual(s.settings.prefs, [], 'deleted on the server too');
+  });
+}
