@@ -629,3 +629,103 @@ async fn variant_mode_stages_only_the_chosen_variant() {
     assert_eq!(list.len(), 1, "{ch}");
     assert_eq!(list[0]["payload"]["name"], "Sneaky smith");
 }
+
+// ── WB-20: takes of one entity are cards; staged by hand, singly or mixed ─────────────────────────────────────────────────
+
+fn entity_take(name: &str, summary: &str, secrets: &str) -> String {
+    format!("```nd-draft\n{{\"kind\":\"character\",\"name\":\"{name}\",\"summary\":\"{summary}\",\"body\":\"{name} keeps the docks.\",\"tags\":[\"harbour\"],\"secrets\":\"{secrets}\"}}\n```")
+}
+
+async fn three_takes(name: &str) -> (Rig, i64) {
+    let r = rig(name, vec![], 0).await;
+    r.push(&entity_take("Hale Orrin", "Gruff harbour master.", "Takes bribes."));
+    r.push(&entity_take("Sera Vane", "Warm harbour master.", "Smuggles quietly."));
+    r.push(&entity_take("Tobias Quill", "Anxious harbour master.", "Owes the guild."));
+    let (st, v) = r.ask(json!({"text": "make a harbour master", "variants": 3, "client_key": "k1", "create": true})).await;
+    assert_eq!(st, 200, "{v}");
+    let tid = v["turn_id"].as_i64().unwrap();
+    r.finished(tid).await;
+    (r, tid)
+}
+
+#[tokio::test]
+async fn three_entity_takes_are_cards_with_different_names() {
+    let (r, tid) = three_takes("take_cards").await;
+    let (_, t) = r.call("GET", &format!("/api/ai/projects/11/turns/{tid}"), None).await;
+    let vs = t["variants"].as_array().unwrap();
+    assert_eq!(vs.len(), 3, "{t}");
+    let names: Vec<&str> = vs.iter().map(|v| v["draft"]["name"].as_str().unwrap()).collect();
+    assert_eq!(names, vec!["Hale Orrin", "Sera Vane", "Tobias Quill"]);
+    assert_eq!(vs[1]["label"], "Sera Vane");
+    assert_eq!(vs[1]["source"], "create");
+    assert!(vs[1]["content"].as_str().unwrap().contains("Warm harbour master.") && !vs[1]["content"].as_str().unwrap().contains("nd-draft"));
+    assert_eq!(vs[1]["draft"]["secrets"], "Smuggles quietly.", "GM-only text is kept on the take");
+    // the later takes were told not to reuse the earlier names
+    let seen = r.seen();
+    let sys = seen.last().unwrap()["messages"][0]["content"].as_str().unwrap();
+    assert!(sys.contains("Hale Orrin") && sys.contains("Sera Vane") && sys.contains("do not reuse a name"), "{sys}");
+    // nothing is staged until the GM says so
+    let (_, ch) = r.call("GET", "/api/ai/projects/11/changes", None).await;
+    assert_eq!(ch["changes"].as_array().unwrap().len(), 0);
+}
+
+#[tokio::test]
+async fn staging_two_takes_makes_two_drafts() {
+    let (r, tid) = three_takes("take_stage").await;
+    let (st, v) = r.call("POST", &format!("/api/ai/projects/11/turns/{tid}/variants/stage"), Some(json!({"picks": [1, 3], "edits": {"3": {"summary": "Edited summary."}}}))).await;
+    assert_eq!(st, 200, "{v}");
+    assert_eq!(v["staged"].as_array().unwrap().len(), 2, "{v}");
+    let (_, ch) = r.call("GET", "/api/ai/projects/11/changes", None).await;
+    let list = ch["changes"].as_array().unwrap();
+    assert_eq!(list.len(), 2);
+    assert!(list.iter().any(|c| c["payload"]["name"] == "Tobias Quill" && c["payload"]["summary"] == "Edited summary."), "{ch}");
+    // the same take again changes nothing, and a bad pick is refused
+    let (_, again) = r.call("POST", &format!("/api/ai/projects/11/turns/{tid}/variants/stage"), Some(json!({"picks": [1]}))).await;
+    assert_eq!(again["staged"].as_array().unwrap().len(), 1);
+    let (_, ch) = r.call("GET", "/api/ai/projects/11/changes", None).await;
+    assert_eq!(ch["changes"].as_array().unwrap().len(), 2, "staging the same take twice adds no second draft");
+    for bad in [json!({"picks": []}), json!({"picks": [9]}), json!({})] {
+        let (st, _) = r.call("POST", &format!("/api/ai/projects/11/turns/{tid}/variants/stage"), Some(bad)).await;
+        assert_eq!(st, 400);
+    }
+    let (st, _) = r.call("POST", "/api/ai/projects/11/turns/99999/variants/stage", Some(json!({"picks": [1]}))).await;
+    assert_eq!(st, 404);
+}
+
+#[tokio::test]
+async fn mix_builds_one_draft_from_three_takes() {
+    let (r, tid) = three_takes("take_mix").await;
+    let (st, v) = r.call("POST", &format!("/api/ai/projects/11/turns/{tid}/variants/mix"), Some(json!({"fields": {"name": 2, "summary": 1, "secrets": 3}}))).await;
+    assert_eq!(st, 200, "{v}");
+    let (_, ch) = r.call("GET", "/api/ai/projects/11/changes", None).await;
+    let list = ch["changes"].as_array().unwrap();
+    assert_eq!(list.len(), 1, "{ch}");
+    let p = &list[0]["payload"];
+    assert_eq!((p["name"].as_str(), p["summary"].as_str()), (Some("Sera Vane"), Some("Gruff harbour master.")));
+    assert!(p["body"].as_str().unwrap().contains("Hale Orrin"), "an unnamed field comes from the first take: {p}");
+    let (st, _) = r.call("POST", &format!("/api/ai/projects/11/turns/{tid}/variants/mix"), Some(json!({"fields": {"colour": 1}}))).await;
+    assert_eq!(st, 400);
+    let (st, _) = r.call("POST", &format!("/api/ai/projects/11/turns/{tid}/variants/mix"), Some(json!({"fields": {}}))).await;
+    assert_eq!(st, 400);
+}
+
+#[tokio::test]
+async fn a_failed_take_does_not_stop_the_others_and_players_are_refused() {
+    let r = rig("take_fail", vec![], 0).await;
+    r.push(&entity_take("Hale Orrin", "Gruff.", ""));
+    r.push("I could not decide on anyone.");
+    r.push(&entity_take("Tobias Quill", "Anxious.", ""));
+    let (_, v) = r.ask(json!({"text": "make a harbour master", "variants": 3, "client_key": "k2", "create": true})).await;
+    let tid = v["turn_id"].as_i64().unwrap();
+    let t = r.finished(tid).await;
+    let vs = t["variants"].as_array().unwrap();
+    assert_eq!(vs.iter().map(|x| x["state"].as_str().unwrap()).collect::<Vec<_>>(), vec!["done", "error", "done"], "{t}");
+    let (st, _) = r.call("POST", &format!("/api/ai/projects/11/turns/{tid}/variants/stage"), Some(json!({"picks": [2]}))).await;
+    assert_eq!(st, 400, "a take without an entity cannot be staged");
+    common::add_user(&r.t, 7, "player@example.test", "player");
+    let cookie = common::login(&r.t, "player@example.test", "pw-player@example.test").await;
+    for tail in ["variants/stage", "variants/mix"] {
+        let (st, _, _) = common::send(&r.t.app, "POST", &format!("/api/ai/projects/11/turns/{tid}/{tail}"), &cookie, Some(json!({"picks": [1], "fields": {"name": 1}})), &[]).await;
+        assert_eq!(st.as_u16(), 403);
+    }
+}

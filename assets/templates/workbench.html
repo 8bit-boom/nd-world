@@ -41,6 +41,13 @@
           <option value="item">Item</option>
           <option value="event">Event</option>
         </select></label>
+      <label class="wb-variants-pick" id="wb-create-takes-wrap" hidden title="How many different versions of the new entity to write, one after another (each is one model request). You then stage one, several, or a mix.">Takes
+        <select id="wb-create-takes">
+          <option value="1">1</option>
+          <option value="2">2</option>
+          <option value="3" selected>3</option>
+          <option value="4">4</option>
+        </select></label>
       <button type="button" class="wb-ask-first" id="wb-ask-first" aria-pressed="false" title="The AI stops and asks its clarifying questions before answering the next message. One message only.">❓ Ask me first</button>
       <label class="wb-variants-pick" title="Write this many complete answers, one after another, and pick one from tabs. Each extra answer is one more model request.">Variants
         <select id="wb-variants-pick">

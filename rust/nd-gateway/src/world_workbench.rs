@@ -96,6 +96,8 @@ enum Route {
     TurnCancel(i64, i64),
     TurnAnswer(i64, i64, bool),
     TurnChoose(i64, i64),
+    TurnStageTakes(i64, i64),
+    TurnMixTakes(i64, i64),
     TurnRegenerate(i64, i64, i64),
     PendingAsks,
 }
@@ -171,6 +173,8 @@ fn parse_route(method: &Method, path: &str) -> Option<Route> {
         ("POST", [pid, "turns", tid, "answer"]) => Some(Route::TurnAnswer(num(pid)?, num(tid)?, false)),
         ("POST", [pid, "turns", tid, "skip"]) => Some(Route::TurnAnswer(num(pid)?, num(tid)?, true)),
         ("POST", [pid, "turns", tid, "choose"]) => Some(Route::TurnChoose(num(pid)?, num(tid)?)),
+        ("POST", [pid, "turns", tid, "variants", "stage"]) => Some(Route::TurnStageTakes(num(pid)?, num(tid)?)),
+        ("POST", [pid, "turns", tid, "variants", "mix"]) => Some(Route::TurnMixTakes(num(pid)?, num(tid)?)),
         ("POST", [pid, "turns", tid, "variants", slot, "regenerate"]) => Some(Route::TurnRegenerate(num(pid)?, num(tid)?, num(slot)?)),
         ("POST", [pid, "chats", cid, "delete"]) => Some(Route::DeleteChat(num(pid)?, num(cid)?)),
         ("POST", [pid, "media", "read"]) => Some(Route::MediaRead(num(pid)?)),
@@ -3445,6 +3449,8 @@ fn blocking(
         Route::TurnCancel(pid, tid) => turn::cancel(&db, wid, pid, tid),
         Route::TurnAnswer(pid, tid, skip) => turn::answer(cfg, &db, wid, pid, tid, actor.user_id, &input, skip),
         Route::TurnChoose(pid, tid) => turn::choose(cfg, &db, wid, pid, tid, &input),
+        Route::TurnStageTakes(pid, tid) => turn::stage_picks(&db, wid, pid, tid, &input),
+        Route::TurnMixTakes(pid, tid) => turn::mix_takes(&db, wid, pid, tid, &input),
         Route::TurnRegenerate(pid, tid, slot) => turn::regenerate(cfg, &db, wid, pid, tid, slot, &input),
         Route::ListChats(pid) => {
             if !project_exists(&db, wid, pid) {

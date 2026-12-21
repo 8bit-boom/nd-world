@@ -32,6 +32,7 @@ for (const look of W.LOOKS) {
     const pid = await W.makeProject(page, gw.base, 'Create ' + look.name);
     await W.openWorkbench(page, pid);
     await page.click('#wb-create');
+    await page.selectOption('#wb-create-takes', '1');
     assert.equal(await page.getAttribute('#wb-create', 'aria-pressed'), 'true');
     await page.fill('#wb-chat-input', 'a dwarven smith for Ironhold');
     await page.click('#wb-chat-send');

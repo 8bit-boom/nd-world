@@ -464,6 +464,11 @@ fn tag_of(map: &Map<String, Value>) -> String {
 /// Stage the entities of one `nd-draft` block as drafts of this project (never applied): the lines that replace the block, one per entity.
 /// `[[draft:CID|Name|kind|flag]]` (flag `dup` for a certain duplicate, `upd` for an update of an existing entity, else empty) or `[draft not staged: why]`.
 pub(crate) fn stage_block(db: &Connection, wid: i64, pid: i64, tid: i64, block: usize, body: &str, room: usize) -> Vec<String> {
+    stage_block_as(db, wid, pid, &format!("chat-{tid}"), block, body, room)
+}
+
+/// [`stage_block`] with its own operation-id prefix: a take the GM staged by hand (`take-{tid}`) is not discarded when the turn is regenerated.
+pub(crate) fn stage_block_as(db: &Connection, wid: i64, pid: i64, prefix: &str, block: usize, body: &str, room: usize) -> Vec<String> {
     let items = items_of(body);
     if items.is_empty() {
         return vec!["[draft not staged: the block holds no entity (it must be a JSON object or a list of objects with a name)]".into()];
@@ -486,7 +491,7 @@ pub(crate) fn stage_block(db: &Connection, wid: i64, pid: i64, tid: i64, block: 
             continue;
         }
         let (existing_name, existing_kind) = exists.flatten().unwrap_or_default();
-        let op = format!("chat-{tid}-{block}-{k}-{}", tag_of(&item));
+        let op = format!("{prefix}-{block}-{k}-{}", tag_of(&item));
         let shown = if name.is_empty() { existing_name.clone() } else { name.clone() };
         let input = json!({"kind": "entity", "action": if update.is_some() { "update" } else { "create" }, "ref": update.map(|n| n.to_string()).unwrap_or_default(),
             "title": if update.is_some() { format!("Update {existing_name}") } else { format!("Create {shown}") }, "operation_id": op, "payload": Value::Object(item)});

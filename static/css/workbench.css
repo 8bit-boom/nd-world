@@ -299,3 +299,11 @@ div.wb-dr-warn{font-size:.76rem;color:var(--text-dim);border:0;margin:.15rem 0}
 .wb-ask-remember{display:flex;gap:.4rem;align-items:center;font-size:.85rem;opacity:.8;min-height:2rem}
 .wb-ask-prefs{display:flex;flex-direction:column;gap:.2rem}
 .wb-ask-prefs textarea{width:100%;box-sizing:border-box}
+.wb-take-panel{margin:.4rem 0;padding:.5rem;border:1px solid var(--border,#8884);border-radius:8px}
+.wb-take-panel[hidden]{display:none}
+.wb-mix-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(14rem,1fr));gap:.5rem;margin-bottom:.5rem}
+.wb-mix-field{border:1px solid var(--border,#8884);border-radius:6px;padding:.3rem .5rem;margin:0;min-width:0}
+.wb-mix-field label{display:block;min-height:1.8rem;overflow-wrap:anywhere}
+.wb-edit-field{display:flex;flex-direction:column;gap:.15rem;margin-bottom:.4rem}
+.wb-edit-field input,.wb-edit-field textarea{width:100%;box-sizing:border-box}
+.wb-take-staged:empty{display:none}

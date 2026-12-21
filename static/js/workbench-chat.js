@@ -435,7 +435,7 @@
       const l = document.createElement("label");
       const c = document.createElement("input");
       c.type = "checkbox"; c.checked = picks.indexOf(k) >= 0;
-      c.onchange = () => { const at = picks.indexOf(k); if (at >= 0) picks.splice(at, 1); else picks.push(k); picks.sort((x, y) => x - y); const b = bar.querySelector(".wb-vcombine"); if (b) { b.style.display = picks.length > 1 ? "" : "none"; b.textContent = "Combine " + picks.map((q) => wbVariants.letter(q)).join("+"); } };
+      c.onchange = () => { const at = picks.indexOf(k); if (at >= 0) picks.splice(at, 1); else picks.push(k); picks.sort((x, y) => x - y); const b = bar.querySelector(".wb-vcombine"); if (b) { b.style.display = picks.length > 1 ? "" : "none"; b.textContent = "Combine " + picks.map((q) => wbVariants.letter(q)).join("+"); } const st = bar.querySelector(".wb-vstage-ticked"); if (st) { st.style.display = picks.length > 1 ? "" : "none"; st.textContent = "Stage " + picks.length + " ticked"; } };
       l.append(c, document.createTextNode(" " + wbVariants.letter(k)));
       row.appendChild(l);
     });
@@ -450,14 +450,77 @@
       const from = "take " + wbVariants.letter(vs.indexOf(v)) + (wbVariants.generic(v.label) ? "" : " (“" + v.label + "”)");
       if (pr) mk("Answer these", "Answer the questions in this take with taps", () => { m._prose = { ask: pr.ask, from }; render(); });
       mk("Continue from this take…", "Write what should happen next, starting from this take", () => { const input = $("wb-chat-input"); if (input) { input.value = "Continuing from " + from + ": "; input.focus(); input.setSelectionRange(input.value.length, input.value.length); } });
-    } else mk("Use this", "Make this take the answer: the chat continues from it, and its scripts run", () => useVariant(m, v.n));
+    } else mk(v.draft ? "Use this (and stage it)" : "Use this", "Make this take the answer: the chat continues from it, and its scripts run", () => useVariant(m, v.n));
+    // (WB-20) takes that are entities: stage one, the ticked ones, a mix, or an edited one — always as GM-only drafts you review
+    const extra = v.draft ? takeButtons(m, vs, v, picks, bar, mk, el) : [];
     mk("Regenerate this one", "Write this tab again with a different take (the others stay)", () => regenVariant(m, v.n, v.label));
     const combine = mk("Combine…", "Send the ticked takes back as one new question: keep the best of each", () => { if (!busy) ask(wbVariants.combineText(vs, picks), { variants: 1 }); }, "wb-vcombine");
     combine.style.display = picks.length > 1 ? "" : "none";
     combine.textContent = "Combine " + picks.map((k) => wbVariants.letter(k)).join("+");
     mk("More like this", "Ask for three more takes in the spirit of this one", () => { if (!busy) ask(wbVariants.moreLikeText(v), { variants: 3 }); });
     el.appendChild(bar);
+    extra.forEach((x) => el.appendChild(x));
     return el;
+  }
+  const TAKE_FIELDS = [["name", "Name"], ["summary", "Summary"], ["body", "Description"], ["tags", "Tags"], ["secrets", "GM-only notes"]];
+  const takeText = (d, k) => Array.isArray(d && d[k]) ? d[k].join(", ") : String((d && d[k]) || "");
+  async function stageTakes(m, tail, body, holder) {
+    holder.textContent = "Staging…";
+    const r = await json("POST", API(pid, "/turns/" + m.turn + "/variants/" + tail), body);
+    if (!r.ok || !r.data || !(r.data.staged || []).length) { holder.textContent = "⚠ " + ((r.data && ((r.data.errors || [])[0] || r.data.detail)) || "Could not stage it"); return; }
+    holder.innerHTML = md(r.data.staged.map((x) => "[[draft:" + x.id + "|" + String(x.name).replace(/[|\]\[]/g, " ") + "|" + String(x.kind).replace(/[|\]\[]/g, " ") + "|" + (x.flag || "") + "]]").join("\n"));
+    m._stagedHtml = holder.innerHTML;
+  }
+  function takeButtons(m, vs, v, picks, bar, mk, el) {
+    const holder = document.createElement("div");
+    holder.className = "wb-take-staged";
+    holder.setAttribute("role", "status");
+    if (m._stagedHtml) holder.innerHTML = m._stagedHtml;
+    mk("Stage this", "Make a draft of this take (GM-only; you review it before it becomes an entity)", () => stageTakes(m, "stage", { picks: [v.n] }, holder), "wb-vstage");
+    const ticked = mk("Stage ticked", "Make a separate draft of every ticked take", () => stageTakes(m, "stage", { picks: picks.map((k) => (vs[k] || {}).n).filter(Boolean) }, holder), "wb-vstage-ticked");
+    ticked.style.display = picks.length > 1 ? "" : "none";
+    ticked.textContent = "Stage " + picks.length + " ticked";
+    const panel = document.createElement("div");
+    panel.className = "wb-take-panel";
+    panel.hidden = true;
+    const done = vs.filter((x) => x.draft);
+    mk("Mix…", "Build one draft from the best field of each take", () => {
+      if (!panel.hidden && panel.dataset.mode === "mix") { panel.hidden = true; panel.dataset.mode = ""; return; }
+      panel.hidden = false; panel.dataset.mode = "mix";
+      panel.innerHTML = "";
+      const grid = document.createElement("div"); grid.className = "wb-mix-grid";
+      TAKE_FIELDS.forEach(([f, label]) => {
+        if (!done.some((x) => takeText(x.draft, f))) return;
+        const fs = document.createElement("fieldset"); fs.className = "wb-mix-field";
+        const lg = document.createElement("legend"); lg.textContent = label; fs.appendChild(lg);
+        done.forEach((x, k) => {
+          const l = document.createElement("label"); l.title = takeText(x.draft, f).slice(0, 400);
+          const r = document.createElement("input"); r.type = "radio"; r.name = "mix-" + m.turn + "-" + f; r.value = x.n; if (k === 0) r.checked = true;
+          const sp = document.createElement("span"); sp.textContent = " " + wbVariants.letter(vs.indexOf(x)) + ": " + (takeText(x.draft, f).slice(0, 70) || "—");
+          l.append(r, sp); fs.appendChild(l);
+        });
+        grid.appendChild(fs);
+      });
+      panel.appendChild(grid);
+      const go = document.createElement("button"); go.type = "button"; go.textContent = "Stage the mix";
+      go.onclick = () => { const fields = {}; TAKE_FIELDS.forEach(([f]) => { const c = panel.querySelector('input[name="mix-' + m.turn + "-" + f + '"]:checked'); if (c) fields[f] = Number(c.value); }); stageTakes(m, "mix", { fields }, holder); };
+      panel.appendChild(go);
+    }, "wb-vmix");
+    mk("Edit, then stage…", "Change the name, summary or description of this take before staging it", () => {
+      if (!panel.hidden && panel.dataset.mode === "edit") { panel.hidden = true; panel.dataset.mode = ""; return; }
+      panel.hidden = false; panel.dataset.mode = "edit"; panel.innerHTML = "";
+      const inputs = {};
+      TAKE_FIELDS.forEach(([f, label]) => {
+        const l = document.createElement("label"); l.className = "wb-edit-field"; l.append(document.createTextNode(label));
+        const t = f === "name" || f === "tags" ? document.createElement("input") : document.createElement("textarea");
+        t.value = takeText(v.draft, f); if (t.rows !== undefined && f !== "name" && f !== "tags") t.rows = f === "body" ? 6 : 3; t.name = "edit-" + f;
+        l.appendChild(t); panel.appendChild(l); inputs[f] = t;
+      });
+      const go = document.createElement("button"); go.type = "button"; go.textContent = "Stage the edited take";
+      go.onclick = () => { const e = {}; TAKE_FIELDS.forEach(([f]) => { const val = inputs[f].value.trim(); if (val === takeText(v.draft, f)) return; e[f] = f === "tags" ? val.split(",").map((x) => x.trim()).filter(Boolean) : val; }); stageTakes(m, "stage", { picks: [v.n], edits: { [v.n]: e } }, holder); };
+      panel.appendChild(go);
+    }, "wb-vedit");
+    return [panel, holder];
   }
   async function useVariant(m, n) {
     const r = await json("POST", API(pid, "/turns/" + m.turn + "/choose"), { n });
@@ -701,7 +764,8 @@
   }
   // how many takes this message asks for: the composer's pick, or what a button asked for ("More like this")
   function takeVariants(opts) {
-    const n = opts.variants || Number(($("wb-variants-pick") || {}).value) || 1;
+    // ✨ Create has its own "Takes" (default 3): versions of the new entity
+    const n = opts.variants || (createOn && $("wb-create-takes") && Number($("wb-create-takes").value)) || Number(($("wb-variants-pick") || {}).value) || 1;
     return n > 1 ? Math.min(4, n) : undefined;
   }
   async function ask(text, opts) {
@@ -733,7 +797,7 @@
       variants: takeVariants(opts),
       variant_hints: opts.variant_hints || undefined,
     };
-    if (createOn) { createOn = false; const cb = $("wb-create"); if (cb) cb.setAttribute("aria-pressed", "false"); const cw = $("wb-create-kind-wrap"); if (cw) cw.hidden = true; }
+    if (createOn) { createOn = false; const cb = $("wb-create"); if (cb) cb.setAttribute("aria-pressed", "false"); const cw = $("wb-create-kind-wrap"); if (cw) cw.hidden = true; const tw = $("wb-create-takes-wrap"); if (tw) tw.hidden = true; }
     if (pasteReady) { pasteReady = false; const pb = $("wb-paste-ready"); if (pb) pb.setAttribute("aria-pressed", "false"); }
     if (askFirst) { askFirst = false; const b = $("wb-ask-first"); if (b) b.setAttribute("aria-pressed", "false"); }
     // submitted (again, with the same key, when the connection drops: the server starts it only once)
@@ -793,7 +857,7 @@
     if (root.ndDictation && $("wb-chat-mic")) root.ndDictation.attach(input, $("wb-chat-mic"), { onError: (m) => { const n = $("wb-chat-note"); if (n) n.textContent = m; } });
     $("wb-chat-send").onclick = send;
     const createBtn = $("wb-create");
-    if (createBtn) createBtn.onclick = () => { createOn = !createOn; createBtn.setAttribute("aria-pressed", createOn ? "true" : "false"); const cw = $("wb-create-kind-wrap"); if (cw) cw.hidden = !createOn; };
+    if (createBtn) createBtn.onclick = () => { createOn = !createOn; createBtn.setAttribute("aria-pressed", createOn ? "true" : "false"); const cw = $("wb-create-kind-wrap"); if (cw) cw.hidden = !createOn; const tw = $("wb-create-takes-wrap"); if (tw) tw.hidden = !createOn; };
     const pasteBtn = $("wb-paste-ready");
     if (pasteBtn) pasteBtn.onclick = () => { pasteReady = !pasteReady; pasteBtn.setAttribute("aria-pressed", pasteReady ? "true" : "false"); };
     const logBox = $("wb-chat-log");

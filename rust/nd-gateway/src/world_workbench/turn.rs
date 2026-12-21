@@ -1012,6 +1012,50 @@ fn take_label(text: String, n: usize) -> (String, String) {
     (super::ask::clean_label(&format!("Variant {n}"), &body), body)
 }
 
+/// (WB-20) The entity a creation take holds: its first `nd-draft` block, lifted out of the text. Returns the text with a readable card of the entity in
+/// place of the block (name, summary, body, tags, GM-only notes) and the entity itself, ready to stage; None when the take wrote no usable block.
+fn lift_draft(text: &str) -> (String, Option<Map<String, Value>>) {
+    let Some(start) = text.find("```nd-draft") else { return (text.to_string(), None) };
+    let after = &text[start..];
+    let body_from = after.find('\n').map(|i| i + 1).unwrap_or(after.len());
+    let (block, end) = match after[body_from..].find("```") { Some(e) => (&after[body_from..body_from + e], start + body_from + e + 3), None => (&after[body_from..], text.len()) };
+    let item = super::drafts::items_of(block).into_iter().find(|o| o.get("name").and_then(Value::as_str).is_some_and(|n| !n.trim().is_empty()));
+    let rest = format!("{}{}", &text[..start], &text[end..]).trim().to_string();
+    match item {
+        Some(o) => {
+            let card = take_card(&o);
+            (if rest.is_empty() { card } else { format!("{rest}\n\n{card}") }, Some(o))
+        }
+        None => (rest, None),
+    }
+}
+
+fn take_field(o: &Map<String, Value>, k: &str) -> String {
+    match o.get(k) {
+        Some(Value::String(t)) => t.trim().to_string(),
+        Some(Value::Array(a)) => a.iter().filter_map(|x| x.as_str()).collect::<Vec<_>>().join(", "),
+        _ => String::new(),
+    }
+}
+
+/// An entity as plain readable text (no markers): what a take card shows
+pub(super) fn take_card(o: &Map<String, Value>) -> String {
+    let mut out = format!("**{}**", take_field(o, "name"));
+    let kind = take_field(o, "kind");
+    if !kind.is_empty() { out.push_str(&format!(" ({kind})")); }
+    for (k, label) in [("summary", ""), ("body", ""), ("tags", "Tags: "), ("aliases", "Also known as: "), ("secrets", "GM-only: ")] {
+        let t = take_field(o, k);
+        if !t.is_empty() { out.push_str(&format!("\n\n{label}{t}")); }
+    }
+    out
+}
+
+/// What the extra takes of a creation turn are told: the entity goes in one nd-draft block, with a name none of the earlier takes used
+fn create_take_text(names: &[String]) -> String {
+    let used = names.iter().filter(|n| !n.is_empty()).map(|n| format!("“{n}”")).collect::<Vec<_>>().join(", ");
+    format!(" Write the entity in one nd-draft block (the format above). Give it a name different from every earlier take ({used}); do not reuse a name, and make the idea itself different too.")
+}
+
 /// The n answers of one question, one request after another. The first has already been streamed into
 /// `p.text`; a failed slot is kept as an error tab and the loop goes on, because the GM may want the rest.
 async fn variants_sequential(cfg: &Config, db: &Db, wid: i64, pid: i64, req: &Req, p: &mut Progress, system: &str, history: &[Value]) -> Result<(), String> {
@@ -1024,15 +1068,21 @@ async fn variants_sequential(cfg: &Config, db: &Db, wid: i64, pid: i64, req: &Re
     // (WB-01) a take may end with an ask block: it is lifted out of the take (kept when the GM wants questions, dropped otherwise, never shown as JSON)
     let (body, got) = lift_ask(&body, asks_ok);
     if let (true, Some(a)) = (asks_ok, got) { found.push(a); }
+    // (WB-20) a creation take is an entity: its block becomes `draft`, its text a readable card, its tab the entity's name
+    let (body, draft1) = if req.create { lift_draft(&body) } else { (body, None) };
+    let label = match &draft1 { Some(d) => take_field(d, "name").chars().take(60).collect(), None => label };
+    let mut names: Vec<String> = draft1.iter().map(|d| take_field(d, "name")).collect();
     let mut earlier: Vec<(String, String)> = vec![(label.clone(), body.chars().take(200).collect())];
-    p.variants.push(json!({"n": 1, "label": label, "content": body, "sampling": super::settings::line(&variant_sampling(&req.sampling, req.variant_base, 1)), "ms": first_ms, "state": "done", "source": "sequential"}));
+    let mut v1 = json!({"n": 1, "label": label, "content": body, "sampling": super::settings::line(&variant_sampling(&req.sampling, req.variant_base, 1)), "ms": first_ms, "state": if req.create && draft1.is_none() { "error" } else { "done" }, "source": if req.create { "create" } else { "sequential" }});
+    if let Some(d) = draft1 { v1["draft"] = Value::Object(d); } else if req.create { v1["error"] = json!("The take held no entity"); }
+    p.variants.push(v1);
     p.variant_at = 2;
     p.dirty = true;
     p.variants_dirty = true;
     sync(p, true)?;
     for k in 2..=n {
         let started = Instant::now();
-        let sys = format!("{system}\n\n{}", variant_text(k, n, &earlier, req.variant_hints.get(k - 1).map(|s| s.as_str()).unwrap_or("")));
+        let sys = format!("{system}\n\n{}{}", variant_text(k, n, &earlier, req.variant_hints.get(k - 1).map(|s| s.as_str()).unwrap_or("")), if req.create { create_take_text(&names) } else { String::new() });
         p.text.clear();
         p.note = format!("Writing variant {k} of {n}…");
         p.phase = "writing".into();
@@ -1042,11 +1092,18 @@ async fn variants_sequential(cfg: &Config, db: &Db, wid: i64, pid: i64, req: &Re
         let body = body_for(history, &sys, req.level != "off", &req.level, req.preserve, &sampling);
         let error = stream_answer(cfg, db, body, p).await?;
         let raw = std::mem::take(&mut p.text);
+        let mut draft: Option<Map<String, Value>> = None;
         let (label, content, state) = if error.is_empty() && !raw.trim().is_empty() {
             let (l, c) = take_label(raw, k);
             let (c, got) = lift_ask(&c, asks_ok);
             if let (true, Some(a)) = (asks_ok, got) { found.push(a); }
-            let st = if c.trim().is_empty() { "error" } else { "done" };
+            let (c, l) = if req.create {
+                let (c, d) = lift_draft(&c);
+                let l = d.as_ref().map(|d| take_field(d, "name").chars().take(60).collect()).unwrap_or(l);
+                draft = d;
+                (c, l)
+            } else { (c, l) };
+            let st = if c.trim().is_empty() || (req.create && draft.is_none()) { "error" } else { "done" };
             (l, c, st)
         } else if error.is_empty() {
             (format!("Variant {k}"), String::new(), "error")
@@ -1054,9 +1111,13 @@ async fn variants_sequential(cfg: &Config, db: &Db, wid: i64, pid: i64, req: &Re
             (format!("Variant {k}"), format!("⚠ {error}"), "error")
         };
         earlier.push((label.clone(), content.chars().take(200).collect()));
-        let mut v = json!({"n": k, "label": label, "content": content, "sampling": line, "ms": started.elapsed().as_millis() as i64, "state": state, "source": "sequential"});
+        names.push(draft.as_ref().map(|d| take_field(d, "name")).unwrap_or_default());
+        let mut v = json!({"n": k, "label": label, "content": content, "sampling": line, "ms": started.elapsed().as_millis() as i64, "state": state, "source": if req.create { "create" } else { "sequential" }});
+        if let Some(d) = draft { v["draft"] = Value::Object(d); }
         if !error.is_empty() {
             v["error"] = json!(error);
+        } else if req.create && state == "error" {
+            v["error"] = json!("The take held no entity");
         }
         p.variants.push(v);
         p.variant_at = k + 1;
@@ -1572,13 +1633,83 @@ mod tests {
 
 // ── choosing among variants ────────────────────────────────────────────────────
 
+/// How many takes one hand-staging call may stage
+const MAX_STAGE_TAKES: usize = 4;
+/// The fields a mix can take from different takes
+const MIX_FIELDS: [&str; 7] = ["name", "kind", "summary", "body", "tags", "aliases", "secrets"];
+
+/// Stage entity items for a turn's takes and answer `{ok, staged: [{id, name, kind, flag}], errors: [..]}`; the drafts are GM-only like every draft.
+fn stage_takes(db: &Connection, wid: i64, pid: i64, tid: i64, items: Vec<(usize, Map<String, Value>)>) -> Response<Body> {
+    let mut staged: Vec<Value> = Vec::new();
+    let mut errors: Vec<Value> = Vec::new();
+    for (block, item) in items {
+        let lines = super::drafts::stage_block_as(db, wid, pid, &format!("take-{tid}"), block, &Value::Object(item).to_string(), 1);
+        for l in lines {
+            let chip = l.strip_prefix("[[draft:").and_then(|r| r.strip_suffix("]]")).map(|r| r.split('|').map(str::to_string).collect::<Vec<_>>());
+            match chip {
+                Some(c) if c.len() >= 3 => staged.push(json!({"id": c[0].parse::<i64>().unwrap_or(0), "name": c[1], "kind": c[2], "flag": c.get(3).cloned().unwrap_or_default()})),
+                _ => errors.push(json!(l)),
+            }
+        }
+    }
+    reply(StatusCode::OK, &json!({"ok": errors.is_empty() || !staged.is_empty(), "staged": staged, "errors": errors}))
+}
+
+fn take_drafts(row: &Row) -> Vec<(i64, Map<String, Value>)> {
+    row.variants.iter().filter(|v| v.get("state").and_then(Value::as_str) == Some("done")).filter_map(|v| Some((v.get("n")?.as_i64()?, v.get("draft")?.as_object()?.clone()))).collect()
+}
+
+/// `POST …/turns/{tid}/variants/stage` `{picks: [n], edits?: {n: {field: text}}}`: each picked entity take becomes its own draft (edits are applied first)
+pub(super) fn stage_picks(db: &Connection, wid: i64, pid: i64, tid: i64, input: &Map<String, Value>) -> Response<Body> {
+    let Some(row) = load(db, wid, pid, tid) else { return detail(StatusCode::NOT_FOUND, "No such turn") };
+    if row.status == "running" { return detail(StatusCode::CONFLICT, "The takes are still being written"); }
+    let picks: Vec<i64> = input.get("picks").and_then(Value::as_array).map(|a| a.iter().filter_map(Value::as_i64).collect()).unwrap_or_default();
+    if picks.is_empty() || picks.len() > MAX_STAGE_TAKES { return detail(StatusCode::BAD_REQUEST, "Pick between 1 and 4 takes"); }
+    let drafts = take_drafts(&row);
+    let mut items = Vec::new();
+    for n in &picks {
+        let Some((_, d)) = drafts.iter().find(|(k, _)| k == n) else { return detail(StatusCode::BAD_REQUEST, "That take holds no entity to stage") };
+        let mut d = d.clone();
+        if let Some(e) = input.get("edits").and_then(|e| e.get(n.to_string())).and_then(Value::as_object) {
+            for (k, v) in e { if MIX_FIELDS.contains(&k.as_str()) && (v.is_string() || v.is_array()) { d.insert(k.clone(), v.clone()); } }
+        }
+        items.push((100 + *n as usize, d));
+    }
+    stage_takes(db, wid, pid, tid, items)
+}
+
+/// `POST …/turns/{tid}/variants/mix` `{fields: {field: n}, edits?: {field: text}}`: one draft whose every field comes from the take named for it
+pub(super) fn mix_takes(db: &Connection, wid: i64, pid: i64, tid: i64, input: &Map<String, Value>) -> Response<Body> {
+    let Some(row) = load(db, wid, pid, tid) else { return detail(StatusCode::NOT_FOUND, "No such turn") };
+    if row.status == "running" { return detail(StatusCode::CONFLICT, "The takes are still being written"); }
+    let Some(fields) = input.get("fields").and_then(Value::as_object).filter(|f| !f.is_empty()) else { return detail(StatusCode::BAD_REQUEST, "Say which take each field comes from") };
+    let drafts = take_drafts(&row);
+    let mut mixed = Map::new();
+    for (field, n) in fields {
+        if !MIX_FIELDS.contains(&field.as_str()) { return detail(StatusCode::BAD_REQUEST, "That field cannot be mixed"); }
+        let Some((_, d)) = n.as_i64().and_then(|n| drafts.iter().find(|(k, _)| *k == n)) else { return detail(StatusCode::BAD_REQUEST, "That take holds no entity") };
+        if let Some(v) = d.get(field) { mixed.insert(field.clone(), v.clone()); }
+    }
+    // what was not named comes from the first take that has it
+    for field in MIX_FIELDS { if !mixed.contains_key(field) { if let Some(v) = drafts.iter().find_map(|(_, d)| d.get(field)) { mixed.insert(field.to_string(), v.clone()); } } }
+    if let Some(e) = input.get("edits").and_then(Value::as_object) {
+        for (k, v) in e { if MIX_FIELDS.contains(&k.as_str()) && (v.is_string() || v.is_array()) { mixed.insert(k.clone(), v.clone()); } }
+    }
+    if mixed.get("name").and_then(Value::as_str).is_none_or(|n| n.trim().is_empty()) { return detail(StatusCode::BAD_REQUEST, "The mix needs a name"); }
+    stage_takes(db, wid, pid, tid, vec![(200, mixed)])
+}
+
 /// The tabs of a turn, with the slot replaced. Used by "regenerate this one" when its turn has written.
 fn apply_regen(db: &Connection, wid: i64, pid: i64, req: &Req, p: &Progress) {
     let Ok((chat_id, blob)) = db.query_row("SELECT chat_id, variants_json FROM ai_chat_turns WHERE id=?1 AND project_id=?2 AND world_id=?3", params![req.regen_of, pid, wid], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?))) else { return };
     let mut vs: Vec<Value> = serde_json::from_str::<Value>(&blob).ok().and_then(|v| v.as_array().cloned()).unwrap_or_default();
     let (label, content) = take_label(p.text.clone(), req.regen_slot);
-    let state = if content.trim().is_empty() { "error" } else { "done" };
-    let slot = json!({"n": req.regen_slot, "label": label, "content": content, "sampling": super::settings::line(&variant_sampling(&req.sampling, req.variant_base, req.regen_slot)), "ms": p.started.elapsed().as_millis() as i64, "state": state, "source": "sequential"});
+    // (WB-20) a rewritten entity take keeps its entity
+    let (content, draft) = if req.create { lift_draft(&content) } else { (content, None) };
+    let label = draft.as_ref().map(|d| take_field(d, "name").chars().take(60).collect::<String>()).unwrap_or(label);
+    let state = if content.trim().is_empty() || (req.create && draft.is_none()) { "error" } else { "done" };
+    let mut slot = json!({"n": req.regen_slot, "label": label, "content": content, "sampling": super::settings::line(&variant_sampling(&req.sampling, req.variant_base, req.regen_slot)), "ms": p.started.elapsed().as_millis() as i64, "state": state, "source": if req.create { "create" } else { "sequential" }});
+    if let Some(d) = draft { slot["draft"] = Value::Object(d); }
     let mut replaced = false;
     for s in vs.iter_mut() {
         if s.get("n").and_then(Value::as_i64) == Some(req.regen_slot as i64) {
@@ -1624,7 +1755,12 @@ pub(super) fn choose(cfg: &Config, db: &Connection, wid: i64, pid: i64, tid: i64
         return detail(StatusCode::BAD_REQUEST, "That answer failed — rewrite it or choose another");
     }
     let raw = v.get("content").and_then(Value::as_str).unwrap_or("").to_string();
-    let applied = super::tools::apply_directives(cfg, db, wid, pid, &raw, "chat", tid, false);
+    let mut applied = super::tools::apply_directives(cfg, db, wid, pid, &raw, "chat", tid, false);
+    // (WB-20) the chosen entity take becomes its draft now (the same one "Stage this" makes, so choosing after staging adds nothing)
+    if let Some(d) = v.get("draft").and_then(Value::as_object) {
+        let lines = super::drafts::stage_block_as(db, wid, pid, &format!("take-{tid}"), 100 + n as usize, &Value::Object(d.clone()).to_string(), 1);
+        applied.text = format!("{}\n\n{}", applied.text.trim_end(), lines.join("\n"));
+    }
     let _ = db.execute("UPDATE ai_chat_turns SET text=?1, updated_at=?2 WHERE id=?3", params![applied.text, now_secs(), tid]);
     row.text = applied.text.clone();
     mark_chosen(db, wid, pid, row.chat_id, tid, n, &row.text);
