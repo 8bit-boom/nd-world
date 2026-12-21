@@ -387,7 +387,7 @@ observations.
 **Files:** `AGENT`, `TOOLS`.
 **Tests:** `T/world_workbench_agent.rs` `stage_many_stages_a_batch_in_one_step` (one exact duplicate refused), `the_agent_sees_the_draft_shape`.
 **Acceptance:** "Missing pages" stages 10+ drafts within the step budget.
-**Depends on:** WB-04, WB-06, WB-11. `Status: TODO`
+**Depends on:** WB-04, WB-06, WB-11. `Status: DONE`
 
 ### WB-15 Docs, status, browser check for pass 2 (S)
 Docs for `nd-draft`, ✨ Create, chips, from-text; `B/wb_drafts.test.js` adds "chat makes a draft chip, Apply from the chip". **Depends on:** the pass's items.
