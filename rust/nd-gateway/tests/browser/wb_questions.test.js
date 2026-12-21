@@ -56,7 +56,7 @@ for (const look of W.LOOKS) {
     // the card: two questions, their options, the Other box, the buttons
     assert.equal(await page.locator('.wb-ask fieldset').count(), 2);
     assert.equal(await page.locator('.wb-ask input[type=radio]').count(), 3, 'a single choice question has radio buttons');
-    assert.equal(await page.locator('.wb-ask input[type=checkbox]').count(), 3, 'a multi-select has check boxes');
+    assert.equal(await page.locator('.wb-ask input[type=checkbox][name^="q-"]').count(), 3, 'a multi-select has check boxes');
     assert.ok(await page.locator('.wb-ask-reason').isVisible());
     assert.match(await page.locator('.wb-ask').innerText(), /Which tier should this enemy be built for\?/);
     assert.ok(await page.locator('.wb-ask-send').isVisible() && await page.locator('.wb-ask-skip').isVisible());
@@ -75,6 +75,7 @@ for (const look of W.LOOKS) {
     const before = studio.requests.length;
     // pick: one tier, two roles, and an Other text
     await page.locator('.wb-ask input[type=radio][value="Tier 2"]').check();
+    if (await page.locator(".wb-ask-next").isVisible()) await page.click(".wb-ask-next"); // phones show one question per screen (WB-38)
     await page.locator('.wb-ask input[type=checkbox][value="Sniper"]').check();
     await page.locator('.wb-ask input[type=checkbox][value="Bruiser"]').check();
     await page.fill('.wb-ask input[name="o-role"]', 'and it poisons');
@@ -90,6 +91,8 @@ for (const look of W.LOOKS) {
     assert.equal(await page.locator('.wb-ask:not(.wb-ask-done)').count(), 0, 'no live card is left');
     assert.equal(await page.locator('.wb-ask-done').count(), 1);
     // the continuing answer is ONE new bubble: no empty placeholder is left beside it (this was a bug: the saved running turn and the live one both drew a bubble)
+    // the turn's final re-render may land a moment after the text first shows: wait for the count to settle, a real duplicate stays
+    await page.waitForFunction(() => document.querySelectorAll('#wb-chat-log .wb-msg-assistant').length === 2, null, { timeout: 5000 }).catch(() => {});
     const bubbles = await page.locator('#wb-chat-log .wb-msg-assistant').evaluateAll((els) => els.map((e) => e.innerText.trim()));
     assert.equal(bubbles.length, 2, 'the question bubble and the answer bubble: ' + JSON.stringify(bubbles));
     assert.ok(bubbles.every((t) => t.replace(/Copy|Save to Reports|Make drafts from this|Give to the agent…|↻ Regenerate|↻ Think deeper \(low\)|0\.0 s/g, '').trim().length > 0), 'no empty bubble: ' + JSON.stringify(bubbles));
@@ -148,7 +151,7 @@ test('keys: a number picks an option, Ctrl+Enter sends', { skip: pre.skip }, asy
   await page.locator('.wb-ask input[type=radio]').first().focus();
   await page.keyboard.press('2');
   assert.equal(await page.locator('.wb-ask input[type=radio][value="Tier 2"]').isChecked(), true);
-  await page.locator('.wb-ask input[type=checkbox]').first().focus();
+  await page.locator('.wb-ask input[type=checkbox][name^="q-"]').first().focus();
   await page.keyboard.press('3');
   assert.equal(await page.locator('.wb-ask input[type=checkbox][value="Controller"]').isChecked(), true);
   studio.push({ match: 'My answers to your questions', reply: 'Keys worked.' });

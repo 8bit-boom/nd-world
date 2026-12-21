@@ -62,7 +62,9 @@ for (const look of W.LOOKS) {
     await page.locator('.wb-vtabs').scrollIntoViewIfNeeded();
     await W.shot(page, 'wb01-variants-tabs-' + look.name);
     // answer: pick B (already ticked), the two questions with a typed answer each
+    while (await page.locator(".wb-ask-next").isVisible() && !(await page.locator(".wb-ask input[name=\"o-q1\"]").isVisible())) await page.click(".wb-ask-next"); // phones: one question per screen (WB-38)
     await page.fill('.wb-ask input[name="o-q1"]', 'The harbor master');
+    while (await page.locator(".wb-ask-next").isVisible() && !(await page.locator(".wb-ask input[name=\"o-q2\"]").isVisible())) await page.click(".wb-ask-next");
     await page.fill('.wb-ask input[name="o-q2"]', 'Very dark');
     studio.push({ match: 'Continue from take B', reply: 'Continuing with the harbor feud: the master leads it.' });
     await page.click('.wb-ask-send');

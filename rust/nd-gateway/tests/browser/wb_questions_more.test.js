@@ -91,8 +91,11 @@ for (const look of W.LOOKS) {
     const card = page.locator('form.wb-ask');
     await card.waitFor({ timeout: 20000 });
     assert.ok(await card.locator('.wb-ask-why').isVisible(), 'the why line shows');
-    assert.equal(await card.locator('details.wb-ask-optgroup').getAttribute('open'), null, 'the optional group is folded');
-    assert.equal(await card.locator('details.wb-ask-optgroup input[value="Chess"]').isVisible(), false);
+    // desktop folds the optional group; on a phone each question is its own step, so the group is open there (WB-38)
+    if (look.width > 480) {
+      assert.equal(await card.locator('details.wb-ask-optgroup').getAttribute('open'), null, 'the optional group is folded');
+      assert.equal(await card.locator('details.wb-ask-optgroup input[value="Chess"]').isVisible(), false);
+    }
     await card.scrollIntoViewIfNeeded();
     await W.shot(page, 'wb31-folded-' + look.name);
     if (process.env.ND_SHOTS_DIR) await card.screenshot({ path: require('node:path').join(process.env.ND_SHOTS_DIR, 'wb31-card-' + look.name + '.png') });

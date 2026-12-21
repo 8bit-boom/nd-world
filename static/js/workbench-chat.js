@@ -405,6 +405,7 @@
     const tid = r.data.turn_id;
     await open(cid);                       // the answered card and the answer message come from the server
     if (chatId !== cid) return;            // another chat was opened meanwhile
+    if (messages.some((x) => x && x.turn === tid)) return;   // the continuation already finished and is saved in the chat: a live bubble would double it
     if (follower && turnNow === tid) return;   // open() already found the continuing turn saved in the chat and follows it: a second bubble would stay empty
     const live = { role: "assistant", content: "", citations: [], think: wbThink(), state: "running" };
     messages.push(live);
