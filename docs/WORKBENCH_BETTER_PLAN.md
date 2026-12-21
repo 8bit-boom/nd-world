@@ -318,7 +318,7 @@ height, ≥44 px targets. Keep `#project-change-list`.
 
 ### WB-10 Docs and status for pass 1 (S)
 `docs/WORKBENCH_BACKGROUND.md` (variants with questions), `docs/WORKBENCH_TOOLS.md`, `docs/API_REFERENCE.md`, `docs/FORK_STATUS.md` (done, deviations, not
-verified). **Depends on:** the pass's items. `Status: TODO`
+verified). **Depends on:** the pass's items. `Status: DONE`
 
 ### Pass 1 additions (owner feedback after the "stuck" report)
 
