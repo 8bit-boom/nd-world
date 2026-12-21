@@ -240,3 +240,70 @@ async fn a_created_entity_has_aliases_relations_fields_a_revision_and_a_gm_note(
     assert_eq!(note_vis, 0, "the note is GM-only");
     assert!(note.contains("Made in the World Workbench") && note.contains("Harbor project") && note.contains("Nobody Known"), "{note}");
 }
+
+#[tokio::test]
+async fn undo_deletes_an_untouched_created_entity() {
+    let t = common::start_with("wba_undo1.db", &["login", "pages", "writes", "ai", "auth"], "k").await;
+    let (app, gm) = (t.app.clone(), t.gm.clone());
+    let db = rusqlite::Connection::open(&t.cfg.db_path).unwrap();
+    db.execute("INSERT INTO ai_projects (id, world_id, name, notes, created_at, updated_at) VALUES (11, 1, 'P', '', '2026-12-02 10:00:00', '2026-12-02 10:00:00')", []).unwrap();
+    let cid = change_id(&app, &gm, "u1", "entity", "create", "", json!({"kind": "character", "name": "Short Lived", "body": "x"})).await;
+    call(&app, "POST", &format!("/api/ai/projects/11/changes/{cid}/apply"), &gm, json!({})).await;
+    let n: i64 = db.query_row("SELECT COUNT(*) FROM entities WHERE name='Short Lived'", [], |r| r.get(0)).unwrap();
+    assert_eq!(n, 1);
+    let (s, b) = call(&app, "POST", &format!("/api/ai/projects/11/changes/{cid}/undo"), &gm, json!({})).await;
+    assert_eq!(s, StatusCode::OK, "{b}");
+    let n: i64 = db.query_row("SELECT COUNT(*) FROM entities WHERE name IN ('Short Lived','[Deleted draft]')", [], |r| r.get(0)).unwrap();
+    assert_eq!(n, 0, "deleted, no tombstone");
+    let notes: i64 = db.query_row("SELECT COUNT(*) FROM entity_notes", [], |r| r.get(0)).unwrap();
+    assert_eq!(notes, 0, "its Workbench note went with it");
+}
+
+#[tokio::test]
+async fn undo_refuses_after_an_edit_and_says_why() {
+    let t = common::start_with("wba_undo2.db", &["login", "pages", "writes", "ai", "auth"], "k").await;
+    let (app, gm) = (t.app.clone(), t.gm.clone());
+    let db = rusqlite::Connection::open(&t.cfg.db_path).unwrap();
+    db.execute("INSERT INTO ai_projects (id, world_id, name, notes, created_at, updated_at) VALUES (11, 1, 'P', '', '2026-12-02 10:00:00', '2026-12-02 10:00:00')", []).unwrap();
+    let cid = change_id(&app, &gm, "u2", "entity", "create", "", json!({"kind": "character", "name": "Edited Later", "body": "x"})).await;
+    call(&app, "POST", &format!("/api/ai/projects/11/changes/{cid}/apply"), &gm, json!({})).await;
+    db.execute("UPDATE entities SET body='GM wrote more', updated_at='2030-01-01 00:00:00.000000' WHERE name='Edited Later'", []).unwrap();
+    let (s, b) = call(&app, "POST", &format!("/api/ai/projects/11/changes/{cid}/undo"), &gm, json!({})).await;
+    assert_eq!(s, StatusCode::CONFLICT, "{b}");
+    assert!(b.contains("edited after it was applied"), "{b}");
+    let body: String = db.query_row("SELECT body FROM entities WHERE name='Edited Later'", [], |r| r.get(0)).unwrap();
+    assert_eq!(body, "GM wrote more");
+    // a note added by the GM also blocks it
+    let cid2 = change_id(&app, &gm, "u3", "entity", "create", "", json!({"kind": "character", "name": "Noted Later"})).await;
+    call(&app, "POST", &format!("/api/ai/projects/11/changes/{cid2}/apply"), &gm, json!({})).await;
+    let id: i64 = db.query_row("SELECT id FROM entities WHERE name='Noted Later'", [], |r| r.get(0)).unwrap();
+    db.execute("INSERT INTO entity_notes (entity_id, author_id, content, visible_to_players, content_is_html) VALUES (?1, 1, 'my note', 0, 0)", [id]).unwrap();
+    let (s, b) = call(&app, "POST", &format!("/api/ai/projects/11/changes/{cid2}/undo"), &gm, json!({})).await;
+    assert_eq!(s, StatusCode::CONFLICT, "{b}");
+    assert!(b.contains("a note was added"), "{b}");
+}
+
+#[tokio::test]
+async fn undo_of_an_update_detects_drift_and_force_overrides() {
+    let t = common::start_with("wba_undo3.db", &["login", "pages", "writes", "ai", "auth"], "k").await;
+    let (app, gm) = (t.app.clone(), t.gm.clone());
+    let db = rusqlite::Connection::open(&t.cfg.db_path).unwrap();
+    db.execute("INSERT INTO ai_projects (id, world_id, name, notes, created_at, updated_at) VALUES (11, 1, 'P', '', '2026-12-02 10:00:00', '2026-12-02 10:00:00')", []).unwrap();
+    db.execute("INSERT INTO entities (id, world_id, kind, name, summary, body, visible_to_players, created_at, updated_at) VALUES (950, 1, 'location', 'Old Mill', 's', 'original body', 1, '2026-12-01 10:00:00.000000', '2026-12-01 10:00:00.000000')", []).unwrap();
+    let cid = change_id(&app, &gm, "up1", "entity", "update", "950", json!({"body": "AI body"})).await;
+    let (s, b) = call(&app, "POST", &format!("/api/ai/projects/11/changes/{cid}/apply"), &gm, json!({})).await;
+    assert_eq!(s, StatusCode::OK, "{b}");
+    db.execute("UPDATE entities SET body='AI body, then the GM polished it' WHERE id=950", []).unwrap();
+    let (s, b) = call(&app, "POST", &format!("/api/ai/projects/11/changes/{cid}/undo"), &gm, json!({})).await;
+    assert_eq!(s, StatusCode::CONFLICT, "{b}");
+    assert!(b.contains("current") && b.contains("force"), "{b}");
+    let (s, b) = call(&app, "POST", &format!("/api/ai/projects/11/changes/{cid}/undo"), &gm, json!({"force": true})).await;
+    assert_eq!(s, StatusCode::OK, "{b}");
+    let body: String = db.query_row("SELECT body FROM entities WHERE id=950", [], |r| r.get(0)).unwrap();
+    assert_eq!(body, "original body");
+    // untouched: undone without force
+    let c2 = change_id(&app, &gm, "up2", "entity", "update", "950", json!({"summary": "new summary"})).await;
+    call(&app, "POST", &format!("/api/ai/projects/11/changes/{c2}/apply"), &gm, json!({})).await;
+    let (s, _) = call(&app, "POST", &format!("/api/ai/projects/11/changes/{c2}/undo"), &gm, json!({})).await;
+    assert_eq!(s, StatusCode::OK);
+}

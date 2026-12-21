@@ -207,6 +207,7 @@ fn resolve(existing: &[dupes::Existing], to: &str) -> Option<i64> {
 /// What `apply_create` made
 pub(crate) struct Created {
     pub id: i64,
+    pub updated_at: String,
     pub note_id: Option<i64>,
     pub relations: Vec<i64>,
     pub unresolved: Vec<String>,
@@ -280,7 +281,8 @@ pub(crate) fn apply_create(db: &Connection, wid: i64, pid: i64, cid: i64, user_i
             note.push_str(&format!(" These connections matched nothing in the world: {}.", unresolved.join("; ")));
         }
         let note_id = di_apply::add_note(db, id, user_id, &note);
-        Some(Created { id, note_id, relations: made, unresolved })
+        let updated_at: String = db.query_row("SELECT COALESCE(updated_at,'') FROM entities WHERE id=?1", params![id], |r| r.get(0)).unwrap_or_default();
+        Some(Created { id, updated_at, note_id, relations: made, unresolved })
     })();
     match done {
         Some(c) if db.execute_batch("COMMIT").is_ok() => Ok(c),
@@ -289,6 +291,64 @@ pub(crate) fn apply_create(db: &Connection, wid: i64, pid: i64, cid: i64, user_i
             Err("The entity could not be saved".into())
         }
     }
+}
+
+/// The entity's fields as an update draft reads and writes them (also what an undo compares with)
+pub(crate) fn entity_now(db: &Connection, wid: i64, id: i64) -> Value {
+    db.query_row(
+        "SELECT name, COALESCE(summary,''), COALESCE(body,''), COALESCE(subtype,''), COALESCE(tags,''), COALESCE(folder,''), COALESCE(visible_to_players,1), COALESCE(aliases,'') FROM entities WHERE id=?1 AND world_id=?2",
+        params![id, wid],
+        |r| Ok(json!({"name":r.get::<_,String>(0)?,"summary":r.get::<_,String>(1)?,"body":r.get::<_,String>(2)?,"subtype":r.get::<_,String>(3)?,"tags":r.get::<_,String>(4)?,"folder":r.get::<_,String>(5)?,"visible_to_players":r.get::<_,i64>(6)?!=0,"aliases":r.get::<_,String>(7)?})),
+    ).optional().ok().flatten().unwrap_or(Value::Null)
+}
+
+/// `updated_at` of a row of `table` ("quests" / "facts" / "entities"), as text
+pub(crate) fn stamp(db: &Connection, table: &str, id: i64) -> String {
+    let t = if ["quests", "facts", "entities"].contains(&table) { table } else { return String::new() };
+    db.query_row(&format!("SELECT COALESCE(updated_at,'') FROM {t} WHERE id=?1"), params![id], |r| r.get::<_, String>(0)).unwrap_or_default()
+}
+
+/// Why a created entity cannot be removed by an undo (empty: it can). `applied` is what Apply recorded: its `updated_at`, its note and its relations.
+pub(crate) fn undo_blockers(db: &Connection, id: i64, applied: &Value) -> Vec<String> {
+    let mut why = Vec::new();
+    let now = db.query_row("SELECT COALESCE(updated_at,''), COALESCE(created_at,'') FROM entities WHERE id=?1", params![id], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))).optional().ok().flatten();
+    let Some((updated, created)) = now else { return vec!["the entity is already gone".into()] };
+    let stamp = applied.get("updated_at").and_then(Value::as_str).filter(|s| !s.is_empty()).map(str::to_string).unwrap_or(created);
+    if updated != stamp {
+        why.push("it was edited after it was applied".into());
+    }
+    let revs: i64 = db.query_row("SELECT COUNT(*) FROM entity_revisions WHERE entity_id=?1", params![id], |r| r.get(0)).unwrap_or(0);
+    if revs > 1 {
+        why.push("it has more than the one revision Apply made".into());
+    }
+    let our_note = applied.get("note_id").and_then(Value::as_i64).unwrap_or(0);
+    let notes: Vec<i64> = db.prepare("SELECT id FROM entity_notes WHERE entity_id=?1").and_then(|mut s| s.query_map(params![id], |r| r.get(0)).map(|it| it.flatten().collect())).unwrap_or_default();
+    if notes.iter().any(|n| *n != our_note) {
+        why.push("a note was added to it".into());
+    }
+    let ours: Vec<i64> = applied.get("relations").and_then(Value::as_array).map(|a| a.iter().filter_map(Value::as_i64).collect()).unwrap_or_default();
+    let rels: Vec<i64> = db.prepare("SELECT id FROM entity_relations WHERE source_id=?1 OR target_id=?1").and_then(|mut s| s.query_map(params![id], |r| r.get(0)).map(|it| it.flatten().collect())).unwrap_or_default();
+    if rels.iter().any(|r| !ours.contains(r)) {
+        why.push("it was connected to other entities".into());
+    }
+    if db.query_row("SELECT 1 FROM entity_links WHERE source_id=?1 OR target_id=?1", params![id], |_| Ok(())).is_ok() {
+        why.push("other pages link to it".into());
+    }
+    why
+}
+
+/// Delete an untouched created entity with its Workbench note and relations (call `undo_blockers` first)
+pub(crate) fn delete_created(db: &Connection, wid: i64, id: i64) -> bool {
+    if db.execute_batch("BEGIN IMMEDIATE").is_err() {
+        return false;
+    }
+    let ok = (|| -> Option<()> {
+        db.execute("DELETE FROM entity_notes WHERE entity_id=?1", params![id]).ok()?;
+        db.execute("DELETE FROM entity_relations WHERE source_id=?1 OR target_id=?1", params![id]).ok()?;
+        db.execute("DELETE FROM entities WHERE id=?1 AND world_id=?2", params![id, wid]).ok()?;
+        Some(())
+    })();
+    if ok.is_some() && db.execute_batch("COMMIT").is_ok() { true } else { let _ = db.execute_batch("ROLLBACK"); false }
 }
 
 /// The aliases / tags an update draft adds to an entity's text list (united, case-insensitively), or replaces them when the draft says `replace_lists`.

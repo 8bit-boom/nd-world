@@ -743,6 +743,8 @@ pub(crate) fn apply_change_by(db: &Connection, wid: i64, pid: i64, cid: i64, use
     let now_text = crate::orm::now_stamp();
     // (WB-02) a row the Workbench creates is GM-only unless the draft says `true` as a real boolean AND the project does not auto-apply
     let auto = write_policy(db, wid, pid) == "auto_apply";
+    // (WB-05) what Apply wrote, kept with the change so an undo can tell whether anything happened to it since
+    let mut applied_info = Value::Null;
     let apply_result: Result<(), String> = match (kind, action) {
         ("entity", "create") => {
             if payload.get("name").and_then(Value::as_str).unwrap_or("").trim().is_empty() {
@@ -750,7 +752,7 @@ pub(crate) fn apply_change_by(db: &Connection, wid: i64, pid: i64, cid: i64, use
             }
             let visible = created_visible(&payload, auto);
             match drafts::apply_create(db, wid, pid, cid, user_id, change["title"].as_str().unwrap_or(""), &payload, visible) {
-                Ok(c) => { result_ref = c.id.to_string(); Ok(()) }
+                Ok(c) => { result_ref = c.id.to_string(); applied_info = json!({"updated_at": c.updated_at, "note_id": c.note_id, "relations": c.relations}); Ok(()) }
                 Err(e) if e.starts_with("Unknown entity kind") => return detail(StatusCode::BAD_REQUEST, &e),
                 Err(e) => Err(e),
             }
@@ -779,7 +781,7 @@ pub(crate) fn apply_change_by(db: &Connection, wid: i64, pid: i64, cid: i64, use
                 "INSERT INTO quests (world_id, title, summary, body, status, category, visible_to_players, created_at, updated_at)
                  VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9)",
                 params![wid, title, summary, body, status, category, visible as i64, now_text, now_text],
-            ) { Ok(_) => { result_ref = db.last_insert_rowid().to_string(); Ok(()) }, Err(e) => Err(e.to_string()) }
+            ) { Ok(_) => { result_ref = db.last_insert_rowid().to_string(); applied_info = json!({"updated_at": drafts::stamp(db, "quests", db.last_insert_rowid())}); Ok(()) }, Err(e) => Err(e.to_string()) }
         }
         ("fact", "create") => {
             let content = payload
@@ -795,7 +797,7 @@ pub(crate) fn apply_change_by(db: &Connection, wid: i64, pid: i64, cid: i64, use
                 "INSERT INTO facts (world_id, content, visible_to_players, created_at, updated_at)
                  VALUES (?1,?2,?3,?4,?5)",
                 params![wid, content, visible as i64, now_text, now_text],
-            ) { Ok(_) => { result_ref = db.last_insert_rowid().to_string(); Ok(()) }, Err(e) => Err(e.to_string()) }
+            ) { Ok(_) => { result_ref = db.last_insert_rowid().to_string(); applied_info = json!({"updated_at": drafts::stamp(db, "facts", db.last_insert_rowid())}); Ok(()) }, Err(e) => Err(e.to_string()) }
         }
         ("rule", "create") => {
             // (WB-03) a new rules draft ADDS a section; it never replaces the world's rules. What was there is kept for the undo.
@@ -1056,7 +1058,7 @@ pub(crate) fn apply_change_by(db: &Connection, wid: i64, pid: i64, cid: i64, use
             }
             match db.execute("UPDATE entities SET name=?1, summary=?2, body=?3, subtype=?4, tags=?5, folder=?6, visible_to_players=?7, updated_at=?8, aliases=?11 WHERE id=?9 AND world_id=?10",
                 params![name, summary, body, subtype, tags, folder, visible as i64, now_text, id, wid, aliases]) {
-                Ok(n) if n > 0 => { result_ref = id.to_string(); Ok(()) }, Ok(_) => Err("No such entity".into()), Err(e) => Err(e.to_string())
+                Ok(n) if n > 0 => { result_ref = id.to_string(); applied_info = drafts::entity_now(db, wid, id); Ok(()) }, Ok(_) => Err("No such entity".into()), Err(e) => Err(e.to_string())
             }
         }
         ("entity_stats", "update") => {
@@ -1193,6 +1195,9 @@ pub(crate) fn apply_change_by(db: &Connection, wid: i64, pid: i64, cid: i64, use
                 "UPDATE ai_project_changes SET before_json=?1, result_ref=?2, status='applied', error='', updated_at=?3 WHERE id=?4",
                 params![before_text, result_ref, now, cid],
             );
+            if !applied_info.is_null() {
+                let _ = db.execute("UPDATE ai_project_changes SET checks_json=json_set(CASE WHEN checks_json='' THEN '{}' ELSE checks_json END, '$.applied', json(?1)) WHERE id=?2", params![applied_info.to_string(), cid]);
+            }
             reply(StatusCode::OK, &list_changes(&db, wid, pid))
         }
         Err(error) => {
@@ -2949,6 +2954,36 @@ fn blocking(
                 let _ = db.execute("UPDATE worlds SET rules_md=?1 WHERE id=?2", params![old, wid]);
                 let _ = db.execute("UPDATE ai_project_changes SET status='undone', updated_at=?1 WHERE id=?2", params![now_secs(), cid]);
                 return reply(StatusCode::OK, &list_changes(&db, wid, pid));
+            }
+            let applied = change["checks"]["applied"].clone();
+            // (WB-05) a created entity is deleted only while nothing has happened to it; the answer says why not
+            if kind == "entity" && action == "create" {
+                let blockers = drafts::undo_blockers(&db, id, &applied);
+                if !blockers.is_empty() {
+                    return reply(StatusCode::CONFLICT, &json!({"ok": false, "detail": format!("This entity cannot be removed by an undo: {}.", blockers.join("; ")), "reasons": blockers}));
+                }
+                if !drafts::delete_created(&db, wid, id) {
+                    return detail(StatusCode::CONFLICT, "Could not undo this change");
+                }
+                let _ = db.execute("UPDATE ai_project_changes SET status='undone', updated_at=?1 WHERE id=?2", params![now_secs(), cid]);
+                return reply(StatusCode::OK, &list_changes(&db, wid, pid));
+            }
+            if matches!(kind, "quest" | "fact") && action == "create" {
+                let table = if kind == "quest" { "quests" } else { "facts" };
+                let stamp = applied.get("updated_at").and_then(Value::as_str).unwrap_or("");
+                if !stamp.is_empty() && drafts::stamp(&db, table, id) != stamp {
+                    return reply(StatusCode::CONFLICT, &json!({"ok": false, "detail": format!("This {kind} was edited after it was applied, so an undo would overwrite those edits."), "reasons": ["it was edited after it was applied"]}));
+                }
+            }
+            // (WB-05) an update is undone only while the entity still reads what Apply wrote, unless the GM forces it
+            if kind == "entity" && action == "update" && input.get("force").and_then(Value::as_bool) != Some(true) {
+                if let Some(written) = applied.as_object().filter(|w| !w.is_empty()) {
+                    let now = drafts::entity_now(&db, wid, id);
+                    let drifted: Vec<&String> = written.keys().filter(|k| now.get(k.as_str()) != written.get(k.as_str())).collect();
+                    if !drifted.is_empty() {
+                        return reply(StatusCode::CONFLICT, &json!({"ok": false, "detail": "The entity was edited after this change was applied; undoing it would overwrite those edits. Send force to undo anyway.", "current": now, "fields": drifted}));
+                    }
+                }
             }
             let undone = if action == "create" {
                 match kind {
