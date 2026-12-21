@@ -550,7 +550,7 @@ ones optional; give a one-line why". Optional questions need no answer (validate
 **Files:** `ASK`, `WB` (route line), docs.
 **Tests:** `T/workbench_ask.rs` `ask_stats_count_skips`; player 403, signed out 401, other world 404.
 **Acceptance:** the owner can see which question types are always skipped.
-**Depends on:** WB-16. `Status: TODO`
+**Depends on:** WB-16. `Status: DONE`
 
 **Owner decisions for these items (recommended default is implemented):**
 
