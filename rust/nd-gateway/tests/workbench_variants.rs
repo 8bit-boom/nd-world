@@ -608,3 +608,24 @@ async fn a_waiting_card_survives_a_restart_and_can_be_skipped() {
     assert_eq!(st, 200);
     assert_eq!(again["turn_id"], ans["turn_id"]);
 }
+
+#[tokio::test]
+async fn variant_mode_stages_only_the_chosen_variant() {
+    let r = rig("variants_drafts", vec![], 0).await;
+    let take = |n: &str| format!("Label: {n}\n```nd-draft\n{{\"kind\":\"character\",\"name\":\"{n} smith\",\"summary\":\"A smith\"}}\n```");
+    r.push(&take("Steady"));
+    r.push(&take("Sneaky"));
+    r.push(&take("Loud"));
+    let (st, v) = r.ask(json!({"variants": 3, "client_key": "kd", "create": true})).await;
+    assert_eq!(st, 200, "{v}");
+    let tid = v["turn_id"].as_i64().unwrap();
+    r.finished(tid).await;
+    let (_, ch) = r.call("GET", "/api/ai/projects/11/changes", None).await;
+    assert_eq!(ch["changes"].as_array().unwrap().len(), 0, "nothing is staged while the GM is choosing: {ch}");
+    let (st, _) = r.call("POST", &format!("/api/ai/projects/11/turns/{tid}/choose"), Some(json!({"n": 2}))).await;
+    assert_eq!(st, 200);
+    let (_, ch) = r.call("GET", "/api/ai/projects/11/changes", None).await;
+    let list = ch["changes"].as_array().unwrap();
+    assert_eq!(list.len(), 1, "{ch}");
+    assert_eq!(list[0]["payload"]["name"], "Sneaky smith");
+}

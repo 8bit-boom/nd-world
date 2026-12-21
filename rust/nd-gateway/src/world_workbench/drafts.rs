@@ -428,6 +428,87 @@ pub(crate) fn lists_of(db: &Connection, wid: i64, id: i64) -> (String, String) {
     db.query_row("SELECT COALESCE(tags,''), COALESCE(aliases,'') FROM entities WHERE id=?1 AND world_id=?2", params![id, wid], |r| Ok((r.get(0)?, r.get(1)?))).optional().ok().flatten().unwrap_or_default()
 }
 
+// ── the chat's `nd-draft` block (WB-12) ─────────────────────────────────────────────────────────────────────────────────
+
+/// At most this many entities from one answer, and this many `nd-draft` blocks per answer
+pub(crate) const MAX_CHAT_DRAFTS: usize = 8;
+pub(crate) const MAX_DRAFT_BLOCKS: usize = 3;
+
+/// The entity objects of a block: one object, an array, or an object holding `items` / `entities` / `drafts` (any lenient JSON).
+pub(crate) fn items_of(body: &str) -> Vec<Map<String, Value>> {
+    let parsed = super::ask::parse_lenient(body).or_else(|| crate::ai_stats::answer::parse_lenient_with(body, &|v| v.get("name").is_some() || v.get("items").is_some() || v.get("entities").is_some()).map(|p| p.value));
+    let Some(v) = parsed else { return vec![] };
+    let list: Vec<Value> = match v {
+        Value::Array(a) => a,
+        Value::Object(o) => {
+            let inner = ["items", "entities", "drafts"].iter().find_map(|k| o.get(*k).and_then(Value::as_array).cloned());
+            match inner { Some(a) => a, None => vec![Value::Object(o)] }
+        }
+        _ => vec![],
+    };
+    list.into_iter().filter_map(|x| match x { Value::Object(o) => Some(o), _ => None }).collect()
+}
+
+fn chip_text(s: &str) -> String {
+    s.replace(['|', ']', '[', '\n'], " ").trim().chars().take(80).collect()
+}
+
+/// A short stable tag for an operation id, so choosing another take of the same turn stages its own draft
+fn tag_of(map: &Map<String, Value>) -> String {
+    use std::hash::{Hash, Hasher};
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    serde_json::to_string(map).unwrap_or_default().hash(&mut h);
+    format!("{:x}", h.finish() & 0xffff_ffff)
+}
+
+/// Stage the entities of one `nd-draft` block as drafts of this project (never applied): the lines that replace the block, one per entity.
+/// `[[draft:CID|Name|kind|flag]]` (flag `dup` for a certain duplicate, `upd` for an update of an existing entity, else empty) or `[draft not staged: why]`.
+pub(crate) fn stage_block(db: &Connection, wid: i64, pid: i64, tid: i64, block: usize, body: &str, room: usize) -> Vec<String> {
+    let items = items_of(body);
+    if items.is_empty() {
+        return vec!["[draft not staged: the block holds no entity (it must be a JSON object or a list of objects with a name)]".into()];
+    }
+    let mut lines = Vec::new();
+    for (k, mut item) in items.into_iter().enumerate() {
+        if k >= room {
+            lines.push(format!("[draft not staged: at most {MAX_CHAT_DRAFTS} entities per answer]"));
+            break;
+        }
+        let update = item.remove("update").or_else(|| item.remove("entity_id")).or_else(|| item.remove("id")).and_then(|v| v.as_i64().or_else(|| v.as_str().and_then(|s| s.trim().parse().ok()))).filter(|n| *n > 0);
+        let name = item.get("name").and_then(Value::as_str).unwrap_or("").trim().to_string();
+        if name.is_empty() && update.is_none() {
+            lines.push("[draft not staged: an entity needs a name]".into());
+            continue;
+        }
+        let exists = update.map(|id| db.query_row("SELECT name, kind FROM entities WHERE id=?1 AND world_id=?2", params![id, wid], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))).ok());
+        if let Some(None) = exists {
+            lines.push(format!("[draft not staged: entity {} is not in this world]", update.unwrap_or(0)));
+            continue;
+        }
+        let (existing_name, existing_kind) = exists.flatten().unwrap_or_default();
+        let op = format!("chat-{tid}-{block}-{k}-{}", tag_of(&item));
+        let shown = if name.is_empty() { existing_name.clone() } else { name.clone() };
+        let input = json!({"kind": "entity", "action": if update.is_some() { "update" } else { "create" }, "ref": update.map(|n| n.to_string()).unwrap_or_default(),
+            "title": if update.is_some() { format!("Update {existing_name}") } else { format!("Create {shown}") }, "operation_id": op, "payload": Value::Object(item)});
+        match super::stage_change_in(db, wid, pid, &input) {
+            Ok(_) => {
+                let row: Option<(i64, String, String)> = db.query_row("SELECT id, COALESCE(payload_json,'{}'), COALESCE(checks_json,'') FROM ai_project_changes WHERE project_id=?1 AND world_id=?2 AND operation_id=?3", params![pid, wid, op], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?))).ok();
+                match row {
+                    Some((cid, payload, checks)) => {
+                        let p: Value = serde_json::from_str(&payload).unwrap_or(Value::Null);
+                        let c: Value = serde_json::from_str(&checks).unwrap_or(Value::Null);
+                        let flag = if update.is_some() { "upd" } else if c["dupes"].as_array().is_some_and(|h| sure_duplicate(h).is_some()) { "dup" } else { "" };
+                        lines.push(format!("[[draft:{cid}|{}|{}|{flag}]]", chip_text(&shown), chip_text(p["kind"].as_str().filter(|k| !k.is_empty()).unwrap_or(&existing_kind))));
+                    }
+                    None => lines.push("[draft not staged: it could not be saved]".into()),
+                }
+            }
+            Err((_, why)) => lines.push(format!("[draft not staged: {}]", chip_text(&why))),
+        }
+    }
+    lines
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -535,5 +616,15 @@ mod tests {
         assert_eq!(p["relations"], json!([{"to": "Bob", "type": "ally"}, {"to": "Iron Guild", "type": "member of"}]));
         let (_, c) = normalize_entity(&d, 1, 11, &raw(json!({"name": "x".repeat(200), "kind": "character"})), true);
         assert!(c["warnings"][0].as_str().unwrap().contains("cut"));
+    }
+
+    #[test]
+    fn items_of_reads_an_object_a_list_and_a_wrapped_list() {
+        assert_eq!(items_of(r#"{"name":"A","kind":"character"}"#).len(), 1);
+        assert_eq!(items_of(r#"[{"name":"A"},{"name":"B"}]"#).len(), 2);
+        assert_eq!(items_of(r#"{"entities":[{"name":"A"},{"name":"B"},{"name":"C"}]}"#).len(), 3);
+        // a trailing comma and a cut-off tail are repaired
+        assert_eq!(items_of("{\"name\":\"A\",\"tags\":[\"x\",],}").len(), 1);
+        assert!(items_of("no json here").is_empty());
     }
 }

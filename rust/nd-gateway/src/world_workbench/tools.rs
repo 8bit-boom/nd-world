@@ -27,6 +27,9 @@ pub const AGENT_TEXT: &str = "Work tools (they never change the world): create_f
 /// How the chat is told about the fenced blocks (added to its system prompt).
 pub const CHAT_TEXT: &str = "\n\nFILES AND CALCULATIONS. When the GM asks for a file (a handout, PDF, Word or Excel document, CSV, a zip), write it as a fenced block and the server turns it into a download: ```nd-file pdf Goblin camp handout\\n<the file content>\\n``` where the first word after nd-file is the format X is the file name (add +source after the format, e.g. ```nd-file md +source Harbor notes, only when the GM asked for the file to be added to the project's sources). pdf, docx, html and md content is Markdown (headings, lists, tables, bold). csv and xlsx content is CSV text (the first row is the header). json content is the JSON. A zip's content is JSON {\"include\":[\"earlier file name\"],\"entries\":[{\"name\":\"a.txt\",\"content\":\"...\"}]}. Write the whole file inside the block, then say in one line what it contains. For maths, odds, dice and generated tables, write a ```nd-script block (Rhai: let x = 2 + 3; print(x); d(20); roll(\"4d6kh3\").total; choose([..]); md_table([[\"a\",\"b\"],[1,2]]); DATA and EVIDENCE are readable) and the server runs it and shows the output below it; do not guess a number you can compute. TABLES AND CHARTS. Use a Markdown table (header row, then a `|---|---|` row, one row per line, a blank line before it) when the GM wants things compared side by side or a list of items with several attributes; use bullets for plain lists. The page shows tables with copy, CSV, chart and expand buttons. Draw a chart only when the GM asks for one or when comparing numbers is the point: write a ```chart block holding one JSON object, e.g. ```chart\\n{\"type\":\"bar\",\"title\":\"Goblins per camp\",\"x\":{\"label\":\"Camp\",\"values\":[\"North\",\"East\"]},\"y\":{\"label\":\"Goblins\"},\"series\":[{\"name\":\"Count\",\"values\":[12,7]}],\"unit\":\"\"}\\n``` and the page draws it. type is bar, line, area, pie, donut or scatter; add \"stacked\":true or \"horizontal\":true to a bar; several series make a legend; a pie or donut uses the labels and the first series; a scatter takes x.values and each series' values as numbers (or \"points\":[[x,y],...]). At most 200 labels and 12 series. Chart only numbers that are in the evidence, in what the GM said or in a script's output: never invent or estimate a value to fill a chart, and say when a number is missing. To compute the numbers first, use a ```nd-script block and print the finished JSON spec with print(to_json(#{\"type\": \"bar\", labels: [\"a\", \"b\"], series: [#{name: \"n\", values: [1, 2]}]})); then repeat that JSON in a ```chart block. To keep a chart as a file write ```nd-file svg Name with the same JSON inside it (svg is a format like pdf). Never put GM-only secrets in a file unless the GM asked: files are for the GM only. STATISTICS. When the GM asks for numbers for an entity (a creature to fight, what an item does), do not invent them: write a ```nd-stats block holding one JSON object, {\"entity_id\": 12, \"tier\": \"2\", \"role\": \"…\", \"party_size\": 4, \"instruction\": \"…\"}. The server reads that entity, this world's own rules and its stat blocks of the same kind, and drafts the statistics in the background; the block becomes a chip the GM opens to read the draft, apply it or discard it.";
 
+/// (WB-12) How the chat is told to make an entity the GM can review: added ONLY on creation turns, after the creation brief (about 250 tokens).
+pub const DRAFT_TEXT: &str = "\n\nMAKING ENTITIES. When the GM wants something NEW made for this world (a character, a place, a faction, a creature, an item), write what you have made as a ```nd-draft block holding ONE JSON object, or a list of at most 8 objects, and the server stages each as a draft the GM reviews (nothing is published). Fields (all optional except name): {\"kind\": one of the KINDS in the brief, \"name\", \"subtype\", \"summary\": one sentence (at most 500 characters), \"body\": the description as plain prose in the world's voice, without markers or citation chips, \"tags\": [\"…\"], \"aliases\": [\"…\"], \"folder\", \"relations\": [{\"to\": \"existing name\", \"type\": \"ally\"}], \"fields\": {\"Field label\": \"text\"} (only the TEMPLATE FIELDS of the brief), \"secrets\": \"what only the GM may know\"}. To change an entity that exists, add \"update\": its id and give only the fields to change. Never reuse a name from the brief's list of names in use. Write the block, then say in one or two lines what you made; do not repeat the text outside the block. Every draft is hidden from the players until the GM turns it on.";
+
 fn evidence_texts(db: &Connection, wid: i64, pid: i64, input: &Value) -> Vec<String> {
     let q = input.get("evidence_query").and_then(Value::as_str).unwrap_or("").trim();
     if q.is_empty() {
@@ -123,6 +126,7 @@ pub fn apply_directives(cfg: &Config, db: &Connection, wid: i64, pid: i64, text:
     let lines: Vec<&str> = text.split('\n').collect();
     let (mut out, mut made, mut scripts) = (Vec::<String>::new(), Vec::<Value>::new(), 0usize);
     let mut outputs: Vec<String> = Vec::new();
+    let (mut draft_blocks, mut drafted) = (0usize, 0usize);
     let mut i = 0;
     while i < lines.len() {
         let l = lines[i];
@@ -130,7 +134,8 @@ pub fn apply_directives(cfg: &Config, db: &Connection, wid: i64, pid: i64, text:
         let is_file = t.starts_with("```nd-file");
         let is_script = t.starts_with("```nd-script");
         let is_stats = t.starts_with("```nd-stats");
-        if !(is_file || is_script || is_stats) {
+        let is_draft = t.starts_with("```nd-draft");
+        if !(is_file || is_script || is_stats || is_draft) {
             out.push(l.to_string());
             i += 1;
             continue;
@@ -141,7 +146,17 @@ pub fn apply_directives(cfg: &Config, db: &Connection, wid: i64, pid: i64, text:
         };
         let info = t.trim_start_matches('`').trim();
         let body = lines[i + 1..end].join("\n");
-        if is_stats {
+        if is_draft {
+            // (WB-12) entities become drafts of this project, one chip each; the chat never applies them
+            if draft_blocks >= super::drafts::MAX_DRAFT_BLOCKS {
+                out.push("[draft not staged: at most 3 draft blocks per answer]".into());
+            } else {
+                let lines = super::drafts::stage_block(db, wid, pid, job_id, draft_blocks, &body, super::drafts::MAX_CHAT_DRAFTS.saturating_sub(drafted));
+                drafted += lines.iter().filter(|l| l.starts_with("[[draft:")).count();
+                out.push(lines.join("\n"));
+            }
+            draft_blocks += 1;
+        } else if is_stats {
             // a request, not a file: the draft is written in the background and the answer keeps a chip to it
             match start_stats(cfg, db, wid, &body) {
                 Ok((rid, eid, name)) => out.push(format!("[[stats:{rid}|{name}|{eid}]]")),

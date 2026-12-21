@@ -575,3 +575,108 @@ async fn chat_files_join_the_sources_only_with_the_flag_or_the_box() {
     r.finished(v["turn_id"].as_i64().unwrap()).await;
     assert_eq!(made_sources_of(&r).await.len(), 3, "the flagged file of turn one and both files of turn two");
 }
+
+// ── WB-12: the chat stages drafts ───────────────────────────────────────────────────────────────────────────────────────
+
+const DRAFT_ANSWER: &str = "I made the smith.\n\n```nd-draft\n{\"kind\":\"npc\",\"name\":\"Brokk Anvilhand\",\"summary\":\"Dwarven smith of Ironhold\",\"body\":\"A broad dwarf with a burn-scarred apron.\",\"tags\":[\"smith\",\"dwarf\"],\"secrets\":\"Forges for the Iron Guild.\",\"visible_to_players\":true}\n```\n\nThat is all.";
+
+async fn changes_of(r: &Rig) -> Vec<Value> {
+    let (st, v) = r.call("GET", "/api/ai/projects/11/changes", None).await;
+    assert_eq!(st, 200, "{v}");
+    v["changes"].as_array().cloned().unwrap_or_default()
+}
+
+#[tokio::test]
+async fn a_draft_block_stages_entities_and_becomes_chips() {
+    let r = rig("turn_draft", vec![DRAFT_ANSWER], 0).await;
+    let (st, v) = r.ask(json!({"text": "Create a dwarven smith for Ironhold"})).await;
+    assert_eq!(st, 200, "{v}");
+    let fin = r.finished(v["turn_id"].as_i64().unwrap()).await;
+    assert_eq!(fin["status"], "done", "{fin}");
+    let text = fin["message"]["content"].as_str().unwrap();
+    assert!(text.contains("[[draft:") && text.contains("|Brokk Anvilhand|character|"), "{text}");
+    assert!(!text.contains("```nd-draft") && text.contains("That is all."), "{text}");
+    let ch = changes_of(&r).await;
+    assert_eq!(ch.len(), 1, "{ch:?}");
+    assert_eq!((ch[0]["kind"].as_str(), ch[0]["action"].as_str(), ch[0]["status"].as_str()), (Some("entity"), Some("create"), Some("draft")));
+    // it is a draft: nothing is in the world yet, and secrets are a closed GM-only block
+    let db = r.db();
+    let n: i64 = db.query_row("SELECT COUNT(*) FROM entities WHERE name='Brokk Anvilhand'", [], |x| x.get(0)).unwrap();
+    assert_eq!(n, 0);
+    let body = ch[0]["payload"]["body"].as_str().unwrap();
+    assert!(body.contains("[gmonly]") && body.contains("[/gmonly]"), "{body}");
+    // the chip points at the staged change
+    let cid = ch[0]["id"].as_i64().unwrap();
+    assert!(text.contains(&format!("[[draft:{cid}|")), "{text}");
+}
+
+#[tokio::test]
+async fn draft_text_and_the_brief_are_only_sent_for_creation_turns() {
+    let r = rig("turn_draft_text", vec!["ok"], 0).await;
+    let (_, v) = r.ask(json!({"text": "Who rules the north gate?"})).await;
+    r.finished(v["turn_id"].as_i64().unwrap()).await;
+    let sys = chat_requests(&r)[0]["messages"][0]["content"].as_str().unwrap().to_string();
+    assert!(!sys.contains("nd-draft") && !sys.contains("CREATION BRIEF"), "plain question");
+    let (_, v) = r.ask(json!({"text": "создай нового торговца для порта"})).await;
+    r.finished(v["turn_id"].as_i64().unwrap()).await;
+    let sys = chat_requests(&r).last().unwrap()["messages"][0]["content"].as_str().unwrap().to_string();
+    assert!(sys.contains("nd-draft") && sys.contains("CREATION BRIEF") && sys.contains("KINDS"), "russian creation request");
+    // the toggle works for any wording
+    let (_, v) = r.ask(json!({"text": "Something for the harbour", "create": true})).await;
+    r.finished(v["turn_id"].as_i64().unwrap()).await;
+    assert!(chat_requests(&r).last().unwrap()["messages"][0]["content"].as_str().unwrap().contains("nd-draft"));
+}
+
+#[tokio::test]
+async fn a_regenerated_answer_discards_its_old_drafts() {
+    let r = rig("turn_draft_regen", vec![DRAFT_ANSWER], 0).await;
+    let (_, v) = r.ask(json!({"text": "Create a dwarven smith for Ironhold"})).await;
+    let (tid, cid) = (v["turn_id"].as_i64().unwrap(), v["chat_id"].as_i64().unwrap());
+    r.finished(tid).await;
+    assert_eq!(changes_of(&r).await.iter().filter(|c| c["status"] == "draft").count(), 1);
+    let (st, v) = r.call("POST", "/api/ai/projects/11/turns", Some(json!({"chat_id": cid, "regenerate": true, "think": "off", "tier": "off", "window": 0, "system_template": "S\n{{EVIDENCE}}"}))).await;
+    assert_eq!(st, 200, "{v}");
+    r.finished(v["turn_id"].as_i64().unwrap()).await;
+    let ch = changes_of(&r).await;
+    assert_eq!(ch.iter().filter(|c| c["status"] == "draft").count(), 1, "{ch:?}");
+    assert_eq!(ch.iter().filter(|c| c["status"] == "discarded").count(), 1, "{ch:?}");
+}
+
+#[tokio::test]
+async fn a_broken_draft_block_says_why() {
+    let r = rig("turn_draft_bad", vec!["Here.\n\n```nd-draft\nnot json at all\n```\n\n```nd-draft\n{\"summary\":\"no name\"}\n```\n\n```nd-draft\n{\"update\": 987654, \"name\": \"x\"}\n```"], 0).await;
+    let (_, v) = r.ask(json!({"text": "Create a thing", "create": true})).await;
+    let fin = r.finished(v["turn_id"].as_i64().unwrap()).await;
+    assert_eq!(fin["status"], "done", "{fin}");
+    let text = fin["message"]["content"].as_str().unwrap();
+    assert!(text.contains("[draft not staged: the block holds no entity"), "{text}");
+    assert!(text.contains("[draft not staged: an entity needs a name]"), "{text}");
+    assert!(text.contains("is not in this world]"), "{text}");
+    assert!(changes_of(&r).await.is_empty());
+}
+
+#[tokio::test]
+async fn auto_apply_does_not_apply_chat_drafts() {
+    let r = rig("turn_draft_auto", vec![DRAFT_ANSWER], 0).await;
+    r.db().execute("UPDATE ai_projects SET instructions_json='{\"write_policy\":\"auto_apply\"}' WHERE id=11", []).unwrap();
+    let (_, v) = r.ask(json!({"text": "Create a dwarven smith for Ironhold"})).await;
+    r.finished(v["turn_id"].as_i64().unwrap()).await;
+    let ch = changes_of(&r).await;
+    assert_eq!(ch.len(), 1);
+    assert_eq!(ch[0]["status"], "draft", "{ch:?}");
+    let n: i64 = r.db().query_row("SELECT COUNT(*) FROM entities WHERE name='Brokk Anvilhand'", [], |x| x.get(0)).unwrap();
+    assert_eq!(n, 0);
+}
+
+#[tokio::test]
+async fn a_draft_of_a_name_that_exists_is_flagged_and_an_update_names_its_target() {
+    let r = rig("turn_draft_dup", vec!["```nd-draft\n[{\"kind\":\"organization\",\"name\":\"Iron Guild\"},{\"update\":901,\"summary\":\"Rulers of everything\"}]\n```"], 0).await;
+    let (_, v) = r.ask(json!({"text": "Create a guild", "create": true})).await;
+    let fin = r.finished(v["turn_id"].as_i64().unwrap()).await;
+    let text = fin["message"]["content"].as_str().unwrap();
+    assert!(text.contains("|Iron Guild|organization|dup]]"), "{text}");
+    assert!(text.contains("|Iron Guild|organization|upd]]"), "{text}");
+    let ch = changes_of(&r).await;
+    assert_eq!(ch.len(), 2);
+    assert!(ch.iter().any(|c| c["action"] == "update" && c["ref"] == "901"), "{ch:?}");
+}

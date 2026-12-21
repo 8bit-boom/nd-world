@@ -38,6 +38,19 @@ pub(crate) fn kind_hint_of(db: &Connection, wid: i64, text: &str) -> Option<Stri
     kinds.into_iter().find(|k| k.chars().count() >= 3 && low.contains(&k.to_lowercase()))
 }
 
+/// Does this message ask for something NEW to be made for the world (a creation turn)? A creation verb together with a kind of thing or "new" (English and
+/// Russian). A false positive only adds the brief's tokens; a false negative leaves the ✨ Create toggle.
+pub(crate) fn is_creation_request(text: &str) -> bool {
+    let low = text.to_lowercase();
+    let words: Vec<String> = low.split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty()).map(str::to_string).collect();
+    let verb = words.iter().any(|w| matches!(w.as_str(), "create" | "make" | "draft" | "design" | "invent" | "generate" | "add" | "build" | "need" | "создай" | "создать" | "сделай" | "придумай" | "сгенерируй" | "нужен" | "нужна" | "нужно" | "добавь" | "опиши"));
+    if !verb { return false; }
+    let thing = ["npc", "нпс", "character", "персонаж", "location", "tavern", "town", "village", "city", "faction", "guild", "creature", "monster", "item", "weapon", "artifact", "entity", "villain", "shop", "merchant", "smith", "innkeeper",
+        "торгов", "кузнец", "таверн", "город", "деревн", "фракц", "гильди", "монстр", "существ", "предмет", "артефакт", "оружи", "локаци", "сущност", "злодея", "злодей", "лавк", "трактирщик", "стражник", "купец"];
+    let new = words.iter().any(|w| matches!(w.as_str(), "new" | "нов" | "новый" | "новая" | "новое" | "нового" | "новую" | "нового"));
+    new || thing.iter().any(|t| low.contains(t))
+}
+
 /// The token budget of the brief for a model window (`window` 0 = not known).
 pub(crate) fn budget_for(window: i64) -> i64 {
     let base = if window >= WIDE_WINDOW { BRIEF_TOKENS_WIDE } else { BRIEF_TOKENS };
@@ -248,6 +261,16 @@ mod tests {
         assert!(b.contains("custom_weather") && b.contains("Gale"), "{b}");
         // a custom kind named in the request is found
         assert_eq!(kind_hint_of(&db, 1, "invent a new custom_weather for the coast").as_deref(), Some("custom_weather"));
+    }
+
+    #[test]
+    fn creation_requests_are_read_in_both_languages() {
+        for t in ["Create a dwarven smith for Ironhold", "создай нового торговца", "придумай таверну у моста", "Нужна новая фракция", "make a new villain", "invent a creature for the marsh"] {
+            assert!(is_creation_request(t), "{t}");
+        }
+        for t in ["Who rules the north gate?", "кто правит северными воротами", "make it shorter", "add up the gold"] {
+            assert!(!is_creation_request(t), "{t}");
+        }
     }
 
     #[test]

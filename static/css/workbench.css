@@ -189,6 +189,7 @@ a.wb-cite[href]:hover{background:var(--bg3)}
 .wb-vactions{padding:.2rem .7rem .5rem}
 .wb-variants-pick{display:inline-flex;align-items:center;gap:.3rem;font-size:.76rem;color:var(--text-dim)}
 .wb-variants-pick select{width:auto;padding:.1rem .3rem;font:inherit;font-size:.76rem}
+.wb-variants-pick[hidden]{display:none}
 @media (max-width:640px){
 .wb-vtab{min-height:44px;flex:1 0 auto}
 .wb-vactions button{min-height:44px}

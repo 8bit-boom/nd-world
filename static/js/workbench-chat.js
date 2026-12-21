@@ -8,6 +8,7 @@
   const HISTORY = 14;          // how many earlier messages go with each question
   let pid = null, chatId = null, messages = [], busy = false;
   let askFirst = false;         // the composer's "Ask me first": one message only
+  let createOn = false;         // the composer's "✨ Create": the next message makes a new entity as a draft (one message only; a request to create something switches it on by itself, server side)
   let pasteReady = false;       // the composer's "Write as entity text": one message only (a request to write an entity switches it on by itself, server side)
 
   // Markdown, tables and charts: workbench-markdown.js / workbench-chart.js (pure, shared with the node tests)
@@ -663,9 +664,12 @@
       preserve: wbPreserve(), deep: !!($("wb-deep") && $("wb-deep").checked), add_files_to_sources: !!($("wb-add-files") && $("wb-add-files").checked), window: await windowTokens(), system_template: systemPrompt(null),
       ask_first: askFirst || undefined,
       paste_ready: pasteReady || undefined,
+      create: createOn || undefined,
+      create_kind: (createOn && $("wb-create-kind") && $("wb-create-kind").value) || undefined,
       variants: takeVariants(opts),
       variant_hints: opts.variant_hints || undefined,
     };
+    if (createOn) { createOn = false; const cb = $("wb-create"); if (cb) cb.setAttribute("aria-pressed", "false"); const cw = $("wb-create-kind-wrap"); if (cw) cw.hidden = true; }
     if (pasteReady) { pasteReady = false; const pb = $("wb-paste-ready"); if (pb) pb.setAttribute("aria-pressed", "false"); }
     if (askFirst) { askFirst = false; const b = $("wb-ask-first"); if (b) b.setAttribute("aria-pressed", "false"); }
     // submitted (again, with the same key, when the connection drops: the server starts it only once)
@@ -724,6 +728,8 @@
     }
     if (root.ndDictation && $("wb-chat-mic")) root.ndDictation.attach(input, $("wb-chat-mic"), { onError: (m) => { const n = $("wb-chat-note"); if (n) n.textContent = m; } });
     $("wb-chat-send").onclick = send;
+    const createBtn = $("wb-create");
+    if (createBtn) createBtn.onclick = () => { createOn = !createOn; createBtn.setAttribute("aria-pressed", createOn ? "true" : "false"); const cw = $("wb-create-kind-wrap"); if (cw) cw.hidden = !createOn; };
     const pasteBtn = $("wb-paste-ready");
     if (pasteBtn) pasteBtn.onclick = () => { pasteReady = !pasteReady; pasteBtn.setAttribute("aria-pressed", pasteReady ? "true" : "false"); };
     const logBox = $("wb-chat-log");

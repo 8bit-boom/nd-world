@@ -117,6 +117,10 @@ struct Req {
     ask_first: bool,
     /// (WB-28) the answer is entity text to paste: one `nd-text` block per field, clean prose, notes apart
     paste_ready: bool,
+    /// (WB-12) a creation turn: the creation brief and the `nd-draft` instructions are added, and the chat may stage drafts
+    create: bool,
+    /// the kind the GM picked for a creation turn ("" = read it from the request)
+    create_kind: String,
     /// the model may offer `::: variant` sections in one answer
     inline_variants: bool,
     /// how many complete answers to write, one after another (D4); 1 means the ordinary single answer
@@ -625,6 +629,10 @@ async fn turn_body(cfg: &Config, db: &Db, wid: i64, pid: i64, req: &Req, p: &mut
     if req.paste_ready {
         system.push_str(super::paste::PASTE_READY_TEXT);
     }
+    // (WB-12) a creation turn: how to make a draft, and the facts about this world a new entity must fit
+    if req.create {
+        system.push_str(&creation_text(&db.c(), wid, pid, req, asks_ok));
+    }
     // extract passes stay low-temperature unless the user set a temperature themselves
     let mut low_sampling = req.sampling.clone();
     low_sampling.entry("temperature").or_insert(json!(0.2));
@@ -853,6 +861,18 @@ async fn turn_body(cfg: &Config, db: &Db, wid: i64, pid: i64, req: &Req, p: &mut
         error = String::new();
     }
     if error.is_empty() { Ok(()) } else { Err(error) }
+}
+
+/// The creation instructions and the brief of a creation turn (WB-12, WB-37): `nd-draft`, the brief, and what to ask about for this kind.
+fn creation_text(db: &Connection, wid: i64, pid: i64, req: &Req, asks_ok: bool) -> String {
+    let hint = if req.create_kind.is_empty() { super::create_ctx::kind_hint_of(db, wid, &req.question).unwrap_or_default() } else { super::normalize_entity_kind(db, wid, &req.create_kind).unwrap_or_default() };
+    let mut out = String::from(super::tools::DRAFT_TEXT);
+    out.push_str("\n\n");
+    out.push_str(&super::create_ctx::brief(db, wid, pid, &hint, &req.question, super::create_ctx::budget_for(req.window)));
+    if asks_ok {
+        out.push_str(&super::create_ctx::question_hints(&hint, req.question.chars().any(|c| ('\u{0400}'..='\u{04ff}').contains(&c))));
+    }
+    out
 }
 
 // ── asking inside a turn (WB-01) ──────────────────────────────────────────────
@@ -1125,6 +1145,10 @@ fn begin(cfg: &Config, db: &Connection, wid: i64, pid: i64, input: &Map<String, 
             }
             // asking again keeps the sampling the answer had, unless this request brings its own
             if prior_sampling.is_none() { prior_sampling = msgs[n - 1].get("sampling_opts").cloned(); }
+            // (WB-12) the drafts the discarded answer staged and nobody touched are discarded with it
+            if let Some(old) = msgs[n - 1].get("turn").and_then(Value::as_i64) {
+                let _ = db.execute("UPDATE ai_project_changes SET status='discarded', updated_at=?1 WHERE project_id=?2 AND world_id=?3 AND status='draft' AND operation_id LIKE ?4", params![now_secs(), pid, wid, format!("chat-{old}-%")]);
+            }
             msgs.pop();
             text = msgs[n - 2].get("content").and_then(Value::as_str).unwrap_or("").to_string();
         } else {
@@ -1197,7 +1221,8 @@ fn begin(cfg: &Config, db: &Connection, wid: i64, pid: i64, input: &Map<String, 
         let req = if let Some(b) = &base {
             Req { messages: history, question: text.clone(), asks_left, ask_first: false, ask_mode: ask_cfg.mode.clone(), inline_variants: ask_cfg.inline, ..b.clone() }
         } else { Req { messages: history, question: text.clone(), level: level.clone(), tier, native: flag("native") || crate::ai::backend(db).is_some_and(|b| crate::model_profile::active(&b.per_model, &b.model).is_some_and(|p| p.native_reasoning())), extra_passes: flag("extra_passes"), preserve: flag("preserve"), deep: flag("deep"), window, template, add_files: flag("add_files_to_sources") || flag("add_to_project"), script_followup, sampling, sampling_line,
-            ask_mode: ask_cfg.mode.clone(), asks_left, ask_first: flag("ask_first"), paste_ready: input.get("paste_ready").and_then(Value::as_bool).unwrap_or_else(|| super::paste::wants_entity_text(&text)), inline_variants: ask_cfg.inline, variants, variant_hints, variant_base, regen_of: 0, regen_slot: 0, regen_label: String::new() } };
+            ask_mode: ask_cfg.mode.clone(), asks_left, ask_first: flag("ask_first"), paste_ready: input.get("paste_ready").and_then(Value::as_bool).unwrap_or_else(|| super::paste::wants_entity_text(&text)),
+            create: input.get("create").and_then(Value::as_bool).unwrap_or_else(|| ask_cfg.mode == "creation" || super::create_ctx::is_creation_request(&text)), create_kind: clean(input.get("create_kind").and_then(Value::as_str).unwrap_or(""), 40).to_lowercase(), inline_variants: ask_cfg.inline, variants, variant_hints, variant_base, regen_of: 0, regen_slot: 0, regen_label: String::new() } };
         let _ = db.execute("UPDATE ai_chat_turns SET req_json=?1 WHERE id=?2", params![serde_json::to_string(&req).unwrap_or_default(), tid]);
         Ok((tid, cid, req))
     })();
