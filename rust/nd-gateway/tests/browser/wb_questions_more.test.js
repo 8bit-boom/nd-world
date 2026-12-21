@@ -39,7 +39,7 @@ for (const look of W.LOOKS) {
     assert.ok(o.scrollWidth <= o.clientWidth + 1, 'sideways scroll ' + JSON.stringify(o));
     await card.locator('input[value="A thief"]').check();
     await card.locator('button.wb-ask-send').click();
-    await page.locator('.wb-msg', { hasText: 'going with the thief' }).waitFor({ timeout: 20000 });
+    await page.locator('.wb-msg', { hasText: 'going with the thief' }).last().waitFor({ timeout: 20000 });
     assert.ok(studio.requests.some((r) => JSON.stringify(r).includes('Who leads the crew? → A thief')), 'the answers were sent as a message');
   });
 }
@@ -71,7 +71,7 @@ for (const look of W.LOOKS) {
     const o = await W.overflow(page);
     assert.ok(o.scrollWidth <= o.clientWidth + 1, 'sideways scroll ' + JSON.stringify(o));
     await form.locator('button.wb-ask-send').click();
-    await page.locator('.wb-msg', { hasText: 'The tavern is cosy and small' }).waitFor({ timeout: 20000 });
+    await page.locator('.wb-msg', { hasText: 'The tavern is cosy and small' }).last().waitFor({ timeout: 20000 });
     assert.ok(studio.requests.some((r) => JSON.stringify(r).includes('How dark is the tavern? → Cosy')), 'only the change was sent');
   });
 }
@@ -99,7 +99,7 @@ for (const look of W.LOOKS) {
     const o = await W.overflow(page);
     assert.ok(o.scrollWidth <= o.clientWidth + 1, 'sideways scroll ' + JSON.stringify(o));
     await card.locator('button.wb-ask-send').click();
-    await page.locator('.wb-msg', { hasText: 'Planned.' }).waitFor({ timeout: 20000 });
+    await page.locator('.wb-msg', { hasText: 'Planned.' }).last().waitFor({ timeout: 20000 });
   });
 }
 

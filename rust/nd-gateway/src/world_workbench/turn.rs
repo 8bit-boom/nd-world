@@ -121,6 +121,8 @@ struct Req {
     create: bool,
     /// the kind the GM picked for a creation turn ("" = read it from the request)
     create_kind: String,
+    /// (WB-35) this turn first says what it understood and ends with a "Looks right" card (the answer to questions about something to create)
+    confirm: bool,
     /// the model may offer `::: variant` sections in one answer
     inline_variants: bool,
     /// how many complete answers to write, one after another (D4); 1 means the ordinary single answer
@@ -141,7 +143,7 @@ fn asks_used(msgs: &[Value]) -> i64 {
     for m in msgs.iter().rev() {
         match m.get("role").and_then(Value::as_str) {
             Some("user") if m.get("answers").is_none() && m.get("ask_id").is_none() => break,
-            Some("assistant") if m.get("ask").is_some() && m.get("state").and_then(Value::as_str) != Some("superseded") && m.get("ask").and_then(|a| a.get("assumed")).and_then(Value::as_bool) != Some(true) => n += 1,
+            Some("assistant") if m.get("ask").is_some() && m.get("state").and_then(Value::as_str) != Some("superseded") && m.get("ask").and_then(|a| a.get("assumed")).and_then(Value::as_bool) != Some(true) && m.get("ask").and_then(|a| a.get("kind")).and_then(Value::as_str) != Some("confirm") => n += 1,
             _ => {}
         }
     }
@@ -637,6 +639,7 @@ async fn turn_body(cfg: &Config, db: &Db, wid: i64, pid: i64, req: &Req, p: &mut
     // (WB-12) a creation turn: how to make a draft, and the facts about this world a new entity must fit
     if req.create {
         system.push_str(&creation_text(&db.c(), wid, pid, req, asks_ok));
+        if req.confirm { system.push_str(super::ask::CONFIRM_TEXT); }
     }
     // extract passes stay low-temperature unless the user set a temperature themselves
     let mut low_sampling = req.sampling.clone();
@@ -812,6 +815,14 @@ async fn turn_body(cfg: &Config, db: &Db, wid: i64, pid: i64, req: &Req, p: &mut
             }
         }
     }
+    // (WB-35) the summary of what was understood ends with the confirm card (the turn waits; the card is not a round of questions)
+    if error.is_empty() && req.confirm && req.variants <= 1 && sections.is_empty() && !p.text.trim().is_empty() {
+        let summary = match super::ask::split_answer(&p.text) { Some((pre, _)) => pre, None => p.text.trim().to_string() };
+        if !summary.trim().is_empty() {
+            park_ask(db, wid, pid, req, p, &summary, &super::ask::confirm_card())?;
+            return Ok(());
+        }
+    }
     // the model may have stopped to ask the GM questions instead of answering
     let mut asked_again: Option<String> = None;
     if error.is_empty() && req.variants <= 1 && sections.is_empty() && req.ask_mode != "assume" {
@@ -982,12 +993,15 @@ fn park_ask(db: &Db, wid: i64, pid: i64, req: &Req, p: &mut Progress, preface: &
     let mut grounded = ask.clone();
     super::ask::ground_options(&db.c(), wid, &mut grounded);
     let ask = &grounded;
-    let round = asks_used(&req.messages) + 1;
+    let confirm = ask.kind == "confirm";
+    let round = if confirm { 0 } else { asks_used(&req.messages) + 1 };
     // (WB-33) the card says which round it is; later rounds are short
     let mut ask = ask.clone();
-    ask.round = round;
-    ask.rounds = (round - 1 + req.asks_left).max(round);
-    if round >= 2 && ask.questions.len() > super::ask::LATER_ROUND_QUESTIONS && !ask.questions.iter().any(|q| q.id == "take") {
+    if !confirm {
+        ask.round = round;
+        ask.rounds = (round - 1 + req.asks_left).max(round);
+    }
+    if !confirm && round >= 2 && ask.questions.len() > super::ask::LATER_ROUND_QUESTIONS && !ask.questions.iter().any(|q| q.id == "take") {
         ask.questions.truncate(super::ask::LATER_ROUND_QUESTIONS);
     }
     let ask = &ask;
@@ -1374,7 +1388,7 @@ fn begin(cfg: &Config, db: &Connection, wid: i64, pid: i64, input: &Map<String, 
             let mode = if creating && !flag("ask_first") && ask_cfg.mode == "when_needed" && variants <= 1 { "assume".to_string() } else { ask_cfg.mode.clone() };
             Req { messages: history, question: text.clone(), level: level.clone(), tier, native: flag("native") || crate::ai::backend(db).is_some_and(|b| crate::model_profile::active(&b.per_model, &b.model).is_some_and(|p| p.native_reasoning())), extra_passes: flag("extra_passes"), preserve: flag("preserve"), deep: flag("deep"), window, template, add_files: flag("add_files_to_sources") || flag("add_to_project"), script_followup, sampling, sampling_line,
             ask_mode: mode, asks_left, ask_first: flag("ask_first"), paste_ready: input.get("paste_ready").and_then(Value::as_bool).unwrap_or_else(|| super::paste::wants_entity_text(&text)),
-            create: input.get("create").and_then(Value::as_bool).unwrap_or_else(|| ask_cfg.mode == "creation" || super::create_ctx::is_creation_request(&text)), create_kind: clean(input.get("create_kind").and_then(Value::as_str).unwrap_or(""), 40).to_lowercase(), inline_variants: ask_cfg.inline, variants, variant_hints, variant_base, regen_of: 0, regen_slot: 0, regen_label: String::new() } };
+            create: input.get("create").and_then(Value::as_bool).unwrap_or_else(|| ask_cfg.mode == "creation" || super::create_ctx::is_creation_request(&text)), create_kind: clean(input.get("create_kind").and_then(Value::as_str).unwrap_or(""), 40).to_lowercase(), confirm: false, inline_variants: ask_cfg.inline, variants, variant_hints, variant_base, regen_of: 0, regen_slot: 0, regen_label: String::new() } };
         let _ = db.execute("UPDATE ai_chat_turns SET req_json=?1 WHERE id=?2", params![serde_json::to_string(&req).unwrap_or_default(), tid]);
         Ok((tid, cid, req))
     })();
@@ -1435,7 +1449,7 @@ fn ask_value(db: &Connection, ask_id: i64) -> Option<Value> {
     let (q, status, answers, round): (String, String, String, i64) = db.query_row("SELECT questions_json, status, answers_json, round FROM ai_asks WHERE id=?1", params![ask_id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?))).optional().ok().flatten()?;
     let ask = super::ask::Ask::from_value(&serde_json::from_str::<Value>(&q).ok()?)?;
     let mut v = super::ask::message_ask(ask_id, &status, &ask);
-    if round == 0 { v["assumed"] = json!(true); }
+    if round == 0 && ask.kind != "confirm" { v["assumed"] = json!(true); }
     if let Ok(a) = serde_json::from_str::<Value>(&answers) {
         v["answers"] = a;
     }
@@ -1604,6 +1618,8 @@ pub(super) fn answer(cfg: &Config, db: &Connection, wid: i64, pid: i64, tid: i64
     let mut base: Req = db.query_row("SELECT req_json FROM ai_chat_turns WHERE id=?1", params![tid], |r| r.get::<_, String>(0)).ok().and_then(|j| serde_json::from_str(&j).ok()).unwrap_or_default();
     // the continuation is one answer built on the chosen take(s), not a new set of takes
     base.variants = 1;
+    // (WB-35) questions about something to create are followed by "what I understood" before the entity text (never after skipping, never after the confirm card itself)
+    base.confirm = base.create && !skip && ask.kind != "confirm" && base.ask_mode != "assume";
     if chosen_take > 0 {
         let mut one = Map::new();
         one.insert("n".into(), json!(chosen_take));

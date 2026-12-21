@@ -207,3 +207,11 @@ test('WB-34: an edit card sends the changes and can be cancelled, with no Skip',
   assert.doesNotMatch(html, /wb-ask-skip|wb-ask-accept/);
   assert.match(html, /value="Warm"[^>]* checked/, 'the earlier answer is preselected');
 });
+
+test('WB-35: a confirm card has no decide or remember ticks and asks what should change', () => {
+  const ask = { id: 1, kind: 'confirm', questions: [{ id: 'confirm', header: 'Check', question: 'Is this what you meant?', options: [{ label: 'Looks right', recommended: true }, { label: 'Change something' }] }] };
+  const html = A.cardHtml(ask, {});
+  assert.doesNotMatch(html, /wb-ask-decide|wb-ask-remember/);
+  assert.match(html, /What should change\?/);
+  assert.match(html, /Accept recommended/);
+});

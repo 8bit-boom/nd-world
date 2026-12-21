@@ -97,6 +97,9 @@ pub(crate) struct Ask {
     /// (WB-30) questions the world's own text already answers: `[{question, answer, source}]`, shown folded on the card, never asked
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub assumed_from_lore: Vec<Value>,
+    /// (WB-35) "confirm": the "Here is what I understood" card of a creation turn; it is not a round of questions
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub kind: String,
     /// (WB-33) which round of questions this is, and how many the project allows (set when the card is saved; 0 = unknown)
     #[serde(default, skip_serializing_if = "is_zero")]
     pub round: i64,
@@ -151,6 +154,13 @@ After the whole answer, add ONE ```nd-ask block that lists exactly those choices
 pub(crate) const ROUND_TWO_TEXT: &str = "\n\nThe GM has answered a round of your questions. Ask a further round ONLY about what those answers opened up, at most 2 questions; otherwise do not ask: continue the task.";
 /// The most questions a second or later round may hold
 pub(crate) const LATER_ROUND_QUESTIONS: usize = 2;
+/// (WB-35) After the GM answered questions about something to create: say what was understood first; the server adds the "Looks right / Change something" card
+pub(crate) const CONFIRM_TEXT: &str = "\n\nThe GM has answered your questions. Do NOT write the entity yet and do NOT write an nd-draft block. Write 3 to 5 short lines saying what you understood the GM wants: the kind of thing, the key choices from the answers, and how it fits this world. Then stop: the GM will confirm.";
+/// The one-question card that follows that summary
+pub(crate) fn confirm_card() -> Ask {
+    Ask { kind: "confirm".into(), questions: vec![Question { id: "confirm".into(), header: "Check".into(), question: "Is this what you meant?".into(), multi: false,
+        options: vec![Opt { label: "Looks right".into(), description: "Write it now".into(), recommended: true, ..Default::default() }, Opt { label: "Change something".into(), description: "Say what to change under Other".into(), ..Default::default() }], ..Default::default() }], ..Default::default() }
+}
 pub(crate) const NO_ASK_TEXT: &str = "\n\nDo not ask the GM questions; when something is unclear, decide and state your assumption in one line.";
 /// Added when the GM ticked "Ask me first" for this message.
 pub(crate) const ASK_FIRST_TEXT: &str = "\n\nThe GM wants you to ask your clarifying questions first, before answering.";
@@ -299,7 +309,7 @@ pub(crate) fn with_take(ask: Ask, takes: &[(i64, String)]) -> Ask {
     let mut questions = vec![take_question(takes)];
     questions.extend(ask.questions.into_iter().filter(|q| q.id != "take"));
     questions.truncate(MAX_QUESTIONS);
-    Ask { questions, reason: ask.reason, assumed_from_lore: ask.assumed_from_lore, round: ask.round, rounds: ask.rounds }
+    Ask { questions, reason: ask.reason, assumed_from_lore: ask.assumed_from_lore, round: ask.round, rounds: ask.rounds, kind: ask.kind }
 }
 
 // ── questions written as prose ─────────────────────────────────────────────────────────────────────────────────────
@@ -726,7 +736,7 @@ pub(crate) fn dedupe(new: Ask, earlier: &[Ask]) -> (Ask, usize) {
     let total = new.questions.len();
     let kept: Vec<Question> = new.questions.into_iter().filter(|q| !earlier.iter().any(|a| a.questions.iter().any(|e| same_question(q, e)))).collect();
     let dropped = total - kept.len();
-    (Ask { questions: kept, reason: new.reason, assumed_from_lore: new.assumed_from_lore, round: new.round, rounds: new.rounds }, dropped)
+    (Ask { questions: kept, reason: new.reason, assumed_from_lore: new.assumed_from_lore, round: new.round, rounds: new.rounds, kind: new.kind }, dropped)
 }
 
 /// (WB-18) Questions the GM already decided for this project (a remembered "Tone: grim"): a question whose header, or whose wording, is the label of a
@@ -740,7 +750,7 @@ pub(crate) fn drop_decided(ask: Ask, prefs: &[String]) -> (Ask, usize) {
         !labels.iter().any(|l| *l == h || text.contains(&format!(" {l} ")))
     }).collect();
     let dropped = total - kept.len();
-    (Ask { questions: kept, reason: ask.reason, assumed_from_lore: ask.assumed_from_lore, round: ask.round, rounds: ask.rounds }, dropped)
+    (Ask { questions: kept, reason: ask.reason, assumed_from_lore: ask.assumed_from_lore, round: ask.round, rounds: ask.rounds, kind: ask.kind }, dropped)
 }
 
 /// (WB-18) What "Remember" stores: one line per ticked question, "Header: the answer" (the GM's choices and Other text). Questions the GM left to the AI are skipped.

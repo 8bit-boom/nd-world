@@ -58,6 +58,7 @@
     opts = opts || {};
     if (!ask || !Array.isArray(ask.questions) || !ask.questions.length) return "";
     const disabled = !!opts.disabled;
+    const confirm = ask.kind === "confirm";   // (WB-35) "Here is what I understood": Looks right, or say what to change
     const change = !!opts.change;     // (WB-34) the GM edits answers already given: Send changes, no Skip
     const assumed = !!opts.assumed;   // (WB-22) a finished answer's assumptions: the recommended options are preselected and Revise sends only what changed
     const id = esc(ask.id == null ? "" : ask.id);
@@ -86,11 +87,11 @@
           + '<span class="wb-ask-label">' + esc(o.label) + "</span>" + (o.recommended && !disabled ? '<span class="wb-ask-rec" title="The AI would pick this">★ recommended</span>' : "") + (o.entity_id ? '<span class="wb-ask-kind" title="An entity of this world">' + esc(o.kind || "entity") + "</span>" : "") + (o.description ? '<span class="wb-ask-desc">' + esc(o.description) + "</span>" : "") + "</label>" + (o.entity_id ? '<a class="wb-ask-open" href="/entity/' + (o.entity_id | 0) + '" target="_blank" rel="noopener" title="Open this entity in a new tab" aria-label="Open ' + esc(o.label) + '">↗</a>' : ""));
       });
       // "You decide": the AI picks and says what it picked
-      if (!disabled && (q.options || []).length) out.push('<label class="wb-ask-decide"><input type="checkbox" name="d-' + qid + '"' + (given && given.decide ? " checked" : "") + '><span>You decide</span></label>');
+      if (!disabled && !confirm && (q.options || []).length) out.push('<label class="wb-ask-decide"><input type="checkbox" name="d-' + qid + '"' + (given && given.decide ? " checked" : "") + '><span>You decide</span></label>');
       // (WB-18) "Remember": this answer is kept for the project and the AI stops asking it (the Take question is never remembered)
-      if (!disabled && q.id !== "take") out.push('<label class="wb-ask-remember"><input type="checkbox" name="r-' + qid + '"><span>Remember for this project</span></label>');
+      if (!disabled && q.id !== "take" && !confirm) out.push('<label class="wb-ask-remember"><input type="checkbox" name="r-' + qid + '"><span>Remember for this project</span></label>');
       // the page always offers an Other text box (a question without options is answered here)
-      out.push('<label class="wb-ask-other"><span class="wb-ask-other-label">' + ((q.options || []).length ? "Other" : "Your answer") + '</span><input type="text" name="o-' + qid + '" maxlength="1000" autocomplete="off" value="' + esc(given ? given.other : "") + '"></label>');
+      out.push('<label class="wb-ask-other"><span class="wb-ask-other-label">' + (confirm ? "What should change?" : (q.options || []).length ? "Other" : "Your answer") + '</span><input type="text" name="o-' + qid + '" maxlength="1000" autocomplete="off" value="' + esc(given ? given.other : "") + '"></label>');
       out.push("</fieldset>");
     });
     // (WB-31) the minor questions are folded: the card opens with the few that matter

@@ -989,3 +989,47 @@ async fn an_unchanged_answer_starts_nothing_and_strangers_are_refused() {
     let (st, _, _) = common::send(&r.t.app, "POST", &format!("/api/ai/projects/11/turns/{tid}/answer/change"), "", Some(answers()), &[]).await;
     assert_eq!(st.as_u16(), 401);
 }
+
+// ── WB-35: "here is what I understood" ────────────────────────────────────────────────────────────────────────────────────
+
+#[tokio::test]
+async fn a_confirm_card_does_not_use_a_round() {
+    let r = rig("ask_confirm", vec![], 0).await;
+    set(&r, json!({"max_asks": 2})).await;
+    r.queue(ASKING);
+    let (tid, _, _) = r.asked(json!({"create": true, "ask_first": true, "text": "a sniper for the north gate"})).await;
+    // the answer to questions about something to create: first what was understood, then the card
+    r.queue("You want a tier 2 sniper who poisons, guarding the north gate.");
+    let (_, a) = r.answer(tid, answers()).await;
+    let tid2 = a["turn_id"].as_i64().unwrap();
+    let v = r.finished(tid2).await;
+    assert_eq!(v["status"], "waiting", "{v}");
+    assert!(last_system(&r).contains("Do NOT write the entity yet"));
+    assert_eq!(v["ask"]["kind"], "confirm");
+    assert_eq!(v["ask"]["questions"][0]["options"][0]["label"], "Looks right");
+    assert_eq!(v["message"]["content"], "You want a tier 2 sniper who poisons, guarding the north gate.");
+    let round: i64 = r.db().query_row("SELECT round FROM ai_asks WHERE turn_id=?1", [tid2], |x| x.get(0)).unwrap();
+    assert_eq!(round, 0, "a confirm card is not a round");
+    assert!(v["ask"].get("round").is_none());
+    // "Looks right": the entity is written now, and no second summary is asked for
+    r.queue("```nd-draft\n{\"kind\":\"character\",\"name\":\"Ash\",\"summary\":\"A poisoner.\"}\n```");
+    let (st, a) = r.answer(tid2, json!({"answers": [{"id": "confirm", "choices": ["Looks right"]}]})).await;
+    assert_eq!(st, 200, "{a}");
+    let done = r.finished(a["turn_id"].as_i64().unwrap()).await;
+    assert_eq!(done["status"], "done", "{done}");
+    assert!(!last_system(&r).contains("Do NOT write the entity yet"));
+    let (_, ch) = r.call("GET", "/api/ai/projects/11/changes", None).await;
+    assert_eq!(ch["changes"].as_array().unwrap().len(), 1, "{ch}");
+}
+
+#[tokio::test]
+async fn skipping_the_questions_skips_the_confirmation() {
+    let r = rig("ask_confirm_skip", vec![], 0).await;
+    r.queue(ASKING);
+    let (tid, _, _) = r.asked(json!({"create": true, "ask_first": true, "text": "a sniper"})).await;
+    r.queue("```nd-draft\n{\"kind\":\"character\",\"name\":\"Ash\",\"summary\":\"A poisoner.\"}\n```");
+    let (st, a) = r.call("POST", &format!("/api/ai/projects/11/turns/{tid}/skip"), Some(json!({}))).await;
+    assert_eq!(st, 200, "{a}");
+    let done = r.finished(a["turn_id"].as_i64().unwrap()).await;
+    assert_eq!(done["status"], "done", "{done}");
+}
