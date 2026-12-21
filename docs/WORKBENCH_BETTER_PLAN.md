@@ -462,7 +462,7 @@ collapsed "Assumed: … — change".
 **Depends on:** WB-16. `Status: DONE`
 
 ### WB-23 Docs and status for pass 3 (S)
-**Depends on:** the pass's items. `Status: TODO`
+**Depends on:** the pass's items. `Status: DONE`
 
 ### Pass 3 additions: better questions
 
