@@ -529,7 +529,7 @@ ones optional; give a one-line why". Optional questions need no answer (validate
 **Files:** `world_workbench/create_ctx.rs` (or `ASK` until WB-11 exists), `ASK`.
 **Tests:** unit `each_kind_has_hints`, `an_unknown_kind_has_none`.
 **Acceptance:** questions fit the kind being made.
-**Depends on:** WB-11. `Status: TODO`
+**Depends on:** WB-11. `Status: DONE`
 
 ### WB-38 Phone and voice friendly cards (S)
 **Change:** option targets ≥48 px, one question per screen on ≤480 px with Back/Next and a progress dot row, sticky "Send answers" bar; a microphone button in each free-text field using the existing dictation stack (`ndDictation.attach`).
