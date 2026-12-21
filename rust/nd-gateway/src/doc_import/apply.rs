@@ -27,7 +27,7 @@ fn strings(v: &Value, k: &str, n: usize, each: usize) -> Vec<String> {
     v.get(k).and_then(Value::as_array).map(|a| a.iter().filter_map(Value::as_str).map(|s| one_line(s, each)).filter(|s| !s.is_empty()).take(n).collect()).unwrap_or_default()
 }
 
-fn union(base: &str, extra: &[String], max_chars: usize) -> String {
+pub(crate) fn union(base: &str, extra: &[String], max_chars: usize) -> String {
     let mut have: Vec<String> = base.split([',', ';']).map(|t| t.trim().to_string()).filter(|t| !t.is_empty()).collect();
     for e in extra {
         if !have.iter().any(|h| h.eq_ignore_ascii_case(e)) {
@@ -69,7 +69,7 @@ fn norm_text(s: &str) -> String {
     s.to_lowercase().split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
-fn add_note(db: &Connection, entity_id: i64, user_id: i64, content: &str) -> Option<i64> {
+pub(crate) fn add_note(db: &Connection, entity_id: i64, user_id: i64, content: &str) -> Option<i64> {
     crate::orm::insert(db, "entity_notes", &[("entity_id", Sql::Integer(entity_id)), ("author_id", Sql::Integer(user_id)), ("content", Sql::Text(content.to_string())), ("visible_to_players", Sql::Integer(0)), ("content_is_html", Sql::Integer(0))])
 }
 
@@ -127,7 +127,7 @@ fn text_of_value(v: &Value) -> String {
 
 /// Custom fields of a structured entry against the kind's template: (template id, values by field id, the ones that match no field as (label, text)).
 /// A key matches a field by id or by label, ignoring case; list fields are left to the leftovers (a text cell cannot fill a list of items).
-fn match_fields(db: &Connection, wid: i64, kind: &str, slug: &str, fields: &serde_json::Map<String, Value>) -> (Option<i64>, serde_json::Map<String, Value>, Vec<(String, String)>) {
+pub(crate) fn match_fields(db: &Connection, wid: i64, kind: &str, slug: &str, fields: &serde_json::Map<String, Value>) -> (Option<i64>, serde_json::Map<String, Value>, Vec<(String, String)>) {
     let mut values = serde_json::Map::new();
     let mut left: Vec<(String, String)> = Vec::new();
     // the template the entry had where it came from, when this world has one of that slug; else the kind's own
@@ -164,7 +164,7 @@ fn match_fields(db: &Connection, wid: i64, kind: &str, slug: &str, fields: &serd
 }
 
 /// "## Imported fields" with the fields no template field takes, as a Markdown table.
-fn fields_table(left: &[(String, String)]) -> String {
+pub(crate) fn fields_table(left: &[(String, String)]) -> String {
     if left.is_empty() {
         return String::new();
     }

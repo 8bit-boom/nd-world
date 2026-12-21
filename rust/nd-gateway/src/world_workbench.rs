@@ -18,6 +18,7 @@ use crate::direct_interactions as di;
 use crate::writes;
 
 mod agent;
+pub(crate) mod drafts;
 pub(crate) mod ask;
 pub(crate) mod docs;
 mod chart;
@@ -400,11 +401,18 @@ fn stage_change(db: &Connection, wid: i64, pid: i64, input: &Value) -> Result<Va
     }
     // a new entity's kind must be one this world knows ("npc", "monster", "place" ... are mapped to the real ones)
     if kind == "entity" && action == "create" {
-        let asked = payload.get("kind").and_then(Value::as_str).unwrap_or("location").to_string();
-        match normalize_entity_kind(db, wid, &asked) {
-            Some(k) => { payload.insert("kind".into(), json!(k)); }
-            None => return Err((StatusCode::BAD_REQUEST, (&format!("Unknown entity kind \"{asked}\": use one of this world's kinds (character, location, organization, creature, event, item ...)")).to_string())),
+        if let Some(asked) = payload.get("kind").and_then(Value::as_str).map(str::trim).filter(|k| !k.is_empty()) {
+            if normalize_entity_kind(db, wid, asked).is_none() {
+                return Err((StatusCode::BAD_REQUEST, (&format!("Unknown entity kind \"{asked}\": use one of this world's kinds (character, location, organization, creature, event, item ...)")).to_string()));
+            }
         }
+    }
+    // (WB-04) one shape for every entity draft: cleaned fields, and a warning for everything that was changed or left out
+    let mut checks = json!({});
+    if kind == "entity" {
+        let (clean_payload, found) = drafts::normalize_entity(db, wid, pid, &payload, action == "create");
+        payload = clean_payload;
+        checks = found;
     }
     let title = clean(
         input
@@ -440,10 +448,10 @@ fn stage_change(db: &Connection, wid: i64, pid: i64, input: &Value) -> Result<Va
         let id = reference.parse::<i64>().unwrap_or(0);
         before = match kind {
             "entity" => db.query_row(
-                "SELECT name, COALESCE(summary,''), COALESCE(body,''), COALESCE(subtype,''), COALESCE(tags,''), COALESCE(folder,''), COALESCE(visible_to_players,1)
+                "SELECT name, COALESCE(summary,''), COALESCE(body,''), COALESCE(subtype,''), COALESCE(tags,''), COALESCE(folder,''), COALESCE(visible_to_players,1), COALESCE(aliases,'')
                  FROM entities WHERE id=?1 AND world_id=?2",
                 params![id,wid],
-                |r| Ok(json!({"name":r.get::<_,String>(0)?,"summary":r.get::<_,String>(1)?,"body":r.get::<_,String>(2)?,"subtype":r.get::<_,String>(3)?,"tags":r.get::<_,String>(4)?,"folder":r.get::<_,String>(5)?,"visible_to_players":r.get::<_,i64>(6)?!=0}))
+                |r| Ok(json!({"name":r.get::<_,String>(0)?,"summary":r.get::<_,String>(1)?,"body":r.get::<_,String>(2)?,"subtype":r.get::<_,String>(3)?,"tags":r.get::<_,String>(4)?,"folder":r.get::<_,String>(5)?,"visible_to_players":r.get::<_,i64>(6)?!=0,"aliases":r.get::<_,String>(7)?}))
             ).optional().ok().flatten().unwrap_or(json!({})),
             "entity_stats" => db.query_row(
                 "SELECT name, COALESCE(body,''), COALESCE(custom_fields_json,'{}'), COALESCE(template_id,0), COALESCE(updated_at,'') FROM entities WHERE id=?1 AND world_id=?2",
@@ -482,9 +490,9 @@ fn stage_change(db: &Connection, wid: i64, pid: i64, input: &Value) -> Result<Va
     let before_text = nd_render::py_dumps_compact(&before);
     let ok = db.execute(
         "INSERT INTO ai_project_changes
-         (world_id, project_id, operation_id, kind, action, ref, title, payload_json, before_json, status, created_at, updated_at)
-         VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,'draft',?10,?11)",
-        params![wid, pid, operation_id, kind, action, reference, title, payload_text, before_text, now_secs(), now_secs()],
+         (world_id, project_id, operation_id, kind, action, ref, title, payload_json, before_json, status, created_at, updated_at, checks_json)
+         VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,'draft',?10,?11,?12)",
+        params![wid, pid, operation_id, kind, action, reference, title, payload_text, before_text, now_secs(), now_secs(), if checks.as_object().is_some_and(|c| !c.is_empty()) { checks.to_string() } else { String::new() }],
     ).is_ok();
     if !ok {
         return Err((StatusCode::CONFLICT, ("That operation id is already used").to_string()));
@@ -711,6 +719,11 @@ pub(crate) fn created_visible(payload: &serde_json::Map<String, Value>, auto_app
 /// Apply one staged change (the `POST /changes/{id}/apply` route's work, also used by the agent when the project auto-applies): a normal row of the right kind is
 /// written, the change is marked applied and keeps what it replaced (`before_json`) so it can be undone. The answer is the route's response.
 pub(crate) fn apply_change_response(db: &Connection, wid: i64, pid: i64, cid: i64) -> Response<Body> {
+    apply_change_by(db, wid, pid, cid, 0)
+}
+
+/// `apply_change_response` for a known GM (the author of the notes the apply writes)
+pub(crate) fn apply_change_by(db: &Connection, wid: i64, pid: i64, cid: i64, user_id: i64) -> Response<Body> {
     if !project_exists(&db, wid, pid) {
         return detail(StatusCode::NOT_FOUND, "No such project in this world");
     }
@@ -732,33 +745,15 @@ pub(crate) fn apply_change_response(db: &Connection, wid: i64, pid: i64, cid: i6
     let auto = write_policy(db, wid, pid) == "auto_apply";
     let apply_result: Result<(), String> = match (kind, action) {
         ("entity", "create") => {
-            let name = payload
-                .get("name")
-                .and_then(Value::as_str)
-                .unwrap_or("")
-                .trim();
-            if name.is_empty() {
+            if payload.get("name").and_then(Value::as_str).unwrap_or("").trim().is_empty() {
                 return detail(StatusCode::BAD_REQUEST, "Entity name is required");
             }
-            let entity_kind = payload
-                .get("kind")
-                .and_then(Value::as_str)
-                .unwrap_or("location");
-            let Some(entity_kind) = normalize_entity_kind(&db, wid, entity_kind) else {
-                return detail(StatusCode::BAD_REQUEST, "Unknown entity kind for this world");
-            };
-            let entity_kind = entity_kind.as_str();
-            let summary = payload.get("summary").and_then(Value::as_str).unwrap_or("");
-            let body = payload.get("body").and_then(Value::as_str).unwrap_or("");
-            let subtype = payload.get("subtype").and_then(Value::as_str).unwrap_or("");
-            let tags = payload.get("tags").and_then(Value::as_str).unwrap_or("");
-            let folder = payload.get("folder").and_then(Value::as_str).unwrap_or("");
             let visible = created_visible(&payload, auto);
-            match db.execute(
-                "INSERT INTO entities (world_id, kind, name, summary, body, subtype, tags, folder, visible_to_players, created_at, updated_at)
-                 VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11)",
-                params![wid, entity_kind, name, summary, body, subtype, tags, folder, visible as i64, now_text, now_text],
-            ) { Ok(_) => { result_ref = db.last_insert_rowid().to_string(); Ok(()) }, Err(e) => Err(e.to_string()) }
+            match drafts::apply_create(db, wid, pid, cid, user_id, change["title"].as_str().unwrap_or(""), &payload, visible) {
+                Ok(c) => { result_ref = c.id.to_string(); Ok(()) }
+                Err(e) if e.starts_with("Unknown entity kind") => return detail(StatusCode::BAD_REQUEST, &e),
+                Err(e) => Err(e),
+            }
         }
         ("quest", "create") => {
             let title = payload
@@ -990,9 +985,9 @@ pub(crate) fn apply_change_response(db: &Connection, wid: i64, pid: i64, cid: i6
         ("entity", "update") => {
             let id = reference.parse::<i64>().unwrap_or(0);
             let old = db.query_row(
-                "SELECT name, COALESCE(summary,''), COALESCE(body,''), COALESCE(subtype,''), COALESCE(tags,''), COALESCE(folder,''), COALESCE(visible_to_players,1) FROM entities WHERE id=?1 AND world_id=?2",
+                "SELECT name, COALESCE(summary,''), COALESCE(body,''), COALESCE(subtype,''), COALESCE(tags,''), COALESCE(folder,''), COALESCE(visible_to_players,1), COALESCE(aliases,'') FROM entities WHERE id=?1 AND world_id=?2",
                 params![id, wid],
-                |r| Ok(json!({"name":r.get::<_,String>(0)?,"summary":r.get::<_,String>(1)?,"body":r.get::<_,String>(2)?,"subtype":r.get::<_,String>(3)?,"tags":r.get::<_,String>(4)?,"folder":r.get::<_,String>(5)?,"visible_to_players":r.get::<_,i64>(6)?!=0})),
+                |r| Ok(json!({"name":r.get::<_,String>(0)?,"summary":r.get::<_,String>(1)?,"body":r.get::<_,String>(2)?,"subtype":r.get::<_,String>(3)?,"tags":r.get::<_,String>(4)?,"folder":r.get::<_,String>(5)?,"visible_to_players":r.get::<_,i64>(6)?!=0,"aliases":r.get::<_,String>(7)?})),
             ).optional().ok().flatten();
             let Some(old) = old else {
                 return detail(StatusCode::NOT_FOUND, "No such entity");
@@ -1035,10 +1030,18 @@ pub(crate) fn apply_change_response(db: &Connection, wid: i64, pid: i64, cid: i6
                 .get("subtype")
                 .and_then(Value::as_str)
                 .unwrap_or(old["subtype"].as_str().unwrap_or(""));
-            let tags = payload
-                .get("tags")
-                .and_then(Value::as_str)
-                .unwrap_or(old["tags"].as_str().unwrap_or(""));
+            // (WB-04) lists are united with what the entity has, unless the draft says `replace_lists`; a plain text value replaces as before
+            let replace_lists = payload.get("replace_lists").and_then(Value::as_bool).unwrap_or(false);
+            let tags: String = match payload.get("tags") {
+                Some(Value::Array(_)) => drafts::united(old["tags"].as_str().unwrap_or(""), &drafts::list_of(payload.get("tags"), 40, 40), replace_lists, 500),
+                Some(Value::String(t)) => t.clone(),
+                _ => old["tags"].as_str().unwrap_or("").to_string(),
+            };
+            let tags = tags.as_str();
+            let aliases: String = match payload.get("aliases") {
+                Some(Value::Array(_)) | Some(Value::String(_)) => drafts::united(old["aliases"].as_str().unwrap_or(""), &drafts::list_of(payload.get("aliases"), 40, 80), replace_lists, 500),
+                _ => old["aliases"].as_str().unwrap_or("").to_string(),
+            };
             let folder = payload
                 .get("folder")
                 .and_then(Value::as_str)
@@ -1051,8 +1054,8 @@ pub(crate) fn apply_change_response(db: &Connection, wid: i64, pid: i64, cid: i6
                 crate::entity_history::record_change(&db, id, &[("name", name.to_string().into()), ("summary", summary.to_string().into()), ("body", body.to_string().into()), ("subtype", subtype.to_string().into()),
                     ("tags", tags.to_string().into()), ("folder", folder.to_string().into()), ("visible_to_players", (visible as i64).into())], Some(crate::entity_history::SRC_WORKBENCH));
             }
-            match db.execute("UPDATE entities SET name=?1, summary=?2, body=?3, subtype=?4, tags=?5, folder=?6, visible_to_players=?7, updated_at=?8 WHERE id=?9 AND world_id=?10",
-                params![name, summary, body, subtype, tags, folder, visible as i64, now_text, id, wid]) {
+            match db.execute("UPDATE entities SET name=?1, summary=?2, body=?3, subtype=?4, tags=?5, folder=?6, visible_to_players=?7, updated_at=?8, aliases=?11 WHERE id=?9 AND world_id=?10",
+                params![name, summary, body, subtype, tags, folder, visible as i64, now_text, id, wid, aliases]) {
                 Ok(n) if n > 0 => { result_ref = id.to_string(); Ok(()) }, Ok(_) => Err("No such entity".into()), Err(e) => Err(e.to_string())
             }
         }
@@ -1627,7 +1630,7 @@ fn list_sources(db: &Connection, wid: i64, pid: i64) -> Value {
 
 fn change_row(db: &Connection, wid: i64, pid: i64, cid: i64) -> Option<Value> {
     db.query_row(
-        "SELECT id, operation_id, kind, action, ref, title, payload_json, before_json, result_ref, status, error, created_at, updated_at
+        "SELECT id, operation_id, kind, action, ref, title, payload_json, before_json, result_ref, status, error, created_at, updated_at, COALESCE(checks_json,'')
          FROM ai_project_changes
          WHERE id=?1 AND project_id=?2 AND world_id=?3",
         params![cid, pid, wid],
@@ -1644,7 +1647,8 @@ fn change_row(db: &Connection, wid: i64, pid: i64, cid: i64) -> Option<Value> {
             "status": r.get::<_, String>(9)?,
             "error": r.get::<_, String>(10)?,
             "created_at": r.get::<_, i64>(11)?,
-            "updated_at": r.get::<_, i64>(12)?
+            "updated_at": r.get::<_, i64>(12)?,
+            "checks": serde_json::from_str::<Value>(&r.get::<_, String>(13)?).unwrap_or(json!({}))
         })),
     ).optional().ok().flatten()
 }
@@ -2900,7 +2904,7 @@ fn blocking(
                 Err((status, message)) => detail(status, &message),
             }
         }
-        Route::ApplyChange(pid, cid) => apply_change_response(&db, wid, pid, cid),
+        Route::ApplyChange(pid, cid) => apply_change_by(&db, wid, pid, cid, actor.user_id),
         Route::ChangeDiff(pid, cid) => match change_diff(&db, wid, pid, cid) {
             Some(v) => reply(StatusCode::OK, &v),
             None => detail(StatusCode::NOT_FOUND, "No such change, or it is not one that changes text"),
@@ -2962,6 +2966,9 @@ fn blocking(
                     let g = |k: &str| before.get(k).and_then(Value::as_str).unwrap_or("").to_string();
                     crate::entity_history::record_change(&db, id, &[("name", g("name").into()), ("summary", g("summary").into()), ("body", g("body").into()), ("subtype", g("subtype").into()),
                         ("tags", g("tags").into()), ("folder", g("folder").into()), ("visible_to_players", (before.get("visible_to_players").and_then(Value::as_bool).unwrap_or(true) as i64).into())], Some("Workbench undo"));
+                    if let Some(al) = before.get("aliases").and_then(Value::as_str) {
+                        let _ = db.execute("UPDATE entities SET aliases=?1 WHERE id=?2 AND world_id=?3", params![al, id, wid]);
+                    }
                     db.execute(
                         "UPDATE entities SET name=?1, summary=?2, body=?3, subtype=?4, tags=?5, folder=?6, visible_to_players=?7, updated_at=?8 WHERE id=?9 AND world_id=?10",
                         params![

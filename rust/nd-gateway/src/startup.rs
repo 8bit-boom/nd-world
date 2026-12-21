@@ -601,6 +601,7 @@ pub(crate) fn ensure_world_workbench(db: &rusqlite::Connection) -> Result<bool, 
             "TEXT NOT NULL DEFAULT ''",
         ),
         ("ai_project_sources", "hash", "TEXT NOT NULL DEFAULT ''"),
+        ("ai_project_changes", "checks_json", "TEXT NOT NULL DEFAULT ''"),
         (
             "ai_project_sources",
             "retrieved_at",

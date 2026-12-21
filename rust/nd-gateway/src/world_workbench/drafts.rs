@@ -1,0 +1,392 @@
+//! One shape for an entity draft, wherever it comes from (WB-04, docs/WORKBENCH_BETTER_PLAN.md D1).
+//!
+//! `normalize_entity` takes what a model, the agent or a hand-written request sent and returns the cleaned payload plus plain-language warnings: nothing is
+//! dropped without one. `apply_create` writes a created entity in ONE transaction: the row (aliases, template, custom fields), its first history revision,
+//! a GM-only note saying where it came from, and the relations whose target exists by id, exact name, alias or normalised name (never fuzzy).
+//! Everything here is pure data work on the GM side: drafts, notes and warnings never reach a player route.
+use crate::doc_import::{apply as di_apply, dupes, proposal};
+use rusqlite::types::Value as Sql;
+use rusqlite::{params, Connection, OptionalExtension};
+use serde_json::{json, Map, Value};
+
+pub(crate) const MAX_NAME: usize = 120;
+pub(crate) const MAX_SUMMARY: usize = 500;
+pub(crate) const MAX_BODY: usize = 60_000;
+pub(crate) const MAX_TAGS: usize = 12;
+pub(crate) const MAX_ALIASES: usize = 8;
+pub(crate) const MAX_RELATIONS: usize = 12;
+const MAX_TAG_LEN: usize = 40;
+const MAX_ALIAS_LEN: usize = 80;
+const MAX_SUBTYPE: usize = 64;
+const MAX_FOLDER: usize = 256;
+/// The kind used when a draft names none and the project sets no default
+pub(crate) const FALLBACK_KIND: &str = "character";
+/// Keys a draft may carry; anything else is reported, not silently dropped
+const KNOWN_KEYS: [&str; 17] = ["name", "kind", "subtype", "summary", "body", "tags", "aliases", "folder", "visible_to_players", "relations", "template_id", "template", "fields", "secrets", "replace_lists", "allow_duplicate", "title"];
+
+/// The kind a draft gets when it names none: the project's `default_kind` setting when it is one of this world's kinds, else `character`.
+pub(crate) fn default_kind(db: &Connection, wid: i64, pid: i64) -> String {
+    let raw: String = db.query_row("SELECT COALESCE(instructions_json,'{}') FROM ai_projects WHERE id=?1 AND world_id=?2", params![pid, wid], |r| r.get(0)).unwrap_or_default();
+    let set = serde_json::from_str::<Value>(&raw).ok().and_then(|v| v.get("default_kind").and_then(Value::as_str).map(str::to_string)).unwrap_or_default();
+    super::normalize_entity_kind(db, wid, &set).unwrap_or_else(|| FALLBACK_KIND.to_string())
+}
+
+fn truthy(s: &str) -> Option<bool> {
+    match s.trim().to_lowercase().as_str() {
+        "true" | "yes" | "y" | "1" | "да" => Some(true),
+        "false" | "no" | "n" | "0" | "нет" => Some(false),
+        _ => None,
+    }
+}
+
+/// An array of strings, or one string split at commas / semicolons / newlines; trimmed, one-lined, without repeats (any case), at most `n` of `each` characters.
+pub(crate) fn list_of(v: Option<&Value>, n: usize, each: usize) -> Vec<String> {
+    let raw: Vec<String> = match v {
+        Some(Value::Array(a)) => a.iter().filter_map(|x| x.as_str().map(str::to_string)).collect(),
+        Some(Value::String(s)) => s.split([',', ';', '\n']).map(str::to_string).collect(),
+        _ => vec![],
+    };
+    let mut out: Vec<String> = Vec::new();
+    for r in raw {
+        let t = proposal::one_line(r.trim().trim_start_matches('#'), each);
+        if !t.is_empty() && !out.iter().any(|o| o.eq_ignore_ascii_case(&t)) {
+            out.push(t);
+        }
+    }
+    out.truncate(n);
+    out
+}
+
+/// What `[gmonly]` blocks a text opens and does not close
+fn unclosed_hiding(text: &str) -> bool {
+    let low = text.to_lowercase();
+    low.matches("[gmonly]").count() > low.matches("[/gmonly]").count()
+}
+
+/// The cleaned payload of an entity draft and what was changed or left out, in words. `create`: a missing kind is a warning and takes the project's default.
+pub(crate) fn normalize_entity(db: &Connection, wid: i64, pid: i64, raw: &Map<String, Value>, create: bool) -> (Map<String, Value>, Value) {
+    let mut out = Map::new();
+    let mut warn: Vec<String> = Vec::new();
+    let mut checks = Map::new();
+    let s = |k: &str| raw.get(k).and_then(Value::as_str).unwrap_or("");
+    let name = proposal::one_line(s("name"), MAX_NAME);
+    if name.is_empty() && create {
+        warn.push("The draft has no name.".into());
+    }
+    if raw.get("name").and_then(Value::as_str).is_some_and(|n| n.chars().count() > MAX_NAME) {
+        warn.push(format!("The name was cut to {MAX_NAME} characters."));
+    }
+    if !name.is_empty() {
+        out.insert("name".into(), json!(name));
+    }
+    // kind
+    match raw.get("kind").and_then(Value::as_str).map(str::trim).filter(|k| !k.is_empty()) {
+        Some(k) => { out.insert("kind".into(), json!(super::normalize_entity_kind(db, wid, k).unwrap_or_else(|| k.to_string()))); }
+        None if create => {
+            let k = default_kind(db, wid, pid);
+            warn.push(format!("The draft named no kind, so it uses “{k}”."));
+            out.insert("kind".into(), json!(k));
+        }
+        None => {}
+    }
+    let kind = out.get("kind").and_then(Value::as_str).unwrap_or("").to_string();
+    let subtype = proposal::one_line(s("subtype"), MAX_SUBTYPE);
+    if !subtype.is_empty() {
+        let known: Vec<String> = nd_render::app::data()["subtypes"][kind.as_str()].as_array().map(|a| a.iter().filter_map(|x| x.as_str().map(str::to_string)).collect()).unwrap_or_default();
+        match known.iter().find(|k| k.eq_ignore_ascii_case(&subtype)) {
+            Some(k) => { out.insert("subtype".into(), json!(k)); }
+            None if known.is_empty() => { out.insert("subtype".into(), json!(subtype)); }
+            None => warn.push(format!("Subtype “{subtype}” is not one this app offers for {kind}, so it was left out.")),
+        }
+    }
+    let summary = proposal::one_line(s("summary"), MAX_SUMMARY);
+    if !summary.is_empty() {
+        out.insert("summary".into(), json!(summary));
+    }
+    let mut body = proposal::clean_body(s("body"), MAX_BODY);
+    // secrets become one closed GM-only block at the end of the body
+    let secrets = proposal::clean_body(s("secrets"), MAX_BODY).trim().to_string();
+    if !secrets.is_empty() {
+        body = format!("{}{}[gmonly]\n{secrets}\n[/gmonly]", body.trim_end(), if body.trim().is_empty() { "" } else { "\n\n" });
+    }
+    if unclosed_hiding(&body) {
+        warn.push("The text opens a [gmonly] block and never closes it: everything after it would be hidden or shown wrongly.".into());
+    }
+    if !body.trim().is_empty() {
+        out.insert("body".into(), json!(body));
+    }
+    for (key, n, each) in [("tags", MAX_TAGS, MAX_TAG_LEN), ("aliases", MAX_ALIASES, MAX_ALIAS_LEN)] {
+        let given = list_of(raw.get(key), usize::MAX, each);
+        if given.len() > n {
+            warn.push(format!("Only the first {n} {key} were kept."));
+        }
+        let kept: Vec<String> = given.into_iter().take(n).collect();
+        if !kept.is_empty() {
+            out.insert(key.into(), json!(kept));
+        }
+    }
+    if let Some(a) = out.get("aliases").and_then(Value::as_array).cloned() {
+        let keep: Vec<Value> = a.into_iter().filter(|x| x.as_str().is_some_and(|x| !x.eq_ignore_ascii_case(&name))).collect();
+        if keep.is_empty() { out.remove("aliases"); } else { out.insert("aliases".into(), json!(keep)); }
+    }
+    let folder = proposal::one_line(s("folder"), MAX_FOLDER);
+    if !folder.is_empty() {
+        out.insert("folder".into(), json!(folder));
+    }
+    // visibility: a real boolean is kept; any other form is only a suggestion (WB-02), shown in review and never applied
+    match raw.get("visible_to_players") {
+        Some(Value::Bool(b)) => { out.insert("visible_to_players".into(), json!(b)); }
+        Some(Value::String(t)) => {
+            if let Some(b) = truthy(t) {
+                checks.insert("visibility_suggested".into(), json!(b));
+                warn.push(format!("The draft suggests {} for players (written as text). It stays GM-only until you change it.", if b { "showing it" } else { "hiding it" }));
+            } else {
+                warn.push("The visibility setting was not understood, so the draft is GM-only.".into());
+            }
+        }
+        Some(Value::Null) | None => {}
+        Some(_) => warn.push("The visibility setting was not understood, so the draft is GM-only.".into()),
+    }
+    // relations
+    let rels = proposal::relations_of(raw.get("relations"));
+    if rels.len() > MAX_RELATIONS {
+        warn.push(format!("Only the first {MAX_RELATIONS} relations were kept."));
+    }
+    let rels: Vec<Value> = rels.into_iter().take(MAX_RELATIONS).collect();
+    if !rels.is_empty() {
+        out.insert("relations".into(), json!(rels));
+    }
+    // the template and its fields
+    if let Some(t) = raw.get("template_id").and_then(Value::as_i64).filter(|t| *t > 0) {
+        out.insert("template_id".into(), json!(t));
+    }
+    let slug = s("template").trim().to_string();
+    if !slug.is_empty() {
+        out.insert("template".into(), json!(proposal::one_line(&slug, 64)));
+    }
+    if let Some(f) = raw.get("fields").and_then(Value::as_object).filter(|f| !f.is_empty()) {
+        let (_, _, left) = di_apply::match_fields(db, wid, &kind, &slug, f);
+        for (label, _) in &left {
+            warn.push(format!("Field “{}” is not in this kind's template; its text goes into the body under “Imported fields”.", proposal::one_line(label, 60)));
+        }
+        out.insert("fields".into(), Value::Object(f.clone()));
+    }
+    for key in ["replace_lists", "allow_duplicate"] {
+        if let Some(b) = raw.get(key).and_then(Value::as_bool) {
+            out.insert(key.into(), json!(b));
+        }
+    }
+    for k in raw.keys() {
+        if !KNOWN_KEYS.contains(&k.as_str()) {
+            warn.push(format!("“{k}” is not a field of an entity draft and was ignored."));
+        }
+    }
+    checks.insert("warnings".into(), json!(warn));
+    (out, Value::Object(checks))
+}
+
+fn project_name(db: &Connection, wid: i64, pid: i64) -> String {
+    db.query_row("SELECT name FROM ai_projects WHERE id=?1 AND world_id=?2", params![pid, wid], |r| r.get(0)).unwrap_or_default()
+}
+
+/// The ids of existing entities by name: exact name, alias, or normalised name (never similar names)
+fn resolve(existing: &[dupes::Existing], to: &str) -> Option<i64> {
+    let t = to.trim();
+    if let Ok(id) = t.parse::<i64>() {
+        if existing.iter().any(|e| e.id == id) {
+            return Some(id);
+        }
+    }
+    let n = dupes::norm_name(t);
+    existing.iter().find(|e| e.name.eq_ignore_ascii_case(t))
+        .or_else(|| existing.iter().find(|e| e.aliases.iter().any(|a| a.eq_ignore_ascii_case(t))))
+        .or_else(|| existing.iter().find(|e| e.norm == n || e.aliases.iter().any(|a| dupes::norm_name(a) == n)))
+        .map(|e| e.id)
+}
+
+/// What `apply_create` made
+pub(crate) struct Created {
+    pub id: i64,
+    pub note_id: Option<i64>,
+    pub relations: Vec<i64>,
+    pub unresolved: Vec<String>,
+}
+
+/// Write a created entity draft in one transaction. `payload` is a stored draft (normalised, or an older one with string tags).
+pub(crate) fn apply_create(db: &Connection, wid: i64, pid: i64, cid: i64, user_id: i64, title: &str, payload: &Map<String, Value>, visible: bool) -> Result<Created, String> {
+    let (clean, _) = normalize_entity(db, wid, pid, payload, true);
+    let name = clean.get("name").and_then(Value::as_str).unwrap_or("").to_string();
+    if name.is_empty() {
+        return Err("Entity name is required".into());
+    }
+    let Some(kind) = clean.get("kind").and_then(Value::as_str).and_then(|k| super::normalize_entity_kind(db, wid, k)) else {
+        return Err("Unknown entity kind for this world".into());
+    };
+    let txt = |k: &str| clean.get(k).and_then(Value::as_str).unwrap_or("").to_string();
+    let mut body = txt("body");
+    let slug = txt("template");
+    let (template_id, values, left) = match clean.get("fields").and_then(Value::as_object) {
+        Some(f) if !f.is_empty() => di_apply::match_fields(db, wid, &kind, &slug, f),
+        _ => (None, Map::new(), vec![]),
+    };
+    let template_id = clean.get("template_id").and_then(Value::as_i64).or(template_id);
+    let table = di_apply::fields_table(&left);
+    if !table.is_empty() {
+        body = if body.trim().is_empty() { table } else { format!("{}\n\n{table}", body.trim_end()) };
+    }
+    let tags = list_of(clean.get("tags"), MAX_TAGS, MAX_TAG_LEN);
+    let aliases = list_of(clean.get("aliases"), MAX_ALIASES, MAX_ALIAS_LEN);
+    let opt = |s: String| if s.is_empty() { Sql::Null } else { Sql::Text(s) };
+    let label = format!("Workbench ({})", project_name(db, wid, pid));
+    let existing = dupes::existing_of(db, wid);
+    if db.execute_batch("BEGIN IMMEDIATE").is_err() {
+        return Err("The database is busy; try again".into());
+    }
+    let done = (|| -> Option<Created> {
+        let id = crate::orm::insert(db, "entities", &[
+            ("world_id", Sql::Integer(wid)),
+            ("kind", Sql::Text(kind.clone())),
+            ("subtype", opt(txt("subtype"))),
+            ("name", Sql::Text(name.clone())),
+            ("folder", opt(txt("folder"))),
+            ("template_id", template_id.map_or(Sql::Null, Sql::Integer)),
+            ("custom_fields_json", if values.is_empty() { Sql::Null } else { Sql::Text(Value::Object(values).to_string()) }),
+            ("tags", opt(di_apply::union("", &tags, 500))),
+            ("aliases", opt(di_apply::union("", &aliases, 500))),
+            ("summary", opt(txt("summary"))),
+            ("body", Sql::Text(body)),
+            ("visible_to_players", Sql::Integer(i64::from(visible))),
+        ])?;
+        // the first revision: the entity as the Workbench made it
+        crate::entity_history::snapshot(db, id, &label, false)?;
+        // relations: only to entities that exist by id, exact name, alias or normalised name
+        let (mut made, mut unresolved) = (Vec::new(), Vec::new());
+        for r in clean.get("relations").and_then(Value::as_array).cloned().unwrap_or_default() {
+            let to = r.get("to").and_then(Value::as_str).unwrap_or("");
+            let ty = r.get("type").and_then(Value::as_str).unwrap_or("");
+            match resolve(&existing, to) {
+                Some(t) if t != id => {
+                    let relation = if ty.is_empty() { "related to".to_string() } else { ty.to_string() };
+                    if let Some(rid) = crate::orm::insert(db, "entity_relations", &[("world_id", Sql::Integer(wid)), ("source_id", Sql::Integer(id)), ("target_id", Sql::Integer(t)), ("relation", Sql::Text(relation))]) {
+                        made.push(rid);
+                    }
+                }
+                Some(_) => {}
+                None => unresolved.push(if ty.is_empty() { to.to_string() } else { format!("{to} ({ty})") }),
+            }
+        }
+        let mut note = format!("Made in the World Workbench, project “{}”, change #{cid} ({}). Check it before showing it to players.", project_name(db, wid, pid), proposal::one_line(title, 80));
+        if !unresolved.is_empty() {
+            note.push_str(&format!(" These connections matched nothing in the world: {}.", unresolved.join("; ")));
+        }
+        let note_id = di_apply::add_note(db, id, user_id, &note);
+        Some(Created { id, note_id, relations: made, unresolved })
+    })();
+    match done {
+        Some(c) if db.execute_batch("COMMIT").is_ok() => Ok(c),
+        _ => {
+            let _ = db.execute_batch("ROLLBACK");
+            Err("The entity could not be saved".into())
+        }
+    }
+}
+
+/// The aliases / tags an update draft adds to an entity's text list (united, case-insensitively), or replaces them when the draft says `replace_lists`.
+pub(crate) fn united(current: &str, given: &[String], replace: bool, max_chars: usize) -> String {
+    if replace { di_apply::union("", given, max_chars) } else { di_apply::union(current, given, max_chars) }
+}
+
+/// The first existing entity row of an id, for the apply of an update (name, aliases, tags as stored)
+pub(crate) fn lists_of(db: &Connection, wid: i64, id: i64) -> (String, String) {
+    db.query_row("SELECT COALESCE(tags,''), COALESCE(aliases,'') FROM entities WHERE id=?1 AND world_id=?2", params![id, wid], |r| Ok((r.get(0)?, r.get(1)?))).optional().ok().flatten().unwrap_or_default()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn raw(v: Value) -> Map<String, Value> {
+        v.as_object().cloned().unwrap()
+    }
+
+    fn db() -> Connection {
+        let db = Connection::open_in_memory().unwrap();
+        db.execute_batch("CREATE TABLE ai_projects (id INTEGER PRIMARY KEY, world_id INTEGER, name TEXT, instructions_json TEXT DEFAULT '{}'); CREATE TABLE worlds (id INTEGER PRIMARY KEY, name TEXT DEFAULT '', custom_kinds_json TEXT DEFAULT '[]');
+            INSERT INTO worlds (id) VALUES (1); INSERT INTO ai_projects (id, world_id, name) VALUES (11, 1, 'P');").unwrap();
+        db
+    }
+
+    #[test]
+    fn tags_as_array_or_text() {
+        let d = db();
+        let (a, _) = normalize_entity(&d, 1, 11, &raw(json!({"name": "A", "kind": "character", "tags": ["Harbor", "harbor", "thief"]})), true);
+        assert_eq!(a["tags"], json!(["Harbor", "thief"]));
+        let (b, _) = normalize_entity(&d, 1, 11, &raw(json!({"name": "A", "kind": "character", "tags": "harbor, thief; #spy"})), true);
+        assert_eq!(b["tags"], json!(["harbor", "thief", "spy"]));
+        let many: Vec<String> = (0..20).map(|i| format!("t{i}")).collect();
+        let (c, checks) = normalize_entity(&d, 1, 11, &raw(json!({"name": "A", "kind": "character", "tags": many})), true);
+        assert_eq!(c["tags"].as_array().unwrap().len(), MAX_TAGS);
+        assert!(checks["warnings"][0].as_str().unwrap().contains("first 12 tags"));
+    }
+
+    #[test]
+    fn string_booleans_are_suggestions_only() {
+        let d = db();
+        let (p, c) = normalize_entity(&d, 1, 11, &raw(json!({"name": "A", "kind": "character", "visible_to_players": "false"})), true);
+        assert!(p.get("visible_to_players").is_none());
+        assert_eq!(c["visibility_suggested"], json!(false));
+        let (p, _) = normalize_entity(&d, 1, 11, &raw(json!({"name": "A", "kind": "character", "visible_to_players": true})), true);
+        assert_eq!(p["visible_to_players"], json!(true));
+        let (_, c) = normalize_entity(&d, 1, 11, &raw(json!({"name": "A", "kind": "character", "visible_to_players": "да"})), true);
+        assert_eq!(c["visibility_suggested"], json!(true));
+    }
+
+    #[test]
+    fn missing_kind_uses_the_default_and_warns() {
+        let d = db();
+        let (p, c) = normalize_entity(&d, 1, 11, &raw(json!({"name": "A"})), true);
+        assert_eq!(p["kind"], json!("character"), "never silently a location");
+        assert!(c["warnings"][0].as_str().unwrap().contains("named no kind"));
+        d.execute("UPDATE ai_projects SET instructions_json='{\"default_kind\":\"location\"}' WHERE id=11", []).unwrap();
+        assert_eq!(default_kind(&d, 1, 11), "location");
+    }
+
+    #[test]
+    fn unknown_subtype_dropped_with_warning() {
+        let d = db();
+        let (p, c) = normalize_entity(&d, 1, 11, &raw(json!({"name": "A", "kind": "character", "subtype": "Definitely Not A Subtype"})), true);
+        assert!(p.get("subtype").is_none());
+        assert!(c["warnings"].as_array().unwrap().iter().any(|w| w.as_str().unwrap().contains("Subtype")), "{c}");
+        let first = nd_render::app::data()["subtypes"]["character"][0].as_str().unwrap().to_string();
+        let (p, _) = normalize_entity(&d, 1, 11, &raw(json!({"name": "A", "kind": "character", "subtype": first.to_uppercase()})), true);
+        assert_eq!(p["subtype"], json!(first));
+    }
+
+    #[test]
+    fn secrets_become_a_closed_gmonly_block() {
+        let d = db();
+        let (p, c) = normalize_entity(&d, 1, 11, &raw(json!({"name": "A", "kind": "character", "body": "Public text.", "secrets": "Sells maps to the guild."})), true);
+        assert_eq!(p["body"], json!("Public text.\n\n[gmonly]\nSells maps to the guild.\n[/gmonly]"));
+        assert_eq!(c["warnings"].as_array().unwrap().len(), 0);
+        let (_, c) = normalize_entity(&d, 1, 11, &raw(json!({"name": "A", "kind": "character", "body": "Text [gmonly] never closed"})), true);
+        assert!(c["warnings"][0].as_str().unwrap().contains("never closes"));
+    }
+
+    #[test]
+    fn russian_text_kept_and_unknown_keys_reported() {
+        let d = db();
+        let (p, c) = normalize_entity(&d, 1, 11, &raw(json!({"name": "Иван Петров", "kind": "character", "summary": "Портовый вор", "tags": "вор, порт", "mood": "grim"})), true);
+        assert_eq!(p["name"], json!("Иван Петров"));
+        assert_eq!(p["tags"], json!(["вор", "порт"]));
+        assert!(c["warnings"][0].as_str().unwrap().contains("“mood”"));
+    }
+
+    #[test]
+    fn relations_in_any_shape_and_names_cut() {
+        let d = db();
+        let (p, _) = normalize_entity(&d, 1, 11, &raw(json!({"name": "A", "kind": "character", "relations": ["Bob (ally)", {"to": "Iron Guild", "type": "member of"}]})), true);
+        assert_eq!(p["relations"], json!([{"to": "Bob", "type": "ally"}, {"to": "Iron Guild", "type": "member of"}]));
+        let (_, c) = normalize_entity(&d, 1, 11, &raw(json!({"name": "x".repeat(200), "kind": "character"})), true);
+        assert!(c["warnings"][0].as_str().unwrap().contains("cut"));
+    }
+}

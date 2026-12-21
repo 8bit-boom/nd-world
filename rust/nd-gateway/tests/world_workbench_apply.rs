@@ -204,3 +204,39 @@ async fn rule_undo_after_an_edit_is_refused() {
     let now: String = db.query_row("SELECT rules_md FROM worlds WHERE id=1", [], |r| r.get(0)).unwrap();
     assert!(now.contains("The GM edited this.") && now.contains("Extra."), "nothing was lost: {now}");
 }
+
+#[tokio::test]
+async fn a_created_entity_has_aliases_relations_fields_a_revision_and_a_gm_note() {
+    let t = common::start_with("wba_entity.db", &["login", "pages", "writes", "ai", "auth"], "k").await;
+    let (app, gm) = (t.app.clone(), t.gm.clone());
+    let db = rusqlite::Connection::open(&t.cfg.db_path).unwrap();
+    db.execute("INSERT INTO ai_projects (id, world_id, name, notes, created_at, updated_at) VALUES (11, 1, 'Harbor project', '', '2026-12-02 10:00:00', '2026-12-02 10:00:00')", []).unwrap();
+    db.execute("INSERT INTO entities (id, world_id, kind, name, summary, body, aliases, visible_to_players, created_at, updated_at) VALUES (901, 1, 'organization', 'Iron Guild', 's', 'b', 'The Guild', 1, '2026-12-01 10:00:00.000000', '2026-12-01 10:00:00.000000')", []).unwrap();
+    let payload = json!({"kind": "npc", "name": "Mara Voss", "summary": "A harbor spy", "body": "Mara watches the docks.", "tags": ["harbor", "spy"], "aliases": "Black Gull, mara",
+        "relations": [{"to": "the guild", "type": "works for"}, {"to": "Nobody Known", "type": "hates"}], "secrets": "She sells maps.", "visible_to_players": "true", "mood": "grim"});
+    let cid = change_id(&app, &gm, "m1", "entity", "create", "", payload).await;
+    // the draft carries its warnings
+    let (_, list) = call(&app, "GET", "/api/ai/projects/11/changes", &gm, Value::Null).await;
+    let list: Value = serde_json::from_str(&list).unwrap();
+    let ch = list["changes"].as_array().unwrap().iter().find(|c| c["id"] == cid).unwrap();
+    let warns = ch["checks"]["warnings"].to_string();
+    assert!(warns.contains("mood") && warns.contains("written as text"), "{warns}");
+    assert_eq!(ch["payload"]["tags"], json!(["harbor", "spy"]), "tags stay a list");
+    let (s, b) = call(&app, "POST", &format!("/api/ai/projects/11/changes/{cid}/apply"), &gm, json!({})).await;
+    assert_eq!(s, StatusCode::OK, "{b}");
+    let (id, kind, aliases, tags, body, vis): (i64, String, String, String, String, i64) = db.query_row("SELECT id, kind, COALESCE(aliases,''), COALESCE(tags,''), body, visible_to_players FROM entities WHERE name='Mara Voss'", [], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?))).unwrap();
+    assert_eq!(kind, "character");
+    assert_eq!(aliases, "Black Gull, mara");
+    assert_eq!(tags, "harbor, spy", "tags given as an array are kept");
+    assert!(body.contains("[gmonly]\nShe sells maps.\n[/gmonly]"), "{body}");
+    assert_eq!(vis, 0, "GM-only");
+    let revs: i64 = db.query_row("SELECT COUNT(*) FROM entity_revisions WHERE entity_id=?1 AND source='Workbench (Harbor project)'", [id], |r| r.get(0)).unwrap();
+    assert_eq!(revs, 1, "the first revision says where it came from");
+    let rel: i64 = db.query_row("SELECT COUNT(*) FROM entity_relations WHERE source_id=?1 AND target_id=901 AND relation='works for'", [id], |r| r.get(0)).unwrap();
+    assert_eq!(rel, 1, "an alias match relates; no fuzzy match is made");
+    let any: i64 = db.query_row("SELECT COUNT(*) FROM entity_relations WHERE source_id=?1", [id], |r| r.get(0)).unwrap();
+    assert_eq!(any, 1);
+    let (note, note_vis): (String, i64) = db.query_row("SELECT content, visible_to_players FROM entity_notes WHERE entity_id=?1", [id], |r| Ok((r.get(0)?, r.get(1)?))).unwrap();
+    assert_eq!(note_vis, 0, "the note is GM-only");
+    assert!(note.contains("Made in the World Workbench") && note.contains("Harbor project") && note.contains("Nobody Known"), "{note}");
+}

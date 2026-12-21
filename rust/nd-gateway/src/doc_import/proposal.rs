@@ -147,7 +147,7 @@ fn list_of(v: Option<&Value>) -> Vec<String> {
     }
 }
 
-fn relations_of(v: Option<&Value>) -> Vec<Value> {
+pub(crate) fn relations_of(v: Option<&Value>) -> Vec<Value> {
     let items: Vec<Value> = match v {
         Some(Value::Array(a)) => a.clone(),
         Some(Value::String(s)) => s.split([';', '\n']).map(|x| json!(x)).collect(),
