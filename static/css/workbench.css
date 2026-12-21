@@ -215,3 +215,43 @@ a.wb-cite[href]:hover{background:var(--bg3)}
 
 /* Links inside an answer, a variant, the stats dialog and a question card use the readable accent (--neon-text, defined in style.css). */
 .wb-msg-body a,.wb-vpanel a,.wb-ask a,.nd-stats a,a.wb-stats-chip,a.wb-cite{color:var(--neon-text,var(--neon))}
+
+/* Drafts & Changes (workbench-review.js): grouped cards, an edit form, a sticky apply bar. No inner scroll box; targets are 44px on a phone. */
+.wb-dr-bar{position:sticky;bottom:.4rem;z-index:3;box-shadow:0 2px 10px rgba(0,0,0,.35);display:flex;flex-wrap:wrap;gap:.4rem;align-items:center;background:var(--bg2);border:1px solid var(--border);border-radius:6px;padding:.4rem .5rem;margin:.2rem 0 .4rem}
+.wb-dr-count{flex:1 1 8rem;color:var(--text)}
+.wb-dr-h{font-size:.74rem;text-transform:uppercase;letter-spacing:.06em;color:var(--text-dim);margin:.7rem 0 .3rem}
+.wb-dr-card{background:var(--bg3);border:1px solid var(--border);border-radius:6px;padding:.45rem .55rem;margin:.35rem 0}
+.wb-dr-head{display:flex;gap:.45rem;align-items:center}
+.wb-dr-tick,.wb-dr-bar input[type=checkbox]{width:20px;height:20px;flex:none}
+.wb-dr-title{flex:1;min-width:0;display:flex;flex-direction:column;align-items:flex-start;text-align:left;background:none;border:0;color:var(--text);font:inherit;cursor:pointer;padding:.15rem 0}
+.wb-dr-name{font-weight:600;overflow-wrap:anywhere}
+.wb-dr-kind{font-size:.72rem;color:var(--text-dim)}
+.wb-dr-badges{display:flex;flex-wrap:wrap;gap:.3rem;margin:.3rem 0}
+.wb-dr-badge{font-size:.7rem;border:1px solid var(--border);border-radius:10px;padding:.05rem .45rem;color:var(--text)}
+.wb-dr-ok{border-color:#3a8a5a}.wb-dr-warn{border-color:#b8892a}.wb-dr-danger{border-color:#c0504d}.wb-dr-info{border-color:var(--neon3,#4a6a78)}
+div.wb-dr-warn{font-size:.76rem;color:var(--text-dim);border:0;margin:.15rem 0}
+.wb-dr-error{color:#e0706d;font-size:.78rem;margin:.25rem 0;overflow-wrap:anywhere}
+.wb-dr-sum{font-size:.78rem;color:var(--text-dim);margin:.2rem 0;overflow-wrap:anywhere}
+.wb-dr-meta{font-size:.72rem;margin-top:.15rem}
+.wb-dr-dupes{border-left:3px solid #b8892a;padding:.2rem .5rem;margin:.3rem 0;font-size:.78rem;color:var(--text)}
+.wb-dr-sure{font-weight:600}
+.wb-dr-actions{display:flex;flex-wrap:wrap;gap:.35rem;margin:.35rem 0 .1rem;align-items:center}
+.wb-dr-btn{min-height:36px}
+.wb-dr-main{border-color:var(--neon-text,var(--neon))!important}
+.wb-dr-select{width:auto;margin:0;min-height:36px}
+.wb-dr-form{margin:.4rem 0}
+.wb-dr-row{display:block;margin:.3rem 0}
+.wb-dr-label{display:block;font-size:.72rem;color:var(--text-dim);margin-bottom:.1rem}
+.wb-dr-check{display:flex;gap:.5rem;align-items:center}
+.wb-dr-check .wb-dr-label{margin:0}
+.wb-dr-diff{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:.74rem;margin:.3rem 0;overflow-wrap:anywhere;white-space:pre-wrap}
+.wb-dr-field{font-family:inherit;font-weight:600;margin:.3rem 0 .1rem;color:var(--text)}
+.wb-dr-add{background:rgba(58,138,90,.2)}.wb-dr-del{background:rgba(192,80,77,.2)}.wb-dr-gap{color:var(--text-dim)}
+.wb-dr-result{min-height:1.2em;font-size:.78rem;color:var(--text);margin:.2rem 0;overflow-wrap:anywhere}
+.wb-dr-empty{color:var(--text-dim);padding:.5rem 0}
+@media (max-width:600px){
+.wb-dr-btn,.wb-dr-select{min-height:44px;padding:.4rem .8rem}
+.wb-dr-title{min-height:44px;justify-content:center}
+.wb-dr-tick,.wb-dr-bar input[type=checkbox]{width:24px;height:24px}
+}
+.wb-main [data-wb-section] #project-change-list{max-height:none!important;overflow:visible}

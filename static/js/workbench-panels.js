@@ -686,79 +686,14 @@ async function createProjectAgentPlan() {
   box.append(list,approve);
 }
 
-function _changeDetails(change) {
-  const box = document.createElement('div');
-  box.style.cssText = 'margin:.2rem 0 .35rem 1rem;padding:.3rem .5rem;border-left:2px solid var(--border);font-size:.74rem;color:var(--text-dim);white-space:pre-wrap;max-height:260px;overflow:auto';
-  const p = change.payload || {};
-  const lines = [];
-  Object.keys(p).forEach((k) => {
-    const v = typeof p[k] === 'string' ? p[k] : JSON.stringify(p[k]);
-    const was = change.before && change.before[k] != null ? (typeof change.before[k] === 'string' ? change.before[k] : JSON.stringify(change.before[k])) : null;
-    lines.push(k + ': ' + v);
-    if (was != null && was !== v) lines.push('   was: ' + was);
-  });
-  box.textContent = lines.join('\n') || '(no fields)';
-  if (change.error) box.textContent += '\nError: ' + change.error;
-  const link = change.status === 'applied' ? wbPageLink(change) : '';
-  if (link) { box.appendChild(document.createTextNode('\n')); const a = document.createElement('a'); a.href = link; a.target = '_blank'; a.rel = 'noopener'; a.textContent = 'Open the page →'; a.style.color = 'var(--neon)'; box.appendChild(a); }
-  return box;
-}
 async function loadProjectChanges(pid) {
   const box = document.getElementById('project-change-list');
   const editor = document.getElementById('project-change-editor');
   if (!pid) { editor.style.display = 'none'; box.replaceChildren(); return; }
   editor.style.display = '';
-  box.textContent = 'Loading…';
+  if (!box.firstChild) box.textContent = 'Loading…';
   try {
-    const r = await fetch('/api/ai/projects/' + pid + '/changes', { credentials: 'same-origin' });
-    const d = await r.json();
-    box.replaceChildren();
-    const all = (d.changes || []).filter((c) => c.status !== 'discarded');
-    const drafts = all.filter((c) => c.status === 'draft');
-    const mk = (label, fn) => { const b = document.createElement('button'); b.type = 'button'; b.className = 'new-chat-btn'; b.style.cssText = 'margin:0;padding:.15rem .45rem'; b.textContent = label; b.onclick = fn; return b; };
-    if (drafts.length) {
-      const bar = document.createElement('div');
-      bar.style.cssText = 'display:flex;gap:.4rem;align-items:center;margin:.2rem 0 .4rem';
-      bar.appendChild(document.createTextNode(drafts.length + ' draft' + (drafts.length > 1 ? 's' : '') + ' waiting: '));
-      bar.appendChild(mk('Apply all', async () => {
-        if (!confirm('Apply all ' + drafts.length + ' drafts to the world? Each one can be undone afterwards.')) return;
-        for (const c of drafts.slice().reverse()) await fetch('/api/ai/projects/' + pid + '/changes/' + c.id + '/apply', { method: 'POST', credentials: 'same-origin' });
-        await loadProjectChanges(pid);
-      }));
-      bar.appendChild(mk('Discard all', async () => {
-        if (!confirm('Discard all ' + drafts.length + ' drafts? Nothing is changed in the world.')) return;
-        for (const c of drafts) await fetch('/api/ai/projects/' + pid + '/changes/' + c.id + '/discard', { method: 'POST', credentials: 'same-origin' });
-        await loadProjectChanges(pid);
-      }));
-      box.appendChild(bar);
-    }
-    all.forEach((change) => {
-      const wrap = document.createElement('div');
-      const row = document.createElement('div');
-      row.style.cssText = 'display:flex;align-items:flex-start;gap:.35rem;margin:.25rem 0';
-      const text = document.createElement('span');
-      text.style.cssText = 'flex:1;cursor:pointer';
-      text.textContent = change.status + ' · ' + change.action + ' ' + change.kind + ' · ' + change.title;
-      text.title = 'Show or hide what it contains';
-      text.onclick = () => {
-        const shown = wrap.querySelector('[data-details]');
-        if (shown) { shown.remove(); return; }
-        const det = _changeDetails(change); det.dataset.details = '1'; wrap.appendChild(det);
-      };
-      row.appendChild(text);
-      if (change.status === 'draft') {
-        row.appendChild(mk('Apply', () => applyProjectChange(pid, change.id)));
-        row.appendChild(mk('Discard', async () => { await fetch('/api/ai/projects/' + pid + '/changes/' + change.id + '/discard', { method: 'POST', credentials: 'same-origin' }); await loadProjectChanges(pid); }));
-      }
-      if (change.status === 'applied') {
-        const link = wbPageLink(change);
-        if (link) { const a = document.createElement('a'); a.href = link; a.target = '_blank'; a.rel = 'noopener'; a.textContent = 'Open'; a.className = 'new-chat-btn'; a.style.cssText = 'margin:0;padding:.15rem .45rem;text-decoration:none;display:inline-block;width:auto'; row.appendChild(a); }
-        row.appendChild(mk('Undo', () => undoProjectChange(pid, change.id)));
-      }
-      wrap.appendChild(row);
-      box.appendChild(wrap);
-    });
-    if (!all.length) box.textContent = 'No staged world changes.';
+    await wbReview.render(pid, box);   // static/js/workbench-review.js
   } catch (_) {
     box.textContent = 'Could not load staged changes';
   }

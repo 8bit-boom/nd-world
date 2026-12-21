@@ -30,3 +30,10 @@ test('the pages that open the stats dialog also load the stylesheet of the quest
     assert.match(html, /\/static\/css\/workbench\.css/, f);
   }
 });
+
+test('the Drafts & Changes list is not a small scroll box: no cap beats the 65vh rule for every "-list" box, and phone buttons are 44px', () => {
+  assert.match(css, /\[data-wb-section\] #project-change-list\{max-height:none!important/);
+  const html = fs.readFileSync(path.join(__dirname, '../../../assets/templates/workbench/_panels.html'), 'utf8');
+  assert.ok(!/id="project-change-list"[^>]*max-height/.test(html), 'no inline max-height on the change list');
+  assert.match(css, /@media \(max-width:600px\)\{\n\.wb-dr-btn,\.wb-dr-select\{min-height:44px/);
+});
