@@ -429,7 +429,7 @@ questions gets **Answer as a card**; answers are sent as a normal message (`wbAs
 **Files:** `static/js/workbench-ask.js`, `static/js/workbench-chat.js`.
 **Tests:** Node `fromProse`/`proseAnswerText` (en/ru, no false positives); browser: a prose-question answer shows the button and sends.
 **Acceptance:** prose questions can always be answered with taps.
-**Depends on:** WB-01. `Status: TODO`
+**Depends on:** WB-01. `Status: DONE`
 
 ### WB-20 Entity variants: takes of one entity as cards (L)
 **Change:** a creation turn with `variants > 1` (✨ Create "Takes: 1-4", default 3, OD-7) runs `variants_sequential` with a **structured** request per take
