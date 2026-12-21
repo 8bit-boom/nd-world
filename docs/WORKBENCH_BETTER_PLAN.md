@@ -234,7 +234,7 @@ observation under `auto_apply` says "applied hidden from players".
 **Tests:** `T/world_workbench_apply.rs` `created_rows_are_hidden_unless_the_gm_shows_them` (missing → hidden; `"true"` → hidden; `true` propose-only → visible;
 `true` via the auto-apply agent → hidden); adjust `applied_changes_make_normal_rows` if it relied on the old default.
 **Acceptance:** no Workbench path creates a player-visible row without an explicit GM action or an explicit bool in a draft the GM applied.
-**Depends on:** none. `Status: TODO`
+**Depends on:** none. `Status: DONE`
 
 ### WB-03 Rule drafts never wipe the world's rules (S)
 **Problem:** §1.1 Rule drafts.
