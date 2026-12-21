@@ -912,3 +912,30 @@ async fn an_option_naming_an_entity_carries_its_id_and_players_cannot_read_the_c
         assert_eq!(st.as_u16(), 403, "{path}");
     }
 }
+
+// ── WB-33: rounds ─────────────────────────────────────────────────────────────────────────────────────────────────────────
+
+#[tokio::test]
+async fn the_second_round_is_marked_and_the_third_is_refused() {
+    let r = rig("ask_rounds", vec![], 0).await;
+    set(&r, json!({"max_asks": 2})).await;
+    r.queue(ASKING);
+    let (tid, _, v) = r.asked(json!({})).await;
+    assert_eq!((v["ask"]["round"].as_i64(), v["ask"]["rounds"].as_i64()), (Some(1), Some(2)), "{v}");
+    // round 2: the model is told to ask only about what opened up, and the card is short even when the model wrote four questions
+    r.queue("More.\n```nd-ask\n{\"questions\": [{\"question\": \"What colour is its cloak?\", \"options\": [\"red\", \"blue\"]}, {\"question\": \"What does it carry?\", \"options\": [\"bow\", \"knife\"]}, {\"question\": \"Where does it sleep?\", \"options\": [\"roof\", \"cellar\"]}]}\n```");
+    let (_, a) = r.answer(tid, answers()).await;
+    let tid2 = a["turn_id"].as_i64().unwrap();
+    let v2 = r.finished(tid2).await;
+    assert_eq!(v2["status"], "waiting", "{v2}");
+    assert_eq!((v2["ask"]["round"].as_i64(), v2["ask"]["rounds"].as_i64()), (Some(2), Some(2)), "{v2}");
+    assert_eq!(v2["ask"]["questions"].as_array().unwrap().len(), 2, "a later round holds at most two questions");
+    assert!(last_system(&r).contains("Ask a further round ONLY about what those answers opened up"));
+    // round 3 is refused: one follow-up tells the model to decide
+    r.queue("Third.\n```nd-ask\n{\"questions\": [{\"question\": \"What is its name?\", \"options\": [\"Ash\", \"Birch\"]}]}\n```");
+    r.queue("Named it Ash myself.");
+    let (_, a) = r.answer(tid2, json!({"answers": [{"id": "q1", "choices": ["red"]}]})).await;
+    let v3 = r.finished(a["turn_id"].as_i64().unwrap()).await;
+    assert_eq!(v3["status"], "done", "{v3}");
+    assert!(v3["ask"].is_null());
+}

@@ -628,6 +628,8 @@ async fn turn_body(cfg: &Config, db: &Db, wid: i64, pid: i64, req: &Req, p: &mut
     // (WB-18) what the GM decided once for this project: followed, and never asked again
     let prefs = super::settings::project_prefs(&db.c(), wid, pid);
     system.push_str(&super::settings::prefs_text(&prefs));
+    // (WB-33) after the first round: a second one only about what the answers opened up
+    if asks_ok && req.ask_mode != "assume" && req.asks_left > 0 && asks_used(&req.messages) >= 1 { system.push_str(super::ask::ROUND_TWO_TEXT); }
     // (WB-28) entity text to paste: the format, the voice and what must never be in it
     if req.paste_ready {
         system.push_str(super::paste::PASTE_READY_TEXT);
@@ -981,6 +983,14 @@ fn park_ask(db: &Db, wid: i64, pid: i64, req: &Req, p: &mut Progress, preface: &
     super::ask::ground_options(&db.c(), wid, &mut grounded);
     let ask = &grounded;
     let round = asks_used(&req.messages) + 1;
+    // (WB-33) the card says which round it is; later rounds are short
+    let mut ask = ask.clone();
+    ask.round = round;
+    ask.rounds = (round - 1 + req.asks_left).max(round);
+    if round >= 2 && ask.questions.len() > super::ask::LATER_ROUND_QUESTIONS && !ask.questions.iter().any(|q| q.id == "take") {
+        ask.questions.truncate(super::ask::LATER_ROUND_QUESTIONS);
+    }
+    let ask = &ask;
     let ask_id = {
         let c = db.c();
         c.execute("INSERT INTO ai_asks (world_id, origin, project_id, chat_id, turn_id, round, status, preface, questions_json, created_at) VALUES (?1,'turn',?2,?3,?4,?5,'waiting',?6,?7,?8)",

@@ -191,3 +191,10 @@ test('WB-32: an option that is an entity of the world shows its kind and a link'
   assert.equal((html.match(/wb-ask-open/g) || []).length, 1);
   assert.match(A.cardHtml({ id: 2, questions: [{ id: 'f', header: 'F', question: 'Which?', options: [{ label: 'X', entity_id: '9"><script>' }, { label: 'Y' }] }] }, {}), /href="\/entity\/0"/, 'a non-numeric id cannot break out of the link');
 });
+
+test('WB-33: the card says which round it is, only when there can be more than one', () => {
+  const qs = [{ id: 'a', header: 'Tone', question: 'How dark?', options: [{ label: 'Grim' }, { label: 'Warm' }] }];
+  assert.match(A.cardHtml({ id: 1, round: 2, rounds: 2, questions: qs }, {}), /<p class="wb-ask-round">Round 2 of 2<\/p>/);
+  assert.doesNotMatch(A.cardHtml({ id: 1, round: 1, rounds: 1, questions: qs }, {}), /wb-ask-round/);
+  assert.doesNotMatch(A.cardHtml({ id: 1, questions: qs }, {}), /wb-ask-round/);
+});
