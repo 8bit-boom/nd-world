@@ -536,7 +536,7 @@ ones optional; give a one-line why". Optional questions need no answer (validate
 **Files:** `static/js/workbench-ask.js`, `static/js/workbench-chat.js`, `static/css/workbench.css`.
 **Tests:** Node (step model: next/back/validate per step); browser 390 px screenshot and a dictation-button presence check.
 **Acceptance:** a 4-question card is answerable one-handed.
-**Depends on:** WB-29. `Status: TODO`
+**Depends on:** WB-29. `Status: DONE`
 
 ### WB-39 Remember "always" answers (S)
 **Change:** extends WB-18: a "Always" tick per question stores the preference (tone, language of names, ...) and the prompt says "decided; do not ask"; a small list of remembered choices in the project settings with delete.
