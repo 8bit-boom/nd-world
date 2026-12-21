@@ -680,3 +680,55 @@ async fn with_questions_off_a_broken_block_is_a_list_and_no_repair_is_asked() {
     assert!(v["message"]["content"].as_str().unwrap().contains("> Which road"), "{v}");
     assert_eq!(r.s.seen.lock().unwrap().len(), 1);
 }
+
+// ── WB-18: a choice ticked "Remember" is kept for the project and not asked again ─────────────────────────────────────────
+
+#[tokio::test]
+async fn a_remembered_answer_reaches_the_next_chat() {
+    let r = rig("ask_remember", vec![], 0).await;
+    r.queue(RECOMMENDING);
+    let (tid, _, _) = r.asked(json!({})).await;
+    r.queue("Built it grim.");
+    let (st, v) = r.answer(tid, json!({"answers": [{"id": "tone", "choices": ["Grim"]}], "remember": ["tone"]})).await;
+    assert_eq!(st, 200, "{v}");
+    r.finished(v["turn_id"].as_i64().unwrap()).await;
+    let (_, v) = r.call("GET", "/api/ai/projects/11/wb-settings", None).await;
+    assert_eq!(v["settings"]["prefs"].as_array().unwrap().len(), 1, "{v}");
+    let pref = v["settings"]["prefs"][0].as_str().unwrap().to_string();
+    assert!(pref.ends_with(": Grim"), "{pref}");
+    // a fresh chat: the model is told, in its system prompt
+    r.queue("Ok.");
+    let (st, v) = r.ask(json!({"message": "hello again"})).await;
+    assert_eq!(st, 200, "{v}");
+    r.finished(v["turn_id"].as_i64().unwrap()).await;
+    let sys = last_system(&r);
+    assert!(sys.contains("GM PREFERENCES") && sys.contains(&pref), "{sys}");
+}
+
+#[tokio::test]
+async fn a_remembered_question_is_not_asked_again() {
+    let r = rig("ask_remember_skip", vec![], 0).await;
+    set(&r, json!({"prefs": ["Tier: Tier 2"]})).await;
+    // the model asks the tier question anyway: it is dropped, and the other one stays
+    r.queue("Two things.\n```nd-ask\n{\"questions\": [{\"header\": \"Tier\", \"question\": \"Which tier?\", \"options\": [\"Tier 1\", \"Tier 2\"]}, {\"header\": \"Role\", \"question\": \"Which role?\", \"options\": [\"Sniper\", \"Tank\"]}]}\n```");
+    let (_, _, v) = r.asked(json!({})).await;
+    let qs = v["ask"]["questions"].as_array().unwrap().clone();
+    assert_eq!(qs.len(), 1, "{v}");
+    assert_eq!(qs[0]["header"], "Role");
+}
+
+#[tokio::test]
+async fn prefs_are_validated_and_gm_only() {
+    let r = rig("ask_prefs_bad", vec![], 0).await;
+    for bad in [json!({"prefs": 5}), json!({"prefs": [1]}), json!({"prefs": ["x".repeat(201)]}), json!({"prefs": (0..31).map(|i| format!("Choice {i}: yes")).collect::<Vec<_>>()})] {
+        let (st, _) = r.call("POST", "/api/ai/projects/11/wb-settings", Some(bad)).await;
+        assert_eq!(st, 422);
+    }
+    set(&r, json!({"prefs": ["Tone: grim", "  ", "Tone: grim"]})).await;
+    let (_, v) = r.call("GET", "/api/ai/projects/11/wb-settings", None).await;
+    assert!(v["settings"]["prefs"].as_array().unwrap().len() <= 2);
+    common::add_user(&r.t, 7, "player@example.test", "player");
+    let cookie = common::login(&r.t, "player@example.test", "pw-player@example.test").await;
+    let (st, _, _) = common::send(&r.t.app, "POST", "/api/ai/projects/11/wb-settings", &cookie, Some(json!({"prefs": ["x"]})), &[]).await;
+    assert_eq!(st.as_u16(), 403);
+}

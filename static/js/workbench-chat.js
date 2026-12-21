@@ -312,6 +312,7 @@
       choices: Array.prototype.slice.call(form.querySelectorAll('fieldset[data-q="' + q.id + '"] input:checked')).map((i) => i.value),
       other: (form.querySelector('input[name="o-' + q.id + '"]') || {}).value || "",
       decide: !!(form.querySelector('input[name="d-' + q.id + '"]') || {}).checked,
+      remember: !!(form.querySelector('input[name="r-' + q.id + '"]') || {}).checked,
     }));
   }
   // (WB-29) a problem with the card is said IN the card (a phone does not show the line under the composer), and the card is never left stuck
@@ -335,6 +336,8 @@
       const v = root.wbAsk.validate(m.ask, payload);
       if (!v.ok) { askError(form, root.wbAsk.NOTHING); return; }
       Object.assign(body, payload);
+      const rem = askValues(form, m.ask).filter((v) => v.remember).map((v) => v.id);
+      if (rem.length) body.remember = rem;
     }
     askError(cardForm, "");
     askBusy(cardForm, true);

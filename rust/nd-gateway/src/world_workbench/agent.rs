@@ -286,7 +286,7 @@ async fn run_agent(cfg: Config, wid: i64, pid: i64, jid: i64, goal: String, max_
     let system = match writes::open(&cfg) {
         Some(db) => {
             let hint = super::create_ctx::kind_hint_of(&db, wid, &goal).unwrap_or_default();
-            format!("{system}\n\n{}", super::create_ctx::brief(&db, wid, pid, &hint, &goal, AGENT_BRIEF_TOKENS))
+            format!("{system}\n\n{}{}", super::create_ctx::brief(&db, wid, pid, &hint, &goal, AGENT_BRIEF_TOKENS), super::settings::prefs_text(&super::settings::project_prefs(&db, wid, pid)))
         }
         None => system,
     };

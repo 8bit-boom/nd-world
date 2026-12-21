@@ -92,8 +92,61 @@ pub(crate) fn project_ask(db: &Connection, wid: i64, pid: i64) -> AskCfg {
     AskCfg { mode, max_asks: num("max_asks", 0, 3, DEFAULT_MAX_ASKS), variants: num("variants", 1, 4, DEFAULT_VARIANTS), inline: raw.get("inline_variants").and_then(Value::as_bool).unwrap_or(DEFAULT_INLINE_VARIANTS) }
 }
 
+/// (WB-18) Remembered choices of a project: at most this many lines of at most this many characters
+pub(crate) const MAX_PREFS: usize = 30;
+pub(crate) const MAX_PREF_CHARS: usize = 200;
+
+/// The project's remembered choices, one short line each ("Tone: grim")
+pub(crate) fn project_prefs(db: &Connection, wid: i64, pid: i64) -> Vec<String> {
+    load_raw(db, wid, pid).get("prefs").and_then(Value::as_array).map(|a| a.iter().filter_map(|x| x.as_str().map(str::to_string)).collect()).unwrap_or_default()
+}
+
+/// The prompt block of the remembered choices; empty when there are none
+pub(crate) fn prefs_text(prefs: &[String]) -> String {
+    if prefs.is_empty() { return String::new(); }
+    format!("\n\nGM PREFERENCES (decided for this project; follow them and do not ask about these again):\n{}", prefs.iter().map(|p| format!("- {p}")).collect::<Vec<_>>().join("\n"))
+}
+
+/// The lines of a `prefs` value (a list of strings, or text with one choice per line), checked: Err names the limit
+fn read_prefs(v: &Value) -> Result<Vec<String>, String> {
+    let raw: Vec<String> = match v {
+        Value::Array(a) => a.iter().map(|x| x.as_str().map(str::to_string).ok_or_else(|| "prefs must be a list of text lines".to_string())).collect::<Result<_, _>>()?,
+        Value::String(t) => t.lines().map(str::to_string).collect(),
+        Value::Null => vec![],
+        _ => return Err("prefs must be a list of text lines".into()),
+    };
+    let mut out: Vec<String> = Vec::new();
+    for l in raw {
+        let l = l.trim().trim_start_matches(['-', '*']).trim().to_string();
+        if l.is_empty() { continue; }
+        if l.chars().count() > MAX_PREF_CHARS { return Err(format!("A remembered choice is too long ({MAX_PREF_CHARS} characters at most)")); }
+        if !out.iter().any(|o| o.eq_ignore_ascii_case(&l)) { out.push(l); }
+    }
+    if out.len() > MAX_PREFS { return Err(format!("At most {MAX_PREFS} remembered choices")); }
+    Ok(out)
+}
+
+/// Add remembered choices: a line whose label (before the colon) is already remembered replaces it; the oldest go first when there are too many.
+pub(crate) fn remember(db: &Connection, wid: i64, pid: i64, lines: &[String]) -> bool {
+    if lines.is_empty() { return true; }
+    let mut saved = load_raw(db, wid, pid);
+    let mut prefs = project_prefs(db, wid, pid);
+    let label = |l: &str| l.split(':').next().unwrap_or("").trim().to_lowercase();
+    for l in lines {
+        let l: String = l.chars().take(MAX_PREF_CHARS).collect();
+        prefs.retain(|p| label(p) != label(&l) || !l.contains(':'));
+        prefs.push(l);
+    }
+    while prefs.len() > MAX_PREFS { prefs.remove(0); }
+    saved["prefs"] = json!(prefs);
+    db.execute("UPDATE ai_projects SET wb_settings_json=?1 WHERE id=?2 AND world_id=?3", params![nd_render::py_dumps_compact(&saved), pid, wid]).is_ok()
+}
+
 /// Check and store the ask and variant keys of a settings POST into `saved`
 fn save_ask_keys(saved: &mut Value, input: &Map<String, Value>) -> Result<(), String> {
+    if let Some(v) = input.get("prefs") {
+        saved["prefs"] = json!(read_prefs(v)?);
+    }
     if let Some(v) = input.get("ask_mode") {
         match v.as_str() {
             Some(m) if ["never", "when_needed", "creation"].contains(&m) => saved["ask_mode"] = json!(m),
@@ -245,7 +298,7 @@ pub(super) fn serve(db: &Connection, wid: i64, pid: i64, post: bool, query_think
     let off = b.as_ref().is_some_and(|b| crate::model_profile::is_off(&b.per_model, &b.model));
     reply(StatusCode::OK, &json!({
         "ok": true, "model": model,
-        "settings": {"sampling": project, "script_followup": project_followup(db, wid, pid), "ask_mode": ask.mode, "max_asks": ask.max_asks, "variants": ask.variants, "inline_variants": ask.inline},
+        "settings": {"sampling": project, "script_followup": project_followup(db, wid, pid), "ask_mode": ask.mode, "max_asks": ask.max_asks, "variants": ask.variants, "inline_variants": ask.inline, "prefs": project_prefs(db, wid, pid)},
         "effective": eff, "line": line(&eff), "notices": b.as_ref().map(|b| notices(b, &model, think, &Map::new(), &project)).unwrap_or_default(),
         "profile": prof.map(|p| json!({"id": p.id, "name": p.name, "off": off})),
         "recommended": prof.map(|p| Value::Object(p.sampling(think).to_options())),

@@ -625,6 +625,9 @@ async fn turn_body(cfg: &Config, db: &Db, wid: i64, pid: i64, req: &Req, p: &mut
     let requested = req.variants > 1;
     let asks_ok = asks_allowed(req);
     system.push_str(&super::ask::prompt_text(if asks_ok { &req.ask_mode } else { "never" }, if asks_ok { req.asks_left } else { 0 }, req.ask_first && asks_ok, req.inline_variants && !requested, requested, super::ask::wants_questions(&req.question) && asks_ok));
+    // (WB-18) what the GM decided once for this project: followed, and never asked again
+    let prefs = super::settings::project_prefs(&db.c(), wid, pid);
+    system.push_str(&super::settings::prefs_text(&prefs));
     // (WB-28) entity text to paste: the format, the voice and what must never be in it
     if req.paste_ready {
         system.push_str(super::paste::PASTE_READY_TEXT);
@@ -755,6 +758,7 @@ async fn turn_body(cfg: &Config, db: &Db, wid: i64, pid: i64, req: &Req, p: &mut
         let off = req.ask_mode == "never" || req.asks_left <= 0;
         let earlier: Vec<super::ask::Ask> = earlier_asks(&db.c(), p.cid).into_iter().map(|e| e.0).collect();
         let (kept, _) = super::ask::dedupe(super::ask::merge(found, super::ask::MAX_QUESTIONS - 1), &earlier);
+        let (kept, _) = super::ask::drop_decided(kept, &prefs);
         if !off && !kept.questions.is_empty() {
             let ask = super::ask::with_take(kept, &takes);
             let preface = p.text.clone();
@@ -785,6 +789,7 @@ async fn turn_body(cfg: &Config, db: &Db, wid: i64, pid: i64, req: &Req, p: &mut
         if let Some((preface, ask)) = super::ask::split_answer(&p.text) {
             let earlier = earlier_asks(&db.c(), p.cid);
             let (kept_ask, _) = super::ask::dedupe(ask.clone(), &earlier.iter().map(|e| e.0.clone()).collect::<Vec<_>>());
+            let (kept_ask, _) = super::ask::drop_decided(kept_ask, &prefs);
             let off = req.ask_mode == "never" || req.asks_left <= 0;
             if !off && !kept_ask.questions.is_empty() {
                 // park the turn: the questions are saved, the turn ends `waiting`, and the GM's answer starts the continuation
@@ -1459,6 +1464,9 @@ pub(super) fn answer(cfg: &Config, db: &Connection, wid: i64, pid: i64, tid: i64
     } else {
         match super::ask::validate_answers(&ask, &Value::Object(input.clone())) {
             Ok(a) => {
+                // (WB-18) the questions the GM ticked "Remember" on become this project's remembered choices
+                let ids: Vec<String> = input.get("remember").and_then(Value::as_array).map(|l| l.iter().filter_map(|x| x.as_str().map(str::to_string)).collect()).unwrap_or_default();
+                super::settings::remember(db, wid, pid, &super::ask::pref_lines(&ask, &a, &ids));
                 // exactly one take ticked: it becomes the answer of the turn, as "Use this" does
                 if let [n] = super::ask::take_numbers(&ask, &a)[..] { chosen_take = n; }
                 (super::ask::answer_text(&ask, &a), serde_json::to_value(&a).unwrap_or(Value::Null))

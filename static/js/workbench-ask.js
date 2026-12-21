@@ -76,6 +76,8 @@
       });
       // "You decide": the AI picks and says what it picked
       if (!disabled && (q.options || []).length) parts.push('<label class="wb-ask-decide"><input type="checkbox" name="d-' + qid + '"' + (given && given.decide ? " checked" : "") + '><span>You decide</span></label>');
+      // (WB-18) "Remember": this answer is kept for the project and the AI stops asking it (the Take question is never remembered)
+      if (!disabled && q.id !== "take") parts.push('<label class="wb-ask-remember"><input type="checkbox" name="r-' + qid + '"><span>Remember for this project</span></label>');
       // the page always offers an Other text box (a question without options is answered here)
       parts.push('<label class="wb-ask-other"><span class="wb-ask-other-label">' + ((q.options || []).length ? "Other" : "Your answer") + '</span><input type="text" name="o-' + qid + '" maxlength="1000" autocomplete="off" value="' + esc(given ? given.other : "") + '"></label>');
       parts.push("</fieldset>");

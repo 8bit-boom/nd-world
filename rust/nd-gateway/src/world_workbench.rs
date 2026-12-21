@@ -3374,7 +3374,11 @@ fn blocking(
             let (text, row) = if skip {
                 (ask::skip_text().to_string(), "skipped")
             } else {
-                match ask::validate_answers(&ask, &Value::Object(input.clone())).map(|a| ask::answer_text(&ask, &a)) {
+                match ask::validate_answers(&ask, &Value::Object(input.clone())).map(|a| {
+                    let ids: Vec<String> = input.get("remember").and_then(Value::as_array).map(|l| l.iter().filter_map(|x| x.as_str().map(str::to_string)).collect()).unwrap_or_default();
+                    settings::remember(&db, wid, pid, &ask::pref_lines(&ask, &a, &ids));
+                    ask::answer_text(&ask, &a)
+                }) {
                     Ok(t) => (t, "answered"),
                     Err(e) => return detail(StatusCode::UNPROCESSABLE_ENTITY, &e),
                 }

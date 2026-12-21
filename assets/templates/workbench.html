@@ -78,6 +78,8 @@
         <label title="How many times it may ask during one task. After that it decides and states its assumptions.">Question rounds per task <input type="number" id="wb-ask-rounds" min="0" max="3" step="1" placeholder="2"></label>
         <label title="Write this many answers, one after another, and pick one. Each costs one model request.">Variants per answer <input type="number" id="wb-variants-count" min="1" max="4" step="1" placeholder="1"></label>
         <label class="wb-think-keep" title="When you ask for options in words, the answer may come as a few variants in tabs instead of one text. Costs no extra request."><input type="checkbox" id="wb-inline-variants"> Let the AI offer options as variants</label>
+        <label class="wb-ask-prefs" title="Choices you decided once for this project, one per line (for example “Tone: grim”). The AI follows them and does not ask about them again. Delete a line to ask again.">Remembered choices
+          <textarea id="wb-prefs" rows="3" maxlength="6100" placeholder="Tone: grim"></textarea></label>
         <button type="button" class="save-chat-btn" id="wb-ask-save">Save questions</button>
         <span id="wb-ask-msg" class="wb-sub"></span>
       </div>

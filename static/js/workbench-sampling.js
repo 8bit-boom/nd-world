@@ -82,6 +82,7 @@
     // the same store also keeps how far the AI may ask and how many answers it may offer (ask_mode, max_asks, variants, inline_variants)
     if ($("wb-ask-mode")) $("wb-ask-mode").value = ["never", "when_needed", "creation"].indexOf(s.ask_mode) >= 0 ? s.ask_mode : "when_needed";
     if ($("wb-ask-rounds")) $("wb-ask-rounds").value = s.max_asks == null ? "" : s.max_asks;
+    if ($("wb-prefs")) $("wb-prefs").value = (s.prefs || []).join("\n");
     if ($("wb-variants-count")) $("wb-variants-count").value = s.variants == null ? "" : s.variants;
     if ($("wb-inline-variants")) $("wb-inline-variants").checked = s.inline_variants !== false;
     $("wb-s-sum").textContent = (d.profile ? "Profile: " + d.profile.name + (d.profile.off ? " (off)" : "") + ". " : "") + "In use: " + summary(d.effective);
@@ -131,6 +132,7 @@
     const rounds = $("wb-ask-rounds").value.trim(), builds = $("wb-variants-count").value.trim();
     if (rounds !== "" && (!/^\d$/.test(rounds) || +rounds > 3)) { msg.textContent = "⚠ Question rounds are 0 to 3."; return; }
     if (builds !== "" && (!/^\d$/.test(builds) || +builds < 1 || +builds > 4)) { msg.textContent = "⚠ Variants per answer are 1 to 4."; return; }
+    if ($("wb-prefs")) body.prefs = $("wb-prefs").value.split("\n").map((l) => l.trim()).filter(Boolean);
     if (rounds !== "") body.max_asks = +rounds;
     if (builds !== "") body.variants = +builds;
     try { show(await call("POST", body)); msg.textContent = "Saved for this project."; } catch (e) { msg.textContent = "⚠ " + e.message; }

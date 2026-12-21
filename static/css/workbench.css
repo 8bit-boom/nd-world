@@ -296,3 +296,6 @@ div.wb-dr-warn{font-size:.76rem;color:var(--text-dim);border:0;margin:.15rem 0}
 .wb-ask-rec{margin-left:.4rem;font-size:.7rem;color:var(--neon-text,var(--neon));white-space:nowrap}
 .wb-ask-decide{display:inline-flex;align-items:center;gap:.35rem;margin:.2rem 0;font-size:.8rem;color:var(--text-dim);cursor:pointer}
 @media (max-width:480px){.wb-ask-accept{width:100%;min-height:2.8rem}}
+.wb-ask-remember{display:flex;gap:.4rem;align-items:center;font-size:.85rem;opacity:.8;min-height:2rem}
+.wb-ask-prefs{display:flex;flex-direction:column;gap:.2rem}
+.wb-ask-prefs textarea{width:100%;box-sizing:border-box}

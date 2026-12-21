@@ -687,6 +687,38 @@ pub(crate) fn dedupe(new: Ask, earlier: &[Ask]) -> (Ask, usize) {
     (Ask { questions: kept, reason: new.reason }, dropped)
 }
 
+/// (WB-18) Questions the GM already decided for this project (a remembered "Tone: grim"): a question whose header, or whose wording, is the label of a
+/// remembered choice is dropped. Returns the rest and how many were dropped.
+pub(crate) fn drop_decided(ask: Ask, prefs: &[String]) -> (Ask, usize) {
+    if prefs.is_empty() { return (ask, 0); }
+    let labels: Vec<String> = prefs.iter().filter_map(|p| p.split_once(':').map(|x| key(x.0))).filter(|k| !k.is_empty()).collect();
+    let total = ask.questions.len();
+    let kept: Vec<Question> = ask.questions.into_iter().filter(|q| {
+        let (h, text) = (key(&q.header), format!(" {} ", key(&q.question)));
+        !labels.iter().any(|l| *l == h || text.contains(&format!(" {l} ")))
+    }).collect();
+    let dropped = total - kept.len();
+    (Ask { questions: kept, reason: ask.reason }, dropped)
+}
+
+/// (WB-18) What "Remember" stores: one line per ticked question, "Header: the answer" (the GM's choices and Other text). Questions the GM left to the AI are skipped.
+pub(crate) fn pref_lines(ask: &Ask, answers: &Answers, ids: &[String]) -> Vec<String> {
+    ids.iter().filter_map(|id| {
+        let q = ask.questions.iter().find(|q| &q.id == id && q.id != "take")?;
+        let item = answers.items.iter().find(|a| &a.id == id)?;
+        let words = answer_words_plain(item);
+        if words.is_empty() { return None; }
+        Some(format!("{}: {}", q.header.trim(), words).chars().take(200).collect())
+    }).collect()
+}
+
+fn answer_words_plain(item: &AnswerItem) -> String {
+    let mut parts: Vec<String> = Vec::new();
+    if !item.choices.is_empty() { parts.push(item.choices.join(", ")); }
+    if !item.other.is_empty() { parts.push(item.other.clone()); }
+    parts.join("; ")
+}
+
 // ── answers ────────────────────────────────────────────────────────────────────────────────────────────────────────
 
 /// The GM's answers by the D1 rules: every question needs a choice or an Other text; choices are labels of that question; a single-choice question takes one.
@@ -1229,5 +1261,25 @@ mod tests {
         assert!(!unreadable_text("", "{{{").contains('{'));
         // quotes inside a question survive
         assert_eq!(salvage_questions(r#"{"question": "Is it \"cursed\"?"}"#), vec!["Is it \"cursed\"?".to_string()]);
+    }
+
+    #[test]
+    fn remembered_choices_drop_the_questions_they_answer() {
+        let ask = normalize(&parse_lenient(REC).unwrap()).unwrap();
+        let (kept, dropped) = drop_decided(ask.clone(), &["Tone: grim".to_string(), "Colour of the door: red".to_string()]);
+        assert_eq!((dropped, kept.questions.len()), (1, 2));
+        assert!(kept.questions.iter().all(|q| q.id != "tone"));
+        // wording, not only the header
+        let q2 = Ask { questions: vec![Question { id: "x".into(), header: "Mood".into(), question: "What should the tone be like?".into(), ..Default::default() }], reason: String::new() };
+        assert_eq!(drop_decided(q2, &["Tone: grim".to_string()]).1, 1);
+        assert_eq!(drop_decided(ask, &[]).1, 0);
+    }
+
+    #[test]
+    fn remember_stores_header_and_answer() {
+        let ask = normalize(&parse_lenient(REC).unwrap()).unwrap();
+        let a = validate_answers(&ask, &json!({"answers": [{"id": "tone", "choices": ["Grim"]}, {"id": "name", "other": "Mara"}, {"id": "roles", "decide": true}]})).unwrap();
+        let lines = pref_lines(&ask, &a, &["tone".into(), "name".into(), "roles".into(), "nope".into()]);
+        assert_eq!(lines, vec!["Tone: Grim".to_string(), "Name: Mara".to_string()]);
     }
 }

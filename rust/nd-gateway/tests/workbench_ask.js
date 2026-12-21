@@ -143,3 +143,9 @@ test('"you decide" is an answer: collected, valid on its own, and worded in the 
   assert.equal(A.validate(REC, A.collect([{ id: 'tone', choices: [], other: '' }])).ok, false);
   assert.match(A.summary(REC, { items: [{ id: 'tone', choices: [], other: '', decide: true }] }), /Tone: you decide/);
 });
+
+test("WB-18: every question but Take has a Remember tick", () => {
+  const html = A.cardHtml({ id: 1, questions: [{ id: "tone", header: "Tone", question: "How dark?", options: [{ label: "Grim" }, { label: "Light" }] }, { id: "take", header: "Take", question: "Which?", options: [{ label: "A" }] }] }, {});
+  assert.match(html, /name="r-tone"/);
+  assert.doesNotMatch(html, /name="r-take"/);
+});
