@@ -294,7 +294,7 @@ suggesting an update or `allow_duplicate: true`; HTTP staging only flags.
 **Tests:** `T/world_workbench_apply.rs` `editing_a_draft_revalidates_it` (player 403, signed out 401, applied → 409), `retarget_turns_a_create_into_a_merge`,
 `apply_many_reports_each_result`.
 **Acceptance:** the GM can fix or merge a draft in the Workbench; every failure is reported.
-**Depends on:** WB-04, WB-06. `Status: TODO`
+**Depends on:** WB-04, WB-06. `Status: DONE`
 
 ### WB-08 Pure JS draft helpers `static/js/workbench-drafts.js` (M)
 **Change:** `wbDrafts` (UMD): `fieldsFor(kind, template)`, `cardModel(change)` (badges for visibility, dupes `how` in words, warnings, edited),
