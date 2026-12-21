@@ -57,6 +57,15 @@ pub(crate) struct Opt {
     /// (WB-16) the option the model would pick; at most one per single-choice question; the card preselects it
     #[serde(default, skip_serializing_if = "is_false")]
     pub recommended: bool,
+    /// (WB-32) the world entity this option names (set by the server when the label equals an entity's name or alias), and its kind
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub entity_id: i64,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub kind: String,
+}
+
+fn is_zero(n: &i64) -> bool {
+    *n == 0
 }
 
 fn is_false(b: &bool) -> bool {
@@ -126,7 +135,7 @@ pub(crate) const ASK_SCHEMA: &str = r#"{"type":"object","properties":{"questions
 /// Added to the system prompt when the project lets the model ask.
 pub(crate) const ASK_TEXT: &str = "\n\nASKING THE GM: when something you truly need is missing and the evidence and the conversation do not answer it, you may stop and ask the GM instead of guessing. \
 Write at most one short sentence of preface and then ONE fenced block, and nothing after it:\n```nd-ask\n{\"questions\": [{\"id\": \"tier\", \"header\": \"Tier\", \"question\": \"Which tier should this be built for?\", \"multi\": false, \"options\": [{\"label\": \"Tier 1\", \"description\": \"one line about this choice\"}, {\"label\": \"Tier 2\", \"description\": \"one line about this choice\"}]}], \"reason\": \"why you need it\"}\n```\n\
-Rules: ask only questions whose answer changes the result; mark the option you would pick yourself with \"recommended\": true (one per question); ask the biggest design fork first and give each question a one-line \"why\"; mark minor questions \"optional\": true; at most 5 questions (the last ones optional) with 2 to 4 options each; do not write an \"Other\" option (the page always adds one); never ask what the evidence or the conversation already answers; never ask for permission; never ask the same thing twice; decide small things yourself and state your assumption in one line; if the GM says \"ask me first\", ask.";
+Rules: ask only questions whose answer changes the result; mark the option you would pick yourself with \"recommended\": true (one per question); ask the biggest design fork first and give each question a one-line \"why\"; mark minor questions \"optional\": true; at most 5 questions (the last ones optional) with 2 to 4 options each; do not write an \"Other\" option (the page always adds one); when a choice is about something that exists in this world (a person, a place, a faction), offer the existing ones from the evidence or the brief as options, spelled exactly as the world spells them, and \"a new one\"; never ask what the evidence or the conversation already answers; never ask for permission; never ask the same thing twice; decide small things yourself and state your assumption in one line; if the GM says \"ask me first\", ask.";
 /// Added with the creation setting: ask before making new things.
 pub(crate) const ASK_CREATION_TEXT: &str = "\nThis project asks before creating: when the GM wants something NEW made (a character, a place, a creature, an item, a plot) and the request leaves its key choices open (tone, level, role, size, connection to the existing world), ask your clarifying questions first with an nd-ask block, then write it.";
 /// Added when questions are switched off, or no ask rounds are left.
@@ -237,7 +246,7 @@ pub(crate) fn take_letter(n: i64) -> char {
 pub(crate) fn take_question(takes: &[(i64, String)]) -> Question {
     let options = takes.iter().map(|(n, label)| {
         let text = if label.trim().is_empty() || is_generic_label(label) { take_letter(*n).to_string() } else { format!("{} — {}", take_letter(*n), label.trim()) };
-        Opt { label: text.chars().take(LABEL_MAX).collect(), description: String::new(), recommended: false }
+        Opt { label: text.chars().take(LABEL_MAX).collect(), ..Default::default() }
     }).collect();
     Question { id: "take".into(), header: "Take".into(), question: "Which take should I continue from? (tick two or more to combine them)".into(), multi: true, options, ..Default::default() }
 }
@@ -505,7 +514,7 @@ pub(crate) fn normalize(v: &Value) -> Result<Ask, String> {
             if label.is_empty() || is_other(&label) || options.iter().any(|x| x.label.to_lowercase() == label.to_lowercase()) {
                 continue;
             }
-            options.push(Opt { label, description, recommended });
+            options.push(Opt { label, description, recommended, ..Default::default() });
         }
         options.truncate(MAX_OPTIONS);
         // a single-choice question has at most one recommended option: the first one the model marked
@@ -1371,7 +1380,7 @@ pub(crate) fn quality(ask: &mut Ask, request: &str) -> Quality {
     let ru = want == Some("cyr");
     for q in ask.questions.iter_mut() {
         if q.options.is_empty() && !q.multi && q.id != "take" && looks_yes_no(&q.question) {
-            q.options = vec![Opt { label: if ru { "Да" } else { "Yes" }.into(), description: String::new(), recommended: true }, Opt { label: if ru { "Нет" } else { "No" }.into(), description: String::new(), recommended: false }];
+            q.options = vec![Opt { label: if ru { "Да" } else { "Yes" }.into(), recommended: true, ..Default::default() }, Opt { label: if ru { "Нет" } else { "No" }.into(), ..Default::default() }];
             out.yes_no += 1;
         }
         for o in q.options.iter_mut() { o.label = trunc(&o.label, LABEL_MAX); }
@@ -1563,5 +1572,53 @@ mod lore_tests {
     fn russian_lore_works() {
         let a = Ask { questions: vec![q("a", "Кто руководит Гильдией?", &["Оррин", "Мара"])], ..Default::default() };
         assert_eq!(answered_by_world(&db(), 1, a).assumed_from_lore.len(), 1);
+    }
+}
+
+// ── WB-32: options from the world itself ──────────────────────────────────────────────────────────────────────────────────
+
+/// An option whose label is the name (or an alias) of exactly one entity of the world gets that entity's id and kind, so the card can badge and link it.
+/// Only the GM's own cards carry this: the Workbench is GM-only.
+pub(crate) fn ground_options(db: &Connection, wid: i64, ask: &mut Ask) {
+    let Ok(mut st) = db.prepare("SELECT id, name, COALESCE(aliases,''), COALESCE(kind,'') FROM entities WHERE world_id=?1 LIMIT ?2") else { return };
+    let rows: Vec<(i64, String, String, String)> = st.query_map(rusqlite::params![wid, LORE_MAX_ENTITIES as i64], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?))).map(|it| it.flatten().collect()).unwrap_or_default();
+    let mut index: std::collections::HashMap<String, Vec<(i64, String)>> = std::collections::HashMap::new();
+    for (id, name, aliases, kind) in rows {
+        for n in std::iter::once(name).chain(aliases.split([',', ';', '\n']).map(str::to_string)) {
+            let k = key(&n);
+            if k.len() >= 3 { index.entry(k).or_default().push((id, kind.clone())); }
+        }
+    }
+    for q in ask.questions.iter_mut().filter(|q| q.id != "take") {
+        for o in q.options.iter_mut() {
+            if let Some(hits) = index.get(&key(&o.label)) {
+                let mut ids: Vec<&(i64, String)> = hits.iter().collect();
+                ids.dedup_by_key(|h| h.0);
+                if let [(id, kind)] = ids[..] { o.entity_id = *id; o.kind = kind.clone(); }
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod ground_tests {
+    use super::*;
+
+    #[test]
+    fn options_matching_entities_get_an_id() {
+        let c = Connection::open_in_memory().unwrap();
+        c.execute_batch("CREATE TABLE entities (id INTEGER PRIMARY KEY, world_id INTEGER, name TEXT, aliases TEXT, kind TEXT);
+            INSERT INTO entities VALUES (1, 1, 'Iron Guild', 'The Guild, Ironmen', 'organization');
+            INSERT INTO entities VALUES (2, 1, 'Mara Voss', '', 'character');
+            INSERT INTO entities VALUES (3, 1, 'Twin', '', 'character');
+            INSERT INTO entities VALUES (4, 1, 'Twin', '', 'location');
+            INSERT INTO entities VALUES (5, 2, 'Other World Thing', '', 'item');").unwrap();
+        let o = |l: &str| Opt { label: l.into(), ..Default::default() };
+        let mut a = Ask { questions: vec![Question { id: "f".into(), header: "Faction".into(), question: "Which?".into(), options: vec![o("iron guild"), o("The Guild"), o("A new one"), o("Twin"), o("Other World Thing")], ..Default::default() }], ..Default::default() };
+        ground_options(&c, 1, &mut a);
+        let ids: Vec<i64> = a.questions[0].options.iter().map(|x| x.entity_id).collect();
+        assert_eq!(ids, vec![1, 1, 0, 0, 0], "a name two entities share, another world's entity and a new one are not grounded");
+        assert_eq!(a.questions[0].options[0].kind, "organization");
+        assert_eq!(Ask::from_value(&a.to_value()).unwrap(), a);
     }
 }

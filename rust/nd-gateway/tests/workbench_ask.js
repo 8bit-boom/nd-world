@@ -182,3 +182,12 @@ test('WB-30: what the world answered is listed in a folded line, never asked', (
   assert.match(html, /Who leads the Guild\? → <b>Mara<\/b>/);
   assert.doesNotMatch(A.cardHtml({ id: 2, questions: ask.questions }, {}), /wb-ask-lore/);
 });
+
+test('WB-32: an option that is an entity of the world shows its kind and a link', () => {
+  const ask = { id: 1, questions: [{ id: 'f', header: 'Faction', question: 'Which faction?', options: [{ label: 'Iron Guild', entity_id: 901, kind: 'organization' }, { label: 'A new one' }] }] };
+  const html = A.cardHtml(ask, {});
+  assert.match(html, /<span class="wb-ask-kind"[^>]*>organization<\/span>/);
+  assert.match(html, /<a class="wb-ask-open" href="\/entity\/901"/);
+  assert.equal((html.match(/wb-ask-open/g) || []).length, 1);
+  assert.match(A.cardHtml({ id: 2, questions: [{ id: 'f', header: 'F', question: 'Which?', options: [{ label: 'X', entity_id: '9"><script>' }, { label: 'Y' }] }] }, {}), /href="\/entity\/0"/, 'a non-numeric id cannot break out of the link');
+});

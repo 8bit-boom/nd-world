@@ -80,7 +80,7 @@
         const touched = !!(given && ((given.choices && given.choices.length) || given.other || given.decide));
         const on = touched ? (Array.isArray(given.choices) && given.choices.indexOf(o.label) >= 0) : (!disabled && !!o.recommended);
         out.push('<label class="wb-ask-opt"><input type="' + type + '" name="q-' + qid + '" value="' + esc(o.label) + '" data-n="' + (i + 1) + '"' + (on ? " checked" : "") + '>'
-          + '<span class="wb-ask-label">' + esc(o.label) + "</span>" + (o.recommended && !disabled ? '<span class="wb-ask-rec" title="The AI would pick this">★ recommended</span>' : "") + (o.description ? '<span class="wb-ask-desc">' + esc(o.description) + "</span>" : "") + "</label>");
+          + '<span class="wb-ask-label">' + esc(o.label) + "</span>" + (o.recommended && !disabled ? '<span class="wb-ask-rec" title="The AI would pick this">★ recommended</span>' : "") + (o.entity_id ? '<span class="wb-ask-kind" title="An entity of this world">' + esc(o.kind || "entity") + "</span>" : "") + (o.description ? '<span class="wb-ask-desc">' + esc(o.description) + "</span>" : "") + "</label>" + (o.entity_id ? '<a class="wb-ask-open" href="/entity/' + (o.entity_id | 0) + '" target="_blank" rel="noopener" title="Open this entity in a new tab" aria-label="Open ' + esc(o.label) + '">↗</a>' : ""));
       });
       // "You decide": the AI picks and says what it picked
       if (!disabled && (q.options || []).length) out.push('<label class="wb-ask-decide"><input type="checkbox" name="d-' + qid + '"' + (given && given.decide ? " checked" : "") + '><span>You decide</span></label>');

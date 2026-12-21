@@ -893,3 +893,22 @@ async fn when_the_lore_answers_everything_there_is_no_card() {
     let nudge = seen.last().unwrap()["messages"].as_array().unwrap().last().unwrap()["content"].as_str().unwrap().to_string();
     assert!(nudge.contains("The world already answers these") && nudge.contains("Rules the north gate"), "{nudge}");
 }
+
+// ── WB-32: options from the world ─────────────────────────────────────────────────────────────────────────────────────────
+
+#[tokio::test]
+async fn an_option_naming_an_entity_carries_its_id_and_players_cannot_read_the_card() {
+    let r = rig("ask_ground", vec![], 0).await;
+    r.queue("Which one?\n```nd-ask\n{\"questions\": [{\"id\": \"f\", \"header\": \"Faction\", \"question\": \"Which faction is behind it?\", \"options\": [{\"label\": \"Iron Guild\"}, {\"label\": \"A new one\"}]}]}\n```");
+    let (tid, cid, v) = r.asked(json!({})).await;
+    let opts = &v["ask"]["questions"][0]["options"];
+    assert_eq!((opts[0]["entity_id"].as_i64(), opts[0]["kind"].as_str()), (Some(901), Some("organization")), "{v}");
+    assert!(opts[1].get("entity_id").is_none());
+    // the card is part of the GM's chat: a player gets neither the turn nor the chat
+    common::add_user(&r.t, 7, "player@example.test", "player");
+    let cookie = common::login(&r.t, "player@example.test", "pw-player@example.test").await;
+    for path in [format!("/api/ai/projects/11/turns/{tid}"), format!("/api/ai/projects/11/chats/{cid}")] {
+        let (st, _, _) = common::send(&r.t.app, "GET", &path, &cookie, None, &[]).await;
+        assert_eq!(st.as_u16(), 403, "{path}");
+    }
+}

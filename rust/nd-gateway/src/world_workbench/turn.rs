@@ -790,7 +790,8 @@ async fn turn_body(cfg: &Config, db: &Db, wid: i64, pid: i64, req: &Req, p: &mut
         if let Some((preface, ask)) = super::ask::split_answer(&p.text) {
             let (mut ask, _) = super::ask::drop_decided(ask, &prefs);
             let _ = super::ask::quality(&mut ask, &req.question);
-            let ask = super::ask::answered_by_world(&db.c(), wid, ask);
+            let mut ask = super::ask::answered_by_world(&db.c(), wid, ask);
+            super::ask::ground_options(&db.c(), wid, &mut ask);
             if !ask.questions.is_empty() && ask.questions.iter().any(|q| q.options.iter().any(|o| o.recommended)) {
                 let ask_id = {
                     let c = db.c();
@@ -976,6 +977,9 @@ fn lift_ask(text: &str, prose: bool) -> (String, Option<super::ask::Ask>) {
 
 /// Save the questions of this turn and make the turn end `waiting`: the row, the message's ask and the preface.
 fn park_ask(db: &Db, wid: i64, pid: i64, req: &Req, p: &mut Progress, preface: &str, ask: &super::ask::Ask) -> Result<(), String> {
+    let mut grounded = ask.clone();
+    super::ask::ground_options(&db.c(), wid, &mut grounded);
+    let ask = &grounded;
     let round = asks_used(&req.messages) + 1;
     let ask_id = {
         let c = db.c();
