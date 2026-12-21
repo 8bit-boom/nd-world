@@ -703,6 +703,11 @@ pub(crate) fn write_policy(db: &Connection, wid: i64, pid: i64) -> String {
     serde_json::from_str::<Value>(&raw).ok().and_then(|v| v.get("write_policy").and_then(Value::as_str).map(str::to_string)).unwrap_or_else(|| "propose_only".into())
 }
 
+/// WB-02: is a newly created row shown to players? Only an explicit `true` (a real boolean) counts, never under auto-apply; a string such as "true" is a suggestion kept in the draft.
+pub(crate) fn created_visible(payload: &serde_json::Map<String, Value>, auto_apply: bool) -> bool {
+    !auto_apply && payload.get("visible_to_players").and_then(Value::as_bool) == Some(true)
+}
+
 /// Apply one staged change (the `POST /changes/{id}/apply` route's work, also used by the agent when the project auto-applies): a normal row of the right kind is
 /// written, the change is marked applied and keeps what it replaced (`before_json`) so it can be undone. The answer is the route's response.
 pub(crate) fn apply_change_response(db: &Connection, wid: i64, pid: i64, cid: i64) -> Response<Body> {
@@ -723,6 +728,8 @@ pub(crate) fn apply_change_response(db: &Connection, wid: i64, pid: i64, cid: i6
     let mut before = json!({});
     let now = now_secs();
     let now_text = crate::orm::now_stamp();
+    // (WB-02) a row the Workbench creates is GM-only unless the draft says `true` as a real boolean AND the project does not auto-apply
+    let auto = write_policy(db, wid, pid) == "auto_apply";
     let apply_result: Result<(), String> = match (kind, action) {
         ("entity", "create") => {
             let name = payload
@@ -746,10 +753,7 @@ pub(crate) fn apply_change_response(db: &Connection, wid: i64, pid: i64, cid: i6
             let subtype = payload.get("subtype").and_then(Value::as_str).unwrap_or("");
             let tags = payload.get("tags").and_then(Value::as_str).unwrap_or("");
             let folder = payload.get("folder").and_then(Value::as_str).unwrap_or("");
-            let visible = payload
-                .get("visible_to_players")
-                .and_then(Value::as_bool)
-                .unwrap_or(true);
+            let visible = created_visible(&payload, auto);
             match db.execute(
                 "INSERT INTO entities (world_id, kind, name, summary, body, subtype, tags, folder, visible_to_players, created_at, updated_at)
                  VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11)",
@@ -775,10 +779,7 @@ pub(crate) fn apply_change_response(db: &Connection, wid: i64, pid: i64, cid: i6
                 .get("category")
                 .and_then(Value::as_str)
                 .unwrap_or("main");
-            let visible = payload
-                .get("visible_to_players")
-                .and_then(Value::as_bool)
-                .unwrap_or(true);
+            let visible = created_visible(&payload, auto);
             match db.execute(
                 "INSERT INTO quests (world_id, title, summary, body, status, category, visible_to_players, created_at, updated_at)
                  VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9)",
@@ -794,10 +795,7 @@ pub(crate) fn apply_change_response(db: &Connection, wid: i64, pid: i64, cid: i6
             if content.is_empty() {
                 return detail(StatusCode::BAD_REQUEST, "Fact content is required");
             }
-            let visible = payload
-                .get("visible_to_players")
-                .and_then(Value::as_bool)
-                .unwrap_or(true);
+            let visible = created_visible(&payload, auto);
             match db.execute(
                 "INSERT INTO facts (world_id, content, visible_to_players, created_at, updated_at)
                  VALUES (?1,?2,?3,?4,?5)",

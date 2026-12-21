@@ -117,3 +117,41 @@ async fn the_audit_flags_unclosed_hiding_blocks_only() {
     assert_eq!(titles.len(), 2, "{titles:?}");
     assert!(titles.iter().any(|t| t.contains("Leaky Page")) && titles.iter().any(|t| t.contains("Leaky Reveal")) && !titles.iter().any(|t| t.contains("Fine Page")), "{titles:?}");
 }
+
+/// stage and apply one create draft; the id of the new row's table is read by the caller
+async fn stage_apply(app: &axum::Router, gm: &str, op: &str, kind: &str, payload: Value) {
+    let (s, draft) = call(app, "POST", "/api/ai/projects/11/changes", gm, json!({"operation_id": op, "kind": kind, "action": "create", "title": op, "payload": payload})).await;
+    assert_eq!(s, StatusCode::OK, "{draft}");
+    let cid = serde_json::from_str::<Value>(&draft).unwrap()["changes"].as_array().unwrap().iter().find(|c| c["operation_id"] == op).unwrap()["id"].as_i64().unwrap();
+    let (s, b) = call(app, "POST", &format!("/api/ai/projects/11/changes/{cid}/apply"), gm, json!({})).await;
+    assert_eq!(s, StatusCode::OK, "{b}");
+}
+
+#[tokio::test]
+async fn created_rows_are_hidden_unless_the_gm_shows_them() {
+    let t = common::start_with("wba_vis.db", &["login", "pages", "writes", "ai", "auth"], "k").await;
+    let (app, gm) = (t.app.clone(), t.gm.clone());
+    let db = rusqlite::Connection::open(&t.cfg.db_path).unwrap();
+    db.execute("INSERT INTO ai_projects (id, world_id, name, notes, created_at, updated_at) VALUES (11, 1, 'P', '', '2026-12-02 10:00:00', '2026-12-02 10:00:00')", []).unwrap();
+    let vis = |db: &rusqlite::Connection, table: &str, col: &str, name: &str| -> i64 { db.query_row(&format!("SELECT visible_to_players FROM {table} WHERE {col}=?1"), [name], |r| r.get(0)).unwrap() };
+    stage_apply(&app, &gm, "e1", "entity", json!({"kind": "character", "name": "Missing flag"})).await;
+    stage_apply(&app, &gm, "e2", "entity", json!({"kind": "character", "name": "String flag", "visible_to_players": "true"})).await;
+    stage_apply(&app, &gm, "e3", "entity", json!({"kind": "character", "name": "Real flag", "visible_to_players": true})).await;
+    stage_apply(&app, &gm, "q1", "quest", json!({"title": "Quest default"})).await;
+    stage_apply(&app, &gm, "q2", "quest", json!({"title": "Quest shown", "visible_to_players": true})).await;
+    stage_apply(&app, &gm, "f1", "fact", json!({"content": "Fact default"})).await;
+    stage_apply(&app, &gm, "f2", "fact", json!({"content": "Fact shown", "visible_to_players": true})).await;
+    assert_eq!(vis(&db, "entities", "name", "Missing flag"), 0, "no flag: hidden");
+    assert_eq!(vis(&db, "entities", "name", "String flag"), 0, "a string is only a suggestion: hidden");
+    assert_eq!(vis(&db, "entities", "name", "Real flag"), 1, "an explicit true the GM applied: visible");
+    assert_eq!(vis(&db, "quests", "title", "Quest default"), 0);
+    assert_eq!(vis(&db, "quests", "title", "Quest shown"), 1);
+    assert_eq!(vis(&db, "facts", "content", "Fact default"), 0);
+    assert_eq!(vis(&db, "facts", "content", "Fact shown"), 1);
+    // under auto-apply nothing is ever created visible
+    db.execute("UPDATE ai_projects SET instructions_json='{\"write_policy\":\"auto_apply\"}' WHERE id=11", []).unwrap();
+    stage_apply(&app, &gm, "e4", "entity", json!({"kind": "character", "name": "Auto flag", "visible_to_players": true})).await;
+    stage_apply(&app, &gm, "f3", "fact", json!({"content": "Auto fact", "visible_to_players": true})).await;
+    assert_eq!(vis(&db, "entities", "name", "Auto flag"), 0);
+    assert_eq!(vis(&db, "facts", "content", "Auto fact"), 0);
+}

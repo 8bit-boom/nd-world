@@ -297,7 +297,7 @@ async fn run_agent(cfg: Config, wid: i64, pid: i64, jid: i64, goal: String, max_
                     if did_apply {
                         applied.push(id.unwrap_or(0));
                         log.push(json!({"step":step,"action":"stage","summary":format!("Applied #{} ({})", id.unwrap_or(0), input["title"].as_str().unwrap_or(""))}));
-                        observation = format!("Staged and applied as change #{} (the GM can undo it).", id.unwrap_or(0));
+                        observation = format!("Staged and applied as change #{} (applied hidden from players; the GM can show it and can undo it).", id.unwrap_or(0));
                     } else {
                         log.push(json!({"step":step,"action":"stage","summary":format!("Staged draft #{} ({})", id.unwrap_or(0), input["title"].as_str().unwrap_or(""))}));
                         observation = if auto_apply { format!("Staged as draft change #{} but it could not be applied automatically; the GM reviews it.", id.unwrap_or(0)) } else { format!("Staged as draft change #{}. It is not applied; the GM reviews it.", id.unwrap_or(0)) };
