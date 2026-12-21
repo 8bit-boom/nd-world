@@ -464,6 +464,103 @@ collapsed "Assumed: … — change".
 ### WB-23 Docs and status for pass 3 (S)
 **Depends on:** the pass's items. `Status: TODO`
 
+### Pass 3 additions: better questions
+
+The owner said the questions are already really good and asked to make them even better. These items extend WB-16..WB-19 and WB-22; each is one Sonnet executor
+item. Not implemented in pass 1. Nothing here has been tried against a real model.
+
+### WB-30 Do not ask what the world already answers (M)
+**Problem:** the model sometimes asks things the lore states (the faction's leader, the town's tone).
+**Change:** before parking a card, a cheap non-model check (`ask::answered_by_world(db, wid, pid, &Question)`): option labels and key words of the question are matched against the
+project's evidence passages and entity names/aliases (`DI/dupes.rs` normalisation); a question whose single option label or free-text key is stated in the evidence is removed
+and listed in `ask.assumed_from_lore: [{question, answer, source}]`. The card shows a collapsed "Taken from your world: ..." line. If every question is removed the turn continues
+without a card (one follow-up request with the assumptions).
+**Files:** `ASK`, `TURN`, `static/js/workbench-ask.js`, `static/css/workbench.css`.
+**Tests:** Rust unit (a question whose answer is in the evidence is dropped; one that is not is kept; Russian); `T/workbench_ask.rs` `a_question_the_lore_answers_is_not_asked`; Node card line.
+**Acceptance:** no question is asked whose answer is a plain fact in the sources; the GM sees what was assumed.
+**Depends on:** WB-01. `Status: TODO`
+
+### WB-31 Fewer, sharper, ordered questions with "why I ask" (M)
+**Change:** `MAX_QUESTIONS` stays 4 on the wire for old data but new prompts ask for at most 5 ordered by importance (OD-15 decides 4 or 5); `Question.why` (one line, ≤120) and
+`Question.optional` (bool); the card shows main questions first and the rest under "Optional" (collapsed on a phone); `ASK_TEXT` says "the biggest design fork first; mark minor
+ones optional; give a one-line why". Optional questions need no answer (validate accepts them empty -> "(your choice)").
+**Files:** `ASK`, `static/js/workbench-ask.js`, `static/css/workbench.css`.
+**Tests:** unit `why_and_optional_are_kept`, `optional_questions_may_stay_empty`; Node card order; browser 390 px.
+**Acceptance:** a card shows the 1-2 important questions open and the rest folded.
+**Depends on:** WB-16. `Status: TODO`
+
+### WB-32 Options from the world itself (M)
+**Change:** `ASK_TEXT` + the creation brief (WB-11) tell the model to offer existing NPCs/locations/factions/races as options plus "a new one"; server `ask::ground_options(db, wid, &mut Ask)` marks an option `entity_id` when its label equals an entity name/alias (exact or normalised), so the card shows a small kind badge and a link. Free text stays; the recommended option stays (WB-16).
+**Files:** `ASK`, `TURN`, `static/js/workbench-ask.js`.
+**Tests:** unit `options_matching_entities_get_an_id`; GM-only: a GM-only entity badge never reaches a player route (cards are GM-only; explicit refusal test).
+**Acceptance:** "Which faction is behind it?" lists the world's factions, each tappable.
+**Depends on:** WB-11, WB-16. `Status: TODO`
+
+### WB-33 Round 2 of 2: dependent follow-ups with a hard stop (M)
+**Change:** the card shows "Round 1 of N" from `round` and `max_asks`; the continuation prompt gets "Ask a second round only about what these answers opened up; at most 2 questions"; after the last round the server uses `FOLLOWUP_ENOUGH_ASKS` as today (already a hard stop).
+**Files:** `ASK`, `TURN`, `static/js/workbench-ask.js`.
+**Tests:** `T/workbench_ask.rs` `the_second_round_is_marked_and_the_third_is_refused`; Node label.
+**Acceptance:** the GM always sees which round it is and never gets a third.
+**Depends on:** WB-01. `Status: TODO`
+
+### WB-34 Change my answer (M)
+**Change:** an answered card gets "Change answers": `POST …/turns/{tid}/answer/change {answers}` starts a continuation "Revise your last answer: these answers changed: ... keep everything else" (like WB-22 Revise), superseding the earlier continuation message; only when something really changed (else 200, no turn).
+**Files:** `TURN`, `WB` (route line), `static/js/workbench-chat.js`, `static/js/workbench-ask.js`.
+**Tests:** `T/workbench_ask.rs` `changing_an_answer_revises_the_last_answer`, `an_unchanged_answer_starts_nothing`; player 403, signed out 401.
+**Acceptance:** one changed choice regenerates the answer without re-asking.
+**Depends on:** WB-22. `Status: TODO`
+
+### WB-35 "Here is what I understood" confirmation (M)
+**Change:** on creation turns (OD-16, default on for ✨ Create) after answers the model first writes a 3-5 line summary of what it understood and stops with a one-option card "Looks right / Change something"; "Looks right" continues to the entity text. Server: `kind: "confirm"` ask (not counted in rounds).
+**Files:** `ASK`, `TURN`, `static/js/workbench-ask.js`.
+**Tests:** `T/workbench_ask.rs` `a_confirm_card_does_not_use_a_round`; Node.
+**Acceptance:** the GM confirms the understanding before the entity text is written.
+**Depends on:** WB-12, WB-16. `Status: TODO`
+
+### WB-36 Question quality self-check for small models (S)
+**Change:** pure `ask::quality(&mut Ask, lang)`: drop duplicates (existing `dedupe`), turn yes/no questions into two options "Yes"/"No" with recommended, trim options to 60 characters, drop questions whose script (Latin/Cyrillic) differs from the GM's request language, cap options at 4. Report counts in the logs only (no text).
+**Files:** `ASK`, `TURN`.
+**Tests:** unit for each rule (ru/en).
+**Acceptance:** a card never shows an English question to a Russian request or a bare yes/no without buttons.
+**Depends on:** WB-01. `Status: TODO`
+
+### WB-37 Question templates per kind (S)
+**Change:** `create_ctx::question_hints(kind)` (character, location, faction, item, quest; en/ru) appended to `ASK_CREATION_TEXT` ("for a character: role, allegiance, secret; for a location: ..."); ≤120 tokens.
+**Files:** `world_workbench/create_ctx.rs` (or `ASK` until WB-11 exists), `ASK`.
+**Tests:** unit `each_kind_has_hints`, `an_unknown_kind_has_none`.
+**Acceptance:** questions fit the kind being made.
+**Depends on:** WB-11. `Status: TODO`
+
+### WB-38 Phone and voice friendly cards (S)
+**Change:** option targets ≥48 px, one question per screen on ≤480 px with Back/Next and a progress dot row, sticky "Send answers" bar; a microphone button in each free-text field using the existing dictation stack (`ndDictation.attach`).
+**Files:** `static/js/workbench-ask.js`, `static/js/workbench-chat.js`, `static/css/workbench.css`.
+**Tests:** Node (step model: next/back/validate per step); browser 390 px screenshot and a dictation-button presence check.
+**Acceptance:** a 4-question card is answerable one-handed.
+**Depends on:** WB-29. `Status: TODO`
+
+### WB-39 Remember "always" answers (S)
+**Change:** extends WB-18: a "Always" tick per question stores the preference (tone, language of names, ...) and the prompt says "decided; do not ask"; a small list of remembered choices in the project settings with delete.
+**Files:** as WB-18.
+**Tests:** as WB-18 plus `a_remembered_choice_can_be_deleted`.
+**Acceptance:** "grim tone" is asked once.
+**Depends on:** WB-18. `Status: TODO`
+
+### WB-40 Which questions get skipped (S)
+**Change:** counters (local, in `ai_asks.answers_json`: skipped / "you decide" / answered per question header) and a read-only GM-only route `GET /api/ai/projects/{pid}/ask-stats` returning counts per header; no question text beyond the header, no logging of prompts. Used only to tune the prompts by hand.
+**Files:** `ASK`, `WB` (route line), docs.
+**Tests:** `T/workbench_ask.rs` `ask_stats_count_skips`; player 403, signed out 401, other world 404.
+**Acceptance:** the owner can see which question types are always skipped.
+**Depends on:** WB-16. `Status: TODO`
+
+**Owner decisions for these items (recommended default is implemented):**
+
+| Id | Question | Recommended default |
+|---|---|---|
+| OD-15 | Maximum questions per card. | 5 with the last ones optional; 4 required at most. |
+| OD-16 | "Here is what I understood" confirmation. | On for ✨ Create turns, off in plain chat. |
+| OD-17 | Questions taken from the lore: hide or show? | Hidden from the card, listed in a collapsed "Taken from your world" line. |
+| OD-18 | Collected skip statistics. | Counts per question header only, per project, GM-only. |
+
 ### Pass 4 — batch, compare, consistency, phone
 
 ### WB-24 Batch creation as a detached job (L)
