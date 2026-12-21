@@ -421,7 +421,7 @@ changes the result"); `AnswerItem.decide`; `{"accept_recommended": true}` on the
 `static/js/workbench-ask.js`.
 **Tests:** `T/workbench_ask.rs` `a_remembered_answer_reaches_the_next_chat`, `a_remembered_question_is_not_asked_again`, `prefs_are_validated`; player 403.
 **Acceptance:** "Tone: grim" remembered once is never asked again in that project.
-**Depends on:** none. `Status: TODO`
+**Depends on:** none. `Status: DONE`
 
 ### WB-19 Prose questions on the page: `wbAsk.fromProse` everywhere (S)
 **Change:** the WB-01 "Answer these" card for chosen takes, generalised: any finished assistant message (not only variants) whose last paragraph holds
