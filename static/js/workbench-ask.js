@@ -197,7 +197,60 @@
     return out.join("\n");
   }
 
-  const api = { fromProse, proseAnswerText, esc, streamState, cardHtml, collect, validate, summary, keyAction, NOTHING };
+  // ── (WB-38) phone cards: one question per screen, and a microphone in each free-text field ──
+  const PHONE_QUERY = "(max-width: 480px)";
+  // The steps of a card: which one is showing, what Back/Next do, and the label ("2 of 4"). Pure, so it is tested without a page.
+  function stepModel(count, at) {
+    const n = Math.max(0, count | 0);
+    const i = Math.min(Math.max(0, at | 0), Math.max(0, n - 1));
+    return { count: n, at: i, label: n ? (i + 1) + " of " + n : "", hasBack: i > 0, hasNext: i < n - 1, last: i >= n - 1, back: Math.max(0, i - 1), next: Math.min(Math.max(0, n - 1), i + 1) };
+  }
+  // Make a rendered card friendly to a thumb: on a phone (or when forced) show one question at a time with Back / Next and a row of dots; the Send bar stays
+  // at the bottom. Every question is still answerable: leaving one empty is allowed, so Next never blocks. Dictation buttons go next to the text fields.
+  function enhance(form, opts) {
+    if (!form || form.dataset.enhanced) return;
+    form.dataset.enhanced = "1";
+    opts = opts || {};
+    const doc = form.ownerDocument;
+    if (opts.dictation !== false && typeof window !== "undefined" && window.ndDictation) {
+      form.querySelectorAll('input[type="text"]').forEach((inp) => {
+        const b = doc.createElement("button");
+        b.type = "button"; b.className = "wb-ask-mic"; b.textContent = "🎤"; b.setAttribute("aria-label", "Dictate");
+        inp.insertAdjacentElement("afterend", b);
+        window.ndDictation.attach(inp, b, { onError: () => {} });
+      });
+    }
+    const sets = Array.prototype.slice.call(form.querySelectorAll("fieldset.wb-ask-q"));
+    const phone = opts.force || (typeof window !== "undefined" && window.matchMedia && window.matchMedia(PHONE_QUERY).matches);
+    if (!phone || sets.length < 2) return;
+    form.classList.add("wb-ask-stepped");
+    form.querySelectorAll("details.wb-ask-optgroup").forEach((d) => { d.open = true; });
+    const nav = doc.createElement("div");
+    nav.className = "wb-ask-steps";
+    nav.innerHTML = '<button type="button" class="wb-ask-back">Back</button><span class="wb-ask-dots" aria-hidden="true"></span><span class="wb-ask-stepno" aria-live="polite"></span><button type="button" class="wb-ask-next">Next</button>';
+    const actions = form.querySelector(".wb-ask-actions");
+    if (actions) actions.parentNode.insertBefore(nav, actions); else form.appendChild(nav);
+    const note = form.querySelector(".wb-ask-note"), optional = form.querySelector(".wb-ask-optional");
+    let at = 0;
+    const show = (to) => {
+      const m = stepModel(sets.length, to);
+      at = m.at;
+      sets.forEach((f, k) => { f.hidden = k !== at; });
+      const dots = nav.querySelector(".wb-ask-dots");
+      dots.innerHTML = sets.map((_, k) => '<i class="' + (k === at ? "on" : "") + '"></i>').join("");
+      nav.querySelector(".wb-ask-stepno").textContent = m.label;
+      nav.querySelector(".wb-ask-back").disabled = !m.hasBack;
+      nav.querySelector(".wb-ask-next").disabled = !m.hasNext;
+      // the note and the Send bar belong to the last screen; Send is always reachable on a phone through the sticky bar
+      if (note) note.hidden = !m.last;
+      if (optional) optional.hidden = !m.last;
+    };
+    nav.querySelector(".wb-ask-back").onclick = () => show(stepModel(sets.length, at).back);
+    nav.querySelector(".wb-ask-next").onclick = () => show(stepModel(sets.length, at).next);
+    show(0);
+  }
+
+  const api = { stepModel, enhance, fromProse, proseAnswerText, esc, streamState, cardHtml, collect, validate, summary, keyAction, NOTHING };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   root.wbAsk = api;
 })(typeof window !== "undefined" ? window : globalThis);

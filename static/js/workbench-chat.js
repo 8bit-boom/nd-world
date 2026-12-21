@@ -257,6 +257,7 @@
       d.appendChild(box);
       const f = box.querySelector("form.wb-ask");
       if (f) f.addEventListener("submit", (e) => { e.preventDefault(); answerAsk(m, f, false); });
+      if (f) root.wbAsk.enhance(f);
       if (m._assumedOpen) d.open = true;
       d.addEventListener("toggle", () => { m._assumedOpen = d.open; });
       wrapEl.appendChild(d);
@@ -268,6 +269,7 @@
       wrapEl.innerHTML = root.wbAsk.cardHtml(m.ask, { disabled: false, change: true, answers: m.ask.answers });
       const cf = wrapEl.querySelector("form.wb-ask");
       cf.addEventListener("submit", (e) => { e.preventDefault(); answerAsk(m, cf, false, false, false, true); });
+      root.wbAsk.enhance(cf);
       const cancel = cf.querySelector(".wb-ask-cancel-change");
       if (cancel) cancel.onclick = () => { m._changing = false; render(); };
       return wrapEl;
@@ -280,6 +282,7 @@
       wrapEl.appendChild(cb);
     }
     const form = wrapEl.querySelector("form.wb-ask");
+    if (form && askWaiting(m)) root.wbAsk.enhance(form);
     if (form && askWaiting(m)) {
       form.addEventListener("submit", (e) => { e.preventDefault(); answerAsk(m, form, false); });
       form.addEventListener("change", (e) => {
@@ -334,6 +337,7 @@
     wrapEl.innerHTML = root.wbAsk.cardHtml(m._prose.ask, { disabled: false });
     const form = wrapEl.querySelector("form.wb-ask");
     const ask_ = m._prose.ask;
+    root.wbAsk.enhance(form);
     form.addEventListener("submit", (e) => {
       e.preventDefault();
       const payload = root.wbAsk.collect(askValues(form, ask_), (form.querySelector('input[name="note"]') || {}).value);

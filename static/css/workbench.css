@@ -325,3 +325,21 @@ div.wb-dr-warn{font-size:.76rem;color:var(--text-dim);border:0;margin:.15rem 0}
 .wb-ask-open{display:inline-block;min-width:2.2rem;min-height:2.2rem;text-align:center;line-height:2.2rem;text-decoration:none}
 .wb-ask-round{margin:.1rem 0 .3rem;font-size:.8rem;text-transform:uppercase;letter-spacing:.04em;opacity:.7}
 .wb-ask-change{margin:.3rem 0;min-height:2.4rem;cursor:pointer}
+/* (WB-38) thumb-sized targets and phone steps */
+.wb-ask-opt,.wb-ask-decide,.wb-ask-remember{min-height:48px;align-items:center}
+.wb-ask-opt input,.wb-ask-decide input,.wb-ask-remember input{min-width:22px;min-height:22px}
+.wb-ask button,.wb-ask-mic{min-height:48px}
+.wb-ask-mic{min-width:48px;margin-left:.3rem;cursor:pointer}
+.wb-ask-steps{display:flex;align-items:center;gap:.5rem;margin:.5rem 0}
+.wb-ask-steps button{flex:1 1 0}
+.wb-ask-dots{display:flex;gap:.3rem;flex:0 0 auto}
+.wb-ask-dots i{width:.55rem;height:.55rem;border-radius:50%;border:1px solid currentColor;opacity:.5}
+.wb-ask-dots i.on{background:currentColor;opacity:1}
+.wb-ask-stepno{font-size:.8rem;opacity:.75;white-space:nowrap}
+.wb-ask-stepped fieldset[hidden],.wb-ask-stepped .wb-ask-note[hidden],.wb-ask-stepped .wb-ask-optional[hidden]{display:none}
+@media (max-width:480px){
+  .wb-ask-stepped .wb-ask-actions{position:sticky;bottom:0;background:var(--bg,Canvas);padding:.4rem 0;z-index:2}
+  .wb-ask-stepped .wb-ask-actions button{flex:1 1 0}
+  .wb-ask-other{display:flex;align-items:center}
+  .wb-ask-other input{flex:1 1 auto;min-width:0}
+}

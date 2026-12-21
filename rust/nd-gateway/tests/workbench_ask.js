@@ -215,3 +215,11 @@ test('WB-35: a confirm card has no decide or remember ticks and asks what should
   assert.match(html, /What should change\?/);
   assert.match(html, /Accept recommended/);
 });
+
+test('WB-38: the step model moves one question at a time and never leaves the card', () => {
+  assert.deepEqual(A.stepModel(4, 0), { count: 4, at: 0, label: '1 of 4', hasBack: false, hasNext: true, last: false, back: 0, next: 1 });
+  assert.deepEqual(A.stepModel(4, 3), { count: 4, at: 3, label: '4 of 4', hasBack: true, hasNext: false, last: true, back: 2, next: 3 });
+  assert.equal(A.stepModel(4, 99).at, 3, 'past the end is the last step');
+  assert.equal(A.stepModel(4, -5).at, 0);
+  assert.deepEqual(A.stepModel(0, 0), { count: 0, at: 0, label: '', hasBack: false, hasNext: false, last: true, back: 0, next: 0 });
+});

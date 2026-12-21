@@ -130,3 +130,48 @@ for (const look of W.LOOKS) {
     assert.ok(studio.requests.some((r) => JSON.stringify(r).includes('these answers changed') && JSON.stringify(r).includes('Cosy')));
   });
 }
+
+// WB-38: phone cards
+const THREE = 'Three things.\n```nd-ask\n{"questions": [{"id": "a", "header": "Tone", "question": "How dark should the feast be?", "options": [{"label": "Grim", "recommended": true}, {"label": "Warm"}]}, {"id": "b", "header": "Size", "question": "How big is the feast?", "options": [{"label": "Small"}, {"label": "Huge", "recommended": true}]}, {"id": "c", "header": "Host", "question": "Who hosts the feast?", "options": [{"label": "A baron"}, {"label": "A guild"}]}]}\n```';
+for (const look of W.LOOKS) {
+  test('WB-38 a card on a phone shows one question at a time, big targets and a microphone, ' + look.name, { skip: pre.skip }, async () => {
+    studio.reset();
+    studio.push({ match: 'My answers', reply: 'Feast planned.' });
+    studio.push({ match: 'Tell me about the big feast', reply: THREE });
+    const page = await W.openLook(browser, gw, look);
+    const pid = await W.makeProject(page, gw.base, 'Steps ' + look.name);
+    await W.openWorkbench(page, pid);
+    await page.fill('#wb-chat-input', 'Tell me about the big feast');
+    await page.click('#wb-chat-send');
+    const card = page.locator('form.wb-ask');
+    await card.waitFor({ timeout: 20000 });
+    const phone = look.name.startsWith('phone');
+    assert.ok((await card.locator('.wb-ask-mic').count()) >= 1, 'a dictation button sits next to the text fields');
+    const h = await card.locator('.wb-ask-opt').first().evaluate((e) => e.getBoundingClientRect().height);
+    assert.ok(h >= 47, 'option targets are at least 48 px, got ' + h);
+    if (phone) {
+      assert.equal(await card.locator('fieldset.wb-ask-q:visible').count(), 1, 'one question at a time');
+      assert.equal(await card.locator('.wb-ask-back').isDisabled(), true);
+      await card.scrollIntoViewIfNeeded();
+      await W.shot(page, 'wb38-step1-' + look.name);
+      await card.locator('.wb-ask-next').click();
+      assert.match(await card.locator('fieldset.wb-ask-q:visible legend').innerText(), /How big/);
+      await card.locator('.wb-ask-next').click();
+      assert.match(await card.locator('fieldset.wb-ask-q:visible legend').innerText(), /Who hosts/);
+      assert.equal(await card.locator('.wb-ask-next').isDisabled(), true, 'the last step has no Next');
+      await card.locator('.wb-ask-back').click();
+      assert.match(await card.locator('fieldset.wb-ask-q:visible legend').innerText(), /How big/);
+      await card.locator('.wb-ask-next').click();
+      await W.shot(page, 'wb38-step3-' + look.name);
+    } else {
+      assert.equal(await card.locator('fieldset.wb-ask-q:visible').count(), 3, 'a wide screen shows the whole card');
+      assert.equal(await card.locator('.wb-ask-steps').count(), 0);
+    }
+    const o = await W.overflow(page);
+    assert.ok(o.scrollWidth <= o.clientWidth + 1, 'sideways scroll ' + JSON.stringify(o));
+    await card.locator('button.wb-ask-send').click();
+    await page.locator('.wb-msg', { hasText: 'Feast planned.' }).last().waitFor({ timeout: 20000 });
+    // every question was answered by its preselected recommendation, hidden steps included
+    assert.ok(studio.requests.some((r) => JSON.stringify(r).includes('How big is the feast? → Huge')), 'hidden steps are still answered');
+  });
+}
