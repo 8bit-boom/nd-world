@@ -307,3 +307,8 @@ div.wb-dr-warn{font-size:.76rem;color:var(--text-dim);border:0;margin:.15rem 0}
 .wb-edit-field{display:flex;flex-direction:column;gap:.15rem;margin-bottom:.4rem}
 .wb-edit-field input,.wb-edit-field textarea{width:100%;box-sizing:border-box}
 .wb-take-staged:empty{display:none}
+.wb-sg{margin:0 .35rem}
+.wb-sg-btn{min-width:2.2rem;min-height:2.2rem;cursor:pointer}
+.wb-sg-row{display:flex;flex-wrap:wrap;gap:.35rem;margin:.2rem 0 .5rem}
+.wb-sg-row:empty{display:none}
+.wb-sg-chip,.wb-sg-more{min-height:2.2rem;max-width:100%;text-align:left;overflow-wrap:anywhere;cursor:pointer}

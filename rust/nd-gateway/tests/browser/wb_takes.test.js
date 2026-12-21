@@ -25,6 +25,7 @@ for (const look of W.LOOKS) {
     studio.reset();
     const tag = look.name.replace(/[^a-z]/g, '');
     const names = ['Hale ' + tag, 'Sera ' + tag, 'Quill ' + tag];
+    studio.push({ match: 'names for the entity', reply: { items: ['Fresh One ' + tag, 'Fresh Two ' + tag, 'Fresh Three ' + tag] } });
     studio.push({ match: 'harbour master', reply: block({ kind: 'character', name: names[0], summary: 'Gruff.', body: names[0] + ' keeps the docks.', secrets: 'Takes bribes.' }) });
     studio.push({ match: 'VARIANT 2', reply: block({ kind: 'character', name: names[1], summary: 'Warm.', body: names[1] + ' greets every ship.', secrets: 'Smuggles.' }) });
     studio.push({ match: 'VARIANT 3', reply: block({ kind: 'character', name: names[2], summary: 'Anxious.', body: names[2] + ' counts twice.', secrets: 'Owes the guild.' }) });
@@ -60,6 +61,11 @@ for (const look of W.LOOKS) {
     // Edit then stage take A
     await page.locator('.wb-vtab').nth(0).click();
     await page.locator('.wb-vedit').click();
+    // ✨ suggestions fill the name
+    await page.locator('.wb-take-panel .wb-sg-btn').first().click();
+    await page.locator('.wb-sg-chip', { hasText: 'Fresh Two ' + tag }).click();
+    assert.equal(await page.inputValue('input[name="edit-name"]'), 'Fresh Two ' + tag);
+    await W.shot(page, 'wb21-suggest-' + look.name);
     await page.fill('input[name="edit-name"]', 'Edited ' + tag);
     await page.locator('.wb-take-panel button', { hasText: 'Stage the edited take' }).click();
     await page.locator('.wb-take-staged .wb-draft-chip', { hasText: 'Edited ' + tag }).waitFor();

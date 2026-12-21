@@ -38,6 +38,7 @@ mod web;
 
 enum Route {
     DraftsFromText(i64),
+    Suggest(i64),
     ThinkLevels(i64),
     Duplicate(i64),
     List(i64),
@@ -151,6 +152,7 @@ fn parse_route(method: &Method, path: &str) -> Option<Route> {
         ("GET", [pid, "changes", cid, "diff"]) => Some(Route::ChangeDiff(num(pid)?, num(cid)?)),
         ("POST", [pid, "changes", "apply-many"]) => Some(Route::ApplyMany(num(pid)?)),
         ("POST", [pid, "drafts", "from-text"]) => Some(Route::DraftsFromText(num(pid)?)),
+        ("POST", [pid, "suggest"]) => Some(Route::Suggest(num(pid)?)),
         ("POST", [pid, "changes", cid, "edit"]) => Some(Route::EditChange(num(pid)?, num(cid)?)),
         ("POST", [pid, "changes", cid, "retarget"]) => Some(Route::RetargetChange(num(pid)?, num(cid)?)),
         ("POST", [pid, "changes", cid, "undo"]) => Some(Route::UndoChange(num(pid)?, num(cid)?)),
@@ -3021,6 +3023,13 @@ fn blocking(
                 return detail(StatusCode::NOT_FOUND, "No such project in this world");
             }
             let (status, body) = gen::from_text(cfg, &db, wid, pid, &input);
+            reply(StatusCode::from_u16(status).unwrap_or(StatusCode::OK), &body)
+        }
+        Route::Suggest(pid) => {
+            if !project_exists(&db, wid, pid) {
+                return detail(StatusCode::NOT_FOUND, "No such project in this world");
+            }
+            let (status, body) = gen::suggest(cfg, &db, wid, pid, &input);
             reply(StatusCode::from_u16(status).unwrap_or(StatusCode::OK), &body)
         }
         Route::ApplyMany(pid) => {

@@ -114,3 +114,44 @@ async fn drafts_from_text_refuses_bad_input_and_outsiders() {
     assert!(r.changes().is_empty());
     assert!(r.s.seen.lock().unwrap().is_empty(), "nothing reached the model");
 }
+
+// ── WB-21: suggestions for one field ──────────────────────────────────────────────────────────────────────────────────────
+
+#[tokio::test]
+async fn name_suggestions_skip_existing_names() {
+    let r = rig("suggest_names", vec!["{\"items\": [\"Iron Guild\", \"Marek Dray\", \"1. Sera Quill\", \"marek dray\", \"Tobias Vane\", \"Ilse Hart\", \"Orrin Cale\"]}"]).await;
+    let (st, v) = r.call("POST", "/api/ai/projects/11/suggest", None, Some(json!({"field": "name", "kind": "organization", "n": 4}))).await;
+    assert_eq!(st, 200, "{v}");
+    let names: Vec<&str> = v["suggestions"].as_array().unwrap().iter().map(|s| s["text"].as_str().unwrap()).collect();
+    assert_eq!(names, vec!["Marek Dray", "Sera Quill", "Tobias Vane", "Ilse Hart"], "an existing name and a repeat are dropped, numbering is stripped, and n is honoured: {v}");
+    // the model was shown what the world already uses
+    let seen = r.s.seen.lock().unwrap().clone();
+    assert!(seen[0]["messages"].to_string().contains("Iron Guild"), "the brief names the existing entities");
+}
+
+#[tokio::test]
+async fn summary_and_hook_suggestions_use_the_draft() {
+    let r = rig("suggest_summary", vec!["{\"items\": [\"A gruff harbour master.\", \"A warm one.\", \"An anxious one.\"]}"]).await;
+    let (st, v) = r.call("POST", "/api/ai/projects/11/suggest", None, Some(json!({"field": "summary", "draft": {"name": "Hale", "kind": "character", "body": "Hale keeps the docks."}}))).await;
+    assert_eq!(st, 200, "{v}");
+    assert_eq!(v["suggestions"].as_array().unwrap().len(), 3, "{v}");
+    let seen = r.s.seen.lock().unwrap().clone();
+    assert!(seen[0]["messages"].to_string().contains("Hale keeps the docks."), "the draft is the context");
+}
+
+#[tokio::test]
+async fn suggest_refuses_bad_fields_and_other_people() {
+    let r = rig("suggest_bad", vec![]).await;
+    for bad in [json!({}), json!({"field": "body"}), json!({"field": "name", "style": "klingon"}), json!({"field": "name", "draft": 5})] {
+        let (st, _) = r.call("POST", "/api/ai/projects/11/suggest", None, Some(bad)).await;
+        assert_eq!(st, 400);
+    }
+    let (st, _) = r.call("POST", "/api/ai/projects/99/suggest", None, Some(json!({"field": "name"}))).await;
+    assert_eq!(st, 404);
+    common::add_user(&r.t, 7, "player@example.test", "player");
+    let cookie = common::login(&r.t, "player@example.test", "pw-player@example.test").await;
+    let (st, _) = r.call("POST", "/api/ai/projects/11/suggest", Some(&cookie), Some(json!({"field": "name"}))).await;
+    assert_eq!(st, 403);
+    let (st, _, _) = common::send(&r.t.app, "POST", "/api/ai/projects/11/suggest", "", Some(json!({"field": "name"})), &[]).await;
+    assert_eq!(st.as_u16(), 401);
+}

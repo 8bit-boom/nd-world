@@ -63,6 +63,12 @@
       inputs[f.key] = inp;
       row.appendChild(inp);
       wrap.appendChild(row);
+      // (WB-21) ✨ alternatives for the name and the summary of an entity
+      if (root.wbSuggest && change.kind === 'entity' && (f.key === 'name' || f.key === 'summary')) {
+        const sg = root.wbSuggest.attach(pid, f.key, inp, () => ({ name: inputs.name && inputs.name.value, summary: inputs.summary && inputs.summary.value, body: inputs.body && inputs.body.value }), () => (inputs.kind && inputs.kind.value) || (change.payload && change.payload.kind) || '');
+        row.insertBefore(sg.button, inp);
+        wrap.appendChild(sg.row);
+      }
     });
     const read = () => {
       const values = {};

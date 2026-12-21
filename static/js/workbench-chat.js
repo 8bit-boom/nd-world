@@ -515,6 +515,11 @@
         const t = f === "name" || f === "tags" ? document.createElement("input") : document.createElement("textarea");
         t.value = takeText(v.draft, f); if (t.rows !== undefined && f !== "name" && f !== "tags") t.rows = f === "body" ? 6 : 3; t.name = "edit-" + f;
         l.appendChild(t); panel.appendChild(l); inputs[f] = t;
+        // (WB-21) ✨ alternatives for the name and the summary
+        if (root.wbSuggest && (f === "name" || f === "summary")) {
+          const sg = root.wbSuggest.attach(pid, f, t, () => ({ name: inputs.name && inputs.name.value, summary: inputs.summary && inputs.summary.value, body: inputs.body && inputs.body.value }), () => (v.draft && v.draft.kind) || "");
+          l.insertBefore(sg.button, t); panel.appendChild(sg.row);
+        }
       });
       const go = document.createElement("button"); go.type = "button"; go.textContent = "Stage the edited take";
       go.onclick = () => { const e = {}; TAKE_FIELDS.forEach(([f]) => { const val = inputs[f].value.trim(); if (val === takeText(v.draft, f)) return; e[f] = f === "tags" ? val.split(",").map((x) => x.trim()).filter(Boolean) : val; }); stageTakes(m, "stage", { picks: [v.n], edits: { [v.n]: e } }, holder); };
