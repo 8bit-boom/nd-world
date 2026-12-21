@@ -391,7 +391,7 @@ observations.
 
 ### WB-15 Docs, status, browser check for pass 2 (S)
 Docs for `nd-draft`, ✨ Create, chips, from-text; `B/wb_drafts.test.js` adds "chat makes a draft chip, Apply from the chip". **Depends on:** the pass's items.
-`Status: TODO`
+`Status: DONE`
 
 ### Pass 3 — better questions, variants of entities and fields
 
