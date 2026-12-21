@@ -494,7 +494,7 @@ ones optional; give a one-line why". Optional questions need no answer (validate
 **Files:** `ASK`, `TURN`, `static/js/workbench-ask.js`.
 **Tests:** unit `options_matching_entities_get_an_id`; GM-only: a GM-only entity badge never reaches a player route (cards are GM-only; explicit refusal test).
 **Acceptance:** "Which faction is behind it?" lists the world's factions, each tappable.
-**Depends on:** WB-11, WB-16. `Status: TODO`
+**Depends on:** WB-11, WB-16. `Status: DONE`
 
 ### WB-33 Round 2 of 2: dependent follow-ups with a hard stop (M)
 **Change:** the card shows "Round 1 of N" from `round` and `max_asks`; the continuation prompt gets "Ask a second round only about what these answers opened up; at most 2 questions"; after the last round the server uses `FOLLOWUP_ENOUGH_ASKS` as today (already a hard stop).
