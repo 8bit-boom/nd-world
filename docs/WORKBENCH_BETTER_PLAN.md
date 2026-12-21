@@ -508,7 +508,7 @@ ones optional; give a one-line why". Optional questions need no answer (validate
 **Files:** `TURN`, `WB` (route line), `static/js/workbench-chat.js`, `static/js/workbench-ask.js`.
 **Tests:** `T/workbench_ask.rs` `changing_an_answer_revises_the_last_answer`, `an_unchanged_answer_starts_nothing`; player 403, signed out 401.
 **Acceptance:** one changed choice regenerates the answer without re-asking.
-**Depends on:** WB-22. `Status: TODO`
+**Depends on:** WB-22. `Status: DONE`
 
 ### WB-35 "Here is what I understood" confirmation (M)
 **Change:** on creation turns (OD-16, default on for ✨ Create) after answers the model first writes a 3-5 line summary of what it understood and stops with a one-option card "Looks right / Change something"; "Looks right" continues to the entity text. Server: `kind: "confirm"` ask (not counted in rounds).
