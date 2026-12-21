@@ -543,7 +543,7 @@ ones optional; give a one-line why". Optional questions need no answer (validate
 **Files:** as WB-18.
 **Tests:** as WB-18 plus `a_remembered_choice_can_be_deleted`.
 **Acceptance:** "grim tone" is asked once.
-**Depends on:** WB-18. `Status: TODO`
+**Depends on:** WB-18. `Status: DONE`
 
 ### WB-40 Which questions get skipped (S)
 **Change:** counters (local, in `ai_asks.answers_json`: skipped / "you decide" / answered per question header) and a read-only GM-only route `GET /api/ai/projects/{pid}/ask-stats` returning counts per header; no question text beyond the header, no logging of prompts. Used only to tune the prompts by hand.
