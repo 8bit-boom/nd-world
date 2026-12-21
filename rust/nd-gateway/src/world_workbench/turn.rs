@@ -1627,6 +1627,49 @@ pub(super) fn answer(cfg: &Config, db: &Connection, wid: i64, pid: i64, tid: i64
     resp
 }
 
+/// (WB-34) `POST …/turns/{tid}/answer/change {answers}`: the GM changes answers they already gave. Only a real change starts anything: one continuation asks
+/// the model to revise its last answer with exactly the answers that changed. The card then shows the new answers.
+pub(super) fn change_answer(cfg: &Config, db: &Connection, wid: i64, pid: i64, tid: i64, user_id: i64, input: &Map<String, Value>) -> Response<Body> {
+    let Some(row) = load(db, wid, pid, tid) else { return detail(StatusCode::NOT_FOUND, "No such turn") };
+    let ask_val = row.ask.clone().unwrap_or(Value::Null);
+    if ask_val.get("status").and_then(Value::as_str) != Some("answered") || ask_val.get("assumed").and_then(Value::as_bool) == Some(true) {
+        return detail(StatusCode::CONFLICT, "Only answers you have given can be changed");
+    }
+    let Some(ask) = super::ask::Ask::from_value(&ask_val) else { return detail(StatusCode::CONFLICT, "These answers can no longer be changed") };
+    let ask_id = ask_val.get("id").and_then(Value::as_i64).unwrap_or(0);
+    let new = match super::ask::validate_answers(&ask, &Value::Object(input.clone())) {
+        Ok(a) => a,
+        Err(e) => return detail(StatusCode::UNPROCESSABLE_ENTITY, &e),
+    };
+    let old: super::ask::Answers = ask_val.get("answers").and_then(|a| serde_json::from_value(a.clone()).ok()).unwrap_or_default();
+    let changes = super::ask::changed_answers(&ask, &old, &new);
+    if changes.is_empty() { return reply(StatusCode::OK, &json!({"ok": true, "unchanged": true})); }
+    let new_value = serde_json::to_value(&new).unwrap_or(Value::Null);
+    let old_value = ask_val.get("answers").cloned().unwrap_or(Value::Null);
+    let n = db.execute("UPDATE ai_asks SET answers_json=?1, answered_by=?2, answered_at=?3 WHERE id=?4 AND status='answered'", params![new_value.to_string(), user_id, now_secs(), ask_id]).unwrap_or(0);
+    if n == 0 { return detail(StatusCode::CONFLICT, "These answers were just changed"); }
+    mark_message(db, row.chat_id, tid, &row_state(db, wid, pid, row.chat_id, tid), "answered", Some(&new_value));
+    let mut base: Req = db.query_row("SELECT req_json FROM ai_chat_turns WHERE id=?1", params![tid], |r| r.get::<_, String>(0)).ok().and_then(|j| serde_json::from_str(&j).ok()).unwrap_or_default();
+    base.variants = 1;
+    let mut extra = Map::new();
+    extra.insert("answers".into(), new_value);
+    extra.insert("ask_id".into(), json!(ask_id));
+    let mut next = Map::new();
+    next.insert("chat_id".into(), json!(row.chat_id));
+    let text = format!("Revise your last answer: these answers changed:\n{}\nKeep everything else as it was, and write the whole revised answer.", changes.join("\n"));
+    let resp = begin(cfg, db, wid, pid, &next, Begin { text: Some(text), user_extra: Some(extra), req: Some(base), parent_id: tid, kind: "answer", no_chat: false });
+    if resp.status() != StatusCode::OK {
+        let _ = db.execute("UPDATE ai_asks SET answers_json=?1 WHERE id=?2", params![old_value.to_string(), ask_id]);
+        mark_message(db, row.chat_id, tid, &row_state(db, wid, pid, row.chat_id, tid), "answered", Some(&old_value));
+    }
+    resp
+}
+
+/// The state of the saved message of a turn ("answered", "done", …), so `mark_message` can rewrite its card without changing it
+fn row_state(db: &Connection, wid: i64, pid: i64, cid: i64, tid: i64) -> String {
+    chat_messages(db, wid, pid, cid).and_then(|m| m.iter().find(|x| x.get("turn").and_then(Value::as_i64) == Some(tid)).and_then(|x| x.get("state").and_then(Value::as_str).map(str::to_string))).unwrap_or_else(|| "answered".into())
+}
+
 /// (WB-22) The GM changed some of the assumptions a finished answer listed: one continuation asks the model to revise that answer with exactly those changes.
 #[allow(clippy::too_many_arguments)]
 fn revise(cfg: &Config, db: &Connection, wid: i64, pid: i64, tid: i64, user_id: i64, input: &Map<String, Value>, skip: bool, row: &Row, cont_key: &str) -> Response<Body> {

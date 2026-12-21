@@ -198,3 +198,12 @@ test('WB-33: the card says which round it is, only when there can be more than o
   assert.doesNotMatch(A.cardHtml({ id: 1, round: 1, rounds: 1, questions: qs }, {}), /wb-ask-round/);
   assert.doesNotMatch(A.cardHtml({ id: 1, questions: qs }, {}), /wb-ask-round/);
 });
+
+test('WB-34: an edit card sends the changes and can be cancelled, with no Skip', () => {
+  const ask = { id: 1, status: 'answered', questions: [{ id: 'a', header: 'Tone', question: 'How dark?', options: [{ label: 'Grim' }, { label: 'Warm' }] }] };
+  const html = A.cardHtml(ask, { change: true, answers: { items: [{ id: 'a', choices: ['Warm'] }] } });
+  assert.match(html, /Send the changes/);
+  assert.match(html, /wb-ask-cancel-change/);
+  assert.doesNotMatch(html, /wb-ask-skip|wb-ask-accept/);
+  assert.match(html, /value="Warm"[^>]* checked/, 'the earlier answer is preselected');
+});

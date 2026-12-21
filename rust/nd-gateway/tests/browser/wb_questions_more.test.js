@@ -102,3 +102,31 @@ for (const look of W.LOOKS) {
     await page.locator('.wb-msg', { hasText: 'Planned.' }).waitFor({ timeout: 20000 });
   });
 }
+
+// WB-34: change an answer after it was given
+for (const look of W.LOOKS) {
+  test('WB-34 an answered card can be changed and the answer is revised, ' + look.name, { skip: pre.skip }, async () => {
+    studio.reset();
+    studio.push({ match: 'Revise your last answer', reply: 'Revised: a cosy tavern.' });
+    studio.push({ match: 'My answers', reply: 'A grim tavern.' });
+    studio.push({ match: 'Tell me about a feast', reply: 'Which tone?\n```nd-ask\n{"questions": [{"id": "tone", "header": "Tone", "question": "How dark should the tavern be?", "options": [{"label": "Grim"}, {"label": "Cosy"}]}]}\n```' });
+    const page = await W.openLook(browser, gw, look);
+    const pid = await W.makeProject(page, gw.base, 'Change ' + look.name);
+    await W.openWorkbench(page, pid);
+    await page.fill('#wb-chat-input', 'Tell me about a feast');
+    await page.click('#wb-chat-send');
+    const card = page.locator('form.wb-ask:not(.wb-ask-done)');
+    await card.waitFor({ timeout: 20000 });
+    await card.locator('input[value="Grim"]').check();
+    await card.locator('button.wb-ask-send').click();
+    await page.locator('.wb-msg', { hasText: 'A grim tavern.' }).last().waitFor({ timeout: 20000 });
+    await page.locator('button.wb-ask-change').click();
+    const edit = page.locator('form.wb-ask:not(.wb-ask-done)');
+    assert.equal(await edit.locator('input[value="Grim"]').isChecked(), true, 'the earlier answer is shown');
+    await W.shot(page, 'wb34-change-' + look.name);
+    await edit.locator('input[value="Cosy"]').check();
+    await edit.locator('button.wb-ask-send').click();
+    await page.locator('.wb-msg', { hasText: 'Revised: a cosy tavern.' }).last().waitFor({ timeout: 20000 });
+    assert.ok(studio.requests.some((r) => JSON.stringify(r).includes('these answers changed') && JSON.stringify(r).includes('Cosy')));
+  });
+}

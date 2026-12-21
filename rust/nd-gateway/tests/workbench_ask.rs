@@ -939,3 +939,53 @@ async fn the_second_round_is_marked_and_the_third_is_refused() {
     assert_eq!(v3["status"], "done", "{v3}");
     assert!(v3["ask"].is_null());
 }
+
+// ── WB-34: change my answer ───────────────────────────────────────────────────────────────────────────────────────────────
+
+#[tokio::test]
+async fn changing_an_answer_revises_the_last_answer() {
+    let r = rig("ask_change", vec![], 0).await;
+    r.queue(ASKING);
+    let (tid, cid, _) = r.asked(json!({})).await;
+    r.queue("A tier 2 sniper.");
+    let (_, a) = r.answer(tid, answers()).await;
+    r.finished(a["turn_id"].as_i64().unwrap()).await;
+    r.queue("A tier 1 sniper, revised.");
+    let (st, v) = r.call("POST", &format!("/api/ai/projects/11/turns/{tid}/answer/change"), Some(json!({"answers": [{"id": "tier", "choices": ["Tier 1"]}, {"id": "role", "choices": ["Sniper"], "other": "and it poisons"}]}))).await;
+    assert_eq!(st, 200, "{v}");
+    let done = r.finished(v["turn_id"].as_i64().unwrap()).await;
+    assert_eq!(done["status"], "done", "{done}");
+    let seen = r.s.seen.lock().unwrap().clone();
+    let text = seen.last().unwrap()["messages"].as_array().unwrap().last().unwrap()["content"].as_str().unwrap().to_string();
+    assert!(text.contains("Revise your last answer: these answers changed") && text.contains("Which tier should this enemy be built for? → Tier 1"), "{text}");
+    assert!(!text.contains("What job"), "only what changed is sent: {text}");
+    let msgs = r.chat(cid).await;
+    assert_eq!(msgs[1]["ask"]["status"], "answered");
+    assert_eq!(msgs[1]["ask"]["answers"]["items"][0]["choices"][0], "Tier 1", "the card shows the new answer");
+    assert_eq!(msgs.last().unwrap()["content"], "A tier 1 sniper, revised.");
+}
+
+#[tokio::test]
+async fn an_unchanged_answer_starts_nothing_and_strangers_are_refused() {
+    let r = rig("ask_change_same", vec![], 0).await;
+    r.queue(ASKING);
+    let (tid, _, _) = r.asked(json!({})).await;
+    // a card that is still waiting cannot be "changed"
+    let (st, _) = r.call("POST", &format!("/api/ai/projects/11/turns/{tid}/answer/change"), Some(answers())).await;
+    assert_eq!(st, 409);
+    r.queue("Done.");
+    let (_, a) = r.answer(tid, answers()).await;
+    r.finished(a["turn_id"].as_i64().unwrap()).await;
+    let before = r.s.seen.lock().unwrap().len();
+    let (st, v) = r.call("POST", &format!("/api/ai/projects/11/turns/{tid}/answer/change"), Some(answers())).await;
+    assert_eq!((st, &v["unchanged"]), (200, &json!(true)), "{v}");
+    assert_eq!(r.s.seen.lock().unwrap().len(), before);
+    let (st, _) = r.call("POST", &format!("/api/ai/projects/11/turns/{tid}/answer/change"), Some(json!({"answers": [{"id": "tier", "choices": ["Nope"]}]}))).await;
+    assert_eq!(st, 422);
+    common::add_user(&r.t, 7, "player@example.test", "player");
+    let cookie = common::login(&r.t, "player@example.test", "pw-player@example.test").await;
+    let (st, _, _) = common::send(&r.t.app, "POST", &format!("/api/ai/projects/11/turns/{tid}/answer/change"), &cookie, Some(answers()), &[]).await;
+    assert_eq!(st.as_u16(), 403);
+    let (st, _, _) = common::send(&r.t.app, "POST", &format!("/api/ai/projects/11/turns/{tid}/answer/change"), "", Some(answers()), &[]).await;
+    assert_eq!(st.as_u16(), 401);
+}

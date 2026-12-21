@@ -262,7 +262,23 @@
       wrapEl.appendChild(d);
       return wrapEl;
     }
+    // (WB-34) an answered card can be edited: the answers come back as a form, and only what changed is sent
+    const canChange = m.ask && m.ask.status === "answered" && !m.ask.assumed && m.ask.answers && Array.isArray(m.ask.answers.items) && m.turn;
+    if (canChange && m._changing) {
+      wrapEl.innerHTML = root.wbAsk.cardHtml(m.ask, { disabled: false, change: true, answers: m.ask.answers });
+      const cf = wrapEl.querySelector("form.wb-ask");
+      cf.addEventListener("submit", (e) => { e.preventDefault(); answerAsk(m, cf, false, false, false, true); });
+      const cancel = cf.querySelector(".wb-ask-cancel-change");
+      if (cancel) cancel.onclick = () => { m._changing = false; render(); };
+      return wrapEl;
+    }
     wrapEl.innerHTML = root.wbAsk.cardHtml(m.ask, { disabled: !askWaiting(m), dismiss: true, answers: askWaiting(m) ? draftAnswers(m) : (m.ask && m.ask.answers) || m.answers, status: m.state });
+    if (canChange) {
+      const cb = document.createElement("button");
+      cb.type = "button"; cb.className = "wb-ask-change"; cb.textContent = "Change answers"; cb.title = "Change an answer you gave: the AI revises its last answer with only what changed";
+      cb.onclick = () => { m._changing = true; render(); };
+      wrapEl.appendChild(cb);
+    }
     const form = wrapEl.querySelector("form.wb-ask");
     if (form && askWaiting(m)) {
       form.addEventListener("submit", (e) => { e.preventDefault(); answerAsk(m, form, false); });
@@ -347,7 +363,7 @@
     if (e) { e.textContent = text; e.hidden = !text; if (text && e.scrollIntoView) e.scrollIntoView({ block: "center", behavior: "smooth" }); }
   }
   function askBusy(form, on) { if (form) form.querySelectorAll("button").forEach((b) => { b.disabled = on; }); }
-  async function answerAsk(m, form, skipped, dismissed, accept) {
+  async function answerAsk(m, form, skipped, dismissed, accept, change) {
     if (!pid || !m.turn) return;
     const body = { client_key: "a" + Date.now().toString(36) + Math.random().toString(36).slice(2, 10) };
     const cardForm = form || document.querySelector('.wb-msg[data-msg="' + messages.indexOf(m) + '"] form.wb-ask:not(.wb-ask-done)');
@@ -368,7 +384,7 @@
     askBusy(cardForm, true);
     const cid = chatId;
     let r;
-    try { r = await json("POST", API(pid, "/turns/" + m.turn + (dismissed ? "/cancel" : skipped ? "/skip" : "/answer")), body); } catch (_) { r = null; }
+    try { r = await json("POST", API(pid, "/turns/" + m.turn + (dismissed ? "/cancel" : skipped ? "/skip" : change ? "/answer/change" : "/answer")), body); } catch (_) { r = null; }
     if (!r) { askBusy(cardForm, false); askError(cardForm, "Could not reach the server. Your answers are still here: try again."); return; }
     if (!r.ok) {
       // the server no longer waits for this card (answered elsewhere, superseded, stopped): show what it says, not a card that can never work
@@ -377,7 +393,8 @@
       askError(cardForm, (r.data && r.data.detail) || "The server refused the answers.");
       return;
     }
-    if (r.data && r.data.unchanged) { askBusy(cardForm, false); askError(cardForm, "Nothing changed: the answer stays as it is."); return; }
+    if (r.data && r.data.unchanged) { askBusy(cardForm, false); if (change) { m._changing = false; render(); say("Nothing changed: the answer stays as it is."); return; } askError(cardForm, "Nothing changed: the answer stays as it is."); return; }
+    m._changing = false;
     announce("");
     if (typeof dispatchEvent === "function") dispatchEvent(new Event("wb-asks-changed"));
     if (dismissed) { await open(cid); say("Questions dismissed. Write your next message."); return; }

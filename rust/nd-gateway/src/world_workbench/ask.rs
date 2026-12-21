@@ -1631,3 +1631,14 @@ mod ground_tests {
         assert_eq!(Ask::from_value(&a.to_value()).unwrap(), a);
     }
 }
+
+/// (WB-34) One line per question whose answer differs between two sets of answers: "- question → the new answer"
+pub(crate) fn changed_answers(ask: &Ask, old: &Answers, new: &Answers) -> Vec<String> {
+    ask.questions.iter().filter(|q| q.id != "take").filter_map(|q| {
+        let n = new.items.iter().find(|a| a.id == q.id)?;
+        let o = old.items.iter().find(|a| a.id == q.id);
+        if o == Some(n) { return None; }
+        if o.is_none() && n.choices.is_empty() && n.other.is_empty() && !n.decide { return None; }
+        Some(format!("- {} → {}", q.question, answer_line(n)))
+    }).collect()
+}
