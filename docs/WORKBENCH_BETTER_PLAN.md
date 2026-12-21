@@ -243,7 +243,7 @@ it only if the rules still equal what Apply wrote (else 409). `rule` update keep
 **Files:** `WB` (`:807-826`, undo `:2944`).
 **Tests:** `T/world_workbench_apply.rs` `a_rule_draft_appends_and_undo_restores` (byte-identical), `rule_undo_after_an_edit_is_refused`.
 **Acceptance:** apply + undo of any rule draft leaves the rules byte-identical.
-**Depends on:** none. `Status: TODO`
+**Depends on:** none. `Status: DONE`
 
 ### WB-04 One entity-draft normaliser; apply writes aliases, relations, template fields, first revision, provenance note (L)
 **Problem:** §1.1 Draft shape, Revision history, Templates; D1.
