@@ -762,6 +762,23 @@ async fn turn_body(cfg: &Config, db: &Db, wid: i64, pid: i64, req: &Req, p: &mut
             return Ok(());
         }
     }
+    // (WB-17) a block that is there but unreadable, or cut off at the end: one repair request, else a plain list; the GM never sees raw JSON
+    if error.is_empty() && req.variants <= 1 && sections.is_empty() && super::ask::split_answer(&p.text).is_none() {
+        if let Some((rest, raw_block)) = super::ask::broken_block(&p.text) {
+            let off = req.ask_mode == "never" || req.asks_left <= 0;
+            p.note = "Repairing the questions…".into();
+            p.dirty = true;
+            sync(p, true)?;
+            let backend = if off { None } else { crate::ai::backend(&db.c()) };
+            let fixed = if off { None } else { repair_ask(backend, &raw_block).await };
+            p.text = match fixed {
+                Some(ask) => { let json = serde_json::to_string(&ask.to_value()).unwrap_or_default(); format!("{}{}```nd-ask\n{json}\n```", rest.trim(), if rest.trim().is_empty() { "" } else { "\n\n" }) }
+                None => super::ask::unreadable_text(&rest, &raw_block),
+            };
+            p.dirty = true;
+            sync(p, true)?;
+        }
+    }
     // the model may have stopped to ask the GM questions instead of answering
     let mut asked_again: Option<String> = None;
     if error.is_empty() && req.variants <= 1 && sections.is_empty() {
@@ -862,6 +879,22 @@ async fn turn_body(cfg: &Config, db: &Db, wid: i64, pid: i64, req: &Req, p: &mut
     }
     if error.is_empty() { Ok(()) } else { Err(error) }
 }
+
+/// (WB-17) One non-streamed request that rewrites a broken question block as the schema says; None when the model cannot (or the result has no questions).
+async fn repair_ask(backend: Option<crate::ai::Backend>, raw: &str) -> Option<super::ask::Ask> {
+    let backend = backend?;
+    let (model, _) = crate::ai::resolve_model(&backend, "").await;
+    let schema: Value = serde_json::from_str(super::ask::ASK_SCHEMA).ok()?;
+    let mut extra = Map::new();
+    extra.insert("num_predict".into(), json!(REPAIR_TOKENS));
+    let out = crate::ai::generate_chat_format(&backend, &model, super::ask::REPAIR_SYSTEM, &[json!({"role": "user", "content": clean(raw, 6000)})], false, &extra, Some(&schema)).await;
+    if out.starts_with("[AI ") { return None; }
+    let v = super::ask::parse_lenient(&out)?;
+    super::ask::normalize(&v).ok()
+}
+
+/// The repair request's output cap, in tokens
+const REPAIR_TOKENS: i64 = 600;
 
 /// The creation instructions and the brief of a creation turn (WB-12, WB-37): `nd-draft`, the brief, and what to ask about for this kind.
 fn creation_text(db: &Connection, wid: i64, pid: i64, req: &Req, asks_ok: bool) -> String {

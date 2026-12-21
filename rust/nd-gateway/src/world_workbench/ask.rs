@@ -585,6 +585,60 @@ pub(crate) fn has_open_block(text: &str) -> bool {
     matches!(open, Some((info, _)) if info == "nd-ask")
 }
 
+// ── a block the model wrote badly (WB-17) ─────────────────────────────────────────────────────────────────────────────
+
+/// What the repair request is told (one non-streamed call, `ASK_SCHEMA` as its format)
+pub(crate) const REPAIR_SYSTEM: &str = "You repair a broken block of questions for a game master. The text below was meant to be JSON like {\"questions\": [{\"id\", \"header\", \"question\", \"multi\", \"options\": [{\"label\", \"description\", \"recommended\"}]}]} but is broken or cut off. Reply with the repaired JSON object only. Keep the questions and options that are there; add nothing; drop a question that is cut off in the middle.";
+
+/// A block that is there but cannot be read: a closed `nd-ask` fence whose JSON does not parse, or one left open at the end of the answer (cut off).
+/// `(the text without the block, the raw body of the block)`.
+pub(crate) fn broken_block(text: &str) -> Option<(String, String)> {
+    if let Some((start, end, body)) = find_block(text) {
+        if split_answer(text).is_some() {
+            return None;
+        }
+        let (before, after) = (text[..start].trim(), text[end..].trim());
+        let rest = [before, after].iter().filter(|x| !x.is_empty()).cloned().collect::<Vec<_>>().join("\n\n");
+        return Some((rest, body));
+    }
+    if has_open_block(text) {
+        let mut at = 0usize;
+        let mut found: Option<usize> = None;
+        for line in text.split_inclusive('\n') {
+            if line.trim_start_matches(' ').starts_with("```nd-ask") {
+                found = Some(at);
+            }
+            at += line.len();
+        }
+        let i = found?;
+        let body = text[i..].split_once('\n').map(|x| x.1).unwrap_or("").to_string();
+        return Some((text[..i].trim().to_string(), body));
+    }
+    None
+}
+
+/// The question sentences that can still be read out of a broken block: every `"question": "…"` value. Never the JSON itself.
+pub(crate) fn salvage_questions(raw: &str) -> Vec<String> {
+    let re = regex::Regex::new(r#""(?:question|text)"\s*:\s*"((?:[^"\\]|\\.)*)""#).unwrap();
+    let mut out: Vec<String> = Vec::new();
+    for c in re.captures_iter(raw) {
+        let q = c[1].replace("\\\"", "\"").replace("\\n", " ").trim().to_string();
+        if q.chars().count() >= 3 && !out.contains(&q) {
+            out.push(q.chars().take(QUESTION_MAX).collect());
+        }
+    }
+    out.truncate(MAX_QUESTIONS);
+    out
+}
+
+/// The text that replaces a block that could not be repaired: the questions as a quoted list (from the plain-text scan or what could be read out of the
+/// block), else a short sentence. Never raw JSON.
+pub(crate) fn unreadable_text(rest: &str, raw: &str) -> String {
+    let lines = salvage_questions(raw);
+    let list = if lines.is_empty() { "(The AI tried to ask something, but the questions could not be read.)".to_string() } else { lines.iter().map(|q| format!("> {q}")).collect::<Vec<_>>().join("\n") };
+    if rest.trim().is_empty() { list } else { format!("{}\n\n{list}", rest.trim()) }
+}
+
 // ── no question twice ──────────────────────────────────────────────────────────────────────────────────────────────
 
 /// lower-case alphanumerics with single spaces
@@ -1154,5 +1208,26 @@ mod tests {
         assert_eq!(b.items[0].choices, vec!["Light"]);
         assert_eq!(b.items[2].other, "Mara");
         assert!(!b.items[2].decide);
+    }
+
+    #[test]
+    fn a_broken_or_cut_off_block_is_found_and_never_shown_as_json() {
+        let closed_bad = "Which way?\n```nd-ask\n{\"questions\": [{\"question\": \"Which road?\", \"options\": [\"North\" \"South\"]}]\n```\nThanks.";
+        let (rest, body) = broken_block(closed_bad).expect("closed but unreadable");
+        assert_eq!(rest, "Which way?\n\nThanks.");
+        assert!(body.contains("Which road?"));
+        let cut = "Which way?\n```nd-ask\n{\"questions\": [{\"id\": \"road\", \"question\": \"Which road should the party take?\", \"options\": [{\"label\": \"Nor";
+        let (rest, body) = broken_block(cut).expect("cut off");
+        assert_eq!(rest, "Which way?");
+        assert_eq!(salvage_questions(&body), vec!["Which road should the party take?".to_string()]);
+        // a good block and plain text are not broken
+        assert!(broken_block(&block(CLEAN)).is_none());
+        assert!(broken_block("just text").is_none());
+        // what the GM sees when nothing can be repaired
+        let shown = unreadable_text(&rest, &body);
+        assert!(shown.contains("> Which road should the party take?") && !shown.contains('{'), "{shown}");
+        assert!(!unreadable_text("", "{{{").contains('{'));
+        // quotes inside a question survive
+        assert_eq!(salvage_questions(r#"{"question": "Is it \"cursed\"?"}"#), vec!["Is it \"cursed\"?".to_string()]);
     }
 }

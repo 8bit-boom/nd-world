@@ -44,6 +44,10 @@ fn studio_router(s: Studio) -> axum::Router {
                 let label = system.split("PASSAGES:").nth(1).and_then(|p| p.find("[S").map(|i| p[i..].split(']').next().unwrap_or("[S1").to_string())).unwrap_or("[S1".into());
                 (vec![format!("- The north gate is taxed {label}].")], 0)
             } else if system.contains("THINKING phase") { (vec!["1. The Iron Guild rules the gate [S1].".to_string()], 0) } else { let next = s.queue.lock().unwrap().pop_front(); next.unwrap_or_else(|| s.pieces.lock().unwrap().clone()) };
+            // a request that is not streamed (the repair of a broken question block) is answered as plain JSON
+            if !v["stream"].as_bool().unwrap_or(false) {
+                return json_reply(200, json!({"choices": [{"message": {"content": pieces.concat()}}]}));
+            }
             let (tx, rx) = tokio::sync::mpsc::channel::<Result<Bytes, Infallible>>(1);
             let closed = s.closed.clone();
             tokio::spawn(async move {
@@ -623,4 +627,56 @@ async fn you_decide_is_an_answer_and_a_player_cannot_use_it() {
     let seen = r.s.seen.lock().unwrap().clone();
     let text = seen.last().unwrap()["messages"].as_array().unwrap().last().unwrap()["content"].as_str().unwrap().to_string();
     assert!(text.contains("How dark should it be? → (you decide"), "{text}");
+}
+
+// ── WB-17: a broken question block is repaired, or shown as a list, never as JSON ──────────────────────────────────────────
+
+const BROKEN: &str = "Which way?\n```nd-ask\n{\"questions\": [{\"id\": \"road\", \"question\": \"Which road should the party take?\", \"options\": [{\"label\": \"North\"} {\"label\": \"South\"}]}]\n```";
+const REPAIRED: &str = "{\"questions\": [{\"id\": \"road\", \"header\": \"Road\", \"question\": \"Which road should the party take?\", \"options\": [{\"label\": \"North\", \"description\": \"\"}, {\"label\": \"South\", \"description\": \"\"}]}]}";
+
+#[tokio::test]
+async fn a_broken_ask_block_is_repaired() {
+    let r = rig("ask_repair", vec![], 0).await;
+    r.queue(BROKEN);
+    r.queue(REPAIRED);
+    let (_, _, v) = r.asked(json!({})).await;
+    assert_eq!(v["status"], "waiting", "{v}");
+    assert_eq!(v["ask"]["questions"][0]["options"].as_array().unwrap().len(), 2, "{v}");
+    assert_eq!(v["message"]["content"], "Which way?");
+    let seen = r.s.seen.lock().unwrap().clone();
+    assert_eq!(seen.len(), 2, "one answer and one repair request");
+    assert!(seen[1]["messages"][0]["content"].as_str().unwrap().contains("repair a broken block"));
+}
+
+#[tokio::test]
+async fn an_unrepairable_block_becomes_a_quoted_list() {
+    let r = rig("ask_unrepairable", vec![], 0).await;
+    r.queue(BROKEN);
+    r.queue("I cannot repair this, sorry.");
+    let (_, cid, v) = r.asked(json!({})).await;
+    assert_eq!(v["status"], "done", "{v}");
+    let text = v["message"]["content"].as_str().unwrap();
+    assert!(text.contains("> Which road should the party take?") && !text.contains('{') && !text.contains("nd-ask"), "{text}");
+    assert!(!r.chat(cid).await[1]["content"].as_str().unwrap().contains('{'));
+}
+
+#[tokio::test]
+async fn a_cut_off_ask_is_repaired() {
+    let r = rig("ask_cut", vec![], 0).await;
+    r.queue("Which way?\n```nd-ask\n{\"questions\": [{\"id\": \"road\", \"question\": \"Which road should the party take?\", \"options\": [{\"label\": \"North\"}, {\"label\": \"Sou");
+    r.queue(REPAIRED);
+    let (_, _, v) = r.asked(json!({})).await;
+    assert_eq!(v["status"], "waiting", "{v}");
+    assert_eq!(v["ask"]["questions"][0]["id"], "road");
+}
+
+#[tokio::test]
+async fn with_questions_off_a_broken_block_is_a_list_and_no_repair_is_asked() {
+    let r = rig("ask_repair_off", vec![], 0).await;
+    set(&r, json!({"ask_mode": "never"})).await;
+    r.queue(BROKEN);
+    let (_, _, v) = r.asked(json!({})).await;
+    assert_eq!(v["status"], "done", "{v}");
+    assert!(v["message"]["content"].as_str().unwrap().contains("> Which road"), "{v}");
+    assert_eq!(r.s.seen.lock().unwrap().len(), 1);
 }
