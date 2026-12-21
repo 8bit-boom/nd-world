@@ -841,3 +841,25 @@ async fn a_bare_yes_no_question_reaches_the_card_with_buttons() {
     assert_eq!(opts.iter().map(|o| o["label"].as_str().unwrap()).collect::<Vec<_>>(), vec!["Yes", "No"], "{v}");
     assert_eq!(opts[0]["recommended"], true);
 }
+
+// ── WB-31: why, optional, a fifth optional question ───────────────────────────────────────────────────────────────────────
+
+#[tokio::test]
+async fn the_card_carries_why_and_optional_and_a_fifth_optional_question() {
+    let r = rig("ask_why", vec![], 0).await;
+    let qs: Vec<String> = (1..=5).map(|n| format!("{{\"id\": \"q{n}\", \"header\": \"H{n}\", \"question\": \"Question number {n} please?\", \"why\": \"because {n}\", \"optional\": {}, \"options\": [{{\"label\": \"A{n}\"}}, {{\"label\": \"B{n}\"}}]}}", n >= 4)).collect();
+    r.queue(&format!("Questions.\n```nd-ask\n{{\"questions\": [{}]}}\n```", qs.join(",")));
+    let (tid, _, v) = r.asked(json!({})).await;
+    let qs = v["ask"]["questions"].as_array().unwrap();
+    assert_eq!(qs.len(), 5, "{v}");
+    assert_eq!((qs[0]["why"].as_str(), qs[0]["optional"].as_bool()), (Some("because 1"), None));
+    assert_eq!(qs[4]["optional"], true);
+    // the required ones are enough
+    r.queue("Done.");
+    let (st, a) = r.answer(tid, json!({"answers": [{"id": "q1", "choices": ["A1"]}, {"id": "q2", "choices": ["A2"]}, {"id": "q3", "choices": ["B3"]}]})).await;
+    assert_eq!(st, 200, "{a}");
+    r.finished(a["turn_id"].as_i64().unwrap()).await;
+    let seen = r.s.seen.lock().unwrap().clone();
+    let text = seen.last().unwrap()["messages"].as_array().unwrap().last().unwrap()["content"].as_str().unwrap().to_string();
+    assert!(text.contains("Question number 5 please? → (your choice)"), "{text}");
+}

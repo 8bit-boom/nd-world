@@ -75,3 +75,30 @@ for (const look of W.LOOKS) {
     assert.ok(studio.requests.some((r) => JSON.stringify(r).includes('How dark is the tavern? → Cosy')), 'only the change was sent');
   });
 }
+
+// WB-31: why and Optional folding
+const WHY_CARD = 'Tell me.\n```nd-ask\n{"questions": [{"id": "a", "header": "Tone", "question": "How dark should it be?", "why": "It sets the voice of everything.", "options": [{"label": "Grim", "recommended": true}, {"label": "Warm"}]}, {"id": "b", "header": "Hobby", "question": "Does it have a hobby?", "optional": true, "options": [{"label": "Chess"}, {"label": "Fishing"}]}]}\n```';
+for (const look of W.LOOKS) {
+  test('WB-31 the important question is open and the minor one is folded, ' + look.name, { skip: pre.skip }, async () => {
+    studio.reset();
+    studio.push({ match: 'Plan something', reply: WHY_CARD });
+    studio.push({ match: 'My answers', reply: 'Planned.' });
+    const page = await W.openLook(browser, gw, look);
+    const pid = await W.makeProject(page, gw.base, 'Why ' + look.name);
+    await W.openWorkbench(page, pid);
+    await page.fill('#wb-chat-input', 'Plan something');
+    await page.click('#wb-chat-send');
+    const card = page.locator('form.wb-ask');
+    await card.waitFor({ timeout: 20000 });
+    assert.ok(await card.locator('.wb-ask-why').isVisible(), 'the why line shows');
+    assert.equal(await card.locator('details.wb-ask-optgroup').getAttribute('open'), null, 'the optional group is folded');
+    assert.equal(await card.locator('details.wb-ask-optgroup input[value="Chess"]').isVisible(), false);
+    await card.scrollIntoViewIfNeeded();
+    await W.shot(page, 'wb31-folded-' + look.name);
+    if (process.env.ND_SHOTS_DIR) await card.screenshot({ path: require('node:path').join(process.env.ND_SHOTS_DIR, 'wb31-card-' + look.name + '.png') });
+    const o = await W.overflow(page);
+    assert.ok(o.scrollWidth <= o.clientWidth + 1, 'sideways scroll ' + JSON.stringify(o));
+    await card.locator('button.wb-ask-send').click();
+    await page.locator('.wb-msg', { hasText: 'Planned.' }).waitFor({ timeout: 20000 });
+  });
+}

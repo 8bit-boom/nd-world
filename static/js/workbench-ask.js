@@ -63,26 +63,32 @@
     const anyRec = !disabled && !assumed && ask.questions.some((q) => (q.options || []).some((o) => o && o.recommended));
     const parts = ['<form class="wb-ask' + (disabled ? " wb-ask-done" : "") + '" data-ask-id="' + id + '" novalidate>'];
     if (anyRec) parts.push('<div class="wb-ask-top"><button type="button" class="wb-ask-accept" title="Answer every question with the option marked ★ (the AI decides the ones without one)">Accept recommended</button></div>');
+    const optParts = [];
+    let optOpen = false;
     ask.questions.forEach((q) => {
+      const out = q.optional ? optParts : parts;
       const qid = esc(q.id);
       const given = answerOf(opts.answers, q.id);
       const type = q.multi ? "checkbox" : "radio";
-      parts.push('<fieldset class="wb-ask-q" data-q="' + qid + '"' + (disabled ? " disabled" : "") + '><legend><span class="wb-ask-head">' + esc(q.header || q.id) + '</span> ' + esc(q.question) + "</legend>");
+      out.push('<fieldset class="wb-ask-q" data-q="' + qid + '"' + (disabled ? " disabled" : "") + '><legend><span class="wb-ask-head">' + esc(q.header || q.id) + '</span> ' + esc(q.question) + "</legend>" + (q.why ? '<p class="wb-ask-why">' + esc(q.why) + "</p>" : ""));
+      if (q.optional && (disabled || (given && ((given.choices && given.choices.length) || given.other || given.decide)))) optOpen = true;
       (q.options || []).forEach((o, i) => {
         // a recommended option is preselected until the GM answers this question (an answered card shows only what was chosen)
         const touched = !!(given && ((given.choices && given.choices.length) || given.other || given.decide));
         const on = touched ? (Array.isArray(given.choices) && given.choices.indexOf(o.label) >= 0) : (!disabled && !!o.recommended);
-        parts.push('<label class="wb-ask-opt"><input type="' + type + '" name="q-' + qid + '" value="' + esc(o.label) + '" data-n="' + (i + 1) + '"' + (on ? " checked" : "") + '>'
+        out.push('<label class="wb-ask-opt"><input type="' + type + '" name="q-' + qid + '" value="' + esc(o.label) + '" data-n="' + (i + 1) + '"' + (on ? " checked" : "") + '>'
           + '<span class="wb-ask-label">' + esc(o.label) + "</span>" + (o.recommended && !disabled ? '<span class="wb-ask-rec" title="The AI would pick this">★ recommended</span>' : "") + (o.description ? '<span class="wb-ask-desc">' + esc(o.description) + "</span>" : "") + "</label>");
       });
       // "You decide": the AI picks and says what it picked
-      if (!disabled && (q.options || []).length) parts.push('<label class="wb-ask-decide"><input type="checkbox" name="d-' + qid + '"' + (given && given.decide ? " checked" : "") + '><span>You decide</span></label>');
+      if (!disabled && (q.options || []).length) out.push('<label class="wb-ask-decide"><input type="checkbox" name="d-' + qid + '"' + (given && given.decide ? " checked" : "") + '><span>You decide</span></label>');
       // (WB-18) "Remember": this answer is kept for the project and the AI stops asking it (the Take question is never remembered)
-      if (!disabled && q.id !== "take") parts.push('<label class="wb-ask-remember"><input type="checkbox" name="r-' + qid + '"><span>Remember for this project</span></label>');
+      if (!disabled && q.id !== "take") out.push('<label class="wb-ask-remember"><input type="checkbox" name="r-' + qid + '"><span>Remember for this project</span></label>');
       // the page always offers an Other text box (a question without options is answered here)
-      parts.push('<label class="wb-ask-other"><span class="wb-ask-other-label">' + ((q.options || []).length ? "Other" : "Your answer") + '</span><input type="text" name="o-' + qid + '" maxlength="1000" autocomplete="off" value="' + esc(given ? given.other : "") + '"></label>');
-      parts.push("</fieldset>");
+      out.push('<label class="wb-ask-other"><span class="wb-ask-other-label">' + ((q.options || []).length ? "Other" : "Your answer") + '</span><input type="text" name="o-' + qid + '" maxlength="1000" autocomplete="off" value="' + esc(given ? given.other : "") + '"></label>');
+      out.push("</fieldset>");
     });
+    // (WB-31) the minor questions are folded: the card opens with the few that matter
+    if (optParts.length) parts.push('<details class="wb-ask-optgroup"' + (optOpen ? " open" : "") + '><summary>Optional (' + optParts.filter((x) => x.indexOf("<fieldset") === 0).length + ")</summary>" + optParts.join("") + "</details>");
     if (ask.reason) parts.push('<p class="wb-ask-reason">' + esc(ask.reason) + "</p>");
     if (disabled) {
       const st = opts.status || ask.status || "answered";

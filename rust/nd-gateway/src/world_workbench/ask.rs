@@ -45,6 +45,7 @@ const QUESTION_MAX: usize = 300;
 const LABEL_MAX: usize = 60;
 const DESC_MAX: usize = 200;
 const REASON_MAX: usize = 300;
+const WHY_MAX: usize = 120;
 const OTHER_MAX: usize = 1000;
 const NOTE_MAX: usize = 2000;
 
@@ -71,6 +72,12 @@ pub(crate) struct Question {
     pub multi: bool,
     #[serde(default)]
     pub options: Vec<Opt>,
+    /// (WB-31) one line on why this is asked (shown under the question)
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub why: String,
+    /// (WB-31) a minor question: folded under "Optional" on the card, and fine to leave empty
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub optional: bool,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -109,14 +116,14 @@ impl Ask {
 }
 
 /// The JSON schema of the ask object (for `response_format` of agent and stats calls).
-pub(crate) const ASK_SCHEMA: &str = r#"{"type":"object","properties":{"questions":{"type":"array","minItems":1,"maxItems":4,"items":{"type":"object","properties":{"id":{"type":"string"},"header":{"type":"string","maxLength":16},"question":{"type":"string","maxLength":300},"multi":{"type":"boolean"},"options":{"type":"array","minItems":2,"maxItems":4,"items":{"type":"object","properties":{"label":{"type":"string","maxLength":60},"description":{"type":"string","maxLength":200},"recommended":{"type":"boolean"}},"required":["label","description"]}}},"required":["question","options"]}},"reason":{"type":"string","maxLength":300}},"required":["questions"]}"#;
+pub(crate) const ASK_SCHEMA: &str = r#"{"type":"object","properties":{"questions":{"type":"array","minItems":1,"maxItems":5,"items":{"type":"object","properties":{"id":{"type":"string"},"why":{"type":"string","maxLength":120},"optional":{"type":"boolean"},"header":{"type":"string","maxLength":16},"question":{"type":"string","maxLength":300},"multi":{"type":"boolean"},"options":{"type":"array","minItems":2,"maxItems":4,"items":{"type":"object","properties":{"label":{"type":"string","maxLength":60},"description":{"type":"string","maxLength":200},"recommended":{"type":"boolean"}},"required":["label","description"]}}},"required":["question","options"]}},"reason":{"type":"string","maxLength":300}},"required":["questions"]}"#;
 
 // ── the texts the model is given (kept here so one place says what the model is told) ────────────────────────────
 
 /// Added to the system prompt when the project lets the model ask.
 pub(crate) const ASK_TEXT: &str = "\n\nASKING THE GM: when something you truly need is missing and the evidence and the conversation do not answer it, you may stop and ask the GM instead of guessing. \
 Write at most one short sentence of preface and then ONE fenced block, and nothing after it:\n```nd-ask\n{\"questions\": [{\"id\": \"tier\", \"header\": \"Tier\", \"question\": \"Which tier should this be built for?\", \"multi\": false, \"options\": [{\"label\": \"Tier 1\", \"description\": \"one line about this choice\"}, {\"label\": \"Tier 2\", \"description\": \"one line about this choice\"}]}], \"reason\": \"why you need it\"}\n```\n\
-Rules: ask only questions whose answer changes the result; mark the option you would pick yourself with \"recommended\": true (one per question); at most 4 questions with 2 to 4 options each; do not write an \"Other\" option (the page always adds one); never ask what the evidence or the conversation already answers; never ask for permission; never ask the same thing twice; decide small things yourself and state your assumption in one line; if the GM says \"ask me first\", ask.";
+Rules: ask only questions whose answer changes the result; mark the option you would pick yourself with \"recommended\": true (one per question); ask the biggest design fork first and give each question a one-line \"why\"; mark minor questions \"optional\": true; at most 5 questions (the last ones optional) with 2 to 4 options each; do not write an \"Other\" option (the page always adds one); never ask what the evidence or the conversation already answers; never ask for permission; never ask the same thing twice; decide small things yourself and state your assumption in one line; if the GM says \"ask me first\", ask.";
 /// Added with the creation setting: ask before making new things.
 pub(crate) const ASK_CREATION_TEXT: &str = "\nThis project asks before creating: when the GM wants something NEW made (a character, a place, a creature, an item, a plot) and the request leaves its key choices open (tone, level, role, size, connection to the existing world), ask your clarifying questions first with an nd-ask block, then write it.";
 /// Added when questions are switched off, or no ask rounds are left.
@@ -229,7 +236,7 @@ pub(crate) fn take_question(takes: &[(i64, String)]) -> Question {
         let text = if label.trim().is_empty() || is_generic_label(label) { take_letter(*n).to_string() } else { format!("{} — {}", take_letter(*n), label.trim()) };
         Opt { label: text.chars().take(LABEL_MAX).collect(), description: String::new(), recommended: false }
     }).collect();
-    Question { id: "take".into(), header: "Take".into(), question: "Which take should I continue from? (tick two or more to combine them)".into(), multi: true, options }
+    Question { id: "take".into(), header: "Take".into(), question: "Which take should I continue from? (tick two or more to combine them)".into(), multi: true, options, ..Default::default() }
 }
 
 /// The takes an answer chose (their numbers), when the ask has a `take` question
@@ -460,7 +467,7 @@ pub(crate) fn normalize(v: &Value) -> Result<Ask, String> {
     let reason = if let Value::Object(o) = v { trunc(&s_of(o.get("reason")), REASON_MAX) } else { String::new() };
     let mut questions: Vec<Question> = Vec::new();
     for raw in list.iter() {
-        if questions.len() >= MAX_QUESTIONS {
+        if questions.len() > MAX_QUESTIONS {
             break;
         }
         let Some(o) = raw.as_object() else { continue };
@@ -510,7 +517,13 @@ pub(crate) fn normalize(v: &Value) -> Result<Ask, String> {
             // not enough real choices: the question is answered in free text
             options.clear();
         }
-        questions.push(Question { id, header, question: text, multi: o.get("multi").and_then(Value::as_bool).unwrap_or(false), options });
+        let why = trunc(&s_of(o.get("why").or_else(|| o.get("because"))), WHY_MAX);
+        let optional = matches!(o.get("optional"), Some(Value::Bool(true))) || o.get("optional").and_then(Value::as_str).is_some_and(|t| t.eq_ignore_ascii_case("true"));
+        questions.push(Question { id, header, question: text, multi: o.get("multi").and_then(Value::as_bool).unwrap_or(false), options, why, optional });
+    }
+    // the card holds at most MAX_QUESTIONS required questions; a fifth is kept only when it is optional
+    if questions.len() > MAX_QUESTIONS && !questions.last().is_some_and(|q| q.optional) {
+        questions.truncate(MAX_QUESTIONS);
     }
     if questions.is_empty() {
         return Err("No valid question was found".into());
@@ -842,7 +855,8 @@ pub(crate) fn answer_text(ask: &Ask, answers: &Answers) -> String {
     if !rest.is_empty() || !has_take {
         out.push_str("My answers to your questions:");
         for (i, q) in rest.iter().enumerate() {
-            let line = answers.items.iter().find(|a| a.id == q.id).map(answer_line).unwrap_or_default();
+            let mut line = answers.items.iter().find(|a| a.id == q.id).map(answer_line).unwrap_or_default();
+            if q.optional && line == "(no answer: decide yourself)" { line = "(your choice)".into(); }
             out.push_str(&format!("\n{}. {} → {}", i + 1, q.question, line));
         }
     }
@@ -1368,7 +1382,7 @@ mod quality_tests {
     use super::*;
 
     fn q(id: &str, text: &str, opts: &[&str]) -> Question {
-        Question { id: id.into(), header: id.into(), question: text.into(), multi: false, options: opts.iter().map(|l| Opt { label: l.to_string(), ..Default::default() }).collect() }
+        Question { id: id.into(), header: id.into(), question: text.into(), multi: false, options: opts.iter().map(|l| Opt { label: l.to_string(), ..Default::default() }).collect(), ..Default::default() }
     }
 
     #[test]
@@ -1413,5 +1427,42 @@ mod quality_tests {
         assert_eq!(request_script("make a smith for my game"), Some("lat"));
         assert_eq!(request_script("сделай кузнеца"), Some("cyr"));
         assert_eq!(request_script("сделай smith"), None);
+    }
+}
+
+#[cfg(test)]
+mod why_tests {
+    use super::*;
+    use serde_json::json;
+
+    const RAW: &str = r#"{"questions": [
+        {"id":"a","question":"Which tone?","why":"It sets the voice of everything.","options":[{"label":"Grim"},{"label":"Warm"}]},
+        {"id":"b","question":"Which size?","options":[{"label":"Small"},{"label":"Big"}]},
+        {"id":"c","question":"Which role?","options":[{"label":"Smith"},{"label":"Guard"}]},
+        {"id":"d","question":"Which age?","options":[{"label":"Old"},{"label":"Young"}]},
+        {"id":"e","question":"Any hobby?","optional":true,"options":[{"label":"Fishing"},{"label":"Chess"}]}]}"#;
+
+    #[test]
+    fn why_and_optional_are_kept() {
+        let a = normalize(&serde_json::from_str(RAW).unwrap()).unwrap();
+        assert_eq!(a.questions.len(), 5, "a fifth optional question is kept");
+        assert_eq!(a.questions[0].why, "It sets the voice of everything.");
+        assert!(a.questions[4].optional && !a.questions[0].optional);
+        assert_eq!(Ask::from_value(&a.to_value()).unwrap(), a, "they survive the round trip");
+    }
+
+    #[test]
+    fn a_fifth_required_question_is_dropped() {
+        let raw = RAW.replace(r#""optional":true,"#, "");
+        assert_eq!(normalize(&serde_json::from_str(&raw).unwrap()).unwrap().questions.len(), 4);
+    }
+
+    #[test]
+    fn optional_questions_may_stay_empty() {
+        let a = normalize(&serde_json::from_str(RAW).unwrap()).unwrap();
+        let ans = validate_answers(&a, &json!({"answers": [{"id": "a", "choices": ["Grim"]}]})).unwrap();
+        let text = answer_text(&a, &ans);
+        assert!(text.contains("Any hobby? → (your choice)"), "{text}");
+        assert!(text.contains("Which size? → (no answer: decide yourself)"), "{text}");
     }
 }

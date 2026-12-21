@@ -162,3 +162,15 @@ test('WB-22: an assumed card revises, has no Skip, and keeps the recommended opt
   assert.doesNotMatch(html, /wb-ask-skip|wb-ask-accept|Leave a question empty/);
   assert.match(html, /value="Grim"[^>]* checked/);
 });
+
+test('WB-31: why is shown, minor questions are folded under Optional, and open when answered', () => {
+  const ask = { id: 1, questions: [
+    { id: 'a', header: 'Tone', question: 'Which tone?', why: 'It sets the voice.', options: [{ label: 'Grim' }, { label: 'Warm' }] },
+    { id: 'b', header: 'Hobby', question: 'Any hobby?', optional: true, options: [{ label: 'Chess' }, { label: 'Fishing' }] },
+  ] };
+  const html = A.cardHtml(ask, {});
+  assert.match(html, /<p class="wb-ask-why">It sets the voice\.<\/p>/);
+  assert.match(html, /<details class="wb-ask-optgroup"><summary>Optional \(1\)<\/summary><fieldset[^>]*data-q="b"/);
+  assert.ok(html.indexOf('data-q="a"') < html.indexOf('wb-ask-optgroup'), 'the main question comes first');
+  assert.match(A.cardHtml(ask, { disabled: true, answers: [{ id: 'b', choices: ['Chess'] }] }), /wb-ask-optgroup" open/);
+});
