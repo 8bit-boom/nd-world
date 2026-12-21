@@ -320,6 +320,34 @@ height, ≥44 px targets. Keep `#project-change-list`.
 `docs/WORKBENCH_BACKGROUND.md` (variants with questions), `docs/WORKBENCH_TOOLS.md`, `docs/API_REFERENCE.md`, `docs/FORK_STATUS.md` (done, deviations, not
 verified). **Depends on:** the pass's items. `Status: TODO`
 
+### Pass 1 additions (owner feedback after the "stuck" report)
+
+The owner said: the questions were really good, but (a) after the question card they could not answer and the chat stopped working, and (b) the entity text
+the AI wrote was not usable (raw `**` artifacts, `[Proposed]`, `[S1]` chips, "What it is / Where it sits / Core function", quoted evidence).
+
+### WB-28 Paste-ready entity text (L)
+**Problem:** the AI writes analysis, not text the GM can paste into an entity. Example that failed: "How it is **[Proposed]** to operate:**", "The evidence [S1] states ...".
+**Change:** (1) **Paste-ready mode**: composer button/toggle "Write as entity text" plus auto-detect when the GM asks to write/describe/draft an entity (en/ru,
+pure `wants_entity_text(text)`); a prompt block `PASTE_READY_TEXT` that demands clean prose in the world's voice and in the language of the GM's request, no
+citation chips, no bracket labels, no meta commentary, no headings unless the template uses them, and output per field (name, summary, description, other template
+fields if asked) in `nd-text` fenced blocks `field: <name>`; open questions and uncertain parts go to a final "Notes for you (not part of the text)" block.
+The page renders each block with **Copy** and **Put into…** (existing entity, or "New entity" -> a staged GM-only draft). (2) **Server-side cleanup**
+`world_workbench/paste.rs::clean_paste_text` strips leaked markers (stray `**`, `[Proposed]`/`[Open]`/`[S1]`-style tags, evidence chip syntax `[[...]]`) from
+paste-ready blocks; the same helper exists in JS (`wbPaste.clean`). (3) Works with variants/questions: each variant is paste-ready; questions first when answers are needed.
+**Files:** `world_workbench/paste.rs` (new), `TURN`, `ASK`, `static/js/workbench-paste.js` (new), `static/js/workbench-chat.js`, `static/css/workbench.css`, docs.
+**Tests:** Rust unit built from the exact failing Arena/Lattis text, Rust turn test, Node `T/workbench_paste.js`, browser at 390 px and desktop.
+**Acceptance:** an entity request yields blocks that paste cleanly; no marker leaks.
+**Depends on:** WB-01, WB-04. `Status: TODO`
+
+### WB-29 The chat never wedges after a question card (M)
+**Problem:** after the question card the owner could not answer and the chat stopped working.
+**Change:** investigate turn parking (`waiting`), reload, a new message while a card is open, the answer route, Stop, the restart sweep. Guarantee: a pending question
+can always be answered, skipped or dismissed ("Skip these, just continue"); a new message supersedes an open card cleanly; the composer is never disabled forever.
+**Files:** `TURN`, `ASK`, `WB`, `static/js/workbench-chat.js`, `static/js/workbench-ask.js`.
+**Tests:** Rust repro tests for each path; browser at 390 px (card open, new message sent, composer enabled; reload with a card; Stop).
+**Acceptance:** no path leaves the chat unusable.
+**Depends on:** WB-01. `Status: TODO`
+
 ### Pass 2 — creating from the chat
 
 ### WB-11 The creation brief (`create_ctx.rs`) (M)
@@ -479,7 +507,7 @@ the `nd-ask` block after the takes, write valid `nd-draft`, honour `recommended`
 
 | Pass | Items | Theme |
 |---|---|---|
-| **1** | WB-01, WB-02, WB-03, WB-04, WB-05, WB-06, WB-07, WB-08, WB-09, WB-10 | Unstick "variants with questions" (owner report), privacy default, rules data loss, safe undo, one draft shape, dupes, editable phone review. |
+| **1** | WB-01 .. WB-10, then WB-28, WB-29 | Unstick "variants with questions" (owner report), privacy default, rules data loss, safe undo, one draft shape, dupes, editable phone review. |
 | **2** | WB-11, WB-12, WB-13, WB-14, WB-15 | Creating from the chat: brief, `nd-draft` + ✨ Create, chips, "Make drafts from this", agent `stage_many`. |
 | **3** | WB-16, WB-17, WB-18, WB-19, WB-20, WB-21, WB-22, WB-23 | Questions (recommended, decide, repair, memory, prose cards, assume) and variants of entities and fields. |
 | **4** | WB-24, WB-25, WB-26, WB-27 | Batch job, compare/edit variants, lore checks, phone pass, real-model checklist. |
