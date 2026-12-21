@@ -283,7 +283,7 @@ suggesting an update or `allow_duplicate: true`; HTTP staging only flags.
 **Tests:** unit `dupes_find_exact_alias_translit` (Иван Петров vs Ivan Petrov → hint); `T/world_workbench_agent.rs` `the_agent_is_told_about_an_existing_entity`;
 `T/world_workbench_apply.rs` `a_staged_draft_carries_its_duplicates`.
 **Acceptance:** every entity draft shows likely duplicates before Apply.
-**Depends on:** WB-04. `Status: TODO`
+**Depends on:** WB-04. `Status: DONE`
 
 ### WB-07 Draft editing, retarget-as-merge, apply-many with a report (M)
 **Problem:** §1.1 Review.
