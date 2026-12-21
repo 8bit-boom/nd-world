@@ -334,6 +334,41 @@ pub(crate) fn entity_now(db: &Connection, wid: i64, id: i64) -> Value {
     ).optional().ok().flatten().unwrap_or(Value::Null)
 }
 
+/// The update a "merge into this entity instead" draft carries: what `payload` (a new entity's fields) adds to the entity as it is now (`target`, from
+/// `entity_now`). `fill` fills only empty fields, `append` also adds the new text after the old, `replace` overwrites the fields the draft has. Nothing is
+/// ever blanked, and the tags and aliases are united (the update applies them as lists).
+pub(crate) fn retarget_payload(target: &Value, payload: Map<String, Value>, strategy: &str) -> Map<String, Value> {
+    let text = |v: &Value, k: &str| v.get(k).and_then(Value::as_str).unwrap_or("").trim().to_string();
+    let mut out = Map::new();
+    for k in ["summary", "subtype", "folder"] {
+        let new = text(&Value::Object(payload.clone()), k);
+        if new.is_empty() {
+            continue;
+        }
+        let old = text(target, k);
+        if old.is_empty() || (strategy == "replace" && old != new) {
+            out.insert(k.into(), json!(new));
+        }
+    }
+    let new_body = text(&Value::Object(payload.clone()), "body");
+    let old_body = text(target, "body");
+    if !new_body.is_empty() {
+        match strategy {
+            "replace" if old_body != new_body => { out.insert("body".into(), json!(new_body)); }
+            "append" if !old_body.contains(&new_body) => { out.insert("body".into(), json!(if old_body.is_empty() { new_body } else { format!("{old_body}\n\n{new_body}") })); }
+            "fill" if old_body.is_empty() => { out.insert("body".into(), json!(new_body)); }
+            _ => {}
+        }
+    }
+    for k in ["tags", "aliases"] {
+        let items = list_of(payload.get(k), 40, 80);
+        if !items.is_empty() {
+            out.insert(k.into(), json!(items));
+        }
+    }
+    out
+}
+
 /// `updated_at` of a row of `table` ("quests" / "facts" / "entities"), as text
 pub(crate) fn stamp(db: &Connection, table: &str, id: i64) -> String {
     let t = if ["quests", "facts", "entities"].contains(&table) { table } else { return String::new() };

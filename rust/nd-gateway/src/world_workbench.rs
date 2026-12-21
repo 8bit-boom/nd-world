@@ -53,6 +53,9 @@ enum Route {
     ChangeDiff(i64, i64),
     UndoChange(i64, i64),
     DiscardChange(i64, i64),
+    EditChange(i64, i64),
+    RetargetChange(i64, i64),
+    ApplyMany(i64),
     ListPlaybooks(i64),
     RunPlaybook(i64, String),
     ListJobs(i64),
@@ -140,6 +143,9 @@ fn parse_route(method: &Method, path: &str) -> Option<Route> {
         ("POST", [pid, "changes"]) => Some(Route::AddChange(num(pid)?)),
         ("POST", [pid, "changes", cid, "apply"]) => Some(Route::ApplyChange(num(pid)?, num(cid)?)),
         ("GET", [pid, "changes", cid, "diff"]) => Some(Route::ChangeDiff(num(pid)?, num(cid)?)),
+        ("POST", [pid, "changes", "apply-many"]) => Some(Route::ApplyMany(num(pid)?)),
+        ("POST", [pid, "changes", cid, "edit"]) => Some(Route::EditChange(num(pid)?, num(cid)?)),
+        ("POST", [pid, "changes", cid, "retarget"]) => Some(Route::RetargetChange(num(pid)?, num(cid)?)),
         ("POST", [pid, "changes", cid, "undo"]) => Some(Route::UndoChange(num(pid)?, num(cid)?)),
         ("POST", [pid, "changes", cid, "discard"]) => Some(Route::DiscardChange(num(pid)?, num(cid)?)),
         ("GET", [pid, "playbooks"]) => Some(Route::ListPlaybooks(num(pid)?)),
@@ -1262,6 +1268,18 @@ fn now_secs() -> i64 {
         .duration_since(UNIX_EPOCH)
         .map(|d| d.as_secs() as i64)
         .unwrap_or(0)
+}
+
+/// Most changes one apply-many call takes
+const MAX_APPLY_MANY: usize = 100;
+
+/// The status and JSON of a reply built by `reply` (its body is already in memory, so nothing waits)
+fn response_json(resp: Response<Body>) -> (StatusCode, Value) {
+    use futures_util::FutureExt;
+    use http_body_util::BodyExt;
+    let status = resp.status();
+    let bytes = resp.into_body().collect().now_or_never().and_then(|r| r.ok()).map(|c| c.to_bytes()).unwrap_or_default();
+    (status, serde_json::from_slice(&bytes).unwrap_or(Value::Null))
 }
 
 fn reply(status: StatusCode, value: &Value) -> Response<Body> {
@@ -2921,6 +2939,97 @@ fn blocking(
             Some(v) => reply(StatusCode::OK, &v),
             None => detail(StatusCode::NOT_FOUND, "No such change, or it is not one that changes text"),
         },
+        Route::EditChange(pid, cid) => {
+            let Some(change) = change_row(&db, wid, pid, cid) else {
+                return detail(StatusCode::NOT_FOUND, "No such change");
+            };
+            if change["status"].as_str() != Some("draft") {
+                return detail(StatusCode::CONFLICT, "Only a draft can be edited");
+            }
+            let Some(raw) = input.get("payload").and_then(Value::as_object) else {
+                return detail(StatusCode::BAD_REQUEST, "payload must be a JSON object");
+            };
+            let (kind, action) = (change["kind"].as_str().unwrap_or(""), change["action"].as_str().unwrap_or(""));
+            let mut payload = raw.clone();
+            let mut checks = change["checks"].as_object().cloned().unwrap_or_default();
+            if kind == "entity" {
+                if action == "create" && payload.get("name").and_then(Value::as_str).unwrap_or("").trim().is_empty() {
+                    return detail(StatusCode::BAD_REQUEST, "Entity name is required");
+                }
+                let (clean_payload, found) = drafts::normalize_entity(&db, wid, pid, &payload, action == "create");
+                payload = clean_payload;
+                checks = found.as_object().cloned().unwrap_or_default();
+                if action == "create" {
+                    let hits = drafts::dupes(&db, wid, pid, &payload, cid);
+                    if !hits.is_empty() {
+                        checks.insert("dupes".into(), json!(hits));
+                    }
+                }
+            }
+            checks.insert("edited".into(), json!(true));
+            let title = if kind == "entity" && action == "create" { payload.get("name").and_then(Value::as_str).map(|n| clean(n, 256)).filter(|n| !n.is_empty()) } else { None };
+            let _ = db.execute(
+                "UPDATE ai_project_changes SET payload_json=?1, checks_json=?2, title=COALESCE(?3,title), updated_at=?4 WHERE id=?5 AND project_id=?6 AND world_id=?7 AND status='draft'",
+                params![nd_render::py_dumps_compact(&Value::Object(payload)), Value::Object(checks).to_string(), title, now_secs(), cid, pid, wid],
+            );
+            reply(StatusCode::OK, &list_changes(&db, wid, pid))
+        }
+        Route::RetargetChange(pid, cid) => {
+            let Some(change) = change_row(&db, wid, pid, cid) else {
+                return detail(StatusCode::NOT_FOUND, "No such change");
+            };
+            if change["status"].as_str() != Some("draft") {
+                return detail(StatusCode::CONFLICT, "Only a draft can be merged into another entity");
+            }
+            if change["kind"].as_str() != Some("entity") || change["action"].as_str() != Some("create") {
+                return detail(StatusCode::BAD_REQUEST, "Only a draft of a new entity can be turned into a merge");
+            }
+            let target = input.get("target_id").and_then(Value::as_i64).unwrap_or(0);
+            let now_row = drafts::entity_now(&db, wid, target);
+            if now_row.is_null() {
+                return detail(StatusCode::NOT_FOUND, "No such entity in this world");
+            }
+            let strategy = input.get("strategy").and_then(Value::as_str).unwrap_or("fill");
+            if !["fill", "append", "replace"].contains(&strategy) {
+                return detail(StatusCode::BAD_REQUEST, "strategy must be fill, append or replace");
+            }
+            if strategy == "replace" && input.get("confirm_replace").and_then(Value::as_bool) != Some(true) {
+                return detail(StatusCode::CONFLICT, "Replace overwrites the entity's text; send confirm_replace: true to do it");
+            }
+            let payload = drafts::retarget_payload(&now_row, change["payload"].as_object().cloned().unwrap_or_default(), strategy);
+            let mut checks = change["checks"].as_object().cloned().unwrap_or_default();
+            checks.remove("dupes");
+            checks.insert("retargeted".into(), json!({"from": "create", "target_id": target, "strategy": strategy}));
+            let title = format!("{} (merge into {})", change["title"].as_str().unwrap_or(""), now_row["name"].as_str().unwrap_or(""));
+            let _ = db.execute(
+                "UPDATE ai_project_changes SET action='update', ref=?1, title=?2, payload_json=?3, before_json=?4, checks_json=?5, updated_at=?6 WHERE id=?7 AND project_id=?8 AND world_id=?9 AND status='draft'",
+                params![target.to_string(), clean(&title, 256), nd_render::py_dumps_compact(&Value::Object(payload)), nd_render::py_dumps_compact(&now_row), Value::Object(checks).to_string(), now_secs(), cid, pid, wid],
+            );
+            reply(StatusCode::OK, &list_changes(&db, wid, pid))
+        }
+        Route::ApplyMany(pid) => {
+            if !project_exists(&db, wid, pid) {
+                return detail(StatusCode::NOT_FOUND, "No such project in this world");
+            }
+            let ids: Vec<i64> = input.get("ids").and_then(Value::as_array).map(|a| a.iter().filter_map(Value::as_i64).collect()).unwrap_or_default();
+            if ids.is_empty() || ids.len() > MAX_APPLY_MANY {
+                return detail(StatusCode::BAD_REQUEST, &format!("ids must hold 1 to {MAX_APPLY_MANY} change ids"));
+            }
+            let mut results = Vec::new();
+            for id in ids {
+                let (status, body) = response_json(apply_change_by(&db, wid, pid, id, actor.user_id));
+                let ok = status.is_success();
+                let row = change_row(&db, wid, pid, id);
+                results.push(json!({
+                    "id": id, "ok": ok, "status": status.as_u16(),
+                    "detail": if ok { Value::Null } else { body.get("detail").cloned().unwrap_or(json!("Could not apply this change")) },
+                    "ref": row.as_ref().map(|r| r["result_ref"].clone()).unwrap_or(Value::Null),
+                }));
+            }
+            let mut out = list_changes(&db, wid, pid);
+            out["results"] = json!(results);
+            reply(StatusCode::OK, &out)
+        }
         Route::DiscardChange(pid, cid) => {
             if !project_exists(&db, wid, pid) {
                 return detail(StatusCode::NOT_FOUND, "No such project in this world");

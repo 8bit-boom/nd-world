@@ -331,3 +331,118 @@ async fn a_staged_draft_carries_its_duplicates() {
     assert!(find(none)["checks"].get("dupes").is_none());
     drop(db);
 }
+
+async fn seeded_project(name: &str) -> common::TestApp {
+    let t = common::start_with(name, &["login", "pages", "writes", "ai", "auth"], "k").await;
+    let db = rusqlite::Connection::open(&t.cfg.db_path).unwrap();
+    db.execute("INSERT INTO ai_projects (id, world_id, name, notes, created_at, updated_at) VALUES (11, 1, 'P', '', '2026-12-02 10:00:00', '2026-12-02 10:00:00')", []).unwrap();
+    t
+}
+
+fn change_of(list: &str, id: i64) -> Value {
+    serde_json::from_str::<Value>(list).unwrap()["changes"].as_array().unwrap().iter().find(|c| c["id"] == id).unwrap().clone()
+}
+
+#[tokio::test]
+async fn editing_a_draft_revalidates_it() {
+    let t = seeded_project("wba_edit.db").await;
+    let (app, gm) = (t.app.clone(), t.gm.clone());
+    let db = rusqlite::Connection::open(&t.cfg.db_path).unwrap();
+    db.execute("INSERT INTO entities (id, world_id, kind, name, summary, body, visible_to_players, created_at, updated_at) VALUES (901, 1, 'organization', 'Iron Guild', 's', 'b', 1, '2026-12-01 10:00:00.000000', '2026-12-01 10:00:00.000000')", []).unwrap();
+    let cid = change_id(&app, &gm, "e1", "entity", "create", "", json!({"kind": "character", "name": "Rusk", "tags": "a, b"})).await;
+    let path = format!("/api/ai/projects/11/changes/{cid}/edit");
+    let (s, body) = call(&app, "POST", &path, &gm, json!({"payload": {"kind": "NPC", "name": "Iron Guild", "summary": "Edited", "tags": "#x, y"}})).await;
+    assert_eq!(s, StatusCode::OK, "{body}");
+    let c = change_of(&body, cid);
+    assert_eq!(c["payload"]["kind"], "character", "the kind is normalised again: {c}");
+    assert_eq!(c["payload"]["summary"], "Edited");
+    assert_eq!(c["checks"]["edited"], true);
+    assert_eq!(c["checks"]["dupes"][0]["id"], 901, "duplicates are checked again after the edit: {c}");
+    assert_eq!(c["title"], "Iron Guild");
+    let (s, _) = call(&app, "POST", &path, &gm, json!({"payload": "no"})).await;
+    assert_eq!(s, StatusCode::BAD_REQUEST);
+    // a player and a signed-out visitor
+    common::add_user(&t, 74, "pl@example.test", "player");
+    let cookie = common::login(&t, "pl@example.test", "pw-pl@example.test").await;
+    let (s, _, _) = common::send(&t.app, "POST", &path, &cookie, Some(json!({"payload": {"name": "x"}})), &[]).await;
+    assert_eq!(s.as_u16(), 403);
+    let (s, _, _) = common::send(&t.app, "POST", &path, "", Some(json!({"payload": {"name": "x"}})), &[]).await;
+    assert_eq!(s.as_u16(), 401);
+    // once applied it can no longer be edited
+    call(&app, "POST", &format!("/api/ai/projects/11/changes/{cid}/apply"), &gm, json!({})).await;
+    let (s, _) = call(&app, "POST", &path, &gm, json!({"payload": {"name": "Late"}})).await;
+    assert_eq!(s, StatusCode::CONFLICT);
+}
+
+#[tokio::test]
+async fn retarget_turns_a_create_into_a_merge() {
+    let t = seeded_project("wba_retarget.db").await;
+    let (app, gm) = (t.app.clone(), t.gm.clone());
+    let db = rusqlite::Connection::open(&t.cfg.db_path).unwrap();
+    db.execute("INSERT INTO entities (id, world_id, kind, name, summary, body, tags, visible_to_players, created_at, updated_at) VALUES (901, 1, 'organization', 'Iron Guild', '', 'Old text.', 'guild', 0, '2026-12-01 10:00:00.000000', '2026-12-01 10:00:00.000000')", []).unwrap();
+    let new = json!({"kind": "organization", "name": "The Iron Guild", "summary": "Smiths and spies.", "body": "New text.", "tags": ["spies"]});
+    let a = change_id(&app, &gm, "r1", "entity", "create", "", new.clone()).await;
+    let path = |c: i64| format!("/api/ai/projects/11/changes/{c}/retarget");
+    // fill: the empty summary is filled, the old text is kept, nothing is blanked
+    let (s, body) = call(&app, "POST", &path(a), &gm, json!({"target_id": 901, "strategy": "fill"})).await;
+    assert_eq!(s, StatusCode::OK, "{body}");
+    let c = change_of(&body, a);
+    assert_eq!((c["action"].as_str(), c["ref"].as_str()), (Some("update"), Some("901")));
+    assert_eq!(c["payload"]["summary"], "Smiths and spies.");
+    assert!(c["payload"].get("body").is_none(), "{c}");
+    assert!(c["payload"].get("name").is_none(), "the target keeps its own name: {c}");
+    let (s, _) = call(&app, "POST", &format!("/api/ai/projects/11/changes/{a}/apply"), &gm, json!({})).await;
+    assert_eq!(s, StatusCode::OK);
+    let (summary, body_now, tags, vis): (String, String, String, i64) = db.query_row("SELECT summary, body, tags, visible_to_players FROM entities WHERE id=901", [], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?))).unwrap();
+    assert_eq!((summary.as_str(), body_now.as_str(), vis), ("Smiths and spies.", "Old text.", 0));
+    assert!(tags.contains("guild") && tags.contains("spies"), "{tags}");
+    // append: the new text goes after the old
+    let b = change_id(&app, &gm, "r2", "entity", "create", "", new.clone()).await;
+    let (_, body) = call(&app, "POST", &path(b), &gm, json!({"target_id": 901, "strategy": "append"})).await;
+    assert_eq!(change_of(&body, b)["payload"]["body"], "Old text.\n\nNew text.");
+    // replace needs a confirmation
+    let r = change_id(&app, &gm, "r3", "entity", "create", "", new.clone()).await;
+    let (s, _) = call(&app, "POST", &path(r), &gm, json!({"target_id": 901, "strategy": "replace"})).await;
+    assert_eq!(s, StatusCode::CONFLICT);
+    let (s, body) = call(&app, "POST", &path(r), &gm, json!({"target_id": 901, "strategy": "replace", "confirm_replace": true})).await;
+    assert_eq!(s, StatusCode::OK);
+    assert_eq!(change_of(&body, r)["payload"]["body"], "New text.");
+    // a missing target, and a draft that is already an update
+    let m = change_id(&app, &gm, "r4", "entity", "create", "", new.clone()).await;
+    let (s, _) = call(&app, "POST", &path(m), &gm, json!({"target_id": 99999, "strategy": "fill"})).await;
+    assert_eq!(s, StatusCode::NOT_FOUND);
+    let (s, _) = call(&app, "POST", &path(b), &gm, json!({"target_id": 901, "strategy": "fill"})).await;
+    assert_eq!(s, StatusCode::BAD_REQUEST);
+}
+
+#[tokio::test]
+async fn apply_many_reports_each_result() {
+    let t = seeded_project("wba_many.db").await;
+    let (app, gm) = (t.app.clone(), t.gm.clone());
+    let a = change_id(&app, &gm, "m1", "entity", "create", "", json!({"kind": "character", "name": "One"})).await;
+    let b = change_id(&app, &gm, "m2", "entity", "create", "", json!({"kind": "character", "name": "Two"})).await;
+    let bad = change_id(&app, &gm, "m3", "entity", "update", "99999", json!({"summary": "x"})).await;
+    let path = "/api/ai/projects/11/changes/apply-many";
+    let (s, body) = call(&app, "POST", path, &gm, json!({"ids": [a, bad, b, 424242]})).await;
+    assert_eq!(s, StatusCode::OK, "{body}");
+    let v: Value = serde_json::from_str(&body).unwrap();
+    let r = v["results"].as_array().unwrap();
+    assert_eq!(r.len(), 4);
+    assert_eq!((r[0]["id"].as_i64(), r[0]["ok"].as_bool()), (Some(a), Some(true)));
+    assert!(r[0]["ref"].as_str().is_some_and(|x| !x.is_empty()));
+    assert_eq!(r[1]["ok"], false);
+    assert_eq!(r[1]["status"], 404);
+    assert!(r[1]["detail"].as_str().is_some_and(|d| !d.is_empty()), "{r:?}");
+    assert_eq!(r[2]["ok"], true, "one failure does not stop the rest");
+    assert_eq!(r[3]["status"], 404);
+    let (s, _) = call(&app, "POST", path, &gm, json!({"ids": []})).await;
+    assert_eq!(s, StatusCode::BAD_REQUEST);
+    let (s, _) = call(&app, "POST", path, &gm, json!({"ids": (1..=101).collect::<Vec<i64>>()})).await;
+    assert_eq!(s, StatusCode::BAD_REQUEST);
+    common::add_user(&t, 75, "pm@example.test", "player");
+    let cookie = common::login(&t, "pm@example.test", "pw-pm@example.test").await;
+    let (s, _, _) = common::send(&t.app, "POST", path, &cookie, Some(json!({"ids": [a]})), &[]).await;
+    assert_eq!(s.as_u16(), 403);
+    let (s, _, _) = common::send(&t.app, "POST", path, "", Some(json!({"ids": [a]})), &[]).await;
+    assert_eq!(s.as_u16(), 401);
+}
