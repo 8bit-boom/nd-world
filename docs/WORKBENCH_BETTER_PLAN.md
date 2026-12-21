@@ -403,7 +403,7 @@ changes the result"); `AnswerItem.decide`; `{"accept_recommended": true}` on the
 **Tests:** `ASK` unit `recommended_is_kept_once_per_single_question`, `decide_is_a_valid_answer`; `T/workbench_ask.rs`
 `accept_recommended_answers_everything`; `T/workbench_agent_ask.rs` same for a job; Node card tests.
 **Acceptance:** a 3-question card is answered with one tap.
-**Depends on:** WB-01. `Status: TODO`
+**Depends on:** WB-01. `Status: DONE`
 
 ### WB-17 Questions survive small models: repair and cut-off blocks (M)
 **Change:** after the answer (`TURN:671`, `:707`): a closed but unparsable block, or a block left open at the end, → one repair request
