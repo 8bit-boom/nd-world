@@ -346,7 +346,7 @@ can always be answered, skipped or dismissed ("Skip these, just continue"); a ne
 **Files:** `TURN`, `ASK`, `WB`, `static/js/workbench-chat.js`, `static/js/workbench-ask.js`.
 **Tests:** Rust repro tests for each path; browser at 390 px (card open, new message sent, composer enabled; reload with a card; Stop).
 **Acceptance:** no path leaves the chat unusable.
-**Depends on:** WB-01. `Status: TODO`
+**Depends on:** WB-01. `Status: DONE`
 
 ### Pass 2 — creating from the chat
 
