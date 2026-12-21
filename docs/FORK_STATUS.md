@@ -33,6 +33,12 @@ list is dominated by invalid/test-only probes and the explicit exceptions above,
 - Defaults used for owner decisions: OD-1 GM-only always; OD-2 chat drafts staged automatically, never auto-applied; OD-6 `stage_many` ≤ 10; OD-11/13 as the plan.
 - Not verified: nothing against a real model; browser tests use the fake Studio.
 
+## World Workbench: better, pass 3 and better questions
+- [x] WB-16..WB-22: ✨ Create works from the first message; **Answer as a card** for prose questions; creation **takes** (Stage this / Stage ticked / Mix fields / Edit then stage, `POST …/turns/{tid}/variants/stage` and `…/variants/mix`); ✨ name/title/summary/hook/motto chips (`POST …/projects/{pid}/suggest`); **assume mode** (the model states its assumptions in a collapsed card you can revise); remembered choices (`prefs`, "Always" tick, Settings list with Delete).
+- [x] WB-30..WB-40 better questions: world-answered questions hidden in "Taken from your world", `why` and `optional` fields (max 5 questions, the 5th only if optional), existing entities offered as options (`entity_id`, `kind`), rounds ("Round N of M", later rounds ≤ 2 questions), **Change answers** (`POST …/answer/change`), a confirm card on ✨ Create, quality rules (yes/no buttons, wrong script dropped), one question per screen with Back/Next and dictation on phones, and per-header skip counts (`GET …/ask-stats`, no question text).
+- Defaults used: OD-1 GM-only; OD-2 staged, never auto-applied; OD-3 ✨ Create assumes unless "Ask me first"; OD-6 `stage_many` ≤ 10; OD-7 Takes select default 3 (page only); OD-14 take question is multi; OD-15 5 questions max; OD-16 confirm card only after answered questions; OD-17 lore-answered hidden; OD-18 skips per header.
+- Known gaps: takes are prose `nd-draft` blocks lifted per take; remembered choices not applied to stats runs; earlier continuation messages are not marked superseded after Change answers; assume mode drops a block without a recommended option; quality/lore/grounding not applied to agent-job asks; lore matching is heuristic. Nothing verified against a real model.
+
 ## World Workbench (Rust-only MVP)
 - [x] GM project evidence sources, source pin/include controls and live/project-file/web source resolution.
 - [x] Source snapshots with normalized text, content hash and retrieval time; live-source refresh and missing-state detection.

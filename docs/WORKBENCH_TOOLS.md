@@ -100,6 +100,26 @@ The server cleans it (`world_workbench/ask.rs`): 1 to 4 questions (more are cut)
 
 What happens to a finished block is the chat's business, not a tool's: see *Questions: a turn may stop and ask* in `docs/WORKBENCH_BACKGROUND.md`. The page never rewrites the block into the answer; the model gets the GM's choices back as one user message.
 
+## Questions: the newer fields (pass 3)
+
+Beyond `id`, `header`, `question`, `multi` and `options`, the cleaner (`ask.rs`) keeps:
+
+- `recommended` (option label) and `why` (one line, shown under the question). `optional: true` folds a question into "Optional (N)"; up to 5 questions, the 5th only if optional. An unanswered optional question reads "(your choice)".
+- Option `entity_id` / `kind`: an option naming an existing entity is grounded (`ground_options`) and shows a kind badge and an Open link.
+- `quality`: yes/no questions become Yes/No buttons (Да/Нет in Russian), wrong-script questions are dropped, options are trimmed.
+- `answered_by_world`: a question whose entity text already states exactly one option is not asked; it shows in a collapsed "Taken from your world" line (`assumed_from_lore`).
+- Rounds: `round` / `rounds`; later rounds hold at most 2 questions.
+- Assume mode (`ask_mode: assume`, also used by ✨ Create unless "Ask me first"): the model's recommended answers are applied, the card is `assumed` and collapsed, and **Revise the answer** continues the chat.
+- Confirm card (`kind: "confirm"`): after answered questions on ✨ Create the server adds a summary with "What should change?"; it is not a round.
+- Change answers: `POST …/answer/change` starts a "Revise your last answer" continuation.
+- Remember: ticking "Always" sends `remember: [ids]`; the choice is stored as a project pref (≤ 30, ≤ 200 chars each, GM-only) and added to later chat and agent prompts; Settings lists them with Delete.
+- Stats: `GET …/ask-stats` counts shown/answered/decided/left_empty/skipped per header, with no question text.
+- Phones (≤ 480 px): one question per screen with Back/Next, dictation buttons and a sticky action bar.
+
+## Creation takes and name suggestions
+
+When ✨ Create makes several takes, each take carries a `draft`. Buttons: **Stage this**, **Stage N ticked** (`POST …/turns/{tid}/variants/stage {picks, edits?}`) and **Mix…** (`POST …/variants/mix {fields, edits?}`). Staged ops use the `take-{tid}` prefix so a regenerate does not drop them. Choosing a take also stages its draft. The ✨ chips beside name/title/summary/hook/motto call `POST /api/ai/projects/{pid}/suggest {field, kind, draft, n, style}`; existing names and aliases are removed from the list. Everything is GM-only and never auto-applied.
+
 ## Several takes of one answer: `::: variant` sections
 
 When the GM asks for options, the model may write the takes inside one answer:
