@@ -441,7 +441,7 @@ takes).
 **Tests:** `T/workbench_variants.rs` `three_entity_takes_are_cards_with_different_names`, `staging_two_takes_makes_two_drafts`,
 `mix_builds_one_draft_from_three_takes`, `a_failed_take_does_not_stop_the_others`; GM-only refusals; Node; browser screenshot at 390 px.
 **Acceptance:** "3 versions of the harbour master" → three cards; stage one, two, or a mix, with dupes shown.
-**Depends on:** WB-01, WB-08, WB-12. `Status: TODO`
+**Depends on:** WB-01, WB-08, WB-12. `Status: DONE`
 
 ### WB-21 Field variants: names ×5, summary ×3, hook ×3 (M)
 **Change:** `POST /api/ai/projects/{pid}/suggest {field: name|summary|hook|title|motto, kind, draft, n, style?: ""|latin|cyrillic|both}` → one structured call;
