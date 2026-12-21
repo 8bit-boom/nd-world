@@ -191,3 +191,26 @@ Added functions: `d(sides)`, `roll("4d6kh3")` (a map with `total` and `detail`),
   and `…/apply-many` (a report per id). The page (`workbench-review.js` on `workbench-drafts.js`) groups drafts by kind, shows duplicate badges with
   "Merge into #id instead" / "Keep as new", a diff for updates, an edit form, and a bar that applies or discards the ticked ones and says which failed and why.
 
+## Paste-ready entity text: the `nd-text` block (WB-28)
+
+When the GM asks the chat to write or describe an entity ("Write the description of the Arena", "Опиши гильдию воров") the answer is the text itself, not an analysis.
+The mode is on when the composer's **✍ Write as entity text** is pressed (one message), when the request says `paste_ready: true`, or by itself when the text
+matches `paste::wants_entity_text` (a writing verb and an entity word, English or Russian); `paste_ready: false` turns it off. The system prompt then carries
+`paste::PASTE_READY_TEXT`: one fenced block per field,
+
+````
+```nd-text field: summary
+The Arena under Lattis hosts duels at dusk.
+```
+````
+
+(`name`, `summary`, `description`, any other template field the GM asked for), clean prose in the world's voice and in the language of the request, no citation
+marks, bracket labels, bold labels, headings or evidence quotes, and a last `field: notes` block ("Notes for you (not part of the text)") for what is unsure.
+Questions come first when answers are needed; with variants every variant holds its own blocks.
+
+`paste::clean_paste_text` runs over every `nd-text` block when the model's answer is finished (`stream_answer`, so also for each variant): it removes `[[…]]` chips,
+`[S1]` / `[S1, S2]` marks, one- or two-word `[Label]`s that are not links, bold marks around such labels, and every `**` on a line whose marks do not pair up
+(`How it is **[Proposed]** to operate:**` becomes `How it is to operate:`). The page has the same cleaner (`wbPaste.clean`) for what streams in before then.
+Each closed block is drawn with **Copy** and **Put into…**: an existing entity (a staged GM-only *update* draft of that one field, reviewed in Drafts & Changes) or a
+**new entity** from all the fields of that answer or variant (a staged create draft; it asks for a name when there is no `name` block). Notes never go into an entity.
+

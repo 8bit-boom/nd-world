@@ -144,3 +144,16 @@ test('a stats draft chip opens the entity page at that draft', () => {
   const bad = M.render('[[stats:7|<img src=x onerror=alert(1)>|601]]', [], {});
   assert.ok(!bad.includes('<img'), bad);
 });
+
+test('an nd-text fence is a paste block with Copy and Put into; notes have no buttons; a streaming one has none yet', () => {
+  global.wbPaste = require('../../../static/js/workbench-paste.js');
+  const M = require('../../../static/js/workbench-markdown.js');
+  const h = M.render('```nd-text field: summary\nA pit **[Proposed]** under Lattis [S1] <b>x</b>.\nSecond line.\n```\n\n```nd-text field: notes\nWho owns it?\n```\n\n```nd-text field: description\nstill writ', []);
+  assert.match(h, /<div class="wb-paste" data-field="summary">/);
+  assert.match(h, /A pit under Lattis &lt;b&gt;x&lt;\/b&gt;\.\nSecond line\./, 'cleaned, escaped, line breaks kept');
+  assert.match(h, /data-paste="copy"[^]*data-paste="put"/);
+  assert.match(h, /wb-paste-notes[^]*Notes for you \(not part of the text\)/);
+  assert.equal((h.match(/data-paste="put"/g) || []).length, 1, 'only the closed non-notes block has buttons');
+  assert.match(h, /wb-paste-live/);
+  delete global.wbPaste;
+});

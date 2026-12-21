@@ -192,12 +192,23 @@
     return out;
   }
 
+  function pasteHtml(info, text, closed) {
+    const P = root.wbPaste;
+    const field = P.fieldOf(info) || "text";
+    const notes = field === P.NOTES;
+    const shown = P.clean(text);
+    const buttons = closed && !notes ? '<span class="wb-paste-actions"><button type="button" class="wb-paste-btn" data-paste="copy">Copy</button><button type="button" class="wb-paste-btn" data-paste="put">Put into…</button></span>' : "";
+    return '<div class="wb-paste' + (notes ? " wb-paste-notes" : "") + (closed ? "" : " wb-paste-live") + '" data-field="' + esc(field) + '"><div class="wb-paste-head"><span class="wb-paste-label">' + esc(P.label(field)) + "</span>" + buttons + '</div><div class="wb-paste-text">' + esc(shown) + "</div></div>";
+  }
+
   function fenceHtml(info, text, closed, ctx) {
     const kind = String(info || "").trim().split(/\s+/)[0].toLowerCase();
     if (kind === "chart" || kind === "nd-chart") {
       const h = renderChart(text, closed, ctx);
       if (h) return h;
     }
+    // (WB-28) a field of paste-ready entity text: a block with Copy and "Put into…" (workbench-chat.js listens for the buttons)
+    if (kind === "nd-text" && root.wbPaste) return pasteHtml(info, text, closed);
     // a question for the GM: the card is drawn from the saved message, so the JSON never shows (an unfinished block says what is happening)
     if (kind === "nd-ask") return closed ? "" : '<div class="wb-ask-pending" role="status">The AI is preparing questions…</div>';
     const WF = root.wbFiles;

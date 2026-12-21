@@ -439,3 +439,67 @@ async fn letter_labels_are_replaced() {
     let labels: Vec<String> = done["variants"].as_array().unwrap().iter().map(|v| v["label"].as_str().unwrap_or("").to_string()).collect();
     assert_eq!(labels, vec!["The old guild of the harbor.", "Smugglers", "Harbor feud"], "{labels:?}");
 }
+
+// ── WB-28: paste-ready entity text ─────────────────────────────────────────────────────────────────────────────────
+
+/// What the model wrote for the Arena request: the exact leaks the owner pasted (bold brackets, evidence chips, labels)
+const LEAKY: &str = "Here is the text.\n\n```nd-text field: summary\nThe Arena under Lattis **[Proposed]** hosts duels at dusk [S1].\n```\n\n```nd-text field: description\nHow it is **[Proposed]** to operate:**\nThe evidence [S1] states that the pit lies under Lattis. [[S1|Iron Guild]]\n```\n\n```nd-text field: notes\n**[Open]** Who owns the Arena?\n```";
+
+fn system_of(r: &Rig) -> String {
+    r.s.seen.lock().unwrap().iter().filter_map(|v| v["messages"][0]["content"].as_str().map(String::from)).last().unwrap_or_default()
+}
+
+#[tokio::test]
+async fn an_entity_text_request_gets_the_paste_ready_prompt_and_clean_blocks() {
+    let r = rig("wb28_paste", vec![LEAKY], 0).await;
+    let (_, v) = r.ask(json!({"client_key": "p1", "text": "Write the description of the Arena under Lattis"})).await;
+    let done = r.finished(v["turn_id"].as_i64().unwrap()).await;
+    assert_eq!(done["status"], "done", "{done}");
+    assert!(system_of(&r).contains("PASTE-READY ENTITY TEXT"), "the request was recognised without a switch");
+    let text = done["text"].as_str().unwrap_or("");
+    for leak in ["[Proposed]", "[S1]", "[Open]", "[[", "**"] {
+        assert!(!text.contains(leak), "{leak} leaked: {text}");
+    }
+    assert!(text.contains("hosts duels at dusk.") && text.contains("How it is to operate:") && text.contains("The evidence states that the pit lies under Lattis."), "{text}");
+    assert!(text.contains("```nd-text field: notes\nWho owns the Arena?\n```"), "{text}");
+}
+
+#[tokio::test]
+async fn the_paste_ready_switch_works_both_ways() {
+    // a plain question gets no such prompt; the switch turns it on; an explicit false turns it off for an entity request
+    let r = rig("wb28_switch", vec!["Fine."], 0).await;
+    let (_, v) = r.ask(json!({"client_key": "p2"})).await;
+    r.finished(v["turn_id"].as_i64().unwrap()).await;
+    assert!(!system_of(&r).contains("PASTE-READY"), "a plain question");
+    let (_, v) = r.ask(json!({"client_key": "p3", "paste_ready": true})).await;
+    r.finished(v["turn_id"].as_i64().unwrap()).await;
+    assert!(system_of(&r).contains("PASTE-READY"), "the switch");
+    let (_, v) = r.ask(json!({"client_key": "p4", "text": "Опиши гильдию воров", "paste_ready": false})).await;
+    r.finished(v["turn_id"].as_i64().unwrap()).await;
+    assert!(!system_of(&r).contains("PASTE-READY"), "the switch is off");
+    let (_, v) = r.ask(json!({"client_key": "p5", "text": "Опиши гильдию воров"})).await;
+    r.finished(v["turn_id"].as_i64().unwrap()).await;
+    let s = system_of(&r);
+    assert!(s.contains("PASTE-READY") && s.contains("language the GM wrote"), "a Russian request is recognised");
+}
+
+#[tokio::test]
+async fn every_variant_of_an_entity_text_is_clean_and_questions_still_come_first() {
+    let take = |l: &str| format!("::: variant {l}\n```nd-text field: summary\nA pit **[Proposed]** under Lattis [S2].\n```\n:::");
+    let two = format!("{}\n\n{}", take("Dusk duels"), take("Slave pits"));
+    let r = rig("wb28_variants", vec![&two], 0).await;
+    let (_, v) = r.ask(json!({"client_key": "p6", "text": "Write the summary of the Arena, give me two variants"})).await;
+    let done = r.finished(v["turn_id"].as_i64().unwrap()).await;
+    let vs = done["variants"].as_array().unwrap();
+    assert_eq!(vs.len(), 2, "{done}");
+    for t in vs {
+        let c = t["content"].as_str().unwrap();
+        assert!(c.contains("A pit under Lattis.") && !c.contains("[Proposed]") && !c.contains("[S2]"), "{c}");
+    }
+    // the model asks first, then writes: the card still parks the turn
+    let ask = "```nd-ask\n{\"questions\":[{\"id\":\"tone\",\"header\":\"Tone\",\"question\":\"How dark should the Arena be?\",\"options\":[{\"label\":\"Grim\",\"description\":\"\"},{\"label\":\"Showy\",\"description\":\"\"}]}]}\n```";
+    let r2 = rig("wb28_ask", vec![ask], 0).await;
+    let (_, v) = r2.ask(json!({"client_key": "p7", "text": "Write the description of the Arena"})).await;
+    let done = r2.finished(v["turn_id"].as_i64().unwrap()).await;
+    assert_eq!(done["status"], "waiting", "{done}");
+}

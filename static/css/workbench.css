@@ -255,3 +255,23 @@ div.wb-dr-warn{font-size:.76rem;color:var(--text-dim);border:0;margin:.15rem 0}
 .wb-dr-tick,.wb-dr-bar input[type=checkbox]{width:24px;height:24px}
 }
 .wb-main [data-wb-section] #project-change-list{max-height:none!important;overflow:visible}
+
+/* Paste-ready entity text (workbench-paste.js, workbench-chat.js): one block per field with Copy and Put into… */
+.wb-paste{border:1px solid var(--border);border-radius:6px;background:var(--bg);margin:.5rem 0;padding:.4rem .6rem}
+.wb-paste-head{display:flex;flex-wrap:wrap;gap:.4rem;align-items:center;justify-content:space-between;margin-bottom:.25rem}
+.wb-paste-label{font-size:.72rem;text-transform:uppercase;letter-spacing:.06em;color:var(--text-dim)}
+.wb-paste-actions{display:flex;gap:.35rem}
+.wb-paste-btn,.wb-paste-opt{background:var(--bg3);border:1px solid var(--neon3,#4a6a78);color:var(--text);border-radius:4px;font:inherit;font-size:.76rem;cursor:pointer;padding:.2rem .6rem;min-height:32px}
+.wb-paste-btn:hover,.wb-paste-opt:hover{border-color:var(--neon-text,var(--neon));color:var(--neon-text,var(--neon))}
+.wb-paste-text{white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.55;font-size:.9rem;color:var(--text)}
+.wb-paste-notes{border-style:dashed;background:transparent}
+.wb-paste-notes .wb-paste-text{color:var(--text-dim);font-size:.82rem}
+.wb-paste-live{opacity:.85}
+.wb-paste-put{margin-top:.5rem;border-top:1px solid var(--border);padding-top:.5rem}
+.wb-paste-results{display:flex;flex-direction:column;gap:.25rem;margin:.3rem 0}
+.wb-paste-opt{text-align:left;width:100%}
+.wb-paste-new{border-color:var(--neon-text,var(--neon))}
+.wb-paste-newname{display:flex;gap:.4rem;align-items:center;margin:.3rem 0}
+.wb-paste-newname .wb-input{margin:0}
+.wb-paste-status{font-size:.78rem;color:var(--text);margin-top:.3rem;overflow-wrap:anywhere}
+@media (max-width:760px){.wb-paste-btn,.wb-paste-opt{min-height:44px;padding:.3rem .8rem}}

@@ -18,6 +18,7 @@ use crate::direct_interactions as di;
 use crate::writes;
 
 mod agent;
+mod paste;
 pub(crate) mod drafts;
 pub(crate) mod ask;
 pub(crate) mod docs;

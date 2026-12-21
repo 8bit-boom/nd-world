@@ -115,6 +115,8 @@ struct Req {
     ask_mode: String,
     asks_left: i64,
     ask_first: bool,
+    /// (WB-28) the answer is entity text to paste: one `nd-text` block per field, clean prose, notes apart
+    paste_ready: bool,
     /// the model may offer `::: variant` sections in one answer
     inline_variants: bool,
     /// how many complete answers to write, one after another (D4); 1 means the ordinary single answer
@@ -520,6 +522,13 @@ async fn stream_answer(cfg: &Config, db: &Db, body: Map<String, Value>, p: &mut 
         p.text.push_str(&cleaned);
         p.dirty = true;
     }
+    // (WB-28) paste-ready blocks never keep working marks, whatever the model wrote
+    if start <= p.text.len() && p.text.is_char_boundary(start) && p.text[start..].contains("```nd-text") {
+        let cleaned = super::paste::clean_answer(&p.text[start..]);
+        p.text.truncate(start);
+        p.text.push_str(&cleaned);
+        p.dirty = true;
+    }
     Ok(error)
 }
 
@@ -590,6 +599,10 @@ async fn turn_body(cfg: &Config, db: &Db, wid: i64, pid: i64, req: &Req, p: &mut
     let requested = req.variants > 1;
     let asks_ok = asks_allowed(req);
     system.push_str(&super::ask::prompt_text(if asks_ok { &req.ask_mode } else { "never" }, if asks_ok { req.asks_left } else { 0 }, req.ask_first && asks_ok, req.inline_variants && !requested, requested, super::ask::wants_questions(&req.question) && asks_ok));
+    // (WB-28) entity text to paste: the format, the voice and what must never be in it
+    if req.paste_ready {
+        system.push_str(super::paste::PASTE_READY_TEXT);
+    }
     // extract passes stay low-temperature unless the user set a temperature themselves
     let mut low_sampling = req.sampling.clone();
     low_sampling.entry("temperature").or_insert(json!(0.2));
@@ -1162,7 +1175,7 @@ fn begin(cfg: &Config, db: &Connection, wid: i64, pid: i64, input: &Map<String, 
         let req = if let Some(b) = &base {
             Req { messages: history, question: text.clone(), asks_left, ask_first: false, ask_mode: ask_cfg.mode.clone(), inline_variants: ask_cfg.inline, ..b.clone() }
         } else { Req { messages: history, question: text.clone(), level: level.clone(), tier, native: flag("native") || crate::ai::backend(db).is_some_and(|b| crate::model_profile::active(&b.per_model, &b.model).is_some_and(|p| p.native_reasoning())), extra_passes: flag("extra_passes"), preserve: flag("preserve"), deep: flag("deep"), window, template, add_files: flag("add_files_to_sources") || flag("add_to_project"), script_followup, sampling, sampling_line,
-            ask_mode: ask_cfg.mode.clone(), asks_left, ask_first: flag("ask_first"), inline_variants: ask_cfg.inline, variants, variant_hints, variant_base, regen_of: 0, regen_slot: 0, regen_label: String::new() } };
+            ask_mode: ask_cfg.mode.clone(), asks_left, ask_first: flag("ask_first"), paste_ready: input.get("paste_ready").and_then(Value::as_bool).unwrap_or_else(|| super::paste::wants_entity_text(&text)), inline_variants: ask_cfg.inline, variants, variant_hints, variant_base, regen_of: 0, regen_slot: 0, regen_label: String::new() } };
         let _ = db.execute("UPDATE ai_chat_turns SET req_json=?1 WHERE id=?2", params![serde_json::to_string(&req).unwrap_or_default(), tid]);
         Ok((tid, cid, req))
     })();

@@ -37,3 +37,8 @@ test('the Drafts & Changes list is not a small scroll box: no cap beats the 65vh
   assert.ok(!/id="project-change-list"[^>]*max-height/.test(html), 'no inline max-height on the change list');
   assert.match(css, /@media \(max-width:600px\)\{\n\.wb-dr-btn,\.wb-dr-select\{min-height:44px/);
 });
+
+test('paste-ready blocks keep their line breaks, wrap long words and have 44px buttons on a phone', () => {
+  assert.match(css, /\.wb-paste-text\{[^}]*white-space:pre-wrap[^}]*overflow-wrap:anywhere/);
+  assert.match(css, /@media \(max-width:760px\)\{\.wb-paste-btn,\.wb-paste-opt\{min-height:44px/);
+});

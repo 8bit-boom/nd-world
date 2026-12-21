@@ -8,6 +8,7 @@
   const HISTORY = 14;          // how many earlier messages go with each question
   let pid = null, chatId = null, messages = [], busy = false;
   let askFirst = false;         // the composer's "Ask me first": one message only
+  let pasteReady = false;       // the composer's "Write as entity text": one message only (a request to write an entity switches it on by itself, server side)
 
   // Markdown, tables and charts: workbench-markdown.js / workbench-chart.js (pure, shared with the node tests)
   const md = (text, cites) => root.wbMarkdown.render(text, cites, { pid });
@@ -28,6 +29,90 @@
     const r = await fetch(url, { method, credentials: "same-origin", headers: { "Content-Type": "application/json" }, body: body === undefined ? undefined : JSON.stringify(body) });
     const d = await r.json().catch(() => ({}));
     return { ok: r.ok, status: r.status, data: d };
+  }
+
+  // ── paste-ready text: Copy and "Put into…" on each nd-text block (WB-28) ──
+  let pickerCache = null;
+  async function entityPicker() {
+    if (pickerCache) return pickerCache;
+    const r = await json("GET", "/api/entities/picker");
+    pickerCache = (r.data && r.data.entities) || [];
+    return pickerCache;
+  }
+  function copyText(text) {
+    if (navigator.clipboard && navigator.clipboard.writeText) return navigator.clipboard.writeText(text).then(() => true, () => false);
+    const ta = document.createElement("textarea"); ta.value = text; ta.style.cssText = "position:fixed;opacity:0"; document.body.appendChild(ta); ta.select();
+    let ok = false; try { ok = document.execCommand("copy"); } catch (_) { ok = false; } ta.remove();
+    return Promise.resolve(ok);
+  }
+  // the fields of the answer (or variant) this block belongs to, read from the page so a variant's tab gives that variant's text
+  function blocksAround(el) {
+    const scope = el.closest(".wb-vpanel") || el.closest(".wb-msg-body") || el.closest(".wb-msg") || el.parentNode;
+    return Array.from(scope.querySelectorAll(".wb-paste")).map((b) => ({ field: b.dataset.field, text: (b.querySelector(".wb-paste-text") || {}).textContent || "" }));
+  }
+  async function stagePaste(payload, title, ref) {
+    const r = await json("POST", API(pid, "/changes"), { operation_id: "paste-" + Date.now().toString(36) + Math.random().toString(36).slice(2, 8), kind: "entity", action: ref ? "update" : "create", ref: ref ? String(ref) : "", title, payload });
+    return r;
+  }
+  function putPanel(block) {
+    const old = block.querySelector(".wb-paste-put");
+    if (old) { old.remove(); return; }
+    const field = block.dataset.field;
+    const all = blocksAround(block);
+    const panel = document.createElement("div"); panel.className = "wb-paste-put";
+    const status = document.createElement("div"); status.className = "wb-paste-status"; status.setAttribute("role", "status");
+    const done = (r, what) => {
+      status.textContent = "";
+      if (!r.ok) { status.textContent = "Could not stage it: " + ((r.data && r.data.detail) || r.status); return; }
+      status.appendChild(document.createTextNode("Staged as a draft (GM only): " + what + ". "));
+      const a = document.createElement("button"); a.type = "button"; a.className = "wb-paste-btn"; a.textContent = "Review in Drafts & Changes";
+      a.onclick = () => { if (typeof showProjectWorkbenchPanel === "function") showProjectWorkbenchPanel("changes"); if (typeof loadProjectChanges === "function") loadProjectChanges(pid); };
+      status.appendChild(a);
+    };
+    const search = document.createElement("input"); search.type = "search"; search.className = "wb-input"; search.placeholder = "Find an entity to put it into…"; search.setAttribute("aria-label", "Find an entity");
+    const list = document.createElement("div"); list.className = "wb-paste-results";
+    const nameBox = document.createElement("div"); nameBox.className = "wb-paste-newname"; nameBox.style.display = "none";
+    const nameIn = document.createElement("input"); nameIn.type = "text"; nameIn.className = "wb-input"; nameIn.placeholder = "Name of the new entity"; nameIn.setAttribute("aria-label", "Name of the new entity");
+    const go = document.createElement("button"); go.type = "button"; go.className = "wb-paste-btn"; go.textContent = "Create draft";
+    nameBox.append(nameIn, go);
+    const createNew = async () => {
+      const payload = root.wbPaste.payloadFrom(all);
+      if (!payload.name) payload.name = nameIn.value.trim();
+      if (!payload.name) { nameBox.style.display = ""; nameIn.focus(); status.textContent = "A new entity needs a name."; return; }
+      done(await stagePaste(payload, payload.name), "new entity “" + payload.name + "”");
+    };
+    go.onclick = createNew;
+    const row = (label, fn, cls) => { const b = document.createElement("button"); b.type = "button"; b.className = "wb-paste-opt" + (cls ? " " + cls : ""); b.textContent = label; b.onclick = fn; return b; };
+    const fill = async () => {
+      const q = search.value.trim().toLowerCase();
+      let es = [];
+      try { es = await entityPicker(); } catch (_) { es = []; }
+      if (q !== search.value.trim().toLowerCase()) return; // a later keystroke has its own call; two calls must not both add rows
+      list.replaceChildren();
+      list.appendChild(row("＋ New entity from this text (" + all.filter((b) => b.field !== root.wbPaste.NOTES && b.text).map((b) => root.wbPaste.label(b.field)).join(", ") + ")", createNew, "wb-paste-new"));
+      es.filter((e) => !q || (e.name || "").toLowerCase().includes(q)).slice(0, 8).forEach((e) => {
+        list.appendChild(row((e.name || "(unnamed)") + " · " + (e.kind || ""), async () => {
+          const payload = root.wbPaste.payloadFrom(all, field);
+          delete payload.name;
+          if (field === "name") payload.name = (all.find((b) => b.field === "name") || {}).text;
+          done(await stagePaste(payload, root.wbPaste.label(field) + " for " + e.name, e.id), root.wbPaste.label(field).toLowerCase() + " of “" + e.name + "”");
+        }));
+      });
+    };
+    search.oninput = fill;
+    panel.append(search, list, nameBox, status);
+    block.appendChild(panel);
+    fill();
+  }
+  function pasteClick(e) {
+    const btn = e.target.closest && e.target.closest(".wb-paste-btn[data-paste]");
+    if (!btn) return;
+    const block = btn.closest(".wb-paste");
+    if (!block) return;
+    if (btn.dataset.paste === "copy") {
+      const text = (block.querySelector(".wb-paste-text") || {}).textContent || "";
+      copyText(text).then((ok) => { const old = btn.textContent; btn.textContent = ok ? "Copied" : "Press Ctrl+C"; setTimeout(() => { btn.textContent = old; }, 1500); });
+    } else if (btn.dataset.paste === "put") putPanel(block);
   }
 
   // ── the conversation on screen ──
@@ -554,9 +639,11 @@
       think: wbThink(), tier, native: typeof _wbNative !== "undefined" && !!_wbNative, extra_passes: typeof wbExtraPasses === "function" && wbExtraPasses(),
       preserve: wbPreserve(), deep: !!($("wb-deep") && $("wb-deep").checked), add_files_to_sources: !!($("wb-add-files") && $("wb-add-files").checked), window: await windowTokens(), system_template: systemPrompt(null),
       ask_first: askFirst || undefined,
+      paste_ready: pasteReady || undefined,
       variants: takeVariants(opts),
       variant_hints: opts.variant_hints || undefined,
     };
+    if (pasteReady) { pasteReady = false; const pb = $("wb-paste-ready"); if (pb) pb.setAttribute("aria-pressed", "false"); }
     if (askFirst) { askFirst = false; const b = $("wb-ask-first"); if (b) b.setAttribute("aria-pressed", "false"); }
     // submitted (again, with the same key, when the connection drops: the server starts it only once)
     let r = null;
@@ -614,6 +701,10 @@
     }
     if (root.ndDictation && $("wb-chat-mic")) root.ndDictation.attach(input, $("wb-chat-mic"), { onError: (m) => { const n = $("wb-chat-note"); if (n) n.textContent = m; } });
     $("wb-chat-send").onclick = send;
+    const pasteBtn = $("wb-paste-ready");
+    if (pasteBtn) pasteBtn.onclick = () => { pasteReady = !pasteReady; pasteBtn.setAttribute("aria-pressed", pasteReady ? "true" : "false"); };
+    const logBox = $("wb-chat-log");
+    if (logBox && !logBox.dataset.paste) { logBox.dataset.paste = "1"; logBox.addEventListener("click", pasteClick); }
     const askFirstBtn = $("wb-ask-first");
     if (askFirstBtn) askFirstBtn.onclick = () => { askFirst = !askFirst; askFirstBtn.setAttribute("aria-pressed", askFirst ? "true" : "false"); };
     input.addEventListener("keydown", (e) => {
