@@ -223,7 +223,7 @@ Each item: **Problem**, **Change**, **Files**, **Tests**, **Acceptance**, **Size
   check: the composer is enabled again and Send works); screenshots at 390 and 1280 px.
 **Acceptance:** "give me variants with questions" ends with tabs and one answerable card; one tap picks the take, the answers continue from it; labels never
 read `A · A`; nothing shows raw markup.
-**Depends on:** none. `Status: TODO`
+**Depends on:** none. `Status: DONE` (pass 1; see FORK_STATUS)
 
 ### WB-02 GM-only by default for Workbench-created rows (S)
 **Problem:** §1.1 Visibility; D2.
