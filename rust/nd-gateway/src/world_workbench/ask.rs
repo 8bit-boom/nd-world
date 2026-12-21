@@ -1652,3 +1652,36 @@ pub(crate) fn changed_answers(ask: &Ask, old: &Answers, new: &Answers) -> Vec<St
         Some(format!("- {} → {}", q.question, answer_line(n)))
     }).collect()
 }
+
+// ── WB-40: which questions get skipped ────────────────────────────────────────────────────────────────────────────────────
+
+/// Counts per question HEADER for one project: how often it was shown and how it ended (answered, left to "you decide", left empty, skipped with the whole
+/// card). Local, GM-only, no question text, nothing logged: only for tuning the prompts by hand.
+pub(crate) fn stats(db: &Connection, wid: i64, pid: i64) -> Value {
+    let mut by: std::collections::BTreeMap<String, [i64; 5]> = std::collections::BTreeMap::new();
+    if let Ok(mut st) = db.prepare("SELECT status, questions_json, answers_json FROM ai_asks WHERE world_id=?1 AND project_id=?2 AND origin='turn' AND status IN ('answered','skipped','assumed','waiting','superseded','cancelled') ORDER BY id DESC LIMIT 2000") {
+        let rows: Vec<(String, String, String)> = st.query_map(rusqlite::params![wid, pid], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?))).map(|it| it.flatten().collect()).unwrap_or_default();
+        for (status, qj, aj) in rows {
+            let Some(ask) = serde_json::from_str::<Value>(&qj).ok().and_then(|v| Ask::from_value(&v)) else { continue };
+            let answers: Option<Answers> = serde_json::from_str::<Answers>(&aj).ok();
+            for q in ask.questions.iter().filter(|q| q.id != "take" && ask.kind != "confirm") {
+                let h = key(&q.header);
+                if h.is_empty() { continue; }
+                let c = by.entry(h).or_default();
+                c[0] += 1; // shown
+                match (status.as_str(), &answers) {
+                    ("skipped", _) => c[4] += 1,
+                    ("answered", Some(a)) => match a.items.iter().find(|i| i.id == q.id) {
+                        Some(i) if i.decide => c[2] += 1,
+                        Some(i) if !i.choices.is_empty() || !i.other.is_empty() => c[1] += 1,
+                        _ => c[3] += 1,
+                    },
+                    _ => {}
+                }
+            }
+        }
+    }
+    let mut list: Vec<Value> = by.into_iter().map(|(h, c)| json!({"header": h, "shown": c[0], "answered": c[1], "decided": c[2], "left_empty": c[3], "skipped": c[4]})).collect();
+    list.sort_by(|a, b| b["shown"].as_i64().cmp(&a["shown"].as_i64()).then(a["header"].as_str().cmp(&b["header"].as_str())));
+    json!({"ok": true, "headers": list})
+}

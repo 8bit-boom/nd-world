@@ -1076,3 +1076,43 @@ async fn a_remembered_choice_can_be_deleted() {
     let (_, v) = r.call("GET", "/api/ai/projects/11/wb-settings", None).await;
     assert_eq!(v["settings"]["prefs"], json!([]));
 }
+
+// ── WB-40: which questions get skipped ────────────────────────────────────────────────────────────────────────────────────
+
+#[tokio::test]
+async fn ask_stats_count_skips() {
+    let r = rig("ask_stats", vec![], 0).await;
+    // card 1: answered / decided / left empty
+    r.queue(RECOMMENDING);
+    let (t1, _, _) = r.asked(json!({})).await;
+    r.queue("One.");
+    let (_, a) = r.answer(t1, json!({"answers": [{"id": "tone", "choices": ["Grim"]}, {"id": "size", "decide": true}]})).await;
+    r.finished(a["turn_id"].as_i64().unwrap()).await;
+    // card 2: skipped as a whole
+    r.queue(RECOMMENDING);
+    let (t2, _, _) = r.asked(json!({"text": "another place please", "chat_id": null})).await;
+    r.queue("Two.");
+    let (st, a) = r.call("POST", &format!("/api/ai/projects/11/turns/{t2}/skip"), Some(json!({}))).await;
+    assert_eq!(st, 200, "{a}");
+    r.finished(a["turn_id"].as_i64().unwrap()).await;
+    let (st, v) = r.call("GET", "/api/ai/projects/11/ask-stats", None).await;
+    assert_eq!(st, 200, "{v}");
+    let h = |name: &str| v["headers"].as_array().unwrap().iter().find(|x| x["header"] == name).cloned().unwrap_or(Value::Null);
+    let (tone, size, name) = (h("tone"), h("size"), h("name"));
+    assert_eq!((tone["shown"].as_i64(), tone["answered"].as_i64(), tone["skipped"].as_i64()), (Some(2), Some(1), Some(1)), "{v}");
+    assert_eq!((size["decided"].as_i64(), size["skipped"].as_i64()), (Some(1), Some(1)), "{v}");
+    assert_eq!((name["left_empty"].as_i64(), name["skipped"].as_i64()), (Some(1), Some(1)), "{v}");
+    assert!(!v.to_string().contains("How dark"), "no question text, only headers: {v}");
+    // GM only, signed in, this world's projects only
+    common::add_user(&r.t, 7, "player@example.test", "player");
+    let cookie = common::login(&r.t, "player@example.test", "pw-player@example.test").await;
+    let (st, _, _) = common::send(&r.t.app, "GET", "/api/ai/projects/11/ask-stats", &cookie, None, &[]).await;
+    assert_eq!(st.as_u16(), 403);
+    let (st, _, _) = common::send(&r.t.app, "GET", "/api/ai/projects/11/ask-stats", "", None, &[]).await;
+    assert_eq!(st.as_u16(), 401);
+    let (st, _) = r.call("GET", "/api/ai/projects/99/ask-stats", None).await;
+    assert_eq!(st, 404);
+    r.db().execute("INSERT INTO ai_projects (id, world_id, name, notes, created_at, updated_at) VALUES (21, 2, 'Elsewhere', '', '2026-12-02 10:00:00', '2026-12-02 10:00:00')", []).ok();
+    let (st, _) = r.call("GET", "/api/ai/projects/21/ask-stats", None).await;
+    assert_eq!(st, 404, "another world's project");
+}
