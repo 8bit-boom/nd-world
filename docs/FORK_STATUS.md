@@ -28,6 +28,11 @@ list is dominated by invalid/test-only probes and the explicit exceptions above,
 - Deviations: the Take question counts toward the 4-question cap (the plan prepended it after the cap); `checks_json.applied` stores what Apply wrote (used by undo); the relation resolver lives in `drafts.rs` (the DI `relate` is tied to a job); undoing a quest/fact create keeps its tombstone but checks the row is unchanged; apply by the agent records author id 0; the review DOM is `static/js/workbench-review.js` (not inside `workbench-panels.js`); questions are no longer all mandatory (one answer or a note suffices; the model decides the rest); "Put into…" stages a draft instead of writing to the entity; an unknown `nd-text` field goes to `custom_fields` (the draft normaliser warns when the template has no such field).
 - Not verified: nothing was run against a real Inkling/Qwen model; all browser tests use the fake Studio.
 
+## World Workbench: better, pass 2 (creating from the chat)
+- [x] WB-11 the creation brief (`create_ctx.rs`: kinds, template fields, names in use, folders, tags, one example, rules headings; ≤1,500 tokens, 2,500 on a wide window, ≤5 % of the window). WB-12 the `nd-draft` chat block stages GM-only, duplicate-checked drafts (never applied by the chat, also under auto-apply) and the composer's **✨ Create** toggle. WB-13 draft chips (Review / Create / Discard) and **Make drafts from this** (`POST …/drafts/from-text`, the import ladder, no agent). WB-14 the agent knows the draft shape and a small brief; `stage_many` (≤10 per step). WB-15 docs (`WORKBENCH_TOOLS.md`) and `wb_create.test.js`.
+- Defaults used for owner decisions: OD-1 GM-only always; OD-2 chat drafts staged automatically, never auto-applied; OD-6 `stage_many` ≤ 10; OD-11/13 as the plan.
+- Not verified: nothing against a real model; browser tests use the fake Studio.
+
 ## World Workbench (Rust-only MVP)
 - [x] GM project evidence sources, source pin/include controls and live/project-file/web source resolution.
 - [x] Source snapshots with normalized text, content hash and retrieval time; live-source refresh and missing-state detection.

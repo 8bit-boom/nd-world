@@ -214,3 +214,28 @@ Questions come first when answers are needed; with variants every variant holds 
 Each closed block is drawn with **Copy** and **Put into…**: an existing entity (a staged GM-only *update* draft of that one field, reviewed in Drafts & Changes) or a
 **new entity** from all the fields of that answer or variant (a staged create draft; it asks for a name when there is no `name` block). Notes never go into an entity.
 
+
+## Making entities from the chat: ✨ Create, the `nd-draft` block, draft chips, "Make drafts from this" (WB-11 .. WB-15)
+
+- **The creation brief (`world_workbench/create_ctx.rs`).** On a *creation turn* the system prompt gets `tools::DRAFT_TEXT` (how to write an `nd-draft` block)
+  and a deterministic brief about this world: the kinds with their subtypes, the template fields of the kind being made, the names that kind already uses
+  (those that share words with the request first), folders and tags in use (most used first), one example body of that kind (never a `[gmonly]` part, never the
+  Campaign Summary) and the headings of the rules. It is cut to 1,500 tokens (2,500 when the model window is at least 32k), never above 5 % of the window
+  (`create_ctx::budget_for`), and is the same for a world of 10 or 10,000 entities. A creation turn is: the composer's **✨ Create** (one message, optional kind),
+  a project whose question mode is `creation`, or a request with a creation verb and a thing (`create_ctx::is_creation_request`, English and Russian).
+- **The `nd-draft` block.** The model writes one JSON object, or a list of at most 8, inside a fenced ```` ```nd-draft ```` block (lenient JSON: trailing commas, a
+  cut-off tail, an `items` / `entities` / `drafts` wrapper). When the answer is finished the server stages every entity as a **draft** of this project through the
+  same normaliser as every other draft (`drafts::stage_block` → `stage_change`; operation id `chat-{turn}-{block}-{k}-{tag}`) and replaces the block with
+  `[[draft:CID|Name|kind|flag]]` (`dup` = the world or another draft already has this name, `upd` = it changes an existing entity) or
+  `[draft not staged: why]`. `{"update": 12, …}` stages an update of entity 12. At most 8 entities and 3 blocks per answer. **The chat never applies a draft,
+  also under `auto_apply`**; new rows are GM-only (WB-02). With variants nothing is staged until a take is chosen. Asking the same question again discards the
+  still-untouched drafts the old answer staged.
+- **Chips.** `[[draft:…]]` is drawn as a chip with **Review** (opens Drafts & Changes), **Create** / **Apply change** (writes it, hidden from players) and **Discard**;
+  the result stays on the chip.
+- **Make drafts from this** (`POST /api/ai/projects/{pid}/drafts/from-text` `{text ≤ 20,000, kinds?, default_kind?}`; GM-only). One request through the document
+  importer's three-try ladder (schema JSON → plain JSON → `=== Name` lines) with the brief and the text as data; at most 12 entities, each staged like a chat draft
+  (`operation id text-{hash}-{k}`, so a repeated click does not duplicate). Answers `{ok, staged: [{id, name, kind, flag}], skipped, cut}`. The agent path stays as
+  **Give to the agent…**.
+- **The agent.** Its system text carries the draft shape and a brief of 800 tokens, and the action `stage_many {drafts: [≤ 10]}` stages a batch in one step with
+  one observation line each (warnings included; a sure duplicate is refused with the id of what exists).
+- Not verified against a real model: whether Inkling 2 Mini / Qwen3.8 27B keep to the `nd-draft` JSON; the ladder and the lenient reader are the fallback.
