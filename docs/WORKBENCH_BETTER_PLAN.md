@@ -501,7 +501,7 @@ ones optional; give a one-line why". Optional questions need no answer (validate
 **Files:** `ASK`, `TURN`, `static/js/workbench-ask.js`.
 **Tests:** `T/workbench_ask.rs` `the_second_round_is_marked_and_the_third_is_refused`; Node label.
 **Acceptance:** the GM always sees which round it is and never gets a third.
-**Depends on:** WB-01. `Status: TODO`
+**Depends on:** WB-01. `Status: DONE`
 
 ### WB-34 Change my answer (M)
 **Change:** an answered card gets "Change answers": `POST …/turns/{tid}/answer/change {answers}` starts a continuation "Revise your last answer: these answers changed: ... keep everything else" (like WB-22 Revise), superseding the earlier continuation message; only when something really changed (else 200, no turn).
