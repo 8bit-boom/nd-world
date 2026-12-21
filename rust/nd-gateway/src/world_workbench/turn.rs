@@ -758,7 +758,8 @@ async fn turn_body(cfg: &Config, db: &Db, wid: i64, pid: i64, req: &Req, p: &mut
         let off = req.ask_mode == "never" || req.asks_left <= 0;
         let earlier: Vec<super::ask::Ask> = earlier_asks(&db.c(), p.cid).into_iter().map(|e| e.0).collect();
         let (kept, _) = super::ask::dedupe(super::ask::merge(found, super::ask::MAX_QUESTIONS - 1), &earlier);
-        let (kept, _) = super::ask::drop_decided(kept, &prefs);
+        let (mut kept, _) = super::ask::drop_decided(kept, &prefs);
+        let _ = super::ask::quality(&mut kept, &req.question);
         if !off && !kept.questions.is_empty() {
             let ask = super::ask::with_take(kept, &takes);
             let preface = p.text.clone();
@@ -786,7 +787,8 @@ async fn turn_body(cfg: &Config, db: &Db, wid: i64, pid: i64, req: &Req, p: &mut
     // (WB-22) assume mode: the answer is complete; the choices the model made come as one card that stays under it (the turn ends done, no round is used)
     if error.is_empty() && req.ask_mode == "assume" && req.variants <= 1 && sections.is_empty() {
         if let Some((preface, ask)) = super::ask::split_answer(&p.text) {
-            let (ask, _) = super::ask::drop_decided(ask, &prefs);
+            let (mut ask, _) = super::ask::drop_decided(ask, &prefs);
+            let _ = super::ask::quality(&mut ask, &req.question);
             if !ask.questions.is_empty() && ask.questions.iter().any(|q| q.options.iter().any(|o| o.recommended)) {
                 let ask_id = {
                     let c = db.c();
@@ -811,7 +813,8 @@ async fn turn_body(cfg: &Config, db: &Db, wid: i64, pid: i64, req: &Req, p: &mut
         if let Some((preface, ask)) = super::ask::split_answer(&p.text) {
             let earlier = earlier_asks(&db.c(), p.cid);
             let (kept_ask, _) = super::ask::dedupe(ask.clone(), &earlier.iter().map(|e| e.0.clone()).collect::<Vec<_>>());
-            let (kept_ask, _) = super::ask::drop_decided(kept_ask, &prefs);
+            let (mut kept_ask, _) = super::ask::drop_decided(kept_ask, &prefs);
+            let _ = super::ask::quality(&mut kept_ask, &req.question);
             let off = req.ask_mode == "never" || req.asks_left <= 0;
             if !off && !kept_ask.questions.is_empty() {
                 // park the turn: the questions are saved, the turn ends `waiting`, and the GM's answer starts the continuation
@@ -1156,7 +1159,8 @@ async fn variants_sequential(cfg: &Config, db: &Db, wid: i64, pid: i64, req: &Re
     // one card for all the takes: the take question first, then the lifted questions without repeats
     if !found.is_empty() {
         let earlier: Vec<super::ask::Ask> = earlier_asks(&db.c(), p.cid).into_iter().map(|e| e.0).collect();
-        let (kept, _) = super::ask::dedupe(super::ask::merge(found, super::ask::MAX_QUESTIONS - 1), &earlier);
+        let (mut kept, _) = super::ask::dedupe(super::ask::merge(found, super::ask::MAX_QUESTIONS - 1), &earlier);
+        let _ = super::ask::quality(&mut kept, &req.question);
         if !kept.questions.is_empty() {
             let takes: Vec<(i64, String)> = p.variants.iter().filter(|v| v["state"] == json!("done")).map(|v| (v["n"].as_i64().unwrap_or(0), v["label"].as_str().unwrap_or("").to_string())).collect();
             let ask = super::ask::with_take(kept, &takes);

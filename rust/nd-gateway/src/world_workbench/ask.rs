@@ -1304,3 +1304,114 @@ pub(crate) fn assumed_changes(ask: &Ask, answers: &Answers) -> Vec<String> {
         Some(format!("- {} → {}", q.question, answer_words_plain(item)))
     }).collect()
 }
+
+// ── WB-36: a quality check for small models ───────────────────────────────────────────────────────────────────────────
+
+/// What `quality` changed (counts only: for the logs, never text)
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub(crate) struct Quality {
+    pub yes_no: usize,
+    pub wrong_script: usize,
+}
+
+fn script_counts(text: &str) -> (usize, usize) {
+    let (mut latin, mut cyr) = (0, 0);
+    for c in text.chars() {
+        if c.is_alphabetic() {
+            if ('\u{0400}'..='\u{04FF}').contains(&c) { cyr += 1 } else if c.is_ascii_alphabetic() { latin += 1 }
+        }
+    }
+    (latin, cyr)
+}
+
+/// "cyr" or "lat" for the language the GM wrote in; None when it is too short or mixed to tell
+pub(crate) fn request_script(text: &str) -> Option<&'static str> {
+    let (l, c) = script_counts(text);
+    if l + c < 6 { None } else if c > l * 2 { Some("cyr") } else if l > c * 2 { Some("lat") } else { None }
+}
+
+fn looks_yes_no(q: &str) -> bool {
+    let t = q.trim().trim_end_matches(['?', '？']).trim().to_lowercase();
+    let first = t.split_whitespace().next().unwrap_or("");
+    ["is", "are", "do", "does", "did", "should", "would", "could", "can", "will", "shall", "has", "have", "want", "need", "хочешь", "хотите", "нужен", "нужна", "нужно", "стоит", "должен", "должна", "можно"].contains(&first)
+        || t.split_whitespace().any(|w| w == "ли")
+}
+
+/// Rules for a card that a small model got slightly wrong: a yes/no question without options gets Yes (recommended) and No, a question in the other script than the
+/// GM's request is dropped (never all of them), and options stay within their limits. Returns the counts.
+pub(crate) fn quality(ask: &mut Ask, request: &str) -> Quality {
+    let mut out = Quality::default();
+    let want = request_script(request);
+    if let Some(w) = want {
+        let wrong = |q: &Question| { let (l, c) = script_counts(&q.question); if w == "cyr" { l > c * 2 && l >= 6 } else { c > l * 2 && c >= 6 } };
+        let keep: Vec<bool> = ask.questions.iter().map(|q| !wrong(q)).collect();
+        if keep.iter().any(|k| *k) && keep.iter().any(|k| !*k) {
+            out.wrong_script = keep.iter().filter(|k| !**k).count();
+            let mut it = keep.into_iter();
+            ask.questions.retain(|_| it.next().unwrap_or(true));
+        }
+    }
+    let ru = want == Some("cyr");
+    for q in ask.questions.iter_mut() {
+        if q.options.is_empty() && !q.multi && q.id != "take" && looks_yes_no(&q.question) {
+            q.options = vec![Opt { label: if ru { "Да" } else { "Yes" }.into(), description: String::new(), recommended: true }, Opt { label: if ru { "Нет" } else { "No" }.into(), description: String::new(), recommended: false }];
+            out.yes_no += 1;
+        }
+        for o in q.options.iter_mut() { o.label = trunc(&o.label, LABEL_MAX); }
+        q.options.truncate(MAX_OPTIONS);
+    }
+    out
+}
+
+#[cfg(test)]
+mod quality_tests {
+    use super::*;
+
+    fn q(id: &str, text: &str, opts: &[&str]) -> Question {
+        Question { id: id.into(), header: id.into(), question: text.into(), multi: false, options: opts.iter().map(|l| Opt { label: l.to_string(), ..Default::default() }).collect() }
+    }
+
+    #[test]
+    fn a_bare_yes_no_question_gets_buttons() {
+        let mut a = Ask { questions: vec![q("a", "Should the smith have a secret?", &[]), q("b", "Which tone?", &[])], reason: String::new() };
+        let r = quality(&mut a, "make a smith for my game");
+        assert_eq!(r.yes_no, 1);
+        assert_eq!(a.questions[0].options.iter().map(|o| o.label.as_str()).collect::<Vec<_>>(), vec!["Yes", "No"]);
+        assert!(a.questions[0].options[0].recommended && !a.questions[0].options[1].recommended);
+        assert!(a.questions[1].options.is_empty(), "an open question stays open");
+    }
+
+    #[test]
+    fn russian_yes_no_gets_russian_buttons() {
+        let mut a = Ask { questions: vec![q("a", "Нужна ли кузнецу тайна?", &[])], reason: String::new() };
+        quality(&mut a, "придумай кузнеца для моей игры");
+        assert_eq!(a.questions[0].options[0].label, "Да");
+    }
+
+    #[test]
+    fn a_question_in_the_wrong_script_is_dropped_but_never_all() {
+        let mut a = Ask { questions: vec![q("a", "Which tone should the smith have?", &["Grim", "Warm"]), q("b", "Какой характер у кузнеца?", &["Мрачный", "Добрый"])], reason: String::new() };
+        let r = quality(&mut a, "придумай кузнеца для моей игры");
+        assert_eq!((r.wrong_script, a.questions.len(), a.questions[0].id.as_str()), (1, 1, "b"));
+        let mut only = Ask { questions: vec![q("a", "Which tone should the smith have?", &["Grim", "Warm"])], reason: String::new() };
+        assert_eq!(quality(&mut only, "придумай кузнеца для моей игры").wrong_script, 0, "one question is kept even in the other script");
+        assert_eq!(only.questions.len(), 1);
+    }
+
+    #[test]
+    fn options_are_trimmed_and_capped() {
+        let mut a = Ask { questions: vec![q("a", "Which one?", &["a1", "a2", "a3", "a4", "a5", "a6"])], reason: String::new() };
+        a.questions[0].options[0].label = "x".repeat(90);
+        quality(&mut a, "x");
+        assert_eq!(a.questions[0].options.len(), 4);
+        assert!(a.questions[0].options[0].label.chars().count() <= 60);
+    }
+
+    #[test]
+    fn a_short_or_mixed_request_decides_nothing() {
+        assert_eq!(request_script("hi"), None);
+        assert_eq!(request_script("make a smith for my game"), Some("lat"));
+        assert_eq!(request_script("сделай кузнеца"), Some("cyr"));
+        assert_eq!(request_script("сделай smith"), None);
+    }
+}

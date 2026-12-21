@@ -829,3 +829,15 @@ async fn a_creation_turn_assumes_unless_asked_first() {
     r.finished(v["turn_id"].as_i64().unwrap()).await;
     assert!(!last_system(&r).contains("Do not stop to ask the GM questions: answer now"), "Ask me first keeps the questions");
 }
+
+// ── WB-36: quality check ──────────────────────────────────────────────────────────────────────────────────────────────
+
+#[tokio::test]
+async fn a_bare_yes_no_question_reaches_the_card_with_buttons() {
+    let r = rig("ask_yesno", vec![], 0).await;
+    r.queue("One thing.\n```nd-ask\n{\"questions\": [{\"id\": \"sec\", \"header\": \"Secret\", \"question\": \"Should the smith have a secret?\"}]}\n```");
+    let (_, _, v) = r.asked(json!({})).await;
+    let opts = v["ask"]["questions"][0]["options"].as_array().unwrap().clone();
+    assert_eq!(opts.iter().map(|o| o["label"].as_str().unwrap()).collect::<Vec<_>>(), vec!["Yes", "No"], "{v}");
+    assert_eq!(opts[0]["recommended"], true);
+}
