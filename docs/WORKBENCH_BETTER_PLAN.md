@@ -337,7 +337,7 @@ paste-ready blocks; the same helper exists in JS (`wbPaste.clean`). (3) Works wi
 **Files:** `world_workbench/paste.rs` (new), `TURN`, `ASK`, `static/js/workbench-paste.js` (new), `static/js/workbench-chat.js`, `static/css/workbench.css`, docs.
 **Tests:** Rust unit built from the exact failing Arena/Lattis text, Rust turn test, Node `T/workbench_paste.js`, browser at 390 px and desktop.
 **Acceptance:** an entity request yields blocks that paste cleanly; no marker leaks.
-**Depends on:** WB-01, WB-04. `Status: TODO`
+**Depends on:** WB-01, WB-04. `Status: DONE`
 
 ### WB-29 The chat never wedges after a question card (M)
 **Problem:** after the question card the owner could not answer and the chat stopped working.
