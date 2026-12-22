@@ -147,6 +147,8 @@
     const wrap = document.createElement("div");
     wrap.className = "wb-msg wb-msg-" + m.role;
     wrap.dataset.msg = String(i);
+    // (WB-27) an answer that a revised one replaced (the GM changed their answers): kept in the chat, greyed, with a note
+    if (m.replaced) { wrap.classList.add("wb-msg-replaced"); const n = document.createElement("div"); n.className = "wb-msg-replaced-note"; n.textContent = "Replaced by the revised answer below."; wrap.appendChild(n); }
     const body = document.createElement("div");
     body.className = "wb-msg-body";
     if (m.role === "assistant") {

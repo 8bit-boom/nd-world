@@ -1681,12 +1681,34 @@ pub(super) fn change_answer(cfg: &Config, db: &Connection, wid: i64, pid: i64, t
     let mut next = Map::new();
     next.insert("chat_id".into(), json!(row.chat_id));
     let text = format!("Revise your last answer: these answers changed:\n{}\nKeep everything else as it was, and write the whole revised answer.", changes.join("\n"));
+    let earlier = continuations_of(db, pid, tid);
     let resp = begin(cfg, db, wid, pid, &next, Begin { text: Some(text), user_extra: Some(extra), req: Some(base), parent_id: tid, kind: "answer", no_chat: false });
     if resp.status() != StatusCode::OK {
         let _ = db.execute("UPDATE ai_asks SET answers_json=?1 WHERE id=?2", params![old_value.to_string(), ask_id]);
         mark_message(db, row.chat_id, tid, &row_state(db, wid, pid, row.chat_id, tid), "answered", Some(&old_value));
+    } else {
+        // the answers written for the old choices are replaced by the revised one: they stay in the chat, greyed, with a note
+        mark_replaced(db, row.chat_id, &earlier);
     }
     resp
+}
+
+/// The turns that continued `tid` so far (the answers written after its questions were answered or its assumptions changed)
+fn continuations_of(db: &Connection, pid: i64, tid: i64) -> Vec<i64> {
+    db.prepare("SELECT id FROM ai_chat_turns WHERE project_id=?1 AND parent_id=?2 AND kind='answer' ORDER BY id")
+        .and_then(|mut st| st.query_map(params![pid, tid], |r| r.get::<_, i64>(0)).map(|it| it.flatten().collect()))
+        .unwrap_or_default()
+}
+
+/// Mark the saved messages of these turns `replaced: true` (the page greys them and says a revised answer follows)
+fn mark_replaced(db: &Connection, cid: i64, turns: &[i64]) {
+    if turns.is_empty() { return; }
+    let Some(mut msgs) = db.query_row("SELECT messages_json FROM ai_project_chats WHERE id=?1", params![cid], |r| r.get::<_, String>(0)).optional().ok().flatten().and_then(|raw| serde_json::from_str::<Value>(&raw).ok()).and_then(|v| v.as_array().cloned()) else { return };
+    let mut any = false;
+    for m in msgs.iter_mut() {
+        if m.get("turn").and_then(Value::as_i64).is_some_and(|t| turns.contains(&t)) { m["replaced"] = json!(true); any = true; }
+    }
+    if any { store_chat(db, cid, &msgs); }
 }
 
 /// The state of the saved message of a turn ("answered", "done", …), so `mark_message` can rewrite its card without changing it
@@ -1723,7 +1745,9 @@ fn revise(cfg: &Config, db: &Connection, wid: i64, pid: i64, tid: i64, user_id: 
     next.insert("chat_id".into(), json!(row.chat_id));
     if !cont_key.is_empty() { next.insert("client_key".into(), json!(cont_key)); }
     let text = format!("Revise your last answer with these changes:\n{}\nKeep everything else as it was, and write the whole revised answer.", changes.join("\n"));
+    let earlier = continuations_of(db, pid, tid);
     let resp = begin(cfg, db, wid, pid, &next, Begin { text: Some(text), user_extra: Some(extra), req: Some(base), parent_id: tid, kind: "answer", no_chat: false });
+    if resp.status() == StatusCode::OK { mark_replaced(db, row.chat_id, &earlier); }
     if resp.status() != StatusCode::OK {
         let _ = db.execute("UPDATE ai_asks SET status='assumed', answers_json='', answered_at=0 WHERE id=?1", params![ask_id]);
         mark_message(db, row.chat_id, tid, "done", "assumed", None);

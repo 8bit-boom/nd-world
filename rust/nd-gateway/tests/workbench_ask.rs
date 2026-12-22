@@ -963,6 +963,18 @@ async fn changing_an_answer_revises_the_last_answer() {
     assert_eq!(msgs[1]["ask"]["status"], "answered");
     assert_eq!(msgs[1]["ask"]["answers"]["items"][0]["choices"][0], "Tier 1", "the card shows the new answer");
     assert_eq!(msgs.last().unwrap()["content"], "A tier 1 sniper, revised.");
+    // the answer written for the old choices is kept but marked as replaced; the revised one is not
+    let old_cont = msgs.iter().find(|m| m["content"] == "A tier 2 sniper.").expect("the first continuation is still in the chat");
+    assert_eq!(old_cont["replaced"], true, "{old_cont}");
+    assert!(msgs.last().unwrap().get("replaced").is_none(), "the newest answer is live");
+    // changing again replaces the second one too
+    r.queue("A tier 2 sniper, again.");
+    let (st, v) = r.call("POST", &format!("/api/ai/projects/11/turns/{tid}/answer/change"), Some(json!({"answers": [{"id": "tier", "choices": ["Tier 2"]}, {"id": "role", "choices": ["Sniper"], "other": "and it poisons"}]}))).await;
+    assert_eq!(st, 200, "{v}");
+    r.finished(v["turn_id"].as_i64().unwrap()).await;
+    let msgs = r.chat(cid).await;
+    assert_eq!(msgs.iter().filter(|m| m["replaced"] == json!(true)).count(), 2, "both earlier answers are marked: {msgs:?}");
+    assert!(msgs.last().unwrap().get("replaced").is_none());
 }
 
 #[tokio::test]

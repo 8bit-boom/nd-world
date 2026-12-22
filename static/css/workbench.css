@@ -389,3 +389,6 @@ div.wb-dr-warn{font-size:.76rem;color:var(--text-dim);border:0;margin:.15rem 0}
 .wb-lore-quote{margin:.15rem 0;padding:0 .5rem;border-left:2px solid var(--border,#8886);font-style:italic}
 .wb-lore-src{font-size:.72rem;color:var(--text-dim)}
 .wb-lore .wb-dr-actions button{min-height:2.75rem}
+/* (WB-27) an answer replaced by a revised one */
+.wb-msg-replaced{opacity:.6}
+.wb-msg-replaced-note{font-size:.74rem;font-style:italic;color:var(--text-dim);margin-bottom:.2rem}

@@ -131,6 +131,12 @@ for (const look of W.LOOKS) {
     await edit.locator('button.wb-ask-send').click();
     await page.locator('.wb-msg', { hasText: 'Revised: a cosy tavern.' }).last().waitFor({ timeout: 20000 });
     assert.ok(studio.requests.some((r) => JSON.stringify(r).includes('these answers changed') && JSON.stringify(r).includes('Cosy')));
+    // the answer written for the old choice stays, greyed, and says it was replaced
+    const old = page.locator('.wb-msg-replaced', { hasText: 'A grim tavern.' });
+    assert.equal(await old.count(), 1);
+    assert.match(await old.locator('.wb-msg-replaced-note').innerText(), /Replaced by the revised answer below/);
+    assert.equal(await page.locator('.wb-msg-replaced', { hasText: 'Revised: a cosy tavern.' }).count(), 0, 'the new answer is not greyed');
+    await W.shotOf(page, '.wb-msg-replaced', 'wb27-replaced-' + look.name);
   });
 }
 
