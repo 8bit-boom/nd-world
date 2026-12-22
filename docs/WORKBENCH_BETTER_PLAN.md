@@ -588,7 +588,7 @@ button (one ladder call over 8 evidence passages, contradictions `[{claim, passa
 **Files:** `world_workbench/drafts.rs`, `WB` (`POST …/changes/{cid}/check`), `static/js/workbench-panels.js`.
 **Tests:** unit `unknown_names_are_listed` (en/ru); `T/world_workbench.rs` `checking_a_draft_quotes_real_passages`; GM-only refusals.
 **Acceptance:** before Apply the GM sees new names and conflicts.
-**Depends on:** WB-04, WB-09. `Status: TODO`
+**Depends on:** WB-04, WB-09. `Status: DONE`
 
 ### WB-27 Phone pass, screenshots, real-model checklist, docs (S-M)
 **Change:** 390×844 and 360×740 checks of every new view (cards, bulk bar, chips, ✨ Create, take cards and Mix grid, take-question card, Accept recommended,
