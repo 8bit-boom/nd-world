@@ -571,7 +571,7 @@ batch; "Make several…" in the ✨ Create menu.
 **Tests:** `T/workbench_batch.rs` `a_batch_stages_one_draft_per_item_with_distinct_names`, `cancel_stops_between_items`,
 `a_restart_marks_a_running_batch_interrupted`, `continue_skips_done_items`, GM-only refusals.
 **Acceptance:** six drafts from one request, cancellable, surviving page close.
-**Depends on:** WB-04, WB-06, WB-09, WB-11. `Status: TODO`
+**Depends on:** WB-04, WB-06, WB-09, WB-11. `Status: DONE`
 
 ### WB-25 Compare, diff and edit variants; hint presets (M)
 **Change:** `wbVariants.diffWords` (Cyrillic-safe); **Compare** (two columns ≥900 px; scroll-snap panels on a phone); `choose` accepts edited `content`
