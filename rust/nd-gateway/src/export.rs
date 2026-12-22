@@ -449,6 +449,28 @@ mod backup_tests {
     use super::*;
 
     #[test]
+    fn full_backup_includes_theme_assets() {
+        let dir = tempfile::tempdir().unwrap();
+        let snap = dir.path().join("world.db");
+        let uploads = dir.path().join("uploads");
+        std::fs::write(&snap, b"database").unwrap();
+        std::fs::create_dir_all(uploads.join("themes/1")).unwrap();
+        std::fs::write(uploads.join("themes/1/0123456789abcdef0123456789abcdef.svg"), b"<svg/>").unwrap();
+        let (tx, mut rx) = tokio::sync::mpsc::channel::<Result<bytes::Bytes, std::io::Error>>(64);
+        let mut writer = ChanWriter::new(tx);
+        write_backup_zip(&mut writer, &snap, r#"{"app":"nd-world"}"#, &uploads, &dir.path().join("maps"), &dir.path().join("cartographer")).unwrap();
+        writer.flush().unwrap();
+        drop(writer);
+        let mut archive = Vec::new();
+        while let Ok(piece) = rx.try_recv() {
+            archive.extend_from_slice(&piece.unwrap());
+        }
+        let mut zip = zip9::ZipArchive::new(std::io::Cursor::new(archive)).unwrap();
+        let names: Vec<String> = (0..zip.len()).filter_map(|i| zip.by_index(i).ok().and_then(|f| f.name().ok().map(|n| n.to_string()))).collect();
+        assert!(names.iter().any(|n| n == "uploads/themes/1/0123456789abcdef0123456789abcdef.svg"), "{names:?}");
+    }
+
+    #[test]
     fn full_backup_includes_cartographer_project_files() {
         let dir = tempfile::tempdir().unwrap();
         let snap = dir.path().join("world.db");

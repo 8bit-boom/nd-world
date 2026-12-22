@@ -488,22 +488,24 @@ pub(super) fn theme_import(c: &mut Ctx, ids: &[i64]) -> Option<Response<Body>> {
     if parsed.is_empty() {
         return theme_answer(c, ids[0], StatusCode::BAD_REQUEST, "Nothing in that file is a theme setting this server can use, so nothing was applied.", &notes);
     }
-    // assets are stored by the next step of the feature; until then a theme with assets keeps none of them
     let mut parsed = parsed;
-    if !parsed.assets.is_empty() || parsed.hero.emblem.as_ref().is_some_and(|e| e.layers.iter().any(|l| matches!(l.src, theme::schema::LayerSrc::Asset(_)))) {
-        notes.push(theme::schema::Note { path: "assets".into(), level: theme::schema::Level::Dropped, text: "this server cannot store pictures and drawings in a theme yet, they were ignored".into() });
-        parsed.assets.clear();
-        if let Some(e) = &mut parsed.hero.emblem {
-            e.layers.retain(|l| matches!(l.src, theme::schema::LayerSrc::Builtin(_)));
-            if e.layers.is_empty() {
-                parsed.hero.emblem = None;
-            }
+    let _ = crate::startup::ensure_theme_tables(&c.db);
+    let now = SystemTime::now().duration_since(UNIX_EPOCH).ok()?.as_secs() as i64;
+    let root = uploads_root(c)?;
+    let written = match theme::assets::store(&c.db, &root, ids[0], &mut parsed, &mut notes, now) {
+        Ok(w) => w,
+        Err((why, partial)) => {
+            theme::assets::undo(&c.db, &partial);
+            return theme_answer(c, ids[0], StatusCode::BAD_REQUEST, &why, &notes);
         }
-    }
+    };
+    c.created.extend(written.files.iter().cloned());
     let accent = parsed.flat.get("accent").and_then(|v| v.as_str()).map(str::to_string);
     let stored = Value::Object(parsed.to_stored());
     let stored_text = nd_render::py_dumps(&stored);
     if stored_text.len() > theme::limits::THEME_ROW_MAX_BYTES {
+        theme::assets::undo(&c.db, &written);
+        c.created.retain(|f| !written.files.contains(f));
         return theme_answer(c, ids[0], StatusCode::BAD_REQUEST, &format!("That theme is larger than {} KiB once cleaned.", theme::limits::THEME_ROW_MAX_BYTES / 1024), &notes);
     }
     let mut set: Vec<(&str, Sql)> = vec![];
@@ -512,7 +514,8 @@ pub(super) fn theme_import(c: &mut Ctx, ids: &[i64]) -> Option<Response<Body>> {
     }
     set.push(("theme_json", s(&stored_text)));
     orm::update(&c.db, "worlds", ids[0], &set)?;
-    let now = SystemTime::now().duration_since(UNIX_EPOCH).ok()?.as_secs() as i64;
+    let unused = theme::assets::sweep(&c.db, &root, ids[0]);
+    c.removals.extend(unused);
     let summary = if notes.is_empty() { "Applied.".to_string() } else { format!("Applied; {} thing(s) were changed or left out.", notes.len()) };
     theme::report::save(&c.db, ids[0], c.p.user_id, true, &summary, &notes, now);
     theme_answer(c, ids[0], StatusCode::OK, &summary, &notes)
@@ -607,6 +610,11 @@ pub(super) fn world_delete(c: &mut Ctx, ids: &[i64]) -> Option<Response<Body>> {
     let mut st = c.db.prepare_cached("SELECT id FROM game_sessions WHERE world_id = ?1").ok()?;
     let session_ids: Vec<i64> = st.query_map([wid], |r| r.get(0)).ok()?.filter_map(|r| r.ok()).collect();
     drop(st);
+    // TH-03: the theme's pictures and drawings
+    let _ = c.db.execute("DELETE FROM world_theme_assets WHERE world_id = ?1", [wid]);
+    let _ = c.db.execute("DELETE FROM world_theme_history WHERE world_id = ?1", [wid]);
+    let _ = c.db.execute("DELETE FROM world_theme_report WHERE world_id = ?1", [wid]);
+    c.removals.push(theme::assets::theme_dir(&uploads, wid));
     for sid in session_ids {
         c.removals.push(uploads.join("live").join(sid.to_string()));
         c.removals.push(uploads.join("session_media").join(sid.to_string()));

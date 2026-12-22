@@ -305,7 +305,7 @@ pub(crate) fn ensure_cartographer_discoveries(db: &rusqlite::Connection) -> Resu
 }
 
 /// The tables of the world-theme feature (docs/WORLD_THEMES_PLAN.md). Safe to call at any time.
-pub(crate) fn ensure_theme_tables(db: &rusqlite::Connection) -> Result<bool, String> {
+pub fn ensure_theme_tables(db: &rusqlite::Connection) -> Result<bool, String> {
     let before: i64 = db
         .query_row("SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = 'world_theme_report'", [], |r| r.get(0))
         .map_err(|e| e.to_string())?;
@@ -317,7 +317,33 @@ pub(crate) fn ensure_theme_tables(db: &rusqlite::Connection) -> Result<bool, Str
             applied INTEGER NOT NULL DEFAULT 0,
             summary TEXT NOT NULL DEFAULT '',
             notes_json TEXT NOT NULL DEFAULT '[]'
-        );",
+        );
+        CREATE TABLE IF NOT EXISTS world_theme_assets (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            world_id INTEGER NOT NULL,
+            sha256 TEXT NOT NULL,
+            name TEXT NOT NULL DEFAULT '',
+            kind TEXT NOT NULL,
+            ext TEXT NOT NULL,
+            bytes INTEGER NOT NULL DEFAULT 0,
+            width INTEGER,
+            height INTEGER,
+            font_family TEXT,
+            has_cyrillic INTEGER,
+            created_at INTEGER NOT NULL,
+            UNIQUE (world_id, sha256)
+        );
+        CREATE INDEX IF NOT EXISTS ix_world_theme_assets_world ON world_theme_assets(world_id);
+        CREATE TABLE IF NOT EXISTS world_theme_history (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            world_id INTEGER NOT NULL,
+            created_at INTEGER NOT NULL,
+            user_id INTEGER,
+            label TEXT NOT NULL DEFAULT '',
+            theme_json TEXT,
+            accent TEXT
+        );
+        CREATE INDEX IF NOT EXISTS ix_world_theme_history_world ON world_theme_history(world_id, id);",
     )
     .map_err(|e| e.to_string())?;
     Ok(before == 0)

@@ -216,6 +216,34 @@ impl Theme {
         out
     }
 
+    /// Drops the layers whose asset is not declared, the emblem when no layer is left, and the assets no layer uses.
+    pub fn prune(&mut self, notes: &mut Vec<Note>) {
+        if let Some(e) = &mut self.hero.emblem {
+            let names: Vec<String> = self.assets.iter().map(|(n, _)| n.clone()).collect();
+            let before = e.layers.len();
+            e.layers.retain(|l| match &l.src {
+                LayerSrc::Asset(n) => {
+                    let ok = names.iter().any(|x| x == n);
+                    if !ok {
+                        notes.push(Note { path: "hero.emblem.layers".into(), level: Level::Dropped, text: format!("a layer uses the asset \"{n}\", which is not in `assets` or could not be used; the layer was dropped") });
+                    }
+                    ok
+                }
+                LayerSrc::Builtin(_) => true,
+            });
+            if e.layers.is_empty() && before > 0 {
+                notes.push(Note { path: "hero.emblem".into(), level: Level::Dropped, text: "the emblem has no usable layer left, it was not used".into() });
+                self.hero.emblem = None;
+            }
+        }
+        let used: Vec<String> = self.used_assets().iter().map(|s| s.to_string()).collect();
+        let before = self.assets.len();
+        self.assets.retain(|(n, _)| used.contains(n));
+        if self.assets.len() < before {
+            notes.push(Note { path: "assets".into(), level: Level::Info, text: format!("{} asset(s) that no layer uses were not kept", before - self.assets.len()) });
+        }
+    }
+
     /// Names of the assets the layers use.
     pub fn used_assets(&self) -> Vec<&str> {
         let mut v = vec![];
@@ -515,32 +543,7 @@ pub fn parse(data: &Map<String, Value>, source: Source) -> (Theme, Vec<Note>) {
     if let Some(v) = data.get("hero").filter(|v| !falsy(Some(v))) {
         parse_hero(&mut p, &mut t, v);
     }
-    // an emblem layer must name an asset the file declares
-    if let Some(e) = &mut t.hero.emblem {
-        let names: Vec<String> = t.assets.iter().map(|(n, _)| n.clone()).collect();
-        let before = e.layers.len();
-        e.layers.retain(|l| match &l.src {
-            LayerSrc::Asset(n) => {
-                let ok = names.iter().any(|x| x == n);
-                if !ok {
-                    p.notes.push(Note { path: "hero.emblem.layers".into(), level: Level::Dropped, text: format!("a layer uses the asset \"{n}\", which is not in `assets`; the layer was dropped") });
-                }
-                ok
-            }
-            LayerSrc::Builtin(_) => true,
-        });
-        if e.layers.is_empty() && before > 0 {
-            p.dropped("hero.emblem", "the emblem has no usable layer left, it was not used");
-            t.hero.emblem = None;
-        }
-    }
-    // assets no layer uses are not kept
-    let used: Vec<String> = t.used_assets().iter().map(|s| s.to_string()).collect();
-    let before = t.assets.len();
-    t.assets.retain(|(n, _)| used.contains(n));
-    if t.assets.len() < before {
-        p.note("assets", Level::Info, format!("{} asset(s) that no layer uses were not kept", before - t.assets.len()));
-    }
+    t.prune(&mut p.notes);
 
     let known: Vec<&str> = V1_COLOURS.iter().chain(V1_FONTS.iter()).copied().chain(["google_fonts_url", "hero_letter_spacing", "hero_graphic", "name", "v", "hero", "assets"]).collect();
     for k in data.keys() {

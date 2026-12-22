@@ -2,6 +2,7 @@
 //!
 //! Rule of this module: nothing from a theme file is copied into CSS or HTML unless it was parsed and is written back from its parsed form.
 
+pub mod assets;
 pub mod contrast;
 pub mod limits;
 pub mod report;

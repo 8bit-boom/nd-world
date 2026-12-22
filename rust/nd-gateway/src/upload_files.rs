@@ -11,6 +11,9 @@ use percent_encoding::percent_decode_str;
 
 use crate::config::Config;
 
+/// Sent with every drawing under `/uploads/themes/` (TH-03).
+pub const THEME_SVG_CSP: &str = "default-src 'none'; style-src 'unsafe-inline'; sandbox";
+
 pub struct Decision {
     pub path: PathBuf,
     pub headers: Vec<(HeaderName, HeaderValue)>,
@@ -79,6 +82,10 @@ pub fn decide(cfg: &Config, uri: &Uri, headers: &HeaderMap) -> Option<Result<Dec
     let fname = path.file_name()?.to_str()?;
     if ext == "svg" {
         out.push((header::CONTENT_DISPOSITION, HeaderValue::from_str(&format!("attachment; filename=\"{fname}\"")).ok()?));
+        if filepath.starts_with("themes/") {
+            // a theme's drawing: shown only as a picture; opened on its own it can run nothing and fetch nothing
+            out.push((header::CONTENT_SECURITY_POLICY, HeaderValue::from_static(THEME_SVG_CSP)));
+        }
     } else if ext == "html" || ext == "htm" {
         out.push((header::CONTENT_SECURITY_POLICY, HeaderValue::from_static("sandbox allow-scripts allow-popups")));
         out.push((header::X_FRAME_OPTIONS, HeaderValue::from_static("SAMEORIGIN")));
