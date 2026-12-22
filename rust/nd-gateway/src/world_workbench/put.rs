@@ -336,6 +336,10 @@ pub(crate) fn apply_one(db: &Connection, wid: i64, pid: i64, user_id: i64, input
     let now_hash = hash_of(&p.before);
     let given = s_of(input, "base_hash");
     if !given.is_empty() && given != now_hash {
+        // the same click may have been written by a request that ran at the same moment: that is a repeat, not a conflict
+        if let Some((cid, st, result)) = status_of(db, wid, pid, &operation) {
+            if st == "applied" || st == "undone" { return Ok(json!({"ok": true, "applied": st == "applied", "replayed": true, "change_id": cid, "entity_id": result.parse::<i64>().unwrap_or(0), "status": st})); }
+        }
         return Err((StatusCode::CONFLICT, json!({"ok": false, "changed": true, "detail": format!("“{}” changed after the preview, so nothing was written. Check the new preview and apply again.", p.entity.name), "preview": plan_json(&p)})));
     }
     let pj = plan_json(&p);
