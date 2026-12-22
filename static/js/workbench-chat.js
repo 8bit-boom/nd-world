@@ -51,9 +51,18 @@
     const scope = el.closest(".wb-vpanel") || el.closest(".wb-msg-body") || el.closest(".wb-msg") || el.parentNode;
     return Array.from(scope.querySelectorAll(".wb-paste")).map((b) => ({ field: b.dataset.field, text: (b.querySelector(".wb-paste-text") || {}).textContent || "" }));
   }
-  async function stagePaste(payload, title, ref) {
-    const r = await json("POST", API(pid, "/changes"), { operation_id: "paste-" + Date.now().toString(36) + Math.random().toString(36).slice(2, 8), kind: "entity", action: ref ? "update" : "create", ref: ref ? String(ref) : "", title, payload });
-    return r;
+  // (WB-43) applyNow: the staged draft is applied at once through the same route as the Apply button (revision history, undo in Drafts & Changes, GM-only)
+  async function stagePaste(payload, title, ref, applyNow) {
+    const op = "paste-" + Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
+    const r = await json("POST", API(pid, "/changes"), { operation_id: op, kind: "entity", action: ref ? "update" : "create", ref: ref ? String(ref) : "", title, payload });
+    if (!r.ok || !applyNow) return r;
+    const ch = ((r.data && r.data.changes) || []).find((c) => c.operation_id === op);
+    if (!ch) { r.ok = false; r.data = { detail: "It was staged but could not be found to apply; open Drafts & Changes." }; return r; }
+    const a = await json("POST", API(pid, "/changes/" + encodeURIComponent(ch.id) + "/apply"), {});
+    if (!a.ok) { a.applyFailed = true; return a; }
+    a.applied = true;
+    if (typeof loadProjectChanges === "function") loadProjectChanges(pid);
+    return a;
   }
   function putPanel(block) {
     const old = block.querySelector(".wb-paste-put");
@@ -64,13 +73,16 @@
     const status = document.createElement("div"); status.className = "wb-paste-status"; status.setAttribute("role", "status");
     const done = (r, what) => {
       status.textContent = "";
-      if (!r.ok) { status.textContent = "Could not stage it: " + ((r.data && r.data.detail) || r.status); return; }
-      status.appendChild(document.createTextNode("Staged as a draft (GM only): " + what + ". "));
+      if (!r.ok) { status.textContent = (r.applyFailed ? "It is staged as a draft, but writing it failed: " : "Could not stage it: ") + ((r.data && r.data.detail) || r.status); return; }
+      status.appendChild(document.createTextNode(r.applied ? "Written now: " + what + ". Undo it in Drafts & Changes. " : "Staged as a draft (GM only): " + what + ". "));
       const a = document.createElement("button"); a.type = "button"; a.className = "wb-paste-btn"; a.textContent = "Review in Drafts & Changes";
       a.onclick = () => { if (typeof showProjectWorkbenchPanel === "function") showProjectWorkbenchPanel("changes"); if (typeof loadProjectChanges === "function") loadProjectChanges(pid); };
       status.appendChild(a);
     };
     const search = document.createElement("input"); search.type = "search"; search.className = "wb-input"; search.placeholder = "Find an entity to put it into…"; search.setAttribute("aria-label", "Find an entity");
+    const nowLab = document.createElement("label"); nowLab.className = "wb-paste-now";
+    const nowBox = document.createElement("input"); nowBox.type = "checkbox"; nowBox.name = "apply-now";
+    nowLab.append(nowBox, document.createTextNode(" Apply now (write it into the world at once; GM-only, undo stays in Drafts & Changes)"));
     const list = document.createElement("div"); list.className = "wb-paste-results";
     const nameBox = document.createElement("div"); nameBox.className = "wb-paste-newname"; nameBox.style.display = "none";
     const nameIn = document.createElement("input"); nameIn.type = "text"; nameIn.className = "wb-input"; nameIn.placeholder = "Name of the new entity"; nameIn.setAttribute("aria-label", "Name of the new entity");
@@ -80,7 +92,7 @@
       const payload = root.wbPaste.payloadFrom(all);
       if (!payload.name) payload.name = nameIn.value.trim();
       if (!payload.name) { nameBox.style.display = ""; nameIn.focus(); status.textContent = "A new entity needs a name."; return; }
-      done(await stagePaste(payload, payload.name), "new entity “" + payload.name + "”");
+      done(await stagePaste(payload, payload.name, "", nowBox.checked), "new entity “" + payload.name + "”");
     };
     go.onclick = createNew;
     const row = (label, fn, cls) => { const b = document.createElement("button"); b.type = "button"; b.className = "wb-paste-opt" + (cls ? " " + cls : ""); b.textContent = label; b.onclick = fn; return b; };
@@ -96,12 +108,12 @@
           const payload = root.wbPaste.payloadFrom(all, field);
           delete payload.name;
           if (field === "name") payload.name = (all.find((b) => b.field === "name") || {}).text;
-          done(await stagePaste(payload, root.wbPaste.label(field) + " for " + e.name, e.id), root.wbPaste.label(field).toLowerCase() + " of “" + e.name + "”");
+          done(await stagePaste(payload, root.wbPaste.label(field) + " for " + e.name, e.id, nowBox.checked), root.wbPaste.label(field).toLowerCase() + " of “" + e.name + "”");
         }));
       });
     };
     search.oninput = fill;
-    panel.append(search, list, nameBox, status);
+    panel.append(search, nowLab, list, nameBox, status);
     block.appendChild(panel);
     fill();
   }
