@@ -596,7 +596,7 @@ assumed card, suggestion chips, compare); ≥44 px targets, no horizontal scroll
 checklist** in `docs/WORKBENCH_BACKGROUND.md` for the owner's next local session (restored copy of the world only): does Inkling 2 Mini / Qwen3.8 27B put
 the `nd-ask` block after the takes, write valid `nd-draft`, honour `recommended`, give three distinct takes; how often repair runs. FORK_STATUS.
 **Files:** `static/css/workbench.css`, `T/workbench_layout.js`, `B/wb_*.test.js`, the i18n table, docs.
-**Depends on:** WB-01, WB-09, WB-16, WB-20, WB-22, WB-25. `Status: TODO`
+**Depends on:** WB-01, WB-09, WB-16, WB-20, WB-22, WB-25. `Status: DONE`
 
 ### WB-41 Arena-style structured entity text (M)
 **Change:** paste-ready text (`nd-text`, WB-28) is written as structured markdown made for the entity page renderer: per-kind skeletons (character, location, faction,
