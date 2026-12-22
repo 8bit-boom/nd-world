@@ -86,6 +86,7 @@
     prefsList();
     if ($("wb-variants-count")) $("wb-variants-count").value = s.variants == null ? "" : s.variants;
     if ($("wb-inline-variants")) $("wb-inline-variants").checked = s.inline_variants !== false;
+    if ($("wb-auto-compact")) { $("wb-auto-compact").checked = s.auto_compact !== false; $("wb-compact-at").value = s.compact_at == null ? "" : s.compact_at; $("wb-compact-keep").value = s.compact_keep == null ? "" : s.compact_keep; }
     $("wb-s-sum").textContent = (d.profile ? "Profile: " + d.profile.name + (d.profile.off ? " (off)" : "") + ". " : "") + "In use: " + summary(d.effective);
     if ($("wb-s-notes")) $("wb-s-notes").textContent = noticeLines(d.notices).join("\n");
     $("wb-s-rec").style.display = d.recommended ? "" : "none";
@@ -150,6 +151,14 @@
     if (rounds !== "" && (!/^\d$/.test(rounds) || +rounds > 3)) { msg.textContent = "⚠ Question rounds are 0 to 3."; return; }
     if (builds !== "" && (!/^\d$/.test(builds) || +builds < 1 || +builds > 4)) { msg.textContent = "⚠ Variants per answer are 1 to 4."; return; }
     if ($("wb-prefs")) body.prefs = $("wb-prefs").value.split("\n").map((l) => l.trim()).filter(Boolean);
+    if ($("wb-auto-compact")) {
+      body.auto_compact = $("wb-auto-compact").checked;
+      const at = $("wb-compact-at").value.trim(), keep = $("wb-compact-keep").value.trim();
+      if (at !== "" && (!/^\d+$/.test(at) || +at < 40 || +at > 100)) { msg.textContent = "⚠ Compact at is 40 to 100 %."; return; }
+      if (keep !== "" && (!/^\d+$/.test(keep) || +keep < 4 || +keep > 40)) { msg.textContent = "⚠ Messages kept whole are 4 to 40."; return; }
+      if (at !== "") body.compact_at = +at;
+      if (keep !== "") body.compact_keep = +keep;
+    }
     if (rounds !== "") body.max_asks = +rounds;
     if (builds !== "") body.variants = +builds;
     try { show(await call("POST", body)); msg.textContent = "Saved for this project."; } catch (e) { msg.textContent = "⚠ " + e.message; }

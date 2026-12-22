@@ -37,6 +37,7 @@ pub(crate) mod media;
 pub(crate) mod rank;
 pub(crate) mod settings;
 mod turn;
+pub(crate) mod compact;
 pub(crate) mod think;
 mod web;
 
@@ -83,6 +84,11 @@ enum Route {
     SaveChat(i64),
     DeleteChat(i64, i64),
     CompactChat(i64, i64),
+    ChatArchive(i64, i64),
+    ChatSummarise(i64, i64),
+    ChatUndoCompact(i64, i64),
+    ChatEditSummary(i64, i64),
+    ChatStar(i64, i64),
     AddMedia(i64),
     DeleteMedia(i64, i64),
     RegenerateMedia(i64, i64),
@@ -198,6 +204,11 @@ fn parse_route(method: &Method, path: &str) -> Option<Route> {
         ("POST", [pid, "turns", tid, "variants", "mix"]) => Some(Route::TurnMixTakes(num(pid)?, num(tid)?)),
         ("POST", [pid, "turns", tid, "variants", slot, "regenerate"]) => Some(Route::TurnRegenerate(num(pid)?, num(tid)?, num(slot)?)),
         ("POST", [pid, "chats", cid, "compact"]) => Some(Route::CompactChat(num(pid)?, num(cid)?)),
+        ("GET", [pid, "chats", cid, "archive"]) => Some(Route::ChatArchive(num(pid)?, num(cid)?)),
+        ("POST", [pid, "chats", cid, "summarise"]) => Some(Route::ChatSummarise(num(pid)?, num(cid)?)),
+        ("POST", [pid, "chats", cid, "compact", "undo"]) => Some(Route::ChatUndoCompact(num(pid)?, num(cid)?)),
+        ("POST", [pid, "chats", cid, "summary"]) => Some(Route::ChatEditSummary(num(pid)?, num(cid)?)),
+        ("POST", [pid, "chats", cid, "star"]) => Some(Route::ChatStar(num(pid)?, num(cid)?)),
         ("POST", [pid, "chats", cid, "delete"]) => Some(Route::DeleteChat(num(pid)?, num(cid)?)),
         ("POST", [pid, "media", "read"]) => Some(Route::MediaRead(num(pid)?)),
         ("GET", [pid, "media", "coverage"]) => Some(Route::MediaCoverage(num(pid)?)),
@@ -3580,7 +3591,11 @@ fn blocking(
                     let mut list = serde_json::from_str::<Value>(&msgs).ok().and_then(|v| v.as_array().cloned()).unwrap_or_default();
                     // (WB-29) a card the server no longer waits for is not shown as waiting
                     turn::reconcile_waiting(&db, id, &mut list);
-                    reply(StatusCode::OK, &json!({"ok": true, "id": id, "title": title, "updated_at": at, "messages": list}))
+                    // (WB-46) "Load earlier": the newest N first (limit), then the N before an index (before); without limit the whole chat (the archives of the summaries are never sent)
+                    let num = |k: &str| crate::pages::query_param(uri, k).and_then(|v| v.parse::<usize>().ok());
+                    let mut out = compact::page_of(&list, num("limit"), num("before"));
+                    out["ok"] = json!(true); out["id"] = json!(id); out["title"] = json!(title); out["updated_at"] = json!(at);
+                    reply(StatusCode::OK, &out)
                 }
                 None => detail(StatusCode::NOT_FOUND, "No such chat"),
             }
@@ -3605,7 +3620,7 @@ fn blocking(
             // messages: [{role: "user"|"assistant", content, citations?}] - kept as the page sent them, bounded
             let Some(list) = input.get("messages").and_then(Value::as_array) else { return detail(StatusCode::BAD_REQUEST, "messages must be a list") };
             let mut kept: Vec<Value> = Vec::new();
-            for m in list.iter().rev().take(200).collect::<Vec<_>>().into_iter().rev() {
+            for m in list.iter().rev().take(compact::CHAT_MESSAGES_KEPT).collect::<Vec<_>>().into_iter().rev() {
                 let role = m.get("role").and_then(Value::as_str).unwrap_or("");
                 let content = m.get("content").and_then(Value::as_str).unwrap_or("");
                 // an answer still being written by a server-side turn has no text yet but is kept (its turn id and state say what it is)
@@ -3648,6 +3663,13 @@ fn blocking(
                 }
                 if let Some(n) = m.get("parent").and_then(Value::as_i64) {
                     one["parent"] = json!(n);
+                }
+                // (WB-46) a starred message, and an auto-summary with the originals it stands for, are kept as they are
+                if m.get("starred").and_then(Value::as_bool) == Some(true) { one["starred"] = json!(true); }
+                if compact::is_summary(m) {
+                    for k in ["auto_summary", "id", "summarised", "compacted_at", "fallback", "edited", "archive"] {
+                        if let Some(v) = m.get(k) { one[k] = v.clone(); }
+                    }
                 }
                 // what the Think levels add to an answer: the working notes, the level, how long it took
                 if role == "assistant" {
@@ -3709,6 +3731,11 @@ fn blocking(
             reply(StatusCode::OK, &out)
         }
         // (WB-46) the old messages of a chat lose their bulk (and, deeply, their long text) so the chat can go on; order and the newest messages stay
+        Route::ChatArchive(pid, cid) => compact::archive_route(&db, wid, pid, cid, &crate::pages::query_param(uri, "id").unwrap_or_default()),
+        Route::ChatSummarise(pid, cid) => compact::summarise_route(&db, wid, pid, cid, &input),
+        Route::ChatUndoCompact(pid, cid) => compact::undo_route(&db, wid, pid, cid),
+        Route::ChatEditSummary(pid, cid) => compact::edit_route(&db, wid, pid, cid, &input),
+        Route::ChatStar(pid, cid) => compact::star_route(&db, wid, pid, cid, &input),
         Route::CompactChat(pid, cid) => {
             let Some(raw) = db.query_row("SELECT messages_json FROM ai_project_chats WHERE id=?1 AND project_id=?2 AND world_id=?3", params![cid, pid, wid], |r| r.get::<_, String>(0)).ok() else {
                 return detail(StatusCode::NOT_FOUND, "No such chat");

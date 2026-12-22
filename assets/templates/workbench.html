@@ -151,6 +151,9 @@
         <label title="How many times it may ask during one task. After that it decides and states its assumptions.">Question rounds per task <input type="number" id="wb-ask-rounds" min="0" max="3" step="1" placeholder="2"></label>
         <label title="Write this many answers, one after another, and pick one. Each costs one model request.">Variants per answer <input type="number" id="wb-variants-count" min="1" max="4" step="1" placeholder="1"></label>
         <label class="wb-think-keep" title="When you ask for options in words, the answer may come as a few variants in tabs instead of one text. Costs no extra request."><input type="checkbox" id="wb-inline-variants"> Let the AI offer options as variants</label>
+        <label class="wb-think-keep" title="When the chat is longer than the AI can read, the oldest messages are summarised into one editable message (the originals stay in a fold; starred messages, open questions and the newest messages are never summarised)."><input type="checkbox" id="wb-auto-compact"> Auto-compact long chats</label>
+        <label title="Start compacting when the chat uses this share of what the AI may read as history (40 to 100 %).">Compact at (% of the history budget) <input type="number" id="wb-compact-at" min="40" max="100" step="5" placeholder="85"></label>
+        <label title="This many of the newest messages always stay whole (4 to 40).">Newest messages kept whole <input type="number" id="wb-compact-keep" min="4" max="40" step="1" placeholder="8"></label>
         <label class="wb-ask-prefs" title="Choices you decided once for this project, one per line (for example “Tone: grim”). The AI follows them and does not ask about them again. Delete a line to ask again.">Remembered choices
           <textarea id="wb-prefs" rows="3" maxlength="6100" placeholder="Tone: grim"></textarea></label>
         <div id="wb-prefs-list" class="wb-prefs-list" aria-label="Remembered choices"></div>
@@ -188,6 +191,7 @@
 <script src="/static/js/workbench-options.js?v={{ asset_v('js/workbench-options.js') }}"></script>
 <script src="/static/js/workbench-paste.js?v={{ asset_v('js/workbench-paste.js') }}"></script>
 <script src="/static/js/workbench-variants.js?v={{ asset_v('js/workbench-variants.js') }}"></script>
+<script src="/static/js/workbench-compact.js?v={{ asset_v('js/workbench-compact.js') }}"></script>
 <script src="/static/js/workbench-chat.js?v={{ asset_v('js/workbench-chat.js') }}"></script>
 <script src="/static/js/workbench.js?v={{ asset_v('js/workbench.js') }}"></script>
 <script src="/static/js/workbench-extras.js?v={{ asset_v('js/workbench-extras.js') }}"></script>

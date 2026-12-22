@@ -438,3 +438,18 @@ div.wb-dr-warn{font-size:.76rem;color:var(--text-dim);border:0;margin:.15rem 0}
 .wb-ask-several-row { display: flex; align-items: center; gap: .8rem; flex-wrap: wrap; margin: .2rem 0; font-size: .85rem; }
 .wb-ask-several { display: inline-flex; align-items: center; gap: .4rem; min-height: 44px; }
 .wb-ask-count { color: var(--text-dim); }
+
+/* (WB-46) long chats: summaries, stars, "Load earlier" */
+.wb-load-earlier{display:flex;flex-wrap:wrap;align-items:center;gap:.5rem;margin:.2rem 0 .6rem}
+.wb-load-earlier button{min-height:44px;background:none;border:1px solid var(--border);color:var(--text);border-radius:4px;padding:.2rem .8rem;font:inherit;cursor:pointer}
+.wb-msg-summary{border:1px dashed var(--border);background:var(--bg2);max-width:100%}
+.wb-summary-title{font-weight:600;margin-bottom:.3rem}
+.wb-summary-text{white-space:pre-wrap;overflow-wrap:anywhere}
+.wb-summary-edit{width:100%;box-sizing:border-box}
+.wb-summary-fold summary{cursor:pointer;min-height:44px;display:flex;align-items:center}
+.wb-archived{margin:.25rem 0;padding:.3rem .5rem;border-left:3px solid var(--border);overflow-wrap:anywhere;white-space:pre-wrap;color:var(--text-dim)}
+.wb-star{align-self:flex-end;background:none;border:0;color:var(--text-dim);font-size:1rem;cursor:pointer;min-width:32px;min-height:28px;padding:0;margin:0 0 -.2rem;line-height:1;opacity:.75}
+.wb-star:hover,.wb-star[aria-pressed=true]{opacity:1}
+@media (max-width:760px){.wb-star{min-width:44px;min-height:44px}}
+.wb-star[aria-pressed=true]{color:var(--neon-text,var(--neon))}
+.wb-msg-starred{box-shadow:inset 3px 0 0 var(--neon-text,var(--neon))}

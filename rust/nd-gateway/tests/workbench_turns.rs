@@ -44,6 +44,10 @@ fn studio_router(s: Studio) -> axum::Router {
                 let label = system.split("PASSAGES:").nth(1).and_then(|p| p.find("[S").map(|i| p[i..].split(']').next().unwrap_or("[S1").to_string())).unwrap_or("[S1".into());
                 (vec![format!("- The north gate is taxed {label}].")], 0)
             } else if system.contains("THINKING phase") { (vec!["1. The Iron Guild rules the gate [S1].".to_string()], 0) } else { let next = s.queue.lock().unwrap().pop_front(); next.unwrap_or_else(|| s.pieces.lock().unwrap().clone()) };
+            // a request that did not ask for a stream (the answer ladder's: the chat summary) gets one JSON answer
+            if !v["stream"].as_bool().unwrap_or(false) {
+                return json_reply(200, json!({"choices": [{"message": {"content": pieces.concat()}, "finish_reason": "stop"}]}));
+            }
             let (tx, rx) = tokio::sync::mpsc::channel::<Result<Bytes, Infallible>>(1);
             let closed = s.closed.clone();
             tokio::spawn(async move {
@@ -679,4 +683,217 @@ async fn a_draft_of_a_name_that_exists_is_flagged_and_an_update_names_its_target
     let ch = changes_of(&r).await;
     assert_eq!(ch.len(), 2);
     assert!(ch.iter().any(|c| c["action"] == "update" && c["ref"] == "901"), "{ch:?}");
+}
+
+// ── (WB-46) auto-compaction, Compact now, Undo, summary edits, stars, paging ─────────────────────────────────────────────
+
+/// a saved chat of `n` long messages (user / assistant), `words` words each
+fn seed_chat(r: &Rig, n: usize, words: usize) -> i64 {
+    let msgs: Vec<Value> = (0..n).map(|i| json!({"role": if i % 2 == 0 { "user" } else { "assistant" }, "content": format!("Message number {i}. {}", "The council of Lattis debated the harbour tax. ".repeat(words))})).collect();
+    let db = r.db();
+    db.execute("INSERT INTO ai_project_chats (world_id, project_id, title, messages_json, created_at, updated_at) VALUES (1, 11, 'Long', ?1, 1, 1)", [Value::Array(msgs).to_string()]).unwrap();
+    db.last_insert_rowid()
+}
+
+/// the system prompt of the last chat request the model saw
+fn last_system(r: &Rig) -> String {
+    let seen = r.s.seen.lock().unwrap().clone();
+    seen.last().unwrap()["messages"][0]["content"].as_str().unwrap_or("").to_string()
+}
+
+#[tokio::test]
+async fn a_long_chat_is_summarised_before_the_turn_and_the_summary_reaches_the_model() {
+    let r = rig("compact_auto", vec!["The tax stays."], 0).await;
+    let cid = seed_chat(&r, 30, 15);
+    // the next two model requests: the summary, then the answer
+    r.s.queue.lock().unwrap().push_back((vec!["The GM and the AI settled the harbour tax at two silver.".into()], 0));
+    let (st, v) = r.ask(json!({"chat_id": cid, "text": "And the dock fees?", "window": 16384})).await;
+    assert_eq!(st, 200, "{v}");
+    let fin = r.finished(v["turn_id"].as_i64().unwrap()).await;
+    assert_eq!(fin["status"], "done", "{fin}");
+    let msgs = r.chat(cid).await;
+    assert!(msgs[0]["auto_summary"].as_bool().unwrap(), "{:?}", msgs[0]);
+    assert_eq!(msgs[0]["content"], "The GM and the AI settled the harbour tax at two silver.");
+    assert_eq!(msgs[0]["fallback"], false);
+    assert_eq!(msgs[0]["archive_count"].as_i64().unwrap(), msgs[0]["summarised"].as_i64().unwrap());
+    assert!(msgs[0].get("archive").is_none(), "the page never gets the archive with the chat");
+    // the newest messages stay whole; the question and the answer are at the end
+    assert!(msgs[msgs.len() - 1]["content"].as_str().unwrap().contains("The tax stays."));
+    assert_eq!(msgs[msgs.len() - 2]["content"], "And the dock fees?");
+    assert!(msgs.len() < 31, "{} messages", msgs.len());
+    // the model was asked to summarise (a transcript), then answered with the summary in its system prompt
+    let seen = r.s.seen.lock().unwrap().clone();
+    assert!(seen.iter().any(|b| b["messages"].to_string().contains("=====TRANSCRIPT=====")), "no summary request");
+    let sys = last_system(&r);
+    assert!(sys.contains("SUMMARY OF THE EARLIER CONVERSATION") && sys.contains("two silver"), "{sys}");
+    // the originals can be read from the archive
+    let id = msgs[0]["id"].as_str().unwrap();
+    let (st, a) = r.call("GET", &format!("/api/ai/projects/11/chats/{cid}/archive?id={id}"), None).await;
+    assert_eq!(st, 200);
+    assert!(a["messages"][0]["content"].as_str().unwrap().starts_with("Message number 0."), "{a}");
+    // a second question does not summarise again (the history fits now)
+    let before = r.s.seen.lock().unwrap().len();
+    let (_, v2) = r.ask(json!({"chat_id": cid, "text": "Thanks.", "window": 16384})).await;
+    r.finished(v2["turn_id"].as_i64().unwrap()).await;
+    let after = r.s.seen.lock().unwrap().clone();
+    assert_eq!(after.len(), before + 1, "one request: the answer");
+}
+
+#[tokio::test]
+async fn auto_compaction_can_be_switched_off_and_a_short_window_chat_is_left_alone() {
+    let r = rig("compact_off", vec!["Ok."], 0).await;
+    let cid = seed_chat(&r, 30, 40);
+    let (st, _) = r.call("POST", "/api/ai/projects/11/wb-settings", Some(json!({"auto_compact": false}))).await;
+    assert_eq!(st, 200);
+    let (_, v) = r.ask(json!({"chat_id": cid, "text": "Next?", "window": 8192})).await;
+    r.finished(v["turn_id"].as_i64().unwrap()).await;
+    assert!(r.chat(cid).await.iter().all(|m| m.get("auto_summary").is_none()));
+    // on again, but the window is unknown: nothing to measure against
+    r.call("POST", "/api/ai/projects/11/wb-settings", Some(json!({"auto_compact": true}))).await;
+    let (_, v) = r.ask(json!({"chat_id": cid, "text": "Next?", "window": 0})).await;
+    r.finished(v["turn_id"].as_i64().unwrap()).await;
+    assert!(r.chat(cid).await.iter().all(|m| m.get("auto_summary").is_none()));
+    let (_, s) = r.call("GET", "/api/ai/projects/11/wb-settings", None).await;
+    assert_eq!((s["settings"]["auto_compact"].clone(), s["settings"]["compact_at"].clone(), s["settings"]["compact_keep"].clone()), (json!(true), json!(85), json!(8)));
+    for bad in [json!({"auto_compact": "yes"}), json!({"compact_at": 10}), json!({"compact_keep": 2})] {
+        let (st, _) = r.call("POST", "/api/ai/projects/11/wb-settings", Some(bad)).await;
+        assert_eq!(st, 422);
+    }
+}
+
+#[tokio::test]
+async fn starred_messages_and_open_question_cards_are_not_summarised_and_a_failed_summary_falls_back_to_a_digest() {
+    let r = rig("compact_fallback", vec!["Fine."], 0).await;
+    let cid = seed_chat(&r, 30, 40);
+    let (st, _) = r.call("POST", &format!("/api/ai/projects/11/chats/{cid}/star"), Some(json!({"index": 4, "on": true}))).await;
+    assert_eq!(st, 200);
+    // three empty replies: the whole ladder fails, so the oldest messages are shortened instead
+    for _ in 0..3 { r.s.queue.lock().unwrap().push_back((vec!["".into()], 0)); }
+    let (_, v) = r.ask(json!({"chat_id": cid, "text": "Go on.", "window": 8192})).await;
+    let fin = r.finished(v["turn_id"].as_i64().unwrap()).await;
+    assert_eq!(fin["status"], "done", "{fin}");
+    let msgs = r.chat(cid).await;
+    let s = msgs.iter().find(|m| m["auto_summary"] == true).expect("a summary");
+    assert_eq!(s["fallback"], true);
+    assert!(s["content"].as_str().unwrap().contains("could not write a summary"), "{s}");
+    let star = msgs.iter().find(|m| m["starred"] == true).expect("the starred message stays");
+    assert!(star["content"].as_str().unwrap().starts_with("Message number 4."));
+    // and it is not in the archive
+    let (_, a) = r.call("GET", &format!("/api/ai/projects/11/chats/{cid}/archive?id={}", s["id"].as_str().unwrap()), None).await;
+    assert!(a["messages"].as_array().unwrap().iter().all(|m| !m["content"].as_str().unwrap().starts_with("Message number 4.")));
+}
+
+#[tokio::test]
+async fn compact_now_undo_edit_star_and_paging() {
+    let r = rig("compact_now", vec!["x"], 0).await;
+    let cid = seed_chat(&r, 20, 5);
+    // paging: the newest 5, then the 5 before them; without a limit the whole chat
+    let (_, p1) = r.call("GET", &format!("/api/ai/projects/11/chats/{cid}?limit=5"), None).await;
+    assert_eq!((p1["start"].clone(), p1["total"].clone(), p1["has_earlier"].clone(), p1["messages"].as_array().unwrap().len()), (json!(15), json!(20), json!(true), 5));
+    let (_, p2) = r.call("GET", &format!("/api/ai/projects/11/chats/{cid}?limit=5&before=15"), None).await;
+    assert_eq!((p2["start"].clone(), p2["messages"].as_array().unwrap().len()), (json!(10), 5));
+    assert!(p2["messages"][0]["content"].as_str().unwrap().starts_with("Message number 10."));
+    assert_eq!(r.chat(cid).await.len(), 20);
+    // Compact now: ignores the threshold
+    r.s.queue.lock().unwrap().push_back((vec!["Short story of the first twelve.".into()], 0));
+    let (st, c) = r.call("POST", &format!("/api/ai/projects/11/chats/{cid}/summarise"), Some(json!({"window": 32768}))).await;
+    assert_eq!(st, 200, "{c}");
+    assert_eq!((c["compacted"].clone(), c["fallback"].clone()), (json!(12), json!(false)));
+    let msgs = r.chat(cid).await;
+    assert_eq!(msgs.len(), 9);
+    assert_eq!(msgs[0]["summarised"], 12);
+    // the GM edits the summary
+    let id = msgs[0]["id"].as_str().unwrap().to_string();
+    let (st, _) = r.call("POST", &format!("/api/ai/projects/11/chats/{cid}/summary"), Some(json!({"id": id, "text": "Edited: the harbour tax is two silver."}))).await;
+    assert_eq!(st, 200);
+    let m0 = r.chat(cid).await.remove(0);
+    assert_eq!((m0["content"].as_str().unwrap(), m0["edited"].clone()), ("Edited: the harbour tax is two silver.", json!(true)));
+    for bad in [json!({"id": id, "text": "  "}), json!({"id": "nope", "text": "x"})] {
+        let (st, _) = r.call("POST", &format!("/api/ai/projects/11/chats/{cid}/summary"), Some(bad)).await;
+        assert!(st == 400 || st == 404);
+    }
+    // nothing left to compact now: said plainly, nothing changes
+    let (_, none) = r.call("POST", &format!("/api/ai/projects/11/chats/{cid}/summarise"), Some(json!({"window": 32768}))).await;
+    assert_eq!(none["compacted"], 0);
+    // Undo last compaction restores every original
+    let (st, u) = r.call("POST", &format!("/api/ai/projects/11/chats/{cid}/compact/undo"), Some(json!({}))).await;
+    assert_eq!((st, u["restored"].clone()), (200, json!(12)));
+    let back = r.chat(cid).await;
+    assert_eq!(back.len(), 20);
+    assert!(back[11]["content"].as_str().unwrap().starts_with("Message number 11."));
+    let (st, _) = r.call("POST", &format!("/api/ai/projects/11/chats/{cid}/compact/undo"), Some(json!({}))).await;
+    assert_eq!(st, 409);
+    // star and unstar; a bad index is refused
+    let (st, _) = r.call("POST", &format!("/api/ai/projects/11/chats/{cid}/star"), Some(json!({"index": 99}))).await;
+    assert_eq!(st, 400);
+    r.call("POST", &format!("/api/ai/projects/11/chats/{cid}/star"), Some(json!({"index": 2, "on": true}))).await;
+    assert_eq!(r.chat(cid).await[2]["starred"], true);
+    r.call("POST", &format!("/api/ai/projects/11/chats/{cid}/star"), Some(json!({"index": 2, "on": false}))).await;
+    assert!(r.chat(cid).await[2].get("starred").is_none());
+    // a chat saved from the page keeps its stars and summaries
+    r.call("POST", &format!("/api/ai/projects/11/chats/{cid}/star"), Some(json!({"index": 3, "on": true}))).await;
+    let msgs = r.chat(cid).await;
+    r.call("POST", "/api/ai/projects/11/chats", Some(json!({"id": cid, "title": "Kept", "messages": msgs}))).await;
+    assert_eq!(r.chat(cid).await[3]["starred"], true);
+}
+
+#[tokio::test]
+async fn the_compaction_routes_are_for_the_gm_only() {
+    let r = rig("compact_player", vec!["x"], 0).await;
+    let cid = seed_chat(&r, 20, 5);
+    common::add_user(&r.t, 7, "player@example.test", "player");
+    let cookie = common::login(&r.t, "player@example.test", "pw-player@example.test").await;
+    for (m, path, body) in [
+        ("POST", format!("/api/ai/projects/11/chats/{cid}/summarise"), Some(json!({}))),
+        ("POST", format!("/api/ai/projects/11/chats/{cid}/compact/undo"), Some(json!({}))),
+        ("POST", format!("/api/ai/projects/11/chats/{cid}/summary"), Some(json!({"id": "x", "text": "y"}))),
+        ("POST", format!("/api/ai/projects/11/chats/{cid}/star"), Some(json!({"index": 0}))),
+        ("GET", format!("/api/ai/projects/11/chats/{cid}/archive?id=x"), None),
+        ("GET", format!("/api/ai/projects/11/chats/{cid}?limit=5"), None),
+    ] {
+        let (st, _, _) = common::send(&r.t.app, m, &path, &cookie, body.clone(), &[]).await;
+        assert_eq!(st.as_u16(), 403, "{m} {path}");
+        let (st, _, _) = common::send(&r.t.app, m, &path, "", body, &[]).await;
+        assert_eq!(st.as_u16(), 401, "{m} {path} signed out");
+    }
+    assert_eq!(r.chat(cid).await.len(), 20, "nothing changed");
+}
+
+/// (WB-46) numbers on a realistic long chat: 200 messages, answers of ~1800 characters with six cited passages, a 32k window
+#[tokio::test]
+async fn measure_a_realistic_long_chat() {
+    let r = rig("compact_measure", vec!["Fine."], 0).await;
+    let cites: Vec<Value> = (1..=6).map(|i| json!({"id": format!("S{i}"), "title": format!("Source {i}"), "kind": "entity", "ref": "901", "excerpt": "The Iron Guild rules the north gate and taxes every caravan. ".repeat(7), "url": "/entity/901"})).collect();
+    let msgs: Vec<Value> = (0..200).map(|i| if i % 2 == 0 {
+        json!({"role": "user", "content": format!("Question {i}: who holds the harbour, what do they want and how does it touch the guild?")})
+    } else {
+        json!({"role": "assistant", "content": format!("Answer {i}. {}", "The harbour is held by the council, which wants a lower tax and a quiet winter [S1]. ".repeat(21)), "citations": cites, "think": "off", "ms": 9000})
+    }).collect();
+    let raw = Value::Array(msgs.clone()).to_string();
+    let db = r.db();
+    db.execute("INSERT INTO ai_project_chats (world_id, project_id, title, messages_json, created_at, updated_at) VALUES (1, 11, 'Measured', ?1, 1, 1)", [&raw]).unwrap();
+    let cid = db.last_insert_rowid();
+    let tokens = |v: &[Value]| v.iter().map(|m| (m["content"].as_str().unwrap_or("").chars().count() as i64 + 3) / 4 + 8).sum::<i64>();
+    let before_tokens = tokens(&msgs);
+    r.s.queue.lock().unwrap().push_back((vec!["Summary. ".repeat(120)], 0));
+    r.s.queue.lock().unwrap().push_back((vec!["Summary. ".repeat(120)], 0));
+    r.s.queue.lock().unwrap().push_back((vec!["Summary. ".repeat(120)], 0));
+    r.s.queue.lock().unwrap().push_back((vec!["Summary. ".repeat(120)], 0));
+    r.s.queue.lock().unwrap().push_back((vec!["Summary. ".repeat(120)], 0));
+    r.s.queue.lock().unwrap().push_back((vec!["Summary. ".repeat(120)], 0));
+    r.s.queue.lock().unwrap().push_back((vec!["Summary. ".repeat(120)], 0));
+    r.s.queue.lock().unwrap().push_back((vec!["Summary. ".repeat(120)], 0));
+    let (_, page) = r.call("GET", &format!("/api/ai/projects/11/chats/{cid}?limit=60"), None).await;
+    let (_, whole) = r.call("GET", &format!("/api/ai/projects/11/chats/{cid}"), None).await;
+    let t0 = std::time::Instant::now();
+    let (st, c) = r.call("POST", &format!("/api/ai/projects/11/chats/{cid}/summarise"), Some(json!({"window": 32768}))).await;
+    let took = t0.elapsed();
+    assert_eq!(st, 200, "{c}");
+    let (_, now) = r.call("GET", &format!("/api/ai/projects/11/chats/{cid}"), None).await;
+    let after: Vec<Value> = now["messages"].as_array().unwrap().clone();
+    let stored: i64 = r.db().query_row("SELECT length(messages_json) FROM ai_project_chats WHERE id=?1", [cid], |x| x.get(0)).unwrap();
+    println!("MEASURE messages 200 -> {} ; compacted {} ; history tokens {} -> {} (budget at 32k window: 8192) ; stored bytes {} -> {} (archive kept) ; GET before: whole {} bytes, newest page of 60 {} bytes ; summary calls {} ; route time {:?}",
+        after.len(), c["compacted"], before_tokens, tokens(&after), raw.len(), stored, whole.to_string().len(), page.to_string().len(), r.s.seen.lock().unwrap().len(), took);
+    assert!(tokens(&after) < 8192, "the compacted history fits the budget");
+    assert!(page.to_string().len() < whole.to_string().len());
 }

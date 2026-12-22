@@ -92,6 +92,14 @@ pub(crate) fn project_ask(db: &Connection, wid: i64, pid: i64) -> AskCfg {
     AskCfg { mode, max_asks: num("max_asks", 0, 3, DEFAULT_MAX_ASKS), variants: num("variants", 1, 4, DEFAULT_VARIANTS), inline: raw.get("inline_variants").and_then(Value::as_bool).unwrap_or(DEFAULT_INLINE_VARIANTS) }
 }
 
+/// (WB-46) "Auto-compact long chats": on unless the project turned it off; when it starts and how many of the newest messages always stay whole
+pub(crate) fn project_compact(db: &Connection, wid: i64, pid: i64) -> super::compact::CompactCfg {
+    use super::compact as c;
+    let raw = load_raw(db, wid, pid);
+    let num = |k: &str, (lo, hi): (i64, i64), d: i64| raw.get(k).and_then(Value::as_i64).filter(|n| (lo..=hi).contains(n)).unwrap_or(d);
+    c::CompactCfg { enabled: raw.get("auto_compact").and_then(Value::as_bool).unwrap_or(c::DEFAULT_AUTO_COMPACT), at: num("compact_at", c::COMPACT_AT_RANGE, c::DEFAULT_COMPACT_AT), keep: num("compact_keep", c::KEEP_RECENT_RANGE, c::DEFAULT_KEEP_RECENT) as usize }
+}
+
 /// (WB-18) Remembered choices of a project: at most this many lines of at most this many characters
 pub(crate) const MAX_PREFS: usize = 30;
 pub(crate) const MAX_PREF_CHARS: usize = 200;
@@ -181,6 +189,20 @@ fn save_ask_keys(saved: &mut Value, input: &Map<String, Value>) -> Result<(), St
             let mut cur = saved.get("composer").and_then(Value::as_object).cloned().unwrap_or_default();
             for (k, x) in new.as_object().cloned().unwrap_or_default() { cur.insert(k, x); }
             saved["composer"] = Value::Object(cur);
+        }
+    }
+    if let Some(v) = input.get("auto_compact") {
+        match v.as_bool() {
+            Some(b) => saved["auto_compact"] = json!(b),
+            None => return Err("auto_compact must be true or false".into()),
+        }
+    }
+    for (k, (lo, hi)) in [("compact_at", super::compact::COMPACT_AT_RANGE), ("compact_keep", super::compact::KEEP_RECENT_RANGE)] {
+        if let Some(v) = input.get(k) {
+            match v.as_i64().filter(|n| (lo..=hi).contains(n)) {
+                Some(n) => saved[k] = json!(n),
+                None => return Err(format!("{k} must be a whole number from {lo} to {hi}")),
+            }
         }
     }
     if let Some(v) = input.get("ask_mode") {
@@ -329,12 +351,13 @@ pub(super) fn serve(db: &Connection, wid: i64, pid: i64, post: bool, query_think
     let think = if post { input.get("think").and_then(Value::as_bool).unwrap_or(false) } else { query_think };
     let project = project_sampling(db, wid, pid);
     let ask = project_ask(db, wid, pid);
+    let compact = project_compact(db, wid, pid);
     let eff = b.as_ref().map(|b| effective(b, &model, think, &Map::new(), &project)).unwrap_or_default();
     let prof = b.as_ref().and_then(|b| crate::model_profile::for_model(&b.model));
     let off = b.as_ref().is_some_and(|b| crate::model_profile::is_off(&b.per_model, &b.model));
     reply(StatusCode::OK, &json!({
         "ok": true, "model": model,
-        "settings": {"sampling": project, "script_followup": project_followup(db, wid, pid), "ask_mode": ask.mode, "max_asks": ask.max_asks, "variants": ask.variants, "inline_variants": ask.inline, "prefs": project_prefs(db, wid, pid), "composer": project_composer(db, wid, pid)},
+        "settings": {"sampling": project, "script_followup": project_followup(db, wid, pid), "ask_mode": ask.mode, "max_asks": ask.max_asks, "variants": ask.variants, "inline_variants": ask.inline, "auto_compact": compact.enabled, "compact_at": compact.at, "compact_keep": compact.keep, "prefs": project_prefs(db, wid, pid), "composer": project_composer(db, wid, pid)},
         "effective": eff, "line": line(&eff), "notices": b.as_ref().map(|b| notices(b, &model, think, &Map::new(), &project)).unwrap_or_default(),
         "profile": prof.map(|p| json!({"id": p.id, "name": p.name, "off": off})),
         "recommended": prof.map(|p| Value::Object(p.sampling(think).to_options())),

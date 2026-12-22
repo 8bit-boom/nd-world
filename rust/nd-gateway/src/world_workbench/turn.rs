@@ -166,14 +166,7 @@ fn asks_used(msgs: &[Value]) -> i64 {
 
 /// ~4 characters per token (about 2 for text that is mostly not Latin letters): `wbBudget.estimate`
 fn estimate(t: &str) -> i64 {
-    let n = t.chars().count();
-    if n == 0 {
-        return 0;
-    }
-    let head: Vec<char> = t.chars().take(4000).collect();
-    let odd = head.iter().filter(|c| !c.is_ascii()).count();
-    let per = if odd as f64 / head.len() as f64 > 0.3 { 2 } else { 4 };
-    (n as i64 + per - 1) / per
+    super::compact::estimate(t)
 }
 
 struct Plan {
@@ -615,10 +608,57 @@ async fn stream_answer(cfg: &Config, db: &Db, body: Map<String, Value>, p: &mut 
     Ok(error)
 }
 
+/// (WB-46) The auto-summary layer. When the history would not fit its share of the window, the oldest part is summarised (a model call through the answer
+/// ladder; a plain digest if that fails), the chat is saved with the summary in place of those messages, and the turn goes on with the shorter history.
+/// Ok(None): nothing to do.
+async fn auto_compact(db: &Db, wid: i64, pid: i64, req: &Req, p: &mut Progress, pl: &Plan) -> Result<Option<Vec<Value>>, String> {
+    use super::compact as c;
+    if !pl.dynamic || req.regen_slot > 0 || p.cid == 0 { return Ok(None); }
+    let (ccfg, staged) = { let g = db.c(); (super::settings::project_compact(&g, wid, pid), c::staged_turns(&g, pid)) };
+    let Some(idxs) = c::plan(&req.messages, pl.history_tokens, &ccfg, &staged, false) else { return Ok(None) };
+    p.note = "Compacting earlier messages…".into();
+    p.phase = "compacting".into();
+    if !p.flush(&db.c(), true) { return Err("gone".into()); }
+    let backend = crate::ai::backend(&db.c());
+    let target = (pl.history_tokens * c::SUMMARY_SHARE_PCT / 100).clamp(300, 3000);
+    let made = c::write_summary(backend, req.messages.clone(), idxs.clone(), pl.window, pl.history_tokens).await;
+    let (text, fallback) = match made {
+        Ok(t) => (t, false),
+        Err(e) => {
+            eprintln!("[workbench] auto-compaction: the summary could not be written ({}); the oldest messages were shortened instead", clean(&e, 200));
+            (c::fallback_text(&req.messages, &idxs, target), true)
+        }
+    };
+    let now = now_secs();
+    let mut msgs = req.messages.clone();
+    c::apply(&mut msgs, &idxs, &text, fallback, now);
+    {
+        let g = db.c();
+        if let Some(mut stored) = chat_messages(&g, wid, pid, p.cid) {
+            // the saved chat starts with the same messages (nobody edited it meanwhile): the same change is saved
+            let same = idxs.iter().all(|&i| stored.get(i).zip(req.messages.get(i)).is_some_and(|(a, b)| a.get("role") == b.get("role") && c::text_of(a) == c::text_of(b)));
+            if same {
+                c::apply(&mut stored, &idxs, &text, fallback, now);
+                store_chat(&g, p.cid, &stored);
+            }
+        }
+    }
+    p.note = format!("Compacted {} earlier messages.", idxs.len());
+    Ok(Some(msgs))
+}
+
 /// Everything between the question and the finished answer (`ask()` of workbench-chat.js, moved here). Err("gone") when the turn was cancelled meanwhile.
 async fn turn_body(cfg: &Config, db: &Db, wid: i64, pid: i64, req: &Req, p: &mut Progress) -> Result<(), String> {
     let sync = |p: &mut Progress, force: bool| -> Result<(), String> { if p.flush(&db.c(), force) { Ok(()) } else { Err("gone".into()) } };
-    p.note = "Looking through the sources…".into();
+    let pl = plan(req.window, &req.tier);
+    // (WB-46) a history that would not fit its share of the window is summarised first (the oldest part, never starred or waiting messages)
+    let compacted = auto_compact(db, wid, pid, req, p, &pl).await?;
+    let owned: Req;
+    let req = match compacted {
+        Some(m) => { owned = Req { messages: m, ..req.clone() }; &owned }
+        None => req,
+    };
+    p.note = if p.note.starts_with("Compacted") { format!("{} Looking through the sources…", p.note) } else { "Looking through the sources…".into() };
     sync(p, true)?;
     // the passages for this question (and the one before it: a follow-up like "and his brother?" has no names); what was attached counts too
     let users: Vec<&Value> = req.messages.iter().filter(|m| m.get("role").and_then(Value::as_str) == Some("user")).collect();
@@ -627,7 +667,6 @@ async fn turn_body(cfg: &Config, db: &Db, wid: i64, pid: i64, req: &Req, p: &mut
         format!("{} {}", m.get("content").and_then(Value::as_str).unwrap_or(""), atts)
     }).collect::<Vec<_>>().join(" ");
     let query: String = prev_user.chars().take(600).collect();
-    let pl = plan(req.window, &req.tier);
     let ev = if pl.dynamic {
         evidence_page(&db.c(), wid, pid, &query, 60, Some((pl.evidence_tokens.clamp(20, 200_000) as usize, pl.per_source as usize)), 0, 0)
     } else {
@@ -642,7 +681,10 @@ async fn turn_body(cfg: &Config, db: &Db, wid: i64, pid: i64, req: &Req, p: &mut
     p.phase = "reading".into();
     sync(p, true)?;
     // the newest turns that fit the history share of the window; older ones are condensed into a few lines instead of vanishing
-    let (kept, digest, dropped) = if pl.dynamic { fit_history(&req.messages, pl.history_tokens) } else { (req.messages[req.messages.len().saturating_sub(HISTORY)..].to_vec(), String::new(), 0) };
+    // (WB-46) the chat's summaries go into the system prompt, the rest is the history
+    let summary_block = super::compact::system_block(&req.messages);
+    let plain: Vec<Value> = req.messages.iter().filter(|m| !super::compact::is_summary(m)).cloned().collect();
+    let (kept, digest, dropped) = if pl.dynamic { fit_history(&plain, (pl.history_tokens - estimate(&summary_block)).max(pl.history_tokens / 2)) } else { (plain[plain.len().saturating_sub(HISTORY)..].to_vec(), String::new(), 0) };
     // a message that asked the GM questions is sent as its preface plus the plain list of what it asked (the model must know what it asked)
     let sent = |m: &Value| -> String {
         let text = m.get("content").and_then(Value::as_str).unwrap_or("");
@@ -761,6 +803,7 @@ async fn turn_body(cfg: &Config, db: &Db, wid: i64, pid: i64, req: &Req, p: &mut
         let n = p.cites.len();
         p.note = format!("Read {n} passage{}. Writing…  (≈{} of {} tokens in use{})", if n == 1 { "" } else { "s" }, fmt(used), fmt(pl.window), if dropped > 0 { format!(", {dropped} older messages condensed") } else { String::new() });
     }
+    system.push_str(&summary_block);
     if !digest.is_empty() {
         system.push_str(&format!("\n\nEARLIER IN THIS CONVERSATION (condensed; the newest turns follow in full):\n{digest}"));
     }

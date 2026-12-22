@@ -83,6 +83,32 @@ pub(crate) async fn items(backend: &Backend, model: &str, system: &str, user: &s
     }
 }
 
+/// (WB-46) One summary text of a chat's old part, read by the same ladder: `{"summary": "…"}`, plain JSON, or just the text (a model that ignores the
+/// schema and writes the summary is believed). `need` is the room (tokens) the summary may take.
+pub(crate) async fn summary(backend: &Backend, model: &str, system: &str, user: &str, window: i64, need: i64) -> Result<String, String> {
+    let schema = json!({"type": "object", "properties": {"summary": {"type": "string"}}, "required": ["summary"]});
+    let plain = |raw: &str| -> Option<String> {
+        let (t, _) = crate::ai::strip_leaked_reasoning(raw);
+        let t = t.trim().trim_start_matches("```").trim_end_matches("```").trim().to_string();
+        if t.is_empty() { None } else { Some(t) }
+    };
+    let parse_json = |raw: &str| -> Option<Parsed> {
+        if let Some(p) = answer::parse_lenient_with(raw, &|v| v.get("summary").is_some_and(Value::is_string)).filter(|p| p.value.get("summary").is_some_and(Value::is_string)) { return Some(p); }
+        // no JSON object at all: the text is the summary
+        if raw.contains('{') && raw.contains("\"summary\"") { return None; }
+        plain(raw).map(|t| Parsed { value: json!({"summary": t}), cut: false, fixed: true })
+    };
+    let parse_lines = |raw: &str| plain(raw).map(|t| json!({"summary": t}));
+    let kit = answer::Kit { parse_json: &parse_json, parse_lines: &parse_lines, normalize: |v| v, system_lines: "You condense a conversation for a game master. Reply with the plain summary only, nothing else.", lines_suffix: "\n\nANSWER FORMAT (plain text, not JSON): the summary only, no preamble.".into(), need };
+    let prompt_tokens = crate::long_io::est(user) + crate::long_io::est(system) + 60;
+    let ask = answer::Ask { backend, model, system, user, schema: &schema, fields: vec![], think: "off", window, prompt_tokens, temperature: 0.3, start_try: 1, kit: Some(&kit) };
+    let ans = answer::ask_build(&ask, &|_, _| true).await;
+    match ans.draft.and_then(|d| d["summary"].as_str().map(str::to_string)).filter(|t| !t.trim().is_empty()) {
+        Some(t) => Ok(t),
+        None => Err(ans.failure.map(|f| if f.hint.is_empty() { f.text } else { format!("{} {}", f.text, f.hint) }).unwrap_or_else(|| "The model did not answer".into())),
+    }
+}
+
 /// The kinds a request may use: the ones the GM named that this world has, else all of the world's kinds.
 pub(crate) fn world_kinds(db: &rusqlite::Connection, wid: i64, named: &[String]) -> Vec<String> {
     let all: Vec<String> = db.query_row("SELECT * FROM worlds WHERE id = ?1", [wid], |r| crate::layout::row_map(r)).ok()

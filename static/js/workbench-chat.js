@@ -7,6 +7,8 @@
   const API = (pid, path) => "/api/ai/projects/" + pid + path;
   const HISTORY = 14;          // how many earlier messages go with each question
   let pid = null, chatId = null, messages = [], busy = false;
+  // (WB-46) a long chat opens with its newest page: where the loaded messages start, how many there are, how many summaries it holds
+  let chatMeta = { start: 0, total: 0, summaries: 0 };
   let askFirst = false;         // the composer's "Ask me first": one message only
   let createOn = false;         // the composer's "✨ Create": the next message makes a new entity as a draft (one message only; a request to create something switches it on by itself, server side)
   let pasteReady = false;       // the composer's "Write as entity text": one message only (a request to write an entity switches it on by itself, server side)
@@ -157,6 +159,7 @@
 
   // ── the conversation on screen ──
   function bubble(m, i) {
+    if (root.wbCompact && root.wbCompact.isSummary(m)) return summaryBubble(m, i);
     const wrap = document.createElement("div");
     wrap.className = "wb-msg wb-msg-" + m.role;
     wrap.dataset.msg = String(i);
@@ -177,6 +180,7 @@
       if (h) { const a = document.createElement("a"); a.href = h.href; a.textContent = " — " + h.label; body.appendChild(a); }
     } else body.textContent = m.content;
     wrap.appendChild(body);
+    if (chatId && m.state !== "running" && m.state !== "waiting" && m.content && root.wbCompact) { const st = starButton(m, i); wrap.classList.toggle("wb-msg-starred", !!m.starred); wrap.insertBefore(st, wrap.firstChild); }
     // the takes first, and the questions the AI stopped on under them (workbench-ask.js): an answer card, or what was answered
     if (m.role === "assistant" && root.wbVariants && Array.isArray(m.variants) && m.variants.length) wrap.appendChild(variantsBlock(m, i));
     if (m.role === "assistant" && m.ask && root.wbAsk) wrap.appendChild(askCard(m));
@@ -728,7 +732,7 @@
     const at = back ? (back.variants || []).findIndex((x) => x.n === n) : -1;
     if (at >= 0) { back.tab = at; render(); }
   }
-  function render() {
+  function render(keepScroll) {
     const log = $("wb-chat-log");
     log.replaceChildren();
     if (!messages.length) {
@@ -747,8 +751,15 @@
       hint.appendChild(chips);
       log.appendChild(hint);
     }
+    if (chatMeta.start > 0 && root.wbCompact) {
+      const more = document.createElement("div"); more.className = "wb-load-earlier";
+      const b = document.createElement("button"); b.type = "button"; b.id = "wb-load-earlier"; b.textContent = root.wbCompact.loadEarlierLabel(chatMeta);
+      b.onclick = () => loadEarlier(b);
+      const sh = document.createElement("span"); sh.className = "wb-sub"; sh.textContent = root.wbCompact.shownLine(chatMeta, messages.length);
+      more.append(b, sh); log.appendChild(more);
+    }
     messages.forEach((m, i) => log.appendChild(bubble(m, i)));
-    log.scrollTop = log.scrollHeight;
+    if (!keepScroll) log.scrollTop = log.scrollHeight;
     hydratePreviews(log);
   }
   // (WB-41) a structured description shows as the entity page will render it (the server's renderer, names linked); "Show markdown" swaps to the raw text Copy copies
@@ -773,6 +784,96 @@
     });
   }
 
+  // ── (WB-46) long chats: earlier messages, summaries, Compact now, Undo ──
+  async function loadEarlier(btn) {
+    if (!chatId || chatMeta.start <= 0) return;
+    btn.disabled = true; btn.textContent = "Loading…";
+    const log = $("wb-chat-log"), before = log.scrollHeight - log.scrollTop;
+    const r = await json("GET", API(pid, "/chats/" + chatId + root.wbCompact.pageQuery(chatMeta.start)));
+    if (!r.ok) { btn.disabled = false; btn.textContent = "Could not load earlier messages — try again"; return; }
+    const older = (r.data.messages || []).map((m) => Object.assign({ citations: [] }, m));
+    const got = root.wbCompact.prepend(messages, older, r.data);
+    messages = got.messages; chatMeta.start = got.start; chatMeta.total = r.data.total;
+    render(true);
+    log.scrollTop = log.scrollHeight - before;   // the reader stays on the message they were reading
+  }
+  function syncCompactButtons() {
+    const u = $("wb-chat-undo-compact"), c = $("wb-chat-compact");
+    if (c) c.disabled = !chatId || busy;
+    if (u) u.disabled = !chatId || busy || !chatMeta.summaries;
+  }
+  async function compactNow() {
+    if (!chatId || busy) return;
+    const btn = $("wb-chat-compact"); btn.disabled = true; const old = btn.textContent; btn.textContent = "Compacting earlier messages…"; say("Compacting earlier messages…");
+    let r = null;
+    try { r = await json("POST", API(pid, "/chats/" + chatId + "/summarise"), { window: await windowTokens() }); } catch (_) { r = null; }
+    btn.textContent = old;
+    const res = root.wbCompact.compactResult(r && r.ok ? Object.assign({ ok: true }, r.data) : (r && r.data) || null);
+    await open(chatId);
+    say(res.text);
+  }
+  async function undoCompact() {
+    if (!chatId || busy) return;
+    const r = await json("POST", API(pid, "/chats/" + chatId + "/compact/undo"), {});
+    await open(chatId);
+    say(r.ok ? root.wbCompact.undoText(r.data) : (r.data && r.data.detail) || "Could not undo.");
+  }
+  // the summary message: its text (editable), who wrote it, and the originals under a fold
+  function summaryBubble(m, i) {
+    const wrap = document.createElement("div");
+    wrap.className = "wb-msg wb-msg-assistant wb-msg-summary"; wrap.dataset.msg = String(i); wrap.dataset.summary = m.id || "";
+    const h = document.createElement("div"); h.className = "wb-summary-title"; h.textContent = "🗜 " + root.wbCompact.summaryTitle(m); wrap.appendChild(h);
+    const body = document.createElement("div"); body.className = "wb-msg-body wb-summary-text"; body.textContent = m.content; wrap.appendChild(body);
+    const note = document.createElement("p"); note.className = "wb-sub wb-summary-note"; note.textContent = root.wbCompact.summaryNote(m); wrap.appendChild(note);
+    const bar = document.createElement("div"); bar.className = "wb-msg-actions"; wrap.appendChild(bar);
+    const edit = document.createElement("button"); edit.type = "button"; edit.textContent = "Edit summary"; bar.appendChild(edit);
+    edit.onclick = () => {
+      const ta = document.createElement("textarea"); ta.className = "wb-input wb-summary-edit"; ta.rows = 8; ta.maxLength = 12000; ta.value = m.content; ta.setAttribute("aria-label", "Chat summary text");
+      const row = document.createElement("div"); row.className = "wb-msg-actions";
+      const save = document.createElement("button"); save.type = "button"; save.textContent = "Save summary";
+      const cancel = document.createElement("button"); cancel.type = "button"; cancel.textContent = "Cancel";
+      const err = document.createElement("span"); err.className = "wb-sub"; err.setAttribute("role", "alert");
+      row.append(save, cancel, err);
+      body.replaceChildren(ta); bar.hidden = true; wrap.insertBefore(row, bar.nextSibling); ta.focus();
+      cancel.onclick = () => { render(true); };
+      save.onclick = async () => {
+        const text = ta.value.trim(); if (!text) { err.textContent = "The summary cannot be empty."; return; }
+        save.disabled = true;
+        const r = await json("POST", API(pid, "/chats/" + chatId + "/summary"), { id: m.id, text });
+        if (!r.ok) { save.disabled = false; err.textContent = (r.data && r.data.detail) || "Could not save the summary."; return; }
+        m.content = text; m.edited = true; m.fallback = false; render(true);
+      };
+    };
+    const fold = document.createElement("details"); fold.className = "wb-summary-fold";
+    const sm = document.createElement("summary"); sm.textContent = root.wbCompact.foldLabel(m, false); fold.appendChild(sm);
+    const list = document.createElement("div"); list.className = "wb-summary-archive"; fold.appendChild(list);
+    let loaded = false;
+    fold.addEventListener("toggle", async () => {
+      sm.textContent = root.wbCompact.foldLabel(m, fold.open);
+      if (!fold.open || loaded) return;
+      list.textContent = "Loading…";
+      const r = await json("GET", API(pid, "/chats/" + chatId + "/archive?id=" + encodeURIComponent(m.id)));
+      if (!r.ok) { list.textContent = "Could not load the messages."; return; }
+      loaded = true; list.replaceChildren();
+      (r.data.messages || []).forEach((x) => { const d = document.createElement("div"); d.className = "wb-archived wb-msg-" + x.role; const w = document.createElement("strong"); w.textContent = x.role === "user" ? "You: " : "AI: "; const t = document.createElement("span"); t.textContent = String(x.content || "").slice(0, 3000); d.append(w, t); list.appendChild(d); });
+    });
+    wrap.appendChild(fold);
+    return wrap;
+  }
+  // a star keeps a message word for word when the chat is compacted
+  function starButton(m, i) {
+    const b = document.createElement("button"); b.type = "button"; b.className = "wb-star";
+    const sync = () => { b.textContent = m.starred ? "★" : "☆"; b.setAttribute("aria-pressed", m.starred ? "true" : "false"); b.title = m.starred ? "Starred: kept word for word when the chat is compacted (click to unstar)" : "Star: keep this message word for word when the chat is compacted"; b.setAttribute("aria-label", b.title); };
+    sync();
+    b.onclick = async () => {
+      const on = !m.starred; b.disabled = true;
+      const r = await json("POST", API(pid, "/chats/" + chatId + "/star"), { index: chatMeta.start + i, on });
+      b.disabled = false;
+      if (r.ok) { m.starred = on || undefined; sync(); }
+    };
+    return b;
+  }
+
   // ── the saved chats of the project ──
   async function loadList(selectId, q) {
     const r = await json("GET", API(pid, "/chats" + (q ? "?q=" + encodeURIComponent(q) : "")));
@@ -787,12 +888,13 @@
   }
   async function open(cid) {
     stopFollowing(); setBusy(false); say("");
-    chatId = cid || null; messages = [];
+    chatId = cid || null; messages = []; chatMeta = { start: 0, total: 0, summaries: 0 };
     if (cid) {
-      const r = await json("GET", API(pid, "/chats/" + cid));
-      if (r.ok) messages = (r.data.messages || []).map((m) => Object.assign({ citations: [] }, m));
+      const r = await json("GET", API(pid, "/chats/" + cid + (root.wbCompact ? root.wbCompact.pageQuery() : "")));
+      if (r.ok) { messages = (r.data.messages || []).map((m) => Object.assign({ citations: [] }, m)); chatMeta = root.wbCompact ? root.wbCompact.fresh(r.data) : chatMeta; }
     }
     render();
+    syncCompactButtons();
     const run = window.wbTurn && wbTurn.running(messages);
     if (run && chatId === cid) { resume(run); return; }
     // a question left waiting when the chat was closed is waiting still: say it out loud for the reader
@@ -827,6 +929,7 @@
     b.textContent = on ? "Stop ■" : "Send";
     b.classList.toggle("wb-stopping", on);
     $("wb-chat-input").disabled = false;
+    syncCompactButtons();
   }
   async function send() {
     if (busy) { cancelTurn(); return; }
@@ -1273,6 +1376,7 @@
       wbDownload(title, "# " + title + "\n\n" + messages.map((m) => (m.role === "user" ? "**You:** " : "**Assistant:** ") + m.content + (m.citations && m.citations.length && m.role === "assistant" ? "\n\n_Evidence: " + m.citations.filter((c) => new RegExp("\\b" + c.id + "\\b").test(m.content)).map((c) => "[" + c.id + "] " + c.title).join("; ") + "_" : "")).join("\n\n---\n\n") + "\n");
     };
     $("wb-chat-new").onclick = () => { $("wb-chat-list").value = ""; open(null); input.focus(); };
+    if ($("wb-chat-compact")) { $("wb-chat-compact").onclick = compactNow; $("wb-chat-undo-compact").onclick = undoCompact; }
     $("wb-chat-delete").onclick = async () => {
       if (!chatId || !confirm("Delete this chat?")) return;
       await json("POST", API(pid, "/chats/" + chatId + "/delete"), {});
