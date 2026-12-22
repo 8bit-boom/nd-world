@@ -36,9 +36,9 @@ for (const look of W.LOOKS.filter((l) => l.name === 'desktop-dark' || l.name ===
     const summary = page.locator('.wb-paste[data-field=summary]');
     await summary.waitFor({ timeout: 20000 });
     await summary.locator('[data-paste=put]').click();
-    await summary.locator('.wb-paste-put input[name=apply-now]').check();
     await summary.locator('.wb-paste-put input[type=search]').fill('Arena ' + look.name);
     await summary.locator('.wb-paste-opt', { hasText: 'Arena ' + look.name }).click();
+    await summary.locator('.wb-put-write').click();
     await summary.locator('.wb-paste-status', { hasText: 'Written now' }).waitFor({ timeout: 20000 });
     await W.shot(page, 'wb43-applied-' + look.name);
     const o = await W.overflow(page);

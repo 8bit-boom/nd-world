@@ -81,7 +81,9 @@ for (const look of W.LOOKS) {
     // Put into a new entity keeps the markdown byte for byte (GM-only draft)
     await desc.locator('[data-paste=put]').click();
     await desc.locator('.wb-paste-new').click();
-    await desc.locator('.wb-paste-status', { hasText: 'new entity' }).waitFor();
+    await desc.locator('.wb-paste-newname button', { hasText: 'Preview' }).click();
+    await desc.locator('.wb-put-stage').click();
+    await desc.locator('.wb-paste-status', { hasText: 'Staged as a draft' }).waitFor();
     const list = await (await page.request.get(gw.base + '/api/ai/projects/' + pid + '/changes')).json();
     const made = list.changes.find((c) => c.action === 'create');
     assert.equal(made.payload.name, 'The Barracks of Lattis');

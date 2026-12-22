@@ -1,0 +1,158 @@
+"use strict";
+// (WB-43) Put generated text into existing entities: the page's pure logic (modes, targets, what the project may write, the composer shortcut in English
+// and Russian, the words of the reports). The final text is always composed on the server (world_workbench/put.rs); nothing here decides what gets written.
+// Shared with the node tests.
+(function (root) {
+  const MODES = [
+    { id: "replace", label: "Replace" },
+    { id: "after", label: "Add after" },
+    { id: "before", label: "Add before" },
+    { id: "section", label: "Add as new ## section" },
+    { id: "fill", label: "Fill only if empty" },
+  ];
+  const BASE_TARGETS = [
+    { id: "summary", label: "Summary", oneLine: true },
+    { id: "description", label: "Description" },
+    { id: "tags", label: "Tags", list: true },
+    { id: "gm_note", label: "GM note (a new note, GM only)", note: true },
+  ];
+
+  // the target a block of the answer belongs to (an nd-text block's field name); template fields are offered by the entity (field:<id>)
+  function targetFor(field) {
+    const f = String(field || "").toLowerCase();
+    if (f === "summary") return "summary";
+    if (f === "description" || f === "body" || f === "text" || f === "") return "description";
+    if (f === "tags") return "tags";
+    if (f === "notes" || f === "gm_note" || f === "gm_notes") return "gm_note";
+    return f.startsWith("field:") ? f : "description";
+  }
+
+  // which modes make sense for a target (the server refuses the others with words)
+  function modesFor(target) {
+    const t = String(target || "");
+    if (t === "gm_note") return MODES.filter((m) => m.id === "after" || m.id === "fill");
+    if (t === "summary" || t === "tags") return MODES.filter((m) => m.id !== "section");
+    return MODES;
+  }
+
+  // "ask each time" (the default), "Apply-now buttons" or "auto-apply drafts" from the project's write policy
+  function policyOf(writePolicy) {
+    if (writePolicy === "auto_apply") return "auto";
+    if (writePolicy === "draft_on_approval") return "apply_buttons";
+    return "ask";
+  }
+  const POLICY_LABELS = { ask: "Ask each time", apply_buttons: "Apply-now buttons", auto: "Auto-apply drafts" };
+  const WRITE_POLICY_FOR = { ask: "propose_only", apply_buttons: "draft_on_approval", auto: "auto_apply" };
+
+  // the main button of the put flow for a policy
+  function primaryAction(policy) { return policy === "ask" ? "stage" : "write"; }
+
+  // ── the composer shortcut: "put this into Barracks", "create it as a location" (English and Russian) ──
+  const FIELD_WORDS = [
+    [/\b(?:summary|short description|blurb)\b|кратк\p{L}*\s+описани\p{L}*|саммари|резюме/iu, "summary"],
+    [/\b(?:tags?)\b|тег\p{L}*|метк\p{L}*/iu, "tags"],
+    [/\bgm[ -]?notes?\b|\bnotes?\b|заметк\p{L}*|примечани\p{L}*/iu, "gm_note"],
+    [/\b(?:description|text|body|lore)\b|описани\p{L}*|текст\p{L}*/iu, "description"],
+  ];
+  const MODE_WORDS = [
+    [/\s+(?:as\s+a\s+new\s+section|as\s+a\s+section|as\s+new\s+section|new\s+section)\s*$|\s+новым\s+разделом\s*$|\s+отдельным\s+разделом\s*$/iu, "section"],
+    [/\s+(?:at\s+the\s+end|after\s+the\s+(?:existing\s+)?text|to\s+the\s+end|(?:and\s+)?keep\s+the\s+old\s+text)\s*$|\s+в\s+конец\s*$|\s+после\s+текста\s*$/iu, "after"],
+    [/\s+(?:at\s+the\s+(?:start|beginning)|before\s+the\s+(?:existing\s+)?text|to\s+the\s+(?:start|beginning))\s*$|\s+в\s+начало\s*$|\s+перед\s+текстом\s*$/iu, "before"],
+    [/\s+(?:only\s+if\s+(?:it\s+is\s+)?empty|if\s+empty)\s*$|\s+только\s+если\s+пусто\p{L}*\s*$|\s+если\s+пусто\p{L}*\s*$/iu, "fill"],
+    [/\s+(?:replacing\s+the\s+(?:old\s+)?text|and\s+replace(?:\s+the\s+(?:old\s+)?text)?|overwrite)\s*$|\s+вместо\s+(?:старого\s+)?текста\s*$|\s+заменив\s+текст\s*$/iu, "replace"],
+  ];
+  const KIND_WORDS = {
+    location: "location", place: "location", city: "location", town: "location", локация: "location", локацию: "location", место: "location", город: "location",
+    character: "character", npc: "character", person: "character", персонаж: "character", персонажа: "character", нпс: "character",
+    organization: "organization", organisation: "organization", faction: "organization", guild: "organization", организация: "organization", организацию: "organization", фракция: "organization", фракцию: "organization", гильдия: "organization", гильдию: "organization",
+    creature: "creature", monster: "creature", существо: "creature", монстр: "creature", монстра: "creature",
+    item: "item", object: "item", предмет: "item", вещь: "item",
+    event: "event", событие: "event",
+  };
+  const PUT_EN = /^\s*(?:please\s+|pls\s+|now\s+)?(?:put|add|write|paste|save|insert|move|push|send|store|append)\s+(?:this|it|that|the\s+above|the\s+last\s+(?:answer|text)|the\s+text|(?:the\s+)?(?:summary|description|tags?|gm\s*notes?|notes?))(?:\s+(?:text|description|summary|tags?|answer))?\s+(?:in|into|to|onto|under|inside)\s+(?:the\s+)?(?:entity\s+|page\s+)?(.+?)\s*[.!]?\s*$/iu;
+  const PUT_RU = /^\s*(?:пожалуйста[, ]+\s*)?(?:положи|добавь|запиши|внеси|вставь|сохрани|перенеси|закинь|помести)\s+(?:это|его|её|текст|выше|выше\s+написанное|(?:кратк\p{L}+\s+)?описание|саммари|теги|заметку)?\s*(?:в|во|к|на|для)\s+(?:сущность\s+|страницу\s+)?(.+?)\s*[.!]?\s*$/iu;
+  const MAKE_EN = /^\s*(?:please\s+|pls\s+|now\s+)?(?:create|make|save|turn)\s+(?:this|it|that)\s+(?:into\s+|as\s+)(?:a\s+|an\s+|the\s+)?(?:new\s+)?(?:entity\s+(?:of\s+kind\s+)?|page\s+)?([\p{L}][\p{L} -]*?)(?:\s+(?:called|named)\s+["“']?(.+?)["”']?)?\s*[.!]?\s*$/iu;
+  const MAKE_RU = /^\s*(?:пожалуйста[, ]+\s*)?(?:создай|сделай|сохрани|оформи)\s+(?:это|его|её)?\s*(?:как|в\s+виде)\s+(?:новую\s+|новый\s+|новое\s+)?([\p{L}][\p{L} -]*?)(?:\s+(?:под\s+названием|по\s+имени|называется)\s+["«“']?(.+?)["»”']?)?\s*[.!]?\s*$/iu;
+
+  function stripQuotes(s) { return String(s || "").trim().replace(/^["“«'`]+|["”»'`]+$/g, "").trim(); }
+
+  function detectIntent(text) {
+    const t = String(text || "").trim();
+    if (!t || t.length > 200 || t.includes("\n")) return null;
+    let m = MAKE_EN.exec(t) || MAKE_RU.exec(t);
+    if (m) {
+      const kind = KIND_WORDS[m[1].trim().toLowerCase()] || "";
+      if (kind) return { type: "create", kind, name: stripQuotes(m[2] || ""), word: m[1].trim() };
+    }
+    m = PUT_EN.exec(t) || PUT_RU.exec(t);
+    if (!m) return null;
+    let rest = m[1], mode = "";
+    for (let guard = 0; guard < 3; guard++) {
+      const hit = MODE_WORDS.find(([re]) => re.test(rest));
+      if (!hit) break;
+      if (!mode) mode = hit[1];
+      rest = rest.replace(hit[0], "");
+    }
+    const name = stripQuotes(rest);
+    if (!name || name.length > 120) return null;
+    // the field named in the sentence ("put the summary into Barracks")
+    const head = t.slice(0, t.length - m[1].length);
+    const f = FIELD_WORDS.find(([re]) => re.test(head));
+    return { type: "put", name, target: f ? f[1] : "", mode };
+  }
+
+  // ── pickers and reports ──
+  function badgeOf(e) {
+    if (e.about) return "this chat is about it";
+    if (e.recent) return "put into lately";
+    if (e.named) return "named in the text";
+    return "";
+  }
+  function rowLabel(e) { return (e.name || "(unnamed)") + " · " + (e.kind || ""); }
+
+  // the confident choice among the entities a name search found: one exact match, else a single result
+  function pickOne(list, name) {
+    const l = (list || []).filter((e) => e && e.id);
+    const exact = l.filter((e) => e.exact || String(e.name || "").toLowerCase() === String(name || "").toLowerCase());
+    if (exact.length === 1) return exact[0];
+    if (!exact.length && l.length === 1) return l[0];
+    return null;
+  }
+
+  // one line for the whole bulk report
+  function bulkLine(rep) {
+    const parts = [];
+    if (rep.applied) parts.push("wrote " + rep.applied);
+    if (rep.noop) parts.push(rep.noop + " had nothing to change");
+    if (rep.failed) parts.push(rep.failed + " failed");
+    return parts.length ? parts.join(", ").replace(/^./, (c) => c.toUpperCase()) + "." : "Nothing was written.";
+  }
+  function itemLine(r, names) {
+    const who = r.name || (names && names[r.i]) || "item " + (r.i + 1);
+    if (r.ok === false) return who + ": not written — " + (r.detail || "it failed") + ".";
+    if (r.noop) return who + ": nothing to change.";
+    if (r.staged) return who + ": staged as a draft.";
+    if (r.created) return "Created “" + who + "” (GM only).";
+    return (r.label || "Text") + " of " + who + ": written" + (r.replayed ? " (already)" : "") + ".";
+  }
+  // Undo all goes back through the changes newest first (an older write cannot be undone under a newer one that touched the same entity)
+  function undoOrder(ids) { return (ids || []).slice().reverse(); }
+  function undoLine(done, refused) {
+    if (!refused) return "Undid " + done + " write" + (done === 1 ? "" : "s") + ".";
+    return "Undid " + done + ", " + refused + " could not be undone (the entity was edited since): see Drafts & Changes.";
+  }
+
+  // the diff of a preview as rows for the page: {kind: add|del|eq|gap, text}
+  function diffRows(lines) {
+    return (lines || []).map((l) => (l.t === "gap" ? { kind: "gap", text: "… " + l.n + " unchanged line" + (l.n === 1 ? "" : "s") + " …" } : { kind: l.t, text: l.x || "" }));
+  }
+  function sizeLine(p) {
+    if (!p.changed) return "No change: the entity already has this.";
+    if (p.added_note) return "A new GM note of " + p.added + " characters.";
+    return "+" + p.added + " / −" + p.removed + " characters.";
+  }
+
+  const api = { MODES, BASE_TARGETS, targetFor, modesFor, policyOf, primaryAction, POLICY_LABELS, WRITE_POLICY_FOR, detectIntent, badgeOf, rowLabel, pickOne, bulkLine, itemLine, undoOrder, undoLine, diffRows, sizeLine };
+  if (typeof module !== "undefined" && module.exports) module.exports = api;
+  root.wbPut = api;
+})(typeof window !== "undefined" ? window : globalThis);

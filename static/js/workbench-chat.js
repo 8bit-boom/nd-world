@@ -66,58 +66,46 @@
     if (typeof loadProjectChanges === "function") loadProjectChanges(pid);
     return a;
   }
+  // (WB-43) "Put into…": the picker, diff preview, modes and bulk live in workbench-put-ui.js; the server composes the final text
   function putPanel(block) {
-    const old = block.querySelector(".wb-paste-put");
-    if (old) { old.remove(); return; }
-    const field = block.dataset.field;
-    const all = blocksAround(block);
-    const panel = document.createElement("div"); panel.className = "wb-paste-put";
-    const status = document.createElement("div"); status.className = "wb-paste-status"; status.setAttribute("role", "status");
-    const done = (r, what) => {
-      status.textContent = "";
-      if (!r.ok) { status.textContent = (r.applyFailed ? "It is staged as a draft, but writing it failed: " : "Could not stage it: ") + ((r.data && r.data.detail) || r.status); return; }
-      status.appendChild(document.createTextNode(r.applied ? "Written now: " + what + ". Undo it in Drafts & Changes. " : "Staged as a draft (GM only): " + what + ". "));
-      const a = document.createElement("button"); a.type = "button"; a.className = "wb-paste-btn"; a.textContent = "Review in Drafts & Changes";
-      a.onclick = () => { if (typeof showProjectWorkbenchPanel === "function") showProjectWorkbenchPanel("changes"); if (typeof loadProjectChanges === "function") loadProjectChanges(pid); };
-      status.appendChild(a);
-    };
-    const search = document.createElement("input"); search.type = "search"; search.className = "wb-input"; search.placeholder = "Find an entity to put it into…"; search.setAttribute("aria-label", "Find an entity");
-    const nowLab = document.createElement("label"); nowLab.className = "wb-paste-now";
-    const nowBox = document.createElement("input"); nowBox.type = "checkbox"; nowBox.name = "apply-now";
-    nowLab.append(nowBox, document.createTextNode(" Apply now (write it into the world at once; GM-only, undo stays in Drafts & Changes)"));
-    const list = document.createElement("div"); list.className = "wb-paste-results";
-    const nameBox = document.createElement("div"); nameBox.className = "wb-paste-newname"; nameBox.style.display = "none";
-    const nameIn = document.createElement("input"); nameIn.type = "text"; nameIn.className = "wb-input"; nameIn.placeholder = "Name of the new entity"; nameIn.setAttribute("aria-label", "Name of the new entity");
-    const go = document.createElement("button"); go.type = "button"; go.className = "wb-paste-btn"; go.textContent = "Create draft";
-    nameBox.append(nameIn, go);
-    const createNew = async () => {
-      const payload = root.wbPaste.payloadFrom(all);
-      if (!payload.name) payload.name = nameIn.value.trim();
-      if (!payload.name) { nameBox.style.display = ""; nameIn.focus(); status.textContent = "A new entity needs a name."; return; }
-      done(await stagePaste(payload, payload.name, "", nowBox.checked), "new entity “" + payload.name + "”");
-    };
-    go.onclick = createNew;
-    const row = (label, fn, cls) => { const b = document.createElement("button"); b.type = "button"; b.className = "wb-paste-opt" + (cls ? " " + cls : ""); b.textContent = label; b.onclick = fn; return b; };
-    const fill = async () => {
-      const q = search.value.trim().toLowerCase();
-      let es = [];
-      try { es = await entityPicker(); } catch (_) { es = []; }
-      if (q !== search.value.trim().toLowerCase()) return; // a later keystroke has its own call; two calls must not both add rows
-      list.replaceChildren();
-      list.appendChild(row("＋ New entity from this text (" + all.filter((b) => b.field !== root.wbPaste.NOTES && b.text).map((b) => root.wbPaste.label(b.field)).join(", ") + ")", createNew, "wb-paste-new"));
-      es.filter((e) => !q || (e.name || "").toLowerCase().includes(q)).slice(0, 8).forEach((e) => {
-        list.appendChild(row((e.name || "(unnamed)") + " · " + (e.kind || ""), async () => {
-          const payload = root.wbPaste.payloadFrom(all, field);
-          delete payload.name;
-          if (field === "name") payload.name = (all.find((b) => b.field === "name") || {}).text;
-          done(await stagePaste(payload, root.wbPaste.label(field) + " for " + e.name, e.id, nowBox.checked), root.wbPaste.label(field).toLowerCase() + " of “" + e.name + "”");
-        }));
-      });
-    };
-    search.oninput = fill;
-    panel.append(search, nowLab, list, nameBox, status);
-    block.appendChild(panel);
-    fill();
+    initPutUi();
+    if (root.wbPutUi) root.wbPutUi.panel(block, blocksAround(block), block.dataset.field);
+  }
+  function openChangesPanel() {
+    if (typeof showProjectWorkbenchPanel === "function") showProjectWorkbenchPanel("changes");
+    if (typeof loadProjectChanges === "function") loadProjectChanges(pid);
+  }
+  function initPutUi() {
+    if (!root.wbPutUi) return;
+    root.wbPutUi.init({
+      json, api: (path) => API(pid, path), chatId: () => chatId, kinds: () => null,
+      writePolicy: () => { const e = $("project-write-policy-input"); return e ? e.value : "propose_only"; },
+      openChanges: openChangesPanel,
+      refreshChanges: () => { if (typeof loadProjectChanges === "function") loadProjectChanges(pid); },
+    });
+  }
+  // the composer shortcut ("put this into Barracks", "create it as a location"): the last answer, a confirm card, never a silent write
+  function lastAnswer() {
+    for (let i = messages.length - 1; i >= 0; i--) { const m = messages[i]; if (m.role === "assistant" && m.content && m.state !== "running" && m.state !== "waiting") return m; }
+    return null;
+  }
+  async function putShortcut(text) {
+    if (!root.wbPut || !root.wbPutUi) return false;
+    const intent = root.wbPut.detectIntent(text);
+    const m = intent && lastAnswer();
+    if (!m) return false;
+    const blocks = root.wbPaste.blocks(m.content).filter((b) => b.field !== root.wbPaste.NOTES);
+    const pick = intent.target ? blocks.find((b) => root.wbPut.targetFor(b.field) === intent.target) : null;
+    const chosen = pick || blocks[0] || null;
+    const body = chosen ? chosen.text : root.wbPaste.clean(m.content.replace(/\[\[[^\]]*\]\]/g, ""));
+    if (!body) return false;
+    const log = $("wb-chat-log");
+    const u = document.createElement("div"); u.className = "wb-msg wb-msg-user"; const ub = document.createElement("div"); ub.className = "wb-msg-body"; ub.textContent = text; u.appendChild(ub);
+    log.appendChild(u);
+    initPutUi();
+    const card = await root.wbPutUi.card(intent, body, chosen ? chosen.field : "description");
+    log.appendChild(card); log.scrollTop = log.scrollHeight;
+    return true;
   }
   // (WB-13) the chip of a draft the chat staged: Review opens Drafts & Changes, Create/Apply writes it (GM-only until turned on), Discard drops it; the result stays on the chip
   async function draftClick(e) {
@@ -761,6 +749,8 @@
     messages.forEach((m, i) => log.appendChild(bubble(m, i)));
     if (!keepScroll) log.scrollTop = log.scrollHeight;
     hydratePreviews(log);
+    initPutUi();
+    if (root.wbPutUi) root.wbPutUi.decorate(log);
   }
   // (WB-41) a structured description shows as the entity page will render it (the server's renderer, names linked); "Show markdown" swaps to the raw text Copy copies
   let pasteRaw = false;
@@ -941,6 +931,7 @@
     if (!text) text = "Look at what I attached and tell me what matters for this world.";
     input.value = "";
     try { if (window.ndComposer) ndComposer.clear(localStorage, draftKey()); } catch (e) { /* optional */ }
+    if (!(attach && attach.hasAny()) && await putShortcut(text)) return;
     return ask(text);
   }
   // the last answer again: it is dropped and its question asked anew (the sources may have changed since)

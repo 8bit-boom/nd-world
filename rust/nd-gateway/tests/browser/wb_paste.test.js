@@ -54,6 +54,7 @@ for (const look of W.LOOKS) {
     await summary.locator('[data-paste=put]').click();
     await summary.locator('.wb-paste-put input[type=search]').fill('Lattis ' + look.name);
     await summary.locator('.wb-paste-opt', { hasText: 'Lattis ' + look.name }).click();
+    await summary.locator('.wb-put-stage').click();
     await summary.locator('.wb-paste-status', { hasText: 'Staged as a draft' }).waitFor();
     await W.shot(page, 'wb28-put-' + look.name);
     const list = await (await page.request.get(gw.base + '/api/ai/projects/' + pid + '/changes')).json();
@@ -68,7 +69,9 @@ for (const look of W.LOOKS) {
     const desc = page.locator('.wb-paste[data-field=description]');
     await desc.locator('[data-paste=put]').click();
     await desc.locator('.wb-paste-new').click();
-    await desc.locator('.wb-paste-status', { hasText: 'new entity' }).waitFor();
+    await desc.locator('.wb-paste-newname button', { hasText: 'Preview' }).click();
+    await desc.locator('.wb-put-stage').click();
+    await desc.locator('.wb-paste-status', { hasText: 'Staged as a draft' }).waitFor();
     const list2 = await (await page.request.get(gw.base + '/api/ai/projects/' + pid + '/changes')).json();
     const made = list2.changes.find((c) => c.action === 'create');
     assert.equal(made.payload.name, 'The Arena of Lattis');

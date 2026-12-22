@@ -38,6 +38,7 @@ pub(crate) mod rank;
 pub(crate) mod settings;
 mod turn;
 pub(crate) mod compact;
+pub(crate) mod put;
 pub(crate) mod think;
 mod web;
 
@@ -89,6 +90,11 @@ enum Route {
     ChatUndoCompact(i64, i64),
     ChatEditSummary(i64, i64),
     ChatStar(i64, i64),
+    PutPreview(i64),
+    PutApply(i64),
+    PutBulk(i64),
+    PutEntities(i64),
+    PutFields(i64, i64),
     AddMedia(i64),
     DeleteMedia(i64, i64),
     RegenerateMedia(i64, i64),
@@ -208,6 +214,11 @@ fn parse_route(method: &Method, path: &str) -> Option<Route> {
         ("POST", [pid, "chats", cid, "summarise"]) => Some(Route::ChatSummarise(num(pid)?, num(cid)?)),
         ("POST", [pid, "chats", cid, "compact", "undo"]) => Some(Route::ChatUndoCompact(num(pid)?, num(cid)?)),
         ("POST", [pid, "chats", cid, "summary"]) => Some(Route::ChatEditSummary(num(pid)?, num(cid)?)),
+        ("POST", [pid, "put", "preview"]) => Some(Route::PutPreview(num(pid)?)),
+        ("POST", [pid, "put", "apply"]) => Some(Route::PutApply(num(pid)?)),
+        ("POST", [pid, "put", "bulk"]) => Some(Route::PutBulk(num(pid)?)),
+        ("GET", [pid, "put", "entities"]) => Some(Route::PutEntities(num(pid)?)),
+        ("GET", [pid, "put", "fields", eid]) => Some(Route::PutFields(num(pid)?, num(eid)?)),
         ("POST", [pid, "chats", cid, "star"]) => Some(Route::ChatStar(num(pid)?, num(cid)?)),
         ("POST", [pid, "chats", cid, "delete"]) => Some(Route::DeleteChat(num(pid)?, num(cid)?)),
         ("POST", [pid, "media", "read"]) => Some(Route::MediaRead(num(pid)?)),
@@ -3198,6 +3209,18 @@ fn blocking(
                 return reply(StatusCode::OK, &list_changes(&db, wid, pid));
             }
             let applied = change["checks"]["applied"].clone();
+            // (WB-43) a GM note a Put added: removed while its text is still what the Put wrote
+            if kind == "gm_note" {
+                let nid = applied["note_id"].as_i64().unwrap_or(0);
+                let written = change["payload"]["text"].as_str().unwrap_or("");
+                let now: Option<String> = db.query_row("SELECT content FROM entity_notes WHERE id=?1", params![nid], |r| r.get(0)).optional().ok().flatten();
+                match now {
+                    Some(t) if t != written && input.get("force").and_then(Value::as_bool) != Some(true) => return reply(StatusCode::CONFLICT, &json!({"ok": false, "detail": "The note was edited after it was added; undoing it would lose those edits. Send force to undo anyway."})),
+                    _ => { let _ = db.execute("DELETE FROM entity_notes WHERE id=?1", params![nid]); }
+                }
+                let _ = db.execute("UPDATE ai_project_changes SET status='undone', updated_at=?1 WHERE id=?2", params![now_secs(), cid]);
+                return reply(StatusCode::OK, &list_changes(&db, wid, pid));
+            }
             // (WB-05) a created entity is deleted only while nothing has happened to it; the answer says why not
             if kind == "entity" && action == "create" {
                 let blockers = drafts::undo_blockers(&db, id, &applied);
@@ -3731,6 +3754,15 @@ fn blocking(
             reply(StatusCode::OK, &out)
         }
         // (WB-46) the old messages of a chat lose their bulk (and, deeply, their long text) so the chat can go on; order and the newest messages stay
+        Route::PutPreview(pid) | Route::PutApply(pid) | Route::PutBulk(pid) | Route::PutEntities(pid) | Route::PutFields(pid, _) if !project_exists(&db, wid, pid) => detail(StatusCode::NOT_FOUND, "No such project in this world"),
+        Route::PutPreview(pid) => match put::preview(&db, wid, pid, &Value::Object(input)) { Ok(v) => reply(StatusCode::OK, &v), Err((c, m)) => detail(c, &m) },
+        Route::PutApply(pid) => { let (c, v) = put::apply(&db, wid, pid, actor.user_id, &Value::Object(input)); reply(c, &v) }
+        Route::PutBulk(pid) => { let (c, v) = put::bulk(&db, wid, pid, actor.user_id, &Value::Object(input)); reply(c, &v) }
+        Route::PutEntities(pid) => {
+            let q = |k: &str| crate::pages::query_param(uri, k).unwrap_or_default();
+            reply(StatusCode::OK, &put::entities(&db, wid, pid, &q("q"), q("chat_id").parse().unwrap_or(0), &q("hint")))
+        }
+        Route::PutFields(_, eid) => reply(StatusCode::OK, &put::fields_of(&db, wid, eid)),
         Route::ChatArchive(pid, cid) => compact::archive_route(&db, wid, pid, cid, &crate::pages::query_param(uri, "id").unwrap_or_default()),
         Route::ChatSummarise(pid, cid) => compact::summarise_route(&db, wid, pid, cid, &input),
         Route::ChatUndoCompact(pid, cid) => compact::undo_route(&db, wid, pid, cid),
