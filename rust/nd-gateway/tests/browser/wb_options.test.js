@@ -181,3 +181,26 @@ test('a cut-off entity text offers Continue writing; a text far from the target 
   await page.locator('#wb-chat-log', { hasText: 'rotate at dusk.' }).waitFor({ timeout: 20000 });
   assert.deepEqual(page.__problems, []);
 });
+
+test('WB-27: the options panel, estimate and long-text form fit 360x740 without sideways scroll and with 44 px targets', { skip: pre.skip }, async () => {
+  studio.reset();
+  const page = await W.openLook(browser, gw, W.LOOKS[2]);
+  await page.setViewportSize({ width: 360, height: 740 });
+  const pid = await W.makeProject(page, gw.base, 'Small phone');
+  await W.openWorkbench(page, pid);
+  await page.locator('#wb-opts > summary').click();
+  await page.selectOption('#wb-length', 'custom');
+  await page.fill('#wb-length-words', '6000');
+  await page.dispatchEvent('#wb-length-words', 'input');
+  await page.selectOption('#wb-length-mode', 'sections');
+  await page.locator('#wb-long-start').waitFor({ state: 'visible', timeout: 10000 });
+  await page.locator('#wb-long-start').click();
+  await page.locator('.wb-long textarea').waitFor();
+  const o = await W.overflow(page);
+  assert.ok(o.scrollWidth <= o.clientWidth + 1, 'sideways scroll ' + JSON.stringify(o));
+  assert.deepEqual(o.wide, [], 'something is wider than the screen');
+  for (const sel of ['#wb-long-start', '#wb-options-reset', '#wb-paste-ready', '#wb-ask-first', '.wb-long .wb-batch-go']) assert.ok((await page.locator(sel).first().boundingBox()).height >= 44, sel + ' is under 44 px');
+  assert.equal(await page.locator('.wb-long .wb-batch-status').getAttribute('aria-live'), 'polite');
+  await W.shot(page, 'wb27-small-phone');
+  assert.deepEqual(page.__problems, []);
+});
