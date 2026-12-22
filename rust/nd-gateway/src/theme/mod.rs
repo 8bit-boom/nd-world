@@ -3,9 +3,11 @@
 //! Rule of this module: nothing from a theme file is copied into CSS or HTML unless it was parsed and is written back from its parsed form.
 
 pub mod assets;
+pub mod compile;
 pub mod contrast;
 pub mod limits;
 pub mod report;
+pub mod routes;
 pub mod schema;
 
 use serde_json::{Map, Value};
@@ -27,8 +29,9 @@ pub const CSS_URL_MAX_CHARS: usize = 512;
 /// What `layout` puts in the page context as `world_theme` for one render: the stored theme with the missing palette keys filled when any is set,
 /// plus `neon_text` (a link colour that reads on the theme's backgrounds, only when the accent itself does not) and `neon_text_palette`.
 /// The stored row is never changed.
-pub fn render_theme(stored: &Map<String, Value>, accent: &str) -> Map<String, Value> {
+pub fn render_theme(stored: &Map<String, Value>, accent: &str, world_id: Option<i64>) -> Map<String, Value> {
     let mut theme = stored.clone();
+    add_v2_view(&mut theme, stored, world_id);
     let palette_set = DARK_BASE.iter().any(|(k, _)| theme.get(*k).and_then(Value::as_str).is_some_and(|v| !v.is_empty()));
     if palette_set {
         for (k, d) in DARK_BASE {
@@ -48,6 +51,40 @@ pub fn render_theme(stored: &Map<String, Value>, accent: &str) -> Map<String, Va
         }
     }
     theme
+}
+
+/// What `_hero.html` and `base.html` need of the v2 part of a theme: `emblem` {place, glow, layers[{n, tint, src}]}, `hero_min_height` and `css_href`.
+fn add_v2_view(theme: &mut Map<String, Value>, stored: &Map<String, Value>, world_id: Option<i64>) {
+    use schema::{parse, Place, Source};
+    if !(stored.contains_key("hero") || stored.contains_key("assets")) {
+        return;
+    }
+    let (t, _) = parse(stored, Source::Stored);
+    let Some(wid) = world_id else { return };
+    if t.hero.emblem.is_none() && t.hero.min_height.is_none() {
+        return;
+    }
+    if let Some(e) = &t.hero.emblem {
+        let layers: Vec<Value> = e
+            .layers
+            .iter()
+            .enumerate()
+            .filter_map(|(n, l)| {
+                let src = compile::layer_url(&t, l)?;
+                let tint = l.tint.is_some();
+                Some(serde_json::json!({"n": n, "tint": tint, "src": if tint { String::new() } else { src }}))
+            })
+            .collect();
+        if !layers.is_empty() {
+            let place = match e.place {
+                Place::AroundTitle => "around_title",
+                other => other.word(),
+            };
+            theme.insert("emblem".into(), serde_json::json!({"place": place, "glow": e.glow.is_some(), "layers": layers}));
+        }
+    }
+    let text = nd_render::py_dumps(&Value::Object(stored.clone()));
+    theme.insert("css_href".into(), Value::String(format!("/worlds/{wid}/theme.css?v={}", compile::hash_of(&text))));
 }
 
 /// A value safe inside `url('…')` for a hero background: a same-site path of `[A-Za-z0-9/._~%-]` without `..`, or an `http(s)` address with every
@@ -95,21 +132,21 @@ mod tests {
     #[test]
     fn a_partial_palette_is_filled_from_dark_and_a_complete_one_is_left_alone() {
         let stored = json!({"bg": "#102030"}).as_object().unwrap().clone();
-        let t = render_theme(&stored, "#00f0ff");
+        let t = render_theme(&stored, "#00f0ff", None);
         assert_eq!(t["text"], "#c8d0e0");
         assert_eq!(t["bg"], "#102030");
         assert_eq!(stored.len(), 1, "the stored row is not changed");
-        let none = render_theme(&json!({"accent": "#fff"}).as_object().unwrap().clone(), "#00f0ff");
+        let none = render_theme(&json!({"accent": "#fff"}).as_object().unwrap().clone(), "#00f0ff", None);
         assert!(none.get("bg").is_none(), "an accent-only theme sets no palette");
     }
 
     #[test]
     fn a_weak_accent_gets_a_readable_link_colour() {
-        let t = render_theme(&Map::new(), "#4a2060");
+        let t = render_theme(&Map::new(), "#4a2060", None);
         let fixed = contrast::parse_hex(t["neon_text"].as_str().unwrap()).unwrap();
         for bg in ["#0a0a0f", "#0f0f1a", "#14141f"] {
             assert!(contrast::ratio(fixed, contrast::parse_hex(bg).unwrap()) >= 4.5);
         }
-        assert!(render_theme(&Map::new(), "#00f0ff").get("neon_text").is_none());
+        assert!(render_theme(&Map::new(), "#00f0ff", None).get("neon_text").is_none());
     }
 }

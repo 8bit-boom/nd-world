@@ -1,5 +1,10 @@
-<section class="hero"{% if hero_bg %} style="background-image:linear-gradient(rgba(5,5,10,.55),rgba(5,5,10,.55)),url('{{ hero_bg }}')"{% endif %}>
-  {% if world_theme.hero_graphic and world_theme.hero_graphic != 'none' %}
+<section class="hero{% if world_theme.emblem %} hero--emblem hero--emblem-{{ world_theme.emblem.place }}{% endif %}{% if hero_still %} hero--still{% endif %}"{% if hero_bg %} style="background-image:linear-gradient(rgba(5,5,10,.55),rgba(5,5,10,.55)),url('{{ hero_bg }}')"{% endif %}>
+  {% if world_theme.emblem %}
+  <div class="hero-emblem" aria-hidden="true">
+    {% if world_theme.emblem.glow %}<div class="hero-emblem-glow"></div>{% endif %}
+    {% for l in world_theme.emblem.layers %}{% if l.tint %}<span class="hero-emblem-layer hero-emblem-layer--{{ l.n }}"></span>{% else %}<img class="hero-emblem-layer hero-emblem-layer--{{ l.n }}" src="{{ l.src }}" alt="" width="400" height="400" decoding="async">{% endif %}{% endfor %}
+  </div>
+  {% elif world_theme.hero_graphic and world_theme.hero_graphic != 'none' %}
   <div class="hero-graphic hero-graphic--{{ world_theme.hero_graphic }}"></div>
   {% endif %}
   {% if world and world.home_title %}

@@ -159,7 +159,7 @@ pub fn build(db: &Connection, cfg: &Config, method: &str, uri: &Uri, headers: &H
     // TH-01: the palette keys a theme left out are filled from Dark; a weak accent gets a readable link colour; the stored row is not changed
     let accent = world.as_ref().and_then(|w| w.get("accent")).and_then(|v| v.as_str()).unwrap_or("").to_string();
     let theme = match &theme {
-        Value::Object(m) => Value::Object(crate::theme::render_theme(m, &accent)),
+        Value::Object(m) => Value::Object(crate::theme::render_theme(m, &accent, world.as_ref().and_then(|w| w.get("id")).and_then(|v| v.as_i64()))),
         _ => theme,
     };
     let hero_bg = world

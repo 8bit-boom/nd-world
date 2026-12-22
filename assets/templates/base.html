@@ -43,6 +43,8 @@
   {% if world %}
   {% if world_theme.google_fonts_url %}<link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="stylesheet" href="{{ world_theme.google_fonts_url }}">{% endif %}
+  {% if world_theme.css_href %}<link rel="stylesheet" href="{{ world_theme.css_href }}">{% endif %}
+  {% if world_theme.emblem %}<script src="/static/js/nd-theme-motion.js?v={{ asset_v('js/nd-theme-motion.js') }}" defer></script>{% endif %}
   <style>:root:not([data-theme="contrast"]) {
     --neon: {{ world.accent }} !important;
     {% if world_theme.bg %}--bg: {{ world_theme.bg }} !important;{% endif %}
@@ -90,6 +92,7 @@
 <script src="/static/js/nd-base-embed-links.js?v={{ asset_v('js/nd-base-embed-links.js') }}"></script>
 {% endif %}
 {% if world and world.hero_style == 'everywhere' and request.query_params.get('embed') != '1' %}
+{% set hero_still = true %}
 {% include "_hero.html" %}
 {% endif %}
 <a href="#main-content" class="skip-link">Skip to content</a>

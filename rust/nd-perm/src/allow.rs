@@ -34,6 +34,10 @@ pub fn is_player_safe(method: &str, path: &str) -> bool {
     if path == "/account" || sw("/account/") {
         return true;
     }
+    // a world's compiled theme style sheet (the handler answers 404 for a world the person may not use)
+    if (method == "GET" || method == "HEAD") && m(re!(r"^/worlds/\d{1,15}/theme\.css$"), path) {
+        return true;
+    }
     if path == "/api/view-prefs" || m(re!(r"^/api/view-prefs/(preset/)?[a-z_]{1,32}$"), path) {
         return true;
     }
@@ -473,6 +477,18 @@ mod tests {
         assert!(!is_player_safe("GET", "/api/maps/schematic/test/interactions"));
         assert!(!is_player_safe("POST", "/maps/schematic/test/arbitrary"));
         assert!(!is_player_safe("POST", "/api/maps/schematic/test/eval"));
+    }
+
+    #[test]
+    fn the_theme_style_sheet_is_for_every_signed_in_role_and_only_to_read() {
+        assert!(is_player_safe("GET", "/worlds/3/theme.css"));
+        assert!(is_player_safe("HEAD", "/worlds/3/theme.css"));
+        assert!(!is_player_safe("POST", "/worlds/3/theme.css"));
+        assert!(!is_player_safe("GET", "/worlds/3/theme.css/x"));
+        assert!(!is_player_safe("GET", "/worlds/x/theme.css"));
+        let player = Viewer { is_gm: false, active_role: Some("player".into()), active_world_id: Some(3) };
+        assert!(gate_allows(&player, "GET", "/worlds/3/theme.css"));
+        assert!(!gate_allows(&player, "POST", "/worlds/3/theme/import"));
     }
 
     #[test]

@@ -354,6 +354,12 @@ async fn handle_inner(State(app): State<App>, req: Request<Body>) -> Response {
             None => {}
         }
     }
+    if theme::routes::handles(req.method(), req.uri().path()) && app.cfg.rust_routes.iter().any(|r| r == "pages") {
+        if let Some(resp) = theme::routes::serve(app.cfg.clone(), req).await {
+            return resp;
+        }
+        return axum::http::Response::builder().status(axum::http::StatusCode::NOT_FOUND).body(axum::body::Body::empty()).unwrap();
+    }
     if entity_history::handles(req.method(), req.uri().path()) {
         return entity_history::serve(app.cfg.clone(), req).await.unwrap_or_else(|| {
             axum::http::Response::builder().status(axum::http::StatusCode::NOT_IMPLEMENTED).body(axum::body::Body::empty()).unwrap()

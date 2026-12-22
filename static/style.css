@@ -352,6 +352,51 @@ footer {
   box-shadow: 0 0 40px 8px color-mix(in srgb, var(--hero-glow, var(--neon)) 45%, transparent);
 }
 
+/* ── World theme emblem (World.theme_json v2 `hero.emblem`; the numbers come from /worlds/<id>/theme.css) ──
+   A glow element and up to four layers sit in .hero-emblem. Only transform and opacity ever move. The emblem takes no clicks and is hidden from
+   screen readers (the markup says aria-hidden). */
+.hero--emblem { position: relative; isolation: isolate; display: flex; flex-direction: column; align-items: center; justify-content: center; }
+.hero-emblem { pointer-events: none; position: relative; width: var(--emblem-w, 240px); aspect-ratio: 1; flex: none; margin: 0 auto 1rem; }
+.hero-emblem-glow, .hero-emblem-layer { position: absolute; inset: 0; margin: auto; pointer-events: none; }
+.hero-emblem-glow {
+  width: calc(var(--glow-size, 1.3) * 100%); height: calc(var(--glow-size, 1.3) * 100%); border-radius: 50%; z-index: 0;
+  background: radial-gradient(circle, color-mix(in srgb, var(--glow-color, var(--neon)) calc(var(--glow-strength, .5) * 100%), transparent) 0%, transparent 68%);
+}
+.hero-emblem-layer { width: calc(var(--s, 1) * 100%); height: calc(var(--s, 1) * 100%); opacity: var(--o, 1); object-fit: contain; z-index: 1; -webkit-mask-repeat: no-repeat; mask-repeat: no-repeat; -webkit-mask-position: center; mask-position: center; -webkit-mask-size: contain; mask-size: contain; }
+.hero--emblem > h1, .hero--emblem > .hero-sub { position: relative; z-index: 2; }
+.hero--emblem-around_title .hero-emblem, .hero--emblem-behind .hero-emblem { position: absolute; left: 0; right: 0; top: 0; bottom: 0; margin: auto; z-index: 0; }
+.hero--emblem-behind .hero-emblem { opacity: .55; }
+.hero--emblem-around_title > h1, .hero--emblem-around_title > .hero-sub { max-width: calc(var(--emblem-w, 240px) * .6); }
+.hero--emblem-around_title > h1 { font-size: min(calc(var(--emblem-size, 240px) * .075), 7vw); letter-spacing: .06em; overflow-wrap: anywhere; }
+.hero--emblem-around_title > h1.hero-custom { font-size: min(calc(var(--emblem-size, 240px) * .075), 7vw); }
+.hero--emblem-around_title > .hero-sub { font-size: min(calc(var(--emblem-size, 240px) * .036), 3.4vw); margin-top: .5rem; letter-spacing: .06em; }
+.hero--emblem-left, .hero--emblem-right { display: grid; grid-template-columns: auto 1fr; align-items: center; column-gap: 2rem; }
+.hero--emblem-left .hero-emblem, .hero--emblem-right .hero-emblem { grid-row: 1 / span 2; margin: 0; }
+.hero--emblem-right .hero-emblem { grid-column: 2; }
+.hero--emblem-right > h1, .hero--emblem-right > .hero-sub { grid-column: 1; }
+.hero--emblem-left > h1, .hero--emblem-left > .hero-sub { grid-column: 2; }
+.hero--emblem-left > h1, .hero--emblem-right > h1 { align-self: end; }
+.hero--emblem-left > .hero-sub, .hero--emblem-right > .hero-sub { align-self: start; }
+@media (max-width: 640px) {
+  /* on a phone a side emblem goes above the title */
+  .hero--emblem-left, .hero--emblem-right { display: flex; }
+  .hero--emblem-left .hero-emblem, .hero--emblem-right .hero-emblem { margin: 0 auto 1rem; }
+}
+@keyframes nd-th-rotate { from { transform: rotate(0deg); } to { transform: rotate(360deg); } }
+@keyframes nd-th-pulse { 0%, 100% { opacity: calc(var(--o, 1) * .6); transform: scale(1); } 50% { opacity: var(--o, 1); transform: scale(1.06); } }
+@keyframes nd-th-float { 0%, 100% { transform: translateY(0); } 50% { transform: translateY(-4%); } }
+@keyframes nd-th-drift { 0%, 100% { transform: translate(-2%, 0); } 50% { transform: translate(2%, 1.5%); } }
+/* a few short dips to 75 % and never more than two a second, so it cannot flash (the shortest cycle is 4 s) */
+@keyframes nd-th-flicker { 0%, 4%, 6%, 11%, 13%, 38%, 40%, 42%, 44%, 68%, 70%, 88%, 90%, 100% { opacity: var(--o, 1); } 5%, 12%, 41%, 43%, 69%, 89% { opacity: calc(var(--o, 1) * .75); } }
+.hero-emblem.is-paused *, .hero-emblem.is-paused { animation-play-state: paused !important; }
+/* the "hero on every page" banner is still outside the home pages (OD-8) */
+.hero--still .hero-emblem *, .hero--still .hero-emblem { animation: none !important; }
+/* a person's reduced-motion choice is a still emblem, not one stopped at the end of a cycle; High contrast drops the glow */
+html[data-motion="reduced"] .hero-emblem *, html[data-motion="reduced"] .hero-emblem { animation: none !important; }
+@media (prefers-reduced-motion: reduce) { html:not([data-motion="full"]) .hero-emblem *, html:not([data-motion="full"]) .hero-emblem { animation: none !important; } }
+html[data-theme="contrast"] .hero-emblem-glow { display: none; }
+@media print { .hero-emblem { display: none; } }
+
 /* ── Dashboard ── */
 .dashboard {
   display: grid;
