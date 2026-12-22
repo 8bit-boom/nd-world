@@ -384,4 +384,4 @@ Executors use the recommended default unless the owner says otherwise.
 
 ## 6. Status
 
-TH-01..TH-16: not started.
+TH-01 DONE (583dee70). TH-02..TH-16: not started.
