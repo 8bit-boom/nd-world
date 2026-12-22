@@ -605,7 +605,7 @@ markdown. A Format choice (Structured / Plain prose / Short). The cleaner keeps 
 The block shows the text rendered by `POST …/render-md` (the same `render_md` + name auto-linking as the entity page); "Show markdown" shows the raw text; Copy copies
 the raw markdown; "Put into…" stages it unchanged.
 **Files:** `world_workbench/paste.rs`, `world_workbench.rs` (`render-md`), `static/js/workbench-{paste,markdown,chat}.js`, `workbench.css`, tests `workbench_variants.rs`,
-`workbench_entity_text.rs`, `workbench_paste.js`, `B/wb_entity_text.test.js`. `Status: TODO`
+`workbench_entity_text.rs`, `workbench_paste.js`, `B/wb_entity_text.test.js`. `Status: DONE`
 
 ### WB-42 Creativity, length (to 10,000 words), persistent composer options, long text job (L)
 **Change:** (1) creativity levels (Stick to the lore / Fill small gaps (default) / Be inventive / Wild) as prompt blocks plus a temperature nudge that never overrides explicit
