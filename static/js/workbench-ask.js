@@ -150,39 +150,134 @@
   }
 
 
-  // ── questions the model wrote as plain text (mirrors ask.rs scan_prose_questions) ──
+  // ── questions the model wrote as plain text (mirrors ask.rs scan_prose) ──
   const NUM = /^\s*(\d{1,2})[.)]\s+/;
   const BULLET = /^\s*[-•*–—]\s+/;
+  const MARK = /(?:^|[\s(\[—–-])(?:options|option|choices|choice|варианты ответа|варианты|вариант|выбор|opts)\s*[:：]\s*/i;
+  const META = /(?:^|\s)(?:i asked the gm|i asked the game master|i asked you|я спросил[аи]? (?:у )?(?:гм|мастера|вас)[а-я]{0,3}|я задал[аи]? (?:вопросы|гм)[^:\n]{0,20})\s*[:：]\s*$/i;
   const strip = (l) => String(l).replace(/\*\*/g, "").replace(/\*/g, "").replace(/^[>\s]+/, "").trim();
-  const isQ = (l) => { let t = strip(l); t = t.replace(NUM, "").replace(BULLET, ""); return /[?？]\s*$/.test(t); };
+  const unnum = (l) => strip(l).replace(NUM, "").replace(BULLET, "");
+  // "Question? Options: A; B (why)" -> [question, options text] or null
+  function inlineOptions(body) {
+    const m = MARK.exec(body);
+    if (!m) return null;
+    const after = body.slice(m.index + m[0].length).trim();
+    if (!after) return null;
+    return [body.slice(0, m.index).trim().replace(/[(\[—–-]+$/, "").trim(), after];
+  }
+  const isNumbered = (l) => NUM.test(strip(l)) || BULLET.test(strip(l)) || NUM.test(String(l)) || BULLET.test(String(l));
+  const isQ = (l) => {
+    const t = unnum(l);
+    if (/[?？]\s*$/.test(t)) return true;
+    const io = isNumbered(l) ? inlineOptions(t) : null;
+    return !!(io && io[0].length >= 8);
+  };
+  const optsLine = (l) => { const t = unnum(l); const m = MARK.exec(t); if (m && t.slice(0, m.index).trim() === "" && m.index <= 1) { const a = t.slice(m.index + m[0].length).trim(); return a || null; } return null; };
   const optOf = (l) => { const t = String(l).trim(); let m = /^\p{L}[.)]\s+(.*)$/u.exec(t); if (m) return strip(m[1]); m = BULLET.exec(t); return m ? strip(t.replace(BULLET, "")) : null; };
-  const isHeader = (l) => { const t = strip(l).toLowerCase(); return /:$/.test(t) && /^(question|вопрос|a few questions|уточн|clarif|to decide)/.test(t); };
-  // { rest, ask } when the text ends with a run of question lines (numbered or not, with a)/- option lines), else null
-  function fromProse(text) {
-    const lines = String(text || "").split("\n");
+  const isHeader = (l) => { const t = strip(l).toLowerCase(); return /:$/.test(t) && /^(question|вопрос|a few questions|уточн|clarif|to decide|что нужно уточнить|i asked|я спросил|я задал|key forks|before i write)/.test(t); };
+  // "A (why); B; C (why)" -> [{label, description, recommended}], multi
+  function splitOptions(str) {
+    let s = String(str).trim().replace(/[.;\s]+$/, "");
+    let multi = false;
+    for (const tail of ["(several may be chosen)", "(multiple)", "(можно несколько)", "(можно выбрать несколько)"]) {
+      if (s.toLowerCase().endsWith(tail)) { s = s.slice(0, s.length - tail.length).trim().replace(/[.;\s]+$/, ""); multi = true; }
+    }
+    const splitOn = (x, seps) => {
+      const out = []; let cur = "", depth = 0;
+      for (const c of x) {
+        if ("([（".indexOf(c) >= 0) depth++; else if (")]）".indexOf(c) >= 0) depth = Math.max(0, depth - 1);
+        if (depth === 0 && seps.indexOf(c) >= 0) { out.push(cur); cur = ""; } else cur += c;
+      }
+      out.push(cur);
+      return out.map((v) => v.trim()).filter(Boolean);
+    };
+    let parts = splitOn(s, [";", "；", "\n"]);
+    if (parts.length < 2) parts = splitOn(s, ["|"]);
+    if (parts.length < 2) { const by = splitOn(s, [",", "，", "/"]); if (by.length >= 2 && by.every((x) => x.length <= 40)) parts = by; }
+    const opts = [];
+    for (let p of parts) {
+      p = strip(p);
+      const lead = /^(\p{L}|\d)[.)]\s+(.+)$/u.exec(p);
+      if (lead && p.length > 3) p = lead[2].trim();
+      let rec = false;
+      for (const mk of ["★", "(recommended)", "(рекомендую)", "(рекомендуется)", "[recommended]"]) {
+        if (p.toLowerCase().indexOf(mk) >= 0) { rec = true; p = p.split(mk).join("").split(mk.toUpperCase()).join("").trim(); }
+      }
+      p = p.replace(/[.;\s]+$/, "");
+      let label = p, description = "";
+      const open = p.search(/[(（]/);
+      if (open > 0 && /[)）]$/.test(p)) { label = p.slice(0, open).trim(); description = p.slice(open).replace(/^[(（]/, "").replace(/[)）]$/, "").trim(); }
+      else { const m = /^(.{1,40}?)(?: — | – | - |: )(.+)$/.exec(p); if (m) { label = m[1].trim(); description = m[2].trim(); } }
+      if (label) opts.push({ label: label.replace(/\s+/g, " ").slice(0, 60), description: description.replace(/\s+/g, " ").slice(0, 200), recommended: rec });
+    }
+    const seen = new Set();
+    return { opts: opts.filter((o) => { const k = o.label.toLowerCase(); if (seen.has(k) || /^(other|something else|else)\b/.test(k)) return false; seen.add(k); return true; }).slice(0, 4), multi };
+  }
+  // The history header ("I asked the GM:") the model copies; removed from a text. -> { text, had }
+  function stripMeta(text) {
+    let had = false;
+    const out = [];
+    String(text == null ? "" : text).split("\n").forEach((l) => {
+      const m = META.exec(l);
+      if (m) { had = true; const cut = l.slice(0, m.index).trimEnd(); if (cut) out.push(cut); } else out.push(l);
+    });
+    return { text: had ? out.join("\n").trim() : String(text == null ? "" : text), had };
+  }
+  // does a message look like it asks the GM questions (so the page may offer a card)? A looser test than fromProse.
+  function looksLikeQuestions(text) {
+    const t = String(text || "");
+    if (!t.trim()) return false;
+    const lines = t.split("\n");
+    return lines.some((l) => META.test(l) || (isNumbered(l) && (isQ(l) || inlineOptions(unnum(l)))) || optsLine(l) !== null);
+  }
+  // { rest, ask, strong } when the text ends with a run of question lines (numbered or not, with a)/- option lines or "Options: A; B (why)"), else null.
+  // loose: the questions may be anywhere in the text (the "Make this a question card" button)
+  function fromProse(text, loose) {
+    const spaced = [];
+    String(text || "").split("\n").forEach((l) => { const m = META.exec(l); if (m) { spaced.push(l.slice(0, m.index).trimEnd()); spaced.push("I asked the GM:"); } else spaced.push(l); });
+    // a numbered line whose Options: list is on the next line is one line
+    const lines = [];
+    spaced.forEach((l) => {
+      const o = optsLine(l);
+      const prev = lines.length ? lines[lines.length - 1] : "";
+      if (o !== null && prev.trim() && isNumbered(prev) && !isQ(prev) && !optsLine(prev)) lines[lines.length - 1] = prev.replace(/[:\s]+$/, "") + " Options: " + o;
+      else lines.push(l);
+    });
     let end = lines.length;
     while (end > 0 && !lines[end - 1].trim()) end--;
     let i = end;
-    while (i > 0 && (!lines[i - 1].trim() || isQ(lines[i - 1]) || optOf(lines[i - 1]) !== null)) i--;
+    if (loose) i = 0; else while (i > 0 && (!lines[i - 1].trim() || isQ(lines[i - 1]) || optOf(lines[i - 1]) !== null || optsLine(lines[i - 1]) !== null || isHeader(lines[i - 1]))) i--;
     let first = -1;
     for (let k = i; k < end; k++) if (isQ(lines[k])) { first = k; break; }
     if (first < 0) return null;
-    let start = first, above = first;
+    let start = first, above = first, header = false;
     while (above > 0 && !lines[above - 1].trim()) above--;
-    if (above > 0 && isHeader(lines[above - 1])) start = above - 1;
+    if (above > 0 && isHeader(lines[above - 1])) { start = above - 1; header = /^(i asked|я спросил|я задал)/i.test(strip(lines[above - 1])); }
     const qs = [];
+    const kept = loose ? lines.slice(0, first).filter((l) => !isHeader(l)) : [];
+    let withOptions = false;
     for (let k = first; k < end; k++) {
       const l = lines[k];
-      if (!l.trim()) continue;
-      if (isQ(l)) qs.push({ q: strip(l).replace(NUM, "").replace(BULLET, ""), opts: [] });
-      else if (qs.length) { const o = optOf(l); if (o) qs[qs.length - 1].opts.push(o); }
+      if (!l.trim() || isHeader(l)) continue;
+      if (isQ(l)) {
+        const t = unnum(l); const io = inlineOptions(t);
+        if (io) { const so = splitOptions(io[1]); withOptions = withOptions || so.opts.length >= 2; qs.push({ q: io[0], opts: so.opts, multi: so.multi }); }
+        else qs.push({ q: t, opts: [], multi: false });
+      } else if (qs.length && optsLine(l) !== null) {
+        const so = splitOptions(optsLine(l)); withOptions = withOptions || so.opts.length >= 2; qs[qs.length - 1].opts = so.opts; qs[qs.length - 1].multi = so.multi;
+      } else if (qs.length && optOf(l) !== null) {
+        const so = splitOptions(optOf(l)); if (so.opts.length) qs[qs.length - 1].opts.push(so.opts[so.opts.length - 1]);
+      } else if (loose) kept.push(l);
     }
-    const questions = qs.slice(0, 4).map((x, n) => ({
-      id: "q" + (n + 1), header: x.q.replace(/[?:.,\s]+$/, "").slice(0, 16), question: x.q.slice(0, 300), multi: false,
-      options: x.opts.length >= 2 ? x.opts.slice(0, 4).map((o) => ({ label: o.slice(0, 60), description: "" })) : [],
-    }));
+    const questions = qs.filter((x) => x.q.trim()).slice(0, 5).map((x, n) => {
+      const q = /[?？]$/.test(x.q.trim()) ? x.q.trim() : x.q.trim().replace(/[:.\s]+$/, "") + "?";
+      return {
+        id: "q" + (n + 1), header: q.replace(/[?:.,\s]+$/, "").slice(0, 16), question: q.slice(0, 300), multi: x.multi, optional: n >= 4,
+        options: x.opts.length >= 2 ? x.opts.slice(0, 4) : [],
+      };
+    });
     if (!questions.length) return null;
-    return { rest: lines.slice(0, start).join("\n").trim(), ask: { id: "prose", questions } };
+    return { rest: loose ? kept.join("\n").trim() : lines.slice(0, start).join("\n").trim(), ask: { id: "prose", questions }, strong: withOptions || header };
   }
   // The message sent for answers to prose questions: where it continues from, then each question and its answer
   function proseAnswerText(ask, payload, from) {
@@ -250,7 +345,7 @@
     show(0);
   }
 
-  const api = { stepModel, enhance, fromProse, proseAnswerText, esc, streamState, cardHtml, collect, validate, summary, keyAction, NOTHING };
+  const api = { stepModel, enhance, fromProse, stripMeta, looksLikeQuestions, proseAnswerText, esc, streamState, cardHtml, collect, validate, summary, keyAction, NOTHING };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   root.wbAsk = api;
 })(typeof window !== "undefined" ? window : globalThis);

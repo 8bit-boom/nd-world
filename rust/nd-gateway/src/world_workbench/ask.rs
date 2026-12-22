@@ -350,21 +350,174 @@ fn option_text(line: &str) -> Option<String> {
     None
 }
 
+fn marker_re() -> &'static regex::Regex {
+    static RE: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
+    RE.get_or_init(|| regex::Regex::new(r"(?i)(?:^|[\s(\[—–-])(?:options|option|choices|choice|варианты ответа|варианты|вариант|выбор|opts)\s*[:：]\s*").unwrap())
+}
+
+fn meta_re() -> &'static regex::Regex {
+    static RE: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
+    RE.get_or_init(|| regex::Regex::new(r"(?i)(?:^|\s)(?:i asked the gm|i asked the game master|i asked you|я спросил[аи]? (?:у )?(?:гм|мастера|вас)[а-я]{0,3}|я задал[аи]? (?:вопросы|гм)[^:\n]{0,20})\s*[:：]\s*$").unwrap())
+}
+
+/// `Question? Options: A; B (why); C` → the question and the text after the marker. None when the line holds no `Options:` marker with something after it.
+fn split_inline_options(body: &str) -> Option<(String, String)> {
+    let m = marker_re().find(body)?;
+    let after = body[m.end()..].trim();
+    if after.is_empty() {
+        return None;
+    }
+    let before = body[..m.start()].trim().trim_end_matches(['(', '[', '—', '–', '-']).trim();
+    Some((before.to_string(), after.to_string()))
+}
+
+/// A line that is only `Options: …` (the list of the question above it).
+fn options_line(line: &str) -> Option<String> {
+    let t = strip_marks(line);
+    let t = strip_number(&t).unwrap_or(t);
+    let m = marker_re().find(&t)?;
+    if t[..m.start()].trim().is_empty() && m.start() <= 1 {
+        let after = t[m.end()..].trim();
+        return if after.is_empty() { None } else { Some(after.to_string()) };
+    }
+    None
+}
+
+/// `A (why); B; C (why)` → options with their parenthetical hints as descriptions. Splits on `;` outside brackets, else on `|`, else on commas/slashes outside brackets.
+fn split_options(s: &str) -> (Vec<Opt>, bool) {
+    let mut multi = false;
+    let mut s = s.trim().trim_end_matches(['.', ';']).trim().to_string();
+    for tail in ["(several may be chosen)", "(multiple)", "(можно несколько)", "(можно выбрать несколько)"] {
+        if s.to_lowercase().ends_with(tail) {
+            s = s[..s.len() - tail.len()].trim().trim_end_matches(['.', ';']).trim().to_string();
+            multi = true;
+        }
+    }
+    let split_on = |s: &str, seps: &[char]| -> Vec<String> {
+        let (mut out, mut cur, mut depth) = (Vec::new(), String::new(), 0i32);
+        for c in s.chars() {
+            match c {
+                '(' | '[' | '（' => depth += 1,
+                ')' | ']' | '）' => depth = (depth - 1).max(0),
+                _ => {}
+            }
+            if depth == 0 && seps.contains(&c) {
+                out.push(std::mem::take(&mut cur));
+            } else {
+                cur.push(c);
+            }
+        }
+        out.push(cur);
+        out.into_iter().map(|x| x.trim().to_string()).filter(|x| !x.is_empty()).collect()
+    };
+    let mut parts = split_on(&s, &[';', '；', '\n']);
+    if parts.len() < 2 { parts = split_on(&s, &['|']); }
+    if parts.len() < 2 {
+        let by = split_on(&s, &[',', '，', '/']);
+        if by.len() >= 2 && by.iter().all(|p| p.chars().count() <= 40) { parts = by; }
+    }
+    let mut out: Vec<Opt> = Vec::new();
+    for p in parts {
+        let mut p = strip_marks(&p);
+        // a leading "A) " / "b. " / "1) "
+        let cs: Vec<char> = p.chars().collect();
+        if cs.len() > 3 && (cs[0].is_alphanumeric()) && (cs[1] == ')' || cs[1] == '.') && cs[2].is_whitespace() {
+            p = cs[3..].iter().collect::<String>().trim().to_string();
+        }
+        let mut recommended = false;
+        for mark in ["★", "(recommended)", "(рекомендую)", "(рекомендуется)", "[recommended]"] {
+            if p.to_lowercase().contains(mark) {
+                recommended = true;
+                p = p.replace(mark, "").replace(&mark.to_uppercase(), "").trim().to_string();
+            }
+        }
+        let p = p.trim().trim_end_matches(['.', ';']).trim().to_string();
+        let (label, description) = if let (Some(open), true) = (p.find(['(', '（']), p.ends_with([')', '）'])) {
+            let l = p[..open].trim().to_string();
+            let d = p[open..].trim_start_matches(['(', '（']).trim_end_matches([')', '）']).trim().to_string();
+            if l.is_empty() { (p.clone(), String::new()) } else { (l, d) }
+        } else if let Some((l, d)) = [" — ", " – ", " - ", ": "].iter().find_map(|sep| p.split_once(sep)).filter(|(l, _)| l.chars().count() <= 40 && !l.is_empty()) {
+            (l.trim().to_string(), d.trim().to_string())
+        } else {
+            (p.clone(), String::new())
+        };
+        if !label.is_empty() {
+            out.push(Opt { label, description, recommended, ..Default::default() });
+        }
+    }
+    (out, multi)
+}
+
 fn is_question_line(line: &str) -> bool {
     let t = strip_marks(line);
-    let body = strip_number(&t).unwrap_or(t);
-    body.trim_end().ends_with('?') || body.trim_end().ends_with('？')
+    let body = strip_number(&t).unwrap_or_else(|| t.clone());
+    let b = body.trim_end();
+    b.ends_with('?') || b.ends_with('？') || (strip_number(&t).is_some() && split_inline_options(b).is_some_and(|(q, _)| q.chars().count() >= 8))
 }
 
 fn is_questions_header(line: &str) -> bool {
     let t = strip_marks(line).to_lowercase();
-    t.ends_with(':') && ["question", "вопрос", "a few questions", "уточн", "clarif", "to decide", "что нужно уточнить"].iter().any(|w| t.starts_with(w))
+    t.ends_with(':') && ["question", "вопрос", "a few questions", "уточн", "clarif", "to decide", "что нужно уточнить", "i asked", "я спросил", "я задал", "key forks", "before i write"].iter().any(|w| t.starts_with(w))
+}
+
+/// What a prose scan found: the text without the questions, the questions, and whether the shape was unmistakable (an `Options:` list or the "I asked the GM:" header) so the server may turn it into a card by itself.
+pub(crate) struct ProseAsk {
+    pub rest: String,
+    pub ask: Ask,
+    pub strong: bool,
+}
+
+/// Remove the "I asked the GM:" style header the history uses (the model copies it): from the end of a line, or a line of its own. Returns the text and whether one was removed.
+pub(crate) fn strip_meta(text: &str) -> (String, bool) {
+    let mut found = false;
+    let mut lines: Vec<String> = Vec::new();
+    for l in text.lines() {
+        if meta_re().is_match(l) {
+            found = true;
+            let cut = meta_re().find(l).map(|m| l[..m.start()].trim_end().to_string()).unwrap_or_default();
+            if !cut.is_empty() { lines.push(cut); }
+        } else {
+            lines.push(l.to_string());
+        }
+    }
+    (lines.join("\n").trim().to_string(), found)
 }
 
 /// Questions the model wrote as plain text at the end of a text (a run of lines that end in "?", optionally numbered, each with `a)` / `-` option lines
-/// under it): the text without them, and the questions. None when the end of the text holds no such run.
+/// or an `Options: A; B (why); C` list under it or after it on the same line): the text without them, and the questions. None when the end of the text holds no such run.
 pub(crate) fn scan_prose_questions(text: &str) -> Option<(String, Ask)> {
-    let lines: Vec<&str> = text.lines().collect();
+    scan_prose(text).map(|p| (p.rest, p.ask))
+}
+
+pub(crate) fn scan_prose(text: &str) -> Option<ProseAsk> {
+    // a header glued to the end of the preface ("…before writing. I asked the GM:") goes onto its own line first
+    let spaced = {
+        let mut out = String::new();
+        for l in text.lines() {
+            if let Some(m) = meta_re().find(l) {
+                out.push_str(l[..m.start()].trim_end());
+                out.push_str("\nI asked the GM:\n");
+            } else {
+                out.push_str(l);
+                out.push('\n');
+            }
+        }
+        out
+    };
+    // a numbered line whose `Options:` list is on the next line is one line
+    let mut joined: Vec<String> = Vec::new();
+    for l in spaced.lines() {
+        if let Some(o) = options_line(l) {
+            if let Some(prev) = joined.last_mut() {
+                if !prev.trim().is_empty() && strip_number(&strip_marks(prev)).is_some() && !is_question_line(prev) && options_line(prev).is_none() {
+                    *prev = format!("{} Options: {o}", prev.trim_end_matches([':', ' ']));
+                    continue;
+                }
+            }
+        }
+        joined.push(l.to_string());
+    }
+    let lines: Vec<&str> = joined.iter().map(String::as_str).collect();
     let mut end = lines.len();
     while end > 0 && lines[end - 1].trim().is_empty() {
         end -= 1;
@@ -372,7 +525,7 @@ pub(crate) fn scan_prose_questions(text: &str) -> Option<(String, Ask)> {
     let mut i = end;
     while i > 0 {
         let l = lines[i - 1];
-        if l.trim().is_empty() || is_question_line(l) || option_text(l).is_some() {
+        if l.trim().is_empty() || is_question_line(l) || option_text(l).is_some() || options_line(l).is_some() || is_questions_header(l) {
             i -= 1;
         } else {
             break;
@@ -386,28 +539,52 @@ pub(crate) fn scan_prose_questions(text: &str) -> Option<(String, Ask)> {
     while above > 0 && lines[above - 1].trim().is_empty() {
         above -= 1;
     }
+    let mut header = false;
     if above > 0 && is_questions_header(lines[above - 1]) {
         start = above - 1;
+        let h = strip_marks(lines[above - 1]).to_lowercase();
+        header = ["i asked", "я спросил", "я задал"].iter().any(|w| h.starts_with(w));
     }
-    let mut qs: Vec<Value> = Vec::new();
+    // (question, options, multi)
+    let mut qs: Vec<(String, Vec<Opt>, bool)> = Vec::new();
+    let mut with_options = false;
     for l in &lines[first_q..end] {
-        if l.trim().is_empty() {
+        if l.trim().is_empty() || is_questions_header(l) {
             continue;
         }
         if is_question_line(l) {
             let t = strip_marks(l);
             let q = strip_number(&t).unwrap_or(t);
-            qs.push(json!({"question": q, "options": []}));
-        } else if let (Some(o), Some(last)) = (option_text(l), qs.last_mut()) {
-            let opt = strip_marks(&o);
-            if let Some(a) = last.get_mut("options").and_then(Value::as_array_mut) {
-                a.push(json!(opt));
+            match split_inline_options(&q) {
+                Some((qq, o)) => {
+                    let (opts, multi) = split_options(&o);
+                    with_options |= opts.len() >= 2;
+                    qs.push((qq, opts, multi));
+                }
+                None => qs.push((q, vec![], false)),
             }
+        } else if let Some(o) = options_line(l) {
+            if let Some(last) = qs.last_mut() {
+                let (opts, multi) = split_options(&o);
+                with_options |= opts.len() >= 2;
+                last.1 = opts;
+                last.2 = multi;
+            }
+        } else if let (Some(o), Some(last)) = (option_text(l), qs.last_mut()) {
+            let (mut one, _) = split_options(&strip_marks(&o));
+            if let Some(x) = one.pop() { last.1.push(x); }
         }
     }
-    let ask = normalize(&json!({"questions": qs})).ok()?;
+    let items: Vec<Value> = qs.iter().enumerate().map(|(n, (q, opts, multi))| {
+        let q = if q.trim_end().ends_with(['?', '？']) { q.clone() } else if q.trim().is_empty() { String::new() } else { format!("{}?", q.trim_end_matches([':', '.', ' '])) };
+        json!({
+            "question": q, "multi": *multi, "optional": n >= MAX_QUESTIONS,
+            "options": opts.iter().map(|o| json!({"label": o.label, "description": o.description, "recommended": o.recommended})).collect::<Vec<_>>(),
+        })
+    }).collect();
+    let ask = normalize(&json!({"questions": items})).ok()?;
     let rest = lines[..start].join("\n").trim().to_string();
-    Some((rest, ask))
+    Some(ProseAsk { rest, ask, strong: with_options || header })
 }
 
 // ── parsing ────────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -669,6 +846,14 @@ pub(crate) fn broken_block(text: &str) -> Option<(String, String)> {
     None
 }
 
+/// Why a block could not be used, in a few words (for the message's diagnostics)
+pub(crate) fn why_unreadable(raw: &str) -> String {
+    match parse_lenient(raw) {
+        None => if raw.trim_end().ends_with('}') || raw.trim_end().ends_with(']') { "it is not valid JSON".into() } else { "it is cut off or not valid JSON".into() },
+        Some(v) => match normalize(&v) { Err(e) => e.to_lowercase(), Ok(_) => "it could not be used".into() },
+    }
+}
+
 /// The question sentences that can still be read out of a broken block: every `"question": "…"` value. Never the JSON itself.
 pub(crate) fn salvage_questions(raw: &str) -> Vec<String> {
     let re = regex::Regex::new(r#""(?:question|text)"\s*:\s*"((?:[^"\\]|\\.)*)""#).unwrap();
@@ -906,20 +1091,19 @@ pub(crate) fn skip_text() -> &'static str {
     "I'd rather not answer these questions. Decide yourself, say in one line each what you assumed, and continue."
 }
 
-/// What an asking message is in the history sent with later requests: its preface plus a plain list of the questions and options.
+/// What an asking message is in the history sent with later requests: its preface plus the questions as the very `nd-ask` block the model is told to write
+/// (never a prose list such as "I asked the GM: 1. … Options: …": a model copies what it sees in its own earlier turns, and a copied prose list gets no card).
 pub(crate) fn history_text(preface: &str, ask: &Ask) -> String {
     let mut out = preface.trim().to_string();
     if !out.is_empty() {
         out.push_str("\n\n");
     }
-    out.push_str("I asked the GM:");
-    for (i, q) in ask.questions.iter().enumerate() {
-        out.push_str(&format!("\n{}. {}", i + 1, q.question));
-        if !q.options.is_empty() {
-            let opts: Vec<String> = q.options.iter().map(|o| if o.description.is_empty() { o.label.clone() } else { format!("{} ({})", o.label, o.description) }).collect();
-            out.push_str(&format!(" Options: {}{}.", opts.join("; "), if q.multi { " (several may be chosen)" } else { "" }));
-        }
-    }
+    let qs: Vec<Value> = ask.questions.iter().map(|q| {
+        let mut o = json!({"id": q.id, "header": q.header, "question": q.question, "multi": q.multi, "options": q.options.iter().map(|o| json!({"label": o.label, "description": o.description})).collect::<Vec<_>>()});
+        if !q.why.is_empty() { o["why"] = json!(q.why); }
+        o
+    }).collect();
+    out.push_str(&format!("```nd-ask\n{}\n```", json!({"questions": qs})));
     out
 }
 
@@ -1123,7 +1307,10 @@ mod tests {
         );
         assert!(skip_text().starts_with("I'd rather not answer these questions. Decide yourself"));
         let h = history_text("I need a choice.", &ask);
-        assert!(h.starts_with("I need a choice.") && h.contains("1. Which tier should this enemy be built for? Options: Tier 1 (Street level); Tier 2 (Veterans)."), "{h}");
+        assert!(h.starts_with("I need a choice.") && h.contains("```nd-ask") && !h.contains("I asked the GM") && !h.contains("Options:"), "{h}");
+        let back = split_answer(&h).expect("the history block is a readable ask block");
+        assert_eq!(back.0, "I need a choice.");
+        assert_eq!(back.1.questions[0].options[0].description, "Street level");
     }
 
     #[test]
@@ -1684,4 +1871,67 @@ pub(crate) fn stats(db: &Connection, wid: i64, pid: i64) -> Value {
     let mut list: Vec<Value> = by.into_iter().map(|(h, c)| json!({"header": h, "shown": c[0], "answered": c[1], "decided": c[2], "left_empty": c[3], "skipped": c[4]})).collect();
     list.sort_by(|a, b| b["shown"].as_i64().cmp(&a["shown"].as_i64()).then(a["header"].as_str().cmp(&b["header"].as_str())));
     json!({"ok": true, "headers": list})
+}
+
+// ── QC-1: plain-text questions with inline `Options:` (the owner's screenshot) ───────────────────────────────────────────
+
+#[cfg(test)]
+mod prose_options_tests {
+    use super::*;
+
+    const GOLD: &str = include_str!("../../tests/fixtures/wb_great_laboratory_prose.txt");
+    const GOLD_RU: &str = include_str!("../../tests/fixtures/wb_great_laboratory_prose_ru.txt");
+
+    #[test]
+    fn the_screenshot_text_is_five_questions_with_described_options() {
+        let p = scan_prose(GOLD).expect("a card is found");
+        assert!(p.strong);
+        assert_eq!(p.ask.questions.len(), 5, "the fifth is kept as an optional question");
+        assert!(p.ask.questions[4].optional && !p.ask.questions[3].optional);
+        let q0 = &p.ask.questions[0];
+        assert!(q0.question.ends_with("Lattis?") && !q0.question.contains("Options"), "{}", q0.question);
+        assert_eq!(q0.options.iter().map(|o| o.label.as_str()).collect::<Vec<_>>(), vec!["A spire above the upper tier", "A sealed district behind the Bringers' gates", "A complex half-folded out of ordinary space"]);
+        assert_eq!(q0.options[1].description, "secretive");
+        assert_eq!(p.ask.questions[3].options.len(), 3);
+        assert!(p.rest.starts_with("The record is a single placeholder line") && !p.rest.contains("I asked the GM") && !p.rest.contains("Options"), "{}", p.rest);
+    }
+
+    #[test]
+    fn russian_варианты_work() {
+        let p = scan_prose(GOLD_RU).unwrap();
+        assert_eq!(p.ask.questions.len(), 3);
+        assert_eq!(p.ask.questions[1].options[1].label, "Они его украли");
+        assert_eq!(p.ask.questions[1].options[1].description, "скрытый позор");
+        assert!(!p.rest.contains("Я спросил"), "{}", p.rest);
+    }
+
+    #[test]
+    fn options_on_the_next_line_and_missing_question_marks() {
+        let p = scan_prose("Intro.\n\n1. Which tone\nOptions: Grim; Warm\n2. Which size?\n   Options: Small (cozy); Big (epic) (several may be chosen)").unwrap();
+        assert_eq!(p.ask.questions.len(), 2);
+        assert_eq!(p.ask.questions[0].question, "Which tone?");
+        assert!(p.ask.questions[1].multi && p.ask.questions[1].options[1].description == "epic");
+        assert_eq!(p.rest, "Intro.");
+    }
+
+    #[test]
+    fn ordinary_text_is_not_questions() {
+        assert!(scan_prose("The options: they are listed above.").is_none());
+        assert!(scan_prose("A story.\n1. First he walked.\n2. Then he ran.").is_none());
+        let weak = scan_prose("Done.\n\nShould I continue?").unwrap();
+        assert!(!weak.strong, "a lone closing question is not turned into a card by the server");
+    }
+
+    #[test]
+    fn the_history_header_is_removed_wherever_it_sits() {
+        assert_eq!(strip_meta("Done.\nI asked the GM:\n1. A?"), ("Done.\n1. A?".to_string(), true));
+        assert_eq!(strip_meta("Done. I asked the GM:").0, "Done.");
+        assert!(!strip_meta("Nothing.").1);
+    }
+
+    #[test]
+    fn unreadable_blocks_say_why() {
+        assert!(why_unreadable("{\"questions\": [").contains("cut off"));
+        assert!(why_unreadable("{\"questions\": []}").contains("no valid question"));
+    }
 }

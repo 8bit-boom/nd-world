@@ -419,3 +419,10 @@ div.wb-dr-warn{font-size:.76rem;color:var(--text-dim);border:0;margin:.15rem 0}
 .wb-length-bar{display:flex;flex-wrap:wrap;align-items:center;gap:.4rem;margin:.4rem 0;padding:.4rem .55rem;border:1px solid var(--border);border-left:3px solid var(--warn,#b8860b);border-radius:6px;font-size:.82rem;color:var(--text)}
 .wb-length-bar .wb-paste-btn{min-height:2.75rem}
 .wb-long{margin:.4rem 0}
+
+/* (QC-1) questions that are not a card: why, and the way to make one */
+.wb-ask-diag { margin: .35rem 0 0; font-size: .78rem; color: var(--text-dim); }
+.wb-ask-diag summary { cursor: pointer; }
+.wb-ask-diag ul { margin: .3rem 0 0; padding-left: 1.1rem; overflow-wrap: anywhere; }
+.wb-ask-fail { margin: .4rem 0 0; padding: .5rem .7rem; border: 1px solid var(--danger, #ff5577); border-radius: 6px; font-size: .85rem; overflow-wrap: anywhere; }
+.wb-ask-fail-ask { margin-top: .35rem; min-height: 44px; }

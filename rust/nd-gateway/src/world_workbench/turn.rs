@@ -64,7 +64,7 @@ pub(crate) fn ensure_table(db: &Connection) -> bool {
         has > 0 || db.execute_batch("ALTER TABLE ai_chat_turns ADD COLUMN sampling_json TEXT NOT NULL DEFAULT ''").is_ok()
     })
     // what a continuation needs: the request options (req_json), the turn it continues (parent_id), the question the turn is waiting on (ask_id), and what kind of turn it is
-    && [("req_json", "TEXT NOT NULL DEFAULT ''"), ("parent_id", "INTEGER NOT NULL DEFAULT 0"), ("ask_id", "INTEGER NOT NULL DEFAULT 0"), ("kind", "TEXT NOT NULL DEFAULT 'answer'"), ("variants_json", "TEXT NOT NULL DEFAULT ''")].iter().all(|(name, ty)| {
+    && [("req_json", "TEXT NOT NULL DEFAULT ''"), ("parent_id", "INTEGER NOT NULL DEFAULT 0"), ("ask_id", "INTEGER NOT NULL DEFAULT 0"), ("kind", "TEXT NOT NULL DEFAULT 'answer'"), ("variants_json", "TEXT NOT NULL DEFAULT ''"), ("diag_json", "TEXT NOT NULL DEFAULT ''")].iter().all(|(name, ty)| {
         let has: i64 = db.query_row("SELECT COUNT(*) FROM pragma_table_info('ai_chat_turns') WHERE name=?1", [name], |r| r.get(0)).unwrap_or(1);
         has > 0 || db.execute_batch(&format!("ALTER TABLE ai_chat_turns ADD COLUMN {name} {ty}")).is_ok()
     })
@@ -346,6 +346,8 @@ struct Progress {
     variants: Vec<Value>,
     variant_at: usize,
     variants_dirty: bool,
+    /// (QC-1) why the questions of this answer were not, or only partly, a card: shown under the message ("Why no question card?")
+    diag: Vec<String>,
 }
 
 impl Progress {
@@ -358,6 +360,9 @@ impl Progress {
         if !self.variants.is_empty() {
             m["variants"] = json!(self.variants);
             m["chosen"] = Value::Null;
+        }
+        if !self.diag.is_empty() {
+            m["ask_diag"] = json!(self.diag);
         }
         if !self.notes.is_empty() {
             m["notes"] = json!(clean(&self.notes, 20000));
@@ -420,8 +425,8 @@ impl Progress {
         }
         let _ = db.execute_batch("BEGIN IMMEDIATE");
         let updated = db.execute(
-            "UPDATE ai_chat_turns SET status=?1, text=?2, notes=?3, note='', phase=?4, citations_json=?5, error=?6, ms=?7, updated_at=?8, ask_id=?10, variants_json=?11 WHERE id=?9 AND status='running'",
-            params![status, self.text, self.notes, status, nd_render::py_dumps_compact(&Value::Array(self.cites.clone())), error, self.started.elapsed().as_millis() as i64, now_secs(), self.tid, self.ask.as_ref().and_then(|a| a.get("id")).and_then(Value::as_i64).unwrap_or(0), nd_render::py_dumps_compact(&Value::Array(self.variants.clone()))],
+            "UPDATE ai_chat_turns SET status=?1, text=?2, notes=?3, note='', phase=?4, citations_json=?5, error=?6, ms=?7, updated_at=?8, ask_id=?10, variants_json=?11, diag_json=?12 WHERE id=?9 AND status='running'",
+            params![status, self.text, self.notes, status, nd_render::py_dumps_compact(&Value::Array(self.cites.clone())), error, self.started.elapsed().as_millis() as i64, now_secs(), self.tid, self.ask.as_ref().and_then(|a| a.get("id")).and_then(Value::as_i64).unwrap_or(0), nd_render::py_dumps_compact(&Value::Array(self.variants.clone())), if self.diag.is_empty() { String::new() } else { json!(self.diag).to_string() }],
         ).unwrap_or(0);
         if updated > 0 && !self.silent {
             put_message(db, self.cid, self.tid, Some(msg));
@@ -499,7 +504,7 @@ async fn collect(cfg: &Config, db: &Db, body: Map<String, Value>) -> Result<Stri
 async fn run_turn(cfg: Config, wid: i64, pid: i64, tid: i64, cid: i64, req: Req) {
     let Some(conn) = crate::writes::open(&cfg) else { return };
     let db = Db(Mutex::new(conn));
-    let mut p = Progress { tid, cid, level: req.level.clone(), sampling_line: req.sampling_line.clone(), sampling: req.sampling.clone(), started: Instant::now(), text: String::new(), notes: String::new(), note: String::new(), phase: "sources".into(), cites: vec![], dirty: true, cites_dirty: false, last_row: Instant::now(), last_chat: None, ask: None, variants: vec![], variant_at: 1, variants_dirty: false, silent: req.regen_slot > 0 };
+    let mut p = Progress { tid, cid, level: req.level.clone(), sampling_line: req.sampling_line.clone(), sampling: req.sampling.clone(), started: Instant::now(), text: String::new(), notes: String::new(), note: String::new(), phase: "sources".into(), cites: vec![], dirty: true, cites_dirty: false, last_row: Instant::now(), last_chat: None, ask: None, variants: vec![], variant_at: 1, variants_dirty: false, silent: req.regen_slot > 0, diag: vec![] };
     let result = turn_body(&cfg, &db, wid, pid, &req, &mut p).await;
     match result {
         // one tab was rewritten: it replaces its slot in the turn it came from, and this turn leaves no message
@@ -801,12 +806,44 @@ async fn turn_body(cfg: &Config, db: &Db, wid: i64, pid: i64, req: &Req, p: &mut
             sync(p, true)?;
             let backend = if off { None } else { crate::ai::backend(&db.c()) };
             let fixed = if off { None } else { repair_ask(backend, &raw_block).await };
+            p.diag.push(format!("The question block could not be read ({}); {}", super::ask::why_unreadable(&raw_block), if fixed.is_some() { "one repair request fixed it" } else if off { "questions are off, so it was shown as a list" } else { "the repair request failed too, so it was shown as a list" }));
             p.text = match fixed {
                 Some(ask) => { let json = serde_json::to_string(&ask.to_value()).unwrap_or_default(); format!("{}{}```nd-ask\n{json}\n```", rest.trim(), if rest.trim().is_empty() { "" } else { "\n\n" }) }
-                None => super::ask::unreadable_text(&rest, &raw_block),
+                // the block is lost, but the answer may also hold the same questions as plain text: those become the card
+                None => match super::ask::scan_prose(&rest).filter(|pa| pa.strong && !off) {
+                    Some(pa) => {
+                        p.diag.push("The questions written as plain text next to the broken block were made a card.".into());
+                        let json = serde_json::to_string(&pa.ask.to_value()).unwrap_or_default();
+                        format!("{}{}```nd-ask\n{json}\n```", pa.rest, if pa.rest.is_empty() { "" } else { "\n\n" })
+                    }
+                    None => super::ask::unreadable_text(&rest, &raw_block),
+                },
             };
             p.dirty = true;
             sync(p, true)?;
+        }
+    }
+    // (QC-1) questions written as plain text ("1. … Options: A; B (why); C", or the "I asked the GM:" list the model copies from its history): a card when the
+    // shape is unmistakable, else left as text with the page's "Make this a question card" button; the history header is never shown without a card
+    if error.is_empty() && req.variants <= 1 && sections.is_empty() && !req.confirm && super::ask::find_block(&p.text).is_none() && !super::ask::has_open_block(&p.text) {
+        let can_card = req.ask_mode != "never" && req.ask_mode != "assume" && req.asks_left > 0;
+        if let Some(pa) = super::ask::scan_prose(&p.text) {
+            if pa.strong && can_card {
+                let json = serde_json::to_string(&pa.ask.to_value()).unwrap_or_default();
+                p.diag.push(format!("The model wrote {} question(s) as plain text instead of an nd-ask block; the server made them a card.", pa.ask.questions.len()));
+                p.text = format!("{}{}```nd-ask\n{json}\n```", pa.rest, if pa.rest.is_empty() { "" } else { "\n\n" });
+                p.dirty = true;
+            } else if pa.strong {
+                p.diag.push(format!("The model wrote {} question(s) as plain text, but questions are {} for this turn, so they stay text.", pa.ask.questions.len(), if req.ask_mode == "assume" { "assumed" } else { "off or used up" }));
+            } else {
+                p.diag.push("The answer ends with question(s) as plain text without an Options list; the page offers \"Make this a question card\".".into());
+            }
+        }
+        let (clean_text, had_meta) = super::ask::strip_meta(&p.text);
+        if had_meta {
+            p.text = clean_text;
+            p.dirty = true;
+            p.diag.push("A copied \"I asked the GM:\" line was removed from the answer.".into());
         }
     }
     // (WB-22) assume mode: the answer is complete; the choices the model made come as one card that stays under it (the turn ends done, no round is used)
@@ -847,10 +884,15 @@ async fn turn_body(cfg: &Config, db: &Db, wid: i64, pid: i64, req: &Req, p: &mut
     if error.is_empty() && req.variants <= 1 && sections.is_empty() && req.ask_mode != "assume" {
         if let Some((preface, ask)) = super::ask::split_answer(&p.text) {
             let earlier = earlier_asks(&db.c(), p.cid);
-            let (kept_ask, _) = super::ask::dedupe(ask.clone(), &earlier.iter().map(|e| e.0.clone()).collect::<Vec<_>>());
-            let (mut kept_ask, _) = super::ask::drop_decided(kept_ask, &prefs);
-            let _ = super::ask::quality(&mut kept_ask, &req.question);
+            let (kept_ask, d1) = super::ask::dedupe(ask.clone(), &earlier.iter().map(|e| e.0.clone()).collect::<Vec<_>>());
+            let (mut kept_ask, d2) = super::ask::drop_decided(kept_ask, &prefs);
+            let qual = super::ask::quality(&mut kept_ask, &req.question);
             let kept_ask = super::ask::answered_by_world(&db.c(), wid, kept_ask);
+            // (QC-1) what was filtered out, and why, stays readable under the message
+            for (n, why) in [(d1, "asked earlier in this chat"), (d2, "already decided in the project's remembered choices"), (qual.wrong_script, "in another script than your request"), (kept_ask.assumed_from_lore.len(), "answered by the world's own text")] {
+                if n > 0 { p.diag.push(format!("{n} question(s) not shown: {why}.")); }
+            }
+            if kept_ask.questions.is_empty() { p.diag.push(format!("All {} question(s) were filtered out, so no card was made.", ask.questions.len())); }
             let off = req.ask_mode == "never" || req.asks_left <= 0;
             if !off && !kept_ask.questions.is_empty() {
                 // park the turn: the questions are saved, the turn ends `waiting`, and the GM's answer starts the continuation
@@ -879,6 +921,7 @@ async fn turn_body(cfg: &Config, db: &Db, wid: i64, pid: i64, req: &Req, p: &mut
             let seg0 = p.text.len();
             let more = body_for(&again, &system, req.level != "off", &req.level, req.preserve, &req.sampling);
             error = stream_answer(cfg, db, more, p).await?;
+            { let (c, had) = super::ask::strip_meta(&p.text[seg0..]); if had { p.text.truncate(seg0); p.text.push_str(&c); p.dirty = true; } }
             // a second ask is shown as a plain list of its questions, not run
             if let Some((pre2, ask2)) = super::ask::split_answer(&p.text[seg0..]) {
                 let shown = if pre2.is_empty() { super::ask::quoted_list(&ask2) } else { format!("{pre2}\n\n{}", super::ask::quoted_list(&ask2)) };
@@ -1469,6 +1512,8 @@ struct Row {
     ask: Option<Value>,
     /// the answers written for one question (`{n, label, content, …}`), when there are several
     variants: Vec<Value>,
+    /// (QC-1) why the questions of the answer were not, or only partly, a card
+    diag: Vec<String>,
 }
 
 /// the sampling line and the explicit options kept with an answer, put on its message
@@ -1495,9 +1540,9 @@ fn ask_value(db: &Connection, ask_id: i64) -> Option<Value> {
 
 fn load(db: &Connection, wid: i64, pid: i64, tid: i64) -> Option<Row> {
     db.query_row(
-        "SELECT id, chat_id, status, phase, note, text, notes, citations_json, think, error, ms, created_at, sampling_json, ask_id, variants_json FROM ai_chat_turns WHERE id=?1 AND project_id=?2 AND world_id=?3",
+        "SELECT id, chat_id, status, phase, note, text, notes, citations_json, think, error, ms, created_at, sampling_json, ask_id, variants_json, diag_json FROM ai_chat_turns WHERE id=?1 AND project_id=?2 AND world_id=?3",
         params![tid, pid, wid],
-        |r| Ok(Row { id: r.get(0)?, chat_id: r.get(1)?, status: r.get(2)?, phase: r.get(3)?, note: r.get(4)?, text: r.get(5)?, notes: r.get(6)?, cites: serde_json::from_str::<Value>(&r.get::<_, String>(7)?).ok().and_then(|v| v.as_array().cloned()).unwrap_or_default(), think: r.get(8)?, error: r.get(9)?, ms: r.get(10)?, created_at: r.get(11)?, sampling: serde_json::from_str(&r.get::<_, String>(12)?).unwrap_or(Value::Null), ask: ask_value(db, r.get(13)?), variants: serde_json::from_str::<Value>(&r.get::<_, String>(14)?).ok().and_then(|v| v.as_array().cloned()).unwrap_or_default() }),
+        |r| Ok(Row { id: r.get(0)?, chat_id: r.get(1)?, status: r.get(2)?, phase: r.get(3)?, note: r.get(4)?, text: r.get(5)?, notes: r.get(6)?, cites: serde_json::from_str::<Value>(&r.get::<_, String>(7)?).ok().and_then(|v| v.as_array().cloned()).unwrap_or_default(), think: r.get(8)?, error: r.get(9)?, ms: r.get(10)?, created_at: r.get(11)?, sampling: serde_json::from_str(&r.get::<_, String>(12)?).unwrap_or(Value::Null), ask: ask_value(db, r.get(13)?), variants: serde_json::from_str::<Value>(&r.get::<_, String>(14)?).ok().and_then(|v| v.as_array().cloned()).unwrap_or_default(), diag: serde_json::from_str::<Vec<String>>(&r.get::<_, String>(15)?).unwrap_or_default() }),
     ).optional().ok().flatten()
 }
 
@@ -1525,6 +1570,7 @@ fn view(row: &Row, from: usize, known_cites: usize, known_notes: usize, known_va
     if !running {
         let mut m = json!({"role": "assistant", "content": row.text, "citations": row.cites, "think": row.think, "ms": row.ms, "turn": row.id, "state": row.status});
         if !row.notes.is_empty() { m["notes"] = json!(row.notes); }
+        if !row.diag.is_empty() { m["ask_diag"] = json!(row.diag); }
         if !row.error.is_empty() {
             m["error"] = json!(row.error);
             m["content"] = json!(if row.text.is_empty() { format!("⚠ {}", row.error) } else { format!("{}\n\n⚠ {}", row.text, row.error) });

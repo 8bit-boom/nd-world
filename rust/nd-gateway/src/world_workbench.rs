@@ -3651,6 +3651,9 @@ fn blocking(
                     if let Some(n) = m.get("notes").and_then(Value::as_str).filter(|n| !n.is_empty()) {
                         one["notes"] = json!(clean(n, 20000));
                     }
+                    if let Some(d) = m.get("ask_diag").and_then(Value::as_array).filter(|d| !d.is_empty()) {
+                        one["ask_diag"] = json!(d.iter().filter_map(Value::as_str).take(8).map(|x| clean(x, 300)).collect::<Vec<_>>());
+                    }
                     if let Some(t) = m.get("think").and_then(Value::as_str) {
                         one["think"] = json!(clean(t, 24));
                     }

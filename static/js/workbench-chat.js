@@ -155,7 +155,9 @@
     if (m.role === "assistant") {
       // when the answer came as variants, the tabs hold the text: showing the content too would repeat one of them
       const asVariants = root.wbVariants && Array.isArray(m.variants) && m.variants.length;
-      const text = m._live ? m._live.intro : m.content;
+      let text = m._live ? m._live.intro : m.content;
+      // (QC-1) the "I asked the GM:" header the model copies from its history is never shown (with a card or without)
+      if (text && root.wbAsk && root.wbAsk.stripMeta && m.state !== "running") text = root.wbAsk.stripMeta(text).text;
       const dup = asVariants && m.variants.some((v) => (v.content || "") === (text || ""));
       body.innerHTML = text && !dup ? md(text, m.citations) : (m.state === "running" && !asVariants ? '<span class="wb-dots"><span></span><span></span><span></span></span>' : "");
       // a failed turn: the same "open Studio" hint a failed answer always had
@@ -179,6 +181,13 @@
         const sm = document.createElement("summary"); sm.textContent = "🧠 Working notes (" + (m.think || "think") + ")";
         const pre = document.createElement("div"); pre.className = "wb-notes-body"; pre.textContent = m.notes;
         d.append(sm, pre); wrap.appendChild(d);
+      }
+      // (QC-1) why a question was not a card (what was filtered, what could not be read): readable, never hidden
+      if (Array.isArray(m.ask_diag) && m.ask_diag.length) {
+        const d = document.createElement("details"); d.className = "wb-ask-diag";
+        const sm = document.createElement("summary"); sm.textContent = "About the questions (" + m.ask_diag.length + ")";
+        const ul = document.createElement("ul"); m.ask_diag.forEach((x) => { const li = document.createElement("li"); li.textContent = String(x); ul.appendChild(li); });
+        d.append(sm, ul); wrap.appendChild(d);
       }
       const used = (m.citations || []).filter((c) => new RegExp("\\[[^\\]]*\\b" + c.id + "\\b").test(m.content));
       if (used.length) {
@@ -211,6 +220,20 @@
         const noVariants = !(Array.isArray(m.variants) && m.variants.length);
         const pr = noVariants && m.state !== "running" && !askWaiting(m) && !m._prose && root.wbAsk && root.wbAsk.fromProse ? root.wbAsk.fromProse(m.content || "") : null;
         if (pr) mk("Answer as a card", "Answer the questions in this message with taps", () => { m._prose = { ask: pr.ask, from: "" }; render(); });
+        // (QC-1) questions that did not parse as a tail list: a visible button reads them loosely, or says clearly that it could not
+        const maybe = !pr && noVariants && m.state !== "running" && !askWaiting(m) && !m._prose && root.wbAsk && root.wbAsk.looksLikeQuestions && root.wbAsk.looksLikeQuestions(m.content || "");
+        if (maybe) mk("Make this a question card", "This message seems to ask you questions: turn them into a card you can answer with taps", () => {
+          const loose = root.wbAsk.fromProse(m.content || "", true);
+          if (loose) { m._prose = { ask: loose.ask, from: "" }; m._proseErr = ""; } else m._proseErr = "I could not find questions I can turn into a card in this message.";
+          render();
+        });
+        if (m._proseErr && !m._prose) {
+          const er = document.createElement("div"); er.className = "wb-ask-fail"; er.setAttribute("role", "alert");
+          er.append(document.createTextNode(m._proseErr + " "));
+          const again = document.createElement("button"); again.type = "button"; again.className = "wb-ask-fail-ask"; again.textContent = "Ask the AI to put them on a card";
+          again.onclick = () => { m._proseErr = ""; if (!busy) ask("Please put the questions you need answered into one question card (one nd-ask block), not into plain text."); };
+          er.appendChild(again); wrap.appendChild(er);
+        }
         mk("↻ Regenerate", "Ask the same question again", () => { if (!busy) regenerate(); });
         const lv = (typeof _wbLevels !== "undefined" ? _wbLevels : []), at = lv.indexOf(wbThink());
         if (at >= 0 && at < lv.length - 1) mk("↻ Think deeper (" + lv[at + 1] + ")", "Ask again at the next Think level up", () => { if (!busy) { wbThinkSet(lv[at + 1], true); regenerate(); } });

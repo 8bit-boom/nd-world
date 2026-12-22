@@ -1128,3 +1128,100 @@ async fn ask_stats_count_skips() {
     let (st, _) = r.call("GET", "/api/ai/projects/21/ask-stats", None).await;
     assert_eq!(st, 404, "another world's project");
 }
+
+// ── QC-1: the owner's screenshot: questions written as plain text still become a card ───────────────────────────────────
+
+const GOLD: &str = include_str!("fixtures/wb_great_laboratory_prose.txt");
+const GOLD_RU: &str = include_str!("fixtures/wb_great_laboratory_prose_ru.txt");
+
+fn diag_text(v: &Value) -> String {
+    v["message"]["ask_diag"].as_array().map(|a| a.iter().filter_map(Value::as_str).collect::<Vec<_>>().join(" | ")).unwrap_or_default()
+}
+
+#[tokio::test]
+async fn golden_plain_numbered_questions_with_options_become_a_card() {
+    let r = rig("ask_gold", vec![], 0).await;
+    r.queue(GOLD);
+    let (tid, cid, v) = r.asked(json!({"text": "Write about Great Laboratory Place of flashwarping and research. HQ of Bringers of Change. Upper tier of Lattis"})).await;
+    assert_eq!(v["status"], "waiting", "{v}");
+    let qs = v["ask"]["questions"].as_array().unwrap();
+    assert_eq!(qs.len(), 5, "{v}");
+    assert_eq!(qs[4]["optional"], true);
+    assert_eq!(qs[0]["options"].as_array().unwrap().len(), 3);
+    assert_eq!(qs[0]["options"][1]["description"], "secretive");
+    let content = v["message"]["content"].as_str().unwrap();
+    assert!(content.contains("single placeholder line") && !content.contains("I asked the GM") && !content.contains("Options:") && !content.contains("1."), "{content}");
+    assert!(diag_text(&v).contains("plain text"), "{}", diag_text(&v));
+    // the card can be answered and the chat continues
+    r.queue("Here is the Great Laboratory.");
+    let (st, a) = r.answer(tid, json!({"answers": [{"id": "q1", "choices": ["A spire above the upper tier"]}], "note": "go"})).await;
+    assert_eq!(st, 200, "{a}");
+    let done = r.finished(a["turn_id"].as_i64().unwrap()).await;
+    assert_eq!(done["status"], "done", "{done}");
+    assert_eq!(r.chat(cid).await.last().unwrap()["content"], "Here is the Great Laboratory.");
+}
+
+#[tokio::test]
+async fn golden_paste_ready_turn_gets_the_card_too() {
+    let r = rig("ask_gold_paste", vec![], 0).await;
+    r.queue(GOLD);
+    let (_, _, v) = r.asked(json!({"text": "Write about Great Laboratory Place of flashwarping and research. HQ of Bringers of Change. Upper tier of Lattis", "paste_ready": true, "paste_kind": "location"})).await;
+    assert_eq!(v["status"], "waiting", "{v}");
+    assert_eq!(v["ask"]["questions"].as_array().unwrap().len(), 5);
+}
+
+#[tokio::test]
+async fn golden_russian_questions_become_a_card() {
+    let r = rig("ask_gold_ru", vec![], 0).await;
+    r.queue(GOLD_RU);
+    let (_, _, v) = r.asked(json!({"text": "Напиши про Великую Лабораторию флэшварпинга в верхнем ярусе Латтиса"})).await;
+    assert_eq!(v["status"], "waiting", "{v}");
+    assert_eq!(v["ask"]["questions"].as_array().unwrap().len(), 3);
+    assert_eq!(v["ask"]["questions"][1]["options"][2]["description"], "холодная бюрократия");
+    assert!(!v["message"]["content"].as_str().unwrap().contains("Я спросил"));
+}
+
+#[tokio::test]
+async fn golden_with_a_broken_block_next_to_it_still_makes_a_card() {
+    let r = rig("ask_gold_broken", vec![], 0).await;
+    r.queue(&format!("{GOLD}\n```nd-ask\n{{\"questions\": [{{\"id\": \"x\", \"question\": \"Cut"));
+    r.queue("I cannot repair this.");
+    let (_, _, v) = r.asked(json!({})).await;
+    assert_eq!(v["status"], "waiting", "{v}");
+    assert_eq!(v["ask"]["questions"].as_array().unwrap().len(), 5, "{v}");
+    assert!(diag_text(&v).contains("could not be read"), "{}", diag_text(&v));
+}
+
+#[tokio::test]
+async fn with_questions_off_the_meta_header_is_removed_and_the_reason_kept() {
+    let r = rig("ask_gold_off", vec![], 0).await;
+    set(&r, json!({"ask_mode": "never"})).await;
+    r.queue(GOLD);
+    let (_, _, v) = r.asked(json!({})).await;
+    assert_eq!(v["status"], "done", "{v}");
+    let content = v["message"]["content"].as_str().unwrap();
+    assert!(!content.contains("I asked the GM") && content.contains("Great Laboratory"), "{content}");
+    assert!(diag_text(&v).contains("stay text"), "{}", diag_text(&v));
+}
+
+#[tokio::test]
+async fn an_ordinary_closing_question_is_not_made_a_card() {
+    let r = rig("ask_closing", vec![], 0).await;
+    r.queue("The gate is taxed.\n\nWould you like me to go on?");
+    let (_, _, v) = r.asked(json!({})).await;
+    assert_eq!(v["status"], "done", "{v}");
+    assert_eq!(v["message"]["content"], "The gate is taxed.\n\nWould you like me to go on?");
+}
+
+#[tokio::test]
+async fn the_history_shows_the_model_an_ask_block_never_a_prose_list() {
+    let r = rig("ask_history", vec![], 0).await;
+    r.queue(ASKING);
+    let (tid, _, _) = r.asked(json!({})).await;
+    r.queue("Done.");
+    let (_, a) = r.answer(tid, answers()).await;
+    r.finished(a["turn_id"].as_i64().unwrap()).await;
+    let seen = r.s.seen.lock().unwrap().clone();
+    let all = seen.last().unwrap()["messages"].to_string();
+    assert!(all.contains("nd-ask") && !all.contains("I asked the GM") && !all.contains("Options:"), "{all}");
+}

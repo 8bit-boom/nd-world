@@ -223,3 +223,53 @@ test('WB-38: the step model moves one question at a time and never leaves the ca
   assert.equal(A.stepModel(4, -5).at, 0);
   assert.deepEqual(A.stepModel(0, 0), { count: 0, at: 0, label: '', hasBack: false, hasNext: false, last: true, back: 0, next: 0 });
 });
+
+// ── QC-1: the golden text of the owner's screenshot (Great Laboratory of Lattis): plain numbered questions with "Options: A (why); B; C" ──
+const fs = require('node:fs');
+const path = require('node:path');
+const GOLD = fs.readFileSync(path.join(__dirname, 'fixtures', 'wb_great_laboratory_prose.txt'), 'utf8');
+const GOLD_RU = fs.readFileSync(path.join(__dirname, 'fixtures', 'wb_great_laboratory_prose_ru.txt'), 'utf8');
+
+test('QC-1 golden: five plain questions with inline Options become one card, hints become descriptions', () => {
+  const r = A.fromProse(GOLD);
+  assert.ok(r, 'a card is found');
+  assert.equal(r.strong, true);
+  assert.equal(r.ask.questions.length, 5);
+  assert.equal(r.ask.questions[4].optional, true, 'the fifth is optional (folded)');
+  assert.match(r.ask.questions[0].question, /^What is the Great Laboratory .* Lattis\?$/);
+  assert.deepEqual(r.ask.questions[0].options.map((o) => o.label), ['A spire above the upper tier', "A sealed district behind the Bringers' gates", 'A complex half-folded out of ordinary space']);
+  assert.equal(r.ask.questions[0].options[1].description, 'secretive');
+  assert.equal(r.ask.questions[3].options.length, 3);
+  assert.doesNotMatch(r.rest, /I asked the GM/);
+  assert.match(r.rest, /single placeholder line/);
+  assert.doesNotMatch(r.rest, /Options:/);
+  const html = A.cardHtml(Object.assign({ id: 1 }, r.ask), {});
+  assert.match(html, /wb-ask-desc">secretive</);
+});
+
+test('QC-1 golden (ru): Варианты: with parenthetical hints', () => {
+  const r = A.fromProse(GOLD_RU);
+  assert.equal(r.ask.questions.length, 3);
+  assert.deepEqual(r.ask.questions[1].options.map((o) => o.label), ['Они его изобрели', 'Они его украли', 'Они лишь регулируют его']);
+  assert.equal(r.ask.questions[1].options[2].description, 'холодная бюрократия');
+  assert.doesNotMatch(r.rest, /Я спросил/);
+});
+
+test('QC-1: Options on the next line, no question mark, glued header, and no false positives', () => {
+  const next = A.fromProse('Intro.\n\n1. Which tone\nOptions: Grim; Warm\n2. Which size?\nOptions: Small (cozy); Big (epic)');
+  assert.equal(next.ask.questions.length, 2);
+  assert.equal(next.ask.questions[0].question, 'Which tone?');
+  assert.equal(next.ask.questions[1].options[1].description, 'epic');
+  assert.equal(A.fromProse('Plain answer.\n\nThe options: they are listed above.'), null);
+  assert.equal(A.fromProse('A story.\n1. First he walked.\n2. Then he ran.'), null);
+});
+
+test('QC-1: stripMeta removes the "I asked the GM:" header and looksLikeQuestions finds what the loose button may read', () => {
+  assert.deepEqual(A.stripMeta('Done.\nI asked the GM:\n1. A?'), { text: 'Done.\n1. A?', had: true });
+  assert.equal(A.stripMeta('Nothing here.').had, false);
+  assert.equal(A.looksLikeQuestions(GOLD), true);
+  assert.equal(A.looksLikeQuestions('Just a story.'), false);
+  const loose = A.fromProse('Questions in the middle?\n\n1. Which tone? Options: Grim; Warm\n\nAnd some closing words.', true);
+  assert.equal(loose.ask.questions.length, 2);
+  assert.match(loose.rest, /closing words/);
+});
