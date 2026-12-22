@@ -258,3 +258,45 @@ async fn accept_recommended_answers_a_job_too() {
     let text = r.seen.lock().unwrap().last().cloned().unwrap_or(json!({})).to_string();
     assert!(text.contains("Which tier should this be? → 2"), "{text}");
 }
+
+fn ask_reply(question: &str, a: &str, b: &str, header: &str) -> String {
+    json!({"action": "ask", "args": {"questions": [{"id": "q1", "header": header, "question": question, "options": [{"label": a}, {"label": b}]}]}}).to_string()
+}
+
+#[tokio::test]
+async fn an_agent_question_the_world_already_answers_is_not_asked() {
+    let r = started(vec![(0, ask_reply("Who leads the Iron Guild?", "Mara Voss", "Orrin Cale", "Leader")), (0, FINISH_REPLY.to_string())]).await;
+    r.db().execute("INSERT INTO entities (world_id, kind, name, summary, body, visible_to_players, created_at, updated_at) VALUES (1, 'organization', 'Iron Guild', 'Rulers of the north gate', 'The Iron Guild is led by Mara Voss, a former smuggler.', 0, '2026-12-01 10:00:00.000000', '2026-12-01 10:00:00.000000')", []).unwrap();
+    let jid = begin(&r, 4).await;
+    let job = r.job_after(jid).await;
+    assert_eq!(job["status"], "completed", "no card was parked: {job}");
+    let n: i64 = r.db().query_row("SELECT COUNT(*) FROM ai_asks WHERE job_id=?1", [&jid], |x| x.get(0)).unwrap();
+    assert_eq!(n, 0);
+    let text = r.seen.lock().unwrap().last().cloned().unwrap_or(json!({})).to_string();
+    assert!(text.contains("already answer those questions"), "the agent is told the world answers it: {text}");
+}
+
+#[tokio::test]
+async fn an_agent_question_the_gm_already_decided_is_not_asked() {
+    let r = started(vec![(0, ask_reply("Which tier should this be?", "1", "2", "Tier")), (0, FINISH_REPLY.to_string())]).await;
+    let (st, v) = r.call("POST", "/api/ai/projects/11/wb-settings", json!({"prefs": ["Tier: 2"]})).await;
+    assert_eq!(st, StatusCode::OK, "{v}");
+    let jid = begin(&r, 4).await;
+    let job = r.job_after(jid).await;
+    assert_eq!(job["status"], "completed", "{job}");
+    let n: i64 = r.db().query_row("SELECT COUNT(*) FROM ai_asks WHERE job_id=?1", [&jid], |x| x.get(0)).unwrap();
+    assert_eq!(n, 0, "a remembered choice is not asked again");
+}
+
+#[tokio::test]
+async fn an_agent_question_that_is_new_still_waits_and_its_options_are_grounded() {
+    let r = started(vec![(0, ask_reply("Who should front the plot?", "Mara Voss", "A stranger", "Face")), (0, FINISH_REPLY.to_string())]).await;
+    r.db().execute("INSERT INTO entities (world_id, kind, name, summary, body, visible_to_players, created_at, updated_at) VALUES (1, 'character', 'Mara Voss', 'A smuggler', 'Runs the docks.', 0, '2026-12-01 10:00:00.000000', '2026-12-01 10:00:00.000000')", []).unwrap();
+    let jid = begin(&r, 4).await;
+    let job = r.job_after(jid).await;
+    assert_eq!(job["status"], "waiting", "{job}");
+    let q: String = r.db().query_row("SELECT questions_json FROM ai_asks WHERE job_id=?1", [&jid], |x| x.get(0)).unwrap();
+    let q: Value = serde_json::from_str(&q).unwrap();
+    let first = &q["questions"][0]["options"][0];
+    assert!(first["entity_id"].as_i64().unwrap_or(0) > 0, "the option that names an entity carries its id: {q}");
+}

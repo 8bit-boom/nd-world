@@ -438,9 +438,30 @@ async fn run_agent(cfg: Config, wid: i64, pid: i64, jid: i64, goal: String, max_
                 Ok(a) => {
                     let earlier: Vec<super::ask::Ask> = writes::open(&cfg).map(|db| db.prepare("SELECT questions_json FROM ai_asks WHERE job_id=?1 AND status IN ('answered','skipped')").and_then(|mut s| s.query_map(params![jid], |r| r.get::<_, String>(0)).map(|it| it.flatten().filter_map(|j| serde_json::from_str::<Value>(&j).ok()).filter_map(|v| super::ask::Ask::from_value(&v)).collect::<Vec<_>>())).unwrap_or_default()).unwrap_or_default();
                     let (kept, dropped) = super::ask::dedupe(a, &earlier);
+                    // the same rules as a chat turn (WB-12/WB-19/WB-31): a choice the GM already remembered, a yes/no or wrong-script question, and one the world's own
+                    // text answers are not asked; the options that are left are grounded in the world's names
+                    let mut kept = kept;
+                    let (mut by_prefs, mut by_world) = (0usize, 0usize);
+                    if !kept.questions.is_empty() {
+                        let Some(db) = writes::open(&cfg) else { return };
+                        let prefs = super::settings::project_prefs(&db, wid, pid);
+                        let n0 = kept.questions.len();
+                        kept = super::ask::drop_decided(kept, &prefs).0;
+                        by_prefs = n0 - kept.questions.len();
+                        let _ = super::ask::quality(&mut kept, &goal);
+                        let n1 = kept.questions.len();
+                        kept = super::ask::answered_by_world(&db, wid, kept);
+                        by_world = n1 - kept.questions.len();
+                        super::ask::ground_options(&db, wid, &mut kept);
+                    }
                     if kept.questions.is_empty() {
-                        log.push(json!({"step":step,"action":"ask","summary":"Already asked".to_string()}));
-                        observation = format!("You already asked that ({dropped} duplicate question(s)). Decide yourself, state the assumption, and carry on.");
+                        let (what, tell) = if by_prefs + by_world > 0 && dropped == 0 {
+                            ("Answered already", format!("The GM's saved choices ({by_prefs}) and the world's own text ({by_world}) already answer those questions. Do not ask them again: use the world's text and the saved choices, state any assumption, and carry on."))
+                        } else {
+                            ("Already asked", format!("You already asked that ({dropped} duplicate question(s)). Decide yourself, state the assumption, and carry on."))
+                        };
+                        log.push(json!({"step":step,"action":"ask","summary":what}));
+                        observation = tell;
                     } else {
                         let Some(db) = writes::open(&cfg) else { return };
                         let now = now_secs();
