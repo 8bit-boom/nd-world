@@ -3,6 +3,9 @@
 //! Rule of this module: nothing from a theme file is copied into CSS or HTML unless it was parsed and is written back from its parsed form.
 
 pub mod contrast;
+pub mod limits;
+pub mod report;
+pub mod schema;
 
 use serde_json::{Map, Value};
 

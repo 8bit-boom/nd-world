@@ -1,5 +1,6 @@
 //! the home page's content (app/routers/home_content.py)
 use super::*;
+use crate::theme;
 
 // ── the home page's content (app/routers/home_content.py) ────────────────────
 
@@ -433,51 +434,33 @@ pub(super) fn theme_text(v: Option<&Value>) -> Result<String, ()> {
     }
 }
 
-/// main._sanitize_theme: the whitelisted fields, in Python's order
-pub(super) fn sanitize_theme(data: &Map<String, Value>) -> Option<Map<String, Value>> {
-    use std::sync::OnceLock;
-    static RES: OnceLock<[regex::Regex; 4]> = OnceLock::new();
-    let [hex, font, gf_re, ls_re] = RES.get_or_init(|| [
-        regex::Regex::new(r"^#([0-9a-fA-F]{3}|[0-9a-fA-F]{6})$").unwrap(),
-        regex::Regex::new(r"^[A-Za-z0-9 ,'\-]{1,120}$").unwrap(),
-        regex::Regex::new(r"^https://fonts\.googleapis\.com/css2\?[A-Za-z0-9:;,._=&+%/@\-]+$").unwrap(),
-        regex::Regex::new(r"^-?\d*\.?\d+(em|rem|px)$|^normal$").unwrap(),
-    ]);
-    let get = |k: &str| theme_text(data.get(k)).ok().map(|t| strip(&t));
-    let mut out = Map::new();
-    for k in ["accent", "bg", "bg2", "bg3", "border", "neon2", "neon3", "yellow", "text", "text_dim", "hero_glow_color"] {
-        let v = get(k)?;
-        if !v.is_empty() && hex.is_match(&v) {
-            out.insert(k.into(), Value::String(v));
+fn escape_html(t: &str) -> String {
+    t.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;").replace('"', "&quot;").replace('\'', "&#x27;")
+}
+
+/// The answer of a theme import: a JSON client gets `{ok, detail, notes}`; a browser gets a message page for a refusal and, after a success, goes back to the
+/// settings page where the stored report is shown.
+fn theme_answer(c: &Ctx, world: i64, status: StatusCode, detail: &str, notes: &[theme::schema::Note]) -> Option<Response<Body>> {
+    let accept = c.headers.get(header::ACCEPT).and_then(|v| v.to_str().ok()).unwrap_or("");
+    let wants_json = accept.contains("application/json") && !accept.contains("text/html");
+    let ok = status.is_success();
+    if wants_json {
+        let body = json!({"ok": ok, "detail": detail, "notes": theme::schema::notes_value(notes)});
+        return Response::builder().status(status).header(header::CONTENT_TYPE, "application/json").header("x-nd-served-by", "gateway").body(Body::from(nd_render::py_dumps_compact(&body))).ok();
+    }
+    if ok {
+        return redirect(&format!("/worlds/{world}/edit#theme"));
+    }
+    let mut html = format!("<!doctype html><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"><title>Theme not applied</title><body style=\"font-family:system-ui,sans-serif;max-width:40rem;margin:2rem auto;padding:0 1rem;line-height:1.5\"><h1 style=\"font-size:1.3rem\">Theme not applied</h1><p>{}</p>", escape_html(detail));
+    if !notes.is_empty() {
+        html.push_str("<ul>");
+        for n in notes {
+            html.push_str(&format!("<li>{}</li>", escape_html(&n.text)));
         }
+        html.push_str("</ul>");
     }
-    for k in ["font", "font_heading", "font_display"] {
-        let v = get(k)?;
-        if !v.is_empty() && font.is_match(&v) {
-            out.insert(k.into(), Value::String(v));
-        }
-    }
-    let gf = get("google_fonts_url")?;
-    if gf_re.is_match(&gf) {
-        out.insert("google_fonts_url".into(), Value::String(gf));
-    }
-    let ls = get("hero_letter_spacing")?;
-    if !ls.is_empty() && ls_re.is_match(&ls) {
-        out.insert("hero_letter_spacing".into(), Value::String(ls));
-    }
-    let graphic = get("hero_graphic")?;
-    if !graphic.is_ascii() {
-        return None; // str.lower() on other scripts: Python's
-    }
-    let graphic = graphic.to_ascii_lowercase();
-    if ["moon", "circle", "none"].contains(&graphic.as_str()) {
-        out.insert("hero_graphic".into(), Value::String(graphic));
-    }
-    let name = get("name")?;
-    if !name.is_empty() {
-        out.insert("name".into(), Value::String(take_chars(&name, 120)));
-    }
-    Some(out)
+    html.push_str(&format!("<p><a href=\"/worlds/{world}/edit#theme\">Back to the world settings</a></p>"));
+    Response::builder().status(status).header(header::CONTENT_TYPE, "text/html; charset=utf-8").header("x-nd-served-by", "gateway").body(Body::from(html)).ok()
 }
 
 pub(super) fn theme_import(c: &mut Ctx, ids: &[i64]) -> Option<Response<Body>> {
@@ -490,19 +473,49 @@ pub(super) fn theme_import(c: &mut Ctx, ids: &[i64]) -> Option<Response<Body>> {
     }
     let file = files.iter().rev().find(|p| p.name == "file")?;
     row(&c.db, "SELECT id FROM worlds WHERE id = ?1", ids[0])?;
-    let text = std::str::from_utf8(&file.data).ok().filter(|t| !t.starts_with('\u{feff}'))?;
-    let Value::Object(data) = serde_json::from_str::<Value>(text).ok()? else { return None };
-    let mut cleaned = sanitize_theme(&data)?;
-    if cleaned.is_empty() {
-        return None;
+    let refuse = |c: &Ctx, detail: &str| theme_answer(c, ids[0], StatusCode::BAD_REQUEST, detail, &[]);
+    if file.data.len() > theme::limits::THEME_JSON_MAX_BYTES {
+        return refuse(c, &format!("That file is larger than {} MiB.", theme::limits::THEME_JSON_MAX_BYTES / (1024 * 1024)));
+    }
+    let Ok(text) = std::str::from_utf8(&file.data) else { return refuse(c, "That file is not UTF-8 text.") };
+    let text = text.strip_prefix('\u{feff}').unwrap_or(text);
+    let value = match serde_json::from_str::<Value>(text) {
+        Ok(v) => v,
+        Err(e) => return refuse(c, &format!("That file is not valid JSON (line {}, column {}): {}", e.line(), e.column(), e)),
+    };
+    let Value::Object(data) = value else { return refuse(c, "A theme file must be one JSON object, like {\"name\": \"My theme\", \"accent\": \"#c8a24a\"}.") };
+    let (parsed, mut notes) = theme::schema::parse(&data, theme::schema::Source::File);
+    if parsed.is_empty() {
+        return theme_answer(c, ids[0], StatusCode::BAD_REQUEST, "Nothing in that file is a theme setting this server can use, so nothing was applied.", &notes);
+    }
+    // assets are stored by the next step of the feature; until then a theme with assets keeps none of them
+    let mut parsed = parsed;
+    if !parsed.assets.is_empty() || parsed.hero.emblem.as_ref().is_some_and(|e| e.layers.iter().any(|l| matches!(l.src, theme::schema::LayerSrc::Asset(_)))) {
+        notes.push(theme::schema::Note { path: "assets".into(), level: theme::schema::Level::Dropped, text: "this server cannot store pictures and drawings in a theme yet, they were ignored".into() });
+        parsed.assets.clear();
+        if let Some(e) = &mut parsed.hero.emblem {
+            e.layers.retain(|l| matches!(l.src, theme::schema::LayerSrc::Builtin(_)));
+            if e.layers.is_empty() {
+                parsed.hero.emblem = None;
+            }
+        }
+    }
+    let accent = parsed.flat.get("accent").and_then(|v| v.as_str()).map(str::to_string);
+    let stored = Value::Object(parsed.to_stored());
+    let stored_text = nd_render::py_dumps(&stored);
+    if stored_text.len() > theme::limits::THEME_ROW_MAX_BYTES {
+        return theme_answer(c, ids[0], StatusCode::BAD_REQUEST, &format!("That theme is larger than {} KiB once cleaned.", theme::limits::THEME_ROW_MAX_BYTES / 1024), &notes);
     }
     let mut set: Vec<(&str, Sql)> = vec![];
-    if let Some(Value::String(a)) = cleaned.shift_remove("accent") {
-        set.push(("accent", s(&a)));
+    if let Some(a) = &accent {
+        set.push(("accent", s(a)));
     }
-    set.push(("theme_json", s(&nd_render::py_dumps(&Value::Object(cleaned)))));
+    set.push(("theme_json", s(&stored_text)));
     orm::update(&c.db, "worlds", ids[0], &set)?;
-    redirect(&format!("/worlds/{}/edit", ids[0]))
+    let now = SystemTime::now().duration_since(UNIX_EPOCH).ok()?.as_secs() as i64;
+    let summary = if notes.is_empty() { "Applied.".to_string() } else { format!("Applied; {} thing(s) were changed or left out.", notes.len()) };
+    theme::report::save(&c.db, ids[0], c.p.user_id, true, &summary, &notes, now);
+    theme_answer(c, ids[0], StatusCode::OK, &summary, &notes)
 }
 
 pub(super) fn api_world_create(c: &mut Ctx, _: &[i64]) -> Option<Response<Body>> {

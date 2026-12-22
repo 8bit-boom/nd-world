@@ -304,6 +304,25 @@ pub(crate) fn ensure_cartographer_discoveries(db: &rusqlite::Connection) -> Resu
     Ok(before == 0)
 }
 
+/// The tables of the world-theme feature (docs/WORLD_THEMES_PLAN.md). Safe to call at any time.
+pub(crate) fn ensure_theme_tables(db: &rusqlite::Connection) -> Result<bool, String> {
+    let before: i64 = db
+        .query_row("SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = 'world_theme_report'", [], |r| r.get(0))
+        .map_err(|e| e.to_string())?;
+    db.execute_batch(
+        "CREATE TABLE IF NOT EXISTS world_theme_report (
+            world_id INTEGER PRIMARY KEY NOT NULL,
+            user_id INTEGER,
+            created_at INTEGER NOT NULL,
+            applied INTEGER NOT NULL DEFAULT 0,
+            summary TEXT NOT NULL DEFAULT '',
+            notes_json TEXT NOT NULL DEFAULT '[]'
+        );",
+    )
+    .map_err(|e| e.to_string())?;
+    Ok(before == 0)
+}
+
 pub(crate) fn ensure_cartographer_regions(db: &rusqlite::Connection) -> Result<bool, String> {
     let before: i64 = db.query_row(
         "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = 'cartographer_regions'",
@@ -1527,6 +1546,11 @@ pub(crate) fn heal_schema(db: &rusqlite::Connection) -> Result<Vec<String>, Stri
     }
     match ensure_cartographer_discoveries(db) {
         Ok(true) => done.push("created table cartographer_discoveries".into()),
+        Ok(false) => {}
+        Err(e) => return Err(e),
+    }
+    match ensure_theme_tables(db) {
+        Ok(true) => done.push("created table world_theme_report".into()),
         Ok(false) => {}
         Err(e) => return Err(e),
     }

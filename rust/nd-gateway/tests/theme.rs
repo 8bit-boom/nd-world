@@ -162,3 +162,70 @@ fn the_style_sheet_holds_no_template_code() {
         assert!(css.contains(&format!(".dash-card.kind-{kind}:hover {{ border-color: var(--kind-{kind}); }}")), "{kind}");
     }
 }
+
+async fn import_json(t: &common::TestApp, cookie: &str, world: i64, bytes: Vec<u8>) -> (StatusCode, Value) {
+    let (s, _, b) = common::send_multipart_h(&t.app, &format!("/worlds/{world}/theme/import"), cookie, &[], Some(("file", "theme.json", "application/json", bytes)), &[("accept", "application/json")]).await;
+    (s, serde_json::from_str(&b).unwrap_or(Value::String(b)))
+}
+
+#[tokio::test]
+async fn an_import_says_what_it_dropped_and_what_it_changed() {
+    let t = common::start("th_report.db").await;
+    let file = json!({"name": 5, "accent": "#112233", "bg": "#101010", "text": "red", "mystery": 1, "hero": {"min_height": 9000}, "hero_letter_spacing": "5em"});
+    let (s, v) = import_json(&t, &t.gm, 1, file.to_string().into_bytes()).await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+    assert_eq!(v["ok"], true);
+    let notes = v["notes"].as_array().unwrap();
+    let text: Vec<&str> = notes.iter().map(|n| n["text"].as_str().unwrap()).collect();
+    for want in ["`name` must be text, it was not used", "`hero.min_height` was 9000, used 720", "`hero_letter_spacing` was 5em, used 1em"] {
+        assert!(text.contains(&want), "{want}: {text:?}");
+    }
+    assert!(notes.iter().any(|n| n["path"] == "mystery" && n["level"] == "dropped"), "{notes:?}");
+    assert!(notes.iter().any(|n| n["path"] == "text" && n["level"] == "dropped"), "{notes:?}");
+    let (accent, theme) = world_row(&t, 1);
+    assert_eq!(accent, "#112233");
+    let theme: Value = serde_json::from_str(&theme.unwrap()).unwrap();
+    assert_eq!(theme["bg"], "#101010");
+    assert_eq!(theme["hero_letter_spacing"], "1em");
+    assert_eq!(theme["v"], 2);
+    // the settings page shows the report
+    let (s, _, body) = common::send(&t.app, "GET", "/worlds/1/edit", &t.gm, None, &[]).await;
+    assert_eq!(s, StatusCode::OK);
+    assert!(body.contains("id=\"theme-report\"") && body.contains("`hero.min_height` was 9000, used 720"), "the page names what was changed");
+}
+
+#[tokio::test]
+async fn a_broken_file_is_refused_with_a_reason_and_changes_nothing() {
+    let t = common::start("th_broken.db").await;
+    let (s, v) = import_json(&t, &t.gm, 1, b"{\n  \"name\": \"x\",\n  oops\n}".to_vec()).await;
+    assert_eq!(s, StatusCode::BAD_REQUEST);
+    assert_eq!(v["ok"], false);
+    assert!(v["detail"].as_str().unwrap().contains("line 3"), "{v}");
+    let (s, v) = import_json(&t, &t.gm, 1, b"[1,2]".to_vec()).await;
+    assert_eq!(s, StatusCode::BAD_REQUEST);
+    assert!(v["detail"].as_str().unwrap().contains("JSON object"), "{v}");
+    let (s, v) = import_json(&t, &t.gm, 1, json!({"nothing": 1, "bg": "red"}).to_string().into_bytes()).await;
+    assert_eq!(s, StatusCode::BAD_REQUEST);
+    assert!(v["notes"].as_array().unwrap().len() >= 2, "{v}");
+    let (s, v) = import_json(&t, &t.gm, 1, vec![0xff, 0xfe, 0x00]).await;
+    assert_eq!(s, StatusCode::BAD_REQUEST, "{v}");
+    let big = vec![b' '; nd_gateway::theme::limits::THEME_JSON_MAX_BYTES + 1];
+    let (s, v) = import_json(&t, &t.gm, 1, big).await;
+    assert_eq!(s, StatusCode::BAD_REQUEST, "{v}");
+    assert_eq!(world_row(&t, 1).1, None, "nothing was applied");
+    // a browser gets a readable page, escaped
+    let (s, h, body) = common::send_multipart(&t.app, "/worlds/1/theme/import", &t.gm, &[], Some(("file", "t.json", "application/json", b"<script>".to_vec()))).await;
+    assert_eq!(s, StatusCode::BAD_REQUEST);
+    assert!(h.get("content-type").unwrap().to_str().unwrap().starts_with("text/html"));
+    assert!(body.contains("not valid JSON") && !body.contains("<script>"), "{body}");
+}
+
+#[tokio::test]
+async fn a_file_with_a_byte_order_mark_imports() {
+    let t = common::start("th_bom.db").await;
+    let mut bytes = vec![0xef, 0xbb, 0xbf];
+    bytes.extend(json!({"name": "Bom", "bg": "#101010"}).to_string().into_bytes());
+    let (s, v) = import_json(&t, &t.gm, 1, bytes).await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+    assert!(world_row(&t, 1).1.unwrap().contains("Bom"));
+}

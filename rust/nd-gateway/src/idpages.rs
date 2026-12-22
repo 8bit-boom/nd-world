@@ -266,6 +266,7 @@ pub(crate) fn world_edit_page_with(pages: &Pages, db: &Connection, mut p: PageCt
         presets.insert(k.to_string(), Value::Object(m));
     }
     p.ctx.insert("theme_presets".into(), Value::Object(presets));
+    p.ctx.insert("theme_report".into(), crate::theme::report::load(db, id).unwrap_or(Value::Null));
     p.ctx.insert("genre_preset_keys".into(), d.get("genre_preset_keys")?.clone());
     p.ctx.insert("game_preset_keys".into(), d.get("game_preset_keys")?.clone());
     render_with(pages, "world_edit.html", p.ctx, headers)

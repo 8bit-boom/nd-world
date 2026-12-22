@@ -169,7 +169,7 @@
   </form>
 
   {% set edit_theme = edit_world.theme_json|fromjson if edit_world.theme_json else {} %}
-  <h2 style="margin-top:2rem">🎨 Visual Theme</h2>
+  <h2 id="theme" style="margin-top:2rem">🎨 Visual Theme</h2>
   <div class="cf-section" style="background:var(--bg2);border:1px solid var(--border);border-radius:8px;padding:1rem;margin-bottom:1rem">
     <p style="color:var(--text-dim);font-size:.85rem;margin-bottom:.75rem">
       Pick a genre preset below to reskin this world's palette and fonts in one click, or
@@ -178,8 +178,10 @@
       <code>font_display</code> just for the hero title, a tight/negative
       <code>hero_letter_spacing</code> (lets a decorative font's glyphs touch, e.g. two linked
       "O"s), a <code>hero_glow_color</code>, and a <code>hero_graphic</code> ("moon", "circle",
-      or "none") — see <code>app/theme_presets.py</code> or
-      <code>docs/world-theme-gothic-moonlight.json</code> for examples.
+      or "none"). With <code>"v": 2</code> it can also hold a <code>hero.emblem</code>: a drawing
+      with a glow that can turn slowly — see <code>docs/world-theme-gothic-moonlight.json</code> for a
+      flat theme and <code>rust/nd-gateway/tests/fixtures/theme_worm.json</code> for the emblem.
+      A person's own High contrast and reduced-motion settings always win over a theme.
       {% if edit_theme %}Current theme: <strong style="color:var(--text)">{{ edit_theme.name or 'Untitled' }}</strong>.{% else %}No theme applied yet — the app uses its default look.{% endif %}
     </p>
     {% macro theme_preset_button(preset_key, preset) %}
@@ -225,6 +227,12 @@
       {% endif %}
     </form>
     <form id="theme-clear-form" method="post" action="/worlds/{{ edit_world.id }}/theme/clear" style="display:none"></form>
+    {% if theme_report %}
+    <div id="theme-report" role="status" style="margin-top:.75rem;padding:.6rem .9rem;border:1px solid var(--border);border-left:3px solid {{ 'var(--neon)' if theme_report.applied else 'var(--neon2)' }};border-radius:6px;background:var(--bg3);font-size:.82rem">
+      <strong>Last import:</strong> {{ theme_report.summary }}
+      {% if theme_report.notes %}<ul style="margin:.4rem 0 0 1.1rem;padding:0;color:var(--text-dim)">{% for n in theme_report.notes %}<li>{{ n.text }}</li>{% endfor %}</ul>{% endif %}
+    </div>
+    {% endif %}
   </div>
 
   <h2 style="margin-top:2rem">🤖 AI Instructions</h2>

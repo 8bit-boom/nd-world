@@ -1,0 +1,50 @@
+//! Every number of the theme feature, named once (docs/WORLD_THEMES_PLAN.md 2.4). Nothing else in the code writes these values.
+
+pub const THEME_JSON_MAX_BYTES: usize = 4 * 1024 * 1024;
+pub const THEME_ROW_MAX_BYTES: usize = 32 * 1024;
+pub const THEME_BUNDLE_MAX_BYTES: usize = 24 * 1024 * 1024;
+pub const THEME_BUNDLE_MAX_FILES: usize = 40;
+pub const THEME_SVG_MAX_BYTES: usize = 256 * 1024;
+pub const THEME_SVG_MAX_NODES: usize = 2_000;
+pub const THEME_IMAGE_MAX_BYTES: usize = 8 * 1024 * 1024;
+pub const THEME_IMAGE_MAX_SIDE: u32 = 2560;
+pub const THEME_FONT_MAX_BYTES: usize = 1024 * 1024;
+pub const THEME_FONT_UNPACKED_MAX_BYTES: usize = 8 * 1024 * 1024;
+pub const THEME_FONTS_MAX: usize = 4;
+pub const THEME_ASSETS_MAX: usize = 24;
+pub const THEME_WORLD_ASSETS_MAX_BYTES: u64 = 64 * 1024 * 1024;
+pub const THEME_EMBLEM_LAYERS_MAX: usize = 4;
+pub const THEME_BG_LAYERS_MAX: usize = 4;
+pub const THEME_HISTORY_KEEP: usize = 10;
+pub const THEME_CSS_MAX_BYTES: usize = 64 * 1024;
+pub const THEME_CACHE_ENTRIES: usize = 32;
+
+pub const NAME_MAX_CHARS: usize = 120;
+pub const ASSET_NAME_MAX_CHARS: usize = 40;
+
+/// (default, min, max) seconds per animation.
+pub const ANIM_ROTATE_SECONDS: (f64, f64, f64) = (60.0, 8.0, 600.0);
+pub const ANIM_PULSE_SECONDS: (f64, f64, f64) = (6.0, 2.0, 60.0);
+pub const ANIM_FLICKER_SECONDS: (f64, f64, f64) = (7.0, 4.0, 60.0);
+pub const ANIM_FLOAT_SECONDS: (f64, f64, f64) = (8.0, 3.0, 600.0);
+pub const ANIM_DRIFT_SECONDS: (f64, f64, f64) = (40.0, 3.0, 600.0);
+
+pub const HERO_MIN_HEIGHT_MAX: u32 = 720;
+pub const HERO_PHONE_HEIGHT_PERCENT: u32 = 60;
+pub const EMBLEM_SIZE_RANGE: (u32, u32) = (48, 640);
+pub const EMBLEM_SIZE_PHONE_RANGE: (u32, u32) = (48, 360);
+pub const EMBLEM_SIZE_DEFAULT: u32 = 240;
+pub const EMBLEM_SIZE_PHONE_DEFAULT: u32 = 170;
+/// An emblem is also at most this share of the hero's width.
+pub const EMBLEM_WIDTH_PERCENT: u32 = 82;
+pub const GLOW_SIZE_RANGE: (f64, f64) = (1.0, 2.0);
+pub const GLOW_SIZE_DEFAULT: f64 = 1.3;
+pub const GLOW_STRENGTH_DEFAULT: f64 = 0.5;
+pub const LAYER_SCALE_RANGE: (f64, f64) = (0.1, 1.5);
+
+/// Letter spacing of the hero title: em/rem and px limits.
+pub const LETTER_SPACING_EM_RANGE: (f64, f64) = (-0.2, 1.0);
+pub const LETTER_SPACING_PX_RANGE: (f64, f64) = (-3.2, 16.0);
+
+/// The drawings that ship with the app in `static/theme/emblems/<name>.svg`.
+pub const BUILTIN_EMBLEMS: [&str; 8] = ["ouroboros", "moon", "circle", "sigil", "eye", "star", "gear", "dragon"];

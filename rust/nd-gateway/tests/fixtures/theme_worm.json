@@ -1,0 +1,51 @@
+{
+  "v": 2,
+  "name": "Chronicles of the Worm",
+  "accent": "#e8b84a",
+  "bg": "#0b0906",
+  "bg2": "#14100a",
+  "bg3": "#1d1710",
+  "border": "#3a2c18",
+  "neon2": "#ff7a4d",
+  "neon3": "#b98cff",
+  "yellow": "#f0d060",
+  "text": "#efe6d2",
+  "text_dim": "#b5a88c",
+  "font_heading": "'Philosopher', Georgia, serif",
+  "hero_glow_color": "#e8b84a",
+  "hero_graphic": "circle",
+  "hero": {
+    "min_height": 460,
+    "emblem": {
+      "place": "around_title",
+      "size": 420,
+      "size_phone": 300,
+      "glow": {
+        "color": "#e8b84a",
+        "size": 1.3,
+        "strength": 0.5,
+        "animate": {
+          "name": "pulse",
+          "seconds": 9
+        }
+      },
+      "layers": [
+        {
+          "asset": "worm",
+          "animate": {
+            "name": "rotate",
+            "seconds": 120,
+            "direction": "reverse"
+          },
+          "opacity": 1
+        }
+      ]
+    }
+  },
+  "assets": {
+    "worm": {
+      "type": "svg",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 400 400\"><defs><linearGradient id=\"g\" x1=\"0\" y1=\"0\" x2=\"1\" y2=\"1\"><stop offset=\"0\" stop-color=\"#f6e27a\"/><stop offset=\"0.5\" stop-color=\"#c98a1e\"/><stop offset=\"1\" stop-color=\"#5a3208\"/></linearGradient></defs><g fill=\"none\"><path d=\"M225 42A160 160 0 1 1 172 43\" stroke=\"url(#g)\" stroke-width=\"40\" stroke-linecap=\"round\"/><path d=\"M225 42A160 160 0 1 1 172 43\" stroke=\"#2a1604\" stroke-width=\"30\" stroke-dasharray=\"3 11\" stroke-opacity=\"0.55\"/><path d=\"M225 34A168 168 0 1 1 172 35\" stroke=\"#fff3b0\" stroke-width=\"3\" stroke-opacity=\"0.5\"/></g><path d=\"M160 20L222 4L262 34L226 72L164 66L196 44Z\" fill=\"url(#g)\" stroke=\"#2a1604\" stroke-width=\"3\"/><circle cx=\"226\" cy=\"27\" r=\"6\" fill=\"#ff3b1f\"/></svg>"
+    }
+  }
+}

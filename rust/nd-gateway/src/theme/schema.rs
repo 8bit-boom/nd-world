@@ -1,0 +1,861 @@
+//! The theme file, typed (TH-02). `parse` reads a JSON value into a [`Theme`] and names everything it dropped or changed; the stored form and all CSS are
+//! written back from the typed values, never copied from the file. A file of the old flat shape (v1) parses to the same stored row as before.
+
+use super::limits::*;
+use serde_json::{json, Map, Value};
+use std::sync::OnceLock;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Level {
+    /// Something to know, nothing lost.
+    Info,
+    /// A value was changed to fit (clamped).
+    Changed,
+    /// A key or value was not used.
+    Dropped,
+}
+
+#[derive(Clone, Debug)]
+pub struct Note {
+    pub path: String,
+    pub level: Level,
+    pub text: String,
+}
+
+impl Note {
+    pub fn to_value(&self) -> Value {
+        let level = match self.level {
+            Level::Info => "info",
+            Level::Changed => "changed",
+            Level::Dropped => "dropped",
+        };
+        json!({"path": self.path, "level": level, "text": self.text})
+    }
+}
+
+pub fn notes_value(notes: &[Note]) -> Value {
+    Value::Array(notes.iter().map(Note::to_value).collect())
+}
+
+/// Where a file comes from: an import (assets inline) or the stored row (assets are references to files).
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Source {
+    File,
+    Stored,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum AssetSrc {
+    /// SVG text from a file, not yet sanitised or stored.
+    InlineSvg(String),
+    /// Raster bytes from a file (decoded from base64), not yet checked or stored.
+    InlineImage(Vec<u8>),
+    /// A stored asset: `kind` `svg` or `image`, `url` under `/uploads/themes/<world>/`.
+    Stored { id: i64, kind: String, url: String },
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AnimName {
+    Rotate,
+    Pulse,
+    Float,
+    Flicker,
+    Drift,
+}
+
+impl AnimName {
+    pub fn word(self) -> &'static str {
+        match self {
+            Self::Rotate => "rotate",
+            Self::Pulse => "pulse",
+            Self::Float => "float",
+            Self::Flicker => "flicker",
+            Self::Drift => "drift",
+        }
+    }
+    fn from_word(w: &str) -> Option<Self> {
+        Some(match w {
+            "rotate" => Self::Rotate,
+            "pulse" => Self::Pulse,
+            "float" => Self::Float,
+            "flicker" => Self::Flicker,
+            "drift" => Self::Drift,
+            _ => return None,
+        })
+    }
+    /// (default, min, max) seconds.
+    pub fn seconds(self) -> (f64, f64, f64) {
+        match self {
+            Self::Rotate => ANIM_ROTATE_SECONDS,
+            Self::Pulse => ANIM_PULSE_SECONDS,
+            Self::Flicker => ANIM_FLICKER_SECONDS,
+            Self::Float => ANIM_FLOAT_SECONDS,
+            Self::Drift => ANIM_DRIFT_SECONDS,
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Anim {
+    pub name: AnimName,
+    pub seconds: f64,
+    pub reverse: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Place {
+    Above,
+    AroundTitle,
+    Behind,
+    Left,
+    Right,
+}
+
+impl Place {
+    pub fn word(self) -> &'static str {
+        match self {
+            Self::Above => "above",
+            Self::AroundTitle => "around_title",
+            Self::Behind => "behind",
+            Self::Left => "left",
+            Self::Right => "right",
+        }
+    }
+    fn from_word(w: &str) -> Option<Self> {
+        Some(match w {
+            "above" => Self::Above,
+            "around_title" => Self::AroundTitle,
+            "behind" => Self::Behind,
+            "left" => Self::Left,
+            "right" => Self::Right,
+            _ => return None,
+        })
+    }
+}
+
+pub const BLENDS: [&str; 5] = ["normal", "screen", "multiply", "overlay", "soft-light"];
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum LayerSrc {
+    Asset(String),
+    Builtin(String),
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Layer {
+    pub src: LayerSrc,
+    pub opacity: f64,
+    pub scale: f64,
+    pub blend: &'static str,
+    pub tint: Option<String>,
+    pub animate: Option<Anim>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Glow {
+    pub color: Option<String>,
+    pub size: f64,
+    pub strength: f64,
+    pub animate: Option<Anim>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Emblem {
+    pub place: Place,
+    pub size: u32,
+    pub size_phone: u32,
+    pub glow: Option<Glow>,
+    pub layers: Vec<Layer>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Hero {
+    pub min_height: Option<u32>,
+    pub emblem: Option<Emblem>,
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct Theme {
+    /// The cleaned flat (v1) keys, in the order the stored row has always had; `accent` is among them.
+    pub flat: Map<String, Value>,
+    pub hero: Hero,
+    pub assets: Vec<(String, AssetSrc)>,
+    /// A file said it is newer than this server knows.
+    pub newer: bool,
+}
+
+impl Theme {
+    /// Whether the file carried anything beyond the flat palette.
+    pub fn has_v2(&self) -> bool {
+        self.hero.min_height.is_some() || self.hero.emblem.is_some() || !self.assets.is_empty()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.flat.is_empty() && !self.has_v2()
+    }
+
+    /// The row for `worlds.theme_json` (without `accent`, which has its own column). Assets must be `Stored` by now.
+    pub fn to_stored(&self) -> Map<String, Value> {
+        let mut out = self.flat.clone();
+        out.shift_remove("accent");
+        if self.has_v2() {
+            out.insert("v".into(), json!(2));
+            if let Some(h) = hero_value(&self.hero) {
+                out.insert("hero".into(), h);
+            }
+            let mut a = Map::new();
+            for (name, src) in &self.assets {
+                if let AssetSrc::Stored { id, kind, url } = src {
+                    a.insert(name.clone(), json!({"id": id, "type": kind, "url": url}));
+                }
+            }
+            if !a.is_empty() {
+                out.insert("assets".into(), Value::Object(a));
+            }
+        }
+        out
+    }
+
+    /// Names of the assets the layers use.
+    pub fn used_assets(&self) -> Vec<&str> {
+        let mut v = vec![];
+        if let Some(e) = &self.hero.emblem {
+            for l in &e.layers {
+                if let LayerSrc::Asset(n) = &l.src {
+                    v.push(n.as_str());
+                }
+            }
+        }
+        v
+    }
+}
+
+fn r3(x: f64) -> f64 {
+    (x * 1000.0).round() / 1000.0
+}
+
+fn anim_value(a: &Anim) -> Value {
+    json!({"name": a.name.word(), "seconds": r3(a.seconds), "direction": if a.reverse { "reverse" } else { "normal" }})
+}
+
+fn hero_value(h: &Hero) -> Option<Value> {
+    let mut m = Map::new();
+    if let Some(v) = h.min_height {
+        m.insert("min_height".into(), json!(v));
+    }
+    if let Some(e) = &h.emblem {
+        let mut em = Map::new();
+        em.insert("place".into(), json!(e.place.word()));
+        em.insert("size".into(), json!(e.size));
+        em.insert("size_phone".into(), json!(e.size_phone));
+        if let Some(g) = &e.glow {
+            let mut gm = Map::new();
+            if let Some(c) = &g.color {
+                gm.insert("color".into(), json!(c));
+            }
+            gm.insert("size".into(), json!(r3(g.size)));
+            gm.insert("strength".into(), json!(r3(g.strength)));
+            if let Some(a) = &g.animate {
+                gm.insert("animate".into(), anim_value(a));
+            }
+            em.insert("glow".into(), Value::Object(gm));
+        }
+        let layers: Vec<Value> = e
+            .layers
+            .iter()
+            .map(|l| {
+                let mut lm = Map::new();
+                match &l.src {
+                    LayerSrc::Asset(n) => lm.insert("asset".into(), json!(n)),
+                    LayerSrc::Builtin(n) => lm.insert("builtin".into(), json!(n)),
+                };
+                lm.insert("opacity".into(), json!(r3(l.opacity)));
+                lm.insert("scale".into(), json!(r3(l.scale)));
+                lm.insert("blend".into(), json!(l.blend));
+                if let Some(t) = &l.tint {
+                    lm.insert("tint".into(), json!(t));
+                }
+                if let Some(a) = &l.animate {
+                    lm.insert("animate".into(), anim_value(a));
+                }
+                Value::Object(lm)
+            })
+            .collect();
+        em.insert("layers".into(), Value::Array(layers));
+        m.insert("emblem".into(), Value::Object(em));
+    }
+    (!m.is_empty()).then(|| Value::Object(m))
+}
+
+struct Res {
+    hex: regex::Regex,
+    font: regex::Regex,
+    gf: regex::Regex,
+    ls: regex::Regex,
+    asset_name: regex::Regex,
+    stored_url: regex::Regex,
+}
+
+fn res() -> &'static Res {
+    static R: OnceLock<Res> = OnceLock::new();
+    R.get_or_init(|| Res {
+        hex: regex::Regex::new(r"^#([0-9a-fA-F]{3}|[0-9a-fA-F]{6})$").unwrap(),
+        font: regex::Regex::new(r"^[A-Za-z0-9 ,'\-]{1,120}$").unwrap(),
+        gf: regex::Regex::new(r"^https://fonts\.googleapis\.com/css2\?[A-Za-z0-9:;,._=&+%/@\-]+$").unwrap(),
+        ls: regex::Regex::new(r"^(-?\d*\.?\d+)(em|rem|px)$|^normal$").unwrap(),
+        asset_name: regex::Regex::new(r"^[a-z0-9_-]{1,40}$").unwrap(),
+        stored_url: regex::Regex::new(r"^/uploads/themes/\d{1,15}/[0-9a-f]{32}\.(svg|png|jpg|webp|gif|avif)$").unwrap(),
+    })
+}
+
+/// A colour the theme may use (`#rgb` / `#rrggbb`), as text.
+pub fn is_hex(s: &str) -> bool {
+    res().hex.is_match(s)
+}
+
+struct P {
+    notes: Vec<Note>,
+}
+
+impl P {
+    fn note(&mut self, path: &str, level: Level, text: impl Into<String>) {
+        self.notes.push(Note { path: path.to_string(), level, text: text.into() });
+    }
+    fn dropped(&mut self, path: &str, text: impl Into<String>) {
+        self.note(path, Level::Dropped, text);
+    }
+
+    /// A number in `lo..=hi`; outside is clamped with a note; a wrong type is dropped with a note.
+    fn num(&mut self, v: &Value, path: &str, lo: f64, hi: f64) -> Option<f64> {
+        let Some(n) = v.as_f64() else {
+            self.dropped(path, format!("`{path}` must be a number, it was not used"));
+            return None;
+        };
+        if n < lo || n > hi {
+            let used = n.clamp(lo, hi);
+            self.note(path, Level::Changed, format!("`{path}` was {}, used {}", fmt_num(n), fmt_num(used)));
+            return Some(used);
+        }
+        Some(n)
+    }
+
+    fn hex(&mut self, v: &Value, path: &str) -> Option<String> {
+        match v {
+            Value::String(s) if is_hex(s.trim()) => Some(s.trim().to_string()),
+            Value::String(_) => {
+                self.dropped(path, format!("`{path}` is not a colour like #c8a24a, it was not used"));
+                None
+            }
+            _ => {
+                self.dropped(path, format!("`{path}` must be text like \"#c8a24a\", it was not used"));
+                None
+            }
+        }
+    }
+
+    fn word<'a>(&mut self, v: &'a Value, path: &str, allowed: &[&str]) -> Option<&'a str> {
+        match v.as_str().map(str::trim) {
+            Some(w) if allowed.contains(&w) => Some(w),
+            _ => {
+                self.dropped(path, format!("`{path}` must be one of: {}", allowed.join(", ")));
+                None
+            }
+        }
+    }
+
+    fn anim(&mut self, v: &Value, path: &str) -> Option<Anim> {
+        let Some(o) = v.as_object() else {
+            self.dropped(path, format!("`{path}` must be an object like {{\"name\": \"rotate\", \"seconds\": 60}}"));
+            return None;
+        };
+        self.unknown_keys(o, path, &["name", "seconds", "direction"]);
+        let name = o.get("name").and_then(|n| n.as_str()).and_then(AnimName::from_word);
+        let Some(name) = name else {
+            self.dropped(&format!("{path}.name"), "an animation needs a `name`: rotate, pulse, float, flicker or drift");
+            return None;
+        };
+        let (def, lo, hi) = name.seconds();
+        let seconds = match o.get("seconds") {
+            Some(s) => self.num(s, &format!("{path}.seconds"), lo, hi).unwrap_or(def),
+            None => def,
+        };
+        let reverse = match o.get("direction") {
+            None => false,
+            Some(d) => self.word(d, &format!("{path}.direction"), &["normal", "reverse"]) == Some("reverse"),
+        };
+        Some(Anim { name, seconds, reverse })
+    }
+
+    fn unknown_keys(&mut self, o: &Map<String, Value>, path: &str, known: &[&str]) {
+        for k in o.keys() {
+            if !known.contains(&k.as_str()) {
+                let p = if path.is_empty() { k.clone() } else { format!("{path}.{k}") };
+                self.dropped(&p, format!("`{p}` is not a theme setting, it was ignored"));
+            }
+        }
+    }
+}
+
+pub fn fmt_num(n: f64) -> String {
+    let s = format!("{:.3}", n);
+    s.trim_end_matches('0').trim_end_matches('.').to_string()
+}
+
+const V1_COLOURS: [&str; 11] = ["accent", "bg", "bg2", "bg3", "border", "neon2", "neon3", "yellow", "text", "text_dim", "hero_glow_color"];
+const V1_FONTS: [&str; 3] = ["font", "font_heading", "font_display"];
+/// Settings a later version of the plan adds; named so an early file says so instead of "not a setting".
+const LATER_KEYS: [&str; 5] = ["backgrounds", "areas", "modes", "surfaces", "extra"];
+
+/// Is a value "empty" the way the old importer read it (`str(v or "")`): absent, null, false, 0, "", [] or {}.
+fn falsy(v: Option<&Value>) -> bool {
+    matches!(v, None | Some(Value::Null) | Some(Value::Bool(false)))
+        || matches!(v, Some(Value::String(s)) if s.trim().is_empty())
+        || matches!(v, Some(Value::Array(a)) if a.is_empty())
+        || matches!(v, Some(Value::Object(o)) if o.is_empty())
+        || matches!(v, Some(Value::Number(n)) if n.as_f64() == Some(0.0))
+}
+
+/// Reads a theme file (or a stored row). Never fails: whatever cannot be used is dropped and named in the notes.
+pub fn parse(data: &Map<String, Value>, source: Source) -> (Theme, Vec<Note>) {
+    let mut p = P { notes: vec![] };
+    let mut t = Theme::default();
+    let r = res();
+
+    for k in V1_COLOURS {
+        let v = data.get(k);
+        if falsy(v) {
+            continue;
+        }
+        if let Some(h) = p.hex(v.unwrap(), k) {
+            t.flat.insert(k.into(), Value::String(h));
+        }
+    }
+    for k in V1_FONTS {
+        let v = data.get(k);
+        if falsy(v) {
+            continue;
+        }
+        match v.unwrap().as_str().map(str::trim) {
+            Some(s) if r.font.is_match(s) => {
+                t.flat.insert(k.into(), Value::String(s.to_string()));
+            }
+            Some(_) => p.dropped(k, format!("`{k}` may hold only letters, digits, spaces, commas, quotes and hyphens (up to 120), it was not used")),
+            None => p.dropped(k, format!("`{k}` must be text, it was not used")),
+        }
+    }
+    if let Some(v) = data.get("google_fonts_url").filter(|v| !falsy(Some(v))) {
+        match v.as_str().map(str::trim) {
+            Some(s) if r.gf.is_match(s) => {
+                t.flat.insert("google_fonts_url".into(), Value::String(s.to_string()));
+            }
+            _ => p.dropped("google_fonts_url", "`google_fonts_url` must be a https://fonts.googleapis.com/css2? address, it was not used"),
+        }
+    }
+    if let Some(v) = data.get("hero_letter_spacing").filter(|v| !falsy(Some(v))) {
+        match v.as_str().map(str::trim) {
+            Some(s) if r.ls.is_match(s) => {
+                let caps = r.ls.captures(s).unwrap();
+                if let (Some(n), Some(unit)) = (caps.get(1), caps.get(2)) {
+                    let (lo, hi) = if unit.as_str() == "px" { LETTER_SPACING_PX_RANGE } else { LETTER_SPACING_EM_RANGE };
+                    let x: f64 = n.as_str().parse().unwrap_or(0.0);
+                    if x < lo || x > hi {
+                        let used = format!("{}{}", fmt_num(x.clamp(lo, hi)), unit.as_str());
+                        p.note("hero_letter_spacing", Level::Changed, format!("`hero_letter_spacing` was {s}, used {used}"));
+                        t.flat.insert("hero_letter_spacing".into(), Value::String(used));
+                    } else {
+                        t.flat.insert("hero_letter_spacing".into(), Value::String(s.to_string()));
+                    }
+                } else {
+                    t.flat.insert("hero_letter_spacing".into(), Value::String(s.to_string()));
+                }
+            }
+            _ => p.dropped("hero_letter_spacing", "`hero_letter_spacing` must be a number with em, rem or px (for example -0.02em), or normal; it was not used"),
+        }
+    }
+    if let Some(v) = data.get("hero_graphic").filter(|v| !falsy(Some(v))) {
+        match v.as_str().map(str::trim) {
+            Some(s) if s.is_ascii() && ["moon", "circle", "none"].contains(&s.to_ascii_lowercase().as_str()) => {
+                t.flat.insert("hero_graphic".into(), Value::String(s.to_ascii_lowercase()));
+            }
+            _ => p.dropped("hero_graphic", "`hero_graphic` must be moon, circle or none (use `hero.emblem` for more), it was not used"),
+        }
+    }
+    if let Some(v) = data.get("name").filter(|v| !falsy(Some(v))) {
+        match v.as_str() {
+            Some(s) => {
+                let clean: String = s.chars().filter(|c| !c.is_control()).map(|c| if matches!(c, '<' | '>' | '{' | '}' | '\\') { ' ' } else { c }).collect();
+                let clean = clean.trim();
+                if !clean.is_empty() {
+                    let cut: String = clean.chars().take(NAME_MAX_CHARS).collect();
+                    if cut.chars().count() < clean.chars().count() {
+                        p.note("name", Level::Changed, format!("`name` was longer than {NAME_MAX_CHARS} characters, it was cut"));
+                    }
+                    t.flat.insert("name".into(), Value::String(cut));
+                }
+            }
+            None => p.dropped("name", "`name` must be text, it was not used"),
+        }
+    }
+
+    // ---- v2 ----
+    match data.get("v") {
+        None | Some(Value::Null) => {}
+        Some(v) => match v.as_u64() {
+            Some(n) if n <= 2 => {}
+            Some(n) => {
+                t.newer = true;
+                p.note("v", Level::Info, format!("this file is theme version {n}; this server knows version 2 and used what it understands"));
+            }
+            None => p.dropped("v", "`v` must be a whole number"),
+        },
+    }
+    if let Some(v) = data.get("assets").filter(|v| !falsy(Some(v))) {
+        parse_assets(&mut p, &mut t, v, source);
+    }
+    if let Some(v) = data.get("hero").filter(|v| !falsy(Some(v))) {
+        parse_hero(&mut p, &mut t, v);
+    }
+    // an emblem layer must name an asset the file declares
+    if let Some(e) = &mut t.hero.emblem {
+        let names: Vec<String> = t.assets.iter().map(|(n, _)| n.clone()).collect();
+        let before = e.layers.len();
+        e.layers.retain(|l| match &l.src {
+            LayerSrc::Asset(n) => {
+                let ok = names.iter().any(|x| x == n);
+                if !ok {
+                    p.notes.push(Note { path: "hero.emblem.layers".into(), level: Level::Dropped, text: format!("a layer uses the asset \"{n}\", which is not in `assets`; the layer was dropped") });
+                }
+                ok
+            }
+            LayerSrc::Builtin(_) => true,
+        });
+        if e.layers.is_empty() && before > 0 {
+            p.dropped("hero.emblem", "the emblem has no usable layer left, it was not used");
+            t.hero.emblem = None;
+        }
+    }
+    // assets no layer uses are not kept
+    let used: Vec<String> = t.used_assets().iter().map(|s| s.to_string()).collect();
+    let before = t.assets.len();
+    t.assets.retain(|(n, _)| used.contains(n));
+    if t.assets.len() < before {
+        p.note("assets", Level::Info, format!("{} asset(s) that no layer uses were not kept", before - t.assets.len()));
+    }
+
+    let known: Vec<&str> = V1_COLOURS.iter().chain(V1_FONTS.iter()).copied().chain(["google_fonts_url", "hero_letter_spacing", "hero_graphic", "name", "v", "hero", "assets"]).collect();
+    for k in data.keys() {
+        if known.contains(&k.as_str()) {
+            continue;
+        }
+        if LATER_KEYS.contains(&k.as_str()) {
+            p.dropped(k, format!("`{k}` is not supported by this version of the server, it was ignored"));
+        } else {
+            p.dropped(k, format!("`{k}` is not a theme setting, it was ignored"));
+        }
+    }
+    (t, p.notes)
+}
+
+fn parse_assets(p: &mut P, t: &mut Theme, v: &Value, source: Source) {
+    let Some(o) = v.as_object() else {
+        p.dropped("assets", "`assets` must be an object of named drawings and pictures");
+        return;
+    };
+    for (name, a) in o {
+        let path = format!("assets.{name}");
+        if t.assets.len() >= THEME_ASSETS_MAX {
+            p.dropped(&path, format!("a theme holds at most {THEME_ASSETS_MAX} assets, \"{name}\" and the ones after it were not used"));
+            break;
+        }
+        if !res().asset_name.is_match(name) {
+            p.dropped(&path, format!("an asset name is 1-{ASSET_NAME_MAX_CHARS} characters of a-z, 0-9, _ and -; \"{}\" was not used", name.chars().take(40).collect::<String>().replace(['<', '>', '{', '}', '\\'], "?")));
+            continue;
+        }
+        let Some(ao) = a.as_object() else {
+            p.dropped(&path, format!("`{path}` must be an object with a `type`"));
+            continue;
+        };
+        let ty = ao.get("type").and_then(|x| x.as_str()).unwrap_or("");
+        let src = match (source, ty) {
+            (Source::Stored, "svg" | "image") => {
+                let (id, url) = (ao.get("id").and_then(|x| x.as_i64()), ao.get("url").and_then(|x| x.as_str()));
+                match (id, url) {
+                    (Some(id), Some(url)) if res().stored_url.is_match(url) => Some(AssetSrc::Stored { id, kind: ty.to_string(), url: url.to_string() }),
+                    _ => {
+                        p.dropped(&path, format!("`{path}` is not a stored asset"));
+                        None
+                    }
+                }
+            }
+            (Source::File, "svg") => match ao.get("svg").and_then(|x| x.as_str()) {
+                Some(s) if s.len() <= THEME_SVG_MAX_BYTES => Some(AssetSrc::InlineSvg(s.to_string())),
+                Some(_) => {
+                    p.dropped(&path, format!("the drawing \"{name}\" is larger than {} KiB, it was not used", THEME_SVG_MAX_BYTES / 1024));
+                    None
+                }
+                None => {
+                    p.dropped(&path, format!("`{path}` of type svg needs the drawing as text in `svg`"));
+                    None
+                }
+            },
+            (Source::File, "image") => match ao.get("data").and_then(|x| x.as_str()) {
+                Some(d) => {
+                    use base64::Engine;
+                    let cleaned: String = d.split_once(',').filter(|(h, _)| h.starts_with("data:")).map_or(d, |(_, b)| b).chars().filter(|c| !c.is_whitespace()).collect();
+                    match base64::engine::general_purpose::STANDARD.decode(cleaned.as_bytes()) {
+                        Ok(b) if b.len() <= THEME_IMAGE_MAX_BYTES => Some(AssetSrc::InlineImage(b)),
+                        Ok(_) => {
+                            p.dropped(&path, format!("the picture \"{name}\" is larger than {} MiB, it was not used", THEME_IMAGE_MAX_BYTES / (1024 * 1024)));
+                            None
+                        }
+                        Err(_) => {
+                            p.dropped(&path, format!("`{path}.data` is not valid base64"));
+                            None
+                        }
+                    }
+                }
+                None => {
+                    p.dropped(&path, format!("`{path}` of type image needs the picture as base64 text in `data`"));
+                    None
+                }
+            },
+            (_, "font") => {
+                p.dropped(&path, "fonts in a theme are not supported by this version of the server, it was ignored");
+                None
+            }
+            _ => {
+                p.dropped(&path, format!("`{path}.type` must be svg or image"));
+                None
+            }
+        };
+        if let Some(s) = src {
+            t.assets.push((name.clone(), s));
+        }
+    }
+}
+
+fn parse_hero(p: &mut P, t: &mut Theme, v: &Value) {
+    let Some(o) = v.as_object() else {
+        p.dropped("hero", "`hero` must be an object");
+        return;
+    };
+    p.unknown_keys(o, "hero", &["min_height", "emblem"]);
+    if let Some(mh) = o.get("min_height") {
+        if let Some(n) = p.num(mh, "hero.min_height", 0.0, f64::from(HERO_MIN_HEIGHT_MAX)) {
+            t.hero.min_height = Some(n.round() as u32);
+        }
+    }
+    let Some(ev) = o.get("emblem").filter(|v| !falsy(Some(v))) else { return };
+    let Some(eo) = ev.as_object() else {
+        p.dropped("hero.emblem", "`hero.emblem` must be an object");
+        return;
+    };
+    p.unknown_keys(eo, "hero.emblem", &["place", "size", "size_phone", "glow", "layers"]);
+    let place = match eo.get("place") {
+        None => Place::Above,
+        Some(w) => p.word(w, "hero.emblem.place", &["above", "around_title", "behind", "left", "right"]).and_then(Place::from_word).unwrap_or(Place::Above),
+    };
+    let size = match eo.get("size") {
+        Some(s) => p.num(s, "hero.emblem.size", f64::from(EMBLEM_SIZE_RANGE.0), f64::from(EMBLEM_SIZE_RANGE.1)).map_or(EMBLEM_SIZE_DEFAULT, |n| n.round() as u32),
+        None => EMBLEM_SIZE_DEFAULT,
+    };
+    let size_phone = match eo.get("size_phone") {
+        Some(s) => p.num(s, "hero.emblem.size_phone", f64::from(EMBLEM_SIZE_PHONE_RANGE.0), f64::from(EMBLEM_SIZE_PHONE_RANGE.1)).map_or(EMBLEM_SIZE_PHONE_DEFAULT, |n| n.round() as u32),
+        None => EMBLEM_SIZE_PHONE_DEFAULT.min(size),
+    };
+    let glow = eo.get("glow").filter(|v| !falsy(Some(v))).and_then(|g| parse_glow(p, g));
+    let mut layers = vec![];
+    match eo.get("layers") {
+        Some(Value::Array(arr)) => {
+            if arr.len() > THEME_EMBLEM_LAYERS_MAX {
+                p.note("hero.emblem.layers", Level::Changed, format!("`hero.emblem.layers` had {} layers, used the first {THEME_EMBLEM_LAYERS_MAX}", arr.len()));
+            }
+            for (i, l) in arr.iter().take(THEME_EMBLEM_LAYERS_MAX).enumerate() {
+                if let Some(layer) = parse_layer(p, l, i) {
+                    layers.push(layer);
+                }
+            }
+        }
+        Some(_) => p.dropped("hero.emblem.layers", "`hero.emblem.layers` must be a list"),
+        None => p.dropped("hero.emblem.layers", "an emblem needs `layers` (a list of one to four drawings)"),
+    }
+    if layers.is_empty() {
+        p.dropped("hero.emblem", "the emblem has no usable layer, it was not used");
+        return;
+    }
+    t.hero.emblem = Some(Emblem { place, size, size_phone, glow, layers });
+}
+
+fn parse_glow(p: &mut P, v: &Value) -> Option<Glow> {
+    let Some(o) = v.as_object() else {
+        p.dropped("hero.emblem.glow", "`hero.emblem.glow` must be an object");
+        return None;
+    };
+    p.unknown_keys(o, "hero.emblem.glow", &["color", "size", "strength", "animate"]);
+    let color = o.get("color").and_then(|c| p.hex(c, "hero.emblem.glow.color"));
+    let size = o.get("size").and_then(|s| p.num(s, "hero.emblem.glow.size", GLOW_SIZE_RANGE.0, GLOW_SIZE_RANGE.1)).unwrap_or(GLOW_SIZE_DEFAULT);
+    let strength = o.get("strength").and_then(|s| p.num(s, "hero.emblem.glow.strength", 0.0, 1.0)).unwrap_or(GLOW_STRENGTH_DEFAULT);
+    let animate = o.get("animate").filter(|v| !falsy(Some(v))).and_then(|a| p.anim(a, "hero.emblem.glow.animate"));
+    Some(Glow { color, size, strength, animate })
+}
+
+fn parse_layer(p: &mut P, v: &Value, i: usize) -> Option<Layer> {
+    let path = format!("hero.emblem.layers[{i}]");
+    let Some(o) = v.as_object() else {
+        p.dropped(&path, format!("`{path}` must be an object with an `asset` or a `builtin`"));
+        return None;
+    };
+    p.unknown_keys(o, &path, &["asset", "builtin", "opacity", "scale", "blend", "tint", "animate"]);
+    let src = match (o.get("asset").and_then(|x| x.as_str()), o.get("builtin").and_then(|x| x.as_str())) {
+        (Some(a), None) if res().asset_name.is_match(a) => LayerSrc::Asset(a.to_string()),
+        (None, Some(b)) if BUILTIN_EMBLEMS.contains(&b) => LayerSrc::Builtin(b.to_string()),
+        (None, Some(_)) => {
+            p.dropped(&path, format!("`builtin` must be one of: {}; the layer was dropped", BUILTIN_EMBLEMS.join(", ")));
+            return None;
+        }
+        (Some(_), Some(_)) => {
+            p.dropped(&path, "a layer has an `asset` or a `builtin`, not both; the layer was dropped");
+            return None;
+        }
+        _ => {
+            p.dropped(&path, "a layer needs an `asset` (a name in `assets`) or a `builtin`; the layer was dropped");
+            return None;
+        }
+    };
+    let opacity = o.get("opacity").and_then(|x| p.num(x, &format!("{path}.opacity"), 0.0, 1.0)).unwrap_or(1.0);
+    let scale = o.get("scale").and_then(|x| p.num(x, &format!("{path}.scale"), LAYER_SCALE_RANGE.0, LAYER_SCALE_RANGE.1)).unwrap_or(1.0);
+    let blend = match o.get("blend") {
+        None => "normal",
+        Some(b) => {
+            match p.word(b, &format!("{path}.blend"), &BLENDS) {
+                Some(w) => BLENDS.iter().copied().find(|x| *x == w).unwrap_or("normal"),
+                None => "normal",
+            }
+        }
+    };
+    let tint = o.get("tint").filter(|v| !falsy(Some(v))).and_then(|c| p.hex(c, &format!("{path}.tint")));
+    let animate = o.get("animate").filter(|v| !falsy(Some(v))).and_then(|a| p.anim(a, &format!("{path}.animate")));
+    Some(Layer { src, opacity, scale, blend, tint, animate })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn obj(v: Value) -> Map<String, Value> {
+        v.as_object().unwrap().clone()
+    }
+
+    fn parse_str(v: Value) -> (Theme, Vec<Note>) {
+        parse(&obj(v), Source::File)
+    }
+
+    #[test]
+    fn a_v1_file_gives_the_same_flat_keys_in_the_same_order() {
+        let (t, notes) = parse_str(json!({"name": "Old", "accent": "#112233", "bg": "#0a0b0c", "font": "Georgia, serif", "hero_graphic": "Moon", "text": "#fff", "hero_glow_color": "#abc"}));
+        assert!(notes.is_empty(), "{notes:?}");
+        let keys: Vec<&str> = t.flat.keys().map(String::as_str).collect();
+        assert_eq!(keys, ["accent", "bg", "text", "hero_glow_color", "font", "hero_graphic", "name"]);
+        assert_eq!(t.flat["hero_graphic"], "moon");
+        assert!(!t.has_v2());
+        let stored = t.to_stored();
+        assert!(!stored.contains_key("accent") && !stored.contains_key("v"), "a v1 row stays a v1 row");
+    }
+
+    #[test]
+    fn a_wrong_type_drops_the_key_and_says_so_instead_of_refusing_the_file() {
+        let (t, notes) = parse_str(json!({"name": 5, "bg": "#101010", "text": "red", "font": ["x"], "hero_graphic": "dragon", "hero_letter_spacing": "wide"}));
+        assert_eq!(t.flat.len(), 1);
+        for k in ["name", "text", "font", "hero_graphic", "hero_letter_spacing"] {
+            assert!(notes.iter().any(|n| n.path == k && n.level == Level::Dropped), "{k}: {notes:?}");
+        }
+    }
+
+    #[test]
+    fn numbers_are_clamped_with_a_note_that_names_both_values() {
+        let (t, notes) = parse_str(json!({"hero": {"min_height": 9000, "emblem": {"size": 5000, "size_phone": 1, "layers": [{"builtin": "moon", "opacity": 3, "scale": 0, "animate": {"name": "rotate", "seconds": 1}}]}}}));
+        let e = t.hero.emblem.as_ref().unwrap();
+        assert_eq!((t.hero.min_height, e.size, e.size_phone), (Some(720), 640, 48));
+        assert_eq!((e.layers[0].opacity, e.layers[0].scale, e.layers[0].animate.as_ref().unwrap().seconds), (1.0, 0.1, 8.0));
+        assert!(notes.iter().any(|n| n.text == "`hero.emblem.size` was 5000, used 640"), "{notes:?}");
+        assert!(notes.iter().any(|n| n.text == "`hero.min_height` was 9000, used 720"), "{notes:?}");
+    }
+
+    #[test]
+    fn the_limits_hold_at_the_edge() {
+        let (t, notes) = parse_str(json!({"hero": {"min_height": 720, "emblem": {"size": 48, "size_phone": 360, "glow": {"size": 2, "strength": 1}, "layers": [{"builtin": "gear", "opacity": 0, "scale": 1.5}]}}}));
+        assert!(notes.is_empty(), "{notes:?}");
+        assert_eq!(t.hero.emblem.unwrap().layers.len(), 1);
+    }
+
+    #[test]
+    fn unknown_words_layers_and_keys_are_named() {
+        let (t, notes) = parse_str(json!({"hero": {"emblem": {"place": "sideways", "layers": [{"builtin": "nope"}, {"asset": "missing"}, {"builtin": "eye", "blend": "burn"}], "wobble": 1}}, "areas": {}, "zzz": 1, "backgrounds": {"a": 1}}));
+        let e = t.hero.emblem.unwrap();
+        assert_eq!(e.place, Place::Above);
+        assert_eq!(e.layers.len(), 1);
+        assert_eq!(e.layers[0].blend, "normal");
+        for p in ["hero.emblem.place", "hero.emblem.wobble", "zzz", "backgrounds", "hero.emblem.layers"] {
+            assert!(notes.iter().any(|n| n.path == p), "{p}: {notes:?}");
+        }
+    }
+
+    #[test]
+    fn more_than_four_layers_keeps_four() {
+        let layers: Vec<Value> = (0..7).map(|_| json!({"builtin": "star"})).collect();
+        let (t, notes) = parse_str(json!({"hero": {"emblem": {"layers": layers}}}));
+        assert_eq!(t.hero.emblem.unwrap().layers.len(), 4);
+        assert!(notes.iter().any(|n| n.text.contains("had 7 layers, used the first 4")));
+    }
+
+    #[test]
+    fn the_worm_fixture_parses_without_a_note() {
+        let text = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/theme_worm.json")).unwrap();
+        let v: Value = serde_json::from_str(&text).unwrap();
+        let (t, notes) = parse(v.as_object().unwrap(), Source::File);
+        assert!(notes.is_empty(), "{notes:?}");
+        let e = t.hero.emblem.as_ref().unwrap();
+        assert_eq!((e.place, e.size, e.size_phone, e.layers.len()), (Place::AroundTitle, 420, 300, 1));
+        assert!(matches!(t.assets[0].1, AssetSrc::InlineSvg(_)));
+    }
+
+    #[test]
+    fn odd_strings_never_reach_the_output() {
+        let odd = ["</style>", "*/", "}", "\\", "javascript:alert(1)", "\u{0}", "a{b}c", "url(http://x)", "\"; x:y", &"x".repeat(1_000_000)];
+        let keys = ["accent", "bg", "bg2", "bg3", "border", "neon2", "neon3", "yellow", "text", "text_dim", "hero_glow_color", "font", "font_heading", "font_display", "google_fonts_url", "hero_letter_spacing", "hero_graphic", "name"];
+        for o in odd {
+            for k in keys {
+                let mut m = Map::new();
+                m.insert(k.into(), json!(o));
+                let (t, _) = parse(&m, Source::File);
+                let out: String = t.flat.values().filter_map(|v| v.as_str()).collect::<Vec<_>>().join("|");
+                // a `name` is plain text shown HTML-escaped; every other key must not carry any of these through
+                let bad_list: &[&str] = if k == "name" { &["</style>", "\u{0}", "<", ">", "{", "}", "\\"] } else { &["</style>", "*/", "javascript:", "\\", "\u{0}", "url(", "{", "}"] };
+                for bad in bad_list {
+                    assert!(!out.contains(bad), "{k}={o:?} leaked {bad}");
+                }
+                if k != "name" {
+                    assert!(t.flat.is_empty(), "{k} accepted {o:?}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn stored_assets_must_point_at_the_theme_folder() {
+        let good = json!({"v": 2, "hero": {"emblem": {"layers": [{"asset": "worm"}]}}, "assets": {"worm": {"id": 3, "type": "svg", "url": "/uploads/themes/1/0123456789abcdef0123456789abcdef.svg"}}});
+        let (t, notes) = parse(&obj(good), Source::Stored);
+        assert!(notes.is_empty(), "{notes:?}");
+        assert_eq!(t.to_stored()["assets"]["worm"]["id"], 3);
+        let bad = json!({"hero": {"emblem": {"layers": [{"asset": "worm"}]}}, "assets": {"worm": {"id": 3, "type": "svg", "url": "https://evil.test/x.svg"}}});
+        let (t, _) = parse(&obj(bad), Source::Stored);
+        assert!(t.hero.emblem.is_none(), "an outside address is never used");
+    }
+
+    #[test]
+    fn a_newer_version_is_read_as_far_as_known() {
+        let (t, notes) = parse_str(json!({"v": 9, "bg": "#101010", "holograms": true}));
+        assert!(t.newer && t.flat.len() == 1);
+        assert!(notes.iter().any(|n| n.path == "v"));
+    }
+}
