@@ -614,7 +614,7 @@ from the estimate, Shorter / Longer / Continue writing on the answer, and for lo
 then one request per section told the outline and a running summary, one growing GM-only draft, cancel, continue after a restart); (3) all controls next to
 ✍ / ❓; (4) BUG: the toolbar options no longer reset after each message: they are state per project (`wb_settings_json.composer`) with a browser copy, and "Reset options".
 **Files:** `world_workbench/{tune,longtext,settings,turn}.rs`, `static/js/workbench-{options,long,chat,batch,panels}.js`, template, tests `workbench_longtext.rs`,
-`workbench_entity_text.rs`, `workbench_options.js`, `B/wb_options.test.js`. `Status: TODO`
+`workbench_entity_text.rs`, `workbench_options.js`, `B/wb_options.test.js`. `Status: DONE`
 
 ---
 
