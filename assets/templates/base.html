@@ -43,7 +43,7 @@
   {% if world %}
   {% if world_theme.google_fonts_url %}<link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="stylesheet" href="{{ world_theme.google_fonts_url }}">{% endif %}
-  <style>:root {
+  <style>:root:not([data-theme="contrast"]) {
     --neon: {{ world.accent }} !important;
     {% if world_theme.bg %}--bg: {{ world_theme.bg }} !important;{% endif %}
     {% if world_theme.bg2 %}--bg2: {{ world_theme.bg2 }} !important;{% endif %}
@@ -60,7 +60,10 @@
     {% if world.font_size and world.font_size != 100 %}--font-size-base: {{ world.font_size }}% !important;{% endif %}
     {% if world_theme.hero_glow_color %}--hero-glow: {{ world_theme.hero_glow_color }} !important;{% endif %}
     {% if world_theme.hero_letter_spacing %}--hero-letter-spacing: {{ world_theme.hero_letter_spacing }} !important;{% endif %}
-  }</style>
+    {% if world_theme.neon_text and world_theme.neon_text_palette %}--neon-text: {{ world_theme.neon_text }} !important;{% endif %}
+  }
+  {% if world_theme.neon_text and not world_theme.neon_text_palette %}:root:not([data-theme="contrast"]):not([data-theme="light"]) { --neon-text: {{ world_theme.neon_text }} !important; }{% endif %}
+  </style>
   {% endif %}
 </head>
 <body {% if request.query_params.get('embed') == '1' %}class="nd-embed"{% endif %}
@@ -86,7 +89,7 @@
 </style>
 <script src="/static/js/nd-base-embed-links.js?v={{ asset_v('js/nd-base-embed-links.js') }}"></script>
 {% endif %}
-{% if world and world.hero_style == 'everywhere' %}
+{% if world and world.hero_style == 'everywhere' and request.query_params.get('embed') != '1' %}
 {% include "_hero.html" %}
 {% endif %}
 <a href="#main-content" class="skip-link">Skip to content</a>

@@ -156,6 +156,18 @@ pub fn build(db: &Connection, cfg: &Config, method: &str, uri: &Uri, headers: &H
         .and_then(|s| serde_json::from_str::<Value>(&s).ok())
         .filter(|v| v.is_object())
         .unwrap_or(json!({}));
+    // TH-01: the palette keys a theme left out are filled from Dark; a weak accent gets a readable link colour; the stored row is not changed
+    let accent = world.as_ref().and_then(|w| w.get("accent")).and_then(|v| v.as_str()).unwrap_or("").to_string();
+    let theme = match &theme {
+        Value::Object(m) => Value::Object(crate::theme::render_theme(m, &accent)),
+        _ => theme,
+    };
+    let hero_bg = world
+        .as_ref()
+        .and_then(|w| w.get("home_background_url")?.as_str())
+        .and_then(crate::theme::css_url)
+        .map(Value::String)
+        .unwrap_or(Value::Null);
 
     // every saved layout of this person, cleaned (templating._saved_view)
     let mut saved = Map::new();
@@ -178,6 +190,7 @@ pub fn build(db: &Connection, cfg: &Config, method: &str, uri: &Uri, headers: &H
     ctx.insert("world".into(), world.clone().map(Value::Object).unwrap_or(Value::Null));
     ctx.insert("worlds".into(), Value::Array(worlds.iter().map(|(w, _)| Value::Object(w.clone())).collect()));
     ctx.insert("world_theme".into(), theme);
+    ctx.insert("hero_bg".into(), hero_bg);
     ctx.insert("nav_menus".into(), Value::Array(menus));
     ctx.insert("nav_ungrouped_items".into(), Value::Array(ungrouped));
     ctx.insert("hover_cfg".into(), hover);

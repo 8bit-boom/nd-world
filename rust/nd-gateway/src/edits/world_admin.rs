@@ -108,7 +108,7 @@ pub(super) fn world_text(w: &Map<String, Value>, k: &str) -> String {
 
 pub(super) fn home_edit(c: &mut Ctx, ids: &[i64]) -> Option<Response<Body>> {
     let (f, pick) = form_and_file(c, "home_background_file")?;
-    let (_, kinds) = home_world(c, ids[0])?;
+    let (world_now, kinds) = home_world(c, ids[0])?;
     let or_null = |v: String| if v.is_empty() { Sql::Null } else { s(&v) };
     let mut set: Vec<(&str, Sql)> = vec![
         ("home_welcome_md", or_null(strip(f.get("home_welcome_md").unwrap_or("")))),
@@ -128,7 +128,10 @@ pub(super) fn home_edit(c: &mut Ctx, ids: &[i64]) -> Option<Response<Body>> {
         set.push(("home_background_url", Sql::Null));
     } else {
         let pasted = take_chars(&strip(f.get("home_background_url").unwrap_or("")), 512);
-        if !pasted.is_empty() && (pasted.starts_with("http://") || pasted.starts_with("https://") || pasted.starts_with('/')) {
+        // OD-3: a new picture on another site is not accepted (upload it); the one already saved stays. Same-site paths must be plain (`theme::css_url`).
+        let unchanged = !pasted.is_empty() && world_text(&world_now, "home_background_url") == pasted;
+        let same_site = pasted.starts_with('/') && crate::theme::css_url(&pasted).is_some();
+        if unchanged || same_site {
             set.push(("home_background_url", s(&pasted)));
         }
     }

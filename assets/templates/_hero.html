@@ -1,4 +1,4 @@
-<section class="hero"{% if world and world.home_background_url %} style="background-image:linear-gradient(rgba(5,5,10,.55),rgba(5,5,10,.55)),url('{{ world.home_background_url }}')"{% endif %}>
+<section class="hero"{% if hero_bg %} style="background-image:linear-gradient(rgba(5,5,10,.55),rgba(5,5,10,.55)),url('{{ hero_bg }}')"{% endif %}>
   {% if world_theme.hero_graphic and world_theme.hero_graphic != 'none' %}
   <div class="hero-graphic hero-graphic--{{ world_theme.hero_graphic }}"></div>
   {% endif %}

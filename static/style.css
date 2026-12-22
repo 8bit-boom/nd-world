@@ -391,10 +391,22 @@ footer {
 .dash-card:hover .dash-card-pinned-remove { display: flex; }
 .dash-card-pinned-remove:hover { border-color: #c44; color: #c44; }
 
-{% for k, col in [('character','--kind-character'),('location','--kind-location'),('organization','--kind-organization'),('creature','--kind-creature'),('event','--kind-event'),('item','--kind-item'),('feat','--kind-feat'),('note','--kind-note')] %}
-.kind-{{ k }} .dash-count, .dash-card.kind-{{ k }} .dash-count { color: var({{ col }}); }
-.dash-card.kind-{{ k }}:hover { border-color: var({{ col }}); }
-{% endfor %}
+.kind-character .dash-count, .dash-card.kind-character .dash-count { color: var(--kind-character); }
+.dash-card.kind-character:hover { border-color: var(--kind-character); }
+.kind-location .dash-count, .dash-card.kind-location .dash-count { color: var(--kind-location); }
+.dash-card.kind-location:hover { border-color: var(--kind-location); }
+.kind-organization .dash-count, .dash-card.kind-organization .dash-count { color: var(--kind-organization); }
+.dash-card.kind-organization:hover { border-color: var(--kind-organization); }
+.kind-creature .dash-count, .dash-card.kind-creature .dash-count { color: var(--kind-creature); }
+.dash-card.kind-creature:hover { border-color: var(--kind-creature); }
+.kind-event .dash-count, .dash-card.kind-event .dash-count { color: var(--kind-event); }
+.dash-card.kind-event:hover { border-color: var(--kind-event); }
+.kind-item .dash-count, .dash-card.kind-item .dash-count { color: var(--kind-item); }
+.dash-card.kind-item:hover { border-color: var(--kind-item); }
+.kind-feat .dash-count, .dash-card.kind-feat .dash-count { color: var(--kind-feat); }
+.dash-card.kind-feat:hover { border-color: var(--kind-feat); }
+.kind-note .dash-count, .dash-card.kind-note .dash-count { color: var(--kind-note); }
+.dash-card.kind-note:hover { border-color: var(--kind-note); }
 
 /* ── Cards ── */
 .card-grid {
@@ -434,10 +446,22 @@ footer {
   border: 1px solid var(--border);
 }
 
-{% for k, col in [('character','--kind-character'),('location','--kind-location'),('organization','--kind-organization'),('creature','--kind-creature'),('event','--kind-event'),('item','--kind-item'),('feat','--kind-feat'),('note','--kind-note')] %}
-.entity-card.kind-{{ k }} { border-left: 3px solid var({{ col }}); }
-.entity-card.kind-{{ k }}:hover { border-color: var({{ col }}); }
-{% endfor %}
+.entity-card.kind-character { border-left: 3px solid var(--kind-character); }
+.entity-card.kind-character:hover { border-color: var(--kind-character); }
+.entity-card.kind-location { border-left: 3px solid var(--kind-location); }
+.entity-card.kind-location:hover { border-color: var(--kind-location); }
+.entity-card.kind-organization { border-left: 3px solid var(--kind-organization); }
+.entity-card.kind-organization:hover { border-color: var(--kind-organization); }
+.entity-card.kind-creature { border-left: 3px solid var(--kind-creature); }
+.entity-card.kind-creature:hover { border-color: var(--kind-creature); }
+.entity-card.kind-event { border-left: 3px solid var(--kind-event); }
+.entity-card.kind-event:hover { border-color: var(--kind-event); }
+.entity-card.kind-item { border-left: 3px solid var(--kind-item); }
+.entity-card.kind-item:hover { border-color: var(--kind-item); }
+.entity-card.kind-feat { border-left: 3px solid var(--kind-feat); }
+.entity-card.kind-feat:hover { border-color: var(--kind-feat); }
+.entity-card.kind-note { border-left: 3px solid var(--kind-note); }
+.entity-card.kind-note:hover { border-color: var(--kind-note); }
 
 /* ── Tags ── */
 .tags { display: flex; flex-wrap: wrap; gap: .3rem; margin-top: .5rem; }
@@ -713,9 +737,14 @@ h2 { font-size: .85rem; letter-spacing: .12em; color: var(--text-dim); margin-bo
   flex-shrink: 0;
   border: 1px solid var(--border);
 }
-{% for k, col in [('character','--kind-character'),('location','--kind-location'),('organization','--kind-organization'),('creature','--kind-creature'),('event','--kind-event'),('item','--kind-item'),('feat','--kind-feat'),('note','--kind-note')] %}
-.stat-table tbody tr.kind-{{ k }} td.col-name { border-left: 3px solid var({{ col }}); }
-{% endfor %}
+.stat-table tbody tr.kind-character td.col-name { border-left: 3px solid var(--kind-character); }
+.stat-table tbody tr.kind-location td.col-name { border-left: 3px solid var(--kind-location); }
+.stat-table tbody tr.kind-organization td.col-name { border-left: 3px solid var(--kind-organization); }
+.stat-table tbody tr.kind-creature td.col-name { border-left: 3px solid var(--kind-creature); }
+.stat-table tbody tr.kind-event td.col-name { border-left: 3px solid var(--kind-event); }
+.stat-table tbody tr.kind-item td.col-name { border-left: 3px solid var(--kind-item); }
+.stat-table tbody tr.kind-feat td.col-name { border-left: 3px solid var(--kind-feat); }
+.stat-table tbody tr.kind-note td.col-name { border-left: 3px solid var(--kind-note); }
 
 /* ── Stat block (items & feats detail page) ── */
 .stat-block {
@@ -1224,10 +1253,22 @@ pre.md-wrap, pre.md-wrap code { white-space: pre-wrap; overflow-wrap: anywhere; 
   transition: border-color .15s;
 }
 .search-result-item:hover { text-decoration: none; }
-{% for k, col in [('character','--kind-character'),('location','--kind-location'),('organization','--kind-organization'),('creature','--kind-creature'),('event','--kind-event'),('item','--kind-item'),('feat','--kind-feat'),('note','--kind-note')] %}
-.search-result-item.kind-{{ k }} { border-left: 3px solid var({{ col }}); }
-.search-result-item.kind-{{ k }}:hover { border-color: var({{ col }}); }
-{% endfor %}
+.search-result-item.kind-character { border-left: 3px solid var(--kind-character); }
+.search-result-item.kind-character:hover { border-color: var(--kind-character); }
+.search-result-item.kind-location { border-left: 3px solid var(--kind-location); }
+.search-result-item.kind-location:hover { border-color: var(--kind-location); }
+.search-result-item.kind-organization { border-left: 3px solid var(--kind-organization); }
+.search-result-item.kind-organization:hover { border-color: var(--kind-organization); }
+.search-result-item.kind-creature { border-left: 3px solid var(--kind-creature); }
+.search-result-item.kind-creature:hover { border-color: var(--kind-creature); }
+.search-result-item.kind-event { border-left: 3px solid var(--kind-event); }
+.search-result-item.kind-event:hover { border-color: var(--kind-event); }
+.search-result-item.kind-item { border-left: 3px solid var(--kind-item); }
+.search-result-item.kind-item:hover { border-color: var(--kind-item); }
+.search-result-item.kind-feat { border-left: 3px solid var(--kind-feat); }
+.search-result-item.kind-feat:hover { border-color: var(--kind-feat); }
+.search-result-item.kind-note { border-left: 3px solid var(--kind-note); }
+.search-result-item.kind-note:hover { border-color: var(--kind-note); }
 .search-thumb { width: 48px; height: 48px; object-fit: cover; border-radius: 3px; flex-shrink: 0; }
 .search-result-body { flex: 1; min-width: 0; }
 .search-result-title { font-size: .95rem; color: var(--text); margin-bottom: .2rem; display: flex; align-items: center; gap: .4rem; flex-wrap: wrap; }

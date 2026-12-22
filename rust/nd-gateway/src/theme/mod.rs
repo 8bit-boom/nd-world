@@ -1,0 +1,111 @@
+//! World themes (docs/WORLD_THEMES_PLAN.md). `TH/` of the plan.
+//!
+//! Rule of this module: nothing from a theme file is copied into CSS or HTML unless it was parsed and is written back from its parsed form.
+
+pub mod contrast;
+
+use serde_json::{Map, Value};
+
+/// The Dark palette (the `:root` of `static/style.css`): what a theme that sets only some of the palette keys falls back to, so a person on
+/// Light or Dim never gets the theme's `bg` with the app's other-mode text (W2).
+pub const DARK_BASE: [(&str, &str); 6] = [
+    ("bg", "#0a0a0f"),
+    ("bg2", "#0f0f1a"),
+    ("bg3", "#14141f"),
+    ("border", "#1e1e3a"),
+    ("text", "#c8d0e0"),
+    ("text_dim", "#7c849d"),
+];
+
+/// Longest same-site path accepted for a background picture.
+pub const CSS_URL_MAX_CHARS: usize = 512;
+
+/// What `layout` puts in the page context as `world_theme` for one render: the stored theme with the missing palette keys filled when any is set,
+/// plus `neon_text` (a link colour that reads on the theme's backgrounds, only when the accent itself does not) and `neon_text_palette`.
+/// The stored row is never changed.
+pub fn render_theme(stored: &Map<String, Value>, accent: &str) -> Map<String, Value> {
+    let mut theme = stored.clone();
+    let palette_set = DARK_BASE.iter().any(|(k, _)| theme.get(*k).and_then(Value::as_str).is_some_and(|v| !v.is_empty()));
+    if palette_set {
+        for (k, d) in DARK_BASE {
+            if !theme.get(k).and_then(Value::as_str).is_some_and(|v| !v.is_empty()) {
+                theme.insert(k.into(), Value::String(d.into()));
+            }
+        }
+    }
+    let get = |k: &str| {
+        let def = DARK_BASE.iter().find(|(n, _)| *n == k).map_or("", |(_, d)| *d);
+        theme.get(k).and_then(Value::as_str).and_then(contrast::parse_hex).or_else(|| contrast::parse_hex(def))
+    };
+    if let (Some(acc), Some(a), Some(b), Some(c)) = (contrast::parse_hex(accent), get("bg"), get("bg2"), get("bg3")) {
+        if let Some(fixed) = contrast::nearest_passing(acc, &[a, b, c], contrast::CONTRAST_TEXT_MIN) {
+            theme.insert("neon_text".into(), Value::String(contrast::to_hex(fixed)));
+            theme.insert("neon_text_palette".into(), Value::Bool(palette_set));
+        }
+    }
+    theme
+}
+
+/// A value safe inside `url('…')` for a hero background: a same-site path of `[A-Za-z0-9/._~%-]` without `..`, or an `http(s)` address with every
+/// byte outside the URL set (quotes, brackets, space, backslash, control and non-ASCII bytes) percent-encoded. `None` for anything else.
+pub fn css_url(raw: &str) -> Option<String> {
+    let raw = raw.trim();
+    if raw.is_empty() || raw.chars().count() > CSS_URL_MAX_CHARS {
+        return None;
+    }
+    if raw.starts_with('/') && !raw.starts_with("//") {
+        let ok = raw.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'/' | b'.' | b'_' | b'~' | b'%' | b'-'));
+        return (ok && !raw.contains("..")).then(|| raw.to_string());
+    }
+    let rest = raw.strip_prefix("https://").or_else(|| raw.strip_prefix("http://"))?;
+    if rest.is_empty() || rest.starts_with('/') {
+        return None;
+    }
+    let mut out = String::with_capacity(raw.len() + 8);
+    for b in raw.bytes() {
+        if b.is_ascii_alphanumeric() || b"-._~:/?#@!$&*+,;=%".contains(&b) {
+            out.push(b as char);
+        } else {
+            out.push_str(&format!("%{b:02X}"));
+        }
+    }
+    Some(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn css_url_refuses_break_outs_and_encodes_the_rest() {
+        assert_eq!(css_url("/uploads/home/a.png").as_deref(), Some("/uploads/home/a.png"));
+        for bad in ["/a.png'), url('/injected.png", "/a/../b.png", "//evil.test/a.png", "javascript:alert(1)", "/a b.png", "/a\\b", "", "data:image/png;base64,AA", "https://", "/a.png)"] {
+            assert!(css_url(bad).is_none(), "{bad}");
+        }
+        let u = css_url("https://x.test/a.png'),url('/injected.png").unwrap();
+        assert!(!u.contains('\'') && !u.contains('(') && !u.contains(')'), "{u}");
+        assert!(u.starts_with("https://x.test/a.png%27%29%2Curl%28%27/injected.png") || u.contains("%27"), "{u}");
+    }
+
+    #[test]
+    fn a_partial_palette_is_filled_from_dark_and_a_complete_one_is_left_alone() {
+        let stored = json!({"bg": "#102030"}).as_object().unwrap().clone();
+        let t = render_theme(&stored, "#00f0ff");
+        assert_eq!(t["text"], "#c8d0e0");
+        assert_eq!(t["bg"], "#102030");
+        assert_eq!(stored.len(), 1, "the stored row is not changed");
+        let none = render_theme(&json!({"accent": "#fff"}).as_object().unwrap().clone(), "#00f0ff");
+        assert!(none.get("bg").is_none(), "an accent-only theme sets no palette");
+    }
+
+    #[test]
+    fn a_weak_accent_gets_a_readable_link_colour() {
+        let t = render_theme(&Map::new(), "#4a2060");
+        let fixed = contrast::parse_hex(t["neon_text"].as_str().unwrap()).unwrap();
+        for bg in ["#0a0a0f", "#0f0f1a", "#14141f"] {
+            assert!(contrast::ratio(fixed, contrast::parse_hex(bg).unwrap()) >= 4.5);
+        }
+        assert!(render_theme(&Map::new(), "#00f0ff").get("neon_text").is_none());
+    }
+}

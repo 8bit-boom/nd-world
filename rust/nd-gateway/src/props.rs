@@ -162,13 +162,65 @@ fn check_value(attr: &str, value: &str) -> Result<(), String> {
     if bad_value().is_match(value).map_err(|_| "The SVG is not valid".to_string())? {
         return Err(format!("The SVG contains something that is not allowed ({attr})"));
     }
-    for m in url_ref().captures_iter(value) {
-        let m = m.map_err(|_| "The SVG is not valid".to_string())?;
-        if !m.get(2).map_or("", |g| g.as_str()).starts_with('#') {
-            return Err("The SVG refers to something outside itself".into());
+    // TH-01: functions that can fetch or compute a value are refused outright, and so are comments.
+    let low = value.to_ascii_lowercase();
+    for f in FORBIDDEN_CSS_FUNCTIONS {
+        if low.contains(f) {
+            return Err(format!("The SVG contains something that is not allowed ({attr})"));
         }
     }
+    // every `url(` must be a closed, same-drawing reference `url(#id)` (a quoted one is read as well)
+    let opened = low.matches("url(").count();
+    let mut closed = 0usize;
+    for m in url_ref().captures_iter(value) {
+        let m = m.map_err(|_| "The SVG is not valid".to_string())?;
+        let inner = m.get(2).map_or("", |g| g.as_str()).trim();
+        let ok = inner.strip_prefix('#').is_some_and(|id| !id.is_empty() && id.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'.' | b'-')));
+        if !ok {
+            return Err("The SVG refers to something outside itself".into());
+        }
+        closed += 1;
+    }
+    if opened != closed {
+        return Err("The SVG refers to something outside itself".into());
+    }
     Ok(())
+}
+
+/// Lower-case needles refused in every attribute and style value (TH-01: the SVG allow-list's `url(` / `image-set(` hole).
+const FORBIDDEN_CSS_FUNCTIONS: [&str; 8] = ["image-set(", "image(", "src(", "cross-fade(", "element(", "var(", "env(", "/*"];
+
+#[cfg(test)]
+mod th01_tests {
+    use super::*;
+
+    #[test]
+    fn every_way_to_leave_the_drawing_is_refused() {
+        for bad in [
+            "url(http://x/y", "url('http://x/y", "image-set('http://x' 1x)", "IMAGE-SET(\"a\" 1x)", "image('a.png')", "src('a')", "cross-fade(url(#a), url(#b), 50%)",
+            "element(#a)", "var(--x)", "env(safe-area-inset-top)", "url(#a) /* c */", "url(//evil.test/a)", "url( #a b)", "url(#a", "url(#a) url(", "url(data:image/png;base64,AA)",
+            "url(#)", "URL(HTTP://x)",
+        ] {
+            assert!(check_value("fill", bad).is_err(), "{bad} must be refused");
+        }
+        for bad in ["fill:url(http://x/y", "mask:image-set('http://x' 1x)"] {
+            assert!(clean_style(bad).is_err(), "{bad} must be refused in a style");
+        }
+    }
+
+    #[test]
+    fn a_reference_to_an_id_in_the_drawing_still_works() {
+        for good in ["url(#g)", "url('#g')", "url( #grad-1.a_b )", "#fff", "none", "M0 0L10 10"] {
+            assert!(check_value("fill", good).is_ok(), "{good} must be accepted");
+        }
+        assert_eq!(clean_style("fill:url(#g);stroke-width:3").unwrap(), "fill:url(#g);stroke-width:3");
+        let svg = "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 10 10'><defs><linearGradient id='g'><stop offset='0' stop-color='red'/></linearGradient></defs><path d='M0 0L9 9' fill='none' stroke='url(#g)'/></svg>";
+        assert!(sanitize_svg_text(svg).is_ok());
+        let bad = svg.replace("url(#g)", "url(http://x/y");
+        assert!(sanitize_svg_text(&bad).is_err());
+        let bad = svg.replace("stroke='url(#g)'", "mask=\"image-set('http://x' 1x)\"");
+        assert!(sanitize_svg_text(&bad).is_err());
+    }
 }
 
 fn clean_style(value: &str) -> Result<String, String> {
