@@ -1,0 +1,82 @@
+# World Workbench: real-model checklist (WB-27)
+
+For the owner's next local session. **Use a restored copy of the world, never the live data.** Every browser test so far used a scripted fake Studio, so nothing in the
+Workbench has been seen with a real model. Run each row with **Inkling 2 Mini** and **Qwen3.8 27B**, in **English** and in **Russian** (switch the page language and write
+the prompt in that language), and fill the table at the end. Pass = the *Expected* column happens without you fixing anything by hand. Note the Studio window size
+(ai stats / `GET /api/ai/context-info`) and the Think level for each run.
+
+Setup: a project with the world's sources on, ✨ Create off, options at **Reset options**. Pick a place and a person that exist in the world (below: *Lattis*, *Mara Voss*;
+replace with yours).
+
+## 1. Variants with questions
+- **Prompt (en):** "Give me 3 options for how the Lattis harbour guards hold the gate. Ask me anything you need." / **(ru):** «Дай 3 варианта, как стража порта Латтис держит ворота. Спроси, что нужно.»
+- Set **Variants** = 3 first.
+- **Expected:** three tabs with different takes (not the same text reworded); ONE question card under the tabs (not inside a take); the card has 1-3 questions with 2-4 options, one
+  marked recommended; no numbered question list in the text; options name real entities of the world, spelled as the world spells them. Answering produces a continuation of the chosen take.
+- Record: did the nd-ask block come after the takes? How many questions? Did Accept recommended work?
+
+## 2. Paste-ready entity text (nd-text), structured markdown
+- Press **✍ Write as entity text**, Format **Structured**, Layout for **Auto**. **Prompt (en):** "Write the Barracks of Lattis: who lives there, ranks, routine, a secret." /
+  **(ru):** «Опиши казармы Латтиса: кто там живёт, звания, распорядок, тайна.»
+- **Expected:** blocks `name` (plain), `summary` (1-2 plain sentences), `description` (markdown: `# Name`, tagline, bold labels, `---`, `##` sections, a list, a table if ranks, a `>` quote),
+  maybe `notes`. No `[S1]`, `[Proposed]`, `[Open]`, `**` leftovers, no `[[links]]`, no HTML. The block shows rendered headings/table/lists; **Show markdown** shows the raw text; **Copy**
+  then paste into an entity edit box renders the same on the entity page; **Put into…** an existing entity stages one GM-only update draft; **new entity** stages one create draft.
+- Repeat with Format **Plain prose** (no headings/lists) and **Short** (≈ 80-150 words).
+- Record: leaks per answer, whether the layout fits the kind, whether other entities' names got linked on the entity page.
+
+## 3. nd-draft blocks (chat creation)
+- Press **✨ Create**. **Prompt:** "a dwarven smith for Ironhold" / «кузнец-дворф для Железного холма».
+- **Expected:** a draft chip appears (no raw `nd-draft` JSON in the chat); the draft is GM-only, has name, kind, summary, body, a relation to an existing entity when one is named; Drafts & Changes shows
+  the draft with a duplicate warning if the name exists. Record how often the block is invalid and repair runs (ai stats).
+
+## 4. ✨ Create takes
+- ✨ Create on, **Takes** 3. **Prompt:** "a harbour spy, three different ones".
+- **Expected:** three take cards with distinct names and angles; **Stage this**, **Stage ticked** and **Mix fields** work; hint presets (safe / bold / strange) visibly steer the takes; **Compare** marks the differing words.
+
+## 5. Assume mode
+- ✨ Create on, **❓ Ask me first** off. **Prompt:** "a tavern keeper, make reasonable choices".
+- **Expected:** no question card; a draft is staged; a short "assumed" card lists what the model assumed and allows changing it. With **Ask me first** on: a card appears first (tier / folder / relations).
+
+## 6. Lore check
+- Stage a draft that contradicts the world (e.g. Mara Voss "is the sister of the harbour master" when the world says otherwise), open it in Drafts & Changes, press **Check against the world**.
+- **Expected:** local badges at once ("New names (n)"); after the button: conflicts listed with a quote that really occurs in the cited passage; "Checked: no conflicts" for a clean draft. Nothing runs automatically.
+- Record: false positives, quotes that did not exist (they must be dropped).
+
+## 7. Batch job
+- ✨ Create on → **Make several…**: "six harbour NPCs, each with a secret" (6) in English and in Russian.
+- **Expected:** a job "batch" with progress "n of 6 made"; one GM-only draft per item; later items differ from earlier ones (no repeated names); close the page mid-job and reopen: the job went on. **Cancel** stops between items; **Continue** makes the rest.
+
+## 8. Creativity levels (WB-42)
+- Same ✍ prompt as row 2 with **Stick to the lore**, then **Be inventive**, then **Wild**.
+- **Expected:** *Stick* adds no new named people/places; *Fill gaps* adds small details only; *Inventive* adds new named things; *Wild* breaks conventions; "Notes for you" lists the inventions at every level above Stick.
+
+## 9. Length targets and the long text job (WB-42)
+- Length **300**, **1000**, **2500** words (one go) and **5000** words, then 8000 with **Section by section**; English and Russian.
+- **Expected:** the estimate line (words, tokens, share of the window, minutes) shown BEFORE sending; the answer is within about ±35 % of the target, else the bar offers **Shorter** / **Longer**;
+  a cut-off answer offers **Continue writing**; the section job shows progress, grows ONE draft, survives closing the page, **Continue** after a Cancel writes only the missing sections, the last section does not repeat the first.
+- Record, for each size: real words, real tokens (ai stats), seconds, whether the model drifted or repeated, and compare with the estimate. **These numbers calibrate the assumptions in `tune.rs`**
+  (1.33 tokens per English word, 2.7 per Russian word, 25 tokens/s, 8 s per request, 600 / 350 words per section, thinking reserve).
+
+## 10. Options persist
+- Set ✍ on, Format Short, Creativity Inventive, Length 1000, then send, answer a card, regenerate, open another chat, reload the page.
+- **Expected:** nothing changes until **Reset options**.
+
+## Results (fill in: P = pass, F = fail, ~ = partial; add a note)
+
+| # | Check | Inkling 2 Mini en | Inkling 2 Mini ru | Qwen3.8 27B en | Qwen3.8 27B ru | Notes |
+|---|-------|---|---|---|---|---|
+| 1 | Variants with one question card | | | | | |
+| 2 | nd-text structured markdown, no leaks | | | | | |
+| 2b | Plain prose / Short formats | | | | | |
+| 3 | nd-draft valid, chip, GM-only | | | | | |
+| 4 | ✨ Create takes distinct | | | | | |
+| 5 | Assume mode / Ask me first | | | | | |
+| 6 | Lore check (no invented quotes) | | | | | |
+| 7 | Batch job (6 items, cancel, continue) | | | | | |
+| 8 | Creativity levels differ | | | | | |
+| 9a | Length 300 / 1000 within ±35 % | | | | | |
+| 9b | Length 2500 one go | | | | | |
+| 9c | 5000+ section by section, one draft | | | | | |
+| 10 | Options persist | | | | | |
+
+Measured calibration (row 9): English tokens/word ____ ; Russian tokens/word ____ ; tokens/second ____ ; seconds per section request ____ ; window ____ .

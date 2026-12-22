@@ -148,3 +148,10 @@ Answer or Skip makes the page reload the chat instead of leaving the dead card; 
 greys it out at once, as the server already did (`superseded`); (4) a network failure left the buttons disabled: they come back with the message. The card has
 **Send answers**, **Skip these, just continue** and **Dismiss** (stops the turn; the chat goes on with a normal message). A `waiting` turn survives a restart
 (only `running` ones are swept). Tests: `workbench_variants.rs` (WB-29 block), `workbench_ask.rs`, browser `wb_chat_unstuck.test.js` at 390 and 1280 px.
+
+## Long entity text as a detached job (WB-42)
+
+`POST /api/ai/projects/{pid}/long-text {request, words 200..10000, kind?, creativity?, name?, language?}` starts playbook `long_text` (same machinery as the batch job, WB-24):
+a thread with its own runtime, state in `ai_project_jobs.result_json` (outline, each section's text and state, the draft's change id), cancel by status, a server restart
+marks it `interrupted` (`startup::sweep_interrupted`), and **Continue** (`POST …/jobs/{jid}/restart`) writes only the sections that are missing. After each section the one
+GM-only draft is updated (`checks.long = job id`); the last section records a length check (`checks.length`). Three failed sections in a row stop the job. Nothing is applied.

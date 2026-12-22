@@ -259,3 +259,32 @@ Each closed block is drawn with **Copy** and **Put into…**: an existing entity
 - **The agent.** Its system text carries the draft shape and a brief of 800 tokens, and the action `stage_many {drafts: [≤ 10]}` stages a batch in one step with
   one observation line each (warnings included; a sure duplicate is refused with the id of what exists).
 - Not verified against a real model: whether Inkling 2 Mini / Qwen3.8 27B keep to the `nd-draft` JSON; the ladder and the lenient reader are the fallback.
+
+
+## Structured entity text, creativity and length (WB-41, WB-42)
+
+**Structured entity text (WB-41).** On a paste-ready turn the prompt carries `paste::PASTE_READY_TEXT` plus the layout of the entity's kind (`paste::skeleton_for`:
+character, location, faction, item, creature, quest, event, rule/lore; each a named constant under 520 characters) and the format. **Format** (next to
+✍ Write as entity text): *Structured* (default; `# Name`, tagline, bold labels, `---`, `##` sections, lists, tables, `>` quotes), *Plain prose*, *Short*. The name is plain text,
+the summary is 1-2 plain sentences, the description is markdown. `clean_paste_text` keeps headings, lists, tables, links and quotes and removes `[Proposed]`,
+`[S1]`, `[Open]` and unpaired `**`. The nd-text block shows the description rendered by `POST /api/ai/projects/{pid}/render-md` (the entity page's `render_md` plus
+its name auto-linking; ≤400,000 characters); **Show markdown** shows the raw text, **Copy** copies the raw markdown and **Put into…** stages it unchanged.
+
+**Creativity (WB-42).** *Stick to the lore* / *Fill small gaps* (default) / *Be inventive* / *Wild* (`tune::creativity_text`) as a prompt block, and a temperature nudge
+(×0.6 / 1 / 1.15 / 1.3, 0.2..1.5) used only when no explicit temperature was set (request > project > profile > settings; an explicit value always wins). Inventions are
+listed in "Notes for you".
+
+**Length (WB-42).** Presets or a number of words, **10 to 10,000**. The target goes into the prompt (with a per-section hint) and into `max_tokens`. After the answer
+a bar offers **Shorter** / **Longer** (regenerate at 60 % / 160 % of the target) when the text is more than 35 % off, and **Continue writing** when the nd-text block was
+cut off (unclosed fence). For long targets there are two modes: **In one go** (while prompt + target + thinking reserve fit 85 % of the window) and **Section by
+section**: a background job (`world_workbench/longtext.rs`, playbook `long_text`, `POST …/long-text`) that makes an outline (the kind's headings, or the model's), then writes
+each section in its own request told the world brief, the outline and a ≤700-character running summary (never the whole text), into ONE GM-only draft that grows
+section by section. Progress, **Cancel**, and **Continue** (after a cancel, an error or a server restart; only missing sections are written) are in the jobs list. One long text
+runs per project at a time. The estimate (words, tokens, share of the window, sections, minutes) is shown before starting: `POST …/length-estimate`.
+
+*Assumptions, not measurements* (named constants in `tune.rs`): 1.33 tokens per English word (worst case), 2.7 per Russian word, 25 tokens/second, 8 s per request,
+thinking reserve per level. Sections are recommended above 2,500 English / 1,200 Russian words. Measure them with the real models and adjust the constants.
+
+**Options persist (WB-42, owner-decision change).** ✍, ❓, ✨, format, kind, creativity, length, mode, takes and hints used to reset after every message. They are state now:
+saved in the browser at once and in the project (`GET|POST …/wb-settings`, key `composer`), restored after sending, answering a card, regenerate, another chat and a reload.
+A button the GM turned on stays on until turned off; the automatic detection of "write the description of…" is still one message only. **Reset options** puts everything back.
