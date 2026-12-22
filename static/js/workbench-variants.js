@@ -88,7 +88,70 @@
     return m.variants.map((v, i) => "Variant " + letter(i) + " — " + (v.label || "") + ":\n" + String(v.content || "").slice(0, 600)).join("\n\n");
   }
 
-  const api = { generic, splitInline, keyNav, combineText, moreLikeText, historyText, tabLabel, metaText, letter };
+  // (WB-25) Words, spaces and punctuation as separate pieces. \p{L} makes it Cyrillic-safe (a Russian word is one piece, not letters).
+  const PIECE = /[\p{L}\p{N}_]+(?:['’\-][\p{L}\p{N}_]+)*|\s+|[^\p{L}\p{N}_\s]/gu;
+  const MAX_DIFF_PIECES = 1500;   // longer takes are compared on their first part only (the table below is n x m)
+  function pieces(text) { return String(text || "").match(PIECE) || []; }
+
+  // What differs between two texts, word by word: `a` is the first text with the pieces the second lacks marked "del", `b` the second with the pieces the first
+  // lacks marked "add". Spaces never count as a difference. `cut` is true when a text was too long to be compared in full.
+  function diffWords(aText, bText) {
+    const all = [pieces(aText), pieces(bText)];
+    const cut = all[0].length > MAX_DIFF_PIECES || all[1].length > MAX_DIFF_PIECES;
+    const A = all[0].slice(0, MAX_DIFF_PIECES), B = all[1].slice(0, MAX_DIFF_PIECES);
+    const key = (x) => x.toLowerCase();
+    const n = A.length, m = B.length;
+    const L = Array.from({ length: n + 1 }, () => new Uint16Array(m + 1));
+    for (let i = n - 1; i >= 0; i--) for (let j = m - 1; j >= 0; j--) L[i][j] = key(A[i]) === key(B[j]) ? L[i + 1][j + 1] + 1 : Math.max(L[i + 1][j], L[i][j + 1]);
+    const a = [], b = [];
+    let i = 0, j = 0;
+    const space = (x) => /^\s+$/.test(x);
+    while (i < n && j < m) {
+      if (key(A[i]) === key(B[j])) { a.push({ t: "same", text: A[i++] }); b.push({ t: "same", text: B[j++] }); }
+      else if (L[i + 1][j] >= L[i][j + 1]) { a.push({ t: space(A[i]) ? "same" : "del", text: A[i++] }); }
+      else { b.push({ t: space(B[j]) ? "same" : "add", text: B[j++] }); }
+    }
+    while (i < n) { a.push({ t: space(A[i]) ? "same" : "del", text: A[i++] }); }
+    while (j < m) { b.push({ t: space(B[j]) ? "same" : "add", text: B[j++] }); }
+    return { a, b, cut };
+  }
+  const esc = (t) => String(t).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+  // The two texts as safe HTML: the words only one of them has are in <del> (first) and <ins> (second); newlines are kept
+  function compareHtml(aText, bText) {
+    const d = diffWords(aText, bText);
+    const html = (list) => {
+      let out = "", run = null, buf = "";
+      const flush = () => {
+        if (!buf) return;
+        if (run === "same") out += buf;
+        else { const core = buf.replace(/\s+$/, ""); out += (run === "del" ? "<del>" + core + "</del>" : "<ins>" + core + "</ins>") + buf.slice(core.length); }
+        buf = "";
+      };
+      list.forEach((p) => {
+        // a run of changed words with only spaces between them is one mark, not many
+        const t = p.t === "same" && /^[^\S\n]+$/.test(p.text) && run && run !== "same" ? run : p.t;
+        if (t !== run) { flush(); run = t; }
+        buf += esc(p.text);
+      });
+      flush();
+      return out.replace(/\n/g, "<br>");
+    };
+    return { a: html(d.a), b: html(d.b), cut: d.cut, same: d.a.every((p) => p.t === "same") && d.b.every((p) => p.t === "same") };
+  }
+
+  // (WB-25, OD-9) What the takes should differ by: one short instruction per take, sent as `variant_hints` (the server keeps four of at most 60 characters)
+  const HINT_PRESETS = {
+    "": { label: "Different approaches", hints: [] },
+    sbs: { label: "Safe / bold / strange", hints: ["a safe, conventional choice", "a bold choice", "a strange, unexpected choice", "a darker, riskier choice"] },
+    sml: { label: "Short / medium / detailed", hints: ["short: two or three sentences", "medium length: one or two paragraphs", "detailed: thorough, several paragraphs", "very detailed, with names and numbers"] },
+    sf: { label: "Serious / funny", hints: ["serious and grounded", "funny, with a light touch", "dark and grim", "whimsical"] },
+  };
+  function hintsFor(id, n) {
+    const p = HINT_PRESETS[id || ""];
+    return p ? p.hints.slice(0, Math.max(0, Math.min(4, n | 0))) : [];
+  }
+
+  const api = { generic, splitInline, keyNav, combineText, moreLikeText, historyText, tabLabel, metaText, letter, diffWords, compareHtml, HINT_PRESETS, hintsFor, MAX_DIFF_PIECES };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   root.wbVariants = api;
 })(typeof window !== "undefined" ? window : globalThis);

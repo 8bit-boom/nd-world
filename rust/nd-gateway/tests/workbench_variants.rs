@@ -729,3 +729,90 @@ async fn a_failed_take_does_not_stop_the_others_and_players_are_refused() {
         assert_eq!(st.as_u16(), 403);
     }
 }
+
+// ── WB-25: edit a take, hint presets ───────────────────────────────────────────────────────────────────────────────────
+
+#[tokio::test]
+async fn choosing_with_an_edit_keeps_the_edit() {
+    let r = rig("variants_edit", vec![], 0).await;
+    r.push(V1);
+    r.push(V2);
+    r.push(V3);
+    let (tid, cid, _) = r.three().await;
+    let edited = "An ambush in the alley, polished.\n\n```nd-file\n{\"name\":\"alley plan\",\"format\":\"md\",\"body\":\"Two on the roof.\"}\n```";
+    let (st, v) = r.call("POST", &format!("/api/ai/projects/11/turns/{tid}/choose"), Some(json!({"n": 2, "content": edited}))).await;
+    assert_eq!(st, 200, "{v}");
+    assert!(v["message"]["content"].as_str().unwrap().starts_with("An ambush in the alley, polished."), "{v}");
+    assert!(!v["message"]["content"].as_str().unwrap().contains("An ambush in the alley."), "the original wording is gone: {v}");
+    // the blocks of the edited text ran (it is what the GM chose)
+    let (_, files) = r.call("GET", "/api/ai/projects/11/files", None).await;
+    assert_eq!(files["files"].as_array().unwrap().len(), 1, "{files}");
+    // the tab and the saved message carry the edit, marked
+    let (_, t) = r.call("GET", &format!("/api/ai/projects/11/turns/{tid}"), None).await;
+    let vs = t["variants"].as_array().unwrap();
+    assert_eq!(vs[1]["edited"], json!(true));
+    assert!(vs[1]["content"].as_str().unwrap().starts_with("An ambush in the alley, polished."));
+    assert!(vs[0].get("edited").is_none(), "the other takes are as they were");
+    let msgs = r.chat(cid).await;
+    let last = msgs.iter().rev().find(|m| m["role"] == "assistant").unwrap();
+    assert_eq!((last["chosen"].clone(), last["variants"][1]["edited"].clone()), (json!(2), json!(true)));
+    // the next question is asked with the edit in its history
+    r.push("The captain fears the roof.");
+    let (_, v2) = r.ask(json!({"text": "And its weakness?", "client_key": "k2", "chat_id": cid})).await;
+    r.finished(v2["turn_id"].as_i64().unwrap()).await;
+    let hist = r.seen().last().unwrap()["messages"].to_string();
+    assert!(hist.contains("polished") && !hist.contains("shield wall"), "{hist}");
+}
+
+#[tokio::test]
+async fn an_edit_that_is_too_long_is_refused() {
+    let r = rig("variants_edit_long", vec![], 0).await;
+    r.push(V1);
+    r.push(V2);
+    r.push(V3);
+    let (tid, _cid, _) = r.three().await;
+    let path = format!("/api/ai/projects/11/turns/{tid}/choose");
+    let (st, v) = r.call("POST", &path, Some(json!({"n": 1, "content": "x".repeat(60_001)}))).await;
+    assert_eq!(st, 400, "{v}");
+    assert!(v["detail"].as_str().unwrap().contains("too long"), "{v}");
+    let (st, _) = r.call("POST", &path, Some(json!({"n": 1, "content": "   "}))).await;
+    assert_eq!(st, 400, "an empty edit");
+    let (st, _) = r.call("POST", &path, Some(json!({"n": 1, "content": 5}))).await;
+    assert_eq!(st, 400, "not text");
+    // nothing was chosen or changed by the refusals
+    let (_, t) = r.call("GET", &format!("/api/ai/projects/11/turns/{tid}"), None).await;
+    assert!(t["variants"].as_array().unwrap().iter().all(|v| v.get("edited").is_none()));
+    let msgs = r.chat(1).await;
+    assert!(msgs.iter().rev().find(|m| m["role"] == "assistant").unwrap().get("chosen").map_or(true, |c| c.is_null()));
+    // exactly the limit is fine
+    let (st, _) = r.call("POST", &path, Some(json!({"n": 1, "content": "y".repeat(60_000)}))).await;
+    assert_eq!(st, 200);
+}
+
+#[tokio::test]
+async fn a_hint_preset_reaches_every_take_and_a_rewrite() {
+    let r = rig("variants_hints", vec![], 0).await;
+    r.push(V1);
+    r.push(V2);
+    r.push(V3);
+    let (st, v) = r.ask(json!({"variants": 3, "client_key": "kh", "variant_hints": ["a safe, conventional choice", "a bold choice", "a strange, unexpected choice"]})).await;
+    assert_eq!(st, 200, "{v}");
+    let tid = v["turn_id"].as_i64().unwrap();
+    r.finished(tid).await;
+    assert!(r.sys(0).contains("variant 1 of 3: a safe, conventional choice."), "take 1 is told its hint: {}", r.sys(0));
+    assert!(r.sys(1).contains("a bold choice") && r.sys(1).contains("VARIANT 2 of 3"), "{}", r.sys(1));
+    assert!(r.sys(2).contains("a strange, unexpected choice"), "{}", r.sys(2));
+    // a rewrite with a hint
+    r.push("Label: Quiet\nNo watch at all.");
+    let (st, v) = r.call("POST", &format!("/api/ai/projects/11/turns/{tid}/variants/3/regenerate"), Some(json!({"hint": "much shorter"}))).await;
+    assert_eq!(st, 200, "{v}");
+    r.finished(v["turn_id"].as_i64().unwrap()).await;
+    assert!(r.sys(r.seen().len() - 1).contains("Approach for the new version: much shorter."), "{}", r.sys(r.seen().len() - 1));
+    // without hints nothing is added to the first take
+    r.push(V1);
+    r.push(V2);
+    let (_, v) = r.ask(json!({"variants": 2, "client_key": "kh2"})).await;
+    r.finished(v["turn_id"].as_i64().unwrap()).await;
+    let n = r.seen().len();
+    assert!(!r.sys(n - 2).contains("variant 1 of 2:"), "{}", r.sys(n - 2));
+}

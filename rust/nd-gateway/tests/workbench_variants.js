@@ -88,3 +88,46 @@ test('splitInline fills the tabs as sections close while the answer streams', ()
   assert.equal(V.generic('Вариант 2'), true);
   assert.equal(V.generic('Harbor feud'), false);
 });
+
+// ── WB-25: compare, diff and hint presets ──
+test('diffWords marks only the words that differ, in Cyrillic too', () => {
+  const d = V.diffWords('Мара держит гавань и не доверяет гильдии.', 'Мара держит порт и не доверяет страже гильдии.');
+  const words = (l, t) => l.filter((p) => p.t === t).map((p) => p.text.trim()).filter(Boolean);
+  assert.deepEqual(words(d.a, 'del'), ['гавань']);
+  assert.deepEqual(words(d.b, 'add'), ['порт', 'страже']);
+  assert.equal(d.cut, false);
+});
+
+test('diffWords ignores case and spacing, and equal texts have no marks', () => {
+  const d = V.diffWords('The Gate  holds', 'the gate holds');
+  assert.ok(d.a.every((p) => p.t === 'same') && d.b.every((p) => p.t === 'same'));
+  assert.equal(V.compareHtml('same text', 'same   text').same, true);
+  assert.equal(V.compareHtml('one', 'two').same, false);
+});
+
+test('compareHtml escapes the text, keeps line breaks and joins runs', () => {
+  const h = V.compareHtml('One two <b>three</b> four\nfive', 'One two six seven four\nfive');
+  assert.equal(h.a, 'One two <del>&lt;b&gt;three&lt;/b&gt;</del> four<br>five');
+  assert.equal(h.b, 'One two <ins>six seven</ins> four<br>five');
+  assert.ok(!/<b>/.test(h.a), 'no markup from the take survives');
+});
+
+test('diffWords stays bounded on a very long take', () => {
+  const long = Array.from({ length: 4000 }, (_, i) => 'слово' + i).join(' ');
+  const t0 = Date.now();
+  const d = V.diffWords(long, long + ' extra');
+  assert.equal(d.cut, true);
+  assert.ok(Date.now() - t0 < 5000);
+});
+
+test('hint presets: the default sends nothing, the others send up to four short hints', () => {
+  assert.deepEqual(V.hintsFor('', 3), []);
+  assert.deepEqual(V.hintsFor('nope', 3), []);
+  for (const id of ['sbs', 'sml', 'sf']) {
+    const h = V.hintsFor(id, 4);
+    assert.equal(h.length, 4, id);
+    assert.ok(h.every((x) => x.length > 0 && x.length <= 60), id + ' hints fit the server limit of 60 characters');
+  }
+  assert.equal(V.hintsFor('sbs', 2).length, 2);
+  assert.equal(V.HINT_PRESETS[''].label, 'Different approaches');
+});

@@ -361,3 +361,23 @@ div.wb-dr-warn{font-size:.76rem;color:var(--text-dim);border:0;margin:.15rem 0}
 .wb-batch-status{min-height:1.2rem;font-size:.85rem;overflow-wrap:anywhere}
 .wb-dr-h .wb-dr-batch{font-weight:400;opacity:.75}
 @media (max-width:480px){.wb-batch-actions button{flex:1 1 0}}
+/* (WB-25) compare two takes, edit a take */
+.wb-vcmp-pick{display:flex;flex-wrap:wrap;gap:.5rem;margin:.3rem 0}
+.wb-vcmp-pick label{display:inline-flex;align-items:center;gap:.3rem;font-size:.8rem}
+.wb-vcmp-pick select{min-height:2.75rem;max-width:100%}
+.wb-vcmp-note{font-size:.8rem;opacity:.85;margin:.2rem 0}
+.wb-vcmp-swipe{display:none;font-size:.75rem;opacity:.7;margin:.1rem 0}
+.wb-vcmp{display:grid;grid-template-columns:1fr 1fr;gap:.6rem;max-width:100%}
+.wb-vcmp-col{min-width:0;border:1px solid var(--border,#8884);border-radius:8px;padding:.4rem .6rem;overflow-wrap:anywhere}
+.wb-vcmp-head{font-weight:600;font-size:.85rem;margin-bottom:.3rem}
+.wb-vcmp-body del{background:rgba(220,60,60,.22);color:inherit;text-decoration:line-through}
+.wb-vcmp-body ins{background:rgba(40,170,90,.25);color:inherit;text-decoration:underline}
+@media (max-width:899px){
+  .wb-vcmp{display:flex;overflow-x:auto;scroll-snap-type:x mandatory;-webkit-overflow-scrolling:touch}
+  .wb-vcmp-col{flex:0 0 88%;scroll-snap-align:start}
+  .wb-vcmp-swipe{display:block}
+}
+.wb-vedit-text{width:100%;box-sizing:border-box;min-height:10rem;resize:vertical}
+.wb-vedit-count{font-size:.75rem;opacity:.7;margin:.15rem 0}
+.wb-vedit-actions{display:flex;gap:.5rem;flex-wrap:wrap}
+.wb-vedit-actions button{min-height:2.75rem;cursor:pointer}

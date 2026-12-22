@@ -630,6 +630,14 @@ async fn turn_body(cfg: &Config, db: &Db, wid: i64, pid: i64, req: &Req, p: &mut
     // (WB-18) what the GM decided once for this project: followed, and never asked again
     let prefs = super::settings::project_prefs(&db.c(), wid, pid);
     system.push_str(&super::settings::prefs_text(&prefs));
+    // (WB-25) a hint preset ("a safe choice", "short") is sent for every take; take 1 is an ordinary answer, so its hint goes into its own prompt, and so does a rewrite's
+    if let Some(h) = req.variant_hints.first().filter(|h| !h.is_empty()) {
+        if req.regen_slot > 0 {
+            system.push_str(&format!(" Approach for the new version: {h}."));
+        } else if requested {
+            system.push_str(&format!("\n\nThis is variant 1 of {}: {h}.", req.variants));
+        }
+    }
     // (WB-33) after the first round: a second one only about what the answers opened up
     if asks_ok && req.ask_mode != "assume" && req.asks_left > 0 && asks_used(&req.messages) >= 1 { system.push_str(super::ask::ROUND_TWO_TEXT); }
     // (WB-28) entity text to paste: the format, the voice and what must never be in it
@@ -1908,7 +1916,27 @@ pub(super) fn choose(cfg: &Config, db: &Connection, wid: i64, pid: i64, tid: i64
     if v.get("state").and_then(Value::as_str) != Some("done") {
         return detail(StatusCode::BAD_REQUEST, "That answer failed — rewrite it or choose another");
     }
-    let raw = v.get("content").and_then(Value::as_str).unwrap_or("").to_string();
+    // (WB-25) the GM may polish the take before using it: the edit becomes the take's text, and its blocks run as written
+    let edited = match input.get("content") {
+        None | Some(Value::Null) => None,
+        Some(Value::String(t)) => {
+            if v.get("draft").is_some() {
+                return detail(StatusCode::BAD_REQUEST, "This take is an entity: change it with Edit then stage, not with its text");
+            }
+            if t.trim().is_empty() {
+                return detail(StatusCode::BAD_REQUEST, "The edited text is empty");
+            }
+            if t.chars().count() > MAX_EDITED_CHARS {
+                return detail(StatusCode::BAD_REQUEST, &format!("The edited text is too long (at most {MAX_EDITED_CHARS} characters)"));
+            }
+            Some(t.trim().to_string())
+        }
+        Some(_) => return detail(StatusCode::BAD_REQUEST, "content must be text"),
+    };
+    let raw = edited.clone().unwrap_or_else(|| v.get("content").and_then(Value::as_str).unwrap_or("").to_string());
+    if let Some(text) = &edited {
+        keep_edit(db, wid, pid, row.chat_id, tid, n, text, &mut row.variants);
+    }
     let mut applied = super::tools::apply_directives(cfg, db, wid, pid, &raw, "chat", tid, false);
     // (WB-20) the chosen entity take becomes its draft now (the same one "Stage this" makes, so choosing after staging adds nothing)
     if let Some(d) = v.get("draft").and_then(Value::as_object) {
@@ -1919,6 +1947,30 @@ pub(super) fn choose(cfg: &Config, db: &Connection, wid: i64, pid: i64, tid: i64
     row.text = applied.text.clone();
     mark_chosen(db, wid, pid, row.chat_id, tid, n, &row.text);
     reply(StatusCode::OK, &json!({"ok": true, "chosen": n, "message": {"role": "assistant", "content": row.text, "citations": row.cites, "think": row.think, "ms": row.ms, "turn": tid, "state": row.status, "variants": row.variants, "chosen": n}}))
+}
+
+/// The longest text a take may be edited to (characters), as an answer may be long
+pub(crate) const MAX_EDITED_CHARS: usize = 60_000;
+
+/// (WB-25) An edited take: its text replaces the take's in the turn row and in the saved message, marked `edited`.
+fn keep_edit(db: &Connection, wid: i64, pid: i64, cid: i64, tid: i64, n: i64, text: &str, variants: &mut [Value]) {
+    for s in variants.iter_mut() {
+        if s.get("n").and_then(Value::as_i64) == Some(n) {
+            s["content"] = json!(text);
+            s["edited"] = json!(true);
+        }
+    }
+    let _ = db.execute("UPDATE ai_chat_turns SET variants_json=?1, updated_at=?2 WHERE id=?3", params![nd_render::py_dumps_compact(&Value::Array(variants.to_vec())), now_secs(), tid]);
+    if cid > 0 {
+        if let Some(mut msgs) = chat_messages(db, wid, pid, cid) {
+            for m in msgs.iter_mut() {
+                if m.get("turn").and_then(Value::as_i64) == Some(tid) {
+                    m["variants"] = json!(variants.to_vec());
+                }
+            }
+            let _ = store_chat(db, cid, &msgs);
+        }
+    }
 }
 
 /// The saved chat's message says which take was chosen and carries its text.

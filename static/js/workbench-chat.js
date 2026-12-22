@@ -463,7 +463,11 @@
     panel.setAttribute("role", "tabpanel");
     panel.setAttribute("aria-labelledby", "wb-vtab-" + i + "-" + (writing ? "w" : active));
     panel.innerHTML = v.content ? md(v.content, m.citations) : (v.error ? "⚠ " + wbAsk.esc(v.error) : '<span class="wb-dots"><span></span><span></span><span></span></span>');
-    el.appendChild(panel);
+    // (WB-25) two takes side by side with what differs marked, or this take as editable text
+    const readable = vs.filter((x) => x.state !== "error" && x.content);
+    if (!writing && m.cmp && readable.length > 1) el.appendChild(compareView(m, vs, active));
+    else if (!writing && m.editing === v.n && !v.draft && m.chosen !== v.n) el.appendChild(editView(m, v));
+    else el.appendChild(panel);
     const meta = wbVariants.metaText(v);
     if (meta) {
       const line = document.createElement("div");
@@ -497,6 +501,8 @@
     } else mk(v.draft ? "Use this (and stage it)" : "Use this", "Make this take the answer: the chat continues from it, and its scripts run", () => useVariant(m, v.n));
     // (WB-20) takes that are entities: stage one, the ticked ones, a mix, or an edited one — always as GM-only drafts you review
     const extra = v.draft ? takeButtons(m, vs, v, picks, bar, mk, el) : [];
+    if (readable.length > 1) mk(m.cmp ? "Close compare" : "Compare", "Put two takes side by side and mark the words that differ", () => { if (m.cmp) m.cmp = null; else { const ok = vs.map((x, k) => k).filter((k) => vs[k].state !== "error" && vs[k].content); const two = picks.filter((k) => ok.indexOf(k) >= 0); const a = two.length >= 2 ? two[0] : (ok.indexOf(active) >= 0 ? active : ok[0]); const b = two.length >= 2 ? two[1] : ok.find((k) => k !== a); m.cmp = { a, b }; } m.editing = 0; render(); }, "wb-vcompare");
+    if (!v.draft && v.state !== "error" && v.content && m.chosen !== v.n && !m.cmp) mk(m.editing === v.n ? "Cancel edit" : "Edit…", "Change the wording of this take before you use it", () => { m.editing = m.editing === v.n ? 0 : v.n; m.editText = null; render(); }, "wb-vedit");
     mk("Regenerate this one", "Write this tab again with a different take (the others stay)", () => regenVariant(m, v.n, v.label));
     const combine = mk("Combine…", "Send the ticked takes back as one new question: keep the best of each", () => { if (!busy) ask(wbVariants.combineText(vs, picks), { variants: 1 }); }, "wb-vcombine");
     combine.style.display = picks.length > 1 ? "" : "none";
@@ -571,9 +577,86 @@
     }, "wb-vedit");
     return [panel, holder];
   }
-  async function useVariant(m, n) {
-    const r = await json("POST", API(pid, "/turns/" + m.turn + "/choose"), { n });
-    if (!r.ok) { say(r.status === 409 ? "The answers are still being written." : ((r.data && r.data.detail) || "The server refused.")); return; }
+  // (WB-25) the compare view: two takes, the words only one has marked, columns on a desktop and swipeable panels on a phone
+  function compareView(m, vs, active) {
+    const c = m.cmp;
+    const readable = vs.map((x, k) => k).filter((k) => vs[k].state !== "error" && vs[k].content);
+    if (readable.indexOf(c.a) < 0) c.a = readable[0];
+    if (readable.indexOf(c.b) < 0 || c.b === c.a) c.b = readable.find((k) => k !== c.a);
+    const wrapEl = document.createElement("div");
+    wrapEl.className = "wb-vcmp-wrap";
+    const pick = document.createElement("div");
+    pick.className = "wb-vcmp-pick";
+    [["a", "Left"], ["b", "Right"]].forEach(([key, label]) => {
+      const l = document.createElement("label");
+      l.append(document.createTextNode(label + " "));
+      const sel = document.createElement("select");
+      sel.setAttribute("aria-label", label + " take");
+      readable.forEach((k) => { const o = document.createElement("option"); o.value = String(k); o.textContent = wbVariants.tabLabel(vs[k], k, m.chosen); if (k === c[key]) o.selected = true; sel.appendChild(o); });
+      sel.onchange = () => { c[key] = Number(sel.value); if (c.a === c.b) c[key === "a" ? "b" : "a"] = readable.find((k) => k !== c[key]); render(); };
+      l.appendChild(sel);
+      pick.appendChild(l);
+    });
+    wrapEl.appendChild(pick);
+    const d = wbVariants.compareHtml(vs[c.a].content, vs[c.b].content);
+    const note = document.createElement("div");
+    note.className = "wb-vcmp-note";
+    note.setAttribute("role", "status");
+    note.textContent = d.same ? "These two read the same." : "Struck-through words are only in the left take, underlined words only in the right." + (d.cut ? " Only the first part of each take is compared." : "");
+    wrapEl.appendChild(note);
+    const sw = document.createElement("div");
+    sw.className = "wb-vcmp-swipe";
+    sw.textContent = "Swipe sideways to see the other take →";
+    wrapEl.appendChild(sw);
+    const cols = document.createElement("div");
+    cols.className = "wb-vcmp";
+    cols.setAttribute("role", "group");
+    cols.setAttribute("aria-label", "Two takes side by side");
+    cols.tabIndex = 0;
+    [["a", d.a], ["b", d.b]].forEach(([key, html]) => {
+      const col = document.createElement("div");
+      col.className = "wb-vcmp-col";
+      const h = document.createElement("div");
+      h.className = "wb-vcmp-head";
+      h.textContent = wbVariants.tabLabel(vs[c[key]], c[key], m.chosen);
+      const body = document.createElement("div");
+      body.className = "wb-vcmp-body";
+      body.innerHTML = html;
+      col.append(h, body);
+      cols.appendChild(col);
+    });
+    wrapEl.appendChild(cols);
+    return wrapEl;
+  }
+  // (WB-25) edit the wording of a take, then use it: the server keeps the edit as the take's text
+  function editView(m, v) {
+    const wrapEl = document.createElement("div");
+    wrapEl.className = "wb-vedit-wrap";
+    const ta = document.createElement("textarea");
+    ta.className = "wb-input wb-vedit-text";
+    ta.rows = 10;
+    ta.value = m.editText != null ? m.editText : (v.content || "");
+    ta.setAttribute("aria-label", "Edit this take");
+    ta.oninput = () => { m.editText = ta.value; count.textContent = ta.value.length + " characters"; };
+    const count = document.createElement("div");
+    count.className = "wb-vedit-count";
+    count.textContent = ta.value.length + " characters";
+    const bar = document.createElement("div");
+    bar.className = "wb-vedit-actions";
+    const use = document.createElement("button");
+    use.type = "button"; use.textContent = "Use edited"; use.className = "wb-vedit-use";
+    use.title = "Make this edited text the answer: the chat continues from it, and its blocks run";
+    use.onclick = () => { m.editText = ta.value; useVariant(m, v.n, ta.value); };
+    const cancel = document.createElement("button");
+    cancel.type = "button"; cancel.textContent = "Cancel";
+    cancel.onclick = () => { m.editing = 0; m.editText = null; render(); };
+    bar.append(use, cancel);
+    wrapEl.append(ta, count, bar);
+    return wrapEl;
+  }
+  async function useVariant(m, n, edited) {
+    const r = await json("POST", API(pid, "/turns/" + m.turn + "/choose"), edited == null ? { n } : { n, content: edited });
+    if (!r.ok) { say(r.status === 409 ? "The answers are still being written." : ((r.data && r.data.detail) || "The server refused.")); return false; }
     const at = messages.indexOf(m);
     if (at >= 0) {
       // stay on the take that was just used (the saved message does not know which tab was open)
@@ -581,9 +664,12 @@
       messages[at] = Object.assign({ citations: [] }, r.data.message, { role: "assistant", tab: tab >= 0 ? tab : 0 });
     }
     render();
+    return true;
   }
   async function regenVariant(m, n, label) {
-    const r = await json("POST", API(pid, "/turns/" + m.turn + "/variants/" + n + "/regenerate"), {});
+    // (WB-25) with a hint preset chosen, the rewritten take is told its own hint (take 2 = the second hint)
+    const hs = root.wbVariants && $("wb-hints-pick") ? root.wbVariants.hintsFor($("wb-hints-pick").value, 4) : [];
+    const r = await json("POST", API(pid, "/turns/" + m.turn + "/variants/" + n + "/regenerate"), hs[n - 1] ? { hint: hs[n - 1] } : {});
     if (!r.ok) { say((r.data && r.data.detail) || "The server refused the rewrite."); return; }
     m.regen = n;
     render();
@@ -817,6 +903,12 @@
     const n = opts.variants || (createOn && $("wb-create-takes") && Number($("wb-create-takes").value)) || Number(($("wb-variants-pick") || {}).value) || 1;
     return n > 1 ? Math.min(4, n) : undefined;
   }
+  // (WB-25) the "Differ by" preset as one hint per take (nothing for the default, or for a single answer)
+  function presetHints(n) {
+    if (!n || n < 2 || !root.wbVariants || !$("wb-hints-pick")) return undefined;
+    const h = root.wbVariants.hintsFor($("wb-hints-pick").value, n);
+    return h.length ? h : undefined;
+  }
   async function ask(text, opts) {
     opts = opts || {};
     const regen = !!opts.regenerate;
@@ -844,7 +936,7 @@
       create: createOn || undefined,
       create_kind: (createOn && $("wb-create-kind") && $("wb-create-kind").value) || undefined,
       variants: takeVariants(opts),
-      variant_hints: opts.variant_hints || undefined,
+      variant_hints: opts.variant_hints || presetHints(takeVariants(opts)),
     };
     if (createOn) { createOn = false; const cb = $("wb-create"); if (cb) cb.setAttribute("aria-pressed", "false"); const cw = $("wb-create-kind-wrap"); if (cw) cw.hidden = true; const tw = $("wb-create-takes-wrap"); if (tw) tw.hidden = true; const bo = $("wb-batch-open"); if (bo) bo.hidden = true; }
     if (pasteReady) { pasteReady = false; const pb = $("wb-paste-ready"); if (pb) pb.setAttribute("aria-pressed", "false"); }
@@ -905,8 +997,12 @@
     }
     if (root.ndDictation && $("wb-chat-mic")) root.ndDictation.attach(input, $("wb-chat-mic"), { onError: (m) => { const n = $("wb-chat-note"); if (n) n.textContent = m; } });
     $("wb-chat-send").onclick = send;
+    // (WB-25) what the takes should differ by: shown when more than one take is asked for
+    const syncHints = () => { const w = $("wb-hints-wrap"); if (!w) return; const n = (createOn && $("wb-create-takes") && Number($("wb-create-takes").value)) || Number(($("wb-variants-pick") || {}).value) || 1; w.hidden = n < 2; };
+    ["wb-variants-pick", "wb-create-takes"].forEach((id) => { const e = $(id); if (e) e.addEventListener("change", syncHints); });
+    syncHints();
     const createBtn = $("wb-create");
-    if (createBtn) createBtn.onclick = () => { createOn = !createOn; createBtn.setAttribute("aria-pressed", createOn ? "true" : "false"); const cw = $("wb-create-kind-wrap"); if (cw) cw.hidden = !createOn; const tw = $("wb-create-takes-wrap"); if (tw) tw.hidden = !createOn; const bo = $("wb-batch-open"); if (bo) { bo.hidden = !createOn; if (!createOn) { bo.setAttribute("aria-expanded", "false"); const bm = $("wb-batch-mount"); if (bm) { bm.replaceChildren(); bm.hidden = true; } } } };
+    if (createBtn) createBtn.onclick = () => { createOn = !createOn; createBtn.setAttribute("aria-pressed", createOn ? "true" : "false"); const cw = $("wb-create-kind-wrap"); if (cw) cw.hidden = !createOn; const tw = $("wb-create-takes-wrap"); if (tw) tw.hidden = !createOn; syncHints(); const bo = $("wb-batch-open"); if (bo) { bo.hidden = !createOn; if (!createOn) { bo.setAttribute("aria-expanded", "false"); const bm = $("wb-batch-mount"); if (bm) { bm.replaceChildren(); bm.hidden = true; } } } };
     // (WB-24) "Make several…": a batch job from one brief
     const batchBtn = $("wb-batch-open");
     if (batchBtn && root.wbBatch) batchBtn.onclick = () => {
