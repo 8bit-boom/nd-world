@@ -598,6 +598,24 @@ the `nd-ask` block after the takes, write valid `nd-draft`, honour `recommended`
 **Files:** `static/css/workbench.css`, `T/workbench_layout.js`, `B/wb_*.test.js`, the i18n table, docs.
 **Depends on:** WB-01, WB-09, WB-16, WB-20, WB-22, WB-25. `Status: TODO`
 
+### WB-41 Arena-style structured entity text (M)
+**Change:** paste-ready text (`nd-text`, WB-28) is written as structured markdown made for the entity page renderer: per-kind skeletons (character, location, faction,
+item, creature, quest, event, rule/lore) as named constants in `paste.rs`, injected only on paste-ready turns; name plain, summary 1-2 plain sentences, description
+markdown. A Format choice (Structured / Plain prose / Short). The cleaner keeps headings, lists, tables, links and strips `[Proposed]`, `[S1]`, `[Open]` and unpaired `**`.
+The block shows the text rendered by `POST …/render-md` (the same `render_md` + name auto-linking as the entity page); "Show markdown" shows the raw text; Copy copies
+the raw markdown; "Put into…" stages it unchanged.
+**Files:** `world_workbench/paste.rs`, `world_workbench.rs` (`render-md`), `static/js/workbench-{paste,markdown,chat}.js`, `workbench.css`, tests `workbench_variants.rs`,
+`workbench_entity_text.rs`, `workbench_paste.js`, `B/wb_entity_text.test.js`. `Status: TODO`
+
+### WB-42 Creativity, length (to 10,000 words), persistent composer options, long text job (L)
+**Change:** (1) creativity levels (Stick to the lore / Fill small gaps (default) / Be inventive / Wild) as prompt blocks plus a temperature nudge that never overrides explicit
+sampling; (2) length target 10..10,000 words, estimate in words, tokens and share of the window (tokens-per-word are named ASSUMPTIONS in `tune.rs`), `max_tokens`
+from the estimate, Shorter / Longer / Continue writing on the answer, and for long targets a choice of *in one go* or *section by section* (`longtext.rs`: outline,
+then one request per section told the outline and a running summary, one growing GM-only draft, cancel, continue after a restart); (3) all controls next to
+✍ / ❓; (4) BUG: the toolbar options no longer reset after each message: they are state per project (`wb_settings_json.composer`) with a browser copy, and "Reset options".
+**Files:** `world_workbench/{tune,longtext,settings,turn}.rs`, `static/js/workbench-{options,long,chat,batch,panels}.js`, template, tests `workbench_longtext.rs`,
+`workbench_entity_text.rs`, `workbench_options.js`, `B/wb_options.test.js`. `Status: TODO`
+
 ---
 
 ## 4. Passes for Sonnet executors (in this order)
