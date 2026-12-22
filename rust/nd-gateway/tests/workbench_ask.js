@@ -126,7 +126,7 @@ test('a recommended option is preselected, marked, and the card offers Accept re
   assert.ok(!html.includes('name="d-name"'), 'a free-text question has no You decide');
   // no recommendation anywhere: no Accept button, nothing preselected
   const plain = A.cardHtml(ASK, {});
-  assert.ok(!plain.includes('wb-ask-accept') && !/ checked>/.test(plain));
+  assert.ok(!plain.includes('wb-ask-accept') && !/name="q-[^"]*"[^>]* checked>/.test(plain));
   // what the GM already answered wins over the recommendation; an untouched draft entry does not hide it
   assert.ok(/value="Light"[^>]*checked/.test(A.cardHtml(REC, { answers: { items: [{ id: 'tone', choices: ['Light'], other: '' }] } })));
   assert.ok(/value="Grim"[^>]*checked/.test(A.cardHtml(REC, { answers: { items: [{ id: 'tone', choices: [], other: '' }] } })));
@@ -273,4 +273,27 @@ test('QC-1: stripMeta removes the "I asked the GM:" header and looksLikeQuestion
   const loose = A.fromProse('Questions in the middle?\n\n1. Which tone? Options: Grim; Warm\n\nAnd some closing words.', true);
   assert.equal(loose.ask.questions.length, 2);
   assert.match(loose.rest, /closing words/);
+});
+
+// ── WB-44: several answers on any question ──
+test('WB-44: every question with options has an Allow several toggle and a count; multi questions start with it on', () => {
+  const html = A.cardHtml({ id: 1, questions: [
+    { id: 'a', header: 'Tone', question: 'Which tone?', options: [{ label: 'Grim' }, { label: 'Warm' }] },
+    { id: 'b', header: 'Factions', question: 'Which factions?', multi: true, min: 1, max: 3, options: [{ label: 'Guild' }, { label: 'Church' }] },
+    { id: 'c', header: 'Name', question: 'Name?', options: [] }] }, {});
+  assert.equal((html.match(/class="wb-ask-several"/g) || []).length, 2, 'none for a question without options');
+  assert.match(html, /name="m-a"><span>Allow several/);
+  assert.match(html, /name="m-b" checked>/);
+  assert.match(html, /data-min="1" data-max="3"/);
+  assert.match(html, /<input type="radio" name="q-a"/);
+  assert.match(html, /<input type="checkbox" name="q-b"/);
+});
+
+test('WB-44: the count text names the limits', () => {
+  assert.equal(A.countText(2, 5, 0, 0), 'Selected 2 of 5');
+  assert.equal(A.countText(1, 4, 1, 3), 'Selected 1 of 4 · pick 1–3');
+  assert.equal(A.countText(0, 4, 0, 2), 'Selected 0 of 4 · at most 2');
+  assert.equal(A.countText(0, 4, 2, 2), 'Selected 0 of 4 · pick 2');
+  assert.equal(A.fromProse('1. Which factions (pick all that apply)? Options: Guild; Church; Crown').ask.questions[0].multi, true);
+  assert.equal(A.fromProse('1. Кто участвует (можно несколько)? Варианты: Гильдия; Церковь').ask.questions[0].multi, true);
 });

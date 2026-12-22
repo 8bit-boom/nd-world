@@ -433,3 +433,8 @@ div.wb-dr-warn{font-size:.76rem;color:var(--text-dim);border:0;margin:.15rem 0}
 .wb-banner p { margin: 0 0 .4rem; }
 .wb-banner-actions { display: flex; flex-wrap: wrap; gap: .4rem; }
 .wb-banner-actions button { min-height: 44px; }
+
+/* (WB-44) several answers on any question */
+.wb-ask-several-row { display: flex; align-items: center; gap: .8rem; flex-wrap: wrap; margin: .2rem 0; font-size: .85rem; }
+.wb-ask-several { display: inline-flex; align-items: center; gap: .4rem; min-height: 44px; }
+.wb-ask-count { color: var(--text-dim); }

@@ -144,4 +144,29 @@ for (const look of W.LOOKS.filter((l) => l.name === 'desktop-dark' || l.name ===
     assert.equal(await page.locator('#wb-chat-banner').count(), 0);
     await W.shot(page, 'wb46-continued-' + look.name);
   });
+
+  test('WB-44 the GM can tick several options on a single-choice question, ' + look.name, { skip: pre.skip }, async () => {
+    studio.reset();
+    studio.push({ match: 'My answers', reply: 'Grim and warm, then.' });
+    studio.push({ match: 'Plan the inn', reply: 'One choice.\n```nd-ask\n{"questions": [{"id": "tone", "header": "Tone", "question": "What tone should the inn have?", "options": [{"label": "Grim"}, {"label": "Warm"}, {"label": "Odd"}]}]}\n```' });
+    const page = await W.openLook(browser, gw, look);
+    const pid = await W.makeProject(page, gw.base, 'Several ' + look.name);
+    await W.openWorkbench(page, pid);
+    await page.fill('#wb-chat-input', 'Plan the inn');
+    await page.click('#wb-chat-send');
+    const card = page.locator('.wb-ask-wrap form.wb-ask');
+    await card.waitFor({ timeout: 30000 });
+    assert.equal(await card.locator('input[name="q-tone"]').first().getAttribute('type'), 'radio');
+    await card.locator('.wb-ask-several input').check();
+    assert.equal(await card.locator('input[name="q-tone"]').first().getAttribute('type'), 'checkbox');
+    await card.locator('input[value="Grim"]').check();
+    await card.locator('input[value="Warm"]').check();
+    assert.match(await card.locator('.wb-ask-count').innerText(), /Selected 2 of 3/);
+    await W.shot(page, 'wb44-several-' + look.name);
+    const o = await W.overflow(page);
+    assert.ok(o.scrollWidth <= o.clientWidth + 1, 'sideways scroll ' + JSON.stringify(o));
+    await card.locator('button.wb-ask-send').click();
+    await page.locator('.wb-msg', { hasText: 'Grim and warm, then.' }).last().waitFor({ timeout: 30000 });
+    assert.ok(studio.requests.some((r) => JSON.stringify(r).includes('Selected: Grim, Warm')), 'the model saw the list');
+  });
 }

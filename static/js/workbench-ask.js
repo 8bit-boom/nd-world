@@ -78,7 +78,7 @@
       const qid = esc(q.id);
       const given = answerOf(opts.answers, q.id);
       const type = q.multi ? "checkbox" : "radio";
-      out.push('<fieldset class="wb-ask-q" data-q="' + qid + '"' + (disabled ? " disabled" : "") + '><legend><span class="wb-ask-head">' + esc(q.header || q.id) + '</span> ' + esc(q.question) + "</legend>" + (q.why ? '<p class="wb-ask-why">' + esc(q.why) + "</p>" : ""));
+      out.push('<fieldset class="wb-ask-q" data-q="' + qid + '"' + (q.min ? ' data-min="' + (q.min | 0) + '"' : "") + (q.max ? ' data-max="' + (q.max | 0) + '"' : "") + (disabled ? " disabled" : "") + '><legend><span class="wb-ask-head">' + esc(q.header || q.id) + '</span> ' + esc(q.question) + "</legend>" + (q.why ? '<p class="wb-ask-why">' + esc(q.why) + "</p>" : ""));
       if (q.optional && (disabled || (given && ((given.choices && given.choices.length) || given.other || given.decide)))) optOpen = true;
       (q.options || []).forEach((o, i) => {
         // a recommended option is preselected until the GM answers this question (an answered card shows only what was chosen)
@@ -87,6 +87,8 @@
         out.push('<label class="wb-ask-opt"><input type="' + type + '" name="q-' + qid + '" value="' + esc(o.label) + '" data-n="' + (i + 1) + '"' + (on ? " checked" : "") + '>'
           + '<span class="wb-ask-label">' + esc(o.label) + "</span>" + (o.recommended && !disabled ? '<span class="wb-ask-rec" title="The AI would pick this">★ recommended</span>' : "") + (o.entity_id ? '<span class="wb-ask-kind" title="An entity of this world">' + esc(o.kind || "entity") + "</span>" : "") + (o.description ? '<span class="wb-ask-desc">' + esc(o.description) + "</span>" : "") + "</label>" + (o.entity_id ? '<a class="wb-ask-open" href="/entity/' + (o.entity_id | 0) + '" target="_blank" rel="noopener" title="Open this entity in a new tab" aria-label="Open ' + esc(o.label) + '">↗</a>' : ""));
       });
+      // (WB-44) the GM can always tick several: a toggle on every question with options (on already for a multi question), and a count
+      if (!disabled && !confirm && q.id !== "take" && (q.options || []).length >= 2) out.push('<div class="wb-ask-several-row"><label class="wb-ask-several"><input type="checkbox" name="m-' + qid + '"' + (q.multi ? " checked" : "") + '><span>Allow several</span></label><span class="wb-ask-count" aria-live="polite"></span></div>');
       // "You decide": the AI picks and says what it picked
       if (!disabled && !confirm && (q.options || []).length) out.push('<label class="wb-ask-decide"><input type="checkbox" name="d-' + qid + '"' + (given && given.decide ? " checked" : "") + '><span>You decide</span></label>');
       // (WB-18) "Remember": this answer is kept for the project and the AI stops asking it (the Take question is never remembered)
@@ -273,7 +275,7 @@
     const questions = qs.filter((x) => x.q.trim()).slice(0, 5).map((x, n) => {
       const q = /[?？]$/.test(x.q.trim()) ? x.q.trim() : x.q.trim().replace(/[:.\s]+$/, "") + "?";
       return {
-        id: "q" + (n + 1), header: q.replace(/[?:.,\s]+$/, "").slice(0, 16), question: q.slice(0, 300), multi: x.multi, optional: n >= 4,
+        id: "q" + (n + 1), header: q.replace(/[?:.,\s]+$/, "").slice(0, 16), question: q.slice(0, 300), multi: x.multi || /all that apply|pick several|choose several|select several|one or more|можно несколько|выберите все подходящие|все подходящие|несколько вариантов/i.test(q), optional: n >= 4,
         options: x.opts.length >= 2 ? x.opts.slice(0, 4) : [],
       };
     });
@@ -301,6 +303,32 @@
     const i = Math.min(Math.max(0, at | 0), Math.max(0, n - 1));
     return { count: n, at: i, label: n ? (i + 1) + " of " + n : "", hasBack: i > 0, hasNext: i < n - 1, last: i >= n - 1, back: Math.max(0, i - 1), next: Math.min(Math.max(0, n - 1), i + 1) };
   }
+  // (WB-44) "Allow several" switches a question between radio buttons and checkboxes; the count says how many are ticked (and the limits, when the AI set them)
+  function countText(n, total, min, max) {
+    let t = "Selected " + n + " of " + total;
+    if (min && max) t += " · pick " + (min === max ? min : min + "–" + max); else if (max) t += " · at most " + max; else if (min) t += " · at least " + min;
+    return t;
+  }
+  function wireSeveral(form) {
+    form.querySelectorAll("fieldset.wb-ask-q").forEach((fs) => {
+      const tog = fs.querySelector('.wb-ask-several input');
+      const count = fs.querySelector(".wb-ask-count");
+      const opts = () => Array.prototype.slice.call(fs.querySelectorAll('input[name^="q-"]'));
+      const refresh = () => {
+        if (!count) return;
+        const all = opts(), on = all.filter((i) => i.checked).length;
+        const several = tog && tog.checked;
+        count.textContent = several || fs.dataset.max ? countText(on, all.length, +fs.dataset.min || 0, +fs.dataset.max || 0) : "";
+      };
+      if (tog) tog.addEventListener("change", () => {
+        const several = tog.checked;
+        opts().forEach((i) => { if (!several && i.checked) { /* back to one: keep the first tick */ } i.type = several ? "checkbox" : "radio"; });
+        refresh();
+      });
+      fs.addEventListener("change", refresh);
+      refresh();
+    });
+  }
   // Make a rendered card friendly to a thumb: on a phone (or when forced) show one question at a time with Back / Next and a row of dots; the Send bar stays
   // at the bottom. Every question is still answerable: leaving one empty is allowed, so Next never blocks. Dictation buttons go next to the text fields.
   function enhance(form, opts) {
@@ -316,6 +344,7 @@
         window.ndDictation.attach(inp, b, { onError: () => {} });
       });
     }
+    wireSeveral(form);
     const sets = Array.prototype.slice.call(form.querySelectorAll("fieldset.wb-ask-q"));
     const phone = opts.force || (typeof window !== "undefined" && window.matchMedia && window.matchMedia(PHONE_QUERY).matches);
     if (!phone || sets.length < 2) return;
@@ -346,7 +375,7 @@
     show(0);
   }
 
-  const api = { stepModel, enhance, fromProse, stripMeta, looksLikeQuestions, proseAnswerText, esc, streamState, cardHtml, collect, validate, summary, keyAction, NOTHING };
+  const api = { countText, stepModel, enhance, fromProse, stripMeta, looksLikeQuestions, proseAnswerText, esc, streamState, cardHtml, collect, validate, summary, keyAction, NOTHING };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   root.wbAsk = api;
 })(typeof window !== "undefined" ? window : globalThis);

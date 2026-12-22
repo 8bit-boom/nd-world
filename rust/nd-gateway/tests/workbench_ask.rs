@@ -375,7 +375,6 @@ async fn a_bad_answer_is_refused() {
     let (tid, cid, _) = r.asked(json!({})).await;
     for bad in [
         json!({"answers": [{"id": "tier", "choices": ["Tier 9"]}, {"id": "role", "choices": ["Sniper"]}]}),
-        json!({"answers": [{"id": "tier", "choices": ["Tier 1", "Tier 2"]}, {"id": "role", "choices": ["Sniper"]}]}),
         json!({"answers": [{"id": "tier", "choices": []}, {"id": "role", "choices": []}]}),
         json!({"answers": "no"}),
     ] {

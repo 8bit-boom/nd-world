@@ -87,6 +87,11 @@ pub(crate) struct Question {
     /// (WB-31) a minor question: folded under "Optional" on the card, and fine to leave empty
     #[serde(default, skip_serializing_if = "is_false")]
     pub optional: bool,
+    /// (WB-44) how many options may / must be ticked (0 = no limit); the GM may always tick several, these only bound the count
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub min: i64,
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub max: i64,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -136,14 +141,14 @@ impl Ask {
 }
 
 /// The JSON schema of the ask object (for `response_format` of agent and stats calls).
-pub(crate) const ASK_SCHEMA: &str = r#"{"type":"object","properties":{"questions":{"type":"array","minItems":1,"maxItems":5,"items":{"type":"object","properties":{"id":{"type":"string"},"why":{"type":"string","maxLength":120},"optional":{"type":"boolean"},"header":{"type":"string","maxLength":16},"question":{"type":"string","maxLength":300},"multi":{"type":"boolean"},"options":{"type":"array","minItems":2,"maxItems":4,"items":{"type":"object","properties":{"label":{"type":"string","maxLength":60},"description":{"type":"string","maxLength":200},"recommended":{"type":"boolean"}},"required":["label","description"]}}},"required":["question","options"]}},"reason":{"type":"string","maxLength":300}},"required":["questions"]}"#;
+pub(crate) const ASK_SCHEMA: &str = r#"{"type":"object","properties":{"questions":{"type":"array","minItems":1,"maxItems":5,"items":{"type":"object","properties":{"id":{"type":"string"},"why":{"type":"string","maxLength":120},"optional":{"type":"boolean"},"header":{"type":"string","maxLength":16},"question":{"type":"string","maxLength":300},"multi":{"type":"boolean"},"min":{"type":"integer","minimum":0,"maximum":4},"max":{"type":"integer","minimum":0,"maximum":4},"options":{"type":"array","minItems":2,"maxItems":4,"items":{"type":"object","properties":{"label":{"type":"string","maxLength":60},"description":{"type":"string","maxLength":200},"recommended":{"type":"boolean"}},"required":["label","description"]}}},"required":["question","options"]}},"reason":{"type":"string","maxLength":300}},"required":["questions"]}"#;
 
 // ── the texts the model is given (kept here so one place says what the model is told) ────────────────────────────
 
 /// Added to the system prompt when the project lets the model ask.
 pub(crate) const ASK_TEXT: &str = "\n\nASKING THE GM: when something you truly need is missing and the evidence and the conversation do not answer it, you may stop and ask the GM instead of guessing. \
 Write at most one short sentence of preface and then ONE fenced block, and nothing after it:\n```nd-ask\n{\"questions\": [{\"id\": \"tier\", \"header\": \"Tier\", \"question\": \"Which tier should this be built for?\", \"multi\": false, \"options\": [{\"label\": \"Tier 1\", \"description\": \"one line about this choice\"}, {\"label\": \"Tier 2\", \"description\": \"one line about this choice\"}]}], \"reason\": \"why you need it\"}\n```\n\
-Rules: ask only questions whose answer changes the result; mark the option you would pick yourself with \"recommended\": true (one per question); ask the biggest design fork first and give each question a one-line \"why\"; mark minor questions \"optional\": true; at most 5 questions (the last ones optional) with 2 to 4 options each; do not write an \"Other\" option (the page always adds one); when a choice is about something that exists in this world (a person, a place, a faction), offer the existing ones from the evidence or the brief as options, spelled exactly as the world spells them, and \"a new one\"; never ask what the evidence or the conversation already answers; never ask for permission; never ask the same thing twice; decide small things yourself and state your assumption in one line; if the GM says \"ask me first\", ask.";
+Rules: use \"multi\": true (several answers allowed; optionally \"min\"/\"max\") whenever the GM may want several options at once (factions, themes, tones, members, features: \"pick all that apply\"); ask only questions whose answer changes the result; mark the option you would pick yourself with \"recommended\": true (one per question); ask the biggest design fork first and give each question a one-line \"why\"; mark minor questions \"optional\": true; at most 5 questions (the last ones optional) with 2 to 4 options each; do not write an \"Other\" option (the page always adds one); when a choice is about something that exists in this world (a person, a place, a faction), offer the existing ones from the evidence or the brief as options, spelled exactly as the world spells them, and \"a new one\"; never ask what the evidence or the conversation already answers; never ask for permission; never ask the same thing twice; decide small things yourself and state your assumption in one line; if the GM says \"ask me first\", ask.";
 /// Added with the creation setting: ask before making new things.
 pub(crate) const ASK_CREATION_TEXT: &str = "\nThis project asks before creating: when the GM wants something NEW made (a character, a place, a creature, an item, a plot) and the request leaves its key choices open (tone, level, role, size, connection to the existing world), ask your clarifying questions first with an nd-ask block, then write it.";
 /// Added when questions are switched off, or no ask rounds are left.
@@ -576,9 +581,11 @@ pub(crate) fn scan_prose(text: &str) -> Option<ProseAsk> {
         }
     }
     let items: Vec<Value> = qs.iter().enumerate().map(|(n, (q, opts, multi))| {
+        let low = q.to_lowercase();
+        let multi = *multi || ["all that apply", "pick several", "choose several", "select several", "one or more", "можно несколько", "выберите все подходящие", "все подходящие", "несколько вариантов"].iter().any(|k| low.contains(k));
         let q = if q.trim_end().ends_with(['?', '？']) { q.clone() } else if q.trim().is_empty() { String::new() } else { format!("{}?", q.trim_end_matches([':', '.', ' '])) };
         json!({
-            "question": q, "multi": *multi, "optional": n >= MAX_QUESTIONS,
+            "question": q, "multi": multi, "optional": n >= MAX_QUESTIONS,
             "options": opts.iter().map(|o| json!({"label": o.label, "description": o.description, "recommended": o.recommended})).collect::<Vec<_>>(),
         })
     }).collect();
@@ -727,7 +734,10 @@ pub(crate) fn normalize(v: &Value) -> Result<Ask, String> {
         }
         let why = trunc(&s_of(o.get("why").or_else(|| o.get("because"))), WHY_MAX);
         let optional = matches!(o.get("optional"), Some(Value::Bool(true))) || o.get("optional").and_then(Value::as_str).is_some_and(|t| t.eq_ignore_ascii_case("true"));
-        questions.push(Question { id, header, question: text, multi: o.get("multi").and_then(Value::as_bool).unwrap_or(false), options, why, optional });
+        let lim = |k: &str| o.get(k).and_then(Value::as_i64).unwrap_or(0).clamp(0, options.len() as i64);
+        let (min, max) = (lim("min"), lim("max"));
+        let max = if max > 0 && max < min { min } else { max };
+        questions.push(Question { id, header, question: text, multi: o.get("multi").and_then(Value::as_bool).unwrap_or(false) || min > 1 || max > 1, options, why, optional, min, max });
     }
     // the card holds at most MAX_QUESTIONS required questions; a fifth is kept only when it is optional
     if questions.len() > MAX_QUESTIONS && !questions.last().is_some_and(|q| q.optional) {
@@ -1007,8 +1017,12 @@ pub(crate) fn validate_answers(ask: &Ask, input: &Value) -> Result<Answers, Stri
                 choices.push(opt.label.clone());
             }
         }
-        if !q.multi && choices.len() > 1 {
-            return Err(format!("\"{}\" takes one choice", q.header));
+        // (WB-44) the GM may always tick several, even when the model declared a single choice; min / max only bound the count
+        if q.max > 0 && choices.len() as i64 > q.max && !decide {
+            return Err(format!("\"{}\": pick at most {} (you picked {})", q.header, q.max, choices.len()));
+        }
+        if q.min > 0 && !choices.is_empty() && (choices.len() as i64) < q.min && !decide {
+            return Err(format!("\"{}\": pick at least {} (you picked {})", q.header, q.min, choices.len()));
         }
         // (WB-29) a question may stay open: the model decides it (a card the GM cannot finish must never trap them)
         if decide { choices.clear(); }
@@ -1022,7 +1036,9 @@ pub(crate) fn validate_answers(ask: &Ask, input: &Value) -> Result<Answers, Stri
 
 fn answer_line(item: &AnswerItem) -> String {
     let mut parts: Vec<String> = Vec::new();
-    if !item.choices.is_empty() {
+    if item.choices.len() > 1 {
+        parts.push(format!("Selected: {}", item.choices.join(", ")));
+    } else if !item.choices.is_empty() {
         parts.push(item.choices.join(", "));
     }
     if !item.other.is_empty() {
@@ -1283,7 +1299,7 @@ mod tests {
         let ask = split_answer(&block(CLEAN)).unwrap().1;
         let a = |v: Value| validate_answers(&ask, &v);
         assert!(a(json!({"answers": [{"id": "tier", "choices": ["Tier 9"]}, {"id": "role", "choices": ["Sniper"]}]})).is_err(), "unknown label");
-        assert!(a(json!({"answers": [{"id": "tier", "choices": ["Tier 1", "Tier 2"]}, {"id": "role", "choices": ["Sniper"]}]})).is_err(), "two choices on a single question");
+        assert!(a(json!({"answers": [{"id": "tier", "choices": ["Tier 1", "Tier 2"]}, {"id": "role", "choices": ["Sniper"]}]})).is_ok(), "(WB-44) the GM may tick several on a single question");
         // (WB-29) a question may stay open, so a card can never trap the GM; but at least one answer or a note is needed
         let part = a(json!({"answers": [{"id": "tier", "choices": ["Tier 1"]}]})).unwrap();
         assert_eq!(answer_text(&ask, &part).matches("(no answer: decide yourself)").count(), 1);
@@ -1933,5 +1949,55 @@ mod prose_options_tests {
     fn unreadable_blocks_say_why() {
         assert!(why_unreadable("{\"questions\": [").contains("cut off"));
         assert!(why_unreadable("{\"questions\": []}").contains("no valid question"));
+    }
+}
+
+// ── WB-44: several answers on any question ────────────────────────────────────────────────────────────────────────────────
+
+#[cfg(test)]
+mod several_tests {
+    use super::*;
+
+    fn ask(extra: &str) -> Ask {
+        normalize(&serde_json::from_str(&format!(r#"{{"questions": [{{"id": "f", "header": "Factions", "question": "Which factions are involved?", {extra} "options": [{{"label": "Guild"}}, {{"label": "Church"}}, {{"label": "Crown"}}, {{"label": "Thieves"}}]}}]}}"#)).unwrap()).unwrap()
+    }
+    fn answer(a: &Ask, v: Value) -> Result<Answers, String> { validate_answers(a, &json!({"answers": [v]})) }
+
+    #[test]
+    fn the_gm_may_tick_several_even_on_a_single_choice_question() {
+        let a = ask("");
+        assert!(!a.questions[0].multi);
+        let r = answer(&a, json!({"id": "f", "choices": ["Guild", "Crown"], "other": "the old smugglers"})).unwrap();
+        assert_eq!(r.items[0].choices, vec!["Guild", "Crown"]);
+        let text = answer_text(&a, &r);
+        assert!(text.contains("Selected: Guild, Crown; Other: \"the old smugglers\""), "{text}");
+        assert!(answer_text(&a, &answer(&a, json!({"id": "f", "choices": ["Guild"]})).unwrap()).contains("→ Guild\n"), "one choice reads as before");
+    }
+
+    #[test]
+    fn min_and_max_bound_the_count_and_make_the_question_multi() {
+        let a = ask(r#""min": 2, "max": 3,"#);
+        assert!(a.questions[0].multi && (a.questions[0].min, a.questions[0].max) == (2, 3));
+        assert!(answer(&a, json!({"id": "f", "choices": ["Guild", "Church", "Crown", "Thieves"]})).unwrap_err().contains("at most 3"));
+        assert!(answer(&a, json!({"id": "f", "choices": ["Guild"]})).unwrap_err().contains("at least 2"));
+        assert!(answer(&a, json!({"id": "f", "choices": ["Guild", "Church"]})).is_ok());
+        assert_eq!(Ask::from_value(&a.to_value()).unwrap(), a, "the limits survive saving");
+    }
+
+    #[test]
+    fn a_value_outside_the_choices_is_refused_and_you_decide_or_an_empty_pick_stays_allowed() {
+        let a = ask(r#""min": 2,"#);
+        assert!(answer(&a, json!({"id": "f", "choices": ["Guild", "Dragons"]})).unwrap_err().contains("not one of the choices"));
+        let d = answer(&a, json!({"id": "f", "decide": true, "choices": ["Guild"]})).unwrap();
+        assert!(d.items[0].decide && d.items[0].choices.is_empty());
+        assert!(answer(&a, json!({"id": "f", "other": "only free text"})).is_ok());
+    }
+
+    #[test]
+    fn the_plain_text_parser_marks_pick_all_that_apply_as_multi() {
+        let p = scan_prose("1. Which factions take part (pick all that apply)? Options: Guild; Church; Crown").unwrap();
+        assert!(p.ask.questions[0].multi);
+        let ru = scan_prose("1. Какие фракции участвуют (можно несколько)? Варианты: Гильдия; Церковь; Корона").unwrap();
+        assert!(ru.ask.questions[0].multi);
     }
 }
