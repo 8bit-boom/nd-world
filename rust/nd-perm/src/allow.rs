@@ -406,6 +406,9 @@ pub fn is_owner_safe(method: &str, path: &str, world_id: i64) -> bool {
     if post && matches!(rest, "/theme/import" | "/theme/clear" | "/theme/preset" | "/invites/new") {
         return true;
     }
+    if (post && tail_re(r"/theme/revert/\d+")) || (get && rest == "/theme/export.json") {
+        return true;
+    }
     if post && (tail_re(r"/invites/\d+/revoke") || tail_re(r"/members/\d+/(remove|role|reset-password|clear-2fa)")) {
         return true;
     }

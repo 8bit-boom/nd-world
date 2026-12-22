@@ -216,6 +216,39 @@ impl Theme {
         out
     }
 
+    /// The theme as a file a person can share (what an import reads): the flat keys with the accent first, `v`, `hero`, and the assets inline
+    /// (`inline` turns a stored asset into its file form; an asset it cannot read is left out).
+    pub fn to_file(&self, accent: Option<&str>, inline: &dyn Fn(&AssetSrc) -> Option<Value>) -> Map<String, Value> {
+        let mut out = Map::new();
+        if self.has_v2() {
+            out.insert("v".into(), json!(2));
+        }
+        if let Some(n) = self.flat.get("name") {
+            out.insert("name".into(), n.clone());
+        }
+        if let Some(a) = accent.or_else(|| self.flat.get("accent").and_then(|v| v.as_str())) {
+            out.insert("accent".into(), json!(a));
+        }
+        for (k, v) in &self.flat {
+            if k != "name" && k != "accent" {
+                out.insert(k.clone(), v.clone());
+            }
+        }
+        if let Some(h) = hero_value(&self.hero) {
+            out.insert("hero".into(), h);
+        }
+        let mut assets = Map::new();
+        for (name, src) in &self.assets {
+            if let Some(v) = inline(src) {
+                assets.insert(name.clone(), v);
+            }
+        }
+        if !assets.is_empty() {
+            out.insert("assets".into(), Value::Object(assets));
+        }
+        out
+    }
+
     /// Drops the layers whose asset is not declared, the emblem when no layer is left, and the assets no layer uses.
     pub fn prune(&mut self, notes: &mut Vec<Note>) {
         if let Some(e) = &mut self.hero.emblem {

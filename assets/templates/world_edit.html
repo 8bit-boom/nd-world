@@ -227,6 +227,22 @@
       {% endif %}
     </form>
     <form id="theme-clear-form" method="post" action="/worlds/{{ edit_world.id }}/theme/clear" style="display:none"></form>
+    {% if edit_theme %}
+    <p style="margin:.6rem 0 0"><a href="/worlds/{{ edit_world.id }}/theme/export.json" class="btn-cancel" download>⬇ Export this theme (JSON file)</a></p>
+    {% endif %}
+    {% if theme_history %}
+    <details id="theme-history" style="margin-top:.75rem;font-size:.82rem">
+      <summary style="cursor:pointer;color:var(--text-dim)">↩ Revert to an earlier look ({{ theme_history|length }})</summary>
+      <ul style="list-style:none;margin:.5rem 0 0;padding:0;display:grid;gap:.35rem">
+        {% for h in theme_history %}
+        <li><form method="post" action="/worlds/{{ edit_world.id }}/theme/revert/{{ h.id }}" style="margin:0;display:flex;gap:.6rem;align-items:center;flex-wrap:wrap">
+          <button type="submit" class="btn-cancel" style="min-height:2.75rem">Revert</button>
+          <span>{{ h.label }}</span> <span style="color:var(--text-dim)">· {{ h.at }} UTC</span>
+        </form></li>
+        {% endfor %}
+      </ul>
+    </details>
+    {% endif %}
     {% if theme_report %}
     <div id="theme-report" role="status" style="margin-top:.75rem;padding:.6rem .9rem;border:1px solid var(--border);border-left:3px solid {{ 'var(--neon)' if theme_report.applied else 'var(--neon2)' }};border-radius:6px;background:var(--bg3);font-size:.82rem">
       <strong>Last import:</strong> {{ theme_report.summary }}

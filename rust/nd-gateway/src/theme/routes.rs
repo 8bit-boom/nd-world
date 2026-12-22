@@ -1,4 +1,5 @@
 //! `GET /worlds/{id}/theme.css` (TH-04): the compiled style sheet of a world's theme, for anyone who may use that world.
+//! `GET /worlds/{id}/theme/export.json` (TH-05): the theme as a shareable file, pictures inline, for a theme manager only.
 
 use super::{compile, limits::THEME_CACHE_ENTRIES, schema};
 use crate::Config;
@@ -12,8 +13,13 @@ fn world_of(path: &str) -> Option<i64> {
     (!id.is_empty() && id.len() <= 15 && id.bytes().all(|b| b.is_ascii_digit())).then(|| id.parse().ok()).flatten()
 }
 
+fn export_world_of(path: &str) -> Option<i64> {
+    let id = path.strip_prefix("/worlds/")?.strip_suffix("/theme/export.json")?;
+    (!id.is_empty() && id.len() <= 15 && id.bytes().all(|b| b.is_ascii_digit())).then(|| id.parse().ok()).flatten()
+}
+
 pub fn handles(method: &Method, path: &str) -> bool {
-    (method == Method::GET || method == Method::HEAD) && world_of(path).is_some()
+    (method == Method::GET || method == Method::HEAD) && (world_of(path).is_some() || export_world_of(path).is_some())
 }
 
 fn cache() -> &'static Mutex<Vec<(String, String)>> {
@@ -51,8 +57,58 @@ pub fn sheet(world_id: i64, stored_text: &str) -> Option<(String, String)> {
     Some((hash, css))
 }
 
+fn plain(status: StatusCode, text: &str) -> Response<Body> {
+    Response::builder().status(status).header(header::CONTENT_TYPE, "text/plain; charset=utf-8").header(header::CACHE_CONTROL, "no-store").body(Body::from(text.to_string())).unwrap()
+}
+
+/// The export file of a world's theme (theme manager only: the site GM, or that world's owner).
+fn export(cfg: &Config, wanted: i64, uri: &axum::http::Uri, headers: &axum::http::HeaderMap, method: &str) -> Response<Body> {
+    let Some(db) = crate::writes::open(cfg) else { return plain(StatusCode::INTERNAL_SERVER_ERROR, "database unavailable") };
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
+    let Some(p) = crate::layout::build(&db, cfg, method, uri, headers, now) else { return plain(StatusCode::FORBIDDEN, "Only the site GM or the world's owner may export its theme.") };
+    let is_owner = db.query_row("SELECT role FROM world_memberships WHERE world_id = ?1 AND user_id = ?2", rusqlite::params![wanted, p.user_id], |r| r.get::<_, String>(0)).is_ok_and(|r| r == "owner");
+    if !(p.is_gm || is_owner) {
+        return plain(StatusCode::FORBIDDEN, "Only the site GM or the world's owner may export its theme.");
+    }
+    let row: Option<(Option<String>, Option<String>, String)> = db.query_row("SELECT theme_json, accent, slug FROM worlds WHERE id = ?1", [wanted], |r| Ok((r.get(0)?, r.get(1)?, r.get::<_, Option<String>>(2)?.unwrap_or_default()))).ok();
+    let Some((Some(text), accent, slug)) = row.filter(|(t, _, _)| t.as_deref().is_some_and(|t| !t.trim().is_empty())) else { return plain(StatusCode::NOT_FOUND, "This world has no theme to export.") };
+    let Ok(Value::Object(stored)) = serde_json::from_str::<Value>(&text) else { return plain(StatusCode::NOT_FOUND, "This world has no theme to export.") };
+    let (theme, _) = schema::parse(&stored, schema::Source::Stored);
+    let uploads = cfg.db_path.parent().map(|d| d.join("uploads")).unwrap_or_default();
+    let inline = |src: &schema::AssetSrc| -> Option<Value> {
+        let schema::AssetSrc::Stored { kind, url, .. } = src else { return None };
+        let file = uploads.join(url.strip_prefix("/uploads/")?);
+        let bytes = std::fs::read(file).ok()?;
+        if kind == "svg" {
+            Some(serde_json::json!({"type": "svg", "svg": String::from_utf8(bytes).ok()?}))
+        } else {
+            use base64::Engine;
+            Some(serde_json::json!({"type": "image", "data": base64::engine::general_purpose::STANDARD.encode(bytes)}))
+        }
+    };
+    let file = theme.to_file(accent.as_deref(), &inline);
+    let body = serde_json::to_string_pretty(&Value::Object(file)).unwrap_or_default() + "\n";
+    if body.len() > super::limits::THEME_JSON_MAX_BYTES {
+        return plain(StatusCode::PAYLOAD_TOO_LARGE, "This theme is too big to export as one file.");
+    }
+    let name: String = slug.chars().filter(|c| c.is_ascii_alphanumeric() || *c == '-' || *c == '_').take(60).collect();
+    Response::builder()
+        .status(StatusCode::OK)
+        .header(header::CONTENT_TYPE, "application/json; charset=utf-8")
+        .header(header::CONTENT_DISPOSITION, format!("attachment; filename=\"{}-theme.json\"", if name.is_empty() { "world" } else { &name }))
+        .header(header::CACHE_CONTROL, "no-store")
+        .header(header::X_CONTENT_TYPE_OPTIONS, "nosniff")
+        .header("x-nd-served-by", "gateway")
+        .body(Body::from(body))
+        .unwrap()
+}
+
 pub async fn serve(cfg: Arc<Config>, req: Request<Body>) -> Option<Response<Body>> {
     let (uri, headers, method) = (req.uri().clone(), req.headers().clone(), req.method().clone());
+    if let Some(wanted) = export_world_of(uri.path()) {
+        let m = method.as_str().to_string();
+        return tokio::task::spawn_blocking(move || export(&cfg, wanted, &uri, &headers, &m)).await.ok();
+    }
     let wanted = world_of(uri.path())?;
     let asked = crate::pages::query_param(&uri, "v").unwrap_or_default();
     let answer = tokio::task::spawn_blocking(move || {

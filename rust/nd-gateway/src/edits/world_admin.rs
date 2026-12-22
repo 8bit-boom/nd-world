@@ -396,10 +396,48 @@ pub(super) fn private_note_delete(c: &mut Ctx, ids: &[i64]) -> Option<Response<B
     redirect(&format!("/worlds/{}/notes/{}", ids[0], ids[1]))
 }
 
+fn unix_now() -> i64 {
+    SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs() as i64)
+}
+
 pub(super) fn theme_clear(c: &mut Ctx, ids: &[i64]) -> Option<Response<Body>> {
     row(&c.db, "SELECT id FROM worlds WHERE id = ?1", ids[0])?;
-    orm::update(&c.db, "worlds", ids[0], &[("theme_json", Sql::Null)])?;
+    theme::history::push(&c.db, ids[0], c.p.user_id, "clear", unix_now());
+    let mut set: Vec<(&str, Sql)> = vec![("theme_json", Sql::Null)];
+    // the accent the world had before its first theme, when the history knows it
+    if let Some(a) = theme::history::accent_before_themes(&c.db, ids[0]) {
+        set.push(("accent", s(&a)));
+    }
+    orm::update(&c.db, "worlds", ids[0], &set)?;
     redirect(&format!("/worlds/{}/edit", ids[0]))
+}
+
+/// `POST /worlds/{id}/theme/revert/{history id}`: puts a saved look back (the current one is saved first, so a revert can be reverted).
+pub(super) fn theme_revert(c: &mut Ctx, ids: &[i64]) -> Option<Response<Body>> {
+    row(&c.db, "SELECT id FROM worlds WHERE id = ?1", ids[0])?;
+    let not_found = || Response::builder().status(StatusCode::NOT_FOUND).header(header::CONTENT_TYPE, "text/plain; charset=utf-8").body(Body::from("No such saved look in this world.")).ok();
+    let Some((theme_json, accent)) = theme::history::get(&c.db, ids[0], ids[1]) else { return not_found() };
+    // every picture the saved look names must still exist
+    let _ = crate::startup::ensure_theme_tables(&c.db);
+    if let Some(t) = theme_json.as_deref().and_then(|t| serde_json::from_str::<Value>(t).ok()) {
+        for a in t.get("assets").and_then(|a| a.as_object()).into_iter().flatten().map(|(_, v)| v) {
+            let id = a.get("id").and_then(|v| v.as_i64()).unwrap_or(-1);
+            let have: i64 = c.db.query_row("SELECT COUNT(*) FROM world_theme_assets WHERE id = ?1 AND world_id = ?2", rusqlite::params![id, ids[0]], |r| r.get(0)).unwrap_or(0);
+            if have == 0 {
+                return Response::builder().status(StatusCode::CONFLICT).header(header::CONTENT_TYPE, "text/plain; charset=utf-8").body(Body::from("A picture of that saved look is gone, so it cannot be restored.")).ok();
+            }
+        }
+    }
+    theme::history::push(&c.db, ids[0], c.p.user_id, "revert", unix_now());
+    let mut set: Vec<(&str, Sql)> = vec![("theme_json", theme_json.as_deref().filter(|t| !t.is_empty()).map_or(Sql::Null, s))];
+    if let Some(a) = &accent {
+        set.push(("accent", s(a)));
+    }
+    orm::update(&c.db, "worlds", ids[0], &set)?;
+    let root = uploads_root(c)?;
+    let unused = theme::assets::sweep(&c.db, &root, ids[0]);
+    c.removals.extend(unused);
+    redirect(&format!("/worlds/{}/edit#theme", ids[0]))
 }
 
 pub(super) fn theme_preset(c: &mut Ctx, ids: &[i64]) -> Option<Response<Body>> {
@@ -418,7 +456,11 @@ pub(super) fn theme_preset(c: &mut Ctx, ids: &[i64]) -> Option<Response<Body>> {
         }
     }
     set.push(("theme_json", s(&nd_render::py_dumps(&Value::Object(theme)))));
+    theme::history::push(&c.db, ids[0], c.p.user_id, &format!("preset {preset}"), unix_now());
     orm::update(&c.db, "worlds", ids[0], &set)?;
+    let root = uploads_root(c)?;
+    let unused = theme::assets::sweep(&c.db, &root, ids[0]);
+    c.removals.extend(unused);
     redirect(&format!("/worlds/{}/edit", ids[0]))
 }
 
@@ -513,6 +555,7 @@ pub(super) fn theme_import(c: &mut Ctx, ids: &[i64]) -> Option<Response<Body>> {
         set.push(("accent", s(a)));
     }
     set.push(("theme_json", s(&stored_text)));
+    theme::history::push(&c.db, ids[0], c.p.user_id, "import", now);
     orm::update(&c.db, "worlds", ids[0], &set)?;
     let unused = theme::assets::sweep(&c.db, &root, ids[0]);
     c.removals.extend(unused);

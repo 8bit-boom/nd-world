@@ -71,13 +71,16 @@ async fn the_same_drawing_twice_is_one_file_and_an_unused_one_is_swept() {
     import(&t, &t.gm, 1, &worm()).await;
     assert_eq!(theme_row(&t, 1)["assets"]["worm"]["id"], first);
     assert_eq!((asset_rows(&t, 1), files(&t, 1).len()), (1, 1));
-    // another drawing replaces it: the old one is no longer named anywhere and goes
+    // another drawing replaces it: the history still names the old one, so both stay until the history lets go of it
     let mut other = worm();
     other["assets"]["worm"]["svg"] = json!("<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 10 10'><circle cx='5' cy='5' r='4' fill='#c00'/></svg>");
     let (s, v) = import(&t, &t.gm, 1, &other).await;
     assert_eq!(s, StatusCode::OK, "{v}");
-    assert_eq!((asset_rows(&t, 1), files(&t, 1).len()), (1, 1), "the old drawing was swept");
+    assert_eq!((asset_rows(&t, 1), files(&t, 1).len()), (2, 2), "the saved look keeps its drawing");
     assert_ne!(theme_row(&t, 1)["assets"]["worm"]["id"], first);
+    db(&t).execute("DELETE FROM world_theme_history", []).unwrap();
+    import(&t, &t.gm, 1, &other).await;
+    assert_eq!((asset_rows(&t, 1), files(&t, 1).len()), (1, 1), "nothing names the old drawing now: swept");
 }
 
 #[tokio::test]

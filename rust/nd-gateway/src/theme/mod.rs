@@ -5,6 +5,7 @@
 pub mod assets;
 pub mod compile;
 pub mod contrast;
+pub mod history;
 pub mod limits;
 pub mod report;
 pub mod routes;

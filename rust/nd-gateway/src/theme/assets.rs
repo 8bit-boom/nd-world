@@ -63,12 +63,38 @@ pub fn clean_image(raw: &[u8]) -> Result<(Vec<u8>, u32, u32, Option<String>), St
         img = img.resize(THEME_IMAGE_MAX_SIDE, THEME_IMAGE_MAX_SIDE, image::imageops::FilterType::Lanczos3);
         said = Some(format!("the picture was made smaller, to at most {THEME_IMAGE_MAX_SIDE} px on a side"));
     }
+    // a still WebP made by this server (or any plain one: picture chunks only, no metadata, no animation) is kept as it is, so an export and an
+    // import give the same bytes and the same hash instead of one more lossy generation
+    if format == F::WebP && plain_webp(raw) && img.width().max(img.height()) <= THEME_IMAGE_MAX_SIDE {
+        return Ok((raw.to_vec(), img.width(), img.height(), said));
+    }
     let framed = crate::imaging::build_frame(&img);
     let tmp = std::env::temp_dir().join(format!("nd-theme-{}-{}.webp", std::process::id(), rand::random::<u64>()));
     crate::imaging::build_encode(&framed, "webp", 90, &tmp).ok_or_else(|| "the picture could not be converted".to_string())?;
     let bytes = std::fs::read(&tmp).map_err(|e| e.to_string());
     let _ = std::fs::remove_file(&tmp);
     Ok((bytes?, framed.width(), framed.height(), said))
+}
+
+/// A WebP whose chunks are all picture data (`VP8 `, `VP8L`, `VP8X`, `ALPH`): no EXIF, XMP, ICC or animation.
+pub fn plain_webp(raw: &[u8]) -> bool {
+    if raw.len() < 20 || &raw[0..4] != b"RIFF" || &raw[8..12] != b"WEBP" {
+        return false;
+    }
+    let declared = u32::from_le_bytes([raw[4], raw[5], raw[6], raw[7]]) as usize + 8;
+    if declared != raw.len() {
+        return false;
+    }
+    let mut at = 12;
+    while at + 8 <= raw.len() {
+        let fourcc = &raw[at..at + 4];
+        let size = u32::from_le_bytes([raw[at + 4], raw[at + 5], raw[at + 6], raw[at + 7]]) as usize;
+        if !matches!(fourcc, b"VP8 " | b"VP8L" | b"VP8X" | b"ALPH") {
+            return false;
+        }
+        at += 8 + size + (size & 1);
+    }
+    at == raw.len() || at == raw.len() + 1
 }
 
 fn world_bytes(db: &Connection, world_id: i64) -> u64 {
@@ -261,6 +287,10 @@ mod tests {
         assert_eq!((w, h), (40, 20));
         assert!(said.is_none());
         assert!(bytes.starts_with(b"RIFF") && bytes[8..12] == *b"WEBP");
+        // a plain WebP of our own making is kept byte for byte (an export / import round trip keeps the hash)
+        let (again, _, _, _) = clean_image(&bytes).unwrap();
+        assert_eq!(again, bytes);
+        assert!(!plain_webp(b"RIFF\x04\x00\x00\x00WEBPEXIF"));
         assert!(clean_image(b"<script>alert(1)</script>").is_err());
         assert!(clean_image(b"<svg xmlns='http://www.w3.org/2000/svg'/>").is_err(), "an SVG is not a picture here");
         let wide = image::DynamicImage::ImageRgb8(image::RgbImage::new(THEME_IMAGE_MAX_SIDE + 100, 8));
