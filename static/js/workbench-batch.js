@@ -32,7 +32,7 @@
   function progressLine(job) {
     if (!job) return "";
     const t = total(job), m = made(job), failed = items(job).filter((i) => i.state === "error").length;
-    const bits = [m + " of " + t + " made"];
+    const bits = [m + " of " + t + (job.playbook === "long_text" ? " sections written" : " made")];
     if (failed && !running(job)) bits.push(failed + " failed");
     const words = { running: "working…", completed: "finished", cancelled: "cancelled", interrupted: "stopped by a restart", error: "stopped", failed: "failed" };
     bits.push(words[job.status] || job.status);
@@ -42,6 +42,7 @@
   function itemLines(job) {
     return items(job).map((i) => {
       const n = i.k + ". ";
+      if (i.state === "done" && job.playbook === "long_text") return n + (i.name || "?") + " — " + (i.words || 0) + " words";
       if (i.state === "done") return n + (i.name || "?") + (i.kind ? " (" + i.kind + ")" : "") + " — draft #" + i.change_id + (i.flag === "dup" ? " · probably already exists" : "");
       if (i.state === "error") return n + "⚠ " + (i.error || "failed");
       return n + "waiting";
@@ -49,7 +50,7 @@
   }
   // Continue makes the items that are not done; offered whenever the job is not running and something is missing
   function canContinue(job) {
-    return !!job && job.playbook === "create_batch" && !running(job) && made(job) < total(job);
+    return !!job && (job.playbook === "create_batch" || job.playbook === "long_text") && !running(job) && made(job) < total(job);
   }
 
   async function postJson(url, data) {

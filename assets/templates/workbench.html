@@ -29,8 +29,8 @@
       <label class="wb-think-keep" id="wb-extra-passes-wrap" style="display:none" title="This model has its own Effort, so one request is enough. Tick to also write working notes first (2–3 requests per question)."><input type="checkbox" id="wb-extra-passes"> Extra thinking passes</label>
       <label class="wb-think-keep" title="When the sources are bigger than the model's window, read them in several rounds: each round is condensed to cited facts and only those go into the answer. Slower (one extra request per round), reads far more."><input type="checkbox" id="wb-deep"> Deep read</label>
       <label class="wb-think-keep" title="Files the assistant makes in a chat are also added to this project's sources, so later answers can search them. You can still add or remove one on its chip."><input type="checkbox" id="wb-add-files"> Add new files to the project's sources</label>
-      <button type="button" class="wb-ask-first" id="wb-paste-ready" aria-pressed="false" title="The next answer is text you can paste straight into an entity: one block per field (name, summary, description), clean prose, with Copy and Put into… buttons. Asking for a description or a new character switches it on by itself.">✍ Write as entity text</button>
-      <button type="button" class="wb-ask-first" id="wb-create" aria-pressed="false" title="The next answer makes a new entity for this world and stages it as a draft you review (GM-only until you turn it on). The AI is shown your kinds, templates, names, tags and an example. One message only. Asking to create something switches it on by itself.">✨ Create</button>
+      <button type="button" class="wb-ask-first" id="wb-paste-ready" aria-pressed="false" title="The next answer is text you can paste straight into an entity: one block per field (name, summary, description), clean prose, with Copy and Put into… buttons. Stays on until you turn it off. Asking for a description or a new character switches it on by itself.">✍ Write as entity text</button>
+      <button type="button" class="wb-ask-first" id="wb-create" aria-pressed="false" title="The next answer makes a new entity for this world and stages it as a draft you review (GM-only until you turn it on). The AI is shown your kinds, templates, names, tags and an example. Stays on until you turn it off. Asking to create something switches it on for that message by itself.">✨ Create</button>
       <label class="wb-variants-pick" id="wb-create-kind-wrap" hidden>Kind
         <select id="wb-create-kind">
           <option value="">Any</option>
@@ -49,7 +49,7 @@
           <option value="4">4</option>
         </select></label>
       <button type="button" class="wb-ask-first" id="wb-batch-open" hidden aria-expanded="false" title="Make several entities from one brief as a background job (one request each, one draft each). You can close the page.">✨ Make several…</button>
-      <button type="button" class="wb-ask-first" id="wb-ask-first" aria-pressed="false" title="The AI stops and asks its clarifying questions before answering the next message. One message only.">❓ Ask me first</button>
+      <button type="button" class="wb-ask-first" id="wb-ask-first" aria-pressed="false" title="The AI stops and asks its clarifying questions before answering the next message. Stays on until you turn it off.">❓ Ask me first</button>
       <label class="wb-variants-pick" title="Write this many complete answers, one after another, and pick one from tabs. Each extra answer is one more model request.">Variants
         <select id="wb-variants-pick">
           <option value="1">1</option>
@@ -66,6 +66,62 @@
         </select></label>
       <span class="wb-think-hint" id="wb-think-hint"></span>
     </div>
+    <details class="wb-opts" id="wb-opts">
+      <summary>Text options <span class="wb-opts-state" id="wb-opts-state"></span></summary>
+      <div class="wb-opts-grid">
+        <label class="wb-opt">Format
+          <select id="wb-paste-format">
+            <option value="structured">Structured (default)</option>
+            <option value="plain">Plain prose</option>
+            <option value="short">Short</option>
+          </select></label>
+        <label class="wb-opt">Layout for
+          <select id="wb-paste-kind">
+            <option value="">Read it from my message</option>
+            <option value="character">Character</option>
+            <option value="location">Location</option>
+            <option value="faction">Faction</option>
+            <option value="item">Item</option>
+            <option value="creature">Creature</option>
+            <option value="quest">Quest</option>
+            <option value="event">Event</option>
+            <option value="lore">Lore / other</option>
+          </select></label>
+        <label class="wb-opt" title="How much the AI may add beyond what the world already says. Everything it invents is listed in Notes for you.">Creativity
+          <select id="wb-creativity">
+            <option value="lore">Stick to the lore</option>
+            <option value="gaps" selected>Fill small gaps</option>
+            <option value="inventive">Be inventive</option>
+            <option value="wild">Wild</option>
+          </select></label>
+        <label class="wb-opt" title="How long the description should be. Pick a size or type your own number of words (10 to 10,000).">Length
+          <select id="wb-length">
+            <option value="0">No target</option>
+            <option value="25">Tagline only</option>
+            <option value="100">Short (~100 words)</option>
+            <option value="250">Medium (~250)</option>
+            <option value="600">Long (~600)</option>
+            <option value="1500">Very long (~1500)</option>
+            <option value="4000">Chapter (~4000)</option>
+            <option value="10000">Book-length (10000)</option>
+            <option value="custom">Custom…</option>
+          </select></label>
+        <label class="wb-opt" id="wb-length-words-wrap" hidden>Words
+          <input type="number" id="wb-length-words" min="10" max="10000" step="10" inputmode="numeric"></label>
+        <label class="wb-opt" id="wb-length-mode-wrap" hidden title="One request, or a background job that writes an outline and then each section.">Write
+          <select id="wb-length-mode">
+            <option value="auto">Recommended</option>
+            <option value="one">In one go</option>
+            <option value="sections">Section by section</option>
+          </select></label>
+      </div>
+      <div class="wb-opts-est" id="wb-length-est" role="status" aria-live="polite"></div>
+      <div class="wb-opts-actions">
+        <button type="button" class="wb-ask-first" id="wb-long-start" hidden>Write it as a job…</button>
+        <button type="button" class="wb-ask-first" id="wb-options-reset" title="Put every option back to its default">Reset options</button>
+      </div>
+      <div id="wb-long-mount" class="wb-batch-mount" hidden></div>
+    </details>
     <div id="wb-batch-mount" class="wb-batch-mount" hidden></div>
     <details id="wb-sampling" class="wb-sampling">
       <summary>🎛 Sampling &amp; scripts <span id="wb-s-sum" class="wb-sub"></span></summary>
@@ -128,6 +184,8 @@
 <script src="/static/js/workbench-media.js?v={{ asset_v('js/workbench-media.js') }}"></script>
 <script src="/static/js/workbench-turn.js?v={{ asset_v('js/workbench-turn.js') }}"></script>
 <script src="/static/js/workbench-ask.js?v={{ asset_v('js/workbench-ask.js') }}"></script>
+<script src="/static/js/workbench-long.js?v={{ asset_v('js/workbench-long.js') }}"></script>
+<script src="/static/js/workbench-options.js?v={{ asset_v('js/workbench-options.js') }}"></script>
 <script src="/static/js/workbench-paste.js?v={{ asset_v('js/workbench-paste.js') }}"></script>
 <script src="/static/js/workbench-variants.js?v={{ asset_v('js/workbench-variants.js') }}"></script>
 <script src="/static/js/workbench-chat.js?v={{ asset_v('js/workbench-chat.js') }}"></script>

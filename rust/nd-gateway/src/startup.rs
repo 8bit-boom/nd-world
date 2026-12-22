@@ -1842,7 +1842,7 @@ pub fn sweep_interrupted(cfg: &Config) {
     }
     // (WB-24) a batch job the restart stopped keeps its finished drafts; Continue makes the rest
     if let Ok(n) = db.execute(
-        "UPDATE ai_project_jobs SET status='interrupted', error='Stopped by a server restart. Continue to make the rest.', updated_at=strftime('%s','now') WHERE status='running' AND playbook='create_batch'",
+        "UPDATE ai_project_jobs SET status='interrupted', error='Stopped by a server restart. Continue to make the rest.', updated_at=strftime('%s','now') WHERE status='running' AND playbook IN ('create_batch','long_text')",
         [],
     ) {
         if n > 0 {

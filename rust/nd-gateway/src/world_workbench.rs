@@ -20,6 +20,8 @@ use crate::writes;
 mod agent;
 pub(crate) mod batch;
 pub(crate) mod lore;
+pub(crate) mod tune;
+pub(crate) mod longtext;
 mod paste;
 pub(crate) mod create_ctx;
 pub(crate) mod gen;
@@ -43,6 +45,9 @@ enum Route {
     Suggest(i64),
     BatchStart(i64),
     CheckChange(i64, i64),
+    RenderMd(i64),
+    LongStart(i64),
+    LengthEstimate(i64),
     AskStats(i64),
     ThinkLevels(i64),
     Duplicate(i64),
@@ -161,6 +166,9 @@ fn parse_route(method: &Method, path: &str) -> Option<Route> {
         ("POST", [pid, "suggest"]) => Some(Route::Suggest(num(pid)?)),
         ("POST", [pid, "batch"]) => Some(Route::BatchStart(num(pid)?)),
         ("POST", [pid, "changes", cid, "check"]) => Some(Route::CheckChange(num(pid)?, num(cid)?)),
+        ("POST", [pid, "render-md"]) => Some(Route::RenderMd(num(pid)?)),
+        ("POST", [pid, "long-text"]) => Some(Route::LongStart(num(pid)?)),
+        ("POST", [pid, "length-estimate"]) => Some(Route::LengthEstimate(num(pid)?)),
         ("GET", [pid, "ask-stats"]) => Some(Route::AskStats(num(pid)?)),
         ("POST", [pid, "changes", cid, "edit"]) => Some(Route::EditChange(num(pid)?, num(cid)?)),
         ("POST", [pid, "changes", cid, "retarget"]) => Some(Route::RetargetChange(num(pid)?, num(cid)?)),
@@ -3047,6 +3055,33 @@ fn blocking(
             }
             reply(StatusCode::OK, &ask::stats(&db, wid, pid))
         }
+        // (WB-41) what an entity page would show for this markdown: the entity renderer, then the names of the world linked as on the page (GM-only route)
+        Route::RenderMd(pid) => {
+            if !project_exists(&db, wid, pid) {
+                return detail(StatusCode::NOT_FOUND, "No such project in this world");
+            }
+            let text = input.get("text").and_then(Value::as_str).unwrap_or("");
+            if text.chars().count() > 400_000 {
+                return detail(StatusCode::BAD_REQUEST, "The text is too long to preview");
+            }
+            let html = nd_render::md::render_md(text);
+            let linked = crate::pages::autolink_names_all(&db, wid, "1").and_then(|names| nd_render::text::autolink_entities_excluding(&html, &names, None)).unwrap_or(html);
+            reply(StatusCode::OK, &json!({"ok": true, "html": linked}))
+        }
+        // (WB-42) the budget for a length target before anything starts: words, tokens, the share of the window, one go or sections, the time
+        Route::LengthEstimate(pid) => {
+            if !project_exists(&db, wid, pid) {
+                return detail(StatusCode::NOT_FOUND, "No such project in this world");
+            }
+            let words = input.get("words").and_then(Value::as_i64).unwrap_or(0);
+            if words < tune::MIN_WORDS || words > tune::MAX_WORDS {
+                return detail(StatusCode::BAD_REQUEST, &format!("words must be from {} to {}", tune::MIN_WORDS, tune::MAX_WORDS));
+            }
+            let russian = input.get("language").and_then(Value::as_str).map(|l| l == "ru").unwrap_or_else(|| tune::is_russian(input.get("text").and_then(Value::as_str).unwrap_or("")));
+            let window = input.get("window").and_then(Value::as_i64).unwrap_or(0);
+            let think = input.get("think").and_then(Value::as_str).unwrap_or("off");
+            reply(StatusCode::OK, &json!({"ok": true, "russian": russian, "estimate": tune::estimate(words, russian, window, 0, think), "threshold_words": if russian { tune::SECTIONS_ABOVE_WORDS_RU } else { tune::SECTIONS_ABOVE_WORDS_EN }}))
+        }
         Route::CheckChange(pid, cid) => {
             if !project_exists(&db, wid, pid) {
                 return detail(StatusCode::NOT_FOUND, "No such project in this world");
@@ -3055,6 +3090,14 @@ fn blocking(
             if status == 200 {
                 body["changes"] = list_changes(&db, wid, pid)["changes"].clone();
             }
+            reply(StatusCode::from_u16(status).unwrap_or(StatusCode::OK), &body)
+        }
+        Route::LongStart(pid) => {
+            if !project_exists(&db, wid, pid) {
+                return detail(StatusCode::NOT_FOUND, "No such project in this world");
+            }
+            let (status, mut body) = longtext::start(cfg, &db, wid, pid, &input, crate::i18n::reply_language_line(headers));
+            if status == 200 { body["jobs"] = list_jobs(&db, wid, pid)["jobs"].clone(); }
             reply(StatusCode::from_u16(status).unwrap_or(StatusCode::OK), &body)
         }
         Route::BatchStart(pid) => {
@@ -3477,7 +3520,14 @@ fn blocking(
         }
         Route::RestartJob(pid, jid) => {
             // (WB-24) a batch continues where it stopped: the finished items stay
-            if db.query_row("SELECT playbook FROM ai_project_jobs WHERE id=?1 AND project_id=?2 AND world_id=?3", params![jid, pid, wid], |r| r.get::<_, String>(0)).optional().ok().flatten().as_deref() == Some(batch::PLAYBOOK) {
+            let playbook_of = db.query_row("SELECT playbook FROM ai_project_jobs WHERE id=?1 AND project_id=?2 AND world_id=?3", params![jid, pid, wid], |r| r.get::<_, String>(0)).optional().ok().flatten();
+            if playbook_of.as_deref() == Some(longtext::PLAYBOOK) {
+                return match longtext::resume(cfg, &db, wid, pid, jid) {
+                    Ok(()) => reply(StatusCode::OK, &list_jobs(&db, wid, pid)),
+                    Err((status, why)) => detail(StatusCode::from_u16(status).unwrap_or(StatusCode::CONFLICT), &why),
+                };
+            }
+            if playbook_of.as_deref() == Some(batch::PLAYBOOK) {
                 return match batch::resume(cfg, &db, wid, pid, jid) {
                     Ok(()) => reply(StatusCode::OK, &list_jobs(&db, wid, pid)),
                     Err((status, why)) => detail(StatusCode::from_u16(status).unwrap_or(StatusCode::CONFLICT), &why),

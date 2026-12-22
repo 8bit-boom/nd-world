@@ -117,6 +117,12 @@ struct Req {
     ask_first: bool,
     /// (WB-28) the answer is entity text to paste: one `nd-text` block per field, clean prose, notes apart
     paste_ready: bool,
+    /// (WB-41) how the description is laid out (`structured`, `plain`, `short`) and the kind whose layout it gets ("" = read it from the request)
+    paste_format: String,
+    paste_kind: String,
+    /// (WB-42) how much the AI may add beyond the world's text (`lore`, `gaps`, `inventive`, `wild`) and how long the entity text should be (0 = no target)
+    creativity: String,
+    length_words: i64,
     /// (WB-12) a creation turn: the creation brief and the `nd-draft` instructions are added, and the chat may stage drafts
     create: bool,
     /// the kind the GM picked for a creation turn ("" = read it from the request)
@@ -642,7 +648,12 @@ async fn turn_body(cfg: &Config, db: &Db, wid: i64, pid: i64, req: &Req, p: &mut
     if asks_ok && req.ask_mode != "assume" && req.asks_left > 0 && asks_used(&req.messages) >= 1 { system.push_str(super::ask::ROUND_TWO_TEXT); }
     // (WB-28) entity text to paste: the format, the voice and what must never be in it
     if req.paste_ready {
-        system.push_str(super::paste::PASTE_READY_TEXT);
+        system.push_str(&super::paste::prompt(if req.paste_kind.is_empty() { &req.create_kind } else { &req.paste_kind }, &req.question, &req.paste_format));
+    }
+    // (WB-42) how much to add beyond the world's text, and how long the text should be (entity text and drafts only)
+    if req.paste_ready || req.create {
+        system.push_str(super::tune::creativity_text(&req.creativity));
+        system.push_str(&super::tune::length_text(req.length_words, super::tune::is_russian(&req.question)));
     }
     // (WB-12) a creation turn: how to make a draft, and the facts about this world a new entity must fit
     if req.create {
@@ -1396,7 +1407,25 @@ fn begin(cfg: &Config, db: &Connection, wid: i64, pid: i64, input: &Map<String, 
             let mode = if creating && !flag("ask_first") && ask_cfg.mode == "when_needed" && variants <= 1 { "assume".to_string() } else { ask_cfg.mode.clone() };
             Req { messages: history, question: text.clone(), level: level.clone(), tier, native: flag("native") || crate::ai::backend(db).is_some_and(|b| crate::model_profile::active(&b.per_model, &b.model).is_some_and(|p| p.native_reasoning())), extra_passes: flag("extra_passes"), preserve: flag("preserve"), deep: flag("deep"), window, template, add_files: flag("add_files_to_sources") || flag("add_to_project"), script_followup, sampling, sampling_line,
             ask_mode: mode, asks_left, ask_first: flag("ask_first"), paste_ready: input.get("paste_ready").and_then(Value::as_bool).unwrap_or_else(|| super::paste::wants_entity_text(&text)),
+            paste_format: input.get("paste_format").and_then(Value::as_str).filter(|f| super::paste::FORMATS.contains(f)).unwrap_or(super::paste::FORMAT_STRUCTURED).to_string(),
+            paste_kind: clean(input.get("paste_kind").and_then(Value::as_str).unwrap_or(""), 40).to_lowercase(),
+            creativity: super::tune::creativity_of(input.get("creativity").and_then(Value::as_str)).to_string(),
+            length_words: super::tune::clamp_words(input.get("length_words").and_then(Value::as_i64).unwrap_or(0)),
             create: input.get("create").and_then(Value::as_bool).unwrap_or_else(|| ask_cfg.mode == "creation" || super::create_ctx::is_creation_request(&text)), create_kind: clean(input.get("create_kind").and_then(Value::as_str).unwrap_or(""), 40).to_lowercase(), confirm: false, inline_variants: ask_cfg.inline, variants, variant_hints, variant_base, regen_of: 0, regen_slot: 0, regen_label: String::new() } };
+        let mut req = req;
+        // (WB-42) the creativity level nudges the temperature, below what the GM set (an explicit temperature is never changed); a length target sets the output budget
+        if base.is_none() && (req.paste_ready || req.create) {
+            if !req.sampling.contains_key("temperature") {
+                if let Some(t) = super::tune::nudged_temperature(&req.creativity, effective.get("temperature").and_then(Value::as_f64).unwrap_or(0.7)) {
+                    req.sampling.insert("temperature".into(), json!(t));
+                    req.variant_base = t;
+                }
+            }
+            if req.length_words > 0 && !req.sampling.contains_key("num_predict") {
+                let est = super::tune::estimate(req.length_words, super::tune::is_russian(&req.question), req.window, 0, &req.level);
+                req.sampling.insert("num_predict".into(), json!(est.max_tokens));
+            }
+        }
         let _ = db.execute("UPDATE ai_chat_turns SET req_json=?1 WHERE id=?2", params![serde_json::to_string(&req).unwrap_or_default(), tid]);
         Ok((tid, cid, req))
     })();

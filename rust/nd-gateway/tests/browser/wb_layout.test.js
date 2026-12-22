@@ -102,6 +102,8 @@ test('the action bar is unchanged in size on a desktop (no forced 44 px)', { ski
 for (const look of [PHONE_DARK, PHONE_LIGHT]) {
   test('the variant tick boxes have a 44 x 44 hit area and the tabs still work by keyboard, ' + look.name, { skip: pre.skip }, async () => {
     const page = await variants(look, 'Layout ticks ' + look.name);
+    // (flake diagnosis) under heavy CPU load this test once saw B · Loud: say which replies went to which tab, and how many model requests were made, if it happens again
+    assert.deepEqual(await page.locator('.wb-vtab').allInnerTexts(), ['A · Steady', 'B · Sneaky', 'C · Loud'], 'the takes got their replies in order; model requests: ' + studio.requests.length);
     const boxes = await page.evaluate(() => [...document.querySelectorAll('.wb-vpicks label')].map((l) => {
       const r = l.getBoundingClientRect(), c = l.querySelector('input').getBoundingClientRect();
       return { t: l.textContent.trim(), w: r.width, h: r.height, inside: c.left >= r.left && c.right <= r.right && c.top >= r.top && c.bottom <= r.bottom, right: r.right, vw: document.documentElement.clientWidth };

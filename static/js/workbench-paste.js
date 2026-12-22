@@ -78,7 +78,26 @@
     return p;
   }
 
-  const api = { clean, wantsEntityText, fieldOf, label, blocks, payloadFrom, NOTES };
+  // (WB-41) What the GM sees for a description is what the entity page will show: the page asks the server, which renders the markdown with the entity
+  // renderer and links the world's names. `post(text)` resolves to the html (or rejects); the answers are cached by text, and while it is pending (or when it
+  // fails) the raw markdown stays on screen.
+  const previews = new Map();
+  const MAX_CACHED = 60;
+  function preview(text, post) {
+    const key = String(text || "");
+    if (!key.trim()) return Promise.resolve(null);
+    if (previews.has(key)) return previews.get(key);
+    const p = Promise.resolve().then(() => post(key)).then((h) => (typeof h === "string" && h ? h : null)).catch(() => null);
+    previews.set(key, p);
+    if (previews.size > MAX_CACHED) previews.delete(previews.keys().next().value);
+    p.then((h) => { if (h === null) previews.delete(key); });
+    return p;
+  }
+  // does this block's text use markdown structure worth previewing?
+  const looksStructured = (text) => /^(#{1,6}\s|\s*[-*]\s|\s*\d+\.\s|>\s|\|.*\|)/m.test(String(text || "")) || /\*\*[^*\n]+\*\*|^\s*---\s*$/m.test(String(text || ""));
+  const clearPreviews = () => previews.clear();
+
+  const api = { preview, looksStructured, clearPreviews, clean, wantsEntityText, fieldOf, label, blocks, payloadFrom, NOTES };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   root.wbPaste = api;
 })(typeof window !== "undefined" ? window : globalThis);

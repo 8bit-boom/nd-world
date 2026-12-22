@@ -139,7 +139,8 @@
     if (btn.dataset.paste === "copy") {
       const text = (block.querySelector(".wb-paste-text") || {}).textContent || "";
       copyText(text).then((ok) => { const old = btn.textContent; btn.textContent = ok ? "Copied" : "Press Ctrl+C"; setTimeout(() => { btn.textContent = old; }, 1500); });
-    } else if (btn.dataset.paste === "put") putPanel(block);
+    } else if (btn.dataset.paste === "view") { pasteRaw = !pasteRaw; document.querySelectorAll(".wb-paste-md").forEach((b) => showPasteView(b, pasteRaw)); }
+    else if (btn.dataset.paste === "put") putPanel(block);
   }
 
   // ── the conversation on screen ──
@@ -204,6 +205,7 @@
         e.target.textContent = "Saved";
         if (typeof loadProjectReports === "function") loadProjectReports(pid);
       });
+      if (i === messages.length - 1 && m.state !== "running") { const lb = lengthBar(m); if (lb) wrap.appendChild(lb); }
       if (i === messages.length - 1) {
         // (WB-19) questions the model wrote as plain text can be answered with taps, on any finished answer (variants have their own button)
         const noVariants = !(Array.isArray(m.variants) && m.variants.length);
@@ -709,6 +711,28 @@
     }
     messages.forEach((m, i) => log.appendChild(bubble(m, i)));
     log.scrollTop = log.scrollHeight;
+    hydratePreviews(log);
+  }
+  // (WB-41) a structured description shows as the entity page will render it (the server's renderer, names linked); "Show markdown" swaps to the raw text Copy copies
+  let pasteRaw = false;
+  function showPasteView(block, raw) {
+    const prev = block.querySelector(".wb-paste-preview"), txt = block.querySelector(".wb-paste-text"), b = block.querySelector('.wb-paste-btn[data-paste="view"]');
+    if (!prev || !txt) return;
+    const ready = prev.dataset.ready === "1";
+    prev.hidden = raw || !ready; txt.hidden = !raw && ready;
+    if (b) { b.textContent = raw ? "Show preview" : "Show markdown"; b.setAttribute("aria-pressed", raw ? "true" : "false"); }
+  }
+  function hydratePreviews(scope) {
+    if (!root.wbPaste || !root.wbPaste.preview || !pid) return;
+    scope.querySelectorAll(".wb-paste-md").forEach((block) => {
+      const txt = block.querySelector(".wb-paste-text"), prev = block.querySelector(".wb-paste-preview");
+      if (!txt || !prev) return;
+      root.wbPaste.preview(txt.textContent, (t) => json("POST", API(pid, "/render-md"), { text: t }).then((r) => (r.ok ? r.data.html : null))).then((html) => {
+        if (!html || !block.isConnected) return;
+        prev.innerHTML = html; prev.dataset.ready = "1";
+        showPasteView(block, pasteRaw);
+      });
+    });
   }
 
   // ── the saved chats of the project ──
@@ -937,12 +961,11 @@
       paste_ready: pasteReady || undefined,
       create: createOn || undefined,
       create_kind: (createOn && $("wb-create-kind") && $("wb-create-kind").value) || undefined,
+      // (WB-41/42) how the entity text is laid out, how much the AI may add, and how long it should be
+      paste_format: (pasteReady || createOn) ? copts.format : undefined, paste_kind: (pasteReady && copts.kind) || undefined, creativity: (pasteReady || createOn) ? copts.creativity : undefined, length_words: ((pasteReady || createOn) && copts.length_words) || undefined,
       variants: takeVariants(opts),
       variant_hints: opts.variant_hints || presetHints(takeVariants(opts)),
     };
-    if (createOn) { createOn = false; const cb = $("wb-create"); if (cb) cb.setAttribute("aria-pressed", "false"); const cw = $("wb-create-kind-wrap"); if (cw) cw.hidden = true; const tw = $("wb-create-takes-wrap"); if (tw) tw.hidden = true; const bo = $("wb-batch-open"); if (bo) bo.hidden = true; }
-    if (pasteReady) { pasteReady = false; const pb = $("wb-paste-ready"); if (pb) pb.setAttribute("aria-pressed", "false"); }
-    if (askFirst) { askFirst = false; const b = $("wb-ask-first"); if (b) b.setAttribute("aria-pressed", "false"); }
     // submitted (again, with the same key, when the connection drops: the server starts it only once)
     let r = null;
     for (let attempt = 1; attempt <= 7; attempt++) {
@@ -978,10 +1001,131 @@
       const box = $("wb-chat-input");
       if (pid && box && !box.value && root.ndComposer) box.value = root.ndComposer.read(localStorage, draftKey());
     } catch (e) { /* optional */ }
+    restoreOpts();
     if (!pid) return;
     const first = await loadList(chatId || undefined);
     await open(chatId || first);
   };
+  // ── the composer's options stay as the GM set them (WB-42) ──
+  // They used to be one-message-only toggles reset after every send. Now they are state: saved in this browser at once and in the project's settings (so they come
+  // back on reload, in another chat and on another device), and only "Reset options" puts them back.
+  const O = () => root.wbOptions;
+  let copts = { paste: false, ask_first: false, create: false, format: "structured", kind: "", creativity: "gaps", length_words: 0, length_mode: "auto", variants: 1, takes: 3, hints: "" };
+  const press = (id, on) => { const b = $(id); if (b) b.setAttribute("aria-pressed", on ? "true" : "false"); };
+  function setPaste(on) { pasteReady = !!on; copts.paste = pasteReady; press("wb-paste-ready", pasteReady); }
+  function setAskFirst(on) { askFirst = !!on; copts.ask_first = askFirst; press("wb-ask-first", askFirst); }
+  function setCreate(on) {
+    createOn = !!on; copts.create = createOn; press("wb-create", createOn);
+    const cw = $("wb-create-kind-wrap"); if (cw) cw.hidden = !createOn;
+    const tw = $("wb-create-takes-wrap"); if (tw) tw.hidden = !createOn;
+    const bo = $("wb-batch-open");
+    if (bo) { bo.hidden = !createOn; if (!createOn) { bo.setAttribute("aria-expanded", "false"); const bm = $("wb-batch-mount"); if (bm) { bm.replaceChildren(); bm.hidden = true; } } }
+    syncHintsNow();
+  }
+  function syncHintsNow() { const w = $("wb-hints-wrap"); if (!w) return; const n = (createOn && $("wb-create-takes") && Number($("wb-create-takes").value)) || Number(($("wb-variants-pick") || {}).value) || 1; w.hidden = n < 2; }
+  const setVal = (id, v) => { const e = $(id); if (e) e.value = String(v); };
+  // state -> the page
+  function applyOpts(state) {
+    copts = O().normalize(state);
+    setPaste(copts.paste); setAskFirst(copts.ask_first); setCreate(copts.create);
+    setVal("wb-paste-format", copts.format); setVal("wb-paste-kind", copts.kind); setVal("wb-creativity", copts.creativity);
+    setVal("wb-length", O().presetOf(copts.length_words)); setVal("wb-length-words", copts.length_words || ""); setVal("wb-length-mode", copts.length_mode);
+    setVal("wb-variants-pick", copts.variants); setVal("wb-create-takes", copts.takes); setVal("wb-hints-pick", copts.hints);
+    syncHintsNow(); syncLengthUi();
+    // the ✨ Create kind select keeps its own value
+  }
+  // the page -> state
+  function readOpts() {
+    const v = (id, d) => { const e = $(id); return e ? e.value : d; };
+    const sel = v("wb-length", "0");
+    copts = O().normalize({ paste: pasteReady, ask_first: askFirst, create: createOn, format: v("wb-paste-format", "structured"), kind: v("wb-paste-kind", ""), creativity: v("wb-creativity", "gaps"),
+      length_words: sel === "custom" ? v("wb-length-words", 0) : sel, length_mode: v("wb-length-mode", "auto"), variants: v("wb-variants-pick", 1), takes: v("wb-create-takes", 3), hints: v("wb-hints-pick", "") });
+    return copts;
+  }
+  let saveTimer = null;
+  function persistOpts() {
+    const st = readOpts();
+    syncLengthUi();
+    try { localStorage.setItem(O().storageKey(document.body.dataset.userId, pid), JSON.stringify(st)); } catch (e) { /* optional */ }
+    clearTimeout(saveTimer);
+    saveTimer = setTimeout(() => { if (pid) json("POST", API(pid, "/wb-settings"), { composer: st }).catch(() => {}); }, 500);
+  }
+  // restore for this project: this browser's copy at once, then the project's saved one (it wins when there is one)
+  async function restoreOpts() {
+    let local = null;
+    try { local = JSON.parse(localStorage.getItem(O().storageKey(document.body.dataset.userId, pid)) || "null"); } catch (e) { local = null; }
+    applyOpts(local);
+    if (!pid) return;
+    const myPid = pid;
+    try {
+      const r = await json("GET", API(pid, "/wb-settings"));
+      if (r && r.ok && myPid === pid && !saveTimer) applyOpts(O().choose(r.data && r.data.settings && r.data.settings.composer, local));
+    } catch (e) { /* the browser copy stands */ }
+  }
+  // (WB-42) after an entity-text answer: a cut-off one can be continued; one far from the target length can be redone shorter or longer
+  function lengthBar(m) {
+    const O2 = root.wbOptions, text = String(m.content || "");
+    if (!O2 || !/```nd-text/.test(text)) return null;
+    const cut = O2.truncated(text) || m.finish === "length";
+    const blocks = text.split(/^\s*```nd-text[^\n]*\n/m).slice(1).map((b) => b.split(/^\s*```\s*$/m)[0]);
+    const words = blocks.reduce((n, b) => n + O2.wordCount(b), 0);
+    const target = copts.length_words, state = target ? O2.lengthCheck(target, blocks.join("\n")) : "";
+    if (!cut && (!state || state === "ok")) return null;
+    const bar = document.createElement("div"); bar.className = "wb-length-bar"; bar.setAttribute("role", "status"); bar.setAttribute("aria-live", "polite");
+    const t = document.createElement("span");
+    t.textContent = cut ? "The answer was cut off before the end." : (state === "short" ? "About " + words + " words, shorter than the " + target + " you asked for." : "About " + words + " words, longer than the " + target + " you asked for.");
+    bar.appendChild(t);
+    const mk = (label, title, fn) => { const b = document.createElement("button"); b.type = "button"; b.className = "wb-paste-btn"; b.textContent = label; b.title = title; b.onclick = () => { if (!busy) fn(); }; bar.appendChild(b); };
+    if (cut) mk("Continue writing", "Ask the model to carry on from where it stopped", () => ask("Continue writing from exactly where you stopped. Keep the same format and the same nd-text block style; do not repeat what you already wrote."));
+    if (target && state === "long") mk("Shorter", "Write it again at about 60% of the target", () => { setLen(Math.round(target * 0.6)); regenerate(); });
+    if (target && (state === "short" || cut)) mk("Longer", "Write it again at about 160% of the target", () => { setLen(Math.round(target * 1.6)); regenerate(); });
+    return bar;
+  }
+  function setLen(n) {
+    const v = Math.max(O().MIN_WORDS, Math.min(O().MAX_WORDS, n));
+    copts.length_words = v; setVal("wb-length", O().presetOf(v)); setVal("wb-length-words", v);
+    persistOpts();
+  }
+  // the length controls: the number box, the estimate line, the mode choice, the job button
+  let estTimer = null, lastEst = null;
+  function syncLengthUi() {
+    const words = copts.length_words, sel = $("wb-length");
+    const lw = $("wb-length-words-wrap"); if (lw) lw.hidden = !(sel && sel.value === "custom");
+    const mw = $("wb-length-mode-wrap"); if (mw) mw.hidden = words < 600;
+    const st = $("wb-opts-state"); if (st) { const n = O().changed(copts).length; st.textContent = n ? "(" + n + " set)" : ""; }
+    const est = $("wb-length-est");
+    clearTimeout(estTimer);
+    if (!est) return;
+    if (!words || !pid) { est.textContent = ""; lastEst = null; const lb = $("wb-long-start"); if (lb) lb.hidden = true; return; }
+    estTimer = setTimeout(async () => {
+      const r = await json("POST", API(pid, "/length-estimate"), { words, text: ($("wb-chat-input") || {}).value || "", window: await windowTokens(), think: wbThink() }).catch(() => null);
+      if (!r || !r.ok || copts.length_words !== words) return;
+      lastEst = r.data;
+      est.textContent = O().estimateText(r.data.estimate, r.data.russian, copts.length_mode);
+      const useSections = copts.length_mode === "sections" || (copts.length_mode === "auto" && r.data.estimate.recommended === "sections");
+      const lb = $("wb-long-start"); if (lb) lb.hidden = !(useSections && root.wbLong);
+    }, 250);
+  }
+  function wireOpts() {
+    ["wb-paste-format", "wb-paste-kind", "wb-creativity", "wb-length", "wb-length-words", "wb-length-mode", "wb-variants-pick", "wb-create-takes", "wb-hints-pick"].forEach((id) => {
+      const e = $(id); if (!e) return;
+      e.addEventListener("change", () => {
+        if (id === "wb-length") { const lw = $("wb-length-words"); if (e.value !== "custom" && lw) lw.value = e.value === "0" ? "" : e.value; }
+        persistOpts();
+      });
+    });
+    const lw = $("wb-length-words"); if (lw) lw.addEventListener("input", () => persistOpts());
+    const rs = $("wb-options-reset");
+    if (rs) rs.onclick = () => {
+      applyOpts(null);
+      try { localStorage.removeItem(O().storageKey(document.body.dataset.userId, pid)); } catch (e) { /* optional */ }
+      clearTimeout(saveTimer); saveTimer = null;
+      if (pid) json("POST", API(pid, "/wb-settings"), { composer: null }).catch(() => {});
+      say("Options are back to their defaults.");
+    };
+    const lb = $("wb-long-start");
+    if (lb) lb.onclick = () => { if (root.wbLong) root.wbLong.mount($("wb-long-mount"), pid, { words: copts.length_words, text: ($("wb-chat-input") || {}).value || "", kind: copts.kind, creativity: copts.creativity, russian: !!(lastEst && lastEst.russian), estimate: lastEst && lastEst.estimate }); };
+  }
   let attach = null;
   function init() {
     const input = $("wb-chat-input");
@@ -1004,7 +1148,7 @@
     ["wb-variants-pick", "wb-create-takes"].forEach((id) => { const e = $(id); if (e) e.addEventListener("change", syncHints); });
     syncHints();
     const createBtn = $("wb-create");
-    if (createBtn) createBtn.onclick = () => { createOn = !createOn; createBtn.setAttribute("aria-pressed", createOn ? "true" : "false"); const cw = $("wb-create-kind-wrap"); if (cw) cw.hidden = !createOn; const tw = $("wb-create-takes-wrap"); if (tw) tw.hidden = !createOn; syncHints(); const bo = $("wb-batch-open"); if (bo) { bo.hidden = !createOn; if (!createOn) { bo.setAttribute("aria-expanded", "false"); const bm = $("wb-batch-mount"); if (bm) { bm.replaceChildren(); bm.hidden = true; } } } };
+    if (createBtn) createBtn.onclick = () => { setCreate(!createOn); persistOpts(); };
     // (WB-24) "Make several…": a batch job from one brief
     const batchBtn = $("wb-batch-open");
     if (batchBtn && root.wbBatch) batchBtn.onclick = () => {
@@ -1015,11 +1159,12 @@
       batchBtn.setAttribute("aria-expanded", "true");
     };
     const pasteBtn = $("wb-paste-ready");
-    if (pasteBtn) pasteBtn.onclick = () => { pasteReady = !pasteReady; pasteBtn.setAttribute("aria-pressed", pasteReady ? "true" : "false"); };
+    if (pasteBtn) pasteBtn.onclick = () => { setPaste(!pasteReady); persistOpts(); };
     const logBox = $("wb-chat-log");
     if (logBox && !logBox.dataset.paste) { logBox.dataset.paste = "1"; logBox.addEventListener("click", pasteClick); logBox.addEventListener("click", draftClick); }
     const askFirstBtn = $("wb-ask-first");
-    if (askFirstBtn) askFirstBtn.onclick = () => { askFirst = !askFirst; askFirstBtn.setAttribute("aria-pressed", askFirst ? "true" : "false"); };
+    if (askFirstBtn) askFirstBtn.onclick = () => { setAskFirst(!askFirst); persistOpts(); };
+    wireOpts();
     input.addEventListener("keydown", (e) => {
       if (e.key === "Escape" && busy) { e.preventDefault(); cancelTurn(); return; }
       if (e.key === "ArrowUp" && !input.value && !e.shiftKey && !e.altKey && !e.ctrlKey && !e.metaKey && root.ndComposer) {

@@ -10,8 +10,73 @@ use std::sync::OnceLock;
 /// The field names a block may carry; anything else is kept as written (a template field the GM asked for)
 pub const NOTES_FIELD: &str = "notes";
 
-/// What the system prompt gets while the answer must be paste-ready
-pub const PASTE_READY_TEXT: &str = "\n\nPASTE-READY ENTITY TEXT. The GM wants text to paste straight into a world entity, not an analysis. Write each field in its own fenced block: ```nd-text field: name, then ```nd-text field: summary (one or two sentences), then ```nd-text field: description (the full text), and one block per other field the GM asked for (use the template's field names). Inside a block write only the finished text: natural prose in the voice of this world, in the language the GM wrote to you (Russian if they wrote Russian). No citation marks ([S1], [[...]]), no bracket labels ([Proposed], [Open], [Inferred]), no bold or other markdown marks used as labels, no headings unless the entity's template uses them, no \"What it is / Where it sits / Core function\" structure, no quotes of the evidence, no comments about the text. Use what the world already says; where it says nothing, invent in keeping with it and do not mark the invention. Anything you are unsure of, any open question and any choice the GM should make goes into a last block ```nd-text field: notes (\"Notes for you\"), never into the text itself. If you need answers from the GM before you can write, ask the questions first and write the blocks after. If you offer variants, every variant holds its own complete set of blocks.";
+/// The part of the paste-ready prompt every format shares: the blocks, the voice, what must never be in the text (WB-28)
+pub const PASTE_READY_TEXT: &str = "\n\nPASTE-READY ENTITY TEXT. The GM wants text to paste straight into a world entity, not an analysis. Write each field in its own fenced block: ```nd-text field: name, then ```nd-text field: summary, then ```nd-text field: description (the full text), and one block per other field the GM asked for (use the template's field names). Write in the voice of this world and in the language the GM wrote to you (Russian if they wrote Russian). The name is plain text; the summary is one or two plain sentences, no markdown. No citation marks ([S1], [[...]]), no bracket labels ([Proposed], [Open], [Inferred]), no quotes of the evidence, no comments about the text. Use what the world already says; where it says nothing, invent in keeping with it and do not mark the invention inside the text. Anything you are unsure of, any open question and any choice the GM should make goes into a last block ```nd-text field: notes (\"Notes for you\"), never into the text itself. If you need answers from the GM before you can write, ask the questions first and write the blocks after. If you offer variants, every variant holds its own complete set of blocks.";
+
+/// How the description is laid out (WB-41): the choice next to "Write as entity text"
+pub const FORMAT_STRUCTURED: &str = "structured";
+pub const FORMAT_PLAIN: &str = "plain";
+pub const FORMAT_SHORT: &str = "short";
+pub const FORMATS: [&str; 3] = [FORMAT_STRUCTURED, FORMAT_PLAIN, FORMAT_SHORT];
+
+/// What entity pages render (the same renderer as `nd_render::md::render_md`): CommonMark with tables and strikethrough; raw HTML is shown as text. Names of other
+/// entities link by themselves when the page is shown, so the text just spells them.
+const SYNTAX: &str = "\n\nDESCRIPTION FORMAT (markdown, written for how entity pages render it). Allowed: # and ## headings, short paragraphs of 3 to 5 sentences (never a wall of text), **bold** for key terms and names, *italics* for the tagline and flavour, - bullet lists and 1. numbered lists (steps, ranks, members, hooks), tables with a header row for stats and comparisons, --- between the header and the body, > for an in-world quote. Not allowed: HTML, code fences, [[links]], footnotes, task lists, images. Write other entities' names plainly: the page links them by itself. Use the layout below for this kind of entity; drop a section that has nothing to say rather than padding it.\n";
+
+const PLAIN_TEXT: &str = "\n\nDESCRIPTION FORMAT: plain prose in short paragraphs (3 to 5 sentences each, a blank line between), no headings, lists, tables or bold.";
+const SHORT_TEXT: &str = "\n\nDESCRIPTION FORMAT: short. One tagline sentence in italics, then one paragraph of 3 to 5 sentences, then at most 3 bullet points of hooks. No headings.";
+
+pub const SKELETON_CHARACTER: &str = "# {Name}\n*One-line tagline.*\n\n**Role:** … · **Affiliation:** … · **Status:** …\n\n---\n\n## Overview\nWho they are and what they want (2 short paragraphs).\n\n## Manner and look\n- **Look:** …\n- **Voice:** …\n\n## Ties\n- **Name** — relation\n\n## Secrets and hooks\n1. …\n\n> \"A line they would say.\"";
+pub const SKELETON_LOCATION: &str = "# {Name}\n*One-line tagline.*\n\n**Type:** … · **Region:** … · **Status:** …\n\n---\n\n## Overview\nWhat it is and how it feels (2 short paragraphs).\n\n## How it works\n- who runs it, what happens here, the rules of the place\n\n## People and places\n- **Name** — role or what it is\n\n## Open questions\n- hooks the GM can pick up";
+pub const SKELETON_FACTION: &str = "# {Name}\n*One-line tagline.*\n\n**Type:** … · **Leader:** … · **Base:** … · **Standing:** …\n\n---\n\n## Overview\nWhat they want and how they act (2 short paragraphs).\n\n## Structure\n| Rank | Role | Known holder |\n|---|---|---|\n| … | … | … |\n\n## Allies and enemies\n- **Name** — why\n\n## Hooks\n1. …";
+pub const SKELETON_ITEM: &str = "# {Name}\n*One-line tagline.*\n\n**Type:** … · **Rarity:** … · **Held by:** …\n\n---\n\n## What it is\nLook and feel (1 short paragraph).\n\n## What it does\n- effect, cost, limits\n\n## History\nWho made it and who had it (1 short paragraph).\n\n## Hooks\n1. …";
+pub const SKELETON_CREATURE: &str = "# {Name}\n*One-line tagline.*\n\n**Kind:** … · **Habitat:** … · **Danger:** …\n\n---\n\n## Overview\nLook, behaviour, what it wants (2 short paragraphs).\n\n## Abilities\n- **Name** — what it does\n\n## Lair and signs\n- where it lives, what it leaves behind\n\n## Encounters\n1. …";
+pub const SKELETON_QUEST: &str = "# {Name}\n*One-line tagline.*\n\n**Giver:** … · **Where:** … · **Reward:** … · **Status:** …\n\n---\n\n## Situation\nWhat is wrong and why now (1 to 2 short paragraphs).\n\n## Steps\n1. …\n2. …\n\n## Complications\n- twists and who gets in the way\n\n## Outcomes\n- success / failure / something else";
+pub const SKELETON_EVENT: &str = "# {Name}\n*One-line tagline.*\n\n**When:** … · **Where:** … · **Who:** …\n\n---\n\n## What happened\nThe event in 2 short paragraphs.\n\n## Timeline\n1. **When** — what\n\n## Consequences\n- who is affected and how\n\n## Open questions\n- what nobody knows yet";
+pub const SKELETON_LORE: &str = "# {Name}\n*One-line tagline.*\n\n**Topic:** … · **Scope:** … · **Status:** …\n\n---\n\n## Overview\nThe idea in 2 short paragraphs.\n\n## How it works\n- the rules, the customs, the limits\n\n## Who is involved\n- **Name** — part they play\n\n## Open questions\n- what the GM still has to decide";
+
+/// The layout for one kind of entity (anything that is not a known kind gets the general lore layout)
+pub fn skeleton_for(kind: &str) -> &'static str {
+    match kind_group(kind) {
+        "character" => SKELETON_CHARACTER,
+        "location" => SKELETON_LOCATION,
+        "faction" => SKELETON_FACTION,
+        "item" => SKELETON_ITEM,
+        "creature" => SKELETON_CREATURE,
+        "quest" => SKELETON_QUEST,
+        "event" => SKELETON_EVENT,
+        _ => SKELETON_LORE,
+    }
+}
+
+/// The layout group of a kind name or of words in a request (English and Russian): character, location, faction, item, creature, quest, event, or lore
+pub fn kind_group(text: &str) -> &'static str {
+    let t = text.to_lowercase();
+    let has = |words: &[&str]| words.iter().any(|w| t.contains(w));
+    if has(&["quest", "mission", "квест", "задани"]) { "quest" }
+    else if has(&["creature", "monster", "beast", "существ", "монстр", "зверь"]) { "creature" }
+    else if has(&["faction", "organi", "guild", "order", "clan", "фракци", "организаци", "гильд", "орден", "клан"]) { "faction" }
+    else if has(&["location", "place", "city", "town", "village", "tavern", "barracks", "district", "region", "room", "локаци", "место", "город", "деревн", "таверн", "казарм", "район", "регион"]) { "location" }
+    else if has(&["item", "weapon", "artifact", "artefact", "armor", "armour", "предмет", "оружи", "артефакт", "доспех"]) { "item" }
+    else if has(&["event", "battle", "war", "событи", "битв", "войн"]) { "event" }
+    else if has(&["character", "npc", "person", "deity", "god", "персонаж", "нпс", "божеств", "бог "]) { "character" }
+    else { "lore" }
+}
+
+/// The whole paste-ready prompt: the shared part, then the layout for `format` (and, when structured, the one for this kind). `kind` is the GM's pick or words from
+/// their request; `request` is used when no kind was picked.
+pub fn prompt(kind: &str, request: &str, format: &str) -> String {
+    let mut out = String::from(PASTE_READY_TEXT);
+    match format {
+        FORMAT_PLAIN => out.push_str(PLAIN_TEXT),
+        FORMAT_SHORT => out.push_str(SHORT_TEXT),
+        _ => {
+            out.push_str(SYNTAX);
+            out.push_str(skeleton_for(if kind.trim().is_empty() { request } else { kind }));
+        }
+    }
+    out
+}
 
 /// Words that make a request ask for entity text (written or described, for an entity of this kind)
 const VERBS: &[&str] = &["write", "draft", "describe", "compose", "rewrite", "напиши", "написать", "опиши", "описать", "составь", "придумай", "сочини", "перепиши", "оформи", "сформулируй"];
@@ -182,6 +247,53 @@ mod tests {
         assert_eq!(blocks(&c)[1].1, "Who owns it?");
         // other fences and unrelated text are left alone
         assert_eq!(clean_answer("```chart\n{\"a\": [S1]}\n```"), "```chart\n{\"a\": [S1]}\n```");
+    }
+
+    /// A realistic structured answer in the Arena entity-page style: every construct the entity renderer supports
+    const GOLDEN: &str = "```nd-text field: name\nThe Arena\n```\n\n```nd-text field: summary\nA pit under Lattis where duels are fought at dusk.\n```\n\n```nd-text field: description\n# The Arena\n*Blood, coin and a crowd that never sleeps.*\n\n**Type:** Location · **Region:** Lattis · **Status:** Open\n\n---\n\n## Overview\nThe **Arena** lies under Lattis. It is run by the guild and fed by wagers.\n\nFights start at dusk.\n\n## How it works\n1. Fighters sign the ledger.\n2. The crowd bets.\n- **Rule:** no blades at the gate\n\n## Ranks\n| Rank | Purse |\n|---|---|\n| Pit | 2 sp |\n| Gold | 20 gp |\n\n> \"Dusk comes, and the sand drinks.\" — a regular\n\nSee [the map](/map).\n```";
+
+    #[test]
+    fn a_structured_answer_keeps_every_markdown_construct() {
+        let c = clean_answer(GOLDEN);
+        assert_eq!(c, GOLDEN, "nothing legitimate is stripped");
+        let b = blocks(&c);
+        assert_eq!(b.len(), 3);
+        assert!(b[2].1.starts_with("# The Arena\n*Blood, coin") && b[2].1.contains("| Pit | 2 sp |") && b[2].1.contains("\n---\n") && b[2].1.contains("> \"Dusk"), "{}", b[2].1);
+    }
+
+    #[test]
+    fn artifacts_inside_structured_text_still_go() {
+        let dirty = GOLDEN.replace("## Overview", "## Overview **[Proposed]**").replace("The **Arena** lies", "The **Arena lies").replace("Fights start at dusk.", "Fights start at dusk [S2]. [Open]");
+        let c = clean_answer(&dirty);
+        assert!(c.contains("## Overview\n") && !c.contains("[Proposed]") && !c.contains("[S2]") && !c.contains("[Open]"), "{c}");
+        assert!(c.contains("The Arena lies under Lattis."), "an unpaired ** goes, the line stays: {c}");
+        assert!(c.contains("| Pit | 2 sp |") && c.contains("1. Fighters sign the ledger.") && c.contains("[the map](/map)"), "{c}");
+        assert!(c.contains("Fights start at dusk."), "{c}");
+    }
+
+    #[test]
+    fn the_renderer_the_entity_page_uses_renders_the_golden_sample() {
+        // the same function the entity page uses (nd_render::md::render_md): every construct of the layout becomes its element
+        let body = blocks(GOLDEN)[2].1.clone();
+        let html = nd_render::md::render_md(&body);
+        for tag in ["<h1>The Arena</h1>", "<h2>Overview</h2>", "<em>Blood, coin and a crowd that never sleeps.</em>", "<strong>Type:</strong>", "<hr", "<ol>", "<ul>", "<table>", "<th>Rank</th>", "<blockquote>", "<a href=\"/map\">"] {
+            assert!(html.contains(tag), "{tag} missing in {html}");
+        }
+        assert!(!html.contains("&lt;"), "nothing was escaped away: {html}");
+    }
+
+    #[test]
+    fn every_skeleton_only_uses_what_the_renderer_supports() {
+        for (k, sk) in [("character", SKELETON_CHARACTER), ("location", SKELETON_LOCATION), ("faction", SKELETON_FACTION), ("item", SKELETON_ITEM), ("creature", SKELETON_CREATURE), ("quest", SKELETON_QUEST), ("event", SKELETON_EVENT), ("lore", SKELETON_LORE)] {
+            assert!(sk.chars().count() < 520, "{k} stays short for small models: {}", sk.chars().count());
+            let html = nd_render::md::render_md(sk);
+            assert!(html.contains("<h1>") && html.contains("<h2>") && html.contains("<hr"), "{k}: {html}");
+            assert!(!sk.contains("```") && !sk.contains("[[") && !sk.contains('<'), "{k}");
+        }
+        assert_eq!(skeleton_for("faction"), SKELETON_FACTION);
+        assert_eq!(skeleton_for("Гильдия воров"), SKELETON_FACTION);
+        assert_eq!(skeleton_for("казармы, локация"), SKELETON_LOCATION);
+        assert_eq!(skeleton_for("something else"), SKELETON_LORE);
     }
 
     #[test]

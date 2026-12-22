@@ -816,3 +816,88 @@ async fn a_hint_preset_reaches_every_take_and_a_rewrite() {
     let n = r.seen().len();
     assert!(!r.sys(n - 2).contains("variant 1 of 2:"), "{}", r.sys(n - 2));
 }
+
+// ── WB-41 / WB-42: markdown layout per kind, format choice, creativity, length ─────────────────────────────────
+
+fn body_of(r: &Rig) -> Value {
+    r.s.seen.lock().unwrap().last().cloned().unwrap_or(Value::Null)
+}
+
+#[tokio::test]
+async fn the_prompt_carries_the_layout_for_the_kind_and_the_syntax_the_page_renders() {
+    for (text, want, not) in [
+        ("Write the description of the Barracks location", "## How it works", "## Steps"),
+        ("Опиши гильдию воров", "## Structure", "## Lair and signs"),
+        ("Describe a character: the ferryman Orrin", "## Manner and look", "## Hooks\n1. …\n\n> "),
+        ("Write the description of a quest to find the courier", "## Steps", "## Structure"),
+    ] {
+        let r = rig("wb41_kind", vec!["Fine."], 0).await;
+        let (_, v) = r.ask(json!({"client_key": "k1", "text": text})).await;
+        r.finished(v["turn_id"].as_i64().unwrap()).await;
+        let s = system_of(&r);
+        assert!(s.contains("DESCRIPTION FORMAT (markdown") && s.contains("the page links them by itself") && s.contains("Not allowed: HTML, code fences, [[links]]"), "{text}: {s}");
+        assert!(s.contains(want) && !s.contains(not), "{text}: wanted {want:?}");
+    }
+}
+
+#[tokio::test]
+async fn the_format_choice_and_a_picked_kind_change_the_layout() {
+    let r = rig("wb41_format", vec!["Fine."], 0).await;
+    let (_, v) = r.ask(json!({"client_key": "f1", "text": "Write the description of the Arena", "paste_format": "plain"})).await;
+    r.finished(v["turn_id"].as_i64().unwrap()).await;
+    let s = system_of(&r);
+    assert!(s.contains("plain prose in short paragraphs") && !s.contains("## Overview"), "{s}");
+    let (_, v) = r.ask(json!({"client_key": "f2", "text": "Write the description of the Arena", "paste_format": "short"})).await;
+    r.finished(v["turn_id"].as_i64().unwrap()).await;
+    let s = system_of(&r);
+    assert!(s.contains("DESCRIPTION FORMAT: short") && !s.contains("## Overview"));
+    // a picked kind beats the words of the request; an unknown format is the structured default
+    let (_, v) = r.ask(json!({"client_key": "f3", "text": "Write the description of the Arena", "paste_kind": "creature", "paste_format": "bogus"})).await;
+    r.finished(v["turn_id"].as_i64().unwrap()).await;
+    assert!(system_of(&r).contains("## Lair and signs"));
+    // no skeleton on a turn that is not paste-ready
+    let (_, v) = r.ask(json!({"client_key": "f4"})).await;
+    r.finished(v["turn_id"].as_i64().unwrap()).await;
+    assert!(!system_of(&r).contains("DESCRIPTION FORMAT"));
+}
+
+#[tokio::test]
+async fn creativity_changes_the_prompt_and_nudges_the_temperature_below_the_gms_own() {
+    let r = rig("wb42_creativity", vec!["Fine."], 0).await;
+    for (level, words) in [("lore", "stick to the lore"), ("gaps", "fill small gaps"), ("inventive", "be inventive"), ("wild", "go wild"), ("nonsense", "fill small gaps")] {
+        let (_, v) = r.ask(json!({"client_key": format!("c-{level}"), "paste_ready": true, "creativity": level})).await;
+        r.finished(v["turn_id"].as_i64().unwrap()).await;
+        assert!(system_of(&r).contains(words), "{level}");
+    }
+    let (_, v) = r.ask(json!({"client_key": "c-lore-t", "paste_ready": true, "creativity": "lore"})).await;
+    r.finished(v["turn_id"].as_i64().unwrap()).await;
+    let t = body_of(&r)["temperature"].as_f64().unwrap();
+    let (_, v) = r.ask(json!({"client_key": "c-gaps-t", "paste_ready": true, "creativity": "gaps"})).await;
+    r.finished(v["turn_id"].as_i64().unwrap()).await;
+    let base = body_of(&r)["temperature"].as_f64().unwrap_or(1.0);
+    assert!(t < base, "lore runs cooler ({t} < {base})");
+    // the GM's explicit temperature is never changed
+    let (_, v) = r.ask(json!({"client_key": "c-exp", "paste_ready": true, "creativity": "wild", "sampling": {"temperature": 0.9}})).await;
+    r.finished(v["turn_id"].as_i64().unwrap()).await;
+    assert_eq!(body_of(&r)["temperature"].as_f64(), Some(0.9));
+    // a plain question is not touched at all
+    let (_, v) = r.ask(json!({"client_key": "c-plain", "creativity": "wild"})).await;
+    r.finished(v["turn_id"].as_i64().unwrap()).await;
+    assert!(!system_of(&r).contains("HOW MUCH TO ADD"));
+}
+
+#[tokio::test]
+async fn a_length_target_reaches_the_prompt_and_the_output_budget() {
+    let r = rig("wb42_length", vec!["Fine."], 0).await;
+    let (_, v) = r.ask(json!({"client_key": "l1", "paste_ready": true, "length_words": 600})).await;
+    r.finished(v["turn_id"].as_i64().unwrap()).await;
+    assert!(system_of(&r).contains("about 600 words"), "{}", system_of(&r));
+    let mt = body_of(&r)["max_tokens"].as_i64().unwrap_or(0);
+    assert!(mt >= 600 * 133 / 100, "the budget covers the target: {mt}");
+    let (_, v) = r.ask(json!({"client_key": "l2", "paste_ready": true, "length_words": 3})).await;
+    r.finished(v["turn_id"].as_i64().unwrap()).await;
+    assert!(system_of(&r).contains("about 10 words") || system_of(&r).contains("tagline"), "clamped up to 10 words");
+    let (_, v) = r.ask(json!({"client_key": "l3", "paste_ready": true})).await;
+    r.finished(v["turn_id"].as_i64().unwrap()).await;
+    assert!(!system_of(&r).contains("LENGTH:"));
+}

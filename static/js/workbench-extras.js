@@ -168,7 +168,7 @@
     bar.append(go, lv, say);
     return bar;
   }
-  if (typeof _jobDetails === 'function') { const o = _jobDetails; window._jobDetails = _jobDetails = function (job) { const d = o.apply(this, arguments); if (job.playbook !== 'create_batch' && !['pending', 'generating', 'running'].includes(job.status)) d.appendChild(rerunBar(job)); return d; }; }
+  if (typeof _jobDetails === 'function') { const o = _jobDetails; window._jobDetails = _jobDetails = function (job) { const d = o.apply(this, arguments); if (job.playbook !== 'create_batch' && job.playbook !== 'long_text' && !['pending', 'generating', 'running'].includes(job.status)) d.appendChild(rerunBar(job)); return d; }; }
 
   // ── reports: tick two to compare them side by side ──
   const lines = (t) => String(t || '').split('\n').map((l) => l.trim()).filter(Boolean);

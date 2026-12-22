@@ -507,7 +507,7 @@ async function loadProjectReports(pid) {
 let _jobPoll = null;
 function _jobLine(job) {
   const r = job.result || {};
-  if (job.playbook === 'create_batch' && window.wbBatch) return ['batch', (r.goal || '').slice(0, 80), window.wbBatch.progressLine(job)].filter(Boolean).join(' · ');
+  if ((job.playbook === 'create_batch' || job.playbook === 'long_text') && window.wbBatch) return [job.playbook === 'long_text' ? 'long text' : 'batch', (r.goal || '').slice(0, 80), window.wbBatch.progressLine(job)].filter(Boolean).join(' · ');
   const bits = [job.status, job.playbook === 'agent' ? 'agent' : job.playbook === 'deep_audit' ? 'deep audit' : job.playbook === 'media_read' ? 'media read' : job.playbook];
   if (job.result && job.result.think && job.result.think !== 'off') bits.push('🧠 ' + job.result.think);
   if (r.goal) bits.push(r.goal.slice(0, 90));
@@ -521,7 +521,7 @@ function _jobDetails(job) {
   box.style.cssText = 'margin:.2rem 0 .3rem 1rem;padding-left:.5rem;border-left:2px solid var(--border);font-size:.74rem;color:var(--text-dim)';
   const add = (t) => { const d = document.createElement('div'); d.textContent = t; box.appendChild(d); };
   if (job.error) add('Error: ' + job.error);
-  if (job.playbook === 'create_batch' && window.wbBatch) { window.wbBatch.itemLines(job).forEach(add); if (!box.childNodes.length) add('No items yet.'); return box; }
+  if ((job.playbook === 'create_batch' || job.playbook === 'long_text') && window.wbBatch) { window.wbBatch.itemLines(job).forEach(add); if (!box.childNodes.length) add('No items yet.'); return box; }
   if (r.goal && job.playbook !== 'agent') add('Goal: ' + r.goal);
   if (r.text) {
     const body = document.createElement('div');
@@ -578,7 +578,7 @@ async function loadProjectJobs(pid) {
     jobs.forEach((j) => {
       const was = window._wbJobStates[j.id];
       if (was && ['pending', 'generating', 'running'].includes(was) && !['pending', 'generating', 'running'].includes(j.status)) {
-        const what = j.playbook === 'create_batch' ? 'The batch' : j.playbook === 'agent' ? 'The agent' : j.playbook === 'deep_audit' ? 'The deep audit' : j.playbook === 'media_read' ? 'The media read' : 'The ' + j.playbook.replace(/_/g, ' ') + ' playbook';
+        const what = j.playbook === 'create_batch' ? 'The batch' : j.playbook === 'long_text' ? 'The long text' : j.playbook === 'agent' ? 'The agent' : j.playbook === 'deep_audit' ? 'The deep audit' : j.playbook === 'media_read' ? 'The media read' : 'The ' + j.playbook.replace(/_/g, ' ') + ' playbook';
         wbToast(what + (['failed', 'error'].includes(j.status) ? ' failed.' : j.status === 'cancelled' ? ' was cancelled.' : ' finished.'), ['failed', 'error'].includes(j.status));
       }
       window._wbJobStates[j.id] = j.status;
@@ -602,7 +602,7 @@ async function loadProjectJobs(pid) {
       if (['pending', 'generating', 'running'].includes(job.status)) {
         btn('Cancel', async () => { await fetch('/api/ai/projects/' + pid + '/jobs/' + job.id + '/cancel', { method: 'POST', credentials: 'same-origin' }); await loadProjectJobs(pid); });
       }
-      if (job.playbook === 'create_batch') {
+      if (job.playbook === 'create_batch' || job.playbook === 'long_text') {
         if (window.wbBatch && window.wbBatch.canContinue(job)) btn('Continue', async () => { await fetch('/api/ai/projects/' + pid + '/jobs/' + job.id + '/restart', { method: 'POST', credentials: 'same-origin' }); await loadProjectJobs(pid); });
       } else if ((job.status === 'cancelled' || job.status === 'error') && job.playbook !== 'agent' && job.playbook !== 'deep_audit' && job.playbook !== 'media_read') {
         btn('Restart', async () => { await fetch('/api/ai/projects/' + pid + '/jobs/' + job.id + '/restart', { method: 'POST', credentials: 'same-origin' }); await loadProjectJobs(pid); });

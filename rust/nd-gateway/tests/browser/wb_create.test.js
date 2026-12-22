@@ -39,7 +39,7 @@ for (const look of W.LOOKS) {
     const chip = page.locator('.wb-draft-chip', { hasText: smith });
     await chip.waitFor({ timeout: 20000 });
     await page.waitForSelector('#wb-chat-send:not([disabled])');
-    assert.equal(await page.getAttribute('#wb-create', 'aria-pressed'), 'false', 'one message only');
+    assert.equal(await page.getAttribute('#wb-create', 'aria-pressed'), 'true', 'WB-42: the GM turned Create on, so it stays on until turned off');
     assert.ok(!(await page.locator('#wb-chat-log').innerText()).includes('nd-draft'), 'no raw block');
     const o = await W.overflow(page);
     assert.ok(o.scrollWidth <= o.clientWidth + 1, 'sideways scroll ' + JSON.stringify(o));

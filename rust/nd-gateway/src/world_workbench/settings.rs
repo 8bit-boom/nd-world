@@ -142,10 +142,46 @@ pub(crate) fn remember(db: &Connection, wid: i64, pid: i64, lines: &[String]) ->
     db.execute("UPDATE ai_projects SET wb_settings_json=?1 WHERE id=?2 AND world_id=?3", params![nd_render::py_dumps_compact(&saved), pid, wid]).is_ok()
 }
 
+/// (WB-42) The composer's options as the GM left them (persisted per project so they survive sending, reloading and switching chats): only these keys, each checked.
+/// Booleans: paste, ask_first, create. Choices: format, creativity, length_mode ("auto", "one", "sections"), kind (a short word), hints. Numbers: length_words
+/// (0 or 10..10000), variants and takes (1..4).
+pub(crate) fn read_composer(v: &Value) -> Result<Value, String> {
+    let Some(o) = v.as_object() else { return Err("composer must be an object".into()) };
+    let mut out = Map::new();
+    for (k, val) in o {
+        match k.as_str() {
+            "paste" | "ask_first" | "create" => { out.insert(k.clone(), json!(val.as_bool().ok_or_else(|| format!("composer.{k} must be true or false"))?)); }
+            "format" => { let f = val.as_str().unwrap_or(""); if !super::paste::FORMATS.contains(&f) { return Err("composer.format must be structured, plain or short".into()); } out.insert(k.clone(), json!(f)); }
+            "creativity" => { let f = val.as_str().unwrap_or(""); if !super::tune::LEVELS.contains(&f) { return Err("composer.creativity must be lore, gaps, inventive or wild".into()); } out.insert(k.clone(), json!(f)); }
+            "length_mode" => { let f = val.as_str().unwrap_or(""); if !["auto", "one", "sections"].contains(&f) { return Err("composer.length_mode must be auto, one or sections".into()); } out.insert(k.clone(), json!(f)); }
+            "hints" => { let f = val.as_str().unwrap_or(""); if f.len() > 8 || !f.chars().all(|c| c.is_ascii_alphanumeric()) { return Err("composer.hints is not a known preset".into()); } out.insert(k.clone(), json!(f)); }
+            "kind" => { let f = val.as_str().unwrap_or(""); if f.chars().count() > 40 || !f.chars().all(|c| c.is_alphanumeric() || c == '_' || c == '-' || c == ' ') { return Err("composer.kind is not a kind name".into()); } out.insert(k.clone(), json!(f)); }
+            "length_words" => { let n = val.as_i64().ok_or("composer.length_words must be a whole number")?; if n != 0 && !(super::tune::MIN_WORDS..=super::tune::MAX_WORDS).contains(&n) { return Err(format!("composer.length_words must be 0 or {} to {}", super::tune::MIN_WORDS, super::tune::MAX_WORDS)); } out.insert(k.clone(), json!(n)); }
+            "variants" | "takes" => { let n = val.as_i64().filter(|n| (1..=4).contains(n)).ok_or_else(|| format!("composer.{k} must be 1 to 4"))?; out.insert(k.clone(), json!(n)); }
+            _ => return Err(format!("composer.{k} is not an option")),
+        }
+    }
+    Ok(Value::Object(out))
+}
+
+/// The saved composer options of a project (an empty object when none were saved)
+pub(crate) fn project_composer(db: &Connection, wid: i64, pid: i64) -> Value {
+    load_raw(db, wid, pid).get("composer").filter(|c| c.is_object()).cloned().unwrap_or_else(|| json!({}))
+}
+
 /// Check and store the ask and variant keys of a settings POST into `saved`
 fn save_ask_keys(saved: &mut Value, input: &Map<String, Value>) -> Result<(), String> {
     if let Some(v) = input.get("prefs") {
         saved["prefs"] = json!(read_prefs(v)?);
+    }
+    if let Some(v) = input.get("composer") {
+        // a partial update merges into what is saved; null clears everything ("Reset options")
+        if v.is_null() { saved["composer"] = json!({}); } else {
+            let new = read_composer(v)?;
+            let mut cur = saved.get("composer").and_then(Value::as_object).cloned().unwrap_or_default();
+            for (k, x) in new.as_object().cloned().unwrap_or_default() { cur.insert(k, x); }
+            saved["composer"] = Value::Object(cur);
+        }
     }
     if let Some(v) = input.get("ask_mode") {
         match v.as_str() {
@@ -298,7 +334,7 @@ pub(super) fn serve(db: &Connection, wid: i64, pid: i64, post: bool, query_think
     let off = b.as_ref().is_some_and(|b| crate::model_profile::is_off(&b.per_model, &b.model));
     reply(StatusCode::OK, &json!({
         "ok": true, "model": model,
-        "settings": {"sampling": project, "script_followup": project_followup(db, wid, pid), "ask_mode": ask.mode, "max_asks": ask.max_asks, "variants": ask.variants, "inline_variants": ask.inline, "prefs": project_prefs(db, wid, pid)},
+        "settings": {"sampling": project, "script_followup": project_followup(db, wid, pid), "ask_mode": ask.mode, "max_asks": ask.max_asks, "variants": ask.variants, "inline_variants": ask.inline, "prefs": project_prefs(db, wid, pid), "composer": project_composer(db, wid, pid)},
         "effective": eff, "line": line(&eff), "notices": b.as_ref().map(|b| notices(b, &model, think, &Map::new(), &project)).unwrap_or_default(),
         "profile": prof.map(|p| json!({"id": p.id, "name": p.name, "off": off})),
         "recommended": prof.map(|p| Value::Object(p.sampling(think).to_options())),

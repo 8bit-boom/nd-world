@@ -47,3 +47,42 @@ test('requests for entity text are recognised in English and Russian', () => {
   for (const t of ['Write the description of the Arena under Lattis', 'Опиши гильдию воров', 'напиши текст для организации Арена', 'Придумай персонажа — трактирщика']) assert.ok(P.wantsEntityText(t), t);
   for (const t of ['What does the world say about the Arena?', 'Find contradictions', 'write a Python script']) assert.ok(!P.wantsEntityText(t), t);
 });
+
+// ── WB-41: markdown descriptions ──────────────────────────────────────────────────────────────────────────────
+
+const GOLDEN = '# The Arena\n*Blood, coin and a crowd that never sleeps.*\n\n**Type:** Location · **Region:** Lattis\n\n---\n\n## Overview\nThe **Arena** lies under Lattis.\n\n## Ranks\n| Rank | Purse |\n|---|---|\n| Pit | 2 sp |\n\n1. Sign.\n- **Rule:** no blades\n\n> "Dusk comes." — a regular';
+
+test('the cleaner keeps headings, lists, tables, rules, quotes and links, and still strips the artifacts', () => {
+  assert.equal(P.clean(GOLDEN), GOLDEN);
+  const dirty = GOLDEN.replace('## Overview', '## Overview **[Proposed]**').replace('The **Arena** lies', 'The **Arena lies') + ' [S2] [Open]\nSee [the map](/map).';
+  const c = P.clean(dirty);
+  assert.ok(!/\[Proposed\]|\[S2\]|\[Open\]/.test(c), c);
+  assert.ok(c.includes('## Overview\n') && c.includes('The Arena lies under Lattis.') && c.includes('| Pit | 2 sp |') && c.includes('[the map](/map)'), c);
+});
+
+test('a block with structure gets a preview slot and a view switch; a plain one does not; the raw text stays for Copy', () => {
+  const M = require('../../../static/js/workbench-markdown.js');
+  const h = M.render('```nd-text field: description\n' + GOLDEN + '\n```\n\n```nd-text field: summary\nA pit under Lattis.\n```', []);
+  assert.match(h, /wb-paste-md/);
+  assert.match(h, /class="wb-paste-preview md" hidden/);
+  assert.match(h, /data-paste="view"/);
+  assert.match(h, /<div class="wb-paste-text"># The Arena\n\*Blood/, 'the raw markdown (escaped) is still in the block, for Copy');
+  assert.equal((h.match(/wb-paste-preview/g) || []).length, 1, 'only the structured block has a preview');
+  assert.equal(P.looksStructured('Just a sentence.'), false);
+  assert.equal(P.looksStructured('A **bold** word.'), true);
+  assert.equal(P.looksStructured('line\n- one\n- two'), true);
+});
+
+test('the preview is asked for once per text, cached, and falls back to nothing on failure', async () => {
+  P.clearPreviews();
+  let calls = 0;
+  const ok = async (t) => { calls++; return '<h1>' + t.length + '</h1>'; };
+  const [a, b] = await Promise.all([P.preview('# A', ok), P.preview('# A', ok)]);
+  assert.equal(a, '<h1>3</h1>'); assert.equal(b, a); assert.equal(calls, 1);
+  assert.equal(await P.preview('# A', ok), a); assert.equal(calls, 1, 'cached');
+  assert.equal(await P.preview('   ', ok), null);
+  let n = 0;
+  const flaky = async () => { n++; if (n === 1) throw new Error('down'); return '<p>x</p>'; };
+  assert.equal(await P.preview('# B', flaky), null, 'a failure shows the raw text');
+  assert.equal(await P.preview('# B', flaky), '<p>x</p>', 'and is not cached');
+});

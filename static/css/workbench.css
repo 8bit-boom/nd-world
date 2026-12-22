@@ -392,3 +392,30 @@ div.wb-dr-warn{font-size:.76rem;color:var(--text-dim);border:0;margin:.15rem 0}
 /* (WB-27) an answer replaced by a revised one */
 .wb-msg-replaced{opacity:.6}
 .wb-msg-replaced-note{font-size:.74rem;font-style:italic;color:var(--text-dim);margin-bottom:.2rem}
+/* (WB-41/42) text options: format, layout, creativity, length */
+.wb-opts{margin:.3rem 0;font-size:.82rem}
+.wb-opts>summary{cursor:pointer;min-height:2.75rem;display:flex;align-items:center;gap:.4rem}
+.wb-opts-state{color:var(--text-dim)}
+.wb-opts-grid{display:flex;flex-wrap:wrap;gap:.5rem;margin:.3rem 0}
+.wb-opt{display:flex;flex-direction:column;gap:.15rem;font-size:.78rem;min-width:9rem;flex:1 1 9rem}
+.wb-opt select,.wb-opt input{min-height:2.75rem;width:100%;box-sizing:border-box}
+.wb-opts-est{font-size:.78rem;color:var(--text);overflow-wrap:anywhere;min-height:1.2em;margin:.25rem 0}
+.wb-opts-actions{display:flex;flex-wrap:wrap;gap:.5rem}
+.wb-opts-actions button{min-height:2.75rem}
+/* (WB-41) the rendered preview of a structured description: the entity page's own look (the .md rules) inside the block */
+.wb-paste-preview{overflow-wrap:anywhere;line-height:1.55;font-size:.92rem;color:var(--text);overflow-x:auto}
+.wb-paste-preview h1{font-size:1.25rem;margin:.2rem 0 .3rem}
+.wb-paste-preview h2{font-size:1.05rem;margin:.8rem 0 .25rem}
+.wb-paste-preview p{margin:.35rem 0}
+.wb-paste-preview ul,.wb-paste-preview ol{margin:.3rem 0;padding-left:1.9rem}
+.wb-paste-preview table{border-collapse:collapse;max-width:100%;display:block;overflow-x:auto}
+.wb-paste-preview th,.wb-paste-preview td{border:1px solid var(--border,#8886);padding:.25rem .5rem}
+.wb-paste-preview blockquote{margin:.4rem 0;padding:.1rem .7rem;border-left:3px solid var(--neon3,#4a6a78);color:var(--text-dim)}
+.wb-paste-preview hr{border:0;border-top:1px solid var(--border,#8886);margin:.6rem 0}
+.wb-paste-preview a{color:var(--neon,#0cf)}
+.wb-paste-btn{min-height:2.75rem}
+
+/* WB-42: after an entity-text answer: cut off / not the length asked for */
+.wb-length-bar{display:flex;flex-wrap:wrap;align-items:center;gap:.4rem;margin:.4rem 0;padding:.4rem .55rem;border:1px solid var(--border);border-left:3px solid var(--warn,#b8860b);border-radius:6px;font-size:.82rem;color:var(--text)}
+.wb-length-bar .wb-paste-btn{min-height:2.75rem}
+.wb-long{margin:.4rem 0}

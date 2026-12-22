@@ -204,8 +204,12 @@
     const field = P.fieldOf(info) || "text";
     const notes = field === P.NOTES;
     const shown = P.clean(text);
-    const buttons = closed && !notes ? '<span class="wb-paste-actions"><button type="button" class="wb-paste-btn" data-paste="copy">Copy</button><button type="button" class="wb-paste-btn" data-paste="put">Put into…</button></span>' : "";
-    return '<div class="wb-paste' + (notes ? " wb-paste-notes" : "") + (closed ? "" : " wb-paste-live") + '" data-field="' + esc(field) + '"><div class="wb-paste-head"><span class="wb-paste-label">' + esc(P.label(field)) + "</span>" + buttons + '</div><div class="wb-paste-text">' + esc(shown) + "</div></div>";
+    // (WB-41) a structured description also gets a preview made the way the entity page renders it (filled in by the page); Copy copies the raw markdown
+    const structured = closed && !notes && P.looksStructured(shown);
+    const view = structured ? '<button type="button" class="wb-paste-btn" data-paste="view" aria-pressed="false">Show markdown</button>' : "";
+    const buttons = closed && !notes ? '<span class="wb-paste-actions">' + view + '<button type="button" class="wb-paste-btn" data-paste="copy">Copy</button><button type="button" class="wb-paste-btn" data-paste="put">Put into…</button></span>' : "";
+    const prev = structured ? '<div class="wb-paste-preview md" hidden></div>' : "";
+    return '<div class="wb-paste' + (structured ? " wb-paste-md" : "") + (notes ? " wb-paste-notes" : "") + (closed ? "" : " wb-paste-live") + '" data-field="' + esc(field) + '"><div class="wb-paste-head"><span class="wb-paste-label">' + esc(P.label(field)) + "</span>" + buttons + '</div>' + prev + '<div class="wb-paste-text">' + esc(shown) + "</div></div>";
   }
 
   function fenceHtml(info, text, closed, ctx) {

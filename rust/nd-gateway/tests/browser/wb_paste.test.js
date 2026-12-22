@@ -80,7 +80,7 @@ for (const look of W.LOOKS) {
   });
 }
 
-test('the composer switch is a real toggle and one message only', { skip: pre.skip }, async () => {
+test('the composer switch is a real toggle that stays on until it is turned off (WB-42)', { skip: pre.skip }, async () => {
   studio.reset();
   studio.push({ match: 'anything', reply: 'Fine.' });
   const page = await W.openLook(browser, gw, W.LOOKS[2]);
@@ -93,7 +93,9 @@ test('the composer switch is a real toggle and one message only', { skip: pre.sk
   await page.fill('#wb-chat-input', 'anything');
   await page.click('#wb-chat-send');
   await page.locator('#wb-chat-log', { hasText: 'Fine.' }).waitFor();
-  assert.equal(await b.getAttribute('aria-pressed'), 'false');
+  assert.equal(await b.getAttribute('aria-pressed'), 'true', 'the GM turned it on: it stays on after sending');
   assert.ok(studio.requests.some((r) => JSON.stringify(r).includes('PASTE-READY ENTITY TEXT')), 'the model got the paste-ready instructions');
   assert.ok((await b.boundingBox()).height >= 40);
+  await b.click();
+  assert.equal(await b.getAttribute('aria-pressed'), 'false', 'turned off by the GM');
 });
