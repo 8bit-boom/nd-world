@@ -580,7 +580,7 @@ batch; "Make several…" in the ✨ Create menu.
 **Tests:** Node `diffWords`; `T/workbench_variants.rs` `choosing_with_an_edit_keeps_the_edit`, `an_edit_that_is_too_long_is_refused`; browser compare
 screenshots.
 **Acceptance:** the GM sees what differs and polishes a take before using it.
-**Depends on:** WB-01. `Status: TODO`
+**Depends on:** WB-01. `Status: DONE`
 
 ### WB-26 Lore consistency check for drafts (M)
 **Change:** stage-time `checks.lore` without a model (unknown capitalised names, unresolved relations, unclosed hiding blocks); a **Check against the world**
