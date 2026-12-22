@@ -151,7 +151,7 @@ pub(crate) const ASK_CREATION_TEXT: &str = "\nThis project asks before creating:
 pub(crate) const ASSUME_TEXT: &str = "\n\nDo not stop to ask the GM questions: answer now. While answering you make two or three choices the GM may want different (tone, size, a name, a role). \
 After the whole answer, add ONE ```nd-ask block that lists exactly those choices: each question's options hold the choice you made, marked \"recommended\": true, and one or two real alternatives. Do not add the block when you made no real choice.";
 /// (WB-33) Added when the GM already answered a round: a second round only about what the answers opened up
-pub(crate) const ROUND_TWO_TEXT: &str = "\n\nThe GM has answered a round of your questions. Ask a further round ONLY about what those answers opened up, at most 2 questions; otherwise do not ask: continue the task.";
+pub(crate) const ROUND_TWO_TEXT: &str = "\n\nThe GM has answered a round of your questions. If those answers opened a NEW fork that blocks a good result (something you could not have asked before), you may ask ONE short further round of at most 2 questions, and this is the last round. If nothing important is open, do not ask: continue the task.";
 /// The most questions a second or later round may hold
 pub(crate) const LATER_ROUND_QUESTIONS: usize = 2;
 /// (WB-35) After the GM answered questions about something to create: say what was understood first; the server adds the "Looks right / Change something" card

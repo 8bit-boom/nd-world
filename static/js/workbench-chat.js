@@ -182,11 +182,14 @@
         const pre = document.createElement("div"); pre.className = "wb-notes-body"; pre.textContent = m.notes;
         d.append(sm, pre); wrap.appendChild(d);
       }
+      const nomore = Array.isArray(m.ask_diag) ? m.ask_diag.find((x) => /^No more questions needed/.test(x)) : "";
+      if (nomore) { const n = document.createElement("p"); n.className = "wb-ask-nomore"; n.textContent = String(nomore); wrap.appendChild(n); }
       // (QC-1) why a question was not a card (what was filtered, what could not be read): readable, never hidden
-      if (Array.isArray(m.ask_diag) && m.ask_diag.length) {
+      if (Array.isArray(m.ask_diag) && m.ask_diag.filter((x) => !/^No more questions needed/.test(x)).length) {
         const d = document.createElement("details"); d.className = "wb-ask-diag";
-        const sm = document.createElement("summary"); sm.textContent = "About the questions (" + m.ask_diag.length + ")";
-        const ul = document.createElement("ul"); m.ask_diag.forEach((x) => { const li = document.createElement("li"); li.textContent = String(x); ul.appendChild(li); });
+        const sm = document.createElement("summary"); const dl = m.ask_diag.filter((x) => !/^No more questions needed/.test(x));
+        sm.textContent = "About the questions (" + dl.length + ")";
+        const ul = document.createElement("ul"); dl.forEach((x) => { const li = document.createElement("li"); li.textContent = String(x); ul.appendChild(li); });
         d.append(sm, ul); wrap.appendChild(d);
       }
       const used = (m.citations || []).filter((c) => new RegExp("\\[[^\\]]*\\b" + c.id + "\\b").test(m.content));
@@ -958,6 +961,37 @@
     const h = root.wbVariants.hintsFor($("wb-hints-pick").value, n);
     return h.length ? h : undefined;
   }
+  // (WB-46) a chat too long to continue: a banner above the composer (never only a dim line), the typed message stays in the box
+  function clearBanner() { const b = $("wb-chat-banner"); if (b) b.remove(); }
+  function tooLongBanner(text) {
+    clearBanner();
+    const input = $("wb-chat-input");
+    if (!input) return;
+    const b = document.createElement("div");
+    b.id = "wb-chat-banner"; b.className = "wb-banner"; b.setAttribute("role", "alert");
+    const p = document.createElement("p"); p.textContent = "This chat is too long to continue as it is. Your message is still in the box."; b.appendChild(p);
+    const row = document.createElement("div"); row.className = "wb-banner-actions"; b.appendChild(row);
+    const mk = (label, fn) => { const x = document.createElement("button"); x.type = "button"; x.textContent = label; x.onclick = fn; row.appendChild(x); return x; };
+    mk("Compact old messages and continue", async (e) => {
+      const btn = e.currentTarget; btn.disabled = true; btn.textContent = "Compacting…";
+      let r = null;
+      try { r = await json("POST", API(pid, "/chats/" + chatId + "/compact"), {}); } catch (_) { r = null; }
+      if (!r || !r.ok) { btn.disabled = false; btn.textContent = "Compact old messages and continue"; p.textContent = "Could not compact the chat. Your message is still in the box."; return; }
+      clearBanner();
+      await open(chatId);
+      if (input && input.value === text) input.value = "";
+      ask(text);
+    });
+    mk("Start a new chat with a summary of this one", () => {
+      const recent = messages.filter((x) => x.content && x.state !== "running").slice(-8).map((x) => (x.role === "user" ? "Me: " : "AI: ") + String(x.content).replace(/\s+/g, " ").slice(0, 400));
+      const summary = "Summary of my earlier chat (continue from it):\n" + recent.join("\n") + "\n\nNow: " + text;
+      clearBanner();
+      chatId = null; messages = []; render();
+      if (input) input.value = summary;
+    });
+    const compose = $("wb-chat-compose");
+    (compose || input).parentElement.insertBefore(b, compose || input);
+  }
   async function ask(text, opts) {
     opts = opts || {};
     const regen = !!opts.regenerate;
@@ -1007,8 +1041,10 @@
       if (regen || (r && r.status === 409)) { if (!regen) { const input = $("wb-chat-input"); if (input && !input.value) input.value = text; } if (chatId) await open(chatId); else render(); }
       else { messages.splice(messages.length - 2); render(); const input = $("wb-chat-input"); if (input && !input.value) input.value = text; }
       say(why);
+      if (r && r.status === 413) tooLongBanner(text);
       return;
     }
+    clearBanner();
     chatId = r.data.chat_id;
     loadList(chatId);
     followTurn(r.data.turn_id);
@@ -1094,6 +1130,8 @@
     const words = blocks.reduce((n, b) => n + O2.wordCount(b), 0);
     const target = copts.length_words, state = target ? O2.lengthCheck(target, blocks.join("\n")) : "";
     if (!cut && (!state || state === "ok")) return null;
+    // (WB-46) an answer that is a set of questions has no length to judge, and "Longer" makes no sense for it
+    if (!cut && (m.ask || (root.wbAsk && root.wbAsk.looksLikeQuestions && root.wbAsk.looksLikeQuestions(text)))) return null;
     const bar = document.createElement("div"); bar.className = "wb-length-bar"; bar.setAttribute("role", "status"); bar.setAttribute("aria-live", "polite");
     const t = document.createElement("span");
     t.textContent = cut ? "The answer was cut off before the end." : (state === "short" ? "About " + words + " words, shorter than the " + target + " you asked for." : "About " + words + " words, longer than the " + target + " you asked for.");

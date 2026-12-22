@@ -194,7 +194,8 @@ test('WB-32: an option that is an entity of the world shows its kind and a link'
 
 test('WB-33: the card says which round it is, only when there can be more than one', () => {
   const qs = [{ id: 'a', header: 'Tone', question: 'How dark?', options: [{ label: 'Grim' }, { label: 'Warm' }] }];
-  assert.match(A.cardHtml({ id: 1, round: 2, rounds: 2, questions: qs }, {}), /<p class="wb-ask-round">Round 2 of 2<\/p>/);
+  assert.match(A.cardHtml({ id: 1, round: 2, rounds: 2, questions: qs }, {}), /<p class="wb-ask-round">Round 2 of 2 — follow-ups, the last round<\/p>/);
+  assert.match(A.cardHtml({ id: 1, round: 1, rounds: 2, questions: qs }, {}), /Round 1 of up to 2 — a short follow-up comes only if your answers open something new/, 'round 1 does not promise a second round');
   assert.doesNotMatch(A.cardHtml({ id: 1, round: 1, rounds: 1, questions: qs }, {}), /wb-ask-round/);
   assert.doesNotMatch(A.cardHtml({ id: 1, questions: qs }, {}), /wb-ask-round/);
 });

@@ -65,7 +65,8 @@
     const anyRec = !disabled && !assumed && !change && ask.questions.some((q) => (q.options || []).some((o) => o && o.recommended));
     const parts = ['<form class="wb-ask' + (disabled ? " wb-ask-done" : "") + '" data-ask-id="' + id + '" novalidate>'];
     // (WB-33) which round of questions this is, when the project allows more than one
-    if (ask.round > 0 && ask.rounds >= 2) parts.push('<p class="wb-ask-round">Round ' + (ask.round | 0) + " of " + (ask.rounds | 0) + "</p>");
+    // (QC-2) the label says only what can happen: round 1 may be followed by a short second round, only if the answers open a new fork; the last round says it is the last
+    if (ask.round > 0 && ask.rounds >= 2) parts.push('<p class="wb-ask-round">' + (ask.round >= ask.rounds ? "Round " + (ask.round | 0) + " of " + (ask.rounds | 0) + " — follow-ups, the last round" : "Round " + (ask.round | 0) + " of up to " + (ask.rounds | 0) + " — a short follow-up comes only if your answers open something new") + "</p>");
     // (WB-30) what the world already answered is not asked: one folded line says what was taken from it
     const lore = Array.isArray(ask.assumed_from_lore) ? ask.assumed_from_lore.filter((l) => l && l.question && l.answer) : [];
     if (lore.length) parts.push('<details class="wb-ask-lore"><summary>Taken from your world (' + lore.length + ")</summary><ul>" + lore.map((l) => "<li>" + esc(l.question) + " → <b>" + esc(l.answer) + "</b>" + (l.source ? " <span class=\"wb-ask-src\">(" + esc(l.source) + ")</span>" : "") + "</li>").join("") + "</ul></details>");

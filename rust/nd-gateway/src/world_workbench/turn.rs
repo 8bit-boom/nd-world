@@ -25,7 +25,13 @@ use crate::config::Config;
 const ROW_EVERY: Duration = Duration::from_millis(400);
 const CHAT_EVERY: Duration = Duration::from_secs(3);
 const HISTORY: usize = 14;
-const CHAT_MAX: usize = 600_000;
+/// What a saved chat may weigh (the model's history is trimmed separately, so this is only about storage). Over it, old messages are compacted first.
+pub(super) const CHAT_MAX: usize = 4_000_000;
+/// A chat heavier than this has its old messages compacted when the next question starts (the newest ones stay whole)
+const CHAT_SOFT: usize = CHAT_MAX / 100 * 65;
+const KEEP_RECENT: usize = 8;
+/// How much of a passage's text a saved answer keeps (the full passage is one click away in the world)
+pub(super) const EXCERPT_KEEP: usize = 400;
 /// at most this many follow-up requests per turn (scripts of the answer, then of the first follow-up)
 const FOLLOWUPS: usize = 2;
 const FOLLOWUP: &str = "The server ran your nd-script blocks. Their output is below. Continue your answer using these results: state the numbers or tables the GM needs, do not repeat what you already wrote, and write another nd-script only if one more calculation is really needed.";
@@ -243,6 +249,44 @@ fn cites_of(ev: &Value) -> Vec<Value> {
     }).collect()).unwrap_or_default()
 }
 
+/// The citations of a saved message without the bulk: ids, titles and a short excerpt (the passages are recomputed from the world when needed)
+pub(super) fn slim_cites(cites: &[Value], keep: usize) -> Vec<Value> {
+    cites.iter().map(|c| {
+        let mut c = c.clone();
+        if let Some(e) = c.get("excerpt").and_then(Value::as_str).filter(|e| e.chars().count() > keep) {
+            c["excerpt"] = json!(clean(e, keep));
+        }
+        c
+    }).collect()
+}
+
+/// Compact a saved chat in place: every message but the newest `keep_recent` loses what can be recomputed or is only a record (working notes, the unchosen
+/// takes of a chosen answer, sampling options, long passage excerpts). With `deep`, the text of those old messages is also clipped. Order and roles never change.
+/// Returns the bytes saved.
+pub(super) fn compact_chat(msgs: &mut [Value], keep_recent: usize, deep: bool) -> usize {
+    let size = |m: &[Value]| nd_render::py_dumps_compact(&Value::Array(m.to_vec())).len();
+    let before = size(msgs);
+    let n = msgs.len().saturating_sub(keep_recent);
+    for m in msgs.iter_mut().take(n) {
+        let Some(o) = m.as_object_mut() else { continue };
+        o.remove("notes");
+        o.remove("sampling_opts");
+        o.remove("ask_diag");
+        if let Some(c) = o.get("citations").and_then(Value::as_array).cloned() {
+            o.insert("citations".into(), json!(slim_cites(&c, 120)));
+        }
+        if o.get("chosen").and_then(Value::as_i64).is_some() { o.remove("variants"); }
+        if deep {
+            if let Some(t) = o.get("content").and_then(Value::as_str).filter(|t| t.chars().count() > 1500) {
+                let clipped = format!("{}\n\n[…the rest of this old message was compacted]", t.chars().take(1500).collect::<String>());
+                o.insert("content".into(), json!(clipped));
+            }
+            o.remove("variants");
+        }
+    }
+    before.saturating_sub(size(msgs))
+}
+
 fn passages(cites: &[Value]) -> String {
     cites.iter().map(|c| {
         let g = |k: &str| c.get(k).and_then(Value::as_str).unwrap_or("");
@@ -352,7 +396,7 @@ struct Progress {
 
 impl Progress {
     fn message(&self, state: &str, error: &str) -> Value {
-        let mut m = json!({"role": "assistant", "content": self.text, "citations": self.cites, "think": self.level, "turn": self.tid, "state": state});
+        let mut m = json!({"role": "assistant", "content": self.text, "citations": slim_cites(&self.cites, EXCERPT_KEEP), "think": self.level, "turn": self.tid, "state": state});
         if let Some(a) = &self.ask {
             m["ask"] = a.clone();
             m["ask_id"] = a.get("id").cloned().unwrap_or(json!(0));
@@ -932,6 +976,10 @@ async fn turn_body(cfg: &Config, db: &Db, wid: i64, pid: i64, req: &Req, p: &mut
             asked_again = Some(p.text[seg0..].to_string());
         }
     }
+    // (QC-2) the card promised a possible follow-up round; when the model found nothing to ask, the page says so instead of leaving the promise open
+    if error.is_empty() && p.ask.is_none() && req.variants <= 1 && req.ask_mode != "assume" && req.asks_left > 0 && asks_used(&req.messages) >= 1 && asked_again.is_none() {
+        p.diag.push("No more questions needed: your answers were enough, so the AI went on with the task.".into());
+    }
     // D4: several complete answers to one question, written one after another (a 16 GB GPU has no room for
     // parallel slots). Nothing is applied in variant mode: no file block, no script — the GM chooses first.
     if error.is_empty() && req.variants > 1 {
@@ -1426,8 +1474,12 @@ fn begin(cfg: &Config, db: &Connection, wid: i64, pid: i64, input: &Map<String, 
             chat_id.unwrap_or(0)
         } else {
         msgs.push(json!({"role": "assistant", "content": "", "citations": [], "think": level, "turn": tid, "state": "running"}));
+        // a heavy chat is compacted (old messages lose their bulk, never their text) before anything is refused
+        if nd_render::py_dumps_compact(&Value::Array(msgs.clone())).len() > CHAT_SOFT {
+            compact_chat(&mut msgs, KEEP_RECENT, false);
+        }
         if nd_render::py_dumps_compact(&Value::Array(msgs.clone())).len() > CHAT_MAX {
-            return Err((StatusCode::PAYLOAD_TOO_LARGE, "This chat is too long to continue; start a new one"));
+            return Err((StatusCode::PAYLOAD_TOO_LARGE, "This chat is too long to continue. Compact the old messages, or start a new chat with a summary."));
         }
         match chat_id {
             Some(cid) => {
@@ -1475,6 +1527,7 @@ fn begin(cfg: &Config, db: &Connection, wid: i64, pid: i64, input: &Map<String, 
     match made {
         Err((status, msg)) => {
             let _ = db.execute_batch("ROLLBACK");
+            if status == StatusCode::PAYLOAD_TOO_LARGE { return reply(status, &json!({"detail": msg, "code": "chat_too_long"})); }
             detail(status, msg)
         }
         Ok((tid, cid, req)) => {

@@ -930,7 +930,7 @@ async fn the_second_round_is_marked_and_the_third_is_refused() {
     assert_eq!(v2["status"], "waiting", "{v2}");
     assert_eq!((v2["ask"]["round"].as_i64(), v2["ask"]["rounds"].as_i64()), (Some(2), Some(2)), "{v2}");
     assert_eq!(v2["ask"]["questions"].as_array().unwrap().len(), 2, "a later round holds at most two questions");
-    assert!(last_system(&r).contains("Ask a further round ONLY about what those answers opened up"));
+    assert!(last_system(&r).contains("you may ask ONE short further round"));
     // round 3 is refused: one follow-up tells the model to decide
     r.queue("Third.\n```nd-ask\n{\"questions\": [{\"question\": \"What is its name?\", \"options\": [\"Ash\", \"Birch\"]}]}\n```");
     r.queue("Named it Ash myself.");
@@ -1224,4 +1224,113 @@ async fn the_history_shows_the_model_an_ask_block_never_a_prose_list() {
     let seen = r.s.seen.lock().unwrap().clone();
     let all = seen.last().unwrap()["messages"].to_string();
     assert!(all.contains("nd-ask") && !all.contains("I asked the GM") && !all.contains("Options:"), "{all}");
+}
+
+#[tokio::test]
+async fn when_no_second_round_is_needed_the_message_says_so() {
+    let r = rig("ask_round_none", vec![], 0).await;
+    set(&r, json!({"max_asks": 2})).await;
+    r.queue(ASKING);
+    let (tid, _, v) = r.asked(json!({})).await;
+    assert_eq!(v["ask"]["rounds"], 2);
+    r.queue("A tier 2 sniper.");
+    let (_, a) = r.answer(tid, answers()).await;
+    let v2 = r.finished(a["turn_id"].as_i64().unwrap()).await;
+    assert_eq!(v2["status"], "done", "{v2}");
+    assert!(diag_text(&v2).starts_with("No more questions needed"), "{}", diag_text(&v2));
+    // a project with one round never says it
+    let r1 = rig("ask_round_one", vec![], 0).await;
+    set(&r1, json!({"max_asks": 1})).await;
+    r1.queue(ASKING);
+    let (t1, _, _) = r1.asked(json!({})).await;
+    r1.queue("Done.");
+    let (_, a1) = r1.answer(t1, answers()).await;
+    let v3 = r1.finished(a1["turn_id"].as_i64().unwrap()).await;
+    assert!(diag_text(&v3).is_empty(), "{}", diag_text(&v3));
+}
+
+// ── WB-46: a long chat is compacted, not refused; a refusal is structured and loses nothing ────────────────────────────────
+
+fn heavy_chat(pairs: usize, excerpt: usize, notes: usize, text: usize) -> Vec<Value> {
+    let cites: Vec<Value> = (1..=16).map(|i| json!({"id": format!("S{i}"), "title": format!("Passage {i}"), "kind": "entity", "ref": "901", "excerpt": "x".repeat(excerpt)})).collect();
+    let mut out = vec![];
+    for n in 0..pairs {
+        out.push(json!({"role": "user", "content": format!("Question {n}")}));
+        out.push(json!({"role": "assistant", "content": format!("Answer {n} {}", "w ".repeat(text / 2)), "citations": cites, "notes": "n".repeat(notes), "think": "high", "turn": 1000 + n, "state": "done", "sampling_opts": {"temperature": 0.7}}));
+    }
+    out
+}
+
+fn put_chat(r: &Rig, msgs: &[Value]) -> i64 {
+    let db = r.db();
+    db.execute("INSERT INTO ai_project_chats (world_id, project_id, title, messages_json, created_at, updated_at) VALUES (1, 11, 'Long', ?1, 1, 1)", [Value::Array(msgs.to_vec()).to_string()]).unwrap();
+    db.last_insert_rowid()
+}
+
+#[tokio::test]
+async fn a_realistic_long_chat_is_saved_slim_and_not_refused() {
+    let r = rig("chat_size_slim", vec!["Fine."], 0).await;
+    // twelve answers with 16 passages of 3,000 characters each: 600+ KB by the old measure
+    let msgs = heavy_chat(12, 3000, 6000, 3000);
+    let raw = Value::Array(msgs.clone()).to_string().len();
+    let (st, v) = r.call("POST", "/api/ai/projects/11/chats", Some(json!({"messages": msgs}))).await;
+    assert_eq!(st, 200, "{v}");
+    let cid = v["id"].as_i64().unwrap();
+    let stored: String = r.db().query_row("SELECT messages_json FROM ai_project_chats WHERE id=?1", [cid], |x| x.get(0)).unwrap();
+    eprintln!("WB-46 measurement: 12 answers = {raw} bytes raw, {} bytes stored (passage excerpts cut to 400 characters)", stored.len());
+    assert!(raw > 600_000 && stored.len() < raw / 2, "raw {raw}, stored {}", stored.len());
+    let (st, v) = r.ask(json!({"chat_id": cid, "text": "Go on", "think": "off"})).await;
+    assert_eq!(st, 200, "{v}");
+}
+
+#[tokio::test]
+async fn a_heavy_chat_is_compacted_when_the_next_question_starts() {
+    let r = rig("chat_size_soft", vec!["Fine."], 0).await;
+    let cid = put_chat(&r, &heavy_chat(40, 3000, 20000, 3000));
+    let before: usize = r.db().query_row("SELECT length(messages_json) FROM ai_project_chats WHERE id=?1", [cid], |x| x.get(0)).unwrap();
+    assert!(before > 2_600_000, "{before}");
+    let (st, v) = r.ask(json!({"chat_id": cid, "text": "Go on", "think": "off"})).await;
+    assert_eq!(st, 200, "{v}");
+    r.finished(v["turn_id"].as_i64().unwrap()).await;
+    let msgs = r.chat(cid).await;
+    assert_eq!(msgs.len(), 40 * 2 + 2, "order and count are kept");
+    assert_eq!(msgs[0]["content"], "Question 0");
+    assert!(msgs[1]["content"].as_str().unwrap().starts_with("Answer 0 w w"), "text is kept in full");
+    assert!(msgs[1].get("notes").is_none() && msgs[1]["citations"][0]["excerpt"].as_str().unwrap().len() <= 120, "old bulk is dropped");
+    assert_eq!(msgs[1]["citations"][0]["id"], "S1");
+    assert!(msgs[77].get("notes").is_some(), "the newest answers stay whole");
+}
+
+#[tokio::test]
+async fn a_chat_that_stays_too_long_gives_a_structured_413_and_can_be_compacted() {
+    let r = rig("chat_size_hard", vec!["Fine."], 0).await;
+    let cid = put_chat(&r, &heavy_chat(80, 100, 10, 55_000));
+    let (st, v) = r.ask(json!({"chat_id": cid, "text": "Go on", "think": "off"})).await;
+    assert_eq!((st, v["code"].as_str()), (413, Some("chat_too_long")), "{v}");
+    assert!(v["detail"].as_str().unwrap().contains("Compact"), "{v}");
+    let (st, v) = r.call("POST", &format!("/api/ai/projects/11/chats/{cid}/compact"), Some(json!({}))).await;
+    assert_eq!(st, 200, "{v}");
+    assert!(v["saved_bytes"].as_u64().unwrap() > 1_000_000, "{v}");
+    let msgs = r.chat(cid).await;
+    assert_eq!(msgs.len(), 160);
+    assert!(msgs[1]["content"].as_str().unwrap().contains("compacted") && msgs[1]["content"].as_str().unwrap().starts_with("Answer 0"));
+    assert_eq!(msgs[159]["content"].as_str().unwrap().len() > 50_000, true, "the newest answers keep their full text");
+    let (st, v) = r.ask(json!({"chat_id": cid, "text": "Go on", "think": "off"})).await;
+    assert_eq!(st, 200, "{v}");
+}
+
+#[tokio::test]
+async fn only_the_gm_can_compact_a_chat() {
+    let r = rig("chat_size_perm", vec!["x"], 0).await;
+    let cid = put_chat(&r, &heavy_chat(1, 10, 10, 10));
+    common::add_user(&r.t, 7, "player@example.test", "player");
+    let cookie = common::login(&r.t, "player@example.test", "pw-player@example.test").await;
+    let path = format!("/api/ai/projects/11/chats/{cid}/compact");
+    let (st, _, _) = common::send(&r.t.app, "POST", &path, &cookie, Some(json!({})), &[]).await;
+    assert_eq!(st.as_u16(), 403);
+    let (st, _, _) = common::send(&r.t.app, "POST", &path, "", Some(json!({})), &[]).await;
+    assert_eq!(st.as_u16(), 401);
+    // another project's chat id is not reachable through this project
+    let (st, _) = r.call("POST", &format!("/api/ai/projects/12/chats/{cid}/compact"), Some(json!({}))).await;
+    assert_eq!(st, 404);
 }

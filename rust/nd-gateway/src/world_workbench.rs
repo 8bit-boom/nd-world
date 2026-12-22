@@ -82,6 +82,7 @@ enum Route {
     GetChat(i64, i64),
     SaveChat(i64),
     DeleteChat(i64, i64),
+    CompactChat(i64, i64),
     AddMedia(i64),
     DeleteMedia(i64, i64),
     RegenerateMedia(i64, i64),
@@ -196,6 +197,7 @@ fn parse_route(method: &Method, path: &str) -> Option<Route> {
         ("POST", [pid, "turns", tid, "variants", "stage"]) => Some(Route::TurnStageTakes(num(pid)?, num(tid)?)),
         ("POST", [pid, "turns", tid, "variants", "mix"]) => Some(Route::TurnMixTakes(num(pid)?, num(tid)?)),
         ("POST", [pid, "turns", tid, "variants", slot, "regenerate"]) => Some(Route::TurnRegenerate(num(pid)?, num(tid)?, num(slot)?)),
+        ("POST", [pid, "chats", cid, "compact"]) => Some(Route::CompactChat(num(pid)?, num(cid)?)),
         ("POST", [pid, "chats", cid, "delete"]) => Some(Route::DeleteChat(num(pid)?, num(cid)?)),
         ("POST", [pid, "media", "read"]) => Some(Route::MediaRead(num(pid)?)),
         ("GET", [pid, "media", "coverage"]) => Some(Route::MediaCoverage(num(pid)?)),
@@ -2274,7 +2276,8 @@ pub async fn serve(cfg: Arc<Config>, req: Request<Body>) -> Option<Response<Body
     let headers = req.headers().clone();
     let route = parse_route(&method, uri.path())?;
     // a chat turn carries what was attached to the question (transcripts and documents as text)
-    let limit = if matches!(route, Route::TurnStart(_) | Route::FileCreate(_) | Route::RunTool(..)) { 2 * 1024 * 1024 } else { 64 * 1024 };
+    // (WB-46) a saved chat is bigger than 64 KB long before it is too long: the page saves the whole chat (the old limit refused it as "Request body is too large")
+    let limit = if matches!(route, Route::SaveChat(_)) { 8 * 1024 * 1024 } else if matches!(route, Route::TurnStart(_) | Route::FileCreate(_) | Route::RunTool(..)) { 2 * 1024 * 1024 } else { 64 * 1024 };
     let body = if method == Method::POST {
         match axum::body::to_bytes(req.into_body(), limit).await {
             Ok(b) => b,
@@ -3611,8 +3614,8 @@ fn blocking(
                     continue;
                 }
                 let mut one = json!({"role": role, "content": clean(content, 60000)});
-                if let Some(c) = m.get("citations").filter(|c| c.is_array()) {
-                    one["citations"] = c.clone();
+                if let Some(c) = m.get("citations").and_then(Value::as_array) {
+                    one["citations"] = json!(turn::slim_cites(c, turn::EXCERPT_KEEP));
                 }
                 // what was attached to a question (pictures, audio with its transcript, documents): kept so the chat can be reopened and continued
                 if role == "user" {
@@ -3681,8 +3684,8 @@ fn blocking(
                 kept.push(one);
             }
             let text = nd_render::py_dumps_compact(&Value::Array(kept.clone()));
-            if text.len() > 600_000 {
-                return detail(StatusCode::PAYLOAD_TOO_LARGE, "This chat is too long to keep; start a new one");
+            if text.len() > turn::CHAT_MAX {
+                return detail(StatusCode::PAYLOAD_TOO_LARGE, "This chat is too long to keep; compact the old messages or start a new chat");
             }
             let title = clean(input.get("title").and_then(Value::as_str).filter(|t| !t.trim().is_empty()).unwrap_or_else(|| kept.iter().find(|m| m["role"] == "user").and_then(|m| m["content"].as_str()).unwrap_or("New chat")), 80).replace('\n', " ");
             let now = now_secs();
@@ -3704,6 +3707,19 @@ fn blocking(
             let mut out = list_chats(&db, wid, pid);
             out["id"] = json!(id);
             reply(StatusCode::OK, &out)
+        }
+        // (WB-46) the old messages of a chat lose their bulk (and, deeply, their long text) so the chat can go on; order and the newest messages stay
+        Route::CompactChat(pid, cid) => {
+            let Some(raw) = db.query_row("SELECT messages_json FROM ai_project_chats WHERE id=?1 AND project_id=?2 AND world_id=?3", params![cid, pid, wid], |r| r.get::<_, String>(0)).ok() else {
+                return detail(StatusCode::NOT_FOUND, "No such chat");
+            };
+            let mut msgs = serde_json::from_str::<Value>(&raw).ok().and_then(|v| v.as_array().cloned()).unwrap_or_default();
+            let before = raw.len();
+            let mut saved = turn::compact_chat(&mut msgs, 6, false);
+            if before.saturating_sub(saved) > turn::CHAT_MAX / 100 * 65 { saved += turn::compact_chat(&mut msgs, 6, true); }
+            let text = nd_render::py_dumps_compact(&Value::Array(msgs));
+            let _ = db.execute("UPDATE ai_project_chats SET messages_json=?1 WHERE id=?2", params![text, cid]);
+            reply(StatusCode::OK, &json!({"ok": true, "saved_bytes": saved, "bytes": text.len()}))
         }
         Route::DeleteChat(pid, cid) => {
             let n = db.execute("DELETE FROM ai_project_chats WHERE id=?1 AND project_id=?2 AND world_id=?3", params![cid, pid, wid]).unwrap_or(0);
