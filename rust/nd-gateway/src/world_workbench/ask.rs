@@ -1547,7 +1547,9 @@ pub(crate) fn assumed_changes(ask: &Ask, answers: &Answers) -> Vec<String> {
         let item = answers.items.iter().find(|a| a.id == q.id)?;
         if item.decide { return None; }
         let rec: Vec<&str> = q.options.iter().filter(|o| o.recommended).map(|o| o.label.as_str()).collect();
-        let same = item.other.is_empty() && !item.choices.is_empty() && item.choices.iter().map(String::as_str).collect::<Vec<_>>() == rec;
+        let (mut picked, mut rec_sorted) = (item.choices.iter().map(String::as_str).collect::<Vec<_>>(), rec.clone());
+        picked.sort_unstable(); rec_sorted.sort_unstable();
+        let same = item.other.is_empty() && !item.choices.is_empty() && picked == rec_sorted; // (WB-44) the order of several ticks is not a change
         if same || (item.choices.is_empty() && item.other.is_empty()) { return None; }
         Some(format!("- {} → {}", q.question, answer_words_plain(item)))
     }).collect()
@@ -1845,12 +1847,18 @@ mod ground_tests {
     }
 }
 
+/// (WB-44) The same answer: several picks in another order are not a change
+fn same_answer(a: &AnswerItem, b: &AnswerItem) -> bool {
+    let sorted = |x: &AnswerItem| { let mut c = x.choices.clone(); c.sort(); c };
+    a.id == b.id && a.other == b.other && a.decide == b.decide && sorted(a) == sorted(b)
+}
+
 /// (WB-34) One line per question whose answer differs between two sets of answers: "- question → the new answer"
 pub(crate) fn changed_answers(ask: &Ask, old: &Answers, new: &Answers) -> Vec<String> {
     ask.questions.iter().filter(|q| q.id != "take").filter_map(|q| {
         let n = new.items.iter().find(|a| a.id == q.id)?;
         let o = old.items.iter().find(|a| a.id == q.id);
-        if o == Some(n) { return None; }
+        if o.is_some_and(|o| same_answer(o, n)) { return None; }
         if o.is_none() && n.choices.is_empty() && n.other.is_empty() && !n.decide { return None; }
         Some(format!("- {} → {}", q.question, answer_line(n)))
     }).collect()
@@ -1991,6 +1999,19 @@ mod several_tests {
         let d = answer(&a, json!({"id": "f", "decide": true, "choices": ["Guild"]})).unwrap();
         assert!(d.items[0].decide && d.items[0].choices.is_empty());
         assert!(answer(&a, json!({"id": "f", "other": "only free text"})).is_ok());
+    }
+
+    #[test]
+    fn the_order_of_several_ticks_is_not_a_change() {
+        let a = ask("");
+        let (x, y) = (answer(&a, json!({"id": "f", "choices": ["Guild", "Crown"]})).unwrap(), answer(&a, json!({"id": "f", "choices": ["Crown", "Guild"]})).unwrap());
+        assert!(changed_answers(&a, &x, &y).is_empty());
+        let z = answer(&a, json!({"id": "f", "choices": ["Crown", "Church"]})).unwrap();
+        assert_eq!(changed_answers(&a, &x, &z).len(), 1);
+        let mut rec = ask("");
+        rec.questions[0].options[0].recommended = true; rec.questions[0].options[2].recommended = true;
+        let flipped = answer(&rec, json!({"id": "f", "choices": ["Crown", "Guild"]})).unwrap();
+        assert!(assumed_changes(&rec, &flipped).is_empty(), "the recommended picks in another order are still the assumption");
     }
 
     #[test]

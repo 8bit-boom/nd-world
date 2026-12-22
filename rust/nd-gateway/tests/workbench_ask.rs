@@ -1333,3 +1333,83 @@ async fn only_the_gm_can_compact_a_chat() {
     let (st, _) = r.call("POST", &format!("/api/ai/projects/12/chats/{cid}/compact"), Some(json!({}))).await;
     assert_eq!(st, 404);
 }
+
+// ── WB-44 verification: several picks through remembered choices, Change answers and a reloaded chat ──────────────────────────────────────────────────────────
+
+const FACTIONS: &str = "Who takes part?\n```nd-ask\n{\"questions\": [{\"id\": \"f\", \"header\": \"Factions\", \"question\": \"Which factions take part in the story?\", \"multi\": true, \"options\": [{\"label\": \"Guild\"}, {\"label\": \"Church\"}, {\"label\": \"Crown\"}, {\"label\": \"Thieves\"}]}, {\"id\": \"tone\", \"header\": \"Tone\", \"question\": \"How dark should it be?\", \"options\": [{\"label\": \"Grim\"}, {\"label\": \"Light\"}]}]}\n```";
+
+#[tokio::test]
+async fn remembered_choices_keep_every_pick_and_the_question_is_not_asked_again() {
+    let r = rig("ask_remember_many", vec![], 0).await;
+    r.queue(FACTIONS);
+    let (tid, _, _) = r.asked(json!({})).await;
+    r.queue("Done.");
+    let (st, v) = r.answer(tid, json!({"answers": [{"id": "f", "choices": ["Guild", "Crown"], "other": "the old smugglers"}, {"id": "tone", "choices": ["Grim"]}], "remember": ["f"]})).await;
+    assert_eq!(st, 200, "{v}");
+    r.finished(v["turn_id"].as_i64().unwrap()).await;
+    let (_, v) = r.call("GET", "/api/ai/projects/11/wb-settings", None).await;
+    let prefs: Vec<String> = v["settings"]["prefs"].as_array().unwrap().iter().map(|x| x.as_str().unwrap().to_string()).collect();
+    assert_eq!(prefs, vec!["Factions: Guild, Crown; the old smugglers".to_string()], "only the ticked question, with every pick");
+    // the next chat: the model is told, and the same question is dropped when it asks again
+    r.queue(FACTIONS);
+    let (_, _, v) = r.asked(json!({"message": "again"})).await;
+    let qs = v["ask"]["questions"].as_array().unwrap().clone();
+    assert_eq!(qs.len(), 1, "{v}");
+    assert_eq!(qs[0]["header"], "Tone");
+    assert!(last_system(&r).contains("Factions: Guild, Crown; the old smugglers"));
+    // remembering the same question again replaces its line instead of adding a second
+    set(&r, json!({"prefs": prefs.clone()})).await;
+    let (_, v) = r.call("GET", "/api/ai/projects/11/wb-settings", None).await;
+    assert_eq!(v["settings"]["prefs"].as_array().unwrap().len(), 1);
+}
+
+#[tokio::test]
+async fn change_answers_with_several_picks_sends_only_what_changed() {
+    let r = rig("ask_change_many", vec![], 0).await;
+    r.queue(FACTIONS);
+    let (tid, cid, _) = r.asked(json!({})).await;
+    r.queue("First.");
+    let (_, a) = r.answer(tid, json!({"answers": [{"id": "f", "choices": ["Guild", "Crown"]}, {"id": "tone", "choices": ["Grim"]}]})).await;
+    r.finished(a["turn_id"].as_i64().unwrap()).await;
+    // the same picks in another order are no change at all
+    let (st, v) = r.call("POST", &format!("/api/ai/projects/11/turns/{tid}/answer/change"), Some(json!({"answers": [{"id": "f", "choices": ["Crown", "Guild"]}, {"id": "tone", "choices": ["Grim"]}]}))).await;
+    assert_eq!(st, 200, "{v}");
+    assert_eq!(v["unchanged"], true, "the order of the ticks is not a change: {v}");
+    // one pick swapped, one added: the revision names the factions and not the tone
+    r.queue("Revised.");
+    let (st, v) = r.call("POST", &format!("/api/ai/projects/11/turns/{tid}/answer/change"), Some(json!({"answers": [{"id": "f", "choices": ["Guild", "Church", "Thieves"], "other": "pirates"}, {"id": "tone", "choices": ["Grim"]}]}))).await;
+    assert_eq!(st, 200, "{v}");
+    r.finished(v["turn_id"].as_i64().unwrap()).await;
+    let seen = r.s.seen.lock().unwrap().clone();
+    let text = seen.last().unwrap()["messages"].as_array().unwrap().last().unwrap()["content"].as_str().unwrap().to_string();
+    assert!(text.contains("Selected: Guild, Church, Thieves; Other: \"pirates\""), "{text}");
+    assert!(!text.contains("How dark"), "the unchanged tone is not sent: {text}");
+    // an empty list with no other text is refused for a question that needs an answer
+    let (st, v) = r.call("POST", &format!("/api/ai/projects/11/turns/{tid}/answer/change"), Some(json!({"answers": [{"id": "f", "choices": ["Dragons"]}, {"id": "tone", "choices": ["Grim"]}]}))).await;
+    assert_eq!(st, 422, "{v}");
+    // the card after the change, reloaded from the server, has all three picks
+    let msgs = r.chat(cid).await;
+    assert_eq!(msgs[1]["ask"]["answers"]["items"][0]["choices"], json!(["Guild", "Church", "Thieves"]));
+    assert_eq!(msgs[1]["ask"]["answers"]["items"][0]["other"], "pirates");
+}
+
+#[tokio::test]
+async fn a_saved_and_reloaded_chat_keeps_several_picks_and_the_remembered_flag_survives() {
+    let r = rig("ask_reload_many", vec![], 0).await;
+    r.queue(FACTIONS);
+    let (tid, cid, _) = r.asked(json!({})).await;
+    r.queue("First.");
+    let (_, a) = r.answer(tid, json!({"answers": [{"id": "f", "choices": ["Guild", "Church", "Crown"], "other": "x"}, {"id": "tone", "choices": ["Light"]}]})).await;
+    r.finished(a["turn_id"].as_i64().unwrap()).await;
+    // the page saves a chat only to rename it, but a full save (an older page, an import) must not flatten the picks either
+    let msgs = r.chat(cid).await;
+    let (st, v) = r.call("POST", "/api/ai/projects/11/chats", Some(json!({"messages": msgs}))).await;
+    assert_eq!(st, 200, "{v}");
+    let copy = r.chat(v["id"].as_i64().unwrap()).await;
+    let ask_msg = copy.iter().find(|m| m.get("ask").is_some()).expect("the card is kept");
+    assert_eq!(ask_msg["ask"]["answers"]["items"][0]["choices"], json!(["Guild", "Church", "Crown"]));
+    assert_eq!(ask_msg["ask"]["questions"][0]["multi"], true);
+    let user_msg = copy.iter().find(|m| m.get("answers").is_some()).expect("the answer message is kept");
+    assert_eq!(user_msg["answers"]["items"][0]["choices"].as_array().unwrap().len(), 3);
+    assert!(user_msg["content"].as_str().unwrap().contains("Selected: Guild, Church, Crown; Other: \"x\""), "{user_msg}");
+}

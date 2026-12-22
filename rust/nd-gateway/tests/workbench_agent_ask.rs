@@ -300,3 +300,29 @@ async fn an_agent_question_that_is_new_still_waits_and_its_options_are_grounded(
     let first = &q["questions"][0]["options"][0];
     assert!(first["entity_id"].as_i64().unwrap_or(0) > 0, "the option that names an entity carries its id: {q}");
 }
+
+// ── WB-44 verification: an agent's question with several picks ────────────────────────────────────────────────────────────────────────────────────────────
+
+fn multi_reply() -> String {
+    json!({"action": "ask", "args": {"questions": [{"id": "f", "header": "Factions", "question": "Which factions take part?", "multi": true, "options": [{"label": "Guild"}, {"label": "Church"}, {"label": "Crown"}]}]}}).to_string()
+}
+
+#[tokio::test]
+async fn an_agent_question_takes_several_picks_and_the_model_sees_all_of_them() {
+    let r = started(vec![(0, multi_reply()), (0, FINISH_REPLY.to_string())]).await;
+    let jid = begin(&r, 4).await;
+    assert_eq!(r.job_after(jid).await["status"], "waiting");
+    // a value that is not a choice is refused and the job keeps waiting
+    let (st, v) = r.call("POST", &format!("/api/ai/projects/11/jobs/{jid}/answer"), json!({"answers": [{"id": "f", "choices": ["Guild", "Dragons"]}]})).await;
+    assert_eq!(st, StatusCode::UNPROCESSABLE_ENTITY, "{v}");
+    let (st, a) = r.call("POST", &format!("/api/ai/projects/11/jobs/{jid}/answer"), json!({"answers": [{"id": "f", "choices": ["Guild", "Crown"], "other": "pirates"}], "remember": ["f"]})).await;
+    assert_eq!(st, StatusCode::OK, "{a}");
+    let job = r.job_after(jid).await;
+    assert_eq!(job["status"], "completed", "{job}");
+    let text = r.seen.lock().unwrap().last().cloned().unwrap_or(json!({})).to_string();
+    assert!(text.contains("Selected: Guild, Crown; Other: \\\"pirates\\\""), "the agent gets every pick: {text}");
+    let (_, v) = r.call("GET", "/api/ai/projects/11/wb-settings", json!({})).await;
+    assert_eq!(v["settings"]["prefs"][0], "Factions: Guild, Crown; pirates", "{v}");
+    let stored: String = r.db().query_row("SELECT answers_json FROM ai_asks WHERE job_id=?1", [&jid], |x| x.get(0)).unwrap();
+    assert!(stored.contains("Guild") && stored.contains("Crown"), "{stored}");
+}
