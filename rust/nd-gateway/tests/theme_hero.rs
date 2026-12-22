@@ -138,3 +138,37 @@ fn the_keyframes_and_the_reduced_motion_rules_are_in_the_style_sheet() {
         assert!(nd_gateway::theme::assets::clean_svg(&text).is_ok(), "{name}.svg must pass the same allow-list as an imported drawing");
     }
 }
+
+#[test]
+fn the_sample_file_and_the_guide_match_what_the_server_reads() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let sample = std::fs::read_to_string(root.join("docs/world-theme-worm.json")).unwrap();
+    let fixture = std::fs::read_to_string(root.join("rust/nd-gateway/tests/fixtures/theme_worm.json")).unwrap();
+    assert_eq!(sample, fixture, "the sample the owner imports is the tested fixture");
+    let v: Value = serde_json::from_str(&sample).unwrap();
+    let (t, notes) = nd_gateway::theme::schema::parse(v.as_object().unwrap(), nd_gateway::theme::schema::Source::File);
+    assert!(notes.is_empty(), "{notes:?}");
+    assert!(t.hero.emblem.is_some());
+    // every key of the schema is named in the guide
+    let guide = std::fs::read_to_string(root.join("docs/WORLD_THEMES.md")).unwrap();
+    for key in ["name", "accent", "bg", "bg2", "bg3", "border", "neon2", "neon3", "yellow", "text", "text_dim", "font", "font_heading", "font_display", "google_fonts_url", "hero_glow_color", "hero_letter_spacing", "hero_graphic",
+        "hero.min_height", "hero.emblem.place", "hero.emblem.size", "hero.emblem.size_phone", "hero.emblem.glow", "hero.emblem.layers", "opacity", "scale", "blend", "tint", "animate", "assets", "builtin", "direction"] {
+        assert!(guide.contains(key), "the guide does not mention `{key}`");
+    }
+    for name in nd_gateway::theme::limits::BUILTIN_EMBLEMS {
+        assert!(guide.contains(name), "the guide does not list the emblem {name}");
+    }
+    // the guide's JSON examples that are whole files parse without a note
+    let mut at = 0;
+    while let Some(i) = guide[at..].find("```json") {
+        let start = at + i + 7;
+        let end = start + guide[start..].find("```").unwrap();
+        let block = guide[start..end].trim();
+        at = end;
+        if block.starts_with('{') {
+            let v: Value = serde_json::from_str(block).unwrap_or_else(|e| panic!("{e}: {block}"));
+            let (_, notes) = nd_gateway::theme::schema::parse(v.as_object().unwrap(), nd_gateway::theme::schema::Source::File);
+            assert!(notes.is_empty(), "{notes:?}");
+        }
+    }
+}

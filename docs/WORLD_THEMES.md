@@ -1,0 +1,93 @@
+# World themes
+
+A world's theme is **one JSON file**. You can write it by hand, ask a chat AI to write it, export it from one world and import it into another. A theme file is
+**data only**: it cannot run code, call another site, hide the app's controls, or override a person's own accessibility choices (High contrast, reduced motion).
+
+- Import / export / revert: world settings page, section **Visual Theme** (site GM or the world's owner).
+- Worked example: [`docs/world-theme-worm.json`](world-theme-worm.json) — *Chronicles of the Worm*, a glowing ouroboros that turns slowly with the title inside it.
+- Plan and what is still to come: [`docs/WORLD_THEMES_PLAN.md`](WORLD_THEMES_PLAN.md).
+
+Status: **pass 1** of the plan is built (TH-01 .. TH-05). Backgrounds, area tokens, local fonts, bundles, per-page looks, the contrast checker, the editor and the
+AI helper are later passes; a file that uses their keys imports with a note saying they were ignored.
+
+## The two shapes
+
+A file is a JSON object. The old flat shape (v1) works unchanged. Adding `"v": 2` unlocks `hero` and `assets`. An old server reads a v2 file as a plain palette.
+
+### Flat keys (v1)
+
+| Key | Value | Effect |
+|---|---|---|
+| `name` | text, up to 120 characters (control characters and `< > { } \` are removed) | shown on the settings page |
+| `accent` | `#rgb` or `#rrggbb` | the world's accent (stored in the world, not in the theme) |
+| `bg` `bg2` `bg3` `border` `neon2` `neon3` `yellow` `text` `text_dim` | `#rgb` / `#rrggbb` | the matching colour variable. If a theme sets **any** of `bg bg2 bg3 border text text_dim`, the missing ones are filled from the Dark palette, so text stays readable. |
+| `font` `font_heading` `font_display` | up to 120 of letters, digits, space, `,` `'` `-` | body font, all headings, the hero title only |
+| `google_fonts_url` | `https://fonts.googleapis.com/css2?...` | a font link (an outside call; later passes ship fonts with the app) |
+| `hero_glow_color` | colour | the hero title's glow |
+| `hero_letter_spacing` | a number with `em`, `rem` or `px`, or `normal` | custom hero title only; limited to -0.2 .. 1 em (-3.2 .. 16 px) |
+| `hero_graphic` | `moon`, `circle`, `none` | the old 92 px ball above the title; replaced by `hero.emblem` when there is one |
+
+A weak accent (a link colour under 4.5:1 on the theme's backgrounds) is not changed; links get a readable shade (`--neon-text`) instead.
+
+### `hero` (v2)
+
+| Key | Value |
+|---|---|
+| `hero.min_height` | 0 .. 720 px; on a phone at most 60 % of the screen height |
+| `hero.emblem.place` | `above` (default), `around_title`, `behind`, `left`, `right`; on a phone `left` / `right` become `above` |
+| `hero.emblem.size` | 48 .. 640 px (default 240); also at most 82 % of the hero's width |
+| `hero.emblem.size_phone` | 48 .. 360 px (default 170 or `size` if smaller) |
+| `hero.emblem.glow` | `color` (colour; default the hero glow or accent), `size` 1 .. 2 times the emblem (1.3), `strength` 0 .. 1 (0.5), `animate` |
+| `hero.emblem.layers` | 1 to 4 objects, drawn bottom to top (more are cut with a note) |
+| layer `asset` **or** `builtin` | an asset name from `assets`, **or** one of `ouroboros`, `moon`, `circle`, `sigil`, `eye`, `star`, `gear`, `dragon` |
+| layer `opacity` | 0 .. 1 (1) |
+| layer `scale` | 0.1 .. 1.5 (1) |
+| layer `blend` | `normal`, `screen`, `multiply`, `overlay`, `soft-light` |
+| layer `tint` | a colour: the drawing is used as a stencil and filled with it |
+| `animate` (glow or layer) | `{"name": ..., "seconds": ..., "direction": "normal" or "reverse"}` |
+
+Animation names and seconds (default; allowed range): `rotate` 60 (8 .. 600), `pulse` 6 (2 .. 60), `flicker` 7 (4 .. 60), `float` 8 (3 .. 600), `drift` 40 (3 .. 600).
+Only transform and opacity move. `flicker` dips to 75 % at most twice a second, so it never flashes. Under a person's reduced-motion setting (the system's, or the
+account's "reduced") the emblem is **still**; High contrast hides the glow; the emblem is skipped when printing; the "hero on every page" banner shows it still outside
+the home pages, and not at all inside `?embed=1` windows. The emblem never takes clicks and is hidden from screen readers.
+
+### `assets` (v2)
+
+```json
+"assets": {
+  "worm": {"type": "svg", "svg": "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 400 400'> ... </svg>"},
+  "photo": {"type": "image", "data": "<base64 of a PNG, JPEG, WebP or GIF>"}
+}
+```
+
+- Names: `a-z`, `0-9`, `_`, `-`, 1 .. 40 characters. At most 24 per theme; assets no layer uses are not kept.
+- **SVG** drawings go through the same allow-list as map props: no scripts, no `<use>`, `<image>`, `<style>`, `<foreignObject>`, animation elements, event attributes,
+  links, DOCTYPE, `var()` or outside addresses; the only `url()` allowed is `url(#id)` inside the drawing. Up to 256 KiB and 2,000 elements. A drawing is only ever shown
+  as a picture (`<img>` or a mask), never inline in the page.
+- **Pictures** are read by content (not by file name), shrunk to 2560 px on a side and stored as WebP (a GIF keeps its first frame). Up to 8 MiB each.
+- Files live in `uploads/themes/<world id>/<hash>.<ext>`; the theme row keeps only references (at most 32 KiB). A world may hold 64 MiB of theme files.
+  Anyone signed in can load a theme file (it is the home page's picture): **do not put secrets in a theme**.
+- Fonts in a file are not supported yet (noted and ignored).
+
+## Import, export, revert
+
+- **Import** (`POST /worlds/{id}/theme/import`): the file replaces the whole theme and applies at once. Anything dropped or changed is listed ("`hero.emblem.size` was 5000,
+  used 640"). A file that is not JSON, not an object, over 4 MiB, or with nothing usable is refused with the reason and changes nothing.
+- **Export** (`GET /worlds/{id}/theme/export.json`): the file again, pictures inline. Exporting a world and importing it into another gives the same look and the same picture bytes.
+- **Revert**: every import, preset, clear and revert first saves the old look; the newest 10 are kept ("Revert to an earlier look"). Clear also puts back the accent the world
+  had before its first theme when the history knows it.
+
+## Ask a chat AI for a theme
+
+Give the AI this document and ask for **one JSON object and nothing else**. A prompt that works:
+
+> Write a theme file for my tabletop world "Chronicles of the Worm": dark warm browns, gold accent, a slowly turning golden ring with the title inside it.
+> Use the format of docs/WORLD_THEMES.md: flat colour keys, `"v": 2`, `hero.emblem` with `place: "around_title"` and one layer with `builtin: "ouroboros"`,
+> a gold glow that pulses. Use only the keys and ranges in the document; colours as `#rrggbb`. Answer with the JSON only.
+
+Then import the answer. Whatever the AI invented that this server does not know is listed after the import, and nothing is applied half-way: a refused file leaves the old theme.
+
+## What is refused, always
+
+JavaScript or any code; raw CSS and selectors; outside addresses in drawings or backgrounds; fonts or pictures that are not what they say they are; anything that hides or
+moves the app's own controls; a theme that overrides High contrast, reduced motion, or the person's text size.

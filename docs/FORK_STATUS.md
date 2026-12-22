@@ -12,6 +12,15 @@ pipeline. Python also remains temporarily as the parity-test oracle until the se
 The latest full gateway census recorded 781 gateway-only routes, 414 mixed routes and 145 Python-only routes; the Python-only
 list is dominated by invalid/test-only probes and the explicit exceptions above, rather than a remaining general port backlog.
 
+## Advanced world themes (docs/WORLD_THEMES_PLAN.md, `docs/WORLD_THEMES.md`), pass 1 (branch `claude/github-repos-review-nett3f`)
+- [x] TH-01 holes closed: a theme never beats the person's High contrast; a partial palette is completed from Dark at render (stored row unchanged); a weak accent gets a readable `--neon-text`; the SVG allow-list refuses unclosed `url(`, `image-set(` and friends; the hero background is built by `theme::css_url` (a pasted outside address is no longer accepted for new pictures, saved ones stay); the four unrendered Jinja loops in `style.css` are plain rules (entity-kind colours apply); no "everywhere" hero in `?embed=1`.
+- [x] TH-02 `rust/nd-gateway/src/theme/` (`limits`, `schema`, `report`): a typed v1 + v2 file, every dropped or clamped key named; import answers with the reason (400 with line/column for broken JSON, a report on the settings page, `{ok, notes}` for JSON clients). The 16 presets store exactly what they stored before (golden `tests/fixtures/theme_presets_golden.json`).
+- [x] TH-03 theme assets as files under `uploads/themes/<world>/` (SVG allow-list + caps, rasters re-encoded to WebP, sha256 dedupe, 64 MiB quota, sweep, CSP on theme SVGs, removed with the world, in the Full Backup).
+- [x] TH-04 `hero.emblem` + `GET /worlds/{id}/theme.css`: the *Chronicles of the Worm* ring from one file (`docs/world-theme-worm.json`); slow rotation and glow pulse honour reduced motion; paused off screen.
+- [x] TH-05 export (`/theme/export.json`), history (10) and revert; Clear restores the pre-theme accent.
+- Defaults used for owner decisions: OD-1 extra CSS not built yet (pass 4; off by default), OD-2 fonts stay Google for now (pass 2), OD-3 saved outside backgrounds stay, new ones need an upload, themes never name outside addresses, OD-4 people on Light see the theme's palette, OD-5 High contrast always wins, OD-6 contrast warns / corrects only the link colour (the checker UI is pass 3), OD-7 owners may use pictures within the quota, OD-8 emblem on every page when hero is "everywhere" but still outside the home pages, OD-9 display/handouts untouched (pass 3), OD-10 theme background covers the upload (pass 2).
+- Not built yet (later passes): layered backgrounds, area tokens, local fonts, `.ndtheme` bundles, surfaces and the light pair, contrast checker, preview/editor, gallery, AI helper, extra CSS.
+
 ## Everyday QoL (2026-12-08)
 - [x] Browser-local entity draft recovery with a leave-page warning; passwords and one-time codes are never stored, and drafts are never published automatically.
 - [x] Search pagination covers entities plus characters, quests, sessions and notes, with player-hidden matches filtered before paging/counting.
