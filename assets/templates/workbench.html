@@ -48,6 +48,7 @@
           <option value="3" selected>3</option>
           <option value="4">4</option>
         </select></label>
+      <button type="button" class="wb-ask-first" id="wb-batch-open" hidden aria-expanded="false" title="Make several entities from one brief as a background job (one request each, one draft each). You can close the page.">✨ Make several…</button>
       <button type="button" class="wb-ask-first" id="wb-ask-first" aria-pressed="false" title="The AI stops and asks its clarifying questions before answering the next message. One message only.">❓ Ask me first</button>
       <label class="wb-variants-pick" title="Write this many complete answers, one after another, and pick one from tabs. Each extra answer is one more model request.">Variants
         <select id="wb-variants-pick">
@@ -58,6 +59,7 @@
         </select></label>
       <span class="wb-think-hint" id="wb-think-hint"></span>
     </div>
+    <div id="wb-batch-mount" class="wb-batch-mount" hidden></div>
     <details id="wb-sampling" class="wb-sampling">
       <summary>🎛 Sampling &amp; scripts <span id="wb-s-sum" class="wb-sub"></span></summary>
       <p class="wb-sub" style="margin:.3rem 0">Empty = the next layer: the model profile's recommendation when the model has one (and it is on), else your Settings values, else the model's default. Values here replace the profile. Saved for this project on the server, so it applies on every device and to answers written in the background. Extract passes of a Deep read keep a low temperature (0.2) unless you set one here.</p>
@@ -111,6 +113,7 @@
 <script src="/static/js/effort-levels.js?v={{ asset_v('js/effort-levels.js') }}"></script>
 <script src="/static/js/workbench-drafts.js?v={{ asset_v('js/workbench-drafts.js') }}"></script>
 <script src="/static/js/workbench-suggest.js?v={{ asset_v('js/workbench-suggest.js') }}"></script>
+<script src="/static/js/workbench-batch.js?v={{ asset_v('js/workbench-batch.js') }}"></script>
 <script src="/static/js/workbench-review.js?v={{ asset_v('js/workbench-review.js') }}"></script>
 <script src="/static/js/workbench-panels.js?v={{ asset_v('js/workbench-panels.js') }}"></script>
 <script src="/static/js/workbench-sampling.js?v={{ asset_v('js/workbench-sampling.js') }}"></script>

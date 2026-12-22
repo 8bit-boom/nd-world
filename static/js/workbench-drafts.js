@@ -80,15 +80,17 @@
     const applied = [], errors = [];
     (list || []).forEach((c) => {
       if (c.status === "draft") {
-        const key = c.kind + ":" + c.action;
-        if (!waiting.has(key)) waiting.set(key, { key, label: (c.action === "update" ? "Changes to " : "New ") + (c.action === "update" ? (GROUP_NAMES[c.kind] || c.kind).toLowerCase() : (GROUP_NAMES[c.kind] || c.kind).toLowerCase()), items: [] });
+        // (WB-24) the drafts of one batch job stay together, newest batch first
+        const batch = c.checks && c.checks.batch ? Number(c.checks.batch) : 0;
+        const key = batch ? "batch:" + batch : c.kind + ":" + c.action;
+        if (!waiting.has(key)) waiting.set(key, { key, batch, label: batch ? "Batch #" + batch : (c.action === "update" ? "Changes to " : "New ") + (GROUP_NAMES[c.kind] || c.kind).toLowerCase(), items: [] });
         waiting.get(key).items.push(c);
       } else if (c.status === "applied") applied.push(c);
       else if (c.status === "error") errors.push(c);
     });
     const groups = Array.from(waiting.values());
     groups.forEach((g) => g.items.sort((a, b) => a.id - b.id));
-    groups.sort((a, b) => (a.key.endsWith(":create") === b.key.endsWith(":create") ? a.key.localeCompare(b.key) : a.key.endsWith(":create") ? -1 : 1));
+    groups.sort((a, b) => (a.batch || b.batch) ? (b.batch || 0) - (a.batch || 0) : (a.key.endsWith(":create") === b.key.endsWith(":create") ? a.key.localeCompare(b.key) : a.key.endsWith(":create") ? -1 : 1));
     return { waiting: groups, applied: applied.sort((a, b) => b.id - a.id), errors: errors.sort((a, b) => b.id - a.id), waitingCount: groups.reduce((n, g) => n + g.items.length, 0) };
   }
 

@@ -1840,6 +1840,15 @@ pub fn sweep_interrupted(cfg: &Config) {
             eprintln!("nd-gateway: marked {n} interrupted Workbench job(s)");
         }
     }
+    // (WB-24) a batch job the restart stopped keeps its finished drafts; Continue makes the rest
+    if let Ok(n) = db.execute(
+        "UPDATE ai_project_jobs SET status='interrupted', error='Stopped by a server restart. Continue to make the rest.', updated_at=strftime('%s','now') WHERE status='running' AND playbook='create_batch'",
+        [],
+    ) {
+        if n > 0 {
+            eprintln!("nd-gateway: marked {n} interrupted batch job(s)");
+        }
+    }
     // chat turns the server was writing (the answer is saved in the chat as far as it got)
     let turns = crate::world_workbench::sweep_turns(&db);
     let _ = crate::ai_stats::run::ensure_tables(&db);

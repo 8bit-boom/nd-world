@@ -15,10 +15,10 @@ pub(crate) const MAX_BODY: usize = 60_000;
 pub(crate) const MAX_TAGS: usize = 12;
 pub(crate) const MAX_ALIASES: usize = 8;
 pub(crate) const MAX_RELATIONS: usize = 12;
-const MAX_TAG_LEN: usize = 40;
+pub(crate) const MAX_TAG_LEN: usize = 40;
 const MAX_ALIAS_LEN: usize = 80;
 const MAX_SUBTYPE: usize = 64;
-const MAX_FOLDER: usize = 256;
+pub(crate) const MAX_FOLDER: usize = 256;
 /// The kind used when a draft names none and the project sets no default
 pub(crate) const FALLBACK_KIND: &str = "character";
 /// Keys a draft may carry; anything else is reported, not silently dropped

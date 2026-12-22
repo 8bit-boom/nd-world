@@ -24,6 +24,11 @@ pub(crate) async fn ready(cfg: &Config, db: &rusqlite::Connection) -> Result<(Ba
 
 /// Entities from a request: `{"entities": [...]}` read through the document importer's readers. `kinds` are the kinds the model may use.
 pub(crate) async fn entities(backend: &Backend, model: &str, system: &str, user: &str, kinds: &[String], temperature: f64, need: i64) -> Result<(Vec<Value>, bool), String> {
+    entities_while(backend, model, system, user, kinds, temperature, need, &|| true).await
+}
+
+/// As [`entities`], and `go` is asked before each try of the ladder: false (a cancelled job) stops without another request.
+pub(crate) async fn entities_while(backend: &Backend, model: &str, system: &str, user: &str, kinds: &[String], temperature: f64, need: i64, go: &dyn Fn() -> bool) -> Result<(Vec<Value>, bool), String> {
     let schema = prompt::schema(kinds);
     let parse_json = |raw: &str| proposal::read_json(raw);
     let parse_lines = |raw: &str| if raw.trim().eq_ignore_ascii_case("none") { Some(json!({"entities": []})) } else { proposal::read_lines(raw) };
@@ -31,7 +36,7 @@ pub(crate) async fn entities(backend: &Backend, model: &str, system: &str, user:
     let window = crate::ai_stats::context::window_for(0);
     let prompt_tokens = crate::long_io::est(user) + crate::long_io::est(system) + 60;
     let ask = answer::Ask { backend, model, system, user, schema: &schema, fields: vec![], think: "off", window, prompt_tokens, temperature, start_try: 1, kit: Some(&kit) };
-    let ans = answer::ask_build(&ask, &|_, _| true).await;
+    let ans = answer::ask_build(&ask, &|_, _| go()).await;
     match ans.draft {
         Some(d) => Ok((d["entities"].as_array().cloned().unwrap_or_default(), ans.cut)),
         None => Err(ans.failure.map(|f| if f.hint.is_empty() { f.text } else { format!("{} {}", f.text, f.hint) }).unwrap_or_else(|| "The model did not answer".into())),

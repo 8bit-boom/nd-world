@@ -846,7 +846,7 @@
       variants: takeVariants(opts),
       variant_hints: opts.variant_hints || undefined,
     };
-    if (createOn) { createOn = false; const cb = $("wb-create"); if (cb) cb.setAttribute("aria-pressed", "false"); const cw = $("wb-create-kind-wrap"); if (cw) cw.hidden = true; const tw = $("wb-create-takes-wrap"); if (tw) tw.hidden = true; }
+    if (createOn) { createOn = false; const cb = $("wb-create"); if (cb) cb.setAttribute("aria-pressed", "false"); const cw = $("wb-create-kind-wrap"); if (cw) cw.hidden = true; const tw = $("wb-create-takes-wrap"); if (tw) tw.hidden = true; const bo = $("wb-batch-open"); if (bo) bo.hidden = true; }
     if (pasteReady) { pasteReady = false; const pb = $("wb-paste-ready"); if (pb) pb.setAttribute("aria-pressed", "false"); }
     if (askFirst) { askFirst = false; const b = $("wb-ask-first"); if (b) b.setAttribute("aria-pressed", "false"); }
     // submitted (again, with the same key, when the connection drops: the server starts it only once)
@@ -906,7 +906,16 @@
     if (root.ndDictation && $("wb-chat-mic")) root.ndDictation.attach(input, $("wb-chat-mic"), { onError: (m) => { const n = $("wb-chat-note"); if (n) n.textContent = m; } });
     $("wb-chat-send").onclick = send;
     const createBtn = $("wb-create");
-    if (createBtn) createBtn.onclick = () => { createOn = !createOn; createBtn.setAttribute("aria-pressed", createOn ? "true" : "false"); const cw = $("wb-create-kind-wrap"); if (cw) cw.hidden = !createOn; const tw = $("wb-create-takes-wrap"); if (tw) tw.hidden = !createOn; };
+    if (createBtn) createBtn.onclick = () => { createOn = !createOn; createBtn.setAttribute("aria-pressed", createOn ? "true" : "false"); const cw = $("wb-create-kind-wrap"); if (cw) cw.hidden = !createOn; const tw = $("wb-create-takes-wrap"); if (tw) tw.hidden = !createOn; const bo = $("wb-batch-open"); if (bo) { bo.hidden = !createOn; if (!createOn) { bo.setAttribute("aria-expanded", "false"); const bm = $("wb-batch-mount"); if (bm) { bm.replaceChildren(); bm.hidden = true; } } } };
+    // (WB-24) "Make several…": a batch job from one brief
+    const batchBtn = $("wb-batch-open");
+    if (batchBtn && root.wbBatch) batchBtn.onclick = () => {
+      const m = $("wb-batch-mount");
+      if (!m) return;
+      if (!m.hidden) { m.replaceChildren(); m.hidden = true; batchBtn.setAttribute("aria-expanded", "false"); return; }
+      root.wbBatch.mount(m, pid, { brief: ($("wb-chat-input") || {}).value || "", kind: ($("wb-create-kind") || {}).value || "" });
+      batchBtn.setAttribute("aria-expanded", "true");
+    };
     const pasteBtn = $("wb-paste-ready");
     if (pasteBtn) pasteBtn.onclick = () => { pasteReady = !pasteReady; pasteBtn.setAttribute("aria-pressed", pasteReady ? "true" : "false"); };
     const logBox = $("wb-chat-log");

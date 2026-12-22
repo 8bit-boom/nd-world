@@ -1,0 +1,285 @@
+//! WB-24: batch creation as a background job (`POST …/batch`): one structured request per entity, each staged as a GM-only draft at once. Studio is a scripted mock.
+mod common;
+use serde_json::{json, Value};
+use std::collections::VecDeque;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+#[derive(Clone)]
+struct Studio {
+    seen: Arc<Mutex<Vec<Value>>>,
+    answers: Arc<Mutex<VecDeque<String>>>,
+    delay_ms: Arc<Mutex<u64>>,
+}
+
+fn studio(answers: Vec<String>) -> (Studio, axum::Router) {
+    let s = Studio { seen: Default::default(), answers: Arc::new(Mutex::new(answers.into_iter().collect())), delay_ms: Default::default() };
+    let router = {
+        let s = s.clone();
+        axum::Router::new().fallback(axum::routing::any(move |req: axum::extract::Request| {
+            let s = s.clone();
+            async move {
+                let reply = |status: u16, v: Value| axum::response::Response::builder().status(status).header("content-type", "application/json").body(axum::body::Body::from(v.to_string())).unwrap();
+                if !req.uri().path().ends_with("/chat/completions") {
+                    return reply(404, json!({"data": []}));
+                }
+                let body = axum::body::to_bytes(req.into_body(), 8 << 20).await.unwrap();
+                let v: Value = serde_json::from_slice(&body).unwrap_or(Value::Null);
+                let answer = s.answers.lock().unwrap().pop_front().unwrap_or_else(|| "{\"entities\":[]}".into());
+                s.seen.lock().unwrap().push(v);
+                let d = *s.delay_ms.lock().unwrap();
+                if d > 0 {
+                    tokio::time::sleep(Duration::from_millis(d)).await;
+                }
+                reply(200, json!({"choices": [{"message": {"content": answer}}]}))
+            }
+        }))
+    };
+    (s, router)
+}
+
+fn one(name: &str, summary: &str) -> String {
+    json!({"entities": [{"name": name, "kind": "character", "summary": summary, "body": format!("{name} works at the harbour and knows more than they say."), "tags": ["harbour"]}]}).to_string()
+}
+
+struct Rig {
+    t: common::TestApp,
+    s: Studio,
+}
+
+async fn rig(name: &str, answers: Vec<String>) -> Rig {
+    let (s, router) = studio(answers);
+    let url = common::mock_studio(router).await;
+    let t = common::start(name).await;
+    common::point_ai_at(&t, &url);
+    let db = rusqlite::Connection::open(&t.cfg.db_path).unwrap();
+    db.execute("INSERT INTO ai_projects (id, world_id, name, notes, created_at, updated_at) VALUES (11, 1, 'P', '', '2026-12-02 10:00:00', '2026-12-02 10:00:00')", []).unwrap();
+    Rig { t, s }
+}
+
+impl Rig {
+    async fn call(&self, method: &str, path: &str, cookie: Option<&str>, body: Option<Value>) -> (u16, Value) {
+        let (status, _, text) = common::send(&self.t.app, method, path, cookie.unwrap_or(&self.t.gm), body, &[]).await;
+        (status.as_u16(), serde_json::from_str(&text).unwrap_or(Value::String(text)))
+    }
+    fn db(&self) -> rusqlite::Connection {
+        rusqlite::Connection::open(&self.t.cfg.db_path).unwrap()
+    }
+    fn job(&self, jid: i64) -> (String, Value, String) {
+        let (st, res, err): (String, String, String) = self.db().query_row("SELECT status, result_json, error FROM ai_project_jobs WHERE id=?1", [jid], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?))).unwrap();
+        (st, serde_json::from_str(&res).unwrap_or(Value::Null), err)
+    }
+    async fn wait_status(&self, jid: i64, want: &[&str]) -> (String, Value, String) {
+        let t0 = Instant::now();
+        loop {
+            let j = self.job(jid);
+            if want.contains(&j.0.as_str()) {
+                return j;
+            }
+            assert!(t0.elapsed() < Duration::from_secs(25), "the job stayed {:?}: {:?}", j.0, j.1);
+            tokio::time::sleep(Duration::from_millis(60)).await;
+        }
+    }
+    fn drafts(&self) -> Vec<(i64, Value, Value)> {
+        let db = self.db();
+        let mut st = db.prepare("SELECT id, payload_json, COALESCE(checks_json,'') FROM ai_project_changes WHERE status='draft' ORDER BY id").unwrap();
+        st.query_map([], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?))).unwrap().flatten()
+            .map(|(id, p, c)| (id, serde_json::from_str(&p).unwrap_or(Value::Null), serde_json::from_str(&c).unwrap_or(Value::Null))).collect()
+    }
+}
+
+#[tokio::test]
+async fn a_batch_stages_one_draft_per_item_with_distinct_names() {
+    let r = rig("batch_three", vec![one("Mara Voss", "The harbour master."), one("Old Tolliver", "A net mender."), one("Ketch Lindqvist", "A smuggler.")]).await;
+    let (st, v) = r.call("POST", "/api/ai/projects/11/batch", None, Some(json!({"brief": "three harbour NPCs, each with a secret", "count": 3, "kind": "character", "folder": "Harbour", "tags": ["batch-test"]}))).await;
+    assert_eq!(st, 200, "{v}");
+    let jid = v["job_id"].as_i64().unwrap();
+    assert!(v["jobs"].as_array().unwrap().iter().any(|j| j["id"] == json!(jid) && j["playbook"] == json!("create_batch")), "the job is on the list: {v}");
+    let (status, res, err) = r.wait_status(jid, &["completed", "failed", "error"]).await;
+    assert_eq!(status, "completed", "{err} {res}");
+    assert_eq!((res["done"].as_i64(), res["total"].as_i64()), (Some(3), Some(3)), "{res}");
+    let d = r.drafts();
+    assert_eq!(d.len(), 3, "{d:?}");
+    let names: Vec<&str> = d.iter().map(|x| x.1["name"].as_str().unwrap()).collect();
+    assert_eq!(names, ["Mara Voss", "Old Tolliver", "Ketch Lindqvist"]);
+    for (_, p, c) in &d {
+        assert_eq!(c["batch"], json!(jid), "every draft remembers its batch: {c}");
+        assert_eq!(p["kind"], "character");
+        assert_eq!(p["folder"], "Harbour");
+        let tags = p["tags"].to_string();
+        assert!(tags.contains("batch-test") && tags.contains("harbour"), "{tags}");
+        // GM-only: the batch never says visible_to_players, so Apply makes it hidden
+        assert!(p.get("visible_to_players").is_none(), "{p}");
+    }
+    // nothing was applied: the world has none of them
+    let n: i64 = r.db().query_row("SELECT COUNT(*) FROM entities WHERE name IN ('Mara Voss','Old Tolliver','Ketch Lindqvist')", [], |x| x.get(0)).unwrap();
+    assert_eq!(n, 0);
+    // each request after the first was told what the batch had made
+    let seen = r.s.seen.lock().unwrap();
+    assert_eq!(seen.len(), 3);
+    let text = |i: usize| seen[i]["messages"].as_array().unwrap().iter().filter_map(|m| m["content"].as_str()).collect::<Vec<_>>().join("\n");
+    assert!(!text(0).contains("ALREADY MADE"), "the first item has no earlier items");
+    assert!(text(1).contains("ALREADY MADE") && text(1).contains("Mara Voss"), "{}", text(1));
+    assert!(text(2).contains("Mara Voss") && text(2).contains("Old Tolliver") && text(2).contains("entry 3 of 3"), "{}", text(2));
+    assert!(text(0).contains("three harbour NPCs"));
+}
+
+#[tokio::test]
+async fn cancel_stops_between_items() {
+    let r = rig("batch_cancel", vec![one("Mara Voss", "The harbour master."), one("Old Tolliver", "A net mender."), one("Ketch Lindqvist", "A smuggler."), one("Dara Quill", "A clerk.")]).await;
+    *r.s.delay_ms.lock().unwrap() = 500;
+    let (st, v) = r.call("POST", "/api/ai/projects/11/batch", None, Some(json!({"brief": "four harbour NPCs", "count": 4}))).await;
+    assert_eq!(st, 200, "{v}");
+    let jid = v["job_id"].as_i64().unwrap();
+    // wait for the first draft, then cancel while the second request is in flight
+    let t0 = Instant::now();
+    while r.drafts().is_empty() {
+        assert!(t0.elapsed() < Duration::from_secs(20), "no first draft");
+        tokio::time::sleep(Duration::from_millis(40)).await;
+    }
+    let (st, _) = r.call("POST", &format!("/api/ai/projects/11/jobs/{jid}/cancel"), None, Some(json!({}))).await;
+    assert_eq!(st, 200);
+    tokio::time::sleep(Duration::from_millis(1500)).await;
+    let (status, _, _) = r.job(jid);
+    assert_eq!(status, "cancelled");
+    let after = r.drafts().len();
+    assert_eq!(after, 1, "the answer that arrived after the cancel was dropped: {:?}", r.drafts());
+    tokio::time::sleep(Duration::from_millis(900)).await;
+    assert_eq!(r.drafts().len(), after, "nothing more was made");
+    assert!(r.s.seen.lock().unwrap().len() <= 2, "no third request after the cancel");
+}
+
+#[tokio::test]
+async fn a_restart_marks_a_running_batch_interrupted() {
+    let r = rig("batch_sweep", vec![]).await;
+    let db = r.db();
+    db.execute("INSERT INTO ai_project_jobs (world_id, project_id, playbook, status, result_json) VALUES (1, 11, 'create_batch', 'running', '{}')", []).unwrap();
+    db.execute("INSERT INTO ai_project_jobs (world_id, project_id, playbook, status) VALUES (1, 11, 'agent', 'running')", []).unwrap();
+    nd_gateway::startup::sweep_interrupted(&r.t.cfg);
+    let row = |p: &str| -> (String, String) { db.query_row("SELECT status, error FROM ai_project_jobs WHERE playbook=?1", [p], |x| Ok((x.get(0)?, x.get(1)?))).unwrap() };
+    let (st, err) = row("create_batch");
+    assert_eq!(st, "interrupted");
+    assert!(err.contains("restart") && err.contains("Continue"), "{err}");
+    assert_eq!(row("agent").0, "error", "the older jobs keep their status");
+}
+
+#[tokio::test]
+async fn continue_skips_done_items() {
+    // item 1 works, items 2 and 3 get nothing usable
+    let r = rig("batch_continue", vec![one("Mara Voss", "The harbour master.")]).await;
+    let (st, v) = r.call("POST", "/api/ai/projects/11/batch", None, Some(json!({"brief": "three harbour NPCs", "count": 3}))).await;
+    assert_eq!(st, 200, "{v}");
+    let jid = v["job_id"].as_i64().unwrap();
+    let (status, res, _) = r.wait_status(jid, &["completed", "failed", "error"]).await;
+    assert_eq!(status, "completed", "{res}");
+    let states: Vec<&str> = res["items"].as_array().unwrap().iter().map(|i| i["state"].as_str().unwrap()).collect();
+    assert_eq!(states, ["done", "error", "error"], "{res}");
+    let first_change = res["items"][0]["change_id"].as_i64().unwrap();
+    assert_eq!(r.drafts().len(), 1);
+    let before = r.s.seen.lock().unwrap().len();
+    // the model is fine now: Continue makes only the two that are missing
+    r.s.answers.lock().unwrap().extend([one("Old Tolliver", "A net mender."), one("Ketch Lindqvist", "A smuggler.")]);
+    let (st, v) = r.call("POST", &format!("/api/ai/projects/11/jobs/{jid}/restart"), None, Some(json!({}))).await;
+    assert_eq!(st, 200, "{v}");
+    let (status, res, _) = r.wait_status(jid, &["completed", "failed", "error"]).await;
+    assert_eq!(status, "completed", "{res}");
+    let d = r.drafts();
+    assert_eq!(d.len(), 3, "{d:?}");
+    assert_eq!(d[0].0, first_change, "the first draft was not made again");
+    assert_eq!(res["items"][0]["change_id"].as_i64(), Some(first_change));
+    assert_eq!(r.s.seen.lock().unwrap().len() - before, 2, "two requests, not three");
+    // a batch whose items are all done cannot be continued
+    let (st, _) = r.call("POST", &format!("/api/ai/projects/11/jobs/{jid}/restart"), None, Some(json!({}))).await;
+    assert_eq!(st, 409);
+}
+
+#[tokio::test]
+async fn an_interrupted_batch_continues_from_its_saved_items() {
+    let r = rig("batch_interrupted", vec![one("Old Tolliver", "A net mender.")]).await;
+    let saved = json!({"brief": "two harbour NPCs", "kind": "", "count": 2, "folder": "", "tags": [], "lang": "", "done": 1, "total": 2,
+        "items": [{"k": 1, "state": "done", "name": "Mara Voss", "kind": "character", "summary": "The harbour master.", "change_id": 0}, {"k": 2, "state": "pending"}]});
+    r.db().execute("INSERT INTO ai_project_jobs (id, world_id, project_id, playbook, status, result_json, error) VALUES (77, 1, 11, 'create_batch', 'interrupted', ?1, 'Stopped by a server restart.')", [saved.to_string()]).unwrap();
+    let (st, v) = r.call("POST", "/api/ai/projects/11/jobs/77/restart", None, Some(json!({}))).await;
+    assert_eq!(st, 200, "{v}");
+    let (status, res, _) = r.wait_status(77, &["completed", "failed", "error"]).await;
+    assert_eq!(status, "completed", "{res}");
+    assert_eq!(r.s.seen.lock().unwrap().len(), 1, "only item 2 was requested");
+    let text = r.s.seen.lock().unwrap()[0]["messages"].to_string();
+    assert!(text.contains("Mara Voss") && text.contains("entry 2 of 2"), "the model is told the item already made: {text}");
+    assert_eq!(r.drafts().len(), 1);
+}
+
+#[tokio::test]
+async fn three_failures_in_a_row_stop_the_job_and_continue_is_offered() {
+    let r = rig("batch_failures", vec![]).await;
+    let (st, v) = r.call("POST", "/api/ai/projects/11/batch", None, Some(json!({"brief": "five NPCs", "count": 5}))).await;
+    assert_eq!(st, 200, "{v}");
+    let jid = v["job_id"].as_i64().unwrap();
+    let (status, res, err) = r.wait_status(jid, &["completed", "failed", "error"]).await;
+    assert_eq!(status, "error", "{res}");
+    assert!(err.contains("in a row"), "{err}");
+    assert_eq!(res["done"], json!(3), "it stopped after the third failure: {res}");
+    assert!(r.drafts().is_empty());
+    let (st, _) = r.call("POST", &format!("/api/ai/projects/11/jobs/{jid}/restart"), None, Some(json!({}))).await;
+    assert_eq!(st, 200, "Continue is allowed after an error");
+}
+
+#[tokio::test]
+async fn a_batch_refuses_bad_input_one_at_a_time_and_outsiders() {
+    let r = rig("batch_refuse", vec![]).await;
+    for (body, what) in [
+        (json!({"brief": "  ", "count": 3}), "an empty brief"),
+        (json!({"brief": "x", "count": 0}), "zero items"),
+        (json!({"brief": "x", "count": 13}), "more than 12"),
+        (json!({"brief": "x", "count": "many"}), "a count that is not a number"),
+        (json!({"brief": "x", "count": 2, "kind": "spaceship"}), "an unknown kind"),
+    ] {
+        let (st, v) = r.call("POST", "/api/ai/projects/11/batch", None, Some(body)).await;
+        assert_eq!(st, 400, "{what}: {v}");
+    }
+    assert!(r.s.seen.lock().unwrap().is_empty(), "nothing reached the model");
+    // one batch per project at a time
+    r.db().execute("INSERT INTO ai_project_jobs (id, world_id, project_id, playbook, status, result_json) VALUES (50, 1, 11, 'create_batch', 'running', '{}')", []).unwrap();
+    let (st, v) = r.call("POST", "/api/ai/projects/11/batch", None, Some(json!({"brief": "x", "count": 2}))).await;
+    assert_eq!(st, 409, "{v}");
+    let (st, _) = r.call("POST", "/api/ai/projects/11/jobs/50/restart", None, Some(json!({}))).await;
+    assert_eq!(st, 409, "a running batch cannot be continued");
+    // GM only; this world's projects only
+    common::add_user(&r.t, 7, "player@example.test", "player");
+    let cookie = common::login(&r.t, "player@example.test", "pw-player@example.test").await;
+    let (st, _) = r.call("POST", "/api/ai/projects/11/batch", Some(&cookie), Some(json!({"brief": "x", "count": 2}))).await;
+    assert_eq!(st, 403);
+    common::add_user(&r.t, 8, "helper@example.test", "assistant");
+    let cookie = common::login(&r.t, "helper@example.test", "pw-helper@example.test").await;
+    let (st, _) = r.call("POST", "/api/ai/projects/11/batch", Some(&cookie), Some(json!({"brief": "x", "count": 2}))).await;
+    assert_eq!(st, 403, "the GM assistant cannot start a batch");
+    let (st, _) = r.call("POST", "/api/ai/projects/11/batch", Some(""), Some(json!({"brief": "x", "count": 2}))).await;
+    assert_eq!(st, 401);
+    r.db().execute("INSERT INTO ai_projects (id, world_id, name, notes, created_at, updated_at) VALUES (21, 2, 'Elsewhere', '', '2026-12-02 10:00:00', '2026-12-02 10:00:00')", []).ok();
+    let (st, _) = r.call("POST", "/api/ai/projects/21/batch", None, Some(json!({"brief": "x", "count": 2}))).await;
+    assert_eq!(st, 404, "another world's project");
+    let (st, _) = r.call("POST", "/api/ai/projects/99/batch", None, Some(json!({"brief": "x", "count": 2}))).await;
+    assert_eq!(st, 404);
+    // another project's job id is not found through this project
+    r.db().execute("INSERT INTO ai_projects (id, world_id, name, notes, created_at, updated_at) VALUES (12, 1, 'Other', '', '2026-12-02 10:00:00', '2026-12-02 10:00:00')", []).unwrap();
+    let (st, _) = r.call("POST", "/api/ai/projects/12/jobs/50/restart", None, Some(json!({}))).await;
+    assert_ne!(st, 200, "job 50 belongs to project 11");
+    assert!(r.s.seen.lock().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn editing_a_batch_draft_keeps_its_batch() {
+    let r = rig("batch_edit", vec![one("Mara Voss", "The harbour master.")]).await;
+    let (_, v) = r.call("POST", "/api/ai/projects/11/batch", None, Some(json!({"brief": "one NPC", "count": 1}))).await;
+    let jid = v["job_id"].as_i64().unwrap();
+    r.wait_status(jid, &["completed", "failed", "error"]).await;
+    let (cid, payload, checks) = r.drafts().remove(0);
+    assert_eq!(checks["batch"], json!(jid));
+    let mut p = payload.as_object().unwrap().clone();
+    p.insert("summary".into(), json!("The harbour master, edited."));
+    let (st, _) = r.call("POST", &format!("/api/ai/projects/11/changes/{cid}/edit"), None, Some(json!({"payload": p}))).await;
+    assert_eq!(st, 200);
+    let (_, _, checks) = r.drafts().remove(0);
+    assert_eq!(checks["batch"], json!(jid), "the edit kept the batch: {checks}");
+    assert_eq!(checks["edited"], json!(true));
+}

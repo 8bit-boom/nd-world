@@ -347,3 +347,17 @@ div.wb-dr-warn{font-size:.76rem;color:var(--text-dim);border:0;margin:.15rem 0}
 .wb-prefs-row{display:flex;gap:.5rem;align-items:center;justify-content:space-between}
 .wb-prefs-row span{overflow-wrap:anywhere}
 .wb-prefs-row button{min-height:2.4rem;cursor:pointer}
+/* (WB-24) Make several… */
+.wb-batch-mount[hidden]{display:none}
+.wb-batch{margin:.4rem 0;padding:.6rem;border:1px solid var(--border,#8884);border-radius:8px;display:flex;flex-direction:column;gap:.45rem}
+.wb-batch-title{font-weight:600}
+.wb-batch-help{font-size:.8rem;opacity:.8}
+.wb-batch-brief{width:100%;box-sizing:border-box;resize:vertical}
+.wb-batch-row{display:grid;grid-template-columns:repeat(auto-fit,minmax(9rem,1fr));gap:.5rem}
+.wb-batch-field{display:flex;flex-direction:column;gap:.15rem;font-size:.8rem;min-width:0}
+.wb-batch .wb-batch-field input,.wb-batch .wb-batch-field select{width:100%;box-sizing:border-box;min-height:2.75rem}
+.wb-batch-actions{display:flex;gap:.5rem;flex-wrap:wrap}
+.wb-batch-actions button{min-height:2.75rem;cursor:pointer}
+.wb-batch-status{min-height:1.2rem;font-size:.85rem;overflow-wrap:anywhere}
+.wb-dr-h .wb-dr-batch{font-weight:400;opacity:.75}
+@media (max-width:480px){.wb-batch-actions button{flex:1 1 0}}
