@@ -182,6 +182,10 @@ pub(crate) fn normalize_entity(db: &Connection, wid: i64, pid: i64, raw: &Map<St
         }
     }
     checks.insert("warnings".into(), json!(warn));
+    // (WB-26) names and relations the world does not know: a hint in review, never a refusal
+    if let Some(lore) = super::lore::local_checks(db, wid, pid, &out, 0) {
+        checks.insert("lore".into(), lore);
+    }
     (out, Value::Object(checks))
 }
 
@@ -291,6 +295,20 @@ pub(crate) fn apply_create(db: &Connection, wid: i64, pid: i64, cid: i64, user_i
             Err("The entity could not be saved".into())
         }
     }
+}
+
+/// The id of the existing entity a name, alias or id points to (for the lore check)
+pub(crate) fn resolve_name(existing: &[dupes::Existing], to: &str) -> Option<i64> {
+    resolve(existing, to)
+}
+
+/// The names a draft's relations point at (`to`), whether they are written as objects or as plain strings
+pub(crate) fn relations_list(payload: &Map<String, Value>) -> Vec<String> {
+    payload.get("relations").and_then(Value::as_array).map(|a| a.iter().filter_map(|r| match r {
+        Value::String(s) => Some(s.clone()),
+        Value::Object(o) => o.get("to").and_then(Value::as_str).map(str::to_string),
+        _ => None,
+    }).collect()).unwrap_or_default()
 }
 
 /// The likely duplicates of an entity draft, from the world AND this project's other pending create drafts (`exclude` = the draft's own id):

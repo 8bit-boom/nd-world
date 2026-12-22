@@ -381,3 +381,11 @@ div.wb-dr-warn{font-size:.76rem;color:var(--text-dim);border:0;margin:.15rem 0}
 .wb-vedit-count{font-size:.75rem;opacity:.7;margin:.15rem 0}
 .wb-vedit-actions{display:flex;gap:.5rem;flex-wrap:wrap}
 .wb-vedit-actions button{min-height:2.75rem;cursor:pointer}
+/* (WB-26) lore hints on a draft */
+.wb-lore{border-left:3px solid var(--neon3,#4a6a78);padding:.2rem .5rem;margin:.3rem 0;font-size:.78rem;color:var(--text)}
+.wb-lore-line{margin:.15rem 0;color:var(--text-dim);overflow-wrap:anywhere}
+.wb-lore-conflict{border-left:3px solid #c0504d;padding:.15rem .5rem;margin:.3rem 0;overflow-wrap:anywhere}
+.wb-lore-claim{font-weight:600}
+.wb-lore-quote{margin:.15rem 0;padding:0 .5rem;border-left:2px solid var(--border,#8886);font-style:italic}
+.wb-lore-src{font-size:.72rem;color:var(--text-dim)}
+.wb-lore .wb-dr-actions button{min-height:2.75rem}

@@ -19,6 +19,7 @@ use crate::writes;
 
 mod agent;
 pub(crate) mod batch;
+pub(crate) mod lore;
 mod paste;
 pub(crate) mod create_ctx;
 pub(crate) mod gen;
@@ -41,6 +42,7 @@ enum Route {
     DraftsFromText(i64),
     Suggest(i64),
     BatchStart(i64),
+    CheckChange(i64, i64),
     AskStats(i64),
     ThinkLevels(i64),
     Duplicate(i64),
@@ -158,6 +160,7 @@ fn parse_route(method: &Method, path: &str) -> Option<Route> {
         ("POST", [pid, "drafts", "from-text"]) => Some(Route::DraftsFromText(num(pid)?)),
         ("POST", [pid, "suggest"]) => Some(Route::Suggest(num(pid)?)),
         ("POST", [pid, "batch"]) => Some(Route::BatchStart(num(pid)?)),
+        ("POST", [pid, "changes", cid, "check"]) => Some(Route::CheckChange(num(pid)?, num(cid)?)),
         ("GET", [pid, "ask-stats"]) => Some(Route::AskStats(num(pid)?)),
         ("POST", [pid, "changes", cid, "edit"]) => Some(Route::EditChange(num(pid)?, num(cid)?)),
         ("POST", [pid, "changes", cid, "retarget"]) => Some(Route::RetargetChange(num(pid)?, num(cid)?)),
@@ -2980,6 +2983,9 @@ fn blocking(
                 let kept_batch: Vec<(&str, Value)> = ["batch", "batch_k"].into_iter().filter_map(|k| checks.get(k).map(|v| (k, v.clone()))).collect();
                 checks = found.as_object().cloned().unwrap_or_default();
                 for (k, v) in kept_batch { checks.insert(k.into(), v); }
+                // (WB-26) the local lore hints are about the new text, and the draft's own old text is not "the world"; a model check (lore_check) was about the old text, so it is gone
+                checks.remove("lore");
+                if let Some(l) = lore::local_checks(&db, wid, pid, &payload, cid) { checks.insert("lore".into(), l); }
                 if action == "create" {
                     let hits = drafts::dupes(&db, wid, pid, &payload, cid);
                     if !hits.is_empty() {
@@ -3040,6 +3046,16 @@ fn blocking(
                 return detail(StatusCode::NOT_FOUND, "No such project in this world");
             }
             reply(StatusCode::OK, &ask::stats(&db, wid, pid))
+        }
+        Route::CheckChange(pid, cid) => {
+            if !project_exists(&db, wid, pid) {
+                return detail(StatusCode::NOT_FOUND, "No such project in this world");
+            }
+            let (status, mut body) = lore::model_check(cfg, &db, wid, pid, cid, &crate::i18n::reply_language_line(headers));
+            if status == 200 {
+                body["changes"] = list_changes(&db, wid, pid)["changes"].clone();
+            }
+            reply(StatusCode::from_u16(status).unwrap_or(StatusCode::OK), &body)
         }
         Route::BatchStart(pid) => {
             if !project_exists(&db, wid, pid) {

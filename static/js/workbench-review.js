@@ -120,6 +120,41 @@
     return box;
   }
 
+  // (WB-26) what the world says about this draft: new names, unresolved relations, quoted conflicts, and the button that asks the model (never automatic)
+  const checking = new Set();
+  function loreBox(pid, change, m, reload) {
+    const L = m.lore;
+    if (!m.canCheck && !L.names.length && !L.relations.length && !L.hiding) return null;
+    const box = el('div', 'wb-lore');
+    if (L.names.length) box.appendChild(el('div', 'wb-lore-line', 'Names not in your world: ' + L.names.join(', ') + '. Fine if they are new; check the spelling if they are not.'));
+    if (L.relations.length) box.appendChild(el('div', 'wb-lore-line', 'Relations to something that does not exist (yet): ' + L.relations.join(', ') + '.'));
+    if (L.hiding) box.appendChild(el('div', 'wb-lore-line', 'A GM-only block is opened but never closed, so everything after it would be hidden from players.'));
+    L.conflicts.forEach((x) => {
+      const c = el('div', 'wb-lore-conflict');
+      c.appendChild(el('div', 'wb-lore-claim', x.claim));
+      c.appendChild(el('blockquote', 'wb-lore-quote', '“' + x.quote + '”'));
+      c.appendChild(el('div', 'wb-lore-src', 'from ' + (x.title || 'a source') + (x.label ? ' [' + x.label + ']' : '')));
+      box.appendChild(c);
+    });
+    if (L.note) box.appendChild(el('div', 'wb-lore-line', L.note));
+    else if (L.checked && !L.conflicts.length) box.appendChild(el('div', 'wb-lore-line', 'Read against the project’s sources: nothing in the draft contradicts them.' + (L.dropped ? ' (' + L.dropped + ' doubtful claim' + (L.dropped > 1 ? 's' : '') + ' without a real quote left out.)' : '')));
+    if (m.canCheck) {
+      const row = el('div', 'wb-dr-actions');
+      const busy = checking.has(change.id);
+      const b = btn(busy ? 'Checking…' : (L.checked || L.note ? 'Check again' : 'Check against the world'), async () => {
+        checking.add(change.id); reload(true);
+        const r = await post('/api/ai/projects/' + pid + '/changes/' + change.id + '/check');
+        checking.delete(change.id);
+        lastResult = r.ok ? (r.data.conflicts && r.data.conflicts.length ? 'The check found ' + r.data.conflicts.length + ' conflict' + (r.data.conflicts.length > 1 ? 's' : '') + ' in “' + m.title + '”.' : (r.data.note || 'The check found no conflicts in “' + m.title + '”.')) : 'Could not check: ' + (r.data.detail || r.status);
+        reload();
+      });
+      if (busy) b.disabled = true;
+      row.appendChild(b);
+      box.appendChild(row);
+    }
+    return box;
+  }
+
   function card(pid, change, reload) {
     const m = D.cardModel(change);
     const wrap = el('div', 'wb-dr-card');
@@ -145,6 +180,7 @@
     if (m.error) wrap.appendChild(el('div', 'wb-dr-error', m.error));
     if (m.dupes.length && change.status === 'draft' && !keptNew.has(change.id)) wrap.appendChild(mergeBox(pid, change, m, reload));
     m.warnings.forEach((w) => wrap.appendChild(el('div', 'wb-dr-warn', w)));
+    if (change.status === 'draft') { const lb = loreBox(pid, change, m, reload); if (lb) wrap.appendChild(lb); }
     if (openIds.has(change.id)) {
       if (change.action === 'update') wrap.appendChild(diffBox(change)); else wrap.appendChild(summaryBox(change));
       if (m.canEdit) wrap.appendChild(form(pid, change, reload));

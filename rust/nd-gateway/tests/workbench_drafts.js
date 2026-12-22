@@ -87,3 +87,23 @@ test('escaping and the result words', () => {
   assert.equal(D.resultText([{ id: 1, ok: true }]), '1 change applied.');
   assert.equal(D.resultText([{ id: 1, ok: true }, { id: 2, ok: false, detail: 'No such entity' }]), '1 applied, 1 did not: #2 No such entity');
 });
+
+test('WB-26: lore hints become badges and plain data; a check with no sources says so; only entity drafts can be checked', () => {
+  const m = D.cardModel(draft(1, 'entity', 'create', { name: 'Hale' }, { lore: { unknown_names: ['Salt Door'], unresolved_relations: ['X'], unclosed_hiding: true } }));
+  assert.deepEqual(m.badges.map((b) => b.key), ['visibility', 'names']);
+  assert.equal(m.badges[1].text, 'New names (1)');
+  assert.deepEqual([m.lore.names, m.lore.relations, m.lore.hiding, m.lore.checked], [['Salt Door'], ['X'], true, false]);
+  assert.equal(m.canCheck, true);
+  const k = D.cardModel(draft(2, 'entity', 'create', { name: 'M' }, { lore_check: { passages: 3, conflicts: [{ claim: 'c', passage_label: 'S1', title: 'Guild', quote: 'led by Odo' }] } }));
+  const bk = k.badges.find((b) => b.key === 'conflicts');
+  assert.equal(bk.text, '1 conflict');
+  assert.equal(bk.tone, 'danger');
+  assert.deepEqual(k.lore.conflicts[0], { claim: 'c', label: 'S1', title: 'Guild', quote: 'led by Odo' });
+  const none = D.cardModel(draft(3, 'entity', 'create', { name: 'M' }, { lore_check: { passages: 3, conflicts: [] } }));
+  assert.equal(none.badges.find((b) => b.key === 'checked').text, 'Checked: no conflicts');
+  const nosrc = D.cardModel(draft(4, 'entity', 'create', { name: 'M' }, { lore_check: { passages: 0, conflicts: [], note: 'The project has no sources to check against: add some in Sources.' } }));
+  assert.equal(nosrc.badges.some((b) => b.key === 'checked'), false, 'nothing was checked, so no green badge');
+  assert.match(nosrc.lore.note, /no sources/);
+  assert.equal(D.cardModel(draft(5, 'quest', 'create', { title: 'Q' })).canCheck, false);
+  assert.equal(D.cardModel(Object.assign(draft(6, 'entity', 'create', { name: 'A' }), { status: 'applied' })).canCheck, false);
+});

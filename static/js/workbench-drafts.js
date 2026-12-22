@@ -39,6 +39,18 @@
   function howWords(how) { return HOW_WORDS[how] || "looks similar"; }
 
   // Everything a card shows about one change, in words.
+  // The lore hints of one draft as plain data: {names, relations, hiding, checked, conflicts:[{claim, label, title, quote}], note, dropped}
+  function loreModel(checks, c) {
+    const l = (checks && checks.lore) || {}, k = checks && checks.lore_check;
+    const conflicts = k && Array.isArray(k.conflicts) ? k.conflicts.map((x) => ({ claim: String(x.claim || ""), label: String(x.passage_label || ""), title: String(x.title || ""), quote: String(x.quote || "") })) : [];
+    return {
+      names: Array.isArray(l.unknown_names) ? l.unknown_names.map(String) : [],
+      relations: Array.isArray(l.unresolved_relations) ? l.unresolved_relations.map(String) : [],
+      hiding: l.unclosed_hiding === true,
+      checked: !!k && (k.passages || 0) > 0, conflicts, note: k && k.note ? String(k.note) : "", dropped: k && k.dropped ? Number(k.dropped) : 0,
+    };
+  }
+
   function cardModel(change) {
     const c = change || {};
     const checks = c.checks || {};
@@ -59,6 +71,11 @@
     else if (dupes.length) badges.push({ key: "dupes", tone: "warn", text: "Looks like an existing one" });
     const warnings = (checks.warnings || []).map(String);
     if (warnings.length) badges.push({ key: "warnings", tone: "warn", text: warnings.length + (warnings.length > 1 ? " warnings" : " warning") });
+    // (WB-26) hints from the world: names it does not know (no model), and conflicts a "Check against the world" found (with the quote)
+    const lore = loreModel(checks, c);
+    if (lore.conflicts.length) badges.push({ key: "conflicts", tone: "danger", text: lore.conflicts.length + (lore.conflicts.length > 1 ? " conflicts" : " conflict") });
+    else if (lore.checked) badges.push({ key: "checked", tone: "ok", text: "Checked: no conflicts" });
+    if (lore.names.length) badges.push({ key: "names", tone: "info", text: "New names (" + lore.names.length + ")" });
     if (c.status === "error" || c.error) badges.push({ key: "error", tone: "danger", text: "Failed" });
     if (c.status === "applied") badges.push({ key: "applied", tone: "ok", text: "Applied" });
     if (c.status === "undone") badges.push({ key: "undone", tone: "info", text: "Undone" });
@@ -67,7 +84,8 @@
       id: c.id, kind: c.kind, action: c.action, status: c.status, ref: c.ref || "",
       title: c.title || payload.name || payload.title || "Untitled draft",
       label: verb + " " + (KIND_NAMES[c.kind] || c.kind),
-      badges, warnings, dupes, error: c.error || "",
+      badges, warnings, dupes, lore, error: c.error || "",
+      canCheck: draft && c.kind === "entity",
       canEdit: draft, canApply: draft || c.status === "error", canDiscard: draft || c.status === "error",
       canUndo: c.status === "applied", canMerge: draft && c.kind === "entity" && c.action === "create" && dupes.some((d) => d.id),
       mergeTarget: (dupes.find((d) => d.id && d.sure) || dupes.find((d) => d.id) || {}).id || 0,
@@ -175,7 +193,7 @@
     return ok + " applied, " + bad.length + " did not: " + bad.map((x) => "#" + x.id + " " + (x.detail || "failed")).join("; ");
   }
 
-  const api = { esc, fieldsFor, cardModel, groupChanges, diffLines, foldDiff, mix, payloadFromForm, formValue, howWords, resultText, toList };
+  const api = { esc, fieldsFor, cardModel, loreModel, groupChanges, diffLines, foldDiff, mix, payloadFromForm, formValue, howWords, resultText, toList };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   root.wbDrafts = api;
 })(typeof window !== "undefined" ? window : globalThis);
