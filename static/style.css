@@ -232,7 +232,7 @@ a:hover { text-decoration: underline; }
   text-decoration: none;
   white-space: nowrap;
 }
-.btn-new:hover { background: #ff5590; text-decoration: none; color: var(--on-neon2, #000); }
+.btn-new:hover { background: var(--btn-new-hover, #ff5590); text-decoration: none; color: var(--on-neon2, #000); }
 
 /* ── .btn-primary / .btn-secondary — generic CTA/outline buttons, used on
    both <button> and <a> across ~30 templates (forms, account, boards,
@@ -254,7 +254,7 @@ a:hover { text-decoration: underline; }
   text-align: center;
   transition: opacity .15s;
 }
-.btn-primary:hover { opacity: .85; text-decoration: none; color: #000; }
+.btn-primary:hover { opacity: .85; text-decoration: none; color: var(--on-neon, #000); }
 .btn-primary:disabled { opacity: .45; cursor: not-allowed; }
 
 .btn-secondary {
@@ -1094,7 +1094,7 @@ pre.md-wrap, pre.md-wrap code { white-space: pre-wrap; overflow-wrap: anywhere; 
   cursor: pointer;
   border-radius: 2px;
 }
-.btn-save:hover { background: #33f5ff; }
+.btn-save:hover { background: var(--btn-save-hover, #33f5ff); }
 .btn-cancel {
   padding: .55rem 1rem;
   border: 1px solid var(--border);
