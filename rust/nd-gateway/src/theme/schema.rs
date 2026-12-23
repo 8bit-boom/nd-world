@@ -424,10 +424,17 @@ impl P {
     fn hex(&mut self, v: &Value, path: &str) -> Option<String> {
         match v {
             Value::String(s) if is_hex(s.trim()) => Some(s.trim().to_string()),
-            Value::String(_) => {
-                self.dropped(path, format!("`{path}` is not a colour like #c8a24a, it was not used"));
-                None
-            }
+            Value::String(s) => match super::colors::to_hex(s) {
+                Some((hex, alpha)) => {
+                    let lost = if alpha { "; its transparency is not used here" } else { "" };
+                    self.note(path, Level::Changed, format!("`{path}` was written as {}, stored as {hex}{lost}", s.trim().chars().take(40).collect::<String>().replace(['<', '>', '{', '}', '\\'], "?")));
+                    Some(hex)
+                }
+                None => {
+                    self.dropped(path, format!("`{path}` is not a colour like #c8a24a, it was not used"));
+                    None
+                }
+            },
             _ => {
                 self.dropped(path, format!("`{path}` must be text like \"#c8a24a\", it was not used"));
                 None
@@ -472,7 +479,8 @@ impl P {
         for k in o.keys() {
             if !known.contains(&k.as_str()) {
                 let p = if path.is_empty() { k.clone() } else { format!("{path}.{k}") };
-                self.dropped(&p, format!("`{p}` is not a theme setting, it was ignored"));
+                let hint = super::aliases::did_you_mean(k, known).map_or(String::new(), |g| format!(" Did you mean `{g}`?"));
+                self.dropped(&p, format!("`{p}` is not a theme setting, it was ignored.{hint}"));
             }
         }
     }
@@ -502,6 +510,17 @@ pub fn parse(data: &Map<String, Value>, source: Source) -> (Theme, Vec<Note>) {
     let mut p = P { notes: vec![] };
     let mut t = Theme::default();
     let r = res();
+    let known: Vec<&str> = V1_COLOURS.iter().chain(V1_FONTS.iter()).copied().chain(["google_fonts_url", "hero_letter_spacing", "hero_graphic", "name", "v", "hero", "assets"]).collect();
+    let rewritten;
+    let data = if source == Source::File {
+        let mut own = data.clone();
+        super::aliases::apply(&mut own, &known, &mut p.notes);
+        extend(&mut own, &mut p);
+        rewritten = own;
+        &rewritten
+    } else {
+        data
+    };
 
     for k in V1_COLOURS {
         let v = data.get(k);
@@ -599,7 +618,6 @@ pub fn parse(data: &Map<String, Value>, source: Source) -> (Theme, Vec<Note>) {
     }
     t.prune(&mut p.notes);
 
-    let known: Vec<&str> = V1_COLOURS.iter().chain(V1_FONTS.iter()).copied().chain(["google_fonts_url", "hero_letter_spacing", "hero_graphic", "name", "v", "hero", "assets"]).collect();
     for k in data.keys() {
         if known.contains(&k.as_str()) {
             continue;
@@ -607,10 +625,33 @@ pub fn parse(data: &Map<String, Value>, source: Source) -> (Theme, Vec<Note>) {
         if LATER_KEYS.contains(&k.as_str()) {
             p.dropped(k, format!("`{k}` is not supported by this version of the server, it was ignored"));
         } else {
-            p.dropped(k, format!("`{k}` is not a theme setting, it was ignored"));
+            let hint = super::aliases::did_you_mean(k, &known).map_or(String::new(), |g| format!(" Did you mean `{g}`?"));
+            p.dropped(k, format!("`{k}` is not a theme setting, it was ignored.{hint}"));
         }
     }
     (t, p.notes)
+}
+
+/// `"extends": "<preset>"`: the file starts from a theme that ships with the app and changes it. What is stored is the complete theme, with no link back.
+fn extend(data: &mut Map<String, Value>, p: &mut P) {
+    let Some(v) = data.shift_remove("extends") else { return };
+    let presets = nd_render::app::data().get("theme_presets_clean").and_then(Value::as_array).cloned().unwrap_or_default();
+    let squash = |s: &str| s.chars().filter(|c| c.is_alphanumeric()).collect::<String>().to_ascii_lowercase();
+    let wanted = v.as_str().map(squash).unwrap_or_default();
+    let found = presets.iter().find(|pair| pair.get(0).and_then(Value::as_str).is_some_and(|k| !wanted.is_empty() && squash(k) == wanted));
+    let Some(pairs) = found.and_then(|f| f.get(1)).and_then(Value::as_array) else {
+        let names: Vec<&str> = presets.iter().filter_map(|pair| pair.get(0).and_then(Value::as_str)).collect();
+        p.dropped("extends", format!("`extends` must be one of: {}; it was ignored", names.join(", ")));
+        return;
+    };
+    for pair in pairs {
+        if let (Some(k), Some(v)) = (pair.get(0).and_then(Value::as_str), pair.get(1)) {
+            if !data.contains_key(k) {
+                data.insert(k.to_string(), v.clone());
+            }
+        }
+    }
+    p.note("extends", Level::Info, "the theme starts from the shipped one and changes what the file says");
 }
 
 fn parse_assets(p: &mut P, t: &mut Theme, v: &Value, source: Source) {
@@ -830,7 +871,7 @@ mod tests {
 
     #[test]
     fn a_wrong_type_drops_the_key_and_says_so_instead_of_refusing_the_file() {
-        let (t, notes) = parse_str(json!({"name": 5, "bg": "#101010", "text": "red", "font": ["x"], "hero_graphic": "dragon", "hero_letter_spacing": "wide"}));
+        let (t, notes) = parse_str(json!({"name": 5, "bg": "#101010", "text": "reddish", "font": ["x"], "hero_graphic": "dragon", "hero_letter_spacing": "wide"}));
         assert_eq!(t.flat.len(), 1);
         for k in ["name", "text", "font", "hero_graphic", "hero_letter_spacing"] {
             assert!(notes.iter().any(|n| n.path == k && n.level == Level::Dropped), "{k}: {notes:?}");

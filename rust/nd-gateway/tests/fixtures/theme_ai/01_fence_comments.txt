@@ -1,0 +1,11 @@
+```json
+{
+  // a warm library
+  "name": "Candle Library",
+  "accent": "#d9a441",
+  "bg": "#1b140d", /* old wood */
+  "bg2": "#241b12",
+  "text": "#f0e4cc",
+  "font_heading": "Georgia, serif",
+}
+```

@@ -218,9 +218,12 @@
           style="display:flex;align-items:center;gap:.6rem;flex-wrap:wrap;padding:.75rem 1rem;background:var(--bg3);border:1px solid var(--border);border-radius:6px">
       <label style="font-size:.82rem;color:var(--text-dim)">Import from JSON</label>
       <div class="form-dropzone" data-dropzone style="padding:.3rem .6rem;display:inline-block">
-        <input type="file" name="file" accept="application/json,.json" required/>
+        <input type="file" name="file" accept="application/json,.json"/>
       </div>
       <button type="submit" class="btn-cancel">Upload &amp; Apply</button>
+      <label for="theme-paste" style="flex:1 1 100%;font-size:.82rem;color:var(--text-dim)">Paste the AI's answer here (instead of a file)</label>
+      <textarea id="theme-paste" name="text" rows="4" spellcheck="false" maxlength="4000000"
+                style="flex:1 1 100%;width:100%;box-sizing:border-box;font-family:monospace;font-size:.78rem;background:var(--bg2);color:var(--text);border:1px solid var(--border);border-radius:4px;padding:.4rem .5rem"></textarea>
       {% if edit_theme %}
       <span style="flex:1"></span>
       <a href="#" onclick="document.getElementById('theme-clear-form').submit();return false;"

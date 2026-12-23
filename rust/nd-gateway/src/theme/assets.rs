@@ -29,17 +29,18 @@ fn note(notes: &mut Vec<Note>, name: &str, text: String) {
     notes.push(Note { path: format!("assets.{name}"), level: Level::Dropped, text });
 }
 
-/// A drawing, cleaned by the prop library's allow-list plus the theme's size and node limits. Returns the cleaned text.
-pub fn clean_svg(raw: &str) -> Result<String, String> {
+/// A drawing for a theme: what `theme::svg` can rewrite is rewritten, then the theme profile of the SVG allow-list and the theme's size and node limits
+/// apply. Returns the cleaned text and what was changed.
+pub fn clean_svg(raw: &str) -> Result<(String, Vec<String>), String> {
     if raw.len() > THEME_SVG_MAX_BYTES {
         return Err(format!("larger than {} KiB", THEME_SVG_MAX_BYTES / 1024));
     }
-    let cleaned = crate::props::sanitize_svg_text(raw)?;
+    let (cleaned, said) = super::svg::clean(raw)?;
     let nodes = roxmltree::Document::parse(&cleaned).map(|d| d.descendants().filter(|n| n.is_element()).count()).map_err(|_| "The SVG is not valid".to_string())?;
     if nodes > THEME_SVG_MAX_NODES {
         return Err(format!("more than {THEME_SVG_MAX_NODES} elements"));
     }
-    Ok(cleaned)
+    Ok((cleaned, said))
 }
 
 /// A picture re-encoded as WebP, turned the way its EXIF says, at most `THEME_IMAGE_MAX_SIDE` on a side. Returns (bytes, width, height, notes).
@@ -126,7 +127,12 @@ pub fn prepare(theme: &mut Theme, notes: &mut Vec<Note>) -> Vec<Prepared> {
                 continue;
             }
             AssetSrc::InlineSvg(text) => match clean_svg(text) {
-                Ok(c) => ("svg", "svg", c.into_bytes(), None, None),
+                Ok((c, said)) => {
+                    for s in said {
+                        notes.push(Note { path: format!("assets.{name}"), level: Level::Changed, text: format!("\"{name}\": {s}") });
+                    }
+                    ("svg", "svg", c.into_bytes(), None, None)
+                }
                 Err(e) => {
                     note(notes, &name, format!("the drawing \"{name}\" was not used: {e}"));
                     continue;
@@ -266,7 +272,8 @@ mod tests {
 
     #[test]
     fn a_plain_drawing_is_accepted_and_rebuilt() {
-        let c = clean_svg(GOOD).unwrap();
+        let (c, said) = clean_svg(GOOD).unwrap();
+        assert!(said.is_empty());
         assert!(c.contains("<path") && c.contains("xmlns"));
     }
 
@@ -277,7 +284,6 @@ mod tests {
             wrap("<foreignObject><div/></foreignObject>"),
             wrap("<use href='#a'/>"),
             wrap("<image href='http://x/y.png'/>"),
-            wrap("<animate attributeName='x' to='1'/>"),
             wrap("<style>*{fill:red}</style>"),
             wrap("<path d='M0 0' onload='alert(1)'/>"),
             wrap("<path d='M0 0' href='http://x'/>"),

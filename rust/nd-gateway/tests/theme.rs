@@ -40,7 +40,7 @@ async fn all_presets_store_the_theme_they_always_stored() {
 #[tokio::test]
 async fn a_v1_file_imports_and_clear_removes_it() {
     let t = common::start("th_import.db").await;
-    let file = json!({"name": "Old", "accent": "#112233", "bg": "#0a0b0c", "font": "Georgia, serif", "hero_graphic": "Moon", "junk": 5, "text": "red"}).to_string();
+    let file = json!({"name": "Old", "accent": "#112233", "bg": "#0a0b0c", "font": "Georgia, serif", "hero_graphic": "Moon", "junk": 5, "text": "reddish"}).to_string();
     let (s, b) = import(&t, &t.gm, 1, &file).await;
     assert!(s.is_redirection() || s == StatusCode::OK, "{s} {b}");
     let (accent, theme) = world_row(&t, 1);
@@ -187,7 +187,7 @@ async fn import_json(t: &common::TestApp, cookie: &str, world: i64, bytes: Vec<u
 #[tokio::test]
 async fn an_import_says_what_it_dropped_and_what_it_changed() {
     let t = common::start("th_report.db").await;
-    let file = json!({"name": 5, "accent": "#112233", "bg": "#101010", "text": "red", "mystery": 1, "hero": {"min_height": 9000}, "hero_letter_spacing": "5em"});
+    let file = json!({"name": 5, "accent": "#112233", "bg": "#101010", "text": "reddish", "mystery": 1, "hero": {"min_height": 9000}, "hero_letter_spacing": "5em"});
     let (s, v) = import_json(&t, &t.gm, 1, file.to_string().into_bytes()).await;
     assert_eq!(s, StatusCode::OK, "{v}");
     assert_eq!(v["ok"], true);
@@ -220,7 +220,7 @@ async fn a_broken_file_is_refused_with_a_reason_and_changes_nothing() {
     let (s, v) = import_json(&t, &t.gm, 1, b"[1,2]".to_vec()).await;
     assert_eq!(s, StatusCode::BAD_REQUEST);
     assert!(v["detail"].as_str().unwrap().contains("JSON object"), "{v}");
-    let (s, v) = import_json(&t, &t.gm, 1, json!({"nothing": 1, "bg": "red"}).to_string().into_bytes()).await;
+    let (s, v) = import_json(&t, &t.gm, 1, json!({"nothing": 1, "bg": "reddish"}).to_string().into_bytes()).await;
     assert_eq!(s, StatusCode::BAD_REQUEST);
     assert!(v["notes"].as_array().unwrap().len() >= 2, "{v}");
     let (s, v) = import_json(&t, &t.gm, 1, vec![0xff, 0xfe, 0x00]).await;

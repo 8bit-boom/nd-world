@@ -1,0 +1,303 @@
+{
+  "01_fence_comments": {
+    "status": 200,
+    "stored": {
+      "accent": "#d9a441",
+      "theme": {
+        "bg": "#1b140d",
+        "bg2": "#241b12",
+        "text": "#f0e4cc",
+        "font_heading": "Georgia, serif",
+        "name": "Candle Library"
+      }
+    },
+    "notes": [
+      "the text around the JSON object was ignored",
+      "2 comment(s) were removed",
+      "1 comma(s) before a closing bracket were removed"
+    ]
+  },
+  "02_prose_around": {
+    "status": 200,
+    "stored": {
+      "accent": "#3fb8af",
+      "theme": {
+        "bg": "#061416",
+        "bg2": "#0b1f22",
+        "border": "#1d4449",
+        "text": "#d6f0ee",
+        "text_dim": "#86b3b0",
+        "name": "Drowned City"
+      }
+    },
+    "notes": [
+      "the text around the JSON object was ignored"
+    ]
+  },
+  "03_class_styles": {
+    "status": 200,
+    "stored": {
+      "accent": "#c05a8e",
+      "theme": {
+        "name": "Rose Window",
+        "v": 2,
+        "hero": {
+          "emblem": {
+            "place": "above",
+            "size": 200,
+            "size_phone": 170,
+            "layers": [
+              {
+                "asset": "rose",
+                "opacity": 1.0,
+                "scale": 1.0,
+                "blend": "normal"
+              }
+            ]
+          }
+        },
+        "assets": {
+          "rose": {
+            "url": "/uploads/themes/1/50d72c379b9341fe90fc73443de289eb.svg",
+            "type": "svg"
+          }
+        }
+      }
+    },
+    "notes": []
+  },
+  "04_filter_glow": {
+    "status": 200,
+    "stored": {
+      "accent": "#39ffd0",
+      "theme": {
+        "bg": "#05070a",
+        "name": "Neon Sigil",
+        "v": 2,
+        "hero": {
+          "emblem": {
+            "place": "above",
+            "size": 200,
+            "size_phone": 170,
+            "layers": [
+              {
+                "asset": "sigil",
+                "opacity": 1.0,
+                "scale": 1.0,
+                "blend": "normal"
+              }
+            ]
+          }
+        },
+        "assets": {
+          "sigil": {
+            "url": "/uploads/themes/1/a6211161f71011b4194068fa18e94916.svg",
+            "type": "svg"
+          }
+        }
+      }
+    },
+    "notes": [
+      "the text around the JSON object was ignored",
+      "\"sigil\": a blur was larger than 40, the limit was used"
+    ]
+  },
+  "05_use_and_symbol": {
+    "status": 200,
+    "stored": {
+      "accent": "#c9a227",
+      "theme": {
+        "name": "Clockwork",
+        "v": 2,
+        "hero": {
+          "emblem": {
+            "place": "above",
+            "size": 200,
+            "size_phone": 170,
+            "layers": [
+              {
+                "asset": "gear",
+                "opacity": 1.0,
+                "scale": 1.0,
+                "blend": "normal"
+              }
+            ]
+          }
+        },
+        "assets": {
+          "gear": {
+            "url": "/uploads/themes/1/86321e69c9fa1d0643feb6698753a53d.svg",
+            "type": "svg"
+          }
+        }
+      }
+    },
+    "notes": []
+  },
+  "06_colour_functions": {
+    "status": 200,
+    "stored": {
+      "accent": "#e8793e",
+      "theme": {
+        "bg": "#160f1f",
+        "bg2": "#2d1c3c",
+        "border": "#5a3a6e",
+        "text": "#fffff0",
+        "text_dim": "#d2b48c",
+        "hero_glow_color": "#ff4500",
+        "name": "Sunset Road"
+      }
+    },
+    "notes": [
+      "`accent` was written as rgb(232, 121, 62), stored as #e8793e",
+      "`bg` was written as hsl(268, 35%, 9%), stored as #160f1f",
+      "`bg2` was written as rgba(45, 28, 60, 0.9), stored as #2d1c3c; its transparency is not used here",
+      "`border` was written as #5a3a6eaa, stored as #5a3a6e; its transparency is not used here",
+      "`text` was written as ivory, stored as #fffff0",
+      "`text_dim` was written as tan, stored as #d2b48c",
+      "`hero_glow_color` was written as OrangeRed, stored as #ff4500"
+    ]
+  },
+  "07_nested_groups": {
+    "status": 200,
+    "stored": {
+      "accent": "#8fbf5f",
+      "theme": {
+        "bg": "#10150f",
+        "bg2": "#182016",
+        "border": "#33422f",
+        "neon2": "#d9b25f",
+        "text": "#dfe8d8",
+        "text_dim": "#8fa385",
+        "font": "Lora, serif",
+        "font_heading": "Cinzel, serif",
+        "name": "Moss and Stone"
+      }
+    },
+    "notes": [
+      "the text around the JSON object was ignored",
+      "`colors.background` was read as `bg`",
+      "`colors.surface` was read as `bg2`",
+      "`colors.border` was read as `border`",
+      "`colors.textColor` was read as `text`",
+      "`colors.muted` was read as `text_dim`",
+      "`colors.primary` was read as `accent`",
+      "`colors.secondary` was read as `neon2`",
+      "`fonts.heading` was read as `font_heading`",
+      "`fonts.body` was read as `font`",
+      "`text_dimm` is not a theme setting, it was ignored. Did you mean `text_dim`?"
+    ]
+  },
+  "08_camel_case": {
+    "status": 200,
+    "stored": {
+      "accent": "#7aa2ff",
+      "theme": {
+        "bg": "#070b18",
+        "text_dim": "#8d9ac2",
+        "font_heading": "Orbitron, sans-serif",
+        "google_fonts_url": "https://fonts.googleapis.com/css2?family=Orbitron&display=swap",
+        "name": "Star Chart",
+        "v": 2,
+        "hero": {
+          "min_height": 420,
+          "emblem": {
+            "place": "around_title",
+            "size": 360,
+            "size_phone": 260,
+            "layers": [
+              {
+                "asset": "emblem",
+                "opacity": 1.0,
+                "scale": 1.0,
+                "blend": "normal"
+              }
+            ]
+          }
+        },
+        "assets": {
+          "emblem": {
+            "url": "/uploads/themes/1/f9e3b138504e69362cca7e31741e2988.svg",
+            "type": "svg"
+          }
+        }
+      }
+    },
+    "notes": [
+      "`themeName` was read as `name`",
+      "`accentColor` was read as `accent`",
+      "`backgroundColor` was read as `bg`",
+      "`textDim` was read as `text_dim`",
+      "`googleFontsUrl` was read as `google_fonts_url`",
+      "`fontHeading` was read as `font_heading`",
+      "`hero.minHeight` was read as `hero.min_height`",
+      "`hero.emblem.sizePhone` was read as `hero.emblem.size_phone`",
+      "`hero.emblem.svg` was read as the asset `emblem` used by a layer"
+    ]
+  },
+  "09_animation_inside": {
+    "status": 200,
+    "stored": {
+      "accent": "#5b2a86",
+      "theme": {
+        "bg": "#060509",
+        "bg2": "#0b0910",
+        "bg3": "#0f0c16",
+        "border": "#221d2e",
+        "neon2": "#8a2245",
+        "neon3": "#b8b8c8",
+        "yellow": "#b8b8c8",
+        "text": "#d6d0dd",
+        "text_dim": "#8a8496",
+        "hero_glow_color": "#8a2245",
+        "font": "'EB Garamond', Georgia, serif",
+        "font_heading": "'Metamorphous', cursive",
+        "font_display": "'UnifrakturMaguntia', cursive",
+        "google_fonts_url": "https://fonts.googleapis.com/css2?family=Metamorphous&family=UnifrakturMaguntia&family=EB+Garamond:ital,wght@0,400;0,600;1,400&display=swap",
+        "hero_letter_spacing": "-0.01em",
+        "hero_graphic": "moon",
+        "name": "Turning Eye",
+        "v": 2,
+        "hero": {
+          "emblem": {
+            "place": "above",
+            "size": 240,
+            "size_phone": 170,
+            "layers": [
+              {
+                "asset": "eye",
+                "opacity": 1.0,
+                "scale": 1.0,
+                "blend": "normal",
+                "animate": {
+                  "name": "rotate",
+                  "seconds": 90.0,
+                  "direction": "normal"
+                }
+              }
+            ]
+          }
+        },
+        "assets": {
+          "eye": {
+            "url": "/uploads/themes/1/38b5d24233bfdb1146e36d896776e7ca.svg",
+            "type": "svg"
+          }
+        }
+      }
+    },
+    "notes": [
+      "the text around the JSON object was ignored",
+      "the theme starts from the shipped one and changes what the file says",
+      "\"eye\": moving parts of a drawing are not used; to move a whole layer use `animate` on the layer"
+    ]
+  },
+  "10_cut_off": {
+    "status": 400,
+    "stored": {
+      "accent": "#00f0ff",
+      "theme": null
+    },
+    "notes": []
+  }
+}

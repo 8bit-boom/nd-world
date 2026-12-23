@@ -1,0 +1,10 @@
+{
+  "name": "Sunset Road",
+  "accent": "rgb(232, 121, 62)",
+  "bg": "hsl(268, 35%, 9%)",
+  "bg2": "rgba(45, 28, 60, 0.9)",
+  "border": "#5a3a6eaa",
+  "text": "ivory",
+  "text_dim": "tan",
+  "hero_glow_color": "OrangeRed"
+}

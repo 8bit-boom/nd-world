@@ -1,0 +1,6 @@
+{
+  "name": "Rose Window",
+  "accent": "#c05a8e",
+  "hero": {"emblem": {"place": "above", "size": 200, "layers": [{"asset": "rose"}]}},
+  "assets": {"rose": {"type": "svg", "svg": "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><style>.ring { fill: none; stroke: #c05a8e; stroke-width: 4 } .petal { fill: #f2b5d4; opacity: 0.8 } circle { stroke-linecap: round }</style><circle class='ring' cx='50' cy='50' r='44'/><ellipse class='petal' cx='50' cy='28' rx='9' ry='18'/><ellipse class='petal' cx='50' cy='72' rx='9' ry='18'/></svg>"}}
+}

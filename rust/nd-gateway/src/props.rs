@@ -30,7 +30,7 @@ pub type Outcome = Result<Option<Prop>, String>;
 pub fn process_prop(raw: &[u8], ext: &str) -> Outcome {
     match ext {
         ".svg" => {
-            let clean = match sanitize_svg(raw)? { Some(c) => c, None => return Ok(None) };
+            let clean = match sanitize_svg(raw, Profile::default())? { Some(c) => c, None => return Ok(None) };
             let Some((w, h)) = svg_size(&clean) else { return Ok(None) };
             Ok(Some(Prop { data: clean.bytes, ext: ".svg", width: w, height: h }))
         }
@@ -130,6 +130,39 @@ const ATTRS: &[&str] = &["id", "class", "d", "x", "y", "x1", "y1", "x2", "y2", "
     "clip-path", "clip-rule", "mask", "patternUnits", "patternTransform", "patternContentUnits", "maskUnits", "clipPathUnits", "font-size", "font-family",
     "font-weight", "text-anchor", "dominant-baseline", "dx", "dy", "href", "style", "version", "display", "visibility", "color"];
 
+/// Which allow-list an SVG is read with. `Strict` (the default: map props, the Workbench's drawings) and `Theme` (TH-18), which adds filters and a few
+/// harmless presentation attributes.
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+pub enum Profile {
+    #[default]
+    Strict,
+    Theme,
+}
+
+/// The steps a filter may have.
+pub const FILTER_PRIMITIVES: &[&str] = &["feGaussianBlur", "feOffset", "feFlood", "feMerge", "feMergeNode", "feComposite", "feBlend", "feColorMatrix",
+    "feDropShadow", "feTurbulence", "feDisplacementMap"];
+const FILTER_ATTRS: &[&str] = &["in", "in2", "result", "stdDeviation", "mode", "operator", "k1", "k2", "k3", "k4", "type", "values", "baseFrequency",
+    "numOctaves", "seed", "stitchTiles", "scale", "xChannelSelector", "yChannelSelector", "flood-color", "flood-opacity", "filterUnits", "primitiveUnits",
+    "color-interpolation-filters", "edgeMode"];
+/// Presentation attributes the theme profile adds; `theme::svg` also writes CSS declarations of these names onto elements.
+pub const THEME_PRESENTATION: &[&str] = &["filter", "transform-origin", "shape-rendering", "vector-effect", "paint-order", "letter-spacing", "font-style",
+    "overflow", "color-interpolation-filters", "flood-color", "flood-opacity"];
+
+/// Is this the strict list's presentation attribute or one the theme profile adds?
+pub fn is_presentation(name: &str) -> bool {
+    const BASE: &[&str] = &["fill", "fill-opacity", "fill-rule", "stroke", "stroke-width", "stroke-opacity", "stroke-linecap", "stroke-linejoin",
+        "stroke-dasharray", "stroke-dashoffset", "stroke-miterlimit", "opacity", "stop-color", "stop-opacity", "clip-path", "clip-rule", "mask", "font-size",
+        "font-family", "font-weight", "text-anchor", "dominant-baseline", "display", "visibility", "color"];
+    BASE.contains(&name) || THEME_PRESENTATION.contains(&name)
+}
+
+/// `filter` may only name a filter of the drawing (a CSS `blur(9999px)` would pass by the limits).
+pub fn filter_value_ok(value: &str) -> bool {
+    let v = value.trim();
+    v == "none" || v.strip_prefix("url(").and_then(|r| r.strip_suffix(')')).is_some_and(|r| r.trim().trim_matches(['"', '\'']).starts_with('#'))
+}
+
 /// A cleaned element, written the way `ET.tostring` writes it
 struct Node {
     tag: String,
@@ -158,7 +191,7 @@ fn style_prop() -> &'static FRegex {
     R.get_or_init(|| FRegex::new(r"(?i)^\s*(fill|fill-opacity|stroke|stroke-width|stroke-opacity|stroke-linecap|stroke-linejoin|stroke-dasharray|opacity|stop-color|stop-opacity|font-size|font-family|font-weight|display|visibility|clip-path|mask)\s*:\s*([^;]*)$").unwrap())
 }
 
-fn check_value(attr: &str, value: &str) -> Result<(), String> {
+pub fn check_value(attr: &str, value: &str) -> Result<(), String> {
     if bad_value().is_match(value).map_err(|_| "The SVG is not valid".to_string())? {
         return Err(format!("The SVG contains something that is not allowed ({attr})"));
     }
@@ -223,7 +256,7 @@ mod th01_tests {
     }
 }
 
-fn clean_style(value: &str) -> Result<String, String> {
+pub fn clean_style(value: &str) -> Result<String, String> {
     let mut keep = vec![];
     for decl in value.split(';') {
         if decl.trim().is_empty() {
@@ -238,8 +271,16 @@ fn clean_style(value: &str) -> Result<String, String> {
     Ok(keep.join(";"))
 }
 
+/// The theme profile (TH-18): the same checks with filters allowed.
+pub fn sanitize_svg_theme(raw: &str) -> Result<String, String> {
+    match sanitize_svg(raw.as_bytes(), Profile::Theme)? {
+        Some(c) => String::from_utf8(c.bytes).map_err(|_| "That SVG is not valid".to_string()),
+        None => Err("That SVG is not valid".to_string()),
+    }
+}
+
 /// Ok(Some) cleaned; Ok(None) the input is beyond what is reproduced here (Python's); Err a `PropError`
-fn sanitize_svg(raw: &[u8]) -> Result<Option<CleanSvg>, String> {
+fn sanitize_svg(raw: &[u8], profile: Profile) -> Result<Option<CleanSvg>, String> {
     if raw.len() > MAX_SVG_BYTES {
         return Err("That SVG is too large".into());
     }
@@ -256,7 +297,7 @@ fn sanitize_svg(raw: &[u8]) -> Result<Option<CleanSvg>, String> {
         return Err("That is not an SVG drawing".into());
     }
     let mut count = 0usize;
-    let mut cleaned = clean_node(root, &mut count)?;
+    let mut cleaned = clean_node(root, &mut count, profile)?;
     cleaned.attrs.push(("xmlns".into(), SVG_NS.into()));
     let root_attrs = cleaned.attrs.clone();
     let mut out = String::from("<?xml version='1.0' encoding='utf-8'?>\n");
@@ -266,19 +307,20 @@ fn sanitize_svg(raw: &[u8]) -> Result<Option<CleanSvg>, String> {
 
 /// A cleaned copy of an SVG given as text (the Workbench's made `svg` files use the same allow-list as the prop library).
 pub fn sanitize_svg_text(raw: &str) -> Result<String, String> {
-    match sanitize_svg(raw.as_bytes())? {
+    match sanitize_svg(raw.as_bytes(), Profile::Strict)? {
         Some(c) => String::from_utf8(c.bytes).map_err(|_| "That SVG is not valid".to_string()),
         None => Err("That SVG is not valid".to_string()),
     }
 }
 
-fn clean_node(node: roxmltree::Node, count: &mut usize) -> Result<Node, String> {
+fn clean_node(node: roxmltree::Node, count: &mut usize, profile: Profile) -> Result<Node, String> {
     *count += 1;
     if *count > MAX_SVG_NODES {
         return Err("That SVG is too complicated".into());
     }
     let tag = node.tag_name().name().to_string();
-    if !ELEMENTS.contains(&tag.as_str()) {
+    let themed = profile == Profile::Theme;
+    if !ELEMENTS.contains(&tag.as_str()) && !(themed && (tag == "filter" || FILTER_PRIMITIVES.contains(&tag.as_str()))) {
         return Err(format!("The SVG contains an element that is not allowed ({tag})"));
     }
     let mut attrs: Vec<(String, String)> = vec![];
@@ -291,7 +333,7 @@ fn clean_node(node: roxmltree::Node, count: &mut usize) -> Result<Node, String> 
         if name.starts_with("xmlns") || name == "space" {
             continue;
         }
-        if !ATTRS.contains(&name) {
+        if !ATTRS.contains(&name) && !(themed && (FILTER_ATTRS.contains(&name) || THEME_PRESENTATION.contains(&name) || name == "role" || name == "focusable")) {
             if name.starts_with("data-") || name.starts_with("aria-") {
                 continue;
             }
@@ -304,6 +346,9 @@ fn clean_node(node: roxmltree::Node, count: &mut usize) -> Result<Node, String> 
             clean_style(value)?
         } else {
             check_value(name, value)?;
+            if name == "filter" && !filter_value_ok(value) {
+                return Err("The SVG contains something that is not allowed (filter)".into());
+            }
             value.to_string()
         };
         match attrs.iter_mut().find(|(k, _)| k == name) {
@@ -329,7 +374,7 @@ fn clean_node(node: roxmltree::Node, count: &mut usize) -> Result<Node, String> 
     }
     let mut children = vec![];
     for child in node.children().filter(|c| c.is_element()) {
-        children.push(clean_node(child, count)?);
+        children.push(clean_node(child, count, profile)?);
     }
     Ok(Node { tag, attrs, text, children })
 }

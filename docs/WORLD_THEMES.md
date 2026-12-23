@@ -8,12 +8,20 @@ A world's theme is **one JSON file**. You can write it by hand, ask a chat AI to
   The settings page offers it and a flat one for download (`/static/theme/samples/worm.json`, `gothic-moonlight.json`).
 - Plan and what is still to come: [`docs/WORLD_THEMES_PLAN.md`](WORLD_THEMES_PLAN.md).
 
-Status: **pass 1** of the plan is built (TH-01 .. TH-05). Backgrounds, area tokens, local fonts, bundles, per-page looks, the editor and the
+Status: **passes 1 and 2** of the plan are built (TH-01 .. TH-05, TH-17, TH-11, TH-18). Backgrounds, area tokens, local fonts, bundles, per-page looks, the editor and the
 AI helper are later passes; a file that uses their keys imports with a note saying they were ignored.
 
 ## The two shapes
 
-A file is a JSON object. The old flat shape (v1) works unchanged. Adding `"v": 2` unlocks `hero` and `assets`. An old server reads a v2 file as a plain palette.
+A file is a JSON object. It may also be **pasted** (the box "Paste the AI's answer here"), with a ``` fence or a sentence before and after it, `//` or `/* */` comments
+and trailing commas (each said in a note). A text that is cut off, or that holds two objects, is refused.
+
+A colour may be `#rgb`, `#rrggbb`, `rgb()`, `hsl()`, `#rrggbbaa` or a CSS colour name; it is stored as `#rrggbb` and transparency is dropped with a note.
+`"extends": "gothic"` (the key of a shipped preset) starts from that theme and changes it; the stored theme is complete and keeps no link. Common other names are
+read and said: `background` → `bg`, `textColor` → `text`, `colors.*` / `palette.*` → the top level, `fonts.heading` → `font_heading`, camelCase spellings,
+`hero.emblem.svg` → an asset used by a layer. An unknown key close to a real one gets "Did you mean `text_dim`?".
+
+The old flat shape (v1) works unchanged. Adding `"v": 2` unlocks `hero` and `assets`. An old server reads a v2 file as a plain palette.
 
 ### Flat keys (v1)
 
@@ -75,9 +83,15 @@ the home pages, and not at all inside `?embed=1` windows. The emblem never takes
 ```
 
 - Names: `a-z`, `0-9`, `_`, `-`, 1 .. 40 characters. At most 24 per theme; assets no layer uses are not kept.
-- **SVG** drawings go through the same allow-list as map props: no scripts, no `<use>`, `<image>`, `<style>`, `<foreignObject>`, animation elements, event attributes,
-  links, DOCTYPE, `var()` or outside addresses; the only `url()` allowed is `url(#id)` inside the drawing. Up to 256 KiB and 2,000 elements. A drawing is only ever shown
-  as a picture (`<img>` or a mask), never inline in the page.
+- **SVG** drawings are rebuilt from an allow-list: no scripts, `<image>`, `<foreignObject>`, event attributes, links, DOCTYPE, `var()` or outside addresses; the
+  only `url()` allowed is `url(#id)` inside the drawing. Up to 256 KiB and 2,000 elements (counted after `<use>` is expanded). What models usually draw is rewritten:
+  - `<style>` with simple rules (`.a`, `#a`, `tag`, lists of those; no at-rules, combinators, pseudo-classes or escapes) becomes attributes;
+  - `<use href="#id">` and `<symbol>` are expanded in place (at most 4 deep, no loops);
+  - SVG animation elements and CSS `animation` / `@keyframes` are **removed with a note**: move a whole layer with the layer's `animate`;
+  - `<filter>` with `feGaussianBlur`, `feOffset`, `feFlood`, `feMerge`, `feComposite`, `feBlend`, `feColorMatrix`, `feDropShadow`, `feTurbulence`,
+    `feDisplacementMap`: at most 4 filters of 8 steps, blur at most 40, turbulence detail at most 4 (larger values are lowered with a note); `filter` may only
+    name a filter of the drawing. A blur is cut at the filter's own region (`x`, `y`, `width`, `height`), so give a large blur a large region.
+  Map props keep the stricter list. A drawing is only ever shown as a picture (`<img>` or a mask), never inline in the page.
 - **Pictures** are read by content (not by file name), shrunk to 2560 px on a side and stored as WebP (a GIF keeps its first frame). Up to 8 MiB each.
 - Files live in `uploads/themes/<world id>/<hash>.<ext>`; the theme row keeps only references (at most 32 KiB). A world may hold 64 MiB of theme files.
   Anyone signed in can load a theme file (it is the home page's picture): **do not put secrets in a theme**.
@@ -85,7 +99,7 @@ the home pages, and not at all inside `?embed=1` windows. The emblem never takes
 
 ## Import, export, revert
 
-- **Import** (`POST /worlds/{id}/theme/import`): the file replaces the whole theme and applies at once. Anything dropped or changed is listed ("`hero.emblem.size` was 5000,
+- **Import** (`POST /worlds/{id}/theme/import`): the file or pasted text replaces the whole theme and applies at once. Anything dropped or changed is listed ("`hero.emblem.size` was 5000,
   used 640"). A file that is not JSON, not an object, over 4 MiB, or with nothing usable (also after its drawings and pictures were checked; a `name` alone is nothing) is refused with the reason and changes nothing. A phone photo is turned the way its EXIF says.
 - **Export** (`GET /worlds/{id}/theme/export.json`): the file again, pictures inline. Exporting a world and importing it into another gives the same look and the same picture bytes.
 - **Revert**: every import, preset, clear and revert first saves the old look; the newest 10 are kept ("Revert to an earlier look"), and besides them the first look the
@@ -100,7 +114,7 @@ Give the AI this document and ask for **one JSON object and nothing else**. A pr
 > Use the format of docs/WORLD_THEMES.md: flat colour keys, `"v": 2`, `hero.emblem` with `place: "around_title"` and one layer with `builtin: "ouroboros"`,
 > a gold glow that pulses. Use only the keys and ranges in the document; colours as `#rrggbb`. Answer with the JSON only.
 
-Then import the answer. Whatever the AI invented that this server does not know is listed after the import, and nothing is applied half-way: a refused file leaves the old theme.
+Then paste the answer into the box (or import it as a file). Whatever the AI invented that this server does not know is listed after the import, and nothing is applied half-way: a refused file leaves the old theme.
 
 ## What is refused, always
 

@@ -1,0 +1,8 @@
+```
+{
+  "name": "Moss and Stone",
+  "colors": {"background": "#10150f", "surface": "#182016", "border": "#33422f", "textColor": "#dfe8d8", "muted": "#8fa385", "primary": "#8fbf5f", "secondary": "#d9b25f"},
+  "fonts": {"heading": "Cinzel, serif", "body": "Lora, serif"},
+  "text_dimm": "#000000"
+}
+```

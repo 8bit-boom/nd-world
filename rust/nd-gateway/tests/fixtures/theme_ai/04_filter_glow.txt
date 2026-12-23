@@ -1,0 +1,9 @@
+```json
+{
+  "name": "Neon Sigil",
+  "accent": "#39ffd0",
+  "bg": "#05070a",
+  "hero": {"emblem": {"place": "above", "size": 200, "layers": [{"asset": "sigil"}]}},
+  "assets": {"sigil": {"type": "svg", "svg": "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><defs><filter id='glow' x='-50%' y='-50%' width='200%' height='200%'><feGaussianBlur stdDeviation='80' result='b'/><feMerge><feMergeNode in='b'/><feMergeNode in='SourceGraphic'/></feMerge></filter></defs><path d='M50 8 L88 80 L12 80 Z' fill='none' stroke='#39ffd0' stroke-width='4' filter='url(#glow)'/></svg>"}}
+}
+```

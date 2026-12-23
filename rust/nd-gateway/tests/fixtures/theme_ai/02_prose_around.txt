@@ -1,0 +1,5 @@
+Sure! Here is a theme for your drowned city. It uses deep teal tones.
+
+{"name": "Drowned City", "accent": "#3fb8af", "bg": "#061416", "bg2": "#0b1f22", "border": "#1d4449", "text": "#d6f0ee", "text_dim": "#86b3b0"}
+
+Let me know if you want it darker or lighter.

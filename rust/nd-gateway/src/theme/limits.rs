@@ -6,6 +6,13 @@ pub const THEME_BUNDLE_MAX_BYTES: usize = 24 * 1024 * 1024;
 pub const THEME_BUNDLE_MAX_FILES: usize = 40;
 pub const THEME_SVG_MAX_BYTES: usize = 256 * 1024;
 pub const THEME_SVG_MAX_NODES: usize = 2_000;
+/// Filters in a drawing (TH-18 a): how many, how many steps each, and the largest blur and turbulence detail.
+pub const THEME_SVG_MAX_FILTERS: usize = 4;
+pub const THEME_SVG_MAX_PRIMITIVES: usize = 8;
+pub const THEME_SVG_MAX_BLUR: f64 = 40.0;
+pub const THEME_SVG_MAX_OCTAVES: f64 = 4.0;
+/// How deep `<use>` may nest when it is expanded.
+pub const THEME_SVG_USE_DEPTH: usize = 4;
 pub const THEME_IMAGE_MAX_BYTES: usize = 8 * 1024 * 1024;
 pub const THEME_IMAGE_MAX_SIDE: u32 = 2560;
 pub const THEME_FONT_MAX_BYTES: usize = 1024 * 1024;

@@ -516,20 +516,30 @@ pub(super) fn theme_import(c: &mut Ctx, ids: &[i64]) -> Option<Response<Body>> {
     if f.has("file") {
         return None;
     }
-    let file = files.iter().rev().find(|p| p.name == "file")?;
+    // a chosen file, or the pasted answer (an empty file field is what a browser sends when no file was chosen)
+    let file = files.iter().rev().find(|p| p.name == "file");
+    let pasted = f.get("text").map(str::trim).filter(|t| !t.is_empty());
+    let bytes: &[u8] = match (file, pasted) {
+        (Some(file), _) if !file.data.is_empty() => &file.data,
+        (_, Some(text)) => text.as_bytes(),
+        (Some(file), None) => &file.data,
+        (None, None) => return None,
+    };
     row(&c.db, "SELECT id FROM worlds WHERE id = ?1", ids[0])?;
     let refuse = |c: &Ctx, detail: &str| theme_answer(c, ids[0], StatusCode::BAD_REQUEST, detail, &[]);
-    if file.data.len() > theme::limits::THEME_JSON_MAX_BYTES {
+    if bytes.len() > theme::limits::THEME_JSON_MAX_BYTES {
         return refuse(c, &format!("That file is larger than {} MiB.", theme::limits::THEME_JSON_MAX_BYTES / (1024 * 1024)));
     }
-    let Ok(text) = std::str::from_utf8(&file.data) else { return refuse(c, "That file is not UTF-8 text.") };
+    let Ok(text) = std::str::from_utf8(bytes) else { return refuse(c, "That file is not UTF-8 text.") };
     let text = text.strip_prefix('\u{feff}').unwrap_or(text);
-    let value = match serde_json::from_str::<Value>(text) {
-        Ok(v) => v,
-        Err(e) => return refuse(c, &format!("That file is not valid JSON (line {}, column {}): {}", e.line(), e.column(), e)),
+    let (data, tidied) = match theme::reader::read(text) {
+        Ok(read) => read,
+        Err(why) => return refuse(c, &why),
     };
-    let Value::Object(data) = value else { return refuse(c, "A theme file must be one JSON object, like {\"name\": \"My theme\", \"accent\": \"#c8a24a\"}.") };
     let (parsed, mut notes) = theme::schema::parse(&data, theme::schema::Source::File);
+    for text in tidied.into_iter().rev() {
+        notes.insert(0, theme::schema::Note { path: String::new(), level: theme::schema::Level::Info, text });
+    }
     if parsed.has_nothing(false) {
         return theme_answer(c, ids[0], StatusCode::BAD_REQUEST, "Nothing in that file is a theme setting this server can use, so nothing was applied.", &notes);
     }
