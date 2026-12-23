@@ -1,6 +1,6 @@
 "use strict";
-// Pauses a world theme's emblem animation while the tab is hidden or the hero is scrolled out of view (nothing to look at, so nothing to repaint).
-// The CSS does the pausing: this file only toggles `.is-paused` on `.hero-emblem`. Reduced motion is handled in style.css (no animation at all).
+// Pauses a world theme's emblem and ambience while the tab is hidden or they are scrolled out of view (nothing to look at, so nothing to repaint).
+// The CSS does the pausing: this file only toggles `.is-paused` on `.hero-emblem` and `.nd-ambience`. Reduced motion is handled in style.css (no animation at all).
 (function (root) {
   // visible: the hero intersects the viewport; hidden: document.hidden
   function shouldRun(state) { return !!state && state.visible !== false && !state.hidden; }
@@ -10,7 +10,7 @@
   if (typeof document === "undefined") return;
 
   function start() {
-    const els = Array.from(document.querySelectorAll(".hero-emblem"));
+    const els = Array.from(document.querySelectorAll(".hero-emblem, .nd-ambience"));
     if (!els.length) return;
     const state = new Map(els.map((el) => [el, { visible: true, hidden: document.hidden }]));
     const apply = (el) => el.classList.toggle("is-paused", !shouldRun(state.get(el)));

@@ -38,6 +38,7 @@ const EXTREME = (place) => ({
     min_height: 120, wide: true, emblem: emblem(place), divider: 'swords', subtitle: { style: 'spaced', color: '#ffffff' },
     title: { style: 'neon', colors: ['#ffd070', '#ff6040', '#ffffff'], glow: 1, case: 'upper', weight: 900, size: 1.6, align: 'right', place: 'bottom' },
   },
+  ambience: { kind: 'embers', amount: 1, speed: 2, color: '#ffffff', where: place === 'around_title' ? 'page' : 'hero' },
   backgrounds: {
     hero: { layers: [{ asset: 'ring', fit: 'tile' }, { gradient: { type: 'conic', stops: ['#ff0000', '#0000ff'] } }, { pattern: 'nebula', scale: 3 }, { pattern: 'runes', fit: 'size', size: 2560, blend: 'screen' }] },
     page: { layers: [{ gradient: { type: 'radial', stops: ['#402000', '#000000'] } }, { pattern: 'stone', scale: 3 }, { pattern: 'stars', scale: 3 }, { asset: 'ring', fit: 'size', size: 2560, x: 100, y: 100 }] },
@@ -58,7 +59,7 @@ async function controlsAreFree(page, label) {
   const bad = await page.evaluate(({ selectors, THEME_BOXES }) => {
     const out = [];
     // the page background covers the window, so it is checked for being behind and out of reach instead of for its box
-    for (const e of document.querySelectorAll('.nd-bg')) {
+    for (const e of document.querySelectorAll('.nd-bg, .nd-ambience')) {
       const c = getComputedStyle(e);
       if (c.zIndex !== '-1' || c.pointerEvents !== 'none' || e.getAttribute('aria-hidden') !== 'true') out.push('a background is in the way: ' + e.className);
     }
@@ -89,7 +90,7 @@ async function controlsAreFree(page, label) {
       }
     }
     return { out, seen };
-  }, { selectors: controls, THEME_BOXES: '.hero-emblem, .hero-emblem *, .hero-divider, .nd-bg--hero, .nd-bg--hero *' });
+  }, { selectors: controls, THEME_BOXES: '.hero-emblem, .hero-emblem *, .hero-divider, .nd-bg--hero, .nd-bg--hero *, .nd-ambience--hero' });
   assert.deepEqual(bad.out, [], label);
   assert.ok(bad.seen.includes(controls[0]) && (bad.seen.includes(controls[2]) || (bad.seen.includes(controls[1]) && bad.seen.includes(controls[3]))), label + ': the controls were found ' + bad.seen);
 }

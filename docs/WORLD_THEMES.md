@@ -8,7 +8,7 @@ A world's theme is **one JSON file**. You can write it by hand, ask a chat AI to
   The settings page offers it and a flat one for download (`/static/theme/samples/worm.json`, `gothic-moonlight.json`).
 - Plan and what is still to come: [`docs/WORLD_THEMES_PLAN.md`](WORLD_THEMES_PLAN.md).
 
-Status: **passes 1 and 2** of the plan are built (TH-01 .. TH-05, TH-17, TH-11, TH-18) and pass 3 is under way (TH-19, TH-06). Area tokens, local fonts, bundles, per-page looks, the editor and the
+Status: **passes 1 and 2** of the plan are built (TH-01 .. TH-05, TH-17, TH-11, TH-18) and pass 3 (hero and atmosphere: title, backgrounds, ambience) has shipped. Area tokens, local fonts, bundles, per-page looks, the editor and the
 AI helper are later passes; a file that uses their keys imports with a note saying they were ignored.
 
 ## The two shapes
@@ -126,6 +126,26 @@ sets how dark the uploaded picture is, down to what still reads over any picture
 ```json
 {"v": 2, "bg": "#f4e6c8", "text": "#2a1c0c", "accent": "#7a2a12",
  "backgrounds": {"page": "parchment", "hero": {"layers": [{"gradient": {"stops": ["#e9cf98", "#f6ead0"]}}, {"pattern": "waves", "fade": "bottom"}]}}}
+```
+
+### `ambience` (v2)
+
+Embers, snow, fog and the like, drifting behind the content. Short form: `"ambience": "embers"`.
+
+| Key | Value |
+|---|---|
+| `kind` | `embers`, `snow`, `rain`, `ash`, `fog`, `stars`, `fireflies`, `spores`, `petals`, `dust`, `data` (falling glyph dashes), `scanlines` |
+| `color` | a colour; each kind has its own |
+| `amount` | 0 .. 1 (0.4); never more than 70 % opacity in the hero or 35 % on a page, half on a phone |
+| `speed` | 0.5 .. 2 (1) |
+| `where` | `hero` (default) or `page` |
+
+It shows only on the home, search, list and entity pages, behind the content, and pauses when out of sight. A person whose device asks for reduced motion sees a still
+picture of `stars`, `scanlines` and `dust` and nothing of the others; High contrast and print show none. Everyone can also turn it off for themselves:
+**Settings of the layout, World effects: On / Off**.
+
+```json
+{"ambience": {"kind": "snow", "amount": 0.6, "where": "page"}}
 ```
 
 ### `assets` (v2)

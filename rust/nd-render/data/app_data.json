@@ -50098,7 +50098,8 @@
    "density",
    "theme",
    "scale",
-   "motion"
+   "motion",
+   "fx"
   ]
  },
  "view_presets": [
@@ -50936,6 +50937,10 @@
      "comfortable",
      "compact",
      "touch"
+    ],
+    "fx": [
+     "on",
+     "off"
     ],
     "motion": [
      "",
@@ -52692,6 +52697,10 @@
      "comfortable",
      "compact",
      "touch"
+    ],
+    "fx": [
+     "on",
+     "off"
     ],
     "motion": [
      "",

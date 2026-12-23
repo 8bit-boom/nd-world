@@ -1,12 +1,12 @@
 "use strict";
-// The SITE shell's layout: navigation (top bar / side rail / icon-only bar / phone bottom bar), content width, density, theme, scale, motion - one
+// The SITE shell's layout: navigation (top bar / side rail / icon-only bar / phone bottom bar), content width, density, theme, scale, motion, world effects - one
 // choice per person, saved to the account (POST /api/view-prefs/site, section "site") and mirrored in this browser. The server renders the
 // account's choice into <html data-nav data-width data-density data-motion data-acct-theme data-acct-scale data-pins> so the first paint is
 // already right; this file applies later changes, saves them, and builds the phone's bottom bar. The CSS that does the arranging is in
 // static/style.css ("Site shell"). Pure decisions are exported for tests/test_nd_site.py.
 
 (function (root) {
-  const KEYS = ["nav", "width", "density", "theme", "scale", "motion"];
+  const KEYS = ["nav", "width", "density", "theme", "scale", "motion", "fx"];
   const MAX_PINS = 6;
   const BOTTOM_SLOTS = 4;
   const DEFAULT_PINS = { gm: ["cockpit", "characters", "combat", "quests"], player: ["characters", "session_log", "dice", "rules"] };
@@ -40,13 +40,13 @@
   function readHtml() {
     return {
       options: { nav: html.dataset.nav || "top", width: html.dataset.width || "centered", density: html.dataset.density || "comfortable",
-                 theme: html.dataset.acctTheme || "", scale: html.dataset.acctScale || "", motion: html.dataset.motion || "" },
+                 theme: html.dataset.acctTheme || "", scale: html.dataset.acctScale || "", motion: html.dataset.motion || "", fx: html.dataset.fx || "on" },
       pins: pinsOf(html.dataset.pins),
     };
   }
   function paint(st) {
     html.dataset.nav = st.options.nav; html.dataset.width = st.options.width; html.dataset.density = st.options.density;
-    html.dataset.motion = st.options.motion; html.dataset.acctTheme = st.options.theme; html.dataset.acctScale = st.options.scale;
+    html.dataset.motion = st.options.motion; html.dataset.fx = st.options.fx; html.dataset.acctTheme = st.options.theme; html.dataset.acctScale = st.options.scale;
     html.dataset.pins = st.pins.join(",");
     if (st.options.theme) html.dataset.theme = st.options.theme;
     if (st.options.scale) html.dataset.scale = st.options.scale;

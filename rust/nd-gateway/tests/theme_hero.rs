@@ -159,6 +159,7 @@ fn the_sample_file_and_the_guide_match_what_the_server_reads() {
         "hero.min_height", "hero.emblem.place", "hero.emblem.size", "hero.emblem.size_phone", "hero.emblem.glow", "hero.emblem.layers", "opacity", "scale", "blend", "tint", "animate", "assets", "builtin", "direction",
         "hero.title", "hero.title.style", "hero.title.colors", "hero.title.glow", "hero.title.case", "hero.title.weight", "hero.title.size", "hero.title.align", "hero.title.place", "hero.subtitle", "hero.divider", "hero.wide",
         "backgrounds.hero", "backgrounds.page", "layers", "gradient", "pattern", "stops", "overlay", "strength", "fade",
+        "ambience", "`kind`", "`amount`", "`speed`", "`where`", "World effects",
         "`x`", "`y`", "`turn`", "`delay`", "sway", "breathe", "tick", "orbit", "fade"] {
         assert!(guide.contains(key), "the guide does not mention `{key}`");
     }
@@ -168,6 +169,9 @@ fn the_sample_file_and_the_guide_match_what_the_server_reads() {
     for (name, _, _) in nd_gateway::theme::limits::PATTERNS {
         assert!(guide.contains(name), "the guide does not list the pattern {name}");
         assert!(root.join("static").join(nd_gateway::theme::background::pattern_url(name).trim_start_matches("/static/")).is_file(), "{name} is missing");
+    }
+    for k in &nd_gateway::theme::ambience::KINDS {
+        assert!(guide.contains(k.name), "the guide does not list the ambience {}", k.name);
     }
     for name in nd_gateway::theme::limits::BUILTIN_DIVIDERS {
         assert!(guide.contains(name), "the guide does not list the divider {name}");

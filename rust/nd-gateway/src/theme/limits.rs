@@ -114,6 +114,13 @@ pub const PATTERNS_WEBP: [&str; 5] = ["parchment", "stone", "leather", "nebula",
 /// The sizes a picture is reduced to before its light and dark ends are measured.
 pub const MEASURE_SIDE: u32 = 256;
 
+/// Ambience (TH-20): the amount and speed, the two tile widths, and the strongest a tile is drawn in each place (half on a phone, in static/style.css).
+pub const AMBIENCE_AMOUNT_DEFAULT: f64 = 0.4;
+pub const AMBIENCE_SPEED_RANGE: (f64, f64) = (0.5, 2.0);
+pub const AMBIENCE_TILES: (u32, u32) = (600, 480);
+pub const AMBIENCE_PAGE_OPACITY: f64 = 0.35;
+pub const AMBIENCE_HERO_OPACITY: f64 = 0.7;
+
 /// The drawings that ship with the app in `static/theme/emblems/<name>.svg`.
 pub const BUILTIN_EMBLEMS: [&str; 18] = [
     "ouroboros", "moon", "circle", "sigil", "eye", "star", "gear", "dragon", "crown", "skull", "tree", "sun", "eclipse", "compass", "rune_ring", "chain_ring",

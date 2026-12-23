@@ -2,6 +2,7 @@
 //! written back from the typed values, never copied from the file. A file of the old flat shape (v1) parses to the same stored row as before.
 
 use super::limits::*;
+use super::ambience::Ambience;
 use super::background::Backgrounds;
 use super::title::{Subtitle, Title};
 use serde_json::{json, Map, Value};
@@ -263,6 +264,7 @@ pub struct Theme {
     pub flat: Map<String, Value>,
     pub hero: Hero,
     pub backgrounds: Backgrounds,
+    pub ambience: Option<Ambience>,
     pub assets: Vec<(String, AssetSrc)>,
     /// A file said it is newer than this server knows.
     pub newer: bool,
@@ -271,7 +273,7 @@ pub struct Theme {
 impl Theme {
     /// Whether the file carried anything beyond the flat palette.
     pub fn has_v2(&self) -> bool {
-        self.hero.min_height.is_some() || self.hero.emblem.is_some() || self.hero.styled() || !self.backgrounds.is_empty() || !self.assets.is_empty()
+        self.hero.min_height.is_some() || self.hero.emblem.is_some() || self.hero.styled() || !self.backgrounds.is_empty() || self.ambience.is_some() || !self.assets.is_empty()
     }
 
     /// Whether applying this theme would set nothing: no key but `name`, no emblem, no asset, and no hero height of its own. `emblem_was_refused`: the file
@@ -282,6 +284,7 @@ impl Theme {
             && self.assets.is_empty()
             && !self.hero.styled()
             && self.backgrounds.is_empty()
+            && self.ambience.is_none()
             && (self.hero.min_height.is_none() || emblem_was_refused)
     }
 
@@ -296,6 +299,9 @@ impl Theme {
             }
             if let Some(b) = super::background::value(&self.backgrounds) {
                 out.insert("backgrounds".into(), b);
+            }
+            if let Some(a) = &self.ambience {
+                out.insert("ambience".into(), super::ambience::value(a));
             }
             let mut a = Map::new();
             for (name, src) in &self.assets {
@@ -338,6 +344,9 @@ impl Theme {
         }
         if let Some(b) = super::background::value(&self.backgrounds) {
             out.insert("backgrounds".into(), b);
+        }
+        if let Some(a) = &self.ambience {
+            out.insert("ambience".into(), super::ambience::value(a));
         }
         let mut assets = Map::new();
         for (name, src) in &self.assets {
@@ -686,7 +695,7 @@ pub fn parse(data: &Map<String, Value>, source: Source) -> (Theme, Vec<Note>) {
     let mut p = P { notes: vec![] };
     let mut t = Theme::default();
     let r = res();
-    let known: Vec<&str> = V1_COLOURS.iter().chain(V1_FONTS.iter()).copied().chain(["google_fonts_url", "hero_letter_spacing", "hero_graphic", "name", "v", "hero", "assets", "backgrounds"]).collect();
+    let known: Vec<&str> = V1_COLOURS.iter().chain(V1_FONTS.iter()).copied().chain(["google_fonts_url", "hero_letter_spacing", "hero_graphic", "name", "v", "hero", "assets", "backgrounds", "ambience"]).collect();
     let rewritten;
     let data = if source == Source::File {
         let mut own = data.clone();
@@ -791,6 +800,9 @@ pub fn parse(data: &Map<String, Value>, source: Source) -> (Theme, Vec<Note>) {
     }
     if let Some(v) = data.get("hero").filter(|v| !falsy(Some(v))) {
         parse_hero(&mut p, &mut t, v);
+    }
+    if let Some(v) = data.get("ambience").filter(|v| !falsy(Some(v))) {
+        t.ambience = super::ambience::parse(&mut p, v);
     }
     if let Some(v) = data.get("backgrounds").filter(|v| !falsy(Some(v))) {
         t.backgrounds = super::background::parse(&mut p, v, &|a| res().asset_name.is_match(a));

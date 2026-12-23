@@ -7,7 +7,7 @@ use super::schema::{fmt_num, Anim, AnimName, Emblem, Layer, LayerSrc, Place, The
 use sha2::{Digest, Sha256};
 
 /// Bump when the compiler's output changes, so cached style sheets are refetched.
-pub const THEME_COMPILER_VERSION: u32 = 4;
+pub const THEME_COMPILER_VERSION: u32 = 5;
 
 /// A phone: where `size_phone` and the phone hero height apply.
 pub const PHONE_MAX_WIDTH_PX: u32 = 640;
@@ -191,6 +191,9 @@ pub fn compile(t: &Theme, accent: &str) -> String {
         out.push_str(&format!(".hero{{min-height:{m}px}}\n@media (max-width:{PHONE_MAX_WIDTH_PX}px){{.hero{{min-height:min({m}px,{HERO_PHONE_HEIGHT_PERCENT}vh)}}}}\n"));
     }
     let hero_ends = super::background::css(t, accent, &mut out);
+    if let Some(a) = &t.ambience {
+        super::ambience::css(a, &mut out);
+    }
     if t.hero.styled() || !hero_ends.is_empty() {
         // on a theme background the title is checked against what that shows once dimmed
         let behind = if hero_ends.is_empty() { title_backgrounds(t) } else { hero_ends };
@@ -220,7 +223,7 @@ mod tests {
     #[test]
     fn the_worm_compiles_to_this_sheet() {
         let css = compile(&stored_worm(), "#00f0ff");
-        let want = "/* nd world theme, compiler 4 */
+        let want = "/* nd world theme, compiler 5 */
 .hero--emblem{--emblem-size:420px;--emblem-w:min(var(--emblem-size),82%)}
 @media (max-width:640px){.hero--emblem{--emblem-size:min(300px,48.077vh)}}
 .hero--emblem{min-height:525px}

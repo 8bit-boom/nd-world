@@ -437,6 +437,29 @@ html[data-theme="contrast"] .nd-bg { display: none; }
 @media (forced-colors: active) { .nd-bg { display: none; } }
 @media print { .nd-bg { display: none; } }
 
+/* ── Theme ambience (TH-20): the colour, amount and movement come from /worlds/<id>/theme.css. Two tiles, each moved by exactly one tile. ── */
+.hero--amb { position: relative; isolation: isolate; }
+.nd-ambience { pointer-events: none; overflow: hidden; z-index: -1; --amb-f: 1; }
+.nd-ambience--hero { position: absolute; inset: 0; border-radius: inherit; }
+.nd-ambience--page { position: fixed; inset: 0; }
+.nd-ambience > i { position: absolute; inset: 0; display: block; background-color: var(--amb-c); opacity: calc(var(--amb-a) * var(--amb-f)); }
+@media (max-width: 768px) { .nd-ambience { --amb-f: .5; } }
+.nd-ambience.is-paused > i { animation-play-state: paused !important; }
+@keyframes nd-amb-move { from { translate: 0 0; } to { translate: var(--dx) var(--dy); } }
+@keyframes nd-amb-twinkle { 50% { opacity: calc(var(--amb-a) * var(--amb-f) * .35); } }
+/* the person beats the theme: reduced motion (a still picture for some kinds, nothing for the others), World effects off, High contrast, print */
+html[data-motion="reduced"] .nd-ambience { display: none; }
+html[data-motion="reduced"] .nd-ambience--still { display: block; }
+html[data-motion="reduced"] .nd-ambience > i { animation: none !important; }
+@media (prefers-reduced-motion: reduce) {
+  html:not([data-motion="full"]) .nd-ambience { display: none; }
+  html:not([data-motion="full"]) .nd-ambience--still { display: block; }
+  html:not([data-motion="full"]) .nd-ambience > i { animation: none !important; }
+}
+html[data-fx="off"] .nd-ambience, html[data-theme="contrast"] .nd-ambience { display: none !important; }
+@media (forced-colors: active) { .nd-ambience { display: none !important; } }
+@media print { .nd-ambience { display: none !important; } }
+
 /* ── Dashboard ── */
 .dashboard {
   display: grid;
