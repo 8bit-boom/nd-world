@@ -24,7 +24,13 @@ list is dominated by invalid/test-only probes and the explicit exceptions above,
 - [x] TH-17 an import that would apply nothing is refused; EXIF orientation; the emblem stays inside the hero; titles by length; no sideways scroll; the slow part of an import runs without the write lock; the first look without a theme is kept; downloadable samples.
 - [x] TH-11 readable in every theme: corrected text colours per person look, a light theme completed from Light, the app's fixed greys and dark panels follow a theme, a readability report on the settings page. A world without a theme keeps its computed colours.
 - [x] TH-18 AI-shaped input: theme SVG profile (`<style>`, `<use>`, `<symbol>`, filters within limits; animation removed with a note), tolerant reader (fence, prose, comments), colour forms, other key names and "did you mean", `extends`, paste box.
-- Not built yet (later passes): layered backgrounds, area tokens, local fonts, `.ndtheme` bundles, surfaces and the light pair, preview/editor, gallery, AI helper, extra CSS.
+
+### World themes, pass 3 ("Hero and atmosphere")
+- [x] TH-19 hero title styles, subtitle and divider, emblem layers with offsets, start angle, delay, two animations, five new animations, full-width hero, ten new emblems and five dividers.
+- [x] TH-06 layered backgrounds for the hero and the page (gradients, 14 bundled patterns, theme assets) with a dimming the server computes so that text reads; calm pages only; covers the uploaded home picture until cleared.
+- [x] TH-20 ambience (12 kinds), still or hidden under reduced motion; each person has a *World effects* switch (site layout option `fx`).
+- Differences from the plan: `docs/WORLD_THEMES_PLAN.md` section 6. Not verified: a real phone or GPU.
+- Not built yet (later passes): area tokens, local fonts, `.ndtheme` bundles, surfaces and the light pair, preview/editor, gallery, AI helper, extra CSS.
 
 ## Everyday QoL (2026-12-08)
 - [x] Browser-local entity draft recovery with a leave-page warning; passwords and one-time codes are never stored, and drafts are never published automatically.

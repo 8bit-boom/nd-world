@@ -430,6 +430,15 @@ Executors use the default unless the owner says otherwise. OD-1 to OD-10 keep th
   - TH-17: an `xl` title is drawn behind the emblem, so the subtitle is not hidden for it; left/right emblems got phone margins.
   - TH-18: the file reader is its own strict one (the AI-stats reader closes cut-off objects, which a theme must not). A `filter` region is not limited.
   - B11, 8 megapixel picture, release builds: write lock held 0.74 to 0.95 s before, 7 to 9 ms after (import 0.8 to 1.2 s both).
+- Pass 3 ("Hero and atmosphere"): done. TH-19 `ca06ca5b`, TH-06 `be981ac6`, TH-20 `e9532b10`. Where it differs from the text above:
+  - TH-19: `hero.wide` shipped (a banner above `<main>`, side rail included). The title is checked at 3:1 and gets its edge from `drop-shadow`; engraved and embossed
+    shadows are stronger than first drawn (they looked plain). `align` and `place` do nothing with an emblem around the title (said in a note), and `size` is capped there.
+  - TH-06: the page background is a fixed element, not `body::before` (per-layer opacity, blend and masks need elements). The five noisy patterns are WebP tiles
+    (live `feTurbulence` took up to about 110 ms longer to first paint of a phone-sized layer). An uploaded picture is not measured: an overlay alone is checked against
+    black to white. On a page with a theme background the dim text is lifted halfway to the body text, and the hero subtitle uses the body text colour. Only
+    assets a background shows are measured.
+  - TH-20: a theme has one ambience. Its tiles are 480 px files, drawn at 600 px (near) and 480 px (far). Traced in headless software rendering only: 60 frames a second
+    while scrolling with and without, main thread unchanged, GPU-thread time 3 to 5 times higher with embers (numbers in the commit).
 - Parked: TH-15.
 
-**Not verified for this plan:** speed on a real phone, any real AI model, font licences and sizes, the cost of the TH-18 filter limits on real hardware (software rendering held 60 frames a second with one 40 px blur turning), and browsers other than Chromium.
+**Not verified for this plan:** speed and battery on a real phone (ambience and large backgrounds in particular), any real AI model, font licences and sizes, the cost of the TH-18 filter limits on real hardware (software rendering held 60 frames a second with one 40 px blur turning), and browsers other than Chromium.
