@@ -161,6 +161,7 @@ pub(crate) fn read_composer(v: &Value) -> Result<Value, String> {
             "paste" | "ask_first" | "create" => { out.insert(k.clone(), json!(val.as_bool().ok_or_else(|| format!("composer.{k} must be true or false"))?)); }
             "format" => { let f = val.as_str().unwrap_or(""); if !super::paste::FORMATS.contains(&f) { return Err("composer.format must be structured, plain or short".into()); } out.insert(k.clone(), json!(f)); }
             "creativity" => { let f = val.as_str().unwrap_or(""); if !super::tune::LEVELS.contains(&f) { return Err("composer.creativity must be lore, gaps, inventive or wild".into()); } out.insert(k.clone(), json!(f)); }
+            "light" => { let f = val.as_str().unwrap_or(""); if !["auto", "on", "off"].contains(&f) { return Err("composer.light must be auto, on or off".into()); } out.insert(k.clone(), json!(f)); }
             "length_mode" => { let f = val.as_str().unwrap_or(""); if !["auto", "one", "sections"].contains(&f) { return Err("composer.length_mode must be auto, one or sections".into()); } out.insert(k.clone(), json!(f)); }
             "hints" => { let f = val.as_str().unwrap_or(""); if f.len() > 8 || !f.chars().all(|c| c.is_ascii_alphanumeric()) { return Err("composer.hints is not a known preset".into()); } out.insert(k.clone(), json!(f)); }
             "kind" => { let f = val.as_str().unwrap_or(""); if f.chars().count() > 40 || !f.chars().all(|c| c.is_alphanumeric() || c == '_' || c == '-' || c == ' ') { return Err("composer.kind is not a kind name".into()); } out.insert(k.clone(), json!(f)); }

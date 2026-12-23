@@ -1125,7 +1125,7 @@
       create: createOn || undefined,
       create_kind: (createOn && $("wb-create-kind") && $("wb-create-kind").value) || undefined,
       // (WB-41/42) how the entity text is laid out, how much the AI may add, and how long it should be
-      paste_format: (pasteReady || createOn) ? copts.format : undefined, paste_kind: (pasteReady && copts.kind) || undefined, creativity: (pasteReady || createOn) ? copts.creativity : undefined, length_words: ((pasteReady || createOn) && copts.length_words) || undefined,
+      paste_format: (pasteReady || createOn) ? copts.format : undefined, paste_kind: (pasteReady && copts.kind) || undefined, light: copts.light !== "auto" ? copts.light : undefined, creativity: (pasteReady || createOn) ? copts.creativity : undefined, length_words: ((pasteReady || createOn) && copts.length_words) || undefined,
       variants: takeVariants(opts),
       variant_hints: opts.variant_hints || presetHints(takeVariants(opts)),
     };
@@ -1175,7 +1175,7 @@
   // They used to be one-message-only toggles reset after every send. Now they are state: saved in this browser at once and in the project's settings (so they come
   // back on reload, in another chat and on another device), and only "Reset options" puts them back.
   const O = () => root.wbOptions;
-  let copts = { paste: false, ask_first: false, create: false, format: "structured", kind: "", creativity: "gaps", length_words: 0, length_mode: "auto", variants: 1, takes: 3, hints: "" };
+  let copts = { paste: false, ask_first: false, create: false, format: "structured", kind: "", creativity: "gaps", length_words: 0, length_mode: "auto", variants: 1, takes: 3, hints: "", light: "auto" };
   const press = (id, on) => { const b = $(id); if (b) b.setAttribute("aria-pressed", on ? "true" : "false"); };
   function setPaste(on) { pasteReady = !!on; copts.paste = pasteReady; press("wb-paste-ready", pasteReady); }
   function setAskFirst(on) { askFirst = !!on; copts.ask_first = askFirst; press("wb-ask-first", askFirst); }
@@ -1195,7 +1195,7 @@
     setPaste(copts.paste); setAskFirst(copts.ask_first); setCreate(copts.create);
     setVal("wb-paste-format", copts.format); setVal("wb-paste-kind", copts.kind); setVal("wb-creativity", copts.creativity);
     setVal("wb-length", O().presetOf(copts.length_words)); setVal("wb-length-words", copts.length_words || ""); setVal("wb-length-mode", copts.length_mode);
-    setVal("wb-variants-pick", copts.variants); setVal("wb-create-takes", copts.takes); setVal("wb-hints-pick", copts.hints);
+    setVal("wb-variants-pick", copts.variants); setVal("wb-create-takes", copts.takes); setVal("wb-hints-pick", copts.hints); setVal("wb-light", copts.light);
     syncHintsNow(); syncLengthUi();
     // the ✨ Create kind select keeps its own value
   }
@@ -1204,7 +1204,7 @@
     const v = (id, d) => { const e = $(id); return e ? e.value : d; };
     const sel = v("wb-length", "0");
     copts = O().normalize({ paste: pasteReady, ask_first: askFirst, create: createOn, format: v("wb-paste-format", "structured"), kind: v("wb-paste-kind", ""), creativity: v("wb-creativity", "gaps"),
-      length_words: sel === "custom" ? v("wb-length-words", 0) : sel, length_mode: v("wb-length-mode", "auto"), variants: v("wb-variants-pick", 1), takes: v("wb-create-takes", 3), hints: v("wb-hints-pick", "") });
+      length_words: sel === "custom" ? v("wb-length-words", 0) : sel, length_mode: v("wb-length-mode", "auto"), variants: v("wb-variants-pick", 1), takes: v("wb-create-takes", 3), hints: v("wb-hints-pick", ""), light: v("wb-light", "auto") });
     return copts;
   }
   let saveTimer = null;
@@ -1274,7 +1274,7 @@
     }, 250);
   }
   function wireOpts() {
-    ["wb-paste-format", "wb-paste-kind", "wb-creativity", "wb-length", "wb-length-words", "wb-length-mode", "wb-variants-pick", "wb-create-takes", "wb-hints-pick"].forEach((id) => {
+    ["wb-paste-format", "wb-paste-kind", "wb-creativity", "wb-length", "wb-length-words", "wb-length-mode", "wb-variants-pick", "wb-create-takes", "wb-hints-pick", "wb-light"].forEach((id) => {
       const e = $(id); if (!e) return;
       e.addEventListener("change", () => {
         if (id === "wb-length") { const lw = $("wb-length-words"); if (e.value !== "custom" && lw) lw.value = e.value === "0" ? "" : e.value; }

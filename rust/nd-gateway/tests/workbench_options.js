@@ -59,3 +59,9 @@ test('a cut-off answer and a text far from its target are detected', () => {
   assert.equal(O.wordCount(t + '\n---\n# '), 100);
   assert.deepEqual([O.lengthCheck(100, t), O.lengthCheck(250, t), O.lengthCheck(40, t), O.lengthCheck(0, t)], ['ok', 'short', 'long', '']);
 });
+
+test('small-model mode is remembered and sent only when it is not automatic', () => {
+  assert.equal(O.forSend(O.normalize({})).light, undefined);
+  assert.equal(O.forSend(O.normalize({ light: 'on' })).light, 'on');
+  assert.equal(O.normalize({ light: 'sideways' }).light, 'auto');
+});

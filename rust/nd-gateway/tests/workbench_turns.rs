@@ -897,3 +897,37 @@ async fn measure_a_realistic_long_chat() {
     assert!(tokens(&after) < 8192, "the compacted history fits the budget");
     assert!(page.to_string().len() < whole.to_string().len());
 }
+
+#[tokio::test]
+async fn an_answer_that_loops_is_stopped_and_the_stream_closed() {
+    let mut pieces = vec!["The harbour is quiet. "];
+    pieces.extend(std::iter::repeat_n("The guard walks the pier and looks at the water. ", 200));
+    let r = rig("turn_loop", pieces, 2).await;
+    let (_, v) = r.ask(json!({})).await;
+    let fin = r.finished(v["turn_id"].as_i64().unwrap()).await;
+    assert_eq!(fin["status"], "done", "{fin}");
+    let text = fin["message"]["content"].as_str().unwrap();
+    assert!(text.contains("repeating itself") && text.len() < 400, "{} {text}", text.len());
+    for _ in 0..100 {
+        if r.s.closed.load(Ordering::SeqCst) { break; }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    assert!(r.s.closed.load(Ordering::SeqCst), "Studio stops generating");
+}
+
+#[tokio::test]
+async fn small_model_mode_sends_much_shorter_instructions_and_only_the_tools_asked_for() {
+    let r = rig("turn_small", vec!["Fine."], 0).await;
+    for (i, extra) in [json!({}), json!({"light": "on"}), json!({"light": "on", "text": "Make a PDF handout about the north gate"}), json!({"window": 8192}), json!({"window": 8192, "light": "off"})].into_iter().enumerate() {
+        let (st, v) = r.ask(extra).await;
+        assert_eq!(st, 200, "{i}: {v}");
+        r.finished(v["turn_id"].as_i64().unwrap()).await;
+    }
+    let systems: Vec<String> = chat_requests(&r).iter().map(|v| v["messages"][0]["content"].as_str().unwrap_or("").to_string()).collect();
+    assert!(systems[0].contains("FILES AND CALCULATIONS"));
+    assert!(!systems[1].contains("FILES AND CALCULATIONS") && !systems[1].contains("nd-file") && systems[1].contains("nd-ask"), "{}", systems[1]);
+    assert!(systems[0].len() - systems[1].len() > 2500, "{} vs {}", systems[0].len(), systems[1].len());
+    assert!(systems[2].contains("nd-file") && !systems[2].contains("nd-script"));
+    assert!(!systems[3].contains("FILES AND CALCULATIONS"), "a small window switches it on by itself");
+    assert!(systems[4].contains("FILES AND CALCULATIONS"));
+}

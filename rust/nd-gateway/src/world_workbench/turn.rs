@@ -128,6 +128,8 @@ struct Req {
     paste_kind: String,
     /// (WB-42) how much the AI may add beyond the world's text (`lore`, `gaps`, `inventive`, `wild`) and how long the entity text should be (0 = no target)
     creativity: String,
+    /// small-model mode: "on", "off" or "auto" (light.rs)
+    light: String,
     length_words: i64,
     /// (WB-12) a creation turn: the creation brief and the `nd-draft` instructions are added, and the chat may stage drafts
     create: bool,
@@ -577,6 +579,7 @@ async fn stream_answer(cfg: &Config, db: &Db, body: Map<String, Value>, p: &mut 
     let mut rx = crate::ai::turn_stream(cfg, &db.c(), &body).ok_or_else(|| NO_MODEL.to_string())?;
     let mut error = String::new();
     let start = p.text.len();
+    let mut checked = start;
     loop {
         let line = match tokio::time::timeout(Duration::from_secs(5), rx.recv()).await {
             Ok(Some(l)) => l,
@@ -588,6 +591,17 @@ async fn stream_answer(cfg: &Config, db: &Db, body: Map<String, Value>, p: &mut 
             Ev::Note(n) => { p.note = n; p.dirty = true; }
             Ev::Error(e) => error = e,
             Ev::Other => {}
+        }
+        // a model stuck repeating itself (common with heavily quantised ones) is stopped: leaving the loop closes the stream
+        if p.text.len() >= checked + 200 {
+            checked = p.text.len();
+            if let Some(keep) = super::light::repeating_tail(&p.text[start..]) {
+                p.text.truncate(start + keep);
+                p.text.push_str(super::light::STOPPED);
+                p.diag.push("The model started repeating itself, so the answer was stopped there.".into());
+                p.dirty = true;
+                break;
+            }
         }
         if !p.flush(&db.c(), false) { return Err("gone".into()); }
     }
@@ -716,14 +730,17 @@ async fn turn_body(cfg: &Config, db: &Db, wid: i64, pid: i64, req: &Req, p: &mut
         let seen = req.messages.iter().rev().find_map(|m| m.get("variants").and_then(Value::as_array)).map(|vs| variants_note(vs, 600)).unwrap_or_default();
         system.push_str(&format!("\n\nREWRITE ONE ANSWER. Replace the variant called “{}” with a different take on the same question (the others stay as they are). Do not repeat these: {seen}. Start with one line \"Label: <2-5 words naming the approach>\".", req.regen_label));
     }
+    // small-model mode: much shorter instructions (light.rs)
+    let small = super::light::wanted(Some(&req.light), &crate::ai::backend(&db.c()).map(|b| b.model).unwrap_or_default(), req.window);
     // the model may ask for files and calculations with fenced blocks the server runs when the answer is finished (tools.rs)
-    system.push_str(super::tools::CHAT_TEXT);
+    if small { system.push_str(&super::light::tool_text(&query)); } else { system.push_str(super::tools::CHAT_TEXT); }
     // whether the model may stop and ask the GM questions (the project's setting, the rounds left, "Ask me first"), and whether it may offer inline variants
     // a turn that will write several complete answers does not ask on the way (D4)
     // (WB-01) unless the GM's own message asks for questions, or ticked "Ask me first": then each take may end with one small ask block
     let requested = req.variants > 1;
     let asks_ok = asks_allowed(req);
-    system.push_str(&super::ask::prompt_text(if asks_ok { &req.ask_mode } else { "never" }, if asks_ok { req.asks_left } else { 0 }, req.ask_first && asks_ok, req.inline_variants && !requested, requested, super::ask::wants_questions(&req.question) && asks_ok));
+    let ask_text = super::ask::prompt_text(if asks_ok { &req.ask_mode } else { "never" }, if asks_ok { req.asks_left } else { 0 }, req.ask_first && asks_ok, req.inline_variants && !requested, requested, super::ask::wants_questions(&req.question) && asks_ok);
+    system.push_str(&if small { ask_text.replace(super::ask::ASK_TEXT, super::light::ASK_SHORT) } else { ask_text });
     // (WB-18) what the GM decided once for this project: followed, and never asked again
     let prefs = super::settings::project_prefs(&db.c(), wid, pid);
     system.push_str(&super::settings::prefs_text(&prefs));
@@ -1548,6 +1565,7 @@ fn begin(cfg: &Config, db: &Connection, wid: i64, pid: i64, input: &Map<String, 
             paste_format: input.get("paste_format").and_then(Value::as_str).filter(|f| super::paste::FORMATS.contains(f)).unwrap_or(super::paste::FORMAT_STRUCTURED).to_string(),
             paste_kind: clean(input.get("paste_kind").and_then(Value::as_str).unwrap_or(""), 40).to_lowercase(),
             creativity: super::tune::creativity_of(input.get("creativity").and_then(Value::as_str)).to_string(),
+                light: input.get("light").and_then(Value::as_str).unwrap_or("auto").to_string(),
             length_words: super::tune::clamp_words(input.get("length_words").and_then(Value::as_i64).unwrap_or(0)),
             create: input.get("create").and_then(Value::as_bool).unwrap_or_else(|| ask_cfg.mode == "creation" || super::create_ctx::is_creation_request(&text)), create_kind: clean(input.get("create_kind").and_then(Value::as_str).unwrap_or(""), 40).to_lowercase(), confirm: false, inline_variants: ask_cfg.inline, variants, variant_hints, variant_base, regen_of: 0, regen_slot: 0, regen_label: String::new() } };
         let mut req = req;

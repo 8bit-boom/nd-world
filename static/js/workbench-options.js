@@ -3,8 +3,8 @@
 // truncation and length checks); workbench-chat.js wires it to the page. Shared with the node tests.
 (function (root) {
   const MIN_WORDS = 10, MAX_WORDS = 10000;
-  const DEFAULTS = { paste: false, ask_first: false, create: false, format: "structured", kind: "", creativity: "gaps", length_words: 0, length_mode: "auto", variants: 1, takes: 3, hints: "" };
-  const FORMATS = ["structured", "plain", "short"], LEVELS = ["lore", "gaps", "inventive", "wild"], MODES = ["auto", "one", "sections"];
+  const DEFAULTS = { paste: false, ask_first: false, create: false, format: "structured", kind: "", creativity: "gaps", length_words: 0, length_mode: "auto", variants: 1, takes: 3, hints: "", light: "auto" };
+  const FORMATS = ["structured", "plain", "short"], LEVELS = ["lore", "gaps", "inventive", "wild"], MODES = ["auto", "one", "sections"], LIGHT = ["auto", "on", "off"];
   const PRESET_WORDS = [0, 25, 100, 250, 600, 1500, 4000, 10000];
   const LENGTH_TOLERANCE = 0.35;
 
@@ -18,7 +18,7 @@
     const pick = (k, list) => (list.includes(r[k]) ? r[k] : DEFAULTS[k]);
     return {
       paste: bool("paste"), ask_first: bool("ask_first"), create: bool("create"),
-      format: pick("format", FORMATS), creativity: pick("creativity", LEVELS), length_mode: pick("length_mode", MODES),
+      format: pick("format", FORMATS), creativity: pick("creativity", LEVELS), length_mode: pick("length_mode", MODES), light: pick("light", LIGHT),
       kind: typeof r.kind === "string" && /^[\p{L}\p{N}_ -]{0,40}$/u.test(r.kind) ? r.kind : "",
       length_words: clampWords(r.length_words), variants: int(r.variants, 1, 4, 1), takes: int(r.takes, 1, 4, 3),
       hints: typeof r.hints === "string" && /^[A-Za-z0-9]{0,8}$/.test(r.hints) ? r.hints : "",
@@ -36,6 +36,7 @@
     const s = normalize(state), out = {};
     if (s.paste) out.paste_ready = true;
     if (s.ask_first) out.ask_first = true;
+    if (s.light !== "auto") out.light = s.light;
     if (s.create) { out.create = true; if (s.kind) out.create_kind = s.kind; }
     if (s.paste || s.create) {
       out.paste_format = s.format; out.creativity = s.creativity;

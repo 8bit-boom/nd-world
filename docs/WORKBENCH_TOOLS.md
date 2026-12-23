@@ -288,3 +288,9 @@ thinking reserve per level. Sections are recommended above 2,500 English / 1,200
 **Options persist (WB-42, owner-decision change).** ✍, ❓, ✨, format, kind, creativity, length, mode, takes and hints used to reset after every message. They are state now:
 saved in the browser at once and in the project (`GET|POST …/wb-settings`, key `composer`), restored after sending, answering a card, regenerate, another chat and a reload.
 A button the GM turned on stays on until turned off; the automatic detection of "write the description of…" is still one message only. **Reset options** puts everything back.
+
+## Small and heavily quantised models
+
+* **Small model** (toolbar: Automatic / On / Off). Automatic turns it on for a model of 12B or less by its name, a 2-bit or XXS/XS 3-bit quant, or a context window under 16k (`world_workbench/light.rs`). The chat then gets only the tool notes the request mentions (files, dice, charts, stats) and a much shorter way of asking questions.
+* **Repeat guard** (every model): an answer that ends in the same stretch five or more times over (400+ characters) is stopped, the stream closed and the copies cut.
+* **Qwen3.5** has a model profile: Unsloth's sampling sets and the thinking on/off switch, no effort levels.
