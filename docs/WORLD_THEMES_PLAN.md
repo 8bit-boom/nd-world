@@ -423,7 +423,13 @@ Executors use the default unless the owner says otherwise. OD-1 to OD-10 keep th
 ## 6. Status
 
 - Pass 1: TH-01 to TH-05 done (`583dee70`, `d5a123f4`, `feb2a946`, `6dcece69`, `e2425da2`), with the bugs of 1.1. TH-16 started (`e537a7c6`).
-- Passes 2 to 9: not started. Next: **pass 2** (TH-17, TH-11, TH-18).
+- Pass 2 ("Repair"): done. TH-17 `29cee7c1`, TH-11 `6dcf2ec0`, TH-18 `58b6d71c`. Where it differs from the text above:
+  - TH-11: the text variables are `--neon-ink`, `--neon2-ink`, `--neon3-ink`, `--yellow-ink` (used as `var(--neon-ink, var(--neon))`), so a world without a theme
+    keeps its computed colours; in the Light look of such a world a weak accent is therefore still the raw accent. Fixed colours follow as `--danger --ok --warn
+    --info --panel --panel-line --ink-text --ink-soft --ink-faint`; only the six checked pages were made to pass, other pages were not walked.
+  - TH-17: an `xl` title is drawn behind the emblem, so the subtitle is not hidden for it; left/right emblems got phone margins.
+  - TH-18: the file reader is its own strict one (the AI-stats reader closes cut-off objects, which a theme must not). A `filter` region is not limited.
+  - B11, 8 megapixel picture, release builds: write lock held 0.74 to 0.95 s before, 7 to 9 ms after (import 0.8 to 1.2 s both).
 - Parked: TH-15.
 
-**Not verified for this plan:** speed on a real phone, any real AI model, font licences and sizes, the write-lock time of B11, the filter limits of TH-18, and browsers other than Chromium.
+**Not verified for this plan:** speed on a real phone, any real AI model, font licences and sizes, the cost of the TH-18 filter limits on real hardware (software rendering held 60 frames a second with one 40 px blur turning), and browsers other than Chromium.
