@@ -5,7 +5,7 @@
 <div id="home-layoutbar" class="ep-layoutbar" role="group" aria-label="Home layout"></div>
 <section id="home-night" class="home-night" hidden aria-label="Session night"></section>
 <div id="home-stack" class="home-stack" data-view="classic" data-ep-view="{{ (_hv.mode if _hv else '') }}" data-ep-order="{{ ((_hv.order if _hv else [])|join(',')) }}" data-ep-hidden="{{ ((_hv.hidden if _hv else [])|join(',')) }}">
-{% if (world.hero_style if world else 'home') not in ('everywhere', 'off') %}
+{% if (world.hero_style if world else 'home') not in ('everywhere', 'off') and not world_theme.hero_wide %}
 <div data-hb="hero">{% include "_hero.html" %}</div>
 {% endif %}
 

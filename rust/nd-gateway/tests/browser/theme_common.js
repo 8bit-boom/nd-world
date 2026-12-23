@@ -40,7 +40,7 @@ async function openLook(browser, gw, look) {
   page.on('pageerror', (e) => page.__problems.push(String(e)));
   page.on('console', (m) => { if (m.type() === 'error') page.__problems.push(m.text()); });
   await H.login(page, gw.base);
-  const r = await page.request.post(gw.base + '/api/view-prefs/site', { data: { options: { theme: look.theme || '', nav: 'top', width: 'centered', density: 'comfortable', scale: '', motion: look.motion || '' }, pins: [] } });
+  const r = await page.request.post(gw.base + '/api/view-prefs/site', { data: { options: { theme: look.theme || '', nav: look.nav || 'top', width: 'centered', density: 'comfortable', scale: '', motion: look.motion || '', fx: look.fx || 'on' }, pins: [] } });
   if (!r.ok()) throw new Error('could not set the look: ' + r.status());
   return page;
 }
@@ -69,4 +69,10 @@ function ratio(a, b) {
   return (Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05);
 }
 
-module.exports = { H, SHOTS, LOOKS, launch, sql, openLook, outside, overflow, shot, ratio };
+// Imports a theme object into world 1 as the signed-in GM of `page`.
+async function importTheme(page, gw, obj) {
+  const r = await page.request.post(gw.base + '/worlds/1/theme/import', { multipart: { file: { name: 't.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(obj)) } }, maxRedirects: 0 });
+  if (![200, 303].includes(r.status())) throw new Error('import answered ' + r.status() + ' ' + (await r.text()));
+}
+
+module.exports = { H, SHOTS, LOOKS, launch, sql, openLook, outside, overflow, shot, ratio, importTheme };

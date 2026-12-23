@@ -1,12 +1,13 @@
 //! The style sheet of a theme (TH-04): written by Rust from the typed [`Theme`], never copied from the file. Everything dynamic is a number in a range, a
 //! colour that matched `#rgb` / `#rrggbb`, a word from a fixed list, or an address that matched the stored-asset pattern.
 
+use super::contrast::{self, parse_hex};
 use super::limits::*;
 use super::schema::{fmt_num, Anim, AnimName, Emblem, Layer, LayerSrc, Place, Theme};
 use sha2::{Digest, Sha256};
 
 /// Bump when the compiler's output changes, so cached style sheets are refetched.
-pub const THEME_COMPILER_VERSION: u32 = 2;
+pub const THEME_COMPILER_VERSION: u32 = 3;
 
 /// A phone: where `size_phone` and the phone hero height apply.
 pub const PHONE_MAX_WIDTH_PX: u32 = 640;
@@ -19,21 +20,54 @@ pub fn hash_of(stored_theme_json: &str) -> String {
     h.finalize().iter().take(8).map(|b| format!("{b:02x}")).collect()
 }
 
-fn anim_css(a: &Anim, timing: &str) -> String {
-    format!("nd-th-{} {}s {} infinite{}", a.name.word(), fmt_num(a.seconds), timing, if a.reverse { " reverse" } else { "" })
+/// One entry of an `animation:` list. `layer`: which layer's circle an orbit uses.
+fn anim_css(a: &Anim, delay: f64, layer: usize) -> String {
+    let name = match a.name {
+        AnimName::Orbit => format!("nd-th-orbit-{layer}"),
+        AnimName::Tick => "nd-th-rotate".to_string(),
+        n => format!("nd-th-{}", n.word()),
+    };
+    let timing = match a.name {
+        AnimName::Rotate | AnimName::Flicker | AnimName::Orbit => "linear".to_string(),
+        AnimName::Tick => format!("steps({})", a.steps),
+        _ => "ease-in-out".to_string(),
+    };
+    let wait = if delay > 0.0 { format!(" {}s", fmt_num(delay)) } else { String::new() };
+    // before a delayed animation starts, the layer shows its first frame, not its resting look
+    let fill = if delay > 0.0 { " backwards" } else { "" };
+    format!("{name} {}s {timing}{wait} infinite{}{fill}", fmt_num(a.seconds), if a.reverse { " reverse" } else { "" })
 }
 
-fn timing(n: AnimName) -> &'static str {
-    match n {
-        AnimName::Rotate => "linear",
-        AnimName::Flicker => "linear",
-        _ => "ease-in-out",
+/// The variables an animation reads from its element.
+fn anim_vars(a: &Anim) -> String {
+    match a.name {
+        AnimName::Sway => format!(";--sway:{}deg", fmt_num(a.degrees)),
+        AnimName::Fade => format!(";--fade-from:{};--fade-to:{}", fmt_num(a.from), fmt_num(a.to)),
+        _ => String::new(),
     }
+}
+
+/// The keyframes of a layer that circles the middle: its own offset, turned once, as a translation in percent of the layer's box.
+fn orbit_css(i: usize, l: &Layer, out: &mut String) {
+    let scale = l.scale.max(0.01);
+    out.push_str(&format!("@keyframes nd-th-orbit-{i}{{"));
+    for k in 0..=ORBIT_KEYFRAMES {
+        let a = std::f64::consts::TAU * f64::from(k) / f64::from(ORBIT_KEYFRAMES);
+        let (nx, ny) = (l.x * a.cos() - l.y * a.sin(), l.x * a.sin() + l.y * a.cos());
+        let clean = |v: f64| fmt_num(if v.abs() < 0.0005 { 0.0 } else { v });
+        out.push_str(&format!("{}%{{translate:{}% {}%}}", fmt_num(100.0 * f64::from(k) / f64::from(ORBIT_KEYFRAMES)), clean((nx - l.x) / scale), clean((ny - l.y) / scale)));
+    }
+    out.push_str("}
+");
 }
 
 /// The URL of a layer's picture: a stored asset, or a drawing that ships with the app.
 pub fn layer_url(t: &Theme, l: &Layer) -> Option<String> {
-    match &l.src {
+    src_url(t, &l.src)
+}
+
+pub fn src_url(t: &Theme, src: &LayerSrc) -> Option<String> {
+    match src {
         LayerSrc::Builtin(n) => BUILTIN_EMBLEMS.contains(&n.as_str()).then(|| format!("/static/theme/emblems/{n}.svg")),
         LayerSrc::Asset(n) => t.assets.iter().find(|(x, _)| x == n).and_then(|(_, s)| match s {
             super::schema::AssetSrc::Stored { url, .. } => Some(url.clone()),
@@ -81,7 +115,8 @@ fn emblem_css(t: &Theme, e: &Emblem, hero_min: Option<u32>, out: &mut String) {
         let color = g.color.as_deref().map_or("var(--hero-glow, var(--neon))".to_string(), str::to_string);
         let mut rule = format!(".hero-emblem-glow{{--glow-color:{color};--glow-size:{};--glow-strength:{}", fmt_num(g.size), fmt_num(g.strength));
         if let Some(a) = &g.animate {
-            rule.push_str(&format!(";animation:{}", anim_css(a, timing(a.name))));
+            rule.push_str(&anim_vars(a));
+            rule.push_str(&format!(";animation:{}", anim_css(a, 0.0, 0)));
         }
         rule.push_str("}\n");
         out.push_str(&rule);
@@ -91,14 +126,57 @@ fn emblem_css(t: &Theme, e: &Emblem, hero_min: Option<u32>, out: &mut String) {
         if l.blend != "normal" {
             rule.push_str(&format!(";mix-blend-mode:{}", l.blend));
         }
-        if let Some(a) = &l.animate {
-            rule.push_str(&format!(";animation:{}", anim_css(a, timing(a.name))));
+        if l.x != 0.0 {
+            rule.push_str(&format!(";--x:{}%", fmt_num(l.x)));
+        }
+        if l.y != 0.0 {
+            rule.push_str(&format!(";--y:{}%", fmt_num(l.y)));
+        }
+        if l.turn != 0.0 {
+            rule.push_str(&format!(";transform:rotate({}deg)", fmt_num(l.turn)));
+        }
+        if !l.animate.is_empty() {
+            for a in &l.animate {
+                rule.push_str(&anim_vars(a));
+            }
+            let list: Vec<String> = l.animate.iter().map(|a| anim_css(a, l.delay, i)).collect();
+            rule.push_str(&format!(";animation:{}", list.join(",")));
         }
         if let (Some(tint), Some(url)) = (&l.tint, layer_url(t, l)) {
             rule.push_str(&format!(";background-color:{tint};-webkit-mask-image:url('{url}');mask-image:url('{url}')"));
         }
         rule.push_str("}\n");
         out.push_str(&rule);
+        if l.animate.iter().any(|a| a.name == AnimName::Orbit) {
+            orbit_css(i, l, out);
+        }
+    }
+}
+
+/// The hero's darkest and lightest colours per look, for the title's edge: the theme's own background when it sets one, otherwise the app's in each look.
+/// The uploaded picture's inline style (`.hero[style]`) is dimmed by 55 %, so its range is that of black to white under the dimming.
+fn title_backgrounds(t: &Theme) -> Vec<(String, Vec<[u8; 3]>)> {
+    let mut flat = t.flat.clone();
+    contrast::fill_palette(&mut flat);
+    let bg = flat.get("bg").and_then(|v| v.as_str()).and_then(parse_hex);
+    let mut out: Vec<(String, Vec<[u8; 3]>)> = match bg {
+        Some(bg) => vec![("html:not([data-theme=\"contrast\"]) .hero--titled".to_string(), vec![bg])],
+        None => [&contrast::DARK, &contrast::DIM, &contrast::LIGHT].iter().filter_map(|l| parse_hex(l.bg).map(|b| (format!("{} .hero--titled", l.selector), vec![b]))).collect(),
+    };
+    out.push(("html:not([data-theme=\"contrast\"]) .hero--titled[style]".to_string(), vec![[2, 2, 5], [117, 117, 120]]));
+    out
+}
+
+/// The divider's drawing (a built-in one is a stencil in the title's colour).
+fn divider_css(t: &Theme, out: &mut String) {
+    if let Some(LayerSrc::Builtin(n)) = &t.hero.divider {
+        if BUILTIN_DIVIDERS.contains(&n.as_str()) {
+            let url = format!("/static/theme/dividers/{n}.svg");
+            out.push_str(&format!(".hero-divider--mask{{-webkit-mask-image:url('{url}');mask-image:url('{url}')}}\n"));
+        }
+    }
+    if let Some(c) = t.hero.title.as_ref().and_then(|x| x.colors.first()) {
+        out.push_str(&format!("html:not([data-theme=\"contrast\"]) .hero-divider--mask{{background-color:{c}}}\n"));
     }
 }
 
@@ -109,6 +187,10 @@ pub fn compile(t: &Theme) -> String {
         emblem_css(t, e, t.hero.min_height, &mut out);
     } else if let Some(m) = t.hero.min_height {
         out.push_str(&format!(".hero{{min-height:{m}px}}\n@media (max-width:{PHONE_MAX_WIDTH_PX}px){{.hero{{min-height:min({m}px,{HERO_PHONE_HEIGHT_PERCENT}vh)}}}}\n"));
+    }
+    if t.hero.styled() {
+        super::title::css(t.hero.title.as_ref(), t.hero.subtitle.as_ref(), &title_backgrounds(t), &mut out);
+        divider_css(t, &mut out);
     }
     if out.len() > THEME_CSS_MAX_BYTES {
         out.truncate(0);
@@ -133,7 +215,7 @@ mod tests {
     #[test]
     fn the_worm_compiles_to_this_sheet() {
         let css = compile(&stored_worm());
-        let want = "/* nd world theme, compiler 2 */
+        let want = "/* nd world theme, compiler 3 */
 .hero--emblem{--emblem-size:420px;--emblem-w:min(var(--emblem-size),82%)}
 @media (max-width:640px){.hero--emblem{--emblem-size:min(300px,48.077vh)}}
 .hero--emblem{min-height:525px}
@@ -164,6 +246,42 @@ mod tests {
         assert!(notes.is_empty(), "{notes:?}");
         assert!(compile(&t).contains(".hero--emblem-above .hero-emblem{margin-top:calc(var(--emblem-w) * 0.46)"), "{}", compile(&t));
         assert!(compile(&emblem("left", 120).0).contains("{.hero--emblem-left .hero-emblem{margin-top:calc(var(--emblem-w) * 0.46)"), "a side emblem sits above the title on a phone");
+    }
+
+    #[test]
+    fn two_animations_move_different_things_and_the_worm_with_two_compiles_to_this_sheet() {
+        let v: Value = json!({"hero": {"emblem": {"place": "above", "size": 200, "layers": [
+            {"builtin": "thorn_ring", "turn": 30, "animate": [{"name": "rotate", "seconds": 100}, {"name": "breathe", "seconds": 7}]},
+            {"builtin": "rune_ring", "delay": 4, "animate": [{"name": "tick", "seconds": 60, "steps": 24, "direction": "reverse"}, {"name": "fade", "from": 0.1, "to": 0.9}]},
+            {"builtin": "moon", "scale": 0.2, "x": 40, "animate": [{"name": "orbit", "seconds": 30}, {"name": "sway", "degrees": 12}]},
+            {"builtin": "eye", "animate": [{"name": "rotate"}, {"name": "tick"}]}]}}});
+        let (t, notes) = parse(v.as_object().unwrap(), Source::File);
+        assert!(notes.iter().any(|n| n.path == "hero.emblem.layers[3].animate[1]" && n.text.contains("both move `rotate`")), "{notes:?}");
+        assert_eq!(t.hero.emblem.as_ref().unwrap().layers[3].animate.len(), 1);
+        let css = compile(&t);
+        for want in [
+            ".hero-emblem-layer--0{--o:1;--s:1;transform:rotate(30deg);animation:nd-th-rotate 100s linear infinite,nd-th-breathe 7s ease-in-out infinite}",
+            ".hero-emblem-layer--1{--o:1;--s:1;--fade-from:0.1;--fade-to:0.9;animation:nd-th-rotate 60s steps(24) 4s infinite reverse backwards,nd-th-fade 8s ease-in-out 4s infinite backwards}",
+            ".hero-emblem-layer--2{--o:1;--s:0.2;--x:40%;--sway:12deg;animation:nd-th-orbit-2 30s linear infinite,nd-th-sway 10s ease-in-out infinite}",
+            "@keyframes nd-th-orbit-2{0%{translate:0% 0%}",
+            "50%{translate:-400% 0%}",
+        ] {
+            assert!(css.contains(want), "{want}\n{css}");
+        }
+        // an orbit circle of 40 % around the middle: the emblem is narrowed so that it stays inside the hero
+        assert_eq!(t.hero.emblem.as_ref().unwrap().max_scale(), 1.0);
+        let stored = Value::Object(t.to_stored());
+        let (again, more) = parse(stored.as_object().unwrap(), Source::Stored);
+        assert!(more.is_empty(), "{more:?}");
+        assert_eq!(again.hero.emblem, t.hero.emblem);
+    }
+
+    #[test]
+    fn an_offset_layer_reaches_further_and_narrows_the_emblem() {
+        let (t, _) = parse(json!({"hero": {"emblem": {"layers": [{"builtin": "star", "scale": 1.0, "x": 30, "y": -50}]}}}).as_object().unwrap(), Source::File);
+        assert_eq!(t.hero.emblem.unwrap().max_scale(), 2.0);
+        let (t, _) = parse(json!({"hero": {"emblem": {"layers": [{"builtin": "star", "x": 30, "y": 40, "animate": {"name": "orbit"}}]}}}).as_object().unwrap(), Source::File);
+        assert_eq!(t.hero.emblem.unwrap().max_scale(), 2.0, "an orbit reaches the circle's radius");
     }
 
     #[test]

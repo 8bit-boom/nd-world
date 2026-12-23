@@ -299,7 +299,7 @@ footer {
      hero title use a fancier/more decorative face than its regular
      headings without that face showing up everywhere. */
   font-family: var(--font-display, var(--font-heading, var(--font)));
-  font-size: clamp(2.5rem, 8vw, 5rem);
+  font-size: calc(clamp(2.5rem, 8vw, 5rem) * var(--title-scale, 1));
   letter-spacing: .15em;
   line-height: 1;
   color: var(--neon-ink, var(--neon));
@@ -313,7 +313,7 @@ footer {
 .hero[style] h1 { color: var(--neon); }
 .hero[style] h1 span { color: var(--neon2); }
 .hero h1.hero-custom {
-  font-size: clamp(1.8rem, 6vw, 3.2rem);
+  font-size: calc(clamp(1.8rem, 6vw, 3.2rem) * var(--title-scale, 1));
   /* --hero-letter-spacing lets a decorative --font-display pull its own
      glyphs close enough to visually touch (e.g. two round "O"s linking
      into one shape) — the default here matches this app's un-themed
@@ -367,18 +367,18 @@ footer {
   width: calc(var(--glow-size, 1.3) * 100%); height: calc(var(--glow-size, 1.3) * 100%); border-radius: 50%; z-index: 0;
   background: radial-gradient(circle, color-mix(in srgb, var(--glow-color, var(--neon)) calc(var(--glow-strength, .5) * 100%), transparent) 0%, transparent 68%);
 }
-.hero-emblem-layer { left: calc((1 - var(--s, 1)) * 50%); top: calc((1 - var(--s, 1)) * 50%); width: calc(var(--s, 1) * 100%); height: calc(var(--s, 1) * 100%); opacity: var(--o, 1); object-fit: contain; z-index: 1; -webkit-mask-repeat: no-repeat; mask-repeat: no-repeat; -webkit-mask-position: center; mask-position: center; -webkit-mask-size: contain; mask-size: contain; }
+.hero-emblem-layer { left: calc((1 - var(--s, 1)) * 50% + var(--x, 0%)); top: calc((1 - var(--s, 1)) * 50% + var(--y, 0%)); width: calc(var(--s, 1) * 100%); height: calc(var(--s, 1) * 100%); opacity: var(--o, 1); object-fit: contain; z-index: 1; -webkit-mask-repeat: no-repeat; mask-repeat: no-repeat; -webkit-mask-position: center; mask-position: center; -webkit-mask-size: contain; mask-size: contain; }
 .hero--emblem > h1, .hero--emblem > .hero-sub { position: relative; z-index: 2; }
 .hero--emblem-around_title .hero-emblem, .hero--emblem-behind .hero-emblem { position: absolute; left: 0; right: 0; top: 0; bottom: 0; margin: auto; z-index: 0; }
 .hero--emblem-behind .hero-emblem { opacity: .55; }
 .hero--emblem-around_title > h1, .hero--emblem-around_title > .hero-sub { max-width: calc(var(--emblem-w, 240px) * .6); }
-.hero--emblem-around_title > h1 { font-size: min(calc(var(--emblem-size, 240px) * .075), 7vw); letter-spacing: .06em; overflow-wrap: anywhere; }
-.hero--emblem-around_title > h1.hero-custom { font-size: min(calc(var(--emblem-size, 240px) * .075), 7vw); }
+.hero--emblem-around_title > h1 { font-size: calc(min(calc(var(--emblem-size, 240px) * .075), 7vw) * min(var(--title-scale, 1), 1.25)); letter-spacing: .06em; overflow-wrap: anywhere; }
+.hero--emblem-around_title > h1.hero-custom { font-size: calc(min(calc(var(--emblem-size, 240px) * .075), 7vw) * min(var(--title-scale, 1), 1.25)); }
 .hero--emblem-around_title > .hero-sub { font-size: min(calc(var(--emblem-size, 240px) * .036), 3.4vw); margin-top: .5rem; letter-spacing: .06em; }
 /* a longer title is smaller so that it stays inside the ring; over 60 characters the page draws the emblem `behind` instead */
-.hero--emblem-around_title.hero--len-m > h1, .hero--emblem-around_title.hero--len-m > h1.hero-custom { font-size: min(calc(var(--emblem-size, 240px) * .058), 5.6vw); }
-.hero--emblem-around_title.hero--len-l > h1, .hero--emblem-around_title.hero--len-l > h1.hero-custom { font-size: min(calc(var(--emblem-size, 240px) * .042), 4.2vw); letter-spacing: .03em; }
-.hero--emblem.hero--len-xl > h1.hero-custom { font-size: clamp(1.2rem, 4vw, 2.2rem); }
+.hero--emblem-around_title.hero--len-m > h1, .hero--emblem-around_title.hero--len-m > h1.hero-custom { font-size: calc(min(calc(var(--emblem-size, 240px) * .058), 5.6vw) * min(var(--title-scale, 1), 1.25)); }
+.hero--emblem-around_title.hero--len-l > h1, .hero--emblem-around_title.hero--len-l > h1.hero-custom { font-size: calc(min(calc(var(--emblem-size, 240px) * .042), 4.2vw) * min(var(--title-scale, 1), 1.25)); letter-spacing: .03em; }
+.hero--emblem.hero--len-xl > h1.hero-custom { font-size: calc(clamp(1.2rem, 4vw, 2.2rem) * var(--title-scale, 1)); }
 /* the column has a size of its own: an `auto` column around a percentage width is 0 */
 .hero--emblem-left, .hero--emblem-right { display: grid; grid-template-columns: min(var(--emblem-size, 240px), 40%) 1fr; align-items: center; column-gap: 2rem; }
 .hero--emblem-right { grid-template-columns: 1fr min(var(--emblem-size, 240px), 40%); }
@@ -393,10 +393,15 @@ footer {
   .hero--emblem-left, .hero--emblem-right { display: flex; }
   .hero--emblem-left .hero-emblem, .hero--emblem-right .hero-emblem { margin: 0 auto 1rem; width: var(--emblem-w, 240px); }
 }
-@keyframes nd-th-rotate { from { transform: rotate(0deg); } to { transform: rotate(360deg); } }
-@keyframes nd-th-pulse { 0%, 100% { opacity: calc(var(--o, 1) * .6); transform: scale(1); } 50% { opacity: var(--o, 1); transform: scale(1.06); } }
-@keyframes nd-th-float { 0%, 100% { transform: translateY(0); } 50% { transform: translateY(-4%); } }
-@keyframes nd-th-drift { 0%, 100% { transform: translate(-2%, 0); } 50% { transform: translate(2%, 1.5%); } }
+/* Each animation moves its own property (rotate, scale, translate, opacity), so that two can run together on one layer (TH-19). A layer's start angle is in
+   `transform`, which adds to `rotate`. Orbit keyframes are written per layer in the theme's own sheet. */
+@keyframes nd-th-rotate { from { rotate: 0deg; } to { rotate: 360deg; } }
+@keyframes nd-th-pulse { 0%, 100% { opacity: calc(var(--o, 1) * .6); scale: 1; } 50% { opacity: var(--o, 1); scale: 1.06; } }
+@keyframes nd-th-float { 0%, 100% { translate: 0 0; } 50% { translate: 0 -4%; } }
+@keyframes nd-th-drift { 0%, 100% { translate: -2% 0; } 50% { translate: 2% 1.5%; } }
+@keyframes nd-th-sway { 0%, 50%, 100% { rotate: 0deg; } 25% { rotate: var(--sway, 8deg); } 75% { rotate: calc(-1 * var(--sway, 8deg)); } }
+@keyframes nd-th-breathe { 0%, 100% { scale: 1; } 50% { scale: 1.08; } }
+@keyframes nd-th-fade { 0%, 100% { opacity: calc(var(--o, 1) * var(--fade-from, .2)); } 50% { opacity: calc(var(--o, 1) * var(--fade-to, 1)); } }
 /* a few short dips to 75 % and never more than two a second, so it cannot flash (the shortest cycle is 4 s) */
 @keyframes nd-th-flicker { 0%, 4%, 6%, 11%, 13%, 38%, 40%, 42%, 44%, 68%, 70%, 88%, 90%, 100% { opacity: var(--o, 1); } 5%, 12%, 41%, 43%, 69%, 89% { opacity: calc(var(--o, 1) * .75); } }
 .hero-emblem.is-paused *, .hero-emblem.is-paused { animation-play-state: paused !important; }
@@ -407,6 +412,19 @@ html[data-motion="reduced"] .hero-emblem *, html[data-motion="reduced"] .hero-em
 @media (prefers-reduced-motion: reduce) { html:not([data-motion="full"]) .hero-emblem *, html:not([data-motion="full"]) .hero-emblem { animation: none !important; } }
 html[data-theme="contrast"] .hero-emblem-glow { display: none; }
 @media print { .hero-emblem { display: none; } }
+
+/* ── Title lines and width (TH-19). The colours and styles come from /worlds/<id>/theme.css. ── */
+.hero-divider { display: block; flex: none; width: min(260px, 60%); height: 24px; margin: .6rem auto 0; object-fit: contain; position: relative; z-index: 2; pointer-events: none; }
+.hero-divider--mask { background-color: var(--neon-ink, var(--neon)); -webkit-mask-repeat: no-repeat; mask-repeat: no-repeat; -webkit-mask-position: center; mask-position: center; -webkit-mask-size: contain; mask-size: contain; }
+.hero--emblem-around_title > .hero-divider { width: min(calc(var(--emblem-size, 240px) * .34), 36vw); height: min(calc(var(--emblem-size, 240px) * .05), 5vw); margin-top: .35rem; }
+.hero--divided.hero--emblem-left .hero-emblem, .hero--divided.hero--emblem-right .hero-emblem { grid-row: 1 / span 3; }
+.hero--emblem-left > .hero-divider { grid-column: 2; }
+.hero--emblem-right > .hero-divider { grid-column: 1; }
+/* a banner as wide as the window (it sits outside the page column) */
+body > .hero--wide { border-radius: 0; width: 100%; }
+html[data-theme="contrast"] .hero--titled h1, html[data-theme="contrast"] .hero--titled h1 span { text-shadow: none; }
+@media (forced-colors: active) { .hero--titled h1, .hero--titled h1 span { text-shadow: none; } .hero-divider { display: none; } }
+@media print { .hero--titled h1, .hero--titled h1 span { text-shadow: none; } .hero-divider { display: none; } }
 
 /* ── Dashboard ── */
 .dashboard {

@@ -25,7 +25,7 @@ async function importWorm(page) {
   assert.ok([200, 303].includes(r.status()), 'import answered ' + r.status());
 }
 
-const matrix = (page) => page.$eval('.hero-emblem-layer--0', (e) => getComputedStyle(e).transform);
+const matrix = (page) => page.$eval('.hero-emblem-layer--0', (e) => getComputedStyle(e).rotate);   // TH-19: each animation moves its own property
 
 for (const look of T.LOOKS) {
   test('the Worm: ring turns, title sits inside, nothing leaves the server, ' + look.name, { skip: pre.skip }, async () => {

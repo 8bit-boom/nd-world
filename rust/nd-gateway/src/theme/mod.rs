@@ -14,6 +14,7 @@ pub mod report;
 pub mod routes;
 pub mod schema;
 pub mod svg;
+pub mod title;
 
 use serde_json::{Map, Value};
 
@@ -52,8 +53,21 @@ fn add_v2_view(theme: &mut Map<String, Value>, stored: &Map<String, Value>, worl
     }
     let (t, _) = parse(stored, Source::Stored);
     let Some(wid) = world_id else { return };
-    if t.hero.emblem.is_none() && t.hero.min_height.is_none() {
+    if t.hero.emblem.is_none() && t.hero.min_height.is_none() && !t.hero.styled() {
         return;
+    }
+    if t.hero.title.is_some() || t.hero.subtitle.is_some() || t.hero.divider.is_some() {
+        theme.insert("titled".into(), Value::Bool(true));
+    }
+    if let Some(d) = &t.hero.divider {
+        let src = match d {
+            schema::LayerSrc::Builtin(_) => String::new(),
+            schema::LayerSrc::Asset(_) => compile::src_url(&t, d).unwrap_or_default(),
+        };
+        theme.insert("divider".into(), serde_json::json!({"src": src}));
+    }
+    if t.hero.wide {
+        theme.insert("hero_wide".into(), Value::Bool(true));
     }
     if let Some(e) = &t.hero.emblem {
         let layers: Vec<Value> = e

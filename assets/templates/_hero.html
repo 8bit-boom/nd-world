@@ -1,5 +1,5 @@
 {%- set _place = ('behind' if world_theme.emblem.place == 'around_title' and hero_len == 'xl' else world_theme.emblem.place) if world_theme.emblem else '' -%}
-<section class="hero{% if world_theme.emblem %} hero--emblem hero--emblem-{{ _place }} hero--len-{{ hero_len }}{% endif %}{% if hero_still %} hero--still{% endif %}"{% if hero_bg %} style="background-image:linear-gradient(rgba(5,5,10,.55),rgba(5,5,10,.55)),url('{{ hero_bg }}')"{% endif %}>
+<section class="hero{% if world_theme.emblem %} hero--emblem hero--emblem-{{ _place }} hero--len-{{ hero_len }}{% endif %}{% if world_theme.titled %} hero--titled{% endif %}{% if world_theme.divider %} hero--divided{% endif %}{% if world_theme.hero_wide %} hero--wide{% endif %}{% if hero_still %} hero--still{% endif %}"{% if hero_bg %} style="background-image:linear-gradient(rgba(5,5,10,.55),rgba(5,5,10,.55)),url('{{ hero_bg }}')"{% endif %}>
   {% if world_theme.emblem %}
   <div class="hero-emblem" aria-hidden="true">
     {% if world_theme.emblem.glow %}<div class="hero-emblem-glow"></div>{% endif %}
@@ -13,5 +13,6 @@
   {% else %}
   <h1>WORLD<br><span>DATABASE</span></h1>
   {% endif %}
+  {% if world_theme.divider %}{% if world_theme.divider.src %}<img class="hero-divider" src="{{ world_theme.divider.src }}" alt="" aria-hidden="true">{% else %}<span class="hero-divider hero-divider--mask" aria-hidden="true"></span>{% endif %}{% endif %}
   <p class="hero-sub">{{ (world.home_subtitle if world and world.home_subtitle else 'Neon & Dragons worldbuilding codex') }}</p>
 </section>

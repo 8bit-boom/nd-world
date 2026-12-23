@@ -2,6 +2,7 @@
 //! written back from the typed values, never copied from the file. A file of the old flat shape (v1) parses to the same stored row as before.
 
 use super::limits::*;
+use super::title::{Subtitle, Title};
 use serde_json::{json, Map, Value};
 use std::sync::OnceLock;
 
@@ -61,7 +62,14 @@ pub enum AnimName {
     Float,
     Flicker,
     Drift,
+    Sway,
+    Breathe,
+    Tick,
+    Orbit,
+    Fade,
 }
+
+pub const ANIM_WORDS: &str = "rotate, pulse, float, flicker, drift, sway, breathe, tick, orbit or fade";
 
 impl AnimName {
     pub fn word(self) -> &'static str {
@@ -71,6 +79,11 @@ impl AnimName {
             Self::Float => "float",
             Self::Flicker => "flicker",
             Self::Drift => "drift",
+            Self::Sway => "sway",
+            Self::Breathe => "breathe",
+            Self::Tick => "tick",
+            Self::Orbit => "orbit",
+            Self::Fade => "fade",
         }
     }
     fn from_word(w: &str) -> Option<Self> {
@@ -80,6 +93,11 @@ impl AnimName {
             "float" => Self::Float,
             "flicker" => Self::Flicker,
             "drift" => Self::Drift,
+            "sway" => Self::Sway,
+            "breathe" => Self::Breathe,
+            "tick" => Self::Tick,
+            "orbit" => Self::Orbit,
+            "fade" => Self::Fade,
             _ => return None,
         })
     }
@@ -91,6 +109,21 @@ impl AnimName {
             Self::Flicker => ANIM_FLICKER_SECONDS,
             Self::Float => ANIM_FLOAT_SECONDS,
             Self::Drift => ANIM_DRIFT_SECONDS,
+            Self::Sway => ANIM_SWAY_SECONDS,
+            Self::Breathe => ANIM_BREATHE_SECONDS,
+            Self::Tick => ANIM_TICK_SECONDS,
+            Self::Orbit => ANIM_ORBIT_SECONDS,
+            Self::Fade => ANIM_FADE_SECONDS,
+        }
+    }
+    /// The CSS properties it moves: two animations on one layer must not share one.
+    pub fn properties(self) -> &'static [&'static str] {
+        match self {
+            Self::Rotate | Self::Sway | Self::Tick => &["rotate"],
+            Self::Pulse => &["opacity", "scale"],
+            Self::Breathe => &["scale"],
+            Self::Float | Self::Drift | Self::Orbit => &["translate"],
+            Self::Flicker | Self::Fade => &["opacity"],
         }
     }
 }
@@ -100,6 +133,13 @@ pub struct Anim {
     pub name: AnimName,
     pub seconds: f64,
     pub reverse: bool,
+    /// `sway`: degrees each way.
+    pub degrees: f64,
+    /// `tick`: steps of one turn.
+    pub steps: u32,
+    /// `fade`: the two opacity factors.
+    pub from: f64,
+    pub to: f64,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -148,7 +188,22 @@ pub struct Layer {
     pub scale: f64,
     pub blend: &'static str,
     pub tint: Option<String>,
-    pub animate: Option<Anim>,
+    pub animate: Vec<Anim>,
+    /// Offset from the middle, percent of the emblem (TH-19).
+    pub x: f64,
+    pub y: f64,
+    /// Start angle, degrees.
+    pub turn: f64,
+    /// Seconds before its animations start.
+    pub delay: f64,
+}
+
+impl Layer {
+    /// How many times the emblem's box is what this layer shows: its size, plus the offset from the middle on both sides (a circle of it when it orbits).
+    pub fn reach(&self) -> f64 {
+        let off = if self.animate.iter().any(|a| a.name == AnimName::Orbit) { self.x.hypot(self.y) } else { self.x.abs().max(self.y.abs()) };
+        self.scale + 2.0 * off / 100.0
+    }
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -169,9 +224,9 @@ pub struct Emblem {
 }
 
 impl Emblem {
-    /// The largest layer scale, and at least 1: the width limit of the emblem is divided by it.
+    /// The farthest any layer reaches (size and offset), and at least 1: the width limit of the emblem is divided by it.
     pub fn max_scale(&self) -> f64 {
-        self.layers.iter().map(|l| l.scale).fold(1.0, f64::max)
+        self.layers.iter().map(Layer::reach).fold(1.0, f64::max)
     }
 
     /// How many times the emblem's box is what it shows: the largest layer, or the glow (which fades out at 96 % of its box), and at least 1.
@@ -188,6 +243,17 @@ impl Emblem {
 pub struct Hero {
     pub min_height: Option<u32>,
     pub emblem: Option<Emblem>,
+    pub title: Option<Title>,
+    pub subtitle: Option<Subtitle>,
+    pub divider: Option<LayerSrc>,
+    pub wide: bool,
+}
+
+impl Hero {
+    /// Whether the title, its lines or the width of the hero are set.
+    pub fn styled(&self) -> bool {
+        self.title.is_some() || self.subtitle.is_some() || self.divider.is_some() || self.wide
+    }
 }
 
 #[derive(Clone, Debug, Default)]
@@ -203,7 +269,7 @@ pub struct Theme {
 impl Theme {
     /// Whether the file carried anything beyond the flat palette.
     pub fn has_v2(&self) -> bool {
-        self.hero.min_height.is_some() || self.hero.emblem.is_some() || !self.assets.is_empty()
+        self.hero.min_height.is_some() || self.hero.emblem.is_some() || self.hero.styled() || !self.assets.is_empty()
     }
 
     /// Whether applying this theme would set nothing: no key but `name`, no emblem, no asset, and no hero height of its own. `emblem_was_refused`: the file
@@ -212,6 +278,7 @@ impl Theme {
         self.flat.keys().all(|k| k == "name")
             && self.hero.emblem.is_none()
             && self.assets.is_empty()
+            && !self.hero.styled()
             && (self.hero.min_height.is_none() || emblem_was_refused)
     }
 
@@ -290,15 +357,21 @@ impl Theme {
                 self.hero.emblem = None;
             }
         }
+        if let Some(LayerSrc::Asset(n)) = &self.hero.divider {
+            if !self.assets.iter().any(|(x, _)| x == n) {
+                notes.push(Note { path: "hero.divider".into(), level: Level::Dropped, text: format!("the divider uses the asset \"{n}\", which is not in `assets` or could not be used; it was not used") });
+                self.hero.divider = None;
+            }
+        }
         let used: Vec<String> = self.used_assets().iter().map(|s| s.to_string()).collect();
         let before = self.assets.len();
         self.assets.retain(|(n, _)| used.contains(n));
         if self.assets.len() < before {
-            notes.push(Note { path: "assets".into(), level: Level::Info, text: format!("{} asset(s) that no layer uses were not kept", before - self.assets.len()) });
+            notes.push(Note { path: "assets".into(), level: Level::Info, text: format!("{} asset(s) that nothing uses were not kept", before - self.assets.len()) });
         }
     }
 
-    /// Names of the assets the layers use.
+    /// Names of the assets the theme uses.
     pub fn used_assets(&self) -> Vec<&str> {
         let mut v = vec![];
         if let Some(e) = &self.hero.emblem {
@@ -307,6 +380,9 @@ impl Theme {
                     v.push(n.as_str());
                 }
             }
+        }
+        if let Some(LayerSrc::Asset(n)) = &self.hero.divider {
+            v.push(n.as_str());
         }
         v
     }
@@ -317,7 +393,17 @@ fn r3(x: f64) -> f64 {
 }
 
 fn anim_value(a: &Anim) -> Value {
-    json!({"name": a.name.word(), "seconds": r3(a.seconds), "direction": if a.reverse { "reverse" } else { "normal" }})
+    let mut m = json!({"name": a.name.word(), "seconds": r3(a.seconds), "direction": if a.reverse { "reverse" } else { "normal" }});
+    match a.name {
+        AnimName::Sway => m["degrees"] = json!(r3(a.degrees)),
+        AnimName::Tick => m["steps"] = json!(a.steps),
+        AnimName::Fade => {
+            m["from"] = json!(r3(a.from));
+            m["to"] = json!(r3(a.to));
+        }
+        _ => {}
+    }
+    m
 }
 
 fn hero_value(h: &Hero) -> Option<Value> {
@@ -357,14 +443,44 @@ fn hero_value(h: &Hero) -> Option<Value> {
                 if let Some(t) = &l.tint {
                     lm.insert("tint".into(), json!(t));
                 }
-                if let Some(a) = &l.animate {
-                    lm.insert("animate".into(), anim_value(a));
+                // one animation keeps the form older files and rows have
+                match l.animate.as_slice() {
+                    [] => {}
+                    [a] => {
+                        lm.insert("animate".into(), anim_value(a));
+                    }
+                    more => {
+                        lm.insert("animate".into(), Value::Array(more.iter().map(anim_value).collect()));
+                    }
+                }
+                for (k, v) in [("x", l.x), ("y", l.y), ("turn", l.turn), ("delay", l.delay)] {
+                    if v != 0.0 {
+                        lm.insert(k.into(), json!(r3(v)));
+                    }
                 }
                 Value::Object(lm)
             })
             .collect();
         em.insert("layers".into(), Value::Array(layers));
         m.insert("emblem".into(), Value::Object(em));
+    }
+    if let Some(t) = &h.title {
+        m.insert("title".into(), super::title::title_value(t));
+    }
+    if let Some(s) = &h.subtitle {
+        m.insert("subtitle".into(), super::title::subtitle_value(s));
+    }
+    match &h.divider {
+        Some(LayerSrc::Builtin(n)) => {
+            m.insert("divider".into(), json!({"builtin": n}));
+        }
+        Some(LayerSrc::Asset(n)) => {
+            m.insert("divider".into(), json!({"asset": n}));
+        }
+        None => {}
+    }
+    if h.wide {
+        m.insert("wide".into(), json!(true));
     }
     (!m.is_empty()).then(|| Value::Object(m))
 }
@@ -395,20 +511,20 @@ pub fn is_hex(s: &str) -> bool {
     res().hex.is_match(s)
 }
 
-struct P {
+pub(super) struct P {
     notes: Vec<Note>,
 }
 
 impl P {
-    fn note(&mut self, path: &str, level: Level, text: impl Into<String>) {
+    pub(super) fn note(&mut self, path: &str, level: Level, text: impl Into<String>) {
         self.notes.push(Note { path: path.to_string(), level, text: text.into() });
     }
-    fn dropped(&mut self, path: &str, text: impl Into<String>) {
+    pub(super) fn dropped(&mut self, path: &str, text: impl Into<String>) {
         self.note(path, Level::Dropped, text);
     }
 
     /// A number in `lo..=hi`; outside is clamped with a note; a wrong type is dropped with a note.
-    fn num(&mut self, v: &Value, path: &str, lo: f64, hi: f64) -> Option<f64> {
+    pub(super) fn num(&mut self, v: &Value, path: &str, lo: f64, hi: f64) -> Option<f64> {
         let Some(n) = v.as_f64() else {
             self.dropped(path, format!("`{path}` must be a number, it was not used"));
             return None;
@@ -421,7 +537,7 @@ impl P {
         Some(n)
     }
 
-    fn hex(&mut self, v: &Value, path: &str) -> Option<String> {
+    pub(super) fn hex(&mut self, v: &Value, path: &str) -> Option<String> {
         match v {
             Value::String(s) if is_hex(s.trim()) => Some(s.trim().to_string()),
             Value::String(s) => match super::colors::to_hex(s) {
@@ -442,7 +558,7 @@ impl P {
         }
     }
 
-    fn word<'a>(&mut self, v: &'a Value, path: &str, allowed: &[&str]) -> Option<&'a str> {
+    pub(super) fn word<'a>(&mut self, v: &'a Value, path: &str, allowed: &[&str]) -> Option<&'a str> {
         match v.as_str().map(str::trim) {
             Some(w) if allowed.contains(&w) => Some(w),
             _ => {
@@ -452,15 +568,15 @@ impl P {
         }
     }
 
-    fn anim(&mut self, v: &Value, path: &str) -> Option<Anim> {
+    pub(super) fn anim(&mut self, v: &Value, path: &str) -> Option<Anim> {
         let Some(o) = v.as_object() else {
             self.dropped(path, format!("`{path}` must be an object like {{\"name\": \"rotate\", \"seconds\": 60}}"));
             return None;
         };
-        self.unknown_keys(o, path, &["name", "seconds", "direction"]);
+        self.unknown_keys(o, path, &["name", "seconds", "direction", "degrees", "steps", "from", "to"]);
         let name = o.get("name").and_then(|n| n.as_str()).and_then(AnimName::from_word);
         let Some(name) = name else {
-            self.dropped(&format!("{path}.name"), "an animation needs a `name`: rotate, pulse, float, flicker or drift");
+            self.dropped(&format!("{path}.name"), format!("an animation needs a `name`: {ANIM_WORDS}"));
             return None;
         };
         let (def, lo, hi) = name.seconds();
@@ -472,10 +588,41 @@ impl P {
             None => false,
             Some(d) => self.word(d, &format!("{path}.direction"), &["normal", "reverse"]) == Some("reverse"),
         };
-        Some(Anim { name, seconds, reverse })
+        let own = |p: &mut Self, key: &str, wanted: AnimName, (def, lo, hi): (f64, f64, f64)| match o.get(key) {
+            Some(v) if name == wanted => p.num(v, &format!("{path}.{key}"), lo, hi).unwrap_or(def),
+            Some(_) => {
+                p.dropped(&format!("{path}.{key}"), format!("`{key}` only means something for `{}`, it was ignored", wanted.word()));
+                def
+            }
+            None => def,
+        };
+        let degrees = own(self, "degrees", AnimName::Sway, SWAY_DEGREES);
+        let steps = own(self, "steps", AnimName::Tick, TICK_STEPS).round() as u32;
+        let from = own(self, "from", AnimName::Fade, (FADE_FROM_DEFAULT, 0.0, 1.0));
+        let to = own(self, "to", AnimName::Fade, (FADE_TO_DEFAULT, 0.0, 1.0));
+        Some(Anim { name, seconds, reverse, degrees, steps, from, to })
     }
 
-    fn unknown_keys(&mut self, o: &Map<String, Value>, path: &str, known: &[&str]) {
+    /// A layer's `animate`: one animation, or a list of up to two that move different things.
+    fn anims(&mut self, v: &Value, path: &str) -> Vec<Anim> {
+        let Value::Array(list) = v else { return self.anim(v, path).into_iter().collect() };
+        if list.len() > LAYER_ANIMATIONS_MAX {
+            self.note(path, Level::Changed, format!("`{path}` had {} animations, used the first {LAYER_ANIMATIONS_MAX}", list.len()));
+        }
+        let mut out: Vec<Anim> = vec![];
+        for (i, a) in list.iter().take(LAYER_ANIMATIONS_MAX).enumerate() {
+            let p = format!("{path}[{i}]");
+            let Some(a) = self.anim(a, &p) else { continue };
+            let clash = out.iter().find_map(|b| a.name.properties().iter().find(|x| b.name.properties().contains(x)).map(|x| (b.name.word(), *x)));
+            match clash {
+                Some((other, prop)) => self.dropped(&p, format!("`{p}` ({}) and `{other}` both move `{prop}`, so the second was not used", a.name.word())),
+                None => out.push(a),
+            }
+        }
+        out
+    }
+
+    pub(super) fn unknown_keys(&mut self, o: &Map<String, Value>, path: &str, known: &[&str]) {
         for k in o.keys() {
             if !known.contains(&k.as_str()) {
                 let p = if path.is_empty() { k.clone() } else { format!("{path}.{k}") };
@@ -737,7 +884,21 @@ fn parse_hero(p: &mut P, t: &mut Theme, v: &Value) {
         p.dropped("hero", "`hero` must be an object");
         return;
     };
-    p.unknown_keys(o, "hero", &["min_height", "emblem"]);
+    p.unknown_keys(o, "hero", &["min_height", "emblem", "title", "subtitle", "divider", "wide"]);
+    if let Some(v) = o.get("title").filter(|v| !falsy(Some(v))) {
+        t.hero.title = super::title::parse_title(p, v);
+    }
+    if let Some(v) = o.get("subtitle").filter(|v| !falsy(Some(v))) {
+        t.hero.subtitle = super::title::parse_subtitle(p, v);
+    }
+    if let Some(v) = o.get("divider").filter(|v| !falsy(Some(v))) {
+        t.hero.divider = super::title::parse_divider(p, v, &|a| res().asset_name.is_match(a));
+    }
+    match o.get("wide") {
+        None | Some(Value::Null) => {}
+        Some(Value::Bool(b)) => t.hero.wide = *b,
+        Some(_) => p.dropped("hero.wide", "`hero.wide` must be true or false"),
+    }
     if let Some(mh) = o.get("min_height") {
         if let Some(n) = p.num(mh, "hero.min_height", 0.0, f64::from(HERO_MIN_HEIGHT_MAX)) {
             t.hero.min_height = Some(n.round() as u32);
@@ -782,6 +943,11 @@ fn parse_hero(p: &mut P, t: &mut Theme, v: &Value) {
         return;
     }
     let emblem = Emblem { place, size, size_phone, glow, layers };
+    if let Some(title) = &t.hero.title {
+        if place == Place::AroundTitle && (title.align.is_some() || title.place.is_some()) {
+            p.note("hero.title", Level::Info, "`align` and `place` do nothing while the title sits inside the emblem (`around_title`)");
+        }
+    }
     // TH-17 c: a hero around or behind its emblem is never lower than what the emblem shows
     if let (true, Some(min)) = (matches!(place, Place::AroundTitle | Place::Behind), t.hero.min_height) {
         let need = emblem.extent_px();
@@ -812,7 +978,7 @@ fn parse_layer(p: &mut P, v: &Value, i: usize) -> Option<Layer> {
         p.dropped(&path, format!("`{path}` must be an object with an `asset` or a `builtin`"));
         return None;
     };
-    p.unknown_keys(o, &path, &["asset", "builtin", "opacity", "scale", "blend", "tint", "animate"]);
+    p.unknown_keys(o, &path, &["asset", "builtin", "opacity", "scale", "blend", "tint", "animate", "x", "y", "turn", "delay"]);
     let src = match (o.get("asset").and_then(|x| x.as_str()), o.get("builtin").and_then(|x| x.as_str())) {
         (Some(a), None) if res().asset_name.is_match(a) => LayerSrc::Asset(a.to_string()),
         (None, Some(b)) if BUILTIN_EMBLEMS.contains(&b) => LayerSrc::Builtin(b.to_string()),
@@ -841,8 +1007,13 @@ fn parse_layer(p: &mut P, v: &Value, i: usize) -> Option<Layer> {
         }
     };
     let tint = o.get("tint").filter(|v| !falsy(Some(v))).and_then(|c| p.hex(c, &format!("{path}.tint")));
-    let animate = o.get("animate").filter(|v| !falsy(Some(v))).and_then(|a| p.anim(a, &format!("{path}.animate")));
-    Some(Layer { src, opacity, scale, blend, tint, animate })
+    let animate = o.get("animate").filter(|v| !falsy(Some(v))).map(|a| p.anims(a, &format!("{path}.animate"))).unwrap_or_default();
+    let mut at = |key: &str, lo: f64, hi: f64| o.get(key).and_then(|v| p.num(v, &format!("{path}.{key}"), lo, hi)).unwrap_or(0.0);
+    let x = at("x", -LAYER_OFFSET_MAX, LAYER_OFFSET_MAX);
+    let y = at("y", -LAYER_OFFSET_MAX, LAYER_OFFSET_MAX);
+    let turn = at("turn", 0.0, 360.0);
+    let delay = at("delay", 0.0, LAYER_DELAY_MAX);
+    Some(Layer { src, opacity, scale, blend, tint, animate, x, y, turn, delay })
 }
 
 #[cfg(test)]
@@ -883,7 +1054,7 @@ mod tests {
         let (t, notes) = parse_str(json!({"hero": {"min_height": 9000, "emblem": {"size": 5000, "size_phone": 1, "layers": [{"builtin": "moon", "opacity": 3, "scale": 0, "animate": {"name": "rotate", "seconds": 1}}]}}}));
         let e = t.hero.emblem.as_ref().unwrap();
         assert_eq!((t.hero.min_height, e.size, e.size_phone), (Some(720), 640, 48));
-        assert_eq!((e.layers[0].opacity, e.layers[0].scale, e.layers[0].animate.as_ref().unwrap().seconds), (1.0, 0.1, 8.0));
+        assert_eq!((e.layers[0].opacity, e.layers[0].scale, e.layers[0].animate[0].seconds), (1.0, 0.1, 8.0));
         assert!(notes.iter().any(|n| n.text == "`hero.emblem.size` was 5000, used 640"), "{notes:?}");
         assert!(notes.iter().any(|n| n.text == "`hero.min_height` was 9000, used 720"), "{notes:?}");
     }

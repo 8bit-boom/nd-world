@@ -9,7 +9,7 @@
 {% if st.preview %}
 <div class="ps-preview">👁 This is the start page your players see. <a href="{{ '/'|wq }}">Back to your home page</a></div>
 {% endif %}
-{% if (world.hero_style if world else 'home') not in ('everywhere', 'off') %}
+{% if (world.hero_style if world else 'home') not in ('everywhere', 'off') and not world_theme.hero_wide %}
 <div data-hb="hero">{% include "_hero.html" %}</div>
 {% endif %}
 {% if world.home_welcome_md %}

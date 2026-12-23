@@ -55,9 +55,39 @@ pub const HERO_TITLE_L_CHARS: usize = 60;
 pub const GLOW_STRENGTH_DEFAULT: f64 = 0.5;
 pub const LAYER_SCALE_RANGE: (f64, f64) = (0.1, 1.5);
 
+/// The hero title (TH-19).
+pub const TITLE_COLORS_MAX: usize = 3;
+pub const TITLE_WEIGHT_RANGE: (f64, f64) = (300.0, 900.0);
+pub const TITLE_SIZE_RANGE: (f64, f64) = (0.6, 1.6);
+/// Inside a ring the title is at most this many times its usual size.
+pub const TITLE_RING_SCALE_MAX: f64 = 1.25;
+/// The dividers that ship with the app in `static/theme/dividers/<name>.svg`.
+pub const BUILTIN_DIVIDERS: [&str; 5] = ["line", "diamond", "swords", "vine", "circuit"];
+
+/// Layer placement and motion (TH-19): offsets in percent of the emblem, start angle and delay.
+pub const LAYER_OFFSET_MAX: f64 = 50.0;
+pub const LAYER_DELAY_MAX: f64 = 600.0;
+/// Animations one layer can run together (each on its own property).
+pub const LAYER_ANIMATIONS_MAX: usize = 2;
+pub const ANIM_SWAY_SECONDS: (f64, f64, f64) = (10.0, 4.0, 600.0);
+pub const ANIM_BREATHE_SECONDS: (f64, f64, f64) = (6.0, 3.0, 60.0);
+pub const ANIM_TICK_SECONDS: (f64, f64, f64) = (60.0, 8.0, 600.0);
+pub const ANIM_ORBIT_SECONDS: (f64, f64, f64) = (40.0, 8.0, 600.0);
+pub const ANIM_FADE_SECONDS: (f64, f64, f64) = (8.0, 4.0, 600.0);
+pub const SWAY_DEGREES: (f64, f64, f64) = (8.0, 1.0, 15.0);
+pub const TICK_STEPS: (f64, f64, f64) = (12.0, 12.0, 60.0);
+/// Fade: the two opacity factors (of the layer's own opacity).
+pub const FADE_FROM_DEFAULT: f64 = 0.2;
+pub const FADE_TO_DEFAULT: f64 = 1.0;
+/// Points on the circle an orbit is drawn with.
+pub const ORBIT_KEYFRAMES: u32 = 24;
+
 /// Letter spacing of the hero title: em/rem and px limits.
 pub const LETTER_SPACING_EM_RANGE: (f64, f64) = (-0.2, 1.0);
 pub const LETTER_SPACING_PX_RANGE: (f64, f64) = (-3.2, 16.0);
 
 /// The drawings that ship with the app in `static/theme/emblems/<name>.svg`.
-pub const BUILTIN_EMBLEMS: [&str; 8] = ["ouroboros", "moon", "circle", "sigil", "eye", "star", "gear", "dragon"];
+pub const BUILTIN_EMBLEMS: [&str; 18] = [
+    "ouroboros", "moon", "circle", "sigil", "eye", "star", "gear", "dragon", "crown", "skull", "tree", "sun", "eclipse", "compass", "rune_ring", "chain_ring",
+    "thorn_ring", "orbit_ring",
+];

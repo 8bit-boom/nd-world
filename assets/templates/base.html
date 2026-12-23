@@ -210,6 +210,10 @@
 <script src="/static/js/nd-base-fetch-guard.js?v={{ asset_v('js/nd-base-fetch-guard.js') }}"></script>
 <script src="/static/js/nd-mic-panel.js?v={{ asset_v('js/nd-mic-panel.js') }}"></script>
 <script src="/static/js/studio-hints.js?v={{ asset_v('js/studio-hints.js') }}"></script>
+{# TH-19 hero.wide: the home page's hero is a banner as wide as the window, above the page column #}
+{% if world and world_theme.hero_wide and world.hero_style not in ('everywhere', 'off') and request.url.path == '/' and request.query_params.get('embed') != '1' %}
+{% include "_hero.html" %}
+{% endif %}
 <main id="main-content"{% block main_attrs %}{% endblock %}>
   {% block content %}{% endblock %}
 </main>

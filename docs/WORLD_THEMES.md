@@ -8,7 +8,7 @@ A world's theme is **one JSON file**. You can write it by hand, ask a chat AI to
   The settings page offers it and a flat one for download (`/static/theme/samples/worm.json`, `gothic-moonlight.json`).
 - Plan and what is still to come: [`docs/WORLD_THEMES_PLAN.md`](WORLD_THEMES_PLAN.md).
 
-Status: **passes 1 and 2** of the plan are built (TH-01 .. TH-05, TH-17, TH-11, TH-18). Backgrounds, area tokens, local fonts, bundles, per-page looks, the editor and the
+Status: **passes 1 and 2** of the plan are built (TH-01 .. TH-05, TH-17, TH-11, TH-18) and pass 3 has started (TH-19). Area tokens, local fonts, bundles, per-page looks, the editor and the
 AI helper are later passes; a file that uses their keys imports with a note saying they were ignored.
 
 ## The two shapes
@@ -57,19 +57,46 @@ app's Light palette, otherwise from Dark; missing `bg2`, `bg3` and `border` are 
 | `hero.emblem.size_phone` | 48 .. 360 px (default 170 or `size` if smaller) |
 | `hero.emblem.glow` | `color` (colour; default the hero glow or accent), `size` 1 .. 2 times the emblem (1.3), `strength` 0 .. 1 (0.5), `animate` |
 | `hero.emblem.layers` | 1 to 4 objects, drawn bottom to top (more are cut with a note) |
-| layer `asset` **or** `builtin` | an asset name from `assets`, **or** one of `ouroboros`, `moon`, `circle`, `sigil`, `eye`, `star`, `gear`, `dragon` |
+| layer `asset` **or** `builtin` | an asset name from `assets`, **or** one of `ouroboros`, `moon`, `circle`, `sigil`, `eye`, `star`, `gear`, `dragon`, `crown`, `skull`, `tree`, `sun`, `eclipse`, `compass`, `rune_ring`, `chain_ring`, `thorn_ring`, `orbit_ring` |
+| layer `x` `y` | -50 .. 50, offset from the middle in percent of the emblem (0) |
+| layer `turn` | 0 .. 360 degrees, the start angle (0) |
+| layer `delay` | 0 .. 600 seconds before its animations start (0); until then it shows their first frame |
 | layer `opacity` | 0 .. 1 (1) |
 | layer `scale` | 0.1 .. 1.5 (1) |
 | layer `blend` | `normal`, `screen`, `multiply`, `overlay`, `soft-light`. It mixes a layer with what is under it **inside the emblem** (lower layers and the glow). With `around_title` and `behind` the emblem is a layer of its own, so `blend` does nothing against the hero's background there |
 | layer `tint` | a colour: the drawing is used as a stencil and filled with it |
-| `animate` (glow or layer) | `{"name": ..., "seconds": ..., "direction": "normal" or "reverse"}` |
+| `animate` | `{"name": ..., "seconds": ..., "direction": "normal" or "reverse"}`; a **layer** also takes a list of two |
 
-Nothing of an emblem leaves the hero: the 82 % limit is divided by a layer `scale` above 1, what still reaches past the edge is cut off, and on a phone the emblem
+### The title, its lines and the width of the hero (v2)
+
+| Key | Value |
+|---|---|
+| `hero.title` | a style word, or an object with the keys below. Styles: `plain`, `glow` (the look without a theme), `gradient`, `outline`, `engraved`, `embossed`, `neon` |
+| `hero.title.style` | one of the styles (`glow`) |
+| `hero.title.colors` | 1 to 3 colours, top to bottom for `gradient`; the second colours the "DATABASE" of the default title. Without them the accent |
+| `hero.title.glow` | 0 .. 1 (1 for `glow`, else 0) |
+| `hero.title.case` | `none`, `upper`, `small-caps` |
+| `hero.title.weight` | 300 .. 900 |
+| `hero.title.size` | 0.6 .. 1.6 times the usual size (at most 1.25 inside a ring) |
+| `hero.title.align` | `left`, `center`, `right` (not inside a ring) |
+| `hero.title.place` | `top`, `middle`, `bottom` of the hero (needs a `min_height` to be seen; not inside a ring) |
+| `hero.subtitle` | `color`; `style` `plain`, `italic`, `spaced` |
+| `hero.divider` | a line between title and subtitle: `line`, `diamond`, `swords`, `vine`, `circuit` (in the first title colour), or `{"asset": "name"}` |
+| `hero.wide` | `true`: the home page's hero is a banner as wide as the page, above the column (it is then not moved by the home layout editor) |
+
+Under High contrast, forced colours and printing the title is plain text. It always stays real text. A title colour that is under 3:1 on the hero gets a thin dark or
+light edge.
+
+Nothing of an emblem leaves the hero: the 82 % limit is divided by a layer `scale` above 1 (and by what an `x` / `y` offset adds), what still reaches past the edge is cut off, and on a phone the emblem
 is shrunk so that it and its glow stay within 60 % of the screen height. A title of 15-28 or 29-60 characters is drawn smaller inside a ring; over 60 characters the
 emblem is drawn `behind` the title instead of around it.
 
-Animation names and seconds (default; allowed range): `rotate` 60 (8 .. 600), `pulse` 6 (2 .. 60), `flicker` 7 (4 .. 60), `float` 8 (3 .. 600), `drift` 40 (3 .. 600).
-Only transform and opacity move. `flicker` dips to 75 % at most twice a second, so it never flashes. Under a person's reduced-motion setting (the system's, or the
+Animation names and seconds (default; allowed range): `rotate` 60 (8 .. 600), `pulse` 6 (2 .. 60), `flicker` 7 (4 .. 60), `float` 8 (3 .. 600), `drift` 40 (3 .. 600),
+`sway` 10 (4 .. 600; `degrees` 1 .. 15, default 8), `breathe` 6 (3 .. 60), `tick` 60 (8 .. 600, one turn; `steps` 12 .. 60, default 12), `orbit` 40 (8 .. 600; a layer with
+`x` / `y` circles the middle), `fade` 8 (4 .. 600; `from` and `to` are factors of the layer's opacity, 0.2 and 1). Two animations of one layer must move different
+things (`rotate`, `sway`, `tick` turn it; `float`, `drift`, `orbit` move it; `breathe` scales it; `pulse` scales and fades it; `flicker`, `fade` fade it); the second is
+dropped with a note otherwise. With `delay` two layers can take turns, a moon fading into an eclipse.
+Only transform, translate, rotate, scale and opacity move. `flicker` dips to 75 % at most twice a second, so it never flashes. Under a person's reduced-motion setting (the system's, or the
 account's "reduced") the emblem is **still**; High contrast hides the glow; the emblem is skipped when printing; the "hero on every page" banner shows it still outside
 the home pages, and not at all inside `?embed=1` windows. The emblem never takes clicks and is hidden from screen readers.
 

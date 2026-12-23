@@ -156,11 +156,22 @@ fn the_sample_file_and_the_guide_match_what_the_server_reads() {
     // every key of the schema is named in the guide
     let guide = std::fs::read_to_string(root.join("docs/WORLD_THEMES.md")).unwrap();
     for key in ["name", "accent", "bg", "bg2", "bg3", "border", "neon2", "neon3", "yellow", "text", "text_dim", "font", "font_heading", "font_display", "google_fonts_url", "hero_glow_color", "hero_letter_spacing", "hero_graphic",
-        "hero.min_height", "hero.emblem.place", "hero.emblem.size", "hero.emblem.size_phone", "hero.emblem.glow", "hero.emblem.layers", "opacity", "scale", "blend", "tint", "animate", "assets", "builtin", "direction"] {
+        "hero.min_height", "hero.emblem.place", "hero.emblem.size", "hero.emblem.size_phone", "hero.emblem.glow", "hero.emblem.layers", "opacity", "scale", "blend", "tint", "animate", "assets", "builtin", "direction",
+        "hero.title", "hero.title.style", "hero.title.colors", "hero.title.glow", "hero.title.case", "hero.title.weight", "hero.title.size", "hero.title.align", "hero.title.place", "hero.subtitle", "hero.divider", "hero.wide",
+        "`x`", "`y`", "`turn`", "`delay`", "sway", "breathe", "tick", "orbit", "fade"] {
         assert!(guide.contains(key), "the guide does not mention `{key}`");
     }
     for name in nd_gateway::theme::limits::BUILTIN_EMBLEMS {
         assert!(guide.contains(name), "the guide does not list the emblem {name}");
+    }
+    for name in nd_gateway::theme::limits::BUILTIN_DIVIDERS {
+        assert!(guide.contains(name), "the guide does not list the divider {name}");
+        let text = std::fs::read_to_string(root.join(format!("static/theme/dividers/{name}.svg"))).unwrap();
+        assert!(nd_gateway::theme::assets::clean_svg(&text).is_ok(), "{name}.svg");
+        assert!(text.len() <= 4096);
+    }
+    for name in nd_gateway::theme::limits::BUILTIN_EMBLEMS {
+        assert!(std::fs::metadata(root.join(format!("static/theme/emblems/{name}.svg"))).unwrap().len() <= 4096, "{name} is at most 4 KiB");
     }
     // the guide's JSON examples that are whole files parse without a note
     let mut at = 0;
