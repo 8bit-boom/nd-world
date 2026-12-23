@@ -86,6 +86,34 @@ pub const ORBIT_KEYFRAMES: u32 = 24;
 pub const LETTER_SPACING_EM_RANGE: (f64, f64) = (-0.2, 1.0);
 pub const LETTER_SPACING_PX_RANGE: (f64, f64) = (-3.2, 16.0);
 
+/// Backgrounds (TH-06): the width of `fit: size`, the scale of a pattern, the colours of a gradient, and the dimming that is worth telling the GM about.
+pub const BG_SIZE_RANGE: (u32, u32) = (16, 2560);
+pub const BG_SIZE_DEFAULT: u32 = 400;
+pub const PATTERN_SCALE_RANGE: (f64, f64) = (0.5, 3.0);
+pub const GRADIENT_STOPS: (usize, usize) = (2, 6);
+pub const BG_STRONG_OVERLAY: f64 = 0.75;
+/// (name, tile width in px, the strongest the pattern's ink gets) for `static/theme/patterns/<name>.svg`; the noisy ones ([`PATTERNS_WEBP`]) are
+/// pre-rendered `.webp` tiles at half the width, since drawing their noise live took several times longer on a phone-sized page.
+pub const PATTERNS: [(&str, u32, f64); 14] = [
+    ("parchment", 512, 0.22),
+    ("stone", 512, 0.22),
+    ("leather", 384, 0.22),
+    ("linen", 240, 0.18),
+    ("stars", 512, 0.45),
+    ("nebula", 640, 0.28),
+    ("hex", 168, 0.2),
+    ("grid", 160, 0.18),
+    ("circuit", 320, 0.22),
+    ("scanlines", 96, 0.16),
+    ("runes", 384, 0.2),
+    ("waves", 240, 0.22),
+    ("damask", 320, 0.22),
+    ("rust", 512, 0.25),
+];
+pub const PATTERNS_WEBP: [&str; 5] = ["parchment", "stone", "leather", "nebula", "rust"];
+/// The sizes a picture is reduced to before its light and dark ends are measured.
+pub const MEASURE_SIDE: u32 = 256;
+
 /// The drawings that ship with the app in `static/theme/emblems/<name>.svg`.
 pub const BUILTIN_EMBLEMS: [&str; 18] = [
     "ouroboros", "moon", "circle", "sigil", "eye", "star", "gear", "dragon", "crown", "skull", "tree", "sun", "eclipse", "compass", "rune_ring", "chain_ring",

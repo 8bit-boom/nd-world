@@ -426,6 +426,17 @@ html[data-theme="contrast"] .hero--titled h1, html[data-theme="contrast"] .hero-
 @media (forced-colors: active) { .hero--titled h1, .hero--titled h1 span { text-shadow: none; } .hero-divider { display: none; } }
 @media print { .hero--titled h1, .hero--titled h1 span { text-shadow: none; } .hero-divider { display: none; } }
 
+/* ── Theme backgrounds (TH-06): the layers and the dimming that keeps text readable come from /worlds/<id>/theme.css ── */
+.hero--bg { position: relative; isolation: isolate; }
+.nd-bg { pointer-events: none; overflow: hidden; z-index: -1; }
+.nd-bg--hero { position: absolute; inset: 0; border-radius: inherit; }
+.nd-bg--page { position: fixed; inset: 0; }
+.nd-bg > i { position: absolute; inset: 0; display: block; }
+.hero--bg > .hero-sub { color: var(--text); }
+html[data-theme="contrast"] .nd-bg { display: none; }
+@media (forced-colors: active) { .nd-bg { display: none; } }
+@media print { .nd-bg { display: none; } }
+
 /* ── Dashboard ── */
 .dashboard {
   display: grid;

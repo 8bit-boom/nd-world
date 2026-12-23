@@ -4,6 +4,7 @@
 
 pub mod aliases;
 pub mod assets;
+pub mod background;
 pub mod colors;
 pub mod compile;
 pub mod contrast;
@@ -32,11 +33,22 @@ pub fn hero_title_class(title: Option<&str>) -> &'static str {
     }
 }
 
+/// The pages that may carry a decorated or moving background (rule 11 of docs/WORLD_THEMES_PLAN.md): home, search, lists and entity pages; never in an embedded
+/// window, never on maps, cockpit, combat, boards, dice or the editors.
+pub fn calm_page(path: &str, embedded: bool) -> bool {
+    let digits = |s: &str| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit());
+    !embedded
+        && (path == "/"
+            || path == "/search"
+            || path.strip_prefix("/kind/").is_some_and(|k| !k.is_empty() && !k.contains('/'))
+            || path.strip_prefix("/entity/").is_some_and(digits))
+}
+
 /// What `layout` puts in the page context as `world_theme` for one render: the stored theme with the missing palette keys filled when any is set,
 /// plus `contrast_css`, the readable text colours for each of the person's looks (TH-11). The stored row is never changed.
-pub fn render_theme(stored: &Map<String, Value>, accent: &str, world_id: Option<i64>) -> Map<String, Value> {
+pub fn render_theme(stored: &Map<String, Value>, accent: &str, world_id: Option<i64>, calm: bool) -> Map<String, Value> {
     let mut theme = stored.clone();
-    add_v2_view(&mut theme, stored, world_id);
+    add_v2_view(&mut theme, stored, accent, world_id, calm);
     contrast::fill_palette(&mut theme);
     let css = contrast::page_css(&theme, accent, !stored.is_empty());
     if !css.is_empty() {
@@ -46,15 +58,36 @@ pub fn render_theme(stored: &Map<String, Value>, accent: &str, world_id: Option<
 }
 
 /// What `_hero.html` and `base.html` need of the v2 part of a theme: `emblem` {place, glow, layers[{n, tint, src}]}, `hero_min_height` and `css_href`.
-fn add_v2_view(theme: &mut Map<String, Value>, stored: &Map<String, Value>, world_id: Option<i64>) {
+fn add_v2_view(theme: &mut Map<String, Value>, stored: &Map<String, Value>, accent: &str, world_id: Option<i64>, calm: bool) {
     use schema::{parse, Place, Source};
-    if !(stored.contains_key("hero") || stored.contains_key("assets")) {
+    if !["hero", "assets", "backgrounds"].iter().any(|k| stored.contains_key(*k)) {
         return;
     }
     let (t, _) = parse(stored, Source::Stored);
     let Some(wid) = world_id else { return };
-    if t.hero.emblem.is_none() && t.hero.min_height.is_none() && !t.hero.styled() {
+    if t.hero.emblem.is_none() && t.hero.min_height.is_none() && !t.hero.styled() && t.backgrounds.is_empty() {
         return;
+    }
+    // TH-06: a theme background covers the uploaded one, which stays and returns when the theme is cleared; an overlay alone only sets how dark it is
+    if let Some(b) = &t.backgrounds.hero {
+        if !b.layers.is_empty() {
+            theme.insert("covers_upload".into(), Value::Bool(true));
+        }
+        let mut flat = t.flat.clone();
+        contrast::fill_palette(&mut flat);
+        if let Some((_, ink)) = background::looks(&flat, accent).first() {
+            if let Some((used, _)) = background::upload_dim(&t, ink) {
+                theme.insert("hero_dim".into(), Value::String(schema::fmt_num(used)));
+            }
+        }
+    }
+    // rule 11: decorated backgrounds only on the calm pages
+    if calm {
+        for (key, b) in [("hero_bg_layers", &t.backgrounds.hero), ("page_bg_layers", &t.backgrounds.page)] {
+            if let Some(b) = b.as_ref().filter(|b| !b.layers.is_empty()) {
+                theme.insert(key.into(), serde_json::json!((0..b.layers.len()).collect::<Vec<_>>()));
+            }
+        }
     }
     if t.hero.title.is_some() || t.hero.subtitle.is_some() || t.hero.divider.is_some() {
         theme.insert("titled".into(), Value::Bool(true));
@@ -89,7 +122,7 @@ fn add_v2_view(theme: &mut Map<String, Value>, stored: &Map<String, Value>, worl
         }
     }
     let text = nd_render::py_dumps(&Value::Object(stored.clone()));
-    theme.insert("css_href".into(), Value::String(format!("/worlds/{wid}/theme.css?v={}", compile::hash_of(&text))));
+    theme.insert("css_href".into(), Value::String(format!("/worlds/{wid}/theme.css?v={}", compile::hash_of(&text, accent))));
 }
 
 /// A value safe inside `url('…')` for a hero background: a same-site path of `[A-Za-z0-9/._~%-]` without `..`, or an `http(s)` address with every
@@ -137,12 +170,23 @@ mod tests {
     #[test]
     fn a_partial_palette_is_completed_and_the_stored_row_is_left_alone() {
         let stored = json!({"bg": "#102030"}).as_object().unwrap().clone();
-        let t = render_theme(&stored, "#00f0ff", None);
+        let t = render_theme(&stored, "#00f0ff", None, true);
         assert_eq!(t["text"], "#c8d0e0");
         assert_eq!(t["bg"], "#102030");
         assert_eq!(stored.len(), 1, "the stored row is not changed");
-        let none = render_theme(&json!({"accent": "#fff"}).as_object().unwrap().clone(), "#00f0ff", None);
+        let none = render_theme(&json!({"accent": "#fff"}).as_object().unwrap().clone(), "#00f0ff", None, true);
         assert!(none.get("bg").is_none(), "an accent-only theme sets no palette");
+    }
+
+    #[test]
+    fn only_calm_pages_get_backgrounds() {
+        for p in ["/", "/search", "/kind/character", "/entity/12"] {
+            assert!(calm_page(p, false), "{p}");
+            assert!(!calm_page(p, true), "{p} embedded");
+        }
+        for p in ["/maps", "/cockpit", "/combat/1", "/boards", "/dice", "/new", "/entity/12/edit", "/kind/a/b", "/settings", "/worlds/1/edit", "/display"] {
+            assert!(!calm_page(p, false), "{p}");
+        }
     }
 
     #[test]
@@ -156,13 +200,13 @@ mod tests {
 
     #[test]
     fn an_accent_without_a_palette_also_reads_on_dim() {
-        let t = render_theme(&Map::new(), "#6a40c0", None);
+        let t = render_theme(&Map::new(), "#6a40c0", None, true);
         let css = t["contrast_css"].as_str().unwrap();
         let dim = css.lines().find(|l| l.starts_with(contrast::DIM.selector)).expect("a Dim block");
         let fixed = contrast::parse_hex(dim.split("--neon-ink:").nth(1).unwrap().split(' ').next().unwrap()).unwrap();
         for bg in [contrast::DIM.bg, contrast::DIM.bg2, contrast::DIM.bg3] {
             assert!(contrast::ratio(fixed, contrast::parse_hex(bg).unwrap()) >= 4.5, "{bg}");
         }
-        assert!(render_theme(&Map::new(), "#00f0ff", None).get("contrast_css").is_none(), "an unthemed world keeps its colours");
+        assert!(render_theme(&Map::new(), "#00f0ff", None, true).get("contrast_css").is_none(), "an unthemed world keeps its colours");
     }
 }

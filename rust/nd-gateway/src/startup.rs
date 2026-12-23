@@ -357,6 +357,18 @@ pub fn ensure_theme_tables(db: &rusqlite::Connection) -> Result<bool, String> {
         )
         .map_err(|e| e.to_string())?;
     }
+    // TH-06: the light and dark ends of an asset
+    let measured: i64 = db
+        .query_row("SELECT COUNT(*) FROM pragma_table_info('world_theme_assets') WHERE name = 'lum_lo'", [], |r| r.get(0))
+        .map_err(|e| e.to_string())?;
+    if measured == 0 {
+        db.execute_batch(
+            "ALTER TABLE world_theme_assets ADD COLUMN lum_lo REAL;
+             ALTER TABLE world_theme_assets ADD COLUMN lum_hi REAL;
+             ALTER TABLE world_theme_assets ADD COLUMN opaque INTEGER;",
+        )
+        .map_err(|e| e.to_string())?;
+    }
     Ok(before == 0)
 }
 

@@ -105,6 +105,52 @@ fn world_bytes(db: &Connection, world_id: i64) -> u64 {
     db.query_row("SELECT COALESCE(SUM(bytes), 0) FROM world_theme_assets WHERE world_id = ?1", [world_id], |r| r.get::<_, i64>(0)).unwrap_or(0).max(0) as u64
 }
 
+/// The light and dark ends of an asset (TH-06): the 5th and 95th percentile of its luminance, and whether nothing shows through it.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Ends {
+    pub lo: f64,
+    pub hi: f64,
+    pub opaque: bool,
+}
+
+/// Measures a stored asset: a picture by its pixels (transparent ones do not count), a drawing by the colours it paints with.
+pub fn measure(kind: &str, bytes: &[u8]) -> Option<Ends> {
+    if kind == "svg" {
+        return measure_svg(std::str::from_utf8(bytes).ok()?);
+    }
+    let img = image::load_from_memory(bytes).ok()?;
+    let img = if img.width().max(img.height()) > MEASURE_SIDE { img.thumbnail(MEASURE_SIDE, MEASURE_SIDE) } else { img };
+    let rgba = img.to_rgba8();
+    let mut lum: Vec<f64> = rgba.pixels().filter(|p| p.0[3] >= 8).map(|p| super::contrast::luminance([p.0[0], p.0[1], p.0[2]])).collect();
+    let opaque = rgba.pixels().all(|p| p.0[3] >= 250);
+    if lum.is_empty() {
+        return Some(Ends { lo: 0.0, hi: 0.0, opaque: false });
+    }
+    lum.sort_by(f64::total_cmp);
+    let at = |q: f64| lum[((lum.len() - 1) as f64 * q).round() as usize];
+    Some(Ends { lo: at(0.05), hi: at(0.95), opaque })
+}
+
+fn measure_svg(text: &str) -> Option<Ends> {
+    let doc = roxmltree::Document::parse(text).ok()?;
+    let mut lum = vec![];
+    for n in doc.descendants().filter(|n| n.is_element()) {
+        for key in ["fill", "stroke", "stop-color", "flood-color"] {
+            if let Some((hex, _)) = n.attribute(key).and_then(super::colors::to_hex) {
+                lum.extend(super::contrast::parse_hex(&hex).map(super::contrast::luminance));
+            }
+        }
+        // a shape that names no fill anywhere above it is painted black
+        let shape = matches!(n.tag_name().name(), "path" | "rect" | "circle" | "ellipse" | "polygon" | "polyline" | "text");
+        if shape && !n.ancestors().any(|a| a.attribute("fill").is_some()) {
+            lum.push(0.0);
+        }
+    }
+    let lo = lum.iter().copied().fold(1.0, f64::min);
+    let hi = lum.iter().copied().fold(0.0, f64::max);
+    Some(if lum.is_empty() { Ends { lo: 0.0, hi: 0.0, opaque: false } } else { Ends { lo, hi, opaque: false } })
+}
+
 /// An asset that has been checked and converted and waits to be written.
 pub struct Prepared {
     name: String,
@@ -113,6 +159,7 @@ pub struct Prepared {
     bytes: Vec<u8>,
     width: Option<u32>,
     height: Option<u32>,
+    ends: Option<Ends>,
 }
 
 /// The slow half of an import, with no database and no files: cleans and converts the inline assets. One that cannot be used is dropped from the theme with a
@@ -151,7 +198,9 @@ pub fn prepare(theme: &mut Theme, notes: &mut Vec<Note>) -> Vec<Prepared> {
                 }
             },
         };
-        ready.push(Prepared { name: name.clone(), kind, ext, bytes, width, height });
+        // only what a background shows is measured (the slow part, so it happens here, outside the write lock)
+        let ends = theme.backgrounds.asset_names().contains(&name.as_str()).then(|| measure(kind, &bytes)).flatten();
+        ready.push(Prepared { name: name.clone(), kind, ext, bytes, width, height, ends });
         keep.push((name, src));
     }
     theme.assets = keep;
@@ -166,7 +215,7 @@ pub fn write(db: &Connection, root: &Path, world_id: i64, theme: &mut Theme, rea
     let mut out = Outcome::default();
     let dir = theme_dir(root, world_id);
     let mut used_bytes = world_bytes(db, world_id);
-    for Prepared { name, kind, ext, bytes, width, height } in ready {
+    for Prepared { name, kind, ext, bytes, width, height, ends } in ready {
         // an asset no layer uses was pruned
         let Some(slot) = theme.assets.iter().position(|(n, _)| *n == name) else { continue };
         let (full, short) = hex32(&bytes);
@@ -203,7 +252,11 @@ pub fn write(db: &Connection, root: &Path, world_id: i64, theme: &mut Theme, rea
                 id
             }
         };
-        theme.assets[slot].1 = AssetSrc::Stored { id, kind: kind.to_string(), url: format!("/uploads/themes/{world_id}/{short}.{ext}") };
+        // the measurement is kept on the row; a row made before TH-06 gets it on its first use as a background
+        if let Some(e) = ends {
+            let _ = db.execute("UPDATE world_theme_assets SET lum_lo = ?1, lum_hi = ?2, opaque = ?3 WHERE id = ?4", rusqlite::params![e.lo, e.hi, e.opaque, id]);
+        }
+        theme.assets[slot].1 = AssetSrc::Stored { id, kind: kind.to_string(), url: format!("/uploads/themes/{world_id}/{short}.{ext}"), ends };
     }
     Ok(out)
 }

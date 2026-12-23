@@ -140,6 +140,13 @@ pub fn on(fill: [u8; 3]) -> [u8; 3] {
     if ratio([0, 0, 0], fill) >= ratio([255, 255, 255], fill) { [0, 0, 0] } else { [255, 255, 255] }
 }
 
+/// What the page shows as text in one look: (background, body text, dim text, link, second accent), corrected the way [`page_css`] corrects them.
+pub fn inks(theme: &Map<String, Value>, accent: [u8; 3], look: &Look) -> ([u8; 3], [u8; 3], [u8; 3], [u8; 3], [u8; 3]) {
+    let e = effective(theme, accent, look);
+    let b = &e.backgrounds;
+    (b[0], ink(e.text, b), ink(e.text_dim, b), ink(e.neon, b), ink(e.neon2, b))
+}
+
 /// The colours of one look once the theme is over it.
 struct Effective {
     backgrounds: [[u8; 3]; 3],

@@ -95,6 +95,9 @@
 {% set hero_still = true %}
 {% include "_hero.html" %}
 {% endif %}
+{# TH-06: the theme's page background, only on calm pages (theme::calm_page), behind everything and out of reach of clicks #}
+{% if world_theme.page_bg_layers %}<div class="nd-bg nd-bg--page" aria-hidden="true">{% for i in world_theme.page_bg_layers %}<i class="nd-bg-l nd-bg-l{{ i }}"></i>{% endfor %}<i class="nd-bg-o"></i></div>
+{% endif %}
 <a href="#main-content" class="skip-link">Skip to content</a>
 <nav class="topbar">
   <a class="logo" href="{{ '/'|wq }}">N&amp;D <span>WORLD</span></a>

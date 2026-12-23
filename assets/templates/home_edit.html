@@ -29,6 +29,9 @@
     </div>
     <div class="form-group">
       <label>Background Image <small>(shown behind the title above)</small></label>
+      {% if world and world.id == edit_world.id and world_theme and world_theme.covers_upload %}
+      <p class="ql-vis-note">The world's theme has its own background here, so it is what shows. Your picture stays and comes back when the theme is cleared.</p>
+      {% endif %}
       {% if edit_world.home_background_url %}
       <div class="current-image"><img src="{{ edit_world.home_background_url }}" alt=""/></div>
       <label class="ql-vis-toggle"><input type="checkbox" name="remove_home_background" value="1"/> Remove current background</label>

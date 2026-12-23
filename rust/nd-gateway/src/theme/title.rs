@@ -367,7 +367,7 @@ mod tests {
                 let (t, notes) = read(v);
                 assert!(!t.hero.styled(), "{:?}", t.hero);
                 assert!(!notes.is_empty());
-                let css = compile(&t);
+                let css = compile(&t, "#00f0ff");
                 for bad in ["</style>", "javascript:", "\\", "\u{0}", "xxxx"] {
                     assert!(!css.contains(bad), "{bad}");
                 }
@@ -377,7 +377,7 @@ mod tests {
 
     #[test]
     fn each_style_compiles_to_its_own_rules() {
-        let css = |style: &str| compile(&read(json!({"bg": "#101010", "hero": {"title": {"style": style, "colors": ["#e8b84a", "#ff7a4d"]}}})).0);
+        let css = |style: &str| compile(&read(json!({"bg": "#101010", "hero": {"title": {"style": style, "colors": ["#e8b84a", "#ff7a4d"]}}})).0, "#00f0ff");
         assert!(css("plain").contains("text-shadow:none"));
         assert!(css("glow").contains("text-shadow:0 0 30px #e8b84a,0 0 60px #e8b84a"));
         assert!(css("gradient").contains("linear-gradient(180deg,#e8b84a,#ff7a4d)") && css("gradient").contains("@supports"));
@@ -394,15 +394,15 @@ mod tests {
 
     #[test]
     fn a_colour_that_does_not_read_gets_an_edge_against_it() {
-        let c = compile(&read(json!({"bg": "#101010", "hero": {"title": {"colors": ["#1a1a1a"]}}})).0);
+        let c = compile(&read(json!({"bg": "#101010", "hero": {"title": {"colors": ["#1a1a1a"]}}})).0, "#00f0ff");
         assert!(c.contains("drop-shadow(0 0 1px #ffffff)"), "a dark letter on a dark page gets a light edge: {c}");
-        let ok = compile(&read(json!({"bg": "#101010", "hero": {"title": {"colors": ["#e8b84a"]}}})).0);
+        let ok = compile(&read(json!({"bg": "#101010", "hero": {"title": {"colors": ["#e8b84a"]}}})).0, "#00f0ff");
         assert!(!ok.contains("drop-shadow(0 0 1px #000000) drop-shadow") || ok.contains("[style]"), "{ok}");
     }
 
     #[test]
     fn layout_keys_are_outside_the_colour_block_and_a_ring_keeps_its_middle() {
-        let c = compile(&read(json!({"hero": {"title": {"case": "upper", "weight": 700, "size": 1.4, "align": "right", "place": "middle"}}})).0);
+        let c = compile(&read(json!({"hero": {"title": {"case": "upper", "weight": 700, "size": 1.4, "align": "right", "place": "middle"}}})).0, "#00f0ff");
         assert!(c.contains(".hero--titled{--title-scale:1.4}"), "{c}");
         assert!(c.contains("text-transform:uppercase;font-weight:700"), "{c}");
         assert!(c.contains(".hero--titled:not(.hero--emblem-around_title){text-align:right}"), "{c}");

@@ -39,15 +39,15 @@ fn reply(status: StatusCode, css: String, cache_control: &str) -> Response<Body>
 }
 
 /// The style sheet text and its hash for a stored theme row (cached by world and hash).
-pub fn sheet(world_id: i64, stored_text: &str) -> Option<(String, String)> {
+pub fn sheet(world_id: i64, stored_text: &str, accent: &str) -> Option<(String, String)> {
     let Value::Object(stored) = serde_json::from_str::<Value>(stored_text).ok()? else { return None };
-    let hash = compile::hash_of(&nd_render::py_dumps(&Value::Object(stored.clone())));
+    let hash = compile::hash_of(&nd_render::py_dumps(&Value::Object(stored.clone())), accent);
     let key = format!("{world_id}:{hash}");
     if let Some((_, css)) = cache().lock().ok()?.iter().find(|(k, _)| *k == key) {
         return Some((hash, css.clone()));
     }
     let (theme, _) = schema::parse(&stored, schema::Source::Stored);
-    let css = compile::compile(&theme);
+    let css = compile::compile(&theme, accent);
     let mut c = cache().lock().ok()?;
     c.retain(|(k, _)| !k.starts_with(&format!("{world_id}:")));
     c.push((key, css.clone()));
@@ -120,7 +120,8 @@ pub async fn serve(cfg: Arc<Config>, req: Request<Body>) -> Option<Response<Body
         let row = worlds.iter().find(|w| w.get("id").and_then(Value::as_i64) == Some(wanted));
         let text = row.and_then(|w| w.get("theme_json")).and_then(Value::as_str).filter(|t| !t.is_empty());
         let Some(text) = text else { return Some((StatusCode::NOT_FOUND, String::new(), "no-store".to_string())) };
-        let Some((hash, css)) = sheet(wanted, text) else { return Some((StatusCode::NOT_FOUND, String::new(), "no-store".to_string())) };
+        let accent = row.and_then(|w| w.get("accent")).and_then(Value::as_str).unwrap_or("");
+        let Some((hash, css)) = sheet(wanted, text, accent) else { return Some((StatusCode::NOT_FOUND, String::new(), "no-store".to_string())) };
         let cc = if asked == hash { "private, max-age=31536000, immutable" } else { "no-cache" };
         Some((StatusCode::OK, css, cc.to_string()))
     })

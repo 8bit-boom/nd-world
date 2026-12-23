@@ -25,16 +25,23 @@ const emblem = (place, extra) => Object.assign({
   place, size: 640, size_phone: 360,
   glow: { color: '#e8b84a', size: 2, strength: 1, animate: { name: 'pulse', seconds: 2 } },
   layers: [
-    { asset: 'ring', scale: 1.5, animate: { name: 'rotate', seconds: 8 } },
-    { builtin: 'star', scale: 1.5, tint: '#ff0000', blend: 'screen', animate: { name: 'drift', seconds: 3 } },
-    { builtin: 'moon', scale: 1.4, animate: { name: 'float', seconds: 3 } },
-    { builtin: 'eye', animate: { name: 'flicker', seconds: 4 } },
+    { asset: 'ring', scale: 1.5, x: 50, y: -50, turn: 360, animate: [{ name: 'rotate', seconds: 8 }, { name: 'breathe', seconds: 3 }] },
+    { builtin: 'star', scale: 1.5, x: -50, y: 50, tint: '#ff0000', blend: 'screen', animate: [{ name: 'orbit', seconds: 8 }, { name: 'sway', degrees: 15, seconds: 4 }] },
+    { builtin: 'moon', scale: 1.4, delay: 1, animate: [{ name: 'float', seconds: 3 }, { name: 'fade', seconds: 4 }] },
+    { builtin: 'eye', animate: [{ name: 'flicker', seconds: 4 }, { name: 'tick', steps: 60, seconds: 8 }] },
   ],
 }, extra || {});
 
 const EXTREME = (place) => ({
   v: 2, name: 'Extreme', accent: '#e8b84a', bg: '#101018', bg2: '#161620', bg3: '#1e1e2a', text: '#e8e8f0', text_dim: '#a0a0b0', hero_letter_spacing: '1em',
-  hero: { min_height: 120, emblem: emblem(place) },
+  hero: {
+    min_height: 120, wide: true, emblem: emblem(place), divider: 'swords', subtitle: { style: 'spaced', color: '#ffffff' },
+    title: { style: 'neon', colors: ['#ffd070', '#ff6040', '#ffffff'], glow: 1, case: 'upper', weight: 900, size: 1.6, align: 'right', place: 'bottom' },
+  },
+  backgrounds: {
+    hero: { layers: [{ asset: 'ring', fit: 'tile' }, { gradient: { type: 'conic', stops: ['#ff0000', '#0000ff'] } }, { pattern: 'nebula', scale: 3 }, { pattern: 'runes', fit: 'size', size: 2560, blend: 'screen' }] },
+    page: { layers: [{ gradient: { type: 'radial', stops: ['#402000', '#000000'] } }, { pattern: 'stone', scale: 3 }, { pattern: 'stars', scale: 3 }, { asset: 'ring', fit: 'size', size: 2560, x: 100, y: 100 }] },
+  },
   assets: { ring: { type: 'svg', svg: SVG } },
 });
 
@@ -48,12 +55,17 @@ const controls = ['.search-form input', '.topbar .nav-kind[data-nav-id]', '#nav-
 
 // Every theme box, cut to what its hero lets show, must not overlap a control; a control in view must be what a click at its middle finds.
 async function controlsAreFree(page, label) {
-  const bad = await page.evaluate((selectors) => {
+  const bad = await page.evaluate(({ selectors, THEME_BOXES }) => {
     const out = [];
+    // the page background covers the window, so it is checked for being behind and out of reach instead of for its box
+    for (const e of document.querySelectorAll('.nd-bg')) {
+      const c = getComputedStyle(e);
+      if (c.zIndex !== '-1' || c.pointerEvents !== 'none' || e.getAttribute('aria-hidden') !== 'true') out.push('a background is in the way: ' + e.className);
+    }
     const seen = [];
     const rect = (e) => e.getBoundingClientRect();
     const boxes = [];
-    for (const e of document.querySelectorAll('.hero-emblem, .hero-emblem *')) {
+    for (const e of document.querySelectorAll(THEME_BOXES)) {
       const hero = rect(e.closest('.hero'));
       const r = rect(e);
       const clipped = getComputedStyle(e.closest('.hero')).overflow === 'clip';
@@ -70,14 +82,14 @@ async function controlsAreFree(page, label) {
       const hit = document.elementFromPoint(x, y);
       if (x < window.innerWidth && y < window.innerHeight && !(hit && (c === hit || c.contains(hit)))) out.push(sel + ' is covered by ' + (hit && (hit.className || hit.tagName)));
       // boxes were measured before scrolling: measure this pair again
-      for (const e of document.querySelectorAll('.hero-emblem, .hero-emblem *')) {
+      for (const e of document.querySelectorAll(THEME_BOXES)) {
         const h = rect(e.closest('.hero')), b0 = rect(e);
         const b = { l: Math.max(b0.left, h.left), t: Math.max(b0.top, h.top), r: Math.min(b0.right, h.right), b: Math.min(b0.bottom, h.bottom) };
         if (b.r - b.l > 1 && b.b - b.t > 1 && b.l < r.right - 1 && b.r > r.left + 1 && b.t < r.bottom - 1 && b.b > r.top + 1) { out.push('a theme box overlaps ' + sel); break; }
       }
     }
     return { out, seen };
-  }, controls);
+  }, { selectors: controls, THEME_BOXES: '.hero-emblem, .hero-emblem *, .hero-divider, .nd-bg--hero, .nd-bg--hero *' });
   assert.deepEqual(bad.out, [], label);
   assert.ok(bad.seen.includes(controls[0]) && (bad.seen.includes(controls[2]) || (bad.seen.includes(controls[1]) && bad.seen.includes(controls[3]))), label + ': the controls were found ' + bad.seen);
 }

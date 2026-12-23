@@ -159,11 +159,15 @@ pub fn build(db: &Connection, cfg: &Config, method: &str, uri: &Uri, headers: &H
     // TH-01: the palette keys a theme left out are filled from Dark; a weak accent gets a readable link colour; the stored row is not changed
     let accent = world.as_ref().and_then(|w| w.get("accent")).and_then(|v| v.as_str()).unwrap_or("").to_string();
     let theme = match &theme {
-        Value::Object(m) => Value::Object(crate::theme::render_theme(m, &accent, world.as_ref().and_then(|w| w.get("id")).and_then(|v| v.as_i64()))),
+        Value::Object(m) => {
+            let calm = crate::theme::calm_page(&path, qmap.get("embed").and_then(Value::as_str) == Some("1"));
+            Value::Object(crate::theme::render_theme(m, &accent, world.as_ref().and_then(|w| w.get("id")).and_then(|v| v.as_i64()), calm))
+        }
         _ => theme,
     };
     let hero_bg = world
         .as_ref()
+        .filter(|_| theme.get("covers_upload").is_none())
         .and_then(|w| w.get("home_background_url")?.as_str())
         .and_then(crate::theme::css_url)
         .map(Value::String)

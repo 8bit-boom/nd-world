@@ -7,15 +7,17 @@ use super::schema::{fmt_num, Anim, AnimName, Emblem, Layer, LayerSrc, Place, The
 use sha2::{Digest, Sha256};
 
 /// Bump when the compiler's output changes, so cached style sheets are refetched.
-pub const THEME_COMPILER_VERSION: u32 = 3;
+pub const THEME_COMPILER_VERSION: u32 = 4;
 
 /// A phone: where `size_phone` and the phone hero height apply.
 pub const PHONE_MAX_WIDTH_PX: u32 = 640;
 
 /// What the page links: `?v=<this>`. Covers the stored theme and the compiler.
-pub fn hash_of(stored_theme_json: &str) -> String {
+pub fn hash_of(stored_theme_json: &str, accent: &str) -> String {
     let mut h = Sha256::new();
     h.update(stored_theme_json.as_bytes());
+    // the dimming of a background depends on the accent (links are drawn in it)
+    h.update(accent.as_bytes());
     h.update(THEME_COMPILER_VERSION.to_le_bytes());
     h.finalize().iter().take(8).map(|b| format!("{b:02x}")).collect()
 }
@@ -181,15 +183,18 @@ fn divider_css(t: &Theme, out: &mut String) {
 }
 
 /// The whole style sheet of a theme. Empty when the theme has nothing for it.
-pub fn compile(t: &Theme) -> String {
+pub fn compile(t: &Theme, accent: &str) -> String {
     let mut out = format!("/* nd world theme, compiler {THEME_COMPILER_VERSION} */\n");
     if let Some(e) = &t.hero.emblem {
         emblem_css(t, e, t.hero.min_height, &mut out);
     } else if let Some(m) = t.hero.min_height {
         out.push_str(&format!(".hero{{min-height:{m}px}}\n@media (max-width:{PHONE_MAX_WIDTH_PX}px){{.hero{{min-height:min({m}px,{HERO_PHONE_HEIGHT_PERCENT}vh)}}}}\n"));
     }
-    if t.hero.styled() {
-        super::title::css(t.hero.title.as_ref(), t.hero.subtitle.as_ref(), &title_backgrounds(t), &mut out);
+    let hero_ends = super::background::css(t, accent, &mut out);
+    if t.hero.styled() || !hero_ends.is_empty() {
+        // on a theme background the title is checked against what that shows once dimmed
+        let behind = if hero_ends.is_empty() { title_backgrounds(t) } else { hero_ends };
+        super::title::css(t.hero.title.as_ref(), t.hero.subtitle.as_ref(), &behind, &mut out);
         divider_css(t, &mut out);
     }
     if out.len() > THEME_CSS_MAX_BYTES {
@@ -214,8 +219,8 @@ mod tests {
 
     #[test]
     fn the_worm_compiles_to_this_sheet() {
-        let css = compile(&stored_worm());
-        let want = "/* nd world theme, compiler 3 */
+        let css = compile(&stored_worm(), "#00f0ff");
+        let want = "/* nd world theme, compiler 4 */
 .hero--emblem{--emblem-size:420px;--emblem-w:min(var(--emblem-size),82%)}
 @media (max-width:640px){.hero--emblem{--emblem-size:min(300px,48.077vh)}}
 .hero--emblem{min-height:525px}
@@ -238,14 +243,14 @@ mod tests {
         // 640 * max(1.5, 2 * 0.96)
         assert_eq!(t.hero.min_height, Some(1229));
         assert!(notes.iter().any(|n| n.path == "hero.min_height" && n.text.contains("used 1229")), "{notes:?}");
-        let css = compile(&t);
+        let css = compile(&t, "#00f0ff");
         assert!(css.contains("--emblem-w:min(var(--emblem-size),54.667%)"), "82 % divided by the largest layer: {css}");
         assert!(css.contains("--emblem-size:min(360px,31.25vh)"), "{css}");
         let (t, notes) = emblem("above", 120);
         assert_eq!(t.hero.min_height, Some(120), "only a hero around or behind its emblem is raised");
         assert!(notes.is_empty(), "{notes:?}");
-        assert!(compile(&t).contains(".hero--emblem-above .hero-emblem{margin-top:calc(var(--emblem-w) * 0.46)"), "{}", compile(&t));
-        assert!(compile(&emblem("left", 120).0).contains("{.hero--emblem-left .hero-emblem{margin-top:calc(var(--emblem-w) * 0.46)"), "a side emblem sits above the title on a phone");
+        assert!(compile(&t, "#00f0ff").contains(".hero--emblem-above .hero-emblem{margin-top:calc(var(--emblem-w) * 0.46)"), "{}", compile(&t, "#00f0ff"));
+        assert!(compile(&emblem("left", 120).0, "#00f0ff").contains("{.hero--emblem-left .hero-emblem{margin-top:calc(var(--emblem-w) * 0.46)"), "a side emblem sits above the title on a phone");
     }
 
     #[test]
@@ -258,7 +263,7 @@ mod tests {
         let (t, notes) = parse(v.as_object().unwrap(), Source::File);
         assert!(notes.iter().any(|n| n.path == "hero.emblem.layers[3].animate[1]" && n.text.contains("both move `rotate`")), "{notes:?}");
         assert_eq!(t.hero.emblem.as_ref().unwrap().layers[3].animate.len(), 1);
-        let css = compile(&t);
+        let css = compile(&t, "#00f0ff");
         for want in [
             ".hero-emblem-layer--0{--o:1;--s:1;transform:rotate(30deg);animation:nd-th-rotate 100s linear infinite,nd-th-breathe 7s ease-in-out infinite}",
             ".hero-emblem-layer--1{--o:1;--s:1;--fade-from:0.1;--fade-to:0.9;animation:nd-th-rotate 60s steps(24) 4s infinite reverse backwards,nd-th-fade 8s ease-in-out 4s infinite backwards}",
@@ -286,17 +291,18 @@ mod tests {
 
     #[test]
     fn the_hash_changes_with_the_theme_and_not_without() {
-        assert_eq!(hash_of("{}"), hash_of("{}"));
-        assert_ne!(hash_of("{}"), hash_of("{\"a\":1}"));
-        assert_eq!(hash_of("x").len(), 16);
+        assert_eq!(hash_of("{}", "#fff"), hash_of("{}", "#fff"));
+        assert_ne!(hash_of("{}", "#fff"), hash_of("{\"a\":1}", "#fff"));
+        assert_ne!(hash_of("{}", "#fff"), hash_of("{}", "#000"));
+        assert_eq!(hash_of("x", "").len(), 16);
     }
 
     #[test]
     fn nothing_from_a_file_can_reach_the_sheet_but_typed_values() {
-        let css = compile(&stored_worm());
+        let css = compile(&stored_worm(), "#00f0ff");
         for bad in ["</style>", "javascript:", "expression", "@import", "\\", "<"] {
             assert!(!css.contains(bad), "{bad}");
         }
-        assert!(compile(&Theme::default()).lines().count() == 1, "an empty theme compiles to a comment");
+        assert!(compile(&Theme::default(), "#00f0ff").lines().count() == 1, "an empty theme compiles to a comment");
     }
 }

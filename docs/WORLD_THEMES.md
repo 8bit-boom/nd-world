@@ -8,7 +8,7 @@ A world's theme is **one JSON file**. You can write it by hand, ask a chat AI to
   The settings page offers it and a flat one for download (`/static/theme/samples/worm.json`, `gothic-moonlight.json`).
 - Plan and what is still to come: [`docs/WORLD_THEMES_PLAN.md`](WORLD_THEMES_PLAN.md).
 
-Status: **passes 1 and 2** of the plan are built (TH-01 .. TH-05, TH-17, TH-11, TH-18) and pass 3 has started (TH-19). Area tokens, local fonts, bundles, per-page looks, the editor and the
+Status: **passes 1 and 2** of the plan are built (TH-01 .. TH-05, TH-17, TH-11, TH-18) and pass 3 is under way (TH-19, TH-06). Area tokens, local fonts, bundles, per-page looks, the editor and the
 AI helper are later passes; a file that uses their keys imports with a note saying they were ignored.
 
 ## The two shapes
@@ -99,6 +99,34 @@ dropped with a note otherwise. With `delay` two layers can take turns, a moon fa
 Only transform, translate, rotate, scale and opacity move. `flicker` dips to 75 % at most twice a second, so it never flashes. Under a person's reduced-motion setting (the system's, or the
 account's "reduced") the emblem is **still**; High contrast hides the glow; the emblem is skipped when printing; the "hero on every page" banner shows it still outside
 the home pages, and not at all inside `?embed=1` windows. The emblem never takes clicks and is hidden from screen readers.
+
+### `backgrounds` (v2)
+
+`backgrounds.hero` is behind the home title; `backgrounds.page` is behind the whole page, only on the home, search, list and entity pages (never on maps, cockpit,
+combat, boards, dice, the editors, in `?embed=1` windows or in print). Short form: a pattern name, `"backgrounds": {"page": "parchment"}`.
+
+| Key | Value |
+|---|---|
+| `backgrounds.hero.layers`, `backgrounds.page.layers` | 1 to 4 layers, drawn bottom to top; each is a pattern name, or an object with exactly one of `asset`, `gradient`, `pattern` |
+| layer `asset` | a name in `assets` (a drawing or picture) |
+| layer `gradient` | `type` `linear` (default), `radial`, `conic`; `angle` 0 .. 360 (180); `stops` 2 to 6, each a colour or `{"color", "alpha" 0 .. 1, "at" 0 .. 100}` |
+| layer `pattern` | `parchment`, `stone`, `leather`, `linen`, `stars`, `nebula`, `hex`, `grid`, `circuit`, `scanlines`, `runes`, `waves`, `damask`, `rust`; with `color` (default the text colour) and `scale` 0.5 .. 3 |
+| layer `fit` | `cover` (default), `contain`, `tile`, `size` (with `size` 16 .. 2560 px wide) |
+| layer `x` `y` | 0 .. 100, the position in percent (50) |
+| layer `opacity`, `blend`, `fade` | 0 .. 1; `normal`, `screen`, `multiply`, `overlay`, `soft-light`; `none`, `edges`, `bottom` |
+| `overlay` | `color` (default the page background), `strength` 0 .. 1 |
+
+**Text stays readable without your help.** The server measures each picture's light and dark ends (a drawing: its colours), works out the lowest dimming at
+which the text reads at 4.5:1 and uses it; a weaker `overlay.strength` is raised and said, a stronger one is kept. Blended layers count as pure black and white. Over a
+page background the dim text is shown a little brighter.
+
+A hero background covers the picture uploaded on the home editor; that stays and comes back when the theme is cleared. A `backgrounds.hero` with **only** an `overlay`
+sets how dark the uploaded picture is, down to what still reads over any picture.
+
+```json
+{"v": 2, "bg": "#f4e6c8", "text": "#2a1c0c", "accent": "#7a2a12",
+ "backgrounds": {"page": "parchment", "hero": {"layers": [{"gradient": {"stops": ["#e9cf98", "#f6ead0"]}}, {"pattern": "waves", "fade": "bottom"}]}}}
+```
 
 ### `assets` (v2)
 

@@ -2,6 +2,7 @@
 //! written back from the typed values, never copied from the file. A file of the old flat shape (v1) parses to the same stored row as before.
 
 use super::limits::*;
+use super::background::Backgrounds;
 use super::title::{Subtitle, Title};
 use serde_json::{json, Map, Value};
 use std::sync::OnceLock;
@@ -52,7 +53,7 @@ pub enum AssetSrc {
     /// Raster bytes from a file (decoded from base64), not yet checked or stored.
     InlineImage(Vec<u8>),
     /// A stored asset: `kind` `svg` or `image`, `url` under `/uploads/themes/<world>/`.
-    Stored { id: i64, kind: String, url: String },
+    Stored { id: i64, kind: String, url: String, ends: Option<super::assets::Ends> },
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -261,6 +262,7 @@ pub struct Theme {
     /// The cleaned flat (v1) keys, in the order the stored row has always had; `accent` is among them.
     pub flat: Map<String, Value>,
     pub hero: Hero,
+    pub backgrounds: Backgrounds,
     pub assets: Vec<(String, AssetSrc)>,
     /// A file said it is newer than this server knows.
     pub newer: bool,
@@ -269,7 +271,7 @@ pub struct Theme {
 impl Theme {
     /// Whether the file carried anything beyond the flat palette.
     pub fn has_v2(&self) -> bool {
-        self.hero.min_height.is_some() || self.hero.emblem.is_some() || self.hero.styled() || !self.assets.is_empty()
+        self.hero.min_height.is_some() || self.hero.emblem.is_some() || self.hero.styled() || !self.backgrounds.is_empty() || !self.assets.is_empty()
     }
 
     /// Whether applying this theme would set nothing: no key but `name`, no emblem, no asset, and no hero height of its own. `emblem_was_refused`: the file
@@ -279,6 +281,7 @@ impl Theme {
             && self.hero.emblem.is_none()
             && self.assets.is_empty()
             && !self.hero.styled()
+            && self.backgrounds.is_empty()
             && (self.hero.min_height.is_none() || emblem_was_refused)
     }
 
@@ -291,10 +294,18 @@ impl Theme {
             if let Some(h) = hero_value(&self.hero) {
                 out.insert("hero".into(), h);
             }
+            if let Some(b) = super::background::value(&self.backgrounds) {
+                out.insert("backgrounds".into(), b);
+            }
             let mut a = Map::new();
             for (name, src) in &self.assets {
-                if let AssetSrc::Stored { id, kind, url } = src {
-                    a.insert(name.clone(), json!({"id": id, "type": kind, "url": url}));
+                if let AssetSrc::Stored { id, kind, url, ends } = src {
+                    let mut entry = json!({"id": id, "type": kind, "url": url});
+                    // measured light and dark ends, only kept for what a background shows
+                    if let Some(e) = ends.filter(|_| self.backgrounds.asset_names().contains(&name.as_str())) {
+                        entry["lum"] = json!([r3(e.lo), r3(e.hi), u8::from(e.opaque)]);
+                    }
+                    a.insert(name.clone(), entry);
                 }
             }
             if !a.is_empty() {
@@ -324,6 +335,9 @@ impl Theme {
         }
         if let Some(h) = hero_value(&self.hero) {
             out.insert("hero".into(), h);
+        }
+        if let Some(b) = super::background::value(&self.backgrounds) {
+            out.insert("backgrounds".into(), b);
         }
         let mut assets = Map::new();
         for (name, src) in &self.assets {
@@ -363,6 +377,20 @@ impl Theme {
                 self.hero.divider = None;
             }
         }
+        let have: Vec<String> = self.assets.iter().map(|(n, _)| n.clone()).collect();
+        for (which, b) in [("hero", &mut self.backgrounds.hero), ("page", &mut self.backgrounds.page)] {
+            let Some(bg) = b else { continue };
+            bg.layers.retain(|l| match &l.kind {
+                super::background::BgKind::Asset(n) if !have.contains(n) => {
+                    notes.push(Note { path: format!("backgrounds.{which}.layers"), level: Level::Dropped, text: format!("a layer uses the asset \"{n}\", which is not in `assets` or could not be used; the layer was dropped") });
+                    false
+                }
+                _ => true,
+            });
+            if bg.layers.is_empty() && bg.overlay.is_none() {
+                *b = None;
+            }
+        }
         let used: Vec<String> = self.used_assets().iter().map(|s| s.to_string()).collect();
         let before = self.assets.len();
         self.assets.retain(|(n, _)| used.contains(n));
@@ -384,6 +412,7 @@ impl Theme {
         if let Some(LayerSrc::Asset(n)) = &self.hero.divider {
             v.push(n.as_str());
         }
+        v.extend(self.backgrounds.asset_names());
         v
     }
 }
@@ -641,7 +670,7 @@ pub fn fmt_num(n: f64) -> String {
 const V1_COLOURS: [&str; 11] = ["accent", "bg", "bg2", "bg3", "border", "neon2", "neon3", "yellow", "text", "text_dim", "hero_glow_color"];
 const V1_FONTS: [&str; 3] = ["font", "font_heading", "font_display"];
 /// Settings a later version of the plan adds; named so an early file says so instead of "not a setting".
-const LATER_KEYS: [&str; 5] = ["backgrounds", "areas", "modes", "surfaces", "extra"];
+const LATER_KEYS: [&str; 4] = ["areas", "modes", "surfaces", "extra"];
 
 /// Is a value "empty" the way the old importer read it (`str(v or "")`): absent, null, false, 0, "", [] or {}.
 fn falsy(v: Option<&Value>) -> bool {
@@ -657,7 +686,7 @@ pub fn parse(data: &Map<String, Value>, source: Source) -> (Theme, Vec<Note>) {
     let mut p = P { notes: vec![] };
     let mut t = Theme::default();
     let r = res();
-    let known: Vec<&str> = V1_COLOURS.iter().chain(V1_FONTS.iter()).copied().chain(["google_fonts_url", "hero_letter_spacing", "hero_graphic", "name", "v", "hero", "assets"]).collect();
+    let known: Vec<&str> = V1_COLOURS.iter().chain(V1_FONTS.iter()).copied().chain(["google_fonts_url", "hero_letter_spacing", "hero_graphic", "name", "v", "hero", "assets", "backgrounds"]).collect();
     let rewritten;
     let data = if source == Source::File {
         let mut own = data.clone();
@@ -763,6 +792,9 @@ pub fn parse(data: &Map<String, Value>, source: Source) -> (Theme, Vec<Note>) {
     if let Some(v) = data.get("hero").filter(|v| !falsy(Some(v))) {
         parse_hero(&mut p, &mut t, v);
     }
+    if let Some(v) = data.get("backgrounds").filter(|v| !falsy(Some(v))) {
+        t.backgrounds = super::background::parse(&mut p, v, &|a| res().asset_name.is_match(a));
+    }
     t.prune(&mut p.notes);
 
     for k in data.keys() {
@@ -825,7 +857,13 @@ fn parse_assets(p: &mut P, t: &mut Theme, v: &Value, source: Source) {
             (Source::Stored, "svg" | "image") => {
                 let (id, url) = (ao.get("id").and_then(|x| x.as_i64()), ao.get("url").and_then(|x| x.as_str()));
                 match (id, url) {
-                    (Some(id), Some(url)) if res().stored_url.is_match(url) => Some(AssetSrc::Stored { id, kind: ty.to_string(), url: url.to_string() }),
+                    (Some(id), Some(url)) if res().stored_url.is_match(url) => {
+                        let ends = ao.get("lum").and_then(Value::as_array).and_then(|a| {
+                            let n = |i: usize| a.get(i).and_then(Value::as_f64);
+                            Some(super::assets::Ends { lo: n(0)?.clamp(0.0, 1.0), hi: n(1)?.clamp(0.0, 1.0), opaque: n(2)? == 1.0 })
+                        });
+                        Some(AssetSrc::Stored { id, kind: ty.to_string(), url: url.to_string(), ends })
+                    }
                     _ => {
                         p.dropped(&path, format!("`{path}` is not a stored asset"));
                         None
@@ -1068,12 +1106,12 @@ mod tests {
 
     #[test]
     fn unknown_words_layers_and_keys_are_named() {
-        let (t, notes) = parse_str(json!({"hero": {"emblem": {"place": "sideways", "layers": [{"builtin": "nope"}, {"asset": "missing"}, {"builtin": "eye", "blend": "burn"}], "wobble": 1}}, "areas": {}, "zzz": 1, "backgrounds": {"a": 1}}));
+        let (t, notes) = parse_str(json!({"hero": {"emblem": {"place": "sideways", "layers": [{"builtin": "nope"}, {"asset": "missing"}, {"builtin": "eye", "blend": "burn"}], "wobble": 1}}, "areas": {}, "zzz": 1, "modes": {"a": 1}}));
         let e = t.hero.emblem.unwrap();
         assert_eq!(e.place, Place::Above);
         assert_eq!(e.layers.len(), 1);
         assert_eq!(e.layers[0].blend, "normal");
-        for p in ["hero.emblem.place", "hero.emblem.wobble", "zzz", "backgrounds", "hero.emblem.layers"] {
+        for p in ["hero.emblem.place", "hero.emblem.wobble", "zzz", "modes", "hero.emblem.layers"] {
             assert!(notes.iter().any(|n| n.path == p), "{p}: {notes:?}");
         }
     }
