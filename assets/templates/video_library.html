@@ -45,7 +45,7 @@
 
   {% if can_edit(request) and not album %}
   <div style="background:var(--bg2);border:1px solid var(--border);border-radius:6px;padding:1.1rem;margin-bottom:1.5rem">
-    <h2 style="color:var(--neon);font-size:.95rem;margin:0 0 .8rem">💾 Space-Saving Conversion</h2>
+    <h2 style="color:var(--neon-ink, var(--neon));font-size:.95rem;margin:0 0 .8rem">💾 Space-Saving Conversion</h2>
     <p style="color:var(--text-dim);font-size:.8rem;margin:0 0 .8rem">
       When on, every future upload is re-encoded to AV1 (a modern, much smaller video codec) before being stored — this only applies to new uploads, existing clips are untouched. Re-encoding is slow and needs ffmpeg built with AV1 support; if that's unavailable the upload just keeps the original file, nothing fails.
     </p>
@@ -75,7 +75,7 @@
 
   {% if can_edit(request) %}
   <div style="background:var(--bg2);border:1px solid var(--border);border-radius:6px;padding:1.1rem;margin-bottom:1.5rem">
-    <h2 style="color:var(--neon);font-size:.95rem;margin:0 0 .8rem">📁 {{ 'New Sub-album' if album else 'New Album' }}</h2>
+    <h2 style="color:var(--neon-ink, var(--neon));font-size:.95rem;margin:0 0 .8rem">📁 {{ 'New Sub-album' if album else 'New Album' }}</h2>
     <form method="post" action="{{ '/video/albums/new'|wq }}" style="display:flex;gap:.5rem;flex-wrap:wrap">
       {% if album %}<input type="hidden" name="parent_id" value="{{ album.id }}"/>{% endif %}
       <input type="text" name="name" placeholder="Album name" maxlength="120" required
@@ -85,7 +85,7 @@
   </div>
 
   <div style="background:var(--bg2);border:1px solid var(--border);border-radius:6px;padding:1.1rem;margin-bottom:1.5rem">
-    <h2 style="color:var(--neon);font-size:.95rem;margin:0 0 .8rem">⬆ Upload Clips</h2>
+    <h2 style="color:var(--neon-ink, var(--neon));font-size:.95rem;margin:0 0 .8rem">⬆ Upload Clips</h2>
     <form method="post" action="{{ '/video/upload'|wq }}" enctype="multipart/form-data" id="video-upload-form" style="display:flex;flex-direction:column;gap:.6rem">
       {% if album %}<input type="hidden" name="album_id" value="{{ album.id }}"/>{% endif %}
       <div class="form-dropzone" data-dropzone style="padding:.5rem .7rem">
@@ -110,7 +110,7 @@
   </div>
 
   <div style="background:var(--bg2);border:1px solid var(--border);border-radius:6px;padding:1.1rem;margin-bottom:1.5rem">
-    <h2 style="color:var(--neon);font-size:.95rem;margin:0 0 .8rem">✨ Generate Video with AI</h2>
+    <h2 style="color:var(--neon-ink, var(--neon));font-size:.95rem;margin:0 0 .8rem">✨ Generate Video with AI</h2>
     <p style="font-size:.75rem;color:var(--text-dim);margin:0 0 .7rem">
       Generates through Unsloth Studio (<code>/v1/videos</code>) as a background job — close the page and check
       the ⏳ Background Jobs page any time. The finished clip lands in this library, GM-only until you review it.
@@ -163,8 +163,8 @@
             const color = j.status === 'done' ? '#6ecf6e' : (j.status === 'error' ? '#e07070' : 'var(--text-dim)');
             let right = '';
             if (j.status === 'done' && j.clip_url) {
-              right = '<a href="' + esc(j.clip_url) + '" style="color:var(--neon);margin-left:.5rem">▶ clip</a> '
-                    + '<a href="/video" style="color:var(--neon);margin-left:.5rem">library</a>';
+              right = '<a href="' + esc(j.clip_url) + '" style="color:var(--neon-ink, var(--neon));margin-left:.5rem">▶ clip</a> '
+                    + '<a href="/video" style="color:var(--neon-ink, var(--neon));margin-left:.5rem">library</a>';
             } else if (['pending','generating','fetching'].includes(j.status)) {
               right = '<button class="btn-cancel" style="font-size:.7rem;padding:.15rem .5rem" onclick="aiVideoCancel(' + j.id + ')">Cancel</button>';
             } else {
@@ -223,7 +223,7 @@
 
   {% if albums %}
   <div style="background:var(--bg2);border:1px solid var(--border);border-radius:6px;padding:1.1rem;margin-bottom:1.5rem">
-    <h2 style="color:var(--neon);font-size:.95rem;margin:0 0 .8rem">📁 Albums</h2>
+    <h2 style="color:var(--neon-ink, var(--neon));font-size:.95rem;margin:0 0 .8rem">📁 Albums</h2>
     <div class="video-album-grid">
       {% for a in albums %}
       <a class="video-album-card" href="{{ ('/video/albums/' + a.id|string)|wq }}">
@@ -240,7 +240,7 @@
   {% endif %}
 
   <div style="background:var(--bg2);border:1px solid var(--border);border-radius:6px;padding:1.1rem">
-    <h2 style="color:var(--neon);font-size:.95rem;margin:0 0 .8rem">🗂 Clips ({{ clips|length }})</h2>
+    <h2 style="color:var(--neon-ink, var(--neon));font-size:.95rem;margin:0 0 .8rem">🗂 Clips ({{ clips|length }})</h2>
     {% if clips %}
     {{ view_bar("video", "video-clips", request) }}
     {% set media_kind = "video" %}{% include "_media_bulk.html" %}
@@ -329,7 +329,7 @@
 .media-bulk-check input { width:1rem; height:1rem; }
 .video-clip-info { flex:1; min-width:160px; }
 .video-clip-name { font-weight:600; font-size:.9rem; display:flex; align-items:center; gap:.5rem; flex-wrap:wrap; }
-.video-clip-hidden-tag { font-size:.65rem; color:var(--neon2); border:1px solid var(--neon2); border-radius:10px; padding:.05rem .4rem; font-weight:normal; text-transform:uppercase; letter-spacing:.03em; }
+.video-clip-hidden-tag { font-size:.65rem; color:var(--neon2-ink, var(--neon2)); border:1px solid var(--neon2); border-radius:10px; padding:.05rem .4rem; font-weight:normal; text-transform:uppercase; letter-spacing:.03em; }
 .video-clip-desc { font-size:.78rem; color:var(--text-dim); margin-top:.15rem; }
 .video-clip-actions { display:flex; gap:.4rem; flex-shrink:0; }
 .video-clip-edit-form { flex-basis:100%; margin-top:.5rem; padding-top:.6rem; border-top:1px solid var(--border); }

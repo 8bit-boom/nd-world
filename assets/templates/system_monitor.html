@@ -172,7 +172,7 @@
 .sm-status.off::before { content:"● "; color:#e04444; }
 .sm-every { font-size:.78rem; color:var(--text-dim); display:inline-flex; align-items:center; gap:.3rem; }
 .sm-every select { background:var(--bg3); border:1px solid var(--border); color:var(--text); padding:.2rem .35rem; font-size:.78rem; border-radius:3px; max-width:100%; }
-.sm-h { font-size:.95rem; letter-spacing:.08em; color:var(--neon); margin:0 0 .6rem; text-transform:uppercase; }
+.sm-h { font-size:.95rem; letter-spacing:.08em; color:var(--neon-ink, var(--neon)); margin:0 0 .6rem; text-transform:uppercase; }
 .sm-dim { color:var(--text-dim); font-size:.7rem; text-transform:none; letter-spacing:0; font-weight:normal; margin-left:.4rem; }
 .sm-grid { display:grid; grid-template-columns:repeat(auto-fit, minmax(min(100%, 320px), 1fr)); gap:1rem; margin-top:1rem; }
 .sm-card { background:var(--bg2); border:1px solid var(--border); border-radius:6px; padding:1rem; min-width:0; }
@@ -202,7 +202,7 @@
 .sm-limit input[type=range] { flex:1 1 160px; min-width:0; accent-color:var(--neon); }
 .sm-limit output { min-width:3.2rem; font-weight:bold; }
 .sm-limit button { background:var(--bg3); border:1px solid var(--border); color:var(--text); padding:.3rem .7rem; border-radius:3px; font-size:.78rem; cursor:pointer; }
-.sm-limit button:hover { border-color:var(--neon); color:var(--neon); }
+.sm-limit button:hover { border-color:var(--neon); color:var(--neon-ink, var(--neon)); }
 .sm-limit-msg { flex-basis:100%; font-size:.76rem; color:var(--text-dim); overflow-wrap:anywhere; }
 .sm-limit-msg.bad { color:#e07070; }
 .sm-procs { margin-top:.8rem; font-size:.78rem; color:var(--text-dim); }

@@ -41,7 +41,7 @@
 
   {% if can_edit(request) %}
   <div style="background:var(--bg2);border:1px solid var(--border);border-radius:6px;padding:1.1rem;margin-bottom:1.5rem">
-    <h2 style="color:var(--neon);font-size:.95rem;margin:0 0 .8rem">📁 {{ 'New Sub-album' if album else 'New Album' }}</h2>
+    <h2 style="color:var(--neon-ink, var(--neon));font-size:.95rem;margin:0 0 .8rem">📁 {{ 'New Sub-album' if album else 'New Album' }}</h2>
     <form method="post" action="{{ '/pages/albums/new'|wq }}" style="display:flex;gap:.5rem;flex-wrap:wrap">
       {% if album %}<input type="hidden" name="parent_id" value="{{ album.id }}"/>{% endif %}
       <input type="text" name="name" placeholder="Album name" maxlength="120" required
@@ -51,7 +51,7 @@
   </div>
 
   <div style="background:var(--bg2);border:1px solid var(--border);border-radius:6px;padding:1.1rem;margin-bottom:1.5rem">
-    <h2 style="color:var(--neon);font-size:.95rem;margin:0 0 .8rem">⬆ Upload Pages</h2>
+    <h2 style="color:var(--neon-ink, var(--neon));font-size:.95rem;margin:0 0 .8rem">⬆ Upload Pages</h2>
     <form method="post" action="{{ '/pages/upload'|wq }}" enctype="multipart/form-data" id="pages-upload-form" style="display:flex;flex-direction:column;gap:.6rem">
       {% if album %}<input type="hidden" name="album_id" value="{{ album.id }}"/>{% endif %}
       <div class="form-dropzone" data-dropzone style="padding:.5rem .7rem">
@@ -88,7 +88,7 @@
 
   {% if albums %}
   <div style="background:var(--bg2);border:1px solid var(--border);border-radius:6px;padding:1.1rem;margin-bottom:1.5rem">
-    <h2 style="color:var(--neon);font-size:.95rem;margin:0 0 .8rem">📁 Albums</h2>
+    <h2 style="color:var(--neon-ink, var(--neon));font-size:.95rem;margin:0 0 .8rem">📁 Albums</h2>
     <div class="pages-album-grid">
       {% for a in albums %}
       <a class="pages-album-card" href="{{ ('/pages/albums/' + a.id|string)|wq }}">
@@ -105,7 +105,7 @@
   {% endif %}
 
   <div style="background:var(--bg2);border:1px solid var(--border);border-radius:6px;padding:1.1rem">
-    <h2 style="color:var(--neon);font-size:.95rem;margin:0 0 .8rem">🗂 Pages ({{ docs|length }})</h2>
+    <h2 style="color:var(--neon-ink, var(--neon));font-size:.95rem;margin:0 0 .8rem">🗂 Pages ({{ docs|length }})</h2>
     {% if docs %}
     <div class="pages-doc-list">
       {% for d in docs %}
@@ -189,8 +189,8 @@
 .pages-doc-row { display:flex; flex-wrap:wrap; align-items:center; gap:.8rem; background:var(--bg3); border:1px solid var(--border); border-radius:5px; padding:.7rem .9rem; }
 .pages-doc-info { flex:1; min-width:160px; }
 .pages-doc-name { font-weight:600; font-size:.9rem; display:flex; align-items:center; gap:.5rem; flex-wrap:wrap; }
-.pages-doc-hidden-tag { font-size:.65rem; color:var(--neon2); border:1px solid var(--neon2); border-radius:10px; padding:.05rem .4rem; font-weight:normal; text-transform:uppercase; letter-spacing:.03em; }
-.pages-doc-sheet-tag { font-size:.65rem; color:var(--neon); border:1px solid var(--neon); border-radius:10px; padding:.05rem .4rem; font-weight:normal; text-transform:uppercase; letter-spacing:.03em; }
+.pages-doc-hidden-tag { font-size:.65rem; color:var(--neon2-ink, var(--neon2)); border:1px solid var(--neon2); border-radius:10px; padding:.05rem .4rem; font-weight:normal; text-transform:uppercase; letter-spacing:.03em; }
+.pages-doc-sheet-tag { font-size:.65rem; color:var(--neon-ink, var(--neon)); border:1px solid var(--neon); border-radius:10px; padding:.05rem .4rem; font-weight:normal; text-transform:uppercase; letter-spacing:.03em; }
 .pages-doc-desc { font-size:.78rem; color:var(--text-dim); margin-top:.15rem; }
 .pages-doc-actions { display:flex; gap:.4rem; flex-shrink:0; }
 .pages-doc-edit-form { flex-basis:100%; margin-top:.5rem; padding-top:.6rem; border-top:1px solid var(--border); }

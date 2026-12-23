@@ -12,7 +12,7 @@
     {% if owners %}
     {% for o in owners %}
     <div style="background:var(--bg2);border:1px solid var(--border);border-radius:6px;padding:1.1rem;margin-bottom:1.2rem">
-      <h2 style="color:var(--neon);font-size:.9rem;margin:0 0 .7rem">{{ (o.user.display_name or o.user.email) if o.user else 'Unknown player' }}</h2>
+      <h2 style="color:var(--neon-ink, var(--neon));font-size:.9rem;margin:0 0 .7rem">{{ (o.user.display_name or o.user.email) if o.user else 'Unknown player' }}</h2>
       <div class="pages-doc-list">
         {% for s in o.sheets %}
         <div class="pages-doc-row">

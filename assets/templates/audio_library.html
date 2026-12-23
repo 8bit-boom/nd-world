@@ -45,7 +45,7 @@
 
   {% if can_edit(request) %}
   <div style="background:var(--bg2);border:1px solid var(--border);border-radius:6px;padding:1.1rem;margin-bottom:1.5rem">
-    <h2 style="color:var(--neon);font-size:.95rem;margin:0 0 .8rem">📁 {{ 'New Sub-album' if album else 'New Album' }}</h2>
+    <h2 style="color:var(--neon-ink, var(--neon));font-size:.95rem;margin:0 0 .8rem">📁 {{ 'New Sub-album' if album else 'New Album' }}</h2>
     <form method="post" action="{{ '/audio/albums/new'|wq }}" style="display:flex;gap:.5rem;flex-wrap:wrap">
       {% if album %}<input type="hidden" name="parent_id" value="{{ album.id }}"/>{% endif %}
       <input type="text" name="name" placeholder="Album name" maxlength="120" required
@@ -56,7 +56,7 @@
 
   {% if request.state.user and request.state.user.is_gm %}
   <div style="background:var(--bg2);border:1px solid var(--border);border-radius:6px;padding:1.1rem;margin-bottom:1.5rem">
-    <h2 style="color:var(--neon);font-size:.95rem;margin:0 0 .8rem">🗣 Generate speech (Unsloth TTS)</h2>
+    <h2 style="color:var(--neon-ink, var(--neon));font-size:.95rem;margin:0 0 .8rem">🗣 Generate speech (Unsloth TTS)</h2>
     <p style="font-size:.75rem;color:var(--text-dim);margin:0 0 .6rem">
       Text-to-speech via the Studio server — instant NPC voice lines or read-aloud passages.
       The TTS model is set under <a href="/settings?tab=system#studio-server">Settings → System</a> (it must be downloaded in Studio); clips
@@ -83,7 +83,7 @@
 
   {% if request.state.user and request.state.user.is_gm %}
   <details id="sa-card" style="background:var(--bg2);border:1px solid var(--border);border-radius:6px;padding:1.1rem;margin-bottom:1.5rem">
-    <summary style="color:var(--neon);font-size:.95rem;cursor:pointer">🎼 Make audio with Studio from this world (music, voices, narration)</summary>
+    <summary style="color:var(--neon-ink, var(--neon));font-size:.95rem;cursor:pointer">🎼 Make audio with Studio from this world (music, voices, narration)</summary>
     <p style="font-size:.75rem;color:var(--text-dim);margin:.6rem 0">Pick a session, character, place or faction: its own text fills in the prompt, which you can edit. The result lands here as a GM-only clip. Which models exist comes from your Studio; “🧭 What can Studio do?” in <a href="/settings?tab=system#studio-caps-btn">Settings → System</a> shows it.</p>
     <div style="display:flex;gap:.5rem;flex-wrap:wrap;align-items:center">
       <input type="text" id="sa-q" placeholder="Find a session, NPC, place…" style="flex:1;min-width:200px;background:var(--bg3);border:1px solid var(--border);color:var(--text);padding:.4rem .6rem;border-radius:3px">
@@ -183,7 +183,7 @@
   {% endif %}
 
   <div style="background:var(--bg2);border:1px solid var(--border);border-radius:6px;padding:1.1rem;margin-bottom:1.5rem">
-    <h2 style="color:var(--neon);font-size:.95rem;margin:0 0 .8rem">⬆ Upload Clips</h2>
+    <h2 style="color:var(--neon-ink, var(--neon));font-size:.95rem;margin:0 0 .8rem">⬆ Upload Clips</h2>
     <form method="post" action="{{ '/audio/upload'|wq }}" enctype="multipart/form-data" id="audio-upload-form" style="display:flex;flex-direction:column;gap:.6rem">
       {% if album %}<input type="hidden" name="album_id" value="{{ album.id }}"/>{% endif %}
       <div class="form-dropzone" data-dropzone style="padding:.5rem .7rem">
@@ -210,7 +210,7 @@
 
   {% if albums %}
   <div style="background:var(--bg2);border:1px solid var(--border);border-radius:6px;padding:1.1rem;margin-bottom:1.5rem">
-    <h2 style="color:var(--neon);font-size:.95rem;margin:0 0 .8rem">📁 Albums</h2>
+    <h2 style="color:var(--neon-ink, var(--neon));font-size:.95rem;margin:0 0 .8rem">📁 Albums</h2>
     <div class="audio-album-grid">
       {% for a in albums %}
       <a class="audio-album-card" href="{{ ('/audio/albums/' + a.id|string)|wq }}">
@@ -227,7 +227,7 @@
   {% endif %}
 
   <div style="background:var(--bg2);border:1px solid var(--border);border-radius:6px;padding:1.1rem">
-    <h2 style="color:var(--neon);font-size:.95rem;margin:0 0 .8rem">🗂 Clips ({{ clips|length }})</h2>
+    <h2 style="color:var(--neon-ink, var(--neon));font-size:.95rem;margin:0 0 .8rem">🗂 Clips ({{ clips|length }})</h2>
     {% if clips %}
     {{ view_bar("audio", "audio-clips", request) }}
     {% set media_kind = "audio" %}{% include "_media_bulk.html" %}
@@ -338,13 +338,13 @@
 .media-bulk-check input { width:1rem; height:1rem; }
 .audio-clip-info { flex:1; min-width:160px; }
 .audio-clip-name { font-weight:600; font-size:.9rem; display:flex; align-items:center; gap:.5rem; flex-wrap:wrap; }
-.audio-clip-hidden-tag { font-size:.65rem; color:var(--neon2); border:1px solid var(--neon2); border-radius:10px; padding:.05rem .4rem; font-weight:normal; text-transform:uppercase; letter-spacing:.03em; }
+.audio-clip-hidden-tag { font-size:.65rem; color:var(--neon2-ink, var(--neon2)); border:1px solid var(--neon2); border-radius:10px; padding:.05rem .4rem; font-weight:normal; text-transform:uppercase; letter-spacing:.03em; }
 .audio-clip-desc { font-size:.78rem; color:var(--text-dim); margin-top:.15rem; }
 .audio-clip-actions { display:flex; gap:.4rem; flex-shrink:0; }
 .audio-clip-edit-form { flex-basis:100%; margin-top:.5rem; padding-top:.6rem; border-top:1px solid var(--border); }
-.audio-loop-btn-active { border-color:var(--neon) !important; color:var(--neon) !important; }
+.audio-loop-btn-active { border-color:var(--neon) !important; color:var(--neon-ink, var(--neon)) !important; }
 .audio-clip-transcript { white-space:pre-wrap; word-break:break-word; font-family:inherit; font-size:.8rem; color:var(--text-dim); background:var(--bg2); border:1px solid var(--border); border-radius:4px; padding:.5rem .6rem; margin:.3rem 0 0; max-height:240px; overflow:auto; }
-.audio-clip-caption { font-size:.78rem; color:var(--neon); font-style:italic; min-height:1.1em; flex-basis:100%; }
+.audio-clip-caption { font-size:.78rem; color:var(--neon-ink, var(--neon)); font-style:italic; min-height:1.1em; flex-basis:100%; }
 
 #audio-mini-player {
   position:fixed; bottom:1rem; right:1rem; z-index:500;
@@ -352,7 +352,7 @@
   padding:.6rem .8rem; box-shadow:0 4px 16px rgba(0,0,0,.4);
   display:flex; align-items:center; gap:.6rem; flex-wrap:wrap; max-width:420px;
 }
-#audio-mini-player-name { font-size:.82rem; font-weight:600; color:var(--neon); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; max-width:160px; }
+#audio-mini-player-name { font-size:.82rem; font-weight:600; color:var(--neon-ink, var(--neon)); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; max-width:160px; }
 #audio-mini-player-slot audio { max-width:220px; }
 </style>
 <script src="/static/js/nd-views.js?v={{ asset_v('js/nd-views.js') }}"></script>

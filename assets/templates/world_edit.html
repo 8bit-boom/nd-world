@@ -224,7 +224,7 @@
       {% if edit_theme %}
       <span style="flex:1"></span>
       <a href="#" onclick="document.getElementById('theme-clear-form').submit();return false;"
-         style="color:var(--neon2);font-size:.82rem">Clear theme</a>
+         style="color:var(--neon2-ink, var(--neon2));font-size:.82rem">Clear theme</a>
       {% endif %}
     </form>
     <form id="theme-clear-form" method="post" action="/worlds/{{ edit_world.id }}/theme/clear" style="display:none"></form>
@@ -248,6 +248,12 @@
     <div id="theme-report" role="status" style="margin-top:.75rem;padding:.6rem .9rem;border:1px solid var(--border);border-left:3px solid {{ 'var(--neon)' if theme_report.applied else 'var(--neon2)' }};border-radius:6px;background:var(--bg3);font-size:.82rem">
       <strong>Last import:</strong> {{ theme_report.summary }}
       {% if theme_report.notes %}<ul style="margin:.4rem 0 0 1.1rem;padding:0;color:var(--text-dim)">{% for n in theme_report.notes %}<li>{{ n.text }}</li>{% endfor %}</ul>{% endif %}
+    </div>
+    {% endif %}
+    {% if theme_contrast %}
+    <div id="theme-contrast" role="status" style="margin-top:.75rem;padding:.6rem .9rem;border:1px solid var(--border);border-left:3px solid var(--yellow);border-radius:6px;background:var(--bg3);font-size:.82rem">
+      <strong>Readability:</strong> some colours of this theme are hard to read. The file is unchanged; pages show corrected text colours.
+      <ul style="margin:.4rem 0 0 1.1rem;padding:0;color:var(--text-dim)">{% for n in theme_contrast %}<li>{{ n }}</li>{% endfor %}</ul>
     </div>
     {% endif %}
   </div>
@@ -316,7 +322,7 @@
 
   <h2 style="margin-top:2rem">👥 Players</h2>
   <div class="cf-section" style="background:var(--bg2);border:1px solid var(--border);border-radius:8px;padding:1rem;margin-bottom:1rem">
-    <div class="cf-section-title" style="font-size:.75rem;text-transform:uppercase;letter-spacing:.08em;color:var(--neon);margin-bottom:.75rem">Members</div>
+    <div class="cf-section-title" style="font-size:.75rem;text-transform:uppercase;letter-spacing:.08em;color:var(--neon-ink, var(--neon));margin-bottom:.75rem">Members</div>
     {% if reset_password_value %}
     <div style="background:#1a3a1a;border:1px solid #4f4;border-radius:4px;padding:.7rem 1rem;margin-bottom:1rem">
       <p style="font-size:.82rem;margin:0 0 .4rem;color:#4f4">
@@ -328,7 +334,7 @@
     </div>
     {% endif %}
     {% if members and viewer_is_gm %}
-    <p style="font-size:.8rem;margin:.2rem 0 .6rem"><a href="/groups" style="color:var(--neon)">👥 Player groups</a> — several tables in one world: put players in groups and limit entities to a group.</p>
+    <p style="font-size:.8rem;margin:.2rem 0 .6rem"><a href="/groups" style="color:var(--neon-ink, var(--neon))">👥 Player groups</a> — several tables in one world: put players in groups and limit entities to a group.</p>
     {% endif %}
     {% if members %}
     <table class="cf-dynamic-table" style="width:100%;border-collapse:collapse">
@@ -385,7 +391,7 @@
             {% endif %}
             <form method="post" action="/worlds/{{ edit_world.id }}/members/{{ u.id }}/remove"
                   onsubmit="return confirm('Remove {{ u.display_name }} from this world?');" style="display:inline">
-              <button type="submit" style="background:transparent;border:1px solid var(--neon2);color:var(--neon2);padding:.2rem .6rem;border-radius:4px;cursor:pointer;font-family:var(--font);font-size:.78rem">Remove</button>
+              <button type="submit" style="background:transparent;border:1px solid var(--neon2);color:var(--neon2-ink, var(--neon2));padding:.2rem .6rem;border-radius:4px;cursor:pointer;font-family:var(--font);font-size:.78rem">Remove</button>
             </form>
           </td>
         </tr>
@@ -424,15 +430,15 @@
         {% for inv in invites %}
         <tr style="border-top:1px solid var(--border)">
           <td style="padding:.4rem .3rem">
-            <code class="invite-link" style="color:var(--neon);font-size:.8rem;cursor:pointer" data-link="/join/{{ inv.code }}"
+            <code class="invite-link" style="color:var(--neon-ink, var(--neon));font-size:.8rem;cursor:pointer" data-link="/join/{{ inv.code }}"
                   onclick="copyInviteLink(this)" title="Click to copy">/join/{{ inv.code }}</code>
           </td>
           <td style="padding:.4rem .3rem;color:var(--text-dim)">{{ inv.uses_count }}{% if inv.max_uses %} / {{ inv.max_uses }}{% endif %}</td>
           <td style="padding:.4rem .3rem;color:var(--text-dim)">{{ inv.expires_at.strftime('%Y-%m-%d') if inv.expires_at else 'never' }}</td>
           <td style="padding:.4rem .3rem">
-            {% if inv.revoked %}<span style="color:var(--neon2)">Revoked</span>
+            {% if inv.revoked %}<span style="color:var(--neon2-ink, var(--neon2))">Revoked</span>
             {% elif inv.max_uses and inv.uses_count >= inv.max_uses %}<span style="color:var(--text-dim)">Used up</span>
-            {% else %}<span style="color:var(--neon3)">Active</span>{% endif %}
+            {% else %}<span style="color:var(--neon3-ink, var(--neon3))">Active</span>{% endif %}
           </td>
           <td style="padding:.4rem .3rem">
             {% if not inv.revoked %}

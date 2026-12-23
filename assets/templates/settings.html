@@ -208,7 +208,7 @@
         (shown as the placeholder).
       </p>
       {% if system_error %}
-      <p style="color:var(--neon2);font-size:.82rem">{{ system_error }}</p>
+      <p style="color:var(--neon2-ink, var(--neon2));font-size:.82rem">{{ system_error }}</p>
       {% endif %}
       <div class="form-group">
         <label for="llm-api-key">Unsloth Studio API key (AI backend — blank = legacy Ollama/SwarmUI)</label>
@@ -307,7 +307,7 @@
       <div class="form-group">
         <label>Map Maker (nd-cartographer)</label>
         <div style="font-size:.82rem;color:var(--text-dim);margin-bottom:.5rem">Paint battle maps and whole worlds, publish them here, and press ▶ Play on a map to run it with your party, the rooms' NPCs and their treasure. The studio is built into nd-world — no separate install.</div>
-        <a href="{{ '/cartographer'|wq }}" style="display:inline-block;padding:.4rem .9rem;border:1px solid var(--neon,#5fd3ff);color:var(--neon,#5fd3ff);border-radius:3px;font-size:.82rem;text-decoration:none">🗺 Open Map Maker</a>
+        <a href="{{ '/cartographer'|wq }}" style="display:inline-block;padding:.4rem .9rem;border:1px solid var(--neon,#5fd3ff);color:var(--neon-ink, var(--neon, #5fd3ff));border-radius:3px;font-size:.82rem;text-decoration:none">🗺 Open Map Maker</a>
       </div>
       <h2 id="mic-settings" style="font-size:.9rem;color:var(--text-dim);margin:1.5rem 0 .5rem">🎙 Microphone</h2>
       <div class="form-group">
@@ -322,7 +322,7 @@
       <h2 id="studio-server" style="font-size:.9rem;color:var(--text-dim);margin:1.5rem 0 .5rem">Unsloth Studio server</h2>
       <div id="studio-setup" class="studio-setup" role="status" hidden></div>
       <div id="studio-auth-banner" style="display:none;border:1px solid #a33;background:rgba(170,51,51,.12);border-radius:6px;padding:.7rem .9rem;margin-bottom:1rem;font-size:.85rem">
-        <strong style="color:#e07070">🔑 Studio rejected the API key.</strong>
+        <strong style="color:var(--danger, #e07070)">🔑 Studio rejected the API key.</strong>
         <span id="studio-auth-banner-text" style="color:var(--text-dim)"></span>
       </div>
       <p style="font-size:.82rem;color:var(--text-dim);margin-bottom:1rem">
@@ -857,7 +857,7 @@ sudo docker compose -f /mnt/.ix-apps/app_configs/nd-world/versions/1.0.0/templat
       Group any top-nav tab below into dropdown menus, or leave an item on
       "— Flat tab —" to show it directly in the nav bar instead. Up to
       {{ nav_max_menus }} menus, each item in at most one menu at a time. Items
-      marked <span style="color:var(--neon)">👁 players see this</span> are visible
+      marked <span style="color:var(--neon-ink, var(--neon))">👁 players see this</span> are visible
       to players too — moving one into a menu changes what players see, not just GMs.
     </p>
     <p style="font-size:.82rem;color:var(--text-dim);margin:0 0 1.25rem">
@@ -965,16 +965,16 @@ sudo docker compose -f /mnt/.ix-apps/app_configs/nd-world/versions/1.0.0/templat
   padding:.35rem .9rem; border-radius:4px 4px 0 0; cursor:pointer;
   font-family:var(--font); font-size:.85rem; white-space:nowrap; flex-shrink:0;
 }
-.settings-tab.active { border-color:var(--neon); color:var(--neon); }
+.settings-tab.active { border-color:var(--neon); color:var(--neon-ink, var(--neon)); }
 .nav-menu-row { display:grid; grid-template-columns:1fr 70px auto auto auto; gap:.5rem; align-items:center; background:var(--bg2); border:1px solid var(--border); border-radius:4px; padding:.5rem .6rem; margin-bottom:.4rem; }
 .nav-menu-row input { background:var(--bg3); border:1px solid var(--border); color:var(--text); padding:.35rem .55rem; font-family:var(--font); font-size:.8rem; border-radius:3px; width:100%; box-sizing:border-box; }
 .nav-icon-btn { background:none; border:1px solid var(--border); color:var(--text-dim); font-size:.85rem; cursor:pointer; padding:.25rem .5rem; border-radius:3px; line-height:1; }
-.nav-icon-btn:hover { border-color:var(--neon); color:var(--neon); }
-.nav-icon-btn.danger:hover { border-color:#c44; color:#c44; }
-.nav-btn-add { background:var(--bg3); border:1px solid var(--neon); color:var(--neon); padding:.3rem .75rem; font-size:.78rem; border-radius:3px; cursor:pointer; }
+.nav-icon-btn:hover { border-color:var(--neon); color:var(--neon-ink, var(--neon)); }
+.nav-icon-btn.danger:hover { border-color:#c44; color:var(--danger, #c44); }
+.nav-btn-add { background:var(--bg3); border:1px solid var(--neon); color:var(--neon-ink, var(--neon)); padding:.3rem .75rem; font-size:.78rem; border-radius:3px; cursor:pointer; }
 .nav-item-row { display:flex; align-items:center; justify-content:space-between; gap:.6rem; background:var(--bg2); border:1px solid var(--border); border-radius:4px; padding:.45rem .7rem; margin-bottom:.3rem; flex-wrap:wrap; }
 .nav-item-label { font-size:.83rem; }
-.nav-item-player-visible { color:var(--neon); font-size:.78rem; }
+.nav-item-player-visible { color:var(--neon-ink, var(--neon)); font-size:.78rem; }
 .nav-item-row select { background:var(--bg3); border:1px solid var(--border); color:var(--text); padding:.3rem .5rem; font-family:var(--font); font-size:.8rem; border-radius:3px; min-width:180px; }
 .nav-item-section-access { display:flex; align-items:center; gap:.4rem; margin-left:auto; }
 .nav-item-section-role-label { font-size:.72rem; color:var(--text-dim); }

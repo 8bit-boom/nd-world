@@ -40,7 +40,7 @@
 
   <div style="background:var(--bg2);border:1px solid var(--border);border-radius:6px;padding:1.1rem;margin-bottom:1.2rem">
     <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:.6rem;margin-bottom:.8rem">
-      <h2 style="color:var(--neon);font-size:.9rem;margin:0">📁 Sub-Albums{% if child_albums %} ({{ child_albums|length }}){% endif %}</h2>
+      <h2 style="color:var(--neon-ink, var(--neon));font-size:.9rem;margin:0">📁 Sub-Albums{% if child_albums %} ({{ child_albums|length }}){% endif %}</h2>
     </div>
     <form method="post" action="/images/albums/new" style="display:flex;gap:.5rem;margin-bottom:1rem;flex-wrap:wrap">
       <input type="hidden" name="parent_id" value="{{ album.id }}"/>
@@ -69,7 +69,7 @@
   </div>
 
   <div id="album-dropzone" class="gallery-dropzone">
-    <h2 style="color:var(--neon);font-size:.9rem;margin:0 0 .5rem">Upload new images into this album</h2>
+    <h2 style="color:var(--neon-ink, var(--neon));font-size:.9rem;margin:0 0 .5rem">Upload new images into this album</h2>
     <p style="color:var(--text-dim);font-size:.78rem;margin:0 0 .7rem">Drag and drop image files here, paste them (Ctrl+V), or choose files below. Several at once is fine.</p>
     <div style="display:flex;gap:.5rem;flex-wrap:wrap;align-items:center">
       <input type="file" id="album-file-input" accept="image/*" multiple/>
@@ -103,14 +103,14 @@
     {% endfor %}
   </div>
   {% else %}
-  <p style="color:var(--text-dim);font-size:.82rem">No images in this album yet — upload one above, or add existing images from the <a href="/images" style="color:var(--neon)">All Images</a> page.</p>
+  <p style="color:var(--text-dim);font-size:.82rem">No images in this album yet — upload one above, or add existing images from the <a href="/images" style="color:var(--neon-ink, var(--neon))">All Images</a> page.</p>
   {% endif %}
 </div>
 
 <style>
 .gallery-breadcrumb { margin:0 0 .6rem; font-size:.82rem; color:var(--text-dim); }
 .gallery-breadcrumb a { color:var(--text-dim); }
-.gallery-breadcrumb a:hover { color:var(--neon); }
+.gallery-breadcrumb a:hover { color:var(--neon-ink, var(--neon)); }
 #rename-form.open, #move-form.open { display:flex !important; }
 .gallery-album-grid { display:grid; grid-template-columns:repeat(auto-fill,minmax(140px,1fr)); gap:.7rem; }
 .gallery-album-card { display:block; background:var(--bg3); border:1px solid var(--border); border-radius:5px; overflow:hidden; text-decoration:none; color:var(--text); }

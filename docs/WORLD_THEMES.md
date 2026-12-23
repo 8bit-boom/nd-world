@@ -8,7 +8,7 @@ A world's theme is **one JSON file**. You can write it by hand, ask a chat AI to
   The settings page offers it and a flat one for download (`/static/theme/samples/worm.json`, `gothic-moonlight.json`).
 - Plan and what is still to come: [`docs/WORLD_THEMES_PLAN.md`](WORLD_THEMES_PLAN.md).
 
-Status: **pass 1** of the plan is built (TH-01 .. TH-05). Backgrounds, area tokens, local fonts, bundles, per-page looks, the contrast checker, the editor and the
+Status: **pass 1** of the plan is built (TH-01 .. TH-05). Backgrounds, area tokens, local fonts, bundles, per-page looks, the editor and the
 AI helper are later passes; a file that uses their keys imports with a note saying they were ignored.
 
 ## The two shapes
@@ -21,14 +21,23 @@ A file is a JSON object. The old flat shape (v1) works unchanged. Adding `"v": 2
 |---|---|---|
 | `name` | text, up to 120 characters (control characters and `< > { } \` are removed) | shown on the settings page |
 | `accent` | `#rgb` or `#rrggbb` | the world's accent (stored in the world, not in the theme) |
-| `bg` `bg2` `bg3` `border` `neon2` `neon3` `yellow` `text` `text_dim` | `#rgb` / `#rrggbb` | the matching colour variable. If a theme sets **any** of `bg bg2 bg3 border text text_dim`, the missing ones are filled from the Dark palette, so text stays readable. |
+| `bg` `bg2` `bg3` `border` `neon2` `neon3` `yellow` `text` `text_dim` | `#rgb` / `#rrggbb` | the matching colour variable. If a theme sets **any** of `bg bg2 bg3 border text text_dim`, the missing ones are worked out, see *Readable in every theme*. |
 | `font` `font_heading` `font_display` | up to 120 of letters, digits, space, `,` `'` `-` | body font, all headings, the hero title only |
 | `google_fonts_url` | `https://fonts.googleapis.com/css2?...` | a font link (an outside call; later passes ship fonts with the app) |
 | `hero_glow_color` | colour | the hero title's glow |
 | `hero_letter_spacing` | a number with `em`, `rem` or `px`, or `normal` | custom hero title only; limited to -0.2 .. 1 em (-3.2 .. 16 px) |
 | `hero_graphic` | `moon`, `circle`, `none` | the old 92 px ball above the title; replaced by `hero.emblem` when there is one |
 
-A weak accent (a link colour under 4.5:1 on the theme's backgrounds) is not changed; links get a readable shade (`--neon-text`) instead.
+### Readable in every theme
+
+The file's colours are not changed; the **page** shows corrected *text* colours wherever one would be under 4.5:1 on `bg`, `bg2` or `bg3`, separately for a
+person's Dark, Dim and Light looks: links, headings and chips drawn in `accent` / `neon2` / `neon3` / `yellow`, body and dim text, black or white writing on accent
+buttons, and the app's own fixed colours (errors, the eight entity-kind colours; on a light theme also its greys and dark panels). The settings page lists what was
+corrected ("Links (the accent) on the background: 2.1:1, needs 4.5:1. The page shows them in `#8e6cac`."). It warns and corrects, it never blocks. A world without a
+theme keeps the app's colours (only a weak accent gets a readable link colour in Dark and Dim). High contrast is never touched.
+
+A theme may give only some of `bg bg2 bg3 border text text_dim`. A `bg` lighter than 0.4 luminance makes it a light theme: missing `text` / `text_dim` come from the
+app's Light palette, otherwise from Dark; missing `bg2`, `bg3` and `border` are mixed from the theme's own `bg` and `text`.
 
 ### `hero` (v2)
 

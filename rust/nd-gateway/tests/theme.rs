@@ -88,9 +88,13 @@ async fn the_inline_theme_never_beats_high_contrast_and_a_partial_palette_is_com
     assert!(body.contains(":root:not([data-theme=\"contrast\"])"), "the theme's variables skip High contrast");
     assert!(!body.contains("<style>:root {\n    --neon"), "no unguarded block");
     assert!(body.contains("--bg: #102030 !important"));
-    for dark in ["--text: #c8d0e0 !important", "--text-dim: #7c849d !important", "--bg2: #0f0f1a !important", "--border: #1e1e3a !important"] {
-        assert!(body.contains(dark), "a one-key theme is completed from Dark: {dark}");
+    for dark in ["--text: #c8d0e0 !important", "--text-dim: #7c849d !important", "--bg2: #", "--border: #"] {
+        assert!(body.contains(dark), "a one-key dark theme is completed: {dark}");
     }
+    // a light one-key theme gets Light's letters, not Dark's (B4)
+    set_theme(&t, json!({"bg": "#f4e9d0"}), "#00f0ff");
+    let (_, _, light) = common::send(&t.app, "GET", "/", &t.gm, None, &[]).await;
+    assert!(light.contains("--text: #1c1e29 !important") && light.contains("--text-dim: #5a5f72 !important"), "completed from Light");
     // an accent-only theme sets no palette
     set_theme(&t, json!({"name": "A"}), "#00f0ff");
     let (_, _, body) = common::send(&t.app, "GET", "/", &t.gm, None, &[]).await;
@@ -102,10 +106,22 @@ async fn a_weak_accent_gets_a_readable_link_colour() {
     let t = common::start("th_links.db").await;
     set_theme(&t, json!({"name": "Dim"}), "#3a1a50");
     let (_, _, body) = common::send(&t.app, "GET", "/", &t.gm, None, &[]).await;
-    assert!(body.contains("--neon-text: #"), "a weak accent gets --neon-text");
+    let dark = body.lines().find(|l| l.contains(":not([data-theme=\"dim\"]){")).expect("the Dark block");
+    assert!(dark.contains("--neon-ink:#") && !dark.contains("--neon-ink:#3a1a50"), "a weak accent gets a readable link colour: {dark}");
     set_theme(&t, json!({"name": "Bright"}), "#00f0ff");
     let (_, _, body) = common::send(&t.app, "GET", "/", &t.gm, None, &[]).await;
-    assert!(!body.contains("--neon-text: #"), "a strong accent is left alone");
+    assert!(body.contains("--neon-ink:#00f0ff"), "a strong accent is left alone on a dark page");
+    // the settings page says what does not read, after an import and after a preset
+    set_theme(&t, json!({"name": "Weak", "bg": "#0a0a0f"}), "#3a1a50");
+    let (_, _, edit) = common::send(&t.app, "GET", "/worlds/1/edit", &t.gm, None, &[]).await;
+    assert!(edit.contains("id=\"theme-contrast\"") && edit.contains("needs 4.5:1. The page shows them in `#"), "the report is shown");
+    common::send_form(&t.app, "/worlds/1/theme/preset", &t.gm, "preset=gothic").await;
+    let (_, _, edit) = common::send(&t.app, "GET", "/worlds/1/edit", &t.gm, None, &[]).await;
+    assert!(edit.contains("id=\"theme-contrast\""), "gothic's accent is weak on its background");
+    // a world without a theme is not touched
+    db(&t).execute("UPDATE worlds SET theme_json=NULL, accent='#00f0ff' WHERE id=1", []).unwrap();
+    let (_, _, body) = common::send(&t.app, "GET", "/", &t.gm, None, &[]).await;
+    assert!(!body.contains("--neon-ink:") && !body.contains("--on-neon:"), "no overrides without a theme");
 }
 
 #[tokio::test]

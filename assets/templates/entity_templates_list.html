@@ -5,7 +5,7 @@
 <div style="max-width:860px;margin:0 auto;padding:1.5rem 1rem">
   <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:1.5rem;flex-wrap:wrap;gap:.75rem">
     <div>
-      <h1 style="color:var(--neon);font-size:1.4rem;margin:0">🗒 Entity Field Templates</h1>
+      <h1 style="color:var(--neon-ink, var(--neon));font-size:1.4rem;margin:0">🗒 Entity Field Templates</h1>
       <p style="color:var(--text-dim);font-size:.82rem;margin:.25rem 0 0">
         Add structured fields (age, title, status, stat blocks…) to any entity — Characters,
         Creatures, Locations, and so on — instead of only free-text body. Pick a template on the
@@ -24,11 +24,11 @@
     <div style="background:var(--bg2);border:1px solid var(--border);border-radius:6px;padding:1rem 1.25rem;display:flex;align-items:flex-start;justify-content:space-between;gap:1rem;flex-wrap:wrap">
       <div style="flex:1;min-width:0">
         <div style="display:flex;align-items:center;gap:.5rem;flex-wrap:wrap">
-          <span style="color:var(--neon);font-weight:bold;font-size:1rem">{{ tpl.name }}</span>
+          <span style="color:var(--neon-ink, var(--neon));font-weight:bold;font-size:1rem">{{ tpl.name }}</span>
           {% if tpl.is_builtin %}
-          <span style="background:var(--bg3);border:1px solid var(--neon);color:var(--neon);font-size:.68rem;padding:.1rem .4rem;border-radius:3px">BUILT-IN</span>
+          <span style="background:var(--bg3);border:1px solid var(--neon);color:var(--neon-ink, var(--neon));font-size:.68rem;padding:.1rem .4rem;border-radius:3px">BUILT-IN</span>
           {% endif %}
-          <span style="background:var(--bg3);border:1px solid var(--neon3,#a855f7);color:var(--neon3,#a855f7);font-size:.68rem;padding:.1rem .4rem;border-radius:3px">
+          <span style="background:var(--bg3);border:1px solid var(--neon3,#a855f7);color:var(--neon3-ink, var(--neon3, #a855f7));font-size:.68rem;padding:.1rem .4rem;border-radius:3px">
             {{ (kind_icons[tpl.kind] ~ ' ' ~ tpl.kind|capitalize) if tpl.kind else 'ANY KIND' }}
           </span>
         </div>
@@ -40,7 +40,7 @@
         <div style="margin-top:.5rem;display:flex;flex-wrap:wrap;gap:.3rem">
           {% for f in fields %}
           <span style="background:var(--bg3);border:1px solid var(--border);color:var(--text-dim);font-size:.72rem;padding:.15rem .45rem;border-radius:3px">
-            {{ f.label }} <span style="color:var(--neon3,#a855f7);font-size:.65rem">({{ f.type }})</span>
+            {{ f.label }} <span style="color:var(--neon3-ink, var(--neon3, #a855f7));font-size:.65rem">({{ f.type }})</span>
           </span>
           {% endfor %}
         </div>
@@ -49,8 +49,8 @@
         {% endif %}
       </div>
       <div style="display:flex;gap:.5rem;flex-shrink:0">
-        <a href="{{ ('/new?kind=' + (tpl.kind or 'character'))|wq }}" style="background:var(--bg3);border:1px solid var(--neon);color:var(--neon);padding:.3rem .7rem;font-size:.78rem;border-radius:3px;text-decoration:none">+ New Entity</a>
-        <a href="{{ ('/entity-templates/' + tpl.id|string + '/edit')|wq }}" style="background:var(--bg3);border:1px solid var(--border);color:var(--neon);padding:.3rem .7rem;font-size:.78rem;border-radius:3px;text-decoration:none">Edit</a>
+        <a href="{{ ('/new?kind=' + (tpl.kind or 'character'))|wq }}" style="background:var(--bg3);border:1px solid var(--neon);color:var(--neon-ink, var(--neon));padding:.3rem .7rem;font-size:.78rem;border-radius:3px;text-decoration:none">+ New Entity</a>
+        <a href="{{ ('/entity-templates/' + tpl.id|string + '/edit')|wq }}" style="background:var(--bg3);border:1px solid var(--border);color:var(--neon-ink, var(--neon));padding:.3rem .7rem;font-size:.78rem;border-radius:3px;text-decoration:none">Edit</a>
         {% if not tpl.is_builtin %}
         <form method="post" action="/entity-templates/{{ tpl.id }}/delete" onsubmit="return confirm('Delete template \'{{ tpl.name }}\'? Entities using it keep their field values but lose the template link.')">
           <button type="submit" style="background:var(--bg3);border:1px solid #c44;color:#c44;padding:.3rem .7rem;font-size:.78rem;border-radius:3px;cursor:pointer">Delete</button>

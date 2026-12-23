@@ -129,7 +129,7 @@
     <div class="form-group">
       <label>Notes <small>(Markdown supported — select text and use the toolbar for color/highlight/underline)</small></label>
       <div style="display:flex;align-items:center;gap:.6rem;margin-bottom:.4rem">
-        <button type="button" id="ai-gen-btn" onclick="aiGenerate()" style="background:#1a1a2e;border:1px solid var(--neon);color:var(--neon);border-radius:4px;padding:.3rem .7rem;cursor:pointer;font-size:.82rem">✨ Generate with AI</button>
+        <button type="button" id="ai-gen-btn" onclick="aiGenerate()" style="background:#1a1a2e;border:1px solid var(--neon);color:var(--neon-ink, var(--neon));border-radius:4px;padding:.3rem .7rem;cursor:pointer;font-size:.82rem">✨ Generate with AI</button>
         <span id="ai-gen-status" style="font-size:.8rem;color:#888"></span>
       </div>
       {{ _aa.ai_assist_panel('ent') }}
@@ -237,7 +237,7 @@
 
 <style>
 .cf-section { background:var(--bg2);border:1px solid var(--border);border-radius:6px;padding:.85rem 1rem;margin:.6rem 0 1rem; }
-.cf-section-title { font-size:.72rem;text-transform:uppercase;letter-spacing:.08em;color:var(--neon);margin-bottom:.6rem;border-bottom:1px solid var(--border);padding-bottom:.35rem; }
+.cf-section-title { font-size:.72rem;text-transform:uppercase;letter-spacing:.08em;color:var(--neon-ink, var(--neon));margin-bottom:.6rem;border-bottom:1px solid var(--border);padding-bottom:.35rem; }
 .cf-field { margin-bottom:.65rem; }
 .cf-field label { display:block;font-size:.75rem;color:var(--text-dim);margin-bottom:.25rem; }
 .cf-field input, .cf-field textarea, .cf-field select {
@@ -247,8 +247,8 @@
 .cf-field textarea { resize:vertical;min-height:60px; }
 .cf-list { display:flex;flex-direction:column;gap:.5rem;margin-top:.3rem; }
 .cf-list-item { background:var(--bg3);border:1px solid var(--border);border-radius:5px;padding:.55rem;position:relative; }
-.cf-list-remove { position:absolute;top:.4rem;right:.4rem;background:transparent;border:1px solid var(--neon2);color:var(--neon2);padding:.1rem .45rem;border-radius:4px;cursor:pointer;font-family:var(--font);font-size:.68rem; }
-.cf-list-add { background:var(--bg3);border:1px solid var(--neon);color:var(--neon);padding:.25rem .65rem;border-radius:4px;cursor:pointer;font-family:var(--font);font-size:.75rem;margin-top:.2rem; }
+.cf-list-remove { position:absolute;top:.4rem;right:.4rem;background:transparent;border:1px solid var(--neon2);color:var(--neon2-ink, var(--neon2));padding:.1rem .45rem;border-radius:4px;cursor:pointer;font-family:var(--font);font-size:.68rem; }
+.cf-list-add { background:var(--bg3);border:1px solid var(--neon);color:var(--neon-ink, var(--neon));padding:.25rem .65rem;border-radius:4px;cursor:pointer;font-family:var(--font);font-size:.75rem;margin-top:.2rem; }
 
 /* .btn-gallery-pick and .gallery-picker-* rules now live in static/style.css,
    shared with every other page using the picker (see _gallery_picker_modal.html) —

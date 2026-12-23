@@ -6,7 +6,7 @@
 <div style="max-width:1100px;margin:0 auto 1rem;background:var(--bg2);border:1px solid var(--neon);border-radius:6px;padding:.9rem 1.1rem;display:flex;align-items:center;gap:.9rem;flex-wrap:wrap">
   <span style="font-size:1.3rem">⬆</span>
   <div style="flex:1;min-width:220px">
-    <strong style="color:var(--neon);font-size:.95rem">Level-up available</strong>
+    <strong style="color:var(--neon-ink, var(--neon));font-size:.95rem">Level-up available</strong>
     <div style="font-size:.8rem;color:var(--text-dim)">{{ pc.name }}'s XP has crossed the level {{ pc.level + 1 }} threshold.</div>
   </div>
   <button type="button" id="levelup-btn" class="btn-primary" style="font-size:.85rem">Apply level {{ pc.level + 1 }}</button>
@@ -39,10 +39,10 @@
 
 /* ── Header ── */
 .cs-header { display:flex;gap:1.5rem;align-items:flex-start;background:var(--bg2);border:1px solid var(--border);border-radius:8px;padding:1rem;margin-bottom:1rem; }
-.cs-portrait { width:110px;height:110px;flex-shrink:0;border-radius:6px;overflow:hidden;border:2px solid var(--neon);background:var(--bg3);display:flex;align-items:center;justify-content:center;font-size:2.5rem;color:var(--neon); }
+.cs-portrait { width:110px;height:110px;flex-shrink:0;border-radius:6px;overflow:hidden;border:2px solid var(--neon);background:var(--bg3);display:flex;align-items:center;justify-content:center;font-size:2.5rem;color:var(--neon-ink, var(--neon)); }
 .cs-portrait img { width:100%;height:100%;object-fit:cover; }
 .cs-identity { flex:1;min-width:0; }
-.cs-name { font-size:1.6rem;font-weight:bold;color:var(--neon);margin-bottom:.25rem; }
+.cs-name { font-size:1.6rem;font-weight:bold;color:var(--neon-ink, var(--neon));margin-bottom:.25rem; }
 .cs-class-line { color:var(--text-dim);font-size:.95rem;margin-bottom:.5rem; }
 .cs-class-line span { color:var(--text); }
 .cs-xp-row { display:flex;align-items:center;gap:.75rem;flex-wrap:wrap; }
@@ -53,20 +53,20 @@
 /* ── Stats panels ── */
 .cs-stats-row { display:grid;grid-template-columns:1fr 1fr;gap:.75rem;margin-bottom:1rem; }
 .cs-stats-panel { background:var(--bg2);border:1px solid var(--border);border-radius:8px;padding:.75rem; }
-.cs-stats-panel-title { font-size:.65rem;text-transform:uppercase;letter-spacing:.08em;color:var(--neon);margin-bottom:.6rem;border-bottom:1px solid var(--border);padding-bottom:.3rem; }
+.cs-stats-panel-title { font-size:.65rem;text-transform:uppercase;letter-spacing:.08em;color:var(--neon-ink, var(--neon));margin-bottom:.6rem;border-bottom:1px solid var(--border);padding-bottom:.3rem; }
 .cs-stat-grid { display:grid;grid-template-columns:1fr 1fr;gap:.4rem; }
 .cs-attr-box { background:var(--bg3);border:1px solid var(--border);border-radius:6px;padding:.45rem .5rem;text-align:center; }
 .cs-qty { display:inline-flex; align-items:center; gap:.25rem; }
 .mp .cs-qty-btn { min-height:36px; }
 .cs-qty-btn { width:36px; height:36px; border-radius:6px; border:1px solid var(--border); background:var(--bg3); color:var(--text); cursor:pointer; font-size:1rem; line-height:1; padding:0; font-family:var(--font); touch-action:manipulation; }
-.cs-qty-btn:hover { border-color:var(--neon); color:var(--neon); }
+.cs-qty-btn:hover { border-color:var(--neon); color:var(--neon-ink, var(--neon)); }
 .cs-wt-btn { background:none; border:0; border-bottom:1px dashed var(--border); color:var(--text); cursor:pointer; font:inherit; padding:.2rem .1rem; min-width:2ch; }
 .cs-carry { margin-top:.5rem; }
 .cs-carry-bar { height:8px; background:var(--bg3); border:1px solid var(--border); border-radius:5px; overflow:hidden; }
 .cs-carry-fill { height:100%; width:0; background:var(--neon); transition:width .25s; }
 .cs-carry-fill.over { background:var(--neon2); }
 .cs-carry-txt { font-size:.72rem; color:var(--text-dim); margin-top:.25rem; }
-.cs-carry-txt button { background:none; border:0; color:var(--neon); cursor:pointer; font:inherit; padding:.2rem; text-decoration:underline; }
+.cs-carry-txt button { background:none; border:0; color:var(--neon-ink, var(--neon)); cursor:pointer; font:inherit; padding:.2rem; text-decoration:underline; }
 .cs-coin-row { display:flex; align-items:center; gap:.2rem; }
 .cs-coin-num { background:none; border:0; border-bottom:1px dashed var(--border); cursor:pointer; font-family:var(--font); padding:.2rem .1rem; }
 .cs-rollable { cursor:pointer; position:relative; touch-action:manipulation; transition:border-color .12s, transform .08s; }
@@ -74,13 +74,13 @@
 .cs-rollable:hover, .cs-rollable:focus-visible { border-color:var(--neon); outline:none; }
 .cs-rollable:active { transform:scale(.97); }
 .cs-attr-abbr { font-size:.6rem;color:var(--text-dim);text-transform:uppercase;letter-spacing:.05em; }
-.cs-attr-val  { font-size:1.5rem;font-weight:bold;color:var(--neon); }
+.cs-attr-val  { font-size:1.5rem;font-weight:bold;color:var(--neon-ink, var(--neon)); }
 .cs-attr-label{ font-size:.6rem;color:var(--text-dim); }
 
 /* ── Derived chips ── */
 .cs-derived-row { display:flex;gap:.4rem;flex-wrap:wrap;margin-bottom:1rem; }
 .cs-derived-chip { background:var(--bg2);border:1px solid var(--border);border-radius:6px;padding:.4rem .65rem;text-align:center;flex:1;min-width:80px; }
-.cs-derived-chip .dc-val { font-size:1.25rem;font-weight:bold;color:var(--neon); }
+.cs-derived-chip .dc-val { font-size:1.25rem;font-weight:bold;color:var(--neon-ink, var(--neon)); }
 .cs-derived-chip .dc-lbl { font-size:.58rem;color:var(--text-dim);text-transform:uppercase;letter-spacing:.06em; }
 
 /* ── Resource trackers ── */
@@ -92,21 +92,21 @@
 .cs-resource-bar.mp    { border-color:var(--neon,#00f0ff); }
 .cs-res-label { font-size:.65rem;text-transform:uppercase;letter-spacing:.06em;color:var(--text-dim);white-space:nowrap;min-width:45px; }
 .cs-res-btn { background:var(--bg3);border:1px solid var(--border);color:var(--text);width:34px;height:34px;border-radius:4px;font-size:1.1rem;cursor:pointer;display:flex;align-items:center;justify-content:center;flex-shrink:0; }
-.cs-res-btn:hover { border-color:var(--neon);color:var(--neon); }
+.cs-res-btn:hover { border-color:var(--neon);color:var(--neon-ink, var(--neon)); }
 .cs-res-current { font-size:2rem;font-weight:bold;min-width:2.5ch;text-align:center;cursor:pointer; }
-.cs-resource-bar.hp    .cs-res-current { color:var(--neon); }
-.cs-resource-bar.shock .cs-res-current { color:var(--neon3,#a855f7); }
+.cs-resource-bar.hp    .cs-res-current { color:var(--neon-ink, var(--neon)); }
+.cs-resource-bar.shock .cs-res-current { color:var(--neon3-ink, var(--neon3, #a855f7)); }
 .cs-resource-bar.pp    .cs-res-current { color:#e8b84b; }
-.cs-resource-bar.mp    .cs-res-current { color:var(--neon,#00f0ff); }
+.cs-resource-bar.mp    .cs-res-current { color:var(--neon-ink, var(--neon, #00f0ff)); }
 .cs-res-max { color:var(--text-dim);font-size:.9rem;align-self:flex-end;padding-bottom:.25rem; }
 .cs-res-inline-btn { background:var(--bg3);border:1px solid var(--border);color:var(--text);padding:.3rem .65rem;border-radius:4px;cursor:pointer;font-family:var(--font);font-size:.78rem;white-space:nowrap; }
-.cs-res-inline-btn:hover { border-color:var(--neon);color:var(--neon); }
+.cs-res-inline-btn:hover { border-color:var(--neon);color:var(--neon-ink, var(--neon)); }
 .cs-res-delta-input { width:65px;background:var(--bg3);border:1px solid var(--border);color:var(--text);padding:.3rem .4rem;border-radius:4px;font-family:var(--font);font-size:.85rem;text-align:center; }
 
 /* ── Edges ── */
 .cs-edges { display:grid;grid-template-columns:1fr 1fr;gap:.75rem;margin-bottom:1rem; }
 .cs-edge-panel { background:var(--bg2);border:1px solid var(--border);border-radius:6px;padding:.75rem; }
-.cs-edge-title { font-size:.65rem;text-transform:uppercase;letter-spacing:.08em;color:var(--neon2);margin-bottom:.4rem; }
+.cs-edge-title { font-size:.65rem;text-transform:uppercase;letter-spacing:.08em;color:var(--neon2-ink, var(--neon2));margin-bottom:.4rem; }
 .cs-edge-text  { font-size:.9rem;color:var(--text);line-height:1.5; }
 
 /* ── Conditions ── */
@@ -114,11 +114,11 @@
 /* ── Body panels ── */
 .cs-body { display:grid;grid-template-columns:1fr 1fr;gap:.75rem;margin-bottom:1rem; }
 .cs-panel { background:var(--bg2);border:1px solid var(--border);border-radius:6px;padding:.75rem; }
-.cs-panel-title { font-size:.65rem;text-transform:uppercase;letter-spacing:.08em;color:var(--neon);margin-bottom:.6rem;border-bottom:1px solid var(--border);padding-bottom:.3rem; }
+.cs-panel-title { font-size:.65rem;text-transform:uppercase;letter-spacing:.08em;color:var(--neon-ink, var(--neon));margin-bottom:.6rem;border-bottom:1px solid var(--border);padding-bottom:.3rem; }
 
 .cs-feat-item { padding:.4rem 0;border-bottom:1px solid var(--border); }
 .cs-feat-item:last-child { border-bottom:none; }
-.cs-feat-name   { color:var(--neon);font-size:.85rem; }
+.cs-feat-name   { color:var(--neon-ink, var(--neon));font-size:.85rem; }
 .cs-feat-type   { font-size:.65rem;color:var(--text-dim);display:inline-block;margin-left:.4rem;background:var(--bg3);padding:.1rem .3rem;border-radius:3px; }
 .cs-feat-rank   { font-size:.65rem;color:var(--text-dim);margin-left:.2rem; }
 .cs-feat-notes  { font-size:.8rem;margin-top:.2rem;color:var(--text); }
@@ -127,8 +127,8 @@
 .cs-equipment-table th { color:var(--text-dim);font-size:.65rem;text-transform:uppercase;padding:.3rem .4rem;border-bottom:1px solid var(--border);text-align:left; }
 .cs-equipment-table td { padding:.3rem .4rem;border-bottom:1px solid var(--border); }
 .cs-equipment-table tr:last-child td { border-bottom:none; }
-.cs-equipped-dot { color:var(--neon); }
-.cs-remove-btn { background:none;border:none;color:var(--neon2);cursor:pointer;font-size:.85rem;padding:0 .2rem; }
+.cs-equipped-dot { color:var(--neon-ink, var(--neon)); }
+.cs-remove-btn { background:none;border:none;color:var(--neon2-ink, var(--neon2));cursor:pointer;font-size:.85rem;padding:0 .2rem; }
 .cs-quick-add { display:flex;gap:.4rem;margin-top:.6rem;flex-wrap:wrap;align-items:center; }
 .cs-quick-add input { background:var(--bg3);border:1px solid var(--border);color:var(--text);padding:.3rem .5rem;border-radius:4px;font-family:var(--font);font-size:.8rem;flex:1;min-width:100px; }
 .cs-empty-msg { color:var(--text-dim);font-size:.82rem; }
@@ -139,7 +139,7 @@
 .cs-cyber-table th { color:var(--text-dim);font-size:.65rem;text-transform:uppercase;padding:.3rem .4rem;border-bottom:1px solid var(--border);text-align:left; }
 .cs-cyber-table td { padding:.3rem .4rem;border-bottom:1px solid var(--border); }
 .cs-cyber-table tr:last-child td { border-bottom:none; }
-.cs-cyber-ca { color:var(--neon3,#a855f7);font-weight:bold; }
+.cs-cyber-ca { color:var(--neon3-ink, var(--neon3, #a855f7));font-weight:bold; }
 /* Phone width: each implant is a small card (name and CA cost on one line, the notes below at full width) instead of a three-column
    table that leaves the notes a sliver. */
 @media (max-width:600px) {
@@ -155,37 +155,37 @@
 
 /* ── Currency ── */
 .cs-currency-row { background:var(--bg2);border:1px solid var(--border);border-radius:6px;padding:.75rem 1rem;display:flex;gap:.75rem;flex-wrap:wrap;align-items:center;margin-bottom:1rem; }
-.cs-currency-title { font-size:.65rem;text-transform:uppercase;letter-spacing:.08em;color:var(--neon);white-space:nowrap; }
+.cs-currency-title { font-size:.65rem;text-transform:uppercase;letter-spacing:.08em;color:var(--neon-ink, var(--neon));white-space:nowrap; }
 .cs-coin { display:flex;flex-direction:column;align-items:center;gap:.1rem;min-width:56px;background:var(--bg3);border:1px solid var(--border);border-radius:5px;padding:.3rem .65rem; }
-.cs-coin-val { font-size:1.1rem;font-weight:bold;color:var(--neon); }
+.cs-coin-val { font-size:1.1rem;font-weight:bold;color:var(--neon-ink, var(--neon)); }
 .cs-coin-lbl { font-size:.6rem;color:var(--text-dim); }
 
 /* ── Prose ── */
 .cs-prose { background:var(--bg2);border:1px solid var(--border);border-radius:6px;padding:1rem;margin-bottom:.75rem; }
-.cs-prose-title { font-size:.65rem;text-transform:uppercase;letter-spacing:.08em;color:var(--neon);margin-bottom:.5rem; }
-.cs-prose .rendered-md h1,.cs-prose .rendered-md h2,.cs-prose .rendered-md h3 { color:var(--neon);margin:.5rem 0 .25rem; }
+.cs-prose-title { font-size:.65rem;text-transform:uppercase;letter-spacing:.08em;color:var(--neon-ink, var(--neon));margin-bottom:.5rem; }
+.cs-prose .rendered-md h1,.cs-prose .rendered-md h2,.cs-prose .rendered-md h3 { color:var(--neon-ink, var(--neon));margin:.5rem 0 .25rem; }
 
 /* ── Dice ── */
 .cs-dice-section { background:var(--bg2);border:1px solid var(--border);border-radius:6px;padding:1rem;margin-bottom:1rem; }
 .cs-dice-row { display:flex;gap:.4rem;flex-wrap:wrap;margin-bottom:.75rem; }
 .cs-die-btn { background:var(--bg3);border:1px solid var(--border);color:var(--text);padding:.4rem .7rem;border-radius:4px;cursor:pointer;font-family:var(--font);font-size:.85rem;transition:all .15s; }
-.cs-die-btn:hover { border-color:var(--neon);color:var(--neon); }
+.cs-die-btn:hover { border-color:var(--neon);color:var(--neon-ink, var(--neon)); }
 .cs-dice-controls { display:flex;gap:.5rem;align-items:center;flex-wrap:wrap;margin-bottom:.75rem; }
 .cs-dice-controls input { background:var(--bg3);border:1px solid var(--border);color:var(--text);padding:.35rem .5rem;border-radius:4px;font-family:var(--font);font-size:.85rem; }
 .cs-dice-controls input[type=number] { width:60px;text-align:center; }
 .cs-dice-controls input[type=text]   { width:110px; }
-.cs-roll-btn { background:var(--neon);color:#000;border:none;padding:.4rem 1rem;border-radius:4px;cursor:pointer;font-family:var(--font);font-weight:bold;font-size:.9rem; }
+.cs-roll-btn { background:var(--neon);color:var(--on-neon, #000);border:none;padding:.4rem 1rem;border-radius:4px;cursor:pointer;font-family:var(--font);font-weight:bold;font-size:.9rem; }
 .cs-roll-btn:hover { opacity:.85; }
 .cs-dice-log { max-height:160px;overflow-y:auto;display:flex;flex-direction:column;gap:.3rem; }
 .cs-roll-entry { background:var(--bg3);border-radius:4px;padding:.35rem .6rem;font-size:.82rem;display:flex;justify-content:space-between;align-items:center; }
-.cs-roll-total { font-size:1.1rem;font-weight:bold;color:var(--neon); }
+.cs-roll-total { font-size:1.1rem;font-weight:bold;color:var(--neon-ink, var(--neon)); }
 .cs-roll-total.crit { color:#e8b84b; }
-.cs-roll-total.fumble { color:var(--neon2); }
+.cs-roll-total.fumble { color:var(--neon2-ink, var(--neon2)); }
 .cs-roll-detail { color:var(--text-dim);font-size:.75rem; }
 
 /* ── HP compat (used for damage/heal row) ── */
 .cs-hp-inline-btn { align-self:flex-end;background:var(--bg3);border:1px solid var(--border);color:var(--text);padding:.3rem .75rem;border-radius:4px;cursor:pointer;font-family:var(--font);font-size:.8rem; }
-.cs-hp-inline-btn:hover { border-color:var(--neon);color:var(--neon); }
+.cs-hp-inline-btn:hover { border-color:var(--neon);color:var(--neon-ink, var(--neon)); }
 
 @media (max-width:900px) {
   .cs-body { grid-template-columns:1fr; }
@@ -219,7 +219,7 @@
     {% endif %}
     {% if can_manage %}
     <form method="post" action="/characters/{{ pc.id }}/delete" onsubmit="return confirm('Delete {{ pc.name }}?');" style="display:inline;">
-      <button type="submit" style="background:transparent;border:1px solid var(--neon2);color:var(--neon2);padding:.35rem .75rem;border-radius:4px;cursor:pointer;font-family:var(--font);font-size:.85rem;">Delete</button>
+      <button type="submit" style="background:transparent;border:1px solid var(--neon2);color:var(--neon2-ink, var(--neon2));padding:.35rem .75rem;border-radius:4px;cursor:pointer;font-family:var(--font);font-size:.85rem;">Delete</button>
     </form>
     {% endif %}
     </div>
@@ -252,7 +252,7 @@
           <option value="{{ m.id }}" {% if pc.owner_user_id == m.id %}selected{% endif %}>{{ m.display_name or m.email }}</option>
           {% endfor %}
         </select>
-        <button type="submit" style="background:var(--bg3);border:1px solid var(--neon);color:var(--neon);padding:.25rem .6rem;border-radius:4px;cursor:pointer;font-family:var(--font);font-size:.75rem">Set</button>
+        <button type="submit" style="background:var(--bg3);border:1px solid var(--neon);color:var(--neon-ink, var(--neon));padding:.25rem .6rem;border-radius:4px;cursor:pointer;font-family:var(--font);font-size:.75rem">Set</button>
       </form>
       {% endif %}
       <div class="cs-xp-row">
@@ -486,11 +486,11 @@
       </tbody>
     </table>
     <div style="font-size:.75rem;color:var(--text-dim);margin-top:.4rem;">
-      Total CA used: <strong style="color:var(--neon3,#a855f7);">{{ ca_used }}</strong>
+      Total CA used: <strong style="color:var(--neon3-ink, var(--neon3, #a855f7));">{{ ca_used }}</strong>
       / CA {{ ca_derived }} · remaining <strong>{{ ca_derived - ca_used }}</strong>
     </div>
     {% if ca_derived - ca_used <= 0 %}
-    <div id="ca-warning" style="margin-top:.5rem;padding:.45rem .65rem;border:1px solid var(--neon2);border-radius:4px;color:var(--neon2);font-size:.8rem" role="alert">
+    <div id="ca-warning" style="margin-top:.5rem;padding:.45rem .65rem;border:1px solid var(--neon2);border-radius:4px;color:var(--neon2-ink, var(--neon2));font-size:.8rem" role="alert">
       ⚠ Cyberpsychosis — Cyber Adaptivity is at or below 0.
       {% if phys > ment %}Physical exceeds Mental, so this character becomes a Cyberpsycho.
       {% elif ment > phys %}Mental exceeds Physical, so the body fails.
@@ -548,7 +548,7 @@
   {% if tpl_fields %}
   <!-- Custom fields from template -->
   <div style="background:var(--bg2);border:1px solid var(--neon3,#a855f7);border-radius:6px;padding:.75rem 1rem;margin-bottom:1rem">
-    <div class="cs-panel-title" style="color:var(--neon3,#a855f7)">
+    <div class="cs-panel-title" style="color:var(--neon3-ink, var(--neon3, #a855f7))">
       Extra Fields
       {% if chosen_template %}<span style="font-size:.65rem;color:var(--text-dim);font-weight:normal;margin-left:.4rem">({{ chosen_template.name }})</span>{% endif %}
     </div>
@@ -560,7 +560,7 @@
           {% if f.type == 'resource' %}
           {% set _dv = (f.default_value or '0/0').split('/') %}
           <div class="cs-derived-chip" style="border-color:var(--neon3,#a855f7)">
-            <div class="dc-val" style="color:var(--neon3,#a855f7)">{{ custom_fields.get(f.id~'_current', _dv[0]) }} / {{ custom_fields.get(f.id~'_max', _dv[1] if _dv|length > 1 else '0') }}</div>
+            <div class="dc-val" style="color:var(--neon3-ink, var(--neon3, #a855f7))">{{ custom_fields.get(f.id~'_current', _dv[0]) }} / {{ custom_fields.get(f.id~'_max', _dv[1] if _dv|length > 1 else '0') }}</div>
             <div class="dc-lbl">{{ f.label }}</div>
           </div>
           {% elif f.type == 'number' %}

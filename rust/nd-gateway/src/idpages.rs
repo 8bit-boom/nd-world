@@ -268,6 +268,20 @@ pub(crate) fn world_edit_page_with(pages: &Pages, db: &Connection, mut p: PageCt
     p.ctx.insert("theme_presets".into(), Value::Object(presets));
     p.ctx.insert("theme_history".into(), Value::Array(crate::theme::history::list(db, id)));
     p.ctx.insert("theme_report".into(), crate::theme::report::load(db, id).unwrap_or(Value::Null));
+    // TH-11: what does not read in the live theme of this world, and what the page shows instead (imports and presets alike)
+    let contrast: Vec<Value> = db
+        .query_row("SELECT theme_json, accent FROM worlds WHERE id = ?1", [id], |r| Ok((r.get::<_, Option<String>>(0)?, r.get::<_, Option<String>>(1)?)))
+        .ok()
+        .and_then(|(t, a)| {
+            let Value::Object(mut theme) = serde_json::from_str::<Value>(&t?).ok()? else { return None };
+            crate::theme::contrast::fill_palette(&mut theme);
+            Some(crate::theme::contrast::report(&theme, a.as_deref().unwrap_or("")))
+        })
+        .unwrap_or_default()
+        .into_iter()
+        .map(Value::String)
+        .collect();
+    p.ctx.insert("theme_contrast".into(), Value::Array(contrast));
     p.ctx.insert("genre_preset_keys".into(), d.get("genre_preset_keys")?.clone());
     p.ctx.insert("game_preset_keys".into(), d.get("game_preset_keys")?.clone());
     render_with(pages, "world_edit.html", p.ctx, headers)

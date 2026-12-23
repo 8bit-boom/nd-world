@@ -4,12 +4,12 @@
 {% block content %}
 <div style="max-width:760px;margin:0 auto;padding:1.5rem 1rem">
   <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:1rem;gap:.5rem;flex-wrap:wrap">
-    <h1 style="color:var(--neon);font-size:1.3rem;margin:0">✨ Create a character with AI</h1>
+    <h1 style="color:var(--neon-ink, var(--neon));font-size:1.3rem;margin:0">✨ Create a character with AI</h1>
     <a href="{{ '/characters'|wq }}" style="color:var(--text-dim);font-size:.82rem;text-decoration:none">← Player Characters</a>
   </div>
 
   <details open style="background:var(--bg2);border:1px solid var(--border);border-radius:6px;padding:1rem 1.25rem;margin-bottom:1rem">
-    <summary style="cursor:pointer;color:var(--neon);font-weight:600;font-size:.9rem">How this works</summary>
+    <summary style="cursor:pointer;color:var(--neon-ink, var(--neon));font-weight:600;font-size:.9rem">How this works</summary>
     <div style="font-size:.85rem;color:var(--text-dim);margin-top:.5rem;line-height:1.55">
       <p style="margin:.3rem 0"><strong style="color:var(--text)">1. Describe</strong> the character you want to play — concept, personality, role in the party, anything you care about. The AI builds the sheet <strong style="color:var(--text)">following this world's rules</strong> ({{ world.name }}).</p>
       <p style="margin:.3rem 0"><strong style="color:var(--text)">Or import</strong> a character from another system: upload its sheet as <strong>PDF, HTML (a saved web page), Markdown, TXT, JSON, or a photo/scan</strong> — the AI reads it and translates it into this world's rules, keeping its identity.</p>
@@ -56,7 +56,7 @@
   <!-- Draft review + apply (posts to the existing /characters/new) -->
   <form id="ai-apply" method="post" action="{{ '/characters/new'|wq }}" enctype="multipart/form-data"
         style="display:none;background:var(--bg2);border:1px solid var(--neon);border-radius:6px;padding:1rem 1.25rem;margin-top:1rem">
-    <h2 style="color:var(--neon);font-size:1rem;margin:0 0 .7rem">Review your character</h2>
+    <h2 style="color:var(--neon-ink, var(--neon));font-size:1rem;margin:0 0 .7rem">Review your character</h2>
     <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:.7rem;margin-bottom:.7rem">
       <div class="form-group" style="margin:0"><label>Name</label><input name="name" id="d-name"></div>
       <div class="form-group nd-only" style="margin:0"><label>Race</label><input name="race" id="d-race"></div>

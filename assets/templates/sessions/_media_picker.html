@@ -5,11 +5,11 @@
 .smp { position:fixed; inset:0; z-index:1200; display:flex; align-items:center; justify-content:center; background:rgba(0,0,0,.65); }
 .smp[hidden] { display:none; }
 .smp-card { width:min(900px,96vw); max-height:92dvh; display:flex; flex-direction:column; gap:.55rem; background:var(--bg2); border:1px solid var(--neon); border-radius:10px; padding:.8rem .9rem calc(.7rem + env(safe-area-inset-bottom)); box-shadow:0 10px 40px rgba(0,0,0,.6); }
-.smp-head { display:flex; justify-content:space-between; align-items:center; gap:.5rem; color:var(--neon); }
+.smp-head { display:flex; justify-content:space-between; align-items:center; gap:.5rem; color:var(--neon-ink, var(--neon)); }
 .smp-x { min-width:44px; min-height:44px; background:none; border:0; color:var(--text-dim); font-size:1.1rem; cursor:pointer; }
 .smp-tabs { display:flex; gap:.4rem; }
 .smp-tabs button { flex:1; min-height:44px; background:var(--bg3); border:1px solid var(--border); color:var(--text); border-radius:6px; font-family:var(--font); cursor:pointer; }
-.smp-tabs button[aria-selected="true"] { border-color:var(--neon); color:var(--neon); }
+.smp-tabs button[aria-selected="true"] { border-color:var(--neon); color:var(--neon-ink, var(--neon)); }
 .smp-q { min-height:44px; font-size:16px; background:var(--bg3); color:var(--text); border:1px solid var(--border); border-radius:6px; padding:0 .6rem; font-family:var(--font); box-sizing:border-box; width:100%; }
 .smp-body { overflow-y:auto; flex:1 1 auto; min-height:14rem; }
 .smp-grid { display:grid; grid-template-columns:repeat(auto-fill,minmax(130px,1fr)); gap:.5rem; }
@@ -17,7 +17,7 @@
 .smp-tile img { width:100%; aspect-ratio:4/3; object-fit:cover; border-radius:4px; display:block; }
 .smp-tile span { display:block; margin-top:.2rem; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 .smp-tile[aria-pressed="true"] { border-color:var(--neon); }
-.smp-tile[aria-pressed="true"]::after { content:"✓"; position:absolute; top:.3rem; right:.3rem; width:1.4rem; height:1.4rem; border-radius:50%; background:var(--neon); color:#000; text-align:center; line-height:1.4rem; font-weight:bold; }
+.smp-tile[aria-pressed="true"]::after { content:"✓"; position:absolute; top:.3rem; right:.3rem; width:1.4rem; height:1.4rem; border-radius:50%; background:var(--neon); color:var(--on-neon, #000); text-align:center; line-height:1.4rem; font-weight:bold; }
 .smp-tile[disabled] { opacity:.4; cursor:default; }
 .smp-zoom { position:absolute; left:.3rem; top:.3rem; min-width:32px; min-height:32px; background:rgba(0,0,0,.6); border:0; border-radius:4px; color:#fff; cursor:zoom-in; }
 .smp-row { display:flex; gap:.6rem; align-items:center; flex-wrap:wrap; padding:.45rem .2rem; border-bottom:1px solid var(--border); font-size:.85rem; }
@@ -30,7 +30,7 @@
 .smp-foot label { display:inline-flex; gap:.4rem; align-items:center; cursor:pointer; flex:1 1 14rem; min-width:0; }
 .smp-foot input[type=checkbox] { width:22px; height:22px; flex:0 0 auto; margin:0; }
 .smp-foot .smp-spacer { flex:0 0 0; }
-.smp-add { min-height:44px; padding:0 1rem; background:var(--neon); color:#000; border:0; border-radius:6px; font-family:var(--font); font-weight:bold; cursor:pointer; }
+.smp-add { min-height:44px; padding:0 1rem; background:var(--neon); color:var(--on-neon, #000); border:0; border-radius:6px; font-family:var(--font); font-weight:bold; cursor:pointer; }
 .smp-add:disabled { opacity:.4; cursor:default; }
 .smp-msg { color:var(--text-dim); font-size:.82rem; padding:.6rem .2rem; }
 @media (max-width:720px) { .smp { align-items:stretch; } .smp-card { width:100vw; max-height:100dvh; border-radius:0; } .smp-foot { padding-right:3.4rem; } }   /* clear of the floating bug button */

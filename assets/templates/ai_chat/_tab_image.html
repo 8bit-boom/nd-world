@@ -39,7 +39,7 @@
         <div style="display:flex;gap:.4rem;align-items:center;margin-top:.3rem">
           <button type="button" id="ig-check-updates-btn" class="ig-btn" onclick="igCheckSwarmUIUpdates()"
                   title="Check SwarmUI's own built-in updater for a pending update to SwarmUI itself, an extension, or a backend — read-only, changes nothing by itself">🔍 Check for Updates</button>
-          <button type="button" id="ig-update-restart-btn" class="ig-btn" onclick="igUpdateAndRestartSwarmUI()" style="display:none;border-color:var(--neon);color:var(--neon)">⬆ Update &amp; Restart</button>
+          <button type="button" id="ig-update-restart-btn" class="ig-btn" onclick="igUpdateAndRestartSwarmUI()" style="display:none;border-color:var(--neon);color:var(--neon-ink, var(--neon))">⬆ Update &amp; Restart</button>
         </div>
         <span id="ig-check-updates-status" style="font-size:.72rem;color:var(--text-dim)"></span>
       </div>
@@ -73,14 +73,14 @@
                    placeholder="Filename (blank = from URL)">
           </div>
           <datalist id="dlm-subfolder-suggestions"></datalist>
-          <button class="ig-btn" id="dlm-download-btn" onclick="dlmStartDownload()" style="border-color:var(--neon);color:var(--neon)">⬇ Download</button>
+          <button class="ig-btn" id="dlm-download-btn" onclick="dlmStartDownload()" style="border-color:var(--neon);color:var(--neon-ink, var(--neon))">⬇ Download</button>
           <div id="dlm-progress" style="display:none;margin-top:.5rem">
             <div style="background:var(--bg3);border-radius:3px;height:6px;overflow:hidden">
               <div id="dlm-progress-bar" style="height:100%;width:0%;background:var(--neon);border-radius:3px;transition:width .2s"></div>
             </div>
           </div>
           <div id="dlm-status" style="font-size:.78rem;color:var(--text-dim);margin-top:.35rem"></div>
-          <div style="font-size:.72rem;color:var(--neon);text-transform:uppercase;letter-spacing:.08em;margin:.9rem 0 .4rem">Already downloaded</div>
+          <div style="font-size:.72rem;color:var(--neon-ink, var(--neon));text-transform:uppercase;letter-spacing:.08em;margin:.9rem 0 .4rem">Already downloaded</div>
           <div id="dlm-list" style="font-size:.78rem;color:var(--text-dim)">Loading…</div>
         </div>
       </details>
@@ -112,11 +112,11 @@
             <select id="k2-unet-select" class="ig-select" style="width:100%;box-sizing:border-box;margin-bottom:.5rem"></select>
             <label class="ig-label">Text encoder (Qwen3-VL-4B-Instruct)</label>
             <select id="k2-clip-select" class="ig-select" style="width:100%;box-sizing:border-box;margin-bottom:.5rem"></select>
-            <button class="ig-btn" id="k2-setup-btn" onclick="k2Setup()" style="border-color:var(--neon);color:var(--neon)">⬇ Download both automatically</button>
+            <button class="ig-btn" id="k2-setup-btn" onclick="k2Setup()" style="border-color:var(--neon);color:var(--neon-ink, var(--neon))">⬇ Download both automatically</button>
           </div>
           <div id="k2-status" style="font-size:.78rem;color:var(--text-dim);margin-top:.5rem"></div>
           <div style="font-size:.72rem;color:var(--text-dim);margin-top:.7rem;line-height:1.4;border-top:1px solid var(--border);padding-top:.5rem">
-            <strong style="color:var(--neon)">One manual step remains:</strong> the first time SwarmUI sees a .gguf file it offers to install <code>city96/ComfyUI-GGUF</code> — that release doesn't parse Krea 2's ops yet, so replace it with the <code>RealRebelAI/ComfyUI-GGUF_KREA-2</code> fork instead (same node names, drop-in). nd-world's own container has no filesystem access to SwarmUI's custom_nodes folder to do this step for you — run <code>install-comfyui-gguf-krea2.sh</code> (repo root) once, on the machine/VM/jail where SwarmUI itself runs, instead: it finds your SwarmUI install, removes any conflicting upstream node, and clones the fork in its place.
+            <strong style="color:var(--neon-ink, var(--neon))">One manual step remains:</strong> the first time SwarmUI sees a .gguf file it offers to install <code>city96/ComfyUI-GGUF</code> — that release doesn't parse Krea 2's ops yet, so replace it with the <code>RealRebelAI/ComfyUI-GGUF_KREA-2</code> fork instead (same node names, drop-in). nd-world's own container has no filesystem access to SwarmUI's custom_nodes folder to do this step for you — run <code>install-comfyui-gguf-krea2.sh</code> (repo root) once, on the machine/VM/jail where SwarmUI itself runs, instead: it finds your SwarmUI install, removes any conflicting upstream node, and clones the fork in its place.
           </div>
         </div>
       </details>
@@ -135,14 +135,14 @@
                  placeholder="https://civitai.com/.../lora.safetensors">
           <input type="text" id="dlr-filename" class="ig-select" style="width:100%;box-sizing:border-box;margin-bottom:.5rem"
                  placeholder="Filename (blank = from URL)">
-          <button class="ig-btn" id="dlr-download-btn" onclick="dlrStartDownload()" style="border-color:var(--neon);color:var(--neon)">⬇ Download</button>
+          <button class="ig-btn" id="dlr-download-btn" onclick="dlrStartDownload()" style="border-color:var(--neon);color:var(--neon-ink, var(--neon))">⬇ Download</button>
           <div id="dlr-progress" style="display:none;margin-top:.5rem">
             <div style="background:var(--bg3);border-radius:3px;height:6px;overflow:hidden">
               <div id="dlr-progress-bar" style="height:100%;width:0%;background:var(--neon);border-radius:3px;transition:width .2s"></div>
             </div>
           </div>
           <div id="dlr-status" style="font-size:.78rem;color:var(--text-dim);margin-top:.35rem"></div>
-          <div style="font-size:.72rem;color:var(--neon);text-transform:uppercase;letter-spacing:.08em;margin:.9rem 0 .4rem">Already downloaded</div>
+          <div style="font-size:.72rem;color:var(--neon-ink, var(--neon));text-transform:uppercase;letter-spacing:.08em;margin:.9rem 0 .4rem">Already downloaded</div>
           <div id="dlr-list" style="font-size:.78rem;color:var(--text-dim)">Loading…</div>
         </div>
       </details>
@@ -434,7 +434,7 @@
           <option value="">📦 Model template — pick your model family…</option>
         </select>
         <button class="ig-btn" onclick="igApplyTemplate()" style="font-size:.72rem;padding:.22rem .45rem;white-space:nowrap" title="Apply the selected template: prompt scaffolding + negative + recommended steps/CFG/sampler">↩ Apply</button>
-        <button class="ig-btn" onclick="igSaveTemplate()" style="font-size:.72rem;padding:.22rem .45rem;border-color:var(--neon);color:var(--neon);white-space:nowrap" title="Save the CURRENT prompt/negative/settings as your own reusable template">💾 Save as template</button>
+        <button class="ig-btn" onclick="igSaveTemplate()" style="font-size:.72rem;padding:.22rem .45rem;border-color:var(--neon);color:var(--neon-ink, var(--neon));white-space:nowrap" title="Save the CURRENT prompt/negative/settings as your own reusable template">💾 Save as template</button>
         <button class="ig-btn" id="ig-tmpl-del" onclick="igDeleteTemplate()" hidden style="font-size:.72rem;padding:.22rem .38rem;color:#c44;border-color:#c44" title="Delete the selected custom template">✕</button>
       </div>
       <div id="ig-tmpl-note" hidden style="font-size:.7rem;color:var(--text-dim);line-height:1.35;margin-top:.15rem"></div>
@@ -446,7 +446,7 @@
           <option value="">— Saved presets —</option>
         </select>
         <button class="ig-btn" onclick="igLoadPreset()" style="font-size:.72rem;padding:.22rem .45rem;white-space:nowrap" title="Load preset">↩ Load</button>
-        <button class="ig-btn" onclick="igSavePreset()" style="font-size:.72rem;padding:.22rem .45rem;border-color:var(--neon);color:var(--neon);white-space:nowrap" title="Save current prompt as preset">💾 Save</button>
+        <button class="ig-btn" onclick="igSavePreset()" style="font-size:.72rem;padding:.22rem .45rem;border-color:var(--neon);color:var(--neon-ink, var(--neon));white-space:nowrap" title="Save current prompt as preset">💾 Save</button>
         <button class="ig-btn" onclick="igDeletePreset()" style="font-size:.72rem;padding:.22rem .38rem;color:#c44;border-color:#c44" title="Delete selected preset">✕</button>
       </div>
 
@@ -457,7 +457,7 @@
           <div id="tag-sources-list" style="display:flex;flex-direction:column;gap:0"></div>
           <!-- Custom source -->
           <div style="margin-top:.5rem;border-top:1px solid var(--border);padding-top:.5rem">
-            <div style="font-size:.68rem;color:var(--neon);margin-bottom:.3rem;text-transform:uppercase;letter-spacing:.06em">+ Custom source</div>
+            <div style="font-size:.68rem;color:var(--neon-ink, var(--neon));margin-bottom:.3rem;text-transform:uppercase;letter-spacing:.06em">+ Custom source</div>
             <div style="display:flex;gap:.25rem;flex-wrap:wrap">
               <input id="tag-custom-id" placeholder="ID (e.g. my-tags)" class="ig-input-text" style="flex:1;min-width:80px;font-size:.75rem">
               <input id="tag-custom-url" placeholder="CSV URL" class="ig-input-text" style="flex:2;min-width:160px;font-size:.75rem">
@@ -498,7 +498,7 @@
           </div>
           <div class="ig-i2i-preview" id="ig-i2i-preview" style="display:none">
             <img id="ig-init-img" src="" alt="source">
-            <button onclick="igClearInit()" style="background:transparent;border:none;color:var(--neon2);cursor:pointer;font-size:.75rem;padding:.1rem 0;font-family:inherit;display:block;margin-top:.2rem">✕ Remove</button>
+            <button onclick="igClearInit()" style="background:transparent;border:none;color:var(--neon2-ink, var(--neon2));cursor:pointer;font-size:.75rem;padding:.1rem 0;font-family:inherit;display:block;margin-top:.2rem">✕ Remove</button>
           </div>
           <div>
             <label class="ig-label">Denoising: <span id="ig-strength-val">0.65</span>
@@ -525,7 +525,7 @@
           </div>
           <div id="ig-cn-preview" style="display:none">
             <img id="ig-cn-img" src="" alt="control" style="max-width:100%;max-height:120px;border-radius:4px;border:1px solid var(--border);display:block;margin:.3rem 0">
-            <button onclick="igClearCN()" style="background:transparent;border:none;color:var(--neon2);cursor:pointer;font-size:.75rem;padding:.1rem 0;font-family:inherit;display:block">✕ Remove</button>
+            <button onclick="igClearCN()" style="background:transparent;border:none;color:var(--neon2-ink, var(--neon2));cursor:pointer;font-size:.75rem;padding:.1rem 0;font-family:inherit;display:block">✕ Remove</button>
           </div>
           <div>
             <label class="ig-label">Preprocessor</label>
@@ -567,7 +567,7 @@
           </div>
           <div id="ig-ipa-preview" style="display:none">
             <img id="ig-ipa-img" src="" alt="reference" style="max-width:100%;max-height:120px;border-radius:4px;border:1px solid var(--border);display:block;margin:.3rem 0">
-            <button onclick="igClearIPA()" style="background:transparent;border:none;color:var(--neon2);cursor:pointer;font-size:.75rem;padding:.1rem 0;font-family:inherit;display:block">✕ Remove</button>
+            <button onclick="igClearIPA()" style="background:transparent;border:none;color:var(--neon2-ink, var(--neon2));cursor:pointer;font-size:.75rem;padding:.1rem 0;font-family:inherit;display:block">✕ Remove</button>
           </div>
           <div>
             <label class="ig-label">Style strength: <span id="ig-ipa-str-val">0.60</span></label>
@@ -655,14 +655,14 @@
         <button class="ig-generate-btn" id="ig-generate-btn" onclick="igGenerate()">🎨 Generate</button>
         <button class="ig-btn" id="ig-bgjob-btn" onclick="igStartBackgroundJob()"
                 title="Generate in the background — keeps running even if you close this tab (useful for a large batch, hires-fix, or a big upscale)">🔒 Generate in Background</button>
-        <span id="ig-status" style="display:none;font-size:.82rem;color:var(--neon)">⏳ Generating…</span>
+        <span id="ig-status" style="display:none;font-size:.82rem;color:var(--neon-ink, var(--neon))">⏳ Generating…</span>
       </div>
       <div id="ig-jobs-panel" class="nd-jobs-panel" style="display:none;margin-top:.5rem"></div>
 
       <!-- Progress bar -->
       <div id="ig-progress-wrap" style="display:none">
         <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:.25rem">
-          <span style="font-size:.75rem;color:var(--neon)">Generating…</span>
+          <span style="font-size:.75rem;color:var(--neon-ink, var(--neon))">Generating…</span>
           <span id="ig-progress-text" style="font-size:.72rem;color:var(--text-dim)"></span>
         </div>
         <div id="ig-progress-bar-track">
@@ -681,9 +681,9 @@
       <!-- History -->
       <div id="ig-history-section" style="display:none;margin-top:.75rem">
         <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:.4rem;">
-          <span style="font-size:.72rem;color:var(--neon);text-transform:uppercase;letter-spacing:.06em;">🕘 Generated History</span>
+          <span style="font-size:.72rem;color:var(--neon-ink, var(--neon));text-transform:uppercase;letter-spacing:.06em;">🕘 Generated History</span>
           <button class="ig-btn" onclick="igClearHistory()"
-                  style="font-size:.68rem;padding:.15rem .4rem;color:var(--neon2);border-color:var(--neon2)">Clear all</button>
+                  style="font-size:.68rem;padding:.15rem .4rem;color:var(--neon2-ink, var(--neon2));border-color:var(--neon2)">Clear all</button>
         </div>
         <div id="ig-history-grid" class="ig-results-grid"></div>
       </div>

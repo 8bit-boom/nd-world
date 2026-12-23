@@ -81,7 +81,7 @@
 <style>
 #sr-wrap { max-width: 1900px; margin: 0 auto; padding: .7rem .9rem 1.2rem; }
 #sr-head { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem .6rem; margin-bottom: .6rem; }
-#sr-title { font-size: 1.15rem; color: var(--neon); margin: 0 .3rem 0 0; }
+#sr-title { font-size: 1.15rem; color: var(--neon-ink, var(--neon)); margin: 0 .3rem 0 0; }
 #sr-head select, #sr-head input { background: var(--bg3); border: 1px solid var(--border); color: var(--text); padding: .4rem .55rem; border-radius: 5px; font-size: .85rem; }
 #sr-add { position: relative; display: flex; gap: .3rem; flex: 1 1 22rem; min-width: 14rem; }
 #sr-q { flex: 1 1 auto; min-width: 8rem; }
@@ -191,7 +191,7 @@
 #sr-selbar input { background: var(--bg3); border: 1px solid var(--border); color: var(--text); padding: .3rem .5rem; border-radius: 4px; width: 11rem; }
 .sr-card.sr-picked { border-color: var(--neon); box-shadow: 0 0 0 2px var(--neon) inset; }
 .sr-selecting .sr-card::before { content: "○"; position: absolute; top: .2rem; left: .3rem; font-size: .8rem; color: var(--text-dim); }
-.sr-selecting .sr-card.sr-picked::before { content: "●"; color: var(--neon); }
+.sr-selecting .sr-card.sr-picked::before { content: "●"; color: var(--neon-ink, var(--neon)); }
 .sr-selecting .sr-card { padding-left: 1.3rem; }
 .sr-grip { cursor: grab; color: var(--text-dim); user-select: none; padding: 0 .2rem; }
 .sr-sec.sr-sec-over { outline: 2px dashed var(--neon3, var(--neon)); }
@@ -247,7 +247,7 @@ body.sr-fs-lock { overflow: hidden; }
 #sr-tonight h2 { margin: 0; font-size: .9rem; }
 #sr-tn-toggle { display: flex; align-items: center; gap: .6rem; width: 100%; min-height: 44px; padding: .4rem .7rem; background: none; border: 0; color: var(--text); font: inherit; cursor: pointer; text-align: left; }
 #sr-tn-toggle:focus-visible { outline: 2px solid var(--neon); outline-offset: -2px; }
-.sr-tn-title { font-weight: 600; color: var(--neon); white-space: nowrap; }
+.sr-tn-title { font-weight: 600; color: var(--neon-ink, var(--neon)); white-space: nowrap; }
 #sr-tn-label { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-dim); font-size: .78rem; }
 #sr-tn-body { padding: 0 .7rem .7rem; display: flex; flex-direction: column; gap: .5rem; }
 #sr-tn-session { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; font-size: .85rem; }

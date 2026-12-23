@@ -5,7 +5,7 @@
 <style>
 .cf { max-width:900px; margin:0 auto; }
 .cf-section { background:var(--bg2);border:1px solid var(--border);border-radius:8px;padding:1rem;margin-bottom:1rem; }
-.cf-section-title { font-size:.75rem;text-transform:uppercase;letter-spacing:.08em;color:var(--neon);margin-bottom:.75rem;border-bottom:1px solid var(--border);padding-bottom:.4rem;display:flex;align-items:center;justify-content:space-between; }
+.cf-section-title { font-size:.75rem;text-transform:uppercase;letter-spacing:.08em;color:var(--neon-ink, var(--neon));margin-bottom:.75rem;border-bottom:1px solid var(--border);padding-bottom:.4rem;display:flex;align-items:center;justify-content:space-between; }
 .cf-grid { display:grid;gap:.6rem; }
 .cf-grid-2 { grid-template-columns:1fr 1fr; }
 .cf-grid-3 { grid-template-columns:1fr 1fr 1fr; }
@@ -39,14 +39,14 @@
   background:transparent;border:1px solid var(--border);color:var(--text-dim);
   padding:.3rem .75rem;border-radius:4px;cursor:pointer;font-family:var(--font);font-size:.8rem;
 }
-.cf-add-btn:hover { border-color:var(--neon);color:var(--neon); }
+.cf-add-btn:hover { border-color:var(--neon);color:var(--neon-ink, var(--neon)); }
 .cf-preset-btn {
   background:transparent;border:1px solid #333;color:#666;
   padding:.2rem .55rem;border-radius:4px;cursor:pointer;font-family:var(--font);font-size:.72rem;
 }
-.cf-preset-btn:hover { border-color:var(--neon);color:var(--neon); }
+.cf-preset-btn:hover { border-color:var(--neon);color:var(--neon-ink, var(--neon)); }
 .cf-del-btn { background:transparent;border:none;color:#555;cursor:pointer;font-size:1rem;padding:0 .3rem; }
-.cf-del-btn:hover { color:var(--neon2); }
+.cf-del-btn:hover { color:var(--neon2-ink, var(--neon2)); }
 /* Feats/Equipment/Cyberware/Currency rows are full-width <input>s, which
    have a browser-default intrinsic min-width regardless of width:100% —
    on a narrow phone the table can end up wider than the viewport, and
@@ -61,11 +61,11 @@
 .cf-stat-row { display:flex;align-items:center;gap:.5rem;margin-bottom:.35rem; }
 .cf-stat-row label { font-size:.78rem;flex:1; }
 .cf-stat-row .stat-abbr-disp { font-size:.65rem;color:var(--text-dim);width:28px;text-align:right; }
-.cf-stat-row input[type=number] { width:60px;text-align:center;background:var(--bg2);border:1px solid var(--border);color:var(--neon);padding:.25rem;border-radius:4px;font-family:var(--font);font-size:.9rem;font-weight:bold;box-sizing:border-box; }
+.cf-stat-row input[type=number] { width:60px;text-align:center;background:var(--bg2);border:1px solid var(--border);color:var(--neon-ink, var(--neon));padding:.25rem;border-radius:4px;font-family:var(--font);font-size:.9rem;font-weight:bold;box-sizing:border-box; }
 .cf-stat-row input[type=number]:focus { border-color:var(--neon);outline:none; }
 
 .cf-derived-preview { background:var(--bg3);border:1px solid var(--border);border-radius:5px;padding:.5rem .75rem;font-size:.8rem;color:var(--text-dim);margin-bottom:.5rem; }
-.cf-derived-preview strong { color:var(--neon); }
+.cf-derived-preview strong { color:var(--neon-ink, var(--neon)); }
 
 @media (max-width:640px) {
   .cf-grid-2, .cf-grid-3 { grid-template-columns:1fr; }
@@ -76,7 +76,7 @@
 <div class="cf">
   <div style="display:flex;align-items:center;gap:1rem;margin-bottom:1rem;">
     <a href="{% if pc %}/characters/{{ pc.id }}{% else %}/characters{% endif %}" class="tap-link" style="color:var(--text-dim);font-size:.85rem;" aria-label="Back">←</a>
-    <h1 style="color:var(--neon);font-size:1.3rem;">{% if pc %}Edit {{ pc.name }}{% else %}New Character{% endif %}</h1>
+    <h1 style="color:var(--neon-ink, var(--neon));font-size:1.3rem;">{% if pc %}Edit {{ pc.name }}{% else %}New Character{% endif %}</h1>
   </div>
 
   <form method="post" action="{% if pc %}/characters/{{ pc.id }}/edit{% else %}/characters/new{% endif %}" enctype="multipart/form-data" id="char-form">
@@ -625,7 +625,7 @@ function renderCustomFields() {
           <label style="font-size:.7rem;color:var(--text-dim);text-transform:uppercase">${escVal(f.label)}</label>
           <div style="display:flex;gap:.4rem;align-items:center">
             <input type="number" data-cf="${f.id}_current" value="${escVal(curVal)}" min="0" placeholder="Current"
-                   style="background:var(--bg3);border:1px solid var(--border);color:var(--neon);padding:.35rem .5rem;border-radius:4px;font-family:var(--font);font-size:.9rem;width:70px">
+                   style="background:var(--bg3);border:1px solid var(--border);color:var(--neon-ink, var(--neon));padding:.35rem .5rem;border-radius:4px;font-family:var(--font);font-size:.9rem;width:70px">
             <span style="color:var(--text-dim)">/</span>
             <input type="number" data-cf="${f.id}_max" value="${escVal(maxVal)}" min="0" placeholder="Max"
                    style="background:var(--bg3);border:1px solid var(--border);color:var(--text);padding:.35rem .5rem;border-radius:4px;font-family:var(--font);font-size:.9rem;width:70px">
@@ -645,7 +645,7 @@ function renderCustomFields() {
       } else if (f.type === 'number') {
         wrap.innerHTML = `
           <label style="font-size:.7rem;color:var(--text-dim);text-transform:uppercase">${escVal(f.label)}</label>
-          <input type="number" data-cf="${f.id}" value="${escVal(val)||0}" style="background:var(--bg3);border:1px solid var(--border);color:var(--neon);padding:.35rem .5rem;border-radius:4px;font-family:var(--font);font-size:.9rem;font-weight:bold">`;
+          <input type="number" data-cf="${f.id}" value="${escVal(val)||0}" style="background:var(--bg3);border:1px solid var(--border);color:var(--neon-ink, var(--neon));padding:.35rem .5rem;border-radius:4px;font-family:var(--font);font-size:.9rem;font-weight:bold">`;
       } else {
         wrap.innerHTML = `
           <label style="font-size:.7rem;color:var(--text-dim);text-transform:uppercase">${escVal(f.label)}</label>

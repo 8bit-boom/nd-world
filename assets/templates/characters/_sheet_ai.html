@@ -7,21 +7,21 @@
 <style>
 #pc-ai { max-width:1100px; margin:0 auto 1rem; }
 #pc-ai details { background:var(--bg2); border:1px solid var(--border); border-radius:6px; }
-#pc-ai summary { cursor:pointer; padding:.6rem .9rem; font-size:.85rem; color:var(--neon); }
+#pc-ai summary { cursor:pointer; padding:.6rem .9rem; font-size:.85rem; color:var(--neon-ink, var(--neon)); }
 #pc-ai .pcai-body { padding:.2rem .9rem .9rem; }
 #pc-ai .pcai-controls { display:flex; gap:.6rem; flex-wrap:wrap; align-items:center; margin-bottom:.6rem; }
 #pc-ai label { font-size:.8rem; color:var(--text-dim); display:inline-flex; align-items:center; gap:.35rem; }
 #pc-ai select { background:var(--bg3); border:1px solid var(--border); color:var(--text); padding:.3rem .45rem; border-radius:4px; font-family:var(--font); font-size:16px; }
-#pc-ai button { background:var(--bg3); border:1px solid var(--neon); color:var(--neon); padding:.35rem .9rem; border-radius:4px; cursor:pointer; font-family:var(--font); font-size:.82rem; }
+#pc-ai button { background:var(--bg3); border:1px solid var(--neon); color:var(--neon-ink, var(--neon)); padding:.35rem .9rem; border-radius:4px; cursor:pointer; font-family:var(--font); font-size:.82rem; }
 #pc-ai button:disabled { opacity:.5; cursor:default; }
 #pc-ai .pcai-status { font-size:.78rem; color:var(--text-dim); }
-#pc-ai .pcai-err { color:var(--neon2); font-size:.82rem; }
+#pc-ai .pcai-err { color:var(--neon2-ink, var(--neon2)); font-size:.82rem; }
 #pc-ai h4 { margin:.9rem 0 .3rem; font-size:.72rem; text-transform:uppercase; letter-spacing:.06em; color:var(--text-dim); font-weight:normal; }
 #pc-ai ul { margin:0; padding-left:1.1rem; font-size:.85rem; }
 #pc-ai li { margin:.25rem 0; }
 #pc-ai .pcai-verdict { font-size:.92rem; margin:.4rem 0; }
 #pc-ai .pcai-sev { display:inline-block; font-size:.62rem; padding:.05rem .4rem; border-radius:10px; margin-right:.4rem; border:1px solid var(--border); text-transform:uppercase; }
-#pc-ai .pcai-sev.error { border-color:var(--neon2); color:var(--neon2); }
+#pc-ai .pcai-sev.error { border-color:var(--neon2); color:var(--neon2-ink, var(--neon2)); }
 #pc-ai .pcai-sev.warn { border-color:#da4; color:#da4; }
 </style>
 <div id="pc-ai" data-pc-id="{{ pc.id }}" data-is-gm="{{ 1 if request.state.user and request.state.user.is_gm else 0 }}">

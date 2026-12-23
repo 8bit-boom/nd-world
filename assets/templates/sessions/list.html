@@ -30,7 +30,7 @@
   {% endfor %}
 </div>
 {% else %}
-<p style="color:var(--text-dim);text-align:center;padding:2rem">No sessions logged yet. <a href="{{ '/sessions/new'|wq }}" style="color:var(--neon)">Log your first one</a>.</p>
+<p style="color:var(--text-dim);text-align:center;padding:2rem">No sessions logged yet. <a href="{{ '/sessions/new'|wq }}" style="color:var(--neon-ink, var(--neon))">Log your first one</a>.</p>
 {% endif %}
 {% include "_pagination.html" %}
 <script src="/static/js/nd-views.js?v={{ asset_v('js/nd-views.js') }}"></script>

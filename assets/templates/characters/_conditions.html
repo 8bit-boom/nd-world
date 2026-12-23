@@ -10,16 +10,16 @@
 {% for c in (conditions or []) %}{% if c | lower not in _presets_lower %}{% set _extra.items = _extra.items + [c] %}{% endif %}{% endfor %}
 <style>
 .cond-box { background:var(--bg2);border:1px solid var(--border);border-radius:8px;padding:.75rem 1rem;margin-bottom:1rem; }
-.cond-title { font-size:.65rem;text-transform:uppercase;letter-spacing:.08em;color:var(--neon);margin-bottom:.5rem; }
+.cond-title { font-size:.65rem;text-transform:uppercase;letter-spacing:.08em;color:var(--neon-ink, var(--neon));margin-bottom:.5rem; }
 .cond-row { display:flex;gap:.4rem;flex-wrap:wrap; }
 .cond-chip { background:var(--bg3);border:1px solid var(--border);color:var(--text-dim);padding:.3rem .65rem;border-radius:20px;cursor:pointer;font-family:var(--font);font-size:.78rem;transition:all .15s; }
-.cond-chip.active { background:var(--neon2);border-color:var(--neon2);color:#000;font-weight:bold; }
-.cond-chip:hover:not(.active):not(:disabled) { border-color:var(--neon2);color:var(--neon2); }
+.cond-chip.active { background:var(--neon2);border-color:var(--neon2);color:var(--on-neon2, #000);font-weight:bold; }
+.cond-chip:hover:not(.active):not(:disabled) { border-color:var(--neon2);color:var(--neon2-ink, var(--neon2)); }
 .cond-chip:disabled { cursor:default;opacity:.7; }
 .cond-add { display:flex;gap:.4rem;margin-top:.55rem;max-width:340px; }
 .cond-add input { flex:1;min-width:0;background:var(--bg3);border:1px solid var(--border);color:var(--text);padding:.3rem .6rem;border-radius:4px;font-family:var(--font);font-size:.8rem; }
 .cond-add button { background:var(--bg3);border:1px solid var(--border);color:var(--text-dim);padding:.3rem .7rem;border-radius:4px;cursor:pointer;font-family:var(--font);font-size:.78rem; }
-.cond-add button:hover { border-color:var(--neon);color:var(--neon); }
+.cond-add button:hover { border-color:var(--neon);color:var(--neon-ink, var(--neon)); }
 .cond-note { font-size:.72rem;color:#e07070;min-height:1em;margin-top:.3rem; }
 </style>
 <section class="cond-box" aria-label="Conditions">

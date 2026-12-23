@@ -4,13 +4,13 @@
 {% block content %}
 <div style="max-width:860px;margin:0 auto;padding:1.5rem 1rem">
   <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:1rem;flex-wrap:wrap;gap:.5rem">
-    <h1 style="color:var(--neon);font-size:1.3rem;margin:0">🗒 Facts</h1>
+    <h1 style="color:var(--neon-ink, var(--neon));font-size:1.3rem;margin:0">🗒 Facts</h1>
     {% if request.state.user and request.state.user.is_gm %}<a href="/workbench?source=fact:suggest" class="btn-new" style="text-decoration:none">World Workbench</a>{% endif %}
   </div>
 
   <!-- Recap → Facts (local model) -->
   <div style="background:var(--bg2);border:1px solid var(--border);border-radius:6px;padding:1.25rem;margin-bottom:1rem">
-    <h2 style="color:var(--neon);font-size:.95rem;margin:0 0 .5rem">✨ Turn a recap into facts</h2>
+    <h2 style="color:var(--neon-ink, var(--neon));font-size:.95rem;margin:0 0 .5rem">✨ Turn a recap into facts</h2>
     <p style="font-size:.82rem;color:var(--text-dim);margin:0 0 .8rem">
       Write a terse recap of what happened — the local AI model splits it into discrete facts and
       guesses which ones the players already know. Parsing runs as a background job, so a long
@@ -63,19 +63,19 @@
       <input type="text" id="parse-extra-instructions" placeholder="Extra instructions for this parse (optional)…"
              title="One-off steering for this parse, e.g. &quot;only extract facts about the Thornwood Syndicate&quot; or &quot;ignore combat mechanics talk&quot;"
              style="flex:1;min-width:220px;background:var(--bg3);border:1px solid var(--border);color:var(--text);padding:.3rem .5rem;font-family:var(--font);font-size:.78rem;border-radius:3px;box-sizing:border-box">
-      <button type="button" id="parse-btn" style="background:var(--neon);color:#000;border:none;padding:.4rem 1rem;font-size:.85rem;font-weight:bold;border-radius:3px;cursor:pointer">Parse with AI</button>
+      <button type="button" id="parse-btn" style="background:var(--neon);color:var(--on-neon, #000);border:none;padding:.4rem 1rem;font-size:.85rem;font-weight:bold;border-radius:3px;cursor:pointer">Parse with AI</button>
       <button type="button" id="restore-parse-btn" style="background:var(--bg3);border:1px solid var(--border);color:var(--text-dim);padding:.4rem .8rem;font-size:.8rem;border-radius:3px;cursor:pointer"
               title="Reload the draft from your most recent finished parse — the draft is saved on the server, so it survives a page reload">Restore last parse</button>
       <span id="parse-status" style="font-size:.8rem;color:var(--text-dim)"></span>
     </div>
 
     <div id="draft-panel" style="display:none;margin-top:1rem;padding-top:1rem;border-top:1px solid var(--border)">
-      <h3 style="color:var(--neon);font-size:.85rem;margin:0 0 .6rem">Review before saving</h3>
+      <h3 style="color:var(--neon-ink, var(--neon));font-size:.85rem;margin:0 0 .6rem">Review before saving</h3>
       <div id="draft-empty-note" style="display:none;font-size:.82rem;color:var(--text-dim);background:var(--bg3);border:1px dashed var(--border);border-radius:4px;padding:.6rem .8rem;margin-bottom:.6rem"></div>
       <div id="draft-list" style="display:flex;flex-direction:column;gap:.5rem;margin-bottom:.6rem"></div>
       <div style="display:flex;gap:.5rem;flex-wrap:wrap">
         <button type="button" id="draft-add-btn" style="background:var(--bg3);border:1px solid var(--border);color:var(--text-dim);padding:.35rem .8rem;font-size:.8rem;border-radius:3px;cursor:pointer">+ Add row</button>
-        <button type="button" id="draft-save-btn" style="background:var(--neon);color:#000;border:none;padding:.4rem 1.1rem;font-size:.85rem;font-weight:bold;border-radius:3px;cursor:pointer">Confirm &amp; Save</button>
+        <button type="button" id="draft-save-btn" style="background:var(--neon);color:var(--on-neon, #000);border:none;padding:.4rem 1.1rem;font-size:.85rem;font-weight:bold;border-radius:3px;cursor:pointer">Confirm &amp; Save</button>
         <span id="draft-status" style="font-size:.8rem;color:var(--text-dim)"></span>
       </div>
     </div>
@@ -83,7 +83,7 @@
 
   <!-- Facts → Folk tale / song -->
   <div style="background:var(--bg2);border:1px solid var(--border);border-radius:6px;padding:1.25rem;margin-bottom:1rem">
-    <h2 style="color:var(--neon);font-size:.95rem;margin:0 0 .5rem">🎵 Turn Facts into a folk tale or song</h2>
+    <h2 style="color:var(--neon-ink, var(--neon));font-size:.95rem;margin:0 0 .5rem">🎵 Turn Facts into a folk tale or song</h2>
     <p style="font-size:.82rem;color:var(--text-dim);margin:0 0 .8rem">
       Weaves the logged Facts into an in-world legend, tale, or song a bard or NPC might tell — a piece of flavor lore built from what actually happened, not a recap edit. Pick a session to scope it, or leave blank to draw on every fact in the world.
     </p>
@@ -105,7 +105,7 @@
       </label>
       <input type="text" id="tale-instruction" placeholder="Optional style note — e.g. &quot;as a sailor's shanty&quot;"
              style="flex:1;min-width:200px;background:var(--bg3);border:1px solid var(--border);color:var(--text);padding:.3rem .5rem;font-family:var(--font);font-size:.8rem;border-radius:3px">
-      <button type="button" id="tale-run-btn" style="background:var(--neon);color:#000;border:none;padding:.4rem 1rem;font-size:.85rem;font-weight:bold;border-radius:3px;cursor:pointer">Generate</button>
+      <button type="button" id="tale-run-btn" style="background:var(--neon);color:var(--on-neon, #000);border:none;padding:.4rem 1rem;font-size:.85rem;font-weight:bold;border-radius:3px;cursor:pointer">Generate</button>
       <span id="tale-status" style="font-size:.8rem;color:var(--text-dim)"></span>
     </div>
     <div id="tale-result-wrap" style="display:none;margin-top:.8rem;padding-top:.8rem;border-top:1px solid var(--border)">
@@ -150,7 +150,7 @@
     <span style="font-size:.78rem;color:var(--text-dim)">🏷</span>
     {% for tag, count in top_tags %}
     <a href="#" data-facts-tag-chip="{{ tag }}" onclick="event.preventDefault(); factsFilterByTag({{ tag|tojson }})"
-       style="color:var(--neon3);text-decoration:none;padding:.1em .5em;border:1px solid var(--border);border-radius:3px;font-size:.72rem;background:var(--bg3)">{{ tag }} <span style="color:var(--text-dim)">{{ count }}</span></a>
+       style="color:var(--neon3-ink, var(--neon3));text-decoration:none;padding:.1em .5em;border:1px solid var(--border);border-radius:3px;font-size:.72rem;background:var(--bg3)">{{ tag }} <span style="color:var(--text-dim)">{{ count }}</span></a>
     {% endfor %}
   </div>
   {% endif %}
@@ -167,7 +167,7 @@
     {% for group in groups %}
     <details class="facts-group" data-facts-group {% if loop.first %}open{% endif %}
               style="background:var(--bg2);border:1px solid var(--border);border-radius:6px;padding:.15rem .9rem">
-      <summary style="cursor:pointer;padding:.6rem 0;font-size:.9rem;color:var(--neon);font-weight:600;list-style:none;display:flex;align-items:center;gap:.5rem">
+      <summary style="cursor:pointer;padding:.6rem 0;font-size:.9rem;color:var(--neon-ink, var(--neon));font-weight:600;list-style:none;display:flex;align-items:center;gap:.5rem">
         <span>{{ group.label }}</span>
         <span data-facts-group-count style="font-size:.75rem;color:var(--text-dim);font-weight:normal">({{ group.facts|length }})</span>
         {% if group.session %}
@@ -365,7 +365,7 @@ async function factsSaveTale() {
     });
     if (!res.ok) throw await ndApiErrorFrom(res);
     const data = await res.json();
-    status.innerHTML = '✓ Saved — <a href="/entity/' + data.id + '" style="color:var(--neon)">view</a>';
+    status.innerHTML = '✓ Saved — <a href="/entity/' + data.id + '" style="color:var(--neon-ink, var(--neon))">view</a>';
   } catch (e) {
     status.textContent = 'Failed: ' + e.message;
   } finally {

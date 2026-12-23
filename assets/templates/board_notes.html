@@ -4,7 +4,7 @@
 {% block content %}
 <div style="max-width:900px;margin:0 auto;padding:1.5rem 1rem">
   <a href="{{ ('/boards/' + board.slug)|wq }}" style="color:var(--text-dim);font-size:.82rem;text-decoration:none">← Back to the board</a>
-  <h1 style="color:var(--neon);font-size:1.3rem;margin:.5rem 0 .2rem">📌 {{ board.name }} — notes</h1>
+  <h1 style="color:var(--neon-ink, var(--neon));font-size:1.3rem;margin:.5rem 0 .2rem">📌 {{ board.name }} — notes</h1>
   {% if board.description %}<p style="color:var(--text-dim);font-size:.85rem;margin:0 0 .8rem">{{ board.description }}</p>{% endif %}
   {% if notes %}
   {{ view_bar("board_notes", "bn-notes", request) }}
@@ -29,7 +29,7 @@
 </div>
 <style>
 .pn-note { border-bottom:1px solid var(--border); padding:.8rem 0; }
-.pn-note-title { font-weight:bold; color:var(--neon); margin-bottom:.2rem; }
+.pn-note-title { font-weight:bold; color:var(--neon-ink, var(--neon)); margin-bottom:.2rem; }
 .pn-note-date { font-size:.7rem; color:var(--text-dim); margin-bottom:.4rem; }
 .pn-note-content { font-size:.9rem; }
 .bn-body { white-space:pre-wrap; overflow-wrap:anywhere; margin:0 0 .4rem; }

@@ -3,7 +3,7 @@
 
   <!-- Ollama status + search -->
   <div style="display:flex;align-items:center;gap:.75rem;margin-bottom:1rem;flex-wrap:wrap">
-    <span style="font-size:1rem;color:var(--neon);font-weight:700;letter-spacing:.05em">🤖 Ollama Models</span>
+    <span style="font-size:1rem;color:var(--neon-ink, var(--neon));font-weight:700;letter-spacing:.05em">🤖 Ollama Models</span>
     <span id="mp-status-dot" style="width:8px;height:8px;border-radius:50%;background:#444;flex-shrink:0" title="checking…"></span>
     <span id="mp-status-txt" style="font-size:.78rem;color:var(--text-dim)">Checking…</span>
     <input id="mp-search" type="text" placeholder="Filter models…"
@@ -14,7 +14,7 @@
 
   <!-- Default models per surface -->
   <div style="border:1px solid var(--border);border-radius:6px;padding:.8rem 1rem;background:var(--bg2);margin-bottom:1.2rem">
-    <div style="font-size:.75rem;color:var(--neon);text-transform:uppercase;letter-spacing:.08em;margin-bottom:.6rem">🎯 Default Models</div>
+    <div style="font-size:.75rem;color:var(--neon-ink, var(--neon));text-transform:uppercase;letter-spacing:.08em;margin-bottom:.6rem">🎯 Default Models</div>
     <div style="display:flex;flex-direction:column;gap:.5rem" id="mp-defaults">
       <label style="display:flex;align-items:center;gap:.6rem;font-size:.82rem;color:var(--text-dim)">
         <span style="width:70px;flex-shrink:0">Chat</span>
@@ -59,7 +59,7 @@
   <!-- Resident in memory (VRAM/RAM) -->
   <div style="border:1px solid var(--border);border-radius:6px;padding:.8rem 1rem;background:var(--bg2);margin-bottom:1.2rem">
     <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:.55rem">
-      <span style="font-size:.75rem;color:var(--neon);text-transform:uppercase;letter-spacing:.08em">🧠 Resident in Memory</span>
+      <span style="font-size:.75rem;color:var(--neon-ink, var(--neon));text-transform:uppercase;letter-spacing:.08em">🧠 Resident in Memory</span>
       <button class="ig-btn" onclick="mpLoadResident()" style="font-size:.7rem;padding:.15rem .5rem" aria-label="Refresh resident models" title="Refresh resident models">↺</button>
     </div>
     <div id="mp-resident-list" style="display:flex;flex-direction:column;gap:.4rem">
@@ -75,7 +75,7 @@
   <!-- Unsloth Studio hub (shown only when the Unsloth backend is active) -->
   <div id="mp-unsloth-hub" style="display:none;border:1px solid var(--border);border-radius:6px;padding:.8rem 1rem;background:var(--bg2);margin-bottom:1rem">
     <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:.55rem">
-      <span style="font-size:.75rem;color:var(--neon);text-transform:uppercase;letter-spacing:.08em">🌐 Studio Model Hub</span>
+      <span style="font-size:.75rem;color:var(--neon-ink, var(--neon));text-transform:uppercase;letter-spacing:.08em">🌐 Studio Model Hub</span>
       <button class="ig-btn" onclick="mpUnslothLoad()" style="font-size:.7rem;padding:.15rem .5rem" aria-label="Refresh Studio model hub" title="Refresh Studio model hub">↺</button>
     </div>
     <p style="font-size:.72rem;color:var(--text-dim);margin:0 0 .6rem">
@@ -92,7 +92,7 @@
       <button class="ig-btn" onclick="mpUnslothDownload()" style="font-size:.75rem;padding:.25rem .7rem">⬇ Download</button>
     </div>
     <div id="mp-unsloth-download-progress" style="display:none;margin-bottom:.7rem">
-      <div style="font-size:.78rem;color:var(--neon);margin-bottom:.25rem" id="mp-unsloth-dl-label">Downloading…</div>
+      <div style="font-size:.78rem;color:var(--neon-ink, var(--neon));margin-bottom:.25rem" id="mp-unsloth-dl-label">Downloading…</div>
       <div style="background:var(--bg3);border-radius:3px;height:8px;overflow:hidden">
         <div id="mp-unsloth-dl-bar" style="height:100%;width:0%;background:var(--neon);border-radius:3px;transition:width .3s"></div>
       </div>
@@ -105,7 +105,7 @@
 
   <!-- Add custom model -->
   <div style="border:1px solid var(--border);border-radius:6px;padding:.8rem 1rem;background:var(--bg2);margin-bottom:1rem">
-    <div style="font-size:.75rem;color:var(--neon);text-transform:uppercase;letter-spacing:.08em;margin-bottom:.55rem">+ Add / Download Model</div>
+    <div style="font-size:.75rem;color:var(--neon-ink, var(--neon));text-transform:uppercase;letter-spacing:.08em;margin-bottom:.55rem">+ Add / Download Model</div>
     <div style="display:flex;gap:.5rem;flex-wrap:wrap;align-items:flex-start">
       <div style="flex:1;min-width:200px;display:flex;flex-direction:column;gap:.3rem">
         <input id="mp-add-id" type="text" placeholder="Model ID — e.g. llama3.2:3b or hf.co/…"
@@ -114,15 +114,15 @@
         <div style="font-size:.7rem;color:var(--text-dim)">
           Browse models at
           <a href="https://ollama.com/library" target="_blank" rel="noopener"
-             style="color:var(--neon);text-decoration:none">ollama.com/library</a>
+             style="color:var(--neon-ink, var(--neon));text-decoration:none">ollama.com/library</a>
         </div>
       </div>
       <button class="ig-btn" onclick="mpAddAndPull()"
-              style="border-color:var(--neon);color:var(--neon);padding:.38rem 1rem;white-space:nowrap">⬇ Pull &amp; Add</button>
+              style="border-color:var(--neon);color:var(--neon-ink, var(--neon));padding:.38rem 1rem;white-space:nowrap">⬇ Pull &amp; Add</button>
     </div>
     <!-- Pull progress -->
     <div id="mp-pull-progress" style="display:none;margin-top:.65rem">
-      <div style="font-size:.78rem;color:var(--neon);margin-bottom:.25rem" id="mp-pull-label">Pulling…</div>
+      <div style="font-size:.78rem;color:var(--neon-ink, var(--neon));margin-bottom:.25rem" id="mp-pull-label">Pulling…</div>
       <div style="height:5px;background:var(--bg3);border-radius:3px;overflow:hidden">
         <div id="mp-pull-bar" style="height:100%;width:0%;background:var(--neon);border-radius:3px;transition:width .2s"></div>
       </div>
@@ -131,7 +131,7 @@
 
   <!-- Search Hugging Face -->
   <div style="border:1px solid var(--border);border-radius:6px;padding:.8rem 1rem;background:var(--bg2);margin-bottom:1rem">
-    <div style="font-size:.75rem;color:var(--neon);text-transform:uppercase;letter-spacing:.08em;margin-bottom:.55rem">🔎 Search Hugging Face</div>
+    <div style="font-size:.75rem;color:var(--neon-ink, var(--neon));text-transform:uppercase;letter-spacing:.08em;margin-bottom:.55rem">🔎 Search Hugging Face</div>
     <div style="font-size:.75rem;color:var(--text-dim);margin-bottom:.55rem">
       Finds GGUF-format models on Hugging Face — the only format Ollama can pull directly. Pick a file
       and it downloads the same way as Pull &amp; Add above.
@@ -147,7 +147,7 @@
 
   <!-- Upload a local .gguf -->
   <div style="border:1px solid var(--border);border-radius:6px;padding:.8rem 1rem;background:var(--bg2);margin-bottom:1rem">
-    <div style="font-size:.75rem;color:var(--neon);text-transform:uppercase;letter-spacing:.08em;margin-bottom:.55rem">⬆ Upload from your PC</div>
+    <div style="font-size:.75rem;color:var(--neon-ink, var(--neon));text-transform:uppercase;letter-spacing:.08em;margin-bottom:.55rem">⬆ Upload from your PC</div>
     <div style="font-size:.75rem;color:var(--text-dim);margin-bottom:.55rem">
       Already have a .gguf file downloaded? Upload it straight into Ollama — no size limit beyond disk
       space, large files upload in parts automatically.
@@ -162,9 +162,9 @@
     </div>
     <div id="mp-upload-filename" style="font-size:.72rem;color:var(--text-dim);margin-top:.3rem"></div>
     <button class="ig-btn" id="mp-upload-btn" onclick="mpUploadModel()" disabled
-            style="margin-top:.5rem;border-color:var(--neon);color:var(--neon)">⬆ Upload &amp; Import</button>
+            style="margin-top:.5rem;border-color:var(--neon);color:var(--neon-ink, var(--neon))">⬆ Upload &amp; Import</button>
     <div id="mp-upload-progress" style="display:none;margin-top:.65rem">
-      <div style="font-size:.78rem;color:var(--neon);margin-bottom:.25rem" id="mp-upload-label">Starting…</div>
+      <div style="font-size:.78rem;color:var(--neon-ink, var(--neon));margin-bottom:.25rem" id="mp-upload-label">Starting…</div>
       <div style="height:5px;background:var(--bg3);border-radius:3px;overflow:hidden">
         <div id="mp-upload-bar" style="height:100%;width:0%;background:var(--neon);border-radius:3px;transition:width .2s"></div>
       </div>
@@ -173,7 +173,7 @@
 
   <!-- Quick-pick popular models -->
   <div style="border:1px solid var(--border);border-radius:6px;padding:.8rem 1rem;background:var(--bg2)">
-    <div style="font-size:.75rem;color:var(--neon);text-transform:uppercase;letter-spacing:.08em;margin-bottom:.55rem">Popular Models</div>
+    <div style="font-size:.75rem;color:var(--neon-ink, var(--neon));text-transform:uppercase;letter-spacing:.08em;margin-bottom:.55rem">Popular Models</div>
     <div style="display:flex;flex-wrap:wrap;gap:.35rem" id="mp-popular">
       {% for m in [
         ('llama3.2:3b',       'Llama 3.2 3B',  '~2 GB'),

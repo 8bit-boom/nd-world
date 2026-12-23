@@ -19,7 +19,7 @@
   </p>
   {% endif %}
   <div id="studio-mixed-content-warning" style="display:none;background:var(--bg2);border:1px solid var(--neon2);border-radius:6px;padding:1rem;margin-bottom:.8rem">
-    <strong style="color:var(--neon2);font-size:.9rem">⚠ Mixed-content embed impossible</strong>
+    <strong style="color:var(--neon2-ink, var(--neon2));font-size:.9rem">⚠ Mixed-content embed impossible</strong>
     <p style="font-size:.82rem;color:var(--text-dim);margin:.5rem 0 0">
       Your site is served over <strong>https</strong>, but the Studio Console URL above is
       <strong>http</strong>. Browsers silently upgrade the frame to https, which fails against
@@ -34,7 +34,7 @@
           sandbox="allow-scripts allow-same-origin allow-forms" allow="clipboard-read; clipboard-write; microphone" loading="lazy"></iframe>
   {% else %}
   <div style="background:var(--bg2);border:1px solid var(--border);border-radius:6px;padding:1.5rem;max-width:640px;margin-top:1rem">
-    <h2 style="font-size:.95rem;color:var(--neon);margin:0 0 .6rem">Studio isn't configured</h2>
+    <h2 style="font-size:.95rem;color:var(--neon-ink, var(--neon));margin:0 0 .6rem">Studio isn't configured</h2>
     <p style="font-size:.85rem;color:var(--text-dim);margin:0 0 .8rem">
       Set <strong>UNSLOTH_URL</strong> (and <strong>UNSLOTH_API_KEY</strong>) in the environment
       or under Settings → System, then reload this page. The console embeds the Studio

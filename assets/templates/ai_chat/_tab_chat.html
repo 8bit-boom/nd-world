@@ -33,7 +33,7 @@
                style="width:100%;background:var(--bg3);border:1px solid var(--border);color:var(--text);padding:.3rem .5rem;font-family:inherit;font-size:.78rem;border-radius:3px;box-sizing:border-box">
         <textarea id="qp-text" rows="2" placeholder="Prompt text…"
                   style="width:100%;background:var(--bg3);border:1px solid var(--border);color:var(--text);padding:.3rem .5rem;font-family:inherit;font-size:.78rem;border-radius:3px;box-sizing:border-box;resize:vertical"></textarea>
-        <button class="new-chat-btn" type="button" onclick="addQuickPrompt()" style="border-color:var(--neon);color:var(--neon)">+ Add</button>
+        <button class="new-chat-btn" type="button" onclick="addQuickPrompt()" style="border-color:var(--neon);color:var(--neon-ink, var(--neon))">+ Add</button>
       </div>
     </div>
 
@@ -62,7 +62,7 @@
         <textarea id="preset-system-extra" rows="2" placeholder="Persona / extra instructions…"
                   style="width:100%;background:var(--bg3);border:1px solid var(--border);color:var(--text);padding:.3rem .5rem;font-family:inherit;font-size:.78rem;border-radius:3px;box-sizing:border-box;resize:vertical"></textarea>
         <div style="display:flex;gap:.3rem">
-          <button class="new-chat-btn" type="button" onclick="savePreset()" style="flex:1;border-color:var(--neon);color:var(--neon)">💾 Save</button>
+          <button class="new-chat-btn" type="button" onclick="savePreset()" style="flex:1;border-color:var(--neon);color:var(--neon-ink, var(--neon))">💾 Save</button>
           <button class="new-chat-btn" type="button" onclick="deletePreset()" style="flex:1;color:#c44;border-color:#c44">✕ Delete</button>
         </div>
       </div>
@@ -74,7 +74,7 @@
       <div id="ctx-panel" style="display:none;margin-top:.4rem;background:var(--bg3);border:1px solid var(--border);border-radius:4px;padding:.5rem .6rem;font-size:.76rem;max-height:220px;overflow-y:auto">
         <div id="ctx-panel-retrieved"></div>
         <div id="ctx-panel-pinned-wrap" style="margin-top:.5rem;padding-top:.4rem;border-top:1px solid var(--border);display:none">
-          <div style="color:var(--neon);font-size:.7rem;text-transform:uppercase;letter-spacing:.05em;margin-bottom:.25rem">📌 Pinned (every message)</div>
+          <div style="color:var(--neon-ink, var(--neon));font-size:.7rem;text-transform:uppercase;letter-spacing:.05em;margin-bottom:.25rem">📌 Pinned (every message)</div>
           <div id="ctx-panel-pinned"></div>
         </div>
       </div>
@@ -83,14 +83,14 @@
         <input type="range" id="ctx-limit" min="5" max="250" step="5" value="25"
                style="flex:1;min-width:0;accent-color:var(--neon);cursor:pointer"
                oninput="document.getElementById('ctx-limit-val').textContent=this.value==250?'max':this.value">
-        <span id="ctx-limit-val" style="font-size:.72rem;color:var(--neon);min-width:2.4rem;text-align:right">25</span>
+        <span id="ctx-limit-val" style="font-size:.72rem;color:var(--neon-ink, var(--neon));min-width:2.4rem;text-align:right">25</span>
       </div>
       <div style="display:flex;align-items:center;gap:.4rem;margin-top:.3rem">
         <label for="notes-limit" style="font-size:.72rem;color:var(--text-dim);white-space:nowrap" title="Extra notes included per message (0 = off)">Notes:</label>
         <input type="range" id="notes-limit" min="0" max="20" step="1" value="5"
                style="flex:1;min-width:0;accent-color:var(--neon);cursor:pointer"
                oninput="document.getElementById('notes-limit-val').textContent=this.value==0?'off':this.value">
-        <span id="notes-limit-val" style="font-size:.72rem;color:var(--neon);min-width:2.4rem;text-align:right">5</span>
+        <span id="notes-limit-val" style="font-size:.72rem;color:var(--neon-ink, var(--neon));min-width:2.4rem;text-align:right">5</span>
       </div>
     </div>
 
@@ -152,7 +152,7 @@
     <div id="ai-jobs-panel" class="nd-jobs-panel" style="display:none;margin:0 1.2rem"></div>
     <div id="chat-jobs-panel" class="nd-jobs-panel" style="display:none;margin:0 1.2rem"></div>
     <div style="padding:.25rem 1.2rem 0;font-size:.72rem;color:var(--text-dim);display:flex;justify-content:space-between;align-items:center;gap:.5rem">
-      <span>Model: <span id="active-model-label" style="color:var(--neon)">—</span></span>
+      <span>Model: <span id="active-model-label" style="color:var(--neon-ink, var(--neon))">—</span></span>
       <label style="display:inline-flex;align-items:center;gap:.25rem;cursor:pointer"
              title="Uses the model's 'thinking'/reasoning mode for this reply — usually better quality, but slower and can leave a small/tight-context model with no room left to answer. On by default; remembered per-browser.">
         <input type="checkbox" id="ai-think-checkbox" checked onchange="ndSetThinkEnabled(this.checked)">🧠 Thinking
@@ -197,14 +197,14 @@
         <input type="range" id="ctx-limit-mob" min="5" max="250" step="5" value="25"
                style="flex:1;min-width:0;accent-color:var(--neon);cursor:pointer"
                oninput="syncRagSliders('entities',this.value)">
-        <span id="ctx-limit-mob-val" style="font-size:.72rem;color:var(--neon);min-width:2.4rem;text-align:right">25</span>
+        <span id="ctx-limit-mob-val" style="font-size:.72rem;color:var(--neon-ink, var(--neon));min-width:2.4rem;text-align:right">25</span>
       </div>
       <div style="display:flex;align-items:center;gap:.4rem">
         <label style="font-size:.72rem;color:var(--text-dim);white-space:nowrap;min-width:4rem" title="Extra notes included per message (0 = off)">Notes:</label>
         <input type="range" id="notes-limit-mob" min="0" max="20" step="1" value="5"
                style="flex:1;min-width:0;accent-color:var(--neon);cursor:pointer"
                oninput="syncRagSliders('notes',this.value)">
-        <span id="notes-limit-mob-val" style="font-size:.72rem;color:var(--neon);min-width:2.4rem;text-align:right">5</span>
+        <span id="notes-limit-mob-val" style="font-size:.72rem;color:var(--neon-ink, var(--neon));min-width:2.4rem;text-align:right">5</span>
       </div>
     </div>
 
@@ -286,7 +286,7 @@
       </select>
     </div>
     <div id="project-workbench-link" style="display:none;margin:.75rem 0;font-size:.82rem">
-      <a id="project-workbench-href" href="/workbench" style="color:var(--neon)">🧭 Open this project in the World Workbench →</a>
+      <a id="project-workbench-href" href="/workbench" style="color:var(--neon-ink, var(--neon))">🧭 Open this project in the World Workbench →</a>
       <span style="color:var(--text-dim)"> (sources, agent, drafts, audits and reports have their own page now)</span>
     </div>
     <div style="display:flex;gap:.5rem;justify-content:flex-end;margin-top:.75rem">

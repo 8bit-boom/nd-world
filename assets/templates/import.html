@@ -2,7 +2,7 @@
 {% block title %}Import — {{ world.name if world else 'N&D World' }}{% endblock %}
 {% block content %}
 <div style="max-width:820px;margin:0 auto;padding:1.5rem 1rem">
-  <h1 style="color:var(--neon);font-size:1.3rem;margin:0 0 .3rem">📥 Import</h1>
+  <h1 style="color:var(--neon-ink, var(--neon));font-size:1.3rem;margin:0 0 .3rem">📥 Import</h1>
   <p style="color:var(--text-dim);font-size:.85rem;margin:0 0 1.25rem">
     Paste or upload a JSON file. It'll figure out what kind of content it is —
     schematic elements, entities, player characters, stat-block/sheet templates,
@@ -13,14 +13,14 @@
   </p>
 
   <div style="background:var(--bg2);border:1px solid var(--border);border-radius:6px;padding:1.25rem;margin-bottom:1rem">
-    <h2 style="color:var(--neon);font-size:.9rem;margin:0 0 .4rem">📦 Import from an archive (.zip, .7z)</h2>
+    <h2 style="color:var(--neon-ink, var(--neon));font-size:.9rem;margin:0 0 .4rem">📦 Import from an archive (.zip, .7z)</h2>
     <p style="color:var(--text-dim);font-size:.82rem;margin:0 0 .8rem">
       Drop a whole folder of notes as a .zip or .7z. nd-world unpacks it in a private area, lists what is inside and what it can read, you choose what to
       import. Notes with frontmatter (Obsidian vaults), tables and nd-world exports become entries without the AI, pictures and clips are attached to the entries
       they belong to, and the AI reads the documents you choose. Nothing is added to your world until you review the proposals. Password-protected archives
       cannot be opened, and RAR files only when this server was built with RAR support.
     </p>
-    <button type="button" data-archive-import id="nd-ai-open" style="background:var(--bg3);border:1px solid var(--neon);color:var(--neon);padding:.45rem 1.1rem;font-size:.85rem;border-radius:3px;cursor:pointer;min-height:44px">📦 Import from an archive…</button>
+    <button type="button" data-archive-import id="nd-ai-open" style="background:var(--bg3);border:1px solid var(--neon);color:var(--neon-ink, var(--neon));padding:.45rem 1.1rem;font-size:.85rem;border-radius:3px;cursor:pointer;min-height:44px">📦 Import from an archive…</button>
   </div>
 
   <div style="background:var(--bg2);border:1px solid var(--border);border-radius:6px;padding:1.25rem;margin-bottom:1rem">
@@ -33,23 +33,23 @@
     <textarea id="json-input" rows="14" placeholder="Paste JSON here, or choose a file above…"
       style="width:100%;box-sizing:border-box;background:var(--bg3);border:1px solid var(--border);color:var(--text);padding:.6rem .75rem;font-family:monospace;font-size:.8rem;border-radius:3px"></textarea>
     <div style="display:flex;gap:.75rem;margin-top:.75rem;align-items:center">
-      <button type="button" id="analyze-btn" style="background:var(--bg3);border:1px solid var(--neon);color:var(--neon);padding:.4rem 1rem;font-size:.85rem;border-radius:3px;cursor:pointer">Analyze</button>
+      <button type="button" id="analyze-btn" style="background:var(--bg3);border:1px solid var(--neon);color:var(--neon-ink, var(--neon));padding:.4rem 1rem;font-size:.85rem;border-radius:3px;cursor:pointer">Analyze</button>
       <span id="analyze-result" aria-live="polite" style="font-size:.85rem;color:var(--text-dim)"></span>
     </div>
   </div>
 
   <div id="params-box" style="display:none;background:var(--bg2);border:1px solid var(--border);border-radius:6px;padding:1.25rem;margin-bottom:1rem">
-    <h2 style="color:var(--neon);font-size:.9rem;margin:0 0 .9rem">Details</h2>
+    <h2 style="color:var(--neon-ink, var(--neon));font-size:.9rem;margin:0 0 .9rem">Details</h2>
     <div id="params-fields" style="display:flex;flex-direction:column;gap:.75rem"></div>
   </div>
 
   <div style="display:flex;gap:.75rem;align-items:center">
-    <button type="button" id="import-btn" disabled style="background:var(--neon);color:#000;border:none;padding:.5rem 1.3rem;font-size:.85rem;font-weight:bold;border-radius:3px;cursor:pointer;opacity:.5">Import</button>
+    <button type="button" id="import-btn" disabled style="background:var(--neon);color:var(--on-neon, #000);border:none;padding:.5rem 1.3rem;font-size:.85rem;font-weight:bold;border-radius:3px;cursor:pointer;opacity:.5">Import</button>
     <span id="import-result" aria-live="polite" style="font-size:.85rem"></span>
   </div>
 
   <div style="background:var(--bg2);border:1px solid var(--border);border-radius:6px;padding:1.25rem;margin-top:1.5rem">
-    <h2 style="color:var(--neon);font-size:.9rem;margin:0 0 .4rem">📷 Import from Photo (AI)</h2>
+    <h2 style="color:var(--neon-ink, var(--neon));font-size:.9rem;margin:0 0 .4rem">📷 Import from Photo (AI)</h2>
     <p style="color:var(--text-dim);font-size:.82rem;margin:0 0 .8rem">
       Photograph or scan a physical/handwritten character sheet or handout, upload
       it here, and an AI reads it into a draft you can review and edit before
@@ -74,14 +74,14 @@
     <input type="text" id="photo-hint-input" placeholder="Optional hint for the AI (e.g. a note about the game system)"
       style="width:100%;box-sizing:border-box;background:var(--bg3);border:1px solid var(--border);color:var(--text);padding:.5rem .7rem;font-size:.82rem;border-radius:3px;margin-top:.75rem"/>
     <div style="display:flex;gap:.75rem;margin-top:.9rem;align-items:center">
-      <button type="button" id="photo-extract-btn" disabled style="background:var(--neon);color:#000;border:none;padding:.5rem 1.3rem;font-size:.85rem;font-weight:bold;border-radius:3px;cursor:pointer;opacity:.5">✨ Read Photo(s)</button>
+      <button type="button" id="photo-extract-btn" disabled style="background:var(--neon);color:var(--on-neon, #000);border:none;padding:.5rem 1.3rem;font-size:.85rem;font-weight:bold;border-radius:3px;cursor:pointer;opacity:.5">✨ Read Photo(s)</button>
       <span id="photo-extract-result" aria-live="polite" style="font-size:.85rem;color:var(--text-dim)"></span>
     </div>
     <div id="photo-draft-area" style="margin-top:1rem"></div>
   </div>
 
   <div style="background:var(--bg2);border:1px solid var(--border);border-radius:6px;padding:1.25rem;margin-top:1.5rem">
-    <h2 style="color:var(--neon);font-size:.9rem;margin:0 0 .4rem">📚 Import a Markdown Catalogue (no AI)</h2>
+    <h2 style="color:var(--neon-ink, var(--neon));font-size:.9rem;margin:0 0 .4rem">📚 Import a Markdown Catalogue (no AI)</h2>
     <p style="color:var(--text-dim);font-size:.82rem;margin:0 0 .8rem">
       For a file where every entry has its own heading, such as <code>### SC-01. Smoked-Glass Night Eye</code>:
       each heading becomes one entity, exactly as written — fast, and the same result every time. Chapters
@@ -102,14 +102,14 @@
     <textarea id="mdcat-text" rows="5" placeholder="…or paste the Markdown here"
       style="width:100%;box-sizing:border-box;background:var(--bg3);border:1px solid var(--border);color:var(--text);padding:.6rem .75rem;font-family:monospace;font-size:.8rem;border-radius:3px"></textarea>
     <div style="display:flex;gap:.75rem;margin-top:.75rem;align-items:center">
-      <button type="button" id="mdcat-btn" style="background:var(--neon);color:#000;border:none;padding:.5rem 1.3rem;font-size:.85rem;font-weight:bold;border-radius:3px;cursor:pointer">📚 Read Catalogue</button>
+      <button type="button" id="mdcat-btn" style="background:var(--neon);color:var(--on-neon, #000);border:none;padding:.5rem 1.3rem;font-size:.85rem;font-weight:bold;border-radius:3px;cursor:pointer">📚 Read Catalogue</button>
       <span id="mdcat-result" aria-live="polite" style="font-size:.85rem;color:var(--text-dim)"></span>
     </div>
     <div id="mdcat-draft-area" style="margin-top:1rem"></div>
   </div>
 
   <div style="background:var(--bg2);border:1px solid var(--border);border-radius:6px;padding:1.25rem;margin-top:1.5rem">
-    <h2 style="color:var(--neon);font-size:.9rem;margin:0 0 .4rem">📝 Generate Entities from Text (AI)</h2>
+    <h2 style="color:var(--neon-ink, var(--neon));font-size:.9rem;margin:0 0 .4rem">📝 Generate Entities from Text (AI)</h2>
     <p style="color:var(--text-dim);font-size:.82rem;margin:0 0 .8rem">
       Paste a whole document — session notes, a homebrew page, a wiki dump,
       anything — and the AI pulls out everything worth tracking as separate
@@ -121,14 +121,14 @@
     <textarea id="batch-text-input" rows="8" placeholder="Paste session notes or a document here…"
       style="width:100%;box-sizing:border-box;background:var(--bg3);border:1px solid var(--border);color:var(--text);padding:.6rem .75rem;font-family:monospace;font-size:.8rem;border-radius:3px"></textarea>
     <div style="display:flex;gap:.75rem;margin-top:.75rem;align-items:center">
-      <button type="button" id="batch-extract-btn" style="background:var(--neon);color:#000;border:none;padding:.5rem 1.3rem;font-size:.85rem;font-weight:bold;border-radius:3px;cursor:pointer">✨ Extract Entities</button>
+      <button type="button" id="batch-extract-btn" style="background:var(--neon);color:var(--on-neon, #000);border:none;padding:.5rem 1.3rem;font-size:.85rem;font-weight:bold;border-radius:3px;cursor:pointer">✨ Extract Entities</button>
       <span id="batch-extract-result" aria-live="polite" style="font-size:.85rem;color:var(--text-dim)"></span>
     </div>
     <div id="batch-draft-area" style="margin-top:1rem"></div>
   </div>
 
   <div style="background:var(--bg2);border:1px solid var(--border);border-radius:6px;padding:1.25rem;margin-top:1.5rem">
-    <h2 style="color:var(--neon);font-size:.9rem;margin:0 0 .4rem">📦 Bulk JSON Import</h2>
+    <h2 style="color:var(--neon-ink, var(--neon));font-size:.9rem;margin:0 0 .4rem">📦 Bulk JSON Import</h2>
     <p style="color:var(--text-dim);font-size:.82rem;margin:0 0 .8rem">
       Select several JSON files at once — each is analyzed the same way as the
       single-file box above and imported automatically if nothing more than
@@ -144,13 +144,13 @@
     </div>
     <div id="bulk-json-preview" style="margin-top:1rem"></div>
     <div style="display:flex;gap:.75rem;margin-top:.9rem;align-items:center">
-      <button type="button" id="bulk-json-import-btn" disabled style="background:var(--neon);color:#000;border:none;padding:.5rem 1.3rem;font-size:.85rem;font-weight:bold;border-radius:3px;cursor:pointer;opacity:.5">Import All</button>
+      <button type="button" id="bulk-json-import-btn" disabled style="background:var(--neon);color:var(--on-neon, #000);border:none;padding:.5rem 1.3rem;font-size:.85rem;font-weight:bold;border-radius:3px;cursor:pointer;opacity:.5">Import All</button>
       <span id="bulk-json-import-result" aria-live="polite" style="font-size:.85rem"></span>
     </div>
   </div>
 
   <div style="background:var(--bg2);border:1px solid var(--border);border-radius:6px;padding:1.25rem;margin-top:1.5rem">
-    <h2 style="color:var(--neon);font-size:.9rem;margin:0 0 .4rem">🖼 Bulk Image Import</h2>
+    <h2 style="color:var(--neon-ink, var(--neon));font-size:.9rem;margin:0 0 .4rem">🖼 Bulk Image Import</h2>
     <p style="color:var(--text-dim);font-size:.82rem;margin:0 0 .8rem">
       Select several portrait/art files at once — each one is matched to an entity
       in this world by filename (e.g. "Gandalf.png" → the entity named "Gandalf").
@@ -164,13 +164,13 @@
     </div>
     <div id="img-preview-table" style="margin-top:1rem"></div>
     <div style="display:flex;gap:.75rem;margin-top:.9rem;align-items:center">
-      <button type="button" id="img-import-btn" disabled style="background:var(--neon);color:#000;border:none;padding:.5rem 1.3rem;font-size:.85rem;font-weight:bold;border-radius:3px;cursor:pointer;opacity:.5">Import Images</button>
+      <button type="button" id="img-import-btn" disabled style="background:var(--neon);color:var(--on-neon, #000);border:none;padding:.5rem 1.3rem;font-size:.85rem;font-weight:bold;border-radius:3px;cursor:pointer;opacity:.5">Import Images</button>
       <span id="img-import-result" aria-live="polite" style="font-size:.85rem"></span>
     </div>
   </div>
 
   <div style="background:var(--bg2);border:1px solid var(--border);border-radius:6px;padding:1.25rem;margin-top:1.5rem">
-    <h2 style="color:var(--neon);font-size:.9rem;margin:0 0 .4rem">🔄 Bulk Image Format Conversion</h2>
+    <h2 style="color:var(--neon-ink, var(--neon));font-size:.9rem;margin:0 0 .4rem">🔄 Bulk Image Format Conversion</h2>
     <p style="color:var(--text-dim);font-size:.82rem;margin:0 0 .8rem">
       Re-encode every image already in this world — entity/character art, portraits,
       schematic backgrounds and embedded images, investigation board cards, and
@@ -194,7 +194,7 @@
       </label>
     </div>
     <div style="display:flex;gap:.75rem;margin-top:.9rem;align-items:center">
-      <button type="button" id="convert-images-btn" style="background:var(--neon);color:#000;border:none;padding:.5rem 1.3rem;font-size:.85rem;font-weight:bold;border-radius:3px;cursor:pointer">Convert All Images</button>
+      <button type="button" id="convert-images-btn" style="background:var(--neon);color:var(--on-neon, #000);border:none;padding:.5rem 1.3rem;font-size:.85rem;font-weight:bold;border-radius:3px;cursor:pointer">Convert All Images</button>
       <span id="convert-images-result" aria-live="polite" style="font-size:.85rem"></span>
     </div>
     <div id="convert-images-details" style="margin-top:.75rem"></div>
@@ -1435,7 +1435,7 @@ function renderBatchList() {
     body.style.cssText = 'flex:1;display:flex;flex-direction:column;gap:.5rem';
 
     const badge = document.createElement('span');
-    badge.style.cssText = 'font-size:.7rem;text-transform:uppercase;letter-spacing:.04em;color:var(--neon)';
+    badge.style.cssText = 'font-size:.7rem;text-transform:uppercase;letter-spacing:.04em;color:var(--neon-ink, var(--neon))';
 
     if (item.kind === 'entity') {
       badge.textContent = 'Entity';

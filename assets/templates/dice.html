@@ -4,7 +4,7 @@
 {% set _dv = saved_view(request, 'dice') %}
 <div class="dice-page" data-view="tray" data-ep-view="{{ (_dv.mode if _dv else '') }}" style="max-width:860px;margin:0 auto;padding:1.5rem 1rem">
   <div class="dice-head" style="display:flex;align-items:center;justify-content:space-between;margin-bottom:1rem;flex-wrap:wrap;gap:.5rem">
-    <h1 style="color:var(--neon);font-size:1.3rem;margin:0">🎲 Dice</h1>
+    <h1 style="color:var(--neon-ink, var(--neon));font-size:1.3rem;margin:0">🎲 Dice</h1>
     <div style="display:flex;gap:.35rem">
       <button type="button" class="nd-float-btn" title="Float the dice tray — it stays open while you browse other pages"
               onclick="ndFloat('{{ '/dice'|wq }}', {title:'🎲 Dice', w:480, h:680})">⇱ Float</button>
@@ -68,7 +68,7 @@
   <div id="dice-error" style="display:none;background:var(--bg2);border:1px solid #a33;border-radius:6px;padding:.7rem 1rem;margin-bottom:1rem;color:#e88;font-size:.85rem"></div>
 
   <div class="dice-card" style="background:var(--bg2);border:1px solid var(--border);border-radius:6px;padding:1rem 1.25rem">
-    <h2 style="color:var(--neon);font-size:.95rem;margin:0 0 .7rem">Roll log — {{ world.name }} <span id="dice-count" style="color:var(--text-dim);font-weight:normal;font-size:.78rem">(latest {{ rolls|length }})</span></h2>
+    <h2 style="color:var(--neon-ink, var(--neon));font-size:.95rem;margin:0 0 .7rem">Roll log — {{ world.name }} <span id="dice-count" style="color:var(--text-dim);font-weight:normal;font-size:.78rem">(latest {{ rolls|length }})</span></h2>
     <div id="dice-log" style="display:flex;flex-direction:column;gap:.45rem">
       {% for r in rolls %}
       <div class="dice-row" data-id="{{ r.id }}" style="display:flex;align-items:baseline;gap:.7rem;flex-wrap:wrap;padding:.45rem .6rem;background:var(--bg3);border:1px solid var(--border);border-radius:4px">
@@ -78,7 +78,7 @@
         <span style="font-size:.75rem;color:var(--text-dim)">
           {% for t in r.breakdown %}{{ t.term }}{% if t.rolls %} [{{ t.rolls|join(', ') }}]{% endif %} {% endfor %}
         </span>
-        <span style="margin-left:auto;font-weight:bold;color:var(--neon);font-size:1rem">= {{ r.total }}</span>
+        <span style="margin-left:auto;font-weight:bold;color:var(--neon-ink, var(--neon));font-size:1rem">= {{ r.total }}</span>
       </div>
       {% else %}
       <p id="dice-empty" style="color:var(--text-dim);font-size:.85rem;margin:0">No rolls yet — everyone at the table (players included) can roll here and see the shared log.</p>
@@ -120,7 +120,7 @@
         (r.label ? '<span style="font-size:.8rem;color:var(--text)">' + esc(r.label) + '</span>' : '') +
         '<span style="font-family:monospace;font-size:.85rem">' + esc(r.notation) + '</span>' +
         '<span style="font-size:.75rem;color:var(--text-dim)">' + bd + '</span>' +
-        '<span style="margin-left:auto;font-weight:bold;color:var(--neon);font-size:1rem">= ' + esc(r.total) + '</span>' +
+        '<span style="margin-left:auto;font-weight:bold;color:var(--neon-ink, var(--neon));font-size:1rem">= ' + esc(r.total) + '</span>' +
         '</div>';
     }
 
@@ -211,7 +211,7 @@
       var parts = res.breakdown.map(function (t) { return t.term.replace(/^\+/, '') + (t.rolls ? ' [' + t.rolls.join(', ') + ']' : ''); });
       resultEl.append(parts.join('  ') + ' = ');
       var total = document.createElement('strong');
-      total.style.cssText = 'color:var(--neon);font-size:1.15rem';
+      total.style.cssText = 'color:var(--neon-ink, var(--neon));font-size:1.15rem';
       total.textContent = res.total;
       resultEl.append(total);
       if (note) { var n = document.createElement('span'); n.style.cssText = 'color:var(--text-dim);font-size:.78rem;margin-left:.6rem'; n.textContent = '(' + note + ')'; resultEl.append(n); }

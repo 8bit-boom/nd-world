@@ -4,7 +4,7 @@
 {% block content %}
 <div style="max-width:760px;margin:0 auto;padding:1.5rem 1rem">
   <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:1.5rem;flex-wrap:wrap;gap:.5rem">
-    <h1 style="color:var(--neon);font-size:1.3rem;margin:0">
+    <h1 style="color:var(--neon-ink, var(--neon));font-size:1.3rem;margin:0">
       {{ '✏ Edit Table' if tbl else '+ New Table' }}
       {% if tbl and tbl.is_builtin %}<span style="font-size:.75rem;color:var(--text-dim);margin-left:.5rem">(built-in)</span>{% endif %}
     </h1>
@@ -19,7 +19,7 @@
 
   <form method="post" id="tbl-form" action="{% if tbl %}/tables/{{ tbl.id }}/edit{% else %}/tables/new{% endif %}">
     <div style="background:var(--bg2);border:1px solid var(--border);border-radius:6px;padding:1.25rem;margin-bottom:1rem">
-      <h2 style="color:var(--neon);font-size:.95rem;margin:0 0 .9rem">Table Info</h2>
+      <h2 style="color:var(--neon-ink, var(--neon));font-size:.95rem;margin:0 0 .9rem">Table Info</h2>
       <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,220px),1fr));gap:.75rem">
         <label style="display:flex;flex-direction:column;gap:.3rem;font-size:.82rem;color:var(--text-dim)">
           Name
@@ -44,8 +44,8 @@
 
     <div style="background:var(--bg2);border:1px solid var(--border);border-radius:6px;padding:1.25rem;margin-bottom:1rem">
       <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:.9rem;flex-wrap:wrap;gap:.5rem">
-        <h2 style="color:var(--neon);font-size:.95rem;margin:0">Entries</h2>
-        <button type="button" onclick="addEntry()" style="background:var(--bg3);border:1px solid var(--neon);color:var(--neon);padding:.3rem .75rem;font-size:.78rem;border-radius:3px;cursor:pointer">+ Add Entry</button>
+        <h2 style="color:var(--neon-ink, var(--neon));font-size:.95rem;margin:0">Entries</h2>
+        <button type="button" onclick="addEntry()" style="background:var(--bg3);border:1px solid var(--neon);color:var(--neon-ink, var(--neon));padding:.3rem .75rem;font-size:.78rem;border-radius:3px;cursor:pointer">+ Add Entry</button>
       </div>
       {{ _aa.ai_assist_panel('tbl', '✨ AI assist — generate entries') }}
       <div id="entries-list" style="display:flex;flex-direction:column;gap:.5rem;min-height:40px"></div>
@@ -60,7 +60,7 @@
          onclick="event.preventDefault(); if(confirm('Delete this table?')) document.getElementById('del-form').submit();"
          style="background:var(--bg3);border:1px solid #c44;color:#c44;padding:.5rem 1.1rem;font-size:.85rem;border-radius:3px;text-decoration:none">Delete</a>
       {% endif %}
-      <button type="submit" style="background:var(--neon);color:#000;border:none;padding:.5rem 1.3rem;font-size:.85rem;font-weight:bold;border-radius:3px;cursor:pointer">Save Table</button>
+      <button type="submit" style="background:var(--neon);color:var(--on-neon, #000);border:none;padding:.5rem 1.3rem;font-size:.85rem;font-weight:bold;border-radius:3px;cursor:pointer">Save Table</button>
     </div>
   </form>
   {% if tbl and not tbl.is_builtin %}

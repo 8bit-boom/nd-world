@@ -7,11 +7,11 @@
 .ro-scroll { overflow-x:auto; border:1px solid var(--border); border-radius:6px; background:var(--bg2); }
 .ro-table { border-collapse:collapse; width:100%; font-size:.85rem; }
 .ro-table th, .ro-table td { padding:.45rem .7rem; border-bottom:1px solid var(--border); text-align:left; vertical-align:top; }
-.ro-table thead th { position:sticky; top:0; background:var(--bg3); color:var(--neon); font-size:.9rem; white-space:nowrap; }
+.ro-table thead th { position:sticky; top:0; background:var(--bg3); color:var(--neon-ink, var(--neon)); font-size:.9rem; white-space:nowrap; }
 .ro-table tbody th { color:var(--text-dim); font-weight:normal; font-size:.72rem; text-transform:uppercase; letter-spacing:.06em; white-space:nowrap; background:var(--bg2); position:sticky; left:0; }
-.ro-table tr.ro-group th { color:var(--neon); background:var(--bg3); font-size:.68rem; }
+.ro-table tr.ro-group th { color:var(--neon-ink, var(--neon)); background:var(--bg3); font-size:.68rem; }
 .ro-sub { color:var(--text-dim); font-size:.75rem; font-weight:normal; display:block; }
-.ro-down { color:var(--neon2); font-weight:bold; }
+.ro-down { color:var(--neon2-ink, var(--neon2)); font-weight:bold; }
 .ro-chip { display:inline-block; border:1px solid var(--border); border-radius:10px; padding:0 .45rem; margin:0 .25rem .2rem 0; font-size:.72rem; }
 .ro-muted { color:var(--text-dim); }
 .ro-na { color:var(--text-dim); font-style:italic; }
@@ -26,7 +26,7 @@
 </style>
 <div class="ro-wrap">
   <div style="display:flex;align-items:center;justify-content:space-between;gap:1rem;flex-wrap:wrap;margin-bottom:1rem">
-    <h1 style="color:var(--neon);font-size:1.3rem;margin:0">🛡 {{ party.name }} — Roster</h1>
+    <h1 style="color:var(--neon-ink, var(--neon));font-size:1.3rem;margin:0">🛡 {{ party.name }} — Roster</h1>
     <div class="no-print" style="display:flex;gap:.5rem;align-items:center;flex-wrap:wrap">
       <button type="button" class="btn-secondary" onclick="window.print()">🖨 Print</button>
       {% if is_gm %}<a class="btn-secondary" style="text-decoration:none" href="{{ ('/parties/' + party.id|string + '/export.ndc')|wq }}" title="Every member character in one .ndc file (Android app / desktop editor)">⬇ Export all (.ndc)</a>{% endif %}
@@ -63,7 +63,7 @@
   {% endif %}
 
   {% if companions %}
-  <h2 style="color:var(--neon);font-size:.95rem;margin:1.2rem 0 .5rem">🧷 Companions <span class="ro-muted" style="font-size:.72rem">(GM only)</span></h2>
+  <h2 style="color:var(--neon-ink, var(--neon));font-size:.95rem;margin:1.2rem 0 .5rem">🧷 Companions <span class="ro-muted" style="font-size:.72rem">(GM only)</span></h2>
   {% for e in companions %}<div class="ro-muted" style="font-size:.85rem">{{ e.name }} <span style="font-size:.75rem">({{ e.kind }})</span></div>{% endfor %}
   {% endif %}
 </div>

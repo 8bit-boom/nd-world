@@ -338,10 +338,10 @@
 .export-option { background: var(--bg2); border: 1px solid var(--border); border-radius: 6px; padding: 1rem 1.2rem; margin-bottom: 1rem; }
 .export-option h2 { font-size: .95rem; margin: 0 0 .5rem; display: flex; align-items: center; gap: .5rem; flex-wrap: wrap; }
 .export-option p { font-size: .82rem; color: var(--text-dim); margin: 0 0 .8rem; line-height: 1.5; }
-.export-tag { font-size: .68rem; font-weight: normal; color: var(--neon); border: 1px solid var(--neon); border-radius: 10px; padding: .1rem .5rem; }
+.export-tag { font-size: .68rem; font-weight: normal; color: var(--neon-ink, var(--neon)); border: 1px solid var(--neon); border-radius: 10px; padding: .1rem .5rem; }
 .restore-preview { margin-top: .6rem; font-size: .82rem; color: var(--text-dim); }
-.restore-preview[data-state="ok"] { color: var(--neon); }
-.restore-preview[data-state="error"] { color: var(--neon2); }
+.restore-preview[data-state="ok"] { color: var(--neon-ink, var(--neon)); }
+.restore-preview[data-state="error"] { color: var(--neon2-ink, var(--neon2)); }
 </style>
 <script src="/static/js/archive-export-core.js?v={{ asset_v('js/archive-export-core.js') }}"></script>
 <script src="/static/js/archive-export.js?v={{ asset_v('js/archive-export.js') }}" defer></script>

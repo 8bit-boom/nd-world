@@ -13,7 +13,7 @@
 </style>
 <div style="max-width:760px;margin:0 auto;padding:1.5rem 1rem">
   <div class="page-header" style="display:flex;align-items:center;justify-content:space-between;gap:1rem;flex-wrap:wrap;margin-bottom:1.2rem">
-    <h1 style="color:var(--neon);font-size:1.3rem;margin:0">🛡 {{ party.name }}</h1>
+    <h1 style="color:var(--neon-ink, var(--neon));font-size:1.3rem;margin:0">🛡 {{ party.name }}</h1>
     <div class="no-print" style="display:flex;gap:.5rem;align-items:center">
       <button type="button" class="btn-secondary" onclick="window.print()">🖨 Print</button>
       <a href="{{ ('/parties/' + party.id|string)|wq }}" class="tap-link" style="color:var(--text-dim);font-size:.82rem;text-decoration:none">← Party</a>
@@ -21,7 +21,7 @@
   </div>
 
   <div class="sum-card" style="background:var(--bg2);border:1px solid var(--border);border-radius:6px;padding:1.1rem 1.25rem;margin-bottom:1rem">
-    <h2 style="color:var(--neon);font-size:.95rem;margin:0 0 .7rem">❤ Vitals</h2>
+    <h2 style="color:var(--neon-ink, var(--neon));font-size:.95rem;margin:0 0 .7rem">❤ Vitals</h2>
     {% for v in member_vitals %}
     <div style="display:flex;justify-content:space-between;gap:.8rem;padding:.3rem 0;border-bottom:1px solid var(--border);font-size:.85rem;flex-wrap:wrap">
       <span><strong>{{ v.name }}</strong> <span style="color:var(--text-dim);font-size:.75rem">{% if v.level is not none %}Lvl {{ v.level }}{% else %}{{ v.system }}{% endif %}</span></span>
@@ -39,13 +39,13 @@
 
   {% if party.goals %}
   <div class="sum-card" style="background:var(--bg2);border:1px solid var(--border);border-radius:6px;padding:1.1rem 1.25rem;margin-bottom:1rem">
-    <h2 style="color:var(--neon);font-size:.95rem;margin:0 0 .7rem">🎯 Party Goals</h2>
+    <h2 style="color:var(--neon-ink, var(--neon));font-size:.95rem;margin:0 0 .7rem">🎯 Party Goals</h2>
     <div class="rendered-md" style="font-size:.88rem">{{ party.goals|md_for(request)|safe }}</div>
   </div>
   {% endif %}
 
   <div class="sum-card" style="background:var(--bg2);border:1px solid var(--border);border-radius:6px;padding:1.1rem 1.25rem;margin-bottom:1rem">
-    <h2 style="color:var(--neon);font-size:.95rem;margin:0 0 .7rem">💰 Shared Loot</h2>
+    <h2 style="color:var(--neon-ink, var(--neon));font-size:.95rem;margin:0 0 .7rem">💰 Shared Loot</h2>
     {% for item in loot %}
     <div style="font-size:.85rem;padding:.2rem 0">{{ item.name }} <span style="color:var(--text-dim)">×{{ item.qty }}</span>
       {% if item.claimed_by %}<span style="color:var(--text-dim);font-size:.78rem">— held by {% for cid in item.claimed_by %}{{ member_names.get(cid, 'PC #' ~ cid) }}{% if not loop.last %}, {% endif %}{% endfor %}</span>{% endif %}
@@ -58,7 +58,7 @@
 
   {% if assigned_quests %}
   <div class="sum-card" style="background:var(--bg2);border:1px solid var(--border);border-radius:6px;padding:1.1rem 1.25rem;margin-bottom:1rem">
-    <h2 style="color:var(--neon);font-size:.95rem;margin:0 0 .7rem">📜 Quests</h2>
+    <h2 style="color:var(--neon-ink, var(--neon));font-size:.95rem;margin:0 0 .7rem">📜 Quests</h2>
     {% for q in assigned_quests %}
     <div style="font-size:.85rem;padding:.2rem 0">→ {{ q.title }} <span style="color:var(--text-dim);font-size:.78rem">({{ q.status }})</span></div>
     {% endfor %}
@@ -67,7 +67,7 @@
 
   {% if party.notes %}
   <div class="sum-card" style="background:var(--bg2);border:1px solid var(--border);border-radius:6px;padding:1.1rem 1.25rem;margin-bottom:1rem">
-    <h2 style="color:var(--neon);font-size:.95rem;margin:0 0 .7rem">📝 Notes</h2>
+    <h2 style="color:var(--neon-ink, var(--neon));font-size:.95rem;margin:0 0 .7rem">📝 Notes</h2>
     <div class="rendered-md" style="font-size:.88rem">{{ party.notes|md_for(request)|safe }}</div>
   </div>
   {% endif %}

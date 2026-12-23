@@ -6,7 +6,7 @@
 <div style="max-width:900px;margin:0 auto;padding:1.5rem 1rem">
   <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:1rem;flex-wrap:wrap;gap:.5rem">
     <div>
-      <h1 style="color:var(--neon);font-size:1.3rem;margin:0">🗓 {{ era_name }}</h1>
+      <h1 style="color:var(--neon-ink, var(--neon));font-size:1.3rem;margin:0">🗓 {{ era_name }}</h1>
       <div style="color:var(--text-dim);font-size:.82rem;margin-top:.2rem">
         Today: {{ months[cur_month_idx].name }} {{ cur_dom }}, {{ cur_year_text }} <span style="opacity:.6">(day {{ current_day }})</span>
       </div>
@@ -26,7 +26,7 @@
 
   {% if next_session %}
   <div id="cal-next-session" style="background:var(--bg2);border:1px solid var(--border);border-left:3px solid var(--neon);padding:.5rem .9rem;border-radius:4px;margin-bottom:1rem;font-size:.85rem">
-    📅 Next game night: <a href="{{ '/schedule'|wq }}" style="color:var(--neon);text-decoration:none">{{ next_session.title }}</a>
+    📅 Next game night: <a href="{{ '/schedule'|wq }}" style="color:var(--neon-ink, var(--neon));text-decoration:none">{{ next_session.title }}</a>
     — <time datetime="{{ next_session.starts_at }}" data-nd-time>{{ next_session.starts_at }}</time>{% if next_session.location %} · 📍 {{ next_session.location }}{% endif %}
   </div>
   <script>
@@ -44,7 +44,7 @@
   <div style="display:flex;gap:.6rem;align-items:center;margin-bottom:.6rem;flex-wrap:wrap">
     {% if can_manage %}
     <input id="advance-days" type="number" value="1" style="width:70px;background:var(--bg3);border:1px solid var(--border);color:var(--text);padding:.4rem .6rem;font-family:var(--font);font-size:.82rem;border-radius:3px"/>
-    <button type="button" id="advance-btn" style="background:var(--neon);color:#000;border:none;padding:.45rem 1rem;font-size:.82rem;font-weight:bold;border-radius:3px;cursor:pointer">⏭ Advance Days</button>
+    <button type="button" id="advance-btn" style="background:var(--neon);color:var(--on-neon, #000);border:none;padding:.45rem 1rem;font-size:.82rem;font-weight:bold;border-radius:3px;cursor:pointer">⏭ Advance Days</button>
     {% endif %}
     <label style="display:flex;align-items:center;gap:.35rem;font-size:.8rem;color:var(--text-dim);cursor:pointer;margin-left:.4rem"
            title="Dims days with no events or icons, so a busy campaign's planned days stand out at a glance">
@@ -62,7 +62,7 @@
            style="width:60px;background:var(--bg3);border:1px solid var(--border);color:var(--text);padding:.4rem .6rem;font-family:var(--font);font-size:.82rem;border-radius:3px"/>
     <input id="set-date-year" type="number" min="1" value="{{ cur_year }}" title="Year"
            style="width:85px;background:var(--bg3);border:1px solid var(--border);color:var(--text);padding:.4rem .6rem;font-family:var(--font);font-size:.82rem;border-radius:3px"/>
-    <button type="button" id="set-date-btn" style="background:var(--bg3);border:1px solid var(--neon);color:var(--neon);padding:.4rem .9rem;font-size:.82rem;border-radius:3px;cursor:pointer">📌 Set as Today</button>
+    <button type="button" id="set-date-btn" style="background:var(--bg3);border:1px solid var(--neon);color:var(--neon-ink, var(--neon));padding:.4rem .9rem;font-size:.82rem;border-radius:3px;cursor:pointer">📌 Set as Today</button>
     <button type="button" id="ai-day-btn" onclick="calendarAiDay()"
             style="background:rgba(239,68,68,.12);border:1px solid #ef4444;color:#f87171;padding:.4rem .9rem;font-size:.82rem;border-radius:3px;cursor:pointer"
             title="Generate weather, an omen and sensory details for the selected day — copy into an event or read aloud">✨ AI Day</button>
@@ -89,7 +89,7 @@
           if (d.omen) { const o = document.createElement('div'); o.style.cssText='font-style:italic;margin-top:.3rem'; o.textContent = '👁 ' + d.omen; panel.appendChild(o); }
           if (d.sights && d.sights.length) {
             const h = document.createElement('div');
-            h.style.cssText = 'color:var(--neon);font-size:.72rem;text-transform:uppercase;letter-spacing:.06em;margin:.5rem 0 .2rem';
+            h.style.cssText = 'color:var(--neon-ink, var(--neon));font-size:.72rem;text-transform:uppercase;letter-spacing:.06em;margin:.5rem 0 .2rem';
             h.textContent = 'Sights';
             panel.appendChild(h);
             d.sights.forEach(t => { const li = document.createElement('div'); li.textContent = '• ' + t; panel.appendChild(li); });
@@ -197,7 +197,7 @@
 .cal-cell-pad { background:transparent; border-color:transparent; cursor:default; }
 .cal-daynum-row { display:flex; align-items:center; justify-content:space-between; gap:.25rem; }
 .cal-daynum { font-size:.8rem; color:var(--text-dim); }
-.cal-cell.today .cal-daynum { color:var(--neon); font-weight:bold; }
+.cal-cell.today .cal-daynum { color:var(--neon-ink, var(--neon)); font-weight:bold; }
 .cal-moons { display:flex; gap:.2rem; flex-shrink:0; }
 /* Real crescent/gibbous shapes via the classic "two overlapping circles"
    trick: .cal-moon is a dark disc clipped to a circle; .cal-moon-lit is a
@@ -248,14 +248,14 @@ function openDayPanel(dayNum) {
   const panel = document.getElementById('day-panel');
   panel.style.display = 'block';
   panel.innerHTML = `
-    <h3 style="color:var(--neon);font-size:.9rem;margin:0 0 .6rem">Day ${dayNum}</h3>
+    <h3 style="color:var(--neon-ink, var(--neon));font-size:.9rem;margin:0 0 .6rem">Day ${dayNum}</h3>
     <div id="day-holidays"></div>
     <div id="day-icons" style="display:flex;flex-wrap:wrap;gap:.4rem;margin-bottom:.5rem"></div>
     ${CAN_MANAGE ? `
     <div style="display:flex;gap:.4rem;flex-wrap:wrap;align-items:center;margin-bottom:.9rem">
       <input type="file" id="icon-file" accept="image/*" style="font-size:.78rem;color:var(--text-dim);max-width:180px"/>
       <input id="icon-label" placeholder="Label (optional)" style="flex:1;min-width:100px;background:var(--bg3);border:1px solid var(--border);color:var(--text);padding:.4rem .6rem;font-family:var(--font);font-size:.82rem;border-radius:3px"/>
-      <button type="button" id="icon-add-btn" style="background:var(--bg3);border:1px solid var(--neon);color:var(--neon);padding:.4rem .9rem;font-size:.82rem;border-radius:3px;cursor:pointer">+ Add Icon</button>
+      <button type="button" id="icon-add-btn" style="background:var(--bg3);border:1px solid var(--neon);color:var(--neon-ink, var(--neon));padding:.4rem .9rem;font-size:.82rem;border-radius:3px;cursor:pointer">+ Add Icon</button>
     </div>` : ''}
     <div id="day-events" style="display:flex;flex-direction:column;gap:.3rem;margin-bottom:.75rem"></div>
     ${CAN_ADD_EVENT ? `
@@ -278,7 +278,7 @@ function openDayPanel(dayNum) {
         ${PARTIES.map(p => `<option value="${p.id}">${esc(p.name)}</option>`).join('')}
       </select>
       <input id="ev-color" type="color" value="#4488ff" style="width:40px;background:var(--bg3);border:1px solid var(--border);border-radius:3px"/>
-      <button type="button" id="ev-add-btn" style="background:var(--bg3);border:1px solid var(--neon);color:var(--neon);padding:.4rem .9rem;font-size:.82rem;border-radius:3px;cursor:pointer">+ Add Event</button>
+      <button type="button" id="ev-add-btn" style="background:var(--bg3);border:1px solid var(--neon);color:var(--neon-ink, var(--neon));padding:.4rem .9rem;font-size:.82rem;border-radius:3px;cursor:pointer">+ Add Event</button>
     </div>` : ''}
   `;
   renderDayHolidays(dayNum);
@@ -342,8 +342,8 @@ function renderDayEvents(dayNum) {
     const row = document.createElement('div');
     row.style.cssText = 'display:flex;align-items:center;gap:.5rem;font-size:.82rem;background:var(--bg3);border-left:3px solid ' + e.color + ';padding:.3rem .5rem;border-radius:3px';
     const links = [];
-    if (e.entity_label) links.push(`<a href="/entity/${e.entity_id}" style="color:var(--neon);text-decoration:none">🔗 ${esc(e.entity_label)}</a>`);
-    if (e.session_label) links.push(`<a href="/sessions/${e.session_id}" style="color:var(--neon);text-decoration:none">🎲 ${esc(e.session_label)}</a>`);
+    if (e.entity_label) links.push(`<a href="/entity/${e.entity_id}" style="color:var(--neon-ink, var(--neon));text-decoration:none">🔗 ${esc(e.entity_label)}</a>`);
+    if (e.session_label) links.push(`<a href="/sessions/${e.session_id}" style="color:var(--neon-ink, var(--neon));text-decoration:none">🎲 ${esc(e.session_label)}</a>`);
     if (e.character_label) links.push(`<span style="color:var(--text-dim)">🧑 ${esc(e.character_label)}</span>`);
     if (e.party_label) links.push(`<span style="color:var(--text-dim)">👥 ${esc(e.party_label)}</span>`);
     const linksHtml = links.length ? `<div style="display:flex;gap:.5rem;flex-wrap:wrap;font-size:.76rem;margin-top:.15rem">${links.join('')}</div>` : '';

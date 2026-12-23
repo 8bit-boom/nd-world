@@ -148,7 +148,7 @@
 </section>
 <style>
 .entity-media { margin-top: 1.5rem; }
-.entity-media h2 { color: var(--neon); font-size: .95rem; margin: 0 0 .7rem; }
+.entity-media h2 { color: var(--neon-ink, var(--neon)); font-size: .95rem; margin: 0 0 .7rem; }
 .entity-media h3 { font-size: .8rem; text-transform: uppercase; letter-spacing: .06em; color: var(--text-dim); margin: 1rem 0 .5rem; }
 .em-count { display: inline-block; min-width: 1.3rem; padding: 0 .35rem; border: 1px solid var(--border); border-radius: 99px; font-size: .7rem; text-align: center; color: var(--text); }
 .em-tools { display: flex; flex-direction: column; gap: .5rem; padding: .7rem .8rem; background: var(--bg2); border: 1px solid var(--border); border-radius: 6px; }
@@ -179,13 +179,13 @@
 .em-filter select { background: var(--bg3); border: 1px solid var(--border); color: var(--text); padding: .3rem .4rem; border-radius: 4px; max-width: 14rem; }
 .em-types button { background: var(--bg3); border: 1px solid var(--border); color: var(--text-dim); padding: .25rem .55rem; cursor: pointer; }
 .em-types button:first-child { border-radius: 4px 0 0 4px; } .em-types button:last-child { border-radius: 0 4px 4px 0; }
-.em-types button[aria-pressed=true] { background: var(--neon); color: #000; border-color: var(--neon); }
+.em-types button[aria-pressed=true] { background: var(--neon); color: var(--on-neon, #000); border-color: var(--neon); }
 .em-shown { color: var(--text-dim); font-size: .74rem; }
 .em-tagbar { flex-basis: 100%; display: flex; flex-wrap: wrap; gap: .3rem; }
 .em-tagbar:empty { display: none; }
 .em-tag { display: inline-block; font-size: .68rem; padding: .05rem .4rem; border: 1px solid var(--border); border-radius: 99px; color: var(--text-dim); }
 .em-tagbar .em-tag { cursor: pointer; font-size: .72rem; padding: .12rem .5rem; background: var(--bg3); }
-.em-tag[aria-pressed=true] { background: var(--neon); color: #000; border-color: var(--neon); }
+.em-tag[aria-pressed=true] { background: var(--neon); color: var(--on-neon, #000); border-color: var(--neon); }
 .em-filing { display: flex; flex-wrap: wrap; gap: .25rem; }
 .em-folder-chip { font-size: .68rem; color: var(--text-dim); }
 .em-bulk { position: sticky; top: 0; z-index: 5; display: flex; flex-wrap: wrap; align-items: center; gap: .4rem; margin: .4rem 0; padding: .45rem .6rem; background: var(--bg3); border: 1px solid var(--neon); border-radius: 6px; font-size: .8rem; }
@@ -196,11 +196,11 @@
 .emp { position: fixed; inset: 0; z-index: 1200; display: flex; align-items: center; justify-content: center; background: rgba(0,0,0,.65); }
 .emp[hidden] { display: none; }
 .emp-card { width: min(900px, 96vw); max-height: 92dvh; display: flex; flex-direction: column; gap: .55rem; background: var(--bg2); border: 1px solid var(--neon); border-radius: 10px; padding: .8rem .9rem calc(.7rem + env(safe-area-inset-bottom)); box-shadow: 0 10px 40px rgba(0,0,0,.6); }
-.emp-head { display: flex; justify-content: space-between; align-items: center; gap: .5rem; color: var(--neon); }
+.emp-head { display: flex; justify-content: space-between; align-items: center; gap: .5rem; color: var(--neon-ink, var(--neon)); }
 .emp-x { min-width: 44px; min-height: 44px; background: none; border: 0; color: var(--text-dim); font-size: 1.1rem; cursor: pointer; }
 .emp-tabs { display: flex; gap: .4rem; }
 .emp-tabs button { flex: 1; min-height: 44px; background: var(--bg3); border: 1px solid var(--border); color: var(--text); border-radius: 6px; font-family: var(--font); cursor: pointer; }
-.emp-tabs button[aria-selected="true"] { border-color: var(--neon); color: var(--neon); }
+.emp-tabs button[aria-selected="true"] { border-color: var(--neon); color: var(--neon-ink, var(--neon)); }
 .emp-q { min-height: 44px; font-size: 16px; background: var(--bg3); color: var(--text); border: 1px solid var(--border); border-radius: 6px; padding: 0 .6rem; font-family: var(--font); box-sizing: border-box; width: 100%; }
 .emp-body { overflow-y: auto; flex: 1 1 auto; min-height: 14rem; }
 .emp-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(130px, 1fr)); gap: .5rem; }
@@ -208,7 +208,7 @@
 .emp-tile img { display: block; width: 100%; aspect-ratio: 4 / 3; object-fit: cover; border-radius: 4px; }
 .emp-tile span { display: block; margin-top: .2rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .emp-tile[aria-pressed="true"] { border-color: var(--neon); }
-.emp-tile[aria-pressed="true"]::after { content: "✓"; position: absolute; top: .3rem; right: .3rem; width: 1.4rem; height: 1.4rem; border-radius: 50%; background: var(--neon); color: #000; text-align: center; line-height: 1.4rem; font-weight: bold; }
+.emp-tile[aria-pressed="true"]::after { content: "✓"; position: absolute; top: .3rem; right: .3rem; width: 1.4rem; height: 1.4rem; border-radius: 50%; background: var(--neon); color: var(--on-neon, #000); text-align: center; line-height: 1.4rem; font-weight: bold; }
 .emp-zoom { position: absolute; left: .3rem; top: .3rem; min-width: 32px; min-height: 32px; background: rgba(0,0,0,.6); border: 0; border-radius: 4px; color: #fff; cursor: zoom-in; }
 .emp-row { display: flex; gap: .6rem; align-items: center; flex-wrap: wrap; padding: .45rem .2rem; border-bottom: 1px solid var(--border); font-size: .85rem; }
 .emp-row input[type=checkbox], .emp-foot input[type=checkbox] { width: 22px; height: 22px; flex: 0 0 auto; margin: 0; }
@@ -218,7 +218,7 @@
 .emp-tag { font-size: .68rem; color: var(--text-dim); border: 1px solid var(--border); border-radius: 99px; padding: 0 .4rem; }
 .emp-foot { display: flex; gap: .7rem; align-items: center; flex-wrap: wrap; font-size: .8rem; color: var(--text-dim); }
 .emp-foot label { display: inline-flex; gap: .4rem; align-items: center; cursor: pointer; flex: 1 1 14rem; min-width: 0; }
-.emp-add { min-height: 44px; padding: 0 1rem; background: var(--neon); color: #000; border: 0; border-radius: 6px; font-family: var(--font); font-weight: bold; cursor: pointer; }
+.emp-add { min-height: 44px; padding: 0 1rem; background: var(--neon); color: var(--on-neon, #000); border: 0; border-radius: 6px; font-family: var(--font); font-weight: bold; cursor: pointer; }
 .emp-add:disabled { opacity: .4; cursor: default; }
 .emp-msg { color: var(--text-dim); font-size: .82rem; padding: .6rem .2rem; }
 @media (max-width: 720px) { .emp { align-items: stretch; } .emp-card { width: 100vw; max-height: 100dvh; border-radius: 0; } .emp-foot { padding-right: 3.4rem; } }   /* clear of the floating bug button */

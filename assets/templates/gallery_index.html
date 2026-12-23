@@ -15,7 +15,7 @@
   </p>
 
   <div style="background:var(--bg2);border:1px solid var(--border);border-radius:6px;padding:1.1rem;margin-bottom:1.5rem">
-    <h2 style="color:var(--neon);font-size:.95rem;margin:0 0 .8rem">📁 Albums</h2>
+    <h2 style="color:var(--neon-ink, var(--neon));font-size:.95rem;margin:0 0 .8rem">📁 Albums</h2>
     <p style="color:var(--text-dim);font-size:.78rem;margin:0 0 .8rem">Open an album to nest a sub-album inside it — useful for folders within folders.</p>
     <form method="post" action="/images/albums/new" style="display:flex;gap:.5rem;margin-bottom:1rem;flex-wrap:wrap">
       <input type="text" name="name" placeholder="New album name" maxlength="120" required
@@ -47,7 +47,7 @@
 
   <div style="background:var(--bg2);border:1px solid var(--border);border-radius:6px;padding:1.1rem">
     <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:.6rem;margin-bottom:.8rem">
-      <h2 style="color:var(--neon);font-size:.95rem;margin:0">🗂 All Images ({{ images_total }})</h2>
+      <h2 style="color:var(--neon-ink, var(--neon));font-size:.95rem;margin:0">🗂 All Images ({{ images_total }})</h2>
       {% if images %}
       <div style="display:flex;gap:.5rem;align-items:center">
         <button type="button" class="btn-cancel" onclick="galleryToggleAll()">Select All / None</button>
@@ -113,7 +113,7 @@
 .gallery-img-check { position:absolute; top:.3rem; left:.3rem; z-index:1; width:16px; height:16px; }
 .gallery-img-actions { position:absolute; top:.2rem; right:.2rem; z-index:1; display:flex; gap:.25rem; }
 .gallery-img-send, .gallery-img-expand { background:rgba(0,0,0,.6); border:1px solid var(--border); color:#fff; width:22px; height:22px; border-radius:50%; cursor:pointer; line-height:1; font-size:.75rem; padding:0; }
-.gallery-img-send:hover, .gallery-img-expand:hover { border-color:var(--neon); color:var(--neon); }
+.gallery-img-send:hover, .gallery-img-expand:hover { border-color:var(--neon); color:var(--neon-ink, var(--neon)); }
 .gallery-img-name { padding:.3rem .4rem 0; font-size:.72rem; color:var(--text); background:var(--bg2); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
 .gallery-img-uses { padding:0 .4rem .3rem; font-size:.65rem; color:var(--text-dim); background:var(--bg2); }
 </style>

@@ -48,7 +48,7 @@
     </div>
 
     <div style="background:var(--bg2);border:1px solid var(--border);border-radius:6px;padding:1.25rem;margin:1rem 0">
-      <h2 style="color:var(--neon);font-size:.95rem;margin:0 0 .5rem">🗂 Default Tiles</h2>
+      <h2 style="color:var(--neon-ink, var(--neon));font-size:.95rem;margin:0 0 .5rem">🗂 Default Tiles</h2>
       <p style="font-size:.78rem;color:var(--text-dim);margin:0 0 .7rem">
         Uncheck any built-in category you don't want cluttering the home page dashboard
         (its entities and nav tab are untouched — this only hides the counter tile below).
@@ -59,7 +59,7 @@
 
     <div style="background:var(--bg2);border:1px solid var(--border);border-radius:6px;padding:1.25rem;margin:1rem 0">
       <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:.9rem">
-        <h2 style="color:var(--neon);font-size:.95rem;margin:0">📌 Pinned Dashboard Tiles</h2>
+        <h2 style="color:var(--neon-ink, var(--neon));font-size:.95rem;margin:0">📌 Pinned Dashboard Tiles</h2>
         <button type="button" onclick="addPinnedTile()" class="ql-btn-add">+ Add Tile</button>
       </div>
       <p style="font-size:.78rem;color:var(--text-dim);margin:0 0 .7rem">
@@ -72,7 +72,7 @@
 
     <div style="background:var(--bg2);border:1px solid var(--border);border-radius:6px;padding:1.25rem;margin:1rem 0">
       <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:.9rem">
-        <h2 style="color:var(--neon);font-size:.95rem;margin:0">Quick Link Sections</h2>
+        <h2 style="color:var(--neon-ink, var(--neon));font-size:.95rem;margin:0">Quick Link Sections</h2>
         <button type="button" onclick="addSection()" class="ql-btn-add">+ Add Section</button>
       </div>
       <div id="sections-list"></div>
@@ -111,15 +111,15 @@
 .ql-section-head input[type="text"] { flex:1; min-width:160px; background:var(--bg2); border:1px solid var(--border); color:var(--text); padding:.35rem .6rem; font-family:var(--font); font-size:.85rem; border-radius:3px; font-weight:600; }
 .ql-section-head label { font-size:.76rem; color:var(--text-dim); display:flex; align-items:center; gap:.3rem; white-space:nowrap; }
 .ql-icon-btn { background:none; border:1px solid var(--border); color:var(--text-dim); font-size:.85rem; cursor:pointer; padding:.2rem .5rem; border-radius:3px; line-height:1; }
-.ql-icon-btn:hover { border-color:var(--neon); color:var(--neon); }
+.ql-icon-btn:hover { border-color:var(--neon); color:var(--neon-ink, var(--neon)); }
 .ql-icon-btn.danger:hover { border-color:#c44; color:#c44; }
 .ql-link-row { display:grid; grid-template-columns:1.1fr 56px 1fr 1.3fr auto 32px; gap:.4rem; align-items:center; background:var(--bg2); border:1px solid var(--border); border-radius:4px; padding:.4rem .55rem; margin-bottom:.35rem; }
 .ql-link-row input, .ql-link-row select { background:var(--bg3); border:1px solid var(--border); color:var(--text); padding:.3rem .5rem; font-family:var(--font); font-size:.78rem; border-radius:3px; width:100%; box-sizing:border-box; }
 .ql-vis-toggle { font-size:.72rem; color:var(--text-dim); display:flex; align-items:center; gap:.25rem; white-space:nowrap; }
 .link-del { background:none; border:none; color:#c44; font-size:1.1rem; cursor:pointer; padding:0 .1rem; line-height:1; }
-.ql-btn-add { background:var(--bg3); border:1px solid var(--neon); color:var(--neon); padding:.3rem .75rem; font-size:.78rem; border-radius:3px; cursor:pointer; }
+.ql-btn-add { background:var(--bg3); border:1px solid var(--neon); color:var(--neon-ink, var(--neon)); padding:.3rem .75rem; font-size:.78rem; border-radius:3px; cursor:pointer; }
 .ql-btn-add-link { background:none; border:1px dashed var(--border); color:var(--text-dim); padding:.3rem .6rem; font-size:.76rem; border-radius:3px; cursor:pointer; margin-top:.2rem; }
-.ql-btn-add-link:hover { border-color:var(--neon); color:var(--neon); }
+.ql-btn-add-link:hover { border-color:var(--neon); color:var(--neon-ink, var(--neon)); }
 </style>
 
 <script src="/static/js/file-dropzone.js?v={{ asset_v('js/file-dropzone.js') }}"></script>

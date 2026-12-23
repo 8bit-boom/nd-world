@@ -14,7 +14,7 @@
 <style>
 .pc-wrap { max-width:640px; margin:0 auto; padding:1.2rem 1rem 3rem; }
 .pc-head { display:flex; justify-content:space-between; align-items:baseline; gap:.5rem; flex-wrap:wrap; }
-.pc-head h1 { color:var(--neon); font-size:1.25rem; margin:0; }
+.pc-head h1 { color:var(--neon-ink, var(--neon)); font-size:1.25rem; margin:0; }
 .pc-back { color:var(--text-dim); font-size:.82rem; text-decoration:none; }
 .pc-bar { margin:.8rem 0; padding:.55rem .8rem; background:var(--bg2); border:1px solid var(--border); border-radius:6px; font-weight:bold; }
 .pc-bar small { font-weight:normal; color:var(--text-dim); }
@@ -25,7 +25,7 @@
 .pc-top { display:flex; align-items:center; gap:.5rem; flex-wrap:wrap; }
 .pc-name { font-weight:bold; flex:1; min-width:120px; }
 .pc-tag { font-size:.68rem; padding:.1rem .45rem; border-radius:3px; background:var(--bg3); color:var(--text-dim); text-transform:uppercase; }
-.pc-tag.go { background:var(--neon); color:#000; font-weight:bold; }
+.pc-tag.go { background:var(--neon); color:var(--on-neon, #000); font-weight:bold; }
 .pc-tag.bad { background:#a33; color:#fff; }
 .pc-bar2 { height:8px; background:var(--bg3); border-radius:4px; overflow:hidden; margin-top:.4rem; max-width:240px; }
 .pc-bar2 > div { height:100%; background:#e04444; }

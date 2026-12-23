@@ -62,9 +62,9 @@
     {% if world.font_size and world.font_size != 100 %}--font-size-base: {{ world.font_size }}% !important;{% endif %}
     {% if world_theme.hero_glow_color %}--hero-glow: {{ world_theme.hero_glow_color }} !important;{% endif %}
     {% if world_theme.hero_letter_spacing %}--hero-letter-spacing: {{ world_theme.hero_letter_spacing }} !important;{% endif %}
-    {% if world_theme.neon_text and world_theme.neon_text_palette %}--neon-text: {{ world_theme.neon_text }} !important;{% endif %}
   }
-  {% if world_theme.neon_text and not world_theme.neon_text_palette %}:root:not([data-theme="contrast"]):not([data-theme="light"]) { --neon-text: {{ world_theme.neon_text }} !important; }{% endif %}
+  {# readable text colours per look, written by theme/contrast.rs from parsed colours only (TH-11) #}
+  {{ (world_theme.contrast_css or '')|safe }}
   </style>
   {% endif %}
 </head>

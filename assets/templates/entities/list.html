@@ -273,21 +273,21 @@
 </div>
 
 <style>
-.folder-rename-tog { font-size:.7rem; background:none; border:none; color:#555; cursor:pointer; padding:.1rem .3rem; border-radius:3px; flex-shrink:0; }
-.folder-rename-tog:hover { color:var(--neon); }
+.folder-rename-tog { font-size:.7rem; background:none; border:none; color:var(--ink-faint, #555); cursor:pointer; padding:.1rem .3rem; border-radius:3px; flex-shrink:0; }
+.folder-rename-tog:hover { color:var(--neon-ink, var(--neon)); }
 .folder-rename-form { display:flex; flex-wrap:wrap; gap:4px; margin:.3rem 0 .3rem .5rem; align-items:center; }
-.folder-rename-input { font-size:.75rem; width:160px; background:#1a1a1a; border:1px solid #333; border-radius:3px; padding:3px 6px; color:#e0e0e0; }
+.folder-rename-input { font-size:.75rem; width:160px; background:var(--panel, #1a1a1a); border:1px solid var(--panel-line, #333); border-radius:3px; padding:3px 6px; color:var(--ink-text, #e0e0e0); }
 .folder-rename-ok, .folder-rename-del { font-size:.72rem; border:none; border-radius:3px; padding:3px 8px; cursor:pointer; }
-.folder-rename-ok { background:var(--neon); color:#000; }
+.folder-rename-ok { background:var(--neon); color:var(--on-neon, #000); }
 .folder-rename-del { background:transparent; border:1px solid #a33; color:#e07; }
-.folder-rename-del:hover { background:#a33; color:#fff; }
+.folder-rename-del:hover { background:#a33; color:var(--ink-text, #fff); }
 .col-cb { width:28px; text-align:center; }
 #bulk-action-bar {
   display:flex; align-items:center; gap:.75rem; padding:.5rem .8rem; margin-bottom:.7rem;
   background:var(--bg2); border:1px solid var(--neon); border-radius:5px; font-size:.85rem;
 }
 #bulk-delete-btn {
-  background:#a33; color:#fff; border:none; border-radius:3px; padding:.3rem .8rem;
+  background:#a33; color:var(--ink-text, #fff); border:none; border-radius:3px; padding:.3rem .8rem;
   font-size:.8rem; cursor:pointer;
 }
 #bulk-delete-btn:hover { background:#c44; }
@@ -296,28 +296,28 @@
   background:transparent; border:1px solid var(--border); color:var(--text-dim); border-radius:3px;
   padding:.3rem .7rem; font-size:.8rem; cursor:pointer;
 }
-#bulk-select-all-btn:hover { border-color:var(--neon); color:var(--neon); }
+#bulk-select-all-btn:hover { border-color:var(--neon); color:var(--neon-ink, var(--neon)); }
 .nd-bulk-delete-dialog { max-width:34rem; width:calc(100% - 2rem); background:var(--bg2); color:var(--text); border:1px solid var(--border); border-radius:6px; padding:1rem; }
 .nd-bulk-delete-dialog::backdrop { background:rgba(0,0,0,.72); }
-.nd-bulk-delete-dialog h2 { margin:0 0 .6rem; font-size:1.05rem; color:var(--neon); }
+.nd-bulk-delete-dialog h2 { margin:0 0 .6rem; font-size:1.05rem; color:var(--neon-ink, var(--neon)); }
 .nd-bulk-delete-dialog ul { max-height:14rem; overflow:auto; padding-left:1.4rem; }
 .nd-bulk-delete-actions { display:flex; gap:.5rem; flex-wrap:wrap; justify-content:flex-end; }
 .nd-bulk-delete-actions button { background:var(--bg3); color:var(--text); border:1px solid var(--border); border-radius:3px; padding:.4rem .7rem; cursor:pointer; }
-.nd-bulk-delete-actions button.danger { background:#a33; color:#fff; border-color:#a33; }
+.nd-bulk-delete-actions button.danger { background:#a33; color:var(--ink-text, #fff); border-color:#a33; }
 #bulk-download-btn {
   background:var(--bg3); color:var(--text-dim); border:1px solid var(--border); border-radius:3px;
   padding:.3rem .7rem; font-size:.8rem; cursor:pointer;
 }
-#bulk-download-btn:hover:not(:disabled) { border-color:var(--neon); color:var(--neon); }
+#bulk-download-btn:hover:not(:disabled) { border-color:var(--neon); color:var(--neon-ink, var(--neon)); }
 #bulk-export-btn { background:var(--bg3); border:1px solid var(--border); color:var(--text-dim); padding:.3rem .7rem; font-size:.8rem; border-radius:3px; cursor:pointer; }
-#bulk-export-btn:hover:not(:disabled) { border-color:var(--neon); color:var(--neon); }
+#bulk-export-btn:hover:not(:disabled) { border-color:var(--neon); color:var(--neon-ink, var(--neon)); }
 #bulk-export-btn:disabled { opacity:.5; cursor:default; }
 #bulk-download-btn:disabled { opacity:.5; cursor:default; }
 #bulk-vis-toggle-btn, #bulk-folder-toggle-btn {
   background:var(--bg3); color:var(--text-dim); border:1px solid var(--border); border-radius:3px;
   padding:.3rem .7rem; font-size:.8rem; cursor:pointer;
 }
-#bulk-vis-toggle-btn:hover:not(:disabled), #bulk-folder-toggle-btn:hover:not(:disabled) { border-color:var(--neon); color:var(--neon); }
+#bulk-vis-toggle-btn:hover:not(:disabled), #bulk-folder-toggle-btn:hover:not(:disabled) { border-color:var(--neon); color:var(--neon-ink, var(--neon)); }
 #bulk-vis-toggle-btn:disabled, #bulk-folder-toggle-btn:disabled { opacity:.5; cursor:default; }
 .entity-card-wrap { position:relative; }
 .entity-card-wrap .card-cb {

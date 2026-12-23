@@ -58,15 +58,15 @@
 .bg-job-status-label { font-size:.8rem; }
 .bg-job-status-label--error { color:#e07; }
 .bg-job-status-label--cancelled { color:var(--text-dim); }
-.bg-job-status-label--done { color:var(--neon); }
+.bg-job-status-label--done { color:var(--neon-ink, var(--neon)); }
 .bg-job-status-label--interrupted { color:#e0a030; }
 .bg-job-time { font-size:.72rem; color:var(--text-dim); }
 .bg-job-actions { display:flex; gap:.5rem; margin-top:.5rem; }
 .bg-job-btn { background:var(--bg3); border:1px solid var(--border); color:var(--text-dim); padding:.3rem .7rem; font-size:.78rem; border-radius:3px; cursor:pointer; font-family:var(--font); }
-.bg-job-btn:hover { border-color:var(--neon); color:var(--neon); }
+.bg-job-btn:hover { border-color:var(--neon); color:var(--neon-ink, var(--neon)); }
 .bg-job-btn--cancel:hover { border-color:#e07; color:#e07; }
 .bg-job-btn--resume { border-color:#e0a030; color:#e0a030; }
-.bg-job-btn--resume:hover { border-color:var(--neon); color:var(--neon); }
+.bg-job-btn--resume:hover { border-color:var(--neon); color:var(--neon-ink, var(--neon)); }
 .bg-job-error-text { font-size:.78rem; color:#e07; margin-top:.4rem; }
 .bg-job-note-text { font-size:.78rem; color:var(--text-dim); margin-top:.4rem; }
 .bg-job-result { display:none; margin-top:.6rem; background:var(--bg3); border:1px solid var(--border); border-radius:4px; padding:.6rem .75rem; font-size:.82rem; white-space:pre-wrap; word-break:break-word; max-height:260px; overflow-y:auto; }
@@ -184,7 +184,7 @@ function bgRenderJob(job) {
     const sessionLink = document.createElement('a');
     sessionLink.href = '/sessions/' + job.game_session_id;
     sessionLink.textContent = '→ Session';
-    sessionLink.style.cssText = 'color:var(--neon);text-decoration:none;margin-left:.5rem';
+    sessionLink.style.cssText = 'color:var(--neon-ink, var(--neon));text-decoration:none;margin-left:.5rem';
     time.appendChild(sessionLink);
   }
   card.appendChild(time);
@@ -534,7 +534,7 @@ function bgRenderJob(job) {
       const libLink = document.createElement('a');
       libLink.href = '/video';
       libLink.textContent = 'Open in Video library →';
-      libLink.style.cssText = 'display:inline-block;margin-top:.4rem;color:var(--neon);text-decoration:none;font-size:.8rem';
+      libLink.style.cssText = 'display:inline-block;margin-top:.4rem;color:var(--neon-ink, var(--neon));text-decoration:none;font-size:.8rem';
       card.appendChild(libLink);
     }
   }
@@ -640,7 +640,7 @@ function bgRenderFactsReview(job, card) {
   const confirmBtn = document.createElement('button');
   confirmBtn.type = 'button';
   confirmBtn.className = 'bg-job-btn';
-  confirmBtn.style.cssText = 'border-color:var(--neon);color:var(--neon)';
+  confirmBtn.style.cssText = 'border-color:var(--neon);color:var(--neon-ink, var(--neon))';
   confirmBtn.textContent = draft.length ? `✓ Confirm & Save ${draft.length}` : '✓ Confirm & Save';
   confirmBtn.disabled = !draft.length;
   confirmBtn.onclick = () => bgConfirmFacts(job.id, key, confirmBtn);

@@ -4,9 +4,9 @@
 {% block content %}
 <div style="max-width:820px;margin:0 auto;padding:1.5rem 1rem">
   <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:1rem;flex-wrap:wrap;gap:.5rem">
-    <h1 style="color:var(--neon);font-size:1.3rem;margin:0">{{ '📜 ' + quest.title if quest else '+ New Quest' }}</h1>
+    <h1 style="color:var(--neon-ink, var(--neon));font-size:1.3rem;margin:0">{{ '📜 ' + quest.title if quest else '+ New Quest' }}</h1>
     <span style="display:flex;gap:.8rem;align-items:center">
-      {% if quest %}<a href="{{ ('/workbench?source=quest:' ~ quest.id)|wq }}" style="background:var(--bg3);border:1px solid var(--neon);color:var(--neon);padding:.3rem .75rem;font-size:.82rem;border-radius:4px;text-decoration:none">World Workbench</a>{% endif %}
+      {% if quest %}<a href="{{ ('/workbench?source=quest:' ~ quest.id)|wq }}" style="background:var(--bg3);border:1px solid var(--neon);color:var(--neon-ink, var(--neon));padding:.3rem .75rem;font-size:.82rem;border-radius:4px;text-decoration:none">World Workbench</a>{% endif %}
       <a href="{{ '/quests'|wq }}" style="color:var(--text-dim);font-size:.82rem;text-decoration:none">← Quests</a>
     </span>
   </div>
@@ -70,8 +70,8 @@
     <!-- Linked entities -->
     <div style="background:var(--bg2);border:1px solid var(--border);border-radius:6px;padding:1.25rem;margin-bottom:1rem">
       <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:.9rem">
-        <h2 style="color:var(--neon);font-size:.95rem;margin:0">Linked Entities</h2>
-        <button type="button" onclick="addLink()" style="background:var(--bg3);border:1px solid var(--neon);color:var(--neon);padding:.3rem .75rem;font-size:.78rem;border-radius:3px;cursor:pointer">+ Add Link</button>
+        <h2 style="color:var(--neon-ink, var(--neon));font-size:.95rem;margin:0">Linked Entities</h2>
+        <button type="button" onclick="addLink()" style="background:var(--bg3);border:1px solid var(--neon);color:var(--neon-ink, var(--neon));padding:.3rem .75rem;font-size:.78rem;border-radius:3px;cursor:pointer">+ Add Link</button>
       </div>
       <div id="links-list" style="display:flex;flex-direction:column;gap:.4rem"></div>
       <input type="hidden" name="linked_entities_json" id="links-json-input"/>
@@ -86,7 +86,7 @@
       <a href="#" onclick="event.preventDefault(); if(confirm('Delete this quest?')) document.getElementById('del-form').submit();"
          style="background:var(--bg3);border:1px solid #c44;color:#c44;padding:.5rem 1.1rem;font-size:.85rem;border-radius:3px;text-decoration:none">Delete</a>
       {% endif %}
-      <button type="submit" style="background:var(--neon);color:#000;border:none;padding:.5rem 1.3rem;font-size:.85rem;font-weight:bold;border-radius:3px;cursor:pointer">Save Quest</button>
+      <button type="submit" style="background:var(--neon);color:var(--on-neon, #000);border:none;padding:.5rem 1.3rem;font-size:.85rem;font-weight:bold;border-radius:3px;cursor:pointer">Save Quest</button>
     </div>
   </form>
   {% if quest %}
@@ -114,7 +114,7 @@
   </div>
   {% if linked_entities %}
   <div style="background:var(--bg2);border:1px solid var(--border);border-radius:6px;padding:1.25rem;margin-bottom:1rem">
-    <h2 style="color:var(--neon);font-size:.95rem;margin:0 0 .75rem">Linked Entities</h2>
+    <h2 style="color:var(--neon-ink, var(--neon));font-size:.95rem;margin:0 0 .75rem">Linked Entities</h2>
     {% for l in linked_entities %}
     <a href="{{ ('/entity/' + l.entity.id|string)|wq }}" style="display:block;padding:.3rem 0;color:var(--text);font-size:.85rem;text-decoration:none">{{ l.entity.name }}{% if l.role %} <span style="color:var(--text-dim);font-size:.78rem">— {{ l.role }}</span>{% endif %}</a>
     {% endfor %}
@@ -124,7 +124,7 @@
 
   {% if quest and quest.sub_quests %}
   <div style="background:var(--bg2);border:1px solid var(--border);border-radius:6px;padding:1.25rem;margin-top:1.5rem">
-    <h2 style="color:var(--neon);font-size:.95rem;margin:0 0 .75rem">Sub-Quests</h2>
+    <h2 style="color:var(--neon-ink, var(--neon));font-size:.95rem;margin:0 0 .75rem">Sub-Quests</h2>
     {% for sq in quest.sub_quests %}
     <a href="{{ ('/quests/' + sq.id|string)|wq }}" style="display:block;padding:.3rem 0;color:var(--text);font-size:.85rem;text-decoration:none">→ {{ sq.title }} <span style="color:var(--text-dim);font-size:.78rem">({{ sq.status }})</span></a>
     {% endfor %}

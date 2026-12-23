@@ -161,7 +161,7 @@
   background:rgba(255,255,255,.07); color:inherit; cursor:pointer;
   font-family:var(--font); font-size:.82rem; text-decoration:none; display:inline-block;
 }
-.tb-btn:hover, .tb-btn.active { border-color:var(--neon); color:var(--neon); }
+.tb-btn:hover, .tb-btn.active { border-color:var(--neon); color:var(--neon-ink, var(--neon)); }
 .tb-save { border-color:#44ff88; color:#44ff88; }
 .tb-save:hover { background:#44ff88; color:#000; }
 #edit-tools { display:flex; gap:.3rem; align-items:center; }
@@ -178,7 +178,7 @@
 #map-side-q { width:100%; box-sizing:border-box; background:var(--bg3); border:1px solid var(--border); color:var(--text); padding:.4rem .55rem; border-radius:3px; font-family:var(--font); }
 #map-side-list { list-style:none; margin:0; padding:0; overflow-y:auto; flex:1; }
 #map-side-list button { width:100%; text-align:left; background:none; border:0; border-bottom:1px solid var(--border); color:var(--text); padding:.45rem .3rem; cursor:pointer; font-family:var(--font); font-size:.85rem; min-height:36px; }
-#map-side-list button:hover, #map-side-list button:focus-visible { color:var(--neon); }
+#map-side-list button:hover, #map-side-list button:focus-visible { color:var(--neon-ink, var(--neon)); }
 #map-side-list .ms-kind { color:var(--text-dim); font-size:.72rem; margin-left:.3rem; }
 #map-toolbar .ep-layoutbar { margin:0; }
 @media (max-width: 700px) { #map-body { flex-direction:column; } #map-side { width:auto; max-height:38vh; border-left:0; border-top:1px solid var(--border); } }
@@ -212,10 +212,10 @@ input[type=range] { width:100%; accent-color:var(--neon); }
 /* Leaflet overrides */
 .leaflet-container { background:#0a0a0a; font-family:var(--font); }
 .map-popup { font-family:var(--font); font-size:.85rem; max-width:220px; }
-.map-popup b { color:var(--neon); }
+.map-popup b { color:var(--neon-ink, var(--neon)); }
 .map-popup .pop-type { font-size:.72rem; opacity:.6; margin-bottom:.3rem; }
 .map-popup .pop-desc { opacity:.85; line-height:1.4; max-height:80px; overflow:hidden; }
-.map-popup a { color:var(--neon); }
+.map-popup a { color:var(--neon-ink, var(--neon)); }
 .kanka-pin { border:none; background:transparent; }
 </style>
 

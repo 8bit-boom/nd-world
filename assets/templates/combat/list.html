@@ -24,7 +24,7 @@
 {% endif %}
 
 {% if enc_templates %}
-<h2 style="color:var(--neon);font-size:.9rem;margin:.6rem 0 .5rem">📋 Templates <span style="color:var(--text-dim);font-weight:normal">— enemies kept to run again</span></h2>
+<h2 style="color:var(--neon-ink, var(--neon));font-size:.9rem;margin:.6rem 0 .5rem">📋 Templates <span style="color:var(--text-dim);font-weight:normal">— enemies kept to run again</span></h2>
 <div class="card-grid" id="tpl-grid">
   {% for t in enc_templates %}
   <div class="entity-card" data-name="{{ t.name|lower }}" style="cursor:default">
@@ -43,7 +43,7 @@
 {% endif %}
 
 {% if sessions %}
-<h2 style="color:var(--neon);font-size:.9rem;margin:1rem 0 .5rem">⚔ Encounters</h2>
+<h2 style="color:var(--neon-ink, var(--neon));font-size:.9rem;margin:1rem 0 .5rem">⚔ Encounters</h2>
 <div class="card-grid" id="enc-grid">
   {% for s in sessions %}
   <a href="{{ ('/combat/' + s.id|string)|wq }}" class="entity-card" data-status="{{ 'finished' if s.finished_at else 'running' }}" data-name="{{ s.name|lower }}" style="{{ 'opacity:.6' if s.finished_at else '' }}">

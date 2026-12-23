@@ -7,17 +7,17 @@
 .wiz-progress { display:flex; gap:.4rem; margin-bottom:1.2rem; flex-wrap:wrap; }
 .wiz-progress-step { flex:1; min-width:80px; text-align:center; font-size:.65rem; text-transform:uppercase;
   letter-spacing:.06em; color:var(--text-dim); padding:.4rem .3rem; border-bottom:2px solid var(--border); }
-.wiz-progress-step.active { color:var(--neon); border-color:var(--neon); }
-.wiz-progress-step.done { color:var(--neon3); border-color:var(--neon3); }
+.wiz-progress-step.active { color:var(--neon-ink, var(--neon)); border-color:var(--neon); }
+.wiz-progress-step.done { color:var(--neon3-ink, var(--neon3)); border-color:var(--neon3); }
 .wiz-step { display:none; }
 .wiz-step.active { display:block; }
 .wiz-panel { background:var(--bg2); border:1px solid var(--border); border-radius:8px; padding:1.2rem; margin-bottom:1rem; }
-.wiz-title { font-size:.75rem; text-transform:uppercase; letter-spacing:.08em; color:var(--neon); margin-bottom:.9rem;
+.wiz-title { font-size:.75rem; text-transform:uppercase; letter-spacing:.08em; color:var(--neon-ink, var(--neon)); margin-bottom:.9rem;
   border-bottom:1px solid var(--border); padding-bottom:.4rem; }
 .wiz-nav { display:flex; justify-content:space-between; align-items:center; gap:.75rem; }
 .wiz-nav .spacer { flex:1; }
-.wiz-warn { color:var(--neon2); font-size:.78rem; margin-top:.5rem; }
-.wiz-ok { color:var(--neon3); font-size:.78rem; margin-top:.5rem; }
+.wiz-warn { color:var(--neon2-ink, var(--neon2)); font-size:.78rem; margin-top:.5rem; }
+.wiz-ok { color:var(--neon3-ink, var(--neon3)); font-size:.78rem; margin-top:.5rem; }
 
 .wiz-cardgrid { display:grid; grid-template-columns:repeat(auto-fill,minmax(190px,1fr)); gap:.6rem; }
 .wiz-card { background:var(--bg3); border:1px solid var(--border); border-radius:6px; padding:.6rem .75rem; cursor:pointer; }
@@ -39,34 +39,34 @@
 .wiz-split-opts { display:flex; gap:.6rem; flex-wrap:wrap; margin-bottom:.9rem; }
 .wiz-split-opt { background:var(--bg3); border:1px solid var(--border); border-radius:5px; padding:.4rem .8rem;
   cursor:pointer; font-size:.82rem; }
-.wiz-split-opt.selected { border-color:var(--neon); color:var(--neon); }
+.wiz-split-opt.selected { border-color:var(--neon); color:var(--neon-ink, var(--neon)); }
 .wiz-stats-dual { display:grid; grid-template-columns:1fr 1fr; gap:1rem; }
 .wiz-stats-group { background:var(--bg3); border:1px solid var(--border); border-radius:6px; padding:.6rem; }
 .wiz-stats-group-title { font-size:.65rem; text-transform:uppercase; letter-spacing:.08em; color:var(--text-dim); margin-bottom:.5rem; }
 .wiz-stat-row { display:flex; align-items:center; gap:.5rem; margin-bottom:.35rem; }
 .wiz-stat-row label { font-size:.78rem; flex:1; }
 .wiz-stat-row .stat-total-disp { font-size:.72rem; color:var(--text-dim); width:56px; text-align:right; }
-.wiz-stat-row button { width:26px; height:26px; background:var(--bg2); border:1px solid var(--border); color:var(--neon);
+.wiz-stat-row button { width:26px; height:26px; background:var(--bg2); border:1px solid var(--border); color:var(--neon-ink, var(--neon));
   border-radius:4px; cursor:pointer; font-family:var(--font); }
 .wiz-points-remain { font-size:.85rem; font-weight:bold; margin:.6rem 0; }
 .wiz-derived-preview { background:var(--bg3); border:1px solid var(--border); border-radius:5px; padding:.5rem .75rem;
   font-size:.8rem; color:var(--text-dim); margin-top:.6rem; }
-.wiz-derived-preview strong { color:var(--neon); }
+.wiz-derived-preview strong { color:var(--neon-ink, var(--neon)); }
 
 .wiz-feat-slot { margin-bottom:.9rem; }
 .wiz-feat-slot-label { font-size:.75rem; color:var(--text-dim); margin-bottom:.3rem; }
-.wiz-feat-picked { color:var(--neon); font-size:.85rem; margin-bottom:.3rem; }
+.wiz-feat-picked { color:var(--neon-ink, var(--neon)); font-size:.85rem; margin-bottom:.3rem; }
 .wiz-feat-list { max-height:220px; overflow-y:auto; border:1px solid var(--border); border-radius:5px; }
 .wiz-feat-opt { padding:.4rem .6rem; font-size:.82rem; cursor:pointer; border-bottom:1px solid var(--border); }
 .wiz-feat-opt:last-child { border-bottom:none; }
 .wiz-feat-opt:hover { background:var(--bg3); }
-.wiz-feat-opt.selected { background:var(--bg3); color:var(--neon); }
+.wiz-feat-opt.selected { background:var(--bg3); color:var(--neon-ink, var(--neon)); }
 .wiz-auto-feats { font-size:.78rem; color:var(--text-dim); margin-top:.6rem; line-height:1.5; }
 
 .wiz-equip-tabs { display:flex; gap:.4rem; flex-wrap:wrap; margin-bottom:.6rem; }
 .wiz-equip-tab { background:var(--bg3); border:1px solid var(--border); border-radius:4px; padding:.3rem .7rem;
   cursor:pointer; font-size:.75rem; text-transform:uppercase; }
-.wiz-equip-tab.active { border-color:var(--neon); color:var(--neon); }
+.wiz-equip-tab.active { border-color:var(--neon); color:var(--neon-ink, var(--neon)); }
 .wiz-equip-search { margin-bottom:.6rem; }
 .wiz-equip-list { max-height:300px; overflow-y:auto; }
 .wiz-equip-row { display:flex; align-items:center; gap:.6rem; padding:.4rem .5rem; border-bottom:1px solid var(--border); font-size:.82rem; }
@@ -75,7 +75,7 @@
 .wiz-equip-row.owned { background:var(--bg3); }
 .wiz-equip-row button { background:transparent; border:1px solid var(--border); color:var(--text-dim); border-radius:4px;
   padding:.2rem .6rem; cursor:pointer; font-family:var(--font); font-size:.75rem; }
-.wiz-equip-row.owned button { border-color:var(--neon); color:var(--neon); }
+.wiz-equip-row.owned button { border-color:var(--neon); color:var(--neon-ink, var(--neon)); }
 .wiz-budget { font-size:.9rem; font-weight:bold; margin-bottom:.6rem; }
 
 @media (max-width:640px) { .wiz-stats-dual { grid-template-columns:1fr; } }
@@ -84,7 +84,7 @@
 <div class="wiz">
   <div style="display:flex;align-items:center;gap:1rem;margin-bottom:1rem;">
     <a href="{{ '/characters'|wq }}" aria-label="Back to player characters" style="color:var(--text-dim);font-size:.85rem;">←</a>
-    <h1 style="color:var(--neon);font-size:1.3rem;">New Character</h1>
+    <h1 style="color:var(--neon-ink, var(--neon));font-size:1.3rem;">New Character</h1>
   </div>
 
   <div class="wiz-progress" id="wiz-progress"></div>

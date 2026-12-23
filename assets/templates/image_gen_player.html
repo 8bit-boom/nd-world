@@ -15,12 +15,12 @@
 .pig-card-body { padding: .6rem .7rem; }
 .pig-card-prompt { font-size: .78rem; color: var(--text-dim); max-height: 3.2em; overflow: hidden; margin-bottom: .5rem; }
 .pig-card-status { font-size: .78rem; margin-bottom: .5rem; }
-.pig-card-owner { font-size: .7rem; color: var(--neon); text-transform: uppercase; letter-spacing: .05em; margin-bottom: .3rem; }
+.pig-card-owner { font-size: .7rem; color: var(--neon-ink, var(--neon)); text-transform: uppercase; letter-spacing: .05em; margin-bottom: .3rem; }
 .pig-card-actions { display: flex; flex-wrap: wrap; gap: .4rem; }
 .pig-card-actions select { background: var(--bg3); border: 1px solid var(--border); color: var(--text); font-family: var(--font); font-size: .75rem; border-radius: 4px; padding: .2rem .3rem; }
 </style>
 <div class="pig-wrap">
-  <h1 style="font-size:1.3rem;letter-spacing:.06em;color:var(--neon);margin-bottom:.3rem">🎨 Create Art</h1>
+  <h1 style="font-size:1.3rem;letter-spacing:.06em;color:var(--neon-ink, var(--neon));margin-bottom:.3rem">🎨 Create Art</h1>
   <p class="pig-note">
     Make art for your own character — describe what you want and generate. Everything here is private:
     only you and the GM can see it, never other players.
@@ -112,7 +112,7 @@ async function pigSetPortrait(jobId, url, selectEl) {
       body: JSON.stringify({ job_id: jobId, url }),
     });
     if (r.ok) {
-      selectEl.outerHTML = '<span style="font-size:.75rem;color:var(--neon)">✓ Set as portrait</span>';
+      selectEl.outerHTML = '<span style="font-size:.75rem;color:var(--neon-ink, var(--neon))">✓ Set as portrait</span>';
     } else {
       const d = await r.json().catch(() => ({}));
       alert(d.detail || 'Could not set portrait.');
@@ -140,7 +140,7 @@ function pigRenderJob(j) {
   let statusHtml = '';
   let body = '';
   if (j.status === 'pending' || j.status === 'generating') {
-    statusHtml = '<span style="color:var(--neon)">⏳ ' + _pigEsc(j.status) + '…</span>';
+    statusHtml = '<span style="color:var(--neon-ink, var(--neon))">⏳ ' + _pigEsc(j.status) + '…</span>';
     body = `<div class="pig-card-actions"><button type="button" class="btn-cancel" onclick="pigCancelJob(${j.id})">Cancel</button></div>`;
   } else if (j.status === 'error') {
     statusHtml = '<span style="color:#e07">✕ ' + _pigEsc(j.error || 'failed') + '</span>';

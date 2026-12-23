@@ -139,7 +139,7 @@ body:has(#ck-wrap) > footer { display: none; }
   padding: .4rem .8rem; background: var(--bg2);
   border-bottom: 1px solid var(--border);
 }
-#ck-title { color: var(--neon); font-weight: bold; font-size: 1rem; }
+#ck-title { color: var(--neon-ink, var(--neon)); font-weight: bold; font-size: 1rem; }
 /* Inside a character's Cockpit tab (an ?embed=1 iframe) there is nowhere to "exit" to. */
 body.nd-embed #ck-exit, body.nd-embed #ck-m-exit { display: none !important; }
 #ck-m-exit { display: inline-flex; align-items: center; justify-content: center; text-decoration: none; margin-right: .4rem; }
@@ -151,8 +151,8 @@ body.nd-embed #ck-exit, body.nd-embed #ck-m-exit { display: none !important; }
   border-radius: 4px; cursor: pointer; text-decoration: none; white-space: nowrap;
   display: inline-flex; align-items: center; justify-content: center; min-height: 24px; min-width: 26px; box-sizing: border-box;
 }
-.ck-btn:hover { color: var(--neon); border-color: var(--neon); }
-.ck-btn-primary { color: var(--neon); border-color: var(--neon); }
+.ck-btn:hover { color: var(--neon-ink, var(--neon)); border-color: var(--neon); }
+.ck-btn-primary { color: var(--neon-ink, var(--neon)); border-color: var(--neon); }
 
 #ck-viewport { position: relative; flex: 1; overflow-y: auto; overflow-x: hidden; min-height: 0;
   background:
@@ -175,7 +175,7 @@ body.nd-embed #ck-exit, body.nd-embed #ck-m-exit { display: none !important; }
 #ck-welcome { position: absolute; inset: 0; display: flex; flex-direction: column;
   align-items: center; justify-content: center; text-align: center;
   color: var(--text-dim); font-size: .9rem; max-width: 520px; margin: 0 auto; padding: 1rem; }
-#ck-welcome a { color: var(--neon); }
+#ck-welcome a { color: var(--neon-ink, var(--neon)); }
 #ck-allparked { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; text-align: center;
   padding: 2rem; color: var(--text-dim); font-size: .9rem; pointer-events: none; }
 #ck-allparked[hidden] { display: none; }
@@ -190,11 +190,11 @@ body.nd-embed #ck-exit, body.nd-embed #ck-m-exit { display: none !important; }
   border-radius: 5px 5px 0 0; user-select: none; touch-action: none; }
 .ck-win.collapsed .ck-head2 { border-radius: 5px; border-bottom-color: transparent; }
 .ck-head2:active { cursor: grabbing; }
-.ck-win-title { flex: 1; font-size: .78rem; font-weight: bold; color: var(--neon);
+.ck-win-title { flex: 1; font-size: .78rem; font-weight: bold; color: var(--neon-ink, var(--neon));
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ck-wbtn { background: none; border: none; color: var(--text-dim); cursor: pointer;
   font-size: .75rem; padding: 0 .25rem; font-family: inherit; line-height: 1.4; }
-.ck-wbtn:hover { color: var(--neon); }
+.ck-wbtn:hover { color: var(--neon-ink, var(--neon)); }
 .ck-body { flex: 1; min-height: 0; position: relative; background: var(--bg2); overflow: hidden; border-radius: 0 0 5px 5px; }
 .ck-body iframe { width: 100%; height: 100%; border: 0; background: var(--bg2); }
 .ck-resize { position: absolute; right: 0; bottom: 0; width: 16px; height: 16px;
@@ -229,18 +229,18 @@ body.nd-embed #ck-exit, body.nd-embed #ck-m-exit { display: none !important; }
 .ck-live { padding: .5rem .6rem; overflow-y: auto; height: 100%; box-sizing: border-box; }
 .ck-live h4 { margin: .2rem 0 .35rem; font-size: .72rem; color: var(--text-dim); font-weight: normal; }
 .ck-live .ck-empty { color: var(--text-dim); font-size: .78rem; }
-.ck-live .ck-empty a { color: var(--neon); }
+.ck-live .ck-empty a { color: var(--neon-ink, var(--neon)); }
 .ck-mem { display: block; background: var(--bg3); border: 1px solid var(--border);
   border-radius: 4px; padding: .4rem .5rem; margin-bottom: .35rem;
   text-decoration: none; color: var(--text); }
 .ck-mem.down { border-color: #a33; }
 .ck-mem-row { display: flex; justify-content: space-between; gap: .4rem; font-size: .8rem; color: var(--text); text-decoration: none; }
-.ck-mem-row:hover span:first-child { color: var(--neon); }
+.ck-mem-row:hover span:first-child { color: var(--neon-ink, var(--neon)); }
 /* a GM's quick HP / Shock controls under a member */
 .ck-memctl { display: flex; flex-wrap: wrap; align-items: center; gap: .25rem; margin-top: .3rem; }
 .ck-memctl button { background: var(--bg2); border: 1px solid var(--border); color: var(--text); font-family: inherit; font-size: .72rem;
   min-width: 2.1rem; padding: .22rem .35rem; border-radius: 4px; cursor: pointer; font-variant-numeric: tabular-nums; }
-.ck-memctl button:hover { border-color: var(--neon); color: var(--neon); }
+.ck-memctl button:hover { border-color: var(--neon); color: var(--neon-ink, var(--neon)); }
 .ck-memctl button[data-d^="-"]:hover { border-color: #e07; color: #e07; }
 .ck-memctl button:active { transform: translateY(1px); }
 .ck-shock { display: inline-flex; align-items: center; gap: .2rem; margin-left: auto; font-size: .7rem; color: var(--text-dim); white-space: nowrap; }
@@ -253,7 +253,7 @@ body.nd-embed #ck-exit, body.nd-embed #ck-m-exit { display: none !important; }
 .ck-conds { font-size: .68rem; color: var(--text-dim); margin-top: .15rem; }
 .ck-reschips { display: flex; flex-wrap: wrap; gap: .25rem; margin: .2rem 0; }
 .ck-reschips i { font-style: normal; font-size: .62rem; border: 1px solid var(--neon3, #a855f7);
-  color: var(--neon3, #a855f7); border-radius: 3px; padding: .05rem .3rem; }
+  color: var(--neon3-ink, var(--neon3, #a855f7)); border-radius: 3px; padding: .05rem .3rem; }
 .ck-quest { display: block; padding: .4rem .5rem; margin-bottom: .35rem; background: var(--bg3);
   border: 1px solid var(--border); border-radius: 4px; text-decoration: none; color: var(--text); }
 .ck-quest:hover { border-color: var(--neon); }
@@ -261,7 +261,7 @@ body.nd-embed #ck-exit, body.nd-embed #ck-m-exit { display: none !important; }
 .ck-quest-m { display: flex; gap: .3rem; margin-top: .15rem; }
 .ck-pill { font-style: normal; font-size: .62rem; border: 1px solid var(--border);
   color: var(--text-dim); border-radius: 3px; padding: .05rem .35rem; }
-.ck-pill-party { border-color: var(--neon); color: var(--neon); }
+.ck-pill-party { border-color: var(--neon); color: var(--neon-ink, var(--neon)); }
 .ck-quest-s { display: block; font-size: .7rem; color: var(--text-dim); margin-top: .15rem;
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
@@ -278,7 +278,7 @@ body.nd-embed #ck-exit, body.nd-embed #ck-m-exit { display: none !important; }
 .ck-pop-h { padding: .35rem .5rem .15rem; font-size: .68rem; letter-spacing: .08em; text-transform: uppercase; color: var(--text-dim); }
 .ck-pop-h small { text-transform: none; letter-spacing: 0; margin-left: .4rem; opacity: .8; }
 .ck-winrow small { margin-left: auto; color: var(--text-dim); font-size: .68rem; padding-left: .6rem; text-align: right; }
-.ck-winrow.current::after { content: '✓'; color: var(--neon); margin-left: .4rem; }
+.ck-winrow.current::after { content: '✓'; color: var(--neon-ink, var(--neon)); margin-left: .4rem; }
 .ck-saved-row { display: flex; align-items: center; }
 .ck-saved-row .ck-winrow { flex: 1; min-width: 0; }
 .ck-saved-row .ck-winrow-x { flex: none; padding: .35rem .5rem; }
@@ -308,7 +308,7 @@ body.nd-embed #ck-exit, body.nd-embed #ck-m-exit { display: none !important; }
 .ck-card .tags { display: flex; flex-wrap: wrap; gap: .3rem; margin-bottom: .4rem; }
 .ck-card .tag { font-size: .68rem; border: 1px solid var(--border); color: var(--text-dim); border-radius: 3px; padding: .05rem .35rem; }
 .ck-card .prose { font-size: .82rem; color: var(--text); max-height: 40vh; overflow-y: auto; }
-.ck-card a { color: var(--neon); font-size: .78rem; text-decoration: none; }
+.ck-card a { color: var(--neon-ink, var(--neon)); font-size: .78rem; text-decoration: none; }
 /* tables quick-roll */
 .ck-tables { padding: .55rem .65rem; height: 100%; box-sizing: border-box; display: flex; flex-direction: column; gap: .5rem; }
 .ck-tables select { background: var(--bg3); border: 1px solid var(--border); color: var(--text);
@@ -351,7 +351,7 @@ body.nd-embed #ck-exit, body.nd-embed #ck-m-exit { display: none !important; }
 #ck-stat-live.on { color: #4f4; }
 #ck-fs-btn, #ck-help-btn { color: var(--text-dim); font-size: .85rem; }
 #ck-lock-chip { font-size: .85rem; }
-#ck-stat-combat { font-size: max(12px, .72rem); color: var(--neon); border: 1px solid var(--border); border-radius: 4px; padding: 0 .45rem; white-space: nowrap;
+#ck-stat-combat { font-size: max(12px, .72rem); color: var(--neon-ink, var(--neon)); border: 1px solid var(--border); border-radius: 4px; padding: 0 .45rem; white-space: nowrap;
   max-width: 28ch; overflow: hidden; text-overflow: ellipsis; }
 #ck-stat-combat:hover { border-color: var(--neon); }
 #ck-lock-chip[hidden], #ck-stat-combat[hidden] { display: none; }
@@ -361,7 +361,7 @@ body.nd-embed #ck-exit, body.nd-embed #ck-m-exit { display: none !important; }
 #ck-stat-scroll .ck-wbtn { font-size: .8rem; }
 #ck-stat-scroll .ck-wbtn:disabled { opacity: .3; cursor: default; }
 /* a window that is not at 100% zoom says so in its title bar */
-.ck-zoom-badge { font-size: .66rem !important; border: 1px solid var(--neon) !important; border-radius: 3px; color: var(--neon) !important; padding: 0 .3rem !important; }
+.ck-zoom-badge { font-size: .66rem !important; border: 1px solid var(--neon) !important; border-radius: 3px; color: var(--neon-ink, var(--neon)) !important; padding: 0 .3rem !important; }
 .ck-zoom-badge[hidden] { display: none; }
 /* locked windows: no moving, resizing or closing (cockpit.js checks it too) */
 body.ck-locked .ck-rz, body.ck-locked .ck-resize, body.ck-locked .ck-wbtn[data-role="close"] { display: none !important; }
@@ -381,7 +381,7 @@ body.ck-mobile #nd-stage-panel, body.ck-mobile #nd-logger-panel { display: none 
   border: 1px solid var(--border); border-left: 3px solid var(--neon);
   border-radius: 6px; padding: .45rem .7rem; font-size: .78rem; color: var(--text);
   box-shadow: 0 8px 24px rgba(0,0,0,.5); animation: ck-toast-in .18s ease-out; }
-.ck-toast button { background: none; border: 1px solid var(--border); color: var(--neon);
+.ck-toast button { background: none; border: 1px solid var(--border); color: var(--neon-ink, var(--neon));
   font-family: inherit; font-size: .74rem; border-radius: 4px; padding: .15rem .5rem; cursor: pointer; }
 .ck-toast button:hover { border-color: var(--neon); }
 @keyframes ck-toast-in { from { opacity: 0; transform: translateY(8px); } }
@@ -408,8 +408,8 @@ body.ck-mobile #nd-stage-panel, body.ck-mobile #nd-logger-panel { display: none 
 .ck-style { background: var(--bg2); border: 0; border-left: 1px solid var(--border); color: var(--text-dim); font-family: inherit; font-size: .9rem;
   padding: .15rem .5rem; cursor: pointer; min-width: 30px; min-height: 26px; }
 .ck-style:first-child { border-left: 0; }
-.ck-style:hover { color: var(--neon); }
-.ck-style.on { background: var(--neon); color: #000; font-weight: bold; }
+.ck-style:hover { color: var(--neon-ink, var(--neon)); }
+.ck-style.on { background: var(--neon); color: var(--on-neon, #000); font-weight: bold; }
 body.ck-mobile #ck-stylebar { display: none; }
 body.ck-managed .ck-resize, body.ck-managed .ck-rz { display: none !important; }
 body.ck-managed .ck-win .ck-head2 { cursor: default; }
@@ -419,7 +419,7 @@ body.ck-style-tabs #ck-dock-slots { opacity: .45; pointer-events: none; }   /* o
 #ck-scenebar { display: flex; flex: none; gap: .25rem; align-items: center; }
 .ck-scene { background: var(--bg2); border: 1px solid var(--border); color: var(--text-dim); border-radius: 999px; font-family: inherit;
   font-size: .78rem; padding: .2rem .65rem; cursor: pointer; white-space: nowrap; }
-.ck-scene:hover { color: var(--neon); border-color: var(--neon); }
+.ck-scene:hover { color: var(--neon-ink, var(--neon)); border-color: var(--neon); }
 .ck-scene.on { color: var(--text); border-color: var(--neon); background: rgba(0, 240, 255, .12); }
 body.ck-laptop .ck-scene { padding: .2rem .5rem; }
 body.ck-mobile #ck-scenebar { display: none; }
@@ -433,13 +433,13 @@ body.ck-mobile #ck-scenebar { display: none; }
 .ck-tile { display: flex; flex-direction: column; align-items: center; gap: .25rem;
   background: var(--bg2); border: 1px solid var(--border); border-radius: 8px;
   color: var(--text); font-family: inherit; font-size: .78rem; padding: .7rem .4rem; cursor: pointer; }
-.ck-tile:hover { border-color: var(--neon); color: var(--neon); }
+.ck-tile:hover { border-color: var(--neon); color: var(--neon-ink, var(--neon)); }
 .ck-tile .ck-tile-ic { font-size: 1.3rem; }
 
 /* timer panel: the time grows with the window (container units), so it can be read across the table */
 .ck-timer { container-type: size; display: flex; flex-direction: column; height: 100%; box-sizing: border-box;
   gap: .5rem; padding: .6rem .7rem; align-items: center; justify-content: center; }
-.ck-timer-time { font-size: clamp(2rem, min(19cqw, 34cqh), 9rem); line-height: 1.05; font-weight: bold; color: var(--neon);
+.ck-timer-time { font-size: clamp(2rem, min(19cqw, 34cqh), 9rem); line-height: 1.05; font-weight: bold; color: var(--neon-ink, var(--neon));
   font-variant-numeric: tabular-nums; letter-spacing: .04em; }
 .ck-timer.done .ck-timer-time { color: #ff2d78; animation: ck-flash 1s infinite; }
 @keyframes ck-flash { 50% { opacity: .45; } }
@@ -479,11 +479,11 @@ body.ck-mobile .topbar + .skip-link, body.ck-mobile footer { display: none !impo
 #ck-mhead { display: flex; align-items: center; gap: .6rem; padding: .5rem .7rem;
   background: var(--bg2); border-bottom: 1px solid var(--border);
   flex-shrink: 0; }
-#ck-m-title { color: var(--neon); font-weight: bold; font-size: .95rem; }
+#ck-m-title { color: var(--neon-ink, var(--neon)); font-weight: bold; font-size: .95rem; }
 #ck-m-world { color: var(--text-dim); font-size: .78rem; overflow: hidden;
   text-overflow: ellipsis; white-space: nowrap; }
 #ck-m-actions { margin-left: auto; }
-.ck-mbtn { background: var(--bg3); border: 1px solid var(--neon); color: var(--neon);
+.ck-mbtn { background: var(--bg3); border: 1px solid var(--neon); color: var(--neon-ink, var(--neon));
   font-family: inherit; font-size: 1rem; width: 2.2rem; height: 2.2rem;
   border-radius: 50%; cursor: pointer; line-height: 1; }
 #ck-mcontent { flex: 1; min-height: 0; position: relative; background: var(--bg); }
@@ -492,7 +492,7 @@ body.ck-mobile .topbar + .skip-link, body.ck-mobile footer { display: none !impo
 .ck-mpanel.active { display: flex; }
 .ck-mpanel-head { display: flex; align-items: center; gap: .4rem; padding: .35rem .6rem;
   background: var(--bg3); border-bottom: 1px solid var(--border); flex-shrink: 0; }
-.ck-mpanel-title { flex: 1; font-size: .85rem; font-weight: bold; color: var(--neon);
+.ck-mpanel-title { flex: 1; font-size: .85rem; font-weight: bold; color: var(--neon-ink, var(--neon));
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ck-mpanel-body { flex: 1; min-height: 0; position: relative; }
 .ck-mpanel-body iframe { width: 100%; height: 100%; border: 0; }
@@ -508,13 +508,13 @@ body.ck-mobile .topbar + .skip-link, body.ck-mobile footer { display: none !impo
   font-family: inherit; font-size: .62rem; padding: .3rem .5rem; border-radius: 6px;
   cursor: pointer; flex-shrink: 0; min-width: 3.6rem; }
 .ck-mtab .ck-mtab-ic { font-size: 1.15rem; line-height: 1; }
-.ck-mtab.active { color: var(--neon); border-color: var(--neon);
+.ck-mtab.active { color: var(--neon-ink, var(--neon)); border-color: var(--neon);
   background: var(--bg3); }
 .ck-m-empty { display: flex; flex-direction: column; align-items: center;
   justify-content: center; height: 100%; color: var(--text-dim); gap: .6rem;
   text-align: center; padding: 1rem; font-size: .9rem; }
 .ck-m-empty button { background: var(--bg2); border: 1px solid var(--neon);
-  color: var(--neon); font-family: inherit; font-size: .9rem; padding: .6rem 1.2rem;
+  color: var(--neon-ink, var(--neon)); font-family: inherit; font-size: .9rem; padding: .6rem 1.2rem;
   border-radius: 6px; cursor: pointer; }
 
 /* keyboard & mouse help */
@@ -523,13 +523,13 @@ body.ck-mobile .topbar + .skip-link, body.ck-mobile footer { display: none !impo
 #ck-help-box { max-width: min(680px, 100%); max-height: 100%; overflow-y: auto; margin: 0 auto; background: var(--bg2);
   border: 1px solid var(--border); border-radius: 8px; box-shadow: 0 12px 40px rgba(0,0,0,.5); }
 #ck-help-head { position: sticky; top: 0; z-index: 1; background: var(--bg2); display: flex; justify-content: space-between;
-  align-items: center; padding: .5rem .8rem; border-bottom: 1px solid var(--border); color: var(--neon); font-weight: bold; font-size: .9rem; }
+  align-items: center; padding: .5rem .8rem; border-bottom: 1px solid var(--border); color: var(--neon-ink, var(--neon)); font-weight: bold; font-size: .9rem; }
 #ck-help-body { padding: .6rem .9rem .9rem; }
 #ck-help-body h3 { margin: .8rem 0 .35rem; font-size: .72rem; letter-spacing: .08em; text-transform: uppercase; color: var(--text-dim); font-weight: normal; }
 #ck-help-body h3:first-child { margin-top: .2rem; }
 .ck-help-row { display: grid; grid-template-columns: minmax(8.5rem, 34%) 1fr; gap: .2rem .8rem; padding: .22rem 0;
   font-size: .82rem; color: var(--text); border-bottom: 1px solid rgba(255,255,255,.04); }
-.ck-help-row kbd { font-family: inherit; font-size: .76rem; color: var(--neon); background: var(--bg3); border: 1px solid var(--border);
+.ck-help-row kbd { font-family: inherit; font-size: .76rem; color: var(--neon-ink, var(--neon)); background: var(--bg3); border: 1px solid var(--border);
   border-radius: 4px; padding: .05rem .4rem; justify-self: start; align-self: start; max-width: 100%; box-sizing: border-box; overflow-wrap: anywhere; }   /* (a long label wraps inside its column instead of running into the text) */
 .ck-help-row span { color: var(--text-dim); }
 @media (max-width: 560px) { .ck-help-row { grid-template-columns: 1fr; } }
@@ -545,7 +545,7 @@ body.ck-mobile .topbar + .skip-link, body.ck-mobile footer { display: none !impo
 #ck-add-head { position: sticky; top: 0; z-index: 1; background: var(--bg2); }
 #ck-add-head { display: flex; justify-content: space-between; align-items: center;
   padding: .5rem .8rem; border-bottom: 1px solid var(--border);
-  color: var(--neon); font-weight: bold; font-size: .9rem; }
+  color: var(--neon-ink, var(--neon)); font-weight: bold; font-size: .9rem; }
 #ck-add-types { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(200px, 100%), 1fr)); gap: .45rem; padding: .8rem; }
 .ck-type { display: flex; gap: .5rem; align-items: center; background: var(--bg3);
   border: 1px solid var(--border); border-radius: 4px; padding: .5rem .6rem;
@@ -610,18 +610,18 @@ body.ck-laptop .ck-btn { padding: .2rem .5rem; }
   -webkit-mask-image: linear-gradient(90deg, transparent 0, #000 var(--fl, 0px), #000 calc(100% - var(--fr, 0px)), transparent 100%);
           mask-image: linear-gradient(90deg, transparent 0, #000 var(--fl, 0px), #000 calc(100% - var(--fr, 0px)), transparent 100%); }
 #ck-dock-chips::-webkit-scrollbar { display: none; }
-.ck-chip.main::before { content: '★ '; color: var(--neon); }
+.ck-chip.main::before { content: '★ '; color: var(--neon-ink, var(--neon)); }
 .ck-chip { flex: none; max-width: 190px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
   background: var(--bg3); border: 1px solid var(--border); color: var(--text-dim); border-radius: 999px;
   font-family: inherit; font-size: .76rem; padding: .2rem .7rem; cursor: pointer; }
-.ck-chip:hover { color: var(--neon); border-color: var(--neon); }
+.ck-chip:hover { color: var(--neon-ink, var(--neon)); border-color: var(--neon); }
 .ck-chip.on { color: var(--text); border-color: var(--neon); background: rgba(0, 240, 255, .08); }
 #ck-dock-slots { flex: none; display: flex; align-items: stretch; border: 1px solid var(--border); border-radius: 6px; overflow: hidden; }
 #ck-dock-slots::before { content: 'Show'; display: flex; align-items: center; padding: 0 .45rem; font-size: .68rem; color: var(--text-dim); }
 #ck-dock-slots button { background: var(--bg2); border: 0; border-left: 1px solid var(--border); color: var(--text-dim);
   font-family: inherit; font-size: .76rem; padding: .2rem .55rem; cursor: pointer; min-height: 24px; min-width: 28px; }
-#ck-dock-slots button:hover { color: var(--neon); }
-#ck-dock-slots button.on { background: var(--neon); color: #000; font-weight: bold; }
+#ck-dock-slots button:hover { color: var(--neon-ink, var(--neon)); }
+#ck-dock-slots button.on { background: var(--neon); color: var(--on-neon, #000); font-weight: bold; }
 /* the two floating buttons (📺 second screen, 🐞 log) sat over the corners of the windows - on a laptop they would cover a Send
    button. Small, and inside the status bar's row instead (its text makes room for them). */
 body.ck-laptop:has(#ck-wrap) { --nd-fab-bottom: 1px; }   /* (outranks the cockpit's own 2.6rem just above the bar) */

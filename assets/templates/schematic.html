@@ -85,7 +85,7 @@
     <button class="tb" id="save-btn" onclick="save()" style="border-color:#44ff88;color:#44ff88">💾 Save</button>
     <button class="tb" data-map-private aria-pressed="false" title="Whispers, trades, secret rolls and the GM queue, beside the map">💬 Private</button>
     <button class="tb" id="scene-play-btn" onclick="setSceneMode(true)" style="border-color:#ff8844;color:#ff8844" title="Switch to the live player view while keeping this editor one click away">▶ Play</button>
-    <button class="tb" onclick="aiBuildOpen()" style="border-color:var(--neon,#0ff);color:var(--neon,#0ff)" title="AI-build a layout from a description (and optional sketch images)">✨ AI Build</button>
+    <button class="tb" onclick="aiBuildOpen()" style="border-color:var(--neon,#0ff);color:var(--neon-ink, var(--neon, #0ff))" title="AI-build a layout from a description (and optional sketch images)">✨ AI Build</button>
   </div>
 
   <!-- ── Toolbar (row 2: edit ops) ─────────────────────────────────────────── -->
@@ -129,7 +129,7 @@
     <button class="tb" onclick="exportPNG()" title="Download PNG">↓ PNG</button>
     <button class="tb" onclick="vttExport('uvtt')" title="Download as a Universal VTT file (.dd2vtt) - picture, walls and doors - for Foundry, Roll20, Owlbear, Arkenforge and more">↓ VTT</button>
     <button class="tb" onclick="vttExport('foundry')" title="Download a Foundry VTT scene (JSON) and its picture">↓ Foundry</button>
-    <button class="tb" style="color:var(--neon2)" onclick="clearAll()">🗑 Clear</button>
+    <button class="tb" style="color:var(--neon2-ink, var(--neon2))" onclick="clearAll()">🗑 Clear</button>
   </div>
 
   <!-- ── Main: canvas + side panel ─────────────────────────────────────────── -->
@@ -393,10 +393,10 @@
         <button type="button" class="tb" style="padding:.1rem .35rem" onclick="restoreSelectedObjects()">↺ Restore</button>
       </span>
       <span id="p-pos" style="opacity:.4;font-size:.72rem;margin-left:.3rem"></span>
-      <button class="tb" style="color:var(--neon2);margin-left:.3rem" onclick="delSelected()" aria-label="Delete selected map object" title="Delete selected map object">🗑</button>
+      <button class="tb" style="color:var(--neon2-ink, var(--neon2));margin-left:.3rem" onclick="delSelected()" aria-label="Delete selected map object" title="Delete selected map object">🗑</button>
     </div>
     <div id="prop-row-token" style="display:none">
-      <span id="tp-name" style="font-size:.8rem;font-weight:bold;color:var(--neon,#00f0ff);margin-right:.3rem"></span>
+      <span id="tp-name" style="font-size:.8rem;font-weight:bold;color:var(--neon-ink, var(--neon, #00f0ff));margin-right:.3rem"></span>
       <label>Color</label>
       <input type="color" id="tp-color" oninput="setTokenPropLive('color',this.value)" onchange="snapshot()"/>
       <label>Size</label>
@@ -436,7 +436,7 @@
       <span id="tp-merchant-group" style="display:none;align-items:center;gap:.25rem">
         <button type="button" class="tb" onclick="openMerchantInventoryDlg()">🛒 Edit Inventory</button>
       </span>
-      <button class="tb" style="color:var(--neon2);margin-left:.3rem" onclick="delSelected()" aria-label="Delete selected token" title="Delete selected token">🗑</button>
+      <button class="tb" style="color:var(--neon2-ink, var(--neon2));margin-left:.3rem" onclick="delSelected()" aria-label="Delete selected token" title="Delete selected token">🗑</button>
     </div>
     <span id="status-xy" style="margin-left:auto;opacity:.35;font-size:.72rem;font-family:monospace"></span>
   </div>
@@ -650,7 +650,7 @@
   font-family:var(--font); text-decoration:none; white-space:nowrap; display:inline-block;
   transition:border-color .12s,color .12s,background .12s; min-width:24px; text-align:center;
 }
-.tb:hover,.tb.on { border-color:var(--neon); color:var(--neon); }
+.tb:hover,.tb.on { border-color:var(--neon); color:var(--neon-ink, var(--neon)); }
 .tb:disabled { opacity:.32; cursor:default; pointer-events:none; }
 .tb-check { font-size:.76rem; opacity:.75; cursor:pointer; display:flex; align-items:center; gap:.2rem; }
 
@@ -662,7 +662,7 @@
   display: flex; align-items: center; justify-content: center;
   background: rgba(0, 240, 255, 0.12);
   border: 3px dashed var(--neon, #00f0ff);
-  color: var(--neon, #00f0ff);
+  color: var(--neon-ink, var(--neon, #00f0ff));
   font-family: var(--font); font-size: 1rem;
   pointer-events: none;
 }
@@ -704,7 +704,7 @@
   border-left:2px solid transparent; transition:all .1s;
 }
 .el-item:hover { opacity:1; background:rgba(255,255,255,.05); }
-.el-item.sel { opacity:1; border-left-color:var(--neon); background:rgba(0,240,255,.07); color:var(--neon); }
+.el-item.sel { opacity:1; border-left-color:var(--neon); background:rgba(0,240,255,.07); color:var(--neon-ink, var(--neon)); }
 .el-item .el-name { flex:1; overflow:hidden; text-overflow:ellipsis; }
 .el-item .el-tog  { opacity:.4; cursor:pointer; padding:0 .15rem; flex-shrink:0; }
 .el-item .el-tog:hover { opacity:1; }
@@ -803,7 +803,7 @@
 <!-- ✨ AI Build dialog -->
 <div id="ai-build-overlay" style="display:none;position:fixed;inset:0;background:rgba(0,0,0,.7);z-index:400;align-items:center;justify-content:center">
   <div style="background:var(--bg2,#16161d);border:1px solid var(--border,#333);border-radius:8px;padding:1.25rem;width:520px;max-width:92vw;max-height:90vh;overflow:auto">
-    <h2 style="color:var(--neon,#0ff);font-size:1rem;margin:0 0 .5rem">✨ AI Build — generate map elements</h2>
+    <h2 style="color:var(--neon-ink, var(--neon, #0ff));font-size:1rem;margin:0 0 .5rem">✨ AI Build — generate map elements</h2>
     <p style="font-size:.75rem;color:var(--text-dim);margin:0 0 .6rem">
       Describe the space (rooms, doors, features). Optionally attach a sketch or
       floorplan image for the AI to base the layout on. New elements are appended
@@ -825,7 +825,7 @@
     </label>
     <div style="display:flex;gap:.5rem;justify-content:flex-end;margin-top:.8rem">
       <button type="button" class="tb" onclick="aiBuildClose()">Cancel</button>
-      <button type="button" class="tb" id="ai-build-go" style="border-color:var(--neon,#0ff);color:var(--neon,#0ff)">✨ Build</button>
+      <button type="button" class="tb" id="ai-build-go" style="border-color:var(--neon,#0ff);color:var(--neon-ink, var(--neon, #0ff))">✨ Build</button>
     </div>
     <div id="ai-build-status" style="font-size:.78rem;color:var(--text-dim);margin-top:.5rem;min-height:1em"></div>
   </div>
@@ -2097,7 +2097,7 @@ function renderInventoryRows(rows) {
       <input type="number" data-i="${i}" data-f="price" value="${row.price ?? 0}" min="0" class="pnum" title="Price" style="width:60px"/>
       <input type="text" data-i="${i}" data-f="currency_abbr" value="${esc(row.currency_abbr || 'CR')}" title="Currency abbr" style="width:44px"/>
       <input type="number" data-i="${i}" data-f="qty" value="${row.qty ?? 1}" min="-1" class="pnum" title="Qty (-1 = unlimited)" style="width:52px"/>
-      <button type="button" class="tb" style="color:var(--neon2)" onclick="removeInventoryRow(${i})" aria-label="Remove inventory row ${i + 1}">✕</button>
+      <button type="button" class="tb" style="color:var(--neon2-ink, var(--neon2))" onclick="removeInventoryRow(${i})" aria-label="Remove inventory row ${i + 1}">✕</button>
     `;
     box.appendChild(r);
   });

@@ -6,11 +6,11 @@
 .adv-card { position:relative; width:min(560px,100%); max-height:92dvh; display:flex; flex-direction:column; background:var(--bg2); border:1px solid var(--neon); border-radius:14px 14px 0 0; padding:1rem 1.1rem calc(.8rem + env(safe-area-inset-bottom)); box-shadow:0 -10px 40px rgba(0,0,0,.6); }
 @media (min-width:600px) { .adv { align-items:center; } .adv-card { border-radius:14px; } }
 .adv-x { position:absolute; top:.4rem; right:.5rem; width:44px; height:44px; background:none; border:0; color:var(--text-dim); font-size:1.2rem; cursor:pointer; }
-.adv-title { color:var(--neon); font-size:1rem; margin:0 2.5rem .1rem 0; }
+.adv-title { color:var(--neon-ink, var(--neon)); font-size:1rem; margin:0 2.5rem .1rem 0; }
 .adv-sub { color:var(--text-dim); font-size:.8rem; margin-bottom:.6rem; }
 .adv-tabs { display:flex; gap:.4rem; margin-bottom:.6rem; }
 .adv-tabs button { flex:1; min-height:44px; background:var(--bg3); border:1px solid var(--border); color:var(--text); border-radius:8px; font-family:var(--font); cursor:pointer; }
-.adv-tabs button[aria-selected="true"] { border-color:var(--neon); color:var(--neon); }
+.adv-tabs button[aria-selected="true"] { border-color:var(--neon); color:var(--neon-ink, var(--neon)); }
 .adv-body { overflow-y:auto; flex:1 1 auto; min-height:8rem; }
 .adv-row { display:flex; gap:.6rem; align-items:center; padding:.55rem 0; border-bottom:1px solid var(--border); flex-wrap:wrap; }
 .adv-row:last-child { border-bottom:0; }
@@ -18,13 +18,13 @@
 .adv-name { color:var(--text); font-size:.9rem; }
 .adv-desc { color:var(--text-dim); font-size:.75rem; margin-top:.15rem; }
 .adv-why { color:var(--text-dim); font-size:.72rem; }
-.adv-buy { min-height:44px; min-width:84px; background:var(--bg3); border:1px solid var(--neon); color:var(--neon); border-radius:8px; font-family:var(--font); cursor:pointer; }
+.adv-buy { min-height:44px; min-width:84px; background:var(--bg3); border:1px solid var(--neon); color:var(--neon-ink, var(--neon)); border-radius:8px; font-family:var(--font); cursor:pointer; }
 .adv-buy:disabled { opacity:.35; border-color:var(--border); color:var(--text-dim); cursor:default; }
-.adv-buy.sure { background:var(--neon); color:#000; }
+.adv-buy.sure { background:var(--neon); color:var(--on-neon, #000); }
 .adv-search { width:100%; min-height:44px; font-size:16px; background:var(--bg3); color:var(--text); border:1px solid var(--border); border-radius:8px; padding:0 .6rem; margin-bottom:.4rem; font-family:var(--font); box-sizing:border-box; }
 .adv-foot { color:var(--text-dim); font-size:.72rem; margin-top:.5rem; }
-.adv-foot button { background:none; border:0; color:var(--neon); text-decoration:underline; cursor:pointer; font:inherit; padding:.3rem; }
-.adv-err { color:var(--neon2); font-size:.85rem; margin:.3rem 0; }
+.adv-foot button { background:none; border:0; color:var(--neon-ink, var(--neon)); text-decoration:underline; cursor:pointer; font:inherit; padding:.3rem; }
+.adv-err { color:var(--neon2-ink, var(--neon2)); font-size:.85rem; margin:.3rem 0; }
 </style>
 <div id="adv" class="adv" hidden role="dialog" aria-modal="true" aria-labelledby="adv-title">
   <div class="adv-card">

@@ -14,7 +14,7 @@
   color: var(--text-dim); font-family: inherit; font-size: .82rem;
   padding: .28rem .8rem; cursor: pointer; transition: border-color .12s, color .12s;
 }
-.tier-tab.active { border-color: var(--neon); color: var(--neon); }
+.tier-tab.active { border-color: var(--neon); color: var(--neon-ink, var(--neon)); }
 .tier-tab:hover:not(.active) { border-color: #666; color: var(--text); }
 .tier-badge {
   display: inline-block; font-size: .65rem; padding: .1rem .32rem; border-radius: 3px;
@@ -67,7 +67,7 @@
   color:var(--text-dim); font-family:inherit; font-size:.72rem; padding:.15rem .4rem;
   cursor:pointer; white-space:nowrap; transition:border-color .12s,color .12s; flex-shrink:0;
 }
-.add-btn:hover { border-color:var(--neon); color:var(--neon); }
+.add-btn:hover { border-color:var(--neon); color:var(--neon-ink, var(--neon)); }
 .add-btn:disabled { opacity:.4; cursor:default; }
 
 /* Modal */
@@ -86,7 +86,7 @@
 #profession-modal-meta { padding:1.1rem 1.2rem .7rem; display:flex; flex-direction:column; gap:.35rem; }
 #profession-modal-title { margin:0; font-size:1.4rem; color:var(--text); }
 #profession-modal-body { padding:.9rem 1.4rem 1.4rem; overflow-y:auto; max-height:55vh; }
-.prose h1,.prose h2,.prose h3 { color:var(--neon); margin:.9rem 0 .3rem; }
+.prose h1,.prose h2,.prose h3 { color:var(--neon-ink, var(--neon)); margin:.9rem 0 .3rem; }
 .prose h1 { font-size:1.15rem; margin-top:0; }
 .prose h2 { font-size:.95rem; }
 .prose p { margin:.4rem 0; line-height:1.7; font-size:.87rem; }
@@ -114,7 +114,7 @@
 </div>
 
 {% if not world %}
-<p style="padding:2rem 1.5rem;color:var(--text-dim)">No world selected. <a href="/worlds" style="color:var(--neon)">Choose a world</a> to manage its professions.</p>
+<p style="padding:2rem 1.5rem;color:var(--text-dim)">No world selected. <a href="/worlds" style="color:var(--neon-ink, var(--neon))">Choose a world</a> to manage its professions.</p>
 {% else %}
 
 <!-- Tier tabs for world professions -->

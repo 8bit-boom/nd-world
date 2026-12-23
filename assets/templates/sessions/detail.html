@@ -3,15 +3,15 @@
 {% block title %}{{ gsession.title if gsession else 'New Session' }} — Sessions{% endblock %}
 {% block content %}
 <style>
-.ai-recap-btn { background:var(--bg3); border:1px solid var(--neon); color:var(--neon); padding:.35rem .8rem; font-size:.78rem; border-radius:3px; cursor:pointer; font-family:var(--font); }
+.ai-recap-btn { background:var(--bg3); border:1px solid var(--neon); color:var(--neon-ink, var(--neon)); padding:.35rem .8rem; font-size:.78rem; border-radius:3px; cursor:pointer; font-family:var(--font); }
 .ai-recap-btn:disabled { opacity:.5; cursor:default; }
 </style>
 <div class="session-gm" {{ pl_attrs("session_gm", request) }} style="max-width:820px;margin:0 auto;padding:1.5rem 1rem">
   <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:1rem;flex-wrap:wrap;gap:.5rem">
-    <h1 style="color:var(--neon);font-size:1.3rem;margin:0">{{ '📓 #' + gsession.session_num|string + ' ' + gsession.title if gsession else '+ New Session' }}</h1>
+    <h1 style="color:var(--neon-ink, var(--neon));font-size:1.3rem;margin:0">{{ '📓 #' + gsession.session_num|string + ' ' + gsession.title if gsession else '+ New Session' }}</h1>
     <span style="display:flex;align-items:center;gap:.8rem">
-      {% if gsession and request.state.user and request.state.user.is_gm %}<a href="{{ ('/workbench?source=session:' ~ gsession.id)|wq }}" title="Open this session in AI Chat / World Workbench" style="background:var(--bg3);border:1px solid var(--neon);color:var(--neon);padding:.3rem .75rem;font-size:.82rem;border-radius:4px;text-decoration:none">World Workbench</a>{% endif %}
-      {% if gsession and request.state.user and request.state.user.is_gm %}<a href="{{ '/campaign'|wq }}" title="Everything the campaign needs, pinned in one place" style="background:var(--bg3);border:1px solid var(--neon);color:var(--neon);padding:.3rem .75rem;font-size:.82rem;border-radius:4px;text-decoration:none">🗝 Campaign Room</a>{% endif %}
+      {% if gsession and request.state.user and request.state.user.is_gm %}<a href="{{ ('/workbench?source=session:' ~ gsession.id)|wq }}" title="Open this session in AI Chat / World Workbench" style="background:var(--bg3);border:1px solid var(--neon);color:var(--neon-ink, var(--neon));padding:.3rem .75rem;font-size:.82rem;border-radius:4px;text-decoration:none">World Workbench</a>{% endif %}
+      {% if gsession and request.state.user and request.state.user.is_gm %}<a href="{{ '/campaign'|wq }}" title="Everything the campaign needs, pinned in one place" style="background:var(--bg3);border:1px solid var(--neon);color:var(--neon-ink, var(--neon));padding:.3rem .75rem;font-size:.82rem;border-radius:4px;text-decoration:none">🗝 Campaign Room</a>{% endif %}
       <a href="{{ '/sessions'|wq }}" style="color:var(--text-dim);font-size:.82rem;text-decoration:none">← Sessions</a>
     </span>
   </div>
@@ -24,7 +24,7 @@
   <!-- Recap block (GM-editable now, natural split-point for a future player-facing view) -->
   <form data-sp="recap" method="post" action="{% if gsession %}/sessions/{{ gsession.id }}/edit{% else %}/sessions/new{% endif %}">
     <div style="background:var(--bg2);border:1px solid var(--border);border-radius:6px;padding:1.25rem;margin-bottom:1rem">
-      <h2 style="color:var(--neon);font-size:.95rem;margin:0 0 .9rem">Recap</h2>
+      <h2 style="color:var(--neon-ink, var(--neon));font-size:.95rem;margin:0 0 .9rem">Recap</h2>
       <div class="sess-meta-grid">
         <div class="form-group sess-title">
           <label>Title</label>
@@ -121,7 +121,7 @@
              facts-recap pipeline. -->
         <div style="margin-top:.9rem;padding:.8rem .9rem;background:var(--bg2);border:1px solid var(--border);border-radius:5px">
           <label style="display:block;font-size:.8rem;color:var(--text-dim);margin-bottom:.35rem">
-            📣 Player recap <span style="color:var(--neon)">{% if gsession.player_summary_published and gsession.player_summary %}— published, live on the Session Log{% endif %}</span>
+            📣 Player recap <span style="color:var(--neon-ink, var(--neon))">{% if gsession.player_summary_published and gsession.player_summary %}— published, live on the Session Log{% endif %}</span>
             <textarea id="player-summary-field" rows="5" placeholder="What the players should read as this session's recap (Markdown) — publish it and it appears on their Session Log"
                       style="width:100%;margin-top:.3rem;background:var(--bg3);border:1px solid var(--border);color:var(--text);padding:.45rem .6rem;font-family:var(--font);font-size:.85rem;border-radius:3px">{{ gsession.player_summary or '' }}</textarea>
           </label>
@@ -246,7 +246,7 @@
         <div id="audio-jobs-panel" class="nd-jobs-panel" style="display:none"></div>
 
         <div id="ai-recap-preview" style="display:none;margin-top:.6rem;background:var(--bg3);border:1px solid var(--neon);border-radius:4px;padding:.7rem">
-          <div id="ai-recap-preview-label" style="font-size:.78rem;color:var(--neon);margin-bottom:.4rem">AI draft — review before applying <small id="ai-recap-preview-token-count" style="color:var(--text-dim)"></small></div>
+          <div id="ai-recap-preview-label" style="font-size:.78rem;color:var(--neon-ink, var(--neon));margin-bottom:.4rem">AI draft — review before applying <small id="ai-recap-preview-token-count" style="color:var(--text-dim)"></small></div>
           <div id="ai-recap-preview-text" style="font-size:.85rem;white-space:pre-wrap;max-height:220px;overflow-y:auto;margin-bottom:.5rem"></div>
           <details id="ai-recap-transcript-wrap" style="display:none;margin-bottom:.5rem">
             <summary style="cursor:pointer;font-size:.75rem;color:var(--text-dim)">Raw transcript <small id="ai-recap-transcript-token-count"></small></summary>
@@ -301,7 +301,7 @@
       <a href="#" onclick="event.preventDefault(); if(confirm('Delete this session?')) document.getElementById('del-form').submit();"
          style="background:var(--bg3);border:1px solid #c44;color:#c44;padding:.5rem 1.1rem;font-size:.85rem;border-radius:3px;text-decoration:none">Delete</a>
       {% endif %}
-      <button type="submit" style="background:var(--neon);color:#000;border:none;padding:.5rem 1.3rem;font-size:.85rem;font-weight:bold;border-radius:3px;cursor:pointer">Save</button>
+      <button type="submit" style="background:var(--neon);color:var(--on-neon, #000);border:none;padding:.5rem 1.3rem;font-size:.85rem;font-weight:bold;border-radius:3px;cursor:pointer">Save</button>
     </div>
   </form>
   {% if gsession %}
@@ -317,7 +317,7 @@
        saving each one as it finishes, so a long session survives a crashed
        tab or dropped connection with at most one chunk lost. -->
   <div data-sp="transcript" style="background:var(--bg2);border:1px solid var(--border);border-radius:6px;padding:1.25rem;margin-bottom:1rem">
-    <h2 style="color:var(--neon);font-size:.95rem;margin:0 0 .9rem">🔴 Live Session Recording <small id="live-transcript-token-count" style="color:var(--text-dim);font-weight:normal"></small></h2>
+    <h2 style="color:var(--neon-ink, var(--neon));font-size:.95rem;margin:0 0 .9rem">🔴 Live Session Recording <small id="live-transcript-token-count" style="color:var(--text-dim);font-weight:normal"></small></h2>
     <p style="font-size:.8rem;color:var(--text-dim);margin:0 0 .6rem">
       Records in short chunks, each transcribed and saved to this session as it finishes. Every chunk is also
       kept in this browser until the server has it, so a reload, a closed tab or a long outage does not lose it
@@ -381,7 +381,7 @@
     </div>
     {% if request.state.user and request.state.user.is_gm %}
     <div style="margin-top:.8rem;padding-top:.6rem;border-top:1px solid var(--border)">
-      <h3 style="font-size:.88rem;margin:0 0 .5rem;color:var(--neon)">✨ After the session</h3>
+      <h3 style="font-size:.88rem;margin:0 0 .5rem;color:var(--neon-ink, var(--neon))">✨ After the session</h3>
       <p style="font-size:.78rem;color:var(--text-dim);margin:0 0 .5rem">One job on the server: waits for the transcription, cleans the transcript, writes the recap (the same background job as above) and can pin a note in the Campaign Room. It keeps going if you close this page. Your original transcript is never changed.</p>
       <div id="live-pipeline"></div>
     </div>
@@ -395,7 +395,7 @@
        scoped to the session you're already looking at. -->
   <div data-sp="facts" style="background:var(--bg2);border:1px solid var(--border);border-radius:6px;padding:1.25rem;margin-bottom:1rem">
     <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:.9rem">
-      <h2 style="color:var(--neon);font-size:.95rem;margin:0">🗒 Facts <span style="font-size:.75rem;color:var(--text-dim);font-weight:normal">({{ facts|length }})</span></h2>
+      <h2 style="color:var(--neon-ink, var(--neon));font-size:.95rem;margin:0">🗒 Facts <span style="font-size:.75rem;color:var(--text-dim);font-weight:normal">({{ facts|length }})</span></h2>
       <a href="{{ '/facts'|wq }}" style="font-size:.75rem;color:var(--text-dim);text-decoration:none">All sessions →</a>
     </div>
 
@@ -418,7 +418,7 @@
     </form>
 
     <details style="margin-bottom:1rem">
-      <summary style="cursor:pointer;font-size:.85rem;color:var(--neon);font-weight:600;padding:.2rem 0;list-style:none">✨ Turn a recap into facts</summary>
+      <summary style="cursor:pointer;font-size:.85rem;color:var(--neon-ink, var(--neon));font-weight:600;padding:.2rem 0;list-style:none">✨ Turn a recap into facts</summary>
       <div style="padding-top:.7rem">
         <textarea id="recap-input" rows="4" placeholder="went to the tavern, met Elyra, she's actually working for the cult, found a strange clock…"
                   style="width:100%;background:var(--bg3);border:1px solid var(--border);color:var(--text);padding:.5rem .7rem;font-family:var(--font);font-size:.85rem;border-radius:3px"></textarea>
@@ -451,18 +451,18 @@
           </label>
           <input type="text" id="parse-extra-instructions" placeholder="Extra instructions for this parse (optional)…"
                  style="flex:1;min-width:200px;background:var(--bg3);border:1px solid var(--border);color:var(--text);padding:.3rem .5rem;font-family:var(--font);font-size:.78rem;border-radius:3px;box-sizing:border-box">
-          <button type="button" id="parse-btn" style="background:var(--neon);color:#000;border:none;padding:.4rem 1rem;font-size:.85rem;font-weight:bold;border-radius:3px;cursor:pointer">Parse with AI</button>
+          <button type="button" id="parse-btn" style="background:var(--neon);color:var(--on-neon, #000);border:none;padding:.4rem 1rem;font-size:.85rem;font-weight:bold;border-radius:3px;cursor:pointer">Parse with AI</button>
           <button type="button" id="restore-parse-btn" style="background:var(--bg3);border:1px solid var(--border);color:var(--text-dim);padding:.4rem .8rem;font-size:.8rem;border-radius:3px;cursor:pointer"
                   title="Reload the draft from your most recent finished parse for this session">Restore last parse</button>
           <span id="parse-status" style="font-size:.8rem;color:var(--text-dim)"></span>
         </div>
         <div id="draft-panel" style="display:none;margin-top:1rem;padding-top:1rem;border-top:1px solid var(--border)">
-          <h3 style="color:var(--neon);font-size:.85rem;margin:0 0 .6rem">Review before saving</h3>
+          <h3 style="color:var(--neon-ink, var(--neon));font-size:.85rem;margin:0 0 .6rem">Review before saving</h3>
           <div id="draft-empty-note" style="display:none;font-size:.82rem;color:var(--text-dim);background:var(--bg3);border:1px dashed var(--border);border-radius:4px;padding:.6rem .8rem;margin-bottom:.6rem"></div>
           <div id="draft-list" style="display:flex;flex-direction:column;gap:.5rem;margin-bottom:.6rem"></div>
           <div style="display:flex;gap:.5rem;flex-wrap:wrap">
             <button type="button" id="draft-add-btn" style="background:var(--bg3);border:1px solid var(--border);color:var(--text-dim);padding:.35rem .8rem;font-size:.8rem;border-radius:3px;cursor:pointer">+ Add row</button>
-            <button type="button" id="draft-save-btn" style="background:var(--neon);color:#000;border:none;padding:.4rem 1.1rem;font-size:.85rem;font-weight:bold;border-radius:3px;cursor:pointer">Confirm &amp; Save</button>
+            <button type="button" id="draft-save-btn" style="background:var(--neon);color:var(--on-neon, #000);border:none;padding:.4rem 1.1rem;font-size:.85rem;font-weight:bold;border-radius:3px;cursor:pointer">Confirm &amp; Save</button>
             <span id="draft-status" style="font-size:.8rem;color:var(--text-dim)"></span>
           </div>
         </div>
@@ -475,7 +475,7 @@
       <span style="font-size:.78rem;color:var(--text-dim)">🏷</span>
       {% for tag, count in fact_top_tags %}
       <a href="#" onclick="event.preventDefault(); sessionFactsFilterByTag({{ tag|tojson }})"
-         style="color:var(--neon3);text-decoration:none;padding:.1em .5em;border:1px solid var(--border);border-radius:3px;font-size:.72rem;background:var(--bg3)">{{ tag }} <span style="color:var(--text-dim)">{{ count }}</span></a>
+         style="color:var(--neon3-ink, var(--neon3));text-decoration:none;padding:.1em .5em;border:1px solid var(--border);border-radius:3px;font-size:.72rem;background:var(--bg3)">{{ tag }} <span style="color:var(--text-dim)">{{ count }}</span></a>
       {% endfor %}
     </div>
     {% endif %}
@@ -524,15 +524,15 @@
 
   <!-- Prep checklist -->
   <div data-sp="prep" style="background:var(--bg2);border:1px solid var(--border);border-radius:6px;padding:1.25rem;margin-bottom:1rem">
-    <h2 style="color:var(--neon);font-size:.95rem;margin:0 0 .9rem">✅ Prep Checklist</h2>
+    <h2 style="color:var(--neon-ink, var(--neon));font-size:.95rem;margin:0 0 .9rem">✅ Prep Checklist</h2>
     <div id="prep-list" style="display:flex;flex-direction:column;gap:.3rem;margin-bottom:.6rem"></div>
     <div style="display:flex;gap:.4rem">
       <input id="prep-input" placeholder="New prep task…" style="flex:1;background:var(--bg3);border:1px solid var(--border);color:var(--text);padding:.4rem .6rem;font-family:var(--font);font-size:.82rem;border-radius:3px"/>
-      <button type="button" id="prep-add-btn" style="background:var(--bg3);border:1px solid var(--neon);color:var(--neon);padding:.4rem .9rem;font-size:.82rem;border-radius:3px;cursor:pointer">+ Add</button>
+      <button type="button" id="prep-add-btn" style="background:var(--bg3);border:1px solid var(--neon);color:var(--neon-ink, var(--neon));padding:.4rem .9rem;font-size:.82rem;border-radius:3px;cursor:pointer">+ Add</button>
     </div>
     <div style="margin-top:.6rem;padding-top:.6rem;border-top:1px solid var(--border)">
       <button type="button" id="prep-generate-btn" onclick="generatePrep()"
-              style="background:var(--bg3);border:1px solid var(--neon);color:var(--neon);padding:.35rem .8rem;font-size:.8rem;border-radius:3px;cursor:pointer">✨ Generate from world state</button>
+              style="background:var(--bg3);border:1px solid var(--neon);color:var(--neon-ink, var(--neon));padding:.35rem .8rem;font-size:.8rem;border-radius:3px;cursor:pointer">✨ Generate from world state</button>
       <span id="prep-generate-status" style="font-size:.78rem;color:var(--text-dim);margin-left:.5rem"></span>
       <div id="prep-draft-list" style="display:none;flex-direction:column;gap:.25rem;margin-top:.5rem;background:var(--bg3);border:1px solid var(--border);border-radius:4px;padding:.6rem .7rem"></div>
     </div>
@@ -540,24 +540,24 @@
 
   <!-- Loot -->
   <div data-sp="loot" style="background:var(--bg2);border:1px solid var(--border);border-radius:6px;padding:1.25rem;margin-bottom:1rem">
-    <h2 style="color:var(--neon);font-size:.95rem;margin:0 0 .9rem">💰 Loot Given</h2>
+    <h2 style="color:var(--neon-ink, var(--neon));font-size:.95rem;margin:0 0 .9rem">💰 Loot Given</h2>
     <div id="loot-list" style="display:flex;flex-direction:column;gap:.4rem;margin-bottom:.6rem"></div>
     <div style="display:flex;gap:.4rem;flex-wrap:wrap">
       <input id="loot-name" placeholder="Item name" style="flex:1;min-width:120px;background:var(--bg3);border:1px solid var(--border);color:var(--text);padding:.4rem .6rem;font-family:var(--font);font-size:.82rem;border-radius:3px"/>
       <input id="loot-qty" type="number" value="1" min="1" style="width:60px;background:var(--bg3);border:1px solid var(--border);color:var(--text);padding:.4rem .6rem;font-family:var(--font);font-size:.82rem;border-radius:3px"/>
-      <button type="button" id="loot-add-btn" style="background:var(--bg3);border:1px solid var(--neon);color:var(--neon);padding:.4rem .9rem;font-size:.82rem;border-radius:3px;cursor:pointer">+ Add</button>
+      <button type="button" id="loot-add-btn" style="background:var(--bg3);border:1px solid var(--neon);color:var(--neon-ink, var(--neon));padding:.4rem .9rem;font-size:.82rem;border-radius:3px;cursor:pointer">+ Add</button>
     </div>
     {% if not gsession.party_id %}<p style="color:var(--text-dim);font-size:.78rem;margin-top:.5rem;font-style:italic">Assign a party above to enable transferring loot to the party ledger.</p>{% endif %}
   </div>
 
   <!-- XP -->
   <div data-sp="xp" style="background:var(--bg2);border:1px solid var(--border);border-radius:6px;padding:1.25rem;margin-bottom:1rem">
-    <h2 style="color:var(--neon);font-size:.95rem;margin:0 0 .9rem">⭐ XP</h2>
+    <h2 style="color:var(--neon-ink, var(--neon));font-size:.95rem;margin:0 0 .9rem">⭐ XP</h2>
     <p style="font-size:.85rem;margin:0 0 .6rem">Total awarded this session: <strong id="xp-total">{{ gsession.xp_awarded }}</strong></p>
     {% if party_pcs %}
     <div style="display:flex;gap:.5rem;align-items:center;flex-wrap:wrap">
       <input id="xp-delta" type="number" value="0" style="width:90px;background:var(--bg3);border:1px solid var(--border);color:var(--text);padding:.4rem .6rem;font-family:var(--font);font-size:.82rem;border-radius:3px"/>
-      <button type="button" id="xp-award-btn" style="background:var(--neon);color:#000;border:none;padding:.4rem 1rem;font-size:.82rem;font-weight:bold;border-radius:3px;cursor:pointer">Award to Party ({{ party_pcs|map(attribute='name')|join(', ') }})</button>
+      <button type="button" id="xp-award-btn" style="background:var(--neon);color:var(--on-neon, #000);border:none;padding:.4rem 1rem;font-size:.82rem;font-weight:bold;border-radius:3px;cursor:pointer">Award to Party ({{ party_pcs|map(attribute='name')|join(', ') }})</button>
     </div>
     {% else %}
     <p style="color:var(--text-dim);font-size:.82rem;font-style:italic">Assign a party with members to award XP directly from here.</p>
@@ -566,7 +566,7 @@
 
   {% if linked_combats %}
   <div data-sp="combats" style="background:var(--bg2);border:1px solid var(--border);border-radius:6px;padding:1.25rem">
-    <h2 style="color:var(--neon);font-size:.95rem;margin:0 0 .75rem">⚔ Linked Combats</h2>
+    <h2 style="color:var(--neon-ink, var(--neon));font-size:.95rem;margin:0 0 .75rem">⚔ Linked Combats</h2>
     {% for c in linked_combats %}
     <a href="{{ ('/combat/' + c.id|string)|wq }}" style="display:block;padding:.3rem 0;color:var(--text);font-size:.85rem;text-decoration:none">→ {{ c.name }}</a>
     {% endfor %}

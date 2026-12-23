@@ -66,7 +66,7 @@
     <button class="tb" id="btn-present" onclick="enterPresent()" title="Presentation · P">▶ Present</button>
     <div class="tb-sep"></div>
 
-    <button class="tb" onclick="clearBoard()" style="color:var(--neon2)">🗑 Clear</button>
+    <button class="tb" onclick="clearBoard()" style="color:var(--neon2-ink, var(--neon2))">🗑 Clear</button>
     <form method="post" action="/boards/{{ board.slug }}/delete" style="display:inline"
           onsubmit="return confirm('Delete this board?')">
       <button type="submit" class="tb" style="color:#ff5555">✕ Delete</button>
@@ -160,11 +160,11 @@
       <input type="text" id="ndlg-entity-search" placeholder="Search…" class="ndlg-input-sm" oninput="searchEntities(this.value)"/>
       <div id="ndlg-entity-results" style="position:absolute;display:none;z-index:9999;background:var(--bg2);border:1px solid var(--border);border-radius:4px;max-height:140px;overflow-y:auto;min-width:200px"></div>
     </div>
-    <div id="ndlg-entity-linked" style="display:none;font-size:.78rem;margin-top:.3rem;color:var(--neon)"></div>
+    <div id="ndlg-entity-linked" style="display:none;font-size:.78rem;margin-top:.3rem;color:var(--neon-ink, var(--neon))"></div>
     <div style="display:flex;gap:.5rem;margin-top:.8rem">
       <button class="btn-primary" onclick="confirmNodeEdit()">Save</button>
       <button class="btn-cancel"  onclick="closeNodeModal()">Cancel</button>
-      <button class="tb" style="color:var(--neon2);margin-left:auto" onclick="deleteEditingNode()">🗑 Delete node</button>
+      <button class="tb" style="color:var(--neon2-ink, var(--neon2));margin-left:auto" onclick="deleteEditingNode()">🗑 Delete node</button>
     </div>
   </div>
 </div>
@@ -196,7 +196,7 @@
       <option value="dotted">Dotted</option>
       <option value="thick">Thick rope</option>
     </select>
-    <button class="tb" style="color:var(--neon2);margin-left:auto" onclick="deleteEditingEdge()" aria-label="Delete connection" title="Delete connection">🗑</button>
+    <button class="tb" style="color:var(--neon2-ink, var(--neon2));margin-left:auto" onclick="deleteEditingEdge()" aria-label="Delete connection" title="Delete connection">🗑</button>
   </div>
   <div style="display:flex;gap:.4rem;margin-top:.5rem">
     <button class="btn-primary" onclick="confirmEdgeEdit()" style="flex:1">OK</button>
@@ -221,7 +221,7 @@
   font-family:var(--font); text-decoration:none; white-space:nowrap; display:inline-block;
   transition:border-color .12s,color .12s;
 }
-.tb:hover,.tb.on { border-color:var(--neon); color:var(--neon); }
+.tb:hover,.tb.on { border-color:var(--neon); color:var(--neon-ink, var(--neon)); }
 .tb:disabled { opacity:.35; cursor:not-allowed; }
 .tb-check { font-size:.76rem; opacity:.75; cursor:pointer; display:flex; align-items:center; gap:.2rem; }
 .tb-save  { border-color:#44ff88 !important; color:#44ff88 !important; }
@@ -288,7 +288,7 @@
 .card-entity-link {
   display:block; padding:.15rem .55rem; font-size:.7rem;
   opacity:.55; border-top:1px solid rgba(255,255,255,.1);
-  text-decoration:none; color:var(--neon);
+  text-decoration:none; color:var(--neon-ink, var(--neon));
 }
 .card-entity-link:hover { opacity:1; }
 .card-tags {
@@ -297,7 +297,7 @@
 }
 .card-tag {
   font-size:.63rem; padding:.05rem .3rem; border-radius:8px;
-  background:rgba(0,240,255,.12); border:1px solid rgba(0,240,255,.25); color:var(--neon);
+  background:rgba(0,240,255,.12); border:1px solid rgba(0,240,255,.25); color:var(--neon-ink, var(--neon));
 }
 
 /* ── Connect mode: show hotspot circles on hover ── */
@@ -326,7 +326,7 @@
   background:rgba(255,255,255,.07); border:1px solid rgba(255,255,255,.18);
   color:inherit; transition:border-color .12s,color .12s;
 }
-.brd-chip.on { border-color:var(--neon); color:var(--neon); background:rgba(0,240,255,.1); }
+.brd-chip.on { border-color:var(--neon); color:var(--neon-ink, var(--neon)); background:rgba(0,240,255,.1); }
 
 /* ── Modal ── */
 .dlg-back { display:none; position:fixed; inset:0; z-index:9000; background:rgba(0,0,0,.65); align-items:center; justify-content:center; }
@@ -339,7 +339,7 @@
   font-family:var(--font); transition:all .12s;
 }
 .type-btn:hover { border-color:var(--neon); }
-.type-btn.on { border-color:var(--neon); background:rgba(0,240,255,.1); color:var(--neon); }
+.type-btn.on { border-color:var(--neon); background:rgba(0,240,255,.1); color:var(--neon-ink, var(--neon)); }
 .ndlg-input { width:100%; box-sizing:border-box; background:rgba(255,255,255,.07); border:1px solid rgba(255,255,255,.18); border-radius:4px; padding:.4rem .6rem; color:inherit; font-size:.9rem; font-family:var(--font); resize:vertical; }
 .ndlg-input-sm { background:rgba(255,255,255,.07); border:1px solid rgba(255,255,255,.18); border-radius:3px; padding:.22rem .45rem; color:inherit; font-size:.78rem; font-family:var(--font); width:150px; }
 
@@ -349,8 +349,8 @@
   background:rgba(255,255,255,.05); color:inherit; cursor:pointer; font-size:.82rem;
   font-family:var(--font); transition:border-color .12s,color .12s,background .12s;
 }
-.edge-dir-btn:hover { border-color:var(--neon); color:var(--neon); }
-.edge-dir-btn.on { border-color:var(--neon); background:rgba(0,240,255,.12); color:var(--neon); }
+.edge-dir-btn:hover { border-color:var(--neon); color:var(--neon-ink, var(--neon)); }
+.edge-dir-btn.on { border-color:var(--neon); background:rgba(0,240,255,.12); color:var(--neon-ink, var(--neon)); }
 
 /* ── Presentation mode ── */
 #brd-wrap.present-mode #brd-bar,

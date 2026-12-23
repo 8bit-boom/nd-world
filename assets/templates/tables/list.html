@@ -37,7 +37,7 @@
       <h3>{{ t.name }}</h3>
       {% if t.description %}<p class="tbl-desc">{{ t.description }}</p>{% endif %}
       <div class="tbl-actions" style="display:flex;gap:.5rem;margin-top:.6rem;flex-wrap:wrap;align-items:center">
-        <button type="button" class="roll-btn" data-id="{{ t.id }}" style="background:var(--neon);color:#000;border:none;padding:.35rem .8rem;font-size:.8rem;font-weight:bold;border-radius:3px;cursor:pointer">🎲 Roll</button>
+        <button type="button" class="roll-btn" data-id="{{ t.id }}" style="background:var(--neon);color:var(--on-neon, #000);border:none;padding:.35rem .8rem;font-size:.8rem;font-weight:bold;border-radius:3px;cursor:pointer">🎲 Roll</button>
         {% if can_edit_table(t) %}
         <a href="{{ ('/tables/' + t.id|string + '/edit')|wq }}" class="tbl-edit" style="color:var(--text-dim);font-size:.8rem;text-decoration:none">Edit →</a>
         {% endif %}
@@ -51,7 +51,7 @@
 {% else %}
 <p style="color:var(--text-dim);text-align:center;padding:2rem">
   No random tables yet.
-  {% if can_create %}<a href="{{ '/tables/new'|wq }}" style="color:var(--neon)">Create your first one</a>.{% endif %}
+  {% if can_create %}<a href="{{ '/tables/new'|wq }}" style="color:var(--neon-ink, var(--neon))">Create your first one</a>.{% endif %}
 </p>
 {% endif %}
 
