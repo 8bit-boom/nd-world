@@ -24,8 +24,22 @@ pub const DARK_BASE: [(&str, &str); 6] = [
     ("text_dim", "#7c849d"),
 ];
 
+/// `bg`, `bg2`, `bg3` of the person's Dim look (`static/style.css`).
+pub const DIM_BACKGROUNDS: [&str; 3] = ["#1a1a24", "#22222e", "#2a2a38"];
+
 /// Longest same-site path accepted for a background picture.
 pub const CSS_URL_MAX_CHARS: usize = 512;
+
+/// The hero's length class for its title (`s`, `m`, `l`, `xl`); no title of its own is "WORLD DATABASE" (TH-17 d).
+pub fn hero_title_class(title: Option<&str>) -> &'static str {
+    let n = title.map(str::trim).filter(|t| !t.is_empty()).unwrap_or("WORLD DATABASE").chars().count();
+    match n {
+        n if n <= limits::HERO_TITLE_S_CHARS => "s",
+        n if n <= limits::HERO_TITLE_M_CHARS => "m",
+        n if n <= limits::HERO_TITLE_L_CHARS => "l",
+        _ => "xl",
+    }
+}
 
 /// What `layout` puts in the page context as `world_theme` for one render: the stored theme with the missing palette keys filled when any is set,
 /// plus `neon_text` (a link colour that reads on the theme's backgrounds, only when the accent itself does not) and `neon_text_palette`.
@@ -46,7 +60,12 @@ pub fn render_theme(stored: &Map<String, Value>, accent: &str, world_id: Option<
         theme.get(k).and_then(Value::as_str).and_then(contrast::parse_hex).or_else(|| contrast::parse_hex(def))
     };
     if let (Some(acc), Some(a), Some(b), Some(c)) = (contrast::parse_hex(accent), get("bg"), get("bg2"), get("bg3")) {
-        if let Some(fixed) = contrast::nearest_passing(acc, &[a, b, c], contrast::CONTRAST_TEXT_MIN) {
+        let mut backgrounds = vec![a, b, c];
+        // without a palette of its own the colour is also read on Dim, whose backgrounds are lighter than Dark's (TH-17 e)
+        if !palette_set {
+            backgrounds.extend(DIM_BACKGROUNDS.iter().filter_map(|h| contrast::parse_hex(h)));
+        }
+        if let Some(fixed) = contrast::nearest_passing(acc, &backgrounds, contrast::CONTRAST_TEXT_MIN) {
             theme.insert("neon_text".into(), Value::String(contrast::to_hex(fixed)));
             theme.insert("neon_text_palette".into(), Value::Bool(palette_set));
         }
@@ -139,6 +158,24 @@ mod tests {
         assert_eq!(stored.len(), 1, "the stored row is not changed");
         let none = render_theme(&json!({"accent": "#fff"}).as_object().unwrap().clone(), "#00f0ff", None);
         assert!(none.get("bg").is_none(), "an accent-only theme sets no palette");
+    }
+
+    #[test]
+    fn a_title_gets_its_length_class() {
+        for (n, want) in [(1, "s"), (14, "s"), (15, "m"), (28, "m"), (29, "l"), (60, "l"), (61, "xl"), (92, "xl")] {
+            assert_eq!(hero_title_class(Some(&"я".repeat(n))), want, "{n}");
+        }
+        assert_eq!(hero_title_class(None), "s");
+        assert_eq!(hero_title_class(Some("  ")), "s");
+    }
+
+    #[test]
+    fn an_accent_without_a_palette_also_reads_on_dim() {
+        let t = render_theme(&Map::new(), "#6a40c0", None);
+        let fixed = contrast::parse_hex(t["neon_text"].as_str().unwrap()).unwrap();
+        for bg in DIM_BACKGROUNDS {
+            assert!(contrast::ratio(fixed, contrast::parse_hex(bg).unwrap()) >= 4.5, "{bg}");
+        }
     }
 
     #[test]

@@ -27,7 +27,7 @@ async fn importing_the_worm_file_gives_the_home_page_an_emblem_and_a_style_sheet
     assert!(import(&t, &worm()).await.is_redirection());
     let (s, _, body) = common::send(&t.app, "GET", "/", &t.gm, None, &[]).await;
     assert_eq!(s, StatusCode::OK);
-    assert!(body.contains("class=\"hero hero--emblem hero--emblem-around_title\""), "the hero says it has an emblem");
+    assert!(body.contains("class=\"hero hero--emblem hero--emblem-around_title hero--len-s\""), "the hero says it has an emblem");
     assert!(body.contains("<img class=\"hero-emblem-layer hero-emblem-layer--0\" src=\"/uploads/themes/1/"), "the layer is an <img>, never inline");
     assert!(body.contains("hero-emblem-glow") && body.contains("aria-hidden=\"true\""));
     assert!(!body.contains("<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 400 400\"") && !body.contains("hero-graphic--circle"), "no inline drawing; the old circle is replaced");
@@ -38,10 +38,10 @@ async fn importing_the_worm_file_gives_the_home_page_an_emblem_and_a_style_sheet
     assert_eq!(h.get("cache-control").unwrap(), "private, max-age=31536000, immutable");
     assert!(h.get("content-type").unwrap().to_str().unwrap().starts_with("text/css"));
     assert!(css.contains(".hero--emblem{--emblem-size:420px;"), "{css}");
-    assert!(css.contains("@media (max-width:640px){.hero--emblem{--emblem-size:300px}}"));
+    assert!(css.contains("@media (max-width:640px){.hero--emblem{--emblem-size:min(300px,48.077vh)}}"));
     assert!(css.contains(".hero-emblem-glow{--glow-color:#e8b84a;--glow-size:1.3;--glow-strength:0.5;animation:nd-th-pulse 9s ease-in-out infinite}"));
     assert!(css.contains(".hero-emblem-layer--0{--o:1;--s:1;animation:nd-th-rotate 120s linear infinite reverse}"));
-    assert!(css.contains(".hero--emblem{min-height:460px}"));
+    assert!(css.contains(".hero--emblem{min-height:525px}"));
     for bad in ["<", "javascript:", "@import", "</style>"] {
         assert!(!css.contains(bad));
     }
@@ -64,7 +64,7 @@ async fn the_style_sheet_route_is_cached_by_hash_and_changes_with_the_theme() {
     let href2 = css_link(&body2).unwrap();
     assert_ne!(href, href2, "a new hash after a change");
     let (_, _, b) = common::send(&t.app, "GET", &href2, &t.gm, None, &[]).await;
-    assert!(b.contains("--emblem-size:300px") && !a.contains("--emblem-size:300px;--emblem-w"));
+    assert!(b.contains("--emblem-size:300px;--emblem-w") && !a.contains("--emblem-size:300px;--emblem-w"));
 }
 
 #[tokio::test]
@@ -145,6 +145,10 @@ fn the_sample_file_and_the_guide_match_what_the_server_reads() {
     let sample = std::fs::read_to_string(root.join("docs/world-theme-worm.json")).unwrap();
     let fixture = std::fs::read_to_string(root.join("rust/nd-gateway/tests/fixtures/theme_worm.json")).unwrap();
     assert_eq!(sample, fixture, "the sample the owner imports is the tested fixture");
+    // the images ship `static/`, not `docs/`: the settings page offers these copies
+    assert_eq!(std::fs::read_to_string(root.join("static/theme/samples/worm.json")).unwrap(), sample);
+    let flat = std::fs::read_to_string(root.join("docs/world-theme-gothic-moonlight.json")).unwrap();
+    assert_eq!(std::fs::read_to_string(root.join("static/theme/samples/gothic-moonlight.json")).unwrap(), flat);
     let v: Value = serde_json::from_str(&sample).unwrap();
     let (t, notes) = nd_gateway::theme::schema::parse(v.as_object().unwrap(), nd_gateway::theme::schema::Source::File);
     assert!(notes.is_empty(), "{notes:?}");

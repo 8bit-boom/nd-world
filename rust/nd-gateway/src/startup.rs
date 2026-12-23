@@ -346,6 +346,17 @@ pub fn ensure_theme_tables(db: &rusqlite::Connection) -> Result<bool, String> {
         CREATE INDEX IF NOT EXISTS ix_world_theme_history_world ON world_theme_history(world_id, id);",
     )
     .map_err(|e| e.to_string())?;
+    // TH-17 e: the column a database made before it lacks; the oldest saved look without a theme of each world becomes the pinned one
+    let pinned: i64 = db
+        .query_row("SELECT COUNT(*) FROM pragma_table_info('world_theme_history') WHERE name = 'pinned'", [], |r| r.get(0))
+        .map_err(|e| e.to_string())?;
+    if pinned == 0 {
+        db.execute_batch(
+            "ALTER TABLE world_theme_history ADD COLUMN pinned INTEGER NOT NULL DEFAULT 0;
+             UPDATE world_theme_history SET pinned = 1 WHERE id IN (SELECT MIN(id) FROM world_theme_history WHERE COALESCE(theme_json, '') = '' GROUP BY world_id);",
+        )
+        .map_err(|e| e.to_string())?;
+    }
     Ok(before == 0)
 }
 

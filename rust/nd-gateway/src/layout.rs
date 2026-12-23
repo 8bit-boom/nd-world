@@ -190,6 +190,7 @@ pub fn build(db: &Connection, cfg: &Config, method: &str, uri: &Uri, headers: &H
     ctx.insert("world".into(), world.clone().map(Value::Object).unwrap_or(Value::Null));
     ctx.insert("worlds".into(), Value::Array(worlds.iter().map(|(w, _)| Value::Object(w.clone())).collect()));
     ctx.insert("world_theme".into(), theme);
+    ctx.insert("hero_len".into(), json!(crate::theme::hero_title_class(world.as_ref().and_then(|w| w.get("home_title")).and_then(|v| v.as_str()))));
     ctx.insert("hero_bg".into(), hero_bg);
     ctx.insert("nav_menus".into(), Value::Array(menus));
     ctx.insert("nav_ungrouped_items".into(), Value::Array(ungrouped));

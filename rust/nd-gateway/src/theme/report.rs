@@ -13,6 +13,11 @@ pub fn save(db: &Connection, world_id: i64, user_id: i64, applied: bool, summary
     );
 }
 
+/// Forgets the report of the last import: it says nothing about the look after a preset, a clear or a revert (TH-17 e).
+pub fn clear(db: &Connection, world_id: i64) {
+    let _ = db.execute("DELETE FROM world_theme_report WHERE world_id = ?1", [world_id]);
+}
+
 pub fn load(db: &Connection, world_id: i64) -> Option<Value> {
     db.query_row("SELECT applied, summary, notes_json, created_at FROM world_theme_report WHERE world_id = ?1", [world_id], |r| {
         let notes: Value = serde_json::from_str(&r.get::<_, String>(2)?).unwrap_or(json!([]));

@@ -168,6 +168,22 @@ pub struct Emblem {
     pub layers: Vec<Layer>,
 }
 
+impl Emblem {
+    /// The largest layer scale, and at least 1: the width limit of the emblem is divided by it.
+    pub fn max_scale(&self) -> f64 {
+        self.layers.iter().map(|l| l.scale).fold(1.0, f64::max)
+    }
+
+    /// How many times the emblem's box is what it shows: the largest layer, or the glow (which fades out at 96 % of its box), and at least 1.
+    pub fn extent_factor(&self) -> f64 {
+        self.max_scale().max(self.glow.as_ref().map_or(0.0, |g| g.size * GLOW_VISIBLE_SHARE))
+    }
+
+    pub fn extent_px(&self) -> u32 {
+        (f64::from(self.size) * self.extent_factor()).ceil() as u32
+    }
+}
+
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Hero {
     pub min_height: Option<u32>,
@@ -190,8 +206,13 @@ impl Theme {
         self.hero.min_height.is_some() || self.hero.emblem.is_some() || !self.assets.is_empty()
     }
 
-    pub fn is_empty(&self) -> bool {
-        self.flat.is_empty() && !self.has_v2()
+    /// Whether applying this theme would set nothing: no key but `name`, no emblem, no asset, and no hero height of its own. `emblem_was_refused`: the file
+    /// had an emblem that did not survive the check of its drawings; a hero height alone does not count then (TH-17 a).
+    pub fn has_nothing(&self, emblem_was_refused: bool) -> bool {
+        self.flat.keys().all(|k| k == "name")
+            && self.hero.emblem.is_none()
+            && self.assets.is_empty()
+            && (self.hero.min_height.is_none() || emblem_was_refused)
     }
 
     /// The row for `worlds.theme_json` (without `accent`, which has its own column). Assets must be `Stored` by now.
@@ -719,7 +740,16 @@ fn parse_hero(p: &mut P, t: &mut Theme, v: &Value) {
         p.dropped("hero.emblem", "the emblem has no usable layer, it was not used");
         return;
     }
-    t.hero.emblem = Some(Emblem { place, size, size_phone, glow, layers });
+    let emblem = Emblem { place, size, size_phone, glow, layers };
+    // TH-17 c: a hero around or behind its emblem is never lower than what the emblem shows
+    if let (true, Some(min)) = (matches!(place, Place::AroundTitle | Place::Behind), t.hero.min_height) {
+        let need = emblem.extent_px();
+        if min < need {
+            p.note("hero.min_height", Level::Changed, format!("`hero.min_height` was {min}, used {need} so that the emblem is not cut off"));
+            t.hero.min_height = Some(need);
+        }
+    }
+    t.hero.emblem = Some(emblem);
 }
 
 fn parse_glow(p: &mut P, v: &Value) -> Option<Glow> {

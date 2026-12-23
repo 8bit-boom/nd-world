@@ -403,6 +403,7 @@ fn unix_now() -> i64 {
 pub(super) fn theme_clear(c: &mut Ctx, ids: &[i64]) -> Option<Response<Body>> {
     row(&c.db, "SELECT id FROM worlds WHERE id = ?1", ids[0])?;
     theme::history::push(&c.db, ids[0], c.p.user_id, "clear", unix_now());
+    theme::report::clear(&c.db, ids[0]);
     let mut set: Vec<(&str, Sql)> = vec![("theme_json", Sql::Null)];
     // the accent the world had before its first theme, when the history knows it
     if let Some(a) = theme::history::accent_before_themes(&c.db, ids[0]) {
@@ -429,6 +430,7 @@ pub(super) fn theme_revert(c: &mut Ctx, ids: &[i64]) -> Option<Response<Body>> {
         }
     }
     theme::history::push(&c.db, ids[0], c.p.user_id, "revert", unix_now());
+    theme::report::clear(&c.db, ids[0]);
     let mut set: Vec<(&str, Sql)> = vec![("theme_json", theme_json.as_deref().filter(|t| !t.is_empty()).map_or(Sql::Null, s))];
     if let Some(a) = &accent {
         set.push(("accent", s(a)));
@@ -457,6 +459,7 @@ pub(super) fn theme_preset(c: &mut Ctx, ids: &[i64]) -> Option<Response<Body>> {
     }
     set.push(("theme_json", s(&nd_render::py_dumps(&Value::Object(theme)))));
     theme::history::push(&c.db, ids[0], c.p.user_id, &format!("preset {preset}"), unix_now());
+    theme::report::clear(&c.db, ids[0]);
     orm::update(&c.db, "worlds", ids[0], &set)?;
     let root = uploads_root(c)?;
     let unused = theme::assets::sweep(&c.db, &root, ids[0]);
@@ -527,14 +530,23 @@ pub(super) fn theme_import(c: &mut Ctx, ids: &[i64]) -> Option<Response<Body>> {
     };
     let Value::Object(data) = value else { return refuse(c, "A theme file must be one JSON object, like {\"name\": \"My theme\", \"accent\": \"#c8a24a\"}.") };
     let (parsed, mut notes) = theme::schema::parse(&data, theme::schema::Source::File);
-    if parsed.is_empty() {
+    if parsed.has_nothing(false) {
         return theme_answer(c, ids[0], StatusCode::BAD_REQUEST, "Nothing in that file is a theme setting this server can use, so nothing was applied.", &notes);
     }
     let mut parsed = parsed;
+    let had_emblem = parsed.hero.emblem.is_some();
+    // the slow part (cleaning, decoding, converting) holds no write lock: this request runs in a read transaction until here (TH-17 g)
+    let ready = theme::assets::prepare(&mut parsed, &mut notes);
+    // and again: a drawing that was refused can leave nothing behind, and then the live theme must stay as it is (TH-17 a)
+    if parsed.has_nothing(had_emblem) {
+        return theme_answer(c, ids[0], StatusCode::BAD_REQUEST, "Nothing in that file could be used once its drawings and pictures were checked, so nothing was applied.", &notes);
+    }
+    c.db.execute_batch("COMMIT; BEGIN IMMEDIATE").ok()?;
+    row(&c.db, "SELECT id FROM worlds WHERE id = ?1", ids[0])?;
     let _ = crate::startup::ensure_theme_tables(&c.db);
     let now = SystemTime::now().duration_since(UNIX_EPOCH).ok()?.as_secs() as i64;
     let root = uploads_root(c)?;
-    let written = match theme::assets::store(&c.db, &root, ids[0], &mut parsed, &mut notes, now) {
+    let written = match theme::assets::write(&c.db, &root, ids[0], &mut parsed, ready, now) {
         Ok(w) => w,
         Err((why, partial)) => {
             theme::assets::undo(&c.db, &partial);

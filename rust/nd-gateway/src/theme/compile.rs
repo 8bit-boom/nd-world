@@ -6,7 +6,7 @@ use super::schema::{fmt_num, Anim, AnimName, Emblem, Layer, LayerSrc, Place, The
 use sha2::{Digest, Sha256};
 
 /// Bump when the compiler's output changes, so cached style sheets are refetched.
-pub const THEME_COMPILER_VERSION: u32 = 1;
+pub const THEME_COMPILER_VERSION: u32 = 2;
 
 /// A phone: where `size_phone` and the phone hero height apply.
 pub const PHONE_MAX_WIDTH_PX: u32 = 640;
@@ -44,14 +44,39 @@ pub fn layer_url(t: &Theme, l: &Layer) -> Option<String> {
 
 fn emblem_css(t: &Theme, e: &Emblem, hero_min: Option<u32>, out: &mut String) {
     let around = matches!(e.place, Place::AroundTitle | Place::Behind);
-    out.push_str(&format!(".hero--emblem{{--emblem-size:{}px;--emblem-w:min(var(--emblem-size),{}%)}}\n", e.size, EMBLEM_WIDTH_PERCENT));
-    out.push_str(&format!("@media (max-width:{PHONE_MAX_WIDTH_PX}px){{.hero--emblem{{--emblem-size:{}px}}}}\n", e.size_phone));
+    // TH-17 c: nothing of the emblem leaves the hero. A layer larger than the emblem lowers the width limit; `extent` is what the emblem shows.
+    let factor = e.extent_factor();
+    let width = fmt_num(f64::from(EMBLEM_WIDTH_PERCENT) / e.max_scale());
+    out.push_str(&format!(".hero--emblem{{--emblem-size:{}px;--emblem-w:min(var(--emblem-size),{width}%)}}\n", e.size));
+    // on a phone the emblem and what it shows stay within 60 % of the screen height
+    let phone_vh = fmt_num(f64::from(HERO_PHONE_HEIGHT_PERCENT) / factor);
+    out.push_str(&format!("@media (max-width:{PHONE_MAX_WIDTH_PX}px){{.hero--emblem{{--emblem-size:min({}px,{phone_vh}vh)}}}}\n", e.size_phone));
     // the hero is as tall as an emblem that sits in it, unless the theme says otherwise
-    let natural = |size: u32| if around { format!("calc({size}px + 3rem)") } else { "0px".to_string() };
-    let min = hero_min.map_or_else(|| natural(e.size), |m| format!("{m}px"));
+    let natural = |size: String, shows: String| match (around, factor > 1.0) {
+        (true, true) => format!("max(calc({size} + 3rem),{shows})"),
+        (true, false) => format!("calc({size} + 3rem)"),
+        _ => "0px".to_string(),
+    };
+    let min = hero_min.map_or_else(|| natural(format!("{}px", e.size), format!("{}px", e.extent_px())), |m| format!("{m}px"));
     out.push_str(&format!(".hero--emblem{{min-height:{min}}}\n"));
-    let phone_min = hero_min.map_or_else(|| natural(e.size_phone), |m| format!("min({m}px,{HERO_PHONE_HEIGHT_PERCENT}vh)"));
+    let phone_shows = format!("calc(var(--emblem-size) * {})", fmt_num(factor));
+    let phone_min = match hero_min {
+        Some(m) if around && factor > 1.0 => format!("max(min({m}px,{HERO_PHONE_HEIGHT_PERCENT}vh),{phone_shows})"),
+        Some(m) => format!("min({m}px,{HERO_PHONE_HEIGHT_PERCENT}vh)"),
+        None => natural("var(--emblem-size)".to_string(), phone_shows),
+    };
     out.push_str(&format!("@media (max-width:{PHONE_MAX_WIDTH_PX}px){{.hero--emblem{{min-height:{phone_min}}}}}\n"));
+    // above the title the box reserves what the emblem shows outside it
+    if e.place == Place::Above && factor > 1.0 {
+        let k = fmt_num((factor - 1.0) / 2.0);
+        out.push_str(&format!(".hero--emblem-above .hero-emblem{{margin-top:calc(var(--emblem-w) * {k});margin-bottom:calc(var(--emblem-w) * {k} + 1rem)}}\n"));
+    }
+    // on a phone a side emblem goes above the title, so it needs the same room there
+    if matches!(e.place, Place::Left | Place::Right) && factor > 1.0 {
+        let k = fmt_num((factor - 1.0) / 2.0);
+        let place = e.place.word();
+        out.push_str(&format!("@media (max-width:{PHONE_MAX_WIDTH_PX}px){{.hero--emblem-{place} .hero-emblem{{margin-top:calc(var(--emblem-w) * {k});margin-bottom:calc(var(--emblem-w) * {k} + 1rem)}}}}\n"));
+    }
     if let Some(g) = &e.glow {
         let color = g.color.as_deref().map_or("var(--hero-glow, var(--neon))".to_string(), str::to_string);
         let mut rule = format!(".hero-emblem-glow{{--glow-color:{color};--glow-size:{};--glow-strength:{}", fmt_num(g.size), fmt_num(g.strength));
@@ -98,7 +123,7 @@ mod tests {
     use serde_json::{json, Value};
 
     fn stored_worm() -> Theme {
-        let v: Value = json!({"v": 2, "hero": {"min_height": 460, "emblem": {"place": "around_title", "size": 420, "size_phone": 300,
+        let v: Value = json!({"v": 2, "hero": {"min_height": 525, "emblem": {"place": "around_title", "size": 420, "size_phone": 300,
             "glow": {"color": "#e8b84a", "size": 1.3, "strength": 0.5, "animate": {"name": "pulse", "seconds": 9}},
             "layers": [{"asset": "worm", "animate": {"name": "rotate", "seconds": 120, "direction": "reverse"}, "opacity": 1}, {"builtin": "star", "tint": "#ff0000", "blend": "screen", "opacity": 0.4}]}},
             "assets": {"worm": {"id": 1, "type": "svg", "url": "/uploads/themes/1/0123456789abcdef0123456789abcdef.svg"}}});
@@ -108,16 +133,37 @@ mod tests {
     #[test]
     fn the_worm_compiles_to_this_sheet() {
         let css = compile(&stored_worm());
-        let want = "/* nd world theme, compiler 1 */
+        let want = "/* nd world theme, compiler 2 */
 .hero--emblem{--emblem-size:420px;--emblem-w:min(var(--emblem-size),82%)}
-@media (max-width:640px){.hero--emblem{--emblem-size:300px}}
-.hero--emblem{min-height:460px}
-@media (max-width:640px){.hero--emblem{min-height:min(460px,60vh)}}
+@media (max-width:640px){.hero--emblem{--emblem-size:min(300px,48.077vh)}}
+.hero--emblem{min-height:525px}
+@media (max-width:640px){.hero--emblem{min-height:max(min(525px,60vh),calc(var(--emblem-size) * 1.248))}}
 .hero-emblem-glow{--glow-color:#e8b84a;--glow-size:1.3;--glow-strength:0.5;animation:nd-th-pulse 9s ease-in-out infinite}
 .hero-emblem-layer--0{--o:1;--s:1;animation:nd-th-rotate 120s linear infinite reverse}
 .hero-emblem-layer--1{--o:0.4;--s:1;mix-blend-mode:screen;background-color:#ff0000;-webkit-mask-image:url('/static/theme/emblems/star.svg');mask-image:url('/static/theme/emblems/star.svg')}
 ";
         assert_eq!(css, want);
+    }
+
+    fn emblem(place: &str, min: u32) -> (Theme, Vec<crate::theme::schema::Note>) {
+        let v: Value = json!({"hero": {"min_height": min, "emblem": {"place": place, "size": 640, "size_phone": 360, "glow": {"size": 2}, "layers": [{"builtin": "star", "scale": 1.5}]}}});
+        parse(v.as_object().unwrap(), Source::File)
+    }
+
+    #[test]
+    fn nothing_of_the_largest_emblem_leaves_the_hero() {
+        let (t, notes) = emblem("around_title", 120);
+        // 640 * max(1.5, 2 * 0.96)
+        assert_eq!(t.hero.min_height, Some(1229));
+        assert!(notes.iter().any(|n| n.path == "hero.min_height" && n.text.contains("used 1229")), "{notes:?}");
+        let css = compile(&t);
+        assert!(css.contains("--emblem-w:min(var(--emblem-size),54.667%)"), "82 % divided by the largest layer: {css}");
+        assert!(css.contains("--emblem-size:min(360px,31.25vh)"), "{css}");
+        let (t, notes) = emblem("above", 120);
+        assert_eq!(t.hero.min_height, Some(120), "only a hero around or behind its emblem is raised");
+        assert!(notes.is_empty(), "{notes:?}");
+        assert!(compile(&t).contains(".hero--emblem-above .hero-emblem{margin-top:calc(var(--emblem-w) * 0.46)"), "{}", compile(&t));
+        assert!(compile(&emblem("left", 120).0).contains("{.hero--emblem-left .hero-emblem{margin-top:calc(var(--emblem-w) * 0.46)"), "a side emblem sits above the title on a phone");
     }
 
     #[test]

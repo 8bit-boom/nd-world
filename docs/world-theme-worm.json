@@ -15,7 +15,7 @@
   "hero_glow_color": "#e8b84a",
   "hero_graphic": "circle",
   "hero": {
-    "min_height": 460,
+    "min_height": 525,
     "emblem": {
       "place": "around_title",
       "size": 420,

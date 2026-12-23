@@ -1,4 +1,5 @@
-<section class="hero{% if world_theme.emblem %} hero--emblem hero--emblem-{{ world_theme.emblem.place }}{% endif %}{% if hero_still %} hero--still{% endif %}"{% if hero_bg %} style="background-image:linear-gradient(rgba(5,5,10,.55),rgba(5,5,10,.55)),url('{{ hero_bg }}')"{% endif %}>
+{%- set _place = ('behind' if world_theme.emblem.place == 'around_title' and hero_len == 'xl' else world_theme.emblem.place) if world_theme.emblem else '' -%}
+<section class="hero{% if world_theme.emblem %} hero--emblem hero--emblem-{{ _place }} hero--len-{{ hero_len }}{% endif %}{% if hero_still %} hero--still{% endif %}"{% if hero_bg %} style="background-image:linear-gradient(rgba(5,5,10,.55),rgba(5,5,10,.55)),url('{{ hero_bg }}')"{% endif %}>
   {% if world_theme.emblem %}
   <div class="hero-emblem" aria-hidden="true">
     {% if world_theme.emblem.glow %}<div class="hero-emblem-glow"></div>{% endif %}

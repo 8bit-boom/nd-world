@@ -42,9 +42,9 @@ pub fn clean_svg(raw: &str) -> Result<String, String> {
     Ok(cleaned)
 }
 
-/// A picture re-encoded as WebP, at most `THEME_IMAGE_MAX_SIDE` on a side. Returns (bytes, width, height, note).
-pub fn clean_image(raw: &[u8]) -> Result<(Vec<u8>, u32, u32, Option<String>), String> {
-    use image::ImageFormat as F;
+/// A picture re-encoded as WebP, turned the way its EXIF says, at most `THEME_IMAGE_MAX_SIDE` on a side. Returns (bytes, width, height, notes).
+pub fn clean_image(raw: &[u8]) -> Result<(Vec<u8>, u32, u32, Vec<String>), String> {
+    use image::{ImageDecoder, ImageFormat as F};
     let format = image::guess_format(raw).map_err(|_| "it is not a picture this server can read (PNG, JPEG, WebP or GIF)".to_string())?;
     if !matches!(format, F::Png | F::Jpeg | F::WebP | F::Gif) {
         return Err("only PNG, JPEG, WebP and GIF pictures can be used".into());
@@ -54,14 +54,17 @@ pub fn clean_image(raw: &[u8]) -> Result<(Vec<u8>, u32, u32, Option<String>), St
     if w == 0 || h == 0 || w.max(h) > THEME_IMAGE_MAX_SIDE * 8 {
         return Err("the picture has an unusable size".into());
     }
-    let mut img = image::ImageReader::with_format(std::io::Cursor::new(raw), format).decode().map_err(|_| "the picture is damaged".to_string())?;
-    let mut said = None;
+    let mut decoder = image::ImageReader::with_format(std::io::Cursor::new(raw), format).into_decoder().map_err(|_| "the picture is damaged".to_string())?;
+    let orientation = decoder.orientation().unwrap_or(image::metadata::Orientation::NoTransforms);
+    let mut img = image::DynamicImage::from_decoder(decoder).map_err(|_| "the picture is damaged".to_string())?;
+    img.apply_orientation(orientation);
+    let mut said = vec![];
     if format == F::Gif {
-        said = Some("only the first frame of a GIF is used".to_string());
+        said.push("only the first frame of a GIF is used".to_string());
     }
     if img.width().max(img.height()) > THEME_IMAGE_MAX_SIDE {
         img = img.resize(THEME_IMAGE_MAX_SIDE, THEME_IMAGE_MAX_SIDE, image::imageops::FilterType::Lanczos3);
-        said = Some(format!("the picture was made smaller, to at most {THEME_IMAGE_MAX_SIDE} px on a side"));
+        said.push(format!("the picture was made smaller, to at most {THEME_IMAGE_MAX_SIDE} px on a side"));
     }
     // a still WebP made by this server (or any plain one: picture chunks only, no metadata, no animation) is kept as it is, so an export and an
     // import give the same bytes and the same hash instead of one more lossy generation
@@ -101,18 +104,25 @@ fn world_bytes(db: &Connection, world_id: i64) -> u64 {
     db.query_row("SELECT COALESCE(SUM(bytes), 0) FROM world_theme_assets WHERE world_id = ?1", [world_id], |r| r.get::<_, i64>(0)).unwrap_or(0).max(0) as u64
 }
 
-/// Writes the inline assets of `theme` and replaces them with stored references. An asset that cannot be used is dropped with a note (and the layers that
-/// used it with it). `Err` when the world's quota is exceeded: nothing stays written then (the caller calls [`undo`] with the outcome in `Err`).
-pub fn store(db: &Connection, root: &Path, world_id: i64, theme: &mut Theme, notes: &mut Vec<Note>, now: i64) -> Result<Outcome, (String, Outcome)> {
-    let _ = crate::startup::ensure_theme_tables(db);
-    let mut out = Outcome::default();
-    let dir = theme_dir(root, world_id);
-    let mut used_bytes = world_bytes(db, world_id);
-    let mut result: Vec<(String, AssetSrc)> = vec![];
+/// An asset that has been checked and converted and waits to be written.
+pub struct Prepared {
+    name: String,
+    kind: &'static str,
+    ext: &'static str,
+    bytes: Vec<u8>,
+    width: Option<u32>,
+    height: Option<u32>,
+}
+
+/// The slow half of an import, with no database and no files: cleans and converts the inline assets. One that cannot be used is dropped from the theme with a
+/// note, and so are the layers that used it. Runs before the write lock is taken.
+pub fn prepare(theme: &mut Theme, notes: &mut Vec<Note>) -> Vec<Prepared> {
+    let mut ready = vec![];
+    let mut keep: Vec<(String, AssetSrc)> = vec![];
     for (name, src) in std::mem::take(&mut theme.assets) {
-        let (kind, ext, bytes, w, h) = match &src {
+        let (kind, ext, bytes, width, height) = match &src {
             AssetSrc::Stored { .. } => {
-                result.push((name, src));
+                keep.push((name, src));
                 continue;
             }
             AssetSrc::InlineSvg(text) => match clean_svg(text) {
@@ -124,7 +134,7 @@ pub fn store(db: &Connection, root: &Path, world_id: i64, theme: &mut Theme, not
             },
             AssetSrc::InlineImage(raw) => match clean_image(raw) {
                 Ok((b, w, h, said)) => {
-                    if let Some(s) = said {
+                    for s in said {
                         notes.push(Note { path: format!("assets.{name}"), level: Level::Changed, text: format!("\"{name}\": {s}") });
                     }
                     ("image", "webp", b, Some(w), Some(h))
@@ -135,6 +145,24 @@ pub fn store(db: &Connection, root: &Path, world_id: i64, theme: &mut Theme, not
                 }
             },
         };
+        ready.push(Prepared { name: name.clone(), kind, ext, bytes, width, height });
+        keep.push((name, src));
+    }
+    theme.assets = keep;
+    theme.prune(notes);
+    ready
+}
+
+/// The quick half: writes the prepared assets and replaces them with stored references. `Err` when the world's quota is exceeded or a write fails: the caller
+/// calls [`undo`] with the outcome in `Err`. Run inside the write transaction (the quota is counted here).
+pub fn write(db: &Connection, root: &Path, world_id: i64, theme: &mut Theme, ready: Vec<Prepared>, now: i64) -> Result<Outcome, (String, Outcome)> {
+    let _ = crate::startup::ensure_theme_tables(db);
+    let mut out = Outcome::default();
+    let dir = theme_dir(root, world_id);
+    let mut used_bytes = world_bytes(db, world_id);
+    for Prepared { name, kind, ext, bytes, width, height } in ready {
+        // an asset no layer uses was pruned
+        let Some(slot) = theme.assets.iter().position(|(n, _)| *n == name) else { continue };
         let (full, short) = hex32(&bytes);
         let existing: Option<i64> = db.query_row("SELECT id FROM world_theme_assets WHERE world_id = ?1 AND sha256 = ?2", rusqlite::params![world_id, full], |r| r.get(0)).optional().ok().flatten();
         let path = dir.join(format!("{short}.{ext}"));
@@ -159,7 +187,7 @@ pub fn store(db: &Connection, root: &Path, world_id: i64, theme: &mut Theme, not
                 out.files.push(path.clone());
                 let ins = db.execute(
                     "INSERT INTO world_theme_assets (world_id, sha256, name, kind, ext, bytes, width, height, created_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
-                    rusqlite::params![world_id, full, name, kind, ext, bytes.len() as i64, w, h, now],
+                    rusqlite::params![world_id, full, name, kind, ext, bytes.len() as i64, width, height, now],
                 );
                 if ins.is_err() {
                     return Err(("The theme's pictures could not be recorded.".into(), out));
@@ -169,10 +197,8 @@ pub fn store(db: &Connection, root: &Path, world_id: i64, theme: &mut Theme, not
                 id
             }
         };
-        result.push((name, AssetSrc::Stored { id, kind: kind.to_string(), url: format!("/uploads/themes/{world_id}/{short}.{ext}") }));
+        theme.assets[slot].1 = AssetSrc::Stored { id, kind: kind.to_string(), url: format!("/uploads/themes/{world_id}/{short}.{ext}") };
     }
-    theme.assets = result;
-    theme.prune(notes);
     Ok(out)
 }
 
@@ -285,7 +311,7 @@ mod tests {
         image::DynamicImage::ImageRgba8(img).write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png).unwrap();
         let (bytes, w, h, said) = clean_image(&png).unwrap();
         assert_eq!((w, h), (40, 20));
-        assert!(said.is_none());
+        assert!(said.is_empty());
         assert!(bytes.starts_with(b"RIFF") && bytes[8..12] == *b"WEBP");
         // a plain WebP of our own making is kept byte for byte (an export / import round trip keeps the hash)
         let (again, _, _, _) = clean_image(&bytes).unwrap();
@@ -298,6 +324,45 @@ mod tests {
         wide.write_to(&mut std::io::Cursor::new(&mut big), image::ImageFormat::Png).unwrap();
         let (_, w, _, said) = clean_image(&big).unwrap();
         assert_eq!(w, THEME_IMAGE_MAX_SIDE);
-        assert!(said.unwrap().contains("smaller"));
+        assert!(said[0].contains("smaller"));
+    }
+}
+#[cfg(test)]
+mod orientation_tests {
+    use super::*;
+
+    /// A JPEG with an EXIF orientation tag (little endian TIFF, one entry).
+    fn jpeg_turned(w: u32, h: u32, orientation: u16) -> Vec<u8> {
+        let img = image::DynamicImage::ImageRgb8(image::RgbImage::from_fn(w, h, |x, _| image::Rgb([x as u8, 40, 90])));
+        let mut jpg = vec![];
+        img.write_to(&mut std::io::Cursor::new(&mut jpg), image::ImageFormat::Jpeg).unwrap();
+        let mut tiff = b"II\x2a\x00\x08\x00\x00\x00\x01\x00\x12\x01\x03\x00\x01\x00\x00\x00".to_vec();
+        tiff.extend(orientation.to_le_bytes());
+        tiff.extend([0u8; 6]);
+        let mut app1 = vec![0xff, 0xe1];
+        app1.extend(((2 + 6 + tiff.len()) as u16).to_be_bytes());
+        app1.extend(b"Exif\x00\x00");
+        app1.extend(tiff);
+        let mut out = jpg[..2].to_vec();
+        out.extend(app1);
+        out.extend(&jpg[2..]);
+        out
+    }
+
+    #[test]
+    fn a_sideways_phone_picture_is_turned_upright() {
+        let (_, w, h, said) = clean_image(&jpeg_turned(40, 20, 6)).unwrap();
+        assert_eq!((w, h), (20, 40), "orientation 6 turns a landscape upright");
+        assert!(said.is_empty(), "{said:?}");
+        assert_eq!(clean_image(&jpeg_turned(40, 20, 1)).map(|r| (r.1, r.2)).unwrap(), (40, 20));
+    }
+
+    #[test]
+    fn a_large_gif_keeps_both_notes() {
+        let mut gif = vec![];
+        image::DynamicImage::ImageRgba8(image::RgbaImage::new(THEME_IMAGE_MAX_SIDE + 40, 8)).write_to(&mut std::io::Cursor::new(&mut gif), image::ImageFormat::Gif).unwrap();
+        let (_, w, _, said) = clean_image(&gif).unwrap();
+        assert_eq!(w, THEME_IMAGE_MAX_SIDE);
+        assert!(said.len() == 2 && said[0].contains("first frame") && said[1].contains("smaller"), "{said:?}");
     }
 }

@@ -39,6 +39,12 @@ pub const EMBLEM_SIZE_PHONE_DEFAULT: u32 = 170;
 pub const EMBLEM_WIDTH_PERCENT: u32 = 82;
 pub const GLOW_SIZE_RANGE: (f64, f64) = (1.0, 2.0);
 pub const GLOW_SIZE_DEFAULT: f64 = 1.3;
+/// The glow's gradient ends at 68 % of the farthest corner, which is 0.96 of half its box.
+pub const GLOW_VISIBLE_SHARE: f64 = 0.96;
+/// Title length classes of the hero (characters): up to S is `s`, up to M `m`, up to L `l`, more is `xl` and is not drawn inside a ring.
+pub const HERO_TITLE_S_CHARS: usize = 14;
+pub const HERO_TITLE_M_CHARS: usize = 28;
+pub const HERO_TITLE_L_CHARS: usize = 60;
 pub const GLOW_STRENGTH_DEFAULT: f64 = 0.5;
 pub const LAYER_SCALE_RANGE: (f64, f64) = (0.1, 1.5);
 

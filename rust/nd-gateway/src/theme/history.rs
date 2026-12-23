@@ -1,4 +1,5 @@
-//! Undo for themes (TH-05): every apply, preset, clear and revert first stores the world's old look; the newest `THEME_HISTORY_KEEP` are kept.
+//! Undo for themes (TH-05): every apply, preset, clear and revert first stores the world's old look; the newest `THEME_HISTORY_KEEP` are kept, and besides them
+//! the first look the world had without a theme.
 
 use super::limits::THEME_HISTORY_KEEP;
 use rusqlite::{Connection, OptionalExtension};
@@ -26,12 +27,14 @@ pub fn push(db: &Connection, world_id: i64, user_id: i64, action: &str, now: i64
     }
     let was = if theme.is_some() { name_of(&theme) } else { "Default look".to_string() };
     let label: String = format!("{was} — replaced by {action}").chars().take(160).collect();
+    // the first look without a theme is pinned: it holds the accent Clear goes back to, and it is not counted among the newest ones (TH-17 e)
+    let pinned = theme.is_none() && db.query_row("SELECT COUNT(*) FROM world_theme_history WHERE world_id = ?1 AND pinned = 1", [world_id], |r| r.get::<_, i64>(0)).is_ok_and(|n| n == 0);
     let _ = db.execute(
-        "INSERT INTO world_theme_history (world_id, created_at, user_id, label, theme_json, accent) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
-        rusqlite::params![world_id, now, user_id, label, theme, accent],
+        "INSERT INTO world_theme_history (world_id, created_at, user_id, label, theme_json, accent, pinned) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+        rusqlite::params![world_id, now, user_id, label, theme, accent, i64::from(pinned)],
     );
     let _ = db.execute(
-        "DELETE FROM world_theme_history WHERE world_id = ?1 AND id NOT IN (SELECT id FROM world_theme_history WHERE world_id = ?1 ORDER BY id DESC LIMIT ?2)",
+        "DELETE FROM world_theme_history WHERE world_id = ?1 AND pinned = 0 AND id NOT IN (SELECT id FROM world_theme_history WHERE world_id = ?1 AND pinned = 0 ORDER BY id DESC LIMIT ?2)",
         rusqlite::params![world_id, THEME_HISTORY_KEEP as i64],
     );
 }

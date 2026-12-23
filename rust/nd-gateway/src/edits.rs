@@ -798,7 +798,9 @@ fn run(cfg: &Config, method: &Method, uri: &Uri, headers: &HeaderMap, body: &[u8
     };
     // One transaction per request, as Python's one commit: a handler that gives up part-way (returns None, and the request goes to
     // Python) must leave nothing behind, or Python would apply the same write a second time
-    db.execute_batch(if *method == Method::GET { "BEGIN" } else { "BEGIN IMMEDIATE" }).ok()?;
+    // a theme import decodes and converts pictures: it starts in a read transaction and takes the write lock itself once they are ready (TH-17 g)
+    let deferred = *method == Method::GET || by_id.as_ref().is_some_and(|(h, _)| *h as usize == theme_import as Handler as usize);
+    db.execute_batch(if deferred { "BEGIN" } else { "BEGIN IMMEDIATE" }).ok()?;
     let mut ctx = Ctx { cfg, upload: None, created: vec![], removals: vec![], db, p, uri, headers, body };
     // entity writes made by this request are labelled in the entity's history by what the route is (docs/ENTITY_HISTORY.md)
     let label = crate::entity_history::source_for_route(uri.path());

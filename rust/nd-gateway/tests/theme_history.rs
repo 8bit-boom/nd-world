@@ -141,14 +141,15 @@ async fn only_ten_looks_are_kept_and_the_oldest_assets_go_with_them() {
     for i in 0..13 {
         assert!(import(&t, &t.gm, 1, &json!({"name": format!("T{i}"), "bg": "#101010"})).await.is_redirection());
     }
-    assert_eq!(history(&t, 1).len(), 10);
+    // ten newest looks, and the pinned first one (TH-17 e)
+    assert_eq!(history(&t, 1).len(), 11);
     assert_eq!(hashes(&t, 1).len(), 0, "the drawing is no longer named by the live theme or by any kept look");
     // a preset and a clear are saved too
     let before = history(&t, 1).len();
     common::send_form(&t.app, "/worlds/1/theme/preset", &t.gm, "preset=chronicles_of_the_worm").await;
     common::send_form(&t.app, "/worlds/1/theme/clear", &t.gm, "").await;
-    assert_eq!(before, 10);
-    assert_eq!(history(&t, 1).len(), 10);
+    assert_eq!(before, 11);
+    assert_eq!(history(&t, 1).len(), 11);
     let labels: Vec<String> = db(&t).prepare("SELECT label FROM world_theme_history WHERE world_id=1 ORDER BY id DESC LIMIT 2").unwrap().query_map([], |r| r.get(0)).unwrap().flatten().collect();
     assert!(labels[0].contains("replaced by clear") && labels[1].contains("replaced by preset chronicles_of_the_worm"), "{labels:?}");
 }

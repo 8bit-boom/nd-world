@@ -5,6 +5,7 @@ A world's theme is **one JSON file**. You can write it by hand, ask a chat AI to
 
 - Import / export / revert: world settings page, section **Visual Theme** (site GM or the world's owner).
 - Worked example: [`docs/world-theme-worm.json`](world-theme-worm.json) — *Chronicles of the Worm*, a glowing ouroboros that turns slowly with the title inside it.
+  The settings page offers it and a flat one for download (`/static/theme/samples/worm.json`, `gothic-moonlight.json`).
 - Plan and what is still to come: [`docs/WORLD_THEMES_PLAN.md`](WORLD_THEMES_PLAN.md).
 
 Status: **pass 1** of the plan is built (TH-01 .. TH-05). Backgrounds, area tokens, local fonts, bundles, per-page looks, the contrast checker, the editor and the
@@ -33,7 +34,7 @@ A weak accent (a link colour under 4.5:1 on the theme's backgrounds) is not chan
 
 | Key | Value |
 |---|---|
-| `hero.min_height` | 0 .. 720 px; on a phone at most 60 % of the screen height |
+| `hero.min_height` | 0 .. 720 px; on a phone at most 60 % of the screen height. With `around_title` / `behind` it is raised (with a note) to what the emblem shows: `size` × the larger of the largest layer `scale` and 0.96 × glow `size` |
 | `hero.emblem.place` | `above` (default), `around_title`, `behind`, `left`, `right`; on a phone `left` / `right` become `above` |
 | `hero.emblem.size` | 48 .. 640 px (default 240); also at most 82 % of the hero's width |
 | `hero.emblem.size_phone` | 48 .. 360 px (default 170 or `size` if smaller) |
@@ -42,9 +43,13 @@ A weak accent (a link colour under 4.5:1 on the theme's backgrounds) is not chan
 | layer `asset` **or** `builtin` | an asset name from `assets`, **or** one of `ouroboros`, `moon`, `circle`, `sigil`, `eye`, `star`, `gear`, `dragon` |
 | layer `opacity` | 0 .. 1 (1) |
 | layer `scale` | 0.1 .. 1.5 (1) |
-| layer `blend` | `normal`, `screen`, `multiply`, `overlay`, `soft-light` |
+| layer `blend` | `normal`, `screen`, `multiply`, `overlay`, `soft-light`. It mixes a layer with what is under it **inside the emblem** (lower layers and the glow). With `around_title` and `behind` the emblem is a layer of its own, so `blend` does nothing against the hero's background there |
 | layer `tint` | a colour: the drawing is used as a stencil and filled with it |
 | `animate` (glow or layer) | `{"name": ..., "seconds": ..., "direction": "normal" or "reverse"}` |
+
+Nothing of an emblem leaves the hero: the 82 % limit is divided by a layer `scale` above 1, what still reaches past the edge is cut off, and on a phone the emblem
+is shrunk so that it and its glow stay within 60 % of the screen height. A title of 15-28 or 29-60 characters is drawn smaller inside a ring; over 60 characters the
+emblem is drawn `behind` the title instead of around it.
 
 Animation names and seconds (default; allowed range): `rotate` 60 (8 .. 600), `pulse` 6 (2 .. 60), `flicker` 7 (4 .. 60), `float` 8 (3 .. 600), `drift` 40 (3 .. 600).
 Only transform and opacity move. `flicker` dips to 75 % at most twice a second, so it never flashes. Under a person's reduced-motion setting (the system's, or the
@@ -72,10 +77,11 @@ the home pages, and not at all inside `?embed=1` windows. The emblem never takes
 ## Import, export, revert
 
 - **Import** (`POST /worlds/{id}/theme/import`): the file replaces the whole theme and applies at once. Anything dropped or changed is listed ("`hero.emblem.size` was 5000,
-  used 640"). A file that is not JSON, not an object, over 4 MiB, or with nothing usable is refused with the reason and changes nothing.
+  used 640"). A file that is not JSON, not an object, over 4 MiB, or with nothing usable (also after its drawings and pictures were checked; a `name` alone is nothing) is refused with the reason and changes nothing. A phone photo is turned the way its EXIF says.
 - **Export** (`GET /worlds/{id}/theme/export.json`): the file again, pictures inline. Exporting a world and importing it into another gives the same look and the same picture bytes.
-- **Revert**: every import, preset, clear and revert first saves the old look; the newest 10 are kept ("Revert to an earlier look"). Clear also puts back the accent the world
-  had before its first theme when the history knows it.
+- **Revert**: every import, preset, clear and revert first saves the old look; the newest 10 are kept ("Revert to an earlier look"), and besides them the first look the
+  world had without a theme. Clear puts back the accent the world had before its first theme when the history knows it. Preset, clear and revert also remove the
+  "Last import" report.
 
 ## Ask a chat AI for a theme
 
