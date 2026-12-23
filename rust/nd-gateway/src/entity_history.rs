@@ -132,6 +132,8 @@ pub fn source_for_route(path: &str) -> &'static str {
         SRC_BULK
     } else if path.ends_with("/import") {
         SRC_IMPORT
+    } else if path.starts_with("/api/entity/") && path.ends_with("/stats") {
+        "Stats tab"
     } else if path.ends_with("/markup") {
         "Text formatting"
     } else if path.ends_with("/media/collect") {

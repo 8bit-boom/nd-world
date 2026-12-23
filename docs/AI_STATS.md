@@ -10,6 +10,16 @@ The plan behind all of it is `docs/AI_STATS_AND_QUESTIONS_PLAN.md` (items AQ-01â
 is below; the run, the dialog, the checks and the bulk mode are not built yet** â€” nothing generates stats on
 its own, and no AI has written a stat block into an entity from this code.
 
+## The Stats tab (characters and creatures)
+
+A character or creature page has a **Stats** tab (GM and assistants): HP, armor, speed/initiative, attack and
+defense pools, free "other stats" rows and abilities. It saves into `custom_fields_json` under the Stat Block
+keys (`health`, `armor`, `speed`, `attackPool`, `defensePool`, `abilities`, plus `extra_stats`) through
+`POST /api/entity/{id}/stats` (`edits/stats_tab.rs`), so a map's creature token and the combat tracker pick
+them up without a template. The editor keeps these keys on save, and the AI is shown them.
+"Fill from the text (AI)" (GM only) runs the AI stats run below with the Stat Block template and only fills the
+boxes; nothing is saved until **Save stats**.
+
 ## Where an entity's statistics live
 
 Four places, in this order of preference (`ai_stats::format::target_for`):

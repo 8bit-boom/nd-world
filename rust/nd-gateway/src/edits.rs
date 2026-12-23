@@ -233,6 +233,7 @@ const ROUTES: &[(&str, Handler)] = &[
     ("/api/sessions/{}/prep/{}/delete", prep_delete),
     ("/api/entity/{}/field", entity_field),
     ("/api/entity/{}/rename", entity_rename),
+    ("/api/entity/{}/stats", stats_tab::entity_stats),
     ("/api/entities/bulk-folder", bulk_folder),
     ("/api/entities/bulk-visibility", bulk_visibility),
     ("/api/entities/bulk-tags", bulk_tags),
@@ -922,6 +923,7 @@ mod groups;
 use groups::*;
 
 mod board_gen;
+pub(crate) mod stats_tab;
 use board_gen::*;
 
 #[macro_use]

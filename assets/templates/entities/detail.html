@@ -120,6 +120,8 @@
   </div>
   {% endif %}
 
+  {% if stats_tab %}{% include "entities/_stats.html" %}{% endif %}
+
   {% if custom_sections %}
   <section class="entity-fields" data-ep="details">
     {% for section_name, fields in custom_sections %}

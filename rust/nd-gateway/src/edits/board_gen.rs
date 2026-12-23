@@ -92,7 +92,7 @@ pub(super) fn entity_new(c: &mut Ctx, _ids: &[i64]) -> Option<Response<Body>> {
 
 pub(super) fn entity_edit(c: &mut Ctx, ids: &[i64]) -> Option<Response<Body>> {
     let (f, pick) = form_and_file(c, "image_file")?;
-    world_entity(c, ids[0])?;
+    let before = world_entity(c, ids[0])?;
     let e = entity_fields(&f)?;
     let uploaded = match &pick {
         Some(p) => save_picture(c, p, "", true)?,
@@ -105,6 +105,15 @@ pub(super) fn entity_edit(c: &mut Ctx, ids: &[i64]) -> Option<Response<Body>> {
         cols.push(("image_url", s(&e.image_url)));
     } else if !opt(&f, "remove_image", "").is_empty() {
         cols.push(("image_url", Sql::Null));
+    }
+    // the Stats tab's values are not part of the editor's form: a save must not drop them
+    if crate::edits::stats_tab::has_stats_tab(&required(&f, "kind")?) {
+        let new = opt(&f, "custom_fields_json", "{}");
+        if let Some(kept) = crate::edits::stats_tab::keep_stats(before.get("custom_fields_json").and_then(|v| v.as_str()), new) {
+            if let Some(col) = cols.iter_mut().find(|c| c.0 == "custom_fields_json") {
+                col.1 = s(&kept);
+            }
+        }
     }
     orm::update(&c.db, "entities", ids[0], &cols)?;
     sync_access(&c.db, ids[0], &e.players)?;

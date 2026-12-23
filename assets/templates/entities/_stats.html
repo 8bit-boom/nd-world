@@ -1,0 +1,47 @@
+{# The Stats tab of a character or creature (whoever may edit): what a map token and the combat tracker read (edits/stats_tab.rs). #}
+{% set v = stats_tab['values'] %}
+<section class="nd-stat-tab" data-ep="stats" data-stats-entity="{{ entity.id }}" data-stats-template="{{ stats_tab.template_id }}">
+  <h2>// STATS</h2>
+  <p class="nd-st-hint">Used when you place this on a map or add it to a fight. Only you see this tab.</p>
+  <form class="nd-st-form" autocomplete="off">
+    <div class="nd-st-grid">
+      <label>HP <input name="health" type="number" min="0" max="99999" step="1" value="{{ v.health }}" placeholder="5"></label>
+      <label>Armor <input name="armor" type="number" min="0" max="99999" step="1" value="{{ v.armor }}" placeholder="0"></label>
+      <label>Speed / initiative <input name="speed" maxlength="80" value="{{ v.speed }}" title="A plain number is added to initiative"></label>
+      <label>Attack pool <input name="attackPool" maxlength="80" value="{{ v.attackPool }}" placeholder="1d10"></label>
+      <label>Defense pool <input name="defensePool" maxlength="80" value="{{ v.defensePool }}" placeholder="1d10"></label>
+    </div>
+    <h3>Other stats</h3>
+    <div class="nd-st-rows" data-rows="extra_stats">
+      {% for r in v.extra_stats or [] %}
+      <div class="nd-st-row"><input class="nd-st-a" maxlength="60" value="{{ r.name }}" aria-label="Stat name"><input class="nd-st-b" maxlength="400" value="{{ r.value }}" aria-label="Stat value"><button type="button" class="nd-st-rm" aria-label="Remove">✕</button></div>
+      {% endfor %}
+    </div>
+    <button type="button" class="btn-add-attr" data-add="extra_stats">+ Add stat</button>
+    <h3>Abilities</h3>
+    <div class="nd-st-rows" data-rows="abilities">
+      {% for r in v.abilities or [] %}
+      <div class="nd-st-row"><input class="nd-st-a" maxlength="120" value="{{ r.name }}" aria-label="Ability name"><textarea class="nd-st-b" rows="2" maxlength="2000" aria-label="Ability effect">{{ r.effect }}</textarea><button type="button" class="nd-st-rm" aria-label="Remove">✕</button></div>
+      {% endfor %}
+    </div>
+    <button type="button" class="btn-add-attr" data-add="abilities">+ Add ability</button>
+    <div class="nd-st-actions">
+      <button type="submit" class="btn-save">Save stats</button>
+      {% if stats_tab.ai %}<button type="button" class="btn-add-attr" data-st-ai title="The AI reads this page's text and notes and fills the boxes. Nothing is saved until you press Save.">🎲 Fill from the text (AI)</button>{% endif %}
+      <span class="nd-st-note" role="status" aria-live="polite"></span>
+    </div>
+  </form>
+</section>
+<style>
+.nd-stat-tab { margin: .8rem 0; min-width: 0; }
+.nd-st-hint { color: var(--text-dim); font-size: .78rem; margin: .2rem 0 .6rem; }
+.nd-st-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(8.5rem, 1fr)); gap: .5rem; }
+.nd-st-grid label { display: flex; flex-direction: column; gap: .2rem; font-size: .75rem; color: var(--text-dim); }
+.nd-st-form input, .nd-st-form textarea { width: 100%; min-width: 0; box-sizing: border-box; background: var(--bg3); color: var(--text); border: 1px solid var(--border); border-radius: 4px; padding: .35rem .5rem; font: inherit; font-size: .85rem; }
+.nd-st-form h3 { font-size: .8rem; margin: .8rem 0 .3rem; color: var(--text-dim); }
+.nd-st-row { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 2fr) auto; gap: .4rem; margin-bottom: .35rem; align-items: start; }
+.nd-st-rm { background: none; border: 1px solid var(--border); border-radius: 4px; color: var(--text-dim); cursor: pointer; padding: .3rem .5rem; }
+.nd-st-actions { display: flex; flex-wrap: wrap; gap: .5rem; align-items: center; margin-top: .9rem; }
+.nd-st-note { font-size: .78rem; color: var(--text-dim); }
+</style>
+<script src="/static/js/entity-stats.js?v={{ asset_v('js/entity-stats.js') }}" defer></script>

@@ -790,6 +790,14 @@ pub fn entity_detail(pages: &Pages, cfg: &Config, uri: &Uri, headers: &HeaderMap
             }
         }
     }
+    // the Stats tab (characters and creatures), for whoever may edit: what a map token and a fight read
+    let stats_tab: Value = if !view_as_player && (p.is_gm || p.role.as_deref() == Some("assistant")) && crate::edits::stats_tab::has_stats_tab(entity.get("kind").and_then(|v| v.as_str()).unwrap_or("")) {
+        let values = entity.get("custom_fields_json").and_then(|v| v.as_str()).and_then(|s| serde_json::from_str::<Value>(s).ok()).filter(Value::is_object).unwrap_or_else(|| json!({}));
+        let template: i64 = db.query_row("SELECT id FROM entity_templates WHERE slug = 'stat-block' AND world_id IS NULL", [], |r| r.get(0)).unwrap_or(0);
+        json!({"values": values, "template_id": template, "ai": p.is_gm && template > 0})
+    } else {
+        Value::Null
+    };
     // a custom field's text is filtered like the body: a player never sees [gmonly] text in a field value (docs/IMPORT_PLAN.md EX-01)
     custom_fields = crate::audience::fields_for(&custom_fields, page_viewer);
     let body = entity.get("body").and_then(|v| v.as_str()).unwrap_or("").to_string();
@@ -935,6 +943,7 @@ pub fn entity_detail(pages: &Pages, cfg: &Config, uri: &Uri, headers: &HeaderMap
     c.insert("entity_notes".into(), objs(notes));
     c.insert("custom_sections".into(), Value::Array(custom_sections.into_iter().map(|(s, f)| json!([s, f])).collect()));
     c.insert("custom_fields".into(), Value::Object(custom_fields));
+    c.insert("stats_tab".into(), stats_tab);
     c.insert("body_sections".into(), Value::Array(body_sections));
     c.insert("toc".into(), Value::Array(toc));
     c.insert("safe_body".into(), Value::String(safe_body));

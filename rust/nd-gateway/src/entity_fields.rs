@@ -165,14 +165,50 @@ pub fn fields_text(fields: &[Field], values: &Map<String, Value>) -> String {
     out.trim().chars().take(MAX_TEXT).collect()
 }
 
-/// The stat block of one entity row as text: "" when it has no template, no values or a broken template.
-pub fn entity_fields_text(db: &Connection, template_id: i64, custom_fields_json: &str) -> String {
-    let fields = template_fields(db, template_id);
-    if fields.is_empty() {
-        return String::new();
+/// The Stats tab's values that the template does not already list (an entity needs no template to have them).
+fn loose_stats_text(fields: &[Field], values: &Map<String, Value>) -> String {
+    let listed = |id: &str| fields.iter().any(|f| f.id == id);
+    let mut out = Vec::new();
+    for (key, label) in [("health", "Health / HP"), ("armor", "Armor"), ("speed", "Speed / initiative"), ("attackPool", "Attack pool"), ("defensePool", "Defense pool")] {
+        if !listed(key) {
+            if let Some(v) = values.get(key).and_then(scalar_text) {
+                out.push(format!("{label}: {v}"));
+            }
+        }
     }
+    for (key, value_key, heading) in [("abilities", "effect", "Abilities"), ("extra_stats", "value", "")] {
+        if listed(key) {
+            continue;
+        }
+        let rows: Vec<String> = values.get(key).and_then(Value::as_array).map(|a| {
+            a.iter().filter_map(|r| {
+                let parts: Vec<String> = ["name", value_key].iter().filter_map(|k| r.get(*k).and_then(scalar_text)).collect();
+                (!parts.is_empty()).then(|| parts.join(if heading.is_empty() { ": " } else { " — " }))
+            }).collect()
+        }).unwrap_or_default();
+        if rows.is_empty() {
+            continue;
+        }
+        if heading.is_empty() {
+            out.extend(rows);
+        } else {
+            out.push(format!("{heading}:"));
+            out.extend(rows.into_iter().map(|r| format!("- {r}")));
+        }
+    }
+    out.join("\n")
+}
+
+/// The template's fields and the Stats tab's own values, as one text.
+fn all_stats_text(fields: &[Field], custom_fields_json: &str) -> String {
     let values = serde_json::from_str::<Value>(custom_fields_json).ok().and_then(|v| v.as_object().cloned()).unwrap_or_default();
-    fields_text(&fields, &values)
+    let text = [fields_text(fields, &values), loose_stats_text(fields, &values)].into_iter().filter(|t| !t.is_empty()).collect::<Vec<_>>().join("\n");
+    text.chars().take(MAX_TEXT).collect()
+}
+
+/// The stat block of one entity row as text: "" when it has no values.
+pub fn entity_fields_text(db: &Connection, template_id: i64, custom_fields_json: &str) -> String {
+    all_stats_text(&template_fields(db, template_id), custom_fields_json)
 }
 
 /// The template id and stored values of an entity, for callers that only have its id.
@@ -193,11 +229,10 @@ pub struct Cache {
 impl Cache {
     pub fn text(&mut self, db: &Connection, template_id: i64, custom_fields_json: &str) -> String {
         if template_id <= 0 {
-            return String::new();
+            return all_stats_text(&[], custom_fields_json);
         }
         let entry = self.inner.entry(template_id).or_insert_with(|| (template_name(db, template_id), template_fields(db, template_id)));
-        let values = serde_json::from_str::<Value>(custom_fields_json).ok().and_then(|v| v.as_object().cloned()).unwrap_or_default();
-        fields_text(&entry.1, &values)
+        all_stats_text(&entry.1, custom_fields_json)
     }
 
     pub fn name(&mut self, db: &Connection, template_id: i64) -> Option<String> {

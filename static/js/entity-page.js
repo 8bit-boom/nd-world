@@ -7,14 +7,14 @@
 //   Two columns        - the text and notes on the left, a sticky side (details, connections, media) on the right (a wide screen).
 //   Reader             - the text and notes in a narrow reading column; the rest tucked into one "Details, connections and media" fold.
 //
-// The page's blocks carry data-ep="overview|details|notes|links|media|ai". They are never rebuilt - only shown, hidden or MOVED (back to their
+// The page's blocks carry data-ep="overview|stats|details|notes|links|media|ai". They are never rebuilt - only shown, hidden or MOVED (back to their
 // first order when the layout changes), so forms, listeners and what is typed in them survive. Pure decisions are exported for tests/test_entity_page.py.
 
 (function (root) {
-  const ORDER = ["overview", "details", "notes", "links", "maps", "media", "ai"];
-  const LABEL = { overview: "Overview", details: "Details", notes: "Notes", links: "Connections", maps: "Maps", media: "Media", ai: "Ask AI" };
+  const ORDER = ["overview", "stats", "details", "notes", "links", "maps", "media", "ai"];
+  const LABEL = { overview: "Overview", stats: "Stats", details: "Details", notes: "Notes", links: "Connections", maps: "Maps", media: "Media", ai: "Ask AI" };
   const MODES = ["classic", "tabs", "cols", "reader"];
-  const SIDE = ["details", "links", "maps", "media"];                 // what goes beside the text in two columns / behind the fold in the reader
+  const SIDE = ["stats", "details", "links", "maps", "media"];                 // what goes beside the text in two columns / behind the fold in the reader
 
   const tabsFor = (present) => ORDER.filter((g) => present.indexOf(g) >= 0);
   // the tab to show: the one asked for (address), else the remembered one, else the first
