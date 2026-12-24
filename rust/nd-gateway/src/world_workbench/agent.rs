@@ -146,7 +146,7 @@ fn stage_one(db: &Connection, wid: i64, pid: i64, input: &Value, auto_apply: boo
 fn agent_system(max_steps: i64) -> String {
     format!(
         "You are the nd-world World Workbench agent. You work for the game master on their campaign world, in at most {max_steps} steps. Each step you answer with ONE JSON object:\n\
-         {{\"action\": <name>, \"args\": {{...}}, \"note\": \"why\"}}\n\
+         {{\"reasoning\": <what you know, what is missing, one or two sentences>, \"action\": <name>, \"args\": {{...}}, \"note\": \"why\"}}\n\
          Read tools (they only look things up): search_entities {{query}}, get_entity {{entity_id}}, search_facts {{query}}, list_quests {{query}}, get_rules {{}}, list_sessions {{query}}, search_project_sources {{query}}.\n\
          \"stage\" proposes a change for the GM to review; it never changes the world. args: {{kind: entity|quest|fact|rule|session|random_table, action: create|update, title, ref (the id when updating), payload: {{...the new row's fields...}}}}. {draft_shape}\n\
          \"finish\" ends the job: args {{answer}} — your findings or what you staged, citing evidence as [S1]/[E12] labels shown in the observations. Say plainly what is unknown; never invent canon the observations do not show.\n\
@@ -157,7 +157,8 @@ fn agent_system(max_steps: i64) -> String {
     )
 }
 
-/// `reasoning` comes first: a model that does not think on its own writes its working there before it picks the action.
+/// `reasoning` comes first and is required: llama.cpp writes the required keys first, so a model that does not think on its own works in `reasoning` before it
+/// picks the action (it is capped, so it cannot eat the step) (SM-02).
 /// `ask` is offered only while the project allows questions and the job has rounds left (plan D3, AQ-09).
 fn agent_schema(allow_ask: bool) -> Value {
     let mut names: Vec<&str> = READ_TOOLS.to_vec();
@@ -166,7 +167,7 @@ fn agent_schema(allow_ask: bool) -> Value {
     if allow_ask {
         names.push("ask");
     }
-    json!({"type":"object","properties":{"reasoning":{"type":"string"},"action":{"type":"string","enum":names},"args":{"type":"object"},"note":{"type":"string"}},"required":["action"]})
+    json!({"type":"object","properties":{"reasoning":{"type":"string","maxLength":400},"action":{"type":"string","enum":names},"args":{"type":"object"},"note":{"type":"string"}},"required":["reasoning","action","args"]})
 }
 
 /// What the loop needs to carry on where it stopped, saved on the job (`result_json.state`) so closing the
@@ -638,13 +639,13 @@ fn world_pieces(db: &Connection, wid: i64, size: usize) -> Vec<String> {
 }
 
 fn audit_schema() -> Value {
-    json!({"type":"object","properties":{"reasoning":{"type":"string"},"findings":{"type":"array","items":{"type":"object","properties":{
+    json!({"type":"object","properties":{"reasoning":{"type":"string","maxLength":600},"findings":{"type":"array","items":{"type":"object","properties":{
         "severity":{"type":"string","enum":["high","medium","low"]},
         "kind":{"type":"string","enum":["timeline","faction","rules","continuity"]},
         "title":{"type":"string"},"detail":{"type":"string"},
         "quote_a":{"type":"string"},"quote_b":{"type":"string"},
         "refs":{"type":"array","items":{"type":"string"}}
-    },"required":["severity","kind","title","quote_a"]}}},"required":["findings"]})
+    },"required":["severity","kind","title","quote_a"]}}},"required":["reasoning","findings"]})
 }
 
 /// Pieces scanned at most per run (each is one model call); the result says when the world was bigger than that.
@@ -744,6 +745,17 @@ async fn run_deep_audit(cfg: Config, wid: i64, pid: i64, jid: i64, lang: String,
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn agent_and_audit_schemas_make_the_model_reason_before_it_decides() {
+        for (schema, max, next) in [(agent_schema(true), 400, "action"), (agent_schema(false), 400, "action"), (audit_schema(), 600, "findings")] {
+            crate::schema_check::assert_schema_compiles(&schema);
+            assert_eq!(schema["properties"].as_object().unwrap().keys().next().unwrap(), "reasoning");
+            assert_eq!(schema["required"][0], "reasoning");
+            assert_eq!(schema["required"][1], next);
+            assert_eq!(schema["properties"]["reasoning"]["maxLength"], max);
+        }
+    }
+
     use super::*;
 
     #[test]
