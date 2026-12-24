@@ -358,7 +358,7 @@ Wherever SM says "in small mode", the code should ask the matching `Caps` settin
 
 Each step is one run for one agent, with a commit per item and green tests at the end.
 
-**Status:** step 1 is done (details in [the small-model plan's Status](WORKBENCH_SMALL_MODELS_PLAN.md#status)). Step 2 is done (2026-12-24, table below) step 3 (2026-12-24, second table) step 4 (third table) and step 5 (fourth table), tested with mocks only. **No real model was run.** Steps 6 to 12 are not started. Of LM-13 only the estimates are done; evidence by time belongs to step 7.
+**Status:** step 1 is done (details in [the small-model plan's Status](WORKBENCH_SMALL_MODELS_PLAN.md#status)). Step 2 is done (2026-12-24, table below) step 3 (2026-12-24, second table) step 4 (third table), step 5 (fourth table) and step 6 (SM-12, SM-13; details in the small-model plan's Status), tested with mocks only. **No real model was run.** Steps 7 to 12 are not started. Of LM-13 only the estimates are done; evidence by time belongs to step 7.
 
 | Item | Done as | Differences from the item |
 |---|---|---|

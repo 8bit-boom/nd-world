@@ -1016,6 +1016,12 @@ async fn a_confirm_card_does_not_use_a_round() {
     let v = r.finished(tid2).await;
     assert_eq!(v["status"], "waiting", "{v}");
     assert!(last_system(&r).contains("Do NOT write the entity yet"));
+    // (SM-12, SM-13) the confirmation's own text only: no draft rules, no block it would have to name, nothing about asking or writing
+    let s = last_system(&r);
+    for absent in ["MAKING ENTITIES", "nd-draft", "nd-ask", "PASTE-READY", "HOW MUCH TO ADD", "further round"] {
+        assert!(!s.contains(absent), "{absent}: {s}");
+    }
+    assert!(s.contains("CREATION BRIEF"), "{s}");
     assert_eq!(v["ask"]["kind"], "confirm");
     assert_eq!(v["ask"]["questions"][0]["options"][0]["label"], "Looks right");
     assert_eq!(v["message"]["content"], "You want a tier 2 sniper who poisons, guarding the north gate.");

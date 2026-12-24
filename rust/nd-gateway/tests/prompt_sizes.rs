@@ -4,7 +4,7 @@
 //! See the table: `cargo test -p nd-gateway --test prompt_sizes -- --nocapture`
 //!
 //! The ceilings are today's sizes plus a little room, so a prompt cannot grow unnoticed. Where the plan asks for less than today's size (Draft / entity
-//! text 600, agent 600) the plan's number is the `goal` column: lower the ceiling to it when SM-12 to SM-14 and SM-18 land.
+//! text 600, agent 600) the plan's number is the `goal` column: lower the ceiling to it when SM-14, SM-15 and SM-18 land.
 mod common;
 use axum::body::Body;
 use bytes::Bytes;
@@ -288,9 +288,9 @@ async fn two_turns_of_one_chat_keep_the_start_of_the_prompt() {
 
 // Ceilings in tokens (characters / 4): the sizes measured when this test was written, rounded up; chat is the plan's own 350
 const CEIL_CHAT: usize = 350;
-const CEIL_CREATE: usize = 850;
-const CEIL_PASTE: usize = 900;
-const CEIL_RU: usize = 1900;
+const CEIL_CREATE: usize = 680;
+const CEIL_PASTE: usize = 710;
+const CEIL_RU: usize = 1180;
 const CEIL_AGENT: usize = 1150;
 const CEIL_BATCH: usize = 560;
 const CEIL_OUTLINE: usize = 350;

@@ -35,7 +35,7 @@ replace with yours).
 
 ## 5. Assume mode
 - ✨ Create on, **❓ Ask me first** off. **Prompt:** "a tavern keeper, make reasonable choices".
-- **Expected:** no question card; a draft is staged; a short "assumed" card lists what the model assumed and allows changing it. With **Ask me first** on: a card appears first (tier / folder / relations).
+- **Expected:** no question card; a draft is staged; a short "assumed" card lists what the model assumed and allows changing it (a small or compact model has no card: it states the assumption in one line). With **Ask me first** on: a card appears first (tier / folder / relations).
 
 ## 6. Lore check
 - Stage a draft that contradicts the world (e.g. Mara Voss "is the sister of the harbour master" when the world says otherwise), open it in Drafts & Changes, press **Check against the world**.

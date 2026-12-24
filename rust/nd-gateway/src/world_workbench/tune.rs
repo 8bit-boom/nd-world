@@ -21,17 +21,35 @@ pub fn creativity_of(s: Option<&str>) -> &'static str {
     LEVELS.iter().copied().find(|l| Some(*l) == s.map(str::trim)).unwrap_or(DEFAULT_CREATIVITY)
 }
 
-const LORE_TEXT: &str = "\n\nHOW MUCH TO ADD: stick to the lore. Only restate and organise what the world and the evidence say. Invent nothing: no new names, places, numbers or events. Whatever the world does not say goes into the notes block as a question for the GM, not into the text.";
-const GAPS_TEXT: &str = "\n\nHOW MUCH TO ADD: fill small gaps. Keep every fact of the world. You may add plausible small details that fit the lore (a look, a habit, a minor detail of how something works), but no new named people or places and nothing that changes what the world says. List each detail you invented, one short line each, in the notes block.";
-const INVENTIVE_TEXT: &str = "\n\nHOW MUCH TO ADD: be inventive. Keep every fact of the world, but you may add new names, places, rivals, hooks and secrets that fit it. List everything you invented as new, one short line each, in the notes block.";
-const WILD_TEXT: &str = "\n\nHOW MUCH TO ADD: go wild. Keep the world's facts as the frame, but surprise the GM: unexpected twists, strange details, bold new names and places. List everything you invented, one short line each, in the notes block.";
+const LORE_TEXT: &str = "\n\nHOW MUCH TO ADD: stick to the lore. Only restate and organise what the world and the evidence say. Invent nothing: no new names, places, numbers or events.";
+const GAPS_TEXT: &str = "\n\nHOW MUCH TO ADD: fill small gaps. Keep every fact of the world. You may add plausible small details that fit the lore (a look, a habit, a minor detail of how something works), but no new named people or places and nothing that changes what the world says.";
+const INVENTIVE_TEXT: &str = "\n\nHOW MUCH TO ADD: be inventive. Keep every fact of the world, but you may add new names, places, rivals, hooks and secrets that fit it.";
+const WILD_TEXT: &str = "\n\nHOW MUCH TO ADD: go wild. Keep the world's facts as the frame, but surprise the GM: unexpected twists, strange details, bold new names and places.";
 
-pub fn creativity_text(level: &str) -> &'static str {
-    match level {
-        CREATIVITY_LORE => LORE_TEXT,
-        CREATIVITY_INVENTIVE => INVENTIVE_TEXT,
-        CREATIVITY_WILD => WILD_TEXT,
-        _ => GAPS_TEXT,
+/// (SM-13) Where a turn's format has a place for what is invented or unknown. A text may name only what its prompt defines.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Aside {
+    /// the `nd-text field: notes` block of entity text
+    NotesBlock,
+    /// the `secrets` field of an `nd-draft`
+    Secrets,
+    /// nowhere: a long text's section is the text only
+    Nowhere,
+}
+
+pub fn creativity_text(level: &str, aside: Aside) -> String {
+    let (base, ask, list) = match level {
+        CREATIVITY_LORE => (LORE_TEXT, true, ""),
+        CREATIVITY_INVENTIVE => (INVENTIVE_TEXT, false, "List everything you invented as new"),
+        CREATIVITY_WILD => (WILD_TEXT, false, "List everything you invented"),
+        _ => (GAPS_TEXT, false, "List each detail you invented"),
+    };
+    match (aside, ask) {
+        (Aside::Nowhere, _) => base.to_string(),
+        (Aside::NotesBlock, true) => format!("{base} Whatever the world does not say goes into the notes block as a question for the GM, not into the text."),
+        (Aside::Secrets, true) => format!("{base} Whatever the world does not say goes into `secrets` as a question for the GM, not into `body`."),
+        (Aside::NotesBlock, false) => format!("{base} {list}, one short line each, in the notes block."),
+        (Aside::Secrets, false) => format!("{base} {list}, one short line each, in `secrets`."),
     }
 }
 
@@ -171,8 +189,9 @@ fn estimate_at(words: i64, russian: bool, window: i64, brief_tokens: i64, think_
     }
 }
 
-/// The sentence added to a one-go prompt for a target (the length of the DESCRIPTION; the summary stays one or two sentences)
-pub fn length_text(words: i64, russian: bool) -> String {
+/// The sentence added to a one-go prompt for a target (the length of the DESCRIPTION; the summary stays one or two sentences). `layout`: the prompt gives the
+/// description a layout of sections (SM-13: only then is it mentioned)
+pub fn length_text(words: i64, russian: bool, layout: bool) -> String {
     let words = clamp_words(words);
     if words == 0 { return String::new(); }
     if words <= 25 {
@@ -180,7 +199,7 @@ pub fn length_text(words: i64, russian: bool) -> String {
     }
     let lo = (words as f64 * (1.0 - LENGTH_TOLERANCE / 2.0)).round() as i64;
     let hi = (words as f64 * (1.0 + LENGTH_TOLERANCE / 2.0)).round() as i64;
-    let sections = if words >= 600 { format!(" Spread it over the layout's sections, about {} words each.", words / if russian { 6 } else { 5 }) } else { String::new() };
+    let sections = if layout && words >= 600 { format!(" Spread it over the layout's sections, about {} words each.", words / if russian { 6 } else { 5 }) } else { String::new() };
     format!("\n\nLENGTH: the description is about {words} words (between {lo} and {hi}). Count as you go; do not stop early and do not pad.{sections}")
 }
 
@@ -200,6 +219,18 @@ pub fn length_check(target: i64, text: &str) -> &'static str {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn creativity_names_only_the_place_the_format_has() {
+        for level in LEVELS {
+            let notes = creativity_text(level, Aside::NotesBlock);
+            let draft = creativity_text(level, Aside::Secrets);
+            let section = creativity_text(level, Aside::Nowhere);
+            assert!(notes.contains("notes block") && !notes.contains("`secrets`"), "{notes}");
+            assert!(draft.contains("`secrets`") && !draft.contains("notes block"), "{draft}");
+            assert!(!section.contains("notes") && !section.contains("`secrets`") && !section.contains("List "), "{section}");
+        }
+    }
 
     #[test]
     fn levels_default_and_clamp() {
@@ -260,9 +291,10 @@ mod tests {
     fn short_targets_use_one_go_and_the_prompt_says_how_long() {
         let e = estimate(250, false, 0, 0, "off", Tier::Large);
         assert_eq!((e.recommended, e.one_go_fits, e.sections), ("one", true, 1));
-        assert!(length_text(250, false).contains("about 250 words (between 206 and 294)"));
-        assert!(length_text(25, false).contains("tagline"));
-        assert_eq!(length_text(0, false), "");
+        assert!(length_text(250, false, true).contains("about 250 words (between 206 and 294)"));
+        assert!(length_text(25, false, true).contains("tagline"));
+        assert_eq!(length_text(0, false, true), "");
+        assert!(length_text(600, false, true).contains("layout") && !length_text(600, false, false).contains("layout"));
     }
 
     #[test]

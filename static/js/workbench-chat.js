@@ -909,8 +909,9 @@
     if (brief) s += "\n\nProject brief:\n" + brief;
     if (p.notes) s += "\n\nProject notes:\n" + String(p.notes).slice(0, 1500);
     s += "\n\nEVIDENCE for the latest question:\n" + (evidence === null ? "{{EVIDENCE}}" : evidence.length ? evidence.map((c) => "[" + c.id + "] " + c.title + (c.kind ? " (" + c.kind + ")" : "") + ":\n" + c.excerpt).join("\n\n") : "(nothing in the sources matched this question)");
-    // Low: the model is asked to do some reasoning in the open (a <think> block, shown apart and not kept in the answer); Medium and High have their own thinking passes (below)
-    if (typeof wbThink === "function" && wbThinkTier(wbThink()) === "low") s += "\n\nMethod: before you answer, work through the question step by step inside <think>...</think>: what the evidence says, whether each claim you are about to make is supported by it, what is unknown. Then give only the finished answer after the closing tag.";
+    // Low: a model without reasoning of its own is asked to do some in the open (a <think> block, shown apart and not kept in the answer); Medium and High have their
+    // own thinking passes (below). (SM-13) The server takes out what a turn contradicts (PAGE_CANON, PAGE_CITE, PAGE_THINK in turn.rs): change them together
+    if (typeof wbThink === "function" && wbThinkTier(wbThink()) === "low" && !(typeof _wbNative !== "undefined" && _wbNative)) s += "\n\nMethod: before you answer, work through the question step by step inside <think>...</think>: what the evidence says, whether each claim you are about to make is supported by it, what is unknown. Then give only the finished answer after the closing tag.";
     if (root.ndI18n) s += "\n\n" + root.ndI18n.aiInstruction();
     return s;
   }

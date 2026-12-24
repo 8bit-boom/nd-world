@@ -11,7 +11,10 @@ use std::sync::OnceLock;
 pub const NOTES_FIELD: &str = "notes";
 
 /// The part of the paste-ready prompt every format shares: the blocks, the voice, what must never be in the text (WB-28)
-pub const PASTE_READY_TEXT: &str = "\n\nPASTE-READY ENTITY TEXT. The GM wants text to paste straight into a world entity, not an analysis. Write each field in its own fenced block: ```nd-text field: name, then ```nd-text field: summary, then ```nd-text field: description (the full text), and one block per other field the GM asked for (use the template's field names). Write in the voice of this world and in the language the GM wrote to you (Russian if they wrote Russian). The name is plain text; the summary is one or two plain sentences, no markdown. No citation marks ([S1], [[...]]), no bracket labels ([Proposed], [Open], [Inferred]), no quotes of the evidence, no comments about the text. Use what the world already says; where it says nothing, invent in keeping with it and do not mark the invention inside the text. Anything you are unsure of, any open question and any choice the GM should make goes into a last block ```nd-text field: notes (\"Notes for you\"), never into the text itself. If you need answers from the GM before you can write, ask the questions first and write the blocks after. If you offer variants, every variant holds its own complete set of blocks.";
+pub const PASTE_READY_TEXT: &str = "\n\nPASTE-READY ENTITY TEXT. The GM wants text to paste straight into a world entity, not an analysis. Write each field in its own fenced block: ```nd-text field: name, then ```nd-text field: summary, then ```nd-text field: description (the full text), and one block per other field the GM asked for (use the template's field names). Write in the voice of this world and in the language the GM wrote to you (Russian if they wrote Russian). The name is plain text; the summary is one or two plain sentences, no markdown. No citation marks ([S1], [[...]]), no bracket labels ([Proposed], [Open], [Inferred]), no quotes of the evidence, no comments about the text. Use what the world already says; where it says nothing, invent in keeping with it and do not mark the invention inside the text. Anything you are unsure of, any open question and any choice the GM should make goes into a last block ```nd-text field: notes (\"Notes for you\"), never into the text itself.";
+/// (SM-13) Added only when the turn may ask, and only when it may offer takes
+const ASK_FIRST_SENTENCE: &str = " If you need answers from the GM before you can write, ask the questions first and write the blocks after.";
+const VARIANTS_SENTENCE: &str = " If you offer variants, every variant holds its own complete set of blocks.";
 
 /// How the description is laid out (WB-41): the choice next to "Write as entity text"
 pub const FORMAT_STRUCTURED: &str = "structured";
@@ -64,9 +67,11 @@ pub fn kind_group(text: &str) -> &'static str {
 }
 
 /// The whole paste-ready prompt: the shared part, then the layout for `format` (and, when structured, the one for this kind). `kind` is the GM's pick or words from
-/// their request; `request` is used when no kind was picked.
-pub fn prompt(kind: &str, request: &str, format: &str) -> String {
+/// their request; `request` is used when no kind was picked. `asks`: this turn may ask the GM; `takes`: it may offer several takes.
+pub fn prompt(kind: &str, request: &str, format: &str, asks: bool, takes: bool) -> String {
     let mut out = String::from(PASTE_READY_TEXT);
+    if asks { out.push_str(ASK_FIRST_SENTENCE); }
+    if takes { out.push_str(VARIANTS_SENTENCE); }
     match format {
         FORMAT_PLAIN => out.push_str(PLAIN_TEXT),
         FORMAT_SHORT => out.push_str(SHORT_TEXT),

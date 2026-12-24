@@ -13,7 +13,7 @@ Line numbers are from `1a672264`; search for the function name if they moved. Fi
 
 ## Status
 
-Steps 1 and 2 of the combined order (section 7 of the large-model plan) are done: SM-01, 02, 03, 05, 06 and 07, then SM-04 (with LM-01 to LM-04; details in that plan), and SM-24 (step 4, with LM-22), tested with mocks only. Step 5 (SM-08 as LM-05, SM-09, SM-10, SM-11) is done too; details in the large-model plan's section 7. **No real model was run.** Everything else is not started.
+Steps 1 and 2 of the combined order (section 7 of the large-model plan) are done: SM-01, 02, 03, 05, 06 and 07, then SM-04 (with LM-01 to LM-04; details in that plan), and SM-24 (step 4, with LM-22), tested with mocks only. Step 5 (SM-08 as LM-05, SM-09, SM-10, SM-11) is done too; details in the large-model plan's section 7. Step 6 (SM-12, SM-13) is done too. **No real model was run.** Everything else is not started.
 
 | Item | Done as | Differences from the item |
 |---|---|---|
@@ -24,7 +24,9 @@ Steps 1 and 2 of the combined order (section 7 of the large-model plan) are done
 | SM-06 | `light.rs` (`stop_loop`) | A cut `nd-script` block is closed like the others, so it runs (in the sandbox) |
 | SM-07 | `ai.rs`, `model_profile.rs`, Settings page | JSON steps are also sent no frequency penalty. An effort is still sent to a switch-only model that has levels listed in Settings or reported by Studio |
 | SM-04 | `light.rs`, `turn.rs`, `world_workbench.rs` | Landed with the tiers of LM-01, so a low-quant 27B or 35B is **Compact**, not Small. The reason shows in the message's details line |
-| SM-24 | `tests/prompt_sizes.rs` | Prints section 3's table (`-- --nocapture`). **The 600 goals are not met yet**, so the ceilings are today's sizes: chat instructions 249 (ceiling 350, as planned), Create 789 (850), entity text 856 (900), Russian "describe a new faction" 1,801 (1,900), agent step 1,104 (1,150). Lower them with SM-12 to SM-14 and SM-18 |
+| SM-24 | `tests/prompt_sizes.rs` | Prints section 3's table (`-- --nocapture`). **The 600 goals are not met yet**, so the ceilings are today's sizes: chat instructions 249 (ceiling 350, as planned), Create 789 (850), entity text 856 (900), Russian "describe a new faction" 1,801 (1,900), agent step 1,104 (1,150). Lower them with SM-12 to SM-14 and SM-18. After SM-12 and SM-13: Create 637 (ceiling 680), entity text 668 (710), Russian "describe a new faction" 1,124 (1,180) |
+| SM-12 | `turn.rs` (`Output`, `choose_output`), `paste.rs`, `create_ctx.rs` | Both page switches on: a draft. "Make" is new / create / make and новый, создай, сделай (not придумай). Confirm has no draft rules, only the brief. A turn that is a draft only because the project asks before creating keeps "do not invent canon". Small and Compact in assume mode get the one-line "decide and state your assumption" instead of the block, so they have no "assumed" card |
+| SM-13 | `turn.rs` (`page_text`), `tune.rs`, `paste.rs`, `ask.rs`, `workbench-chat.js` | The server takes the page's sentences out, so a cached page is covered. Added: the citation request goes for entity text and drafts; the paste rules mention asking and takes only when the turn has them; the length line mentions a layout only when there is one; full-size assume mode now shows the `nd-ask` JSON. Ids and the `nd-draft` example stay with SM-14 and SM-15 |
 
 **Release note (SM-07):** a presence or frequency penalty saved in Settings long ago now reaches the model.
 

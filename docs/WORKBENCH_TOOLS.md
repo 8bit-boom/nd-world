@@ -100,6 +100,19 @@ The server cleans it (`world_workbench/ask.rs`): 1 to 4 questions (more are cut)
 
 What happens to a finished block is the chat's business, not a tool's: see *Questions: a turn may stop and ask* in `docs/WORKBENCH_BACKGROUND.md`. The page never rewrites the block into the answer; the model gets the GM's choices back as one user message.
 
+## One output format per turn
+
+A chat turn writes one of: an answer, entity text (`nd-text`), a draft (`nd-draft`), or the "here is what I understood" confirmation. Only that format's rules are
+added to the prompt (`choose_output` in `turn.rs`):
+
+- The page's switches win. With **✨ Create** and **Write as entity text** both on, the turn makes a draft.
+- Otherwise the message is read. When it reads as both ("Опиши новую фракцию"), "new / create / make" (новый, создай, сделай) gives a draft and anything else entity text.
+- The page's opening text loses the sentences that contradict the format: "do not invent canon" for everything but a plain answer, the citation request for entity
+  text and drafts, and the written `<think>` block for a model that thinks by itself.
+- What the model invented goes into the notes block (entity text), into `secrets` (drafts), and is not asked for in long-text sections.
+- **Small and Compact models** get the inline-variant rules only when the message asks for options, and in assume mode no block of assumptions (so no "assumed"
+  card): one line tells them to decide and state the assumption.
+
 ## Questions: the newer fields (pass 3)
 
 Beyond `id`, `header`, `question`, `multi` and `options`, the cleaner (`ask.rs`) keeps:
@@ -109,7 +122,7 @@ Beyond `id`, `header`, `question`, `multi` and `options`, the cleaner (`ask.rs`)
 - `quality`: yes/no questions become Yes/No buttons (Да/Нет in Russian), wrong-script questions are dropped, options are trimmed.
 - `answered_by_world`: a question whose entity text already states exactly one option is not asked; it shows in a collapsed "Taken from your world" line (`assumed_from_lore`).
 - Rounds: `round` / `rounds`; later rounds hold at most 2 questions.
-- Assume mode (`ask_mode: assume`, also used by ✨ Create unless "Ask me first"): the model's recommended answers are applied, the card is `assumed` and collapsed, and **Revise the answer** continues the chat.
+- Assume mode (`ask_mode: assume`, also used by ✨ Create unless "Ask me first"): the model's recommended answers are applied, the card is `assumed` and collapsed, and **Revise the answer** continues the chat. Large models only: small and compact ones state their assumptions in the text.
 - Confirm card (`kind: "confirm"`): after answered questions on ✨ Create the server adds a summary with "What should change?"; it is not a round.
 - Change answers: `POST …/answer/change` starts a "Revise your last answer" continuation.
 - Remember: ticking "Always" sends `remember: [ids]`; the choice is stored as a project pref (≤ 30, ≤ 200 chars each, GM-only) and added to later chat and agent prompts; Settings lists them with Delete.

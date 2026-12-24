@@ -140,6 +140,8 @@ struct Req {
     create_kind: String,
     /// (WB-35) this turn first says what it understood and ends with a "Looks right" card (the answer to questions about something to create)
     confirm: bool,
+    /// (SM-13) a draft only because the project asks before creating: the request itself asked for nothing new, so "do not invent canon" stays
+    mode_only: bool,
     /// the model may offer `::: variant` sections in one answer
     inline_variants: bool,
     /// how many complete answers to write, one after another (D4); 1 means the ordinary single answer
@@ -185,6 +187,31 @@ impl Req {
     fn output(&self) -> Output {
         if self.confirm { Output::Confirm } else if self.create { Output::Draft } else if self.paste_ready { Output::EntityText } else { Output::Answer }
     }
+}
+
+// (SM-13) Sentences of the page's opening text (`systemPrompt` in workbench-chat.js) that contradict what a turn then asks for. The server takes them out,
+// so an older cached page is covered too. A test keeps them equal to the page's.
+/// For every output but a plain answer
+const PAGE_CANON: &str = "If the evidence does not cover something, say so plainly and do not invent canon. ";
+/// For entity text and drafts, which forbid citation marks in what they write
+const PAGE_CITE: &str = "Cite the passages you use as [S1], [S2] (their numbers). ";
+/// For a model that thinks by itself
+const PAGE_THINK: &str = "\n\nMethod: before you answer, work through the question step by step inside <think>...</think>: what the evidence says, whether each claim you are about to make is supported by it, what is unknown. Then give only the finished answer after the closing tag.";
+
+/// The page's opening text as this turn needs it
+fn page_text(req: &Req) -> String {
+    let mut out = req.template.clone();
+    let output = req.output();
+    if output != Output::Answer && !req.mode_only {
+        out = out.replacen(PAGE_CANON, "", 1);
+    }
+    if matches!(output, Output::EntityText | Output::Draft) && !req.mode_only {
+        out = out.replacen(PAGE_CITE, "", 1);
+    }
+    if req.native {
+        out = out.replacen(PAGE_THINK, "", 1);
+    }
+    out
 }
 
 /// The ask rounds a task has used: the asking answers since the last user message that is not itself an answer to a question
@@ -804,7 +831,8 @@ async fn turn_body(cfg: &Config, db: &Db, wid: i64, pid: i64, req: &Req, p: &mut
         }
     }).collect();
     let block = |cs: &[Value]| if cs.is_empty() { "(nothing in the sources matched this question)".to_string() } else { passages(cs) };
-    let build = |cs: &[Value]| if req.template.contains(EVIDENCE_MARK) { req.template.replacen(EVIDENCE_MARK, &block(cs), 1) } else { format!("{}\n\nEVIDENCE for the latest question:\n{}", req.template, block(cs)) };
+    let template = page_text(req);
+    let build = |cs: &[Value]| if template.contains(EVIDENCE_MARK) { template.replacen(EVIDENCE_MARK, &block(cs), 1) } else { format!("{}\n\nEVIDENCE for the latest question:\n{}", template, block(cs)) };
     let mut system = build(&cites);
     if req.regen_slot > 0 {
         // a rewrite of one tab: the earlier takes are named so the new one goes a different way
@@ -837,7 +865,7 @@ async fn turn_body(cfg: &Config, db: &Db, wid: i64, pid: i64, req: &Req, p: &mut
     let output = req.output();
     // (SM-12) a small or compact model is told about inline variants only when options were asked for, and is not asked for the block of assumptions
     let inline = req.inline_variants && !requested && output != Output::Confirm && (!small || super::paste::wants_options(&req.question));
-    // (SM-12) the confirmation writes a few lines and stops: nothing about asking or takes
+    // (SM-13) the confirmation writes a few lines and stops: nothing about asking or takes
     if output != Output::Confirm {
         let mode = if !asks_ok || (small && req.ask_mode == "assume") { "never" } else { req.ask_mode.as_str() };
         let ask_text = super::ask::prompt_text(mode, if asks_ok { req.asks_left } else { 0 }, req.ask_first && asks_ok, inline, requested, super::ask::wants_questions(&req.question) && asks_ok);
@@ -857,18 +885,19 @@ async fn turn_body(cfg: &Config, db: &Db, wid: i64, pid: i64, req: &Req, p: &mut
     // (WB-33) after the first round: a second one only about what the answers opened up
     if output != Output::Confirm && asks_ok && req.ask_mode != "assume" && req.asks_left > 0 && asks_used(&req.messages) >= 1 { system.push_str(super::ask::ROUND_TWO_TEXT); }
     // (SM-12) one output format per turn: entity text to paste (WB-28), a draft (WB-12), or the confirmation before a draft (WB-35)
+    let asking = asks_ok && req.asks_left > 0 && !matches!(req.ask_mode.as_str(), "never" | "assume");
     let russian = super::tune::is_russian(&req.question);
     match output {
         Output::Answer => {}
         Output::EntityText => {
-            system.push_str(&super::paste::prompt(if req.paste_kind.is_empty() { &req.create_kind } else { &req.paste_kind }, &req.question, &req.paste_format));
+            system.push_str(&super::paste::prompt(if req.paste_kind.is_empty() { &req.create_kind } else { &req.paste_kind }, &req.question, &req.paste_format, asking, inline || requested));
             // (WB-42) how much to add beyond the world's text, and how long the text should be
-            system.push_str(&super::tune::creativity_text(&req.creativity));
-            system.push_str(&super::tune::length_text(req.length_words, russian));
+            system.push_str(&super::tune::creativity_text(&req.creativity, super::tune::Aside::NotesBlock));
+            system.push_str(&super::tune::length_text(req.length_words, russian, !matches!(req.paste_format.as_str(), super::paste::FORMAT_PLAIN | super::paste::FORMAT_SHORT)));
         }
         Output::Draft => {
-            system.push_str(&super::tune::creativity_text(&req.creativity));
-            system.push_str(&super::tune::length_text(req.length_words, russian));
+            system.push_str(&super::tune::creativity_text(&req.creativity, super::tune::Aside::Secrets));
+            system.push_str(&super::tune::length_text(req.length_words, russian, false));
             system.push_str(super::tools::DRAFT_TEXT);
             system.push_str(&creation_text(&db.c(), wid, pid, req, asks_ok));
         }
@@ -1678,6 +1707,7 @@ fn begin(cfg: &Config, db: &Connection, wid: i64, pid: i64, input: &Map<String, 
         let paste_flag = input.get("paste_ready").and_then(Value::as_bool);
         let asks_to_create = super::create_ctx::is_creation_request(&text);
         let output = choose_output(paste_flag, create_flag, super::paste::wants_entity_text(&text), ask_cfg.mode == "creation" || asks_to_create, &text);
+        let mode_only = output == Output::Draft && create_flag.is_none() && !asks_to_create;
         let req = if let Some(b) = &base {
             Req { messages: history, question: text.clone(), asks_left, ask_first: false, ask_mode: ask_cfg.mode.clone(), inline_variants: ask_cfg.inline, ..b.clone() }
         } else {
@@ -1691,7 +1721,7 @@ fn begin(cfg: &Config, db: &Connection, wid: i64, pid: i64, input: &Map<String, 
             creativity: super::tune::creativity_of(input.get("creativity").and_then(Value::as_str)).to_string(),
                 light: input.get("light").and_then(Value::as_str).unwrap_or("auto").to_string(),
             length_words: super::tune::clamp_words(input.get("length_words").and_then(Value::as_i64).unwrap_or(0)),
-            create: output == Output::Draft, create_kind: clean(input.get("create_kind").and_then(Value::as_str).unwrap_or(""), 40).to_lowercase(), confirm: false, inline_variants: ask_cfg.inline, variants, variant_hints, variant_base, regen_of: 0, regen_slot: 0, regen_label: String::new() } };
+            create: output == Output::Draft, create_kind: clean(input.get("create_kind").and_then(Value::as_str).unwrap_or(""), 40).to_lowercase(), confirm: false, mode_only, inline_variants: ask_cfg.inline, variants, variant_hints, variant_base, regen_of: 0, regen_slot: 0, regen_label: String::new() } };
         let mut req = req;
         // (WB-42) the creativity level nudges the temperature, below what the GM set (an explicit temperature is never changed); a length target sets the output budget
         if base.is_none() && (req.paste_ready || req.create) {
@@ -2123,6 +2153,31 @@ mod tests {
         ] {
             assert_eq!(choose_output(p, c, pg, cg, text), want, "{p:?} {c:?} {text}");
         }
+    }
+
+    #[test]
+    fn the_sentences_the_server_takes_out_are_the_pages() {
+        let page = include_str!("../../../../static/js/workbench-chat.js");
+        // as the page's source writes them
+        for sentence in [PAGE_CANON, PAGE_CITE, PAGE_THINK] {
+            let js = sentence.replace('\n', "\\n");
+            assert!(page.contains(&js), "{js}");
+        }
+        assert!(page.contains("_wbNative)) s +="), "the page leaves the written <think> block out for a model that thinks by itself");
+    }
+
+    #[test]
+    fn the_pages_opening_text_follows_the_output() {
+        let template = format!("Hello. {PAGE_CITE}{PAGE_CANON}Rest.{PAGE_THINK}");
+        let text = |paste_ready, create, confirm, native, mode_only| page_text(&Req { template: template.clone(), paste_ready, create, confirm, native, mode_only, ..Default::default() });
+        assert_eq!(text(false, false, false, false, false), template, "a plain answer keeps everything");
+        assert!(!text(false, false, false, true, false).contains("<think>"), "a model that thinks by itself");
+        for out in [text(true, false, false, false, false), text(false, true, false, false, false)] {
+            assert!(!out.contains(PAGE_CANON) && !out.contains(PAGE_CITE) && out.contains("<think>"), "{out}");
+        }
+        let confirm = text(false, true, true, false, false);
+        assert!(!confirm.contains(PAGE_CANON) && confirm.contains(PAGE_CITE), "{confirm}");
+        assert_eq!(text(false, true, false, false, true), template, "a draft only by the project's ask mode: the request asked for nothing new");
     }
 
     #[test]

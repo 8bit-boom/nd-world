@@ -166,7 +166,7 @@ fn section_request(db: &Connection, wid: i64, pid: i64, p: &Params, st: &State, 
     let head = if k == 1 { "Begin with the page header: `# Name` (a fresh name unless the request gives one), then one italic tagline line, then one line of bold labels (**Type:** … · **Status:** …), then `---`. Then the section.\n".to_string() } else { String::new() };
     let layout = super::paste::skeleton_for(if p.kind.is_empty() { &p.request } else { &p.kind });
     format!("{world}{prefs}{}\nTHE GM'S REQUEST FOR THE WHOLE TEXT (about {} words in {total} sections):\n=====\n{}\n=====\nLAYOUT STYLE (for the whole text; use the sections of the outline):\n{layout}\n\nOUTLINE:\n{outline}\n{earlier}\n{head}Write section {k} of {total}: `## {}`, about {} words. Reply with that section only.{}",
-        tune::creativity_text(&p.creativity), p.words, p.request, st.outline[k - 1], p.section_words(), p.lang)
+        tune::creativity_text(&p.creativity, tune::Aside::Nowhere), p.words, p.request, st.outline[k - 1], p.section_words(), p.lang)
 }
 
 fn status_of(cfg: &Config, jid: i64) -> String {

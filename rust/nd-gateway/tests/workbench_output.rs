@@ -1,4 +1,4 @@
-//! (SM-12) One output format per turn.
+//! (SM-12, SM-13) One output format per turn, and no text in the prompt that contradicts it or names a block it does not define.
 mod common;
 use axum::body::Body;
 use bytes::Bytes;
@@ -8,6 +8,10 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 type Seen = Arc<Mutex<Vec<Value>>>;
+
+const CITE: &str = "Cite the passages you use as [S1], [S2] (their numbers). ";
+const CANON: &str = "If the evidence does not cover something, say so plainly and do not invent canon. ";
+const THINK: &str = "\n\nMethod: before you answer, work through the question step by step inside <think>...</think>: what the evidence says, whether each claim you are about to make is supported by it, what is unknown. Then give only the finished answer after the closing tag.";
 
 struct Rig {
     t: common::TestApp,
@@ -49,10 +53,10 @@ impl Rig {
     async fn ask_mode(&self, mode: &str) {
         self.call("POST", "/api/ai/projects/11/wb-settings", Some(json!({"ask_mode": mode}))).await;
     }
-    /// The system prompt of one finished turn
+    /// The system prompt of one finished turn, sent with the page's opening text
     async fn system(&self, extra: Value) -> String {
         self.seen.lock().unwrap().clear();
-        let template = "You answer for the GM.\n\nEVIDENCE for the latest question:\n{{EVIDENCE}}";
+        let template = format!("You answer for the GM. {CITE}{CANON}Be brief.\n\nEVIDENCE for the latest question:\n{{{{EVIDENCE}}}}{THINK}");
         let mut body = json!({"text": "Who rules the north gate?", "think": "off", "tier": "off", "window": 0, "system_template": template});
         for (k, v) in extra.as_object().unwrap() {
             body[k] = v.clone();
@@ -73,6 +77,21 @@ fn formats(s: &str) -> (bool, bool) {
     (s.contains("PASTE-READY ENTITY TEXT"), s.contains("MAKING ENTITIES"))
 }
 
+/// (SM-13) nothing names a block, a field or a layout that the prompt does not define
+fn check_nothing_points_at_nothing(s: &str, what: &str) {
+    for (names, defined_by) in [
+        ("notes block", "```nd-text field: notes"),
+        ("nd-text", "PASTE-READY ENTITY TEXT"),
+        ("nd-draft", "MAKING ENTITIES"),
+        ("`secrets`", "MAKING ENTITIES"),
+        ("nd-ask", "```nd-ask\n{"),
+        ("layout", "DESCRIPTION FORMAT (markdown"),
+        ("offer variants", "OPTIONS AS VARIANTS"),
+    ] {
+        assert!(!s.contains(names) || s.contains(defined_by), "{what}: \"{names}\" without {defined_by:?}:\n{s}");
+    }
+}
+
 #[tokio::test]
 async fn a_message_that_reads_both_ways_gets_one_format() {
     let r = rig("output_one").await;
@@ -91,6 +110,51 @@ async fn a_message_that_reads_both_ways_gets_one_format() {
 }
 
 #[tokio::test]
+async fn no_output_and_creativity_names_a_block_it_does_not_define() {
+    let r = rig("output_blocks").await;
+    for mode in ["when_needed", "assume", "never"] {
+        r.ask_mode(mode).await;
+        for light in ["on", "off"] {
+            for (name, extra, want) in [("answer", json!({}), (false, false)), ("entity text", json!({"paste_ready": true}), (true, false)), ("draft", json!({"create": true}), (false, true))] {
+                for (level, words) in [("lore", "stick to the lore"), ("gaps", "fill small gaps"), ("inventive", "be inventive"), ("wild", "go wild")] {
+                    let mut e = extra.clone();
+                    e["light"] = json!(light);
+                    e["creativity"] = json!(level);
+                    e["length_words"] = json!(600);
+                    let s = r.system(e).await;
+                    let what = format!("{name}, {level}, {mode}, small {light}");
+                    assert_eq!(formats(&s), want, "{what}");
+                    assert_eq!(s.contains(words), name != "answer", "{what}");
+                    check_nothing_points_at_nothing(&s, &what);
+                    // the page's "do not invent canon" is for plain answers only; citation marks are not asked of text that must not hold them
+                    assert_eq!((s.contains(CANON), s.contains(CITE)), (name == "answer", name == "answer"), "{what}: {s}");
+                }
+            }
+        }
+    }
+}
+
+/// The blocks each format's prompt is made of, for a large model with questions allowed
+#[tokio::test]
+async fn the_texts_of_each_output() {
+    let r = rig("output_texts").await;
+    let parts = ["PASTE-READY ENTITY TEXT", "DESCRIPTION FORMAT", "HOW MUCH TO ADD", "LENGTH:", "MAKING ENTITIES", "CREATION BRIEF", "ASKING THE GM", "OPTIONS AS VARIANTS", "ask the questions first and write the blocks after", "every variant holds its own"];
+    for (name, extra, want) in [
+        ("answer", json!({}), vec!["ASKING THE GM", "OPTIONS AS VARIANTS"]),
+        ("entity text", json!({"paste_ready": true}), vec!["PASTE-READY ENTITY TEXT", "DESCRIPTION FORMAT", "HOW MUCH TO ADD", "LENGTH:", "ASKING THE GM", "OPTIONS AS VARIANTS", "ask the questions first and write the blocks after", "every variant holds its own"]),
+        ("draft", json!({"create": true, "ask_first": true}), vec!["HOW MUCH TO ADD", "LENGTH:", "MAKING ENTITIES", "CREATION BRIEF", "ASKING THE GM", "OPTIONS AS VARIANTS"]),
+    ] {
+        let mut e = extra.clone();
+        e["light"] = json!("off");
+        e["length_words"] = json!(100);
+        let s = r.system(e).await;
+        let got: Vec<&str> = parts.iter().copied().filter(|p| s.contains(p)).collect();
+        let want: Vec<&str> = parts.iter().copied().filter(|p| want.contains(p)).collect();
+        assert_eq!(got, want, "{name}: {s}");
+    }
+}
+
+#[tokio::test]
 async fn a_small_model_hears_of_options_and_assumptions_only_when_they_matter() {
     let r = rig("output_small").await;
     for light in ["on", "compact"] {
@@ -103,9 +167,30 @@ async fn a_small_model_hears_of_options_and_assumptions_only_when_they_matter() 
         let s = r.system(json!({"light": light})).await;
         assert!(s.contains("state your assumption in one line") && !s.contains("nd-ask") && !s.contains("Do not stop to ask"), "{s}");
     }
-    // a large model keeps both
+    // a large model keeps both, and the block of assumptions is now shown
     let s = r.system(json!({"light": "off"})).await;
-    assert!(s.contains("Do not stop to ask the GM questions"), "{s}");
+    assert!(s.contains("Do not stop to ask the GM questions") && s.contains("```nd-ask\n{\"questions\""), "{s}");
     r.ask_mode("when_needed").await;
     assert!(r.system(json!({"light": "off"})).await.contains("OPTIONS AS VARIANTS"));
+}
+
+#[tokio::test]
+async fn the_written_think_block_is_only_asked_of_a_model_without_reasoning() {
+    let r = rig("output_think").await;
+    let low = json!({"think": "low", "tier": "low"});
+    assert!(r.system(low.clone()).await.contains("<think>"));
+    let mut native = low;
+    native["native"] = json!(true);
+    assert!(!r.system(native).await.contains("<think>"));
+}
+
+/// A project that asks before creating adds the draft rules to every turn; a plain question there still must not invent canon.
+#[tokio::test]
+async fn a_plain_question_in_an_ask_before_creating_project_keeps_the_canon_rule() {
+    let r = rig("output_mode_only").await;
+    r.ask_mode("creation").await;
+    let s = r.system(json!({})).await;
+    assert!(s.contains(CANON) && s.contains(CITE) && s.contains("MAKING ENTITIES"), "{s}");
+    let s = r.system(json!({"text": "Create a new smith"})).await;
+    assert!(!s.contains(CANON) && s.contains("MAKING ENTITIES"), "{s}");
 }

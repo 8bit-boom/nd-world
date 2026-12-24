@@ -154,13 +154,13 @@ pub(crate) const ASK_CREATION_TEXT: &str = "\nThis project asks before creating:
 /// Added when questions are switched off, or no ask rounds are left.
 /// (WB-22) Assume mode: answer now, and list the two or three choices made as one question block the GM can change with a tap
 pub(crate) const ASSUME_TEXT: &str = "\n\nDo not stop to ask the GM questions: answer now. While answering you make two or three choices the GM may want different (tone, size, a name, a role). \
-After the whole answer, add ONE ```nd-ask block that lists exactly those choices: each question's options hold the choice you made, marked \"recommended\": true, and one or two real alternatives. Do not add the block when you made no real choice.";
+After the whole answer, add ONE ```nd-ask block that lists exactly those choices: each question's options hold the choice you made, marked \"recommended\": true, and one or two real alternatives. Do not add the block when you made no real choice. The block looks like this:\n```nd-ask\n{\"questions\":[{\"id\":\"tone\",\"question\":\"Which tone?\",\"options\":[{\"label\":\"Grim\",\"recommended\":true},{\"label\":\"Light\"}]}]}\n```";
 /// (WB-33) Added when the GM already answered a round: a second round only about what the answers opened up
 pub(crate) const ROUND_TWO_TEXT: &str = "\n\nThe GM has answered a round of your questions. If those answers opened a NEW fork that blocks a good result (something you could not have asked before), you may ask ONE short further round of at most 2 questions, and this is the last round. If nothing important is open, do not ask: continue the task.";
 /// The most questions a second or later round may hold
 pub(crate) const LATER_ROUND_QUESTIONS: usize = 2;
 /// (WB-35) After the GM answered questions about something to create: say what was understood first; the server adds the "Looks right / Change something" card
-pub(crate) const CONFIRM_TEXT: &str = "\n\nThe GM has answered your questions. Do NOT write the entity yet and do NOT write an nd-draft block. Write 3 to 5 short lines saying what you understood the GM wants: the kind of thing, the key choices from the answers, and how it fits this world. Then stop: the GM will confirm.";
+pub(crate) const CONFIRM_TEXT: &str = "\n\nThe GM has answered your questions. Do NOT write the entity yet, and do NOT write any block. Write 3 to 5 short lines saying what you understood the GM wants: the kind of thing, the key choices from the answers, and how it fits this world. Then stop: the GM will confirm.";
 /// The one-question card that follows that summary
 pub(crate) fn confirm_card() -> Ask {
     Ask { kind: "confirm".into(), questions: vec![Question { id: "confirm".into(), header: "Check".into(), question: "Is this what you meant?".into(), multi: false,
