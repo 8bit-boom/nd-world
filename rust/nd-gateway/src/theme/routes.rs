@@ -128,6 +128,7 @@ pub async fn serve(cfg: Arc<Config>, req: Request<Body>) -> Option<Response<Body
     let wanted = world_of(uri.path())?;
     let asked = crate::pages::query_param(&uri, "v").unwrap_or_default();
     let draft = crate::pages::query_param(&uri, "draft").as_deref() == Some("1");
+    let surface = crate::pages::query_param(&uri, "surface").and_then(|s| super::display::SHEETS.iter().copied().find(|x| *x == s));
     let answer = tokio::task::spawn_blocking(move || {
         let db = crate::writes::open(&cfg)?;
         let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).ok()?.as_secs();
@@ -147,6 +148,15 @@ pub async fn serve(cfg: Arc<Config>, req: Request<Body>) -> Option<Response<Body
         // TH-10: a player's sheet leaves the GM's surface out
         let role: Option<String> = crate::writes::open(&cfg).and_then(|db| db.query_row("SELECT role FROM world_memberships WHERE world_id = ?1 AND user_id = ?2", rusqlite::params![wanted, p.user_id], |r| r.get(0)).ok());
         let gm_side = p.is_gm || matches!(role.as_deref(), Some("assistant" | "owner"));
+        // TH-23: the second screen's and the handouts' own sheets, for the GM's side
+        if let Some(which) = surface {
+            let Value::Object(stored) = serde_json::from_str::<Value>(text).ok()? else { return Some((StatusCode::NOT_FOUND, String::new(), "no-store".to_string())) };
+            let theme = schema::parse(&stored, schema::Source::Stored).0;
+            let Some(css) = super::display::css(&theme, accent, which).filter(|_| gm_side) else { return Some((StatusCode::NOT_FOUND, String::new(), "no-store".to_string())) };
+            let hash = compile::hash_of(&nd_render::py_dumps(&Value::Object(stored)), accent, true);
+            let cc = if asked == hash { "private, max-age=31536000, immutable" } else { "no-cache" };
+            return Some((StatusCode::OK, css, cc.to_string()));
+        }
         let Some((hash, css)) = sheet(wanted, text, accent, gm_side) else { return Some((StatusCode::NOT_FOUND, String::new(), "no-store".to_string())) };
         let cc = if asked == hash { "private, max-age=31536000, immutable" } else { "no-cache" };
         Some((StatusCode::OK, css, cc.to_string()))

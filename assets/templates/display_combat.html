@@ -27,6 +27,11 @@
   .conds { font-size:.5em; color:#bdb7a5; }
   #empty { margin:auto; color:#44403a; font-size:clamp(1.2rem, 3vw, 3rem); letter-spacing:.3em; text-transform:uppercase; }
 </style>
+{%- if screen %}
+{% if screen.fonts %}<link rel="stylesheet" href="{{ screen.fonts }}">{% endif %}
+<link rel="stylesheet" href="/static/theme/display.css">
+<link rel="stylesheet" href="{{ screen.css }}">
+{%- endif %}
 </head>
 <body>
 <h1 id="title">{{ title }}</h1>

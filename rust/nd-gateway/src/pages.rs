@@ -255,7 +255,7 @@ pub const SIMPLE: &[Simple] = &[
     Simple { path: "/tables/new", template: "tables/form.html", section: Some("tables"), needs_world: false, gm_only: false, edit: true, lists: &[],
              extra: Some(|_, c| { c.insert("tbl".into(), serde_json::Value::Null); c.insert("entries".into(), serde_json::json!([])); Some(()) }) },
     Simple { path: "/campaign", template: "campaign_room.html", section: None, needs_world: true, gm_only: true, edit: false, lists: &[], extra: None },
-    Simple { path: "/display", template: "display.html", section: None, needs_world: true, gm_only: true, edit: false, lists: &[], extra: None },
+    Simple { path: "/display", template: "display.html", section: None, needs_world: true, gm_only: true, edit: false, lists: &[], extra: Some(|_, c| { screen_context(c); Some(()) }) },
     Simple { path: "/handouts", template: "handouts_gallery.html", section: None, needs_world: false, gm_only: false, edit: false,
              lists: &[("entities", "SELECT * FROM entities WHERE world_id = ?1 ORDER BY kind, name, id")], extra: None },
     Simple { path: "/characters/templates/ai-new", template: "characters/template_ai.html", section: None, needs_world: true, gm_only: true, edit: false, lists: &[],
@@ -1351,6 +1351,7 @@ pub fn handouts_print(pages: &Pages, cfg: &Config, uri: &Uri, headers: &HeaderMa
     }
     let mut ctx = p.ctx;
     ctx.insert("entities".into(), Value::Array(items));
+    screen_context(&mut ctx);
     render_with(pages, "handout.html", ctx, headers)
 }
 
@@ -1771,7 +1772,15 @@ pub fn display_pages(pages: &Pages, cfg: &Config, uri: &Uri, headers: &HeaderMap
         p.ctx.insert("title".into(), json!(title));
         "display_combat.html"
     };
+    screen_context(&mut p.ctx);
     render_with(pages, template, p.ctx, headers)
+}
+
+/// TH-23: what the bare second-screen and handout pages take of the world's theme (nothing without `surfaces.display`).
+pub(crate) fn screen_context(ctx: &mut serde_json::Map<String, serde_json::Value>) {
+    if let Some(v) = ctx.get("world").and_then(serde_json::Value::as_object).and_then(crate::theme::display::view) {
+        ctx.insert("screen".into(), v);
+    }
 }
 
 /// `GET /player-cockpit` (app/routers/cockpit.py): the cockpit in player mode - the viewer's parties with their vitals, their characters

@@ -80,7 +80,7 @@ pub fn src_url(t: &Theme, src: &LayerSrc) -> Option<String> {
     }
 }
 
-fn emblem_css(t: &Theme, e: &Emblem, hero_min: Option<u32>, out: &mut String) {
+pub(super) fn emblem_css(t: &Theme, e: &Emblem, hero_min: Option<u32>, out: &mut String) {
     let around = matches!(e.place, Place::AroundTitle | Place::Behind);
     // TH-17 c: nothing of the emblem leaves the hero. A layer larger than the emblem lowers the width limit; `extent` is what the emblem shows.
     let factor = e.extent_factor();

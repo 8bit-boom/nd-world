@@ -28,6 +28,11 @@ body{background:#fff;color:#111;font-family:Georgia,'Times New Roman',serif;font
 .print-bar a{color:#aaa;text-decoration:none}
 @media print{.print-bar{display:none}.handout{padding:1cm}}
 </style>
+{%- if screen %}
+{% if screen.fonts %}<link rel="stylesheet" href="{{ screen.fonts }}">{% endif %}
+<link rel="stylesheet" href="/static/theme/display.css">
+<link rel="stylesheet" href="{{ screen.handout_css }}">
+{%- endif %}
 </head>
 <body>
 <div class="print-bar">
@@ -36,7 +41,7 @@ body{background:#fff;color:#111;font-family:Georgia,'Times New Roman',serif;font
   <a href="javascript:history.back()">← Back</a>
 </div>
 {% for item in entities %}
-<div class="handout">
+<div class="handout">{% if screen and screen.paper %}<div class="nd-bg nd-bg--paper" aria-hidden="true">{% for i in screen.paper %}<i class="nd-bg-l nd-bg-l{{ i }}"></i>{% endfor %}<i class="nd-bg-o"></i></div>{% endif %}
   <div class="ho-kind">{{ item.entity.kind }}</div>
   {% if item.entity.image_url %}<img class="ho-img" src="{{ item.entity.image_url | display }}" alt=""/>{% endif %}
   <div class="ho-name">{{ item.entity.name }}</div>

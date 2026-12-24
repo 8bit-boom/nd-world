@@ -1,0 +1,40 @@
+/* The second screen and handouts under a theme with `surfaces.display` (TH-23). These pages are bare documents, so the pieces static/style.css has for the
+   app are here too; the colours, pictures and sizes come from /worlds/<id>/theme.css?surface=display or ?surface=handout. */
+
+.nd-bg, .nd-ambience { pointer-events: none; overflow: hidden; position: absolute; inset: 0; }
+.nd-bg > i, .nd-ambience > i { position: absolute; inset: 0; display: block; }
+.nd-ambience > i { background-color: var(--amb-c); opacity: var(--amb-a); }
+
+/* the idle screen: the drawing over the world's name, both above the background */
+.idle-stack { position: relative; z-index: 1; display: flex; flex-direction: column; align-items: center; max-width: 92vw; }
+.idle-emblem.hero--emblem { min-height: 0; display: flex; justify-content: center; }
+.hero-emblem { position: relative; width: var(--emblem-w, 240px); aspect-ratio: 1; flex: none; }
+.hero-emblem-glow, .hero-emblem-layer { position: absolute; margin: 0; pointer-events: none; }
+.hero-emblem-glow {
+  left: calc((1 - var(--glow-size, 1.3)) * 50%); top: calc((1 - var(--glow-size, 1.3)) * 50%);
+  width: calc(var(--glow-size, 1.3) * 100%); height: calc(var(--glow-size, 1.3) * 100%); border-radius: 50%; z-index: 0;
+  background: radial-gradient(circle, color-mix(in srgb, var(--glow-color, var(--neon)) calc(var(--glow-strength, .5) * 100%), transparent) 0%, transparent 68%);
+}
+.hero-emblem-layer { left: calc((1 - var(--s, 1)) * 50% + var(--x, 0%)); top: calc((1 - var(--s, 1)) * 50% + var(--y, 0%)); width: calc(var(--s, 1) * 100%); height: calc(var(--s, 1) * 100%); opacity: var(--o, 1); object-fit: contain; z-index: 1; -webkit-mask-repeat: no-repeat; mask-repeat: no-repeat; -webkit-mask-position: center; mask-position: center; -webkit-mask-size: contain; mask-size: contain; }
+
+@keyframes nd-th-rotate { from { rotate: 0deg; } to { rotate: 360deg; } }
+@keyframes nd-th-pulse { 0%, 100% { opacity: calc(var(--o, 1) * .6); scale: 1; } 50% { opacity: var(--o, 1); scale: 1.06; } }
+@keyframes nd-th-float { 0%, 100% { translate: 0 0; } 50% { translate: 0 -4%; } }
+@keyframes nd-th-drift { 0%, 100% { translate: -2% 0; } 50% { translate: 2% 1.5%; } }
+@keyframes nd-th-sway { 0%, 50%, 100% { rotate: 0deg; } 25% { rotate: var(--sway, 8deg); } 75% { rotate: calc(-1 * var(--sway, 8deg)); } }
+@keyframes nd-th-breathe { 0%, 100% { scale: 1; } 50% { scale: 1.08; } }
+@keyframes nd-th-fade { 0%, 100% { opacity: calc(var(--o, 1) * var(--fade-from, .2)); } 50% { opacity: calc(var(--o, 1) * var(--fade-to, 1)); } }
+@keyframes nd-th-flicker { 0%, 4%, 6%, 11%, 13%, 38%, 40%, 42%, 44%, 68%, 70%, 88%, 90%, 100% { opacity: var(--o, 1); } 5%, 12%, 41%, 43%, 69%, 89% { opacity: calc(var(--o, 1) * .75); } }
+@keyframes nd-amb-move { from { translate: 0 0; } to { translate: var(--dx) var(--dy); } }
+@keyframes nd-amb-twinkle { 50% { opacity: calc(var(--amb-a) * .35); } }
+
+.idle-still .hero-emblem, .idle-still .hero-emblem * { animation: none !important; }
+@media (prefers-reduced-motion: reduce) {
+  .hero-emblem, .hero-emblem *, .nd-ambience > i { animation: none !important; }
+  .nd-ambience:not(.nd-ambience--still) { display: none; }
+}
+
+/* a handout: the texture lies under the words and stays off paper unless the theme asks for it */
+.handout { position: relative; isolation: isolate; }
+.nd-bg--paper { z-index: -1; }
+@media print { .nd-bg--paper { display: none; } .hero-emblem, .nd-ambience { display: none; } }

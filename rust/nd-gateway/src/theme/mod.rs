@@ -10,6 +10,7 @@ pub mod background;
 pub mod colors;
 pub mod compile;
 pub mod contrast;
+pub mod display;
 pub mod draft;
 pub mod history;
 pub mod limits;
@@ -88,7 +89,7 @@ pub fn render_for(stored: &Map<String, Value>, accent: &str, world_id: Option<i6
 /// What `_hero.html` and `base.html` need of the v2 part of a theme: `emblem` {place, glow, layers[{n, tint, src}]}, the background layers and ambience of
 /// this page, `surface` and `kind` for `<body>`, and `css_href`.
 fn add_v2_view(theme: &mut Map<String, Value>, stored: &Map<String, Value>, accent: &str, world_id: Option<i64>, view: &View) {
-    use schema::{parse, Place, Source};
+    use schema::{parse, Source};
     if !["hero", "assets", "backgrounds", "ambience", "shape", "areas", "kinds", "ornaments", "brand", "surfaces", "modes"].iter().any(|k| stored.contains_key(*k)) {
         return;
     }
@@ -195,24 +196,8 @@ fn add_v2_view(theme: &mut Map<String, Value>, stored: &Map<String, Value>, acce
     if t.hero.wide {
         theme.insert("hero_wide".into(), Value::Bool(true));
     }
-    if let Some(e) = t.hero.emblem.as_ref().filter(|_| !look.is_some_and(|l| l.emblem_off)) {
-        let layers: Vec<Value> = e
-            .layers
-            .iter()
-            .enumerate()
-            .filter_map(|(n, l)| {
-                let src = compile::layer_url(&t, l)?;
-                let tint = l.tint.is_some();
-                Some(serde_json::json!({"n": n, "tint": tint, "src": if tint { String::new() } else { src }}))
-            })
-            .collect();
-        if !layers.is_empty() {
-            let place = match e.place {
-                Place::AroundTitle => "around_title",
-                other => other.word(),
-            };
-            theme.insert("emblem".into(), serde_json::json!({"place": place, "glow": e.glow.is_some(), "layers": layers}));
-        }
+    if let Some(emblem) = t.hero.emblem.as_ref().filter(|_| !look.is_some_and(|l| l.emblem_off)).and_then(|e| emblem_view(&t, e)) {
+        theme.insert("emblem".into(), emblem);
     }
     // TH-21: the bar's logo and name, and the tab icon
     let drawing = |d: Option<&schema::LayerSrc>| d.and_then(|d| ornaments::url(&t.assets, d, "emblems")).unwrap_or_default();
@@ -230,6 +215,25 @@ fn add_v2_view(theme: &mut Map<String, Value>, stored: &Map<String, Value>, acce
     }
     let text = nd_render::py_dumps(&Value::Object(stored.clone()));
     theme.insert("css_href".into(), Value::String(format!("/worlds/{wid}/theme.css?v={}", compile::hash_of(&text, accent, view.gm_side))));
+}
+
+/// The emblem as the templates draw it: `{place, glow, layers: [{n, tint, src}]}`.
+pub(crate) fn emblem_view(t: &schema::Theme, e: &schema::Emblem) -> Option<Value> {
+    let layers: Vec<Value> = e
+        .layers
+        .iter()
+        .enumerate()
+        .filter_map(|(n, l)| {
+            let src = compile::layer_url(t, l)?;
+            let tint = l.tint.is_some();
+            Some(serde_json::json!({"n": n, "tint": tint, "src": if tint { String::new() } else { src }}))
+        })
+        .collect();
+    let place = match e.place {
+        schema::Place::AroundTitle => "around_title",
+        other => other.word(),
+    };
+    (!layers.is_empty()).then(|| serde_json::json!({"place": place, "glow": e.glow.is_some(), "layers": layers}))
 }
 
 /// A value safe inside `url('…')` for a hero background: a same-site path of `[A-Za-z0-9/._~%-]` without `..`, or an `http(s)` address with every

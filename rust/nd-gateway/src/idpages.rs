@@ -128,6 +128,9 @@ fn handout(pages: &Pages, db: &Connection, p: PageCtx, id: i64, headers: &Header
         ctx.insert("__nd".into(), nd.clone());
     }
     ctx.insert("entities".into(), json!([{"entity": Value::Object(e), "body_html": body}]));
+    if let Some(v) = p.world.as_ref().and_then(crate::theme::display::view) {
+        ctx.insert("screen".into(), v);
+    }
     render_with(pages, "handout.html", ctx, headers)
 }
 
@@ -179,6 +182,7 @@ fn display_combat(pages: &Pages, db: &Connection, p: PageCtx, id: i64, headers: 
     }
     ctx.insert("combat_id".into(), json!(id));
     ctx.insert("title".into(), json!(title));
+    crate::pages::screen_context(&mut ctx);
     render_with(pages, "display_combat.html", ctx, headers)
 }
 

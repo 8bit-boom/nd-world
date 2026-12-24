@@ -8,7 +8,7 @@ A world's theme is **one JSON file**. You can write it by hand, ask a chat AI to
   The theme page offers it and a flat one for download (`/static/theme/samples/worm.json`, `gothic-moonlight.json`).
 - Plan and what is still to come: [`docs/WORLD_THEMES_PLAN.md`](WORLD_THEMES_PLAN.md).
 
-Status: passes 1 to 4 of the plan are built, and of pass 5 the preview (TH-12) and the per-page looks with a light pair (TH-10). Local fonts, bundles, the editor
+Status: passes 1 to 4 of the plan are built, and pass 5 (preview, per-page looks with a light pair, second screen and handouts). Local fonts, bundles, the editor
 and the AI helper are later passes; a file that uses their keys imports with a note saying they were ignored.
 
 ## The two shapes
@@ -242,6 +242,19 @@ picture whose address is known can still be opened by any signed-in person).
 colours and backgrounds, as does everything without `modes`. A side with its own `bg` does not inherit the other side's surfaces and letters. `"modes": "auto"`
 derives the other side (light for a dark theme, dark for a light one) from the theme's colours and accent. High contrast wins over both. A surface's own
 background wins over a side's.
+
+### `surfaces.display`: the second screen and handouts
+
+Only a theme with `surfaces.display` (which may be `{}`) touches them; without it those pages are what they were. The screen (`/display`, the turn order) takes the
+theme's colours and fonts, with words corrected to **7:1**; on the idle screen, under the world's name, the emblem, a background and the ambience. Maps and pictures
+are never covered. Handouts take the fonts, the title colour and `ornaments.frame`.
+
+| Key | Value | What it does |
+|---|---|---|
+| `backgrounds` | as above | behind the idle screen (`page` or `hero`; else the theme's) |
+| `ambience`, `emblem`, `motion` | as above | the idle screen's ambience, no emblem, nothing moving |
+| `paper` | one background (a pattern name or `{"layers": [...]}`) | a texture behind a handout on screen, dimmed so that black letters read |
+| `print_texture` | `true` | print the texture too; otherwise paper stays white |
 
 **Paper:** a themed world prints black on white, without backgrounds, frames, drawings or ambience.
 

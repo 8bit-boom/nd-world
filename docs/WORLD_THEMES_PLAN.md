@@ -448,6 +448,15 @@ Executors use the default unless the owner says otherwise. OD-1 to OD-10 keep th
   - TH-21: `brand.text` and `tab_icon` work without a logo where they can. Card frames only in the normal grid and compact views from 769 px (where a column is at
     least 220 px). On a phone a logo stands without its name (the bar has no room: the search field is already about 20 px at 360 px). `ornaments.divider` goes
     under every `h2`; a heading mark placed `after` then marks `h1` only.
+- Pass 5 ("Safe to try"): done. TH-12 (`f2d5ba33`), TH-10 (`b5a7a1c7`) and TH-23. Where it differs from the text above:
+  - TH-12: the drafts table also keeps `summary` and `notes_json`. The old apply-at-once routes stay and now send a browser to the theme page. The preview's forms
+    are switched off; a page script that writes with `fetch`, or sets `location` itself, is not stopped, and the page's own API calls follow the active-world cookie.
+  - TH-10: `gm` and `player` are the other list and tool pages, by the viewer's role (the route table is `theme/surfaces.rs`). Only the `gm` surface is left out of a
+    player's sheet. Surfaces cannot set the scrollbar. A surface's background shows even on a page that otherwise has none (the campaign room). `auto` is mixed in
+    `theme/surfaces.rs` (TH-24 is not built). The readability report on the theme page measures the theme's own side, not the pair's. Where Dark and Dim show the
+    same colours they share one set of rules. An import whose sheet would pass 128 KiB is refused with its size. A themed world prints black on white.
+  - TH-23: `paper` is the handout's texture key. Acted rows of the turn order are drawn at 75 % opacity, so their contrast is below 7:1 there. The screen and
+    handout sheets are served to the GM's side only.
 - Parked: TH-15.
 
 **Not verified for this plan:** speed and battery on a real phone (ambience and large backgrounds in particular), any real AI model, font licences and sizes, the cost of the TH-18 filter limits on real hardware (software rendering held 60 frames a second with one 40 px blur turning), and browsers other than Chromium.
