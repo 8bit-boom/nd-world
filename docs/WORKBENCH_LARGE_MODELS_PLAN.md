@@ -358,7 +358,7 @@ Wherever SM says "in small mode", the code should ask the matching `Caps` settin
 
 Each step is one run for one agent, with a commit per item and green tests at the end.
 
-**Status:** step 1 is done (details in [the small-model plan's Status](WORKBENCH_SMALL_MODELS_PLAN.md#status)). Step 2 is done (2026-12-24, table below) and step 3 (2026-12-24, second table), tested with mocks only. **No real model was run.** Steps 4 to 12 are not started. Of LM-13 only the estimates are done; evidence by time belongs to step 7.
+**Status:** step 1 is done (details in [the small-model plan's Status](WORKBENCH_SMALL_MODELS_PLAN.md#status)). Step 2 is done (2026-12-24, table below) step 3 (2026-12-24, second table) and step 4 (third table), tested with mocks only. **No real model was run.** Steps 5 to 12 are not started. Of LM-13 only the estimates are done; evidence by time belongs to step 7.
 
 | Item | Done as | Differences from the item |
 |---|---|---|
@@ -373,6 +373,13 @@ Each step is one run for one agent, with a commit per item and green tests at th
 | LM-12 | `model_profile.rs` (`Preset`, `presets`, `estimate_auto`), `studio_chat.rs` (`saved`), `model-profile-ui.js`, `settings.html` | Added: saved settings win over a preset (`GET /api/ai/unsloth/chat/saved`: Studio's saved launch settings and nd-world's context window) and a preset sends `use_saved_settings`. The 27B drafter is off on all three files. No preset for the 3.5 / 3.6 27B (the table lists none). The old generic "MoE experts on CPU" button moved under Advanced |
 | LM-13 (estimates only) | `estimate`, `estimate_auto`, `tuning.rs`, `CONTEXT_BUDGET.md` | Inkling's cache is not known and is not counted (section 2 borrowed the 35B's). Evidence by time is not done |
 | LM-14 | `studio_chat.rs` (`chat_load_opts`, `facts`, `warnings`) | The warnings are in `chat/facts` ("Show what Studio runs") and the capability report. Also warns when the context is below the one asked for. No preset sends `reasoning_budget_message` yet (LM-06) |
+
+| Item (step 4) | Done as | Differences from the item |
+|---|---|---|
+| LM-08 | `speed.rs`, `ai.rs`, `turn.rs` (column `speed_note`), `tune.rs`, `workbench-chat.js` | A turn with several requests shows their sum and "N requests". Only the answer speed replaces the assumed 25 tokens a second, and it is that of the model that answered last; the prompt speed is kept for LM-13. Calls under 128 read or 16 written tokens are not averaged; the average follows about the last 10. Streamed requests now send `stream_options.include_usage`. The recap jobs' own requests are not timed. Jobs and the agent are averaged but show no line |
+| LM-22 (with SM-24) | `tests/prompt_sizes.rs` | Ceilings are today's sizes, not the plan's 600 (see SM-24). The stable start is checked for agent steps; the chat check is written and ignored until LM-09 |
+
+**Checked on 2026-12-24 in the llama.cpp server README:** the `timings` fields `cache_n`, `prompt_n`, `predicted_n` and `predicted_per_second`. **Not verified:** that the owner's Studio passes `timings` or `usage` through, or accepts `stream_options` (without them the details line is simply absent).
 
 **Checked on 2026-12-24 in the published source of `unsloth` 2026.12.15:** the load fields sent (`gpu_memory_mode`, `max_seq_length`, `cache_type_kv`, `n_parallel`, `speculative_type`, `disable_vision`, `use_saved_settings`, `reasoning_budget_message` with its 8192-byte limit), the status fields read, the overrides route and its keys, and the expert cache's 25-75 % rule with Qwen4's exception. **Not verified:** the owner's Studio version; that auto placement is faster there (checklist A); whether an explicit context is ever lowered in auto mode.
 

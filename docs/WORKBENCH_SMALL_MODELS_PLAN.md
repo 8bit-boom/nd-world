@@ -13,7 +13,7 @@ Line numbers are from `1a672264`; search for the function name if they moved. Fi
 
 ## Status
 
-Steps 1 and 2 of the combined order (section 7 of the large-model plan) are done: SM-01, 02, 03, 05, 06 and 07, then SM-04 (with LM-01 to LM-04; details in that plan), tested with mocks only. **No real model was run.** Everything else is not started.
+Steps 1 and 2 of the combined order (section 7 of the large-model plan) are done: SM-01, 02, 03, 05, 06 and 07, then SM-04 (with LM-01 to LM-04; details in that plan), and SM-24 (step 4, with LM-22), tested with mocks only. **No real model was run.** Everything else is not started.
 
 | Item | Done as | Differences from the item |
 |---|---|---|
@@ -24,6 +24,7 @@ Steps 1 and 2 of the combined order (section 7 of the large-model plan) are done
 | SM-06 | `light.rs` (`stop_loop`) | A cut `nd-script` block is closed like the others, so it runs (in the sandbox) |
 | SM-07 | `ai.rs`, `model_profile.rs`, Settings page | JSON steps are also sent no frequency penalty. An effort is still sent to a switch-only model that has levels listed in Settings or reported by Studio |
 | SM-04 | `light.rs`, `turn.rs`, `world_workbench.rs` | Landed with the tiers of LM-01, so a low-quant 27B or 35B is **Compact**, not Small. The reason shows in the message's details line |
+| SM-24 | `tests/prompt_sizes.rs` | Prints section 3's table (`-- --nocapture`). **The 600 goals are not met yet**, so the ceilings are today's sizes: chat instructions 249 (ceiling 350, as planned), Create 789 (850), entity text 856 (900), Russian "describe a new faction" 1,801 (1,900), agent step 1,104 (1,150). Lower them with SM-12 to SM-14 and SM-18 |
 
 **Release note (SM-07):** a presence or frequency penalty saved in Settings long ago now reaches the model.
 
