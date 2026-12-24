@@ -42,6 +42,11 @@
   function estimateText(e) {
     if (!e) return "";
     const warn = (e.warnings || []).join(" ");
+    if (e.kind === "auto") {
+      return "Rough estimate (not a measurement): " + e.file_gb + " GB of weights, " + (e.kv_gb == null ? "a context cache of unknown size" : e.kv_gb + " GB of context cache")
+        + (e.mmproj_gb ? ", " + e.mmproj_gb + " GB for pictures" : "") + " against about " + e.room_gb + " GB of room on the card"
+        + (e.expert_share_on_gpu != null && e.expert_share_on_gpu < 1 ? "; about " + Math.round(e.expert_share_on_gpu * 100) + " % of the experts stay on the GPU. " : "; " + e.headroom_gb + " GB left. ") + warn;
+    }
     if (e.kind === "dense") {
       return "Rough estimate (not a measurement): about " + e.gpu_weights_gb + " GB of weights on the GPU (" + e.gpu_layers + " of " + e.layers + " layers), " + e.cpu_weights_gb + " GB on the CPU, "
         + e.kv_gb + " GB of context cache (computed from the model's layout), about " + e.other_gb + " GB of buffers (a guess); " + e.headroom_gb + " GB left. " + warn;
@@ -50,7 +55,26 @@
       + e.headroom_gb + " GB left for the context cache and buffers, which this page cannot size. " + warn;
   }
 
-  const api = { effectiveText, conflictText, estimateText, shortStepsText, effortListText };
+  // the fields of a preset with the user's saved settings laid over them (they win); saved placement replaces the preset's as a whole
+  function applySaved(settings, saved) {
+    const s = Object.assign({}, settings);
+    if (saved && saved.placement) { delete s.gpu_memory_mode; delete s.gpu_layers; delete s.n_cpu_moe; }
+    return Object.assign(s, (saved && saved.settings) || {});
+  }
+
+  // what to say about it: what was kept, or that it could not be checked
+  function savedNote(saved) {
+    const own = (saved && saved.settings) || {}, from = (saved && saved.sources) || {};
+    const WHERE = { studio: "saved in Studio", "nd-world": "your Unsloth context window setting" };
+    const kept = Object.keys(own).map((k) => k + " " + own[k] + " (" + (WHERE[from[k]] || "saved") + ")");
+    if (saved && saved.placement) kept.push("placement as you saved it in Studio");
+    const out = [];
+    if (!saved || !saved.checked) out.push("Your saved settings in Studio could not be read, so the preset's values would replace them: check the fields before you load.");
+    if (kept.length) out.push("Kept your own settings instead of the preset's: " + kept.join(", ") + ". Change a field if you want the preset's value.");
+    return out.join(" ");
+  }
+
+  const api = { effectiveText, conflictText, estimateText, shortStepsText, effortListText, applySaved, savedNote };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   root.ndProfileUi = api;
   if (typeof document === "undefined") return;
@@ -103,46 +127,98 @@
   // ── the load preset ──
   let last = null;
   function num(id) { const v = $(id).value; return v === "" ? undefined : Number(v); }
+  // the preset whose values are in the fields (its estimate kind decides how typed changes are re-estimated)
+  let shown = null;
+  const button = (cls, x, onClick) => {
+    const el = document.createElement("button");
+    el.type = "button"; el.className = "btn-secondary " + cls; el.textContent = "Preset: " + x.label;
+    el.title = "Fills the fields below. Nothing loads until you press Load.";
+    el.addEventListener("click", onClick);
+    return el;
+  };
+  const noteOf = (model, x) => "Suggested for " + esc(model) + " \u2014 " + esc(x.label) + ": " + x.explain.map(esc).join("<br>") + "<br><i>" + esc(estimateText(x.estimate)) + "</i>";
+
   async function suggest() {
-    if (!$("cl-profile-preset")) return;
+    if (!$("cl-profile-presets")) return;
     let model = ($("cl-repo").value || "").trim();
     let layers = "";
     if (!model) {
       try { const f = await (await fetch("/api/ai/unsloth/chat/facts", { credentials: "same-origin" })).json(); model = f.active_model || ""; if (f.n_moe_layers) layers = "n_moe_layers=" + f.n_moe_layers; } catch (e) { /* none */ }
     }
     const d = model ? await getProfile(model, layers) : null;
-    last = d && d.preset ? d : null;
-    $("cl-profile-preset").style.display = last ? "" : "none";
-    if (!last) { $("cl-profile-note").textContent = ""; return; }
-    $("cl-profile-preset").textContent = "Preset: " + last.preset.label;
-    $("cl-profile-note").innerHTML = "Suggested for " + esc(model) + ": " + last.preset.explain.map(esc).join("<br>") + '<br><i>' + esc(estimateText(last.preset.estimate)) + "</i>";
-  }
-  function fill() {
+    last = d && (d.presets || d.advanced) ? d : null;
+    shown = null;
+    const box = $("cl-profile-presets"), adv = $("cl-profile-manual");
+    box.textContent = ""; adv.textContent = ""; $("cl-profile-note").textContent = "";
     if (!last) return;
-    const s = last.preset.settings;
+    (last.presets || []).forEach((x) => box.appendChild(button("cl-preset-auto", x, () => fill(x))));
+    if (last.advanced) adv.appendChild(button("cl-preset-manual", last.advanced, () => fill(last.advanced)));
+    if (last.preset) $("cl-profile-note").innerHTML = noteOf(model, last.preset);
+  }
+
+  function setSelect(id, value) {
+    const sel = $(id);
+    if (value && ![].some.call(sel.options, (o) => o.value === value)) sel.add(new Option(value, value));
+    sel.value = value || "";
+  }
+  function setFields(s) {
+    const set = (id, v) => { $(id).value = v == null ? "" : v; };
+    set("cl-ctx", s.max_seq_length); setSelect("cl-kv", s.cache_type_kv); set("cl-par", s.n_parallel); $("cl-novis").checked = !!s.disable_vision;
+    setSelect("cl-mode", s.gpu_memory_mode); set("cl-layers", s.gpu_layers); set("cl-moe", s.n_cpu_moe); setSelect("cl-spec", s.speculative_type); set("cl-rb", s.reasoning_budget);
+  }
+  function fieldSettings() {
+    const s = { max_seq_length: num("cl-ctx"), cache_type_kv: $("cl-kv").value || undefined, n_parallel: num("cl-par"), gpu_memory_mode: $("cl-mode").value || undefined,
+      gpu_layers: num("cl-layers"), n_cpu_moe: num("cl-moe"), speculative_type: $("cl-spec").value || undefined, reasoning_budget: num("cl-rb") };
+    if ($("cl-novis").checked) s.disable_vision = true;
+    return s;
+  }
+  // lay the user's saved settings for this model over the fields a preset has just filled, and let Studio fill the rest from them
+  async function keepSaved() {
+    const model = ($("cl-repo").value || "").trim(), go = $("cl-go");
+    $("cl-saved").checked = true;
+    if (!model) { $("cl-profile-saved").textContent = ""; return; }
+    go.disabled = true;
+    let saved = null;
+    try {
+      const r = await fetch("/api/ai/unsloth/chat/saved?model=" + encodeURIComponent(model) + "&variant=" + encodeURIComponent($("cl-variant").value.trim()), { credentials: "same-origin" });
+      if (r.ok) saved = await r.json();
+    } catch (e) { /* said below */ }
+    setFields(applySaved(fieldSettings(), saved));
+    $("cl-profile-saved").textContent = savedNote(saved);
+    go.disabled = false;
+  }
+  api.keepSaved = keepSaved;
+
+  async function fill(x) {
+    if (!last) return;
+    shown = x;
     if (!$("cl-repo").value.trim()) $("cl-repo").value = last.model;
-    $("cl-variant").value = last.preset.gguf_variant || "";
-    $("cl-ctx").value = s.max_seq_length; $("cl-kv").value = s.cache_type_kv; $("cl-par").value = s.n_parallel; $("cl-novis").checked = !!s.disable_vision;
-    $("cl-mode").value = s.gpu_memory_mode || ""; $("cl-layers").value = s.gpu_layers != null ? s.gpu_layers : ""; $("cl-moe").value = s.n_cpu_moe != null ? s.n_cpu_moe : ""; $("cl-spec").value = s.speculative_type || "";
+    $("cl-variant").value = x.gguf_variant || "";
+    setFields(x.settings);
+    $("cl-profile-note").innerHTML = noteOf(last.model, x);
+    $("cl-profile-est").textContent = "";
+    await keepSaved();
     recheck();
   }
-  // the estimate for what is typed in the fields now (experts on CPU for a mixture-of-experts model, GPU layers + context + cache type for a dense one)
+  // the estimate for what is typed in the fields now: the whole file for an automatic preset, experts on CPU or GPU layers for a manual one
   async function recheck() {
-    if (!last) return;
-    const dense = last.preset && last.preset.estimate && last.preset.estimate.kind === "dense";
-    const q = dense
-      ? "gpu_layers=" + ($("cl-layers").value === "" ? (last.preset.estimate.layers || 0) : Number($("cl-layers").value)) + "&ctx=" + Number($("cl-ctx").value || 0) + "&kv=" + encodeURIComponent($("cl-kv").value || "f16") + "&vision=" + ($("cl-novis").checked ? 0 : 1)
-      : "n_cpu_moe=" + ($("cl-moe").value === "" ? 0 : Number($("cl-moe").value));
+    if (!last || !shown) return;
+    const e = shown.estimate || {};
+    const cache = "&ctx=" + Number($("cl-ctx").value || 0) + "&kv=" + encodeURIComponent($("cl-kv").value || "f16") + "&vision=" + ($("cl-novis").checked ? 0 : 1);
+    const q = e.kind === "auto" ? "auto_variant=" + encodeURIComponent(shown.gguf_variant) + cache
+      : e.kind === "dense" ? "gpu_layers=" + ($("cl-layers").value === "" ? (e.layers || 0) : Number($("cl-layers").value)) + cache
+        : "n_cpu_moe=" + ($("cl-moe").value === "" ? 0 : Number($("cl-moe").value)) + cache;
     const d = await getProfile(last.model, q);
     if (d && d.estimate) $("cl-profile-est").textContent = estimateText(d.estimate);
   }
 
   function init() {
-    if (!$("mp-card") && !$("cl-profile-preset")) return;
+    if (!$("mp-card") && !$("cl-profile-presets")) return;
     if ($("mp-card")) { $("mp-card").addEventListener("toggle", () => { if ($("mp-card").open) drawPanel(); }); $("mp-model").addEventListener("change", drawPanel); }
-    if ($("cl-profile-preset")) {
-      $("cl-profile-preset").addEventListener("click", fill);
+    if ($("cl-profile-presets")) {
       $("cl-repo").addEventListener("change", suggest);
+      // another model or file after a preset: look its saved settings up again
+      ["cl-repo", "cl-variant"].forEach((id) => $(id).addEventListener("change", () => { if ($("cl-saved").checked) keepSaved(); }));
       ["cl-moe", "cl-layers", "cl-ctx", "cl-kv", "cl-novis"].forEach((id) => { if ($(id)) $(id).addEventListener("change", recheck); });
       $("cl-card").addEventListener("toggle", () => { if ($("cl-card").open) suggest(); });
     }

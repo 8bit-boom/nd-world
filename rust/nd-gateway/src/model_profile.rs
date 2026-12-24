@@ -49,6 +49,29 @@ pub struct LoadAdvice {
     pub dense: Option<DenseAdvice>,
 }
 
+/// One load where Studio places the model itself (`gpu_memory_mode: auto`): the file and what to ask for. The numbers are section 2 of
+/// docs/WORKBENCH_LARGE_MODELS_PLAN.md: computed from file sizes and the layout, never measured.
+#[derive(Clone, Copy, Debug)]
+pub struct Preset {
+    pub label: &'static str,
+    pub file_quant: &'static str,
+    pub file_gb: f64,
+    pub context: i64,
+    pub vision: bool,
+}
+
+const fn pre(label: &'static str, file_quant: &'static str, file_gb: f64, context: i64, vision: bool) -> Preset {
+    Preset { label, file_quant, file_gb, context, vision }
+}
+
+const INKLING_PRESETS: &[Preset] = &[pre("Inkling 2 Mini \u{2014} fits whole", "UD-Q3_K_XL", 13.63, 65_536, true), pre("Inkling 2 Mini \u{2014} quality", "UD-Q4_K_XL", 17.63, 65_536, false)];
+const QWEN35_35B_PRESETS: &[Preset] = &[pre("Qwen3.5 35B \u{2014} balanced", "UD-Q4_K_XL", 22.24, 65_536, true)];
+const QWEN36_35B_PRESETS: &[Preset] = &[pre("Qwen3.6 35B \u{2014} balanced", "UD-Q4_K_XL", 22.36, 65_536, true)];
+const QWEN4_35B_PRESETS: &[Preset] = &[pre("Qwen4 35B \u{2014} balanced", "UD-Q3_K_XL", 19.36, 65_536, true), pre("Qwen4 35B \u{2014} long", "UD-Q3_K_XL", 19.36, 131_072, false),
+    pre("Qwen4 35B \u{2014} little RAM", "UD-IQ2_M", 15.09, 65_536, false)];
+const QWEN38_27B_PRESETS: &[Preset] = &[pre("Qwen3.8 27B \u{2014} quality", "UD-Q3_K_XL", 13.15, 32_768, false), pre("Qwen3.8 27B \u{2014} long", "UD-IQ3_S", 12.04, 65_536, false),
+    pre("Qwen3.8 27B \u{2014} pictures", "UD-IQ3_XXS", 10.93, 65_536, true)];
+
 /// What a fit estimate for a dense model needs, from the model's own config
 #[derive(Clone, Copy, Debug)]
 pub struct DenseAdvice {
@@ -87,7 +110,10 @@ pub struct Profile {
     pub native_context: i64,
     /// where the reasoning comes back (`reasoning_content` on the message / delta)
     pub reasoning_field: &'static str,
+    /// the numbers for placing the model by hand ("Advanced" in the panel), which also sizes the older estimate
     pub load: Option<LoadAdvice>,
+    /// loads where Studio places the model itself, the recommended way (the first one is the default); empty = none known
+    pub presets: &'static [Preset],
     pub quirks: &'static [&'static str],
     /// what the profile rests on, for the Settings page
     pub sources: &'static [&'static str],
@@ -109,6 +135,8 @@ pub struct Layout {
     pub expert_share: f64,
     /// context cache bytes per token at f16 (only the full-attention layers keep one); `None` = not known
     pub kv_bytes_per_token_f16: Option<i64>,
+    /// the mmproj (vision) part, GB
+    pub mmproj_gb: f64,
 }
 
 /// Sampling that replaces the profile's for particular quant files
@@ -210,16 +238,16 @@ const fn qwen(temperature: f64, top_p: f64, presence: f64) -> Sampling {
 }
 
 /// The 27B layout (3.5, 3.6 and 3.8 have the same `config.json` numbers): 64 layers, 16 with full attention, 4 KV heads, head_dim 256
-const LAYOUT_27B: Layout = Layout { billions: 27.0, layers: 64, expert_share: 0.0, kv_bytes_per_token_f16: Some(65_536) };
+const LAYOUT_27B: Layout = Layout { billions: 27.0, layers: 64, expert_share: 0.0, kv_bytes_per_token_f16: Some(65_536), mmproj_gb: 0.93 };
 /// The 35B-A3B layout (3.5, 3.6, 4): 40 layers, 10 with full attention, 2 KV heads, head_dim 256; 256 experts x 3 matrices x 2048 x 512 x 40 layers = 32 B of 35 B
-const LAYOUT_35B: Layout = Layout { billions: 35.0, layers: 40, expert_share: 0.92, kv_bytes_per_token_f16: Some(20_480) };
+const LAYOUT_35B: Layout = Layout { billions: 35.0, layers: 40, expert_share: 0.92, kv_bytes_per_token_f16: Some(20_480), mmproj_gb: 0.9 };
 
 /// What a 27B or 35B of the Qwen3.5 / 3.6 family shares: a thinking switch and no effort levels, `<think>` opened by the template
-const fn qwen_switch(id: &'static str, name: &'static str, matches: fn(&str) -> bool, think: Sampling, plain: Sampling, layout: Layout, quirks: &'static [&'static str], sources: &'static [&'static str]) -> Profile {
+const fn qwen_switch(id: &'static str, name: &'static str, matches: fn(&str) -> bool, think: Sampling, plain: Sampling, layout: Layout, presets: &'static [Preset], quirks: &'static [&'static str], sources: &'static [&'static str]) -> Profile {
     Profile {
         id, name, matches, sampling_think: think, sampling_plain: plain,
         effort_only: false, none_supported: false, thinking_switch: true, think_open_in_prompt: true,
-        effort_levels: &[], effort_aliases: &[], native_context: 262_144, reasoning_field: "reasoning_content", load: None,
+        effort_levels: &[], effort_aliases: &[], native_context: 262_144, reasoning_field: "reasoning_content", load: None, presets,
         quirks, sources, layout: Some(layout), compact_below: "iq3_s", low_quant: None,
     }
 }
@@ -257,6 +285,7 @@ pub const PROFILES: &[Profile] = &[
             starter_n_cpu_moe: 5,
             dense: None,
         }),
+        presets: INKLING_PRESETS,
         quirks: &[
             "A mixture-of-experts thinking model: its reasoning comes back separately (reasoning_content), the answer in content.",
             "Reasoning is set by the effort level alone: the template maps none, minimal, low, medium, high, xhigh and max to numbers (xhigh and max are both 0.99; with no level it uses 0.9, which is high) and has no thinking on/off switch. An unknown level is a template error.",
@@ -264,7 +293,7 @@ pub const PROFILES: &[Profile] = &[
             "Unsloth recommends temperature 1.0, top_p 1.0, top_k 0 (off), min_p 0.0 and running with --jinja; the model's own generation_config says temperature 1.0. These values beat the Settings tab while the profile is on.",
             "Layers 6-17 of its 24 (the middle twelve) run three times per token (5.4 B effective active parameters, 3.4 B per pass). The model card warns it can get stuck in long reasoning loops: keep an output limit.",
             "Looped-layer support is new in runtimes. Unsloth's page says its prebuilt llama.cpp and Studio load the root GGUFs; mainline llama.cpp reads the Mainline_Support files from build b12611 on (older builds give wrong output). A report (llama.cpp issue 32755, not re-read: github.com was not reachable) says experts kept on the CPU gave garbage on long prompts; if long prompts turn to repeated characters, update Studio's llama.cpp or lower n_cpu_moe.",
-            "Studio drops the DSpark drafter when experts spill to the CPU (not stated on the Unsloth pages; Studio's status report says so when it does), so the preset turns it off.",
+            "Studio drops the DSpark drafter when experts spill to the CPU (not stated on the Unsloth pages; Studio's status report says so when it does), so the hand-placed preset turns it off; the automatic presets leave it to Studio.",
             "It accepts images (vision, text out) but not audio (the template refuses audio parts); turning vision off frees the memory the mmproj (0.64 GB) and image part use.",
         ],
         sources: &[
@@ -274,26 +303,26 @@ pub const PROFILES: &[Profile] = &[
             "llama.cpp issue 32755 (not read: github.com not reachable from the session)",
         ],
         // the context cache size was not read from its layout
-        layout: Some(Layout { billions: 26.4, layers: 24, expert_share: 0.93, kv_bytes_per_token_f16: None }),
+        layout: Some(Layout { billions: 26.4, layers: 24, expert_share: 0.93, kv_bytes_per_token_f16: None, mmproj_gb: 0.64 }),
         compact_below: "iq3_s",
         low_quant: None,
     },
-    qwen_switch("qwen3.5-27b", "Qwen3.5 27B", is_qwen35_27b, qwen(1.0, 0.95, 1.5), qwen(0.7, 0.8, 1.5), LAYOUT_27B,
+    qwen_switch("qwen3.5-27b", "Qwen3.5 27B", is_qwen35_27b, qwen(1.0, 0.95, 1.5), qwen(0.7, 0.8, 1.5), LAYOUT_27B, &[],
         &[SWITCH_ONLY,
           "Sampling (Unsloth and Qwen's card agree): thinking 1.0 / 0.95 / top_k 20 / min_p 0, presence 1.5; non-thinking 0.7 / 0.8 / 20 / 0, presence 1.5. For precise work Qwen lists temperature 0.6 and presence 0.",
           "A dense 27B: all of it is read for every token. UD-Q3_K_XL is 14.44 GB, UD-Q4_K_XL 17.62 GB (Unsloth repository)."],
         &["Unsloth Qwen3.5 guide (unsloth.ai/docs/models/qwen3.5) (read)", "Hugging Face Qwen/Qwen3.5-27B README, config.json, chat template; unsloth/Qwen3.5-27B-GGUF file list (read)"]),
-    qwen_switch("qwen3.5-35b-a3b", "Qwen3.5 35B-A3B", is_qwen35_35b, qwen(1.0, 0.95, 1.5), qwen(0.7, 0.8, 1.5), LAYOUT_35B,
+    qwen_switch("qwen3.5-35b-a3b", "Qwen3.5 35B-A3B", is_qwen35_35b, qwen(1.0, 0.95, 1.5), qwen(0.7, 0.8, 1.5), LAYOUT_35B, QWEN35_35B_PRESETS,
         &[SWITCH_ONLY,
           "Sampling (Unsloth and Qwen's card agree): thinking 1.0 / 0.95 / top_k 20 / min_p 0, presence 1.5; non-thinking 0.7 / 0.8 / 20 / 0, presence 1.5. For precise work Qwen lists temperature 0.6 and presence 0.",
           "A mixture-of-experts model (3 B of 35 B active per token), so some experts may stay in system memory. UD-IQ3_S is 13.58 GB, UD-Q4_K_XL 22.24 GB (Unsloth repository)."],
         &["Unsloth Qwen3.5 guide (unsloth.ai/docs/models/qwen3.5) (read)", "Hugging Face Qwen/Qwen3.5-35B-A3B README, config.json, chat template; unsloth/Qwen3.5-35B-A3B-GGUF file list (read)"]),
-    qwen_switch("qwen3.6-27b", "Qwen3.6 27B", is_qwen36_27b, qwen(1.0, 0.95, 0.0), qwen(0.7, 0.8, 1.5), LAYOUT_27B,
+    qwen_switch("qwen3.6-27b", "Qwen3.6 27B", is_qwen36_27b, qwen(1.0, 0.95, 0.0), qwen(0.7, 0.8, 1.5), LAYOUT_27B, &[],
         &[SWITCH_ONLY,
           "Sampling (Unsloth and Qwen's card agree): thinking 1.0 / 0.95 / top_k 20 / min_p 0, presence 0; non-thinking 0.7 / 0.8 / 20 / 0, presence 1.5.",
           "The template can keep earlier turns' reasoning (preserve_thinking). A dense 27B: UD-Q3_K_XL is 14.47 GB, UD-Q4_K_XL 17.61 GB (Unsloth repository)."],
         &["Unsloth Qwen3.6 guide (unsloth.ai/docs/models/qwen3.6) (read)", "Hugging Face Qwen/Qwen3.6-27B README, config.json, chat template; unsloth/Qwen3.6-27B-GGUF file list (read)"]),
-    qwen_switch("qwen3.6-35b-a3b", "Qwen3.6 35B-A3B", is_qwen36_35b, qwen(1.0, 0.95, 0.0), qwen(0.7, 0.8, 1.5), LAYOUT_35B,
+    qwen_switch("qwen3.6-35b-a3b", "Qwen3.6 35B-A3B", is_qwen36_35b, qwen(1.0, 0.95, 0.0), qwen(0.7, 0.8, 1.5), LAYOUT_35B, QWEN36_35B_PRESETS,
         &[SWITCH_ONLY,
           "Sampling: thinking 1.0 / 0.95 / top_k 20 / min_p 0, non-thinking 0.7 / 0.8 / 20 / 0 with presence 1.5. While thinking, Unsloth lists presence 0 (used here); Qwen's own 35B card lists 1.5. If answers loop, set 1.5.",
           "The template can keep earlier turns' reasoning (preserve_thinking). A mixture-of-experts model: UD-IQ3_S is 13.68 GB, UD-Q4_K_XL 22.36 GB (Unsloth repository)."],
@@ -315,6 +344,7 @@ pub const PROFILES: &[Profile] = &[
         native_context: 1_048_576,
         reasoning_field: "reasoning_content",
         load: None,
+        presets: QWEN4_35B_PRESETS,
         quirks: &[
             "Thinking is a switch (enable_thinking) plus reasoning_effort low, high (default) and xhigh; there is no medium. Off means the switch off; an effort level together with the switch off is an error, so nd-world never sends both.",
             "Sampling (Unsloth and Qwen's card agree): thinking 1.0 / 0.95 / top_k 20 / min_p 0, presence 0; non-thinking 0.7 / 0.8 / 20 / 0, presence 1.5. For UD-IQ1_S, UD-IQ1_M and UD-IQ2_XXS Unsloth sets min_p 0.01 and presence 1.5 against loops.",
@@ -349,6 +379,7 @@ pub const PROFILES: &[Profile] = &[
         native_context: 262_144,
         reasoning_field: "reasoning_content",
         load: None,
+        presets: &[],
         quirks: &[
             SWITCH_ONLY,
             "Sampling (Unsloth's table): thinking 1.0 / 0.95 / top_k 20 / min_p 0; non-thinking 0.7 / 0.8 / 20 / 0; presence penalty 1.5 for both, which is sent (it beats the Settings value; a project or request value beats it). JSON steps are always sent 0.",
@@ -393,6 +424,7 @@ pub const PROFILES: &[Profile] = &[
             // config.json: 64 layers, every 4th is full attention (16), 4 KV heads, head_dim 256: 16 x 2 x 4 x 256 x 2 bytes = 65,536 bytes per token at f16
             dense: Some(DenseAdvice { layers: 64, kv_bytes_per_token_f16: 65_536, other_gb: 1.5, mmproj_gb: 0.93 }),
         }),
+        presets: QWEN38_27B_PRESETS,
         quirks: &[
             "A dense 27B vision-language model (64 layers, 262,144 tokens native context, extendable to 1M with YaRN). Thinking is ON by default and is switched per request with the template's enable_thinking; when it is off the template adds an empty think block and the model answers directly.",
             "Reasoning depth is reasoning_effort, only while thinking is on: xhigh (default), high, medium, low (high is read as xhigh by Unsloth's GGUF template only; Qwen's own template rejects it, so if a request fails with a template error, avoid high). Effort none, minimal or max is a template error, so nd-world never sends them to this model and \"off\" means thinking switched off, not an effort level.",
@@ -553,33 +585,43 @@ pub fn describe(p: &Profile) -> Value {
         "sampling_think": p.sampling_think.to_options(), "sampling_plain": p.sampling_plain.to_options(),
         "effort_only": p.effort_only, "none_supported": p.none_supported, "thinking_switch": p.thinking_switch, "effort_levels": p.effort_levels, "effort_aliases": p.effort_aliases,
         "native_context": p.native_context, "compact_below": p.compact_below, "reasoning_field": p.reasoning_field, "quirks": p.quirks, "sources": p.sources,
-        "has_preset": p.load.is_some(),
+        "has_preset": !p.presets.is_empty(),
     })
 }
 
-/// A rough, labelled estimate of how a load would sit on a card. Weights are known from the file size; the cache and compute buffers are NOT estimated (they depend on
-/// the model's layout, which only Studio knows after loading), so the answer is how much room is left for them.
-pub fn estimate(l: &LoadAdvice, vram_gb: f64, n_moe_layers: Option<i64>, n_cpu_moe: i64) -> Value {
+/// The context cache of `ctx` tokens in GB, when the profile knows the model's layout
+pub fn kv_gb(layout: Option<Layout>, ctx: i64, kv: &str) -> Option<f64> {
+    layout.and_then(|l| l.kv_bytes_per_token_f16).map(|b| ctx.max(0) as f64 * b as f64 * kv_factor(kv) / 1e9)
+}
+
+/// A rough, labelled estimate of how a hand-placed load would sit on a card. Weights are known from the file size. With `kv` (the context cache, from the profile's
+/// layout) the cache is counted and 2 GB are kept for buffers and the display; without it the answer is how much room is left for all of those (3 GB assumed).
+pub fn estimate(l: &LoadAdvice, vram_gb: f64, n_moe_layers: Option<i64>, n_cpu_moe: i64, kv: Option<f64>) -> Value {
     let layers = n_moe_layers.filter(|n| *n > 0).unwrap_or(l.assumed_moe_layers).max(1);
     let per_layer = l.file_gb * l.expert_share / layers as f64;
     let on_cpu = (n_cpu_moe.clamp(0, layers) as f64) * per_layer;
     let gpu_weights = (l.file_gb - on_cpu).max(0.0);
-    let headroom = vram_gb - gpu_weights;
-    // the room a 64k-class context, compute buffers and the display need: a guess, stated as such
-    let reserve = 3.0;
+    let headroom = vram_gb - gpu_weights - kv.unwrap_or(0.0);
+    // the room compute buffers and the display need (and, when the cache could not be counted, a 64k-class context): a guess, stated as such
+    let reserve = if kv.is_some() { 2.0 } else { 3.0 };
     let suggested = ((l.file_gb - (vram_gb - reserve)) / per_layer).ceil().clamp(0.0, layers as f64) as i64;
     let mut warnings: Vec<String> = vec![];
     if headroom < 1.0 { warnings.push(format!("The weights alone (about {gpu_weights:.1} GB on the GPU) leave only {headroom:.1} GB of a {vram_gb:.0} GB card: it will not fit. Raise experts-on-CPU.")); }
     else if headroom < reserve { warnings.push(format!("About {headroom:.1} GB would be left for the context cache and compute buffers; a long context usually needs more than {reserve:.0} GB, so this may not fit. Raise experts-on-CPU or lower the context.")); }
     if n_cpu_moe > layers { warnings.push(format!("Experts on CPU ({n_cpu_moe}) is more than the model's {layers} expert layers; that is all of them.")); }
+    let note = if kv.is_some() {
+        "Weights are from the published file size; the share that is experts and the layer count are assumptions until Studio reports n_moe_layers. The context cache is computed from the model's layout. After loading, \"Show what Studio runs\" gives the real figures."
+    } else {
+        "Weights are from the published file size (about the quant named); the share that is experts and the layer count are assumptions until Studio reports n_moe_layers. The cache for the context is not estimated: after loading, \"Show what Studio runs\" gives the real figures."
+    };
     json!({
-        "label": "rough estimate, not a measurement", "kind": "moe",
+        "label": "rough estimate, not a measurement", "kind": "moe", "kv_gb": kv.map(|k| (k * 10.0).round() / 10.0),
         "file_gb": l.file_gb, "quant": l.file_quant,
         "moe_layers": layers, "moe_layers_from": if n_moe_layers.filter(|n| *n > 0).is_some() { "studio" } else { "assumed" },
         "n_cpu_moe": n_cpu_moe, "gpu_weights_gb": (gpu_weights * 10.0).round() / 10.0, "cpu_weights_gb": (on_cpu * 10.0).round() / 10.0,
         "headroom_gb": (headroom * 10.0).round() / 10.0, "reserve_gb": reserve,
         "suggested_n_cpu_moe": suggested, "fits": headroom >= reserve, "warnings": warnings,
-        "note": "Weights are from the published file size (about the quant named); the share that is experts and the layer count are assumptions until Studio reports n_moe_layers. The cache for the context is not estimated: after loading, \"Show what Studio runs\" gives the real figures.",
+        "note": note,
     })
 }
 
@@ -616,14 +658,77 @@ pub fn estimate_dense(l: &LoadAdvice, vram_gb: f64, ctx: i64, kv: &str, gpu_laye
     }))
 }
 
-/// The preset the Settings button fills in, with the plain-words notes, for a card of `vram_gb`
-pub fn preset(p: &Profile, vram_gb: f64, n_moe_layers: Option<i64>) -> Option<Value> {
+/// The display and compute buffers a card gives up before weights and cache (section 2 of the large-model plan: about 1 GB each)
+const AUTO_RESERVE_GB: f64 = 2.0;
+
+/// The load request of an auto preset: Studio places the model (which is what lets it keep its cache of the busiest experts on the GPU), no layer counts
+pub fn auto_settings(layout: &Layout, p: &Preset) -> Value {
+    json!({
+        "gpu_memory_mode": "auto", "max_seq_length": p.context, "cache_type_kv": "q8_0", "n_parallel": 1,
+        "speculative_type": if layout.expert_share > 0.0 { "auto" } else { "off" }, "disable_vision": !p.vision,
+    })
+}
+
+/// How a file, its context cache and the vision part sit on a card when Studio places the model. `vram_gb` is the card's size in GiB (16 = 16 GiB = 17.2 GB).
+pub fn estimate_auto(prof: &Profile, file_gb: f64, quant: &str, vram_gb: f64, ctx: i64, kv: &str, vision: bool) -> Option<Value> {
+    let l = prof.layout?;
+    let room = vram_gb * 1.073_741_824 - AUTO_RESERVE_GB;
+    let cache = kv_gb(prof.layout, ctx, kv);
+    let mmproj = if vision { l.mmproj_gb } else { 0.0 };
+    let headroom = room - file_gb - cache.unwrap_or(0.0) - mmproj;
+    let experts = file_gb * l.expert_share;
+    let share = (experts > 0.0).then(|| (1.0 - (-headroom).max(0.0) / experts).clamp(0.0, 1.0));
+    let mut warnings: Vec<String> = vec![];
+    if cache.is_none() { warnings.push("The context cache of this model is not known and is not counted.".into()); }
+    match share {
+        Some(x) if x <= 0.0 => warnings.push("Even with every expert in system memory this does not fit the card. Take a smaller file or a shorter context.".into()),
+        // Studio's own rule (read in unsloth 2026.12.15): the cache for a share of 25-75 % of the experts, Qwen4 on any spill
+        Some(x) if x < 1.0 && prof.id != "qwen4-35b-a3b" && !(0.25..=0.75).contains(&x) => warnings.push(format!("About {:.0} % of the experts would stay on the GPU; Studio's expert cache is generally used between 25 and 75 %, so this load may run without it.", x * 100.0)),
+        None if headroom < 0.0 => warnings.push("This dense model does not fit whole: some layers would run from system memory, which slows every token. Take a smaller file or a shorter context.".into()),
+        _ => {}
+    }
+    let r = |x: f64| (x * 10.0).round() / 10.0;
+    Some(json!({
+        "label": "rough estimate, not a measurement", "kind": "auto", "file_gb": file_gb, "quant": quant, "context": ctx,
+        "kv_gb": cache.map(r), "mmproj_gb": mmproj, "room_gb": r(room), "headroom_gb": r(headroom),
+        "expert_share_on_gpu": share.map(|x| (x * 100.0).round() / 100.0), "fits_whole": headroom >= 0.0, "warnings": warnings,
+        "note": "Computed from the published file size and the model's layout; nobody measured it. Studio decides the placement itself and may lower the context; \"Show what Studio runs\" gives the real figures.",
+    }))
+}
+
+/// The auto presets of a profile, as the Settings buttons fill them in; the first is the default
+pub fn presets(p: &Profile, vram_gb: f64) -> Vec<Value> {
+    let Some(l) = p.layout else { return vec![] };
+    p.presets.iter().map(|x| {
+        let dense = l.expert_share <= 0.0;
+        let mut explain = vec![
+            if dense {
+                format!("Studio places the model (auto). This dense model should fit whole with {} ({} GB); no layer counts are sent.", x.file_quant, x.file_gb)
+            } else {
+                format!("Studio places the model (auto). With {} ({} GB) some experts may stay in system memory; a recent Studio then keeps a cache of the busiest ones on the GPU, which manual placement would switch off.", x.file_quant, x.file_gb)
+            },
+            format!("Context {}, KV cache q8_0, one slot. Auto placement may lower the context to fit the card; the panel says so after loading.", x.context),
+            if dense { "Drafter off: it needs 1-2 GB that this file does not leave free.".to_string() } else { "Drafter: Studio's choice (auto).".to_string() },
+            if x.vision { "Vision on: you can send pictures.".to_string() } else { "Text only: vision is off to free its memory.".to_string() },
+            "Settings you saved for this model (in Studio, or the context window in nd-world's settings) replace the preset's. Nothing loads until you press Load.".to_string(),
+        ];
+        explain.push("The sizes are computed for a 16 GB card and were not measured on yours.".to_string());
+        json!({
+            "label": x.label, "settings": auto_settings(&l, x), "gguf_variant": x.file_quant,
+            "estimate": estimate_auto(p, x.file_gb, x.file_quant, vram_gb, x.context, "q8_0", x.vision), "explain": explain,
+        })
+    }).collect()
+}
+
+/// Placing the model by hand ("Advanced" in the panel), with the plain-words notes, for a card of `vram_gb`
+pub fn manual_preset(p: &Profile, vram_gb: f64, n_moe_layers: Option<i64>) -> Option<Value> {
     let l = p.load.as_ref()?;
     if l.dense.is_some() { return dense_preset(p, l, vram_gb); }
-    let est0 = estimate(l, vram_gb, n_moe_layers, 0);
+    let kv = kv_gb(p.layout, l.context, l.cache_type_kv);
+    let est0 = estimate(l, vram_gb, n_moe_layers, 0, kv);
     let by_numbers = est0["suggested_n_cpu_moe"].as_i64().unwrap_or(l.starter_n_cpu_moe);
     let n_cpu_moe = if by_numbers > 0 { by_numbers } else { 0 };
-    let est = estimate(l, vram_gb, n_moe_layers, n_cpu_moe);
+    let est = estimate(l, vram_gb, n_moe_layers, n_cpu_moe, kv);
     let mut settings = json!({
         "max_seq_length": l.context, "cache_type_kv": l.cache_type_kv, "n_parallel": l.n_parallel, "disable_vision": l.disable_vision, "speculative_type": l.speculative_type,
     });
@@ -635,6 +740,7 @@ pub fn preset(p: &Profile, vram_gb: f64, n_moe_layers: Option<i64>) -> Option<Va
     Some(json!({
         "label": l.preset_label, "settings": settings, "gguf_variant": l.file_quant, "estimate": est,
         "explain": [
+            "Placing the experts yourself (manual mode) switches off Studio's expert cache on the GPU. Use it only if the automatic load is slower or does not fit.".to_string(),
             format!("Experts on CPU (n_cpu_moe): the quant ({} at about {} GB) is bigger than a 16 GB card. A mixture-of-experts model keeps most of its size in expert layers of which only a few run per token, so moving some layers' experts to the CPU frees GPU memory for the context. Each layer moved frees room but slows generation a little; use the smallest number that fits.", l.file_quant, l.file_gb),
             format!("KV cache {}: halves the context's memory against f16 with little quality cost; q4_0 saves more but can hurt long-range recall.", l.cache_type_kv),
             "Drafter (DSpark): Studio drops it when experts spill to the CPU, so it is set to off here; it only helps when the whole model sits on the GPU.".to_string(),
@@ -660,6 +766,7 @@ fn dense_preset(_p: &Profile, l: &LoadAdvice, vram_gb: f64) -> Option<Value> {
     Some(json!({
         "label": l.preset_label, "settings": settings, "gguf_variant": l.file_quant, "estimate": est,
         "explain": [
+            "Placing the layers yourself (manual mode): you own the count. The automatic presets above are the recommended way.".to_string(),
             format!("A dense model keeps all of its {} GB ({}) in use for every token, so unlike a mixture-of-experts model it cannot spill cheaply: the whole file does not fit a {:.0} GB card, and {} of {} layers stay on the CPU in this preset. That works but is slow. A smaller quant keeps more on the GPU: UD-IQ4_XS is 14.35 GB, UD-Q3_K_XL 13.15 GB, UD-IQ3_XXS 10.93 GB (sizes from the Unsloth GGUF repository; lower quality for each step down).", l.file_gb, l.file_quant, vram_gb, d.layers - gpu_layers.min(d.layers), d.layers),
             format!("GPU layers {gpu_layers}: the most layers that leave room for the {} context cache and about {} GB of buffers (an estimate: the cache is computed from the model's layout, the buffers are a guess).", l.cache_type_kv, d.other_gb),
             format!("Context {}: the model supports 262,144 tokens natively, but the cache grows with it (about {:.1} GB per 32k tokens at f16, half that at q8_0); on a 16 GB card a long context is paid for with layers moved to the CPU.", l.context, 32768.0 * d.kv_bytes_per_token_f16 as f64 / 1e9),
@@ -824,25 +931,25 @@ mod tests {
     fn the_estimate_picks_and_checks_experts_on_cpu() {
         let p = for_model("Inkling-2-Mini").unwrap();
         let l = p.load.as_ref().unwrap();
-        let none = estimate(l, 16.0, Some(24), 0);
+        let none = estimate(l, 16.0, Some(24), 0, None);
         assert_eq!(none["fits"], false, "{none}");
         assert!(!none["warnings"].as_array().unwrap().is_empty());
-        let pre = preset(p, 16.0, Some(24)).unwrap();
+        let pre = manual_preset(p, 16.0, Some(24)).unwrap();
         let n = pre["settings"]["n_cpu_moe"].as_i64().unwrap();
         assert!((1..=24).contains(&n), "{pre}");
         assert_eq!(pre["estimate"]["fits"], true, "{pre}");
         assert_eq!(pre["settings"]["gpu_memory_mode"], "manual");
         // a 24 GB card needs none
-        let big = preset(p, 24.0, Some(24)).unwrap();
+        let big = manual_preset(p, 24.0, Some(24)).unwrap();
         assert!(big["settings"].get("n_cpu_moe").is_none(), "{big}");
         // more than the model has is called out
-        assert!(!estimate(l, 16.0, Some(24), 30)["warnings"].as_array().unwrap().is_empty());
+        assert!(!estimate(l, 16.0, Some(24), 30, None)["warnings"].as_array().unwrap().is_empty());
     }
 
     #[test]
     fn the_qwen_preset_is_honest_about_a_dense_27b_on_16_gb() {
         let p = for_model("unsloth/Qwen3.8-27B-GGUF").unwrap();
-        let pre = preset(p, 16.0, None).unwrap();
+        let pre = manual_preset(p, 16.0, None).unwrap();
         assert_eq!(pre["label"], "Qwen3.8 27B \u{2014} 16 GB");
         let s = &pre["settings"];
         assert_eq!((s["max_seq_length"].as_i64(), s["cache_type_kv"].as_str(), s["n_parallel"].as_i64(), s["disable_vision"].as_bool(), s["speculative_type"].as_str(), s["gpu_memory_mode"].as_str()),
@@ -861,7 +968,7 @@ mod tests {
         assert!((f16["kv_gb"].as_f64().unwrap() - 2.1).abs() < 0.11 && (q8["kv_gb"].as_f64().unwrap() - 1.1).abs() < 0.11, "{f16} {q8}");
         // all layers on a 16 GB card with this quant is called out; a 24 GB card needs no manual placement
         assert_eq!(f16["fits"], false);
-        let big = preset(p, 24.0, None).unwrap();
+        let big = manual_preset(p, 24.0, None).unwrap();
         assert!(big["settings"].get("gpu_layers").is_none() && big["estimate"]["fits_whole"] == true, "{big}");
         assert!(pre["explain"].as_array().unwrap().iter().any(|x| x.as_str().unwrap().contains("UD-IQ4_XS is 14.35 GB")), "{pre}");
     }
@@ -881,5 +988,61 @@ mod tests {
         for m in ["Qwen3.5-27B", "qwen3.5-9b", "qwen3.6-35b-a3b", "qwen4-35b-a3b"] {
             assert!(for_model(m).unwrap().native_reasoning(), "{m}");
         }
+    }
+
+    #[test]
+    fn auto_presets_send_no_layer_counts_and_keep_the_drafter_off_a_full_dense_card() {
+        for (m, n) in [("Inkling-2-Mini", 2), ("qwen3.5-35b-a3b", 1), ("qwen3.6-35b-a3b", 1), ("qwen4-35b-a3b", 3), ("qwen3.8-27b", 3), ("qwen3.5-27b", 0), ("qwen3.5-9b", 0)] {
+            let p = for_model(m).unwrap();
+            let all = presets(p, 16.0);
+            assert_eq!((all.len(), describe(p)["has_preset"].as_bool()), (n, Some(n > 0)), "{m}");
+            let moe = p.layout.is_some_and(|l| l.expert_share > 0.0);
+            for x in &all {
+                let s = &x["settings"];
+                assert_eq!((s["gpu_memory_mode"].as_str(), s["cache_type_kv"].as_str(), s["n_parallel"].as_i64(), s["speculative_type"].as_str()),
+                    (Some("auto"), Some("q8_0"), Some(1), Some(if moe { "auto" } else { "off" })), "{x}");
+                assert!(s.get("gpu_layers").is_none() && s.get("n_cpu_moe").is_none(), "{x}");
+                crate::studio_chat::chat_load_opts(s.as_object().unwrap()).unwrap_or_else(|e| panic!("{e}: {x}"));
+            }
+        }
+        let q4 = presets(for_model("qwen4-35b-a3b").unwrap(), 16.0);
+        let rows: Vec<_> = q4.iter().map(|x| (x["gguf_variant"].as_str().unwrap(), x["settings"]["max_seq_length"].as_i64().unwrap(), x["settings"]["disable_vision"].as_bool().unwrap())).collect();
+        assert_eq!(rows, vec![("UD-Q3_K_XL", 65_536, false), ("UD-Q3_K_XL", 131_072, true), ("UD-IQ2_M", 65_536, true)]);
+    }
+
+    #[test]
+    fn auto_estimates_match_the_plans_computed_cells_within_0_2_gb() {
+        let p = for_model("qwen3.8-27b").unwrap();
+        // section 2, "left at 32k / 64k" for the dense 27B files
+        for (gb, left32, left64) in [(10.93, 3.1, 2.0), (12.04, 2.0, 0.9), (13.15, 0.9, -0.3), (14.35, -0.3, -1.5), (17.66, -3.6, -4.8)] {
+            for (ctx, want) in [(32_768, left32), (65_536, left64)] {
+                let got = estimate_auto(p, gb, "q", 16.0, ctx, "q8_0", false).unwrap()["headroom_gb"].as_f64().unwrap();
+                assert!((got - want as f64).abs() <= 0.2, "{gb} at {ctx}: {got} not {want}");
+            }
+        }
+        // and the cache table: 64k / 128k at f16 / q8_0
+        for (m, ctx, kv, gb) in [("qwen3.8-27b", 65_536, "f16", 4.3), ("qwen3.8-27b", 65_536, "q8_0", 2.3), ("qwen3.8-27b", 131_072, "f16", 8.6), ("qwen3.8-27b", 131_072, "q8_0", 4.6),
+            ("qwen4-35b-a3b", 65_536, "f16", 1.3), ("qwen4-35b-a3b", 65_536, "q8_0", 0.7), ("qwen4-35b-a3b", 131_072, "f16", 2.7), ("qwen4-35b-a3b", 131_072, "q8_0", 1.4)] {
+            let got = kv_gb(for_model(m).unwrap().layout, ctx, kv).unwrap();
+            assert!((got - gb as f64).abs() <= 0.2, "{m} {ctx} {kv}: {got}");
+        }
+        // section 2's expert shares are approximate ("~")
+        for (m, gb, want) in [("qwen3.5-35b-a3b", 22.24, 0.6), ("qwen4-35b-a3b", 19.36, 0.7), ("qwen4-35b-a3b", 15.09, 0.95), ("qwen4-35b-a3b", 20.52, 0.66)] {
+            let e = estimate_auto(for_model(m).unwrap(), gb, "q", 16.0, 65_536, "q8_0", false).unwrap();
+            assert!((e["expert_share_on_gpu"].as_f64().unwrap() - want).abs() <= 0.05, "{m} {gb}: {e}");
+        }
+        // Inkling's cache is not known: said, not guessed; a share above Studio's usual band is said too, but not for Qwen4
+        let ink = estimate_auto(for_model("Inkling-2-Mini").unwrap(), 17.63, "UD-Q4_K_XL", 16.0, 65_536, "q8_0", false).unwrap();
+        let w = ink["warnings"].to_string();
+        assert!(ink["kv_gb"].is_null() && w.contains("not known") && w.contains("without it"), "{ink}");
+        assert!(estimate_auto(for_model("qwen4-35b-a3b").unwrap(), 15.09, "q", 16.0, 65_536, "q8_0", false).unwrap()["warnings"].as_array().unwrap().is_empty());
+    }
+
+    #[test]
+    fn the_manual_moe_estimate_counts_the_cache_when_it_is_known() {
+        let l = for_model("Inkling-2-Mini").unwrap().load.unwrap();
+        let (without, with) = (estimate(&l, 16.0, Some(24), 8, None), estimate(&l, 16.0, Some(24), 8, Some(1.0)));
+        assert!((without["headroom_gb"].as_f64().unwrap() - with["headroom_gb"].as_f64().unwrap() - 1.0).abs() < 0.05, "{without} {with}");
+        assert_eq!((with["kv_gb"].as_f64(), with["reserve_gb"].as_f64(), without["reserve_gb"].as_f64()), (Some(1.0), Some(2.0), Some(3.0)));
     }
 }

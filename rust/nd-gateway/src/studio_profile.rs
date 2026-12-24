@@ -26,12 +26,20 @@ pub fn view(b: &Backend, model: &str, vram_gb: f64, n_moe_layers: Option<i64>, f
     let mut o = json!({"ok": true, "model": model, "profile": mp::describe(p), "off": off, "effective": eff, "conflicts": conflicts, "think": think,
         "short_none": mp::short_none(&b.per_model, model), "short_none_available": p.none_supported});
     if !off {
-        if let Some(pre) = mp::preset(p, vram_gb, n_moe_layers) { o["preset"] = pre; }
-        if let Some(l) = p.load.as_ref() {
+        let auto = mp::presets(p, vram_gb);
+        if let Some(first) = auto.first() {
+            o["preset"] = first.clone();
+            o["presets"] = json!(auto);
+        }
+        if let Some(manual) = mp::manual_preset(p, vram_gb, n_moe_layers) { o["advanced"] = manual; }
+        // the typed fields of an automatic load, re-estimated against the file named
+        if let Some(x) = fit.auto_variant.as_deref().and_then(|v| p.presets.iter().find(|x| x.file_quant.eq_ignore_ascii_case(v))) {
+            o["estimate"] = mp::estimate_auto(p, x.file_gb, x.file_quant, vram_gb, fit.ctx.filter(|c| *c > 0).unwrap_or(x.context), fit.kv.as_deref().unwrap_or("q8_0"), fit.vision).unwrap_or(Value::Null);
+        } else if let Some(l) = p.load.as_ref() {
             if l.dense.is_some() {
                 if let Some(g) = fit.gpu_layers { o["estimate"] = mp::estimate_dense(l, vram_gb, fit.ctx.unwrap_or(l.context), fit.kv.as_deref().unwrap_or(l.cache_type_kv), g, fit.vision).unwrap_or(Value::Null); }
             } else if let Some(n) = fit.n_cpu_moe {
-                o["estimate"] = mp::estimate(l, vram_gb, n_moe_layers, n.max(0));
+                o["estimate"] = mp::estimate(l, vram_gb, n_moe_layers, n.max(0), mp::kv_gb(p.layout, fit.ctx.filter(|c| *c > 0).unwrap_or(l.context), fit.kv.as_deref().unwrap_or(l.cache_type_kv)));
             }
         }
     }
@@ -40,7 +48,7 @@ pub fn view(b: &Backend, model: &str, vram_gb: f64, n_moe_layers: Option<i64>, f
 
 /// The load settings typed into the panel that the estimate is asked for
 #[derive(Default)]
-pub struct Fit { pub n_cpu_moe: Option<i64>, pub gpu_layers: Option<i64>, pub ctx: Option<i64>, pub kv: Option<String>, pub vision: bool }
+pub struct Fit { pub n_cpu_moe: Option<i64>, pub gpu_layers: Option<i64>, pub ctx: Option<i64>, pub kv: Option<String>, pub vision: bool, pub auto_variant: Option<String> }
 
 pub fn get(b: &Backend, uri: &Uri) -> Option<Response<Body>> {
     let model = crate::pages::query_param(uri, "model").map(|m| m.trim().chars().take(300).collect::<String>()).filter(|m| !m.is_empty()).unwrap_or_else(|| b.model.clone());
@@ -52,6 +60,7 @@ pub fn get(b: &Backend, uri: &Uri) -> Option<Response<Body>> {
         ctx: num(uri, "ctx").map(|n| n as i64).filter(|n| (0..=4_194_304).contains(n)),
         kv: crate::pages::query_param(uri, "kv").map(|k| k.trim().to_string()).filter(|k| k.len() <= 8 && k.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')),
         vision: crate::pages::query_param(uri, "vision").is_some_and(|v| v == "1" || v == "true"),
+        auto_variant: crate::pages::query_param(uri, "auto_variant").map(|k| k.trim().to_string()).filter(|k| !k.is_empty() && k.len() <= 32),
     };
     let think = crate::pages::query_param(uri, "think").is_some_and(|v| v == "1" || v == "true");
     crate::edits::json_response(&view(b, &model, vram, layers, &fit, think))

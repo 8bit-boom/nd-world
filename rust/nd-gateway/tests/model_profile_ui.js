@@ -32,6 +32,27 @@ test("the estimate says it is an estimate and carries the warnings", () => {
   assert.equal(u.estimateText(null), "");
 });
 
+test("saved settings win over a preset, and saved placement replaces the preset's as a whole", () => {
+  const preset = { gpu_memory_mode: "auto", max_seq_length: 65536, cache_type_kv: "q8_0", disable_vision: false };
+  assert.deepEqual(u.applySaved(preset, { checked: true, settings: {}, placement: false }), preset);
+  const own = { checked: true, placement: true, settings: { max_seq_length: 32768, gpu_memory_mode: "manual", gpu_layers: 30 }, sources: { max_seq_length: "nd-world" } };
+  assert.deepEqual(u.applySaved(preset, own), { max_seq_length: 32768, cache_type_kv: "q8_0", disable_vision: false, gpu_memory_mode: "manual", gpu_layers: 30 });
+  assert.equal(u.applySaved(preset, { checked: true, settings: {}, placement: true }).gpu_memory_mode, undefined, "placement Studio holds that the form cannot carry is left unsent");
+  assert.deepEqual(u.applySaved(preset, null), preset);
+  assert.match(u.savedNote(own), /Kept your own settings.*max_seq_length 32768 \(your Unsloth context window setting\).*placement as you saved it/);
+  assert.equal(u.savedNote({ checked: true, settings: {} }), "");
+  assert.match(u.savedNote({ checked: false, settings: {} }), /could not be read/);
+  assert.match(u.savedNote(null), /could not be read/);
+});
+
+test("an automatic load's estimate speaks of the card's room and the experts that stay", () => {
+  const t = u.estimateText({ kind: "auto", file_gb: 19.36, kv_gb: 0.7, mmproj_gb: 0.9, room_gb: 15.2, headroom_gb: -5.8, expert_share_on_gpu: 0.67, warnings: [] });
+  assert.match(t, /^Rough estimate \(not a measurement\)/);
+  assert.match(t, /0\.7 GB of context cache, 0\.9 GB for pictures against about 15\.2 GB/);
+  assert.match(t, /about 67 % of the experts stay on the GPU/);
+  assert.match(u.estimateText({ kind: "auto", file_gb: 13.6, kv_gb: null, room_gb: 15.2, headroom_gb: 0.9, expert_share_on_gpu: 1 }), /unknown size.*0\.9 GB left/);
+});
+
 test("a dense model's estimate speaks of layers, the computed cache and a guessed buffer", () => {
   const t = u.estimateText({ kind: "dense", gpu_weights_gb: 12.9, cpu_weights_gb: 4.8, gpu_layers: 47, layers: 64, kv_gb: 1.1, other_gb: 1.5, headroom_gb: 0.5, warnings: ["Slow."] });
   assert.match(t, /^Rough estimate \(not a measurement\)/);

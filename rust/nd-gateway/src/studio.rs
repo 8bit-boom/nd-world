@@ -219,7 +219,7 @@ pub async fn route(cfg: Arc<Config>, uri: Uri, headers: HeaderMap) -> Option<Res
     };
     if !matches!(
         path.as_str(),
-        "models" | "image/status" | "image/load-progress" | "auto-switch" | "status" | "context-overrides" | "audio-models" | "version" | "probe" | "capabilities" | "export/status" | "export/logs" | "export/op" | "audio/catalog" | "audio/context" | "audio/op" | "audio/lookup" | "chat/facts" | "effort-levels" | "chat/op" | "profile"
+        "models" | "image/status" | "image/load-progress" | "auto-switch" | "status" | "context-overrides" | "audio-models" | "version" | "probe" | "capabilities" | "export/status" | "export/logs" | "export/op" | "audio/catalog" | "audio/context" | "audio/op" | "audio/lookup" | "chat/facts" | "chat/saved" | "effort-levels" | "chat/op" | "profile"
             | "hub/download-progress" | "gguf-variants" | "key-check" | "auth-status" | "imagegen-models" | "imagegen-progress" | "imagegen-samplers" | "imagegen-loras"
     ) {
         return None;
@@ -339,6 +339,7 @@ pub async fn route(cfg: Arc<Config>, uri: Uri, headers: HeaderMap) -> Option<Res
         }
         "audio/catalog" => crate::studio_audio::catalog(b).await,
         "chat/facts" => crate::studio_chat::facts(b).await,
+        "chat/saved" => crate::studio_chat::saved(&cfg, b, &uri).await,
         "effort-levels" => ok(&crate::world_workbench::levels_route(cfg.clone(), b).await),
         "profile" => crate::studio_profile::get(b, &uri),
         "chat/op" => ok(&crate::studio_export::op_state(&cfg, crate::pages::query_param(&uri, "id").as_deref())),
@@ -1060,9 +1061,13 @@ async fn capabilities(b: &Backend) -> Option<Response<Body>> {
         if chat.is_some() && !chat_loaded { f["notes"] = json!(["no chat model is loaded in Studio right now"]); }
         // the model profile in force for the loaded model, and what Studio's status says that matters for it
         if let (true, Some(c)) = (chat_loaded, chat.as_ref()) {
+            let plain: Vec<String> = crate::studio_chat::warnings(c).into_iter().map(|w| format!("warning: {w}")).collect();
+            if !plain.is_empty() { f["notes"] = json!(plain); }
             let active = c.get("active_model").and_then(Value::as_str).unwrap_or("");
             if let Some(p) = crate::model_profile::active(&b.per_model, active) {
-                f["notes"] = json!(crate::model_profile::runtime_notes(p, c));
+                let mut notes = crate::model_profile::runtime_notes(p, c);
+                notes.extend(crate::studio_chat::warnings(c).into_iter().map(|w| format!("warning: {w}")));
+                f["notes"] = json!(notes);
                 if f["facts"].is_object() { f["facts"]["profile"] = json!({"id": p.id, "name": p.name}); }
             }
         }

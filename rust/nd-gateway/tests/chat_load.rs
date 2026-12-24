@@ -21,8 +21,10 @@ async fn the_chat_model_loads_with_memory_settings_and_studios_facts_are_shown()
             match path.as_str() {
                 "/v1/models" => j(json!({"data": [{"id": "m"}]})),
                 "/api/inference/status" => j(json!({"active_model": "unsloth/Inkling-2-Mini-GGUF", "context_length": 65536, "max_context_length": 81920, "effective_cache_type_kv": "q8_0", "cache_type_kv_auto_stepped": true,
-                    "n_moe_layers": 40, "n_cpu_moe": 12, "spec_fallback_reason": "drafter_moe_spill", "secret_internal": "x"})),
-                "/api/inference/load" => j(json!({"status": "loaded"})),
+                    "n_moe_layers": 40, "n_cpu_moe": 12, "spec_fallback_reason": "drafter_moe_spill", "secret_internal": "x",
+                    "gguf_variant": "UD-Q3_K_XL", "gpu_memory_mode": "manual", "requested_context_length": 98304, "expert_cache_mib": 4096.0, "offloaded_layers": 20, "offload_total_layers": 40, "overflow_layers": 8,
+                    "gpu_weights_mib": 9000.0, "host_weights_mib": 3000.0, "disk_table_mib": 1.0, "offload_overridden": false, "llama_cpp_prebuilt_stale": true, "llama_cpp_installed_tag": "b1", "parallel_slots": 2})),
+                "/api/inference/load" => j(json!({"status": "loaded", "context_length": 49152})),
                 _ => axum::response::Response::builder().status(404).body(Body::empty()).unwrap(),
             }
         }
@@ -56,14 +58,21 @@ async fn the_chat_model_loads_with_memory_settings_and_studios_facts_are_shown()
     let f = get("/api/ai/unsloth/chat/facts".into()).await;
     assert_eq!((f["effective_cache_type_kv"].as_str(), f["context_length"].as_i64(), f["n_moe_layers"].as_i64()), (Some("q8_0"), Some(65536), Some(40)), "{f}");
     assert!(f.get("secret_internal").is_none(), "only the memory and context fields are passed on: {f}");
+    for k in ["gguf_variant", "gpu_memory_mode", "requested_context_length", "expert_cache_mib", "offloaded_layers", "offload_total_layers", "overflow_layers", "gpu_weights_mib", "host_weights_mib", "disk_table_mib", "offload_overridden", "llama_cpp_prebuilt_stale"] {
+        assert!(!f[k].is_null(), "{k}: {f}");
+    }
+    let w = f["warnings"].to_string();
+    for part in ["lowered the context to 65536 tokens (you asked for 98304)", "2 parallel slots", "Manual placement with a mixture-of-experts model", "out of date"] {
+        assert!(w.contains(part), "{part}: {w}");
+    }
 
     for bad in [json!({"repo_id": ""}), json!({"repo_id": "a/b", "cache_type_kv": "q2_k"}), json!({"repo_id": "a/b", "n_cpu_moe": 8}), json!({"repo_id": "a/b", "gpu_memory_mode": "manual", "n_cpu_moe": 8}),
-        json!({"repo_id": "a/b", "n_parallel": 99}), json!({"repo_id": "a/b", "max_seq_length": "lots"})] {
+        json!({"repo_id": "a/b", "n_parallel": 99}), json!({"repo_id": "a/b", "reasoning_budget_message": "x".repeat(8193)}), json!({"repo_id": "a/b", "reasoning_budget_message": 3}), json!({"repo_id": "a/b", "max_seq_length": "lots"})] {
         let (st, v) = post("/api/ai/unsloth/chat/load", bad.clone()).await;
         assert_eq!(st, StatusCode::BAD_REQUEST, "{bad}: {v}");
     }
     let (st, v) = post("/api/ai/unsloth/chat/load", json!({"repo_id": "unsloth/Inkling-2-Mini-GGUF", "gguf_variant": "UD-Q3_K_XL", "max_seq_length": 65536, "cache_type_kv": "q8_0", "n_parallel": 1,
-        "gpu_memory_mode": "manual", "gpu_layers": 99, "n_cpu_moe": 12, "disable_vision": true, "evil": "x"})).await;
+        "gpu_memory_mode": "manual", "gpu_layers": 99, "n_cpu_moe": 12, "disable_vision": true, "use_saved_settings": true, "reasoning_budget_message": "Answer now.", "evil": "x"})).await;
     assert_eq!(st, StatusCode::OK, "{v}");
     let id = v["id"].as_str().unwrap().to_string();
     let mut state = Value::Null;
@@ -77,6 +86,8 @@ async fn the_chat_model_loads_with_memory_settings_and_studios_facts_are_shown()
     assert_eq!((sent["model_path"].as_str(), sent["gguf_variant"].as_str(), sent["max_seq_length"].as_i64(), sent["cache_type_kv"].as_str(), sent["n_cpu_moe"].as_i64(), sent["disable_vision"].as_bool()),
         (Some("unsloth/Inkling-2-Mini-GGUF"), Some("UD-Q3_K_XL"), Some(65536), Some("q8_0"), Some(12), Some(true)), "{sent}");
     assert!(sent.get("evil").is_none(), "{sent}");
+    assert_eq!((sent["reasoning_budget_message"].as_str(), sent["use_saved_settings"].as_bool(), sent.get("force_reload")), (Some("Answer now."), Some(true), None), "{sent}");
+    assert_eq!(state["message"], "Loaded. Studio lowered the context to 49152 tokens (you asked for 65536): take a smaller file or ask for less.", "{state}");
 
     let req = Request::builder().uri("/settings?tab=system").header(header::COOKIE, gm.clone()).body(Body::empty()).unwrap();
     let resp = app.clone().oneshot(req).await.unwrap();

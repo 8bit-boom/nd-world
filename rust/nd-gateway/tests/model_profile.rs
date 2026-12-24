@@ -43,15 +43,20 @@ async fn a_matching_model_gets_its_profile_a_preset_and_an_honest_estimate() {
     let (st, v) = call(&t, "GET", &format!("/api/ai/unsloth/profile?model={INK}%3AUD-Q4_K_XL"), None).await;
     assert_eq!(st, 200, "{v}");
     assert_eq!((v["profile"]["id"].as_str(), v["profile"]["effort_only"].as_bool()), (Some("inkling-2-mini"), Some(true)), "{v}");
-    let pre = &v["preset"];
+    // the automatic presets come first; placing it by hand is the advanced one and says what it costs
+    assert_eq!((v["preset"]["settings"]["gpu_memory_mode"].as_str(), v["preset"]["gguf_variant"].as_str(), v["presets"].as_array().unwrap().len()), (Some("auto"), Some("UD-Q3_K_XL"), 2), "{v}");
+    assert!(v["advanced"]["explain"][0].as_str().unwrap().contains("switches off Studio's expert cache"), "{v}");
+    let (_, q) = call(&t, "GET", &format!("/api/ai/unsloth/profile?model={INK}&auto_variant=UD-Q4_K_XL&ctx=65536&kv=q8_0&vision=0"), None).await;
+    assert_eq!((q["estimate"]["kind"].as_str(), q["estimate"]["quant"].as_str()), (Some("auto"), Some("UD-Q4_K_XL")), "{q}");
+    let pre = &v["advanced"];
     assert_eq!(pre["label"], "Inkling 2 Mini \u{2014} 16 GB");
     assert_eq!(pre["estimate"]["label"], "rough estimate, not a measurement");
     assert_eq!(pre["estimate"]["moe_layers_from"], "assumed");
     assert!(pre["explain"].as_array().unwrap().iter().any(|e| e.as_str().unwrap().contains("Drafter")), "the drafter caveat is explained: {pre}");
     // Studio's own layer count replaces the assumption
     let (_, v40) = call(&t, "GET", &format!("/api/ai/unsloth/profile?model={INK}&n_moe_layers=40"), None).await;
-    assert_eq!(v40["preset"]["estimate"]["moe_layers_from"], "studio");
-    assert_eq!(v40["preset"]["estimate"]["moe_layers"], 40);
+    assert_eq!(v40["advanced"]["estimate"]["moe_layers_from"], "studio");
+    assert_eq!(v40["advanced"]["estimate"]["moe_layers"], 40);
     // a chosen n_cpu_moe is checked: none does not fit 16 GB, the preset's does
     let (_, none) = call(&t, "GET", &format!("/api/ai/unsloth/profile?model={INK}&n_cpu_moe=0"), None).await;
     assert_eq!(none["estimate"]["fits"], false, "{none}");
@@ -154,7 +159,8 @@ async fn the_qwen_preset_is_a_valid_load_with_an_honest_dense_estimate() {
     assert_eq!(st, 200, "{v}");
     assert_eq!((v["profile"]["id"].as_str(), v["profile"]["thinking_switch"].as_bool(), v["profile"]["none_supported"].as_bool()), (Some("qwen3.8"), Some(true), Some(false)), "{v}");
     assert_eq!(v["profile"]["effort_levels"], json!(["low", "medium", "high", "xhigh"]));
-    let pre = &v["preset"];
+    assert_eq!((v["preset"]["settings"]["gpu_memory_mode"].as_str(), v["preset"]["settings"]["speculative_type"].as_str(), v["presets"].as_array().unwrap().len()), (Some("auto"), Some("off"), 3), "{v}");
+    let pre = &v["advanced"];
     assert_eq!(pre["label"], "Qwen3.8 27B \u{2014} 16 GB");
     assert_eq!(pre["gguf_variant"], "UD-Q4_K_XL");
     assert_eq!(pre["estimate"]["label"], "rough estimate, not a measurement");
@@ -207,7 +213,7 @@ async fn the_capability_report_names_the_profile_and_the_warnings() {
     assert_eq!(rt["facts"]["profile"]["id"], "inkling-2-mini");
     // the Settings page carries the profile panel and the Inkling preset button
     let (st, _, html) = common::send(&t.app, "GET", "/settings?tab=system", &t.gm, None, &[]).await;
-    assert!(st.is_success() && html.contains("id=\"mp-card\"") && html.contains("id=\"cl-profile-preset\""), "{st}");
+    assert!(st.is_success() && html.contains("id=\"mp-card\"") && html.contains("id=\"cl-profile-presets\"") && html.contains("id=\"cl-advanced\"") && html.contains("id=\"cl-saved\""), "{st}");
 }
 
 #[tokio::test]
@@ -221,4 +227,54 @@ async fn the_capability_report_has_a_line_for_qwen_and_its_layers_on_the_cpu() {
     assert!(all.contains("47 of 65 layers are on the GPU"), "{all}");
     assert!(all.contains("thinking is switched per request (enable_thinking)") && all.contains("low, medium, high (Unsloth GGUF template only) and xhigh"), "{all}");
     assert_eq!(rt["facts"]["profile"]["id"], "qwen3.8");
+}
+
+#[tokio::test]
+async fn the_settings_the_user_saved_for_a_model_are_read_and_win_and_nothing_is_loaded() {
+    let seen: Arc<Mutex<Vec<String>>> = Default::default();
+    let s2 = seen.clone();
+    let mock = axum::Router::new().fallback(move |req: axum::extract::Request| {
+        let s = s2.clone();
+        async move {
+            let (path, query) = (req.uri().path().to_string(), req.uri().query().unwrap_or("").to_string());
+            s.lock().unwrap().push(format!("{} {path}?{query}", req.method()));
+            let j = |v: Value| axum::response::Response::builder().header("content-type", "application/json").body(Body::from(v.to_string())).unwrap();
+            let status = |c: u16| axum::response::Response::builder().status(c).body(Body::empty()).unwrap();
+            match path.as_str() {
+                "/api/settings/openai-auto-switch/overrides" if query.contains("manual") => j(json!({"overrides": {}, "resolved": {"gpu_memory_mode": "manual", "gpu_layers": 30, "n_cpu_moe": 4, "custom_context_length": 24576, "max_seq_length": 99999,
+                    "kv_cache_dtype": "f16", "speculative_type": "ngram-simple", "n_parallel": 2, "disable_vision": true, "llama_extra_args": ["--x"]}})),
+                // an older Studio: no `resolved`, the list is keyed by the name
+                "/api/settings/openai-auto-switch/overrides" if query.contains("older") => j(json!({"overrides": {"ORG/Older:ud-q4_k_xl": {"max_seq_length": 40000}}})),
+                "/api/settings/openai-auto-switch/overrides" if query.contains("broken") => status(403),
+                "/api/settings/openai-auto-switch/overrides" => j(json!({"overrides": {}, "resolved": null})),
+                _ => status(404),
+            }
+        }
+    });
+    let url = common::mock_studio(mock).await;
+    let t = common::start("mp_saved").await;
+    common::point_ai_at(&t, &url);
+    let db = || rusqlite::Connection::open(&t.cfg.db_path).unwrap();
+    let get = |m: &'static str| { let t = &t; async move { call(t, "GET", &format!("/api/ai/unsloth/chat/saved?model={m}&variant=UD-Q4_K_XL"), None).await } };
+    let (st, v) = get("org/manual").await;
+    assert_eq!(st, 200, "{v}");
+    assert_eq!(v["settings"], json!({"max_seq_length": 99999, "cache_type_kv": "f16", "n_parallel": 2, "disable_vision": true, "gpu_memory_mode": "manual", "gpu_layers": 30, "n_cpu_moe": 4}), "a value the form cannot carry is left to Studio: {v}");
+    assert_eq!((v["checked"].as_bool(), v["placement"].as_bool(), v["sources"]["cache_type_kv"].as_str()), (Some(true), Some(true), Some("studio")), "{v}");
+    let (_, v) = get("org/older").await;
+    assert_eq!((v["settings"].clone(), v["placement"].as_bool()), (json!({"max_seq_length": 40000}), Some(false)), "{v}");
+    let (_, v) = get("org/none").await;
+    assert_eq!((v["settings"].clone(), v["checked"].as_bool()), (json!({}), Some(true)), "{v}");
+    // nd-world's saved context window wins over a preset's context, but not over Studio's saved one
+    db().execute("UPDATE app_settings SET llm_context_tokens = 49152", []).unwrap();
+    let (_, v) = get("org/none").await;
+    assert_eq!((v["settings"].clone(), v["sources"]["max_seq_length"].as_str()), (json!({"max_seq_length": 49152}), Some("nd-world")), "{v}");
+    let (_, v) = get("org/older").await;
+    assert_eq!(v["settings"]["max_seq_length"], 40000, "{v}");
+    let (_, v) = get("org/broken").await;
+    assert_eq!((v["checked"].as_bool(), v["settings"]["max_seq_length"].as_i64()), (Some(false), Some(49152)), "unreadable is said: {v}");
+    assert!(seen.lock().unwrap().iter().all(|r| r.starts_with("GET ")), "reads only, never a load: {:?}", seen.lock().unwrap());
+    assert!(seen.lock().unwrap().iter().any(|r| r.contains("model_id=org%2Fmanual&gguf_variant=UD%2DQ4%5FK%5FXL")), "{:?}", seen.lock().unwrap());
+    // not for a signed-out visitor
+    let (st, _, _) = common::send(&t.app, "GET", "/api/ai/unsloth/chat/saved?model=a", "", None, &[]).await;
+    assert_ne!(st.as_u16(), 200);
 }

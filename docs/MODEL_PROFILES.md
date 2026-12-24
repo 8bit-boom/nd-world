@@ -53,18 +53,47 @@ The facts were re-read from the primary Hugging Face and Unsloth pages on 2026-1
   The Workbench's extra work follows the level's place among the on-levels, cut into thirds (`tier_of`): six levels give minimal / low = low, medium / high = medium, xhigh / max = high; one level = medium,
   two = low / high, three = low / medium / high. **Off on Inkling is its lowest level (`minimal`)**, so it still thinks a little (tooltips say so); `none` is sent only with the per-model experimental switch.
   `xhigh` and `max` are both 0.99 in the template (verified above), and the pages say so. `GET /api/ai/unsloth/effort-levels` and `.../think-levels` report `levels`, `source`, `off_sends`, `same_strength`.
-* **Load presets** (Settings > Studio > chat model memory). Suggested when the typed or loaded model matches; nothing loads until you press Load and confirm. All fit figures are a **rough
-  estimate, labelled as one**; "Show what Studio runs" gives the real numbers after loading.
-  * *Inkling 2 Mini - 16 GB*: 65,536 context, KV `q8_0`, 1 slot, text only, drafter off, manual placement with 99 GPU layers and `n_cpu_moe` from the estimate: weights from the published file
-    size (UD-Q4_K_XL 17.63 GB), experts about 93 % of the weights (computed from config.json), 24 expert layers (Studio's `n_moe_layers` when known), against a 16 GB card with 3 GB reserved.
-    The cache is not estimated. Unsloth's own T4 (16 GB) benchmark of this quant ran 5 MoE layers on the CPU (at a short context); the estimate asks for more because of the 64k context.
-  * *Qwen3.8 27B - 16 GB*: a **dense** model, so there are no experts to spill: the preset is 32,768 context, KV `q8_0`, 1 slot, text only (the mmproj is about 0.93 GB), drafter (MTP) off
-    (Unsloth: it needs 1-2 GB more), and manual `gpu_layers` = the most layers that leave room for the cache and buffers. Weights are the file size (UD-Q4_K_XL 17.66 GB) spread evenly over
-    64 layers; the cache is computed from the layout (only the 16 full-attention layers keep one: 16 x 2 x 4 KV heads x 256 x 2 bytes = 64 KiB per token at f16, about 1.1 GB per 32k at `q8_0`);
-    the recurrent state is ignored; 1.5 GB is a guess for buffers. **A dense 27B at Q4 does not fit 16 GB whole**: the preset leaves about a quarter of the layers on the CPU, which is slow, and says
-    so; a smaller quant keeps more on the GPU (UD-IQ4_XS 14.35 GB, UD-Q3_K_XL 13.15 GB, UD-IQ3_XXS 10.93 GB). The fields can be edited and the estimate follows them.
+* **Load presets**: see [Load presets](#load-presets) below. Nothing loads until you press Load and confirm.
 * **Capability report** ("What can Studio do?") adds the profile line and notes from Studio's status: drafter dropped (with Studio's reason), effective KV type differs from the requested one,
   granted context below the profile's target, experts on the CPU (Inkling) or layers on the CPU (Qwen), vision loaded, and for Qwen the reminder that thinking is a switch plus low / medium / xhigh.
+
+## Load presets
+
+Settings > Studio > chat model memory, for the typed or loaded model. A preset only fills the fields; **nothing loads until you press Load and confirm**, and
+nd-world never reloads a model by itself. All fit figures are **rough estimates, computed and not measured**; "Show what Studio runs" gives the real numbers.
+
+**Automatic presets** send `gpu_memory_mode: auto`, the context, `cache_type_kv: q8_0`, `n_parallel: 1`, `speculative_type: auto` (`off` on the dense 27B, whose
+files leave no 2 GB free for the drafter), vision on or off, and no layer counts. Studio then places the model, and only then can it keep its cache of the busiest
+experts on the GPU. Read in the source of unsloth 2026.12.15: the cache needs one CUDA / ROCm GPU and spilled experts, generally 25-75 % of them resident (Qwen4:
+any spill). An older Studio has no such cache. Auto placement may give less context than asked: the panel says so after loading.
+
+| Preset | File | Context | Vision |
+|---|---|---:|---|
+| Inkling 2 Mini, fits whole | UD-Q3_K_XL | 65,536 | on |
+| Inkling 2 Mini, quality | UD-Q4_K_XL | 65,536 | off |
+| Qwen3.5 / 3.6 35B, balanced | UD-Q4_K_XL | 65,536 | on |
+| Qwen4 35B, balanced | UD-Q3_K_XL | 65,536 | on |
+| Qwen4 35B, long | UD-Q3_K_XL | 131,072 | off |
+| Qwen4 35B, little RAM | UD-IQ2_M | 65,536 | off |
+| Qwen3.8 27B, quality | UD-Q3_K_XL | 32,768 | off |
+| Qwen3.8 27B, long | UD-IQ3_S | 65,536 | off |
+| Qwen3.8 27B, pictures | UD-IQ3_XXS | 65,536 | on |
+
+The estimate is file size + context cache (from the layout; unknown for Inkling and then not counted) + vision part against the card less 2 GB for buffers and the
+display. The 9B and the 3.5 / 3.6 27B have no preset.
+
+**Your saved settings win.** When a preset (any of the preset buttons) fills the fields, nd-world reads the launch settings you saved for that model in Studio
+(`GET /api/ai/unsloth/chat/saved`) and your "Unsloth context window" setting, and puts them over the preset's values; a saved placement replaces the preset's as a
+whole. It also ticks "use my Studio settings for the rest" (`use_saved_settings`), so settings the form has no field for apply too. If Studio's saved settings
+cannot be read, the panel says so.
+
+**Advanced: place it yourself** (Inkling 2 Mini and Qwen3.8 27B) keeps the earlier hand numbers. Manual placement turns off the expert cache.
+
+* *Inkling 2 Mini - 16 GB*: 65,536 context, KV `q8_0`, 1 slot, text only, drafter off, 99 GPU layers and `n_cpu_moe` from the estimate (UD-Q4_K_XL 17.63 GB, experts
+  about 93 % of the weights, 24 expert layers or Studio's `n_moe_layers`, 3 GB reserved because the cache is not known). Unsloth's T4 (16 GB) benchmark of this quant
+  ran 5 MoE layers on the CPU at a short context.
+* *Qwen3.8 27B - 16 GB*: UD-Q4_K_XL (17.66 GB), 32,768 context, KV `q8_0`, 1 slot, text only, drafter off, and `gpu_layers` = the most layers that leave room for the
+  cache and 1.5 GB of buffers. About a quarter of the layers stay on the CPU, which is slow; the estimate says so.
 
 ## Qwen sizes and tiers
 
