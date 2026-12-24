@@ -261,6 +261,7 @@ fn squeeze(s: &str, n: usize) -> String {
 fn fit_history(msgs: &[Value], budget: i64) -> (Vec<Value>, String, usize) {
     let text = |m: &Value| m.get("content").and_then(Value::as_str).unwrap_or("").to_string();
     let from = super::compose::history_start(&msgs.iter().map(|m| estimate(&text(m)) + 8).collect::<Vec<_>>(), budget, 60);
+    let from = super::compose::from_a_question(msgs, from);
     let dropped = &msgs[..from];
     let mut digest = String::new();
     if !dropped.is_empty() {
@@ -878,7 +879,7 @@ async fn turn_body(cfg: &Config, db: &Db, wid: i64, pid: i64, req: &Req, p: &mut
     let summary_block = super::compact::system_block(&req.messages);
     let plain: Vec<Value> = req.messages.iter().filter(|m| !super::compact::is_summary(m)).cloned().collect();
     let (kept, digest, dropped) = if pl.dynamic { fit_history(&plain, (pl.history_tokens - estimate(&summary_block)).max(pl.history_tokens / 2)) } else {
-        let from = super::compose::history_start(&vec![1; plain.len()], i64::MAX, HISTORY);
+        let from = super::compose::from_a_question(&plain, super::compose::history_start(&vec![1; plain.len()], i64::MAX, HISTORY));
         (plain[from..].to_vec(), String::new(), 0)
     };
     // a message that asked the GM questions is sent as its preface plus the plain list of what it asked (the model must know what it asked)
@@ -977,7 +978,7 @@ async fn turn_body(cfg: &Config, db: &Db, wid: i64, pid: i64, req: &Req, p: &mut
     if !digest.is_empty() {
         system.push_str(&format!("\n\nEARLIER IN THIS CONVERSATION (condensed; the newest turns follow in full):\n{digest}"));
     }
-    let mut prompt = super::compose::Layout { system, history, material, notes: String::new(), contract, variant: variant_line, closing: closing_line(output, asking) };
+    let mut prompt = super::compose::Layout { system, history, material, notes: String::new(), contract, variant: variant_line, closing: closing_line(output, asking, output != Output::Confirm && asks_ok && !small && req.ask_mode == "assume") };
     // (SM-23) a prompt that will not fit Studio's window loses its weakest passages here, before the model is asked anything
     let window = crate::long_io::known_window();
     if window > 0 && crate::long_io::chunking_on(&Map::new()) {
@@ -1363,14 +1364,16 @@ fn creation_text(db: &Connection, wid: i64, pid: i64, req: &Req, asks_ok: bool, 
 }
 
 /// (SM-14) The last line of the prompt: the format once more, and the language. `asking`: the rules above let this turn ask first.
-fn closing_line(output: Output, asking: bool) -> String {
+fn closing_line(output: Output, asking: bool, assumed: bool) -> String {
+    // (WB-22) assume mode ends with the choices that were made
+    let after = if assumed { ", then the one ```nd-ask block of the choices you made, if you made any, as the rules above say" } else { "" };
     let what = match output {
         Output::Answer => "Now reply to the GM's message above".to_string(),
         Output::EntityText => format!("Now write the ```nd-text blocks{}", if asking { " (or ask first, as the rules above say)" } else { "" }),
         Output::Draft => format!("Now write one ```nd-draft block and a line or two about it{}", if asking { " (or ask first, as the rules above say)" } else { "" }),
         Output::Confirm => "Now write the 3 to 5 short lines, with no block".to_string(),
     };
-    format!("{what}, in the reply language your instructions name (else the language of that message).")
+    format!("{what}{after}, in the reply language your instructions name (else the language of that message).")
 }
 
 // ── asking inside a turn (WB-01) ──────────────────────────────────────────────
@@ -2238,6 +2241,14 @@ pub(crate) fn sweep(db: &Connection) -> usize {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn assume_mode_is_told_to_end_with_the_block_of_choices() {
+        for output in [Output::Answer, Output::EntityText, Output::Draft] {
+            assert!(closing_line(output, false, true).contains("then the one ```nd-ask block"));
+            assert!(!closing_line(output, false, false).contains("nd-ask"));
+        }
+    }
 
     #[test]
     fn a_turn_has_one_output_format() {

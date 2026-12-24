@@ -1273,6 +1273,10 @@ fn job_from(cfg: &Config, db: &rusqlite::Connection, is_gm: bool, b: &Map<String
     if extra.contains_key("num_predict") && !crate::edits::py_truthy_pub(b.get("answer_only")) {
         extra.insert("_user_cap".into(), json!(true));
     }
+    // (LM-09) the lines a Workbench turn puts after its message: long_io keeps them as written
+    if let Some(after) = b.get("messages").and_then(Value::as_array).and_then(|m| m.iter().rev().find_map(|m| m.get("after").and_then(Value::as_str))) {
+        extra.insert("_after".into(), json!(after));
+    }
     if let Some(n) = b.get("rules_len").and_then(Value::as_u64) {
         extra.insert("_rules_len".into(), json!(n));
     }

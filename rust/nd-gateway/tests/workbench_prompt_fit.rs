@@ -37,4 +37,15 @@ async fn a_prompt_too_long_for_the_window_loses_passages_and_keeps_the_rules() {
     assert!(!sent.iter().filter(|b| condensing(b)).any(|b| b.to_string().contains("is never said aloud")), "the rules were given away to be condensed");
     assert!(material(answer).contains("The Iron Guild holds the gate."), "{}", material(answer));
     assert_eq!(contract(answer), short);
+
+    // a pasted text far over the window is condensed in its middle; its two ends, the rules and the closing line go as written
+    let paste = format!("PLEASE LOOK AT THIS {} AND SAY WHO RULES THE GATE", "the caravan paid again and left. ".repeat(1_500));
+    let mut pasted = ask.clone();
+    pasted["text"] = json!(paste);
+    let (sent, _) = r.turn(pasted).await;
+    let answer = sent.iter().rev().find(|b| !condensing(b)).unwrap();
+    let last = last_message(answer);
+    assert!(sent.iter().any(condensing) && last.len() < 20_000, "{}", last.len());
+    assert!(last.contains("PLEASE LOOK AT THIS") && last.contains("AND SAY WHO RULES THE GATE") && last.contains("PASTE-READY ENTITY TEXT"), "{last}");
+    assert!(last.ends_with("(else the language of that message).") && last.contains(CONTRACT_END), "{last}");
 }

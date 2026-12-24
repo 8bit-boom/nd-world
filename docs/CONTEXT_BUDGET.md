@@ -41,7 +41,7 @@ a q4_0 cache, a context under 16k (or lower than asked), more than one slot, han
 [MODEL_PROFILES.md](MODEL_PROFILES.md#load-presets).
 
 ## Workbench turns, background jobs and time limits
-- A turn that will not fit the window Studio runs drops its weakest passages before anything is sent. Its rules are never condensed; only sources and chat summaries may be.
+- A turn that will not fit the window Studio runs drops its weakest passages before anything is sent. Its rules are never condensed; sources, chat summaries, attached texts and the middle of a very long pasted question may be.
 - While a chat turn runs, Workbench jobs and document imports wait between their steps ("waiting for the chat"). Stopping the job ends the wait.
 - A model call that is not streamed to the page is given up after `max(5 minutes, 3 × the estimate)`. `AI_CALL_LIMIT_SECONDS` sets a fixed limit instead.
 - An answer that starts repeating itself, also one that only counts upwards, is cut; working passes, batch items, suggestions and long-text sections are asked for once more.
