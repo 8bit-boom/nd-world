@@ -464,6 +464,13 @@ Executors use the default unless the owner says otherwise. OD-1 to OD-10 keep th
   - TH-09: the theme import routes did not move to `UPLOAD_ROUTES`; they keep their buffered handler with a 25 MiB body limit, and convert outside the write lock
     as before. No `preview.webp` is written (nothing makes one yet); one in a bundle is ignored. A bundle may unpack to at most 48 MiB and is refused whole for a
     bad entry. "Copy the look" makes a draft, not a live theme. The look is exported with a GM copy only.
+- Pass 7 ("Living world"): done. TH-24 (`28294cb5`) and TH-22 (`562e572d`). Where it differs from the text above:
+  - TH-24: the palette also reaches `glow` of the hero (`hero_glow_color`); `mono` uses one hue, `warm` and `cold` pull the hues. Buttons of a light palette keep white text.
+    No button on the theme page yet: that is the editor's **Start** (TH-25).
+  - TH-22: besides the style sheet, a page fetches itself again and swaps the theme's own elements (emblem, title, backgrounds, ambience), so those change too.
+    A mood's colours, backgrounds and ambience win over the light/dark pair and over a surface's own (a surface with `ambience: false` stays calm). A mood has no
+    `palette`, fonts or areas. The draft preview shows Normal. The picker is in the campaign room and the cockpit; the owner and assistants use the command palette.
+  - Found, not changed: the "Get started" card of an empty world paints a fixed `#161616`, so a red accent reads 4.39:1 there, with or without a mood.
 - Parked: TH-15.
 
 **Not verified for this plan:** speed and battery on a real phone (ambience and large backgrounds in particular), any real AI model, font licences and sizes, the cost of the TH-18 filter limits on real hardware (software rendering held 60 frames a second with one 40 px blur turning), and browsers other than Chromium.
