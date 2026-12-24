@@ -124,7 +124,6 @@
       try { await call("POST", { script_followup: e.target.checked }); } catch (err) { $("wb-s-msg").textContent = "⚠ " + err.message; e.target.checked = !e.target.checked; }
     });
     if ($("wb-ask-save")) $("wb-ask-save").addEventListener("click", saveAsk);
-    root.wbSamplingLoad = load;
   }
 
   // (WB-39) the remembered choices as a list, each with a Delete: it edits the text box and saves
@@ -163,5 +162,7 @@
     if (builds !== "") body.variants = +builds;
     try { show(await call("POST", body)); msg.textContent = "Saved for this project."; } catch (e) { msg.textContent = "⚠ " + e.message; }
   }
+  // exported as soon as the script runs: the project can be opened (workbench.js) before DOMContentLoaded, and a later export would miss it
+  root.wbSamplingLoad = load;
   if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", init); else init();
 })(typeof window !== "undefined" ? window : globalThis);

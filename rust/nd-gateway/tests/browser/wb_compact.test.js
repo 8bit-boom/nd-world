@@ -85,6 +85,8 @@ for (const look of [W.LOOKS[0], W.LOOKS[3]]) {
     const pid = await W.makeProject(page, gw.base, 'Compact settings ' + look.name);
     await W.openWorkbench(page, pid);
     await page.locator('summary', { hasText: 'Sampling' }).first().click();
+    // the project's settings arrive after the page: a change made before them would be overwritten
+    await page.waitForFunction(() => document.getElementById('wb-s-sum').textContent !== '');
     const box = page.locator('#wb-auto-compact');
     await box.waitFor();
     assert.equal(await box.isChecked(), true, 'on by default');
