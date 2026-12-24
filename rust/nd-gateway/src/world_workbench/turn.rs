@@ -476,6 +476,8 @@ struct Progress {
     /// the model's tier, and whether the output cap covers the answer alone: sent with every request of the turn
     tier: &'static str,
     answer_only: bool,
+    /// the part of the system prompt that is rules
+    rules: String,
     /// (LM-08) what the turn's model requests cost together, when the server said
     speed: Option<crate::speed::CallSpeed>,
 }
@@ -487,6 +489,10 @@ impl Progress {
         }
         if self.answer_only {
             body.insert("answer_only".into(), json!(true));
+        }
+        // (SM-23) this turn's system prompt: what is before `rules_len` is never condensed
+        if !self.rules.is_empty() && body.get("system").and_then(Value::as_str).is_some_and(|s| s.starts_with(&self.rules)) {
+            body.insert("rules_len".into(), json!(self.rules.len()));
         }
     }
     /// (SM-09) a request made again because of its thinking is said with the answer's details
@@ -700,7 +706,7 @@ async fn collect_once(cfg: &Config, db: &Db, body: &Map<String, Value>, p: &mut 
 async fn run_turn(cfg: Config, wid: i64, pid: i64, tid: i64, cid: i64, req: Req) {
     let Some(conn) = crate::writes::open(&cfg) else { return };
     let db = Db(Mutex::new(conn));
-    let mut p = Progress { tid, cid, level: req.level.clone(), sampling_line: req.sampling_line.clone(), sampling: req.sampling.clone(), started: Instant::now(), text: String::new(), notes: String::new(), note: String::new(), phase: "sources".into(), cites: vec![], dirty: true, cites_dirty: false, last_row: Instant::now(), last_chat: None, ask: None, variants: vec![], variant_at: 1, variants_dirty: false, silent: req.regen_slot > 0, diag: vec![], tier_note: String::new(), tier: "", answer_only: req.length_cap, speed: None };
+    let mut p = Progress { tid, cid, level: req.level.clone(), sampling_line: req.sampling_line.clone(), sampling: req.sampling.clone(), started: Instant::now(), text: String::new(), notes: String::new(), note: String::new(), phase: "sources".into(), cites: vec![], dirty: true, cites_dirty: false, last_row: Instant::now(), last_chat: None, ask: None, variants: vec![], variant_at: 1, variants_dirty: false, silent: req.regen_slot > 0, diag: vec![], tier_note: String::new(), tier: "", answer_only: req.length_cap, speed: None, rules: String::new() };
     let result = turn_body(&cfg, &db, wid, pid, &req, &mut p).await;
     match result {
         // one tab was rewritten: it replaces its slot in the turn it came from, and this turn leaves no message
@@ -965,11 +971,30 @@ async fn turn_body(cfg: &Config, db: &Db, wid: i64, pid: i64, req: &Req, p: &mut
             contract.push_str(super::ask::CONFIRM_TEXT);
         }
     }
+    // (SM-23) from here on the system prompt is material (summaries of this chat); what is before it are rules
+    p.rules = system.clone();
     system.push_str(&summary_block);
     if !digest.is_empty() {
         system.push_str(&format!("\n\nEARLIER IN THIS CONVERSATION (condensed; the newest turns follow in full):\n{digest}"));
     }
     let mut prompt = super::compose::Layout { system, history, material, notes: String::new(), contract, variant: variant_line, closing: closing_line(output, asking) };
+    // (SM-23) a prompt that will not fit Studio's window loses its weakest passages here, before the model is asked anything
+    let window = crate::long_io::known_window();
+    if window > 0 && crate::long_io::chunking_on(&Map::new()) {
+        let num_predict = backend.as_ref().and_then(|b| b.options_for(&model).get("num_predict").and_then(Value::as_i64)).filter(|n| *n > 0).or_else(|| req.sampling.get("num_predict").and_then(Value::as_i64));
+        let room = crate::long_io::input_budget(window, num_predict, req.level != "off");
+        let size = |l: &super::compose::Layout| l.texts().iter().map(|t| crate::long_io::est(t) + 8).sum::<i64>();
+        let before = cites.len();
+        while cites.len() > 1 && size(&prompt) > room {
+            cites.pop();
+            prompt.material = passages(&db.c(), wid, &cites);
+        }
+        if cites.len() < before {
+            p.cites = cites.clone();
+            p.cites_dirty = true;
+            p.tier_note.push_str(&format!("; {} of {before} passages left out to fit the model's window", before - cites.len()));
+        }
+    }
     // extract passes stay low-temperature unless the user set a temperature themselves
     let mut low_sampling = req.sampling.clone();
     low_sampling.entry("temperature").or_insert(json!(0.2));

@@ -113,6 +113,9 @@ pub async fn condense_long(b: &Backend, model: &str, text: &str, task: &str, win
 }
 
 /// (LM-09) A turn's last message as (up to the start mark, the source material, from the end mark on); None for any other message
+/// Less than this after the rules of a system prompt is not worth condensing
+const MIN_CONDENSED: i64 = 300;
+
 fn split_material(text: &str) -> Option<(&str, &str, &str)> {
     let start = text.strip_prefix(SOURCE_START)?.len();
     let start = text.len() - start;
@@ -123,12 +126,18 @@ fn split_material(text: &str) -> Option<(&str, &str, &str)> {
 
 /// The prompt made to fit: older turns condensed into a digest, then any single text still too big read in parts. `notify` gets a progress line.
 /// Returns the (system, messages) to send, and whether anything changed.
+/// The tokens a prompt may take in `window`: the window less the room for the answer (`num_predict`, when one is set) and the thought. (SM-23) A chat turn
+/// trims its sources to this before it asks anything.
+pub(crate) fn input_budget(window: i64, num_predict: Option<i64>, think: bool) -> i64 {
+    let answer = num_predict.filter(|n| *n > 0).unwrap_or(2048).min(window / 3);
+    window - (answer + if think { 4096.min(window / 4) } else { 0 } + 512)
+}
+
 pub async fn prepare(b: &Backend, model: &str, system: &str, messages: &[Value], think: bool, extra: &Map<String, Value>, notify: &(dyn Fn(String) + Sync)) -> (String, Vec<Value>, bool) {
     let window = known_window();
     if window <= 0 || !chunking_on(extra) { return (system.to_string(), messages.to_vec(), false); }
-    let answer = b.options_for(model).get("num_predict").and_then(Value::as_i64).filter(|n| *n > 0).or_else(|| extra.get("num_predict").and_then(Value::as_i64).filter(|n| *n > 0)).unwrap_or(2048).min(window / 3);
-    let reserve = answer + if think { 4096.min(window / 4) } else { 0 } + 512;
-    let budget = window - reserve;
+    let num_predict = b.options_for(model).get("num_predict").and_then(Value::as_i64).filter(|n| *n > 0).or_else(|| extra.get("num_predict").and_then(Value::as_i64));
+    let budget = input_budget(window, num_predict, think);
     if budget < 2000 { return (system.to_string(), messages.to_vec(), false); }
     let total = |sys: &str, msgs: &[Value]| est(sys) + msgs.iter().map(|m| text_of(m).map(est).unwrap_or(0) + 8).sum::<i64>();
     if total(system, messages) <= budget { return (system.to_string(), messages.to_vec(), false); }
@@ -156,13 +165,17 @@ pub async fn prepare(b: &Backend, model: &str, system: &str, messages: &[Value],
         // (LM-09) a Workbench turn's last message: only the source material in it may be condensed, the rules and the question are sent as written
         let material = msgs.last().and_then(text_of).and_then(split_material).map(|(a, m, b)| (a.to_string(), m.to_string(), b.to_string()));
         let last_user = match &material { Some((_, _, rest)) => rest.rsplit(QUESTION_LABEL).next().unwrap_or("").trim().to_string(), None => last_user };
-        let sys_tokens = est(&system);
+        // (SM-23) the rules at the head of a system prompt are never condensed, only the material after them
+        let keep = extra.get("_rules_len").and_then(Value::as_u64).map(|n| n as usize).filter(|n| system.is_char_boundary(*n)).unwrap_or(0);
+        let sys_tokens = match est(&system[keep..]) { n if keep > 0 && n < MIN_CONDENSED => 0, n => n };
         let last_tokens = match &material { Some((_, m, _)) => est(m), None => msgs.last().and_then(text_of).map(est).unwrap_or(0) };
-        if sys_tokens >= last_tokens {
+        if sys_tokens >= last_tokens && sys_tokens > 0 {
             // the system prompt (lore, instructions): condensed for what the user is asking
             let task = format!("The user asks: {}", clip(&last_user, 800));
             let target = (sys_tokens - over - 200).max(budget / 4).max(600);
-            system = condense_long(b, model, &system, &task, window, target, notify).await;
+            let condensed = condense_long(b, model, &system[keep..], &task, window, target, notify).await;
+            system.truncate(keep);
+            system.push_str(&condensed);
         } else if let Some((before, text, rest)) = material {
             let task = format!("The user asks: {}", clip(&last_user, 800));
             let target = (last_tokens - over - 200).max(budget / 8).max(600);

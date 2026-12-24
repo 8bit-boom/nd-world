@@ -358,7 +358,7 @@ Wherever SM says "in small mode", the code should ask the matching `Caps` settin
 
 Each step is one run for one agent, with a commit per item and green tests at the end.
 
-**Status:** step 1 is done (details in [the small-model plan's Status](WORKBENCH_SMALL_MODELS_PLAN.md#status)). Step 2 is done (2026-12-24, table below) step 3 (2026-12-24, second table) step 4 (third table), step 5 (fourth table), step 6 (SM-12, SM-13; details in the small-model plan's Status) and step 7 (LM-09 with SM-14, SM-15 and LM-13's evidence by time, fifth table), tested with mocks only. **No real model was run.** Steps 8 to 12 are not started.
+**Status:** step 1 is done (details in [the small-model plan's Status](WORKBENCH_SMALL_MODELS_PLAN.md#status)). Step 2 is done (2026-12-24, table below) step 3 (2026-12-24, second table) step 4 (third table), step 5 (fourth table), step 6 (SM-12, SM-13; details in the small-model plan's Status) and step 7 (LM-09 with SM-14, SM-15 and LM-13's evidence by time, fifth table) and step 8 (LM-10, LM-11, SM-20, SM-23, sixth table), tested with mocks only. **No real model was run.** Steps 9 to 12 are not started.
 
 | Item | Done as | Differences from the item |
 |---|---|---|
@@ -421,6 +421,13 @@ Instruction sizes now (tokens, `tests/prompt_sizes.rs`): chat 155, Create 419, e
 - Steps 2, 7 and 10 change what the owner sees. Run section 8 after each.
 - The efforts are guesses.
 - Rules for the executing agent: Rust only; a test per item; never the live data; do not change what a tier other than the named one receives, unless the item says so.
+
+| Item | Done as | Differences from the item |
+|---|---|---|
+| LM-10 | `compose.rs`, `think.rs`, `ai/call.rs` | The working notes moved after the GM's message (LM-09 had them before the rules), so the answer and the takes share everything but their last lines; the thinking passes of jobs add to the last message, not the system message. The limit is `max(5 min, 3 × estimate)` from measured speeds (25 tokens a second written and 100 read until measured); `AI_CALL_LIMIT_SECONDS` replaces it. Only Workbench jobs stream these calls (so Stop closes the connection); other non-streamed calls are sent as before and have the limit. A server that refuses `stream` is asked without it |
+| LM-11 | `priority.rs`, the Workbench job loops, `doc_import/job.rs` | Waits between agent steps, audit pieces, batch items, long-text sections, media files and document-import parts; the job list says "waiting for the chat". Audio, video, image, teacher and rename jobs, and the site's other chats, are not covered. No preset sends `cache_ram` |
+| SM-20 | `light.rs`, `turn.rs`, `ai.rs`, `answer.rs`, `longtext.rs` | Loops that only count are cut after 12 copies and 600 characters, and only in answers, not in thoughts. A numbered list whose lines differ only in numbers for that long now counts as a loop. A section still looping the second time keeps what came before |
+| SM-23 | `turn.rs`, `long_io.rs` | The rules are everything in the system message before the chat's summaries; only what follows may be condensed. Passages are dropped weakest first, at least one stays, and the message's details say how many went |
 
 ---
 

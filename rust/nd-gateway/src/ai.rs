@@ -1273,6 +1273,9 @@ fn job_from(cfg: &Config, db: &rusqlite::Connection, is_gm: bool, b: &Map<String
     if extra.contains_key("num_predict") && !crate::edits::py_truthy_pub(b.get("answer_only")) {
         extra.insert("_user_cap".into(), json!(true));
     }
+    if let Some(n) = b.get("rules_len").and_then(Value::as_u64) {
+        extra.insert("_rules_len".into(), json!(n));
+    }
     if crate::edits::py_truthy_pub(b.get("loop_retry")) {
         extra.insert("_loop_retry".into(), json!(true));
     }

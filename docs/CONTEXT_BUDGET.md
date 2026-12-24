@@ -40,6 +40,12 @@ a q4_0 cache, a context under 16k (or lower than asked), more than one slot, han
 **Load presets** let Studio place the model (`gpu_memory_mode: auto`), which is what allows its expert cache on the GPU; see
 [MODEL_PROFILES.md](MODEL_PROFILES.md#load-presets).
 
+## Workbench turns, background jobs and time limits
+- A turn that will not fit the window Studio runs drops its weakest passages before anything is sent. Its rules are never condensed; only sources and chat summaries may be.
+- While a chat turn runs, Workbench jobs and document imports wait between their steps ("waiting for the chat"). Stopping the job ends the wait.
+- A model call that is not streamed to the page is given up after `max(5 minutes, 3 × the estimate)`. `AI_CALL_LIMIT_SECONDS` sets a fixed limit instead.
+- An answer that starts repeating itself, also one that only counts upwards, is cut; working passes, batch items, suggestions and long-text sections are asked for once more.
+
 ## Going beyond the window: Deep read
 Tick **Deep read** in the Workbench (next to Effort) and a question is answered from more of the sources than fit in one prompt. The ranked sources are read in further
 pages (`POST …/evidence` with `offset`, `label_base`; the answer says `more`/`next_offset`): each page fills the evidence share of the window, the model writes short cited
