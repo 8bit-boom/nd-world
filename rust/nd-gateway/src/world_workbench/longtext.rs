@@ -276,16 +276,22 @@ async fn write_section(backend: &crate::ai::Backend, model: &str, user: &str, p:
     if low {
         extra.insert("_effort".into(), json!("low"));
     }
-    let mut out = crate::ai::chat_detail(backend, model, SECTION_SYSTEM, &[json!({"role": "user", "content": user})], low, &extra, None).await;
+    let mut out = crate::ai::chat_detail_unlooped(backend, model, SECTION_SYSTEM, &[json!({"role": "user", "content": user})], low, &extra, None).await;
     // (SM-09) only a thought came back: once more without thinking
     if out.text.trim().is_empty() && !out.reasoning.is_empty() {
         extra.remove("_effort");
-        out = crate::ai::chat_detail(backend, model, SECTION_SYSTEM, &[json!({"role": "user", "content": format!("{user}\n\nAnswer now.")})], false, &extra, None).await;
+        out = crate::ai::chat_detail_unlooped(backend, model, SECTION_SYSTEM, &[json!({"role": "user", "content": format!("{user}\n\nAnswer now.")})], false, &extra, None).await;
     }
     if out.status != 200 && !out.error.is_empty() { return Err(clean(&out.error, 240)); }
     let text = super::paste::clean_paste_text(out.text.trim().trim_start_matches("```markdown").trim_start_matches("```md").trim_start_matches("```").trim_end_matches("```").trim());
+    let mut text = text;
+    // (SM-20) still going round after the second try: the section keeps what came before the loop, and is not continued
+    let looped = super::light::repeating_tail(&text);
+    if let Some(keep) = looped {
+        text.truncate(keep);
+    }
     if text.trim().is_empty() { return Err("The model gave an empty section".into()); }
-    Ok((text, out.finish == "length"))
+    Ok((text, looped.is_none() && out.finish == "length"))
 }
 
 async fn run(cfg: Config, wid: i64, pid: i64, jid: i64, p: Params, mut st: State) {

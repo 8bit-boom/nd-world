@@ -830,7 +830,12 @@ pub async fn ask_build(a: &Ask<'_>, progress: &dyn Fn(u8, &str) -> bool) -> Answ
                 }
             }
         };
-        let out = chat_detail(a.backend, a.model, system, &[json!({"role": "user", "content": user})], think, &extra, format).await;
+        let messages = [json!({"role": "user", "content": user})];
+        // (SM-20) a Workbench request (batch, sections, suggestions) that goes round in circles is made again
+        let out = match a.kit {
+            Some(_) => crate::ai::chat_detail_unlooped(a.backend, a.model, system, &messages, think, &extra, format).await,
+            None => chat_detail(a.backend, a.model, system, &messages, think, &extra, format).await,
+        };
         // what to read: the answer text; when there is none, a model that put its answer in its reasoning
         let mut from_reasoning = false;
         let mut parsed: Option<(Value, bool)> = None;

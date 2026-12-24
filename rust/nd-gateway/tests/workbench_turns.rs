@@ -43,7 +43,7 @@ fn studio_router(s: Studio) -> axum::Router {
                 // one fact, labelled with the first passage of the page it was given
                 let label = system.split("PASSAGES:").nth(1).and_then(|p| p.find("[S").map(|i| p[i..].split(']').next().unwrap_or("[S1").to_string())).unwrap_or("[S1".into());
                 (vec![format!("- The north gate is taxed {label}].")], 0)
-            } else if common::prompt_of(&v).contains("THINKING phase") { (vec!["1. The Iron Guild rules the gate [S1].".to_string()], 0) } else { let next = s.queue.lock().unwrap().pop_front(); next.unwrap_or_else(|| s.pieces.lock().unwrap().clone()) };
+            } else if common::prompt_of(&v).contains("THINKING phase") && s.queue.lock().unwrap().front().is_some_and(|(p, _)| p.first().is_some_and(|t| t.starts_with("THINK:"))) { s.queue.lock().unwrap().pop_front().unwrap() } else if common::prompt_of(&v).contains("THINKING phase") { (vec!["1. The Iron Guild rules the gate [S1].".to_string()], 0) } else { let next = s.queue.lock().unwrap().pop_front(); next.unwrap_or_else(|| s.pieces.lock().unwrap().clone()) };
             // a request that did not ask for a stream (the answer ladder's: the chat summary) gets one JSON answer
             if !v["stream"].as_bool().unwrap_or(false) {
                 return json_reply(200, json!({"choices": [{"message": {"content": pieces.concat()}, "finish_reason": "stop"}]}));
@@ -997,4 +997,45 @@ async fn takes_share_everything_but_the_tail() {
     let common = takes[0].bytes().zip(takes[1].bytes()).take_while(|(a, b)| a == b).count();
     assert_eq!((&seen[0]["messages"][0], seen[0]["messages"].as_array().unwrap().len()), (&seen[1]["messages"][0], seen[1]["messages"].as_array().unwrap().len()));
     assert!(takes[1].len() - common < 400 * 4 && common > takes[0].find("Who rules the north gate?").unwrap(), "{}: {}", takes[1].len() - common, &takes[1][common..]);
+}
+
+/// (SM-20) A working pass that only counts upwards is cut and made again, warmer and with a presence penalty
+#[tokio::test]
+async fn a_looping_thinking_pass_is_made_again() {
+    let r = rig("turn_loop_pass", vec!["The Iron Guild rules it [S1]."], 0).await;
+    let drifting: String = (0..200).map(|i| format!("Gate {i} is taxed at {} coins today. ", i * 7)).collect();
+    r.s.queue.lock().unwrap().push_back((vec![format!("THINK: {drifting}")], 0));
+    let (st, v) = r.ask(json!({"think": "medium", "tier": "high", "native": false})).await;
+    assert_eq!(st, 200, "{v}");
+    let done = r.finished(v["turn_id"].as_i64().unwrap()).await;
+    assert_eq!(done["message"]["content"], "The Iron Guild rules it [S1].", "{done}");
+    let seen = r.s.seen.lock().unwrap().clone();
+    assert_eq!(seen.len(), 4, "the pass, the pass again, its review and the answer");
+    assert_eq!(seen[0]["messages"], seen[1]["messages"]);
+    assert!(seen[0]["presence_penalty"].as_f64().unwrap_or(0.0) < 1.0, "{}", seen[0]);
+    assert_eq!(seen[1]["presence_penalty"].as_f64(), Some(1.0), "{}", seen[1]);
+    assert!(seen[1]["temperature"].as_f64().unwrap() > seen[0]["temperature"].as_f64().unwrap_or(0.7) - 0.001, "{}", seen[1]);
+    assert!(!seen[3]["messages"].to_string().contains("Gate 150"), "the loop went into the notes");
+}
+
+/// (SM-20) The same for a batch item: its JSON is asked for again, warmer
+#[tokio::test]
+async fn a_looping_batch_item_is_asked_again() {
+    let r = rig("batch_loop", vec![ENTITY], 0).await;
+    let looped = format!(r#"{{"entities": [{{"name": "Mara", "body": "{}"#, (0..100).map(|i| format!("She owes {i} coins to the guild. ")).collect::<String>());
+    r.s.queue.lock().unwrap().push_back((vec![looped], 0));
+    let jid = r.batch().await;
+    for _ in 0..200 {
+        if r.job(jid).await["status"] != "running" {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    let job = r.job(jid).await;
+    assert_eq!(job["status"], "completed", "{job}");
+    assert_eq!(job["result"]["items"][0]["name"], "Mara Voss", "{job}");
+    let seen = r.s.seen.lock().unwrap().clone();
+    assert_eq!(seen.len(), 2, "{seen:?}");
+    let t = |i: usize| seen[i]["temperature"].as_f64().unwrap();
+    assert!((t(1) - t(0) - 0.2).abs() < 0.001, "{} then {}", t(0), t(1));
 }

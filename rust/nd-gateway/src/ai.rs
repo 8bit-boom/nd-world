@@ -720,7 +720,8 @@ async fn stream_once(b: &Backend, model: &str, system: &str, messages: &[Value],
     let mut full: Vec<Value> = if system.is_empty() { vec![] } else { vec![json!({"role": "system", "content": system})] };
     full.extend(messages.iter().cloned());
     let think = task_think(b, model, think, extra, false);
-    let opts = b.call_options(model, think, extra);
+    let mut opts = b.call_options(model, think, extra);
+    nudge_after_loop(extra, &mut opts);
     let mut body = Map::new();
     body.insert("model".into(), json!(model));
     body.insert("messages".into(), Value::Array(full));
@@ -865,7 +866,7 @@ async fn stream_once(b: &Backend, model: &str, system: &str, messages: &[Value],
             // (SM-10) a loop, or (Small) a thought past its cap: stop reading, which closes the stream
             if !yielded && thinking_chars > checked + 200 {
                 checked = thinking_chars;
-                if crate::world_workbench::light::repeating_tail(&thought).is_some() {
+                if crate::world_workbench::light::repeating_exactly(&thought).is_some() {
                     stopped = Some("its thinking was going round in circles");
                 } else if cap.is_some_and(|c| thinking_chars > c) {
                     stopped = Some("it thought past the limit for a small model");
@@ -1272,6 +1273,9 @@ fn job_from(cfg: &Config, db: &rusqlite::Connection, is_gm: bool, b: &Map<String
     if extra.contains_key("num_predict") && !crate::edits::py_truthy_pub(b.get("answer_only")) {
         extra.insert("_user_cap".into(), json!(true));
     }
+    if crate::edits::py_truthy_pub(b.get("loop_retry")) {
+        extra.insert("_loop_retry".into(), json!(true));
+    }
     if let (true, Some(t @ ("small" | "compact" | "large"))) = (is_gm, b.get("tier").and_then(Value::as_str)) {
         extra.insert("_tier".into(), json!(t));
     }
@@ -1664,13 +1668,37 @@ pub(crate) async fn generate_chat(b: &Backend, model: &str, system: &str, messag
     generate_chat_format(b, model, system, messages, think, extra, None).await
 }
 
+/// (SM-20) A request made again because its answer repeated itself: warmer, and (prose only: `chat_request` takes it back from JSON) with a presence penalty
+fn nudge_after_loop(extra: &Map<String, Value>, opts: &mut Map<String, Value>) {
+    if extra.contains_key("_loop_retry") {
+        let t = opts.get("temperature").and_then(Value::as_f64).unwrap_or(0.7);
+        opts.insert("temperature".into(), json!(((t + 0.2) * 100.0).round() / 100.0));
+        opts.insert("presence_penalty".into(), json!(1.0));
+    }
+}
+
+/// `chat_detail` for an answer that must not go round in circles (SM-20): one that does is asked for once more, warmer
+pub(crate) async fn chat_detail_unlooped(b: &Backend, model: &str, system: &str, messages: &[Value], think: bool, extra: &Map<String, Value>, format: Option<&Value>) -> ChatOut {
+    let mut extra = extra.clone();
+    extra.insert("_guard".into(), json!(true));
+    let out = chat_detail(b, model, system, messages, think, &extra, format).await;
+    if crate::world_workbench::light::repeating_tail(&out.text).is_none() {
+        return out;
+    }
+    eprintln!("[ai] {model}: the answer repeated itself; asking once more");
+    extra.insert("_loop_retry".into(), json!(true));
+    let again = chat_detail(b, model, system, messages, think, &extra, format).await;
+    if again.text.trim().is_empty() { out } else { again }
+}
+
 /// The body of one non-streamed chat call, and what it settled on: whether the model thinks (a structured call is "not thinking" for a profile model unless
 /// the request chose a level) and the full message list (system first). Shared by `generate_chat_format` and `chat_detail`.
 fn chat_request(b: &Backend, model: &str, system: &str, messages: &[Value], think: bool, extra: &Map<String, Value>, format: Option<&Value>) -> (Map<String, Value>, bool, Vec<Value>) {
     let mut full: Vec<Value> = if system.is_empty() { vec![] } else { vec![json!({"role": "system", "content": system})] };
     full.extend(messages.iter().cloned());
     let think = task_think(b, model, think, extra, format.is_some());
-    let opts = b.call_options(model, think, extra);
+    let mut opts = b.call_options(model, think, extra);
+    nudge_after_loop(extra, &mut opts);
     let mut body = Map::new();
     body.insert("model".into(), json!(model));
     body.insert("messages".into(), Value::Array(full.clone()));
@@ -1873,7 +1901,7 @@ async fn generate_once(b: &Backend, model: &str, system: &str, messages: &[Value
     if thinking > 0 {
         let cut = sent.is_some() && choice.get("finish_reason").and_then(Value::as_str) == Some("length");
         // a thought the server left inside the answer text is looked at too
-        let looped = crate::world_workbench::light::repeating_tail(if reasoning.is_empty() { &content } else { reasoning }).is_some();
+        let looped = if reasoning.is_empty() { crate::world_workbench::light::repeating_tail(&content) } else { crate::world_workbench::light::repeating_exactly(reasoning) }.is_some();
         return (format!("[empty response from {model} — it produced {thinking} character(s) of hidden \"thinking\" output but no final answer (usually means it ran out of output budget mid-reasoning). Try a shorter prompt, a higher response-length limit, or a non-reasoning model.]"), Some(Thought { cut, sent: sent.unwrap_or(0), looped }));
     }
     let detail = match choice.get("finish_reason").and_then(|r| r.as_str()).filter(|r| !r.is_empty()) {
@@ -3154,6 +3182,17 @@ mod thought_tests {
         let (b, seen) = mock(vec![(endless, "Read to the end.", "stop")]).await;
         assert_eq!(streamed(&b, json!({"_tier": "large"})).await.0, "Read to the end.");
         assert_eq!(seen.lock().unwrap().len(), 1);
+    }
+
+    /// (SM-20) a section (prose) that goes round is asked for once more with a presence penalty
+    #[tokio::test]
+    async fn a_looping_answer_is_asked_for_again_warmer() {
+        let looped: &'static str = Box::leak((0..100).map(|i| format!("Room {i} holds {} crates. ", i * 7)).collect::<String>().into_boxed_str());
+        let (b, seen) = mock(vec![("", looped, "stop"), ("", "A quiet hall.", "stop")]).await;
+        let out = chat_detail_unlooped(&b, "qwen-test", "sys", &user(), false, &map(json!({"temperature": 0.6})), None).await;
+        assert_eq!(out.text, "A quiet hall.");
+        let s = seen.lock().unwrap().clone();
+        assert_eq!((s.len(), s[1]["temperature"].as_f64(), s[1]["presence_penalty"].as_f64()), (2, Some(0.8), Some(1.0)), "{s:?}");
     }
 
     #[tokio::test]

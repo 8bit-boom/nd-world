@@ -654,8 +654,23 @@ const NO_MODEL: &str = "The AI is not set up: choose a model in Settings first";
 /// One model call read to the end (the thinking passes and the Deep read's extracts): its text. Errors inside the stream are left to the final answer, as the page did.
 async fn collect(cfg: &Config, db: &Db, mut body: Map<String, Value>, p: &mut Progress) -> Result<String, String> {
     p.mark(&mut body);
-    let mut rx = crate::ai::turn_stream(cfg, &db.c(), &body).ok_or_else(|| NO_MODEL.to_string())?;
-    let mut out = String::new();
+    let (mut out, looped) = collect_once(cfg, db, &body, p).await?;
+    // (SM-20) a pass that goes round in circles is made once more, warmer and with a presence penalty
+    if looped {
+        p.diag.push("A working pass started repeating itself, so it was asked again.".into());
+        body.insert("loop_retry".into(), json!(true));
+        let again = collect_once(cfg, db, &body, p).await?.0;
+        if !again.trim().is_empty() {
+            out = again;
+        }
+    }
+    Ok(crate::ai::strip_leaked_reasoning_logged(&out, "the model", "a working pass"))
+}
+
+/// The text of one streamed pass, and whether it was cut for repeating itself (leaving the loop closes the stream)
+async fn collect_once(cfg: &Config, db: &Db, body: &Map<String, Value>, p: &mut Progress) -> Result<(String, bool), String> {
+    let mut rx = crate::ai::turn_stream(cfg, &db.c(), body).ok_or_else(|| NO_MODEL.to_string())?;
+    let (mut out, mut checked) = (String::new(), 0usize);
     while let Some(line) = rx.recv().await {
         match parse_event(&line) {
             Ev::Token(t) => out.push_str(&t),
@@ -663,8 +678,21 @@ async fn collect(cfg: &Config, db: &Db, mut body: Map<String, Value>, p: &mut Pr
             Ev::Note(n) => p.note_retry(&n),
             _ => {}
         }
+        if out.len() >= checked + 200 {
+            checked = out.len();
+            if let Some(keep) = super::light::repeating_tail(&out) {
+                out.truncate(keep);
+                return Ok((out, true));
+            }
+        }
     }
-    Ok(crate::ai::strip_leaked_reasoning_logged(&out, "the model", "a working pass"))
+    match super::light::repeating_tail(&out) {
+        Some(keep) => {
+            out.truncate(keep);
+            Ok((out, true))
+        }
+        None => Ok((out, false)),
+    }
 }
 
 // ── the turn ───────────────────────────────────────────────────────────────────────────────────────────────────────

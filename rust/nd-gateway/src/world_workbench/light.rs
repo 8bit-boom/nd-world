@@ -139,6 +139,9 @@ const MIN_LOOPED: usize = 400;
 /// Inside a file, a paste-ready text or a table, rows repeat on purpose: only this much of it is a loop (SM-06)
 const BLOCK_LOOPED: usize = 1500;
 const BLOCK_REPEATS: usize = 40;
+/// ... with numbers blanked a loop needs more copies: a short table of levels or prices is alike too
+const MIN_NEAR_REPEATS: usize = 12;
+const MIN_NEAR_LOOPED: usize = 600;
 
 /// The fence still open at the end of `text`: its length in backticks and its info string
 fn open_fence(text: &str) -> Option<(usize, &str)> {
@@ -164,23 +167,49 @@ fn in_rows(text: &str) -> bool {
 /// When `text` ends in the same stretch of words over and over: how many bytes of it to keep (everything up to and including the first copy).
 /// Runs of punctuation (`-----`, `=====`) are not a loop.
 pub(crate) fn repeating_tail(text: &str) -> Option<usize> {
-    let tail: Vec<(usize, char)> = {
-        let mut v: Vec<(usize, char)> = text.char_indices().rev().take(LOOK_BACK).collect();
-        v.reverse();
-        v
-    };
+    let tail = last_chars(text);
+    // (SM-20) a loop that counts as it goes ("Room 12 holds 84 crates", "Room 13 holds 91 crates") is one with every number read as `#`
+    loop_in(text, &tail, MIN_REPEATS, MIN_LOOPED).or_else(|| loop_in(text, &numbers_blanked(&tail), MIN_NEAR_REPEATS, MIN_NEAR_LOOPED))
+}
+
+/// The same without the counting loops, for a thought: a model that works through many like sums is not going round
+pub(crate) fn repeating_exactly(text: &str) -> Option<usize> {
+    loop_in(text, &last_chars(text), MIN_REPEATS, MIN_LOOPED)
+}
+
+fn last_chars(text: &str) -> Vec<(usize, char)> {
+    let mut v: Vec<(usize, char)> = text.char_indices().rev().take(LOOK_BACK).collect();
+    v.reverse();
+    v
+}
+
+/// Each run of digits as one `#`, at the place of its first digit
+fn numbers_blanked(tail: &[(usize, char)]) -> Vec<(usize, char)> {
+    let mut out: Vec<(usize, char)> = Vec::with_capacity(tail.len());
+    let mut in_number = false;
+    for &(at, c) in tail {
+        let digit = c.is_ascii_digit();
+        if !(digit && in_number) {
+            out.push((at, if digit { '#' } else { c }));
+        }
+        in_number = digit;
+    }
+    out
+}
+
+fn loop_in(text: &str, tail: &[(usize, char)], min_repeats: usize, min_looped: usize) -> Option<usize> {
     let n = tail.len();
-    if n < MIN_LOOPED {
+    if n < min_looped {
         return None;
     }
-    for unit in 1..=MAX_UNIT.min(n / MIN_REPEATS) {
+    for unit in 1..=MAX_UNIT.min(n / min_repeats) {
         // how far back every character equals the one a unit later
         let mut matched = 0;
         while matched + unit < n && tail[n - 1 - matched].1 == tail[n - 1 - matched - unit].1 {
             matched += 1;
         }
         let looped = matched + unit;
-        if looped >= MIN_LOOPED && looped / unit >= MIN_REPEATS && tail[n - unit..].iter().any(|(_, c)| c.is_alphabetic()) {
+        if looped >= min_looped && looped / unit >= min_repeats && tail[n - unit..].iter().any(|(_, c)| c.is_alphabetic()) {
             // blanks to fill in and table rules are not a loop
             let filler = tail[n - unit..].iter().filter(|(_, c)| matches!(c, '_' | '|' | '-' | '.') || c.is_whitespace()).count();
             if filler * 2 > unit {
@@ -331,9 +360,22 @@ mod tests {
 
     #[test]
     fn ordinary_text_rules_and_short_repeats_are_left_alone() {
-        let prose: String = (0..60).map(|i| format!("Room {i} holds {} crates of salt. ", i * 7)).collect();
+        let prose: String = ["salt", "rope", "amber", "iron", "silk", "tar", "grain", "wine", "coal", "fur", "glass", "oil", "lime", "wax", "hemp", "tin", "lead", "dye", "honey", "paper"].iter().enumerate()
+            .flat_map(|(i, w)| [format!("Room {i} holds {} crates of {w}. ", i * 7), format!("Its door is marked with the sign of {w}. ")]).collect();
         assert_eq!(repeating_tail(&prose), None);
         assert_eq!(repeating_tail(&format!("{prose}{}", "-".repeat(900))), None);
         assert_eq!(repeating_tail(&format!("{prose}{}", "Name: ______\n".repeat(6))), None);
+        // a short progression differs only in its numbers, and is not a loop
+        let levels: String = (1..=10).map(|i| format!("Level {i}: +{i} to hit and {} hit points.\n", i * 6)).collect();
+        assert_eq!(repeating_tail(&format!("{prose}\n{levels}")), None);
+    }
+
+    #[test]
+    fn a_loop_that_only_counts_is_caught() {
+        let start = "The vault is described below. ";
+        let drifting: String = (0..60).map(|i| format!("Room {i} holds {} crates of salt. ", i * 7)).collect();
+        let text = format!("{start}{drifting}");
+        let keep = repeating_tail(&text).expect("a counting loop");
+        assert!(keep < start.len() + 250 && text[..keep].starts_with(start), "{keep}");
     }
 }
