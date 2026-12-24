@@ -196,6 +196,28 @@ changed is said after the import and on the settings page. Never changed: focus 
 do nothing in High contrast or forced colours. A few buttons have their border written into the page itself; they follow the colours, not the line style. `cut`
 corners drop the shadow.
 
+### `ornaments` and `brand` (v2)
+
+```json
+"ornaments": {"frame": "gilded", "divider": "vine", "heading": "star", "bullet": "moon"},
+"brand": {"logo": "ouroboros", "text": "world", "tab_icon": true}
+```
+
+Every drawing is a built-in name, or `{"builtin": "…"}`, or `{"asset": "name"}` from `assets`.
+
+| Key | What it does | Built-ins and values |
+|-----|--------------|----------------------|
+| `ornaments.frame` | a drawing cut in nine parts around boxes | `gilded` `iron` `thorn` `deco` `runic` `circuit` `tape` `scroll`; `slice` 10 .. 45 (% of the drawing, default 30), `width` 6 .. 32 px (default 16, at most 14 on a phone), `on`: any of `card` `panel` `dialog` `hero` (default all) |
+| `ornaments.divider` | `<hr>` and under `h2` | a divider name (as `hero.divider`) |
+| `ornaments.heading` | a small mark beside `h1` / `h2` | an emblem name; `place`: `before` (default), `after` (with a divider: `h1` only) |
+| `ornaments.bullet` | list marks in entry text | an emblem name |
+| `brand.logo` | 28 px drawing in the bar | an emblem name |
+| `brand.text` | in place of "N&D WORLD" | 1 .. 24 characters, or `world` for the world's name |
+| `brand.tab_icon` | the browser tab's icon | `true` (the logo), or a drawing |
+
+Cards get a frame only where they are at least 220 px wide (grid and compact lists, not on a phone). A framed box has square corners and no `cut`. On a phone a logo
+stands without its name (the link is still called "<world> home"). Ornaments do nothing in High contrast; the brand stays.
+
 ### `assets` (v2)
 
 ```json

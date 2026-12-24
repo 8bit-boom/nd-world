@@ -142,3 +142,11 @@ pub const CUT_BOX_PX: u32 = 12;
 pub const CUT_CONTROL_PX: u32 = 7;
 /// The surface alpha of the `glass` shape.
 pub const GLASS_ALPHA: f64 = 0.82;
+
+/// Ornaments (TH-21): the slice (percent) and width (px) of a frame, and its widest on a phone.
+pub const FRAME_SLICE: (f64, f64, f64) = (30.0, 10.0, 45.0);
+pub const FRAME_WIDTH: (f64, f64, f64) = (16.0, 6.0, 32.0);
+pub const FRAME_PHONE_MAX_PX: u32 = 14;
+/// The frames that ship with the app in `static/theme/frames/<name>.svg`.
+pub const BUILTIN_FRAMES: [&str; 8] = ["gilded", "iron", "thorn", "deco", "runic", "circuit", "tape", "scroll"];
+pub const BRAND_TEXT_MAX_CHARS: usize = 24;

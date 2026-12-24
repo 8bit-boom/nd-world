@@ -186,6 +186,12 @@ a:hover { text-decoration: underline; }
   white-space: nowrap;
 }
 .logo span { color: var(--neon2-ink, var(--neon2)); }
+/* a theme's own logo and name (TH-21): the drawing is 28 px high, a long name is cut off rather than push the menu away */
+.logo--brand { display: inline-flex; align-items: center; gap: .5rem; min-width: 0; max-width: min(22rem, 40vw); }
+.logo-mark { width: 28px; height: 28px; flex: none; object-fit: contain; }
+.logo--brand .logo-text { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+/* on a phone the bar has no more room than "N&D WORLD" takes: a drawing stands alone (the link keeps its name), a bare name is cut */
+@media (max-width: 640px) { .logo--brand { max-width: 5.5rem; } .logo--brand:has(.logo-mark) .logo-text { display: none; } }
 
 .search-form { display: flex; gap: .3rem; flex: 1; min-width: 140px; max-width: 300px; }
 .search-form input, .filter-form input {

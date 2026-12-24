@@ -41,6 +41,7 @@
   <script src="/static/js/nd-a11y-controls.js?v={{ asset_v('js/nd-a11y-controls.js') }}" defer></script>
   <script src="/static/js/command-palette.js?v={{ asset_v('js/command-palette.js') }}" defer></script>
   {% if world %}
+  {% if world_theme.tab_icon %}<link rel="icon" href="{{ world_theme.tab_icon }}">{% endif %}
   {% if world_theme.google_fonts_url %}<link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="stylesheet" href="{{ world_theme.google_fonts_url }}">{% endif %}
   {% if world_theme.css_href %}<link rel="stylesheet" href="{{ world_theme.css_href }}">{% endif %}
@@ -101,7 +102,9 @@
 {% endif %}
 <a href="#main-content" class="skip-link">Skip to content</a>
 <nav class="topbar">
-  <a class="logo" href="{{ '/'|wq }}">N&amp;D <span>WORLD</span></a>
+  {# TH-21: a theme's own logo and name in place of "N&D WORLD"; the link keeps its target and place #}
+  {% if world and world_theme.brand %}<a class="logo logo--brand" href="{{ '/'|wq }}" aria-label="{{ world.name }} home">{% if world_theme.brand.logo %}<img class="logo-mark" src="{{ world_theme.brand.logo }}" alt="" width="28" height="28">{% endif %}{% if world_theme.brand.world %}<span class="logo-text" data-i18n-skip>{{ world.name }}</span>{% elif world_theme.brand.text %}<span class="logo-text" data-i18n-skip>{{ world_theme.brand.text }}</span>{% else %}<span class="logo-text">N&amp;D <span>WORLD</span></span>{% endif %}</a>
+  {% else %}<a class="logo" href="{{ '/'|wq }}">N&amp;D <span>WORLD</span></a>{% endif %}
 
   <!-- World switcher -->
   <div class="world-switcher">

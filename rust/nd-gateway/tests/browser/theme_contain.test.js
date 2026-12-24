@@ -41,6 +41,8 @@ const EXTREME = (place) => ({
   shape: 'cut thick glow',
   areas: AREAS,
   kinds: { character: '#ff0000', location: '#00ff00', note: '#101010' },
+  ornaments: { frame: { builtin: 'thorn', width: 32, slice: 45 }, divider: 'swords', heading: { builtin: 'eye', place: 'before' }, bullet: 'skull' },
+  brand: { logo: 'ouroboros', text: 'The Great Golden Wyrm 24', tab_icon: true },
   v: 2, name: 'Extreme', accent: '#e8b84a', bg: '#101018', bg2: '#161620', bg3: '#1e1e2a', text: '#e8e8f0', text_dim: '#a0a0b0', hero_letter_spacing: '1em',
   hero: {
     min_height: 120, wide: true, emblem: emblem(place), divider: 'swords', subtitle: { style: 'spaced', color: '#ffffff' },

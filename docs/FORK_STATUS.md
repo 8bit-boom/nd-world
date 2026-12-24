@@ -33,6 +33,7 @@ list is dominated by invalid/test-only probes and the explicit exceptions above,
 
 ### World themes, pass 4 ("App skin")
 - [x] TH-07 `shape` (six matched sets or corner / line / depth words), `areas` (15 parts of the app) and `kinds`, with readable letters worked out per surface and person look; High contrast unchanged.
+- [x] TH-21 `ornaments` (eight nine-part frames, divider, heading mark, list bullet) and `brand` (logo, name, tab icon) in the bar.
 - Differences from the plan: `docs/WORLD_THEMES_PLAN.md` section 6. Not verified: a real phone, browsers other than Chromium.
 - Not built yet (later passes): local fonts, `.ndtheme` bundles, surfaces and the light pair, preview/editor, gallery, AI helper, extra CSS.
 

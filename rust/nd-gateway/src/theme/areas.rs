@@ -870,7 +870,7 @@ pub(crate) mod tests {
     fn a_card_keeps_the_stripe_of_its_kind_and_the_sheet_stays_within_its_cap() {
         let areas: Map<String, Value> = AREA_SELECTORS.iter().map(|(n, _)| (n.to_string(), json!({"bg": "#202030", "text": "#ffffff", "border": "#ff0000", "radius": 24, "border_width": 4, "shadow": "glow", "alpha": 0.8}))).collect();
         // no palette of its own: every colour rule is written for each of the three looks
-        let (t, _) = theme(json!({"shape": "cut thick", "areas": areas}));
+        let (t, _) = theme(json!({"shape": "cut thick", "areas": areas, "ornaments": {"frame": "thorn", "divider": "vine", "heading": "star", "bullet": "moon"}}));
         let css = sheet(&t, "#00f0ff");
         assert!(css.len() > 1000 && css.len() < THEME_CSS_MAX_BYTES * 3 / 4, "{}", css.len());
         assert!(!css.contains(".entity-card:not(:hover){border-color"), "the left edge of a striped card is its kind's");
@@ -880,8 +880,8 @@ pub(crate) mod tests {
     fn odd_values_never_reach_the_sheet() {
         for bad in ["</style>", "}", "\\", "javascript:alert(1)", "\u{0}", "url(http://x)", &"x".repeat(1_000_000)] {
             let (t, _) = theme(json!({"shape": bad, "areas": {"card": {"bg": bad, "text": bad, "border": bad, "radius": bad, "border_style": bad, "shadow": bad}, bad: {}},
-                "kinds": {"item": bad}}));
-            assert!(t.skin.is_empty(), "{:?}", t.skin);
+                "kinds": {"item": bad}, "ornaments": {"frame": bad, "divider": {"asset": bad}, "heading": {"builtin": bad}}, "brand": {"logo": bad, "tab_icon": bad}}));
+            assert!(t.skin.is_empty() && t.ornaments.is_empty() && t.brand.is_empty(), "{:?} {:?} {:?}", t.skin, t.ornaments, t.brand);
             assert_eq!(sheet(&t, "#00f0ff").lines().count(), 1);
         }
     }

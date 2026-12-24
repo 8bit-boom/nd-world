@@ -12,6 +12,7 @@ pub mod compile;
 pub mod contrast;
 pub mod history;
 pub mod limits;
+pub mod ornaments;
 pub mod reader;
 pub mod report;
 pub mod routes;
@@ -62,7 +63,7 @@ pub fn render_theme(stored: &Map<String, Value>, accent: &str, world_id: Option<
 /// What `_hero.html` and `base.html` need of the v2 part of a theme: `emblem` {place, glow, layers[{n, tint, src}]}, `hero_min_height` and `css_href`.
 fn add_v2_view(theme: &mut Map<String, Value>, stored: &Map<String, Value>, accent: &str, world_id: Option<i64>, calm: bool) {
     use schema::{parse, Place, Source};
-    if !["hero", "assets", "backgrounds", "ambience", "shape", "areas", "kinds"].iter().any(|k| stored.contains_key(*k)) {
+    if !["hero", "assets", "backgrounds", "ambience", "shape", "areas", "kinds", "ornaments", "brand"].iter().any(|k| stored.contains_key(*k)) {
         return;
     }
     let (t, _) = parse(stored, Source::Stored);
@@ -125,6 +126,20 @@ fn add_v2_view(theme: &mut Map<String, Value>, stored: &Map<String, Value>, acce
             };
             theme.insert("emblem".into(), serde_json::json!({"place": place, "glow": e.glow.is_some(), "layers": layers}));
         }
+    }
+    // TH-21: the bar's logo and name, and the tab icon
+    let drawing = |d: Option<&schema::LayerSrc>| d.and_then(|d| ornaments::url(&t.assets, d, "emblems")).unwrap_or_default();
+    if t.brand.logo.is_some() || t.brand.text.is_some() {
+        let (text, world) = match &t.brand.text {
+            Some(ornaments::BrandText::Own(s)) => (s.clone(), false),
+            Some(ornaments::BrandText::World) => (String::new(), true),
+            None => (String::new(), false),
+        };
+        theme.insert("brand".into(), serde_json::json!({"logo": drawing(t.brand.logo.as_ref()), "text": text, "world": world}));
+    }
+    let tab = drawing(t.brand.tab_source());
+    if !tab.is_empty() {
+        theme.insert("tab_icon".into(), Value::String(tab));
     }
     let text = nd_render::py_dumps(&Value::Object(stored.clone()));
     theme.insert("css_href".into(), Value::String(format!("/worlds/{wid}/theme.css?v={}", compile::hash_of(&text, accent))));

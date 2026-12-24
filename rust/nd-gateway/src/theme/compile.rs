@@ -200,7 +200,8 @@ pub fn compile(t: &Theme, accent: &str) -> String {
         super::title::css(t.hero.title.as_ref(), t.hero.subtitle.as_ref(), &behind, &mut out);
         divider_css(t, &mut out);
     }
-    super::areas::css(&t.skin, &t.flat, accent, &[], &mut out);
+    super::areas::css(&t.skin, &t.flat, accent, t.ornaments.framed(), &mut out);
+    super::ornaments::css(&t.ornaments, &t.assets, &mut out);
     if out.len() > THEME_CSS_MAX_BYTES {
         out.truncate(0);
     }

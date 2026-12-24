@@ -1,6 +1,6 @@
-// TH-07 in a real browser: each area's computed style on the app's own pages, a focus ring that stays visible, boxes that keep their size but for
-// the border a shape adds, a Contrast look that nothing changes, every text readable with each of the six shape words.
-// The gateway runs on a temporary database.
+// TH-07 and TH-21 in a real browser: each area's computed style on the app's own pages, a focus ring that stays visible, boxes that keep their size but for
+// the border a shape adds, a Contrast look that nothing changes, every text readable with each of the six shape words, frames on a card of 1 line and of 40,
+// and the world's own name and drawing in the bar at 360 px. The gateway runs on a temporary database.
 'use strict';
 const { test, before, after } = require('node:test');
 const assert = require('node:assert/strict');
@@ -148,12 +148,12 @@ const everything = (page) => page.evaluate(() => [...document.querySelectorAll('
   return [e.tagName, s.color, s.backgroundColor, s.borderTopColor, s.borderTopWidth, s.borderTopStyle, s.borderImageSource, s.borderTopLeftRadius, s.boxShadow, s.textTransform, getComputedStyle(e, '::before').content, getComputedStyle(e, '::after').content].join('|');
 }));
 
-test('the Contrast look is not changed by shapes or areas', { skip: pre.skip }, async () => {
+test('the Contrast look is not changed by shapes, areas or ornaments', { skip: pre.skip }, async () => {
   const page = await open(1280, 'contrast');
   const settle = async () => { await page.goto('/entity/900'); await page.waitForTimeout(400); return everything(page); };
   await clear(page);
   const plain = await settle();
-  await T.importTheme(page, gw, { v: 2, shape: 'cut thick glow', areas: { card: { bg: '#ff0000' }, panel: { bg: '#00ff00' }, link: { text: '#ff0000' } }, kinds: { character: '#ff0000' } });
+  await T.importTheme(page, gw, { v: 2, shape: 'cut thick glow', areas: { card: { bg: '#ff0000' }, panel: { bg: '#00ff00' }, link: { text: '#ff0000' } }, kinds: { character: '#ff0000' }, ornaments: { frame: 'gilded', divider: 'vine', heading: 'star', bullet: 'moon' } });
   assert.deepEqual(await settle(), plain);
   await page.context().close();
 });
@@ -179,3 +179,53 @@ for (const shape of ['parchment', 'terminal', 'steel', 'velvet', 'paper', 'glass
   });
 }
 
+test('a frame holds a card of one line and of forty, on a desk and on a phone, with no text under it', { skip: pre.skip }, async () => {
+  for (const [w, path, sel] of [[1280, '/kind/character', '.entity-card'], [1280, '/entity/900', '.prose'], [360, '/entity/900', '.prose'], [360, '/', '.hero']]) {
+    const page = await open(w);
+    await T.importTheme(page, gw, { v: 2, ornaments: { frame: { builtin: 'gilded', width: 32 } } });
+    await page.goto(path);
+    await page.waitForTimeout(250);
+    const boxes = await page.$$eval(sel, (es) => es.map((e) => {
+      const s = getComputedStyle(e), r = e.getBoundingClientRect(), b = parseFloat(s.borderTopWidth);
+      const inside = [...e.querySelectorAll('*')].filter((c) => c.offsetWidth && [...c.childNodes].some((n) => n.nodeType === 3 && n.textContent.trim()));
+      const under = inside.filter((c) => { const q = c.getBoundingClientRect(); return q.left < r.left + b - 1 || q.right > r.right - b + 1 || q.top < r.top + b - 1 || q.bottom > r.bottom - b + 1; }).map((c) => c.className || c.tagName);
+      return { image: s.borderImageSource, border: b, h: r.height, w: r.width, under };
+    }));
+    assert.ok(boxes.length >= 1, `${w} ${path}`);
+    for (const b of boxes) {
+      assert.ok(b.image.includes('/static/theme/frames/gilded.svg'), `${w} ${path} ${JSON.stringify(b)}`);
+      assert.equal(b.border, w < 640 ? 14 : 32, `${w} ${path}`);
+      assert.deepEqual(b.under, [], `${w} ${path} text under the frame`);
+    }
+    if (sel === '.entity-card') assert.ok(boxes.length >= 2 && Math.max(...boxes.map((b) => b.h)) > 2 * 60, 'a long card was among them');
+    assert.ok((await T.overflow(page)).scrollWidth <= (await T.overflow(page)).clientWidth + 1, `${w} ${path} sideways`);
+    await T.shot(page, `th21-frame${sel.replace('.', '-')}-${w}`);
+    await page.context().close();
+  }
+});
+
+test('the brand is text, keeps the menu button on the screen at 360 px, and its tab icon is from this server', { skip: pre.skip }, async () => {
+  for (const [w, text] of [[360, '<img src=x onerror=1>'], [360, 'WWWWWWWWWWWWWWWWWWWWWWWW'], [1280, 'world']]) {
+    const page = await open(w);
+    await T.importTheme(page, gw, { v: 2, brand: { logo: 'ouroboros', text, tab_icon: true } });
+    await page.goto('/');
+    await page.waitForSelector('.logo--brand');
+    const name = T.sql(gw, 'SELECT name FROM worlds WHERE id = 1')[0].name;
+    assert.equal(await page.getAttribute('.logo--brand', 'aria-label'), name + ' home');
+    assert.equal(await page.$eval('.logo--brand .logo-text', (e) => e.textContent), text === 'world' ? name : text);
+    assert.equal(await page.$$eval('.logo--brand img', (es) => es.length), 1, 'markup in the text made no element');
+    assert.equal(await page.$eval('.logo-mark', (e) => e.getBoundingClientRect().height), 28);
+    const icon = await page.$eval('link[rel="icon"]', (e) => e.href);
+    assert.ok(icon.startsWith(gw.base + '/'), icon);
+    assert.equal((await page.request.get(icon)).status(), 200);
+    if (w === 360) {
+      const at = await page.$eval('#nav-toggle', (e) => { const r = e.getBoundingClientRect(); return { r: r.right, hit: e.contains(document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2)) }; });
+      assert.ok(at.r <= 360 && at.hit, JSON.stringify(at));
+    }
+    assert.ok((await T.overflow(page)).scrollWidth <= (await T.overflow(page)).clientWidth + 1, `${w} sideways`);
+    assert.deepEqual(T.outside(page, gw), []);
+    assert.deepEqual(page.__problems, []);
+    await T.shot(page, `th21-brand-${w}-${text === 'world' ? 'world' : text.length}`);
+    await page.context().close();
+  }
+});

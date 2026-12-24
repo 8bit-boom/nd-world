@@ -4,6 +4,7 @@
 use super::limits::*;
 use super::ambience::Ambience;
 use super::areas::Skin;
+use super::ornaments::{Brand, Ornaments};
 use super::background::Backgrounds;
 use super::title::{Subtitle, Title};
 use serde_json::{json, Map, Value};
@@ -268,15 +269,17 @@ pub struct Theme {
     pub ambience: Option<Ambience>,
     /// `shape`, `areas` and `kinds` (TH-07).
     pub skin: Skin,
+    pub ornaments: Ornaments,
+    pub brand: Brand,
     pub assets: Vec<(String, AssetSrc)>,
     /// A file said it is newer than this server knows.
     pub newer: bool,
 }
 
 impl Theme {
-    /// Whether the app's own look (cards, buttons, the bar) is set.
+    /// Whether the app's own look (cards, buttons, frames, the bar) is set.
     pub fn has_skin(&self) -> bool {
-        !self.skin.is_empty()
+        !self.skin.is_empty() || !self.ornaments.is_empty() || !self.brand.is_empty()
     }
 
     /// Whether the file carried anything beyond the flat palette.
@@ -313,6 +316,7 @@ impl Theme {
                 out.insert("ambience".into(), super::ambience::value(a));
             }
             super::areas::insert(&mut out, &self.skin);
+            super::ornaments::insert(&mut out, &self.ornaments, &self.brand);
             let mut a = Map::new();
             for (name, src) in &self.assets {
                 if let AssetSrc::Stored { id, kind, url, ends } = src {
@@ -359,6 +363,7 @@ impl Theme {
             out.insert("ambience".into(), super::ambience::value(a));
         }
         super::areas::insert(&mut out, &self.skin);
+        super::ornaments::insert(&mut out, &self.ornaments, &self.brand);
         let mut assets = Map::new();
         for (name, src) in &self.assets {
             if let Some(v) = inline(src) {
@@ -397,6 +402,7 @@ impl Theme {
                 self.hero.divider = None;
             }
         }
+        self.prune_ornaments(notes);
         let have: Vec<String> = self.assets.iter().map(|(n, _)| n.clone()).collect();
         for (which, b) in [("hero", &mut self.backgrounds.hero), ("page", &mut self.backgrounds.page)] {
             let Some(bg) = b else { continue };
@@ -419,6 +425,37 @@ impl Theme {
         }
     }
 
+    /// Drops the ornaments and brand drawings whose asset is not declared.
+    fn prune_ornaments(&mut self, notes: &mut Vec<Note>) {
+        let have: Vec<String> = self.assets.iter().map(|(n, _)| n.clone()).collect();
+        let mut gone = |path: &str, src: &LayerSrc| {
+            let LayerSrc::Asset(n) = src else { return false };
+            let missing = !have.contains(n);
+            if missing {
+                notes.push(Note { path: path.into(), level: Level::Dropped, text: format!("`{path}` uses the asset \"{n}\", which is not in `assets` or could not be used; it was not used") });
+            }
+            missing
+        };
+        if self.ornaments.frame.as_ref().is_some_and(|f| gone("ornaments.frame", &f.src)) {
+            self.ornaments.frame = None;
+        }
+        if self.ornaments.divider.as_ref().is_some_and(|d| gone("ornaments.divider", d)) {
+            self.ornaments.divider = None;
+        }
+        if self.ornaments.heading.as_ref().is_some_and(|h| gone("ornaments.heading", &h.src)) {
+            self.ornaments.heading = None;
+        }
+        if self.ornaments.bullet.as_ref().is_some_and(|d| gone("ornaments.bullet", d)) {
+            self.ornaments.bullet = None;
+        }
+        if self.brand.logo.as_ref().is_some_and(|d| gone("brand.logo", d)) {
+            self.brand.logo = None;
+        }
+        if matches!(&self.brand.tab_icon, Some(super::ornaments::TabIcon::Drawing(d)) if gone("brand.tab_icon", d)) || (self.brand.logo.is_none() && self.brand.tab_icon == Some(super::ornaments::TabIcon::Logo)) {
+            self.brand.tab_icon = None;
+        }
+    }
+
     /// Names of the assets the theme uses.
     pub fn used_assets(&self) -> Vec<&str> {
         let mut v = vec![];
@@ -433,6 +470,12 @@ impl Theme {
             v.push(n.as_str());
         }
         v.extend(self.backgrounds.asset_names());
+        let o = &self.ornaments;
+        let skin = [o.frame.as_ref().map(|f| &f.src), o.divider.as_ref(), o.heading.as_ref().map(|h| &h.src), o.bullet.as_ref(), self.brand.logo.as_ref(), self.brand.tab_source()];
+        v.extend(skin.into_iter().flatten().filter_map(|s| match s {
+            LayerSrc::Asset(n) => Some(n.as_str()),
+            LayerSrc::Builtin(_) => None,
+        }));
         v
     }
 }
@@ -706,7 +749,7 @@ pub fn parse(data: &Map<String, Value>, source: Source) -> (Theme, Vec<Note>) {
     let mut p = P { notes: vec![] };
     let mut t = Theme::default();
     let r = res();
-    let known: Vec<&str> = V1_COLOURS.iter().chain(V1_FONTS.iter()).copied().chain(["google_fonts_url", "hero_letter_spacing", "hero_graphic", "name", "v", "hero", "assets", "backgrounds", "ambience", "shape", "areas", "kinds"]).collect();
+    let known: Vec<&str> = V1_COLOURS.iter().chain(V1_FONTS.iter()).copied().chain(["google_fonts_url", "hero_letter_spacing", "hero_graphic", "name", "v", "hero", "assets", "backgrounds", "ambience", "shape", "areas", "kinds", "ornaments", "brand"]).collect();
     let rewritten;
     let data = if source == Source::File {
         let mut own = data.clone();
@@ -826,6 +869,13 @@ pub fn parse(data: &Map<String, Value>, source: Source) -> (Theme, Vec<Note>) {
     }
     if let Some(v) = data.get("kinds").filter(|v| !falsy(Some(v))) {
         t.skin.kinds = super::areas::parse_kinds(&mut p, v);
+    }
+    let asset_ok = |a: &str| res().asset_name.is_match(a);
+    if let Some(v) = data.get("ornaments").filter(|v| !falsy(Some(v))) {
+        t.ornaments = super::ornaments::parse_ornaments(&mut p, v, &asset_ok);
+    }
+    if let Some(v) = data.get("brand").filter(|v| !falsy(Some(v))) {
+        t.brand = super::ornaments::parse_brand(&mut p, v, &asset_ok);
     }
     t.prune(&mut p.notes);
 
