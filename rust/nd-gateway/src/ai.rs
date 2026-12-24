@@ -558,24 +558,31 @@ async fn stream_chat(b: &Backend, model: &str, system: &str, messages: &[Value],
     let (kwargs, effort) = thinking_params(b, model, think, extra);
     body.insert("chat_template_kwargs".into(), kwargs);
     if let Some(e) = effort { body.insert("reasoning_effort".into(), json!(e)); }
-    let Some(req) = backend_request(b, "POST", "/v1/chat/completions", Some(&Value::Object(body))) else { return false };
     let idle = stream_idle();
-    let resp = match tokio::time::timeout(idle, client().request(req)).await {
-        Ok(Ok(r)) => r,
-        Ok(Err(e)) => {
-            let _ = tx.send(Piece::Error(format!("[AI unavailable: ConnectionError: ConnectError: {e}]"))).await;
-            return false;
+    let mut incoming = loop {
+        let Some(req) = backend_request(b, "POST", "/v1/chat/completions", Some(&Value::Object(body.clone()))) else { return false };
+        let resp = match tokio::time::timeout(idle, client().request(req)).await {
+            Ok(Ok(r)) => r,
+            Ok(Err(e)) => {
+                let _ = tx.send(Piece::Error(format!("[AI unavailable: ConnectionError: ConnectError: {e}]"))).await;
+                return false;
+            }
+            Err(_) => {
+                let _ = tx.send(Piece::Error(format!("[AI unavailable: Unsloth Studio did not start answering within {} s]", idle.as_secs()))).await;
+                return false;
+            }
+        };
+        let status = resp.status().as_u16();
+        let incoming = resp.into_body();
+        if status < 400 {
+            break incoming;
         }
-        Err(_) => {
-            let _ = tx.send(Piece::Error(format!("[AI unavailable: Unsloth Studio did not start answering within {} s]", idle.as_secs()))).await;
-            return false;
-        }
-    };
-    let status = resp.status().as_u16();
-    let mut incoming = resp.into_body();
-    if status >= 400 {
         let bytes = incoming.collect().await.map(|c| c.to_bytes()).unwrap_or_default();
         let text = String::from_utf8_lossy(&bytes).to_string();
+        // (LM-08) a server that does not know `stream_options` still answers: ask again without it, and go unmeasured
+        if matches!(status, 400 | 422) && (text.contains("stream_options") || text.contains("include_usage")) && body.remove("stream_options").is_some() {
+            continue;
+        }
         let message = match serde_json::from_slice::<Value>(&bytes) {
             Ok(Value::Object(o)) => match o.get("error") {
                 Some(Value::Object(e)) => e.get("message").map(|m| match m { Value::String(s) => s.clone(), other => other.to_string() }).unwrap_or_default(),
@@ -590,7 +597,7 @@ async fn stream_chat(b: &Backend, model: &str, system: &str, messages: &[Value],
         }
         let _ = tx.send(Piece::Error(format!("[AI error: Unsloth {status}: {message}]"))).await;
         return false;
-    }
+    };
     let mut splitter = Splitter { buf: String::new(), in_think: false };
     record_thinking(model, think, false, false);
     let (mut yielded, mut thinking_chars, mut done_reason): (bool, usize, Option<String>) = (false, 0, None);
