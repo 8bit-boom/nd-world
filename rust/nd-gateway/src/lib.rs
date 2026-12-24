@@ -354,6 +354,10 @@ async fn handle_inner(State(app): State<App>, req: Request<Body>) -> Response {
             None => {}
         }
     }
+    // TH-14: "Describe the theme" asks the model, so it runs outside the write transaction of the other theme forms
+    if theme::ai::handles(req.method(), req.uri().path()) && app.cfg.rust_routes.iter().any(|r| r == "pages") {
+        return theme::ai::serve(app.cfg.clone(), req).await;
+    }
     if theme::routes::handles(req.method(), req.uri().path()) && app.cfg.rust_routes.iter().any(|r| r == "pages") {
         if let Some(resp) = theme::routes::serve(app.cfg.clone(), req).await {
             return resp;

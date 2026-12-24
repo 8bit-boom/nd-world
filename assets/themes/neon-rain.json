@@ -1,0 +1,84 @@
+{
+  "v": 2,
+  "name": "Neon Rain",
+  "accent": "#22e6ff",
+  "bg": "#070b14",
+  "bg2": "#0c1220",
+  "bg3": "#121a2c",
+  "border": "#1f3a5c",
+  "neon2": "#ff4fa3",
+  "neon3": "#9d7bff",
+  "yellow": "#f5e663",
+  "text": "#d4e6f5",
+  "text_dim": "#8fa6bf",
+  "hero_glow_color": "#22e6ff",
+  "font": "'Exo 2', system-ui, sans-serif",
+  "font_heading": "'Exo 2', system-ui, sans-serif",
+  "font_display": "'Exo 2', system-ui, sans-serif",
+  "shape": "terminal",
+  "hero": {
+    "title": {
+      "style": "neon",
+      "case": "upper"
+    },
+    "divider": "circuit",
+    "emblem": {
+      "place": "behind",
+      "size": 340,
+      "size_phone": 260,
+      "layers": [
+        {
+          "builtin": "orbit_ring",
+          "tint": "#1f6f8f",
+          "opacity": 0.6,
+          "animate": {
+            "name": "rotate",
+            "seconds": 60
+          }
+        }
+      ]
+    }
+  },
+  "backgrounds": {
+    "page": {
+      "layers": [
+        {
+          "pattern": "grid",
+          "color": "#22e6ff",
+          "opacity": 0.5
+        }
+      ]
+    },
+    "hero": {
+      "layers": [
+        {
+          "gradient": {
+            "type": "linear",
+            "angle": 180,
+            "stops": [
+              "#070b14",
+              "#1b1140"
+            ]
+          }
+        },
+        {
+          "pattern": "circuit",
+          "color": "#ff4fa3",
+          "opacity": 0.4
+        }
+      ]
+    }
+  },
+  "ambience": {
+    "kind": "rain",
+    "amount": 0.7,
+    "where": "page"
+  },
+  "ornaments": {
+    "frame": {
+      "builtin": "circuit",
+      "width": 10
+    },
+    "divider": "circuit"
+  }
+}

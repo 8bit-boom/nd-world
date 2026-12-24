@@ -3,6 +3,7 @@
 //! Rule of this module: nothing from a theme file is copied into CSS or HTML unless it was parsed and is written back from its parsed form.
 
 pub mod aliases;
+pub mod ai;
 pub mod ambience;
 pub mod areas;
 pub mod assets;
@@ -15,12 +16,14 @@ pub mod display;
 pub mod draft;
 pub mod editor;
 pub mod fonts;
+pub mod gallery;
 pub mod history;
 pub mod intake;
 pub mod limits;
 pub mod moods;
 pub mod ornaments;
 pub mod palette;
+pub mod prompt;
 pub mod reader;
 pub mod report;
 pub mod routes;

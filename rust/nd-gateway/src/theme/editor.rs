@@ -126,7 +126,7 @@ pub fn saved(db: &Connection, world: i64, user: i64) -> Option<Value> {
     }))
 }
 
-fn choices(db: &Connection, world: i64) -> Value {
+fn choices(cfg: &crate::Config, db: &Connection, world: i64) -> Value {
     let patterns: Vec<Value> = PATTERNS.iter().map(|(n, _, _)| json!({"name": n, "url": super::background::pattern_url(n)})).collect();
     let kinds: Vec<Value> = ambience::KINDS.iter().map(|k| json!({"name": k.name, "color": if k.color.starts_with('#') { k.color } else { "#c8c8d8" }})).collect();
     let animations: Map<String, Value> = ["rotate", "pulse", "float", "flicker", "drift", "sway", "breathe", "tick", "orbit", "fade"]
@@ -173,13 +173,13 @@ fn choices(db: &Connection, world: i64) -> Value {
         "gradients": super::background::GRADIENTS, "sets": areas::SETS, "corners": areas::CORNERS, "lines": areas::LINES, "depths": areas::DEPTHS,
         "areas": areas::AREA_SELECTORS.iter().map(|(n, _)| *n).collect::<Vec<_>>(), "border_styles": areas::BORDER_STYLES,
         "kinds": super::contrast::KINDS.iter().map(|(n, c)| json!({"name": n, "color": c})).collect::<Vec<_>>(),
-        "fonts": families, "presets": presets, "pictures": pictures,
+        "fonts": families, "presets": presets, "gallery": super::gallery::list(cfg), "pictures": pictures,
         "limits": {"layers": THEME_EMBLEM_LAYERS_MAX, "bg_layers": THEME_BG_LAYERS_MAX, "moods": MOODS_MAX, "size": EMBLEM_SIZE_RANGE, "size_phone": EMBLEM_SIZE_PHONE_RANGE, "min_height": HERO_MIN_HEIGHT_MAX},
     })
 }
 
 /// `GET /worlds/{id}/theme/editor.json`.
-pub fn data(db: &Connection, world: i64, user: i64) -> Option<Value> {
+pub fn data(cfg: &crate::Config, db: &Connection, world: i64, user: i64) -> Option<Value> {
     db.query_row("SELECT 1 FROM worlds WHERE id = ?1", [world], |_| Ok(())).ok()?;
     let _ = crate::startup::ensure_theme_tables(db);
     let (live_theme, live_accent) = live(db, world);
@@ -195,6 +195,6 @@ pub fn data(db: &Connection, world: i64, user: i64) -> Option<Value> {
         "version": version,
         "accent": live_accent,
         "assets": shown_assets(&known(db, world, user)),
-        "choices": choices(db, world),
+        "choices": choices(cfg, db, world),
     }))
 }

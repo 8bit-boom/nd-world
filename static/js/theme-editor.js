@@ -523,6 +523,13 @@
     change(next);
   }
 
+  async function fromLook(id) {
+    const r = await fetch(`/worlds/${world}/theme/gallery/${id}.json`, { credentials: "same-origin" });
+    const d = await r.json().catch(() => null);
+    if (!r.ok || !d) return say("That did not work.", true);
+    change(d);
+  }
+
   function startSection() {
     const presets = choices.presets.map((p) => {
       const bar = ["bg", "accent", "neon2", "neon3"].map((k) => el("i", { style: "background:" + (C.hex6(p.keys[k]) || "#000") }));
@@ -538,7 +545,10 @@
       return row(label, s);
     };
     const showing = ui.picker === "seed-gallery";
-    return [group("Start from a preset", hint("Sets the colours and fonts; the rest of your theme stays."), el("div", { class: "te-choices" }, presets)),
+    const looks = (choices.gallery || []).map((l) => el("button", { type: "button", class: "te-choice te-choice--captioned", "data-k": "look=" + l.id, "data-i18n-skip": true, title: l.name, "aria-label": l.name, onclick: () => fromLook(l.id) },
+      el("span", { class: "te-pic te-pic--look", "aria-hidden": "true" }, el("img", { src: l.thumb, alt: "", loading: "lazy" })), own("span", { class: "te-cap" }, l.name)));
+    return [looks.length ? group("Start from a ready-made look", hint("Replaces the whole theme; undo brings yours back."), el("div", { class: "te-choices" }, looks)) : null,
+      group("Start from a preset", hint("Sets the colours and fonts; the rest of your theme stays."), el("div", { class: "te-choices" }, presets)),
       group("Start from one colour",
         row("Colour", el("input", { type: "color", "data-k": "seed", "aria-label": "Colour", value: ui.seed, oninput: (e) => { ui.seed = e.target.value; } })),
         sel("base", "Light or dark", [["dark", "dark"], ["light", "light"]]),

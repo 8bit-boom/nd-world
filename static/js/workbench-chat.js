@@ -221,6 +221,7 @@
         e.target.textContent = "Saved";
         if (typeof loadProjectReports === "function") loadProjectReports(pid);
       });
+      if (m.state !== "running") { const tb = themeBar(m); if (tb) wrap.appendChild(tb); }
       if (i === messages.length - 1 && m.state !== "running") { const lb = lengthBar(m); if (lb) wrap.appendChild(lb); }
       if (i === messages.length - 1) {
         // (WB-19) questions the model wrote as plain text can be answered with taps, on any finished answer (variants have their own button)
@@ -1226,6 +1227,30 @@
       const r = await json("GET", API(pid, "/wb-settings"));
       if (r && r.ok && myPid === pid && !saveTimer) applyOpts(O().choose(r.data && r.data.settings && r.data.settings.composer, local));
     } catch (e) { /* the browser copy stands */ }
+  }
+  // (TH-14) a theme file in an answer (```nd-theme): "Preview as theme" sends it to the server's import check as this person's draft; nothing goes live
+  function themeBar(m) {
+    const theme = root.wbPaste && root.wbPaste.themeBlock ? root.wbPaste.themeBlock(m.content) : "";
+    const world = typeof WB_WORLD_ID === "number" ? WB_WORLD_ID : 0;
+    if (!theme || !world) return null;
+    const bar = document.createElement("div"); bar.className = "wb-length-bar wb-theme-bar";
+    const b = document.createElement("button"); b.type = "button"; b.className = "wb-paste-btn"; b.textContent = "Preview as theme";
+    const out = document.createElement("span"); out.setAttribute("role", "status");
+    b.onclick = async () => {
+      b.disabled = true; out.textContent = "Checking…";
+      const form = new FormData(); form.append("text", theme);
+      let ok = false, detail = "The server did not answer.";
+      try {
+        const r = await fetch("/worlds/" + world + "/theme/draft/import", { method: "POST", credentials: "same-origin", headers: { Accept: "application/json" }, body: form });
+        const d = await r.json().catch(() => ({}));
+        ok = r.ok && !!d.ok; detail = d.detail || (r.status === 403 ? "Only the site GM or the world's owner may change the theme." : "That did not work.");
+      } catch (e) { /* offline */ }
+      out.textContent = detail + " ";
+      if (ok) { const a = document.createElement("a"); a.href = "/worlds/" + world + "/theme"; a.textContent = "Open the theme page"; out.appendChild(a); }
+      b.disabled = false;
+    };
+    bar.append(b, out);
+    return bar;
   }
   // (WB-42) after an entity-text answer: a cut-off one can be continued; one far from the target length can be redone shorter or longer
   function lengthBar(m) {

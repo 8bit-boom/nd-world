@@ -1,0 +1,93 @@
+{
+  "v": 2,
+  "name": "Gaslight",
+  "accent": "#d9a441",
+  "bg": "#14100b",
+  "bg2": "#1d1710",
+  "bg3": "#272016",
+  "border": "#6b5329",
+  "neon2": "#e0785a",
+  "neon3": "#8fb59a",
+  "yellow": "#eacb6b",
+  "text": "#eee2c6",
+  "text_dim": "#b4a37e",
+  "hero_glow_color": "#e0a84a",
+  "font": "'Alegreya', Georgia, serif",
+  "font_heading": "'Playfair Display', Georgia, serif",
+  "font_display": "'Playfair Display', Georgia, serif",
+  "shape": "soft double soft",
+  "hero": {
+    "title": {
+      "style": "gradient",
+      "colors": [
+        "#f3dc9a",
+        "#c9912f",
+        "#f3dc9a"
+      ]
+    },
+    "subtitle": {
+      "style": "italic"
+    },
+    "divider": "line",
+    "emblem": {
+      "place": "above",
+      "size": 180,
+      "size_phone": 140,
+      "glow": {
+        "color": "#e0a84a",
+        "strength": 0.35,
+        "animate": {
+          "name": "flicker",
+          "seconds": 7
+        }
+      },
+      "layers": [
+        {
+          "builtin": "gear",
+          "tint": "#a87c2c",
+          "animate": {
+            "name": "tick",
+            "seconds": 60
+          }
+        },
+        {
+          "builtin": "compass",
+          "tint": "#e6c36b",
+          "scale": 0.55
+        }
+      ]
+    }
+  },
+  "backgrounds": {
+    "page": {
+      "layers": [
+        {
+          "pattern": "damask",
+          "color": "#d9a441",
+          "opacity": 0.45
+        }
+      ]
+    },
+    "hero": {
+      "layers": [
+        {
+          "gradient": {
+            "type": "radial",
+            "stops": [
+              "#3a2a12",
+              "#14100b"
+            ]
+          }
+        }
+      ]
+    }
+  },
+  "ornaments": {
+    "frame": {
+      "builtin": "deco",
+      "width": 14
+    },
+    "divider": "diamond",
+    "bullet": "gear"
+  }
+}

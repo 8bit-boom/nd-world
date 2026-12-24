@@ -513,6 +513,23 @@ pub(super) fn theme_draft_preset(c: &mut Ctx, ids: &[i64]) -> Option<Response<Bo
     theme_answer(c, ids[0], StatusCode::OK, &summary, &[])
 }
 
+/// `POST /worlds/{id}/theme/draft/gallery` (TH-13): a ready-made look as this person's draft.
+pub(super) fn theme_draft_gallery(c: &mut Ctx, ids: &[i64]) -> Option<Response<Body>> {
+    let f = c.form()?;
+    let look = required(&f, "look")?;
+    row(&c.db, "SELECT id FROM worlds WHERE id = ?1", ids[0])?;
+    let root = uploads_root(c)?;
+    let Some(bytes) = theme::gallery::bytes(c.cfg, &look) else { return theme_answer(c, ids[0], StatusCode::NOT_FOUND, "There is no such look.", &[]) };
+    match theme::intake::read(&bytes, false, &root.join("_gateway")).and_then(|read| theme::intake::store(&c.db, &root, ids[0], c.p.user_id, read, true, unix_now())) {
+        Ok(done) => {
+            c.created.extend(done.created);
+            c.removals.extend(done.removals);
+            theme_answer(c, ids[0], StatusCode::OK, &done.summary, &done.notes)
+        }
+        Err(r) => theme_answer(c, ids[0], StatusCode::BAD_REQUEST, &r.detail, &r.notes),
+    }
+}
+
 /// `POST /worlds/{id}/theme/draft/discard`: forgets this person's draft and the pictures only it used.
 pub(super) fn theme_draft_discard(c: &mut Ctx, ids: &[i64]) -> Option<Response<Body>> {
     row(&c.db, "SELECT id FROM worlds WHERE id = ?1", ids[0])?;

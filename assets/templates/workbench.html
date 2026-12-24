@@ -167,7 +167,8 @@
     </div>
   </main>
 </div>
-<script>const WB_WORLD = {{ (world.name if world else "") | tojson }};</script>
+<script>const WB_WORLD = {{ (world.name if world else "") | tojson }};
+const WB_WORLD_ID = {{ (world.id if world else 0) | tojson }};</script>
 <script src="/static/js/workbench-input-memory.js?v={{ asset_v('js/workbench-input-memory.js') }}"></script>
 <script src="/static/js/composer-memory.js?v={{ asset_v('js/composer-memory.js') }}"></script>
 <script src="/static/js/chunked-upload.js?v={{ asset_v('js/chunked-upload.js') }}"></script>

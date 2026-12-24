@@ -111,6 +111,8 @@ function walk() {
     if (opacity === 0) continue;
     const isPlaceholder = el.matches('input, textarea') && !el.value;
     const fg = rgba((isPlaceholder ? getComputedStyle(el, '::placeholder') : s).color);
+    // letters painted by a background clipped to them (a gradient title) have no colour of their own to measure here
+    if (fg[3] === 0 && /text/.test(s.backgroundClip + s.webkitBackgroundClip)) continue;
     const bg = background(el);
     const shown = over([fg[0], fg[1], fg[2], fg[3] * opacity], bg);
     const [a, b] = [lum(shown), lum(bg)];

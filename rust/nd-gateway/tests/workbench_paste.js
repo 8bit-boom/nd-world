@@ -86,3 +86,11 @@ test('the preview is asked for once per text, cached, and falls back to nothing 
   assert.equal(await P.preview('# B', flaky), null, 'a failure shows the raw text');
   assert.equal(await P.preview('# B', flaky), '<p>x</p>', 'and is not cached');
 });
+
+test('a theme file in an answer is the last closed nd-theme block', () => {
+  const a = 'Here:\n```nd-theme\n{"name": "Old"}\n```\nand better:\n  ```nd-theme\n{"name": "New",\n "shape": "sharp"}\n  ```\n';
+  assert.strictEqual(P.themeBlock(a), '{"name": "New",\n "shape": "sharp"}');
+  assert.strictEqual(P.themeBlock('```json\n{"name": "x"}\n```'), '');
+  assert.strictEqual(P.themeBlock('```nd-theme\n{"name": "cut off"'), '');
+  assert.strictEqual(P.themeBlock(''), '');
+});

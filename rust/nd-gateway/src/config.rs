@@ -24,6 +24,13 @@ pub struct Config {
 }
 
 impl Config {
+    /// The ready-made looks (TH-13): `assets/themes`, beside the templates; `ND_THEMES_DIR` overrides it.
+    pub fn themes_dir(&self) -> PathBuf {
+        std::env::var_os("ND_THEMES_DIR").map(PathBuf::from).unwrap_or_else(|| self.templates_dir.parent().unwrap_or(&self.templates_dir).join("themes"))
+    }
+}
+
+impl Config {
     pub fn from_env() -> Config {
         let get = |k: &str, d: &str| std::env::var(k).ok().filter(|v| !v.is_empty()).unwrap_or_else(|| d.to_string());
         Config {

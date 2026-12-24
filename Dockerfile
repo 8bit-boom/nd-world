@@ -56,6 +56,7 @@ COPY --from=gateway /nd-gateway /usr/local/bin/nd-gateway
 WORKDIR /app
 COPY --from=gateway /assets/static ./static
 COPY assets/templates ./assets/templates
+COPY assets/themes ./assets/themes
 COPY assets/maps ./assets/maps
 
 ARG GIT_SHA=""

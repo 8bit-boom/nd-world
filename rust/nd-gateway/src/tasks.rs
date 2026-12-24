@@ -76,6 +76,7 @@ pub fn label_for(path: &str) -> String {
         else if has("/api/facts/") { "Facts" }
         else if end("/api/bulk-edit/parse") { "Bulk edit" }
         else if end("/character-from-images") { "Character import" }
+        else if end("/theme/draft/describe") { "Theme" }
         else { return path.into() };
     label.into()
 }

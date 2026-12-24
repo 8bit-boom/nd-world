@@ -3468,6 +3468,23 @@ body.home-night-on .home-edit-link { display: none; }
 
 /* TH-25: the editor beside the preview; on a phone the preview stays above the controls */
 .theme-page { max-width: 1400px; }
+/* TH-14, TH-16: describe the theme; the prompt for a chat AI */
+.theme-describe label { display: block; font-size: .85rem; margin-bottom: .3rem; }
+.theme-describe textarea, .theme-chat textarea { display: block; width: 100%; box-sizing: border-box; font: inherit; font-size: .85rem; background: var(--bg3); color: var(--text); border: 1px solid var(--border); border-radius: 6px; padding: .5rem .6rem; }
+.theme-chat textarea { font-family: monospace; font-size: .76rem; margin-top: .5rem; }
+.theme-chat summary { cursor: pointer; min-height: 2.75rem; display: flex; align-items: center; }
+.theme-describe-more { display: flex; flex-wrap: wrap; gap: .6rem; }
+.theme-describe-more[hidden] { display: none; }
+.theme-describe [hidden] { display: none; }
+/* TH-13: the ready-made looks */
+.theme-looks { list-style: none; margin: 0 0 .5rem; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 260px), 1fr)); gap: .9rem; }
+.theme-look { display: flex; flex-direction: column; gap: .4rem; min-width: 0; }
+.theme-look img { width: 100%; height: auto; aspect-ratio: 8 / 5; object-fit: cover; border: 1px solid var(--border); border-radius: 6px; }
+.theme-look-about { font-size: .82rem; color: var(--text-dim); flex: 1; }
+.theme-look .theme-actions { margin: 0; }
+.theme-look .btn-primary, .theme-look .btn-cancel { min-height: 2.75rem; display: inline-flex; align-items: center; }
+.te-pic--look { width: 6rem; height: 3.75rem; }
+.te-pic--look img { width: 100%; height: 100%; object-fit: cover; }
 .theme-work .theme-preview { min-width: 0; }
 #theme-editor { min-width: 0; }
 #theme-editor h2 { margin-top: 0; }

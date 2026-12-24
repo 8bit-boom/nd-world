@@ -1,0 +1,92 @@
+{
+  "v": 2,
+  "name": "The Quiet Deep",
+  "accent": "#5fd3c4",
+  "bg": "#04131c",
+  "bg2": "#08202c",
+  "bg3": "#0d2b39",
+  "border": "#1d5263",
+  "neon2": "#7fb2ff",
+  "neon3": "#b9a4ff",
+  "yellow": "#e9d98a",
+  "text": "#d3ebee",
+  "text_dim": "#8db6bd",
+  "hero_glow_color": "#3fa8b8",
+  "font": "'Exo 2', system-ui, sans-serif",
+  "font_heading": "'Philosopher', Georgia, serif",
+  "shape": "round thin soft",
+  "hero": {
+    "title": {
+      "style": "glow",
+      "glow": 0.5
+    },
+    "subtitle": {
+      "style": "spaced"
+    },
+    "emblem": {
+      "place": "above",
+      "size": 190,
+      "size_phone": 150,
+      "glow": {
+        "color": "#3fa8b8",
+        "strength": 0.4,
+        "animate": {
+          "name": "pulse",
+          "seconds": 14
+        }
+      },
+      "layers": [
+        {
+          "builtin": "eye",
+          "tint": "#7fd8d0",
+          "scale": 0.7,
+          "animate": {
+            "name": "breathe",
+            "seconds": 12
+          }
+        },
+        {
+          "builtin": "circle",
+          "tint": "#2c7f8c",
+          "opacity": 0.7,
+          "animate": {
+            "name": "breathe",
+            "seconds": 18
+          }
+        }
+      ]
+    }
+  },
+  "backgrounds": {
+    "page": {
+      "layers": [
+        {
+          "pattern": "waves",
+          "color": "#5fd3c4",
+          "opacity": 0.5,
+          "scale": 1.5
+        }
+      ]
+    },
+    "hero": {
+      "layers": [
+        {
+          "gradient": {
+            "type": "linear",
+            "angle": 180,
+            "stops": [
+              "#0e3a4c",
+              "#04131c"
+            ]
+          }
+        }
+      ]
+    }
+  },
+  "ambience": {
+    "kind": "fog",
+    "amount": 0.6,
+    "speed": 0.6,
+    "where": "hero"
+  }
+}

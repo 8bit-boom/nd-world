@@ -57,7 +57,11 @@ pub fn serve(pages: &Pages, cfg: &Config, uri: &Uri, headers: &HeaderMap) -> Opt
     let (h, id) = route(uri.path())?;
     let db = crate::writes::open(cfg)?;
     let now = SystemTime::now().duration_since(UNIX_EPOCH).ok()?.as_secs();
-    let p = crate::layout::build(&db, cfg, "GET", uri, headers, now)?;
+    let mut p = crate::layout::build(&db, cfg, "GET", uri, headers, now)?;
+    // TH-13: the theme page lists the ready-made looks, which live beside the templates
+    if uri.path().ends_with("/theme") {
+        p.ctx.insert("theme_gallery".into(), Value::Array(crate::theme::gallery::list(cfg)));
+    }
     h(pages, &db, p, id, headers)
 }
 
@@ -320,6 +324,7 @@ fn theme_page(pages: &Pages, db: &Connection, mut p: PageCtx, id: i64, headers: 
         return Some(refusal(404));
     }
     theme_context(db, &mut p, id)?;
+    p.ctx.insert("theme_prompt".into(), Value::String(crate::theme::prompt::chat_prompt()));
     let _ = crate::startup::ensure_theme_tables(db);
     if let Some(d) = crate::theme::draft::load(db, id, p.user_id) {
         let accent = d.accent.clone().or_else(|| w.get("accent").and_then(|v| v.as_str()).map(str::to_string)).unwrap_or_default();

@@ -390,6 +390,7 @@ const ROUTES: &[(&str, Handler)] = &[
     ("/worlds/{}/theme/draft/import", theme_draft_import),
     ("/worlds/{}/theme/draft/save", theme_draft_save),
     ("/worlds/{}/theme/draft/preset", theme_draft_preset),
+    ("/worlds/{}/theme/draft/gallery", theme_draft_gallery),
     ("/worlds/{}/theme/draft/apply", theme_draft_apply),
     ("/worlds/{}/theme/draft/discard", theme_draft_discard),
     ("/worlds/{}/theme/draft/copy", theme_draft_copy),

@@ -65,6 +65,18 @@
     return out;
   }
 
+  // TH-14: the last closed ```nd-theme block of an answer (a theme file a model wrote), or "". The server checks it like any import.
+  function themeBlock(answer) {
+    let out = "", cur = null;
+    String(answer || "").split("\n").forEach((line) => {
+      const t = line.trim();
+      if (cur) {
+        if (t === "```") { out = cur.join("\n").trim(); cur = null; } else cur.push(line);
+      } else if (/^```\s*nd-theme\b/i.test(t)) cur = [];
+    });
+    return out;
+  }
+
   // The payload of a staged entity draft from blocks (notes are never part of it). `only` limits it to one field.
   function payloadFrom(list, only) {
     const p = {};
@@ -97,7 +109,7 @@
   const looksStructured = (text) => /^(#{1,6}\s|\s*[-*]\s|\s*\d+\.\s|>\s|\|.*\|)/m.test(String(text || "")) || /\*\*[^*\n]+\*\*|^\s*---\s*$/m.test(String(text || ""));
   const clearPreviews = () => previews.clear();
 
-  const api = { preview, looksStructured, clearPreviews, clean, wantsEntityText, fieldOf, label, blocks, payloadFrom, NOTES };
+  const api = { preview, looksStructured, clearPreviews, clean, wantsEntityText, fieldOf, label, blocks, payloadFrom, themeBlock, NOTES };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   root.wbPaste = api;
 })(typeof window !== "undefined" ? window : globalThis);

@@ -812,6 +812,14 @@ pub fn fmt_num(n: f64) -> String {
 
 const V1_COLOURS: [&str; 11] = ["accent", "bg", "bg2", "bg3", "border", "neon2", "neon3", "yellow", "text", "text_dim", "hero_glow_color"];
 const V1_FONTS: [&str; 3] = ["font", "font_heading", "font_display"];
+/// Every top-level setting a theme file may have; `docs/WORLD_THEMES.md` lists the same (a test compares them). `extends` and `palette` are expanded before
+/// these are read.
+pub const TOP_KEYS: [&str; 28] = [
+    "accent", "bg", "bg2", "bg3", "border", "neon2", "neon3", "yellow", "text", "text_dim", "hero_glow_color", "font", "font_heading", "font_display",
+    "google_fonts_url", "hero_letter_spacing", "hero_graphic", "name", "v", "hero", "assets", "backgrounds", "ambience", "shape", "areas", "kinds", "ornaments", "brand",
+];
+/// The settings of a whole look beyond one side of it.
+pub const LOOK_KEYS: [&str; 3] = ["surfaces", "modes", "moods"];
 /// Settings a later version of the plan adds; named so an early file says so instead of "not a setting".
 const LATER_KEYS: [&str; 1] = ["extra"];
 
@@ -835,7 +843,7 @@ pub fn parse_with(data: &Map<String, Value>, source: Source, kept: &[(String, As
     let mut p = P { notes: vec![] };
     let mut t = Theme::default();
     let r = res();
-    let known: Vec<&str> = V1_COLOURS.iter().chain(V1_FONTS.iter()).copied().chain(["google_fonts_url", "hero_letter_spacing", "hero_graphic", "name", "v", "hero", "assets", "backgrounds", "ambience", "shape", "areas", "kinds", "ornaments", "brand", "surfaces", "modes", "moods", super::moods::MOOD_ON]).collect();
+    let known: Vec<&str> = TOP_KEYS.iter().chain(LOOK_KEYS.iter()).copied().chain([super::moods::MOOD_ON]).collect();
     let rewritten;
     let data = if source == Source::File {
         let mut own = data.clone();

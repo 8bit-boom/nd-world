@@ -1,0 +1,71 @@
+{
+  "v": 2,
+  "name": "Illuminated Parchment",
+  "accent": "#8a2b1d",
+  "bg": "#efe3c4",
+  "bg2": "#f7eed6",
+  "bg3": "#e6d6ae",
+  "border": "#a9854c",
+  "neon2": "#1f4f8a",
+  "neon3": "#3a6326",
+  "yellow": "#7a5600",
+  "text": "#2b1f10",
+  "text_dim": "#5c4a2c",
+  "hero_glow_color": "#c9952f",
+  "font": "'EB Garamond', Georgia, serif",
+  "font_heading": "'Cormorant Garamond', Georgia, serif",
+  "font_display": "'Cormorant Garamond', Georgia, serif",
+  "shape": "parchment",
+  "hero": {
+    "title": {
+      "style": "embossed"
+    },
+    "divider": "diamond",
+    "emblem": {
+      "place": "above",
+      "size": 150,
+      "size_phone": 120,
+      "layers": [
+        {
+          "builtin": "sun",
+          "tint": "#8a6420",
+          "animate": {
+            "name": "rotate",
+            "seconds": 240
+          }
+        },
+        {
+          "builtin": "compass",
+          "tint": "#8a2b1d",
+          "scale": 0.55
+        }
+      ]
+    }
+  },
+  "backgrounds": {
+    "page": "parchment",
+    "hero": "parchment"
+  },
+  "ornaments": {
+    "frame": {
+      "builtin": "scroll",
+      "width": 14
+    },
+    "divider": "diamond"
+  },
+  "modes": {
+    "dark": {
+      "accent": "#e0a25a",
+      "bg": "#171109",
+      "bg2": "#211a0f",
+      "bg3": "#2b2214",
+      "border": "#5a4526",
+      "neon2": "#8fb8ee",
+      "neon3": "#a8cf7c",
+      "yellow": "#e8c55a",
+      "text": "#efe4c8",
+      "text_dim": "#b9a87f",
+      "hero_glow_color": "#c9952f"
+    }
+  }
+}

@@ -18,6 +18,9 @@ application code that displays and manages it (which is MIT-licensed; see
 Anything not listed above (application code, templates, styling, build/deploy
 config) is covered by the MIT license in [LICENSE](LICENSE) instead.
 
+The ready-made looks in `assets/themes/`, their pictures in `static/theme/gallery/` and the built-in theme drawings are this project's own work and are covered by
+the MIT license.
+
 The font files in `static/theme/fonts/` are third-party work under their own licences (SIL Open Font License 1.1, or Apache 2.0 for Special Elite); each
 licence, with its copyright line, is in `static/theme/fonts/licenses/`.
 

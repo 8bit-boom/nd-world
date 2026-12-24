@@ -56,6 +56,52 @@
   <section id="theme-editor" class="theme-box" aria-label="Theme editor" data-world="{{ edit_world.id }}"></section>
   </div>
 
+  <form id="theme-describe" class="theme-box theme-describe" data-world="{{ edit_world.id }}">
+    <h2>Describe the theme</h2>
+    <p class="theme-note">Say what you want in your own words. The AI only chooses from lists; the result is a draft that only you see.</p>
+    <label for="theme-describe-text">What should it look like?</label>
+    <textarea id="theme-describe-text" rows="2" maxlength="2000" placeholder="a gold worm turning in the dark"></textarea>
+    <div class="theme-actions">
+      <button type="submit" class="btn-primary">Describe the theme</button>
+      <span id="theme-describe-more" class="theme-describe-more" hidden>
+        <button type="submit" class="btn-cancel" data-change="another">Another one</button>
+        <button type="submit" class="btn-cancel" data-change="darker">Darker</button>
+        <button type="submit" class="btn-cancel" data-change="calmer">Calmer</button>
+        <button type="submit" class="btn-cancel" data-change="stranger">Stranger</button>
+        <button type="submit" class="btn-cancel" data-draw="1">Draw my own emblem</button>
+      </span>
+      <button type="button" id="theme-describe-stop" class="btn-cancel" hidden>Stop</button>
+    </div>
+    <p id="theme-describe-status" class="theme-note" role="status"></p>
+  </form>
+
+  <details class="theme-box theme-chat">
+    <summary>Use a chat AI outside this app</summary>
+    <p class="theme-note">Copy this prompt into any chat, then paste its answer into the box below.</p>
+    <textarea id="theme-prompt" rows="8" readonly data-i18n-skip aria-label="Prompt for a chat AI">{{ theme_prompt }}</textarea>
+    <div class="theme-actions"><button type="button" id="theme-prompt-copy" class="btn-cancel">Copy the prompt for a chat AI</button><span id="theme-prompt-said" class="theme-note" role="status"></span></div>
+  </details>
+
+  {% if theme_gallery %}
+  <div class="theme-box" id="theme-gallery">
+    <h2>Ready-made looks</h2>
+    <p class="theme-note">Each one becomes a draft that only you see. Change it in the editor afterwards, or download it as a file.</p>
+    <ul class="theme-looks">
+      {% for l in theme_gallery %}
+      <li class="theme-look">
+        <img src="{{ l.thumb }}" width="480" height="300" loading="lazy" alt="">
+        <strong id="look-{{ l.id }}" data-i18n-skip>{{ l.name }}</strong>
+        <span class="theme-look-about">{{ l.about }}</span>
+        <div class="theme-actions">
+          <form method="post" action="/worlds/{{ edit_world.id }}/theme/draft/gallery" style="margin:0"><input type="hidden" name="look" value="{{ l.id }}"/><button type="submit" class="btn-primary" data-look="{{ l.id }}" aria-describedby="look-{{ l.id }}">Preview</button></form>
+          <a class="btn-cancel" href="/worlds/{{ edit_world.id }}/theme/gallery/{{ l.id }}.json" download aria-describedby="look-{{ l.id }}">Download</a>
+        </div>
+      </li>
+      {% endfor %}
+    </ul>
+  </div>
+  {% endif %}
+
   <div class="cf-section theme-box">
     {% macro theme_preset_button(preset_key, preset) %}
       <form method="post" action="/worlds/{{ edit_world.id }}/theme/draft/preset" style="margin:0">
@@ -138,4 +184,5 @@
 <script src="/static/js/theme-preview.js?v={{ asset_v('js/theme-preview.js') }}" defer></script>
 <script src="/static/js/theme-editor-core.js?v={{ asset_v('js/theme-editor-core.js') }}" defer></script>
 <script src="/static/js/theme-editor.js?v={{ asset_v('js/theme-editor.js') }}" defer></script>
+<script src="/static/js/theme-describe.js?v={{ asset_v('js/theme-describe.js') }}" defer></script>
 {% endblock %}

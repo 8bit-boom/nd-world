@@ -1,0 +1,37 @@
+{
+  "v": 2,
+  "name": "Clear Table",
+  "accent": "#ffd400",
+  "bg": "#000000",
+  "bg2": "#0c0c0c",
+  "bg3": "#161616",
+  "border": "#9a9a9a",
+  "neon2": "#7fe0ff",
+  "neon3": "#d9b8ff",
+  "yellow": "#ffd400",
+  "text": "#ffffff",
+  "text_dim": "#d6d6d6",
+  "hero_glow_color": "#ffd400",
+  "font": "'Roboto Condensed', system-ui, sans-serif",
+  "font_heading": "'Roboto Condensed', system-ui, sans-serif",
+  "font_display": "'Oswald', system-ui, sans-serif",
+  "shape": "sharp thick flat",
+  "hero_graphic": "none",
+  "hero": {
+    "title": {
+      "style": "plain",
+      "weight": 700,
+      "size": 1.4,
+      "colors": [
+        "#ffffff"
+      ]
+    }
+  },
+  "areas": {
+    "heading": {
+      "text": "#ffd400",
+      "weight": 600,
+      "case": "none"
+    }
+  }
+}

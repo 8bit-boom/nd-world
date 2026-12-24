@@ -32,13 +32,19 @@ fn editor_world_of(path: &str) -> Option<i64> {
     (!id.is_empty() && id.len() <= 15 && id.bytes().all(|b| b.is_ascii_digit())).then(|| id.parse().ok()).flatten()
 }
 
+/// `(world, look)` of a ready-made look's download address.
+fn gallery_of(path: &str) -> Option<(i64, &str)> {
+    let (id, look) = path.strip_prefix("/worlds/")?.strip_suffix(".json")?.split_once("/theme/gallery/")?;
+    (!id.is_empty() && id.len() <= 15 && id.bytes().all(|b| b.is_ascii_digit())).then(|| id.parse().ok()).flatten().map(|id| (id, look))
+}
+
 fn palette_world_of(path: &str) -> Option<i64> {
     let id = path.strip_prefix("/worlds/")?.strip_suffix("/theme/palette.json")?;
     (!id.is_empty() && id.len() <= 15 && id.bytes().all(|b| b.is_ascii_digit())).then(|| id.parse().ok()).flatten()
 }
 
 pub fn handles(method: &Method, path: &str) -> bool {
-    (method == Method::GET || method == Method::HEAD) && (world_of(path).is_some() || export_world_of(path).is_some() || palette_world_of(path).is_some() || editor_world_of(path).is_some())
+    (method == Method::GET || method == Method::HEAD) && (world_of(path).is_some() || export_world_of(path).is_some() || palette_world_of(path).is_some() || editor_world_of(path).is_some() || gallery_of(path).is_some())
 }
 
 fn json_reply(status: StatusCode, body: &Value) -> Response<Body> {
@@ -70,9 +76,26 @@ fn editor(cfg: &Config, wanted: i64, uri: &axum::http::Uri, headers: &axum::http
     if !super::draft::manages(&db, wanted, p.user_id, p.is_gm) {
         return refuse(StatusCode::FORBIDDEN, "Only the site GM or the world's owner may use this.");
     }
-    match super::editor::data(&db, wanted, p.user_id) {
+    match super::editor::data(cfg, &db, wanted, p.user_id) {
         Some(d) => json_reply(StatusCode::OK, &d),
         None => refuse(StatusCode::NOT_FOUND, "No such world."),
+    }
+}
+
+/// TH-13: a ready-made look as a file (theme manager only).
+fn gallery(cfg: &Config, wanted: i64, look: &str, uri: &axum::http::Uri, headers: &axum::http::HeaderMap, method: &str) -> Response<Body> {
+    let Some(db) = crate::writes::open(cfg) else { return plain(StatusCode::INTERNAL_SERVER_ERROR, "database unavailable") };
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
+    let allowed = crate::layout::build(&db, cfg, method, uri, headers, now).is_some_and(|p| super::draft::manages(&db, wanted, p.user_id, p.is_gm));
+    if !allowed {
+        return plain(StatusCode::FORBIDDEN, "Only the site GM or the world's owner may use this.");
+    }
+    if db.query_row("SELECT 1 FROM worlds WHERE id = ?1", [wanted], |_| Ok(())).is_err() {
+        return plain(StatusCode::NOT_FOUND, "No such world.");
+    }
+    match super::gallery::bytes(cfg, look) {
+        Some(bytes) => download("application/json; charset=utf-8", &format!("{look}.json"), Body::from(bytes)),
+        None => plain(StatusCode::NOT_FOUND, "No such look."),
     }
 }
 
@@ -232,6 +255,10 @@ pub async fn serve(cfg: Arc<Config>, req: Request<Body>) -> Option<Response<Body
     if let Some((wanted, as_bundle)) = export_world_of(uri.path()) {
         let m = method.as_str().to_string();
         return tokio::task::spawn_blocking(move || export(&cfg, wanted, as_bundle, &uri, &headers, &m)).await.ok();
+    }
+    if let Some((wanted, look)) = gallery_of(uri.path()) {
+        let (look, m) = (look.to_string(), method.as_str().to_string());
+        return tokio::task::spawn_blocking(move || gallery(&cfg, wanted, &look, &uri, &headers, &m)).await.ok();
     }
     if let Some(wanted) = editor_world_of(uri.path()) {
         let m = method.as_str().to_string();
