@@ -471,7 +471,7 @@ Executors use the default unless the owner says otherwise. OD-1 to OD-10 keep th
     A mood's colours, backgrounds and ambience win over the light/dark pair and over a surface's own (a surface with `ambience: false` stays calm). A mood has no
     `palette`, fonts or areas. The draft preview shows Normal. The picker is in the campaign room and the cockpit; the owner and assistants use the command palette.
   - Found, not changed: the "Get started" card of an empty world paints a fixed `#161616`, so a red accent reads 4.39:1 there, with or without a mood.
-- Pass 8 ("Editor"): done, TH-25 (the commit "TH-25: a theme editor on the theme page"). Where it differs from the text above:
+- Pass 8 ("Editor"): done. TH-25 `73b78dbf`. Where it differs from the text above:
   - **Start** has no gallery of saved themes (that is TH-13, pass 9); "gallery" there means the world's pictures, offered wherever a picture is chosen.
   - No controls for `surfaces` or `modes`; they are set in the **JSON** tab, and the editor keeps them (as it keeps any key it does not know). A mood's own emblem is
     edited there too. The preview shows Normal, not a mood.
