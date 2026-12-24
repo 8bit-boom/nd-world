@@ -318,6 +318,33 @@ A theme whose style sheet would be larger than 128 KiB is refused at import with
   Anyone signed in can load a theme file (it is the home page's picture): **do not put secrets in a theme**.
 - **Fonts**: see *Fonts* above.
 
+### `moods` (v2): the same world, another night
+
+Up to 6 named looks that the person running the session switches on and off. A mood holds only what differs from the theme:
+
+```json
+"moods": {"blood_moon": {"label": "Blood Moon", "accent": "#c43a2e", "bg": "#0d0505", "ambience": "embers"}}
+```
+
+| Key | What it takes |
+|---|---|
+| the name (`blood_moon`) | lower-case letters, digits, `_` and `-`, at most 32; `normal` is taken |
+| `label` | what the picker shows, at most 40 characters |
+| the flat colour keys and `accent` | as at the top of the theme |
+| `hero.emblem`, `hero.title` | as under `hero`; they replace the theme's |
+| `backgrounds` | as `backgrounds`; a slot the mood names replaces that slot |
+| `ambience` | as `ambience`; `false` for a calm mood |
+
+A mood has no fonts, areas, `palette`, surfaces or light/dark pair of its own. While it is on, its colours, backgrounds and ambience win over the light and dark
+sides and over a surface's own; a surface with `ambience: false` stays calm. High contrast and printing are never touched.
+
+**Switching:** the site GM picks a mood in the campaign room or the cockpit; the GM, the world's owner and its assistants also have "Mood: …" in the command palette
+(Ctrl+K). "Normal" is the theme as it is. Every open page of the world changes within a couple of seconds, without reloading, so typed text and scrolling stay; a
+second screen follows when the theme has `surfaces.display`. A page changes at most once in 5 seconds, with a fade of at most 1.5 s (none under reduced motion).
+
+**Spoilers:** a player's page, style sheet and files name only the mood that is on. The list is sent only to those who may switch. A mood that a new import no longer
+has is turned off. Every mood is checked for contrast on import, and the notes say which mood does not read.
+
 ## The theme page, drafts and the preview
 
 World settings → **Open the theme page** (`GET /worlds/{id}/theme`, for the site GM or the world's owner). A preset, a file or a pasted answer chosen there becomes a

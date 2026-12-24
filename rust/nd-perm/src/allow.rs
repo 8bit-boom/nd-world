@@ -215,6 +215,10 @@ pub fn is_player_safe(method: &str, path: &str) -> bool {
 }
 
 pub fn is_assistant_safe(method: &str, path: &str) -> bool {
+    // TH-22: switching the world's mood (the handler checks the role in that very world)
+    if method == "POST" && m(re!(r"^/worlds/\d{1,15}/mood$"), path) {
+        return true;
+    }
     let sw = |p: &str| path.starts_with(p);
     let post = method == "POST";
     if path == "/direct-interactions" {

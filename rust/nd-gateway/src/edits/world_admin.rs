@@ -400,6 +400,26 @@ fn unix_now() -> i64 {
     SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs() as i64)
 }
 
+/// `POST /worlds/{id}/mood` (TH-22), form `mood` (a mood's name; empty or `normal` for Normal): the site GM, the world's owner or its assistants.
+pub(super) fn theme_mood(c: &mut Ctx, ids: &[i64]) -> Option<Response<Body>> {
+    let wants_json = c.headers.get(header::ACCEPT).and_then(|v| v.to_str().ok()).is_some_and(|a| a.contains("application/json") && !a.contains("text/html"));
+    let answer = |status: StatusCode, body: Value| Response::builder().status(status).header(header::CONTENT_TYPE, "application/json").header("x-nd-served-by", "gateway").body(Body::from(nd_render::py_dumps_compact(&body))).ok();
+    let role: Option<String> = c.db.query_row("SELECT role FROM world_memberships WHERE world_id = ?1 AND user_id = ?2", [ids[0], c.p.user_id], |r| r.get(0)).ok();
+    if !c.p.is_gm && !matches!(role.as_deref(), Some("owner" | "assistant")) {
+        return answer(StatusCode::FORBIDDEN, json!({"ok": false, "detail": "Only those who run the session may switch moods."}));
+    }
+    let f = c.form()?;
+    let name = f.get("mood").map(str::trim).filter(|m| !m.is_empty() && *m != "normal").map(str::to_string);
+    row(&c.db, "SELECT id FROM worlds WHERE id = ?1", ids[0])?;
+    if !theme::moods::set(&c.db, ids[0], name.as_deref())? {
+        return answer(StatusCode::NOT_FOUND, json!({"ok": false, "detail": "This theme has no mood of that name."}));
+    }
+    if wants_json {
+        return answer(StatusCode::OK, json!({"ok": true, "mood": name.unwrap_or_default()}));
+    }
+    redirect("/")
+}
+
 pub(super) fn theme_clear(c: &mut Ctx, ids: &[i64]) -> Option<Response<Body>> {
     row(&c.db, "SELECT id FROM worlds WHERE id = ?1", ids[0])?;
     theme::history::push(&c.db, ids[0], c.p.user_id, "clear", unix_now());
@@ -410,6 +430,7 @@ pub(super) fn theme_clear(c: &mut Ctx, ids: &[i64]) -> Option<Response<Body>> {
         set.push(("accent", s(&a)));
     }
     orm::update(&c.db, "worlds", ids[0], &set)?;
+    theme::moods::reconcile(&c.db, ids[0]);
     redirect(&format!("/worlds/{}/theme", ids[0]))
 }
 
@@ -436,6 +457,7 @@ pub(super) fn theme_revert(c: &mut Ctx, ids: &[i64]) -> Option<Response<Body>> {
         set.push(("accent", s(a)));
     }
     orm::update(&c.db, "worlds", ids[0], &set)?;
+    theme::moods::reconcile(&c.db, ids[0]);
     let root = uploads_root(c)?;
     let unused = theme::assets::sweep(&c.db, &root, ids[0]);
     c.removals.extend(unused);
@@ -470,6 +492,7 @@ pub(super) fn theme_preset(c: &mut Ctx, ids: &[i64]) -> Option<Response<Body>> {
     theme::history::push(&c.db, ids[0], c.p.user_id, &format!("preset {preset}"), unix_now());
     theme::report::clear(&c.db, ids[0]);
     orm::update(&c.db, "worlds", ids[0], &set)?;
+    theme::moods::reconcile(&c.db, ids[0]);
     let root = uploads_root(c)?;
     let unused = theme::assets::sweep(&c.db, &root, ids[0]);
     c.removals.extend(unused);
@@ -519,6 +542,7 @@ pub(super) fn theme_draft_apply(c: &mut Ctx, ids: &[i64]) -> Option<Response<Bod
     }
     theme::history::push(&c.db, ids[0], c.p.user_id, "apply draft", now);
     orm::update(&c.db, "worlds", ids[0], &set)?;
+    theme::moods::reconcile(&c.db, ids[0]);
     let notes: Vec<theme::schema::Note> = theme::schema::notes_from_value(&d.notes);
     if notes.is_empty() {
         theme::report::clear(&c.db, ids[0]);

@@ -294,6 +294,7 @@ fn unreadable(theme_json: &str, accent: &str) -> Vec<Value> {
     crate::theme::contrast::fill_palette(&mut theme);
     let mut said = crate::theme::contrast::report(&theme, accent);
     said.extend(crate::theme::areas::report(&typed.skin, &typed.flat, accent));
+    said.extend(crate::theme::moods::report(&typed, accent));
     said.into_iter().map(Value::String).collect()
 }
 

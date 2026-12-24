@@ -104,7 +104,11 @@ pub fn store(db: &Connection, root: &Path, world: i64, user: i64, read: Read, as
     let stored_text = nd_render::py_dumps(&Value::Object(parsed.to_stored()));
     let shown_accent = accent.clone().or_else(|| world_accent(db, world)).unwrap_or_default();
     // TH-10: a sheet over the limit would be shown as nothing at all, so it is refused here with the reason
-    let sheet_bytes = super::compile::compile_full(&parsed, &shown_accent, true).len();
+    // TH-22: each mood makes a sheet of its own
+    let sheet_bytes = super::moods::each(&parsed, &shown_accent)
+        .iter()
+        .map(|(_, t, a)| super::compile::compile_full(t, a, true).len())
+        .fold(super::compile::compile_full(&parsed, &shown_accent, true).len(), usize::max);
     let too_big = if stored_text.len() > THEME_ROW_MAX_BYTES {
         Some(format!("That theme is larger than {} KiB once cleaned.", THEME_ROW_MAX_BYTES / 1024))
     } else if sheet_bytes > THEME_CSS_MAX_BYTES {
@@ -127,12 +131,14 @@ pub fn store(db: &Connection, root: &Path, world: i64, user: i64, read: Read, as
             assets::undo(db, &written);
             return Err(Refused { detail: "The theme could not be saved.".into(), notes });
         }
+        super::moods::reconcile(db, world);
         removals = assets::sweep(db, root, world);
     }
     // the dimming is worked out now that the pictures are measured
     notes.extend(super::background::notes(&parsed, &shown_accent));
     notes.extend(super::areas::notes(&parsed.skin, &parsed.flat, &shown_accent));
     notes.extend(fonts::notes(&parsed.flat, &own_fonts));
+    notes.extend(super::moods::notes(&parsed, &shown_accent));
     let done = if as_draft { "Draft ready" } else { "Applied" };
     let summary = if notes.is_empty() { format!("{done}.") } else { format!("{done}; {} thing(s) were changed or left out.", notes.len()) };
     if as_draft {

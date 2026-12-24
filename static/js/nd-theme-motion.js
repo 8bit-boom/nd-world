@@ -9,18 +9,25 @@
   root.ndThemeMotionCore = core;
   if (typeof document === "undefined") return;
 
+  const state = new Map();
+  const apply = (el) => el.classList.toggle("is-paused", !shouldRun(state.get(el)));
+  let io = null;
+
+  // also after a mood swapped the theme's elements: the new ones are watched, the gone ones forgotten
   function start() {
-    const els = Array.from(document.querySelectorAll(".hero-emblem, .nd-ambience"));
-    if (!els.length) return;
-    const state = new Map(els.map((el) => [el, { visible: true, hidden: document.hidden }]));
-    const apply = (el) => el.classList.toggle("is-paused", !shouldRun(state.get(el)));
-    document.addEventListener("visibilitychange", () => { state.forEach((s, el) => { s.hidden = document.hidden; apply(el); }); });
-    if ("IntersectionObserver" in root) {
-      const io = new IntersectionObserver((entries) => {
-        entries.forEach((e) => { const s = state.get(e.target); if (s) { s.visible = e.isIntersecting; apply(e.target); } });
-      });
-      els.forEach((el) => io.observe(el));
-    }
+    state.forEach((s, el) => { if (!el.isConnected) { state.delete(el); if (io) io.unobserve(el); } });
+    Array.from(document.querySelectorAll(".hero-emblem, .nd-ambience")).filter((el) => !state.has(el)).forEach((el) => {
+      state.set(el, { visible: true, hidden: document.hidden });
+      apply(el);
+      if (io) io.observe(el);
+    });
   }
+  if ("IntersectionObserver" in root) {
+    io = new IntersectionObserver((entries) => {
+      entries.forEach((e) => { const s = state.get(e.target); if (s) { s.visible = e.isIntersecting; apply(e.target); } });
+    });
+  }
+  document.addEventListener("visibilitychange", () => { state.forEach((s, el) => { s.hidden = document.hidden; apply(el); }); });
+  root.addEventListener("nd-theme-swapped", start);
   if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", start); else start();
 })(typeof window !== "undefined" ? window : globalThis);

@@ -141,11 +141,12 @@ pub async fn serve_display(cfg: Arc<Config>, uri: &Uri, headers: &HeaderMap) -> 
     .ok()??;
     let c = counters(&cfg);
     tokio::time::sleep(Duration::from_millis(260)).await;
-    let state = (c, cfg, world, 0u64, None::<i64>, None::<(i64, i64)>, 0u32);
-    let stream = futures_util::stream::unfold(state, |(c, cfg, world, round, last, last_combat, since_beat)| async move {
+    let state = (c, cfg, world, 0u64, None::<i64>, (None::<(i64, i64)>, None::<(i64, i64)>), 0u32);
+    let stream = futures_util::stream::unfold(state, |(c, cfg, world, round, last, (last_combat, last_mood), since_beat)| async move {
         if round == 0 {
-            let combat = read(&c, world).1.get("combat").copied();
-            return Some((Ok::<_, std::io::Error>(bytes::Bytes::from_static(b"retry: 2000\n\n")), (c, cfg, world, 1, last, combat, since_beat)));
+            let sig = read(&c, world).1;
+            let seen = (sig.get("combat").copied(), sig.get("mood").copied());
+            return Some((Ok::<_, std::io::Error>(bytes::Bytes::from_static(b"retry: 2000\n\n")), (c, cfg, world, 1, last, seen, since_beat)));
         }
         if round > 1 {
             tokio::time::sleep(POLL).await;
@@ -168,6 +169,14 @@ pub async fn serve_display(cfg: Arc<Config>, uri: &Uri, headers: &HeaderMap) -> 
             out.push_str("event: combat\ndata: 1\n\n");
             sent = true;
         }
+        // TH-22: the mood changed; the second screen reads its look again
+        let mood = read(&c, world).1.get("mood").copied();
+        let mut last_mood = last_mood;
+        if mood != last_mood {
+            last_mood = mood;
+            out.push_str("event: mood\ndata: 1\n\n");
+            sent = true;
+        }
         if sent {
             since_beat = 0;
         } else {
@@ -177,7 +186,7 @@ pub async fn serve_display(cfg: Arc<Config>, uri: &Uri, headers: &HeaderMap) -> 
                 out.push_str(": keep-alive\n\n");
             }
         }
-        Some((Ok(bytes::Bytes::from(out)), (c, cfg, world, round + 1, last, last_combat, since_beat)))
+        Some((Ok(bytes::Bytes::from(out)), (c, cfg, world, round + 1, last, (last_combat, last_mood), since_beat)))
     });
     Response::builder()
         .status(StatusCode::OK)

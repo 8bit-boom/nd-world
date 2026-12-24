@@ -64,6 +64,10 @@ const EXTREME = (place) => ({
     entity: { kinds: { character: { emblem: { asset: 'ring' }, frame: { builtin: 'thorn', width: 32 }, background: 'hex' } } },
   },
   modes: { light: { bg: '#f4e9d0', backgrounds: { page: 'linen', hero: 'waves' } }, dark: { backgrounds: { page: 'leather' } } },
+  // TH-22: a mood that changes everything a mood can, to its ends
+  moods: { storm: { label: 'The Longest Possible Mood Name Here Ok', accent: '#88ccff', bg: '#02040a', text: '#ffffff', ambience: { kind: 'rain', amount: 1, speed: 2, where: 'hero' },
+    hero: { emblem: emblem('around_title'), title: { style: 'neon', size: 1.6, case: 'upper', weight: 900 } },
+    backgrounds: { hero: { layers: [{ pattern: 'waves', scale: 3 }, { asset: 'ring', fit: 'tile' }] }, page: { layers: [{ pattern: 'circuit', scale: 3 }] } } } },
   font: "'Michroma', sans-serif", font_heading: "'Zen Dots', sans-serif", font_display: 'blood, cursive',
   assets: { ring: { type: 'svg', svg: SVG }, blood: { type: 'font', data: FONT } },
 });
@@ -71,6 +75,11 @@ const EXTREME = (place) => ({
 async function importTheme(page, obj) {
   const r = await page.request.post(gw.base + '/worlds/1/theme/import', { multipart: { font_rights: '1', file: { name: 't.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(obj)) } }, maxRedirects: 0 });
   assert.ok([200, 303].includes(r.status()), 'import answered ' + r.status() + ' ' + (await r.text()));
+}
+
+async function setMood(page, mood) {
+  const r = await page.request.post(gw.base + '/worlds/1/mood', { form: { mood }, headers: { accept: 'application/json' } });
+  assert.equal(r.status(), 200, await r.text());
 }
 
 // the search box, the first nav link, the menu button and the Settings link (the first is there at every width; the links hide behind the button on a phone)
@@ -139,6 +148,18 @@ for (const w of [360, 768, 900, 1280]) {
       for (const place of ['around_title', 'above', 'behind', 'left', 'right']) {
         await importTheme(page, EXTREME(place));
         await checkPage(page, '/', `${w} ${theme} ${place} home`);
+        if (place === 'behind' || place === 'left') {
+          await setMood(page, 'storm');
+          await checkPage(page, '/', `${w} ${theme} ${place} home in a mood`);
+          if (theme === '' && place === 'left') await T.shot(page, `th22-extreme-mood-${w}`);
+          for (const p of ['/campaign', '/cockpit']) {
+            await page.goto(p);
+            await page.waitForSelector('select[data-nd-mood]', { state: 'attached' });
+            const o = await T.overflow(page);
+            assert.ok(o.scrollWidth <= o.clientWidth + 1, `${w} ${p} sideways with the picker ${JSON.stringify(o)}`);
+          }
+          await setMood(page, '');
+        }
         if (place === 'around_title' || place === 'above') await checkPage(page, '/search?q=a', `${w} ${theme} ${place} search`);
         if (theme === '' && (place === 'around_title' || place === 'left')) { await page.goto('/'); await page.waitForSelector('.hero'); await T.shot(page, `th17-extreme-${place}-${w}`); }
       }

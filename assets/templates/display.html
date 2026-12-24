@@ -44,9 +44,10 @@
   #offline { position:fixed; left:1rem; bottom:1rem; font:12px system-ui, sans-serif; color:#a55; display:none; }
 </style>
 {%- if screen %}
-{% if screen.font_css %}<style>{{ screen.font_css|safe }}</style>{% endif %}
+{% if screen.font_css %}<style data-nd-theme="font">{{ screen.font_css|safe }}</style>{% endif %}
 <link rel="stylesheet" href="/static/theme/display.css">
-<link rel="stylesheet" href="{{ screen.css }}">
+<link rel="stylesheet" data-nd-theme="css" href="{{ screen.css }}">
+<script src="/static/js/nd-theme-mood.js?v={{ asset_v('js/nd-theme-mood.js') }}" defer></script>
 {%- endif %}
 </head>
 <body>
@@ -150,7 +151,7 @@
     var es = new EventSource('/api/display/stream' + W);
     es.addEventListener('state', function (e) { document.getElementById('offline').style.display = 'none'; render(JSON.parse(e.data)); });
     // an encounter changed: the turn-order page in the frame re-reads at once (it only polls every 30 s as a safety net)
-    es.addEventListener('combat', function () { try { mapFrame.contentWindow.postMessage({ type: 'nd-combat' }, location.origin); } catch (x) {} });
+    es.addEventListener('combat', function () { try { mapFrame.contentWindow.postMessage({ type: 'nd-combat' }, location.origin); } catch (x) {} });{% if screen %} es.addEventListener('mood', function () { if (window.ndThemeMood) ndThemeMood.refresh(); try { mapFrame.contentWindow.postMessage({ type: 'nd-mood' }, location.origin); } catch (x) {} });{% endif %}
     es.onerror = function () { document.getElementById('offline').style.display = 'block'; };
   } catch (e) { /* the poll below covers it */ }
   try {

@@ -383,6 +383,7 @@ const ROUTES: &[(&str, Handler)] = &[
     ("/worlds/{}/members/{}/clear-2fa", member_clear_2fa),
     ("/worlds/{}/notes/{}/new", private_note_new),
     ("/worlds/{}/notes/{}/{}/delete", private_note_delete),
+    ("/worlds/{}/mood", theme_mood),
     ("/worlds/{}/theme/clear", theme_clear),
     ("/worlds/{}/theme/import", theme_import),
     ("/worlds/{}/theme/revert/{}", theme_revert),

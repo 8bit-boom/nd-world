@@ -3465,3 +3465,14 @@ body.home-night-on .home-edit-link { display: none; }
 .nd-preview-bar { background: #ffe600; color: #111; font: 13px/1.4 system-ui, sans-serif; padding: .4rem .8rem; text-align: center; }
 .nd-preview-bar--hit { background: #ff9100; font-weight: bold; }
 .theme-page .btn-cancel { background: var(--bg3); color: var(--text); border: 1px solid var(--border); border-radius: 6px; padding: 0 1rem; font: inherit; font-size: .85rem; cursor: pointer; }
+
+/* ---- moods (TH-22) ---- */
+.nd-mood-pick { display: inline-flex; align-items: center; gap: .4rem; font-size: .85rem; color: var(--text-dim); }
+.nd-mood-pick select { min-height: 2.75rem; max-width: 12rem; background: var(--bg2); color: var(--text); border: 1px solid var(--border); border-radius: 4px; font: inherit; padding: 0 .4rem; }
+#ck-head .nd-mood-pick select { min-height: 2rem; }
+@media (pointer: coarse) { #ck-head .nd-mood-pick select { min-height: 2.75rem; } }
+@media (max-width: 600px) { #ck-head .nd-mood-pick > span { display: none; } }
+/* a change of mood is one soft fade of the hero and the backgrounds, never a flash; none under reduced motion */
+@keyframes nd-mood-in { from { opacity: .35; } to { opacity: 1; } }
+@media screen and (prefers-reduced-motion: no-preference) { html:not([data-motion="reduced"]) .nd-mood-fade { animation: nd-mood-in 1.2s ease-out; } }
+@media screen and (prefers-reduced-motion: reduce) { html[data-motion="full"] .nd-mood-fade { animation: nd-mood-in 1.2s ease-out; } }

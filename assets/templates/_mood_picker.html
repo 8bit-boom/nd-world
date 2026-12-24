@@ -1,0 +1,2 @@
+{# TH-22: the mood of the world, for those who run the session (`theme_moods` is only given to them) #}
+{% if theme_moods %}<label class="nd-mood-pick"><span>Mood</span> <select data-nd-mood aria-label="Mood"><option value="">Normal</option>{% for m in theme_moods.list %}<option value="{{ m.name }}"{% if m.name == theme_moods.current %} selected{% endif %} data-i18n-skip>{{ m.label }}</option>{% endfor %}</select></label>{% endif %}

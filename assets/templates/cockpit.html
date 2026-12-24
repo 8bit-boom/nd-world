@@ -7,6 +7,7 @@
     <span id="ck-world">{{ world.name }}</span>
     {% if not player_mode %}<div id="ck-scenebar" role="group" aria-label="Scenes"></div>{% endif %}
     <div id="ck-stylebar" role="group" aria-label="Layout style"></div>
+    {% if not player_mode %}{% include "_mood_picker.html" %}{% endif %}
     {# Laptop layout (cockpit.js, window narrower than ~1700px): a few windows show at a time, the rest wait here as chips. #}
     <div id="ck-dock" role="region" aria-label="Windows">
       <div id="ck-dock-chips"></div>

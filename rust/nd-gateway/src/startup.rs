@@ -357,6 +357,14 @@ pub fn ensure_theme_tables(db: &rusqlite::Connection) -> Result<bool, String> {
         );",
     )
     .map_err(|e| e.to_string())?;
+    // TH-22: the mood that is on
+    let has_mood: bool = db
+        .query_row("SELECT COUNT(*) = 0 OR SUM(name = 'theme_mood') > 0 FROM pragma_table_info('worlds')", [], |r| r.get::<_, i64>(0))
+        .map(|n| n > 0)
+        .map_err(|e| e.to_string())?;
+    if !has_mood {
+        db.execute_batch("ALTER TABLE worlds ADD COLUMN theme_mood TEXT;").map_err(|e| e.to_string())?;
+    }
     // TH-17 e: the column a database made before it lacks; the oldest saved look without a theme of each world becomes the pinned one
     let pinned: i64 = db
         .query_row("SELECT COUNT(*) FROM pragma_table_info('world_theme_history') WHERE name = 'pinned'", [], |r| r.get(0))

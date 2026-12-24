@@ -28,9 +28,10 @@
   #empty { margin:auto; color:#44403a; font-size:clamp(1.2rem, 3vw, 3rem); letter-spacing:.3em; text-transform:uppercase; }
 </style>
 {%- if screen %}
-{% if screen.font_css %}<style>{{ screen.font_css|safe }}</style>{% endif %}
+{% if screen.font_css %}<style data-nd-theme="font">{{ screen.font_css|safe }}</style>{% endif %}
 <link rel="stylesheet" href="/static/theme/display.css">
-<link rel="stylesheet" href="{{ screen.css }}">
+<link rel="stylesheet" data-nd-theme="css" href="{{ screen.css }}">
+<script src="/static/js/nd-theme-mood.js?v={{ asset_v('js/nd-theme-mood.js') }}" defer></script>
 {%- endif %}
 </head>
 <body>

@@ -126,7 +126,12 @@ pub fn sheet(world_id: i64, stored_text: &str, accent: &str, gm_side: bool) -> O
 
 fn compiled(stored: &serde_json::Map<String, Value>, accent: &str, gm_side: bool) -> String {
     let (theme, _) = schema::parse(stored, schema::Source::Stored);
-    compile::compile_for(&theme, accent, gm_side)
+    let mut css = compile::compile_for(&theme, accent, gm_side);
+    // TH-22: while a mood is on, the page's colours ride in the sheet too
+    if stored.contains_key(super::moods::MOOD_ON) {
+        css.push_str(&super::moods::colour_css(stored, accent));
+    }
+    css
 }
 
 /// The sheet of this person's own draft (TH-12), for a theme manager only; never cached, so it cannot push the live sheet out of the cache.
@@ -226,7 +231,8 @@ pub async fn serve(cfg: Arc<Config>, req: Request<Body>) -> Option<Response<Body
         }
         let text = row.and_then(|w| w.get("theme_json")).and_then(Value::as_str).filter(|t| !t.is_empty());
         let Some(text) = text else { return Some((StatusCode::NOT_FOUND, String::new(), "no-store".to_string())) };
-        let accent = row.and_then(|w| w.get("accent")).and_then(Value::as_str).unwrap_or("");
+        // TH-22: the mood that is on (laid over by `layout`) has its own accent
+        let accent = row.and_then(|w| w.get("theme_accent").or_else(|| w.get("accent"))).and_then(Value::as_str).unwrap_or("");
         // TH-10: a player's sheet leaves the GM's surface out
         let role: Option<String> = crate::writes::open(&cfg).and_then(|db| db.query_row("SELECT role FROM world_memberships WHERE world_id = ?1 AND user_id = ?2", rusqlite::params![wanted, p.user_id], |r| r.get(0)).ok());
         let gm_side = p.is_gm || matches!(role.as_deref(), Some("assistant" | "owner"));

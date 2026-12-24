@@ -184,7 +184,7 @@ pub fn view(world: &Map<String, Value>) -> Option<Value> {
     }
     let (t, _) = schema::parse(&stored, schema::Source::Stored);
     let s = surface(&t)?;
-    let accent = world.get("accent").and_then(Value::as_str).unwrap_or("");
+    let accent = world.get("theme_accent").or_else(|| world.get("accent")).and_then(Value::as_str).unwrap_or("");
     let hash = compile::hash_of(&nd_render::py_dumps(&Value::Object(stored.clone())), accent, true);
     let mut fonts = t.flat.clone();
     let font_css = super::fonts::apply(&mut fonts, &stored);

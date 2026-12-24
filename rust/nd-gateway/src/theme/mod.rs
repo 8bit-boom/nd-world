@@ -17,6 +17,7 @@ pub mod fonts;
 pub mod history;
 pub mod intake;
 pub mod limits;
+pub mod moods;
 pub mod ornaments;
 pub mod palette;
 pub mod reader;

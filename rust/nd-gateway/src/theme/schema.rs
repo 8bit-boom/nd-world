@@ -300,6 +300,8 @@ pub struct Theme {
     pub surfaces: super::surfaces::Surfaces,
     /// The light and dark pair (TH-10).
     pub modes: super::surfaces::Modes,
+    /// Named looks switched during play (TH-22).
+    pub moods: Vec<super::moods::Mood>,
     pub assets: Vec<(String, AssetSrc)>,
     /// A file said it is newer than this server knows.
     pub newer: bool,
@@ -313,7 +315,7 @@ impl Theme {
 
     /// Whether the file carried anything beyond the flat palette.
     pub fn has_v2(&self) -> bool {
-        self.hero.min_height.is_some() || self.hero.emblem.is_some() || self.hero.styled() || !self.backgrounds.is_empty() || self.ambience.is_some() || self.has_skin() || !self.surfaces.is_empty() || !self.modes.is_empty() || !self.assets.is_empty()
+        self.hero.min_height.is_some() || self.hero.emblem.is_some() || self.hero.styled() || !self.backgrounds.is_empty() || self.ambience.is_some() || self.has_skin() || !self.surfaces.is_empty() || !self.modes.is_empty() || !self.moods.is_empty() || !self.assets.is_empty()
     }
 
     /// Whether applying this theme would set nothing: no key but `name`, no emblem, no asset, and no hero height of its own. `emblem_was_refused`: the file
@@ -328,6 +330,7 @@ impl Theme {
             && !self.has_skin()
             && self.surfaces.is_empty()
             && self.modes.is_empty()
+            && self.moods.is_empty()
             && (self.hero.min_height.is_none() || emblem_was_refused)
     }
 
@@ -349,6 +352,7 @@ impl Theme {
             super::areas::insert(&mut out, &self.skin);
             super::ornaments::insert(&mut out, &self.ornaments, &self.brand);
             super::surfaces::insert(&mut out, &self.surfaces, &self.modes);
+            super::moods::insert(&mut out, &self.moods);
             let mut a = Map::new();
             for (name, src) in &self.assets {
                 if let AssetSrc::Stored { id, kind, url, ends, cyrillic } = src {
@@ -400,6 +404,7 @@ impl Theme {
         super::areas::insert(&mut out, &self.skin);
         super::ornaments::insert(&mut out, &self.ornaments, &self.brand);
         super::surfaces::insert(&mut out, &self.surfaces, &self.modes);
+        super::moods::insert(&mut out, &self.moods);
         let mut assets = Map::new();
         for (name, src) in &self.assets {
             if let Some(v) = inline(src) {
@@ -441,6 +446,7 @@ impl Theme {
         self.prune_ornaments(notes);
         let have_now = self.drawing_names();
         super::surfaces::prune(&mut self.surfaces, &mut self.modes, &have_now, notes);
+        super::moods::prune(&mut self.moods, &have_now, notes);
         let have = self.drawing_names();
         for (which, b) in [("hero", &mut self.backgrounds.hero), ("page", &mut self.backgrounds.page)] {
             let Some(bg) = b else { continue };
@@ -509,6 +515,7 @@ impl Theme {
     pub fn background_asset_names(&self) -> Vec<&str> {
         let mut v = self.backgrounds.asset_names();
         v.extend(super::surfaces::background_asset_names(&self.surfaces, &self.modes));
+        v.extend(super::moods::background_asset_names(&self.moods));
         v
     }
 
@@ -527,6 +534,7 @@ impl Theme {
         }
         v.extend(self.backgrounds.asset_names());
         v.extend(super::surfaces::used_assets(&self.surfaces, &self.modes));
+        v.extend(super::moods::used_assets(&self.moods));
         v.extend(self.used_fonts());
         let o = &self.ornaments;
         let skin = [o.frame.as_ref().map(|f| &f.src), o.divider.as_ref(), o.heading.as_ref().map(|h| &h.src), o.bullet.as_ref(), self.brand.logo.as_ref(), self.brand.tab_source()];
@@ -556,7 +564,7 @@ fn anim_value(a: &Anim) -> Value {
     m
 }
 
-fn hero_value(h: &Hero) -> Option<Value> {
+pub(super) fn hero_value(h: &Hero) -> Option<Value> {
     let mut m = Map::new();
     if let Some(v) = h.min_height {
         m.insert("min_height".into(), json!(v));
@@ -787,7 +795,9 @@ impl P {
     pub(super) fn unknown_keys(&mut self, o: &Map<String, Value>, path: &str, known: &[&str]) {
         for k in o.keys() {
             if !known.contains(&k.as_str()) {
-                let p = if path.is_empty() { k.clone() } else { format!("{path}.{k}") };
+                // a key from a file may be as long as the file: the note shows its start
+                let shown: String = k.chars().take(40).collect();
+                let p = if path.is_empty() { shown } else { format!("{path}.{shown}") };
                 let hint = super::aliases::did_you_mean(k, known).map_or(String::new(), |g| format!(" Did you mean `{g}`?"));
                 self.dropped(&p, format!("`{p}` is not a theme setting, it was ignored.{hint}"));
             }
@@ -819,7 +829,7 @@ pub fn parse(data: &Map<String, Value>, source: Source) -> (Theme, Vec<Note>) {
     let mut p = P { notes: vec![] };
     let mut t = Theme::default();
     let r = res();
-    let known: Vec<&str> = V1_COLOURS.iter().chain(V1_FONTS.iter()).copied().chain(["google_fonts_url", "hero_letter_spacing", "hero_graphic", "name", "v", "hero", "assets", "backgrounds", "ambience", "shape", "areas", "kinds", "ornaments", "brand", "surfaces", "modes"]).collect();
+    let known: Vec<&str> = V1_COLOURS.iter().chain(V1_FONTS.iter()).copied().chain(["google_fonts_url", "hero_letter_spacing", "hero_graphic", "name", "v", "hero", "assets", "backgrounds", "ambience", "shape", "areas", "kinds", "ornaments", "brand", "surfaces", "modes", "moods", super::moods::MOOD_ON]).collect();
     let rewritten;
     let data = if source == Source::File {
         let mut own = data.clone();
@@ -970,6 +980,9 @@ pub fn parse(data: &Map<String, Value>, source: Source) -> (Theme, Vec<Note>) {
     if let Some(v) = data.get("modes").filter(|v| !falsy(Some(v))) {
         t.modes = super::surfaces::parse_modes(&mut p, v, &asset_ok);
     }
+    if let Some(v) = data.get("moods").filter(|v| !falsy(Some(v))) {
+        t.moods = super::moods::parse(&mut p, v, &asset_ok);
+    }
     t.prune(&mut p.notes);
 
     for k in data.keys() {
@@ -1113,7 +1126,7 @@ fn parse_assets(p: &mut P, t: &mut Theme, v: &Value, source: Source) {
     }
 }
 
-fn parse_hero(p: &mut P, t: &mut Theme, v: &Value) {
+pub(super) fn parse_hero(p: &mut P, t: &mut Theme, v: &Value) {
     let Some(o) = v.as_object() else {
         p.dropped("hero", "`hero` must be an object");
         return;

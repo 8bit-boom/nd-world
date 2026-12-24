@@ -119,6 +119,15 @@ pub fn build(db: &Connection, cfg: &Config, method: &str, uri: &Uri, headers: &H
             .ok()?;
         r
     };
+    // TH-22: from here on a world's theme is what is to be shown: the mood that is on laid over it, and no other mood (a player is told of none that is off)
+    let mut worlds = worlds;
+    let mut with_moods = vec![];
+    for (w, _) in &mut worlds {
+        if w.get("theme_json").and_then(Value::as_str).is_some_and(|t| t.contains("\"moods\"")) {
+            with_moods.extend(w.get("id").and_then(Value::as_i64));
+        }
+        crate::theme::moods::apply_to_row(w);
+    }
     let chosen = worlds.iter().find(|(w, _)| w.get("slug").and_then(|s| s.as_str()) == Some(wanted.as_str())).or_else(|| worlds.first());
     if !is_gm {
         if let Some((w, _)) = chosen {
@@ -139,7 +148,11 @@ pub fn build(db: &Connection, cfg: &Config, method: &str, uri: &Uri, headers: &H
     if previewing {
         if let Some(w) = &mut world {
             if let Some(d) = w.get("id").and_then(Value::as_i64).and_then(|id| crate::theme::draft::load(db, id, user_id)) {
+                // the preview shows the draft as Normal
                 w.insert("theme_json".into(), Value::String(d.theme_json));
+                w.remove("theme_accent");
+                w.remove("theme_mood");
+                crate::theme::moods::apply_to_row(w);
                 if let Some(a) = d.accent {
                     w.insert("accent".into(), Value::String(a));
                 }
@@ -172,6 +185,8 @@ pub fn build(db: &Connection, cfg: &Config, method: &str, uri: &Uri, headers: &H
         .unwrap_or(json!({}));
     // TH-01: the palette keys a theme left out are filled from Dark; a weak accent gets a readable link colour; the stored row is not changed
     let accent = world.as_ref().and_then(|w| w.get("accent")).and_then(|v| v.as_str()).unwrap_or("").to_string();
+    let mood_accent = world.as_ref().and_then(|w| w.get("theme_accent")).and_then(Value::as_str).map(str::to_string);
+    let accent = mood_accent.clone().unwrap_or(accent);
     let theme = match &theme {
         Value::Object(m) => {
             let embedded = qmap.get("embed").and_then(Value::as_str) == Some("1");
@@ -188,6 +203,9 @@ pub fn build(db: &Connection, cfg: &Config, method: &str, uri: &Uri, headers: &H
         _ => theme,
     };
     let mut theme = theme;
+    if let (Some(a), Value::Object(t)) = (mood_accent, &mut theme) {
+        t.insert("accent".into(), Value::String(a));
+    }
     if preview_draft {
         // the draft's own sheet (the live one is cached by world)
         if let Some(Value::String(href)) = theme.get_mut("css_href") {
@@ -223,6 +241,12 @@ pub fn build(db: &Connection, cfg: &Config, method: &str, uri: &Uri, headers: &H
     ctx.insert("world".into(), world.clone().map(Value::Object).unwrap_or(Value::Null));
     ctx.insert("worlds".into(), Value::Array(worlds.iter().map(|(w, _)| Value::Object(w.clone())).collect()));
     ctx.insert("world_theme".into(), theme);
+    // TH-22: the list of moods is for those who run the session: the site GM, the world's owner and its assistants
+    if (is_gm || is_assistant) && !previewing {
+        if let Some(picker) = world_id.filter(|id| with_moods.contains(id)).and_then(|id| crate::theme::moods::picker(db, id)) {
+            ctx.insert("theme_moods".into(), picker);
+        }
+    }
     ctx.insert("hero_len".into(), json!(crate::theme::hero_title_class(world.as_ref().and_then(|w| w.get("home_title")).and_then(|v| v.as_str()))));
     ctx.insert("hero_bg".into(), hero_bg);
     ctx.insert("nav_menus".into(), Value::Array(menus));

@@ -45,12 +45,12 @@
   {% if world %}
   {% if world_theme.tab_icon %}<link rel="icon" href="{{ world_theme.tab_icon }}">{% endif %}
   {# TH-08: fonts come from this server (theme::fonts); no page asks another site #}
-  {% if world_theme.font_css %}<style>{{ world_theme.font_css|safe }}</style>{% endif %}
-  {% if world_theme.css_href %}<link rel="stylesheet" href="{{ world_theme.css_href }}">{% endif %}
+  {% if world_theme.font_css %}<style data-nd-theme="font">{{ world_theme.font_css|safe }}</style>{% endif %}
+  {% if world_theme.css_href %}<link rel="stylesheet" data-nd-theme="css" href="{{ world_theme.css_href }}">{% endif %}
   {% if theme_preview %}<script src="/static/js/theme-preview.js?v={{ asset_v('js/theme-preview.js') }}" defer></script>{% endif %}
   {% if world_theme.emblem or world_theme.hero_ambience or world_theme.page_ambience %}<script src="/static/js/nd-theme-motion.js?v={{ asset_v('js/nd-theme-motion.js') }}" defer></script>{% endif %}
-  <style>:root:not([data-theme="contrast"]) {
-    --neon: {{ world.accent }} !important;
+  <style data-nd-theme="vars">:root:not([data-theme="contrast"]) {
+    --neon: {{ world_theme.accent or world.accent }} !important;
     {% if world_theme.bg %}--bg: {{ world_theme.bg }} !important;{% endif %}
     {% if world_theme.bg2 %}--bg2: {{ world_theme.bg2 }} !important;{% endif %}
     {% if world_theme.bg3 %}--bg3: {{ world_theme.bg3 }} !important;{% endif %}
@@ -72,6 +72,9 @@
   {# TH-10: a themed world prints black on white, without its backgrounds and drawings #}
   {% if world_theme %}@media print { html:root:not(#nd-print) { --bg:#fff!important; --bg2:#fff!important; --bg3:#fff!important; --border:#999!important; --text:#000!important; --text-dim:#333!important; --neon:#000!important; --neon-ink:#000!important; --neon-text:#000!important; --neon2:#000!important; --neon2-ink:#000!important; --neon3:#000!important; --neon3-ink:#000!important; --yellow:#000!important; --yellow-ink:#000!important; --ink-text:#000!important; --ink-soft:#333!important; --ink-faint:#444!important; --panel:#fff!important; --panel-line:#999!important; --heading-c:#000!important; --on-neon:#fff!important; --on-neon2:#fff!important; } body { background:#fff!important; color:#000!important; } .nd-kind-emblem { display: none!important; } }{% endif %}
   </style>
+  {# TH-22: moods. The list is only in the page of those who run the session; every page of the world follows a change #}
+  {% if theme_moods %}<script type="application/json" id="nd-moods">{{ theme_moods|tojson }}</script>{% endif %}
+  <script src="/static/js/nd-theme-mood.js?v={{ asset_v('js/nd-theme-mood.js') }}" defer></script>
   {% endif %}
 </head>
 <body {% if request.query_params.get('embed') == '1' %}class="nd-embed"{% endif %}

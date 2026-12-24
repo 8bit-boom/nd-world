@@ -157,3 +157,8 @@ pub const BRAND_TEXT_MAX_CHARS: usize = 24;
 pub const PALETTE_PICTURE_SIDE: u32 = 64;
 pub const PALETTE_PICTURE_SEEDS: usize = 3;
 pub const PALETTE_PICTURE_MAX_BYTES: u64 = 16 * 1024 * 1024;
+
+/// TH-22: how many moods a theme holds, and how long a mood's name and label may be.
+pub const MOODS_MAX: usize = 6;
+pub const MOOD_NAME_MAX_CHARS: usize = 32;
+pub const MOOD_LABEL_MAX_CHARS: usize = 40;
