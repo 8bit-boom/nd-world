@@ -177,7 +177,7 @@
     if (m.role === "assistant") {
       if (m.ms) {
         const meta = document.createElement("div"); meta.className = "wb-msg-meta";
-        meta.textContent = (m.ms / 1000).toFixed(m.ms < 10000 ? 1 : 0) + " s" + (m.think && m.think !== "off" ? " · think: " + m.think : "") + ((m.citations || []).length ? " · " + m.citations.length + " passages read" : "") + (m.sampling ? " · " + m.sampling : "") + (m.model_tier ? " · " + m.model_tier : "");
+        meta.textContent = (m.ms / 1000).toFixed(m.ms < 10000 ? 1 : 0) + " s" + (m.think && m.think !== "off" ? " · think: " + m.think : "") + ((m.citations || []).length ? " · " + m.citations.length + " passages read" : "") + (m.sampling ? " · " + m.sampling : "") + (m.model_tier ? " · " + m.model_tier : "") + (m.speed ? " · " + m.speed : "");
         wrap.appendChild(meta);
       }
       if (m.notes) {

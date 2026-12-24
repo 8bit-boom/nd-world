@@ -68,6 +68,7 @@ pub const TOKENS_PER_WORD_EN: f64 = 1.33;
 pub const TOKENS_PER_WORD_RU: f64 = 2.7;
 /// Assumed generation speed for the time estimate (tokens a second on a local 16 GB GPU) and the fixed cost of each request in a job
 pub const ASSUMED_TOKENS_PER_SECOND: f64 = 25.0;
+/// (LM-08) The measured speed replaces the assumed one once enough answers were timed (speed.rs)
 pub const SECONDS_PER_REQUEST: f64 = 8.0;
 /// The share of the context window one request may fill (the rest is the margin)
 pub const WINDOW_SHARE: f64 = 0.85;
@@ -119,6 +120,12 @@ pub struct Estimate {
 /// The budget for a target of `words` written in one go or in sections. `window` is the model's context in tokens (0 = unknown: treated as 16,384), `brief_tokens`
 /// what the request carries besides the text (the world brief and the instructions).
 pub fn estimate(words: i64, russian: bool, window: i64, brief_tokens: i64, think_level: &str) -> Estimate {
+    estimate_at(words, russian, window, brief_tokens, think_level, crate::speed::current_answer_speed())
+}
+
+/// `estimate` with the answer speed given: `measured` tokens a second, or None for the assumed one
+fn estimate_at(words: i64, russian: bool, window: i64, brief_tokens: i64, think_level: &str, measured: Option<f64>) -> Estimate {
+    let tps = measured.filter(|t| t.is_finite() && *t > 0.0).unwrap_or(ASSUMED_TOKENS_PER_SECOND);
     let words = clamp_words(words);
     let window = if window > 0 { window } else { 16_384 };
     let tpw = tokens_per_word(russian);
@@ -130,16 +137,16 @@ pub fn estimate(words: i64, russian: bool, window: i64, brief_tokens: i64, think
     let above = if russian { SECTIONS_ABOVE_WORDS_RU } else { SECTIONS_ABOVE_WORDS_EN };
     let section_words = if russian { SECTION_WORDS_RU } else { SECTION_WORDS_EN };
     let sections = ((words + section_words - 1) / section_words).max(1);
-    let one_secs = tokens as f64 / ASSUMED_TOKENS_PER_SECOND + SECONDS_PER_REQUEST + reserve as f64 / ASSUMED_TOKENS_PER_SECOND;
+    let one_secs = tokens as f64 / tps + SECONDS_PER_REQUEST + reserve as f64 / tps;
     // an outline first, then each section, each carrying the brief
     let sec_tokens = tokens as f64 + (sections as f64) * (reserve as f64 * 0.5) + 400.0;
-    let sec_secs = sec_tokens / ASSUMED_TOKENS_PER_SECOND + (sections as f64 + 1.0) * SECONDS_PER_REQUEST;
+    let sec_secs = sec_tokens / tps + (sections as f64 + 1.0) * SECONDS_PER_REQUEST;
     let max_tokens = ((tokens as f64 * OUTPUT_HEADROOM).ceil() as i64 + reserve).min((window - prompt).max(512));
     Estimate {
         words, tokens, window_share: ((tokens as f64 / window as f64) * 1000.0).round() / 1000.0, think_reserve: reserve, one_go_fits: fits,
         recommended: if !fits || words > above { "sections" } else { "one" },
         sections, section_words, one_go_minutes: (one_secs / 6.0).round() / 10.0, sections_minutes: (sec_secs / 6.0).round() / 10.0, max_tokens,
-        assumption: "Words-to-tokens ratios and the speed are assumptions, not measurements of your model.",
+        assumption: if measured.is_some() { "Words-to-tokens ratios are assumptions; the speed is measured from your model's recent answers." } else { "Words-to-tokens ratios and the speed are assumptions, not measurements of your model." },
     }
 }
 

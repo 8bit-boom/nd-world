@@ -1390,7 +1390,7 @@ pub async fn kiy_generate(cfg: std::sync::Arc<Config>, uri: Uri, headers: Header
                     let line = match piece {
                         Piece::Error(t) => sse(&json!({"error": t})),
                         Piece::Content(t) => sse(&json!({"token": t})),
-                        Piece::Thinking(_) | Piece::Finish(_) | Piece::Note(_) => continue,
+                        Piece::Thinking(_) | Piece::Finish(_) | Piece::Note(_) | Piece::Speed(_) => continue,
                     };
                     if tx.send(line).await.is_err() {
                         return;

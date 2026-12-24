@@ -15,6 +15,7 @@ pub mod md_catalogue;
 pub mod entity_media_text;
 pub mod entity_media_meta;
 pub mod session_room;
+pub(crate) mod speed;
 pub mod campaign_summary;
 pub mod live_pipeline;
 pub mod live_segments;

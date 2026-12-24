@@ -530,6 +530,8 @@ enum Piece {
     Finish(String),
     /// a progress line for the page (continuing, condensing)
     Note(String),
+    /// (LM-08) what this request cost, when the server said
+    Speed(crate::speed::CallSpeed),
 }
 
 /// How long Studio may stay silent (before the first byte, or between two frames of the stream) before the answer is given up:
@@ -550,6 +552,8 @@ async fn stream_chat(b: &Backend, model: &str, system: &str, messages: &[Value],
     body.insert("model".into(), json!(model));
     body.insert("messages".into(), Value::Array(full));
     body.insert("stream".into(), json!(true));
+    // (LM-08) the token counts of the answer come with its last event
+    body.insert("stream_options".into(), json!({"include_usage": true}));
     body.extend(translate_options(&opts));
     let (kwargs, effort) = thinking_params(b, model, think, extra);
     body.insert("chat_template_kwargs".into(), kwargs);
@@ -591,6 +595,7 @@ async fn stream_chat(b: &Backend, model: &str, system: &str, messages: &[Value],
     record_thinking(model, think, false, false);
     let (mut yielded, mut thinking_chars, mut done_reason): (bool, usize, Option<String>) = (false, 0, None);
     let mut pending = Vec::<u8>::new();
+    let mut speed: Option<crate::speed::CallSpeed> = None;
     loop {
         // the reader is gone (Esc, the page closed): stop reading, so dropping `incoming` closes the connection and Studio stops generating
         if tx.is_closed() { return false; }
@@ -619,7 +624,14 @@ async fn stream_chat(b: &Backend, model: &str, system: &str, messages: &[Value],
             if payload.is_empty() || payload == "[DONE]" {
                 continue;
             }
-            let Ok(Value::Object(ev)) = serde_json::from_str::<Value>(payload) else { continue };
+            let Ok(ev) = serde_json::from_str::<Value>(payload) else { continue };
+            if let Some(s) = crate::speed::CallSpeed::from_response(&ev) {
+                match &mut speed {
+                    Some(t) => t.merge(s),
+                    None => speed = Some(s),
+                }
+            }
+            let Value::Object(ev) = ev else { continue };
             if let Some(err) = ev.get("error").filter(|e| crate::edits::py_truthy_pub(Some(e))) {
                 let (status, message) = match err {
                     Value::Object(o) => {
@@ -669,6 +681,10 @@ async fn stream_chat(b: &Backend, model: &str, system: &str, messages: &[Value],
             yielded = true;
             if tx.send(Piece::Content(text)).await.is_err() { return false; }
         }
+    }
+    if let Some(s) = speed {
+        crate::speed::record(model, &s);
+        let _ = tx.send(Piece::Speed(s)).await;
     }
     if let (Some(r), true) = (&done_reason, yielded) {
         let _ = tx.send(Piece::Finish(r.clone())).await;
@@ -775,11 +791,11 @@ async fn stream_chat_retrying(b: &Backend, model: &str, system: &str, messages: 
 
 /// The SSE answer of a job: the model note, the pieces with keep-alives, [DONE]; a successful answer cached when the job says so
 fn run(job: Job) -> Response<Body> {
-    stream_response(run_channel(job))
+    stream_response(run_channel(job, false))
 }
 
 /// `run`'s SSE lines as a channel: dropping the receiver stops the answer and closes the connection to Studio (a detached job reads to the end instead)
-fn run_channel(job: Job) -> tokio::sync::mpsc::Receiver<String> {
+fn run_channel(job: Job, speeds: bool) -> tokio::sync::mpsc::Receiver<String> {
     let (tx, rx) = tokio::sync::mpsc::channel::<String>(64);
     tokio::spawn(async move {
         let Job { backend, requested, system, messages, think, extra, cache: key, on_done, detached } = job;
@@ -836,6 +852,9 @@ fn run_channel(job: Job) -> tokio::sync::mpsc::Receiver<String> {
                         Piece::Thinking(t) => sse(&json!({"thinking": t})),
                         Piece::Finish(_) => continue,
                         Piece::Note(t) => sse(&json!({"note": t})),
+                        // the pages do not know this event: only a server-side reader (a Workbench turn) is told
+                        Piece::Speed(s) if speeds => sse(&json!({"speed": s})),
+                        Piece::Speed(_) => continue,
                         Piece::Error(t) => {
                             had_error = true;
                             sse(&json!({"error": t}))
@@ -875,7 +894,7 @@ fn run_channel(job: Job) -> tokio::sync::mpsc::Receiver<String> {
 /// A Workbench chat turn's model call, with no HTTP request behind it: the same body `POST /api/ai/stream` takes (GM only), answered as the SSE lines of `run`.
 /// The caller reads them (`data: {"token"|"note"|"error"|"thinking": ...}`, then `data: [DONE]`); dropping the receiver cancels the call at Studio.
 pub(crate) fn turn_stream(cfg: &Config, db: &rusqlite::Connection, body: &Map<String, Value>) -> Option<tokio::sync::mpsc::Receiver<String>> {
-    Some(run_channel(job_from(cfg, db, true, body)?))
+    Some(run_channel(job_from(cfg, db, true, body)?, true))
 }
 
 /// `POST /api/chronicler/ask`: the answer, or None (the request goes to Python unchanged)
@@ -1535,6 +1554,9 @@ pub(crate) async fn chat_detail(b: &Backend, model: &str, system: &str, messages
             out.error = "the model server's answer is not JSON".into();
             return out;
         };
+        if let Some(s) = crate::speed::CallSpeed::from_response(&data) {
+            crate::speed::record(model, &s);
+        }
         let choice = data.get("choices").and_then(|c| c.as_array()).and_then(|c| c.first()).cloned().unwrap_or(json!({}));
         let msg = choice.get("message").cloned().unwrap_or(json!({}));
         out.content = match msg.get("content") {
@@ -1600,6 +1622,9 @@ pub(crate) async fn generate_chat_format(b: &Backend, model: &str, system: &str,
     }
     let Ok(data) = serde_json::from_slice::<Value>(&bytes) else { return "[AI unavailable: JSONDecodeError: the backend's answer is not JSON]".into() };
     record_thinking(model, think, false, false);
+    if let Some(s) = crate::speed::CallSpeed::from_response(&data) {
+        crate::speed::record(model, &s);
+    }
     let choice = data.get("choices").and_then(|c| c.as_array()).and_then(|c| c.first()).cloned().unwrap_or(json!({}));
     let msg = choice.get("message").cloned().unwrap_or(json!({}));
     let content = msg.get("content").and_then(|c| c.as_str()).unwrap_or("").to_string();
@@ -2633,6 +2658,25 @@ mod effort_tests {
         assert_eq!(t("<thinking>x</thinking>Y"), ("Y".to_string(), true));
         assert_eq!(t("  A plain answer.  "), ("A plain answer.".to_string(), false));
         assert_eq!(t("<think>all thoughts</think>"), (String::new(), true));
+    }
+
+    /// (LM-08) both non-streamed calls put what `timings` says into the running average
+    #[tokio::test]
+    async fn non_streamed_answers_are_timed() {
+        let mock = axum::Router::new().fallback(axum::routing::any(|| async {
+            // a short answer, so only the prompt speed is averaged (other tests use the answer speed)
+            json!({"choices": [{"message": {"content": "ok"}}], "timings": {"prompt_n": 1000, "prompt_ms": 2000.0, "predicted_n": 2, "predicted_ms": 100.0}}).to_string()
+        }));
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        tokio::spawn(async move { axum::serve(listener, mock).await.unwrap() });
+        let mut b = backend_with("low", json!({}));
+        (b.scheme, b.host, b.base_path) = ("http", addr.to_string(), String::new());
+        let msgs = [json!({"role": "user", "content": "x"})];
+        generate_chat_format(&b, "speed-test/model", "s", &msgs, false, &Map::new(), None).await;
+        chat_detail(&b, "speed-test/model", "s", &msgs, false, &Map::new(), None).await;
+        generate_chat_format(&b, "speed-test/model", "s", &msgs, false, &Map::new(), None).await;
+        assert_eq!(crate::speed::speeds("speed-test/model"), (Some(500.0), None));
     }
 
     /// what Studio sees for a structured step on Inkling: the lowest effort (never none), the profile's sampling, and the schema; the reasoning comes back separately and is dropped
