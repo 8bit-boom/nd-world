@@ -123,6 +123,34 @@ async fn a_models_own_list_with_none_reads_none_as_off() {
 }
 
 #[tokio::test]
+async fn an_on_off_qwen_is_native_and_says_its_levels_only_choose_how_much_is_read() {
+    let r = rig("el_switch", "unsloth/Qwen3.5-27B-GGUF", None).await;
+    let (_, v) = r.call("GET", "/api/ai/projects/11/think-levels", None).await;
+    assert_eq!((v["levels"].clone(), v["source"].clone(), v["native"].clone(), v["switch_only"].clone()), (json!(["off", "low", "medium", "high"]), json!("default"), json!(true), json!(true)), "{v}");
+    // High is one request with thinking switched on and no effort: no written-notes passes
+    r.ask("high").await;
+    let b = r.last_body();
+    assert_eq!(b["chat_template_kwargs"], json!({"enable_thinking": true}), "{b}");
+    assert!(b.get("reasoning_effort").is_none(), "{b}");
+    assert_eq!(r.s.seen.lock().unwrap().len(), 1);
+}
+
+#[tokio::test]
+async fn a_level_saved_as_medium_on_qwen4_runs_at_high() {
+    let r = rig("el_q4", "unsloth/Qwen4-35B-A3B-GGUF", None).await;
+    let (_, v) = r.call("GET", "/api/ai/projects/11/think-levels", None).await;
+    assert_eq!((v["levels"].clone(), v["source"].clone(), v["native"].clone(), v["switch_only"].clone()), (json!(["off", "low", "high", "xhigh"]), json!("profile"), json!(true), json!(false)), "{v}");
+    r.ask("medium").await;
+    let b = r.last_body();
+    assert_eq!((b["reasoning_effort"].clone(), b["chat_template_kwargs"]["reasoning_effort"].clone(), b["chat_template_kwargs"]["enable_thinking"].clone()), (json!("high"), json!("high"), json!(true)), "{b}");
+    // Off is the switch, with no effort level (the template's encoder rejects the two together)
+    r.ask("off").await;
+    let b = r.last_body();
+    assert_eq!(b["chat_template_kwargs"], json!({"enable_thinking": false}), "{b}");
+    assert!(b.get("reasoning_effort").is_none(), "{b}");
+}
+
+#[tokio::test]
 async fn without_studios_list_the_profile_list_is_used() {
     let r = rig("el_profile", INKLING_C, None).await;
     let (_, v) = r.call("GET", "/api/ai/projects/11/think-levels", None).await;

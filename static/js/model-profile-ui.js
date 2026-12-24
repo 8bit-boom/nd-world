@@ -6,7 +6,7 @@
 
   // "temperature 1 (the profile) · top_k 40 (your global setting)"
   function effectiveText(effective) {
-    const keys = ["temperature", "top_p", "top_k", "min_p"];
+    const keys = ["temperature", "top_p", "top_k", "min_p", "presence_penalty"];
     const out = keys.filter((k) => effective && effective[k] && effective[k].value != null).map((k) => k + " " + effective[k].value + " (" + (SRC[effective[k].source] || effective[k].source) + ")");
     return out.length ? out.join(" · ") : "nothing set (the model's own defaults)";
   }
@@ -31,6 +31,7 @@
   function effortListText(p) {
     const E = (typeof window !== "undefined" && window.NdEffort) || (typeof require !== "undefined" ? require("./effort-levels.js") : null);
     const lv = p && p.effort_levels || [];
+    if (p && p.thinking_switch && !lv.length) return "Off or on (this model's thinking has no levels).";
     if (!E || !lv.length) return "";
     const same = p.effort_only && lv.indexOf("xhigh") >= 0 && lv.indexOf("max") >= 0;
     const ctx = { off_sends: p.effort_only ? lv[0] : null, same_strength: same ? ["xhigh", "max"] : [] };

@@ -355,6 +355,7 @@ function wbLevelLabel(l) { return window.NdEffort ? window.NdEffort.levelLabel(l
 function wbThinkTier(level) { return window.NdEffort ? window.NdEffort.tier(level, _wbLevels) : (level && level !== 'off' && _wbLevels.includes(level) ? 'medium' : 'off'); }
 function wbThinkHint(level) {
   const extra = window.NdEffort ? window.NdEffort.hint(level, _wbReport) : '';
+  if (_wbReport.switch_only && level !== 'off') return extra;
   return (WB_THINK_HINTS[wbThinkTier(level)] || '') + (extra ? ' ' + extra : '');
 }
 function wbThinkDraw() {
@@ -370,8 +371,13 @@ function wbThinkDraw() {
   const sel = document.getElementById('project-think-input');
   if (sel) { const cur = sel.value; sel.replaceChildren(); _wbLevels.forEach((l) => { const o = document.createElement('option'); o.value = l; o.textContent = 'Default effort: ' + wbLevelLabel(l); sel.appendChild(o); }); sel.value = _wbLevels.includes(cur) ? cur : 'off'; }
 }
+// a level saved for another model: the nearest one this model has, else Off
+function wbLevelFor(level) {
+  if (_wbLevels.includes(level)) return level;
+  return (level && window.NdEffort && window.NdEffort.nearest(level, _wbLevels)) || 'off';
+}
 function wbThinkSet(level, remember) {
-  if (!_wbLevels.includes(level)) level = 'off';
+  level = wbLevelFor(level);
   _wbThinkLevel = level;
   document.querySelectorAll('#wb-think-seg [data-think]').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.think === level)));
   const h = document.getElementById('wb-think-hint'); if (h) h.textContent = wbThinkHint(level);
@@ -390,7 +396,7 @@ async function wbThinkInit(project) {
   } catch (e) { /* the usual four */ }
   let saved = null;
   try { saved = localStorage.getItem('wb_think:' + project.id); } catch (e) { /* ok */ }
-  const want = [saved, project.instructions && project.instructions.think].find((l) => l && _wbLevels.includes(l)) || 'off';
+  const want = [saved, project.instructions && project.instructions.think].map((l) => (l ? wbLevelFor(l) : '')).find((l) => l) || 'off';
   wbThinkDraw();
   try { const c = document.getElementById('wb-preserve'); if (c) c.checked = localStorage.getItem('wb_preserve:' + project.id) === '1'; } catch (e) { /* ok */ }
   if (window.wbInputMemory) {
@@ -400,7 +406,7 @@ async function wbThinkInit(project) {
     });
   }
   wbThinkSet(want, false);
-  const sel = document.getElementById('project-think-input'); if (sel) sel.value = (project.instructions && _wbLevels.includes(project.instructions.think)) ? project.instructions.think : 'off';
+  const sel = document.getElementById('project-think-input'); if (sel) sel.value = wbLevelFor(project.instructions && project.instructions.think);
 }
 document.addEventListener('change', (e) => { if (e.target && e.target.id === 'wb-preserve') { try { localStorage.setItem('wb_preserve:' + (_wbProject ? _wbProject.id : ''), e.target.checked ? '1' : ''); } catch (x) { /* ok */ } } });
 document.addEventListener('change', (e) => {

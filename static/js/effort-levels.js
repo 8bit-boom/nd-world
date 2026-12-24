@@ -27,10 +27,26 @@
     const on = normalize(levels).slice(1), i = on.indexOf(level);
     return i < 0 ? "off" : tierOf(i, on.length);
   }
-  // ctx: the server's think-levels report ({off_sends, same_strength})
+  // the level of `levels` for a saved one the model lacks: the nearest on the scale, the higher one on a tie ("" for a name off the scale). Same rule as the server.
+  const SCALE = ["minimal", "low", "medium", "high", "xhigh", "max"];
+  function nearest(level, levels) {
+    const l = String(level || "").toLowerCase(), on = normalize(levels).slice(1);
+    if (l === "off" || l === "none") return "off";
+    if (on.indexOf(l) >= 0) return l;
+    const want = SCALE.indexOf(l);
+    if (want < 0) return "";
+    let best = "", dist = Infinity, place = -1;
+    on.forEach((x) => {
+      const p = SCALE.indexOf(x), d = Math.abs(p - want);
+      if (p >= 0 && (d < dist || (d === dist && p > place))) { best = x; dist = d; place = p; }
+    });
+    return best;
+  }
+  // ctx: the server's think-levels report ({off_sends, same_strength, switch_only})
   function hint(level, ctx) {
     ctx = ctx || {};
     const l = String(level || "").toLowerCase();
+    if (ctx.switch_only && l !== "off" && l !== "none" && l) return "Thinking on. This model's thinking is only on or off: the level chooses how much of your world is read.";
     if (l === "off" || l === "none") {
       return ctx.off_sends && ctx.off_sends !== "none"
         ? "Off means the model's lowest level (" + label(ctx.off_sends) + "): this model has no real off switch, so it still thinks a little."
@@ -44,9 +60,10 @@
     const l = String(level || "").toLowerCase();
     const sends = ctx && ctx.off_sends;
     if ((l === "off" || l === "none") && sends && sends !== "none" && sends !== "off") return "Off (" + label(sends).toLowerCase() + ")";
+    if (ctx && ctx.switch_only && l && l !== "off" && l !== "none") return "On · " + label(level);
     return label(level);
   }
-  const core = { label, levelLabel, normalize, tierOf, tier, hint };
+  const core = { label, levelLabel, normalize, nearest, tierOf, tier, hint };
   if (typeof module !== "undefined" && module.exports) module.exports = core;
   root.NdEffort = core;
 })(typeof window !== "undefined" ? window : globalThis);

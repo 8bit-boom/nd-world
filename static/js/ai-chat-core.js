@@ -2256,7 +2256,7 @@ function switchTab(tab) {
     const add = (v, text, title) => { const o = document.createElement('option'); o.value = v; o.textContent = text; if (title) o.title = title; sel.appendChild(o); };
     add('', 'Effort: default');
     E.normalize(d.levels).forEach((l) => add(l, 'Effort: ' + E.levelLabel(l, d), E.hint(l, d)));
-    sel.value = Array.prototype.some.call(sel.options, (o) => o.value === keep) ? keep : '';
+    sel.value = Array.prototype.some.call(sel.options, (o) => o.value === keep) ? keep : (E.nearest(keep, d.levels) || '');
     sel.title = 'How hard the model thinks for this reply: the levels ' + (d.model || 'the model') + ' offers' + (d.source === 'studio' ? ' (as Unsloth Studio reports them)' : '') + '. '
       + (E.hint('off', d)) + ' ' + (E.hint('max', d)) + ' "Default" uses Settings.';
   }).catch(() => { /* keep the static list */ });

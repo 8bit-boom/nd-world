@@ -51,6 +51,21 @@ test("Off carries its meaning on the button when the model has no real off", () 
   assert.equal(E.levelLabel("minimal", { off_sends: "minimal" }), "Minimal");
 });
 
+test("a saved level the model lacks becomes the nearest one, higher on a tie", () => {
+  const q4 = ["off", "low", "high", "xhigh"];
+  assert.deepEqual(["medium", "minimal", "max", "low", "off", "none"].map((l) => E.nearest(l, q4)), ["high", "low", "xhigh", "low", "off", "off"]);
+  assert.equal(E.nearest("extreme", q4), "");
+  assert.equal(E.nearest("xhigh", ["off", "low", "medium", "high"]), "high");
+});
+
+test("an on/off model shows On with the level that chooses how much is read", () => {
+  const ctx = { switch_only: true };
+  assert.deepEqual(["off", "low", "medium", "high"].map((l) => E.levelLabel(l, ctx)), ["Off", "On · Low", "On · Medium", "On · High"]);
+  assert.match(E.hint("medium", ctx), /only on or off/);
+  assert.equal(E.hint("off", ctx), "Thinking off.");
+  assert.equal(ui.effortListText({ thinking_switch: true, effort_levels: [] }), "Off or on (this model's thinking has no levels).");
+});
+
 test("the profile panel lists the effort levels the same way", () => {
   const t = ui.effortListText({ effort_only: true, effort_levels: ["minimal", "low", "medium", "high", "xhigh", "max"] });
   assert.match(t, /^Off, Minimal, Low, Medium, High, XHigh, Max\. /);
