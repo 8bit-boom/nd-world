@@ -97,6 +97,19 @@ pub const LIGHT: Look = Look {
     bg: "#f4f5fa", bg2: "#ffffff", bg3: "#eceef5", border: "#d6d9e6", text: "#1c1e29", text_dim: "#5a5f72", neon2: "#d81b60", neon3: "#7c3aed", yellow: "#b8860b",
 };
 
+/// The lightest of the dark cards with a fixed colour (`var(--panel, #161616)`, `#1a1a1a`) that accent text is written on. A dark look does not override them, so
+/// accent-coloured text must read on them too; a light look replaces `--panel` with its own `bg2`.
+const FIXED_PANEL: [u8; 3] = [26, 26, 26];
+
+/// What accent-coloured text is read on: the three backgrounds, and on a dark page the fixed card too.
+fn accent_backgrounds(backgrounds: &[[u8; 3]; 3]) -> Vec<[u8; 3]> {
+    let mut all = backgrounds.to_vec();
+    if luminance(backgrounds[0]) <= LIGHT_BG_LUMINANCE {
+        all.push(FIXED_PANEL);
+    }
+    all
+}
+
 const PALETTE_KEYS: [&str; 6] = ["bg", "bg2", "bg3", "border", "text", "text_dim"];
 /// Colours of the app that mean something (errors, success ...), as text. Today's value is the fallback in the style sheets; the page overrides one only
 /// where it does not read on the theme's backgrounds.
@@ -183,7 +196,7 @@ pub(super) fn effective(theme: &Map<String, Value>, accent: [u8; 3], look: &Look
 /// The declarations of one look of a themed world (`palette`: the theme has colours of its own for the page).
 fn declarations(e: &Effective, palette: bool) -> Vec<(String, [u8; 3])> {
     let bgs = &e.backgrounds;
-    let neon = ink(e.neon, bgs);
+    let neon = ink(e.neon, &accent_backgrounds(bgs));
     let mut out: Vec<(String, [u8; 3])> = vec![
         ("neon-text".into(), neon),
         ("neon-ink".into(), neon),
@@ -244,7 +257,7 @@ pub fn page_css(theme: &Map<String, Value>, accent: &str, themed: bool) -> Strin
         let mut out = String::new();
         for look in [&DARK, &DIM] {
             let e = effective(&Map::new(), accent, look);
-            if let Some(fixed) = nearest_passing(accent, &e.backgrounds, CONTRAST_TEXT_MIN) {
+            if let Some(fixed) = nearest_passing(accent, &accent_backgrounds(&e.backgrounds), CONTRAST_TEXT_MIN) {
                 out.push_str(&block(look.selector, &[("neon-text".into(), fixed), ("neon-ink".into(), fixed)]));
             }
         }
@@ -305,6 +318,7 @@ pub fn report(theme: &Map<String, Value>, accent: &str) -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use serde_json::json;
 
     #[test]
     fn black_on_white_is_21() {
@@ -321,6 +335,17 @@ mod tests {
         let fixed = nearest_passing(weak, &bg, CONTRAST_TEXT_MIN).expect("weak");
         assert!(bg.iter().all(|b| ratio(fixed, *b) >= CONTRAST_TEXT_MIN));
         assert!(nearest_passing(parse_hex("#00f0ff").unwrap(), &bg, CONTRAST_TEXT_MIN).is_none());
+    }
+
+    /// The home page paints some cards in a fixed dark grey: the accent used as text has to read on it too.
+    #[test]
+    fn a_red_accent_reads_on_the_fixed_grey_card_with_and_without_a_theme() {
+        let ink = |css: &str| css.split("--neon-ink:").nth(1).and_then(|r| r.split([';', '}', '!']).next()).map(|c| c.trim().to_string()).expect("an ink");
+        for (theme, themed) in [(obj(json!({})), false), (obj(json!({"bg": "#0a0a0f"})), true)] {
+            let css = page_css(&theme, "#d03030", themed);
+            let c = ink(&css);
+            assert!(passes(&c, "#1a1a1a") && passes(&c, "#161616"), "{themed}: {c} in {css}");
+        }
     }
 
     fn obj(v: serde_json::Value) -> Map<String, Value> {
