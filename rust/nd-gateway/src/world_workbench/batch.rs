@@ -170,7 +170,7 @@ fn request_for(db: &Connection, wid: i64, pid: i64, p: &Params, k: usize, made: 
 
 /// Does the request ask for a secret (English or Russian)? Then every entry must give one, in `secrets`.
 fn mentions_secret(brief: &str) -> bool {
-    brief.to_lowercase().split(|c: char| !c.is_alphanumeric()).any(|w| (w.starts_with("secret") && !w.starts_with("secretar")) || w.starts_with("секрет") || (w.starts_with("тайн") && !w.starts_with("тайник")))
+    brief.to_lowercase().split(|c: char| !c.is_alphanumeric()).any(|w| (w.starts_with("secret") && !w.starts_with("secretar")) || (w.starts_with("секрет") && !w.starts_with("секретар")) || (w.starts_with("тайн") && !w.starts_with("тайник")))
 }
 
 /// The schema of one item (SM-03): exactly one entry, with the template's fields, and `secrets` required when the request asked for one
@@ -326,6 +326,7 @@ mod tests {
         assert_eq!(item_schema("three guards", &kinds, &[])["properties"]["entities"]["items"]["required"], json!(["name", "kind", "body"]));
         assert!(item_schema("с тайной каждый", &kinds, &[])["properties"]["entities"]["items"]["required"].to_string().contains("secrets"));
         assert!(!mentions_secret("the secretary of the guild"));
+        assert!(!mentions_secret("секретарь гильдии") && !mentions_secret("секретариат у ворот") && mentions_secret("у каждого свой секрет") && mentions_secret("секретный ход"));
     }
 
     #[test]

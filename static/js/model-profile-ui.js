@@ -74,7 +74,15 @@
     return out.join(" ");
   }
 
-  const api = { effectiveText, conflictText, estimateText, shortStepsText, effortListText, applySaved, savedNote };
+  // saved settings without the keys a generic preset button exists to set (`keys`): the button's own values stay
+  function withoutOwn(saved, keys) {
+    if (!saved || !keys || !keys.length) return saved;
+    const settings = Object.assign({}, saved.settings);
+    keys.forEach((k) => { delete settings[k]; });
+    return Object.assign({}, saved, { settings, placement: keys.indexOf("gpu_memory_mode") >= 0 ? false : saved.placement });
+  }
+
+  const api = { effectiveText, conflictText, estimateText, shortStepsText, effortListText, applySaved, savedNote, withoutOwn };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   root.ndProfileUi = api;
   if (typeof document === "undefined") return;
@@ -126,6 +134,29 @@
 
   // ── the load preset ──
   let last = null;
+  // the keys the generic preset button just pressed sets itself, which saved settings must not replace
+  let generic = [];
+  // the values a preset or the saved settings of one model put into fields: taken back when the model changes, unless typed over since
+  const FIELD_IDS = { max_seq_length: "cl-ctx", cache_type_kv: "cl-kv", n_parallel: "cl-par", disable_vision: "cl-novis", gpu_memory_mode: "cl-mode", gpu_layers: "cl-layers",
+    n_cpu_moe: "cl-moe", speculative_type: "cl-spec", reasoning_budget: "cl-rb", reasoning_budget_message: "cl-rbm", gguf_variant: "cl-variant" };
+  let owned = {}, ownedBy = "";
+  const read = (id) => (id === "cl-novis" ? $(id).checked : $(id).value);
+  const write = (id, v) => { if (id === "cl-novis") $(id).checked = v; else if (id === "cl-kv" || id === "cl-mode" || id === "cl-spec") setSelect(id, v); else $(id).value = v; };
+  const snapshot = () => { const out = {}; Object.values(FIELD_IDS).forEach((id) => { out[id] = read(id); }); return out; };
+  function claim(keys, before) {
+    ownedBy = $("cl-repo").value.trim();
+    new Set(keys).forEach((k) => {
+      const id = FIELD_IDS[k]; if (!id) return;
+      // the value from before the first fill is kept, unless the field was changed by hand or by a button since
+      owned[id] = { value: read(id), before: owned[id] && owned[id].value === before[id] ? owned[id].before : before[id] };
+    });
+  }
+  function release() {
+    if ($("cl-repo").value.trim() === ownedBy) return;
+    Object.keys(owned).forEach((id) => { if (read(id) === owned[id].value) write(id, owned[id].before); });
+    owned = {};
+    $("cl-profile-saved").textContent = ""; $("cl-profile-est").textContent = "";
+  }
   function num(id) { const v = $(id).value; return v === "" ? undefined : Number(v); }
   // the preset whose values are in the fields (its estimate kind decides how typed changes are re-estimated)
   let shown = null;
@@ -173,17 +204,23 @@
     return s;
   }
   // lay the user's saved settings for this model over the fields a preset has just filled, and let Studio fill the rest from them
-  async function keepSaved() {
+  async function keepSaved(keys) {
+    if (keys) generic = keys;
     const model = ($("cl-repo").value || "").trim(), go = $("cl-go");
     $("cl-saved").checked = true;
-    if (!model) { $("cl-profile-saved").textContent = ""; return; }
+    if (!model) { $("cl-profile-saved").textContent = ""; go.disabled = false; return; }
     go.disabled = true;
     let saved = null;
     try {
       const r = await fetch("/api/ai/unsloth/chat/saved?model=" + encodeURIComponent(model) + "&variant=" + encodeURIComponent($("cl-variant").value.trim()), { credentials: "same-origin" });
       if (r.ok) saved = await r.json();
     } catch (e) { /* said below */ }
+    // the model was changed while Studio was asked: the newer call answers for it
+    if (($("cl-repo").value || "").trim() !== model) return;
+    saved = withoutOwn(saved, generic);
+    const before = snapshot();
     setFields(applySaved(fieldSettings(), saved));
+    claim(Object.keys((saved && saved.settings) || {}).concat(saved && saved.placement ? ["gpu_memory_mode", "gpu_layers", "n_cpu_moe"] : []), before);
     $("cl-profile-saved").textContent = savedNote(saved);
     go.disabled = false;
   }
@@ -192,9 +229,13 @@
   async function fill(x) {
     if (!last) return;
     shown = x;
+    generic = [];
     if (!$("cl-repo").value.trim()) $("cl-repo").value = last.model;
+    release();
+    const before = snapshot();
     $("cl-variant").value = x.gguf_variant || "";
     setFields(x.settings);
+    claim(Object.keys(FIELD_IDS), before);
     $("cl-profile-note").innerHTML = noteOf(last.model, x);
     $("cl-profile-est").textContent = "";
     await keepSaved();
@@ -216,6 +257,8 @@
     if (!$("mp-card") && !$("cl-profile-presets")) return;
     if ($("mp-card")) { $("mp-card").addEventListener("toggle", () => { if ($("mp-card").open) drawPanel(); }); $("mp-model").addEventListener("change", drawPanel); }
     if ($("cl-profile-presets")) {
+      // first: the values that belonged to the last model go, before anything is looked up for the new one
+      $("cl-repo").addEventListener("change", release);
       $("cl-repo").addEventListener("change", suggest);
       // another model or file after a preset: look its saved settings up again
       ["cl-repo", "cl-variant"].forEach((id) => $(id).addEventListener("change", () => { if ($("cl-saved").checked) keepSaved(); }));

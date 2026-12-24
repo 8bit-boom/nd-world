@@ -61,3 +61,13 @@ test("a dense model's estimate speaks of layers, the computed cache and a guesse
   assert.match(t, /about 1\.5 GB of buffers \(a guess\)/);
   assert.match(t, /Slow\./);
 });
+
+test("a generic preset button keeps the values it exists to set", () => {
+  const saved = { checked: true, placement: true, settings: { max_seq_length: 32768, cache_type_kv: "f16", gpu_memory_mode: "manual", gpu_layers: 30, n_parallel: 2 } };
+  assert.deepEqual(u.withoutOwn(saved, ["max_seq_length", "cache_type_kv"]).settings, { gpu_memory_mode: "manual", gpu_layers: 30, n_parallel: 2 });
+  const moe = u.withoutOwn(saved, ["gpu_memory_mode", "gpu_layers", "n_cpu_moe"]);
+  assert.equal(moe.placement, false);
+  assert.deepEqual(moe.settings, { max_seq_length: 32768, cache_type_kv: "f16", n_parallel: 2 });
+  assert.equal(u.withoutOwn(saved, []), saved);
+  assert.equal(u.withoutOwn(null, ["cache_type_kv"]), null);
+});

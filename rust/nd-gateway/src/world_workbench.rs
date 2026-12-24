@@ -626,9 +626,22 @@ pub(crate) struct ModelFacts {
 
 static STUDIO_FACTS: std::sync::Mutex<Vec<(String, ModelFacts, std::time::Instant)>> = std::sync::Mutex::new(Vec::new());
 
-/// The facts Studio reported for `model` (None when it has not been asked)
+/// The last part of a model name, lower case (`unsloth/Qwen4-GGUF` and `qwen4-gguf` are one model)
+fn name_tail(model: &str) -> String {
+    model.rsplit('/').next().unwrap_or(model).to_lowercase()
+}
+
+/// Do two names mean the same loaded model: one's tail inside the other (the configured name, and the id Studio resolves it to)
+fn same_model(a: &str, b: &str) -> bool {
+    let (x, y) = (name_tail(a), name_tail(b));
+    !x.is_empty() && !y.is_empty() && (a.to_lowercase().contains(&y) || x.contains(&y) || y.contains(&x))
+}
+
+/// The facts Studio reported for `model` (None when it has not been asked): those kept under exactly that name, else the latest kept under a name that
+/// means the same model (they are stored under the configured name and asked for by the resolved id too)
 pub(crate) fn model_facts(model: &str) -> Option<ModelFacts> {
-    STUDIO_FACTS.lock().ok().and_then(|c| c.iter().find(|e| e.0 == model).map(|e| e.1.clone()))
+    let c = STUDIO_FACTS.lock().ok()?;
+    c.iter().find(|e| e.0 == model).or_else(|| c.iter().rev().find(|e| e.1 != ModelFacts::default() && same_model(&e.0, model))).map(|e| e.1.clone())
 }
 
 /// What a status answer says about `model`: `Some(facts)` when it is the loaded one, `Some(empty)` when another model is active (its facts are forgotten),
@@ -4206,6 +4219,18 @@ mod effort_level_tests {
         assert_eq!(facts_from_status(&all, "unsloth/Qwen3.5-9B-GGUF"), Some(ModelFacts::default()));
         // nothing loaded: keep the earlier answer
         assert_eq!(facts_from_status(&json!({"active_model": null}), "m"), None);
+    }
+
+    #[test]
+    fn facts_stored_under_the_configured_name_are_found_by_the_resolved_id() {
+        let kept = ModelFacts { variant: Some("UD-IQ2_XXS".into()), ..Default::default() };
+        STUDIO_FACTS.lock().unwrap().push(("zephyr-quill-7b".into(), kept.clone(), std::time::Instant::now()));
+        assert_eq!(model_facts("unsloth/Zephyr-Quill-7B-GGUF"), Some(kept.clone()));
+        assert_eq!(model_facts("zephyr-quill-7b"), Some(kept));
+        assert_eq!(model_facts("unsloth/Other-Model-GGUF"), None);
+        assert_eq!(model_facts(""), None);
+        assert_eq!(crate::model_profile::loaded_quant("unsloth/Zephyr-Quill-7B-GGUF").as_deref(), crate::model_profile::loaded_quant("zephyr-quill-7b").as_deref());
+        STUDIO_FACTS.lock().unwrap().retain(|e| e.0 != "zephyr-quill-7b");
     }
 
     fn lv(a: &[&str]) -> Vec<String> { a.iter().map(|s| s.to_string()).collect() }

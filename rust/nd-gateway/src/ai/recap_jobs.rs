@@ -635,6 +635,7 @@ pub(super) async fn condense(b: &Backend, recap: &str, model: &str, think: bool,
         let headroom = std::env::var("THINKING_HEADROOM_TOKENS").ok().and_then(|v| v.parse::<i64>().ok()).unwrap_or(4096).max(0);
         let expanded_headroom = std::env::var("THINKING_EXPANDED_HEADROOM_TOKENS").ok().and_then(|v| v.parse::<i64>().ok()).unwrap_or(12288).max(headroom);
         opts.insert("num_predict".into(), json!(configured + expanded_headroom));
+        opts.insert("_roomed".into(), json!(true));
     } else {
         opts.extend(b.thinking_predict_if(think));
     }
@@ -1084,6 +1085,8 @@ pub(super) fn transcript_options(b: &Backend, think: bool, expanded: bool) -> Ma
         let configured = b.options.get("num_predict").and_then(|v| v.as_i64()).unwrap_or(0).max(0);
         let headroom = env_i64("THINKING_HEADROOM_TOKENS", 4096).max(0);
         opts.insert("num_predict".into(), json!(configured + env_i64("THINKING_EXPANDED_HEADROOM_TOKENS", 12288).max(headroom)));
+        // the room for the thought is in that number: it is not added again when the request is built
+        opts.insert("_roomed".into(), json!(true));
         return opts;
     }
     opts.extend(b.thinking_predict_if(think));
@@ -1536,4 +1539,40 @@ pub(super) async fn run_audio_job(id: i64) {
     }
     text_recap_body(id).await;
     remove_audio();
+}
+
+#[cfg(test)]
+mod budget_tests {
+    use super::*;
+
+    #[test]
+    fn an_expanded_recap_budget_counts_its_own_room_and_the_first_try_does_not() {
+        let mut b = Backend { scheme: "http", host: "127.0.0.1:1".into(), base_path: String::new(), key: "k".into(), model: "qwen-test".into(), options: Map::new(),
+                              per_model: Map::new(), thinking_effort: String::new(), context_tokens: 131_072 };
+        b.options.insert("num_predict".into(), json!(1000));
+        let expanded = transcript_options(&b, true, true);
+        assert_eq!((expanded["num_predict"].as_i64(), expanded.get("_roomed")), (Some(1000 + 12288), Some(&json!(true))));
+        let first = transcript_options(&b, true, false);
+        assert_eq!((first["num_predict"].as_i64(), first.get("_roomed")), (Some(1000), None));
+    }
+
+    #[tokio::test]
+    async fn an_expanded_condense_request_carries_the_budget_once() {
+        let seen: std::sync::Arc<std::sync::Mutex<Vec<Value>>> = Default::default();
+        let s2 = seen.clone();
+        let app = axum::Router::new().fallback(move |body: axum::body::Bytes| {
+            let s = s2.clone();
+            async move {
+                s.lock().unwrap().push(serde_json::from_slice(&body).unwrap_or(Value::Null));
+                json!({"choices": [{"message": {"content": "short"}, "finish_reason": "stop"}]}).to_string()
+            }
+        });
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let mut b = Backend { scheme: "http", host: format!("127.0.0.1:{}", listener.local_addr().unwrap().port()), base_path: String::new(), key: "k".into(), model: "qwen-test".into(),
+                              options: Map::new(), per_model: Map::new(), thinking_effort: String::new(), context_tokens: 131_072 };
+        tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        b.options.insert("num_predict".into(), json!(1000));
+        condense(&b, "A long recap.", "qwen-test", true, "", None, None, "", true, "guideline").await;
+        assert_eq!(seen.lock().unwrap()[0]["max_tokens"].as_i64(), Some(1000 + 12288));
+    }
 }

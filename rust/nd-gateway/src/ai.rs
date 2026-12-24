@@ -196,12 +196,23 @@ fn fit_max_tokens(b: &Backend, model: &str, think: bool, extra: &Map<String, Val
         Some(set) => set.max(0),
         None => crate::world_workbench::tune::think_budget(tier_of_request(b, model, extra), level, window),
     };
-    let prompt: i64 = messages.iter().map(|m| match m.get("content") {
+    body.insert("max_tokens".into(), json!(n.saturating_add(room).min((window - prompt_estimate(messages)).max(n))));
+}
+
+/// The estimated tokens of a message list
+fn prompt_estimate(messages: &[Value]) -> i64 {
+    messages.iter().map(|m| match m.get("content") {
         Some(Value::String(s)) => crate::long_io::est(s),
         Some(Value::Array(parts)) => parts.iter().filter_map(|p| p.get("text").and_then(Value::as_str)).map(crate::long_io::est).sum(),
         _ => 0,
-    } + 8).sum();
-    body.insert("max_tokens".into(), json!(n.saturating_add(room).min((window - prompt).max(n))));
+    } + 8).sum()
+}
+
+/// (SM-09) The budget for asking a cut thought again: twice what was sent, within what the window has left after the prompt. None when there is no more room.
+/// The user's own output cap (`_user_cap`) is never raised: callers check that first.
+fn raised_budget(b: &Backend, messages: &[Value], sent: i64) -> Option<i64> {
+    let window = match crate::long_io::known_window() { w if w > 0 => w, _ => b.context_tokens };
+    Some(sent.saturating_mul(2).min(window - prompt_estimate(messages))).filter(|n| *n > sent)
 }
 
 // ── (SM-09, SM-10) a thought with no answer ──────────────────────────────────
@@ -239,8 +250,8 @@ enum Attempt {
     Sent,
     /// the server refused the Thinking switch: the caller retries its own way
     Refused,
-    /// only reasoning came: `why` it stopped (None: the stream just ended), the characters thought, `finish_reason`, and whether a `max_tokens` was sent
-    Thought { why: Option<&'static str>, chars: usize, finish: Option<String>, capped: bool },
+    /// only reasoning came: `why` it stopped (None: the stream just ended), the characters thought, `finish_reason`, and the `max_tokens` sent (if any)
+    Thought { why: Option<&'static str>, chars: usize, finish: Option<String>, sent: Option<i64> },
 }
 
 /// A thinking-effort level as the settings and requests may spell it: lower case letters, digits, `-` and `_`, at most 24 characters ("" = none).
@@ -654,7 +665,7 @@ fn stream_idle() -> std::time::Duration {
 /// `stream_chat(...)` with emit_thinking on the Unsloth backend: pieces in order, ending with an error piece on a failure or an empty answer
 /// true (nothing sent) when the backend refused a Thinking request before any answer: the caller retries as Python does.
 /// (SM-09) Reasoning with no answer is asked again once without thinking (a Large model whose thought was cut by the length limit first gets the same
-/// request with no limit); (SM-10) so is a thought that goes round in circles, or passes a Small model's character cap.
+/// request with twice the limit); (SM-10) so is a thought that goes round in circles, or passes a Small model's character cap.
 async fn stream_chat(b: &Backend, model: &str, system: &str, messages: &[Value], think: bool, extra: &Map<String, Value>, tx: &tokio::sync::mpsc::Sender<Piece>) -> bool {
     let (mut think_now, mut msgs, mut raised, mut retried) = (think, messages.to_vec(), false, false);
     let mut extra = extra.clone();
@@ -662,13 +673,17 @@ async fn stream_chat(b: &Backend, model: &str, system: &str, messages: &[Value],
         let (chars, finish) = match stream_once(b, model, system, &msgs, think_now, &extra, tx).await {
             Attempt::Sent => return false,
             Attempt::Refused => return true,
-            Attempt::Thought { why, chars, finish, capped } => {
+            Attempt::Thought { why, chars, finish, sent } => {
                 let cut = why.is_none() && finish.as_deref() == Some("length");
-                if !retried && !raised && cut && capped && !extra.contains_key("_user_cap") && tier_of_request(b, model, &extra) == crate::world_workbench::light::Tier::Large {
-                    raised = true;
-                    extra.insert("_uncapped".into(), json!(true));
-                    let _ = tx.send(Piece::Note(CUT_THOUGHT.into())).await;
-                    continue;
+                if !retried && !raised && cut && !extra.contains_key("_user_cap") && tier_of_request(b, model, &extra) == crate::world_workbench::light::Tier::Large {
+                    let mut full: Vec<Value> = vec![json!({"role": "system", "content": system})];
+                    full.extend(msgs.iter().cloned());
+                    if let Some(more) = sent.and_then(|s| raised_budget(b, &full, s)) {
+                        raised = true;
+                        extra.insert("_budget".into(), json!(more));
+                        let _ = tx.send(Piece::Note(CUT_THOUGHT.into())).await;
+                        continue;
+                    }
                 }
                 if !retried {
                     retried = true;
@@ -705,8 +720,8 @@ async fn stream_once(b: &Backend, model: &str, system: &str, messages: &[Value],
     // (LM-08) the token counts of the answer come with its last event
     body.insert("stream_options".into(), json!({"include_usage": true}));
     body.extend(translate_options(&opts));
-    if extra.contains_key("_uncapped") {
-        body.remove("max_tokens");
+    if let Some(n) = extra.get("_budget").and_then(Value::as_i64) {
+        body.insert("max_tokens".into(), json!(n));
     } else if let Some(sent) = body.get("messages").and_then(Value::as_array).cloned() {
         fit_max_tokens(b, model, think, extra, &sent, &mut body);
     }
@@ -870,7 +885,7 @@ async fn stream_once(b: &Backend, model: &str, system: &str, messages: &[Value],
         let _ = tx.send(Piece::Finish(r.clone())).await;
     }
     if !yielded && (thinking_chars > 0 || stopped.is_some()) {
-        return Attempt::Thought { why: stopped, chars: thinking_chars, finish: done_reason, capped: body.contains_key("max_tokens") };
+        return Attempt::Thought { why: stopped, chars: thinking_chars, finish: done_reason, sent: body.get("max_tokens").and_then(Value::as_i64) };
     }
     if !yielded {
         let detail = done_reason.map_or("no done_reason reported".to_string(), |d| format!("done_reason={d}"));
@@ -1653,10 +1668,9 @@ fn chat_request(b: &Backend, model: &str, system: &str, messages: &[Value], thin
     body.insert("messages".into(), Value::Array(full.clone()));
     body.insert("stream".into(), json!(false));
     body.extend(translate_options(&opts));
-    if extra.contains_key("_uncapped") {
-        body.remove("max_tokens");
-    } else {
-        fit_max_tokens(b, model, think, extra, &full, &mut body);
+    match extra.get("_budget").and_then(Value::as_i64) {
+        Some(n) => { body.insert("max_tokens".into(), json!(n)); }
+        None => fit_max_tokens(b, model, think, extra, &full, &mut body),
     }
     // (SM-07) a JSON answer repeats keys and quotes by design: no penalty, not the user's and not Studio's per-family default (1.5 for Qwen)
     if format.is_some() || extra.get("_task").and_then(Value::as_str) == Some("structured") {
@@ -1768,14 +1782,19 @@ pub(crate) async fn chat_detail(b: &Backend, model: &str, system: &str, messages
 /// `generate_chat(..., format=schema)`: structured output as `response_format`, retried in plain mode when the backend has no grammar
 /// engine for it.
 /// (SM-09) Reasoning with no answer is asked again once without thinking ("Answer now."); a Large model whose thought was cut by the length limit first gets
-/// the same request with no limit.
+/// the same request with twice the limit, unless the thought was going round in circles.
 pub(crate) async fn generate_chat_format(b: &Backend, model: &str, system: &str, messages: &[Value], think: bool, extra: &Map<String, Value>,
                                          format: Option<&Value>) -> String {
     let (mut text, mut thought) = generate_once(b, model, system, messages, think, extra, format).await;
-    if thought.as_ref().is_some_and(|t| t.cut) && !extra.contains_key("_user_cap") && tier_of_request(b, model, extra) == crate::world_workbench::light::Tier::Large {
-        let mut uncapped = extra.clone();
-        uncapped.insert("_uncapped".into(), json!(true));
-        (text, thought) = generate_once(b, model, system, messages, think, &uncapped, format).await;
+    let cut = thought.as_ref().filter(|t| t.cut && !t.looped).map(|t| t.sent);
+    if let Some(sent) = cut.filter(|_| !extra.contains_key("_user_cap") && tier_of_request(b, model, extra) == crate::world_workbench::light::Tier::Large) {
+        let mut full: Vec<Value> = vec![json!({"role": "system", "content": system})];
+        full.extend(messages.iter().cloned());
+        if let Some(more) = raised_budget(b, &full, sent) {
+            let mut raised = extra.clone();
+            raised.insert("_budget".into(), json!(more));
+            (text, thought) = generate_once(b, model, system, messages, think, &raised, format).await;
+        }
     }
     if thought.is_some() {
         eprintln!("[ai] {model}: {ONLY_THOUGHT}");
@@ -1784,16 +1803,18 @@ pub(crate) async fn generate_chat_format(b: &Backend, model: &str, system: &str,
     text
 }
 
-/// An answer that was reasoning only; `cut`: stopped by a length limit that was sent
+/// An answer that was reasoning only; `cut`: stopped by a length limit that was sent (`sent` tokens); `looped`: it was going round in circles
 struct Thought {
     cut: bool,
+    sent: i64,
+    looped: bool,
 }
 
 /// One non-streamed request: its text (or the sentence saying what went wrong), and whether it was a thought with no answer
 async fn generate_once(b: &Backend, model: &str, system: &str, messages: &[Value], think: bool, extra: &Map<String, Value>,
                        format: Option<&Value>) -> (String, Option<Thought>) {
     let (body, think, full) = chat_request(b, model, system, messages, think, extra, format);
-    let capped = body.contains_key("max_tokens");
+    let sent = body.get("max_tokens").and_then(Value::as_i64);
     let Some(req) = backend_request(b, "POST", "/v1/chat/completions", Some(&Value::Object(body))) else { return ("[AI unavailable: request]".into(), None) };
     let resp = match client().request(req).await {
         Ok(r) => r,
@@ -1850,10 +1871,13 @@ async fn generate_once(b: &Backend, model: &str, system: &str, messages: &[Value
             return (stripped, None);
         }
     }
-    let thinking = msg.get("reasoning_content").and_then(|t| t.as_str()).unwrap_or("").chars().count() + inline;
+    let reasoning = msg.get("reasoning_content").and_then(|t| t.as_str()).unwrap_or("");
+    let thinking = reasoning.chars().count() + inline;
     if thinking > 0 {
-        let cut = capped && choice.get("finish_reason").and_then(Value::as_str) == Some("length");
-        return (format!("[empty response from {model} — it produced {thinking} character(s) of hidden \"thinking\" output but no final answer (usually means it ran out of output budget mid-reasoning). Try a shorter prompt, a higher response-length limit, or a non-reasoning model.]"), Some(Thought { cut }));
+        let cut = sent.is_some() && choice.get("finish_reason").and_then(Value::as_str) == Some("length");
+        // a thought the server left inside the answer text is looked at too
+        let looped = crate::world_workbench::light::repeating_tail(if reasoning.is_empty() { &content } else { reasoning }).is_some();
+        return (format!("[empty response from {model} — it produced {thinking} character(s) of hidden \"thinking\" output but no final answer (usually means it ran out of output budget mid-reasoning). Try a shorter prompt, a higher response-length limit, or a non-reasoning model.]"), Some(Thought { cut, sent: sent.unwrap_or(0), looped }));
     }
     let detail = match choice.get("finish_reason").and_then(|r| r.as_str()).filter(|r| !r.is_empty()) {
         Some(d) => format!("done_reason={d}"),
@@ -3073,8 +3097,32 @@ mod thought_tests {
             let got = if streaming { streamed(&b, extra).await.0 } else { generate_chat_format(&b, "qwen-test", "sys", &user(), true, &map(extra), None).await };
             assert_eq!(got, "Guild.");
             let s = seen.lock().unwrap().clone();
-            assert!(s[0]["max_tokens"].is_i64() && s[1].get("max_tokens").is_none(), "{s:?}");
+            let (first, second) = (s[0]["max_tokens"].as_i64().unwrap(), s[1]["max_tokens"].as_i64().expect("the retry keeps a limit"));
+            assert_eq!(second, first * 2, "{s:?}");
             assert_eq!(s[1]["chat_template_kwargs"]["enable_thinking"], true);
+        }
+        // never past the window, and with no more room the next request is the one without thinking
+        for (window, extra) in [(20_000, json!({"num_predict": 500, "_tier": "large"})), (600, json!({"num_predict": 590, "_tier": "large"}))] {
+            for streaming in [true, false] {
+                let (mut b, seen) = mock(vec![("Let me see.", "", "length"), ("", "Guild.", "stop")]).await;
+                b.context_tokens = window;
+                if streaming { streamed(&b, extra.clone()).await; } else { generate_chat_format(&b, "qwen-test", "sys", &user(), true, &map(extra.clone()), None).await; }
+                let s = seen.lock().unwrap().clone();
+                if window == 600 {
+                    assert_eq!((s.len(), s[1]["chat_template_kwargs"]["enable_thinking"].as_bool()), (2, Some(false)), "{s:?}");
+                } else {
+                    assert!(s[1]["max_tokens"].as_i64().unwrap() < window && s[1]["chat_template_kwargs"]["enable_thinking"] == true, "{s:?}");
+                }
+            }
+        }
+        // the user's own cap is never raised, and a loop is not given more room
+        let looped: &'static str = Box::leak("I should check the gate and then the guild again. ".repeat(200).into_boxed_str());
+        for (think, extra) in [("Let me see.", json!({"num_predict": 500, "_tier": "large", "_user_cap": true})), (looped, json!({"num_predict": 500, "_tier": "large"}))] {
+            let (b, seen) = mock(vec![(think, "", "length"), ("", "Guild.", "stop")]).await;
+            assert_eq!(generate_chat_format(&b, "qwen-test", "sys", &user(), true, &map(extra), None).await, "Guild.");
+            let s = seen.lock().unwrap().clone();
+            assert_eq!((s.len(), s[1]["chat_template_kwargs"]["enable_thinking"].as_bool()), (2, Some(false)), "{s:?}");
+            assert!(s[1]["max_tokens"].as_i64().unwrap() <= s[0]["max_tokens"].as_i64().unwrap(), "{s:?}");
         }
         // a small model goes straight to the answer
         let (b, seen) = mock(vec![("Let me see.", "", "length"), ("", "Guild.", "stop")]).await;

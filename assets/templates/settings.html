@@ -1325,11 +1325,13 @@ function ndCopyRestartCmd() {
     }
   }
   const CL_PRESETS = { q8: { ctx: 65536, kv: 'q8_0', par: 1, novis: true, mode: '', layers: '', moe: '' }, q4: { ctx: 98304, kv: 'q4_0', par: 1, novis: true, mode: '', layers: '', moe: '' }, moe: { ctx: 65536, kv: 'q8_0', par: 1, novis: true, mode: 'manual', layers: 99, moe: 8 } };
+  // what a button exists to set: saved settings do not replace these
+  const CL_OWN = { q4: ['max_seq_length', 'cache_type_kv'], moe: ['gpu_memory_mode', 'gpu_layers', 'n_cpu_moe'] };
   function clPreset(name) {
     const p = CL_PRESETS[name]; if (!p) return;
     el('cl-ctx').value = p.ctx; el('cl-kv').value = p.kv; el('cl-par').value = p.par; el('cl-novis').checked = p.novis; el('cl-mode').value = p.mode; el('cl-layers').value = p.layers; el('cl-moe').value = p.moe;
     el('cl-status').textContent = name === 'q4' ? 'q4_0 KV saves the most memory but can hurt long-range recall and speed — try q8_0 first.' : (name === 'moe' ? 'Raise “Experts on CPU” until it fits; every step frees VRAM and slows generation. Only for mixture-of-experts models. This switches off Studio’s expert cache.' : '');
-    if (window.ndProfileUi && window.ndProfileUi.keepSaved) window.ndProfileUi.keepSaved();
+    if (window.ndProfileUi && window.ndProfileUi.keepSaved) window.ndProfileUi.keepSaved(CL_OWN[name] || []);
   }
   function clBody() {
     const num = (id) => { const v = el(id).value; return v === '' ? undefined : Number(v); };

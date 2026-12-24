@@ -67,3 +67,40 @@ test('a preset fills the fields, saved settings win, and only Load loads', { ski
     [MODEL, 24576, 'manual', 30, true, undefined]);
   assert.deepEqual(page.__errors || [], []);
 });
+
+test('another model takes back what the last one filled in, and a generic button keeps its own values', { skip: pre.skip }, async () => {
+  saved = { max_seq_length: 24576, kv_cache_dtype: 'f16', gpu_memory_mode: 'manual', gpu_layers: 30, n_parallel: 2 };
+  const page = await H.openPage(browser, gw.base);
+  await page.goto('/settings?tab=system');
+  await page.evaluate(() => { document.getElementById('cl-card').open = true; });
+  await page.locator('.cl-preset-auto').first().waitFor();
+  const field = (id) => page.inputValue('#' + id);
+  const settled = () => page.waitForFunction(() => !document.getElementById('cl-go').disabled && /Kept your own settings/.test(document.getElementById('cl-profile-saved').textContent));
+
+  // the stretch button's context and KV type win over the saved ones; the rest of the saved settings is kept
+  await page.fill('#cl-repo', MODEL);
+  await page.getByRole('button', { name: /stretch/ }).click();
+  await settled();
+  assert.deepEqual([await field('cl-ctx'), await field('cl-kv'), await field('cl-par'), await field('cl-layers')], ['98304', 'q4_0', '2', '30']);
+  // the experts-on-CPU button's placement wins over the saved one
+  await page.evaluate(() => { document.getElementById('cl-advanced').open = true; });
+  await page.getByRole('button', { name: /experts on CPU/ }).click();
+  await settled();
+  assert.deepEqual([await field('cl-mode'), await field('cl-layers'), await field('cl-moe'), await field('cl-ctx')], ['manual', '99', '8', '24576']);
+
+  // a profile preset, then another model: its values and its variant do not stay
+  await page.getByRole('button', { name: /balanced/ }).click();
+  await settled();
+  assert.notEqual(await field('cl-variant'), '');
+  saved = null;
+  await page.fill('#cl-par', '3');
+  await page.fill('#cl-repo', 'someone/Another-Model-GGUF');
+  await page.dispatchEvent('#cl-repo', 'change');
+  await page.waitForFunction(() => !document.getElementById('cl-go').disabled);
+  await page.waitForTimeout(300);
+  assert.equal(await field('cl-variant'), '');
+  assert.notEqual(await field('cl-ctx'), '24576');
+  assert.equal(await field('cl-par'), '3', 'what was typed stays');
+  assert.equal(await field('cl-layers'), '99', 'back to what the generic button had put there');
+  assert.deepEqual(page.__errors || [], []);
+});

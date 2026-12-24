@@ -39,3 +39,12 @@ test("the sources read in the new order of strength", () => {
   const r = s.rows({ temperature: { value: 1, source: "profile" }, top_k: { value: 0, source: "profile" }, top_p: { value: 0.9, source: "project" } });
   assert.deepEqual(r.map((x) => x.key + ":" + x.from), ["temperature:the model profile's recommendation", "top_p:this project", "top_k:the model profile's recommendation"]);
 });
+
+test("the panel has a field for every setting it saves, presence penalty included", () => {
+  const fs = require("node:fs"), path = require("node:path");
+  const html = fs.readFileSync(path.join(__dirname, "../../../assets/templates/workbench.html"), "utf8");
+  for (const f of s.FIELDS) assert.ok(html.includes("('" + f.key + "',"), f.key + " has no input");
+  assert.deepEqual(s.payload({ presence_penalty: "1.5", temperature: "0.7" }), { temperature: "0.7", presence_penalty: "1.5" });
+  assert.equal(s.problem({ presence_penalty: "-1.5" }), "");
+  assert.match(s.problem({ presence_penalty: "3" }), /Presence penalty must be between -2 and 2/);
+});

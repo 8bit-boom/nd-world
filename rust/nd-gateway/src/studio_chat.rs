@@ -132,6 +132,8 @@ pub fn saved_load_fields(row: &Map<String, Value>) -> (Map<String, Value>, bool)
         // a value this panel cannot carry is left to Studio (`use_saved_settings` applies it)
         if let Some(v) = chat_load_opts(&probe).ok().and_then(|o| o.get(k).cloned()) { out.insert(k.into(), v); }
     }
+    // the MoE offload needs a layer count: saved without a usable one it would make Load fail, so it is left to Studio
+    if out.get("gpu_layers").and_then(Value::as_i64).unwrap_or(-1) < 0 { out.remove("n_cpu_moe"); }
     let placement = ["gpu_memory_mode", "gpu_layers", "n_cpu_moe", "gpu_ids", "tensor_split", "tensor_parallel"].iter().any(|k| present(k).is_some());
     (out, placement)
 }
@@ -174,6 +176,25 @@ pub async fn saved(cfg: &Arc<Config>, b: &Backend, uri: &axum::http::Uri) -> Opt
     crate::edits::json_response(&json!({"checked": checked, "settings": settings, "sources": sources, "placement": placement}))
 }
 
+/// What a refused load says about the thinking cap
+#[derive(Debug, PartialEq)]
+enum CapBlame {
+    /// the error names it
+    Named,
+    /// the error names nothing (Studio's 422 text often leaves the field out): the cap may be it
+    Unclear,
+    /// the error is about something else
+    NotTheCap,
+}
+
+fn cap_blame(message: &str) -> CapBlame {
+    let m = message.to_lowercase();
+    if ["reasoning_budget", "reasoning budget", "reasoning-budget", "thinking cap", "thinking budget"].iter().any(|k| m.contains(k)) { return CapBlame::Named; }
+    let other = ["memory", "vram", "cuda", "variant", "quant", "not found", "no such", "does not exist", "gguf", "download", "context", "max_seq_length", "n_ctx",
+        "gpu_layers", "n_cpu_moe", "cache_type", "speculative", "drafter", "n_parallel", "disk", "already", "busy", "in progress", "token", "gated", "permission"];
+    if other.iter().any(|k| m.contains(k)) { CapBlame::NotTheCap } else { CapBlame::Unclear }
+}
+
 /// POST chat/load: {repo_id, gguf_variant?, ...settings}: starts the load and returns the operation at once
 pub fn start(cfg: &Arc<Config>, b: &Backend, obj: &Map<String, Value>) -> Option<Response<Body>> {
     let repo = obj.get("repo_id").and_then(Value::as_str).map(str::trim).unwrap_or("");
@@ -188,15 +209,19 @@ pub fn start(cfg: &Arc<Config>, b: &Backend, obj: &Map<String, Value>) -> Option
     mark(&id, true);
     let (b2, c2, id2) = (b.clone(), cfg.clone(), id.clone());
     tokio::spawn(async move {
-        let mut dropped = "";
+        let mut dropped = String::new();
         let mut answer = send_for(&b2, "POST", "/api/inference/load", Some(&body), 1800).await;
         // a Studio that does not know the thinking cap still loads the model, without it
-        if body.get("reasoning_budget").or(body.get("reasoning_budget_message")).is_some() && answer.as_ref().is_err_and(|f| matches!(f.status, 400 | 422)) {
+        let refused = answer.as_ref().err().filter(|f| matches!(f.status, 400 | 422)).map(|f| (cap_blame(&f.msg), f.msg.clone()));
+        if let Some((blame, why)) = refused.filter(|(blame, _)| *blame != CapBlame::NotTheCap && body.get("reasoning_budget").or(body.get("reasoning_budget_message")).is_some()) {
             if let Some(m) = body.as_object_mut() {
                 m.remove("reasoning_budget");
                 m.remove("reasoning_budget_message");
             }
-            dropped = " Studio refused the thinking cap, so the model was loaded without it.";
+            dropped = match blame {
+                CapBlame::Named => " Studio refused the thinking cap, so the model was loaded without it.".into(),
+                _ => format!(" The load with the thinking cap failed (Studio said: {why}), so it was loaded without it."),
+            };
             answer = send_for(&b2, "POST", "/api/inference/load", Some(&body), 1800).await;
         }
         match answer {
@@ -229,6 +254,26 @@ mod tests {
         }
         assert!(w(json!({"gpu_memory_mode": "manual", "n_moe_layers": 0, "llama_cpp_prebuilt_stale": false, "cache_type_kv": "q4_0", "effective_cache_type_kv": "q8_0"})).is_empty(), "a dense model by hand is fine");
         assert!(warnings(&json!({"context_length": 8})).is_empty(), "nothing loaded, nothing to say");
+    }
+
+    #[test]
+    fn the_thinking_cap_is_blamed_only_when_the_error_could_be_about_it() {
+        for named in ["reasoning_budget: Extra inputs are not permitted", "unknown argument --reasoning-budget"] { assert_eq!(cap_blame(named), CapBlame::Named, "{named}"); }
+        assert_eq!(cap_blame("Extra inputs are not permitted"), CapBlame::Unclear);
+        for other in ["CUDA out of memory", "Variant UD-Q9 was not found", "gpu_layers: Input should be less than 1024", "A model load is already in progress"] {
+            assert_eq!(cap_blame(other), CapBlame::NotTheCap, "{other}");
+        }
+    }
+
+    #[test]
+    fn saved_moe_offload_without_a_layer_count_is_not_sent() {
+        for row in [json!({"gpu_memory_mode": "manual", "n_cpu_moe": 8}), json!({"gpu_memory_mode": "manual", "n_cpu_moe": 8, "gpu_layers": -1}), json!({"gpu_memory_mode": "manual", "n_cpu_moe": 8, "gpu_layers": "all"})] {
+            let (fields, placement) = saved_load_fields(row.as_object().unwrap());
+            assert!(!fields.contains_key("n_cpu_moe") && placement, "{row}: {fields:?}");
+            assert!(chat_load_opts(&fields).is_ok(), "{row}: {fields:?}");
+        }
+        let (fields, _) = saved_load_fields(json!({"gpu_memory_mode": "manual", "n_cpu_moe": 8, "gpu_layers": 30}).as_object().unwrap());
+        assert_eq!(fields.get("n_cpu_moe"), Some(&json!(8)));
     }
 
     #[test]

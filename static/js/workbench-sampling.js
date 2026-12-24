@@ -8,6 +8,7 @@
     { key: "top_p", label: "Top P", step: "0.05", min: 0, max: 1 },
     { key: "top_k", label: "Top K", step: "1", min: 0 },
     { key: "min_p", label: "Min P", step: "0.01", min: 0, max: 1 },
+    { key: "presence_penalty", label: "Presence penalty", step: "0.05", min: -2, max: 2 },
     { key: "repeat_penalty", label: "Repetition penalty", step: "0.05", min: 0, max: 5 },
     { key: "num_predict", label: "Max output tokens", step: "1", min: 1 },
     { key: "seed", label: "Seed", step: "1", min: 0 },
