@@ -38,7 +38,7 @@ test('the pasted answers give themed pages with their drawings', { skip: pre.ski
     assert.ok(await page.locator('.hero img, .hero .emblem-layer, .hero [class*=emblem]').count(), name + ': an emblem is on the page');
     await T.shot(page, 'th18-' + name);
   }
-  assert.deepEqual(T.outside(page, gw).filter((u) => !u.startsWith('https://fonts.')), []);
+  assert.deepEqual(T.outside(page, gw), []);
 });
 
 test('a cut-off answer is refused with a clear reason', { skip: pre.skip }, async () => {

@@ -28,7 +28,7 @@
   #empty { margin:auto; color:#44403a; font-size:clamp(1.2rem, 3vw, 3rem); letter-spacing:.3em; text-transform:uppercase; }
 </style>
 {%- if screen %}
-{% if screen.fonts %}<link rel="stylesheet" href="{{ screen.fonts }}">{% endif %}
+{% if screen.font_css %}<style>{{ screen.font_css|safe }}</style>{% endif %}
 <link rel="stylesheet" href="/static/theme/display.css">
 <link rel="stylesheet" href="{{ screen.css }}">
 {%- endif %}

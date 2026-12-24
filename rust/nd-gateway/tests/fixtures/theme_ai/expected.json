@@ -185,7 +185,9 @@
       "`colors.secondary` was read as `neon2`",
       "`fonts.heading` was read as `font_heading`",
       "`fonts.body` was read as `font`",
-      "`text_dimm` is not a theme setting, it was ignored. Did you mean `text_dim`?"
+      "`text_dimm` is not a theme setting, it was ignored. Did you mean `text_dim`?",
+      "\"Lora\" is not a font of this server: a computer that does not have it shows the next one in the list. Carry the font in `assets` to show it everywhere",
+      "Cinzel has no Cyrillic letters: Russian text in it is drawn in EB Garamond"
     ]
   },
   "08_camel_case": {
@@ -196,7 +198,6 @@
         "bg": "#070b18",
         "text_dim": "#8d9ac2",
         "font_heading": "Orbitron, sans-serif",
-        "google_fonts_url": "https://fonts.googleapis.com/css2?family=Orbitron&display=swap",
         "name": "Star Chart",
         "v": 2,
         "hero": {
@@ -232,7 +233,9 @@
       "`fontHeading` was read as `font_heading`",
       "`hero.minHeight` was read as `hero.min_height`",
       "`hero.emblem.sizePhone` was read as `hero.emblem.size_phone`",
-      "`hero.emblem.svg` was read as the asset `emblem` used by a layer"
+      "`hero.emblem.svg` was read as the asset `emblem` used by a layer",
+      "`google_fonts_url` is not used: fonts come from this server and no other site is asked. This server has: Orbitron",
+      "Orbitron has no Cyrillic letters: Russian text in it is drawn in Exo 2"
     ]
   },
   "09_animation_inside": {
@@ -253,7 +256,6 @@
         "font": "'EB Garamond', Georgia, serif",
         "font_heading": "'Metamorphous', cursive",
         "font_display": "'UnifrakturMaguntia', cursive",
-        "google_fonts_url": "https://fonts.googleapis.com/css2?family=Metamorphous&family=UnifrakturMaguntia&family=EB+Garamond:ital,wght@0,400;0,600;1,400&display=swap",
         "hero_letter_spacing": "-0.01em",
         "hero_graphic": "moon",
         "name": "Turning Eye",
@@ -289,7 +291,9 @@
     "notes": [
       "the text around the JSON object was ignored",
       "the theme starts from the shipped one and changes what the file says",
-      "\"eye\": moving parts of a drawing are not used; to move a whole layer use `animate` on the layer"
+      "\"eye\": moving parts of a drawing are not used; to move a whole layer use `animate` on the layer",
+      "Metamorphous has no Cyrillic letters: Russian text in it is drawn in EB Garamond",
+      "UnifrakturMaguntia has no Cyrillic letters: Russian text in it is drawn in EB Garamond"
     ]
   },
   "10_cut_off": {

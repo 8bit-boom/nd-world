@@ -619,7 +619,7 @@ mod tests {
     }
 
     fn picture(lo: f64, hi: f64, opaque: bool) -> Vec<(String, AssetSrc)> {
-        vec![("p".into(), AssetSrc::Stored { id: 1, kind: "image".into(), url: "/uploads/themes/1/0123456789abcdef0123456789abcdef.webp".into(), ends: Some(Ends { lo, hi, opaque }) })]
+        vec![("p".into(), AssetSrc::Stored { id: 1, kind: "image".into(), url: "/uploads/themes/1/0123456789abcdef0123456789abcdef.webp".into(), ends: Some(Ends { lo, hi, opaque }), cyrillic: false })]
     }
 
     fn asset_layer() -> BgLayer {

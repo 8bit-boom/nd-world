@@ -160,12 +160,21 @@ pub struct Prepared {
     width: Option<u32>,
     height: Option<u32>,
     ends: Option<Ends>,
+    cyrillic: bool,
+}
+
+impl Prepared {
+    /// The (name, has Cyrillic) of the fonts among these, for the import's notes.
+    pub fn fonts(all: &[Prepared]) -> Vec<(String, bool)> {
+        all.iter().filter(|p| p.kind == "font").map(|p| (p.name.clone(), p.cyrillic)).collect()
+    }
 }
 
 /// The slow half of an import, with no database and no files: cleans and converts the inline assets. One that cannot be used is dropped from the theme with a
 /// note, and so are the layers that used it. Runs before the write lock is taken.
 pub fn prepare(theme: &mut Theme, notes: &mut Vec<Note>) -> Vec<Prepared> {
     let mut ready = vec![];
+    let mut cyrillic: Vec<String> = vec![];
     let mut keep: Vec<(String, AssetSrc)> = vec![];
     for (name, src) in std::mem::take(&mut theme.assets) {
         let (kind, ext, bytes, width, height) = match &src {
@@ -197,10 +206,24 @@ pub fn prepare(theme: &mut Theme, notes: &mut Vec<Note>) -> Vec<Prepared> {
                     continue;
                 }
             },
+            // a font file is kept as it is (its header is checked, nothing is converted)
+            AssetSrc::InlineFont(raw) => match super::fonts::check(raw) {
+                Ok(c) => {
+                    if c.cyrillic {
+                        cyrillic.push(name.clone());
+                    }
+                    ("font", c.ext, raw.clone(), None, None)
+                }
+                Err(e) => {
+                    note(notes, &name, format!("the font \"{name}\" was not used: {e}"));
+                    continue;
+                }
+            },
         };
         // only what a background shows is measured (the slow part, so it happens here, outside the write lock)
         let ends = theme.background_asset_names().contains(&name.as_str()).then(|| measure(kind, &bytes)).flatten();
-        ready.push(Prepared { name: name.clone(), kind, ext, bytes, width, height, ends });
+        let cyrillic = cyrillic.contains(&name);
+        ready.push(Prepared { name: name.clone(), kind, ext, bytes, width, height, ends, cyrillic });
         keep.push((name, src));
     }
     theme.assets = keep;
@@ -215,7 +238,7 @@ pub fn write(db: &Connection, root: &Path, world_id: i64, theme: &mut Theme, rea
     let mut out = Outcome::default();
     let dir = theme_dir(root, world_id);
     let mut used_bytes = world_bytes(db, world_id);
-    for Prepared { name, kind, ext, bytes, width, height, ends } in ready {
+    for Prepared { name, kind, ext, bytes, width, height, ends, cyrillic } in ready {
         // an asset no layer uses was pruned
         let Some(slot) = theme.assets.iter().position(|(n, _)| *n == name) else { continue };
         let (full, short) = hex32(&bytes);
@@ -256,7 +279,10 @@ pub fn write(db: &Connection, root: &Path, world_id: i64, theme: &mut Theme, rea
         if let Some(e) = ends {
             let _ = db.execute("UPDATE world_theme_assets SET lum_lo = ?1, lum_hi = ?2, opaque = ?3 WHERE id = ?4", rusqlite::params![e.lo, e.hi, e.opaque, id]);
         }
-        theme.assets[slot].1 = AssetSrc::Stored { id, kind: kind.to_string(), url: format!("/uploads/themes/{world_id}/{short}.{ext}"), ends };
+        if kind == "font" {
+            let _ = db.execute("UPDATE world_theme_assets SET font_family = ?1, has_cyrillic = ?2 WHERE id = ?3", rusqlite::params![super::fonts::family_of(id), cyrillic, id]);
+        }
+        theme.assets[slot].1 = AssetSrc::Stored { id, kind: kind.to_string(), url: format!("/uploads/themes/{world_id}/{short}.{ext}"), ends, cyrillic };
     }
     Ok(out)
 }

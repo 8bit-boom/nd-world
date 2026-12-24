@@ -3437,6 +3437,8 @@ body.home-night-on .home-edit-link { display: none; }
 .theme-page { max-width: 1100px; }
 .theme-page-lead { margin: -1rem 0 1rem; font-size: .85rem; }
 .theme-note { color: var(--text-dim); font-size: .85rem; }
+.theme-check { flex: 1 1 100%; display: flex; align-items: center; gap: .4rem; min-height: 2.75rem; font-size: .82rem; color: var(--text); }
+.theme-check input { width: 1.2rem; height: 1.2rem; }
 .theme-box { background: var(--bg2); border: 1px solid var(--border); border-radius: 8px; padding: 1rem; margin-bottom: 1rem; }
 .theme-box--draft { border-left: 3px solid var(--yellow); }
 .theme-side { margin-top: .75rem; padding: .6rem .9rem; border: 1px solid var(--border); border-left: 3px solid; border-radius: 6px; background: var(--bg3); font-size: .82rem; }

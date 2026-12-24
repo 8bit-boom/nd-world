@@ -12,6 +12,7 @@ pub mod compile;
 pub mod contrast;
 pub mod display;
 pub mod draft;
+pub mod fonts;
 pub mod history;
 pub mod limits;
 pub mod ornaments;
@@ -75,6 +76,11 @@ pub fn render_for(stored: &Map<String, Value>, accent: &str, world_id: Option<i6
     let mut theme = stored.clone();
     add_v2_view(&mut theme, stored, accent, world_id, view);
     contrast::fill_palette(&mut theme);
+    // TH-08: the shipped and the theme's own fonts, and a font with Cyrillic letters behind one without
+    let font_css = fonts::apply(&mut theme, stored);
+    if !font_css.is_empty() {
+        theme.insert("font_css".into(), Value::String(font_css));
+    }
     // with a light/dark pair the looks were worked out one by one
     let css = match theme.remove("mode_css") {
         Some(Value::String(s)) => s,

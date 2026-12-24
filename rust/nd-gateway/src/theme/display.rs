@@ -62,7 +62,9 @@ fn colours(t: &Theme, accent: &str) -> Colours {
 
 fn font(t: &Theme, key: &str) -> Option<String> {
     // the parser let through letters, digits, spaces, commas, quotes and hyphens only
-    t.flat.get(key).and_then(Value::as_str).map(str::to_string)
+    let mut list = t.flat.clone();
+    super::fonts::apply(&mut list, &t.to_stored());
+    list.get(key).and_then(Value::as_str).map(str::to_string)
 }
 
 fn root_vars(c: &Colours, accent: &str) -> String {
@@ -184,10 +186,12 @@ pub fn view(world: &Map<String, Value>) -> Option<Value> {
     let s = surface(&t)?;
     let accent = world.get("accent").and_then(Value::as_str).unwrap_or("");
     let hash = compile::hash_of(&nd_render::py_dumps(&Value::Object(stored.clone())), accent, true);
+    let mut fonts = t.flat.clone();
+    let font_css = super::fonts::apply(&mut fonts, &stored);
     let mut v = json!({
         "css": format!("/worlds/{wid}/theme.css?surface=display&v={hash}"),
         "handout_css": format!("/worlds/{wid}/theme.css?surface=handout&v={hash}"),
-        "fonts": t.flat.get("google_fonts_url").cloned().unwrap_or(Value::Null),
+        "font_css": font_css,
         "still": s.motion_off,
         "frame": t.ornaments.frame.is_some(),
     });

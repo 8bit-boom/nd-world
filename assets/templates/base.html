@@ -3,6 +3,8 @@
 <html lang="en" data-nav="{{ _sl.options.nav }}" data-width="{{ _sl.options.width }}" data-density="{{ _sl.options.density }}" data-motion="{{ _sl.options.motion }}" data-fx="{{ _sl.options.fx }}" data-acct-theme="{{ _sl.options.theme }}" data-acct-scale="{{ _sl.options.scale }}" data-pins="{{ _sl.pins|join(',') }}"{% if _sl.signed %} data-signed="1"{% endif %}{% if theme_preview %} data-preview="1"{% endif %}{% if request.state.user and request.state.user.is_gm %} data-gm="1"{% endif %}>
 <head>
   <meta charset="UTF-8"/>
+  {# TH-08: style sheets and fonts only from this server #}
+  <meta http-equiv="Content-Security-Policy" content="font-src 'self' data:; style-src 'self' 'unsafe-inline'"/>
   <meta name="viewport" content="width=device-width, initial-scale=1"/>
   <title>{% block title %}{{ world.name if world else 'N&D World' }} — World{% endblock %}</title>
   <script src="/static/js/nd-base-theme.js?v={{ asset_v('js/nd-base-theme.js') }}"></script>
@@ -42,8 +44,8 @@
   <script src="/static/js/command-palette.js?v={{ asset_v('js/command-palette.js') }}" defer></script>
   {% if world %}
   {% if world_theme.tab_icon %}<link rel="icon" href="{{ world_theme.tab_icon }}">{% endif %}
-  {% if world_theme.google_fonts_url %}<link rel="preconnect" href="https://fonts.googleapis.com">
-  <link rel="stylesheet" href="{{ world_theme.google_fonts_url }}">{% endif %}
+  {# TH-08: fonts come from this server (theme::fonts); no page asks another site #}
+  {% if world_theme.font_css %}<style>{{ world_theme.font_css|safe }}</style>{% endif %}
   {% if world_theme.css_href %}<link rel="stylesheet" href="{{ world_theme.css_href }}">{% endif %}
   {% if theme_preview %}<script src="/static/js/theme-preview.js?v={{ asset_v('js/theme-preview.js') }}" defer></script>{% endif %}
   {% if world_theme.emblem or world_theme.hero_ambience or world_theme.page_ambience %}<script src="/static/js/nd-theme-motion.js?v={{ asset_v('js/nd-theme-motion.js') }}" defer></script>{% endif %}

@@ -632,12 +632,26 @@ fn import_theme(c: &mut Ctx, ids: &[i64], draft: bool) -> Option<Response<Body>>
     }
     let mut parsed = parsed;
     let had_emblem = parsed.hero.emblem.is_some();
+    // TH-08: a font file is only kept when the person says they may use it
+    if f.get("font_rights") != Some("1") {
+        let before = parsed.assets.len();
+        parsed.assets.retain(|(name, a)| {
+            if a.is_font() {
+                notes.push(theme::schema::Note { path: format!("assets.{name}"), level: theme::schema::Level::Dropped, text: format!("the font \"{name}\" was not used: tick \"I may use the fonts in this file\" and import it again") });
+            }
+            !a.is_font()
+        });
+        if parsed.assets.len() < before {
+            parsed.prune(&mut notes);
+        }
+    }
     // the slow part (cleaning, decoding, converting) holds no write lock: this request runs in a read transaction until here (TH-17 g)
     let ready = theme::assets::prepare(&mut parsed, &mut notes);
     // and again: a drawing that was refused can leave nothing behind, and then the live theme must stay as it is (TH-17 a)
     if parsed.has_nothing(had_emblem) {
         return theme_answer(c, ids[0], StatusCode::BAD_REQUEST, "Nothing in that file could be used once its drawings and pictures were checked, so nothing was applied.", &notes);
     }
+    let own_fonts = theme::assets::Prepared::fonts(&ready);
     c.db.execute_batch("COMMIT; BEGIN IMMEDIATE").ok()?;
     row(&c.db, "SELECT id FROM worlds WHERE id = ?1", ids[0])?;
     let _ = crate::startup::ensure_theme_tables(&c.db);
@@ -683,6 +697,7 @@ fn import_theme(c: &mut Ctx, ids: &[i64], draft: bool) -> Option<Response<Body>>
     let shown_accent = accent.clone().or_else(|| row(&c.db, "SELECT accent FROM worlds WHERE id = ?1", ids[0])?.get("accent")?.as_str().map(str::to_string)).unwrap_or_default();
     notes.extend(theme::background::notes(&parsed, &shown_accent));
     notes.extend(theme::areas::notes(&parsed.skin, &parsed.flat, &shown_accent));
+    notes.extend(theme::fonts::notes(&parsed.flat, &own_fonts));
     let done = if draft { "Draft ready" } else { "Applied" };
     let summary = if notes.is_empty() { format!("{done}.") } else { format!("{done}; {} thing(s) were changed or left out.", notes.len()) };
     if draft {

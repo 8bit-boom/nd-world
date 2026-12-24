@@ -44,7 +44,7 @@
   #offline { position:fixed; left:1rem; bottom:1rem; font:12px system-ui, sans-serif; color:#a55; display:none; }
 </style>
 {%- if screen %}
-{% if screen.fonts %}<link rel="stylesheet" href="{{ screen.fonts }}">{% endif %}
+{% if screen.font_css %}<style>{{ screen.font_css|safe }}</style>{% endif %}
 <link rel="stylesheet" href="/static/theme/display.css">
 <link rel="stylesheet" href="{{ screen.css }}">
 {%- endif %}

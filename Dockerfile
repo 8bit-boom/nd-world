@@ -37,6 +37,8 @@ COPY rust/nd-gateway/src nd-gateway/src
 COPY rust/nd-render/src nd-render/src
 COPY rust/nd-render/data nd-render/data
 COPY rust/nd-perm/src nd-perm/src
+# the font table is compiled into the gateway (theme::fonts)
+COPY static/theme/fonts/manifest.json /static/theme/fonts/manifest.json
 RUN touch nd-gateway/src/main.rs nd-gateway/src/lib.rs nd-render/src/lib.rs nd-perm/src/lib.rs \
     && cargo build --release --locked --target "$(uname -m)-unknown-linux-musl" -p nd-gateway --features rar --bins \
     && cp "target/$(uname -m)-unknown-linux-musl/release/nd-gateway" /nd-gateway \

@@ -72,8 +72,16 @@ pub enum AssetSrc {
     InlineSvg(String),
     /// Raster bytes from a file (decoded from base64), not yet checked or stored.
     InlineImage(Vec<u8>),
-    /// A stored asset: `kind` `svg` or `image`, `url` under `/uploads/themes/<world>/`.
-    Stored { id: i64, kind: String, url: String, ends: Option<super::assets::Ends> },
+    /// Font bytes from a file (decoded from base64), not yet checked or stored (TH-08).
+    InlineFont(Vec<u8>),
+    /// A stored asset: `kind` `svg`, `image` or `font`, `url` under `/uploads/themes/<world>/`. `cyrillic`: a font that can write Russian.
+    Stored { id: i64, kind: String, url: String, ends: Option<super::assets::Ends>, cyrillic: bool },
+}
+
+impl AssetSrc {
+    pub fn is_font(&self) -> bool {
+        matches!(self, Self::InlineFont(_)) || matches!(self, Self::Stored { kind, .. } if kind == "font")
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -343,8 +351,11 @@ impl Theme {
             super::surfaces::insert(&mut out, &self.surfaces, &self.modes);
             let mut a = Map::new();
             for (name, src) in &self.assets {
-                if let AssetSrc::Stored { id, kind, url, ends } = src {
+                if let AssetSrc::Stored { id, kind, url, ends, cyrillic } = src {
                     let mut entry = json!({"id": id, "type": kind, "url": url});
+                    if kind == "font" {
+                        entry["cyrillic"] = json!(cyrillic);
+                    }
                     // measured light and dark ends, only kept for what a background shows
                     if let Some(e) = ends.filter(|_| self.background_asset_names().contains(&name.as_str())) {
                         entry["lum"] = json!([r3(e.lo), r3(e.hi), u8::from(e.opaque)]);
@@ -403,8 +414,8 @@ impl Theme {
 
     /// Drops the layers whose asset is not declared, the emblem when no layer is left, and the assets no layer uses.
     pub fn prune(&mut self, notes: &mut Vec<Note>) {
+        let names = self.drawing_names();
         if let Some(e) = &mut self.hero.emblem {
-            let names: Vec<String> = self.assets.iter().map(|(n, _)| n.clone()).collect();
             let before = e.layers.len();
             e.layers.retain(|l| match &l.src {
                 LayerSrc::Asset(n) => {
@@ -422,15 +433,15 @@ impl Theme {
             }
         }
         if let Some(LayerSrc::Asset(n)) = &self.hero.divider {
-            if !self.assets.iter().any(|(x, _)| x == n) {
+            if !self.drawing_names().iter().any(|x| x == n) {
                 notes.push(Note { path: "hero.divider".into(), level: Level::Dropped, text: format!("the divider uses the asset \"{n}\", which is not in `assets` or could not be used; it was not used") });
                 self.hero.divider = None;
             }
         }
         self.prune_ornaments(notes);
-        let have_now: Vec<String> = self.assets.iter().map(|(n, _)| n.clone()).collect();
+        let have_now = self.drawing_names();
         super::surfaces::prune(&mut self.surfaces, &mut self.modes, &have_now, notes);
-        let have: Vec<String> = self.assets.iter().map(|(n, _)| n.clone()).collect();
+        let have = self.drawing_names();
         for (which, b) in [("hero", &mut self.backgrounds.hero), ("page", &mut self.backgrounds.page)] {
             let Some(bg) = b else { continue };
             bg.layers.retain(|l| match &l.kind {
@@ -452,9 +463,20 @@ impl Theme {
         }
     }
 
+    /// The assets that are pictures or drawings: what a layer, a frame or a logo can show.
+    pub fn drawing_names(&self) -> Vec<String> {
+        self.assets.iter().filter(|(_, s)| !s.is_font()).map(|(n, _)| n.clone()).collect()
+    }
+
+    /// The font assets one of the three font lists names.
+    fn used_fonts(&self) -> Vec<&str> {
+        let named: Vec<String> = super::fonts::KEYS.iter().filter_map(|k| self.flat.get(*k).and_then(Value::as_str)).flat_map(super::fonts::names).collect();
+        self.assets.iter().filter(|(n, s)| s.is_font() && named.contains(n)).map(|(n, _)| n.as_str()).collect()
+    }
+
     /// Drops the ornaments and brand drawings whose asset is not declared.
     fn prune_ornaments(&mut self, notes: &mut Vec<Note>) {
-        let have: Vec<String> = self.assets.iter().map(|(n, _)| n.clone()).collect();
+        let have = self.drawing_names();
         let mut gone = |path: &str, src: &LayerSrc| {
             let LayerSrc::Asset(n) = src else { return false };
             let missing = !have.contains(n);
@@ -505,6 +527,7 @@ impl Theme {
         }
         v.extend(self.backgrounds.asset_names());
         v.extend(super::surfaces::used_assets(&self.surfaces, &self.modes));
+        v.extend(self.used_fonts());
         let o = &self.ornaments;
         let skin = [o.frame.as_ref().map(|f| &f.src), o.divider.as_ref(), o.heading.as_ref().map(|h| &h.src), o.bullet.as_ref(), self.brand.logo.as_ref(), self.brand.tab_source()];
         v.extend(skin.into_iter().flatten().filter_map(|s| match s {
@@ -615,7 +638,6 @@ fn hero_value(h: &Hero) -> Option<Value> {
 struct Res {
     hex: regex::Regex,
     font: regex::Regex,
-    gf: regex::Regex,
     ls: regex::Regex,
     asset_name: regex::Regex,
     stored_url: regex::Regex,
@@ -626,11 +648,15 @@ fn res() -> &'static Res {
     R.get_or_init(|| Res {
         hex: regex::Regex::new(r"^#([0-9a-fA-F]{3}|[0-9a-fA-F]{6})$").unwrap(),
         font: regex::Regex::new(r"^[A-Za-z0-9 ,'\-]{1,120}$").unwrap(),
-        gf: regex::Regex::new(r"^https://fonts\.googleapis\.com/css2\?[A-Za-z0-9:;,._=&+%/@\-]+$").unwrap(),
         ls: regex::Regex::new(r"^(-?\d*\.?\d+)(em|rem|px)$|^normal$").unwrap(),
         asset_name: regex::Regex::new(r"^[a-z0-9_-]{1,40}$").unwrap(),
-        stored_url: regex::Regex::new(r"^/uploads/themes/\d{1,15}/[0-9a-f]{32}\.(svg|png|jpg|webp|gif|avif)$").unwrap(),
+        stored_url: regex::Regex::new(r"^/uploads/themes/\d{1,15}/[0-9a-f]{32}\.(svg|png|jpg|webp|gif|avif|woff2|ttf|otf)$").unwrap(),
     })
+}
+
+/// The address of a stored theme asset, as the row may hold it.
+pub fn is_stored_url(s: &str) -> bool {
+    res().stored_url.is_match(s)
 }
 
 /// A colour the theme may use (`#rgb` / `#rrggbb`), as text.
@@ -827,13 +853,20 @@ pub fn parse(data: &Map<String, Value>, source: Source) -> (Theme, Vec<Note>) {
             None => p.dropped(k, format!("`{k}` must be text, it was not used")),
         }
     }
-    if let Some(v) = data.get("google_fonts_url").filter(|v| !falsy(Some(v))) {
-        match v.as_str().map(str::trim) {
-            Some(s) if r.gf.is_match(s) => {
-                t.flat.insert("google_fonts_url".into(), Value::String(s.to_string()));
-            }
-            _ => p.dropped("google_fonts_url", "`google_fonts_url` must be a https://fonts.googleapis.com/css2? address, it was not used"),
+    // TH-08: fonts are served by this server. A Google address is read for the names it asks for and then not used; a stored row that still has one (made
+    // before this) is left as it is and simply never linked.
+    if let Some(v) = data.get("google_fonts_url").filter(|v| source == Source::File && !falsy(Some(v))) {
+        let names = v.as_str().map(super::fonts::google_families).unwrap_or_default();
+        let (here, missing): (Vec<&String>, Vec<&String>) = names.iter().partition(|n| super::fonts::family(n).is_some());
+        let list = |v: &[&String]| v.iter().map(|s| s.as_str()).collect::<Vec<_>>().join(", ");
+        let mut text = "`google_fonts_url` is not used: fonts come from this server and no other site is asked".to_string();
+        if !here.is_empty() {
+            text.push_str(&format!(". This server has: {}", list(&here)));
         }
+        if !missing.is_empty() {
+            text.push_str(&format!(". It does not have: {} (put the font file in `assets` to use it)", list(&missing)));
+        }
+        p.dropped("google_fonts_url", text);
     }
     if let Some(v) = data.get("hero_letter_spacing").filter(|v| !falsy(Some(v))) {
         match v.as_str().map(str::trim) {
@@ -957,7 +990,7 @@ fn extend(data: &mut Map<String, Value>, p: &mut P) {
     };
     for pair in pairs {
         if let (Some(k), Some(v)) = (pair.get(0).and_then(Value::as_str), pair.get(1)) {
-            if !data.contains_key(k) {
+            if k != "google_fonts_url" && !data.contains_key(k) {
                 data.insert(k.to_string(), v.clone());
             }
         }
@@ -986,7 +1019,7 @@ fn parse_assets(p: &mut P, t: &mut Theme, v: &Value, source: Source) {
         };
         let ty = ao.get("type").and_then(|x| x.as_str()).unwrap_or("");
         let src = match (source, ty) {
-            (Source::Stored, "svg" | "image") => {
+            (Source::Stored, "svg" | "image" | "font") => {
                 let (id, url) = (ao.get("id").and_then(|x| x.as_i64()), ao.get("url").and_then(|x| x.as_str()));
                 match (id, url) {
                     (Some(id), Some(url)) if res().stored_url.is_match(url) => {
@@ -994,7 +1027,7 @@ fn parse_assets(p: &mut P, t: &mut Theme, v: &Value, source: Source) {
                             let n = |i: usize| a.get(i).and_then(Value::as_f64);
                             Some(super::assets::Ends { lo: n(0)?.clamp(0.0, 1.0), hi: n(1)?.clamp(0.0, 1.0), opaque: n(2)? == 1.0 })
                         });
-                        Some(AssetSrc::Stored { id, kind: ty.to_string(), url: url.to_string(), ends })
+                        Some(AssetSrc::Stored { id, kind: ty.to_string(), url: url.to_string(), ends, cyrillic: ao.get("cyrillic").and_then(Value::as_bool).unwrap_or(false) })
                     }
                     _ => {
                         p.dropped(&path, format!("`{path}` is not a stored asset"));
@@ -1034,12 +1067,33 @@ fn parse_assets(p: &mut P, t: &mut Theme, v: &Value, source: Source) {
                     None
                 }
             },
-            (_, "font") => {
-                p.dropped(&path, "fonts in a theme are not supported by this version of the server, it was ignored");
-                None
-            }
+            (Source::File, "font") => match ao.get("data").and_then(|x| x.as_str()) {
+                Some(d) => {
+                    use base64::Engine;
+                    let cleaned: String = d.split_once(',').filter(|(h, _)| h.starts_with("data:")).map_or(d, |(_, b)| b).chars().filter(|c| !c.is_whitespace()).collect();
+                    match base64::engine::general_purpose::STANDARD.decode(cleaned.as_bytes()) {
+                        Ok(_) if t.assets.iter().filter(|(_, s)| s.is_font()).count() >= THEME_FONTS_MAX => {
+                            p.dropped(&path, format!("a theme holds at most {THEME_FONTS_MAX} fonts, \"{name}\" was not used"));
+                            None
+                        }
+                        Ok(b) if b.len() <= THEME_FONT_MAX_BYTES => Some(AssetSrc::InlineFont(b)),
+                        Ok(_) => {
+                            p.dropped(&path, format!("the font \"{name}\" is larger than {} KiB, it was not used", THEME_FONT_MAX_BYTES / 1024));
+                            None
+                        }
+                        Err(_) => {
+                            p.dropped(&path, format!("`{path}.data` is not valid base64"));
+                            None
+                        }
+                    }
+                }
+                None => {
+                    p.dropped(&path, format!("`{path}` of type font needs the file as base64 text in `data`"));
+                    None
+                }
+            },
             _ => {
-                p.dropped(&path, format!("`{path}.type` must be svg or image"));
+                p.dropped(&path, format!("`{path}.type` must be svg, image or font"));
                 None
             }
         };

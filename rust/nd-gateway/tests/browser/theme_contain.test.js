@@ -5,7 +5,11 @@
 'use strict';
 const { test, before, after } = require('node:test');
 const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
 const T = require('./theme_common.js');
+// TH-08: the widest shipped letters, and a font file of the theme's own
+const FONT = fs.readFileSync(path.join(T.H.REPO, 'static/theme/fonts/nosifer-latin-400-normal.woff2')).toString('base64');
 
 const pre = T.H.prerequisites();
 let gw, browser;
@@ -60,11 +64,12 @@ const EXTREME = (place) => ({
     entity: { kinds: { character: { emblem: { asset: 'ring' }, frame: { builtin: 'thorn', width: 32 }, background: 'hex' } } },
   },
   modes: { light: { bg: '#f4e9d0', backgrounds: { page: 'linen', hero: 'waves' } }, dark: { backgrounds: { page: 'leather' } } },
-  assets: { ring: { type: 'svg', svg: SVG } },
+  font: "'Michroma', sans-serif", font_heading: "'Zen Dots', sans-serif", font_display: 'blood, cursive',
+  assets: { ring: { type: 'svg', svg: SVG }, blood: { type: 'font', data: FONT } },
 });
 
 async function importTheme(page, obj) {
-  const r = await page.request.post(gw.base + '/worlds/1/theme/import', { multipart: { file: { name: 't.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(obj)) } }, maxRedirects: 0 });
+  const r = await page.request.post(gw.base + '/worlds/1/theme/import', { multipart: { font_rights: '1', file: { name: 't.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(obj)) } }, maxRedirects: 0 });
   assert.ok([200, 303].includes(r.status()), 'import answered ' + r.status() + ' ' + (await r.text()));
 }
 

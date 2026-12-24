@@ -8,8 +8,8 @@ A world's theme is **one JSON file**. You can write it by hand, ask a chat AI to
   The theme page offers it and a flat one for download (`/static/theme/samples/worm.json`, `gothic-moonlight.json`).
 - Plan and what is still to come: [`docs/WORLD_THEMES_PLAN.md`](WORLD_THEMES_PLAN.md).
 
-Status: passes 1 to 4 of the plan are built, and pass 5 (preview, per-page looks with a light pair, second screen and handouts). Local fonts, bundles, the editor
-and the AI helper are later passes; a file that uses their keys imports with a note saying they were ignored.
+Status: passes 1 to 6 of the plan are built (the last: fonts from this server and one-file bundles). Moods, the editor and the AI helper are later passes; a file
+that uses their keys imports with a note saying they were ignored.
 
 ## The two shapes
 
@@ -31,7 +31,7 @@ The old flat shape (v1) works unchanged. Adding `"v": 2` unlocks `hero` and `ass
 | `accent` | `#rgb` or `#rrggbb` | the world's accent (stored in the world, not in the theme) |
 | `bg` `bg2` `bg3` `border` `neon2` `neon3` `yellow` `text` `text_dim` | `#rgb` / `#rrggbb` | the matching colour variable. If a theme sets **any** of `bg bg2 bg3 border text text_dim`, the missing ones are worked out, see *Readable in every theme*. |
 | `font` `font_heading` `font_display` | up to 120 of letters, digits, space, `,` `'` `-` | body font, all headings, the hero title only |
-| `google_fonts_url` | `https://fonts.googleapis.com/css2?...` | a font link (an outside call; later passes ship fonts with the app) |
+| `google_fonts_url` | (old files) | not used and not kept: it is read for the family names, which the import note lists as on this server or not |
 | `hero_glow_color` | colour | the hero title's glow |
 | `hero_letter_spacing` | a number with `em`, `rem` or `px`, or `normal` | custom hero title only; limited to -0.2 .. 1 em (-3.2 .. 16 px) |
 | `hero_graphic` | `moon`, `circle`, `none` | the old 92 px ball above the title; replaced by `hero.emblem` when there is one |
@@ -46,6 +46,30 @@ theme keeps the app's colours (only a weak accent gets a readable link colour in
 
 A theme may give only some of `bg bg2 bg3 border text text_dim`. A `bg` lighter than 0.4 luminance makes it a light theme: missing `text` / `text_dim` come from the
 app's Light palette, otherwise from Dark; missing `bg2`, `bg3` and `border` are mixed from the theme's own `bg` and `text`.
+
+### Fonts
+
+Every page takes its fonts from this server; none asks another site (the pages carry `Content-Security-Policy: font-src 'self' data:; style-src 'self' 'unsafe-inline'`).
+These families are shipped (WOFF2, Latin and, where the family has it, Cyrillic; licences in `static/theme/fonts/licenses/`, list in
+`static/theme/fonts/manifest.json`):
+
+- With Cyrillic: Alegreya, Cormorant, Cormorant Garamond, EB Garamond, Exo 2, Oswald, Philosopher, Playfair Display, Roboto Condensed.
+- Latin only: Almendra, Almendra SC, Audiowide, Bebas Neue, Black Ops One, Chakra Petch, Cinzel, Cinzel Decorative, Crimson Text, IM Fell English, Metamorphous,
+  Michroma, Nosifer, Orbitron, Pirata One, Quantico, Rajdhani, Special Elite, Titillium Web, UnifrakturCook, UnifrakturMaguntia, Zen Dots.
+
+For a family without Cyrillic, the page puts a shipped one with it right behind (EB Garamond, or Exo 2 for sans letters), so Russian text is drawn the same way
+everywhere; the import says so. A family that is neither shipped nor a common computer font is noted: only a computer that has it shows it.
+
+A theme may carry its own font file: an asset of type `font`, named in a font list like any family.
+
+```json
+"font_display": "hand, cursive",
+"assets": {"hand": {"type": "font", "data": "<base64 of a TTF, OTF or WOFF2 file>"}}
+```
+
+It is taken only with the box **I may use the fonts in this file** ticked (form field `font_rights=1`): you answer for its licence. At most 4 fonts, 1 MiB each
+(a WOFF2 may unpack to 8 MiB). The header and tables are checked and nothing is converted. A font asset can only be used by `font`, `font_heading` and
+`font_display`.
 
 ### `hero` (v2)
 
@@ -282,7 +306,7 @@ A theme whose style sheet would be larger than 128 KiB is refused at import with
 - **Pictures** are read by content (not by file name), shrunk to 2560 px on a side and stored as WebP (a GIF keeps its first frame). Up to 8 MiB each.
 - Files live in `uploads/themes/<world id>/<hash>.<ext>`; the theme row keeps only references (at most 32 KiB). A world may hold 64 MiB of theme files.
   Anyone signed in can load a theme file (it is the home page's picture): **do not put secrets in a theme**.
-- Fonts in a file are not supported yet (noted and ignored).
+- **Fonts**: see *Fonts* above.
 
 ## The theme page, drafts and the preview
 

@@ -99,7 +99,7 @@ fn export(cfg: &Config, wanted: i64, uri: &axum::http::Uri, headers: &axum::http
             Some(serde_json::json!({"type": "svg", "svg": String::from_utf8(bytes).ok()?}))
         } else {
             use base64::Engine;
-            Some(serde_json::json!({"type": "image", "data": base64::engine::general_purpose::STANDARD.encode(bytes)}))
+            Some(serde_json::json!({"type": if kind == "font" { "font" } else { "image" }, "data": base64::engine::general_purpose::STANDARD.encode(bytes)}))
         }
     };
     let file = theme.to_file(accent.as_deref(), &inline);
