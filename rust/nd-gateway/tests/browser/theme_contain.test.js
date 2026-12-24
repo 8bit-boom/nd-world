@@ -277,7 +277,7 @@ test('the theme editor stays inside the page with the extreme theme live and as 
     await controlsAreFree(page, `${w} theme editor`);
     // TH-13 and TH-14: the looks, the describe box with every button shown, and the prompt for a chat AI
     await page.evaluate(() => { document.getElementById('theme-describe-more').hidden = false; document.querySelector('.theme-chat').open = true; });
-    assert.equal(await page.locator('.theme-look').count(), 6);
+    assert.equal(await page.locator(".theme-look").count(), 9);
     for (const sel of ['#theme-describe', '.theme-chat', '#theme-gallery']) {
       await page.locator(sel).evaluate((e) => e.scrollIntoView());
       const o = await T.overflow(page);
