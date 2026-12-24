@@ -222,19 +222,25 @@ pub(crate) const ONLY_THOUGHT: &str = "The model only thought; asking again with
 const CUT_THOUGHT: &str = "The thought was cut by the length limit; asking again with more room";
 const ANSWER_NOW: &str = "Answer now.";
 
-/// The same messages with "Answer now." added to the last one from the user (a second user message in a row would break some templates)
-fn answer_now(messages: &[Value]) -> Vec<Value> {
+/// The same messages with `text` added to the last one from the user (a second user message in a row would break some templates). (LM-10) Everything before
+/// stays as it was, so the model server reuses it.
+pub(crate) fn with_tail(messages: &[Value], text: &str) -> Vec<Value> {
     let mut out = messages.to_vec();
     if let Some(last) = out.iter_mut().rev().find(|m| m.get("role").and_then(Value::as_str) == Some("user")) {
         match last.get_mut("content") {
-            Some(Value::String(s)) => s.push_str(&format!("\n\n{ANSWER_NOW}")),
-            Some(Value::Array(parts)) => parts.push(json!({"type": "text", "text": ANSWER_NOW})),
+            Some(Value::String(s)) => s.push_str(&format!("\n\n{text}")),
+            Some(Value::Array(parts)) => parts.push(json!({"type": "text", "text": text})),
             _ => {}
         }
     } else {
-        out.push(json!({"role": "user", "content": ANSWER_NOW}));
+        out.push(json!({"role": "user", "content": text}));
     }
     out
+}
+
+/// "Answer now." added to the last message from the user (SM-09)
+fn answer_now(messages: &[Value]) -> Vec<Value> {
+    with_tail(messages, ANSWER_NOW)
 }
 
 /// (SM-10) How many characters of reasoning a Small model may write before it is stopped, by how hard it was asked to think (not calibrated;
@@ -559,6 +565,8 @@ fn legacy_imagegen_type(cfg: &Config) -> Option<(String, String)> {
 
 mod legacy;
 pub use legacy::*;
+
+pub(crate) mod call;
 
 /// `resolve_model`: the configured model, or the closest available one with a note (`/v1/models`, 10 s)
 pub(crate) async fn resolve_model(b: &Backend, requested: &str) -> (String, Option<String>) {
@@ -1721,19 +1729,12 @@ pub(crate) async fn chat_detail(b: &Backend, model: &str, system: &str, messages
             "reasoning_effort": body.get("reasoning_effort").cloned().unwrap_or(Value::Null),
             "response_format": body.contains_key("response_format"),
         });
-        let Some(req) = backend_request(b, "POST", "/v1/chat/completions", Some(&Value::Object(body.clone()))) else {
-            out.error = "could not build the request".into();
-            return out;
-        };
-        let resp = match client().request(req).await {
+        let guard = extra.contains_key("_guard");
+        let (status, bytes) = match call::exchange(b, model, &body, guard).await {
             Ok(r) => r,
-            Err(e) => { out.error = format!("could not reach the model server: {e}"); return out; }
+            Err(e) => { out.status = 0; out.error = e.text(); return out; }
         };
-        out.status = resp.status().as_u16();
-        let bytes = match resp.into_body().collect().await {
-            Ok(c) => c.to_bytes(),
-            Err(e) => { out.status = 0; out.error = format!("the model server's answer could not be read: {e}"); return out; }
-        };
+        out.status = status;
         if out.status >= 400 {
             let message = match serde_json::from_slice::<Value>(&bytes) {
                 Ok(Value::Object(o)) => match o.get("error") {
@@ -1815,15 +1816,11 @@ async fn generate_once(b: &Backend, model: &str, system: &str, messages: &[Value
                        format: Option<&Value>) -> (String, Option<Thought>) {
     let (body, think, full) = chat_request(b, model, system, messages, think, extra, format);
     let sent = body.get("max_tokens").and_then(Value::as_i64);
-    let Some(req) = backend_request(b, "POST", "/v1/chat/completions", Some(&Value::Object(body))) else { return ("[AI unavailable: request]".into(), None) };
-    let resp = match client().request(req).await {
+    let (status, bytes) = match call::exchange(b, model, &body, false).await {
         Ok(r) => r,
-        Err(e) => return (format!("[AI unavailable: ConnectError: {e}]"), None),
-    };
-    let status = resp.status().as_u16();
-    let bytes = match resp.into_body().collect().await {
-        Ok(c) => c.to_bytes(),
-        Err(e) => return (format!("[AI unavailable: ReadError: {e}]"), None),
+        Err(call::Failure::Connect(e)) => return (format!("[AI unavailable: ConnectError: {e}]"), None),
+        Err(call::Failure::Read(e)) => return (format!("[AI unavailable: ReadError: {e}]"), None),
+        Err(e) => return (format!("[AI unavailable: {}]", e.text()), None),
     };
     if status >= 400 {
         let message = match serde_json::from_slice::<Value>(&bytes) {

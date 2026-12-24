@@ -455,7 +455,7 @@ pub(super) fn start(cfg: &Config, db: &Connection, wid: i64, pid: i64, only: Opt
     let jid = super::agent::insert_job(db, wid, pid, "media_read", &json!([{"step": "read entity media", "detail": format!("{total} of {pending} unread")}]),
         &json!({"phase": "start", "done": 0, "total": total, "unread_in_world": pending, "read": 0, "notes": [], "skipped": []}))?;
     let (cfg, max) = (cfg.clone(), max_items);
-    tokio::runtime::Handle::try_current().ok()?.spawn(async move { run(cfg, wid, pid, jid, only, max).await });
+    tokio::runtime::Handle::try_current().ok()?.spawn(async move { crate::ai::call::in_job(super::agent::still_running(&cfg, jid), run(cfg, wid, pid, jid, only, max)).await });
     Some(jid)
 }
 
@@ -498,7 +498,12 @@ async fn run(cfg: Config, wid: i64, pid: i64, jid: i64, only: Option<Vec<i64>>, 
             model = Some(crate::ai::resolve_model(&b, "").await.0);
         }
         let model_name = model.clone().unwrap_or_default();
-        match read_one(&cfg, &b, &model_name, &uploads, wid, m, &mut vision).await {
+        let made = read_one(&cfg, &b, &model_name, &uploads, wid, m, &mut vision).await;
+        // stopped while the model was reading: nothing is recorded against this file
+        if writes::open(&cfg).is_some_and(|db| super::agent::job_status(&db, jid) != "running") {
+            return;
+        }
+        match made {
             Ok(_) => read += 1,
             Err((why, _)) => {
                 let down = why.starts_with("[AI unavailable");

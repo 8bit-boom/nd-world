@@ -17,6 +17,12 @@ pub(super) fn job_status(db: &Connection, jid: i64) -> String {
     db.query_row("SELECT status FROM ai_project_jobs WHERE id=?1", params![jid], |r| r.get(0)).unwrap_or_default()
 }
 
+/// (LM-10) "is this job still running?", asked while one of its model calls runs, so that Stop ends the call at once
+pub(crate) fn still_running(cfg: &Config, jid: i64) -> crate::ai::call::Wanted {
+    let cfg = cfg.clone();
+    std::sync::Arc::new(move || writes::open(&cfg).is_none_or(|db| job_status(&db, jid) == "running"))
+}
+
 pub(super) fn job_progress(db: &Connection, jid: i64, result: &Value) {
     // a cancelled job stays cancelled: progress never turns it back into 'running'
     let _ = db.execute(
@@ -70,7 +76,7 @@ pub(super) fn start_agent(cfg: &Config, db: &Connection, wid: i64, pid: i64, goa
     let max_steps = max_steps.clamp(1, MAX_STEPS);
     let jid = insert_job(db, wid, pid, "agent", &json!([{"step":"goal","detail":clean(goal,300)}]), &json!({"goal":clean(goal,500),"done":0,"total":max_steps,"think":think.label(),"log":[]}))?;
     let (cfg, goal) = (cfg.clone(), goal.to_string());
-    tokio::runtime::Handle::try_current().ok()?.spawn(async move { run_agent(cfg, wid, pid, jid, goal, max_steps, lang, think, None).await });
+    tokio::runtime::Handle::try_current().ok()?.spawn(async move { crate::ai::call::in_job(still_running(&cfg, jid), run_agent(cfg, wid, pid, jid, goal, max_steps, lang, think, None)).await });
     Some(jid)
 }
 
@@ -96,7 +102,7 @@ pub(super) fn resume_agent(cfg: &Config, db: &Connection, wid: i64, pid: i64, ji
         return true;
     };
     let (cfg, wid, pid) = (cfg.clone(), wid, pid);
-    handle.spawn(async move { run_agent(cfg, wid, pid, jid, goal, max_steps, lang, think, Some(state)).await });
+    handle.spawn(async move { crate::ai::call::in_job(still_running(&cfg, jid), run_agent(cfg, wid, pid, jid, goal, max_steps, lang, think, Some(state))).await });
     true
 }
 
@@ -655,7 +661,7 @@ const MAX_PIECES: usize = 12;
 pub(super) fn start_deep_audit(cfg: &Config, db: &Connection, wid: i64, pid: i64, lang: String, think: super::Think) -> Option<i64> {
     let jid = insert_job(db, wid, pid, "deep_audit", &json!([{"step":"references","detail":"Check links and lists for missing entities"},{"step":"scan","detail":"Read the world in pieces for contradictions"},{"step":"report","detail":"Rank the findings into an audit artifact"}]), &json!({"done":0,"total":0,"phase":"references"}))?;
     let cfg = cfg.clone();
-    tokio::runtime::Handle::try_current().ok()?.spawn(async move { run_deep_audit(cfg, wid, pid, jid, lang, think).await });
+    tokio::runtime::Handle::try_current().ok()?.spawn(async move { crate::ai::call::in_job(still_running(&cfg, jid), run_deep_audit(cfg, wid, pid, jid, lang, think)).await });
     Some(jid)
 }
 

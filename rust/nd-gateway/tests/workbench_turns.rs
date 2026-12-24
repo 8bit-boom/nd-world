@@ -936,3 +936,65 @@ async fn small_model_mode_sends_much_shorter_instructions_and_only_the_tools_ask
     assert!(!systems[3].contains("FILES AND CALCULATIONS"), "a small window switches it on by itself");
     assert!(systems[4].contains("FILES AND CALCULATIONS"));
 }
+
+const ENTITY: &str = r#"{"entities": [{"name": "Mara Voss", "kind": "character", "summary": "The harbour master.", "body": "Mara Voss works at the harbour and knows more than she says.", "tags": []}]}"#;
+
+impl Rig {
+    fn requests(&self) -> usize {
+        self.s.seen.lock().unwrap().len()
+    }
+    /// Wait until `n` requests have reached the model server
+    async fn reached(&self, n: usize) {
+        for _ in 0..200 {
+            if self.requests() >= n {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(30)).await;
+        }
+        panic!("{} of {n} requests", self.requests());
+    }
+    async fn job(&self, jid: i64) -> Value {
+        let (_, v) = self.call("GET", "/api/ai/projects/11/jobs", None).await;
+        v["jobs"].as_array().unwrap().iter().find(|j| j["id"] == json!(jid)).cloned().unwrap()
+    }
+    async fn batch(&self) -> i64 {
+        let (st, v) = self.call("POST", "/api/ai/projects/11/batch", Some(json!({"brief": "one harbour NPC", "count": 1}))).await;
+        assert_eq!(st, 200, "{v}");
+        v["job_id"].as_i64().unwrap()
+    }
+}
+
+/// (LM-10) Stop while a job's model call is running closes the connection, so the model server stops writing
+#[tokio::test]
+async fn stopping_a_job_ends_its_model_call() {
+    let r = rig("job_call_stopped", vec!["{"], 10_000).await;
+    let jid = r.batch().await;
+    r.reached(1).await;
+    assert_eq!(r.s.seen.lock().unwrap()[0]["stream"], json!(true));
+    let (st, v) = r.call("POST", &format!("/api/ai/projects/11/jobs/{jid}/cancel"), Some(json!({}))).await;
+    assert_eq!(st, 200, "{v}");
+    for _ in 0..100 {
+        if r.s.closed.load(Ordering::SeqCst) {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    assert!(r.s.closed.load(Ordering::SeqCst), "the model server was left writing");
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    assert_eq!((r.job(jid).await["status"].as_str(), r.requests()), (Some("cancelled"), 1), "no further try after Stop");
+}
+
+/// (LM-10) The takes of one question differ only in their last lines
+#[tokio::test]
+async fn takes_share_everything_but_the_tail() {
+    let r = rig("takes_tail", vec!["The Iron Guild rules it [S1]."], 0).await;
+    let (st, v) = r.ask(json!({"variants": 2})).await;
+    assert_eq!(st, 200, "{v}");
+    assert_eq!(r.finished(v["turn_id"].as_i64().unwrap()).await["status"], "done");
+    let seen = r.s.seen.lock().unwrap().clone();
+    let takes: Vec<String> = seen.iter().map(|b| b["messages"].as_array().unwrap().iter().map(|m| m["content"].as_str().unwrap()).collect::<Vec<_>>().join("\u{1}")).collect();
+    assert_eq!(takes.len(), 2, "{takes:?}");
+    let common = takes[0].bytes().zip(takes[1].bytes()).take_while(|(a, b)| a == b).count();
+    assert_eq!((&seen[0]["messages"][0], seen[0]["messages"].as_array().unwrap().len()), (&seen[1]["messages"][0], seen[1]["messages"].as_array().unwrap().len()));
+    assert!(takes[1].len() - common < 400 * 4 && common > takes[0].find("Who rules the north gate?").unwrap(), "{}: {}", takes[1].len() - common, &takes[1][common..]);
+}

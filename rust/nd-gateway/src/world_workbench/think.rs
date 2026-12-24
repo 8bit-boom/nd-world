@@ -15,9 +15,9 @@ use serde_json::{json, Map, Value};
 
 use super::light::Tier;
 use super::Think;
-use crate::ai::{generate_chat_format, Backend};
+use crate::ai::{generate_chat_format, with_tail, Backend};
 
-const THINKING_PHASE: &str = "\n\nYou are in the THINKING phase: do not answer yet. Write your working notes for yourself, in short numbered points: (1) what exactly the request needs; (2) the relevant facts the evidence gives, with their [labels]; (3) what the evidence does NOT cover (unknowns, gaps); (4) contradictions, traps or things that must stay GM-only; (5) a plan for the answer (its parts, in order). Be specific. Do not write the answer itself.";
+const THINKING_PHASE: &str = "You are in the THINKING phase: do not answer yet. Write your working notes for yourself, in short numbered points: (1) what exactly the request needs; (2) the relevant facts the evidence gives, with their [labels]; (3) what the evidence does NOT cover (unknowns, gaps); (4) contradictions, traps or things that must stay GM-only; (5) a plan for the answer (its parts, in order). Be specific. Do not write the answer itself.";
 const REVIEW_PHASE: &str = "Review the working notes above against the evidence once more: correct anything the evidence does not support, add facts or risks you missed, and tighten the plan. Reply with the corrected working notes only.";
 
 fn failed(t: &str) -> bool {
@@ -49,44 +49,45 @@ pub(crate) async fn working_notes(b: &Backend, model: &str, system: &str, messag
     if passes == 0 {
         return String::new();
     }
-    let sys = format!("{system}{THINKING_PHASE}");
-    let notes = generate_chat_format(b, model, &sys, messages, on, &extra, None).await;
+    // (LM-10) the passes keep the system message and the history, so the model server reads only what is new: what a pass asks goes on the last message
+    let asked = with_tail(messages, THINKING_PHASE);
+    let notes = generate_chat_format(b, model, system, &asked, on, &extra, None).await;
     if failed(&notes) || notes.trim().is_empty() {
         return String::new();
     }
     if passes < 2 {
         return notes.trim().to_string();
     }
-    let mut again: Vec<Value> = messages.to_vec();
+    let mut again: Vec<Value> = asked;
     again.push(json!({"role": "assistant", "content": notes.trim()}));
     again.push(json!({"role": "user", "content": REVIEW_PHASE}));
-    let reviewed = generate_chat_format(b, model, &sys, &again, on, &extra, None).await;
+    let reviewed = generate_chat_format(b, model, system, &again, on, &extra, None).await;
     if failed(&reviewed) || reviewed.trim().is_empty() { notes.trim().to_string() } else { reviewed.trim().to_string() }
 }
 
-/// The system prompt with the working notes put in front of the answer.
-pub(crate) fn with_notes(system: &str, notes: &str) -> String {
+/// The messages with the working notes on the last one, in front of the answer.
+pub(crate) fn with_notes(messages: &[Value], notes: &str) -> Vec<Value> {
     if notes.is_empty() {
-        return system.to_string();
+        return messages.to_vec();
     }
-    format!("{system}\n\nYOUR WORKING NOTES (your own analysis of this request; use what is sound and drop anything the evidence does not support):\n{notes}")
+    with_tail(messages, &format!("YOUR WORKING NOTES (your own analysis of this request; use what is sound and drop anything the evidence does not support):\n{notes}"))
 }
 
 /// One model call at a Think level: the thinking passes (if the level has them), then the answer, in `format` when one is given.
 pub(crate) async fn deliberate(b: &Backend, model: &str, system: &str, messages: &[Value], think: &Think, format: Option<&Value>) -> String {
     let notes = working_notes(b, model, system, messages, think).await;
-    let sys = format!("{}{}", with_notes(system, &notes), think.method());
+    let sys = format!("{system}{}", think.method());
     let (extra, _) = options(b, model, think);
-    generate_chat_format(b, model, &sys, messages, think.on, &extra, format).await
+    generate_chat_format(b, model, &sys, &with_notes(messages, &notes), think.on, &extra, format).await
 }
 
 /// `deliberate` for an extract / scan pass: a low temperature unless the user set one in the Workbench's Sampling
 pub(crate) async fn deliberate_low(b: &Backend, model: &str, system: &str, messages: &[Value], think: &Think, format: Option<&Value>) -> String {
     let notes = working_notes(b, model, system, messages, think).await;
-    let sys = format!("{}{}", with_notes(system, &notes), think.method());
+    let sys = format!("{system}{}", think.method());
     let (mut extra, _) = options(b, model, think);
     extra.entry("temperature").or_insert(json!(0.2));
-    generate_chat_format(b, model, &sys, messages, think.on, &extra, format).await
+    generate_chat_format(b, model, &sys, &with_notes(messages, &notes), think.on, &extra, format).await
 }
 
 #[cfg(test)]

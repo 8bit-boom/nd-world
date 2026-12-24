@@ -183,7 +183,7 @@ pub(crate) fn current_prompt_speed() -> Option<f64> {
     meter().lock().ok().and_then(|m| m.speeds(&m.last).0)
 }
 
-#[cfg(test)]
+/// (prompt, answer) tokens per second of a model, once measured
 pub(crate) fn speeds(model: &str) -> (Option<f64>, Option<f64>) {
     meter().lock().map(|m| m.speeds(model)).unwrap_or((None, None))
 }

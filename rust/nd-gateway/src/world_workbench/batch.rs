@@ -141,7 +141,7 @@ pub(crate) fn resume(cfg: &Config, db: &Connection, wid: i64, pid: i64, jid: i64
 fn spawn(cfg: Config, wid: i64, pid: i64, jid: i64, p: Params, items: Vec<Value>) {
     std::thread::spawn(move || {
         if let Ok(rt) = tokio::runtime::Builder::new_current_thread().enable_all().build() {
-            rt.block_on(async move { run(cfg, wid, pid, jid, p, items).await });
+            rt.block_on(async move { crate::ai::call::in_job(agent::still_running(&cfg, jid), run(cfg, wid, pid, jid, p, items)).await });
         }
     });
 }

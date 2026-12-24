@@ -3,8 +3,8 @@
 //! 1. The system message, the same for the whole conversation: the page's opening text, the project's brief and notes, the tool notes of a large model, the
 //!    project's remembered choices and the summary of older turns.
 //! 2. The kept history, exactly as it was sent before.
-//! 3. The last user message, built here at send time: the source material, the working notes, the rules of this answer (the output contract and the rules
-//!    for asking), then the GM's message, the variant line and one closing line.
+//! 3. The last user message, built here at send time: the source material, the rules of this answer (the output contract and the rules
+//!    for asking), then the GM's message, and last the working notes, the variant line, one closing line and the thinking pass's instruction.
 //!
 //! The saved chat keeps the GM's plain message; nothing built here is ever stored in it. Every request of a turn (answer, notes, review, takes) shares the
 //! system message and the history and differs only in the last message.
@@ -69,11 +69,12 @@ impl Layout {
         }
         let Some(last) = out.last_mut() else { return out };
         let question = last["content"].as_str().unwrap_or("").to_string();
-        let notes = if self.notes.is_empty() { String::new() } else { format!("\n\nYOUR WORKING NOTES (your own analysis of this question; use what is sound and drop anything the evidence does not support):\n{}", self.notes) };
-        last["content"] = json!(format!("{SOURCE_START}\n{EVIDENCE_HEADING}\n{}\n{SOURCE_END}{notes}{}\n\n{QUESTION_LABEL}\n{question}", self.material, self.contract));
+        last["content"] = json!(format!("{SOURCE_START}\n{EVIDENCE_HEADING}\n{}\n{SOURCE_END}{}\n\n{QUESTION_LABEL}\n{question}", self.material, self.contract));
+        // (LM-10) what differs between the requests of one turn comes last, after attached texts (ai::build_messages): the model server reuses everything
+        // before it. The notes of the thinking passes come first, so that takes (which share them) differ only in their own line
+        let notes = if self.notes.is_empty() { String::new() } else { format!("YOUR WORKING NOTES (your own analysis of this question; use what is sound and drop anything the evidence does not support):\n{}\n\n", self.notes) };
         let line = if variant.is_empty() { String::new() } else { format!("{variant}\n\n") };
-        // attached texts go between the message and this (ai::build_messages)
-        last["after"] = json!(format!("\n\n{line}{}{tail}", self.closing));
+        last["after"] = json!(format!("\n\n{notes}{line}{}{tail}", self.closing));
         out
     }
 
@@ -110,6 +111,21 @@ mod tests {
         assert_eq!(history_start(&[1; 14], i64::MAX, 14), 0);
         assert_eq!(history_start(&[5000, 5000, 5000], 100, 60), 1);
         assert_eq!(history_start(&[], 100, 60), 0);
+    }
+
+    #[test]
+    fn the_requests_of_one_turn_differ_only_at_the_end() {
+        let mut l = Layout { history: vec![json!({"role": "user", "content": "Who rules?"})], material: "[S1] x".repeat(500), contract: "\n\nRULES".repeat(100), closing: "Now reply.".into(), ..Default::default() };
+        let text = |m: &[Value]| m.iter().map(|m| format!("{}{}", m["content"].as_str().unwrap(), m["after"].as_str().unwrap_or(""))).collect::<String>();
+        let thinking = text(&l.messages("", " THINKING phase: write notes."));
+        l.notes = "A long note. ".repeat(400);
+        let answer = text(&l.messages("", ""));
+        let common = thinking.bytes().zip(answer.bytes()).take_while(|(a, b)| a == b).count();
+        // what the thinking request has that the answer does not is short, however long the notes are
+        assert!(thinking.len() - common < 400 * 4, "{}", thinking.len() - common);
+        let (one, two) = (text(&l.messages("Take 1.", "")), text(&l.messages("Take 2: go another way.", "")));
+        let common = one.bytes().zip(two.bytes()).take_while(|(a, b)| a == b).count();
+        assert!(one.len() - common < 400 * 4 && common > one.find("A long note.").unwrap() + 5000, "{common} of {}", one.len());
     }
 
     #[test]
