@@ -732,8 +732,38 @@ fn failure_for(code: &'static str, out: &ChatOut) -> Failure {
     Failure { code, text, hint }
 }
 
-/// The last words of the first request (plain mode): the same task, no schema option, an explicit instruction.
-const PLAIN_NOTE: &str = "\n\nReply with only the JSON object for the schema above: no prose before or after it, no code fence, no comments. Keep any thinking very short and start the object right away.";
+/// The last words of the plain try (2): the same task, no schema option. The model never sees a schema (llama.cpp only constrains the output with it), so the
+/// shape is shown as one line of JSON (SM-01).
+fn plain_note(schema: &Value) -> String {
+    format!("\n\nReply with only the JSON object, shaped like this: {}\nNo prose before or after it, no code fence, no comments. Keep any thinking very short and start the object right away.", example_of(schema))
+}
+
+/// A one-line example of what a schema asks for: the required keys (else the first three) with placeholder values.
+fn example_of(schema: &Value) -> Value {
+    if let Some(first) = schema.get("anyOf").and_then(Value::as_array).and_then(|a| a.first()) {
+        return example_of(first);
+    }
+    if let Some(e) = schema.get("enum").and_then(Value::as_array).and_then(|a| a.first()) {
+        return e.clone();
+    }
+    let kind = schema.get("type").map(|t| t.as_array().and_then(|a| a.first()).unwrap_or(t));
+    match kind.and_then(Value::as_str) {
+        Some("object") => {
+            let mut out = Map::new();
+            if let Some(p) = schema.get("properties").and_then(Value::as_object) {
+                let required: Vec<&str> = schema.get("required").and_then(Value::as_array).map(|a| a.iter().filter_map(Value::as_str).collect()).unwrap_or_default();
+                for (k, v) in p.iter().filter(|(k, _)| required.is_empty() || required.contains(&k.as_str())).take(if required.is_empty() { 3 } else { usize::MAX }) {
+                    out.insert(k.clone(), example_of(v));
+                }
+            }
+            Value::Object(out)
+        }
+        Some("array") => json!([schema.get("items").map(example_of).unwrap_or(json!("…"))]),
+        Some("integer" | "number") => json!(0),
+        Some("boolean") => json!(false),
+        _ => json!("…"),
+    }
+}
 
 /// Build one draft, climbing the ladder: (1) the schema, the Thinking the GM chose and a budget with room for both; (2) plain JSON, lowest thinking, a
 /// larger budget; (3) `field: value` lines, the same. A cut-off object is kept as a fallback while the next try runs. `progress` is told which try is
@@ -775,7 +805,7 @@ pub async fn ask_build(a: &Ask<'_>, progress: &dyn Fn(u8, &str) -> bool) -> Answ
                     Some("ran_out") | Some("empty") => "\n\n(Your last answer did not arrive in time. Think as little as possible and give the object at once.)",
                     _ => "",
                 };
-                (a.system, format!("{}{}{}", a.user, PLAIN_NOTE, why), None, false)
+                (a.system, format!("{}{}{}", a.user, plain_note(a.schema), why), None, false)
             }
             _ => {
                 extra.insert("_task".into(), json!("structured"));
@@ -1005,5 +1035,18 @@ mod tests {
         assert_eq!(answer_reserve(65_536, "off"), json_need(0) + 3_000);
         assert_eq!(answer_reserve(65_536, "high"), json_need(0) + 10_000);
         assert_eq!(answer_reserve(8_192, "high"), 8_192 * 45 / 100);
+    }
+}
+
+#[cfg(test)]
+mod shape_tests {
+    use super::*;
+
+    #[test]
+    fn the_plain_try_shows_the_shape_on_one_line_not_a_schema_it_cannot_see() {
+        let schema = json!({"type":"object","properties":{"label":{"type":"string"},"lines":{"type":"array","items":{"type":"object","properties":{"key":{"type":"string"},"value":{"type":"string"},"cite":{"type":"string"}},"required":["key","value"]}},"sections":{"type":"array"}},"required":["label","lines"]});
+        let note = plain_note(&schema);
+        assert!(note.contains(r#"{"label":"…","lines":[{"key":"…","value":"…"}]}"#) && !note.contains("schema above"), "{note}");
+        assert_eq!(example_of(&json!({"anyOf":[{"type":"object","properties":{"items":{"type":"array","items":{"type":"string"}}}}]})), json!({"items":["…"]}));
     }
 }

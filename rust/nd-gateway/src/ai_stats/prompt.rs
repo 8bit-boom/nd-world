@@ -39,19 +39,25 @@ pub fn schema(target: &super::format::Target, ask: Option<&Value>) -> Value {
         _ => json!({"type":"object","additionalProperties":true}),
     };
     let line = json!({"type":"object","properties":{"key":{"type":"string"},"value":{"type":"string"},"cite":{"type":"string"},"invented":{"type":"boolean"},"why":{"type":"string"}},"required":["key","value"]});
-    json!({
+    // the part that carries the numbers is required, so `{"label":"x"}` is not an answer
+    let numbers = if matches!(target.mode, super::format::Mode::Fields { .. }) { "fields" } else { "lines" };
+    let draft = json!({
         "type": "object",
         "properties": {
             "label": {"type": "string"},
             "fields": fields,
-            "lines": {"type":"array","items": line.clone()},
+            "lines": {"type":"array","minItems": 1,"items": line.clone()},
             "sections": {"type":"array","items":{"type":"object","properties":{"title":{"type":"string"},"markdown":{"type":"string"}},"required":["title","markdown"]}},
             "provenance": {"type":"array","items":{"type":"object","properties":{"field":{"type":"string"},"cite":{"type":"string"},"invented":{"type":"boolean"},"why":{"type":"string"}}}},
-            "assumptions": {"type":"array","items":{"type":"string"}},
-            "ask": ask.unwrap_or(&Value::Null).clone()
+            "assumptions": {"type":"array","items":{"type":"string"}}
         },
-        "required": ["label"]
-    })
+        "required": ["label", numbers]
+    });
+    match ask {
+        // asking is an answer of its own: a run that may ask gets either the draft or the questions, so it need not invent numbers to ask
+        Some(ask) => json!({"anyOf": [draft, {"type":"object","properties":{"label":{"type":"string"},"ask": ask.clone()},"required":["ask"]}]}),
+        None => draft,
+    }
 }
 
 /// One request's user message: TARGET first, then what it may copy from, then the entity itself, then the
@@ -123,4 +129,40 @@ pub fn user_message(ctx: &Ctx, opts: &Opts, _target: &super::format::Target, k: 
 
 fn kind_of(ctx: &Ctx) -> String {
     ctx.entity_kind.clone()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::ai_stats::format::{Mode, Target};
+    use crate::schema_check::assert_schema_compiles;
+
+    fn target(mode: Mode) -> Target {
+        Target { mode, heading: "Stats", section_names: &["Stats"] }
+    }
+
+    #[test]
+    fn the_schema_compiles_and_requires_the_numbers() {
+        let ask: Value = serde_json::from_str(crate::world_workbench::ask::ASK_SCHEMA).unwrap();
+        assert_schema_compiles(&ask);
+        let section = schema(&target(Mode::Section), None);
+        assert_schema_compiles(&section);
+        assert!(section["properties"].get("ask").is_none(), "{section}");
+        assert_eq!(section["required"], json!(["label", "lines"]));
+        assert_eq!(section["properties"]["lines"]["minItems"], 1);
+        let fields: Vec<crate::entity_fields::Field> = crate::entity_fields::parse_fields(r#"[{"id":"hp","label":"Health","type":"number"},{"id":"kit","label":"Kit","type":"list"}]"#);
+        let by_field = schema(&target(Mode::Fields { template_id: 1, fields }), None);
+        assert_schema_compiles(&by_field);
+        assert_eq!(by_field["required"], json!(["label", "fields"]));
+        let asking = schema(&target(Mode::Section), Some(&ask));
+        assert_schema_compiles(&asking);
+        assert_eq!(asking["anyOf"][1]["required"], json!(["ask"]));
+    }
+
+    #[test]
+    #[should_panic]
+    fn a_null_subschema_is_caught() {
+        assert_schema_compiles(&json!({"type":"object","properties":{"ask": null}}));
+    }
+
 }

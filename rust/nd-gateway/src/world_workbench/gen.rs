@@ -43,6 +43,14 @@ pub(crate) async fn entities_while(backend: &Backend, model: &str, system: &str,
     }
 }
 
+pub(crate) fn items_schema() -> Value {
+    json!({"type": "object", "properties": {"items": {"type": "array", "items": {"type": "string"}}}, "required": ["items"]})
+}
+
+pub(crate) fn summary_schema() -> Value {
+    json!({"type": "object", "properties": {"summary": {"type": "string"}}, "required": ["summary"]})
+}
+
 fn read_items(raw: &str) -> Option<Parsed> {
     let (t, _) = crate::ai::strip_leaked_reasoning(raw);
     if let Some(open) = t.find('[') {
@@ -69,7 +77,7 @@ fn normalize_items(v: Value) -> Value {
 
 /// A short list of strings (names, summaries, hooks): `{"items": ["…", …]}`, or a plain list of lines on the last try.
 pub(crate) async fn items(backend: &Backend, model: &str, system: &str, user: &str, temperature: f64) -> Result<Vec<String>, String> {
-    let schema = json!({"type": "object", "properties": {"items": {"type": "array", "items": {"type": "string"}}}, "required": ["items"]});
+    let schema = items_schema();
     let parse_json = |raw: &str| read_items(raw);
     let parse_lines = |raw: &str| lines_items(raw);
     let kit = answer::Kit { parse_json: &parse_json, parse_lines: &parse_lines, normalize: normalize_items, system_lines: "You make short alternatives for a game master's world wiki. Reply with the plain list only: one alternative per line, nothing else.", lines_suffix: "\n\nANSWER FORMAT (plain text, not JSON): one alternative per line, no numbering, no commentary.".into(), need: 800 };
@@ -86,7 +94,7 @@ pub(crate) async fn items(backend: &Backend, model: &str, system: &str, user: &s
 /// (WB-46) One summary text of a chat's old part, read by the same ladder: `{"summary": "…"}`, plain JSON, or just the text (a model that ignores the
 /// schema and writes the summary is believed). `need` is the room (tokens) the summary may take.
 pub(crate) async fn summary(backend: &Backend, model: &str, system: &str, user: &str, window: i64, need: i64) -> Result<String, String> {
-    let schema = json!({"type": "object", "properties": {"summary": {"type": "string"}}, "required": ["summary"]});
+    let schema = summary_schema();
     let plain = |raw: &str| -> Option<String> {
         let (t, _) = crate::ai::strip_leaked_reasoning(raw);
         let t = t.trim().trim_start_matches("```").trim_end_matches("```").trim().to_string();

@@ -276,8 +276,11 @@ async fn run(cfg: Config, wid: i64, rid: i64, redo: Option<(usize, u8)>) {
     }
     let caps: String = ctx.rules.iter().map(|r| r.text.clone()).collect::<Vec<_>>().join("\n");
     let world: WorldStats = check::world_stats(&db, wid, entity.get("kind").and_then(Value::as_str).unwrap_or(""));
-    let schema = prompt::schema(&target, None);
     let builds = opts.variants.max(1);
+    // a run of one build may stop and ask (at most twice): only then does the schema offer the questions as an answer
+    let may_ask = builds == 1 && db.query_row("SELECT asks FROM ai_stat_runs WHERE id=?1", params![rid], |r| r.get::<_, i64>(0)).unwrap_or(0) < 2;
+    let ask_schema: Option<Value> = if may_ask { serde_json::from_str(crate::world_workbench::ask::ASK_SCHEMA).ok() } else { None };
+    let schema = prompt::schema(&target, ask_schema.as_ref());
     let fields: Vec<(String, String)> = match &target.mode {
         format::Mode::Fields { fields, .. } => fields.iter().map(|f| (f.id.clone(), f.label.clone())).collect(),
         _ => Vec::new(),

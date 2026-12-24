@@ -256,8 +256,12 @@ fn normalize_conflicts(v: Value) -> Value {
     json!({"conflicts": list.into_iter().filter(|c| c.is_object()).collect::<Vec<_>>()})
 }
 
+pub(crate) fn conflicts_schema() -> Value {
+    json!({"type": "object", "properties": {"conflicts": {"type": "array", "items": {"type": "object", "properties": {"claim": {"type": "string"}, "passage": {"type": "string"}, "quote": {"type": "string"}}, "required": ["claim", "passage", "quote"]}}}, "required": ["conflicts"]})
+}
+
 async fn ask_conflicts(backend: &crate::ai::Backend, model: &str, user: &str) -> Result<Vec<Value>, String> {
-    let schema = json!({"type": "object", "properties": {"conflicts": {"type": "array", "items": {"type": "object", "properties": {"claim": {"type": "string"}, "passage": {"type": "string"}, "quote": {"type": "string"}}, "required": ["claim", "passage", "quote"]}}}, "required": ["conflicts"]});
+    let schema = conflicts_schema();
     let parse_json = |raw: &str| read_conflicts(raw);
     let parse_lines = |raw: &str| lines_conflicts(raw);
     let kit = answer::Kit { parse_json: &parse_json, parse_lines: &parse_lines, normalize: normalize_conflicts, system_lines: "You check a draft against passages. Reply with plain lines only: one line per conflict as CONFLICT: <claim> || <passage label> || <exact quote>, or the single word NONE.", lines_suffix: "\n\nANSWER FORMAT (plain text, not JSON): one line per conflict: CONFLICT: <claim> || <passage label> || <exact quote>. If nothing conflicts, reply NONE.".into(), need: 1_200 };
