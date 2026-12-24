@@ -132,6 +132,7 @@ It is taken only with the box **I may use the fonts in this file** ticked (form 
 | `hero.emblem.glow` | `color` (colour; default the hero glow or accent), `size` 1 .. 2 times the emblem (1.3), `strength` 0 .. 1 (0.5), `animate` |
 | `hero.emblem.layers` | 1 to 4 objects, drawn bottom to top (more are cut with a note) |
 | layer `asset` **or** `builtin` | an asset name from `assets`, **or** one of `ouroboros`, `moon`, `circle`, `sigil`, `eye`, `star`, `gear`, `dragon`, `crown`, `skull`, `tree`, `sun`, `eclipse`, `compass`, `rune_ring`, `chain_ring`, `thorn_ring`, `orbit_ring` |
+| layer `frames`, `seconds` | instead of `asset`: 2 to 24 names from `assets`, shown one after another with a crossfade; `seconds` 4 .. 3600 is one whole round (6 per picture). The first picture stays when motion is reduced |
 | layer `x` `y` | -50 .. 50, offset from the middle in percent of the emblem (0) |
 | layer `turn` | 0 .. 360 degrees, the start angle (0) |
 | layer `delay` | 0 .. 600 seconds before its animations start (0); until then it shows their first frame |
@@ -432,7 +433,7 @@ theme draft in the world you import into.
 
 ## Ready-made looks
 
-The theme page shows six finished themes, made of built-in parts only: **Chronicles of the Worm** (with the mood "The Worm wakes"), **Illuminated Parchment**,
+The theme page shows nine finished themes with our own drawings: **Chronicles of the Worm** (an eyeless worm, with the mood "The Worm wakes"), **Neon & Dragons**, **Game of Gods** (a mood per realm), **Hunt in the Moonlight** (a moon that changes phase and colour, with moods that hold one moon), **Illuminated Parchment**,
 **Neon Rain**, **Gaslight**, **The Quiet Deep** and **Clear Table** (high contrast, nothing moves). **Preview** puts one into your draft, **Download** gives the file
 (`GET /worlds/{id}/theme/gallery/<look>.json`), and the editor's **Start** has the same list. The files are `assets/themes/<look>.json`.
 

@@ -248,12 +248,12 @@
     const k = key(path);
     const open = ui.picker === k || ui.picker === "gallery:" + k;
     return el("div", { class: "te-card", "data-layer": i },
-      el("div", { class: "te-slot-head" }, el("span", { class: "te-label" }, el("span", {}, "Layer"), " ", own("span", {}, String(i + 1))), srcPic(l, "emblems", false),
+      el("div", { class: "te-slot-head" }, el("span", { class: "te-label" }, el("span", {}, "Layer"), " ", own("span", {}, String(i + 1))), srcPic(l.frames ? { asset: l.frames[0] } : l, "emblems", false), l.frames ? el("span", {}, "Changing pictures") : null,
         button("↑", () => change(C.move(doc, ["hero", "emblem", "layers"], i, -1)), { "data-k": k + ".up", "aria-label": "Move up", disabled: i === 0 }),
         button("↓", () => change(C.move(doc, ["hero", "emblem", "layers"], i, 1)), { "data-k": k + ".down", "aria-label": "Move down", disabled: i === count - 1 }),
         button("Choose", () => { ui.picker = open ? null : k; render(); }, { "data-k": k + ".choose", "aria-expanded": String(open) }),
         button("Remove", () => set(count === 1 ? ["hero", "emblem"] : path, undefined), { "data-k": k + ".remove" })),
-      open ? drawingPicker(k, choices.emblems, "emblems", false, (d, s) => C.write(d, path, Object.assign({}, l, { asset: undefined, builtin: undefined }, s))) : null,
+      open ? drawingPicker(k, choices.emblems, "emblems", false, (d, s) => C.write(d, path, Object.assign({}, l, { asset: undefined, builtin: undefined, frames: undefined, seconds: undefined }, s))) : null,
       el("details", { "data-open": k + ".more", open: !!ui[k + ".more"], ontoggle: (e) => { ui[k + ".more"] = e.target.open; } }, el("summary", { "data-k": k + ".more" }, "Size, place and colour"),
         number("Visibility", path.concat("opacity"), 0, 1, 0.05, 1), number("Size", path.concat("scale"), 0.1, 1.5, 0.05, 1),
         number("Sideways", path.concat("x"), -50, 50, 1, 0), number("Up and down", path.concat("y"), -50, 50, 1, 0),

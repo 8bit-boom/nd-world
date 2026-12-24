@@ -368,6 +368,8 @@ footer {
 .hero-emblem { pointer-events: none; position: relative; width: var(--emblem-w, 240px); aspect-ratio: 1; flex: none; margin: 0 auto 1rem; }
 /* centred by arithmetic (not inset:0 + margin:auto, which cannot centre a box wider than its parent, and not transform, which the animations use) */
 .hero-emblem-glow, .hero-emblem-layer { position: absolute; inset: auto; margin: 0; pointer-events: none; }
+.nd-frame { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; opacity: 0; }
+.nd-frame:first-child { opacity: 1; }
 .hero-emblem-glow {
   left: calc((1 - var(--glow-size, 1.3)) * 50%); top: calc((1 - var(--glow-size, 1.3)) * 50%);
   width: calc(var(--glow-size, 1.3) * 100%); height: calc(var(--glow-size, 1.3) * 100%); border-radius: 50%; z-index: 0;

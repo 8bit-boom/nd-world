@@ -225,6 +225,10 @@ pub struct Layer {
     pub turn: f64,
     /// Seconds before its animations start.
     pub delay: f64,
+    /// Assets the layer shows one after another, fading (empty: just `src`, which is the first of them).
+    pub frames: Vec<String>,
+    /// Seconds of one whole round of `frames`.
+    pub round: f64,
 }
 
 impl Layer {
@@ -422,6 +426,15 @@ impl Theme {
         let names = self.drawing_names();
         if let Some(e) = &mut self.hero.emblem {
             let before = e.layers.len();
+            for l in e.layers.iter_mut().filter(|l| !l.frames.is_empty()) {
+                let all = l.frames.len();
+                l.frames.retain(|f| names.iter().any(|x| x == f));
+                if l.frames.len() < all {
+                    notes.push(Note { path: "hero.emblem.layers".into(), level: Level::Dropped, text: "a `frames` picture is not in `assets` or could not be used; it was left out".into() });
+                }
+                // nothing left: the missing `src` drops the layer below
+                l.src = LayerSrc::Asset(l.frames.first().cloned().unwrap_or_default());
+            }
             e.layers.retain(|l| match &l.src {
                 LayerSrc::Asset(n) => {
                     let ok = names.iter().any(|x| x == n);
@@ -527,6 +540,7 @@ impl Theme {
                 if let LayerSrc::Asset(n) = &l.src {
                     v.push(n.as_str());
                 }
+                v.extend(l.frames.iter().map(String::as_str));
             }
         }
         if let Some(LayerSrc::Asset(n)) = &self.hero.divider {
@@ -591,10 +605,15 @@ pub(super) fn hero_value(h: &Hero) -> Option<Value> {
             .iter()
             .map(|l| {
                 let mut lm = Map::new();
-                match &l.src {
-                    LayerSrc::Asset(n) => lm.insert("asset".into(), json!(n)),
-                    LayerSrc::Builtin(n) => lm.insert("builtin".into(), json!(n)),
-                };
+                if l.frames.is_empty() {
+                    match &l.src {
+                        LayerSrc::Asset(n) => lm.insert("asset".into(), json!(n)),
+                        LayerSrc::Builtin(n) => lm.insert("builtin".into(), json!(n)),
+                    };
+                } else {
+                    lm.insert("frames".into(), json!(l.frames));
+                    lm.insert("seconds".into(), json!(r3(l.round)));
+                }
                 lm.insert("opacity".into(), json!(r3(l.opacity)));
                 lm.insert("scale".into(), json!(r3(l.scale)));
                 lm.insert("blend".into(), json!(l.blend));
@@ -1246,8 +1265,28 @@ fn parse_layer(p: &mut P, v: &Value, i: usize) -> Option<Layer> {
         p.dropped(&path, format!("`{path}` must be an object with an `asset` or a `builtin`"));
         return None;
     };
-    p.unknown_keys(o, &path, &["asset", "builtin", "opacity", "scale", "blend", "tint", "animate", "x", "y", "turn", "delay"]);
+    p.unknown_keys(o, &path, &["asset", "builtin", "opacity", "scale", "blend", "tint", "animate", "x", "y", "turn", "delay", "frames", "seconds"]);
+    let mut frames: Vec<String> = Vec::new();
+    let mut round = 0.0;
+    if let Some(v) = o.get("frames").filter(|v| !falsy(Some(v))) {
+        let given = v.as_array().map(Vec::as_slice).unwrap_or_default();
+        frames = given.iter().filter_map(Value::as_str).filter(|a| res().asset_name.is_match(a)).map(str::to_string).collect();
+        if frames.len() < given.len() || frames.len() > THEME_FRAMES_MAX {
+            frames.truncate(THEME_FRAMES_MAX);
+            p.note(&format!("{path}.frames"), Level::Changed, format!("`frames` takes up to {THEME_FRAMES_MAX} names from `assets`; the rest was left out"));
+        }
+        if frames.is_empty() {
+            p.dropped(&path, "`frames` must be a list of names from `assets`; the layer was dropped");
+            return None;
+        }
+        let (lo, hi) = THEME_FRAMES_SECONDS;
+        round = o.get("seconds").and_then(|x| p.num(x, &format!("{path}.seconds"), lo, hi)).unwrap_or((6.0 * frames.len() as f64).clamp(lo, hi));
+        if o.contains_key("asset") || o.contains_key("builtin") || o.contains_key("tint") {
+            p.note(&path, Level::Changed, "a layer with `frames` takes its pictures from the list only: `asset`, `builtin` and `tint` were not used");
+        }
+    }
     let src = match (o.get("asset").and_then(|x| x.as_str()), o.get("builtin").and_then(|x| x.as_str())) {
+        _ if !frames.is_empty() => LayerSrc::Asset(frames[0].clone()),
         (Some(a), None) if res().asset_name.is_match(a) => LayerSrc::Asset(a.to_string()),
         (None, Some(b)) if BUILTIN_EMBLEMS.contains(&b) => LayerSrc::Builtin(b.to_string()),
         (None, Some(_)) => {
@@ -1274,14 +1313,14 @@ fn parse_layer(p: &mut P, v: &Value, i: usize) -> Option<Layer> {
             }
         }
     };
-    let tint = o.get("tint").filter(|v| !falsy(Some(v))).and_then(|c| p.hex(c, &format!("{path}.tint")));
+    let tint = o.get("tint").filter(|v| !falsy(Some(v))).and_then(|c| p.hex(c, &format!("{path}.tint"))).filter(|_| frames.is_empty());
     let animate = o.get("animate").filter(|v| !falsy(Some(v))).map(|a| p.anims(a, &format!("{path}.animate"))).unwrap_or_default();
     let mut at = |key: &str, lo: f64, hi: f64| o.get(key).and_then(|v| p.num(v, &format!("{path}.{key}"), lo, hi)).unwrap_or(0.0);
     let x = at("x", -LAYER_OFFSET_MAX, LAYER_OFFSET_MAX);
     let y = at("y", -LAYER_OFFSET_MAX, LAYER_OFFSET_MAX);
     let turn = at("turn", 0.0, 360.0);
     let delay = at("delay", 0.0, LAYER_DELAY_MAX);
-    Some(Layer { src, opacity, scale, blend, tint, animate, x, y, turn, delay })
+    Some(Layer { src, opacity, scale, blend, tint, animate, x, y, turn, delay, frames, round })
 }
 
 #[cfg(test)]

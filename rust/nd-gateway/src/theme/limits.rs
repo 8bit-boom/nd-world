@@ -23,6 +23,9 @@ pub const THEME_FONTS_MAX: usize = 4;
 pub const THEME_ASSETS_MAX: usize = 24;
 pub const THEME_WORLD_ASSETS_MAX_BYTES: u64 = 64 * 1024 * 1024;
 pub const THEME_EMBLEM_LAYERS_MAX: usize = 4;
+/// Pictures one layer may step through (`frames`), and the whole round in seconds.
+pub const THEME_FRAMES_MAX: usize = 24;
+pub const THEME_FRAMES_SECONDS: (f64, f64) = (4.0, 3600.0);
 pub const THEME_BG_LAYERS_MAX: usize = 4;
 pub const THEME_HISTORY_KEEP: usize = 10;
 pub const THEME_CSS_MAX_BYTES: usize = 128 * 1024;

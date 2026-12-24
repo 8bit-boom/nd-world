@@ -240,7 +240,8 @@ pub(crate) fn emblem_view(t: &schema::Theme, e: &schema::Emblem) -> Option<Value
         .filter_map(|(n, l)| {
             let src = compile::layer_url(t, l)?;
             let tint = l.tint.is_some();
-            Some(serde_json::json!({"n": n, "tint": tint, "src": if tint { String::new() } else { src }}))
+            let frames: Vec<String> = l.frames.iter().filter_map(|f| compile::src_url(t, &schema::LayerSrc::Asset(f.clone()))).collect();
+            Some(serde_json::json!({"n": n, "tint": tint, "src": if tint { String::new() } else { src }, "frames": if frames.len() > 1 { frames } else { Vec::new() }}))
         })
         .collect();
     let place = match e.place {

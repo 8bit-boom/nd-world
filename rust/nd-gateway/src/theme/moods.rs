@@ -33,6 +33,7 @@ impl Mood {
 
     fn asset_names(&self) -> Vec<&str> {
         let mut v: Vec<&str> = self.emblem.iter().flat_map(|e| &e.layers).filter_map(|l| if let LayerSrc::Asset(n) = &l.src { Some(n.as_str()) } else { None }).collect();
+        v.extend(self.emblem.iter().flat_map(|e| &e.layers).flat_map(|l| &l.frames).map(String::as_str));
         v.extend(self.backgrounds.asset_names());
         v
     }

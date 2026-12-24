@@ -7,7 +7,7 @@ use super::schema::{fmt_num, Anim, AnimName, Emblem, Layer, LayerSrc, Place, The
 use sha2::{Digest, Sha256};
 
 /// Bump when the compiler's output changes, so cached style sheets are refetched.
-pub const THEME_COMPILER_VERSION: u32 = 9;
+pub const THEME_COMPILER_VERSION: u32 = 10;
 
 /// A phone: where `size_phone` and the phone hero height apply.
 pub const PHONE_MAX_WIDTH_PX: u32 = 640;
@@ -63,6 +63,26 @@ fn orbit_css(i: usize, l: &Layer, out: &mut String) {
     }
     out.push_str("}
 ");
+}
+
+/// The crossfade of a layer's `frames`: every picture has the same keyframes, each starting one slot later. The first is fully shown at the start.
+fn frames_css(i: usize, l: &Layer, out: &mut String) {
+    let n = l.frames.len();
+    if n < 2 {
+        return;
+    }
+    let slot = 100.0 / n as f64;
+    let fade = slot * 0.3;
+    out.push_str(&format!(
+        "@keyframes nd-th-frames-{i}{{0%{{opacity:0}}{}%,{}%{{opacity:1}}{}%,100%{{opacity:0}}}}\n",
+        fmt_num(fade),
+        fmt_num(slot),
+        fmt_num(slot + fade)
+    ));
+    for k in 0..n {
+        let delay = l.round * (k as f64 / n as f64) - l.round - l.round * fade / 100.0;
+        out.push_str(&format!(".hero-emblem-layer--{i} > .nd-frame:nth-child({}){{animation:nd-th-frames-{i} {}s linear {}s infinite}}\n", k + 1, fmt_num(l.round), fmt_num(delay)));
+    }
 }
 
 /// The URL of a layer's picture: a stored asset, or a drawing that ships with the app.
@@ -151,6 +171,7 @@ pub(super) fn emblem_css(t: &Theme, e: &Emblem, hero_min: Option<u32>, out: &mut
         }
         rule.push_str("}\n");
         out.push_str(&rule);
+        frames_css(i, l, out);
         if l.animate.iter().any(|a| a.name == AnimName::Orbit) {
             orbit_css(i, l, out);
         }
@@ -255,7 +276,7 @@ mod tests {
     #[test]
     fn the_worm_compiles_to_this_sheet() {
         let css = compile(&stored_worm(), "#00f0ff");
-        let want = "/* nd world theme, compiler 9 */
+        let want = "/* nd world theme, compiler 10 */
 .hero--emblem{--emblem-size:420px;--emblem-w:min(var(--emblem-size),82%)}
 @media (max-width:640px){.hero--emblem{--emblem-size:min(300px,48.077vh)}}
 .hero--emblem{min-height:525px}

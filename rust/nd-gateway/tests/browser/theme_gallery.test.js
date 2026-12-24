@@ -9,7 +9,7 @@ const http = require('node:http');
 const path = require('node:path');
 const T = require('./theme_common.js');
 
-const LOOKS = ['chronicles-of-the-worm', 'illuminated-parchment', 'neon-rain', 'gaslight', 'the-quiet-deep', 'clear-table'];
+const LOOKS = ['chronicles-of-the-worm', 'illuminated-parchment', 'neon-rain', 'gaslight', 'the-quiet-deep', 'clear-table', 'neon-and-dragons', 'game-of-gods', 'hunt-in-the-moonlight'];
 const file = (id) => JSON.parse(fs.readFileSync(path.join(T.H.REPO, 'assets/themes', id + '.json'), 'utf8'));
 const pre = T.H.prerequisites();
 let gw, browser, studio;
@@ -111,7 +111,7 @@ test('the theme page shows the looks; Preview makes a draft and the editor takes
     const page = await T.openLook(browser, gw, { name: 'g', w, h: 800, theme });
     await page.goto('/worlds/1/theme');
     await page.waitForSelector('#theme-editor[data-ready]');
-    assert.equal(await page.locator('.theme-look img').count(), 6);
+    assert.equal(await page.locator('.theme-look img').count(), 9);
     await page.locator('#theme-gallery').scrollIntoViewIfNeeded();
     await page.waitForFunction(() => [...document.querySelectorAll('.theme-look img')].every((i) => i.complete && i.naturalWidth === 480));
     await contained(page, `theme page ${w}`);

@@ -35,10 +35,12 @@ async fn every_look_imports_without_a_note_and_reads_in_every_look_and_mood() {
     let conn = db(&t);
     for (id, _) in gallery::LOOKS {
         let read = intake::read(&read_look(id), false, &root.join("_gateway")).unwrap_or_else(|r| panic!("{id}: {}", r.detail));
-        assert!(read.notes.is_empty(), "{id}: {:?}", read.notes);
+        // a display face without Cyrillic is said, and Russian falls back to a shipped one: chosen, not wrong
+        let odd: Vec<_> = read.notes.iter().filter(|n| !n.text.contains("has no Cyrillic letters")).collect();
+        assert!(odd.is_empty(), "{id}: {odd:?}");
         let theme = read.parsed.clone();
         let done = intake::store(&conn, &root, 1, 1, read, true, 1).unwrap_or_else(|r| panic!("{id}: {}", r.detail));
-        assert!(done.notes.is_empty(), "{id}: {:?}", done.notes);
+        assert!(done.notes.iter().all(|n| n.text.contains("has no Cyrillic letters")), "{id}: {:?}", done.notes);
         let accent = theme.flat.get("accent").and_then(Value::as_str).unwrap_or_else(|| panic!("{id} has no accent")).to_string();
         let mut flat = theme.flat.clone();
         contrast::fill_palette(&mut flat);
@@ -78,7 +80,7 @@ async fn previewing_and_downloading_a_look_is_for_the_gm_and_the_owner() {
     }
     assert!(page.contains("Gaslight") && page.contains("id=\"theme-draft\""));
     let (_, _, editor) = common::send(&t.app, "GET", "/worlds/1/theme/editor.json", &t.gm, None, &[]).await;
-    assert_eq!(serde_json::from_str::<Value>(&editor).unwrap()["choices"]["gallery"].as_array().unwrap().len(), 6);
+    assert_eq!(serde_json::from_str::<Value>(&editor).unwrap()["choices"]["gallery"].as_array().unwrap().len(), 9);
     for who in ["assistant", "player"] {
         let cookie = common::login(&t, &format!("{who}@x.test"), &format!("pw-{who}@x.test")).await;
         assert_eq!(common::send(&t.app, "GET", "/worlds/1/theme/gallery/neon-rain.json", &cookie, None, &[]).await.0, StatusCode::FORBIDDEN, "{who}");
