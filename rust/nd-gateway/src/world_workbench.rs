@@ -25,6 +25,7 @@ pub(crate) mod light;
 mod longtext;
 pub(crate) mod compose;
 mod paste;
+pub(crate) mod priority;
 pub(crate) mod create_ctx;
 pub(crate) mod gen;
 pub(crate) mod drafts;
@@ -3561,7 +3562,14 @@ fn blocking(
             if !project_exists(&db, wid, pid) {
                 return detail(StatusCode::NOT_FOUND, "No such project in this world");
             }
-            reply(StatusCode::OK, &list_jobs(&db, wid, pid))
+            let mut jobs = list_jobs(&db, wid, pid);
+            // (LM-11) a job standing aside for a chat turn says so
+            for job in jobs["jobs"].as_array_mut().into_iter().flatten() {
+                if job["status"] == json!("running") && job["id"].as_i64().is_some_and(|id| priority::is_waiting(&cfg.db_path, id)) {
+                    job["waiting_for_chat"] = json!(true);
+                }
+            }
+            reply(StatusCode::OK, &jobs)
         }
         Route::AnswerJob(pid, jid, skip) => {
             let Some((ask_id, status)) = db.query_row("SELECT COALESCE(json_extract(result_json,'$.ask_id'),0), status FROM ai_project_jobs WHERE id=?1 AND project_id=?2 AND world_id=?3", params![jid, pid, wid], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?))).ok() else {

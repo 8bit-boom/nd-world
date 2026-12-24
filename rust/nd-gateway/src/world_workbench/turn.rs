@@ -1834,7 +1834,12 @@ fn begin(cfg: &Config, db: &Connection, wid: i64, pid: i64, input: &Map<String, 
             };
             let cfg = cfg.clone();
             let mut reg = registry().lock().unwrap_or_else(|e| e.into_inner());
-            let task = handle.spawn(run_turn(cfg, wid, pid, tid, cid, req));
+            // (LM-11) background jobs stand aside from here until the turn's task ends
+            let chat = super::priority::chat_turn(&cfg.db_path);
+            let task = handle.spawn(async move {
+                let _chat = chat;
+                run_turn(cfg, wid, pid, tid, cid, req).await
+            });
             reg.insert(key_of(db, tid), task.abort_handle());
             drop(reg);
             reply(StatusCode::OK, &json!({"ok": true, "turn_id": tid, "chat_id": cid}))

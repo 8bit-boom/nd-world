@@ -962,6 +962,61 @@ impl Rig {
         assert_eq!(st, 200, "{v}");
         v["job_id"].as_i64().unwrap()
     }
+    /// A chat turn whose answer never ends
+    async fn endless_turn(&self) -> i64 {
+        self.s.queue.lock().unwrap().push_back((vec!["partial ".into()], 10_000));
+        let (_, v) = self.ask(json!({})).await;
+        let before = self.requests();
+        self.reached(before.max(1)).await;
+        v["turn_id"].as_i64().unwrap()
+    }
+    async fn cancel_turn(&self, tid: i64) {
+        let (st, v) = self.call("POST", &format!("/api/ai/projects/11/turns/{tid}/cancel"), Some(json!({}))).await;
+        assert_eq!(st, 200, "{v}");
+    }
+}
+
+#[tokio::test]
+async fn a_job_step_waits_for_a_chat_turn_and_goes_on_after_it() {
+    let r = rig("turn_before_job", vec![ENTITY], 0).await;
+    let tid = r.endless_turn().await;
+    r.reached(1).await;
+    let jid = r.batch().await;
+    tokio::time::sleep(Duration::from_millis(1_500)).await;
+    assert_eq!(r.requests(), 1, "the job asked the model while the chat turn ran");
+    let job = r.job(jid).await;
+    assert_eq!((job["status"].as_str(), job["waiting_for_chat"].as_bool()), (Some("running"), Some(true)), "{job}");
+    r.cancel_turn(tid).await;
+    r.reached(2).await;
+    for _ in 0..200 {
+        if r.job(jid).await["status"] != "running" {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    let job = r.job(jid).await;
+    assert_eq!(job["status"], "completed", "{job}");
+    assert!(job.get("waiting_for_chat").is_none());
+}
+
+#[tokio::test]
+async fn stop_releases_a_waiting_job() {
+    let r = rig("turn_job_stopped", vec![ENTITY], 0).await;
+    let tid = r.endless_turn().await;
+    r.reached(1).await;
+    let jid = r.batch().await;
+    for _ in 0..100 {
+        if r.job(jid).await["waiting_for_chat"] == json!(true) {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(30)).await;
+    }
+    let (st, v) = r.call("POST", &format!("/api/ai/projects/11/jobs/{jid}/cancel"), Some(json!({}))).await;
+    assert_eq!(st, 200, "{v}");
+    tokio::time::sleep(Duration::from_millis(800)).await;
+    r.cancel_turn(tid).await;
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    assert_eq!((r.job(jid).await["status"].as_str(), r.requests()), (Some("cancelled"), 1));
 }
 
 /// (LM-10) Stop while a job's model call is running closes the connection, so the model server stops writing

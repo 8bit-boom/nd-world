@@ -802,6 +802,13 @@ async fn worker(cfg: Config, wid: i64, jid: i64) {
         if st == "done" {
             continue;
         }
+        // (LM-11) a chat turn goes first
+        if crate::world_workbench::priority::chat_running(&cfg.db_path) {
+            set_note(&db, jid, "reading", &format!("Waiting for the chat, then part {} of {}…", c.idx + 1, total));
+            if !crate::world_workbench::priority::wait_for_chat(&cfg.db_path, None, || !stopped(&db, jid)).await {
+                return;
+            }
+        }
         set_note(&db, jid, "reading", &format!("Reading part {} of {}…", c.idx + 1, total));
         let _ = db.execute("UPDATE doc_import_parts SET status='running', started_at=?3, finished_at=0, model=?4 WHERE job_id=?1 AND idx=?2", params![jid, c.idx as i64, now_secs(), model]);
         let out = ask_part(&ctx, &db, jid, &files[c.file].0, c).await;

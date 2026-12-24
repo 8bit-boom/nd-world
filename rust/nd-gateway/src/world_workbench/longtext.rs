@@ -313,6 +313,7 @@ async fn run(cfg: Config, wid: i64, pid: i64, jid: i64, p: Params, mut st: State
             let hint = if p.kind.is_empty() { super::create_ctx::kind_hint_of(&db, wid, &p.request).unwrap_or_default() } else { p.kind.clone() };
             format!("{}\nTHE GM'S REQUEST (a text of about {} words):\n=====\n{}\n=====\nSuggested starting headings: {}\nList exactly {n} section headings for this text, in order.{}", super::create_ctx::brief(&db, wid, pid, &hint, &p.request, SECTION_BRIEF_TOKENS), p.words, p.request, layout.join(", "), p.lang)
         };
+        if !agent::after_chat(&cfg, jid).await { return; }
         let listed = super::gen::items(&backend, &model, OUTLINE_SYSTEM, &user, 0.4).await.unwrap_or_default();
         if status_of(&cfg, jid) != "running" { return; }
         st.outline = outline_from(&listed, &layout, n);
@@ -326,7 +327,7 @@ async fn run(cfg: Config, wid: i64, pid: i64, jid: i64, p: Params, mut st: State
     for idx in 0..st.outline.len() {
         let k = idx + 1;
         if st.states[idx] == "done" { continue; }
-        if status_of(&cfg, jid) != "running" { return; }
+        if !agent::after_chat(&cfg, jid).await || status_of(&cfg, jid) != "running" { return; }
         let user = {
             let Some(db) = writes::open(&cfg) else { return };
             section_request(&db, wid, pid, &p, &st, k)
@@ -339,6 +340,7 @@ async fn run(cfg: Config, wid: i64, pid: i64, jid: i64, p: Params, mut st: State
                 // cut by the length limit: ask once for the rest, from the last words
                 if cut {
                     let again = format!("{user}\n\nYOU WROTE THIS SO FAR AND WERE CUT OFF:\n{text}\n\nContinue exactly where you stopped, adding no introduction and not repeating anything. Reply with the continuation only.");
+                    if !agent::after_chat(&cfg, jid).await { return; }
                     if let Ok((more, _)) = write_section(&backend, &model, &again, &p).await { text.push('\n'); text.push_str(more.trim_start()); }
                     if status_of(&cfg, jid) != "running" { return; }
                 }

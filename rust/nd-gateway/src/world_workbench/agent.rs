@@ -23,6 +23,12 @@ pub(crate) fn still_running(cfg: &Config, jid: i64) -> crate::ai::call::Wanted {
     std::sync::Arc::new(move || writes::open(&cfg).is_none_or(|db| job_status(&db, jid) == "running"))
 }
 
+/// (LM-11) Stand aside while a chat turn runs. False: the job was stopped meanwhile.
+pub(super) async fn after_chat(cfg: &Config, jid: i64) -> bool {
+    let wanted = still_running(cfg, jid);
+    super::priority::wait_for_chat(&cfg.db_path, Some(jid), || wanted()).await
+}
+
 pub(super) fn job_progress(db: &Connection, jid: i64, result: &Value) {
     // a cancelled job stays cancelled: progress never turns it back into 'running'
     let _ = db.execute(
@@ -306,11 +312,8 @@ async fn run_agent(cfg: Config, wid: i64, pid: i64, jid: i64, goal: String, max_
     let start_step = resume.as_ref().map(|s| s.step).unwrap_or(0);
     let mut steps_done = start_step;
     for step in (start_step + 1)..=max_steps {
-        {
-            let Some(db) = writes::open(&cfg) else { return };
-            if job_status(&db, jid) != "running" {
-                return; // cancelled from the Workbench (the cancel route has already set the status)
-            }
+        if !after_chat(&cfg, jid).await {
+            return; // cancelled from the Workbench (the cancel route has already set the status)
         }
         let reply = super::think::deliberate(&backend, &model, &system, &messages, &think, Some(&schema)).await;
         steps_done = step;
@@ -698,11 +701,11 @@ async fn run_deep_audit(cfg: Config, wid: i64, pid: i64, jid: i64, lang: String,
                 if think.name() != "low" { "" } else { " Method: in `reasoning`, first go through the text, list the statements that could clash and check each pair; only then fill `findings`." });
             let schema = audit_schema();
             for (i, piece) in scan.iter().enumerate() {
+                if !after_chat(&cfg, jid).await {
+                    return; // cancelled
+                }
                 {
                     let Some(db) = writes::open(&cfg) else { return };
-                    if job_status(&db, jid) != "running" {
-                        return; // cancelled
-                    }
                     job_progress(&db, jid, &json!({"phase":"scan","done":i,"total":scan.len(),"pieces_in_world":total_pieces,"findings":findings.len()}));
                 }
                 let reply = super::think::deliberate_low(&b, &model, &system, &[json!({"role":"user","content":piece})], &think, Some(&schema)).await;

@@ -23,7 +23,7 @@
   function progressLine(job) {
     if (!job) return "";
     const r = job.result || {};
-    if (job.status === "running") return "Reading media… " + (r.done || 0) + "/" + (r.total || "?");
+    if (job.status === "running") return (job.waiting_for_chat ? "Waiting for the chat… " : "Reading media… ") + (r.done || 0) + "/" + (r.total || "?");
     if (job.status === "cancelled") return "Media read cancelled (" + (r.read || 0) + " kept).";
     if (job.status === "error" || job.status === "failed") return "Media read stopped: " + (job.error || "unknown error");
     const skipped = Array.isArray(r.skipped) ? r.skipped.length : 0;

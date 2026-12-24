@@ -260,7 +260,7 @@ async fn run(cfg: Config, wid: i64, pid: i64, jid: i64, p: Params, resumed: Vec<
         if items[idx]["state"] == json!("done") {
             continue;
         }
-        if status_of(&cfg, jid) != "running" {
+        if !agent::after_chat(&cfg, jid).await || status_of(&cfg, jid) != "running" {
             return; // cancelled from the Workbench: the cancel route has already set the status
         }
         let (user, need) = {

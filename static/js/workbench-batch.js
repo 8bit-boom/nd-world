@@ -35,7 +35,7 @@
     const bits = [m + " of " + t + (job.playbook === "long_text" ? " sections written" : " made")];
     if (failed && !running(job)) bits.push(failed + " failed");
     const words = { running: "working…", completed: "finished", cancelled: "cancelled", interrupted: "stopped by a restart", error: "stopped", failed: "failed" };
-    bits.push(words[job.status] || job.status);
+    bits.push(job.waiting_for_chat ? "waiting for the chat" : words[job.status] || job.status);
     return bits.join(" · ");
   }
   // One line per item for the job's details

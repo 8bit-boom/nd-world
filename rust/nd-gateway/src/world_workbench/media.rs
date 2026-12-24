@@ -476,6 +476,9 @@ async fn run(cfg: Config, wid: i64, pid: i64, jid: i64, only: Option<Vec<i64>>, 
         super::agent::job_progress(db, jid, &json!({"phase": phase, "done": done, "total": total, "unread_in_world": work.len(), "read": read, "notes": notes, "skipped": skipped}));
     };
     for m in work.iter().take(max_items) {
+        if !super::agent::after_chat(&cfg, jid).await {
+            return;
+        }
         {
             let Some(db) = writes::open(&cfg) else { return };
             if super::agent::job_status(&db, jid) != "running" {

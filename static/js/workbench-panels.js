@@ -302,7 +302,7 @@ async function _runProjectJob(path, body, label, statusEl) {
     if (!job) return;
     const res = job.result || {};
     if (job.status === 'running') {
-      statusEl.textContent = label + ' running… ' + (res.done || 0) + '/' + (res.total || '?');
+      statusEl.textContent = label + (job.waiting_for_chat ? ' waiting for the chat… ' : ' running… ') + (res.done || 0) + '/' + (res.total || '?');
       continue;
     }
     loadProjectJobs(pid);
@@ -514,7 +514,7 @@ let _jobPoll = null;
 function _jobLine(job) {
   const r = job.result || {};
   if ((job.playbook === 'create_batch' || job.playbook === 'long_text') && window.wbBatch) return [job.playbook === 'long_text' ? 'long text' : 'batch', (r.goal || '').slice(0, 80), window.wbBatch.progressLine(job)].filter(Boolean).join(' · ');
-  const bits = [job.status, job.playbook === 'agent' ? 'agent' : job.playbook === 'deep_audit' ? 'deep audit' : job.playbook === 'media_read' ? 'media read' : job.playbook];
+  const bits = [job.waiting_for_chat ? 'waiting for the chat' : job.status, job.playbook === 'agent' ? 'agent' : job.playbook === 'deep_audit' ? 'deep audit' : job.playbook === 'media_read' ? 'media read' : job.playbook];
   if (job.result && job.result.think && job.result.think !== 'off') bits.push('🧠 ' + job.result.think);
   if (r.goal) bits.push(r.goal.slice(0, 90));
   if (job.status === 'running' && r.total) bits.push((r.done || 0) + '/' + r.total);
