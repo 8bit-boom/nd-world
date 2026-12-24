@@ -100,8 +100,8 @@ pub const LIGHT: Look = Look {
 const PALETTE_KEYS: [&str; 6] = ["bg", "bg2", "bg3", "border", "text", "text_dim"];
 /// Colours of the app that mean something (errors, success ...), as text. Today's value is the fallback in the style sheets; the page overrides one only
 /// where it does not read on the theme's backgrounds.
-const SEMANTIC: [(&str, &str); 4] = [("danger", "#c44444"), ("ok", "#44ff44"), ("warn", "#ffaa00"), ("info", "#44aaff")];
-const KINDS: [(&str, &str); 8] = [("character", "#00f0ff"), ("location", "#00ff99"), ("organization", "#ff2d78"), ("creature", "#ff6b00"), ("event", "#ffe600"), ("item", "#ff9f1c"), ("feat", "#39ff14"), ("note", "#b44fff")];
+pub(super) const SEMANTIC: [(&str, &str); 4] = [("danger", "#c44444"), ("ok", "#44ff44"), ("warn", "#ffaa00"), ("info", "#44aaff")];
+pub(super) const KINDS: [(&str, &str); 8] = [("character", "#00f0ff"), ("location", "#00ff99"), ("organization", "#ff2d78"), ("creature", "#ff6b00"), ("event", "#ffe600"), ("item", "#ff9f1c"), ("feat", "#39ff14"), ("note", "#b44fff")];
 
 fn colour(theme: &Map<String, Value>, key: &str) -> Option<[u8; 3]> {
     theme.get(key).and_then(Value::as_str).and_then(parse_hex)
@@ -148,18 +148,20 @@ pub fn inks(theme: &Map<String, Value>, accent: [u8; 3], look: &Look) -> ([u8; 3
 }
 
 /// The colours of one look once the theme is over it.
-struct Effective {
-    backgrounds: [[u8; 3]; 3],
-    text: [u8; 3],
-    text_dim: [u8; 3],
-    neon: [u8; 3],
-    neon2: [u8; 3],
-    neon3: [u8; 3],
-    yellow: [u8; 3],
-    border: [u8; 3],
+pub(super) struct Effective {
+    pub backgrounds: [[u8; 3]; 3],
+    pub text: [u8; 3],
+    pub text_dim: [u8; 3],
+    pub neon: [u8; 3],
+    pub neon2: [u8; 3],
+    pub neon3: [u8; 3],
+    pub yellow: [u8; 3],
+    pub border: [u8; 3],
+    /// The entity-kind colours, the theme's own (`kinds`) where it has one, and whether it does (TH-07).
+    pub kinds: [([u8; 3], bool); 8],
 }
 
-fn effective(theme: &Map<String, Value>, accent: [u8; 3], look: &Look) -> Effective {
+pub(super) fn effective(theme: &Map<String, Value>, accent: [u8; 3], look: &Look) -> Effective {
     let get = |k: &str, d: &str| colour(theme, k).or_else(|| parse_hex(d)).unwrap_or([0, 0, 0]);
     Effective {
         backgrounds: [get("bg", look.bg), get("bg2", look.bg2), get("bg3", look.bg3)],
@@ -170,6 +172,11 @@ fn effective(theme: &Map<String, Value>, accent: [u8; 3], look: &Look) -> Effect
         neon3: get("neon3", look.neon3),
         yellow: get("yellow", look.yellow),
         border: get("border", look.border),
+        kinds: std::array::from_fn(|i| {
+            let (name, default) = KINDS[i];
+            let own = theme.get("kinds").and_then(|k| k.get(name)).and_then(Value::as_str).and_then(parse_hex);
+            (own.or_else(|| parse_hex(default)).unwrap_or([0, 0, 0]), own.is_some())
+        }),
     }
 }
 
@@ -198,9 +205,12 @@ fn declarations(e: &Effective, palette: bool) -> Vec<(String, [u8; 3])> {
             out.push((name.into(), fixed));
         }
     }
-    for (name, value) in KINDS {
-        if let Some(fixed) = parse_hex(value).and_then(|v| nearest_passing(v, bgs, CONTRAST_TEXT_MIN)) {
-            out.push((format!("kind-{name}"), fixed));
+    for (i, (name, _)) in KINDS.iter().enumerate() {
+        let (value, own) = e.kinds[i];
+        match nearest_passing(value, bgs, CONTRAST_TEXT_MIN) {
+            Some(fixed) => out.push((format!("kind-{name}"), fixed)),
+            None if own => out.push((format!("kind-{name}"), value)),
+            None => {}
         }
     }
     // the app's fixed greys and dark panels: the darkest greys read nowhere and follow the theme's dim letters; on a light page the light greys and the dark
@@ -269,6 +279,12 @@ pub fn report(theme: &Map<String, Value>, accent: &str) -> Vec<String> {
     for (what, fill) in [("accent", e.neon), ("second accent", e.neon2)] {
         if on(fill) == [255, 255, 255] {
             out.push(format!("Black text on {what} buttons: {:.1}:1, needs {CONTRAST_TEXT_MIN}:1. The page writes on them in white.", ratio([0, 0, 0], fill)));
+        }
+    }
+    for (i, (name, _)) in KINDS.iter().enumerate() {
+        let (value, own) = e.kinds[i];
+        if let Some(fixed) = own.then(|| nearest_passing(value, &e.backgrounds, CONTRAST_TEXT_MIN)).flatten() {
+            out.push(format!("The `{name}` colour on the background: {:.1}:1, needs {CONTRAST_TEXT_MIN}:1. The page shows it in `{}`.", worst(value), to_hex(fixed)));
         }
     }
     out

@@ -4,6 +4,7 @@
 
 pub mod aliases;
 pub mod ambience;
+pub mod areas;
 pub mod assets;
 pub mod background;
 pub mod colors;
@@ -61,12 +62,12 @@ pub fn render_theme(stored: &Map<String, Value>, accent: &str, world_id: Option<
 /// What `_hero.html` and `base.html` need of the v2 part of a theme: `emblem` {place, glow, layers[{n, tint, src}]}, `hero_min_height` and `css_href`.
 fn add_v2_view(theme: &mut Map<String, Value>, stored: &Map<String, Value>, accent: &str, world_id: Option<i64>, calm: bool) {
     use schema::{parse, Place, Source};
-    if !["hero", "assets", "backgrounds", "ambience"].iter().any(|k| stored.contains_key(*k)) {
+    if !["hero", "assets", "backgrounds", "ambience", "shape", "areas", "kinds"].iter().any(|k| stored.contains_key(*k)) {
         return;
     }
     let (t, _) = parse(stored, Source::Stored);
     let Some(wid) = world_id else { return };
-    if t.hero.emblem.is_none() && t.hero.min_height.is_none() && !t.hero.styled() && t.backgrounds.is_empty() && t.ambience.is_none() {
+    if t.hero.emblem.is_none() && t.hero.min_height.is_none() && !t.hero.styled() && t.backgrounds.is_empty() && t.ambience.is_none() && !t.has_skin() {
         return;
     }
     // TH-06: a theme background covers the uploaded one, which stays and returns when the theme is cleared; an overlay alone only sets how dark it is

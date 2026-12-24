@@ -274,8 +274,12 @@ pub(crate) fn world_edit_page_with(pages: &Pages, db: &Connection, mut p: PageCt
         .ok()
         .and_then(|(t, a)| {
             let Value::Object(mut theme) = serde_json::from_str::<Value>(&t?).ok()? else { return None };
+            let accent = a.unwrap_or_default();
+            let (typed, _) = crate::theme::schema::parse(&theme, crate::theme::schema::Source::Stored);
             crate::theme::contrast::fill_palette(&mut theme);
-            Some(crate::theme::contrast::report(&theme, a.as_deref().unwrap_or("")))
+            let mut said = crate::theme::contrast::report(&theme, &accent);
+            said.extend(crate::theme::areas::report(&typed.skin, &typed.flat, &accent));
+            Some(said)
         })
         .unwrap_or_default()
         .into_iter()

@@ -148,6 +148,54 @@ picture of `stars`, `scanlines` and `dust` and nothing of the others; High contr
 {"ambience": {"kind": "snow", "amount": 0.6, "where": "page"}}
 ```
 
+### `shape`, `areas`, `kinds` (v2): the app's own look
+
+The short form is enough for most themes:
+
+```json
+"shape": "parchment"            or  "shape": "cut thick glow"
+```
+
+- Matched sets (one word): `parchment`, `terminal`, `steel`, `velvet`, `paper`, `glass`.
+- Or up to three words, one of each: corners `sharp` `soft` `round` `cut`; lines `none` `thin` `thick` `double` `dashed`; depth `flat` `soft` `hard` `glow`.
+  The object form is `{"set": …, "corners": …, "lines": …, "depth": …}`.
+
+`areas` names one part of the app and sets any of its values:
+
+```json
+"areas": {"card": {"bg": "#1c1408", "text": "#f1e6c8", "border": "#8a6a34", "radius": 10}, "heading": {"text": "#ffd070", "case": "small-caps"}}
+```
+
+| Area | What it is |
+|------|------------|
+| `nav` | the top bar |
+| `card` | entry, dashboard, search-result and link cards |
+| `panel` | text panels (entry body, welcome, notes) |
+| `button`, `button_primary` | the plain buttons; the filled ones (Save, New) |
+| `input` | text fields and pick lists |
+| `tab`, `chip` | settings and page tabs; tags |
+| `heading` | `h1`–`h3` outside the hero |
+| `table`, `quote`, `link` | in pages and entry text |
+| `dialog` | pop-up boxes |
+| `scrollbar`, `selection` | the scrollbar; marked text |
+
+| Value | Range |
+|-------|-------|
+| `bg`, `text`, `border` | `#rgb` / `#rrggbb` |
+| `radius` | 0 .. 24 px |
+| `border_width` | 0 .. 4 px |
+| `border_style` | `solid`, `double`, `dashed`, `dotted`, `none` |
+| `shadow` | `flat`, `soft`, `hard`, `glow` |
+| `alpha` | 0.7 .. 1 (see-through surface) |
+| `case`, `weight`, `spacing` (heading only) | `none` `upper` `small-caps`; 300 .. 900; -0.05 .. 0.3 em |
+
+`kinds` sets the colours of the eight entry kinds: `{"character": "#…", "location": …, "organization": …, "creature": …, "event": …, "item": …, "feat": …, "note": …}`.
+
+A surface of your own gets readable letters for everything in it (text, links, headings, chips), and a see-through surface is made thicker until it reads; what was
+changed is said after the import and on the settings page. Never changed: focus rings, disabled looks, danger colours, touch targets, layout sizes. Shapes and areas
+do nothing in High contrast or forced colours. A few buttons have their border written into the page itself; they follow the colours, not the line style. `cut`
+corners drop the shadow.
+
 ### `assets` (v2)
 
 ```json

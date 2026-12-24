@@ -30,7 +30,11 @@ list is dominated by invalid/test-only probes and the explicit exceptions above,
 - [x] TH-06 layered backgrounds for the hero and the page (gradients, 14 bundled patterns, theme assets) with a dimming the server computes so that text reads; calm pages only; covers the uploaded home picture until cleared.
 - [x] TH-20 ambience (12 kinds), still or hidden under reduced motion; each person has a *World effects* switch (site layout option `fx`).
 - Differences from the plan: `docs/WORLD_THEMES_PLAN.md` section 6. Not verified: a real phone or GPU.
-- Not built yet (later passes): area tokens, local fonts, `.ndtheme` bundles, surfaces and the light pair, preview/editor, gallery, AI helper, extra CSS.
+
+### World themes, pass 4 ("App skin")
+- [x] TH-07 `shape` (six matched sets or corner / line / depth words), `areas` (15 parts of the app) and `kinds`, with readable letters worked out per surface and person look; High contrast unchanged.
+- Differences from the plan: `docs/WORLD_THEMES_PLAN.md` section 6. Not verified: a real phone, browsers other than Chromium.
+- Not built yet (later passes): local fonts, `.ndtheme` bundles, surfaces and the light pair, preview/editor, gallery, AI helper, extra CSS.
 
 ## Everyday QoL (2026-12-08)
 - [x] Browser-local entity draft recovery with a leave-page warning; passwords and one-time codes are never stored, and drafts are never published automatically.

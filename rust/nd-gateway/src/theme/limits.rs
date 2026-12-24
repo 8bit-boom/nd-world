@@ -23,7 +23,7 @@ pub const THEME_WORLD_ASSETS_MAX_BYTES: u64 = 64 * 1024 * 1024;
 pub const THEME_EMBLEM_LAYERS_MAX: usize = 4;
 pub const THEME_BG_LAYERS_MAX: usize = 4;
 pub const THEME_HISTORY_KEEP: usize = 10;
-pub const THEME_CSS_MAX_BYTES: usize = 64 * 1024;
+pub const THEME_CSS_MAX_BYTES: usize = 128 * 1024;
 pub const THEME_CACHE_ENTRIES: usize = 32;
 
 pub const NAME_MAX_CHARS: usize = 120;
@@ -126,3 +126,19 @@ pub const BUILTIN_EMBLEMS: [&str; 18] = [
     "ouroboros", "moon", "circle", "sigil", "eye", "star", "gear", "dragon", "crown", "skull", "tree", "sun", "eclipse", "compass", "rune_ring", "chain_ring",
     "thorn_ring", "orbit_ring",
 ];
+
+/// Area tokens (TH-07): corner radius and border width in px, the alpha of a surface, and the heading's weight and letter spacing (em).
+pub const AREA_RADIUS_RANGE: (f64, f64) = (0.0, 24.0);
+pub const AREA_BORDER_RANGE: (f64, f64) = (0.0, 4.0);
+pub const AREA_ALPHA_RANGE: (f64, f64) = (0.7, 1.0);
+pub const HEADING_WEIGHT_RANGE: (f64, f64) = (300.0, 900.0);
+pub const HEADING_SPACING_RANGE: (f64, f64) = (-0.05, 0.3);
+/// At most this many words in the short form of `shape`.
+pub const SHAPE_WORDS_MAX: usize = 3;
+/// Corner radii of `corners` `soft` and `round`, and the size of a cut corner (boxes, controls).
+pub const CORNER_SOFT_PX: f64 = 6.0;
+pub const CORNER_ROUND_PX: f64 = 14.0;
+pub const CUT_BOX_PX: u32 = 12;
+pub const CUT_CONTROL_PX: u32 = 7;
+/// The surface alpha of the `glass` shape.
+pub const GLASS_ALPHA: f64 = 0.82;

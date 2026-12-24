@@ -32,7 +32,15 @@ const emblem = (place, extra) => Object.assign({
   ],
 }, extra || {});
 
+// TH-07: every area with every value at its end
+const AREA = { bg: '#202030', text: '#f0f0ff', border: '#ff6040', radius: 24, border_width: 4, border_style: 'double', shadow: 'glow', alpha: 0.7, case: 'upper', weight: 900, spacing: 0.3 };
+const AREAS = Object.fromEntries(['nav', 'card', 'panel', 'button', 'button_primary', 'input', 'tab', 'chip', 'heading', 'table', 'dialog', 'quote', 'link', 'scrollbar', 'selection']
+  .map((a) => [a, a === 'heading' ? AREA : Object.fromEntries(Object.entries(AREA).filter(([k]) => !['case', 'weight', 'spacing'].includes(k)))]));
+
 const EXTREME = (place) => ({
+  shape: 'cut thick glow',
+  areas: AREAS,
+  kinds: { character: '#ff0000', location: '#00ff00', note: '#101010' },
   v: 2, name: 'Extreme', accent: '#e8b84a', bg: '#101018', bg2: '#161620', bg3: '#1e1e2a', text: '#e8e8f0', text_dim: '#a0a0b0', hero_letter_spacing: '1em',
   hero: {
     min_height: 120, wide: true, emblem: emblem(place), divider: 'swords', subtitle: { style: 'spaced', color: '#ffffff' },
@@ -102,6 +110,8 @@ async function checkPage(page, path, label) {
   const o = await T.overflow(page);
   assert.ok(o.scrollWidth <= o.clientWidth + 1, 'sideways scroll ' + label + ' ' + JSON.stringify(o));
   assert.equal(await page.$eval('.hero', (e) => getComputedStyle(e).overflow), 'clip', label);
+  const css = await page.$eval('link[href*="theme.css"]', (l) => l.href);
+  assert.ok((await (await page.request.get(css)).body()).length < 128 * 1024, label + ': the sheet is under its cap');
   await controlsAreFree(page, label);
   assert.deepEqual(T.outside(page, gw), [], label + ': a request left the server');
   assert.deepEqual(page.__problems, [], label + ': console errors');

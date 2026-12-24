@@ -439,6 +439,12 @@ Executors use the default unless the owner says otherwise. OD-1 to OD-10 keep th
     assets a background shows are measured.
   - TH-20: a theme has one ambience. Its tiles are 480 px files, drawn at 600 px (near) and 480 px (far). Traced in headless software rendering only: 60 frames a second
     while scrolling with and without, main thread unchanged, GPU-thread time 3 to 5 times higher with embers (numbers in the commit).
+- Pass 4 ("App skin"): TH-07 done (variables step `4d5ecad1`, then the areas). Where it differs from the text above:
+  - The theme sheet is not moved after the page's own `<style>` blocks; its rules win by specificity (`:root:not([data-theme="contrast"])`).
+  - `kinds` is a top-level key, written with the corrected text colours rather than in the sheet.
+  - `cut` corners (a border image) drop the box shadow. Buttons whose border is written inline follow the colours, not `lines` or `radius`.
+  - `THEME_CSS_MAX_BYTES` raised to 128 KiB (every area in three looks).
+  - The "Generate with AI" button of the entry form used a fixed dark background that did not read on a light theme; it now uses the page's third background.
 - Parked: TH-15.
 
 **Not verified for this plan:** speed and battery on a real phone (ambience and large backgrounds in particular), any real AI model, font licences and sizes, the cost of the TH-18 filter limits on real hardware (software rendering held 60 frames a second with one 40 px blur turning), and browsers other than Chromium.

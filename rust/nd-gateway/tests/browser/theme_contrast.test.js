@@ -38,47 +38,6 @@ after(async () => {
   if (gw) await gw.stop();
 });
 
-// Runs in the page: every element with its own text, its colour over the background it sits on.
-function walk() {
-  const ctx = document.createElement('canvas').getContext('2d', { willReadFrequently: true });
-  const rgba = (c) => { ctx.clearRect(0, 0, 1, 1); ctx.fillStyle = 'rgba(0,0,0,0)'; ctx.fillStyle = c; ctx.fillRect(0, 0, 1, 1); const d = ctx.getImageData(0, 0, 1, 1).data; return [d[0], d[1], d[2], d[3] / 255]; };
-  const over = (top, under) => [0, 1, 2].map((i) => top[i] * top[3] + under[i] * (1 - top[3])).concat([1]);
-  const background = (el) => {
-    const chain = [];
-    for (let e = el; e; e = e.parentElement) chain.unshift(e);
-    let bg = [255, 255, 255, 1];
-    for (const e of chain) bg = over(rgba(getComputedStyle(e).backgroundColor), bg);
-    return bg;
-  };
-  const lum = (c) => { const f = c.slice(0, 3).map((v) => { v /= 255; return v <= 0.03928 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4); }); return 0.2126 * f[0] + 0.7152 * f[1] + 0.0722 * f[2]; };
-  const bad = [];
-  let seen = 0;
-  for (const el of document.body.querySelectorAll('*')) {
-    const text = [...el.childNodes].filter((n) => n.nodeType === 3).map((n) => n.textContent).join(' ').trim()
-      || (el.matches('input:not([type=hidden]):not([type=checkbox]):not([type=radio]):not([type=range]):not([type=color]):not([type=file]), textarea') ? (el.value || el.placeholder) : '')
-      || (el.matches('select') && el.selectedOptions[0] ? el.selectedOptions[0].textContent.trim() : '');
-    // letters or digits: a lone emoji or symbol is not coloured by `color`
-    if (!text || !/[\p{L}\p{N}]/u.test(text) || el.closest('script, style, noscript, option, [disabled], [aria-hidden="true"], .sr-only, .skip-link')) continue;
-    const r = el.getBoundingClientRect();
-    if (r.width < 2 || r.height < 2 || r.right <= 0 || r.bottom + window.scrollY <= 0) continue;
-    const s = getComputedStyle(el);
-    if (s.visibility === 'hidden') continue;
-    let opacity = 1;
-    for (let e = el; e; e = e.parentElement) opacity *= Number(getComputedStyle(e).opacity);
-    if (opacity === 0) continue;
-    const isPlaceholder = el.matches('input, textarea') && !el.value;
-    const fg = rgba((isPlaceholder ? getComputedStyle(el, '::placeholder') : s).color);
-    const bg = background(el);
-    const shown = over([fg[0], fg[1], fg[2], fg[3] * opacity], bg);
-    const [a, b] = [lum(shown), lum(bg)];
-    const ratio = (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05);
-    seen++;
-    const need = parseFloat(s.fontSize) >= 24 ? 3 : 4.5;
-    if (ratio < need) bad.push(`${ratio.toFixed(2)} ${el.tagName.toLowerCase()}${el.id ? '#' + el.id : ''}.${String(el.className).trim().split(/\s+/).join('.')} "${text.slice(0, 30)}" fg=${fg.slice(0, 3).join(',')} bg=${bg.slice(0, 3).map(Math.round).join(',')}`);
-  }
-  return { bad, seen };
-}
-
 const PAGES = [
   ['home', '/'],
   ['list', '/kind/character'],
@@ -107,7 +66,7 @@ for (const [name, theme] of Object.entries(THEMES)) {
         const res = await p.goto(path);
         assert.equal(res.status(), 200, pname);
         await p.waitForTimeout(250);
-        const { bad, seen } = await p.evaluate(walk);
+        const { bad, seen } = await p.evaluate(T.walk);
         assert.ok(seen > 5, pname + ': text was walked');
         failures.push(...bad.map((b) => pname + ': ' + b));
         if (look === '' || (name === 'parchment' && look === 'light')) await T.shot(p, `th11-${name}-${look || 'dark'}-${pname}`);

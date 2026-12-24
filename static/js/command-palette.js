@@ -86,7 +86,7 @@
     // above every cockpit layer (a maximised window is 99999, its dialogs 100000-100003, the lightbox 100010)
     overlay.style.cssText = 'display:none;position:fixed;inset:0;z-index:100020;background:rgba(0,0,0,.55);padding-top:12vh;';
     overlay.innerHTML =
-      '<div style="max-width:560px;margin:0 auto;background:var(--bg2,#222);border:1px solid var(--border,#444);border-radius:8px;overflow:hidden;box-shadow:0 12px 40px rgba(0,0,0,.5)">' +
+      '<div class="nd-palette-box" style="max-width:560px;margin:0 auto;background:var(--bg2,#222);border:1px solid var(--border,#444);border-radius:8px;overflow:hidden;box-shadow:0 12px 40px rgba(0,0,0,.5)">' +
       '<input id="nd-palette-input" role="combobox" aria-expanded="true" aria-controls="nd-palette-list" aria-autocomplete="list" aria-label="Command palette" ' +
       'placeholder="Jump to a page, entity or window — or type a command…" autocomplete="off" spellcheck="false" ' +
       'style="width:100%;box-sizing:border-box;background:var(--bg3,#2a2a2a);border:none;border-bottom:1px solid var(--border,#444);color:var(--text,#eee);padding:.8rem 1rem;font-size:1rem;font-family:var(--font,inherit);outline:none"/>' +

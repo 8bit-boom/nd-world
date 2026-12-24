@@ -584,6 +584,7 @@ pub(super) fn theme_import(c: &mut Ctx, ids: &[i64]) -> Option<Response<Body>> {
     // the dimming is worked out now that the pictures are measured
     let shown_accent = accent.clone().or_else(|| row(&c.db, "SELECT accent FROM worlds WHERE id = ?1", ids[0])?.get("accent")?.as_str().map(str::to_string)).unwrap_or_default();
     notes.extend(theme::background::notes(&parsed, &shown_accent));
+    notes.extend(theme::areas::notes(&parsed.skin, &parsed.flat, &shown_accent));
     let summary = if notes.is_empty() { "Applied.".to_string() } else { format!("Applied; {} thing(s) were changed or left out.", notes.len()) };
     theme::report::save(&c.db, ids[0], c.p.user_id, true, &summary, &notes, now);
     theme_answer(c, ids[0], StatusCode::OK, &summary, &notes)

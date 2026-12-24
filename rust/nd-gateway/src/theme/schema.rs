@@ -3,6 +3,7 @@
 
 use super::limits::*;
 use super::ambience::Ambience;
+use super::areas::Skin;
 use super::background::Backgrounds;
 use super::title::{Subtitle, Title};
 use serde_json::{json, Map, Value};
@@ -265,15 +266,22 @@ pub struct Theme {
     pub hero: Hero,
     pub backgrounds: Backgrounds,
     pub ambience: Option<Ambience>,
+    /// `shape`, `areas` and `kinds` (TH-07).
+    pub skin: Skin,
     pub assets: Vec<(String, AssetSrc)>,
     /// A file said it is newer than this server knows.
     pub newer: bool,
 }
 
 impl Theme {
+    /// Whether the app's own look (cards, buttons, the bar) is set.
+    pub fn has_skin(&self) -> bool {
+        !self.skin.is_empty()
+    }
+
     /// Whether the file carried anything beyond the flat palette.
     pub fn has_v2(&self) -> bool {
-        self.hero.min_height.is_some() || self.hero.emblem.is_some() || self.hero.styled() || !self.backgrounds.is_empty() || self.ambience.is_some() || !self.assets.is_empty()
+        self.hero.min_height.is_some() || self.hero.emblem.is_some() || self.hero.styled() || !self.backgrounds.is_empty() || self.ambience.is_some() || self.has_skin() || !self.assets.is_empty()
     }
 
     /// Whether applying this theme would set nothing: no key but `name`, no emblem, no asset, and no hero height of its own. `emblem_was_refused`: the file
@@ -285,6 +293,7 @@ impl Theme {
             && !self.hero.styled()
             && self.backgrounds.is_empty()
             && self.ambience.is_none()
+            && !self.has_skin()
             && (self.hero.min_height.is_none() || emblem_was_refused)
     }
 
@@ -303,6 +312,7 @@ impl Theme {
             if let Some(a) = &self.ambience {
                 out.insert("ambience".into(), super::ambience::value(a));
             }
+            super::areas::insert(&mut out, &self.skin);
             let mut a = Map::new();
             for (name, src) in &self.assets {
                 if let AssetSrc::Stored { id, kind, url, ends } = src {
@@ -348,6 +358,7 @@ impl Theme {
         if let Some(a) = &self.ambience {
             out.insert("ambience".into(), super::ambience::value(a));
         }
+        super::areas::insert(&mut out, &self.skin);
         let mut assets = Map::new();
         for (name, src) in &self.assets {
             if let Some(v) = inline(src) {
@@ -679,7 +690,7 @@ pub fn fmt_num(n: f64) -> String {
 const V1_COLOURS: [&str; 11] = ["accent", "bg", "bg2", "bg3", "border", "neon2", "neon3", "yellow", "text", "text_dim", "hero_glow_color"];
 const V1_FONTS: [&str; 3] = ["font", "font_heading", "font_display"];
 /// Settings a later version of the plan adds; named so an early file says so instead of "not a setting".
-const LATER_KEYS: [&str; 4] = ["areas", "modes", "surfaces", "extra"];
+const LATER_KEYS: [&str; 3] = ["modes", "surfaces", "extra"];
 
 /// Is a value "empty" the way the old importer read it (`str(v or "")`): absent, null, false, 0, "", [] or {}.
 fn falsy(v: Option<&Value>) -> bool {
@@ -695,7 +706,7 @@ pub fn parse(data: &Map<String, Value>, source: Source) -> (Theme, Vec<Note>) {
     let mut p = P { notes: vec![] };
     let mut t = Theme::default();
     let r = res();
-    let known: Vec<&str> = V1_COLOURS.iter().chain(V1_FONTS.iter()).copied().chain(["google_fonts_url", "hero_letter_spacing", "hero_graphic", "name", "v", "hero", "assets", "backgrounds", "ambience"]).collect();
+    let known: Vec<&str> = V1_COLOURS.iter().chain(V1_FONTS.iter()).copied().chain(["google_fonts_url", "hero_letter_spacing", "hero_graphic", "name", "v", "hero", "assets", "backgrounds", "ambience", "shape", "areas", "kinds"]).collect();
     let rewritten;
     let data = if source == Source::File {
         let mut own = data.clone();
@@ -806,6 +817,15 @@ pub fn parse(data: &Map<String, Value>, source: Source) -> (Theme, Vec<Note>) {
     }
     if let Some(v) = data.get("backgrounds").filter(|v| !falsy(Some(v))) {
         t.backgrounds = super::background::parse(&mut p, v, &|a| res().asset_name.is_match(a));
+    }
+    if let Some(v) = data.get("shape").filter(|v| !falsy(Some(v))) {
+        t.skin.shape = super::areas::parse_shape(&mut p, v);
+    }
+    if let Some(v) = data.get("areas").filter(|v| !falsy(Some(v))) {
+        t.skin.areas = super::areas::parse_areas(&mut p, v);
+    }
+    if let Some(v) = data.get("kinds").filter(|v| !falsy(Some(v))) {
+        t.skin.kinds = super::areas::parse_kinds(&mut p, v);
     }
     t.prune(&mut p.notes);
 

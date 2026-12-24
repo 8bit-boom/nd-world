@@ -7,7 +7,7 @@ use super::schema::{fmt_num, Anim, AnimName, Emblem, Layer, LayerSrc, Place, The
 use sha2::{Digest, Sha256};
 
 /// Bump when the compiler's output changes, so cached style sheets are refetched.
-pub const THEME_COMPILER_VERSION: u32 = 5;
+pub const THEME_COMPILER_VERSION: u32 = 6;
 
 /// A phone: where `size_phone` and the phone hero height apply.
 pub const PHONE_MAX_WIDTH_PX: u32 = 640;
@@ -200,6 +200,7 @@ pub fn compile(t: &Theme, accent: &str) -> String {
         super::title::css(t.hero.title.as_ref(), t.hero.subtitle.as_ref(), &behind, &mut out);
         divider_css(t, &mut out);
     }
+    super::areas::css(&t.skin, &t.flat, accent, &[], &mut out);
     if out.len() > THEME_CSS_MAX_BYTES {
         out.truncate(0);
     }
@@ -223,7 +224,7 @@ mod tests {
     #[test]
     fn the_worm_compiles_to_this_sheet() {
         let css = compile(&stored_worm(), "#00f0ff");
-        let want = "/* nd world theme, compiler 5 */
+        let want = "/* nd world theme, compiler 6 */
 .hero--emblem{--emblem-size:420px;--emblem-w:min(var(--emblem-size),82%)}
 @media (max-width:640px){.hero--emblem{--emblem-size:min(300px,48.077vh)}}
 .hero--emblem{min-height:525px}
