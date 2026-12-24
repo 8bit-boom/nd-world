@@ -314,6 +314,9 @@ pub(crate) fn apply_one(db: &Connection, wid: i64, pid: i64, user_id: i64, input
         if o.is_empty() { let mut h = DefaultHasher::new(); input.to_string().hash(&mut h); format!("auto-{:x}", h.finish()) } else { o.to_string() }
     };
     let operation = op_key(&op);
+    // one put at a time: two requests of the same click run on their own connections, and without this both pass the check below and both report the write as theirs
+    static WRITING: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    let _writing = WRITING.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     // a repeated request (a double click, a retry): what the first one did, never a second write
     if let Some((cid, st, result)) = status_of(db, wid, pid, &operation) {
         if st == "applied" || st == "undone" { return Ok(json!({"ok": true, "applied": st == "applied", "replayed": true, "change_id": cid, "entity_id": result.parse::<i64>().unwrap_or(0), "status": st})); }
