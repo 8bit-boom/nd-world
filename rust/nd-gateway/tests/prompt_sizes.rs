@@ -119,13 +119,13 @@ impl Rig {
         panic!("the turn never finished");
     }
 
-    /// A route that starts model work: the requests it made, once `n` have arrived
+    /// A route that starts model work: its first `n` requests, once they have arrived
     async fn job(&self, path: &str, body: Value, n: usize) -> Vec<Value> {
         self.seen.lock().unwrap().clear();
         self.call("POST", path, Some(body)).await;
         for _ in 0..600 {
             if self.seen.lock().unwrap().len() >= n {
-                return self.seen.lock().unwrap().clone();
+                return self.seen.lock().unwrap()[..n].to_vec();
             }
             tokio::time::sleep(Duration::from_millis(30)).await;
         }
@@ -233,10 +233,12 @@ async fn agent_and_job_prompts_stay_within_their_ceilings() {
     rows.push((row("Drafts from text", &sent), Some(CEIL_FROM_TEXT), None));
     let sent = r.job("/api/ai/projects/11/suggest", json!({"field": "name", "kind": "character", "draft": {"summary": "A harbour pilot"}}), 1).await;
     rows.push((row("Name suggestion", &sent), Some(CEIL_SUGGEST), None));
-    let sent = r.job("/api/entities/900/ai-stats", json!({"client_key": "sizes"}), 1).await;
-    rows.push((row("Stats", &sent), Some(CEIL_STATS), None));
     let sent = r.job("/api/ai/projects/11/audit/deep", json!({}), 1).await;
     rows.push((row("Deep audit piece", &sent), Some(CEIL_AUDIT), None));
+    wait_for_jobs(&db).await;
+    // last: a stats run is not one of the project's jobs, so its retries could land among a later path's requests
+    let sent = r.job("/api/entities/900/ai-stats", json!({"client_key": "sizes"}), 1).await;
+    rows.push((row("Stats", &sent), Some(CEIL_STATS), None));
     print(&rows);
     for (row, ceiling, _) in &rows {
         let c = ceiling.unwrap();
