@@ -823,7 +823,17 @@ pub fn parse(data: &Map<String, Value>, source: Source) -> (Theme, Vec<Note>) {
     let rewritten;
     let data = if source == Source::File {
         let mut own = data.clone();
+        // TH-24: `palette` with a seed makes the colours; without one it is another name for the colours themselves (aliases)
+        let seeded = own.get("palette").is_some_and(|v| v.is_string() || v.get("seed").is_some());
+        let palette = seeded.then(|| own.shift_remove("palette")).flatten();
         super::aliases::apply(&mut own, &known, &mut p.notes);
+        if let Some(made) = palette.and_then(|v| super::palette::read(&mut p, &v)) {
+            for (k, v) in made {
+                if falsy(own.get(k)) {
+                    own.insert(k.to_string(), Value::String(v));
+                }
+            }
+        }
         extend(&mut own, &mut p);
         rewritten = own;
         &rewritten
@@ -1250,6 +1260,27 @@ mod tests {
 
     fn parse_str(v: Value) -> (Theme, Vec<Note>) {
         parse(&obj(v), Source::File)
+    }
+
+    #[test]
+    fn a_palette_fills_only_what_the_file_leaves_out_and_odd_values_are_dropped() {
+        let (t, notes) = parse_str(json!({"palette": "#c43a2e"}));
+        assert!(t.flat.contains_key("bg") && t.flat.contains_key("accent"), "{notes:?}");
+        let (t, _) = parse_str(json!({"palette": {"seed": "#c43a2e", "base": "light"}, "background": "#000000"}));
+        assert_eq!(t.flat["bg"], "#000000", "a key under another name wins too");
+        // without a seed, `palette` is still another name for the colours
+        let (t, _) = parse_str(json!({"palette": {"bg": "#010203"}}));
+        assert_eq!(t.flat["bg"], "#010203");
+        let long = "x".repeat(1_000_000);
+        for odd in ["</style>", "}", "\\", "javascript:alert(1)", "\u{0}", long.as_str()] {
+            for v in [json!({"palette": odd}), json!({"palette": {"seed": odd, "base": odd, "feel": odd}}), json!({"palette": {"seed": "#111111", "base": odd, "feel": odd, "x": odd}})] {
+                let (t, notes) = parse_str(v);
+                assert!(!notes.is_empty());
+                let row = Value::Object(t.to_stored()).to_string();
+                assert!(!row.contains("</style>") && !row.contains("javascript") && row.len() < 600, "{row}");
+                assert!(notes.iter().all(|n| n.path.len() < 200 && n.text.len() < 600));
+            }
+        }
     }
 
     #[test]

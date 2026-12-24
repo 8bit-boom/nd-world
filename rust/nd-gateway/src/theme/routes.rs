@@ -1,6 +1,8 @@
 //! `GET /worlds/{id}/theme.css` (TH-04): the compiled style sheet of a world's theme, for anyone who may use that world.
 //! `GET /worlds/{id}/theme/export.json` (TH-05): the theme as a shareable file, pictures inline, for a theme manager only.
 //! `GET /worlds/{id}/theme/export.ndtheme` (TH-09): the same as a bundle, pictures and fonts as files.
+//! `GET /worlds/{id}/theme/palette.json` (TH-24): a palette from `seed`, `base` and `feel`, or three seed colours from a `picture` of this world (theme
+//! manager only).
 
 use super::{compile, limits::THEME_CACHE_ENTRIES, schema};
 use crate::Config;
@@ -24,8 +26,67 @@ fn export_world_of(path: &str) -> Option<(i64, bool)> {
     (!id.is_empty() && id.len() <= 15 && id.bytes().all(|b| b.is_ascii_digit())).then(|| id.parse().ok()).flatten().map(|id| (id, bundle))
 }
 
+fn palette_world_of(path: &str) -> Option<i64> {
+    let id = path.strip_prefix("/worlds/")?.strip_suffix("/theme/palette.json")?;
+    (!id.is_empty() && id.len() <= 15 && id.bytes().all(|b| b.is_ascii_digit())).then(|| id.parse().ok()).flatten()
+}
+
 pub fn handles(method: &Method, path: &str) -> bool {
-    (method == Method::GET || method == Method::HEAD) && (world_of(path).is_some() || export_world_of(path).is_some())
+    (method == Method::GET || method == Method::HEAD) && (world_of(path).is_some() || export_world_of(path).is_some() || palette_world_of(path).is_some())
+}
+
+fn json_reply(status: StatusCode, body: &Value) -> Response<Body> {
+    Response::builder()
+        .status(status)
+        .header(header::CONTENT_TYPE, "application/json")
+        .header(header::CACHE_CONTROL, "no-store")
+        .header(header::X_CONTENT_TYPE_OPTIONS, "nosniff")
+        .header("x-nd-served-by", "gateway")
+        .body(Body::from(body.to_string()))
+        .unwrap()
+}
+
+/// Whether this address is a picture of this world: one its content shows (the gallery's list), its home background, or one of its theme's files.
+fn picture_of_world(db: &rusqlite::Connection, world: i64, url: &str) -> bool {
+    if url.strip_prefix("/uploads/themes/").is_some_and(|r| r.starts_with(&format!("{world}/"))) {
+        return schema::is_stored_url(url);
+    }
+    let home: Option<String> = db.query_row("SELECT home_background_url FROM worlds WHERE id = ?1", [world], |r| r.get(0)).ok().flatten();
+    home.as_deref() == Some(url) || crate::gallery::discover(db, world).is_some_and(|all| all.iter().any(|i| i.get("url").and_then(Value::as_str) == Some(url)))
+}
+
+/// TH-24: a palette from one colour, or seed colours from a picture of this world.
+fn palette(cfg: &Config, wanted: i64, uri: &axum::http::Uri, headers: &axum::http::HeaderMap, method: &str) -> Response<Body> {
+    let refuse = |status: StatusCode, detail: &str| json_reply(status, &serde_json::json!({"ok": false, "detail": detail}));
+    let Some(db) = crate::writes::open(cfg) else { return refuse(StatusCode::INTERNAL_SERVER_ERROR, "database unavailable") };
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
+    let Some(p) = crate::layout::build(&db, cfg, method, uri, headers, now) else { return refuse(StatusCode::FORBIDDEN, "Only the site GM or the world's owner may use this.") };
+    if !super::draft::manages(&db, wanted, p.user_id, p.is_gm) {
+        return refuse(StatusCode::FORBIDDEN, "Only the site GM or the world's owner may use this.");
+    }
+    if db.query_row("SELECT 1 FROM worlds WHERE id = ?1", [wanted], |_| Ok(())).is_err() {
+        return refuse(StatusCode::NOT_FOUND, "No such world.");
+    }
+    let q = |k: &str| crate::pages::query_param(uri, k).filter(|v| !v.is_empty());
+    if let Some(url) = q("picture") {
+        if !picture_of_world(&db, wanted, &url) {
+            return refuse(StatusCode::NOT_FOUND, "That is not a picture of this world.");
+        }
+        let uploads = cfg.db_path.parent().map(|d| d.join("uploads")).unwrap_or_default();
+        let file = url.strip_prefix("/uploads/").filter(|r| !r.contains("..")).map(|r| uploads.join(r));
+        let bytes = file.filter(|f| f.metadata().is_ok_and(|m| m.is_file() && m.len() <= super::limits::PALETTE_PICTURE_MAX_BYTES)).and_then(|f| std::fs::read(f).ok());
+        let Some(seeds) = bytes.and_then(|b| super::palette::seeds_from_picture(&b)) else { return refuse(StatusCode::UNPROCESSABLE_ENTITY, "That picture could not be read.") };
+        return json_reply(StatusCode::OK, &serde_json::json!({"ok": true, "seeds": seeds}));
+    }
+    let Some(seed) = q("seed").and_then(|s| super::contrast::parse_hex(&s)) else { return refuse(StatusCode::BAD_REQUEST, "Give `seed` (a colour such as #c43a2e) or `picture`.") };
+    let base = q("base").unwrap_or_else(|| "dark".into());
+    let feel = q("feel");
+    if !super::palette::BASES.contains(&base.as_str()) || feel.as_deref().is_some_and(|f| !super::palette::FEELS.contains(&f)) {
+        return refuse(StatusCode::BAD_REQUEST, "`base` is dark or light; `feel` is muted, vivid, warm, cold or mono.");
+    }
+    let made = super::palette::make(seed, base == "light", feel.as_deref().and_then(super::palette::Feel::from_word));
+    let colours: serde_json::Map<String, Value> = made.into_iter().map(|(k, v)| (k.to_string(), Value::String(v))).collect();
+    json_reply(StatusCode::OK, &serde_json::json!({"ok": true, "palette": colours}))
 }
 
 fn cache() -> &'static Mutex<Vec<(String, String)>> {
@@ -141,6 +202,10 @@ pub async fn serve(cfg: Arc<Config>, req: Request<Body>) -> Option<Response<Body
     if let Some((wanted, as_bundle)) = export_world_of(uri.path()) {
         let m = method.as_str().to_string();
         return tokio::task::spawn_blocking(move || export(&cfg, wanted, as_bundle, &uri, &headers, &m)).await.ok();
+    }
+    if let Some(wanted) = palette_world_of(uri.path()) {
+        let m = method.as_str().to_string();
+        return tokio::task::spawn_blocking(move || palette(&cfg, wanted, &uri, &headers, &m)).await.ok();
     }
     let wanted = world_of(uri.path())?;
     let asked = crate::pages::query_param(&uri, "v").unwrap_or_default();

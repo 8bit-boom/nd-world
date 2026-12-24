@@ -36,6 +36,16 @@ The old flat shape (v1) works unchanged. Adding `"v": 2` unlocks `hero` and `ass
 | `hero_letter_spacing` | a number with `em`, `rem` or `px`, or `normal` | custom hero title only; limited to -0.2 .. 1 em (-3.2 .. 16 px) |
 | `hero_graphic` | `moon`, `circle`, `none` | the old 92 px ball above the title; replaced by `hero.emblem` when there is one |
 
+### `palette`: a whole palette from one colour
+
+`"palette": "#c43a2e"` or `"palette": {"seed": "#c43a2e", "base": "dark", "feel": "warm"}`. `base` is `dark` (default) or `light`; `feel` is `muted`, `vivid`,
+`warm`, `cold` or `mono` (one hue), and without it the seed's own character is kept. It makes `accent`, `bg`, `bg2`, `bg3`, `border`, `neon2`, `neon3`, `yellow`,
+`text`, `text_dim` and `hero_glow_color`, all readable as text on the three backgrounds, the same every time. A key the file also sets keeps its own value. The stored
+theme has the plain colours (an export does not carry `palette`). Without a `seed`, `palette: {…}` is read as another name for the colour keys themselves.
+
+A theme manager can also ask `GET /worlds/{id}/theme/palette.json?seed=%23c43a2e&base=dark&feel=warm`, or `?picture=/uploads/…` (a picture this world uses) for up
+to three seed colours from it.
+
 ### Readable in every theme
 
 The file's colours are not changed; the **page** shows corrected *text* colours wherever one would be under 4.5:1 on `bg`, `bg2` or `bg3`, separately for a

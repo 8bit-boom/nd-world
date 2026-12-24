@@ -18,6 +18,7 @@ pub mod history;
 pub mod intake;
 pub mod limits;
 pub mod ornaments;
+pub mod palette;
 pub mod reader;
 pub mod report;
 pub mod routes;

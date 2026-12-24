@@ -152,3 +152,8 @@ pub const FRAME_PHONE_MAX_PX: u32 = 14;
 /// The frames that ship with the app in `static/theme/frames/<name>.svg`.
 pub const BUILTIN_FRAMES: [&str; 8] = ["gilded", "iron", "thorn", "deco", "runic", "circuit", "tape", "scroll"];
 pub const BRAND_TEXT_MAX_CHARS: usize = 24;
+
+/// TH-24: the side of the small copy a picture's colours are taken from, how many are taken, and the largest picture file read.
+pub const PALETTE_PICTURE_SIDE: u32 = 64;
+pub const PALETTE_PICTURE_SEEDS: usize = 3;
+pub const PALETTE_PICTURE_MAX_BYTES: u64 = 16 * 1024 * 1024;
