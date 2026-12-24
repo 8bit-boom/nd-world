@@ -38,7 +38,8 @@ with "Time is up. Answer now."; it applies to every program using the loaded mod
 
 * If only reasoning comes back, the request is made once more with thinking off (the lowest level for a model that cannot stop) and "Answer now.". The message's
   details line says "The model only thought; asking again without thinking". A Large model whose thought was cut by the length limit first gets the same
-  request without a limit.
+  request with twice the limit, within what the window has left (not when the limit is your own `num_predict` of a Workbench project, and not when the
+  thought was going round in circles).
 * A thought that goes round in circles is stopped and takes the same path (streamed requests). A Small model's thought is also stopped past a character cap:
   Low 6,000, Medium 16,000, High 40,000 (`AI_THINK_CAP_LOW`, `_MEDIUM`, `_HIGH`).
 
