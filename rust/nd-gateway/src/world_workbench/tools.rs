@@ -30,6 +30,9 @@ pub const CHAT_TEXT: &str = "\n\nFILES AND CALCULATIONS. When the GM asks for a 
 /// (SM-15) The short form of `DRAFT_TEXT` for small and compact models: one filled example and five rules
 pub const DRAFT_SHORT: &str = "\n\nMAKING ENTITIES. Write what you made as one ```nd-draft block (JSON; a list for several), like this:\n```nd-draft\n{\"kind\":\"character\",\"name\":\"Tobin Reed\",\"summary\":\"A ferryman in debt.\",\"body\":\"Tobin rows the night crossing.\",\"tags\":[\"river\"],\"secrets\":\"He sells names.\"}\n```\nRules: 1) use a kind from the brief and a name it does not list; 2) body is plain prose, without [S#] marks; 3) what players must not know goes in `secrets`, not body; 4) optional: \"relations\":[{\"to\":\"existing name\",\"type\":\"ally\"}], \"fields\" (the brief's template fields only); 5) to change an existing entity add \"update\": its id.";
 
+/// (SM-16) What ✨ Create asks a small or compact model for: plain Markdown, which `prose.rs` reads; a second request fills in the other fields
+pub const DRAFT_PROSE: &str = "\n\nMAKING ENTITIES. Write what you made as plain Markdown (no JSON, no code block), like this:\n# Tobin Reed\nSummary: A ferryman in debt.\n\nTobin rows the night crossing.\n\nSecrets: He sells names.\nRules: 1) use a name the brief does not list; 2) plain prose, without [S#] marks; 3) what players must not know goes only under `Secrets:`, at the end; 4) for several entries, start each with `# Name` and `Summary:`; 5) to change an existing entity, add a line `Update: <its id>` under its name. Keep the words Summary:, Secrets: and Update: as they are.";
+
 /// (WB-12) How the chat is told to make an entity the GM can review: added ONLY on creation turns, after the creation brief (about 250 tokens).
 pub const DRAFT_TEXT: &str = "\n\nMAKING ENTITIES. When the GM wants something NEW made for this world (a character, a place, a faction, a creature, an item), write what you have made as a ```nd-draft block holding ONE JSON object, or a list of at most 8 objects, and the server stages each as a draft the GM reviews (nothing is published). Fields (all optional except name): {\"kind\": one of the KINDS in the brief, \"name\", \"subtype\", \"summary\": one sentence (at most 500 characters), \"body\": the description as plain prose in the world's voice, without markers or citation chips, \"tags\": [\"…\"], \"aliases\": [\"…\"], \"folder\", \"relations\": [{\"to\": \"existing name\", \"type\": \"ally\"}], \"fields\": {\"Field label\": \"text\"} (only the TEMPLATE FIELDS of the brief), \"secrets\": \"what only the GM may know\"}. To change an entity that exists, add \"update\": its id and give only the fields to change. Never reuse a name from the brief's list of names in use. Write the block, then say in one or two lines what you made; do not repeat the text outside the block. Every draft is hidden from the players until the GM turns it on.";
 
@@ -143,7 +146,7 @@ pub fn apply_directives(cfg: &Config, db: &Connection, wid: i64, pid: i64, text:
             i += 1;
             continue;
         }
-        let Some(end) = (i + 1..lines.len()).find(|&j| lines[j].trim() == "```") else {
+        let Some(end) = super::blocks::block_end(&lines, i) else {
             out.extend(lines[i..].iter().map(|s| s.to_string()));
             break;
         };

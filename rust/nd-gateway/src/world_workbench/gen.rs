@@ -256,6 +256,19 @@ const MAX_SUGGESTION_CHARS: usize = 400;
 /// Temperature for suggestions: wide, because the point is to see different ideas
 const SUGGEST_TEMPERATURE: f64 = 0.85;
 
+/// (SM-22) The most words a name or a title has
+const MAX_NAME_WORDS: usize = 8;
+
+/// `[S1]`, `[S2, S3]`: a mark of a source passage
+pub(crate) fn has_source_mark(s: &str) -> bool {
+    s.match_indices("[S").any(|(i, _)| s[i + 2..].starts_with(|c: char| c.is_ascii_digit()))
+}
+
+/// (SM-22) A name was asked for, and this is a whole sentence
+fn is_sentence(s: &str) -> bool {
+    has_source_mark(s) || s.ends_with(['.', '!', '?', '…', '。']) || s.split_whitespace().count() > MAX_NAME_WORDS
+}
+
 fn clip(v: Option<&Value>, n: usize) -> String {
     v.and_then(Value::as_str).unwrap_or("").trim().chars().take(n).collect()
 }
@@ -294,6 +307,7 @@ pub(crate) fn suggest(cfg: &Config, db: &rusqlite::Connection, wid: i64, pid: i6
     for raw in list {
         let text: String = raw.trim().trim_start_matches(|c: char| c.is_ascii_digit() || matches!(c, '.' | ')' | '-' | '*' | ' ')).trim().trim_matches('"').chars().take(MAX_SUGGESTION_CHARS).collect();
         if text.is_empty() || seen.iter().any(|x| x.eq_ignore_ascii_case(&text)) { continue; }
+        if matches!(field.as_str(), "name" | "title") && is_sentence(&text) { continue; }
         seen.push(text.clone());
         let mut note = String::new();
         if field == "name" {

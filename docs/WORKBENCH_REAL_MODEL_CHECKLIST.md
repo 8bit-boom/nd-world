@@ -26,6 +26,7 @@ replace with yours).
 
 ## 3. nd-draft blocks (chat creation)
 - Press **✨ Create**. **Prompt:** "a dwarven smith for Ironhold" / «кузнец-дворф для Железного холма».
+- A small or compact model writes readable text (`# Name`, `Summary:`, `Secrets:`) with the chip under it; check that nothing secret is in the public part of the draft.
 - **Expected:** a draft chip appears (no raw `nd-draft` JSON in the chat); the draft is GM-only, has name, kind, summary, body, a relation to an existing entity when one is named; Drafts & Changes shows
   the draft with a duplicate warning if the name exists. Record how often the block is invalid and repair runs (ai stats).
 

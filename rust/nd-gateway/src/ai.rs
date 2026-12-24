@@ -956,9 +956,14 @@ async fn stream_chat_continuing(b: &Backend, model: &str, system: &str, messages
             if tx.send(Piece::Content(out)).await.is_err() { return; }
         }
         let cut = finish.as_deref() == Some("length");
-        if failed || !cut || round == rounds || answer.trim().is_empty() { return; }
+        if failed || !cut || answer.trim().is_empty() { return; }
+        if round == rounds {
+            let _ = tx.send(Piece::Finish("length".into())).await; // (SM-17) a server-side reader is told the answer is not whole
+            return;
+        }
         if window > 0 && crate::long_io::est(system) + msgs.iter().filter_map(|m| m.get("content").and_then(Value::as_str)).map(crate::long_io::est).sum::<i64>() + crate::long_io::est(&answer) > window - 1024 {
             let _ = tx.send(Piece::Note("The answer was cut by the length limit and would not fit the window if continued.".into())).await;
+            let _ = tx.send(Piece::Finish("length".into())).await;
             return;
         }
         let _ = tx.send(Piece::Note(format!("The answer reached the length limit: continuing automatically (part {} of up to {})…", round + 2, rounds + 1))).await;
@@ -1052,6 +1057,7 @@ fn run_channel(job: Job, speeds: bool) -> tokio::sync::mpsc::Receiver<String> {
                 Ok(Some(piece)) => {
                     let line = match piece {
                         Piece::Thinking(t) => sse(&json!({"thinking": t})),
+                        Piece::Finish(r) if speeds && r == "length" => sse(&json!({"cut": true})),
                         Piece::Finish(_) => continue,
                         Piece::Note(t) => sse(&json!({"note": t})),
                         // the pages do not know this event: only a server-side reader (a Workbench turn) is told

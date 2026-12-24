@@ -31,6 +31,8 @@ const WILD_TEXT: &str = "\n\nHOW MUCH TO ADD: go wild. Keep the world's facts as
 pub enum Aside {
     /// the `nd-text field: notes` block of entity text
     NotesBlock,
+    /// the `Secrets:` part of an entry written as prose (SM-16)
+    SecretsLines,
     /// the `secrets` field of an `nd-draft`
     Secrets,
     /// nowhere: a long text's section is the text only
@@ -48,6 +50,8 @@ pub fn creativity_text(level: &str, aside: Aside) -> String {
         (Aside::Nowhere, _) => base.to_string(),
         (Aside::NotesBlock, true) => format!("{base} Whatever the world does not say goes into the notes block as a question for the GM, not into the text."),
         (Aside::Secrets, true) => format!("{base} Whatever the world does not say goes into `secrets` as a question for the GM, not into `body`."),
+        (Aside::SecretsLines, true) => format!("{base} Whatever the world does not say goes under `Secrets:` as a question for the GM, not into the description."),
+        (Aside::SecretsLines, false) => format!("{base} {list}, one short line each, under `Secrets:`."),
         (Aside::NotesBlock, false) => format!("{base} {list}, one short line each, in the notes block."),
         (Aside::Secrets, false) => format!("{base} {list}, one short line each, in `secrets`."),
     }

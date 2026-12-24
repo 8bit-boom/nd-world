@@ -14,7 +14,7 @@ async fn passages_carry_ids_and_the_rules_come_after_them() {
     let last = last_message(&sent[0]);
     assert!(last.contains("[S1] Harbour Company ") && last.contains(" (organization, id 9"), "{last}");
     let at = |s: &str| last.find(s).unwrap_or_else(|| panic!("no {s:?} in {last}"));
-    assert!(at(SOURCE_END) < at("MAKING ENTITIES") && at("MAKING ENTITIES") < at("THE GM'S MESSAGE:") && at("THE GM'S MESSAGE:") < at("Now write one ```nd-draft block"), "{last}");
+    assert!(at(SOURCE_END) < at("MAKING ENTITIES") && at("MAKING ENTITIES") < at("THE GM'S MESSAGE:") && at("THE GM'S MESSAGE:") < at("Now write the entry as plain Markdown"), "{last}");
     assert!(last.ends_with("(else the language of that message)."), "one closing line ends the prompt: {last}");
     // the brief of a small model: the chosen kind, few names (SM-15)
     let brief = &last[at("CREATION BRIEF")..at("THE GM'S MESSAGE:")];

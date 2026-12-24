@@ -32,7 +32,6 @@ pub(crate) struct Caps {
     /// the thought is bounded by characters too, not only by a token budget (SM-10)
     pub thinking_char_cap: bool,
     /// ✨ Create in two steps (prose, then extraction)
-    #[allow(dead_code)]
     pub two_step_create: bool,
     #[allow(dead_code)]
     pub small_toolset: bool,
@@ -312,7 +311,7 @@ mod tests {
     #[test]
     fn no_prompt_shows_a_literal_backslash_n() {
         use super::super::{ask, tools};
-        for text in [FILES, SCRIPT, CHART, STATS, ASK_SHORT, tools::CHAT_TEXT, tools::AGENT_TEXT, tools::DRAFT_TEXT, tools::DRAFT_SHORT, ask::ASK_TEXT] {
+        for text in [FILES, SCRIPT, CHART, STATS, ASK_SHORT, tools::CHAT_TEXT, tools::AGENT_TEXT, tools::DRAFT_TEXT, tools::DRAFT_SHORT, tools::DRAFT_PROSE, ask::ASK_TEXT] {
             assert!(!text.contains("\\n"), "{text}");
         }
         assert!(STATS.contains("```nd-stats\n{\"entity_id\":12}\n```"));

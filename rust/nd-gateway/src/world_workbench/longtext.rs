@@ -123,6 +123,12 @@ pub(crate) fn skeleton_headings(kind_or_request: &str) -> Vec<String> {
     super::paste::skeleton_for(kind_or_request).lines().filter_map(|l| l.strip_prefix("## ")).map(|h| h.trim().to_string()).collect()
 }
 
+/// (SM-22) Short, with no source mark and no full stop
+fn is_heading(listed: &str) -> bool {
+    let h = listed.trim().trim_start_matches(['#', '*', ' ']).trim_start_matches(|c: char| c.is_ascii_digit() || c == '.' || c == ')').trim().trim_end_matches(['*', ' ']);
+    h.chars().count() <= MAX_HEADING_CHARS && !super::gen::has_source_mark(h) && !h.ends_with(['.', '。'])
+}
+
 /// Headings from the model's list: cleaned, de-duplicated, at most `n`; the layout's own headings fill in (then "Further detail") when the list is short
 pub(crate) fn outline_from(listed: &[String], layout: &[String], n: usize) -> Vec<String> {
     let mut out: Vec<String> = Vec::new();
@@ -131,7 +137,8 @@ pub(crate) fn outline_from(listed: &[String], layout: &[String], n: usize) -> Ve
         let h: String = h.chars().take(MAX_HEADING_CHARS).collect();
         if !h.is_empty() && !out.iter().any(|x| x.eq_ignore_ascii_case(&h)) { out.push(h); }
     };
-    for h in listed { add(h, &mut out); }
+    // (SM-22) a sentence of prose is not a heading: the layout's headings fill its place
+    for h in listed.iter().filter(|h| is_heading(h)) { add(h, &mut out); }
     for h in layout { if out.len() < n { add(h, &mut out); } }
     let mut k = 1;
     while out.len() < n { add(&format!("Further detail {k}"), &mut out); k += 1; }
@@ -391,6 +398,12 @@ mod tests {
         assert_eq!(long.len(), 7);
         assert!(long[4..].iter().all(|h| h.starts_with("Further detail")), "{long:?}");
         assert_eq!(outline_from(&[], &[], 1000).len(), MAX_SECTIONS);
+    }
+
+    #[test]
+    fn a_sentence_is_not_a_heading() {
+        let listed: Vec<String> = ["Fine. The Iron Guild rules it [S1].", "The guild holds the gate.", "Where [S2] it sits", &"Long ".repeat(20), "3. Ranks"].iter().map(|s| s.to_string()).collect();
+        assert_eq!(outline_from(&listed, &skeleton_headings("faction"), 3), ["Ranks", "Overview", "Structure"]);
     }
 
     #[test]

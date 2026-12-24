@@ -13,7 +13,7 @@ Line numbers are from `1a672264`; search for the function name if they moved. Fi
 
 ## Status
 
-Steps 1 and 2 of the combined order (section 7 of the large-model plan) are done: SM-01, 02, 03, 05, 06 and 07, then SM-04 (with LM-01 to LM-04; details in that plan), and SM-24 (step 4, with LM-22), tested with mocks only. Step 5 (SM-08 as LM-05, SM-09, SM-10, SM-11) is done too; details in the large-model plan's section 7. Step 6 (SM-12, SM-13) is done too, and step 7 (LM-09 with SM-14 and SM-15; details in the large-model plan's section 7). Step 8 (SM-20, SM-23, with LM-10 and LM-11) is done too. **No real model was run.** Everything else is not started.
+Steps 1 and 2 of the combined order (section 7 of the large-model plan) are done: SM-01, 02, 03, 05, 06 and 07, then SM-04 (with LM-01 to LM-04; details in that plan), and SM-24 (step 4, with LM-22), tested with mocks only. Step 5 (SM-08 as LM-05, SM-09, SM-10, SM-11) is done too; details in the large-model plan's section 7. Step 6 (SM-12, SM-13) is done too, and step 7 (LM-09 with SM-14 and SM-15; details in the large-model plan's section 7). Step 8 (SM-20, SM-23, with LM-10 and LM-11) is done too, and step 9 (SM-17, SM-16, SM-22). **No real model was run.** Everything else is not started.
 
 | Item | Done as | Differences from the item |
 |---|---|---|
@@ -29,6 +29,9 @@ Steps 1 and 2 of the combined order (section 7 of the large-model plan) are done
 | SM-13 | `turn.rs` (`page_text`), `tune.rs`, `paste.rs`, `ask.rs`, `workbench-chat.js` | The server takes the page's sentences out, so a cached page is covered. Added: the citation request goes for entity text and drafts; the paste rules mention asking and takes only when the turn has them; the length line mentions a layout only when there is one; full-size assume mode now shows the `nd-ask` JSON. Ids and the `nd-draft` example stay with SM-14 and SM-15 |
 | SM-14 | `compose.rs`, `turn.rs` | Caps 4k / 6k (Small, 2 passages per source) and 12k / 20k (Compact, 3 per source); ids printed; rules last; one closing line. See the large-model plan |
 | SM-15 | `tools.rs`, `paste.rs`, `create_ctx.rs` | `DRAFT_SHORT`, `PASTE_SHORT`, a short brief. Sizes are within the 600 goal: Create 419, entity text 506, Russian "describe a new faction" 571. Also used by Compact |
+| SM-16 | `prose.rs`, `turn.rs`, `tools.rs` (`DRAFT_PROSE`), `tune.rs` | Small and Compact. Secrets are kept also when the extraction fails (in the GM-only part). Takes, rewrites, several entries per answer and `Update: <id>` are read too. A draft made only because the project asks before creating stays one-step |
+| SM-17 | `blocks.rs`, `turn.rs`, `tools.rs`, `ai.rs` (a `cut` event for server-side readers) | All tiers. Besides `nd-file`, a cut answer also leaves `nd-script` and `nd-stats` open. An `nd-text` that was cut or stops mid-sentence stays open too (the page's Continue writing depends on it). At most two repair requests per answer; a repair that adds a name, id or number is refused. An open `nd-ask` stays with the question repair |
+| SM-22 | `longtext.rs`, `gen.rs` | A name or title is also dropped when longer than 8 words |
 | SM-20 | `light.rs`, `turn.rs`, `ai.rs`, `answer.rs`, `longtext.rs` | See the large-model plan, step 8. Presence penalty applies to prose only (JSON requests keep it at 0) |
 | SM-23 | `turn.rs`, `long_io.rs` | See the large-model plan, step 8 |
 

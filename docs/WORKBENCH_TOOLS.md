@@ -131,7 +131,7 @@ Beyond `id`, `header`, `question`, `multi` and `options`, the cleaner (`ask.rs`)
 
 ## Creation takes and name suggestions
 
-When ✨ Create makes several takes, each take carries a `draft`. Buttons: **Stage this**, **Stage N ticked** (`POST …/turns/{tid}/variants/stage {picks, edits?}`) and **Mix…** (`POST …/variants/mix {fields, edits?}`). Staged ops use the `take-{tid}` prefix so a regenerate does not drop them. Choosing a take also stages its draft. The ✨ chips beside name/title/summary/hook/motto call `POST /api/ai/projects/{pid}/suggest {field, kind, draft, n, style}`; existing names and aliases are removed from the list. Everything is GM-only and never auto-applied.
+When ✨ Create makes several takes, each take carries a `draft`. Buttons: **Stage this**, **Stage N ticked** (`POST …/turns/{tid}/variants/stage {picks, edits?}`) and **Mix…** (`POST …/variants/mix {fields, edits?}`). Staged ops use the `take-{tid}` prefix so a regenerate does not drop them. Choosing a take also stages its draft. The ✨ chips beside name/title/summary/hook/motto call `POST /api/ai/projects/{pid}/suggest {field, kind, draft, n, style}`; existing names and aliases are removed from the list, and for a name or title so is anything that reads as a sentence (a source mark, a full stop, more than 8 words). A long text's outline likewise drops headings that are sentences and uses the layout's. Everything is GM-only and never auto-applied.
 
 ## Several takes of one answer: `::: variant` sections
 
@@ -262,6 +262,17 @@ Each closed block is drawn with **Copy** and **Put into…**: an existing entity
   Campaign Summary) and the headings of the rules. It is cut to 1,500 tokens (2,500 when the model window is at least 32k), never above 5 % of the window
   (`create_ctx::budget_for`), and is the same for a world of 10 or 10,000 entities. Small and compact models get a shorter one (`brief_short`: the chosen kind, at most 15 names, about 250 tokens). A creation turn is: the composer's **✨ Create** (one message, optional kind),
   a project whose question mode is `creation`, or a request with a creation verb and a thing (`create_ctx::is_creation_request`, English and Russian).
+- **Two steps for Small and Compact models (SM-16, `prose.rs`).** On a ✨ Create turn such a model is not asked for JSON: it writes plain Markdown (`# Name`,
+  `Summary:`, the description, `Secrets:`, and `Update: <id>` for a change). The server then makes one schema-bound request (thinking off) for kind, tags,
+  relations, template fields and secrets, and stages the drafts with chips under the text. The body is always taken from the written text; what is marked as a
+  secret (also `[gmonly]`, "GM only:", «Секреты:») goes to the GM-only part, and a sentence the extraction calls secret is moved there. When the extraction fails,
+  or the server refuses the schema, the draft still holds name, summary, body and secrets (a refused schema is asked again without it). An answer with no name
+  line (a question, a plain reply) makes no draft. Takes and rewritten takes are read the same way. A turn that is a draft only because the project asks before
+  creating keeps the one-step block.
+- **Broken blocks (SM-17, `blocks.rs`).** Before anything reads an answer, a fence after text on the same line, a literal `\n` after the info string, a closing
+  fence glued to the JSON and a block left open at the end are put right; code fences inside a block are counted. An answer cut by the length limit or an error
+  leaves an open `nd-file`, `nd-script` or `nd-stats` as written, so nothing half made runs. An entity text (`nd-text`) that was cut or stops mid-sentence also stays open, so the page still offers **Continue writing**. JSON of an `nd-draft`, `nd-stats` or `chart` block that cannot be
+  read gets one repair request (at most two per answer), accepted only if it adds no name, id or number that the block did not have. Scripts are never repaired.
 - **The `nd-draft` block.** The model writes one JSON object, or a list of at most 8, inside a fenced ```` ```nd-draft ```` block (lenient JSON: trailing commas, a
   cut-off tail, an `items` / `entities` / `drafts` wrapper). When the answer is finished the server stages every entity as a **draft** of this project through the
   same normaliser as every other draft (`drafts::stage_block` → `stage_change`; operation id `chat-{turn}-{block}-{k}-{tag}`) and replaces the block with

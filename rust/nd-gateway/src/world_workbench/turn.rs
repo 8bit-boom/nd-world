@@ -479,6 +479,9 @@ struct Progress {
     answer_only: bool,
     /// the part of the system prompt that is rules
     rules: String,
+    /// (SM-16) ✨ Create in two steps, and the entity of the take that is being rewritten
+    two_step: bool,
+    take_draft: Option<Map<String, Value>>,
     /// (LM-08) what the turn's model requests cost together, when the server said
     speed: Option<crate::speed::CallSpeed>,
 }
@@ -635,6 +638,8 @@ enum Ev {
     Note(String),
     Error(String),
     Speed(crate::speed::CallSpeed),
+    /// the answer stopped at the length limit
+    Cut,
     Other,
 }
 
@@ -652,6 +657,9 @@ fn parse_event(line: &str) -> Ev {
     }
     if let Some(s) = v.get("speed").and_then(|s| serde_json::from_value(s.clone()).ok()) {
         return Ev::Speed(s);
+    }
+    if v.get("cut").and_then(Value::as_bool) == Some(true) {
+        return Ev::Cut;
     }
     Ev::Other
 }
@@ -707,7 +715,7 @@ async fn collect_once(cfg: &Config, db: &Db, body: &Map<String, Value>, p: &mut 
 async fn run_turn(cfg: Config, wid: i64, pid: i64, tid: i64, cid: i64, req: Req) {
     let Some(conn) = crate::writes::open(&cfg) else { return };
     let db = Db(Mutex::new(conn));
-    let mut p = Progress { tid, cid, level: req.level.clone(), sampling_line: req.sampling_line.clone(), sampling: req.sampling.clone(), started: Instant::now(), text: String::new(), notes: String::new(), note: String::new(), phase: "sources".into(), cites: vec![], dirty: true, cites_dirty: false, last_row: Instant::now(), last_chat: None, ask: None, variants: vec![], variant_at: 1, variants_dirty: false, silent: req.regen_slot > 0, diag: vec![], tier_note: String::new(), tier: "", answer_only: req.length_cap, speed: None, rules: String::new() };
+    let mut p = Progress { tid, cid, level: req.level.clone(), sampling_line: req.sampling_line.clone(), sampling: req.sampling.clone(), started: Instant::now(), text: String::new(), notes: String::new(), note: String::new(), phase: "sources".into(), cites: vec![], dirty: true, cites_dirty: false, last_row: Instant::now(), last_chat: None, ask: None, variants: vec![], variant_at: 1, variants_dirty: false, silent: req.regen_slot > 0, diag: vec![], tier_note: String::new(), tier: "", answer_only: req.length_cap, speed: None, rules: String::new(), two_step: false, take_draft: None };
     let result = turn_body(&cfg, &db, wid, pid, &req, &mut p).await;
     match result {
         // one tab was rewritten: it replaces its slot in the turn it came from, and this turn leaves no message
@@ -743,6 +751,7 @@ async fn stream_answer(cfg: &Config, db: &Db, mut body: Map<String, Value>, p: &
     p.mark(&mut body);
     let mut rx = crate::ai::turn_stream(cfg, &db.c(), &body).ok_or_else(|| NO_MODEL.to_string())?;
     let mut error = String::new();
+    let mut cut = false;
     let start = p.text.len();
     let mut checked = start;
     loop {
@@ -756,6 +765,7 @@ async fn stream_answer(cfg: &Config, db: &Db, mut body: Map<String, Value>, p: &
             Ev::Note(n) => { p.note_retry(&n); p.note = n; p.dirty = true; }
             Ev::Error(e) => error = e,
             Ev::Speed(s) => p.add_speed(&s),
+            Ev::Cut => cut = true,
             Ev::Other => {}
         }
         // a model stuck repeating itself (common with heavily quantised ones) is stopped: leaving the loop closes the stream
@@ -775,6 +785,15 @@ async fn stream_answer(cfg: &Config, db: &Db, mut body: Map<String, Value>, p: &
         p.text.truncate(start);
         p.text.push_str(&cleaned);
         p.dirty = true;
+    }
+    // (SM-17) a block written slightly wrong, or left open, is put right before anything reads it
+    if start <= p.text.len() && p.text.is_char_boundary(start) && p.text[start..].contains("```") {
+        let tidied = super::blocks::tidy(&p.text[start..], cut || !error.is_empty());
+        if tidied != p.text[start..] {
+            p.text.truncate(start);
+            p.text.push_str(&tidied);
+            p.dirty = true;
+        }
     }
     // (WB-28) paste-ready blocks never keep working marks, whatever the model wrote
     if start <= p.text.len() && p.text.is_char_boundary(start) && p.text[start..].contains("```nd-text") {
@@ -914,6 +933,8 @@ async fn turn_body(cfg: &Config, db: &Db, wid: i64, pid: i64, req: &Req, p: &mut
         variant_line = format!("REWRITE ONE ANSWER. Replace the variant called “{}” with a different take on the same question (the others stay as they are). Do not repeat these: {seen}. Start with one line \"Label: <2-5 words naming the approach>\".", req.regen_label);
     }
     let small = caps.short_instructions;
+    // (SM-16) not for a turn that is a draft only because the project asks before creating: its answer may be no entity at all
+    p.two_step = req.output() == Output::Draft && caps.two_step_create && !req.mode_only;
     // the model may ask for files and calculations with fenced blocks the server runs when the answer is finished (tools.rs)
     // (SM-05) the small-mode notes follow the latest request and what was attached to it, not the retrieval query; they change from turn to turn, so they go into
     // the last message, while the full text of a large model stays in the system message (LM-09)
@@ -961,9 +982,9 @@ async fn turn_body(cfg: &Config, db: &Db, wid: i64, pid: i64, req: &Req, p: &mut
             contract.push_str(&super::tune::length_text(req.length_words, russian, !matches!(req.paste_format.as_str(), super::paste::FORMAT_PLAIN | super::paste::FORMAT_SHORT) && !small));
         }
         Output::Draft => {
-            contract.push_str(&super::tune::creativity_text(&req.creativity, super::tune::Aside::Secrets));
+            contract.push_str(&super::tune::creativity_text(&req.creativity, if p.two_step { super::tune::Aside::SecretsLines } else { super::tune::Aside::Secrets }));
             contract.push_str(&super::tune::length_text(req.length_words, russian, false));
-            contract.push_str(if small { super::tools::DRAFT_SHORT } else { super::tools::DRAFT_TEXT });
+            contract.push_str(if p.two_step { super::tools::DRAFT_PROSE } else if small { super::tools::DRAFT_SHORT } else { super::tools::DRAFT_TEXT });
             // (SM-15) a small model is not told what to ask about when it may not ask
             contract.push_str(&creation_text(&db.c(), wid, pid, req, if small { asking } else { asks_ok }, small));
         }
@@ -978,7 +999,7 @@ async fn turn_body(cfg: &Config, db: &Db, wid: i64, pid: i64, req: &Req, p: &mut
     if !digest.is_empty() {
         system.push_str(&format!("\n\nEARLIER IN THIS CONVERSATION (condensed; the newest turns follow in full):\n{digest}"));
     }
-    let mut prompt = super::compose::Layout { system, history, material, notes: String::new(), contract, variant: variant_line, closing: closing_line(output, asking, output != Output::Confirm && asks_ok && !small && req.ask_mode == "assume") };
+    let mut prompt = super::compose::Layout { system, history, material, notes: String::new(), contract, variant: variant_line, closing: closing_line(output, p.two_step, asking, output != Output::Confirm && asks_ok && !small && req.ask_mode == "assume") };
     // (SM-23) a prompt that will not fit Studio's window loses its weakest passages here, before the model is asked anything
     let window = crate::long_io::known_window();
     if window > 0 && crate::long_io::chunking_on(&Map::new()) {
@@ -1278,6 +1299,12 @@ async fn turn_body(cfg: &Config, db: &Db, wid: i64, pid: i64, req: &Req, p: &mut
     if !sections.is_empty() {
         p.dirty = true;
     }
+    // (SM-17) JSON of a draft, a statistics request or a chart that nothing can read gets one repair request
+    if error.is_empty() && sections.is_empty() {
+        let from = asked_again.as_ref().map_or(0, |a| p.text.len() - a.len());
+        repair_blocks(cfg, db, wid, p, from).await?;
+        if let Some(a) = asked_again.as_mut() { *a = p.text[from..].to_string(); }
+    }
     // `nd-file` blocks become files in Reports, `nd-script` blocks are run and their output is added below them; the saved answer carries the result.
     // When scripts ran, the model gets their output in a follow-up request of the same turn (at most FOLLOWUPS times) and its continued answer is appended.
     let mut seg = 0usize; // where the part of p.text written by the latest request starts
@@ -1325,10 +1352,126 @@ async fn turn_body(cfg: &Config, db: &Db, wid: i64, pid: i64, req: &Req, p: &mut
             }
             Ok(_) | Err(_) => return Err("gone".into()),
         }
+        repair_blocks(cfg, db, wid, p, seg).await?;
         raw = p.text[seg..].to_string();
         error = String::new();
     }
+    // (SM-16) the prose becomes drafts, unless the model wrote a draft block all the same
+    if error.is_empty() && p.two_step && sections.is_empty() && !p.text.contains("```nd-draft") && !p.text.contains("[[draft:") && !p.text.contains("[draft not staged") {
+        if req.regen_slot > 0 {
+            let body = take_label(p.text.clone(), req.regen_slot).1;
+            p.take_draft = take_draft(cfg, db, wid, req, p, &body).await?;
+        } else {
+            stage_prose(cfg, db, wid, pid, req, p).await?;
+        }
+    }
     if error.is_empty() { Ok(()) } else { Err(error) }
+}
+
+/// The chat's model, for the small requests a turn makes about its own answer
+async fn own_model(cfg: &Config, db: &Db) -> Option<(crate::ai::Backend, String)> {
+    let backend = crate::ai::backend(&db.c())?;
+    let asked = crate::ai::surface_default(cfg, "chat").unwrap_or_default();
+    let model = crate::ai::resolve_model(&backend, &asked).await.0;
+    Some((backend, model))
+}
+
+/// (SM-17) Unreadable JSON blocks after offset `from` of the answer: one `repair` request each (at most `MAX_REPAIRS`), and only a result that adds nothing
+async fn repair_blocks(cfg: &Config, db: &Db, wid: i64, p: &mut Progress, from: usize) -> Result<(), String> {
+    if !p.text.get(from..).is_some_and(|t| t.contains("```nd-draft") || t.contains("```nd-stats") || t.contains("```chart")) { return Ok(()); }
+    let mut part = p.text[from..].to_string();
+    let broken = super::blocks::unreadable(&mut part);
+    if !broken.is_empty() {
+        p.note = "Repairing a block…".into();
+        p.dirty = true;
+        if !p.flush(&db.c(), true) { return Err("gone".into()); }
+        let kinds = super::gen::world_kinds(&db.c(), wid, &[]);
+        let model = own_model(cfg, db).await;
+        // from the last block to the first, so that the earlier ones stay where they are
+        let skip = broken.len().saturating_sub(super::blocks::MAX_REPAIRS);
+        for b in broken.iter().skip(skip).rev() {
+            let Some((backend, model)) = &model else { break };
+            let (system, user, schema) = super::blocks::repair_request(b, &kinds);
+            let mut extra = Map::new();
+            extra.insert("num_predict".into(), json!(1500));
+            extra.insert("_task".into(), json!("repair"));
+            if !p.tier.is_empty() { extra.insert("_tier".into(), json!(p.tier)); }
+            let reply = crate::ai::generate_chat_format(backend, model, &system, &[json!({"role": "user", "content": user})], false, &extra, Some(&schema)).await;
+            let fixed = (!reply.starts_with("[AI ")).then(|| super::blocks::accept_repair(b, &reply)).flatten();
+            p.diag.push(format!("The {} block could not be read; {}", b.kind, if fixed.is_some() { "one repair request fixed it." } else { "the repair request did not help." }));
+            if let Some(json) = fixed { part = super::blocks::replaced(&part, b, &json); }
+        }
+    }
+    if part != p.text[from..] {
+        p.text.truncate(from);
+        p.text.push_str(&part);
+        p.dirty = true;
+    }
+    if !p.flush(&db.c(), false) { return Err("gone".into()); }
+    Ok(())
+}
+
+/// (SM-16) The second step: the drafts the prose `text` holds, its other fields read by one schema-bound request (without it: name, summary, body, secrets).
+/// Also what to tell the GM to check.
+async fn prose_drafts(cfg: &Config, db: &Db, wid: i64, req: &Req, p: &mut Progress, text: &str) -> Result<(Vec<Map<String, Value>>, Vec<String>), String> {
+    let entries = super::prose::parse(text);
+    if entries.is_empty() { return Ok((vec![], vec![])); }
+    p.note = "Making the draft…".into();
+    p.dirty = true;
+    if !p.flush(&db.c(), true) { return Err("gone".into()); }
+    let (kinds, hint, labels) = {
+        let g = db.c();
+        let hint = if req.create_kind.is_empty() { super::create_ctx::kind_hint_of(&g, wid, &req.question).unwrap_or_default() } else { super::normalize_entity_kind(&g, wid, &req.create_kind).unwrap_or_default() };
+        let labels = if hint.is_empty() { vec![] } else { super::create_ctx::field_labels(&g, wid, &hint) };
+        (super::gen::world_kinds(&g, wid, &[]), hint, labels)
+    };
+    let found = match own_model(cfg, db).await {
+        Some((backend, model)) => super::prose::extract(&backend, &model, p.tier, &kinds, &labels, text, &entries).await,
+        None => None,
+    };
+    if found.is_none() {
+        p.diag.push("The details of the draft could not be read by the model, so it holds the name, summary and text only.".into());
+    }
+    let (mut out, mut notes) = (vec![], vec![]);
+    for (k, e) in entries.iter().enumerate() {
+        let got = found.as_deref().and_then(|f| super::prose::found_for(f, e, k));
+        let (mut draft, check) = super::prose::draft(e, got, &hint);
+        // a change that only adds a secret keeps the entity's text: secrets alone would replace it
+        if let (Some(id), false, true) = (e.update, draft.contains_key("body"), draft.contains_key("secrets")) {
+            if let Ok(body) = db.c().query_row("SELECT COALESCE(body,'') FROM entities WHERE id=?1 AND world_id=?2", params![id, wid], |r| r.get::<_, String>(0)) {
+                draft.insert("body".into(), json!(body));
+            }
+        }
+        if check {
+            notes.push(format!("[Check the draft “{}”: the public text may still tell a secret.]", clean(&e.name, 80).replace(['[', ']'], " ")));
+        }
+        out.push(draft);
+    }
+    Ok((out, notes))
+}
+
+/// The drafts of a prose answer, staged: one chip each under the text
+async fn stage_prose(cfg: &Config, db: &Db, wid: i64, pid: i64, req: &Req, p: &mut Progress) -> Result<(), String> {
+    let text = p.text.clone();
+    let (drafts, notes) = prose_drafts(cfg, db, wid, req, p, &text).await?;
+    if drafts.is_empty() { return Ok(()); }
+    if !p.flush(&db.c(), true) { return Err("gone".into()); }
+    let block = Value::Array(drafts.into_iter().map(Value::Object).collect()).to_string();
+    let mut lines = super::drafts::stage_block(&db.c(), wid, pid, p.tid, 0, &block, super::drafts::MAX_CHAT_DRAFTS);
+    lines.extend(notes);
+    p.text.truncate(p.text.trim_end().len());
+    p.text.push_str(&format!("\n\n{}", lines.join("\n")));
+    p.dirty = true;
+    Ok(())
+}
+
+/// The entity a prose take holds, for staging when the GM picks it
+async fn take_draft(cfg: &Config, db: &Db, wid: i64, req: &Req, p: &mut Progress, text: &str) -> Result<Option<Map<String, Value>>, String> {
+    // the take stays on screen while its details are read
+    let held = std::mem::replace(&mut p.text, text.to_string());
+    let made = prose_drafts(cfg, db, wid, req, p, text).await;
+    p.text = held;
+    Ok(made?.0.into_iter().next())
 }
 
 /// (WB-17) One non-streamed request that rewrites a broken question block as the schema says; None when the model cannot (or the result has no questions).
@@ -1364,12 +1507,13 @@ fn creation_text(db: &Connection, wid: i64, pid: i64, req: &Req, asks_ok: bool, 
 }
 
 /// (SM-14) The last line of the prompt: the format once more, and the language. `asking`: the rules above let this turn ask first.
-fn closing_line(output: Output, asking: bool, assumed: bool) -> String {
+fn closing_line(output: Output, two_step: bool, asking: bool, assumed: bool) -> String {
     // (WB-22) assume mode ends with the choices that were made
     let after = if assumed { ", then the one ```nd-ask block of the choices you made, if you made any, as the rules above say" } else { "" };
     let what = match output {
         Output::Answer => "Now reply to the GM's message above".to_string(),
         Output::EntityText => format!("Now write the ```nd-text blocks{}", if asking { " (or ask first, as the rules above say)" } else { "" }),
+        Output::Draft if two_step => format!("Now write the entry as plain Markdown, with no block and no JSON{}", if asking { " (or ask first, as the rules above say)" } else { "" }),
         Output::Draft => format!("Now write one ```nd-draft block and a line or two about it{}", if asking { " (or ask first, as the rules above say)" } else { "" }),
         Output::Confirm => "Now write the 3 to 5 short lines, with no block".to_string(),
     };
@@ -1477,8 +1621,11 @@ fn take_label(text: String, n: usize) -> (String, String) {
     let trimmed = text.trim_start_matches(['\n', ' ']).to_string();
     let mut lines = trimmed.lines();
     if let Some(first) = lines.next() {
-        if let Some(rest) = first.trim().strip_prefix("Label:") {
-            let label: String = rest.trim().chars().take(60).collect();
+        // (SM-17) `**Label:** x`, `**Label**: x` and the like
+        let marks = |s: &str| -> String { s.trim_matches(|c: char| c == '*' || c == '_' || c.is_whitespace()).to_string() };
+        let first = first.trim().trim_start_matches(['*', '_', '#', '>', ' ']);
+        if let Some(rest) = first.strip_prefix("Label").and_then(|r| r.trim_start_matches(['*', '_', ' ']).strip_prefix(':')) {
+            let label: String = marks(rest).chars().take(60).collect();
             if !label.is_empty() {
                 let body = lines.collect::<Vec<_>>().join("\n").trim().to_string();
                 return (super::ask::clean_label(&label, &body), body);
@@ -1492,12 +1639,11 @@ fn take_label(text: String, n: usize) -> (String, String) {
 /// (WB-20) The entity a creation take holds: its first `nd-draft` block, lifted out of the text. Returns the text with a readable card of the entity in
 /// place of the block (name, summary, body, tags, GM-only notes) and the entity itself, ready to stage; None when the take wrote no usable block.
 fn lift_draft(text: &str) -> (String, Option<Map<String, Value>>) {
-    let Some(start) = text.find("```nd-draft") else { return (text.to_string(), None) };
-    let after = &text[start..];
-    let body_from = after.find('\n').map(|i| i + 1).unwrap_or(after.len());
-    let (block, end) = match after[body_from..].find("```") { Some(e) => (&after[body_from..body_from + e], start + body_from + e + 3), None => (&after[body_from..], text.len()) };
-    let item = super::drafts::items_of(block).into_iter().find(|o| o.get("name").and_then(Value::as_str).is_some_and(|n| !n.trim().is_empty()));
-    let rest = format!("{}{}", &text[..start], &text[end..]).trim().to_string();
+    let lines: Vec<&str> = text.split('\n').collect();
+    let Some(start) = lines.iter().position(|l| l.trim_start().starts_with("```nd-draft")) else { return (text.to_string(), None) };
+    let end = super::blocks::block_end(&lines, start).unwrap_or(lines.len());
+    let item = super::drafts::items_of(&lines[start + 1..end].join("\n")).into_iter().find(|o| o.get("name").and_then(Value::as_str).is_some_and(|n| !n.trim().is_empty()));
+    let rest = [&lines[..start], &lines[(end + 1).min(lines.len())..]].concat().join("\n").trim().to_string();
     match item {
         Some(o) => {
             let card = take_card(&o);
@@ -1528,9 +1674,10 @@ pub(super) fn take_card(o: &Map<String, Value>) -> String {
 }
 
 /// What the extra takes of a creation turn are told: the entity goes in one nd-draft block, with a name none of the earlier takes used
-fn create_take_text(names: &[String]) -> String {
+fn create_take_text(names: &[String], two_step: bool) -> String {
     let used = names.iter().filter(|n| !n.is_empty()).map(|n| format!("“{n}”")).collect::<Vec<_>>().join(", ");
-    format!(" Write the entity in one nd-draft block (the format above). Give it a name different from every earlier take ({used}); do not reuse a name, and make the idea itself different too.")
+    let how = if two_step { "Write one entry in the format above (`# Name` first)" } else { "Write the entity in one nd-draft block (the format above)" };
+    format!(" {how}. Give it a name different from every earlier take ({used}); do not reuse a name, and make the idea itself different too.")
 }
 
 /// The n answers of one question, one request after another. The first has already been streamed into
@@ -1541,12 +1688,16 @@ async fn variants_sequential(cfg: &Config, db: &Db, wid: i64, pid: i64, req: &Re
     let first_ms = p.started.elapsed().as_millis() as i64;
     let asks_ok = asks_allowed(req);
     let mut found: Vec<super::ask::Ask> = Vec::new();
+    repair_blocks(cfg, db, wid, p, 0).await?;
     let (label, body) = take_label(std::mem::take(&mut p.text), 1);
     // (WB-01) a take may end with an ask block: it is lifted out of the take (kept when the GM wants questions, dropped otherwise, never shown as JSON)
     let (body, got) = lift_ask(&body, asks_ok);
     if let (true, Some(a)) = (asks_ok, got) { found.push(a); }
     // (WB-20) a creation take is an entity: its block becomes `draft`, its text a readable card, its tab the entity's name
-    let (body, draft1) = if req.create { lift_draft(&body) } else { (body, None) };
+    let (body, mut draft1) = if req.create { lift_draft(&body) } else { (body, None) };
+    if p.two_step && draft1.is_none() {
+        draft1 = take_draft(cfg, db, wid, req, p, &body).await?;
+    }
     let label = match &draft1 { Some(d) => take_field(d, "name").chars().take(60).collect(), None => label };
     let mut names: Vec<String> = draft1.iter().map(|d| take_field(d, "name")).collect();
     let mut earlier: Vec<(String, String)> = vec![(label.clone(), body.chars().take(200).collect())];
@@ -1559,7 +1710,7 @@ async fn variants_sequential(cfg: &Config, db: &Db, wid: i64, pid: i64, req: &Re
     sync(p, true)?;
     for k in 2..=n {
         let started = Instant::now();
-        let approach = format!("{}{}", variant_text(k, n, &earlier, req.variant_hints.get(k - 1).map(|s| s.as_str()).unwrap_or("")), if req.create { create_take_text(&names) } else { String::new() });
+        let approach = format!("{}{}", variant_text(k, n, &earlier, req.variant_hints.get(k - 1).map(|s| s.as_str()).unwrap_or("")), if req.create { create_take_text(&names, p.two_step) } else { String::new() });
         p.text.clear();
         p.note = format!("Writing variant {k} of {n}…");
         p.phase = "writing".into();
@@ -1568,6 +1719,7 @@ async fn variants_sequential(cfg: &Config, db: &Db, wid: i64, pid: i64, req: &Re
         let line = super::settings::line(&sampling);
         let body = body_for(&prompt.messages(&approach, ""), &prompt.system, req.level != "off", &req.level, req.preserve, &sampling);
         let error = stream_answer(cfg, db, body, p).await?;
+        if error.is_empty() { repair_blocks(cfg, db, wid, p, 0).await?; }
         let raw = std::mem::take(&mut p.text);
         let mut draft: Option<Map<String, Value>> = None;
         let (label, content, state) = if error.is_empty() && !raw.trim().is_empty() {
@@ -1575,7 +1727,10 @@ async fn variants_sequential(cfg: &Config, db: &Db, wid: i64, pid: i64, req: &Re
             let (c, got) = lift_ask(&c, asks_ok);
             if let (true, Some(a)) = (asks_ok, got) { found.push(a); }
             let (c, l) = if req.create {
-                let (c, d) = lift_draft(&c);
+                let (c, mut d) = lift_draft(&c);
+                if p.two_step && d.is_none() {
+                    d = take_draft(cfg, db, wid, req, p, &c).await?;
+                }
                 let l = d.as_ref().map(|d| take_field(d, "name").chars().take(60).collect()).unwrap_or(l);
                 draft = d;
                 (c, l)
@@ -2243,10 +2398,18 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_take_s_label_may_be_bold() {
+        for first in ["Label: Grim one", "**Label:** Grim one", "**Label**: Grim one", "**Label: Grim one**", "## Label: Grim one"] {
+            assert_eq!(take_label(format!("{first}\nThe body."), 2), ("Grim one".to_string(), "The body.".to_string()), "{first}");
+        }
+        assert_eq!(take_label("Labels are sewn on.\nMore.".into(), 2).1, "Labels are sewn on.\nMore.");
+    }
+
+    #[test]
     fn assume_mode_is_told_to_end_with_the_block_of_choices() {
         for output in [Output::Answer, Output::EntityText, Output::Draft] {
-            assert!(closing_line(output, false, true).contains("then the one ```nd-ask block"));
-            assert!(!closing_line(output, false, false).contains("nd-ask"));
+            assert!(closing_line(output, false, false, true).contains("then the one ```nd-ask block"));
+            assert!(!closing_line(output, false, false, false).contains("nd-ask"));
         }
     }
 
@@ -2432,6 +2595,7 @@ fn apply_regen(db: &Connection, wid: i64, pid: i64, req: &Req, p: &Progress) {
     let (label, content) = take_label(p.text.clone(), req.regen_slot);
     // (WB-20) a rewritten entity take keeps its entity
     let (content, draft) = if req.create { lift_draft(&content) } else { (content, None) };
+    let draft = draft.or_else(|| p.take_draft.clone());
     let label = draft.as_ref().map(|d| take_field(d, "name").chars().take(60).collect::<String>()).unwrap_or(label);
     let state = if content.trim().is_empty() || (req.create && draft.is_none()) { "error" } else { "done" };
     let mut slot = json!({"n": req.regen_slot, "label": label, "content": content, "sampling": super::settings::line(&variant_sampling(&req.sampling, req.variant_base, req.regen_slot)), "ms": p.started.elapsed().as_millis() as i64, "state": state, "source": if req.create { "create" } else { "sequential" }});

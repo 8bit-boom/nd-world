@@ -110,7 +110,7 @@ Sampling is temperature / top_p / top_k / min_p, thinking then not thinking. Pre
 | Inkling 2 Mini | 1.0 / 1.0 / 0 / 0 | same | not sent | minimal to max | UD-IQ3_S |
 
 **Tiers** (`world_workbench/light.rs`, Workbench "Small model" setting): **Small** = 12B or less, or a window below 16k; **Compact** = above 12B with a file below the
-profile's "compact below" quant; **Large** = the rest. Small and Compact get the short instructions. Studio's `gguf_variant` (from `/api/inference/status`) is read for the
+profile's "compact below" quant; **Large** = the rest. Small and Compact get the short instructions, and ✨ Create in two steps (prose, then one extraction request). Studio's `gguf_variant` (from `/api/inference/status`) is read for the
 quant and beats what the model name says; without a profile the quant tags below UD-IQ3_S count, and an unknown size with such a tag is Small. The answer's details say the tier and why.
 
 **Read on 2026-12-24** (Hugging Face API and raw files, Unsloth's `.md` pages): Qwen's READMEs, `config.json` and chat templates for Qwen3.5 27B / 35B-A3B, Qwen3.6 27B / 35B-A3B
