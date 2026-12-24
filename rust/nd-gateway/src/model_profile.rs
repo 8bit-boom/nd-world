@@ -184,7 +184,7 @@ pub const PROFILES: &[Profile] = &[
         load: None,
         quirks: &[
             "Thinking is switched per request with the template's enable_thinking. It has no effort levels, so the Workbench's Medium and High add their own written-notes passes.",
-            "Sampling (Unsloth's table): thinking 1.0 / 0.95 / top_k 20 / min_p 0; non-thinking 0.7 / 0.8 / 20 / 0. Unsloth also lists presence penalty 1.5; nd-world does not send one. If answers loop, set a presence penalty in Studio or lower the temperature.",
+            "Sampling (Unsloth's table): thinking 1.0 / 0.95 / top_k 20 / min_p 0; non-thinking 0.7 / 0.8 / 20 / 0. Unsloth also lists presence penalty 1.5, which current Studio fills in itself when none is sent; a presence penalty set in Settings replaces it, and JSON steps are always sent 0.",
             "9B sizes: Q4_K_M 5.7 GB, Q6_K 7.5 GB, Q8_0 9.5 GB. On a 16 GB card Q6 or Q8 fits whole, so a 2-bit quant only costs quality.",
             "Unsloth: if the output is gibberish, check the context length is not set too low, or load with the KV cache in bf16.",
         ],

@@ -193,6 +193,10 @@ pub(crate) fn thinking_params(b: &Backend, model: &str, think: bool, extra: &Map
     if let Some(p) = prof.filter(|p| !p.effort_levels.is_empty()) {
         if effort != "off" && !p.accepts_effort(&effort) { effort.clear(); }
     }
+    // (SM-07) an on/off template with no levels (and none listed for this model or reported by Studio) gets no effort at all
+    if effort != "off" && prof.is_some_and(|p| p.thinking_switch && p.effort_levels.is_empty()) && crate::world_workbench::model_levels_from(b, model).1 == "default" {
+        effort.clear();
+    }
     let mut kwargs = Map::new();
     kwargs.insert("enable_thinking".into(), json!(on));
     // Qwen3.x templates: keep the earlier turns' reasoning in the history (Unsloth Studio's "Preserve thinking")
@@ -283,14 +287,15 @@ pub fn backend(db: &rusqlite::Connection) -> Option<Backend> {
     Some(Backend { scheme, host, base_path, key, model, options, per_model, thinking_effort, context_tokens })
 }
 
-/// `_translate_options`: ollama option names to the OpenAI body's (num_ctx dropped: fixed at model load; others unknown there dropped)
+/// `_translate_options`: ollama option names to the OpenAI body's (num_ctx dropped: fixed at model load; typical_p and repeat_last_n have no field in Studio's
+/// chat route; others unknown there dropped)
 fn translate_options(o: &Map<String, Value>) -> Map<String, Value> {
     let mut out = Map::new();
     for (k, v) in o {
         let name = match k.as_str() {
             "num_predict" => "max_tokens",
             "repeat_penalty" => "repetition_penalty",
-            "temperature" | "top_p" | "top_k" | "seed" | "min_p" => k.as_str(),
+            "temperature" | "top_p" | "top_k" | "seed" | "min_p" | "presence_penalty" | "frequency_penalty" => k.as_str(),
             _ => continue,
         };
         out.insert(name.into(), v.clone());
@@ -1444,6 +1449,12 @@ fn chat_request(b: &Backend, model: &str, system: &str, messages: &[Value], thin
     body.insert("messages".into(), Value::Array(full.clone()));
     body.insert("stream".into(), json!(false));
     body.extend(translate_options(&opts));
+    // (SM-07) a JSON answer repeats keys and quotes by design: no penalty, not the user's and not Studio's per-family default (1.5 for Qwen)
+    if format.is_some() || extra.get("_task").and_then(Value::as_str) == Some("structured") {
+        body.insert("presence_penalty".into(), json!(0));
+        body.remove("frequency_penalty");
+        body.remove("repetition_penalty");
+    }
     let (kwargs, effort) = thinking_params(b, model, think, extra);
     body.insert("chat_template_kwargs".into(), kwargs);
     if let Some(e) = effort { body.insert("reasoning_effort".into(), json!(e)); }
@@ -2580,6 +2591,35 @@ mod effort_tests {
         g.options.insert("temperature".into(), json!(0.5));
         let o = g.call_options("gemma", true, &ask(json!({"temperature": 0.9})));
         assert_eq!((o["top_k"].clone(), o["temperature"].clone()), (json!(7), json!(0.9)));
+    }
+
+    #[test]
+    fn penalties_reach_prose_and_never_json() {
+        let mut b = backend_with("low", json!({}));
+        for (k, v) in [("presence_penalty", 1.2), ("frequency_penalty", 0.4), ("repeat_penalty", 1.1), ("typical_p", 0.9), ("repeat_last_n", 64.0)] {
+            b.options.insert(k.into(), json!(v));
+        }
+        let ask_it = |b: &Backend, extra: Value, format: Option<&Value>| chat_request(b, "gemma", "s", &[], false, &ask(extra), format).0;
+        let prose = ask_it(&b, json!({}), None);
+        assert_eq!((prose["presence_penalty"].clone(), prose["frequency_penalty"].clone(), prose["repetition_penalty"].clone()), (json!(1.2), json!(0.4), json!(1.1)));
+        assert!(!prose.contains_key("typical_p") && !prose.contains_key("repeat_last_n"));
+        let schema = json!({"type": "object"});
+        for body in [ask_it(&b, json!({}), Some(&schema)), ask_it(&b, json!({"_task": "structured"}), None)] {
+            assert_eq!(body["presence_penalty"], json!(0), "{body:?}");
+            assert!(!body.contains_key("frequency_penalty") && !body.contains_key("repetition_penalty"), "{body:?}");
+        }
+    }
+
+    #[test]
+    fn a_switch_only_model_is_sent_no_effort() {
+        let b = backend_with("low", json!({}));
+        const Q35: &str = "unsloth/Qwen3.5-9B-GGUF";
+        assert_eq!(thinking_params(&b, Q35, true, &ask(json!({}))), (json!({"enable_thinking": true}), None));
+        assert_eq!(thinking_params(&b, Q35, true, &ask(json!({"_effort": "high"}))).1, None);
+        assert_eq!(thinking_params(&b, Q35, true, &ask(json!({"_effort": "off"}))), (json!({"enable_thinking": false}), None));
+        // levels listed for the model in Settings are sent
+        let own = backend_with("low", json!({Q35: {"thinking_levels": ["low", "high"]}}));
+        assert_eq!(thinking_params(&own, Q35, true, &ask(json!({}))).1, Some("low".to_string()));
     }
 
     #[test]

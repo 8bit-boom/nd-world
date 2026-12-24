@@ -364,3 +364,14 @@ async fn a_reasoning_block_the_server_did_not_split_never_reaches_the_saved_answ
         assert_eq!(fin["message"]["content"], "Answer two.", "{fin}");
     }
 }
+
+/// (SM-07) A chat answer carries the penalties from Settings; the ones Studio's chat route has no field for stay out.
+#[tokio::test]
+async fn a_chat_answer_carries_the_penalties_from_settings() {
+    let r = rig("wbs_penalties", "plain-model").await;
+    r.set_global("UPDATE app_settings SET ollama_presence_penalty = 1.2, ollama_frequency_penalty = 0.4, ollama_typical_p = 0.9, ollama_repeat_last_n = 64");
+    r.ask(json!({})).await;
+    let sent = r.answers().pop().unwrap();
+    assert_eq!((sent["presence_penalty"].as_f64(), sent["frequency_penalty"].as_f64()), (Some(1.2), Some(0.4)), "{sent}");
+    assert!(sent.get("typical_p").is_none() && sent.get("repeat_last_n").is_none(), "{sent}");
+}

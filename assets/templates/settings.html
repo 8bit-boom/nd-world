@@ -588,11 +588,11 @@ sudo docker compose -f /mnt/.ix-apps/app_configs/nd-world/versions/1.0.0/templat
             <input id="ollama-min-p" type="number" step="0.01" min="0" max="1" name="ollama_min_p" value="{{ settings.ollama_min_p if settings.ollama_min_p is not none else '' }}" placeholder="model default">
           </div>
           <div class="form-group">
-            <label for="ollama-typical-p">Typical P (0–1)</label>
+            <label for="ollama-typical-p">Typical P (0–1) <small>(not used by Unsloth Studio)</small></label>
             <input id="ollama-typical-p" type="number" step="0.01" min="0" max="1" name="ollama_typical_p" value="{{ settings.ollama_typical_p if settings.ollama_typical_p is not none else '' }}" placeholder="model default">
           </div>
           <div class="form-group">
-            <label for="ollama-repeat-last-n">Repeat look-back (repeat_last_n, -1 = whole context)</label>
+            <label for="ollama-repeat-last-n">Repeat look-back (repeat_last_n, -1 = whole context) <small>(not used by Unsloth Studio)</small></label>
             <input id="ollama-repeat-last-n" type="number" step="1" min="-1" name="ollama_repeat_last_n" value="{{ settings.ollama_repeat_last_n if settings.ollama_repeat_last_n is not none else '' }}" placeholder="model default">
           </div>
           <div class="form-group">
