@@ -1,28 +1,98 @@
 //! Help for small and heavily quantised local models: a guard that stops an answer that has started repeating itself (for every model), and
-//! "small-model mode", which sends far shorter instructions (only the tool notes the question needs, and a short way of asking).
+//! the model TIERS: which models get far shorter instructions (only the tool notes the question needs, and a short way of asking), and the settings per tier.
 
-/// Is this a model that does better with short instructions: up to 12B, or a 2- or 3-bit "extra small" quant, or a small context window?
-pub(crate) fn small_model(model: &str, window: i64) -> bool {
-    if window > 0 && window < 16_384 {
-        return true;
-    }
-    let name = model.to_lowercase();
-    // the quant tag: Q2 / IQ2 of any kind, and the XXS / XS 3-bit ones ("xss" is how some file lists spell XXS)
-    if ["q2_", "-q2", ":q2", "iq2", "q3_xxs", "q3_xs", "q3_xss", "iq3_xxs", "iq3_xs"].iter().any(|t| name.contains(t)) {
-        return true;
-    }
-    // the size in the name: "9b", "0.8b", "12b" ("27b" and "8x7b" style names are not small)
-    name.split(|c: char| !(c.is_ascii_alphanumeric() || c == '.'))
-        .filter_map(|part| part.strip_suffix('b').and_then(|n| n.parse::<f64>().ok()))
-        .any(|billions| billions <= 12.0)
+/// How much help a model needs (section 5 of docs/WORKBENCH_LARGE_MODELS_PLAN.md)
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Tier {
+    /// up to 12B, or a window below 16k
+    Small,
+    /// above 12B, from a file compressed enough to be unreliable
+    Compact,
+    /// above 12B otherwise
+    Large,
 }
 
-/// `light`: "on", "off", or anything else for automatic
-pub(crate) fn wanted(light: Option<&str>, model: &str, window: i64) -> bool {
-    match light {
-        Some("on") => true,
-        Some("off") => false,
-        _ => small_model(model, window),
+impl Tier {
+    pub(crate) fn name(self) -> &'static str {
+        match self { Tier::Small => "small", Tier::Compact => "compact", Tier::Large => "large" }
+    }
+}
+
+/// The tier and the settings that follow from it. Callers ask for a setting, never for a model name.
+#[derive(Clone, Debug)]
+pub(crate) struct Caps {
+    pub tier: Tier,
+    /// why this tier, for the turn's details
+    pub reason: String,
+    /// short tool notes and ask rules (Small and Compact)
+    pub short_instructions: bool,
+    // the rows below are read by the items that follow (SM-10, 14, 16, 18, 19; LM-05, 13, 15)
+    /// evidence tokens at off/low and at medium/high; `None` = by time (LM-13)
+    #[allow(dead_code)]
+    pub evidence_cap: Option<(i64, i64)>,
+    /// the thought is bounded by characters rather than by a token budget
+    #[allow(dead_code)]
+    pub thinking_char_cap: bool,
+    /// ✨ Create in two steps (prose, then extraction)
+    #[allow(dead_code)]
+    pub two_step_create: bool,
+    #[allow(dead_code)]
+    pub small_toolset: bool,
+    /// characters per audit piece; `None` = up to a quarter of the window
+    #[allow(dead_code)]
+    pub audit_piece_chars: Option<usize>,
+}
+
+fn tier_caps(tier: Tier, reason: String) -> Caps {
+    let small = tier == Tier::Small;
+    Caps {
+        tier,
+        reason,
+        short_instructions: tier != Tier::Large,
+        evidence_cap: match tier { Tier::Small => Some((4_000, 6_000)), Tier::Compact => Some((12_000, 20_000)), Tier::Large => None },
+        thinking_char_cap: small,
+        two_step_create: tier != Tier::Large,
+        small_toolset: small,
+        audit_piece_chars: match tier { Tier::Small => Some(2_500), Tier::Compact => Some(8_000), Tier::Large => None },
+    }
+}
+
+/// Without a profile: a file below this is compressed enough to need help (the 2-bit and XXS / XS 3-bit ones)
+const COMPACT_BELOW: &str = "iq3_s";
+
+/// The size in the name: "9b", "0.8b", "12b" (the smallest named; "8x7b" style names are unknown)
+fn size_in_name(model: &str) -> Option<f64> {
+    model.to_lowercase().split(|c: char| !(c.is_ascii_alphanumeric() || c == '.'))
+        .filter_map(|part| part.strip_suffix('b').and_then(|n| n.parse::<f64>().ok()))
+        .reduce(f64::min)
+}
+
+/// `setting`: "on" (Small), "compact", "off" (Large), anything else automatic. `variant` is Studio's `gguf_variant` for the loaded file.
+pub(crate) fn caps(setting: Option<&str>, model: &str, variant: Option<&str>, window: i64, profile: Option<&crate::model_profile::Profile>) -> Caps {
+    match setting {
+        Some("on") => return tier_caps(Tier::Small, "switched on by hand".into()),
+        Some("compact") => return tier_caps(Tier::Compact, "chosen by hand".into()),
+        Some("off") => return tier_caps(Tier::Large, "small-model mode switched off by hand".into()),
+        _ => {}
+    }
+    if window > 0 && window < 16_384 {
+        return tier_caps(Tier::Small, format!("a window of {window} tokens is below 16k"));
+    }
+    // the variant comes last, so it wins over what the name says
+    let quant = crate::model_profile::quant_tag(&format!("{model}:{}", variant.unwrap_or("")));
+    let size = profile.and_then(|p| p.layout).map(|l| l.billions).or_else(|| size_in_name(model));
+    let file = quant.as_deref().map_or_else(String::new, |q| format!(", {}", q.to_uppercase()));
+    if let Some(b) = size.filter(|b| *b <= 12.0) {
+        return tier_caps(Tier::Small, format!("{b}B is 12B or less{file}"));
+    }
+    let below = profile.map_or(COMPACT_BELOW, |p| p.compact_below);
+    let low = quant.as_deref().is_some_and(|q| crate::model_profile::quant_rank(q) < crate::model_profile::quant_rank(below));
+    let what = size.map_or_else(|| "size unknown".to_string(), |b| format!("{b}B"));
+    match (low, size) {
+        // an unknown size with a very low quant is treated as small, as before
+        (true, None) => tier_caps(Tier::Small, format!("{what}{file} is a very low quant")),
+        (true, Some(_)) => tier_caps(Tier::Compact, format!("{what}{file} is below {}", below.to_uppercase())),
+        (false, _) => tier_caps(Tier::Large, format!("{what}{file}")),
     }
 }
 
@@ -141,16 +211,48 @@ pub(crate) const STOPPED: &str = "\n\n*(Stopped here: the model started repeatin
 mod tests {
     use super::*;
 
+    fn tier(model: &str, variant: Option<&str>, window: i64) -> Tier {
+        caps(None, model, variant, window, crate::model_profile::for_model(model)).tier
+    }
+
     #[test]
-    fn small_and_low_quant_models_are_recognised() {
-        for m in ["unsloth/Qwen3.5-9B-GGUF:Q4_K_M", "gemma-3-4b-it", "qwen3.5-0.8b", "Qwen3.8-27B-GGUF:UD-IQ2_M", "Inkling-2-Mini-GGUF:Q3_XXS", "model-Q2_K_XL", "x:q3_xss"] {
-            assert!(small_model(m, 65_536), "{m}");
+    fn every_example_of_the_tier_table_lands_in_its_tier() {
+        use Tier::{Compact, Large, Small};
+        let (q38, ink, q4) = ("unsloth/Qwen3.8-27B-GGUF", "unsloth/Inkling-2-Mini-GGUF", "unsloth/Qwen4-35B-A3B-GGUF");
+        let table: &[(&str, &str, Tier)] = &[
+            ("unsloth/Qwen3.5-9B-GGUF", "Q4_K_M", Small), ("unsloth/Qwen3.5-9B-GGUF", "UD-IQ3_XXS", Small),
+            (q38, "UD-Q2_K_XL", Compact), (q38, "UD-IQ2_M", Compact), (q38, "UD-IQ3_XXS", Compact), (q38, "UD-IQ3_S", Large), (q38, "UD-Q3_K_XL", Large), (q38, "UD-Q4_K_XL", Large),
+            (ink, "UD-IQ2_M", Compact), (ink, "UD-IQ3_XXS", Compact), (ink, "UD-Q3_K_XL", Large), (ink, "UD-Q4_K_XL", Large),
+            (q4, "UD-IQ1_S", Compact), (q4, "UD-IQ1_M", Compact), (q4, "UD-IQ2_XXS", Compact), (q4, "UD-IQ2_XS", Large), (q4, "UD-IQ3_XXS", Large), (q4, "UD-Q2_K_XL", Large),
+            ("unsloth/Qwen3.5-27B-GGUF", "UD-IQ3_XXS", Compact), ("unsloth/Qwen3.6-35B-A3B-GGUF", "UD-Q4_K_XL", Large),
+        ];
+        for (model, variant, want) in table {
+            assert_eq!(tier(model, Some(variant), 65_536), *want, "{model} {variant}");
         }
-        for m in ["unsloth/Qwen3.8-27B-GGUF:UD-Q4_K_XL", "Inkling-2-Mini-GGUF:UD-Q4_K_XL", "llama-70b:Q3_K_M", "qwen3-32b", ""] {
-            assert!(!small_model(m, 65_536), "{m}");
+    }
+
+    #[test]
+    fn without_a_profile_the_name_and_the_tags_decide() {
+        use Tier::{Compact, Large, Small};
+        // above 12B a low quant gives Compact; an unknown size counts as before
+        for (m, want) in [("gemma-3-4b-it", Small), ("x-12b:Q8_0", Small), ("llama-70b:Q2_K", Compact), ("llama-70b:IQ3_XXS", Compact), ("llama-70b:Q3_K_M", Large), ("qwen3-32b", Large),
+            ("model-Q2_K_XL", Small), ("x:q3_xss", Small), ("x:IQ1_S", Small), ("x:ternary", Small), ("", Large), ("Mini", Large)] {
+            assert_eq!(tier(m, None, 65_536), want, "{m}");
         }
-        assert!(small_model("anything", 8192) && !small_model("anything", 0));
-        assert!(wanted(Some("on"), "llama-70b", 0) && !wanted(Some("off"), "gemma-3-4b", 0) && wanted(None, "gemma-3-4b", 0));
+        assert_eq!((tier("anything", None, 8192), tier("anything", None, 0)), (Small, Large));
+        // Studio's variant beats what the configured name says
+        assert_eq!(tier("llama-70b:Q8_0", Some("UD-IQ2_M"), 0), Compact);
+    }
+
+    #[test]
+    fn the_setting_overrides_and_the_reason_says_why() {
+        let c = |s| caps(Some(s), "llama-70b", None, 0, None);
+        assert_eq!((c("on").tier, c("off").tier, c("compact").tier), (Tier::Small, Tier::Large, Tier::Compact));
+        assert!(c("on").short_instructions && c("compact").short_instructions && !c("off").short_instructions);
+        assert_eq!((c("on").evidence_cap, c("compact").audit_piece_chars, c("off").two_step_create), (Some((4_000, 6_000)), Some(8_000), false));
+        let q = "unsloth/Qwen3.8-27B-GGUF";
+        let r = caps(Some("auto"), q, Some("UD-IQ3_XXS"), 65_536, crate::model_profile::for_model(q));
+        assert_eq!((r.tier, r.reason.as_str()), (Tier::Compact, "27B, IQ3_XXS is below IQ3_S"));
     }
 
     #[test]
