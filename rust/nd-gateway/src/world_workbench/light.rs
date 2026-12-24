@@ -26,20 +26,29 @@ pub(crate) fn wanted(light: Option<&str>, model: &str, window: i64) -> bool {
     }
 }
 
-const FILES: &str = "\n\nFILES: to make a file write ```nd-file pdf Name\\n<content>\\n``` (formats: pdf, docx, md, html, csv, xlsx, txt, json). Put the whole file inside the block.";
-const SCRIPT: &str = "\n\nMATHS AND DICE: write ```nd-script\\nprint(roll(\"2d6\").total);\\n``` and the server runs it. Never guess a number you can compute.";
-const CHART: &str = "\n\nCHARTS: write ```chart\\n{\"type\":\"bar\",\"title\":\"T\",\"x\":{\"values\":[\"a\",\"b\"]},\"series\":[{\"name\":\"n\",\"values\":[1,2]}]}\\n``` with real numbers only.";
-const STATS: &str = "\n\nSTATS of an entity: write ```nd-stats\\n{\"entity_id\":12}\\n``` and the server drafts them. Do not invent numbers.";
+const FILES: &str = "\n\nFILES: to make a file write ```nd-file pdf Name\n<content>\n``` (formats: pdf, docx, md, html, csv, xlsx, txt, json). Put the whole file inside the block.";
+const SCRIPT: &str = "\n\nMATHS AND DICE: write ```nd-script\nprint(roll(\"2d6\").total);\n``` and the server runs it. Never guess a number you can compute.";
+const CHART: &str = "\n\nCHARTS: write ```chart\n{\"type\":\"bar\",\"title\":\"T\",\"x\":{\"values\":[\"a\",\"b\"]},\"series\":[{\"name\":\"n\",\"values\":[1,2]}]}\n``` with real numbers only.";
+const STATS: &str = "\n\nSTATS of an entity: write ```nd-stats\n{\"entity_id\":12}\n``` and the server drafts them. Do not invent numbers.";
+
+/// A keyword and the words that start like it but mean something else.
+type Stem = (&'static str, &'static [&'static str]);
+
+/// Does a word of the request start with one of the stems (and not with one of its exceptions)? So "state" is not "stat" and "scroll" is not "roll".
+fn has_word(words: &[&str], stems: &[Stem]) -> bool {
+    words.iter().any(|w| stems.iter().any(|(stem, not)| w.starts_with(stem) && !not.iter().any(|n| w.starts_with(n))))
+}
 
 /// The tool notes of small-model mode: only those the latest request mentions (English or Russian)
 pub(crate) fn tool_text(request: &str) -> String {
     let t = request.to_lowercase();
-    let has = |words: &[&str]| words.iter().any(|w| t.contains(w));
+    let words: Vec<&str> = t.split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty()).collect();
     let mut out = String::new();
-    if has(&["file", "pdf", "docx", "handout", "download", "csv", "xlsx", "zip", "файл", "скача", "раздат", "документ"]) { out.push_str(FILES); }
-    if has(&["roll", "dice", "odds", "chance", "calculat", "random", "average", "generate a table", "кубик", "бросок", "шанс", "посчит", "рассчит", "случайн"]) { out.push_str(SCRIPT); }
-    if has(&["chart", "graph", "plot", "диаграм", "график"]) { out.push_str(CHART); }
-    if has(&["stat", "стат", "характеристик"]) { out.push_str(STATS); }
+    if has_word(&words, &[("file", &[]), ("pdf", &[]), ("docx", &[]), ("handout", &[]), ("download", &[]), ("csv", &[]), ("xlsx", &[]), ("zip", &[]), ("файл", &[]), ("скача", &[]), ("раздат", &[]), ("документ", &[])]) { out.push_str(FILES); }
+    if has_word(&words, &[("roll", &[]), ("dice", &[]), ("odds", &[]), ("chance", &["chancel"]), ("calculat", &[]), ("random", &[]), ("average", &[]), ("кубик", &[]), ("бросок", &[]), ("брось", &[]), ("шанс", &[]), ("посчит", &[]), ("рассчит", &[]), ("случайн", &[])])
+        || t.contains("generate a table") { out.push_str(SCRIPT); }
+    if has_word(&words, &[("chart", &["charter"]), ("graph", &[]), ("plot", &[]), ("диаграм", &[]), ("график", &[])]) { out.push_str(CHART); }
+    if has_word(&words, &[("stat", &["state", "station", "statu", "static"]), ("стат", &["статья", "статье", "статьи", "статей", "стать", "стату", "статич"]), ("характеристик", &[])]) { out.push_str(STATS); }
     out
 }
 
@@ -104,6 +113,26 @@ mod tests {
         assert!(tool_text("make a PDF handout").contains("nd-file") && !tool_text("make a PDF handout").contains("nd-script"));
         assert!(tool_text("брось кубик").contains("nd-script"));
         assert!(tool_text("draw a chart of the odds").contains("```chart"));
+    }
+
+    #[test]
+    fn words_that_only_look_like_a_keyword_add_nothing() {
+        for q in ["What is the current state of the paragraph about the scroll in the station?", "Show the profile of the chancellor's charter", "Статья о статуе и статусе гавани"] {
+            assert_eq!(tool_text(q), "", "{q}");
+        }
+        for (q, note) in [("make a PDF handout", "nd-file"), ("roll 2d6", "nd-script"), ("посчитай шанс", "nd-script"), ("give me its stats", "nd-stats"), ("Статистика стража", "nd-stats")] {
+            let out = tool_text(q);
+            assert!(out.contains(note) && out.matches("\n\n").count() == 1, "{q}: {out:?}");
+        }
+    }
+
+    #[test]
+    fn no_prompt_shows_a_literal_backslash_n() {
+        use super::super::{ask, tools};
+        for text in [FILES, SCRIPT, CHART, STATS, ASK_SHORT, tools::CHAT_TEXT, tools::AGENT_TEXT, tools::DRAFT_TEXT, ask::ASK_TEXT] {
+            assert!(!text.contains("\\n"), "{text}");
+        }
+        assert!(STATS.contains("```nd-stats\n{\"entity_id\":12}\n```"));
     }
 
     #[test]

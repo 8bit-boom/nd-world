@@ -733,7 +733,12 @@ async fn turn_body(cfg: &Config, db: &Db, wid: i64, pid: i64, req: &Req, p: &mut
     // small-model mode: much shorter instructions (light.rs)
     let small = super::light::wanted(Some(&req.light), &crate::ai::backend(&db.c()).map(|b| b.model).unwrap_or_default(), req.window);
     // the model may ask for files and calculations with fenced blocks the server runs when the answer is finished (tools.rs)
-    if small { system.push_str(&super::light::tool_text(&query)); } else { system.push_str(super::tools::CHAT_TEXT); }
+    // (SM-05) the small-mode notes follow the latest request and what was attached to it, not the retrieval query
+    let asked = {
+        let files = users.last().and_then(|m| m.get("attachments")).and_then(Value::as_array).map(|a| a.iter().filter_map(|x| x.get("name").and_then(Value::as_str)).collect::<Vec<_>>().join(" ")).unwrap_or_default();
+        format!("{} {files}", req.question)
+    };
+    if small { system.push_str(&super::light::tool_text(&asked)); } else { system.push_str(super::tools::CHAT_TEXT); }
     // whether the model may stop and ask the GM questions (the project's setting, the rounds left, "Ask me first"), and whether it may offer inline variants
     // a turn that will write several complete answers does not ask on the way (D4)
     // (WB-01) unless the GM's own message asks for questions, or ticked "Ask me first": then each take may end with one small ask block
