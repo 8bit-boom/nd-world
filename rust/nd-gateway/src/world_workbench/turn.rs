@@ -595,9 +595,7 @@ async fn stream_answer(cfg: &Config, db: &Db, body: Map<String, Value>, p: &mut 
         // a model stuck repeating itself (common with heavily quantised ones) is stopped: leaving the loop closes the stream
         if p.text.len() >= checked + 200 {
             checked = p.text.len();
-            if let Some(keep) = super::light::repeating_tail(&p.text[start..]) {
-                p.text.truncate(start + keep);
-                p.text.push_str(super::light::STOPPED);
+            if super::light::stop_loop(&mut p.text, start) {
                 p.diag.push("The model started repeating itself, so the answer was stopped there.".into());
                 p.dirty = true;
                 break;

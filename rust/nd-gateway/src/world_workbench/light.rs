@@ -61,6 +61,30 @@ const LOOK_BACK: usize = 4000;
 const MAX_UNIT: usize = 800;
 const MIN_REPEATS: usize = 5;
 const MIN_LOOPED: usize = 400;
+/// Inside a file, a paste-ready text or a table, rows repeat on purpose: only this much of it is a loop (SM-06)
+const BLOCK_LOOPED: usize = 1500;
+const BLOCK_REPEATS: usize = 40;
+
+/// The fence still open at the end of `text`: its length in backticks and its info string
+fn open_fence(text: &str) -> Option<(usize, &str)> {
+    let mut open = None;
+    for line in text.lines() {
+        let t = line.trim_start();
+        let ticks = t.len() - t.trim_start_matches('`').len();
+        match open {
+            None if ticks >= 3 => open = Some((ticks, t[ticks..].trim())),
+            Some((n, _)) if ticks >= n && t[ticks..].trim().is_empty() => open = None,
+            _ => {}
+        }
+    }
+    open
+}
+
+/// Is `text` at this point inside a block where repeated rows are expected?
+fn in_rows(text: &str) -> bool {
+    open_fence(text).is_some_and(|(_, info)| info.starts_with("nd-file") || info.starts_with("nd-text"))
+        || text.rfind('\n').and_then(|end| text[..end].lines().last()).is_some_and(|line| line.trim_start().starts_with('|'))
+}
 
 /// When `text` ends in the same stretch of words over and over: how many bytes of it to keep (everything up to and including the first copy).
 /// Runs of punctuation (`-----`, `=====`) are not a loop.
@@ -82,11 +106,33 @@ pub(crate) fn repeating_tail(text: &str) -> Option<usize> {
         }
         let looped = matched + unit;
         if looped >= MIN_LOOPED && looped / unit >= MIN_REPEATS && tail[n - unit..].iter().any(|(_, c)| c.is_alphabetic()) {
+            // blanks to fill in and table rules are not a loop
+            let filler = tail[n - unit..].iter().filter(|(_, c)| matches!(c, '_' | '|' | '-' | '.') || c.is_whitespace()).count();
+            if filler * 2 > unit {
+                continue;
+            }
             let start = n - looped;
-            return Some(tail.get(start + unit).map_or(text.len(), |(at, _)| *at));
+            let keep = tail.get(start + unit).map_or(text.len(), |(at, _)| *at);
+            if (looped >= BLOCK_LOOPED || looped / unit >= BLOCK_REPEATS) || !in_rows(&text[..keep]) {
+                return Some(keep);
+            }
         }
     }
     None
+}
+
+/// Cut a loop off the end of the answer that began at `start`, closing a block the cut falls inside, and say so. True when something was cut.
+pub(crate) fn stop_loop(text: &mut String, start: usize) -> bool {
+    let Some(keep) = repeating_tail(&text[start..]) else { return false };
+    text.truncate(start + keep);
+    if let Some(ticks) = open_fence(&text[start..]).map(|(n, _)| n) {
+        if !text.ends_with('\n') {
+            text.push('\n');
+        }
+        text.push_str(&"`".repeat(ticks));
+    }
+    text.push_str(STOPPED);
+    true
 }
 
 pub(crate) const STOPPED: &str = "\n\n*(Stopped here: the model started repeating itself. Ask again, or lower the temperature.)*";
@@ -143,6 +189,36 @@ mod tests {
         let keep = repeating_tail(&text).expect("a loop");
         assert!(keep <= start.len() + line.len() * 2 && text[..keep].starts_with(start), "{keep}");
         assert!(repeating_tail(&format!("Дом. {}", "и снова дождь, ".repeat(60))).is_some());
+    }
+
+    #[test]
+    fn a_blank_form_survives() {
+        let form = "Name: ______   HP: ____\n".repeat(40);
+        assert_eq!(repeating_tail(&format!("```nd-file pdf Sheet\n{form}")), None);
+        assert_eq!(repeating_tail(&format!("Print this.\n\n{form}")), None);
+    }
+
+    #[test]
+    fn rows_inside_a_file_or_a_table_may_repeat_up_to_a_point() {
+        let row = "Goblin scout, spear, leather, camp watch\n";
+        for head in ["```nd-file csv Camp\n", "```nd-text\n", "| who | gear |\n|---|---|\n"] {
+            let row = if head.starts_with('|') { "| Goblin scout | spear and leather, camp watch |\n" } else { row };
+            assert_eq!(repeating_tail(&format!("{head}{}", row.repeat(15))), None, "{head}");
+            assert!(repeating_tail(&format!("{head}{}", row.repeat(45))).is_some(), "{head}");
+        }
+        assert!(repeating_tail(&format!("Camp:\n{}", row.repeat(15))).is_some(), "the same rows in prose are a loop");
+    }
+
+    #[test]
+    fn a_loop_inside_a_block_ends_closed_with_the_note_outside() {
+        let mut text = format!("Before. ```nd-draft\n{{\"name\":\"A\",\"body\":\"{}", "The guard walks the pier. ".repeat(40));
+        let start = 0;
+        text = text.replacen("Before. ", "Here it is.\n", 1);
+        assert!(stop_loop(&mut text, start));
+        assert!(text.ends_with(&format!("\n```{STOPPED}")), "{text}");
+        assert!(open_fence(&text).is_none() && text.len() < 200, "{text}");
+        let mut prose = "The guard walks the pier. ".repeat(40);
+        assert!(stop_loop(&mut prose, 0) && prose.ends_with(STOPPED) && !prose.contains("```"));
     }
 
     #[test]
