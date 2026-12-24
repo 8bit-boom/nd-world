@@ -189,7 +189,7 @@ pub(crate) fn start(cfg: &Config, db: &Connection, wid: i64, pid: i64, input: &M
     if running(db, wid, pid) {
         return (409, json!({"ok": false, "detail": "A long text is already being written in this project: wait for it, or cancel it first"}));
     }
-    let est = tune::estimate(words, russian, crate::ai_stats::context::window_for(0), 0, "off");
+    let est = tune::estimate(words, russian, crate::ai_stats::context::window_for(0), 0, "off", super::light::Tier::Large);
     let st = State::default();
     let Some(jid) = agent::insert_job(db, wid, pid, PLAYBOOK, &json!([{"step": "write", "detail": format!("Outline, then about {} sections", est.sections)}]), &result_of(&p, &st)) else {
         return (500, json!({"ok": false, "detail": "Could not start the long text"}));
@@ -266,11 +266,22 @@ fn save_draft(db: &Connection, wid: i64, pid: i64, jid: i64, p: &Params, st: &St
 
 /// One plain-text request for a section: its text (cleaned), and whether the answer was cut by the length limit
 async fn write_section(backend: &crate::ai::Backend, model: &str, user: &str, p: &Params) -> Result<(String, bool), String> {
-    let est = tune::estimate(p.section_words(), p.russian, crate::ai_stats::context::window_for(0), 0, "off");
+    let est = tune::estimate(p.section_words(), p.russian, crate::ai_stats::context::window_for(0), 0, "off", super::light::Tier::Large);
     let mut extra = Map::new();
     extra.insert("temperature".into(), json!(tune::nudged_temperature(&p.creativity, SECTION_TEMPERATURE).unwrap_or(SECTION_TEMPERATURE)));
-    extra.insert("num_predict".into(), json!(est.max_tokens));
-    let out = crate::ai::chat_detail(backend, model, SECTION_SYSTEM, &[json!({"role": "user", "content": user})], false, &extra, None).await;
+    // the length of the section alone: a model that thinks anyway (or is asked to) gets the room for that on top (SM-11)
+    extra.insert("num_predict".into(), json!(est.answer_tokens));
+    // (LM-07) sections are written at a low level, when the model has one and the GM chose no level
+    let low = crate::ai::level_for_task(backend, model, "section") == Some("low");
+    if low {
+        extra.insert("_effort".into(), json!("low"));
+    }
+    let mut out = crate::ai::chat_detail(backend, model, SECTION_SYSTEM, &[json!({"role": "user", "content": user})], low, &extra, None).await;
+    // (SM-09) only a thought came back: once more without thinking
+    if out.text.trim().is_empty() && !out.reasoning.is_empty() {
+        extra.remove("_effort");
+        out = crate::ai::chat_detail(backend, model, SECTION_SYSTEM, &[json!({"role": "user", "content": format!("{user}\n\nAnswer now.")})], false, &extra, None).await;
+    }
     if out.status != 200 && !out.error.is_empty() { return Err(clean(&out.error, 240)); }
     let text = super::paste::clean_paste_text(out.text.trim().trim_start_matches("```markdown").trim_start_matches("```md").trim_start_matches("```").trim_end_matches("```").trim());
     if text.trim().is_empty() { return Err("The model gave an empty section".into()); }
@@ -289,7 +300,7 @@ async fn run(cfg: Config, wid: i64, pid: i64, jid: i64, p: Params, mut st: State
     let (model, _) = crate::ai::resolve_model(&backend, &asked).await;
     // 1. the outline (kept on the row, so Continue does not make it again)
     if st.outline.is_empty() {
-        let n = (tune::estimate(p.words, p.russian, 0, 0, "off").sections as usize).clamp(1, MAX_SECTIONS);
+        let n = (tune::estimate(p.words, p.russian, 0, 0, "off", super::light::Tier::Large).sections as usize).clamp(1, MAX_SECTIONS);
         let layout = skeleton_headings(if p.kind.is_empty() { &p.request } else { &p.kind });
         let user = {
             let Some(db) = writes::open(&cfg) else { return };

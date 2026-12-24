@@ -30,8 +30,7 @@ pub(crate) struct Caps {
     /// evidence tokens at off/low and at medium/high; `None` = by time (LM-13)
     #[allow(dead_code)]
     pub evidence_cap: Option<(i64, i64)>,
-    /// the thought is bounded by characters rather than by a token budget
-    #[allow(dead_code)]
+    /// the thought is bounded by characters too, not only by a token budget (SM-10)
     pub thinking_char_cap: bool,
     /// ✨ Create in two steps (prose, then extraction)
     #[allow(dead_code)]
@@ -94,6 +93,12 @@ pub(crate) fn caps(setting: Option<&str>, model: &str, variant: Option<&str>, wi
         (true, Some(_)) => tier_caps(Tier::Compact, format!("{what}{file} is below {}", below.to_uppercase())),
         (false, _) => tier_caps(Tier::Large, format!("{what}{file}")),
     }
+}
+
+/// The tier of `model` as `b` talks to it, from the variant Studio reported and `setting` (the composer's "light" choice; None = automatic)
+pub(crate) fn caps_for(b: &crate::ai::Backend, model: &str, setting: Option<&str>, window: i64) -> Caps {
+    let variant = super::model_facts(model).and_then(|f| f.variant);
+    caps(setting, model, variant.as_deref(), window, crate::model_profile::active(&b.per_model, model))
 }
 
 const FILES: &str = "\n\nFILES: to make a file write ```nd-file pdf Name\n<content>\n``` (formats: pdf, docx, md, html, csv, xlsx, txt, json). Put the whole file inside the block.";

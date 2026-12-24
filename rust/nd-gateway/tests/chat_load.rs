@@ -98,3 +98,38 @@ async fn the_chat_model_loads_with_memory_settings_and_studios_facts_are_shown()
     let req = Request::builder().uri("/api/ai/unsloth/chat/facts").body(Body::empty()).unwrap();
     assert_ne!(app.oneshot(req).await.unwrap().status(), StatusCode::OK);
 }
+
+#[tokio::test]
+async fn a_studio_that_refuses_the_thinking_cap_still_loads_the_model() {
+    let seen: Arc<Mutex<Vec<Value>>> = Arc::new(Mutex::new(vec![]));
+    let s2 = seen.clone();
+    let url = common::mock_studio(axum::Router::new().route("/api/inference/load", axum::routing::post(move |body: axum::Json<Value>| {
+        let s = s2.clone();
+        async move {
+            s.lock().unwrap().push(body.0.clone());
+            if body.0.get("reasoning_budget").is_some() {
+                (StatusCode::UNPROCESSABLE_ENTITY, axum::Json(json!({"detail": [{"loc": ["body", "reasoning_budget"], "msg": "Extra inputs are not permitted"}]})))
+            } else {
+                (StatusCode::OK, axum::Json(json!({"status": "loaded"})))
+            }
+        }
+    }))).await;
+    let t = common::start_with("load_cap.db", &["login", "pages", "writes", "ai", "auth"], "k").await;
+    common::point_ai_at(&t, &url);
+    let body = json!({"repo_id": "a/b", "reasoning_budget": 4096, "reasoning_budget_message": "Time is up. Answer now."});
+    let (st, _, v) = common::send(&t.app, "POST", "/api/ai/unsloth/chat/load", &t.gm, Some(body), &[]).await;
+    assert_eq!(st, StatusCode::OK, "{v}");
+    let id = serde_json::from_str::<Value>(&v).unwrap()["id"].as_str().unwrap().to_string();
+    let mut state = Value::Null;
+    for _ in 0..60 {
+        let (_, _, s) = common::send(&t.app, "GET", &format!("/api/ai/unsloth/chat/op?id={id}"), &t.gm, None, &[]).await;
+        state = serde_json::from_str(&s).unwrap_or(Value::Null);
+        if state["state"] == "done" || state["state"] == "failed" { break; }
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    }
+    assert_eq!(state["state"], "done", "{state}");
+    assert!(state["message"].as_str().unwrap().contains("without it"), "{state}");
+    let sent = seen.lock().unwrap().clone();
+    assert_eq!(sent.len(), 2);
+    assert!(sent[1].get("reasoning_budget").is_none() && sent[1].get("reasoning_budget_message").is_none() && sent[1]["model_path"] == "a/b", "{sent:?}");
+}

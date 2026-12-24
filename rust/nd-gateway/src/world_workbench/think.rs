@@ -6,10 +6,14 @@
 //! * `medium` a thinking pass first (working notes from the evidence: facts, gaps, risks, a plan), then the answer with those notes in front of it.
 //! * `high`   the thinking pass, a review of those notes against the evidence, then the answer.
 //!
+//! (LM-05) A model that thinks by itself does all of that inside ONE request, so it gets no written passes unless "Extra thinking passes" is ticked.
+//! A model that cannot keeps them; a Small one (SM-08) gets a single notes pass, with the thinking switch off.
+//!
 //! Every pass also asks the model for its native reasoning effort (models without it ignore that).
 
 use serde_json::{json, Map, Value};
 
+use super::light::Tier;
 use super::Think;
 use crate::ai::{generate_chat_format, Backend};
 
@@ -20,24 +24,43 @@ fn failed(t: &str) -> bool {
     t.starts_with("[AI ") || t.starts_with("[empty response")
 }
 
-/// The working notes for a request (medium: one pass; high: and a review of them). Empty when the level has none or the model failed to give any.
+/// (LM-05, SM-08) The written passes before an answer: how many (0, 1 notes, 2 notes and their review) and whether they think.
+/// `level` is the tier of extra work (off / low / medium / high), `native`: the model thinks by itself, `on`: thinking is asked for.
+pub(crate) fn notes_plan(level: &str, native: bool, on: bool, extra_passes: bool, tier: Tier) -> (u8, bool) {
+    let full = match level { "medium" => 1, "high" => 2, _ => return (0, on) };
+    if extra_passes { (full, on) }
+    else if native && on { (0, on) }
+    else if !native && tier == Tier::Small { (1, false) }
+    else { (full, on) }
+}
+
+/// The request options of a job's model call, with the model's tier, so the room for the thought is the tier's
+fn options(b: &Backend, model: &str, think: &Think) -> (Map<String, Value>, Tier) {
+    let tier = super::light::caps_for(b, model, Some(&think.light), crate::long_io::known_window()).tier;
+    let mut extra = think.extra(b);
+    extra.insert("_tier".into(), json!(tier.name()));
+    (extra, tier)
+}
+
+/// The working notes for a request (`notes_plan`). Empty when there are none to write or the model failed to give any.
 pub(crate) async fn working_notes(b: &Backend, model: &str, system: &str, messages: &[Value], think: &Think) -> String {
-    if !matches!(think.name(), "medium" | "high") {
+    let (extra, tier) = options(b, model, think);
+    let (passes, on) = notes_plan(think.name(), super::native_thinking(b, model), think.on, think.extra_passes, tier);
+    if passes == 0 {
         return String::new();
     }
-    let extra = think.extra(b);
     let sys = format!("{system}{THINKING_PHASE}");
-    let notes = generate_chat_format(b, model, &sys, messages, think.on, &extra, None).await;
+    let notes = generate_chat_format(b, model, &sys, messages, on, &extra, None).await;
     if failed(&notes) || notes.trim().is_empty() {
         return String::new();
     }
-    if think.name() != "high" {
+    if passes < 2 {
         return notes.trim().to_string();
     }
     let mut again: Vec<Value> = messages.to_vec();
     again.push(json!({"role": "assistant", "content": notes.trim()}));
     again.push(json!({"role": "user", "content": REVIEW_PHASE}));
-    let reviewed = generate_chat_format(b, model, &sys, &again, think.on, &extra, None).await;
+    let reviewed = generate_chat_format(b, model, &sys, &again, on, &extra, None).await;
     if failed(&reviewed) || reviewed.trim().is_empty() { notes.trim().to_string() } else { reviewed.trim().to_string() }
 }
 
@@ -53,7 +76,7 @@ pub(crate) fn with_notes(system: &str, notes: &str) -> String {
 pub(crate) async fn deliberate(b: &Backend, model: &str, system: &str, messages: &[Value], think: &Think, format: Option<&Value>) -> String {
     let notes = working_notes(b, model, system, messages, think).await;
     let sys = format!("{}{}", with_notes(system, &notes), think.method());
-    let extra: Map<String, Value> = think.extra(b);
+    let (extra, _) = options(b, model, think);
     generate_chat_format(b, model, &sys, messages, think.on, &extra, format).await
 }
 
@@ -61,5 +84,30 @@ pub(crate) async fn deliberate(b: &Backend, model: &str, system: &str, messages:
 pub(crate) async fn deliberate_low(b: &Backend, model: &str, system: &str, messages: &[Value], think: &Think, format: Option<&Value>) -> String {
     let notes = working_notes(b, model, system, messages, think).await;
     let sys = format!("{}{}", with_notes(system, &notes), think.method());
-    generate_chat_format(b, model, &sys, messages, think.on, &think.extra_low(b), format).await
+    let (mut extra, _) = options(b, model, think);
+    extra.entry("temperature").or_insert(json!(0.2));
+    generate_chat_format(b, model, &sys, messages, think.on, &extra, format).await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn passes_per_level_tier_and_kind_of_model() {
+        use Tier::{Compact, Large, Small};
+        for tier in [Small, Compact, Large] {
+            for level in ["off", "low"] {
+                assert_eq!(notes_plan(level, false, true, true, tier).0, 0, "{level}");
+            }
+            for level in ["medium", "high"] {
+                // a model that thinks by itself: one request, in every tier; the tick wins
+                assert_eq!(notes_plan(level, true, true, false, tier).0, 0, "{level} {tier:?}");
+                assert_eq!(notes_plan(level, true, true, true, tier), (if level == "high" { 2 } else { 1 }, true), "{level} {tier:?}");
+            }
+        }
+        assert_eq!((notes_plan("medium", false, true, false, Compact), notes_plan("high", false, true, false, Large)), ((1, true), (2, true)));
+        assert_eq!((notes_plan("medium", false, true, false, Small), notes_plan("high", false, true, false, Small)), ((1, false), (1, false)));
+        assert_eq!(notes_plan("high", false, true, true, Small), (2, true));
+    }
 }

@@ -586,6 +586,17 @@ pub fn think_room(level: &str) -> i64 {
     }
 }
 
+/// The effort a build asks the model to think at, if any. `"brief"` is the low level a Workbench batch item runs at (LM-07); the dialog's own "low" stays
+/// "not thinking", as before.
+fn asked_level(think: &str) -> Option<&'static str> {
+    match think {
+        "high" => Some("high"),
+        "medium" => Some("medium"),
+        "brief" => Some("low"),
+        _ => None,
+    }
+}
+
 /// The level a Thinking choice of the dialog stands for ("off" and the like are the lowest).
 pub fn level_of_choice(think: &str) -> &'static str {
     match think {
@@ -791,13 +802,17 @@ pub async fn ask_build(a: &Ask<'_>, progress: &dyn Fn(u8, &str) -> bool) -> Answ
         let max_tokens = nb[(t - 1) as usize];
         let mut extra = Map::new();
         extra.insert("num_predict".into(), json!(max_tokens));
+        // the ladder's budgets count the thought (`think_room`) wherever the first try was sized for one
+        if level != "none" {
+            extra.insert("_roomed".into(), json!(true));
+        }
         extra.insert("temperature".into(), json!(if t == 1 { a.temperature } else { a.temperature.min(0.3) }));
         let (system, user, format, think): (&str, String, Option<&Value>, bool) = match t {
             1 => {
                 for (k, v) in think_extra(a, 1) {
                     extra.insert(k, v);
                 }
-                (a.system, a.user.to_string(), Some(a.schema), a.think == "medium" || a.think == "high")
+                (a.system, a.user.to_string(), Some(a.schema), asked_level(a.think).is_some())
             }
             2 => {
                 extra.insert("_task".into(), json!("structured"));
@@ -891,19 +906,18 @@ pub async fn ask_build(a: &Ask<'_>, progress: &dyn Fn(u8, &str) -> bool) -> Answ
 
 /// How much the model will reason on the first try, for the budget: what the dialog's Thinking asks for, as the model's template turns it into a level.
 pub fn level_for(b: &Backend, model: &str, think: &str) -> &'static str {
-    let on = think == "medium" || think == "high";
     let mut extra = Map::new();
-    if on {
-        extra.insert("_effort".into(), json!(think));
+    if let Some(l) = asked_level(think) {
+        extra.insert("_effort".into(), json!(l));
     }
-    crate::ai::reasoning_level(b, model, on, &extra, true)
+    crate::ai::reasoning_level(b, model, extra.contains_key("_effort"), &extra, true)
 }
 
 /// The extra options of try 1: the GM's Thinking as the request's own effort, so a profile model does think when it was asked to.
 fn think_extra(a: &Ask<'_>, _t: u8) -> Map<String, Value> {
     let mut m = Map::new();
-    if a.think == "medium" || a.think == "high" {
-        m.insert("_effort".into(), json!(a.think));
+    if let Some(l) = asked_level(a.think) {
+        m.insert("_effort".into(), json!(l));
     }
     m
 }

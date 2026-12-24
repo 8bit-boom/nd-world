@@ -267,7 +267,9 @@ async fn ask_conflicts(backend: &crate::ai::Backend, model: &str, user: &str) ->
     let kit = answer::Kit { parse_json: &parse_json, parse_lines: &parse_lines, normalize: normalize_conflicts, system_lines: "You check a draft against passages. Reply with plain lines only: one line per conflict as CONFLICT: <claim> || <passage label> || <exact quote>, or the single word NONE.", lines_suffix: "\n\nANSWER FORMAT (plain text, not JSON): one line per conflict: CONFLICT: <claim> || <passage label> || <exact quote>. If nothing conflicts, reply NONE.".into(), need: 1_200 };
     let window = crate::ai_stats::context::window_for(0);
     let prompt_tokens = crate::long_io::est(user) + crate::long_io::est(CHECK_SYSTEM) + 60;
-    let ask = answer::Ask { backend, model, system: CHECK_SYSTEM, user, schema: &schema, fields: vec![], think: "off", window, prompt_tokens, temperature: CHECK_TEMPERATURE, start_try: 1, kit: Some(&kit) };
+    // (LM-07) finding conflicts is worth a high level, when the model thinks and the GM chose no level
+    let think = if crate::ai::level_for_task(backend, model, "conflicts") == Some("high") { "high" } else { "off" };
+    let ask = answer::Ask { backend, model, system: CHECK_SYSTEM, user, schema: &schema, fields: vec![], think, window, prompt_tokens, temperature: CHECK_TEMPERATURE, start_try: 1, kit: Some(&kit) };
     let ans = answer::ask_build(&ask, &|_, _| true).await;
     match ans.draft {
         Some(d) => Ok(d["conflicts"].as_array().cloned().unwrap_or_default()),

@@ -581,11 +581,15 @@ pub(crate) struct Think {
     /// the sampling the user asked for in the Workbench (the project's, over which a request's one-off), empty = the layers below
     pub sampling: Map<String, Value>,
     tier: &'static str,
+    /// "Extra thinking passes" was ticked: written notes even for a model that thinks by itself
+    pub extra_passes: bool,
+    /// the small-model mode choice of the project ("", "auto", "on", "compact", "off"): it decides the model's tier (light.rs)
+    pub light: String,
 }
 
 impl Default for Think {
     fn default() -> Self {
-        Think { on: false, effort: String::new(), preserve: false, sampling: Map::new(), tier: "off" }
+        Think { on: false, effort: String::new(), preserve: false, sampling: Map::new(), tier: "off", extra_passes: false, light: String::new() }
     }
 }
 
@@ -724,7 +728,7 @@ pub(crate) fn model_levels(b: &crate::ai::Backend, model: &str) -> Vec<String> {
 impl Think {
     /// Saved on a job that stopped to ask the GM, so the job that carries on thinks exactly as it did.
     pub(crate) fn to_value(&self) -> Value {
-        json!({"on": self.on, "effort": self.effort, "preserve": self.preserve, "sampling": self.sampling, "tier": self.tier})
+        json!({"on": self.on, "effort": self.effort, "preserve": self.preserve, "sampling": self.sampling, "tier": self.tier, "extra_passes": self.extra_passes, "light": self.light})
     }
 
     pub(crate) fn from_value(v: &Value) -> Think {
@@ -734,7 +738,8 @@ impl Think {
             "high" => "high",
             _ => "off",
         };
-        Think { on: v.get("on").and_then(Value::as_bool).unwrap_or(false), effort: v.get("effort").and_then(Value::as_str).unwrap_or("").to_string(), preserve: v.get("preserve").and_then(Value::as_bool).unwrap_or(false), sampling: v.get("sampling").cloned().and_then(|x| x.as_object().cloned()).unwrap_or_default(), tier }
+        Think { on: v.get("on").and_then(Value::as_bool).unwrap_or(false), effort: v.get("effort").and_then(Value::as_str).unwrap_or("").to_string(), preserve: v.get("preserve").and_then(Value::as_bool).unwrap_or(false), sampling: v.get("sampling").cloned().and_then(|x| x.as_object().cloned()).unwrap_or_default(), tier,
+            extra_passes: v.get("extra_passes").and_then(Value::as_bool).unwrap_or(false), light: v.get("light").and_then(Value::as_str).unwrap_or("").to_string() }
     }
 
     /// A level of `levels` (any case), or the nearest one for a standard name the model lacks; `None` for anything else.
@@ -749,7 +754,7 @@ impl Think {
         let pos = on_levels.iter().position(|x| **x == l)?;
         let n = on_levels.len();
         let tier = tier_of(pos, n);
-        Some(Think { on: true, effort: l, preserve: false, sampling: Map::new(), tier })
+        Some(Think { on: true, effort: l, preserve: false, sampling: Map::new(), tier, ..Think::default() })
     }
     /// The job's own choice (a level string, or true/false), if it made one.
     pub(crate) fn asked(v: Option<&Value>, levels: &[String]) -> Option<Think> {
@@ -771,6 +776,9 @@ impl Think {
             _ => ins.get("preserve_thinking").and_then(Value::as_bool).unwrap_or(false),
         };
         t.sampling = settings::explicit(db, wid, pid, input);
+        t.extra_passes = input.get("extra_passes").and_then(Value::as_bool).unwrap_or(false);
+        t.light = input.get("light").and_then(Value::as_str).map(str::to_string)
+            .or_else(|| settings::project_composer(db, wid, pid).get("light").and_then(Value::as_str).map(str::to_string)).unwrap_or_default();
         t
     }
     /// The tier that decides how much extra work is done: off / low / medium / high.
@@ -792,12 +800,9 @@ impl Think {
         }
         // the user's own sampling wins over everything (the output cap too, over the thinking headroom)
         m.extend(self.sampling.iter().map(|(k, v)| (k.clone(), v.clone())));
-        m
-    }
-    /// For extract passes: low temperature unless the user set one (their explicit sampling still wins)
-    pub(crate) fn extra_low(&self, b: &crate::ai::Backend) -> Map<String, Value> {
-        let mut m = self.extra(b);
-        m.entry("temperature").or_insert(json!(0.2));
+        if self.sampling.contains_key("num_predict") {
+            m.insert("_user_cap".into(), json!(true));
+        }
         m
     }
     /// A deeper level reads more evidence and lets the agent take more steps (and think.rs does more passes), so the results really differ.
@@ -3151,7 +3156,7 @@ fn blocking(
             let russian = input.get("language").and_then(Value::as_str).map(|l| l == "ru").unwrap_or_else(|| tune::is_russian(input.get("text").and_then(Value::as_str).unwrap_or("")));
             let window = input.get("window").and_then(Value::as_i64).unwrap_or(0);
             let think = input.get("think").and_then(Value::as_str).unwrap_or("off");
-            reply(StatusCode::OK, &json!({"ok": true, "russian": russian, "estimate": tune::estimate(words, russian, window, 0, think), "threshold_words": if russian { tune::SECTIONS_ABOVE_WORDS_RU } else { tune::SECTIONS_ABOVE_WORDS_EN }}))
+            reply(StatusCode::OK, &json!({"ok": true, "russian": russian, "estimate": tune::estimate(words, russian, window, 0, think, crate::ai::backend(&db).map_or(light::Tier::Large, |b| light::caps_for(&b, &b.model, input.get("light").and_then(Value::as_str), window).tier)), "threshold_words": if russian { tune::SECTIONS_ABOVE_WORDS_RU } else { tune::SECTIONS_ABOVE_WORDS_EN }}))
         }
         Route::CheckChange(pid, cid) => {
             if !project_exists(&db, wid, pid) {
@@ -3513,7 +3518,7 @@ fn blocking(
                 "INSERT INTO chat_jobs (world_id,created_by_user_id,prompt,messages_json,system,model,options_json,status,created_at,updated_at)
                  VALUES (?1,?2,?3,?4,?5,'',?8,'pending',?6,?7)",
                 params![wid,actor.user_id,clean(&prompt,500),messages,system,now_secs(),now_secs(),
-                    if think.on { json!({"_think": true, "_effort": think.effort, "_level": think.effort, "_preserve": think.preserve}).to_string() } else { "{}".to_string() }],
+                    if think.on { json!({"_think": true, "_effort": think.effort, "_level": think.effort, "_preserve": think.preserve, "_extra_passes": think.extra_passes, "_light": think.light}).to_string() } else { "{}".to_string() }],
             ).is_ok().then(|| db.last_insert_rowid());
             let Some(chat_id) = chat_id else {
                 return detail(
@@ -4152,6 +4157,13 @@ mod term_tests {
     }
 }
 
+/// The model thinks by itself: it has Effort levels of its own (what Studio reported, or an override) or its profile says so. Then the extra
+/// written-notes passes are skipped (LM-05).
+pub(crate) fn native_thinking(b: &crate::ai::Backend, model: &str) -> bool {
+    !studio_levels(model).is_empty() || crate::model_profile::active(&b.per_model, model).is_some_and(|p| p.native_reasoning())
+        || b.per_model.get(model).and_then(|m| m.get("thinking_levels")).and_then(Value::as_array).is_some_and(|l| !l.is_empty())
+}
+
 /// What the effort controls need to know about the model the app talks to: its levels (Off first), where they came from, whether the model reasons natively,
 /// and what the Off entry really sends (Inkling has no off switch: Off is its lowest level, `none` only with the experimental switch).
 pub(crate) fn levels_report(db: &Connection) -> Value {
@@ -4159,9 +4171,7 @@ pub(crate) fn levels_report(db: &Connection) -> Value {
         return json!({"ok": true, "levels": DEFAULT_LEVELS, "model": "", "native": false, "source": "default", "off_sends": Value::Null});
     };
     let (levels, source) = model_levels_from(&b, &b.model);
-    // native: the model has Effort levels of its own (what Studio reported, or an override) - the page then skips the extra written-notes passes
-    let native = !studio_levels(&b.model).is_empty() || crate::model_profile::active(&b.per_model, &b.model).is_some_and(|p| p.native_reasoning())
-        || b.per_model.get(&b.model).and_then(|m| m.get("thinking_levels")).and_then(Value::as_array).is_some_and(|l| !l.is_empty());
+    let native = native_thinking(&b, &b.model);
     let off_sends = if crate::model_profile::active(&b.per_model, &b.model).is_some_and(|p| p.effort_only) {
         if crate::model_profile::short_none(&b.per_model, &b.model) { Some("none".to_string()) } else { levels.iter().find(|l| l.as_str() != "off").cloned() }
     } else { None };

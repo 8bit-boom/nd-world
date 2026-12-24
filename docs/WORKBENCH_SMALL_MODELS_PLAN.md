@@ -13,7 +13,7 @@ Line numbers are from `1a672264`; search for the function name if they moved. Fi
 
 ## Status
 
-Steps 1 and 2 of the combined order (section 7 of the large-model plan) are done: SM-01, 02, 03, 05, 06 and 07, then SM-04 (with LM-01 to LM-04; details in that plan), and SM-24 (step 4, with LM-22), tested with mocks only. **No real model was run.** Everything else is not started.
+Steps 1 and 2 of the combined order (section 7 of the large-model plan) are done: SM-01, 02, 03, 05, 06 and 07, then SM-04 (with LM-01 to LM-04; details in that plan), and SM-24 (step 4, with LM-22), tested with mocks only. Step 5 (SM-08 as LM-05, SM-09, SM-10, SM-11) is done too; details in the large-model plan's section 7. **No real model was run.** Everything else is not started.
 
 | Item | Done as | Differences from the item |
 |---|---|---|

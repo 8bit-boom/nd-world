@@ -642,6 +642,11 @@ async fn auto_tag_task(cfg: Arc<Config>, b: Backend, job: i64, ids: &[i64], over
     let schema = json!({"type": "object", "properties": {"entities": {"type": "array", "items": {"type": "object", "properties": {"id": {"type": "integer"}, "tags": {"type": "array"}}}}}});
     let total = ids.len();
     let model = b.model.clone();
+    // (LM-07) tags need no deep thought; the GM's own Think tick wins
+    let mut tag_extra = Map::new();
+    if !think {
+        tag_extra.insert("_task".into(), json!("tags"));
+    }
     for (n, batch) in ids.chunks(8).enumerate() {
         let (c, bt) = (cfg.clone(), batch.to_vec());
         let listing = tokio::task::spawn_blocking(move || -> Option<String> {
@@ -659,7 +664,7 @@ async fn auto_tag_task(cfg: Arc<Config>, b: Backend, job: i64, ids: &[i64], over
             }
             Some(lines.join("\n"))
         }).await.ok().flatten().ok_or("database")?;
-        let raw = crate::ai::generate_chat_format(&b, &model, system, &[json!({"role": "user", "content": format!("=== ENTITIES TO TAG ===\n{listing}")})], think, &Map::new(), Some(&schema)).await;
+        let raw = crate::ai::generate_chat_format(&b, &model, system, &[json!({"role": "user", "content": format!("=== ENTITIES TO TAG ===\n{listing}")})], think, &tag_extra, Some(&schema)).await;
         let parsed = match (raw.find('{'), raw.rfind('}')) { (Some(a), Some(z)) if z > a => serde_json::from_str::<Value>(&raw[a..=z]).ok(), _ => None };
         let (c, bt) = (cfg.clone(), batch.to_vec());
         tokio::task::spawn_blocking(move || -> Result<(), String> {

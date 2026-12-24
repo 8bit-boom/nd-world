@@ -164,11 +164,11 @@
   function setFields(s) {
     const set = (id, v) => { $(id).value = v == null ? "" : v; };
     set("cl-ctx", s.max_seq_length); setSelect("cl-kv", s.cache_type_kv); set("cl-par", s.n_parallel); $("cl-novis").checked = !!s.disable_vision;
-    setSelect("cl-mode", s.gpu_memory_mode); set("cl-layers", s.gpu_layers); set("cl-moe", s.n_cpu_moe); setSelect("cl-spec", s.speculative_type); set("cl-rb", s.reasoning_budget);
+    setSelect("cl-mode", s.gpu_memory_mode); set("cl-layers", s.gpu_layers); set("cl-moe", s.n_cpu_moe); setSelect("cl-spec", s.speculative_type); set("cl-rb", s.reasoning_budget); set("cl-rbm", s.reasoning_budget_message);
   }
   function fieldSettings() {
     const s = { max_seq_length: num("cl-ctx"), cache_type_kv: $("cl-kv").value || undefined, n_parallel: num("cl-par"), gpu_memory_mode: $("cl-mode").value || undefined,
-      gpu_layers: num("cl-layers"), n_cpu_moe: num("cl-moe"), speculative_type: $("cl-spec").value || undefined, reasoning_budget: num("cl-rb") };
+      gpu_layers: num("cl-layers"), n_cpu_moe: num("cl-moe"), speculative_type: $("cl-spec").value || undefined, reasoning_budget: num("cl-rb"), reasoning_budget_message: $("cl-rbm").value.trim() || undefined };
     if ($("cl-novis").checked) s.disable_vision = true;
     return s;
   }

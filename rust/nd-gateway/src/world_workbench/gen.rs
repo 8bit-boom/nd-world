@@ -68,17 +68,17 @@ fn normalize_entities(v: Value) -> Value {
 
 /// Entities from a request: `{"entities": [...]}` read through the document importer's readers. `schema` is [`entity_schema`].
 pub(crate) async fn entities(backend: &Backend, model: &str, system: &str, user: &str, schema: &Value, temperature: f64, need: i64) -> Result<(Vec<Value>, bool), String> {
-    entities_while(backend, model, system, user, schema, temperature, need, &|| true).await
+    entities_while(backend, model, system, user, schema, temperature, need, "off", &|| true).await
 }
 
 /// As [`entities`], and `go` is asked before each try of the ladder: false (a cancelled job) stops without another request.
-pub(crate) async fn entities_while(backend: &Backend, model: &str, system: &str, user: &str, schema: &Value, temperature: f64, need: i64, go: &dyn Fn() -> bool) -> Result<(Vec<Value>, bool), String> {
+pub(crate) async fn entities_while(backend: &Backend, model: &str, system: &str, user: &str, schema: &Value, temperature: f64, need: i64, think: &str, go: &dyn Fn() -> bool) -> Result<(Vec<Value>, bool), String> {
     let parse_json = |raw: &str| proposal::read_json(raw);
     let parse_lines = |raw: &str| if raw.trim().eq_ignore_ascii_case("none") { Some(json!({"entities": []})) } else { proposal::read_lines(raw) };
     let kit = answer::Kit { parse_json: &parse_json, parse_lines: &parse_lines, normalize: normalize_entities, system_lines: prompt::SYSTEM_LINES, lines_suffix: prompt::lines_format(), need };
     let window = crate::ai_stats::context::window_for(0);
     let prompt_tokens = crate::long_io::est(user) + crate::long_io::est(system) + 60;
-    let ask = answer::Ask { backend, model, system, user, schema, fields: vec![], think: "off", window, prompt_tokens, temperature, start_try: 1, kit: Some(&kit) };
+    let ask = answer::Ask { backend, model, system, user, schema, fields: vec![], think, window, prompt_tokens, temperature, start_try: 1, kit: Some(&kit) };
     let ans = answer::ask_build(&ask, &|_, _| go()).await;
     match ans.draft {
         Some(d) => Ok((d["entities"].as_array().cloned().unwrap_or_default(), ans.cut)),

@@ -7,6 +7,8 @@
 //!   The words-to-tokens ratios are ASSUMPTIONS (an English worst case, a rougher figure for Cyrillic) until measured on the real model: see
 //!   docs/WORKBENCH_TOOLS.md.
 
+use super::light::Tier;
+
 pub const CREATIVITY_LORE: &str = "lore";
 pub const CREATIVITY_GAPS: &str = "gaps";
 pub const CREATIVITY_INVENTIVE: &str = "inventive";
@@ -78,8 +80,22 @@ pub const SECTIONS_ABOVE_WORDS_RU: i64 = 1200;
 /// The size one section of a long text is aimed at, in words
 pub const SECTION_WORDS_EN: i64 = 600;
 pub const SECTION_WORDS_RU: i64 = 350;
-/// Room left for the model's own thinking before the answer, per thinking level (tokens)
-pub fn think_reserve(level: &str) -> i64 {
+/// (LM-06, SM-11) The room kept for a thought, by the model's tier and the level it thinks at (tokens), never more than 40 % of the window. It is a ceiling,
+/// not what a thought usually takes. Starting values, not calibrated on a real model.
+pub(crate) fn think_budget(tier: Tier, level: &str, window: i64) -> i64 {
+    let budget = match (tier, level) {
+        (_, "off" | "" | "none") => return 0,
+        (Tier::Small, _) => 4_096,
+        (Tier::Compact, _) | (Tier::Large, "minimal" | "low") => 8_192,
+        (Tier::Large, "medium") => 16_384,
+        (Tier::Large, _) => 24_576,
+    };
+    let window = if window > 0 { window } else { 16_384 };
+    budget.min(window * 2 / 5)
+}
+
+/// What a thought is guessed to take, for the time estimate only (an estimate from the whole budget would claim a quarter of an hour of thinking)
+fn typical_thought(level: &str) -> i64 {
     match level { "off" | "" => 0, "minimal" => 512, "low" => 1024, "medium" => 2500, "high" => 5000, _ => 8000 }
 }
 /// The prompt of a long-text request is at most this many tokens on top of the world brief (system text, outline, summary)
@@ -114,38 +130,43 @@ pub struct Estimate {
     pub one_go_minutes: f64,
     pub sections_minutes: f64,
     pub max_tokens: i64,
+    /// `max_tokens` without the room for thinking: what a request sends when the server adds that room itself (`ai::fit_max_tokens`)
+    #[serde(skip)]
+    pub answer_tokens: i64,
     pub assumption: &'static str,
 }
 
 /// The budget for a target of `words` written in one go or in sections. `window` is the model's context in tokens (0 = unknown: treated as 16,384), `brief_tokens`
 /// what the request carries besides the text (the world brief and the instructions).
-pub fn estimate(words: i64, russian: bool, window: i64, brief_tokens: i64, think_level: &str) -> Estimate {
-    estimate_at(words, russian, window, brief_tokens, think_level, crate::speed::current_answer_speed())
+pub(crate) fn estimate(words: i64, russian: bool, window: i64, brief_tokens: i64, think_level: &str, tier: Tier) -> Estimate {
+    estimate_at(words, russian, window, brief_tokens, think_level, tier, crate::speed::current_answer_speed())
 }
 
 /// `estimate` with the answer speed given: `measured` tokens a second, or None for the assumed one
-fn estimate_at(words: i64, russian: bool, window: i64, brief_tokens: i64, think_level: &str, measured: Option<f64>) -> Estimate {
+fn estimate_at(words: i64, russian: bool, window: i64, brief_tokens: i64, think_level: &str, tier: Tier, measured: Option<f64>) -> Estimate {
     let tps = measured.filter(|t| t.is_finite() && *t > 0.0).unwrap_or(ASSUMED_TOKENS_PER_SECOND);
     let words = clamp_words(words);
     let window = if window > 0 { window } else { 16_384 };
     let tpw = tokens_per_word(russian);
     let tokens = (words as f64 * tpw).ceil() as i64;
-    let reserve = think_reserve(think_level);
+    let reserve = think_budget(tier, think_level, window);
+    let thought = typical_thought(think_level).min(reserve);
     let prompt = brief_tokens.max(PROMPT_FLOOR_TOKENS);
     let need = prompt + (tokens as f64 * OUTPUT_HEADROOM).ceil() as i64 + reserve;
     let fits = (need as f64) <= window as f64 * WINDOW_SHARE;
     let above = if russian { SECTIONS_ABOVE_WORDS_RU } else { SECTIONS_ABOVE_WORDS_EN };
     let section_words = if russian { SECTION_WORDS_RU } else { SECTION_WORDS_EN };
     let sections = ((words + section_words - 1) / section_words).max(1);
-    let one_secs = tokens as f64 / tps + SECONDS_PER_REQUEST + reserve as f64 / tps;
+    let one_secs = tokens as f64 / tps + SECONDS_PER_REQUEST + thought as f64 / tps;
     // an outline first, then each section, each carrying the brief
-    let sec_tokens = tokens as f64 + (sections as f64) * (reserve as f64 * 0.5) + 400.0;
+    let sec_tokens = tokens as f64 + (sections as f64) * (thought as f64 * 0.5) + 400.0;
     let sec_secs = sec_tokens / tps + (sections as f64 + 1.0) * SECONDS_PER_REQUEST;
+    let answer_tokens = ((tokens as f64 * OUTPUT_HEADROOM).ceil() as i64).min((window - prompt).max(512));
     let max_tokens = ((tokens as f64 * OUTPUT_HEADROOM).ceil() as i64 + reserve).min((window - prompt).max(512));
     Estimate {
         words, tokens, window_share: ((tokens as f64 / window as f64) * 1000.0).round() / 1000.0, think_reserve: reserve, one_go_fits: fits,
         recommended: if !fits || words > above { "sections" } else { "one" },
-        sections, section_words, one_go_minutes: (one_secs / 6.0).round() / 10.0, sections_minutes: (sec_secs / 6.0).round() / 10.0, max_tokens,
+        sections, section_words, one_go_minutes: (one_secs / 6.0).round() / 10.0, sections_minutes: (sec_secs / 6.0).round() / 10.0, max_tokens, answer_tokens,
         assumption: if measured.is_some() { "Words-to-tokens ratios are assumptions; the speed is measured from your model's recent answers." } else { "Words-to-tokens ratios and the speed are assumptions, not measurements of your model." },
     }
 }
@@ -199,12 +220,12 @@ mod tests {
 
     #[test]
     fn english_ten_thousand_words_fit_one_go_in_a_big_window_and_not_in_a_small_one() {
-        let big = estimate(10_000, false, 65_536, 4000, "off");
+        let big = estimate(10_000, false, 65_536, 4000, "off", Tier::Large);
         assert_eq!(big.tokens, 13_300);
         assert!(big.one_go_fits, "{big:?}");
         assert_eq!(big.recommended, "sections", "above the threshold sections are recommended even when one go fits");
         assert!(big.window_share > 0.19 && big.window_share < 0.21);
-        let small = estimate(10_000, false, 16_384, 4000, "off");
+        let small = estimate(10_000, false, 16_384, 4000, "off", Tier::Large);
         assert!(!small.one_go_fits);
         assert_eq!(small.recommended, "sections");
         assert!(big.sections >= 16 && big.sections <= 17, "{}", big.sections);
@@ -212,21 +233,32 @@ mod tests {
 
     #[test]
     fn russian_costs_more_and_thinking_takes_room() {
-        let en = estimate(2000, false, 32_768, 3000, "off");
-        let ru = estimate(2000, true, 32_768, 3000, "off");
+        let en = estimate(2000, false, 32_768, 3000, "off", Tier::Large);
+        let ru = estimate(2000, true, 32_768, 3000, "off", Tier::Large);
         assert!(ru.tokens > en.tokens * 19 / 10, "{} vs {}", ru.tokens, en.tokens);
         assert_eq!(en.recommended, "one");
         assert_eq!(ru.recommended, "sections", "Russian passes its lower threshold sooner");
-        let no_think = estimate(4000, false, 16_000, 3000, "off");
-        let think = estimate(4000, false, 16_000, 3000, "high");
+        let no_think = estimate(4000, false, 16_000, 3000, "off", Tier::Large);
+        let think = estimate(4000, false, 16_000, 3000, "high", Tier::Large);
         assert!(no_think.one_go_fits && !think.one_go_fits, "the thinking reserve is part of the budget: {no_think:?} {think:?}");
-        assert_eq!(think.think_reserve, 5000);
+        assert_eq!(think.think_reserve, 6_400, "40 % of a 16,000 window");
         assert!(think.max_tokens > no_think.max_tokens || think.max_tokens == 16_000 - 3000);
     }
 
     #[test]
+    fn the_thought_budget_follows_the_tier_and_never_passes_two_fifths_of_the_window() {
+        use Tier::{Compact, Large, Small};
+        for (tier, level, want) in [(Small, "high", 4_096), (Compact, "low", 8_192), (Large, "minimal", 8_192), (Large, "low", 8_192), (Large, "medium", 16_384), (Large, "high", 24_576), (Large, "max", 24_576), (Large, "off", 0), (Small, "", 0)] {
+            assert_eq!(think_budget(tier, level, 131_072), want, "{tier:?} {level}");
+        }
+        assert_eq!((think_budget(Large, "high", 32_768), think_budget(Small, "low", 8_192), think_budget(Compact, "high", 0)), (13_107, 3_276, 6_553));
+        let e = estimate(600, false, 65_536, 0, "high", Large);
+        assert_eq!((e.think_reserve, e.max_tokens - e.answer_tokens), (24_576, 24_576));
+    }
+
+    #[test]
     fn short_targets_use_one_go_and_the_prompt_says_how_long() {
-        let e = estimate(250, false, 0, 0, "off");
+        let e = estimate(250, false, 0, 0, "off", Tier::Large);
         assert_eq!((e.recommended, e.one_go_fits, e.sections), ("one", true, 1));
         assert!(length_text(250, false).contains("about 250 words (between 206 and 294)"));
         assert!(length_text(25, false).contains("tagline"));

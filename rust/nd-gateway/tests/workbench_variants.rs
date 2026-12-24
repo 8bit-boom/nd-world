@@ -894,6 +894,11 @@ async fn a_length_target_reaches_the_prompt_and_the_output_budget() {
     assert!(system_of(&r).contains("about 600 words"), "{}", system_of(&r));
     let mt = body_of(&r)["max_tokens"].as_i64().unwrap_or(0);
     assert!(mt >= 600 * 133 / 100, "the budget covers the target: {mt}");
+    // (LM-06) a turn that thinks gets the room for the thought on top of the length's own budget, never instead of it
+    let (_, v) = r.ask(json!({"client_key": "l1t", "paste_ready": true, "length_words": 600, "think": "high", "native": true})).await;
+    r.finished(v["turn_id"].as_i64().unwrap()).await;
+    let thinking = body_of(&r)["max_tokens"].as_i64().unwrap_or(0);
+    assert!(thinking >= mt + 4_096, "{thinking} vs {mt}");
     let (_, v) = r.ask(json!({"client_key": "l2", "paste_ready": true, "length_words": 3})).await;
     r.finished(v["turn_id"].as_i64().unwrap()).await;
     assert!(system_of(&r).contains("about 10 words") || system_of(&r).contains("tagline"), "clamped up to 10 words");

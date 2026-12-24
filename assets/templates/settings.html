@@ -463,6 +463,7 @@
             <label>Drafter <select id="cl-spec" class="input"><option value="">Studio’s choice</option><option>auto</option><option>off</option><option>mtp</option><option>dspark</option><option>ngram</option></select></label>
             <label>Parallel slots <input type="number" id="cl-par" min="1" max="8" class="input" placeholder="1"></label>
             <label>Thinking cap (tokens, −1 none) <input type="number" id="cl-rb" min="-1" class="input"></label>
+            <label>Said when the cap is reached <input type="text" id="cl-rbm" maxlength="500" class="input" placeholder="Studio’s choice"></label>
             <label style="align-self:end"><input type="checkbox" id="cl-novis"> text only (frees vision VRAM)</label>
             <label style="align-self:end"><input type="checkbox" id="cl-saved"> use my Studio settings for the rest</label>
           </div>
@@ -1333,7 +1334,7 @@ function ndCopyRestartCmd() {
   function clBody() {
     const num = (id) => { const v = el(id).value; return v === '' ? undefined : Number(v); };
     const b = { repo_id: el('cl-repo').value.trim(), gguf_variant: el('cl-variant').value.trim() || undefined, max_seq_length: num('cl-ctx'), cache_type_kv: el('cl-kv').value || undefined,
-      gpu_memory_mode: el('cl-mode').value || undefined, gpu_layers: num('cl-layers'), n_cpu_moe: num('cl-moe'), speculative_type: el('cl-spec').value || undefined, n_parallel: num('cl-par'), reasoning_budget: num('cl-rb') };
+      gpu_memory_mode: el('cl-mode').value || undefined, gpu_layers: num('cl-layers'), n_cpu_moe: num('cl-moe'), speculative_type: el('cl-spec').value || undefined, n_parallel: num('cl-par'), reasoning_budget: num('cl-rb'), reasoning_budget_message: el('cl-rbm').value.trim() || undefined };
     if (el('cl-novis').checked) b.disable_vision = true;
     if (el('cl-saved').checked) b.use_saved_settings = true;
     return b;

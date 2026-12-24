@@ -358,7 +358,7 @@ Wherever SM says "in small mode", the code should ask the matching `Caps` settin
 
 Each step is one run for one agent, with a commit per item and green tests at the end.
 
-**Status:** step 1 is done (details in [the small-model plan's Status](WORKBENCH_SMALL_MODELS_PLAN.md#status)). Step 2 is done (2026-12-24, table below) step 3 (2026-12-24, second table) and step 4 (third table), tested with mocks only. **No real model was run.** Steps 5 to 12 are not started. Of LM-13 only the estimates are done; evidence by time belongs to step 7.
+**Status:** step 1 is done (details in [the small-model plan's Status](WORKBENCH_SMALL_MODELS_PLAN.md#status)). Step 2 is done (2026-12-24, table below) step 3 (2026-12-24, second table) step 4 (third table) and step 5 (fourth table), tested with mocks only. **No real model was run.** Steps 6 to 12 are not started. Of LM-13 only the estimates are done; evidence by time belongs to step 7.
 
 | Item | Done as | Differences from the item |
 |---|---|---|
@@ -378,6 +378,14 @@ Each step is one run for one agent, with a commit per item and green tests at th
 |---|---|---|
 | LM-08 | `speed.rs`, `ai.rs`, `turn.rs` (column `speed_note`), `tune.rs`, `workbench-chat.js` | A turn with several requests shows their sum and "N requests". Only the answer speed replaces the assumed 25 tokens a second, and it is that of the model that answered last; the prompt speed is kept for LM-13. Calls under 128 read or 16 written tokens are not averaged; the average follows about the last 10. Streamed requests now send `stream_options.include_usage`. The recap jobs' own requests are not timed. Jobs and the agent are averaged but show no line |
 | LM-22 (with SM-24) | `tests/prompt_sizes.rs` | Ceilings are today's sizes, not the plan's 600 (see SM-24). The stable start is checked for agent steps; the chat check is written and ignored until LM-09 |
+
+| Item (step 5) | Done as | Differences from the item |
+|---|---|---|
+| LM-05 (= SM-08) | `think.rs` (`notes_plan`), `turn.rs`, `world_workbench.rs` (`native_thinking`), `workbench-panels.js` | A model with levels listed in Settings counts as thinking by itself (the chat already did this). The agent and the audit now send the "Extra thinking passes" tick. The "Do it" and lore-check buttons of other panels do not |
+| LM-06 with SM-11 | `tune.rs` (`think_budget`), `ai.rs` (`fit_max_tokens`), `model_profile.rs`, `studio_chat.rs` | `long_io::prepare` keeps its old reserve (at most 4,096 and a quarter of the window), so a High run does not condense the GM's rules to make room. Time estimates still assume the old typical thought (the table is a ceiling). `THINKING_HEADROOM_TOKENS`, if set, replaces the table. A Studio that refuses the load with the cap (400 / 422) is asked again without it |
+| LM-07 | `ai.rs` (`task_effort`), callers | No audit confirmation step exists yet, so `confirm` is in the table and unused. There is no separate title step. Assist operations follow the page's Think tick as before. Low and High are only sent to a model known to have them |
+| SM-09 | `ai.rs` | Streamed and non-streamed requests. `chat_detail` callers keep their own ladder; long-text sections got the one retry |
+| SM-10 | `ai.rs` (stream reader) | The guard reads the stream directly, not a turn event. Non-streamed requests (agent steps, jobs) are not guarded: the token budget bounds them |
 
 **Checked on 2026-12-24 in the llama.cpp server README:** the `timings` fields `cache_n`, `prompt_n`, `predicted_n` and `predicted_per_second`. **Not verified:** that the owner's Studio passes `timings` or `usage` through, or accepts `stream_options` (without them the details line is simply absent).
 

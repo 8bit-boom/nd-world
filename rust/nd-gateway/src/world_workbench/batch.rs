@@ -253,6 +253,8 @@ async fn run(cfg: Config, wid: i64, pid: i64, jid: i64, p: Params, resumed: Vec<
     // one slot per item: finished ones are kept, the rest start as pending
     let mut items: Vec<Value> = (1..=p.count).map(|k| resumed.iter().find(|i| i["k"].as_i64() == Some(k) && i["state"] == json!("done")).cloned().unwrap_or_else(|| json!({"k": k, "state": "pending"}))).collect();
     let mut failures_in_a_row = 0usize;
+    // (LM-07) items are written at a low level, when the model has one and the GM chose no level
+    let think = if crate::ai::level_for_task(&backend, &model, "batch") == Some("low") { "brief" } else { "off" };
     for idx in 0..items.len() {
         let k = idx + 1;
         if items[idx]["state"] == json!("done") {
@@ -266,7 +268,7 @@ async fn run(cfg: Config, wid: i64, pid: i64, jid: i64, p: Params, resumed: Vec<
             let made: Vec<(String, String)> = items.iter().filter(|i| i["state"] == json!("done")).map(|i| (name_of(i), i["summary"].as_str().unwrap_or("").to_string())).collect();
             (request_for(&db, wid, pid, &p, k, &made, &kinds), 2_500)
         };
-        let made = super::gen::entities_while(&backend, &model, BATCH_SYSTEM, &user, &schema, temperature_for(k), need, &|| status_of(&cfg, jid) == "running").await;
+        let made = super::gen::entities_while(&backend, &model, BATCH_SYSTEM, &user, &schema, temperature_for(k), need, think, &|| status_of(&cfg, jid) == "running").await;
         // a cancel while the model was writing: the answer is dropped
         if status_of(&cfg, jid) != "running" {
             return;

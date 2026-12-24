@@ -416,13 +416,13 @@ document.addEventListener('change', (e) => {
   }
 });
 document.addEventListener('click', (e) => { const b = e.target.closest && e.target.closest('#wb-think-seg [data-think]'); if (b) wbThinkSet(b.dataset.think, true); });
-function runProjectDeepAudit() { _runProjectJob('/audit/deep', { think: wbThink(), preserve_thinking: wbPreserve() }, 'Deep audit', document.getElementById('project-audit-list')); }
+function runProjectDeepAudit() { _runProjectJob('/audit/deep', { think: wbThink(), preserve_thinking: wbPreserve(), extra_passes: wbExtraPasses() }, 'Deep audit', document.getElementById('project-audit-list')); }
 function runProjectAgent() {
   const goal = (document.getElementById('project-agent-goal').value || '').trim();
   const el = document.getElementById('project-agent-status');
   if (!goal) { el.textContent = 'Write the agent a goal first.'; return; }
   if (window.wbInputMemory && _wbProject) window.wbInputMemory.save(wbAgentGoalStorage(), wbAgentGoalUser(), _wbProject.id, goal);
-  _runProjectJob('/agent', { goal, think: wbThink(), preserve_thinking: wbPreserve() }, 'Agent', el);
+  _runProjectJob('/agent', { goal, think: wbThink(), preserve_thinking: wbPreserve(), extra_passes: wbExtraPasses() }, 'Agent', el);
 }
 
 // The reports a project has produced (plans, agent runs, audits): newest first, each opens to its text, findings and citations.

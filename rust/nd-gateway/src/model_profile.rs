@@ -661,6 +661,18 @@ pub fn estimate_dense(l: &LoadAdvice, vram_gb: f64, ctx: i64, kv: &str, gpu_laye
 /// The display and compute buffers a card gives up before weights and cache (section 2 of the large-model plan: about 1 GB each)
 const AUTO_RESERVE_GB: f64 = 2.0;
 
+/// (SM-11) The thinking cap a preset offers, with the sentence that makes the model answer when it is reached: Studio's own `reasoning_budget`, so it holds
+/// for every program that uses the loaded model, not only nd-world. Starting values, not calibrated: 4096 for a small model, 16384 otherwise.
+pub const BUDGET_MESSAGE: &str = "Time is up. Answer now.";
+
+fn budget_fields(settings: &mut Value, p: &Profile, quant: &str, context: i64) -> String {
+    use crate::world_workbench::light::{caps, Tier};
+    let budget = if caps(None, "", Some(quant), context, Some(p)).tier == Tier::Small { 4096 } else { 16384 };
+    settings["reasoning_budget"] = json!(budget);
+    settings["reasoning_budget_message"] = json!(BUDGET_MESSAGE);
+    format!("Thinking cap {budget} tokens: then the model is told \"{BUDGET_MESSAGE}\" It applies to every program that uses the loaded model; clear it (-1) to let it think without limit.")
+}
+
 /// The load request of an auto preset: Studio places the model (which is what lets it keep its cache of the busiest experts on the GPU), no layer counts
 pub fn auto_settings(layout: &Layout, p: &Preset) -> Value {
     json!({
@@ -712,9 +724,11 @@ pub fn presets(p: &Profile, vram_gb: f64) -> Vec<Value> {
             if x.vision { "Vision on: you can send pictures.".to_string() } else { "Text only: vision is off to free its memory.".to_string() },
             "Settings you saved for this model (in Studio, or the context window in nd-world's settings) replace the preset's. Nothing loads until you press Load.".to_string(),
         ];
+        let mut settings = auto_settings(&l, x);
+        explain.push(budget_fields(&mut settings, p, x.file_quant, x.context));
         explain.push("The sizes are computed for a 16 GB card and were not measured on yours.".to_string());
         json!({
-            "label": x.label, "settings": auto_settings(&l, x), "gguf_variant": x.file_quant,
+            "label": x.label, "settings": settings, "gguf_variant": x.file_quant,
             "estimate": estimate_auto(p, x.file_gb, x.file_quant, vram_gb, x.context, "q8_0", x.vision), "explain": explain,
         })
     }).collect()
@@ -737,6 +751,7 @@ pub fn manual_preset(p: &Profile, vram_gb: f64, n_moe_layers: Option<i64>) -> Op
         settings["gpu_layers"] = json!(99);
         settings["n_cpu_moe"] = json!(n_cpu_moe);
     }
+    let cap_line = budget_fields(&mut settings, p, l.file_quant, l.context);
     Some(json!({
         "label": l.preset_label, "settings": settings, "gguf_variant": l.file_quant, "estimate": est,
         "explain": [
@@ -746,11 +761,12 @@ pub fn manual_preset(p: &Profile, vram_gb: f64, n_moe_layers: Option<i64>) -> Op
             "Drafter (DSpark): Studio drops it when experts spill to the CPU, so it is set to off here; it only helps when the whole model sits on the GPU.".to_string(),
             "Text only: vision is off to free its memory; turn it back on if you send pictures to this model.".to_string(),
             "Studio runs the model with its chat template (--jinja); nd-world cannot change that.".to_string(),
+            cap_line,
         ],
     }))
 }
 
-fn dense_preset(_p: &Profile, l: &LoadAdvice, vram_gb: f64) -> Option<Value> {
+fn dense_preset(p: &Profile, l: &LoadAdvice, vram_gb: f64) -> Option<Value> {
     let d = l.dense.as_ref()?;
     let est0 = estimate_dense(l, vram_gb, l.context, l.cache_type_kv, d.layers, !l.disable_vision)?;
     let gpu_layers = est0["suggested_gpu_layers"].as_i64().unwrap_or(d.layers);
@@ -763,6 +779,7 @@ fn dense_preset(_p: &Profile, l: &LoadAdvice, vram_gb: f64) -> Option<Value> {
         settings["gpu_memory_mode"] = json!("manual");
         settings["gpu_layers"] = json!(gpu_layers);
     }
+    let cap_line = budget_fields(&mut settings, p, l.file_quant, l.context);
     Some(json!({
         "label": l.preset_label, "settings": settings, "gguf_variant": l.file_quant, "estimate": est,
         "explain": [
@@ -773,6 +790,7 @@ fn dense_preset(_p: &Profile, l: &LoadAdvice, vram_gb: f64) -> Option<Value> {
             format!("KV cache {}: about half of f16 with little quality cost.", l.cache_type_kv),
             "One slot, text only: vision is off (its projector file is about 0.9 GB); turn it back on if you send pictures to this model. The drafter (MTP) is off because it needs 1-2 GB more (Unsloth).".to_string(),
             "Thinking is a switch in this model's template (the Workbench Effort control sets it); short steps run with thinking off.".to_string(),
+            cap_line,
         ],
     }))
 }
@@ -971,6 +989,22 @@ mod tests {
         let big = manual_preset(p, 24.0, None).unwrap();
         assert!(big["settings"].get("gpu_layers").is_none() && big["estimate"]["fits_whole"] == true, "{big}");
         assert!(pre["explain"].as_array().unwrap().iter().any(|x| x.as_str().unwrap().contains("UD-IQ4_XS is 14.35 GB")), "{pre}");
+    }
+
+    #[test]
+    fn presets_offer_a_thinking_cap_with_its_closing_sentence() {
+        for (m, want) in [("Inkling-2-Mini", 16384), ("qwen3.8-27b", 16384), ("qwen3.5-35b-a3b", 16384), ("qwen3.5-9b", 4096)] {
+            let p = for_model(m).unwrap();
+            let mut all = presets(p, 16.0);
+            all.extend(manual_preset(p, 16.0, None));
+            for x in &all {
+                let s = &x["settings"];
+                assert_eq!((s["reasoning_budget"].as_i64(), s["reasoning_budget_message"].as_str()), (Some(want), Some("Time is up. Answer now.")), "{m}: {x}");
+                assert!(x["explain"].to_string().contains("Thinking cap"), "{m}: {x}");
+                // what the preset offers is what the load route accepts
+                assert!(crate::studio_chat::chat_load_opts(s.as_object().unwrap()).is_ok(), "{m}: {s}");
+            }
+        }
     }
 
     #[test]

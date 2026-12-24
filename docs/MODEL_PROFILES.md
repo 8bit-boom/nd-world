@@ -46,6 +46,7 @@ The facts were re-read from the primary Hugging Face and Unsloth pages on 2026-1
     Inkling's `<|content_thinking|>...<|end_message|>` span. Applies to non-streamed answers, structured/recap answers, Workbench passes and turns, and the saved/cached copy of a streamed
     answer; the live stream of a streamed answer is not retroactively changed (the page shows the saved text when it finishes). A reply that has only reasoning is reported as an empty response.
   * The Workbench treats a profile model as having native reasoning (no extra written-notes passes) even before Studio has reported its levels.
+  * The load presets carry a thinking cap (`reasoning_budget` with "Time is up. Answer now."); see `docs/THINKING_EFFORT.md`.
 * **Effort list and tiers.** The list every picker offers (Workbench Effort, AI Chat Effort, Settings hints, capability report) is, in order of preference: the model's own `thinking_levels` in Settings,
   Where Off is not a real off (`off_sends` is a level, e.g. Inkling: `minimal`), the Off button / option itself reads **Off (minimal)** (Workbench Effort, AI Chat Effort select), not only its tooltip; with a real off (or `none` through the experimental switch) it stays plain **Off**. The AI Chat Effort select keeps showing Off. (`NdEffort.levelLabel`.)
   else what Studio reports in `reasoning_effort_levels` for the loaded model, else the profile's list, else low / medium / high. `Off` is always first and once: a `none` (or `off`) anywhere in a source

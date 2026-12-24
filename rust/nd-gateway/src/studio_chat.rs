@@ -188,10 +188,22 @@ pub fn start(cfg: &Arc<Config>, b: &Backend, obj: &Map<String, Value>) -> Option
     mark(&id, true);
     let (b2, c2, id2) = (b.clone(), cfg.clone(), id.clone());
     tokio::spawn(async move {
-        match send_for(&b2, "POST", "/api/inference/load", Some(&body), 1800).await {
+        let mut dropped = "";
+        let mut answer = send_for(&b2, "POST", "/api/inference/load", Some(&body), 1800).await;
+        // a Studio that does not know the thinking cap still loads the model, without it
+        if body.get("reasoning_budget").or(body.get("reasoning_budget_message")).is_some() && answer.as_ref().is_err_and(|f| matches!(f.status, 400 | 422)) {
+            if let Some(m) = body.as_object_mut() {
+                m.remove("reasoning_budget");
+                m.remove("reasoning_budget_message");
+            }
+            dropped = " Studio refused the thinking cap, so the model was loaded without it.";
+            answer = send_for(&b2, "POST", "/api/inference/load", Some(&body), 1800).await;
+        }
+        match answer {
             Ok(v) => {
                 let want = body.get("max_seq_length").and_then(Value::as_i64).unwrap_or(0);
                 let message = match lowered(want, v.get("context_length").and_then(Value::as_i64).unwrap_or(0)) { Some(l) => format!("Loaded. {l}"), None => "Loaded.".into() };
+                let message = format!("{message}{dropped}");
                 set(&c2, &id2, json!({"state": "done", "message": message, "studio": v}))
             }
             Err(f) => set(&c2, &id2, json!({"state": "failed", "message": format!("Studio could not load it: {}", f.msg)})),

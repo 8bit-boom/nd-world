@@ -621,9 +621,10 @@ async fn a_model_with_its_own_thinking_levels_gets_exactly_those() {
     assert_eq!(b["model"], "test-model");
 
     // each level goes to the model as spelled; the extra work follows its place in the list (first = lightest, last = deepest)
-    for (level, steps, calls) in [("minimal", 6, 1), ("medium", 8, 2), ("max", 12, 3)] {
+    // (LM-05) a model with levels of its own thinks by itself: one request per step, unless the extra passes are ticked
+    for (level, steps, calls, extra_passes) in [("minimal", 6, 1, false), ("medium", 8, 1, false), ("max", 12, 1, false), ("medium", 8, 2, true), ("max", 12, 3, true)] {
         let before = r.seen.lock().unwrap().len();
-        let (s, b) = r.call("POST", "/api/ai/projects/11/agent", json!({"goal": "look", "think": level})).await;
+        let (s, b) = r.call("POST", "/api/ai/projects/11/agent", json!({"goal": "look", "think": level, "extra_passes": extra_passes})).await;
         assert_eq!(s, StatusCode::OK, "{b}");
         let job = r.job_after(b["job_id"].as_i64().unwrap()).await;
         assert_eq!((job["result"]["think"].as_str(), job["result"]["total"].as_i64()), (Some(level), Some(steps)), "{level}: {job}");
@@ -631,6 +632,17 @@ async fn a_model_with_its_own_thinking_levels_gets_exactly_those() {
         assert_eq!(seen.len() - before, calls, "{level}");
         assert_eq!(seen.last().unwrap()["reasoning_effort"], level, "{level}");
     }
+    // the audit too: one request for its one piece of the world, two with the extra passes at medium
+    r.db().execute("INSERT INTO entities (id, world_id, kind, name, summary, body, visible_to_players, created_at, updated_at) VALUES (801, 1, 'organization', 'Salt Guild', 's', 'The salt barons fund the guild.', 1, '2026-12-03 10:00:00.000000', '2026-12-03 10:00:00.000000')", []).unwrap();
+    let mut counts = vec![];
+    for extra_passes in [false, true] {
+        let before = r.seen.lock().unwrap().len();
+        let (s, b) = r.call("POST", "/api/ai/projects/11/audit/deep", json!({"think": "medium", "extra_passes": extra_passes})).await;
+        assert_eq!(s, StatusCode::OK, "{b}");
+        let job = r.job_after(b["job_id"].as_i64().unwrap()).await;
+        counts.push((r.seen.lock().unwrap().len() - before) as i64 / job["result"]["pieces_scanned"].as_i64().unwrap().max(1));
+    }
+    assert_eq!(counts, vec![1, 2]);
     // a level the model does not have is ignored (the project's default, here off, applies)
     let (_, b) = r.call("POST", "/api/ai/projects/11/agent", json!({"goal": "look", "think": "ludicrous"})).await;
     let job = r.job_after(b["job_id"].as_i64().unwrap()).await;

@@ -90,6 +90,7 @@ pub async fn condense_long(b: &Backend, model: &str, text: &str, task: &str, win
             let mut opts = Map::new();
             opts.insert("temperature".into(), json!(0.2));
             opts.insert("num_predict".into(), json!(per_part));
+        opts.insert("_task".into(), json!("extract"));
             let system = format!("{EXTRACT_SYSTEM}\n\nTASK (what the reader will need this for):\n{task}");
             let reply = generate_chat(b, model, &system, &[json!({"role": "user", "content": part})], false, &opts).await;
             let r = reply.trim();
