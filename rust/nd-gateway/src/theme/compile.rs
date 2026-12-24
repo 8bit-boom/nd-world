@@ -7,7 +7,7 @@ use super::schema::{fmt_num, Anim, AnimName, Emblem, Layer, LayerSrc, Place, The
 use sha2::{Digest, Sha256};
 
 /// Bump when the compiler's output changes, so cached style sheets are refetched.
-pub const THEME_COMPILER_VERSION: u32 = 10;
+pub const THEME_COMPILER_VERSION: u32 = 11;
 
 /// A phone: where `size_phone` and the phone hero height apply.
 pub const PHONE_MAX_WIDTH_PX: u32 = 640;
@@ -276,7 +276,7 @@ mod tests {
     #[test]
     fn the_worm_compiles_to_this_sheet() {
         let css = compile(&stored_worm(), "#00f0ff");
-        let want = "/* nd world theme, compiler 10 */
+        let want = "/* nd world theme, compiler 11 */
 .hero--emblem{--emblem-size:420px;--emblem-w:min(var(--emblem-size),82%)}
 @media (max-width:640px){.hero--emblem{--emblem-size:min(300px,48.077vh)}}
 .hero--emblem{min-height:525px}

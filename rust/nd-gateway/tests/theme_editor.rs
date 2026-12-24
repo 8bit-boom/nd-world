@@ -138,3 +138,21 @@ async fn a_later_save_still_notices_that_the_live_theme_changed() {
     let (s, _, _) = common::send(&t.app, "POST", "/worlds/1/theme/draft/apply", &t.gm, None, &[("accept", "application/json")]).await;
     assert_eq!(s, StatusCode::CONFLICT);
 }
+
+/// The editor is told the look it loaded with and sends it back: a look applied while the page was open (before the first save) is noticed
+#[tokio::test]
+async fn the_first_save_notices_a_look_applied_since_the_editor_loaded() {
+    let t = common::start("the_base_load.db").await;
+    let (_, d) = data(&t, &t.gm, "/worlds/1/theme/editor.json").await;
+    let base = d["base"].as_str().unwrap().to_string();
+    db(&t).execute("UPDATE worlds SET theme_json = '{\"bg\": \"#222222\"}' WHERE id = 1", []).unwrap();
+    let body = json!({"theme": {"bg": "#333333"}, "base": base});
+    let (s, _, v) = common::send(&t.app, "POST", SAVE, &t.gm, Some(body), &[]).await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+    assert_eq!(serde_json::from_str::<Value>(&v).unwrap()["stale"], true, "{v}");
+    let (s, _, _) = common::send(&t.app, "POST", "/worlds/1/theme/draft/apply", &t.gm, None, &[("accept", "application/json")]).await;
+    assert_eq!(s, StatusCode::CONFLICT);
+    // a page loaded now has the draft's own base
+    let (_, d) = data(&t, &t.gm, "/worlds/1/theme/editor.json").await;
+    assert_eq!(d["base"], json!(base));
+}

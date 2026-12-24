@@ -1895,12 +1895,19 @@ pub(crate) fn strip_leaked_reasoning(text: &str) -> (String, bool) {
     let mut t = text.to_string();
     let mut hit = false;
     for (open, close) in SPANS {
-        while let Some(i) = t.find(open) {
+        // built into a new string: removing in place would move the rest of the text once per span
+        if t.contains(open) {
             hit = true;
-            match t[i + open.len()..].find(close) {
-                Some(j) => t.replace_range(i..i + open.len() + j + close.len(), ""),
-                None => { t.truncate(i); break; }
+            let (mut kept, mut rest) = (String::with_capacity(t.len()), t.as_str());
+            while let Some(i) = rest.find(open) {
+                kept.push_str(&rest[..i]);
+                match rest[i + open.len()..].find(close) {
+                    Some(j) => rest = &rest[i + open.len() + j + close.len()..],
+                    None => { rest = ""; break; }
+                }
             }
+            kept.push_str(rest);
+            t = kept;
         }
         if close.starts_with("</") {
             if let Some(i) = t.rfind(close) {

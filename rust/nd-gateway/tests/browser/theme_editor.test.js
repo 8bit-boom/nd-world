@@ -259,3 +259,29 @@ test('Russian: the theme page and every part of the editor', { skip: pre.skip },
   await page.context().addCookies([{ name: 'nd_lang', value: 'en', url: gw.base }]);
   await page.context().close();
 });
+
+test('a refused save keeps Apply from publishing the older draft; a look applied meanwhile is noticed', { skip: pre.skip }, async () => {
+  const page = await open();
+  const live = () => T.sql(gw, 'SELECT theme_json FROM worlds WHERE id = 1')[0].theme_json || '';
+  // someone else applies a look after this editor loaded and before its first save
+  T.sql(gw, "UPDATE worlds SET theme_json = '{\"bg\": \"#222222\"}' WHERE id = 1");
+  await tab(page, 'start');
+  await page.fill(k('accent'), '#123456');
+  await saved(page);
+  assert.equal(await page.locator('#theme-draft .td-stale').isVisible(), true);
+
+  const before = live();
+  await page.route('**/theme/draft/save', (r) => r.fulfill({ status: 400, contentType: 'application/json', body: JSON.stringify({ ok: false, detail: 'Refused for the test.', notes: [] }) }));
+  await page.fill(k('accent'), '#654321');
+  await page.waitForFunction(() => document.querySelector('.te-status').textContent === 'Refused for the test.');
+  await page.click('#theme-draft .btn-primary');
+  await page.waitForTimeout(800);
+  assert.equal(live(), before, 'Apply did not publish the older draft');
+  assert.match(page.url(), /\/worlds\/1\/theme$/);
+  assert.equal(await page.evaluate(() => { const e = new Event('beforeunload', { cancelable: true }); window.dispatchEvent(e); return e.defaultPrevented; }), true, 'still unsaved');
+  // Discard replaces the refused change, so it goes through
+  await Promise.all([page.waitForNavigation(), page.click('#theme-draft .btn-cancel')]);
+  assert.equal(T.sql(gw, 'SELECT COUNT(*) AS n FROM world_theme_drafts WHERE world_id = 1')[0].n, 0);
+  await page.request.post(gw.base + '/worlds/1/theme/clear', { maxRedirects: 0 });
+  await page.context().close();
+});

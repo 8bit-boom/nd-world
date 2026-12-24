@@ -65,25 +65,40 @@ fn comment_end(b: &[u8], i: usize) -> Option<usize> {
     }
 }
 
-fn skip_blank(b: &[u8], mut i: usize) -> usize {
-    loop {
-        match b.get(i) {
-            Some(c) if c.is_ascii_whitespace() => i += 1,
-            Some(b'/') => match comment_end(b, i) {
-                Some(e) => i = e,
-                None => return i,
-            },
-            _ => return i,
+/// For each position, where the next thing that is neither blank nor a comment starts. Worked out from the right in one pass, so that a text full of
+/// comments costs no more than any other.
+fn next_tokens(b: &[u8]) -> Vec<usize> {
+    let n = b.len();
+    let mut next = vec![n; n + 1];
+    // the first line end at or after `i`, and the end of the first `*/` at or after `i + 2`
+    let (mut newline, mut close) = (n, n);
+    for i in (0..n).rev() {
+        if b[i] == b'\n' {
+            newline = i;
         }
+        if b.get(i + 2..i + 4) == Some(b"*/") {
+            close = i + 4;
+        }
+        next[i] = if b[i].is_ascii_whitespace() {
+            next[i + 1]
+        } else if b[i..].starts_with(b"//") {
+            next[newline]
+        } else if b[i..].starts_with(b"/*") {
+            next[close]
+        } else {
+            i
+        };
     }
+    next
 }
 
 /// Top-level `{...}` spans that begin like a JSON object; `None` for the end of one that never closes.
 fn objects(b: &[u8]) -> Vec<(usize, Option<usize>)> {
     let mut out = vec![];
+    let next = next_tokens(b);
     let mut i = 0;
     while i < b.len() && out.len() < 2 {
-        let begins = b[i] == b'{' && matches!(b.get(skip_blank(b, i + 1)), Some(b'"' | b'}') | None);
+        let begins = b[i] == b'{' && matches!(b.get(next[i + 1]), Some(b'"' | b'}') | None);
         if !begins {
             i += 1;
             continue;
@@ -171,6 +186,19 @@ mod tests {
         assert_eq!(o["bg"], "#101010");
         assert_eq!(said.len(), 3, "{said:?}");
         assert!(read("{\"a\": 1}").unwrap().1.is_empty());
+    }
+
+    #[test]
+    fn a_text_full_of_comment_openings_is_read_in_one_pass() {
+        // minutes when each `{` looked for the end of its comment again
+        let size = 4 * 1024 * 1024;
+        let started = std::time::Instant::now();
+        for text in [format!("{}*/x", "{/*".repeat(size / 3)), format!("{}x", "{//\n".repeat(size / 4)), "<think></think>".repeat(size / 15), "{/*".repeat(size / 3)] {
+            assert!(read(&text).is_err());
+        }
+        assert!(started.elapsed() < std::time::Duration::from_secs(20), "{:?}", started.elapsed());
+        assert_eq!(read("{ /* a */ // b\n /* c */ \"name\": \"x\"}").unwrap().0["name"], "x");
+        assert!(read("{/*/ \"a\": 1}").is_err());
     }
 
     #[test]

@@ -697,8 +697,9 @@ pub(super) fn theme_draft_save(c: &mut Ctx, ids: &[i64]) -> Option<Response<Body
     };
     c.db.execute_batch("COMMIT; BEGIN IMMEDIATE").ok()?;
     row(&c.db, "SELECT id FROM worlds WHERE id = ?1", ids[0])?;
-    // a later save keeps the look the draft started from, so Apply still notices a change made meanwhile
-    let base = theme::draft::load(&c.db, ids[0], c.p.user_id).map(|d| d.base_hash);
+    // a later save keeps the look the draft started from, so Apply still notices a change made meanwhile; the first one takes the look the editor loaded with
+    let loaded = body.get("base").and_then(Value::as_str).filter(|b| b.len() == 32 && b.bytes().all(|x| x.is_ascii_hexdigit())).map(str::to_string);
+    let base = theme::draft::load(&c.db, ids[0], c.p.user_id).map(|d| d.base_hash).or(loaded);
     match theme::intake::store(&c.db, &root, ids[0], c.p.user_id, read, true, unix_now()) {
         Ok(done) => {
             c.created.extend(done.created);

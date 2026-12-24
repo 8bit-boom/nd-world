@@ -184,6 +184,8 @@ pub fn data(cfg: &crate::Config, db: &Connection, world: i64, user: i64) -> Opti
     let _ = crate::startup::ensure_theme_tables(db);
     let (live_theme, live_accent) = live(db, world);
     let mine = draft::load(db, world, user);
+    // the live look this page starts from: the first save keeps it, so Apply notices a look applied while the page was open
+    let base = mine.as_ref().map_or_else(|| draft::base_hash(db, world), |d| d.base_hash.clone());
     let (theme, version) = match &mine {
         Some(d) => (stored_of(Some(d.theme_json.clone())).map(|t| document(&t, d.accent.as_deref().or(live_accent.as_deref()))), d.updated_at),
         None => (live_theme.map(|t| document(&t, live_accent.as_deref())), 0),
@@ -193,6 +195,7 @@ pub fn data(cfg: &crate::Config, db: &Connection, world: i64, user: i64) -> Opti
         "theme": theme.unwrap_or_else(|| json!({})),
         "draft": mine.is_some(),
         "version": version,
+        "base": base,
         "accent": live_accent,
         "assets": shown_assets(&known(db, world, user)),
         "choices": choices(cfg, db, world),

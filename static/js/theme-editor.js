@@ -13,6 +13,8 @@
   const TABS = [["start", "Start"], ["hero", "Hero"], ["background", "Background"], ["atmosphere", "Atmosphere"], ["shape", "Shape and frames"], ["fonts", "Fonts"], ["moods", "Moods"], ["json", "JSON"]];
 
   let doc = {}, choices = null, files = {}, tab = "start", saves = 0, timer = null, inflight = null, dirty = false, fontRights = false;
+  // `base`: the live look this page was loaded with. `refused`: the server would not take what is on the page, so the draft is older than it
+  let base = "", refused = false;
   const hist = C.history(100);
   const ui = { picker: null, area: "card", seed: "#c43a2e", base: "dark", feel: "", seeds: [], moodName: "" };
 
@@ -633,6 +635,7 @@
 
   function schedule() {
     dirty = true;
+    refused = false;
     say("Not saved yet");
     clearTimeout(timer);
     timer = setTimeout(save, SAVE_AFTER_MS);
@@ -643,11 +646,13 @@
     dirty = false;
     const sent = doc;
     say("Saving…");
-    inflight = fetch(`/worlds/${world}/theme/draft/save`, { method: "POST", credentials: "same-origin", headers: { "Content-Type": "application/json", Accept: "application/json" }, body: JSON.stringify({ theme: sent, font_rights: fontRights }) })
+    inflight = fetch(`/worlds/${world}/theme/draft/save`, { method: "POST", credentials: "same-origin", headers: { "Content-Type": "application/json", Accept: "application/json" }, body: JSON.stringify({ theme: sent, font_rights: fontRights, base }) })
       .then((r) => r.json().then((d) => ({ ok: r.ok && d.ok, d })))
       .then(({ ok, d }) => {
         showNotes(ok ? [] : d.notes || []);
-        if (!ok) return say(d.detail || "Not saved.", true);
+        // still unsaved: Apply must not publish the older draft in its place
+        if (!ok) { dirty = true; refused = true; return say(d.detail || "Not saved.", true); }
+        refused = false;
         files = d.assets;
         const before = JSON.stringify(doc);
         doc = C.markStored(doc, sent, files);
@@ -688,9 +693,11 @@
   // Apply, Discard, a preset or an import must not overtake the last change
   document.addEventListener("submit", (e) => {
     if (!dirty && !inflight) return;
+    const form = e.target, submitter = e.submitter;
+    // Discard, a preset or an import replace the refused change; only Apply would publish something else than what is on the page
+    if (refused && !inflight && !/\/theme\/draft\/apply$/.test(form.getAttribute("action") || "")) { dirty = false; refused = false; return; }
     e.preventDefault();
     e.stopImmediatePropagation();
-    const form = e.target, submitter = e.submitter;
     Promise.resolve(dirty ? save() : inflight).then(() => { if (!dirty) form.requestSubmit(submitter); });
   }, true);
   window.addEventListener("beforeunload", (e) => { if (dirty || inflight) { e.preventDefault(); e.returnValue = ""; } });
@@ -721,7 +728,7 @@
     const r = await fetch(`/worlds/${world}/theme/editor.json`, { credentials: "same-origin" });
     const d = await r.json().catch(() => ({}));
     if (!r.ok || !d.ok) { host.append(el("p", { class: "te-error" }, "The editor could not be loaded.")); return; }
-    doc = d.theme; choices = d.choices; files = d.assets; choices.accent = d.accent;
+    doc = d.theme; choices = d.choices; files = d.assets; choices.accent = d.accent; base = d.base;
     ui.seed = C.hex6(doc.accent || d.accent) || ui.seed;
     for (const [id, label] of TABS) {
       tabs.append(el("button", { type: "button", role: "tab", class: "te-tab", "data-section": id, "data-k": "tab." + id, "aria-controls": "te-panel",

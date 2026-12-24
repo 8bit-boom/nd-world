@@ -17,6 +17,10 @@ pub const THEME_SVG_MAX_OCTAVES: f64 = 4.0;
 pub const THEME_SVG_USE_DEPTH: usize = 4;
 pub const THEME_IMAGE_MAX_BYTES: usize = 8 * 1024 * 1024;
 pub const THEME_IMAGE_MAX_SIDE: u32 = 2560;
+/// Pixels a picture may have before it is decoded (a small file can unpack to gigabytes).
+pub const THEME_IMAGE_MAX_PIXELS: u64 = 40_000_000;
+/// Notes the reading of one theme file keeps (a file full of unknown keys would otherwise make one each).
+pub const THEME_NOTES_MAX: usize = 200;
 pub const THEME_FONT_MAX_BYTES: usize = 1024 * 1024;
 pub const THEME_FONT_UNPACKED_MAX_BYTES: usize = 8 * 1024 * 1024;
 pub const THEME_FONTS_MAX: usize = 4;
@@ -26,6 +30,8 @@ pub const THEME_EMBLEM_LAYERS_MAX: usize = 4;
 /// Pictures one layer may step through (`frames`), and the whole round in seconds.
 pub const THEME_FRAMES_MAX: usize = 24;
 pub const THEME_FRAMES_SECONDS: (f64, f64) = (4.0, 3600.0);
+/// The shortest one picture of `frames` is shown, so that they never change more than twice a second.
+pub const THEME_FRAME_MIN_SECONDS: f64 = 0.5;
 pub const THEME_BG_LAYERS_MAX: usize = 4;
 pub const THEME_HISTORY_KEEP: usize = 10;
 pub const THEME_CSS_MAX_BYTES: usize = 128 * 1024;

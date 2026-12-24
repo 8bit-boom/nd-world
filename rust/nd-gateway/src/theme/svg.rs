@@ -91,6 +91,24 @@ fn read(node: roxmltree::Node, count: &mut usize) -> Result<El, String> {
     Ok(el)
 }
 
+/// Bytes the rewritten drawing may grow to while it is built: twice the file limit, since a symbol is held beside its copies until the end. The exact
+/// limit is applied to the finished text (`assets::clean_svg`).
+const BUILD_MAX_BYTES: usize = 2 * THEME_SVG_MAX_BYTES;
+
+/// Adds to the bytes built so far, failing as soon as there are too many.
+fn grow(bytes: &mut usize, more: usize) -> Result<(), String> {
+    *bytes = bytes.saturating_add(more);
+    if *bytes > BUILD_MAX_BYTES {
+        return Err(format!("The SVG grows past {} KiB once its styles and <use> are written out", THEME_SVG_MAX_BYTES / 1024));
+    }
+    Ok(())
+}
+
+/// About what an element takes when written, without its children.
+fn written(el: &El) -> usize {
+    2 * el.tag.len() + 5 + el.attrs.iter().map(|(k, v)| k.len() + v.len() + 4).sum::<usize>() + el.text.as_ref().map_or(0, String::len)
+}
+
 fn rewrite(raw: &str) -> Result<(String, Vec<String>), String> {
     let doc = roxmltree::Document::parse(raw).map_err(|_| "That SVG is not valid".to_string())?;
     let mut root = read(doc.root_element(), &mut 0)?;
@@ -101,11 +119,11 @@ fn rewrite(raw: &str) -> Result<(String, Vec<String>), String> {
     let mut css = String::new();
     take_styles(&mut root, &mut css);
     let rules = parse_css(&css, &mut said)?;
-    style(&mut root, &rules, &mut said)?;
+    style(&mut root, &rules, &mut 0, &mut said)?;
     drop_animation(&mut root, &mut said);
     let mut ids = HashMap::new();
     index(&root, &mut ids);
-    let mut count = 1usize;
+    let mut count = (1usize, 0usize);
     let had_symbol = ids.values().any(|e| e.tag == "symbol");
     root.children = expand_children(&root.children, &ids, 0, &mut vec![], &mut count, false, &mut said)?;
     // a gradient or clip path defined inside a symbol stays, the symbol itself goes
@@ -253,7 +271,9 @@ fn parse_css(css: &str, said: &mut Said) -> Result<Vec<Rule>, String> {
         if body.contains('{') {
             return refused("nests rules");
         }
-        let body = std::rc::Rc::new(declarations(body, said)?);
+        // one entry per property: a long list of the same one is not walked again for every element
+        let body = declarations(body, said)?;
+        let body = std::rc::Rc::new(last_wins(body.iter()).into_iter().map(|(n, v)| (n.to_string(), v.to_string())).collect::<Vec<_>>());
         for s in selectors.split(',') {
             let Some(selector) = Selector::parse(s.trim()) else { return refused("has a selector other than a tag, .class or #id") };
             rules.push(Rule { selector, declarations: body.clone() });
@@ -266,15 +286,34 @@ fn parse_css(css: &str, said: &mut Said) -> Result<Vec<Rule>, String> {
     Ok(rules)
 }
 
+/// The last value of each property, in the order first named.
+fn last_wins<'a>(declarations: impl Iterator<Item = &'a (String, String)>) -> Vec<(&'a str, &'a str)> {
+    let mut at: HashMap<&str, usize> = HashMap::new();
+    let mut out: Vec<(&str, &str)> = vec![];
+    for (n, v) in declarations {
+        match at.get(n.as_str()) {
+            Some(i) => out[*i].1 = v,
+            None => {
+                at.insert(n, out.len());
+                out.push((n, v));
+            }
+        }
+    }
+    out
+}
+
 /// Writes the matching rules, then the element's own `style`, onto it as attributes (CSS wins over a presentation attribute, `style` over a rule).
-fn style(el: &mut El, rules: &[Rule], said: &mut Said) -> Result<(), String> {
+fn style(el: &mut El, rules: &[Rule], bytes: &mut usize, said: &mut Said) -> Result<(), String> {
     let mut matched: Vec<&Rule> = rules.iter().filter(|r| r.selector.matches(el)).collect();
     matched.sort_by_key(|r| r.selector.weight());
     let own = match el.remove("style") {
         Some(s) => declarations(&s, said)?,
         None => vec![],
     };
-    for (n, v) in matched.iter().flat_map(|r| r.declarations.iter()).chain(own.iter()) {
+    let set = last_wins(matched.iter().flat_map(|r| r.declarations.iter()).chain(own.iter()));
+    // counted before anything is copied onto the element
+    grow(bytes, written(el) + set.iter().map(|(n, v)| n.len() + v.len() + 4).sum::<usize>())?;
+    for (n, v) in set {
         el.set(n, v);
     }
     // an outside reference refuses the drawing; only a harmless CSS function is left out
@@ -286,7 +325,7 @@ fn style(el: &mut El, rules: &[Rule], said: &mut Said) -> Result<(), String> {
         said.add("a CSS filter function was left out; only a filter of the drawing can be used");
     }
     for c in &mut el.children {
-        style(c, rules, said)?;
+        style(c, rules, bytes, said)?;
     }
     Ok(())
 }
@@ -313,7 +352,7 @@ fn index<'a>(el: &'a El, ids: &mut HashMap<String, &'a El>) {
 
 /// Copies `children`, replacing each `<use>` by what it points at. `copy`: inside such a copy, where ids and definitions are left out (the originals stay).
 /// Every element written is counted, so a `<use>` of `<use>`s cannot grow without end.
-fn expand_children(children: &[El], ids: &HashMap<String, &El>, depth: usize, stack: &mut Vec<String>, count: &mut usize, copy: bool, said: &mut Said) -> Result<Vec<El>, String> {
+fn expand_children(children: &[El], ids: &HashMap<String, &El>, depth: usize, stack: &mut Vec<String>, count: &mut (usize, usize), copy: bool, said: &mut Said) -> Result<Vec<El>, String> {
     let mut out = vec![];
     for c in children {
         if copy && DEFINITIONS.contains(&c.tag.as_str()) {
@@ -324,11 +363,12 @@ fn expand_children(children: &[El], ids: &HashMap<String, &El>, depth: usize, st
     Ok(out)
 }
 
-fn expand(el: &El, ids: &HashMap<String, &El>, depth: usize, stack: &mut Vec<String>, count: &mut usize, copy: bool, said: &mut Said) -> Result<El, String> {
-    *count += 1;
-    if *count > THEME_SVG_MAX_NODES {
+fn expand(el: &El, ids: &HashMap<String, &El>, depth: usize, stack: &mut Vec<String>, count: &mut (usize, usize), copy: bool, said: &mut Said) -> Result<El, String> {
+    count.0 += 1;
+    if count.0 > THEME_SVG_MAX_NODES {
         return Err(format!("more than {THEME_SVG_MAX_NODES} elements once <use> is expanded"));
     }
+    grow(&mut count.1, written(el))?;
     if el.tag != "use" {
         let mut own = El { tag: el.tag.clone(), attrs: el.attrs.clone(), text: el.text.clone(), children: vec![] };
         if copy {
@@ -357,8 +397,9 @@ fn expand(el: &El, ids: &HashMap<String, &El>, depth: usize, stack: &mut Vec<Str
         } else {
             nested.attrs.retain(|(n, _)| n != "preserveAspectRatio");
         }
+        grow(&mut count.1, written(&nested))?;
         nested.children = expand_children(&target.children, ids, depth + 1, stack, count, true, said)?;
-        *count += 1;
+        count.0 += 1;
         nested
     } else {
         expand(target, ids, depth + 1, stack, count, true, said)?
@@ -533,6 +574,19 @@ mod tests {
         assert!(clean(&wrap(&steps)).unwrap_err().contains("steps"));
         let (out, said) = clean(&wrap("<circle r='9' style='filter: blur(999px); fill: #fff'/>")).unwrap();
         assert!(!out.contains("blur(") && out.contains("fill=\"#fff\"") && said.len() == 1, "{out} {said:?}");
+    }
+
+    #[test]
+    fn styles_and_use_cannot_grow_a_drawing_past_the_limit_while_it_is_built() {
+        let long = "1 ".repeat(20_000);
+        // one long value copied onto many elements by a rule, and by <use>
+        for d in [format!("<style>path {{ stroke-dasharray: {long} }}</style>{}", "<path d='M0 0'/>".repeat(1500)),
+                  format!("<path id='a' stroke-dasharray='{long}' d='M0 0'/>{}", "<use href='#a'/>".repeat(900))] {
+            assert!(clean(&wrap(&d)).unwrap_err().contains("grows past"));
+        }
+        // a property repeated in many rules costs one entry each
+        let (out, _) = clean(&wrap(&format!("<style>{}</style>{}", format!("path {{ {} }}", "fill: red;".repeat(400)).repeat(50), "<path d='M0 0'/>".repeat(100)))).unwrap();
+        assert_eq!(out.matches("fill=\"red\"").count(), 100);
     }
 
     #[test]

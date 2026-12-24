@@ -703,10 +703,14 @@ impl P {
         self.notes
     }
     pub(super) fn push(&mut self, n: Note) {
-        self.notes.push(n);
+        match self.notes.len() {
+            len if len < THEME_NOTES_MAX => self.notes.push(n),
+            THEME_NOTES_MAX => self.notes.push(Note { path: String::new(), level: Level::Info, text: format!("Only the first {THEME_NOTES_MAX} notes are shown.") }),
+            _ => {}
+        }
     }
     pub(super) fn note(&mut self, path: &str, level: Level, text: impl Into<String>) {
-        self.notes.push(Note { path: path.to_string(), level, text: text.into() });
+        self.push(Note { path: path.to_string(), level, text: text.into() });
     }
     pub(super) fn dropped(&mut self, path: &str, text: impl Into<String>) {
         self.note(path, Level::Dropped, text);
@@ -813,6 +817,9 @@ impl P {
 
     pub(super) fn unknown_keys(&mut self, o: &Map<String, Value>, path: &str, known: &[&str]) {
         for k in o.keys() {
+            if self.notes.len() > THEME_NOTES_MAX {
+                break;
+            }
             if !known.contains(&k.as_str()) {
                 // a key from a file may be as long as the file: the note shows its start
                 let shown: String = k.chars().take(40).collect();
@@ -1281,6 +1288,11 @@ fn parse_layer(p: &mut P, v: &Value, i: usize) -> Option<Layer> {
         }
         let (lo, hi) = THEME_FRAMES_SECONDS;
         round = o.get("seconds").and_then(|x| p.num(x, &format!("{path}.seconds"), lo, hi)).unwrap_or((6.0 * frames.len() as f64).clamp(lo, hi));
+        let shortest = THEME_FRAME_MIN_SECONDS * frames.len() as f64;
+        if round < shortest {
+            p.note(&format!("{path}.seconds"), Level::Changed, format!("`frames` change at most twice a second: the round was made {} seconds", fmt_num(shortest)));
+            round = shortest;
+        }
         if o.contains_key("asset") || o.contains_key("builtin") || o.contains_key("tint") {
             p.note(&path, Level::Changed, "a layer with `frames` takes its pictures from the list only: `asset`, `builtin` and `tint` were not used");
         }
@@ -1333,6 +1345,22 @@ mod tests {
 
     fn parse_str(v: Value) -> (Theme, Vec<Note>) {
         parse(&obj(v), Source::File)
+    }
+
+    #[test]
+    fn frames_never_change_faster_than_twice_a_second_and_the_notes_are_capped() {
+        let names: Vec<String> = (0..24).map(|i| format!("f{i}")).collect();
+        for (given, want) in [(json!(4), 12.0), (json!(30), 30.0), (json!(null), 144.0)] {
+            let mut p = P::new();
+            let layer = json!({"frames": names, "seconds": given});
+            let layer = layer.as_object().unwrap().iter().filter(|(_, v)| !v.is_null()).map(|(k, v)| (k.clone(), v.clone())).collect::<Map<_, _>>();
+            let l = parse_layer(&mut p, &Value::Object(layer), 0).unwrap();
+            assert_eq!(l.round, want, "{given}");
+            assert_eq!(p.into_notes().iter().any(|n| n.text.contains("twice a second")), given == json!(4), "{given}");
+        }
+        let many: Map<String, Value> = (0..5000).map(|i| (format!("nonsense{i}"), json!(1))).collect();
+        let (_, notes) = parse(&many, Source::File);
+        assert!(notes.len() <= THEME_NOTES_MAX + 20 && notes.iter().any(|n| n.text.starts_with("Only the first")), "{}", notes.len());
     }
 
     #[test]

@@ -164,8 +164,17 @@ pub(super) fn insert(out: &mut Map<String, Value>, moods: &[Mood]) {
 /// Drops what uses an asset that is not there, and a mood that is left with nothing.
 pub(super) fn prune(moods: &mut Vec<Mood>, have: &[String], notes: &mut Vec<Note>) {
     for m in moods.iter_mut() {
-        let mut missing = |path: String, n: &str| notes.push(Note { path, level: Level::Dropped, text: format!("a mood uses the asset \"{n}\", which is not in `assets` or could not be used; the layer was dropped") });
         if let Some(e) = &mut m.emblem {
+            // as Theme::prune: a frame that is not there is left out, and the layer shows the first one left
+            for l in e.layers.iter_mut().filter(|l| !l.frames.is_empty()) {
+                let all = l.frames.len();
+                l.frames.retain(|f| have.contains(f));
+                if l.frames.len() < all {
+                    notes.push(Note { path: format!("moods.{}.hero.emblem.layers", m.name), level: Level::Dropped, text: "a `frames` picture is not in `assets` or could not be used; it was left out".into() });
+                }
+                l.src = LayerSrc::Asset(l.frames.first().cloned().unwrap_or_default());
+            }
+            let mut missing = |path: String, n: &str| notes.push(Note { path, level: Level::Dropped, text: format!("a mood uses the asset \"{n}\", which is not in `assets` or could not be used; the layer was dropped") });
             e.layers.retain(|l| match &l.src {
                 LayerSrc::Asset(n) if !have.contains(n) => {
                     missing(format!("moods.{}.hero.emblem.layers", m.name), n);
@@ -177,6 +186,7 @@ pub(super) fn prune(moods: &mut Vec<Mood>, have: &[String], notes: &mut Vec<Note
                 m.emblem = None;
             }
         }
+        let mut missing = |path: String, n: &str| notes.push(Note { path, level: Level::Dropped, text: format!("a mood uses the asset \"{n}\", which is not in `assets` or could not be used; the layer was dropped") });
         for (which, b) in [("hero", &mut m.backgrounds.hero), ("page", &mut m.backgrounds.page)] {
             let Some(bg) = b else { continue };
             bg.layers.retain(|l| match &l.kind {
@@ -504,5 +514,21 @@ mod tests {
                 assert!(notes.iter().all(|n| n.path.len() < 200 && n.text.len() < 600));
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod prune_tests {
+    use super::*;
+
+    #[test]
+    fn a_mood_layers_missing_frames_are_left_out_like_the_themes_own() {
+        let svg = json!({"type": "svg", "svg": "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 1 1'/>"});
+        let file = json!({"assets": {"a": svg, "b": svg}, "moods": {"wake": {"hero": {"emblem": {"layers": [{"frames": ["gone", "a", "b"]}, {"frames": ["lost"]}]}}}}});
+        let (theme, notes) = schema::parse(file.as_object().unwrap(), Source::File);
+        let layers = &theme.moods[0].emblem.as_ref().unwrap().layers;
+        assert_eq!(layers.len(), 1, "{notes:?}");
+        assert_eq!((layers[0].frames.clone(), &layers[0].src), (vec!["a".to_string(), "b".to_string()], &LayerSrc::Asset("a".into())));
+        assert!(notes.iter().any(|n| n.text.contains("`frames` picture")), "{notes:?}");
     }
 }

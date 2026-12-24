@@ -36,6 +36,10 @@ pub fn clean_svg(raw: &str) -> Result<(String, Vec<String>), String> {
         return Err(format!("larger than {} KiB", THEME_SVG_MAX_BYTES / 1024));
     }
     let (cleaned, said) = super::svg::clean(raw)?;
+    // the same limit for what is stored as for what is read, so that an exported drawing can be imported again
+    if cleaned.len() > THEME_SVG_MAX_BYTES {
+        return Err(format!("larger than {} KiB once cleaned", THEME_SVG_MAX_BYTES / 1024));
+    }
     let nodes = roxmltree::Document::parse(&cleaned).map(|d| d.descendants().filter(|n| n.is_element()).count()).map_err(|_| "The SVG is not valid".to_string())?;
     if nodes > THEME_SVG_MAX_NODES {
         return Err(format!("more than {THEME_SVG_MAX_NODES} elements"));
@@ -52,7 +56,7 @@ pub fn clean_image(raw: &[u8]) -> Result<(Vec<u8>, u32, u32, Vec<String>), Strin
     }
     let reader = image::ImageReader::with_format(std::io::Cursor::new(raw), format);
     let (w, h) = reader.into_dimensions().map_err(|_| "the picture is damaged".to_string())?;
-    if w == 0 || h == 0 || w.max(h) > THEME_IMAGE_MAX_SIDE * 8 {
+    if w == 0 || h == 0 || w.max(h) > THEME_IMAGE_MAX_SIDE * 8 || u64::from(w) * u64::from(h) > THEME_IMAGE_MAX_PIXELS {
         return Err("the picture has an unusable size".into());
     }
     let mut decoder = image::ImageReader::with_format(std::io::Cursor::new(raw), format).into_decoder().map_err(|_| "the picture is damaged".to_string())?;
@@ -415,6 +419,37 @@ mod tests {
         assert!(clean_svg(&at_limit).is_ok());
         let big = wrap(&" ".repeat(THEME_SVG_MAX_BYTES));
         assert!(clean_svg(&big).unwrap_err().contains("KiB"));
+    }
+
+    /// A PNG whose header says `w` x `h` (nothing behind it: the size is judged before anything is decoded).
+    fn png_header(w: u32, h: u32) -> Vec<u8> {
+        let crc = |b: &[u8]| !b.iter().fold(!0u32, |c, x| (0..8).fold(c ^ u32::from(*x), |c, _| (c >> 1) ^ (0xedb8_8320 & (c & 1).wrapping_neg())));
+        let chunk = |name: &[u8], data: &[u8]| {
+            let body = [name, data].concat();
+            [(data.len() as u32).to_be_bytes().to_vec(), body.clone(), crc(&body).to_be_bytes().to_vec()].concat()
+        };
+        let ihdr = [w.to_be_bytes().to_vec(), h.to_be_bytes().to_vec(), vec![8, 6, 0, 0, 0]].concat();
+        [b"\x89PNG\r\n\x1a\n".to_vec(), chunk(b"IHDR", &ihdr), chunk(b"IDAT", &[0x78, 0x9c, 3, 0, 0, 0, 0, 1]), chunk(b"IEND", &[])].concat()
+    }
+
+    #[test]
+    fn a_picture_with_too_many_pixels_is_refused_before_it_is_decoded() {
+        for (w, h) in [(20_480, 20_480), (8_000, 5_001)] {
+            assert_eq!(clean_image(&png_header(w, h)).unwrap_err(), "the picture has an unusable size", "{w}x{h}");
+        }
+        // within the limit it gets as far as decoding
+        assert_eq!(clean_image(&png_header(8_000, 5_000)).unwrap_err(), "the picture is damaged");
+    }
+
+    #[test]
+    fn a_drawing_too_large_once_cleaned_is_refused() {
+        // within the limit as written, a little over it once rewritten (`<g/>` comes out as `<g />`)
+        let open = "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 1 1'>";
+        let groups = "<g/>".repeat(THEME_SVG_MAX_NODES - 2);
+        let room = THEME_SVG_MAX_BYTES - open.len() - groups.len() - "<path d=''/></svg>".len() - 10;
+        let d = format!("{open}{groups}<path d='M0 0{}'/></svg>", " ".repeat(room - 4));
+        assert!(d.len() <= THEME_SVG_MAX_BYTES);
+        assert!(clean_svg(&d).unwrap_err().contains("once cleaned"), "{:?}", clean_svg(&d).map(|o| o.0.len()));
     }
 
     #[test]
