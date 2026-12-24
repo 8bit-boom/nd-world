@@ -157,7 +157,23 @@ pub fn seeds_from_picture(bytes: &[u8]) -> Option<Vec<String>> {
     let mut limits = image::Limits::default();
     limits.max_alloc = Some(256 * 1024 * 1024);
     reader.limits(limits);
-    let small = reader.decode().ok()?.thumbnail(PALETTE_PICTURE_SIDE, PALETTE_PICTURE_SIDE).to_rgba8();
+    seeds_of(reader.decode().ok()?)
+}
+
+/// The same from pixels the browser read (`rrggbb` six letters each, at most the small copy's size): for a picture the server cannot decode (AVIF, which the
+/// app's own uploads are).
+pub fn seeds_from_sample(hex: &str) -> Option<Vec<String>> {
+    let count = hex.len() / 6;
+    if count == 0 || hex.len() % 6 != 0 || count > (PALETTE_PICTURE_SIDE * PALETTE_PICTURE_SIDE) as usize || !hex.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return None;
+    }
+    let bytes: Vec<u8> = (0..count * 3).map(|i| u8::from_str_radix(&hex[i * 2..i * 2 + 2], 16).unwrap_or(0)).collect();
+    seeds_of(image::DynamicImage::ImageRgb8(image::RgbImage::from_raw(count as u32, 1, bytes)?))
+}
+
+fn seeds_of(picture: image::DynamicImage) -> Option<Vec<String>> {
+    // a row of samples is measured as it is
+    let small = if picture.height() == 1 { picture } else { picture.thumbnail(PALETTE_PICTURE_SIDE, PALETTE_PICTURE_SIDE) }.to_rgba8();
     let pixels: Vec<[f64; 3]> = small.pixels().filter(|p| p.0[3] >= 128).map(|p| [f64::from(p.0[0]), f64::from(p.0[1]), f64::from(p.0[2])]).collect();
     if pixels.is_empty() {
         return None;

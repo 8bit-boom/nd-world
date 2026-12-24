@@ -344,6 +344,14 @@ pub fn sweep(db: &Connection, root: &Path, world_id: i64) -> Vec<PathBuf> {
             }
         }
     }
+    // TH-25: and what the editor may bring back with undo
+    if let Ok(mut st) = db.prepare("SELECT shelf_json FROM world_theme_drafts WHERE world_id = ?1") {
+        if let Ok(rows) = st.query_map([world_id], |r| r.get::<_, Option<String>>(0)) {
+            for t in rows.flatten().flatten() {
+                ids_in(&t, &mut keep);
+            }
+        }
+    }
     let mut gone = vec![];
     let rows: Vec<(i64, String, String)> = match db.prepare("SELECT id, sha256, ext FROM world_theme_assets WHERE world_id = ?1") {
         Ok(mut st) => st.query_map([world_id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?))).map(|r| r.flatten().collect()).unwrap_or_default(),

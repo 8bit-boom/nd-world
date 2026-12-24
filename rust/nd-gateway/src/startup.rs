@@ -357,6 +357,14 @@ pub fn ensure_theme_tables(db: &rusqlite::Connection) -> Result<bool, String> {
         );",
     )
     .map_err(|e| e.to_string())?;
+    // TH-25: the files the editor's draft has used, so that undo can bring one back
+    let has_shelf: bool = db
+        .query_row("SELECT SUM(name = 'shelf_json') > 0 FROM pragma_table_info('world_theme_drafts')", [], |r| r.get::<_, i64>(0))
+        .map(|n| n > 0)
+        .map_err(|e| e.to_string())?;
+    if !has_shelf {
+        db.execute_batch("ALTER TABLE world_theme_drafts ADD COLUMN shelf_json TEXT;").map_err(|e| e.to_string())?;
+    }
     // TH-22: the mood that is on
     let has_mood: bool = db
         .query_row("SELECT COUNT(*) = 0 OR SUM(name = 'theme_mood') > 0 FROM pragma_table_info('worlds')", [], |r| r.get::<_, i64>(0))

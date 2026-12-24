@@ -44,7 +44,7 @@ for (const w of [360, 1280]) {
     let o = await T.overflow(page);
     assert.ok(o.scrollWidth <= o.clientWidth + 1, 'sideways scroll ' + JSON.stringify(o));
     await T.shot(page, `th12-theme-page-${w}`);
-    await page.locator('.theme-preview').scrollIntoViewIfNeeded();
+    await page.locator('.theme-stage').scrollIntoViewIfNeeded();
     await T.shot(page, `th12-preview-home-${w}`);
     // width
     for (const [name, px] of [['phone', 390], ['desktop', 1280]]) {

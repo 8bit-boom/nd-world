@@ -53,6 +53,16 @@ pub fn read(bytes: &[u8], font_rights: bool, scratch: &Path) -> Result<Read, Ref
     for text in tidied.into_iter().rev() {
         notes.insert(0, Note { path: String::new(), level: Level::Info, text });
     }
+    check(parsed, notes, font_rights)
+}
+
+/// The editor's document (TH-25): a theme file as a value, whose stored assets are taken from `kept`.
+pub fn read_document(data: &serde_json::Map<String, Value>, kept: &[(String, schema::AssetSrc)], font_rights: bool) -> Result<Read, Refused> {
+    let (parsed, notes) = schema::parse_with(data, schema::Source::File, kept);
+    check(parsed, notes, font_rights)
+}
+
+fn check(parsed: schema::Theme, mut notes: Vec<Note>, font_rights: bool) -> Result<Read, Refused> {
     if parsed.has_nothing(false) {
         return Err(Refused { detail: "Nothing in that file is a theme setting this server can use, so nothing was applied.".into(), notes });
     }
@@ -61,11 +71,13 @@ pub fn read(bytes: &[u8], font_rights: bool, scratch: &Path) -> Result<Read, Ref
     // TH-08: a font file is only kept when the person says they may use it
     if !font_rights {
         let before = parsed.assets.len();
+        // a font that is stored already was allowed when it came in
+        let new_font = |a: &schema::AssetSrc| matches!(a, schema::AssetSrc::InlineFont(_));
         parsed.assets.retain(|(name, a)| {
-            if a.is_font() {
+            if new_font(a) {
                 notes.push(Note { path: format!("assets.{name}"), level: Level::Dropped, text: format!("the font \"{name}\" was not used: tick \"I may use the fonts in this file\" and import it again") });
             }
-            !a.is_font()
+            !new_font(a)
         });
         if parsed.assets.len() < before {
             parsed.prune(&mut notes);

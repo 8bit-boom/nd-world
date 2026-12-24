@@ -657,6 +657,47 @@ fn import_theme(c: &mut Ctx, ids: &[i64], draft: bool) -> Option<Response<Body>>
     }
 }
 
+/// `POST /worlds/{id}/theme/draft/save` (TH-25): the editor's document becomes this person's draft. JSON `{"theme": {…}, "font_rights": bool}`; a file new to
+/// the world is inline in `assets`, one it has already is `{"type": …, "stored": true}`. The answer is JSON for the page.
+pub(super) fn theme_draft_save(c: &mut Ctx, ids: &[i64]) -> Option<Response<Body>> {
+    if content_type(c.headers) != "application/json" {
+        return None;
+    }
+    row(&c.db, "SELECT id FROM worlds WHERE id = ?1", ids[0])?;
+    let root = uploads_root(c)?;
+    let reply = |status: StatusCode, body: Value| Response::builder().status(status).header(header::CONTENT_TYPE, "application/json").header(header::CACHE_CONTROL, "no-store").header("x-nd-served-by", "gateway").body(Body::from(body.to_string())).ok();
+    let refused = |detail: &str, notes: &[theme::schema::Note]| reply(StatusCode::BAD_REQUEST, json!({"ok": false, "detail": detail, "notes": theme::schema::notes_value(notes)}));
+    let Some(body) = serde_json::from_slice::<Value>(c.body).ok() else { return refused("That is not JSON.", &[]) };
+    let Some(document) = body.get("theme").and_then(Value::as_object) else { return refused("`theme` must be an object.", &[]) };
+    if serde_json::to_string(document).map_or(true, |t| t.len() > theme::limits::THEME_BUNDLE_MAX_BYTES) {
+        return refused("That theme is too large.", &[]);
+    }
+    let kept = theme::editor::kept(&c.db, &root, ids[0], c.p.user_id, document);
+    // the slow part (cleaning, decoding, converting) holds no write lock: this request runs in a read transaction until here
+    let read = match theme::intake::read_document(document, &kept, body.get("font_rights").and_then(Value::as_bool) == Some(true)) {
+        Ok(read) => read,
+        Err(r) => return refused(&r.detail, &r.notes),
+    };
+    c.db.execute_batch("COMMIT; BEGIN IMMEDIATE").ok()?;
+    row(&c.db, "SELECT id FROM worlds WHERE id = ?1", ids[0])?;
+    // a later save keeps the look the draft started from, so Apply still notices a change made meanwhile
+    let base = theme::draft::load(&c.db, ids[0], c.p.user_id).map(|d| d.base_hash);
+    match theme::intake::store(&c.db, &root, ids[0], c.p.user_id, read, true, unix_now()) {
+        Ok(done) => {
+            c.created.extend(done.created);
+            c.removals.extend(done.removals);
+            if let Some(base) = base {
+                theme::draft::rebase(&c.db, ids[0], c.p.user_id, &base);
+            }
+            let mut answer = theme::editor::saved(&c.db, ids[0], c.p.user_id)?;
+            answer["detail"] = json!(done.summary);
+            answer["notes"] = theme::schema::notes_value(&done.notes);
+            reply(StatusCode::OK, answer)
+        }
+        Err(r) => refused(&r.detail, &r.notes),
+    }
+}
+
 /// `POST /worlds/{id}/theme/draft/copy` (TH-09): the look of another world the person manages, files and all, as this person's draft here.
 pub(super) fn theme_draft_copy(c: &mut Ctx, ids: &[i64]) -> Option<Response<Body>> {
     let f = c.form()?;

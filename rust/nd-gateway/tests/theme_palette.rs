@@ -57,6 +57,12 @@ async fn only_a_theme_manager_gets_a_palette_and_only_of_this_world() {
         assert_eq!(ask(&t, &t.gm, &format!("/worlds/1/theme/palette.json{bad}")).await.0, StatusCode::BAD_REQUEST, "{bad}");
     }
 
+    // TH-25: a picture the server cannot read is sampled by the page
+    let (s, v) = ask(&t, &t.gm, &format!("/worlds/1/theme/palette.json?sample={}{}", "c43a2e".repeat(40), "1e1e28".repeat(24))).await;
+    assert_eq!((s, v["seeds"].as_array().unwrap().len()), (StatusCode::OK, 2), "{v}");
+    for bad in ["zz", "c43a2", &"ffffff".repeat(4097)] {
+        assert_eq!(ask(&t, &t.gm, &format!("/worlds/1/theme/palette.json?sample={bad}")).await.0, StatusCode::BAD_REQUEST, "{}", bad.len());
+    }
     let owner = login(&t, "owner@example.test", "pw-owner@example.test").await;
     assert_eq!(ask(&t, &owner, seed).await.0, StatusCode::OK);
     for who in ["assist@example.test", "player@example.test"] {

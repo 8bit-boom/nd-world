@@ -288,7 +288,7 @@ fn theme_context(db: &Connection, p: &mut PageCtx, id: i64) -> Option<()> {
 }
 
 /// What in a stored theme does not read, as sentences.
-fn unreadable(theme_json: &str, accent: &str) -> Vec<Value> {
+pub(crate) fn unreadable(theme_json: &str, accent: &str) -> Vec<Value> {
     let Ok(Value::Object(mut theme)) = serde_json::from_str::<Value>(theme_json) else { return vec![] };
     let (typed, _) = crate::theme::schema::parse(&theme, crate::theme::schema::Source::Stored);
     crate::theme::contrast::fill_palette(&mut theme);

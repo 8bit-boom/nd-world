@@ -259,3 +259,28 @@ test('the extreme theme is contained after a round trip through a bundle', { ski
   assert.ok(o.scrollWidth <= o.clientWidth + 1, 'theme page ' + JSON.stringify(o));
   await page.context().close();
 });
+
+// TH-25: the editor, itself dressed in the extreme theme and editing it
+test('the theme editor stays inside the page with the extreme theme live and as a draft', { skip: pre.skip }, async () => {
+  for (const w of [360, 768, 900, 1280]) {
+    const page = await T.openLook(browser, gw, { name: 'e', w, h: 760, theme: '' });
+    await importTheme(page, EXTREME('around_title'));
+    const r = await page.request.post(gw.base + '/worlds/1/theme/draft/import', { multipart: { font_rights: '1', file: { name: 't.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(EXTREME('left'))) } }, maxRedirects: 0 });
+    assert.ok([200, 303].includes(r.status()));
+    await page.goto('/worlds/1/theme');
+    await page.waitForSelector('#theme-editor[data-ready]');
+    for (const part of ['start', 'hero', 'background', 'atmosphere', 'shape', 'fonts', 'moods', 'json']) {
+      await page.click(`#theme-editor [data-section=${part}]`);
+      const o = await T.overflow(page);
+      assert.ok(o.scrollWidth <= o.clientWidth + 1, `${w} ${part} sideways ${JSON.stringify(o)}`);
+    }
+    await controlsAreFree(page, `${w} theme editor`);
+    await page.click('#theme-editor [data-section=hero]');
+    await page.locator('#theme-editor').evaluate((e) => e.scrollIntoView());
+    await T.shot(page, `th25-extreme-editor-${w}`);
+    assert.deepEqual(T.outside(page, gw), [], `${w}: a request left the server`);
+    assert.deepEqual(page.__problems, [], `${w}: console errors`);
+    await page.request.post(gw.base + '/worlds/1/theme/draft/discard', { maxRedirects: 0 });
+    await page.context().close();
+  }
+});

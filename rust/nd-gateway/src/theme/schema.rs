@@ -826,6 +826,12 @@ fn falsy(v: Option<&Value>) -> bool {
 
 /// Reads a theme file (or a stored row). Never fails: whatever cannot be used is dropped and named in the notes.
 pub fn parse(data: &Map<String, Value>, source: Source) -> (Theme, Vec<Note>) {
+    parse_with(data, source, &[])
+}
+
+/// [`parse`], for the editor (TH-25): an asset of a file written as `{"type": …, "stored": true}` is the one of that name in `kept`, which the server
+/// built from this world's own draft and theme. A file cannot name a stored file itself, so it cannot reach another world's.
+pub fn parse_with(data: &Map<String, Value>, source: Source, kept: &[(String, AssetSrc)]) -> (Theme, Vec<Note>) {
     let mut p = P { notes: vec![] };
     let mut t = Theme::default();
     let r = res();
@@ -947,7 +953,7 @@ pub fn parse(data: &Map<String, Value>, source: Source) -> (Theme, Vec<Note>) {
         },
     }
     if let Some(v) = data.get("assets").filter(|v| !falsy(Some(v))) {
-        parse_assets(&mut p, &mut t, v, source);
+        parse_assets(&mut p, &mut t, v, source, kept);
     }
     if let Some(v) = data.get("hero").filter(|v| !falsy(Some(v))) {
         parse_hero(&mut p, &mut t, v);
@@ -1021,7 +1027,7 @@ fn extend(data: &mut Map<String, Value>, p: &mut P) {
     p.note("extends", Level::Info, "the theme starts from the shipped one and changes what the file says");
 }
 
-fn parse_assets(p: &mut P, t: &mut Theme, v: &Value, source: Source) {
+fn parse_assets(p: &mut P, t: &mut Theme, v: &Value, source: Source, kept: &[(String, AssetSrc)]) {
     let Some(o) = v.as_object() else {
         p.dropped("assets", "`assets` must be an object of named drawings and pictures");
         return;
@@ -1041,6 +1047,13 @@ fn parse_assets(p: &mut P, t: &mut Theme, v: &Value, source: Source) {
             continue;
         };
         let ty = ao.get("type").and_then(|x| x.as_str()).unwrap_or("");
+        if source == Source::File && ao.get("stored").and_then(Value::as_bool) == Some(true) {
+            match kept.iter().find(|(n, _)| n == name) {
+                Some((_, s)) => t.assets.push((name.clone(), s.clone())),
+                None => p.dropped(&path, format!("the file of \"{name}\" is not kept any more; add it again")),
+            }
+            continue;
+        }
         let src = match (source, ty) {
             (Source::Stored, "svg" | "image" | "font") => {
                 let (id, url) = (ao.get("id").and_then(|x| x.as_i64()), ao.get("url").and_then(|x| x.as_str()));

@@ -142,7 +142,7 @@ async fn apply_makes_the_draft_live_discard_forgets_it_and_its_pictures() {
     assert_eq!(common::send_form(&t.app, "/worlds/1/theme/draft/preset", &t.gm, "preset=gothic").await.0, StatusCode::SEE_OTHER);
     assert_eq!((live(&t, 1), drafts(&t)), (before, 1));
     let (_, _, page) = get(&t, &t.gm, "/worlds/1/theme").await;
-    assert!(page.contains("id=\"theme-draft\"") && page.contains("Applies to 1 person") && page.contains("theme-frame"));
+    assert!(page.contains("id=\"theme-draft\"") && page.contains("<span>Applies to</span> <span data-i18n-skip>1</span> <span>person</span>") && page.contains("theme-frame"));
     // a refused file leaves the earlier draft as it is
     let (s, v) = draft(&t, &t.gm, &json!({"mystery": 1})).await;
     assert_eq!(s, StatusCode::BAD_REQUEST, "{v}");

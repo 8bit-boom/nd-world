@@ -4,32 +4,33 @@
 {% set edit_theme = edit_world.theme_json|fromjson if edit_world.theme_json else {} %}
 <div class="form-page theme-page">
   <h1>🎨 Visual Theme</h1>
-  <p class="theme-page-lead"><a href="/worlds/{{ edit_world.id }}/edit">← {{ edit_world.name }}: world settings</a></p>
+  <p class="theme-page-lead"><a href="/worlds/{{ edit_world.id }}/edit">← <span data-i18n-skip>{{ edit_world.name }}</span>: <span>world settings</span></a></p>
   <p id="theme" class="theme-note">
-    Pick a genre preset, import a JSON theme or paste an AI's answer. Each one becomes a <strong>draft</strong> that only you see: look at it below, then Apply it or
-    Discard it. A theme can set a fancier <code>font_display</code>, a <code>hero_graphic</code> and, with <code>"v": 2</code>, a <code>hero.emblem</code>: a drawing
-    with a glow that can turn slowly. Download a sample to start from:
-    <a href="/static/theme/samples/worm.json" download>the Worm (emblem)</a> or
-    <a href="/static/theme/samples/gothic-moonlight.json" download>Gothic Moonlight (flat)</a>.
-    A person's own High contrast and reduced-motion settings always win over a theme.
-    {% if edit_theme %}Current theme: <strong style="color:var(--text)">{{ edit_theme.name or 'Untitled' }}</strong>.{% else %}No theme applied yet — the app uses its default look.{% endif %}
+    <span>Build a look in the editor, pick a preset, import a file or paste an AI's answer. Each one becomes a draft that only you see: look at it, then Apply or Discard it.</span>
+    <span>Download a sample to start from:</span>
+    <a href="/static/theme/samples/worm.json" download>the Worm (emblem)</a>, <a href="/static/theme/samples/gothic-moonlight.json" download>Gothic Moonlight (flat)</a>.
+    <span>A person's own High contrast and reduced-motion settings always win over a theme.</span>
+    {% if edit_theme %}<span>Current theme:</span> <strong style="color:var(--text)" data-i18n-skip>{{ edit_theme.name or 'Untitled' }}</strong>{% else %}<span>No theme applied yet — the app uses its default look.</span>{% endif %}
   </p>
 
-  {% if theme_draft %}
+  {% macro draft_box(draft) %}
   <div id="theme-draft" class="theme-box theme-box--draft" role="status">
-    <p style="margin:0 0 .5rem"><strong>Draft:</strong> {{ theme_draft.name or 'Untitled' }} — {{ theme_draft.summary }} Players do not see it yet.</p>
-    {% if theme_draft.stale %}<p class="theme-note" style="margin:0 0 .5rem">The live theme changed after this draft was made; Apply will ask before replacing it.</p>{% endif %}
-    {% if theme_draft.notes %}<ul class="theme-list">{% for n in theme_draft.notes %}<li>{{ n.text }}</li>{% endfor %}</ul>{% endif %}
-    {% if theme_draft.contrast %}<p style="margin:.4rem 0 0"><strong>Readability:</strong> some colours are hard to read; pages show corrected text colours.</p>
-    <ul class="theme-list">{% for n in theme_draft.contrast %}<li>{{ n }}</li>{% endfor %}</ul>{% endif %}
+    <p style="margin:0 0 .5rem"><strong>Draft:</strong> <span class="td-name" data-i18n-skip>{{ draft.name if draft else '' }}</span><span class="td-untitled"{% if draft and draft.name %} hidden{% endif %}>Untitled</span> — <span class="td-summary" data-i18n-skip>{{ draft.summary if draft else '' }}</span> <span>Players do not see it yet.</span></p>
+    <p class="theme-note td-stale" style="margin:0 0 .5rem"{% if not (draft and draft.stale) %} hidden{% endif %}>The live theme changed after this draft was made; Apply will ask before replacing it.</p>
+    <ul class="theme-list td-notes">{% if draft %}{% for n in draft.notes %}<li data-i18n-skip>{{ n.text }}</li>{% endfor %}{% endif %}</ul>
+    <p class="td-contrast-head" style="margin:.4rem 0 0"{% if not (draft and draft.contrast) %} hidden{% endif %}><strong>Readability:</strong> <span>some colours are hard to read; pages show corrected text colours.</span></p>
+    <ul class="theme-list td-contrast">{% if draft %}{% for n in draft.contrast %}<li data-i18n-skip>{{ n }}</li>{% endfor %}{% endif %}</ul>
     <div class="theme-actions">
       <form method="post" action="/worlds/{{ edit_world.id }}/theme/draft/apply" style="margin:0"><button type="submit" class="btn-primary">Apply</button></form>
       <form method="post" action="/worlds/{{ edit_world.id }}/theme/draft/discard" style="margin:0"><button type="submit" class="btn-cancel">Discard</button></form>
-      <span class="theme-note" style="margin:0">Applies to {{ theme_people }} {{ 'person' if theme_people == 1 else 'people' }}.</span>
+      <span class="theme-note" style="margin:0"><span>Applies to</span> <span data-i18n-skip>{{ theme_people }}</span> <span>{{ 'person' if theme_people == 1 else 'people' }}</span>.</span>
     </div>
   </div>
-  {% endif %}
+  {% endmacro %}
+  {% if theme_draft %}{{ draft_box(theme_draft) }}{% endif %}
+  <template id="theme-draft-template">{{ draft_box(none) }}</template>
 
+  <div class="theme-work">
   <section class="theme-preview" aria-label="Preview" data-slug="{{ edit_world.slug }}" data-version="{{ theme_draft.version if theme_draft else 0 }}">
     <h2>{{ 'Preview of the draft' if theme_draft else 'Preview' }}</h2>
     <div class="theme-toolbar">
@@ -52,11 +53,14 @@
     <div class="theme-stage"><iframe id="theme-frame" title="Preview of the page"></iframe></div>
   </section>
 
+  <section id="theme-editor" class="theme-box" aria-label="Theme editor" data-world="{{ edit_world.id }}"></section>
+  </div>
+
   <div class="cf-section theme-box">
     {% macro theme_preset_button(preset_key, preset) %}
       <form method="post" action="/worlds/{{ edit_world.id }}/theme/draft/preset" style="margin:0">
         <input type="hidden" name="preset" value="{{ preset_key }}"/>
-        <button type="submit" title="Try {{ preset.name }}"
+        <button type="submit" title="{{ preset.name }}" data-i18n-skip
                 style="width:100%;text-align:left;cursor:pointer;padding:.5rem;border-radius:6px;font-family:var(--font);font-size:.75rem;color:var(--text)
                        {%- if edit_theme.name == preset.name %};background:var(--bg);border:1px solid {{ preset.accent }}{%- else %};background:var(--bg3);border:1px solid var(--border){%- endif %}">
           <div style="display:flex;gap:3px;margin-bottom:.4rem">
@@ -106,12 +110,12 @@
     {% endif %}
     {% if theme_history %}
     <details id="theme-history" style="margin-top:.75rem;font-size:.82rem">
-      <summary style="cursor:pointer;color:var(--text-dim)">↩ Revert to an earlier look ({{ theme_history|length }})</summary>
+      <summary style="cursor:pointer;color:var(--text-dim)"><span>↩ Revert to an earlier look</span> <span data-i18n-skip>({{ theme_history|length }})</span></summary>
       <ul style="list-style:none;margin:.5rem 0 0;padding:0;display:grid;gap:.35rem">
         {% for h in theme_history %}
         <li><form method="post" action="/worlds/{{ edit_world.id }}/theme/revert/{{ h.id }}" style="margin:0;display:flex;gap:.6rem;align-items:center;flex-wrap:wrap">
           <button type="submit" class="btn-cancel" style="min-height:2.75rem">Revert</button>
-          <span>{{ h.label }}</span> <span style="color:var(--text-dim)">· {{ h.at }} UTC</span>
+          <span data-i18n-skip>{{ h.label }}</span> <span style="color:var(--text-dim)" data-i18n-skip>· {{ h.at }} UTC</span>
         </form></li>
         {% endfor %}
       </ul>
@@ -132,4 +136,6 @@
   </div>
 </div>
 <script src="/static/js/theme-preview.js?v={{ asset_v('js/theme-preview.js') }}" defer></script>
+<script src="/static/js/theme-editor-core.js?v={{ asset_v('js/theme-editor-core.js') }}" defer></script>
+<script src="/static/js/theme-editor.js?v={{ asset_v('js/theme-editor.js') }}" defer></script>
 {% endblock %}

@@ -471,6 +471,16 @@ Executors use the default unless the owner says otherwise. OD-1 to OD-10 keep th
     A mood's colours, backgrounds and ambience win over the light/dark pair and over a surface's own (a surface with `ambience: false` stays calm). A mood has no
     `palette`, fonts or areas. The draft preview shows Normal. The picker is in the campaign room and the cockpit; the owner and assistants use the command palette.
   - Found, not changed: the "Get started" card of an empty world paints a fixed `#161616`, so a red accent reads 4.39:1 there, with or without a mood.
+- Pass 8 ("Editor"): done, TH-25 (the commit "TH-25: a theme editor on the theme page"). Where it differs from the text above:
+  - **Start** has no gallery of saved themes (that is TH-13, pass 9); "gallery" there means the world's pictures, offered wherever a picture is chosen.
+  - No controls for `surfaces` or `modes`; they are set in the **JSON** tab, and the editor keeps them (as it keeps any key it does not know). A mood's own emblem is
+    edited there too. The preview shows Normal, not a mood.
+  - Two server routes, not one: `GET /worlds/{id}/theme/editor.json` (what the page needs) and `POST /worlds/{id}/theme/draft/save`. The draft table got
+    `shelf_json`, which keeps the files of the last saves so that undo can bring a removed file back.
+  - The app's own uploads are AVIF, which a theme cannot hold and the server cannot decode: the browser turns such a picture into WebP when it is chosen, and
+    samples its pixels for the palette (`palette.json?sample=`).
+  - All the page's text is in Russian; the server's notes and readability lines are still English. On a narrow screen the preview is capped at 38 % of the
+    window height and can be unpinned.
 - Parked: TH-15.
 
 **Not verified for this plan:** speed and battery on a real phone (ambience and large backgrounds in particular), any real AI model, font licences and sizes, the cost of the TH-18 filter limits on real hardware (software rendering held 60 frames a second with one 40 px blur turning), and browsers other than Chromium.

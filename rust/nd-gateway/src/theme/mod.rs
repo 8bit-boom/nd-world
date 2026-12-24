@@ -13,6 +13,7 @@ pub mod compile;
 pub mod contrast;
 pub mod display;
 pub mod draft;
+pub mod editor;
 pub mod fonts;
 pub mod history;
 pub mod intake;

@@ -388,6 +388,7 @@ const ROUTES: &[(&str, Handler)] = &[
     ("/worlds/{}/theme/import", theme_import),
     ("/worlds/{}/theme/revert/{}", theme_revert),
     ("/worlds/{}/theme/draft/import", theme_draft_import),
+    ("/worlds/{}/theme/draft/save", theme_draft_save),
     ("/worlds/{}/theme/draft/preset", theme_draft_preset),
     ("/worlds/{}/theme/draft/apply", theme_draft_apply),
     ("/worlds/{}/theme/draft/discard", theme_draft_discard),
@@ -805,7 +806,7 @@ fn run(cfg: &Config, method: &Method, uri: &Uri, headers: &HeaderMap, body: &[u8
     // One transaction per request, as Python's one commit: a handler that gives up part-way (returns None, and the request goes to
     // Python) must leave nothing behind, or Python would apply the same write a second time
     // a theme import decodes and converts pictures: it starts in a read transaction and takes the write lock itself once they are ready (TH-17 g)
-    let deferred = *method == Method::GET || by_id.as_ref().is_some_and(|(h, _)| *h as usize == theme_import as Handler as usize || *h as usize == theme_draft_import as Handler as usize);
+    let deferred = *method == Method::GET || by_id.as_ref().is_some_and(|(h, _)| *h as usize == theme_import as Handler as usize || *h as usize == theme_draft_import as Handler as usize || *h as usize == theme_draft_save as Handler as usize);
     db.execute_batch(if deferred { "BEGIN" } else { "BEGIN IMMEDIATE" }).ok()?;
     let mut ctx = Ctx { cfg, upload: None, created: vec![], removals: vec![], db, p, uri, headers, body };
     // entity writes made by this request are labelled in the entity's history by what the route is (docs/ENTITY_HISTORY.md)
@@ -831,10 +832,10 @@ fn run(cfg: &Config, method: &Method, uri: &Uri, headers: &HeaderMap, body: &[u8
 }
 
 /// Entry point: reads the (small) body, tries to answer, and otherwise forwards the request - body included - to Python.
-/// The two routes that take a theme file or bundle.
+/// The routes that take a theme file, bundle or the editor's document with its new files.
 fn theme_upload_path(path: &str) -> bool {
     path.strip_prefix("/worlds/")
-        .and_then(|rest| rest.strip_suffix("/theme/import").or_else(|| rest.strip_suffix("/theme/draft/import")))
+        .and_then(|rest| rest.strip_suffix("/theme/import").or_else(|| rest.strip_suffix("/theme/draft/import")).or_else(|| rest.strip_suffix("/theme/draft/save")))
         .is_some_and(|id| !id.is_empty() && id.bytes().all(|b| b.is_ascii_digit()))
 }
 

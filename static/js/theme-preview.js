@@ -77,7 +77,7 @@
       const key = b.dataset.tab !== undefined ? "tab" : b.dataset.width !== undefined ? "width" : "look";
       b.setAttribute("aria-pressed", String(b.dataset[key] === state[key]));
     });
-    const load = () => { frame.src = frameUrl(state.tab, state.look, box.dataset.slug, Number(box.dataset.version)); };
+    const load = () => { frame.src = frameUrl(state.tab, state.look, box.dataset.slug, box.dataset.version === "0" ? 0 : box.dataset.version); };
     box.addEventListener("click", (e) => {
       const b = e.target.closest("button[data-tab],button[data-width],button[data-look]");
       if (!b) return;
@@ -85,6 +85,8 @@
       if (b.dataset.tab !== undefined) state.tab = b.dataset.tab; else state.look = b.dataset.look;
       mark(); load();
     });
+    // the editor saves a new draft: the frame loads it
+    core.reload = (version) => { box.dataset.version = String(version); load(); };
     if (window.ResizeObserver) new ResizeObserver(fit).observe(stage); else window.addEventListener("resize", fit);
     mark(); fit(); load();
   }

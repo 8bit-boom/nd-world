@@ -44,7 +44,8 @@ The old flat shape (v1) works unchanged. Adding `"v": 2` unlocks `hero` and `ass
 theme has the plain colours (an export does not carry `palette`). Without a `seed`, `palette: {…}` is read as another name for the colour keys themselves.
 
 A theme manager can also ask `GET /worlds/{id}/theme/palette.json?seed=%23c43a2e&base=dark&feel=warm`, or `?picture=/uploads/…` (a picture this world uses) for up
-to three seed colours from it.
+to three seed colours from it, or `?sample=rrggbbrrggbb…` (at most 64 by 64 pixels) for a picture only the browser can read. In the editor this is
+**Start**.
 
 ### Readable in every theme
 
@@ -352,6 +353,15 @@ World settings → **Open the theme page** (`GET /worlds/{id}/theme`, for the si
 (Home, Player home, one entry, Session room), at desktop or phone width, in Dark, Light or Contrast. Inside the preview links stay on the preview and forms are
 switched off; a page with `?theme_preview=1` shows a draft only to the manager who made it, is not cached and is not kept by the offline worker. **Apply** makes the
 draft live for everyone ("Applies to N people"); if the live theme changed after the draft was made, you are asked first. **Discard** forgets the draft.
+
+### The editor
+
+Beside the preview, for those who do not want to write JSON: **Start** (a preset, one seed colour, a picture of the world, the name), **Hero** (emblem layers in
+order with place, size, colour and motion; title style; subtitle; divider), **Background**, **Atmosphere**, **Shape and frames** (matched sets, frames, ornaments,
+logo, one part of the app at a time, the colours of entry kinds), **Fonts** (with a Latin and Cyrillic sample; your own font file needs the rights box), **Moods**
+and **JSON**, which is the same theme as text. Settings without a control (`surfaces`, `modes`, anything newer) stay as written. A change is saved to your draft
+600 ms after the last one; Undo and Redo (also Ctrl+Z / Ctrl+Y) work within the open page. Nothing reaches players before Apply. A picture is uploaded or taken
+from the world, and copied into the theme. On a phone the preview stays above the controls ("Keep the preview in view" switches that off).
 
 ## Import, export, revert
 

@@ -57,6 +57,11 @@ pub fn load(db: &Connection, world_id: i64, user_id: i64) -> Option<Draft> {
     .ok()
 }
 
+/// Puts back the live look a draft was started from (TH-25: saving again from the editor does not move it).
+pub fn rebase(db: &Connection, world_id: i64, user_id: i64, base: &str) {
+    let _ = db.execute("UPDATE world_theme_drafts SET base_hash = ?3 WHERE world_id = ?1 AND user_id = ?2", rusqlite::params![world_id, user_id, base]);
+}
+
 pub fn delete(db: &Connection, world_id: i64, user_id: i64) {
     let _ = db.execute("DELETE FROM world_theme_drafts WHERE world_id = ?1 AND user_id = ?2", [world_id, user_id]);
 }

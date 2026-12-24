@@ -50,8 +50,12 @@ list is dominated by invalid/test-only probes and the explicit exceptions above,
 
 ### World themes, pass 7 ("Living world")
 - [x] TH-22 moods: up to 6 named looks, switched in the campaign room, cockpit or command palette; open pages and the second screen follow without a reload; players see only the mood that is on.
-- [x] TH-24 palette maker: a readable palette from one colour (`palette` in a theme file, `theme/palette.json`), and seed colours from a world picture. No AI. There is no button for it on the theme page yet.
+- [x] TH-24 palette maker: a readable palette from one colour (`palette` in a theme file, `theme/palette.json`), and seed colours from a world picture. No AI.
 - Differences from the plan: `docs/WORLD_THEMES_PLAN.md` section 6. Not verified: a real phone or TV, browsers other than Chromium.
+
+### World themes, pass 8 ("Editor")
+- [x] TH-25 theme editor on the theme page: every main setting by clicking, a JSON tab for the rest, saved to the draft with undo/redo, usable at 360 px, English and Russian.
+- Differences from the plan: `docs/WORLD_THEMES_PLAN.md` section 6. Not verified: a real phone, browsers other than Chromium.
 
 ## Everyday QoL (2026-12-08)
 - [x] Browser-local entity draft recovery with a leave-page warning; passwords and one-time codes are never stored, and drafts are never published automatically.
