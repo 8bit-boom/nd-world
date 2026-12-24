@@ -111,7 +111,7 @@ impl Backend {
         let mut o = self.options_for(model);
         let on = think && effort_for(self, model, extra) != "off";
         if let Some(p) = crate::model_profile::active(&self.per_model, model) {
-            for (k, v) in p.sampling(on).to_options() {
+            for (k, v) in p.sampling_for(crate::model_profile::loaded_quant(model).as_deref(), on).to_options() {
                 o.insert(k, v);
             }
         }

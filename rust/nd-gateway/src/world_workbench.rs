@@ -599,25 +599,69 @@ pub(crate) fn current_levels(db: &Connection) -> Vec<String> {
 
 pub(crate) const DEFAULT_LEVELS: [&str; 4] = ["off", "low", "medium", "high"];
 
-/// What Unsloth Studio says the loaded model's template offers (its Effort slider), by model name; filled by `refresh_levels`
-static STUDIO_LEVELS: std::sync::Mutex<Vec<(String, Vec<String>, std::time::Instant)>> = std::sync::Mutex::new(Vec::new());
+/// What Unsloth Studio says about the loaded model (GET /api/inference/status), by model name; filled by `refresh_levels`. A field it does not report is
+/// `None` / empty, meaning "unknown", never "no".
+#[derive(Clone, Debug, Default, PartialEq)]
+pub(crate) struct ModelFacts {
+    /// the quant of the file that is loaded (`gguf_variant`, e.g. `UD-IQ3_XXS`)
+    pub variant: Option<String>,
+    // (dead code until the items that use them: pictures LM-21, placement LM-12, warnings LM-14)
+    #[allow(dead_code)]
+    pub is_vision: Option<bool>,
+    #[allow(dead_code)]
+    pub context: Option<i64>,
+    pub effort_levels: Vec<String>,
+    #[allow(dead_code)]
+    pub n_moe_layers: Option<i64>,
+    #[allow(dead_code)]
+    pub speculative_type: Option<String>,
+    /// can thinking be turned off (not when the template always thinks)
+    #[allow(dead_code)]
+    pub thinking_switchable: Option<bool>,
+}
 
-/// Ask Studio (GET /api/inference/status) which effort levels the loaded model offers, and remember them for `model_levels`. Best effort: an old Studio,
-/// another model being loaded, or no answer leaves the earlier list (or the defaults) in place. Re-asked at most every 30 s.
+static STUDIO_FACTS: std::sync::Mutex<Vec<(String, ModelFacts, std::time::Instant)>> = std::sync::Mutex::new(Vec::new());
+
+/// The facts Studio reported for `model` (None when it has not been asked)
+pub(crate) fn model_facts(model: &str) -> Option<ModelFacts> {
+    STUDIO_FACTS.lock().ok().and_then(|c| c.iter().find(|e| e.0 == model).map(|e| e.1.clone()))
+}
+
+/// What a status answer says about `model`: `Some(facts)` when it is the loaded one, `Some(empty)` when another model is active (its facts are forgotten),
+/// `None` when nothing is loaded, so the earlier answer stands.
+fn facts_from_status(st: &Value, model: &str) -> Option<ModelFacts> {
+    let active = st.get("active_model").and_then(Value::as_str).unwrap_or("").to_lowercase();
+    if active.is_empty() { return None; }
+    let tail = |m: &str| m.rsplit('/').next().unwrap_or(m).to_lowercase();
+    if !(active.contains(&tail(model)) || tail(model).contains(&tail(&active))) { return Some(ModelFacts::default()); }
+    let text = |k: &str| st.get(k).and_then(Value::as_str).map(str::trim).filter(|t| !t.is_empty()).map(|t| t.chars().take(80).collect::<String>());
+    let count = |k: &str| st.get(k).and_then(Value::as_i64).filter(|n| *n > 0);
+    let flag = |k: &str| st.get(k).and_then(Value::as_bool);
+    let raw: Vec<&str> = st.get("reasoning_effort_levels").and_then(Value::as_array).map(|a| a.iter().filter_map(Value::as_str).collect()).unwrap_or_default();
+    Some(ModelFacts {
+        variant: text("gguf_variant"),
+        is_vision: flag("is_vision"),
+        // the window Studio really runs this model with (its live context length, else the most it could hold)
+        context: count("context_length").or_else(|| count("max_context_length")),
+        effort_levels: normalize_levels(raw),
+        n_moe_layers: count("n_moe_layers"),
+        speculative_type: text("speculative_type"),
+        thinking_switchable: if flag("supports_reasoning") == Some(false) { Some(false) } else { flag("reasoning_always_on").map(|always| !always) },
+    })
+}
+
+/// Ask Studio (GET /api/inference/status) about the loaded model and remember it for `model_facts` / `model_levels`; also sizes the prompts to its window.
+/// Best effort: an old Studio, a model being loaded, or no answer leaves the earlier facts in place. Re-asked at most every 30 s.
 pub(crate) async fn refresh_levels(b: &crate::ai::Backend, model: &str) {
-    if let Some(e) = STUDIO_LEVELS.lock().ok().and_then(|c| c.iter().find(|e| e.0 == model).map(|e| e.2)) {
+    if let Some(e) = STUDIO_FACTS.lock().ok().and_then(|c| c.iter().find(|e| e.0 == model).map(|e| e.2)) {
         if e.elapsed() < std::time::Duration::from_secs(30) { return; }
     }
-    let stamp = |levels: Vec<String>| { if let Ok(mut c) = STUDIO_LEVELS.lock() { c.retain(|e| e.0 != model); c.push((model.to_string(), levels, std::time::Instant::now())); } };
-    let Ok(Ok(st)) = tokio::time::timeout(std::time::Duration::from_secs(5), crate::ai::studio_get(b, "/api/inference/status")).await else { stamp(studio_levels(model)); return };
-    let active = st.get("active_model").and_then(Value::as_str).unwrap_or("").to_lowercase();
-    let tail = |m: &str| m.rsplit('/').next().unwrap_or(m).to_lowercase();
-    if active.is_empty() || !(active.contains(&tail(model)) || tail(model).contains(&tail(&active))) { stamp(studio_levels(model)); return; }
-    // the window Studio really runs this model with (its live context length, else the most it could hold): prompts and chunks are sized to it
-    if let Some(w) = st.get("context_length").and_then(Value::as_i64).filter(|n| *n > 0).or_else(|| st.get("max_context_length").and_then(Value::as_i64).filter(|n| *n > 0)) { crate::ai::set_studio_window(w); }
-    let raw: Vec<&str> = st.get("reasoning_effort_levels").and_then(Value::as_array).map(|a| a.iter().filter_map(Value::as_str).collect()).unwrap_or_default();
-    let levels = normalize_levels(raw);
-    stamp(levels);
+    let stamp = |facts: ModelFacts| { if let Ok(mut c) = STUDIO_FACTS.lock() { c.retain(|e| e.0 != model); c.push((model.to_string(), facts, std::time::Instant::now())); } };
+    let answer = tokio::time::timeout(std::time::Duration::from_secs(5), crate::ai::studio_get(b, "/api/inference/status")).await;
+    let facts = match answer { Ok(Ok(st)) => facts_from_status(&st, model), _ => None };
+    let Some(facts) = facts else { stamp(model_facts(model).unwrap_or_default()); return };
+    if let Some(w) = facts.context { crate::ai::set_studio_window(w); }
+    stamp(facts);
 }
 
 /// Every minute: ask Studio which window and effort levels the loaded chat model has, so recaps, chunking and the context meter are sized to the real window
@@ -635,7 +679,7 @@ pub async fn keep_window_fresh(cfg: std::sync::Arc<Config>) {
 }
 
 fn studio_levels(model: &str) -> Vec<String> {
-    STUDIO_LEVELS.lock().ok().and_then(|c| c.iter().find(|e| e.0 == model).map(|e| e.1.clone())).unwrap_or_default()
+    model_facts(model).map(|f| f.effort_levels).unwrap_or_default()
 }
 
 /// The on-levels of a raw list (Studio's, the model's own, the profile's) as nd-world shows them: Studio's order, lower case, no duplicates, and neither `off`
@@ -666,7 +710,6 @@ pub(crate) fn model_levels_from(b: &crate::ai::Backend, model: &str) -> (Vec<Str
     let (on, from): (Vec<String>, &'static str) = if let Some(l) = own { (l, "model") }
         else if !studio.is_empty() { (studio, "studio") }
         else if let Some(p) = prof { (normalize_levels(p.effort_levels.iter().copied()), "profile") }
-        else if model.to_lowercase().contains("qwen3.8") { (vec!["low".into(), "medium".into(), "xhigh".into()], "profile") }
         else { (DEFAULT_LEVELS[1..].iter().map(|s| s.to_string()).collect(), "default") };
     let mut out = vec!["off".to_string()];
     out.extend(on);
@@ -694,13 +737,15 @@ impl Think {
         Think { on: v.get("on").and_then(Value::as_bool).unwrap_or(false), effort: v.get("effort").and_then(Value::as_str).unwrap_or("").to_string(), preserve: v.get("preserve").and_then(Value::as_bool).unwrap_or(false), sampling: v.get("sampling").cloned().and_then(|x| x.as_object().cloned()).unwrap_or_default(), tier }
     }
 
-    /// A level of `levels` (any case); `None` when the model has no such level.
+    /// A level of `levels` (any case), or the nearest one for a standard name the model lacks; `None` for anything else.
     pub(crate) fn level(s: &str, levels: &[String]) -> Option<Think> {
         let l = crate::ai::clean_effort(s);
         if l.is_empty() || l == "off" || l == "none" {
             return Some(Think::default());
         }
         let on_levels: Vec<&String> = levels.iter().filter(|x| x.as_str() != "off").collect();
+        // a level the model lacks (saved on another model) becomes its nearest one, higher on a tie
+        let l = if on_levels.iter().any(|x| **x == l) { l } else { crate::model_profile::nearest_level(&l, on_levels.iter().map(|s| s.as_str()))?.to_string() };
         let pos = on_levels.iter().position(|x| **x == l)?;
         let n = on_levels.len();
         let tier = tier_of(pos, n);
@@ -4122,7 +4167,9 @@ pub(crate) fn levels_report(db: &Connection) -> Value {
     } else { None };
     // Inkling's template maps xhigh and max to the same strength (0.99; docs/MODEL_PROFILES.md): said plainly next to both
     let same: Vec<&str> = if crate::model_profile::active(&b.per_model, &b.model).is_some_and(|p| p.effort_only) && ["xhigh", "max"].iter().all(|l| levels.iter().any(|x| x == l)) { vec!["xhigh", "max"] } else { vec![] };
-    json!({"ok": true, "levels": levels, "model": b.model, "native": native, "source": source, "off_sends": off_sends, "same_strength": same})
+    // an on/off template with no levels anywhere: the on-levels only choose how much is read
+    let switch_only = source == "default" && crate::model_profile::active(&b.per_model, &b.model).is_some_and(|p| p.thinking_switch && p.effort_levels.is_empty());
+    json!({"ok": true, "levels": levels, "model": b.model, "native": native, "source": source, "off_sends": off_sends, "same_strength": same, "switch_only": switch_only})
 }
 
 /// `GET /api/ai/unsloth/effort-levels`: the same report for the chat page's Effort list (asks Studio first)
@@ -4135,6 +4182,21 @@ pub(crate) async fn levels_route(cfg: std::sync::Arc<Config>, b: &crate::ai::Bac
 #[cfg(test)]
 mod effort_level_tests {
     use super::*;
+
+    #[test]
+    fn studios_status_is_read_with_all_fields_none_and_for_another_model() {
+        let all = json!({"active_model": "unsloth/Qwen4-35B-A3B-GGUF", "gguf_variant": "UD-IQ2_XXS", "is_vision": true, "context_length": 65536, "reasoning_effort_levels": ["off", "low", "high", "xhigh"], "n_moe_layers": 40, "speculative_type": "auto", "supports_reasoning": true, "reasoning_always_on": false});
+        let f = facts_from_status(&all, "unsloth/Qwen4-35B-A3B-GGUF").unwrap();
+        assert_eq!((f.variant.as_deref(), f.is_vision, f.context, f.n_moe_layers, f.speculative_type.as_deref(), f.thinking_switchable), (Some("UD-IQ2_XXS"), Some(true), Some(65536), Some(40), Some("auto"), Some(true)));
+        assert_eq!(f.effort_levels, ["low", "high", "xhigh"]);
+        // an older Studio: unknown, not "no"
+        let f = facts_from_status(&json!({"active_model": "m-9b"}), "m-9b").unwrap();
+        assert_eq!(f, ModelFacts::default());
+        // another model is active: what was known about this one is forgotten
+        assert_eq!(facts_from_status(&all, "unsloth/Qwen3.5-9B-GGUF"), Some(ModelFacts::default()));
+        // nothing loaded: keep the earlier answer
+        assert_eq!(facts_from_status(&json!({"active_model": null}), "m"), None);
+    }
 
     fn lv(a: &[&str]) -> Vec<String> { a.iter().map(|s| s.to_string()).collect() }
 

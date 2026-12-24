@@ -18,6 +18,7 @@ pub(crate) const FIELDS: &[(&str, &str, bool, f64, f64)] = &[
     ("top_p", "Top P", false, 0.0, 1.0),
     ("top_k", "Top K", true, 0.0, 100_000.0),
     ("min_p", "Min P", false, 0.0, 1.0),
+    ("presence_penalty", "Presence penalty", false, -2.0, 2.0),
     ("repeat_penalty", "Repetition penalty", false, 0.0, 5.0),
     ("num_predict", "Max output tokens", true, 1.0, 1_000_000.0),
     ("seed", "Seed", true, 0.0, 4_294_967_295.0),
@@ -161,7 +162,7 @@ pub(crate) fn read_composer(v: &Value) -> Result<Value, String> {
             "paste" | "ask_first" | "create" => { out.insert(k.clone(), json!(val.as_bool().ok_or_else(|| format!("composer.{k} must be true or false"))?)); }
             "format" => { let f = val.as_str().unwrap_or(""); if !super::paste::FORMATS.contains(&f) { return Err("composer.format must be structured, plain or short".into()); } out.insert(k.clone(), json!(f)); }
             "creativity" => { let f = val.as_str().unwrap_or(""); if !super::tune::LEVELS.contains(&f) { return Err("composer.creativity must be lore, gaps, inventive or wild".into()); } out.insert(k.clone(), json!(f)); }
-            "light" => { let f = val.as_str().unwrap_or(""); if !["auto", "on", "off"].contains(&f) { return Err("composer.light must be auto, on or off".into()); } out.insert(k.clone(), json!(f)); }
+            "light" => { let f = val.as_str().unwrap_or(""); if !["auto", "on", "compact", "off"].contains(&f) { return Err("composer.light must be auto, on, compact or off".into()); } out.insert(k.clone(), json!(f)); }
             "length_mode" => { let f = val.as_str().unwrap_or(""); if !["auto", "one", "sections"].contains(&f) { return Err("composer.length_mode must be auto, one or sections".into()); } out.insert(k.clone(), json!(f)); }
             "hints" => { let f = val.as_str().unwrap_or(""); if f.len() > 8 || !f.chars().all(|c| c.is_ascii_alphanumeric()) { return Err("composer.hints is not a known preset".into()); } out.insert(k.clone(), json!(f)); }
             "kind" => { let f = val.as_str().unwrap_or(""); if f.chars().count() > 40 || !f.chars().all(|c| c.is_alphanumeric() || c == '_' || c == '-' || c == ' ') { return Err("composer.kind is not a kind name".into()); } out.insert(k.clone(), json!(f)); }
@@ -318,9 +319,10 @@ pub(super) fn serve(db: &Connection, wid: i64, pid: i64, post: bool, query_think
                 let prof = b.as_ref().and_then(|b| crate::model_profile::for_model(&b.model));
                 let Some(p) = prof else { return detail(StatusCode::UNPROCESSABLE_ENTITY, &format!("There is no recommendation for {}", if model.is_empty() { "this model" } else { &model })) };
                 let off = b.as_ref().is_some_and(|b| crate::model_profile::is_off(&b.per_model, &b.model));
+                let quant = crate::model_profile::loaded_quant(&model);
                 if off {
                     let mut m = saved.get("sampling").and_then(Value::as_object).cloned().unwrap_or_default();
-                    m.extend(p.sampling(think).to_options());
+                    m.extend(p.sampling_for(quant.as_deref(), think).to_options());
                     saved["sampling"] = Value::Object(m);
                 } else if let Some(Value::Object(m)) = saved.get_mut("sampling") {
                     for k in crate::model_profile::SAMPLING_KEYS { m.remove(k); }
@@ -361,7 +363,7 @@ pub(super) fn serve(db: &Connection, wid: i64, pid: i64, post: bool, query_think
         "settings": {"sampling": project, "script_followup": project_followup(db, wid, pid), "ask_mode": ask.mode, "max_asks": ask.max_asks, "variants": ask.variants, "inline_variants": ask.inline, "auto_compact": compact.enabled, "compact_at": compact.at, "compact_keep": compact.keep, "prefs": project_prefs(db, wid, pid), "composer": project_composer(db, wid, pid)},
         "effective": eff, "line": line(&eff), "notices": b.as_ref().map(|b| notices(b, &model, think, &Map::new(), &project)).unwrap_or_default(),
         "profile": prof.map(|p| json!({"id": p.id, "name": p.name, "off": off})),
-        "recommended": prof.map(|p| Value::Object(p.sampling(think).to_options())),
+        "recommended": prof.map(|p| Value::Object(p.sampling_for(crate::model_profile::loaded_quant(&model).as_deref(), think).to_options())),
     }))
 }
 

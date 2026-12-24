@@ -11,6 +11,7 @@ pub struct Sampling {
     pub top_p: Option<f64>,
     pub top_k: Option<i64>,
     pub min_p: Option<f64>,
+    pub presence_penalty: Option<f64>,
 }
 
 impl Sampling {
@@ -20,6 +21,7 @@ impl Sampling {
         if let Some(v) = self.top_p { o.insert("top_p".into(), json!(v)); }
         if let Some(v) = self.top_k { o.insert("top_k".into(), json!(v)); }
         if let Some(v) = self.min_p { o.insert("min_p".into(), json!(v)); }
+        if let Some(v) = self.presence_penalty { o.insert("presence_penalty".into(), json!(v)); }
         o
     }
 }
@@ -89,6 +91,66 @@ pub struct Profile {
     pub quirks: &'static [&'static str],
     /// what the profile rests on, for the Settings page
     pub sources: &'static [&'static str],
+    /// the model's size and attention layout; `None` when the profile covers several sizes (the name then says the size)
+    pub layout: Option<Layout>,
+    /// a file below this quant is too compressed to be trusted with long instructions (the Compact tier, `world_workbench::light`); only meaningful above 12B
+    pub compact_below: &'static str,
+    /// other sampling for the model's smallest quants: (quant, thinking, not thinking)
+    pub low_quant: Option<LowQuant>,
+}
+
+/// What a model weighs and what its context costs (from its own `config.json`, unless a comment says otherwise)
+#[derive(Clone, Copy, Debug)]
+pub struct Layout {
+    /// parameters, in billions
+    pub billions: f64,
+    pub layers: i64,
+    /// share of the weights that are routed experts (0 = a dense model)
+    pub expert_share: f64,
+    /// context cache bytes per token at f16 (only the full-attention layers keep one); `None` = not known
+    pub kv_bytes_per_token_f16: Option<i64>,
+}
+
+/// Sampling that replaces the profile's for particular quant files
+#[derive(Clone, Copy, Debug)]
+pub struct LowQuant {
+    pub quants: &'static [&'static str],
+    pub sampling_think: Sampling,
+    pub sampling_plain: Sampling,
+}
+
+/// The quant named in a model name or file variant (`…:UD-IQ3_XXS` -> `iq3_xxs`, `Q4_K_M` -> `q4_k_m`, `ternary`); the last one named wins, so a variant
+/// appended to a name (`model:variant`) beats what the name itself says
+pub fn quant_tag(text: &str) -> Option<String> {
+    let low = text.to_lowercase();
+    let tokens: Vec<&str> = low.split(|c: char| !c.is_ascii_alphanumeric()).collect();
+    let head = |t: &str| {
+        let b = t.strip_prefix('i').unwrap_or(t);
+        matches!(t, "ternary" | "tq1" | "tq2" | "bf16" | "f16" | "f32") || (b.len() == 2 && b.starts_with('q') && matches!(b.as_bytes()[1], b'1'..=b'8'))
+    };
+    let at = tokens.iter().rposition(|t| head(t))?;
+    let mut out = tokens[at].to_string();
+    for t in &tokens[at + 1..] {
+        if !matches!(*t, "xxs" | "xs" | "xss" | "xxxs" | "s" | "m" | "l" | "xl" | "k" | "nl" | "0" | "1") {
+            break;
+        }
+        out.push('_');
+        out.push_str(t);
+    }
+    Some(out)
+}
+
+/// How much is left of a model in a quant file: a higher number is less compression. Only the order matters.
+pub fn quant_rank(quant: &str) -> u32 {
+    let q = quant.to_lowercase();
+    let (head, rest) = q.split_once('_').unwrap_or((q.as_str(), ""));
+    match head {
+        "ternary" | "tq1" | "tq2" | "q1" | "iq1" => 10,
+        "q2" | "iq2" => match rest { "xxs" => 20, "xs" => 21, "s" => 22, "m" => 23, _ => 24 },
+        "q3" | "iq3" => match rest { "xxs" => 30, "xs" | "xss" => 31, "s" => 32, _ => 33 },
+        "f16" | "bf16" | "f32" => 160,
+        h => h.trim_start_matches('i').trim_start_matches('q').parse::<u32>().map_or(160, |n| n * 10),
+    }
 }
 
 fn squash(s: &str) -> String {
@@ -116,7 +178,53 @@ fn is_qwen38(n: &str) -> bool {
     n.contains("qwen3.8")
 }
 
-const INKLING_SAMPLING: Sampling = Sampling { temperature: Some(1.0), top_p: Some(1.0), top_k: Some(0), min_p: Some(0.0) };
+fn has_size(n: &str, size: &str) -> bool {
+    n.split(|c: char| !(c.is_ascii_alphanumeric() || c == '.')).any(|t| t == size)
+}
+
+fn is_qwen35_27b(n: &str) -> bool {
+    is_qwen35(n) && has_size(n, "27b")
+}
+
+fn is_qwen35_35b(n: &str) -> bool {
+    is_qwen35(n) && has_size(n, "35b")
+}
+
+fn is_qwen36_27b(n: &str) -> bool {
+    n.contains("qwen3.6") && has_size(n, "27b")
+}
+
+fn is_qwen36_35b(n: &str) -> bool {
+    n.contains("qwen3.6") && has_size(n, "35b")
+}
+
+fn is_qwen4_35b(n: &str) -> bool {
+    n.contains("qwen4") && has_size(n, "35b")
+}
+
+const INKLING_SAMPLING: Sampling = Sampling { temperature: Some(1.0), top_p: Some(1.0), top_k: Some(0), min_p: Some(0.0), presence_penalty: None };
+
+/// The Qwen3.x / Qwen4 pair: 1.0 / 0.95 / 20 / 0 while thinking, 0.7 / 0.8 / 20 / 0 while not, with the presence penalty each model lists for the two
+const fn qwen(temperature: f64, top_p: f64, presence: f64) -> Sampling {
+    Sampling { temperature: Some(temperature), top_p: Some(top_p), top_k: Some(20), min_p: Some(0.0), presence_penalty: Some(presence) }
+}
+
+/// The 27B layout (3.5, 3.6 and 3.8 have the same `config.json` numbers): 64 layers, 16 with full attention, 4 KV heads, head_dim 256
+const LAYOUT_27B: Layout = Layout { billions: 27.0, layers: 64, expert_share: 0.0, kv_bytes_per_token_f16: Some(65_536) };
+/// The 35B-A3B layout (3.5, 3.6, 4): 40 layers, 10 with full attention, 2 KV heads, head_dim 256; 256 experts x 3 matrices x 2048 x 512 x 40 layers = 32 B of 35 B
+const LAYOUT_35B: Layout = Layout { billions: 35.0, layers: 40, expert_share: 0.92, kv_bytes_per_token_f16: Some(20_480) };
+
+/// What a 27B or 35B of the Qwen3.5 / 3.6 family shares: a thinking switch and no effort levels, `<think>` opened by the template
+const fn qwen_switch(id: &'static str, name: &'static str, matches: fn(&str) -> bool, think: Sampling, plain: Sampling, layout: Layout, quirks: &'static [&'static str], sources: &'static [&'static str]) -> Profile {
+    Profile {
+        id, name, matches, sampling_think: think, sampling_plain: plain,
+        effort_only: false, none_supported: false, thinking_switch: true, think_open_in_prompt: true,
+        effort_levels: &[], effort_aliases: &[], native_context: 262_144, reasoning_field: "reasoning_content", load: None,
+        quirks, sources, layout: Some(layout), compact_below: "iq3_s", low_quant: None,
+    }
+}
+
+const SWITCH_ONLY: &str = "Thinking is switched per request with the template's enable_thinking. It has no effort levels, so the Workbench's Low, Medium and High choose how much of your world is read, not how hard it thinks.";
 
 pub const PROFILES: &[Profile] = &[
     Profile {
@@ -165,13 +273,72 @@ pub const PROFILES: &[Profile] = &[
             "Hugging Face thinkingmachines/Inkling-2-Mini README, chat_template.jinja, config.json, generation_config.json (read)",
             "llama.cpp issue 32755 (not read: github.com not reachable from the session)",
         ],
+        // the context cache size was not read from its layout
+        layout: Some(Layout { billions: 26.4, layers: 24, expert_share: 0.93, kv_bytes_per_token_f16: None }),
+        compact_below: "iq3_s",
+        low_quant: None,
+    },
+    qwen_switch("qwen3.5-27b", "Qwen3.5 27B", is_qwen35_27b, qwen(1.0, 0.95, 1.5), qwen(0.7, 0.8, 1.5), LAYOUT_27B,
+        &[SWITCH_ONLY,
+          "Sampling (Unsloth and Qwen's card agree): thinking 1.0 / 0.95 / top_k 20 / min_p 0, presence 1.5; non-thinking 0.7 / 0.8 / 20 / 0, presence 1.5. For precise work Qwen lists temperature 0.6 and presence 0.",
+          "A dense 27B: all of it is read for every token. UD-Q3_K_XL is 14.44 GB, UD-Q4_K_XL 17.62 GB (Unsloth repository)."],
+        &["Unsloth Qwen3.5 guide (unsloth.ai/docs/models/qwen3.5) (read)", "Hugging Face Qwen/Qwen3.5-27B README, config.json, chat template; unsloth/Qwen3.5-27B-GGUF file list (read)"]),
+    qwen_switch("qwen3.5-35b-a3b", "Qwen3.5 35B-A3B", is_qwen35_35b, qwen(1.0, 0.95, 1.5), qwen(0.7, 0.8, 1.5), LAYOUT_35B,
+        &[SWITCH_ONLY,
+          "Sampling (Unsloth and Qwen's card agree): thinking 1.0 / 0.95 / top_k 20 / min_p 0, presence 1.5; non-thinking 0.7 / 0.8 / 20 / 0, presence 1.5. For precise work Qwen lists temperature 0.6 and presence 0.",
+          "A mixture-of-experts model (3 B of 35 B active per token), so some experts may stay in system memory. UD-IQ3_S is 13.58 GB, UD-Q4_K_XL 22.24 GB (Unsloth repository)."],
+        &["Unsloth Qwen3.5 guide (unsloth.ai/docs/models/qwen3.5) (read)", "Hugging Face Qwen/Qwen3.5-35B-A3B README, config.json, chat template; unsloth/Qwen3.5-35B-A3B-GGUF file list (read)"]),
+    qwen_switch("qwen3.6-27b", "Qwen3.6 27B", is_qwen36_27b, qwen(1.0, 0.95, 0.0), qwen(0.7, 0.8, 1.5), LAYOUT_27B,
+        &[SWITCH_ONLY,
+          "Sampling (Unsloth and Qwen's card agree): thinking 1.0 / 0.95 / top_k 20 / min_p 0, presence 0; non-thinking 0.7 / 0.8 / 20 / 0, presence 1.5.",
+          "The template can keep earlier turns' reasoning (preserve_thinking). A dense 27B: UD-Q3_K_XL is 14.47 GB, UD-Q4_K_XL 17.61 GB (Unsloth repository)."],
+        &["Unsloth Qwen3.6 guide (unsloth.ai/docs/models/qwen3.6) (read)", "Hugging Face Qwen/Qwen3.6-27B README, config.json, chat template; unsloth/Qwen3.6-27B-GGUF file list (read)"]),
+    qwen_switch("qwen3.6-35b-a3b", "Qwen3.6 35B-A3B", is_qwen36_35b, qwen(1.0, 0.95, 0.0), qwen(0.7, 0.8, 1.5), LAYOUT_35B,
+        &[SWITCH_ONLY,
+          "Sampling: thinking 1.0 / 0.95 / top_k 20 / min_p 0, non-thinking 0.7 / 0.8 / 20 / 0 with presence 1.5. While thinking, Unsloth lists presence 0 (used here); Qwen's own 35B card lists 1.5. If answers loop, set 1.5.",
+          "The template can keep earlier turns' reasoning (preserve_thinking). A mixture-of-experts model: UD-IQ3_S is 13.68 GB, UD-Q4_K_XL 22.36 GB (Unsloth repository)."],
+        &["Unsloth Qwen3.6 guide (unsloth.ai/docs/models/qwen3.6) (read)", "Hugging Face Qwen/Qwen3.6-35B-A3B README, config.json, chat template; unsloth/Qwen3.6-35B-A3B-GGUF file list (read)"]),
+    Profile {
+        id: "qwen4-35b-a3b",
+        name: "Qwen4 35B-A3B",
+        matches: is_qwen4_35b,
+        sampling_think: qwen(1.0, 0.95, 0.0),
+        sampling_plain: qwen(0.7, 0.8, 1.5),
+        effort_only: false,
+        none_supported: false,
+        thinking_switch: true,
+        // its template is a Python encoder that was not run: the closing-tag-only case is handled for it as for the other Qwens
+        think_open_in_prompt: true,
+        // Qwen's encoder accepts off, low, high (default) and xhigh and raises on anything else; "off" is the thinking switch here
+        effort_levels: &["low", "high", "xhigh"],
+        effort_aliases: &[],
+        native_context: 1_048_576,
+        reasoning_field: "reasoning_content",
+        load: None,
+        quirks: &[
+            "Thinking is a switch (enable_thinking) plus reasoning_effort low, high (default) and xhigh; there is no medium. Off means the switch off; an effort level together with the switch off is an error, so nd-world never sends both.",
+            "Sampling (Unsloth and Qwen's card agree): thinking 1.0 / 0.95 / top_k 20 / min_p 0, presence 0; non-thinking 0.7 / 0.8 / 20 / 0, presence 1.5. For UD-IQ1_S, UD-IQ1_M and UD-IQ2_XXS Unsloth sets min_p 0.01 and presence 1.5 against loops.",
+            "Qwen writes the effort as the first line of the system prompt, so changing it between requests makes the server read the whole prompt again.",
+            "A mixture-of-experts model with an 11.5 GB lookup table (engram) that Studio reads from the SSD. UD-Q3_K_XL is Unsloth's pick for a 16 GB card.",
+        ],
+        sources: &[
+            "Unsloth Qwen4 guide (unsloth.ai/docs/models/qwen4): sampling, efforts, low-quant settings, quant table (read)",
+            "Hugging Face Qwen/Qwen4-35B-A3B README, config.json, encoding_qwen4.py; unsloth/Qwen4-35B-A3B-GGUF file list (read)",
+        ],
+        layout: Some(LAYOUT_35B),
+        compact_below: "iq2_xs",
+        low_quant: Some(LowQuant {
+            quants: &["iq1_s", "iq1_m", "iq2_xxs"],
+            sampling_think: Sampling { temperature: Some(1.0), top_p: Some(0.95), top_k: Some(20), min_p: Some(0.01), presence_penalty: Some(1.5) },
+            sampling_plain: Sampling { temperature: Some(0.7), top_p: Some(0.8), top_k: Some(20), min_p: Some(0.01), presence_penalty: Some(1.5) },
+        }),
     },
     Profile {
         id: "qwen3.5",
         name: "Qwen3.5",
         matches: is_qwen35,
-        sampling_think: Sampling { temperature: Some(1.0), top_p: Some(0.95), top_k: Some(20), min_p: Some(0.0) },
-        sampling_plain: Sampling { temperature: Some(0.7), top_p: Some(0.8), top_k: Some(20), min_p: Some(0.0) },
+        sampling_think: qwen(1.0, 0.95, 1.5),
+        sampling_plain: qwen(0.7, 0.8, 1.5),
         effort_only: false,
         none_supported: false,
         thinking_switch: true,
@@ -183,8 +350,8 @@ pub const PROFILES: &[Profile] = &[
         reasoning_field: "reasoning_content",
         load: None,
         quirks: &[
-            "Thinking is switched per request with the template's enable_thinking. It has no effort levels, so the Workbench's Medium and High add their own written-notes passes.",
-            "Sampling (Unsloth's table): thinking 1.0 / 0.95 / top_k 20 / min_p 0; non-thinking 0.7 / 0.8 / 20 / 0. Unsloth also lists presence penalty 1.5, which current Studio fills in itself when none is sent; a presence penalty set in Settings replaces it, and JSON steps are always sent 0.",
+            SWITCH_ONLY,
+            "Sampling (Unsloth's table): thinking 1.0 / 0.95 / top_k 20 / min_p 0; non-thinking 0.7 / 0.8 / 20 / 0; presence penalty 1.5 for both, which is sent (it beats the Settings value; a project or request value beats it). JSON steps are always sent 0.",
             "9B sizes: Q4_K_M 5.7 GB, Q6_K 7.5 GB, Q8_0 9.5 GB. On a 16 GB card Q6 or Q8 fits whole, so a 2-bit quant only costs quality.",
             "Unsloth: if the output is gibberish, check the context length is not set too low, or load with the KV cache in bf16.",
         ],
@@ -192,13 +359,16 @@ pub const PROFILES: &[Profile] = &[
             "Unsloth Qwen3.5 guide (unsloth.ai/docs/models/qwen3.5): sampling table, thinking switch (read)",
             "Hugging Face unsloth/Qwen3.5-9B-GGUF README and file sizes (read)",
         ],
+        layout: None,
+        compact_below: "iq3_s",
+        low_quant: None,
     },
     Profile {
         id: "qwen3.8",
         name: "Qwen3.8",
         matches: is_qwen38,
-        sampling_think: Sampling { temperature: Some(1.0), top_p: Some(0.95), top_k: Some(20), min_p: Some(0.0) },
-        sampling_plain: Sampling { temperature: Some(0.7), top_p: Some(0.8), top_k: Some(20), min_p: Some(0.0) },
+        sampling_think: qwen(1.0, 0.95, 0.0),
+        sampling_plain: qwen(0.7, 0.8, 1.5),
         effort_only: false,
         none_supported: false,
         thinking_switch: true,
@@ -228,13 +398,16 @@ pub const PROFILES: &[Profile] = &[
             "Reasoning depth is reasoning_effort, only while thinking is on: xhigh (default), high, medium, low (high is read as xhigh by Unsloth's GGUF template only; Qwen's own template rejects it, so if a request fails with a template error, avoid high). Effort none, minimal or max is a template error, so nd-world never sends them to this model and \"off\" means thinking switched off, not an effort level.",
             "With thinking on the template ends the prompt with an opening <think>, so the reasoning arrives with only a closing </think> unless the server splits it into reasoning_content. nd-world strips either form from saved answers.",
             "The template keeps earlier turns' reasoning unless preserve_thinking is false; nd-world does not send reasoning back in the history.",
-            "Sampling (Unsloth and the official page agree): thinking 1.0 / 0.95 / top_k 20 / min_p 0; non-thinking 0.7 / 0.8 / 20 / 0. The sets also list presence penalty 0 (thinking) and 1.5 (non-thinking); nd-world does not send a presence penalty.",
+            "Sampling (Unsloth and the official page agree): thinking 1.0 / 0.95 / top_k 20 / min_p 0; non-thinking 0.7 / 0.8 / 20 / 0. Presence penalty 0 (thinking) and 1.5 (non-thinking), both sent; JSON steps are always sent 0.",
             "Unsloth: 4-bit quants need 16-19 GB of memory in total (RAM + VRAM); MTP (the drafter) needs 1-2 GB more. UD-Q4_K_XL is 17.66 GB, so on a 16 GB card some layers stay on the CPU; UD-IQ4_XS (14.35 GB) or UD-Q3_K_XL (13.15 GB) fit much more of the model on the GPU.",
         ],
         sources: &[
             "Unsloth Qwen3.8 guide (unsloth.ai/docs/models/qwen3.8): sampling sets, reasoning_effort levels, memory table, MTP headroom (read)",
             "Hugging Face unsloth/Qwen3.8-27B-GGUF and Qwen/Qwen3.8-27B README, chat template (the GGUF carries Qwen's own), config.json, file sizes (read)",
         ],
+        layout: Some(LAYOUT_27B),
+        compact_below: "iq3_s",
+        low_quant: None,
     },
 ];
 
@@ -249,9 +422,16 @@ impl Profile {
     pub fn sampling(&self, think: bool) -> Sampling {
         if think { self.sampling_think } else { self.sampling_plain }
     }
-    /// The template handles the reasoning itself (an effort-only template, or an on/off switch with levels): the Workbench needs no extra written-notes passes
+    /// `sampling`, with the low-quant values when `quant` (from the name or from Studio's `gguf_variant`) is one the profile names
+    pub fn sampling_for(&self, quant: Option<&str>, think: bool) -> Sampling {
+        match (self.low_quant, quant) {
+            (Some(l), Some(q)) if l.quants.iter().any(|x| q.eq_ignore_ascii_case(x)) => if think { l.sampling_think } else { l.sampling_plain },
+            _ => self.sampling(think),
+        }
+    }
+    /// The model thinks by itself (an effort-only template, or an on/off switch, with levels or without): the Workbench needs no extra written-notes passes
     pub fn native_reasoning(&self) -> bool {
-        self.effort_only || (self.thinking_switch && !self.effort_levels.is_empty())
+        self.effort_only || self.thinking_switch
     }
     /// The level the template accepts (its own levels, an alias, and `none` where it exists)
     pub fn accepts_effort(&self, e: &str) -> bool {
@@ -261,6 +441,17 @@ impl Profile {
     pub fn lowest_effort(&self) -> Option<&'static str> {
         self.effort_levels.first().copied()
     }
+}
+
+/// Where a standard level name sits on the scale; other names have no place
+fn level_place(l: &str) -> Option<i32> {
+    ["minimal", "low", "medium", "high", "xhigh", "max"].iter().position(|x| *x == l).map(|p| p as i32)
+}
+
+/// The level of `levels` nearest to `want` on the scale minimal, low, medium, high, xhigh, max; the higher one on a tie. `None` for names off the scale.
+pub fn nearest_level<'a>(want: &str, levels: impl IntoIterator<Item = &'a str>) -> Option<&'a str> {
+    let w = level_place(want)?;
+    levels.into_iter().filter_map(|l| level_place(l).map(|p| ((p - w).abs(), -p, l))).min_by_key(|x| (x.0, x.1)).map(|x| x.2)
 }
 
 /// A profile is in force unless the model's override entry says `"profile": false` (or "off")
@@ -294,7 +485,13 @@ impl Layer {
     }
 }
 
-pub const SAMPLING_KEYS: [&str; 4] = ["temperature", "top_p", "top_k", "min_p"];
+pub const SAMPLING_KEYS: [&str; 5] = ["temperature", "top_p", "top_k", "min_p", "presence_penalty"];
+
+/// The quant of `model` as it runs: Studio's `gguf_variant` when it has reported one (`world_workbench::refresh_levels`), else what the name says
+pub fn loaded_quant(model: &str) -> Option<String> {
+    let variant = crate::world_workbench::model_facts(model).and_then(|f| f.variant).unwrap_or_default();
+    quant_tag(&format!("{model}:{variant}"))
+}
 
 /// Each sampling key's value and the layer it came from. Strongest first: the request's own and the Workbench project's (`explicit`) > the active profile >
 /// this model's override in Settings > the instance-wide Settings value. With no profile (none matches, or it is switched off) the profile layer is simply absent.
@@ -308,7 +505,8 @@ pub fn resolve(global: &Map<String, Value>, per_model: &Map<String, Value>, mode
 
 fn candidates(global: &Map<String, Value>, per_model: &Map<String, Value>, model: &str, think: bool, explicit: &Map<String, Value>, k: &str) -> Vec<(Value, Layer)> {
     let model_opts = per_model.get(model).and_then(|m| m.get("options")).and_then(Value::as_object);
-    let prof = active(per_model, model).map(|p| p.sampling(think).to_options()).unwrap_or_default();
+    let quant = loaded_quant(model);
+    let prof = active(per_model, model).map(|p| p.sampling_for(quant.as_deref(), think).to_options()).unwrap_or_default();
     let mut v = vec![];
     if let Some(x) = explicit.get(k).filter(|x| !x.is_null()) { v.push((x.clone(), Layer::Request)); }
     if let Some(x) = prof.get(k) { v.push((x.clone(), Layer::Profile)); }
@@ -354,7 +552,7 @@ pub fn describe(p: &Profile) -> Value {
         "id": p.id, "name": p.name,
         "sampling_think": p.sampling_think.to_options(), "sampling_plain": p.sampling_plain.to_options(),
         "effort_only": p.effort_only, "none_supported": p.none_supported, "thinking_switch": p.thinking_switch, "effort_levels": p.effort_levels, "effort_aliases": p.effort_aliases,
-        "native_context": p.native_context, "reasoning_field": p.reasoning_field, "quirks": p.quirks, "sources": p.sources,
+        "native_context": p.native_context, "compact_below": p.compact_below, "reasoning_field": p.reasoning_field, "quirks": p.quirks, "sources": p.sources,
         "has_preset": p.load.is_some(),
     })
 }
@@ -477,7 +675,7 @@ pub fn runtime_notes(p: &Profile, status: &Value) -> Vec<String> {
     let s = p.sampling_plain;
     let f = |v: Option<f64>| v.map(|x| format!("{x}")).unwrap_or_else(|| "-".into());
     let mut out = vec![format!("profile {}: sampling {}/{}/{}/{} (temperature/top_p/top_k/min_p); reasoning in {}{}", p.name, f(s.temperature), f(s.top_p), s.top_k.map(|k| k.to_string()).unwrap_or("-".into()), f(s.min_p), p.reasoning_field,
-        if p.none_supported { "; effort none exists (not used unless switched on for short steps)" } else if p.thinking_switch { "; thinking is an on/off switch plus effort levels (never effort none)" } else { "" })];
+        if p.none_supported { "; effort none exists (not used unless switched on for short steps)" } else if p.thinking_switch && p.effort_levels.is_empty() { "; thinking is an on/off switch" } else if p.thinking_switch { "; thinking is an on/off switch plus effort levels (never effort none)" } else { "" })];
     let text = |k: &str| status.get(k).and_then(Value::as_str).filter(|t| !t.is_empty());
     let int = |k: &str| status.get(k).and_then(Value::as_i64).filter(|n| *n > 0);
     if let Some(why) = text("spec_fallback_reason") { out.push(format!("warning: the drafter was dropped ({why})")); }
@@ -492,7 +690,11 @@ pub fn runtime_notes(p: &Profile, status: &Value) -> Vec<String> {
     }
     if p.thinking_switch {
         if let Some(true) = status.get("supports_reasoning").and_then(Value::as_bool) {
-            out.push("note: thinking is switched per request (enable_thinking); the Effort levels are low, medium, high (Unsloth GGUF template only) and xhigh, and none or max would be a template error".into());
+            out.push(match p.id {
+                "qwen3.8" => "note: thinking is switched per request (enable_thinking); the Effort levels are low, medium, high (Unsloth GGUF template only) and xhigh, and none or max would be a template error".into(),
+                _ if p.effort_levels.is_empty() => "note: thinking is switched per request (enable_thinking); it is on or off, there are no Effort levels".into(),
+                _ => format!("note: thinking is switched per request (enable_thinking); the Effort levels are {}", p.effort_levels.join(", ")),
+            });
         }
     }
     if let (Some(_), Some(n)) = (p.load.as_ref().filter(|l| l.dense.is_none()), int("n_cpu_moe")) {
@@ -518,7 +720,11 @@ mod tests {
         }
         assert_eq!(for_model("unsloth/Qwen3.8-27B-GGUF:UD-Q4_K_XL").map(|p| p.id), Some("qwen3.8"));
         assert_eq!(for_model("Qwen3.8-27B-UD-Q4_K_XL.gguf").map(|p| p.id), Some("qwen3.8"));
-        assert!(for_model("Qwen3-8B").is_none() && for_model("qwen3.6-27b").is_none());
+        assert!(for_model("Qwen3-8B").is_none() && for_model("qwen3.6-9b").is_none() && for_model("qwen4-9b").is_none());
+        for (m, id) in [("unsloth/Qwen3.5-9B-GGUF", "qwen3.5"), ("qwen3.5-0.8b", "qwen3.5"), ("Qwen3.5-122B-A10B", "qwen3.5"), ("unsloth/Qwen3.5-27B-GGUF", "qwen3.5-27b"), ("Qwen3.5-35B-A3B:UD-Q4_K_XL", "qwen3.5-35b-a3b"),
+            ("qwen3.6-27b", "qwen3.6-27b"), ("C:\\m\\Qwen3.6-35B-A3B-UD-IQ3_S.gguf", "qwen3.6-35b-a3b"), ("unsloth/Qwen4-35B-A3B-GGUF", "qwen4-35b-a3b"), ("Qwen4_35B_A3B", "qwen4-35b-a3b")] {
+            assert_eq!(for_model(m).map(|p| p.id), Some(id), "{m}");
+        }
     }
 
     #[test]
@@ -565,6 +771,53 @@ mod tests {
         let p = for_model("Qwen3.8-27B").unwrap();
         assert_eq!(p.sampling(true).temperature, Some(1.0));
         assert_eq!(p.sampling(false).top_p, Some(0.8));
+    }
+
+    #[test]
+    fn sampling_per_model_state_and_quant() {
+        let row = |m: &str, q: Option<&str>, think: bool| { let s = for_model(m).unwrap().sampling_for(q, think); (s.temperature, s.top_p, s.top_k, s.min_p, s.presence_penalty) };
+        let q = |t, p, pp| (Some(t), Some(p), Some(20), Some(0.0), Some(pp));
+        for (m, think_pp) in [("qwen3.5-27b", 1.5), ("qwen3.5-35b-a3b", 1.5), ("qwen3.5-9b", 1.5), ("qwen3.6-27b", 0.0), ("qwen3.6-35b-a3b", 0.0), ("qwen3.8-27b", 0.0), ("qwen4-35b-a3b", 0.0)] {
+            assert_eq!((row(m, None, true), row(m, None, false)), (q(1.0, 0.95, think_pp), q(0.7, 0.8, 1.5)), "{m}");
+        }
+        for quant in ["iq1_s", "iq1_m", "IQ2_XXS"] {
+            assert_eq!((row("qwen4-35b-a3b", Some(quant), true).3, row("qwen4-35b-a3b", Some(quant), true).4), (Some(0.01), Some(1.5)), "{quant}");
+            assert_eq!(row("qwen4-35b-a3b", Some(quant), false).3, Some(0.01), "{quant}");
+        }
+        for quant in ["iq2_xs", "q3_k_xl"] {
+            assert_eq!(row("qwen4-35b-a3b", Some(quant), true), q(1.0, 0.95, 0.0), "{quant}");
+        }
+        assert_eq!(for_model("Inkling-2-Mini").unwrap().sampling(true).presence_penalty, None);
+    }
+
+    #[test]
+    fn quant_names_are_read_and_ordered() {
+        for (text, tag) in [("unsloth/Qwen3.8-27B-GGUF:UD-IQ3_XXS", "iq3_xxs"), ("x:q3_xss", "q3_xss"), ("model-Q2_K_XL.gguf", "q2_k_xl"), ("Qwen4:UD-IQ1_S", "iq1_s"), ("a-Q4_K_M:UD-IQ2_M", "iq2_m"), ("m-ternary", "ternary"), ("g:Q8_0", "q8_0")] {
+            assert_eq!(quant_tag(text).as_deref(), Some(tag), "{text}");
+        }
+        assert_eq!(quant_tag("unsloth/Qwen3.8-27B-GGUF"), None);
+        let order = ["q1", "iq2_xxs", "iq2_xs", "iq2_m", "q2_k_xl", "iq3_xxs", "iq3_xs", "iq3_s", "q3_k_xl", "iq4_xs", "q5_k_m", "q8_0", "bf16"];
+        for w in order.windows(2) {
+            assert!(quant_rank(w[0]) < quant_rank(w[1]), "{w:?}");
+        }
+    }
+
+    #[test]
+    fn a_missing_level_maps_to_the_nearest_higher_on_a_tie() {
+        let q4 = for_model("qwen4-35b-a3b").unwrap();
+        for (want, got) in [("minimal", "low"), ("medium", "high"), ("max", "xhigh"), ("low", "low")] {
+            assert_eq!(nearest_level(want, q4.effort_levels.iter().copied()), Some(got), "{want}");
+        }
+        assert_eq!(nearest_level("extreme", q4.effort_levels.iter().copied()), None);
+    }
+
+    #[test]
+    fn layouts_match_the_computed_context_cache() {
+        // section 2 of docs/WORKBENCH_LARGE_MODELS_PLAN.md: 64k at f16 is 4.3 GB on a 27B and 1.3 GB on a 35B
+        for (m, gb) in [("qwen3.8-27b", 4.3), ("qwen3.5-27b", 4.3), ("qwen4-35b-a3b", 1.34), ("qwen3.6-35b-a3b", 1.34)] {
+            let l = for_model(m).unwrap().layout.unwrap();
+            assert!((l.kv_bytes_per_token_f16.unwrap() as f64 * 65_536.0 / 1e9 - gb).abs() < 0.05, "{m}");
+        }
     }
 
     #[test]
@@ -624,5 +877,9 @@ mod tests {
         for e in ["none", "minimal", "max"] { assert!(!q.accepts_effort(e), "{e}"); }
         assert!(q.native_reasoning() && ink.native_reasoning());
         assert!(q.thinking_switch && !q.none_supported && !q.effort_only);
+        // a switch without levels thinks natively too
+        for m in ["Qwen3.5-27B", "qwen3.5-9b", "qwen3.6-35b-a3b", "qwen4-35b-a3b"] {
+            assert!(for_model(m).unwrap().native_reasoning(), "{m}");
+        }
     }
 }
