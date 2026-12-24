@@ -23,8 +23,19 @@ What nd-world does, and what to set in Studio.
 | Text only | frees the vision projector's VRAM |
 | Thinking cap | stops a model from spending the window on reasoning |
 
-KV cache estimate (assumed shapes, not measured): at 64k tokens a ~27B GQA model needs roughly 6–16 GiB at f16, 3–8.5 GiB at q8_0, 1.7–4.5 GiB at q4_0. A 27B at Q4
-(~16 GB) does not fit a 16 GB card whole; Q3-class weights leave a few GB for the cache. Use "Show what Studio runs" to see the context and KV type it settled on.
+Context cache, computed from each model's `config.json` (only the full-attention layers keep one; not measured):
+
+| Model | per token at f16 | 64k at f16 / q8_0 | 128k at f16 / q8_0 |
+|---|---|---|---|
+| Qwen 27B (3.5, 3.6, 3.8) | 64 KiB | 4.3 / 2.3 GB | 8.6 / 4.6 GB |
+| Qwen 35B-A3B (3.5, 3.6, 4) | 20 KiB (Qwen4 adds a small index) | 1.3 / 0.7 GB | 2.7 / 1.4 GB |
+
+So a long context is nearly free on the 35B and moderately priced on the 27B. A dense 27B at Q4 (~17 GB) does not fit a 16 GB card whole; a Q3-class file (~13 GB)
+does, with 32k of context. Other models' cache is not known to nd-world. "Show what Studio runs" reports the context and KV type Studio settled on and warns about
+a q4_0 cache, a context under 16k (or lower than asked), more than one slot, hand placement of a mixture-of-experts model and an out-of-date llama.cpp.
+
+**Load presets** let Studio place the model (`gpu_memory_mode: auto`), which is what allows its expert cache on the GPU; see
+[MODEL_PROFILES.md](MODEL_PROFILES.md#load-presets).
 
 ## Going beyond the window: Deep read
 Tick **Deep read** in the Workbench (next to Effort) and a question is answered from more of the sources than fit in one prompt. The ranked sources are read in further

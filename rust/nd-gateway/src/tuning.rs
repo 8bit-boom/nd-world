@@ -12,7 +12,7 @@ use std::time::Duration;
 
 use crate::config::Config;
 
-const CONTEXT_LADDER: [i64; 6] = [2048, 4096, 8192, 16384, 32768, 65536];
+const CONTEXT_LADDER: [i64; 8] = [2048, 4096, 8192, 16384, 32768, 65536, 98304, 131072];
 const KV_MB_PER_1K_F16: [(f64, i64); 5] = [(4.0, 64), (9.0, 128), (20.0, 208), (40.0, 320), (1e9, 512)];
 
 /// GPU_PRESETS as the Settings page gets it: {key: {"name", "vram_mb"}}
@@ -180,9 +180,15 @@ fn kv_mb_per_1k(params_b: f64) -> i64 {
     KV_MB_PER_1K_F16.iter().find(|(upper, _)| params_b <= *upper).map_or(512, |(_, mb)| *mb)
 }
 
+/// The context cache of `model` at f16 in MB per 1024 tokens, from its profile's layout (`model_profile`); the size table for models without one
+fn kv_mb_per_1k_for(model: &str, params_b: f64) -> f64 {
+    crate::model_profile::for_model(model).and_then(|p| p.layout).and_then(|l| l.kv_bytes_per_token_f16)
+        .map_or_else(|| kv_mb_per_1k(params_b) as f64, |b| b as f64 * 1024.0 / (1024.0 * 1024.0))
+}
+
 /// `_best_ctx_fitting`
-fn best_ctx_fitting(weights_mb: i64, budget_mb: f64, params_b: f64, kv_scale: f64) -> Option<i64> {
-    let per_1k = kv_mb_per_1k(params_b) as f64 * kv_scale;
+fn best_ctx_fitting(model: &str, weights_mb: i64, budget_mb: f64, params_b: f64, kv_scale: f64) -> Option<i64> {
+    let per_1k = kv_mb_per_1k_for(model, params_b) * kv_scale;
     CONTEXT_LADDER.iter().copied().filter(|ctx| weights_mb as f64 + per_1k * (*ctx as f64 / 1024.0) <= budget_mb).last()
 }
 
@@ -231,7 +237,7 @@ for a real recommendation."]));
         }
         Some(v) if v <= 0 => {
             let budget = (ram.filter(|r| *r != 0).unwrap_or(8192)).div_euclid(2);
-            let ctx = best_ctx_fitting(0, budget as f64, params_b.filter(|p| *p != 0.0).unwrap_or(7.0), 1.0).unwrap_or(CONTEXT_LADDER[0]);
+            let ctx = best_ctx_fitting(model, 0, budget as f64, params_b.filter(|p| *p != 0.0).unwrap_or(7.0), 1.0).unwrap_or(CONTEXT_LADDER[0]);
             out.insert("fit".into(), json!("cpu_only"));
             out.insert("notes".into(), json!(["No GPU — running on CPU only. Flash attention and KV cache quantization are GPU-side and won't help here."]));
             out.insert("per_request".into(), json!({"num_gpu": 0, "num_thread": cores.clamp(1, 16).max(1), "num_ctx": ctx}));
@@ -328,6 +334,16 @@ mod tests {
         assert_eq!(cpuinfo(Some("processor\t: 0\nmodel name\t: Ryzen 9\nprocessor\t: 1\nmodel name\t: other\n")), ("Ryzen 9".into(), Some(2)));
         assert_eq!(cpuinfo(Some("")), (String::new(), None));
         assert_eq!(meminfo(Some("MemTotal:       16384000 kB\nMemFree: 1 kB\nMemAvailable:    8192000 kB\nBad: x kB\n")), (Some(16000), Some(8000)));
+    }
+
+    #[test]
+    fn the_context_cache_comes_from_the_profile_and_the_table_only_for_unknown_models() {
+        assert_eq!((kv_mb_per_1k_for("unsloth/Qwen3.8-27B-GGUF", 27.0), kv_mb_per_1k_for("Qwen4-35B-A3B", 35.0), kv_mb_per_1k_for("some-35b", 35.0)), (64.0, 20.0, 320.0));
+        // Inkling's layout has no cache size: the table still answers
+        assert_eq!(kv_mb_per_1k_for("Inkling-2-Mini", 26.4), 320.0);
+        assert_eq!(best_ctx_fitting("Qwen4-35B-A3B", 0, 4000.0, 35.0, 1.0), Some(131_072));
+        assert_eq!(best_ctx_fitting("x-35b", 0, 4000.0, 35.0, 1.0), Some(8192));
+        assert_eq!(best_ctx_fitting("Qwen3.8-27B", 0, 6200.0, 27.0, 1.0), Some(98_304));
     }
 
     #[test]
