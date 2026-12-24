@@ -154,6 +154,39 @@ struct Req {
     regen_label: String,
 }
 
+/// (SM-12) The one output format of a turn: only its text is added to the prompt.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Output {
+    Answer,
+    /// `nd-text` blocks to paste into an entity
+    EntityText,
+    /// an `nd-draft` block
+    Draft,
+    /// "here is what I understood", before the draft
+    Confirm,
+}
+
+/// The format of a new turn. The page's switches win (✨ Create over "Write as entity text" when both are on); what a switch leaves open is read from the
+/// message, and when both readings say yes, "new / create / make" gives a draft and anything else entity text.
+fn choose_output(paste_flag: Option<bool>, create_flag: Option<bool>, paste_guess: bool, create_guess: bool, text: &str) -> Output {
+    match (paste_flag, create_flag) {
+        (_, Some(true)) => Output::Draft,
+        (Some(true), _) => Output::EntityText,
+        _ => match (paste_flag.unwrap_or(paste_guess), create_flag.unwrap_or(create_guess)) {
+            (true, true) if super::create_ctx::asks_for_something_new(text) => Output::Draft,
+            (true, _) => Output::EntityText,
+            (false, true) => Output::Draft,
+            (false, false) => Output::Answer,
+        },
+    }
+}
+
+impl Req {
+    fn output(&self) -> Output {
+        if self.confirm { Output::Confirm } else if self.create { Output::Draft } else if self.paste_ready { Output::EntityText } else { Output::Answer }
+    }
+}
+
 /// The ask rounds a task has used: the asking answers since the last user message that is not itself an answer to a question
 fn asks_used(msgs: &[Value]) -> i64 {
     let mut n = 0;
@@ -801,8 +834,15 @@ async fn turn_body(cfg: &Config, db: &Db, wid: i64, pid: i64, req: &Req, p: &mut
     // (WB-01) unless the GM's own message asks for questions, or ticked "Ask me first": then each take may end with one small ask block
     let requested = req.variants > 1;
     let asks_ok = asks_allowed(req);
-    let ask_text = super::ask::prompt_text(if asks_ok { &req.ask_mode } else { "never" }, if asks_ok { req.asks_left } else { 0 }, req.ask_first && asks_ok, req.inline_variants && !requested, requested, super::ask::wants_questions(&req.question) && asks_ok);
-    system.push_str(&if small { ask_text.replace(super::ask::ASK_TEXT, super::light::ASK_SHORT) } else { ask_text });
+    let output = req.output();
+    // (SM-12) a small or compact model is told about inline variants only when options were asked for, and is not asked for the block of assumptions
+    let inline = req.inline_variants && !requested && output != Output::Confirm && (!small || super::paste::wants_options(&req.question));
+    // (SM-12) the confirmation writes a few lines and stops: nothing about asking or takes
+    if output != Output::Confirm {
+        let mode = if !asks_ok || (small && req.ask_mode == "assume") { "never" } else { req.ask_mode.as_str() };
+        let ask_text = super::ask::prompt_text(mode, if asks_ok { req.asks_left } else { 0 }, req.ask_first && asks_ok, inline, requested, super::ask::wants_questions(&req.question) && asks_ok);
+        system.push_str(&if small { ask_text.replace(super::ask::ASK_TEXT, super::light::ASK_SHORT) } else { ask_text });
+    }
     // (WB-18) what the GM decided once for this project: followed, and never asked again
     let prefs = super::settings::project_prefs(&db.c(), wid, pid);
     system.push_str(&super::settings::prefs_text(&prefs));
@@ -815,20 +855,27 @@ async fn turn_body(cfg: &Config, db: &Db, wid: i64, pid: i64, req: &Req, p: &mut
         }
     }
     // (WB-33) after the first round: a second one only about what the answers opened up
-    if asks_ok && req.ask_mode != "assume" && req.asks_left > 0 && asks_used(&req.messages) >= 1 { system.push_str(super::ask::ROUND_TWO_TEXT); }
-    // (WB-28) entity text to paste: the format, the voice and what must never be in it
-    if req.paste_ready {
-        system.push_str(&super::paste::prompt(if req.paste_kind.is_empty() { &req.create_kind } else { &req.paste_kind }, &req.question, &req.paste_format));
-    }
-    // (WB-42) how much to add beyond the world's text, and how long the text should be (entity text and drafts only)
-    if req.paste_ready || req.create {
-        system.push_str(super::tune::creativity_text(&req.creativity));
-        system.push_str(&super::tune::length_text(req.length_words, super::tune::is_russian(&req.question)));
-    }
-    // (WB-12) a creation turn: how to make a draft, and the facts about this world a new entity must fit
-    if req.create {
-        system.push_str(&creation_text(&db.c(), wid, pid, req, asks_ok));
-        if req.confirm { system.push_str(super::ask::CONFIRM_TEXT); }
+    if output != Output::Confirm && asks_ok && req.ask_mode != "assume" && req.asks_left > 0 && asks_used(&req.messages) >= 1 { system.push_str(super::ask::ROUND_TWO_TEXT); }
+    // (SM-12) one output format per turn: entity text to paste (WB-28), a draft (WB-12), or the confirmation before a draft (WB-35)
+    let russian = super::tune::is_russian(&req.question);
+    match output {
+        Output::Answer => {}
+        Output::EntityText => {
+            system.push_str(&super::paste::prompt(if req.paste_kind.is_empty() { &req.create_kind } else { &req.paste_kind }, &req.question, &req.paste_format));
+            // (WB-42) how much to add beyond the world's text, and how long the text should be
+            system.push_str(&super::tune::creativity_text(&req.creativity));
+            system.push_str(&super::tune::length_text(req.length_words, russian));
+        }
+        Output::Draft => {
+            system.push_str(&super::tune::creativity_text(&req.creativity));
+            system.push_str(&super::tune::length_text(req.length_words, russian));
+            system.push_str(super::tools::DRAFT_TEXT);
+            system.push_str(&creation_text(&db.c(), wid, pid, req, asks_ok));
+        }
+        Output::Confirm => {
+            system.push_str(&creation_text(&db.c(), wid, pid, req, false));
+            system.push_str(super::ask::CONFIRM_TEXT);
+        }
     }
     // extract passes stay low-temperature unless the user set a temperature themselves
     let mut low_sampling = req.sampling.clone();
@@ -1183,11 +1230,10 @@ async fn repair_ask(backend: Option<crate::ai::Backend>, raw: &str) -> Option<su
 /// The repair request's output cap, in tokens
 const REPAIR_TOKENS: i64 = 600;
 
-/// The creation instructions and the brief of a creation turn (WB-12, WB-37): `nd-draft`, the brief, and what to ask about for this kind.
+/// The brief of a creation turn (WB-12, WB-37) and what to ask about for this kind.
 fn creation_text(db: &Connection, wid: i64, pid: i64, req: &Req, asks_ok: bool) -> String {
     let hint = if req.create_kind.is_empty() { super::create_ctx::kind_hint_of(db, wid, &req.question).unwrap_or_default() } else { super::normalize_entity_kind(db, wid, &req.create_kind).unwrap_or_default() };
-    let mut out = String::from(super::tools::DRAFT_TEXT);
-    out.push_str("\n\n");
+    let mut out = String::from("\n\n");
     out.push_str(&super::create_ctx::brief(db, wid, pid, &hint, &req.question, super::create_ctx::budget_for(req.window)));
     if asks_ok {
         out.push_str(&super::create_ctx::question_hints(&hint, req.question.chars().any(|c| ('\u{0400}'..='\u{04ff}').contains(&c))));
@@ -1627,20 +1673,25 @@ fn begin(cfg: &Config, db: &Connection, wid: i64, pid: i64, input: &Map<String, 
         }
         };
         let _ = db.execute("UPDATE ai_chat_turns SET chat_id=?1 WHERE id=?2", params![cid, tid]);
+        // (SM-12) the one format of this answer
+        let create_flag = input.get("create").and_then(Value::as_bool);
+        let paste_flag = input.get("paste_ready").and_then(Value::as_bool);
+        let asks_to_create = super::create_ctx::is_creation_request(&text);
+        let output = choose_output(paste_flag, create_flag, super::paste::wants_entity_text(&text), ask_cfg.mode == "creation" || asks_to_create, &text);
         let req = if let Some(b) = &base {
             Req { messages: history, question: text.clone(), asks_left, ask_first: false, ask_mode: ask_cfg.mode.clone(), inline_variants: ask_cfg.inline, ..b.clone() }
         } else {
             // (OD-3) ✨ Create answers at once and lists what it assumed, unless "Ask me first" (or the project asks before creating) was chosen
-            let creating = input.get("create").and_then(Value::as_bool).unwrap_or_else(|| ask_cfg.mode == "creation" || super::create_ctx::is_creation_request(&text));
+            let creating = create_flag.unwrap_or_else(|| ask_cfg.mode == "creation" || asks_to_create);
             let mode = if creating && !flag("ask_first") && ask_cfg.mode == "when_needed" && variants <= 1 { "assume".to_string() } else { ask_cfg.mode.clone() };
             Req { messages: history, question: text.clone(), level: level.clone(), tier, native: flag("native") || crate::ai::backend(db).is_some_and(|b| crate::model_profile::active(&b.per_model, &b.model).is_some_and(|p| p.native_reasoning())), extra_passes: flag("extra_passes"), length_cap: false, preserve: flag("preserve"), deep: flag("deep"), window, template, add_files: flag("add_files_to_sources") || flag("add_to_project"), script_followup, sampling, sampling_line,
-            ask_mode: mode, asks_left, ask_first: flag("ask_first"), paste_ready: input.get("paste_ready").and_then(Value::as_bool).unwrap_or_else(|| super::paste::wants_entity_text(&text)),
+            ask_mode: mode, asks_left, ask_first: flag("ask_first"), paste_ready: output == Output::EntityText,
             paste_format: input.get("paste_format").and_then(Value::as_str).filter(|f| super::paste::FORMATS.contains(f)).unwrap_or(super::paste::FORMAT_STRUCTURED).to_string(),
             paste_kind: clean(input.get("paste_kind").and_then(Value::as_str).unwrap_or(""), 40).to_lowercase(),
             creativity: super::tune::creativity_of(input.get("creativity").and_then(Value::as_str)).to_string(),
                 light: input.get("light").and_then(Value::as_str).unwrap_or("auto").to_string(),
             length_words: super::tune::clamp_words(input.get("length_words").and_then(Value::as_i64).unwrap_or(0)),
-            create: input.get("create").and_then(Value::as_bool).unwrap_or_else(|| ask_cfg.mode == "creation" || super::create_ctx::is_creation_request(&text)), create_kind: clean(input.get("create_kind").and_then(Value::as_str).unwrap_or(""), 40).to_lowercase(), confirm: false, inline_variants: ask_cfg.inline, variants, variant_hints, variant_base, regen_of: 0, regen_slot: 0, regen_label: String::new() } };
+            create: output == Output::Draft, create_kind: clean(input.get("create_kind").and_then(Value::as_str).unwrap_or(""), 40).to_lowercase(), confirm: false, inline_variants: ask_cfg.inline, variants, variant_hints, variant_base, regen_of: 0, regen_slot: 0, regen_label: String::new() } };
         let mut req = req;
         // (WB-42) the creativity level nudges the temperature, below what the GM set (an explicit temperature is never changed); a length target sets the output budget
         if base.is_none() && (req.paste_ready || req.create) {
@@ -2049,6 +2100,30 @@ pub(crate) fn sweep(db: &Connection) -> usize {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_turn_has_one_output_format() {
+        use Output::{Answer, Draft, EntityText};
+        // (paste switch, create switch, paste guess, create guess, message) -> format
+        for (p, c, pg, cg, text, want) in [
+            (None, None, false, false, "Who rules?", Answer),
+            (None, None, true, false, "Write the text", EntityText),
+            (None, None, false, true, "Нужен кузнец", Draft),
+            (None, None, true, true, "Опиши гильдию воров", EntityText),
+            (None, None, true, true, "Опиши новую фракцию в гавани", Draft),
+            (None, None, true, true, "Создай и опиши таверну", Draft),
+            (None, None, true, true, "Draft a description of the tavern and make it grim", Draft),
+            (None, None, true, true, "Write the newsletter for the guild", EntityText),
+            (Some(true), None, false, true, "Create a new smith", EntityText),
+            (None, Some(true), true, false, "Write the text", Draft),
+            (Some(true), Some(true), true, true, "Write the text", Draft),
+            (Some(false), None, true, true, "Опиши гильдию воров", Draft),
+            (None, Some(false), true, true, "Create a new smith", EntityText),
+            (Some(false), Some(false), true, true, "Create a new smith", Answer),
+        ] {
+            assert_eq!(choose_output(p, c, pg, cg, text), want, "{p:?} {c:?} {text}");
+        }
+    }
 
     #[test]
     fn the_budget_matches_the_pages() {

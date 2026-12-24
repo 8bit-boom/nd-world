@@ -85,10 +85,35 @@ const NOUNS: &[&str] = &[
     "сущност", "персонаж", "нпс", "локаци", "место", "организаци", "фракци", "гильд", "существ", "монстр", "предмет", "божеств", "событи", "описани", "страниц", "лор", "биограф", "предыстори", "арен",
 ];
 
+/// The words of a message, lower-cased
+pub(crate) fn words(text: &str) -> Vec<String> {
+    text.to_lowercase().split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty()).map(str::to_string).collect()
+}
+
+/// Russian words that start like a noun of the list and mean something else (lord, rent)
+const NOT_NOUNS: &[&str] = &["лорд", "аренд"];
+
+/// Is `word` this verb or noun? A Russian entry is a stem; an English one is the whole word or a regular form of it, so "place" is not "replace".
+fn is_form(word: &str, base: &str, verb: bool) -> bool {
+    if !base.is_ascii() {
+        return word.starts_with(base) && !NOT_NOUNS.iter().any(|n| word.starts_with(n));
+    }
+    if base.strip_suffix('y').is_some_and(|stem| word.strip_suffix("ies") == Some(stem)) {
+        return true;
+    }
+    word.strip_prefix(base).is_some_and(|rest| match rest { "" | "s" => true, "d" | "ed" => verb, "es" => !verb, _ => false })
+}
+
 /// Does this message ask for entity text? (English and Russian; the page's "Write as entity text" switch is the other way in)
 pub fn wants_entity_text(text: &str) -> bool {
-    let t = text.to_lowercase();
-    VERBS.iter().any(|v| t.contains(v)) && NOUNS.iter().any(|n| t.contains(n))
+    let words = words(text);
+    let any = |list: &[&str], verb: bool| words.iter().any(|w| list.iter().any(|base| is_form(w, base, verb)));
+    any(VERBS, true) && any(NOUNS, false)
+}
+
+/// Does the message ask for options to choose from? (SM-12: small models get the inline-variants rules only then)
+pub(crate) fn wants_options(text: &str) -> bool {
+    words(text).iter().any(|w| matches!(w.as_str(), "takes" | "versions") || ["variant", "alternative", "вариант", "альтернатив"].iter().any(|s| w.starts_with(s)) || (w.starts_with("option") && !w.starts_with("optional")))
 }
 
 struct Patterns {
@@ -309,6 +334,23 @@ mod tests {
         }
         for t in ["What does the world say about the Arena?", "Find contradictions", "Спроси меня про арену", "write a Python script"] {
             assert!(!wants_entity_text(t), "{t}");
+        }
+        // (SM-12) whole words and stems, not pieces of other words
+        for t in ["Replace the word in that sentence and rewrite it", "How do we prevent this? Write it down", "Draft the eventual plan", "напиши, где арендовать лодку", "напиши письмо лорду", "write about biology"] {
+            assert!(!wants_entity_text(t), "{t}");
+        }
+        for t in ["describes two factions", "rewritten? no: rewrite the pages", "write summaries of the entities", "drafted places"] {
+            assert!(wants_entity_text(t), "{t}");
+        }
+    }
+
+    #[test]
+    fn requests_for_options_are_recognised() {
+        for t in ["give me two options", "Three variants of the name", "any alternatives?", "дай несколько вариантов", "two takes please"] {
+            assert!(wants_options(t), "{t}");
+        }
+        for t in ["Who rules the north gate?", "Is the tax optional?", "it takes a week"] {
+            assert_eq!(wants_options(t), t == "it takes a week", "{t}");
         }
     }
 }

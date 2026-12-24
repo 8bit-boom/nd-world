@@ -51,6 +51,11 @@ pub(crate) fn is_creation_request(text: &str) -> bool {
     new || thing.iter().any(|t| low.contains(t))
 }
 
+/// (SM-12) The tie-break when a message asks both for something to be made and for entity text: "new / create / make" means a draft.
+pub(crate) fn asks_for_something_new(text: &str) -> bool {
+    super::paste::words(text).iter().any(|w| matches!(w.as_str(), "new" | "create" | "make" | "новый" | "новая" | "новое" | "новые" | "новую" | "нового" | "новой" | "новому" | "новых" | "новым" | "новыми") || w.starts_with("созда") || w.starts_with("сдела"))
+}
+
 /// The token budget of the brief for a model window (`window` 0 = not known).
 pub(crate) fn budget_for(window: i64) -> i64 {
     let base = if window >= WIDE_WINDOW { BRIEF_TOKENS_WIDE } else { BRIEF_TOKENS };
