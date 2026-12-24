@@ -358,7 +358,7 @@ Wherever SM says "in small mode", the code should ask the matching `Caps` settin
 
 Each step is one run for one agent, with a commit per item and green tests at the end.
 
-**Status:** step 1 is done (details in [the small-model plan's Status](WORKBENCH_SMALL_MODELS_PLAN.md#status)). Step 2 is done (2026-12-24, table below), tested with mocks only. **No real model was run.** Steps 3 to 12 are not started.
+**Status:** step 1 is done (details in [the small-model plan's Status](WORKBENCH_SMALL_MODELS_PLAN.md#status)). Step 2 is done (2026-12-24, table below) and step 3 (2026-12-24, second table), tested with mocks only. **No real model was run.** Steps 4 to 12 are not started. Of LM-13 only the estimates are done; evidence by time belongs to step 7.
 
 | Item | Done as | Differences from the item |
 |---|---|---|
@@ -367,6 +367,14 @@ Each step is one run for one agent, with a commit per item and green tests at th
 | LM-01 | `light.rs` (`Tier`, `Caps`, `caps`) | "Compact" is a fourth choice of the setting. Only the instruction length follows the tier; the other rows are fields nothing reads yet |
 | LM-03 | `model_profile.rs` | `presence_penalty` joins the sampling keys (and the project sampling fields, so a stored recommendation stays valid). Qwen3.6 35B thinking presence 0 (Unsloth) although Qwen's card lists 1.5. Qwen3.5 sizes above 9B other than 27B / 35B keep the base profile. Inkling's presence penalty is not set |
 | LM-04 | `model_profile.rs`, `world_workbench.rs`, `turn.rs`, `effort-levels.js`, `workbench-panels.js` | On/off models show Off and On · Low / Medium / High. The nearest level is used for Workbench turns and jobs and in both pickers; a level in Settings or in a direct API request that a template lacks is still not sent, as before |
+
+| Item (step 3) | Done as | Differences from the item |
+|---|---|---|
+| LM-12 | `model_profile.rs` (`Preset`, `presets`, `estimate_auto`), `studio_chat.rs` (`saved`), `model-profile-ui.js`, `settings.html` | Added: saved settings win over a preset (`GET /api/ai/unsloth/chat/saved`: Studio's saved launch settings and nd-world's context window) and a preset sends `use_saved_settings`. The 27B drafter is off on all three files. No preset for the 3.5 / 3.6 27B (the table lists none). The old generic "MoE experts on CPU" button moved under Advanced |
+| LM-13 (estimates only) | `estimate`, `estimate_auto`, `tuning.rs`, `CONTEXT_BUDGET.md` | Inkling's cache is not known and is not counted (section 2 borrowed the 35B's). Evidence by time is not done |
+| LM-14 | `studio_chat.rs` (`chat_load_opts`, `facts`, `warnings`) | The warnings are in `chat/facts` ("Show what Studio runs") and the capability report. Also warns when the context is below the one asked for. No preset sends `reasoning_budget_message` yet (LM-06) |
+
+**Checked on 2026-12-24 in the published source of `unsloth` 2026.12.15:** the load fields sent (`gpu_memory_mode`, `max_seq_length`, `cache_type_kv`, `n_parallel`, `speculative_type`, `disable_vision`, `use_saved_settings`, `reasoning_budget_message` with its 8192-byte limit), the status fields read, the overrides route and its keys, and the expert cache's 25-75 % rule with Qwen4's exception. **Not verified:** the owner's Studio version; that auto placement is faster there (checklist A); whether an explicit context is ever lowered in auto mode.
 
 **Verified against official files on 2026-12-24** (see [MODEL_PROFILES.md](MODEL_PROFILES.md#qwen-sizes-and-tiers)): the models and file sizes in section 2 that the profiles use, the layer layouts, the sampling and Qwen4's effort list and low-quant row. **Still unverified:** everything in section 9 about real behaviour, the tier boundaries except Qwen4's, and Studio's status fields on the owner's version.
 
