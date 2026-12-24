@@ -172,93 +172,10 @@
   <h2 id="theme" style="margin-top:2rem">🎨 Visual Theme</h2>
   <div class="cf-section" style="background:var(--bg2);border:1px solid var(--border);border-radius:8px;padding:1rem;margin-bottom:1rem">
     <p style="color:var(--text-dim);font-size:.85rem;margin-bottom:.75rem">
-      Pick a genre preset below to reskin this world's palette and fonts in one click, or
-      import your own JSON theme for full control — either way it applies everywhere in the
-      app, on top of the accent colour above. A theme can also set a fancier
-      <code>font_display</code> just for the hero title, a tight/negative
-      <code>hero_letter_spacing</code> (lets a decorative font's glyphs touch, e.g. two linked
-      "O"s), a <code>hero_glow_color</code>, and a <code>hero_graphic</code> ("moon", "circle",
-      or "none"). With <code>"v": 2</code> it can also hold a <code>hero.emblem</code>: a drawing
-      with a glow that can turn slowly. Download a sample to start from:
-      <a href="/static/theme/samples/worm.json" download>the Worm (emblem)</a> or
-      <a href="/static/theme/samples/gothic-moonlight.json" download>Gothic Moonlight (flat)</a>.
-      A person's own High contrast and reduced-motion settings always win over a theme.
       {% if edit_theme %}Current theme: <strong style="color:var(--text)">{{ edit_theme.name or 'Untitled' }}</strong>.{% else %}No theme applied yet — the app uses its default look.{% endif %}
+      Presets, imports, the preview, export and earlier looks are on the theme page.
     </p>
-    {% macro theme_preset_button(preset_key, preset) %}
-      <form method="post" action="/worlds/{{ edit_world.id }}/theme/preset" style="margin:0">
-        <input type="hidden" name="preset" value="{{ preset_key }}"/>
-        <button type="submit" title="Apply {{ preset.name }}"
-                style="width:100%;text-align:left;cursor:pointer;padding:.5rem;border-radius:6px;font-family:var(--font);font-size:.75rem;color:var(--text)
-                       {%- if edit_theme.name == preset.name %};background:var(--bg);border:1px solid {{ preset.accent }}{%- else %};background:var(--bg3);border:1px solid var(--border){%- endif %}">
-          <div style="display:flex;gap:3px;margin-bottom:.4rem">
-            <span style="flex:1;height:16px;border-radius:2px;background:{{ preset.bg }}"></span>
-            <span style="flex:1;height:16px;border-radius:2px;background:{{ preset.accent }}"></span>
-            <span style="flex:1;height:16px;border-radius:2px;background:{{ preset.neon2 }}"></span>
-            <span style="flex:1;height:16px;border-radius:2px;background:{{ preset.neon3 }}"></span>
-          </div>
-          {{ preset.name }}{% if edit_theme.name == preset.name %} ✓{% endif %}
-        </button>
-      </form>
-    {% endmacro %}
-    <p style="color:var(--text-dim);font-size:.72rem;text-transform:uppercase;letter-spacing:.04em;margin:0 0 .4rem">By genre</p>
-    <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:.6rem;margin-bottom:1rem">
-      {% for preset_key in genre_preset_keys %}
-        {{ theme_preset_button(preset_key, theme_presets[preset_key]) }}
-      {% endfor %}
-    </div>
-    <p style="color:var(--text-dim);font-size:.72rem;text-transform:uppercase;letter-spacing:.04em;margin:0 0 .4rem">By game — matches a built-in character sheet where one exists</p>
-    <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:.6rem;margin-bottom:1rem">
-      {% for preset_key in game_preset_keys %}
-        {{ theme_preset_button(preset_key, theme_presets[preset_key]) }}
-      {% endfor %}
-    </div>
-    <p style="color:var(--text-dim);font-size:.78rem;margin:0 0 .5rem">Or import your own custom JSON theme:</p>
-    <form method="post" action="/worlds/{{ edit_world.id }}/theme/import" enctype="multipart/form-data"
-          style="display:flex;align-items:center;gap:.6rem;flex-wrap:wrap;padding:.75rem 1rem;background:var(--bg3);border:1px solid var(--border);border-radius:6px">
-      <label style="font-size:.82rem;color:var(--text-dim)">Import from JSON</label>
-      <div class="form-dropzone" data-dropzone style="padding:.3rem .6rem;display:inline-block">
-        <input type="file" name="file" accept="application/json,.json"/>
-      </div>
-      <button type="submit" class="btn-cancel">Upload &amp; Apply</button>
-      <label for="theme-paste" style="flex:1 1 100%;font-size:.82rem;color:var(--text-dim)">Paste the AI's answer here (instead of a file)</label>
-      <textarea id="theme-paste" name="text" rows="4" spellcheck="false" maxlength="4000000"
-                style="flex:1 1 100%;width:100%;box-sizing:border-box;font-family:monospace;font-size:.78rem;background:var(--bg2);color:var(--text);border:1px solid var(--border);border-radius:4px;padding:.4rem .5rem"></textarea>
-      {% if edit_theme %}
-      <span style="flex:1"></span>
-      <a href="#" onclick="document.getElementById('theme-clear-form').submit();return false;"
-         style="color:var(--neon2-ink, var(--neon2));font-size:.82rem">Clear theme</a>
-      {% endif %}
-    </form>
-    <form id="theme-clear-form" method="post" action="/worlds/{{ edit_world.id }}/theme/clear" style="display:none"></form>
-    {% if edit_theme %}
-    <p style="margin:.6rem 0 0"><a href="/worlds/{{ edit_world.id }}/theme/export.json" class="btn-cancel" download>⬇ Export this theme (JSON file)</a></p>
-    {% endif %}
-    {% if theme_history %}
-    <details id="theme-history" style="margin-top:.75rem;font-size:.82rem">
-      <summary style="cursor:pointer;color:var(--text-dim)">↩ Revert to an earlier look ({{ theme_history|length }})</summary>
-      <ul style="list-style:none;margin:.5rem 0 0;padding:0;display:grid;gap:.35rem">
-        {% for h in theme_history %}
-        <li><form method="post" action="/worlds/{{ edit_world.id }}/theme/revert/{{ h.id }}" style="margin:0;display:flex;gap:.6rem;align-items:center;flex-wrap:wrap">
-          <button type="submit" class="btn-cancel" style="min-height:2.75rem">Revert</button>
-          <span>{{ h.label }}</span> <span style="color:var(--text-dim)">· {{ h.at }} UTC</span>
-        </form></li>
-        {% endfor %}
-      </ul>
-    </details>
-    {% endif %}
-    {% if theme_report %}
-    <div id="theme-report" role="status" style="margin-top:.75rem;padding:.6rem .9rem;border:1px solid var(--border);border-left:3px solid {{ 'var(--neon)' if theme_report.applied else 'var(--neon2)' }};border-radius:6px;background:var(--bg3);font-size:.82rem">
-      <strong>Last import:</strong> {{ theme_report.summary }}
-      {% if theme_report.notes %}<ul style="margin:.4rem 0 0 1.1rem;padding:0;color:var(--text-dim)">{% for n in theme_report.notes %}<li>{{ n.text }}</li>{% endfor %}</ul>{% endif %}
-    </div>
-    {% endif %}
-    {% if theme_contrast %}
-    <div id="theme-contrast" role="status" style="margin-top:.75rem;padding:.6rem .9rem;border:1px solid var(--border);border-left:3px solid var(--yellow);border-radius:6px;background:var(--bg3);font-size:.82rem">
-      <strong>Readability:</strong> some colours of this theme are hard to read. The file is unchanged; pages show corrected text colours.
-      <ul style="margin:.4rem 0 0 1.1rem;padding:0;color:var(--text-dim)">{% for n in theme_contrast %}<li>{{ n }}</li>{% endfor %}</ul>
-    </div>
-    {% endif %}
+    <a href="/worlds/{{ edit_world.id }}/theme?w={{ edit_world.slug }}" class="btn-primary">Open the theme page</a>
   </div>
 
   <h2 style="margin-top:2rem">🤖 AI Instructions</h2>

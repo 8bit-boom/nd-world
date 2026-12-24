@@ -10,6 +10,7 @@ pub mod background;
 pub mod colors;
 pub mod compile;
 pub mod contrast;
+pub mod draft;
 pub mod history;
 pub mod limits;
 pub mod ornaments;

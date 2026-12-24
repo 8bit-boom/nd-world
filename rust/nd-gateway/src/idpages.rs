@@ -24,6 +24,7 @@ const ROUTES: &[(&str, &str, Handler)] = &[
     ("/characters/templates/", "/edit", sheet_template_edit),
     ("/display/combat/", "", display_combat),
     ("/worlds/", "/edit", world_edit_page),
+    ("/worlds/", "/theme", theme_page),
     ("/worlds/", "/export/split", export_split_page),
     ("/worlds/", "/kinds/edit", kinds_edit),
     ("/worlds/", "/rules/edit", rules_edit),
@@ -254,7 +255,12 @@ pub(crate) fn world_edit_page_with(pages: &Pages, db: &Connection, mut p: PageCt
         p.ctx.insert("viewer_is_gm".into(), json!(p.is_gm));
         p.ctx.insert("max_characters_cap".into(), json!(20));
     }
-    // the context processor's theme picker values (app/templating.py): the presets in Python's order and the picker's two groups
+    render_with(pages, "world_edit.html", p.ctx, headers)
+}
+
+/// What the theme pickers and the reports need: the presets in Python's order with the picker's two groups (app/templating.py), the saved looks, the last
+/// import's report and what does not read in the live theme.
+fn theme_context(db: &Connection, p: &mut PageCtx, id: i64) -> Option<()> {
     let d = nd_render::app::data();
     let mut presets = Map::new();
     for pair in d.get("theme_presets_full")?.as_array()? {
@@ -269,26 +275,45 @@ pub(crate) fn world_edit_page_with(pages: &Pages, db: &Connection, mut p: PageCt
     p.ctx.insert("theme_history".into(), Value::Array(crate::theme::history::list(db, id)));
     p.ctx.insert("theme_report".into(), crate::theme::report::load(db, id).unwrap_or(Value::Null));
     // TH-11: what does not read in the live theme of this world, and what the page shows instead (imports and presets alike)
-    let contrast: Vec<Value> = db
-        .query_row("SELECT theme_json, accent FROM worlds WHERE id = ?1", [id], |r| Ok((r.get::<_, Option<String>>(0)?, r.get::<_, Option<String>>(1)?)))
-        .ok()
-        .and_then(|(t, a)| {
-            let Value::Object(mut theme) = serde_json::from_str::<Value>(&t?).ok()? else { return None };
-            let accent = a.unwrap_or_default();
-            let (typed, _) = crate::theme::schema::parse(&theme, crate::theme::schema::Source::Stored);
-            crate::theme::contrast::fill_palette(&mut theme);
-            let mut said = crate::theme::contrast::report(&theme, &accent);
-            said.extend(crate::theme::areas::report(&typed.skin, &typed.flat, &accent));
-            Some(said)
-        })
-        .unwrap_or_default()
-        .into_iter()
-        .map(Value::String)
-        .collect();
+    let live: Option<(Option<String>, Option<String>)> = db.query_row("SELECT theme_json, accent FROM worlds WHERE id = ?1", [id], |r| Ok((r.get(0)?, r.get(1)?))).ok();
+    let contrast = live.and_then(|(t, a)| Some(unreadable(&t?, &a.unwrap_or_default()))).unwrap_or_default();
     p.ctx.insert("theme_contrast".into(), Value::Array(contrast));
     p.ctx.insert("genre_preset_keys".into(), d.get("genre_preset_keys")?.clone());
     p.ctx.insert("game_preset_keys".into(), d.get("game_preset_keys")?.clone());
-    render_with(pages, "world_edit.html", p.ctx, headers)
+    Some(())
+}
+
+/// What in a stored theme does not read, as sentences.
+fn unreadable(theme_json: &str, accent: &str) -> Vec<Value> {
+    let Ok(Value::Object(mut theme)) = serde_json::from_str::<Value>(theme_json) else { return vec![] };
+    let (typed, _) = crate::theme::schema::parse(&theme, crate::theme::schema::Source::Stored);
+    crate::theme::contrast::fill_palette(&mut theme);
+    let mut said = crate::theme::contrast::report(&theme, accent);
+    said.extend(crate::theme::areas::report(&typed.skin, &typed.flat, accent));
+    said.into_iter().map(Value::String).collect()
+}
+
+/// `GET /worlds/<id>/theme` (TH-12): the theme buttons, this person's draft and a preview of the real pages; for the site GM or the world's owner.
+fn theme_page(pages: &Pages, db: &Connection, mut p: PageCtx, id: i64, headers: &HeaderMap) -> Option<Response<Body>> {
+    let Some(w) = row(db, "SELECT * FROM worlds WHERE id = ?1", id) else { return Some(refusal(404)) };
+    if !crate::theme::draft::manages(db, id, p.user_id, p.is_gm) {
+        return Some(refusal(404));
+    }
+    theme_context(db, &mut p, id)?;
+    let _ = crate::startup::ensure_theme_tables(db);
+    if let Some(d) = crate::theme::draft::load(db, id, p.user_id) {
+        let accent = d.accent.clone().or_else(|| w.get("accent").and_then(|v| v.as_str()).map(str::to_string)).unwrap_or_default();
+        let name = serde_json::from_str::<Value>(&d.theme_json).ok().and_then(|v| v.get("name").and_then(Value::as_str).map(str::to_string)).unwrap_or_default();
+        p.ctx.insert("theme_draft".into(), json!({
+            "name": name, "summary": d.summary, "notes": d.notes, "contrast": unreadable(&d.theme_json, &accent),
+            "stale": d.base_hash != crate::theme::draft::base_hash(db, id), "version": d.updated_at,
+        }));
+    }
+    let entity: Option<i64> = db.query_row("SELECT id FROM entities WHERE world_id = ?1 ORDER BY LENGTH(COALESCE(body, '')) > 0 DESC, updated_at DESC, id DESC LIMIT 1", [id], |r| r.get(0)).ok();
+    p.ctx.insert("preview_entity".into(), json!(entity));
+    p.ctx.insert("theme_people".into(), json!(crate::theme::draft::people(db, id)));
+    p.ctx.insert("edit_world".into(), Value::Object(w));
+    render_with(pages, "theme_edit.html", p.ctx, headers)
 }
 
 /// `POST /worlds/<id>/members/<user>/reset-password` (app/main.py `member_reset_password`, GM only): a fresh temporary password for a locked-out member,

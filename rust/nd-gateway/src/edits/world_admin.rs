@@ -410,7 +410,7 @@ pub(super) fn theme_clear(c: &mut Ctx, ids: &[i64]) -> Option<Response<Body>> {
         set.push(("accent", s(&a)));
     }
     orm::update(&c.db, "worlds", ids[0], &set)?;
-    redirect(&format!("/worlds/{}/edit", ids[0]))
+    redirect(&format!("/worlds/{}/theme", ids[0]))
 }
 
 /// `POST /worlds/{id}/theme/revert/{history id}`: puts a saved look back (the current one is saved first, so a revert can be reverted).
@@ -439,32 +439,110 @@ pub(super) fn theme_revert(c: &mut Ctx, ids: &[i64]) -> Option<Response<Body>> {
     let root = uploads_root(c)?;
     let unused = theme::assets::sweep(&c.db, &root, ids[0]);
     c.removals.extend(unused);
-    redirect(&format!("/worlds/{}/edit#theme", ids[0]))
+    redirect(&format!("/worlds/{}/theme", ids[0]))
+}
+
+/// The stored theme row and accent of a shipped preset, or `None` when there is no preset of that name.
+fn preset_look(preset: &str) -> Option<(String, Option<String>)> {
+    let pairs = nd_render::app::data().get("theme_presets_clean")?.as_array()?.iter().find(|p| p.get(0).and_then(|k| k.as_str()) == Some(preset))?.get(1)?.as_array()?;
+    let mut theme = Map::new();
+    let mut accent = None;
+    for pair in pairs {
+        let (k, v) = (pair.get(0)?.as_str()?, pair.get(1)?);
+        if k == "accent" {
+            accent = Some(v.as_str()?.to_string());
+        } else {
+            theme.insert(k.to_string(), v.clone());
+        }
+    }
+    Some((nd_render::py_dumps(&Value::Object(theme)), accent))
 }
 
 pub(super) fn theme_preset(c: &mut Ctx, ids: &[i64]) -> Option<Response<Body>> {
     let f = c.form()?;
     let preset = required(&f, "preset")?;
     row(&c.db, "SELECT id FROM worlds WHERE id = ?1", ids[0])?;
-    let pairs = nd_render::app::data().get("theme_presets_clean")?.as_array()?.iter().find(|p| p.get(0).and_then(|k| k.as_str()) == Some(preset.as_str()))?.get(1)?.as_array()?;
-    let mut theme = Map::new();
-    let mut set: Vec<(&str, Sql)> = vec![];
-    for pair in pairs {
-        let (k, v) = (pair.get(0)?.as_str()?, pair.get(1)?);
-        if k == "accent" {
-            set.push(("accent", s(v.as_str()?)));
-        } else {
-            theme.insert(k.to_string(), v.clone());
-        }
+    let (text, accent) = preset_look(&preset)?;
+    let mut set: Vec<(&str, Sql)> = vec![("theme_json", s(&text))];
+    if let Some(a) = &accent {
+        set.push(("accent", s(a)));
     }
-    set.push(("theme_json", s(&nd_render::py_dumps(&Value::Object(theme)))));
     theme::history::push(&c.db, ids[0], c.p.user_id, &format!("preset {preset}"), unix_now());
     theme::report::clear(&c.db, ids[0]);
     orm::update(&c.db, "worlds", ids[0], &set)?;
     let root = uploads_root(c)?;
     let unused = theme::assets::sweep(&c.db, &root, ids[0]);
     c.removals.extend(unused);
-    redirect(&format!("/worlds/{}/edit", ids[0]))
+    redirect(&format!("/worlds/{}/theme", ids[0]))
+}
+
+/// `POST /worlds/{id}/theme/draft/preset` (TH-12): a shipped preset as this person's draft; players see no change.
+pub(super) fn theme_draft_preset(c: &mut Ctx, ids: &[i64]) -> Option<Response<Body>> {
+    let f = c.form()?;
+    let preset = required(&f, "preset")?;
+    row(&c.db, "SELECT id FROM worlds WHERE id = ?1", ids[0])?;
+    let (text, accent) = preset_look(&preset)?;
+    let summary = format!("Preset {preset}.");
+    theme::draft::save(&c.db, ids[0], c.p.user_id, &text, accent.as_deref(), &summary, &[], unix_now()).ok()?;
+    let root = uploads_root(c)?;
+    let unused = theme::assets::sweep(&c.db, &root, ids[0]);
+    c.removals.extend(unused);
+    theme_answer(c, ids[0], StatusCode::OK, &summary, &[])
+}
+
+/// `POST /worlds/{id}/theme/draft/discard`: forgets this person's draft and the pictures only it used.
+pub(super) fn theme_draft_discard(c: &mut Ctx, ids: &[i64]) -> Option<Response<Body>> {
+    row(&c.db, "SELECT id FROM worlds WHERE id = ?1", ids[0])?;
+    let _ = crate::startup::ensure_theme_tables(&c.db);
+    theme::draft::delete(&c.db, ids[0], c.p.user_id);
+    let root = uploads_root(c)?;
+    let unused = theme::assets::sweep(&c.db, &root, ids[0]);
+    c.removals.extend(unused);
+    theme_answer(c, ids[0], StatusCode::OK, "Draft discarded.", &[])
+}
+
+/// `POST /worlds/{id}/theme/draft/apply`: the draft becomes the live look. 409 when the live look changed since the draft was made, unless `force=1`.
+pub(super) fn theme_draft_apply(c: &mut Ctx, ids: &[i64]) -> Option<Response<Body>> {
+    let force = c.form().is_some_and(|f| f.get("force") == Some("1"));
+    row(&c.db, "SELECT id FROM worlds WHERE id = ?1", ids[0])?;
+    let _ = crate::startup::ensure_theme_tables(&c.db);
+    let Some(d) = theme::draft::load(&c.db, ids[0], c.p.user_id) else {
+        return theme_answer(c, ids[0], StatusCode::NOT_FOUND, "There is no draft to apply.", &[]);
+    };
+    if !force && d.base_hash != theme::draft::base_hash(&c.db, ids[0]) {
+        return theme_conflict(c, ids[0]);
+    }
+    let now = unix_now();
+    let mut set: Vec<(&str, Sql)> = vec![("theme_json", s(&d.theme_json))];
+    if let Some(a) = &d.accent {
+        set.push(("accent", s(a)));
+    }
+    theme::history::push(&c.db, ids[0], c.p.user_id, "apply draft", now);
+    orm::update(&c.db, "worlds", ids[0], &set)?;
+    let notes: Vec<theme::schema::Note> = theme::schema::notes_from_value(&d.notes);
+    if notes.is_empty() {
+        theme::report::clear(&c.db, ids[0]);
+    } else {
+        theme::report::save(&c.db, ids[0], c.p.user_id, true, &d.summary, &notes, now);
+    }
+    theme::draft::delete(&c.db, ids[0], c.p.user_id);
+    let root = uploads_root(c)?;
+    let unused = theme::assets::sweep(&c.db, &root, ids[0]);
+    c.removals.extend(unused);
+    theme_answer(c, ids[0], StatusCode::OK, "Applied.", &notes)
+}
+
+/// The answer to an Apply whose live look is no longer the one the draft was made from.
+fn theme_conflict(c: &Ctx, world: i64) -> Option<Response<Body>> {
+    let detail = "The live theme changed after this draft was made, so it was not applied.";
+    let accept = c.headers.get(header::ACCEPT).and_then(|v| v.to_str().ok()).unwrap_or("");
+    if accept.contains("application/json") && !accept.contains("text/html") {
+        return theme_answer(c, world, StatusCode::CONFLICT, detail, &[]);
+    }
+    let html = format!(
+        "<!doctype html><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"><title>Theme changed</title><body style=\"font-family:system-ui,sans-serif;max-width:40rem;margin:2rem auto;padding:0 1rem;line-height:1.5\"><h1 style=\"font-size:1.3rem\">The theme changed meanwhile</h1><p>{detail}</p><form method=\"post\" action=\"/worlds/{world}/theme/draft/apply\"><input type=\"hidden\" name=\"force\" value=\"1\"><button type=\"submit\" style=\"min-height:2.75rem;padding:0 1rem\">Apply anyway</button></form><p><a href=\"/worlds/{world}/theme\">Look at the new one</a></p>"
+    );
+    Response::builder().status(StatusCode::CONFLICT).header(header::CONTENT_TYPE, "text/html; charset=utf-8").header("x-nd-served-by", "gateway").body(Body::from(html)).ok()
 }
 
 /// `str(v or "")` for a theme field: a string as is, a falsy value as "", anything else (Python's repr of it) is not ported
@@ -494,7 +572,7 @@ fn theme_answer(c: &Ctx, world: i64, status: StatusCode, detail: &str, notes: &[
         return Response::builder().status(status).header(header::CONTENT_TYPE, "application/json").header("x-nd-served-by", "gateway").body(Body::from(nd_render::py_dumps_compact(&body))).ok();
     }
     if ok {
-        return redirect(&format!("/worlds/{world}/edit#theme"));
+        return redirect(&format!("/worlds/{world}/theme"));
     }
     let mut html = format!("<!doctype html><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"><title>Theme not applied</title><body style=\"font-family:system-ui,sans-serif;max-width:40rem;margin:2rem auto;padding:0 1rem;line-height:1.5\"><h1 style=\"font-size:1.3rem\">Theme not applied</h1><p>{}</p>", escape_html(detail));
     if !notes.is_empty() {
@@ -504,11 +582,20 @@ fn theme_answer(c: &Ctx, world: i64, status: StatusCode, detail: &str, notes: &[
         }
         html.push_str("</ul>");
     }
-    html.push_str(&format!("<p><a href=\"/worlds/{world}/edit#theme\">Back to the world settings</a></p>"));
+    html.push_str(&format!("<p><a href=\"/worlds/{world}/theme\">Back to the theme page</a></p>"));
     Response::builder().status(status).header(header::CONTENT_TYPE, "text/html; charset=utf-8").header("x-nd-served-by", "gateway").body(Body::from(html)).ok()
 }
 
 pub(super) fn theme_import(c: &mut Ctx, ids: &[i64]) -> Option<Response<Body>> {
+    import_theme(c, ids, false)
+}
+
+/// `POST /worlds/{id}/theme/draft/import` (TH-12): the same reading and checking, kept as this person's draft instead of applied.
+pub(super) fn theme_draft_import(c: &mut Ctx, ids: &[i64]) -> Option<Response<Body>> {
+    import_theme(c, ids, true)
+}
+
+fn import_theme(c: &mut Ctx, ids: &[i64], draft: bool) -> Option<Response<Body>> {
     if content_type(c.headers) != "multipart/form-data" {
         return None;
     }
@@ -572,21 +659,30 @@ pub(super) fn theme_import(c: &mut Ctx, ids: &[i64]) -> Option<Response<Body>> {
         c.created.retain(|f| !written.files.contains(f));
         return theme_answer(c, ids[0], StatusCode::BAD_REQUEST, &format!("That theme is larger than {} KiB once cleaned.", theme::limits::THEME_ROW_MAX_BYTES / 1024), &notes);
     }
-    let mut set: Vec<(&str, Sql)> = vec![];
-    if let Some(a) = &accent {
-        set.push(("accent", s(a)));
+    if !draft {
+        let mut set: Vec<(&str, Sql)> = vec![];
+        if let Some(a) = &accent {
+            set.push(("accent", s(a)));
+        }
+        set.push(("theme_json", s(&stored_text)));
+        theme::history::push(&c.db, ids[0], c.p.user_id, "import", now);
+        orm::update(&c.db, "worlds", ids[0], &set)?;
+        let unused = theme::assets::sweep(&c.db, &root, ids[0]);
+        c.removals.extend(unused);
     }
-    set.push(("theme_json", s(&stored_text)));
-    theme::history::push(&c.db, ids[0], c.p.user_id, "import", now);
-    orm::update(&c.db, "worlds", ids[0], &set)?;
-    let unused = theme::assets::sweep(&c.db, &root, ids[0]);
-    c.removals.extend(unused);
     // the dimming is worked out now that the pictures are measured
     let shown_accent = accent.clone().or_else(|| row(&c.db, "SELECT accent FROM worlds WHERE id = ?1", ids[0])?.get("accent")?.as_str().map(str::to_string)).unwrap_or_default();
     notes.extend(theme::background::notes(&parsed, &shown_accent));
     notes.extend(theme::areas::notes(&parsed.skin, &parsed.flat, &shown_accent));
-    let summary = if notes.is_empty() { "Applied.".to_string() } else { format!("Applied; {} thing(s) were changed or left out.", notes.len()) };
-    theme::report::save(&c.db, ids[0], c.p.user_id, true, &summary, &notes, now);
+    let done = if draft { "Draft ready" } else { "Applied" };
+    let summary = if notes.is_empty() { format!("{done}.") } else { format!("{done}; {} thing(s) were changed or left out.", notes.len()) };
+    if draft {
+        theme::draft::save(&c.db, ids[0], c.p.user_id, &stored_text, accent.as_deref(), &summary, &notes, now).ok()?;
+        let unused = theme::assets::sweep(&c.db, &root, ids[0]);
+        c.removals.extend(unused);
+    } else {
+        theme::report::save(&c.db, ids[0], c.p.user_id, true, &summary, &notes, now);
+    }
     theme_answer(c, ids[0], StatusCode::OK, &summary, &notes)
 }
 
@@ -682,6 +778,7 @@ pub(super) fn world_delete(c: &mut Ctx, ids: &[i64]) -> Option<Response<Body>> {
     // TH-03: the theme's pictures and drawings
     let _ = c.db.execute("DELETE FROM world_theme_assets WHERE world_id = ?1", [wid]);
     let _ = c.db.execute("DELETE FROM world_theme_history WHERE world_id = ?1", [wid]);
+    let _ = c.db.execute("DELETE FROM world_theme_drafts WHERE world_id = ?1", [wid]);
     let _ = c.db.execute("DELETE FROM world_theme_report WHERE world_id = ?1", [wid]);
     c.removals.push(theme::assets::theme_dir(&uploads, wid));
     for sid in session_ids {

@@ -1,4 +1,4 @@
-// TH-18 in a real browser: the answers of `fixtures/theme_ai/` pasted into the box of the settings page give a themed home page; hostile drawings cause
+// TH-18 in a real browser: the answers of `fixtures/theme_ai/` pasted into the box of the theme page give a themed home page; hostile drawings cause
 // no request and nothing runs; a turning ring with the largest blur the limits allow is watched for its frame rate. Temporary database.
 'use strict';
 const { test, before, after } = require('node:test');
@@ -22,15 +22,17 @@ after(async () => {
 });
 
 async function paste(text) {
-  await page.goto('/worlds/1/edit');
+  await page.goto('/worlds/1/theme');
   await page.fill('#theme-paste', text);
-  await Promise.all([page.waitForNavigation(), page.click('#theme-paste >> xpath=.. >> button[type=submit]')]);
+  await Promise.all([page.waitForNavigation(), page.click('.theme-import button[type=submit]')]);
+  // the theme page makes a draft (TH-12); Apply makes it live
+  if (await page.locator('#theme-draft .btn-primary').count()) await Promise.all([page.waitForNavigation(), page.click('#theme-draft .btn-primary')]);
 }
 
 test('the pasted answers give themed pages with their drawings', { skip: pre.skip }, async () => {
   for (const name of ['03_class_styles', '04_filter_glow', '05_use_and_symbol', '08_camel_case', '09_animation_inside']) {
     await paste(fs.readFileSync(path.join(DIR, name + '.txt'), 'utf8'));
-    assert.ok(page.url().includes('/worlds/1/edit'), name + ': ' + page.url());
+    assert.ok(page.url().includes('/worlds/1/theme'), name + ': ' + page.url());
     await page.goto('/');
     await page.waitForTimeout(400);
     assert.ok(await page.locator('.hero img, .hero .emblem-layer, .hero [class*=emblem]').count(), name + ': an emblem is on the page');

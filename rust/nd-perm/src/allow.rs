@@ -406,6 +406,9 @@ pub fn is_owner_safe(method: &str, path: &str, world_id: i64) -> bool {
     if post && matches!(rest, "/theme/import" | "/theme/clear" | "/theme/preset" | "/invites/new") {
         return true;
     }
+    if (get && rest == "/theme") || (post && matches!(rest, "/theme/draft/import" | "/theme/draft/preset" | "/theme/draft/apply" | "/theme/draft/discard")) {
+        return true;
+    }
     if (post && tail_re(r"/theme/revert/\d+")) || (get && rest == "/theme/export.json") {
         return true;
     }

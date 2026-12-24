@@ -127,11 +127,25 @@ pub fn build(db: &Connection, cfg: &Config, method: &str, uri: &Uri, headers: &H
             }
         }
     }
-    let world = chosen.map(|(w, _)| w.clone());
+    let mut world = chosen.map(|(w, _)| w.clone());
     let active_role = chosen.and_then(|(_, r)| r.clone());
     let viewer = nd_perm::allow::Viewer { is_gm, active_role: active_role.clone(), active_world_id: world.as_ref().and_then(|w| w.get("id")).and_then(|v| v.as_i64()) };
     if !nd_perm::allow::gate_allows(&viewer, method, &path) {
         return None;
+    }
+    // TH-12: `theme_preview=1` shows a theme manager their own draft. It does nothing for anyone else, and without the parameter nothing is read.
+    let previewing = method == "GET" && qmap.get("theme_preview").and_then(Value::as_str) == Some("1") && (is_gm || active_role.as_deref() == Some("owner"));
+    let mut preview_draft = false;
+    if previewing {
+        if let Some(w) = &mut world {
+            if let Some(d) = w.get("id").and_then(Value::as_i64).and_then(|id| crate::theme::draft::load(db, id, user_id)) {
+                w.insert("theme_json".into(), Value::String(d.theme_json));
+                if let Some(a) = d.accent {
+                    w.insert("accent".into(), Value::String(a));
+                }
+                preview_draft = true;
+            }
+        }
     }
     let is_assistant = matches!(active_role.as_deref(), Some("assistant") | Some("owner"));
     let role = if is_gm { None } else { Some(if is_assistant { "assistant" } else { "player" }.to_string()) };
@@ -165,6 +179,13 @@ pub fn build(db: &Connection, cfg: &Config, method: &str, uri: &Uri, headers: &H
         }
         _ => theme,
     };
+    let mut theme = theme;
+    if preview_draft {
+        // the draft's own sheet (the live one is cached by world)
+        if let Some(Value::String(href)) = theme.get_mut("css_href") {
+            href.push_str("&draft=1");
+        }
+    }
     let hero_bg = world
         .as_ref()
         .filter(|_| theme.get("covers_upload").is_none())
@@ -205,6 +226,14 @@ pub fn build(db: &Connection, cfg: &Config, method: &str, uri: &Uri, headers: &H
     ctx.insert("subtypes".into(), subtypes);
     ctx.insert("dreamlands_enabled".into(), json!(dl));
     ctx.insert("king_in_yellow_enabled".into(), json!(ky));
+    let mut site_layout = site_layout;
+    if previewing {
+        // the preview can be looked at in a chosen look, without changing the person's own
+        if let Some(look) = qmap.get("pv_look").and_then(Value::as_str).filter(|l| ["dark", "light", "dim", "contrast"].contains(l)) {
+            site_layout["options"]["theme"] = json!(look);
+        }
+        ctx.insert("theme_preview".into(), json!({"draft": preview_draft}));
+    }
     ctx.insert("__nd".into(), json!({"site_layout": site_layout, "can_edit": is_gm || is_assistant, "saved_views": saved}));
     Some(PageCtx { ctx, world, user_id, is_gm, role })
 }

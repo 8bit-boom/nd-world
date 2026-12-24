@@ -1,0 +1,126 @@
+{% extends "base.html" %}
+{% block title %}Theme — {{ edit_world.name }}{% endblock %}
+{% block content %}
+{% set edit_theme = edit_world.theme_json|fromjson if edit_world.theme_json else {} %}
+<div class="form-page theme-page">
+  <h1>🎨 Visual Theme</h1>
+  <p class="theme-page-lead"><a href="/worlds/{{ edit_world.id }}/edit">← {{ edit_world.name }}: world settings</a></p>
+  <p id="theme" class="theme-note">
+    Pick a genre preset, import a JSON theme or paste an AI's answer. Each one becomes a <strong>draft</strong> that only you see: look at it below, then Apply it or
+    Discard it. A theme can set a fancier <code>font_display</code>, a <code>hero_graphic</code> and, with <code>"v": 2</code>, a <code>hero.emblem</code>: a drawing
+    with a glow that can turn slowly. Download a sample to start from:
+    <a href="/static/theme/samples/worm.json" download>the Worm (emblem)</a> or
+    <a href="/static/theme/samples/gothic-moonlight.json" download>Gothic Moonlight (flat)</a>.
+    A person's own High contrast and reduced-motion settings always win over a theme.
+    {% if edit_theme %}Current theme: <strong style="color:var(--text)">{{ edit_theme.name or 'Untitled' }}</strong>.{% else %}No theme applied yet — the app uses its default look.{% endif %}
+  </p>
+
+  {% if theme_draft %}
+  <div id="theme-draft" class="theme-box theme-box--draft" role="status">
+    <p style="margin:0 0 .5rem"><strong>Draft:</strong> {{ theme_draft.name or 'Untitled' }} — {{ theme_draft.summary }} Players do not see it yet.</p>
+    {% if theme_draft.stale %}<p class="theme-note" style="margin:0 0 .5rem">The live theme changed after this draft was made; Apply will ask before replacing it.</p>{% endif %}
+    {% if theme_draft.notes %}<ul class="theme-list">{% for n in theme_draft.notes %}<li>{{ n.text }}</li>{% endfor %}</ul>{% endif %}
+    {% if theme_draft.contrast %}<p style="margin:.4rem 0 0"><strong>Readability:</strong> some colours are hard to read; pages show corrected text colours.</p>
+    <ul class="theme-list">{% for n in theme_draft.contrast %}<li>{{ n }}</li>{% endfor %}</ul>{% endif %}
+    <div class="theme-actions">
+      <form method="post" action="/worlds/{{ edit_world.id }}/theme/draft/apply" style="margin:0"><button type="submit" class="btn-primary">Apply</button></form>
+      <form method="post" action="/worlds/{{ edit_world.id }}/theme/draft/discard" style="margin:0"><button type="submit" class="btn-cancel">Discard</button></form>
+      <span class="theme-note" style="margin:0">Applies to {{ theme_people }} {{ 'person' if theme_people == 1 else 'people' }}.</span>
+    </div>
+  </div>
+  {% endif %}
+
+  <section class="theme-preview" aria-label="Preview" data-slug="{{ edit_world.slug }}" data-version="{{ theme_draft.version if theme_draft else 0 }}">
+    <h2>{{ 'Preview of the draft' if theme_draft else 'Preview' }}</h2>
+    <div class="theme-toolbar">
+      <div class="theme-group" role="group" aria-label="Page">
+        <button type="button" data-tab="/" aria-pressed="true">Home</button>
+        <button type="button" data-tab="/?as=player" aria-pressed="false">Player home</button>
+        {% if preview_entity %}<button type="button" data-tab="/entity/{{ preview_entity }}" aria-pressed="false">Entity</button>{% endif %}
+        {% if request.state.user.is_gm %}<button type="button" data-tab="/campaign" aria-pressed="false">Session room</button>{% endif %}
+      </div>
+      <div class="theme-group" role="group" aria-label="Width">
+        <button type="button" data-width="desktop" aria-pressed="true">Desktop</button>
+        <button type="button" data-width="phone" aria-pressed="false">Phone</button>
+      </div>
+      <div class="theme-group" role="group" aria-label="Look">
+        <button type="button" data-look="dark" aria-pressed="true">Dark</button>
+        <button type="button" data-look="light" aria-pressed="false">Light</button>
+        <button type="button" data-look="contrast" aria-pressed="false">Contrast</button>
+      </div>
+    </div>
+    <div class="theme-stage"><iframe id="theme-frame" title="Preview of the page"></iframe></div>
+  </section>
+
+  <div class="cf-section theme-box">
+    {% macro theme_preset_button(preset_key, preset) %}
+      <form method="post" action="/worlds/{{ edit_world.id }}/theme/draft/preset" style="margin:0">
+        <input type="hidden" name="preset" value="{{ preset_key }}"/>
+        <button type="submit" title="Try {{ preset.name }}"
+                style="width:100%;text-align:left;cursor:pointer;padding:.5rem;border-radius:6px;font-family:var(--font);font-size:.75rem;color:var(--text)
+                       {%- if edit_theme.name == preset.name %};background:var(--bg);border:1px solid {{ preset.accent }}{%- else %};background:var(--bg3);border:1px solid var(--border){%- endif %}">
+          <div style="display:flex;gap:3px;margin-bottom:.4rem">
+            <span style="flex:1;height:16px;border-radius:2px;background:{{ preset.bg }}"></span>
+            <span style="flex:1;height:16px;border-radius:2px;background:{{ preset.accent }}"></span>
+            <span style="flex:1;height:16px;border-radius:2px;background:{{ preset.neon2 }}"></span>
+            <span style="flex:1;height:16px;border-radius:2px;background:{{ preset.neon3 }}"></span>
+          </div>
+          {{ preset.name }}{% if edit_theme.name == preset.name %} ✓{% endif %}
+        </button>
+      </form>
+    {% endmacro %}
+    <p class="theme-caps">By genre</p>
+    <div class="theme-presets">
+      {% for preset_key in genre_preset_keys %}{{ theme_preset_button(preset_key, theme_presets[preset_key]) }}{% endfor %}
+    </div>
+    <p class="theme-caps">By game — matches a built-in character sheet where one exists</p>
+    <div class="theme-presets">
+      {% for preset_key in game_preset_keys %}{{ theme_preset_button(preset_key, theme_presets[preset_key]) }}{% endfor %}
+    </div>
+    <p class="theme-note" style="margin:0 0 .5rem">Or import your own custom JSON theme:</p>
+    <form method="post" action="/worlds/{{ edit_world.id }}/theme/draft/import" enctype="multipart/form-data" class="theme-import">
+      <label style="font-size:.82rem;color:var(--text-dim)">Import from JSON</label>
+      <div class="form-dropzone" data-dropzone style="padding:.3rem .6rem;display:inline-block">
+        <input type="file" name="file" accept="application/json,.json"/>
+      </div>
+      <button type="submit" class="btn-cancel">Upload &amp; Preview</button>
+      <label for="theme-paste" style="flex:1 1 100%;font-size:.82rem;color:var(--text-dim)">Paste the AI's answer here (instead of a file)</label>
+      <textarea id="theme-paste" name="text" rows="4" spellcheck="false" maxlength="4000000"></textarea>
+    </form>
+    {% if edit_theme %}
+    <div class="theme-actions">
+      <a href="/worlds/{{ edit_world.id }}/theme/export.json" class="btn-cancel" download>⬇ Export the live theme (JSON file)</a>
+      <form method="post" action="/worlds/{{ edit_world.id }}/theme/clear" style="margin:0" onsubmit="return confirm('Remove the theme now? Everyone sees the default look at once.')">
+        <button type="submit" class="btn-cancel" style="color:var(--neon2-ink, var(--neon2))">Clear theme</button>
+      </form>
+    </div>
+    {% endif %}
+    {% if theme_history %}
+    <details id="theme-history" style="margin-top:.75rem;font-size:.82rem">
+      <summary style="cursor:pointer;color:var(--text-dim)">↩ Revert to an earlier look ({{ theme_history|length }})</summary>
+      <ul style="list-style:none;margin:.5rem 0 0;padding:0;display:grid;gap:.35rem">
+        {% for h in theme_history %}
+        <li><form method="post" action="/worlds/{{ edit_world.id }}/theme/revert/{{ h.id }}" style="margin:0;display:flex;gap:.6rem;align-items:center;flex-wrap:wrap">
+          <button type="submit" class="btn-cancel" style="min-height:2.75rem">Revert</button>
+          <span>{{ h.label }}</span> <span style="color:var(--text-dim)">· {{ h.at }} UTC</span>
+        </form></li>
+        {% endfor %}
+      </ul>
+    </details>
+    {% endif %}
+    {% if theme_report %}
+    <div id="theme-report" role="status" class="theme-side" style="border-left-color:{{ 'var(--neon)' if theme_report.applied else 'var(--neon2)' }}">
+      <strong>Last import:</strong> {{ theme_report.summary }}
+      {% if theme_report.notes %}<ul class="theme-list">{% for n in theme_report.notes %}<li>{{ n.text }}</li>{% endfor %}</ul>{% endif %}
+    </div>
+    {% endif %}
+    {% if theme_contrast %}
+    <div id="theme-contrast" role="status" class="theme-side" style="border-left-color:var(--yellow)">
+      <strong>Readability:</strong> some colours of the live theme are hard to read. The file is unchanged; pages show corrected text colours.
+      <ul class="theme-list">{% for n in theme_contrast %}<li>{{ n }}</li>{% endfor %}</ul>
+    </div>
+    {% endif %}
+  </div>
+</div>
+<script src="/static/js/theme-preview.js?v={{ asset_v('js/theme-preview.js') }}" defer></script>
+{% endblock %}

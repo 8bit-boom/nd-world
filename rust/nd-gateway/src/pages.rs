@@ -148,6 +148,8 @@ impl Pages {
 /// A page built from the database: the layout context (crate::layout) plus the page's own data, rendered with the app's template.
 /// `None` = let Python build it.
 pub fn render_with(pages: &Pages, template: &str, ctx: serde_json::Map<String, serde_json::Value>, headers: &HeaderMap) -> Option<Response<Body>> {
+    // TH-12: a preview is nobody's to keep
+    let preview = ctx.contains_key("theme_preview");
     let page = pages.env.get_template(template).ok()?.render(nd_render::pyvalue::to_value(&serde_json::Value::Object(ctx)));
     let page = match page {
         Ok(p) => p,
@@ -163,6 +165,9 @@ pub fn render_with(pages: &Pages, template: &str, ctx: serde_json::Map<String, s
     };
     let mut r = html(StatusCode::OK, page, headers);
     r.headers_mut().insert("x-nd-served-by", axum::http::HeaderValue::from_static("gateway"));
+    if preview {
+        r.headers_mut().insert(header::CACHE_CONTROL, axum::http::HeaderValue::from_static("no-store"));
+    }
     Some(r)
 }
 

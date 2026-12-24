@@ -38,6 +38,23 @@ impl Note {
     }
 }
 
+/// The notes a [`notes_value`] wrote (a draft keeps them until it is applied).
+pub fn notes_from_value(v: &Value) -> Vec<Note> {
+    let text = |n: &Value, k: &str| n.get(k).and_then(Value::as_str).unwrap_or("").to_string();
+    v.as_array()
+        .into_iter()
+        .flatten()
+        .map(|n| {
+            let level = match n.get("level").and_then(Value::as_str) {
+                Some("info") => Level::Info,
+                Some("changed") => Level::Changed,
+                _ => Level::Dropped,
+            };
+            Note { path: text(n, "path"), level, text: text(n, "text") }
+        })
+        .collect()
+}
+
 pub fn notes_value(notes: &[Note]) -> Value {
     Value::Array(notes.iter().map(Note::to_value).collect())
 }

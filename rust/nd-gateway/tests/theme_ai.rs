@@ -94,7 +94,7 @@ async fn the_paste_box_is_the_import_route_with_its_rules() {
     let (s, v) = upload(&t, &t.gm, "{\"bg\": \"#101010\"} {\"bg\": \"#202020\"}", true).await;
     assert_eq!(s, StatusCode::BAD_REQUEST);
     assert!(v["detail"].as_str().unwrap().contains("more than one"), "{v}");
-    let (s, _, page) = common::send(&t.app, "GET", "/worlds/1/edit", &t.gm, None, &[("accept", "text/html")]).await;
+    let (s, _, page) = common::send(&t.app, "GET", "/worlds/1/theme", &t.gm, None, &[("accept", "text/html")]).await;
     assert_eq!(s, StatusCode::OK);
     assert!(page.contains("Paste the AI's answer here"), "the box is on the settings page");
 }

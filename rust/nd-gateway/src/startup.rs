@@ -343,7 +343,18 @@ pub fn ensure_theme_tables(db: &rusqlite::Connection) -> Result<bool, String> {
             theme_json TEXT,
             accent TEXT
         );
-        CREATE INDEX IF NOT EXISTS ix_world_theme_history_world ON world_theme_history(world_id, id);",
+        CREATE INDEX IF NOT EXISTS ix_world_theme_history_world ON world_theme_history(world_id, id);
+        CREATE TABLE IF NOT EXISTS world_theme_drafts (
+            world_id INTEGER NOT NULL,
+            user_id INTEGER NOT NULL,
+            theme_json TEXT NOT NULL,
+            accent TEXT,
+            base_hash TEXT NOT NULL DEFAULT '',
+            updated_at INTEGER NOT NULL,
+            summary TEXT NOT NULL DEFAULT '',
+            notes_json TEXT NOT NULL DEFAULT '[]',
+            PRIMARY KEY (world_id, user_id)
+        );",
     )
     .map_err(|e| e.to_string())?;
     // TH-17 e: the column a database made before it lacks; the oldest saved look without a theme of each world becomes the pinned one

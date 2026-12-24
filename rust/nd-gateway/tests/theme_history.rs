@@ -129,7 +129,7 @@ async fn one_wrong_import_is_undone_with_one_revert_including_the_accent_and_the
     assert!(s.is_redirection());
     assert_eq!(state(&t, 1).0, "#ff0000");
     // the page lists the saved looks
-    let (_, _, page) = common::send(&t.app, "GET", "/worlds/1/edit", &t.gm, None, &[]).await;
+    let (_, _, page) = common::send(&t.app, "GET", "/worlds/1/theme", &t.gm, None, &[]).await;
     assert!(page.contains("id=\"theme-history\"") && page.contains("/theme/revert/") && page.contains("replaced by import"), "{}", page.len());
     assert!(page.contains("/worlds/1/theme/export.json"));
 }

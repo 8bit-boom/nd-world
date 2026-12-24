@@ -73,7 +73,7 @@ async fn a_skin_with_colours_that_do_not_read_is_reported_and_clear_takes_everyt
     let (s, body) = import(&t, &json!({"areas": {"card": {"bg": "#202020", "text": "#303030"}}, "kinds": {"note": "#101010"}})).await;
     assert_eq!(s, StatusCode::OK, "{body}");
     assert!(body.contains("`card` text colour #303030 does not read"), "{body}");
-    let settings = page(&t, "/worlds/1/edit").await;
+    let settings = page(&t, "/worlds/1/theme").await;
     assert!(settings.contains("`card` text colour #303030 does not read") || settings.contains("does not read on its background"), "{settings}");
     let home = page(&t, "/").await;
     // near-black does not read on the dark page: it is corrected there, and left as written on the light one, where it does read

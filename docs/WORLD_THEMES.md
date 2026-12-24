@@ -3,9 +3,9 @@
 A world's theme is **one JSON file**. You can write it by hand, ask a chat AI to write it, export it from one world and import it into another. A theme file is
 **data only**: it cannot run code, call another site, hide the app's controls, or override a person's own accessibility choices (High contrast, reduced motion).
 
-- Import / export / revert: world settings page, section **Visual Theme** (site GM or the world's owner).
+- Import / export / revert: the theme page (world settings → **Open the theme page**; site GM or the world's owner).
 - Worked example: [`docs/world-theme-worm.json`](world-theme-worm.json) — *Chronicles of the Worm*, a glowing ouroboros that turns slowly with the title inside it.
-  The settings page offers it and a flat one for download (`/static/theme/samples/worm.json`, `gothic-moonlight.json`).
+  The theme page offers it and a flat one for download (`/static/theme/samples/worm.json`, `gothic-moonlight.json`).
 - Plan and what is still to come: [`docs/WORLD_THEMES_PLAN.md`](WORLD_THEMES_PLAN.md).
 
 Status: **passes 1 and 2** of the plan are built (TH-01 .. TH-05, TH-17, TH-11, TH-18) and pass 3 (hero and atmosphere: title, backgrounds, ambience) has shipped. Area tokens, local fonts, bundles, per-page looks, the editor and the
@@ -27,7 +27,7 @@ The old flat shape (v1) works unchanged. Adding `"v": 2` unlocks `hero` and `ass
 
 | Key | Value | Effect |
 |---|---|---|
-| `name` | text, up to 120 characters (control characters and `< > { } \` are removed) | shown on the settings page |
+| `name` | text, up to 120 characters (control characters and `< > { } \` are removed) | shown on the theme page |
 | `accent` | `#rgb` or `#rrggbb` | the world's accent (stored in the world, not in the theme) |
 | `bg` `bg2` `bg3` `border` `neon2` `neon3` `yellow` `text` `text_dim` | `#rgb` / `#rrggbb` | the matching colour variable. If a theme sets **any** of `bg bg2 bg3 border text text_dim`, the missing ones are worked out, see *Readable in every theme*. |
 | `font` `font_heading` `font_display` | up to 120 of letters, digits, space, `,` `'` `-` | body font, all headings, the hero title only |
@@ -40,7 +40,7 @@ The old flat shape (v1) works unchanged. Adding `"v": 2` unlocks `hero` and `ass
 
 The file's colours are not changed; the **page** shows corrected *text* colours wherever one would be under 4.5:1 on `bg`, `bg2` or `bg3`, separately for a
 person's Dark, Dim and Light looks: links, headings and chips drawn in `accent` / `neon2` / `neon3` / `yellow`, body and dim text, black or white writing on accent
-buttons, and the app's own fixed colours (errors, the eight entity-kind colours; on a light theme also its greys and dark panels). The settings page lists what was
+buttons, and the app's own fixed colours (errors, the eight entity-kind colours; on a light theme also its greys and dark panels). The theme page lists what was
 corrected ("Links (the accent) on the background: 2.1:1, needs 4.5:1. The page shows them in `#8e6cac`."). It warns and corrects, it never blocks. A world without a
 theme keeps the app's colours (only a weak accent gets a readable link colour in Dark and Dim). High contrast is never touched.
 
@@ -192,7 +192,7 @@ The short form is enough for most themes:
 `kinds` sets the colours of the eight entry kinds: `{"character": "#…", "location": …, "organization": …, "creature": …, "event": …, "item": …, "feat": …, "note": …}`.
 
 A surface of your own gets readable letters for everything in it (text, links, headings, chips), and a see-through surface is made thicker until it reads; what was
-changed is said after the import and on the settings page. Never changed: focus rings, disabled looks, danger colours, touch targets, layout sizes. Shapes and areas
+changed is said after the import and on the theme page. Never changed: focus rings, disabled looks, danger colours, touch targets, layout sizes. Shapes and areas
 do nothing in High contrast or forced colours. A few buttons have their border written into the page itself; they follow the colours, not the line style. `cut`
 corners drop the shadow.
 
@@ -242,9 +242,17 @@ stands without its name (the link is still called "<world> home"). Ornaments do 
   Anyone signed in can load a theme file (it is the home page's picture): **do not put secrets in a theme**.
 - Fonts in a file are not supported yet (noted and ignored).
 
+## The theme page, drafts and the preview
+
+World settings → **Open the theme page** (`GET /worlds/{id}/theme`, for the site GM or the world's owner). A preset, a file or a pasted answer chosen there becomes a
+**draft**: one per world and person, which players and other managers do not see. The page shows its notes and readability report, and a preview of the real pages
+(Home, Player home, one entry, Session room), at desktop or phone width, in Dark, Light or Contrast. Inside the preview links stay on the preview and forms are
+switched off; a page with `?theme_preview=1` shows a draft only to the manager who made it, is not cached and is not kept by the offline worker. **Apply** makes the
+draft live for everyone ("Applies to N people"); if the live theme changed after the draft was made, you are asked first. **Discard** forgets the draft.
+
 ## Import, export, revert
 
-- **Import** (`POST /worlds/{id}/theme/import`): the file or pasted text replaces the whole theme and applies at once. Anything dropped or changed is listed ("`hero.emblem.size` was 5000,
+- **Import** (`POST /worlds/{id}/theme/import`): the file or pasted text replaces the whole theme and applies at once (this route is for scripts; the theme page uses `/theme/draft/import`). Anything dropped or changed is listed ("`hero.emblem.size` was 5000,
   used 640"). A file that is not JSON, not an object, over 4 MiB, or with nothing usable (also after its drawings and pictures were checked; a `name` alone is nothing) is refused with the reason and changes nothing. A phone photo is turned the way its EXIF says.
 - **Export** (`GET /worlds/{id}/theme/export.json`): the file again, pictures inline. Exporting a world and importing it into another gives the same look and the same picture bytes.
 - **Revert**: every import, preset, clear and revert first saves the old look; the newest 10 are kept ("Revert to an earlier look"), and besides them the first look the

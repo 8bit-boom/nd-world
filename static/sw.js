@@ -15,6 +15,7 @@ var MAX_PAGES = 12;
 /* what the worker does with a request: 'asset' | 'page' | 'api' | null (leave it to the network) */
 function route(method, pathname, mode, search) {
   if (method !== 'GET') return null;
+  if (/(^|[?&])theme_preview=/.test(search || '')) return null;      // a draft's preview is never kept (TH-12)
   if (pathname.indexOf('/static/') === 0) return 'asset';
   if (/^\/characters\/\d+\/?$/.test(pathname) && mode === 'navigate' && !/(^|[?&])embed=1(&|$)/.test(search || '')) return 'page';
   if (/^\/api\/characters\/\d+\/hub\/now$/.test(pathname)) return 'api';

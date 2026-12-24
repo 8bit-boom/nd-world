@@ -1,6 +1,6 @@
 {%- set _sl = site_layout(request) -%}
 <!DOCTYPE html>
-<html lang="en" data-nav="{{ _sl.options.nav }}" data-width="{{ _sl.options.width }}" data-density="{{ _sl.options.density }}" data-motion="{{ _sl.options.motion }}" data-fx="{{ _sl.options.fx }}" data-acct-theme="{{ _sl.options.theme }}" data-acct-scale="{{ _sl.options.scale }}" data-pins="{{ _sl.pins|join(',') }}"{% if _sl.signed %} data-signed="1"{% endif %}{% if request.state.user and request.state.user.is_gm %} data-gm="1"{% endif %}>
+<html lang="en" data-nav="{{ _sl.options.nav }}" data-width="{{ _sl.options.width }}" data-density="{{ _sl.options.density }}" data-motion="{{ _sl.options.motion }}" data-fx="{{ _sl.options.fx }}" data-acct-theme="{{ _sl.options.theme }}" data-acct-scale="{{ _sl.options.scale }}" data-pins="{{ _sl.pins|join(',') }}"{% if _sl.signed %} data-signed="1"{% endif %}{% if theme_preview %} data-preview="1"{% endif %}{% if request.state.user and request.state.user.is_gm %} data-gm="1"{% endif %}>
 <head>
   <meta charset="UTF-8"/>
   <meta name="viewport" content="width=device-width, initial-scale=1"/>
@@ -45,6 +45,7 @@
   {% if world_theme.google_fonts_url %}<link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="stylesheet" href="{{ world_theme.google_fonts_url }}">{% endif %}
   {% if world_theme.css_href %}<link rel="stylesheet" href="{{ world_theme.css_href }}">{% endif %}
+  {% if theme_preview %}<script src="/static/js/theme-preview.js?v={{ asset_v('js/theme-preview.js') }}" defer></script>{% endif %}
   {% if world_theme.emblem or world_theme.hero_ambience or world_theme.page_ambience %}<script src="/static/js/nd-theme-motion.js?v={{ asset_v('js/nd-theme-motion.js') }}" defer></script>{% endif %}
   <style>:root:not([data-theme="contrast"]) {
     --neon: {{ world.accent }} !important;

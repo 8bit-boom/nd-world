@@ -113,10 +113,10 @@ async fn a_weak_accent_gets_a_readable_link_colour() {
     assert!(body.contains("--neon-ink:#00f0ff"), "a strong accent is left alone on a dark page");
     // the settings page says what does not read, after an import and after a preset
     set_theme(&t, json!({"name": "Weak", "bg": "#0a0a0f"}), "#3a1a50");
-    let (_, _, edit) = common::send(&t.app, "GET", "/worlds/1/edit", &t.gm, None, &[]).await;
+    let (_, _, edit) = common::send(&t.app, "GET", "/worlds/1/theme", &t.gm, None, &[]).await;
     assert!(edit.contains("id=\"theme-contrast\"") && edit.contains("needs 4.5:1. The page shows them in `#"), "the report is shown");
     common::send_form(&t.app, "/worlds/1/theme/preset", &t.gm, "preset=gothic").await;
-    let (_, _, edit) = common::send(&t.app, "GET", "/worlds/1/edit", &t.gm, None, &[]).await;
+    let (_, _, edit) = common::send(&t.app, "GET", "/worlds/1/theme", &t.gm, None, &[]).await;
     assert!(edit.contains("id=\"theme-contrast\""), "gothic's accent is weak on its background");
     // a world without a theme is not touched
     db(&t).execute("UPDATE worlds SET theme_json=NULL, accent='#00f0ff' WHERE id=1", []).unwrap();
@@ -205,7 +205,7 @@ async fn an_import_says_what_it_dropped_and_what_it_changed() {
     assert_eq!(theme["hero_letter_spacing"], "1em");
     assert_eq!(theme["v"], 2);
     // the settings page shows the report
-    let (s, _, body) = common::send(&t.app, "GET", "/worlds/1/edit", &t.gm, None, &[]).await;
+    let (s, _, body) = common::send(&t.app, "GET", "/worlds/1/theme", &t.gm, None, &[]).await;
     assert_eq!(s, StatusCode::OK);
     assert!(body.contains("id=\"theme-report\"") && body.contains("`hero.min_height` was 9000, used 720"), "the page names what was changed");
 }

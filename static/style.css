@@ -3428,3 +3428,30 @@ body.home-night-on .home-edit-link { display: none; }
 .nd-ai-maprow { display: grid; grid-template-columns: minmax(8rem, 1.4fr) minmax(8rem, 1.2fr) minmax(6rem, 1fr) minmax(6rem, 1fr); gap: .4rem; align-items: center; padding: .25rem 0; }
 .nd-ai-maprow .nd-ai-name { overflow-wrap: anywhere; }
 @media (max-width: 640px) { .nd-ai-maprow { grid-template-columns: 1fr; } }
+
+/* The theme page (TH-12): the draft, the controls of the preview and the framed page. */
+.theme-page { max-width: 1100px; }
+.theme-page-lead { margin: -1rem 0 1rem; font-size: .85rem; }
+.theme-note { color: var(--text-dim); font-size: .85rem; }
+.theme-box { background: var(--bg2); border: 1px solid var(--border); border-radius: 8px; padding: 1rem; margin-bottom: 1rem; }
+.theme-box--draft { border-left: 3px solid var(--yellow); }
+.theme-side { margin-top: .75rem; padding: .6rem .9rem; border: 1px solid var(--border); border-left: 3px solid; border-radius: 6px; background: var(--bg3); font-size: .82rem; }
+.theme-list { margin: .4rem 0 0 1.1rem; padding: 0; color: var(--text-dim); font-size: .82rem; }
+.theme-list li { overflow-wrap: anywhere; }
+.theme-actions { display: flex; flex-wrap: wrap; gap: .6rem; align-items: center; margin-top: .75rem; }
+.theme-actions button, .theme-actions a { min-height: 2.75rem; display: inline-flex; align-items: center; }
+.theme-caps { color: var(--text-dim); font-size: .72rem; text-transform: uppercase; letter-spacing: .04em; margin: 0 0 .4rem; }
+.theme-presets { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: .6rem; margin-bottom: 1rem; }
+.theme-import { display: flex; align-items: center; gap: .6rem; flex-wrap: wrap; padding: .75rem 1rem; background: var(--bg3); border: 1px solid var(--border); border-radius: 6px; }
+.theme-import textarea { flex: 1 1 100%; width: 100%; box-sizing: border-box; font-family: monospace; font-size: .78rem; background: var(--bg2); color: var(--text); border: 1px solid var(--border); border-radius: 4px; padding: .4rem .5rem; }
+.theme-preview { margin-bottom: 1.5rem; }
+.theme-toolbar { display: flex; flex-wrap: wrap; gap: .5rem 1rem; margin-bottom: .6rem; }
+.theme-group { display: flex; flex-wrap: wrap; gap: .25rem; }
+.theme-group button { min-height: 2.75rem; min-width: 2.75rem; padding: 0 .8rem; font: inherit; font-size: .82rem; background: var(--bg3); color: var(--text); border: 1px solid var(--border); border-radius: 6px; cursor: pointer; }
+.theme-group button[aria-pressed="true"] { border-color: var(--neon); color: var(--neon-ink, var(--neon)); font-weight: bold; }
+.theme-stage { position: relative; overflow: hidden; border: 1px solid var(--border); border-radius: 8px; min-height: 200px; }
+.theme-stage iframe { border: 0; transform-origin: 0 0; display: block; background: #000; }
+/* the line at the top of a previewed page: its own colours, so it reads whatever the draft does */
+.nd-preview-bar { background: #ffe600; color: #111; font: 13px/1.4 system-ui, sans-serif; padding: .4rem .8rem; text-align: center; }
+.nd-preview-bar--hit { background: #ff9100; font-weight: bold; }
+.theme-page .btn-cancel { background: var(--bg3); color: var(--text); border: 1px solid var(--border); border-radius: 6px; padding: 0 1rem; font: inherit; font-size: .85rem; cursor: pointer; }

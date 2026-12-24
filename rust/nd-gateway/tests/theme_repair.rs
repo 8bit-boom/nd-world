@@ -95,7 +95,7 @@ async fn clear_preset_and_revert_forget_the_report() {
         };
         common::send_form(&t.app, &path, &t.gm, form).await;
         assert_eq!(report_count(&t), 0, "{path}");
-        let (_, _, body) = common::send(&t.app, "GET", "/worlds/1/edit", &t.gm, None, &[]).await;
+        let (_, _, body) = common::send(&t.app, "GET", "/worlds/1/theme", &t.gm, None, &[]).await;
         assert!(!body.contains("id=\"theme-report\""), "{path}");
     }
 }

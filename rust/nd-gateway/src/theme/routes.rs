@@ -46,8 +46,7 @@ pub fn sheet(world_id: i64, stored_text: &str, accent: &str) -> Option<(String, 
     if let Some((_, css)) = cache().lock().ok()?.iter().find(|(k, _)| *k == key) {
         return Some((hash, css.clone()));
     }
-    let (theme, _) = schema::parse(&stored, schema::Source::Stored);
-    let css = compile::compile(&theme, accent);
+    let css = compiled(&stored, accent);
     let mut c = cache().lock().ok()?;
     c.retain(|(k, _)| !k.starts_with(&format!("{world_id}:")));
     c.push((key, css.clone()));
@@ -55,6 +54,22 @@ pub fn sheet(world_id: i64, stored_text: &str, accent: &str) -> Option<(String, 
         c.remove(0);
     }
     Some((hash, css))
+}
+
+fn compiled(stored: &serde_json::Map<String, Value>, accent: &str) -> String {
+    let (theme, _) = schema::parse(stored, schema::Source::Stored);
+    compile::compile(&theme, accent)
+}
+
+/// The sheet of this person's own draft (TH-12), for a theme manager only; never cached, so it cannot push the live sheet out of the cache.
+fn draft_sheet(cfg: &Config, wanted: i64, p: &crate::layout::PageCtx, live_accent: &str) -> Option<String> {
+    let db = crate::writes::open(cfg)?;
+    if !super::draft::manages(&db, wanted, p.user_id, p.is_gm) {
+        return None;
+    }
+    let d = super::draft::load(&db, wanted, p.user_id)?;
+    let Value::Object(stored) = serde_json::from_str::<Value>(&d.theme_json).ok()? else { return None };
+    Some(compiled(&stored, d.accent.as_deref().unwrap_or(live_accent)))
 }
 
 fn plain(status: StatusCode, text: &str) -> Response<Body> {
@@ -111,6 +126,7 @@ pub async fn serve(cfg: Arc<Config>, req: Request<Body>) -> Option<Response<Body
     }
     let wanted = world_of(uri.path())?;
     let asked = crate::pages::query_param(&uri, "v").unwrap_or_default();
+    let draft = crate::pages::query_param(&uri, "draft").as_deref() == Some("1");
     let answer = tokio::task::spawn_blocking(move || {
         let db = crate::writes::open(&cfg)?;
         let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).ok()?.as_secs();
@@ -118,6 +134,12 @@ pub async fn serve(cfg: Arc<Config>, req: Request<Body>) -> Option<Response<Body
         let Some(p) = p else { return Some((StatusCode::UNAUTHORIZED, String::new(), "no-store".to_string())) };
         let worlds = p.ctx.get("worlds").and_then(Value::as_array).cloned().unwrap_or_default();
         let row = worlds.iter().find(|w| w.get("id").and_then(Value::as_i64) == Some(wanted));
+        if draft {
+            let accent = row.and_then(|w| w.get("accent")).and_then(Value::as_str).unwrap_or("");
+            if let Some(css) = row.and_then(|_| draft_sheet(&cfg, wanted, &p, accent)) {
+                return Some((StatusCode::OK, css, "no-store".to_string()));
+            }
+        }
         let text = row.and_then(|w| w.get("theme_json")).and_then(Value::as_str).filter(|t| !t.is_empty());
         let Some(text) = text else { return Some((StatusCode::NOT_FOUND, String::new(), "no-store".to_string())) };
         let accent = row.and_then(|w| w.get("accent")).and_then(Value::as_str).unwrap_or("");
