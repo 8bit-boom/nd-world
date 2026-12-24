@@ -358,7 +358,17 @@ Wherever SM says "in small mode", the code should ask the matching `Caps` settin
 
 Each step is one run for one agent, with a commit per item and green tests at the end.
 
-**Status:** step 1 is done (details in [the small-model plan's Status](WORKBENCH_SMALL_MODELS_PLAN.md#status)). Steps 2 to 11 are not started.
+**Status:** step 1 is done (details in [the small-model plan's Status](WORKBENCH_SMALL_MODELS_PLAN.md#status)). Step 2 is done (2026-12-24, table below), tested with mocks only. **No real model was run.** Steps 3 to 12 are not started.
+
+| Item | Done as | Differences from the item |
+|---|---|---|
+| SM-04 | `light.rs`, `turn.rs` | Built on LM-01: the variant goes into `caps`, which also reads `q1`, `iq1` and `ternary`. The turn now asks Studio itself (at most every 30 s), and the reason is in the message's details line (`model_tier`), not in the question diagnostics |
+| LM-02 | `world_workbench.rs` (`ModelFacts`, `facts_from_status`) | Nothing loaded (no `active_model`) keeps the earlier facts. Only `variant`, `effort_levels` and the window are used so far |
+| LM-01 | `light.rs` (`Tier`, `Caps`, `caps`) | "Compact" is a fourth choice of the setting. Only the instruction length follows the tier; the other rows are fields nothing reads yet |
+| LM-03 | `model_profile.rs` | `presence_penalty` joins the sampling keys (and the project sampling fields, so a stored recommendation stays valid). Qwen3.6 35B thinking presence 0 (Unsloth) although Qwen's card lists 1.5. Qwen3.5 sizes above 9B other than 27B / 35B keep the base profile. Inkling's presence penalty is not set |
+| LM-04 | `model_profile.rs`, `world_workbench.rs`, `turn.rs`, `effort-levels.js`, `workbench-panels.js` | On/off models show Off and On · Low / Medium / High. The nearest level is used for Workbench turns and jobs and in both pickers; a level in Settings or in a direct API request that a template lacks is still not sent, as before |
+
+**Verified against official files on 2026-12-24** (see [MODEL_PROFILES.md](MODEL_PROFILES.md#qwen-sizes-and-tiers)): the models and file sizes in section 2 that the profiles use, the layer layouts, the sampling and Qwen4's effort list and low-quant row. **Still unverified:** everything in section 9 about real behaviour, the tier boundaries except Qwen4's, and Studio's status fields on the owner's version.
 
 | Step | Items | Why here | Effort |
 |---:|---|---|---|

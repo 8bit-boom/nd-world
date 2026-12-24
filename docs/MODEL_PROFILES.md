@@ -3,7 +3,9 @@
 A **profile** is what is known about how one particular model wants to be run: sampling, how its reasoning is switched and returned, a Studio load that
 fits a 16 GB card, quirks. It lives in `rust/nd-gateway/src/model_profile.rs`. A model that matches no profile is sent exactly what it was before.
 
-Profiles today: **Inkling 2 Mini** (full: sampling, effort-only reasoning, MoE load preset) and **Qwen3.8 27B** (sampling, thinking switch + effort levels, dense load preset).
+Profiles today: **Inkling 2 Mini** (full: sampling, effort-only reasoning, MoE load preset), **Qwen3.8 27B** (sampling, thinking switch + effort levels, dense load preset),
+**Qwen3.5** (9B and the sizes without their own profile), **Qwen3.5 27B and 35B-A3B**, **Qwen3.6 27B and 35B-A3B** (sampling, thinking switch, no levels, no preset) and
+**Qwen4 35B-A3B** (sampling, thinking switch + low / high / xhigh, no preset). See "Qwen sizes and tiers" below.
 The facts were re-read from the primary Hugging Face and Unsloth pages on 2026-12-12 (see "Sources and what is verified").
 
 ## How a profile is used
@@ -63,6 +65,33 @@ The facts were re-read from the primary Hugging Face and Unsloth pages on 2026-1
     so; a smaller quant keeps more on the GPU (UD-IQ4_XS 14.35 GB, UD-Q3_K_XL 13.15 GB, UD-IQ3_XXS 10.93 GB). The fields can be edited and the estimate follows them.
 * **Capability report** ("What can Studio do?") adds the profile line and notes from Studio's status: drafter dropped (with Studio's reason), effective KV type differs from the requested one,
   granted context below the profile's target, experts on the CPU (Inkling) or layers on the CPU (Qwen), vision loaded, and for Qwen the reminder that thinking is a switch plus low / medium / xhigh.
+
+## Qwen sizes and tiers
+
+Sampling is temperature / top_p / top_k / min_p, thinking then not thinking. Presence penalty is sent from the profile (so it beats a Settings value); JSON steps are always sent 0.
+
+| Profile | Thinking | Not thinking | Presence (thinking / not) | Effort levels | Compact below |
+|---|---|---|---|---|---|
+| Qwen3.5 (all sizes) | 1.0 / 0.95 / 20 / 0 | 0.7 / 0.8 / 20 / 0 | 1.5 / 1.5 | none (switch) | UD-IQ3_S |
+| Qwen3.6 27B, 35B | same | same | 0 / 1.5 | none (switch) | UD-IQ3_S |
+| Qwen3.8 27B | same | same | 0 / 1.5 | low, medium, high, xhigh | UD-IQ3_S |
+| Qwen4 35B | same | same | 0 / 1.5 | low, high, xhigh | UD-IQ2_XS |
+| Qwen4 35B at UD-IQ1_S, IQ1_M, IQ2_XXS | min_p 0.01 | min_p 0.01 | 1.5 / 1.5 | as above | |
+| Inkling 2 Mini | 1.0 / 1.0 / 0 / 0 | same | not sent | minimal to max | UD-IQ3_S |
+
+**Tiers** (`world_workbench/light.rs`, Workbench "Small model" setting): **Small** = 12B or less, or a window below 16k; **Compact** = above 12B with a file below the
+profile's "compact below" quant; **Large** = the rest. Small and Compact get the short instructions. Studio's `gguf_variant` (from `/api/inference/status`) is read for the
+quant and beats what the model name says; without a profile the quant tags below UD-IQ3_S count, and an unknown size with such a tag is Small. The answer's details say the tier and why.
+
+**Read on 2026-12-24** (Hugging Face API and raw files, Unsloth's `.md` pages): Qwen's READMEs, `config.json` and chat templates for Qwen3.5 27B / 35B-A3B, Qwen3.6 27B / 35B-A3B
+and Qwen3.8 27B; Qwen4 35B-A3B's README, `config.json` and `encoding_qwen4.py` (it has no Jinja template); the Unsloth GGUF file lists; Unsloth's Qwen3.5, 3.6, 3.8 and 4 guides.
+Verified: the sampling above, the Qwen4 efforts (off, low, high, xhigh; anything else, or a level together with the switch off, raises), the low-quant row, the layer
+counts (16 of 64 full-attention layers on a 27B, 10 of 40 on a 35B-A3B, so 64 and 20 KiB of context cache per token at f16).
+
+* **Disagreement:** for Qwen3.6 35B-A3B while thinking, Qwen's card lists presence 1.5 and Unsloth's page 0; the profile uses 0.
+* **Computed, not stated:** the 35B's expert share (0.92 = 256 experts x 3 x 2048 x 512 x 40 over 35 B), used only for later estimates.
+* **Not verified:** that Studio reports these levels and `gguf_variant` as its source says; that Qwen4's template leaves `<think>` open (treated like the other Qwens);
+  Inkling's context cache size; the compact-below boundaries except Qwen4's (from Unsloth's accuracy table). No model was run.
 
 ## Sources and what is verified
 
