@@ -8,8 +8,8 @@ A world's theme is **one JSON file**. You can write it by hand, ask a chat AI to
   The theme page offers it and a flat one for download (`/static/theme/samples/worm.json`, `gothic-moonlight.json`).
 - Plan and what is still to come: [`docs/WORLD_THEMES_PLAN.md`](WORLD_THEMES_PLAN.md).
 
-Status: **passes 1 and 2** of the plan are built (TH-01 .. TH-05, TH-17, TH-11, TH-18) and pass 3 (hero and atmosphere: title, backgrounds, ambience) has shipped. Area tokens, local fonts, bundles, per-page looks, the editor and the
-AI helper are later passes; a file that uses their keys imports with a note saying they were ignored.
+Status: passes 1 to 4 of the plan are built, and of pass 5 the preview (TH-12) and the per-page looks with a light pair (TH-10). Local fonts, bundles, the editor
+and the AI helper are later passes; a file that uses their keys imports with a note saying they were ignored.
 
 ## The two shapes
 
@@ -217,6 +217,35 @@ Every drawing is a built-in name, or `{"builtin": "…"}`, or `{"asset": "name"}
 
 Cards get a frame only where they are at least 220 px wide (grid and compact lists, not on a phone). A framed box has square corners and no `cut`. On a phone a logo
 stands without its name (the link is still called "<world> home"). Ornaments do nothing in High contrast; the brand stays.
+
+### `surfaces` (v2): a look per kind of page
+
+`"surfaces": { "<name>": {...} }`. The name comes from the page's address, never from the file: `home` (the GM's and assistants' start page), `player_home` (the
+players' start page, also when a GM looks at it), `entity` (an entry), `room` (the campaign room), `gm` (the other list and tool pages, as the GM or an assistant
+sees them), `player` (the same pages for everyone else), `display` (the second screen and handouts, below). Maps, the cockpit, combat, boards, dice and the editors
+are no surface and stay as the theme's colours leave them. A player's sheet and pages do **not** contain the `gm` surface, so a spoiler is not named there (a
+picture whose address is known can still be opened by any signed-in person).
+
+| Key | Value | What it does |
+|---|---|---|
+| `backgrounds` | as the theme's `backgrounds` | replaces the `hero` and/or `page` stack on these pages, also on pages that otherwise have no decoration |
+| `ambience` | as the theme's `ambience`, or `false` | the pages' own ambience, or none |
+| `areas` | as the theme's `areas` | laid over the theme's areas, value by value (not `scrollbar`) |
+| `emblem` | `false` | no emblem on these pages |
+| `motion` | `false` | the emblem and the ambience stand still (a moving kind of ambience is left out) |
+| `kinds` | `entity` only | `{"creature": {"background": ..., "frame": ..., "emblem": ...}}`: by the entry's kind (1-32 of `a-z 0-9 _ -`, at most 16): a page background, a frame as `ornaments.frame`, a small drawing at the top (`{"builtin": "eye"}` or `{"asset": "name"}`) |
+
+### `modes` (v2): a light and a dark side
+
+`"modes": {"light": {...}, "dark": {...}}`. Each takes the colour keys of the flat part (`accent`, `bg`, `bg2`, `bg3`, `border`, `neon2`, `neon3`, `yellow`, `text`,
+`text_dim`, `hero_glow_color`) and `backgrounds`. `light` is used by people who chose Light, `dark` by Dark and Dim. A side that is not given keeps the theme's own
+colours and backgrounds, as does everything without `modes`. A side with its own `bg` does not inherit the other side's surfaces and letters. `"modes": "auto"`
+derives the other side (light for a dark theme, dark for a light one) from the theme's colours and accent. High contrast wins over both. A surface's own
+background wins over a side's.
+
+**Paper:** a themed world prints black on white, without backgrounds, frames, drawings or ambience.
+
+A theme whose style sheet would be larger than 128 KiB is refused at import with the size.
 
 ### `assets` (v2)
 

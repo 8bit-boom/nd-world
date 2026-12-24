@@ -253,6 +253,18 @@ pub fn page_css(theme: &Map<String, Value>, accent: &str, themed: bool) -> Strin
     [&DARK, &DIM, &LIGHT].iter().map(|look| themed_block(look.selector, &declarations(&effective(theme, accent, look), palette))).collect()
 }
 
+/// [`page_css`] for a theme with a light/dark pair: each look is corrected against its own colours.
+pub fn page_css_looks(palettes: &[super::surfaces::Palette]) -> String {
+    palettes
+        .iter()
+        .filter_map(|p| {
+            let accent = parse_hex(&p.accent)?;
+            let own = PALETTE_KEYS.iter().any(|k| colour(&p.flat, k).is_some());
+            Some(themed_block(p.prefix, &declarations(&effective(&p.flat, accent, p.look), own)))
+        })
+        .collect()
+}
+
 /// What the settings page tells the GM about the live theme: every colour of theirs that does not read, its ratio, and what the page shows instead. A theme
 /// without a palette is measured against Dark.
 pub fn report(theme: &Map<String, Value>, accent: &str) -> Vec<String> {

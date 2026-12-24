@@ -87,12 +87,13 @@ pub fn value(a: &Ambience) -> Value {
     v
 }
 
-pub fn css(a: &Ambience, out: &mut String) {
+/// `scope`: empty, or `body[...] ` for a surface's own ambience.
+pub fn css(a: &Ambience, scope: &str, out: &mut String) {
     if a.amount <= 0.0 {
         return;
     }
     let def = a.def();
-    let sel = format!(".nd-ambience--{}", a.place);
+    let sel = format!("{scope}.nd-ambience--{}", a.place);
     out.push_str(&format!("{sel}{{--amb-c:{};--amb-a:{}}}\n", a.color.as_deref().unwrap_or(def.color), fmt_num(a.opacity())));
     // the second tile is drawn smaller and slower, which reads as further away
     for (i, (tile, pace, offset)) in [(AMBIENCE_TILES.0, 1.0, "0 0"), (AMBIENCE_TILES.1, 0.7, "137px 211px")].into_iter().enumerate() {

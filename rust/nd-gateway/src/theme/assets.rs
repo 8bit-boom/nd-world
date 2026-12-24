@@ -199,7 +199,7 @@ pub fn prepare(theme: &mut Theme, notes: &mut Vec<Note>) -> Vec<Prepared> {
             },
         };
         // only what a background shows is measured (the slow part, so it happens here, outside the write lock)
-        let ends = theme.backgrounds.asset_names().contains(&name.as_str()).then(|| measure(kind, &bytes)).flatten();
+        let ends = theme.background_asset_names().contains(&name.as_str()).then(|| measure(kind, &bytes)).flatten();
         ready.push(Prepared { name: name.clone(), kind, ext, bytes, width, height, ends });
         keep.push((name, src));
     }

@@ -659,6 +659,15 @@ fn import_theme(c: &mut Ctx, ids: &[i64], draft: bool) -> Option<Response<Body>>
         c.created.retain(|f| !written.files.contains(f));
         return theme_answer(c, ids[0], StatusCode::BAD_REQUEST, &format!("That theme is larger than {} KiB once cleaned.", theme::limits::THEME_ROW_MAX_BYTES / 1024), &notes);
     }
+    // TH-10: a sheet over the limit would be shown as nothing at all, so it is refused here with the reason
+    let sheet_accent = accent.clone().or_else(|| row(&c.db, "SELECT accent FROM worlds WHERE id = ?1", ids[0])?.get("accent")?.as_str().map(str::to_string)).unwrap_or_default();
+    let sheet_bytes = theme::compile::compile_full(&parsed, &sheet_accent, true).len();
+    if sheet_bytes > theme::limits::THEME_CSS_MAX_BYTES {
+        theme::assets::undo(&c.db, &written);
+        c.created.retain(|f| !written.files.contains(f));
+        let detail = format!("That theme makes a style sheet of {} KiB, more than the {} KiB a page takes, so nothing was applied. Use fewer `areas`, `surfaces` or background layers.", sheet_bytes / 1024, theme::limits::THEME_CSS_MAX_BYTES / 1024);
+        return theme_answer(c, ids[0], StatusCode::BAD_REQUEST, &detail, &notes);
+    }
     if !draft {
         let mut set: Vec<(&str, Sql)> = vec![];
         if let Some(a) = &accent {

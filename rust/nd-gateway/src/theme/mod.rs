@@ -18,6 +18,7 @@ pub mod reader;
 pub mod report;
 pub mod routes;
 pub mod schema;
+pub mod surfaces;
 pub mod svg;
 pub mod title;
 
@@ -48,31 +49,77 @@ pub fn calm_page(path: &str, embedded: bool) -> bool {
             || path.strip_prefix("/entity/").is_some_and(digits))
 }
 
+/// What a page is, for the parts of a theme that depend on it (TH-10).
+#[derive(Clone, Debug, Default)]
+pub struct View {
+    /// A page that may carry the theme's own backgrounds ([`calm_page`]).
+    pub calm: bool,
+    pub embedded: bool,
+    /// From [`surfaces::surface_of`].
+    pub surface: Option<&'static str>,
+    /// An entry page: the entry's kind.
+    pub kind: Option<String>,
+    /// The GM or an assistant: their sheet has the `gm` surface.
+    pub gm_side: bool,
+}
+
+/// [`render_for`] for a page that is no surface, as the GM sees it.
+pub fn render_theme(stored: &Map<String, Value>, accent: &str, world_id: Option<i64>, calm: bool) -> Map<String, Value> {
+    render_for(stored, accent, world_id, &View { calm, gm_side: true, ..View::default() })
+}
+
 /// What `layout` puts in the page context as `world_theme` for one render: the stored theme with the missing palette keys filled when any is set,
 /// plus `contrast_css`, the readable text colours for each of the person's looks (TH-11). The stored row is never changed.
-pub fn render_theme(stored: &Map<String, Value>, accent: &str, world_id: Option<i64>, calm: bool) -> Map<String, Value> {
+pub fn render_for(stored: &Map<String, Value>, accent: &str, world_id: Option<i64>, view: &View) -> Map<String, Value> {
     let mut theme = stored.clone();
-    add_v2_view(&mut theme, stored, accent, world_id, calm);
+    add_v2_view(&mut theme, stored, accent, world_id, view);
     contrast::fill_palette(&mut theme);
-    let css = contrast::page_css(&theme, accent, !stored.is_empty());
+    // with a light/dark pair the looks were worked out one by one
+    let css = match theme.remove("mode_css") {
+        Some(Value::String(s)) => s,
+        _ => contrast::page_css(&theme, accent, !stored.is_empty()),
+    };
     if !css.is_empty() {
         theme.insert("contrast_css".into(), Value::String(css));
     }
     theme
 }
 
-/// What `_hero.html` and `base.html` need of the v2 part of a theme: `emblem` {place, glow, layers[{n, tint, src}]}, `hero_min_height` and `css_href`.
-fn add_v2_view(theme: &mut Map<String, Value>, stored: &Map<String, Value>, accent: &str, world_id: Option<i64>, calm: bool) {
+/// What `_hero.html` and `base.html` need of the v2 part of a theme: `emblem` {place, glow, layers[{n, tint, src}]}, the background layers and ambience of
+/// this page, `surface` and `kind` for `<body>`, and `css_href`.
+fn add_v2_view(theme: &mut Map<String, Value>, stored: &Map<String, Value>, accent: &str, world_id: Option<i64>, view: &View) {
     use schema::{parse, Place, Source};
-    if !["hero", "assets", "backgrounds", "ambience", "shape", "areas", "kinds", "ornaments", "brand"].iter().any(|k| stored.contains_key(*k)) {
+    if !["hero", "assets", "backgrounds", "ambience", "shape", "areas", "kinds", "ornaments", "brand", "surfaces", "modes"].iter().any(|k| stored.contains_key(*k)) {
         return;
     }
     let (t, _) = parse(stored, Source::Stored);
     let Some(wid) = world_id else { return };
-    if t.hero.emblem.is_none() && t.hero.min_height.is_none() && !t.hero.styled() && t.backgrounds.is_empty() && t.ambience.is_none() && !t.has_skin() {
+    if t.hero.emblem.is_none() && t.hero.min_height.is_none() && !t.hero.styled() && t.backgrounds.is_empty() && t.ambience.is_none() && !t.has_skin() && t.surfaces.is_empty() && t.modes.is_empty() {
         return;
     }
+    let surface = view.surface.filter(|s| view.gm_side || *s != "gm");
+    let look = surface.and_then(|s| surfaces::get(&t.surfaces, s));
+    let kind = view.kind.as_deref().filter(|k| surface == Some("entity") && surfaces::kind_ok(k));
+    let kind_look = kind.and_then(|k| look.and_then(|l| l.kind(k)));
+    if let Some(s) = surface {
+        theme.insert("surface".into(), Value::String(s.to_string()));
+    }
+    if let Some(k) = kind {
+        theme.insert("kind".into(), Value::String(k.to_string()));
+    }
+    let still = look.is_some_and(|l| l.motion_off);
+    if still {
+        theme.insert("still".into(), Value::Bool(true));
+    }
+    if !t.modes.is_empty() {
+        let css = [surfaces::mode_vars_css(&t, accent), contrast::page_css_looks(&surfaces::palettes(&t, accent))].concat();
+        theme.insert("mode_css".into(), Value::String(css));
+    }
     // TH-06: a theme background covers the uploaded one, which stays and returns when the theme is cleared; an overlay alone only sets how dark it is
+    let surface_hero = look.and_then(|l| l.backgrounds.hero.as_ref()).filter(|b| !b.layers.is_empty());
+    if surface_hero.is_some() {
+        theme.insert("covers_upload".into(), Value::Bool(true));
+    }
     if let Some(b) = &t.backgrounds.hero {
         if !b.layers.is_empty() {
             theme.insert("covers_upload".into(), Value::Bool(true));
@@ -85,16 +132,55 @@ fn add_v2_view(theme: &mut Map<String, Value>, stored: &Map<String, Value>, acce
             }
         }
     }
-    // rule 11: decorated backgrounds only on the calm pages
-    if calm {
-        if let Some(a) = t.ambience.as_ref().filter(|a| a.amount > 0.0) {
-            theme.insert(format!("{}_ambience", a.place), serde_json::json!({"still": a.def().still}));
+    // the ambience: the surface's own where it has one (never in an embedded window), else the theme's on the calm pages (rule 11)
+    let ambience = match look.and_then(|l| l.ambience.as_ref()) {
+        Some(own) => own.as_ref().filter(|_| !view.embedded),
+        None => t.ambience.as_ref().filter(|_| view.calm),
+    };
+    if let Some(a) = ambience.filter(|a| a.amount > 0.0 && (!still || a.def().still)) {
+        theme.insert(format!("{}_ambience", a.place), serde_json::json!({"still": a.def().still}));
+    }
+    // the backgrounds: one kind of entry's, the surface's, or the theme's (with the pair's own beside it)
+    let layers = |b: &background::Background| serde_json::json!((0..b.layers.len()).collect::<Vec<_>>());
+    for (slot, base, own) in [
+        ("hero", &t.backgrounds.hero, look.and_then(|l| l.backgrounds.hero.as_ref())),
+        ("page", &t.backgrounds.page, look.and_then(|l| l.backgrounds.page.as_ref())),
+    ] {
+        let of_kind = kind.zip(kind_look.and_then(|k| k.background.as_ref())).filter(|_| slot == "page");
+        let chosen = match (of_kind, own.filter(|b| !b.layers.is_empty())) {
+            (Some((k, b)), _) => Some((b, format!("k{k}-"))),
+            (None, Some(b)) => surface.map(|s| (b, format!("{s}-"))),
+            (None, None) => None,
+        };
+        if let Some((b, key)) = chosen {
+            if !view.embedded {
+                theme.insert(format!("{slot}_bg_layers"), layers(b));
+                theme.insert(format!("{slot}_bg_key"), Value::String(key));
+            }
+            continue;
         }
-        for (key, b) in [("hero_bg_layers", &t.backgrounds.hero), ("page_bg_layers", &t.backgrounds.page)] {
-            if let Some(b) = b.as_ref().filter(|b| !b.layers.is_empty()) {
-                theme.insert(key.into(), serde_json::json!((0..b.layers.len()).collect::<Vec<_>>()));
+        if !view.calm {
+            continue;
+        }
+        if let Some(b) = base.as_ref().filter(|b| !b.layers.is_empty()) {
+            theme.insert(format!("{slot}_bg_layers"), layers(b));
+        }
+        let mut groups = vec![];
+        let mut hide = String::new();
+        for (mode, m) in surfaces::resolved(&t, accent) {
+            let own = if slot == "hero" { &m.backgrounds.hero } else { &m.backgrounds.page };
+            if let Some(b) = own.as_ref().filter(|b| !b.layers.is_empty()) {
+                groups.push(serde_json::json!({"mode": mode, "layers": layers(b)}));
+                hide.push_str(&format!(" nd-bg--base-{mode}"));
             }
         }
+        if !groups.is_empty() {
+            theme.insert(format!("{slot}_bg_modes"), Value::Array(groups));
+            theme.insert(format!("{slot}_bg_hide"), Value::String(hide));
+        }
+    }
+    if let Some(src) = kind_look.and_then(|k| k.emblem.as_ref()).and_then(|e| ornaments::url(&t.assets, e, "emblems")) {
+        theme.insert("kind_emblem".into(), Value::String(src));
     }
     if t.hero.title.is_some() || t.hero.subtitle.is_some() || t.hero.divider.is_some() {
         theme.insert("titled".into(), Value::Bool(true));
@@ -109,7 +195,7 @@ fn add_v2_view(theme: &mut Map<String, Value>, stored: &Map<String, Value>, acce
     if t.hero.wide {
         theme.insert("hero_wide".into(), Value::Bool(true));
     }
-    if let Some(e) = &t.hero.emblem {
+    if let Some(e) = t.hero.emblem.as_ref().filter(|_| !look.is_some_and(|l| l.emblem_off)) {
         let layers: Vec<Value> = e
             .layers
             .iter()
@@ -143,7 +229,7 @@ fn add_v2_view(theme: &mut Map<String, Value>, stored: &Map<String, Value>, acce
         theme.insert("tab_icon".into(), Value::String(tab));
     }
     let text = nd_render::py_dumps(&Value::Object(stored.clone()));
-    theme.insert("css_href".into(), Value::String(format!("/worlds/{wid}/theme.css?v={}", compile::hash_of(&text, accent))));
+    theme.insert("css_href".into(), Value::String(format!("/worlds/{wid}/theme.css?v={}", compile::hash_of(&text, accent, view.gm_side))));
 }
 
 /// A value safe inside `url('…')` for a hero background: a same-site path of `[A-Za-z0-9/._~%-]` without `..`, or an `http(s)` address with every

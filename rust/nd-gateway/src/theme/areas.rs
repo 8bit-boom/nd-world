@@ -8,6 +8,7 @@
 use super::contrast::{self, mix, nearest_passing, on, parse_hex, ratio, to_hex, Effective, CONTRAST_TEXT_MIN, KINDS, SEMANTIC};
 use super::limits::*;
 use super::schema::{fmt_num, Level, Note, P};
+use super::surfaces::Palette;
 use serde_json::{json, Map, Value};
 
 pub const CORNERS: [&str; 4] = ["sharp", "soft", "round", "cut"];
@@ -65,6 +66,25 @@ pub struct Area {
     pub case: Option<&'static str>,
     pub weight: Option<u32>,
     pub spacing: Option<f64>,
+}
+
+impl Area {
+    /// This area with what it does not set taken from `under` (a surface's area over the theme's).
+    pub fn over(&self, under: &Area) -> Area {
+        Area {
+            bg: self.bg.clone().or_else(|| under.bg.clone()),
+            text: self.text.clone().or_else(|| under.text.clone()),
+            border: self.border.clone().or_else(|| under.border.clone()),
+            radius: self.radius.or(under.radius),
+            border_width: self.border_width.or(under.border_width),
+            border_style: self.border_style.or(under.border_style),
+            shadow: self.shadow.or(under.shadow),
+            alpha: self.alpha.or(under.alpha),
+            case: self.case.or(under.case),
+            weight: self.weight.or(under.weight),
+            spacing: self.spacing.or(under.spacing),
+        }
+    }
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -361,11 +381,27 @@ fn looks(flat: &Map<String, Value>, accent: &str, kinds: &[(&'static str, String
     let mut theme = flat.clone();
     let palette = theme.get("bg").and_then(Value::as_str).and_then(parse_hex).is_some() || ["bg2", "bg3", "border", "text", "text_dim"].iter().any(|k| theme.contains_key(*k));
     contrast::fill_palette(&mut theme);
-    theme.insert("kinds".into(), Value::Object(kinds.iter().map(|(n, c)| (n.to_string(), json!(c))).collect()));
+    theme.insert("kinds".into(), kinds_value(kinds));
     let accent = parse_hex(accent).unwrap_or([0, 240, 255]);
     let all = [&contrast::DARK, &contrast::DIM, &contrast::LIGHT];
     let used = if palette { &all[..1] } else { &all[..] };
     used.iter().map(|l| Look { prefix: if palette { ALL } else { l.selector }, e: contrast::effective(&theme, accent, l) }).collect()
+}
+
+fn kinds_value(kinds: &[(&'static str, String)]) -> Value {
+    Value::Object(kinds.iter().map(|(n, c)| (n.to_string(), json!(c))).collect())
+}
+
+/// The same, from the palettes of each look (a theme with `modes`).
+fn looks_of(palettes: &[Palette], kinds: &[(&'static str, String)]) -> Vec<Look> {
+    palettes
+        .iter()
+        .map(|p| {
+            let mut theme = p.flat.clone();
+            theme.insert("kinds".into(), kinds_value(kinds));
+            Look { prefix: p.prefix, e: contrast::effective(&theme, parse_hex(&p.accent).unwrap_or([0, 240, 255]), p.look) }
+        })
+        .collect()
 }
 
 /// What an area shows in one look.
@@ -532,7 +568,8 @@ fn cut_image(size: u32, fill: [u8; 3], alpha: f64, line: [u8; 3], width: f64) ->
     )
 }
 
-fn geometry_rules(name: &str, selectors: &[&str], g: &Geometry, out: &mut String) {
+fn geometry_rules(name: &str, selectors: &[&str], g: &Geometry, scope: &str, out: &mut String) {
+    let all = &format!("{ALL}{scope}");
     let mut body = String::new();
     if let Some(r) = g.radius {
         body.push_str(&format!("border-radius:{}px;", fmt_num(r)));
@@ -559,7 +596,7 @@ fn geometry_rules(name: &str, selectors: &[&str], g: &Geometry, out: &mut String
     if let Some(s) = g.spacing {
         body.push_str(&format!("letter-spacing:{}em;", fmt_num(s)));
     }
-    rule(out, &joined(ALL, selectors, ""), &body);
+    rule(out, &joined(all, selectors, ""), &body);
     // the line: the bar has one below, a quote one on its left, a card with a kind stripe keeps it
     if g.cut.is_some() {
         return;
@@ -585,22 +622,22 @@ fn geometry_rules(name: &str, selectors: &[&str], g: &Geometry, out: &mut String
         b
     };
     let body: String = sides.iter().map(|s| declare(s)).collect();
-    rule(out, &joined(ALL, selectors, ""), &body);
+    rule(out, &joined(all, selectors, ""), &body);
     if name == "card" {
-        rule(out, &joined(ALL, &STRIPED, ":not([class*=\"kind-\"])"), &declare("left"));
+        rule(out, &joined(all, &STRIPED, ":not([class*=\"kind-\"])"), &declare("left"));
         let others: Vec<&str> = selectors.iter().copied().filter(|s| !STRIPED.contains(s)).collect();
-        rule(out, &joined(ALL, &others, ""), &declare("left"));
+        rule(out, &joined(all, &others, ""), &declare("left"));
     }
     if name == "table" {
         let cells: Vec<String> = selectors.iter().flat_map(|s| [format!("{s} th"), format!("{s} td")]).collect();
         let cells: Vec<&str> = cells.iter().map(String::as_str).collect();
-        rule(out, &joined(ALL, &cells, ""), &declare(""));
+        rule(out, &joined(all, &cells, ""), &declare(""));
     }
 }
 
-fn colour_rules(skin: &Skin, name: &str, selectors: &[&str], g: &Geometry, look: &Look, out: &mut String) {
+fn colour_rules(skin: &Skin, name: &str, selectors: &[&str], g: &Geometry, look: &Look, scope: &str, out: &mut String) {
     let p = paint(skin, name, g, look, &mut vec![]);
-    let pre = look.prefix;
+    let pre: &str = &format!("{}{scope}", look.prefix);
     if name == "scrollbar" {
         let a = skin.area(name).cloned().unwrap_or_default();
         if a.bg.is_none() && a.border.is_none() && a.text.is_none() {
@@ -700,23 +737,31 @@ fn colour_rules(skin: &Skin, name: &str, selectors: &[&str], g: &Geometry, look:
 }
 
 /// Writes the skin's rules. `framed`: the areas a frame ornament draws.
-pub fn css(skin: &Skin, flat: &Map<String, Value>, accent: &str, framed: &[&str], out: &mut String) {
+pub fn css(skin: &Skin, palettes: &[Palette], framed: &[&str], out: &mut String) {
+    css_scoped(skin, palettes, "", framed, out);
+}
+
+/// The same under `scope`, a ` body[...]` selector part (a surface of TH-10).
+pub fn css_scoped(skin: &Skin, palettes: &[Palette], scope: &str, framed: &[&str], out: &mut String) {
     if skin.shape.is_none() && skin.areas.is_empty() {
         return;
     }
-    let looks = looks(flat, accent, &skin.kinds);
+    let looks = looks_of(palettes, &skin.kinds);
     let mut body = String::new();
     for (name, selectors) in AREA_SELECTORS {
+        if !scope.is_empty() && name == "scrollbar" {
+            continue;
+        }
         let g = geometry(skin, name, framed.contains(&name));
         let set = skin.area(name);
         let colours = set.is_some_and(|a| a.bg.is_some() || a.text.is_some() || a.border.is_some()) || g.cut.is_some() || g.alpha.is_some_and(|a| a < 1.0);
         if colours {
             for look in &looks {
-                colour_rules(skin, name, selectors, &g, look, &mut body);
+                colour_rules(skin, name, selectors, &g, look, scope, &mut body);
             }
         }
         if !matches!(name, "scrollbar" | "selection") {
-            geometry_rules(name, selectors, &g, &mut body);
+            geometry_rules(name, selectors, &g, scope, &mut body);
         }
     }
     if !body.is_empty() {

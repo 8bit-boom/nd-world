@@ -67,6 +67,8 @@
   }
   {# readable text colours per look, written by theme/contrast.rs from parsed colours only (TH-11) #}
   {{ (world_theme.contrast_css or '')|safe }}
+  {# TH-10: a themed world prints black on white, without its backgrounds and drawings #}
+  {% if world_theme %}@media print { html:root:not(#nd-print) { --bg:#fff!important; --bg2:#fff!important; --bg3:#fff!important; --border:#999!important; --text:#000!important; --text-dim:#333!important; --neon:#000!important; --neon-ink:#000!important; --neon-text:#000!important; --neon2:#000!important; --neon2-ink:#000!important; --neon3:#000!important; --neon3-ink:#000!important; --yellow:#000!important; --yellow-ink:#000!important; --ink-text:#000!important; --ink-soft:#333!important; --ink-faint:#444!important; --panel:#fff!important; --panel-line:#999!important; --heading-c:#000!important; --on-neon:#fff!important; --on-neon2:#fff!important; } body { background:#fff!important; color:#000!important; } .nd-kind-emblem { display: none!important; } }{% endif %}
   </style>
   {% endif %}
 </head>
@@ -74,7 +76,7 @@
       data-world-slug="{{ world.slug if world else '' }}"
       data-world-id="{{ world.id if world else '' }}"
       data-user-id="{{ request.state.user.id if request.state.user else '' }}"
-      data-can-edit="{{ '1' if can_edit(request) else '0' }}">
+      data-can-edit="{{ '1' if can_edit(request) else '0' }}"{% if world and world_theme.surface %} data-surface="{{ world_theme.surface }}"{% if world_theme.kind %} data-kind="{{ world_theme.kind }}"{% endif %}{% if world_theme.still %} data-still="1"{% endif %}{% endif %}>
 {% if request.query_params.get('embed') == '1' %}
 <style>
   /* Float-panel mode (?embed=1, see static/js/nd-float.js): the page runs
@@ -98,8 +100,9 @@
 {% include "_hero.html" %}
 {% endif %}
 {# TH-06: the theme's page background, only on calm pages (theme::calm_page), behind everything and out of reach of clicks #}
-{% if world_theme.page_bg_layers %}<div class="nd-bg nd-bg--page" aria-hidden="true">{% for i in world_theme.page_bg_layers %}<i class="nd-bg-l nd-bg-l{{ i }}"></i>{% endfor %}<i class="nd-bg-o"></i></div>
-{% endif %}{% if world_theme.page_ambience %}<div class="nd-ambience nd-ambience--page{% if world_theme.page_ambience.still %} nd-ambience--still{% endif %}" aria-hidden="true"><i class="nd-amb-1"></i><i class="nd-amb-2"></i></div>
+{% if world_theme.page_bg_layers %}<div class="nd-bg nd-bg--page{{ world_theme.page_bg_hide or '' }}" aria-hidden="true">{% for i in world_theme.page_bg_layers %}<i class="nd-bg-l nd-bg-{{ world_theme.page_bg_key or '' }}l{{ i }}"></i>{% endfor %}<i class="nd-bg-o"></i></div>
+{% endif %}{% for g in world_theme.page_bg_modes or [] %}<div class="nd-bg nd-bg--page nd-bg--{{ g.mode }}" aria-hidden="true">{% for i in g.layers %}<i class="nd-bg-l nd-bg-{{ g.mode }}-l{{ i }}"></i>{% endfor %}<i class="nd-bg-o"></i></div>
+{% endfor %}{% if world_theme.page_ambience %}<div class="nd-ambience nd-ambience--page{% if world_theme.page_ambience.still %} nd-ambience--still{% endif %}" aria-hidden="true"><i class="nd-amb-1"></i><i class="nd-amb-2"></i></div>
 {% endif %}
 <a href="#main-content" class="skip-link">Skip to content</a>
 <nav class="topbar">
@@ -223,6 +226,7 @@
 {% include "_hero.html" %}
 {% endif %}
 <main id="main-content"{% block main_attrs %}{% endblock %}>
+{% if world_theme and world_theme.kind_emblem %}<img class="nd-kind-emblem" src="{{ world_theme.kind_emblem }}" alt="" aria-hidden="true" width="72" height="72">{% endif %}
   {% block content %}{% endblock %}
 </main>
 {% set bi = nd_build_info() %}

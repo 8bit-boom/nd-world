@@ -288,6 +288,10 @@ pub struct Theme {
     pub skin: Skin,
     pub ornaments: Ornaments,
     pub brand: Brand,
+    /// Per-page looks (TH-10) and the second screen (TH-23).
+    pub surfaces: super::surfaces::Surfaces,
+    /// The light and dark pair (TH-10).
+    pub modes: super::surfaces::Modes,
     pub assets: Vec<(String, AssetSrc)>,
     /// A file said it is newer than this server knows.
     pub newer: bool,
@@ -301,7 +305,7 @@ impl Theme {
 
     /// Whether the file carried anything beyond the flat palette.
     pub fn has_v2(&self) -> bool {
-        self.hero.min_height.is_some() || self.hero.emblem.is_some() || self.hero.styled() || !self.backgrounds.is_empty() || self.ambience.is_some() || self.has_skin() || !self.assets.is_empty()
+        self.hero.min_height.is_some() || self.hero.emblem.is_some() || self.hero.styled() || !self.backgrounds.is_empty() || self.ambience.is_some() || self.has_skin() || !self.surfaces.is_empty() || !self.modes.is_empty() || !self.assets.is_empty()
     }
 
     /// Whether applying this theme would set nothing: no key but `name`, no emblem, no asset, and no hero height of its own. `emblem_was_refused`: the file
@@ -314,6 +318,8 @@ impl Theme {
             && self.backgrounds.is_empty()
             && self.ambience.is_none()
             && !self.has_skin()
+            && self.surfaces.is_empty()
+            && self.modes.is_empty()
             && (self.hero.min_height.is_none() || emblem_was_refused)
     }
 
@@ -334,12 +340,13 @@ impl Theme {
             }
             super::areas::insert(&mut out, &self.skin);
             super::ornaments::insert(&mut out, &self.ornaments, &self.brand);
+            super::surfaces::insert(&mut out, &self.surfaces, &self.modes);
             let mut a = Map::new();
             for (name, src) in &self.assets {
                 if let AssetSrc::Stored { id, kind, url, ends } = src {
                     let mut entry = json!({"id": id, "type": kind, "url": url});
                     // measured light and dark ends, only kept for what a background shows
-                    if let Some(e) = ends.filter(|_| self.backgrounds.asset_names().contains(&name.as_str())) {
+                    if let Some(e) = ends.filter(|_| self.background_asset_names().contains(&name.as_str())) {
                         entry["lum"] = json!([r3(e.lo), r3(e.hi), u8::from(e.opaque)]);
                     }
                     a.insert(name.clone(), entry);
@@ -381,6 +388,7 @@ impl Theme {
         }
         super::areas::insert(&mut out, &self.skin);
         super::ornaments::insert(&mut out, &self.ornaments, &self.brand);
+        super::surfaces::insert(&mut out, &self.surfaces, &self.modes);
         let mut assets = Map::new();
         for (name, src) in &self.assets {
             if let Some(v) = inline(src) {
@@ -420,6 +428,8 @@ impl Theme {
             }
         }
         self.prune_ornaments(notes);
+        let have_now: Vec<String> = self.assets.iter().map(|(n, _)| n.clone()).collect();
+        super::surfaces::prune(&mut self.surfaces, &mut self.modes, &have_now, notes);
         let have: Vec<String> = self.assets.iter().map(|(n, _)| n.clone()).collect();
         for (which, b) in [("hero", &mut self.backgrounds.hero), ("page", &mut self.backgrounds.page)] {
             let Some(bg) = b else { continue };
@@ -473,6 +483,13 @@ impl Theme {
         }
     }
 
+    /// Names of the assets any background draws: those are measured for the dimming.
+    pub fn background_asset_names(&self) -> Vec<&str> {
+        let mut v = self.backgrounds.asset_names();
+        v.extend(super::surfaces::background_asset_names(&self.surfaces, &self.modes));
+        v
+    }
+
     /// Names of the assets the theme uses.
     pub fn used_assets(&self) -> Vec<&str> {
         let mut v = vec![];
@@ -487,6 +504,7 @@ impl Theme {
             v.push(n.as_str());
         }
         v.extend(self.backgrounds.asset_names());
+        v.extend(super::surfaces::used_assets(&self.surfaces, &self.modes));
         let o = &self.ornaments;
         let skin = [o.frame.as_ref().map(|f| &f.src), o.divider.as_ref(), o.heading.as_ref().map(|h| &h.src), o.bullet.as_ref(), self.brand.logo.as_ref(), self.brand.tab_source()];
         v.extend(skin.into_iter().flatten().filter_map(|s| match s {
@@ -625,6 +643,15 @@ pub(super) struct P {
 }
 
 impl P {
+    pub(super) fn new() -> P {
+        P { notes: vec![] }
+    }
+    pub(super) fn into_notes(self) -> Vec<Note> {
+        self.notes
+    }
+    pub(super) fn push(&mut self, n: Note) {
+        self.notes.push(n);
+    }
     pub(super) fn note(&mut self, path: &str, level: Level, text: impl Into<String>) {
         self.notes.push(Note { path: path.to_string(), level, text: text.into() });
     }
@@ -750,7 +777,7 @@ pub fn fmt_num(n: f64) -> String {
 const V1_COLOURS: [&str; 11] = ["accent", "bg", "bg2", "bg3", "border", "neon2", "neon3", "yellow", "text", "text_dim", "hero_glow_color"];
 const V1_FONTS: [&str; 3] = ["font", "font_heading", "font_display"];
 /// Settings a later version of the plan adds; named so an early file says so instead of "not a setting".
-const LATER_KEYS: [&str; 3] = ["modes", "surfaces", "extra"];
+const LATER_KEYS: [&str; 1] = ["extra"];
 
 /// Is a value "empty" the way the old importer read it (`str(v or "")`): absent, null, false, 0, "", [] or {}.
 fn falsy(v: Option<&Value>) -> bool {
@@ -766,7 +793,7 @@ pub fn parse(data: &Map<String, Value>, source: Source) -> (Theme, Vec<Note>) {
     let mut p = P { notes: vec![] };
     let mut t = Theme::default();
     let r = res();
-    let known: Vec<&str> = V1_COLOURS.iter().chain(V1_FONTS.iter()).copied().chain(["google_fonts_url", "hero_letter_spacing", "hero_graphic", "name", "v", "hero", "assets", "backgrounds", "ambience", "shape", "areas", "kinds", "ornaments", "brand"]).collect();
+    let known: Vec<&str> = V1_COLOURS.iter().chain(V1_FONTS.iter()).copied().chain(["google_fonts_url", "hero_letter_spacing", "hero_graphic", "name", "v", "hero", "assets", "backgrounds", "ambience", "shape", "areas", "kinds", "ornaments", "brand", "surfaces", "modes"]).collect();
     let rewritten;
     let data = if source == Source::File {
         let mut own = data.clone();
@@ -893,6 +920,12 @@ pub fn parse(data: &Map<String, Value>, source: Source) -> (Theme, Vec<Note>) {
     }
     if let Some(v) = data.get("brand").filter(|v| !falsy(Some(v))) {
         t.brand = super::ornaments::parse_brand(&mut p, v, &asset_ok);
+    }
+    if let Some(v) = data.get("surfaces").filter(|v| !falsy(Some(v))) {
+        t.surfaces = super::surfaces::parse_surfaces(&mut p, v, &asset_ok);
+    }
+    if let Some(v) = data.get("modes").filter(|v| !falsy(Some(v))) {
+        t.modes = super::surfaces::parse_modes(&mut p, v, &asset_ok);
     }
     t.prune(&mut p.notes);
 
@@ -1205,12 +1238,12 @@ mod tests {
 
     #[test]
     fn unknown_words_layers_and_keys_are_named() {
-        let (t, notes) = parse_str(json!({"hero": {"emblem": {"place": "sideways", "layers": [{"builtin": "nope"}, {"asset": "missing"}, {"builtin": "eye", "blend": "burn"}], "wobble": 1}}, "areas": {}, "zzz": 1, "modes": {"a": 1}}));
+        let (t, notes) = parse_str(json!({"hero": {"emblem": {"place": "sideways", "layers": [{"builtin": "nope"}, {"asset": "missing"}, {"builtin": "eye", "blend": "burn"}], "wobble": 1}}, "areas": {}, "zzz": 1, "extra": {"a": 1}}));
         let e = t.hero.emblem.unwrap();
         assert_eq!(e.place, Place::Above);
         assert_eq!(e.layers.len(), 1);
         assert_eq!(e.layers[0].blend, "normal");
-        for p in ["hero.emblem.place", "hero.emblem.wobble", "zzz", "modes", "hero.emblem.layers"] {
+        for p in ["hero.emblem.place", "hero.emblem.wobble", "zzz", "extra", "hero.emblem.layers"] {
             assert!(notes.iter().any(|n| n.path == p), "{p}: {notes:?}");
         }
     }

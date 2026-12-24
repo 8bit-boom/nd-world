@@ -39,16 +39,17 @@ fn reply(status: StatusCode, css: String, cache_control: &str) -> Response<Body>
 }
 
 /// The style sheet text and its hash for a stored theme row (cached by world and hash).
-pub fn sheet(world_id: i64, stored_text: &str, accent: &str) -> Option<(String, String)> {
+pub fn sheet(world_id: i64, stored_text: &str, accent: &str, gm_side: bool) -> Option<(String, String)> {
     let Value::Object(stored) = serde_json::from_str::<Value>(stored_text).ok()? else { return None };
-    let hash = compile::hash_of(&nd_render::py_dumps(&Value::Object(stored.clone())), accent);
-    let key = format!("{world_id}:{hash}");
+    let hash = compile::hash_of(&nd_render::py_dumps(&Value::Object(stored.clone())), accent, gm_side);
+    let key = format!("{world_id}:{hash}:{}", if gm_side { "g" } else { "p" });
     if let Some((_, css)) = cache().lock().ok()?.iter().find(|(k, _)| *k == key) {
         return Some((hash, css.clone()));
     }
-    let css = compiled(&stored, accent);
+    let css = compiled(&stored, accent, gm_side);
     let mut c = cache().lock().ok()?;
-    c.retain(|(k, _)| !k.starts_with(&format!("{world_id}:")));
+    // one sheet per side and world: an older version of either goes
+    c.retain(|(k, _)| !k.starts_with(&format!("{world_id}:")) || k.ends_with(if gm_side { ":p" } else { ":g" }));
     c.push((key, css.clone()));
     while c.len() > THEME_CACHE_ENTRIES {
         c.remove(0);
@@ -56,9 +57,9 @@ pub fn sheet(world_id: i64, stored_text: &str, accent: &str) -> Option<(String, 
     Some((hash, css))
 }
 
-fn compiled(stored: &serde_json::Map<String, Value>, accent: &str) -> String {
+fn compiled(stored: &serde_json::Map<String, Value>, accent: &str, gm_side: bool) -> String {
     let (theme, _) = schema::parse(stored, schema::Source::Stored);
-    compile::compile(&theme, accent)
+    compile::compile_for(&theme, accent, gm_side)
 }
 
 /// The sheet of this person's own draft (TH-12), for a theme manager only; never cached, so it cannot push the live sheet out of the cache.
@@ -69,7 +70,7 @@ fn draft_sheet(cfg: &Config, wanted: i64, p: &crate::layout::PageCtx, live_accen
     }
     let d = super::draft::load(&db, wanted, p.user_id)?;
     let Value::Object(stored) = serde_json::from_str::<Value>(&d.theme_json).ok()? else { return None };
-    Some(compiled(&stored, d.accent.as_deref().unwrap_or(live_accent)))
+    Some(compiled(&stored, d.accent.as_deref().unwrap_or(live_accent), true))
 }
 
 fn plain(status: StatusCode, text: &str) -> Response<Body> {
@@ -143,7 +144,10 @@ pub async fn serve(cfg: Arc<Config>, req: Request<Body>) -> Option<Response<Body
         let text = row.and_then(|w| w.get("theme_json")).and_then(Value::as_str).filter(|t| !t.is_empty());
         let Some(text) = text else { return Some((StatusCode::NOT_FOUND, String::new(), "no-store".to_string())) };
         let accent = row.and_then(|w| w.get("accent")).and_then(Value::as_str).unwrap_or("");
-        let Some((hash, css)) = sheet(wanted, text, accent) else { return Some((StatusCode::NOT_FOUND, String::new(), "no-store".to_string())) };
+        // TH-10: a player's sheet leaves the GM's surface out
+        let role: Option<String> = crate::writes::open(&cfg).and_then(|db| db.query_row("SELECT role FROM world_memberships WHERE world_id = ?1 AND user_id = ?2", rusqlite::params![wanted, p.user_id], |r| r.get(0)).ok());
+        let gm_side = p.is_gm || matches!(role.as_deref(), Some("assistant" | "owner"));
+        let Some((hash, css)) = sheet(wanted, text, accent, gm_side) else { return Some((StatusCode::NOT_FOUND, String::new(), "no-store".to_string())) };
         let cc = if asked == hash { "private, max-age=31536000, immutable" } else { "no-cache" };
         Some((StatusCode::OK, css, cc.to_string()))
     })

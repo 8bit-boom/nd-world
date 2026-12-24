@@ -269,11 +269,21 @@ fn picture(url: &str, stencil: bool) -> String {
 const ALL: &str = ":root:not([data-theme=\"contrast\"])";
 
 fn joined(selectors: &[&str], suffix: &str) -> String {
-    selectors.iter().map(|s| format!("{ALL} {s}{suffix}")).collect::<Vec<_>>().join(",")
+    joined_in("", selectors, suffix)
+}
+
+fn joined_in(scope: &str, selectors: &[&str], suffix: &str) -> String {
+    selectors.iter().map(|s| format!("{ALL}{scope} {s}{suffix}")).collect::<Vec<_>>().join(",")
 }
 
 /// Writes the ornaments' rules (on screen only, not in forced colours).
 pub fn css(o: &Ornaments, assets: &[(String, AssetSrc)], out: &mut String) {
+    css_scoped(o, assets, "", out);
+}
+
+/// The same under `scope`, a ` body[...]` selector part (the frame of one kind of entry, TH-10).
+pub fn css_scoped(o: &Ornaments, assets: &[(String, AssetSrc)], scope: &str, out: &mut String) {
+    let joined = |selectors: &[&str], suffix: &str| joined_in(scope, selectors, suffix);
     let mut body = String::new();
     if let Some((f, u)) = o.frame.as_ref().and_then(|f| url(assets, &f.src, "frames").map(|u| (f, u))) {
         let w = fmt_num(f.width);

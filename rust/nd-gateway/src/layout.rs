@@ -174,8 +174,16 @@ pub fn build(db: &Connection, cfg: &Config, method: &str, uri: &Uri, headers: &H
     let accent = world.as_ref().and_then(|w| w.get("accent")).and_then(|v| v.as_str()).unwrap_or("").to_string();
     let theme = match &theme {
         Value::Object(m) => {
-            let calm = crate::theme::calm_page(&path, qmap.get("embed").and_then(Value::as_str) == Some("1"));
-            Value::Object(crate::theme::render_theme(m, &accent, world.as_ref().and_then(|w| w.get("id")).and_then(|v| v.as_i64()), calm))
+            let embedded = qmap.get("embed").and_then(Value::as_str) == Some("1");
+            let wid = world.as_ref().and_then(|w| w.get("id")).and_then(|v| v.as_i64());
+            let staff = is_gm || is_assistant;
+            // TH-10: which surface this page is, and on an entry page its kind (read only when the theme looks at it)
+            let surface = crate::theme::surfaces::surface_of(&path, staff, qmap.get("as").and_then(Value::as_str) == Some("player"));
+            let kind = path.strip_prefix("/entity/").filter(|_| m.contains_key("surfaces")).and_then(|n| n.parse::<i64>().ok()).and_then(|n| {
+                db.query_row("SELECT kind FROM entities WHERE id = ?1 AND world_id = ?2 AND (?3 OR visible_to_players)", rusqlite::params![n, wid, staff], |r| r.get::<_, String>(0)).ok()
+            });
+            let view = crate::theme::View { calm: crate::theme::calm_page(&path, embedded), embedded, surface, kind, gm_side: staff };
+            Value::Object(crate::theme::render_for(m, &accent, wid, &view))
         }
         _ => theme,
     };

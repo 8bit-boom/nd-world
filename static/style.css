@@ -440,6 +440,10 @@ html[data-theme="contrast"] .hero--titled h1, html[data-theme="contrast"] .hero-
 .nd-bg > i { position: absolute; inset: 0; display: block; }
 .hero--bg > .hero-sub { color: var(--text); }
 html[data-theme="contrast"] .nd-bg { display: none; }
+/* TH-10: a kind of entry's small drawing, and a surface where nothing moves */
+.nd-kind-emblem { display: block; width: 72px; height: 72px; object-fit: contain; margin: 0 0 .5rem auto; pointer-events: none; }
+html[data-theme="contrast"] .nd-kind-emblem { display: none; }
+body[data-still] .hero-emblem, body[data-still] .hero-emblem *, body[data-still] .nd-ambience > i { animation: none !important; }
 @media (forced-colors: active) { .nd-bg { display: none; } }
 @media print { .nd-bg { display: none; } }
 

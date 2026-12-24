@@ -7,18 +7,20 @@ use super::schema::{fmt_num, Anim, AnimName, Emblem, Layer, LayerSrc, Place, The
 use sha2::{Digest, Sha256};
 
 /// Bump when the compiler's output changes, so cached style sheets are refetched.
-pub const THEME_COMPILER_VERSION: u32 = 6;
+pub const THEME_COMPILER_VERSION: u32 = 7;
 
 /// A phone: where `size_phone` and the phone hero height apply.
 pub const PHONE_MAX_WIDTH_PX: u32 = 640;
 
 /// What the page links: `?v=<this>`. Covers the stored theme and the compiler.
-pub fn hash_of(stored_theme_json: &str, accent: &str) -> String {
+pub fn hash_of(stored_theme_json: &str, accent: &str, gm_side: bool) -> String {
     let mut h = Sha256::new();
     h.update(stored_theme_json.as_bytes());
     // the dimming of a background depends on the accent (links are drawn in it)
     h.update(accent.as_bytes());
     h.update(THEME_COMPILER_VERSION.to_le_bytes());
+    // a player's sheet leaves the GM's surface out (TH-10)
+    h.update([u8::from(gm_side)]);
     h.finalize().iter().take(8).map(|b| format!("{b:02x}")).collect()
 }
 
@@ -161,10 +163,22 @@ fn title_backgrounds(t: &Theme) -> Vec<(String, Vec<[u8; 3]>)> {
     let mut flat = t.flat.clone();
     contrast::fill_palette(&mut flat);
     let bg = flat.get("bg").and_then(|v| v.as_str()).and_then(parse_hex);
+    // with a light/dark pair each look has its own page colour
+    let pair: Vec<(String, Vec<[u8; 3]>)> = super::surfaces::palettes(t, "#000000")
+        .iter()
+        .filter(|_| !t.modes.is_empty())
+        .filter_map(|p| {
+            let own = p.flat.get("bg").and_then(|v| v.as_str()).and_then(parse_hex).or_else(|| parse_hex(p.look.bg))?;
+            Some((format!("{} .hero--titled", p.prefix), vec![own]))
+        })
+        .collect();
     let mut out: Vec<(String, Vec<[u8; 3]>)> = match bg {
         Some(bg) => vec![("html:not([data-theme=\"contrast\"]) .hero--titled".to_string(), vec![bg])],
         None => [&contrast::DARK, &contrast::DIM, &contrast::LIGHT].iter().filter_map(|l| parse_hex(l.bg).map(|b| (format!("{} .hero--titled", l.selector), vec![b]))).collect(),
     };
+    if !pair.is_empty() {
+        out = pair;
+    }
     out.push(("html:not([data-theme=\"contrast\"]) .hero--titled[style]".to_string(), vec![[2, 2, 5], [117, 117, 120]]));
     out
 }
@@ -182,29 +196,45 @@ fn divider_css(t: &Theme, out: &mut String) {
     }
 }
 
-/// The whole style sheet of a theme. Empty when the theme has nothing for it.
+/// The whole style sheet of a theme for the GM's side. Empty when the theme has nothing for it.
 pub fn compile(t: &Theme, accent: &str) -> String {
+    compile_for(t, accent, true)
+}
+
+/// The sheet a viewer gets: a player's leaves out the `gm` surface (TH-10). Empty when it is over [`THEME_CSS_MAX_BYTES`]; an import refuses such a theme.
+pub fn compile_for(t: &Theme, accent: &str, gm_side: bool) -> String {
+    let mut out = compile_full(t, accent, gm_side);
+    if out.len() > THEME_CSS_MAX_BYTES {
+        out.truncate(0);
+    }
+    out
+}
+
+/// The sheet without the size limit.
+pub fn compile_full(t: &Theme, accent: &str, gm_side: bool) -> String {
     let mut out = format!("/* nd world theme, compiler {THEME_COMPILER_VERSION} */\n");
     if let Some(e) = &t.hero.emblem {
         emblem_css(t, e, t.hero.min_height, &mut out);
     } else if let Some(m) = t.hero.min_height {
         out.push_str(&format!(".hero{{min-height:{m}px}}\n@media (max-width:{PHONE_MAX_WIDTH_PX}px){{.hero{{min-height:min({m}px,{HERO_PHONE_HEIGHT_PERCENT}vh)}}}}\n"));
     }
-    let hero_ends = super::background::css(t, accent, &mut out);
+    let base_ends = super::background::css(t, accent, &mut out);
     if let Some(a) = &t.ambience {
-        super::ambience::css(a, &mut out);
+        super::ambience::css(a, "", &mut out);
     }
-    if t.hero.styled() || !hero_ends.is_empty() {
+    let mut extra = String::new();
+    let surface_ends = super::surfaces::css(t, accent, gm_side, &mut extra);
+    if t.hero.styled() || !base_ends.is_empty() || !surface_ends.is_empty() {
         // on a theme background the title is checked against what that shows once dimmed
-        let behind = if hero_ends.is_empty() { title_backgrounds(t) } else { hero_ends };
+        let mut behind = if base_ends.is_empty() && t.hero.styled() { title_backgrounds(t) } else { base_ends };
+        behind.extend(surface_ends);
         super::title::css(t.hero.title.as_ref(), t.hero.subtitle.as_ref(), &behind, &mut out);
         divider_css(t, &mut out);
     }
-    super::areas::css(&t.skin, &t.flat, accent, t.ornaments.framed(), &mut out);
+    let palettes = super::surfaces::palettes(t, accent);
+    super::areas::css(&t.skin, &palettes, t.ornaments.framed(), &mut out);
     super::ornaments::css(&t.ornaments, &t.assets, &mut out);
-    if out.len() > THEME_CSS_MAX_BYTES {
-        out.truncate(0);
-    }
+    out.push_str(&extra);
     out
 }
 
@@ -225,7 +255,7 @@ mod tests {
     #[test]
     fn the_worm_compiles_to_this_sheet() {
         let css = compile(&stored_worm(), "#00f0ff");
-        let want = "/* nd world theme, compiler 6 */
+        let want = "/* nd world theme, compiler 7 */
 .hero--emblem{--emblem-size:420px;--emblem-w:min(var(--emblem-size),82%)}
 @media (max-width:640px){.hero--emblem{--emblem-size:min(300px,48.077vh)}}
 .hero--emblem{min-height:525px}
@@ -296,10 +326,11 @@ mod tests {
 
     #[test]
     fn the_hash_changes_with_the_theme_and_not_without() {
-        assert_eq!(hash_of("{}", "#fff"), hash_of("{}", "#fff"));
-        assert_ne!(hash_of("{}", "#fff"), hash_of("{\"a\":1}", "#fff"));
-        assert_ne!(hash_of("{}", "#fff"), hash_of("{}", "#000"));
-        assert_eq!(hash_of("x", "").len(), 16);
+        assert_eq!(hash_of("{}", "#fff", true), hash_of("{}", "#fff", true));
+        assert_ne!(hash_of("{}", "#fff", true), hash_of("{\"a\":1}", "#fff", true));
+        assert_ne!(hash_of("{}", "#fff", true), hash_of("{}", "#000", true));
+        assert_ne!(hash_of("{}", "#fff", true), hash_of("{}", "#fff", false), "a player's sheet has its own address");
+        assert_eq!(hash_of("x", "", true).len(), 16);
     }
 
     #[test]

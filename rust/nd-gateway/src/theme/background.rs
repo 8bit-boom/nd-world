@@ -4,6 +4,7 @@
 use super::contrast::{self, mix, parse_hex, ratio, to_hex, Look, CONTRAST_TEXT_MIN};
 use super::limits::*;
 use super::schema::{fmt_num, AssetSrc, Level, Note, Theme, BLENDS, P};
+use super::surfaces::Palette;
 use serde_json::{json, Map, Value};
 
 pub const FITS: [&str; 4] = ["cover", "contain", "tile", "size"];
@@ -568,25 +569,38 @@ fn layer_css(l: &BgLayer, assets: &[(String, AssetSrc)], sel: &str, out: &mut St
     out.push_str(&format!("{sel}{{{}}}\n", rule.join(";")));
 }
 
+/// The rules of a stack's layers: `{selector}0`, `{selector}1` ...
+pub fn layers_css(b: &Background, t: &Theme, selector: &str, out: &mut String) {
+    for (i, l) in b.layers.iter().enumerate() {
+        layer_css(l, &t.assets, &format!("{selector}{i}"), out);
+    }
+}
+
+/// The dimming of one stack in one look, under `prefix`: the overlay of `container`, and on a page background the lifted dim letters. Returns the darkest and
+/// lightest colours the stack shows once dimmed.
+pub fn overlay_css(b: &Background, t: &Theme, which: &str, p: &Palette, prefix: &str, container: &str, out: &mut String) -> Vec<[u8; 3]> {
+    let c = contrast::inks(&p.flat, parse_hex(&p.accent).unwrap_or([0, 240, 255]), p.look);
+    let ink = Ink { bg: c.0, text: c.1, dim: c.2, neon: c.3, neon2: c.4 };
+    let texts = if which == "hero" { hero_texts(t, &ink) } else { page_texts(&ink) };
+    let d = dimmed(b, &ink, &texts, &t.assets);
+    out.push_str(&format!("{prefix} {container} .nd-bg-o{{background-color:{};opacity:{}}}\n", to_hex(d.color), fmt_num(d.strength)));
+    if which != "hero" {
+        out.push_str(&format!("{prefix}{}:has(> .nd-bg--page){{--text-dim:{}}}\n", if prefix.contains("body[") { "" } else { " body" }, to_hex(lifted_dim(&ink))));
+    }
+    d.ends
+}
+
 /// The part of the sheet for the backgrounds. Returns the hero's darkest and lightest colours in each look (for the title's edge), when it has layers.
 pub fn css(t: &Theme, accent: &str, out: &mut String) -> Vec<(String, Vec<[u8; 3]>)> {
-    let mut flat = t.flat.clone();
-    contrast::fill_palette(&mut flat);
-    let looks = looks(&flat, accent);
+    let looks = super::surfaces::palettes(t, accent);
     let mut hero_ends = vec![];
     for (which, b) in [("hero", &t.backgrounds.hero), ("page", &t.backgrounds.page)] {
         let Some(b) = b.as_ref().filter(|b| !b.layers.is_empty()) else { continue };
-        for (i, l) in b.layers.iter().enumerate() {
-            layer_css(l, &t.assets, &format!(".nd-bg--{which} .nd-bg-l{i}"), out);
-        }
-        for (prefix, ink) in &looks {
-            let texts = if which == "hero" { hero_texts(t, ink) } else { page_texts(ink) };
-            let d = dimmed(b, ink, &texts, &t.assets);
-            out.push_str(&format!("{prefix} .nd-bg--{which} .nd-bg-o{{background-color:{};opacity:{}}}\n", to_hex(d.color), fmt_num(d.strength)));
+        layers_css(b, t, &format!(".nd-bg--{which} .nd-bg-l"), out);
+        for p in &looks {
+            let ends = overlay_css(b, t, which, p, p.prefix, &format!(".nd-bg--{which}"), out);
             if which == "hero" {
-                hero_ends.push((format!("{prefix} .hero--titled"), d.ends.clone()));
-            } else {
-                out.push_str(&format!("{prefix} body:has(> .nd-bg--page){{--text-dim:{}}}\n", to_hex(lifted_dim(ink))));
+                hero_ends.push((format!("{} .hero--titled", p.prefix), ends));
             }
         }
     }

@@ -53,6 +53,13 @@ const EXTREME = (place) => ({
     hero: { layers: [{ asset: 'ring', fit: 'tile' }, { gradient: { type: 'conic', stops: ['#ff0000', '#0000ff'] } }, { pattern: 'nebula', scale: 3 }, { pattern: 'runes', fit: 'size', size: 2560, blend: 'screen' }] },
     page: { layers: [{ gradient: { type: 'radial', stops: ['#402000', '#000000'] } }, { pattern: 'stone', scale: 3 }, { pattern: 'stars', scale: 3 }, { asset: 'ring', fit: 'size', size: 2560, x: 100, y: 100 }] },
   },
+  // TH-10: the home page and /search each with a look of their own, and a light side with its own backgrounds
+  surfaces: {
+    home: { backgrounds: { hero: { layers: [{ pattern: 'runes', scale: 3 }] }, page: { layers: [{ asset: 'ring', fit: 'tile' }] } }, areas: { card: AREAS.card, button: AREAS.button }, ambience: { kind: 'snow', amount: 1, speed: 2, where: 'hero' } },
+    gm: { backgrounds: { page: { layers: [{ pattern: 'stars', scale: 3 }] } }, areas: { nav: AREAS.nav }, ambience: { kind: 'rain', amount: 1, where: 'page' } },
+    entity: { kinds: { character: { emblem: { asset: 'ring' }, frame: { builtin: 'thorn', width: 32 }, background: 'hex' } } },
+  },
+  modes: { light: { bg: '#f4e9d0', backgrounds: { page: 'linen', hero: 'waves' } }, dark: { backgrounds: { page: 'leather' } } },
   assets: { ring: { type: 'svg', svg: SVG } },
 });
 
