@@ -30,7 +30,17 @@ When the answer holds `nd-script` blocks (see `WORKBENCH_TOOLS.md`) the same tur
 
 ## Moved from the page to the server
 
-The page's evidence lookup, history fitting (`wbBudget.plan` / `fitHistory`, ported with the same numbers), Deep read and thinking passes were moved, because a turn must not need the tab after submit. The system prompt text stays in `workbench-chat.js` (it knows the project brief, language and level) and is sent as a template. The page's `wbBudget` stays for its own tests and other uses.
+The page's evidence lookup, history fitting (`wbBudget.plan` / `fitHistory`, ported with the same numbers), Deep read and thinking passes were moved, because a turn must not need the tab after submit. The prompt text stays in `workbench-chat.js` (it knows the project brief, language and level) and is sent as a template. The page's `wbBudget` stays for its own tests and other uses.
+
+## The order of a chat prompt
+
+So that the model server can reuse what it has already read, the start of the prompt stays the same through a conversation (`world_workbench/compose.rs`):
+
+1. The system message: the page's text (opening, project brief), the large-model tool notes, project preferences, the summary of compacted turns and the digest.
+2. The earlier messages, as sent before. When they no longer fit their share they are cut to 60 % of it in one go.
+3. The last message, built by the server when it sends: the source material between `=== SOURCE MATERIAL` and `=== END OF SOURCE MATERIAL` marks (with `[S1] Name (kind, id N):` lines), the rules of this answer, then "THE GM'S MESSAGE:" and the question, attached texts, and one closing line.
+
+The chat keeps only what the GM wrote; the source material is never saved. A prompt too long for Studio's window loses source material, not rules.
 
 ## Limits
 

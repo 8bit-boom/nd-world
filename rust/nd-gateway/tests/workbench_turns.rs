@@ -43,7 +43,7 @@ fn studio_router(s: Studio) -> axum::Router {
                 // one fact, labelled with the first passage of the page it was given
                 let label = system.split("PASSAGES:").nth(1).and_then(|p| p.find("[S").map(|i| p[i..].split(']').next().unwrap_or("[S1").to_string())).unwrap_or("[S1".into());
                 (vec![format!("- The north gate is taxed {label}].")], 0)
-            } else if system.contains("THINKING phase") { (vec!["1. The Iron Guild rules the gate [S1].".to_string()], 0) } else { let next = s.queue.lock().unwrap().pop_front(); next.unwrap_or_else(|| s.pieces.lock().unwrap().clone()) };
+            } else if common::prompt_of(&v).contains("THINKING phase") { (vec!["1. The Iron Guild rules the gate [S1].".to_string()], 0) } else { let next = s.queue.lock().unwrap().pop_front(); next.unwrap_or_else(|| s.pieces.lock().unwrap().clone()) };
             // a request that did not ask for a stream (the answer ladder's: the chat summary) gets one JSON answer
             if !v["stream"].as_bool().unwrap_or(false) {
                 return json_reply(200, json!({"choices": [{"message": {"content": pieces.concat()}, "finish_reason": "stop"}]}));
@@ -156,12 +156,13 @@ async fn a_turn_finishes_and_is_saved_with_no_page_attached() {
     assert!(msgs[1]["ms"].as_i64().is_some());
     assert_eq!(msgs[1]["citations"][0]["title"], "Iron Guild (organization)");
     assert_eq!(msgs[1]["citations"][0]["url"], "/entity/901");
-    // what the model was given: the question as history and the passages in the system prompt, in place of the marker
+    // what the model was given: the passages and the question in the last message, the page's text without them in the system message (LM-09)
     let seen = r.s.seen.lock().unwrap().clone();
     assert_eq!(seen.len(), 1);
     let system = seen[0]["messages"][0]["content"].as_str().unwrap();
-    assert!(system.contains("[S1] Iron Guild") && system.contains("taxes every caravan") && !system.contains("{{EVIDENCE}}"), "{system}");
-    assert_eq!(seen[0]["messages"][1]["content"], "Who rules the north gate?");
+    assert!(system.starts_with("You answer for the GM.\n\nBe brief.") && !system.contains("taxes every caravan") && !system.contains("{{EVIDENCE}}") && !system.contains("EVIDENCE for"), "{system}");
+    let sent = seen[0]["messages"][1]["content"].as_str().unwrap();
+    assert!(sent.contains("[S1] Iron Guild (organization, id 901):") && sent.contains("taxes every caravan") && sent.contains("THE GM'S MESSAGE:\nWho rules the north gate?\n\nNow reply"), "{sent}");
     // the chat is listed, titled by its first question
     let (_, list) = r.call("GET", "/api/ai/projects/11/chats", None).await;
     assert!(list["chats"][0]["title"].as_str().unwrap().starts_with("Who rules"));
@@ -327,7 +328,7 @@ async fn the_thinking_passes_and_the_answer_go_through_studio_in_order() {
     assert_eq!(done["status"], "done", "{done}");
     let seen = r.s.seen.lock().unwrap().clone();
     assert_eq!(seen.len(), 3, "the notes, their review and the answer: {seen:?}");
-    let sys = |i: usize| seen[i]["messages"][0]["content"].as_str().unwrap().to_string();
+    let sys = |i: usize| common::prompt_of(&seen[i]);
     assert!(sys(0).contains("THINKING phase") && sys(1).contains("THINKING phase"));
     assert_eq!(seen[1]["messages"].as_array().unwrap().last().unwrap()["content"].as_str().unwrap().starts_with("Review the working notes"), true);
     assert!(!sys(2).contains("THINKING phase") && sys(2).contains("YOUR WORKING NOTES") && sys(2).contains("The Iron Guild rules the gate"), "{}", sys(2));
@@ -386,9 +387,12 @@ async fn the_chat_keeps_the_running_answer_through_a_rename_and_follow_ups_see_t
     let seen = r.s.seen.lock().unwrap().clone();
     let last = seen.last().unwrap()["messages"].as_array().unwrap().clone();
     let texts: Vec<&str> = last.iter().skip(1).map(|m| m["content"].as_str().unwrap()).collect();
-    assert_eq!(texts, vec!["Who rules the north gate?", "First answer.", "And its taxes?"]);
+    assert_eq!(texts[..2], ["Who rules the north gate?", "First answer."], "the history is the plain messages");
+    assert!(texts.len() == 3 && texts[2].contains("THE GM'S MESSAGE:\nAnd its taxes?\n\n"), "{texts:?}");
     // the follow-up's passages were looked up with the question before it too (a follow-up has no names)
-    assert!(last[0]["content"].as_str().unwrap().contains("Iron Guild"));
+    assert!(texts[2].contains("Iron Guild"));
+    let stored = r.chat(cid).await;
+    assert!(stored.iter().all(|m| !m["content"].as_str().unwrap_or("").contains("SOURCE MATERIAL")), "the passages are never saved: {stored:?}");
     // saving the chat from the page (a rename) keeps what a turn wrote, its state included
     let msgs = r.chat(cid).await;
     let (st, _) = r.call("POST", "/api/ai/projects/11/chats", Some(json!({"id": cid, "title": "Gates", "messages": msgs}))).await;
@@ -416,7 +420,7 @@ async fn a_deep_read_condenses_the_sources_that_did_not_fit_and_cites_them() {
     let seen = r.s.seen.lock().unwrap().clone();
     let extracts = seen.iter().filter(|s| s["messages"][0]["content"].as_str().unwrap_or("").contains("extracting facts")).count();
     assert!(extracts >= 1, "no deep read request in {} calls", seen.len());
-    let last = seen.last().unwrap()["messages"][0]["content"].as_str().unwrap().to_string();
+    let last = common::prompt_of(seen.last().unwrap());
     assert!(last.contains("FURTHER FINDINGS FROM A DEEPER READ") && last.contains("The north gate is taxed"), "{last}");
     let cites = done["message"]["citations"].as_array().unwrap();
     let first_page = last.matches("\n[S").count();
@@ -619,16 +623,16 @@ async fn draft_text_and_the_brief_are_only_sent_for_creation_turns() {
     let r = rig("turn_draft_text", vec!["ok"], 0).await;
     let (_, v) = r.ask(json!({"text": "Who rules the north gate?"})).await;
     r.finished(v["turn_id"].as_i64().unwrap()).await;
-    let sys = chat_requests(&r)[0]["messages"][0]["content"].as_str().unwrap().to_string();
+    let sys = common::prompt_of(&chat_requests(&r)[0]);
     assert!(!sys.contains("nd-draft") && !sys.contains("CREATION BRIEF"), "plain question");
     let (_, v) = r.ask(json!({"text": "создай нового торговца для порта"})).await;
     r.finished(v["turn_id"].as_i64().unwrap()).await;
-    let sys = chat_requests(&r).last().unwrap()["messages"][0]["content"].as_str().unwrap().to_string();
+    let sys = common::prompt_of(chat_requests(&r).last().unwrap());
     assert!(sys.contains("nd-draft") && sys.contains("CREATION BRIEF") && sys.contains("KINDS"), "russian creation request");
     // the toggle works for any wording
     let (_, v) = r.ask(json!({"text": "Something for the harbour", "create": true})).await;
     r.finished(v["turn_id"].as_i64().unwrap()).await;
-    assert!(chat_requests(&r).last().unwrap()["messages"][0]["content"].as_str().unwrap().contains("nd-draft"));
+    assert!(common::prompt_of(chat_requests(&r).last().unwrap()).contains("nd-draft"));
 }
 
 #[tokio::test]
@@ -698,7 +702,7 @@ fn seed_chat(r: &Rig, n: usize, words: usize) -> i64 {
 /// the system prompt of the last chat request the model saw
 fn last_system(r: &Rig) -> String {
     let seen = r.s.seen.lock().unwrap().clone();
-    seen.last().unwrap()["messages"][0]["content"].as_str().unwrap_or("").to_string()
+    common::prompt_of(seen.last().unwrap())
 }
 
 #[tokio::test]
@@ -923,7 +927,8 @@ async fn small_model_mode_sends_much_shorter_instructions_and_only_the_tools_ask
         assert_eq!(st, 200, "{i}: {v}");
         r.finished(v["turn_id"].as_i64().unwrap()).await;
     }
-    let systems: Vec<String> = chat_requests(&r).iter().map(|v| v["messages"][0]["content"].as_str().unwrap_or("").to_string()).collect();
+    // each was a new chat, so the system message and the one built message are the whole prompt
+    let systems: Vec<String> = chat_requests(&r).iter().map(common::prompt_of).collect();
     assert!(systems[0].contains("FILES AND CALCULATIONS"));
     assert!(!systems[1].contains("FILES AND CALCULATIONS") && !systems[1].contains("nd-file") && systems[1].contains("nd-ask"), "{}", systems[1]);
     assert!(systems[0].len() - systems[1].len() > 2500, "{} vs {}", systems[0].len(), systems[1].len());

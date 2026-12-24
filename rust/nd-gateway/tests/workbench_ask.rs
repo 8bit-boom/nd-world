@@ -43,7 +43,7 @@ fn studio_router(s: Studio) -> axum::Router {
                 // one fact, labelled with the first passage of the page it was given
                 let label = system.split("PASSAGES:").nth(1).and_then(|p| p.find("[S").map(|i| p[i..].split(']').next().unwrap_or("[S1").to_string())).unwrap_or("[S1".into());
                 (vec![format!("- The north gate is taxed {label}].")], 0)
-            } else if system.contains("THINKING phase") { (vec!["1. The Iron Guild rules the gate [S1].".to_string()], 0) } else { let next = s.queue.lock().unwrap().pop_front(); next.unwrap_or_else(|| s.pieces.lock().unwrap().clone()) };
+            } else if common::prompt_of(&v).contains("THINKING phase") { (vec!["1. The Iron Guild rules the gate [S1].".to_string()], 0) } else { let next = s.queue.lock().unwrap().pop_front(); next.unwrap_or_else(|| s.pieces.lock().unwrap().clone()) };
             // a request that is not streamed (the repair of a broken question block) is answered as plain JSON
             if !v["stream"].as_bool().unwrap_or(false) {
                 return json_reply(200, json!({"choices": [{"message": {"content": pieces.concat()}}]}));
@@ -188,7 +188,7 @@ async fn a_player_cannot_save_or_rename_a_chat() {
 
 /// the system prompt of the last chat request the model saw
 fn last_system(r: &Rig) -> String {
-    r.s.seen.lock().unwrap().last().unwrap()["messages"][0]["content"].as_str().unwrap_or("").to_string()
+    common::prompt_of(r.s.seen.lock().unwrap().last().unwrap())
 }
 
 async fn set(r: &Rig, body: Value) {
@@ -591,7 +591,7 @@ async fn the_card_carries_the_recommended_option() {
     let (_, _, v) = r.asked(json!({})).await;
     assert_eq!(v["ask"]["questions"][0]["options"][0]["recommended"], true, "{v}");
     assert!(v["ask"]["questions"][0]["options"][1].get("recommended").is_none());
-    assert!(r.s.seen.lock().unwrap()[0]["messages"][0]["content"].as_str().unwrap().contains("recommended"));
+    assert!(common::prompt_of(&r.s.seen.lock().unwrap()[0]).contains("recommended"));
 }
 
 #[tokio::test]

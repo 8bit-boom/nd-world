@@ -234,8 +234,8 @@ is live before Apply; a refusal (not the GM or owner, cut off, not JSON) is show
 
 When the GM asks the chat to write or describe an entity ("Write the description of the Arena", "Опиши гильдию воров") the answer is the text itself, not an analysis.
 The mode is on when the composer's **✍ Write as entity text** is pressed (one message), when the request says `paste_ready: true`, or by itself when the text
-matches `paste::wants_entity_text` (a writing verb and an entity word, English or Russian); `paste_ready: false` turns it off. The system prompt then carries
-`paste::PASTE_READY_TEXT`: one fenced block per field,
+matches `paste::wants_entity_text` (a writing verb and an entity word, English or Russian); `paste_ready: false` turns it off. The last message of the prompt then carries
+`paste::PASTE_READY_TEXT` (`PASTE_SHORT` for small and compact models): one fenced block per field,
 
 ````
 ```nd-text field: summary
@@ -256,11 +256,11 @@ Each closed block is drawn with **Copy** and **Put into…**: an existing entity
 
 ## Making entities from the chat: ✨ Create, the `nd-draft` block, draft chips, "Make drafts from this" (WB-11 .. WB-15)
 
-- **The creation brief (`world_workbench/create_ctx.rs`).** On a *creation turn* the system prompt gets `tools::DRAFT_TEXT` (how to write an `nd-draft` block)
+- **The creation brief (`world_workbench/create_ctx.rs`).** On a *creation turn* the last message of the prompt gets `tools::DRAFT_TEXT` (`DRAFT_SHORT` for small and compact models; how to write an `nd-draft` block)
   and a deterministic brief about this world: the kinds with their subtypes, the template fields of the kind being made, the names that kind already uses
   (those that share words with the request first), folders and tags in use (most used first), one example body of that kind (never a `[gmonly]` part, never the
   Campaign Summary) and the headings of the rules. It is cut to 1,500 tokens (2,500 when the model window is at least 32k), never above 5 % of the window
-  (`create_ctx::budget_for`), and is the same for a world of 10 or 10,000 entities. A creation turn is: the composer's **✨ Create** (one message, optional kind),
+  (`create_ctx::budget_for`), and is the same for a world of 10 or 10,000 entities. Small and compact models get a shorter one (`brief_short`: the chosen kind, at most 15 names, about 250 tokens). A creation turn is: the composer's **✨ Create** (one message, optional kind),
   a project whose question mode is `creation`, or a request with a creation verb and a thing (`create_ctx::is_creation_request`, English and Russian).
 - **The `nd-draft` block.** The model writes one JSON object, or a list of at most 8, inside a fenced ```` ```nd-draft ```` block (lenient JSON: trailing commas, a
   cut-off tail, an `items` / `entities` / `drafts` wrapper). When the answer is finished the server stages every entity as a **draft** of this project through the

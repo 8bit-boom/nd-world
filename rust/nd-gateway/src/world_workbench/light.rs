@@ -26,9 +26,8 @@ pub(crate) struct Caps {
     pub reason: String,
     /// short tool notes and ask rules (Small and Compact)
     pub short_instructions: bool,
-    // the rows below are read by the items that follow (SM-10, 14, 16, 18, 19; LM-05, 13, 15)
-    /// evidence tokens at off/low and at medium/high; `None` = by time (LM-13)
-    #[allow(dead_code)]
+    // some rows below are read by the items that follow (SM-16, 18, 19; LM-15)
+    /// (SM-14) evidence tokens at off/low and at medium/high; `None` = by time (LM-13)
     pub evidence_cap: Option<(i64, i64)>,
     /// the thought is bounded by characters too, not only by a token budget (SM-10)
     pub thinking_char_cap: bool,
@@ -114,8 +113,9 @@ fn has_word(words: &[&str], stems: &[Stem]) -> bool {
     words.iter().any(|w| stems.iter().any(|(stem, not)| w.starts_with(stem) && !not.iter().any(|n| w.starts_with(n))))
 }
 
-/// The tool notes of small-model mode: only those the latest request mentions (English or Russian)
-pub(crate) fn tool_text(request: &str) -> String {
+/// The tool notes of small-model mode: only those the latest request mentions (English or Russian). The stats note names an entity by id, so it is left out
+/// when the prompt shows none (SM-05, SM-14).
+pub(crate) fn tool_text(request: &str, knows_an_id: bool) -> String {
     let t = request.to_lowercase();
     let words: Vec<&str> = t.split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty()).collect();
     let mut out = String::new();
@@ -123,7 +123,7 @@ pub(crate) fn tool_text(request: &str) -> String {
     if has_word(&words, &[("roll", &[]), ("dice", &[]), ("odds", &[]), ("chance", &["chancel"]), ("calculat", &[]), ("random", &[]), ("average", &[]), ("кубик", &[]), ("бросок", &[]), ("брось", &[]), ("шанс", &[]), ("посчит", &[]), ("рассчит", &[]), ("случайн", &[])])
         || t.contains("generate a table") { out.push_str(SCRIPT); }
     if has_word(&words, &[("chart", &["charter"]), ("graph", &[]), ("plot", &[]), ("диаграм", &[]), ("график", &[])]) { out.push_str(CHART); }
-    if has_word(&words, &[("stat", &["state", "station", "statu", "static"]), ("стат", &["статья", "статье", "статьи", "статей", "стать", "стату", "статич"]), ("характеристик", &[])]) { out.push_str(STATS); }
+    if has_word(&words, &[("stat", &["state", "station", "statu", "static"]), ("стат", &["статья", "статье", "статьи", "статей", "стать", "стату", "статич"]), ("характеристик", &[])]) && knows_an_id { out.push_str(STATS); }
     out
 }
 
@@ -262,19 +262,20 @@ mod tests {
 
     #[test]
     fn only_the_tool_notes_the_request_needs() {
-        assert_eq!(tool_text("Who rules the harbour?"), "");
-        assert!(tool_text("make a PDF handout").contains("nd-file") && !tool_text("make a PDF handout").contains("nd-script"));
-        assert!(tool_text("брось кубик").contains("nd-script"));
-        assert!(tool_text("draw a chart of the odds").contains("```chart"));
+        assert_eq!(tool_text("Who rules the harbour?", true), "");
+        assert!(tool_text("make a PDF handout", true).contains("nd-file") && !tool_text("make a PDF handout", true).contains("nd-script"));
+        assert!(tool_text("брось кубик", true).contains("nd-script"));
+        assert!(tool_text("draw a chart of the odds", true).contains("```chart"));
+        assert_eq!(tool_text("give me its stats", false), "", "no id to name");
     }
 
     #[test]
     fn words_that_only_look_like_a_keyword_add_nothing() {
         for q in ["What is the current state of the paragraph about the scroll in the station?", "Show the profile of the chancellor's charter", "Статья о статуе и статусе гавани"] {
-            assert_eq!(tool_text(q), "", "{q}");
+            assert_eq!(tool_text(q, true), "", "{q}");
         }
         for (q, note) in [("make a PDF handout", "nd-file"), ("roll 2d6", "nd-script"), ("посчитай шанс", "nd-script"), ("give me its stats", "nd-stats"), ("Статистика стража", "nd-stats")] {
-            let out = tool_text(q);
+            let out = tool_text(q, true);
             assert!(out.contains(note) && out.matches("\n\n").count() == 1, "{q}: {out:?}");
         }
     }
@@ -282,7 +283,7 @@ mod tests {
     #[test]
     fn no_prompt_shows_a_literal_backslash_n() {
         use super::super::{ask, tools};
-        for text in [FILES, SCRIPT, CHART, STATS, ASK_SHORT, tools::CHAT_TEXT, tools::AGENT_TEXT, tools::DRAFT_TEXT, ask::ASK_TEXT] {
+        for text in [FILES, SCRIPT, CHART, STATS, ASK_SHORT, tools::CHAT_TEXT, tools::AGENT_TEXT, tools::DRAFT_TEXT, tools::DRAFT_SHORT, ask::ASK_TEXT] {
             assert!(!text.contains("\\n"), "{text}");
         }
         assert!(STATS.contains("```nd-stats\n{\"entity_id\":12}\n```"));

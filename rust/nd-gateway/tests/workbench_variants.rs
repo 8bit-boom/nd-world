@@ -43,7 +43,7 @@ fn studio_router(s: Studio) -> axum::Router {
                 // one fact, labelled with the first passage of the page it was given
                 let label = system.split("PASSAGES:").nth(1).and_then(|p| p.find("[S").map(|i| p[i..].split(']').next().unwrap_or("[S1").to_string())).unwrap_or("[S1".into());
                 (vec![format!("- The north gate is taxed {label}].")], 0)
-            } else if system.contains("THINKING phase") { (vec!["1. The Iron Guild rules the gate [S1].".to_string()], 0) } else { let next = s.queue.lock().unwrap().pop_front(); next.unwrap_or_else(|| s.pieces.lock().unwrap().clone()) };
+            } else if common::prompt_of(&v).contains("THINKING phase") { (vec!["1. The Iron Guild rules the gate [S1].".to_string()], 0) } else { let next = s.queue.lock().unwrap().pop_front(); next.unwrap_or_else(|| s.pieces.lock().unwrap().clone()) };
             let (tx, rx) = tokio::sync::mpsc::channel::<Result<Bytes, Infallible>>(1);
             let closed = s.closed.clone();
             tokio::spawn(async move {
@@ -137,7 +137,7 @@ impl Rig {
     }
     /// the system text of request i (the gateway sends it as the first message)
     fn sys(&self, i: usize) -> String {
-        self.seen().get(i).and_then(|b| b["messages"][0]["content"].as_str().map(str::to_string)).unwrap_or_default()
+        self.seen().get(i).map(common::prompt_of).unwrap_or_default()
     }
     async fn three(&self) -> (i64, i64, Value) {
         let (st, v) = self.ask(json!({"variants": 3, "client_key": "k1"})).await;
@@ -446,7 +446,7 @@ async fn letter_labels_are_replaced() {
 const LEAKY: &str = "Here is the text.\n\n```nd-text field: summary\nThe Arena under Lattis **[Proposed]** hosts duels at dusk [S1].\n```\n\n```nd-text field: description\nHow it is **[Proposed]** to operate:**\nThe evidence [S1] states that the pit lies under Lattis. [[S1|Iron Guild]]\n```\n\n```nd-text field: notes\n**[Open]** Who owns the Arena?\n```";
 
 fn system_of(r: &Rig) -> String {
-    r.s.seen.lock().unwrap().iter().filter_map(|v| v["messages"][0]["content"].as_str().map(String::from)).last().unwrap_or_default()
+    r.s.seen.lock().unwrap().last().map(common::prompt_of).unwrap_or_default()
 }
 
 #[tokio::test]
@@ -662,7 +662,7 @@ async fn three_entity_takes_are_cards_with_different_names() {
     assert_eq!(vs[1]["draft"]["secrets"], "Smuggles quietly.", "GM-only text is kept on the take");
     // the later takes were told not to reuse the earlier names
     let seen = r.seen();
-    let sys = seen.last().unwrap()["messages"][0]["content"].as_str().unwrap();
+    let sys = common::prompt_of(seen.last().unwrap());
     assert!(sys.contains("Hale Orrin") && sys.contains("Sera Vane") && sys.contains("do not reuse a name"), "{sys}");
     // nothing is staged until the GM says so
     let (_, ch) = r.call("GET", "/api/ai/projects/11/changes", None).await;

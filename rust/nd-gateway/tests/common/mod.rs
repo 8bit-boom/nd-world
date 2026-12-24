@@ -150,3 +150,10 @@ pub async fn send_multipart_h(app: &axum::Router, path: &str, cookie: &str, fiel
     let (parts, body) = response.into_parts();
     (parts.status, parts.headers, String::from_utf8_lossy(&to_bytes(body, 8 * 1024 * 1024).await.unwrap()).to_string())
 }
+
+/// The rules and texts of one model request: the system message and the user messages, in order. (LM-09) A turn's source material, rules and question are in the
+/// last user message; the earlier ones are the GM's plain messages.
+#[allow(dead_code)]
+pub fn prompt_of(sent: &serde_json::Value) -> String {
+    sent["messages"].as_array().map(|a| a.iter().filter(|m| m["role"] != "assistant").filter_map(|m| m["content"].as_str()).collect::<Vec<_>>().join("\n\n")).unwrap_or_default()
+}

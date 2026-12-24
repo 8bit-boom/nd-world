@@ -59,7 +59,7 @@ async fn turn(name: &str, model: &str, active: &str, variant: &'static str, ligh
     panic!("never finished");
 }
 
-fn system(sent: &Value) -> &str { sent["messages"][0]["content"].as_str().unwrap() }
+fn system(sent: &Value) -> String { common::prompt_of(sent) }
 
 /// the long tool manual is only in the full instructions
 fn full(sent: &Value) -> bool { system(sent).contains("FILES AND CALCULATIONS") }

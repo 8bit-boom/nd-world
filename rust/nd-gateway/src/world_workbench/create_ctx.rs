@@ -103,6 +103,29 @@ fn template_lines(db: &Connection, wid: i64, kind: &str) -> Vec<String> {
 
 /// The brief for a new entity. `kind_hint` may be empty; `query` ranks the same-kind names (names sharing a word with it come first). At most `budget_tokens`.
 pub(crate) fn brief(db: &Connection, wid: i64, pid: i64, kind_hint: &str, query: &str, budget_tokens: i64) -> String {
+    brief_of(db, wid, pid, kind_hint, query, budget_tokens, &FULL_BRIEF)
+}
+
+/// (SM-15) The brief of a small or compact model: the chosen kind only, fewer names and lists, a shorter example
+pub(crate) fn brief_short(db: &Connection, wid: i64, pid: i64, kind_hint: &str, query: &str, budget_tokens: i64) -> String {
+    brief_of(db, wid, pid, kind_hint, query, budget_tokens.min(SHORT_BRIEF_TOKENS), &SHORT_BRIEF)
+}
+
+struct Limits {
+    names: usize,
+    folders: usize,
+    tags: usize,
+    example_chars: usize,
+    headings: usize,
+    /// only the chosen kind is listed (without one, the kinds without their subtypes)
+    chosen_kind_only: bool,
+}
+
+const SHORT_BRIEF_TOKENS: i64 = 250;
+const FULL_BRIEF: Limits = Limits { names: MAX_NAMES, folders: MAX_FOLDERS, tags: MAX_TAGS, example_chars: EXAMPLE_CHARS, headings: MAX_HEADINGS, chosen_kind_only: false };
+const SHORT_BRIEF: Limits = Limits { names: 15, folders: 6, tags: 8, example_chars: 300, headings: 6, chosen_kind_only: true };
+
+fn brief_of(db: &Connection, wid: i64, pid: i64, kind_hint: &str, query: &str, budget_tokens: i64, limit: &Limits) -> String {
     let _ = pid;
     let not_summary = crate::campaign_summary::NOT_SUMMARY_SQL;
     // KINDS and their subtypes
@@ -115,14 +138,21 @@ pub(crate) fn brief(db: &Connection, wid: i64, pid: i64, kind_hint: &str, query:
     if kinds.is_empty() {
         kinds = nd_render::app::data()["entity_kinds"].as_array().map(|a| a.iter().filter_map(|x| x.as_str().map(str::to_string)).collect()).unwrap_or_default();
     }
+    let chosen = kind_hint.trim().to_lowercase();
+    if limit.chosen_kind_only && !chosen.is_empty() {
+        kinds = vec![chosen.clone()];
+    }
     let kinds_line = kinds.iter().map(|k| {
+        if limit.chosen_kind_only && chosen.is_empty() {
+            return k.clone();
+        }
         let subs: Vec<String> = nd_render::app::data()["subtypes"][k.as_str()].as_array().map(|a| a.iter().filter_map(|x| x.as_str().map(str::to_string)).take(8).collect()).unwrap_or_default();
         if subs.is_empty() { k.clone() } else { format!("{k} ({})", subs.join(", ")) }
     }).collect::<Vec<_>>().join("; ");
     // FOLDERS and TAGS in use (most used first)
     let mut folders: Vec<String> = Vec::new();
     if let Ok(mut st) = db.prepare(&format!("SELECT folder, COUNT(*) c FROM entities WHERE world_id=?1 AND COALESCE(folder,'')<>'' AND {not_summary} GROUP BY folder ORDER BY c DESC, folder LIMIT ?2")) {
-        folders = st.query_map(params![wid, MAX_FOLDERS as i64], |r| r.get::<_, String>(0)).map(|it| it.flatten().collect()).unwrap_or_default();
+        folders = st.query_map(params![wid, limit.folders as i64], |r| r.get::<_, String>(0)).map(|it| it.flatten().collect()).unwrap_or_default();
     }
     let mut tag_count: std::collections::HashMap<String, usize> = std::collections::HashMap::new();
     if let Ok(mut st) = db.prepare(&format!("SELECT COALESCE(tags,'') FROM entities WHERE world_id=?1 AND COALESCE(tags,'')<>'' AND {not_summary}")) {
@@ -134,7 +164,7 @@ pub(crate) fn brief(db: &Connection, wid: i64, pid: i64, kind_hint: &str, query:
     }
     let mut tags: Vec<(String, usize)> = tag_count.into_iter().collect();
     tags.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(&b.0)));
-    let tags: Vec<String> = tags.into_iter().take(MAX_TAGS).map(|t| t.0).collect();
+    let tags: Vec<String> = tags.into_iter().take(limit.tags).map(|t| t.0).collect();
     // NAMES OF THIS KIND, the most relevant first
     let kind = kind_hint.trim().to_lowercase();
     let q = words_of(query);
@@ -148,14 +178,14 @@ pub(crate) fn brief(db: &Connection, wid: i64, pid: i64, kind_hint: &str, query:
                 names.push((q.iter().filter(|w| hay.contains(w.as_str())).count() as i64, name.clone()));
             }
             // one example of that kind: the fullest body that is not enormous, without GM-only text
-            example = rows.iter().map(|r| without_gm_only(&r.2)).filter(|b| b.trim().chars().count() >= 80).max_by_key(|b| b.trim().chars().count().min(EXAMPLE_CHARS * 3)).map(|b| b.trim().chars().take(EXAMPLE_CHARS).collect()).unwrap_or_default();
+            example = rows.iter().map(|r| without_gm_only(&r.2)).filter(|b| b.trim().chars().count() >= 80).max_by_key(|b| b.trim().chars().count().min(limit.example_chars * 3)).map(|b| b.trim().chars().take(limit.example_chars).collect()).unwrap_or_default();
         }
     }
     names.sort_by(|a, b| b.0.cmp(&a.0));
-    let names: Vec<String> = names.into_iter().take(MAX_NAMES).map(|n| n.1).collect();
+    let names: Vec<String> = names.into_iter().take(limit.names).map(|n| n.1).collect();
     // headings of the rules
     let rules: String = db.query_row("SELECT COALESCE(rules_md,'') FROM worlds WHERE id=?1", params![wid], |r| r.get(0)).unwrap_or_default();
-    let headings: Vec<String> = rules.lines().filter(|l| l.starts_with('#')).map(|l| l.trim_start_matches('#').trim().to_string()).filter(|l| !l.is_empty()).take(MAX_HEADINGS).collect();
+    let headings: Vec<String> = rules.lines().filter(|l| l.starts_with('#')).map(|l| l.trim_start_matches('#').trim().to_string()).filter(|l| !l.is_empty()).take(limit.headings).collect();
     let fields = if kind.is_empty() { vec![] } else { template_lines(db, wid, &kind) };
 
     // assemble from the most important section to the least, and stop when the budget is used

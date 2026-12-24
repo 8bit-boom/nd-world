@@ -358,7 +358,7 @@ Wherever SM says "in small mode", the code should ask the matching `Caps` settin
 
 Each step is one run for one agent, with a commit per item and green tests at the end.
 
-**Status:** step 1 is done (details in [the small-model plan's Status](WORKBENCH_SMALL_MODELS_PLAN.md#status)). Step 2 is done (2026-12-24, table below) step 3 (2026-12-24, second table) step 4 (third table), step 5 (fourth table) and step 6 (SM-12, SM-13; details in the small-model plan's Status), tested with mocks only. **No real model was run.** Steps 7 to 12 are not started. Of LM-13 only the estimates are done; evidence by time belongs to step 7.
+**Status:** step 1 is done (details in [the small-model plan's Status](WORKBENCH_SMALL_MODELS_PLAN.md#status)). Step 2 is done (2026-12-24, table below) step 3 (2026-12-24, second table) step 4 (third table), step 5 (fourth table), step 6 (SM-12, SM-13; details in the small-model plan's Status) and step 7 (LM-09 with SM-14, SM-15 and LM-13's evidence by time, fifth table), tested with mocks only. **No real model was run.** Steps 8 to 12 are not started.
 
 | Item | Done as | Differences from the item |
 |---|---|---|
@@ -386,6 +386,15 @@ Each step is one run for one agent, with a commit per item and green tests at th
 | LM-07 | `ai.rs` (`task_effort`), callers | No audit confirmation step exists yet, so `confirm` is in the table and unused. There is no separate title step. Assist operations follow the page's Think tick as before. Low and High are only sent to a model known to have them |
 | SM-09 | `ai.rs` | Streamed and non-streamed requests. `chat_detail` callers keep their own ladder; long-text sections got the one retry |
 | SM-10 | `ai.rs` (stream reader) | The guard reads the stream directly, not a turn event. Non-streamed requests (agent steps, jobs) are not guarded: the token budget bounds them |
+
+| Item (step 7) | Done as | Differences from the item |
+|---|---|---|
+| LM-09 | `compose.rs` (new), `turn.rs`, `ai.rs`, `long_io.rs` | The citation, canon and think-silently sentences moved to the last message with the other rules (they depend on the turn). The variant line, the closing line and the thinking-pass instruction come after any attached text. Thinking passes and takes already differ only in the last message (part of LM-10). A prompt too long for the window condenses only the source material, never the rules or the question (part of SM-23). An unknown window keeps the count of 14 messages, cut to 8 in one go. Attached texts still go only with the last 3 messages, so a chat with attachments loses reuse once when one drops out |
+| SM-14 | `turn.rs` (`evidence_budget_of`, `passages`), `light.rs`, `compose.rs` | The cap applies also when the window is unknown. Compact keeps 3 passages per source. "Read N of M passages" counts sources, in the progress line and the message's details. The STATS note now goes only when an entity id was shown (SM-05's leftover) |
+| SM-15 | `tools.rs` (`DRAFT_SHORT`), `paste.rs` (`PASTE_SHORT`), `create_ctx.rs` (`brief_short`) | Small and Compact. The short brief is also cut to about 250 tokens. A small model in assume mode already got one line instead of an `nd-ask` block (SM-12) |
+| LM-13 (evidence by time) | `turn.rs`, `speed.rs` (`current_prompt_speed`) | Large tier only, also for the further pages of a Deep read's sources (Deep read ignores the limit). The speed is that of the model that answered last; nothing measured yet means no limit |
+
+Instruction sizes now (tokens, `tests/prompt_sizes.rs`): chat 155, Create 419, entity text 506, Russian "describe a new faction" 571, for Small and Compact.
 
 **Checked on 2026-12-24 in the llama.cpp server README:** the `timings` fields `cache_n`, `prompt_n`, `predicted_n` and `predicted_per_second`. **Not verified:** that the owner's Studio passes `timings` or `usage` through, or accepts `stream_options` (without them the details line is simply absent).
 

@@ -50,7 +50,8 @@ for (const look of W.LOOKS) {
   test('compare two takes: the differing words are marked, columns or swipe panels, ' + look.name, { skip: pre.skip }, async () => {
     const { page } = await threeTakes(look, 'Compare ' + look.name, 'sbs');
     // the preset reached every take
-    const sys = studio.requests.map((r) => ((r.messages || [])[0] || {}).content || '');
+    // what differs between the takes is at the end of the last message
+    const sys = studio.requests.map((r) => ((r.messages || []).at(-1) || {}).content || '');
     assert.match(sys[0], /variant 1 of 3: a safe, conventional choice/);
     assert.match(sys[1], /a bold choice/);
     assert.match(sys[2], /a strange, unexpected choice/);

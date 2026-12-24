@@ -2369,6 +2369,10 @@ fn build_messages(v: &Value, uploads: Option<&std::path::Path>) -> Option<Vec<Va
                 _ => {}
             }
         }
+        // (LM-09) what a Workbench turn puts after the message and whatever is attached to it
+        if let Some(Value::String(after)) = m.get("after") {
+            content.push_str(after);
+        }
         if images.is_empty() {
             messages.push(json!({"role": role, "content": content}));
         } else {

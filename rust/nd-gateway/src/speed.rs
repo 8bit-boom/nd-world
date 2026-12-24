@@ -178,6 +178,11 @@ pub(crate) fn record(model: &str, s: &CallSpeed) {
     }
 }
 
+/// (LM-13) The measured prompt speed of the model that answered last, once there are enough samples
+pub(crate) fn current_prompt_speed() -> Option<f64> {
+    meter().lock().ok().and_then(|m| m.speeds(&m.last).0)
+}
+
 #[cfg(test)]
 pub(crate) fn speeds(model: &str) -> (Option<f64>, Option<f64>) {
     meter().lock().map(|m| m.speeds(model)).unwrap_or((None, None))

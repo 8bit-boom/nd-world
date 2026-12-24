@@ -51,7 +51,8 @@ for (const look of W.LOOKS) {
     await page.waitForSelector('.wb-paste[data-field=description]', { timeout: 20000 });
     await page.waitForSelector('#wb-chat-send:not([disabled])');
     // the request carried the structured skeleton for a location
-    const sys = (studio.requests[0].messages || [])[0].content;
+    // the rules of the answer are in the last message
+    const sys = (studio.requests[0].messages || []).at(-1).content;
     assert.match(sys, /## Overview/);
     assert.match(sys, /markdown/i);
     const desc = page.locator('.wb-paste[data-field=description]');

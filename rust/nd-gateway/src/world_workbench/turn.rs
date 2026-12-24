@@ -35,7 +35,6 @@ pub(super) const EXCERPT_KEEP: usize = 400;
 /// at most this many follow-up requests per turn (scripts of the answer, then of the first follow-up)
 const FOLLOWUPS: usize = 2;
 const FOLLOWUP: &str = "The server ran your nd-script blocks. Their output is below. Continue your answer using these results: state the numbers or tables the GM needs, do not repeat what you already wrote, and write another nd-script only if one more calculation is really needed.";
-const EVIDENCE_MARK: &str = "{{EVIDENCE}}";
 const THINKING: &str = "\n\nYou are in the THINKING phase: do not answer yet. Write your working notes for yourself, in short numbered points: (1) what exactly the question needs; (2) the relevant facts the evidence gives, with their [labels]; (3) what the evidence does NOT cover (unknowns, gaps); (4) contradictions, traps or things that must stay GM-only; (5) a plan for the answer (its parts, in order). Be specific. Do not write the answer itself.";
 const REVIEW: &str = "Review the working notes above against the evidence once more: correct anything the evidence does not support, add facts or risks you missed, and tighten the plan. Reply with the corrected working notes only.";
 const EXTRACT: &str = "You are extracting facts for a game master from the passages below. List ONLY facts that help answer the question, as short bullet lines, each ending with the label of the passage it came from, like [S7]. Leave out everything irrelevant. Do not answer the question. If nothing helps, reply exactly: NONE.";
@@ -198,20 +197,22 @@ const PAGE_CITE: &str = "Cite the passages you use as [S1], [S2] (their numbers)
 /// For a model that thinks by itself
 const PAGE_THINK: &str = "\n\nMethod: before you answer, work through the question step by step inside <think>...</think>: what the evidence says, whether each claim you are about to make is supported by it, what is unknown. Then give only the finished answer after the closing tag.";
 
-/// The page's opening text as this turn needs it
-fn page_text(req: &Req) -> String {
-    let mut out = req.template.clone();
+/// (LM-09, SM-13) The page's opening text as the system message holds it (the same for the whole conversation), and what this turn needs of the sentences that
+/// depend on the format or the model: those go into the last message.
+fn page_text(req: &Req) -> (String, String) {
+    let mut system = super::compose::without_evidence(&req.template);
     let output = req.output();
-    if output != Output::Answer && !req.mode_only {
-        out = out.replacen(PAGE_CANON, "", 1);
+    let mut rules = String::new();
+    for (sentence, wanted) in [(PAGE_CITE, req.mode_only || matches!(output, Output::Answer | Output::Confirm)), (PAGE_CANON, req.mode_only || output == Output::Answer), (PAGE_THINK, !req.native)] {
+        if system.contains(sentence) {
+            system = system.replacen(sentence, "", 1);
+            if wanted {
+                if rules.is_empty() || sentence == PAGE_THINK { rules.push_str("\n\n"); }
+                rules.push_str(sentence.trim_start_matches('\n'));
+            }
+        }
     }
-    if matches!(output, Output::EntityText | Output::Draft) && !req.mode_only {
-        out = out.replacen(PAGE_CITE, "", 1);
-    }
-    if req.native {
-        out = out.replacen(PAGE_THINK, "", 1);
-    }
-    out
+    (system, rules.trim_end().to_string())
 }
 
 /// The ask rounds a task has used: the asking answers since the last user message that is not itself an answer to a question
@@ -256,20 +257,10 @@ fn squeeze(s: &str, n: usize) -> String {
     if s.chars().count() > n { format!("{}…", s.chars().take(n - 1).collect::<String>()) } else { s }
 }
 
-/// `wbBudget.fitHistory`: the newest messages that fit the budget (at least two) and a digest of the rest
+/// `wbBudget.fitHistory`: the newest messages that fit the budget (at least two) and a digest of the rest. (LM-09) Its start moves rarely (compose.rs).
 fn fit_history(msgs: &[Value], budget: i64) -> (Vec<Value>, String, usize) {
     let text = |m: &Value| m.get("content").and_then(Value::as_str).unwrap_or("").to_string();
-    let (mut kept, mut used) = (0usize, 0i64);
-    let mut from = msgs.len();
-    for i in (0..msgs.len()).rev() {
-        let cost = estimate(&text(&msgs[i])) + 8;
-        if kept >= 2 && (used + cost > budget || kept >= 60) {
-            break;
-        }
-        from = i;
-        kept += 1;
-        used += cost;
-    }
+    let from = super::compose::history_start(&msgs.iter().map(|m| estimate(&text(m)) + 8).collect::<Vec<_>>(), budget, 60);
     let dropped = &msgs[..from];
     let mut digest = String::new();
     if !dropped.is_empty() {
@@ -345,12 +336,42 @@ pub(super) fn compact_chat(msgs: &mut [Value], keep_recent: usize, deep: bool) -
     before.saturating_sub(size(msgs))
 }
 
-fn passages(cites: &[Value]) -> String {
+/// The entity a citation holds, when it is one
+fn entity_id_of(c: &Value) -> Option<i64> {
+    (c.get("kind").and_then(Value::as_str) == Some("entity")).then(|| c.get("ref").and_then(Value::as_str)?.parse().ok()).flatten()
+}
+
+/// The passages as the model reads them: `[S1] Iron Guild (organization, id 901):` (SM-14: the ids `nd-stats` and `update` ask for)
+fn passages(db: &Connection, wid: i64, cites: &[Value]) -> String {
     cites.iter().map(|c| {
         let g = |k: &str| c.get(k).and_then(Value::as_str).unwrap_or("");
-        format!("[{}] {}{}:\n{}", g("id"), g("title"), if g("kind").is_empty() { String::new() } else { format!(" ({})", g("kind")) }, g("excerpt"))
+        let entity = entity_id_of(c).and_then(|id| db.query_row("SELECT name, kind FROM entities WHERE id=?1 AND world_id=?2", params![id, wid], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))).optional().ok().flatten().map(|e| (id, e)));
+        let head = match entity {
+            Some((id, (name, kind))) => format!("{name} ({kind}, id {id})"),
+            None => format!("{}{}", g("title"), if g("kind").is_empty() { String::new() } else { format!(" ({})", g("kind")) }),
+        };
+        format!("[{}] {head}:\n{}", g("id"), g("excerpt"))
     }).collect::<Vec<_>>().join("\n\n")
 }
+
+/// (SM-14, LM-13) How many tokens of passages one turn reads, and how many passages of one source. `shared` is the window's share (None: the window is small or
+/// unknown, and the passages are counted instead). Small and Compact models have a cap. A large model reads its share, but no more than the measured prompt
+/// speed covers in `EVIDENCE_SECONDS`, and at least `EVIDENCE_FLOOR`; the Deep read is the GM asking to wait.
+fn evidence_budget_of(caps: &super::light::Caps, shared: Option<i64>, tier: &str, per_source: i64, prompt_speed: Option<f64>, deep: bool) -> (Option<i64>, i64) {
+    match caps.evidence_cap {
+        Some((low, high)) => {
+            let cap = if matches!(tier, "medium" | "high") { high } else { low };
+            (Some(shared.map_or(cap, |s| s.min(cap))), if caps.tier == super::light::Tier::Small { per_source.min(2) } else { per_source })
+        }
+        None => match (shared, prompt_speed.filter(|s| s.is_finite() && *s > 0.0)) {
+            (Some(s), Some(speed)) if !deep => (Some(s.min(((speed * EVIDENCE_SECONDS) as i64).max(EVIDENCE_FLOOR))), per_source),
+            _ => (shared, per_source),
+        },
+    }
+}
+
+const EVIDENCE_SECONDS: f64 = 20.0;
+const EVIDENCE_FLOOR: i64 = 8_000;
 
 /// `{kind, url, name, text}` of what was attached to a question, as the chat keeps it
 pub(super) fn kept_attachments(list: Option<&Value>) -> Vec<Value> {
@@ -782,6 +803,16 @@ async fn turn_body(cfg: &Config, db: &Db, wid: i64, pid: i64, req: &Req, p: &mut
     };
     p.note = if p.note.starts_with("Compacted") { format!("{} Looking through the sources…", p.note) } else { "Looking through the sources…".into() };
     sync(p, true)?;
+    // the model's tier (light.rs): small and compact models get much shorter instructions and fewer passages
+    let backend = crate::ai::backend(&db.c());
+    let model = backend.as_ref().map(|b| b.model.clone()).unwrap_or_default();
+    if let Some(b) = &backend {
+        super::refresh_levels(b, &model).await; // Studio's quant and levels for this model (re-asked at most every 30 s)
+    }
+    let variant = super::model_facts(&model).and_then(|f| f.variant);
+    let caps = super::light::caps(Some(&req.light), &model, variant.as_deref(), req.window, backend.as_ref().and_then(|b| crate::model_profile::active(&b.per_model, &model)));
+    p.tier_note = format!("{} model: {}", caps.tier.name(), caps.reason);
+    p.tier = caps.tier.name();
     // the passages for this question (and the one before it: a follow-up like "and his brother?" has no names); what was attached counts too
     let users: Vec<&Value> = req.messages.iter().filter(|m| m.get("role").and_then(Value::as_str) == Some("user")).collect();
     let prev_user = users[users.len().saturating_sub(2)..].iter().map(|m| {
@@ -789,24 +820,33 @@ async fn turn_body(cfg: &Config, db: &Db, wid: i64, pid: i64, req: &Req, p: &mut
         format!("{} {}", m.get("content").and_then(Value::as_str).unwrap_or(""), atts)
     }).collect::<Vec<_>>().join(" ");
     let query: String = prev_user.chars().take(600).collect();
-    let ev = if pl.dynamic {
-        evidence_page(&db.c(), wid, pid, &query, 60, Some((pl.evidence_tokens.clamp(20, 200_000) as usize, pl.per_source as usize)), 0, 0)
-    } else {
-        let limit = match req.tier.as_str() { "medium" => 12, "high" => 16, "low" => 8, _ => 6 };
-        evidence_page(&db.c(), wid, pid, &query, limit, None, 0, 0)
-    };
+    let (budget, per_source) = evidence_budget_of(&caps, pl.dynamic.then_some(pl.evidence_tokens), &req.tier, pl.per_source, crate::speed::current_prompt_speed(), req.deep);
+    let page = budget.map(|t| (t.clamp(20, 200_000) as usize, per_source as usize));
+    let limit = if pl.dynamic { 60 } else { match req.tier.as_str() { "medium" => 12, "high" => 16, "low" => 8, _ => 6 } };
+    let ev = evidence_page(&db.c(), wid, pid, &query, limit, page, 0, 0);
     let mut cites = cites_of(&ev);
     p.cites = cites.clone();
     p.cites_dirty = true;
     let n = cites.len();
-    p.note = if n > 0 { format!("Read {n} passage{}. Writing…", if n == 1 { "" } else { "s" }) } else { "Nothing in the sources matched. Writing…".into() };
+    // "12 of 41" when a budget left matching sources unread
+    let total = ev.get("total").and_then(Value::as_u64).map_or(n, |t| t as usize);
+    let of = if budget.is_some() && total > n { format!(" of {total}") } else { String::new() };
+    let read = |n: usize| format!("Read {n}{of} passage{}", if n == 1 && of.is_empty() { "" } else { "s" });
+    if !of.is_empty() {
+        // kept with the answer's details, after the progress line is gone
+        p.tier_note.push_str(&format!("; {}", read(n).replacen("Read", "read", 1)));
+    }
+    p.note = if n > 0 { format!("{}. Writing…", read(n)) } else { "Nothing in the sources matched. Writing…".into() };
     p.phase = "reading".into();
     sync(p, true)?;
     // the newest turns that fit the history share of the window; older ones are condensed into a few lines instead of vanishing
     // (WB-46) the chat's summaries go into the system prompt, the rest is the history
     let summary_block = super::compact::system_block(&req.messages);
     let plain: Vec<Value> = req.messages.iter().filter(|m| !super::compact::is_summary(m)).cloned().collect();
-    let (kept, digest, dropped) = if pl.dynamic { fit_history(&plain, (pl.history_tokens - estimate(&summary_block)).max(pl.history_tokens / 2)) } else { (plain[plain.len().saturating_sub(HISTORY)..].to_vec(), String::new(), 0) };
+    let (kept, digest, dropped) = if pl.dynamic { fit_history(&plain, (pl.history_tokens - estimate(&summary_block)).max(pl.history_tokens / 2)) } else {
+        let from = super::compose::history_start(&vec![1; plain.len()], i64::MAX, HISTORY);
+        (plain[from..].to_vec(), String::new(), 0)
+    };
     // a message that asked the GM questions is sent as its preface plus the plain list of what it asked (the model must know what it asked)
     let sent = |m: &Value| -> String {
         let text = m.get("content").and_then(Value::as_str).unwrap_or("");
@@ -823,40 +863,30 @@ async fn turn_body(cfg: &Config, db: &Db, wid: i64, pid: i64, req: &Req, p: &mut
         }
         text.to_string()
     };
-    let history: Vec<Value> = kept.iter().enumerate().filter(|(_, m)| !sent(m).is_empty()).map(|(i, m)| {
+    let history: Vec<Value> = kept.iter().enumerate().filter(|(i, m)| *i + 1 == kept.len() || !sent(m).is_empty()).map(|(i, m)| {
         let (role, content) = (m.get("role").cloned().unwrap_or(json!("user")), json!(sent(m)));
         match m.get("attachments").filter(|a| a.as_array().is_some_and(|a| !a.is_empty()) && i + 3 >= kept.len()) {
             Some(a) => json!({"role": role, "content": content, "attachments": a}),
             None => json!({"role": role, "content": content}),
         }
     }).collect();
-    let block = |cs: &[Value]| if cs.is_empty() { "(nothing in the sources matched this question)".to_string() } else { passages(cs) };
-    let template = page_text(req);
-    let build = |cs: &[Value]| if template.contains(EVIDENCE_MARK) { template.replacen(EVIDENCE_MARK, &block(cs), 1) } else { format!("{}\n\nEVIDENCE for the latest question:\n{}", template, block(cs)) };
-    let mut system = build(&cites);
+    let material = if cites.is_empty() { "(nothing in the sources matched this question)".to_string() } else { passages(&db.c(), wid, &cites) };
+    let (mut system, mut contract) = page_text(req);
+    let mut variant_line = String::new();
     if req.regen_slot > 0 {
         // a rewrite of one tab: the earlier takes are named so the new one goes a different way
         let seen = req.messages.iter().rev().find_map(|m| m.get("variants").and_then(Value::as_array)).map(|vs| variants_note(vs, 600)).unwrap_or_default();
-        system.push_str(&format!("\n\nREWRITE ONE ANSWER. Replace the variant called “{}” with a different take on the same question (the others stay as they are). Do not repeat these: {seen}. Start with one line \"Label: <2-5 words naming the approach>\".", req.regen_label));
+        variant_line = format!("REWRITE ONE ANSWER. Replace the variant called “{}” with a different take on the same question (the others stay as they are). Do not repeat these: {seen}. Start with one line \"Label: <2-5 words naming the approach>\".", req.regen_label);
     }
-    // the model's tier (light.rs): small and compact models get much shorter instructions
-    let backend = crate::ai::backend(&db.c());
-    let model = backend.as_ref().map(|b| b.model.clone()).unwrap_or_default();
-    if let Some(b) = &backend {
-        super::refresh_levels(b, &model).await; // Studio's quant and levels for this model (re-asked at most every 30 s)
-    }
-    let variant = super::model_facts(&model).and_then(|f| f.variant);
-    let caps = super::light::caps(Some(&req.light), &model, variant.as_deref(), req.window, backend.as_ref().and_then(|b| crate::model_profile::active(&b.per_model, &model)));
-    p.tier_note = format!("{} model: {}", caps.tier.name(), caps.reason);
-    p.tier = caps.tier.name();
     let small = caps.short_instructions;
     // the model may ask for files and calculations with fenced blocks the server runs when the answer is finished (tools.rs)
-    // (SM-05) the small-mode notes follow the latest request and what was attached to it, not the retrieval query
+    // (SM-05) the small-mode notes follow the latest request and what was attached to it, not the retrieval query; they change from turn to turn, so they go into
+    // the last message, while the full text of a large model stays in the system message (LM-09)
     let asked = {
         let files = users.last().and_then(|m| m.get("attachments")).and_then(Value::as_array).map(|a| a.iter().filter_map(|x| x.get("name").and_then(Value::as_str)).collect::<Vec<_>>().join(" ")).unwrap_or_default();
         format!("{} {files}", req.question)
     };
-    if small { system.push_str(&super::light::tool_text(&asked)); } else { system.push_str(super::tools::CHAT_TEXT); }
+    if small { contract.push_str(&super::light::tool_text(&asked, cites.iter().any(|c| entity_id_of(c).is_some()))); } else { system.push_str(super::tools::CHAT_TEXT); }
     // whether the model may stop and ask the GM questions (the project's setting, the rounds left, "Ask me first"), and whether it may offer inline variants
     // a turn that will write several complete answers does not ask on the way (D4)
     // (WB-01) unless the GM's own message asks for questions, or ticked "Ask me first": then each take may end with one small ask block
@@ -869,7 +899,7 @@ async fn turn_body(cfg: &Config, db: &Db, wid: i64, pid: i64, req: &Req, p: &mut
     if output != Output::Confirm {
         let mode = if !asks_ok || (small && req.ask_mode == "assume") { "never" } else { req.ask_mode.as_str() };
         let ask_text = super::ask::prompt_text(mode, if asks_ok { req.asks_left } else { 0 }, req.ask_first && asks_ok, inline, requested, super::ask::wants_questions(&req.question) && asks_ok);
-        system.push_str(&if small { ask_text.replace(super::ask::ASK_TEXT, super::light::ASK_SHORT) } else { ask_text });
+        contract.push_str(&if small { ask_text.replace(super::ask::ASK_TEXT, super::light::ASK_SHORT) } else { ask_text });
     }
     // (WB-18) what the GM decided once for this project: followed, and never asked again
     let prefs = super::settings::project_prefs(&db.c(), wid, pid);
@@ -877,35 +907,41 @@ async fn turn_body(cfg: &Config, db: &Db, wid: i64, pid: i64, req: &Req, p: &mut
     // (WB-25) a hint preset ("a safe choice", "short") is sent for every take; take 1 is an ordinary answer, so its hint goes into its own prompt, and so does a rewrite's
     if let Some(h) = req.variant_hints.first().filter(|h| !h.is_empty()) {
         if req.regen_slot > 0 {
-            system.push_str(&format!(" Approach for the new version: {h}."));
+            variant_line.push_str(&format!(" Approach for the new version: {h}."));
         } else if requested {
-            system.push_str(&format!("\n\nThis is variant 1 of {}: {h}.", req.variants));
+            variant_line = format!("This is variant 1 of {}: {h}.", req.variants);
         }
     }
     // (WB-33) after the first round: a second one only about what the answers opened up
-    if output != Output::Confirm && asks_ok && req.ask_mode != "assume" && req.asks_left > 0 && asks_used(&req.messages) >= 1 { system.push_str(super::ask::ROUND_TWO_TEXT); }
+    if output != Output::Confirm && asks_ok && req.ask_mode != "assume" && req.asks_left > 0 && asks_used(&req.messages) >= 1 { contract.push_str(super::ask::ROUND_TWO_TEXT); }
     // (SM-12) one output format per turn: entity text to paste (WB-28), a draft (WB-12), or the confirmation before a draft (WB-35)
     let asking = asks_ok && req.asks_left > 0 && !matches!(req.ask_mode.as_str(), "never" | "assume");
     let russian = super::tune::is_russian(&req.question);
     match output {
         Output::Answer => {}
         Output::EntityText => {
-            system.push_str(&super::paste::prompt(if req.paste_kind.is_empty() { &req.create_kind } else { &req.paste_kind }, &req.question, &req.paste_format, asking, inline || requested));
+            contract.push_str(&super::paste::prompt(if req.paste_kind.is_empty() { &req.create_kind } else { &req.paste_kind }, &req.question, &req.paste_format, asking, inline || requested, small));
             // (WB-42) how much to add beyond the world's text, and how long the text should be
-            system.push_str(&super::tune::creativity_text(&req.creativity, super::tune::Aside::NotesBlock));
-            system.push_str(&super::tune::length_text(req.length_words, russian, !matches!(req.paste_format.as_str(), super::paste::FORMAT_PLAIN | super::paste::FORMAT_SHORT)));
+            contract.push_str(&super::tune::creativity_text(&req.creativity, super::tune::Aside::NotesBlock));
+            contract.push_str(&super::tune::length_text(req.length_words, russian, !matches!(req.paste_format.as_str(), super::paste::FORMAT_PLAIN | super::paste::FORMAT_SHORT) && !small));
         }
         Output::Draft => {
-            system.push_str(&super::tune::creativity_text(&req.creativity, super::tune::Aside::Secrets));
-            system.push_str(&super::tune::length_text(req.length_words, russian, false));
-            system.push_str(super::tools::DRAFT_TEXT);
-            system.push_str(&creation_text(&db.c(), wid, pid, req, asks_ok));
+            contract.push_str(&super::tune::creativity_text(&req.creativity, super::tune::Aside::Secrets));
+            contract.push_str(&super::tune::length_text(req.length_words, russian, false));
+            contract.push_str(if small { super::tools::DRAFT_SHORT } else { super::tools::DRAFT_TEXT });
+            // (SM-15) a small model is not told what to ask about when it may not ask
+            contract.push_str(&creation_text(&db.c(), wid, pid, req, if small { asking } else { asks_ok }, small));
         }
         Output::Confirm => {
-            system.push_str(&creation_text(&db.c(), wid, pid, req, false));
-            system.push_str(super::ask::CONFIRM_TEXT);
+            contract.push_str(&creation_text(&db.c(), wid, pid, req, false, small));
+            contract.push_str(super::ask::CONFIRM_TEXT);
         }
     }
+    system.push_str(&summary_block);
+    if !digest.is_empty() {
+        system.push_str(&format!("\n\nEARLIER IN THIS CONVERSATION (condensed; the newest turns follow in full):\n{digest}"));
+    }
+    let mut prompt = super::compose::Layout { system, history, material, notes: String::new(), contract, variant: variant_line, closing: closing_line(output, asking) };
     // extract passes stay low-temperature unless the user set a temperature themselves
     let mut low_sampling = req.sampling.clone();
     low_sampling.entry("temperature").or_insert(json!(0.2));
@@ -918,15 +954,16 @@ async fn turn_body(cfg: &Config, db: &Db, wid: i64, pid: i64, req: &Req, p: &mut
         let mut more = true;
         let q800: String = req.question.chars().take(800).collect();
         let q600: String = req.question.chars().take(600).collect();
+        let page_budget = budget.map(|t| (t.clamp(20, 200_000) as usize, per_source as usize));
         for page in 0..pages {
             if !more { break; }
             p.note = format!("Deep read: part {} of up to {}…", page + 2, pages + 1);
             p.phase = "deep".into();
             sync(p, true)?;
-            let r = evidence_page(&db.c(), wid, pid, &q600, 60, Some((pl.evidence_tokens.clamp(20, 200_000) as usize, pl.per_source as usize)), offset, base);
+            let r = evidence_page(&db.c(), wid, pid, &q600, 60, page_budget, offset, base);
             let cs = cites_of(&r);
             if cs.is_empty() { break; }
-            let sys = format!("{EXTRACT}\n\nQUESTION: {q800}\n\nPASSAGES:\n{}", passages(&cs));
+            let sys = format!("{EXTRACT}\n\nQUESTION: {q800}\n\nPASSAGES:\n{}", passages(&db.c(), wid, &cs));
             let body = body_for(&[json!({"role": "user", "content": "List the helpful facts."})], &sys, false, "", false, &low_sampling);
             let out = collect(cfg, db, body, p).await.unwrap_or_default();
             if !out.is_empty() && !out.trim_start().to_uppercase().starts_with("NONE") {
@@ -939,28 +976,23 @@ async fn turn_body(cfg: &Config, db: &Db, wid: i64, pid: i64, req: &Req, p: &mut
         }
         // the extracts stay inside their share: the newest lines are dropped last
         let mut text = extracts.join("\n");
-        let cap = (pl.evidence_tokens as f64 * 0.5).round() as i64;
+        let cap = (budget.unwrap_or(pl.evidence_tokens) as f64 * 0.5).round() as i64;
         while estimate(&text) > cap && text.contains('\n') {
             text.truncate(text.rfind('\n').unwrap_or(0));
         }
         if !text.is_empty() {
             let used: std::collections::HashSet<String> = text.match_indices("[S").filter_map(|(i, _)| { let rest = &text[i + 2..]; let d: String = rest.chars().take_while(|c| c.is_ascii_digit()).collect(); (!d.is_empty() && rest[d.len()..].starts_with(']')).then(|| format!("S{d}")) }).collect();
-            system.push_str(&format!("\n\nFURTHER FINDINGS FROM A DEEPER READ OF THE SOURCES (condensed from passages that did not fit above; cite their [S#] labels):\n{text}"));
+            prompt.material.push_str(&format!("\n\nFURTHER FINDINGS FROM A DEEPER READ OF THE SOURCES (condensed from passages that did not fit above; cite their [S#] labels):\n{text}"));
             cites.extend(extra.into_iter().filter(|c| used.contains(c.get("id").and_then(Value::as_str).unwrap_or(""))));
             p.cites = cites.clone();
             p.cites_dirty = true;
         }
     }
     if pl.dynamic {
-        let used = estimate(&system) + kept.iter().map(|m| estimate(m.get("content").and_then(Value::as_str).unwrap_or(""))).sum::<i64>();
+        let used = prompt.texts().iter().map(|t| estimate(t)).sum::<i64>();
         let fmt = |n: i64| if n >= 1000 { format!("{}k", (n as f64 / 100.0).round() / 10.0) } else { n.to_string() };
-        p.note.clear();
         let n = p.cites.len();
-        p.note = format!("Read {n} passage{}. Writing…  (≈{} of {} tokens in use{})", if n == 1 { "" } else { "s" }, fmt(used), fmt(pl.window), if dropped > 0 { format!(", {dropped} older messages condensed") } else { String::new() });
-    }
-    system.push_str(&summary_block);
-    if !digest.is_empty() {
-        system.push_str(&format!("\n\nEARLIER IN THIS CONVERSATION (condensed; the newest turns follow in full):\n{digest}"));
+        p.note = format!("{}. Writing…  (≈{} of {} tokens in use{})", read(n), fmt(used), fmt(pl.window), if dropped > 0 { format!(", {dropped} older messages condensed") } else { String::new() });
     }
     // THINKING PASSES of Medium and High (think.rs): a model that thinks by itself does it in the answer's own request (LM-05)
     let native = req.native || backend.as_ref().is_some_and(|b| super::native_thinking(b, &model));
@@ -969,19 +1001,19 @@ async fn turn_body(cfg: &Config, db: &Db, wid: i64, pid: i64, req: &Req, p: &mut
         p.note = "Thinking it through…".into();
         p.phase = "thinking".into();
         sync(p, true)?;
-        let sys = format!("{system}{THINKING}");
-        let mut notes = collect(cfg, db, body_for(&history, &sys, notes_think, &req.level, req.preserve, &req.sampling), p).await?;
+        let thinking = prompt.messages(&prompt.variant, THINKING);
+        let mut notes = collect(cfg, db, body_for(&thinking, &prompt.system, notes_think, &req.level, req.preserve, &req.sampling), p).await?;
         if !notes.is_empty() && passes > 1 {
             p.note = "Checking the notes against the sources…".into();
             sync(p, true)?;
-            let mut again = history.clone();
+            let mut again = thinking.clone();
             again.push(json!({"role": "assistant", "content": notes}));
             again.push(json!({"role": "user", "content": REVIEW}));
-            let reviewed = collect(cfg, db, body_for(&again, &sys, notes_think, &req.level, req.preserve, &req.sampling), p).await?;
+            let reviewed = collect(cfg, db, body_for(&again, &prompt.system, notes_think, &req.level, req.preserve, &req.sampling), p).await?;
             if !reviewed.is_empty() { notes = reviewed; }
         }
         if !notes.is_empty() {
-            system.push_str(&format!("\n\nYOUR WORKING NOTES (your own analysis of this question; use what is sound and drop anything the evidence does not support):\n{notes}"));
+            prompt.notes = notes.clone();
             p.notes = notes;
             p.note = "Writing…".into();
         }
@@ -990,6 +1022,9 @@ async fn turn_body(cfg: &Config, db: &Db, wid: i64, pid: i64, req: &Req, p: &mut
     sync(p, true)?;
     // the answer, streamed: written into the turn as it arrives (slot 1 of a variant set is sampled as one)
     let answer_sampling = if req.variants > 1 { variant_sampling(&req.sampling, req.variant_base, 1) } else { req.sampling.clone() };
+    // what was sent for this answer: the requests that follow it in this turn start with exactly this
+    let history = prompt.messages(&prompt.variant, "");
+    let system = prompt.system.clone();
     let body = body_for(&history, &system, req.level != "off", &req.level, req.preserve, &answer_sampling);
     let mut error = stream_answer(cfg, db, body, p).await?;
     // (WB-01) the model may have offered options inside one answer (`::: variant` sections): they are split off FIRST, so a question card
@@ -1183,7 +1218,7 @@ async fn turn_body(cfg: &Config, db: &Db, wid: i64, pid: i64, req: &Req, p: &mut
     // D4: several complete answers to one question, written one after another (a 16 GB GPU has no room for
     // parallel slots). Nothing is applied in variant mode: no file block, no script — the GM chooses first.
     if error.is_empty() && req.variants > 1 {
-        return variants_sequential(cfg, db, wid, pid, req, p, &system, &history).await;
+        return variants_sequential(cfg, db, wid, pid, req, p, &prompt).await;
     }
     // inline takes without questions: their tabs were made above
     if !sections.is_empty() {
@@ -1214,7 +1249,7 @@ async fn turn_body(cfg: &Config, db: &Db, wid: i64, pid: i64, req: &Req, p: &mut
         convo.push(json!({"role": "assistant", "content": raw}));
         convo.push(json!({"role": "user", "content": format!("{FOLLOWUP}\n\n{}", applied.outputs.join("\n\n"))}));
         // the context budget: a follow-up that would not fit the window is not asked for (the answer so far stands, with its outputs)
-        if pl.dynamic && estimate(&system) + convo.iter().map(|m| estimate(m.get("content").and_then(Value::as_str).unwrap_or(""))).sum::<i64>() > pl.window * 85 / 100 {
+        if pl.dynamic && estimate(&system) + convo.iter().map(|m| estimate(m.get("content").and_then(Value::as_str).unwrap_or("")) + estimate(m.get("after").and_then(Value::as_str).unwrap_or(""))).sum::<i64>() > pl.window * 85 / 100 {
             p.text.push_str("\n\n[The script results were not sent back to the model: the conversation is near the model's context limit.]");
             p.dirty = true;
             break;
@@ -1260,14 +1295,29 @@ async fn repair_ask(backend: Option<crate::ai::Backend>, raw: &str) -> Option<su
 const REPAIR_TOKENS: i64 = 600;
 
 /// The brief of a creation turn (WB-12, WB-37) and what to ask about for this kind.
-fn creation_text(db: &Connection, wid: i64, pid: i64, req: &Req, asks_ok: bool) -> String {
+fn creation_text(db: &Connection, wid: i64, pid: i64, req: &Req, asks_ok: bool, short: bool) -> String {
     let hint = if req.create_kind.is_empty() { super::create_ctx::kind_hint_of(db, wid, &req.question).unwrap_or_default() } else { super::normalize_entity_kind(db, wid, &req.create_kind).unwrap_or_default() };
     let mut out = String::from("\n\n");
-    out.push_str(&super::create_ctx::brief(db, wid, pid, &hint, &req.question, super::create_ctx::budget_for(req.window)));
+    out.push_str(&if short {
+        super::create_ctx::brief_short(db, wid, pid, &hint, &req.question, super::create_ctx::budget_for(req.window))
+    } else {
+        super::create_ctx::brief(db, wid, pid, &hint, &req.question, super::create_ctx::budget_for(req.window))
+    });
     if asks_ok {
         out.push_str(&super::create_ctx::question_hints(&hint, req.question.chars().any(|c| ('\u{0400}'..='\u{04ff}').contains(&c))));
     }
     out
+}
+
+/// (SM-14) The last line of the prompt: the format once more, and the language. `asking`: the rules above let this turn ask first.
+fn closing_line(output: Output, asking: bool) -> String {
+    let what = match output {
+        Output::Answer => "Now reply to the GM's message above".to_string(),
+        Output::EntityText => format!("Now write the ```nd-text blocks{}", if asking { " (or ask first, as the rules above say)" } else { "" }),
+        Output::Draft => format!("Now write one ```nd-draft block and a line or two about it{}", if asking { " (or ask first, as the rules above say)" } else { "" }),
+        Output::Confirm => "Now write the 3 to 5 short lines, with no block".to_string(),
+    };
+    format!("{what}, in the reply language your instructions name (else the language of that message).")
 }
 
 // ── asking inside a turn (WB-01) ──────────────────────────────────────────────
@@ -1429,7 +1479,7 @@ fn create_take_text(names: &[String]) -> String {
 
 /// The n answers of one question, one request after another. The first has already been streamed into
 /// `p.text`; a failed slot is kept as an error tab and the loop goes on, because the GM may want the rest.
-async fn variants_sequential(cfg: &Config, db: &Db, wid: i64, pid: i64, req: &Req, p: &mut Progress, system: &str, history: &[Value]) -> Result<(), String> {
+async fn variants_sequential(cfg: &Config, db: &Db, wid: i64, pid: i64, req: &Req, p: &mut Progress, prompt: &super::compose::Layout) -> Result<(), String> {
     let sync = |p: &mut Progress, force: bool| -> Result<(), String> { if p.flush(&db.c(), force) { Ok(()) } else { Err("gone".into()) } };
     let n = req.variants.clamp(2, 4);
     let first_ms = p.started.elapsed().as_millis() as i64;
@@ -1453,14 +1503,14 @@ async fn variants_sequential(cfg: &Config, db: &Db, wid: i64, pid: i64, req: &Re
     sync(p, true)?;
     for k in 2..=n {
         let started = Instant::now();
-        let sys = format!("{system}\n\n{}{}", variant_text(k, n, &earlier, req.variant_hints.get(k - 1).map(|s| s.as_str()).unwrap_or("")), if req.create { create_take_text(&names) } else { String::new() });
+        let approach = format!("{}{}", variant_text(k, n, &earlier, req.variant_hints.get(k - 1).map(|s| s.as_str()).unwrap_or("")), if req.create { create_take_text(&names) } else { String::new() });
         p.text.clear();
         p.note = format!("Writing variant {k} of {n}…");
         p.phase = "writing".into();
         sync(p, true)?;
         let sampling = variant_sampling(&req.sampling, req.variant_base, k);
         let line = super::settings::line(&sampling);
-        let body = body_for(history, &sys, req.level != "off", &req.level, req.preserve, &sampling);
+        let body = body_for(&prompt.messages(&approach, ""), &prompt.system, req.level != "off", &req.level, req.preserve, &sampling);
         let error = stream_answer(cfg, db, body, p).await?;
         let raw = std::mem::take(&mut p.text);
         let mut draft: Option<Map<String, Value>> = None;
@@ -2168,16 +2218,39 @@ mod tests {
 
     #[test]
     fn the_pages_opening_text_follows_the_output() {
-        let template = format!("Hello. {PAGE_CITE}{PAGE_CANON}Rest.{PAGE_THINK}");
+        let template = format!("Hello. {PAGE_CITE}{PAGE_CANON}Rest.\n\nEVIDENCE for the latest question:\n{{{{EVIDENCE}}}}{PAGE_THINK}");
         let text = |paste_ready, create, confirm, native, mode_only| page_text(&Req { template: template.clone(), paste_ready, create, confirm, native, mode_only, ..Default::default() });
-        assert_eq!(text(false, false, false, false, false), template, "a plain answer keeps everything");
-        assert!(!text(false, false, false, true, false).contains("<think>"), "a model that thinks by itself");
-        for out in [text(true, false, false, false, false), text(false, true, false, false, false)] {
-            assert!(!out.contains(PAGE_CANON) && !out.contains(PAGE_CITE) && out.contains("<think>"), "{out}");
+        // the system message is the same whatever the format and the model
+        for (p, c, cf, n, m) in [(false, false, false, false, false), (true, false, false, false, false), (false, true, false, true, false), (false, true, true, false, false), (false, true, false, false, true)] {
+            assert_eq!(text(p, c, cf, n, m).0, "Hello. Rest.");
         }
-        let confirm = text(false, true, true, false, false);
-        assert!(!confirm.contains(PAGE_CANON) && confirm.contains(PAGE_CITE), "{confirm}");
-        assert_eq!(text(false, true, false, false, true), template, "a draft only by the project's ask mode: the request asked for nothing new");
+        let all = text(false, false, false, false, false).1;
+        assert!(all.contains(PAGE_CITE) && all.contains(PAGE_CANON.trim_end()) && all.contains("<think>"), "a plain answer keeps everything: {all}");
+        assert!(!text(false, false, false, true, false).1.contains("<think>"), "a model that thinks by itself");
+        for (_, out) in [text(true, false, false, false, false), text(false, true, false, false, false)] {
+            assert!(!out.contains("canon") && !out.contains("Cite") && out.contains("<think>"), "{out}");
+        }
+        let confirm = text(false, true, true, false, false).1;
+        assert!(!confirm.contains("canon") && confirm.contains(PAGE_CITE.trim_end()), "{confirm}");
+        assert_eq!(text(false, true, false, false, true).1, all, "a draft only by the project's ask mode: the request asked for nothing new");
+    }
+
+    #[test]
+    fn a_small_model_reads_less_and_a_large_one_as_much_as_it_can_in_time() {
+        use super::super::light::caps;
+        let (small, compact, large) = (caps(Some("on"), "", None, 0, None), caps(Some("compact"), "", None, 0, None), caps(Some("off"), "", None, 0, None));
+        let of = |c: &super::super::light::Caps, shared, tier, speed, deep| evidence_budget_of(c, shared, tier, 3, speed, deep);
+        assert_eq!(of(&small, Some(40_000), "off", None, false), (Some(4_000), 2));
+        assert_eq!(of(&small, Some(40_000), "high", Some(10.0), true), (Some(6_000), 2));
+        assert_eq!(of(&small, Some(3_000), "high", None, false), (Some(3_000), 2));
+        assert_eq!(of(&compact, Some(40_000), "low", None, false), (Some(12_000), 3));
+        assert_eq!(of(&compact, None, "medium", None, false), (Some(20_000), 3));
+        assert_eq!(of(&large, Some(57_600), "high", None, false), (Some(57_600), 3), "no measured speed: the share");
+        assert_eq!(of(&large, Some(57_600), "high", Some(1_000.0), false), (Some(20_000), 3), "what 20 seconds read");
+        assert_eq!(of(&large, Some(57_600), "high", Some(100.0), false), (Some(8_000), 3), "at least 8,000");
+        assert_eq!(of(&large, Some(57_600), "high", Some(100.0), true), (Some(57_600), 3), "the Deep read waits");
+        assert_eq!(of(&large, Some(4_915), "off", Some(100.0), false), (Some(4_915), 3), "never above the share");
+        assert_eq!(of(&large, None, "high", Some(100.0), false), (None, 3));
     }
 
     #[test]

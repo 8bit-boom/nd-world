@@ -22,9 +22,14 @@ pub const FORMAT_PLAIN: &str = "plain";
 pub const FORMAT_SHORT: &str = "short";
 pub const FORMATS: [&str; 3] = [FORMAT_STRUCTURED, FORMAT_PLAIN, FORMAT_SHORT];
 
+/// (SM-15) The short form of the shared part, for small and compact models
+const PASTE_SHORT: &str = "\n\nPASTE-READY ENTITY TEXT. Write text to paste into an entity, one fenced block per field: ```nd-text field: name, ```nd-text field: summary (one or two plain sentences), ```nd-text field: description (the full text), and one per other field asked for. Use the world's voice and the GM's language; no [S1] marks, [[links]], [Proposed]-style labels or comments. Keep the world's facts; invent only what fits them. Doubts and questions go into a last block ```nd-text field: notes, never into the text.";
+
 /// What entity pages render (the same renderer as `nd_render::md::render_md`): CommonMark with tables and strikethrough; raw HTML is shown as text. Names of other
 /// entities link by themselves when the page is shown, so the text just spells them.
 const SYNTAX: &str = "\n\nDESCRIPTION FORMAT (markdown, written for how entity pages render it). Allowed: # and ## headings, short paragraphs of 3 to 5 sentences (never a wall of text), **bold** for key terms and names, *italics* for the tagline and flavour, - bullet lists and 1. numbered lists (steps, ranks, members, hooks), tables with a header row for stats and comparisons, --- between the header and the body, > for an in-world quote. Not allowed: HTML, code fences, [[links]], footnotes, task lists, images. Write other entities' names plainly: the page links them by itself. Use the layout below for this kind of entity; drop a section that has nothing to say rather than padding it.\n";
+
+const SYNTAX_SHORT: &str = "\n\nDESCRIPTION FORMAT (markdown: headings, short paragraphs, lists, tables; no HTML or code). Use this layout and drop what has nothing to say:\n";
 
 const PLAIN_TEXT: &str = "\n\nDESCRIPTION FORMAT: plain prose in short paragraphs (3 to 5 sentences each, a blank line between), no headings, lists, tables or bold.";
 const SHORT_TEXT: &str = "\n\nDESCRIPTION FORMAT: short. One tagline sentence in italics, then one paragraph of 3 to 5 sentences, then at most 3 bullet points of hooks. No headings.";
@@ -68,15 +73,15 @@ pub fn kind_group(text: &str) -> &'static str {
 
 /// The whole paste-ready prompt: the shared part, then the layout for `format` (and, when structured, the one for this kind). `kind` is the GM's pick or words from
 /// their request; `request` is used when no kind was picked. `asks`: this turn may ask the GM; `takes`: it may offer several takes.
-pub fn prompt(kind: &str, request: &str, format: &str, asks: bool, takes: bool) -> String {
-    let mut out = String::from(PASTE_READY_TEXT);
+pub fn prompt(kind: &str, request: &str, format: &str, asks: bool, takes: bool, short: bool) -> String {
+    let mut out = String::from(if short { PASTE_SHORT } else { PASTE_READY_TEXT });
     if asks { out.push_str(ASK_FIRST_SENTENCE); }
     if takes { out.push_str(VARIANTS_SENTENCE); }
     match format {
         FORMAT_PLAIN => out.push_str(PLAIN_TEXT),
         FORMAT_SHORT => out.push_str(SHORT_TEXT),
         _ => {
-            out.push_str(SYNTAX);
+            out.push_str(if short { SYNTAX_SHORT } else { SYNTAX });
             out.push_str(skeleton_for(if kind.trim().is_empty() { request } else { kind }));
         }
     }

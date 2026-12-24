@@ -23,6 +23,7 @@ pub(crate) mod lore;
 pub(crate) mod tune;
 pub(crate) mod light;
 mod longtext;
+pub(crate) mod compose;
 mod paste;
 pub(crate) mod create_ctx;
 pub(crate) mod gen;

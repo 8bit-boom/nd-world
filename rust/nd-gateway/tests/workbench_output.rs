@@ -53,7 +53,7 @@ impl Rig {
     async fn ask_mode(&self, mode: &str) {
         self.call("POST", "/api/ai/projects/11/wb-settings", Some(json!({"ask_mode": mode}))).await;
     }
-    /// The system prompt of one finished turn, sent with the page's opening text
+    /// The system message and the built last message of one finished turn, sent with the page's opening text
     async fn system(&self, extra: Value) -> String {
         self.seen.lock().unwrap().clear();
         let template = format!("You answer for the GM. {CITE}{CANON}Be brief.\n\nEVIDENCE for the latest question:\n{{{{EVIDENCE}}}}{THINK}");
@@ -64,7 +64,7 @@ impl Rig {
         let tid = self.call("POST", "/api/ai/projects/11/turns", Some(body)).await["turn_id"].as_i64().unwrap();
         for _ in 0..600 {
             if self.call("GET", &format!("/api/ai/projects/11/turns/{tid}"), None).await["status"] != "running" {
-                return self.seen.lock().unwrap()[0]["messages"][0]["content"].as_str().unwrap().to_string();
+                return common::prompt_of(&self.seen.lock().unwrap()[0]);
             }
             tokio::time::sleep(Duration::from_millis(30)).await;
         }

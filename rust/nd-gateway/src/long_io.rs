@@ -71,6 +71,8 @@ fn clip(s: &str, n: usize) -> String {
     if s.chars().count() <= n { s } else { format!("{}…", s.chars().take(n.saturating_sub(1)).collect::<String>()) }
 }
 
+use crate::world_workbench::compose::{QUESTION_LABEL, SOURCE_END, SOURCE_START};
+
 const EXTRACT_SYSTEM: &str = "You condense ONE PART of a longer text for a later task. Extract everything in this part that could matter for the task: names, numbers, dates, places, quotes, decisions, rules and unresolved threads. Be dense and factual, in the text's own language, with no introduction and no commentary. Keep the order. If nothing in this part matters for the task, reply exactly: NOTHING.";
 
 /// One long text read in parts: each part condensed for `task`, the results joined, condensed again when still over `target_tokens`.
@@ -110,6 +112,15 @@ pub async fn condense_long(b: &Backend, model: &str, text: &str, task: &str, win
     format!("(Condensed from a longer text of about {original} tokens that did not fit the model's window; dense extracts of its parts, relevant to the task:)\n\n{current}")
 }
 
+/// (LM-09) A turn's last message as (up to the start mark, the source material, from the end mark on); None for any other message
+fn split_material(text: &str) -> Option<(&str, &str, &str)> {
+    let start = text.strip_prefix(SOURCE_START)?.len();
+    let start = text.len() - start;
+    // the last mark: the material itself may quote one
+    let end = start + text[start..].rfind(SOURCE_END)?;
+    Some((&text[..start], text[start..end].trim_matches('\n'), &text[end..]))
+}
+
 /// The prompt made to fit: older turns condensed into a digest, then any single text still too big read in parts. `notify` gets a progress line.
 /// Returns the (system, messages) to send, and whether anything changed.
 pub async fn prepare(b: &Backend, model: &str, system: &str, messages: &[Value], think: bool, extra: &Map<String, Value>, notify: &(dyn Fn(String) + Sync)) -> (String, Vec<Value>, bool) {
@@ -142,13 +153,21 @@ pub async fn prepare(b: &Backend, model: &str, system: &str, messages: &[Value],
         let over = total(&system, &msgs) - budget;
         if over <= 0 { break; }
         let last_user = msgs.iter().rev().find(|m| m["role"] == "user").and_then(text_of).unwrap_or("").to_string();
+        // (LM-09) a Workbench turn's last message: only the source material in it may be condensed, the rules and the question are sent as written
+        let material = msgs.last().and_then(text_of).and_then(split_material).map(|(a, m, b)| (a.to_string(), m.to_string(), b.to_string()));
+        let last_user = match &material { Some((_, _, rest)) => rest.rsplit(QUESTION_LABEL).next().unwrap_or("").trim().to_string(), None => last_user };
         let sys_tokens = est(&system);
-        let last_tokens = msgs.last().and_then(text_of).map(est).unwrap_or(0);
+        let last_tokens = match &material { Some((_, m, _)) => est(m), None => msgs.last().and_then(text_of).map(est).unwrap_or(0) };
         if sys_tokens >= last_tokens {
             // the system prompt (lore, instructions): condensed for what the user is asking
             let task = format!("The user asks: {}", clip(&last_user, 800));
             let target = (sys_tokens - over - 200).max(budget / 4).max(600);
             system = condense_long(b, model, &system, &task, window, target, notify).await;
+        } else if let Some((before, text, rest)) = material {
+            let task = format!("The user asks: {}", clip(&last_user, 800));
+            let target = (last_tokens - over - 200).max(budget / 8).max(600);
+            let condensed = condense_long(b, model, &text, &task, window, target, notify).await;
+            if let Some(last) = msgs.last_mut() { last["content"] = json!(format!("{before}\n{condensed}\n{rest}")); }
         } else if let Some(text) = msgs.last().and_then(text_of).map(str::to_string) {
             // the newest message (a pasted document, a transcript): its start and end say what is wanted of it
             let task = format!("The message begins: {}\n…and ends: {}", clip(&text.chars().take(600).collect::<String>(), 500), clip(&text.chars().rev().take(600).collect::<Vec<_>>().into_iter().rev().collect::<String>(), 500));
@@ -163,6 +182,15 @@ pub async fn prepare(b: &Backend, model: &str, system: &str, messages: &[Value],
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_the_source_material_of_a_turns_message_is_separated() {
+        let msg = format!("{SOURCE_START}\nEVIDENCE:\nfacts\n{SOURCE_END}\n\nRULES\n\n{QUESTION_LABEL}\nwhy?");
+        let (before, material, rest) = split_material(&msg).unwrap();
+        assert_eq!((before, material), (SOURCE_START, "EVIDENCE:\nfacts"));
+        assert!(rest.starts_with(SOURCE_END) && rest.ends_with("why?"), "{rest}");
+        assert!(split_material("an ordinary long message").is_none());
+    }
 
     #[test]
     fn a_continuation_that_retypes_the_last_sentence_is_joined_cleanly() {

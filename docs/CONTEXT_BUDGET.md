@@ -8,6 +8,9 @@ What nd-world does, and what to set in Studio.
   (`GET /api/ai/context-info` → `studio_window`). It also replaces the 16384 default of "Unsloth context window" when you set none.
 - **Workbench evidence by token budget.** With a known window, the Workbench fills a share of it with evidence (Off 15 %, Low 25 %, Medium 35 %, High 45 %, at most
   60k tokens), up to 3 passages per source, duplicates dropped (`POST …/evidence` with `max_tokens`, `per_source`). Unknown window = the old fixed counts.
+  Small models are capped at 4,000 tokens (Off, Low) or 6,000 (Medium, High) with 2 passages per source, compact ones at 12,000 or 20,000. A large model reads at
+  most what its measured prompt speed reads in 20 seconds, and at least 8,000 tokens; **Deep read** ignores that limit. When sources are left out, the answer's
+  details say "read N of M passages".
 - **History is condensed, not dropped.** The newest turns that fit a quarter of the window go in full; older ones become a short "earlier in this conversation" digest.
   The note under the composer shows `≈N of W tokens in use`.
 - **No wasted passes.** A model that has its own Effort (Studio reports its levels) answers in one request; "Extra thinking passes" brings back the written-notes passes.
@@ -56,7 +59,7 @@ request, then Settings, then the environment, then the built-in default (3 round
 - **Long input.** Before a request is sent, the prompt is measured against the window Studio reports (or an explicit `LLM_CONTEXT_TOKENS`; unknown window = nothing is
   changed), minus room for the answer (`num_predict`, else 2048) and thinking. If it does not fit:
   1. older turns are condensed into a short "earlier in this conversation" digest, oldest first, the newest message always kept;
-  2. a single text still too big (the system prompt/lore, or a pasted document or transcript in the newest message) is read in parts: each part is condensed for the task
+  2. of a Workbench chat turn only the source material is condensed; its rules and the question stay. Then a single text still too big (the system prompt/lore, or a pasted document or transcript in the newest message) is read in parts: each part is condensed for the task
      at hand (taken from the start and end of the message, or from what the user asks), the condensed parts are joined and condensed again if still too long, and that
      replaces the text. Progress notes: "reading part 3 of 7…".
 - **Limits.** Condensing loses detail that spans several parts, the task hint is a guess from the message's start and end, and each part is another request (slower).
