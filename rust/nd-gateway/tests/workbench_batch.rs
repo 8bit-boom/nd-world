@@ -283,3 +283,27 @@ async fn editing_a_batch_draft_keeps_its_batch() {
     assert_eq!(checks["batch"], json!(jid), "the edit kept the batch: {checks}");
     assert_eq!(checks["edited"], json!(true));
 }
+
+/// (SM-03) A batch answer's `secrets` and template `fields` reach the draft, the secret stays out of the public text, and the request's schema allows both.
+#[tokio::test]
+async fn a_batch_keeps_the_secret_and_the_template_fields() {
+    let answer = json!({"entities": [{"name": "Mara Voss", "kind": "character", "summary": "The harbour master.", "body": "Mara runs the harbour.", "secrets": "Mara sells the tide tables to smugglers.", "fields": {"Health": "24"}}]}).to_string();
+    let r = rig("batch_secrets", vec![answer]).await;
+    r.db().execute("INSERT INTO entity_templates (world_id, kind, name, slug, fields_json) VALUES (1, 'character', 'Sheet', 'sheet', ?1)", [r#"[{"id":"hp","label":"Health","type":"text"}]"#]).unwrap();
+    let (st, v) = r.call("POST", "/api/ai/projects/11/batch", None, Some(json!({"brief": "one harbour NPC with a secret", "count": 1, "kind": "character"}))).await;
+    assert_eq!(st, 200, "{v}");
+    let (status, res, err) = r.wait_status(v["job_id"].as_i64().unwrap(), &["completed", "failed", "error"]).await;
+    assert_eq!(status, "completed", "{err} {res}");
+    let d = r.drafts();
+    let p = &d[0].1;
+    let body = p["body"].as_str().unwrap();
+    let (public, hidden) = body.split_once("[gmonly]").unwrap_or_else(|| panic!("no GM-only block: {p}"));
+    assert!(public.contains("Mara runs the harbour.") && !public.contains("tide tables"), "{body}");
+    assert!(hidden.contains("tide tables") && hidden.contains("[/gmonly]"), "{body}");
+    assert_eq!(p["fields"]["Health"], "24", "{p}");
+    let seen = r.s.seen.lock().unwrap();
+    let schema = &seen[0]["response_format"]["json_schema"]["schema"]["properties"]["entities"];
+    assert_eq!(schema["maxItems"], 1, "{schema}");
+    assert!(schema["items"]["required"].as_array().unwrap().contains(&json!("secrets")), "{schema}");
+    assert!(schema["items"]["properties"]["fields"]["properties"]["Health"].is_object(), "{schema}");
+}

@@ -128,7 +128,7 @@ pub fn read_json(raw: &str) -> Option<Parsed> {
     parse_lenient_with(raw, &is_shape).filter(|p| is_shape(&p.value))
 }
 
-fn text_of(v: &Value) -> String {
+pub(crate) fn text_of(v: &Value) -> String {
     match v {
         Value::String(s) => s.clone(),
         Value::Null => String::new(),
@@ -195,7 +195,7 @@ fn pages_of(v: Option<&Value>) -> Vec<Value> {
     }
 }
 
-fn entity_object(o: &Map<String, Value>) -> Option<Value> {
+pub(crate) fn entity_object(o: &Map<String, Value>) -> Option<Value> {
     let name = o.get("name").or_else(|| o.get("title")).or_else(|| o.get("entity")).map(text_of).unwrap_or_default();
     if name.trim().is_empty() {
         return None;
@@ -219,9 +219,9 @@ fn entity_object(o: &Map<String, Value>) -> Option<Value> {
     Some(Value::Object(m))
 }
 
-/// The answer as `{"entities": [regular objects]}`. Anything that is not an entity is dropped.
-pub fn normalize(v: Value) -> Value {
-    let list: Vec<Value> = match &v {
+/// The entries of an answer, however it was wrapped.
+pub(crate) fn raw_list(v: &Value) -> Vec<Value> {
+    match v {
         Value::Array(a) => a.clone(),
         Value::Object(o) => match WRAPPERS.iter().find_map(|k| o.get(*k).and_then(Value::as_array)) {
             Some(a) => a.clone(),
@@ -229,7 +229,12 @@ pub fn normalize(v: Value) -> Value {
             None => vec![],
         },
         _ => vec![],
-    };
+    }
+}
+
+/// The answer as `{"entities": [regular objects]}`. Anything that is not an entity is dropped.
+pub fn normalize(v: Value) -> Value {
+    let list = raw_list(&v);
     json!({"entities": list.iter().filter_map(|e| e.as_object().and_then(entity_object)).collect::<Vec<_>>()})
 }
 

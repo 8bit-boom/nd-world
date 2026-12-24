@@ -168,6 +168,24 @@ fn request_for(db: &Connection, wid: i64, pid: i64, p: &Params, k: usize, made: 
     format!("{kind_line}\n\n{world}{prefs}\nTHE GM'S REQUEST FOR THE WHOLE BATCH (all {} entries):\n=====\n{}\n=====\n{earlier}{tags}\nThis is entry {k} of {}. Make that one entry now.{}\nReply with the JSON object {{\"entities\": [ ... ]}} holding exactly one entry.", p.count, p.brief, p.count, p.lang)
 }
 
+/// Does the request ask for a secret (English or Russian)? Then every entry must give one, in `secrets`.
+fn mentions_secret(brief: &str) -> bool {
+    brief.to_lowercase().split(|c: char| !c.is_alphanumeric()).any(|w| (w.starts_with("secret") && !w.starts_with("secretar")) || w.starts_with("секрет") || (w.starts_with("тайн") && !w.starts_with("тайник")))
+}
+
+/// The schema of one item (SM-03): exactly one entry, with the template's fields, and `secrets` required when the request asked for one
+fn item_schema(brief: &str, kinds: &[String], field_labels: &[String]) -> Value {
+    let mut s = super::gen::entity_schema(kinds, field_labels);
+    let list = &mut s["properties"]["entities"];
+    list["maxItems"] = json!(1);
+    if mentions_secret(brief) {
+        if let Some(r) = list["items"]["required"].as_array_mut() {
+            r.push(json!("secrets"));
+        }
+    }
+    s
+}
+
 /// Stage one made entity as a draft of this batch; `Ok((change id, name, flagged duplicate))`
 fn stage(db: &Connection, wid: i64, pid: i64, jid: i64, k: usize, p: &Params, e: &Value) -> Result<(i64, String, bool), String> {
     let name = name_of(e);
@@ -226,6 +244,12 @@ async fn run(cfg: Config, wid: i64, pid: i64, jid: i64, p: Params, resumed: Vec<
         return;
     };
     let (model, _) = crate::ai::resolve_model(&backend, &asked).await;
+    let schema = {
+        let Some(db) = writes::open(&cfg) else { return };
+        let hint = if p.kind.is_empty() { super::create_ctx::kind_hint_of(&db, wid, &p.brief).unwrap_or_default() } else { p.kind.clone() };
+        let labels = if hint.is_empty() { Vec::new() } else { super::create_ctx::field_labels(&db, wid, &hint) };
+        item_schema(&p.brief, &kinds, &labels)
+    };
     // one slot per item: finished ones are kept, the rest start as pending
     let mut items: Vec<Value> = (1..=p.count).map(|k| resumed.iter().find(|i| i["k"].as_i64() == Some(k) && i["state"] == json!("done")).cloned().unwrap_or_else(|| json!({"k": k, "state": "pending"}))).collect();
     let mut failures_in_a_row = 0usize;
@@ -242,7 +266,7 @@ async fn run(cfg: Config, wid: i64, pid: i64, jid: i64, p: Params, resumed: Vec<
             let made: Vec<(String, String)> = items.iter().filter(|i| i["state"] == json!("done")).map(|i| (name_of(i), i["summary"].as_str().unwrap_or("").to_string())).collect();
             (request_for(&db, wid, pid, &p, k, &made, &kinds), 2_500)
         };
-        let made = super::gen::entities_while(&backend, &model, BATCH_SYSTEM, &user, &kinds, temperature_for(k), need, &|| status_of(&cfg, jid) == "running").await;
+        let made = super::gen::entities_while(&backend, &model, BATCH_SYSTEM, &user, &schema, temperature_for(k), need, &|| status_of(&cfg, jid) == "running").await;
         // a cancel while the model was writing: the answer is dropped
         if status_of(&cfg, jid) != "running" {
             return;
@@ -283,6 +307,24 @@ async fn run(cfg: Config, wid: i64, pid: i64, jid: i64, p: Params, resumed: Vec<
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn one_entry_per_item_with_a_secret_when_the_request_asks() {
+        let kinds = vec!["character".to_string()];
+        let s = item_schema("six harbour NPCs, each with a secret", &kinds, &["Health".to_string()]);
+        crate::schema_check::assert_schema_compiles(&s);
+        let items = &s["properties"]["entities"]["items"];
+        assert_eq!(s["properties"]["entities"]["maxItems"], 1);
+        assert_eq!(items["required"], json!(["name", "kind", "body", "secrets"]));
+        assert_eq!(items["properties"]["body"]["maxLength"], 1900);
+        assert!(items["properties"]["fields"]["properties"]["Health"].is_object());
+        for key in ["page", "quote", "confidence"] {
+            assert!(items["properties"].get(key).is_none(), "{key}");
+        }
+        assert_eq!(item_schema("three guards", &kinds, &[])["properties"]["entities"]["items"]["required"], json!(["name", "kind", "body"]));
+        assert!(item_schema("с тайной каждый", &kinds, &[])["properties"]["entities"]["items"]["required"].to_string().contains("secrets"));
+        assert!(!mentions_secret("the secretary of the guild"));
+    }
 
     #[test]
     fn items_get_looser_but_stay_capped() {

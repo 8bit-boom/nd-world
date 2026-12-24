@@ -22,20 +22,63 @@ pub(crate) async fn ready(cfg: &Config, db: &rusqlite::Connection) -> Result<(Ba
     Ok((b, m))
 }
 
-/// Entities from a request: `{"entities": [...]}` read through the document importer's readers. `kinds` are the kinds the model may use.
-pub(crate) async fn entities(backend: &Backend, model: &str, system: &str, user: &str, kinds: &[String], temperature: f64, need: i64) -> Result<(Vec<Value>, bool), String> {
-    entities_while(backend, model, system, user, kinds, temperature, need, &|| true).await
+/// The longest description the grammar allows (Studio drops a bound above 1,999)
+const BODY_MAX: usize = 1900;
+
+/// (SM-03) The shape of a made entry: what the batch and from-text prompts ask for, not the document importer's (no page, quote or confidence, and
+/// with `secrets` and the template's `fields`).
+pub(crate) fn entity_schema(kinds: &[String], field_labels: &[String]) -> Value {
+    let strings = json!({"type": "array", "items": {"type": "string"}});
+    let mut props = json!({
+        "name": {"type": "string"},
+        "kind": {"type": "string", "enum": kinds},
+        "summary": {"type": "string"},
+        "body": {"type": "string", "maxLength": BODY_MAX},
+        "secrets": {"type": "string"},
+        "subtype": {"type": "string"},
+        "tags": strings.clone(),
+        "aliases": strings,
+        "relations": {"type": "array", "items": {"type": "object", "properties": {"to": {"type": "string"}, "type": {"type": "string"}}, "required": ["to"]}}
+    });
+    if !field_labels.is_empty() {
+        let fields: Map<String, Value> = field_labels.iter().map(|l| (l.clone(), json!({"type": "string"}))).collect();
+        props["fields"] = json!({"type": "object", "properties": fields});
+    }
+    json!({"type": "object", "properties": {"entities": {"type": "array", "items": {"type": "object", "properties": props, "required": ["name", "kind", "body"]}}}, "required": ["entities"]})
+}
+
+/// The document importer's reading of an answer, keeping `secrets` and the template `fields` as well.
+fn normalize_entities(v: Value) -> Value {
+    let list: Vec<Value> = proposal::raw_list(&v).iter().filter_map(Value::as_object).filter_map(|o| {
+        let mut e = proposal::entity_object(o)?;
+        let secrets = o.get("secrets").or_else(|| o.get("secret")).map(proposal::text_of).unwrap_or_default();
+        if !secrets.trim().is_empty() {
+            e["secrets"] = json!(secrets.trim());
+        }
+        if let Some(f) = o.get("fields").and_then(Value::as_object) {
+            let f: Map<String, Value> = f.iter().filter(|(_, v)| !proposal::text_of(v).trim().is_empty()).map(|(k, v)| (k.clone(), v.clone())).collect();
+            if !f.is_empty() {
+                e["fields"] = Value::Object(f);
+            }
+        }
+        Some(e)
+    }).collect();
+    json!({"entities": list})
+}
+
+/// Entities from a request: `{"entities": [...]}` read through the document importer's readers. `schema` is [`entity_schema`].
+pub(crate) async fn entities(backend: &Backend, model: &str, system: &str, user: &str, schema: &Value, temperature: f64, need: i64) -> Result<(Vec<Value>, bool), String> {
+    entities_while(backend, model, system, user, schema, temperature, need, &|| true).await
 }
 
 /// As [`entities`], and `go` is asked before each try of the ladder: false (a cancelled job) stops without another request.
-pub(crate) async fn entities_while(backend: &Backend, model: &str, system: &str, user: &str, kinds: &[String], temperature: f64, need: i64, go: &dyn Fn() -> bool) -> Result<(Vec<Value>, bool), String> {
-    let schema = prompt::schema(kinds);
+pub(crate) async fn entities_while(backend: &Backend, model: &str, system: &str, user: &str, schema: &Value, temperature: f64, need: i64, go: &dyn Fn() -> bool) -> Result<(Vec<Value>, bool), String> {
     let parse_json = |raw: &str| proposal::read_json(raw);
     let parse_lines = |raw: &str| if raw.trim().eq_ignore_ascii_case("none") { Some(json!({"entities": []})) } else { proposal::read_lines(raw) };
-    let kit = answer::Kit { parse_json: &parse_json, parse_lines: &parse_lines, normalize: proposal::normalize, system_lines: prompt::SYSTEM_LINES, lines_suffix: prompt::lines_format(), need };
+    let kit = answer::Kit { parse_json: &parse_json, parse_lines: &parse_lines, normalize: normalize_entities, system_lines: prompt::SYSTEM_LINES, lines_suffix: prompt::lines_format(), need };
     let window = crate::ai_stats::context::window_for(0);
     let prompt_tokens = crate::long_io::est(user) + crate::long_io::est(system) + 60;
-    let ask = answer::Ask { backend, model, system, user, schema: &schema, fields: vec![], think: "off", window, prompt_tokens, temperature, start_try: 1, kit: Some(&kit) };
+    let ask = answer::Ask { backend, model, system, user, schema, fields: vec![], think: "off", window, prompt_tokens, temperature, start_try: 1, kit: Some(&kit) };
     let ans = answer::ask_build(&ask, &|_, _| go()).await;
     match ans.draft {
         Some(d) => Ok((d["entities"].as_array().cloned().unwrap_or_default(), ans.cut)),
@@ -150,12 +193,13 @@ pub(crate) fn from_text(cfg: &Config, db: &rusqlite::Connection, wid: i64, pid: 
     let hint = input.get("default_kind").and_then(Value::as_str).and_then(|k| super::normalize_entity_kind(db, wid, k)).unwrap_or_default();
     let brief = super::create_ctx::brief(db, wid, pid, &hint, &text, super::create_ctx::budget_for(crate::long_io::known_window()));
     let kinds_line = kinds.join(", ");
+    let schema = entity_schema(&kinds, &if hint.is_empty() { Vec::new() } else { super::create_ctx::field_labels(db, wid, &hint) });
     let user = format!("KINDS you may use: {kinds_line}\n\n{brief}\n\nMake at most {MAX_FROM_TEXT} entries from the text between the fences.\n=====TEXT=====\n{text}\n=====END OF TEXT=====\n\nReply with the JSON object {{\"entities\": [...]}} only.");
     let Ok(handle) = tokio::runtime::Handle::try_current() else { return (500, json!({"ok": false, "detail": "The server could not start the request"})) };
     let need = (1_200 + crate::long_io::est(&text)).clamp(1_500, 12_000);
     let made = handle.block_on(async {
         let (b, m) = ready(cfg, db).await?;
-        entities(&b, &m, FROM_TEXT_SYSTEM, &user, &kinds, BASE_TEMPERATURE, need).await
+        entities(&b, &m, FROM_TEXT_SYSTEM, &user, &schema, BASE_TEMPERATURE, need).await
     });
     let (found, cut) = match made {
         Ok(x) => x,
@@ -173,9 +217,9 @@ pub(crate) fn from_text(cfg: &Config, db: &rusqlite::Connection, wid: i64, pid: 
             continue;
         }
         let mut payload: Map<String, Value> = Map::new();
-        for key in ["name", "kind", "subtype", "summary", "body", "aliases", "tags", "relations"] {
+        for key in ["name", "kind", "subtype", "summary", "body", "aliases", "tags", "relations", "secrets", "fields"] {
             if let Some(v) = e.get(key) {
-                let empty = v.as_str().is_some_and(str::is_empty) || v.as_array().is_some_and(Vec::is_empty);
+                let empty = v.as_str().is_some_and(str::is_empty) || v.as_array().is_some_and(Vec::is_empty) || v.as_object().is_some_and(Map::is_empty);
                 if !empty { payload.insert(key.into(), v.clone()); }
             }
         }

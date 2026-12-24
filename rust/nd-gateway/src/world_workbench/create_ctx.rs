@@ -79,9 +79,18 @@ fn words_of(s: &str) -> Vec<String> {
     s.to_lowercase().split(|c: char| !c.is_alphanumeric()).filter(|w| w.chars().count() >= 3).map(str::to_string).collect()
 }
 
-fn template_lines(db: &Connection, wid: i64, kind: &str) -> Vec<String> {
+/// The labels of the template the brief lists for this kind (SM-03: the made entry's `fields` may only use these)
+pub(crate) fn field_labels(db: &Connection, wid: i64, kind: &str) -> Vec<String> {
+    template_fields(db, wid, kind).into_iter().map(|f| f.label).collect()
+}
+
+fn template_fields(db: &Connection, wid: i64, kind: &str) -> Vec<crate::entity_fields::Field> {
     let blob: Option<String> = db.query_row("SELECT COALESCE(fields_json,'[]') FROM entity_templates WHERE kind=?1 AND (world_id IS NULL OR world_id=?2) ORDER BY (world_id IS NULL), id LIMIT 1", params![kind, wid], |r| r.get(0)).ok();
-    crate::entity_fields::parse_fields(&blob.unwrap_or_default()).iter().take(24).map(|f| {
+    crate::entity_fields::parse_fields(&blob.unwrap_or_default()).into_iter().take(24).collect()
+}
+
+fn template_lines(db: &Connection, wid: i64, kind: &str) -> Vec<String> {
+    template_fields(db, wid, kind).iter().map(|f| {
         let opts = if f.options.is_empty() { String::new() } else { format!(" ({})", f.options.iter().take(6).cloned().collect::<Vec<_>>().join(" / ")) };
         format!("{} [{}]{opts}", f.label, f.ftype)
     }).collect()
