@@ -1,7 +1,7 @@
 # World Workbench on small and low-quant local models: findings and plan (SM)
 
 Written 2026-12-23 against `1a672264`. Target: Unsloth Studio on a 16 GB GPU with Qwen3.5 9B, and Inkling 2 Mini or Qwen3.8 27B at Q2 / Q3_XXS, 32-70k context.
-This is a plan. No application code was changed.
+This is a plan. No application code was changed when it was written; the status of each item is in [Status](#status).
 
 **How to use it.** Do one pass at a time, in order. Each item has its problem, change, expected effect, risk, test and size (S = under an hour of edits, M = half a day, L = a day).
 Line numbers are from `1a672264`; search for the function name if they moved. File names without a folder are in `rust/nd-gateway/src/world_workbench/`.
@@ -10,6 +10,21 @@ Line numbers are from `1a672264`; search for the function name if they moved. Fi
 - **measured**: captured with a throwaway test (since deleted) that ran the real routes against a mock Studio. The test world had 80 entities of about 3,800 characters and a 32,768-token window. Tokens are characters / 4, not a real tokenizer.
 - **source**: read in the code of `unsloth` 2026.12.15 (PyPI, contains Studio) or of llama.cpp `master` on 2026-12-23. The owner's installed versions may differ.
 - **not tested**: a judgement. **No real model was run for this document**, so every "expected effect" is a prediction for the checklist in section 7 to confirm.
+
+## Status
+
+Step 1 of the combined order (section 7 of the large-model plan) is done: SM-01, 02, 03, 05, 06 and 07, tested with mocks only. **No real model was run.** Everything else is not started.
+
+| Item | Done as | Differences from the item |
+|---|---|---|
+| SM-01 | `ai_stats/prompt.rs`, `answer.rs`, `run.rs`, test helper `src/schema_check.rs` | A run that may still ask (one build, under 2 rounds) now passes the question schema, as its own `anyOf` branch, so try 1 can ask; before, only the plain try could. The one-line shape of try 2 is made from the schema, for every JSON job |
+| SM-02 | `agent.rs` | The agent's instructions also show `reasoning` first |
+| SM-03 | `gen.rs`, `batch.rs` | The last (`key: value` lines) try still reads no `secrets` or `fields` |
+| SM-05 | `light.rs`, `tools.rs`, `turn.rs` | **Left for SM-14:** dropping the STATS note when no entity id is known (no id is shown to the model yet) |
+| SM-06 | `light.rs` (`stop_loop`) | A cut `nd-script` block is closed like the others, so it runs (in the sandbox) |
+| SM-07 | `ai.rs`, `model_profile.rs`, Settings page | JSON steps are also sent no frequency penalty. An effort is still sent to a switch-only model that has levels listed in Settings or reported by Studio |
+
+**Release note (SM-07):** a presence or frequency penalty saved in Settings long ago now reaches the model.
 
 ---
 

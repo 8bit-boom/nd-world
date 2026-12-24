@@ -358,6 +358,8 @@ Wherever SM says "in small mode", the code should ask the matching `Caps` settin
 
 Each step is one run for one agent, with a commit per item and green tests at the end.
 
+**Status:** step 1 is done (details in [the small-model plan's Status](WORKBENCH_SMALL_MODELS_PLAN.md#status)). Steps 2 to 11 are not started.
+
 | Step | Items | Why here | Effort |
 |---:|---|---|---|
 | 1 | SM-01, 02, 03, 05, 06, 07 | broken today for every model | 1 day |
