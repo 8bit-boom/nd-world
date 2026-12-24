@@ -14,6 +14,9 @@ concurrency:
 jobs:
   rust:
     runs-on: ubuntu-latest
+    env:
+      # one test binary per file in rust/*/tests: with full debug info they fill the runner's disk (the linker then dies with a bus error)
+      CARGO_PROFILE_DEV_DEBUG: line-tables-only
     steps:
       - uses: actions/checkout@v4
       - uses: Swatinem/rust-cache@v2
