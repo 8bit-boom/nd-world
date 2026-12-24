@@ -4,7 +4,7 @@
 (function (root) {
   // The warning every GM copy carries (the server sends the same text; this is the page's fallback).
   var GM_COPY_WARNING = "This copy contains GM-only text and hidden entities. Do not share it with players \u2014 choose Player copy for that.";
-  var INCLUDE_KEYS = ["pictures", "notes", "clips", "summary", "transcripts"];
+  var INCLUDE_KEYS = ["pictures", "notes", "clips", "summary", "transcripts", "theme"];
 
   function ids(text) {
     return String(text == null ? "" : text).split(/[,\s]+/).map(function (x) { return parseInt(x, 10); }).filter(function (n) { return n > 0; });

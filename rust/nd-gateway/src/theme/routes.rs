@@ -1,5 +1,6 @@
 //! `GET /worlds/{id}/theme.css` (TH-04): the compiled style sheet of a world's theme, for anyone who may use that world.
 //! `GET /worlds/{id}/theme/export.json` (TH-05): the theme as a shareable file, pictures inline, for a theme manager only.
+//! `GET /worlds/{id}/theme/export.ndtheme` (TH-09): the same as a bundle, pictures and fonts as files.
 
 use super::{compile, limits::THEME_CACHE_ENTRIES, schema};
 use crate::Config;
@@ -13,9 +14,14 @@ fn world_of(path: &str) -> Option<i64> {
     (!id.is_empty() && id.len() <= 15 && id.bytes().all(|b| b.is_ascii_digit())).then(|| id.parse().ok()).flatten()
 }
 
-fn export_world_of(path: &str) -> Option<i64> {
-    let id = path.strip_prefix("/worlds/")?.strip_suffix("/theme/export.json")?;
-    (!id.is_empty() && id.len() <= 15 && id.bytes().all(|b| b.is_ascii_digit())).then(|| id.parse().ok()).flatten()
+/// The world of an export address, and whether it asks for the bundle.
+fn export_world_of(path: &str) -> Option<(i64, bool)> {
+    let rest = path.strip_prefix("/worlds/")?;
+    let (id, bundle) = match rest.strip_suffix("/theme/export.json") {
+        Some(id) => (id, false),
+        None => (rest.strip_suffix("/theme/export.ndtheme")?, true),
+    };
+    (!id.is_empty() && id.len() <= 15 && id.bytes().all(|b| b.is_ascii_digit())).then(|| id.parse().ok()).flatten().map(|id| (id, bundle))
 }
 
 pub fn handles(method: &Method, path: &str) -> bool {
@@ -78,7 +84,7 @@ fn plain(status: StatusCode, text: &str) -> Response<Body> {
 }
 
 /// The export file of a world's theme (theme manager only: the site GM, or that world's owner).
-fn export(cfg: &Config, wanted: i64, uri: &axum::http::Uri, headers: &axum::http::HeaderMap, method: &str) -> Response<Body> {
+fn export(cfg: &Config, wanted: i64, as_bundle: bool, uri: &axum::http::Uri, headers: &axum::http::HeaderMap, method: &str) -> Response<Body> {
     let Some(db) = crate::writes::open(cfg) else { return plain(StatusCode::INTERNAL_SERVER_ERROR, "database unavailable") };
     let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
     let Some(p) = crate::layout::build(&db, cfg, method, uri, headers, now) else { return plain(StatusCode::FORBIDDEN, "Only the site GM or the world's owner may export its theme.") };
@@ -91,6 +97,14 @@ fn export(cfg: &Config, wanted: i64, uri: &axum::http::Uri, headers: &axum::http
     let Ok(Value::Object(stored)) = serde_json::from_str::<Value>(&text) else { return plain(StatusCode::NOT_FOUND, "This world has no theme to export.") };
     let (theme, _) = schema::parse(&stored, schema::Source::Stored);
     let uploads = cfg.db_path.parent().map(|d| d.join("uploads")).unwrap_or_default();
+    let name: String = slug.chars().filter(|c| c.is_ascii_alphanumeric() || *c == '-' || *c == '_').take(60).collect();
+    let name = if name.is_empty() { "world".to_string() } else { name };
+    if as_bundle {
+        return match super::bundle::of_stored(&stored, accent.as_deref(), &uploads, now) {
+            Ok(bytes) => download("application/zip", &format!("{name}.ndtheme"), Body::from(bytes)),
+            Err(why) => plain(StatusCode::PAYLOAD_TOO_LARGE, &why),
+        };
+    }
     let inline = |src: &schema::AssetSrc| -> Option<Value> {
         let schema::AssetSrc::Stored { kind, url, .. } = src else { return None };
         let file = uploads.join(url.strip_prefix("/uploads/")?);
@@ -105,25 +119,28 @@ fn export(cfg: &Config, wanted: i64, uri: &axum::http::Uri, headers: &axum::http
     let file = theme.to_file(accent.as_deref(), &inline);
     let body = serde_json::to_string_pretty(&Value::Object(file)).unwrap_or_default() + "\n";
     if body.len() > super::limits::THEME_JSON_MAX_BYTES {
-        return plain(StatusCode::PAYLOAD_TOO_LARGE, "This theme is too big to export as one file.");
+        return plain(StatusCode::PAYLOAD_TOO_LARGE, "This theme is too big to export as one JSON file. Use the bundle (.ndtheme) instead.");
     }
-    let name: String = slug.chars().filter(|c| c.is_ascii_alphanumeric() || *c == '-' || *c == '_').take(60).collect();
+    download("application/json; charset=utf-8", &format!("{name}-theme.json"), Body::from(body))
+}
+
+fn download(content_type: &str, file_name: &str, body: Body) -> Response<Body> {
     Response::builder()
         .status(StatusCode::OK)
-        .header(header::CONTENT_TYPE, "application/json; charset=utf-8")
-        .header(header::CONTENT_DISPOSITION, format!("attachment; filename=\"{}-theme.json\"", if name.is_empty() { "world" } else { &name }))
+        .header(header::CONTENT_TYPE, content_type)
+        .header(header::CONTENT_DISPOSITION, format!("attachment; filename=\"{file_name}\""))
         .header(header::CACHE_CONTROL, "no-store")
         .header(header::X_CONTENT_TYPE_OPTIONS, "nosniff")
         .header("x-nd-served-by", "gateway")
-        .body(Body::from(body))
+        .body(body)
         .unwrap()
 }
 
 pub async fn serve(cfg: Arc<Config>, req: Request<Body>) -> Option<Response<Body>> {
     let (uri, headers, method) = (req.uri().clone(), req.headers().clone(), req.method().clone());
-    if let Some(wanted) = export_world_of(uri.path()) {
+    if let Some((wanted, as_bundle)) = export_world_of(uri.path()) {
         let m = method.as_str().to_string();
-        return tokio::task::spawn_blocking(move || export(&cfg, wanted, &uri, &headers, &m)).await.ok();
+        return tokio::task::spawn_blocking(move || export(&cfg, wanted, as_bundle, &uri, &headers, &m)).await.ok();
     }
     let wanted = world_of(uri.path())?;
     let asked = crate::pages::query_param(&uri, "v").unwrap_or_default();

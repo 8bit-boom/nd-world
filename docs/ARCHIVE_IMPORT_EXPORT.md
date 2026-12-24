@@ -73,6 +73,11 @@ export is a detached job writing `export_tmp/<id>.<ext>` with progress (done/tot
 file can be downloaded repeatedly for 24 h, then it is gone (410). Before and during writing the free disk is checked (estimate × 1.2 plus the reserve
 `ND_MIN_FREE_MB`). A restart sweeps leftovers. A book above its limits runs as a job too (text ceiling 100 MB).
 
+**The world's look** (TH-09): the box "The world's look" (`include.theme`, off by default) adds `theme.ndtheme` (see `WORLD_THEMES.md`) to a vault, bundle or
+tables GM copy; a player copy and the books never have it. On import, an archive with `theme.ndtheme` at its top gets its own button in the dialog: it becomes the
+GM's theme draft in the current world (`POST batches/{id}/theme {font_rights}`, before the import is started), read with the same checks as a bundle chosen on the
+theme page. The file is not read into entries.
+
 ### Round trip
 
 Export a bundle or vault, import it into another world: the entries come back exactly and a second import is "unchanged" (tested in `archive_export` /
@@ -86,7 +91,7 @@ Export files in `export_tmp` live 24 h. Nothing here touches other worlds.
 ## Routes
 
 Import (`/api/archive-import/…`): `GET options`, `POST uploads?name=`, `POST uploads/chunk`, `POST uploads/complete`, `GET batches`, `GET batches/{id}`,
-`POST batches/{id}/encoding`, `/choices`, `/start`, `/cancel`, `/continue`, `/discard`. Review and apply use the document-import routes
+`POST batches/{id}/encoding`, `/choices`, `/start`, `/cancel`, `/continue`, `/discard`, `/theme`. Review and apply use the document-import routes
 (`/api/doc-import/jobs/{id}`, `/diff`, `/apply`, `/undo`). Export (`/api/archive-export/…`): `GET options`, `POST estimate`, `POST` (prepare),
 `GET {id}`, `GET {id}/download`, `GET recent`, `POST {id}/cancel`. See `API_REFERENCE.md`.
 

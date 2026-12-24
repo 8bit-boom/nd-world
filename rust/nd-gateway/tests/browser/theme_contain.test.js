@@ -219,3 +219,22 @@ test('titles of 5, 22, 60 and 92 characters stay inside the ring or over the emb
   }
   T.sql(gw, 'UPDATE worlds SET home_title = NULL WHERE id = 1');
 });
+
+// TH-09: the extreme theme goes out as a bundle and comes back, still contained; the theme page with a long world name to copy from stays in its width
+test('the extreme theme is contained after a round trip through a bundle', { skip: pre.skip }, async () => {
+  T.sql(gw, "UPDATE worlds SET hero_style = 'everywhere' WHERE id = 1");
+  const page = await T.openLook(browser, gw, { name: 'b', w: 360, h: 760, theme: '' });
+  await importTheme(page, EXTREME('left'));
+  const bundle = await (await page.request.get(gw.base + '/worlds/1/theme/export.ndtheme')).body();
+  assert.equal(bundle.subarray(0, 2).toString(), 'PK');
+  await importTheme(page, { v: 2, name: 'Plain', bg: '#000000' });
+  const r = await page.request.post(gw.base + '/worlds/1/theme/import', { multipart: { font_rights: '1', file: { name: 't.ndtheme', mimeType: 'application/zip', buffer: bundle } }, maxRedirects: 0 });
+  assert.equal(r.status(), 303, await r.text());
+  await checkPage(page, '/', 'from a bundle');
+  T.sql(gw, "INSERT OR IGNORE INTO worlds (id, name, slug, theme_json) VALUES (2, 'The Exceedingly Long Name Of Another World That Goes On And On And On', 'long', '{\"name\":\"Another look with a long name too\",\"bg\":\"#000000\"}')");
+  await page.goto('/worlds/1/theme');
+  await page.waitForSelector('#theme-copy-from');
+  const o = await T.overflow(page);
+  assert.ok(o.scrollWidth <= o.clientWidth + 1, 'theme page ' + JSON.stringify(o));
+  await page.context().close();
+});

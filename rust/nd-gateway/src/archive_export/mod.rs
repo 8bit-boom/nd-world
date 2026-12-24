@@ -137,6 +137,9 @@ pub fn write_zip<W: Write>(w: W, plan: &Plan, layout: Layout, selection: &Select
             tables::write(&mut zip, plan)?;
         }
     }
+    if let Some(theme) = &plan.theme {
+        zip.add_bytes("theme.ndtheme", theme)?;
+    }
     zip.finish()
 }
 

@@ -390,6 +390,7 @@ const ROUTES: &[(&str, Handler)] = &[
     ("/worlds/{}/theme/draft/preset", theme_draft_preset),
     ("/worlds/{}/theme/draft/apply", theme_draft_apply),
     ("/worlds/{}/theme/draft/discard", theme_draft_discard),
+    ("/worlds/{}/theme/draft/copy", theme_draft_copy),
     ("/worlds/{}/delete", world_delete),
     ("/worlds/new", world_create),
     ("/api/worlds", api_world_create),
@@ -829,10 +830,21 @@ fn run(cfg: &Config, method: &Method, uri: &Uri, headers: &HeaderMap, body: &[u8
 }
 
 /// Entry point: reads the (small) body, tries to answer, and otherwise forwards the request - body included - to Python.
+/// The two routes that take a theme file or bundle.
+fn theme_upload_path(path: &str) -> bool {
+    path.strip_prefix("/worlds/")
+        .and_then(|rest| rest.strip_suffix("/theme/import").or_else(|| rest.strip_suffix("/theme/draft/import")))
+        .is_some_and(|id| !id.is_empty() && id.bytes().all(|b| b.is_ascii_digit()))
+}
+
 pub async fn serve(cfg: Arc<Config>, proxy: &Proxy, req: Request<Body>, peer: Option<std::net::SocketAddr>) -> Response<Body> {
     // Next to Python a big body is streamed on to it unread (MAX_BODY). With no Python behind the gateway there is nowhere to send it, so a long text (the world's Rules,
     // an entity's body, a pasted chapter) is read here up to 16 MiB instead of being refused as "not available".
-    let limit = if crate::config::python_free() { 16 * 1024 * 1024 } else { MAX_BODY };
+    let mut limit = if crate::config::python_free() { 16 * 1024 * 1024 } else { MAX_BODY };
+    // TH-09: a theme bundle is a file in a multipart form, a little larger than the bundle itself
+    if theme_upload_path(req.uri().path()) {
+        limit = limit.max(crate::theme::limits::THEME_BUNDLE_MAX_BYTES + 1024 * 1024);
+    }
     // a body of known, small length - or none at all (no Content-Length and no Transfer-Encoding: a DELETE, a bare POST)
     let small = match req.headers().get(header::CONTENT_LENGTH) {
         Some(v) => v.to_str().ok().and_then(|v| v.parse::<usize>().ok()).map_or(false, |n| n <= limit),

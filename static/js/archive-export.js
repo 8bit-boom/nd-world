@@ -16,7 +16,7 @@
     return {
       what: state.value, kind: $("kind").value, folder: $("folder").value, tag: $("tag").value, campaign_id: $("campaign_id").value, ids: $("ids").value,
       layout: checked("layout"), audience: checked("audience"), background: $("background").checked,
-      include: { pictures: $("inc_pictures").checked, notes: $("inc_notes").checked, clips: $("inc_clips").checked, summary: $("inc_summary").checked, transcripts: $("inc_transcripts").checked },
+      include: { pictures: $("inc_pictures").checked, notes: $("inc_notes").checked, clips: $("inc_clips").checked, summary: $("inc_summary").checked, transcripts: $("inc_transcripts").checked, theme: $("inc_theme").checked },
     };
   }
   function showFields() {
@@ -96,7 +96,7 @@
     (o.kinds || []).forEach(function (k) { var op = document.createElement("option"); op.value = k.id; op.textContent = k.label; $("kind").appendChild(op); });
     (o.campaigns || []).forEach(function (c) { var op = document.createElement("option"); op.value = String(c.id); op.textContent = c.name; $("campaign_id").appendChild(op); });
     var d = o.include_defaults || {};
-    ["pictures", "notes", "clips", "summary", "transcripts"].forEach(function (k) { $("inc_" + k).checked = !!d[k]; });
+    ["pictures", "notes", "clips", "summary", "transcripts", "theme"].forEach(function (k) { $("inc_" + k).checked = !!d[k]; });
     var pre = new URLSearchParams(window.location.search).get("ids");
     if (pre) { state.value = "ids"; $("ids").value = pre; }
     refresh();

@@ -297,6 +297,21 @@ fn unreadable(theme_json: &str, accent: &str) -> Vec<Value> {
     said.into_iter().map(Value::String).collect()
 }
 
+/// TH-09: the other worlds this person manages that have a theme to copy.
+fn copy_worlds(db: &Connection, here: i64, user: i64, is_gm: bool) -> Vec<Value> {
+    let rows: Vec<(i64, String, String)> = db
+        .prepare("SELECT id, name, theme_json FROM worlds WHERE id != ?1 AND COALESCE(theme_json, '') NOT IN ('', '{}') ORDER BY name COLLATE NOCASE, id")
+        .and_then(|mut s| s.query_map([here], |r| Ok((r.get(0)?, r.get::<_, Option<String>>(1)?.unwrap_or_default(), r.get(2)?))).map(|it| it.flatten().collect()))
+        .unwrap_or_default();
+    rows.into_iter()
+        .filter(|(w, _, _)| crate::theme::draft::manages(db, *w, user, is_gm))
+        .map(|(w, name, theme)| {
+            let look = serde_json::from_str::<Value>(&theme).ok().and_then(|v| v.get("name").and_then(Value::as_str).map(str::to_string)).unwrap_or_default();
+            json!({"id": w, "name": name, "theme": look})
+        })
+        .collect()
+}
+
 /// `GET /worlds/<id>/theme` (TH-12): the theme buttons, this person's draft and a preview of the real pages; for the site GM or the world's owner.
 fn theme_page(pages: &Pages, db: &Connection, mut p: PageCtx, id: i64, headers: &HeaderMap) -> Option<Response<Body>> {
     let Some(w) = row(db, "SELECT * FROM worlds WHERE id = ?1", id) else { return Some(refusal(404)) };
@@ -315,6 +330,7 @@ fn theme_page(pages: &Pages, db: &Connection, mut p: PageCtx, id: i64, headers: 
     }
     let entity: Option<i64> = db.query_row("SELECT id FROM entities WHERE world_id = ?1 ORDER BY LENGTH(COALESCE(body, '')) > 0 DESC, updated_at DESC, id DESC LIMIT 1", [id], |r| r.get(0)).ok();
     p.ctx.insert("preview_entity".into(), json!(entity));
+    p.ctx.insert("copy_worlds".into(), Value::Array(copy_worlds(db, id, p.user_id, p.is_gm)));
     p.ctx.insert("theme_people".into(), json!(crate::theme::draft::people(db, id)));
     p.ctx.insert("edit_world".into(), Value::Object(w));
     render_with(pages, "theme_edit.html", p.ctx, headers)

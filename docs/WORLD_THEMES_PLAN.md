@@ -457,6 +457,13 @@ Executors use the default unless the owner says otherwise. OD-1 to OD-10 keep th
     same colours they share one set of rules. An import whose sheet would pass 128 KiB is refused with its size. A themed world prints black on white.
   - TH-23: `paper` is the handout's texture key. Acted rows of the turn order are drawn at 75 % opacity, so their contrast is below 7:1 there. The screen and
     handout sheets are served to the GM's side only.
+- Pass 6 ("Offline and shared"): done. TH-08 (`192bf565`) and TH-09. Where it differs from the text above:
+  - TH-08: the Content-Security-Policy is a `<meta>` tag in `base.html`, not a header. The fonts come from the `@fontsource` npm packages; every preset family could
+    be shipped, so the substitute list is empty. `@font-face` is written into the page, not the theme sheet. Russian text in a font without Cyrillic falls back to
+    EB Garamond or Exo 2. A theme font is named by its asset name in the three font keys and needs the box "I may use the fonts in this file".
+  - TH-09: the theme import routes did not move to `UPLOAD_ROUTES`; they keep their buffered handler with a 25 MiB body limit, and convert outside the write lock
+    as before. No `preview.webp` is written (nothing makes one yet); one in a bundle is ignored. A bundle may unpack to at most 48 MiB and is refused whole for a
+    bad entry. "Copy the look" makes a draft, not a live theme. The look is exported with a GM copy only.
 - Parked: TH-15.
 
 **Not verified for this plan:** speed and battery on a real phone (ambience and large backgrounds in particular), any real AI model, font licences and sizes, the cost of the TH-18 filter limits on real hardware (software rendering held 60 frames a second with one 40 px blur turning), and browsers other than Chromium.

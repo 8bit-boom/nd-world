@@ -27,11 +27,13 @@ pub struct Include {
     pub summary: bool,
     pub transcripts: bool,
     pub tsv: bool,
+    /// the look of the world as `theme.ndtheme` (TH-09); a GM copy only
+    pub theme: bool,
 }
 
 impl Default for Include {
     fn default() -> Self {
-        Include { pictures: DEFAULT_INCLUDE_PICTURES, clips: DEFAULT_INCLUDE_CLIPS, notes: DEFAULT_INCLUDE_NOTES, summary: DEFAULT_INCLUDE_SUMMARY, transcripts: DEFAULT_INCLUDE_TRANSCRIPTS, tsv: DEFAULT_INCLUDE_TSV }
+        Include { pictures: DEFAULT_INCLUDE_PICTURES, clips: DEFAULT_INCLUDE_CLIPS, notes: DEFAULT_INCLUDE_NOTES, summary: DEFAULT_INCLUDE_SUMMARY, transcripts: DEFAULT_INCLUDE_TRANSCRIPTS, tsv: DEFAULT_INCLUDE_TSV, theme: false }
     }
 }
 
@@ -39,11 +41,11 @@ impl Include {
     pub fn from_json(v: &Value) -> Include {
         let d = Include::default();
         let b = |k: &str, dflt: bool| v.get(k).and_then(Value::as_bool).unwrap_or(dflt);
-        Include { pictures: b("pictures", d.pictures), clips: b("clips", d.clips), notes: b("notes", d.notes), summary: b("summary", d.summary), transcripts: b("transcripts", d.transcripts), tsv: b("tsv", d.tsv) }
+        Include { pictures: b("pictures", d.pictures), clips: b("clips", d.clips), notes: b("notes", d.notes), summary: b("summary", d.summary), transcripts: b("transcripts", d.transcripts), tsv: b("tsv", d.tsv), theme: b("theme", d.theme) }
     }
 
     pub fn to_json(&self) -> Value {
-        json!({"pictures": self.pictures, "clips": self.clips, "notes": self.notes, "summary": self.summary, "transcripts": self.transcripts, "tsv": self.tsv})
+        json!({"pictures": self.pictures, "clips": self.clips, "notes": self.notes, "summary": self.summary, "transcripts": self.transcripts, "tsv": self.tsv, "theme": self.theme})
     }
 }
 
@@ -252,6 +254,8 @@ pub struct Plan {
     pub templates: Vec<TemplateOut>,
     /// pictures and clips whose file is gone or is not an upload of this instance
     pub media_missing: usize,
+    /// `theme.ndtheme`, when asked for and the world has a look of its own
+    pub theme: Option<Vec<u8>>,
 }
 
 fn text(m: &Map<String, Value>, k: &str) -> String {
@@ -267,6 +271,10 @@ pub fn export_id(wid: i64, slug: &str, created: &str) -> String {
     use sha2::{Digest, Sha256};
     let h: String = Sha256::digest(format!("nd-export:{wid}:{slug}:{created}").as_bytes()).iter().map(|b| format!("{b:02x}")).collect();
     h[..32].to_string()
+}
+
+fn now_secs() -> u64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0)
 }
 
 /// The file of an `/uploads/…` url inside the uploads folder; `None` for anything else (a built-in image, a link, a path that climbs out).
@@ -306,7 +314,7 @@ impl Plan {
 
     /// Rough size of the zip before compression: text plus the media files.
     pub fn estimate_bytes(&self) -> u64 {
-        let mut n: u64 = 0;
+        let mut n: u64 = self.theme.as_ref().map_or(0, |t| t.len() as u64);
         for e in &self.ents {
             n += (e.name.len() + e.summary.len() + e.body.len() + 400) as u64 + e.notes.iter().map(|x| x.content.len() as u64).sum::<u64>();
             n += e.pictures.iter().map(|p| std::fs::metadata(&p.path).map(|m| m.len()).unwrap_or(0)).sum::<u64>();
@@ -524,7 +532,14 @@ pub fn build(db: &Connection, uploads: &Path, wid: i64, audience: Audience, sel:
         }
     }
     let created = text(&w, "created_at");
-    Ok(Plan { export_id: export_id(wid, &world_slug, &created), world_name, world_slug, audience, include: inc.clone(), ents, left_out, templates, media_missing })
+    let mut theme = None;
+    if inc.theme && audience == Audience::Gm {
+        if let Some(Value::Object(stored)) = serde_json::from_str::<Value>(&text(&w, "theme_json")).ok().filter(|v| v.as_object().is_some_and(|o| !o.is_empty())) {
+            let accent = Some(text(&w, "accent")).filter(|a| crate::theme::schema::is_hex(a));
+            theme = Some(crate::theme::bundle::of_stored(&stored, accent.as_deref(), uploads, now_secs())?);
+        }
+    }
+    Ok(Plan { theme, export_id: export_id(wid, &world_slug, &created), world_name, world_slug, audience, include: inc.clone(), ents, left_out, templates, media_missing })
 }
 
 #[cfg(test)]

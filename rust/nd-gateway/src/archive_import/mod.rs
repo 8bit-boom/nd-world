@@ -65,6 +65,7 @@ enum Route {
     Continue(i64),
     Discard(i64),
     Thumb(i64, i64),
+    Theme(i64),
 }
 
 fn num(s: &str) -> Option<i64> {
@@ -86,6 +87,7 @@ fn parse(method: &Method, path: &str) -> Option<Route> {
         ("POST", ["api", "archive-import", "batches", id, "cancel"]) => Some(Route::Cancel(num(id)?)),
         ("POST", ["api", "archive-import", "batches", id, "continue"]) => Some(Route::Continue(num(id)?)),
         ("POST", ["api", "archive-import", "batches", id, "discard"]) => Some(Route::Discard(num(id)?)),
+        ("POST", ["api", "archive-import", "batches", id, "theme"]) => Some(Route::Theme(num(id)?)),
         ("GET", ["api", "archive-import", "batches", id, "items", idx, "thumb"]) => Some(Route::Thumb(num(id)?, idx.parse::<i64>().ok().filter(|n| *n >= 0)?)),
         _ => None,
     }
@@ -209,9 +211,84 @@ fn blocking(cfg: &Config, route: Route, wid: i64, user_id: i64, body: &[u8], lan
         },
         Route::Cancel(id) => body_of(StatusCode::OK, &json!({"ok": run::cancel(&db, wid, id)})),
         Route::Discard(id) => discard(cfg, &db, wid, id),
+        Route::Theme(id) => offer_theme(cfg, &db, wid, user_id, id, &input),
         Route::Thumb(id, idx) => thumb(cfg, &db, wid, id, idx),
         Route::Upload | Route::Chunk | Route::Complete => detail(StatusCode::NOT_IMPLEMENTED, "Not here"),
     }
+}
+
+/// The `theme.ndtheme` at the top of an archive.
+fn theme_item(items: &[inventory::Item]) -> Option<&inventory::Item> {
+    items.iter().find(|i| i.parent_idx < 0 && i.path == "theme.ndtheme" && i.size > 0 && i.size <= crate::theme::limits::THEME_BUNDLE_MAX_BYTES as i64)
+}
+
+/// `POST batches/{id}/theme {font_rights}` (TH-09): the archive's `theme.ndtheme` as this GM's theme draft in this world. It is read with the same
+/// checks as a bundle chosen on the theme page; nothing is live until the draft is applied there.
+fn offer_theme(cfg: &Config, db: &Connection, wid: i64, user_id: i64, id: i64, input: &Value) -> Response<Body> {
+    let row: Option<(String, String, String)> = db.query_row("SELECT status, format, name_encoding FROM archive_imports WHERE id=?1 AND world_id=?2", params![id, wid], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?))).optional().ok().flatten();
+    let Some((status, format, encoding)) = row else { return detail(StatusCode::NOT_FOUND, "No such archive import in this world") };
+    if status != "listed" {
+        return detail(StatusCode::CONFLICT, "The look can only be taken from an archive before the import is started");
+    }
+    let items = load_items(db, id);
+    let Some(item) = theme_item(&items) else { return detail(StatusCode::NOT_FOUND, "This archive has no theme.ndtheme at its top") };
+    let bytes = match member_bytes(cfg, id, &format, &encoding, item.idx) {
+        Ok(b) => b,
+        Err(why) => return detail(StatusCode::BAD_REQUEST, &why),
+    };
+    let root = cfg.db_path.parent().map(|p| p.join("uploads")).unwrap_or_else(|| std::path::PathBuf::from("uploads"));
+    let refused = |r: crate::theme::intake::Refused| body_of(StatusCode::BAD_REQUEST, &json!({"ok": false, "detail": r.detail, "notes": crate::theme::schema::notes_value(&r.notes)}));
+    let read = match crate::theme::intake::read(&bytes, input["font_rights"].as_bool() == Some(true), &root.join("_gateway")) {
+        Ok(r) => r,
+        Err(r) => return refused(r),
+    };
+    let failed = || detail(StatusCode::INTERNAL_SERVER_ERROR, "The theme draft could not be saved");
+    if db.execute_batch("BEGIN IMMEDIATE").is_err() {
+        return failed();
+    }
+    let now = store::now();
+    match crate::theme::intake::store(db, &root, wid, user_id, read, true, now) {
+        Ok(done) => {
+            if db.execute_batch("COMMIT").is_err() {
+                let _ = db.execute_batch("ROLLBACK");
+                for f in &done.created {
+                    let _ = std::fs::remove_file(f);
+                }
+                return failed();
+            }
+            for f in &done.removals {
+                let _ = std::fs::remove_file(f);
+            }
+            body_of(StatusCode::OK, &json!({"ok": true, "detail": done.summary, "notes": crate::theme::schema::notes_value(&done.notes), "url": format!("/worlds/{wid}/theme")}))
+        }
+        Err(r) => {
+            let _ = db.execute_batch("ROLLBACK");
+            refused(r)
+        }
+    }
+}
+
+/// One file of a listed archive, unpacked under the import's limits and removed again.
+fn member_bytes(cfg: &Config, id: i64, format: &str, encoding: &str, idx: i64) -> Result<Vec<u8>, String> {
+    let dir = store::tmp_dir(cfg, id);
+    let path = dir.join("archive.bin");
+    let gone = || "The archive is not there any more. Upload it again.".to_string();
+    if !path.is_file() {
+        return Err(gone());
+    }
+    let format = match format {
+        "7z" => detect::Format::SevenZ,
+        "rar" => detect::Format::Rar,
+        _ => detect::Format::Zip,
+    };
+    let limits = Limits::from_env();
+    let mut budget = safety::Budget::new(limits.clone(), limits.list_secs, Arc::new(std::sync::atomic::AtomicBool::new(false))).with_disk(&dir);
+    let mut reader = open_reader(format, &path, Some(encoding).filter(|e| names::is_known(e))).map_err(|r| r.message)?;
+    reader.list(&mut budget).map_err(|r| r.message)?;
+    let out = tempfile::tempdir_in(&dir).map_err(|_| gone())?;
+    let done = reader.extract(&[idx as usize], out.path(), &mut budget).map_err(|r| r.message)?;
+    done.into_iter().next().ok_or_else(gone)?.1?;
+    std::fs::read(safety::member_path(out.path(), idx as usize)).map_err(|_| gone())
 }
 
 /// `GET batches/{id}/items/{idx}/thumb`: an unpacked picture of this batch, for the review list (GM only; never cached).
@@ -290,6 +367,10 @@ pub fn view(db: &Connection, wid: i64, id: i64) -> Option<Value> {
         batch["same_archive"] = json!({"batch_id": other, "date": sources::date_of(at), "text": format!("This exact archive was imported on {}. Entries that have not changed since are skipped by default.", sources::date_of(at))});
     }
     let items = load_items(db, id);
+    // TH-09: an nd-world export (or any archive) with the world's look at its top
+    if theme_item(&items).is_some() {
+        batch["theme_bundle"] = json!(true);
+    }
     let ai_ready = crate::ai::backend(db).is_some();
     let window = crate::ai_stats::context::window_for(0);
     let est = inventory::estimate(&items, ai_ready, window, crate::ai_stats::answer::think_room(""), crate::doc_import::job::seconds_per_part(db, ""));
@@ -625,6 +706,11 @@ fn list_into_db(cfg: &Config, db: &Connection, bid: i64, format: detect::Format,
     tx.execute("UPDATE archive_imports SET format=?1, name_encoding=?2, counts_json=?3 WHERE id=?4", params![format.word(), encoding, counts.to_string(), bid]).map_err(|_| safety::Refusal::new(500, "Could not record the files"))?;
     tx.commit().map_err(|_| safety::Refusal::new(500, "Could not record the files"))?;
     recognise_nd_export(db, bid, reader.as_mut(), &mut budget, &entries);
+    // TH-09: the world's look is not a file to read into entries; it has its own button
+    let _ = db.execute(
+        "UPDATE archive_import_items SET class='ignored', reason='The look of the world: import it with its own button above the list' WHERE batch_id=?1 AND parent_idx=-1 AND path='theme.ndtheme'",
+        params![bid],
+    );
     Ok(())
 }
 

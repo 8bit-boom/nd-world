@@ -4,6 +4,8 @@ pub const THEME_JSON_MAX_BYTES: usize = 4 * 1024 * 1024;
 pub const THEME_ROW_MAX_BYTES: usize = 32 * 1024;
 pub const THEME_BUNDLE_MAX_BYTES: usize = 24 * 1024 * 1024;
 pub const THEME_BUNDLE_MAX_FILES: usize = 40;
+/// What the files of a bundle may add up to once unpacked.
+pub const THEME_BUNDLE_UNPACKED_MAX_BYTES: u64 = 48 * 1024 * 1024;
 pub const THEME_SVG_MAX_BYTES: usize = 256 * 1024;
 pub const THEME_SVG_MAX_NODES: usize = 2_000;
 /// Filters in a drawing (TH-18 a): how many, how many steps each, and the largest blur and turbulence detail.

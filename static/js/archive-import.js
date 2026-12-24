@@ -219,6 +219,7 @@
     body().innerHTML = '<p class="nd-stats-sub"><strong>' + esc(b.name) + "</strong> · " + esc(b.format.toUpperCase()) + " · " + esc(core.formatSize(b.size)) + " · " + S.items.length.toLocaleString("en-US") + " files" + (ignored ? " (" + ignored + " of them junk, skipped)" : "") + "." + (b.note ? " " + esc(b.note) : "") + "</p>" +
       (b.same_archive ? '<p class="nd-stats-sub" id="nd-ai-same" role="status">♻ ' + esc(b.same_archive.text) + "</p>" : "") +
       (b.nd_export ? '<p class="nd-stats-sub" id="nd-ai-ndbanner">📦 ' + esc(b.nd_export.text) + "</p>" : "") +
+      (b.theme_bundle ? '<div class="nd-stats-sub nd-ai-theme" id="nd-ai-theme"><p>🎨 This archive carries the world’s look (theme.ndtheme).</p><label><input type="checkbox" id="nd-ai-fonts"> I may use the fonts in this file</label> <button type="button" id="nd-ai-themego">Make it my theme draft</button><p id="nd-ai-themesaid" role="status"></p></div>' : "") +
       encodingHtml(b) +
       '<p class="nd-stats-note nd-ai-summary" id="nd-ai-summary" role="status"></p><p class="nd-stats-err" id="nd-ai-warn" role="alert"></p>' +
       presetHtml() + bulkHtml() + '<div id="nd-ai-tree" class="nd-ai-tree">' + treeHtml() + "</div>" + optionsHtml() +
@@ -260,7 +261,23 @@
     return n;
   }
 
+  // TH-09: the archive's look becomes a theme draft; it is applied (or not) on the world's theme page
+  function wireTheme() {
+    var go = $("nd-ai-themego");
+    if (!go) { return; }
+    go.onclick = async function () {
+      var said = $("nd-ai-themesaid");
+      go.disabled = true;
+      said.textContent = "Reading the look…";
+      var r = await api("POST", "/api/archive-import/batches/" + S.batch.id + "/theme", { font_rights: $("nd-ai-fonts").checked });
+      go.disabled = false;
+      var notes = (r.data.notes || []).map(function (n) { return "<li>" + esc(n.text) + "</li>"; }).join("");
+      said.innerHTML = esc(r.data.detail || "The look could not be read.") + (r.ok && r.data.url ? ' <a href="' + attr(r.data.url) + '" target="_blank" rel="noopener">Open the theme page to preview and apply it</a>' : "") + (notes ? "<ul>" + notes + "</ul>" : "");
+    };
+  }
+
   function wireInventory() {
+    wireTheme();
     var tree = $("nd-ai-tree");
     tree.addEventListener("click", function (e) {
       var t = e.target.closest(".nd-ai-tog");

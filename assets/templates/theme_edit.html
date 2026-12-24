@@ -77,20 +77,28 @@
     <div class="theme-presets">
       {% for preset_key in game_preset_keys %}{{ theme_preset_button(preset_key, theme_presets[preset_key]) }}{% endfor %}
     </div>
-    <p class="theme-note" style="margin:0 0 .5rem">Or import your own custom JSON theme:</p>
+    <p class="theme-note" style="margin:0 0 .5rem">Or import your own theme: a JSON file, or a bundle (.ndtheme) with its pictures and fonts.</p>
     <form method="post" action="/worlds/{{ edit_world.id }}/theme/draft/import" enctype="multipart/form-data" class="theme-import">
-      <label style="font-size:.82rem;color:var(--text-dim)">Import from JSON</label>
+      <label style="font-size:.82rem;color:var(--text-dim)">Import a file</label>
       <div class="form-dropzone" data-dropzone style="padding:.3rem .6rem;display:inline-block">
-        <input type="file" name="file" accept="application/json,.json"/>
+        <input type="file" name="file" accept="application/json,.json,.ndtheme,.zip"/>
       </div>
       <button type="submit" class="btn-cancel">Upload &amp; Preview</button>
       <label class="theme-check"><input type="checkbox" name="font_rights" value="1"/> I may use the fonts in this file</label>
       <label for="theme-paste" style="flex:1 1 100%;font-size:.82rem;color:var(--text-dim)">Paste the AI's answer here (instead of a file)</label>
       <textarea id="theme-paste" name="text" rows="4" spellcheck="false" maxlength="4000000"></textarea>
     </form>
+    {% if copy_worlds %}
+    <form method="post" action="/worlds/{{ edit_world.id }}/theme/draft/copy" class="theme-actions theme-copy">
+      <label for="theme-copy-from">Copy the look from another world</label>
+      <select id="theme-copy-from" name="from">{% for w in copy_worlds %}<option value="{{ w.id }}">{{ w.name }}{% if w.theme %} — {{ w.theme }}{% endif %}</option>{% endfor %}</select>
+      <button type="submit" class="btn-cancel">Copy &amp; Preview</button>
+    </form>
+    {% endif %}
     {% if edit_theme %}
     <div class="theme-actions">
-      <a href="/worlds/{{ edit_world.id }}/theme/export.json" class="btn-cancel" download>⬇ Export the live theme (JSON file)</a>
+      <a href="/worlds/{{ edit_world.id }}/theme/export.ndtheme" class="btn-cancel" download>⬇ Export the live theme (bundle .ndtheme)</a>
+      <a href="/worlds/{{ edit_world.id }}/theme/export.json" class="btn-cancel" download>⬇ Export as a JSON file</a>
       <form method="post" action="/worlds/{{ edit_world.id }}/theme/clear" style="margin:0" onsubmit="return confirm('Remove the theme now? Everyone sees the default look at once.')">
         <button type="submit" class="btn-cancel" style="color:var(--neon2-ink, var(--neon2))">Clear theme</button>
       </form>

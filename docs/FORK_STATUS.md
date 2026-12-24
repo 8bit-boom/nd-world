@@ -35,13 +35,18 @@ list is dominated by invalid/test-only probes and the explicit exceptions above,
 - [x] TH-07 `shape` (six matched sets or corner / line / depth words), `areas` (15 parts of the app) and `kinds`, with readable letters worked out per surface and person look; High contrast unchanged.
 - [x] TH-21 `ornaments` (eight nine-part frames, divider, heading mark, list bullet) and `brand` (logo, name, tab icon) in the bar.
 - Differences from the plan: `docs/WORLD_THEMES_PLAN.md` section 6. Not verified: a real phone, browsers other than Chromium.
-- Not built yet (later passes): local fonts, `.ndtheme` bundles, editor, gallery, AI helper, extra CSS.
+- Not built yet (later passes): editor, gallery, AI helper, extra CSS.
 
 ### World themes, pass 5 ("Safe to try")
 - [x] TH-12 a theme page (`/worlds/{id}/theme`): presets, import and paste make a draft only its author sees, with a preview of the real pages; Apply / Discard.
 - [x] TH-10 `surfaces` (per kind of page, `entity.kinds`), `modes` (light and dark pair), black-on-white printing; a player's sheet names nothing of the GM's.
 - [x] TH-23 `surfaces.display`: the second screen, turn order and handouts follow the theme (7:1 on screen); without it they are unchanged.
 - Differences from the plan: `docs/WORLD_THEMES_PLAN.md` section 6. Not verified: a real TV, phone or printer, browsers other than Chromium.
+
+### World themes, pass 6 ("Offline and shared")
+- [x] TH-08 fonts are served by this server (31 families, about 2.4 MB, licences beside them); no request goes to Google; a theme may carry its own font file.
+- [x] TH-09 `.ndtheme` bundles (export, import), "Copy the look from another world", the look in the world archive export and offered by the archive import.
+- Differences from the plan: `docs/WORLD_THEMES_PLAN.md` section 6. Not verified: a real phone, browsers other than Chromium, bundles zipped by Windows or macOS tools.
 
 ## Everyday QoL (2026-12-08)
 - [x] Browser-local entity draft recovery with a leave-page warning; passwords and one-time codes are never stored, and drafts are never published automatically.

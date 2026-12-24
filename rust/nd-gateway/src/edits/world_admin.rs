@@ -613,101 +613,45 @@ fn import_theme(c: &mut Ctx, ids: &[i64], draft: bool) -> Option<Response<Body>>
         (None, None) => return None,
     };
     row(&c.db, "SELECT id FROM worlds WHERE id = ?1", ids[0])?;
-    let refuse = |c: &Ctx, detail: &str| theme_answer(c, ids[0], StatusCode::BAD_REQUEST, detail, &[]);
-    if bytes.len() > theme::limits::THEME_JSON_MAX_BYTES {
-        return refuse(c, &format!("That file is larger than {} MiB.", theme::limits::THEME_JSON_MAX_BYTES / (1024 * 1024)));
-    }
-    let Ok(text) = std::str::from_utf8(bytes) else { return refuse(c, "That file is not UTF-8 text.") };
-    let text = text.strip_prefix('\u{feff}').unwrap_or(text);
-    let (data, tidied) = match theme::reader::read(text) {
+    let root = uploads_root(c)?;
+    let refused = |c: &Ctx, r: theme::intake::Refused| theme_answer(c, ids[0], StatusCode::BAD_REQUEST, &r.detail, &r.notes);
+    // the slow part (unpacking, cleaning, decoding, converting) holds no write lock: this request runs in a read transaction until here (TH-17 g)
+    let read = match theme::intake::read(bytes, f.get("font_rights") == Some("1"), &root.join("_gateway")) {
         Ok(read) => read,
-        Err(why) => return refuse(c, &why),
+        Err(r) => return refused(c, r),
     };
-    let (parsed, mut notes) = theme::schema::parse(&data, theme::schema::Source::File);
-    for text in tidied.into_iter().rev() {
-        notes.insert(0, theme::schema::Note { path: String::new(), level: theme::schema::Level::Info, text });
-    }
-    if parsed.has_nothing(false) {
-        return theme_answer(c, ids[0], StatusCode::BAD_REQUEST, "Nothing in that file is a theme setting this server can use, so nothing was applied.", &notes);
-    }
-    let mut parsed = parsed;
-    let had_emblem = parsed.hero.emblem.is_some();
-    // TH-08: a font file is only kept when the person says they may use it
-    if f.get("font_rights") != Some("1") {
-        let before = parsed.assets.len();
-        parsed.assets.retain(|(name, a)| {
-            if a.is_font() {
-                notes.push(theme::schema::Note { path: format!("assets.{name}"), level: theme::schema::Level::Dropped, text: format!("the font \"{name}\" was not used: tick \"I may use the fonts in this file\" and import it again") });
-            }
-            !a.is_font()
-        });
-        if parsed.assets.len() < before {
-            parsed.prune(&mut notes);
-        }
-    }
-    // the slow part (cleaning, decoding, converting) holds no write lock: this request runs in a read transaction until here (TH-17 g)
-    let ready = theme::assets::prepare(&mut parsed, &mut notes);
-    // and again: a drawing that was refused can leave nothing behind, and then the live theme must stay as it is (TH-17 a)
-    if parsed.has_nothing(had_emblem) {
-        return theme_answer(c, ids[0], StatusCode::BAD_REQUEST, "Nothing in that file could be used once its drawings and pictures were checked, so nothing was applied.", &notes);
-    }
-    let own_fonts = theme::assets::Prepared::fonts(&ready);
     c.db.execute_batch("COMMIT; BEGIN IMMEDIATE").ok()?;
     row(&c.db, "SELECT id FROM worlds WHERE id = ?1", ids[0])?;
-    let _ = crate::startup::ensure_theme_tables(&c.db);
     let now = SystemTime::now().duration_since(UNIX_EPOCH).ok()?.as_secs() as i64;
+    match theme::intake::store(&c.db, &root, ids[0], c.p.user_id, read, draft, now) {
+        Ok(done) => {
+            c.created.extend(done.created);
+            c.removals.extend(done.removals);
+            theme_answer(c, ids[0], StatusCode::OK, &done.summary, &done.notes)
+        }
+        Err(r) => refused(c, r),
+    }
+}
+
+/// `POST /worlds/{id}/theme/draft/copy` (TH-09): the look of another world the person manages, files and all, as this person's draft here.
+pub(super) fn theme_draft_copy(c: &mut Ctx, ids: &[i64]) -> Option<Response<Body>> {
+    let f = c.form()?;
+    let from: i64 = required(&f, "from")?.parse().ok()?;
+    row(&c.db, "SELECT id FROM worlds WHERE id = ?1", ids[0])?;
+    // the same words whether the other world does not exist or is not theirs
+    if from == ids[0] || !theme::draft::manages(&c.db, from, c.p.user_id, c.p.is_gm) {
+        return theme_answer(c, ids[0], StatusCode::FORBIDDEN, "You can only copy the look of another world that you manage.", &[]);
+    }
     let root = uploads_root(c)?;
-    let written = match theme::assets::write(&c.db, &root, ids[0], &mut parsed, ready, now) {
-        Ok(w) => w,
-        Err((why, partial)) => {
-            theme::assets::undo(&c.db, &partial);
-            return theme_answer(c, ids[0], StatusCode::BAD_REQUEST, &why, &notes);
+    let done = theme::intake::from_world(&c.db, &root, from).and_then(|read| theme::intake::store(&c.db, &root, ids[0], c.p.user_id, read, true, unix_now()));
+    match done {
+        Ok(done) => {
+            c.created.extend(done.created);
+            c.removals.extend(done.removals);
+            theme_answer(c, ids[0], StatusCode::OK, &done.summary, &done.notes)
         }
-    };
-    c.created.extend(written.files.iter().cloned());
-    let accent = parsed.flat.get("accent").and_then(|v| v.as_str()).map(str::to_string);
-    let stored = Value::Object(parsed.to_stored());
-    let stored_text = nd_render::py_dumps(&stored);
-    if stored_text.len() > theme::limits::THEME_ROW_MAX_BYTES {
-        theme::assets::undo(&c.db, &written);
-        c.created.retain(|f| !written.files.contains(f));
-        return theme_answer(c, ids[0], StatusCode::BAD_REQUEST, &format!("That theme is larger than {} KiB once cleaned.", theme::limits::THEME_ROW_MAX_BYTES / 1024), &notes);
+        Err(r) => theme_answer(c, ids[0], StatusCode::BAD_REQUEST, &r.detail, &r.notes),
     }
-    // TH-10: a sheet over the limit would be shown as nothing at all, so it is refused here with the reason
-    let sheet_accent = accent.clone().or_else(|| row(&c.db, "SELECT accent FROM worlds WHERE id = ?1", ids[0])?.get("accent")?.as_str().map(str::to_string)).unwrap_or_default();
-    let sheet_bytes = theme::compile::compile_full(&parsed, &sheet_accent, true).len();
-    if sheet_bytes > theme::limits::THEME_CSS_MAX_BYTES {
-        theme::assets::undo(&c.db, &written);
-        c.created.retain(|f| !written.files.contains(f));
-        let detail = format!("That theme makes a style sheet of {} KiB, more than the {} KiB a page takes, so nothing was applied. Use fewer `areas`, `surfaces` or background layers.", sheet_bytes / 1024, theme::limits::THEME_CSS_MAX_BYTES / 1024);
-        return theme_answer(c, ids[0], StatusCode::BAD_REQUEST, &detail, &notes);
-    }
-    if !draft {
-        let mut set: Vec<(&str, Sql)> = vec![];
-        if let Some(a) = &accent {
-            set.push(("accent", s(a)));
-        }
-        set.push(("theme_json", s(&stored_text)));
-        theme::history::push(&c.db, ids[0], c.p.user_id, "import", now);
-        orm::update(&c.db, "worlds", ids[0], &set)?;
-        let unused = theme::assets::sweep(&c.db, &root, ids[0]);
-        c.removals.extend(unused);
-    }
-    // the dimming is worked out now that the pictures are measured
-    let shown_accent = accent.clone().or_else(|| row(&c.db, "SELECT accent FROM worlds WHERE id = ?1", ids[0])?.get("accent")?.as_str().map(str::to_string)).unwrap_or_default();
-    notes.extend(theme::background::notes(&parsed, &shown_accent));
-    notes.extend(theme::areas::notes(&parsed.skin, &parsed.flat, &shown_accent));
-    notes.extend(theme::fonts::notes(&parsed.flat, &own_fonts));
-    let done = if draft { "Draft ready" } else { "Applied" };
-    let summary = if notes.is_empty() { format!("{done}.") } else { format!("{done}; {} thing(s) were changed or left out.", notes.len()) };
-    if draft {
-        theme::draft::save(&c.db, ids[0], c.p.user_id, &stored_text, accent.as_deref(), &summary, &notes, now).ok()?;
-        let unused = theme::assets::sweep(&c.db, &root, ids[0]);
-        c.removals.extend(unused);
-    } else {
-        theme::report::save(&c.db, ids[0], c.p.user_id, true, &summary, &notes, now);
-    }
-    theme_answer(c, ids[0], StatusCode::OK, &summary, &notes)
 }
 
 pub(super) fn api_world_create(c: &mut Ctx, _: &[i64]) -> Option<Response<Body>> {

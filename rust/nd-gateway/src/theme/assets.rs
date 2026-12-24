@@ -231,6 +231,26 @@ pub fn prepare(theme: &mut Theme, notes: &mut Vec<Note>) -> Vec<Prepared> {
     ready
 }
 
+/// The stored assets of a theme, read back from their files and ready to be written into another world as they are (TH-09).
+pub fn reuse(db: &Connection, root: &Path, theme: &Theme) -> Result<Vec<Prepared>, String> {
+    let gone = |name: &str| format!("The file of the asset \"{name}\" is gone, so the look cannot be copied.");
+    let mut out = vec![];
+    for (name, src) in &theme.assets {
+        let AssetSrc::Stored { id, kind, url, ends, cyrillic } = src else { continue };
+        let kind = match kind.as_str() {
+            "svg" => "svg",
+            "font" => "font",
+            _ => "image",
+        };
+        let ext = ["svg", "png", "jpg", "webp", "gif", "avif", "woff2", "ttf", "otf"].into_iter().find(|e| url.ends_with(&format!(".{e}"))).ok_or_else(|| gone(name))?;
+        // the address matched the stored-asset pattern when the row was read
+        let bytes = url.strip_prefix("/uploads/").and_then(|rest| std::fs::read(root.join(rest)).ok()).ok_or_else(|| gone(name))?;
+        let size = db.query_row("SELECT width, height FROM world_theme_assets WHERE id = ?1", [id], |r| Ok((r.get::<_, Option<u32>>(0)?, r.get::<_, Option<u32>>(1)?))).unwrap_or((None, None));
+        out.push(Prepared { name: name.clone(), kind, ext, bytes, width: size.0, height: size.1, ends: *ends, cyrillic: *cyrillic });
+    }
+    Ok(out)
+}
+
 /// The quick half: writes the prepared assets and replaces them with stored references. `Err` when the world's quota is exceeded or a write fails: the caller
 /// calls [`undo`] with the outcome in `Err`. Run inside the write transaction (the quota is counted here).
 pub fn write(db: &Connection, root: &Path, world_id: i64, theme: &mut Theme, ready: Vec<Prepared>, now: i64) -> Result<Outcome, (String, Outcome)> {

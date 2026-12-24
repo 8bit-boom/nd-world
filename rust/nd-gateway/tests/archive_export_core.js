@@ -4,7 +4,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const core = require('../../../static/js/archive-export-core.js');
 
-const INC = { pictures: true, notes: true, clips: false, summary: false, transcripts: false };
+const INC = { pictures: true, notes: true, clips: false, summary: false, transcripts: false, theme: false };
 
 test('selectionPayload maps the form', () => {
   assert.deepEqual(core.selectionPayload({ what: 'all', layout: 'vault', audience: 'gm', include: INC }),
@@ -17,7 +17,7 @@ test('selectionPayload maps the form', () => {
   const p = core.selectionPayload({ what: 'all', layout: 'bundle', audience: 'players', include: { clips: true } });
   assert.equal(p.layout, 'bundle');
   assert.equal(p.audience, 'players');
-  assert.deepEqual(p.include, { pictures: false, notes: false, clips: true, summary: false, transcripts: false });
+  assert.deepEqual(p.include, { pictures: false, notes: false, clips: true, summary: false, transcripts: false, theme: false });
 });
 
 test('an unknown audience is a GM copy and still carries the warning', () => {

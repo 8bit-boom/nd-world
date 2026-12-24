@@ -320,10 +320,29 @@ draft live for everyone ("Applies to N people"); if the live theme changed after
 
 - **Import** (`POST /worlds/{id}/theme/import`): the file or pasted text replaces the whole theme and applies at once (this route is for scripts; the theme page uses `/theme/draft/import`). Anything dropped or changed is listed ("`hero.emblem.size` was 5000,
   used 640"). A file that is not JSON, not an object, over 4 MiB, or with nothing usable (also after its drawings and pictures were checked; a `name` alone is nothing) is refused with the reason and changes nothing. A phone photo is turned the way its EXIF says.
-- **Export** (`GET /worlds/{id}/theme/export.json`): the file again, pictures inline. Exporting a world and importing it into another gives the same look and the same picture bytes.
+- **Export** (`GET /worlds/{id}/theme/export.json`): the file again, pictures inline. Exporting a world and importing it into another gives the same look and the same picture bytes. Over 4 MiB, use the bundle.
+- **Bundle** (`GET /worlds/{id}/theme/export.ndtheme`): the same look as a zip, up to 24 MiB, with its files as files. Both import routes and the theme page's
+  file field take `.json`, `.ndtheme` and `.zip`; which it is, is read from the content. Fonts in a bundle need the same "I may use the fonts" yes.
+- **Copy the look from another world** (theme page, `POST /worlds/{id}/theme/draft/copy`, `from=<world id>`): lists the other worlds you manage that have a theme;
+  theme, accent and files are copied as your draft here. The files are not converted again.
 - **Revert**: every import, preset, clear and revert first saves the old look; the newest 10 are kept ("Revert to an earlier look"), and besides them the first look the
   world had without a theme. Clear puts back the accent the world had before its first theme when the history knows it. Preset, clear and revert also remove the
   "Last import" report.
+
+### Theme bundles (`.ndtheme`)
+
+```
+theme.json          the theme, each asset as {"type": "svg"|"image"|"font", "file": "assets/<name>.<ext>"}
+assets/<name>.<ext>
+LICENSES.txt        the fonts in the bundle, and the server's fonts the theme names
+```
+
+A bundle is untrusted input. It is refused whole when it holds more than 40 files, more than 48 MiB unpacked, a path that leaves it or starts with `/`, a link, a
+password, a name twice, a zip bomb, or no `theme.json` (at most 4 MiB). Nothing inside is opened as another archive. A file that `theme.json` does not name is
+skipped with a note; an asset that is too large or is not what it says it is, is left out with a note. You can zip such a folder by hand.
+
+A world's archive export can carry `theme.ndtheme` (the Export card's box "The world's look", GM copy only). The archive import dialog then offers it as your
+theme draft in the world you import into.
 
 ## Ask a chat AI for a theme
 
