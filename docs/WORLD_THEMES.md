@@ -8,8 +8,47 @@ A world's theme is **one JSON file**. You can write it by hand, ask a chat AI to
   The theme page offers it and a flat one for download (`/static/theme/samples/worm.json`, `gothic-moonlight.json`).
 - Plan and what is still to come: [`docs/WORLD_THEMES_PLAN.md`](WORLD_THEMES_PLAN.md).
 
-Status: passes 1 to 6 of the plan are built (the last: fonts from this server and one-file bundles). Moods, the editor and the AI helper are later passes; a file
-that uses their keys imports with a note saying they were ignored.
+Status: the nine passes of the plan are built.
+
+## Every top-level key
+
+<!-- keys:start -->
+| Key | What it is | Where below |
+|---|---|---|
+| `v` | `2` unlocks `hero` and `assets` | The two shapes |
+| `name` | the theme's name | Flat keys |
+| `accent` | the world's accent | Flat keys |
+| `bg` | page background | Flat keys |
+| `bg2` | surfaces | Flat keys |
+| `bg3` | fields and raised parts | Flat keys |
+| `border` | lines | Flat keys |
+| `neon2` | second accent | Flat keys |
+| `neon3` | third accent | Flat keys |
+| `yellow` | gold accent | Flat keys |
+| `text` | letters | Flat keys |
+| `text_dim` | quiet letters | Flat keys |
+| `hero_glow_color` | the hero title's glow | Flat keys |
+| `font` | body font | Flat keys, Fonts |
+| `font_heading` | headings | Flat keys, Fonts |
+| `font_display` | the hero title | Flat keys, Fonts |
+| `google_fonts_url` | old files only | Flat keys |
+| `hero_letter_spacing` | custom title spacing | Flat keys |
+| `hero_graphic` | the old ball above the title | Flat keys |
+| `hero` | emblem, title, divider | hero, the title |
+| `assets` | drawings, pictures, fonts | assets |
+| `backgrounds` | behind the hero and the page | backgrounds |
+| `ambience` | embers, snow and the like | ambience |
+| `shape` | corners, lines and depth | shape, areas, kinds |
+| `areas` | one part of the app at a time | shape, areas, kinds |
+| `kinds` | colours of entry kinds | shape, areas, kinds |
+| `ornaments` | frames, dividers, marks | ornaments and brand |
+| `brand` | logo, name, tab icon | ornaments and brand |
+| `surfaces` | a look per kind of page | surfaces |
+| `modes` | a light and a dark side | modes |
+| `moods` | switched on during play | moods |
+<!-- keys:end -->
+
+`palette` (below) is read on import and becomes plain colour keys; `extends` starts from a shipped preset.
 
 ## The two shapes
 
@@ -391,15 +430,74 @@ skipped with a note; an asset that is too large or is not what it says it is, is
 A world's archive export can carry `theme.ndtheme` (the Export card's box "The world's look", GM copy only). The archive import dialog then offers it as your
 theme draft in the world you import into.
 
+## Ready-made looks
+
+The theme page shows six finished themes, made of built-in parts only: **Chronicles of the Worm** (with the mood "The Worm wakes"), **Illuminated Parchment**,
+**Neon Rain**, **Gaslight**, **The Quiet Deep** and **Clear Table** (high contrast, nothing moves). **Preview** puts one into your draft, **Download** gives the file
+(`GET /worlds/{id}/theme/gallery/<look>.json`), and the editor's **Start** has the same list. The files are `assets/themes/<look>.json`.
+
+## Describe the theme
+
+On the theme page, say what you want in a few words and press **Describe the theme**. The model set in **Settings** (the same one the document import uses) only
+*chooses from lists*: name, light or dark, one colour, its feel, the shape, a font mood, a title style, an emblem and how it moves, a background, an ambience and a
+frame. The server builds the theme, so a small local model can do it, and the result goes through the same checks as a file. It becomes **your draft**; nothing
+reaches players before Apply. Afterwards: **Another one**, **Darker**, **Calmer**, **Stranger**, and **Draw my own emblem** (the model draws an SVG; a drawing that
+is refused is asked for once more, then the emblem stays). **Stop** ends a running request and keeps nothing. Without a model set up the page says so.
+
 ## Ask a chat AI for a theme
 
-Give the AI this document and ask for **one JSON object and nothing else**. A prompt that works:
+For a chat AI outside this app, press **Copy the prompt for a chat AI** on the theme page (or copy the text below), paste it into the chat, and paste the answer
+into the box on the theme page. In the World Workbench an answer in a block marked `nd-theme` has a **Preview as theme** button. Whatever the AI invented that
+this server does not know is listed after the import, and a refused file leaves the old theme.
 
-> Write a theme file for my tabletop world "Chronicles of the Worm": dark warm browns, gold accent, a slowly turning golden ring with the title inside it.
-> Use the format of docs/WORLD_THEMES.md: flat colour keys, `"v": 2`, `hero.emblem` with `place: "around_title"` and one layer with `builtin: "ouroboros"`,
-> a gold glow that pulses. Use only the keys and ranges in the document; colours as `#rrggbb`. Answer with the JSON only.
+<!-- chat-prompt:start -->
+````text
+You write a theme file for a tabletop world in nd-world. Answer with ONE JSON object in a code block marked nd-theme, and nothing else.
+Rules: use only the keys and words below; colours are #rrggbb; numbers inside the ranges; no CSS, no code, no web addresses. Leave out anything you do not need.
 
-Then paste the answer into the box (or import it as a file). Whatever the AI invented that this server does not know is listed after the import, and nothing is applied half-way: a refused file leaves the old theme.
+KEYS
+v: 2. name: up to 120 characters.
+palette: {"seed": colour, "base": dark, light, "feel": muted, vivid, warm, cold, mono} makes every colour. Or give colours yourself: accent, bg, bg2, bg3, border, neon2, neon3, yellow, text, text_dim, hero_glow_color.
+font, font_heading, font_display: a CSS font list naming one of: Cormorant Garamond, Cinzel, Cinzel Decorative, EB Garamond, Special Elite, Bebas Neue, Crimson Text, Nosifer, Pirata One, IM Fell English, Exo 2, Orbitron, Philosopher, Quantico, Michroma, Roboto Condensed, Oswald, Black Ops One, Playfair Display, UnifrakturCook, UnifrakturMaguntia, Metamorphous, Alegreya, Almendra, Almendra SC, Cormorant, Rajdhani, Chakra Petch, Zen Dots, Audiowide, Titillium Web.
+shape: one set (parchment, terminal, steel, velvet, paper, glass), or up to three words, one of each: corners sharp, soft, round, cut; lines none, thin, thick, double, dashed; depth flat, soft, hard, glow.
+hero.title: plain, glow, gradient, outline, engraved, embossed, neon. hero.divider: line, diamond, swords, vine, circuit.
+hero.emblem: place (above, around_title, behind, left, right), size 48-640, size_phone 48-360, glow {color, size 1-2, strength 0-1}, layers (1-4). A layer: builtin, tint (colour), opacity 0-1, scale 0.1-1.5, animate {name, seconds} (name: rotate, pulse, float, flicker, drift, sway, breathe, tick, orbit, fade).
+builtin emblems: ouroboros, moon, circle, sigil, eye, star, gear, dragon, crown, skull, tree, sun, eclipse, compass, rune_ring, chain_ring, thorn_ring, orbit_ring.
+backgrounds: {"hero": pattern, "page": pattern} with a pattern from: parchment, stone, leather, linen, stars, nebula, hex, grid, circuit, scanlines, runes, waves, damask, rust.
+ambience: embers, snow, rain, ash, fog, stars, fireflies, spores, petals, dust, data, scanlines.
+ornaments: frame (gilded, iron, thorn, deco, runic, circuit, tape, scroll), divider (a divider name), heading and bullet (emblem names).
+brand: {"logo": emblem name, "text": "world" or up to 24 characters}.
+moods: up to 6 looks switched on during play, each only what differs: {"name_of_mood": {"label": "...", "accent": colour, "bg": colour, "ambience": word}}.
+modes: "auto" gives people who chose the other of Light and Dark a matching side.
+
+EXAMPLE
+```nd-theme
+{
+  "v": 2,
+  "name": "Ash and Gold",
+  "palette": {"seed": "#d9a441", "base": "dark", "feel": "warm"},
+  "font_heading": "'Cormorant Garamond', Georgia, serif",
+  "shape": "soft double soft",
+  "hero": {
+    "title": "engraved",
+    "divider": "vine",
+    "emblem": {
+      "place": "around_title",
+      "size": 380,
+      "size_phone": 270,
+      "layers": [{"builtin": "thorn_ring", "tint": "#d9a441", "animate": {"name": "rotate", "seconds": 120}}]
+    }
+  },
+  "backgrounds": {"page": "stone"},
+  "ambience": "embers",
+  "ornaments": {"frame": "gilded", "divider": "diamond"},
+  "moods": {"last_stand": {"label": "Last Stand", "accent": "#ff5a3c", "bg": "#170806", "ambience": "ash"}}
+}
+```
+
+Now ask me about my world if you need to, then write the theme.
+````
+<!-- chat-prompt:end -->
 
 ## What is refused, always
 

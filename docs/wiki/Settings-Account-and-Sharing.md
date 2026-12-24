@@ -12,6 +12,9 @@ Three tabs:
   **UI scale** picker (90–150%, for readability — this one's actually a
   per-browser preference like the theme toggle, not instance-wide; also
   reachable from the nav bar itself without opening Settings at all).
+- **World theme** (world settings → **Open the theme page**; site GM or the world's owner) — start from one of six ready-made looks, describe the look in your own
+  words (the AI model set in Settings chooses from lists), use the editor, import a file, or copy a prompt for any chat AI and paste its answer. Everything
+  becomes a draft that only you see until **Apply**. See [World themes](../WORLD_THEMES.md).
 - **Visibility** — bulk-change `visible_to_players` across many entities at
   once (see [Worldbuilding & Entities](Worldbuilding-and-Entities.md#visibility)).
 - **System** — Ollama model/URL, SwarmUI/Android-emulator/Content-Editor

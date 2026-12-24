@@ -57,6 +57,13 @@ list is dominated by invalid/test-only probes and the explicit exceptions above,
 - [x] TH-25 theme editor on the theme page: every main setting by clicking, a JSON tab for the rest, saved to the draft with undo/redo, usable at 360 px, English and Russian.
 - Differences from the plan: `docs/WORLD_THEMES_PLAN.md` section 6. Not verified: a real phone, browsers other than Chromium.
 
+### World themes, pass 9 ("Helpers")
+- [x] TH-13 six ready-made looks (`assets/themes/`, shipped in the image), with pictures, Preview and Download; also in the editor's Start.
+- [x] TH-14 "Describe the theme" (the model chooses from lists, the server builds the theme; another/darker/calmer/stranger, draw my own emblem, Stop); "Preview as theme" on a Workbench `nd-theme` block.
+- [x] TH-16 the guide, the chat-AI prompt (and its button), and tests that keep them in step with the parser.
+- [x] The accent as text now reads on the home page's fixed grey cards.
+- Parked: TH-15. Not verified: any real AI model, a real phone.
+
 ## Everyday QoL (2026-12-08)
 - [x] Browser-local entity draft recovery with a leave-page warning; passwords and one-time codes are never stored, and drafts are never published automatically.
 - [x] Search pagination covers entities plus characters, quests, sessions and notes, with player-hidden matches filtered before paging/counting.

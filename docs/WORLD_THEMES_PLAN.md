@@ -481,6 +481,15 @@ Executors use the default unless the owner says otherwise. OD-1 to OD-10 keep th
     samples its pixels for the palette (`palette.json?sample=`).
   - All the page's text is in Russian; the server's notes and readability lines are still English. On a narrow screen the preview is capped at 38 % of the
     window height and can be unpinned.
+- Pass 9 ("Helpers"): done. TH-13, TH-14, TH-16. Where it differs from the text above:
+  - TH-13: the small preview on a card is a picture taken of each look (`static/theme/gallery/<id>.webp`, written by `theme_gallery.test.js` with
+    `ND_GALLERY_THUMBS=1`), not a live frame; a changed look needs its picture taken again. The folder is `Config::themes_dir()` (`ND_THEMES_DIR`, else beside the
+    templates), not a new setting.
+  - TH-14: an answer that names nothing from the lists is refused (502) rather than turned into a plain theme. "Draw my own emblem" is its own request; when
+    both tries fail the current emblem stays. "darker" and "calmer" are also enforced by the server (dark base; muted, still, no ambience).
+  - TH-16: the examples in the document that show a fragment are read with braces put around them; the two with placeholders (a font's bytes, a drawing's body)
+    are not imported.
+  - The fix for the "Get started" card: the computed ink for the accent also has to read on `#1a1a1a`, the fixed grey of those cards.
 - Parked: TH-15.
 
 **Not verified for this plan:** speed and battery on a real phone (ambience and large backgrounds in particular), any real AI model, font licences and sizes, the cost of the TH-18 filter limits on real hardware (software rendering held 60 frames a second with one 40 px blur turning), and browsers other than Chromium.

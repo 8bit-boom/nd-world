@@ -211,6 +211,12 @@ Added functions: `d(sides)`, `roll("4d6kh3")` (a map with `total` and `detail`),
   and `…/apply-many` (a report per id). The page (`workbench-review.js` on `workbench-drafts.js`) groups drafts by kind, shows duplicate badges with
   "Merge into #id instead" / "Keep as new", a diff for updates, an edit form, and a bar that applies or discards the ticked ones and says which failed and why.
 
+## A theme in an answer: the `nd-theme` block (TH-14)
+
+An answer with a closed block fenced ```` ```nd-theme ```` (the format the theme page's chat prompt asks for, `docs/WORLD_THEMES.md`) gets **Preview as theme**
+under it. It posts the block as pasted text to `POST /worlds/{id}/theme/draft/import`, with the checks of any import, so it becomes the person's draft and nothing
+is live before Apply; a refusal (not the GM or owner, cut off, not JSON) is shown beside the button.
+
 ## Paste-ready entity text: the `nd-text` block (WB-28)
 
 When the GM asks the chat to write or describe an entity ("Write the description of the Arena", "Опиши гильдию воров") the answer is the text itself, not an analysis.

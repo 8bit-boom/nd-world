@@ -80,3 +80,15 @@ replace with yours).
 | 10 | Options persist | | | | | |
 
 Measured calibration (row 9): English tokens/word ____ ; Russian tokens/word ____ ; tokens/second ____ ; seconds per section request ____ ; window ____ .
+
+## Describe the theme (TH-14)
+
+On the theme page with each local model (9B, 27B, 35B; low quants too). Note for each whether it passed.
+
+1. "a gold worm turning in the dark": the draft has a dark base, a gold colour, the ouroboros turning.
+2. A description in Russian: the name is in Russian and the lists are still followed.
+3. "bright paper, old maps, calm": a light base, a paper or parchment background, no or slow movement.
+4. **Darker**, **Calmer**, **Stranger** each change the look in that direction and keep the rest.
+5. **Draw my own emblem**: the drawing is recognisable, centred and not cut off; a refusal leaves the old emblem.
+6. **Stop** during a slow run: no draft changes.
+7. In a Workbench chat, paste the theme page's prompt and ask for a theme: the answer imports with **Preview as theme** and few or no notes.
