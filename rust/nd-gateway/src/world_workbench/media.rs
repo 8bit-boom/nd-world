@@ -419,7 +419,8 @@ pub(super) async fn vision_capable(b: &crate::ai::Backend) -> Option<bool> {
 pub(super) async fn describe_image(b: &crate::ai::Backend, model: &str, path: &Path, side: u32, room: i64, ask: &str) -> Result<String, String> {
     use base64::Engine;
     let owned = path.to_path_buf();
-    let (mime, bytes) = tokio::task::spawn_blocking(move || crate::imaging::for_model(&owned, side)).await.ok().flatten().ok_or("could not read the file")?;
+    let (mime, bytes) = tokio::task::spawn_blocking(move || crate::imaging::for_model(&owned, side).ok_or_else(|| if crate::imaging::too_large_for_model(&owned) { "the picture is too large for the model" } else { "could not read the file" }))
+        .await.map_err(|_| "could not read the file")??;
     let data = format!("data:{mime};base64,{}", base64::engine::general_purpose::STANDARD.encode(bytes));
     let messages = [json!({"role": "user", "content": [{"type": "text", "text": ask}, {"type": "image_url", "image_url": {"url": data}}]})];
     let mut extra = Map::new();

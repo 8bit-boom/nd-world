@@ -1402,9 +1402,13 @@ async fn repair_blocks(cfg: &Config, db: &Db, wid: i64, p: &mut Progress, from: 
         let skip = broken.len().saturating_sub(super::blocks::MAX_REPAIRS);
         for b in broken.iter().skip(skip).rev() {
             let Some((backend, model)) = &model else { break };
+            let Some(room) = super::blocks::repair_room(b) else {
+                p.diag.push(format!("The {} block could not be read, and it is too long to repair.", b.kind));
+                continue;
+            };
             let (system, user, schema) = super::blocks::repair_request(b, &kinds);
             let mut extra = Map::new();
-            extra.insert("num_predict".into(), json!(1500));
+            extra.insert("num_predict".into(), json!(room));
             extra.insert("_task".into(), json!("repair"));
             if !p.tier.is_empty() { extra.insert("_tier".into(), json!(p.tier)); }
             let reply = crate::ai::generate_chat_format(backend, model, &system, &[json!({"role": "user", "content": user})], false, &extra, Some(&schema)).await;

@@ -617,6 +617,7 @@
  "Full audit": "Полный аудит",
  "Read {done} of {total} piece(s).": "Прочитано частей: {done} из {total}.",
  "Read {done} of {total} piece(s), then compared across pieces.": "Прочитано частей: {done} из {total}, затем они сравнены между собой.",
+ "{n} piece(s) could not be read: the model gave no usable answer.": "Не удалось прочитать частей: {n} — модель не дала пригодного ответа.",
  "{n} serious finding(s) did not hold up when asked again and were dropped.": "Серьёзных находок, не подтвердившихся при повторной проверке и отброшенных: {n}.",
  "{n} serious finding(s) could not be confirmed and are marked medium.": "Серьёзных находок, которые не удалось подтвердить (помечены как средние): {n}.",
  "The world is larger than a quick audit reads: use the full audit for the rest.": "Мир больше, чем читает быстрый аудит: для остального используйте полный.",

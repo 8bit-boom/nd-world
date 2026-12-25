@@ -198,6 +198,7 @@
  "Full audit": "完全監査",
  "Read {done} of {total} piece(s).": "{total} 個中 {done} 個の部分を読みました。",
  "Read {done} of {total} piece(s), then compared across pieces.": "{total} 個中 {done} 個の部分を読み、その後部分どうしを比較しました。",
+ "{n} piece(s) could not be read: the model gave no usable answer.": "{n} 件の部分を読み取れませんでした：モデルから使える回答がありませんでした。",
  "{n} serious finding(s) did not hold up when asked again and were dropped.": "重大な指摘 {n} 件は再確認で裏付けられず、除外しました。",
  "{n} serious finding(s) could not be confirmed and are marked medium.": "重大な指摘 {n} 件は確認できなかったため「中」としました。",
  "The world is larger than a quick audit reads: use the full audit for the rest.": "世界はクイック監査で読める量を超えています。残りは完全監査を使ってください。",

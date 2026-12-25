@@ -198,6 +198,7 @@
  "Full audit": "Audit complet",
  "Read {done} of {total} piece(s).": "{done} partie(s) lue(s) sur {total}.",
  "Read {done} of {total} piece(s), then compared across pieces.": "{done} partie(s) lue(s) sur {total}, puis comparées entre elles.",
+ "{n} piece(s) could not be read: the model gave no usable answer.": "{n} partie(s) n’ont pas pu être lues : le modèle n’a donné aucune réponse exploitable.",
  "{n} serious finding(s) did not hold up when asked again and were dropped.": "{n} constat(s) grave(s) n’ont pas résisté à une nouvelle question et ont été écartés.",
  "{n} serious finding(s) could not be confirmed and are marked medium.": "{n} constat(s) grave(s) n’ont pas pu être confirmés et sont marqués moyens.",
  "The world is larger than a quick audit reads: use the full audit for the rest.": "Le monde dépasse ce que lit un audit rapide : utilisez l’audit complet pour le reste.",

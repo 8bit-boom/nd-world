@@ -12,6 +12,8 @@ const KINDS: [&str; 7] = ["nd-draft", "nd-stats", "nd-file", "nd-script", "nd-te
 const JSON_KINDS: [&str; 4] = ["nd-draft", "nd-stats", "nd-ask", "chart"];
 /// The languages a fence written inside a block may name; a closing fence followed by other words is still the closing fence
 const LANGUAGES: [&str; 24] = ["json", "js", "python", "py", "rust", "text", "txt", "md", "markdown", "yaml", "toml", "bash", "sh", "sql", "html", "css", "csv", "xml", "rhai", "c", "cpp", "java", "lua", "diff"];
+/// The longest block a repair is asked for: a longer one could not be sent whole, or come back whole
+pub(super) const REPAIR_MAX_CHARS: usize = 6000;
 const FILE_FORMATS: [&str; 10] = ["pdf", "docx", "md", "html", "csv", "xlsx", "txt", "json", "zip", "svg"];
 /// The most repair requests one answer may cost
 pub(super) const MAX_REPAIRS: usize = 2;
@@ -28,16 +30,26 @@ fn kind_of(info: &str) -> Option<&'static str> {
     KINDS.iter().copied().find(|k| *k == word)
 }
 
+/// Does a fence line inside a block open a code fence written there? In an entity text, a file or a script any bare language word does (`typescript`,
+/// `mermaid`, `go`, `ini`): the block holds Markdown. Elsewhere only the known ones, so that words after a closing fence still close it.
+fn opens_inner(kind: Option<&str>, line: &str, info: &str) -> bool {
+    if LANGUAGES.contains(&info) { return true; }
+    let glued = line.trim_start().trim_start_matches('`') == line.trim_start().trim_start_matches('`').trim_start();
+    matches!(kind, Some("nd-text" | "nd-file" | "nd-script")) && glued && kind_of(info).is_none()
+        && info.starts_with(|c: char| c.is_alphabetic()) && info.chars().all(|c| c.is_alphanumeric() || matches!(c, '+' | '-' | '#' | '_'))
+}
+
 /// The line that closes the block opened on `lines[open]`: a lone fence at least as long, not one that closes a fence written inside the block
 pub(super) fn block_end(lines: &[&str], open: usize) -> Option<usize> {
-    let (ticks, _) = fence(lines[open])?;
+    let (ticks, opening) = fence(lines[open])?;
+    let kind = kind_of(opening);
     let mut inner = 0usize;
     for (j, line) in lines.iter().enumerate().skip(open + 1) {
         let Some((n, info)) = fence(line) else { continue };
         if info.is_empty() && n >= ticks {
             if inner == 0 { return Some(j); }
             inner -= 1;
-        } else if LANGUAGES.contains(&info) {
+        } else if opens_inner(kind, line, info) {
             inner += 1;
         }
     }
@@ -115,7 +127,7 @@ pub(super) fn tidy(text: &str, cut: bool) -> String {
                     out.push(line.to_string());
                     continue;
                 }
-                if LANGUAGES.contains(&info) {
+                if opens_inner(Some(kind), line, info) {
                     open = Some((ticks, kind, inner + 1));
                     out.push(line.to_string());
                     continue;
@@ -255,6 +267,8 @@ pub(super) fn repair_request(b: &Broken, kinds: &[String]) -> (String, String, V
             item["properties"]["fields"] = json!({"type": "object"});
             item["properties"]["update"] = json!({"type": "integer"});
             item["required"] = json!(["name"]);
+            // a repair gives back what was written: no length limit, which would cut it
+            item["properties"]["body"] = json!({"type": "string"});
             (r#"{"entities": [{"name", "kind", "summary", "body", "secrets", "tags", "relations", "update"}]}"#, schema)
         }
         "nd-stats" => (r#"{"entity_id": 12, "tier", "role", "party_size", "instruction"}"#, json!({"type": "object", "properties": {"entity_id": {"type": "integer"}, "tier": text, "power": text, "role": text, "party_size": {"type": "integer"}, "instruction": text, "read_media": {"type": "boolean"}}, "required": ["entity_id"]})),
@@ -264,7 +278,37 @@ pub(super) fn repair_request(b: &Broken, kinds: &[String]) -> (String, String, V
                 "series": {"type": "array", "items": {"type": "object", "properties": {"name": text, "values": {"type": "array", "items": {"type": "number"}}}, "required": ["values"]}}, "unit": text}, "required": ["type", "series"]})
         }),
     };
-    (format!("{REPAIR_SYSTEM} The shape: {shape}"), b.body.chars().take(6000).collect(), schema)
+    (format!("{REPAIR_SYSTEM} The shape: {shape}"), b.body.clone(), schema)
+}
+
+/// The answer length (`num_predict`) a repair of this block needs; None when the block is too long to repair
+pub(super) fn repair_room(b: &Broken) -> Option<usize> {
+    let chars = b.body.chars().count();
+    (chars <= REPAIR_MAX_CHARS).then(|| (chars / 2 + 300).max(1500))
+}
+
+/// The words of a block's values, however they are escaped: what a repair must not lose
+fn words(s: &str) -> std::collections::HashMap<String, usize> {
+    const KEYS: [&str; 16] = ["entities", "items", "drafts", "name", "kind", "subtype", "summary", "body", "secrets", "tags", "aliases", "relations", "fields", "folder", "update", "type"];
+    let s = s.replace("\\n", " ").replace("\\t", " ").replace("\\r", " ").to_lowercase();
+    let mut out = std::collections::HashMap::new();
+    for w in s.split(|c: char| !c.is_alphanumeric()).filter(|w| w.chars().count() > 1 && !KEYS.contains(w)) {
+        *out.entry(w.to_string()).or_insert(0) += 1;
+    }
+    out
+}
+
+/// Does `items` still hold what the broken block held: as many entries, every `update` id, and (all but a few stray words of) its text
+fn keeps(raw: &str, items: &[serde_json::Map<String, Value>], json: &str) -> bool {
+    static NAME: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
+    static UPDATE: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
+    let names = NAME.get_or_init(|| regex::Regex::new(r#"(?i)["']?\bname["']?\s*:"#).expect("a fixed pattern")).find_iter(raw).count();
+    let updates = UPDATE.get_or_init(|| regex::Regex::new(r#"(?i)\b(?:update|entity_id)["']?\s*[:=]\s*["']?(\d+)"#).expect("a fixed pattern"));
+    let held: Vec<i64> = items.iter().filter_map(|o| ["update", "entity_id", "id"].iter().find_map(|k| o.get(*k).and_then(|v| v.as_i64().or_else(|| v.as_str().and_then(|s| s.trim().parse().ok()))))).collect();
+    let (before, after) = (words(raw), words(json));
+    let total: usize = before.values().sum();
+    let lost: usize = before.iter().map(|(w, n)| n.saturating_sub(after.get(w).copied().unwrap_or(0))).sum();
+    items.len() >= names && updates.captures_iter(raw).all(|c| c[1].parse().is_ok_and(|id| held.contains(&id))) && lost <= total / 20
 }
 
 fn numbers(s: &str) -> Vec<f64> {
@@ -282,6 +326,7 @@ pub(super) fn accept_repair(b: &Broken, reply: &str) -> Option<String> {
             let items = super::drafts::items_of(&v.to_string());
             !items.is_empty() && items.iter().all(|o| o.get("name").and_then(Value::as_str).is_some_and(|n| !n.trim().is_empty() && raw.contains(&n.trim().to_lowercase())))
                 && items.iter().all(|o| o.get("update").and_then(Value::as_f64).is_none_or(|n| known.contains(&n)))
+                && keeps(&b.body, &items, &v.to_string())
         }
         "nd-stats" => v.get("entity_id").and_then(Value::as_f64).is_some_and(|n| known.contains(&n)),
         _ => super::chart::normalize(&v).is_ok() && v["series"].as_array().is_some_and(|s| s.iter().all(|s| s["values"].as_array().is_some_and(|a| a.iter().all(|n| n.as_f64().is_some_and(|n| known.contains(&n)))))),
@@ -360,6 +405,37 @@ mod tests {
     }
 
     #[test]
+    fn a_fence_in_any_language_stays_inside_a_text() {
+        for lang in ["typescript", "mermaid", "go", "ini", "c++"] {
+            for head in ["nd-file md Howto", "nd-text field: description"] {
+                let text = format!("```{head}\n```{lang}\nx = 1\n```\nThe end.\n```");
+                assert_eq!(tidy(&text, false), text, "{head} {lang}");
+                assert_eq!(block_end(&text.split('\n').collect::<Vec<_>>(), 0), Some(5), "{head} {lang}");
+            }
+        }
+        // words after a closing fence still close the block
+        assert_eq!(tidy("```nd-file md N\nText.\n``` Done", false), "```nd-file md N\nText.\n```\nDone");
+    }
+
+    #[test]
+    fn a_repair_that_loses_entries_text_or_an_id_is_refused() {
+        let broken = |body: &str| Broken { kind: "nd-draft", body: body.into(), from: 0, to: 0 };
+        let two = broken(r#"[{"name": "Anna", "body": "She forges swords for the guard."} {"name": "Boris", "update": 901, "body": "He sells them."}]"#);
+        let anna = r#"{"name":"Anna","body":"She forges swords for the guard."}"#;
+        let boris = r#"{"name":"Boris","update":901,"body":"He sells them."}"#;
+        assert!(accept_repair(&two, &format!("{{\"entities\":[{anna},{boris}]}}")).is_some());
+        for (why, reply) in [("an entry", format!("{{\"entities\":[{anna}]}}")), ("text", format!("{{\"entities\":[{{\"name\":\"Anna\",\"body\":\"She forges.\"}},{boris}]}}")),
+            ("an id", format!("{{\"entities\":[{anna},{{\"name\":\"Boris\",\"body\":\"He sells them.\"}}]}}"))] {
+            assert_eq!(accept_repair(&two, &reply), None, "{why} was lost");
+        }
+        // a long block is not sent in part, and the grammar puts no limit on what comes back
+        assert!(repair_room(&two).is_some() && repair_room(&broken(&"word ".repeat(2000))).is_none());
+        let (_, sent, schema) = repair_request(&two, &[]);
+        assert_eq!(sent, two.body);
+        assert!(schema["properties"]["entities"]["items"]["properties"]["body"].get("maxLength").is_none(), "{schema}");
+    }
+
+    #[test]
     fn only_unreadable_json_is_repaired_and_nothing_is_added() {
         let mut text = "```nd-script\nlet = ;\n```\n```nd-draft\n{\"name\":\"A\"}\n```\n```nd-stats\nentity twelve: 12\n```\n```chart\n{type: \"bar\", series: [{values: [1, 2]}]}\n```".to_string();
         let broken = unreadable(&mut text);
@@ -370,7 +446,7 @@ mod tests {
         assert_eq!(accept_repair(&broken[0], "Sorry."), None);
         assert!(replaced(&text, &broken[0], "{\"entity_id\":12}").contains("```nd-stats\n{\"entity_id\":12}\n```"));
         let draft = Broken { kind: "nd-draft", body: "name Anna, a smith".into(), from: 0, to: 0 };
-        assert!(accept_repair(&draft, "{\"entities\":[{\"name\":\"Anna\"}]}").is_some());
+        assert!(accept_repair(&draft, "{\"entities\":[{\"name\":\"Anna\",\"summary\":\"a smith\"}]}").is_some());
         assert!(accept_repair(&draft, "{\"entities\":[{\"name\":\"Boris\"}]}").is_none());
         let chart = Broken { kind: "chart", body: "bar a 3 b 4".into(), from: 0, to: 0 };
         assert!(accept_repair(&chart, "{\"type\":\"bar\",\"x\":{\"values\":[\"a\",\"b\"]},\"series\":[{\"values\":[3,4]}]}").is_some());

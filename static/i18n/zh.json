@@ -198,6 +198,7 @@
  "Full audit": "完整审计",
  "Read {done} of {total} piece(s).": "已阅读 {total} 个部分中的 {done} 个。",
  "Read {done} of {total} piece(s), then compared across pieces.": "已阅读 {total} 个部分中的 {done} 个，并做了跨部分比较。",
+ "{n} piece(s) could not be read: the model gave no usable answer.": "有 {n} 个部分未能读取：模型没有给出可用的回答。",
  "{n} serious finding(s) did not hold up when asked again and were dropped.": "{n} 个严重问题在复查时不成立，已删除。",
  "{n} serious finding(s) could not be confirmed and are marked medium.": "{n} 个严重问题无法确认，已标记为中等。",
  "The world is larger than a quick audit reads: use the full audit for the rest.": "世界超出了快速审计的阅读范围：其余部分请使用完整审计。",

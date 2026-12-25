@@ -205,7 +205,7 @@ async fn prepare(o: &Options) -> Result<Bench, String> {
         secret_key: Some(format!("benchmark-{}-{}", rand::random::<u64>(), rand::random::<u64>())),
     };
     nd_render::set_paths(cfg.static_dir.clone(), dir.path().join("uploads"));
-    crate::startup::init_db(&cfg);
+    crate::startup::init_db_without_thumbnails(&cfg);
 
     let db = crate::writes::open(&cfg).ok_or("the copy cannot be opened")?;
     let (wid, slug): (i64, String) = db.query_row("SELECT id, slug FROM worlds WHERE (?1 IS NULL OR id=?1) ORDER BY id LIMIT 1", params![o.world], |r| Ok((r.get(0)?, r.get(1)?)))

@@ -2437,6 +2437,10 @@ fn build_messages(v: &Value, uploads: Option<&std::path::Path>) -> Option<Vec<Va
                 "image" => {
                     // (LM-21) a picture is sent no larger than the model can use
                     if let Some(path) = disk(url) {
+                        if crate::imaging::too_large_for_model(&path) {
+                            content.push_str(&format!("\n\n[Attached picture: {} — too large to send to the model]", if name.is_empty() { "picture" } else { &name }));
+                            continue;
+                        }
                         let (mime, bytes) = crate::imaging::for_model(&path, crate::imaging::model_side(url))?;
                         images.push((mime, base64::engine::general_purpose::STANDARD.encode(bytes)));
                     }

@@ -89,9 +89,21 @@ pub(crate) fn model_side(url: &str) -> u32 {
     if url.starts_with("/uploads/maps/") || url.starts_with("/static/maps/") { MODEL_MAP_SIDE } else { MODEL_SIDE }
 }
 
+/// The most pixels a picture is decoded from (8000 × 8000, about 250 MB as RGBA): a larger one is not sent to a model at all
+const MODEL_MAX_PIXELS: u64 = 64_000_000;
+
+/// The picture's size, read from its header only, is more than this server will decode
+pub(crate) fn too_large_for_model(path: &Path) -> bool {
+    image::ImageReader::open(path).ok().and_then(|r| r.with_guessed_format().ok()).and_then(|r| r.into_dimensions().ok())
+        .is_some_and(|(w, h)| u64::from(w) * u64::from(h) > MODEL_MAX_PIXELS)
+}
+
 /// (LM-21) A picture as it is sent to a vision model: `(mime, bytes)`, scaled down to at most `max_side` pixels on its long side (upright, whatever its EXIF
-/// says). One that is small enough, or that this build cannot decode (AVIF ...), goes as the file is. None: the file cannot be read.
+/// says). One that is small enough, or that this build cannot decode (AVIF ...), goes as the file is. None: the file cannot be read, or it is [`too_large_for_model`].
 pub(crate) fn for_model(path: &Path, max_side: u32) -> Option<(&'static str, Vec<u8>)> {
+    if too_large_for_model(path) {
+        return None;
+    }
     let raw = std::fs::read(path).ok()?;
     let mime = match image::guess_format(&raw) {
         Ok(image::ImageFormat::Jpeg) => "image/jpeg",
@@ -277,6 +289,26 @@ pub fn thumbnail_size(w: u32, h: u32, max: u32) -> Option<(u32, u32)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_huge_picture_is_refused_from_its_header() {
+        // a PNG that says 16000 x 16000 and holds nothing: decoding it would take 768 MB
+        let chunk = |kind: &[u8; 4], data: &[u8]| {
+            let mut crc = flate2::Crc::new();
+            crc.update(kind);
+            crc.update(data);
+            [&(data.len() as u32).to_be_bytes()[..], kind, data, &crc.sum().to_be_bytes()[..]].concat()
+        };
+        let header = [&16_000u32.to_be_bytes()[..], &16_000u32.to_be_bytes()[..], &[8, 2, 0, 0, 0]].concat();
+        let png = [&b"\x89PNG\r\n\x1a\n"[..], &chunk(b"IHDR", &header), &chunk(b"IDAT", &[]), &chunk(b"IEND", &[])].concat();
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("map.png");
+        std::fs::write(&path, png).unwrap();
+        assert!(too_large_for_model(&path));
+        assert!(for_model(&path, MODEL_MAP_SIDE).is_none(), "neither decoded nor sent as it is");
+        DynamicImage::new_rgb8(2000, 10).save(&path).unwrap();
+        assert!(!too_large_for_model(&path) && for_model(&path, MODEL_MAP_SIDE).is_some());
+    }
 
     #[test]
     fn thumbnail_sizes_round_like_pillow() {

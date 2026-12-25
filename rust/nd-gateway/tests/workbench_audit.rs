@@ -13,6 +13,8 @@ struct Studio {
     seen: Arc<Mutex<Vec<Value>>>,
     /// the answer to "is this a real contradiction?"
     confirm: Arc<Mutex<String>>,
+    /// when set, the answer to every reading of a piece and to the comparison
+    scan: Arc<Mutex<Option<String>>>,
     /// refuse any request that carries a schema, as a server without a grammar engine might
     no_schema: Arc<Mutex<bool>>,
 }
@@ -26,6 +28,8 @@ fn answer(s: &Studio, body: &Value) -> String {
     let user = body["messages"].as_array().and_then(|a| a.last()).and_then(|m| m["content"].as_str()).unwrap_or("");
     if system.contains("You check one reported contradiction") {
         s.confirm.lock().unwrap().clone()
+    } else if let Some(reply) = s.scan.lock().unwrap().clone() {
+        reply
     } else if system.contains("read in separate pieces") {
         json!({"findings": [finding("high", "Who leads the Iron Guild", CLAIM_A, CLAIM_B)]}).to_string()
     } else if user.contains(CLAIM_A) {
@@ -178,4 +182,33 @@ async fn quick_reads_twelve_pieces_full_reads_them_all_and_the_estimate_says_so_
         let (s, b) = r.call(method, path, &player, (method == "POST").then(|| json!({}))).await;
         assert!(s == 401 || s == 403, "{method} {path}: {s} {b}");
     }
+}
+
+#[tokio::test]
+async fn a_serious_finding_with_one_quote_is_lowered_without_a_second_question() {
+    let r = rig("audit_one_quote").await;
+    r.contradiction();
+    *r.s.scan.lock().unwrap() = Some(json!({"findings": [finding("high", "One statement", CLAIM_A, "")]}).to_string());
+    *r.s.confirm.lock().unwrap() = "{\"contradiction\": false}".into();
+    let (result, found) = r.audit(json!({"light": "on"})).await;
+    assert_eq!(found.len(), 1, "{result} {found:?}");
+    assert_eq!((found[0]["severity"].as_str(), found[0]["confirmed"].as_bool()), (Some("medium"), Some(false)), "{found:?}");
+    assert_eq!((result["unconfirmed_findings"].as_u64(), result["rejected_findings"].as_u64()), (Some(1), Some(0)), "{result}");
+    assert!(!r.requests().iter().any(|q| q.contains("Is this a real contradiction?")));
+}
+
+#[tokio::test]
+async fn replies_that_cannot_be_read_are_not_counted_as_reading() {
+    let r = rig("audit_unread").await;
+    r.contradiction();
+    for reply in ["", "I looked and it all seems fine.", "{\"reasoning\": \"cut"] {
+        *r.s.scan.lock().unwrap() = Some(reply.into());
+        let (result, _) = r.audit(json!({"light": "on"})).await;
+        let unread = result["unread_pieces"].as_u64().unwrap();
+        assert!(unread >= 2 && result["pieces_scanned"] == 0 && result["compared"] == false, "{reply:?}: {result}");
+        assert!(result["model_note"].as_str().unwrap().contains("could not be read"), "{result}");
+    }
+    *r.s.scan.lock().unwrap() = Some("{\"findings\": []}".into());
+    let (result, _) = r.audit(json!({"light": "on"})).await;
+    assert_eq!((result["unread_pieces"].as_u64(), result["compared"].as_bool(), result["model_note"].as_str()), (Some(0), Some(true), Some("")), "{result}");
 }

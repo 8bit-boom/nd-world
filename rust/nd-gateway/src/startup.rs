@@ -1686,6 +1686,15 @@ pub fn seed_bundled_maps(cfg: &Config) {
 }
 
 pub fn init_db(cfg: &Config) {
+    boot(cfg, true);
+}
+
+/// [`init_db`] without the thumbnail work, which writes into the static folders: for a run on a temporary copy (the benchmark)
+pub(crate) fn init_db_without_thumbnails(cfg: &Config) {
+    boot(cfg, false);
+}
+
+fn boot(cfg: &Config, thumbnails: bool) {
     seed_bundled_maps(cfg);
     if !crate::config::python_free() {
         // next to the Python app its own boot makes (and heals) the schema; two processes running DDL against one new file at the same time
@@ -1693,8 +1702,10 @@ pub fn init_db(cfg: &Config) {
         return;
     }
     crate::restore::apply_staged(cfg);
-    crate::imaging::serve_thumbnail_requests(cfg);
-    crate::imaging::warm_thumbnails(cfg);
+    if thumbnails {
+        crate::imaging::serve_thumbnail_requests(cfg);
+        crate::imaging::warm_thumbnails(cfg);
+    }
     if !needs_boot(cfg) {
         // the additive schema heal is for a container with no Python in it (ND_PYTHON_FREE=1): next to a Python app both would run DDL against
         // the same file at boot, and Python's own create_all / _migrate already does this work

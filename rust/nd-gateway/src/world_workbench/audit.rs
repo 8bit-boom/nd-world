@@ -282,6 +282,11 @@ fn read_findings(reply: &str, text: &str, both: bool) -> Vec<Value> {
     out
 }
 
+/// A reply that holds a list of findings, even an empty one: anything else read nothing
+fn readable_reply(reply: &str) -> bool {
+    json_in(reply).is_some_and(|v| v.get("findings").is_some_and(Value::is_array))
+}
+
 /// The same pair of quotes, in either order
 fn same_finding(a: &Value, b: &Value) -> bool {
     let quotes = |v: &Value| -> BTreeSet<String> { v["quotes"].as_array().map(|a| a.iter().filter_map(Value::as_str).map(norm).collect()).unwrap_or_default() };
@@ -356,10 +361,12 @@ fn shared_facts(lines: &[Line], pieces: &[Vec<usize>], budget: usize) -> (String
     (out, shown)
 }
 
-/// The text around a quote, from the line that holds it
-fn around(lines: &[Line], quote: &str) -> String {
+/// The text around a quote, from the line that holds it: of the lines the finding names (`refs`: "E12" or a whole label) first
+fn around(lines: &[Line], quote: &str, refs: &[String]) -> String {
     let q = norm(quote);
-    for l in lines {
+    let ids: Vec<&str> = refs.iter().filter_map(|r| r.trim_start_matches([' ', '[']).split([' ', ']']).next()).collect();
+    let named = |l: &&Line| l.label.split(' ').next().is_some_and(|id| ids.iter().any(|r| r.eq_ignore_ascii_case(id)));
+    for l in lines.iter().filter(named).chain(lines.iter().filter(|l| !named(l))) {
         let low = norm(&l.text);
         if let Some(at) = low.find(&q) {
             let before = low[..at].chars().count();
@@ -397,7 +404,8 @@ async fn scan_call(b: &crate::ai::Backend, model: &str, system: &str, user: &str
 /// (SM-19) The second question about a "high" finding. It runs at a high level when the model thinks and the GM chose no level (LM-07).
 async fn confirm_call(b: &crate::ai::Backend, model: &str, finding: &Value, lines: &[Line], think: &super::Think, tier: Tier, lang: &str) -> String {
     let quotes: Vec<String> = finding["quotes"].as_array().map(|a| a.iter().filter_map(Value::as_str).map(str::to_string).collect()).unwrap_or_default();
-    let shown = quotes.iter().enumerate().map(|(i, q)| format!("STATEMENT {}: \"{q}\"\nwhere it stands:\n=====\n{}\n=====", i + 1, around(lines, q))).collect::<Vec<_>>().join("\n");
+    let refs: Vec<String> = finding["refs"].as_array().map(|a| a.iter().filter_map(Value::as_str).map(str::to_string).collect()).unwrap_or_default();
+    let shown = quotes.iter().enumerate().map(|(i, q)| format!("STATEMENT {}: \"{q}\"\nwhere it stands:\n=====\n{}\n=====", i + 1, around(lines, q, &refs))).collect::<Vec<_>>().join("\n");
     let user = format!("Reported: {}\n{}\n\n{shown}\n\nIs this a real contradiction?{lang}", finding["title"].as_str().unwrap_or(""), finding["detail"].as_str().unwrap_or(""));
     let mut extra = think.extra(b);
     let mut on = think.on;
@@ -485,6 +493,7 @@ async fn run(cfg: Config, wid: i64, pid: i64, jid: i64, lang: String, think: sup
     let scan = if full { total_pieces } else { total_pieces.min(QUICK_PIECES) };
     let mut model_found: Vec<Value> = Vec::new();
     let (mut scanned, mut compared, mut rejected, mut unconfirmed) = (0usize, false, 0usize, 0usize);
+    let mut unread = 0usize;
     let mut model_note = String::new();
     let progress = |db: &Connection, phase: &str, done: usize, total: usize, n: usize| {
         job_progress(db, jid, &json!({"phase":phase,"done":done,"total":total,"mode": if full { "full" } else { "quick" },"pieces_in_world":total_pieces,"findings":n}));
@@ -509,7 +518,11 @@ async fn run(cfg: Config, wid: i64, pid: i64, jid: i64, lang: String, think: sup
                 scanned += 1;
                 if gone(&reply) {
                     model_note = format!("Model scan stopped: {}", clean(&reply, 200));
+                    unread += 1;
                     break;
+                }
+                if !readable_reply(&reply) {
+                    unread += 1;
                 }
                 for f in read_findings(&reply, &text, false) {
                     if !model_found.iter().any(|x| same_finding(x, &f)) {
@@ -542,6 +555,8 @@ async fn run(cfg: Config, wid: i64, pid: i64, jid: i64, lang: String, think: sup
                     let reply = scan_call(b, &model, &system, &user, &think, &format).await;
                     if gone(&reply) {
                         model_note = format!("The comparison across pieces did not run: {}", clean(&reply, 200));
+                    } else if !readable_reply(&reply) {
+                        model_note = "The comparison across pieces did not run: the model's reply could not be read.".into();
                     } else {
                         compared = true;
                         for mut f in read_findings(&reply, &facts, true) {
@@ -554,11 +569,19 @@ async fn run(cfg: Config, wid: i64, pid: i64, jid: i64, lang: String, think: sup
                 }
             }
             // (SM-19) every "high" finding is asked about once more: a "no" drops it, no readable answer lowers it
-            let serious = model_found.iter().filter(|f| f["severity"] == "high").count();
+            let serious = model_found.iter().filter(|f| f["severity"] == "high" && f["quotes"].as_array().map_or(0, Vec::len) > 1).count();
             let mut kept: Vec<Value> = Vec::new();
             let mut asked = 0;
             for mut f in std::mem::take(&mut model_found) {
                 if f["severity"] != "high" {
+                    kept.push(f);
+                    continue;
+                }
+                // the second question asks about two statements: with one quoted there is nothing to ask, and nothing is confirmed
+                if f["quotes"].as_array().map_or(0, Vec::len) < 2 {
+                    f["confirmed"] = json!(false);
+                    f["severity"] = json!("medium");
+                    unconfirmed += 1;
                     kept.push(f);
                     continue;
                 }
@@ -598,8 +621,8 @@ async fn run(cfg: Config, wid: i64, pid: i64, jid: i64, lang: String, think: sup
     }
     let title = if full { "Full continuity audit" } else { "Deep continuity audit" };
     let artifact = insert_artifact(&db, wid, pid, "audit", title, &nd_render::py_dumps_compact(&Value::Array(findings.clone())), &json!([]));
-    let result = json!({"ok":true,"phase":"done","mode": if full { "full" } else { "quick" },"done":scanned,"total":scan,"pieces_in_world":total_pieces,
-        "pieces_scanned":scanned,"truncated":total_pieces > scanned,"compared":compared,
+    let result = json!({"ok":true,"phase":"done","mode": if full { "full" } else { "quick" },"done":scanned - unread,"total":scan,"pieces_in_world":total_pieces,
+        "pieces_scanned":scanned - unread,"unread_pieces":unread,"truncated":total_pieces > scanned,"compared":compared,
         "findings":findings.len(),"rule_findings":deterministic,"model_findings":model_findings,"rejected_findings":rejected,"unconfirmed_findings":unconfirmed,
         "model_note":model_note,"artifact_id":artifact,"applied":false});
     job_finish(&db, jid, "completed", &result, "");
@@ -693,6 +716,17 @@ mod tests {
         assert_eq!(s["properties"].as_object().unwrap().keys().next().unwrap(), "reasoning");
         assert_eq!((&s["required"][0], &s["required"][1]), (&json!("reasoning"), &json!("findings")));
         assert_eq!(s["properties"]["reasoning"]["maxLength"], 600);
+    }
+
+    #[test]
+    fn the_context_of_a_quote_comes_from_the_entry_the_finding_names() {
+        let line = |label: &str, text: &str| Line { label: label.into(), text: text.into(), entity: None, names: vec![], title: String::new(), folder: String::new(), mentions: vec![] };
+        let lines = [line("E1 Old Tale (note)", "The gate is closed. A story."), line("E12 Gatehouse (location)", "The gate is closed. Since the siege.")];
+        for refs in [vec!["E12".to_string()], vec!["[E12 Gatehouse (location)]".to_string()]] {
+            assert!(around(&lines, "The gate is closed", &refs).starts_with("[E12 "), "{refs:?}");
+        }
+        assert!(around(&lines, "The gate is closed", &[]).starts_with("[E1 "));
+        assert!(around(&lines, "A story", &["E12".into()]).starts_with("[E1 "), "the line that holds the quote, when the named one does not");
     }
 
     fn world() -> Connection {

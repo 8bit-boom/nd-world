@@ -579,6 +579,7 @@ function _jobDetails(job) {
   if (r.staged && r.staged.length) add('Staged drafts: ' + r.staged.map((id) => '#' + id).join(', ') + (r.applied && r.applied.length ? ' (applied: ' + r.applied.map((id) => '#' + id).join(', ') + ')' : ''));
   if (r.findings != null) add('Findings: ' + r.findings + ' (' + (r.rule_findings || 0) + ' by rules, ' + (r.model_findings || 0) + ' by the model)' + (r.model_note ? ' — ' + r.model_note : ''));
   if (r.pieces_in_world) add(wbText(r.compared ? 'Read {done} of {total} piece(s), then compared across pieces.' : 'Read {done} of {total} piece(s).', { done: r.pieces_scanned != null ? r.pieces_scanned : r.done || 0, total: r.pieces_in_world }));
+  if (r.unread_pieces) add(wbText('{n} piece(s) could not be read: the model gave no usable answer.', { n: r.unread_pieces }));
   if (r.rejected_findings) add(wbText('{n} serious finding(s) did not hold up when asked again and were dropped.', { n: r.rejected_findings }));
   if (r.unconfirmed_findings) add(wbText('{n} serious finding(s) could not be confirmed and are marked medium.', { n: r.unconfirmed_findings }));
   if (r.truncated) add(wbText('The world is larger than a quick audit reads: use the full audit for the rest.'));

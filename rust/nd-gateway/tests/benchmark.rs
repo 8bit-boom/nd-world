@@ -97,3 +97,19 @@ fn the_command_line_is_checked() {
         assert!(p(bad).is_err(), "{bad:?}");
     }
 }
+
+#[tokio::test]
+async fn a_run_writes_nothing_into_the_static_folder() {
+    let t = common::start("bench_static").await;
+    let repo = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let statics = tempfile::tempdir().unwrap();
+    std::fs::create_dir_all(statics.path().join("maps")).unwrap();
+    // large enough that the server's start-up would make a thumbnail of it (a small one: quick to encode in a debug build)
+    image::DynamicImage::new_rgb8(600, 40).save(statics.path().join("maps/city.png")).unwrap();
+    let options = nd_gateway::bench::Options { db: t.cfg.db_path.clone(), url: Some(mock().await), key: Some("k".into()), model: Some("qwen-test".into()), runs: 1,
+        cases: vec![1], static_dir: statics.path().to_path_buf(), templates_dir: repo.join("assets/templates"), case_seconds: 60, ..Default::default() };
+    nd_gateway::bench::run(&options, &|_| {}).await.unwrap();
+    tokio::time::sleep(std::time::Duration::from_secs(3)).await;
+    let files: Vec<_> = std::fs::read_dir(statics.path().join("maps")).unwrap().map(|e| e.unwrap().file_name()).collect();
+    assert_eq!(files, ["city.png"]);
+}
