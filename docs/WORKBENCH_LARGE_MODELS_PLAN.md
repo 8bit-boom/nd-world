@@ -444,6 +444,7 @@ Instruction sizes now (tokens, `tests/prompt_sizes.rs`): chat 155, Create 419, e
 | Step 12 | Done as | Differences from the item |
 |---|---|---|
 | LM-21 | `look.rs` (new), `media.rs`, `imaging.rs` (`for_model`), `ai.rs`, `turn.rs`, `agent_kit.rs`, `light.rs` | Pictures are scaled in the chat, the media reading and `look`; the character / entity import from photos is not. The "no pictures" check is in Workbench chat turns, media reading and `look`, not in the other chat windows. A map is one of the world's maps or a schematic with a background picture: the drawing only, no layers or markers. `look` with neither id lists the maps. A stored description of the same file is used (no look spent) unless a question is asked; `look` stores nothing |
+| LM-20 | `agent.rs`, `agent_kit.rs`, `model_profile.rs` (`keeps_reasoning`), `ai.rs`, `think.rs` | Sent when the run thinks and the profile is Qwen3.6, 3.8 or Qwen4 (with `preserve_thinking`), never to a small toolset. Between shortenings older replies keep theirs; the shortening pass takes all but the last 3 (taking one off at every step would break prompt reuse each time). A server that refuses the field is asked without it for the rest of the run, and that refusal is no longer mistaken for one of thinking. Whether it saves steps or time is not measured: see the checklist |
 
 ---
 

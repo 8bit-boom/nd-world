@@ -199,6 +199,9 @@ pub(crate) struct AgentState {
     /// (LM-21) pictures sent to the model in this run
     #[serde(default)]
     pub looks: i64,
+    /// (LM-20) the model server refused a request that carried earlier reasoning: none is sent any more
+    #[serde(default)]
+    pub no_reasoning: bool,
 }
 
 const STATE_MESSAGE_CHARS: usize = 16_300;
@@ -210,8 +213,10 @@ impl AgentState {
     fn to_value(&self) -> Value {
         let mut s = self.clone();
         for m in s.messages.iter_mut() {
-            if let Some(t) = m.get("content").and_then(Value::as_str) {
-                m["content"] = json!(clean(t, STATE_MESSAGE_CHARS));
+            for k in ["content", "reasoning_content"] {
+                if let Some(t) = m.get(k).and_then(Value::as_str) {
+                    m[k] = json!(clean(t, STATE_MESSAGE_CHARS));
+                }
             }
         }
         while serde_json::to_string(&s).map(|j| j.len()).unwrap_or(0) > STATE_TOTAL_CHARS && s.messages.len() > 2 {
@@ -372,6 +377,12 @@ async fn run_agent(cfg: Config, wid: i64, pid: i64, jid: i64, goal: String, aske
     }
     let result_of = |st: &AgentState, done: i64| json!({"goal":clean(&goal,500),"done":done,"total":max_steps,"think":think.label(),"tier":caps.tier.name(),"staged":st.staged,"applied":st.applied,"files":st.made,"log":st.log});
 
+    // (LM-20) models whose template keeps earlier reasoning get their own back within the run, so their cached prompt stays the same
+    let keeps = think.on && !caps.small_toolset && crate::model_profile::keeps_reasoning(&backend.per_model, &model);
+    if !keeps {
+        kit::drop_reasoning(&mut st.messages, 0);
+    }
+
     while st.step < max_steps {
         if !after_chat(&cfg, jid).await {
             return; // cancelled from the Workbench (the cancel route has already set the status)
@@ -380,7 +391,15 @@ async fn run_agent(cfg: Config, wid: i64, pid: i64, jid: i64, goal: String, aske
         kit::shorten_results(&caps, &system, &mut st.messages, window);
         let tools = if st.forced { kit::closing_tools(&offered) } else { offered.clone() };
         let schema = kit::schema(&tools, caps.plan_and_check && st.messages.len() == 1, st.schema_level);
-        let reply = super::think::deliberate(&backend, &model, &system, &st.messages, &think, schema.as_ref()).await;
+        let remember = keeps && !st.no_reasoning;
+        let mut asked = think.clone();
+        asked.preserve |= remember; // the template's preserve_thinking
+        let (reply, reasoning) = super::think::deliberate(&backend, &model, &system, &st.messages, &asked, schema.as_ref()).await;
+        // a model server that will not take the earlier reasoning is asked without it; no step is used
+        if kit::refused(&reply) && kit::drop_reasoning(&mut st.messages, 0) {
+            st.no_reasoning = true;
+            continue;
+        }
         // a model server that will not take the schema is asked with less of it; no step is used
         if schema.is_some() && kit::refused(&reply) {
             st.schema_level += 1;
@@ -391,7 +410,11 @@ async fn run_agent(cfg: Config, wid: i64, pid: i64, jid: i64, goal: String, aske
             failure = reply;
             break;
         }
-        st.messages.push(json!({"role":"assistant","content":clean(&reply, caps.stored_reply_chars)}));
+        let mut said = json!({"role":"assistant","content":clean(&reply, caps.stored_reply_chars)});
+        if remember && !reasoning.trim().is_empty() {
+            said["reasoning_content"] = json!(clean(&reasoning, caps.stored_reply_chars));
+        }
+        st.messages.push(said);
         let call = kit::read_call(&reply);
         let names = offered.join(", ");
         // (SM-18) a reply that cannot be run: (the log's action, what is wrong)

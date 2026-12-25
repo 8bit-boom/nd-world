@@ -23,6 +23,8 @@ const SMALL_KEEPS: usize = 3;
 const SHORTEN_ABOVE_PERCENT: i64 = 60;
 const SHORTEN_TO_PERCENT: i64 = 35;
 const LARGE_KEEPS: usize = 2;
+/// (LM-20) replies whose reasoning stays when results are shortened
+const REASONING_KEPT: usize = 3;
 
 const STAGE_KINDS: [&str; 6] = ["entity", "quest", "fact", "rule", "session", "random_table"];
 const FILE_FORMATS: [&str; 10] = ["md", "txt", "csv", "json", "html", "pdf", "docx", "xlsx", "zip", "svg"];
@@ -301,7 +303,18 @@ fn shorten(m: &mut Value) -> bool {
 }
 
 fn tokens(messages: &[Value]) -> i64 {
-    messages.iter().map(|m| crate::long_io::est(m["content"].as_str().unwrap_or("")) + 8).sum()
+    messages.iter().map(|m| crate::long_io::est(m["content"].as_str().unwrap_or("")) + m["reasoning_content"].as_str().map_or(0, crate::long_io::est) + 8).sum()
+}
+
+/// (LM-20) Take the reasoning off all but the last `keep` replies that carry it. Returns whether there was any to take.
+pub(super) fn drop_reasoning(messages: &mut [Value], keep: usize) -> bool {
+    let at: Vec<usize> = messages.iter().enumerate().filter(|(_, m)| m.get("reasoning_content").is_some()).map(|(i, _)| i).collect();
+    for &i in &at[..at.len().saturating_sub(keep)] {
+        if let Some(m) = messages[i].as_object_mut() {
+            m.shift_remove("reasoning_content");
+        }
+    }
+    at.len() > keep
 }
 
 /// (SM-18, LM-18) Shorten old results before the next request. A small model: everything older than three steps, a step at a time. The others: nothing until
@@ -318,6 +331,8 @@ pub(super) fn shorten_results(caps: &Caps, system: &str, messages: &mut [Value],
     if window <= 0 || base + tokens(messages) <= window * SHORTEN_ABOVE_PERCENT / 100 {
         return;
     }
+    // the older reasoning goes in the same pass: the server reads the prompt again once, not once for each
+    drop_reasoning(messages, REASONING_KEPT);
     for &i in &at[..at.len().saturating_sub(LARGE_KEEPS)] {
         if base + tokens(messages) <= window * SHORTEN_TO_PERCENT / 100 {
             break;
@@ -474,6 +489,24 @@ mod tests {
         let mut m = results(30, 20_000);
         shorten_results(&large, "s", &mut m, 0);
         assert_eq!(whole(&m, 1000), 30);
+    }
+
+    #[test]
+    fn older_reasoning_goes_when_results_are_shortened() {
+        let large = of(Tier::Large);
+        let mut m = results(5, 40);
+        for x in m.iter_mut().filter(|x| x["role"] == "assistant") {
+            x["reasoning_content"] = json!("think ".repeat(100));
+        }
+        let kept = |m: &[Value]| m.iter().filter(|x| x.get("reasoning_content").is_some()).count();
+        shorten_results(&large, "s", &mut m, 100_000);
+        assert_eq!(kept(&m), 5, "nothing changes before the line");
+        // the reasoning counts towards the line: without it this conversation is far below it
+        shorten_results(&large, "s", &mut m, 1_000);
+        assert_eq!(kept(&m), 3);
+        assert!(m[1].get("reasoning_content").is_none() && m[9].get("reasoning_content").is_some(), "the newest keep theirs");
+        assert!(drop_reasoning(&mut m, 0) && !drop_reasoning(&mut m, 0));
+        assert_eq!(kept(&m), 0);
     }
 
     #[test]

@@ -1827,7 +1827,13 @@ pub(crate) async fn chat_detail(b: &Backend, model: &str, system: &str, messages
 /// the same request with twice the limit, unless the thought was going round in circles.
 pub(crate) async fn generate_chat_format(b: &Backend, model: &str, system: &str, messages: &[Value], think: bool, extra: &Map<String, Value>,
                                          format: Option<&Value>) -> String {
-    let (mut text, mut thought) = generate_once(b, model, system, messages, think, extra, format).await;
+    generate_chat_reasoned(b, model, system, messages, think, extra, format).await.0
+}
+
+/// `generate_chat_format` with the answer's reasoning as the server sent it apart from the text ("" when it sent none) (LM-20)
+pub(crate) async fn generate_chat_reasoned(b: &Backend, model: &str, system: &str, messages: &[Value], think: bool, extra: &Map<String, Value>,
+                                           format: Option<&Value>) -> (String, String) {
+    let (mut text, mut thought, mut reasoning) = generate_once(b, model, system, messages, think, extra, format).await;
     let cut = thought.as_ref().filter(|t| t.cut && !t.looped).map(|t| t.sent);
     if let Some(sent) = cut.filter(|_| !extra.contains_key("_user_cap") && tier_of_request(b, model, extra) == crate::world_workbench::light::Tier::Large) {
         let mut full: Vec<Value> = vec![json!({"role": "system", "content": system})];
@@ -1835,14 +1841,14 @@ pub(crate) async fn generate_chat_format(b: &Backend, model: &str, system: &str,
         if let Some(more) = raised_budget(b, &full, sent) {
             let mut raised = extra.clone();
             raised.insert("_budget".into(), json!(more));
-            (text, thought) = generate_once(b, model, system, messages, think, &raised, format).await;
+            (text, thought, reasoning) = generate_once(b, model, system, messages, think, &raised, format).await;
         }
     }
     if thought.is_some() {
         eprintln!("[ai] {model}: {ONLY_THOUGHT}");
-        text = generate_once(b, model, system, &answer_now(messages), false, extra, format).await.0;
+        (text, _, reasoning) = generate_once(b, model, system, &answer_now(messages), false, extra, format).await;
     }
-    text
+    (text, reasoning)
 }
 
 /// An answer that was reasoning only; `cut`: stopped by a length limit that was sent (`sent` tokens); `looped`: it was going round in circles
@@ -1854,14 +1860,14 @@ struct Thought {
 
 /// One non-streamed request: its text (or the sentence saying what went wrong), and whether it was a thought with no answer
 async fn generate_once(b: &Backend, model: &str, system: &str, messages: &[Value], think: bool, extra: &Map<String, Value>,
-                       format: Option<&Value>) -> (String, Option<Thought>) {
+                       format: Option<&Value>) -> (String, Option<Thought>, String) {
     let (body, think, full) = chat_request(b, model, system, messages, think, extra, format);
     let sent = body.get("max_tokens").and_then(Value::as_i64);
     let (status, bytes) = match call::exchange(b, model, &body, false).await {
         Ok(r) => r,
-        Err(call::Failure::Connect(e)) => return (format!("[AI unavailable: ConnectError: {e}]"), None),
-        Err(call::Failure::Read(e)) => return (format!("[AI unavailable: ReadError: {e}]"), None),
-        Err(e) => return (format!("[AI unavailable: {}]", e.text()), None),
+        Err(call::Failure::Connect(e)) => return (format!("[AI unavailable: ConnectError: {e}]"), None, String::new()),
+        Err(call::Failure::Read(e)) => return (format!("[AI unavailable: ReadError: {e}]"), None, String::new()),
+        Err(e) => return (format!("[AI unavailable: {}]", e.text()), None, String::new()),
     };
     if status >= 400 {
         let message = match serde_json::from_slice::<Value>(&bytes) {
@@ -1876,7 +1882,8 @@ async fn generate_once(b: &Backend, model: &str, system: &str, messages: &[Value
         if format.is_some() && message.contains("response_format") {
             return Box::pin(generate_once(b, model, system, messages, think, extra, None)).await;
         }
-        if think && thinking_rejection(status as i64, &message) {
+        // (LM-20) a request that carries earlier reasoning is refused for that first: the caller takes it off and asks again, and thinking stays on
+        if think && thinking_rejection(status as i64, &message) && !messages.iter().any(|m| m.get("reasoning_content").is_some()) {
             let thinks = model == "unsloth/gemma-4-26B-A4B-it-GGUF" || crate::edits::py_truthy_pub(b.per_model.get(model).and_then(|m| m.get("thinking")));
             record_thinking(model, true, true, thinks);
             let mut retry = full;
@@ -1891,9 +1898,9 @@ async fn generate_once(b: &Backend, model: &str, system: &str, messages: &[Value
             }
             return Box::pin(generate_once(b, model, "", &retry, false, extra, None)).await;
         }
-        return (format!("[AI error: Unsloth {status}: {message}]"), None);
+        return (format!("[AI error: Unsloth {status}: {message}]"), None, String::new());
     }
-    let Ok(data) = serde_json::from_slice::<Value>(&bytes) else { return ("[AI unavailable: JSONDecodeError: the backend's answer is not JSON]".into(), None) };
+    let Ok(data) = serde_json::from_slice::<Value>(&bytes) else { return ("[AI unavailable: JSONDecodeError: the backend's answer is not JSON]".into(), None, String::new()) };
     record_thinking(model, think, false, false);
     if let Some(s) = crate::speed::CallSpeed::from_response(&data) {
         crate::speed::record(model, &s);
@@ -1901,27 +1908,27 @@ async fn generate_once(b: &Backend, model: &str, system: &str, messages: &[Value
     let choice = data.get("choices").and_then(|c| c.as_array()).and_then(|c| c.first()).cloned().unwrap_or(json!({}));
     let msg = choice.get("message").cloned().unwrap_or(json!({}));
     let content = msg.get("content").and_then(|c| c.as_str()).unwrap_or("").to_string();
+    let reasoning = msg.get("reasoning_content").and_then(|t| t.as_str()).unwrap_or("");
     let mut inline = 0;
     if !content.is_empty() {
         let stripped = strip_leaked_reasoning_logged(&content, model, "a saved answer");
         inline = content.chars().count().saturating_sub(stripped.chars().count());
         if !stripped.is_empty() {
-            return (stripped, None);
+            return (stripped, None, reasoning.to_string());
         }
     }
-    let reasoning = msg.get("reasoning_content").and_then(|t| t.as_str()).unwrap_or("");
     let thinking = reasoning.chars().count() + inline;
     if thinking > 0 {
         let cut = sent.is_some() && choice.get("finish_reason").and_then(Value::as_str) == Some("length");
         // a thought the server left inside the answer text is looked at too
         let looped = if reasoning.is_empty() { crate::world_workbench::light::repeating_tail(&content) } else { crate::world_workbench::light::repeating_exactly(reasoning) }.is_some();
-        return (format!("[empty response from {model} — it produced {thinking} character(s) of hidden \"thinking\" output but no final answer (usually means it ran out of output budget mid-reasoning). Try a shorter prompt, a higher response-length limit, or a non-reasoning model.]"), Some(Thought { cut, sent: sent.unwrap_or(0), looped }));
+        return (format!("[empty response from {model} — it produced {thinking} character(s) of hidden \"thinking\" output but no final answer (usually means it ran out of output budget mid-reasoning). Try a shorter prompt, a higher response-length limit, or a non-reasoning model.]"), Some(Thought { cut, sent: sent.unwrap_or(0), looped }), String::new());
     }
     let detail = match choice.get("finish_reason").and_then(|r| r.as_str()).filter(|r| !r.is_empty()) {
         Some(d) => format!("done_reason={d}"),
         None => "no done_reason reported".into(),
     };
-    (format!("[empty response from {model} ({detail}) — try a different model, or check the Unsloth server logs]"), None)
+    (format!("[empty response from {model} ({detail}) — try a different model, or check the Unsloth server logs]"), None, String::new())
 }
 
 /// Reasoning that reached the text an answer is made of (a server that did not split it into `reasoning_content`): a closed `<think>` / `<thinking>` /
@@ -2556,7 +2563,7 @@ async fn run_chat_job(id: i64) {
                     t
                 });
             let text = match level {
-                Some(t) if t.on => crate::world_workbench::think::deliberate(&backend, &model, &system, &messages, &t, None).await,
+                Some(t) if t.on => crate::world_workbench::think::deliberate(&backend, &model, &system, &messages, &t, None).await.0,
                 _ => generate_chat(&backend, &model, &system, &messages, think, &options).await,
             };
             if text.starts_with("[AI ") || text.starts_with("[empty response") {

@@ -429,7 +429,7 @@ pub const PROFILES: &[Profile] = &[
             "A dense 27B vision-language model (64 layers, 262,144 tokens native context, extendable to 1M with YaRN). Thinking is ON by default and is switched per request with the template's enable_thinking; when it is off the template adds an empty think block and the model answers directly.",
             "Reasoning depth is reasoning_effort, only while thinking is on: xhigh (default), high, medium, low (high is read as xhigh by Unsloth's GGUF template only; Qwen's own template rejects it, so if a request fails with a template error, avoid high). Effort none, minimal or max is a template error, so nd-world never sends them to this model and \"off\" means thinking switched off, not an effort level.",
             "With thinking on the template ends the prompt with an opening <think>, so the reasoning arrives with only a closing </think> unless the server splits it into reasoning_content. nd-world strips either form from saved answers.",
-            "The template keeps earlier turns' reasoning unless preserve_thinking is false; nd-world does not send reasoning back in the history.",
+            "The template keeps earlier turns' reasoning unless preserve_thinking is false; nd-world sends it back only inside one agent run, not in the chat.",
             "Sampling (Unsloth and the official page agree): thinking 1.0 / 0.95 / top_k 20 / min_p 0; non-thinking 0.7 / 0.8 / 20 / 0. Presence penalty 0 (thinking) and 1.5 (non-thinking), both sent; JSON steps are always sent 0.",
             "Unsloth: 4-bit quants need 16-19 GB of memory in total (RAM + VRAM); MTP (the drafter) needs 1-2 GB more. UD-Q4_K_XL is 17.66 GB, so on a 16 GB card some layers stay on the CPU; UD-IQ4_XS (14.35 GB) or UD-Q3_K_XL (13.15 GB) fit much more of the model on the GPU.",
         ],
@@ -493,6 +493,11 @@ pub fn is_off(per_model: &Map<String, Value>, model: &str) -> bool {
         Some(Value::String(s)) => matches!(s.trim().to_lowercase().as_str(), "off" | "false" | "0" | "no"),
         _ => false,
     }
+}
+
+/// (LM-20) Does the model's template keep the reasoning of earlier messages? Qwen3.6, 3.8 and 4 do (their guides); the 3.5 family and Inkling are sent none.
+pub(crate) fn keeps_reasoning(per_model: &Map<String, Value>, model: &str) -> bool {
+    active(per_model, model).is_some_and(|p| ["qwen3.6", "qwen3.8", "qwen4"].iter().any(|f| p.id.starts_with(f)))
 }
 
 /// The profile in force for a model (None when none matches or the user switched it off)

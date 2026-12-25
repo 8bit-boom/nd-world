@@ -87,12 +87,13 @@ pub(crate) fn with_notes(messages: &[Value], notes: &str) -> Vec<Value> {
     with_tail(messages, &format!("YOUR WORKING NOTES (your own analysis of this request; use what is sound and drop anything the evidence does not support):\n{notes}"))
 }
 
-/// One model call at a Think level: the thinking passes (if the level has them), then the answer, in `format` when one is given.
-pub(crate) async fn deliberate(b: &Backend, model: &str, system: &str, messages: &[Value], think: &Think, format: Option<&Value>) -> String {
+/// One model call at a Think level: the thinking passes (if the level has them), then the answer, in `format` when one is given. Returns (answer, reasoning).
+pub(crate) async fn deliberate(b: &Backend, model: &str, system: &str, messages: &[Value], think: &Think, format: Option<&Value>) -> (String, String) {
     let notes = working_notes(b, model, system, messages, think).await;
     let sys = format!("{system}{}", think.method());
     let (extra, _) = options(b, model, think);
-    generate_chat_format(b, model, &sys, &with_notes(messages, &notes), think.on, &extra, format).await
+    // the answer, and the reasoning the server sent apart from it
+    crate::ai::generate_chat_reasoned(b, model, &sys, &with_notes(messages, &notes), think.on, &extra, format).await
 }
 
 /// `deliberate` for an extract / scan pass: a low temperature unless the user set one in the Workbench's Sampling
