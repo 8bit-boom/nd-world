@@ -12,7 +12,11 @@ Each run stores only data that is not already at the destination, yet every snap
 3. Press **Back up now**, then **Show backups** to see that it is there.
 4. Set **Schedule** (every day or week at an hour, server time) and how many daily / weekly / monthly backups to keep.
 
-A failed run is shown on the page and as a banner on every page for the GM.
+A failed or incomplete run is shown on the page and as a banner on every page for the GM.
+
+* **Incomplete:** some files could not be read. The snapshot is kept, and no old snapshot is removed until a run is complete again.
+* **Integrity check failed:** the banner stays, and the check is repeated at every run, until one passes.
+* **One world could not be copied:** the whole-server snapshot and the other worlds are still backed up; the run is reported as failed.
 
 ## Dropbox
 1. On your own computer (not the server) download rclone from <https://rclone.org/downloads/> and unpack it.
@@ -41,7 +45,11 @@ and paste the new line into **Change**.
 ## Other services
 Google Drive, Box and pCloud: `rclone authorize "drive"` / `"box"` / `"pcloud"` as for Dropbox. MEGA: e-mail and password (accounts with two-factor sign-in do not work).
 Nextcloud: the WebDAV address `https://cloud.example/remote.php/dav/files/USER` and an app password. Anything else rclone supports: configure it on your computer,
-paste the output of `rclone config show` for that remote. Settings that run programs or read files on the server, and wrapper remotes (crypt, union, alias, ...), are refused.
+paste the output of `rclone config show` for that remote. Settings that run programs, read files or use sign-ins of the server (`unix_socket`, `env_auth`, Kerberos, managed identity, profiles, SSH agent),
+and wrapper remotes (crypt, union, alias, ...), are refused.
+
+If you change a destination's address, host, port or user, type its password, key or token again: a saved one is never sent to a new address.
+Do not put a user or password inside the address; they have their own fields.
 
 ## What is in a backup
 | Snapshot | Holds | Does not hold |
@@ -51,18 +59,37 @@ paste the output of `rclone config show` for that remote. Settings that run prog
 
 Treat the destination and its passphrase as you treat the server itself. An unencrypted destination can be read by anyone who can reach it.
 
+## More than one server at one destination
+Each server's snapshots carry its own name (`nd-world-<16 characters>`, kept in `/data/auto_backup/instance`), and a server only ever removes its own.
+The list shows which snapshots another server made; they can be restored like any other.
+
+* A **copy of the data folder** (a test server) takes a new name by itself.
+* A **clone of the whole disk** (a ZFS or virtual machine snapshot) cannot be told apart that way. As soon as one of the two finds a snapshot under its name
+  that it did not make, it stops removing old ones and says so. Press **Use a new identity** on the clone. Until the other one has written once, neither can
+  know: if the clone is only for testing, delete its destinations before it runs.
+* Never removed by any server, so delete them yourself with `restic forget` when you no longer want them: snapshots made before servers had names
+  (host `nd-world`), and those of a server that has a new name or was set up again.
+
 ## Restoring
 **Show backups** on a destination, then:
 * **Restore the whole server:** type the shown name. The snapshot is downloaded and checked, then applied at the next restart, like a Full Backup restore
   (uploads are merged over the current ones; the current database is kept next to it). Cancel before the restart on the Export & Backup page.
+  If files cannot be copied at that start (disk full), the page says so and they are tried again at the next; the database is not replaced a second time.
 * **Restore as a new world:** makes "Name (restored DATE)" beside the existing worlds. Nothing existing is changed. Accounts are matched by e-mail; nobody is made
-  a member. The result lists what was not carried over (for example AI chats and projects, history, map-project links).
+  a member. It gets its own copies of the files, so deleting either world leaves the other whole. A picture that belongs to another world (uploaded there, or in
+  its theme or session folders) is not part of this world's snapshot and is left empty in the new one; the whole-server snapshot has it.
+  The result lists what was not carried over (for example AI chats and projects, history, map-project links).
 * **Prepare import file:** the world's JSON export (entries and their pictures) to import into a world of your choice.
+  **The import updates entries of that world that have the same name and kind.** To leave existing entries alone, restore as a new world.
 
 **On a new server:** install the app, open the page, add the same destination, open *These backups were made by another server*, enter the old passphrase,
 then restore the whole server. Without the page (server lost, only the backups): `restic -r <repository> snapshots` and `restic -r <repository> restore <id> --target out`
-with the passphrase (for cloud remotes add `-o rclone.program=rclone` and use `rclone:<remote>:<folder>`).
+with the passphrase (for cloud remotes add `-o rclone.program=rclone` and use `rclone:<remote>:<folder>`). In such a manual restore the database is
+in `.../auto_backup/stage/full/world.db` and the files in `.../auto_backup/stage/files/{uploads,maps,cartographer}`.
 
 ## Where the settings live
 `/data/auto_backup/` (`config.json`, `rclone-<id>.conf`, readable by the app's user only). Not part of any snapshot, Full Backup, export or training bundle.
-The `stage/` folder there holds the database copy made for the latest run (it needs free space about the size of the database).
+The `stage/` folder there holds the database copy made for the latest run (it needs free space about the size of the database) and, while a run lasts,
+hard links to the files, taken right after that copy: a file deleted during the run is still backed up, and the links take no extra space. A folder on
+another disk (map projects, if the accelerator folder is one) cannot be linked and is read where it is, so a file deleted during a run can be missing
+from that run's snapshot.
