@@ -26,15 +26,25 @@ pub(crate) struct Caps {
     pub reason: String,
     /// short tool notes and ask rules (Small and Compact)
     pub short_instructions: bool,
-    // some rows below are read by the items that follow (SM-16, 18, 19; LM-15)
+    // the audit row below is read by the items that follow (SM-19, LM-15)
     /// (SM-14) evidence tokens at off/low and at medium/high; `None` = by time (LM-13)
     pub evidence_cap: Option<(i64, i64)>,
     /// the thought is bounded by characters too, not only by a token budget (SM-10)
     pub thinking_char_cap: bool,
     /// ✨ Create in two steps (prose, then extraction)
     pub two_step_create: bool,
-    #[allow(dead_code)]
+    /// (SM-18) the agent offers few tools, and shortens every result older than three steps
     pub small_toolset: bool,
+    /// (LM-19) the agent may make several read calls in one step
+    pub several_reads: bool,
+    /// (LM-18) the agent writes a plan first and checks its drafts against the goal before it finishes
+    pub plan_and_check: bool,
+    /// (LM-18) characters of one result the agent is shown
+    pub observation_chars: usize,
+    /// characters of each of its own replies the agent keeps
+    pub stored_reply_chars: usize,
+    /// the most steps one agent run may take
+    pub agent_steps: i64,
     /// characters per audit piece; `None` = up to a quarter of the window
     #[allow(dead_code)]
     pub audit_piece_chars: Option<usize>,
@@ -50,8 +60,18 @@ fn tier_caps(tier: Tier, reason: String) -> Caps {
         thinking_char_cap: small,
         two_step_create: tier != Tier::Large,
         small_toolset: small,
+        several_reads: !small,
+        plan_and_check: !small,
+        observation_chars: match tier { Tier::Small => 5_000, Tier::Compact => 8_000, Tier::Large => 16_000 },
+        stored_reply_chars: if small { 4_000 } else { 12_000 },
+        agent_steps: if tier == Tier::Large { 24 } else { 14 },
         audit_piece_chars: match tier { Tier::Small => Some(2_500), Tier::Compact => Some(8_000), Tier::Large => None },
     }
+}
+
+/// The settings of a tier a saved job ran with
+pub(crate) fn of_name(name: &str) -> Option<Caps> {
+    [Tier::Small, Tier::Compact, Tier::Large].into_iter().find(|t| t.name() == name).map(|t| tier_caps(t, "as the run began".into()))
 }
 
 /// Without a profile: a file below this is compressed enough to need help (the 2-bit and XXS / XS 3-bit ones)
@@ -105,10 +125,10 @@ const CHART: &str = "\n\nCHARTS: write ```chart\n{\"type\":\"bar\",\"title\":\"T
 const STATS: &str = "\n\nSTATS of an entity: write ```nd-stats\n{\"entity_id\":12}\n``` and the server drafts them. Do not invent numbers.";
 
 /// A keyword and the words that start like it but mean something else.
-type Stem = (&'static str, &'static [&'static str]);
+pub(super) type Stem = (&'static str, &'static [&'static str]);
 
 /// Does a word of the request start with one of the stems (and not with one of its exceptions)? So "state" is not "stat" and "scroll" is not "roll".
-fn has_word(words: &[&str], stems: &[Stem]) -> bool {
+pub(super) fn has_word(words: &[&str], stems: &[Stem]) -> bool {
     words.iter().any(|w| stems.iter().any(|(stem, not)| w.starts_with(stem) && !not.iter().any(|n| w.starts_with(n))))
 }
 

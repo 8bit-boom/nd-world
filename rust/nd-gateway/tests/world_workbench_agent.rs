@@ -137,6 +137,8 @@ async fn the_agent_looks_things_up_and_stages_but_never_applies() {
         (0, json!({"action": "stage", "args": {"kind": "entity", "action": "create", "title": "Rusk's brother", "payload": {"kind": "npc", "name": "Agent Made", "summary": "Rusk's brother"}}}).to_string()),
         (0, json!({"action": "stage", "args": {"kind": "bogus", "payload": {}}}).to_string()),
         (0, json!({"action": "finish", "args": {"answer": "Warden Rusk [E701] has no brother on record; I staged one for review."}}).to_string()),
+        // (LM-18) a large model is asked to compare its drafts with the goal, and finishes again
+        (0, json!({"action": "finish", "args": {"answer": "Warden Rusk [E701] has no brother on record; I staged one for review."}}).to_string()),
     ];
     let r = rig("agent", script).await;
     r.db().execute("INSERT INTO entities (id, world_id, kind, name, summary, body, visible_to_players, created_at, updated_at) VALUES (701, 1, 'character', 'Warden Rusk', 'Keeps the gate', 'b', 1, '2026-12-03 10:00:00.000000', '2026-12-03 10:00:00.000000')", []).unwrap();
@@ -148,9 +150,10 @@ async fn the_agent_looks_things_up_and_stages_but_never_applies() {
     let job = r.job_after(b["job_id"].as_i64().unwrap()).await;
     assert_eq!(job["status"], "completed", "{job}");
     let res = &job["result"];
-    assert_eq!(res["done"], 7);
+    // (SM-18) the unknown tool, the reply that is no JSON and the stage of no known kind use no step
+    assert_eq!(res["done"], 4);
     let actions: Vec<&str> = res["log"].as_array().unwrap().iter().map(|l| l["action"].as_str().unwrap()).collect();
-    assert_eq!(actions, ["search_entities", "refused", "invalid", "get_entity", "stage", "stage", "finish"], "{res}");
+    assert_eq!(actions, ["search_entities", "refused", "invalid", "get_entity", "stage", "stage", "check", "finish"], "{res}");
     assert_eq!(res["staged"].as_array().unwrap().len(), 1, "only the valid draft was staged: {res}");
 
     let db = r.db();
@@ -404,7 +407,7 @@ async fn a_project_starts_with_the_whole_world_as_its_sources() {
 async fn an_auto_applying_project_writes_the_agents_drafts_and_they_can_be_undone() {
     let stage = |name: &str| json!({"action": "stage", "args": {"kind": "entity", "action": "create", "title": name, "payload": {"kind": "note", "name": name, "summary": "s", "body": "b"}}}).to_string();
     let finish = json!({"action": "finish", "args": {"answer": "Done"}}).to_string();
-    let r = rig("auto", vec![(0, stage("Auto Note")), (0, finish.clone()), (0, stage("Held Note")), (0, finish)]).await;
+    let r = rig("auto", vec![(0, stage("Auto Note")), (0, finish.clone()), (0, finish.clone()), (0, stage("Held Note")), (0, finish.clone()), (0, finish)]).await;
 
     // default policy: only a draft
     let (_, b) = r.call("POST", "/api/ai/projects/11/agent", json!({"goal": "add a note"})).await;
@@ -564,23 +567,23 @@ async fn the_think_levels_really_change_the_work_done() {
     };
     let last = |r: &Rig| r.seen.lock().unwrap().last().cloned().unwrap();
 
-    // off: one plain pass, six steps
+    // off: one plain pass; six steps, twice that for a large model (LM-18)
     let (job, calls) = run("look", json!({})).await;
-    assert_eq!((job["result"]["think"].as_str(), job["result"]["total"].as_i64(), calls), (Some("off"), Some(6), 1), "{job}");
+    assert_eq!((job["result"]["think"].as_str(), job["result"]["total"].as_i64(), calls), (Some("off"), Some(12), 1), "{job}");
     let req = last(&r);
     assert_eq!(req["chat_template_kwargs"]["enable_thinking"], false, "{req}");
     assert!(req.get("reasoning_effort").is_none() && !req.to_string().contains("WORKING NOTES") && !req.to_string().contains("first work through"), "{req}");
 
     // low: still one call, told to reason first (and asks the model for its own reasoning)
     let (job, calls) = run("look", json!({"think": "low"})).await;
-    assert_eq!((job["result"]["total"].as_i64(), calls), (Some(6), 1), "{job}");
+    assert_eq!((job["result"]["total"].as_i64(), calls), (Some(12), 1), "{job}");
     let req = last(&r);
     assert!(req.to_string().contains("in `reasoning`, first work through") && req["reasoning_effort"] == "low", "{req}");
 
     // medium: a thinking pass, then the action with the notes in front of it
     r.db().execute("UPDATE ai_projects SET instructions_json='{\"think\":\"medium\"}' WHERE id=11", []).unwrap();
     let (job, calls) = run("look", json!({"think": "ludicrous"})).await;
-    assert_eq!((job["result"]["think"].as_str(), job["result"]["total"].as_i64(), calls), (Some("medium"), Some(8), 2), "the project's default, two passes: {job}");
+    assert_eq!((job["result"]["think"].as_str(), job["result"]["total"].as_i64(), calls), (Some("medium"), Some(16), 2), "the project's default, two passes: {job}");
     let seen = r.seen.lock().unwrap().clone();
     let (analysis, answer) = (&seen[seen.len() - 2], &seen[seen.len() - 1]);
     assert!(analysis.to_string().contains("THINKING phase") && analysis.get("response_format").is_none(), "{analysis}");
@@ -588,7 +591,7 @@ async fn the_think_levels_really_change_the_work_done() {
 
     // high: the notes are checked against the evidence before the answer, and the agent gets the most steps
     let (job, calls) = run("look", json!({"think": "high"})).await;
-    assert_eq!((job["result"]["total"].as_i64(), calls), (Some(12), 3), "{job}");
+    assert_eq!((job["result"]["total"].as_i64(), calls), (Some(24), 3), "{job}");
     let seen = r.seen.lock().unwrap().clone();
     assert!(seen[seen.len() - 2].to_string().contains("Review the working notes"), "the second pass reviews the first");
     assert_eq!(last(&r)["reasoning_effort"], "high");
@@ -622,7 +625,7 @@ async fn a_model_with_its_own_thinking_levels_gets_exactly_those() {
 
     // each level goes to the model as spelled; the extra work follows its place in the list (first = lightest, last = deepest)
     // (LM-05) a model with levels of its own thinks by itself: one request per step, unless the extra passes are ticked
-    for (level, steps, calls, extra_passes) in [("minimal", 6, 1, false), ("medium", 8, 1, false), ("max", 12, 1, false), ("medium", 8, 2, true), ("max", 12, 3, true)] {
+    for (level, steps, calls, extra_passes) in [("minimal", 12, 1, false), ("medium", 16, 1, false), ("max", 24, 1, false), ("medium", 16, 2, true), ("max", 24, 3, true)] {
         let before = r.seen.lock().unwrap().len();
         let (s, b) = r.call("POST", "/api/ai/projects/11/agent", json!({"goal": "look", "think": level, "extra_passes": extra_passes})).await;
         assert_eq!(s, StatusCode::OK, "{b}");

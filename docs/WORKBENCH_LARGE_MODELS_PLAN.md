@@ -358,7 +358,7 @@ Wherever SM says "in small mode", the code should ask the matching `Caps` settin
 
 Each step is one run for one agent, with a commit per item and green tests at the end.
 
-**Status:** step 1 is done (details in [the small-model plan's Status](WORKBENCH_SMALL_MODELS_PLAN.md#status)). Step 2 is done (2026-12-24, table below) step 3 (2026-12-24, second table) step 4 (third table), step 5 (fourth table), step 6 (SM-12, SM-13; details in the small-model plan's Status) and step 7 (LM-09 with SM-14, SM-15 and LM-13's evidence by time, fifth table) and step 8 (LM-10, LM-11, SM-20, SM-23, sixth table) and step 9 (SM-17, SM-16, SM-22; details in the small-model plan's Status), tested with mocks only. **No real model was run.** Steps 10 to 12 are not started.
+**Status:** step 1 is done (details in [the small-model plan's Status](WORKBENCH_SMALL_MODELS_PLAN.md#status)). Step 2 is done (2026-12-24, table below) step 3 (2026-12-24, second table) step 4 (third table), step 5 (fourth table), step 6 (SM-12, SM-13; details in the small-model plan's Status) and step 7 (LM-09 with SM-14, SM-15 and LM-13's evidence by time, fifth table) and step 8 (LM-10, LM-11, SM-20, SM-23, sixth table) step 9 (SM-17, SM-16, SM-22; details in the small-model plan's Status) and step 10 (SM-18, LM-18, LM-19, seventh table), tested with mocks only. **No real model was run.** Steps 11 and 12 are not started.
 
 | Item | Done as | Differences from the item |
 |---|---|---|
@@ -428,6 +428,12 @@ Instruction sizes now (tokens, `tests/prompt_sizes.rs`): chat 155, Create 419, e
 | LM-11 | `priority.rs`, the Workbench job loops, `doc_import/job.rs` | Waits between agent steps, audit pieces, batch items, long-text sections, media files and document-import parts; the job list says "waiting for the chat". Audio, video, image, teacher and rename jobs, and the site's other chats, are not covered. No preset sends `cache_ram` |
 | SM-20 | `light.rs`, `turn.rs`, `ai.rs`, `answer.rs`, `longtext.rs` | Loops that only count are cut after 12 copies and 600 characters, and only in answers, not in thoughts. A numbered list whose lines differ only in numbers for that long now counts as a loop. A section still looping the second time keeps what came before |
 | SM-23 | `turn.rs`, `long_io.rs` | The rules are everything in the system message before the chat's summaries; only what follows may be condensed. Passages are dropped weakest first, at least one stays, and the message's details say how many went |
+
+| Step 10 | Done as | Differences from the item |
+|---|---|---|
+| SM-18 | `agent_kit.rs` (new), `agent.rs`, `light.rs` | Strict schema and tolerant reader for every tier; the old schema (names only) is used only when the server refuses the strict one. Small also gets `search_project_sources` as its second search, and the quest, session, rule and fact tools when the goal names them. The repeat rule runs in every tier and skips dice, scripts and questions. The three free mistakes are counted per run. A cut reply runs nothing except `finish`. The GM's answer is never shortened. Agent instructions for Small: about 300 tokens with the brief |
+| LM-18 | `agent.rs`, `agent_kit.rs` | The Think level still sets the steps, doubled for Large (12 / 16 / 24). One result is also at most half the window in characters (at least 5,000). "One go": down to 35 % of the window, keeping the newest two whole; with results that are large for the window (16,000 characters in 32k) this still happens every few steps. An unknown window uses Settings' context size. The check runs when something was staged or refused, or the goal asks to draft, create, add or make; it costs no step, and the first answer is kept if the run ends without another. Agent instructions for Compact and Large grew by about 60 tokens (ceiling 1,200) |
+| LM-19 | `agent.rs`, `agent_kit.rs` | As written. More than four calls: the first four run and the model is told |
 
 ---
 

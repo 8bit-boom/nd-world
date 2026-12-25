@@ -13,7 +13,7 @@ Line numbers are from `1a672264`; search for the function name if they moved. Fi
 
 ## Status
 
-Steps 1 and 2 of the combined order (section 7 of the large-model plan) are done: SM-01, 02, 03, 05, 06 and 07, then SM-04 (with LM-01 to LM-04; details in that plan), and SM-24 (step 4, with LM-22), tested with mocks only. Step 5 (SM-08 as LM-05, SM-09, SM-10, SM-11) is done too; details in the large-model plan's section 7. Step 6 (SM-12, SM-13) is done too, and step 7 (LM-09 with SM-14 and SM-15; details in the large-model plan's section 7). Step 8 (SM-20, SM-23, with LM-10 and LM-11) is done too, and step 9 (SM-17, SM-16, SM-22). **No real model was run.** Everything else is not started.
+Steps 1 and 2 of the combined order (section 7 of the large-model plan) are done: SM-01, 02, 03, 05, 06 and 07, then SM-04 (with LM-01 to LM-04; details in that plan), and SM-24 (step 4, with LM-22), tested with mocks only. Step 5 (SM-08 as LM-05, SM-09, SM-10, SM-11) is done too; details in the large-model plan's section 7. Step 6 (SM-12, SM-13) is done too, and step 7 (LM-09 with SM-14 and SM-15; details in the large-model plan's section 7). Step 8 (SM-20, SM-23, with LM-10 and LM-11) is done too, step 9 (SM-17, SM-16, SM-22) and step 10 (SM-18 with LM-18 and LM-19; details in the large-model plan's section 7). **No real model was run.** Everything else is not started.
 
 | Item | Done as | Differences from the item |
 |---|---|---|
@@ -34,6 +34,7 @@ Steps 1 and 2 of the combined order (section 7 of the large-model plan) are done
 | SM-22 | `longtext.rs`, `gen.rs` | A name or title is also dropped when longer than 8 words |
 | SM-20 | `light.rs`, `turn.rs`, `ai.rs`, `answer.rs`, `longtext.rs` | See the large-model plan, step 8. Presence penalty applies to prose only (JSON requests keep it at 0) |
 | SM-23 | `turn.rs`, `long_io.rs` | See the large-model plan, step 8 |
+| SM-18 | `agent_kit.rs`, `agent.rs`, `light.rs` | With LM-18 and LM-19; see the large-model plan, step 10. The strict schema is sent for every tier |
 
 **Release note (SM-07):** a presence or frequency penalty saved in Settings long ago now reaches the model.
 

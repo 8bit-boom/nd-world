@@ -339,8 +339,8 @@ function clearProjectAgentGoal() {
 const WB_THINK_HINTS = {
   off: 'One quick pass. Fastest.',
   low: 'The model\'s lightest thinking level; one pass, told to reason in the open first. Reads a few more passages.',
-  medium: 'A middle level: thinks first (working notes from the sources: facts, gaps, risks, a plan), then answers from them. More passages; the agent gets 8 steps.',
-  high: 'The model\'s deepest level: thinks, checks its own notes against the sources, then answers. The most passages; the agent gets 12 steps. Slowest.',
+  medium: 'A middle level: thinks first (working notes from the sources: facts, gaps, risks, a plan), then answers from them. More passages; the agent gets 8 steps (16 for a large model).',
+  high: 'The model\'s deepest level: thinks, checks its own notes against the sources, then answers. The most passages; the agent gets 12 steps (24 for a large model). Slowest.',
 };
 // The levels are the model's own (Settings > the model's override > Thinking levels); how much extra work a level does follows its place in the list.
 let _wbThinkLevel = 'off';

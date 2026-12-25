@@ -14,7 +14,17 @@ None of them changes world data. World changes stay the staged-changes flow (dra
 
 ## How the model reaches them
 
-* **Agent** (`agent.rs`): one JSON action per step, as before. The five names are in its action list and the system prompt describes their arguments. Every `create_file` and `run_script` is a step in the job's log (the file and the script with its output are kept there, shown collapsed in the Jobs panel).
+* **Agent** (`agent.rs`, `agent_kit.rs`): one JSON action per step. The step is asked for with a strict JSON schema, one branch per tool with that tool's arguments; a model server that refuses it (400, 422 or 500) is asked with the list of tool names only, then with no schema, and the reply is read leniently either way. Every `create_file` and `run_script` is a step in the job's log (the file and the script with its output are kept there, shown collapsed in the Jobs panel). How much the agent gets follows the model's tier (the small-model setting):
+
+  | | Small | Compact | Large |
+  |---|---|---|---|
+  | Tools | search, get entity, `stage`, `make_stats`, `ask`, `finish`; others only when the goal names them (files, dice, scripts, quests, sessions, rules, facts) | all, plus `read` (1-4 lookups) | all, plus `read` |
+  | One result shown | 5,000 characters | 8,000 | 16,000 (less in a small window) |
+  | Steps at most | 14 | 14 | 24 |
+  | Old results | shortened to 300 characters after three steps | shortened in one go when the run passes 60 % of the window | same |
+  | Plan and check | no | a plan at the first step; drafts compared with the goal once before finishing | same |
+
+  In every tier: an unknown tool, missing arguments or a reply that is no JSON use no step (three times a run), and the same call twice in a row is not run again (the next step may only stage or finish; dice and scripts are exempt).
 * **Chat** (`turn.rs`, the server-side turn): there is no native tool-calling in this code base (the agent never used it either), so the chat uses fenced blocks that any model Studio loads can write. The system prompt (`tools::CHAT_TEXT`) explains them; when the answer is finished the server runs them (`tools::apply_directives`) and saves the result in the answer:
   * ```` ```nd-file pdf Goblin camp ```` + content + ```` ``` ```` becomes a file; the block is replaced by `[[file:ID|name|format|size]]`, which the page shows as a chip with Download and Preview.
   * ```` ```nd-script ```` + code + ```` ``` ```` is run; the block stays and an ```` ```nd-output ```` block with what it printed follows (the page folds both).

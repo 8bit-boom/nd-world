@@ -18,6 +18,7 @@ use crate::direct_interactions as di;
 use crate::writes;
 
 mod agent;
+mod agent_kit;
 pub(crate) mod batch;
 pub(crate) mod lore;
 pub(crate) mod tune;
@@ -1882,7 +1883,8 @@ fn list_jobs(db: &Connection, wid: i64, pid: i64) -> Value {
             "playbook": r.get::<_, String>(1)?,
             "status": r.get::<_, String>(2)?,
             "plan": serde_json::from_str::<Value>(&r.get::<_, String>(3)?).unwrap_or(json!([])),
-            "result": serde_json::from_str::<Value>(&r.get::<_, String>(4)?).unwrap_or(json!({})),
+            // a waiting agent's saved conversation is large and the page does not read it
+            "result": serde_json::from_str::<Value>(&r.get::<_, String>(4)?).map(|mut v| { if let Some(o) = v.as_object_mut() { o.remove("state"); } v }).unwrap_or(json!({})),
             "error": r.get::<_, String>(5)?,
             "created_at": r.get::<_, i64>(6)?,
             "updated_at": r.get::<_, i64>(7)?
@@ -2887,7 +2889,8 @@ fn blocking(
                 return detail(StatusCode::BAD_REQUEST, "Say what the agent should do (goal)");
             }
             let think = Think::for_project(&db, wid, pid, &input);
-            let steps = input.get("max_steps").and_then(Value::as_i64).unwrap_or_else(|| think.default_steps());
+            // none asked: the Think level decides (and the model's tier: LM-18)
+            let steps = input.get("max_steps").and_then(Value::as_i64);
             match agent::start_agent(cfg, &db, wid, pid, &goal, steps, crate::i18n::reply_language_line(headers), think) {
                 Some(job_id) => reply(StatusCode::OK, &json!({"ok":true,"job_id":job_id,"jobs":list_jobs(&db, wid, pid)["jobs"]})),
                 None => detail(StatusCode::INTERNAL_SERVER_ERROR, "Could not start the agent"),

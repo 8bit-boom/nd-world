@@ -114,12 +114,13 @@ async fn the_workbench_agent_answers_in_the_chosen_language() {
     let (s, b) = r.post("/api/ai/projects/11/agent", json!({"goal": "Summarise the gate"}), Some(&cookie)).await;
     assert_eq!(s, StatusCode::OK, "{b}");
     for _ in 0..100 {
-        if r.seen.lock().unwrap().len() >= 1 {
+        // (the agent asks Studio about the loaded model first: that request has no body)
+        if r.seen.lock().unwrap().iter().any(|x| !x.is_null()) {
             break;
         }
         tokio::time::sleep(std::time::Duration::from_millis(50)).await;
     }
-    let first = r.seen.lock().unwrap()[0].to_string();
+    let first = r.seen.lock().unwrap().iter().find(|x| !x.is_null()).map(Value::to_string).unwrap_or_default();
     assert!(first.contains("in Russian"), "the agent is told to answer in the interface language: {first}");
 }
 

@@ -4,7 +4,7 @@
 //! See the table: `cargo test -p nd-gateway --test prompt_sizes -- --nocapture`
 //!
 //! The ceilings are today's sizes plus a little room, so a prompt cannot grow unnoticed. Chat is within the plan's numbers (350, and 600 for Draft and
-//! entity text); where the plan still asks for less than today's size (agent 600) the plan's number is the `goal` column: lower the ceiling to it when SM-18 lands.
+//! entity text); the plan's agent size (600) is for Small models (SM-18).
 mod common;
 use axum::body::Body;
 use bytes::Bytes;
@@ -27,7 +27,7 @@ type Seen = Arc<Mutex<Vec<Value>>>;
 fn answer_for(body: &Value) -> String {
     let all = body["messages"].as_array().map(|a| a.iter().filter_map(|m| m["content"].as_str()).collect::<Vec<_>>().join("\n")).unwrap_or_default();
     let schema = body["response_format"].to_string();
-    if schema.contains("\"items\"") {
+    if schema.contains("\"items\"") && !schema.contains("\"action\"") {
         json!({"items": ["Overview", "Structure", "Hooks"]}).to_string()
     } else if schema.contains("\"action\"") && all.contains("Look around") && body["messages"].as_array().is_some_and(|a| a.len() == 2) {
         // the first step of the stable-start test: look something up, so that there is a second step
@@ -222,16 +222,19 @@ async fn chat_prompts_stay_within_their_ceilings() {
     }
 }
 
-/// The agent and the background jobs: the same prompt for every tier today.
+/// The agent and the background jobs: the agent per tier, the others the same prompt for every tier today.
 #[tokio::test]
 async fn agent_and_job_prompts_stay_within_their_ceilings() {
     let r = rig("sizes_jobs").await;
     let db = rusqlite::Connection::open(&r.t.cfg.db_path).unwrap();
     let mut rows: Vec<(Row, Option<usize>, Option<usize>)> = vec![];
     // a job's ceiling is its system prompt plus its messages; the goal is for the system prompt
-    let sent = r.job("/api/ai/projects/11/agent", json!({"goal": "Who rules the north gate?", "max_steps": 3}), 1).await;
-    rows.push((row("Agent step", &sent), Some(CEIL_AGENT), Some(600)));
-    wait_for_jobs(&db).await;
+    // (SM-18) the small model's manual and brief are within the plan's 600; the others also carry the whole tool notes (LM-18, LM-19)
+    for (name, light, ceiling) in [("Agent step, Small", "on", CEIL_AGENT_SMALL), ("Agent step, Compact", "compact", CEIL_AGENT), ("Agent step, Large", "off", CEIL_AGENT)] {
+        let sent = r.job("/api/ai/projects/11/agent", json!({"goal": "Who rules the north gate?", "max_steps": 3, "light": light}), 1).await;
+        rows.push((row(name, &sent), Some(ceiling), (light == "on").then_some(600)));
+        wait_for_jobs(&db).await;
+    }
     let sent = r.job("/api/ai/projects/11/batch", json!({"brief": "one harbour NPC", "count": 1}), 1).await;
     rows.push((row("Batch item", &sent), Some(CEIL_BATCH), None));
     wait_for_jobs(&db).await;
@@ -311,7 +314,8 @@ const CEIL_CHAT: usize = 200;
 const CEIL_CREATE: usize = 460;
 const CEIL_PASTE: usize = 550;
 const CEIL_RU: usize = 600;
-const CEIL_AGENT: usize = 1150;
+const CEIL_AGENT: usize = 1200;
+const CEIL_AGENT_SMALL: usize = 600;
 const CEIL_BATCH: usize = 560;
 const CEIL_OUTLINE: usize = 350;
 const CEIL_SECTION: usize = 730;
