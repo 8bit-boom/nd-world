@@ -111,6 +111,8 @@ test('a long target shows the estimate, and the section job writes ONE draft wit
   studio.reset();
   const OUT = '{"items": ["Overview", "Structure", "Hooks", "Secrets"]}';
   const sec = (k) => '## Section ' + k + '\nThe text of section ' + k + ' goes on for a few words about the barracks and its garrison.';
+  // the list asked for after each section and the last check are answered apart from the queued sections
+  studio.push({ match: 'You note what one section', repeat: true, reply: { facts: ['The barracks hold forty.'], names: ['Orrin'] } }, { match: 'You proofread a long wiki text', repeat: true, reply: { issues: [] } });
   studio.push({ reply: OUT }, { reply: sec(1) }, { reply: sec(2) }, { reply: sec(3) }, { reply: sec(4) });
   const page = await W.openLook(browser, gw, W.LOOKS[2]);
   const pid = await W.makeProject(page, gw.base, 'Long job');

@@ -43,7 +43,11 @@ async fn the_estimate_route_gives_words_tokens_share_and_a_recommendation() {
     assert_eq!(v["estimate"]["tokens"], 13300);
     assert_eq!(v["estimate"]["one_go_fits"], true);
     assert_eq!(v["estimate"]["recommended"], "sections");
-    assert_eq!(v["threshold_words"], 2500);
+    // (LM-16) a Large model writes more in one go before sections are advised; a Small one does not
+    assert_eq!(v["threshold_words"], 4000);
+    common::point_ai_at(&t, "http://127.0.0.1:1");
+    let (_, small) = call(&t, "/api/ai/projects/11/length-estimate", None, json!({"words": 3000, "window": 65536, "language": "en", "light": "on"})).await;
+    assert_eq!((small["threshold_words"].as_i64(), small["estimate"]["recommended"].as_str(), small["estimate"]["section_words"].as_i64()), (Some(2500), Some("sections"), Some(400)), "{small}");
     let (_, v) = call(&t, "/api/ai/projects/11/length-estimate", None, json!({"words": 1000, "window": 16384, "language": "ru"})).await;
     assert_eq!(v["estimate"]["tokens"], 2700);
     assert_eq!(v["russian"], true);
