@@ -1210,7 +1210,32 @@ pub(crate) fn import_model_choice(cfg: &Config, requested: &str) -> String {
     first_set(&[requested, &imp, &assist])
 }
 
-fn stream_plan(cfg: &Config, uri: &Uri, headers: &HeaderMap, body: &[u8]) -> Option<Job> {
+/// The only folder a player's chat attachment may name: what the chat's own upload routes (and their audio jobs) write.
+const PLAYER_ATTACHMENT_PREFIX: &str = "/uploads/ai_attachments/";
+
+/// The server reads an attachment's file for the model, so for anyone but the GM its URL is not taken on trust: every attachment must name a file
+/// directly in the chat's uploads folder (no subfolder, no `..`, no link that leads out of it). Other shapes of body are left to `build_messages`.
+pub(crate) fn player_may_attach(messages: Option<&Value>, uploads: Option<&std::path::Path>) -> bool {
+    let inside = |url: &str| -> bool {
+        let Some(name) = url.strip_prefix(PLAYER_ATTACHMENT_PREFIX) else { return false };
+        if name.is_empty() || name == "." || name == ".." || name.contains('/') || name.contains('\\') {
+            return false;
+        }
+        let Some(folder) = uploads.map(|u| u.join("ai_attachments")) else { return false };
+        match folder.join(name).canonicalize() {
+            Ok(file) => folder.canonicalize().is_ok_and(|f| file.parent() == Some(f.as_path())),
+            Err(_) => true, // no such file: nothing is read
+        }
+    };
+    messages.and_then(Value::as_array).into_iter().flatten()
+        .flat_map(|m| m.get("attachments").and_then(Value::as_array).into_iter().flatten())
+        .all(|a| a.get("url").and_then(Value::as_str).is_some_and(inside))
+}
+
+/// The refusal of an attachment `player_may_attach` turns down
+pub(crate) const PLAYER_ATTACHMENT_REFUSAL: &str = "You can only attach files you uploaded in the chat";
+
+fn stream_plan(cfg: &Config, uri: &Uri, headers: &HeaderMap, body: &[u8]) -> Option<Result<Job, Response<Body>>> {
     let db = crate::writes::open(cfg)?;
     let now = SystemTime::now().duration_since(UNIX_EPOCH).ok()?.as_secs();
     let p = crate::layout::build(&db, cfg, "POST", uri, headers, now)?;
@@ -1222,7 +1247,10 @@ fn stream_plan(cfg: &Config, uri: &Uri, headers: &HeaderMap, body: &[u8]) -> Opt
         }
     }
     let Value::Object(b) = serde_json::from_slice::<Value>(body).ok()? else { return None };
-    job_from(cfg, &db, p.is_gm, &b)
+    if !p.is_gm && !player_may_attach(b.get("messages"), cfg.db_path.parent().map(|d| d.join("uploads")).as_deref()) {
+        return Some(Err(crate::ai_more::detail(StatusCode::FORBIDDEN, PLAYER_ATTACHMENT_REFUSAL)));
+    }
+    job_from(cfg, &db, p.is_gm, &b).map(Ok)
 }
 
 /// The model call a `POST /api/ai/stream` body asks for (also what a Workbench chat turn makes without a request: `turn_stream`)
@@ -1301,7 +1329,7 @@ fn job_from(cfg: &Config, db: &rusqlite::Connection, is_gm: bool, b: &Map<String
 /// `POST /api/ai/stream`: the answer, or None (the request goes to Python unchanged)
 pub async fn ai_stream(cfg: std::sync::Arc<Config>, uri: Uri, headers: HeaderMap, body: bytes::Bytes) -> Option<Response<Body>> {
     let job = tokio::task::spawn_blocking(move || stream_plan(&cfg, &uri, &headers, &body)).await.ok()??;
-    Some(run(job))
+    Some(job.map_or_else(|refusal| refusal, run))
 }
 
 

@@ -313,7 +313,11 @@ pub(super) fn sync_ai_plan(cfg: &Config, uri: &Uri, headers: &HeaderMap, body: &
             text_raw(&b, "surface")?;
             let think = match b.get("think") { None => false, Some(Value::Bool(t)) => *t, Some(_) => return None };
             let options = match b.get("options") { None => Map::new(), Some(o @ Value::Object(_)) => clamp_options(o)?, Some(_) => return None };
-            let messages = build_messages(b.get("messages")?, cfg.db_path.parent().map(|d| d.join("uploads")).as_deref())?;
+            let uploads = cfg.db_path.parent().map(|d| d.join("uploads"));
+            if !p.is_gm && !player_may_attach(b.get("messages"), uploads.as_deref()) {
+                return refuse(StatusCode::FORBIDDEN, PLAYER_ATTACHMENT_REFUSAL);
+            }
+            let messages = build_messages(b.get("messages")?, uploads.as_deref())?;
             let bk = backend(&db)?;
             let model = if model.is_empty() { bk.model.clone() } else { model };
             if !compact {
