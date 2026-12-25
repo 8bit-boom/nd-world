@@ -826,3 +826,18 @@ async fn the_agent_sees_the_draft_shape() {
         assert!(sys.contains(needle), "{needle} is missing from the agent's system text");
     }
 }
+
+#[tokio::test]
+async fn an_auto_applied_update_keeps_the_hidden_text() {
+    let stage = json!({"action": "stage", "args": {"kind": "entity", "action": "update", "ref": "901", "title": "Shorter", "payload": {"body": "A short new text."}}}).to_string();
+    let finish = json!({"action": "finish", "args": {"answer": "Done"}}).to_string();
+    let r = rig("auto_hidden", vec![(0, stage), (0, finish.clone()), (0, finish)]).await;
+    let db = r.db();
+    db.execute("INSERT INTO entities (id, world_id, kind, name, summary, body, visible_to_players, created_at, updated_at) VALUES (901, 1, 'note', 'Guild', 's', 'Old text.\n\n[gmonly]\nThe master is a forger.\n[/gmonly]', 1, '2026-12-01 10:00:00.000000', '2026-12-01 10:00:00.000000')", []).unwrap();
+    db.execute("UPDATE ai_projects SET instructions_json='{\"write_policy\":\"auto_apply\"}' WHERE id=11", []).unwrap();
+    let (_, b) = r.call("POST", "/api/ai/projects/11/agent", json!({"goal": "shorten the guild"})).await;
+    let job = r.job_after(b["job_id"].as_i64().unwrap()).await;
+    assert_eq!(job["result"]["applied"].as_array().map(Vec::len), Some(1), "{job}");
+    let body: String = r.db().query_row("SELECT body FROM entities WHERE id=901", [], |x| x.get(0)).unwrap();
+    assert_eq!(body, "A short new text.\n\n[gmonly]\nThe master is a forger.\n[/gmonly]");
+}

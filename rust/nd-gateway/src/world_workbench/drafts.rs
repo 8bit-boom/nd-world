@@ -63,6 +63,34 @@ fn unclosed_hiding(text: &str) -> bool {
     low.matches("[gmonly]").count() > low.matches("[/gmonly]").count()
 }
 
+/// The blocks of a text that not every reader sees: `[gmonly]`, `[for=IDs]`, `[reveal=DATE]`
+fn hidden_blocks() -> &'static regex::Regex {
+    static R: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
+    R.get_or_init(|| regex::Regex::new(r"(?si)\[gmonly\].*?\[/gmonly\]|\[for=[0-9][^\]]*\].*?\[/for\]|\[reveal=[^\]]*\].*?\[/reveal\]").expect("a fixed pattern"))
+}
+
+/// A model's new text for an entity must not drop what was hidden in the old one. Returns the new text with every old hidden block it no longer holds
+/// added at its end, whether any was added, and whether the new public text tells what one of them hid.
+pub(crate) fn keep_hidden(old: &str, new: &str) -> (String, bool, bool) {
+    let words = |s: &str| format!(" {} ", s.to_lowercase().split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty()).collect::<Vec<_>>().join(" "));
+    let inner = |block: &str| {
+        let (from, to) = (block.find(']').map_or(0, |i| i + 1), block.rfind('[').unwrap_or(block.len()));
+        words(block.get(from..to).unwrap_or(""))
+    };
+    let hidden_now: Vec<String> = hidden_blocks().find_iter(new).map(|m| inner(m.as_str())).collect();
+    let public = words(&hidden_blocks().replace_all(new, " "));
+    let (mut out, mut kept, mut told) = (new.trim_end().to_string(), false, false);
+    for block in hidden_blocks().find_iter(old).map(|m| m.as_str()) {
+        let said = inner(block);
+        if said.trim().is_empty() { continue; }
+        told |= said.split_whitespace().count() >= 3 && public.contains(&said);
+        if hidden_now.iter().any(|h| h.contains(&said)) { continue; }
+        out = format!("{out}{}{block}", if out.is_empty() { "" } else { "\n\n" });
+        kept = true;
+    }
+    (if kept { out } else { new.to_string() }, kept, told)
+}
+
 /// The cleaned payload of an entity draft and what was changed or left out, in words. `create`: a missing kind is a warning and takes the project's default.
 pub(crate) fn normalize_entity(db: &Connection, wid: i64, pid: i64, raw: &Map<String, Value>, create: bool) -> (Map<String, Value>, Value) {
     let mut out = Map::new();
@@ -512,7 +540,7 @@ pub(crate) fn stage_block_as(db: &Connection, wid: i64, pid: i64, prefix: &str, 
         let op = format!("{prefix}-{block}-{k}-{}", tag_of(&item));
         let shown = if name.is_empty() { existing_name.clone() } else { name.clone() };
         let input = json!({"kind": "entity", "action": if update.is_some() { "update" } else { "create" }, "ref": update.map(|n| n.to_string()).unwrap_or_default(),
-            "title": if update.is_some() { format!("Update {existing_name}") } else { format!("Create {shown}") }, "operation_id": op, "payload": Value::Object(item)});
+            "title": if update.is_some() { format!("Update {existing_name}") } else { format!("Create {shown}") }, "operation_id": op, "payload": Value::Object(item), "keep_hidden": true});
         match super::stage_change_in(db, wid, pid, &input) {
             Ok(_) => {
                 let row: Option<(i64, String, String)> = db.query_row("SELECT id, COALESCE(payload_json,'{}'), COALESCE(checks_json,'') FROM ai_project_changes WHERE project_id=?1 AND world_id=?2 AND operation_id=?3", params![pid, wid, op], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?))).ok();
@@ -639,6 +667,19 @@ mod tests {
         assert_eq!(p["relations"], json!([{"to": "Bob", "type": "ally"}, {"to": "Iron Guild", "type": "member of"}]));
         let (_, c) = normalize_entity(&d, 1, 11, &raw(json!({"name": "x".repeat(200), "kind": "character"})), true);
         assert!(c["warnings"][0].as_str().unwrap().contains("cut"));
+    }
+
+    #[test]
+    fn a_new_text_never_drops_what_was_hidden() {
+        let old = "Open text.\n\n[gmonly]\nHe sells names.\n[/gmonly]\n\n[for=3]The key is here.[/for] [reveal=2030-01-01]The king is dead.[/reveal]";
+        let (new, kept, told) = keep_hidden(old, "A shorter text.");
+        assert!(kept && !told && new.starts_with("A shorter text.\n\n[gmonly]") && new.contains("[for=3]The key is here.[/for]") && new.contains("[reveal=2030-01-01]"), "{new}");
+        // what the new text still hides is not added twice
+        let same = format!("Rewritten.\n\n{}", &old[12..]);
+        assert_eq!(keep_hidden(old, &same), (same.clone(), false, false));
+        // a secret told openly is kept hidden too, and reported
+        let (new, kept, told) = keep_hidden("x\n[gmonly]He sells names.[/gmonly]", "Everyone knows he sells names.");
+        assert!(kept && told && new.ends_with("[gmonly]He sells names.[/gmonly]"), "{new}");
     }
 
     #[test]

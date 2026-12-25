@@ -141,7 +141,10 @@ fn stage_one(db: &Connection, wid: i64, pid: i64, input: &Value, auto_apply: boo
         let target = if h["id"].is_i64() { format!("entity #{} “{}”", h["id"], h["name"].as_str().unwrap_or("")) } else { format!("draft #{} “{}”", h["change_id"], h["name"].as_str().unwrap_or("")) };
         return (format!("Not staged: this is already {target} ({}). Stage an update of it instead (action \"update\", ref = its id), or set payload.allow_duplicate to true only if it is really a different one.", h["how"].as_str().unwrap_or("same name")), None, false, format!("Not staged: it already exists as {target}"));
     }
-    match stage_change(db, wid, pid, input) {
+    // a model's update never drops what the entity keeps hidden
+    let mut kept = input.clone();
+    kept["keep_hidden"] = json!(true);
+    match stage_change(db, wid, pid, &kept) {
         Ok(list) => {
             let op = input["operation_id"].as_str().unwrap_or("");
             let id = list["changes"].as_array().and_then(|a| a.iter().find(|c| c["operation_id"] == op)).and_then(|c| c["id"].as_i64());

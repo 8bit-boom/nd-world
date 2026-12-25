@@ -274,3 +274,39 @@ async fn a_sentence_is_neither_a_name_nor_a_heading() {
     let v = r.call("POST", "/api/ai/projects/11/suggest", Some(json!({"field": "summary", "kind": "organization"}))).await;
     assert_eq!(v["suggestions"][0]["text"], json!("The wardens of the harbour."));
 }
+
+const HIDING: &str = "The Iron Guild rules the north gate.\n\n[gmonly]\nThe master is a forger.\n[/gmonly]";
+
+fn hide_something(r: &Rig) {
+    let db = rusqlite::Connection::open(&r.t.cfg.db_path).unwrap();
+    db.execute("UPDATE entities SET body = ?1 WHERE id = 901", [HIDING]).unwrap();
+}
+
+#[tokio::test]
+async fn a_short_change_in_prose_keeps_the_hidden_blocks_and_the_summary() {
+    let r = rig("blocks_keep_prose").await;
+    hide_something(&r);
+    r.set(&["# Iron Guild\nUpdate: 901\n\nThey tax every caravan now.\n\nSecrets: The treasury is empty."], &["junk"]);
+    r.create(json!({})).await;
+    let d = &r.drafts()[0];
+    let body = d["body"].as_str().unwrap();
+    assert_eq!(public(body).trim(), "They tax every caravan now.");
+    assert!(body.contains("The treasury is empty.") && body.contains("The master is a forger."), "{body}");
+    assert!(d.get("summary").is_none(), "a change with no Summary: keeps the entity's: {d}");
+    let sent = r.requests()[1]["messages"].to_string();
+    assert!(!sent.contains("treasury"), "the extraction sees no marked secret: {sent}");
+}
+
+#[tokio::test]
+async fn a_change_in_a_draft_block_never_drops_the_hidden_text() {
+    let r = rig("blocks_keep_json").await;
+    hide_something(&r);
+    r.set(&["```nd-draft\n[{\"update\": 901, \"body\": \"Short.\"}]\n```"], &[]);
+    r.create(json!({"light": "off"})).await;
+    assert_eq!(r.drafts()[0]["body"], json!("Short.\n\n[gmonly]\nThe master is a forger.\n[/gmonly]"));
+    // secrets alone are added to the text, not put in its place
+    r.set(&["```nd-draft\n{\"update\": 901, \"secrets\": \"The treasury is empty.\"}\n```"], &[]);
+    r.create(json!({"light": "off"})).await;
+    let body = r.drafts()[1]["body"].as_str().unwrap().to_string();
+    assert_eq!(body, format!("{HIDING}\n\n[gmonly]\nThe treasury is empty.\n[/gmonly]"));
+}

@@ -1437,7 +1437,7 @@ async fn prose_drafts(cfg: &Config, db: &Db, wid: i64, req: &Req, p: &mut Progre
         (super::gen::world_kinds(&g, wid, &[]), hint, labels)
     };
     let found = match own_model(cfg, db).await {
-        Some((backend, model)) => super::prose::extract(&backend, &model, p.tier, &kinds, &labels, text, &entries).await,
+        Some((backend, model)) => super::prose::extract(&backend, &model, p.tier, &kinds, &labels, &entries).await,
         None => None,
     };
     if found.is_none() {
@@ -1446,13 +1446,7 @@ async fn prose_drafts(cfg: &Config, db: &Db, wid: i64, req: &Req, p: &mut Progre
     let (mut out, mut notes) = (vec![], vec![]);
     for (k, e) in entries.iter().enumerate() {
         let got = found.as_deref().and_then(|f| super::prose::found_for(f, e, k));
-        let (mut draft, check) = super::prose::draft(e, got, &hint);
-        // a change that only adds a secret keeps the entity's text: secrets alone would replace it
-        if let (Some(id), false, true) = (e.update, draft.contains_key("body"), draft.contains_key("secrets")) {
-            if let Ok(body) = db.c().query_row("SELECT COALESCE(body,'') FROM entities WHERE id=?1 AND world_id=?2", params![id, wid], |r| r.get::<_, String>(0)) {
-                draft.insert("body".into(), json!(body));
-            }
-        }
+        let (draft, check) = super::prose::draft(e, got, &hint);
         if check {
             notes.push(format!("[Check the draft “{}”: the public text may still tell a secret.]", clean(&e.name, 80).replace(['[', ']'], " ")));
         }

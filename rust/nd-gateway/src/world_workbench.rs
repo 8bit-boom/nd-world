@@ -479,9 +479,33 @@ fn stage_change(db: &Connection, wid: i64, pid: i64, input: &Value) -> Result<Va
     // (WB-04) one shape for every entity draft: cleaned fields, and a warning for everything that was changed or left out
     let mut checks = json!({});
     if kind == "entity" {
+        let gave_body = payload.get("body").and_then(Value::as_str).is_some_and(|b| !b.trim().is_empty());
         let (clean_payload, found) = drafts::normalize_entity(db, wid, pid, &payload, action == "create");
         payload = clean_payload;
         checks = found;
+        if action == "update" {
+            let id = input.get("ref").and_then(Value::as_str).and_then(|r| r.trim().parse::<i64>().ok()).unwrap_or(0);
+            let old: String = db.query_row("SELECT COALESCE(body,'') FROM entities WHERE id=?1 AND world_id=?2", params![id, wid], |r| r.get(0)).unwrap_or_default();
+            if let Some(new) = payload.get("body").and_then(Value::as_str).map(str::to_string) {
+                if !gave_body {
+                    // only `secrets` were given: they are added to the text, never put in its place
+                    payload.insert("body".into(), json!(format!("{}{}{new}", old.trim_end(), if old.trim().is_empty() { "" } else { "\n\n" })));
+                } else if input.get("keep_hidden").and_then(Value::as_bool) == Some(true) {
+                    let (body, kept, told) = drafts::keep_hidden(&old, &new);
+                    let mut warn = checks["warnings"].as_array().cloned().unwrap_or_default();
+                    if kept {
+                        payload.insert("body".into(), json!(body));
+                        warn.push(json!("The new text left out a hidden block the entity has, so it was kept at the end."));
+                    }
+                    if told {
+                        warn.push(json!("The new public text tells something that was hidden: check it."));
+                    }
+                    if !warn.is_empty() {
+                        checks["warnings"] = json!(warn);
+                    }
+                }
+            }
+        }
         // (WB-06) the likely duplicates, from the world and from this project's other pending drafts: shown before Apply, never a refusal here
         if action == "create" {
             let hits = drafts::dupes(db, wid, pid, &payload, 0);
