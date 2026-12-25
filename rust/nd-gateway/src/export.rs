@@ -39,10 +39,11 @@ fn export_dict(db: &Connection, uploads: &std::path::Path, e: &Map<String, Value
     let cf: Value = serde_json::from_str(cf_raw).ok()?;
     let image_url = e.get("image_url").and_then(|v| v.as_str()).unwrap_or("").to_string();
     let mut image_data = Value::Null;
-    if image_url.starts_with("/uploads/") {
-        let name = std::path::Path::new(&image_url).file_name()?.to_str()?.to_string();
-        let path = uploads.join(&name);
-        if path.exists() {
+    if let Some(rel) = image_url.strip_prefix("/uploads/") {
+        let rel = std::path::Path::new(rel);
+        // inside uploads/, subfolders included
+        let path = uploads.join(rel);
+        if rel.components().all(|c| matches!(c, std::path::Component::Normal(_))) && path.is_file() {
             let ext = path.extension().and_then(|x| x.to_str()).unwrap_or("").to_lowercase();
             let bytes = std::fs::read(&path).ok()?;
             image_data = json!(format!("data:image/{ext};base64,{}", base64::engine::general_purpose::STANDARD.encode(bytes)));

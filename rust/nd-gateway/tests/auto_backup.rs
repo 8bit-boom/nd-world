@@ -167,6 +167,7 @@ async fn only_the_gm_reaches_any_of_it() {
         ("POST", "/destinations/0a0a/delete".into()),
         ("POST", "/destinations/0a0a/test".into()),
         ("POST", "/run".into()),
+        ("POST", "/identity".into()),
         ("GET", "/destinations/0a0a/snapshots".into()),
         ("POST", "/destinations/0a0a/restore".into()),
         ("GET", "/download/w-export.json".into()),
@@ -415,9 +416,9 @@ async fn a_folder_round_trip_uploads_only_changes_and_restores() {
     assert!(alva != 101 && bram != 102);
     assert_eq!(body, format!("Friend of [Bram](/entity/{bram})"));
     assert_eq!(c.query_row("SELECT target_id FROM entity_links WHERE source_id = ?1", [alva], |r| r.get::<_, i64>(0)).unwrap(), bram);
-    // the file that has since changed is left alone and the restored one has another name
+    // the file that has since changed is left alone and the copy has its own
     assert_eq!(std::fs::read(t.dir.path().join("uploads/portraits/alva.png")).unwrap(), b"changed since the backup");
-    assert!(image.contains("alva-restored"), "{image}");
+    assert!(image.contains("alva-w"), "{image}");
     assert_eq!(std::fs::read(t.dir.path().join(&image)).unwrap(), noise(1, 600_000));
     let map: Value = serde_json::from_slice(&std::fs::read(t.dir.path().join("maps/harbor-2.json")).unwrap()).unwrap();
     assert_eq!((map["world_id"].as_i64(), map["pins"][0]["entity_id"].as_i64()), (Some(new_world), Some(alva)));
@@ -595,4 +596,257 @@ async fn no_download_carries_the_passphrase_or_a_destination_password() {
             }
         }
     }
+}
+
+/// restic on a folder, as another program (or an older version of this one) would use it.
+fn restic(repo: &Path, password: &str, args: &[&str]) -> String {
+    let out = Command::new(engine::tool("restic").unwrap()).arg("-r").arg(repo).args(args).env("RESTIC_PASSWORD", password).output().unwrap();
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    String::from_utf8_lossy(&out.stdout).into_owned()
+}
+
+/// A second destination on the same folder with a passphrase made elsewhere.
+async fn shared(t: &TestApp, path: &Path, passphrase: &str) -> String {
+    ok(t, &format!("{API}/destinations"), json!({"kind": "local", "name": "shared", "path": path.to_str().unwrap(), "encrypted": true, "enabled": true, "passphrase": passphrase, "fields": {}}))
+        .await["id"].as_str().unwrap().to_string()
+}
+
+async fn keep_one(t: &TestApp) {
+    ok(t, &format!("{API}/settings"), json!({"keep": {"daily": 1, "weekly": 0, "monthly": 0}})).await;
+}
+
+#[tokio::test]
+async fn servers_sharing_a_destination_never_remove_each_others_backups() {
+    if !tools() {
+        return;
+    }
+    let (a, b) = (start("ab_one.db").await, start("ab_two.db").await);
+    seed(&a);
+    let secret = passphrase(&a).await;
+    passphrase(&b).await;
+    let away = tempfile::tempdir().unwrap();
+    let repo = away.path().join("repo");
+    let on_a = destination(&a, "local", repo.to_str().unwrap(), json!({})).await;
+    keep_one(&a).await;
+    keep_one(&b).await;
+    assert_eq!(run(&a).await["ok"], true);
+    // and one made before servers had names of their own
+    let old = tempfile::tempdir().unwrap();
+    write(old.path(), "stage/full/manifest.json", b"{}");
+    restic(&repo, &secret, &["backup", "--host", "nd-world", "--tag", "full", old.path().to_str().unwrap()]);
+
+    let on_b = shared(&b, &repo, &secret).await;
+    assert_eq!(run(&b).await["ok"], true);
+    assert_eq!(run(&b).await["ok"], true);
+
+    let fulls: Vec<Value> = snapshots(&b, &on_b).await.into_iter().filter(|s| s["kind"] == "full").collect();
+    let count_of = |server: &str| fulls.iter().filter(|s| s["server"] == server).count();
+    assert_eq!((count_of("this"), count_of("other"), count_of("unnamed")), (1, 1, 1), "{fulls:?}");
+    assert_ne!(settings::instance(&a.cfg).unwrap(), settings::instance(&b.cfg).unwrap());
+    // and A's, with its world, is still A's own
+    assert!(snapshots(&a, &on_a).await.iter().any(|s| s["kind"] == "world" && s["server"] == "this"));
+}
+
+#[tokio::test]
+async fn a_copied_data_folder_gets_its_own_name_and_a_cloned_one_stops_removing() {
+    let t = start("ab_copy.db").await;
+    let first = settings::instance(&t.cfg).unwrap();
+    assert_eq!(settings::instance(&t.cfg).unwrap(), first, "the same folder keeps its name");
+    // a copy of the file is another file: what a copied data folder looks like
+    let file = settings::base(&t.cfg).join("instance");
+    let copy = file.with_extension("copy");
+    std::fs::copy(&file, &copy).unwrap();
+    std::fs::rename(&copy, &file).unwrap();
+    let second = settings::instance(&t.cfg).unwrap();
+    assert_ne!(first, second);
+    if !tools() {
+        return;
+    }
+
+    // a clone that keeps inodes (a disk image) looks the same: it is noticed by the snapshots this server did not make
+    seed(&t);
+    let secret = passphrase(&t).await;
+    let away = tempfile::tempdir().unwrap();
+    let repo = away.path().join("repo");
+    let id = destination(&t, "local", repo.to_str().unwrap(), json!({})).await;
+    keep_one(&t).await;
+    assert_eq!(run(&t).await["ok"], true);
+    let other = tempfile::tempdir().unwrap();
+    write(other.path(), "stage/full/manifest.json", b"{}");
+    restic(&repo, &secret, &["backup", "--host", &job::host(&second), "--tag", "full", other.path().to_str().unwrap()]);
+    let done = run(&t).await;
+    assert_eq!(done["result"]["destinations"][0]["shared_identity"], true, "{done}");
+    let fulls = snapshots(&t, &id).await.iter().filter(|s| s["kind"] == "full").count();
+    assert_eq!(fulls, 3, "nothing is removed while another writes under this name");
+    let (_, _, page) = send(&t.app, "GET", "/export", &t.gm, None, &[]).await;
+    assert!(page.contains("nd-backup-warning"));
+
+    let fresh = ok(&t, &format!("{API}/identity"), json!({})).await["server_id"].as_str().unwrap().to_string();
+    assert_ne!(fresh, second);
+    assert_eq!(run(&t).await["ok"], true);
+    assert_eq!(run(&t).await["result"]["destinations"][0]["shared_identity"], false);
+    let list = snapshots(&t, &id).await;
+    assert_eq!(list.iter().filter(|s| s["kind"] == "full" && s["server"] == "this").count(), 1, "{list:?}");
+    assert_eq!(list.iter().filter(|s| s["kind"] == "full" && s["server"] == "other").count(), 3, "{list:?}");
+}
+
+async fn restore_world(t: &TestApp, destination: &str, world: i64) -> Value {
+    let snap = snapshots(t, destination).await.into_iter().find(|s| s["world"]["id"] == world).expect("a world snapshot");
+    ok(t, &format!("{API}/destinations/{destination}/restore"), json!({"snapshot": snap["id"], "action": "world_import"})).await;
+    let done = finished(t).await;
+    assert_eq!(done["ok"], true, "{done}");
+    done["result"].clone()
+}
+
+#[tokio::test]
+async fn a_restored_world_has_its_own_files_maps_and_links() {
+    if !tools() {
+        return;
+    }
+    let t = start("ab_own.db").await;
+    seed(&t);
+    let data = t.dir.path();
+    write(data, "uploads/portraits/old map (1) [draft].png", &noise(5, 5000));
+    write(data, "uploads/theirs/secret.png", &noise(6, 5000));
+    // a schematic with the same name as the file map, and another world's map at the name a second "harbor" would take
+    write(data, "maps/harbor-2.json", json!({"world_id": 2, "slug": "harbor-2", "name": "Theirs"}).to_string().as_bytes());
+    let theirs = std::fs::read(data.join("maps/harbor-2.json")).unwrap();
+    let c = db(&t);
+    c.execute_batch(
+        "INSERT INTO schematics (id, group_id, world_id, name, slug, image_url) VALUES (301, NULL, 1, 'Deck', 'harbor', '/uploads/portraits/alva.png');
+         UPDATE entities SET image_url = '/uploads/portraits/alva.png',
+            body = 'Map /maps/harbor, deck /maps/schematic/harbor, ![old](/uploads/portraits/old map (1) [draft].png) and /uploads/theirs/secret.png' WHERE id = 101;
+         UPDATE entities SET image_url = '/uploads/theirs/secret.png' WHERE id = 102;
+         CREATE TABLE IF NOT EXISTS upload_owners (path TEXT PRIMARY KEY, world_id INTEGER, user_id INTEGER, created_at INTEGER);
+         INSERT OR REPLACE INTO upload_owners (path, world_id, user_id, created_at) VALUES ('theirs/secret', 2, 0, 0);",
+    )
+    .unwrap();
+    passphrase(&t).await;
+    let away = tempfile::tempdir().unwrap();
+    let id = destination(&t, "local", away.path().join("repo").to_str().unwrap(), json!({})).await;
+    assert_eq!(run(&t).await["ok"], true);
+    let report = restore_world(&t, &id, 1).await;
+    let world = report["world"]["id"].as_i64().unwrap();
+    let (image, body): (String, String) = c.query_row("SELECT image_url, body FROM entities WHERE world_id = ?1 AND name = 'Alva'", [world], |r| Ok((r.get(0)?, r.get(1)?))).unwrap();
+
+    // its own picture, under a name of its own although the original is unchanged on disk
+    assert_ne!(image, "/uploads/portraits/alva.png");
+    assert_eq!(std::fs::read(data.join(image.trim_start_matches('/'))).unwrap(), noise(1, 600_000));
+    // a name with spaces and brackets came along and its link moved
+    assert!(!body.contains("(1) [draft].png)"), "{body}");
+    let start_at = body.find("![old](/").unwrap() + 8;
+    let moved = &body[start_at..body.find(".png)").unwrap() + 4];
+    assert_eq!(std::fs::read(data.join(moved)).unwrap(), noise(5, 5000), "{body}");
+
+    // the file map and the schematic of one name stay two things; the other world's map is untouched
+    assert_eq!(std::fs::read(data.join("maps/harbor-2.json")).unwrap(), theirs);
+    assert!(body.contains("Map /maps/harbor-3, deck /maps/schematic/harbor-2,"), "{body}");
+    assert!(data.join("maps/harbor-3.json").is_file());
+
+    // naming another world's picture did not make it this world's: no copy, and no file column that deleting the copy would delete
+    let other: String = c.query_row("SELECT image_url FROM entities WHERE world_id = ?1 AND name = 'Bram'", [world], |r| r.get(0)).unwrap();
+    assert_eq!(other, "", "{report}");
+    assert!(body.contains("and /uploads/theirs/secret.png"));
+    assert!(walk(&data.join("uploads")).iter().filter(|p| std::fs::read(p).unwrap() == noise(6, 5000)).count() == 1);
+
+    // deleting the original world leaves the copy whole
+    let (s, _, text) = common::send_form(&t.app, "/worlds/1/delete", &t.gm, "").await;
+    assert!(s.is_success() || s.is_redirection(), "{s} {text}");
+    assert_eq!(count(&t, "SELECT COUNT(*) FROM worlds WHERE id = 1"), 0, "{text}");
+    assert!(!data.join("uploads/portraits/alva.png").exists(), "the original world's picture went with it");
+    assert!(data.join(image.trim_start_matches('/')).is_file() && data.join(moved).is_file() && data.join("maps/harbor-3.json").is_file());
+}
+
+#[tokio::test]
+async fn one_world_that_cannot_be_copied_does_not_stop_the_backup() {
+    if !tools() {
+        return;
+    }
+    let t = start("ab_partial.db").await;
+    seed(&t);
+    add_user(&t, 2, "odd@example.test", "player");
+    db(&t).execute_batch("UPDATE world_memberships SET world_id = 2 WHERE user_id = 2; UPDATE users SET email = X'FF00' WHERE id = 2;").unwrap();
+    passphrase(&t).await;
+    let away = tempfile::tempdir().unwrap();
+    let id = destination(&t, "local", away.path().join("repo").to_str().unwrap(), json!({})).await;
+    let done = run(&t).await;
+    assert_eq!(done["ok"], false, "{done}");
+    assert!(done["error"].as_str().unwrap().contains("Other world"), "{done}");
+    let list = snapshots(&t, &id).await;
+    assert!(list.iter().any(|s| s["kind"] == "full") && list.iter().any(|s| s["world"]["id"] == 1), "{list:?}");
+    assert!(!list.iter().any(|s| s["world"]["id"] == 2));
+}
+
+#[tokio::test]
+async fn a_restore_cut_off_after_the_commit_is_finished_at_the_next_start() {
+    use nd_gateway::auto_backup::world_import::{recover, write_journal, Journal};
+    let t = start("ab_journal.db").await;
+    let data = t.dir.path();
+    let slug: String = db(&t).query_row("SELECT slug FROM worlds WHERE id = 1", [], |r| r.get(0)).unwrap();
+    let note = |world: i64, slug: &str, name: &str| {
+        let scratch = settings::base(&t.cfg).join("restore").join(name);
+        write(&scratch, "a.png", b"restored");
+        write(&scratch, "b.png", b"restored too");
+        let moves = vec![(scratch.join("a.png"), data.join(format!("uploads/{name}-a.png"))), (scratch.join("b.png"), data.join("uploads/kept.png"))];
+        write_journal(&t.cfg, &Journal { world, slug: slug.into(), scratch: scratch.clone(), moves }).unwrap();
+        scratch
+    };
+    write(data, "uploads/kept.png", b"already here");
+    let made = note(1, &slug, "made");
+    let never = note(99, "never-made", "never");
+    recover(&t.cfg);
+    assert_eq!(std::fs::read(data.join("uploads/made-a.png")).unwrap(), b"restored");
+    assert!(!data.join("uploads/never-a.png").exists());
+    assert_eq!(std::fs::read(data.join("uploads/kept.png")).unwrap(), b"already here", "nothing is written over");
+    assert!(!made.exists() && !never.exists());
+    assert_eq!(std::fs::read_dir(settings::base(&t.cfg).join("import")).unwrap().count(), 0);
+}
+
+#[tokio::test]
+async fn the_import_file_says_what_it_does_and_holds_pictures_from_subfolders() {
+    let t = start("ab_export.db").await;
+    seed(&t);
+    db(&t).execute("UPDATE entities SET image_url = '/uploads/portraits/alva.png' WHERE id = 101", []).unwrap();
+    let (s, _, file) = send(&t.app, "GET", "/worlds/1/export", &t.gm, None, &[]).await;
+    assert_eq!(s, StatusCode::OK);
+    assert!(file.contains("data:image/png;base64,"), "a picture in a subfolder of uploads is in the file");
+    let (_, _, page) = send(&t.app, "GET", "/export/auto-backup", &t.gm, None, &[]).await;
+    assert!(page.contains("have the same name and kind"));
+}
+
+#[tokio::test]
+async fn files_deleted_during_a_run_are_still_backed_up() {
+    let t = start("ab_links.db").await;
+    seed(&t);
+    let staged = nd_gateway::auto_backup::stage::full(&t.cfg).unwrap();
+    std::fs::remove_file(t.dir.path().join("uploads/portraits/alva.png")).unwrap();
+    let uploads = staged.paths.iter().find(|p| p.ends_with("stage/files/uploads")).expect("a linked tree");
+    assert_eq!(std::fs::read(uploads.join("portraits/alva.png")).unwrap(), noise(1, 600_000));
+    nd_gateway::auto_backup::stage::clean(&t.cfg);
+    assert!(!uploads.exists());
+    assert!(t.dir.path().join("uploads/portraits/zed.png").is_file(), "removing the links leaves the files");
+}
+
+#[tokio::test]
+async fn addresses_and_folders_that_would_leak_or_loop_are_refused() {
+    let t = start("ab_addr.db").await;
+    passphrase(&t).await;
+    // a link to the data folder, followed by a folder that does not exist yet
+    let away = tempfile::tempdir().unwrap();
+    std::os::unix::fs::symlink(t.dir.path(), away.path().join("link")).unwrap();
+    let (s, v) = post(&t, &format!("{API}/destinations"), json!({"kind": "local", "name": "d", "path": away.path().join("link/new/repo").to_str().unwrap(), "fields": {}})).await;
+    assert_eq!(s, StatusCode::BAD_REQUEST, "{v}");
+    if engine::tool("rclone").is_none() {
+        return;
+    }
+    let (s, v) = post(&t, &format!("{API}/destinations"), json!({"kind": "webdav", "name": "w", "fields": {"url": "http://me:secret@nas.local/dav"}})).await;
+    assert_eq!(s, StatusCode::BAD_REQUEST, "{v}");
+    let id = destination(&t, "webdav", "b", json!({"url": "http://nas.local:5005", "user": "gm", "pass": "nas-password-1"})).await;
+    let change = |url: &str, user: &str, pass: &str| json!({"id": id, "kind": "webdav", "name": "w", "path": "b", "fields": {"url": url, "user": user, "pass": pass}});
+    for (url, user) in [("http://elsewhere.example", "gm"), ("http://nas.local:5005", "other")] {
+        let (s, v) = post(&t, &format!("{API}/destinations"), change(url, user, "")).await;
+        assert_eq!(s, StatusCode::BAD_REQUEST, "the saved password must not follow to a new address: {v}");
+    }
+    ok(&t, &format!("{API}/destinations"), change("http://nas.local:5005", "gm", "")).await;
+    ok(&t, &format!("{API}/destinations"), change("http://elsewhere.example", "gm", "typed-again-1")).await;
 }

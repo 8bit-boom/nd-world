@@ -634,7 +634,6 @@
  "← Export & Backup": "← Экспорт и резервные копии",
  "Set up automatic backups": "Настроить автоматические копии",
  "Scheduled, encrypted backups of the whole server and of each world to a disk, a PC or NAS, or a cloud service. Only changes are uploaded.": "Зашифрованные копии всего сервера и каждого мира по расписанию: на диск, ПК или NAS, либо в облако. Загружаются только изменения.",
- "Automatic backup failed": "Автоматическое копирование не удалось",
  "Open automatic backups": "Открыть автоматические копии",
  "Copies of the whole server and of each world, to a disk, a PC or NAS, or a cloud service. Only data that changed since the last backup is uploaded.": "Копии всего сервера и каждого мира: на диск, ПК или NAS, либо в облако. Загружается только то, что изменилось с прошлого раза.",
  "restic and rclone are not installed on this server. They are part of the official Docker image.": "restic и rclone не установлены на этом сервере. Они входят в официальный образ Docker.",
@@ -783,5 +782,19 @@
  "World": "Мир",
  "The connection works and the backups there open with this passphrase": "Соединение работает, и копии там открываются этим паролем",
  "The connection works. No backups there yet: the first run makes the repository": "Соединение работает. Копий там ещё нет: хранилище создаст первый запуск",
- "The connection works, but the backups that were here are gone. Is the disk or share mounted?": "Соединение работает, но копии, которые здесь были, пропали. Подключён ли диск или сетевая папка?"
+ "The connection works, but the backups that were here are gone. Is the disk or share mounted?": "Соединение работает, но копии, которые здесь были, пропали. Подключён ли диск или сетевая папка?",
+ "Automatic backup failed or is incomplete": "Автоматическое копирование не удалось или неполно",
+ "Importing a prepared file into a world updates the entries there that have the same name and kind. To leave existing entries alone, restore as a new world.": "Импорт подготовленного файла в мир обновит записи с тем же названием и типом. Чтобы не менять существующие записи, восстановите как новый мир.",
+ "Another server writes backups under this server's name, so no old backups are removed. This happens after a copy of the data folder was run elsewhere.": "Другой сервер пишет копии под именем этого сервера, поэтому старые копии не удаляются. Так бывает, если копию папки данных запускали в другом месте.",
+ "Use a new identity": "Взять новое имя",
+ "Last backup is incomplete:": "Последняя копия неполная:",
+ "No old backups were removed.": "Старые копии не удалялись.",
+ "Made by another server:": "Сделана другим сервером:",
+ "Made before servers had their own names.": "Сделана до того, как серверы получили собственные имена.",
+ "The backup finished with problems. See the destinations below.": "Копирование завершено с проблемами. Смотрите места хранения ниже.",
+ "Pictures or files that are not this world's own, left empty:": "Изображения и файлы, не принадлежащие этому миру, оставлены пустыми:",
+ "Some files could not be put in place yet. Restart the server to finish.": "Некоторые файлы пока не размещены. Перезапустите сервер, чтобы закончить.",
+ "⚠ Restore incomplete": "⚠ Восстановление не завершено",
+ "The database was restored, but some files could not be copied. They are tried again at the next restart. Free disk space or check the data folder first.": "База данных восстановлена, но часть файлов скопировать не удалось. Попытка повторится при следующем перезапуске. Сначала освободите место или проверьте папку данных.",
+ "Give up the remaining files": "Отказаться от оставшихся файлов"
 }

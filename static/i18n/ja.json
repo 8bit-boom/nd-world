@@ -226,7 +226,6 @@
  "← Export & Backup": "← エクスポートとバックアップ",
  "Set up automatic backups": "自動バックアップを設定",
  "Scheduled, encrypted backups of the whole server and of each world to a disk, a PC or NAS, or a cloud service. Only changes are uploaded.": "サーバー全体と各ワールドの暗号化バックアップを、ディスク、PC や NAS、クラウドへ定期的に保存します。変更分だけをアップロードします。",
- "Automatic backup failed": "自動バックアップに失敗しました",
  "Open automatic backups": "自動バックアップを開く",
  "Copies of the whole server and of each world, to a disk, a PC or NAS, or a cloud service. Only data that changed since the last backup is uploaded.": "サーバー全体と各ワールドのコピーを、ディスク、PC や NAS、クラウドに保存します。前回から変わったデータだけをアップロードします。",
  "restic and rclone are not installed on this server. They are part of the official Docker image.": "このサーバーには restic と rclone がありません。公式 Docker イメージには含まれています。",
@@ -375,5 +374,19 @@
  "World": "ワールド",
  "The connection works and the backups there open with this passphrase": "接続でき、保存先のバックアップはこのパスフレーズで開けます",
  "The connection works. No backups there yet: the first run makes the repository": "接続できました。まだバックアップはありません。初回実行でリポジトリが作られます",
- "The connection works, but the backups that were here are gone. Is the disk or share mounted?": "接続できましたが、以前のバックアップがありません。ディスクや共有はマウントされていますか？"
+ "The connection works, but the backups that were here are gone. Is the disk or share mounted?": "接続できましたが、以前のバックアップがありません。ディスクや共有はマウントされていますか？",
+ "Automatic backup failed or is incomplete": "自動バックアップが失敗または不完全です",
+ "Importing a prepared file into a world updates the entries there that have the same name and kind. To leave existing entries alone, restore as a new world.": "作成したファイルをワールドに取り込むと、同じ名前と種類のエントリは上書きされます。既存のエントリを変えたくない場合は、新しいワールドとして復元してください。",
+ "Another server writes backups under this server's name, so no old backups are removed. This happens after a copy of the data folder was run elsewhere.": "別のサーバーがこのサーバーの名前でバックアップを書き込んでいるため、古いバックアップは削除されません。データフォルダーのコピーを別の場所で動かすと起こります。",
+ "Use a new identity": "新しい識別名を使う",
+ "Last backup is incomplete:": "前回のバックアップは不完全：",
+ "No old backups were removed.": "古いバックアップは削除していません。",
+ "Made by another server:": "別のサーバーが作成：",
+ "Made before servers had their own names.": "サーバーが固有名を持つ前に作成。",
+ "The backup finished with problems. See the destinations below.": "バックアップは問題を伴って完了しました。下の保存先を確認してください。",
+ "Pictures or files that are not this world's own, left empty:": "このワールドのものではない画像やファイルは空にしました：",
+ "Some files could not be put in place yet. Restart the server to finish.": "一部のファイルがまだ配置できていません。サーバーを再起動して完了させてください。",
+ "⚠ Restore incomplete": "⚠ 復元が未完了です",
+ "The database was restored, but some files could not be copied. They are tried again at the next restart. Free disk space or check the data folder first.": "データベースは復元しましたが、一部のファイルをコピーできませんでした。次回起動時に再試行します。先に空き容量やデータフォルダーを確認してください。",
+ "Give up the remaining files": "残りのファイルを破棄"
 }

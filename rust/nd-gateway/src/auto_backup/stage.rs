@@ -1,6 +1,8 @@
 //! What a backup is made of.
 //!
-//! **Whole instance:** a verified `VACUUM INTO` snapshot and a manifest in `stage/full/`; the uploads, maps and Cartographer folders are read where they are.
+//! **Whole instance:** a verified `VACUUM INTO` snapshot and a manifest in `stage/full/`, and hard links to every upload, map and Cartographer file in
+//! `stage/files/`, taken right after it: a file deleted while the backup runs (or before a second destination's turn) is still there to be read. Where a
+//! link cannot be made (another disk) the live folder is read instead.
 //!
 //! **One world:** `stage/worlds/<id>/` with `world.db` (only that world's rows: no accounts, invite codes or share links) and hard links to the files the
 //! world uses, under `uploads/`, `maps/` and `cartographer/`. A hard link costs no space and keeps the file's time.
@@ -66,15 +68,56 @@ pub fn full(cfg: &Config) -> Result<Full, String> {
     }
     let mut paths = vec![dir.clone()];
     let mut where_ = Map::new();
+    let files = files_dir(cfg);
+    let _ = std::fs::remove_dir_all(&files);
     for (name, root) in roots(cfg) {
         if root.is_dir() {
-            where_.insert(name.into(), json!(root.to_string_lossy()));
-            paths.push(root);
+            let linked = files.join(name);
+            let from = match link_tree(&root, &linked, name == "uploads") {
+                Ok(()) => linked,
+                Err(e) => {
+                    eprintln!("nd-gateway: automatic backup: {name} is read where it is ({e})");
+                    let _ = std::fs::remove_dir_all(&linked);
+                    root
+                }
+            };
+            where_.insert(name.into(), json!(from.to_string_lossy()));
+            paths.push(from);
         }
     }
     let manifest = json!({"app": "nd-world", "kind": "full", "format": 1, "tables": tables, "roots": where_});
     std::fs::write(dir.join("manifest.json"), format!("{manifest:#}\n")).map_err(|e| e.to_string())?;
     Ok(Full { paths, snapshot })
+}
+
+pub fn files_dir(cfg: &Config) -> PathBuf {
+    base(cfg).join("stage").join("files")
+}
+
+/// Hard links (never copies) of every plain file below `from`. A file that disappears meanwhile is left out.
+fn link_tree(from: &Path, to: &Path, skip_work: bool) -> std::io::Result<()> {
+    make_dir(to)?;
+    for e in std::fs::read_dir(from)? {
+        let e = e?;
+        let name = e.file_name();
+        let text = name.to_string_lossy();
+        if skip_work && (text.starts_with('.') || text == "_chunks" || text == "_gateway") {
+            continue;
+        }
+        let Ok(kind) = e.file_type() else { continue };
+        let done = if kind.is_dir() {
+            link_tree(&e.path(), &to.join(&name), skip_work)
+        } else if kind.is_file() {
+            std::fs::hard_link(e.path(), to.join(&name))
+        } else {
+            continue;
+        };
+        match done {
+            Err(err) if err.kind() != std::io::ErrorKind::NotFound => return Err(err),
+            _ => {}
+        }
+    }
+    Ok(())
 }
 
 pub fn read_only(path: &Path) -> Result<Connection, String> {
@@ -164,28 +207,49 @@ pub fn index_uploads(uploads: &Path) -> (BTreeSet<String>, HashMap<String, Vec<S
     (all, families)
 }
 
-/// The places a piece of text can name: what follows `uploads/`, and the whole text when a column holds a bare file path.
-fn names_in(text: &str, out: &mut BTreeSet<String>) {
-    static REF: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
-    let re = REF.get_or_init(|| regex::Regex::new(r#"uploads/([^"'<>\\?#\s()\[\]]+)"#).expect("pattern"));
-    let mut add = |s: &str| {
-        let s = s.trim_end_matches(['.', ',', ';', ':']);
-        out.insert(s.to_string());
-        if let Ok(d) = percent_encoding::percent_decode_str(s).decode_utf8() {
-            out.insert(d.into_owned());
+/// The longest name at the start of `rest` that is a known file, plain or percent-encoded: (length in `rest`, name). File names may hold spaces and
+/// brackets, so no character says where one ends; the files that exist do.
+pub fn longest_file(rest: &str, known: &dyn Fn(&str) -> bool) -> Option<(usize, String)> {
+    let mut best = None;
+    for (i, c) in rest.char_indices() {
+        if i > 600 || matches!(c, '\n' | '\r' | '"' | '<' | '>') {
+            break;
         }
-    };
-    for c in re.captures_iter(text) {
-        add(&c[1]);
+        let end = i + c.len_utf8();
+        // the name does not stop in the middle of a word
+        if rest[end..].chars().next().is_some_and(|n| n.is_alphanumeric() || n == '_') {
+            continue;
+        }
+        let cand = &rest[..end];
+        if known(cand) {
+            best = Some((end, cand.to_string()));
+        } else if cand.contains('%') {
+            if let Ok(d) = percent_encoding::percent_decode_str(cand).decode_utf8() {
+                if known(&d) {
+                    best = Some((end, d.into_owned()));
+                }
+            }
+        }
     }
-    if !text.is_empty() && text.len() < 300 && !text.contains(['\n', '<']) && text.contains('.') {
-        add(text);
-        add(&format!("schematics/{text}"));
+    best
+}
+
+/// The files a piece of text names: what follows `uploads/`, and the whole text when a column holds a bare file path.
+fn names_in(text: &str, all: &BTreeSet<String>, out: &mut BTreeSet<String>) {
+    for (at, m) in text.match_indices("uploads/") {
+        if let Some((_, name)) = longest_file(&text[at + m.len()..], &|n| all.contains(n)) {
+            out.insert(name);
+        }
+    }
+    for bare in [text.to_string(), format!("schematics/{text}")] {
+        if all.contains(&bare) {
+            out.insert(bare);
+        }
     }
 }
 
 /// The text of every column of every row.
-fn all_text(db: &Connection, out: &mut BTreeSet<String>) -> Result<(), String> {
+fn all_text(db: &Connection, all: &BTreeSet<String>, out: &mut BTreeSet<String>) -> Result<(), String> {
     let fail = |e: rusqlite::Error| e.to_string();
     let mut st = db.prepare("SELECT name FROM sqlite_master WHERE type = 'table'").map_err(fail)?;
     let tables: Vec<String> = st.query_map([], |r| r.get(0)).map_err(fail)?.collect::<Result<_, _>>().map_err(fail)?;
@@ -196,7 +260,7 @@ fn all_text(db: &Connection, out: &mut BTreeSet<String>) -> Result<(), String> {
         while let Some(row) = rows.next().map_err(fail)? {
             for i in 0..n {
                 if let Ok(rusqlite::types::ValueRef::Text(b)) = row.get_ref(i) {
-                    names_in(&String::from_utf8_lossy(b), out);
+                    names_in(&String::from_utf8_lossy(b), all, out);
                 }
             }
         }
@@ -316,78 +380,143 @@ fn overlays(snapshot: &Path, slice: &Path, slugs: &[String]) -> Result<(), Strin
     Ok(())
 }
 
-/// Stages every world of the snapshot.
-pub fn worlds(cfg: &Config, snapshot: &Path) -> Result<Vec<World>, String> {
+/// Whose a file under `uploads/` is, where something says so: the folder it is in, the map or schematic it is named after, or who uploaded it.
+struct Owners {
+    uploads: HashMap<String, i64>,
+    sessions: HashMap<String, i64>,
+    named: HashMap<String, i64>,
+}
+
+impl Owners {
+    fn read(src: &Connection, maps: &Path) -> Owners {
+        let pairs = |sql: &str| -> HashMap<String, i64> {
+            let Ok(mut st) = src.prepare(sql) else { return HashMap::new() };
+            st.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?))).map(|r| r.flatten().collect()).unwrap_or_default()
+        };
+        let mut named = pairs("SELECT 'schematics/' || slug, world_id FROM schematics WHERE world_id IS NOT NULL");
+        for e in std::fs::read_dir(maps).into_iter().flatten().flatten() {
+            let v: Option<Value> = std::fs::read(e.path()).ok().and_then(|b| serde_json::from_slice(&b).ok());
+            if let (Some(world), Some(slug)) = (v.and_then(|v| v["world_id"].as_i64()), e.path().file_stem().and_then(|s| s.to_str())) {
+                named.insert(format!("maps/{slug}"), world);
+            }
+        }
+        Owners {
+            uploads: pairs("SELECT path, world_id FROM upload_owners WHERE world_id IS NOT NULL"),
+            sessions: pairs("SELECT CAST(id AS TEXT), world_id FROM game_sessions WHERE world_id IS NOT NULL"),
+            named,
+        }
+    }
+
+    fn of(&self, rel: &str) -> Option<i64> {
+        let mut parts = rel.split('/');
+        match (parts.next(), parts.next(), parts.next()) {
+            (Some("themes"), Some(world), Some(_)) => world.parse().ok(),
+            (Some("session_media" | "live"), Some(session), Some(_)) => self.sessions.get(session).copied(),
+            _ => {
+                let family = crate::upload_access::family(rel);
+                self.named.get(&family).or_else(|| self.uploads.get(&family)).copied()
+            }
+        }
+    }
+}
+
+/// What every world's copy is cut from.
+struct Source {
+    snapshot: PathBuf,
+    db: Connection,
+    uploads: PathBuf,
+    maps: PathBuf,
+    cartographer: PathBuf,
+    all: BTreeSet<String>,
+    families: HashMap<String, Vec<String>>,
+    owners: Owners,
+}
+
+fn one_world(from: &Source, dir: &Path, id: i64, slug: &str, name: &str) -> Result<(), String> {
+    let Source { snapshot, db: src, uploads, maps, cartographer, all, families, owners } = from;
+    make_dir(dir).map_err(|e| e.to_string())?;
+    slice(snapshot, &dir.join("world.db"), id)?;
+    let slugs = world_map_slugs(maps, id);
+    overlays(snapshot, &dir.join("world.db"), &slugs)?;
+    let db = read_only(&dir.join("world.db"))?;
+    let mut names = BTreeSet::new();
+    all_text(&db, all, &mut names)?;
+    let mut files: BTreeSet<String> = BTreeSet::new();
+    // uploads the app recorded for this world
+    for key in column_strings(src, "SELECT path FROM upload_owners WHERE world_id = ?1", id) {
+        files.extend(families.get(&key).into_iter().flatten().cloned());
+    }
+    // the pictures of its maps go by the map's name
+    for s in &slugs {
+        files.extend(families.get(&format!("maps/{s}")).into_iter().flatten().cloned());
+        let json = maps.join(format!("{s}.json"));
+        if let Ok(text) = std::fs::read_to_string(&json) {
+            names_in(&text, all, &mut names);
+            place(&json, &dir.join("maps").join(format!("{s}.json"))).map_err(|e| e.to_string())?;
+        }
+    }
+    for s in column_strings(&db, "SELECT slug FROM schematics WHERE world_id = ?1", id) {
+        files.extend(families.get(&format!("schematics/{s}")).into_iter().flatten().cloned());
+    }
+    // what its text names, except another world's: naming a file does not make it this world's
+    for n in &names {
+        files.extend(families.get(&crate::upload_access::family(n)).into_iter().flatten().filter(|f| owners.of(f).is_none_or(|w| w == id)).cloned());
+    }
+    for rel in &files {
+        match place(&uploads.join(rel), &dir.join("uploads").join(rel)) {
+            Err(err) if err.kind() != std::io::ErrorKind::NotFound => return Err(format!("A file of the world could not be staged: {err}")),
+            _ => {}
+        }
+    }
+    // whole folders that say whose they are
+    place_tree(&uploads.join("themes").join(id.to_string()), &dir.join("uploads").join("themes").join(id.to_string()), true)?;
+    for sid in column_strings(&db, "SELECT id FROM game_sessions WHERE world_id = ?1", id) {
+        for folder in ["session_media", "live"] {
+            place_tree(&uploads.join(folder).join(&sid), &dir.join("uploads").join(folder).join(&sid), true)?;
+        }
+    }
+    for project in column_strings(&db, "SELECT project_id FROM cartographer_links WHERE world_id = ?1", id) {
+        if ident(&project.replace('-', "_")) {
+            place_tree(&cartographer.join(&project), &dir.join("cartographer").join(&project), false)?;
+        }
+    }
+    let manifest = json!({"app": "nd-world", "kind": "world", "format": 1, "world": {"id": id, "slug": slug, "name": name}, "maps": slugs, "people": people(src, id)?});
+    std::fs::write(dir.join("manifest.json"), format!("{manifest:#}\n")).map_err(|e| e.to_string())
+}
+
+/// Stages every world of the snapshot: the copies made, and why any could not be.
+pub fn worlds(cfg: &Config, snapshot: &Path) -> Result<(Vec<World>, Vec<String>), String> {
     let root = worlds_dir(cfg);
     let _ = std::fs::remove_dir_all(&root);
-    let src = read_only(snapshot)?;
+    let db = read_only(snapshot)?;
     let list: Vec<(i64, String, String)> = {
-        let mut st = src.prepare("SELECT id, slug, name FROM worlds ORDER BY id").map_err(|e| e.to_string())?;
+        let mut st = db.prepare("SELECT id, slug, name FROM worlds ORDER BY id").map_err(|e| e.to_string())?;
         let rows = st.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?))).map_err(|e| e.to_string())?.collect::<Result<_, _>>().map_err(|e| e.to_string())?;
         rows
     };
-    let [(_, uploads), (_, maps), (_, cartographer)] = roots(cfg);
+    // the linked copies where they were made, so that the worlds hold the same moment as the whole server
+    let [uploads, maps, cartographer] = roots(cfg).map(|(name, live)| Some(files_dir(cfg).join(name)).filter(|p| p.is_dir()).unwrap_or(live));
     let (all, families) = index_uploads(&uploads);
-    let mut out = vec![];
+    let owners = Owners::read(&db, &maps);
+    let from = Source { snapshot: snapshot.to_path_buf(), db, uploads, maps, cartographer, all, families, owners };
+    let (mut out, mut failed) = (vec![], vec![]);
     for (id, slug, name) in list {
         let dir = root.join(id.to_string());
-        make_dir(&dir).map_err(|e| e.to_string())?;
-        slice(snapshot, &dir.join("world.db"), id)?;
-        let slugs = world_map_slugs(&maps, id);
-        overlays(snapshot, &dir.join("world.db"), &slugs)?;
-        let db = read_only(&dir.join("world.db"))?;
-        let mut names = BTreeSet::new();
-        all_text(&db, &mut names)?;
-        let mut files: BTreeSet<String> = BTreeSet::new();
-        // uploads the app recorded for this world
-        for key in column_strings(&src, "SELECT path FROM upload_owners WHERE world_id = ?1", id) {
-            files.extend(families.get(&key).into_iter().flatten().cloned());
-        }
-        // the pictures of its maps go by the map's name
-        for s in &slugs {
-            files.extend(families.get(&format!("maps/{s}")).into_iter().flatten().cloned());
-            let json = maps.join(format!("{s}.json"));
-            if let Ok(text) = std::fs::read_to_string(&json) {
-                names_in(&text, &mut names);
-                place(&json, &dir.join("maps").join(format!("{s}.json"))).map_err(|e| e.to_string())?;
+        match one_world(&from, &dir, id, &slug, &name) {
+            Ok(()) => out.push(World { id, slug, name, dir }),
+            Err(e) => {
+                let _ = std::fs::remove_dir_all(&dir);
+                failed.push(format!("World \"{name}\": {e}"));
             }
         }
-        for s in column_strings(&db, "SELECT slug FROM schematics WHERE world_id = ?1", id) {
-            files.extend(families.get(&format!("schematics/{s}")).into_iter().flatten().cloned());
-        }
-        for n in &names {
-            if all.contains(n) {
-                files.extend(families.get(&crate::upload_access::family(n)).into_iter().flatten().cloned());
-            }
-        }
-        for rel in &files {
-            match place(&uploads.join(rel), &dir.join("uploads").join(rel)) {
-                Err(err) if err.kind() != std::io::ErrorKind::NotFound => return Err(format!("A file of the world could not be staged: {err}")),
-                _ => {}
-            }
-        }
-        // whole folders that say whose they are
-        place_tree(&uploads.join("themes").join(id.to_string()), &dir.join("uploads").join("themes").join(id.to_string()), true)?;
-        for sid in column_strings(&db, "SELECT id FROM game_sessions WHERE world_id = ?1", id) {
-            for folder in ["session_media", "live"] {
-                place_tree(&uploads.join(folder).join(&sid), &dir.join("uploads").join(folder).join(&sid), true)?;
-            }
-        }
-        for project in column_strings(&db, "SELECT project_id FROM cartographer_links WHERE world_id = ?1", id) {
-            if ident(&project.replace('-', "_")) {
-                place_tree(&cartographer.join(&project), &dir.join("cartographer").join(&project), false)?;
-            }
-        }
-        let manifest = json!({"app": "nd-world", "kind": "world", "format": 1, "world": {"id": id, "slug": slug, "name": name}, "maps": slugs, "people": people(&src, id)?});
-        std::fs::write(dir.join("manifest.json"), format!("{manifest:#}\n")).map_err(|e| e.to_string())?;
-        out.push(World { id, slug, name, dir });
     }
-    Ok(out)
+    Ok((out, failed))
 }
 
 /// The staged copies are only needed while restic reads them.
 pub fn clean(cfg: &Config) {
     let _ = std::fs::remove_dir_all(worlds_dir(cfg));
+    let _ = std::fs::remove_dir_all(files_dir(cfg));
     let _ = std::fs::remove_file(full_dir(cfg).join("world.db"));
 }
 

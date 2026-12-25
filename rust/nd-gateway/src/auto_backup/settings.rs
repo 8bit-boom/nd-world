@@ -3,11 +3,12 @@
 //!
 //! * `config.json`: destinations (without their credentials), schedule, retention and the generated passphrase;
 //! * `rclone-<id>.conf`: one destination's rclone section, with its credentials. rclone rewrites it when an OAuth token is renewed, so it is the only place they are kept;
-//! * `state.json`: the outcome of the latest runs.
+//! * `state.json`: the outcome of the latest runs, and the snapshots this server made;
+//! * `instance`: the name this server's snapshots carry, so that two servers never treat each other's as their own.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::io::Write;
-use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
+use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
@@ -151,6 +152,10 @@ pub struct RunState {
     pub last_success: i64,
     pub check_at: i64,
     pub check_error: String,
+    /// the latest run stored a snapshot that is missing files
+    pub degraded: bool,
+    /// snapshots under this server's name that it did not make: nothing is removed there
+    pub shared_identity: bool,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, Default)]
@@ -158,6 +163,8 @@ pub struct RunState {
 pub struct State {
     pub last_scheduled: i64,
     pub destinations: BTreeMap<String, RunState>,
+    /// ids of the snapshots this server made
+    pub written: BTreeSet<String>,
 }
 
 fn read_json<T: Default + for<'a> Deserialize<'a>>(path: &Path) -> Result<T, String> {
@@ -195,6 +202,42 @@ pub fn update_state(cfg: &Config, f: impl FnOnce(&mut State)) {
     if let Err(e) = serde_json::to_vec_pretty(&s).map_err(std::io::Error::from).and_then(|b| write_private(&path, &b)) {
         eprintln!("nd-gateway: automatic backup: the state could not be saved ({e})");
     }
+}
+
+/// This server's own name. The file remembers its own inode: a data folder that was copied (to a test server, say) has another one, and gets a new name
+/// before it can remove anything of the original's.
+pub fn instance(cfg: &Config) -> Result<String, String> {
+    let _held = FILES.lock().unwrap_or_else(|e| e.into_inner());
+    let path = base(cfg).join("instance");
+    if let (Ok(text), Ok(meta)) = (std::fs::read_to_string(&path), std::fs::metadata(&path)) {
+        let mut words = text.split_whitespace();
+        if let (Some(id), Some(inode)) = (words.next(), words.next()) {
+            if inode.parse() == Ok(meta.ino()) && id.len() == 16 && id.bytes().all(|b| b.is_ascii_hexdigit()) {
+                return Ok(id.to_string());
+            }
+        }
+    }
+    let id = format!("{:016x}", rand::rngs::OsRng.gen::<u64>());
+    let write = || -> std::io::Result<()> {
+        make_dir(&base(cfg))?;
+        let _ = std::fs::remove_file(&path);
+        let mut file = std::fs::OpenOptions::new().write(true).create_new(true).mode(0o600).open(&path)?;
+        let inode = file.metadata()?.ino();
+        file.write_all(format!("{id} {inode}\n").as_bytes())?;
+        file.sync_all()
+    };
+    write().map_err(|e| format!("This server's backup name could not be saved: {e}"))?;
+    Ok(id)
+}
+
+/// A new name: what was made under the old one stays where it is and is never removed by this server again.
+pub fn new_instance(cfg: &Config) -> Result<String, String> {
+    {
+        let _held = FILES.lock().unwrap_or_else(|e| e.into_inner());
+        let _ = std::fs::remove_file(base(cfg).join("instance"));
+    }
+    update_state(cfg, |st| st.destinations.values_mut().for_each(|r| r.shared_identity = false));
+    instance(cfg)
 }
 
 /// 24 characters from an alphabet without look-alikes: 120 bits.
@@ -308,6 +351,11 @@ pub fn pasted_section(raw: &str) -> Result<BTreeMap<String, String>, String> {
             return Err("A setting name in the section is not one rclone uses".into());
         }
         one_line(&key, &value)?;
+        // settings that make rclone use this server's own sign-ins, sockets or environment
+        const SERVER: [&str; 9] = ["unix_socket", "use_kerberos", "kerberos_ccache", "env_auth", "use_msi", "use_az", "profile", "config_profile", "key_use_agent"];
+        if SERVER.contains(&key.as_str()) || key.starts_with("msi_") {
+            return Err(format!("The setting \"{key}\" uses the server's own files or sign-ins and is not accepted"));
+        }
         if key == "ssh" || key.ends_with("_command") || key.ends_with("_file") || key.ends_with("_path") {
             return Err(format!("The setting \"{key}\" runs a program or reads a file on the server and is not accepted"));
         }
@@ -317,10 +365,32 @@ pub fn pasted_section(raw: &str) -> Result<BTreeMap<String, String>, String> {
     if REFUSED_TYPES.contains(&kind.to_lowercase().as_str()) || kind.to_lowercase() == "archive" {
         return Err(format!("The rclone type \"{kind}\" points at other folders and is not accepted"));
     }
+    if kind.eq_ignore_ascii_case("oracleobjectstorage") && out.get("provider").map(String::as_str) != Some("no_auth") {
+        return Err("Oracle object storage signs in with the server's own files and is not accepted".into());
+    }
     if !kind.chars().all(|c| c.is_ascii_alphanumeric()) {
         return Err("That is not an rclone type".into());
     }
     Ok(out)
+}
+
+/// Where a path really leads, links followed as far as it exists.
+fn real_path(p: &Path) -> PathBuf {
+    let p = std::path::absolute(p).unwrap_or_else(|_| p.to_path_buf());
+    let mut rest = vec![];
+    let mut at = p.as_path();
+    loop {
+        if let Ok(real) = at.canonicalize() {
+            return rest.iter().rev().fold(real, |acc: PathBuf, name| acc.join(name));
+        }
+        match (at.parent(), at.file_name()) {
+            (Some(parent), Some(name)) => {
+                rest.push(name.to_os_string());
+                at = parent;
+            }
+            _ => return p,
+        }
+    }
 }
 
 /// What the GM sent for one destination, checked: the record, its rclone section (None for a local folder) and the known_hosts line.
@@ -357,10 +427,8 @@ pub fn check_destination(cfg: &Config, input: &Map<String, Value>, previous: Opt
         if !p.is_absolute() || p.components().any(|c| matches!(c, std::path::Component::ParentDir)) {
             return Err("The folder must be a full path such as /backups".into());
         }
-        let real = p.canonicalize().unwrap_or_else(|_| p.to_path_buf());
-        let data = data_dir(cfg);
-        let data = data.canonicalize().unwrap_or(data);
-        if real.starts_with(&data) || data.starts_with(&real) || real.starts_with(&cfg.static_dir) {
+        let (real, data, assets) = (real_path(p), real_path(&data_dir(cfg)), real_path(&cfg.static_dir));
+        if real.starts_with(&data) || data.starts_with(&real) || real.starts_with(&assets) {
             return Err("The backup folder cannot be the data folder, inside it or around it: mount another disk or share".into());
         }
     } else {
@@ -379,9 +447,21 @@ pub fn check_destination(cfg: &Config, input: &Map<String, Value>, previous: Opt
     let mut options = BTreeMap::new();
     let mut section = BTreeMap::new();
     let mut host_key = None;
+    // a saved password or token is never sent to an address it was not typed for
+    let moved = previous.is_some_and(|(d, _)| {
+        ["url", "host", "port", "user", "hostname"].iter().any(|k| d.options.get(*k).map_or("", String::as_str) != fields.get(*k).and_then(Value::as_str).unwrap_or("").trim())
+    });
+    if moved {
+        let saved = |key: &str| previous.is_some_and(|(_, conf)| conf.contains_key(key));
+        let secret = |f: &&(&str, &str, Field, bool)| f.2 != Plain;
+        let typed = spec.fields.iter().filter(secret).any(|f| !fields.get(f.0).and_then(Value::as_str).unwrap_or("").trim().is_empty());
+        if !typed && spec.fields.iter().filter(secret).any(|f| saved(f.0)) {
+            return Err("The address or user changed: type the password, key or token again".into());
+        }
+    }
     for (key, label, sort, required) in spec.fields {
         let raw = fields.get(*key).and_then(Value::as_str).unwrap_or("").trim().to_string();
-        let old = previous.and_then(|(d, conf)| match sort {
+        let old = previous.filter(|_| *sort == Plain || !moved).and_then(|(d, conf)| match sort {
             Plain => d.options.get(*key).cloned(),
             _ => conf.get(*key).cloned(),
         });
@@ -436,6 +516,10 @@ pub fn check_destination(cfg: &Config, input: &Map<String, Value>, previous: Opt
     if let Some(url) = section.get("url") {
         if spec.id != "rclone" && !url.starts_with("https://") && !url.starts_with("http://") {
             return Err("The address starts with https:// or http://".into());
+        }
+        let authority = url.split_once("://").map_or("", |(_, rest)| rest.split(['/', '?', '#']).next().unwrap_or(""));
+        if spec.id != "rclone" && authority.contains('@') {
+            return Err("Leave the user and password out of the address: they have their own fields".into());
         }
     }
     if spec.id != "rclone" && !spec.rclone_type.is_empty() {
@@ -507,6 +591,9 @@ mod tests {
         for bad in [
             "type = local", "type = alias\nremote = /etc", "type = crypt\nremote = :local:/", "type = sftp\nssh = /bin/sh -c id",
             "type = webdav\nbearer_token_command = id", "type = sftp\nkey_file = /etc/shadow", "type = drive\nservice_account_file = /x",
+            "type = webdav\nunix_socket = /var/run/docker.sock", "type = smb\nuse_kerberos = true", "type = smb\nkerberos_ccache = /tmp/cc",
+            "type = s3\nenv_auth = true", "type = azureblob\nuse_msi = true", "type = azureblob\nmsi_client_id = x", "type = s3\nprofile = default",
+            "type = oracleobjectstorage\nconfig_profile = a", "type = sftp\nkey_use_agent = true", "type = oracleobjectstorage\nprovider = env_auth",
             "host = x", "[a]\ntype = s3\n[b]\ntype = s3", "type = s3\nnot a line",
         ] {
             assert!(pasted_section(bad).is_err(), "{bad}");

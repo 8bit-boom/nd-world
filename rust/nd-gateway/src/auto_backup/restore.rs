@@ -7,7 +7,7 @@ use rand::Rng;
 use serde_json::{json, Value};
 
 use super::engine::Repo;
-use super::job::{Slot, HOST};
+use super::job::{self, Slot};
 use super::settings::{self, base, data_dir, make_dir, Destination};
 use super::{stage, world_import};
 use crate::config::Config;
@@ -19,6 +19,7 @@ pub struct Snapshot {
     pub time: String,
     pub tag: String,
     pub paths: Vec<String>,
+    pub host: String,
 }
 
 impl Snapshot {
@@ -26,12 +27,24 @@ impl Snapshot {
         self.tag.starts_with("world-")
     }
 
-    pub fn view(&self) -> Value {
+    /// "this" server's, "other" (another server's), or "unnamed": made before servers had their own names.
+    pub fn server(&self, instance: &str) -> &'static str {
+        if self.host == job::host(instance) {
+            "this"
+        } else if self.host == job::UNNAMED_HOST {
+            "unnamed"
+        } else {
+            "other"
+        }
+    }
+
+    pub fn view(&self, instance: &str) -> Value {
         let (kind, world) = match self.tag.strip_prefix("world-").and_then(|r| r.split_once('-')) {
             Some((id, slug)) => ("world", json!({"id": id.parse::<i64>().ok(), "slug": slug})),
             None => ("full", Value::Null),
         };
-        json!({"id": self.id, "time": self.time, "kind": kind, "world": world})
+        json!({"id": self.id, "time": self.time, "kind": kind, "world": world, "server": self.server(instance),
+            "server_id": self.host.strip_prefix(job::UNNAMED_HOST).map(|h| h.trim_start_matches('-'))})
     }
 }
 
@@ -51,8 +64,9 @@ fn parse(listing: &str) -> Result<Vec<Snapshot>, String> {
             time: text(&r["time"]),
             tag: text(&r["tags"][0]),
             paths: r["paths"].as_array().map(|a| a.iter().map(text).collect()).unwrap_or_default(),
+            host: text(&r["hostname"]),
         })
-        .filter(|s| s.tag == "full" || s.tag.starts_with("world-"))
+        .filter(|s| (s.tag == "full" || s.tag.starts_with("world-")) && (s.host == job::UNNAMED_HOST || s.host.starts_with(&job::host(""))))
         .collect();
     out.sort_by(|a, b| b.time.cmp(&a.time).then_with(|| a.tag.cmp(&b.tag)));
     Ok(out)
@@ -60,21 +74,22 @@ fn parse(listing: &str) -> Result<Vec<Snapshot>, String> {
 
 pub fn list(cfg: &Config, destination: &str) -> Result<Vec<Snapshot>, String> {
     let (repo, _) = open(cfg, destination)?;
-    parse(&repo.ok(&["snapshots", "--json", "--host", HOST, "--no-lock"], false)?)
+    parse(&repo.ok(&["snapshots", "--json", "--no-lock"], false)?)
 }
 
 fn find(repo: &Repo, id: &str) -> Result<Snapshot, String> {
     if id.len() < 8 || id.len() > 64 || !id.bytes().all(|b| b.is_ascii_hexdigit()) {
         return Err("That is not a snapshot".into());
     }
-    let all = parse(&repo.ok(&["snapshots", "--json", "--host", HOST, "--no-lock"], false)?)?;
+    let all = parse(&repo.ok(&["snapshots", "--json", "--no-lock"], false)?)?;
     all.into_iter().find(|s| s.id.starts_with(id)).ok_or_else(|| "That snapshot is not there".into())
 }
 
 /// `restic restore <snapshot>:<folder in it> --target <folder here>`
 fn extract(repo: &Repo, snapshot: &str, folder: &str, target: &Path) -> Result<(), String> {
     make_dir(target).map_err(|e| e.to_string())?;
-    repo.ok(&["restore", &format!("{snapshot}:{folder}"), "--target", &target.to_string_lossy(), "--no-lock"], true).map(|_| ())
+    repo.ok(&["restore", &format!("{snapshot}:{folder}"), "--target", &target.to_string_lossy(), "--no-lock"], true)?;
+    scrub(target).map_err(|e| format!("The restored files could not be checked: {e}"))
 }
 
 fn room_for(cfg: &Config, repo: &Repo, snapshot: &str, copies: u64) -> Result<(), String> {
@@ -134,14 +149,35 @@ pub fn stage_full(cfg: &Config, slot: &Slot, destination: &str, snapshot: &str) 
         let worlds = crate::restore::check_database(&partial.join("world.db"))?;
         let shown = json!({"app": "nd-world", "created_at": snap.time, "tables": manifest["tables"]});
         std::fs::write(partial.join("manifest.json"), shown.to_string()).map_err(|e| e.to_string())?;
-        let _ = std::fs::remove_dir_all(&staging);
-        std::fs::rename(&partial, &staging).map_err(|e| format!("The restore could not be staged: {e}"))?;
+        publish(&partial, &staging)?;
         Ok(json!({"staged": true, "worlds": worlds, "created_at": snap.time}))
     })();
     if result.is_err() {
         let _ = std::fs::remove_dir_all(&partial);
     }
     result
+}
+
+/// Makes a finished download the waiting restore, unless another one appeared while it was downloading.
+pub fn publish(partial: &Path, staging: &Path) -> Result<(), String> {
+    if staging.exists() {
+        return Err("Another restore was staged while this one was downloading, and is kept. Apply or cancel it first".into());
+    }
+    std::fs::rename(partial, staging).map_err(|e| format!("The restore could not be staged: {e}"))
+}
+
+/// Removes whatever is not a plain file or folder (restic restores links as links, and a link could lead anywhere).
+pub fn scrub(dir: &Path) -> std::io::Result<()> {
+    for e in std::fs::read_dir(dir)? {
+        let e = e?;
+        let kind = e.file_type()?;
+        if kind.is_dir() {
+            scrub(&e.path())?;
+        } else if !kind.is_file() {
+            std::fs::remove_file(e.path())?;
+        }
+    }
+    Ok(())
 }
 
 /// A world snapshot unpacked into a scratch folder.
@@ -197,5 +233,10 @@ pub fn world_download(cfg: &Config, slot: &Slot, destination: &str, snapshot: &s
 pub fn world_as_new(cfg: &Config, slot: &Slot, destination: &str, snapshot: &str) -> Result<Value, String> {
     let (scratch, snap, manifest) = unpack_world(cfg, slot, destination, snapshot)?;
     slot.step("Making the new world", "");
-    world_import::import(cfg, &scratch.0, manifest["world"]["id"].as_i64().unwrap_or(0), snap.time.get(..10).unwrap_or(""))
+    let report = world_import::import(cfg, &scratch.0, manifest["world"]["id"].as_i64().unwrap_or(0), snap.time.get(..10).unwrap_or(""))?;
+    if report["files_pending"] == json!(true) {
+        // the journal needs them at the next start
+        std::mem::forget(scratch);
+    }
+    Ok(report)
 }

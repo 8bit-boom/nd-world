@@ -242,12 +242,17 @@ pub fn cancel(c: &mut Ctx, _ids: &[i64]) -> Option<Response<Body>> {
     redirect("/export")
 }
 
+/// In the staging folder once the database has been swapped in.
+const DATABASE_APPLIED: &str = "database-applied";
+
 /// `_apply_staged_restore`, for a start with no Python (ND_PYTHON_FREE): a complete stage replaces world.db (the old one kept aside),
 /// its uploads/ and maps/ merged over the live folders; an incomplete one (no world.db) is discarded
 pub fn apply_staged(cfg: &Config) {
     let Some(staging) = staging_dir(cfg) else { return };
     let staged_db = staging.join("world.db");
-    if !staged_db.exists() {
+    // the database went in at an earlier start and some files did not: only they are left to do
+    let database_done = staging.join(DATABASE_APPLIED).exists();
+    if !staged_db.exists() && !database_done {
         if staging.exists() {
             eprintln!("nd-gateway: discarding an incomplete staged restore (no world.db) from {}", staging.display());
             let _ = std::fs::remove_dir_all(&staging);
@@ -257,31 +262,36 @@ pub fn apply_staged(cfg: &Config) {
     eprintln!("nd-gateway: applying a staged Full Backup restore from {}", staging.display());
     let db_path = &cfg.db_path;
     let Some(dir) = db_path.parent() else { return };
-    if db_path.exists() {
-        if let Ok(c) = rusqlite::Connection::open(db_path) {
-            let _ = c.query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |_| Ok(()));
+    if !database_done {
+        if db_path.exists() {
+            if let Ok(c) = rusqlite::Connection::open(db_path) {
+                let _ = c.query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |_| Ok(()));
+            }
+            let aside = dir.join(format!("{}.pre-restore-{}", db_path.file_name().and_then(|n| n.to_str()).unwrap_or("world.db"), stamp()));
+            if std::fs::copy(db_path, &aside).is_err() {
+                eprintln!("nd-gateway: the pre-restore copy failed; the staged restore is left unapplied");
+                return;
+            }
+            for ext in ["-wal", "-shm"] {
+                let side = PathBuf::from(format!("{}{ext}", db_path.display()));
+                if side.metadata().map_or(false, |m| m.len() > 0) {
+                    let _ = std::fs::copy(&side, format!("{}{ext}", aside.display()));
+                }
+            }
+            eprintln!("nd-gateway: pre-restore database backed up to {}", aside.display());
         }
-        let aside = dir.join(format!("{}.pre-restore-{}", db_path.file_name().and_then(|n| n.to_str()).unwrap_or("world.db"), stamp()));
-        if std::fs::copy(db_path, &aside).is_err() {
-            eprintln!("nd-gateway: the pre-restore copy failed; the staged restore is left unapplied");
+        if std::fs::rename(&staged_db, db_path).is_err() {
+            eprintln!("nd-gateway: could not swap the staged database in; left unapplied");
             return;
         }
         for ext in ["-wal", "-shm"] {
-            let side = PathBuf::from(format!("{}{ext}", db_path.display()));
-            if side.metadata().map_or(false, |m| m.len() > 0) {
-                let _ = std::fs::copy(&side, format!("{}{ext}", aside.display()));
-            }
+            let _ = std::fs::remove_file(format!("{}{ext}", db_path.display()));
         }
-        eprintln!("nd-gateway: pre-restore database backed up to {}", aside.display());
+        if let Err(error) = std::fs::write(staging.join(DATABASE_APPLIED), b"") {
+            eprintln!("nd-gateway: could not note that the database was restored: {error}");
+        }
+        prune_pre_restore(dir, db_path.file_name().and_then(|n| n.to_str()).unwrap_or("world.db"), 3);
     }
-    if std::fs::rename(&staged_db, db_path).is_err() {
-        eprintln!("nd-gateway: could not swap the staged database in; left unapplied");
-        return;
-    }
-    for ext in ["-wal", "-shm"] {
-        let _ = std::fs::remove_file(format!("{}{ext}", db_path.display()));
-    }
-    prune_pre_restore(dir, db_path.file_name().and_then(|n| n.to_str()).unwrap_or("world.db"), 3);
     let mut restore_errors = Vec::new();
     for sub in ["uploads", "maps"] {
         if let Err(error) = merge_dir(&staging.join(sub), &dir.join(sub)) {
@@ -293,7 +303,7 @@ pub fn apply_staged(cfg: &Config) {
     }
     if !restore_errors.is_empty() {
         eprintln!(
-            "nd-gateway: Full Backup database applied, but file restore was incomplete: {}",
+            "nd-gateway: Full Backup database applied, but file restore was incomplete (kept, and tried again at the next start): {}",
             restore_errors.join("; ")
         );
         return;
@@ -332,9 +342,11 @@ fn merge_dir(from: &Path, to: &Path) -> std::io::Result<()> {
     for e in rd {
         let e = e?;
         let (src, dst) = (e.path(), to.join(e.file_name()));
-        if src.is_dir() {
+        // the entry's own kind: a link is not followed
+        let kind = e.file_type()?;
+        if kind.is_dir() {
             merge_dir(&src, &dst)?;
-        } else if src.is_file() {
+        } else if kind.is_file() {
             std::fs::create_dir_all(to)?;
             std::fs::copy(&src, &dst)?;
         }

@@ -231,7 +231,7 @@
 {% include "_hero.html" %}
 {% endif %}
 <main id="main-content"{% block main_attrs %}{% endblock %}>
-{% if backup_warning %}<div class="import-notice nd-backup-warning" role="alert" style="border-color:var(--danger,#d94848)">⚠ <strong>Automatic backup failed</strong> <span translate="no">({{ backup_warning }})</span> <a href="/export/auto-backup">Open automatic backups</a></div>{% endif %}
+{% if backup_warning %}<div class="import-notice nd-backup-warning" role="alert" style="border-color:var(--danger,#d94848)">⚠ <strong>Automatic backup failed or is incomplete</strong> <span translate="no">({{ backup_warning }})</span> <a href="/export/auto-backup">Open automatic backups</a></div>{% endif %}
 {% if world_theme and world_theme.kind_emblem %}<img class="nd-kind-emblem" src="{{ world_theme.kind_emblem }}" alt="" aria-hidden="true" width="72" height="72">{% endif %}
   {% block content %}{% endblock %}
 </main>

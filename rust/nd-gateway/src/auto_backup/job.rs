@@ -12,8 +12,14 @@ use super::stage;
 use crate::config::Config;
 use crate::util::now_secs;
 
-/// The name every snapshot carries as its host, whatever the container is called today: retention and "what changed" are grouped by it.
-pub const HOST: &str = "nd-world";
+/// Snapshots made before each server had its own name carry this host. They are listed and restored, never removed.
+pub const UNNAMED_HOST: &str = "nd-world";
+
+/// The host a server's snapshots carry, whatever the container is called today: retention and "what changed" are grouped by it, so that one server
+/// never counts, or removes, another's.
+pub fn host(instance: &str) -> String {
+    format!("{UNNAMED_HOST}-{instance}")
+}
 
 type Jobs = Mutex<HashMap<PathBuf, Value>>;
 
@@ -108,10 +114,14 @@ struct Totals {
     added: u64,
     processed: u64,
     warning: String,
+    /// a snapshot was made without some files
+    degraded: bool,
+    /// another server writes under this one's name
+    shared: bool,
 }
 
-fn backup_one(repo: &Repo, tag: &str, excludes: &[String], paths: &[PathBuf], world: bool, totals: &mut Totals) -> Result<(), String> {
-    let mut args: Vec<String> = ["backup", "--json", "--host", HOST, "--group-by", "host,tags", "--retry-lock", "2m", "--tag", tag, "--ignore-ctime"].map(String::from).to_vec();
+fn backup_one(cfg: &Config, repo: &Repo, host: &str, tag: &str, excludes: &[String], paths: &[PathBuf], world: bool, totals: &mut Totals) -> Result<(), String> {
+    let mut args: Vec<String> = ["backup", "--json", "--host", host, "--group-by", "host,tags", "--retry-lock", "2m", "--tag", tag, "--ignore-ctime"].map(String::from).to_vec();
     if world {
         // a staged copy (another disk) is new each time: size and time say whether it changed
         args.push("--ignore-inode".into());
@@ -128,20 +138,36 @@ fn backup_one(repo: &Repo, tag: &str, excludes: &[String], paths: &[PathBuf], wo
         return Err(repo.failure(&out));
     }
     if out.code == 3 {
+        totals.degraded = true;
         totals.warning = format!("Some files could not be read: {}", repo.redact(&out.stderr));
     }
     let summary = out.stdout.lines().rev().filter_map(|l| serde_json::from_str::<Value>(l).ok()).find(|v| v["message_type"] == "summary").ok_or("restic gave no summary")?;
     totals.added += summary["data_added_packed"].as_u64().or_else(|| summary["data_added"].as_u64()).unwrap_or(0);
     totals.processed += summary["total_bytes_processed"].as_u64().unwrap_or(0);
+    if let Some(id) = summary["snapshot_id"].as_str() {
+        // at once: a snapshot this server does not remember making looks like another server's
+        let id = id.to_string();
+        settings::update_state(cfg, |st| {
+            st.written.insert(id);
+        });
+    }
     Ok(())
 }
 
-fn retention(repo: &Repo, keep: &settings::Keep) -> Result<(), String> {
+/// Whether there are snapshots under this server's name that it did not make (its data folder was cloned, or its record of them was lost).
+fn shares_name(cfg: &Config, repo: &Repo, host: &str) -> Result<bool, String> {
+    let listing = repo.ok(&["snapshots", "--json", "--host", host, "--no-lock"], false)?;
+    let rows: Vec<Value> = serde_json::from_str(listing.trim()).map_err(|_| "restic's list could not be read")?;
+    let written = settings::load_state(cfg).written;
+    Ok(rows.iter().any(|r| r["id"].as_str().is_some_and(|id| !written.contains(id))))
+}
+
+fn retention(repo: &Repo, host: &str, keep: &settings::Keep) -> Result<(), String> {
     if keep.daily + keep.weekly + keep.monthly == 0 {
         return Ok(());
     }
     let (d, w, m) = (keep.daily.to_string(), keep.weekly.to_string(), keep.monthly.to_string());
-    let mut args = vec!["forget", "--prune", "--host", HOST, "--group-by", "host,tags", "--retry-lock", "2m"];
+    let mut args = vec!["forget", "--prune", "--host", host, "--group-by", "host,tags", "--retry-lock", "2m"];
     for (flag, v, n) in [("--keep-daily", &d, keep.daily), ("--keep-weekly", &w, keep.weekly), ("--keep-monthly", &m, keep.monthly)] {
         if n > 0 {
             args.extend([flag, v.as_str()]);
@@ -151,8 +177,11 @@ fn retention(repo: &Repo, keep: &settings::Keep) -> Result<(), String> {
 }
 
 struct Staged {
+    host: String,
     full: stage::Full,
     worlds: Vec<stage::World>,
+    /// worlds that could not be staged
+    failed: Vec<String>,
 }
 
 fn destination_run(cfg: &Config, s: &Settings, dest: &Destination, staged: &Staged, slot: &Slot, totals: &mut Totals) -> Result<(), String> {
@@ -162,28 +191,47 @@ fn destination_run(cfg: &Config, s: &Settings, dest: &Destination, staged: &Stag
     // only locks whose program is gone are removed
     let _ = repo.raw(&["unlock"], false, None);
     slot.step("Backing up everything", &dest.name);
-    backup_one(&repo, "full", &stage::excludes(cfg), &staged.full.paths, false, totals)?;
+    let host = &staged.host;
+    backup_one(cfg, &repo, host, "full", &stage::excludes(cfg), &staged.full.paths, false, totals)?;
+    // one world's trouble does not stop the others
+    let mut failed = staged.failed.clone();
     for w in &staged.worlds {
         slot.step("Backing up each world", &dest.name);
         let tag = format!("world-{}-{}", w.id, w.slug.chars().filter(|c| c.is_ascii_alphanumeric() || *c == '-').take(60).collect::<String>());
-        backup_one(&repo, &tag, &[], std::slice::from_ref(&w.dir), true, totals).map_err(|e| format!("World \"{}\": {e}", w.name))?;
+        if let Err(e) = backup_one(cfg, &repo, host, &tag, &[], std::slice::from_ref(&w.dir), true, totals) {
+            failed.push(format!("World \"{}\": {e}", w.name));
+        }
     }
-    slot.step("Removing old snapshots", &dest.name);
-    retention(&repo, &s.keep)?;
-    let checked = settings::load_state(cfg).destinations.get(&dest.id).map_or(0, |r| r.check_at);
-    if s.check_days > 0 && now_secs() as i64 - checked >= i64::from(s.check_days) * 86400 {
+    totals.shared = shares_name(cfg, &repo, host)?;
+    if totals.shared {
+        totals.warning = "Another server writes backups under this server's name, so no old backups are removed here. Press \"Use a new identity\"".into();
+    } else if !totals.degraded {
+        // while a snapshot is missing files, the older ones are all there is of them
+        slot.step("Removing old snapshots", &dest.name);
+        retention(&repo, host, &s.keep)?;
+    }
+    let last = settings::load_state(cfg).destinations.get(&dest.id).cloned().unwrap_or_default();
+    let due = s.check_days > 0 && now_secs() as i64 - last.check_at >= i64::from(s.check_days) * 86400;
+    // a failed check is repeated until one passes
+    if due || !last.check_error.is_empty() {
         slot.step("Checking the repository", &dest.name);
         let result = repo.ok(&["check", "--retry-lock", "2m"], true);
         let id = dest.id.clone();
         let error = result.as_ref().err().cloned().unwrap_or_default();
         settings::update_state(cfg, |st| {
             let r = st.destinations.entry(id).or_default();
-            r.check_at = now_secs() as i64;
+            if error.is_empty() {
+                r.check_at = now_secs() as i64;
+            }
             r.check_error = error;
         });
         result.map_err(|e| format!("The integrity check failed: {e}"))?;
     }
-    Ok(())
+    if failed.is_empty() {
+        Ok(())
+    } else {
+        Err(failed.join("; "))
+    }
 }
 
 fn record(cfg: &Config, id: &str, result: &Result<(), String>, totals: &Totals, worlds: u32) {
@@ -194,12 +242,16 @@ fn record(cfg: &Config, id: &str, result: &Result<(), String>, totals: &Totals, 
         r.ok = result.is_ok();
         r.error = result.as_ref().err().cloned().unwrap_or_default();
         r.warning = totals.warning.clone();
+        r.degraded = totals.degraded;
+        r.shared_identity = totals.shared;
         r.added_bytes = totals.added;
         r.processed_bytes = totals.processed;
         r.worlds = worlds;
         if result.is_ok() {
             r.failures = 0;
-            r.last_success = now;
+            if !totals.degraded {
+                r.last_success = now;
+            }
         } else {
             r.failures += 1;
         }
@@ -218,8 +270,13 @@ pub fn run(cfg: &Config, slot: &Slot, only: Option<&str>) -> Result<Value, Strin
     }
     slot.step("Preparing the copy of the database", "");
     let staged = stage::full(cfg).and_then(|full| {
-        let worlds = if s.worlds { stage::worlds(cfg, &full.snapshot)? } else { vec![] };
-        Ok(Staged { full, worlds })
+        // the whole server is backed up whatever happens to the world copies
+        let (worlds, failed) = if !s.worlds {
+            (vec![], vec![])
+        } else {
+            stage::worlds(cfg, &full.snapshot).unwrap_or_else(|e| (vec![], vec![e]))
+        };
+        Ok(Staged { host: host(&settings::instance(cfg)?), full, worlds, failed })
     });
     let mut report = vec![];
     let mut failed = vec![];
@@ -235,7 +292,7 @@ pub fn run(cfg: &Config, slot: &Slot, only: Option<&str>) -> Result<Value, Strin
             eprintln!("nd-gateway: automatic backup to \"{}\" failed: {e}", dest.name);
             failed.push(format!("{}: {e}", dest.name));
         }
-        report.push(json!({"destination": dest.name, "ok": result.is_ok(), "added_bytes": totals.added, "processed_bytes": totals.processed, "worlds": worlds}));
+        report.push(json!({"destination": dest.name, "ok": result.is_ok(), "degraded": totals.degraded, "shared_identity": totals.shared, "added_bytes": totals.added, "processed_bytes": totals.processed, "worlds": worlds}));
     }
     stage::clean(cfg);
     if failed.is_empty() {
@@ -322,7 +379,7 @@ pub fn warning(cfg: &Config) -> Option<String> {
         return None;
     }
     let state = settings::load_state(cfg);
-    let failed: Vec<&str> = s.destinations.iter().filter(|d| d.enabled && state.destinations.get(&d.id).is_some_and(|r| r.failures > 0)).map(|d| d.name.as_str()).collect();
+    let failed: Vec<&str> = s.destinations.iter().filter(|d| d.enabled && state.destinations.get(&d.id).is_some_and(|r| r.failures > 0 || r.degraded || r.shared_identity || !r.check_error.is_empty())).map(|d| d.name.as_str()).collect();
     (!failed.is_empty()).then(|| failed.join(", "))
 }
 

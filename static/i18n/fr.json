@@ -226,7 +226,6 @@
  "← Export & Backup": "← Export et sauvegarde",
  "Set up automatic backups": "Configurer les sauvegardes automatiques",
  "Scheduled, encrypted backups of the whole server and of each world to a disk, a PC or NAS, or a cloud service. Only changes are uploaded.": "Sauvegardes chiffrées et planifiées de tout le serveur et de chaque monde sur un disque, un PC ou NAS, ou un service cloud. Seules les modifications sont envoyées.",
- "Automatic backup failed": "La sauvegarde automatique a échoué",
  "Open automatic backups": "Ouvrir les sauvegardes automatiques",
  "Copies of the whole server and of each world, to a disk, a PC or NAS, or a cloud service. Only data that changed since the last backup is uploaded.": "Copies de tout le serveur et de chaque monde sur un disque, un PC ou NAS, ou le cloud. Seules les données modifiées depuis la dernière sauvegarde sont envoyées.",
  "restic and rclone are not installed on this server. They are part of the official Docker image.": "restic et rclone ne sont pas installés sur ce serveur. Ils font partie de l'image Docker officielle.",
@@ -375,5 +374,19 @@
  "World": "Monde",
  "The connection works and the backups there open with this passphrase": "La connexion fonctionne et les sauvegardes s'ouvrent avec cette phrase secrète",
  "The connection works. No backups there yet: the first run makes the repository": "La connexion fonctionne. Pas encore de sauvegarde : le premier lancement crée le dépôt",
- "The connection works, but the backups that were here are gone. Is the disk or share mounted?": "La connexion fonctionne, mais les sauvegardes présentes ont disparu. Le disque ou partage est-il monté ?"
+ "The connection works, but the backups that were here are gone. Is the disk or share mounted?": "La connexion fonctionne, mais les sauvegardes présentes ont disparu. Le disque ou partage est-il monté ?",
+ "Automatic backup failed or is incomplete": "La sauvegarde automatique a échoué ou est incomplète",
+ "Importing a prepared file into a world updates the entries there that have the same name and kind. To leave existing entries alone, restore as a new world.": "L'import du fichier dans un monde met à jour les fiches de même nom et type. Pour ne pas les modifier, restaurez comme nouveau monde.",
+ "Another server writes backups under this server's name, so no old backups are removed. This happens after a copy of the data folder was run elsewhere.": "Un autre serveur écrit des sauvegardes sous le nom de celui-ci ; les anciennes ne sont donc pas supprimées. Cela arrive si une copie du dossier de données a tourné ailleurs.",
+ "Use a new identity": "Utiliser une nouvelle identité",
+ "Last backup is incomplete:": "Dernière sauvegarde incomplète :",
+ "No old backups were removed.": "Aucune ancienne sauvegarde n'a été supprimée.",
+ "Made by another server:": "Faite par un autre serveur :",
+ "Made before servers had their own names.": "Faite avant que les serveurs aient leur propre nom.",
+ "The backup finished with problems. See the destinations below.": "La sauvegarde s'est terminée avec des problèmes. Voir les destinations ci-dessous.",
+ "Pictures or files that are not this world's own, left empty:": "Images ou fichiers n'appartenant pas à ce monde, laissés vides :",
+ "Some files could not be put in place yet. Restart the server to finish.": "Certains fichiers n'ont pas encore été placés. Redémarrez le serveur pour terminer.",
+ "⚠ Restore incomplete": "⚠ Restauration incomplète",
+ "The database was restored, but some files could not be copied. They are tried again at the next restart. Free disk space or check the data folder first.": "La base a été restaurée, mais certains fichiers n'ont pas pu être copiés. Nouvel essai au prochain redémarrage. Libérez de l'espace ou vérifiez le dossier de données.",
+ "Give up the remaining files": "Abandonner les fichiers restants"
 }

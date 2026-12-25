@@ -226,7 +226,6 @@
  "← Export & Backup": "← 导出与备份",
  "Set up automatic backups": "设置自动备份",
  "Scheduled, encrypted backups of the whole server and of each world to a disk, a PC or NAS, or a cloud service. Only changes are uploaded.": "按计划将整个服务器和每个世界的加密备份保存到磁盘、电脑或 NAS，或云服务。只上传变化的部分。",
- "Automatic backup failed": "自动备份失败",
  "Open automatic backups": "打开自动备份",
  "Copies of the whole server and of each world, to a disk, a PC or NAS, or a cloud service. Only data that changed since the last backup is uploaded.": "将整个服务器和每个世界备份到磁盘、电脑或 NAS，或云服务。只上传自上次备份后变化的数据。",
  "restic and rclone are not installed on this server. They are part of the official Docker image.": "此服务器未安装 restic 和 rclone。官方 Docker 镜像中包含它们。",
@@ -375,5 +374,19 @@
  "World": "世界",
  "The connection works and the backups there open with this passphrase": "连接正常，那里的备份可用此口令打开",
  "The connection works. No backups there yet: the first run makes the repository": "连接正常。那里还没有备份：首次运行时会创建存储库",
- "The connection works, but the backups that were here are gone. Is the disk or share mounted?": "连接正常，但原来的备份不见了。磁盘或共享是否已挂载？"
+ "The connection works, but the backups that were here are gone. Is the disk or share mounted?": "连接正常，但原来的备份不见了。磁盘或共享是否已挂载？",
+ "Automatic backup failed or is incomplete": "自动备份失败或不完整",
+ "Importing a prepared file into a world updates the entries there that have the same name and kind. To leave existing entries alone, restore as a new world.": "将准备好的文件导入某个世界时，会更新其中名称和类型相同的条目。若要保持现有条目不变，请恢复为新世界。",
+ "Another server writes backups under this server's name, so no old backups are removed. This happens after a copy of the data folder was run elsewhere.": "另一台服务器正在以本服务器的名称写入备份，因此不会删除旧备份。在别处运行过数据文件夹的副本后会出现这种情况。",
+ "Use a new identity": "使用新的身份",
+ "Last backup is incomplete:": "上次备份不完整：",
+ "No old backups were removed.": "未删除任何旧备份。",
+ "Made by another server:": "由另一台服务器创建：",
+ "Made before servers had their own names.": "创建于服务器拥有独立名称之前。",
+ "The backup finished with problems. See the destinations below.": "备份完成但存在问题。请查看下面的备份目标。",
+ "Pictures or files that are not this world's own, left empty:": "不属于此世界的图片或文件已留空：",
+ "Some files could not be put in place yet. Restart the server to finish.": "部分文件尚未就位。请重启服务器以完成。",
+ "⚠ Restore incomplete": "⚠ 恢复未完成",
+ "The database was restored, but some files could not be copied. They are tried again at the next restart. Free disk space or check the data folder first.": "数据库已恢复，但部分文件无法复制。下次重启时会重试。请先释放磁盘空间或检查数据文件夹。",
+ "Give up the remaining files": "放弃剩余文件"
 }

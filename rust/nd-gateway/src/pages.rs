@@ -297,12 +297,16 @@ pub const SIMPLE: &[Simple] = &[
 /// `GET /export`: the card of a staged restore waiting for the restart shows what its manifest says
 fn export_hub(db: &rusqlite::Connection, c: &mut serde_json::Map<String, serde_json::Value>) -> Option<()> {
     let staged = std::path::Path::new(db.path()?).parent()?.join("restore_staging").join("manifest.json");
-    let manifest = std::fs::read(staged).ok().map(|b| serde_json::from_slice::<serde_json::Value>(&b).ok().filter(|v| v.is_object()).unwrap_or_else(|| serde_json::json!({"app": "nd-world"})));
+    let manifest = std::fs::read(&staged).ok().map(|b| serde_json::from_slice::<serde_json::Value>(&b).ok().filter(|v| v.is_object()).unwrap_or_else(|| serde_json::json!({"app": "nd-world"})));
     let name = match c.get("world") {
         Some(serde_json::Value::Object(w)) => w.get("name")?.clone(),
         _ => serde_json::json!("RESTORE"),
     };
-    c.insert("staged_restore_manifest".into(), manifest.unwrap_or(serde_json::Value::Null));
+    let mut manifest = manifest.unwrap_or(serde_json::Value::Null);
+    if manifest.is_object() && staged.with_file_name("database-applied").exists() {
+        manifest["files_pending"] = serde_json::json!(true);
+    }
+    c.insert("staged_restore_manifest".into(), manifest);
     c.insert("restore_confirm_name".into(), name);
     Some(())
 }

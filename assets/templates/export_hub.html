@@ -48,7 +48,15 @@
     <button type="button" id="snapshots-run" class="btn-export">Snapshot now</button>
   </section>
 
-  {% if staged_restore_manifest %}
+  {% if staged_restore_manifest and staged_restore_manifest.get('files_pending') %}
+  <div class="export-option" style="border-color:var(--danger, #d94848)">
+    <h2>⚠ Restore incomplete</h2>
+    <p>The database was restored, but some files could not be copied. They are tried again at the next restart. Free disk space or check the data folder first.</p>
+    <form action="/admin/backup/restore/cancel" method="post" style="display:inline">
+      <button type="submit" class="btn-cancel">Give up the remaining files</button>
+    </form>
+  </div>
+  {% elif staged_restore_manifest %}
   <div class="export-option" style="border-color:var(--danger, #d94848)">
     <h2>⚠ Restore staged — restart required</h2>
     <p>

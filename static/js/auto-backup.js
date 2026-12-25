@@ -15,7 +15,10 @@
     if (!last || !last.at) return [["Not backed up yet.", "", false]];
     const when = new Date(last.at * 1000).toLocaleString();
     const out = [];
-    if (last.ok) {
+    if (last.ok && last.degraded) {
+      out.push(["Last backup is incomplete:", when, true]);
+      out.push(["No old backups were removed.", "", true]);
+    } else if (last.ok) {
       out.push(["Last backup succeeded:", when, false]);
       out.push(["New data uploaded:", sizeText(last.added_bytes) + " / " + sizeText(last.processed_bytes), false]);
     } else {
@@ -190,6 +193,9 @@
       call("/run", { destination: id || "" }).then(load).catch(function (e) { say("ab-result", e.message, true); });
     }
     $("ab-run").addEventListener("click", function () { run(""); });
+    $("ab-identity").addEventListener("click", function () {
+      call("/identity", {}).then(load).catch(function (e) { say("ab-result", e.message, true); });
+    });
 
     /* ── restore ── */
     function restore(d, s, action) {
@@ -213,6 +219,8 @@
           const li = el("li");
           li.appendChild(el("strong", s.kind === "full" ? "Whole server" : "World"));
           if (s.world) li.appendChild(line("", s.world.slug));
+          if (s.server === "other") li.appendChild(line("Made by another server:", s.server_id, true));
+          if (s.server === "unnamed") li.appendChild(line("Made before servers had their own names.", ""));
           li.appendChild(line("", new Date(s.time).toLocaleString()));
           if (s.kind === "full") {
             li.appendChild(button("Restore the whole server", "btn-secondary", function () { restore(d, s, "full"); }));
@@ -236,7 +244,8 @@
         return;
       }
       if (job.kind === "backup") {
-        box.appendChild(line("The backup finished.", ""));
+        const degraded = (r.destinations || []).some(function (d) { return d.degraded || d.shared_identity; });
+        box.appendChild(line(degraded ? "The backup finished with problems. See the destinations below." : "The backup finished.", "", degraded));
       } else if (job.kind === "restore_full") {
         box.appendChild(line("The restore is staged. Restart the server to apply it.", ""));
       } else if (job.kind === "world_download") {
@@ -255,6 +264,8 @@
         };
         list("Restored:", r.imported);
         list("Not restored into the new world:", r.not_imported);
+        if (r.links_cleared) box.appendChild(line("Pictures or files that are not this world's own, left empty:", String(r.links_cleared)));
+        if (r.files_pending) box.appendChild(line("Some files could not be put in place yet. Restart the server to finish.", "", true));
         box.appendChild(line("Nobody was made a member of the new world. Add players on the Worlds page.", ""));
       }
     }
@@ -282,6 +293,7 @@
         result(data.last_job);
       }
       $("ab-restore-waiting").hidden = !data.restore_waiting;
+      $("ab-shared").hidden = !data.destinations.some(function (d) { return d.last && d.last.shared_identity; });
       const p = data.passphrase;
       $("ab-pass-done").hidden = !p.confirmed;
       $("ab-pass-new").hidden = p.confirmed || p.exists;

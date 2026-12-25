@@ -58,6 +58,7 @@ async fn main() {
     nd_gateway::startup::sweep_interrupted(&cfg);
     nd_gateway::startup::db_upkeep(&cfg);
     nd_gateway::startup::backups(&cfg);
+    nd_gateway::auto_backup::world_import::recover(&cfg);
     nd_gateway::auto_backup::job::scheduler(&cfg);
     let ai_jobs = cfg.rust_routes.iter().any(|r| r == "ai");
     let fans = cfg.rust_routes.iter().any(|r| r == "fans").then(|| cfg.clone());

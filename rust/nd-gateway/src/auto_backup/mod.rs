@@ -9,6 +9,7 @@
 //! * `POST /api/backups/auto/destinations`                    add or change a destination
 //! * `POST /api/backups/auto/destinations/{id}/delete`        forget a destination (its backups stay where they are)
 //! * `POST /api/backups/auto/destinations/{id}/test`          can it be reached, is there a repository, does the passphrase open it
+//! * `POST /api/backups/auto/identity`                        a new name for this server's snapshots (after its data folder was cloned)
 //! * `POST /api/backups/auto/run`                             back up now
 //! * `GET  /api/backups/auto/destinations/{id}/snapshots`     what is there
 //! * `POST /api/backups/auto/destinations/{id}/restore`       `{snapshot, action: full | world_download | world_import, confirm}`
@@ -43,6 +44,7 @@ enum Route {
     Delete(String),
     Test(String),
     Run,
+    Identity,
     Snapshots(String),
     Restore(String),
     Download(String),
@@ -61,6 +63,7 @@ fn parse(method: &Method, path: &str) -> Option<Route> {
         ("POST", ["destinations", d, "delete"]) => Route::Delete(id(d)?),
         ("POST", ["destinations", d, "test"]) => Route::Test(id(d)?),
         ("POST", ["run"]) => Route::Run,
+        ("POST", ["identity"]) => Route::Identity,
         ("GET", ["destinations", d, "snapshots"]) => Route::Snapshots(id(d)?),
         ("POST", ["destinations", d, "restore"]) => Route::Restore(id(d)?),
         ("GET", ["download", name]) => {
@@ -224,9 +227,12 @@ fn save_destination(cfg: &Config, input: &Map<String, Value>) -> Result<Value, S
         }
         Ok(())
     })?;
-    settings::update_state(cfg, |st| {
-        st.destinations.remove(&id);
-    });
+    // another folder or passphrase starts afresh; a renamed destination keeps its history, a failed check included
+    if !destination.initialized {
+        settings::update_state(cfg, |st| {
+            st.destinations.remove(&id);
+        });
+    }
     Ok(json!({"ok": true, "id": id}))
 }
 
@@ -317,7 +323,14 @@ fn answer(cfg: &Arc<Config>, route: Route, input: Value, confirm_name: String) -
                 refuse(StatusCode::CONFLICT, "A backup or restore is already running")
             }
         }
-        Route::Snapshots(id) => done(restore::list(cfg, &id).map(|l| json!({"ok": true, "snapshots": l.iter().map(restore::Snapshot::view).collect::<Vec<_>>()}))),
+        Route::Identity => match job::Slot::take(cfg, "settings") {
+            Some(_slot) => done(settings::new_instance(cfg).map(|id| json!({"ok": true, "server_id": id}))),
+            None => refuse(StatusCode::CONFLICT, "A backup or restore is already running"),
+        },
+        Route::Snapshots(id) => done(restore::list(cfg, &id).and_then(|l| {
+            let instance = settings::instance(cfg)?;
+            Ok(json!({"ok": true, "snapshots": l.iter().map(|s| s.view(&instance)).collect::<Vec<_>>()}))
+        })),
         Route::Restore(id) => start_restore(cfg, id, &input, &confirm_name),
         Route::Download(name) => match std::fs::read(restore::downloads_dir(cfg).join(&name)) {
             Ok(bytes) => Response::builder()
