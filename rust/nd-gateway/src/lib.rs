@@ -126,6 +126,7 @@ pub mod session;
 pub mod speedtest;
 pub mod static_files;
 pub mod uploads;
+pub mod upload_access;
 pub mod upload_files;
 pub mod writes;
 
@@ -354,7 +355,12 @@ async fn handle_inner(State(app): State<App>, req: Request<Body>) -> Response {
                     return resp;
                 }
             }
-            Some(Err(())) => return idpages::refusal(404),
+            Some(Err(())) => {
+                // not kept: the same address may be allowed for the next person, or once the file is shared
+                let mut r = idpages::refusal(404);
+                r.headers_mut().insert(axum::http::header::CACHE_CONTROL, axum::http::HeaderValue::from_static("no-store"));
+                return r;
+            }
             None => {}
         }
     }

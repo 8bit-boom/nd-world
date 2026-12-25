@@ -49,6 +49,13 @@ impl Ctx<'_> {
         }
     }
 
+    /// After the commit: who uploaded the files this request made, and in which world (upload_access)
+    fn record_uploads(&self) {
+        if let Some(dir) = self.cfg.db_path.parent() {
+            crate::upload_access::record(&self.db, &dir.join("uploads"), &self.created, self.world_id(), self.p.user_id);
+        }
+    }
+
     pub fn form(&self) -> Option<Form> {
         if let Some(u) = &self.upload {
             return Some(u.form.clone());
@@ -514,6 +521,7 @@ pub async fn serve_upload(cfg: Arc<Config>, proxy: &Proxy, req: Request<Body>, p
             None => h(&mut ctx, &ids),
         });
         if answer.is_some() && ctx.db.execute_batch("COMMIT").is_ok() {
+            ctx.record_uploads();
             ctx.apply_removals();
             return answer;
         }
@@ -822,6 +830,7 @@ fn run(cfg: &Config, method: &Method, uri: &Uri, headers: &HeaderMap, body: &[u8
         eprintln!("DECLINE {} {} body={}", method.as_str(), uri.path(), String::from_utf8_lossy(body));
     }
     if answer.is_some() && ctx.db.execute_batch("COMMIT").is_ok() {
+        ctx.record_uploads();
         ctx.apply_removals();
         return answer;
     }

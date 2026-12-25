@@ -1215,21 +1215,27 @@ const PLAYER_ATTACHMENT_PREFIX: &str = "/uploads/ai_attachments/";
 
 /// The server reads an attachment's file for the model, so for anyone but the GM its URL is not taken on trust: every attachment must name a file
 /// directly in the chat's uploads folder (no subfolder, no `..`, no link that leads out of it). Other shapes of body are left to `build_messages`.
-pub(crate) fn player_may_attach(messages: Option<&Value>, uploads: Option<&std::path::Path>) -> bool {
+pub(crate) fn player_may_attach(db: &rusqlite::Connection, messages: Option<&Value>, data_dir: Option<&std::path::Path>, user: i64) -> bool {
     let inside = |url: &str| -> bool {
         let Some(name) = url.strip_prefix(PLAYER_ATTACHMENT_PREFIX) else { return false };
         if name.is_empty() || name == "." || name == ".." || name.contains('/') || name.contains('\\') {
             return false;
         }
-        let Some(folder) = uploads.map(|u| u.join("ai_attachments")) else { return false };
-        match folder.join(name).canonicalize() {
-            Ok(file) => folder.canonicalize().is_ok_and(|f| file.parent() == Some(f.as_path())),
-            Err(_) => true, // no such file: nothing is read
-        }
+        data_dir.is_some_and(|d| player_may_read_upload(db, d, user, name))
     };
     messages.and_then(Value::as_array).into_iter().flatten()
         .flat_map(|m| m.get("attachments").and_then(Value::as_array).into_iter().flatten())
         .all(|a| a.get("url").and_then(Value::as_str).is_some_and(inside))
+}
+
+/// Whether the server may read `uploads/ai_attachments/<name>` for this member: it stays in that folder, and it is their own upload.
+pub(crate) fn player_may_read_upload(db: &rusqlite::Connection, data_dir: &std::path::Path, user: i64, name: &str) -> bool {
+    let folder = data_dir.join("uploads").join("ai_attachments");
+    match folder.join(name).canonicalize() {
+        Ok(file) => folder.canonicalize().is_ok_and(|f| file.parent() == Some(f.as_path()))
+            && file.file_name().and_then(|n| n.to_str()).is_some_and(|n| crate::upload_access::may_use_attachment(db, data_dir, user, n)),
+        Err(_) => true, // no such file: nothing is read
+    }
 }
 
 /// The refusal of an attachment `player_may_attach` turns down
@@ -1247,7 +1253,7 @@ fn stream_plan(cfg: &Config, uri: &Uri, headers: &HeaderMap, body: &[u8]) -> Opt
         }
     }
     let Value::Object(b) = serde_json::from_slice::<Value>(body).ok()? else { return None };
-    if !p.is_gm && !player_may_attach(b.get("messages"), cfg.db_path.parent().map(|d| d.join("uploads")).as_deref()) {
+    if !p.is_gm && !player_may_attach(&db, b.get("messages"), cfg.db_path.parent(), p.user_id) {
         return Some(Err(crate::ai_more::detail(StatusCode::FORBIDDEN, PLAYER_ATTACHMENT_REFUSAL)));
     }
     job_from(cfg, &db, p.is_gm, &b).map(Ok)

@@ -1,5 +1,6 @@
 //! `GET /uploads/<path>` (app/main.py `serve_upload`): the access decision and the headers, answered here instead of Python deciding
-//! and the gateway only streaming the file. A signed-in viewer (the auth gate's rule for the path); the file inside the uploads folder
+//! and the gateway only streaming the file. A signed-in viewer (the auth gate's rule for the path) with access to the world the file
+//! belongs to (upload_access); the file inside the uploads folder
 //! (a thumbnail asked for in the other format found), never the live-recording archive, a strict map's original picture only for
 //! those who edit Maps. The lightbox's display copy (`?display=`) is made here only where there is no Python (ND_PYTHON_FREE); next to Python it stays Python's.
 use std::path::{Path, PathBuf};
@@ -56,6 +57,10 @@ pub fn decide(cfg: &Config, uri: &Uri, headers: &HeaderMap) -> Option<Result<Dec
     if first == "live" {
         return Some(Err(()));
     }
+    // a world's file goes to that world's people; the GM has every world (upload_access)
+    if !p.is_gm && !crate::upload_access::may_view(&db, cfg.db_path.parent()?, p.user_id, rel.to_str()?)? {
+        return Some(Err(()));
+    }
     if first == "schematics" {
         // _guard_strict_map_picture: the original picture of a strict map goes to those who edit Maps only
         let url = format!("/uploads/{}", rel.to_str()?);
@@ -90,7 +95,8 @@ pub fn decide(cfg: &Config, uri: &Uri, headers: &HeaderMap) -> Option<Result<Dec
         out.push((header::CONTENT_SECURITY_POLICY, HeaderValue::from_static("sandbox allow-scripts allow-popups")));
         out.push((header::X_FRAME_OPTIONS, HeaderValue::from_static("SAMEORIGIN")));
     }
-    out.push((header::CACHE_CONTROL, HeaderValue::from_static(if filepath.starts_with("maps/") { "private, no-cache" } else { "private, max-age=31536000, immutable" })));
+    // never for a shared cache. A map changes under its own name, and a chat upload is one person's: both are asked about every time
+    out.push((header::CACHE_CONTROL, HeaderValue::from_static(if first == "maps" || first == "ai_attachments" { "private, no-cache" } else { "private, max-age=31536000, immutable" })));
     let mut content_type = (ext == "html" || ext == "htm").then(|| "text/html; charset=utf-8".to_string());
     let mut path = path;
     if want_display {

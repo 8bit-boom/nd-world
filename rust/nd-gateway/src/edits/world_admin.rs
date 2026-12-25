@@ -895,6 +895,8 @@ pub(super) fn world_delete(c: &mut Ctx, ids: &[i64]) -> Option<Response<Body>> {
             tables.push(table);
         }
     }
+    // a file that outlives its world stays closed to other worlds (0 is no world's id); SQLite gives a deleted world's id to the next one
+    let _ = c.db.execute("UPDATE upload_owners SET world_id = 0 WHERE world_id = ?1", [wid]);
     for table in tables {
         c.db.execute(&format!("DELETE FROM main.{table} WHERE world_id = ?1"), [wid]).ok()?;
     }

@@ -1005,6 +1005,29 @@ campaign-wide notes shared with players don't need a separate feature — use a
 **Note** entity (kind "note", subtype "session note"/"lore"/etc.) like any other piece
 of world content, with visibility set to **Everyone** or restricted to a subset of the party.
 
+### Who can see uploaded files
+
+Every address under `/uploads/` needs a sign-in, and a file that belongs to a world goes
+only to that world's members and the GM. Anyone else gets "not found", even with the
+address.
+
+- A file belongs to the world it was uploaded in, and to every world whose GM,
+  assistant or owner content uses it (an entity, map, page, session, theme, gallery
+  album and so on). A picture used in two worlds is visible to the members of both.
+- Pasting an address into a character sheet, a note or another field players write does
+  not open another world's picture. (Players can still share their own uploads between
+  worlds they belong to.)
+- A file the app cannot assign to any world (an old upload nothing refers to, a shared
+  library entry) stays visible to every signed-in person who has the address.
+- A chat attachment can be given to the AI, or transcribed, only by the person who
+  uploaded it, or the GM. Attachments uploaded before this was recorded keep working for
+  whoever can see them.
+- The GM-only rules inside a world (for example the original picture of a map with strict
+  secrecy) still apply. Hiding an entity does not by itself hide its picture from someone
+  in the same world who has the address.
+- Browsers may keep a picture they were allowed to load. Signing out clears it (over
+  HTTPS); shared caches and proxies are told not to keep any upload.
+
 **Going public:** nd-world is private by default (every page requires login) — see
 [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md) for the full walkthrough of running it
 locally and then exposing it to the internet via a **Cloudflare Tunnel** (recommended

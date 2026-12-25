@@ -314,7 +314,7 @@ pub(super) fn sync_ai_plan(cfg: &Config, uri: &Uri, headers: &HeaderMap, body: &
             let think = match b.get("think") { None => false, Some(Value::Bool(t)) => *t, Some(_) => return None };
             let options = match b.get("options") { None => Map::new(), Some(o @ Value::Object(_)) => clamp_options(o)?, Some(_) => return None };
             let uploads = cfg.db_path.parent().map(|d| d.join("uploads"));
-            if !p.is_gm && !player_may_attach(b.get("messages"), uploads.as_deref()) {
+            if !p.is_gm && !player_may_attach(&db, b.get("messages"), cfg.db_path.parent(), p.user_id) {
                 return refuse(StatusCode::FORBIDDEN, PLAYER_ATTACHMENT_REFUSAL);
             }
             let messages = build_messages(b.get("messages")?, uploads.as_deref())?;
@@ -750,6 +750,9 @@ pub(super) async fn npc_speak(n: NpcSpeak) -> Response<Body> {
         let name = format!("npc{}-u{}-m{}{ext}", n.eid, n.uid, n.index);
         if std::fs::create_dir_all(&dir).and_then(|_| std::fs::write(dir.join(&name), &audio)).is_err() {
             return crash();
+        }
+        if let (Some(db), Some(root)) = (crate::writes::open(&n.cfg), n.cfg.db_path.parent()) {
+            crate::upload_access::record(&db, &root.join("uploads"), &[dir.join(&name)], Some(n.wid), n.uid);
         }
         audio_url = format!("/uploads/npc-talk/{name}");
     }

@@ -132,18 +132,19 @@ fn answer(v: &Value) -> Response<Body> {
 }
 
 /// The ask-AI rule: a GM always; a member only when the active world opted in. Err = the refusal to send.
-fn gate(db: &rusqlite::Connection, cfg: &Config, uri: &axum::http::Uri, headers: &axum::http::HeaderMap) -> Result<i64, Response<Body>> {
+/// Ok: the active world, and the member asking (None for the GM).
+fn gate(db: &rusqlite::Connection, cfg: &Config, uri: &axum::http::Uri, headers: &axum::http::HeaderMap) -> Result<(i64, Option<i64>), Response<Body>> {
     let now = SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
     let Some(p) = crate::layout::build(db, cfg, "POST", uri, headers, now).filter(|p| p.user_id > 0) else {
         return Err(detail(StatusCode::UNAUTHORIZED, "Authentication required"));
     };
     let wid = p.world.as_ref().and_then(|w| w.get("id")).and_then(|v| v.as_i64()).unwrap_or(0);
     if p.is_gm {
-        return Ok(wid);
+        return Ok((wid, None));
     }
     let flag = |k: &str| p.world.as_ref().and_then(|w| w.get(k)).and_then(|v| v.as_i64()).unwrap_or(0) != 0;
     if flag("players_can_ask_ai") || flag("players_can_use_ai_chat") {
-        return Ok(wid);
+        return Ok((wid, Some(p.user_id)));
     }
     Err(detail(StatusCode::FORBIDDEN, "Speech-to-text is not available to you in this world."))
 }
@@ -159,7 +160,7 @@ fn plan(cfg: &Config, route: &Route, uri: &axum::http::Uri, headers: &axum::http
     if matches!(route, Route::Probe | Route::CapsGet | Route::SettingsGet | Route::SettingsSet | Route::Vocabulary | Route::Storage) {
         return gm_plan(&db, cfg, route, uri, headers, body);
     }
-    let wid = match gate(&db, cfg, uri, headers) {
+    let (wid, member) = match gate(&db, cfg, uri, headers) {
         Ok(w) => w,
         Err(r) => return Plan::Answer(r),
     };
@@ -208,6 +209,12 @@ fn plan(cfg: &Config, route: &Route, uri: &axum::http::Uri, headers: &axum::http
             let path = root.join("uploads").join("ai_attachments").join(name);
             if !path.is_file() {
                 return Plan::Answer(detail(StatusCode::NOT_FOUND, "No such uploaded file"));
+            }
+            // a member has only their own upload transcribed (the transcript is the recording, read out)
+            if let Some(user) = member {
+                if !crate::ai::player_may_read_upload(&db, root, user, name) {
+                    return Plan::Answer(detail(StatusCode::FORBIDDEN, crate::ai::PLAYER_ATTACHMENT_REFUSAL));
+                }
             }
             Plan::Go { b, path, model: model.clone(), remove: false, opts: options_for(&db, wid, &model, None) }
         }

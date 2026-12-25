@@ -12,6 +12,10 @@ pipeline. Python also remains temporarily as the parity-test oracle until the se
 The latest full gateway census recorded 781 gateway-only routes, 414 mixed routes and 145 Python-only routes; the Python-only
 list is dominated by invalid/test-only probes and the explicit exceptions above, rather than a remaining general port backlog.
 
+## Uploads are per world (2026-12-25, branch `claude/github-repos-review-nett3f`)
+- [x] `GET /uploads/...` serves a world's file only to that world's members and the GM; a chat attachment (and its transcription) is used only by its uploader or the GM (`upload_access.rs`, table `upload_owners`, `tests/upload_access.rs`; README "Who can see uploaded files").
+- Not covered: `/map-tiles/<key>/...` (no world check; the key holds the picture's size and checksum).
+
 ## Advanced world themes (docs/WORLD_THEMES_PLAN.md, `docs/WORLD_THEMES.md`), pass 1 (branch `claude/github-repos-review-nett3f`)
 - [x] TH-01 holes closed: a theme never beats the person's High contrast; a partial palette is completed from Dark at render (stored row unchanged); a weak accent got a `--neon-text` variable (but the style sheets did not use it, so links stayed unreadable until pass 2, TH-11); the SVG allow-list refuses unclosed `url(`, `image-set(` and friends; the hero background is built by `theme::css_url` (a pasted outside address is no longer accepted for new pictures, saved ones stay); the four unrendered Jinja loops in `style.css` are plain rules (entity-kind colours apply); no "everywhere" hero in `?embed=1`.
 - [x] TH-02 `rust/nd-gateway/src/theme/` (`limits`, `schema`, `report`): a typed v1 + v2 file, every dropped or clamped key named; import answers with the reason (400 with line/column for broken JSON, a report on the settings page, `{ok, notes}` for JSON clients). The 16 presets store exactly what they stored before (golden `tests/fixtures/theme_presets_golden.json`).

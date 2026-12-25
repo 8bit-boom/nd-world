@@ -67,6 +67,7 @@ fn run_schema(db: &rusqlite::Connection) -> Option<()> {
     crate::live_pipeline::ensure_tables(db);
     crate::mic::ensure_stt_settings(db);
     crate::entity_history::ensure_table(db);
+    crate::upload_access::ensure_table(db).ok()?;
     ensure_world_workbench(db).ok()?;
     ensure_cartographer_links(db).ok()?;
     ensure_cartographer_object_bindings(db).ok()?;
@@ -1625,6 +1626,7 @@ pub(crate) fn heal_schema(db: &rusqlite::Connection) -> Result<Vec<String>, Stri
         Ok(false) => {}
         Err(e) => return Err(e),
     }
+    crate::upload_access::ensure_table(db).map_err(|e| e.to_string())?;
     match ensure_theme_tables(db) {
         Ok(true) => done.push("created table world_theme_report".into()),
         Ok(false) => {}
