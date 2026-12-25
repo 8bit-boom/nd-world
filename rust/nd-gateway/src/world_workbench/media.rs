@@ -19,6 +19,9 @@ pub(super) const MAX_PER_RUN: usize = 100;
 const STORED_CHARS: usize = 4000;
 const CORPUS_CHARS: usize = 1500;
 const SKIPPED_SHOWN: usize = 50;
+/// The room for one description; a map has more to say (LM-21)
+pub(super) const PICTURE_TOKENS: i64 = 500;
+pub(super) const MAP_TOKENS: i64 = 1200;
 
 const VISION_SYSTEM: &str = "You describe pictures for a tabletop campaign's reference notes so the text can be searched. Be short and factual (at most six sentences): any visible text written out exactly, the people or creatures (what they look like, what they do), the place, notable objects, and the style of the picture. Describe only what is visible; do not guess names or lore.";
 
@@ -85,7 +88,7 @@ fn kind_of(url: &str) -> &'static str {
     }
 }
 
-fn image_mime(url: &str) -> Option<&'static str> {
+pub(super) fn image_mime(url: &str) -> Option<&'static str> {
     match ext_of(url).as_str() {
         "png" => Some("image/png"),
         "jpg" | "jpeg" => Some("image/jpeg"),
@@ -96,7 +99,7 @@ fn image_mime(url: &str) -> Option<&'static str> {
 }
 
 /// The file of an `/uploads/...` url, only when it stays under the uploads folder (same rule as the chat's attachments).
-fn disk(uploads: &Path, url: &str) -> Option<PathBuf> {
+pub(super) fn disk(uploads: &Path, url: &str) -> Option<PathBuf> {
     let rest = url.split(['?', '#']).next()?.strip_prefix("/uploads/")?;
     let root = uploads.canonicalize().ok()?;
     let path = uploads.join(rest).canonicalize().ok()?;
@@ -104,7 +107,7 @@ fn disk(uploads: &Path, url: &str) -> Option<PathBuf> {
 }
 
 /// (size in bytes, modification time in milliseconds)
-fn stat(path: &Path) -> Option<(i64, i64)> {
+pub(super) fn stat(path: &Path) -> Option<(i64, i64)> {
     let m = std::fs::metadata(path).ok()?;
     let ms = m.modified().ok()?.duration_since(UNIX_EPOCH).ok()?.as_millis() as i64;
     Some((m.len() as i64, ms))
@@ -388,20 +391,39 @@ fn store(db: &Connection, wid: i64, url: &str, kind: &str, size: i64, mtime: i64
     );
 }
 
+/// The description stored for a picture, when there is one
+pub(super) fn stored_description(db: &Connection, wid: i64, url: &str) -> Option<String> {
+    db.query_row("SELECT text FROM ai_media_reads WHERE world_id=?1 AND url=?2 AND kind='image'", params![wid, url], |r| r.get::<_, String>(0)).ok().filter(|t| !t.trim().is_empty())
+}
+
+/// (LM-21) What stands for an attached picture the loaded model cannot read: a text attachment that says so, with what is known about the picture
+pub(super) fn unseen_note(db: &Connection, wid: i64, attachment: &Value) -> Value {
+    let s = |k: &str| attachment.get(k).and_then(Value::as_str).unwrap_or("").trim();
+    let (url, name) = (s("url"), if s("name").is_empty() { "picture" } else { s("name") });
+    let known = Some(s("text").to_string()).filter(|t| !t.is_empty()).or_else(|| stored_description(db, wid, url));
+    let what = match known {
+        Some(t) => format!("A stored description of it: {}", clean(&t, CORPUS_CHARS)),
+        None => "No description of it is stored. Do not guess what is in it.".to_string(),
+    };
+    json!({"kind": "document", "url": url, "name": format!("{name} (a picture, not sent)"),
+        "text": format!("The loaded model was loaded without pictures, so this picture was not sent. Say so to the GM.\n{what}")})
+}
+
 /// `is_vision` as Studio reports it for the loaded model: `Some(false)` = it cannot read pictures, `None` = not told.
-async fn vision_capable(b: &crate::ai::Backend) -> Option<bool> {
+pub(super) async fn vision_capable(b: &crate::ai::Backend) -> Option<bool> {
     let st = crate::studio::send_for(b, "GET", "/api/inference/status", None, 10).await.ok()?;
     st.get("is_vision").and_then(Value::as_bool)
 }
 
-async fn describe_image(b: &crate::ai::Backend, model: &str, path: &Path, mime: &str, hint: &str) -> Result<String, String> {
+/// One picture described by the model: scaled to `side` on its long side (LM-21), in at most `room` tokens
+pub(super) async fn describe_image(b: &crate::ai::Backend, model: &str, path: &Path, side: u32, room: i64, ask: &str) -> Result<String, String> {
     use base64::Engine;
-    let bytes = tokio::fs::read(path).await.map_err(|e| format!("could not read the file: {e}"))?;
+    let owned = path.to_path_buf();
+    let (mime, bytes) = tokio::task::spawn_blocking(move || crate::imaging::for_model(&owned, side)).await.ok().flatten().ok_or("could not read the file")?;
     let data = format!("data:{mime};base64,{}", base64::engine::general_purpose::STANDARD.encode(bytes));
-    let ask = if hint.is_empty() { "Describe this picture.".to_string() } else { format!("Describe this picture. It belongs to: {hint}.") };
     let messages = [json!({"role": "user", "content": [{"type": "text", "text": ask}, {"type": "image_url", "image_url": {"url": data}}]})];
     let mut extra = Map::new();
-    extra.insert("num_predict".into(), json!(500));
+    extra.insert("num_predict".into(), json!(room));
     let out = crate::ai::generate_chat(b, model, VISION_SYSTEM, &messages, false, &extra).await;
     if out.starts_with("[AI ") || out.starts_with("[empty response") {
         return Err(clean(&out, 240));
@@ -425,7 +447,7 @@ pub(crate) async fn read_one(cfg: &Config, b: &crate::ai::Backend, model: &str, 
         if *vision == Some(Some(false)) {
             return Err(("the loaded model cannot read pictures".to_string(), false));
         }
-        describe_image(b, model, &path, image_mime(url).unwrap_or("image/png"), &format!("{} ({})", m.entity, m.place)).await
+        describe_image(b, model, &path, crate::imaging::model_side(url), PICTURE_TOKENS, &format!("Describe this picture. It belongs to: {} ({}).", m.entity, m.place)).await
     } else {
         match crate::stt::duration(&path).await {
             Some(d) if d > MAX_AUDIO_SECONDS => Err(format!("the recording is longer than {} minutes", (MAX_AUDIO_SECONDS / 60.0) as i64)),

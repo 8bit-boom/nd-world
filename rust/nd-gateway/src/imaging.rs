@@ -80,6 +80,55 @@ pub fn readable_or_frame(path: &Path) -> Option<DynamicImage> {
     readable(path).or_else(|| first_frame(path))
 }
 
+/// (LM-21) The long side a picture sent to a vision model may have; a map, with its small writing, may be larger
+pub(crate) const MODEL_SIDE: u32 = 1600;
+pub(crate) const MODEL_MAP_SIDE: u32 = 2048;
+
+/// The long side for the picture at this url: maps are told apart by their folder
+pub(crate) fn model_side(url: &str) -> u32 {
+    if url.starts_with("/uploads/maps/") || url.starts_with("/static/maps/") { MODEL_MAP_SIDE } else { MODEL_SIDE }
+}
+
+/// (LM-21) A picture as it is sent to a vision model: `(mime, bytes)`, scaled down to at most `max_side` pixels on its long side (upright, whatever its EXIF
+/// says). One that is small enough, or that this build cannot decode (AVIF ...), goes as the file is. None: the file cannot be read.
+pub(crate) fn for_model(path: &Path, max_side: u32) -> Option<(&'static str, Vec<u8>)> {
+    let raw = std::fs::read(path).ok()?;
+    let mime = match image::guess_format(&raw) {
+        Ok(image::ImageFormat::Jpeg) => "image/jpeg",
+        Ok(image::ImageFormat::WebP) => "image/webp",
+        Ok(image::ImageFormat::Gif) => "image/gif",
+        Ok(image::ImageFormat::Avif) => "image/avif",
+        _ => "image/png",
+    };
+    Some(scaled(&raw, max_side).unwrap_or((mime, raw)))
+}
+
+/// The smaller copy, when one is needed and can be made
+fn scaled(raw: &[u8], max_side: u32) -> Option<(&'static str, Vec<u8>)> {
+    use image::ImageDecoder;
+    let reader = || image::ImageReader::new(std::io::Cursor::new(raw)).with_guessed_format().ok();
+    let (w, h) = reader()?.into_dimensions().ok()?;
+    if w.max(h) <= max_side {
+        return None;
+    }
+    let mut decoder = reader()?.into_decoder().ok()?;
+    let turned = decoder.orientation().ok();
+    let mut img = DynamicImage::from_decoder(decoder).ok()?;
+    if let Some(o) = turned {
+        img.apply_orientation(o);
+    }
+    let img = img.resize(max_side, max_side, image::imageops::FilterType::Triangle);
+    let mut out = vec![];
+    if img.color().has_alpha() {
+        let img = img.to_rgba8();
+        image::codecs::png::PngEncoder::new(&mut out).write_image(img.as_raw(), img.width(), img.height(), image::ExtendedColorType::Rgba8).ok()?;
+        return Some(("image/png", out));
+    }
+    let img = img.to_rgb8();
+    image::codecs::jpeg::JpegEncoder::new_with_quality(&mut out, 90).write_image(img.as_raw(), img.width(), img.height(), image::ExtendedColorType::Rgb8).ok()?;
+    Some(("image/jpeg", out))
+}
+
 /// `_frame_mode`: RGBA when the picture has an alpha channel (and the target can hold one), else RGB
 fn frame(img: &DynamicImage, jpeg: bool) -> DynamicImage {
     if !jpeg && img.color().has_alpha() {

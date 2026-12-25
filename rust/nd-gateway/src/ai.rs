@@ -2369,7 +2369,7 @@ fn build_messages(v: &Value, uploads: Option<&std::path::Path>) -> Option<Vec<Va
         let Value::Object(m) = m else { return None };
         let (Some(Value::String(role)), Some(Value::String(content))) = (m.get("role"), m.get("content")) else { return None };
         let mut content = content.clone();
-        let mut images: Vec<String> = vec![];
+        let mut images: Vec<(&str, String)> = vec![];
         for a in m.get("attachments").map(|a| a.as_array()).unwrap_or(Some(&vec![]))? {
             let Value::Object(a) = a else { return None };
             let s = |k: &str| match a.get(k) { None => Some(String::new()), Some(Value::String(s)) => Some(s.clone()), _ => None };
@@ -2400,8 +2400,10 @@ fn build_messages(v: &Value, uploads: Option<&std::path::Path>) -> Option<Vec<Va
                     }
                 }
                 "image" => {
+                    // (LM-21) a picture is sent no larger than the model can use
                     if let Some(path) = disk(url) {
-                        images.push(base64::engine::general_purpose::STANDARD.encode(std::fs::read(path).ok()?));
+                        let (mime, bytes) = crate::imaging::for_model(&path, crate::imaging::model_side(url))?;
+                        images.push((mime, base64::engine::general_purpose::STANDARD.encode(bytes)));
                     }
                 }
                 _ => {}
@@ -2414,13 +2416,12 @@ fn build_messages(v: &Value, uploads: Option<&std::path::Path>) -> Option<Vec<Va
         if images.is_empty() {
             messages.push(json!({"role": role, "content": content}));
         } else {
-            // `_translate_messages`: text, then each picture as an image_url part (JPEG sniffed by its base64 prefix, else PNG)
+            // `_translate_messages`: text, then each picture as an image_url part
             let mut parts = vec![];
             if !content.is_empty() {
                 parts.push(json!({"type": "text", "text": content}));
             }
-            for b in images {
-                let media = if b.starts_with("/9j/") { "image/jpeg" } else { "image/png" };
+            for (media, b) in images {
                 parts.push(json!({"type": "image_url", "image_url": {"url": format!("data:{media};base64,{b}")}}));
             }
             messages.push(json!({"role": role, "content": parts}));

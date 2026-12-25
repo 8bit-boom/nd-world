@@ -917,13 +917,24 @@ async fn turn_body(cfg: &Config, db: &Db, wid: i64, pid: i64, req: &Req, p: &mut
         }
         text.to_string()
     };
+    // (LM-21) a model that was loaded without pictures is not sent any: each becomes a note that says so, with the description stored for it
+    let blind = super::model_facts(&model).and_then(|f| f.is_vision) == Some(false);
+    let mut unseen = 0;
     let history: Vec<Value> = kept.iter().enumerate().filter(|(i, m)| *i + 1 == kept.len() || !sent(m).is_empty()).map(|(i, m)| {
         let (role, content) = (m.get("role").cloned().unwrap_or(json!("user")), json!(sent(m)));
-        match m.get("attachments").filter(|a| a.as_array().is_some_and(|a| !a.is_empty()) && i + 3 >= kept.len()) {
-            Some(a) => json!({"role": role, "content": content, "attachments": a}),
+        match m.get("attachments").and_then(Value::as_array).filter(|a| !a.is_empty() && i + 3 >= kept.len()) {
+            Some(a) => {
+                let a: Vec<Value> = a.iter().map(|x| if blind && x["kind"] == "image" { unseen += 1; super::media::unseen_note(&db.c(), wid, x) } else { x.clone() }).collect();
+                json!({"role": role, "content": content, "attachments": a})
+            }
             None => json!({"role": role, "content": content}),
         }
     }).collect();
+    if unseen > 0 {
+        let said = format!("The loaded model cannot read pictures, so {unseen} attached picture{} not sent.", if unseen == 1 { " was" } else { "s were" });
+        p.tier_note.push_str(&format!("; {said}"));
+        p.diag.push(said);
+    }
     let material = if cites.is_empty() { "(nothing in the sources matched this question)".to_string() } else { passages(&db.c(), wid, &cites) };
     let (mut system, mut contract) = page_text(req);
     let mut variant_line = String::new();

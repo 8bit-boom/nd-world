@@ -196,6 +196,9 @@ pub(crate) struct AgentState {
     /// how much of the schema the model server takes (agent_kit)
     #[serde(default)]
     pub schema_level: i64,
+    /// (LM-21) pictures sent to the model in this run
+    #[serde(default)]
+    pub looks: i64,
 }
 
 const STATE_MESSAGE_CHARS: usize = 16_300;
@@ -500,6 +503,16 @@ async fn run_agent(cfg: Config, wid: i64, pid: i64, jid: i64, goal: String, aske
                         observation = format!("The statistics could not be made: {}.", clean(&e, 200));
                     }
                 }
+            } else if action == "look" {
+                let seen = super::look::run(&cfg, &backend, &model, wid, &args, st.looks < caps.looks, caps.looks).await;
+                if seen.used {
+                    st.looks += 1;
+                }
+                if let Some((label, cite)) = seen.cite {
+                    labels.add(label, cite);
+                }
+                st.log.push(json!({"step":step,"action":"look","args":args,"summary":clean(&seen.summary,160)}));
+                observation = clean(&seen.text, room);
             } else if action == "read" {
                 let Some(db) = writes::open(&cfg) else { return };
                 let calls = args["calls"].as_array().cloned().unwrap_or_default();

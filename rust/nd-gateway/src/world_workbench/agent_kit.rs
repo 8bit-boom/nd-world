@@ -66,6 +66,9 @@ pub(super) fn tools(caps: &Caps, goal: &str, allow_ask: bool) -> Vec<&'static st
         if caps.several_reads {
             t.push("read");
         }
+        if caps.looks > 0 {
+            t.push("look");
+        }
         t
     };
     if allow_ask {
@@ -98,6 +101,7 @@ fn args_schema(tool: &str) -> Value {
         "search_entities" | "search_facts" | "list_quests" | "list_sessions" | "search_project_sources" => object(json!({"query": text(), "limit": number()}), &["query"]),
         "get_entity" => object(json!({"entity_id": number()}), &["entity_id"]),
         "get_rules" | "list_artifacts" => object(json!({}), &[]),
+        "look" => object(json!({"entity_id": number(), "map": text(), "question": text()}), &[]),
         "stage" => object(json!({"kind": {"type": "string", "enum": STAGE_KINDS}, "action": {"type": "string", "enum": ["create", "update"]}, "title": text(), "ref": text(), "payload": free}), &["kind", "payload"]),
         "stage_many" => object(json!({"drafts": {"type": "array", "minItems": 1, "maxItems": MAX_STAGE_MANY,
             "items": object(json!({"kind": text(), "action": {"type": "string", "enum": ["create", "update"]}, "title": text(), "ref": text(), "payload": free}), &["payload"])}}), &["drafts"]),
@@ -197,12 +201,13 @@ pub(super) fn manual(caps: &Caps, max_steps: i64, offered: &[&str]) -> String {
         return format!("{head} Each step, answer with ONE JSON object: {{\"reasoning\": one or two sentences, \"action\": name, \"args\": {{...}}}}\nTools:\n{}\nLook things up first, stage only what the goal asks for, then finish.", lines.join("\n"));
     }
     let reads = if caps.several_reads { format!("\"read\" {{calls: [{{action, args}}, ...]}} makes 1 to {MAX_READS} read calls in one step and numbers the results: use it when you need several things at once.\n") } else { String::new() };
+    let look = if offered.contains(&"look") { format!("\"look\" {{entity_id}} or {{map: id}}, question?: describes an entity's picture or a map (neither: lists maps), {} a run.\n", caps.looks) } else { String::new() };
     let plan = if caps.plan_and_check { " In your first step also give \"plan\": the steps you intend, in one or two sentences." } else { "" };
     format!(
         "{head} Each step you answer with ONE JSON object:\n\
          {{\"reasoning\": <what you know, what is missing, one or two sentences>, \"action\": <name>, \"args\": {{...}}, \"note\": \"why\"}}\n\
          Read tools (they only look things up): search_entities {{query}}, get_entity {{entity_id}}, search_facts {{query}}, list_quests {{query}}, get_rules {{}}, list_sessions {{query}}, search_project_sources {{query}}.\n\
-         {reads}\
+         {reads}{look}\
          \"stage\" proposes a change for the GM to review; it never changes the world. args: {{kind: entity|quest|fact|rule|session|random_table, action: create|update, title, ref (the id when updating), payload: {{...the new row's fields...}}}}. {DRAFT_SHAPE_TEXT}\n\
          \"finish\" ends the job: args {{answer}} — your findings or what you staged, citing evidence as [S1]/[E12] labels shown in the observations. Say plainly what is unknown; never invent canon the observations do not show.\n\
          {}\n\
@@ -403,13 +408,13 @@ mod tests {
         for t in ["list_quests", "create_file", "read_file", "roll_dice", "ask"] {
             assert!(more.contains(&t), "{t} in {more:?}");
         }
-        assert!(!more.contains(&"run_script") && !more.contains(&"stage_many") && !more.contains(&"read"));
+        assert!(!more.contains(&"run_script") && !more.contains(&"stage_many") && !more.contains(&"read") && !more.contains(&"look"));
         assert!(tools(&small, "Брось кубик и посчитай шанс", false).contains(&"run_script"));
         assert!(!tools(&small, "I have a question", false).contains(&"list_quests"));
         assert!(tools(&small, "Check the draft against the rules", false).contains(&"get_rules"));
         for tier in [Tier::Compact, Tier::Large] {
             let t = tools(&of(tier), "", false);
-            assert!(t.contains(&"read") && t.contains(&"stage_many") && t.contains(&"run_script") && !t.contains(&"ask"), "{t:?}");
+            assert!(t.contains(&"read") && t.contains(&"look") && t.contains(&"stage_many") && t.contains(&"run_script") && !t.contains(&"ask"), "{t:?}");
         }
         assert_eq!(closing_tools(&tools(&of(Tier::Large), "", true)), ["stage", "stage_many", "finish"]);
         let manual = manual(&small, 6, &tools(&small, "x", false));

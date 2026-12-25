@@ -23,6 +23,9 @@ None of them changes world data. World changes stay the staged-changes flow (dra
   | Steps at most | 14 | 14 | 24 |
   | Old results | shortened to 300 characters after three steps | shortened in one go when the run passes 60 % of the window | same |
   | Plan and check | no | a plan at the first step; drafts compared with the goal once before finishing | same |
+  | `look` (pictures and maps) | not offered | 2 pictures a run | 6 pictures a run |
+
+  `look {entity_id}` or `look {map}`, with an optional `question` (`look.rs`): the vision model describes an entity's picture or a map of this world. The file is found from the id only, never from a path; a map is its drawing without layers or markers; a call with neither id lists the maps. Nothing is stored or changed. A model loaded without pictures is sent none and is told so, with the stored description if there is one. Pictures sent by the chat, the media reading and `look` are scaled to at most 1,600 pixels on the long side (maps 2,048).
 
   In every tier: an unknown tool, missing arguments or a reply that is no JSON use no step (three times a run), and the same call twice in a row is not run again (the next step may only stage or finish; dice and scripts are exempt).
 * **Chat** (`turn.rs`, the server-side turn): there is no native tool-calling in this code base (the agent never used it either), so the chat uses fenced blocks that any model Studio loads can write. The system prompt (`tools::CHAT_TEXT`) explains them; when the answer is finished the server runs them (`tools::apply_directives`) and saves the result in the answer:

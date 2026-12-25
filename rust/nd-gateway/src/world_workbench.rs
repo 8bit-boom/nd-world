@@ -25,6 +25,7 @@ pub(crate) mod lore;
 pub(crate) mod tune;
 pub(crate) mod light;
 mod longtext;
+mod look;
 mod blocks;
 pub(crate) mod compose;
 mod paste;

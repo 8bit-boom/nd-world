@@ -34,6 +34,8 @@ pub(crate) struct Caps {
     pub two_step_create: bool,
     /// (SM-18) the agent offers few tools, and shortens every result older than three steps
     pub small_toolset: bool,
+    /// (LM-21) pictures one agent run may send to the model; 0 = it is not offered `look`
+    pub looks: i64,
     /// (LM-19) the agent may make several read calls in one step
     pub several_reads: bool,
     /// (LM-18) the agent writes a plan first and checks its drafts against the goal before it finishes
@@ -58,6 +60,7 @@ fn tier_caps(tier: Tier, reason: String) -> Caps {
         thinking_char_cap: small,
         two_step_create: tier != Tier::Large,
         small_toolset: small,
+        looks: match tier { Tier::Small => 0, Tier::Compact => 2, Tier::Large => 6 },
         several_reads: !small,
         plan_and_check: !small,
         observation_chars: match tier { Tier::Small => 5_000, Tier::Compact => 8_000, Tier::Large => 16_000 },
