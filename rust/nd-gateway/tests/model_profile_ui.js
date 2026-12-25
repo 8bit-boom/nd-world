@@ -79,5 +79,5 @@ test("a generic preset button keeps the values it exists to set", () => {
   assert.strictEqual(measuredText(null), "");
   assert.strictEqual(measuredText({ prompt: null, answer: null }), "");
   assert.strictEqual(measuredText({ prompt: 300, answer: 14 }), "Measured here since nd-world started, tokens a second: writing 14, reading 300.");
-  assert.strictEqual(measuredText({ prompt: null, answer: 14 }, (s) => (s === "writing" ? "запись" : s)), "Measured here since nd-world started, tokens a second: запись 14.");
+  assert.strictEqual(measuredText({ prompt: null, answer: 14 }, (s) => (s === "writing {n}" ? "запись {n}" : s)), "Measured here since nd-world started, tokens a second: запись 14.");
 }

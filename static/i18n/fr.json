@@ -219,6 +219,6 @@
  "Keep the context cache at q8_0, not q4_0.": "Gardez le cache de contexte en q8_0, pas en q4_0.",
  "Which model for what": "Quel modèle pour quoi",
  "Measured here since nd-world started, tokens a second:": "Mesuré ici depuis le démarrage de nd-world, jetons par seconde :",
- "writing": "écriture",
- "reading": "lecture"
+ "writing {n}": "écriture {n}",
+ "reading {n}": "lecture {n}"
 }

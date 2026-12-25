@@ -219,6 +219,6 @@
  "Keep the context cache at q8_0, not q4_0.": "コンテキストキャッシュは q4_0 ではなく q8_0 にしてください。",
  "Which model for what": "用途別のモデル",
  "Measured here since nd-world started, tokens a second:": "nd-world の起動後にここで計測した値（トークン/秒）：",
- "writing": "書き込み",
- "reading": "読み取り"
+ "writing {n}": "書き込み {n}",
+ "reading {n}": "読み取り {n}"
 }

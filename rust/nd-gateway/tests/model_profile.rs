@@ -290,7 +290,7 @@ async fn the_model_page_gives_advice_in_russian_too_and_says_what_was_measured()
     let ru: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(repo.join("static/i18n/ru.json")).unwrap()).unwrap();
     let lines: Vec<&str> = advice.split("<li>").skip(1).map(|l| l.split_once("</li>").unwrap().0).collect();
     assert_eq!(lines.len(), 7);
-    for line in lines.iter().chain(&["Which model for what", "Measured here since nd-world started, tokens a second:", "writing", "reading"]) {
+    for line in lines.iter().chain(&["Which model for what", "Measured here since nd-world started, tokens a second:", "writing {n}", "reading {n}"]) {
         assert!(ru[*line].as_str().is_some_and(|t| !t.is_empty()), "no Russian for {line}");
     }
     assert!(lines.iter().any(|l| l.contains("not measured")) && lines.iter().any(|l| l.starts_with("Update Studio first")));

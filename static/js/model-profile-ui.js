@@ -31,8 +31,8 @@
   function measuredText(m, t) {
     const tr = t || ((s) => s);
     const parts = [];
-    if (m && m.answer != null) parts.push(tr("writing") + " " + m.answer);
-    if (m && m.prompt != null) parts.push(tr("reading") + " " + m.prompt);
+    if (m && m.answer != null) parts.push(tr("writing {n}").replace("{n}", m.answer));
+    if (m && m.prompt != null) parts.push(tr("reading {n}").replace("{n}", m.prompt));
     return parts.length ? tr("Measured here since nd-world started, tokens a second:") + " " + parts.join(", ") + "." : "";
   }
 

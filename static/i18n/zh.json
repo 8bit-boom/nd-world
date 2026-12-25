@@ -219,6 +219,6 @@
  "Keep the context cache at q8_0, not q4_0.": "上下文缓存请保持 q8_0，不要用 q4_0。",
  "Which model for what": "什么模型做什么",
  "Measured here since nd-world started, tokens a second:": "自 nd-world 启动以来在本机测得（令牌/秒）：",
- "writing": "写入",
- "reading": "读取"
+ "writing {n}": "写入 {n}",
+ "reading {n}": "读取 {n}"
 }
