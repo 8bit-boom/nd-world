@@ -53,3 +53,26 @@ test('Drafts & Changes keeps a batch together, newest batch first, before the ot
   assert.equal(g.waiting[0].label, 'Batch #9');
   assert.equal(g.waitingCount, 5);
 });
+
+// (SM-19, LM-16) the sentences of the full audit, the long-text check and its form are in every built-in dictionary, and the check lines use it
+{
+  const assert = require('assert'), fs = require('fs');
+  const root = path.join(__dirname, '../../..');
+  const src = (f) => fs.readFileSync(path.join(root, f), 'utf8');
+  const keys = [];
+  for (const f of ['static/js/workbench-panels.js', 'static/js/workbench-batch.js', 'static/js/workbench-long.js']) {
+    for (const m of src(f).matchAll(/(?:wbText|[^\w.]t)\(\s*(?:[\w.]+ \? )?'((?:[^'\\]|\\.)*)'(?: : '((?:[^'\\]|\\.)*)')?/g)) keys.push(m[1], m[2]);
+    for (const m of src(f).matchAll(/[^\w.]t\((?:[\w.]+(?: === "\w+")? (?:\?|\|\|) )?"([^"]*)"(?: : "([^"]*)")?/g)) keys.push(m[1], m[2]);
+  }
+  const wanted = keys.filter(Boolean);
+  assert.ok(wanted.length >= 14, wanted.join(' | '));
+  for (const lang of ['de', 'es', 'fr', 'ja', 'ru', 'zh']) {
+    const dict = JSON.parse(src('static/i18n/' + lang + '.json'));
+    for (const k of wanted) assert.ok(dict[k], lang + ' has no translation of: ' + k);
+  }
+  const ru = JSON.parse(src('static/i18n/ru.json'));
+  globalThis.ndI18n = { t: (s) => ru[s] || s };
+  const lines = B.itemLines({ playbook: 'long_text', result: { check: { issues: [{ kind: 'name', detail: 'Odo / Otto', quote: 'Otto' }] } } });
+  assert.strictEqual(lines[lines.length - 1], '⚠ Имя меняется: Odo / Otto “Otto”');
+  delete globalThis.ndI18n;
+}

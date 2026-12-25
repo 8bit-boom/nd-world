@@ -47,8 +47,9 @@
     const check = job && job.result && job.result.check;
     if (!check) return [];
     const issues = check.issues || [];
-    if (!issues.length) return [check.note || "Checked for repeated scenes and changed names: none found."];
-    return issues.map((i) => "⚠ " + (i.kind === "name" ? "A name changes: " : "Repeated: ") + (i.detail || "") + " “" + (i.quote || "") + "”");
+    const t = (s) => (root.ndI18n ? root.ndI18n.t(s) : s);
+    if (!issues.length) return [t(check.note || "Checked for repeated scenes and changed names: none found.")];
+    return issues.map((i) => "⚠ " + t(i.kind === "name" ? "A name changes:" : "Repeated:") + " " + (i.detail || "") + " “" + (i.quote || "") + "”");
   }
   function itemLine(job) {
     return ((i) => {

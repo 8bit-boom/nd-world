@@ -417,6 +417,11 @@ document.addEventListener('change', (e) => {
 });
 document.addEventListener('click', (e) => { const b = e.target.closest && e.target.closest('#wb-think-seg [data-think]'); if (b) wbThinkSet(b.dataset.think, true); });
 function runProjectDeepAudit() { _runProjectJob('/audit/deep', { think: wbThink(), preserve_thinking: wbPreserve(), extra_passes: wbExtraPasses() }, 'Deep audit', document.getElementById('project-audit-list')); }
+// a sentence with figures in it: the English form, {name} for each figure, is what static/i18n holds
+function wbText(text, values) {
+  const t = window.ndI18n ? window.ndI18n.t(text) : text;
+  return t.replace(/\{(\w+)\}/g, (m, k) => (values && values[k] != null ? values[k] : m));
+}
 // (LM-15) the full audit reads every piece: say how many and how long first
 async function runProjectFullAudit() {
   if (!_projectSourcesCache) return;
@@ -426,10 +431,11 @@ async function runProjectFullAudit() {
   box.textContent = 'Measuring the world…';
   const r = await fetch('/api/ai/projects/' + pid + '/audit/deep/estimate', { method: 'POST', headers: { 'Content-Type': 'application/json' }, credentials: 'same-origin', body: JSON.stringify(body) });
   const d = await r.json().catch(() => ({}));
-  if (!r.ok || !d.full) { box.textContent = d.detail || 'Could not estimate the audit'; return; }
+  if (!r.ok || !d.full) { box.textContent = d.detail || wbText('Could not estimate the audit'); return; }
   box.textContent = '';
-  if (!confirm('The full audit reads ' + d.full.pieces + ' piece(s): about ' + d.full.requests + ' requests, roughly ' + d.full.minutes + ' minutes. ' + d.assumption + ' Start it?')) return;
-  _runProjectJob('/audit/deep', body, 'Full audit', box);
+  const ask = [wbText('The full audit reads {pieces} piece(s): about {requests} requests, roughly {minutes} minutes.', d.full), wbText(d.assumption || ''), wbText('Start it?')];
+  if (!confirm(ask.filter(Boolean).join(' '))) return;
+  _runProjectJob('/audit/deep', body, wbText('Full audit'), box);
 }
 function runProjectAgent() {
   const goal = (document.getElementById('project-agent-goal').value || '').trim();
@@ -572,10 +578,10 @@ function _jobDetails(job) {
   });
   if (r.staged && r.staged.length) add('Staged drafts: ' + r.staged.map((id) => '#' + id).join(', ') + (r.applied && r.applied.length ? ' (applied: ' + r.applied.map((id) => '#' + id).join(', ') + ')' : ''));
   if (r.findings != null) add('Findings: ' + r.findings + ' (' + (r.rule_findings || 0) + ' by rules, ' + (r.model_findings || 0) + ' by the model)' + (r.model_note ? ' — ' + r.model_note : ''));
-  if (r.pieces_in_world) add('Read ' + (r.pieces_scanned != null ? r.pieces_scanned : r.done || 0) + ' of ' + r.pieces_in_world + ' piece(s)' + (r.compared ? ', then compared across pieces' : '') + '.');
-  if (r.rejected_findings) add(r.rejected_findings + ' serious finding(s) did not hold up when asked again and were dropped.');
-  if (r.unconfirmed_findings) add(r.unconfirmed_findings + ' serious finding(s) could not be confirmed and are marked medium.');
-  if (r.truncated) add('The world is larger than a quick audit reads: use the full audit for the rest.');
+  if (r.pieces_in_world) add(wbText(r.compared ? 'Read {done} of {total} piece(s), then compared across pieces.' : 'Read {done} of {total} piece(s).', { done: r.pieces_scanned != null ? r.pieces_scanned : r.done || 0, total: r.pieces_in_world }));
+  if (r.rejected_findings) add(wbText('{n} serious finding(s) did not hold up when asked again and were dropped.', { n: r.rejected_findings }));
+  if (r.unconfirmed_findings) add(wbText('{n} serious finding(s) could not be confirmed and are marked medium.', { n: r.unconfirmed_findings }));
+  if (r.truncated) add(wbText('The world is larger than a quick audit reads: use the full audit for the rest.'));
   if (!box.childNodes.length) add('No details recorded.');
   return box;
 }

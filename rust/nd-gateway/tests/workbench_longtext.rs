@@ -13,10 +13,12 @@ struct Studio {
     /// the list asked for after each section (SM-21), and the last check (LM-16): answered apart from the queue
     notes: Arc<Mutex<Vec<String>>>,
     check: Arc<Mutex<String>>,
+    /// a server that answers 400 to a schema on the two follow-up requests
+    no_schema: Arc<Mutex<bool>>,
 }
 
 fn studio(answers: Vec<String>) -> (Studio, axum::Router) {
-    let s = Studio { seen: Default::default(), answers: Arc::new(Mutex::new(answers.into_iter().collect())), delay_ms: Default::default(), notes: Default::default(), check: Arc::new(Mutex::new("{\"issues\": []}".into())) };
+    let s = Studio { seen: Default::default(), answers: Arc::new(Mutex::new(answers.into_iter().collect())), delay_ms: Default::default(), notes: Default::default(), check: Arc::new(Mutex::new("{\"issues\": []}".into())), no_schema: Default::default() };
     let router = {
         let s = s.clone();
         axum::Router::new().fallback(axum::routing::any(move |req: axum::extract::Request| {
@@ -29,6 +31,11 @@ fn studio(answers: Vec<String>) -> (Studio, axum::Router) {
                 let body = axum::body::to_bytes(req.into_body(), 8 << 20).await.unwrap();
                 let v: Value = serde_json::from_slice(&body).unwrap_or(Value::Null);
                 let system = v["messages"][0]["content"].as_str().unwrap_or("").to_string();
+                let follow_up = system.contains("You note what one section") || system.contains("You proofread a long wiki text");
+                if follow_up && *s.no_schema.lock().unwrap() && !v["response_format"].is_null() {
+                    s.seen.lock().unwrap().push(v);
+                    return reply(400, json!({"error": {"message": "response_format is not supported"}}));
+                }
                 let answer = if system.contains("You note what one section") {
                     let mut notes = s.notes.lock().unwrap();
                     if notes.is_empty() { json!({"facts": ["The barracks hold forty."], "names": ["Sergeant Orrin Vale"]}).to_string() } else { notes.remove(0) }
@@ -274,4 +281,24 @@ async fn bad_input_a_second_job_and_outsiders_are_refused() {
     assert_eq!(r.call("POST", "/api/ai/projects/11/long-text", Some(""), Some(json!({"request": "x", "words": 1000}))).await.0, 401);
     r.db().execute("INSERT INTO ai_projects (id, world_id, name, notes, created_at, updated_at) VALUES (21, 2, 'Elsewhere', '', '2026-12-02 10:00:00', '2026-12-02 10:00:00')", []).ok();
     assert_eq!(r.call("POST", "/api/ai/projects/21/long-text", None, Some(json!({"request": "x", "words": 1000}))).await.0, 404);
+}
+
+/// The lists and the last check ask for a schema; a server that refuses the field is asked once more without it
+#[tokio::test]
+async fn a_server_that_refuses_the_schema_is_asked_again_without_it() {
+    let r = rig("long_no_schema", vec![OUTLINE.to_string(), section(1), section(2), section(3)]).await;
+    *r.s.no_schema.lock().unwrap() = true;
+    *r.s.check.lock().unwrap() = json!({"issues": [{"kind": "repeated", "detail": "the same scene", "quote": "MARKER1-TAIL"}]}).to_string();
+    let (st, v) = r.call("POST", "/api/ai/projects/11/long-text", None, Some(json!({"request": "the Barracks of Lattis", "words": 1800, "kind": "location", "language": "en", "light": "off"}))).await;
+    assert_eq!(st, 200, "{v}");
+    let (status, res, err) = r.wait_status(v["job_id"].as_i64().unwrap(), &["completed", "failed", "error"]).await;
+    assert_eq!(status, "completed", "{err} {res}");
+    // both follow-ups were read although the schema was refused
+    assert!(res["memory"].to_string().contains("Sergeant Orrin Vale"), "{res}");
+    assert_eq!(res["check"]["issues"][0]["quote"], "MARKER1-TAIL", "{res}");
+    let seen = r.s.seen.lock().unwrap();
+    for who in ["You note what one section", "You proofread a long wiki text"] {
+        let asked: Vec<bool> = seen.iter().filter(|v| v["messages"][0]["content"].as_str().is_some_and(|c| c.contains(who))).map(|v| !v["response_format"].is_null()).collect();
+        assert!(asked.first() == Some(&true) && asked.get(1) == Some(&false), "{who}: {asked:?}");
+    }
 }
