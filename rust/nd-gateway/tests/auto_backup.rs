@@ -325,6 +325,33 @@ async fn dropbox_and_onedrive_get_the_settings_rclone_needs_and_keep_a_renewed_t
     assert!(!conf.exists());
 }
 
+// a theme picture and a session's media are named twice (by the database and by their folder): staging them must not touch the live file
+#[tokio::test]
+async fn a_backup_run_leaves_the_live_files_as_they_were() {
+    if !tools() {
+        return;
+    }
+    let t = start("ab_live.db").await;
+    seed(&t);
+    let data = t.dir.path();
+    let theme = write(data, "uploads/themes/1/banner.png", &noise(7, 4_000));
+    let media = write(data, "uploads/session_media/9/take.webm", &noise(8, 4_000));
+    db(&t)
+        .execute_batch(
+            "UPDATE worlds SET theme_json = '{\"banner\":\"/uploads/themes/1/banner.png\"}' WHERE id = 1;
+             INSERT INTO game_sessions (id, world_id, title) VALUES (9, 1, 'Night');
+             UPDATE entities SET body = 'hear /uploads/session_media/9/take.webm' WHERE id = 101;",
+        )
+        .unwrap();
+    passphrase(&t).await;
+    let away = tempfile::tempdir().unwrap();
+    destination(&t, "local", away.path().join("repo").to_str().unwrap(), json!({})).await;
+    let done = run(&t).await;
+    assert_eq!(done["ok"], true, "{done}");
+    assert_eq!(std::fs::read(theme).unwrap(), noise(7, 4_000));
+    assert_eq!(std::fs::read(media).unwrap(), noise(8, 4_000));
+}
+
 #[tokio::test]
 async fn a_folder_round_trip_uploads_only_changes_and_restores() {
     if !tools() {

@@ -239,16 +239,30 @@ fn column_strings(db: &Connection, sql: &str, world: i64) -> Vec<String> {
 }
 
 /// A hard link, or a copy that keeps the file's time where a link is not possible (another disk).
+/// A file may be asked for twice (referenced, and in a folder of the world). The second time `to` is already there, often as the same
+/// file as `from`, so it must never be opened for writing: that would empty the live file.
 fn place(from: &Path, to: &Path) -> std::io::Result<()> {
     if let Some(dir) = to.parent() {
         make_dir(dir)?;
     }
-    if std::fs::hard_link(from, to).is_ok() {
-        return Ok(());
+    match std::fs::hard_link(from, to) {
+        Ok(()) => Ok(()),
+        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => Ok(()),
+        Err(_) => copy_new(from, to),
     }
-    let time = std::fs::metadata(from)?.modified()?;
-    std::fs::copy(from, to)?;
-    std::fs::OpenOptions::new().write(true).open(to)?.set_modified(time)
+}
+
+/// Copies `from` into a file that does not exist yet; an existing `to` is left as it is.
+fn copy_new(from: &Path, to: &Path) -> std::io::Result<()> {
+    let mut source = std::fs::File::open(from)?;
+    let time = source.metadata()?.modified()?;
+    let mut target = match std::fs::OpenOptions::new().write(true).create_new(true).open(to) {
+        Ok(f) => f,
+        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => return Ok(()),
+        Err(e) => return Err(e),
+    };
+    std::io::copy(&mut source, &mut target)?;
+    target.set_modified(time)
 }
 
 /// Every file below `from`, placed below `to`. A file that disappears while it is read is left out.
@@ -390,4 +404,27 @@ pub fn counts(db: &Connection) -> BTreeMap<String, i64> {
         }
     }
     out
+}
+
+#[cfg(test)]
+mod place_tests {
+    use super::{copy_new, place};
+
+    #[test]
+    fn placing_a_file_again_never_empties_the_source() {
+        let dir = std::env::temp_dir().join(format!("nd-place-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let (live, staged) = (dir.join("live.png"), dir.join("stage").join("live.png"));
+        std::fs::write(&live, b"picture bytes").unwrap();
+        place(&live, &staged).unwrap();
+        place(&live, &staged).unwrap();
+        copy_new(&live, &staged).unwrap();
+        assert_eq!(std::fs::read(&live).unwrap(), b"picture bytes");
+        assert_eq!(std::fs::read(&staged).unwrap(), b"picture bytes");
+        let copied = dir.join("copy.png");
+        copy_new(&live, &copied).unwrap();
+        assert_eq!(std::fs::read(&copied).unwrap(), b"picture bytes");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
 }
