@@ -21,6 +21,12 @@ RUN npm install --no-audit --no-fund --prefix /opt/esb esbuild@0.25.4
 COPY static/ /w/static/
 RUN set -e; find /w/static -name '*.js' ! -name '*.min.js' ! -path '*/vendor/*' | while read -r f; do /opt/esb/node_modules/.bin/esbuild "$f" --minify-whitespace --allow-overwrite --outfile="$f" --log-level=error; done
 
+# restic and rclone for the automatic backups (docs/AUTO_BACKUP.md): pinned versions from their official releases, checked against the SHA-256 in the script
+FROM debian:stable-slim AS backup-tools
+RUN apt-get update && apt-get install -y --no-install-recommends curl ca-certificates bzip2 unzip && rm -rf /var/lib/apt/lists/*
+COPY docker/fetch-backup-tools.sh /fetch-backup-tools.sh
+RUN sh /fetch-backup-tools.sh /out
+
 FROM rust:1-slim AS gateway
 WORKDIR /src
 RUN apt-get update && apt-get install -y --no-install-recommends gcc musl-tools && rm -rf /var/lib/apt/lists/*
@@ -52,6 +58,7 @@ RUN /nd-assets /assets/static /assets/maps
 FROM debian:stable-slim
 RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates tzdata && rm -rf /var/lib/apt/lists/*
 COPY --from=ffmpeg /ffmpeg /ffprobe /usr/local/bin/
+COPY --from=backup-tools /out/restic /out/rclone /usr/local/bin/
 COPY --from=gateway /nd-gateway /usr/local/bin/nd-gateway
 WORKDIR /app
 COPY --from=gateway /assets/static ./static

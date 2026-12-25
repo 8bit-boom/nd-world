@@ -1,0 +1,571 @@
+//! Automatic backups with the real restic and rclone: who may use them, a round trip on a folder, over WebDAV and SFTP (served by rclone on 127.0.0.1),
+//! restores, secrets, and the Dropbox / OneDrive settings. Without the two programs the tests that need them are skipped, unless
+//! ND_REQUIRE_BACKUP_TOOLS is set (CI), where their absence is a failure.
+mod common;
+
+use std::path::{Path, PathBuf};
+use std::process::{Child, Command, Stdio};
+use std::time::{Duration, Instant};
+
+use axum::http::StatusCode;
+use common::{add_user, login, send, start, TestApp};
+use nd_gateway::auto_backup::{engine, job, settings};
+use serde_json::{json, Value};
+
+const API: &str = "/api/backups/auto";
+
+fn tools() -> bool {
+    let there = engine::tool("restic").is_some() && engine::tool("rclone").is_some();
+    assert!(there || std::env::var_os("ND_REQUIRE_BACKUP_TOOLS").is_none(), "restic and rclone are required here");
+    if !there {
+        eprintln!("skipped: restic / rclone are not installed (docker/fetch-backup-tools.sh)");
+    }
+    there
+}
+
+async fn get(t: &TestApp, path: &str) -> (StatusCode, Value) {
+    let (s, _, body) = send(&t.app, "GET", path, &t.gm, None, &[]).await;
+    (s, serde_json::from_str(&body).unwrap_or(Value::String(body)))
+}
+
+async fn post(t: &TestApp, path: &str, body: Value) -> (StatusCode, Value) {
+    let (s, _, text) = send(&t.app, "POST", path, &t.gm, Some(body), &[]).await;
+    (s, serde_json::from_str(&text).unwrap_or(Value::String(text)))
+}
+
+async fn ok(t: &TestApp, path: &str, body: Value) -> Value {
+    let (s, v) = post(t, path, body).await;
+    assert!(s.is_success(), "{path}: {s} {v}");
+    v
+}
+
+/// Waits for the job that was just started and returns how it ended.
+async fn finished(t: &TestApp) -> Value {
+    let deadline = Instant::now() + Duration::from_secs(180);
+    loop {
+        let (_, v) = get(t, API).await;
+        if v["job"].is_null() {
+            return v["last_job"].clone();
+        }
+        assert!(Instant::now() < deadline, "the job did not finish: {v}");
+        tokio::time::sleep(Duration::from_millis(200)).await;
+    }
+}
+
+async fn run(t: &TestApp) -> Value {
+    ok(t, &format!("{API}/run"), json!({})).await;
+    finished(t).await
+}
+
+async fn passphrase(t: &TestApp) -> String {
+    let p = ok(t, &format!("{API}/passphrase"), json!({})).await["passphrase"].as_str().unwrap().to_string();
+    ok(t, &format!("{API}/passphrase/confirm"), json!({"saved": true})).await;
+    p
+}
+
+async fn destination(t: &TestApp, kind: &str, path: &str, fields: Value) -> String {
+    let v = ok(t, &format!("{API}/destinations"), json!({"kind": kind, "name": format!("my {kind}"), "path": path, "encrypted": true, "enabled": true, "fields": fields})).await;
+    v["id"].as_str().unwrap().to_string()
+}
+
+async fn snapshots(t: &TestApp, id: &str) -> Vec<Value> {
+    let (s, v) = get(t, &format!("{API}/destinations/{id}/snapshots")).await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+    v["snapshots"].as_array().unwrap().clone()
+}
+
+fn db(t: &TestApp) -> rusqlite::Connection {
+    rusqlite::Connection::open(&t.cfg.db_path).unwrap()
+}
+
+fn count(t: &TestApp, sql: &str) -> i64 {
+    db(t).query_row(sql, [], |r| r.get(0)).unwrap()
+}
+
+/// Bytes that compression cannot shrink, the same every time.
+fn noise(seed: u64, len: usize) -> Vec<u8> {
+    let mut x = seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1;
+    (0..len)
+        .map(|_| {
+            x ^= x << 13;
+            x ^= x >> 7;
+            x ^= x << 17;
+            (x >> 24) as u8
+        })
+        .collect()
+}
+
+fn write(dir: &Path, rel: &str, bytes: &[u8]) -> PathBuf {
+    let p = dir.join(rel);
+    std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+    std::fs::write(&p, bytes).unwrap();
+    p
+}
+
+/// World 1 with entries that point at each other, a picture, a file map, and a second world that must not travel with it.
+fn seed(t: &TestApp) {
+    let c = db(t);
+    c.execute_batch(
+        "INSERT INTO entities (id, world_id, kind, name, image_url, body) VALUES
+            (101, 1, 'npc', 'Alva', 'uploads/portraits/alva.png', 'Friend of [Bram](/entity/102)'),
+            (102, 1, 'npc', 'Bram', '', 'see /static/x and uploads/portraits/alva.png');
+         INSERT INTO entity_links (source_id, target_id) VALUES (101, 102);
+         INSERT INTO worlds (id, slug, name) VALUES (2, 'other', 'Other world');
+         INSERT INTO entities (id, world_id, kind, name, image_url, body) VALUES (201, 2, 'npc', 'Zed secret-of-world-two', 'uploads/portraits/zed.png', '');",
+    )
+    .unwrap();
+    let data = t.dir.path();
+    write(data, "uploads/portraits/alva.png", &noise(1, 600_000));
+    write(data, "uploads/portraits/zed.png", &noise(2, 300_000));
+    write(data, "maps/harbor.json", json!({"world_id": 1, "slug": "harbor", "name": "Harbor", "pins": [{"entity_id": 101, "x": 1}]}).to_string().as_bytes());
+}
+
+struct Served(Child);
+impl Drop for Served {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+}
+
+/// `rclone serve <protocol>` of a folder on a free port of this machine.
+fn serve(protocol: &str, dir: &Path) -> (Served, u16) {
+    let port = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
+    let child = Command::new(engine::tool("rclone").unwrap())
+        .args(["serve", protocol, dir.to_str().unwrap(), "--addr", &format!("127.0.0.1:{port}"), "--user", "gm", "--pass", "nas-password-1"])
+        .env("RCLONE_CONFIG", "/dev/null")
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .unwrap();
+    let served = Served(child);
+    let deadline = Instant::now() + Duration::from_secs(20);
+    while std::net::TcpStream::connect(("127.0.0.1", port)).is_err() {
+        assert!(Instant::now() < deadline, "rclone serve {protocol} did not start");
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    (served, port)
+}
+
+#[tokio::test]
+async fn only_the_gm_reaches_any_of_it() {
+    let t = start("ab_gm.db").await;
+    add_user(&t, 2, "player@example.test", "player");
+    add_user(&t, 3, "assistant@example.test", "assistant");
+    add_user(&t, 4, "owner@example.test", "owner");
+    let mut cookies = vec![(String::new(), StatusCode::UNAUTHORIZED)];
+    for who in ["player", "assistant", "owner"] {
+        let email = format!("{who}@example.test");
+        cookies.push((login(&t, &email, &format!("pw-{email}")).await, StatusCode::FORBIDDEN));
+    }
+    let routes = [
+        ("GET", "".to_string()),
+        ("POST", "/settings".into()),
+        ("POST", "/passphrase".into()),
+        ("POST", "/passphrase/confirm".into()),
+        ("POST", "/destinations".into()),
+        ("POST", "/destinations/0a0a/delete".into()),
+        ("POST", "/destinations/0a0a/test".into()),
+        ("POST", "/run".into()),
+        ("GET", "/destinations/0a0a/snapshots".into()),
+        ("POST", "/destinations/0a0a/restore".into()),
+        ("GET", "/download/w-export.json".into()),
+    ];
+    for (cookie, expected) in &cookies {
+        for (method, path) in &routes {
+            let body = (*method == "POST").then(|| json!({}));
+            let (s, _, text) = send(&t.app, method, &format!("{API}{path}"), cookie, body, &[]).await;
+            // the gateway may turn a signed-out or member request away before the handler does
+            assert!(s == *expected || s == StatusCode::FORBIDDEN || s == StatusCode::UNAUTHORIZED, "{method} {path}: {s} {text}");
+        }
+        let (s, _, text) = send(&t.app, "GET", "/export/auto-backup", cookie, None, &[("accept", "text/html")]).await;
+        assert!(s != StatusCode::OK && !text.contains("ab-form"), "the page: {s}");
+    }
+    let (s, _, page) = send(&t.app, "GET", "/export/auto-backup", &t.gm, None, &[]).await;
+    assert_eq!(s, StatusCode::OK);
+    assert!(page.contains("ab-form") && page.contains("auto-backup.js") && page.contains("rclone authorize \"dropbox\"") && page.contains("rclone authorize \"onedrive\""));
+    let (_, _, hub) = send(&t.app, "GET", "/export", &t.gm, None, &[]).await;
+    assert!(hub.contains("/export/auto-backup"));
+    // a form from elsewhere is not JSON
+    let (s, _, _) = common::send_form(&t.app, &format!("{API}/run"), &t.gm, "destination=x").await;
+    assert!(s == StatusCode::UNSUPPORTED_MEDIA_TYPE || s == StatusCode::FORBIDDEN, "{s}");
+}
+
+#[tokio::test]
+async fn settings_are_checked_and_secrets_stay_on_the_server() {
+    let t = start("ab_settings.db").await;
+    let (_, v) = get(&t, API).await;
+    assert_eq!(v["schedule"]["mode"], "off");
+    assert_eq!(v["passphrase"]["exists"], false);
+    assert_eq!(v["destinations"], json!([]));
+
+    // an encrypted destination cannot be saved before there is a passphrase to encrypt with
+    let (s, v) = post(&t, &format!("{API}/destinations"), json!({"kind": "local", "name": "d", "path": "/nowhere-nd", "encrypted": true, "enabled": true, "fields": {}})).await;
+    assert_eq!(s, StatusCode::BAD_REQUEST, "{v}");
+
+    let p = ok(&t, &format!("{API}/passphrase"), json!({})).await["passphrase"].as_str().unwrap().to_string();
+    assert!(p.len() >= 24, "{p}");
+    assert_eq!(get(&t, API).await.1["passphrase"]["value"], json!(p), "shown until the GM says it is saved");
+    assert_eq!(post(&t, &format!("{API}/passphrase/confirm"), json!({})).await.0, StatusCode::BAD_REQUEST);
+    ok(&t, &format!("{API}/passphrase/confirm"), json!({"saved": true})).await;
+    assert_eq!(post(&t, &format!("{API}/passphrase"), json!({})).await.0, StatusCode::BAD_REQUEST, "never a second one over it");
+    let (_, v) = get(&t, API).await;
+    assert!(!v.to_string().contains(&p));
+
+    for bad in [
+        json!({"kind": "local", "name": "d", "path": t.dir.path().join("inside").to_str().unwrap(), "fields": {}}),
+        json!({"kind": "local", "name": "d", "path": "relative/path", "fields": {}}),
+        json!({"kind": "nope", "name": "d", "fields": {}}),
+        json!({"kind": "rclone", "name": "d", "fields": {"section": "[x]\ntype = local\n"}}),
+        json!({"kind": "rclone", "name": "d", "fields": {"section": "[x]\ntype = sftp\nhost = h\nssh = /bin/sh -c id\n"}}),
+    ] {
+        let (s, v) = post(&t, &format!("{API}/destinations"), bad.clone()).await;
+        assert_eq!(s, StatusCode::BAD_REQUEST, "{bad} {v}");
+    }
+    for bad in [json!({"schedule": {"mode": "hourly", "hour": 1}}), json!({"schedule": {"mode": "daily", "hour": 24}}), json!({"keep": {"daily": -1, "weekly": 0, "monthly": 0}})] {
+        assert_eq!(post(&t, &format!("{API}/settings"), bad).await.0, StatusCode::BAD_REQUEST);
+    }
+    ok(&t, &format!("{API}/settings"), json!({"schedule": {"mode": "weekly", "hour": "3", "weekday": "2"}, "keep": {"daily": 2, "weekly": 1, "monthly": 1}, "check_days": 3, "worlds": false})).await;
+    let (_, v) = get(&t, API).await;
+    assert_eq!((v["schedule"]["mode"].clone(), v["schedule"]["hour"].clone(), v["worlds"].clone()), (json!("weekly"), json!(3), json!(false)));
+}
+
+#[cfg(unix)]
+fn mode(p: &Path) -> u32 {
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::metadata(p).unwrap().permissions().mode() & 0o777
+}
+
+fn token(access: &str, refresh: &str, expiry: &str) -> String {
+    json!({"access_token": access, "token_type": "bearer", "refresh_token": refresh, "expiry": expiry}).to_string()
+}
+
+#[tokio::test]
+async fn dropbox_and_onedrive_get_the_settings_rclone_needs_and_keep_a_renewed_token() {
+    if !tools() {
+        return;
+    }
+    let t = start("ab_cloud.db").await;
+    passphrase(&t).await;
+
+    // a stand-in for Microsoft Graph: it answers which drive the pasted token is for
+    let graph = axum::Router::new().route(
+        "/me/drive",
+        axum::routing::get(|headers: axum::http::HeaderMap| async move {
+            if headers.get("authorization").and_then(|v| v.to_str().ok()) == Some("Bearer od-access-secret") {
+                (StatusCode::OK, axum::Json(json!({"id": "b!DRIVE123", "driveType": "business"})))
+            } else {
+                (StatusCode::UNAUTHORIZED, axum::Json(json!({})))
+            }
+        }),
+    );
+    std::env::set_var("ND_GRAPH_URL", common::mock_studio(graph).await);
+
+    let od = token("od-access-secret", "od-refresh-secret", "2099-01-01T00:00:00Z");
+    let od_id = destination(&t, "onedrive", "", json!({"token": od, "drive_id": "", "drive_type": ""})).await;
+    let od_conf = settings::conf_path(&t.cfg, &od_id);
+    let text = std::fs::read_to_string(&od_conf).unwrap();
+    for line in ["[nd]", "type = onedrive", "drive_id = b!DRIVE123", "drive_type = business", "od-refresh-secret"] {
+        assert!(text.contains(line), "{line} in {text}");
+    }
+    assert_eq!(mode(&od_conf), 0o600);
+
+    // a token Microsoft refuses, and no drive given by hand: say what to do, save nothing
+    let (s, v) = post(&t, &format!("{API}/destinations"), json!({"kind": "onedrive", "name": "x", "fields": {"token": token("stale", "r", "2000-01-01T00:00:00Z")}})).await;
+    assert_eq!(s, StatusCode::BAD_REQUEST, "{v}");
+    assert!(v["detail"].as_str().unwrap().contains("Drive ID"), "{v}");
+    // given by hand, nothing is asked
+    let manual = destination(&t, "onedrive", "x", json!({"token": token("stale", "r", "2000-01-01T00:00:00Z"), "drive_id": "HAND42", "drive_type": "personal"})).await;
+    assert!(std::fs::read_to_string(settings::conf_path(&t.cfg, &manual)).unwrap().contains("drive_id = HAND42"));
+
+    let db_token = token("db-access-secret", "db-refresh-secret", "2000-01-01T00:00:00Z");
+    let dropbox = destination(&t, "dropbox", "", json!({"token": format!("Paste the following into your remote machine --->\n{db_token}\n<---End paste")})).await;
+    let conf = settings::conf_path(&t.cfg, &dropbox);
+    let text = std::fs::read_to_string(&conf).unwrap();
+    assert!(text.contains("type = dropbox") && text.contains(&format!("token = {db_token}")), "{text}");
+    assert_eq!(mode(&conf), 0o600);
+
+    // what the page gets says a token is there, never what it is
+    let (_, v) = get(&t, API).await;
+    let shown = v.to_string();
+    for secret in ["od-access-secret", "od-refresh-secret", "db-access-secret", "db-refresh-secret"] {
+        assert!(!shown.contains(secret), "{secret}");
+    }
+    assert!(shown.contains("b!DRIVE123") && shown.contains("\"secrets_saved\":[\"token\"]"), "{shown}");
+
+    // rclone renews an expired token and writes it into the same file; the stand-in token server is on this machine
+    let renewals = axum::Router::new().fallback(|| async { axum::Json(json!({"access_token": "db-access-renewed", "token_type": "bearer", "refresh_token": "db-refresh-renewed", "expires_in": 14400})) });
+    let url = common::mock_studio(renewals).await;
+    std::fs::write(&conf, format!("{}token_url = {url}/token\n", std::fs::read_to_string(&conf).unwrap())).unwrap();
+    let rclone = engine::tool("rclone").unwrap();
+    let conf_for_child = conf.clone();
+    tokio::task::spawn_blocking(move || {
+        // the listing itself cannot work: every proxy is a closed port, so nothing leaves this machine
+        let _ = Command::new(rclone)
+            .args(["lsd", "nd:", "--retries", "1", "--low-level-retries", "1", "--contimeout", "2s", "--timeout", "3s"])
+            .env("RCLONE_CONFIG", &conf_for_child)
+            .env("HTTPS_PROXY", "http://127.0.0.1:9")
+            .env("HTTP_PROXY", "http://127.0.0.1:9")
+            .env("NO_PROXY", "127.0.0.1")
+            .env_remove("no_proxy")
+            .env_remove("https_proxy")
+            .env_remove("http_proxy")
+            .output();
+    })
+    .await
+    .unwrap();
+    let text = std::fs::read_to_string(&conf).unwrap();
+    assert!(text.contains("db-refresh-renewed") && text.contains("db-access-renewed"), "the renewed token is kept: {text}");
+    assert_eq!(mode(&conf), 0o600);
+
+    // changing the name without pasting again keeps the renewed one
+    ok(&t, &format!("{API}/destinations"), json!({"id": dropbox, "kind": "dropbox", "name": "renamed", "path": "", "encrypted": true, "enabled": true, "fields": {"token": ""}})).await;
+    assert!(std::fs::read_to_string(&conf).unwrap().contains("db-refresh-renewed"));
+    ok(&t, &format!("{API}/destinations/{dropbox}/delete"), json!({})).await;
+    assert!(!conf.exists());
+}
+
+#[tokio::test]
+async fn a_folder_round_trip_uploads_only_changes_and_restores() {
+    if !tools() {
+        return;
+    }
+    let t = start("ab_local.db").await;
+    seed(&t);
+    let secret = passphrase(&t).await;
+    let away = tempfile::tempdir().unwrap();
+    let repo = away.path().join("repo");
+    let id = destination(&t, "local", repo.to_str().unwrap(), json!({})).await;
+
+    let v = ok(&t, &format!("{API}/destinations/{id}/test"), json!({})).await;
+    assert_eq!(v["repository"], false, "{v}");
+
+    let first = run(&t).await;
+    assert_eq!(first["ok"], true, "{first}");
+    let one = first["result"]["destinations"][0].clone();
+    assert_eq!(one["ok"], true, "{first}");
+    assert!(one["added_bytes"].as_u64().unwrap() > 800_000, "{first}");
+    assert_eq!(one["worlds"], 2);
+    assert_eq!(ok(&t, &format!("{API}/destinations/{id}/test"), json!({})).await["repository"], true);
+
+    // nothing changed: nothing but bookkeeping is stored
+    let again = run(&t).await;
+    let added = again["result"]["destinations"][0]["added_bytes"].as_u64().unwrap();
+    assert!(added < 100_000, "unchanged data was stored again: {again}");
+
+    // one new picture: about that much, not everything
+    write(t.dir.path(), "uploads/portraits/new.png", &noise(9, 200_000));
+    db(&t).execute("UPDATE entities SET image_url = 'uploads/portraits/new.png' WHERE id = 102", []).unwrap();
+    let third = run(&t).await;
+    let added = third["result"]["destinations"][0]["added_bytes"].as_u64().unwrap();
+    assert!((200_000..500_000).contains(&added), "{third}");
+
+    let list = snapshots(&t, &id).await;
+    let full = list.iter().find(|s| s["kind"] == "full").expect("a full snapshot").clone();
+    let world = list.iter().find(|s| s["kind"] == "world" && s["world"]["id"] == 1).expect("a snapshot of world 1").clone();
+
+    // the import file
+    ok(&t, &format!("{API}/destinations/{id}/restore"), json!({"snapshot": world["id"], "action": "world_download"})).await;
+    let done = finished(&t).await;
+    assert_eq!(done["ok"], true, "{done}");
+    let name = done["result"]["download"].as_str().unwrap().to_string();
+    let (s, _, file) = send(&t.app, "GET", &format!("{API}/download/{name}"), &t.gm, None, &[]).await;
+    assert_eq!(s, StatusCode::OK);
+    assert!(file.contains("Alva") && file.contains("Bram") && !file.contains("secret-of-world-two"), "{file}");
+
+    // as a new world: the old one is untouched and the copy points only at itself
+    write(t.dir.path(), "uploads/portraits/alva.png", b"changed since the backup");
+    let worlds_before = count(&t, "SELECT COUNT(*) FROM worlds");
+    ok(&t, &format!("{API}/destinations/{id}/restore"), json!({"snapshot": world["id"], "action": "world_import"})).await;
+    let done = finished(&t).await;
+    assert_eq!(done["ok"], true, "{done}");
+    let new_world = done["result"]["world"]["id"].as_i64().unwrap();
+    assert_eq!(count(&t, "SELECT COUNT(*) FROM worlds"), worlds_before + 1);
+    assert_eq!(count(&t, "SELECT COUNT(*) FROM entities WHERE world_id = 1"), 2);
+    let c = db(&t);
+    let (alva, image, body): (i64, String, String) = c.query_row("SELECT id, image_url, body FROM entities WHERE world_id = ?1 AND name = 'Alva'", [new_world], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?))).unwrap();
+    let bram: i64 = c.query_row("SELECT id FROM entities WHERE world_id = ?1 AND name = 'Bram'", [new_world], |r| r.get(0)).unwrap();
+    assert!(alva != 101 && bram != 102);
+    assert_eq!(body, format!("Friend of [Bram](/entity/{bram})"));
+    assert_eq!(c.query_row("SELECT target_id FROM entity_links WHERE source_id = ?1", [alva], |r| r.get::<_, i64>(0)).unwrap(), bram);
+    // the file that has since changed is left alone and the restored one has another name
+    assert_eq!(std::fs::read(t.dir.path().join("uploads/portraits/alva.png")).unwrap(), b"changed since the backup");
+    assert!(image.contains("alva-restored"), "{image}");
+    assert_eq!(std::fs::read(t.dir.path().join(&image)).unwrap(), noise(1, 600_000));
+    let map: Value = serde_json::from_slice(&std::fs::read(t.dir.path().join("maps/harbor-2.json")).unwrap()).unwrap();
+    assert_eq!((map["world_id"].as_i64(), map["pins"][0]["entity_id"].as_i64()), (Some(new_world), Some(alva)));
+
+    // the whole server: staged, confirmed by name, applied at the next start
+    db(&t).execute_batch("DELETE FROM entity_links WHERE source_id = 101; DELETE FROM entities WHERE id = 101;").unwrap();
+    let confirm = get(&t, API).await.1["confirm_name"].as_str().unwrap().to_string();
+    let (s, _) = post(&t, &format!("{API}/destinations/{id}/restore"), json!({"snapshot": full["id"], "action": "full", "confirm": "wrong"})).await;
+    assert_eq!(s, StatusCode::BAD_REQUEST);
+    ok(&t, &format!("{API}/destinations/{id}/restore"), json!({"snapshot": full["id"], "action": "full", "confirm": confirm})).await;
+    let done = finished(&t).await;
+    assert_eq!(done["ok"], true, "{done}");
+    assert_eq!(get(&t, API).await.1["restore_waiting"], true);
+    let (s, _, hub) = send(&t.app, "GET", "/export", &t.gm, None, &[]).await;
+    assert_eq!(s, StatusCode::OK, "the page still opens with a restore waiting");
+    assert!(hub.contains("/admin/backup/restore/cancel"));
+    assert_eq!(count(&t, "SELECT COUNT(*) FROM entities WHERE id = 101"), 0, "nothing changes before the restart");
+    nd_gateway::restore::apply_staged(&t.cfg);
+    assert_eq!(count(&t, "SELECT COUNT(*) FROM entities WHERE id = 101"), 1);
+    assert_eq!(std::fs::read(t.dir.path().join("uploads/portraits/alva.png")).unwrap(), noise(1, 600_000));
+
+    // the files in the repository are encrypted
+    for entry in walk(&repo) {
+        let bytes = std::fs::read(&entry).unwrap();
+        assert!(!contains(&bytes, b"secret-of-world-two") && !contains(&bytes, secret.as_bytes()), "{}", entry.display());
+    }
+
+    // the disk is gone: the run fails, no empty repository takes its place, and the GM is told
+    std::fs::rename(&repo, away.path().join("moved")).unwrap();
+    let failed = run(&t).await;
+    assert_eq!(failed["ok"], false, "{failed}");
+    assert!(failed["error"].as_str().unwrap().contains("is gone"), "{failed}");
+    assert!(!repo.join("config").exists());
+    let (_, _, page) = send(&t.app, "GET", "/export", &t.gm, None, &[]).await;
+    assert!(page.contains("nd-backup-warning") && page.contains("my local"), "the GM is warned on every page");
+}
+
+fn walk(dir: &Path) -> Vec<PathBuf> {
+    let mut out = vec![];
+    for e in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+        if e.path().is_dir() {
+            out.extend(walk(&e.path()));
+        } else {
+            out.push(e.path());
+        }
+    }
+    out
+}
+
+fn contains(hay: &[u8], needle: &[u8]) -> bool {
+    hay.windows(needle.len()).any(|w| w == needle)
+}
+
+#[tokio::test]
+async fn a_nas_over_webdav_and_sftp() {
+    if !tools() {
+        return;
+    }
+    let t = start("ab_nas.db").await;
+    seed(&t);
+    passphrase(&t).await;
+    let dav = tempfile::tempdir().unwrap();
+    let ssh = tempfile::tempdir().unwrap();
+    let (_dav, dav_port) = serve("webdav", dav.path());
+    let (_ssh, ssh_port) = serve("sftp", ssh.path());
+    let web = destination(&t, "webdav", "backups", json!({"url": format!("http://127.0.0.1:{dav_port}"), "user": "gm", "pass": "nas-password-1"})).await;
+    let sftp = destination(&t, "sftp", "backups", json!({"host": "127.0.0.1", "port": ssh_port.to_string(), "user": "gm", "pass": "nas-password-1"})).await;
+    let done = run(&t).await;
+    for d in done["result"]["destinations"].as_array().unwrap() {
+        assert_eq!(d["ok"], true, "{done}");
+    }
+    assert!(dav.path().join("backups/config").is_file() && ssh.path().join("backups/config").is_file());
+    for id in [&web, &sftp] {
+        let list = snapshots(&t, id).await;
+        assert!(list.iter().any(|s| s["kind"] == "full") && list.iter().any(|s| s["kind"] == "world"), "{list:?}");
+    }
+    // the world comes back over the network too
+    let world = snapshots(&t, &sftp).await.into_iter().find(|s| s["world"]["id"] == 1).unwrap();
+    ok(&t, &format!("{API}/destinations/{sftp}/restore"), json!({"snapshot": world["id"], "action": "world_import"})).await;
+    let back = finished(&t).await;
+    assert_eq!(back["ok"], true, "{back}");
+
+    // a wrong password says so without repeating it
+    let bad = destination(&t, "webdav", "backups", json!({"url": format!("http://127.0.0.1:{dav_port}"), "user": "gm", "pass": "not-the-password-77"})).await;
+    let (s, v) = post(&t, &format!("{API}/destinations/{bad}/test"), json!({})).await;
+    assert_eq!(s, StatusCode::BAD_REQUEST, "{v}");
+    assert!(!v.to_string().contains("not-the-password-77"), "{v}");
+}
+
+#[tokio::test]
+async fn retention_a_wrong_passphrase_and_one_job_at_a_time() {
+    if !tools() {
+        return;
+    }
+    let t = start("ab_keep.db").await;
+    seed(&t);
+    passphrase(&t).await;
+    let away = tempfile::tempdir().unwrap();
+    let path = away.path().join("repo");
+    let id = destination(&t, "local", path.to_str().unwrap(), json!({})).await;
+    ok(&t, &format!("{API}/settings"), json!({"keep": {"daily": 1, "weekly": 0, "monthly": 0}, "check_days": 1})).await;
+    for n in 0..3 {
+        write(t.dir.path(), "uploads/portraits/alva.png", &noise(20 + n, 1000));
+        assert_eq!(run(&t).await["ok"], true);
+    }
+    let list = snapshots(&t, &id).await;
+    assert_eq!(list.iter().filter(|s| s["kind"] == "full").count(), 1, "{list:?}");
+    assert_eq!(list.iter().filter(|s| s["world"]["id"] == 1).count(), 1, "{list:?}");
+    assert!(get(&t, API).await.1["destinations"][0]["last"]["check_at"].as_i64().unwrap() > 0);
+
+    // the same folder with another passphrase does not open, and is not written over
+    let other = ok(&t, &format!("{API}/destinations"), json!({"kind": "local", "name": "other", "path": path.to_str().unwrap(), "encrypted": true, "enabled": false,
+        "passphrase": "aaaaaa-bbbbbb-cccccc-dddddd", "fields": {}})).await["id"].as_str().unwrap().to_string();
+    let (s, v) = post(&t, &format!("{API}/destinations/{other}/test"), json!({})).await;
+    assert_eq!(s, StatusCode::BAD_REQUEST, "{v}");
+    assert!(!v.to_string().contains("aaaaaa-bbbbbb"), "{v}");
+
+    let slot = job::Slot::take(&t.cfg, "backup").expect("free");
+    assert_eq!(post(&t, &format!("{API}/run"), json!({})).await.0, StatusCode::CONFLICT);
+    assert_eq!(post(&t, &format!("{API}/destinations/{id}/test"), json!({})).await.0, StatusCode::BAD_REQUEST);
+    assert_eq!(post(&t, &format!("{API}/destinations/{id}/delete"), json!({})).await.0, StatusCode::BAD_REQUEST);
+    drop(slot);
+}
+
+/// Every download the app offers, unpacked, holds no passphrase and no destination password; neither does what is backed up.
+#[tokio::test]
+async fn no_download_carries_the_passphrase_or_a_destination_password() {
+    let t = start("ab_secrets.db").await;
+    seed(&t);
+    let secret = passphrase(&t).await;
+    if engine::tool("rclone").is_none() {
+        return;
+    }
+    destination(&t, "webdav", "backups", json!({"url": "http://127.0.0.1:9", "user": "gm", "pass": "nas-password-zz9", "bearer_token": "bearer-zz9-secret"})).await;
+    let obscured = std::fs::read_to_string(settings::conf_path(&t.cfg, &settings::load(&t.cfg).unwrap().destinations[0].id)).unwrap();
+    let obscured = obscured.lines().find_map(|l| l.strip_prefix("pass = ")).unwrap().to_string();
+    assert_ne!(obscured, "nas-password-zz9");
+    let needles = [secret.as_str(), "nas-password-zz9", "bearer-zz9-secret", obscured.as_str()];
+
+    for path in ["/admin/backup.zip", "/worlds/1/export", "/export/training.ndtrain", "/api/backups/auto", "/export/auto-backup", "/export"] {
+        let response = tower::ServiceExt::oneshot(
+            t.app.clone(),
+            axum::http::Request::builder().uri(path).header("cookie", &t.gm).body(axum::body::Body::empty()).unwrap(),
+        )
+        .await
+        .unwrap();
+        assert_eq!(response.status(), StatusCode::OK, "{path}");
+        let bytes = axum::body::to_bytes(response.into_body(), 64 << 20).await.unwrap();
+        let mut parts = vec![(path.to_string(), bytes.to_vec())];
+        if bytes.starts_with(b"PK") {
+            let mut zip = zip::ZipArchive::new(std::io::Cursor::new(bytes.to_vec())).unwrap();
+            for i in 0..zip.len() {
+                let mut f = zip.by_index(i).unwrap();
+                assert!(!f.name().contains("auto_backup") && !f.name().contains("rclone"), "{path}: {}", f.name());
+                let mut data = vec![];
+                std::io::Read::read_to_end(&mut f, &mut data).unwrap();
+                parts.push((format!("{path}:{}", f.name()), data));
+            }
+        }
+        for (name, data) in parts {
+            for needle in needles {
+                assert!(!contains(&data, needle.as_bytes()), "{name} carries a secret");
+            }
+        }
+    }
+    // and the staged copies that go into the repository
+    let snapshot = nd_gateway::auto_backup::stage::full(&t.cfg).unwrap();
+    for path in &snapshot.paths {
+        let files = if path.is_dir() { walk(path) } else { vec![path.clone()] };
+        for f in files {
+            assert!(!f.components().any(|c| c.as_os_str() == "auto_backup") || f.components().any(|c| c.as_os_str() == "stage"), "{}", f.display());
+            let data = std::fs::read(&f).unwrap();
+            for needle in needles {
+                assert!(!contains(&data, needle.as_bytes()), "{} carries a secret", f.display());
+            }
+        }
+    }
+}

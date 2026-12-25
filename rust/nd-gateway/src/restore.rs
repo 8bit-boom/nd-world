@@ -33,6 +33,22 @@ struct BackupCheck {
     world_count: i64,
 }
 
+/// What every restore asks of the database it is about to stage, wherever it came from; the number of worlds in it.
+pub(crate) fn check_database(path: &Path) -> Result<i64, String> {
+    let verdict = (|| -> Result<(i64, bool), rusqlite::Error> {
+        let t = rusqlite::Connection::open(path)?;
+        let worlds = t.query_row("SELECT COUNT(*) FROM worlds", [], |r| r.get::<_, i64>(0))?;
+        let mut st = t.prepare("PRAGMA table_info(entities)")?;
+        let cols: Vec<String> = st.query_map([], |r| r.get::<_, String>(1))?.collect::<Result<_, _>>()?;
+        Ok((worlds, cols.iter().any(|n| n == "aliases")))
+    })();
+    match verdict {
+        Err(_) => Err("world.db inside the zip isn't a valid nd-world database".into()),
+        Ok((_, false)) => Err("That backup predates the current schema (no entities.aliases) \u{2014} restore it into an older nd-world release first.".into()),
+        Ok((worlds, true)) => Ok(worlds),
+    }
+}
+
 /// The path an entry lands on inside the staging folder, as Python's `(STAGING / name).resolve()` + `is_relative_to` leave it
 /// (None: skipped because it would escape the folder, or because it names the folder itself)
 fn staged_rel(name: &str) -> Option<PathBuf> {
@@ -112,21 +128,7 @@ fn inspect_backup(zf: &mut zip::ZipArchive<std::fs::File>, tmp_db: &Path) -> Res
         let mut out = std::fs::File::create(tmp_db).map_err(|_| CheckError::Decline)?;
         std::io::copy(&mut db_entry, &mut out).map_err(|_| CheckError::Decline)?;
     }
-    let verdict = (|| -> Result<bool, rusqlite::Error> {
-        let t = rusqlite::Connection::open(tmp_db)?;
-        t.query_row("SELECT COUNT(*) FROM worlds", [], |r| r.get::<_, i64>(0))?;
-        let mut st = t.prepare_cached("PRAGMA table_info(entities)")?;
-        let cols: Vec<String> = st.query_map([], |r| r.get::<_, String>(1))?.collect::<Result<_, _>>()?;
-        Ok(cols.iter().any(|n| n == "aliases"))
-    })();
-    match verdict {
-        Err(_) => return Err(CheckError::Message("world.db inside the zip isn't a valid nd-world database".into())),
-        Ok(false) => return Err(CheckError::Message("That backup predates the current schema (no entities.aliases) \u{2014} restore it into an older nd-world release first.".into())),
-        Ok(true) => {}
-    }
-    let world_count = rusqlite::Connection::open(tmp_db)
-        .and_then(|db| db.query_row("SELECT COUNT(*) FROM worlds", [], |r| r.get::<_, i64>(0)))
-        .map_err(|_| CheckError::Decline)?;
+    let world_count = check_database(tmp_db).map_err(CheckError::Message)?;
     Ok(BackupCheck { names, uncompressed_bytes: total, world_count })
 }
 

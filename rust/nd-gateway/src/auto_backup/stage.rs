@@ -1,0 +1,393 @@
+//! What a backup is made of.
+//!
+//! **Whole instance:** a verified `VACUUM INTO` snapshot and a manifest in `stage/full/`; the uploads, maps and Cartographer folders are read where they are.
+//!
+//! **One world:** `stage/worlds/<id>/` with `world.db` (only that world's rows: no accounts, invite codes or share links) and hard links to the files the
+//! world uses, under `uploads/`, `maps/` and `cartographer/`. A hard link costs no space and keeps the file's time.
+//!
+//! Nothing staged carries a time of its own and everything is written in a fixed order, so data that did not change is byte for byte the same and restic
+//! stores nothing new for it.
+
+use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::path::{Path, PathBuf};
+
+use rusqlite::{Connection, OpenFlags};
+use serde_json::{json, Map, Value};
+
+use super::settings::{base, data_dir, make_dir};
+use crate::config::Config;
+
+pub struct Full {
+    /// the folders restic reads
+    pub paths: Vec<PathBuf>,
+    /// the snapshot the world slices are cut from
+    pub snapshot: PathBuf,
+}
+
+pub struct World {
+    pub id: i64,
+    pub slug: String,
+    pub name: String,
+    pub dir: PathBuf,
+}
+
+/// Folders inside `uploads/` that hold half-made files, never backed up.
+pub fn excludes(cfg: &Config) -> Vec<String> {
+    let up = data_dir(cfg).join("uploads");
+    let up = up.to_string_lossy().replace('\\', "\\\\").replace('*', "\\*").replace('?', "\\?").replace('[', "\\[");
+    ["_chunks", "_gateway", ".*"].iter().flat_map(|n| [format!("{up}/{n}"), format!("{up}/**/{n}")]).collect()
+}
+
+pub fn full_dir(cfg: &Config) -> PathBuf {
+    base(cfg).join("stage").join("full")
+}
+
+fn roots(cfg: &Config) -> [(&'static str, PathBuf); 3] {
+    let data = data_dir(cfg);
+    let accel = std::path::absolute(&cfg.accel_root).unwrap_or_else(|_| cfg.accel_root.clone());
+    [("uploads", data.join("uploads")), ("maps", data.join("maps")), ("cartographer", accel.join("cartographer"))]
+}
+
+pub fn full(cfg: &Config) -> Result<Full, String> {
+    let dir = full_dir(cfg);
+    let _ = std::fs::remove_dir_all(&dir);
+    make_dir(&dir).map_err(|e| format!("The staging folder could not be made: {e}"))?;
+    if !crate::disk::snapshot_fits(&cfg.db_path, &dir) {
+        return Err("Not enough free disk space for the database snapshot".into());
+    }
+    let snapshot = dir.join("world.db");
+    crate::startup::verified_snapshot(&cfg.db_path, &snapshot)?;
+    let db = read_only(&snapshot)?;
+    let mut tables = Map::new();
+    for t in ["worlds", "entities", "users", "player_characters", "game_sessions", "quests", "parties", "schematics"] {
+        if let Ok(n) = db.query_row(&format!("SELECT COUNT(*) FROM {t}"), [], |r| r.get::<_, i64>(0)) {
+            tables.insert(t.into(), json!(n));
+        }
+    }
+    let mut paths = vec![dir.clone()];
+    let mut where_ = Map::new();
+    for (name, root) in roots(cfg) {
+        if root.is_dir() {
+            where_.insert(name.into(), json!(root.to_string_lossy()));
+            paths.push(root);
+        }
+    }
+    let manifest = json!({"app": "nd-world", "kind": "full", "format": 1, "tables": tables, "roots": where_});
+    std::fs::write(dir.join("manifest.json"), format!("{manifest:#}\n")).map_err(|e| e.to_string())?;
+    Ok(Full { paths, snapshot })
+}
+
+pub fn read_only(path: &Path) -> Result<Connection, String> {
+    let db = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY).map_err(|e| e.to_string())?;
+    crate::textfold::install_unicode_sql(&db);
+    Ok(db)
+}
+
+/// Tables that never go into a world slice: they hold links that let a stranger in.
+const LEFT_OUT: [&str; 2] = ["invite_codes", "character_shares"];
+
+fn ident(name: &str) -> bool {
+    !name.is_empty() && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
+}
+
+/// Which rows of `table` belong to the world (`?1`), over the attached snapshot `src`.
+fn row_filter(table: &str, columns: &[String]) -> Option<&'static str> {
+    let has = |c: &str| columns.iter().any(|x| x == c);
+    Some(match table {
+        t if LEFT_OUT.contains(&t) => return None,
+        "worlds" => "id = ?1",
+        "entity_templates" => "world_id = ?1 OR id IN (SELECT template_id FROM src.entities WHERE world_id = ?1)",
+        "sheet_templates" => "world_id = ?1 OR id IN (SELECT sheet_template_id FROM src.player_characters WHERE world_id = ?1)",
+        _ if has("world_id") => "world_id = ?1",
+        "entity_notes" | "entity_player_access" | "entity_media_meta" => "entity_id IN (SELECT id FROM src.entities WHERE world_id = ?1)",
+        "entity_links" => "source_id IN (SELECT id FROM src.entities WHERE world_id = ?1)",
+        _ => return None,
+    })
+}
+
+/// `world.db` for one world, from the whole snapshot.
+fn slice(snapshot: &Path, out: &Path, world: i64) -> Result<(), String> {
+    let fail = |e: rusqlite::Error| format!("The world's copy could not be made: {e}");
+    let db = Connection::open(out).map_err(fail)?;
+    db.execute_batch("PRAGMA foreign_keys = OFF").map_err(fail)?;
+    db.execute("ATTACH DATABASE ?1 AS src", [snapshot.to_string_lossy().to_string()]).map_err(fail)?;
+    let tables: Vec<(String, String)> = {
+        let mut st = db.prepare("SELECT name, sql FROM src.sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' AND sql IS NOT NULL ORDER BY name").map_err(fail)?;
+        let rows = st.query_map([], |r| Ok((r.get(0)?, r.get(1)?))).map_err(fail)?.collect::<Result<_, _>>().map_err(fail)?;
+        rows
+    };
+    let virtual_tables: Vec<String> = tables.iter().filter(|(_, sql)| sql.to_uppercase().starts_with("CREATE VIRTUAL")).map(|(n, _)| n.clone()).collect();
+    db.execute_batch("BEGIN").map_err(fail)?;
+    for (name, sql) in &tables {
+        if !ident(name) || virtual_tables.iter().any(|v| name == v || name.starts_with(&format!("{v}_"))) {
+            continue;
+        }
+        let columns: Vec<String> = {
+            let mut st = db.prepare("SELECT name FROM pragma_table_info(?1, 'src')").map_err(fail)?;
+            let rows = st.query_map([name], |r| r.get(0)).map_err(fail)?.collect::<Result<_, _>>().map_err(fail)?;
+            rows
+        };
+        let Some(filter) = row_filter(name, &columns) else { continue };
+        db.execute_batch(sql).map_err(fail)?;
+        let order = if sql.to_uppercase().contains("WITHOUT ROWID") { "1, 2" } else { "rowid" };
+        db.execute(&format!("INSERT INTO main.\"{name}\" SELECT * FROM src.\"{name}\" WHERE {filter} ORDER BY {order}"), [world]).map_err(fail)?;
+    }
+    db.execute_batch("COMMIT").map_err(fail)?;
+    Ok(())
+}
+
+/// Every file under `uploads/` by the name it shares with its copies (`upload_access::family`).
+pub fn index_uploads(uploads: &Path) -> (BTreeSet<String>, HashMap<String, Vec<String>>) {
+    let mut all = BTreeSet::new();
+    let mut families: HashMap<String, Vec<String>> = HashMap::new();
+    let mut stack = vec![uploads.to_path_buf()];
+    while let Some(dir) = stack.pop() {
+        for e in std::fs::read_dir(&dir).into_iter().flatten().flatten() {
+            let name = e.file_name().to_string_lossy().to_string();
+            if name.starts_with('.') || name == "_chunks" || name == "_gateway" {
+                continue;
+            }
+            let Ok(kind) = e.file_type() else { continue };
+            if kind.is_dir() {
+                stack.push(e.path());
+            } else if kind.is_file() {
+                if let Some(rel) = e.path().strip_prefix(uploads).ok().and_then(|p| p.to_str()) {
+                    all.insert(rel.to_string());
+                    families.entry(crate::upload_access::family(rel)).or_default().push(rel.to_string());
+                }
+            }
+        }
+    }
+    for v in families.values_mut() {
+        v.sort();
+    }
+    (all, families)
+}
+
+/// The places a piece of text can name: what follows `uploads/`, and the whole text when a column holds a bare file path.
+fn names_in(text: &str, out: &mut BTreeSet<String>) {
+    static REF: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
+    let re = REF.get_or_init(|| regex::Regex::new(r#"uploads/([^"'<>\\?#\s()\[\]]+)"#).expect("pattern"));
+    let mut add = |s: &str| {
+        let s = s.trim_end_matches(['.', ',', ';', ':']);
+        out.insert(s.to_string());
+        if let Ok(d) = percent_encoding::percent_decode_str(s).decode_utf8() {
+            out.insert(d.into_owned());
+        }
+    };
+    for c in re.captures_iter(text) {
+        add(&c[1]);
+    }
+    if !text.is_empty() && text.len() < 300 && !text.contains(['\n', '<']) && text.contains('.') {
+        add(text);
+        add(&format!("schematics/{text}"));
+    }
+}
+
+/// The text of every column of every row.
+fn all_text(db: &Connection, out: &mut BTreeSet<String>) -> Result<(), String> {
+    let fail = |e: rusqlite::Error| e.to_string();
+    let mut st = db.prepare("SELECT name FROM sqlite_master WHERE type = 'table'").map_err(fail)?;
+    let tables: Vec<String> = st.query_map([], |r| r.get(0)).map_err(fail)?.collect::<Result<_, _>>().map_err(fail)?;
+    for t in tables.iter().filter(|t| ident(t)) {
+        let mut st = db.prepare(&format!("SELECT * FROM \"{t}\"")).map_err(fail)?;
+        let n = st.column_count();
+        let mut rows = st.query([]).map_err(fail)?;
+        while let Some(row) = rows.next().map_err(fail)? {
+            for i in 0..n {
+                if let Ok(rusqlite::types::ValueRef::Text(b)) = row.get_ref(i) {
+                    names_in(&String::from_utf8_lossy(b), out);
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+/// The slugs of the file maps (`maps/<slug>.json`) of a world.
+pub fn world_map_slugs(maps: &Path, world: i64) -> Vec<String> {
+    let mut out: Vec<String> = std::fs::read_dir(maps)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter_map(|e| {
+            let p = e.path();
+            if p.extension()?.to_str()? != "json" {
+                return None;
+            }
+            let v: Value = serde_json::from_slice(&std::fs::read(&p).ok()?).ok()?;
+            (v.get("world_id")?.as_i64()? == world).then(|| p.file_stem()?.to_str().map(str::to_string))?
+        })
+        .collect();
+    out.sort();
+    out
+}
+
+fn column_strings(db: &Connection, sql: &str, world: i64) -> Vec<String> {
+    let Ok(mut st) = db.prepare(sql) else { return vec![] };
+    st.query_map([world], |r| r.get::<_, rusqlite::types::Value>(0))
+        .map(|rows| {
+            rows.flatten()
+                .filter_map(|v| match v {
+                    rusqlite::types::Value::Text(t) => Some(t),
+                    rusqlite::types::Value::Integer(i) => Some(i.to_string()),
+                    _ => None,
+                })
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// A hard link, or a copy that keeps the file's time where a link is not possible (another disk).
+fn place(from: &Path, to: &Path) -> std::io::Result<()> {
+    if let Some(dir) = to.parent() {
+        make_dir(dir)?;
+    }
+    if std::fs::hard_link(from, to).is_ok() {
+        return Ok(());
+    }
+    let time = std::fs::metadata(from)?.modified()?;
+    std::fs::copy(from, to)?;
+    std::fs::OpenOptions::new().write(true).open(to)?.set_modified(time)
+}
+
+/// Every file below `from`, placed below `to`. A file that disappears while it is read is left out.
+fn place_tree(from: &Path, to: &Path, skip_work: bool) -> Result<(), String> {
+    for e in std::fs::read_dir(from).into_iter().flatten().flatten() {
+        let name = e.file_name().to_string_lossy().to_string();
+        if skip_work && (name.starts_with('.') || name == "_chunks" || name == "_gateway") {
+            continue;
+        }
+        let Ok(kind) = e.file_type() else { continue };
+        if kind.is_dir() {
+            place_tree(&e.path(), &to.join(e.file_name()), skip_work)?;
+        } else if kind.is_file() {
+            match place(&e.path(), &to.join(e.file_name())) {
+                Err(err) if err.kind() != std::io::ErrorKind::NotFound => return Err(format!("A file of the world could not be staged: {err}")),
+                _ => {}
+            }
+        }
+    }
+    Ok(())
+}
+
+pub fn worlds_dir(cfg: &Config) -> PathBuf {
+    base(cfg).join("stage").join("worlds")
+}
+
+/// Who the ids in the slice were, as a hash of the e-mail address: that is how they are found again, on this server or another.
+fn people(src: &Connection, world: i64) -> Result<BTreeMap<String, String>, String> {
+    use sha2::{Digest, Sha256};
+    let mut st = src.prepare("SELECT id, email FROM users WHERE is_gm = 1 OR id IN (SELECT user_id FROM world_memberships WHERE world_id = ?1)").map_err(|e| e.to_string())?;
+    let rows = st
+        .query_map([world], |r| Ok((r.get::<_, i64>(0)?.to_string(), format!("{:x}", Sha256::digest(r.get::<_, String>(1)?.trim().to_lowercase().as_bytes())))))
+        .map_err(|e| e.to_string())?
+        .collect::<Result<_, _>>()
+        .map_err(|e| e.to_string())?;
+    Ok(rows)
+}
+
+/// The overlays of the world's file maps (they are filed by map name, not by world).
+fn overlays(snapshot: &Path, slice: &Path, slugs: &[String]) -> Result<(), String> {
+    let fail = |e: rusqlite::Error| format!("The world's copy could not be made: {e}");
+    let db = Connection::open(slice).map_err(fail)?;
+    db.execute_batch("PRAGMA foreign_keys = OFF").map_err(fail)?;
+    db.execute("ATTACH DATABASE ?1 AS src", [snapshot.to_string_lossy().to_string()]).map_err(fail)?;
+    let sql: Option<String> = db.query_row("SELECT sql FROM src.sqlite_master WHERE type = 'table' AND name = 'map_overlays'", [], |r| r.get(0)).ok();
+    let Some(sql) = sql else { return Ok(()) };
+    db.execute_batch(&sql).map_err(fail)?;
+    for s in slugs {
+        db.execute("INSERT INTO main.map_overlays SELECT * FROM src.map_overlays WHERE slug = ?1 ORDER BY rowid", [s]).map_err(fail)?;
+    }
+    Ok(())
+}
+
+/// Stages every world of the snapshot.
+pub fn worlds(cfg: &Config, snapshot: &Path) -> Result<Vec<World>, String> {
+    let root = worlds_dir(cfg);
+    let _ = std::fs::remove_dir_all(&root);
+    let src = read_only(snapshot)?;
+    let list: Vec<(i64, String, String)> = {
+        let mut st = src.prepare("SELECT id, slug, name FROM worlds ORDER BY id").map_err(|e| e.to_string())?;
+        let rows = st.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?))).map_err(|e| e.to_string())?.collect::<Result<_, _>>().map_err(|e| e.to_string())?;
+        rows
+    };
+    let [(_, uploads), (_, maps), (_, cartographer)] = roots(cfg);
+    let (all, families) = index_uploads(&uploads);
+    let mut out = vec![];
+    for (id, slug, name) in list {
+        let dir = root.join(id.to_string());
+        make_dir(&dir).map_err(|e| e.to_string())?;
+        slice(snapshot, &dir.join("world.db"), id)?;
+        let slugs = world_map_slugs(&maps, id);
+        overlays(snapshot, &dir.join("world.db"), &slugs)?;
+        let db = read_only(&dir.join("world.db"))?;
+        let mut names = BTreeSet::new();
+        all_text(&db, &mut names)?;
+        let mut files: BTreeSet<String> = BTreeSet::new();
+        // uploads the app recorded for this world
+        for key in column_strings(&src, "SELECT path FROM upload_owners WHERE world_id = ?1", id) {
+            files.extend(families.get(&key).into_iter().flatten().cloned());
+        }
+        // the pictures of its maps go by the map's name
+        for s in &slugs {
+            files.extend(families.get(&format!("maps/{s}")).into_iter().flatten().cloned());
+            let json = maps.join(format!("{s}.json"));
+            if let Ok(text) = std::fs::read_to_string(&json) {
+                names_in(&text, &mut names);
+                place(&json, &dir.join("maps").join(format!("{s}.json"))).map_err(|e| e.to_string())?;
+            }
+        }
+        for s in column_strings(&db, "SELECT slug FROM schematics WHERE world_id = ?1", id) {
+            files.extend(families.get(&format!("schematics/{s}")).into_iter().flatten().cloned());
+        }
+        for n in &names {
+            if all.contains(n) {
+                files.extend(families.get(&crate::upload_access::family(n)).into_iter().flatten().cloned());
+            }
+        }
+        for rel in &files {
+            match place(&uploads.join(rel), &dir.join("uploads").join(rel)) {
+                Err(err) if err.kind() != std::io::ErrorKind::NotFound => return Err(format!("A file of the world could not be staged: {err}")),
+                _ => {}
+            }
+        }
+        // whole folders that say whose they are
+        place_tree(&uploads.join("themes").join(id.to_string()), &dir.join("uploads").join("themes").join(id.to_string()), true)?;
+        for sid in column_strings(&db, "SELECT id FROM game_sessions WHERE world_id = ?1", id) {
+            for folder in ["session_media", "live"] {
+                place_tree(&uploads.join(folder).join(&sid), &dir.join("uploads").join(folder).join(&sid), true)?;
+            }
+        }
+        for project in column_strings(&db, "SELECT project_id FROM cartographer_links WHERE world_id = ?1", id) {
+            if ident(&project.replace('-', "_")) {
+                place_tree(&cartographer.join(&project), &dir.join("cartographer").join(&project), false)?;
+            }
+        }
+        let manifest = json!({"app": "nd-world", "kind": "world", "format": 1, "world": {"id": id, "slug": slug, "name": name}, "maps": slugs, "people": people(&src, id)?});
+        std::fs::write(dir.join("manifest.json"), format!("{manifest:#}\n")).map_err(|e| e.to_string())?;
+        out.push(World { id, slug, name, dir });
+    }
+    Ok(out)
+}
+
+/// The staged copies are only needed while restic reads them.
+pub fn clean(cfg: &Config) {
+    let _ = std::fs::remove_dir_all(worlds_dir(cfg));
+    let _ = std::fs::remove_file(full_dir(cfg).join("world.db"));
+}
+
+/// The size and number of rows of a slice, for a report.
+pub fn counts(db: &Connection) -> BTreeMap<String, i64> {
+    let mut out = BTreeMap::new();
+    let Ok(mut st) = db.prepare("SELECT name FROM sqlite_master WHERE type = 'table'") else { return out };
+    let Ok(names) = st.query_map([], |r| r.get::<_, String>(0)) else { return out };
+    for t in names.flatten().filter(|t| ident(t) && !t.starts_with("sqlite_")) {
+        if let Ok(n) = db.query_row(&format!("SELECT COUNT(*) FROM \"{t}\""), [], |r| r.get::<_, i64>(0)) {
+            if n > 0 {
+                out.insert(t, n);
+            }
+        }
+    }
+    out
+}

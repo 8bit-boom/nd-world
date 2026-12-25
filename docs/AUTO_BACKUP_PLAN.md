@@ -5,7 +5,7 @@ Off until the GM configures it. GM only everywhere. Code: `rust/nd-gateway/src/a
 ## Design
 
 - **Engine:** `restic` (deduplication, encryption, integrity check, retention), with `rclone` as the transport for every remote destination. Both are
-  pinned, checksum-verified static binaries (`scripts/fetch-backup-tools.sh`, used by the Dockerfile and by CI). They run as child processes with
+  pinned, checksum-verified static binaries (`docker/fetch-backup-tools.sh`, used by the Dockerfile and by CI). They run as child processes with
   argument lists (never a shell), a cleared environment, lowered priority.
 - **Secrets:** the repository passphrase is in `<data>/auto_backup/config.json`; destination credentials are in `<data>/auto_backup/rclone-<id>.conf`
   (both 0600). Neither is in the database, so database snapshots, Full Backup zips, world exports and the training bundle cannot contain them, and the
@@ -13,6 +13,8 @@ Off until the GM configures it. GM only everywhere. Code: `rust/nd-gateway/src/a
   it renews an OAuth token, so the file is persistent.
 - **Destinations:** local folder; SMB, SFTP, WebDAV, Nextcloud; Google Drive, OneDrive, Box, MEGA, pCloud, Dropbox; a pasted rclone config section.
   OAuth services: `rclone authorize` on the GM's own computer, token pasted into the page.
+  Dropbox and Microsoft OneDrive are the two the owner uses: step-by-step instructions on the page; OneDrive's `drive_id` / `drive_type` are asked from
+  Microsoft Graph with the pasted token (or entered by hand); renewed tokens stay in the destination's config file.
 - **Whole instance:** a `VACUUM INTO` snapshot plus `manifest.json` in a stable staging folder, and the live `uploads/`, `maps/`, `cartographer/`
   folders read directly (no copy). Restic skips files whose size and time are unchanged and stores each piece of data once.
 - **Each world:** a *world slice* (`world.db` holding only that world's rows, no accounts, invite codes or share tokens) plus hard links to the files

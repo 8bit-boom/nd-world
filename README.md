@@ -712,6 +712,10 @@ case are ignored, so `aragorn_king.png` matches "Aragorn" too). Review the match
 (a "check match" flag means it wasn't an exact match) and adjust any via the dropdown
 before importing — files left on "— Skip —" aren't uploaded.
 
+### Automatic backups
+**Tools → Export & Backup → Automatic backups** (GM): scheduled, encrypted, incremental backups of the whole server and of each world to a folder, a PC or NAS
+(SMB, SFTP, WebDAV), Dropbox, Microsoft OneDrive and other cloud services, with restore from the same page. Set-up steps: [docs/AUTO_BACKUP.md](docs/AUTO_BACKUP.md).
+
 ### Full backup (recommended)
 
 The **World JSON** export above only covers one world's entities and lore — it drops

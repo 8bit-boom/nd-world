@@ -242,6 +242,11 @@ pub fn build(db: &Connection, cfg: &Config, method: &str, uri: &Uri, headers: &H
     ctx.insert("worlds".into(), Value::Array(worlds.iter().map(|(w, _)| Value::Object(w.clone())).collect()));
     ctx.insert("world_theme".into(), theme);
     // TH-22: the list of moods is for those who run the session: the site GM, the world's owner and its assistants
+    if is_gm {
+        if let Some(failed) = crate::auto_backup::job::warning(cfg) {
+            ctx.insert("backup_warning".into(), json!(failed));
+        }
+    }
     if (is_gm || is_assistant) && !previewing {
         if let Some(picker) = world_id.filter(|id| with_moods.contains(id)).and_then(|id| crate::theme::moods::picker(db, id)) {
             ctx.insert("theme_moods".into(), picker);

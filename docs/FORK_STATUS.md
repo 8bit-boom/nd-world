@@ -12,6 +12,12 @@ pipeline. Python also remains temporarily as the parity-test oracle until the se
 The latest full gateway census recorded 781 gateway-only routes, 414 mixed routes and 145 Python-only routes; the Python-only
 list is dominated by invalid/test-only probes and the explicit exceptions above, rather than a remaining general port backlog.
 
+## Automatic backups (2026-12-25, branch `claude/github-repos-review-nett3f`; docs/AUTO_BACKUP.md, docs/AUTO_BACKUP_PLAN.md)
+- [x] Pass 1: restic + rclone in the image; destinations; whole-server and per-world snapshots; schedule, retention, check; restore (staged whole server, world as new world or import file); `rust/nd-gateway/src/auto_backup/`, `tests/auto_backup.rs`.
+- [ ] Not tried against a real Dropbox / OneDrive / other cloud account.
+- [ ] "Restore as a new world" leaves out AI chats and projects, entity history, session room/plans, dice and chat logs, Cartographer links, live-recording rows (they are in the whole-server snapshot).
+- [ ] No "cancel" for a running job.
+
 ## Uploads are per world (2026-12-25, branch `claude/github-repos-review-nett3f`)
 - [x] `GET /uploads/...` serves a world's file only to that world's members and the GM; a chat attachment (and its transcription) is used only by its uploader or the GM (`upload_access.rs`, table `upload_owners`, `tests/upload_access.rs`; README "Who can see uploaded files").
 - [x] Strict maps: no copy of the picture reaches a player (before: `.webp` / `.avif` twins, `_thumb` / `_display` sizes, pictures kept outside `uploads/schematics/`, the thumbnail on the players' Maps page, a root-level picture embedded as a portrait in a `.ndc` export). `/map-tiles` follows the upload rule. `tests/strict_maps.rs`; README "Strict maps".

@@ -17,11 +17,17 @@ jobs:
     env:
       # one test binary per file in rust/*/tests: with full debug info they fill the runner's disk (the linker then dies with a bus error)
       CARGO_PROFILE_DEV_DEBUG: line-tables-only
+      # the automatic-backup tests fail, rather than skip, without restic and rclone
+      ND_REQUIRE_BACKUP_TOOLS: "1"
     steps:
       - uses: actions/checkout@v4
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: rust
+      - name: restic and rclone (the pinned, checksum-verified versions of the image)
+        run: |
+          sh docker/fetch-backup-tools.sh "$RUNNER_TEMP/backup-tools"
+          echo "$RUNNER_TEMP/backup-tools" >> "$GITHUB_PATH"
       - name: Rust tests
         working-directory: rust
         run: cargo test --locked

@@ -58,6 +58,7 @@ async fn main() {
     nd_gateway::startup::sweep_interrupted(&cfg);
     nd_gateway::startup::db_upkeep(&cfg);
     nd_gateway::startup::backups(&cfg);
+    nd_gateway::auto_backup::job::scheduler(&cfg);
     let ai_jobs = cfg.rust_routes.iter().any(|r| r == "ai");
     let fans = cfg.rust_routes.iter().any(|r| r == "fans").then(|| cfg.clone());
     // World Workbench schedules (each project opts in, 1-168 h): refresh sources / run the audit when due. `ND_WORKBENCH_SCHEDULES=0` turns the loop off.

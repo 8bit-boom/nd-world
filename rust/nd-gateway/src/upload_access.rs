@@ -33,7 +33,7 @@ pub fn ensure_table(db: &Connection) -> rusqlite::Result<()> {
 }
 
 /// The name a file and its copies (another picture format, the `_thumb` and `_display` sizes) share: `dir/stem`.
-fn family(rel: &str) -> String {
+pub(crate) fn family(rel: &str) -> String {
     let (dir, name) = rel.rsplit_once('/').map_or(("", rel), |(d, n)| (d, n));
     let stem = name.rsplit_once('.').map_or(name, |(s, _)| s);
     let stem = stem.strip_suffix("_thumb").or_else(|| stem.strip_suffix("_display")).unwrap_or(stem);

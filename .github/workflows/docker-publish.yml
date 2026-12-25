@@ -57,6 +57,11 @@ jobs:
           enc=$(docker run --rm --entrypoint ffmpeg "$IMAGE_NAME:${{ github.sha }}" -hide_banner -encoders)
           for e in libsvtav1 libopus libx264; do echo "$enc" | grep -q " $e " || { echo "missing encoder $e"; exit 1; }; done
 
+      - name: Check the backup programs in the image
+        run: |
+          docker run --rm --entrypoint restic "$IMAGE_NAME:${{ github.sha }}" version
+          docker run --rm --entrypoint rclone "$IMAGE_NAME:${{ github.sha }}" version
+
       # a real boot on an empty volume: the schema and seed rows made by the gateway itself, the seeded GM signing in, the pages that need no Python,
       # and a request only Python could answer getting the plain "not in this image" answer instead of hanging
       - name: Smoke test (boots, signs in, serves pages)

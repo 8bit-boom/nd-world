@@ -95,11 +95,8 @@ pub fn get(cfg: &Config, uri: &Uri, headers: &HeaderMap) -> Option<Response<Body
     let slug = w.get("slug").and_then(|v| v.as_str())?.to_string();
     let (entities, prefix, suffix, filename) = match &kind {
         None => {
-            let header_obj = json!({"world": {"name": w.get("name"), "slug": w.get("slug"), "description": w.get("description"), "accent": w.get("accent")}});
-            let header_text = nd_render::py_dumps_indent_as(&header_obj, 2, false);
-            let trimmed = header_text.trim_end();
-            let prefix = format!("{},\n  \"entities\": ", trimmed[..trimmed.len() - 1].trim_end());
-            (rows("SELECT * FROM entities WHERE world_id = ?1", &[&wid])?, prefix, "\n}".to_string(), format!("{slug}-export.json"))
+            let (slug, text) = world_export_text(&db, &uploads, wid)?;
+            return json_download(&format!("{slug}-export.json"), text);
         }
         Some(k) => {
             let known = nd_render::app::data().get("kinds")?.as_array()?.iter().any(|x| x.as_str() == Some(k.as_str()));
@@ -110,10 +107,27 @@ pub fn get(cfg: &Config, uri: &Uri, headers: &HeaderMap) -> Option<Response<Body
         }
     };
     let items: Vec<Value> = entities.iter().map(|e| export_dict(&db, &uploads, e)).collect::<Option<_>>()?;
-    let text = array_text(&items, &prefix, &suffix);
-    Some(Response::builder().header(header::CONTENT_TYPE, "application/json")
+    json_download(&filename, array_text(&items, &prefix, &suffix))
+}
+
+fn json_download(filename: &str, text: String) -> Option<Response<Body>> {
+    Response::builder().header(header::CONTENT_TYPE, "application/json")
         .header(header::CONTENT_DISPOSITION, format!("attachment; filename=\"{filename}\""))
-        .header("x-nd-served-by", "gateway").body(Body::from(text)).ok()?)
+        .header("x-nd-served-by", "gateway").body(Body::from(text)).ok()
+}
+
+/// The whole-world export file (header and every entity, pictures embedded) and the world's slug.
+pub(crate) fn world_export_text(db: &Connection, uploads: &std::path::Path, wid: i64) -> Option<(String, String)> {
+    let w = db.query_row("SELECT * FROM worlds WHERE id = ?1", [wid], |r| crate::layout::row_map(r)).ok()?;
+    let slug = w.get("slug").and_then(|v| v.as_str())?.to_string();
+    let header_obj = json!({"world": {"name": w.get("name"), "slug": w.get("slug"), "description": w.get("description"), "accent": w.get("accent")}});
+    let header_text = nd_render::py_dumps_indent_as(&header_obj, 2, false);
+    let trimmed = header_text.trim_end();
+    let prefix = format!("{},\n  \"entities\": ", trimmed[..trimmed.len() - 1].trim_end());
+    let mut st = db.prepare("SELECT * FROM entities WHERE world_id = ?1").ok()?;
+    let entities = st.query_map([wid], |r| crate::layout::row_map(r)).ok()?.collect::<Result<Vec<_>, _>>().ok()?;
+    let items: Vec<Value> = entities.iter().map(|e| export_dict(db, uploads, e)).collect::<Option<_>>()?;
+    Some((slug, array_text(&items, &prefix, "\n}")))
 }
 
 /// `GET /export/book.zip` (app/main.py `world_export_book`): the world as a standalone HTML book zipped with the stylesheet

@@ -1,0 +1,189 @@
+{% extends "base.html" %}
+{% block title %}Automatic backups — {{ world.name if world else 'N&D World' }}{% endblock %}
+{% block content %}
+<div class="form-page ab-page" style="max-width:820px">
+  <h1>⏱ Automatic backups</h1>
+  <p><a href="/export">← Export &amp; Backup</a></p>
+  <p class="ab-dim">Copies of the whole server and of each world, to a disk, a PC or NAS, or a cloud service. Only data that changed since the last backup is uploaded.</p>
+  <div id="ab-tools" class="import-notice" role="alert" hidden>restic and rclone are not installed on this server. They are part of the official Docker image.</div>
+
+  <section class="export-option" id="ab-status-card">
+    <h2>Status</h2>
+    <p id="ab-job" role="status" aria-live="polite" hidden><span>Working:</span> <span id="ab-job-step"></span> <span id="ab-job-dest"></span></p>
+    <div id="ab-result" role="status" aria-live="polite"></div>
+    <div id="ab-restore-waiting" class="import-notice" hidden>
+      <span>A restore is waiting. Restart the server to apply it, or cancel it on the Export &amp; Backup page.</span>
+      <a href="/export">Export &amp; Backup</a>
+    </div>
+    <button type="button" id="ab-run" class="btn-primary">Back up now</button>
+  </section>
+
+  <section class="export-option" id="ab-pass-card">
+    <h2>Encryption passphrase</h2>
+    <p>Backups are encrypted with a passphrase that this server makes.</p>
+    <p class="ab-warn">Without the passphrase the backups cannot be restored if this server is lost. Keep a copy somewhere else, for example in a password manager.</p>
+    <p id="ab-pass-done" hidden>✔ The passphrase is set. It is not shown again.</p>
+    <div id="ab-pass-new" hidden>
+      <button type="button" id="ab-pass-make" class="btn-secondary">Make a passphrase</button>
+    </div>
+    <div id="ab-pass-show" hidden>
+      <p><code id="ab-pass-value" class="ab-pass" translate="no"></code></p>
+      <label class="ab-check"><input type="checkbox" id="ab-pass-saved"> <span>I have saved this passphrase somewhere safe</span></label>
+      <button type="button" id="ab-pass-confirm" class="btn-primary" disabled>Confirm</button>
+    </div>
+  </section>
+
+  <section class="export-option">
+    <h2>Destinations</h2>
+    <p id="ab-none" class="ab-dim">No destination yet.</p>
+    <ul id="ab-list" class="ab-list"></ul>
+
+    <form id="ab-form" class="ab-form" autocomplete="off">
+      <h3 id="ab-form-title">Add a destination</h3>
+      <label><span>Kind</span>
+        <select name="kind" id="ab-kind">
+          <option value="dropbox">Dropbox</option>
+          <option value="onedrive">Microsoft OneDrive</option>
+          <option value="local">A folder on this server (or a mounted share)</option>
+          <option value="smb">PC or NAS: Windows share (SMB)</option>
+          <option value="sftp">PC or NAS: SFTP</option>
+          <option value="webdav">PC or NAS: WebDAV</option>
+          <option value="nextcloud">Nextcloud</option>
+          <option value="drive">Google Drive</option>
+          <option value="box">Box</option>
+          <option value="mega">MEGA</option>
+          <option value="pcloud">pCloud</option>
+          <option value="rclone">Another service (rclone config section)</option>
+        </select>
+      </label>
+
+      <div class="ab-help" data-help="dropbox">
+        <strong>How to connect Dropbox</strong>
+        <ol>
+          <li><span>On your own computer, install rclone from</span> <a href="https://rclone.org/downloads/" target="_blank" rel="noopener noreferrer">rclone.org/downloads</a></li>
+          <li><span>Open a terminal (Windows: PowerShell) in the folder of rclone and run:</span> <code translate="no">rclone authorize "dropbox"</code></li>
+          <li>A browser opens. Sign in to Dropbox and allow access.</li>
+          <li>Copy the whole line that starts with { and ends with } from the terminal.</li>
+          <li>Paste it into the token field below, then save and press Test connection.</li>
+        </ol>
+        <p>The server renews the token by itself; you do this once.</p>
+      </div>
+      <div class="ab-help" data-help="onedrive" hidden>
+        <strong>How to connect Microsoft OneDrive</strong>
+        <ol>
+          <li><span>On your own computer, install rclone from</span> <a href="https://rclone.org/downloads/" target="_blank" rel="noopener noreferrer">rclone.org/downloads</a></li>
+          <li><span>Open a terminal (Windows: PowerShell) in the folder of rclone and run:</span> <code translate="no">rclone authorize "onedrive"</code></li>
+          <li>A browser opens. Sign in with your Microsoft account and allow access.</li>
+          <li>Copy the whole line that starts with { and ends with } from the terminal.</li>
+          <li>Paste it into the token field below within an hour and leave Drive ID empty: the server asks Microsoft which drive is yours. Then save and press Test connection.</li>
+        </ol>
+        <p>If the server cannot find the drive (for example for a SharePoint library), set up the same account on your computer and copy the two values:</p>
+        <p><code translate="no">rclone config</code> · <code translate="no">rclone config show</code></p>
+        <p>The lines are called drive_id and drive_type.</p>
+      </div>
+      <div class="ab-help" data-help="drive" hidden>
+        <strong>How to connect Google Drive</strong>
+        <p><span>On your own computer, run this, sign in, and paste the line with { } into the token field:</span> <code translate="no">rclone authorize "drive"</code></p>
+      </div>
+      <div class="ab-help" data-help="box" hidden>
+        <p><span>On your own computer, run this, sign in, and paste the line with { } into the token field:</span> <code translate="no">rclone authorize "box"</code></p>
+      </div>
+      <div class="ab-help" data-help="pcloud" hidden>
+        <p><span>On your own computer, run this, sign in, and paste the line with { } into the token field:</span> <code translate="no">rclone authorize "pcloud"</code></p>
+      </div>
+      <div class="ab-help" data-help="local" hidden>
+        <p>A full path inside the container, for example /backups. Mount a disk or share there: a folder on the same disk as the data does not survive that disk.</p>
+      </div>
+      <div class="ab-help" data-help="smb" hidden>
+        <p>Share a folder on the PC or NAS, then give its address, a user that may write there, and the folder as share/folder.</p>
+      </div>
+      <div class="ab-help" data-help="sftp" hidden>
+        <p>Turn on SSH / SFTP on the NAS or PC. Without a host key line the server's identity is not checked.</p>
+      </div>
+      <div class="ab-help" data-help="webdav" hidden>
+        <p>Turn on WebDAV on the NAS and give its address, for example http://nas.local:5005</p>
+      </div>
+      <div class="ab-help" data-help="nextcloud" hidden>
+        <p>In Nextcloud make an app password (Settings, Security) and use it here.</p>
+      </div>
+      <div class="ab-help" data-help="mega" hidden>
+        <p>Your MEGA e-mail and password. Two-factor sign-in is not supported by rclone for stored passwords.</p>
+      </div>
+      <div class="ab-help" data-help="rclone" hidden>
+        <p>On your own computer set the service up with rclone config, then paste the output of rclone config show for it. Settings that run programs or read server files are refused.</p>
+      </div>
+
+      <label><span>Name</span> <input type="text" name="name" maxlength="60" required></label>
+      <div id="ab-fields"></div>
+      <label><span id="ab-path-label">Folder on the destination</span> <input type="text" name="path" placeholder="nd-world-backup"></label>
+      <label class="ab-check"><input type="checkbox" name="encrypted" checked> <span>Encrypt (recommended)</span></label>
+      <p id="ab-plain-warning" class="ab-warn" hidden>Not encrypted: anyone who can read the destination can read every world, the accounts and the server's settings.</p>
+      <details>
+        <summary>These backups were made by another server</summary>
+        <label><span>Passphrase of those backups</span> <input type="password" name="passphrase" autocomplete="new-password"></label>
+      </details>
+      <label class="ab-check"><input type="checkbox" name="enabled" checked> <span>Include in scheduled backups</span></label>
+      <div>
+        <button type="submit" class="btn-primary">Save destination</button>
+        <button type="button" id="ab-cancel" class="btn-secondary" hidden>Cancel</button>
+      </div>
+      <p id="ab-form-message" role="status" aria-live="polite"></p>
+    </form>
+  </section>
+
+  <section class="export-option">
+    <h2>Schedule and retention</h2>
+    <form id="ab-settings" class="ab-form">
+      <label><span>Back up</span>
+        <select name="mode"><option value="off">Off</option><option value="daily">Every day</option><option value="weekly">Every week</option></select>
+      </label>
+      <label><span>Hour (server time, 0-23)</span> <input type="number" name="hour" min="0" max="23"></label>
+      <label><span>Day of the week</span>
+        <select name="weekday"><option value="0">Monday</option><option value="1">Tuesday</option><option value="2">Wednesday</option><option value="3">Thursday</option><option value="4">Friday</option><option value="5">Saturday</option><option value="6">Sunday</option></select>
+      </label>
+      <label><span>Keep daily backups</span> <input type="number" name="daily" min="0" max="3650"></label>
+      <label><span>Keep weekly backups</span> <input type="number" name="weekly" min="0" max="520"></label>
+      <label><span>Keep monthly backups</span> <input type="number" name="monthly" min="0" max="600"></label>
+      <label><span>Check the backups every (days, 0 = never)</span> <input type="number" name="check_days" min="0" max="365"></label>
+      <label class="ab-check"><input type="checkbox" name="worlds"> <span>Also back up each world on its own</span></label>
+      <div><button type="submit" class="btn-primary">Save schedule</button></div>
+      <p id="ab-settings-message" role="status" aria-live="polite"></p>
+    </form>
+  </section>
+
+  <section class="export-option" id="ab-snapshots-card" hidden>
+    <h2>Backups at this destination</h2>
+    <p><strong id="ab-snapshots-name" translate="no"></strong></p>
+    <p id="ab-snapshots-message" role="status" aria-live="polite"></p>
+    <div id="ab-full-confirm">
+      <p>Restoring the whole server replaces every world at the next restart. The current database is kept aside first. To confirm, type:</p>
+      <p><code id="ab-confirm-name" translate="no"></code></p>
+      <input type="text" id="ab-confirm" aria-label="Type the name to confirm">
+    </div>
+    <ul id="ab-snapshots" class="ab-list"></ul>
+  </section>
+
+  <section class="export-option">
+    <h2>What is in a backup</h2>
+    <p>A whole-server backup holds the database (every world, the accounts with their password hashes, and the settings including AI keys), all uploads, maps and map projects.</p>
+    <p>A world backup holds that world's data and files, without accounts, invite codes or share links.</p>
+    <p>Neither holds the backup passphrase or the destination passwords and tokens. After a restore on a new server, add the destinations again.</p>
+  </section>
+</div>
+<script src="/static/js/auto-backup.js?v={{ asset_v('js/auto-backup.js') }}" defer></script>
+<style>
+  .ab-page .export-option{background:var(--bg2);border:1px solid var(--border);border-radius:6px;padding:1rem 1.2rem;margin-bottom:1rem}
+  .ab-page .export-option h2{font-size:.95rem;margin:0 0 .5rem}
+  .ab-page .ab-dim{color:var(--text-dim);font-size:.85rem}
+  .ab-page .ab-warn{color:var(--danger,#d94848)}
+  .ab-page .ab-pass{font-size:1.15rem;user-select:all;overflow-wrap:anywhere}
+  .ab-page code{overflow-wrap:anywhere}
+  .ab-page .ab-form label{display:block;margin:.55rem 0}
+  .ab-page .ab-form input[type=text],.ab-page .ab-form input[type=password],.ab-page .ab-form input[type=number],.ab-page .ab-form select,.ab-page .ab-form textarea{display:block;width:100%;box-sizing:border-box;margin-top:.2rem}
+  .ab-page .ab-check{display:flex;gap:.5rem;align-items:center}
+  .ab-page .ab-help{border-left:3px solid var(--neon,#b44fff);padding:.2rem 0 .2rem .8rem;margin:.6rem 0;font-size:.88rem}
+  .ab-page .ab-list{list-style:none;padding:0}
+  .ab-page .ab-list li{border-top:1px solid rgba(128,128,128,.3);padding:.6rem 0;overflow-wrap:anywhere}
+  .ab-page .ab-list button{margin:.25rem .35rem 0 0}
+</style>
+{% endblock %}

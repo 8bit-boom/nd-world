@@ -1,0 +1,31 @@
+// The pure helpers of the Automatic backups page (static/js/auto-backup.js). Run: node --test rust/nd-gateway/tests/*.js
+'use strict';
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const core = require('../../../static/js/auto-backup.js');
+
+test('sizes are readable', () => {
+  assert.equal(core.sizeText(0), '0 B');
+  assert.equal(core.sizeText(2048), '2 KB');
+  assert.equal(core.sizeText(5 * 1048576), '5.0 MB');
+  assert.equal(core.sizeText(3 * 1073741824), '3.0 GB');
+});
+
+test('the latest run of a destination is told as success, failure or not yet', () => {
+  assert.deepEqual(core.lastRun(null), [['Not backed up yet.', '', false]]);
+  const good = core.lastRun({ at: 1000, ok: true, added_bytes: 2048, processed_bytes: 1048576 });
+  assert.equal(good[0][0], 'Last backup succeeded:');
+  assert.equal(good[1][1], '2 KB / 1.0 MB');
+  const bad = core.lastRun({ at: 1000, ok: false, error: 'the share is gone', last_success: 10, check_error: 'pack damaged' });
+  assert.deepEqual(bad.filter((r) => r[2]).map((r) => r[0]), ['Last backup failed:', '', 'The integrity check failed:']);
+});
+
+test('every label of the page has a Russian text', () => {
+  const ru = JSON.parse(fs.readFileSync(path.join(__dirname, '../../../static/i18n/ru.json'), 'utf8'));
+  const js = fs.readFileSync(path.join(__dirname, '../../../static/js/auto-backup.js'), 'utf8');
+  const labels = [...js.matchAll(/(?:line|say\("[\w-]+",|button|el\("\w+",|textContent =)\s*\(?\s*"([A-Z][^"]{2,})"/g)].map((m) => m[1]);
+  assert.ok(labels.length > 15);
+  assert.deepEqual(labels.filter((l) => !ru[l]), []);
+});

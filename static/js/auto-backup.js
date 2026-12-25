@@ -1,0 +1,332 @@
+/* The Automatic backups page (GM). Labels are written as whole text nodes so that the interface translation finds them. */
+(function (root) {
+  "use strict";
+  const API = "/api/backups/auto";
+
+  function sizeText(bytes) {
+    const n = Number(bytes) || 0;
+    if (n >= 1073741824) return (n / 1073741824).toFixed(1) + " GB";
+    if (n >= 1048576) return (n / 1048576).toFixed(1) + " MB";
+    if (n >= 1024) return Math.round(n / 1024) + " KB";
+    return n + " B";
+  }
+  /* what one destination's latest run is shown as: [label, detail, is it bad] */
+  function lastRun(last) {
+    if (!last || !last.at) return [["Not backed up yet.", "", false]];
+    const when = new Date(last.at * 1000).toLocaleString();
+    const out = [];
+    if (last.ok) {
+      out.push(["Last backup succeeded:", when, false]);
+      out.push(["New data uploaded:", sizeText(last.added_bytes) + " / " + sizeText(last.processed_bytes), false]);
+    } else {
+      out.push(["Last backup failed:", when, true]);
+      out.push(["", last.error, true]);
+      if (last.last_success) out.push(["Last successful backup:", new Date(last.last_success * 1000).toLocaleString(), false]);
+    }
+    if (last.warning) out.push(["Warning:", last.warning, true]);
+    if (last.check_error) out.push(["The integrity check failed:", last.check_error, true]);
+    else if (last.check_at) out.push(["Last integrity check passed:", new Date(last.check_at * 1000).toLocaleDateString(), false]);
+    return out;
+  }
+
+  function start() {
+    const $ = function (id) { return document.getElementById(id); };
+    const form = $("ab-form");
+    if (!form) return;
+    let data = null;
+    let editing = null;
+    let shown = null;
+    let timer = null;
+    let settingsFilled = false;
+
+    function el(tag, text, cls) {
+      const e = document.createElement(tag);
+      if (text !== undefined) e.textContent = text;
+      if (cls) e.className = cls;
+      return e;
+    }
+    /* a translatable label followed by data that is never translated */
+    function line(label, value, bad) {
+      const p = el("p", undefined, bad ? "ab-warn" : "ab-dim");
+      if (label) p.appendChild(el("span", label));
+      if (value) {
+        const v = el("span", (label ? " " : "") + value);
+        v.setAttribute("translate", "no");
+        p.appendChild(v);
+      }
+      return p;
+    }
+    function button(label, cls, onClick) {
+      const b = el("button", label, cls || "btn-secondary");
+      b.type = "button";
+      b.addEventListener("click", onClick);
+      return b;
+    }
+    function call(path, body) {
+      const init = { credentials: "same-origin" };
+      if (body !== undefined) {
+        init.method = "POST";
+        init.headers = { "Content-Type": "application/json" };
+        init.body = JSON.stringify(body);
+      }
+      return fetch(API + path, init).then(function (r) {
+        return r.json().catch(function () { return {}; }).then(function (j) {
+          if (!r.ok) throw new Error(j.detail || "The request failed");
+          return j;
+        });
+      });
+    }
+    function say(id, text, bad) {
+      const e = $(id);
+      e.textContent = text || "";
+      e.className = bad ? "ab-warn" : "ab-dim";
+    }
+
+    /* ── the form ── */
+    function fields() {
+      const kind = $("ab-kind").value;
+      const spec = data && data.kinds.find(function (k) { return k.id === kind; });
+      const box = $("ab-fields");
+      box.textContent = "";
+      (spec ? spec.fields : []).forEach(function (f) {
+        const label = el("label");
+        label.appendChild(el("span", f.label));
+        const long = f.key === "token" || f.key === "key_pem" || f.key === "section";
+        const input = document.createElement(long ? "textarea" : "input");
+        if (long) input.rows = f.key === "token" ? 4 : 7;
+        else input.type = f.secret ? "password" : "text";
+        input.name = "field:" + f.key;
+        input.setAttribute("autocomplete", f.secret ? "new-password" : "off");
+        input.setAttribute("spellcheck", "false");
+        input.setAttribute("data-nd-paste", "off");
+        if (editing) {
+          if (editing.fields[f.key]) input.value = editing.fields[f.key];
+          if (editing.secrets_saved.indexOf(f.key) >= 0) input.placeholder = "Saved. Leave empty to keep it";
+        }
+        label.appendChild(input);
+        box.appendChild(label);
+      });
+      document.querySelectorAll(".ab-help").forEach(function (h) { h.hidden = h.getAttribute("data-help") !== kind; });
+      $("ab-path-label").textContent = kind === "local" ? "Folder on this server" : "Folder on the destination";
+      form.elements.path.placeholder = kind === "local" ? "/backups/nd-world" : kind === "smb" ? "share/nd-world-backup" : "nd-world-backup";
+    }
+    function edit(d) {
+      editing = d;
+      form.reset();
+      $("ab-kind").value = d ? d.kind : "dropbox";
+      $("ab-kind").disabled = !!d;
+      $("ab-form-title").textContent = d ? "Change a destination" : "Add a destination";
+      $("ab-cancel").hidden = !d;
+      if (d) {
+        form.elements.name.value = d.name;
+        form.elements.path.value = d.path;
+        form.elements.encrypted.checked = d.encrypted;
+        form.elements.enabled.checked = d.enabled;
+      }
+      $("ab-plain-warning").hidden = form.elements.encrypted.checked;
+      fields();
+    }
+    $("ab-kind").addEventListener("change", fields);
+    form.elements.encrypted.addEventListener("change", function () { $("ab-plain-warning").hidden = form.elements.encrypted.checked; });
+    $("ab-cancel").addEventListener("click", function () { edit(null); say("ab-form-message", ""); });
+    form.addEventListener("submit", function (ev) {
+      ev.preventDefault();
+      const body = {
+        id: editing ? editing.id : "", kind: $("ab-kind").value, name: form.elements.name.value, path: form.elements.path.value,
+        encrypted: form.elements.encrypted.checked, enabled: form.elements.enabled.checked, passphrase: form.elements.passphrase.value, fields: {},
+      };
+      form.querySelectorAll("#ab-fields [name]").forEach(function (i) { body.fields[i.name.slice(6)] = i.value; });
+      say("ab-form-message", "Saving");
+      call("/destinations", body).then(function () {
+        edit(null);
+        say("ab-form-message", "Saved. Now press Test connection.");
+        return load();
+      }).catch(function (e) { say("ab-form-message", e.message, true); });
+    });
+
+    /* ── destinations ── */
+    function destinations() {
+      const list = $("ab-list");
+      list.textContent = "";
+      $("ab-none").hidden = data.destinations.length > 0;
+      data.destinations.forEach(function (d) {
+        const li = el("li");
+        const name = el("strong", d.name);
+        name.setAttribute("translate", "no");
+        li.appendChild(name);
+        li.appendChild(line("", d.kind + " · " + d.path));
+        if (!d.encrypted) li.appendChild(line("Not encrypted", "", true));
+        if (!d.enabled) li.appendChild(line("Not part of scheduled backups", ""));
+        lastRun(d.last).forEach(function (row) { li.appendChild(line(row[0], row[1], row[2])); });
+        const note = el("p", "", "ab-dim ab-test");
+        note.setAttribute("role", "status");
+        li.appendChild(button("Test connection", "btn-secondary", function () {
+          note.className = "ab-dim ab-test";
+          note.textContent = "Testing";
+          call("/destinations/" + d.id + "/test", {}).then(function (j) {
+            note.textContent = j.message;
+            if (!j.ok) note.className = "ab-warn ab-test";
+          }).catch(function (e) { note.textContent = e.message; note.className = "ab-warn ab-test"; });
+        }));
+        li.appendChild(button("Back up now", "btn-secondary", function () { run(d.id); }));
+        li.appendChild(button("Show backups", "btn-secondary", function () { snapshots(d); }));
+        li.appendChild(button("Change", "btn-secondary", function () { edit(d); form.scrollIntoView(); }));
+        const remove = button("Remove", "btn-secondary", function () {
+          if (!remove.dataset.armed) {
+            remove.dataset.armed = "1";
+            remove.textContent = "Press again to remove";
+            note.textContent = "The backups stored there are not deleted.";
+            return;
+          }
+          call("/destinations/" + d.id + "/delete", {}).then(load).catch(function (e) { note.textContent = e.message; });
+        });
+        li.appendChild(remove);
+        li.appendChild(note);
+        list.appendChild(li);
+      });
+    }
+
+    function run(id) {
+      call("/run", { destination: id || "" }).then(load).catch(function (e) { say("ab-result", e.message, true); });
+    }
+    $("ab-run").addEventListener("click", function () { run(""); });
+
+    /* ── restore ── */
+    function restore(d, s, action) {
+      say("ab-snapshots-message", "Starting");
+      call("/destinations/" + d.id + "/restore", { snapshot: s.id, action: action, confirm: $("ab-confirm").value }).then(function () {
+        say("ab-snapshots-message", "Started. Watch the status at the top of the page.");
+        return load();
+      }).catch(function (e) { say("ab-snapshots-message", e.message, true); });
+    }
+    function snapshots(d) {
+      shown = d;
+      $("ab-snapshots-card").hidden = false;
+      $("ab-snapshots-name").textContent = d.name;
+      $("ab-snapshots").textContent = "";
+      say("ab-snapshots-message", "Loading");
+      $("ab-snapshots-card").scrollIntoView();
+      call("/destinations/" + d.id + "/snapshots").then(function (j) {
+        if (shown !== d) return;
+        say("ab-snapshots-message", j.snapshots.length ? "" : "No backups there yet.");
+        j.snapshots.forEach(function (s) {
+          const li = el("li");
+          li.appendChild(el("strong", s.kind === "full" ? "Whole server" : "World"));
+          if (s.world) li.appendChild(line("", s.world.slug));
+          li.appendChild(line("", new Date(s.time).toLocaleString()));
+          if (s.kind === "full") {
+            li.appendChild(button("Restore the whole server", "btn-secondary", function () { restore(d, s, "full"); }));
+          } else {
+            li.appendChild(button("Prepare import file", "btn-secondary", function () { restore(d, s, "world_download"); }));
+            li.appendChild(button("Restore as a new world", "btn-primary", function () { restore(d, s, "world_import"); }));
+          }
+          $("ab-snapshots").appendChild(li);
+        });
+      }).catch(function (e) { say("ab-snapshots-message", e.message, true); });
+    }
+
+    /* ── status ── */
+    function result(job) {
+      const box = $("ab-result");
+      box.textContent = "";
+      if (!job || job.kind === "settings" || job.kind === "test") return;
+      const r = job.result || {};
+      if (!job.ok) {
+        box.appendChild(line("The last job failed:", job.error, true));
+        return;
+      }
+      if (job.kind === "backup") {
+        box.appendChild(line("The backup finished.", ""));
+      } else if (job.kind === "restore_full") {
+        box.appendChild(line("The restore is staged. Restart the server to apply it.", ""));
+      } else if (job.kind === "world_download") {
+        const a = el("a", "Download the import file", "btn-primary");
+        a.href = API + "/download/" + encodeURIComponent(r.download);
+        box.appendChild(a);
+        box.appendChild(line("Import it on the Worlds page into a world of your choice. It holds the entries and their pictures.", ""));
+      } else if (job.kind === "world_import" && r.world) {
+        box.appendChild(line("A new world was made:", r.world.name));
+        const a = el("a", "Open the new world", "btn-secondary");
+        a.href = "/?w=" + encodeURIComponent(r.world.slug);
+        box.appendChild(a);
+        const list = function (label, counts) {
+          const text = Object.keys(counts || {}).map(function (k) { return k + " " + counts[k]; }).join(", ");
+          if (text) box.appendChild(line(label, text));
+        };
+        list("Restored:", r.imported);
+        list("Not restored into the new world:", r.not_imported);
+        box.appendChild(line("Nobody was made a member of the new world. Add players on the Worlds page.", ""));
+      }
+    }
+    function fillSettings() {
+      const f = $("ab-settings").elements;
+      f.mode.value = data.schedule.mode;
+      f.hour.value = data.schedule.hour;
+      f.weekday.value = data.schedule.weekday;
+      f.daily.value = data.keep.daily;
+      f.weekly.value = data.keep.weekly;
+      f.monthly.value = data.keep.monthly;
+      f.check_days.value = data.check_days;
+      f.worlds.checked = data.worlds;
+    }
+    function render() {
+      $("ab-tools").hidden = data.tools.restic && data.tools.rclone;
+      const busy = !!data.job;
+      $("ab-job").hidden = !busy;
+      $("ab-run").disabled = busy || !data.destinations.length;
+      if (busy) {
+        $("ab-job-step").textContent = data.job.step;
+        $("ab-job-dest").textContent = data.job.destination || "";
+        $("ab-result").textContent = "";
+      } else {
+        result(data.last_job);
+      }
+      $("ab-restore-waiting").hidden = !data.restore_waiting;
+      const p = data.passphrase;
+      $("ab-pass-done").hidden = !p.confirmed;
+      $("ab-pass-new").hidden = p.confirmed || p.exists;
+      $("ab-pass-show").hidden = p.confirmed || !p.exists;
+      $("ab-pass-value").textContent = p.value || "";
+      $("ab-confirm-name").textContent = data.confirm_name;
+      if (!settingsFilled) { settingsFilled = true; fillSettings(); }
+    }
+    function load() {
+      return call("").then(function (j) {
+        const first = !data;
+        const changed = !data || JSON.stringify(data.destinations) !== JSON.stringify(j.destinations);
+        data = j;
+        render();
+        if (changed) destinations();
+        if (first) fields();
+        root.clearTimeout(timer);
+        if (data.job) timer = root.setTimeout(load, 1500);
+      }).catch(function (e) { say("ab-result", e.message, true); });
+    }
+
+    $("ab-pass-make").addEventListener("click", function () {
+      call("/passphrase", {}).then(load).catch(function (e) { say("ab-result", e.message, true); });
+    });
+    $("ab-pass-saved").addEventListener("change", function () { $("ab-pass-confirm").disabled = !$("ab-pass-saved").checked; });
+    $("ab-pass-confirm").addEventListener("click", function () {
+      call("/passphrase/confirm", { saved: true }).then(load).catch(function (e) { say("ab-result", e.message, true); });
+    });
+    $("ab-settings").addEventListener("submit", function (ev) {
+      ev.preventDefault();
+      const f = $("ab-settings").elements;
+      call("/settings", {
+        schedule: { mode: f.mode.value, hour: f.hour.value, weekday: f.weekday.value },
+        keep: { daily: f.daily.value, weekly: f.weekly.value, monthly: f.monthly.value },
+        check_days: f.check_days.value, worlds: f.worlds.checked,
+      }).then(function () { say("ab-settings-message", "Saved."); return load(); })
+        .catch(function (e) { say("ab-settings-message", e.message, true); });
+    });
+    load();
+  }
+
+  const api = { sizeText: sizeText, lastRun: lastRun };
+  if (typeof module !== "undefined" && module.exports) module.exports = api;
+  if (typeof document !== "undefined") {
+    if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", start);
+    else start();
+  }
+})(typeof window !== "undefined" ? window : globalThis);

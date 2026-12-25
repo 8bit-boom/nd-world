@@ -26,6 +26,7 @@ pub mod entity_fields;
 pub mod ai_stats;
 pub mod archive_import;
 pub mod archive_export;
+pub mod auto_backup;
 pub mod audience;
 pub mod doc_import;
 pub mod calendar;
@@ -408,6 +409,9 @@ async fn handle_inner(State(app): State<App>, req: Request<Body>) -> Response {
         return archive_export::serve(app.cfg.clone(), req).await.unwrap_or_else(|| {
             axum::http::Response::builder().status(axum::http::StatusCode::NOT_IMPLEMENTED).body(axum::body::Body::empty()).unwrap()
         });
+    }
+    if auto_backup::handles(req.method(), req.uri().path()) {
+        return auto_backup::serve(app.cfg.clone(), req).await;
     }
     if doc_import::handles(req.method(), req.uri().path()) {
         return doc_import::serve(app.cfg.clone(), req).await.unwrap_or_else(|| {

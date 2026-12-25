@@ -1,0 +1,352 @@
+//! Running a backup: one job at a time per server, on its own thread (never on the threads that answer pages or chat), and the schedule.
+
+use std::collections::HashMap;
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex};
+
+use serde_json::{json, Value};
+
+use super::engine::Repo;
+use super::settings::{self, Destination, RunState, Settings};
+use super::stage;
+use crate::config::Config;
+use crate::util::now_secs;
+
+/// The name every snapshot carries as its host, whatever the container is called today: retention and "what changed" are grouped by it.
+pub const HOST: &str = "nd-world";
+
+type Jobs = Mutex<HashMap<PathBuf, Value>>;
+
+fn running() -> &'static Jobs {
+    static R: std::sync::OnceLock<Jobs> = std::sync::OnceLock::new();
+    R.get_or_init(Default::default)
+}
+
+fn finished() -> &'static Jobs {
+    static F: std::sync::OnceLock<Jobs> = std::sync::OnceLock::new();
+    F.get_or_init(Default::default)
+}
+
+fn locked(jobs: &Jobs) -> std::sync::MutexGuard<'_, HashMap<PathBuf, Value>> {
+    jobs.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// The one job slot of a data folder. Dropping it (also on a panic) frees the slot and keeps the job's result for the page.
+pub struct Slot {
+    key: PathBuf,
+    result: Option<Value>,
+    kind: String,
+}
+
+impl Slot {
+    pub fn take(cfg: &Config, kind: &str) -> Option<Slot> {
+        let key = settings::base(cfg);
+        let mut map = locked(running());
+        if map.contains_key(&key) {
+            return None;
+        }
+        map.insert(key.clone(), json!({"kind": kind, "step": "Starting", "started": now_secs()}));
+        Some(Slot { key, result: None, kind: kind.into() })
+    }
+
+    pub fn step(&self, step: &str, destination: &str) {
+        if let Some(job) = locked(running()).get_mut(&self.key) {
+            job["step"] = json!(step);
+            job["destination"] = json!(destination);
+        }
+    }
+
+    pub fn finish(&mut self, result: Result<Value, String>) {
+        let mut v = match result {
+            Ok(v) => json!({"ok": true, "result": v}),
+            Err(e) => json!({"ok": false, "error": e}),
+        };
+        v["kind"] = json!(self.kind);
+        v["at"] = json!(now_secs());
+        self.result = Some(v);
+    }
+}
+
+impl Drop for Slot {
+    fn drop(&mut self) {
+        let result = self.result.take().unwrap_or_else(|| json!({"ok": false, "kind": self.kind, "error": "The job stopped unexpectedly", "at": now_secs()}));
+        locked(finished()).insert(self.key.clone(), result);
+        locked(running()).remove(&self.key);
+    }
+}
+
+pub fn current(cfg: &Config) -> Option<Value> {
+    locked(running()).get(&settings::base(cfg)).cloned()
+}
+
+pub fn last_job(cfg: &Config) -> Option<Value> {
+    locked(finished()).get(&settings::base(cfg)).cloned()
+}
+
+/// What a destination's repository needs before it is written: it is there, or it is made (only the first time).
+pub fn ensure_repository(cfg: &Config, repo: &Repo, dest: &Destination) -> Result<(), String> {
+    if !repo.probe()? {
+        if dest.initialized {
+            return Err("The backup repository that was here is gone (is the disk or share mounted?). Nothing was made. If this is intended, remove the destination and add it again".into());
+        }
+        repo.ok(&["init"], false)?;
+    }
+    if !dest.initialized {
+        let id = dest.id.clone();
+        settings::update(cfg, |s| {
+            if let Some(d) = s.destinations.iter_mut().find(|d| d.id == id) {
+                d.initialized = true;
+            }
+            Ok(())
+        })?;
+    }
+    Ok(())
+}
+
+#[derive(Default)]
+struct Totals {
+    added: u64,
+    processed: u64,
+    warning: String,
+}
+
+fn backup_one(repo: &Repo, tag: &str, excludes: &[String], paths: &[PathBuf], world: bool, totals: &mut Totals) -> Result<(), String> {
+    let mut args: Vec<String> = ["backup", "--json", "--host", HOST, "--group-by", "host,tags", "--retry-lock", "2m", "--tag", tag, "--ignore-ctime"].map(String::from).to_vec();
+    if world {
+        // a staged copy (another disk) is new each time: size and time say whether it changed
+        args.push("--ignore-inode".into());
+    }
+    for e in excludes {
+        args.push("--exclude".into());
+        args.push(e.clone());
+    }
+    args.extend(paths.iter().map(|p| p.to_string_lossy().to_string()));
+    let args: Vec<&str> = args.iter().map(String::as_str).collect();
+    let out = repo.raw(&args, true, Some(Box::new(|_| {})))?;
+    // 3: the snapshot was made, but some files could not be read
+    if out.code != 0 && out.code != 3 {
+        return Err(repo.failure(&out));
+    }
+    if out.code == 3 {
+        totals.warning = format!("Some files could not be read: {}", repo.redact(&out.stderr));
+    }
+    let summary = out.stdout.lines().rev().filter_map(|l| serde_json::from_str::<Value>(l).ok()).find(|v| v["message_type"] == "summary").ok_or("restic gave no summary")?;
+    totals.added += summary["data_added_packed"].as_u64().or_else(|| summary["data_added"].as_u64()).unwrap_or(0);
+    totals.processed += summary["total_bytes_processed"].as_u64().unwrap_or(0);
+    Ok(())
+}
+
+fn retention(repo: &Repo, keep: &settings::Keep) -> Result<(), String> {
+    if keep.daily + keep.weekly + keep.monthly == 0 {
+        return Ok(());
+    }
+    let (d, w, m) = (keep.daily.to_string(), keep.weekly.to_string(), keep.monthly.to_string());
+    let mut args = vec!["forget", "--prune", "--host", HOST, "--group-by", "host,tags", "--retry-lock", "2m"];
+    for (flag, v, n) in [("--keep-daily", &d, keep.daily), ("--keep-weekly", &w, keep.weekly), ("--keep-monthly", &m, keep.monthly)] {
+        if n > 0 {
+            args.extend([flag, v.as_str()]);
+        }
+    }
+    repo.ok(&args, true).map(|_| ())
+}
+
+struct Staged {
+    full: stage::Full,
+    worlds: Vec<stage::World>,
+}
+
+fn destination_run(cfg: &Config, s: &Settings, dest: &Destination, staged: &Staged, slot: &Slot, totals: &mut Totals) -> Result<(), String> {
+    let repo = Repo::open(cfg, dest, s.passphrase_for(dest)?)?;
+    slot.step("Connecting", &dest.name);
+    ensure_repository(cfg, &repo, dest)?;
+    // only locks whose program is gone are removed
+    let _ = repo.raw(&["unlock"], false, None);
+    slot.step("Backing up everything", &dest.name);
+    backup_one(&repo, "full", &stage::excludes(cfg), &staged.full.paths, false, totals)?;
+    for w in &staged.worlds {
+        slot.step("Backing up each world", &dest.name);
+        let tag = format!("world-{}-{}", w.id, w.slug.chars().filter(|c| c.is_ascii_alphanumeric() || *c == '-').take(60).collect::<String>());
+        backup_one(&repo, &tag, &[], std::slice::from_ref(&w.dir), true, totals).map_err(|e| format!("World \"{}\": {e}", w.name))?;
+    }
+    slot.step("Removing old snapshots", &dest.name);
+    retention(&repo, &s.keep)?;
+    let checked = settings::load_state(cfg).destinations.get(&dest.id).map_or(0, |r| r.check_at);
+    if s.check_days > 0 && now_secs() as i64 - checked >= i64::from(s.check_days) * 86400 {
+        slot.step("Checking the repository", &dest.name);
+        let result = repo.ok(&["check", "--retry-lock", "2m"], true);
+        let id = dest.id.clone();
+        let error = result.as_ref().err().cloned().unwrap_or_default();
+        settings::update_state(cfg, |st| {
+            let r = st.destinations.entry(id).or_default();
+            r.check_at = now_secs() as i64;
+            r.check_error = error;
+        });
+        result.map_err(|e| format!("The integrity check failed: {e}"))?;
+    }
+    Ok(())
+}
+
+fn record(cfg: &Config, id: &str, result: &Result<(), String>, totals: &Totals, worlds: u32) {
+    let now = now_secs() as i64;
+    settings::update_state(cfg, |st| {
+        let r: &mut RunState = st.destinations.entry(id.to_string()).or_default();
+        r.at = now;
+        r.ok = result.is_ok();
+        r.error = result.as_ref().err().cloned().unwrap_or_default();
+        r.warning = totals.warning.clone();
+        r.added_bytes = totals.added;
+        r.processed_bytes = totals.processed;
+        r.worlds = worlds;
+        if result.is_ok() {
+            r.failures = 0;
+            r.last_success = now;
+        } else {
+            r.failures += 1;
+        }
+    });
+}
+
+/// Backs up to every enabled destination (or only `only`). One destination failing does not stop the others.
+pub fn run(cfg: &Config, slot: &Slot, only: Option<&str>) -> Result<Value, String> {
+    let s = settings::load(cfg)?;
+    let chosen: Vec<Destination> = s.destinations.iter().filter(|d| match only {
+        Some(id) => d.id == id,
+        None => d.enabled,
+    }).cloned().collect();
+    if chosen.is_empty() {
+        return Err("There is no destination to back up to".into());
+    }
+    slot.step("Preparing the copy of the database", "");
+    let staged = stage::full(cfg).and_then(|full| {
+        let worlds = if s.worlds { stage::worlds(cfg, &full.snapshot)? } else { vec![] };
+        Ok(Staged { full, worlds })
+    });
+    let mut report = vec![];
+    let mut failed = vec![];
+    for dest in &chosen {
+        let mut totals = Totals::default();
+        let result = match &staged {
+            Ok(staged) => destination_run(cfg, &s, dest, staged, slot, &mut totals),
+            Err(e) => Err(e.clone()),
+        };
+        let worlds = staged.as_ref().map_or(0, |s| s.worlds.len() as u32);
+        record(cfg, &dest.id, &result, &totals, worlds);
+        if let Err(e) = &result {
+            eprintln!("nd-gateway: automatic backup to \"{}\" failed: {e}", dest.name);
+            failed.push(format!("{}: {e}", dest.name));
+        }
+        report.push(json!({"destination": dest.name, "ok": result.is_ok(), "added_bytes": totals.added, "processed_bytes": totals.processed, "worlds": worlds}));
+    }
+    stage::clean(cfg);
+    if failed.is_empty() {
+        Ok(json!({"destinations": report}))
+    } else {
+        Err(failed.join("\n"))
+    }
+}
+
+/// Starts `work` in the job slot on its own thread. False when a job is already running.
+pub fn start(cfg: &Arc<Config>, kind: &str, work: impl FnOnce(&Config, &Slot) -> Result<Value, String> + Send + 'static) -> bool {
+    let Some(mut slot) = Slot::take(cfg, kind) else { return false };
+    let cfg = cfg.clone();
+    std::thread::Builder::new()
+        .name("nd-backup".into())
+        .spawn(move || {
+            let result = work(&cfg, &slot);
+            slot.finish(result);
+        })
+        .is_ok()
+}
+
+// ── the schedule ────────────────────────────────────────────────────────────────────────────────────────────────────
+
+/// The latest moment at or before `now` when the schedule asked for a run, in the server's local time.
+pub fn last_slot(s: &settings::Schedule, now: i64) -> Option<i64> {
+    if !matches!(s.mode.as_str(), "daily" | "weekly") {
+        return None;
+    }
+    for back in 0..9 {
+        // SAFETY: localtime_r and mktime work on a `tm` this function owns
+        let (slot, weekday) = unsafe {
+            let t = now as libc::time_t;
+            let mut tm: libc::tm = std::mem::zeroed();
+            if libc::localtime_r(&t, &mut tm).is_null() {
+                return None;
+            }
+            tm.tm_mday -= back;
+            tm.tm_hour = s.hour.min(23) as i32;
+            tm.tm_min = 0;
+            tm.tm_sec = 0;
+            tm.tm_isdst = -1;
+            let at = libc::mktime(&mut tm);
+            (at as i64, (tm.tm_wday + 6) % 7)
+        };
+        if slot <= now && (s.mode == "daily" || weekday as u32 == s.weekday % 7) {
+            return Some(slot);
+        }
+    }
+    None
+}
+
+/// A run is due when a slot has passed since the schedule was saved that no run has answered (a server that was off catches up once).
+pub fn due(schedule: &settings::Schedule, last_scheduled: i64, now: i64) -> bool {
+    last_slot(schedule, now).is_some_and(|slot| slot > last_scheduled.max(schedule.since))
+}
+
+/// One look at the schedule; starts a run when one is due.
+pub fn tick(cfg: &Arc<Config>, now: i64) -> bool {
+    let Ok(s) = settings::load(cfg) else { return false };
+    if !s.destinations.iter().any(|d| d.enabled) || !due(&s.schedule, settings::load_state(cfg).last_scheduled, now) {
+        return false;
+    }
+    let started = start(cfg, "backup", |cfg, slot| run(cfg, slot, None));
+    if started {
+        settings::update_state(cfg, |st| st.last_scheduled = now);
+    }
+    started
+}
+
+/// Looks once a minute. A job that is already running puts a due run off to the next look.
+pub fn scheduler(cfg: &Arc<Config>) {
+    let cfg = cfg.clone();
+    std::thread::spawn(move || loop {
+        std::thread::sleep(std::time::Duration::from_secs(60));
+        tick(&cfg, now_secs() as i64);
+    });
+}
+
+/// What the GM's banner says, if anything: a destination whose latest run failed.
+pub fn warning(cfg: &Config) -> Option<String> {
+    let s = settings::load(cfg).ok()?;
+    if s.destinations.is_empty() {
+        return None;
+    }
+    let state = settings::load_state(cfg);
+    let failed: Vec<&str> = s.destinations.iter().filter(|d| d.enabled && state.destinations.get(&d.id).is_some_and(|r| r.failures > 0)).map(|d| d.name.as_str()).collect();
+    (!failed.is_empty()).then(|| failed.join(", "))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use settings::Schedule;
+
+    #[test]
+    fn daily_and_weekly_slots() {
+        let now = 1_800_000_000; // a Friday
+        let daily = Schedule { mode: "daily".into(), hour: 3, weekday: 0, since: 0 };
+        let slot = last_slot(&daily, now).unwrap();
+        assert!(slot <= now && now - slot < 25 * 3600);
+        assert!(due(&daily, 0, now));
+        assert!(!due(&daily, slot, now), "already answered");
+        assert!(due(&daily, slot - 1, now));
+        assert!(!due(&Schedule { since: now, ..daily.clone() }, 0, now), "a slot before the schedule was saved is not missed");
+        let next = last_slot(&daily, slot + 86400 + 3600).unwrap();
+        assert!((next - slot - 86400).abs() <= 3600);
+        let weekly = Schedule { mode: "weekly".into(), weekday: 0, ..daily.clone() };
+        let w = last_slot(&weekly, now).unwrap();
+        assert!(w <= now && now - w < 8 * 86400);
+        assert_eq!(last_slot(&weekly, w + 3 * 86400), Some(w));
+        assert_eq!(last_slot(&Schedule::default(), now), None);
+    }
+}
