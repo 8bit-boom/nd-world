@@ -114,6 +114,23 @@ pub fn maps_page(pages: &Pages, cfg: &Config, uri: &Uri, headers: &HeaderMap) ->
             .and_then(|slug| crate::cartographer::workspace_url("schematic", slug));
         schematic.insert("workspace_url".into(), json!(url));
     }
+    // a strict map's picture, in any size, is not for someone who does not edit Maps: their card shows none (never the thumbnail)
+    if !crate::pages::edit_level(&p, &world, "maps")? {
+        let data_dir = cfg.db_path.parent()?;
+        for schematic in &mut schematics {
+            let url = schematic.get("image_url").and_then(Value::as_str).unwrap_or("");
+            let picture = url.split_once("/uploads/").map(|(_, rel)| percent_encoding::percent_decode_str(rel).decode_utf8_lossy().into_owned());
+            let veiled = crate::edits::map_is_strict(schematic).unwrap_or(true)
+                || match picture {
+                    Some(rel) => crate::upload_access::strict_locked(&db, data_dir, p.user_id, &rel)?,
+                    None => false,
+                };
+            if veiled {
+                schematic.insert("veiled".into(), json!(true));
+                schematic.insert("image_url".into(), Value::Null);
+            }
+        }
+    }
     let sfold = |s: &Map<String, Value>| crate::map_folders::norm(s.get("folder").and_then(|v| v.as_str()).unwrap_or(""));
     let mfold = |m: &Value| m["folder"].as_str().unwrap_or("").to_string();
     let all_folders: Vec<String> = maps.iter().map(mfold).chain(schematics.iter().map(sfold)).collect();

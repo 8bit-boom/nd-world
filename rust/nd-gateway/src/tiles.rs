@@ -204,9 +204,22 @@ pub fn meta_for(cfg: &Config, slug: &str, src: &Path, map_w: i64, map_h: i64) ->
     Meta::None
 }
 
-/// `GET /map-tiles/<key>/<z>/<x>_<y>.webp` (`serve_map_tile`): one tile of a finished pyramid, or Python's 404
+/// Whether the signed-in viewer may have the tiles under `key`: the rule for the map's picture under uploads/ (`upload_access`), by
+/// the world the map's own file names. Someone who cannot be told apart from a stranger may not.
+fn may_view_tiles(cfg: &Config, uri: &axum::http::Uri, headers: &HeaderMap, key: &str) -> Option<bool> {
+    let db = crate::writes::open(cfg)?;
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).ok()?.as_secs();
+    let p = crate::layout::build(&db, cfg, "GET", uri, headers, now)?;
+    let slug = key.rsplit_once('-').map_or(key, |(slug, _)| slug);
+    if p.is_gm {
+        return Some(true);
+    }
+    crate::upload_access::may_view(&db, cfg.db_path.parent()?, p.user_id, &format!("maps/{slug}.webp"))
+}
+
+/// `GET /map-tiles/<key>/<z>/<x>_<y>.webp` (`serve_map_tile`): one tile of a finished pyramid for someone of the map's world
 pub async fn serve_tile(cfg: &Config, method: &Method, uri: &axum::http::Uri, headers: &HeaderMap) -> Option<Response<Body>> {
-    if method != Method::GET || [header::RANGE, header::IF_NONE_MATCH, header::IF_MODIFIED_SINCE, header::IF_MATCH, header::IF_UNMODIFIED_SINCE, header::IF_RANGE].iter().any(|h| headers.contains_key(h)) {
+    if method != Method::GET && method != Method::HEAD {
         return None;
     }
     let rest = uri.path().strip_prefix("/map-tiles/")?;
@@ -224,6 +237,13 @@ pub async fn serve_tile(cfg: &Config, method: &Method, uri: &axum::http::Uri, he
     let (x, y) = stem.split_once('_').or_else(|| stem.strip_prefix('-').and_then(|r| r.split_once('_')).map(|_| ("", "")))?;
     if x.is_empty() || !signed(x) || !signed(y) {
         return None;
+    }
+    let (cfg2, uri2, headers2, key2) = (cfg.clone(), uri.clone(), headers.clone(), key.to_string());
+    let allowed = tokio::task::spawn_blocking(move || may_view_tiles(&cfg2, &uri2, &headers2, &key2)).await.ok().flatten();
+    if allowed != Some(true) {
+        let mut refused = crate::idpages::refusal(404);
+        refused.headers_mut().insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+        return Some(refused);
     }
     let base = find(cfg, key)?;
     let path = base.join(z).join(tile);

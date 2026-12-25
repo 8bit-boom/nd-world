@@ -14,7 +14,8 @@ list is dominated by invalid/test-only probes and the explicit exceptions above,
 
 ## Uploads are per world (2026-12-25, branch `claude/github-repos-review-nett3f`)
 - [x] `GET /uploads/...` serves a world's file only to that world's members and the GM; a chat attachment (and its transcription) is used only by its uploader or the GM (`upload_access.rs`, table `upload_owners`, `tests/upload_access.rs`; README "Who can see uploaded files").
-- Not covered: `/map-tiles/<key>/...` (no world check; the key holds the picture's size and checksum).
+- [x] Strict maps: no copy of the picture reaches a player (before: `.webp` / `.avif` twins, `_thumb` / `_display` sizes, pictures kept outside `uploads/schematics/`, the thumbnail on the players' Maps page, a root-level picture embedded as a portrait in a `.ndc` export). `/map-tiles` follows the upload rule. `tests/strict_maps.rs`; README "Strict maps".
+- Not covered: a picture placed on a strict map as an element is sent whole once any part of it is seen; browsers that loaded a picture before this change keep it (it was sent as immutable).
 
 ## Advanced world themes (docs/WORLD_THEMES_PLAN.md, `docs/WORLD_THEMES.md`), pass 1 (branch `claude/github-repos-review-nett3f`)
 - [x] TH-01 holes closed: a theme never beats the person's High contrast; a partial palette is completed from Dark at render (stored row unchanged); a weak accent got a `--neon-text` variable (but the style sheets did not use it, so links stayed unreadable until pass 2, TH-11); the SVG allow-list refuses unclosed `url(`, `image-set(` and friends; the hero background is built by `theme::css_url` (a pasted outside address is no longer accepted for new pictures, saved ones stay); the four unrendered Jinja loops in `style.css` are plain rules (entity-kind colours apply); no "everywhere" hero in `?embed=1`.

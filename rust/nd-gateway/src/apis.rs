@@ -1777,7 +1777,7 @@ fn party_export_ndc(cfg: &Config, uri: &Uri, headers: &HeaderMap, id: i64) -> Op
     let mut skipped: Vec<String> = vec![];
     for pc in &pcs {
         if crate::edits::pc_maxima(&db, pc)?.4 {
-            docs.push(Value::Object(pc_ndc_doc(cfg, &db, pc)?));
+            docs.push(Value::Object(pc_ndc_doc(cfg, &db, &p, pc)?));
         } else {
             skipped.push(pc.get("name").and_then(|v| v.as_str())?.to_string());
         }
@@ -1796,7 +1796,8 @@ fn party_export_ndc(cfg: &Config, uri: &Uri, headers: &HeaderMap, id: i64) -> Op
 
 /// `GET /characters/<id>/export.ndc` (app/routers/characters.py `character_export_ndc`): the character in the Android app's / editor's format
 /// `_pc_to_ndc_dict(pc)`: a native sheet in the Android app's / editor's format (None: something Python would read or print its own way)
-pub(crate) fn pc_ndc_doc(cfg: &Config, _db: &rusqlite::Connection, pc: &Map<String, Value>) -> Option<Map<String, Value>> {
+/// `viewer`: the signed-in person, whose rights decide whether the portrait's file goes along (as `/uploads/` would)
+pub(crate) fn pc_ndc_doc(cfg: &Config, db: &rusqlite::Connection, viewer: &crate::layout::PageCtx, pc: &Map<String, Value>) -> Option<Map<String, Value>> {
     let list = |k: &str| -> Option<Vec<Value>> {
         match py_json_strict(pc.get(k).and_then(|v| v.as_str()), "[]")? { Value::Array(a) => Some(a), _ => None }
     };
@@ -1872,7 +1873,7 @@ pub(crate) fn pc_ndc_doc(cfg: &Config, _db: &rusqlite::Connection, pc: &Map<Stri
             }
             let leaf = url.trim_end_matches('/').rsplit('/').next().unwrap_or("");
             let path = cfg.db_path.parent()?.join("uploads").join(leaf);
-            if path.exists() {
+            if path.exists() && (viewer.is_gm || crate::upload_access::may_view(db, cfg.db_path.parent()?, viewer.user_id, leaf)?) {
                 use base64::Engine;
                 portrait = base64::engine::general_purpose::STANDARD.encode(std::fs::read(&path).ok()?);
             }
@@ -1941,7 +1942,7 @@ fn pc_export_ndc(cfg: &Config, uri: &Uri, headers: &HeaderMap, id: i64) -> Optio
     if !crate::edits::pc_maxima(&db, &pc)?.4 {
         return Some(crate::ai_more::detail(axum::http::StatusCode::BAD_REQUEST, "The .ndc format is the Neon & Dragons app's — a character on a custom sheet (Hunt in the Moonlight, Asterion, …) can't be exported to it. Use the JSON, Markdown, PDF or Foundry export instead."));
     }
-    let Some(doc) = pc_ndc_doc(cfg, &db, &pc) else { return None };
+    let Some(doc) = pc_ndc_doc(cfg, &db, &p, &pc) else { return None };
     let fname = export_name(pc.get("name").and_then(|v| v.as_str()))?;
     let body = nd_render::py_dumps_indent_as(&json!([Value::Object(doc)]), 2, false);
     let mut r = crate::edits::json_response_raw(&body, "application/json")?;

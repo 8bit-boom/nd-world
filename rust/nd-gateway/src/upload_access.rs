@@ -10,6 +10,9 @@
 //!
 //! A file with no owner by any of these (an old orphan, a site-wide picture, one only a shared row names) stays as it was: any
 //! signed-in person who has the address. A denial is never a guess; a database that cannot be read answers nothing at all.
+//!
+//! Over all of that stands strict secrecy (`strict_locked`): the picture of a strict map, in every copy, is for those who edit Maps
+//! in that map's world. Players get the masked `/maps/schematic/<slug>/bg.webp` instead.
 use std::collections::HashSet;
 use std::path::Path;
 
@@ -83,9 +86,107 @@ fn ids(db: &Connection, sql: &str, params: &[&dyn rusqlite::ToSql]) -> Option<Ve
     rows
 }
 
+/// A path inside `uploads/` as compared by `strict_locked`: (folder, file name), in lower case so that a data folder on a disk that
+/// ignores case cannot be asked for in another spelling.
+fn folded(rel: &str) -> (String, String) {
+    let rel = rel.to_lowercase();
+    rel.rsplit_once('/').map_or_else(|| (String::new(), rel.clone()), |(d, n)| (d.to_string(), n.to_string()))
+}
+
+fn stem(name: &str) -> &str {
+    name.rsplit_once('.').map_or(name, |(s, _)| s)
+}
+
+/// Whether the file `rel` is the picture at `picture` or a copy of it: the same name under any extension, its `_thumb` or `_display`
+/// size, or a half-written side file of one of them.
+fn copy_of(rel: &str, picture: &str) -> bool {
+    let (dir, name) = folded(rel);
+    let (their_dir, their_name) = folded(picture);
+    let base = stem(&their_name);
+    if dir != their_dir || base.is_empty() {
+        return false;
+    }
+    match name.strip_prefix('.') {
+        Some(side) => ["", "_thumb", "_display"].iter().any(|size| side.starts_with(&format!("{base}{size}."))),
+        None => ["", "_thumb", "_display"].iter().any(|size| stem(&name) == format!("{base}{size}")),
+    }
+}
+
+/// The files under `uploads/` that a map's stored picture address can mean: as written, percent-decoded, and with links resolved.
+fn pictures_at(uploads: &Path, url: &str) -> Vec<String> {
+    let url = url.split(['?', '#']).next().unwrap_or("");
+    // read as the masked picture reads it: what follows /uploads/, else the whole address as a path under uploads/
+    let rel = url.split_once("/uploads/").map_or(url, |(_, r)| r);
+    let rel = rel.strip_prefix("uploads/").unwrap_or(rel);
+    if rel.is_empty() || rel.starts_with('/') {
+        return vec![];
+    }
+    let mut out = vec![rel.to_string()];
+    if let Ok(decoded) = percent_encoding::percent_decode_str(rel).decode_utf8() {
+        out.push(decoded.into_owned());
+    }
+    if let Ok(root) = uploads.canonicalize() {
+        let linked: Vec<String> = out.iter().filter_map(|r| root.join(r).canonicalize().ok()?.strip_prefix(&root).ok()?.to_str().map(str::to_string)).collect();
+        out.extend(linked);
+    }
+    out
+}
+
+/// A picture under `maps/` that a world map shows as its own: the map's page gives it to players whole, so it hides nothing.
+fn world_map_picture(data_dir: &Path, rel: &str) -> bool {
+    rel.strip_prefix("maps/").is_some_and(|name| !name.contains('/') && data_dir.join("maps").join(format!("{}.json", stem(name))).is_file())
+}
+
+/// Whether the file at `rel` (inside `uploads/`, links resolved) is the picture of a strict map that `user` does not edit: the
+/// picture the map names, or one kept under the map's own name, in any copy. None: the database could not be read.
+pub(crate) fn strict_locked(db: &Connection, data_dir: &Path, user: i64, rel: &str) -> Option<bool> {
+    if is_gm(db, user) || world_map_picture(data_dir, rel) {
+        return Some(false);
+    }
+    // a strict map's settings say `true` somewhere, which JSON can spell in no other way
+    let mut st = match db.prepare_cached("SELECT * FROM schematics WHERE instr(coalesce(fog_json, ''), 'true') > 0") {
+        Ok(st) => st,
+        Err(e) if e.to_string().contains("no such table") || e.to_string().contains("no such column") => return Some(false),
+        Err(_) => return None,
+    };
+    let maps = st.query_map([], |r| crate::layout::row_map(r)).ok()?.collect::<Result<Vec<_>, _>>().ok()?;
+    let uploads = data_dir.join("uploads");
+    for sc in maps {
+        let text = |k: &str| sc.get(k).and_then(Value::as_str).unwrap_or("");
+        let mut pictures = pictures_at(&uploads, text("image_url"));
+        if !text("slug").is_empty() {
+            pictures.push(format!("schematics/{}", text("slug")));
+        }
+        if !pictures.iter().any(|p| copy_of(rel, p)) || !crate::edits::map_is_strict(&sc)? {
+            continue;
+        }
+        if !edits_maps(db, user, sc.get("world_id").and_then(Value::as_i64))? {
+            return Some(true);
+        }
+    }
+    Some(false)
+}
+
+/// Whether `user` (not the GM) may edit Maps in that world (`world_can_edit_section`, by their role there).
+fn edits_maps(db: &Connection, user: i64, world: Option<i64>) -> Option<bool> {
+    let Some(world) = world else { return Some(false) };
+    let found = db.query_row("SELECT m.role, w.section_access_json, w.custom_kinds_json FROM world_memberships m JOIN worlds w ON w.id = m.world_id \
+         WHERE m.user_id = ?1 AND m.world_id = ?2", [user, world], |r| Ok((r.get::<_, Option<String>>(0)?, r.get::<_, Option<String>>(1)?, r.get::<_, Option<String>>(2)?)));
+    let (role, access, kinds) = match found {
+        Ok(found) => found,
+        Err(rusqlite::Error::QueryReturnedNoRows) => return Some(false),
+        Err(_) => return None,
+    };
+    let role = if matches!(role.as_deref(), Some("assistant" | "owner")) { "assistant" } else { "player" };
+    Some(nd_perm::sections::section_level(false, Some(role), access.as_deref(), kinds.as_deref(), "maps")? == "edit")
+}
+
 /// Whether `user` (not the GM) may be sent the file at `rel`, a path inside `uploads/` with every link already resolved.
 /// None: the database could not be read, so the request is not answered.
 pub(crate) fn may_view(db: &Connection, data_dir: &Path, user: i64, rel: &str) -> Option<bool> {
+    if strict_locked(db, data_dir, user, rel)? {
+        return Some(false);
+    }
     let mine: HashSet<i64> = ids(db, "SELECT world_id FROM world_memberships WHERE user_id = ?1", &[&user])?.into_iter().collect();
     // someone who is in every world (every site with one world) may have every file: nothing to work out
     if ids(db, "SELECT id FROM worlds", &[])?.iter().all(|w| mine.contains(w)) {
@@ -386,6 +487,18 @@ mod tests {
             assert_eq!(family(rel), "gallery/ab-x", "{rel}");
         }
         assert_eq!(family("root.png"), "root");
+    }
+
+    #[test]
+    fn every_copy_of_a_picture_counts_and_a_neighbour_does_not() {
+        let picture = "schematics/keep.png";
+        for rel in ["schematics/keep.png", "schematics/Keep.WEBP", "Schematics/keep.avif", "schematics/keep_thumb.avif", "schematics/keep_display.webp",
+                    "schematics/.keep.png.gw-12", "schematics/.keep_thumb.webp.tmp12"] {
+            assert!(copy_of(rel, picture), "{rel}");
+        }
+        for rel in ["schematics/keep-2.png", "schematics/keeper.png", "gallery/keep.png", "keep.png", "schematics/embeds/keep.png", "schematics/.keeper.png.gw-1"] {
+            assert!(!copy_of(rel, picture), "{rel}");
+        }
     }
 
     #[test]

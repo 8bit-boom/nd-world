@@ -108,7 +108,12 @@
   {% set _s_href = s.workspace_url if _is_gm and s.workspace_url else (('/maps/schematic/' + s.slug) if _can_edit else (None if s.is_html else '/maps/schematic/' + s.slug + '/view')) %}
   <div class="map-card">
     <div class="map-img-wrap">
-      {% if s.image_url %}
+      {% if s.veiled %}
+      {# Strict secrecy: no picture of any size; the players' view shows what the party has seen #}
+      {% if _s_href %}<a href="{{ _s_href|wq }}" class="map-placeholder" style="text-decoration:none" aria-label="{{ s.name }}">{% else %}<div class="map-placeholder">{% endif %}
+        🌫
+      {% if _s_href %}</a>{% else %}</div>{% endif %}
+      {% elif s.image_url %}
       {% if _s_href %}<a href="{{ _s_href|wq }}">{% endif %}
         <img class="map-img" src="{{ s.image_url|thumb }}" alt="{{ s.name }}" loading="lazy"/>
       {% if _s_href %}</a>{% endif %}

@@ -1,7 +1,7 @@
 //! `GET /uploads/<path>` (app/main.py `serve_upload`): the access decision and the headers, answered here instead of Python deciding
 //! and the gateway only streaming the file. A signed-in viewer (the auth gate's rule for the path) with access to the world the file
 //! belongs to (upload_access); the file inside the uploads folder
-//! (a thumbnail asked for in the other format found), never the live-recording archive, a strict map's original picture only for
+//! (a thumbnail asked for in the other format found), never the live-recording archive, a strict map's picture (any copy) only for
 //! those who edit Maps. The lightbox's display copy (`?display=`) is made here only where there is no Python (ND_PYTHON_FREE); next to Python it stays Python's.
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -57,30 +57,9 @@ pub fn decide(cfg: &Config, uri: &Uri, headers: &HeaderMap) -> Option<Result<Dec
     if first == "live" {
         return Some(Err(()));
     }
-    // a world's file goes to that world's people; the GM has every world (upload_access)
+    // a world's file goes to that world's people, a strict map's picture only to those who edit Maps; the GM has both (upload_access)
     if !p.is_gm && !crate::upload_access::may_view(&db, cfg.db_path.parent()?, p.user_id, rel.to_str()?)? {
         return Some(Err(()));
-    }
-    if first == "schematics" {
-        // _guard_strict_map_picture: the original picture of a strict map goes to those who edit Maps only
-        let url = format!("/uploads/{}", rel.to_str()?);
-        let mut st = db.prepare_cached("SELECT * FROM schematics WHERE image_url = ?1").ok()?;
-        let rows = st.query_map([&url], |r| crate::layout::row_map(r)).ok()?.collect::<Result<Vec<_>, _>>().ok()?;
-        for sc in rows {
-            if !crate::edits::map_is_strict(&sc)? {
-                continue;
-            }
-            let wid = sc.get("world_id").and_then(|v| v.as_i64());
-            let w = wid.and_then(|w| db.query_row("SELECT * FROM worlds WHERE id = ?1", [w], |r| crate::layout::row_map(r)).ok());
-            let Some(w) = w else { return Some(Err(())) };
-            // world_can_edit_section is read for the viewer's role in the ACTIVE world; another world's map: Python's
-            if !p.is_gm && p.world.as_ref().and_then(|a| a.get("id")).and_then(|v| v.as_i64()) != wid {
-                return None;
-            }
-            if !crate::pages::edit_level(&p, &w, "maps")? {
-                return Some(Err(()));
-            }
-        }
     }
     let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("").to_ascii_lowercase();
     let mut out: Vec<(HeaderName, HeaderValue)> = vec![(HeaderName::from_static("x-content-type-options"), HeaderValue::from_static("nosniff"))];
@@ -95,8 +74,9 @@ pub fn decide(cfg: &Config, uri: &Uri, headers: &HeaderMap) -> Option<Result<Dec
         out.push((header::CONTENT_SECURITY_POLICY, HeaderValue::from_static("sandbox allow-scripts allow-popups")));
         out.push((header::X_FRAME_OPTIONS, HeaderValue::from_static("SAMEORIGIN")));
     }
-    // never for a shared cache. A map changes under its own name, and a chat upload is one person's: both are asked about every time
-    out.push((header::CACHE_CONTROL, HeaderValue::from_static(if first == "maps" || first == "ai_attachments" { "private, no-cache" } else { "private, max-age=31536000, immutable" })));
+    // never for a shared cache. A map changes under its own name (and a battle map may turn strict), and a chat upload is one person's:
+    // all are asked about every time
+    out.push((header::CACHE_CONTROL, HeaderValue::from_static(if matches!(first, "maps" | "schematics" | "ai_attachments") { "private, no-cache" } else { "private, max-age=31536000, immutable" })));
     let mut content_type = (ext == "html" || ext == "htm").then(|| "text/html; charset=utf-8".to_string());
     let mut path = path;
     if want_display {

@@ -1022,11 +1022,30 @@ address.
 - A chat attachment can be given to the AI, or transcribed, only by the person who
   uploaded it, or the GM. Attachments uploaded before this was recorded keep working for
   whoever can see them.
-- The GM-only rules inside a world (for example the original picture of a map with strict
-  secrecy) still apply. Hiding an entity does not by itself hide its picture from someone
-  in the same world who has the address.
+- The GM-only rules inside a world still apply (see strict maps below). Hiding an entity
+  does not by itself hide its picture from someone in the same world who has the address.
+- The tiles of a large world map (`/map-tiles/...`) follow the same rule as its picture.
 - Browsers may keep a picture they were allowed to load. Signing out clears it (over
   HTTPS); shared caches and proxies are told not to keep any upload.
+
+### Strict maps
+
+A battle map with **Fog of war** and **Strict secrecy** on sends its players only what the
+party has seen: the elements, walls and lights in view, and a copy of the background with
+everything else painted over.
+
+- The background picture itself, in every format and size the app keeps of it (thumbnail,
+  display copy, WebP and AVIF twins), goes only to the GM and to assistants who may edit
+  Maps. This holds wherever the file is kept, also when a gallery album or an entry of the
+  world uses the same file: strict secrecy wins.
+- On the Maps page, players see a fog symbol in place of the map's thumbnail.
+- Exception: a picture that a world map (`/maps/<name>`) shows as its own is on show
+  there, so using it for a strict battle map hides nothing.
+- Strict secrecy works element by element. A **picture placed on the map** (not the
+  background) is sent whole as soon as the party sees any part of it. Put what must stay
+  secret in the background, or cut placed pictures into pieces.
+- It cannot take back what someone has already seen: a player who had the picture before
+  you turned strict secrecy on may still have it in their browser.
 
 **Going public:** nd-world is private by default (every page requires login) — see
 [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md) for the full walkthrough of running it
