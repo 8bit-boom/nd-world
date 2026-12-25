@@ -3,6 +3,7 @@
 //! In front of the Python app it answers what needs no Python: `/static/` (with the build's pre-compressed `.br` / `.gz` twins) and the file
 //! itself of an `/uploads/` request - after Python has decided that the request may have it. Everything else is passed on, streamed in both
 //! directions, to the Python server. See `docs/RUST_GATEWAY.md`.
+pub mod bench;
 pub mod boards;
 #[cfg(test)]
 pub(crate) mod schema_check;

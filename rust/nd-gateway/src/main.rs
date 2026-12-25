@@ -18,6 +18,11 @@ async fn main() {
         println!("nd-gateway {}", env!("CARGO_PKG_VERSION"));
         return;
     }
+    // the model benchmark (docs/WORKBENCH_LARGE_MODELS_PLAN.md section 8): works on a temporary copy of a database, serves nothing
+    if std::env::args().nth(1).as_deref() == Some("--benchmark") {
+        let args: Vec<String> = std::env::args().skip(2).collect();
+        std::process::exit(nd_gateway::bench::cli(&args).await);
+    }
     if std::env::args().any(|a| a == "--healthcheck") {
         // for a container with no curl: GET /health on the local port, exit 0 on a 200
         let listen = std::env::var("ND_GATEWAY_LISTEN").ok().filter(|v| !v.trim().is_empty()).unwrap_or_else(|| "0.0.0.0:8000".into());

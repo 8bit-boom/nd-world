@@ -445,6 +445,7 @@ Instruction sizes now (tokens, `tests/prompt_sizes.rs`): chat 155, Create 419, e
 |---|---|---|
 | LM-21 | `look.rs` (new), `media.rs`, `imaging.rs` (`for_model`), `ai.rs`, `turn.rs`, `agent_kit.rs`, `light.rs` | Pictures are scaled in the chat, the media reading and `look`; the character / entity import from photos is not. The "no pictures" check is in Workbench chat turns, media reading and `look`, not in the other chat windows. A map is one of the world's maps or a schematic with a background picture: the drawing only, no layers or markers. `look` with neither id lists the maps. A stored description of the same file is used (no look spent) unless a question is asked; `look` stores nothing |
 | LM-20 | `agent.rs`, `agent_kit.rs`, `model_profile.rs` (`keeps_reasoning`), `ai.rs`, `think.rs` | Sent when the run thinks and the profile is Qwen3.6, 3.8 or Qwen4 (with `preserve_thinking`), never to a small toolset. Between shortenings older replies keep theirs; the shortening pass takes all but the last 3 (taking one off at every step would break prompt reuse each time). A server that refuses the field is asked without it for the rest of the run, and that refusal is no longer mistaken for one of thinking. Whether it saves steps or time is not measured: see the checklist |
+| SM-25 with LM-23 | `bench/` (`nd-gateway --benchmark`), `tests/benchmark.rs` | A command, not a button (15 cases, how to run it in section 8 C). "Retries" shows as the request count and the requests refused. Only tried against a mock: **no figures from a real model exist**, and the pass rules are first guesses |
 
 ---
 
@@ -475,6 +476,16 @@ Keep the faster one. If Studio lowers the context below 32k, take the next small
 | 7 | Long text, 3,000 words | names and facts stay the same |
 | 8 | Attach a map or portrait and ask what is on it | a useful answer, or a clear "this model was loaded without pictures" |
 | 9 | Turn details | the tier is the one of section 5 |
+
+**C. The benchmark (SM-25, LM-23).** Most of B, and section 7 of the small-model plan, in one command. It opens the database read-only, works on a temporary copy that is thrown away, and reaches Studio with the address, key and model saved in that database unless you give others:
+
+```
+nd-gateway --benchmark --db /path/to/restored/world.db [--url http://studio:8888] [--key …] [--model …] [--runs 3] [--cases 1,2,8] [--light auto|on|compact|off]
+```
+
+In the container: `docker exec <container> nd-gateway --benchmark --db /path/inside/the/container/restored/world.db`. One line a case: pass / FAIL / n/a, seconds, requests (and how many the server refused), tokens read and reused, tokens written, characters of thinking, speeds, a short note. Save the output before and after a change.
+
+What it does not tell you: the checks are mechanical (a label cited, drafts staged, a secret kept in its block, a file made), so **read some answers yourself in the app**; the project has no brief or notes; cases 8 and 15 ask about "the harbour" whatever your world holds; the loading comparison (A), the takes (B3) and turn details (B9) are not in it.
 
 **Which model for what** (not tested; replace with your numbers):
 - **Qwen4 35B, UD-Q3_K_XL**: first try for everything. Fast for its size, long context nearly free, published low-quant results.
