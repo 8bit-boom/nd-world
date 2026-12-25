@@ -138,3 +138,38 @@ async fn only_the_gm_can_check_a_draft() {
     assert_eq!(call(&t, "POST", &format!("/api/ai/projects/21/changes/{cid}/check"), None, None).await.0, 404, "another world's project");
     assert!(s.seen.lock().unwrap().is_empty(), "a refused check never reaches the model");
 }
+
+/// (LM-17, SM-19) How much of the world the check shows: 8 passages usually, 16 long ones for a Large model with a wide window, a few at a time for a Small one
+#[tokio::test]
+async fn the_check_shows_as_much_as_the_model_can_take() {
+    let (t, s) = rig("lore_sizes", vec![]).await;
+    let db = rusqlite::Connection::open(&t.cfg.db_path).unwrap();
+    for i in 0..20 {
+        let text = format!("The Iron Guild record {i}. {}", (0..90).map(|n| format!("Entry {i}-{n}: Odo keeps the harbour ledger.\n")).collect::<String>());
+        db.execute("INSERT INTO ai_project_sources (world_id, project_id, kind, ref, title, excerpt, snapshot_json, included, pinned, status, sort, updated_at, full_text, hash, retrieved_at) VALUES (1,11,'project_file',?1,?1,'', '{}',1,0,'live',1,1,?2,'',1)", rusqlite::params![format!("record{i}.md"), text]).unwrap();
+    }
+    let cid = stage(&t, json!({"name": "Captain Hale", "kind": "character", "summary": "Keeps the harbour ledger of the Iron Guild.", "body": "Hale keeps the ledger."})).await;
+    let check = |light: &'static str| {
+        let (t, s) = (&t, s.clone());
+        async move {
+            if !light.is_empty() {
+                let (st, v) = call(t, "POST", "/api/ai/projects/11/wb-settings", None, Some(json!({"composer": {"light": light}}))).await;
+                assert_eq!(st, 200, "{v}");
+            }
+            s.seen.lock().unwrap().clear();
+            let (st, v) = call(t, "POST", &format!("/api/ai/projects/11/changes/{cid}/check"), None, Some(json!({}))).await;
+            assert_eq!(st, 200, "{v}");
+            let asked: Vec<String> = s.seen.lock().unwrap().iter().map(|v| v["messages"][1]["content"].as_str().unwrap_or("").to_string()).collect();
+            (v["passages"].as_u64().unwrap(), asked)
+        }
+    };
+    let (n, asked) = check("").await;
+    assert_eq!((n, asked.len()), (8, 1));
+    db.execute("UPDATE app_settings SET llm_context_tokens = 100000", []).unwrap();
+    let (n, wide) = check("").await;
+    assert_eq!((n, wide.len()), (16, 1));
+    assert!(wide[0].chars().count() > 16 * 2_400, "{}", wide[0].chars().count());
+    let (n, small) = check("on").await;
+    assert_eq!(n, 8);
+    assert!(small.len() >= 4 && small.iter().all(|q| q.chars().count() < 5_000), "{:?}", small.iter().map(String::len).collect::<Vec<_>>());
+}

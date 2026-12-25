@@ -112,6 +112,26 @@ pub(crate) fn caps(setting: Option<&str>, model: &str, variant: Option<&str>, wi
 }
 
 /// The tier of `model` as `b` talks to it, from the variant Studio reported and `setting` (the composer's "light" choice; None = automatic)
+/// (LM-17) From this window a Large model is given more at once: a wider world brief, more lore passages, bigger import parts, several batch entries a call
+pub(crate) const WIDE_FROM: i64 = 64_000;
+
+pub(crate) fn wide(b: &crate::ai::Backend, model: &str, setting: Option<&str>, window: i64) -> bool {
+    window >= WIDE_FROM && caps_for(b, model, setting, window).tier == Tier::Large
+}
+
+/// The "small model" setting of a request: what it sends, else what the project's composer keeps
+pub(crate) fn setting_of(db: &rusqlite::Connection, wid: i64, pid: i64, sent: Option<&str>) -> String {
+    sent.map(str::to_string).or_else(|| super::settings::project_composer(db, wid, pid).get("light").and_then(serde_json::Value::as_str).map(str::to_string)).unwrap_or_default()
+}
+
+/// The window the server last reported, else the one set in Settings, else 0
+pub(crate) fn window_now(b: &crate::ai::Backend) -> i64 {
+    match crate::long_io::known_window() {
+        w if w > 0 => w,
+        _ => b.context_tokens.max(0),
+    }
+}
+
 pub(crate) fn caps_for(b: &crate::ai::Backend, model: &str, setting: Option<&str>, window: i64) -> Caps {
     let variant = super::model_facts(model).and_then(|f| f.variant);
     caps(setting, model, variant.as_deref(), window, crate::model_profile::active(&b.per_model, model))

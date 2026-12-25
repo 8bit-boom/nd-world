@@ -345,8 +345,7 @@ pub(crate) fn start(cfg: &Config, db: &Connection, wid: i64, pid: i64, input: &M
     }
     // the tier decides the size of a section and how much of the earlier text goes on: it is settled here and kept with the job
     let mut p = p;
-    let light = input.get("light").and_then(Value::as_str).map(str::to_string)
-        .or_else(|| super::settings::project_composer(db, wid, pid).get("light").and_then(Value::as_str).map(str::to_string)).unwrap_or_default();
+    let light = super::light::setting_of(db, wid, pid, input.get("light").and_then(Value::as_str));
     let tier = crate::ai::backend(db).map_or(super::light::Tier::Large, |b| {
         if let Ok(h) = tokio::runtime::Handle::try_current() { h.block_on(super::refresh_levels(&b, &b.model)); }
         super::light::caps_for(&b, &b.model, Some(&light), window_of(&b)).tier
@@ -379,10 +378,9 @@ pub(crate) fn resume(cfg: &Config, db: &Connection, wid: i64, pid: i64, jid: i64
 }
 
 fn window_of(b: &crate::ai::Backend) -> i64 {
-    match crate::long_io::known_window() {
-        w if w > 0 => w,
-        _ if b.context_tokens > 0 => b.context_tokens,
-        _ => WINDOW_UNKNOWN,
+    match super::light::window_now(b) {
+        0 => WINDOW_UNKNOWN,
+        w => w,
     }
 }
 

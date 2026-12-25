@@ -270,7 +270,7 @@ Each closed block is drawn with **Copy** and **Put into…**: an existing entity
   and a deterministic brief about this world: the kinds with their subtypes, the template fields of the kind being made, the names that kind already uses
   (those that share words with the request first), folders and tags in use (most used first), one example body of that kind (never a `[gmonly]` part, never the
   Campaign Summary) and the headings of the rules. It is cut to 1,500 tokens (2,500 when the model window is at least 32k), never above 5 % of the window
-  (`create_ctx::budget_for`), and is the same for a world of 10 or 10,000 entities. Small and compact models get a shorter one (`brief_short`: the chosen kind, at most 15 names, about 250 tokens). A creation turn is: the composer's **✨ Create** (one message, optional kind),
+  (`create_ctx::budget_for`), and is the same for a world of 10 or 10,000 entities. A Large model with a window of 64k or more gets 5,000 tokens and 150 names. Small and compact models get a shorter one (`brief_short`: the chosen kind, at most 15 names, about 250 tokens). A creation turn is: the composer's **✨ Create** (one message, optional kind),
   a project whose question mode is `creation`, or a request with a creation verb and a thing (`create_ctx::is_creation_request`, English and Russian).
 - **Two steps for Small and Compact models (SM-16, `prose.rs`).** On a ✨ Create turn such a model is not asked for JSON: it writes plain Markdown (`# Name`,
   `Summary:`, the description, `Secrets:`, and `Update: <id>` for a change). The server then makes one schema-bound request (thinking off) for kind, tags,
@@ -334,3 +334,9 @@ A button the GM turned on stays on until turned off; the automatic detection of 
 * **Small model** (toolbar: Automatic / On / Off). Automatic turns it on for a model of 12B or less by its name, a 2-bit or XXS/XS 3-bit quant, or a context window under 16k (`world_workbench/light.rs`). The chat then gets only the tool notes the request mentions (files, dice, charts, stats) and a much shorter way of asking questions.
 * **Repeat guard** (every model): an answer that ends in the same stretch five or more times over (400+ characters) is stopped, the stream closed and the copies cut.
 * **Qwen3.5** has a model profile: Unsloth's sampling sets and the thinking on/off switch, no effort levels.
+
+## What a large or a small model is given (LM-17, SM-19)
+
+* **Lore check** (*Check against the world* on a draft): 8 passages of up to 1,400 characters; 16 of up to 3,000 for a Large model with a window of 64k or more. A Small model is asked about at most 2,800 characters of passages at a time, so it answers several short questions.
+* **Batch**: a Large model with a window of 64k or more makes up to 4 entries in one call, so they can know each other. If a call comes back with fewer usable entries than asked, those are kept and the rest of the batch is made one at a time.
+

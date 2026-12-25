@@ -147,6 +147,9 @@ pub struct Opts {
     /// the model the job really used (set by the job when it starts; shown in the job and the report)
     #[serde(default)]
     pub model_used: String,
+    /// (LM-17) the largest part, in tokens, fixed when the parts are first cut so that Continue cuts the same ones (0 = the usual 6,000)
+    #[serde(default)]
+    pub part_cap: i64,
 }
 
 fn default_similar() -> f64 {
@@ -155,7 +158,7 @@ fn default_similar() -> f64 {
 
 impl Default for Opts {
     fn default() -> Self {
-        Opts { kinds: vec![], split: "ai".into(), ai_fill: false, heading_level: 0, similar_min: dupes::SIMILAR_DEFAULT, default_kind: "note".into(), tags: vec![], folder: String::new(), visibility: "gm".into(), language: String::new(), instruction: String::new(), mode: "update".into(), keep_file: false, keep_visibility: false, merge: String::new(), think: String::new(), window: 0, model: String::new(), model_used: String::new() }
+        Opts { kinds: vec![], split: "ai".into(), ai_fill: false, heading_level: 0, similar_min: dupes::SIMILAR_DEFAULT, default_kind: "note".into(), tags: vec![], folder: String::new(), visibility: "gm".into(), language: String::new(), instruction: String::new(), mode: "update".into(), keep_file: false, keep_visibility: false, merge: String::new(), think: String::new(), window: 0, model: String::new(), model_used: String::new(), part_cap: 0 }
     }
 }
 
@@ -217,6 +220,7 @@ pub fn opts_from(db: &Connection, wid: i64, input: &Value) -> Opts {
         window: input.get("window").and_then(Value::as_i64).unwrap_or(0).clamp(0, 65_536),
         model: input.get("model").and_then(Value::as_str).unwrap_or("").trim().to_string(),
         model_used: String::new(),
+        part_cap: 0,
     }
 }
 
@@ -611,12 +615,12 @@ struct Ctx<'a> {
 
 /// The parts of every file of a job, numbered in order; the same inputs always give the same parts. Each file's outline (docs/IMPORT_PLAN.md IM-21) is
 /// paid for out of its part size, and returned for the prompt (it is context, never part of the text a quote is checked against).
-fn build_chunks(files: &[(String, Vec<Segment>)], window: i64, think_room: i64, split: Split) -> (Vec<Chunk>, Vec<String>) {
+fn build_chunks(files: &[(String, Vec<Segment>)], window: i64, think_room: i64, split: Split, part_cap: i64) -> (Vec<Chunk>, Vec<String>) {
     let mut out: Vec<Chunk> = Vec::new();
     let mut outlines: Vec<String> = Vec::new();
     for (fi, (_, segs)) in files.iter().enumerate() {
         let outline = chunk::outline_of(segs);
-        let tokens = chunk::part_tokens_for(window, think_room, &outline);
+        let tokens = chunk::part_tokens_for(window, think_room, &outline, part_cap);
         outlines.push(outline);
         let sample: String = segs.iter().take(4).map(|s| s.text.chars().take(1000).collect::<String>()).collect();
         let cpt = crate::ai::chars_per_token(&sample).min(3);
@@ -774,7 +778,18 @@ async fn worker(cfg: Config, wid: i64, jid: i64) {
     let window = crate::ai_stats::context::window_for(opts.window);
     let level = answer::level_for(&backend, &model, &opts.think);
     let split = Split::from_str(&opts.split);
-    let (chunks, outlines) = build_chunks(&files, window, answer::think_room(level), split);
+    // (LM-17) a Large model with a wide window reads bigger parts; decided once, before the first part exists
+    let cut_before: i64 = db.query_row("SELECT COUNT(*) FROM doc_import_parts WHERE job_id=?1", params![jid], |r| r.get(0)).unwrap_or(0);
+    let mut part_cap = opts.part_cap;
+    if cut_before == 0 {
+        crate::world_workbench::refresh_levels(&backend, &model).await;
+        part_cap = if crate::world_workbench::light::wide(&backend, &model, None, window) { chunk::wide_cap(answer::think_room(level)) } else { 0 };
+        let mut kept = opts.clone();
+        kept.model_used = model.clone();
+        kept.part_cap = part_cap;
+        let _ = db.execute("UPDATE doc_import_jobs SET options_json=?1 WHERE id=?2 AND world_id=?3", params![serde_json::to_string(&kept).unwrap_or_default(), jid, wid]);
+    }
+    let (chunks, outlines) = build_chunks(&files, window, answer::think_room(level), split, part_cap);
     if chunks.is_empty() {
         return fail("There is no text to read in these documents");
     }

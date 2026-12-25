@@ -14,6 +14,8 @@ pub const PROMPT_TOKENS: i64 = 1_700;
 /// Smallest and largest part, in tokens of document text.
 pub const MIN_TOKENS: i64 = 350;
 pub const MAX_TOKENS: i64 = 6_000;
+/// (LM-17) The largest part for a Large model with a wide window, only while the answer (which repeats most of it) still fits
+pub const MAX_TOKENS_WIDE: i64 = 12_000;
 
 /// How the GM wants the document split into entries.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
@@ -39,8 +41,17 @@ impl Split {
 
 /// Tokens of document text one part may hold for a window of `window` tokens and a thinking room of `think_room`.
 pub fn part_tokens(window: i64, think_room: i64) -> i64 {
+    part_tokens_capped(window, think_room, MAX_TOKENS)
+}
+
+fn part_tokens_capped(window: i64, think_room: i64, cap: i64) -> i64 {
     let left = window - PROMPT_TOKENS - 400 - think_room;
-    (left * 10 / 19).clamp(MIN_TOKENS, MAX_TOKENS)
+    (left * 10 / 19).clamp(MIN_TOKENS, cap.max(MIN_TOKENS))
+}
+
+/// The cap for a wide model: the answer (about 1,200 tokens more than the part) and the thinking must fit the longest answer asked for.
+pub fn wide_cap(think_room: i64) -> i64 {
+    (crate::ai_stats::answer::HARD_CAP - 1_200 - think_room).clamp(MAX_TOKENS, MAX_TOKENS_WIDE)
 }
 
 /// The document outline sent as context with every part (docs/IMPORT_PLAN.md IM-21): at most this many heading paths and this many tokens.
@@ -79,8 +90,8 @@ pub fn outline_of(segs: &[Segment]) -> String {
 }
 
 /// [`part_tokens`] for a document that sends `outline` with every part: the outline's tokens are paid for before the part text.
-pub fn part_tokens_for(window: i64, think_room: i64, outline: &str) -> i64 {
-    part_tokens(window, think_room + crate::long_io::est(outline))
+pub fn part_tokens_for(window: i64, think_room: i64, outline: &str, cap: i64) -> i64 {
+    part_tokens_capped(window, think_room + crate::long_io::est(outline), if cap > 0 { cap } else { MAX_TOKENS })
 }
 
 /// One part of one file.
@@ -268,8 +279,11 @@ mod tests {
         assert!(crate::long_io::est(&o) <= OUTLINE_MAX_TOKENS + 20, "{}", crate::long_io::est(&o));
         assert!(o.lines().last().unwrap().starts_with("… and ") && o.lines().last().unwrap().ends_with(" more headings"));
         // its tokens are taken from the part budget
-        assert!(part_tokens_for(8_192, 1_500, &o) < part_tokens(8_192, 1_500));
-        assert_eq!(part_tokens_for(8_192, 1_500, ""), part_tokens(8_192, 1_500));
+        assert!(part_tokens_for(8_192, 1_500, &o, 0) < part_tokens(8_192, 1_500));
+        assert_eq!(part_tokens_for(8_192, 1_500, "", 0), part_tokens(8_192, 1_500));
+        // (LM-17) a wide Large model reads bigger parts, while the answer still fits
+        assert_eq!((part_tokens_for(65_536, 1_500, "", 0), part_tokens_for(65_536, 1_500, "", wide_cap(1_500))), (MAX_TOKENS, MAX_TOKENS_WIDE));
+        assert_eq!((wide_cap(10_000), wide_cap(20_000)), (12_000, MAX_TOKENS));
     }
 
     #[test]

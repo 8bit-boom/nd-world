@@ -13,6 +13,9 @@ const WINDOW_SHARE_PERCENT: i64 = 5;
 const MAX_FOLDERS: usize = 20;
 const MAX_TAGS: usize = 30;
 const MAX_NAMES: usize = 40;
+/// (LM-17) The brief of a Large model with a window of 64k and more
+pub(crate) const BRIEF_TOKENS_LARGE: i64 = 5_000;
+const MAX_NAMES_LARGE: usize = 150;
 const EXAMPLE_CHARS: usize = 1_200;
 const MAX_HEADINGS: usize = 20;
 
@@ -106,6 +109,12 @@ pub(crate) fn brief(db: &Connection, wid: i64, pid: i64, kind_hint: &str, query:
     brief_of(db, wid, pid, kind_hint, query, budget_tokens, &FULL_BRIEF)
 }
 
+/// (LM-17) The brief sized for the model: `wide` (see `light::wide`) gets 5,000 tokens and 150 names, others the window's usual budget divided by `part`
+pub(crate) fn brief_sized(db: &Connection, wid: i64, pid: i64, kind_hint: &str, query: &str, wide: bool, window: i64, part: i64) -> String {
+    let (budget, limit) = if wide { (BRIEF_TOKENS_LARGE, &LARGE_BRIEF) } else { (budget_for(window), &FULL_BRIEF) };
+    brief_of(db, wid, pid, kind_hint, query, budget / part.max(1), limit)
+}
+
 /// (SM-15) The brief of a small or compact model: the chosen kind only, fewer names and lists, a shorter example
 pub(crate) fn brief_short(db: &Connection, wid: i64, pid: i64, kind_hint: &str, query: &str, budget_tokens: i64) -> String {
     brief_of(db, wid, pid, kind_hint, query, budget_tokens.min(SHORT_BRIEF_TOKENS), &SHORT_BRIEF)
@@ -123,6 +132,7 @@ struct Limits {
 
 const SHORT_BRIEF_TOKENS: i64 = 250;
 const FULL_BRIEF: Limits = Limits { names: MAX_NAMES, folders: MAX_FOLDERS, tags: MAX_TAGS, example_chars: EXAMPLE_CHARS, headings: MAX_HEADINGS, chosen_kind_only: false };
+const LARGE_BRIEF: Limits = Limits { names: MAX_NAMES_LARGE, ..FULL_BRIEF };
 const SHORT_BRIEF: Limits = Limits { names: 15, folders: 6, tags: 8, example_chars: 300, headings: 6, chosen_kind_only: true };
 
 fn brief_of(db: &Connection, wid: i64, pid: i64, kind_hint: &str, query: &str, budget_tokens: i64, limit: &Limits) -> String {
@@ -266,6 +276,8 @@ mod tests {
         assert_eq!(budget_for(0), BRIEF_TOKENS);
         assert_eq!(budget_for(64_000), BRIEF_TOKENS_WIDE);
         assert_eq!(budget_for(20_000), 1_000);
+        // (LM-17) a wide Large model gets 5,000 tokens and 150 names
+        assert_eq!((BRIEF_TOKENS_LARGE, LARGE_BRIEF.names, FULL_BRIEF.names), (5_000, 150, 40));
     }
 
     #[test]

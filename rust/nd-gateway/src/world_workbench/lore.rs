@@ -14,6 +14,11 @@ use crate::doc_import::dupes;
 pub(crate) const PASSAGES: usize = 8;
 /// The longest passage the check shows the model (characters)
 const PASSAGE_CHARS: usize = 1_400;
+/// (LM-17) A Large model with a wide window checks against more and longer passages
+const PASSAGES_WIDE: usize = 16;
+const PASSAGE_CHARS_WIDE: usize = 3_000;
+/// (SM-19) A Small model is asked about a few passages at a time: at most this many characters of them a question
+const SMALL_GROUP_CHARS: usize = 2_800;
 /// The characters of the draft's text the check shows the model
 const DRAFT_CHARS: usize = 3_000;
 /// At most this many names or relations are listed per draft
@@ -328,34 +333,78 @@ pub(crate) fn model_check(cfg: &Config, db: &Connection, wid: i64, pid: i64, cid
         return (400, json!({"ok": false, "detail": "The draft has no text to check"}));
     }
     let query: String = format!("{} {} {}", s("name"), s("summary"), s("body")).chars().take(400).collect();
-    let ev = super::evidence(db, wid, pid, &query, PASSAGES + 2);
+    let Ok(handle) = tokio::runtime::Handle::try_current() else { return (500, json!({"ok": false, "detail": "The server could not start the check"})) };
+    // the model first: its size decides how much it is shown. Without one there is still an answer when there is nothing to check against.
+    let ready = handle.block_on(async {
+        let (b, m) = super::gen::ready(cfg, db).await?;
+        super::refresh_levels(&b, &m).await;
+        Ok::<_, String>((b, m))
+    });
+    let tier = ready.as_ref().ok().map(|(b, m)| {
+        let window = super::light::window_now(b);
+        let setting = super::light::setting_of(db, wid, pid, None);
+        (super::light::caps_for(b, m, Some(&setting), window).tier, super::light::wide(b, m, Some(&setting), window))
+    });
+    let wide = tier.is_some_and(|t| t.1);
+    let (count, chars) = if wide { (PASSAGES_WIDE, PASSAGE_CHARS_WIDE) } else { (PASSAGES, PASSAGE_CHARS) };
+    let ev = if wide { super::evidence_budget(db, wid, pid, &query, count + 2, Some((usize::MAX, 3))) } else { super::evidence(db, wid, pid, &query, count + 2) };
     let own_ref = change["ref"].as_str().unwrap_or("").to_string();
     let passages: Vec<(String, String, String)> = ev["citations"].as_array().map(|a| a.iter()
         .filter(|c| !(change["action"] == json!("update") && c["kind"] == json!("entity") && c["ref"].as_str() == Some(own_ref.as_str())))
-        .filter_map(|c| Some((c["id"].as_str()?.to_string(), c["title"].as_str().unwrap_or("").to_string(), clean(c["excerpt"].as_str().unwrap_or(""), PASSAGE_CHARS))))
-        .filter(|p| !p.2.trim().is_empty()).take(PASSAGES).collect()).unwrap_or_default();
+        .filter_map(|c| Some((c["id"].as_str()?.to_string(), c["title"].as_str().unwrap_or("").to_string(), clean(c["excerpt"].as_str().unwrap_or(""), chars))))
+        .filter(|p| !p.2.trim().is_empty()).take(count).collect()).unwrap_or_default();
     if passages.is_empty() {
         let lore = json!({"conflicts": [], "passages": 0, "note": "The project has no sources to check against: add some in Sources."});
         save(db, cid, &lore);
         return (200, json!({"ok": true, "conflicts": [], "passages": 0, "note": lore["note"]}));
     }
-    let shown = passages.iter().map(|(l, t, x)| format!("[{l}] {t}:\n{x}")).collect::<Vec<_>>().join("\n\n");
-    let user = format!("PASSAGES OF THE WORLD (the facts):\n=====\n{shown}\n=====\n\nTHE DRAFT TO CHECK:\n=====\n{draft_text}\n=====\n\nList the conflicts, each with the passage label and an exact quote from that passage.{lang}");
-    let Ok(handle) = tokio::runtime::Handle::try_current() else { return (500, json!({"ok": false, "detail": "The server could not start the check"})) };
-    let made = handle.block_on(async {
-        let (b, m) = super::gen::ready(cfg, db).await?;
-        ask_conflicts(&b, &m, &user).await
-    });
-    let raw = match made {
-        Ok(l) => l,
+    let (b, m) = match ready {
+        Ok(x) => x,
         Err(e) => return (502, json!({"ok": false, "detail": e})),
     };
+    let most = if tier.is_some_and(|t| t.0 == super::light::Tier::Small) { SMALL_GROUP_CHARS } else { usize::MAX };
+    let mut raw: Vec<Value> = Vec::new();
+    let mut failed = None;
+    let mut answered = 0usize;
+    for group in groups_of(&passages, most) {
+        let shown = group.iter().map(|(l, t, x)| format!("[{l}] {t}:\n{x}")).collect::<Vec<_>>().join("\n\n");
+        let user = format!("PASSAGES OF THE WORLD (the facts):\n=====\n{shown}\n=====\n\nTHE DRAFT TO CHECK:\n=====\n{draft_text}\n=====\n\nList the conflicts, each with the passage label and an exact quote from that passage.{lang}");
+        match handle.block_on(ask_conflicts(&b, &m, &user)) {
+            Ok(found) => {
+                answered += 1;
+                raw.extend(found);
+            }
+            Err(e) => failed = Some(e),
+        }
+    }
+    if answered == 0 {
+        return (502, json!({"ok": false, "detail": failed.unwrap_or_default()}));
+    }
     let proposed = raw.len();
     let conflicts = verified(&raw, &passages);
     let dropped = proposed.saturating_sub(conflicts.len());
-    let lore = json!({"conflicts": conflicts, "passages": passages.len(), "dropped": dropped});
+    let mut lore = json!({"conflicts": conflicts, "passages": passages.len(), "dropped": dropped});
+    if failed.is_some() {
+        lore["note"] = json!("Some of the passages were not checked: the model did not answer for them.");
+    }
     save(db, cid, &lore);
-    (200, json!({"ok": true, "conflicts": lore["conflicts"], "passages": passages.len(), "dropped": dropped}))
+    (200, json!({"ok": true, "conflicts": lore["conflicts"], "passages": passages.len(), "dropped": dropped, "note": lore["note"]}))
+}
+
+/// The passages in groups of at most `most` characters, in order; a passage longer than that is alone
+fn groups_of(passages: &[(String, String, String)], most: usize) -> Vec<&[(String, String, String)]> {
+    let mut out = Vec::new();
+    let (mut from, mut used) = (0, 0usize);
+    for (i, p) in passages.iter().enumerate() {
+        let len = p.2.chars().count();
+        if i > from && used.saturating_add(len) > most {
+            out.push(&passages[from..i]);
+            (from, used) = (i, 0);
+        }
+        used += len;
+    }
+    out.push(&passages[from..]);
+    out
 }
 
 fn save(db: &Connection, cid: i64, lore: &Value) {
@@ -400,6 +449,13 @@ mod tests {
     fn days_and_months_and_acronym_like_words_are_not_names() {
         let text = "They meet on Monday in March. The NPC waits.";
         assert!(unknown_names(text, &known(&[])).is_empty(), "{:?}", unknown_names(text, &known(&[])));
+    }
+
+    #[test]
+    fn a_small_model_is_asked_a_few_passages_at_a_time() {
+        let p: Vec<(String, String, String)> = [1400, 1400, 1400, 4000, 100].iter().enumerate().map(|(i, n)| (format!("S{i}"), "t".into(), "x".repeat(*n))).collect();
+        assert_eq!(groups_of(&p, SMALL_GROUP_CHARS).iter().map(|g| g.len()).collect::<Vec<_>>(), [2, 1, 1, 1]);
+        assert_eq!(groups_of(&p, usize::MAX).len(), 1);
     }
 
     #[test]

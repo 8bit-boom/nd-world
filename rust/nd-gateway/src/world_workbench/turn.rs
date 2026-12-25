@@ -1498,7 +1498,8 @@ fn creation_text(db: &Connection, wid: i64, pid: i64, req: &Req, asks_ok: bool, 
     out.push_str(&if short {
         super::create_ctx::brief_short(db, wid, pid, &hint, &req.question, super::create_ctx::budget_for(req.window))
     } else {
-        super::create_ctx::brief(db, wid, pid, &hint, &req.question, super::create_ctx::budget_for(req.window))
+        // `short` is off for a Large model only
+        super::create_ctx::brief_sized(db, wid, pid, &hint, &req.question, req.window >= super::light::WIDE_FROM, req.window, 1)
     });
     if asks_ok {
         out.push_str(&super::create_ctx::question_hints(&hint, req.question.chars().any(|c| ('\u{0400}'..='\u{04ff}').contains(&c))));

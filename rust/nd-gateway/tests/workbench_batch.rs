@@ -307,3 +307,46 @@ async fn a_batch_keeps_the_secret_and_the_template_fields() {
     assert!(schema["items"]["required"].as_array().unwrap().contains(&json!("secrets")), "{schema}");
     assert!(schema["items"]["properties"]["fields"]["properties"]["Health"].is_object(), "{schema}");
 }
+
+/// (LM-17) A window of 64k and more: a Large model is asked for up to four entries a call
+fn widen(r: &Rig) {
+    r.db().execute("UPDATE app_settings SET llm_context_tokens = 100000", []).unwrap();
+}
+
+fn several(names: &[&str]) -> String {
+    json!({"entities": names.iter().map(|n| json!({"name": n, "kind": "character", "summary": "A dock hand.", "body": format!("{n} works at the harbour beside the others.")})).collect::<Vec<_>>()}).to_string()
+}
+
+fn schema_of(v: &Value) -> &Value {
+    &v["response_format"]["json_schema"]["schema"]["properties"]["entities"]
+}
+
+#[tokio::test]
+async fn a_wide_large_model_makes_entries_together() {
+    let r = rig("batch_group", vec![several(&["Ana", "Bo", "Cy", "Dee"]), several(&["Eli", "Fay"])]).await;
+    widen(&r);
+    let (st, v) = r.call("POST", "/api/ai/projects/11/batch", None, Some(json!({"brief": "six harbour NPCs", "count": 6, "kind": "character"}))).await;
+    assert_eq!(st, 200, "{v}");
+    let (status, res, err) = r.wait_status(v["job_id"].as_i64().unwrap(), &["completed", "failed", "error"]).await;
+    assert_eq!(status, "completed", "{err} {res}");
+    let seen = r.s.seen.lock().unwrap().clone();
+    assert_eq!(seen.len(), 2);
+    assert_eq!((schema_of(&seen[0])["minItems"].as_i64(), schema_of(&seen[0])["maxItems"].as_i64(), schema_of(&seen[1])["maxItems"].as_i64()), (Some(4), Some(4), Some(2)));
+    assert!(seen[0]["messages"].to_string().contains("holding exactly 4 entries"));
+    assert!(seen[1]["messages"].to_string().contains("- Dee: A dock hand."), "the second call knows the first four");
+    let names: Vec<String> = r.drafts().iter().map(|d| d.1["name"].as_str().unwrap().to_string()).collect();
+    assert_eq!(names, ["Ana", "Bo", "Cy", "Dee", "Eli", "Fay"]);
+}
+
+#[tokio::test]
+async fn a_group_that_comes_back_short_is_finished_one_at_a_time() {
+    let r = rig("batch_fallback", vec![several(&["Ana", "Ana"]), one("Bo", "Rope."), one("Cy", "Nets.")]).await;
+    widen(&r);
+    let (_, v) = r.call("POST", "/api/ai/projects/11/batch", None, Some(json!({"brief": "three harbour NPCs", "count": 3, "kind": "character"}))).await;
+    let (status, res, err) = r.wait_status(v["job_id"].as_i64().unwrap(), &["completed", "failed", "error"]).await;
+    assert_eq!(status, "completed", "{err} {res}");
+    let seen = r.s.seen.lock().unwrap().clone();
+    assert_eq!(seen.iter().map(|v| schema_of(v)["maxItems"].as_i64().unwrap()).collect::<Vec<_>>(), [3, 1, 1], "the usable entry is kept, the rest are asked one by one");
+    assert_eq!(r.drafts().len(), 3);
+    assert_eq!(res["done"], 3);
+}

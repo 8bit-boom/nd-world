@@ -22,6 +22,14 @@ pub(crate) async fn ready(cfg: &Config, db: &rusqlite::Connection) -> Result<(Ba
     Ok((b, m))
 }
 
+/// (LM-17) Whether this request's model takes the wide brief, and the window it was judged by
+fn brief_size(db: &rusqlite::Connection, wid: i64, pid: i64, input: &Map<String, Value>) -> (bool, i64) {
+    let Some(b) = crate::ai::backend(db) else { return (false, crate::long_io::known_window()) };
+    let window = super::light::window_now(&b);
+    let setting = super::light::setting_of(db, wid, pid, input.get("light").and_then(Value::as_str));
+    (super::light::wide(&b, &b.model, Some(&setting), window), window)
+}
+
 /// The longest description the grammar allows (Studio drops a bound above 1,999)
 const BODY_MAX: usize = 1900;
 
@@ -191,7 +199,8 @@ pub(crate) fn from_text(cfg: &Config, db: &rusqlite::Connection, wid: i64, pid: 
     let named: Vec<String> = input.get("kinds").and_then(Value::as_array).map(|a| a.iter().filter_map(|x| x.as_str().map(str::to_string)).collect()).unwrap_or_default();
     let kinds = world_kinds(db, wid, &named);
     let hint = input.get("default_kind").and_then(Value::as_str).and_then(|k| super::normalize_entity_kind(db, wid, k)).unwrap_or_default();
-    let brief = super::create_ctx::brief(db, wid, pid, &hint, &text, super::create_ctx::budget_for(crate::long_io::known_window()));
+    let (wide, window) = brief_size(db, wid, pid, input);
+    let brief = super::create_ctx::brief_sized(db, wid, pid, &hint, &text, wide, window, 1);
     let kinds_line = kinds.join(", ");
     let schema = entity_schema(&kinds, &if hint.is_empty() { Vec::new() } else { super::create_ctx::field_labels(db, wid, &hint) });
     let user = format!("KINDS you may use: {kinds_line}\n\n{brief}\n\nMake at most {MAX_FROM_TEXT} entries from the text between the fences.\n=====TEXT=====\n{text}\n=====END OF TEXT=====\n\nReply with the JSON object {{\"entities\": [...]}} only.");
@@ -289,7 +298,8 @@ pub(crate) fn suggest(cfg: &Config, db: &rusqlite::Connection, wid: i64, pid: i6
     let kind = input.get("kind").and_then(Value::as_str).and_then(|k| super::normalize_entity_kind(db, wid, k))
         .or_else(|| draft.get("kind").and_then(Value::as_str).and_then(|k| super::normalize_entity_kind(db, wid, k))).unwrap_or_default();
     let about = format!("{} {}", clip(draft.get("summary"), 600), clip(draft.get("body"), 1200));
-    let brief = super::create_ctx::brief(db, wid, pid, &kind, about.trim(), super::create_ctx::budget_for(crate::long_io::known_window()) / 2);
+    let (wide, window) = brief_size(db, wid, pid, input);
+    let brief = super::create_ctx::brief_sized(db, wid, pid, &kind, about.trim(), wide, window, 2);
     let mut known = String::new();
     for (k, cap) in [("name", 200), ("summary", 400), ("body", 1200)] { if k == field { continue; } let t = clip(draft.get(k), cap); if !t.is_empty() { known.push_str(&format!("{k}: {t}\n")); } }
     let script = match style.as_str() { "latin" => "Write them in the Latin alphabet.", "cyrillic" => "Write them in Cyrillic.", "both" => "Mix both: some in the Latin alphabet, some in Cyrillic.", _ => "Write them in the language and voice of the world's existing names." };

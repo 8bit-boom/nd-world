@@ -69,7 +69,7 @@ path component, stripped of control characters and direction overrides, and capp
 
 The part size comes from the real window (`ai_stats::context::window_for`: what Studio reports, else 16k, or the `window` option) minus the system text and
 options (≈1,700 tokens), a 400-token margin and the thinking room of the model's lowest non-`none` level (`answer::think_room(answer::level_for)`);
-about half of what is left is document text, because the answer repeats most of it (bodies keep the author's wording): between 350 and 6,000 tokens
+about half of what is left is document text, because the answer repeats most of it (bodies keep the author's wording): between 350 and 6,000 tokens (up to 12,000 for a Large model with a window of 64k or more, while the answer still fits; fixed when the parts are first cut)
 (about 1,000 to 18,000 characters). Parts are cut at the extractor's pieces (headings, pages) and at paragraph / sentence ends inside a long piece; each
 part after the first repeats the end of the previous one (10 % of the part, 150–600 characters) marked as *context only*; each part knows its label
 ("Harbor > Crew, pages 3–4") and where each piece begins, which is how a proposal is placed on a page and under a heading. The same text with the same
