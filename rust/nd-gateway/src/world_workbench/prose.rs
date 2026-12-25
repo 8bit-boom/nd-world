@@ -71,24 +71,26 @@ fn has_secret_word(words: &[&str]) -> bool {
     words.iter().any(|w| matches!(*w, "secret" | "secrets") || w.starts_with("секрет") || w.starts_with("тайн"))
 }
 
-/// Secrets said to be the game master's, or a heading that opens with the plural: they are secrets however long the heading is
-fn is_long_secret_label(label: &str) -> bool {
+/// Secrets said to be the game master's: they are secrets however long the heading is
+fn is_gm_secret_label(label: &str) -> bool {
     let low = label.to_lowercase();
     let words = words_of(&low);
-    has_secret_word(&words) && (words.iter().any(|w| matches!(*w, "gm" | "dm" | "мастер" | "мастера" | "мастеру" | "гм")) || matches!(words.first(), Some(&("secrets" | "секреты" | "тайны"))))
+    has_secret_word(&words) && (words.iter().any(|w| matches!(*w, "gm" | "dm" | "гм")) || low.contains("для мастера") || low.contains("только мастер"))
 }
 
 fn is_secret_label(label: &str) -> bool {
     let low = label.to_lowercase();
     let words = words_of(&low);
-    is_gm_notes(label) || is_long_secret_label(label)
+    // a heading that opens with the plural is one too, however long ("Secrets of the guild and its people")
+    let opens = matches!(words.first(), Some(&("secrets" | "секреты")));
+    is_gm_notes(label) || is_gm_secret_label(label) || opens
         || words.len() <= 4 && (has_secret_word(&words)
             || low.contains("gm-only") || low.contains("gm only") || low.contains("gmonly") || low.contains("только для мастера") || low.contains("только для гм"))
 }
 
 /// A heading that says only "secrets", not an entry named after one ("The Secret Harbour")
 fn is_secret_heading(name: &str) -> bool {
-    is_gm_notes(name) || is_long_secret_label(name) || is_secret_label(name) && words_of(&name.to_lowercase()).iter()
+    is_gm_notes(name) || is_gm_secret_label(name) || is_secret_label(name) && words_of(&name.to_lowercase()).iter()
         .all(|w| matches!(*w, "secret" | "secrets" | "gm" | "only" | "gmonly" | "her" | "his" | "their" | "its" | "dark" | "hidden" | "for" | "the" | "секрет" | "секреты" | "тайна" | "тайны" | "только" | "для" | "мастера" | "гм"))
 }
 
@@ -490,6 +492,9 @@ mod tests {
         // not a secret: a hyphen elsewhere, a place that is only named after one
         assert_eq!(one("# A\nSummary: s.\n\nThe gate - a narrow one.").body, "The gate - a narrow one.");
         assert_eq!(one("# The Secret Harbour\nSummary: A cove.\n\nBoats hide there.").name, "The Secret Harbour");
+        for name in ["Secrets of the Deep", "Тайна мастера Орлова"] {
+            assert_eq!(one(&format!("# {name}\nSummary: A book.\n\nIts pages are wet.")).name, name);
+        }
     }
 
     #[test]
