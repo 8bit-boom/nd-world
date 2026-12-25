@@ -27,6 +27,15 @@
     return "";
   }
 
+  // (LM-24) what the meter has measured for this model, or nothing to say yet; `t` translates the fixed words
+  function measuredText(m, t) {
+    const tr = t || ((s) => s);
+    const parts = [];
+    if (m && m.answer != null) parts.push(tr("writing") + " " + m.answer);
+    if (m && m.prompt != null) parts.push(tr("reading") + " " + m.prompt);
+    return parts.length ? tr("Measured here since nd-world started, tokens a second:") + " " + parts.join(", ") + "." : "";
+  }
+
   // the model's effort list as the pickers show it: Studio-style names, Off first, and what Off and the top two levels really mean
   function effortListText(p) {
     const E = (typeof window !== "undefined" && window.NdEffort) || (typeof require !== "undefined" ? require("./effort-levels.js") : null);
@@ -82,7 +91,7 @@
     return Object.assign({}, saved, { settings, placement: keys.indexOf("gpu_memory_mode") >= 0 ? false : saved.placement });
   }
 
-  const api = { effectiveText, conflictText, estimateText, shortStepsText, effortListText, applySaved, savedNote, withoutOwn };
+  const api = { measuredText, effectiveText, conflictText, estimateText, shortStepsText, effortListText, applySaved, savedNote, withoutOwn };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   root.ndProfileUi = api;
   if (typeof document === "undefined") return;
@@ -107,7 +116,8 @@
     const model = ($("mp-model").value || "").trim() || ($("llm-model") ? $("llm-model").value.trim() : "");
     $("mp-model").value = model;
     const d = model ? await getProfile(model) : null;
-    if (!d || !d.profile) { box.innerHTML = '<div class="mp-dim">' + (model ? "No profile for " + esc(model) + ": its requests are sent as before." : "Name a model to see its profile.") + "</div>"; return; }
+    const speed = measuredText(d && d.measured, root.ndI18n && root.ndI18n.t), speedLine = speed ? '<div class="mp-dim" id="mp-speed">' + esc(speed) + "</div>" : "";
+    if (!d || !d.profile) { box.innerHTML = '<div class="mp-dim">' + (model ? "No profile for " + esc(model) + ": its requests are sent as before." : "Name a model to see its profile.") + "</div>" + speedLine; return; }
     const p = d.profile;
     box.innerHTML = "<div><b>" + esc(p.name) + "</b>" + (d.off ? " <i>(switched off)</i>" : "") + "</div>"
       + '<div class="mp-dim">In force now: ' + esc(effectiveText(d.effective)) + (d.off ? "" : " (the profile beats the values in Settings; a Workbench project's own values beat the profile)") + ".</div>"
@@ -115,6 +125,7 @@
       + '<div class="mp-dim">Reasoning: ' + (p.effort_only ? "set by the effort level alone" : p.thinking_switch ? "an on/off switch in the template, plus effort levels (" + esc((p.effort_levels || []).join(", ")) + ")" : "on/off switch") + (p.effort_only ? " (" + esc(effortListText(p)) + ")" : "") + "; comes back as " + esc(p.reasoning_field) + ". " + esc(shortStepsText(p, d.short_none)) + "</div>"
       + (d.short_none_available ? '<label class="mp-dim" style="display:block;margin:.25rem 0"><input type="checkbox" id="mp-short-none"' + (d.short_none ? " checked" : "") + "> Use no-thinking for short steps (experimental)</label>"
         + '<div class="mp-warn">One unverified report says Studio then leaks thinking into answers; nd-world strips a leaked reasoning block from saved answers and logs a warning, but leave this off unless you want to test it. Off by default.</div>' : "")
+      + speedLine
       + "<ul>" + p.quirks.map((q) => "<li>" + esc(q) + "</li>").join("") + "</ul>"
       + '<div class="mp-dim">Sources: ' + p.sources.map(esc).join("; ") + ". See docs/MODEL_PROFILES.md for what is verified and what is assumed.</div>"
       + '<div style="margin-top:.3rem;display:flex;gap:.4rem;flex-wrap:wrap">'

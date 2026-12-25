@@ -278,3 +278,20 @@ async fn the_settings_the_user_saved_for_a_model_are_read_and_win_and_nothing_is
     let (st, _, _) = common::send(&t.app, "GET", "/api/ai/unsloth/chat/saved?model=a", "", None, &[]).await;
     assert_ne!(st.as_u16(), 200);
 }
+
+#[tokio::test]
+async fn the_model_page_gives_advice_in_russian_too_and_says_what_was_measured() {
+    let (t, _) = rig("mp_advice", json!({})).await;
+    let (_, v) = call(&t, "GET", "/api/ai/unsloth/profile?model=unsloth/nobody-measured-GGUF", None).await;
+    assert_eq!(v["measured"], json!({"prompt": null, "answer": null}));
+    let repo = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let page = std::fs::read_to_string(repo.join("assets/templates/settings.html")).unwrap();
+    let advice = page.split_once("id=\"mp-advice\"").unwrap().1.split_once("</ul>").unwrap().0;
+    let ru: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(repo.join("static/i18n/ru.json")).unwrap()).unwrap();
+    let lines: Vec<&str> = advice.split("<li>").skip(1).map(|l| l.split_once("</li>").unwrap().0).collect();
+    assert_eq!(lines.len(), 7);
+    for line in lines.iter().chain(&["Which model for what", "Measured here since nd-world started, tokens a second:", "writing", "reading"]) {
+        assert!(ru[*line].as_str().is_some_and(|t| !t.is_empty()), "no Russian for {line}");
+    }
+    assert!(lines.iter().any(|l| l.contains("not measured")) && lines.iter().any(|l| l.starts_with("Update Studio first")));
+}

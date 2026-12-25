@@ -71,3 +71,13 @@ test("a generic preset button keeps the values it exists to set", () => {
   assert.equal(u.withoutOwn(saved, []), saved);
   assert.equal(u.withoutOwn(null, ["cache_type_kv"]), null);
 });
+
+// (LM-24) measured speeds: nothing until there is a figure, and only what there is
+{
+  const { measuredText } = require("../../../static/js/model-profile-ui.js");
+  const assert = require("assert");
+  assert.strictEqual(measuredText(null), "");
+  assert.strictEqual(measuredText({ prompt: null, answer: null }), "");
+  assert.strictEqual(measuredText({ prompt: 300, answer: 14 }), "Measured here since nd-world started, tokens a second: writing 14, reading 300.");
+  assert.strictEqual(measuredText({ prompt: null, answer: 14 }, (s) => (s === "writing" ? "запись" : s)), "Measured here since nd-world started, tokens a second: запись 14.");
+}

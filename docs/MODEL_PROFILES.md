@@ -58,6 +58,19 @@ The facts were re-read from the primary Hugging Face and Unsloth pages on 2026-1
 * **Capability report** ("What can Studio do?") adds the profile line and notes from Studio's status: drafter dropped (with Studio's reason), effective KV type differs from the requested one,
   granted context below the profile's target, experts on the CPU (Inkling) or layers on the CPU (Qwen), vision loaded, and for Qwen the reminder that thinking is a switch plus low / medium / xhigh.
 
+## Which model for what
+
+**Advice, not measurement.** No real model has been run against these lines; replace them with your own numbers (`nd-gateway --benchmark`, see
+[the large-model plan](WORKBENCH_LARGE_MODELS_PLAN.md#8-owners-checklist)). For a 16 GB card. The model profile panel in Settings shows the same lines, and the speeds the meter has
+measured for the named model since the server started (none until it has answered a few times).
+
+* **Update Studio first**: the automatic presets rely on things (its expert cache on the GPU) that older builds do not have.
+* **Qwen4 35B, UD-Q3_K_XL**: the first to try, for everything.
+* **Qwen3.8 27B, UD-Q3_K_XL**: compare it for prose and careful checking.
+* **Inkling 2 Mini**: agent work. It always thinks, so not for quick structured jobs.
+* **Qwen3.5 9B at 6-bit**: many short structured jobs, and before any 2-bit 27B when the format matters.
+* **KV cache `q8_0`, not `q4_0`.**
+
 ## Load presets
 
 Settings > Studio > chat model memory, for the typed or loaded model. A preset only fills the fields; **nothing loads until you press Load and confirm**, and

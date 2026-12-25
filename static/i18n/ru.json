@@ -597,5 +597,16 @@
  "Rain over a grid, terminal boxes and circuit frames.": "Дождь над сеткой, блоки-терминалы и рамки-схемы.",
  "Brass, a ticking gear and deco frames.": "Латунь, тикающая шестерня и рамки ар-деко.",
  "Fog, waves and slow breathing light.": "Туман, волны и медленно дышащий свет.",
- "High contrast, large headings, nothing moves.": "Высокий контраст, крупные заголовки, ничего не движется."
+ "High contrast, large headings, nothing moves.": "Высокий контраст, крупные заголовки, ничего не движется.",
+ "Advice for a 16 GB card. It is not measured on your computer: replace it with your own numbers (nd-gateway --benchmark).": "Советы для карты на 16 ГБ. Они не измерены на вашем компьютере: замените их своими цифрами (nd-gateway --benchmark).",
+ "Update Studio first: the automatic presets rely on things that older builds do not have.": "Сначала обновите Studio: автоматические пресеты используют то, чего нет в старых сборках.",
+ "Qwen4 35B, UD-Q3_K_XL: the one to try first, for everything.": "Qwen4 35B, UD-Q3_K_XL: пробуйте первой, для всего.",
+ "Qwen3.8 27B, UD-Q3_K_XL: compare it for prose and careful checking.": "Qwen3.8 27B, UD-Q3_K_XL: сравните её для прозы и внимательной проверки.",
+ "Inkling 2 Mini: agent work. It always thinks, so not for quick structured jobs.": "Inkling 2 Mini: работа агента. Она всегда рассуждает, поэтому не для быстрых структурированных задач.",
+ "Qwen3.5 9B at 6-bit: many short structured jobs, and before any 2-bit 27B when the format matters.": "Qwen3.5 9B в 6 бит: много коротких структурированных задач, и раньше любой 2-битной 27B, когда важен формат.",
+ "Keep the context cache at q8_0, not q4_0.": "Кэш контекста держите в q8_0, а не в q4_0.",
+ "writing": "запись",
+ "reading": "чтение",
+ "Measured here since nd-world started, tokens a second:": "Измерено здесь с запуска nd-world, токенов в секунду:",
+ "Which model for what": "Какая модель для чего"
 }

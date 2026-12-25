@@ -37,6 +37,9 @@ So a long context is nearly free on the 35B and moderately priced on the 27B. A 
 does, with 32k of context. Other models' cache is not known to nd-world. "Show what Studio runs" reports the context and KV type Studio settled on and warns about
 a q4_0 cache, a context under 16k (or lower than asked), more than one slot, hand placement of a mixture-of-experts model and an out-of-date llama.cpp.
 
+**Advice** (not measured; [Which model for what](MODEL_PROFILES.md#which-model-for-what)): keep the cache at `q8_0`, not `q4_0`, and update Studio before loading with a preset.
+Replace the estimates above with your own numbers: the model profile panel shows the measured speeds, and `nd-gateway --benchmark` the tokens read, reused and written.
+
 **Load presets** let Studio place the model (`gpu_memory_mode: auto`), which is what allows its expert cache on the GPU; see
 [MODEL_PROFILES.md](MODEL_PROFILES.md#load-presets).
 

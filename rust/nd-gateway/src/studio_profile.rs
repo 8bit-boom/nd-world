@@ -17,14 +17,14 @@ fn num(uri: &Uri, k: &str) -> Option<f64> {
 
 /// The profile view for `model` given what the settings hold (`b`). `fit` is what the chat memory panel has typed in for the estimate: (n_cpu_moe, gpu_layers, context, KV type, vision on)
 pub fn view(b: &Backend, model: &str, vram_gb: f64, n_moe_layers: Option<i64>, fit: &Fit, think: bool) -> Value {
-    let Some(p) = mp::for_model(model) else { return json!({"ok": true, "model": model, "profile": null}) };
+    let Some(p) = mp::for_model(model) else { return json!({"ok": true, "model": model, "profile": null, "measured": measured(model)}) };
     let off = mp::is_off(&b.per_model, model);
     let eff: Map<String, Value> = mp::resolve(&b.options, &b.per_model, model, think, &Map::new()).into_iter().map(|(k, v, l)| (k.to_string(), json!({"value": v, "source": l.name()}))).collect();
     // a Settings value (the model's own override or the global one) that the profile now replaces: say so plainly
     let conflicts: Vec<Value> = mp::overridden(&b.options, &b.per_model, model, think, &Map::new()).iter().filter(|o| o.winner == mp::Layer::Profile)
         .map(|o| json!({"key": o.key, "value": o.value, "source": o.layer.name(), "recommended": o.winner_value, "overridden_by": "profile", "message": mp::overridden_text(o)})).collect();
     let mut o = json!({"ok": true, "model": model, "profile": mp::describe(p), "off": off, "effective": eff, "conflicts": conflicts, "think": think,
-        "short_none": mp::short_none(&b.per_model, model), "short_none_available": p.none_supported});
+        "short_none": mp::short_none(&b.per_model, model), "short_none_available": p.none_supported, "measured": measured(model)});
     if !off {
         let auto = mp::presets(p, vram_gb);
         if let Some(first) = auto.first() {
@@ -44,6 +44,28 @@ pub fn view(b: &Backend, model: &str, vram_gb: f64, n_moe_layers: Option<i64>, f
         }
     }
     o
+}
+
+/// (LM-24) The speeds the meter has measured for this model since the server started, in tokens a second; null until there are enough calls
+fn measured(model: &str) -> Value {
+    let (prompt, answer) = crate::speed::speeds(model);
+    json!({"prompt": prompt.map(f64::round), "answer": answer.map(f64::round)})
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn measured_speeds_appear_once_there_are_enough_calls() {
+        let model = "advice-test-model";
+        assert_eq!(measured(model), json!({"prompt": null, "answer": null}));
+        let call = crate::speed::CallSpeed { calls: 1, read_tokens: Some(1000), prompt_ms: Some(2000.0), answer_tokens: Some(100), answer_ms: Some(5000.0), ..Default::default() };
+        for _ in 0..crate::speed::MIN_SAMPLES {
+            crate::speed::record(model, &call);
+        }
+        assert_eq!(measured(model), json!({"prompt": 500.0, "answer": 20.0}));
+    }
 }
 
 /// The load settings typed into the panel that the estimate is asked for

@@ -34,6 +34,9 @@ never past what the window has left and never more than 40 % of it. Small model:
 length you set yourself (sampling `num_predict`) is sent as it is. The load presets also offer Studio's own thinking cap (4,096 for a small model, else 16,384)
 with "Time is up. Answer now."; it applies to every program using the loaded model.
 
+**Which model thinks how** (advice, not measured; see [Which model for what](MODEL_PROFILES.md#which-model-for-what)): Inkling 2 Mini cannot stop thinking, so give it the agent
+rather than many short structured jobs; `nd-gateway --benchmark` shows the characters each case spent thinking.
+
 ## A thought with no answer
 
 * If only reasoning comes back, the request is made once more with thinking off (the lowest level for a model that cannot stop) and "Answer now.". The message's
