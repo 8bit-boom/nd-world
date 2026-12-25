@@ -435,6 +435,10 @@ Instruction sizes now (tokens, `tests/prompt_sizes.rs`): chat 155, Create 419, e
 | LM-18 | `agent.rs`, `agent_kit.rs` | The Think level still sets the steps, doubled for Large (12 / 16 / 24). One result is also at most half the window in characters (at least 5,000). "One go": down to 35 % of the window, keeping the newest two whole; with results that are large for the window (16,000 characters in 32k) this still happens every few steps. An unknown window uses Settings' context size. The check runs when something was staged or refused, or the goal asks to draft, create, add or make; it costs no step, and the first answer is kept if the run ends without another. Agent instructions for Compact and Large grew by about 60 tokens (ceiling 1,200) |
 | LM-19 | `agent.rs`, `agent_kit.rs` | As written. More than four calls: the first four run and the model is told |
 
+| Step 11 | Done as | Differences from the item |
+|---|---|---|
+| SM-19 with LM-15 | `audit.rs` (new), `light.rs`, `workbench-panels.js` | Pieces, quotes, confirmation, the comparison across pieces (every tier, when more than one piece was read; its size: twice a piece for Small and Compact, one piece for Large) and quick / full with an estimate first. A "no" drops a high finding; an unreadable answer makes it medium. Small and Compact still cut an entry at 900 characters and read in the old order. The lore check's part of SM-19 (small questions) is with LM-17 |
+
 ---
 
 ## 8. Owner's checklist

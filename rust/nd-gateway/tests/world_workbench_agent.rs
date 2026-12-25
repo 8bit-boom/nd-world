@@ -205,7 +205,8 @@ async fn the_deep_audit_reports_dangling_references_and_only_quoted_contradictio
         {"severity": "high", "kind": "faction", "title": "Who rules the Iron Guild", "detail": "Two pages disagree", "quote_a": piece_hit, "quote_b": "Duke Voss was exiled before the Iron Guild was founded", "refs": ["E901", "E902"]},
         {"severity": "high", "kind": "timeline", "title": "Invented problem", "detail": "d", "quote_a": "This sentence is not in the world at all", "quote_b": "", "refs": []},
     ]}).to_string();
-    let r = rig("deep", vec![(0, model_reply)]).await;
+    // (SM-19) the "high" finding that quotes the text is asked about once more
+    let r = rig("deep", vec![(0, model_reply), (0, json!({"contradiction": true}).to_string())]).await;
     let db = r.db();
     db.execute_batch("PRAGMA foreign_keys=OFF").unwrap(); // a link whose target was deleted outside the app
     for (id, name, body) in [(901, "Duke Voss", format!("{piece_hit}.")), (902, "Iron Guild", "Duke Voss was exiled before the Iron Guild was founded.".to_string())] {
@@ -242,6 +243,10 @@ async fn the_deep_audit_reports_dangling_references_and_only_quoted_contradictio
     assert_eq!(model[0]["verified"], false);
     assert_eq!(model[0]["kind"], "contradiction_faction");
     assert_eq!(model[0]["quotes"].as_array().unwrap().len(), 2);
+    assert_eq!((model[0]["confirmed"].as_bool(), model[0]["severity"].as_str()), (Some(true), Some("high")));
+    let seen = r.seen.lock().unwrap().clone();
+    assert_eq!(seen.len(), 2, "one piece, one confirmation");
+    assert!(seen[1]["messages"].to_string().contains("Is this a real contradiction?"), "{}", seen[1]);
 
     // a report, not a repair
     let db = r.db();

@@ -43,6 +43,7 @@
  "Custom": "カスタム",
  "Dark": "ダーク",
  "Deep audit (model reads the world)": "詳細監査（モデルがワールドを読む）",
+ "Full audit (reads everything)…": "完全監査（すべて読む）…",
  "Delete": "削除",
  "Delete project": "プロジェクトを削除",
  "Delete report": "レポートを削除",

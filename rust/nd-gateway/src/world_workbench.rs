@@ -19,6 +19,7 @@ use crate::writes;
 
 mod agent;
 mod agent_kit;
+mod audit;
 pub(crate) mod batch;
 pub(crate) mod lore;
 pub(crate) mod tune;
@@ -69,6 +70,7 @@ enum Route {
     AddArtifact(i64),
     Audit(i64),
     DeepAudit(i64),
+    AuditEstimate(i64),
     Agent(i64),
     ListChanges(i64),
     AddChange(i64),
@@ -161,6 +163,7 @@ fn parse_route(method: &Method, path: &str) -> Option<Route> {
         ("POST", [pid, "artifacts", aid, "delete"]) => Some(Route::DeleteArtifact(num(pid)?, num(aid)?)),
         ("POST", [pid, "audit"]) => Some(Route::Audit(num(pid)?)),
         ("POST", [pid, "audit", "deep"]) => Some(Route::DeepAudit(num(pid)?)),
+        ("POST", [pid, "audit", "deep", "estimate"]) => Some(Route::AuditEstimate(num(pid)?)),
         ("POST", [pid, "agent"]) => Some(Route::Agent(num(pid)?)),
         ("GET", [pid, "tools"]) => Some(Route::Tools(num(pid)?)),
         ("POST", [pid, "refresh"]) => Some(Route::Refresh(num(pid)?)),
@@ -2844,10 +2847,18 @@ fn blocking(
                 return detail(StatusCode::NOT_FOUND, "No such project in this world");
             }
             let think = Think::for_project(&db, wid, pid, &input);
-            match agent::start_deep_audit(cfg, &db, wid, pid, crate::i18n::reply_language_line(headers), think) {
+            // (LM-15) "full" reads every piece; the default, "quick", the first ones
+            let full = input.get("mode").and_then(Value::as_str) == Some("full");
+            match audit::start(cfg, &db, wid, pid, crate::i18n::reply_language_line(headers), think, full) {
                 Some(job_id) => reply(StatusCode::OK, &json!({"ok":true,"job_id":job_id,"jobs":list_jobs(&db, wid, pid)["jobs"]})),
                 None => detail(StatusCode::INTERNAL_SERVER_ERROR, "Could not start the audit"),
             }
+        }
+        Route::AuditEstimate(pid) => {
+            if !project_exists(&db, wid, pid) {
+                return detail(StatusCode::NOT_FOUND, "No such project in this world");
+            }
+            reply(StatusCode::OK, &audit::estimate(&db, wid, &Think::for_project(&db, wid, pid, &input)))
         }
         Route::MediaCoverage(pid) => {
             if !project_exists(&db, wid, pid) {

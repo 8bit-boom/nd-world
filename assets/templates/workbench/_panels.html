@@ -130,7 +130,8 @@
     <div id="project-audit-editor" data-wb-section="audit" style="display:none;margin-top:.75rem">
       <div class="ai-section-label">Audit</div>
       <button type="button" class="new-chat-btn" style="margin:.25rem 0" onclick="runProjectAudit()">Run continuity audit</button>
-      <button type="button" class="new-chat-btn" style="margin:.25rem 0" onclick="runProjectDeepAudit()" title="Also reads the world's text in pieces for contradictions (timeline, factions, rules). Runs in the background; nothing is changed.">Deep audit (model reads the world)</button>
+      <button type="button" class="new-chat-btn" style="margin:.25rem 0" onclick="runProjectDeepAudit()" title="Also reads the first 12 pieces of the world's text for contradictions (timeline, factions, rules). Runs in the background; nothing is changed.">Deep audit (model reads the world)</button>
+      <button type="button" class="new-chat-btn" style="margin:.25rem 0" onclick="runProjectFullAudit()" title="Reads the whole world, piece by piece. You see how many pieces and how long before it starts. Runs in the background; nothing is changed.">Full audit (reads everything)…</button>
       <div id="project-audit-list" style="font-size:.76rem;color:var(--text-dim);max-height:160px;overflow:auto"></div>
     </div>
     <div id="project-schedule-editor" data-wb-section="audit" style="display:none;margin-top:.75rem">

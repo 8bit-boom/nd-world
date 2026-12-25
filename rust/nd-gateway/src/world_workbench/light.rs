@@ -26,7 +26,6 @@ pub(crate) struct Caps {
     pub reason: String,
     /// short tool notes and ask rules (Small and Compact)
     pub short_instructions: bool,
-    // the audit row below is read by the items that follow (SM-19, LM-15)
     /// (SM-14) evidence tokens at off/low and at medium/high; `None` = by time (LM-13)
     pub evidence_cap: Option<(i64, i64)>,
     /// the thought is bounded by characters too, not only by a token budget (SM-10)
@@ -45,8 +44,7 @@ pub(crate) struct Caps {
     pub stored_reply_chars: usize,
     /// the most steps one agent run may take
     pub agent_steps: i64,
-    /// characters per audit piece; `None` = up to a quarter of the window
-    #[allow(dead_code)]
+    /// (SM-19) characters per audit piece; `None` = up to a quarter of the window (LM-15)
     pub audit_piece_chars: Option<usize>,
 }
 

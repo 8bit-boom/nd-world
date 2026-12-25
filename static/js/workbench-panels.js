@@ -417,6 +417,20 @@ document.addEventListener('change', (e) => {
 });
 document.addEventListener('click', (e) => { const b = e.target.closest && e.target.closest('#wb-think-seg [data-think]'); if (b) wbThinkSet(b.dataset.think, true); });
 function runProjectDeepAudit() { _runProjectJob('/audit/deep', { think: wbThink(), preserve_thinking: wbPreserve(), extra_passes: wbExtraPasses() }, 'Deep audit', document.getElementById('project-audit-list')); }
+// (LM-15) the full audit reads every piece: say how many and how long first
+async function runProjectFullAudit() {
+  if (!_projectSourcesCache) return;
+  const pid = _projectSourcesCache.id;
+  const box = document.getElementById('project-audit-list');
+  const body = { mode: 'full', think: wbThink(), preserve_thinking: wbPreserve(), extra_passes: wbExtraPasses() };
+  box.textContent = 'Measuring the world…';
+  const r = await fetch('/api/ai/projects/' + pid + '/audit/deep/estimate', { method: 'POST', headers: { 'Content-Type': 'application/json' }, credentials: 'same-origin', body: JSON.stringify(body) });
+  const d = await r.json().catch(() => ({}));
+  if (!r.ok || !d.full) { box.textContent = d.detail || 'Could not estimate the audit'; return; }
+  box.textContent = '';
+  if (!confirm('The full audit reads ' + d.full.pieces + ' piece(s): about ' + d.full.requests + ' requests, roughly ' + d.full.minutes + ' minutes. ' + d.assumption + ' Start it?')) return;
+  _runProjectJob('/audit/deep', body, 'Full audit', box);
+}
 function runProjectAgent() {
   const goal = (document.getElementById('project-agent-goal').value || '').trim();
   const el = document.getElementById('project-agent-status');
@@ -558,7 +572,10 @@ function _jobDetails(job) {
   });
   if (r.staged && r.staged.length) add('Staged drafts: ' + r.staged.map((id) => '#' + id).join(', ') + (r.applied && r.applied.length ? ' (applied: ' + r.applied.map((id) => '#' + id).join(', ') + ')' : ''));
   if (r.findings != null) add('Findings: ' + r.findings + ' (' + (r.rule_findings || 0) + ' by rules, ' + (r.model_findings || 0) + ' by the model)' + (r.model_note ? ' — ' + r.model_note : ''));
-  if (r.truncated) add('The world was larger than one run reads; only the first part was scanned.');
+  if (r.pieces_in_world) add('Read ' + (r.pieces_scanned != null ? r.pieces_scanned : r.done || 0) + ' of ' + r.pieces_in_world + ' piece(s)' + (r.compared ? ', then compared across pieces' : '') + '.');
+  if (r.rejected_findings) add(r.rejected_findings + ' serious finding(s) did not hold up when asked again and were dropped.');
+  if (r.unconfirmed_findings) add(r.unconfirmed_findings + ' serious finding(s) could not be confirmed and are marked medium.');
+  if (r.truncated) add('The world is larger than a quick audit reads: use the full audit for the rest.');
   if (!box.childNodes.length) add('No details recorded.');
   return box;
 }

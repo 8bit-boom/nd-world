@@ -1,8 +1,8 @@
-//! World Workbench background jobs that use the model: the tool-loop **agent** and the **deep continuity audit**.
+//! World Workbench background jobs that use the model: the tool-loop **agent** (the deep continuity audit is in audit.rs; the job helpers here are shared).
 //!
-//! Both are bounded and visible: each one is a row in `ai_project_jobs` whose `result_json` carries its progress (`done` / `total`, a step log) and which the
-//! existing cancel route stops between steps. Neither ever applies a change — the agent can only stage drafts (`ai_project_changes`, status `draft`) that the GM
-//! reviews and applies, and the audit only reports findings (an `audit` artifact) with a suggested repair in words.
+//! Jobs are bounded and visible: each one is a row in `ai_project_jobs` whose `result_json` carries its progress (`done` / `total`, a step log) and which the
+//! existing cancel route stops between steps. The agent never applies a change: it only stages drafts (`ai_project_changes`, status `draft`) that the GM
+//! reviews and applies (unless the project is set to apply them itself).
 
 use super::*;
 use std::collections::HashSet;
@@ -53,7 +53,7 @@ pub(super) fn insert_job(db: &Connection, wid: i64, pid: i64, playbook: &str, pl
     Some(db.last_insert_rowid())
 }
 
-fn insert_artifact(db: &Connection, wid: i64, pid: i64, kind: &str, title: &str, body: &str, citations: &Value) -> Option<i64> {
+pub(super) fn insert_artifact(db: &Connection, wid: i64, pid: i64, kind: &str, title: &str, body: &str, citations: &Value) -> Option<i64> {
     let now = now_secs();
     db.execute(
         "INSERT INTO ai_project_artifacts (world_id,project_id,kind,title,body,citations_json,status,created_at,updated_at) VALUES (?1,?2,?3,?4,?5,?6,'review',?7,?8)",
@@ -63,7 +63,7 @@ fn insert_artifact(db: &Connection, wid: i64, pid: i64, kind: &str, title: &str,
 }
 
 /// The JSON object in a model reply, however it is wrapped (a code fence, a sentence before it).
-fn json_in(text: &str) -> Option<Value> {
+pub(super) fn json_in(text: &str) -> Option<Value> {
     let t = text.trim();
     if let Ok(v) = serde_json::from_str::<Value>(t) {
         return Some(v);
@@ -621,261 +621,4 @@ async fn run_agent(cfg: Config, wid: i64, pid: i64, jid: i64, goal: String, aske
         result[k] = v;
     }
     job_finish(&db, jid, if finished { "completed" } else { "incomplete" }, &result, "");
-}
-
-// ── the deep continuity audit ───────────────────────────────────────────────────────────────────────────────────────
-
-/// Ids a JSON list of links holds: bare numbers, or objects with `entity_id` / `id` (an object marked `pc` or `kind: "pc"` is a player character, not an entity).
-fn linked_entity_ids(text: &str) -> Vec<i64> {
-    let Ok(Value::Array(items)) = serde_json::from_str::<Value>(text) else { return vec![] };
-    items
-        .iter()
-        .filter_map(|v| match v {
-            Value::Number(n) => n.as_i64(),
-            Value::Object(o) => {
-                let kind = o.get("kind").and_then(Value::as_str).unwrap_or("entity");
-                if kind != "entity" || o.contains_key("pc_id") {
-                    return None;
-                }
-                o.get("entity_id").or_else(|| o.get("id")).and_then(Value::as_i64)
-            }
-            _ => None,
-        })
-        .collect()
-}
-
-/// References that point at nothing: entity links to a missing entity, sessions' NPC lists and quests' linked entities naming a missing entity id.
-pub(super) fn dangling_references(db: &Connection, wid: i64) -> Vec<Value> {
-    let mut findings = Vec::new();
-    let exists = |id: i64| -> bool { db.query_row("SELECT 1 FROM entities WHERE id=?1 AND world_id=?2", params![id, wid], |_| Ok(())).is_ok() };
-    // entity_links has no world column: a link is this world's when one of its ends is one of this world's entities
-    if let Ok(mut st) = db.prepare(
-        "SELECT l.source_id, l.target_id, s.name, t.name FROM entity_links l
-         LEFT JOIN entities s ON s.id=l.source_id LEFT JOIN entities t ON t.id=l.target_id
-         WHERE (s.world_id=?1 AND t.id IS NULL) OR (t.world_id=?1 AND s.id IS NULL) LIMIT 200",
-    ) {
-        let rows = st
-            .query_map(params![wid], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, i64>(1)?, r.get::<_, Option<String>>(2)?, r.get::<_, Option<String>>(3)?)))
-            .and_then(|it| it.collect::<Result<Vec<_>, _>>())
-            .unwrap_or_default();
-        for (src, dst, sname, tname) in rows {
-            let (live, live_id, missing) = match (sname, tname) {
-                (Some(n), None) => (n, src, dst),
-                (None, Some(n)) => (n, dst, src),
-                _ => continue,
-            };
-            findings.push(json!({"severity":"medium","kind":"dangling_reference","source":"rules",
-                "title":format!("{live} is linked to an entity that no longer exists (#{missing})"),
-                "detail":format!("The entity link between #{src} and #{dst} points at a deleted entity, so the link shows nothing on {live}'s page."),
-                "entity_id":live_id,"missing_entity_id":missing,"suggested_repair":"Remove the link, or recreate the missing entity"}));
-        }
-    }
-    if let Ok(mut st) = db.prepare("SELECT id, title, COALESCE(npcs_json,'[]') FROM game_sessions WHERE world_id=?1") {
-        let rows = st
-            .query_map(params![wid], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?)))
-            .and_then(|it| it.collect::<Result<Vec<_>, _>>())
-            .unwrap_or_default();
-        for (id, title, npcs) in rows {
-            for missing in linked_entity_ids(&npcs).into_iter().filter(|i| !exists(*i)) {
-                findings.push(json!({"severity":"medium","kind":"dangling_reference","source":"rules",
-                    "title":format!("Session \"{title}\" lists an NPC that no longer exists (#{missing})"),
-                    "detail":"The session's NPC list names an entity id that is not in this world.",
-                    "session_id":id,"missing_entity_id":missing,"suggested_repair":"Remove the NPC from the session, or recreate the entity"}));
-            }
-        }
-    }
-    if let Ok(mut st) = db.prepare("SELECT id, title, COALESCE(linked_entities_json,'[]') FROM quests WHERE world_id=?1") {
-        let rows = st
-            .query_map(params![wid], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?)))
-            .and_then(|it| it.collect::<Result<Vec<_>, _>>())
-            .unwrap_or_default();
-        for (id, title, links) in rows {
-            for missing in linked_entity_ids(&links).into_iter().filter(|i| !exists(*i)) {
-                findings.push(json!({"severity":"medium","kind":"dangling_reference","source":"rules",
-                    "title":format!("Quest \"{title}\" links an entity that no longer exists (#{missing})"),
-                    "detail":"The quest's linked entities name an entity id that is not in this world.",
-                    "quest_id":id,"missing_entity_id":missing,"suggested_repair":"Remove the link, or recreate the entity"}));
-            }
-        }
-    }
-    findings
-}
-
-/// The world's text as labelled lines (`[E12 Name] ...`), cut into pieces of about `size` characters for the model to read one at a time.
-fn world_pieces(db: &Connection, wid: i64, size: usize) -> Vec<String> {
-    let mut lines: Vec<String> = Vec::new();
-    let mut push = |label: String, text: String| {
-        let t = text.split_whitespace().collect::<Vec<_>>().join(" ");
-        if !t.is_empty() {
-            lines.push(format!("[{label}] {}", clean(&t, 900)));
-        }
-    };
-    // the Campaign Summary is AI output and is not read back as a source
-    if let Ok(mut st) = db.prepare(&format!("SELECT id, name, kind, COALESCE(summary,''), COALESCE(body,'') FROM entities WHERE world_id=?1 AND {} ORDER BY kind, name", crate::campaign_summary::NOT_SUMMARY_SQL)) {
-        for (id, name, kind, sum, body) in st.query_map(params![wid], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?, r.get::<_, String>(3)?, r.get::<_, String>(4)?))).map(|it| it.flatten().collect::<Vec<_>>()).unwrap_or_default() {
-            push(format!("E{id} {name} ({kind})"), format!("{sum} {body}"));
-        }
-    }
-    if let Ok(mut st) = db.prepare("SELECT id, content FROM facts WHERE world_id=?1 ORDER BY id") {
-        for (id, content) in st.query_map(params![wid], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?))).map(|it| it.flatten().collect::<Vec<_>>()).unwrap_or_default() {
-            push(format!("F{id} fact"), content);
-        }
-    }
-    if let Ok(mut st) = db.prepare("SELECT id, title, COALESCE(summary,''), COALESCE(body,'') FROM quests WHERE world_id=?1 ORDER BY id") {
-        for (id, title, sum, body) in st.query_map(params![wid], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?, r.get::<_, String>(3)?))).map(|it| it.flatten().collect::<Vec<_>>()).unwrap_or_default() {
-            push(format!("Q{id} quest {title}"), format!("{sum} {body}"));
-        }
-    }
-    if let Ok(mut st) = db.prepare("SELECT id, session_num, title, COALESCE(summary,'') FROM game_sessions WHERE world_id=?1 ORDER BY session_num, id") {
-        for (id, num, title, sum) in st.query_map(params![wid], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, i64>(1)?, r.get::<_, String>(2)?, r.get::<_, String>(3)?))).map(|it| it.flatten().collect::<Vec<_>>()).unwrap_or_default() {
-            push(format!("G{id} session {num} {title}"), sum);
-        }
-    }
-    let mut pieces = Vec::new();
-    let mut cur = String::new();
-    for l in lines {
-        if !cur.is_empty() && cur.chars().count() + l.chars().count() + 1 > size {
-            pieces.push(std::mem::take(&mut cur));
-        }
-        cur.push_str(&l);
-        cur.push('\n');
-    }
-    if !cur.is_empty() {
-        pieces.push(cur);
-    }
-    pieces
-}
-
-fn audit_schema() -> Value {
-    json!({"type":"object","properties":{"reasoning":{"type":"string","maxLength":600},"findings":{"type":"array","items":{"type":"object","properties":{
-        "severity":{"type":"string","enum":["high","medium","low"]},
-        "kind":{"type":"string","enum":["timeline","faction","rules","continuity"]},
-        "title":{"type":"string"},"detail":{"type":"string"},
-        "quote_a":{"type":"string"},"quote_b":{"type":"string"},
-        "refs":{"type":"array","items":{"type":"string"}}
-    },"required":["severity","kind","title","quote_a"]}}},"required":["reasoning","findings"]})
-}
-
-/// Pieces scanned at most per run (each is one model call); the result says when the world was bigger than that.
-const MAX_PIECES: usize = 12;
-
-/// Start the deep audit job. Returns the job id.
-pub(super) fn start_deep_audit(cfg: &Config, db: &Connection, wid: i64, pid: i64, lang: String, think: super::Think) -> Option<i64> {
-    let jid = insert_job(db, wid, pid, "deep_audit", &json!([{"step":"references","detail":"Check links and lists for missing entities"},{"step":"scan","detail":"Read the world in pieces for contradictions"},{"step":"report","detail":"Rank the findings into an audit artifact"}]), &json!({"done":0,"total":0,"phase":"references"}))?;
-    let cfg = cfg.clone();
-    tokio::runtime::Handle::try_current().ok()?.spawn(async move { crate::ai::call::in_job(still_running(&cfg, jid), run_deep_audit(cfg, wid, pid, jid, lang, think)).await });
-    Some(jid)
-}
-
-fn severity_rank(v: &Value) -> i32 {
-    match v["severity"].as_str() {
-        Some("high") => 3,
-        Some("medium") => 2,
-        _ => 1,
-    }
-}
-
-async fn run_deep_audit(cfg: Config, wid: i64, pid: i64, jid: i64, lang: String, think: super::Think) {
-    let (mut findings, pieces, backend) = {
-        let Some(db) = writes::open(&cfg) else { return };
-        let mut f = audit_findings(&db, wid);
-        f.extend(dangling_references(&db, wid));
-        (f, world_pieces(&db, wid, 5000), crate::ai::backend(&db))
-    };
-    let deterministic = findings.len();
-    let total_pieces = pieces.len();
-    let scan: Vec<String> = pieces.into_iter().take(MAX_PIECES).collect();
-    let mut model_findings = 0usize;
-    let mut scanned = 0usize;
-    let mut model_note = String::new();
-    match backend {
-        None => model_note = "Model scan skipped: the AI backend is not configured (Settings > System).".into(),
-        Some(b) if scan.is_empty() => {
-            let _ = b;
-            model_note = "Model scan skipped: the world has no text yet.".into();
-        }
-        Some(b) => {
-            let (model, _) = crate::ai::resolve_model(&b, "").await;
-            let system = format!("{}{}{lang}", "You are a continuity editor for a tabletop campaign world. You are given a piece of the world's text as lines like `[E12 Name (kind)] text`. Find places where the text CONTRADICTS itself: timeline (dates, order of events, ages), faction (who leads, who allies with whom, membership) and rules (a mechanic stated two ways). Report only real contradictions you can quote: `quote_a` and `quote_b` must be copied word for word from the text, `refs` are the bracket labels they come from. Do not report gaps, style, or things merely unmentioned. If there are none, answer {\"findings\": []}. `quote_a` / `quote_b` stay word for word as in the text.",
-                if think.name() != "low" { "" } else { " Method: in `reasoning`, first go through the text, list the statements that could clash and check each pair; only then fill `findings`." });
-            let schema = audit_schema();
-            for (i, piece) in scan.iter().enumerate() {
-                if !after_chat(&cfg, jid).await {
-                    return; // cancelled
-                }
-                {
-                    let Some(db) = writes::open(&cfg) else { return };
-                    job_progress(&db, jid, &json!({"phase":"scan","done":i,"total":scan.len(),"pieces_in_world":total_pieces,"findings":findings.len()}));
-                }
-                let reply = super::think::deliberate_low(&b, &model, &system, &[json!({"role":"user","content":piece})], &think, Some(&schema)).await;
-                scanned += 1;
-                if reply.starts_with("[AI unavailable") || reply.starts_with("[AI error") {
-                    model_note = format!("Model scan stopped: {}", clean(&reply, 200));
-                    break;
-                }
-                let lower = piece.to_lowercase();
-                let norm = |s: &str| s.split_whitespace().collect::<Vec<_>>().join(" ").to_lowercase();
-                let lower_norm = norm(&lower);
-                for f in json_in(&reply).and_then(|v| v.get("findings").cloned()).and_then(|v| v.as_array().cloned()).unwrap_or_default() {
-                    let title = f.get("title").and_then(Value::as_str).unwrap_or("").trim().to_string();
-                    let qa = f.get("quote_a").and_then(Value::as_str).unwrap_or("").trim().to_string();
-                    let qb = f.get("quote_b").and_then(Value::as_str).unwrap_or("").trim().to_string();
-                    // a finding must quote the text: a quote that is not in the piece is a hallucination and is dropped
-                    if title.is_empty() || qa.is_empty() || !lower_norm.contains(&norm(&qa)) || (!qb.is_empty() && !lower_norm.contains(&norm(&qb))) {
-                        continue;
-                    }
-                    let severity = match f.get("severity").and_then(Value::as_str) { Some("high") => "high", Some("low") => "low", _ => "medium" };
-                    let kind = match f.get("kind").and_then(Value::as_str) { Some(k @ ("timeline" | "faction" | "rules")) => k, _ => "continuity" };
-                    let quotes: Vec<String> = [qa, qb].into_iter().filter(|q| !q.is_empty()).collect();
-                    findings.push(json!({"severity":severity,"kind":format!("contradiction_{kind}"),"source":"model","verified":false,
-                        "title":clean(&title,200),"detail":clean(f.get("detail").and_then(Value::as_str).unwrap_or(""),800),
-                        "quotes":quotes,
-                        "refs":f.get("refs").cloned().unwrap_or(json!([])),
-                        "suggested_repair":"Decide which statement is canon, then edit the other (nothing is changed automatically)"}));
-                    model_findings += 1;
-                }
-            }
-        }
-    }
-    // rules findings first within a severity (they are checked facts), then the model's (read by a model, to be checked by the GM)
-    findings.sort_by(|a, b| severity_rank(b).cmp(&severity_rank(a)).then_with(|| (a["source"] == "model").cmp(&(b["source"] == "model"))));
-    let Some(db) = writes::open(&cfg) else { return };
-    if job_status(&db, jid) != "running" {
-        return;
-    }
-    let artifact = insert_artifact(&db, wid, pid, "audit", "Deep continuity audit", &nd_render::py_dumps_compact(&Value::Array(findings.clone())), &json!([]));
-    let result = json!({"ok":true,"phase":"done","done":scanned,"total":scan.len(),"pieces_in_world":total_pieces,
-        "pieces_scanned":scanned,"truncated":total_pieces > scan.len(),
-        "findings":findings.len(),"rule_findings":deterministic,"model_findings":model_findings,
-        "model_note":model_note,"artifact_id":artifact,"applied":false});
-    job_finish(&db, jid, "completed", &result, "");
-}
-
-#[cfg(test)]
-mod tests {
-    #[test]
-    fn the_audit_schema_makes_the_model_reason_before_it_decides() {
-        let schema = audit_schema();
-        crate::schema_check::assert_schema_compiles(&schema);
-        assert_eq!(schema["properties"].as_object().unwrap().keys().next().unwrap(), "reasoning");
-        assert_eq!(schema["required"][0], "reasoning");
-        assert_eq!(schema["required"][1], "findings");
-        assert_eq!(schema["properties"]["reasoning"]["maxLength"], 600);
-    }
-
-    use super::*;
-
-    #[test]
-    fn world_pieces_skip_the_campaign_summary() {
-        let db = Connection::open_in_memory().unwrap();
-        db.execute("CREATE TABLE entities (id INTEGER PRIMARY KEY, world_id INTEGER, name TEXT, kind TEXT, summary TEXT, body TEXT, tags TEXT)", []).unwrap();
-        for (id, name, tags) in [(1, "Salt Guild", "lore"), (2, "Summary A", "lore, campaign-summary"), (3, "Summary B", "lore,campaign-summary"), (4, "Summary C", "Campaign-Summary")] {
-            db.execute("INSERT INTO entities VALUES (?1, 1, ?2, 'note', 's', 'b', ?3)", rusqlite::params![id, name, tags]).unwrap();
-        }
-        let text = world_pieces(&db, 1, 100_000).join("\n");
-        assert!(text.contains("Salt Guild"), "{text}");
-        for id in [2, 3, 4] {
-            assert!(!text.contains(&format!("[E{id} ")), "{text}");
-        }
-    }
 }

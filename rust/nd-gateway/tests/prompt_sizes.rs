@@ -246,9 +246,12 @@ async fn agent_and_job_prompts_stay_within_their_ceilings() {
     rows.push((row("Drafts from text", &sent), Some(CEIL_FROM_TEXT), None));
     let sent = r.job("/api/ai/projects/11/suggest", json!({"field": "name", "kind": "character", "draft": {"summary": "A harbour pilot"}}), 1).await;
     rows.push((row("Name suggestion", &sent), Some(CEIL_SUGGEST), None));
-    let sent = r.job("/api/ai/projects/11/audit/deep", json!({}), 1).await;
-    rows.push((row("Deep audit piece", &sent), Some(CEIL_AUDIT), None));
-    wait_for_jobs(&db).await;
+    // (SM-19, LM-15) a Small model reads short pieces; a Large one reads a quarter of its window at a time, so its piece has no fixed ceiling
+    for (name, light, ceiling) in [("Deep audit piece, Small", "on", CEIL_AUDIT), ("Deep audit piece, Large", "off", CEIL_AUDIT_LARGE)] {
+        let sent = r.job("/api/ai/projects/11/audit/deep", json!({"light": light}), 1).await;
+        rows.push((row(name, &sent), Some(ceiling), None));
+        wait_for_jobs(&db).await;
+    }
     // last: a stats run is not one of the project's jobs, so its retries could land among a later path's requests
     let sent = r.job("/api/entities/900/ai-stats", json!({"client_key": "sizes"}), 1).await;
     rows.push((row("Stats", &sent), Some(CEIL_STATS), None));
@@ -318,6 +321,7 @@ const CEIL_AGENT: usize = 1200;
 const CEIL_AGENT_SMALL: usize = 600;
 const CEIL_BATCH: usize = 560;
 const CEIL_OUTLINE: usize = 350;
+const CEIL_AUDIT_LARGE: usize = 9_000;
 const CEIL_SECTION: usize = 730;
 const CEIL_FROM_TEXT: usize = 560;
 const CEIL_SUGGEST: usize = 380;
