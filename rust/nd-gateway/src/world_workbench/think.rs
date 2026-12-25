@@ -65,6 +65,20 @@ pub(crate) async fn working_notes(b: &Backend, model: &str, system: &str, messag
     if failed(&reviewed) || reviewed.trim().is_empty() { notes.trim().to_string() } else { reviewed.trim().to_string() }
 }
 
+/// One short schema-bound step with no thinking (a list to remember, a check); a server that refuses the schema is asked without it
+pub(crate) async fn structured(b: &Backend, model: &str, system: &str, user: &str, schema: &Value, room: i64) -> String {
+    let mut extra = Map::new();
+    extra.insert("temperature".into(), json!(0.1));
+    extra.insert("num_predict".into(), json!(room));
+    extra.insert("_task".into(), json!("structured"));
+    let messages = [json!({"role": "user", "content": user})];
+    let reply = generate_chat_format(b, model, system, &messages, false, &extra, Some(schema)).await;
+    if super::agent_kit::refused(&reply) {
+        return generate_chat_format(b, model, system, &messages, false, &extra, None).await;
+    }
+    reply
+}
+
 /// The messages with the working notes on the last one, in front of the answer.
 pub(crate) fn with_notes(messages: &[Value], notes: &str) -> Vec<Value> {
     if notes.is_empty() {

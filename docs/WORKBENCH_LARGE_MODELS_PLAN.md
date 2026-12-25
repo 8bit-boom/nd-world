@@ -438,6 +438,7 @@ Instruction sizes now (tokens, `tests/prompt_sizes.rs`): chat 155, Create 419, e
 | Step 11 | Done as | Differences from the item |
 |---|---|---|
 | SM-19 with LM-15 | `audit.rs` (new), `light.rs`, `workbench-panels.js` | Pieces, quotes, confirmation, the comparison across pieces (every tier, when more than one piece was read; its size: twice a piece for Small and Compact, one piece for Large) and quick / full with an estimate first. A "no" drops a high finding; an unreadable answer makes it medium. Small and Compact still cut an entry at 900 characters and read in the old order. The lore check's part of SM-19 (small questions) is with LM-17 |
+| SM-21 with LM-16 | `longtext.rs`, `tune.rs`, `think.rs`, `workbench-batch.js` | The job keeps the model's tier from when it started. Small: 400 English words a section (Russian stays 350), one message with the facts, names and last 600 characters. The lists are capped at 1,500 and 600 characters, newest kept. Compact and Large: earlier sections are sent as messages while their own text fits 30 % of the window. The check runs for Compact and Large when the text is at most 60 % of the window; a finding whose quote is not in the text is dropped |
 
 ---
 

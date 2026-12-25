@@ -10,10 +10,13 @@ struct Studio {
     seen: Arc<Mutex<Vec<Value>>>,
     answers: Arc<Mutex<VecDeque<String>>>,
     delay_ms: Arc<Mutex<u64>>,
+    /// the list asked for after each section (SM-21), and the last check (LM-16): answered apart from the queue
+    notes: Arc<Mutex<Vec<String>>>,
+    check: Arc<Mutex<String>>,
 }
 
 fn studio(answers: Vec<String>) -> (Studio, axum::Router) {
-    let s = Studio { seen: Default::default(), answers: Arc::new(Mutex::new(answers.into_iter().collect())), delay_ms: Default::default() };
+    let s = Studio { seen: Default::default(), answers: Arc::new(Mutex::new(answers.into_iter().collect())), delay_ms: Default::default(), notes: Default::default(), check: Arc::new(Mutex::new("{\"issues\": []}".into())) };
     let router = {
         let s = s.clone();
         axum::Router::new().fallback(axum::routing::any(move |req: axum::extract::Request| {
@@ -25,7 +28,15 @@ fn studio(answers: Vec<String>) -> (Studio, axum::Router) {
                 }
                 let body = axum::body::to_bytes(req.into_body(), 8 << 20).await.unwrap();
                 let v: Value = serde_json::from_slice(&body).unwrap_or(Value::Null);
-                let answer = s.answers.lock().unwrap().pop_front().unwrap_or_default();
+                let system = v["messages"][0]["content"].as_str().unwrap_or("").to_string();
+                let answer = if system.contains("You note what one section") {
+                    let mut notes = s.notes.lock().unwrap();
+                    if notes.is_empty() { json!({"facts": ["The barracks hold forty."], "names": ["Sergeant Orrin Vale"]}).to_string() } else { notes.remove(0) }
+                } else if system.contains("You proofread a long wiki text") {
+                    s.check.lock().unwrap().clone()
+                } else {
+                    s.answers.lock().unwrap().pop_front().unwrap_or_default()
+                };
                 s.seen.lock().unwrap().push(v);
                 let d = *s.delay_ms.lock().unwrap();
                 if d > 0 {
@@ -91,14 +102,16 @@ fn section(k: usize) -> String {
     format!("## Section {k}\nThe text of section {k} begins with a long first paragraph that goes on and on and on and on and on and on and on and on and on and on and on and on and on, well past the summary cut, so MARKER{k}-TAIL is never in a summary.\n\nA second paragraph.")
 }
 
+/// The outline and section requests, without the lists and the check
 fn all_requests(r: &Rig) -> Vec<String> {
-    r.s.seen.lock().unwrap().iter().map(|v| v["messages"].to_string()).collect()
+    r.s.seen.lock().unwrap().iter().map(|v| v["messages"].to_string()).filter(|m| !m.contains("You note what one section") && !m.contains("You proofread")).collect()
 }
 
 #[tokio::test]
 async fn a_long_text_is_outlined_then_written_section_by_section_into_one_draft() {
-    let r = rig("long_three", vec![OUTLINE.to_string(), section(1), section(2), section(3)]).await;
-    let (st, v) = r.call("POST", "/api/ai/projects/11/long-text", None, Some(json!({"request": "the Barracks of Lattis, its garrison and secrets", "words": 1800, "kind": "location", "creativity": "lore", "language": "en"}))).await;
+    let r = rig("long_three", vec![OUTLINE.to_string(), section(1), section(2), section(3), section(4), section(5)]).await;
+    // a Large model: three sections of 600 words
+    let (st, v) = r.call("POST", "/api/ai/projects/11/long-text", None, Some(json!({"request": "the Barracks of Lattis, its garrison and secrets", "words": 1800, "kind": "location", "creativity": "lore", "language": "en", "light": "off"}))).await;
     assert_eq!(st, 200, "{v}");
     assert_eq!(v["estimate"]["sections"], 3, "1800 words at 600 a section: {v}");
     assert!(v["estimate"]["tokens"].as_i64().unwrap() > 2000);
@@ -119,14 +132,55 @@ async fn a_long_text_is_outlined_then_written_section_by_section_into_one_draft(
     assert!(["short", "long", "ok"].contains(&d[0].2["length"]["state"].as_str().unwrap()), "the length check is recorded: {}", d[0].2);
     let n: i64 = r.db().query_row("SELECT COUNT(*) FROM entities WHERE name='Long text'", [], |x| x.get(0)).unwrap();
     assert_eq!(n, 0, "nothing was applied");
-    // 1 outline + 3 sections; each section sees the outline and a summary, never the whole earlier text
+    // 1 outline + 3 sections; (LM-16) a Large model is shown the earlier sections, as the messages they were
     let reqs = all_requests(&r);
     assert_eq!(reqs.len(), 4, "{}", reqs.len());
-    assert!(reqs[1].contains("Write section 1 of 3") && reqs[1].contains("page header") && !reqs[2].contains("page header"));
+    assert!(reqs[1].contains("Write section 1 of 3") && reqs[1].contains("page header"));
     assert!(reqs[3].contains("Write section 3 of 3") && reqs[3].contains("1. Overview") && reqs[3].contains("WHAT THE EARLIER SECTIONS SAID"), "{}", reqs[3]);
-    assert!(reqs[3].contains("- Overview: The text of section 1") && !reqs[3].contains("MARKER1-TAIL"), "only a summary of the earlier text goes on: the tail of section 1 must not");
+    let sent: Vec<Value> = r.s.seen.lock().unwrap().iter().filter(|v| v["messages"][0]["content"].as_str().is_some_and(|c| c.starts_with("You write ONE SECTION"))).map(|v| v["messages"].clone()).collect();
+    assert!(!sent[1].as_array().unwrap().last().unwrap()["content"].as_str().unwrap().contains("page header"));
+    assert_eq!(sent.iter().map(|m| m.as_array().unwrap().len()).collect::<Vec<_>>(), [2, 4, 6], "system, then a message pair more each time");
+    assert_eq!(sent[2].as_array().unwrap()[..4], sent[1].as_array().unwrap()[..], "section 3's request starts with section 2's messages");
+    assert!(reqs[3].contains("MARKER1-TAIL") && reqs[3].contains("Sergeant Orrin Vale") && reqs[3].contains("The barracks hold forty."), "{}", reqs[3]);
+    assert_eq!(res["check"], json!({"issues": [], "note": ""}), "{res}");
+    assert_eq!(d[0].2["long_check"]["issues"], json!([]));
     assert!(reqs[1].contains("stick to the lore") || reqs[1].contains("Stick to the lore") || reqs[1].to_lowercase().contains("how much to add: stick"), "creativity reaches each section");
     assert!(reqs[1].contains("## How it works") || reqs[1].contains("## Overview"), "the layout of the kind is shown");
+}
+
+#[tokio::test]
+async fn a_small_model_gets_shorter_sections_and_the_lists_of_the_earlier_ones() {
+    let outline = "{\"items\": [\"Overview\", \"Structure\", \"Hooks\", \"Allies\", \"Secrets\"]}";
+    let r = rig("long_small", vec![outline.to_string(), section(1), section(2), section(3), section(4), section(5)]).await;
+    *r.s.notes.lock().unwrap() = vec![json!({"facts": ["The gate is oak."], "names": ["Quartermaster Ysolde"]}).to_string(), "no list at all".into(), "still none".into(), "none".into()];
+    let (st, v) = r.call("POST", "/api/ai/projects/11/long-text", None, Some(json!({"request": "the Barracks", "words": 1800, "language": "en", "light": "on"}))).await;
+    assert_eq!(st, 200, "{v}");
+    assert_eq!((v["estimate"]["sections"].as_i64(), v["estimate"]["section_words"].as_i64()), (Some(5), Some(400)), "{v}");
+    let jid = v["job_id"].as_i64().unwrap();
+    let (status, res, err) = r.wait_status(jid, &["completed", "failed", "error"]).await;
+    assert_eq!(status, "completed", "{err} {res}");
+    let reqs = all_requests(&r);
+    assert_eq!(reqs.len(), 6, "{}", reqs.len());
+    // one message each, never the earlier text; a name from section 1 is still there in section 3, and a section without a list is told by its opening
+    assert!(r.s.seen.lock().unwrap().iter().skip(1).all(|v| v["messages"].as_array().unwrap().len() == 2));
+    assert!(reqs[3].contains("Quartermaster Ysolde") && reqs[3].contains("The gate is oak.") && reqs[3].contains("- Structure: The text of section 2"), "{}", reqs[3]);
+    assert!(!reqs[3].contains("MARKER1-TAIL") && !reqs[3].contains("## Section 1") && reqs[3].contains("MARKER2-TAIL"), "only the last lines written: {}", reqs[3]);
+    assert!(res["check"].is_null(), "a Small model checks nothing");
+}
+
+#[tokio::test]
+async fn the_last_check_only_reports_and_only_what_is_in_the_text() {
+    let r = rig("long_check", vec![OUTLINE.to_string(), section(1), section(2), section(3)]).await;
+    *r.s.check.lock().unwrap() = json!({"issues": [{"kind": "repeated", "detail": "Sections 1 and 2 tell the same watch", "quote": "The text of section 2 begins"}, {"kind": "name", "detail": "Invented", "quote": "Captain Nobody"}]}).to_string();
+    let (_, v) = r.call("POST", "/api/ai/projects/11/long-text", None, Some(json!({"request": "the Barracks", "words": 1800, "light": "off"}))).await;
+    let jid = v["job_id"].as_i64().unwrap();
+    let (status, res, err) = r.wait_status(jid, &["completed", "failed", "error"]).await;
+    assert_eq!(status, "completed", "{err} {res}");
+    let issues = res["check"]["issues"].as_array().unwrap();
+    assert_eq!((issues.len(), issues[0]["kind"].as_str()), (1, Some("repeated")), "{res}");
+    let d = r.drafts();
+    assert_eq!(d[0].2["long_check"]["issues"], res["check"]["issues"]);
+    assert!(d[0].1["body"].as_str().unwrap().contains("The text of section 2 begins"), "the text is not changed");
 }
 
 #[tokio::test]
@@ -147,7 +201,7 @@ async fn cancel_stops_between_sections_and_continue_writes_only_the_missing_ones
     assert_eq!(r.job(jid).0, "cancelled");
     let after = r.drafts()[0].1["body"].as_str().unwrap().to_string();
     assert!(after.contains("Section 1") && !after.contains("Section 3"), "{after}");
-    let before = r.s.seen.lock().unwrap().len();
+    let before = all_requests(&r).len();
     assert!(before <= 3, "no request after the cancel: {before}");
     // Continue: the outline and the written sections stay; only the rest is requested
     *r.s.delay_ms.lock().unwrap() = 0;
@@ -158,7 +212,7 @@ async fn cancel_stops_between_sections_and_continue_writes_only_the_missing_ones
     assert_eq!(st, 200, "{v}");
     let (status, res, err) = r.wait_status(jid, &["completed", "failed", "error"]).await;
     assert_eq!(status, "completed", "{err} {res}");
-    let made = r.s.seen.lock().unwrap().len() - before;
+    let made = all_requests(&r).len() - before;
     assert_eq!(made, 3 - written, "only the missing sections: {made} after {written} written");
     let d = r.drafts();
     assert_eq!(d.len(), 1, "still one draft");
@@ -179,7 +233,7 @@ async fn a_restart_marks_it_interrupted_and_continue_resumes() {
     assert_eq!(code, 200, "{v}");
     let (status, res, e) = r.wait_status(88, &["completed", "failed", "error"]).await;
     assert_eq!(status, "completed", "{e} {res}");
-    assert_eq!(r.s.seen.lock().unwrap().len(), 2, "no outline again, section 1 not rewritten");
+    assert_eq!(all_requests(&r).len(), 2, "no outline again, section 1 not rewritten");
     let body = r.drafts()[0].1["body"].as_str().unwrap().to_string();
     assert!(body.starts_with("## Section 1") && body.contains("## Section 3"), "{body}");
 }

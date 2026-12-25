@@ -163,5 +163,5 @@ greys it out at once, as the server already did (`superseded`); (4) a network fa
 
 `POST /api/ai/projects/{pid}/long-text {request, words 200..10000, kind?, creativity?, name?, language?}` starts playbook `long_text` (same machinery as the batch job, WB-24):
 a thread with its own runtime, state in `ai_project_jobs.result_json` (outline, each section's text and state, the draft's change id), cancel by status, a server restart
-marks it `interrupted` (`startup::sweep_interrupted`), and **Continue** (`POST …/jobs/{jid}/restart`) writes only the sections that are missing. After each section the one
+marks it `interrupted` (`startup::sweep_interrupted`), and **Continue** (`POST …/jobs/{jid}/restart`) writes only the sections that are missing. After each section its facts and names are listed for the next ones, and the one
 GM-only draft is updated (`checks.long = job id`); the last section records a length check (`checks.length`). Three failed sections in a row stop the job. Nothing is applied.

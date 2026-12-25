@@ -318,12 +318,12 @@ listed in "Notes for you".
 a bar offers **Shorter** / **Longer** (regenerate at 60 % / 160 % of the target) when the text is more than 35 % off, and **Continue writing** when the nd-text block was
 cut off (unclosed fence). For long targets there are two modes: **In one go** (while prompt + target + thinking reserve fit 85 % of the window) and **Section by
 section**: a background job (`world_workbench/longtext.rs`, playbook `long_text`, `POST …/long-text`) that makes an outline (the kind's headings, or the model's), then writes
-each section in its own request told the world brief, the outline and a ≤700-character running summary (never the whole text), into ONE GM-only draft that grows
+each section in its own request told the world brief, the outline and what the earlier sections established (after each one, a short call lists up to 6 facts and the names it used; the next request gets those lists and the last 600 characters written). A Compact or Large model also gets the earlier sections themselves while they fit in 30 % of the window, as the same messages as before, so the model server reads only what is new; after the last section one check lists repeated scenes and changed names in the job's details (it changes nothing). A Small model's sections are about 400 words. The text goes into ONE GM-only draft that grows
 section by section. Progress, **Cancel**, and **Continue** (after a cancel, an error or a server restart; only missing sections are written) are in the jobs list. One long text
 runs per project at a time. The estimate (words, tokens, share of the window, sections, minutes) is shown before starting: `POST …/length-estimate`.
 
 *Assumptions, not measurements* (named constants in `tune.rs`): 1.33 tokens per English word (worst case), 2.7 per Russian word, 25 tokens/second, 8 s per request,
-thinking reserve per level. Sections are recommended above 2,500 English / 1,200 Russian words. Measure them with the real models and adjust the constants.
+thinking reserve per level. Sections are recommended above 2,500 English / 1,200 Russian words (4,000 / 2,000 for a Large model). Measure them with the real models and adjust the constants.
 
 **Options persist (WB-42, owner-decision change).** ✍, ❓, ✨, format, kind, creativity, length, mode, takes and hints used to reset after every message. They are state now:
 saved in the browser at once and in the project (`GET|POST …/wb-settings`, key `composer`), restored after sending, answering a card, regenerate, another chat and a reload.

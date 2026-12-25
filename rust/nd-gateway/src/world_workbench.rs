@@ -3187,7 +3187,8 @@ fn blocking(
             let russian = input.get("language").and_then(Value::as_str).map(|l| l == "ru").unwrap_or_else(|| tune::is_russian(input.get("text").and_then(Value::as_str).unwrap_or("")));
             let window = input.get("window").and_then(Value::as_i64).unwrap_or(0);
             let think = input.get("think").and_then(Value::as_str).unwrap_or("off");
-            reply(StatusCode::OK, &json!({"ok": true, "russian": russian, "estimate": tune::estimate(words, russian, window, 0, think, crate::ai::backend(&db).map_or(light::Tier::Large, |b| light::caps_for(&b, &b.model, input.get("light").and_then(Value::as_str), window).tier)), "threshold_words": if russian { tune::SECTIONS_ABOVE_WORDS_RU } else { tune::SECTIONS_ABOVE_WORDS_EN }}))
+            let tier = crate::ai::backend(&db).map_or(light::Tier::Large, |b| light::caps_for(&b, &b.model, input.get("light").and_then(Value::as_str), window).tier);
+            reply(StatusCode::OK, &json!({"ok": true, "russian": russian, "estimate": tune::estimate(words, russian, window, 0, think, tier), "threshold_words": tune::sections_above(tier, russian)}))
         }
         Route::CheckChange(pid, cid) => {
             if !project_exists(&db, wid, pid) {

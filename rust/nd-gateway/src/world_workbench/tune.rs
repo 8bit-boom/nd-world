@@ -99,9 +99,29 @@ pub const WINDOW_SHARE: f64 = 0.85;
 /// Above this many words the page recommends section by section (a lower figure for Cyrillic, which costs more tokens a word)
 pub const SECTIONS_ABOVE_WORDS_EN: i64 = 2500;
 pub const SECTIONS_ABOVE_WORDS_RU: i64 = 1200;
+/// (LM-16) A Large model writes more in one go before sections are recommended
+pub const SECTIONS_ABOVE_WORDS_LARGE_EN: i64 = 4000;
+pub const SECTIONS_ABOVE_WORDS_LARGE_RU: i64 = 2000;
 /// The size one section of a long text is aimed at, in words
 pub const SECTION_WORDS_EN: i64 = 600;
 pub const SECTION_WORDS_RU: i64 = 350;
+/// (SM-21) A Small model's sections are shorter
+pub const SECTION_WORDS_SMALL: i64 = 400;
+
+pub(crate) fn section_words(tier: Tier, russian: bool) -> i64 {
+    let words = if russian { SECTION_WORDS_RU } else { SECTION_WORDS_EN };
+    if tier == Tier::Small { words.min(SECTION_WORDS_SMALL) } else { words }
+}
+
+/// Above this many words the tier is recommended section by section
+pub(crate) fn sections_above(tier: Tier, russian: bool) -> i64 {
+    match (tier, russian) {
+        (Tier::Large, false) => SECTIONS_ABOVE_WORDS_LARGE_EN,
+        (Tier::Large, true) => SECTIONS_ABOVE_WORDS_LARGE_RU,
+        (_, false) => SECTIONS_ABOVE_WORDS_EN,
+        (_, true) => SECTIONS_ABOVE_WORDS_RU,
+    }
+}
 /// (LM-06, SM-11) The room kept for a thought, by the model's tier and the level it thinks at (tokens), never more than 40 % of the window. It is a ceiling,
 /// not what a thought usually takes. Starting values, not calibrated on a real model.
 pub(crate) fn think_budget(tier: Tier, level: &str, window: i64) -> i64 {
@@ -176,8 +196,8 @@ fn estimate_at(words: i64, russian: bool, window: i64, brief_tokens: i64, think_
     let prompt = brief_tokens.max(PROMPT_FLOOR_TOKENS);
     let need = prompt + (tokens as f64 * OUTPUT_HEADROOM).ceil() as i64 + reserve;
     let fits = (need as f64) <= window as f64 * WINDOW_SHARE;
-    let above = if russian { SECTIONS_ABOVE_WORDS_RU } else { SECTIONS_ABOVE_WORDS_EN };
-    let section_words = if russian { SECTION_WORDS_RU } else { SECTION_WORDS_EN };
+    let above = sections_above(tier, russian);
+    let section_words = section_words(tier, russian);
     let sections = ((words + section_words - 1) / section_words).max(1);
     let one_secs = tokens as f64 / tps + SECONDS_PER_REQUEST + thought as f64 / tps;
     // an outline first, then each section, each carrying the brief
@@ -272,7 +292,8 @@ mod tests {
         let ru = estimate(2000, true, 32_768, 3000, "off", Tier::Large);
         assert!(ru.tokens > en.tokens * 19 / 10, "{} vs {}", ru.tokens, en.tokens);
         assert_eq!(en.recommended, "one");
-        assert_eq!(ru.recommended, "sections", "Russian passes its lower threshold sooner");
+        assert_eq!(estimate(2100, true, 65_536, 3000, "off", Tier::Large).recommended, "sections", "Russian passes its lower threshold sooner");
+        assert_eq!(estimate(2100, false, 65_536, 3000, "off", Tier::Large).recommended, "one");
         let no_think = estimate(4000, false, 16_000, 3000, "off", Tier::Large);
         let think = estimate(4000, false, 16_000, 3000, "high", Tier::Large);
         assert!(no_think.one_go_fits && !think.one_go_fits, "the thinking reserve is part of the budget: {no_think:?} {think:?}");
@@ -289,6 +310,16 @@ mod tests {
         assert_eq!((think_budget(Large, "high", 32_768), think_budget(Small, "low", 8_192), think_budget(Compact, "high", 0)), (13_107, 3_276, 6_553));
         let e = estimate(600, false, 65_536, 0, "high", Large);
         assert_eq!((e.think_reserve, e.max_tokens - e.answer_tokens), (24_576, 24_576));
+    }
+
+    #[test]
+    fn a_large_model_writes_more_in_one_go_and_a_small_one_shorter_sections() {
+        use Tier::{Compact, Large, Small};
+        for (tier, russian, words, want) in [(Large, false, 4000, "one"), (Large, false, 4001, "sections"), (Large, true, 2000, "one"), (Large, true, 2001, "sections"), (Compact, false, 2501, "sections"), (Small, true, 1201, "sections")] {
+            assert_eq!(estimate(words, russian, 131_072, 0, "off", tier).recommended, want, "{tier:?} {words}");
+        }
+        assert_eq!((section_words(Small, false), section_words(Small, true), section_words(Compact, false), section_words(Large, true)), (400, 350, 600, 350));
+        assert_eq!((estimate(1800, false, 32_768, 0, "off", Small).sections, estimate(1800, false, 32_768, 0, "off", Large).sections), (5, 3));
     }
 
     #[test]

@@ -40,7 +40,18 @@
   }
   // One line per item for the job's details
   function itemLines(job) {
-    return items(job).map((i) => {
+    return items(job).map(itemLine(job)).concat(checkLines(job));
+  }
+  // (LM-16) the last check of a long text: repeated scenes and changed names, reported only
+  function checkLines(job) {
+    const check = job && job.result && job.result.check;
+    if (!check) return [];
+    const issues = check.issues || [];
+    if (!issues.length) return [check.note || "Checked for repeated scenes and changed names: none found."];
+    return issues.map((i) => "⚠ " + (i.kind === "name" ? "A name changes: " : "Repeated: ") + (i.detail || "") + " “" + (i.quote || "") + "”");
+  }
+  function itemLine(job) {
+    return ((i) => {
       const n = i.k + ". ";
       if (i.state === "done" && job.playbook === "long_text") return n + (i.name || "?") + " — " + (i.words || 0) + " words";
       if (i.state === "done") return n + (i.name || "?") + (i.kind ? " (" + i.kind + ")" : "") + " — draft #" + i.change_id + (i.flag === "dup" ? " · probably already exists" : "");

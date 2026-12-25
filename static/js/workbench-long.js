@@ -32,7 +32,7 @@
     wrap.setAttribute("aria-label", "Write a long text section by section");
     wrap.appendChild(el("div", "wb-batch-title", "Write it section by section"));
     const e = prefill && prefill.estimate;
-    wrap.appendChild(el("div", "wb-batch-help", "A background job: an outline first, then one request per section, each told the outline and a short summary of what came before. You can close this page. The result is one GM-only draft in Drafts & Changes that grows section by section; nothing is applied."
+    wrap.appendChild(el("div", "wb-batch-help", "A background job: an outline first, then one request per section, each told the outline and what came before (the facts and names, and with a larger model the earlier text itself). You can close this page. The result is one GM-only draft in Drafts & Changes that grows section by section; nothing is applied."
       + (e ? " This text: about " + e.sections + " sections of about " + e.section_words + " words." : "")));
     const req = el("textarea", "wb-input wb-batch-brief");
     req.rows = 3; req.maxLength = 2000; req.placeholder = "What to write, e.g. “the Barracks of Lattis: its garrison, its routines and its secrets”";
