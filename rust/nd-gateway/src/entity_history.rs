@@ -437,6 +437,7 @@ pub fn restore_revision(db: &Connection, entity_id: i64, world_id: i64, rev: i64
     all.push(Sql::Integer(world_id));
     let sql = format!("UPDATE entities SET {}, updated_at = ?{} WHERE id = ?{} AND world_id = ?{}", sets.join(", "), TRACKED.len() + 1, TRACKED.len() + 2, TRACKED.len() + 3);
     db.execute(&sql, rusqlite::params_from_iter(all.iter())).map_err(|_| "the entity could not be written")?;
+    crate::originals::revive_entity(db, entity_id);
     Ok(new_rev)
 }
 
@@ -686,6 +687,7 @@ fn blocking(cfg: &Config, route: Route, method: &Method, uri: &axum::http::Uri, 
                 all.push(Sql::Integer(wid));
                 let sql = format!("UPDATE entities SET {}, updated_at = ?{} WHERE id = ?{} AND world_id = ?{}", sets.join(", "), TRACKED.len() + 1, TRACKED.len() + 2, TRACKED.len() + 3);
                 db.execute(&sql, rusqlite::params_from_iter(all.iter())).ok()?;
+                crate::originals::revive_entity(&db, eid);
                 Some((new_rev, now))
             })();
             match done {

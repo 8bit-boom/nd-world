@@ -193,7 +193,7 @@
         <input type="range" id="convert-quality" min="1" max="100" value="90"/>
       </label>
     </div>
-    <p id="convert-images-hint" class="nd-warn" style="color:var(--danger,#d94848);font-size:.82rem;margin:.35rem 0 0">Lowers quality: every picture of this world is saved again at the chosen quality. The originals are moved aside and take space until you remove them; until then Undo puts them back.</p>
+    <p id="convert-images-hint" class="nd-warn" style="color:var(--danger,#d94848);font-size:.82rem;margin:.35rem 0 0">Lowers quality: the pictures of this world's entries, characters, maps, boards, albums and schematics are saved again at the chosen quality. The originals are moved aside and take space until you remove them; until then Undo puts them back. An original that something else still shows stays where it is.</p>
     <div style="display:flex;gap:.75rem;margin-top:.9rem;align-items:center">
       <button type="button" id="convert-images-btn" aria-describedby="convert-images-hint" style="background:var(--neon);color:var(--on-neon, #000);border:none;padding:.5rem 1.3rem;font-size:.85rem;font-weight:bold;border-radius:3px;cursor:pointer">Convert All Images</button>
       <span id="convert-images-result" aria-live="polite" style="font-size:.85rem"></span>
@@ -1092,7 +1092,11 @@ async function conversionAction(batch, action) {
     say('Pictures put back:', data.restored);
     if (data.skipped_files.length) say('Not put back, another file is in its place:', data.skipped_files.join(', '));
     if (data.changed_since.length) say('Changed since the conversion, left as they are:', data.changed_since.length);
-  } else say('Originals deleted:', data.removed);
+  } else {
+    say('Originals deleted:', data.removed);
+    const left = data.kept.concat(data.failed);
+    if (left.length) say('Originals not deleted:', left.join(', '));
+  }
   loadConversions();
 }
 
@@ -1177,6 +1181,16 @@ document.getElementById('convert-images-btn').addEventListener('click', async ()
     }
     resEl.style.color = data.converted > 0 ? '#4f4' : 'var(--text-dim)';
     resEl.textContent = `${data.converted}/${data.total} image(s) converted to ${format.toUpperCase()}.`;
+    if (data.originals_kept > 0) {
+      const note = document.createElement('div');
+      const label = document.createElement('span');
+      label.textContent = 'Originals left where they are, something else still shows them:';
+      const n = document.createElement('span');
+      n.setAttribute('translate', 'no');
+      n.textContent = ' ' + data.originals_kept;
+      note.append(label, n);
+      resEl.appendChild(note);
+    }
     const converted = data.results.filter(r => r.status === 'ok');
     if (converted.length) {
       const list = document.createElement('ul');

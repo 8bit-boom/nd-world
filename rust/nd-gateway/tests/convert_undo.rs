@@ -229,3 +229,167 @@ async fn a_file_that_already_has_the_new_name_is_never_overwritten() {
     assert_eq!(std::fs::read(up.join("portraits/a.webp")).unwrap(), b"somebody else's picture");
     assert!(up.join("portraits/a.png").is_file());
 }
+
+async fn batch_action(t: &TestApp, batch: &str, action: &str) -> (StatusCode, Value) {
+    call(t, &t.gm, "POST", &format!("/api/import/conversions/{batch}/{action}"), None).await
+}
+
+fn one(t: &TestApp, sql: &str) -> String {
+    db(t).query_row(sql, [], |r| r.get(0)).unwrap()
+}
+
+#[tokio::test]
+async fn an_original_that_something_else_shows_stays_where_it_is() {
+    let t = start("convert_named.db").await;
+    let up = seed(&t);
+    picture(&up.join("portraits/пара ночи.png"), 77);
+    db(&t)
+        .execute_batch(
+            r#"INSERT INTO worlds (id, slug, name) VALUES (60, 'other', 'Other');
+               INSERT INTO entities (id, world_id, kind, name, body) VALUES (201, 60, 'npc', 'Elsewhere', 'see ![x](/uploads/portraits/p.png)');
+               INSERT INTO entities (id, world_id, kind, name, media_images_json) VALUES (202, 1, 'npc', 'Gallery', '[{"url": "/uploads/images/al.png"}]');
+               UPDATE entities SET image_url = '/uploads/portraits/пара ночи.png' WHERE id = 103;
+               UPDATE entities SET body = '![n](/uploads/portraits/%D0%BF%D0%B0%D1%80%D0%B0%20%D0%BD%D0%BE%D1%87%D0%B8.png)' WHERE id = 101;
+               UPDATE entities SET body = 'the harbour ![m](/uploads/maps/harbor.png)' WHERE id = 102;
+               INSERT INTO media_titles (world_id, url, title) VALUES (1, '/uploads/portraits/a.png', 'Alva at night');"#,
+        )
+        .unwrap();
+    let done = convert(&t, json!({})).await;
+    for kept in ["portraits/p.png", "images/al.png", "portraits/пара ночи.png", "maps/harbor.png"] {
+        assert!(up.join(kept).is_file(), "{kept} is still shown somewhere");
+    }
+    assert!(!up.join("maps/harbor.webp").exists(), "the map shows its original: the new picture is not left beside it");
+    assert!(done["originals_kept"].as_u64().unwrap() >= 4, "{done}");
+    assert!(!up.join("portraits/a.png").exists(), "what only the converted rows named is moved");
+    assert_eq!(one(&t, "SELECT url FROM media_titles"), "/uploads/portraits/a.webp", "a title goes with its picture");
+
+    // named again after the conversion: "Remove originals" puts it back instead of deleting it
+    let batch = done["batch"].as_str().unwrap();
+    db(&t).execute("INSERT INTO entity_notes (entity_id, content) VALUES (201, '![b](/uploads/boards/card.png)')", []).unwrap();
+    let (s, v) = batch_action(&t, batch, "remove").await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+    assert!(up.join("boards/card.png").is_file() && v["kept"].as_array().unwrap().contains(&json!("boards/card.png")), "{v}");
+}
+
+#[tokio::test]
+async fn an_earlier_revision_still_finds_its_picture() {
+    let t = start("convert_history.db").await;
+    let up = seed(&t);
+    let done = convert(&t, json!({})).await;
+    let batch = done["batch"].as_str().unwrap();
+    let restore = |t: &TestApp| {
+        let c = db(t);
+        let rev: i64 = c.query_row("SELECT MIN(rev) FROM entity_revisions WHERE entity_id = 101", [], |r| r.get(0)).unwrap();
+        rev
+    };
+    let rev = restore(&t);
+    // while the original is held it comes back
+    let (s, v) = call(&t, &t.gm, "POST", &format!("/api/entity/101/revisions/{rev}/restore"), Some(json!({"force": true}))).await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+    assert_eq!(one(&t, "SELECT image_url FROM entities WHERE id = 101"), "/uploads/portraits/a.png");
+    assert!(up.join("portraits/a.png").is_file());
+
+    // once removed, the revision gets the picture that replaced it
+    std::fs::remove_file(up.join("portraits/a.png")).unwrap();
+    db(&t).execute("UPDATE entities SET image_url = '/uploads/portraits/a.webp' WHERE id = 101", []).unwrap();
+    let (s, v) = batch_action(&t, batch, "remove").await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+    let (s, v) = call(&t, &t.gm, "POST", &format!("/api/entity/101/revisions/{rev}/restore"), Some(json!({"force": true}))).await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+    assert_eq!(one(&t, "SELECT image_url FROM entities WHERE id = 101"), "/uploads/portraits/a.webp");
+}
+
+#[tokio::test]
+async fn undo_never_touches_a_picture_uploaded_after_the_conversion() {
+    let t = start("convert_newer.db").await;
+    let up = seed(&t);
+    let done = convert(&t, json!({})).await;
+    let batch = done["batch"].as_str().unwrap();
+    // uploads under the fixed names a map and a schematic use
+    picture(&up.join("maps/harbor.webp"), 211);
+    picture(&up.join("schematics/bg.webp"), 212);
+    let newer = (std::fs::read(up.join("maps/harbor.webp")).unwrap(), std::fs::read(up.join("schematics/bg.webp")).unwrap());
+    let (s, v) = batch_action(&t, batch, "undo").await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+    let skipped = v["skipped_files"].to_string();
+    assert!(skipped.contains("maps/harbor.png") && skipped.contains("schematics/bg.png"), "{v}");
+    assert_eq!((std::fs::read(up.join("maps/harbor.webp")).unwrap(), std::fs::read(up.join("schematics/bg.webp")).unwrap()), newer);
+    assert!(!up.join("maps/harbor.png").exists(), "the original would hide the new map");
+    assert_eq!(one(&t, "SELECT image_url FROM schematics WHERE id = 5"), "/uploads/schematics/bg.webp");
+}
+
+#[tokio::test]
+async fn a_conversion_that_a_later_one_built_on_is_not_undone_first() {
+    let t = start("convert_order.db").await;
+    let up = seed(&t);
+    let first = convert(&t, json!({"format": "jpg", "quality": 95})).await;
+    let second = convert(&t, json!({"format": "webp", "quality": 30})).await;
+    let (first, second) = (first["batch"].as_str().unwrap(), second["batch"].as_str().unwrap());
+    let files = tree(&up);
+    let (s, v) = batch_action(&t, first, "undo").await;
+    assert_eq!(s, StatusCode::CONFLICT, "{v}");
+    assert!(tree(&up) == files);
+    assert_eq!(batch_action(&t, second, "undo").await.0, StatusCode::OK);
+    assert_eq!(batch_action(&t, first, "undo").await.0, StatusCode::OK);
+    assert_eq!(one(&t, "SELECT image_url FROM entities WHERE id = 101"), "/uploads/portraits/a.png");
+}
+
+#[tokio::test]
+async fn what_was_edited_while_the_pictures_were_converted_is_not_written_over() {
+    let t = start("convert_edit.db").await;
+    seed(&t);
+    // a change that lands after the rows were first read and before the board is written
+    db(&t)
+        .execute_batch(
+            r#"CREATE TRIGGER meanwhile AFTER UPDATE OF image_url ON entities WHEN new.id = 101 BEGIN
+                 UPDATE invest_boards SET nodes_json = '[{"title": "Clue", "image_url": "/uploads/boards/card.png"}, {"title": "Added meanwhile"}]' WHERE id = 7;
+               END"#,
+        )
+        .unwrap();
+    convert(&t, json!({})).await;
+    let nodes = one(&t, "SELECT nodes_json FROM invest_boards WHERE id = 7");
+    assert!(nodes.contains("Added meanwhile") && nodes.contains("/uploads/boards/card.webp"), "{nodes}");
+}
+
+#[tokio::test]
+async fn a_conversion_that_never_wrote_its_references_leaves_no_stray_files() {
+    let t = start("convert_orphan.db").await;
+    let up = seed(&t);
+    let files = tree(&up);
+    let done = convert(&t, json!({})).await;
+    let batch = done["batch"].as_str().unwrap();
+    let dir = up.join("_originals").join(batch);
+    let mut journal: Value = serde_json::from_slice(&std::fs::read(dir.join("journal.json")).unwrap()).unwrap();
+    for f in journal["files"].as_array().unwrap() {
+        let rel = f["original"].as_str().unwrap();
+        std::fs::rename(dir.join(rel), up.join(rel)).unwrap();
+    }
+    journal["state"] = json!("planned");
+    std::fs::write(dir.join("journal.json"), journal.to_string()).unwrap();
+    db(&t)
+        .execute_batch(
+            r#"UPDATE entities SET image_url = replace(image_url, '.webp', '.png'); UPDATE player_characters SET portrait_url = replace(portrait_url, '.webp', '.png');
+               UPDATE schematics SET image_url = replace(image_url, '.webp', '.png'), elements_json = replace(elements_json, '.webp', '.png');
+               UPDATE invest_boards SET nodes_json = replace(nodes_json, '.webp', '.png'); UPDATE image_albums SET image_urls_json = replace(image_urls_json, '.webp', '.png');"#,
+        )
+        .unwrap();
+    // the next conversion, to another format
+    let again = convert(&t, json!({"format": "jpg", "quality": 40})).await;
+    assert!(!dir.exists(), "{again}");
+    let stray: Vec<_> = tree(&up).into_keys().filter(|k| k.extension().is_some_and(|e| e == "webp") && !files.contains_key(k)).collect();
+    assert!(stray.is_empty(), "{stray:?}");
+}
+
+#[tokio::test]
+async fn an_original_is_not_deleted_when_its_replacement_is_broken() {
+    let t = start("convert_broken.db").await;
+    let up = seed(&t);
+    let done = convert(&t, json!({})).await;
+    let batch = done["batch"].as_str().unwrap();
+    std::fs::write(up.join("portraits/a.webp"), b"RIFF").unwrap();
+    let (s, v) = batch_action(&t, batch, "remove").await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+    assert_eq!(v["kept"], json!(["portraits/a.png"]), "{v}");
+    assert!(up.join("_originals").join(batch).join("portraits/a.png").is_file());
+    assert_eq!(batches(&t).await[0]["originals"], 1);
+}

@@ -505,7 +505,6 @@
  "Only pictures uploaded from then on are affected, and they take more space. You can change it back below at any time.": "Betrifft nur danach hochgeladene Bilder; sie brauchen mehr Platz. Unten jederzeit änderbar.",
  "Switch to lossless": "Auf verlustfrei umstellen",
  "Keep as it is": "So lassen",
- "Lowers quality: every picture of this world is saved again at the chosen quality. The originals are moved aside and take space until you remove them; until then Undo puts them back.": "Verringert die Qualität: Alle Bilder dieser Welt werden in der gewählten Qualität neu gespeichert. Die Originale werden beiseitegelegt und belegen Platz, bis Sie sie entfernen; bis dahin holt „Rückgängig“ sie zurück.",
  "Earlier conversions": "Frühere Umwandlungen",
  "\"Remove originals\" deletes the originals of that conversion. This cannot be undone.": "„Originale entfernen“ löscht die Originale dieser Umwandlung. Das lässt sich nicht rückgängig machen.",
  "Pictures, their size now and the estimate:": "Bilder, Größe jetzt und Schätzung:",
@@ -537,5 +536,8 @@
  "Choose the size of the parts": "Größe der Teile wählen",
  "Checking the archive": "Archiv wird geprüft",
  "Missing or changed:": "Fehlt oder geändert:",
- "Every part is there and unchanged.": "Alle Teile sind da und unverändert."
+ "Every part is there and unchanged.": "Alle Teile sind da und unverändert.",
+ "Lowers quality: the pictures of this world's entries, characters, maps, boards, albums and schematics are saved again at the chosen quality. The originals are moved aside and take space until you remove them; until then Undo puts them back. An original that something else still shows stays where it is.": "Verringert die Qualität: Die Bilder der Einträge, Charaktere, Karten, Tafeln, Alben und Pläne dieser Welt werden in der gewählten Qualität neu gespeichert. Die Originale werden beiseitegelegt und belegen Platz, bis Sie sie entfernen; bis dahin holt „Rückgängig“ sie zurück. Ein Original, das anderswo noch angezeigt wird, bleibt, wo es ist.",
+ "Originals left where they are, something else still shows them:": "Originale bleiben, sie werden noch anderswo angezeigt:",
+ "Originals not deleted:": "Nicht gelöschte Originale:"
 }

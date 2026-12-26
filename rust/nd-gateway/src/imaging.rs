@@ -32,7 +32,13 @@ pub fn readable(path: &Path) -> Option<DynamicImage> {
     }
     let format = image::ImageFormat::from_path(path).ok()?;
     let reader = image::ImageReader::with_format(std::io::BufReader::new(std::fs::File::open(path).ok()?), format);
-    let img = reader.decode().ok()?;
+    let mut decoder = reader.into_decoder().ok()?;
+    let turned = image::ImageDecoder::orientation(&mut decoder).ok();
+    let mut img = DynamicImage::from_decoder(decoder).ok()?;
+    // upright, as a browser shows the file: what is made from it carries no EXIF
+    if let Some(o) = turned {
+        img.apply_orientation(o);
+    }
     // Pillow's PNG / JPEG / WebP modes map onto these; 16-bit and float sources are converted by Pillow in ways not copied here
     use image::ColorType::*;
     match img.color() {
@@ -195,11 +201,21 @@ fn encode(img: &DynamicImage, format: &str, quality: u8, dest: &Path) -> Option<
 /// Written beside the target and renamed into place: a request that arrives while it is being made (or a stop in the middle) never meets half a file.
 fn write_beside(bytes: &[u8], dest: &Path) -> Option<()> {
     let tmp = dest.with_file_name(format!(".{}.tmp{}", dest.file_name()?.to_string_lossy(), std::process::id()));
-    std::fs::write(&tmp, bytes).ok()?;
-    std::fs::rename(&tmp, dest).ok().or_else(|| { let _ = std::fs::remove_file(&tmp); None })
+    // on the disk before it takes the name: an original may be given up for it
+    let written = std::fs::File::create(&tmp).and_then(|mut f| std::io::Write::write_all(&mut f, bytes).and_then(|_| f.sync_all()));
+    let done = written.and_then(|_| std::fs::rename(&tmp, dest));
+    if done.is_err() {
+        let _ = std::fs::remove_file(&tmp);
+        return None;
+    }
+    if let Some(dir) = dest.parent() {
+        let _ = std::fs::File::open(dir).and_then(|d| d.sync_all());
+    }
+    Some(())
 }
 
-/// Whether nothing of a PNG is lost when only its pixels are kept: not 16-bit, not animated, and no text (generation prompts), colour or camera data.
+/// Whether nothing of a PNG is lost when only its pixels are kept: not 16-bit, and made of nothing but the chunks that are the pixels (so no text such as
+/// generation prompts, no colour or camera data, density, time, animation or private chunks such as C2PA's).
 fn pixels_say_it_all(png: &[u8]) -> bool {
     if png.len() < 33 || !png.starts_with(b"\x89PNG\r\n\x1a\n") || &png[12..16] != b"IHDR" || png[24] > 8 {
         return false;
@@ -208,10 +224,10 @@ fn pixels_say_it_all(png: &[u8]) -> bool {
     while let Some(head) = png.get(at..at + 8) {
         let len = u32::from_be_bytes([head[0], head[1], head[2], head[3]]) as usize;
         match &head[4..] {
-            b"acTL" | b"tEXt" | b"zTXt" | b"iTXt" | b"iCCP" | b"eXIf" | b"gAMA" | b"cHRM" | b"cICP" => return false,
+            b"IHDR" | b"PLTE" | b"IDAT" | b"tRNS" | b"sRGB" => {}
             // bytes after the end are somebody's too
             b"IEND" => return png.len() == at + 12 + len,
-            _ => {}
+            _ => return false,
         }
         at += 12 + len;
     }
@@ -715,6 +731,42 @@ pub fn decode_bytes_ffmpeg(raw: &[u8]) -> Option<DynamicImage> {
         return None;
     }
     Some(DynamicImage::ImageRgba8(image::load_from_memory_with_format(&out.stdout, image::ImageFormat::Png).ok()?.to_rgba8()))
+}
+
+#[cfg(test)]
+mod faithful {
+    use super::*;
+
+    #[test]
+    fn a_png_with_anything_but_pixels_is_kept() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("a.png");
+        DynamicImage::new_rgb8(64, 64).save(&path).unwrap();
+        let plain = std::fs::read(&path).unwrap();
+        assert!(pixels_say_it_all(&plain));
+        for kind in [b"caBX", b"pHYs", b"tIME", b"prVt"] {
+            let mut crc = flate2::Crc::new();
+            crc.update(kind);
+            crc.update(&[1; 9]);
+            let chunk = [&9u32.to_be_bytes()[..], kind, &[1; 9], &crc.sum().to_be_bytes()[..]].concat();
+            let with = [&plain[..33], &chunk, &plain[33..]].concat();
+            assert!(!pixels_say_it_all(&with), "{}", String::from_utf8_lossy(kind));
+        }
+    }
+
+    #[test]
+    fn a_conversion_keeps_the_picture_upright() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("photo.jpg");
+        let mut jpeg = vec![];
+        image::codecs::jpeg::JpegEncoder::new_with_quality(&mut jpeg, 90).encode_image(&image::RgbImage::new(80, 40)).unwrap();
+        // EXIF with one tag: orientation 6 (turn a quarter clockwise to show)
+        let exif = [&b"Exif\0\0MM\0*\0\0\0\x08\0\x01\x01\x12\0\x03\0\0\0\x01\0\x06\0\0\0\0\0\0"[..]].concat();
+        let app1 = [&[0xff, 0xe1][..], &((exif.len() + 2) as u16).to_be_bytes(), &exif].concat();
+        std::fs::write(&path, [&jpeg[..2], &app1, &jpeg[2..]].concat()).unwrap();
+        let Convert::Done(dest) = convert_to(&path, "webp", 80) else { panic!("not converted") };
+        assert_eq!(image::image_dimensions(dest).unwrap(), (40, 80));
+    }
 }
 
 #[cfg(test)]

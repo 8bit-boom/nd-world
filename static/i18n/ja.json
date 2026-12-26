@@ -505,7 +505,6 @@
  "Only pictures uploaded from then on are affected, and they take more space. You can change it back below at any time.": "影響を受けるのは以後にアップロードする画像だけで、容量は増えます。下でいつでも戻せます。",
  "Switch to lossless": "可逆に切り替える",
  "Keep as it is": "そのままにする",
- "Lowers quality: every picture of this world is saved again at the chosen quality. The originals are moved aside and take space until you remove them; until then Undo puts them back.": "画質が下がります：このワールドのすべての画像を指定の品質で保存し直します。元の画像は退避され、削除するまで容量を使います。それまでは「元に戻す」で戻せます。",
  "Earlier conversions": "過去の変換",
  "\"Remove originals\" deletes the originals of that conversion. This cannot be undone.": "「元画像を削除」はその変換の元画像を削除します。元に戻せません。",
  "Pictures, their size now and the estimate:": "画像数、現在のサイズと推定：",
@@ -537,5 +536,8 @@
  "Choose the size of the parts": "分割サイズを選んでください",
  "Checking the archive": "アーカイブを確認中",
  "Missing or changed:": "欠落または変更：",
- "Every part is there and unchanged.": "すべての分割ファイルがそろっていて変更もありません。"
+ "Every part is there and unchanged.": "すべての分割ファイルがそろっていて変更もありません。",
+ "Lowers quality: the pictures of this world's entries, characters, maps, boards, albums and schematics are saved again at the chosen quality. The originals are moved aside and take space until you remove them; until then Undo puts them back. An original that something else still shows stays where it is.": "画質が下がります：このワールドの項目、キャラクター、地図、ボード、アルバム、図面の画像を選んだ画質で保存し直します。元の画像は別に移され、削除するまで容量を使います。それまでは「元に戻す」で戻せます。他の場所でまだ表示されている元画像はそのまま残ります。",
+ "Originals left where they are, something else still shows them:": "他の場所で表示中のため残した元画像：",
+ "Originals not deleted:": "削除しなかった元画像："
 }

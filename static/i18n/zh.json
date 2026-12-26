@@ -505,7 +505,6 @@
  "Only pictures uploaded from then on are affected, and they take more space. You can change it back below at any time.": "只影响之后上传的图片，且会占用更多空间。随时可以在下方改回。",
  "Switch to lossless": "改为无损",
  "Keep as it is": "保持现状",
- "Lowers quality: every picture of this world is saved again at the chosen quality. The originals are moved aside and take space until you remove them; until then Undo puts them back.": "降低画质：此世界的所有图片按所选质量重新保存。原图会移到一旁并占用空间，直到你删除它们；在此之前可用“撤销”还原。",
  "Earlier conversions": "以往的转换",
  "\"Remove originals\" deletes the originals of that conversion. This cannot be undone.": "“删除原图”会删除该次转换的原图。此操作无法撤销。",
  "Pictures, their size now and the estimate:": "图片数、当前大小和估计大小：",
@@ -537,5 +536,8 @@
  "Choose the size of the parts": "请选择分卷大小",
  "Checking the archive": "正在检查归档",
  "Missing or changed:": "缺失或已改变：",
- "Every part is there and unchanged.": "所有分卷齐全且未改变。"
+ "Every part is there and unchanged.": "所有分卷齐全且未改变。",
+ "Lowers quality: the pictures of this world's entries, characters, maps, boards, albums and schematics are saved again at the chosen quality. The originals are moved aside and take space until you remove them; until then Undo puts them back. An original that something else still shows stays where it is.": "会降低画质：本世界的条目、角色、地图、看板、相册和示意图中的图片将按所选画质重新保存。原图会移到一旁，在删除之前仍占用空间；删除前可用“撤销”恢复。仍在别处显示的原图保持原位。",
+ "Originals left where they are, something else still shows them:": "原图保持原位，别处仍在显示：",
+ "Originals not deleted:": "未删除的原图："
 }

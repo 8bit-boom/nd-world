@@ -912,7 +912,6 @@
  "Only pictures uploaded from then on are affected, and they take more space. You can change it back below at any time.": "Это касается только изображений, загруженных после этого, и они занимают больше места. Ниже это всегда можно вернуть.",
  "Switch to lossless": "Перейти на без потерь",
  "Keep as it is": "Оставить как есть",
- "Lowers quality: every picture of this world is saved again at the chosen quality. The originals are moved aside and take space until you remove them; until then Undo puts them back.": "Снижает качество: все изображения этого мира пересохраняются с выбранным качеством. Оригиналы откладываются в сторону и занимают место, пока вы их не удалите; до этого «Отменить» вернёт их.",
  "Earlier conversions": "Прошлые преобразования",
  "\"Remove originals\" deletes the originals of that conversion. This cannot be undone.": "«Удалить оригиналы» удаляет оригиналы этого преобразования. Это нельзя отменить.",
  "Pictures, their size now and the estimate:": "Изображения, их размер сейчас и оценка:",
@@ -944,5 +943,8 @@
  "Choose the size of the parts": "Выберите размер частей",
  "Checking the archive": "Проверка архива",
  "Missing or changed:": "Отсутствуют или изменены:",
- "Every part is there and unchanged.": "Все части на месте и не изменены."
+ "Every part is there and unchanged.": "Все части на месте и не изменены.",
+ "Lowers quality: the pictures of this world's entries, characters, maps, boards, albums and schematics are saved again at the chosen quality. The originals are moved aside and take space until you remove them; until then Undo puts them back. An original that something else still shows stays where it is.": "Снижает качество: изображения записей, персонажей, карт, досок, альбомов и схем этого мира пересохраняются с выбранным качеством. Оригиналы откладываются в сторону и занимают место, пока вы их не удалите; до этого «Отменить» вернёт их. Оригинал, который ещё показывается где-то ещё, остаётся на месте.",
+ "Originals left where they are, something else still shows them:": "Оригиналы оставлены на месте, они ещё где-то показываются:",
+ "Originals not deleted:": "Оригиналы не удалены:"
 }

@@ -505,7 +505,6 @@
  "Only pictures uploaded from then on are affected, and they take more space. You can change it back below at any time.": "Solo afecta a las imágenes subidas a partir de entonces, y ocupan más. Puede volver atrás abajo cuando quiera.",
  "Switch to lossless": "Cambiar a sin pérdida",
  "Keep as it is": "Dejar como está",
- "Lowers quality: every picture of this world is saved again at the chosen quality. The originals are moved aside and take space until you remove them; until then Undo puts them back.": "Reduce la calidad: todas las imágenes de este mundo se guardan de nuevo con la calidad elegida. Los originales se apartan y ocupan espacio hasta que los elimine; hasta entonces «Deshacer» los recupera.",
  "Earlier conversions": "Conversiones anteriores",
  "\"Remove originals\" deletes the originals of that conversion. This cannot be undone.": "«Eliminar originales» borra los originales de esa conversión. No se puede deshacer.",
  "Pictures, their size now and the estimate:": "Imágenes, tamaño actual y estimación:",
@@ -537,5 +536,8 @@
  "Choose the size of the parts": "Elija el tamaño de las partes",
  "Checking the archive": "Comprobando el archivo",
  "Missing or changed:": "Faltan o han cambiado:",
- "Every part is there and unchanged.": "Todas las partes están y no han cambiado."
+ "Every part is there and unchanged.": "Todas las partes están y no han cambiado.",
+ "Lowers quality: the pictures of this world's entries, characters, maps, boards, albums and schematics are saved again at the chosen quality. The originals are moved aside and take space until you remove them; until then Undo puts them back. An original that something else still shows stays where it is.": "Reduce la calidad: las imágenes de las entradas, personajes, mapas, tableros, álbumes y esquemas de este mundo se vuelven a guardar con la calidad elegida. Los originales se apartan y ocupan espacio hasta que los elimine; hasta entonces «Deshacer» los recupera. Un original que aún se muestra en otro sitio se queda donde está.",
+ "Originals left where they are, something else still shows them:": "Originales que se quedan, aún se muestran en otro sitio:",
+ "Originals not deleted:": "Originales no eliminados:"
 }

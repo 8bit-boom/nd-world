@@ -38,7 +38,7 @@ test('the warnings at lossy and deleting controls are translated', () => {
     'Same quality: a PNG is saved as lossless WebP with exactly the same pixels when that is smaller, and the PNG file is not kept. Other pictures are kept exactly as uploaded.',
     'New pictures are currently saved at 90% quality and the uploaded file is deleted. Switch to lossless?',
     'This setting is saved but not used: animated pictures are kept exactly as they are uploaded.',
-    'Lowers quality: every picture of this world is saved again at the chosen quality. The originals are moved aside and take space until you remove them; until then Undo puts them back.',
+    'Lowers quality: the pictures of this world\'s entries, characters, maps, boards, albums and schematics are saved again at the chosen quality. The originals are moved aside and take space until you remove them; until then Undo puts them back. An original that something else still shows stays where it is.',
     'Lowers quality: new videos are re-encoded and the uploaded file is deleted. This cannot be undone. Videos already here are not changed.',
     'Backups older than this are deleted from the destination. This cannot be undone.',
     'Deletes the sound recordings of this session. The text stays. This cannot be undone.',

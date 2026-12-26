@@ -213,7 +213,13 @@ pub fn filtered_tree(content: Content, root: &str, from: &Path, to: &Path, previ
             std::fs::create_dir_all(dir)?;
         }
         let done = std::fs::hard_link(&source, &target).or_else(|e| {
-            if e.kind() == std::io::ErrorKind::NotFound {
+            if e.kind() == std::io::ErrorKind::AlreadyExists {
+                // never copied over: it may be a link to the source itself, which writing would empty
+                std::fs::remove_file(&target)?;
+                if std::fs::hard_link(&source, &target).is_ok() {
+                    return Ok(());
+                }
+            } else if e.kind() == std::io::ErrorKind::NotFound {
                 return Err(e);
             }
             std::fs::copy(&source, &target)?;
@@ -282,6 +288,19 @@ mod tests {
         for bad in ["uploads/../world.db", "uploads//etc/passwd", "secrets/a", "uploads", "maps/./../x"] {
             assert_eq!(below(bad), None, "{bad}");
         }
+    }
+
+    #[test]
+    fn a_link_that_is_already_there_is_not_copied_into_itself() {
+        let dir = tempfile::tempdir().unwrap();
+        let (from, to) = (dir.path().join("from"), dir.path().join("to"));
+        std::fs::create_dir_all(&from).unwrap();
+        std::fs::create_dir_all(&to).unwrap();
+        std::fs::write(from.join("a.bin"), b"the only copy").unwrap();
+        std::fs::hard_link(from.join("a.bin"), to.join("a.bin")).unwrap();
+        filtered_tree(Content::All, "uploads", &from, &to, &Default::default(), &mut Omitted::new()).unwrap();
+        assert_eq!(std::fs::read(from.join("a.bin")).unwrap(), b"the only copy");
+        assert_eq!(std::fs::read(to.join("a.bin")).unwrap(), b"the only copy");
     }
 
     #[test]

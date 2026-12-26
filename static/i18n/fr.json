@@ -505,7 +505,6 @@
  "Only pictures uploaded from then on are affected, and they take more space. You can change it back below at any time.": "Seules les images envoyées ensuite sont concernées, et elles prennent plus de place. Modifiable ci-dessous à tout moment.",
  "Switch to lossless": "Passer au sans perte",
  "Keep as it is": "Laisser tel quel",
- "Lowers quality: every picture of this world is saved again at the chosen quality. The originals are moved aside and take space until you remove them; until then Undo puts them back.": "Réduit la qualité : toutes les images de ce monde sont réenregistrées à la qualité choisie. Les originaux sont mis de côté et prennent de la place jusqu’à leur suppression ; d’ici là, « Annuler » les rétablit.",
  "Earlier conversions": "Conversions précédentes",
  "\"Remove originals\" deletes the originals of that conversion. This cannot be undone.": "« Supprimer les originaux » efface les originaux de cette conversion. Irréversible.",
  "Pictures, their size now and the estimate:": "Images, taille actuelle et estimation :",
@@ -537,5 +536,8 @@
  "Choose the size of the parts": "Choisissez la taille des parties",
  "Checking the archive": "Vérification de l’archive",
  "Missing or changed:": "Manquantes ou modifiées :",
- "Every part is there and unchanged.": "Toutes les parties sont présentes et intactes."
+ "Every part is there and unchanged.": "Toutes les parties sont présentes et intactes.",
+ "Lowers quality: the pictures of this world's entries, characters, maps, boards, albums and schematics are saved again at the chosen quality. The originals are moved aside and take space until you remove them; until then Undo puts them back. An original that something else still shows stays where it is.": "Baisse la qualité : les images des fiches, personnages, cartes, tableaux, albums et schémas de ce monde sont réenregistrées à la qualité choisie. Les originaux sont mis de côté et prennent de la place jusqu’à leur suppression ; d’ici là, « Annuler » les remet. Un original encore affiché ailleurs reste à sa place.",
+ "Originals left where they are, something else still shows them:": "Originaux laissés en place, encore affichés ailleurs :",
+ "Originals not deleted:": "Originaux non supprimés :"
 }

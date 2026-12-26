@@ -1227,7 +1227,7 @@ fn convert_images_sync(cfg: &Config, uri: &Uri, headers: &HeaderMap, body: &[u8]
     let relative = |p: &std::path::Path| root.as_ref().and_then(|r| p.strip_prefix(r).ok()).and_then(|r| r.to_str()).map(str::to_string);
     let mut journal = crate::originals::Journal::new(wid, &fmt);
     for (path, dest, size) in &planned {
-        journal.files.push(crate::originals::Picture { original: relative(path)?, converted: relative(dest)?, size: *size, sha256: crate::originals::sha256(path).ok()? });
+        journal.files.push(crate::originals::Picture { original: relative(path)?, converted: relative(dest)?, size: *size, sha256: crate::originals::sha256(path).ok()?, converted_sha256: String::new() });
     }
     if !planned.is_empty() {
         journal.save(cfg).ok()?;
@@ -1238,95 +1238,117 @@ fn convert_images_sync(cfg: &Config, uri: &Uri, headers: &HeaderMap, body: &[u8]
         if matches!(convert_to(path, &fmt, quality), Convert::Done(_)) {
             if std::fs::metadata(dest).is_ok_and(|m| m.len() < *size) {
                 made.insert(path.clone(), dest.clone());
+                // at once: what was written is what a later step may delete
+                let original = relative(path)?;
+                if let Some(f) = journal.files.iter_mut().find(|f| f.original == original) {
+                    f.converted_sha256 = crate::originals::sha256(dest).ok()?;
+                }
+                journal.save(cfg).ok()?;
             } else {
                 let _ = std::fs::remove_file(dest);
             }
         }
     }
     journal.files.retain(|f| made.keys().any(|p| relative(p).as_deref() == Some(f.original.as_str())));
-    let mut results: Vec<Value> = vec![];
-    let mut news: Vec<Option<String>> = vec![];
-    for v in &visits {
-        let new_url = resolve(&v.url).and_then(|path| {
+    // (the new address, the original it was made from) of each visit
+    let mut news: Vec<Option<(String, String)>> = visits
+        .iter()
+        .map(|v| {
+            let path = resolve(&v.url)?;
             let dest = made.get(&path)?;
             let head = v.url.rsplit_once('/').map_or("", |(h, _)| h);
             Some((format!("{head}/{}", dest.file_name()?.to_string_lossy()), relative(&path)?))
-        });
-        let new_url = new_url.map(|(new, file)| {
-            let (kind, id) = match &v.r {
-                Ref::Entity(id) => ("entity", *id),
-                Ref::Character(id) => ("character", *id),
-                Ref::SchematicBg(id) => ("schematic_bg", *id),
-                Ref::SchematicEmbed(d, _) => ("schematic_embed", idnum(&schem[*d]).unwrap_or(0)),
-                Ref::BoardCard(d, _) => ("board", idnum(&boards[*d]).unwrap_or(0)),
-                Ref::AlbumImage(d, _) => ("album", idnum(&albums[*d]).unwrap_or(0)),
-            };
-            journal.references.push(crate::originals::Reference { kind: kind.into(), id, old: v.url.clone(), new: new.clone(), file });
-            new
-        });
-        results.push(json!({"scope": v.scope, "label": v.label, "old_url": v.url, "new_url": new_url, "status": if new_url.is_some() { "ok" } else { "skipped" }}));
-        news.push(new_url);
-    }
-    for (name, slug, mp, ext) in &map_files {
-        let old_url = format!("/uploads/maps/{slug}{ext}");
-        let new_url = mp.canonicalize().ok().and_then(|path| {
-            let new = format!("/uploads/maps/{}", made.get(&path)?.file_name()?.to_string_lossy());
-            journal.references.push(crate::originals::Reference { kind: "map".into(), id: 0, old: old_url.clone(), new: new.clone(), file: relative(&path)? });
-            Some(new)
-        });
-        results.push(json!({"scope": "map", "label": name, "old_url": old_url, "new_url": new_url, "status": if new_url.is_some() { "ok" } else { "skipped" }}));
-    }
+        })
+        .collect();
     journal.state = "planned".into();
     if made.is_empty() {
         journal.drop_folder(cfg);
     } else {
         journal.save(cfg).ok()?;
     }
-
-    // the references
-    let stamp = crate::orm::now_stamp();
-    db.execute_batch("BEGIN IMMEDIATE").ok()?;
-    let write = (|| -> Option<()> {
-        let (mut ch_sc, mut ch_bd, mut ch_al) = (vec![false; sc_docs.len()], vec![false; bd_docs.len()], vec![false; al_docs.len()]);
-        for (vi, v) in visits.iter().enumerate() {
-            let Some(nu) = news[vi].clone() else { continue };
-            match &v.r {
-                Ref::Entity(id) => { crate::entity_history::record_change(&db, *id, &[("image_url", rusqlite::types::Value::Text(nu.clone()))], Some("Image conversion")); db.execute("UPDATE entities SET image_url=?1, updated_at=?2 WHERE id=?3", rusqlite::params![nu, stamp, id]).ok()?; }
-                Ref::Character(id) => { db.execute("UPDATE player_characters SET portrait_url=?1, updated_at=?2 WHERE id=?3", rusqlite::params![nu, stamp, id]).ok()?; }
-                Ref::SchematicBg(id) => { db.execute("UPDATE schematics SET image_url=?1, updated_at=?2 WHERE id=?3", rusqlite::params![nu, stamp, id]).ok()?; }
-                Ref::SchematicEmbed(d, e) => { sc_docs[*d][*e].as_object_mut()?.insert("href".into(), json!(nu)); ch_sc[*d] = true; }
-                Ref::BoardCard(d, n) => { bd_docs[*d][*n].as_object_mut()?.insert("image_url".into(), json!(nu)); ch_bd[*d] = true; }
-                Ref::AlbumImage(d, u) => { al_docs[*d][*u] = json!(nu); ch_al[*d] = true; }
-            }
-        }
-        for (i, c) in ch_sc.iter().enumerate() {
-            if *c { db.execute("UPDATE schematics SET elements_json=?1, updated_at=?2 WHERE id=?3", rusqlite::params![nd_render::py_dumps(&Value::Array(sc_docs[i].clone())), stamp, idnum(&schem[i])?]).ok()?; }
-        }
-        for (i, c) in ch_bd.iter().enumerate() {
-            if *c { db.execute("UPDATE invest_boards SET nodes_json=?1, updated_at=?2 WHERE id=?3", rusqlite::params![nd_render::py_dumps(&Value::Array(bd_docs[i].clone())), stamp, idnum(&boards[i])?]).ok()?; }
-        }
-        for (i, c) in ch_al.iter().enumerate() {
-            if *c { db.execute("UPDATE image_albums SET image_urls_json=?1 WHERE id=?2", rusqlite::params![nd_render::py_dumps(&Value::Array(al_docs[i].clone())), idnum(&albums[i])?]).ok()?; }
-        }
-        Some(())
-    })();
-    if write.is_none() || db.execute_batch("COMMIT").is_err() {
-        let _ = db.execute_batch("ROLLBACK");
+    let undo_made = |journal: &crate::originals::Journal, made: &std::collections::HashMap<std::path::PathBuf, std::path::PathBuf>| {
         for dest in made.values() {
             let _ = std::fs::remove_file(dest);
         }
         journal.drop_folder(cfg);
+    };
+
+    // the references: each row as it is now (the encoding took a while), only the address in it
+    let stamp = crate::orm::now_stamp();
+    if db.execute_batch("BEGIN IMMEDIATE").is_err() {
+        undo_made(&journal, &made);
+        return Some(crate::ai_more::detail(axum::http::StatusCode::SERVICE_UNAVAILABLE, "The database is busy; nothing was changed. Try again"));
+    }
+    // a picture that was uploaded again meanwhile: what was made from the old one is not used
+    made.retain(|path, dest| {
+        let same = relative(path).is_some_and(|rel| journal.files.iter().any(|f| f.original == rel && crate::originals::sha256(path).is_ok_and(|h| h == f.sha256)));
+        if !same {
+            let _ = std::fs::remove_file(dest);
+        }
+        same
+    });
+    journal.files.retain(|f| made.keys().any(|p| relative(p).as_deref() == Some(f.original.as_str())));
+    let write = (|| -> Option<()> {
+        for (vi, v) in visits.iter().enumerate() {
+            let Some((new, file)) = news[vi].clone() else { continue };
+            if !journal.files.iter().any(|f| f.original == file) {
+                news[vi] = None;
+                continue;
+            }
+            let (kind, id) = match &v.r {
+                Ref::Entity(id) => ("entity", *id),
+                Ref::Character(id) => ("character", *id),
+                Ref::SchematicBg(id) => ("schematic_bg", *id),
+                Ref::SchematicEmbed(d, _) => ("schematic_embed", idnum(&schem[*d])?),
+                Ref::BoardCard(d, _) => ("board", idnum(&boards[*d])?),
+                Ref::AlbumImage(d, _) => ("album", idnum(&albums[*d])?),
+            };
+            if crate::originals::repoint(&db, kind, id, &v.url, &new, &stamp, "Image conversion").ok()? {
+                journal.references.push(crate::originals::Reference { kind: kind.into(), id, old: v.url.clone(), new, file });
+            } else {
+                news[vi] = None;
+            }
+        }
+        Some(())
+    })();
+    let mut maps: Vec<(String, String, Option<(String, String)>)> = vec![];
+    for (name, slug, mp, ext) in &map_files {
+        let old_url = format!("/uploads/maps/{slug}{ext}");
+        let new = mp.canonicalize().ok().and_then(|path| {
+            let new = format!("/uploads/maps/{}", made.get(&path)?.file_name()?.to_string_lossy());
+            journal.references.push(crate::originals::Reference { kind: "map".into(), id: 0, old: old_url.clone(), new: new.clone(), file: relative(&path)? });
+            Some((new, relative(&path)?))
+        });
+        maps.push((name.clone(), old_url, new));
+    }
+    if write.is_none() || (!made.is_empty() && journal.save(cfg).is_err()) || db.execute_batch("COMMIT").is_err() {
+        let _ = db.execute_batch("ROLLBACK");
+        undo_made(&journal, &made);
         return Some(crate::idpages::refusal(500));
     }
-    let batch = (!made.is_empty()).then(|| journal.batch.clone());
-    if batch.is_some() {
+    let mut kept = vec![];
+    if !journal.files.is_empty() {
         // a failure leaves an original where it was: undo and the next conversion cope with that
-        if let Err(e) = journal.retire(cfg) {
-            eprintln!("nd-gateway: convert images: an original could not be moved aside: {e}");
+        match journal.retire(cfg, &db) {
+            Ok(k) => kept = k,
+            Err(e) => eprintln!("nd-gateway: convert images: an original could not be moved aside: {e}"),
         }
     }
+    let batch = (!journal.files.is_empty()).then(|| journal.batch.clone());
+    if batch.is_none() {
+        journal.drop_folder(cfg);
+    }
+    let mut results: Vec<Value> = vec![];
+    for (v, new) in visits.iter().zip(&news) {
+        results.push(json!({"scope": v.scope, "label": v.label, "old_url": v.url, "new_url": new.as_ref().map(|n| &n.0), "status": if new.is_some() { "ok" } else { "skipped" }}));
+    }
+    for (name, old_url, new) in &maps {
+        // a map whose original stayed was not converted after all
+        let new = new.as_ref().filter(|n| !kept.contains(&n.1));
+        results.push(json!({"scope": "map", "label": name, "old_url": old_url, "new_url": new.map(|n| &n.0), "status": if new.is_some() { "ok" } else { "skipped" }}));
+    }
     let converted = results.iter().filter(|r| r["status"] == "ok").count();
-    crate::edits::json_response(&json!({"converted": converted, "total": results.len(), "results": results, "batch": batch}))
+    crate::edits::json_response(&json!({"converted": converted, "total": results.len(), "results": results, "batch": batch, "originals_kept": kept.len()}))
 }
 
 /// What a conversion is about, and the size it would likely give: up to five pictures of different sizes are converted to one side and measured.
