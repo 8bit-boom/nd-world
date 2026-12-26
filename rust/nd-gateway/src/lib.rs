@@ -34,6 +34,7 @@ pub mod misc_apis;
 pub mod tiles;
 pub mod share;
 pub mod space;
+pub mod compress;
 pub mod devtools;
 pub mod charsheets;
 pub mod export;
@@ -168,7 +169,7 @@ pub fn router(cfg: Arc<Config>) -> Router {
         Router::new()
     };
     let state = App { cfg, proxy, pages, studio };
-    Router::new().fallback(handle).with_state(state).layer(axum::middleware::from_fn(time_request))
+    Router::new().fallback(handle).with_state(state).layer(axum::middleware::from_fn(compress::layer)).layer(axum::middleware::from_fn(time_request))
 }
 
 /// Every page / API request timed for /api/perf/* and the slow-request log (perf.rs)

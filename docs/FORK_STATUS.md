@@ -18,6 +18,7 @@ list is dominated by invalid/test-only probes and the explicit exceptions above,
 - [x] Pass 3: "Only video, audio and recordings" for a second place, and "Add files from this backup" (only creates files that are not there).
 - [x] Pass 5: "Lossless" for new pictures (PNG to lossless WebP when nothing but pixels would be lost); default for new installs; existing ones get a one-time offer on Settings and keep their value until answered.
 - [ ] Not known whether Unsloth Studio's PNGs carry text chunks (no Studio here). If they do they stay PNG; moving the prompt into WebP metadata would be a follow-up.
+- [x] Pass 6: brotli / gzip for JSON, text, CSS, JS, XML and SVG answers of a known size, 1 KB to 8 MB (`src/compress.rs`). Test data: /api/space 1866 -> 284 bytes, duplicates 2282 -> 210, unused 2635 -> 195. Left as they are by design: streams, ranges, downloads, secret routes, and answers with an ETag (so the entity picker and most static files).
 - [ ] Passes 4, 7 and 9b wait for the sizes the owner sees there.
 
 ## Automatic backups (2026-12-25, branch `claude/github-repos-review-nett3f`; docs/AUTO_BACKUP.md, docs/AUTO_BACKUP_PLAN.md)
