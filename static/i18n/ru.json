@@ -896,5 +896,15 @@
  "Leave out previews that can be made again": "Не копировать миниатюры, которые можно создать заново",
  "Same quality, nothing is deleted. Small previews are made again after a restore.": "Качество то же, ничего не удаляется. После восстановления миниатюры создаются заново.",
  "Free there:": "Свободно там:",
- "Can be left out of automatic backups (on by default).": "Можно не включать в автоматические копии (включено по умолчанию)."
+ "Can be left out of automatic backups (on by default).": "Можно не включать в автоматические копии (включено по умолчанию).",
+ "Only video, audio and recordings": "Только видео, звук и записи",
+ "Only video, audio and recordings, with the database.": "Только видео, звук и записи, вместе с базой данных.",
+ "Partial. Included: video, audio, music, the recordings of sessions and the database. Left out: pictures, documents, maps and everything else.": "Неполная копия. Входят: видео, звук, музыка, записи сессий и база данных. Не входят: изображения, документы, карты и всё остальное.",
+ "Use it beside a destination with \"Everything except video and audio\". To restore both: restore that one, restart, then press \"Add files from this backup\" on this one.": "Используйте вместе с хранилищем «Всё, кроме видео и звука». Чтобы восстановить обе части: восстановите то, перезапустите, затем на этом нажмите «Добавить файлы из этой копии».",
+ "Pictures are in no backup: add a destination that receives everything, or everything except video and audio.": "Изображения не попадают ни в одну копию: добавьте хранилище, получающее всё или всё, кроме видео и звука.",
+ "Add files from this backup": "Добавить файлы из этой копии",
+ "\"Add files from this backup\" adds only the files this server does not have. Nothing is overwritten and the database is not changed. Files deleted here since that backup come back.": "«Добавить файлы из этой копии» добавляет только те файлы, которых нет на сервере. Ничего не перезаписывается, база данных не меняется. Файлы, удалённые здесь после той копии, вернутся.",
+ "Files added:": "Добавлено файлов:",
+ "Already on this server, left as they are:": "Уже есть на сервере, не изменены:",
+ "Files that could not be added:": "Не удалось добавить:"
 }

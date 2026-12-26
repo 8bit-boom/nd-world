@@ -171,8 +171,8 @@ pub fn world_for(cfg: &Config, world: &World, content: Content, skip_previews: b
 /// What each choice holds now, in bytes before compression: the database and the files it would send.
 pub fn estimate(cfg: &Config, skip_previews: bool) -> Value {
     let database = std::fs::metadata(&cfg.db_path).map_or(0, |m| m.len());
-    let choices = [Content::All, Content::NoAv, Content::Data];
-    let mut sum = [database; 3];
+    let choices = [Content::All, Content::NoAv, Content::Av, Content::Data];
+    let mut sum = [database; 4];
     for (name, root) in roots(cfg) {
         let list = content::files(&root, name == "uploads");
         let previews = if skip_previews && name == "uploads" { content::previews(&root, &list) } else { BTreeSet::new() };
@@ -184,7 +184,7 @@ pub fn estimate(cfg: &Config, skip_previews: bool) -> Value {
             }
         }
     }
-    json!({"ok": true, "all": sum[0], "no_av": sum[1], "data": sum[2]})
+    json!({"ok": true, "all": sum[0], "no_av": sum[1], "av": sum[2], "data": sum[3]})
 }
 
 pub fn files_dir(cfg: &Config) -> PathBuf {

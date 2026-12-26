@@ -12,7 +12,13 @@
   }
   /* what a partial backup is, in words */
   function partial(content) {
+    if (content === "av") return "Only video, audio and recordings, with the database.";
     return content === "data" ? "Database and text only." : "Without video, audio and recordings.";
+  }
+  /* what a set of choices covers together: whether every file goes somewhere, and whether video and audio go while the pictures go nowhere */
+  function covered(contents) {
+    const has = function (c) { return contents.indexOf(c) >= 0; };
+    return { complete: has("all") || (has("no_av") && has("av")), picturesMissing: has("av") && !has("all") && !has("no_av") };
   }
   /* what one destination's latest run is shown as: [label, detail, is it bad] */
   function lastRun(last) {
@@ -342,6 +348,7 @@
           li.appendChild(line("", new Date(s.time).toLocaleString()));
           if (s.kind === "full") {
             li.appendChild(button("Restore the whole server", "btn-secondary", function () { restore(d, s, "full"); }));
+            li.appendChild(button("Add files from this backup", "btn-secondary", function () { restore(d, s, "add_files"); }));
           } else {
             li.appendChild(button("Prepare import file", "btn-secondary", function () { restore(d, s, "world_download"); }));
             li.appendChild(button("Restore as a new world", "btn-primary", function () { restore(d, s, "world_import"); }));
@@ -375,6 +382,10 @@
       } else if (job.kind === "restore_full") {
         box.appendChild(line("The restore is staged. Restart the server to apply it.", ""));
         lacking();
+      } else if (job.kind === "add_files") {
+        box.appendChild(line("Files added:", String(r.added)));
+        box.appendChild(line("Already on this server, left as they are:", String(r.present)));
+        if (r.failed > 0) box.appendChild(line("Files that could not be added:", String(r.failed), true));
       } else if (job.kind === "world_download") {
         const a = el("a", "Download the import file", "btn-primary");
         a.href = API + "/download/" + encodeURIComponent(r.download);
@@ -425,7 +436,9 @@
       }
       $("ab-restore-waiting").hidden = !data.restore_waiting;
       const scheduled = data.destinations.filter(function (d) { return d.enabled; });
-      $("ab-no-complete").hidden = !scheduled.length || scheduled.some(function (d) { return d.content === "all"; });
+      const gaps = covered(scheduled.map(function (d) { return d.content; }));
+      $("ab-no-complete").hidden = !scheduled.length || gaps.complete;
+      $("ab-av-alone").hidden = !covered(data.destinations.map(function (d) { return d.content; })).picturesMissing;
       $("ab-shared").hidden = !data.destinations.some(function (d) { return d.last && d.last.shared_identity; });
       const p = data.passphrase;
       $("ab-pass-done").hidden = !p.confirmed;
@@ -473,7 +486,7 @@
     load();
   }
 
-  const api = { sizeText: sizeText, lastRun: lastRun, partial: partial };
+  const api = { covered: covered, sizeText: sizeText, lastRun: lastRun, partial: partial };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   if (typeof document !== "undefined") {
     if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", start);

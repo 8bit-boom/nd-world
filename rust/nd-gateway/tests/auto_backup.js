@@ -43,3 +43,11 @@ test('every label of the page has a Russian text', () => {
   assert.ok(labels.length > 15);
   assert.deepEqual(labels.filter((l) => !ru[l]), []);
 });
+
+test('the two halves together cover every file', () => {
+  assert.deepEqual(core.covered(['all']), { complete: true, picturesMissing: false });
+  assert.deepEqual(core.covered(['no_av', 'av']), { complete: true, picturesMissing: false });
+  assert.deepEqual(core.covered(['no_av']), { complete: false, picturesMissing: false });
+  assert.deepEqual(core.covered(['av', 'data']), { complete: false, picturesMissing: true });
+  assert.equal(core.partial('av'), 'Only video, audio and recordings, with the database.');
+});

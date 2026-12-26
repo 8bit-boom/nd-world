@@ -489,5 +489,15 @@
  "Leave out previews that can be made again": "Neu erzeugbare Vorschaubilder auslassen",
  "Same quality, nothing is deleted. Small previews are made again after a restore.": "Gleiche Qualität, nichts wird gelöscht. Kleine Vorschauen werden nach einer Wiederherstellung neu erzeugt.",
  "Free there:": "Dort frei:",
- "Can be left out of automatic backups (on by default).": "Können in automatischen Sicherungen ausgelassen werden (standardmäßig an)."
+ "Can be left out of automatic backups (on by default).": "Können in automatischen Sicherungen ausgelassen werden (standardmäßig an).",
+ "Only video, audio and recordings": "Nur Video, Audio und Aufnahmen",
+ "Only video, audio and recordings, with the database.": "Nur Video, Audio und Aufnahmen, mit der Datenbank.",
+ "Partial. Included: video, audio, music, the recordings of sessions and the database. Left out: pictures, documents, maps and everything else.": "Teilweise. Enthalten: Video, Audio, Musik, Sitzungsaufnahmen und die Datenbank. Nicht enthalten: Bilder, Dokumente, Karten und alles andere.",
+ "Use it beside a destination with \"Everything except video and audio\". To restore both: restore that one, restart, then press \"Add files from this backup\" on this one.": "Neben einem Ziel mit „Alles außer Video und Audio“ verwenden. Beides wiederherstellen: jenes wiederherstellen, neu starten, dann hier „Dateien aus dieser Sicherung hinzufügen“ drücken.",
+ "Pictures are in no backup: add a destination that receives everything, or everything except video and audio.": "Bilder sind in keiner Sicherung: Fügen Sie ein Ziel hinzu, das alles oder alles außer Video und Audio erhält.",
+ "Add files from this backup": "Dateien aus dieser Sicherung hinzufügen",
+ "\"Add files from this backup\" adds only the files this server does not have. Nothing is overwritten and the database is not changed. Files deleted here since that backup come back.": "„Dateien aus dieser Sicherung hinzufügen“ fügt nur Dateien hinzu, die dieser Server nicht hat. Nichts wird überschrieben, die Datenbank bleibt unverändert. Seit der Sicherung hier gelöschte Dateien kommen zurück.",
+ "Files added:": "Hinzugefügte Dateien:",
+ "Already on this server, left as they are:": "Bereits auf diesem Server, unverändert:",
+ "Files that could not be added:": "Nicht hinzufügbare Dateien:"
 }

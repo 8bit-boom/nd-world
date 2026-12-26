@@ -126,6 +126,13 @@ Files are judged by their ending, in any case. It applies to the whole-server an
 * **Free space** is shown where the service says it (`rclone about`). A destination that holds nothing yet and has less free than the choice holds now gets a
   warning; the backup still runs, as compression may make it fit.
 
+## Dividing a backup over two places
+One destination can receive **Everything except video and audio**, another **Only video, audio and recordings**. Together they hold every file once; the database
+and the list of what was left out are in both. To restore: **Restore the whole server** from the first, restart, then press **Add files from this backup** on a
+whole-server backup at the second. It adds only the files the server does not have: nothing is overwritten, the database is not changed, and no restart is needed.
+(Files you deleted since that backup come back.) Restoring the second as a whole server instead would replace the database. The page warns when a
+"video and audio" destination has no partner and pictures are in no backup.
+
 ## Restoring
 **Show backups** on a destination, then:
 * **Restore the whole server:** type the shown name. The snapshot is downloaded and checked, then applied at the next restart, like a Full Backup restore

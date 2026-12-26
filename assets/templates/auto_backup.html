@@ -41,6 +41,7 @@
     <h2>Destinations</h2>
     <p id="ab-none" class="ab-dim">No destination yet.</p>
     <p id="ab-no-complete" class="ab-warn" hidden>No destination in the schedule receives everything: some files are not backed up anywhere.</p>
+    <p id="ab-av-alone" class="ab-warn" hidden>Pictures are in no backup: add a destination that receives everything, or everything except video and audio.</p>
     <ul id="ab-list" class="ab-list"></ul>
 
     <form id="ab-form" class="ab-form" autocomplete="off">
@@ -134,6 +135,7 @@
         <select name="content" id="ab-content">
           <option value="all">Everything</option>
           <option value="no_av">Everything except video and audio</option>
+          <option value="av">Only video, audio and recordings</option>
           <option value="data">Database and text only</option>
         </select>
       </label>
@@ -142,6 +144,10 @@
       </div>
       <div class="ab-help" data-content="no_av" hidden>
         <p class="ab-warn">Partial. Left out: video, audio, music and the recordings of sessions. Pictures, documents, maps and the database are included.</p>
+      </div>
+      <div class="ab-help" data-content="av" hidden>
+        <p class="ab-warn">Partial. Included: video, audio, music, the recordings of sessions and the database. Left out: pictures, documents, maps and everything else.</p>
+        <p>Use it beside a destination with "Everything except video and audio". To restore both: restore that one, restart, then press "Add files from this backup" on this one.</p>
       </div>
       <div class="ab-help" data-content="data" hidden>
         <p class="ab-warn">Partial. Left out: all pictures, video, audio, recordings, PDF and other documents, archives and fonts. Included: the database, maps and small text files.</p>
@@ -206,6 +212,7 @@
       <input type="text" id="ab-confirm" aria-label="Type the name to confirm">
     </div>
     <p>Importing a prepared file into a world updates the entries there that have the same name and kind. To leave existing entries alone, restore as a new world.</p>
+    <p>"Add files from this backup" adds only the files this server does not have. Nothing is overwritten and the database is not changed. Files deleted here since that backup come back.</p>
     <ul id="ab-snapshots" class="ab-list"></ul>
   </section>
 

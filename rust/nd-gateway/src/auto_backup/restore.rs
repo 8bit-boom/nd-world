@@ -164,6 +164,50 @@ pub fn stage_full(cfg: &Config, slot: &Slot, destination: &str, snapshot: &str) 
     result
 }
 
+/// Puts the files of a whole-instance snapshot in place where this server has none. Nothing is overwritten and the database is not touched: the second half of
+/// a backup that was divided over two places.
+pub fn add_files(cfg: &Config, slot: &Slot, destination: &str, snapshot: &str) -> Result<Value, String> {
+    let (repo, dest) = open(cfg, destination)?;
+    slot.step("Reading the snapshot", &dest.name);
+    let snap = find(&repo, snapshot)?;
+    if snap.is_world() {
+        return Err("That snapshot holds one world, not the whole server".into());
+    }
+    let staged = snap.paths.iter().find(|p| p.ends_with("/stage/full")).ok_or("The snapshot has no database in it")?.clone();
+    room_for(cfg, &repo, &snap.id, 2)?;
+    let scratch = Scratch::new(cfg)?;
+    slot.step("Downloading", &dest.name);
+    extract(&repo, &snap.id, &staged, &scratch.0.join("full"))?;
+    let manifest: Value = std::fs::read(scratch.0.join("full/manifest.json")).ok().and_then(|b| serde_json::from_slice(&b).ok()).ok_or("The snapshot has no manifest")?;
+    let (mut added, mut present, mut failed, mut pictures) = (0u64, 0u64, 0u64, Vec::new());
+    for name in ["uploads", "maps", "cartographer"] {
+        let Some(folder) = manifest["roots"][name].as_str() else { continue };
+        let from = scratch.0.join(name);
+        extract(&repo, &snap.id, folder, &from)?;
+        slot.step("Adding files", &dest.name);
+        for (rel, _) in content::files(&from, false) {
+            let Some(to) = rel.to_str().and_then(|r| here(cfg, &format!("{name}/{r}"))) else {
+                failed += 1;
+                continue;
+            };
+            if to.symlink_metadata().is_ok() {
+                present += 1;
+            } else if world_import::put(&from.join(&rel), &to).is_ok() {
+                added += 1;
+                if name == "uploads" {
+                    pictures.push(to);
+                }
+            } else {
+                failed += 1;
+            }
+        }
+    }
+    if manifest["previews_left_out"].as_u64().unwrap_or(0) > 0 {
+        crate::imaging::thumbnail_missing(cfg, pictures);
+    }
+    Ok(json!({"added": added, "present": present, "failed": failed, "created_at": snap.time}))
+}
+
 /// Where a file a partial backup lacks would be on this server.
 fn here(cfg: &Config, key: &str) -> Option<PathBuf> {
     let (root, rel) = content::below(key)?;

@@ -12,7 +12,7 @@
 //! * `POST /api/backups/auto/identity`                        a new name for this server's snapshots (after its data folder was cloned)
 //! * `POST /api/backups/auto/run`                             back up now
 //! * `GET  /api/backups/auto/destinations/{id}/snapshots`     what is there
-//! * `POST /api/backups/auto/destinations/{id}/restore`       `{snapshot, action: full | world_download | world_import, confirm}`
+//! * `POST /api/backups/auto/destinations/{id}/restore`       `{snapshot, action: full | add_files | world_download | world_import, confirm}`
 //! * `GET  /api/backups/auto/download/{name}`                 a world import file made by `world_download`
 //! * `GET  /api/backups/auto/estimate`                        how much each content choice holds now
 //! * `GET  /api/backups/auto/discover`                        networks worth searching for PCs and NASes (`discover`)
@@ -327,6 +327,7 @@ fn start_restore(cfg: &Arc<Config>, id: String, input: &Value, confirm_name: &st
     }
     let started = match action.as_str() {
         "full" => job::start(cfg, "restore_full", move |cfg, slot| restore::stage_full(cfg, slot, &id, &snapshot)),
+        "add_files" => job::start(cfg, "add_files", move |cfg, slot| restore::add_files(cfg, slot, &id, &snapshot)),
         "world_download" => job::start(cfg, "world_download", move |cfg, slot| restore::world_download(cfg, slot, &id, &snapshot)),
         "world_import" => job::start(cfg, "world_import", move |cfg, slot| restore::world_as_new(cfg, slot, &id, &snapshot)),
         _ => return bad("Unknown restore action"),

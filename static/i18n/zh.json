@@ -489,5 +489,15 @@
  "Leave out previews that can be made again": "不备份可重新生成的预览图",
  "Same quality, nothing is deleted. Small previews are made again after a restore.": "画质不变，不会删除任何内容。恢复后会重新生成小预览图。",
  "Free there:": "目标可用空间：",
- "Can be left out of automatic backups (on by default).": "可不纳入自动备份（默认开启）。"
+ "Can be left out of automatic backups (on by default).": "可不纳入自动备份（默认开启）。",
+ "Only video, audio and recordings": "仅视频、音频和录音",
+ "Only video, audio and recordings, with the database.": "仅视频、音频和录音，以及数据库。",
+ "Partial. Included: video, audio, music, the recordings of sessions and the database. Left out: pictures, documents, maps and everything else.": "部分备份。包含：视频、音频、音乐、团务录音和数据库。不含：图片、文档、地图及其他所有内容。",
+ "Use it beside a destination with \"Everything except video and audio\". To restore both: restore that one, restart, then press \"Add files from this backup\" on this one.": "与“除视频和音频外的全部”目标配合使用。恢复两部分时：先恢复那一个并重启，再在这一个上按“从此备份添加文件”。",
+ "Pictures are in no backup: add a destination that receives everything, or everything except video and audio.": "图片没有任何备份：请添加接收全部内容或除视频和音频外全部内容的目标。",
+ "Add files from this backup": "从此备份添加文件",
+ "\"Add files from this backup\" adds only the files this server does not have. Nothing is overwritten and the database is not changed. Files deleted here since that backup come back.": "“从此备份添加文件”只添加本服务器上没有的文件。不会覆盖任何内容，数据库不变。该备份之后在此删除的文件会回来。",
+ "Files added:": "已添加文件：",
+ "Already on this server, left as they are:": "服务器上已有、保持原样：",
+ "Files that could not be added:": "无法添加的文件："
 }

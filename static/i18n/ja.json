@@ -489,5 +489,15 @@
  "Leave out previews that can be made again": "作り直せるプレビューは含めない",
  "Same quality, nothing is deleted. Small previews are made again after a restore.": "品質はそのままで、何も削除しません。復元後に小さなプレビューを作り直します。",
  "Free there:": "保存先の空き：",
- "Can be left out of automatic backups (on by default).": "自動バックアップから除外できます（初期設定でオン）。"
+ "Can be left out of automatic backups (on by default).": "自動バックアップから除外できます（初期設定でオン）。",
+ "Only video, audio and recordings": "動画・音声・録音のみ",
+ "Only video, audio and recordings, with the database.": "動画・音声・録音とデータベースのみ。",
+ "Partial. Included: video, audio, music, the recordings of sessions and the database. Left out: pictures, documents, maps and everything else.": "部分バックアップ。含まれる：動画、音声、音楽、セッション録音、データベース。含まれない：画像、文書、地図、その他すべて。",
+ "Use it beside a destination with \"Everything except video and audio\". To restore both: restore that one, restart, then press \"Add files from this backup\" on this one.": "「動画と音声以外すべて」の保存先と併用します。両方を復元するには、そちらを復元して再起動し、こちらで「このバックアップからファイルを追加」を押します。",
+ "Pictures are in no backup: add a destination that receives everything, or everything except video and audio.": "画像はどのバックアップにも入っていません。すべて、または動画と音声以外すべてを受け取る保存先を追加してください。",
+ "Add files from this backup": "このバックアップからファイルを追加",
+ "\"Add files from this backup\" adds only the files this server does not have. Nothing is overwritten and the database is not changed. Files deleted here since that backup come back.": "「このバックアップからファイルを追加」は、このサーバーにないファイルだけを追加します。上書きはせず、データベースも変わりません。バックアップ後にここで削除したファイルは戻ります。",
+ "Files added:": "追加したファイル：",
+ "Already on this server, left as they are:": "サーバーに既にありそのまま：",
+ "Files that could not be added:": "追加できなかったファイル："
 }

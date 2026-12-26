@@ -1173,3 +1173,62 @@ async fn each_destination_chooses_the_world_copies_and_the_smallest_size() {
     assert!(v["warning"].as_str().unwrap().contains("may not fit"), "{v}");
     std::fs::remove_file(t.dir.path().join("uploads/huge.bin")).unwrap();
 }
+
+#[tokio::test]
+async fn a_backup_divided_over_two_places_comes_back_whole_and_overwrites_nothing() {
+    if !tools() {
+        return;
+    }
+    let t = start("ab_divided.db").await;
+    seed_media(&t);
+    let data = t.dir.path().to_path_buf();
+    let secret = passphrase(&t).await;
+    let away = tempfile::tempdir().unwrap();
+    let (first, second) = (away.path().join("most"), away.path().join("media"));
+    let most = destination(&t, "local", first.to_str().unwrap(), json!({})).await;
+    let media = destination(&t, "local", second.to_str().unwrap(), json!({})).await;
+    set_content(&t, &most, &first, "no_av").await;
+    set_content(&t, &media, &second, "av").await;
+    let original = live_tree(&data).into_iter().map(|(p, b, _)| (p, b)).collect::<Vec<_>>();
+    let rows = |t: &TestApp| -> Vec<String> {
+        let c = db(t);
+        let mut q = c.prepare("SELECT id || '|' || name || '|' || COALESCE(image_url,'') || '|' || COALESCE(body,'') FROM entities ORDER BY id").unwrap();
+        q.query_map([], |r| r.get(0)).unwrap().flatten().collect()
+    };
+    let before = rows(&t);
+    assert_eq!(run(&t).await["ok"], true);
+    let has = |repo: &Path, snap: &Value| listed(repo, &secret, snap["id"].as_str().unwrap());
+    let a = snapshots(&t, &most).await.into_iter().find(|s| s["kind"] == "full").unwrap();
+    let b = snapshots(&t, &media).await.into_iter().find(|s| s["kind"] == "full").unwrap();
+    assert_eq!(b["content"], "av");
+    let (in_a, in_b) = (has(&first, &a), has(&second, &b));
+    assert!(in_b.contains(&"uploads/audio/theme.MP3".to_string()) && !in_b.contains(&"uploads/portraits/alva.png".to_string()), "{in_b:?}");
+    assert!(in_a.contains(&"world.db".to_string()) && in_b.contains(&"world.db".to_string()));
+    assert_eq!(in_a.iter().filter(|f| in_b.contains(f)).collect::<Vec<_>>(), [&"world.db".to_string()], "no file is sent twice");
+
+    // the server is lost
+    std::fs::remove_dir_all(data.join("uploads")).unwrap();
+    std::fs::remove_dir_all(data.join("maps")).unwrap();
+    db(&t).execute_batch("DELETE FROM entity_links; DELETE FROM entities").unwrap();
+    let confirm = get(&t, API).await.1["confirm_name"].as_str().unwrap().to_string();
+    ok(&t, &format!("{API}/destinations/{most}/restore"), json!({"snapshot": a["id"], "action": "full", "confirm": confirm})).await;
+    assert_eq!(finished(&t).await["ok"], true);
+    nd_gateway::restore::apply_staged(&t.cfg);
+    assert_eq!(rows(&t), before);
+    assert!(!data.join("uploads/audio/theme.MP3").exists());
+
+    // a file that is here and differs stays as it is
+    write(&data, "uploads/video/intro.mp4", b"newer");
+    db(&t).execute("UPDATE entities SET name = 'renamed since' WHERE id = 102", []).unwrap();
+    let after_a = rows(&t);
+    ok(&t, &format!("{API}/destinations/{media}/restore"), json!({"snapshot": b["id"], "action": "add_files"})).await;
+    let done = finished(&t).await;
+    assert_eq!(done["ok"], true, "{done}");
+    assert_eq!((done["result"]["present"].as_u64(), done["result"]["failed"].as_u64()), (Some(1), Some(0)), "{done}");
+    assert_eq!(done["result"]["added"].as_u64(), Some(3), "{done}");
+    assert_eq!(rows(&t), after_a, "the database is not touched");
+    assert_eq!(std::fs::read(data.join("uploads/video/intro.mp4")).unwrap(), b"newer");
+    let now = live_tree(&data).into_iter().map(|(p, b, _)| (p, b)).collect::<Vec<_>>();
+    let expected: Vec<_> = original.into_iter().map(|(p, b)| if p.ends_with("uploads/video/intro.mp4") { (p, b"newer".to_vec()) } else { (p, b) }).collect();
+    assert_eq!(now, expected);
+}

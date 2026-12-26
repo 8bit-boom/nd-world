@@ -76,7 +76,7 @@
       if (!list.childNodes.length) list.appendChild(item("Nothing worth mentioning."));
       const choices = $("space-choices");
       choices.textContent = "";
-      [["Everything", "all"], ["Everything except video and audio", "no_av"], ["Database and text only", "data"]].forEach(function (c) {
+      [["Everything", "all"], ["Everything except video and audio", "no_av"], ["Only video, audio and recordings", "av"], ["Database and text only", "data"]].forEach(function (c) {
         choices.appendChild(item(c[0], sizeText(j.choices[c[1]])));
       });
       const largest = $("space-largest");

@@ -1,4 +1,4 @@
-//! What a destination receives: everything, everything but video and audio, or the database and text only. A file is judged by its type (its extension, in any
+//! What a destination receives: everything, everything but video and audio, only video and audio (the other half, for a second place), or the database and text only. A file is judged by its type (its extension, in any
 //! case), and everything in the recording folders counts as audio. The database and the list of what was left out are in every snapshot.
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -11,6 +11,8 @@ pub enum Content {
     #[default]
     All,
     NoAv,
+    /// video, audio and recordings: exactly what `NoAv` leaves out
+    Av,
     Data,
 }
 
@@ -33,6 +35,7 @@ impl Content {
         match s {
             "" | "all" => Some(Content::All),
             "no_av" => Some(Content::NoAv),
+            "av" => Some(Content::Av),
             "data" => Some(Content::Data),
             _ => None,
         }
@@ -42,6 +45,7 @@ impl Content {
         match self {
             Content::All => "all",
             Content::NoAv => "no_av",
+            Content::Av => "av",
             Content::Data => "data",
         }
     }
@@ -71,7 +75,11 @@ impl Content {
         let text = TEXT.contains(&ext.as_str());
         let first = rel.components().next().and_then(|c| c.as_os_str().to_str()).unwrap_or("");
         let recording = root == "uploads" && RECORDINGS.iter().any(|r| r.eq_ignore_ascii_case(first)) && !text;
-        if recording || VIDEO_AUDIO.contains(&ext.as_str()) {
+        let audio_or_video = recording || VIDEO_AUDIO.contains(&ext.as_str());
+        if self == Content::Av {
+            return audio_or_video;
+        }
+        if audio_or_video {
             return false;
         }
         self == Content::NoAv || (text && (root == "maps" || size <= SMALL))
@@ -243,8 +251,24 @@ mod tests {
     }
 
     #[test]
+    fn no_av_and_av_share_every_file_between_them() {
+        let names = ["a.mp3", "a.MP4", "a.png", "a.json", "a.pdf", "a", "a.webm", "a.bin", "a.txt", "a.flac", "a.svg"];
+        let folders = ["", "audio/", "live/1/r/", "session_audio/_jobs/", "session_media/2/", "a/b/c/"];
+        for root in ["uploads", "maps", "cartographer"] {
+            for folder in folders {
+                for name in names {
+                    for size in [1, SMALL + 1] {
+                        let p = PathBuf::from(format!("{folder}{name}"));
+                        assert!(Content::NoAv.keeps(root, &p, size) != Content::Av.keeps(root, &p, size), "{root}/{folder}{name}");
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
     fn a_tag_carries_the_choice() {
-        for c in [Content::All, Content::NoAv, Content::Data] {
+        for c in [Content::All, Content::NoAv, Content::Av, Content::Data] {
             for base in ["full", "world-3-old-town"] {
                 assert_eq!(Content::of_tag(&c.tag(base)), (base, c));
             }

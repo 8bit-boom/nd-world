@@ -489,5 +489,15 @@
  "Leave out previews that can be made again": "Omitir vistas previas que se pueden recrear",
  "Same quality, nothing is deleted. Small previews are made again after a restore.": "Misma calidad, no se elimina nada. Las vistas previas se vuelven a crear tras restaurar.",
  "Free there:": "Libre allí:",
- "Can be left out of automatic backups (on by default).": "Se pueden omitir en las copias automáticas (activado por defecto)."
+ "Can be left out of automatic backups (on by default).": "Se pueden omitir en las copias automáticas (activado por defecto).",
+ "Only video, audio and recordings": "Solo vídeo, audio y grabaciones",
+ "Only video, audio and recordings, with the database.": "Solo vídeo, audio y grabaciones, con la base de datos.",
+ "Partial. Included: video, audio, music, the recordings of sessions and the database. Left out: pictures, documents, maps and everything else.": "Parcial. Incluye: vídeo, audio, música, grabaciones de sesiones y la base de datos. Quedan fuera: imágenes, documentos, mapas y todo lo demás.",
+ "Use it beside a destination with \"Everything except video and audio\". To restore both: restore that one, restart, then press \"Add files from this backup\" on this one.": "Úselo junto a un destino con «Todo menos vídeo y audio». Para restaurar ambos: restaure aquel, reinicie y pulse «Añadir los archivos de esta copia» en este.",
+ "Pictures are in no backup: add a destination that receives everything, or everything except video and audio.": "Las imágenes no están en ninguna copia: añada un destino que reciba todo, o todo menos vídeo y audio.",
+ "Add files from this backup": "Añadir los archivos de esta copia",
+ "\"Add files from this backup\" adds only the files this server does not have. Nothing is overwritten and the database is not changed. Files deleted here since that backup come back.": "«Añadir los archivos de esta copia» solo añade los archivos que este servidor no tiene. No se sobrescribe nada ni cambia la base de datos. Vuelven los archivos borrados aquí desde esa copia.",
+ "Files added:": "Archivos añadidos:",
+ "Already on this server, left as they are:": "Ya en este servidor, sin cambios:",
+ "Files that could not be added:": "Archivos que no se pudieron añadir:"
 }

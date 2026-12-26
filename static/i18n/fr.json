@@ -489,5 +489,15 @@
  "Leave out previews that can be made again": "Ne pas inclure les aperçus recréables",
  "Same quality, nothing is deleted. Small previews are made again after a restore.": "Même qualité, rien n’est supprimé. Les petits aperçus sont recréés après une restauration.",
  "Free there:": "Libre là-bas :",
- "Can be left out of automatic backups (on by default).": "Peuvent être exclus des sauvegardes automatiques (activé par défaut)."
+ "Can be left out of automatic backups (on by default).": "Peuvent être exclus des sauvegardes automatiques (activé par défaut).",
+ "Only video, audio and recordings": "Seulement vidéo, audio et enregistrements",
+ "Only video, audio and recordings, with the database.": "Seulement vidéo, audio et enregistrements, avec la base de données.",
+ "Partial. Included: video, audio, music, the recordings of sessions and the database. Left out: pictures, documents, maps and everything else.": "Partielle. Inclus : vidéo, audio, musique, enregistrements de séances et base de données. Exclus : images, documents, cartes et tout le reste.",
+ "Use it beside a destination with \"Everything except video and audio\". To restore both: restore that one, restart, then press \"Add files from this backup\" on this one.": "À utiliser avec une destination « Tout sauf la vidéo et l’audio ». Pour restaurer les deux : restaurez celle-là, redémarrez, puis appuyez sur « Ajouter les fichiers de cette sauvegarde » sur celle-ci.",
+ "Pictures are in no backup: add a destination that receives everything, or everything except video and audio.": "Les images ne sont dans aucune sauvegarde : ajoutez une destination qui reçoit tout, ou tout sauf la vidéo et l’audio.",
+ "Add files from this backup": "Ajouter les fichiers de cette sauvegarde",
+ "\"Add files from this backup\" adds only the files this server does not have. Nothing is overwritten and the database is not changed. Files deleted here since that backup come back.": "« Ajouter les fichiers de cette sauvegarde » ajoute seulement les fichiers absents de ce serveur. Rien n’est écrasé et la base de données ne change pas. Les fichiers supprimés ici depuis reviennent.",
+ "Files added:": "Fichiers ajoutés :",
+ "Already on this server, left as they are:": "Déjà sur ce serveur, laissés tels quels :",
+ "Files that could not be added:": "Fichiers impossibles à ajouter :"
 }
