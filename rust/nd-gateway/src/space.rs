@@ -183,7 +183,7 @@ fn duplicates(cfg: &Config) -> Value {
 }
 
 /// Folders whose files are found by the page of their session, not by a reference.
-const BY_FOLDER: [&str; 3] = ["live", "session_audio", "session_media"];
+const BY_FOLDER: [&str; 4] = ["live", "session_audio", "session_media", crate::originals::FOLDER];
 
 /// Uploads that no row of the database, map file or map project names. A name can hide in ways this cannot see, so this is only ever a list.
 fn unused(cfg: &Config) -> Result<Value, String> {

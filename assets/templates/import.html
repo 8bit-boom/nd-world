@@ -193,12 +193,19 @@
         <input type="range" id="convert-quality" min="1" max="100" value="90"/>
       </label>
     </div>
-    <p id="convert-images-hint" class="nd-warn" style="color:var(--danger,#d94848);font-size:.82rem;margin:.35rem 0 0">Lowers quality: every picture of this world is saved again at the chosen quality and the originals are deleted. This cannot be undone.</p>
+    <p id="convert-images-hint" class="nd-warn" style="color:var(--danger,#d94848);font-size:.82rem;margin:.35rem 0 0">Lowers quality: every picture of this world is saved again at the chosen quality. The originals are moved aside and take space until you remove them; until then Undo puts them back.</p>
     <div style="display:flex;gap:.75rem;margin-top:.9rem;align-items:center">
       <button type="button" id="convert-images-btn" aria-describedby="convert-images-hint" style="background:var(--neon);color:var(--on-neon, #000);border:none;padding:.5rem 1.3rem;font-size:.85rem;font-weight:bold;border-radius:3px;cursor:pointer">Convert All Images</button>
       <span id="convert-images-result" aria-live="polite" style="font-size:.85rem"></span>
     </div>
     <div id="convert-images-details" style="margin-top:.75rem"></div>
+    <span id="convert-about" hidden>Pictures, their size now and the estimate:</span>
+    <div id="conversions" hidden style="margin-top:1rem">
+      <h3 style="font-size:.85rem;margin:0 0 .4rem">Earlier conversions</h3>
+      <p id="conversions-remove-hint" class="nd-warn" style="color:var(--danger,#d94848);font-size:.82rem;margin:.35rem 0">"Remove originals" deletes the originals of that conversion. This cannot be undone.</p>
+      <p id="conversions-message" role="status" aria-live="polite" style="font-size:.82rem"></p>
+      <ul id="conversions-list" style="margin:0;padding:0;list-style:none;font-size:.82rem"></ul>
+    </div>
   </div>
 </div>
 
@@ -1066,6 +1073,63 @@ document.getElementById('img-import-btn').addEventListener('click', async () => 
   }
 });
 
+// ── Earlier conversions: undo, or remove the originals ──────────────────────
+async function conversionAction(batch, action) {
+  const message = document.getElementById('conversions-message');
+  const res = await fetch(`/api/import/conversions/${batch}/${action}`, { method: 'POST' });
+  const { data } = await parseJsonResponse(res);
+  message.textContent = '';
+  const say = (label, value) => {
+    const span = document.createElement('span');
+    span.textContent = label;
+    const n = document.createElement('span');
+    n.setAttribute('translate', 'no');
+    n.textContent = ' ' + value + ' ';
+    message.append(span, n);
+  };
+  if (!res.ok || !data) message.textContent = (data && data.detail) || 'The request failed';
+  else if (action === 'undo') {
+    say('Pictures put back:', data.restored);
+    if (data.skipped_files.length) say('Not put back, another file is in its place:', data.skipped_files.join(', '));
+    if (data.changed_since.length) say('Changed since the conversion, left as they are:', data.changed_since.length);
+  } else say('Originals deleted:', data.removed);
+  loadConversions();
+}
+
+async function loadConversions() {
+  const box = document.getElementById('conversions');
+  const res = await fetch('/api/import/conversions');
+  if (!res.ok) return;
+  const { data } = await parseJsonResponse(res);
+  if (!data) return;
+  const list = document.getElementById('conversions-list');
+  list.textContent = '';
+  box.hidden = !data.batches.length && !document.getElementById('conversions-message').textContent;
+  data.batches.forEach((b) => {
+    const li = document.createElement('li');
+    li.style.margin = '.35rem 0';
+    const what = document.createElement('span');
+    what.setAttribute('translate', 'no');
+    what.textContent = `${new Date(b.created_at * 1000).toLocaleString()} · ${b.format.toUpperCase()} · ${b.originals} · ${(b.bytes / 1048576).toFixed(1)} MB `;
+    const undo = document.createElement('button');
+    undo.type = 'button';
+    undo.className = 'btn-secondary';
+    undo.textContent = 'Undo';
+    undo.addEventListener('click', () => conversionAction(b.batch, 'undo'));
+    const remove = document.createElement('button');
+    remove.type = 'button';
+    remove.className = 'btn-secondary';
+    remove.textContent = 'Remove originals';
+    remove.setAttribute('aria-describedby', 'conversions-remove-hint');
+    remove.addEventListener('click', () => {
+      if (confirm(document.getElementById('conversions-remove-hint').textContent.trim() + ' (' + what.textContent.trim() + ')')) conversionAction(b.batch, 'remove');
+    });
+    li.append(what, undo, ' ', remove);
+    list.appendChild(li);
+  });
+}
+loadConversions();
+
 // ── Bulk image format conversion ────────────────────────────────────────────
 document.getElementById('convert-quality').addEventListener('input', (e) => {
   document.getElementById('convert-quality-val').textContent = e.target.value;
@@ -1077,8 +1141,22 @@ document.getElementById('convert-images-btn').addEventListener('click', async ()
   const detailsEl = document.getElementById('convert-images-details');
   const format = document.getElementById('convert-format').value;
   const quality = parseInt(document.getElementById('convert-quality').value, 10);
-  // the warning as it is shown (translated)
-  if (!confirm(document.getElementById('convert-images-hint').textContent.trim())) return;
+  // what it is about first, then the warning as it is shown (translated)
+  btn.disabled = true;
+  let about = '';
+  try {
+    const res = await fetch('/api/import/convert-images', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ format, quality, preview: true }) });
+    const { data } = await parseJsonResponse(res);
+    if (!res.ok || !data) throw new Error((data && data.detail) || 'Conversion failed.');
+    const mb = (n) => (n / 1048576).toFixed(1) + ' MB';
+    about = document.getElementById('convert-about').textContent.trim() + ' ' + data.files + ' · ' + mb(data.bytes) + ' → ≈ ' + mb(data.estimated_bytes) + '\n\n';
+  } catch (e) {
+    resEl.style.color = '#c44';
+    resEl.textContent = e.message;
+    btn.disabled = false;
+    return;
+  }
+  if (!confirm(about + document.getElementById('convert-images-hint').textContent.trim())) { btn.disabled = false; return; }
   detailsEl.innerHTML = '';
   btn.disabled = true;
   resEl.style.color = 'var(--text-dim)';
@@ -1110,6 +1188,7 @@ document.getElementById('convert-images-btn').addEventListener('click', async ()
       });
       detailsEl.appendChild(list);
     }
+    loadConversions();
   } catch (e) {
     resEl.style.color = '#c44';
     resEl.textContent = e.message;

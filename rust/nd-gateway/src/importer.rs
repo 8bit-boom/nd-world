@@ -1025,7 +1025,9 @@ struct Visit {
 
 /// `POST /api/import/convert-images` (importer.py `api_convert_images` / `convert_world_images`): every picture the world
 /// references is re-encoded in place to one format and the references follow. A picture this port would not read as Pillow does
-/// (animated, GIF, AVIF) makes the whole request Python's, before anything is touched; without Python it is left as it is.
+/// (animated, GIF, AVIF) makes the whole request Python's, before anything is touched; without Python it is left as it is. A picture whose new version would not
+/// be smaller is left too. The originals are moved aside, not deleted (`originals`), so that the conversion can be undone. With `preview: true` nothing changes:
+/// the answer says how many pictures and bytes it is about, with a size estimated from up to five of them.
 pub async fn convert_images(cfg: std::sync::Arc<Config>, uri: Uri, headers: HeaderMap, body: bytes::Bytes) -> Option<Response<Body>> {
     tokio::task::spawn_blocking(move || convert_images_sync(&cfg, &uri, &headers, &body)).await.ok().flatten()
 }
@@ -1064,6 +1066,14 @@ fn convert_images_sync(cfg: &Config, uri: &Uri, headers: &HeaderMap, body: &[u8]
         return Some(crate::ai_more::detail(axum::http::StatusCode::BAD_REQUEST, "quality must be between 1 and 100"));
     }
     let quality = quality as u8;
+    let preview = matches!(b.get("preview"), Some(Value::Bool(true)));
+    let _one = if preview { None } else {
+        let Some(held) = crate::originals::busy(cfg) else {
+            return Some(crate::ai_more::detail(axum::http::StatusCode::CONFLICT, "Pictures are being converted or put back. Try again in a moment"));
+        };
+        crate::originals::clear_unfinished(cfg, &db, wid);
+        Some(held)
+    };
     let uploads = cfg.db_path.parent()?.join("uploads");
     let root = uploads.canonicalize().ok();
 
@@ -1190,45 +1200,87 @@ fn convert_images_sync(cfg: &Config, uri: &Uri, headers: &HeaderMap, body: &[u8]
     }
 
     // phase 3: convert (a picture referenced twice only once)
-    let mut cache: std::collections::HashMap<String, Option<String>> = std::collections::HashMap::new();
-    let mut retire: Vec<std::path::PathBuf> = vec![];
+    // the files behind the references, each once, where a new file can be made beside them
+    let mut planned: Vec<(std::path::PathBuf, std::path::PathBuf, u64)> = vec![];
+    let targets = visits.iter().filter_map(|v| resolve(&v.url)).chain(map_files.iter().filter_map(|(_, _, mp, _)| mp.canonicalize().ok()));
+    for path in targets {
+        if planned.iter().any(|(p, _, _)| *p == path) {
+            continue;
+        }
+        let Convert::Done(dest) = convert_plan(&path, &fmt) else { continue };
+        // never over a file that is there, and two pictures never share a new name
+        if dest.exists() || planned.iter().any(|(_, d, _)| *d == dest) {
+            continue;
+        }
+        let size = std::fs::metadata(&path).map_or(0, |m| m.len());
+        planned.push((path, dest, size));
+    }
+    let total: u64 = planned.iter().map(|(_, _, size)| size).sum();
+    if preview {
+        return conversion_preview(cfg, &planned, total, &fmt, quality);
+    }
+    // the new files are no larger than the originals, which stay
+    let need = total.saturating_add(crate::disk::reserve_bytes());
+    if crate::disk::free_bytes(&uploads).is_some_and(|free| free < need) {
+        return Some(crate::ai_more::detail(axum::http::StatusCode::INSUFFICIENT_STORAGE, &format!("Not enough free disk space: converting needs up to {} MB", crate::disk::mb(need))));
+    }
+    let relative = |p: &std::path::Path| root.as_ref().and_then(|r| p.strip_prefix(r).ok()).and_then(|r| r.to_str()).map(str::to_string);
+    let mut journal = crate::originals::Journal::new(wid, &fmt);
+    for (path, dest, size) in &planned {
+        journal.files.push(crate::originals::Picture { original: relative(path)?, converted: relative(dest)?, size: *size, sha256: crate::originals::sha256(path).ok()? });
+    }
+    if !planned.is_empty() {
+        journal.save(cfg).ok()?;
+    }
+    // path of an original -> its smaller replacement
+    let mut made: std::collections::HashMap<std::path::PathBuf, std::path::PathBuf> = std::collections::HashMap::new();
+    for (path, dest, size) in &planned {
+        if matches!(convert_to(path, &fmt, quality), Convert::Done(_)) {
+            if std::fs::metadata(dest).is_ok_and(|m| m.len() < *size) {
+                made.insert(path.clone(), dest.clone());
+            } else {
+                let _ = std::fs::remove_file(dest);
+            }
+        }
+    }
+    journal.files.retain(|f| made.keys().any(|p| relative(p).as_deref() == Some(f.original.as_str())));
     let mut results: Vec<Value> = vec![];
     let mut news: Vec<Option<String>> = vec![];
     for v in &visits {
-        let new_url = match cache.get(&v.url) {
-            Some(n) => n.clone(),
-            None => {
-                let n = match resolve(&v.url) {
-                    Some(path) => match convert_to(&path, &fmt, quality) {
-                        Convert::Done(dest) => {
-                            retire.push(path);
-                            let head = v.url.rsplit_once('/').map_or("", |(h, _)| h);
-                            Some(format!("{head}/{}", dest.file_name()?.to_string_lossy()))
-                        }
-                        _ => None,
-                    },
-                    None => None,
-                };
-                cache.insert(v.url.clone(), n.clone());
-                n
-            }
-        };
+        let new_url = resolve(&v.url).and_then(|path| {
+            let dest = made.get(&path)?;
+            let head = v.url.rsplit_once('/').map_or("", |(h, _)| h);
+            Some((format!("{head}/{}", dest.file_name()?.to_string_lossy()), relative(&path)?))
+        });
+        let new_url = new_url.map(|(new, file)| {
+            let (kind, id) = match &v.r {
+                Ref::Entity(id) => ("entity", *id),
+                Ref::Character(id) => ("character", *id),
+                Ref::SchematicBg(id) => ("schematic_bg", *id),
+                Ref::SchematicEmbed(d, _) => ("schematic_embed", idnum(&schem[*d]).unwrap_or(0)),
+                Ref::BoardCard(d, _) => ("board", idnum(&boards[*d]).unwrap_or(0)),
+                Ref::AlbumImage(d, _) => ("album", idnum(&albums[*d]).unwrap_or(0)),
+            };
+            journal.references.push(crate::originals::Reference { kind: kind.into(), id, old: v.url.clone(), new: new.clone(), file });
+            new
+        });
         results.push(json!({"scope": v.scope, "label": v.label, "old_url": v.url, "new_url": new_url, "status": if new_url.is_some() { "ok" } else { "skipped" }}));
         news.push(new_url);
     }
     for (name, slug, mp, ext) in &map_files {
-        let new_url = match convert_to(mp, &fmt, quality) {
-            Convert::Done(dest) => {
-                retire.push(mp.clone());
-                Some(format!("/uploads/maps/{}", dest.file_name()?.to_string_lossy()))
-            }
-            _ => None,
-        };
-        results.push(json!({"scope": "map", "label": name, "old_url": format!("/uploads/maps/{slug}{ext}"), "new_url": new_url,
-                            "status": if new_url.is_some() { "ok" } else { "skipped" }}));
+        let old_url = format!("/uploads/maps/{slug}{ext}");
+        let new_url = mp.canonicalize().ok().and_then(|path| {
+            let new = format!("/uploads/maps/{}", made.get(&path)?.file_name()?.to_string_lossy());
+            journal.references.push(crate::originals::Reference { kind: "map".into(), id: 0, old: old_url.clone(), new: new.clone(), file: relative(&path)? });
+            Some(new)
+        });
+        results.push(json!({"scope": "map", "label": name, "old_url": old_url, "new_url": new_url, "status": if new_url.is_some() { "ok" } else { "skipped" }}));
     }
-    for path in retire {
-        let _ = std::fs::remove_file(path); // the original goes once its replacement is in place
+    journal.state = "planned".into();
+    if made.is_empty() {
+        journal.drop_folder(cfg);
+    } else {
+        journal.save(cfg).ok()?;
     }
 
     // the references
@@ -1260,8 +1312,43 @@ fn convert_images_sync(cfg: &Config, uri: &Uri, headers: &HeaderMap, body: &[u8]
     })();
     if write.is_none() || db.execute_batch("COMMIT").is_err() {
         let _ = db.execute_batch("ROLLBACK");
+        for dest in made.values() {
+            let _ = std::fs::remove_file(dest);
+        }
+        journal.drop_folder(cfg);
         return Some(crate::idpages::refusal(500));
     }
+    let batch = (!made.is_empty()).then(|| journal.batch.clone());
+    if batch.is_some() {
+        // a failure leaves an original where it was: undo and the next conversion cope with that
+        if let Err(e) = journal.retire(cfg) {
+            eprintln!("nd-gateway: convert images: an original could not be moved aside: {e}");
+        }
+    }
     let converted = results.iter().filter(|r| r["status"] == "ok").count();
-    crate::edits::json_response(&json!({"converted": converted, "total": results.len(), "results": results}))
+    crate::edits::json_response(&json!({"converted": converted, "total": results.len(), "results": results, "batch": batch}))
+}
+
+/// What a conversion is about, and the size it would likely give: up to five pictures of different sizes are converted to one side and measured.
+fn conversion_preview(cfg: &Config, planned: &[(std::path::PathBuf, std::path::PathBuf, u64)], total: u64, fmt: &str, quality: u8) -> Option<Response<Body>> {
+    use crate::imaging::{convert_to, Convert};
+    let mut by_size: Vec<&(std::path::PathBuf, std::path::PathBuf, u64)> = planned.iter().collect();
+    by_size.sort_by_key(|p| p.2);
+    let take = by_size.len().min(5);
+    let scratch = tempfile::tempdir_in(cfg.db_path.parent()?).ok()?;
+    let (mut before, mut after) = (0u64, 0u64);
+    for i in 0..take {
+        let (path, _, size) = by_size[(i * by_size.len() + by_size.len() / 2) / take];
+        let copy = scratch.path().join(format!("{i}.{}", path.extension().and_then(|e| e.to_str()).unwrap_or("")));
+        std::fs::copy(path, &copy).ok()?;
+        let smaller = match convert_to(&copy, fmt, quality) {
+            Convert::Done(dest) => std::fs::metadata(dest).ok().map(|m| m.len()).filter(|n| n < size),
+            _ => None,
+        };
+        before += size;
+        // a picture that would not be smaller is left as it is
+        after += smaller.unwrap_or(*size);
+    }
+    let estimated = if before == 0 { 0 } else { (total as u128 * after as u128 / before as u128) as u64 };
+    crate::edits::json_response(&json!({"preview": true, "files": planned.len(), "bytes": total, "estimated_bytes": estimated, "samples": take}))
 }

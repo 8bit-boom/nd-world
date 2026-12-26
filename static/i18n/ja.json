@@ -437,7 +437,6 @@
  "Lowers quality: new pictures are saved at 90% quality and the uploaded file is deleted. This cannot be undone. Pictures already here are not changed.": "画質が下がります：新しい画像は品質 90% で保存され、アップロードしたファイルは削除されます。元に戻せません。既存の画像は変わりません。",
  "Same quality: the uploaded file is kept exactly as it is.": "画質はそのまま：アップロードしたファイルをそのまま保存します。",
  "This setting is saved but not used: animated pictures are kept exactly as they are uploaded.": "この設定は保存されますが使われません。アニメーション画像はアップロードしたまま保存されます。",
- "Lowers quality: every picture of this world is saved again at the chosen quality and the originals are deleted. This cannot be undone.": "画質が下がります：このワールドのすべての画像を指定の品質で保存し直し、元の画像は削除されます。元に戻せません。",
  "Lowers quality: new videos are re-encoded and the uploaded file is deleted. This cannot be undone. Videos already here are not changed.": "画質が下がります：新しい動画は再エンコードされ、アップロードしたファイルは削除されます。元に戻せません。既存の動画は変わりません。",
  "Videos a browser cannot play (MKV, AVI, TS and others) are turned into MP4: copied without loss when possible, else re-encoded, which lowers quality. Only the first video and audio track are kept, and the uploaded file is deleted. This cannot be undone.": "ブラウザーで再生できない動画（MKV、AVI、TS など）は MP4 に変換されます。可能なら劣化なしでコピーし、そうでなければ再エンコードして画質が下がります。最初の映像と音声のトラックだけが残り、アップロードしたファイルは削除されます。元に戻せません。",
  "Backups older than this are deleted from the destination. This cannot be undone.": "これより古いバックアップは保存先から削除されます。元に戻せません。",
@@ -505,5 +504,14 @@
  "New pictures are currently saved at 90% quality and the uploaded file is deleted. Switch to lossless?": "現在、新しい画像は品質 90% で保存され、アップロードしたファイルは削除されます。可逆に切り替えますか？",
  "Only pictures uploaded from then on are affected, and they take more space. You can change it back below at any time.": "影響を受けるのは以後にアップロードする画像だけで、容量は増えます。下でいつでも戻せます。",
  "Switch to lossless": "可逆に切り替える",
- "Keep as it is": "そのままにする"
+ "Keep as it is": "そのままにする",
+ "Lowers quality: every picture of this world is saved again at the chosen quality. The originals are moved aside and take space until you remove them; until then Undo puts them back.": "画質が下がります：このワールドのすべての画像を指定の品質で保存し直します。元の画像は退避され、削除するまで容量を使います。それまでは「元に戻す」で戻せます。",
+ "Earlier conversions": "過去の変換",
+ "\"Remove originals\" deletes the originals of that conversion. This cannot be undone.": "「元画像を削除」はその変換の元画像を削除します。元に戻せません。",
+ "Pictures, their size now and the estimate:": "画像数、現在のサイズと推定：",
+ "Remove originals": "元画像を削除",
+ "Pictures put back:": "元に戻した画像：",
+ "Not put back, another file is in its place:": "別のファイルがあるため戻せません：",
+ "Changed since the conversion, left as they are:": "変換後に変更されたためそのまま：",
+ "Originals deleted:": "削除した元画像："
 }

@@ -493,3 +493,5 @@ Pass 1 replaces these numbers with real ones.
   unused (their page lists the folder).
 * **Pass 5** also keeps a PNG that has a `cICP` chunk or bytes after its end. "New install" means a database the server has just made; a database that was there,
   even one without a settings row, keeps AVIF. The offer's answer is remembered in `lossless_offer.done` beside the database. Studio's PNGs could not be checked.
+* **Pass 8** never writes over a file that already has the new name. A stop while converting is cleared by the next conversion; after an undo the converted files
+  are deleted only when nothing current names them.

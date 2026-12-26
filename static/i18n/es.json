@@ -437,7 +437,6 @@
  "Lowers quality: new pictures are saved at 90% quality and the uploaded file is deleted. This cannot be undone. Pictures already here are not changed.": "Reduce la calidad: las imágenes nuevas se guardan al 90% de calidad y el archivo subido se elimina. No se puede deshacer. Las imágenes ya existentes no cambian.",
  "Same quality: the uploaded file is kept exactly as it is.": "Misma calidad: el archivo subido se conserva tal cual.",
  "This setting is saved but not used: animated pictures are kept exactly as they are uploaded.": "Este ajuste se guarda pero no se usa: las imágenes animadas se conservan tal como se suben.",
- "Lowers quality: every picture of this world is saved again at the chosen quality and the originals are deleted. This cannot be undone.": "Reduce la calidad: todas las imágenes de este mundo se vuelven a guardar con la calidad elegida y los originales se eliminan. No se puede deshacer.",
  "Lowers quality: new videos are re-encoded and the uploaded file is deleted. This cannot be undone. Videos already here are not changed.": "Reduce la calidad: los vídeos nuevos se recodifican y el archivo subido se elimina. No se puede deshacer. Los vídeos ya existentes no cambian.",
  "Videos a browser cannot play (MKV, AVI, TS and others) are turned into MP4: copied without loss when possible, else re-encoded, which lowers quality. Only the first video and audio track are kept, and the uploaded file is deleted. This cannot be undone.": "Los vídeos que el navegador no puede reproducir (MKV, AVI, TS y otros) se convierten en MP4: se copian sin pérdida cuando es posible y si no se recodifican, lo que reduce la calidad. Solo se conservan la primera pista de vídeo y de audio, y el archivo subido se elimina. No se puede deshacer.",
  "Backups older than this are deleted from the destination. This cannot be undone.": "Las copias más antiguas se eliminan del destino. No se puede deshacer.",
@@ -505,5 +504,14 @@
  "New pictures are currently saved at 90% quality and the uploaded file is deleted. Switch to lossless?": "Ahora las imágenes nuevas se guardan al 90% de calidad y el archivo subido se elimina. ¿Cambiar a sin pérdida?",
  "Only pictures uploaded from then on are affected, and they take more space. You can change it back below at any time.": "Solo afecta a las imágenes subidas a partir de entonces, y ocupan más. Puede volver atrás abajo cuando quiera.",
  "Switch to lossless": "Cambiar a sin pérdida",
- "Keep as it is": "Dejar como está"
+ "Keep as it is": "Dejar como está",
+ "Lowers quality: every picture of this world is saved again at the chosen quality. The originals are moved aside and take space until you remove them; until then Undo puts them back.": "Reduce la calidad: todas las imágenes de este mundo se guardan de nuevo con la calidad elegida. Los originales se apartan y ocupan espacio hasta que los elimine; hasta entonces «Deshacer» los recupera.",
+ "Earlier conversions": "Conversiones anteriores",
+ "\"Remove originals\" deletes the originals of that conversion. This cannot be undone.": "«Eliminar originales» borra los originales de esa conversión. No se puede deshacer.",
+ "Pictures, their size now and the estimate:": "Imágenes, tamaño actual y estimación:",
+ "Remove originals": "Eliminar originales",
+ "Pictures put back:": "Imágenes recuperadas:",
+ "Not put back, another file is in its place:": "No recuperadas, hay otro archivo en su lugar:",
+ "Changed since the conversion, left as they are:": "Cambiadas desde la conversión, se dejan así:",
+ "Originals deleted:": "Originales eliminados:"
 }

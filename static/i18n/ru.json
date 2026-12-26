@@ -845,7 +845,6 @@
  "Lowers quality: new pictures are saved at 90% quality and the uploaded file is deleted. This cannot be undone. Pictures already here are not changed.": "Снижает качество: новые изображения сохраняются с качеством 90%, а загруженный файл удаляется. Это нельзя отменить. Уже имеющиеся изображения не меняются.",
  "Same quality: the uploaded file is kept exactly as it is.": "Качество то же: загруженный файл сохраняется без изменений.",
  "This setting is saved but not used: animated pictures are kept exactly as they are uploaded.": "Эта настройка сохраняется, но не используется: анимированные изображения остаются такими, какими загружены.",
- "Lowers quality: every picture of this world is saved again at the chosen quality and the originals are deleted. This cannot be undone.": "Снижает качество: все изображения этого мира пересохраняются с выбранным качеством, а оригиналы удаляются. Это нельзя отменить.",
  "Lowers quality: new videos are re-encoded and the uploaded file is deleted. This cannot be undone. Videos already here are not changed.": "Снижает качество: новые видео перекодируются, а загруженный файл удаляется. Это нельзя отменить. Уже имеющиеся видео не меняются.",
  "Videos a browser cannot play (MKV, AVI, TS and others) are turned into MP4: copied without loss when possible, else re-encoded, which lowers quality. Only the first video and audio track are kept, and the uploaded file is deleted. This cannot be undone.": "Видео, которые браузер не воспроизводит (MKV, AVI, TS и другие), превращаются в MP4: по возможности без потерь, иначе с перекодированием, что снижает качество. Сохраняются только первые видео- и аудиодорожки, а загруженный файл удаляется. Это нельзя отменить.",
  "Backups older than this are deleted from the destination. This cannot be undone.": "Более старые резервные копии удаляются из хранилища. Это нельзя отменить.",
@@ -912,5 +911,14 @@
  "New pictures are currently saved at 90% quality and the uploaded file is deleted. Switch to lossless?": "Сейчас новые изображения сохраняются с качеством 90%, а загруженный файл удаляется. Перейти на сохранение без потерь?",
  "Only pictures uploaded from then on are affected, and they take more space. You can change it back below at any time.": "Это касается только изображений, загруженных после этого, и они занимают больше места. Ниже это всегда можно вернуть.",
  "Switch to lossless": "Перейти на без потерь",
- "Keep as it is": "Оставить как есть"
+ "Keep as it is": "Оставить как есть",
+ "Lowers quality: every picture of this world is saved again at the chosen quality. The originals are moved aside and take space until you remove them; until then Undo puts them back.": "Снижает качество: все изображения этого мира пересохраняются с выбранным качеством. Оригиналы откладываются в сторону и занимают место, пока вы их не удалите; до этого «Отменить» вернёт их.",
+ "Earlier conversions": "Прошлые преобразования",
+ "\"Remove originals\" deletes the originals of that conversion. This cannot be undone.": "«Удалить оригиналы» удаляет оригиналы этого преобразования. Это нельзя отменить.",
+ "Pictures, their size now and the estimate:": "Изображения, их размер сейчас и оценка:",
+ "Remove originals": "Удалить оригиналы",
+ "Pictures put back:": "Возвращено изображений:",
+ "Not put back, another file is in its place:": "Не возвращены, на их месте другой файл:",
+ "Changed since the conversion, left as they are:": "Изменены после преобразования, оставлены как есть:",
+ "Originals deleted:": "Удалено оригиналов:"
 }

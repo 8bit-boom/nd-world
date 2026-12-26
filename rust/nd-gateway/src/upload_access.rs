@@ -184,6 +184,9 @@ fn edits_maps(db: &Connection, user: i64, world: Option<i64>) -> Option<bool> {
 /// Whether `user` (not the GM) may be sent the file at `rel`, a path inside `uploads/` with every link already resolved.
 /// None: the database could not be read, so the request is not answered.
 pub(crate) fn may_view(db: &Connection, data_dir: &Path, user: i64, rel: &str) -> Option<bool> {
+    if rel.split('/').next().is_some_and(|f| f.eq_ignore_ascii_case(crate::originals::FOLDER)) {
+        return Some(false);
+    }
     if strict_locked(db, data_dir, user, rel)? {
         return Some(false);
     }

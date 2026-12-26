@@ -133,6 +133,9 @@ whole-server backup at the second. It adds only the files the server does not ha
 (Files you deleted since that backup come back.) Restoring the second as a whole server instead would replace the database. The page warns when a
 "video and audio" destination has no partner and pictures are in no backup.
 
+The originals a picture conversion moved aside (`uploads/_originals/`, see the Import page) are in whole-server backups until you remove them there. World
+snapshots do not hold them.
+
 ## Restoring
 **Show backups** on a destination, then:
 * **Restore the whole server:** type the shown name. The snapshot is downloaded and checked, then applied at the next restart, like a Full Backup restore

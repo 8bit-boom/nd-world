@@ -423,6 +423,10 @@ pub fn warm_thumbnails(cfg: &crate::config::Config) {
                 for entry in entries.flatten() {
                     let path = entry.path();
                     if path.is_dir() {
+                        // nothing is shown from a conversion's originals
+                        if path.file_name().is_some_and(|n| n == crate::originals::FOLDER) {
+                            continue;
+                        }
                         stack.push(path);
                     } else if let Some(ext) = path.extension().and_then(|e| e.to_str()).map(|e| e.to_ascii_lowercase()) {
                         let stem = path.file_stem().and_then(|s| s.to_str()).unwrap_or("");

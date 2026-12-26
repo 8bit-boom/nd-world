@@ -437,7 +437,6 @@
  "Lowers quality: new pictures are saved at 90% quality and the uploaded file is deleted. This cannot be undone. Pictures already here are not changed.": "降低画质：新图片以 90% 质量保存，上传的原文件会被删除。此操作无法撤销。已有图片不受影响。",
  "Same quality: the uploaded file is kept exactly as it is.": "画质不变：上传的文件原样保留。",
  "This setting is saved but not used: animated pictures are kept exactly as they are uploaded.": "此设置会保存但未使用：动图按上传时的原样保留。",
- "Lowers quality: every picture of this world is saved again at the chosen quality and the originals are deleted. This cannot be undone.": "降低画质：此世界的所有图片按所选质量重新保存，原图会被删除。此操作无法撤销。",
  "Lowers quality: new videos are re-encoded and the uploaded file is deleted. This cannot be undone. Videos already here are not changed.": "降低画质：新视频会被重新编码，上传的原文件会被删除。此操作无法撤销。已有视频不受影响。",
  "Videos a browser cannot play (MKV, AVI, TS and others) are turned into MP4: copied without loss when possible, else re-encoded, which lowers quality. Only the first video and audio track are kept, and the uploaded file is deleted. This cannot be undone.": "浏览器无法播放的视频（MKV、AVI、TS 等）会转成 MP4：尽量无损复制，否则重新编码并降低画质。只保留第一条视频和音频轨道，上传的原文件会被删除。此操作无法撤销。",
  "Backups older than this are deleted from the destination. This cannot be undone.": "超过此期限的备份会从目标位置删除。此操作无法撤销。",
@@ -505,5 +504,14 @@
  "New pictures are currently saved at 90% quality and the uploaded file is deleted. Switch to lossless?": "目前新图片以 90% 质量保存，上传的原文件会被删除。要改为无损吗？",
  "Only pictures uploaded from then on are affected, and they take more space. You can change it back below at any time.": "只影响之后上传的图片，且会占用更多空间。随时可以在下方改回。",
  "Switch to lossless": "改为无损",
- "Keep as it is": "保持现状"
+ "Keep as it is": "保持现状",
+ "Lowers quality: every picture of this world is saved again at the chosen quality. The originals are moved aside and take space until you remove them; until then Undo puts them back.": "降低画质：此世界的所有图片按所选质量重新保存。原图会移到一旁并占用空间，直到你删除它们；在此之前可用“撤销”还原。",
+ "Earlier conversions": "以往的转换",
+ "\"Remove originals\" deletes the originals of that conversion. This cannot be undone.": "“删除原图”会删除该次转换的原图。此操作无法撤销。",
+ "Pictures, their size now and the estimate:": "图片数、当前大小和估计大小：",
+ "Remove originals": "删除原图",
+ "Pictures put back:": "已还原图片：",
+ "Not put back, another file is in its place:": "未还原（原位置已有其他文件）：",
+ "Changed since the conversion, left as they are:": "转换后已更改、保持现状：",
+ "Originals deleted:": "已删除原图："
 }

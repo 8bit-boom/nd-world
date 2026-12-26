@@ -57,6 +57,10 @@ pub fn decide(cfg: &Config, uri: &Uri, headers: &HeaderMap) -> Option<Result<Dec
     if first == "live" {
         return Some(Err(()));
     }
+    // the originals a conversion moved aside (originals): never for players
+    if first.eq_ignore_ascii_case(crate::originals::FOLDER) && !p.is_gm {
+        return Some(Err(()));
+    }
     // a world's file goes to that world's people, a strict map's picture only to those who edit Maps; the GM has both (upload_access)
     if !p.is_gm && !crate::upload_access::may_view(&db, cfg.db_path.parent()?, p.user_id, rel.to_str()?)? {
         return Some(Err(()));
