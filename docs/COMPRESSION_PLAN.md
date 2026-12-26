@@ -498,3 +498,6 @@ Pass 1 replaces these numbers with real ones.
 * **Pass 9**: re-zipping for the Full Backup restore does not work above 8 GB or 20,000 files (that restore's limits), so the documented way back is to unpack
   into `restore_staging/` in the data folder and restart.
 
+* **After the safety review**: previews of AVIF pictures (and files only named like previews) stay in backups, so leaving previews out saves less where
+  pictures are AVIF. A converted picture's original stays in place while anything else names it, so bulk conversion can free less than its estimate.
+  A staged restore is applied only when it verifies; the cold archive's manifest lists every file for that.
