@@ -17,7 +17,9 @@ test('the latest run of a destination is told as success, failure or not yet', (
   assert.deepEqual(core.lastRun(null), [['Not backed up yet.', '', false]]);
   const good = core.lastRun({ at: 1000, ok: true, added_bytes: 2048, processed_bytes: 1048576 });
   assert.equal(good[0][0], 'Last backup succeeded:');
-  assert.equal(good[1][1], '2 KB / 1.0 MB');
+  assert.deepEqual(good.slice(1).map((r) => [r[0], r[1]]), [['Everything is backed up.', ''], ['New data stored:', '2 KB']]);
+  const ru = JSON.parse(fs.readFileSync(path.join(__dirname, '../../../static/i18n/ru.json'), 'utf8'));
+  for (const r of good.slice(1)) assert.ok(ru[r[0]], r[0]);
   const bad = core.lastRun({ at: 1000, ok: false, error: 'the share is gone', last_success: 10, check_error: 'pack damaged' });
   assert.deepEqual(bad.filter((r) => r[2]).map((r) => r[0]), ['Last backup failed:', '', 'The integrity check failed:']);
 });

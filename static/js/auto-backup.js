@@ -20,7 +20,9 @@
       out.push(["No old backups were removed.", "", true]);
     } else if (last.ok) {
       out.push(["Last backup succeeded:", when, false]);
-      out.push(["New data uploaded:", sizeText(last.added_bytes) + " / " + sizeText(last.processed_bytes), false]);
+      // processed_bytes counts a file once per snapshot (whole server, then each world), so it is not shown next to what was stored
+      out.push(["Everything is backed up.", "", false]);
+      out.push(["New data stored:", sizeText(last.added_bytes), false]);
     } else {
       out.push(["Last backup failed:", when, true]);
       out.push(["", last.error, true]);
