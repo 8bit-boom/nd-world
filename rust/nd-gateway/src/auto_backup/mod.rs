@@ -106,7 +106,7 @@ fn bad(message: impl Into<String>) -> Response<Body> {
 }
 
 /// The GM, and the name a restore must be confirmed with. Err is the answer to send.
-fn gm(cfg: &Config, method: &Method, uri: &Uri, headers: &HeaderMap) -> Result<String, Response<Body>> {
+pub(crate) fn gm(cfg: &Config, method: &Method, uri: &Uri, headers: &HeaderMap) -> Result<String, Response<Body>> {
     let db = crate::writes::open(cfg).ok_or_else(|| refuse(StatusCode::SERVICE_UNAVAILABLE, "Database unavailable"))?;
     let actor = crate::writes::actor_for(&db, cfg, method.as_str(), uri, headers, crate::util::now_secs(), None).ok_or_else(|| refuse(StatusCode::UNAUTHORIZED, "Authentication required"))?;
     if !crate::direct_interactions::actor_is_gm(&db, actor.user_id) {

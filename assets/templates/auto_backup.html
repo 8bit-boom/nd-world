@@ -173,9 +173,10 @@
       <label><span>Day of the week</span>
         <select name="weekday"><option value="0">Monday</option><option value="1">Tuesday</option><option value="2">Wednesday</option><option value="3">Thursday</option><option value="4">Friday</option><option value="5">Saturday</option><option value="6">Sunday</option></select>
       </label>
-      <label><span>Keep daily backups</span> <input type="number" name="daily" min="0" max="3650"></label>
-      <label><span>Keep weekly backups</span> <input type="number" name="weekly" min="0" max="520"></label>
-      <label><span>Keep monthly backups</span> <input type="number" name="monthly" min="0" max="600"></label>
+      <label><span>Keep daily backups</span> <input type="number" name="daily" min="0" max="3650" aria-describedby="ab-keep-hint"></label>
+      <label><span>Keep weekly backups</span> <input type="number" name="weekly" min="0" max="520" aria-describedby="ab-keep-hint"></label>
+      <label><span>Keep monthly backups</span> <input type="number" name="monthly" min="0" max="600" aria-describedby="ab-keep-hint"></label>
+      <p id="ab-keep-hint" class="ab-warn">Backups older than this are deleted from the destination. This cannot be undone.</p>
       <label><span>Check the backups every (days, 0 = never)</span> <input type="number" name="check_days" min="0" max="365"></label>
       <label class="ab-check"><input type="checkbox" name="worlds"> <span>Also back up each world on its own</span></label>
       <div><button type="submit" class="btn-primary">Save schedule</button></div>

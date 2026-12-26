@@ -1,7 +1,7 @@
 //! What a destination receives: everything, everything but video and audio, or the database and text only. A file is judged by its type (its extension, in any
 //! case), and everything in the recording folders counts as audio. The database and the list of what was left out are in every snapshot.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
 use serde_json::{json, Value};
@@ -100,6 +100,60 @@ pub fn below(key: &str) -> Option<(&str, &Path)> {
     (matches!(root, "uploads" | "maps" | "cartographer") && rel.components().all(|c| matches!(c, std::path::Component::Normal(_)))).then_some((root, rel))
 }
 
+/// Previews the app makes itself from a picture (`imaging`): the grid thumbnail and the lightbox's display copy, and the longest side each can have.
+const PREVIEWS: [(&str, u32); 2] = [("_thumb", 440), ("_display", 2560)];
+
+/// Pictures a preview can be made again from.
+const ORIGINALS: [&str; 6] = ["jpg", "jpeg", "png", "webp", "gif", "avif"];
+
+fn lower_ext(p: &Path) -> String {
+    p.extension().and_then(|e| e.to_str()).unwrap_or("").to_ascii_lowercase()
+}
+
+/// The longest side of an AVIF or WebP picture, from its header alone.
+fn longest_side(path: &Path) -> Option<u32> {
+    use std::io::Read;
+    let mut head = Vec::new();
+    std::fs::File::open(path).ok()?.take(64 * 1024).read_to_end(&mut head).ok()?;
+    if head.starts_with(b"RIFF") {
+        let (w, h) = image::ImageReader::open(path).ok()?.with_guessed_format().ok()?.into_dimensions().ok()?;
+        return Some(w.max(h));
+    }
+    // AVIF: every `ispe` box says the size of a picture in the file
+    let number = |at: usize| head.get(at..at + 4).map(|b| u32::from_be_bytes([b[0], b[1], b[2], b[3]]));
+    head.windows(4).enumerate().filter(|(_, w)| *w == b"ispe").filter_map(|(i, _)| Some(number(i + 8)?.max(number(i + 12)?))).max()
+}
+
+/// Which of `files` (below `dir`) are previews that can be made again: named `..._thumb` or `..._display`, AVIF or WebP, no larger than such a preview is,
+/// and with the picture they are made from in the same folder. Anything else of that name is somebody's own file.
+pub fn previews(dir: &Path, files: &[(PathBuf, u64)]) -> BTreeSet<PathBuf> {
+    let stem = |p: &Path| p.file_stem().and_then(|s| s.to_str()).map(str::to_string);
+    let is_preview_name = |s: &str| PREVIEWS.iter().any(|(suffix, _)| s.ends_with(suffix));
+    // (folder and name without ending) -> whether one of those originals is not a GIF
+    let mut originals: BTreeMap<PathBuf, bool> = BTreeMap::new();
+    for (rel, _) in files {
+        let ext = lower_ext(rel);
+        if ORIGINALS.contains(&ext.as_str()) && stem(rel).is_some_and(|s| !is_preview_name(&s)) {
+            *originals.entry(rel.with_extension("")).or_default() |= ext != "gif";
+        }
+    }
+    files
+        .iter()
+        .filter(|(rel, _)| {
+            if !matches!(lower_ext(rel).as_str(), "avif" | "webp") {
+                return false;
+            }
+            let Some(name) = stem(rel) else { return false };
+            PREVIEWS.iter().any(|(suffix, max)| {
+                let Some(base) = name.strip_suffix(suffix) else { return false };
+                // no display copy is made of a GIF
+                originals.get(&rel.with_file_name(base)).is_some_and(|still| *still || *suffix == "_thumb") && longest_side(&dir.join(rel)).is_some_and(|side| side <= *max)
+            })
+        })
+        .map(|(rel, _)| rel.clone())
+        .collect()
+}
+
 /// The plain files below `dir`, as (path relative to it, size). `skip_work` leaves out the upload folder's own work files.
 pub fn files(dir: &Path, skip_work: bool) -> Vec<(PathBuf, u64)> {
     let mut out = vec![];
@@ -193,5 +247,30 @@ mod tests {
         for bad in ["uploads/../world.db", "uploads//etc/passwd", "secrets/a", "uploads", "maps/./../x"] {
             assert_eq!(below(bad), None, "{bad}");
         }
+    }
+
+    #[test]
+    fn only_a_preview_that_can_be_made_again_counts_as_one() {
+        let dir = tempfile::tempdir().unwrap();
+        let webp = |name: &str, side: u32| {
+            std::fs::write(dir.path().join(name), webp::Encoder::from_rgb(&vec![7; (side * 3) as usize], side, 1).encode_lossless().to_vec()).unwrap();
+        };
+        let avif = |name: &str, side: u32| {
+            let img = image::DynamicImage::new_rgb8(side, 2);
+            img.save_with_format(dir.path().join(name), image::ImageFormat::Avif).unwrap();
+        };
+        std::fs::write(dir.path().join("a.png"), b"x").unwrap();
+        std::fs::write(dir.path().join("g.gif"), b"x").unwrap();
+        std::fs::write(dir.path().join("big.jpg"), b"x").unwrap();
+        webp("a_thumb.webp", 440);
+        avif("a_display.avif", 2560);
+        avif("g_thumb.avif", 100);
+        avif("g_display.avif", 100);
+        webp("big_thumb.webp", 441);
+        avif("big_display.avif", 2561);
+        webp("lost_thumb.webp", 20);
+        std::fs::write(dir.path().join("a_thumb.avif"), b"not a picture").unwrap();
+        let found: Vec<String> = previews(dir.path(), &files(dir.path(), false)).iter().map(|p| p.to_string_lossy().to_string()).collect();
+        assert_eq!(found, ["a_display.avif", "a_thumb.webp", "g_thumb.avif"]);
     }
 }

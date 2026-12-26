@@ -20,28 +20,27 @@
     <form method="post" action="/settings" class="entity-form">
       <h2 style="font-size:.9rem;color:var(--text-dim);margin:1rem 0 .5rem">Image uploads</h2>
       <p style="font-size:.82rem;color:var(--text-dim);margin-bottom:1rem">
-        Portraits and entity images (NPCs, creatures, organizations, locations, and everything
-        else) are converted on upload to save storage space, at 90% quality — AVIF compresses
-        best, WebP has the widest browser/tool support. SVGs are never converted (they're
-        vector, not raster). The two formats are chosen independently for static images and for
-        animated GIF/WebP uploads (which get re-encoded keeping every frame, not just the
-        first) — set either to "Don't convert" to leave that category in its original format.
+        Pictures of entries (portraits, places, items and the rest) are converted when they are uploaded. SVG files are never converted.
+        AI pictures are kept as PNG.
       </p>
       <div class="form-group">
         <label for="static-format">Static images</label>
-        <select id="static-format" name="static_format">
+        <select id="static-format" name="static_format" aria-describedby="static-format-lossy static-format-same">
           <option value="avif" {% if settings.static_format == 'avif' %}selected{% endif %}>Convert to AVIF</option>
           <option value="webp" {% if settings.static_format == 'webp' %}selected{% endif %}>Convert to WebP</option>
           <option value="none" {% if settings.static_format == 'none' %}selected{% endif %}>Don't convert</option>
         </select>
+        <p id="static-format-lossy" class="nd-warn" style="color:var(--danger,#d94848);font-size:.82rem;margin:.35rem 0 0"><span translate="no">AVIF / WebP:</span> <span>Lowers quality: new pictures are saved at 90% quality and the uploaded file is deleted. This cannot be undone. Pictures already here are not changed.</span></p>
+        <p id="static-format-same" style="color:var(--text-dim);font-size:.82rem;margin:.35rem 0 0"><span>Don't convert</span><span translate="no">:</span> <span>Same quality: the uploaded file is kept exactly as it is.</span></p>
       </div>
       <div class="form-group">
         <label for="animated-format">Animated images (GIF/WebP)</label>
-        <select id="animated-format" name="animated_format">
+        <select id="animated-format" name="animated_format" aria-describedby="animated-format-note">
           <option value="avif" {% if settings.animated_format == 'avif' %}selected{% endif %}>Convert to animated AVIF</option>
           <option value="webp" {% if settings.animated_format == 'webp' %}selected{% endif %}>Convert to animated WebP</option>
           <option value="none" {% if settings.animated_format == 'none' %}selected{% endif %}>Don't convert</option>
         </select>
+        <p id="animated-format-note" style="color:var(--text-dim);font-size:.82rem;margin:.35rem 0 0">This setting is saved but not used: animated pictures are kept exactly as they are uploaded.</p>
       </div>
       <div class="form-group">
         <label for="preview-format">Thumbnails and opened pictures</label>

@@ -51,9 +51,10 @@
     </p>
     <form method="post" action="{{ '/video/settings'|wq }}" style="display:flex;flex-direction:column;gap:.7rem">
       <label style="display:flex;align-items:center;gap:.4rem;font-size:.82rem;color:var(--text-dim)">
-        <input type="checkbox" name="video_convert_enabled" value="1" {% if world.video_convert_enabled %}checked{% endif %} style="width:auto"/>
+        <input type="checkbox" name="video_convert_enabled" value="1" aria-describedby="video-convert-hint" {% if world.video_convert_enabled %}checked{% endif %} style="width:auto"/>
         Convert new uploads to AV1
       </label>
+      <p id="video-convert-hint" class="nd-warn" style="color:var(--danger,#d94848);font-size:.82rem;margin:.35rem 0 0">Lowers quality: new videos are re-encoded and the uploaded file is deleted. This cannot be undone. Videos already here are not changed.</p>
       <div style="display:flex;gap:1rem;flex-wrap:wrap;align-items:flex-end">
         <div>
           <label style="display:block;font-size:.75rem;color:var(--text-dim);margin-bottom:.25rem">Max resolution (height, px)</label>
@@ -87,6 +88,7 @@
   <div style="background:var(--bg2);border:1px solid var(--border);border-radius:6px;padding:1.1rem;margin-bottom:1.5rem">
     <h2 style="color:var(--neon-ink, var(--neon));font-size:.95rem;margin:0 0 .8rem">⬆ Upload Clips</h2>
     <form method="post" action="{{ '/video/upload'|wq }}" enctype="multipart/form-data" id="video-upload-form" style="display:flex;flex-direction:column;gap:.6rem">
+      <p id="video-remux-hint" style="color:var(--text-dim);font-size:.82rem;margin:.35rem 0 0">Videos a browser cannot play (MKV, AVI, TS and others) are turned into MP4: copied without loss when possible, else re-encoded, which lowers quality. Only the first video and audio track are kept, and the uploaded file is deleted. This cannot be undone.</p>
       {% if album %}<input type="hidden" name="album_id" value="{{ album.id }}"/>{% endif %}
       <div class="form-dropzone" data-dropzone style="padding:.5rem .7rem">
         <input type="file" name="file" id="video-upload-file" accept="video/*" multiple required/>

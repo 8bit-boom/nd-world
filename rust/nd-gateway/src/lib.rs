@@ -33,6 +33,7 @@ pub mod calendar;
 pub mod misc_apis;
 pub mod tiles;
 pub mod share;
+pub mod space;
 pub mod devtools;
 pub mod charsheets;
 pub mod export;
@@ -409,6 +410,9 @@ async fn handle_inner(State(app): State<App>, req: Request<Body>) -> Response {
         return archive_export::serve(app.cfg.clone(), req).await.unwrap_or_else(|| {
             axum::http::Response::builder().status(axum::http::StatusCode::NOT_IMPLEMENTED).body(axum::body::Body::empty()).unwrap()
         });
+    }
+    if space::handles(req.method(), req.uri().path()) {
+        return space::serve(app.cfg.clone(), req).await;
     }
     if auto_backup::handles(req.method(), req.uri().path()) {
         return auto_backup::serve(app.cfg.clone(), req).await;

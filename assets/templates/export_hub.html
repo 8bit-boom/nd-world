@@ -40,6 +40,39 @@
     <a href="/export/auto-backup" class="btn-export">Set up automatic backups</a>
   </div>
 
+  {% if request.state.user and request.state.user.is_gm %}
+  <section class="export-option" id="space-card">
+    <h2>📊 What takes space</h2>
+    <p>Counts the files of this server. Nothing is changed or deleted here.</p>
+    <button type="button" id="space-scan" class="btn-export">Look through the files</button>
+    <p id="space-message" role="status" aria-live="polite"></p>
+    <div id="space-result" hidden>
+      <p><span>Database and files:</span> <strong id="space-total" translate="no"></strong></p>
+      <table class="space-table"><thead><tr><th>Kind</th><th>Files</th><th>Size</th></tr></thead><tbody id="space-kinds"></tbody></table>
+      <h3>Could be saved without losing quality (estimates)</h3>
+      <ul id="space-savings"></ul>
+      <h3>Automatic backups hold, before compression</h3>
+      <ul id="space-choices"></ul>
+      <p>Video and audio cannot be made smaller without losing quality.</p>
+      <h3>Largest files</h3>
+      <ul id="space-largest"></ul>
+      <p id="space-outside"></p>
+      <button type="button" id="space-dup" class="btn-export">Find duplicates</button>
+      <button type="button" id="space-unused" class="btn-export">Find unused files</button>
+      <div id="space-dup-result" role="status" aria-live="polite"></div>
+      <div id="space-unused-result" role="status" aria-live="polite"></div>
+    </div>
+  </section>
+  <script src="/static/js/space.js?v={{ asset_v('js/space.js') }}" defer></script>
+  <style>
+    #space-card ul{padding-left:1.1rem;margin:.3rem 0;font-size:.85rem}
+    #space-card li{overflow-wrap:anywhere}
+    #space-card h3{font-size:.85rem;margin:.9rem 0 .3rem}
+    #space-card .space-table{width:100%;border-collapse:collapse;font-size:.85rem}
+    #space-card .space-table th,#space-card .space-table td{text-align:left;padding:.15rem .4rem .15rem 0}
+  </style>
+  {% endif %}
+
   <section id="snapshots-card" class="export-option">
     <h2>🗂 Database snapshots</h2>
     <p>Database snapshots in ND_BACKUP_DIR (pictures and uploads are not included; use the Full Backup for those).</p>

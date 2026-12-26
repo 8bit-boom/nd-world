@@ -54,7 +54,7 @@ pub fn full_dir(cfg: &Config) -> PathBuf {
     base(cfg).join("stage").join("full")
 }
 
-fn roots(cfg: &Config) -> [(&'static str, PathBuf); 3] {
+pub(crate) fn roots(cfg: &Config) -> [(&'static str, PathBuf); 3] {
     let data = data_dir(cfg);
     let accel = std::path::absolute(&cfg.accel_root).unwrap_or_else(|_| cfg.accel_root.clone());
     [("uploads", data.join("uploads")), ("maps", data.join("maps")), ("cartographer", accel.join("cartographer"))]
@@ -207,7 +207,7 @@ pub fn read_only(path: &Path) -> Result<Connection, String> {
 /// Tables that never go into a world slice: they hold links that let a stranger in.
 const LEFT_OUT: [&str; 2] = ["invite_codes", "character_shares"];
 
-fn ident(name: &str) -> bool {
+pub(crate) fn ident(name: &str) -> bool {
     !name.is_empty() && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
 }
 
@@ -313,7 +313,7 @@ pub fn longest_file(rest: &str, known: &dyn Fn(&str) -> bool) -> Option<(usize, 
 }
 
 /// The files a piece of text names: what follows `uploads/`, and the whole text when a column holds a bare file path.
-fn names_in(text: &str, all: &BTreeSet<String>, out: &mut BTreeSet<String>) {
+pub(crate) fn names_in(text: &str, all: &BTreeSet<String>, out: &mut BTreeSet<String>) {
     for (at, m) in text.match_indices("uploads/") {
         if let Some((_, name)) = longest_file(&text[at + m.len()..], &|n| all.contains(n)) {
             out.insert(name);
@@ -327,7 +327,7 @@ fn names_in(text: &str, all: &BTreeSet<String>, out: &mut BTreeSet<String>) {
 }
 
 /// The text of every column of every row.
-fn all_text(db: &Connection, all: &BTreeSet<String>, out: &mut BTreeSet<String>) -> Result<(), String> {
+pub(crate) fn all_text(db: &Connection, all: &BTreeSet<String>, out: &mut BTreeSet<String>) -> Result<(), String> {
     let fail = |e: rusqlite::Error| e.to_string();
     let mut st = db.prepare("SELECT name FROM sqlite_master WHERE type = 'table'").map_err(fail)?;
     let tables: Vec<String> = st.query_map([], |r| r.get(0)).map_err(fail)?.collect::<Result<_, _>>().map_err(fail)?;

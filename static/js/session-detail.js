@@ -1850,7 +1850,11 @@ async function liveRefreshAudioStatus() {
     re.type = 'button'; re.id = 'live-retranscribe-btn'; re.className = 'bg-job-btn'; re.style.marginLeft = '.3rem';
     re.textContent = '🔁 Re-transcribe…';
     re.onclick = liveRetranscribe;
-    el.append(del, re);
+    const delHint = document.createElement('div');
+    delHint.id = 'live-audio-delete-hint'; delHint.style.color = 'var(--danger,#d94848)';
+    delHint.textContent = 'Deletes the sound recordings of this session. The text stays. This cannot be undone.';
+    del.setAttribute('aria-describedby', delHint.id);
+    el.append(del, re, delHint);
   } catch (e) { /* best-effort: the transcript itself never depends on this */ }
 }
 

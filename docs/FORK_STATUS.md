@@ -12,6 +12,10 @@ pipeline. Python also remains temporarily as the parity-test oracle until the se
 The latest full gateway census recorded 781 gateway-only routes, 414 mixed routes and 145 Python-only routes; the Python-only
 list is dominated by invalid/test-only probes and the explicit exceptions above, rather than a remaining general port backlog.
 
+## Smaller backups and files (2026-12-26, branch `claude/github-repos-review-nett3f`; docs/COMPRESSION_PLAN.md)
+- [x] Pass 1: "What takes space" on Export & Backup (`src/space.rs`, `static/js/space.js`, `tests/space.rs`) and a warning beside every control that lowers quality or deletes.
+- [ ] Passes 4, 7 and 9b wait for the sizes the owner sees there.
+
 ## Automatic backups (2026-12-25, branch `claude/github-repos-review-nett3f`; docs/AUTO_BACKUP.md, docs/AUTO_BACKUP_PLAN.md)
 - [x] Pass 1: restic + rclone in the image; destinations; whole-server and per-world snapshots; schedule, retention, check; restore (staged whole server, world as new world or import file); `rust/nd-gateway/src/auto_backup/`, `tests/auto_backup.rs`.
 - [x] Content choice per destination (everything / no video and audio / database and text), `auto_backup/content.rs`.
