@@ -110,9 +110,81 @@
         box.appendChild(label);
       });
       document.querySelectorAll(".ab-help").forEach(function (h) { h.hidden = h.getAttribute("data-help") !== kind; });
+      $("ab-find").hidden = ["smb", "sftp", "webdav"].indexOf(kind) < 0;
+      $("ab-found").textContent = "";
+      $("ab-same").hidden = true;
+      say("ab-find-message", "");
+      if (!$("ab-find").hidden) networks();
+      if (kind === "smb") {
+        const list = button("List shares", "btn-secondary", shares);
+        const ul = el("ul", undefined, "ab-list");
+        ul.id = "ab-shares";
+        box.appendChild(list);
+        box.appendChild(ul);
+      }
       $("ab-path-label").textContent = kind === "local" ? "Folder on this server" : "Folder on the destination";
       form.elements.path.placeholder = kind === "local" ? "/backups/nd-world" : kind === "smb" ? "share/nd-world-backup" : "nd-world-backup";
     }
+    /* ── finding PCs and NASes ── */
+    let asked = false;
+    function networks() {
+      if (asked) return;
+      asked = true;
+      call("/discover").then(function (j) {
+        const list = $("ab-subnets");
+        list.textContent = "";
+        j.subnets.forEach(function (s) { const o = el("option"); o.value = s; list.appendChild(o); });
+        if (!$("ab-subnet").value && j.subnets.length) $("ab-subnet").value = j.subnets[0];
+      }).catch(function () { asked = false; });
+    }
+    function field(key) { return form.querySelector('#ab-fields [name="field:' + key + '"]'); }
+    function pick(f) {
+      Object.keys(f.fields).forEach(function (k) { const i = field(k); if (i) i.value = f.fields[k]; });
+      if (!form.elements.name.value) form.elements.name.value = f.name || f.address;
+      $("ab-same").hidden = !f.same_machine;
+      const next = field("user");
+      if (next) next.focus();
+    }
+    $("ab-find-go").addEventListener("click", function () {
+      const kind = $("ab-kind").value;
+      $("ab-found").textContent = "";
+      $("ab-find-go").disabled = true;
+      say("ab-find-message", "Searching. This can take half a minute.");
+      call("/discover", { kind: kind, subnet: $("ab-subnet").value }).then(function (j) {
+        if ($("ab-kind").value !== kind) return;
+        say("ab-find-message", !j.found.length ? "Nothing was found. Check the network, or type the address yourself." : j.complete ? "" : "The search ran out of time. Not every address was tried.");
+        j.found.forEach(function (f) {
+          const li = el("li");
+          const name = el("strong", f.name || f.address);
+          name.setAttribute("translate", "no");
+          li.appendChild(name);
+          li.appendChild(line("", f.address + ":" + f.port + " · " + f.service));
+          if (f.note === "password") li.appendChild(line("Possibly: it asks for a password before saying what it is.", ""));
+          if (f.note === "certificate") li.appendChild(line("Possibly: its certificate is not trusted, so the connection may fail.", "", true));
+          if (f.same_machine) li.appendChild(line("This is the machine nd-world runs on.", "", true));
+          li.appendChild(button("Use this", "btn-secondary", function () { pick(f); }));
+          $("ab-found").appendChild(li);
+        });
+      }).catch(function (e) { say("ab-find-message", e.message, true); })
+        .then(function () { $("ab-find-go").disabled = false; });
+    });
+    function shares() {
+      const value = function (k) { const i = field(k); return i ? i.value : ""; };
+      const ul = $("ab-shares");
+      ul.textContent = "";
+      say("ab-find-message", "Searching. This can take half a minute.");
+      call("/shares", { host: value("host"), user: value("user"), pass: value("pass"), domain: value("domain"), port: value("port") }).then(function (j) {
+        say("ab-find-message", j.shares.length ? "Choose a share; the backup goes into a folder in it." : "No shares were listed.");
+        j.shares.forEach(function (s) {
+          const li = el("li");
+          const b = button(s, "btn-secondary", function () { form.elements.path.value = s + "/nd-world-backup"; });
+          b.setAttribute("translate", "no");
+          li.appendChild(b);
+          ul.appendChild(li);
+        });
+      }).catch(function (e) { say("ab-find-message", e.message, true); });
+    }
+
     function edit(d) {
       editing = d;
       form.reset();
@@ -128,6 +200,7 @@
       }
       $("ab-plain-warning").hidden = form.elements.encrypted.checked;
       fields();
+      $("ab-same").hidden = !(d && d.same_machine);
     }
     $("ab-kind").addEventListener("change", fields);
     form.elements.encrypted.addEventListener("change", function () { $("ab-plain-warning").hidden = form.elements.encrypted.checked; });
@@ -159,6 +232,7 @@
         li.appendChild(name);
         li.appendChild(line("", d.kind + " · " + d.path));
         if (!d.encrypted) li.appendChild(line("Not encrypted", "", true));
+        if (d.same_machine) li.appendChild(line("On the machine nd-world runs on: this copy is lost with it.", "", true));
         if (!d.enabled) li.appendChild(line("Not part of scheduled backups", ""));
         lastRun(d.last).forEach(function (row) { li.appendChild(line(row[0], row[1], row[2])); });
         const note = el("p", "", "ab-dim ab-test");

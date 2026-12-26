@@ -36,6 +36,27 @@ For both, rclone renews the token by itself and the server keeps the renewed one
 and paste the new line into **Change**.
 
 ## A PC or NAS on your network
+### Find on my network
+For the three kinds below, press **Find on my network**, then **Use this** on a result: its address is filled in, you add the user and password.
+For a Windows share, **List shares** (after user and password) shows the share names to choose from.
+
+* **Network to search** is suggested from the address your browser uses to reach nd-world (open it by the NAS's IP address, such as
+  `http://192.168.1.10:8087`, for the best suggestion). Change it if it is wrong. It looks like `192.168.1.0/24`; one search covers at most those 254 addresses.
+* What is tried: SMB port 445; SFTP port 22; WebDAV ports 5005, 5006, 8080, 8081, 80, 443. Another port is not found; type the address yourself.
+* "Possibly" means the machine asks for a password before saying what it is, or its HTTPS certificate is not trusted.
+* Nothing signs in while searching. Only private addresses are ever contacted. **List shares** sends the typed password to that one machine.
+* Names come from NetBIOS, mDNS and the network's DNS; a machine that answers none is listed by address. The form takes the **IP address**, so give the NAS
+  a fixed one in your router.
+* A result marked as **the machine nd-world runs on** is no protection against losing that machine (disk, theft, fire). This is recognised from the address you
+  opened nd-world with and the container's own addresses, so it can be missed (another name, a reverse proxy on another computer).
+
+**Docker network.** In the normal (bridge) network the announcements that machines make about themselves (mDNS) do not reach the container; the search
+above still works, because it asks each address directly. To get the announcements too, run the container on the host's network
+(`network_mode: host`, remove `ports:`; the app then listens on port 8000 of the NAS, or set `ND_GATEWAY_LISTEN`, for example `0.0.0.0:8087`;
+in TrueNAS: the app's network setting **Host Network**). This is optional and gives the container the NAS's whole network. Windows' own announcement
+(WS-Discovery) is not listened to; Windows PCs are found by the port search.
+
+### What to fill in
 * **Windows share (SMB):** share a folder; fill in the server name or IP, user, password; folder as `share/folder`.
 * **SFTP:** enable SSH/SFTP; host, user, password or private key. Paste the server's host key line to have its identity checked (without it, it is not).
 * **WebDAV:** enable WebDAV; address such as `http://nas.local:5005`, user, password. Plain `http` sends the password unprotected on the network.

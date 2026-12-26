@@ -80,6 +80,28 @@ test('set up, back up and restore a world from the page', { skip }, async () => 
   await clean(page, 'desktop');
 });
 
+test('find a NAS on the network and fill the form from it', { skip }, async () => {
+  const page = await W.openLook(browser, gw, W.LOOKS[2]);
+  // the search itself is tested in Rust against real servers; here its answer is given, with a name that is not markup
+  await page.route('**/api/backups/auto/discover', (route) => route.request().method() === 'POST'
+    ? route.fulfill({ json: { ok: true, complete: true, searched: 254, found: [{ address: '192.168.1.10', port: 5005, name: '<img src=x>nas', service: 'WebDAV', confirmed: true, note: '', same_machine: true, fields: { url: 'http://192.168.1.10:5005' } }] } })
+    : route.fulfill({ json: { ok: true, subnets: ['192.168.1.0/24'] } }));
+  await page.goto('/export/auto-backup');
+  await page.waitForSelector('#ab-list li');
+  assert.ok(await page.locator('#ab-find').isHidden(), 'no search for a cloud service');
+  await page.selectOption('#ab-kind', 'webdav');
+  await page.waitForFunction(() => document.getElementById('ab-subnet').value === '192.168.1.0/24');
+  await page.click('#ab-find-go');
+  await page.waitForSelector('#ab-found li');
+  assert.equal(await page.locator('#ab-found img').count(), 0, 'a name is text');
+  await page.getByRole('button', { name: 'Use this' }).click();
+  assert.equal(await page.inputValue('#ab-fields [name="field:url"]'), 'http://192.168.1.10:5005');
+  assert.equal(await page.inputValue('#ab-form [name="name"]'), '<img src=x>nas');
+  assert.ok(await page.locator('#ab-same').isVisible());
+  await W.shot(page, 'autobackup-3-find');
+  await clean(page, 'find');
+});
+
 for (const look of W.LOOKS.slice(1)) {
   test('the page fits: ' + look.name, { skip }, async () => {
     const page = await W.openLook(browser, gw, look);

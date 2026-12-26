@@ -14,7 +14,11 @@
 //! * `GET  /api/backups/auto/destinations/{id}/snapshots`     what is there
 //! * `POST /api/backups/auto/destinations/{id}/restore`       `{snapshot, action: full | world_download | world_import, confirm}`
 //! * `GET  /api/backups/auto/download/{name}`                 a world import file made by `world_download`
+//! * `GET  /api/backups/auto/discover`                        networks worth searching for PCs and NASes (`discover`)
+//! * `POST /api/backups/auto/discover`                        `{kind: smb | sftp | webdav, subnet}`: what is there
+//! * `POST /api/backups/auto/shares`                          `{host, user, pass, domain, port}`: the SMB shares of a PC or NAS
 
+pub mod discover;
 pub mod engine;
 pub mod job;
 pub mod restore;
@@ -22,6 +26,7 @@ pub mod settings;
 pub mod stage;
 pub mod world_import;
 
+use std::collections::BTreeSet;
 use std::sync::Arc;
 
 use axum::body::Body;
@@ -48,6 +53,9 @@ enum Route {
     Snapshots(String),
     Restore(String),
     Download(String),
+    Networks,
+    Discover,
+    Shares,
 }
 
 fn parse(method: &Method, path: &str) -> Option<Route> {
@@ -63,6 +71,9 @@ fn parse(method: &Method, path: &str) -> Option<Route> {
         ("POST", ["destinations", d, "delete"]) => Route::Delete(id(d)?),
         ("POST", ["destinations", d, "test"]) => Route::Test(id(d)?),
         ("POST", ["run"]) => Route::Run,
+        ("GET", ["discover"]) => Route::Networks,
+        ("POST", ["discover"]) => Route::Discover,
+        ("POST", ["shares"]) => Route::Shares,
         ("POST", ["identity"]) => Route::Identity,
         ("GET", ["destinations", d, "snapshots"]) => Route::Snapshots(id(d)?),
         ("POST", ["destinations", d, "restore"]) => Route::Restore(id(d)?),
@@ -102,7 +113,7 @@ fn gm(cfg: &Config, method: &Method, uri: &Uri, headers: &HeaderMap) -> Result<S
 }
 
 /// Everything the page shows. Nothing secret is in it: the generated passphrase only until the GM confirms it.
-fn status(cfg: &Config, confirm_name: &str) -> Result<Value, String> {
+fn status(cfg: &Config, confirm_name: &str, server: &BTreeSet<String>) -> Result<Value, String> {
     let s = settings::load(cfg)?;
     let state = settings::load_state(cfg);
     let destinations: Vec<Value> = s
@@ -113,7 +124,9 @@ fn status(cfg: &Config, confirm_name: &str) -> Result<Value, String> {
             let secrets: Vec<&str> = settings::kind(&d.kind)
                 .map(|k| k.fields.iter().filter(|(key, _, sort, _)| *sort != settings::Field::Plain && (conf.contains_key(*key) || *key == "section")).map(|(key, ..)| *key).collect())
                 .unwrap_or_default();
-            json!({"id": d.id, "name": d.name, "kind": d.kind, "path": d.path, "encrypted": d.encrypted, "own_passphrase": d.own_passphrase.is_some(),
+            // a copy on the machine nd-world runs on is lost with it (a hint: see discover::server_hosts)
+            let at = d.options.get("host").or_else(|| d.options.get("url")).map(|a| discover::host_of(a));
+            json!({"same_machine": at.is_some_and(|a| server.contains(&a)), "id": d.id, "name": d.name, "kind": d.kind, "path": d.path, "encrypted": d.encrypted, "own_passphrase": d.own_passphrase.is_some(),
                 "enabled": d.enabled, "fields": d.options, "secrets_saved": secrets, "last": state.destinations.get(&d.id)})
         })
         .collect();
@@ -202,6 +215,32 @@ async fn onedrive_drive(input: &mut Map<String, Value>) -> Result<(), String> {
     Ok(())
 }
 
+/// The shares of a PC or NAS, with the sign-in the GM typed. It goes to that one private address, in a 0600 file that is removed at once.
+async fn shares(cfg: &Arc<Config>, input: &Value) -> Result<Value, String> {
+    let text = |k: &str| input[k].as_str().unwrap_or("").trim().to_string();
+    let ip = discover::private_address(&text("host"), &discover::net()).await?;
+    let (user, pass, domain, port) = (text("user"), text("pass"), text("domain"), text("port"));
+    if user.is_empty() || pass.is_empty() {
+        return Err("Fill in the user and password first".into());
+    }
+    if [&user, &pass, &domain].iter().any(|v| v.contains(['\n', '\r', '\0'])) || (!port.is_empty() && port.parse::<u16>().is_err()) {
+        return Err("The user, password, domain or port cannot be used".into());
+    }
+    let cfg = cfg.clone();
+    tokio::task::spawn_blocking(move || {
+        let mut section = std::collections::BTreeMap::from([("type".to_string(), "smb".to_string()), ("host".to_string(), ip.to_string()), ("user".to_string(), user)]);
+        section.insert("pass".into(), engine::obscure(&cfg, &pass)?);
+        for (k, v) in [("domain", domain), ("port", port)] {
+            if !v.is_empty() {
+                section.insert(k.into(), v);
+            }
+        }
+        engine::smb_shares(&cfg, &section).map(|list| json!({"ok": true, "shares": list}))
+    })
+    .await
+    .map_err(|_| "Internal error".to_string())?
+}
+
 fn save_destination(cfg: &Config, input: &Map<String, Value>) -> Result<Value, String> {
     // held so that no run (and no rclone renewing a token) is writing while the settings are rewritten
     let _slot = job::Slot::take(cfg, "settings").ok_or("A backup is running. Try again when it has finished")?;
@@ -288,14 +327,16 @@ fn start_restore(cfg: &Arc<Config>, id: String, input: &Value, confirm_name: &st
     }
 }
 
-fn answer(cfg: &Arc<Config>, route: Route, input: Value, confirm_name: String) -> Response<Body> {
+fn answer(cfg: &Arc<Config>, route: Route, input: Value, confirm_name: String, server: BTreeSet<String>) -> Response<Body> {
     let done = |r: Result<Value, String>| match r {
         Ok(v) => reply(StatusCode::OK, &v),
         Err(e) => bad(e),
     };
     let object = input.as_object().cloned().unwrap_or_default();
     match route {
-        Route::Status => done(status(cfg, &confirm_name)),
+        Route::Status => done(status(cfg, &confirm_name, &server)),
+        // answered in `serve`: they wait for the network, not for the disk
+        Route::Networks | Route::Discover | Route::Shares => refuse(StatusCode::NOT_FOUND, "Not found"),
         Route::Settings => done(save_schedule(cfg, &input).map(|_| json!({"ok": true}))),
         Route::Passphrase => done(settings::update(cfg, |s| {
             if s.confirmed {
@@ -347,6 +388,7 @@ fn answer(cfg: &Arc<Config>, route: Route, input: Value, confirm_name: String) -
 pub async fn serve(cfg: Arc<Config>, req: Request<Body>) -> Response<Body> {
     let Some(route) = parse(req.method(), req.uri().path()) else { return refuse(StatusCode::NOT_FOUND, "Not found") };
     let (method, uri, headers) = (req.method().clone(), req.uri().clone(), req.headers().clone());
+    let peer = req.extensions().get::<axum::extract::ConnectInfo<std::net::SocketAddr>>().map(|c| c.0.ip());
     let checked = {
         let (cfg, method, headers) = (cfg.clone(), method.clone(), headers.clone());
         tokio::task::spawn_blocking(move || gm(&cfg, &method, &uri, &headers)).await
@@ -375,6 +417,27 @@ pub async fn serve(cfg: Arc<Config>, req: Request<Body>) -> Response<Body> {
             }
         }
     }
+    let server = discover::server_hosts(&headers, cfg.trust_proxy);
+    let done = |r: Result<Value, String>| match r {
+        Ok(v) => reply(StatusCode::OK, &v),
+        Err(e) => bad(e),
+    };
+    match route {
+        Route::Networks => {
+            let own = discover::own_addresses();
+            return reply(StatusCode::OK, &json!({"ok": true, "subnets": discover::suggestions(&headers, peer, &own)}));
+        }
+        Route::Discover | Route::Shares => {
+            let Ok(_one) = discover::BUSY.try_lock() else { return refuse(StatusCode::CONFLICT, "A search is already running") };
+            if route == Route::Shares {
+                return done(shares(&cfg, &input).await);
+            }
+            let text = |k: &str| input[k].as_str().unwrap_or("").to_string();
+            let Some(kind) = discover::Kind::parse(&text("kind")) else { return bad("Searching works for Windows shares (SMB), SFTP and WebDAV") };
+            return done(discover::find(kind, &text("subnet"), &server, &discover::net()).await);
+        }
+        _ => {}
+    }
     // files, child processes and the database: not on the threads that serve pages and chat
-    tokio::task::spawn_blocking(move || answer(&cfg, route, input, confirm_name)).await.unwrap_or_else(|_| refuse(StatusCode::INTERNAL_SERVER_ERROR, "Internal error"))
+    tokio::task::spawn_blocking(move || answer(&cfg, route, input, confirm_name, server)).await.unwrap_or_else(|_| refuse(StatusCode::INTERNAL_SERVER_ERROR, "Internal error"))
 }

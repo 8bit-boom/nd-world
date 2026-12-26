@@ -136,6 +136,28 @@ pub fn obscure(cfg: &Config, password: &str) -> Result<String, String> {
     Ok(text)
 }
 
+/// The share names `section` (an rclone `smb` remote) can see. The settings file exists only while rclone runs.
+pub fn smb_shares(cfg: &Config, section: &std::collections::BTreeMap<String, String>) -> Result<Vec<String>, String> {
+    let rclone = tool("rclone").ok_or("rclone is not installed on this server")?;
+    let mut c = command(cfg, &rclone)?;
+    let conf = settings::base(cfg).join("tmp").join("shares.conf");
+    let text = section.iter().fold(String::from("[nd]\n"), |acc, (k, v)| acc + format!("{k} = {v}\n").as_str());
+    settings::write_private(&conf, text.as_bytes()).map_err(|e| format!("The search could not be prepared: {e}"))?;
+    c.env("RCLONE_CONFIG", &conf).args(["lsjson", "nd:", "--dirs-only", "--retries", "1", "--low-level-retries", "1", "--contimeout", "10s", "--timeout", "20s"]);
+    let out = run(c, None, Duration::from_secs(40), None);
+    let _ = std::fs::remove_file(&conf);
+    let out = out?;
+    if out.code != 0 {
+        // rclone's own words can repeat what it was given
+        let secret = section.get("pass").cloned().unwrap_or_default();
+        let said = out.stderr.replace(&secret, "***");
+        let said: String = said.trim().chars().rev().take(300).collect::<Vec<_>>().into_iter().rev().collect();
+        return Err(format!("The shares could not be listed. Check the user and password: {said}"));
+    }
+    let rows: Vec<Value> = serde_json::from_str(out.stdout.trim()).map_err(|_| "rclone's list could not be read")?;
+    Ok(rows.iter().filter_map(|r| r["Name"].as_str()).filter(|n| !n.ends_with('$')).map(super::discover::clean_name).filter(|n| !n.is_empty()).take(100).collect())
+}
+
 /// One destination, ready to be used.
 pub struct Repo<'a> {
     cfg: &'a Config,

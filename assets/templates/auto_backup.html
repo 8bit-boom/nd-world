@@ -117,7 +117,16 @@
         <p>On your own computer set the service up with rclone config, then paste the output of rclone config show for it. Settings that run programs or read server files are refused.</p>
       </div>
 
+      <div id="ab-find" class="ab-find" hidden>
+        <label><span>Network to search</span> <input type="text" id="ab-subnet" list="ab-subnets" placeholder="192.168.1.0/24" autocomplete="off" spellcheck="false" data-nd-paste="off"></label>
+        <datalist id="ab-subnets"></datalist>
+        <button type="button" id="ab-find-go" class="btn-secondary">Find on my network</button>
+        <p id="ab-find-message" class="ab-dim" role="status" aria-live="polite"></p>
+        <ul id="ab-found" class="ab-list"></ul>
+      </div>
+
       <label><span>Name</span> <input type="text" name="name" maxlength="60" required></label>
+      <p id="ab-same" class="ab-warn" hidden>This looks like the same machine nd-world runs on. A backup there is lost together with it: choose another one too.</p>
       <div id="ab-fields"></div>
       <label><span id="ab-path-label">Folder on the destination</span> <input type="text" name="path" placeholder="nd-world-backup"></label>
       <label class="ab-check"><input type="checkbox" name="encrypted" checked> <span>Encrypt (recommended)</span></label>
