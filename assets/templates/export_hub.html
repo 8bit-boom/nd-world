@@ -65,6 +65,10 @@
       It will <strong>overwrite the live database</strong> — every world, not just this one —
       the next time the server restarts. Nothing has been applied yet.
     </p>
+    {% if staged_restore_manifest.get('content') and staged_restore_manifest['content'] != 'all' %}
+    <p><strong>This is a partial backup.</strong> Files of this server are kept; files it lacks cannot come from this backup.</p>
+    <p><span>Files not in the backup:</span> <span translate="no">{{ staged_restore_manifest['omitted'] }}</span> · <span>Of those, not on this server:</span> <span translate="no">{{ staged_restore_manifest['missing'] }}</span></p>
+    {% endif %}
     {% if staged_restore_manifest.get('tables') %}
     <p style="font-size:.78rem">
       Backup contents:

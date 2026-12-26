@@ -10,6 +10,10 @@
     if (n >= 1024) return Math.round(n / 1024) + " KB";
     return n + " B";
   }
+  /* what a partial backup is, in words */
+  function partial(content) {
+    return content === "data" ? "Database and text only." : "Without video, audio and recordings.";
+  }
   /* what one destination's latest run is shown as: [label, detail, is it bad] */
   function lastRun(last) {
     if (!last || !last.at) return [["Not backed up yet.", "", false]];
@@ -20,8 +24,14 @@
       out.push(["No old backups were removed.", "", true]);
     } else if (last.ok) {
       out.push(["Last backup succeeded:", when, false]);
+      if (last.content && last.content !== "all") {
+        out.push(["Partial backup:", "", true]);
+        out.push([partial(last.content), "", true]);
+        out.push(["Files left out:", last.omitted_files + " (" + sizeText(last.omitted_bytes) + ")", true]);
+      } else {
+        out.push(["Everything is backed up.", "", false]);
+      }
       // processed_bytes counts a file once per snapshot (whole server, then each world), so it is not shown next to what was stored
-      out.push(["Everything is backed up.", "", false]);
       out.push(["New data stored:", sizeText(last.added_bytes), false]);
     } else {
       out.push(["Last backup failed:", when, true]);
@@ -187,6 +197,17 @@
       }).catch(function (e) { say("ab-find-message", e.message, true); });
     }
 
+    /* ── what a destination receives ── */
+    let sizes = null;
+    function content() {
+      const chosen = $("ab-content").value;
+      document.querySelectorAll("#ab-form [data-content]").forEach(function (h) { h.hidden = h.getAttribute("data-content") !== chosen; });
+      $("ab-estimate").hidden = !sizes;
+      if (sizes) $("ab-estimate-size").textContent = sizeText(sizes[chosen]);
+      $("ab-content-changed").hidden = !editing || editing.content === chosen;
+    }
+    $("ab-content").addEventListener("change", content);
+
     function edit(d) {
       editing = d;
       form.reset();
@@ -199,8 +220,10 @@
         form.elements.path.value = d.path;
         form.elements.encrypted.checked = d.encrypted;
         form.elements.enabled.checked = d.enabled;
+        form.elements.content.value = d.content;
       }
       $("ab-plain-warning").hidden = form.elements.encrypted.checked;
+      content();
       fields();
       $("ab-same").hidden = !(d && d.same_machine);
     }
@@ -211,7 +234,7 @@
       ev.preventDefault();
       const body = {
         id: editing ? editing.id : "", kind: $("ab-kind").value, name: form.elements.name.value, path: form.elements.path.value,
-        encrypted: form.elements.encrypted.checked, enabled: form.elements.enabled.checked, passphrase: form.elements.passphrase.value, fields: {},
+        content: form.elements.content.value, encrypted: form.elements.encrypted.checked, enabled: form.elements.enabled.checked, passphrase: form.elements.passphrase.value, fields: {},
       };
       form.querySelectorAll("#ab-fields [name]").forEach(function (i) { body.fields[i.name.slice(6)] = i.value; });
       say("ab-form-message", "Saving");
@@ -235,6 +258,7 @@
         li.appendChild(line("", d.kind + " · " + d.path));
         if (!d.encrypted) li.appendChild(line("Not encrypted", "", true));
         if (d.same_machine) li.appendChild(line("On the machine nd-world runs on: this copy is lost with it.", "", true));
+        if (d.content !== "all") li.appendChild(line(partial(d.content), "", true));
         if (!d.enabled) li.appendChild(line("Not part of scheduled backups", ""));
         lastRun(d.last).forEach(function (row) { li.appendChild(line(row[0], row[1], row[2])); });
         const note = el("p", "", "ab-dim ab-test");
@@ -295,6 +319,11 @@
           const li = el("li");
           li.appendChild(el("strong", s.kind === "full" ? "Whole server" : "World"));
           if (s.world) li.appendChild(line("", s.world.slug));
+          if (s.content !== "all") {
+            li.appendChild(line("Partial backup:", "", true));
+            li.appendChild(line(partial(s.content), "", true));
+            li.appendChild(line("Restoring keeps the files this server has. Files it does not have cannot come from this backup.", ""));
+          }
           if (s.server === "other") li.appendChild(line("Made by another server:", s.server_id, true));
           if (s.server === "unnamed") li.appendChild(line("Made before servers had their own names.", ""));
           li.appendChild(line("", new Date(s.time).toLocaleString()));
@@ -315,6 +344,13 @@
       box.textContent = "";
       if (!job || job.kind === "settings" || job.kind === "test") return;
       const r = job.result || {};
+      /* after a restore from a partial backup */
+      const lacking = function () {
+        if (!r.content || r.content === "all") return;
+        box.appendChild(line("This restore came from a partial backup.", "", true));
+        box.appendChild(line("Files not in the backup:", String(r.omitted), true));
+        box.appendChild(line("Of those, not on this server:", String(r.missing), r.missing > 0));
+      };
       if (!job.ok) {
         box.appendChild(line("The last job failed:", job.error, true));
         return;
@@ -322,15 +358,20 @@
       if (job.kind === "backup") {
         const degraded = (r.destinations || []).some(function (d) { return d.degraded || d.shared_identity; });
         box.appendChild(line(degraded ? "The backup finished with problems. See the destinations below." : "The backup finished.", "", degraded));
+        if ((r.destinations || []).some(function (d) { return d.content && d.content !== "all"; })) box.appendChild(line("Some destinations received a partial backup.", "", true));
       } else if (job.kind === "restore_full") {
         box.appendChild(line("The restore is staged. Restart the server to apply it.", ""));
+        lacking();
       } else if (job.kind === "world_download") {
         const a = el("a", "Download the import file", "btn-primary");
         a.href = API + "/download/" + encodeURIComponent(r.download);
         box.appendChild(a);
         box.appendChild(line("Import it on the Worlds page into a world of your choice. It holds the entries and their pictures.", ""));
+        lacking();
+        if (r.missing > 0) box.appendChild(line("Pictures that are not on this server are not in the file. An import keeps the pictures the entries already have.", ""));
       } else if (job.kind === "world_import" && r.world) {
         box.appendChild(line("A new world was made:", r.world.name));
+        lacking();
         const a = el("a", "Open the new world", "btn-secondary");
         a.href = "/?w=" + encodeURIComponent(r.world.slug);
         box.appendChild(a);
@@ -369,6 +410,8 @@
         result(data.last_job);
       }
       $("ab-restore-waiting").hidden = !data.restore_waiting;
+      const scheduled = data.destinations.filter(function (d) { return d.enabled; });
+      $("ab-no-complete").hidden = !scheduled.length || scheduled.some(function (d) { return d.content === "all"; });
       $("ab-shared").hidden = !data.destinations.some(function (d) { return d.last && d.last.shared_identity; });
       const p = data.passphrase;
       $("ab-pass-done").hidden = !p.confirmed;
@@ -385,7 +428,12 @@
         data = j;
         render();
         if (changed) destinations();
-        if (first) fields();
+        if (first) {
+          fields();
+          content();
+          // a walk over the files: asked once
+          call("/estimate").then(function (e) { sizes = e; content(); }).catch(function () {});
+        }
         root.clearTimeout(timer);
         if (data.job) timer = root.setTimeout(load, 1500);
       }).catch(function (e) { say("ab-result", e.message, true); });
@@ -411,7 +459,7 @@
     load();
   }
 
-  const api = { sizeText: sizeText, lastRun: lastRun };
+  const api = { sizeText: sizeText, lastRun: lastRun, partial: partial };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   if (typeof document !== "undefined") {
     if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", start);

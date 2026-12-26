@@ -24,6 +24,18 @@ test('the latest run of a destination is told as success, failure or not yet', (
   assert.deepEqual(bad.filter((r) => r[2]).map((r) => r[0]), ['Last backup failed:', '', 'The integrity check failed:']);
 });
 
+test('a partial backup is never told as "everything"', () => {
+  const ru = JSON.parse(fs.readFileSync(path.join(__dirname, '../../../static/i18n/ru.json'), 'utf8'));
+  for (const content of ['no_av', 'data']) {
+    const rows = core.lastRun({ at: 1000, ok: true, added_bytes: 1, content, omitted_files: 3, omitted_bytes: 2048 });
+    const labels = rows.map((r) => r[0]);
+    assert.ok(!labels.includes('Everything is backed up.'), content);
+    assert.ok(labels.includes('Partial backup:') && labels.includes(core.partial(content)));
+    assert.deepEqual(rows.find((r) => r[0] === 'Files left out:'), ['Files left out:', '3 (2 KB)', true]);
+    for (const l of labels) assert.ok(ru[l], l);
+  }
+});
+
 test('every label of the page has a Russian text', () => {
   const ru = JSON.parse(fs.readFileSync(path.join(__dirname, '../../../static/i18n/ru.json'), 'utf8'));
   const js = fs.readFileSync(path.join(__dirname, '../../../static/js/auto-backup.js'), 'utf8');

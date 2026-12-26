@@ -73,7 +73,7 @@ If you change a destination's address, host, port or user, type its password, ke
 Do not put a user or password inside the address; they have their own fields.
 
 ## What is in a backup
-| Snapshot | Holds | Does not hold |
+| Snapshot (with "Everything") | Holds | Does not hold |
 |---|---|---|
 | Whole server | a consistent copy of the database (every world, accounts with password hashes, settings including AI keys), uploads, maps, map (Cartographer) projects | backup passphrase, destination passwords and tokens |
 | One world | that world's rows and files | accounts, invite codes, share links, everything of other worlds |
@@ -90,6 +90,28 @@ The list shows which snapshots another server made; they can be restored like an
   know: if the clone is only for testing, delete its destinations before it runs.
 * Never removed by any server, so delete them yourself with `restic forget` when you no longer want them: snapshots made before servers had names
   (host `nd-world`), and those of a server that has a new name or was set up again.
+
+## What each destination receives
+Every destination has **What it receives**, so a small free cloud account can hold a smaller copy while a PC or NAS keeps everything.
+Keep at least one scheduled destination on **Everything**; the page warns when none is.
+
+| Choice | Included | Left out |
+|---|---|---|
+| Everything (the default) | database, maps, map projects, every file | nothing |
+| Everything except video and audio | the database, maps, pictures, PDF and other documents, everything that is not video or audio | video (mp4, webm, mkv, mov, avi, ...), audio (mp3, ogg, wav, m4a, flac, opus, ...), and the session recordings (`uploads/live/`, `uploads/session_audio/`) |
+| Database and text only | the database, map files, text and data files up to 10 MB (json, txt, md, csv, yaml, xml, html, css, js, subtitles) | **every picture**, video, audio, recording, PDF, office document, archive, font and any other type |
+
+Files are judged by their ending, in any case. It applies to the whole-server and the per-world snapshots alike. The form shows how much each choice holds now
+(before compression and before what restic saves by storing repeated data once). "Database and text only" runs are compressed harder
+(`--compression max`), which made text about 7% smaller than the usual setting in a test; on pictures, video and audio it gains next to nothing.
+
+* A reduced backup is marked **partial** in the destination's status, in the list of backups and on restore.
+* Each choice is its own series of snapshots: after you change it, the earlier (complete) snapshots are **not** removed by the new, smaller ones. They stay and
+  keep taking space; to free it, delete them yourself (`restic snapshots`, then `restic forget <id> --prune`) or add the destination again with another folder.
+  A free account that is already full needs that before a smaller backup fits.
+* **Restoring a partial backup** removes nothing and empties no link. Files this server still has (same name and size) are used; for a new world they are
+  copied. Files it does not have stay missing and are counted. A full restore onto a new server from a reduced backup therefore lacks those files.
+* An **import file** made from a partial backup holds the pictures that are on this server. For the others, importing keeps the picture an entry already has.
 
 ## Restoring
 **Show backups** on a destination, then:

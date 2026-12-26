@@ -7,6 +7,7 @@ use rand::Rng;
 use serde_json::{json, Value};
 
 use super::engine::Repo;
+use super::content::{self, Content, Omitted};
 use super::job::{self, Slot};
 use super::settings::{self, base, data_dir, make_dir, Destination};
 use super::{stage, world_import};
@@ -39,11 +40,12 @@ impl Snapshot {
     }
 
     pub fn view(&self, instance: &str) -> Value {
-        let (kind, world) = match self.tag.strip_prefix("world-").and_then(|r| r.split_once('-')) {
+        let (tag, content) = Content::of_tag(&self.tag);
+        let (kind, world) = match tag.strip_prefix("world-").and_then(|r| r.split_once('-')) {
             Some((id, slug)) => ("world", json!({"id": id.parse::<i64>().ok(), "slug": slug})),
             None => ("full", Value::Null),
         };
-        json!({"id": self.id, "time": self.time, "kind": kind, "world": world, "server": self.server(instance),
+        json!({"id": self.id, "time": self.time, "kind": kind, "world": world, "server": self.server(instance), "content": content.key(),
             "server_id": self.host.strip_prefix(job::UNNAMED_HOST).map(|h| h.trim_start_matches('-'))})
     }
 }
@@ -66,7 +68,7 @@ fn parse(listing: &str) -> Result<Vec<Snapshot>, String> {
             paths: r["paths"].as_array().map(|a| a.iter().map(text).collect()).unwrap_or_default(),
             host: text(&r["hostname"]),
         })
-        .filter(|s| (s.tag == "full" || s.tag.starts_with("world-")) && (s.host == job::UNNAMED_HOST || s.host.starts_with(&job::host(""))))
+        .filter(|s| (Content::of_tag(&s.tag).0 == "full" || s.tag.starts_with("world-")) && (s.host == job::UNNAMED_HOST || s.host.starts_with(&job::host(""))))
         .collect();
     out.sort_by(|a, b| b.time.cmp(&a.time).then_with(|| a.tag.cmp(&b.tag)));
     Ok(out)
@@ -147,15 +149,49 @@ pub fn stage_full(cfg: &Config, slot: &Slot, destination: &str, snapshot: &str) 
         }
         slot.step("Checking the database", &dest.name);
         let worlds = crate::restore::check_database(&partial.join("world.db"))?;
-        let shown = json!({"app": "nd-world", "created_at": snap.time, "tables": manifest["tables"]});
+        // nothing is removed by the restore: what a partial backup lacks and this server has stays
+        let omitted = content::omitted_of(&manifest);
+        let content = manifest["content"].as_str().unwrap_or("all");
+        let missing = missing_here(cfg, &omitted);
+        let shown = json!({"app": "nd-world", "created_at": snap.time, "tables": manifest["tables"], "content": content, "omitted": omitted.len(), "missing": missing});
         std::fs::write(partial.join("manifest.json"), shown.to_string()).map_err(|e| e.to_string())?;
         publish(&partial, &staging)?;
-        Ok(json!({"staged": true, "worlds": worlds, "created_at": snap.time}))
+        Ok(json!({"staged": true, "worlds": worlds, "created_at": snap.time, "content": content, "omitted": omitted.len(), "missing": missing}))
     })();
     if result.is_err() {
         let _ = std::fs::remove_dir_all(&partial);
     }
     result
+}
+
+/// Where a file a partial backup lacks would be on this server.
+fn here(cfg: &Config, key: &str) -> Option<PathBuf> {
+    let (root, rel) = content::below(key)?;
+    Some(match root {
+        "cartographer" => std::path::absolute(&cfg.accel_root).ok()?.join(root).join(rel),
+        _ => data_dir(cfg).join(root).join(rel),
+    })
+}
+
+fn missing_here(cfg: &Config, omitted: &Omitted) -> usize {
+    omitted.keys().filter(|key| !here(cfg, key).is_some_and(|p| p.is_file())).count()
+}
+
+/// Puts the uploads a partial world snapshot lacks next to it, from this server where the same file (by name and size) is here: they are then restored
+/// like any other. Links, so nothing of the server is moved or changed. Returns what is not here.
+fn borrow(cfg: &Config, scratch: &Path, omitted: &Omitted) -> Vec<String> {
+    let mut missing = vec![];
+    for (key, size) in omitted {
+        let Some(("uploads", rel)) = content::below(key) else { continue };
+        let live = data_dir(cfg).join("uploads").join(rel);
+        let same = std::fs::symlink_metadata(&live).is_ok_and(|m| m.is_file() && m.len() == *size);
+        if !same || world_import::put(&live, &scratch.join("uploads").join(rel)).is_err() {
+            if let Some(rel) = rel.to_str() {
+                missing.push(rel.to_string());
+            }
+        }
+    }
+    missing
 }
 
 /// Makes a finished download the waiting restore, unless another one appeared while it was downloading.
@@ -221,19 +257,26 @@ pub fn world_download(cfg: &Config, slot: &Slot, destination: &str, snapshot: &s
     let (scratch, snap, manifest) = unpack_world(cfg, slot, destination, snapshot)?;
     let db = stage::read_only(&scratch.0.join("world.db"))?;
     let world = manifest["world"]["id"].as_i64().unwrap_or(0);
-    let (slug, text) = crate::export::world_export_text(&db, &scratch.0.join("uploads"), world).ok_or("The world's entities could not be exported")?;
+    let omitted = content::omitted_of(&manifest);
+    let missing = borrow(cfg, &scratch.0, &omitted);
+    let (slug, text) = crate::export::world_export_without(&db, &scratch.0.join("uploads"), world, &missing.iter().cloned().collect()).ok_or("The world's entities could not be exported")?;
     sweep_downloads(cfg);
     let slug: String = slug.chars().filter(|c| c.is_ascii_alphanumeric() || *c == '-').collect();
     let name = format!("{slug}-{}-export.json", snap.id.get(..8).unwrap_or("backup"));
     let path = downloads_dir(cfg).join(&name);
     settings::write_private(&path, text.as_bytes()).map_err(|e| e.to_string())?;
-    Ok(json!({"download": name}))
+    Ok(json!({"download": name, "content": manifest["content"].as_str().unwrap_or("all"), "omitted": omitted.len(), "missing": missing.len()}))
 }
 
 pub fn world_as_new(cfg: &Config, slot: &Slot, destination: &str, snapshot: &str) -> Result<Value, String> {
     let (scratch, snap, manifest) = unpack_world(cfg, slot, destination, snapshot)?;
     slot.step("Making the new world", "");
-    let report = world_import::import(cfg, &scratch.0, manifest["world"]["id"].as_i64().unwrap_or(0), snap.time.get(..10).unwrap_or(""))?;
+    let omitted = content::omitted_of(&manifest);
+    let missing = borrow(cfg, &scratch.0, &omitted);
+    let mut report = world_import::import(cfg, &scratch.0, manifest["world"]["id"].as_i64().unwrap_or(0), snap.time.get(..10).unwrap_or(""), &missing)?;
+    report["content"] = json!(manifest["content"].as_str().unwrap_or("all"));
+    report["omitted"] = json!(omitted.len());
+    report["missing"] = json!(missing.len());
     if report["files_pending"] == json!(true) {
         // the journal needs them at the next start
         std::mem::forget(scratch);

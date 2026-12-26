@@ -14,10 +14,12 @@
 //! * `GET  /api/backups/auto/destinations/{id}/snapshots`     what is there
 //! * `POST /api/backups/auto/destinations/{id}/restore`       `{snapshot, action: full | world_download | world_import, confirm}`
 //! * `GET  /api/backups/auto/download/{name}`                 a world import file made by `world_download`
+//! * `GET  /api/backups/auto/estimate`                        how much each content choice holds now
 //! * `GET  /api/backups/auto/discover`                        networks worth searching for PCs and NASes (`discover`)
 //! * `POST /api/backups/auto/discover`                        `{kind: smb | sftp | webdav, subnet}`: what is there
 //! * `POST /api/backups/auto/shares`                          `{host, user, pass, domain, port}`: the SMB shares of a PC or NAS
 
+pub mod content;
 pub mod discover;
 pub mod engine;
 pub mod job;
@@ -53,6 +55,7 @@ enum Route {
     Snapshots(String),
     Restore(String),
     Download(String),
+    Estimate,
     Networks,
     Discover,
     Shares,
@@ -71,6 +74,7 @@ fn parse(method: &Method, path: &str) -> Option<Route> {
         ("POST", ["destinations", d, "delete"]) => Route::Delete(id(d)?),
         ("POST", ["destinations", d, "test"]) => Route::Test(id(d)?),
         ("POST", ["run"]) => Route::Run,
+        ("GET", ["estimate"]) => Route::Estimate,
         ("GET", ["discover"]) => Route::Networks,
         ("POST", ["discover"]) => Route::Discover,
         ("POST", ["shares"]) => Route::Shares,
@@ -127,7 +131,7 @@ fn status(cfg: &Config, confirm_name: &str, server: &BTreeSet<String>) -> Result
             // a copy on the machine nd-world runs on is lost with it (a hint: see discover::server_hosts)
             let at = d.options.get("host").or_else(|| d.options.get("url")).map(|a| discover::host_of(a));
             json!({"same_machine": at.is_some_and(|a| server.contains(&a)), "id": d.id, "name": d.name, "kind": d.kind, "path": d.path, "encrypted": d.encrypted, "own_passphrase": d.own_passphrase.is_some(),
-                "enabled": d.enabled, "fields": d.options, "secrets_saved": secrets, "last": state.destinations.get(&d.id)})
+                "enabled": d.enabled, "content": content::Content::parse(&d.content).unwrap_or_default().key(), "fields": d.options, "secrets_saved": secrets, "last": state.destinations.get(&d.id)})
         })
         .collect();
     let kinds: Vec<Value> = settings::KINDS
@@ -354,6 +358,7 @@ fn answer(cfg: &Arc<Config>, route: Route, input: Value, confirm_name: String, s
             Ok(json!({"ok": true}))
         })),
         Route::Save => done(save_destination(cfg, &object)),
+        Route::Estimate => done(Ok(stage::estimate(cfg))),
         Route::Delete(id) => done(delete_destination(cfg, &id)),
         Route::Test(id) => done(test_destination(cfg, &id)),
         Route::Run => {

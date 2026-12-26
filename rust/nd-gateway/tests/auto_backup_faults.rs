@@ -30,6 +30,7 @@ fn wrapped() -> Option<&'static PathBuf> {
             &script,
             format!(
                 "#!/bin/sh\nrepo=; prev=; cmd=\nfor a in \"$@\"; do [ \"$prev\" = -r ] && repo=$a; case $a in backup|check) cmd=$a;; esac; prev=$a; done\n\
+                 [ \"$cmd\" = backup ] && echo \"$@\" >> \"$repo.args\"\n\
                  if [ \"$cmd\" = check ] && [ -e \"$repo.damaged\" ]; then echo 'pack is damaged' >&2; exit 1; fi\n\
                  '{}' \"$@\"; code=$?\n\
                  if [ \"$cmd\" = backup ] && [ -e \"$repo.unreadable\" ] && [ $code = 0 ]; then echo 'a file could not be read' >&2; exit 3; fi\n\
@@ -198,3 +199,20 @@ async fn files_that_could_not_be_restored_are_tried_again_at_the_next_start() {
     assert_eq!(later, 1, "the database was not swapped a second time");
 }
 
+
+#[tokio::test]
+async fn only_a_database_and_text_backup_is_compressed_harder() {
+    if wrapped().is_none() {
+        return;
+    }
+    let away = tempfile::tempdir().unwrap();
+    let repo = away.path().join("repo");
+    let (t, id, _) = ready("abf_compress.db", &repo).await;
+    for (content, harder) in [("all", false), ("no_av", false), ("data", true)] {
+        ok(&t, &format!("{API}/destinations"), json!({"id": id, "kind": "local", "name": "disk", "path": repo.to_str().unwrap(), "encrypted": true, "enabled": true, "content": content, "fields": {}})).await;
+        let _ = std::fs::remove_file(away.path().join("repo.args"));
+        assert_eq!(run(&t).await["ok"], true);
+        let args = std::fs::read_to_string(away.path().join("repo.args")).unwrap();
+        assert_eq!(args.contains("--compression max"), harder, "{content}: {args}");
+    }
+}

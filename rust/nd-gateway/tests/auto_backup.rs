@@ -8,7 +8,7 @@ use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
 
 use axum::http::StatusCode;
-use common::{add_user, login, send, start, TestApp};
+use common::{add_user, login, send, send_multipart, start, TestApp};
 use nd_gateway::auto_backup::{engine, job, settings};
 use serde_json::{json, Value};
 
@@ -169,6 +169,7 @@ async fn only_the_gm_reaches_any_of_it() {
         ("POST", "/run".into()),
         ("POST", "/identity".into()),
         ("GET", "/discover".into()),
+        ("GET", "/estimate".into()),
         ("POST", "/discover".into()),
         ("POST", "/shares".into()),
         ("GET", "/destinations/0a0a/snapshots".into()),
@@ -852,4 +853,173 @@ async fn addresses_and_folders_that_would_leak_or_loop_are_refused() {
     }
     ok(&t, &format!("{API}/destinations"), change("http://nas.local:5005", "gm", "")).await;
     ok(&t, &format!("{API}/destinations"), change("http://elsewhere.example", "gm", "typed-again-1")).await;
+}
+
+/// World 1 with a session, recordings, music, a video and a text file beside its pictures. Returns the entries' own files.
+fn seed_media(t: &TestApp) {
+    seed(t);
+    let data = t.dir.path();
+    write(data, "uploads/audio/theme.MP3", &noise(11, 200_000));
+    write(data, "uploads/video/intro.mp4", &noise(12, 250_000));
+    write(data, "uploads/live/71/r1/000000.webm", &noise(13, 100_000));
+    write(data, "uploads/session_media/71/photo.png", &noise(14, 50_000));
+    write(data, "uploads/session_media/71/clip.MOV", &noise(15, 60_000));
+    write(data, "uploads/notes/rules.txt", b"roll 2d6");
+    db(t).execute_batch(
+        "INSERT INTO game_sessions (id, world_id, title) VALUES (71, 1, 'Night one');
+         INSERT INTO audio_clips (world_id, name, file_url) VALUES (1, 'Theme', '/uploads/audio/theme.MP3');
+         INSERT INTO video_clips (world_id, name, file_url) VALUES (1, 'Intro', '/uploads/video/intro.mp4');
+         UPDATE entities SET image_url = '/uploads/portraits/alva.png' WHERE id = 101;
+         CREATE TABLE IF NOT EXISTS upload_owners (path TEXT PRIMARY KEY, world_id INTEGER, user_id INTEGER, created_at INTEGER);
+         INSERT OR REPLACE INTO upload_owners VALUES ('portraits/alva', 1, 0, 0), ('audio/theme', 1, 0, 0), ('video/intro', 1, 0, 0), ('notes/rules', 1, 0, 0);",
+    )
+    .unwrap();
+}
+
+async fn set_content(t: &TestApp, id: &str, repo: &Path, content: &str) {
+    ok(t, &format!("{API}/destinations"), json!({"id": id, "kind": "local", "name": "my local", "path": repo.to_str().unwrap(), "encrypted": true, "enabled": true, "content": content, "fields": {}})).await;
+}
+
+/// The files a snapshot holds, by their path below uploads/ or maps/.
+fn listed(repo: &Path, password: &str, id: &str) -> Vec<String> {
+    restic(repo, password, &["ls", "--json", id])
+        .lines()
+        .filter_map(|l| serde_json::from_str::<Value>(l).ok())
+        .filter(|v| v["type"] == "file")
+        .filter_map(|v| v["path"].as_str().map(|p| p.to_string()))
+        .filter_map(|p| ["/uploads/", "/maps/"].iter().find_map(|r| p.split_once(r).map(|(_, rest)| format!("{}{rest}", &r[1..]))).or_else(|| p.ends_with("world.db").then(|| "world.db".into())))
+        .collect()
+}
+
+#[tokio::test]
+async fn each_choice_sends_its_files_and_never_pushes_out_complete_backups() {
+    if !tools() {
+        return;
+    }
+    let t = start("ab_content.db").await;
+    seed_media(&t);
+    let secret = passphrase(&t).await;
+    let away = tempfile::tempdir().unwrap();
+    let repo = away.path().join("repo");
+    let id = destination(&t, "local", repo.to_str().unwrap(), json!({})).await;
+    keep_one(&t).await;
+    let (s, v) = post(&t, &format!("{API}/destinations"), json!({"kind": "local", "name": "x", "path": away.path().join("x").to_str().unwrap(), "content": "photos", "fields": {}})).await;
+    assert_eq!(s, StatusCode::BAD_REQUEST, "{v}");
+    assert_eq!(get(&t, API).await.1["destinations"][0]["content"], "all");
+    let (_, e) = get(&t, &format!("{API}/estimate")).await;
+    assert!(e["all"].as_u64() > e["no_av"].as_u64() && e["no_av"].as_u64() > e["data"].as_u64(), "{e}");
+
+    assert_eq!(run(&t).await["ok"], true);
+    let everything = ["uploads/audio/theme.MP3", "uploads/video/intro.mp4", "uploads/live/71/r1/000000.webm", "uploads/session_media/71/clip.MOV", "uploads/session_media/71/photo.png", "uploads/portraits/alva.png", "uploads/notes/rules.txt", "maps/harbor.json", "world.db"];
+    let newest = |list: &[Value], kind: &str, content: &str| list.iter().find(|s| s["kind"] == kind && s["content"] == content && (kind == "full" || s["world"]["id"] == 1)).cloned().unwrap_or_else(|| panic!("{kind} {content}: {list:?}"));
+    let complete = newest(&snapshots(&t, &id).await, "full", "all");
+    let has = listed(&repo, &secret, complete["id"].as_str().unwrap());
+    for f in everything {
+        assert!(has.contains(&f.to_string()), "{f}: {has:?}");
+    }
+
+    for (content, expect) in [
+        ("no_av", &["uploads/session_media/71/photo.png", "uploads/portraits/alva.png", "uploads/notes/rules.txt", "maps/harbor.json", "world.db"][..]),
+        ("data", &["uploads/notes/rules.txt", "maps/harbor.json", "world.db"][..]),
+    ] {
+        set_content(&t, &id, &repo, content).await;
+        assert_eq!(run(&t).await["ok"], true);
+        tokio::time::sleep(Duration::from_millis(1100)).await;
+        assert_eq!(run(&t).await["ok"], true);
+        let list = snapshots(&t, &id).await;
+        for kind in ["full", "world"] {
+            let snap = newest(&list, kind, content);
+            let has = listed(&repo, &secret, snap["id"].as_str().unwrap());
+            for f in everything.iter().filter(|f| **f != "uploads/portraits/zed.png") {
+                // a world's copy holds only what is the world's
+                if kind == "full" || !f.starts_with("uploads/notes") {
+                    assert_eq!(has.contains(&f.to_string()), expect.contains(f), "{content} {kind} {f}: {has:?}");
+                }
+            }
+            assert_eq!(list.iter().filter(|s| s["kind"] == kind && s["content"] == content && (kind == "full" || s["world"]["id"] == 1)).count(), 1, "keep one of its own: {list:?}");
+            newest(&list, kind, "all");
+        }
+        let last = get(&t, API).await.1["destinations"][0]["last"].clone();
+        assert_eq!(last["content"], content);
+        assert!(last["omitted_files"].as_u64().unwrap() >= 4 && last["omitted_bytes"].as_u64().unwrap() > 600_000, "{last}");
+    }
+    assert!(!settings::base(&t.cfg).join("stage/files-data").exists());
+}
+
+#[tokio::test]
+async fn restoring_a_partial_backup_takes_nothing_away() {
+    if !tools() {
+        return;
+    }
+    let t = start("ab_partial_restore.db").await;
+    seed_media(&t);
+    passphrase(&t).await;
+    let away = tempfile::tempdir().unwrap();
+    let repo = away.path().join("repo");
+    let id = destination(&t, "local", repo.to_str().unwrap(), json!({})).await;
+    set_content(&t, &id, &repo, "data").await;
+    assert_eq!(run(&t).await["ok"], true);
+    let list = snapshots(&t, &id).await;
+    let world = list.iter().find(|s| s["kind"] == "world" && s["world"]["id"] == 1).unwrap()["id"].clone();
+    let full = list.iter().find(|s| s["kind"] == "full").unwrap()["id"].clone();
+    let data = t.dir.path().to_path_buf();
+    // the video is gone from this server since
+    std::fs::remove_file(data.join("uploads/video/intro.mp4")).unwrap();
+    let restore = |snapshot: Value, action: &'static str, confirm: String| {
+        let (t, id) = (&t, id.clone());
+        async move {
+            ok(t, &format!("{API}/destinations/{id}/restore"), json!({"snapshot": snapshot, "action": action, "confirm": confirm})).await;
+            let done = finished(t).await;
+            assert_eq!(done["ok"], true, "{done}");
+            done["result"].clone()
+        }
+    };
+
+    // the import file: pictures that are here are in it, and importing it keeps what an entry has
+    let r = restore(world.clone(), "world_download", String::new()).await;
+    assert_eq!(r["content"], "data");
+    let (_, _, file) = send(&t.app, "GET", &format!("{API}/download/{}", r["download"].as_str().unwrap()), &t.gm, None, &[]).await;
+    assert!(file.contains("data:image/png;base64,"), "{file}");
+    std::fs::rename(data.join("uploads/portraits/alva.png"), data.join("alva.aside")).unwrap();
+    let r = restore(world.clone(), "world_download", String::new()).await;
+    assert!(r["missing"].as_u64().unwrap() >= 2, "{r}");
+    let (_, _, file) = send(&t.app, "GET", &format!("{API}/download/{}", r["download"].as_str().unwrap()), &t.gm, None, &[]).await;
+    assert!(file.contains("image_omitted"), "{file}");
+    db(&t).execute("UPDATE entities SET image_url = '/uploads/portraits/newer.png' WHERE id = 101", []).unwrap();
+    let (s, _, text) = send_multipart(&t.app, "/worlds/1/import", &t.gm, &[], Some(("file", "w.json", "application/json", file.into_bytes()))).await;
+    assert!(s.is_redirection() || s.is_success(), "{s} {text}");
+    let now: String = db(&t).query_row("SELECT image_url FROM entities WHERE id = 101", [], |r| r.get(0)).unwrap();
+    assert_eq!(now, "/uploads/portraits/newer.png", "the import did not take the newer picture away");
+    std::fs::rename(data.join("alva.aside"), data.join("uploads/portraits/alva.png")).unwrap();
+    db(&t).execute("UPDATE entities SET image_url = '/uploads/portraits/alva.png' WHERE id = 101", []).unwrap();
+
+    // as a new world: what is here is copied, what is not stays a link to nothing of anyone's
+    let r = restore(world, "world_import", String::new()).await;
+    let new = r["world"]["id"].as_i64().unwrap();
+    assert_eq!((r["content"].as_str(), r["missing"].as_u64()), (Some("data"), Some(1)), "{r}");
+    assert_eq!(r["links_cleared"], 0, "{r}");
+    let c = db(&t);
+    let url = |sql: &str| -> String { c.query_row(sql, [new], |r| r.get(0)).unwrap() };
+    let image = url("SELECT image_url FROM entities WHERE world_id = ?1 AND name = 'Alva'");
+    let theme = url("SELECT file_url FROM audio_clips WHERE world_id = ?1");
+    let intro = url("SELECT file_url FROM video_clips WHERE world_id = ?1");
+    for (mine, original, bytes) in [(&image, "/uploads/portraits/alva.png", noise(1, 600_000)), (&theme, "/uploads/audio/theme.MP3", noise(11, 200_000))] {
+        assert!(mine != original && !mine.is_empty(), "{mine}");
+        assert_eq!(std::fs::read(data.join(mine.trim_start_matches('/'))).unwrap(), bytes);
+        assert_eq!(std::fs::read(data.join(original.trim_start_matches('/'))).unwrap(), bytes, "the original is as it was");
+    }
+    assert!(!intro.is_empty() && intro != "/uploads/video/intro.mp4" && !data.join(intro.trim_start_matches('/')).exists(), "{intro}");
+
+    // the whole server: nothing on disk is removed or replaced by the lack of it
+    let confirm = get(&t, API).await.1["confirm_name"].as_str().unwrap().to_string();
+    let r = restore(full, "full", confirm).await;
+    assert_eq!((r["content"].as_str(), r["missing"].as_u64()), (Some("data"), Some(1)), "{r}");
+    let (_, _, hub) = send(&t.app, "GET", "/export", &t.gm, None, &[]).await;
+    assert!(hub.contains("This is a partial backup."));
+    nd_gateway::restore::apply_staged(&t.cfg);
+    for (file, bytes) in [("uploads/portraits/alva.png", noise(1, 600_000)), ("uploads/audio/theme.MP3", noise(11, 200_000)), ("uploads/live/71/r1/000000.webm", noise(13, 100_000))] {
+        assert_eq!(std::fs::read(data.join(file)).unwrap(), bytes, "{file}");
+    }
+    let restored: String = db(&t).query_row("SELECT file_url FROM video_clips WHERE world_id = 1", [], |r| r.get(0)).unwrap();
+    assert_eq!(restored, "/uploads/video/intro.mp4", "the reference stays as it was");
 }

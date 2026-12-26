@@ -72,10 +72,25 @@ test('set up, back up and restore a world from the page', { skip }, async () => 
   await page.waitForFunction(() => /The backup finished/.test(document.getElementById('ab-result').textContent), null, { timeout: 90000 });
   await page.waitForFunction(() => /Last backup succeeded/.test(document.getElementById('ab-list').textContent));
 
+  // a reduced copy says so everywhere
+  await page.getByRole('button', { name: 'Change' }).click();
+  await page.waitForFunction(() => /[0-9] (B|KB|MB|GB)/.test(document.getElementById('ab-estimate-size').textContent));
+  await page.selectOption('#ab-content', 'data');
+  assert.match(await page.locator('[data-content="data"]').innerText(), /Left out: all pictures/);
+  assert.ok(await page.locator('#ab-content-changed').isVisible());
+  await W.shot(page, 'autobackup-4-content');
+  await page.click('#ab-form button[type="submit"]');
+  await page.waitForSelector('#ab-no-complete', { state: 'visible' });
+  await page.locator('#ab-list').getByRole('button', { name: 'Back up now' }).click();
+  await page.waitForFunction(() => /Partial backup:/.test(document.getElementById('ab-list').textContent), null, { timeout: 90000 });
+  assert.ok(!(await page.locator('#ab-list').innerText()).includes('Everything is backed up.'));
+  assert.match(await page.locator('#ab-result').innerText(), /partial backup/);
+
   await page.getByRole('button', { name: 'Show backups' }).click();
   await page.waitForSelector('#ab-snapshots li');
   await page.getByRole('button', { name: 'Restore as a new world' }).first().click();
   await page.waitForFunction(() => /A new world was made/.test(document.getElementById('ab-result').textContent), null, { timeout: 90000 });
+  assert.match(await page.locator('#ab-snapshots').innerText(), /Partial backup:/);
   await W.shot(page, 'autobackup-2-restored');
   await clean(page, 'desktop');
 });

@@ -482,6 +482,14 @@ pub(super) fn world_import(c: &mut Ctx, ids: &[i64]) -> Option<Response<Body>> {
         };
         let existing: Option<i64> = db_query_one(&c.db,
             "SELECT id FROM entities WHERE name = ?1 AND kind = ?2 AND world_id = ?3 ORDER BY id LIMIT 1", &[&name, &kind, &wid])?;
+        // a file from a partial backup that lacks this picture: an import of it never takes a picture away, nor points an entry at a file that is not here
+        if o.get("image_omitted") == Some(&Value::Bool(true)) && o.get("image_data").is_none_or(Value::is_null) {
+            let had: Option<String> = match existing {
+                Some(id) => c.db.query_row("SELECT image_url FROM entities WHERE id = ?1", [id], |r| r.get::<_, Option<String>>(0)).ok()?,
+                None => None,
+            };
+            image_url = had.filter(|u| !u.is_empty());
+        }
         use rusqlite::types::Value as Sql;
         if let Some(id) = existing {
             let subtype = col("subtype")?;

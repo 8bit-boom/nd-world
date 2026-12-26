@@ -119,6 +119,12 @@ fn json_download(filename: &str, text: String) -> Option<Response<Body>> {
 
 /// The whole-world export file (header and every entity, pictures embedded) and the world's slug.
 pub(crate) fn world_export_text(db: &Connection, uploads: &std::path::Path, wid: i64) -> Option<(String, String)> {
+    world_export_without(db, uploads, wid, &Default::default())
+}
+
+/// The same, from a partial backup: an entry whose picture (`missing`, paths under uploads/) is neither in it nor on this server says so, and an import then
+/// keeps the picture the entry already has.
+pub(crate) fn world_export_without(db: &Connection, uploads: &std::path::Path, wid: i64, missing: &std::collections::HashSet<String>) -> Option<(String, String)> {
     let w = db.query_row("SELECT * FROM worlds WHERE id = ?1", [wid], |r| crate::layout::row_map(r)).ok()?;
     let slug = w.get("slug").and_then(|v| v.as_str())?.to_string();
     let header_obj = json!({"world": {"name": w.get("name"), "slug": w.get("slug"), "description": w.get("description"), "accent": w.get("accent")}});
@@ -127,7 +133,12 @@ pub(crate) fn world_export_text(db: &Connection, uploads: &std::path::Path, wid:
     let prefix = format!("{},\n  \"entities\": ", trimmed[..trimmed.len() - 1].trim_end());
     let mut st = db.prepare("SELECT * FROM entities WHERE world_id = ?1").ok()?;
     let entities = st.query_map([wid], |r| crate::layout::row_map(r)).ok()?.collect::<Result<Vec<_>, _>>().ok()?;
-    let items: Vec<Value> = entities.iter().map(|e| export_dict(db, uploads, e)).collect::<Option<_>>()?;
+    let mut items: Vec<Value> = entities.iter().map(|e| export_dict(db, uploads, e)).collect::<Option<_>>()?;
+    for item in &mut items {
+        if item["image_url"].as_str().and_then(|u| u.strip_prefix("/uploads/")).is_some_and(|rel| missing.contains(rel)) {
+            item["image_omitted"] = json!(true);
+        }
+    }
     Some((slug, array_text(&items, &prefix, "\n}")))
 }
 

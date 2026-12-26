@@ -95,6 +95,9 @@ pub struct Destination {
     pub enabled: bool,
     /// a repository has been seen here: if it is gone later, that is an error and it is not made again
     pub initialized: bool,
+    /// `content::Content::key`; empty (saved before the choice) is everything
+    #[serde(default)]
+    pub content: String,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
@@ -156,6 +159,10 @@ pub struct RunState {
     pub degraded: bool,
     /// snapshots under this server's name that it did not make: nothing is removed there
     pub shared_identity: bool,
+    /// what that run sent (`Content::key`) and how much it left out
+    pub content: String,
+    pub omitted_files: u64,
+    pub omitted_bytes: u64,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, Default)]
@@ -549,6 +556,10 @@ pub fn check_destination(cfg: &Config, input: &Map<String, Value>, previous: Opt
         enabled: input.get("enabled").and_then(Value::as_bool).unwrap_or(true),
         // another folder or passphrase is another repository
         initialized: previous.is_some_and(|(d, _)| d.initialized && d.path == path && d.encrypted == encrypted),
+        content: {
+            let asked = input.get("content").and_then(Value::as_str).or(previous.map(|(d, _)| d.content.as_str())).unwrap_or("");
+            super::content::Content::parse(asked).ok_or("Choose what the destination receives")?.key().into()
+        },
         path,
         options,
     };

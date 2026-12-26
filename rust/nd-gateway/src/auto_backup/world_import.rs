@@ -293,10 +293,14 @@ fn email_hash(email: &str) -> String {
 /// What percent-encoding a rewritten path keeps as it is.
 const PATH: &percent_encoding::AsciiSet = &percent_encoding::NON_ALPHANUMERIC.remove(b'/').remove(b'.').remove(b'-').remove(b'_').remove(b'~');
 
-/// Where each file of the snapshot goes under `uploads/`: (from, to as a relative path). Every one gets a name no file has.
-fn place_files(unpacked: &Path, uploads: &Path, plan: &mut Plan, old_world: i64, new_world: i64) -> Vec<(PathBuf, String)> {
+/// Where each file of the snapshot goes under `uploads/`: (from, to as a relative path). Every one gets a name no file has. `missing` are files of the world
+/// that are neither in the snapshot nor here: their links move to the new name too (never to a file of another world), and stay without a file.
+fn place_files(unpacked: &Path, uploads: &Path, plan: &mut Plan, old_world: i64, new_world: i64, missing: &[String]) -> Vec<(PathBuf, String)> {
     let from = unpacked.join("uploads");
-    let (all, families) = stage::index_uploads(&from);
+    let (all, mut families) = stage::index_uploads(&from);
+    for rel in missing {
+        families.entry(crate::upload_access::family(rel)).or_default().push(rel.clone());
+    }
     let (live, _) = stage::index_uploads(uploads);
     let mut used = BTreeSet::new();
     let mut names: Vec<&String> = families.keys().collect();
@@ -359,7 +363,7 @@ pub fn write_journal(cfg: &Config, journal: &Journal) -> Result<PathBuf, String>
 }
 
 /// Puts `from` at `to`, never over anything: a link where possible, else a copy under a temporary name that is then linked.
-fn put(from: &Path, to: &Path) -> std::io::Result<()> {
+pub(super) fn put(from: &Path, to: &Path) -> std::io::Result<()> {
     let dir = to.parent().ok_or(std::io::ErrorKind::InvalidInput)?;
     std::fs::create_dir_all(dir)?;
     match std::fs::hard_link(from, to) {
@@ -443,7 +447,7 @@ fn room(unpacked: &Path, uploads: &Path) -> Result<(), String> {
     }
 }
 
-pub fn import(cfg: &Config, unpacked: &Path, old_world: i64, date: &str) -> Result<Value, String> {
+pub fn import(cfg: &Config, unpacked: &Path, old_world: i64, date: &str, missing: &[String]) -> Result<Value, String> {
     let src = stage::read_only(&unpacked.join("world.db"))?;
     let manifest: Value = std::fs::read(unpacked.join("manifest.json")).ok().and_then(|b| serde_json::from_slice(&b).ok()).ok_or("The snapshot has no manifest")?;
     let db = crate::writes::open(cfg).ok_or("The database is unavailable")?;
@@ -533,7 +537,7 @@ pub fn import(cfg: &Config, unpacked: &Path, old_world: i64, date: &str) -> Resu
             }
         }
 
-        let files = place_files(unpacked, &uploads, &mut plan, old_world, new_world);
+        let files = place_files(unpacked, &uploads, &mut plan, old_world, new_world, missing);
         plan.prefixes.push((format!("themes/{old_world}/"), format!("themes/{new_world}/")));
         plan.prefixes.push((format!("/worlds/{old_world}/"), format!("/worlds/{new_world}/")));
 

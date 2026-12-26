@@ -40,6 +40,7 @@
   <section class="export-option">
     <h2>Destinations</h2>
     <p id="ab-none" class="ab-dim">No destination yet.</p>
+    <p id="ab-no-complete" class="ab-warn" hidden>No destination in the schedule receives everything: some files are not backed up anywhere.</p>
     <ul id="ab-list" class="ab-list"></ul>
 
     <form id="ab-form" class="ab-form" autocomplete="off">
@@ -129,6 +130,24 @@
       <p id="ab-same" class="ab-warn" hidden>This looks like the same machine nd-world runs on. A backup there is lost together with it: choose another one too.</p>
       <div id="ab-fields"></div>
       <label><span id="ab-path-label">Folder on the destination</span> <input type="text" name="path" placeholder="nd-world-backup"></label>
+      <label><span>What it receives</span>
+        <select name="content" id="ab-content">
+          <option value="all">Everything</option>
+          <option value="no_av">Everything except video and audio</option>
+          <option value="data">Database and text only</option>
+        </select>
+      </label>
+      <div class="ab-help" data-content="all">
+        <p>A complete copy: the database, maps, map projects and every file.</p>
+      </div>
+      <div class="ab-help" data-content="no_av" hidden>
+        <p class="ab-warn">Partial. Left out: video, audio, music and the recordings of sessions. Pictures, documents, maps and the database are included.</p>
+      </div>
+      <div class="ab-help" data-content="data" hidden>
+        <p class="ab-warn">Partial. Left out: all pictures, video, audio, recordings, PDF and other documents, archives and fonts. Included: the database, maps and small text files.</p>
+      </div>
+      <p id="ab-estimate" class="ab-dim" hidden><span>This choice holds now, before compression:</span> <span id="ab-estimate-size" translate="no"></span></p>
+      <p id="ab-content-changed" class="ab-warn" hidden>Backups made before this change are kept as they are, and still take space there.</p>
       <label class="ab-check"><input type="checkbox" name="encrypted" checked> <span>Encrypt (recommended)</span></label>
       <p id="ab-plain-warning" class="ab-warn" hidden>Not encrypted: anyone who can read the destination can read every world, the accounts and the server's settings.</p>
       <details>

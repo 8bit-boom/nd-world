@@ -14,6 +14,7 @@ list is dominated by invalid/test-only probes and the explicit exceptions above,
 
 ## Automatic backups (2026-12-25, branch `claude/github-repos-review-nett3f`; docs/AUTO_BACKUP.md, docs/AUTO_BACKUP_PLAN.md)
 - [x] Pass 1: restic + rclone in the image; destinations; whole-server and per-world snapshots; schedule, retention, check; restore (staged whole server, world as new world or import file); `rust/nd-gateway/src/auto_backup/`, `tests/auto_backup.rs`.
+- [x] Content choice per destination (everything / no video and audio / database and text), `auto_backup/content.rs`.
 - [x] "Find on my network" for SMB / SFTP / WebDAV destinations (`auto_backup/discover.rs`, `tests/auto_backup_discover.rs`). Not tried against a real Windows PC, Samba or TrueNAS; WS-Discovery not done.
 - [ ] Not tried against a real Dropbox / OneDrive / other cloud account.
 - [ ] "Restore as a new world" leaves out AI chats and projects, entity history, session room/plans, dice and chat logs, Cartographer links, live-recording rows (they are in the whole-server snapshot).

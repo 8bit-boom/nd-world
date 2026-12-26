@@ -16,14 +16,24 @@ use std::path::{Path, PathBuf};
 use rusqlite::{Connection, OpenFlags};
 use serde_json::{json, Map, Value};
 
+use super::content::{self, Content, Omitted};
 use super::settings::{base, data_dir, make_dir};
 use crate::config::Config;
+
+/// The whole instance as one content choice sends it.
+pub struct Chosen {
+    pub paths: Vec<PathBuf>,
+    pub omitted: Omitted,
+}
 
 pub struct Full {
     /// the folders restic reads
     pub paths: Vec<PathBuf>,
     /// the snapshot the world slices are cut from
     pub snapshot: PathBuf,
+    /// the folders as staged: (name, where they are read from)
+    pub roots: Vec<(&'static str, PathBuf)>,
+    tables: Map<String, Value>,
 }
 
 pub struct World {
@@ -66,8 +76,7 @@ pub fn full(cfg: &Config) -> Result<Full, String> {
             tables.insert(t.into(), json!(n));
         }
     }
-    let mut paths = vec![dir.clone()];
-    let mut where_ = Map::new();
+    let mut roots_read = vec![];
     let files = files_dir(cfg);
     let _ = std::fs::remove_dir_all(&files);
     for (name, root) in roots(cfg) {
@@ -81,13 +90,82 @@ pub fn full(cfg: &Config) -> Result<Full, String> {
                     root
                 }
             };
-            where_.insert(name.into(), json!(from.to_string_lossy()));
-            paths.push(from);
+            roots_read.push((name, from));
         }
     }
-    let manifest = json!({"app": "nd-world", "kind": "full", "format": 1, "tables": tables, "roots": where_});
-    std::fs::write(dir.join("manifest.json"), format!("{manifest:#}\n")).map_err(|e| e.to_string())?;
-    Ok(Full { paths, snapshot })
+    let mut paths = vec![dir];
+    paths.extend(roots_read.iter().map(|(_, from)| from.clone()));
+    Ok(Full { paths, snapshot, roots: roots_read, tables })
+}
+
+impl Full {
+    /// The manifest of the next snapshot (every choice shares the database copy, so it is written just before each).
+    pub fn write_manifest(&self, cfg: &Config, content: Content, omitted: &Omitted, roots: &[(&str, PathBuf)]) -> Result<(), String> {
+        let where_: Map<String, Value> = roots.iter().map(|(name, from)| (name.to_string(), json!(from.to_string_lossy()))).collect();
+        let mut manifest = json!({"app": "nd-world", "kind": "full", "format": 1, "tables": self.tables, "roots": where_});
+        content::manifest_fields(&mut manifest, content, omitted);
+        std::fs::write(full_dir(cfg).join("manifest.json"), format!("{manifest:#}\n")).map_err(|e| e.to_string())
+    }
+
+    /// The paths to back up for `content`. A reduced choice gets folders of its own that hold only its files.
+    pub fn chosen(&self, cfg: &Config, content: Content) -> Result<Chosen, String> {
+        let mut omitted = Omitted::new();
+        let mut roots = self.roots.clone();
+        if content != Content::All {
+            let base_dir = base(cfg).join("stage").join(format!("files-{}", content.key()));
+            let _ = std::fs::remove_dir_all(&base_dir);
+            for (name, from) in &mut roots {
+                let to = base_dir.join(*name);
+                content::filtered_tree(content, name, from, &to, &mut omitted).map_err(|e| format!("The files for a partial backup could not be staged: {e}"))?;
+                *from = to;
+            }
+        }
+        self.write_manifest(cfg, content, &omitted, &roots)?;
+        let mut paths = vec![full_dir(cfg)];
+        paths.extend(roots.into_iter().map(|(_, from)| from));
+        Ok(Chosen { paths, omitted })
+    }
+}
+
+/// The world's folder as `content` sends it: the database, the map files, and those of its files the choice keeps.
+pub fn world_for(cfg: &Config, world: &World, content: Content) -> Result<PathBuf, String> {
+    if content == Content::All {
+        return Ok(world.dir.clone());
+    }
+    // still below stage/worlds/, which is how a restore knows a world
+    let dir = worlds_dir(cfg).join(format!("_{}", content.key())).join(world.id.to_string());
+    let fail = |e: std::io::Error| format!("The world's partial copy could not be made: {e}");
+    let _ = std::fs::remove_dir_all(&dir);
+    make_dir(&dir).map_err(fail)?;
+    let mut omitted = Omitted::new();
+    for name in ["uploads", "maps", "cartographer"] {
+        let from = world.dir.join(name);
+        if from.is_dir() {
+            content::filtered_tree(content, name, &from, &dir.join(name), &mut omitted).map_err(fail)?;
+        }
+    }
+    place(&world.dir.join("world.db"), &dir.join("world.db")).map_err(fail)?;
+    let mut manifest: Value = std::fs::read(world.dir.join("manifest.json")).ok().and_then(|b| serde_json::from_slice(&b).ok()).ok_or("The world's copy has no manifest")?;
+    content::manifest_fields(&mut manifest, content, &omitted);
+    std::fs::write(dir.join("manifest.json"), format!("{manifest:#}\n")).map_err(fail)?;
+    Ok(dir)
+}
+
+/// What each choice holds now, in bytes before compression: the database and the files it would send.
+pub fn estimate(cfg: &Config) -> Value {
+    let database = std::fs::metadata(&cfg.db_path).map_or(0, |m| m.len());
+    let choices = [Content::All, Content::NoAv, Content::Data];
+    let mut sum = [database; 3];
+    for (name, root) in roots(cfg) {
+        for (rel, size) in content::files(&root, name == "uploads") {
+            for (total, c) in sum.iter_mut().zip(choices) {
+                if c.keeps(name, &rel, size) {
+                    *total += size;
+                }
+            }
+        }
+    }
+    json!({"ok": true, "all": sum[0], "no_av": sum[1], "data": sum[2]})
 }
 
 pub fn files_dir(cfg: &Config) -> PathBuf {
@@ -517,6 +595,9 @@ pub fn worlds(cfg: &Config, snapshot: &Path) -> Result<(Vec<World>, Vec<String>)
 pub fn clean(cfg: &Config) {
     let _ = std::fs::remove_dir_all(worlds_dir(cfg));
     let _ = std::fs::remove_dir_all(files_dir(cfg));
+    for c in [Content::NoAv, Content::Data] {
+        let _ = std::fs::remove_dir_all(base(cfg).join("stage").join(format!("files-{}", c.key())));
+    }
     let _ = std::fs::remove_file(full_dir(cfg).join("world.db"));
 }
 

@@ -6,6 +6,7 @@ use std::sync::{Arc, Mutex};
 
 use serde_json::{json, Value};
 
+use super::content::Content;
 use super::engine::Repo;
 use super::settings::{self, Destination, RunState, Settings};
 use super::stage;
@@ -118,6 +119,10 @@ struct Totals {
     degraded: bool,
     /// another server writes under this one's name
     shared: bool,
+    content: Content,
+    /// files a partial backup leaves out
+    omitted_files: u64,
+    omitted_bytes: u64,
 }
 
 fn backup_one(cfg: &Config, repo: &Repo, host: &str, tag: &str, excludes: &[String], paths: &[PathBuf], world: bool, totals: &mut Totals) -> Result<(), String> {
@@ -125,6 +130,10 @@ fn backup_one(cfg: &Config, repo: &Repo, host: &str, tag: &str, excludes: &[Stri
     if world {
         // a staged copy (another disk) is new each time: size and time say whether it changed
         args.push("--ignore-inode".into());
+    }
+    // text is all such a backup holds, and it packs better with more effort (media does not)
+    if totals.content == Content::Data {
+        args.extend(["--compression", "max"].map(String::from));
     }
     for e in excludes {
         args.push("--exclude".into());
@@ -192,13 +201,18 @@ fn destination_run(cfg: &Config, s: &Settings, dest: &Destination, staged: &Stag
     let _ = repo.raw(&["unlock"], false, None);
     slot.step("Backing up everything", &dest.name);
     let host = &staged.host;
-    backup_one(cfg, &repo, host, "full", &stage::excludes(cfg), &staged.full.paths, false, totals)?;
+    let content = totals.content;
+    let chosen = staged.full.chosen(cfg, content)?;
+    totals.omitted_files = chosen.omitted.len() as u64;
+    totals.omitted_bytes = chosen.omitted.values().sum();
+    backup_one(cfg, &repo, host, &content.tag("full"), &stage::excludes(cfg), &chosen.paths, false, totals)?;
     // one world's trouble does not stop the others
     let mut failed = staged.failed.clone();
     for w in &staged.worlds {
         slot.step("Backing up each world", &dest.name);
         let tag = format!("world-{}-{}", w.id, w.slug.chars().filter(|c| c.is_ascii_alphanumeric() || *c == '-').take(60).collect::<String>());
-        if let Err(e) = backup_one(cfg, &repo, host, &tag, &[], std::slice::from_ref(&w.dir), true, totals) {
+        let done = stage::world_for(cfg, w, content).and_then(|dir| backup_one(cfg, &repo, host, &content.tag(&tag), &[], std::slice::from_ref(&dir), true, totals));
+        if let Err(e) = done {
             failed.push(format!("World \"{}\": {e}", w.name));
         }
     }
@@ -244,6 +258,9 @@ fn record(cfg: &Config, id: &str, result: &Result<(), String>, totals: &Totals, 
         r.warning = totals.warning.clone();
         r.degraded = totals.degraded;
         r.shared_identity = totals.shared;
+        r.content = totals.content.key().into();
+        r.omitted_files = totals.omitted_files;
+        r.omitted_bytes = totals.omitted_bytes;
         r.added_bytes = totals.added;
         r.processed_bytes = totals.processed;
         r.worlds = worlds;
@@ -281,7 +298,7 @@ pub fn run(cfg: &Config, slot: &Slot, only: Option<&str>) -> Result<Value, Strin
     let mut report = vec![];
     let mut failed = vec![];
     for dest in &chosen {
-        let mut totals = Totals::default();
+        let mut totals = Totals { content: Content::parse(&dest.content).unwrap_or_default(), ..Totals::default() };
         let result = match &staged {
             Ok(staged) => destination_run(cfg, &s, dest, staged, slot, &mut totals),
             Err(e) => Err(e.clone()),
@@ -292,7 +309,7 @@ pub fn run(cfg: &Config, slot: &Slot, only: Option<&str>) -> Result<Value, Strin
             eprintln!("nd-gateway: automatic backup to \"{}\" failed: {e}", dest.name);
             failed.push(format!("{}: {e}", dest.name));
         }
-        report.push(json!({"destination": dest.name, "ok": result.is_ok(), "degraded": totals.degraded, "shared_identity": totals.shared, "added_bytes": totals.added, "processed_bytes": totals.processed, "worlds": worlds}));
+        report.push(json!({"destination": dest.name, "ok": result.is_ok(), "degraded": totals.degraded, "shared_identity": totals.shared, "added_bytes": totals.added, "processed_bytes": totals.processed, "worlds": worlds, "content": totals.content.key(), "omitted_files": totals.omitted_files}));
     }
     stage::clean(cfg);
     if failed.is_empty() {

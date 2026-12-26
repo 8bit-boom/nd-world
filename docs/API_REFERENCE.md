@@ -1360,6 +1360,7 @@ jobs](DEPLOYMENT.md#updating-without-losing-in-flight-jobs) for what
 | GET | `/api/backups/auto` | GM | Automatic backups (docs/AUTO_BACKUP.md): settings without secrets, latest runs, the running job. |
 | POST | `/api/backups/auto/settings`, `/passphrase`, `/passphrase/confirm`, `/destinations`, `/destinations/{id}/delete`, `/destinations/{id}/test`, `/identity`, `/run`, `/destinations/{id}/restore` | GM | JSON bodies. Schedule and retention, passphrase, destinations, a new server name after cloning, back up now, restore (`{snapshot, action: full\|world_download\|world_import, confirm}`). Jobs answer 202 and are followed on the GET. |
 | GET | `/api/backups/auto/destinations/{id}/snapshots`, `/api/backups/auto/download/{name}` | GM | Snapshots at a destination; a prepared world import file. |
+| GET | `/api/backups/auto/estimate` | GM | Bytes each destination content choice holds now (`all`, `no_av`, `data`). A destination's `content` is one of those. |
 | GET, POST | `/api/backups/auto/discover` | GM | Networks worth searching; `{kind: smb\|sftp\|webdav, subnet}` (private IPv4, at most a /24) finds PCs and NASes. One search at a time, no credentials sent. |
 | POST | `/api/backups/auto/shares` | GM | `{host, user, pass, domain, port}`: the SMB shares of a PC or NAS on a private address. |
 | POST | `/api/backups/run` | GM | Takes a `VACUUM INTO` snapshot right now and prunes to `ND_BACKUP_KEEP` — same primitive the optional scheduler thread runs on `ND_BACKUP_INTERVAL_SECONDS`. |
