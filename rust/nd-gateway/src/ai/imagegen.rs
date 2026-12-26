@@ -381,17 +381,28 @@ pub(crate) async fn ensure_image_model_with(b: &Backend, repo: &str, opts: &Map<
     }
 }
 
-/// Save a generated picture under uploads/ai-images with its thumbnail; its url
+/// Save a generated picture under uploads/ai-images with its thumbnail; its url. It stays a PNG unless new pictures are stored losslessly (then a lossless
+/// WebP, where the PNG carries nothing but pixels); the lossy formats are never applied to it.
 pub(super) fn save_ai_image(cfg: &Config, bytes: &[u8]) -> Option<String> {
     let dir = cfg.db_path.parent()?.join("uploads").join("ai-images");
     std::fs::create_dir_all(&dir).ok()?;
-    let name = format!("{}.png", uuid_v4());
+    let mut name = format!("{}.png", uuid_v4());
     let path = dir.join(&name);
     std::fs::write(&path, bytes).ok()?;
     if let Some(db) = crate::writes::open(cfg) {
         let preview: Option<String> = db.query_row("SELECT preview_format FROM app_settings LIMIT 1", [], |r| r.get(0)).ok().flatten();
         let preview = preview.filter(|p| matches!(p.as_str(), "avif" | "webp" | "original")).unwrap_or_else(|| "avif".into());
-        let _ = crate::imaging::finish_upload(&path, "none", &preview); // best effort, like make_thumbnail
+        let chosen: Option<String> = db.query_row("SELECT static_format FROM app_settings LIMIT 1", [], |r| r.get(0)).ok().flatten();
+        let format = if chosen.as_deref() == Some("lossless") { "lossless" } else { "none" };
+        // best effort, like make_thumbnail
+        if let Some(done) = crate::imaging::finish_upload(&path, format, &preview) {
+            if let Some(original) = done.remove {
+                let _ = std::fs::remove_file(original);
+            }
+            if let Some(n) = done.path.file_name() {
+                name = n.to_string_lossy().to_string();
+            }
+        }
     }
     Some(format!("/uploads/ai-images/{name}"))
 }

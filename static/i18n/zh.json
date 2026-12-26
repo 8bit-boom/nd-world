@@ -499,5 +499,11 @@
  "\"Add files from this backup\" adds only the files this server does not have. Nothing is overwritten and the database is not changed. Files deleted here since that backup come back.": "“从此备份添加文件”只添加本服务器上没有的文件。不会覆盖任何内容，数据库不变。该备份之后在此删除的文件会回来。",
  "Files added:": "已添加文件：",
  "Already on this server, left as they are:": "服务器上已有、保持原样：",
- "Files that could not be added:": "无法添加的文件："
+ "Files that could not be added:": "无法添加的文件：",
+ "Lossless (same pixels)": "无损（像素完全一致）",
+ "Same quality: a PNG is saved as lossless WebP with exactly the same pixels when that is smaller, and the PNG file is not kept. Other pictures are kept exactly as uploaded.": "画质不变：若更小，PNG 会保存为像素完全一致的无损 WebP，且不保留 PNG 文件。其他图片按上传原样保存。",
+ "New pictures are currently saved at 90% quality and the uploaded file is deleted. Switch to lossless?": "目前新图片以 90% 质量保存，上传的原文件会被删除。要改为无损吗？",
+ "Only pictures uploaded from then on are affected, and they take more space. You can change it back below at any time.": "只影响之后上传的图片，且会占用更多空间。随时可以在下方改回。",
+ "Switch to lossless": "改为无损",
+ "Keep as it is": "保持现状"
 }

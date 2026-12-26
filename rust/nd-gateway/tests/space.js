@@ -35,6 +35,8 @@ test('the warnings at lossy and deleting controls are translated', () => {
   const texts = [
     'Lowers quality: new pictures are saved at 90% quality and the uploaded file is deleted. This cannot be undone. Pictures already here are not changed.',
     'Same quality: the uploaded file is kept exactly as it is.',
+    'Same quality: a PNG is saved as lossless WebP with exactly the same pixels when that is smaller, and the PNG file is not kept. Other pictures are kept exactly as uploaded.',
+    'New pictures are currently saved at 90% quality and the uploaded file is deleted. Switch to lossless?',
     'This setting is saved but not used: animated pictures are kept exactly as they are uploaded.',
     'Lowers quality: every picture of this world is saved again at the chosen quality and the originals are deleted. This cannot be undone.',
     'Lowers quality: new videos are re-encoded and the uploaded file is deleted. This cannot be undone. Videos already here are not changed.',

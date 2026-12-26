@@ -1770,6 +1770,9 @@ fn boot(cfg: &Config, thumbnails: bool) {
         eprintln!("nd-gateway: database boot: seeding failed at {e} (the schema is in place)");
         return;
     }
+    // a new install stores new pictures without loss (an existing database keeps what it has: see the offer on the Settings page)
+    let _ = crate::layout::app_settings_row_pub(&db);
+    let _ = db.execute("UPDATE app_settings SET static_format = 'lossless'", []);
     eprintln!(
         "nd-gateway: booted a fresh database (schema + seed rows) at {}",
         cfg.db_path.display()

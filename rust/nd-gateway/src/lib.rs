@@ -411,6 +411,9 @@ async fn handle_inner(State(app): State<App>, req: Request<Body>) -> Response {
             axum::http::Response::builder().status(axum::http::StatusCode::NOT_IMPLEMENTED).body(axum::body::Body::empty()).unwrap()
         });
     }
+    if req.method() == axum::http::Method::POST && req.uri().path() == "/settings/lossless-offer" {
+        return settings::lossless_offer(app.cfg.clone(), req).await;
+    }
     if space::handles(req.method(), req.uri().path()) {
         return space::serve(app.cfg.clone(), req).await;
     }

@@ -151,7 +151,7 @@ fn element<'a>(html: &'a str, id: &str) -> &'a str {
 async fn every_lossy_or_deleting_control_says_so_beside_it() {
     let t = start("space_hints.db").await;
     let settings = page(&t, "/settings").await;
-    assert!(settings.contains("aria-describedby=\"static-format-lossy static-format-same\""));
+    assert!(settings.contains("aria-describedby=\"static-format-lossless static-format-lossy static-format-same\""));
     let lossy = element(&settings, "static-format-lossy");
     assert!(lossy.contains("class=\"nd-warn\"") && lossy.contains("Lowers quality: new pictures are saved at 90% quality and the uploaded file is deleted. This cannot be undone. Pictures already here are not changed."));
     assert!(element(&settings, "static-format-same").contains("Same quality: the uploaded file is kept exactly as it is."));

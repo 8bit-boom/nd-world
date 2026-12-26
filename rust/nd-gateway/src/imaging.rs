@@ -189,10 +189,54 @@ fn encode(img: &DynamicImage, format: &str, quality: u8, dest: &Path) -> Option<
         }
         _ => return None,
     };
-    // written beside the target and renamed into place: a request that arrives while it is being made (or a stop in the middle) never meets half a file
+    write_beside(&bytes, dest)
+}
+
+/// Written beside the target and renamed into place: a request that arrives while it is being made (or a stop in the middle) never meets half a file.
+fn write_beside(bytes: &[u8], dest: &Path) -> Option<()> {
     let tmp = dest.with_file_name(format!(".{}.tmp{}", dest.file_name()?.to_string_lossy(), std::process::id()));
     std::fs::write(&tmp, bytes).ok()?;
     std::fs::rename(&tmp, dest).ok().or_else(|| { let _ = std::fs::remove_file(&tmp); None })
+}
+
+/// Whether nothing of a PNG is lost when only its pixels are kept: not 16-bit, not animated, and no text (generation prompts), colour or camera data.
+fn pixels_say_it_all(png: &[u8]) -> bool {
+    if png.len() < 33 || !png.starts_with(b"\x89PNG\r\n\x1a\n") || &png[12..16] != b"IHDR" || png[24] > 8 {
+        return false;
+    }
+    let mut at = 8;
+    while let Some(head) = png.get(at..at + 8) {
+        let len = u32::from_be_bytes([head[0], head[1], head[2], head[3]]) as usize;
+        match &head[4..] {
+            b"acTL" | b"tEXt" | b"zTXt" | b"iTXt" | b"iCCP" | b"eXIf" | b"gAMA" | b"cHRM" | b"cICP" => return false,
+            // bytes after the end are somebody's too
+            b"IEND" => return png.len() == at + 12 + len,
+            _ => {}
+        }
+        at += 12 + len;
+    }
+    false
+}
+
+/// A PNG as lossless WebP (colours under full transparency included), only when every pixel reads back the same and it is at least 5% smaller.
+fn lossless_webp(path: &Path) -> Option<Vec<u8>> {
+    let png = std::fs::read(path).ok()?;
+    if !pixels_say_it_all(&png) {
+        return None;
+    }
+    let img = image::load_from_memory_with_format(&png, image::ImageFormat::Png).ok()?;
+    let (w, h) = (img.width(), img.height());
+    let alpha = img.color().has_alpha();
+    let pixels = if alpha { img.to_rgba8().into_raw() } else { img.to_rgb8().into_raw() };
+    let mut config = webp::WebPConfig::new().ok()?;
+    config.lossless = 1;
+    config.exact = 1;
+    config.quality = 75.0;
+    config.method = 4;
+    let encoder = if alpha { webp::Encoder::from_rgba(&pixels, w, h) } else { webp::Encoder::from_rgb(&pixels, w, h) };
+    let out = encoder.encode_advanced(&config).ok()?.to_vec();
+    let back = image::load_from_memory_with_format(&out, image::ImageFormat::WebP).ok()?;
+    (back.to_rgba8() == img.to_rgba8() && out.len() * 100 <= png.len() * 95).then_some(out)
 }
 
 /// What a picture upload leaves behind: the picture's final path, and every file written (to remove them all if the request
@@ -231,6 +275,16 @@ fn finish(path: &Path, static_format: &str, preview_format: Option<&str>) -> Opt
     let mut written = vec![];
     let mut remove = None;
     let mut out = path.to_path_buf();
+    if static_format == "lossless" && suffix_lower(path) == ".png" {
+        // the pixels are the same, so this is only taken when it pays; a failure leaves the PNG
+        let dest = path.with_extension("webp");
+        if let Some(bytes) = lossless_webp(path).filter(|_| !dest.exists()) {
+            written.push(dest.clone());
+            write_beside(&bytes, &dest)?;
+            remove = Some(path.to_path_buf());
+            out = dest;
+        }
+    }
     if !target.is_empty() {
         let dest = path.with_extension(ext);
         if dest != path {
@@ -657,4 +711,85 @@ pub fn decode_bytes_ffmpeg(raw: &[u8]) -> Option<DynamicImage> {
         return None;
     }
     Some(DynamicImage::ImageRgba8(image::load_from_memory_with_format(&out.stdout, image::ImageFormat::Png).ok()?.to_rgba8()))
+}
+
+#[cfg(test)]
+mod lossless {
+    use super::*;
+
+    fn png(path: &Path, img: &DynamicImage) {
+        // uncompressed, as a generator that hurries writes it
+        let mut out = vec![];
+        let enc = image::codecs::png::PngEncoder::new_with_quality(&mut out, image::codecs::png::CompressionType::Fast, image::codecs::png::FilterType::NoFilter);
+        enc.write_image(img.as_bytes(), img.width(), img.height(), img.color().into()).unwrap();
+        std::fs::write(path, out).unwrap();
+    }
+
+    /// The PNG with one more chunk before its end (decoders do not mind the checksum of a chunk they skip).
+    fn with_chunk(png: &[u8], kind: &[u8; 4], data: &[u8]) -> Vec<u8> {
+        let mut crc = flate2::Crc::new();
+        crc.update(kind);
+        crc.update(data);
+        let mut out = png[..png.len() - 12].to_vec();
+        out.extend((data.len() as u32).to_be_bytes());
+        out.extend(kind);
+        out.extend(data);
+        out.extend(crc.sum().to_be_bytes());
+        out.extend(&png[png.len() - 12..]);
+        out
+    }
+
+    #[test]
+    fn a_png_becomes_webp_with_the_very_same_pixels() {
+        let dir = tempfile::tempdir().unwrap();
+        // colour under full transparency must survive too
+        let rgba = DynamicImage::ImageRgba8(image::RgbaImage::from_fn(300, 200, |x, y| image::Rgba([(x % 7) as u8 * 30, (y % 5) as u8 * 40, 90, if x < 150 { 0 } else { 255 }])));
+        let rgb = DynamicImage::ImageRgb8(image::RgbImage::from_fn(300, 200, |x, y| image::Rgb([(x % 9) as u8, (y % 11) as u8, 3])));
+        let grey = DynamicImage::ImageLuma8(image::GrayImage::from_fn(300, 200, |x, _| image::Luma([(x % 13) as u8])));
+        for (name, img) in [("rgba", rgba), ("rgb", rgb), ("grey", grey)] {
+            let path = dir.path().join(format!("{name}.png"));
+            png(&path, &img);
+            let done = finish_upload(&path, "lossless", "webp").unwrap();
+            assert_eq!(done.path, dir.path().join(format!("{name}.webp")), "{name}");
+            assert_eq!(done.remove.as_deref(), Some(path.as_path()));
+            assert_eq!(image::open(&done.path).unwrap().to_rgba8(), img.to_rgba8(), "{name}");
+            assert!(dir.path().join(format!("{name}_thumb.webp")).is_file());
+        }
+    }
+
+    #[test]
+    fn what_carries_more_than_pixels_stays_as_it_is() {
+        let dir = tempfile::tempdir().unwrap();
+        let img = DynamicImage::ImageRgb8(image::RgbImage::from_fn(300, 200, |x, y| image::Rgb([(x % 9) as u8, (y % 11) as u8, 3])));
+        let plain = dir.path().join("plain.png");
+        png(&plain, &img);
+        let bytes = std::fs::read(&plain).unwrap();
+        let mut trailing = bytes.clone();
+        trailing.extend(b"hidden");
+        let mut cases = vec![("trailing.png".to_string(), trailing)];
+        for kind in [b"tEXt", b"zTXt", b"iTXt", b"iCCP", b"eXIf", b"gAMA", b"cHRM", b"acTL"] {
+            cases.push((format!("{}.png", String::from_utf8_lossy(kind)), with_chunk(&bytes, kind, b"parameters\\0a lighthouse")));
+        }
+        let deep = DynamicImage::ImageRgb16(img.to_rgb16());
+        let deep_path = dir.path().join("deep.png");
+        png(&deep_path, &deep);
+        cases.push(("deep.png".into(), std::fs::read(&deep_path).unwrap()));
+        for (name, content) in cases {
+            let path = dir.path().join(&name);
+            std::fs::write(&path, &content).unwrap();
+            if let Some(done) = finish_upload(&path, "lossless", "webp") {
+                assert_eq!((done.path.as_path(), done.remove), (path.as_path(), None), "{name}");
+            }
+            assert_eq!(std::fs::read(&path).unwrap(), content, "{name}");
+        }
+        for name in ["a.jpg", "b.gif"] {
+            let path = dir.path().join(name);
+            img.save(&path).unwrap();
+            let before = std::fs::read(&path).unwrap();
+            if let Some(done) = finish_upload(&path, "lossless", "webp") {
+                assert_eq!(done.path, path, "{name}");
+            }
+            assert_eq!(std::fs::read(&path).unwrap(), before, "{name}");
+        }
+    }
 }

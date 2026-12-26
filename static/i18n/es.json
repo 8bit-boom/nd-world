@@ -499,5 +499,11 @@
  "\"Add files from this backup\" adds only the files this server does not have. Nothing is overwritten and the database is not changed. Files deleted here since that backup come back.": "«Añadir los archivos de esta copia» solo añade los archivos que este servidor no tiene. No se sobrescribe nada ni cambia la base de datos. Vuelven los archivos borrados aquí desde esa copia.",
  "Files added:": "Archivos añadidos:",
  "Already on this server, left as they are:": "Ya en este servidor, sin cambios:",
- "Files that could not be added:": "Archivos que no se pudieron añadir:"
+ "Files that could not be added:": "Archivos que no se pudieron añadir:",
+ "Lossless (same pixels)": "Sin pérdida (mismos píxeles)",
+ "Same quality: a PNG is saved as lossless WebP with exactly the same pixels when that is smaller, and the PNG file is not kept. Other pictures are kept exactly as uploaded.": "Misma calidad: un PNG se guarda como WebP sin pérdida con exactamente los mismos píxeles cuando así ocupa menos, y no se conserva el archivo PNG. Las demás imágenes se guardan tal cual.",
+ "New pictures are currently saved at 90% quality and the uploaded file is deleted. Switch to lossless?": "Ahora las imágenes nuevas se guardan al 90% de calidad y el archivo subido se elimina. ¿Cambiar a sin pérdida?",
+ "Only pictures uploaded from then on are affected, and they take more space. You can change it back below at any time.": "Solo afecta a las imágenes subidas a partir de entonces, y ocupan más. Puede volver atrás abajo cuando quiera.",
+ "Switch to lossless": "Cambiar a sin pérdida",
+ "Keep as it is": "Dejar como está"
 }

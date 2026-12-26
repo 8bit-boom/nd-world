@@ -17,19 +17,29 @@
   </div>
 
   <div id="pane-options" role="tabpanel" {% if active_tab != 'options' %}style="display:none"{% endif %}>
+    {% if lossless_offer %}
+    <form method="post" action="/settings/lossless-offer" class="import-notice" id="lossless-offer">
+      <p>New pictures are currently saved at 90% quality and the uploaded file is deleted. Switch to lossless?</p>
+      <p style="color:var(--text-dim);font-size:.82rem">Only pictures uploaded from then on are affected, and they take more space. You can change it back below at any time.</p>
+      <button type="submit" name="choice" value="switch" class="btn-primary">Switch to lossless</button>
+      <button type="submit" name="choice" value="keep" class="btn-secondary">Keep as it is</button>
+    </form>
+    {% endif %}
     <form method="post" action="/settings" class="entity-form">
       <h2 style="font-size:.9rem;color:var(--text-dim);margin:1rem 0 .5rem">Image uploads</h2>
       <p style="font-size:.82rem;color:var(--text-dim);margin-bottom:1rem">
         Pictures of entries (portraits, places, items and the rest) are converted when they are uploaded. SVG files are never converted.
-        AI pictures are kept as PNG.
+        AI pictures stay PNG unless "Lossless" is chosen, and a PNG that carries text (such as its prompt) or colour data is always kept.
       </p>
       <div class="form-group">
         <label for="static-format">Static images</label>
-        <select id="static-format" name="static_format" aria-describedby="static-format-lossy static-format-same">
+        <select id="static-format" name="static_format" aria-describedby="static-format-lossless static-format-lossy static-format-same">
+          <option value="lossless" {% if settings.static_format == 'lossless' %}selected{% endif %}>Lossless (same pixels)</option>
           <option value="avif" {% if settings.static_format == 'avif' %}selected{% endif %}>Convert to AVIF</option>
           <option value="webp" {% if settings.static_format == 'webp' %}selected{% endif %}>Convert to WebP</option>
           <option value="none" {% if settings.static_format == 'none' %}selected{% endif %}>Don't convert</option>
         </select>
+        <p id="static-format-lossless" style="color:var(--text-dim);font-size:.82rem;margin:.35rem 0 0"><span>Lossless (same pixels)</span><span translate="no">:</span> <span>Same quality: a PNG is saved as lossless WebP with exactly the same pixels when that is smaller, and the PNG file is not kept. Other pictures are kept exactly as uploaded.</span></p>
         <p id="static-format-lossy" class="nd-warn" style="color:var(--danger,#d94848);font-size:.82rem;margin:.35rem 0 0"><span translate="no">AVIF / WebP:</span> <span>Lowers quality: new pictures are saved at 90% quality and the uploaded file is deleted. This cannot be undone. Pictures already here are not changed.</span></p>
         <p id="static-format-same" style="color:var(--text-dim);font-size:.82rem;margin:.35rem 0 0"><span>Don't convert</span><span translate="no">:</span> <span>Same quality: the uploaded file is kept exactly as it is.</span></p>
       </div>

@@ -47,7 +47,7 @@ pub(super) fn settings_resources_save(c: &mut Ctx, _ids: &[i64]) -> Option<Respo
 /// the settings form's fields with Python's clamps: `Optional[str] = Form(None)` means a checkbox
 /// (enabled iff the key is present), the numerics are clamped rather than rejected
 pub(super) fn hover_settings(f: &crate::form::Form) -> Option<Vec<(&'static str, Sql)>> {
-    let fmt = |v: Option<&str>, allowed: [&str; 3]| -> String {
+    let fmt = |v: Option<&str>, allowed: &[&str]| -> String {
         let t = v.unwrap_or("avif");
         if allowed.contains(&t) { t.to_string() } else { "avif".to_string() }
     };
@@ -59,8 +59,8 @@ pub(super) fn hover_settings(f: &crate::form::Form) -> Option<Vec<(&'static str,
     let width = fnum(f.get("hover_preview_width_px"), 340.0).max(220.0).min(800.0) as i64;
     let height = fnum(f.get("hover_preview_max_height_px"), 420.0).max(150.0).min(1000.0) as i64;
     Some(vec![
-        ("static_format", Sql::Text(fmt(f.get("static_format"), ["none", "avif", "webp"]))),
-        ("animated_format", Sql::Text(fmt(f.get("animated_format"), ["none", "avif", "webp"]))),
+        ("static_format", Sql::Text(fmt(f.get("static_format"), &["none", "lossless", "avif", "webp"]))),
+        ("animated_format", Sql::Text(fmt(f.get("animated_format"), &["none", "avif", "webp"]))),
         ("preview_format", Sql::Text(preview.to_string())),
         ("hover_preview_enabled", Sql::Integer(f.has("hover_preview_enabled") as i64)),
         ("hover_preview_delay_ms", Sql::Integer(delay)),

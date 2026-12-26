@@ -304,6 +304,41 @@ fn now() -> Option<u64> {
     Some(SystemTime::now().duration_since(UNIX_EPOCH).ok()?.as_secs())
 }
 
+/// The one-time offer to store new pictures without loss: for a server that converts them lossily, until it is answered.
+fn lossless_offer_done(cfg: &Config) -> std::path::PathBuf {
+    cfg.db_path.with_file_name("lossless_offer.done")
+}
+
+/// `POST /settings/lossless-offer` (GM): `choice=switch` stores new pictures without loss from now on; anything else keeps the setting. Either way the
+/// offer is not shown again.
+pub fn lossless_offer_post(cfg: &Config, form: &str) -> Result<(), String> {
+    if form.split('&').any(|f| f == "choice=switch") {
+        let db = crate::writes::open(cfg).ok_or("Database unavailable")?;
+        db.execute("UPDATE app_settings SET static_format = 'lossless'", []).map_err(|e| e.to_string())?;
+    }
+    std::fs::write(lossless_offer_done(cfg), b"").map_err(|e| e.to_string())
+}
+
+/// The route of the offer above.
+pub async fn lossless_offer(cfg: std::sync::Arc<Config>, req: axum::http::Request<axum::body::Body>) -> axum::http::Response<axum::body::Body> {
+    use http_body_util::BodyExt;
+    let answer = |status: u16, text: String| axum::http::Response::builder().status(status).header("content-type", "text/plain; charset=utf-8").body(axum::body::Body::from(text)).expect("response");
+    let (method, uri, headers) = (req.method().clone(), req.uri().clone(), req.headers().clone());
+    let Ok(body) = http_body_util::Limited::new(req.into_body(), 4096).collect().await else { return answer(400, "Unreadable form".into()) };
+    let form = String::from_utf8_lossy(&body.to_bytes()).into_owned();
+    tokio::task::spawn_blocking(move || {
+        if let Err(refusal) = crate::auto_backup::gm(&cfg, &method, &uri, &headers) {
+            return refusal;
+        }
+        match lossless_offer_post(&cfg, &form) {
+            Ok(()) => crate::edits::redirect("/settings?tab=system").unwrap_or_else(|| answer(204, String::new())),
+            Err(e) => answer(500, e),
+        }
+    })
+    .await
+    .unwrap_or_else(|e| answer(500, e.to_string()))
+}
+
 /// `GET /settings`
 pub fn page_context(db: &Connection, cfg: &Config, method: &str, uri: &Uri, headers: &HeaderMap, tab: &str) -> Option<crate::layout::PageCtx> {
     let mut p = crate::layout::build(db, cfg, method, uri, headers, now()?)?;
@@ -366,6 +401,8 @@ pub fn page_context(db: &Connection, cfg: &Config, method: &str, uri: &Uri, head
     let active = if ["options", "system", "visibility", "navigation", "diagnostics"].contains(&tab) { tab } else { "options" };
     let strip_slash = |k: &str| env(k).trim_end_matches('/').to_string();
     let c = &mut p.ctx;
+    let lossy = matches!(st.get("static_format").and_then(|v| v.as_str()).unwrap_or("avif"), "avif" | "webp");
+    c.insert("lossless_offer".into(), json!(lossy && !lossless_offer_done(cfg).exists()));
     c.insert("resources".into(), resources(&st));
     c.insert("render_now".into(), Value::Null);
     c.insert("app_build".into(), json!(if build.is_empty() { "dev".to_string() } else { build }));

@@ -267,6 +267,27 @@ fn text_values(db: &rusqlite::Connection, see: &mut dyn FnMut(&str)) -> Result<(
     Ok(())
 }
 
+/// One look at a time (per data folder): it reads every file, and two at once would only slow each other down.
+struct Looking(PathBuf);
+
+static LOOKING: Mutex<Vec<PathBuf>> = Mutex::new(Vec::new());
+
+impl Looking {
+    fn start(data: &Path) -> Option<Looking> {
+        let mut busy = LOOKING.lock().unwrap_or_else(|e| e.into_inner());
+        (!busy.iter().any(|p| p == data)).then(|| {
+            busy.push(data.to_path_buf());
+            Looking(data.to_path_buf())
+        })
+    }
+}
+
+impl Drop for Looking {
+    fn drop(&mut self) {
+        LOOKING.lock().unwrap_or_else(|e| e.into_inner()).retain(|p| p != &self.0);
+    }
+}
+
 pub async fn serve(cfg: Arc<Config>, req: Request<Body>) -> Response<Body> {
     let Some(route) = parse(req.method(), req.uri().path()) else { return reply(StatusCode::NOT_FOUND, &json!({"ok": false, "detail": "Not found"})) };
     let (method, uri, headers) = (req.method().clone(), req.uri().clone(), req.headers().clone());
@@ -274,12 +295,7 @@ pub async fn serve(cfg: Arc<Config>, req: Request<Body>) -> Response<Body> {
         if let Err(refusal) = crate::auto_backup::gm(&cfg, &method, &uri, &headers) {
             return refusal;
         }
-        static BUSY: Mutex<()> = Mutex::new(());
-        let _one = match BUSY.try_lock() {
-            Ok(held) => held,
-            Err(std::sync::TryLockError::Poisoned(held)) => held.into_inner(),
-            Err(std::sync::TryLockError::WouldBlock) => return reply(StatusCode::CONFLICT, &json!({"ok": false, "detail": "The files are already being looked through. Try again in a moment"})),
-        };
+        let Some(_one) = Looking::start(&cfg.db_path) else { return reply(StatusCode::CONFLICT, &json!({"ok": false, "detail": "The files are already being looked through. Try again in a moment"})) };
         match route {
             Route::Overview => reply(StatusCode::OK, &overview(&cfg)),
             Route::Duplicates => reply(StatusCode::OK, &duplicates(&cfg)),
@@ -291,4 +307,18 @@ pub async fn serve(cfg: Arc<Config>, req: Request<Body>) -> Response<Body> {
     })
     .await
     .unwrap_or_else(|_| reply(StatusCode::INTERNAL_SERVER_ERROR, &json!({"ok": false, "detail": "Internal error"})))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn one_look_at_a_time_per_data_folder() {
+        let first = Looking::start(Path::new("/a")).unwrap();
+        assert!(Looking::start(Path::new("/a")).is_none());
+        assert!(Looking::start(Path::new("/b")).is_some());
+        drop(first);
+        assert!(Looking::start(Path::new("/a")).is_some());
+    }
 }

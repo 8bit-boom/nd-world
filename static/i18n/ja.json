@@ -499,5 +499,11 @@
  "\"Add files from this backup\" adds only the files this server does not have. Nothing is overwritten and the database is not changed. Files deleted here since that backup come back.": "「このバックアップからファイルを追加」は、このサーバーにないファイルだけを追加します。上書きはせず、データベースも変わりません。バックアップ後にここで削除したファイルは戻ります。",
  "Files added:": "追加したファイル：",
  "Already on this server, left as they are:": "サーバーに既にありそのまま：",
- "Files that could not be added:": "追加できなかったファイル："
+ "Files that could not be added:": "追加できなかったファイル：",
+ "Lossless (same pixels)": "可逆（画素は同一）",
+ "Same quality: a PNG is saved as lossless WebP with exactly the same pixels when that is smaller, and the PNG file is not kept. Other pictures are kept exactly as uploaded.": "画質はそのまま：小さくなる場合、PNG は画素が完全に同じ可逆 WebP として保存し、PNG ファイルは残しません。ほかの画像はアップロードしたまま保存します。",
+ "New pictures are currently saved at 90% quality and the uploaded file is deleted. Switch to lossless?": "現在、新しい画像は品質 90% で保存され、アップロードしたファイルは削除されます。可逆に切り替えますか？",
+ "Only pictures uploaded from then on are affected, and they take more space. You can change it back below at any time.": "影響を受けるのは以後にアップロードする画像だけで、容量は増えます。下でいつでも戻せます。",
+ "Switch to lossless": "可逆に切り替える",
+ "Keep as it is": "そのままにする"
 }

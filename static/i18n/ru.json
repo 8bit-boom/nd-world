@@ -906,5 +906,11 @@
  "\"Add files from this backup\" adds only the files this server does not have. Nothing is overwritten and the database is not changed. Files deleted here since that backup come back.": "«Добавить файлы из этой копии» добавляет только те файлы, которых нет на сервере. Ничего не перезаписывается, база данных не меняется. Файлы, удалённые здесь после той копии, вернутся.",
  "Files added:": "Добавлено файлов:",
  "Already on this server, left as they are:": "Уже есть на сервере, не изменены:",
- "Files that could not be added:": "Не удалось добавить:"
+ "Files that could not be added:": "Не удалось добавить:",
+ "Lossless (same pixels)": "Без потерь (те же пиксели)",
+ "Same quality: a PNG is saved as lossless WebP with exactly the same pixels when that is smaller, and the PNG file is not kept. Other pictures are kept exactly as uploaded.": "Качество то же: PNG сохраняется как WebP без потерь с теми же пикселями, если так меньше, а файл PNG не сохраняется. Остальные изображения остаются как загружены.",
+ "New pictures are currently saved at 90% quality and the uploaded file is deleted. Switch to lossless?": "Сейчас новые изображения сохраняются с качеством 90%, а загруженный файл удаляется. Перейти на сохранение без потерь?",
+ "Only pictures uploaded from then on are affected, and they take more space. You can change it back below at any time.": "Это касается только изображений, загруженных после этого, и они занимают больше места. Ниже это всегда можно вернуть.",
+ "Switch to lossless": "Перейти на без потерь",
+ "Keep as it is": "Оставить как есть"
 }

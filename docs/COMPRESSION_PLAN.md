@@ -491,3 +491,5 @@ Pass 1 replaces these numbers with real ones.
   at most 440 px (`_thumb`) or 2,560 px (`_display`), so that somebody's own large picture with such a name is never taken for one. The routes are
   `GET /api/space`, `/api/space/duplicates`, `/api/space/unused`; the card is on the Export & Backup page. Recordings and session media are never listed as
   unused (their page lists the folder).
+* **Pass 5** also keeps a PNG that has a `cICP` chunk or bytes after its end. "New install" means a database the server has just made; a database that was there,
+  even one without a settings row, keeps AVIF. The offer's answer is remembered in `lossless_offer.done` beside the database. Studio's PNGs could not be checked.

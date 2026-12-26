@@ -2245,7 +2245,7 @@ async function igLoadStarred() {
       const acts = document.createElement('div');
       acts.className = 'starred-card-actions';
       const dl = document.createElement('a');
-      dl.href = img.url; dl.download = 'starred.png'; dl.textContent = '⬇ Save';
+      dl.href = img.url; dl.download = 'starred' + (/\.webp$/i.test(img.url) ? '.webp' : '.png'); dl.textContent = '⬇ Save';
       const reuseBtn = document.createElement('button');
       reuseBtn.textContent = '↩ Reuse'; reuseBtn.title = 'Load params into Image Gen';
       reuseBtn.onclick = () => {
