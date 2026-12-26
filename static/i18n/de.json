@@ -539,5 +539,10 @@
  "Every part is there and unchanged.": "Alle Teile sind da und unverändert.",
  "Lowers quality: the pictures of this world's entries, characters, maps, boards, albums and schematics are saved again at the chosen quality. The originals are moved aside and take space until you remove them; until then Undo puts them back. An original that something else still shows stays where it is.": "Verringert die Qualität: Die Bilder der Einträge, Charaktere, Karten, Tafeln, Alben und Pläne dieser Welt werden in der gewählten Qualität neu gespeichert. Die Originale werden beiseitegelegt und belegen Platz, bis Sie sie entfernen; bis dahin holt „Rückgängig“ sie zurück. Ein Original, das anderswo noch angezeigt wird, bleibt, wo es ist.",
  "Originals left where they are, something else still shows them:": "Originale bleiben, sie werden noch anderswo angezeigt:",
- "Originals not deleted:": "Nicht gelöschte Originale:"
+ "Originals not deleted:": "Nicht gelöschte Originale:",
+ "Restore not applied": "Wiederherstellung nicht angewendet",
+ "The staged backup is incomplete or damaged, so the restart changed nothing. The folder is kept.": "Die bereitgestellte Sicherung ist unvollständig oder beschädigt, daher hat der Neustart nichts geändert. Der Ordner bleibt erhalten.",
+ "The password again": "Passwort wiederholen",
+ "The two passwords are not the same": "Die beiden Passwörter stimmen nicht überein",
+ "Not in the archive (links or unreadable folders):": "Nicht im Archiv (Verknüpfungen oder unlesbare Ordner):"
 }

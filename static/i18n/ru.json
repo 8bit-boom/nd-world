@@ -946,5 +946,10 @@
  "Every part is there and unchanged.": "Все части на месте и не изменены.",
  "Lowers quality: the pictures of this world's entries, characters, maps, boards, albums and schematics are saved again at the chosen quality. The originals are moved aside and take space until you remove them; until then Undo puts them back. An original that something else still shows stays where it is.": "Снижает качество: изображения записей, персонажей, карт, досок, альбомов и схем этого мира пересохраняются с выбранным качеством. Оригиналы откладываются в сторону и занимают место, пока вы их не удалите; до этого «Отменить» вернёт их. Оригинал, который ещё показывается где-то ещё, остаётся на месте.",
  "Originals left where they are, something else still shows them:": "Оригиналы оставлены на месте, они ещё где-то показываются:",
- "Originals not deleted:": "Оригиналы не удалены:"
+ "Originals not deleted:": "Оригиналы не удалены:",
+ "Restore not applied": "Восстановление не выполнено",
+ "The staged backup is incomplete or damaged, so the restart changed nothing. The folder is kept.": "Подготовленная копия неполна или повреждена, поэтому перезапуск ничего не изменил. Папка сохранена.",
+ "The password again": "Пароль ещё раз",
+ "The two passwords are not the same": "Пароли не совпадают",
+ "Not in the archive (links or unreadable folders):": "Не вошло в архив (ссылки или нечитаемые папки):"
 }

@@ -539,5 +539,10 @@
  "Every part is there and unchanged.": "すべての分割ファイルがそろっていて変更もありません。",
  "Lowers quality: the pictures of this world's entries, characters, maps, boards, albums and schematics are saved again at the chosen quality. The originals are moved aside and take space until you remove them; until then Undo puts them back. An original that something else still shows stays where it is.": "画質が下がります：このワールドの項目、キャラクター、地図、ボード、アルバム、図面の画像を選んだ画質で保存し直します。元の画像は別に移され、削除するまで容量を使います。それまでは「元に戻す」で戻せます。他の場所でまだ表示されている元画像はそのまま残ります。",
  "Originals left where they are, something else still shows them:": "他の場所で表示中のため残した元画像：",
- "Originals not deleted:": "削除しなかった元画像："
+ "Originals not deleted:": "削除しなかった元画像：",
+ "Restore not applied": "復元は適用されませんでした",
+ "The staged backup is incomplete or damaged, so the restart changed nothing. The folder is kept.": "準備されたバックアップが不完全か破損しているため、再起動しても何も変更されませんでした。フォルダーは残されています。",
+ "The password again": "パスワードを再入力",
+ "The two passwords are not the same": "2 つのパスワードが一致しません",
+ "Not in the archive (links or unreadable folders):": "アーカイブに含まれないもの（リンクや読めないフォルダー）："
 }

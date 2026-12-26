@@ -190,7 +190,8 @@ pub fn add_files(cfg: &Config, slot: &Slot, destination: &str, snapshot: &str) -
                 failed += 1;
                 continue;
             };
-            if to.symlink_metadata().is_ok() {
+            // a map or a schematic background is found by its name with any ending: another one would be shown instead
+            if to.symlink_metadata().is_ok() || (name == "uploads" && picture_under_that_name(&to, &rel)) {
                 present += 1;
             } else if world_import::put(&from.join(&rel), &to).is_ok() {
                 added += 1;
@@ -206,6 +207,14 @@ pub fn add_files(cfg: &Config, slot: &Slot, destination: &str, snapshot: &str) -
         crate::imaging::thumbnail_missing(cfg, pictures);
     }
     Ok(json!({"added": added, "present": present, "failed": failed, "created_at": snap.time}))
+}
+
+/// Whether `to` is one of the pictures found by name (`uploads/maps`, `uploads/schematics`) and one of that name, with whatever ending, is here.
+fn picture_under_that_name(to: &Path, rel: &Path) -> bool {
+    const ENDINGS: [&str; 6] = ["webp", "jpg", "jpeg", "png", "gif", "avif"];
+    let folder = rel.parent().and_then(|p| p.to_str());
+    let picture = rel.extension().and_then(|e| e.to_str()).is_some_and(|e| ENDINGS.iter().any(|x| e.eq_ignore_ascii_case(x)));
+    matches!(folder, Some("maps") | Some("schematics")) && picture && ENDINGS.iter().any(|e| to.with_extension(e).is_file())
 }
 
 /// Where a file a partial backup lacks would be on this server.
@@ -241,7 +250,7 @@ fn borrow(cfg: &Config, scratch: &Path, omitted: &Omitted) -> Vec<String> {
 /// Makes a finished download the waiting restore, unless another one appeared while it was downloading.
 pub fn publish(partial: &Path, staging: &Path) -> Result<(), String> {
     if staging.exists() {
-        return Err("Another restore was staged while this one was downloading, and is kept. Apply or cancel it first".into());
+        return Err("There is already a restore_staging folder on the server, which is kept. Apply or cancel that restore (or move the folder away) first".into());
     }
     std::fs::rename(partial, staging).map_err(|e| format!("The restore could not be staged: {e}"))
 }

@@ -2,7 +2,7 @@
 //! (`world.db`, `manifest.json`, `uploads/`, `maps/`, `cartographer/`), packs the database and text, stores pictures, sound and video as they are (each file on
 //! its own, so damage stays in one file), is read back and compared before it is offered, and is never part of a backup. Nothing is changed or deleted.
 //!
-//! * `POST /export/cold-archive`               `{part_mb: 0 (one file) | size, password?}`: make it (the job slot of the backups)
+//! * `POST /export/cold-archive`               `{part_mb: 0 (one file) | size, password?, password_confirm?}`: make it (the job slot of the backups)
 //! * `GET  /api/cold-archive`                  the archive there is, and the running job
 //! * `POST /api/cold-archive/check`            read the parts again and report a missing or changed one
 //! * `POST /api/cold-archive/delete`           delete it from the server
@@ -41,6 +41,9 @@ pub struct Info {
     pub files: u64,
     pub encrypted: bool,
     pub parts: Vec<Part>,
+    /// links and unreadable folders of the server, which the archive does not hold
+    #[serde(default)]
+    pub skipped: Vec<String>,
 }
 
 fn home(cfg: &Config) -> PathBuf {
@@ -161,10 +164,17 @@ fn digest(path: &Path) -> std::io::Result<(String, u64)> {
     Ok((format!("{:x}", read.hash.finalize()), read.size))
 }
 
-fn methods(name: &str, password: &str) -> Vec<EncoderConfiguration> {
+/// 2^19 rounds of key derivation, as 7-Zip itself uses.
+const CYCLES_POWER: u8 = 19;
+
+fn methods(name: &str, password: &str, salt: [u8; 16]) -> Vec<EncoderConfiguration> {
     let mut methods: Vec<EncoderConfiguration> = vec![];
     if !password.is_empty() {
-        methods.push(AesEncoderOptions::new(Password::from(password)).into());
+        // one salt for the archive, so that a reader derives the key once; a new IV (from `new`) each time
+        let mut aes = AesEncoderOptions::new(Password::from(password));
+        aes.salt = salt;
+        aes.num_cycles_power = CYCLES_POWER;
+        methods.push(aes.into());
     }
     // pictures, sound and video do not get smaller: hours are not spent on them
     methods.push(if stored_kind(name) { EncoderMethod::COPY.into() } else { Lzma2Options::from_level(6).into() });
@@ -173,7 +183,8 @@ fn methods(name: &str, password: &str) -> Vec<EncoderConfiguration> {
 
 /// Every file of the archive: (its name in it, where it is read from).
 fn sources(full: &stage::Full, manifest: &Path) -> Result<Vec<(String, PathBuf)>, String> {
-    let mut out = vec![("world.db".to_string(), full.snapshot.clone()), ("manifest.json".to_string(), manifest.to_path_buf())];
+    // the manifest first: an unpacking that stops early leaves the list of what should be there
+    let mut out = vec![("manifest.json".to_string(), manifest.to_path_buf()), ("world.db".to_string(), full.snapshot.clone())];
     for (root, from) in &full.roots {
         let mut list = content::files(from, *root == "uploads");
         list.sort();
@@ -191,7 +202,9 @@ fn make(cfg: &Config, slot: &job::Slot, part: u64, password: &str) -> Result<Val
     let _ = std::fs::remove_dir_all(&dir);
     crate::auto_backup::settings::make_dir(&dir).map_err(|e| format!("The archive folder could not be made: {e}"))?;
     let result = build(cfg, slot, &dir, part, password).and_then(|info| {
-        std::fs::write(dir.join("info.json"), serde_json::to_vec(&info).map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
+        let mut file = File::create(dir.join("info.json")).map_err(|e| e.to_string())?;
+        file.write_all(&serde_json::to_vec(&info).map_err(|e| e.to_string())?).and_then(|_| file.sync_all()).map_err(|e| e.to_string())?;
+        let _ = File::open(&dir).and_then(|d| d.sync_all());
         std::fs::rename(&dir, current(cfg)).map_err(|e| format!("The finished archive could not be kept: {e}"))?;
         Ok(json!({"files": info.files, "parts": info.parts.len(), "bytes": info.parts.iter().map(|p| p.size).sum::<u64>()}))
     });
@@ -211,7 +224,6 @@ fn build(cfg: &Config, slot: &job::Slot, dir: &Path, part: u64, password: &str) 
         ["worlds", "entities", "users", "player_characters", "game_sessions"].iter().filter_map(|t| db.query_row(&format!("SELECT COUNT(*) FROM {t}"), [], |r| r.get::<_, i64>(0)).ok().map(|n| (t.to_string(), json!(n)))).collect()
     };
     let manifest = dir.join("manifest.json");
-    std::fs::write(&manifest, format!("{:#}\n", json!({"app": "nd-world", "created_at": crate::archive_export::iso(created_at as i64), "tables": tables}))).map_err(|e| e.to_string())?;
     let files = sources(&full, &manifest)?;
     let total: u64 = files.iter().map(|(_, p)| std::fs::metadata(p).map_or(0, |m| m.len())).sum();
     let need = total.saturating_add(total / 50).saturating_add(crate::disk::reserve_bytes());
@@ -221,23 +233,38 @@ fn build(cfg: &Config, slot: &job::Slot, dir: &Path, part: u64, password: &str) 
     if part > 0 && total / part > 990 {
         return Err("Choose larger parts: there would be more than 999".into());
     }
+    // every file with its size and hash: a restore from an unpacked archive checks them all before it changes anything
+    let mut listed = serde_json::Map::new();
+    for (i, (entry, path)) in files.iter().enumerate().skip(1) {
+        slot.step(&format!("Reading {} of {}", i, files.len() - 1), "");
+        let (sha256, size) = digest(path).map_err(|e| format!("{entry} could not be read: {e}"))?;
+        listed.insert(entry.clone(), json!({"size": size, "sha256": sha256}));
+    }
+    let skipped = stage::skipped(cfg);
+    let text = json!({"app": "nd-world", "created_at": crate::archive_export::iso(created_at as i64), "tables": tables, "skipped": skipped, "files": listed});
+    std::fs::write(&manifest, format!("{text:#}\n")).map_err(|e| e.to_string())?;
     let name = format!("nd-world-{}.7z", crate::archive_export::iso(created_at as i64).chars().filter(char::is_ascii_digit).take(12).collect::<String>());
     let fail = |e: sevenz_rust2::Error| format!("The archive could not be written: {e}");
     let mut writer = ArchiveWriter::new(Split::new(dir, &name, part)).map_err(fail)?;
     // the list of names is encrypted with the files
     writer.set_encrypt_header(!password.is_empty());
+    let salt: [u8; 16] = rand::random();
     let mut hashes: BTreeMap<String, (String, u64)> = BTreeMap::new();
     for (i, (entry, path)) in files.iter().enumerate() {
         slot.step(&format!("Packing {} of {}", i + 1, files.len()), "");
-        writer.set_content_methods(methods(entry, password));
+        writer.set_content_methods(methods(entry, password, salt));
         let source = File::open(path).map_err(|e| format!("{entry} could not be read: {e}"))?;
         let empty = source.metadata().map_or(false, |m| m.len() == 0);
         let mut read = Hashed { inner: source, hash: Sha256::new(), size: 0 };
         writer.push_archive_entry(ArchiveEntry::from_path(path, entry.clone()), (!empty).then_some(&mut read)).map_err(fail)?;
-        hashes.insert(entry.clone(), (format!("{:x}", read.hash.finalize()), read.size));
+        let packed = (format!("{:x}", read.hash.finalize()), read.size);
+        if listed.get(entry).is_some_and(|l| l["sha256"] != json!(packed.0)) {
+            return Err(format!("{entry} changed while it was being packed. Try again"));
+        }
+        hashes.insert(entry.clone(), packed);
     }
     // the header goes out with the methods of the last entry: it is packed, whatever that was
-    writer.set_content_methods(methods("header", password));
+    writer.set_content_methods(methods("header", password, salt));
     let mut split = writer.finish().map_err(|e| format!("The archive could not be finished: {e}"))?;
     split.flush().map_err(|e| e.to_string())?;
     let _ = std::fs::remove_file(&manifest);
@@ -269,11 +296,13 @@ fn build(cfg: &Config, slot: &job::Slot, dir: &Path, part: u64, password: &str) 
     let mut parts = vec![];
     for name in names {
         let (sha256, size) = digest(&dir.join(&name)).map_err(|e| e.to_string())?;
+        // on the disk before it is offered (and before anything is given up for it)
+        File::open(dir.join(&name)).and_then(|f| f.sync_all()).map_err(|e| format!("The archive could not be written to the disk: {e}"))?;
         parts.push(Part { name, size, sha256 });
     }
     let sums: String = parts.iter().map(|p| format!("{}  {}\n", p.sha256, p.name)).collect();
     std::fs::write(dir.join(SUMS), sums).map_err(|e| e.to_string())?;
-    Ok(Info { created_at, files: hashes.len() as u64, encrypted: !password.is_empty(), parts })
+    Ok(Info { created_at, files: hashes.len() as u64, encrypted: !password.is_empty(), parts, skipped })
 }
 
 /// The parts that are missing or no longer what was made.
@@ -326,19 +355,46 @@ fn refuse(status: StatusCode, detail: &str) -> Response<Body> {
     reply(status, &json!({"ok": false, "detail": detail}))
 }
 
-async fn download(cfg: &Config, name: &str) -> Response<Body> {
+/// The bytes a `Range` header asks for (one range): None for the whole file, Err when it asks for nothing there is.
+fn range_of(header: Option<&str>, size: u64) -> Result<Option<(u64, u64)>, ()> {
+    let Some(spec) = header.and_then(|h| h.strip_prefix("bytes=")).filter(|s| !s.contains(',')) else { return Ok(None) };
+    let Some((from, to)) = spec.trim().split_once('-') else { return Ok(None) };
+    let range = match (from.parse::<u64>().ok(), to.parse::<u64>().ok()) {
+        (Some(from), None) if to.is_empty() => (from, size.saturating_sub(1)),
+        (Some(from), Some(to)) if from <= to => (from, to.min(size.saturating_sub(1))),
+        (None, Some(last)) if from.is_empty() && last > 0 => (size.saturating_sub(last), size.saturating_sub(1)),
+        (None, Some(0)) if from.is_empty() => return Err(()),
+        _ => return Ok(None),
+    };
+    if range.0 < size { Ok(Some(range)) } else { Err(()) }
+}
+
+async fn download(cfg: &Config, name: &str, range: Option<&str>) -> Response<Body> {
     // only the names the archive has
     let known = info(cfg).is_some_and(|i| name == SUMS || i.parts.iter().any(|p| p.name == name));
     let opened = if known { tokio::fs::File::open(current(cfg).join(name)).await.ok() } else { None };
-    let Some(file) = opened else { return refuse(StatusCode::NOT_FOUND, "That part is not there") };
+    let Some(mut file) = opened else { return refuse(StatusCode::NOT_FOUND, "That part is not there") };
     let size = file.metadata().await.map_or(0, |m| m.len());
-    Response::builder()
+    let Ok(range) = range_of(range, size) else {
+        return Response::builder().status(StatusCode::RANGE_NOT_SATISFIABLE).header("content-range", format!("bytes */{size}")).body(Body::empty()).expect("response");
+    };
+    let mut reply = Response::builder()
         .header("content-type", "application/octet-stream")
         .header("content-disposition", format!("attachment; filename=\"{name}\""))
-        .header("content-length", size)
-        .header("cache-control", "private, no-store")
-        .body(Body::from_stream(tokio_util::io::ReaderStream::new(file)))
-        .expect("response")
+        .header("accept-ranges", "bytes")
+        .header("cache-control", "private, no-store");
+    let (from, length) = match range {
+        Some((from, to)) => {
+            reply = reply.status(StatusCode::PARTIAL_CONTENT).header("content-range", format!("bytes {from}-{to}/{size}"));
+            (from, to - from + 1)
+        }
+        None => (0, size),
+    };
+    use tokio::io::{AsyncReadExt, AsyncSeekExt};
+    if file.seek(SeekFrom::Start(from)).await.is_err() {
+        return refuse(StatusCode::INTERNAL_SERVER_ERROR, "The part could not be read");
+    }
+    reply.header("content-length", length).body(Body::from_stream(tokio_util::io::ReaderStream::new(file.take(length)))).expect("response")
 }
 
 pub async fn serve(cfg: Arc<Config>, req: Request<Body>) -> Response<Body> {
@@ -348,6 +404,7 @@ pub async fn serve(cfg: Arc<Config>, req: Request<Body>) -> Response<Body> {
         Ok(b) => serde_json::from_slice::<Value>(&b).unwrap_or(Value::Null),
         Err(_) => return refuse(StatusCode::PAYLOAD_TOO_LARGE, "The request is too large"),
     };
+    let headers_range = headers.get("range").and_then(|v| v.to_str().ok()).map(str::to_string);
     let who = {
         let (cfg, method, uri, headers) = (cfg.clone(), method, uri, headers);
         tokio::task::spawn_blocking(move || crate::auto_backup::gm(&cfg, &method, &uri, &headers).map(|_| ())).await
@@ -358,7 +415,7 @@ pub async fn serve(cfg: Arc<Config>, req: Request<Body>) -> Response<Body> {
         Err(_) => return refuse(StatusCode::INTERNAL_SERVER_ERROR, "The request failed"),
     }
     if let Route::Download(name) = &route {
-        return download(&cfg, name).await;
+        return download(&cfg, name, headers_range.as_deref()).await;
     }
     tokio::task::spawn_blocking(move || match route {
         Route::Status => reply(StatusCode::OK, &status(&cfg)),
@@ -367,6 +424,10 @@ pub async fn serve(cfg: Arc<Config>, req: Request<Body>) -> Response<Body> {
             let password = body["password"].as_str().unwrap_or("").to_string();
             if password.len() > 200 {
                 return refuse(StatusCode::BAD_REQUEST, "The password is too long");
+            }
+            // a mistyped password makes an archive nobody can open
+            if !password.is_empty() && body["password_confirm"].as_str() != Some(password.as_str()) {
+                return refuse(StatusCode::BAD_REQUEST, "The two passwords are not the same");
             }
             if info(&cfg).is_some() {
                 return refuse(StatusCode::CONFLICT, "Delete the archive that is there first");

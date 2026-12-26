@@ -91,7 +91,7 @@ async fn round_trip(name: &str, part_mb: u64, password: &str) -> Option<(TestApp
     let mut live = tree(&t.dir.path().join("uploads"));
     live.remove(Path::new("_chunks/half"));
     let before = (tree(&t.dir.path().join("uploads")), tree(&t.dir.path().join("maps")));
-    let (s, v) = call(&t, "POST", "/export/cold-archive", Some(json!({"part_mb": part_mb, "password": password}))).await;
+    let (s, v) = call(&t, "POST", "/export/cold-archive", Some(json!({"part_mb": part_mb, "password": password, "password_confirm": password}))).await;
     assert_eq!(s, StatusCode::ACCEPTED, "{v}");
     let v = finished(&t).await;
     assert_eq!(v["last"]["ok"], true, "{v}");
@@ -196,6 +196,11 @@ async fn only_the_gm_and_only_with_room_and_nothing_half_made_is_offered() {
     assert!(!t.dir.path().join("cold_archive/partial").exists());
     assert_eq!(call(&t, "GET", "/api/cold-archive/part/nd-world-1.7z", None).await.0, StatusCode::NOT_FOUND);
 
+    // a mistyped password
+    let (s, v) = call(&t, "POST", "/export/cold-archive", Some(json!({"part_mb": 0, "password": "secret", "password_confirm": "secrte"}))).await;
+    assert_eq!(s, StatusCode::BAD_REQUEST, "{v}");
+    assert!(call(&t, "GET", "/api/cold-archive", None).await.1["job"].is_null());
+
     // a file far larger than the disk (it takes no room: it is all holes)
     let huge = std::fs::File::create(t.dir.path().join("uploads/huge.bin")).unwrap();
     huge.set_len(1 << 43).unwrap();
@@ -204,4 +209,119 @@ async fn only_the_gm_and_only_with_room_and_nothing_half_made_is_offered() {
     assert_eq!(v["last"]["ok"], false, "{v}");
     assert!(v["last"]["error"].as_str().unwrap().contains("Not enough free disk space"), "{v}");
     assert!(v["archive"].is_null() && !t.dir.path().join("cold_archive/partial").exists());
+}
+
+#[tokio::test]
+async fn a_download_can_be_resumed_and_what_was_left_out_is_said() {
+    let t = start("cold_range.db").await;
+    seed(&t);
+    std::os::unix::fs::symlink(t.dir.path().join("maps"), t.dir.path().join("uploads/linked")).unwrap();
+    assert_eq!(call(&t, "POST", "/export/cold-archive", Some(json!({"part_mb": 0}))).await.0, StatusCode::ACCEPTED);
+    let v = finished(&t).await;
+    assert_eq!(v["last"]["ok"], true, "{v}");
+    assert_eq!(v["archive"]["skipped"], json!(["uploads/linked"]));
+    let name = v["archive"]["parts"][0]["name"].as_str().unwrap();
+    let whole = std::fs::read(t.dir.path().join("cold_archive/current").join(name)).unwrap();
+    let path = format!("/api/cold-archive/part/{name}");
+    let get = |range: &'static str| {
+        let (app, gm, path) = (t.app.clone(), t.gm.clone(), path.clone());
+        async move {
+            let request = axum::http::Request::get(path).header("cookie", gm).header("range", range).body(axum::body::Body::empty()).unwrap();
+            let response = tower::ServiceExt::oneshot(app, request).await.unwrap();
+            let status = response.status();
+            let of = response.headers().get("content-range").map(|v| v.to_str().unwrap().to_string()).unwrap_or_default();
+            (status, of, axum::body::to_bytes(response.into_body(), 1 << 26).await.unwrap().to_vec())
+        }
+    };
+    let n = whole.len();
+    let (status, of, body) = get("bytes=100-").await;
+    assert_eq!((status, of), (StatusCode::PARTIAL_CONTENT, format!("bytes 100-{}/{n}", n - 1)));
+    assert!(body == whole[100..]);
+    let (status, _, body) = get("bytes=0-9").await;
+    assert_eq!((status, body), (StatusCode::PARTIAL_CONTENT, whole[..10].to_vec()));
+    let (status, _, body) = get("bytes=-5").await;
+    assert_eq!((status, body), (StatusCode::PARTIAL_CONTENT, whole[n - 5..].to_vec()));
+    assert_eq!(get("bytes=999999999-").await.0, StatusCode::RANGE_NOT_SATISFIABLE);
+}
+
+#[tokio::test]
+async fn a_password_is_stretched_as_7zip_does_with_one_salt_and_a_new_iv_each_time() {
+    let t = start("cold_kdf.db").await;
+    write(t.dir.path(), "uploads/notes/a.txt", b"one");
+    write(t.dir.path(), "uploads/notes/b.txt", b"two");
+    let (s, v) = call(&t, "POST", "/export/cold-archive", Some(json!({"part_mb": 0, "password": "pw", "password_confirm": "pw"}))).await;
+    assert_eq!(s, StatusCode::ACCEPTED, "{v}");
+    let v = finished(&t).await;
+    assert_eq!(v["last"]["ok"], true, "{v}");
+    let path = t.dir.path().join("cold_archive/current").join(v["archive"]["parts"][0]["name"].as_str().unwrap());
+    let reader = sevenz_rust2::ArchiveReader::open(path, sevenz_rust2::Password::from("pw")).unwrap();
+    let (mut salts, mut ivs, mut blocks) = (std::collections::BTreeSet::new(), std::collections::BTreeSet::new(), 0);
+    for coder in reader.archive().blocks.iter().flat_map(|b| &b.coders).filter(|c| c.encoder_method_id() == [0x06, 0xf1, 0x07, 0x01]) {
+        let p = coder.properties();
+        assert_eq!(p[0] & 0x3f, 19, "rounds of key derivation");
+        let salt = usize::from((p[0] >> 7) + (p[1] >> 4));
+        salts.insert(p[2..2 + salt].to_vec());
+        ivs.insert(p[2 + salt..].to_vec());
+        blocks += 1;
+    }
+    assert!(blocks >= 4, "{blocks}");
+    assert_eq!((salts.len(), ivs.len()), (1, blocks));
+}
+
+/// Unpacked only in part, or damaged: the start changes nothing and keeps the folder.
+#[tokio::test]
+async fn a_half_unpacked_archive_changes_nothing() {
+    let Some(seven) = seven_zip() else { return };
+    let t = start("cold_half.db").await;
+    seed(&t);
+    assert_eq!(call(&t, "POST", "/export/cold-archive", Some(json!({"part_mb": 0}))).await.0, StatusCode::ACCEPTED);
+    let v = finished(&t).await;
+    let archive = t.dir.path().join("cold_archive/current").join(v["archive"]["parts"][0]["name"].as_str().unwrap());
+    let data = t.dir.path().to_path_buf();
+    let staging = data.join("restore_staging");
+    db(&t).execute("UPDATE entities SET body = 'changed since' WHERE name = 'Alva'", []).unwrap();
+    write(&data, "uploads/video/intro.mp4", b"a newer video");
+    let unpack = || {
+        let _ = std::fs::remove_dir_all(&staging);
+        assert!(Command::new(seven).arg("x").arg("-y").arg(format!("-o{}", staging.display())).arg(&archive).output().unwrap().status.success());
+    };
+    let untouched = |what: &str| {
+        nd_gateway::restore::apply_staged(&t.cfg);
+        let body: String = db(&t).query_row("SELECT body FROM entities WHERE name = 'Alva'", [], |r| r.get(0)).unwrap();
+        assert_eq!(body, "changed since", "{what}");
+        assert_eq!(std::fs::read(data.join("uploads/video/intro.mp4")).unwrap(), b"a newer video", "{what}");
+        assert!(staging.is_dir(), "{what}: kept");
+    };
+    type Damage = fn(&Path);
+    let damages: [(&str, Damage); 6] = [
+        ("a file cut short", |s| {
+            let f = std::fs::File::options().write(true).open(s.join("uploads/video/intro.mp4")).unwrap();
+            f.set_len(1000).unwrap();
+        }),
+        ("a file missing", |s| std::fs::remove_file(s.join("uploads/portraits/Алва.png")).unwrap()),
+        ("world.db cut short", |s| std::fs::write(s.join("world.db"), b"").unwrap()),
+        ("no world.db yet", |s| std::fs::remove_file(s.join("world.db")).unwrap()),
+        ("no manifest", |s| std::fs::remove_file(s.join("manifest.json")).unwrap()),
+        ("unpacked one folder down", |s| {
+            let inner = s.with_extension("inner");
+            std::fs::rename(s, &inner).unwrap();
+            std::fs::create_dir_all(s).unwrap();
+            std::fs::rename(&inner, s.join("nd-world")).unwrap();
+        }),
+    ];
+    for (what, damage) in damages {
+        unpack();
+        damage(&staging);
+        untouched(what);
+    }
+    unpack();
+    std::fs::remove_file(staging.join("uploads/notes/rules.txt")).unwrap();
+    nd_gateway::restore::apply_staged(&t.cfg);
+    let (_, _, hub) = send(&t.app, "GET", "/export", &t.gm, None, &[("accept", "text/html")]).await;
+    assert!(hub.contains("Restore not applied") && hub.contains("uploads/notes/rules.txt is missing or not whole"), "the GM is told why");
+    // an empty folder is still tidied away
+    std::fs::remove_dir_all(&staging).unwrap();
+    std::fs::create_dir_all(&staging).unwrap();
+    nd_gateway::restore::apply_staged(&t.cfg);
+    assert!(!staging.exists());
 }

@@ -15,6 +15,11 @@ test('the size of the parts', () => {
   for (const bad of ['', '0', '-5', '1.5', 'x', '2000000']) assert.equal(core.partSize('custom', bad), null, bad);
 });
 
+test('the password is asked twice', () => {
+  assert.ok(core.passwordsMatch('', '') && core.passwordsMatch('a b', 'a b'));
+  assert.ok(!core.passwordsMatch('secret', 'secrte') && !core.passwordsMatch('secret', ''));
+});
+
 test('every text of the card has a translation', () => {
   const js = read('static/js/cold-archive.js');
   const html = read('assets/templates/export_hub.html');

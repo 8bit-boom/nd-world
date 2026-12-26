@@ -100,7 +100,7 @@ pub fn full(cfg: &Config) -> Result<Full, String> {
 
 impl Full {
     /// The manifest of the next snapshot (every choice shares the database copy, so it is written just before each).
-    pub fn write_manifest(&self, cfg: &Config, content: Content, omitted: &Omitted, previews: usize, roots: &[(&str, PathBuf)]) -> Result<(), String> {
+    pub fn write_manifest(&self, cfg: &Config, content: Content, omitted: &Omitted, previews: &BTreeSet<PathBuf>, roots: &[(&str, PathBuf)]) -> Result<(), String> {
         let where_: Map<String, Value> = roots.iter().map(|(name, from)| (name.to_string(), json!(from.to_string_lossy()))).collect();
         let mut manifest = json!({"app": "nd-world", "kind": "full", "format": 1, "tables": self.tables, "roots": where_});
         content::manifest_fields(&mut manifest, content, omitted);
@@ -133,7 +133,7 @@ impl Full {
                 *from = to;
             }
         }
-        self.write_manifest(cfg, content, &omitted, previews.len(), &roots)?;
+        self.write_manifest(cfg, content, &omitted, &previews, &roots)?;
         let mut paths = vec![full_dir(cfg)];
         paths.extend(roots.into_iter().map(|(_, from)| from));
         Ok(Chosen { paths, omitted })
@@ -163,9 +163,14 @@ pub fn world_for(cfg: &Config, world: &World, content: Content, skip_previews: b
     place(&world.dir.join("world.db"), &dir.join("world.db")).map_err(fail)?;
     let mut manifest: Value = std::fs::read(world.dir.join("manifest.json")).ok().and_then(|b| serde_json::from_slice(&b).ok()).ok_or("The world's copy has no manifest")?;
     content::manifest_fields(&mut manifest, content, &omitted);
-    content::note_previews(&mut manifest, previews.len());
+    content::note_previews(&mut manifest, &previews);
     std::fs::write(dir.join("manifest.json"), format!("{manifest:#}\n")).map_err(fail)?;
     Ok(dir)
+}
+
+/// The links and unreadable folders of the server's files, which no copy holds (`uploads/...`).
+pub fn skipped(cfg: &Config) -> Vec<String> {
+    roots(cfg).into_iter().flat_map(|(name, root)| content::skipped(&root, name == "uploads").into_iter().map(move |rel| format!("{name}/{rel}"))).collect()
 }
 
 /// What each choice holds now, in bytes before compression: the database and the files it would send.

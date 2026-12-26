@@ -16,6 +16,10 @@
     return Number.isInteger(n) && n >= (choice === "custom" ? 1 : 0) && n <= 1048576 ? n : null;
   }
 
+  function passwordsMatch(a, b) {
+    return a === b;
+  }
+
   function start() {
     const $ = function (id) { return document.getElementById(id); };
     if (!$("cold-card")) return;
@@ -86,6 +90,9 @@
         list.appendChild(link(p.name, p.size));
       });
       list.appendChild(link("SHA256SUMS.txt"));
+      const skipped = j.archive.skipped || [];
+      $("cold-skipped").hidden = !skipped.length;
+      $("cold-skipped-list").textContent = skipped.join(", ");
       $("cold-delete-size").textContent = "(" + sizeText(total) + ")";
       if (j.last && j.last.ok && !$("cold-message").textContent) say("The archive was checked against the server's files.");
     }
@@ -96,9 +103,13 @@
     $("cold-make").addEventListener("click", function () {
       const size = partSize($("cold-part").value, $("cold-custom").value);
       if (size === null) return say("Choose the size of the parts");
+      const password = $("cold-password").value;
+      const again = $("cold-password-again").value;
+      if (!passwordsMatch(password, again)) return say("The two passwords are not the same");
       say("");
-      call("/export/cold-archive", { part_mb: size, password: $("cold-password").value }).then(function () {
+      call("/export/cold-archive", { part_mb: size, password: password, password_confirm: again }).then(function () {
         $("cold-password").value = "";
+        $("cold-password-again").value = "";
         return load();
       }).catch(function (e) { say("", e.message); });
     });
@@ -116,7 +127,7 @@
     load();
   }
 
-  const api = { sizeText: sizeText, partSize: partSize };
+  const api = { sizeText: sizeText, partSize: partSize, passwordsMatch: passwordsMatch };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   if (typeof document !== "undefined") {
     if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", start);

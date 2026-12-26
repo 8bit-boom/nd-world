@@ -539,5 +539,10 @@
  "Every part is there and unchanged.": "Todas las partes están y no han cambiado.",
  "Lowers quality: the pictures of this world's entries, characters, maps, boards, albums and schematics are saved again at the chosen quality. The originals are moved aside and take space until you remove them; until then Undo puts them back. An original that something else still shows stays where it is.": "Reduce la calidad: las imágenes de las entradas, personajes, mapas, tableros, álbumes y esquemas de este mundo se vuelven a guardar con la calidad elegida. Los originales se apartan y ocupan espacio hasta que los elimine; hasta entonces «Deshacer» los recupera. Un original que aún se muestra en otro sitio se queda donde está.",
  "Originals left where they are, something else still shows them:": "Originales que se quedan, aún se muestran en otro sitio:",
- "Originals not deleted:": "Originales no eliminados:"
+ "Originals not deleted:": "Originales no eliminados:",
+ "Restore not applied": "Restauración no aplicada",
+ "The staged backup is incomplete or damaged, so the restart changed nothing. The folder is kept.": "La copia preparada está incompleta o dañada, así que el reinicio no cambió nada. La carpeta se conserva.",
+ "The password again": "La contraseña otra vez",
+ "The two passwords are not the same": "Las dos contraseñas no coinciden",
+ "Not in the archive (links or unreadable folders):": "No está en el archivo (enlaces o carpetas ilegibles):"
 }

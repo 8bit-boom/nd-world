@@ -175,12 +175,13 @@ fn stage_zip(c: &Ctx, part: &crate::uploads::FileRef, scratch: &Path, tmp_db: &P
         zf.by_name(name).ok()?.read_to_end(&mut data).ok()?;
         std::fs::write(&target, data).ok()?;
     }
-    if std::fs::rename(tmp_db, staging.join("world.db")).is_err() {
-        std::fs::copy(tmp_db, staging.join("world.db")).ok()?;
-    }
     let mut manifest = Vec::new();
     zf.by_name("manifest.json").ok()?.read_to_end(&mut manifest).ok()?;
     std::fs::write(staging.join("manifest.json"), manifest).ok()?;
+    // last: a folder without it is never applied
+    if std::fs::rename(tmp_db, staging.join("world.db")).is_err() {
+        std::fs::copy(tmp_db, staging.join("world.db")).ok()?;
+    }
     redirect("/export?restore_staged=1")
 }
 
@@ -245,19 +246,62 @@ pub fn cancel(c: &mut Ctx, _ids: &[i64]) -> Option<Response<Body>> {
 /// In the staging folder once the database has been swapped in.
 const DATABASE_APPLIED: &str = "database-applied";
 
+/// In the staging folder when a start would not apply it: why.
+pub(crate) const REFUSED: &str = "restore-refused.txt";
+
+/// Whether the staged restore is whole: asked before anything of the server is touched.
+fn verify_stage(staging: &Path) -> Result<(), String> {
+    let manifest: serde_json::Value = std::fs::read(staging.join("manifest.json"))
+        .ok()
+        .and_then(|b| serde_json::from_slice(&b).ok())
+        .filter(|v: &serde_json::Value| v.is_object())
+        .ok_or("manifest.json is missing or cut short: the backup was not unpacked completely")?;
+    // a cold-storage archive lists every file it holds
+    if let Some(files) = manifest["files"].as_object() {
+        if !files.contains_key("world.db") {
+            return Err("manifest.json does not list world.db".into());
+        }
+        for (name, want) in files {
+            if name != "world.db" && crate::auto_backup::content::below(name).is_none() {
+                return Err(format!("manifest.json lists a path outside the backup: {name}"));
+            }
+            let path = staging.join(name);
+            let size = std::fs::symlink_metadata(&path).ok().filter(|m| m.is_file()).map(|m| m.len());
+            if size != want["size"].as_u64() || crate::originals::sha256(&path).ok().as_deref() != want["sha256"].as_str() {
+                return Err(format!("{name} is missing or not whole"));
+            }
+        }
+    }
+    let db = staging.join("world.db");
+    check_database(&db)?;
+    let sound: String = rusqlite::Connection::open(&db).and_then(|c| c.query_row("PRAGMA quick_check", [], |r| r.get(0))).map_err(|e| format!("world.db cannot be read: {e}"))?;
+    if sound != "ok" {
+        return Err("world.db is damaged".into());
+    }
+    Ok(())
+}
+
 /// `_apply_staged_restore`, for a start with no Python (ND_PYTHON_FREE): a complete stage replaces world.db (the old one kept aside),
-/// its uploads/ and maps/ merged over the live folders; an incomplete one (no world.db) is discarded
+/// its uploads/ and maps/ merged over the live folders. One that is incomplete or damaged changes nothing and is kept; only an empty folder is removed.
 pub fn apply_staged(cfg: &Config) {
     let Some(staging) = staging_dir(cfg) else { return };
     let staged_db = staging.join("world.db");
     // the database went in at an earlier start and some files did not: only they are left to do
     let database_done = staging.join(DATABASE_APPLIED).exists();
     if !staged_db.exists() && !database_done {
-        if staging.exists() {
-            eprintln!("nd-gateway: discarding an incomplete staged restore (no world.db) from {}", staging.display());
-            let _ = std::fs::remove_dir_all(&staging);
+        // fails unless the folder is empty
+        if staging.exists() && std::fs::remove_dir(&staging).is_err() {
+            eprintln!("nd-gateway: {} holds no world.db: nothing is restored from it, and it is kept", staging.display());
         }
         return;
+    }
+    let _ = std::fs::remove_file(staging.join(REFUSED));
+    if !database_done {
+        if let Err(why) = verify_stage(&staging) {
+            eprintln!("nd-gateway: the staged restore in {} was not applied, nothing was changed: {why}", staging.display());
+            let _ = std::fs::write(staging.join(REFUSED), why);
+            return;
+        }
     }
     eprintln!("nd-gateway: applying a staged Full Backup restore from {}", staging.display());
     let db_path = &cfg.db_path;
@@ -324,17 +368,36 @@ fn forget_stale_previews(staging: &Path, live: &Path) {
         return;
     }
     let staged = staging.join("uploads");
+    // only what can be made again is ever removed: a file of somebody's own that is merely named like a preview is not in this set
+    let remakeable = crate::auto_backup::content::previews(live, &crate::auto_backup::content::files(live, true));
     for (rel, size) in crate::auto_backup::content::files(&staged, false) {
-        let here = live.join(&rel);
-        let same = std::fs::metadata(&here).map(|m| m.len() == size && std::fs::read(&here).ok() == std::fs::read(staged.join(&rel)).ok());
-        // nothing there: nothing to be stale
-        if !matches!(same, Ok(false)) {
+        let stale: Vec<PathBuf> = crate::imaging::with_derived(&rel).into_iter().skip(1).filter(|p| *p != rel && remakeable.contains(p) && !staged.join(p).exists()).collect();
+        if stale.is_empty() {
             continue;
         }
-        for preview in crate::imaging::with_derived(&rel).into_iter().skip(1) {
-            if preview != rel && !staged.join(&preview).exists() {
-                let _ = std::fs::remove_file(live.join(preview));
-            }
+        let here = live.join(&rel);
+        // nothing there: nothing to be stale
+        let Ok(meta) = std::fs::metadata(&here) else { continue };
+        if meta.len() == size && same_contents(&here, &staged.join(&rel)).unwrap_or(false) {
+            continue;
+        }
+        for preview in stale {
+            let _ = std::fs::remove_file(live.join(preview));
+        }
+    }
+}
+
+/// Compared piece by piece: at a start, whole videos are not read into memory.
+fn same_contents(a: &Path, b: &Path) -> std::io::Result<bool> {
+    let (mut a, mut b) = (std::fs::File::open(a)?, std::fs::File::open(b)?);
+    let (mut x, mut y) = (vec![0u8; 64 * 1024], vec![0u8; 64 * 1024]);
+    loop {
+        let n = a.read(&mut x)?;
+        if n == 0 {
+            return Ok(b.read(&mut y)? == 0);
+        }
+        if b.read_exact(&mut y[..n]).is_err() || x[..n] != y[..n] {
+            return Ok(false);
         }
     }
 }
@@ -425,6 +488,25 @@ mod tests {
         let mut zip = open_zip(&archive).unwrap();
         let error = inspect_backup(&mut zip, &dir.path().join("checked.db")).err().unwrap();
         assert!(matches!(error, CheckError::Message(message) if message.contains("manifest.json")));
+    }
+
+    #[test]
+    fn a_start_removes_only_previews_that_can_be_made_again() {
+        let dir = tempfile::tempdir().unwrap();
+        let (staging, live) = (dir.path().join("staging"), dir.path().join("live"));
+        std::fs::create_dir_all(staging.join("uploads")).unwrap();
+        std::fs::create_dir_all(&live).unwrap();
+        std::fs::write(staging.join("manifest.json"), r#"{"previews_left_out":1}"#).unwrap();
+        for name in ["made", "own"] {
+            image::DynamicImage::new_rgb8(900, 900).save(live.join(format!("{name}.png"))).unwrap();
+            std::fs::write(staging.join(format!("uploads/{name}.png")), b"the picture of the backup").unwrap();
+        }
+        let webp = |name: &str, side: u32| std::fs::write(live.join(name), webp::Encoder::from_rgb(&vec![7; (side * side * 3) as usize], side, side).encode_lossless().to_vec()).unwrap();
+        webp("made_thumb.webp", 440);
+        webp("own_thumb.webp", 300);
+        forget_stale_previews(&staging, &live);
+        assert!(!live.join("made_thumb.webp").exists(), "it showed the picture that is replaced");
+        assert!(live.join("own_thumb.webp").exists(), "somebody's own file");
     }
 
     #[test]

@@ -299,6 +299,11 @@ fn export_hub(db: &rusqlite::Connection, c: &mut serde_json::Map<String, serde_j
     if manifest.is_object() && staged.with_file_name("database-applied").exists() {
         manifest["files_pending"] = serde_json::json!(true);
     }
+    if manifest.is_object() {
+        if let Ok(why) = std::fs::read_to_string(staged.with_file_name(crate::restore::REFUSED)) {
+            manifest["refused"] = serde_json::json!(why);
+        }
+    }
     c.insert("staged_restore_manifest".into(), manifest);
     c.insert("restore_confirm_name".into(), name);
     Some(())

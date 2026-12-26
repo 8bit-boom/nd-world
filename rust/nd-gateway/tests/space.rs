@@ -49,9 +49,14 @@ fn webp(side: u32) -> Vec<u8> {
 /// Ten files of known sizes: (path, bytes)
 fn fixture(t: &TestApp) {
     let d = t.dir.path();
-    write(d, "uploads/portraits/a.png", &[1; 1000]);
+    // a real 10x1 picture, so that its thumbnail is known to be one; padded to a round size
+    let mut small = std::io::Cursor::new(vec![]);
+    image::DynamicImage::new_rgb8(10, 1).write_to(&mut small, image::ImageFormat::Png).unwrap();
+    let mut picture = small.into_inner();
+    picture.resize(1000, 0);
+    write(d, "uploads/portraits/a.png", &picture);
     write(d, "uploads/portraits/a_thumb.webp", &webp(10));
-    write(d, "uploads/portraits/twin.png", &[1; 1000]);
+    write(d, "uploads/portraits/twin.png", &picture);
     write(d, "uploads/photos/b.JPG", &[2; 3000]);
     write(d, "uploads/video/c.mp4", &[3; 5000]);
     write(d, "uploads/audio/d.wav", &[4; 700]);

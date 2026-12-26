@@ -1047,9 +1047,9 @@ async fn previews_stay_behind_and_are_made_again() {
     seed(&t);
     let data = t.dir.path().to_path_buf();
     let up = data.join("uploads/portraits");
-    picture(&up.join("alva.png"), 900, 1);
+    picture(&up.join("alva.png"), 3000, 1);
     picture(&up.join("alva_thumb.avif"), 440, 1);
-    picture(&up.join("alva_display.webp"), 900, 1);
+    picture(&up.join("alva_display.webp"), 2560, 1);
     // these only look like previews: nothing they could be made from, or too large to be one
     picture(&up.join("lost_thumb.webp"), 100, 2);
     picture(&up.join("own.png"), 900, 3);
@@ -1106,7 +1106,7 @@ async fn previews_stay_behind_and_are_made_again() {
     // the whole server, over a picture that has changed since: its old previews would show the new one, so they go
     let full = list.iter().find(|s| s["kind"] == "full").unwrap()["id"].clone();
     let original = std::fs::read(up.join("alva.png")).unwrap();
-    picture(&up.join("alva.png"), 900, 200);
+    picture(&up.join("alva.png"), 3000, 200);
     picture(&up.join("alva_thumb.avif"), 440, 200);
     let own_thumb = std::fs::read(up.join("own_thumb.webp")).unwrap();
     let confirm = get(&t, API).await.1["confirm_name"].as_str().unwrap().to_string();
@@ -1136,7 +1136,11 @@ async fn each_destination_chooses_the_world_copies_and_the_smallest_size() {
         body.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
         body
     };
+    std::os::unix::fs::symlink(t.dir.path().join("maps"), t.dir.path().join("uploads/linked")).unwrap();
     assert_eq!(run(&t).await["ok"], true);
+    let warning = get(&t, API).await.1["destinations"][0]["last"]["warning"].to_string();
+    assert!(warning.contains("uploads/linked"), "a link nothing follows is said: {warning}");
+    std::fs::remove_file(t.dir.path().join("uploads/linked")).unwrap();
     let worlds = |list: &[Value]| list.iter().filter(|s| s["kind"] == "world").map(|s| s["id"].clone()).collect::<Vec<_>>();
     let before = worlds(&snapshots(&t, &one).await);
     assert_eq!(before.len(), 2);
@@ -1182,6 +1186,7 @@ async fn a_backup_divided_over_two_places_comes_back_whole_and_overwrites_nothin
     let t = start("ab_divided.db").await;
     seed_media(&t);
     let data = t.dir.path().to_path_buf();
+    write(&data, "uploads/maps/town.png", &noise(16, 30_000));
     let secret = passphrase(&t).await;
     let away = tempfile::tempdir().unwrap();
     let (first, second) = (away.path().join("most"), away.path().join("media"));
@@ -1233,4 +1238,11 @@ async fn a_backup_divided_over_two_places_comes_back_whole_and_overwrites_nothin
     let now = live_tree(&data).into_iter().map(|(p, b, _)| (p, b)).collect::<Vec<_>>();
     let expected: Vec<_> = original.into_iter().map(|(p, b)| if p.ends_with("uploads/video/intro.mp4") { (p, b"newer".to_vec()) } else { (p, b) }).collect();
     assert_eq!(now, expected);
+
+    // the map has a picture of another kind now: the backup's must not come to stand in front of it
+    std::fs::remove_file(data.join("uploads/maps/town.png")).unwrap();
+    write(&data, "uploads/maps/town.jpg", b"the current map");
+    ok(&t, &format!("{API}/destinations/{most}/restore"), json!({"snapshot": a["id"], "action": "add_files"})).await;
+    assert_eq!(finished(&t).await["ok"], true);
+    assert!(!data.join("uploads/maps/town.png").exists(), "not added beside town.jpg");
 }

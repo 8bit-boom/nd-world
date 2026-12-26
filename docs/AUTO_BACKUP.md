@@ -167,8 +167,10 @@ On *Export & Backup*, **Archive for cold storage** makes a complete copy of the 
 its own, so that damage stays in one file. It is read back and compared with the server's files before it is offered, needs that much free disk space while it
 is made, and stays on the server until you delete it. A password (optional) encrypts contents and names; the server does not keep it.
 
-**Getting data back.** Put all parts in one folder and open `.7z.001` (or the single `.7z`) with 7-Zip or PeaZip. Unpack everything into a folder named
-`restore_staging` inside the server's data folder (`/data/restore_staging`, so that `/data/restore_staging/world.db` exists), then restart the server: it is
-applied like any staged restore, and the current database is kept aside. For a small server (under 8 GB and 20,000 files) you can instead zip the unpacked
-contents (with `world.db` at the top of the zip) and upload it under *Restore a Full Backup*.
-
+**Getting data back.** Put all parts in one folder and open `.7z.001` (or the single `.7z`) with 7-Zip or PeaZip. Unpack everything into a **new folder under
+another name**, for example `/data/restore_unpack` (so that `/data/restore_unpack/world.db` and `/data/restore_unpack/manifest.json` exist). Only when the
+unpacking has finished without errors, **rename** that folder to `/data/restore_staging` and restart the server. The start checks every file against the list
+in `manifest.json` and the database itself before it changes anything; if something is missing or cut short, nothing is changed, the folder is kept and the
+reason is shown on *Export & Backup* (and in `restore-refused.txt` in the folder). The current database is kept aside. For a small server (under 8 GB and
+20,000 files) you can instead zip the unpacked contents (with `world.db` at the top of the zip) and upload it under *Restore a Full Backup*.
+Symbolic links and unreadable folders are not in the archive; they are listed beside it.

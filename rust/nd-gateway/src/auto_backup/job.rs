@@ -332,6 +332,7 @@ pub fn run(cfg: &Config, slot: &Slot, only: Option<&str>) -> Result<Value, Strin
         };
         Ok(Staged { host: host(&settings::instance(cfg)?), full, worlds, failed })
     });
+    let skipped = stage::skipped(cfg);
     let mut report = vec![];
     let mut failed = vec![];
     for dest in &chosen {
@@ -340,6 +341,11 @@ pub fn run(cfg: &Config, slot: &Slot, only: Option<&str>) -> Result<Value, Strin
             Ok(staged) => destination_run(cfg, &s, dest, staged, slot, &mut totals),
             Err(e) => Err(e.clone()),
         };
+        if !skipped.is_empty() {
+            let some = skipped.iter().take(5).cloned().collect::<Vec<_>>().join(", ");
+            let note = format!("Not backed up: {} links or unreadable folders ({some})", skipped.len());
+            totals.warning = [totals.warning.as_str(), note.as_str()].into_iter().filter(|w| !w.is_empty()).collect::<Vec<_>>().join(" ");
+        }
         let worlds = totals.worlds;
         record(cfg, &dest.id, &result, &totals);
         if let Err(e) = &result {

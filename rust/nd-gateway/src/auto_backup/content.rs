@@ -97,11 +97,43 @@ pub fn manifest_fields(manifest: &mut Value, content: Content, omitted: &Omitted
     manifest["omitted"] = json!(omitted);
 }
 
-/// Notes how many previews a snapshot does without.
-pub fn note_previews(manifest: &mut Value, count: usize) {
-    if count > 0 {
-        manifest["previews_left_out"] = json!(count);
+/// Notes the previews a snapshot does without: how many, and which (paths under `uploads/`).
+pub fn note_previews(manifest: &mut Value, previews: &BTreeSet<PathBuf>) {
+    if !previews.is_empty() {
+        manifest["previews_left_out"] = json!(previews.len());
+        manifest["previews_left"] = json!(previews.iter().map(|p| p.to_string_lossy().to_string()).collect::<Vec<_>>());
     }
+}
+
+/// What a copy of `dir` silently does without: symbolic links, other special files, and folders that cannot be read (paths relative to `dir`).
+pub fn skipped(dir: &Path, skip_work: bool) -> Vec<String> {
+    let mut out = vec![];
+    let mut stack = vec![dir.to_path_buf()];
+    let name_of = |p: &Path| p.strip_prefix(dir).unwrap_or(p).to_string_lossy().to_string();
+    while let Some(at) = stack.pop() {
+        let entries = match std::fs::read_dir(&at) {
+            Ok(entries) => entries,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
+            Err(_) => {
+                out.push(name_of(&at));
+                continue;
+            }
+        };
+        for e in entries.flatten() {
+            let name = e.file_name();
+            let name = name.to_string_lossy();
+            if skip_work && (name.starts_with('.') || name == "_chunks" || name == "_gateway") {
+                continue;
+            }
+            match e.file_type() {
+                Ok(kind) if kind.is_dir() => stack.push(e.path()),
+                Ok(kind) if kind.is_file() => {}
+                _ => out.push(name_of(&e.path())),
+            }
+        }
+    }
+    out.sort();
+    out
 }
 
 pub fn omitted_of(manifest: &Value) -> Omitted {
@@ -118,38 +150,53 @@ pub fn below(key: &str) -> Option<(&str, &Path)> {
 /// Previews the app makes itself from a picture (`imaging`): the grid thumbnail and the lightbox's display copy, and the longest side each can have.
 const PREVIEWS: [(&str, u32); 2] = [("_thumb", 440), ("_display", 2560)];
 
-/// Pictures a preview can be made again from.
-const ORIGINALS: [&str; 6] = ["jpg", "jpeg", "png", "webp", "gif", "avif"];
+/// Pictures a preview can be made again from. Not AVIF: what this server can decode it with loses transparency.
+const ORIGINALS: [&str; 5] = ["jpg", "jpeg", "png", "webp", "gif"];
 
 fn lower_ext(p: &Path) -> String {
     p.extension().and_then(|e| e.to_str()).unwrap_or("").to_ascii_lowercase()
 }
 
-/// The longest side of an AVIF or WebP picture, from its header alone.
-fn longest_side(path: &Path) -> Option<u32> {
+/// The size of an AVIF or WebP picture, from its header alone.
+fn size_of(path: &Path) -> Option<(u32, u32)> {
     use std::io::Read;
     let mut head = Vec::new();
     std::fs::File::open(path).ok()?.take(64 * 1024).read_to_end(&mut head).ok()?;
     if head.starts_with(b"RIFF") {
-        let (w, h) = image::ImageReader::open(path).ok()?.with_guessed_format().ok()?.into_dimensions().ok()?;
-        return Some(w.max(h));
+        return image::ImageReader::open(path).ok()?.with_guessed_format().ok()?.into_dimensions().ok();
     }
     // AVIF: every `ispe` box says the size of a picture in the file
     let number = |at: usize| head.get(at..at + 4).map(|b| u32::from_be_bytes([b[0], b[1], b[2], b[3]]));
-    head.windows(4).enumerate().filter(|(_, w)| *w == b"ispe").filter_map(|(i, _)| Some(number(i + 8)?.max(number(i + 12)?))).max()
+    head.windows(4).enumerate().filter(|(_, w)| *w == b"ispe").filter_map(|(i, _)| Some((number(i + 8)?, number(i + 12)?))).max_by_key(|(w, h)| u64::from(*w) * u64::from(*h))
 }
 
-/// Which of `files` (below `dir`) are previews that can be made again: named `..._thumb` or `..._display`, AVIF or WebP, no larger than such a preview is,
-/// and with the picture they are made from in the same folder. Anything else of that name is somebody's own file.
+/// Whether `size` is exactly what this app makes of the picture `original` for a preview of at most `max`: upright, or (made by an earlier version) as stored.
+fn made_from(original: &Path, size: (u32, u32), max: u32, thumbnail: bool) -> bool {
+    let Ok((w, h)) = image::image_dimensions(original) else { return false };
+    [(w, h), (h, w)].into_iter().any(|(w, h)| match crate::imaging::thumbnail_size(w, h, max) {
+        Some(small) => small == size,
+        // a thumbnail of a small picture keeps its size; no display copy is made of one
+        None => thumbnail && (w, h) == size,
+    })
+}
+
+/// Which of `files` (below `dir`) are previews that can be made again: named `..._thumb` or `..._display`, AVIF or WebP, exactly the size this app makes such
+/// a preview of the picture beside it, which is not an AVIF. Anything else of that name is somebody's own file.
 pub fn previews(dir: &Path, files: &[(PathBuf, u64)]) -> BTreeSet<PathBuf> {
     let stem = |p: &Path| p.file_stem().and_then(|s| s.to_str()).map(str::to_string);
     let is_preview_name = |s: &str| PREVIEWS.iter().any(|(suffix, _)| s.ends_with(suffix));
-    // (folder and name without ending) -> whether one of those originals is not a GIF
-    let mut originals: BTreeMap<PathBuf, bool> = BTreeMap::new();
+    // (folder and name without ending) -> the pictures of that name
+    let mut originals: BTreeMap<PathBuf, Vec<&PathBuf>> = BTreeMap::new();
+    let mut avif: BTreeSet<PathBuf> = BTreeSet::new();
     for (rel, _) in files {
         let ext = lower_ext(rel);
-        if ORIGINALS.contains(&ext.as_str()) && stem(rel).is_some_and(|s| !is_preview_name(&s)) {
-            *originals.entry(rel.with_extension("")).or_default() |= ext != "gif";
+        if stem(rel).is_none_or(|s| is_preview_name(&s)) {
+            continue;
+        }
+        if ext == "avif" {
+            avif.insert(rel.with_extension(""));
+        } else if ORIGINALS.contains(&ext.as_str()) {
+            originals.entry(rel.with_extension("")).or_default().push(rel);
         }
     }
     files
@@ -162,7 +209,11 @@ pub fn previews(dir: &Path, files: &[(PathBuf, u64)]) -> BTreeSet<PathBuf> {
             PREVIEWS.iter().any(|(suffix, max)| {
                 let Some(base) = name.strip_suffix(suffix) else { return false };
                 // no display copy is made of a GIF
-                originals.get(&rel.with_file_name(base)).is_some_and(|still| *still || *suffix == "_thumb") && longest_side(&dir.join(rel)).is_some_and(|side| side <= *max)
+                let base = rel.with_file_name(base);
+                let Some(made_of) = originals.get(&base).filter(|_| !avif.contains(&base)) else { return false };
+                let Some(size) = size_of(&dir.join(rel)) else { return false };
+                // no display copy is made of a GIF
+                made_of.iter().filter(|o| *suffix == "_thumb" || lower_ext(o) != "gif").any(|o| made_from(&dir.join(o), size, *max, *suffix == "_thumb"))
             })
         })
         .map(|(rel, _)| rel.clone())
@@ -306,25 +357,27 @@ mod tests {
     #[test]
     fn only_a_preview_that_can_be_made_again_counts_as_one() {
         let dir = tempfile::tempdir().unwrap();
-        let webp = |name: &str, side: u32| {
-            std::fs::write(dir.path().join(name), webp::Encoder::from_rgb(&vec![7; (side * 3) as usize], side, 1).encode_lossless().to_vec()).unwrap();
+        let webp = |name: &str, w: u32, h: u32| {
+            std::fs::write(dir.path().join(name), webp::Encoder::from_rgb(&vec![7; (w * h * 3) as usize], w, h).encode_lossless().to_vec()).unwrap();
         };
-        let avif = |name: &str, side: u32| {
-            let img = image::DynamicImage::new_rgb8(side, 2);
-            img.save_with_format(dir.path().join(name), image::ImageFormat::Avif).unwrap();
-        };
-        std::fs::write(dir.path().join("a.png"), b"x").unwrap();
-        std::fs::write(dir.path().join("g.gif"), b"x").unwrap();
-        std::fs::write(dir.path().join("big.jpg"), b"x").unwrap();
-        webp("a_thumb.webp", 440);
-        avif("a_display.avif", 2560);
-        avif("g_thumb.avif", 100);
-        avif("g_display.avif", 100);
-        webp("big_thumb.webp", 441);
-        avif("big_display.avif", 2561);
-        webp("lost_thumb.webp", 20);
-        std::fs::write(dir.path().join("a_thumb.avif"), b"not a picture").unwrap();
+        let picture = |name: &str, w: u32, h: u32| image::DynamicImage::new_rgb8(w, h).save(dir.path().join(name)).unwrap();
+        picture("a.png", 3000, 30);
+        picture("g.gif", 100, 20);
+        picture("small.jpg", 80, 40);
+        picture("own.jpg", 900, 900);
+        webp("a_thumb.webp", 440, 4);
+        webp("a_display.webp", 2560, 26);
+        webp("g_thumb.webp", 100, 20);
+        webp("g_display.webp", 100, 20);
+        webp("small_thumb.webp", 80, 40);
+        // somebody's own files that are only named like previews
+        webp("own_thumb.webp", 300, 200);
+        webp("own_display.webp", 900, 900);
+        webp("lost_thumb.webp", 20, 20);
+        // a preview of an AVIF cannot be made again with its transparency
+        image::DynamicImage::new_rgba8(60, 60).save_with_format(dir.path().join("clear.avif"), image::ImageFormat::Avif).unwrap();
+        webp("clear_thumb.webp", 60, 60);
         let found: Vec<String> = previews(dir.path(), &files(dir.path(), false)).iter().map(|p| p.to_string_lossy().to_string()).collect();
-        assert_eq!(found, ["a_display.avif", "a_thumb.webp", "g_thumb.avif"]);
+        assert_eq!(found, ["a_display.webp", "a_thumb.webp", "g_thumb.webp", "small_thumb.webp"]);
     }
 }
