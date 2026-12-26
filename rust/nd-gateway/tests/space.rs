@@ -162,7 +162,7 @@ async fn every_lossy_or_deleting_control_says_so_beside_it() {
     assert!(import.contains("aria-describedby=\"convert-images-hint\""));
     assert!(element(&import, "convert-images-hint").contains("The originals are moved aside and take space until you remove them; until then Undo puts them back."));
     assert!(element(&import, "conversions-remove-hint").contains("This cannot be undone."));
-    assert!(import.contains("if (!confirm(document.getElementById('convert-images-hint')"));
+    assert!(import.contains("if (!confirm(about + document.getElementById('convert-images-hint').textContent.trim()))"), "the confirmation repeats the hint");
 
     let video = page(&t, "/video").await;
     assert!(video.contains("aria-describedby=\"video-convert-hint\""));
