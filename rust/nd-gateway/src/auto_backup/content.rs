@@ -26,6 +26,14 @@ const VIDEO_AUDIO: &[&str] = &[
 
 const TEXT: &[&str] = &["json", "jsonl", "ndjson", "txt", "md", "markdown", "csv", "tsv", "yaml", "yml", "toml", "xml", "html", "htm", "css", "js", "vtt", "srt"];
 
+/// The folder under `uploads/` for AI model files uploaded to be imported. Automatic backups never take it: a model is gigabytes and can be downloaded again.
+pub const MODELS: &str = "ollama_models";
+
+/// Whether `rel` (below `uploads/`) is such a model file.
+pub fn model_file(root: &str, rel: &Path) -> bool {
+    root == "uploads" && rel.starts_with(MODELS)
+}
+
 /// Folders under `uploads/` that hold recordings, whatever their files are called.
 const RECORDINGS: [&str; 2] = ["live", "session_audio"];
 
@@ -250,7 +258,7 @@ pub fn files(dir: &Path, skip_work: bool) -> Vec<(PathBuf, u64)> {
 pub fn filtered_tree(content: Content, root: &str, from: &Path, to: &Path, previews: &BTreeSet<PathBuf>, omitted: &mut Omitted) -> std::io::Result<()> {
     crate::auto_backup::settings::make_dir(to)?;
     for (rel, size) in files(from, root == "uploads") {
-        if previews.contains(&rel) {
+        if previews.contains(&rel) || model_file(root, &rel) {
             continue;
         }
         if !content.keeps(root, &rel, size) {

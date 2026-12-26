@@ -450,6 +450,7 @@
  "Could be saved without losing quality (estimates)": "Se podría ahorrar sin perder calidad (estimaciones)",
  "Automatic backups hold, before compression": "Las copias automáticas contienen, antes de comprimir",
  "Video and audio cannot be made smaller without losing quality.": "El vídeo y el audio no se pueden reducir sin perder calidad.",
+ "Uploaded AI model files (uploads/ollama_models) are left out of automatic backups. They stay on this server; the Full Backup download and the cold storage archive still hold them.": "Los archivos de modelos de IA subidos (uploads/ollama_models) no entran en las copias de seguridad automáticas. Se quedan en este servidor; la copia completa descargada y el archivo de almacenamiento en frío sí los incluyen.",
  "Largest files": "Archivos más grandes",
  "Find duplicates": "Buscar duplicados",
  "Find unused files": "Buscar archivos sin usar",

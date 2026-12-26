@@ -114,6 +114,9 @@ Files are judged by their ending, in any case. It applies to the whole-server an
 * An **import file** made from a partial backup holds the pictures that are on this server. For the others, importing keeps the picture an entry already has.
 
 ## Smaller backups without loss
+* **Model files are never sent**: AI model files uploaded to be imported (`uploads/ollama_models/`) stay on the server and are left out of every automatic backup, the server's
+  and each world's. A restore copies files over the server's own and removes none, so it leaves them where they are. The *Full Backup* download and the cold storage
+  archive still hold them. Backups made before this change keep their copy until they expire.
 * **Leave out previews that can be made again** (under *Schedule and retention*, on by default): the grid thumbnails (`_thumb`) and the 2,560 px copies
   (`_display`) that the app makes from a picture stay on the server but are not sent. Same quality, nothing is deleted. A file only counts as a preview when it
   is AVIF or WebP, no larger than such a preview is, and the picture it comes from is beside it. After a restore the thumbnails are made again (at start, or for

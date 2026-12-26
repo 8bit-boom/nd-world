@@ -857,6 +857,7 @@
  "Could be saved without losing quality (estimates)": "Можно сэкономить без потери качества (оценки)",
  "Automatic backups hold, before compression": "Что входит в автоматические копии (до сжатия)",
  "Video and audio cannot be made smaller without losing quality.": "Видео и звук нельзя уменьшить без потери качества.",
+ "Uploaded AI model files (uploads/ollama_models) are left out of automatic backups. They stay on this server; the Full Backup download and the cold storage archive still hold them.": "Загруженные файлы ИИ-моделей (uploads/ollama_models) не входят в автоматические резервные копии. Они остаются на этом сервере; скачиваемая полная копия и архив для холодного хранения их содержат.",
  "Largest files": "Самые большие файлы",
  "Find duplicates": "Найти дубликаты",
  "Find unused files": "Найти неиспользуемые файлы",

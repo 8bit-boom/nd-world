@@ -43,11 +43,14 @@ pub struct World {
     pub dir: PathBuf,
 }
 
-/// Folders inside `uploads/` that hold half-made files, never backed up.
+/// What is never taken from `uploads/`: folders of half-made files, and uploaded AI model files (`content::MODELS`).
 pub fn excludes(cfg: &Config) -> Vec<String> {
     let up = data_dir(cfg).join("uploads");
     let up = up.to_string_lossy().replace('\\', "\\\\").replace('*', "\\*").replace('?', "\\?").replace('[', "\\[");
-    ["_chunks", "_gateway", ".*"].iter().flat_map(|n| [format!("{up}/{n}"), format!("{up}/**/{n}")]).collect()
+    let mut out: Vec<String> = ["_chunks", "_gateway", ".*"].iter().flat_map(|n| [format!("{up}/{n}"), format!("{up}/**/{n}")]).collect();
+    // only the folder at the top: a world's own folder that happens to have this name is its own
+    out.push(format!("{up}/{}", content::MODELS));
+    out
 }
 
 pub fn full_dir(cfg: &Config) -> PathBuf {
@@ -113,6 +116,13 @@ impl Full {
         let mut omitted = Omitted::new();
         let mut roots = self.roots.clone();
         let mut previews = BTreeSet::new();
+        // the hard-linked staging folder is thrown away after the run: its links to model files go, the files themselves stay
+        if let Some((_, from)) = roots.iter().find(|(name, from)| *name == "uploads" && from.starts_with(files_dir(cfg))) {
+            match std::fs::remove_dir_all(from.join(content::MODELS)) {
+                Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(format!("The model files could not be left out: {e}")),
+                _ => {}
+            }
+        }
         if let Some((_, from)) = roots.iter().find(|(name, _)| *name == "uploads").filter(|_| skip_previews) {
             // with everything chosen and no hard links to filter, the previews go along rather than every upload being copied
             if content != Content::All || from.starts_with(files_dir(cfg)) {
@@ -181,7 +191,7 @@ pub fn estimate(cfg: &Config, skip_previews: bool) -> Value {
     for (name, root) in roots(cfg) {
         let list = content::files(&root, name == "uploads");
         let previews = if skip_previews && name == "uploads" { content::previews(&root, &list) } else { BTreeSet::new() };
-        for (rel, size) in list.into_iter().filter(|(rel, _)| !previews.contains(rel)) {
+        for (rel, size) in list.into_iter().filter(|(rel, _)| !previews.contains(rel) && !content::model_file(name, rel)) {
             for (total, c) in sum.iter_mut().zip(choices) {
                 if c.keeps(name, &rel, size) {
                     *total += size;
@@ -190,6 +200,11 @@ pub fn estimate(cfg: &Config, skip_previews: bool) -> Value {
         }
     }
     json!({"ok": true, "all": sum[0], "no_av": sum[1], "av": sum[2], "data": sum[3]})
+}
+
+/// The size of the uploaded model files, which no automatic backup takes (the cold storage archive does).
+pub fn models_bytes(cfg: &Config) -> u64 {
+    content::files(&data_dir(cfg).join("uploads").join(content::MODELS), true).iter().map(|(_, size)| size).sum()
 }
 
 pub fn files_dir(cfg: &Config) -> PathBuf {

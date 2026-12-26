@@ -1246,3 +1246,40 @@ async fn a_backup_divided_over_two_places_comes_back_whole_and_overwrites_nothin
     assert_eq!(finished(&t).await["ok"], true);
     assert!(!data.join("uploads/maps/town.png").exists(), "not added beside town.jpg");
 }
+
+#[tokio::test]
+async fn uploaded_model_files_are_never_sent_and_stay_on_the_server() {
+    if !tools() {
+        return;
+    }
+    let t = start("ab_models.db").await;
+    seed(&t);
+    let data = t.dir.path().to_path_buf();
+    write(&data, "uploads/ollama_models/big.gguf", &noise(7, 900_000));
+    write(&data, "uploads/ollama_models/_chunks/u1/000000.part", b"half");
+    // only the folder at the top is for models
+    write(&data, "uploads/portraits/ollama_models/own.txt", b"mine");
+    let secret = passphrase(&t).await;
+    let away = tempfile::tempdir().unwrap();
+    let repo = away.path().join("repo");
+    let id = destination(&t, "local", repo.to_str().unwrap(), json!({})).await;
+    let before = live_tree(&data);
+    let (_, sizes) = get(&t, &format!("{API}/estimate")).await;
+    assert!(sizes["all"].as_u64().unwrap() < std::fs::metadata(&t.cfg.db_path).unwrap().len() + 900_000 + 900_000, "{sizes}");
+    let (_, cold) = get(&t, "/api/cold-archive").await;
+    assert_eq!(cold["source_bytes"].as_u64().unwrap() - sizes["all"].as_u64().unwrap(), 900_000, "the cold storage archive still holds them: {cold}");
+
+    // everything (with and without the filtered copy for previews), then a partial choice
+    for (content, skip_previews) in [("all", true), ("all", false), ("no_av", true)] {
+        ok(&t, &format!("{API}/settings"), json!({"skip_previews": skip_previews})).await;
+        set_content(&t, &id, &repo, content).await;
+        tokio::time::sleep(Duration::from_millis(1100)).await;
+        assert_eq!(run(&t).await["ok"], true);
+        let newest = snapshots(&t, &id).await.into_iter().find(|s| s["kind"] == "full").unwrap();
+        let has = listed(&repo, &secret, newest["id"].as_str().unwrap());
+        assert!(!has.iter().any(|f| f.starts_with("uploads/ollama_models/")), "{content} {skip_previews}: {has:?}");
+        assert!(has.contains(&"uploads/portraits/ollama_models/own.txt".to_string()), "{content}: {has:?}");
+        assert!(has.contains(&"uploads/portraits/alva.png".to_string()), "{content}: {has:?}");
+        assert_eq!(live_tree(&data), before, "the model files stay on the server");
+    }
+}

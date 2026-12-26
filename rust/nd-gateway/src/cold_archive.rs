@@ -317,7 +317,7 @@ fn status(cfg: &Config) -> Value {
         let _ = std::fs::remove_dir_all(half_made(cfg));
     }
     let last = job::last_job(cfg).filter(|j| j["kind"] == "cold_archive");
-    json!({"ok": true, "job": running, "last": last, "archive": info(cfg), "source_bytes": stage::estimate(cfg, false)["all"]})
+    json!({"ok": true, "job": running, "last": last, "archive": info(cfg), "source_bytes": stage::estimate(cfg, false)["all"].as_u64().unwrap_or(0) + stage::models_bytes(cfg)})
 }
 
 #[derive(Clone)]

@@ -450,6 +450,7 @@
  "Could be saved without losing quality (estimates)": "可在不降低质量的情况下节省（估算）",
  "Automatic backups hold, before compression": "自动备份包含（压缩前）",
  "Video and audio cannot be made smaller without losing quality.": "视频和音频无法在不降低质量的情况下缩小。",
+ "Uploaded AI model files (uploads/ollama_models) are left out of automatic backups. They stay on this server; the Full Backup download and the cold storage archive still hold them.": "上传的 AI 模型文件（uploads/ollama_models）不包含在自动备份中。它们仍保留在本服务器上；下载的完整备份和冷存储归档中仍包含它们。",
  "Largest files": "最大的文件",
  "Find duplicates": "查找重复文件",
  "Find unused files": "查找未使用的文件",
