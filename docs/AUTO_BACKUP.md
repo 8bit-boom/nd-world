@@ -159,3 +159,16 @@ The `stage/` folder there holds the database copy made for the latest run (it ne
 hard links to the files, taken right after that copy: a file deleted during the run is still backed up, and the links take no extra space. A folder on
 another disk (map projects, if the accelerator folder is one) cannot be linked and is read where it is, so a file deleted during a run can be missing
 from that run's snapshot.
+
+## Archive for cold storage (7z)
+On *Export & Backup*, **Archive for cold storage** makes a complete copy of the server as one `.7z` file or as parts (`.7z.001`, `.7z.002`, …) with
+`SHA256SUMS.txt`, to keep somewhere else. It is not one of the automatic backups: it has no older versions, is made again in full each time, and contains accounts
+(with password hashes) and AI keys. The database and text are compressed (LZMA2); pictures, sound, video, PDF and archives are stored as they are, each file on
+its own, so that damage stays in one file. It is read back and compared with the server's files before it is offered, needs that much free disk space while it
+is made, and stays on the server until you delete it. A password (optional) encrypts contents and names; the server does not keep it.
+
+**Getting data back.** Put all parts in one folder and open `.7z.001` (or the single `.7z`) with 7-Zip or PeaZip. Unpack everything into a folder named
+`restore_staging` inside the server's data folder (`/data/restore_staging`, so that `/data/restore_staging/world.db` exists), then restart the server: it is
+applied like any staged restore, and the current database is kept aside. For a small server (under 8 GB and 20,000 files) you can instead zip the unpacked
+contents (with `world.db` at the top of the zip) and upload it under *Restore a Full Backup*.
+

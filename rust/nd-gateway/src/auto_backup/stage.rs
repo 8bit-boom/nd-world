@@ -614,7 +614,7 @@ pub fn worlds(cfg: &Config, snapshot: &Path) -> Result<(Vec<World>, Vec<String>)
 pub fn clean(cfg: &Config) {
     let _ = std::fs::remove_dir_all(worlds_dir(cfg));
     let _ = std::fs::remove_dir_all(files_dir(cfg));
-    for c in [Content::All, Content::NoAv, Content::Data] {
+    for c in [Content::All, Content::NoAv, Content::Av, Content::Data] {
         let _ = std::fs::remove_dir_all(base(cfg).join("stage").join(format!("files-{}", c.key())));
     }
     let _ = std::fs::remove_file(full_dir(cfg).join("world.db"));

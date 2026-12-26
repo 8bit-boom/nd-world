@@ -73,6 +73,45 @@
   </style>
   {% endif %}
 
+  {% if request.state.user and request.state.user.is_gm %}
+  <section class="export-option" id="cold-card">
+    <h2>🧊 Archive for cold storage</h2>
+    <p id="cold-hint">Same quality, nothing is deleted. Makes a complete copy to keep elsewhere. It does not replace the automatic backups: it has no older versions, and it must be made again in full each time. Contains accounts and AI keys.</p>
+    <div id="cold-form">
+      <label><span>Parts</span>
+        <select id="cold-part">
+          <option value="0">One file</option>
+          <option value="1024">1 GB each</option>
+          <option value="2048">2 GB each</option>
+          <option value="4096">4 GB each</option>
+          <option value="custom">Another size</option>
+        </select>
+      </label>
+      <label id="cold-custom-label" hidden><span>Size of a part in MB</span> <input type="number" id="cold-custom" min="1" max="1048576" value="700"></label>
+      <label><span>Password (optional)</span> <input type="password" id="cold-password" autocomplete="new-password"></label>
+      <p class="cold-dim">Without the password an archive that has one cannot be opened. The server does not keep it.</p>
+      <p id="cold-source" class="cold-dim" hidden><span>To be packed, before compression:</span> <span id="cold-source-size" translate="no"></span></p>
+      <button type="button" id="cold-make" class="btn-export" aria-describedby="cold-hint">Make the archive</button>
+    </div>
+    <div id="cold-archive" hidden>
+      <p><span>Archive made:</span> <span id="cold-made" translate="no"></span></p>
+      <ul id="cold-parts"></ul>
+      <p class="cold-dim">Keep all the parts together and open the first one with 7-Zip or PeaZip.</p>
+      <button type="button" id="cold-check" class="btn-export">Check the parts</button>
+      <p id="cold-delete-hint" class="nd-warn" style="color:var(--danger,#d94848)"><span>Deletes this archive from the server. Downloaded copies are not affected. This cannot be undone here.</span> <span id="cold-delete-size" translate="no"></span></p>
+      <button type="button" id="cold-delete" class="btn-export" aria-describedby="cold-delete-hint">Delete the archive</button>
+    </div>
+    <p id="cold-message" role="status" aria-live="polite"></p>
+  </section>
+  <script src="/static/js/cold-archive.js?v={{ asset_v('js/cold-archive.js') }}" defer></script>
+  <style>
+    #cold-card label{display:block;margin:.5rem 0}
+    #cold-card select,#cold-card input{display:block;max-width:100%;box-sizing:border-box;margin-top:.2rem}
+    #cold-card ul{padding-left:1.1rem;overflow-wrap:anywhere}
+    #cold-card .cold-dim{color:var(--text-dim);font-size:.85rem}
+  </style>
+  {% endif %}
+
   <section id="snapshots-card" class="export-option">
     <h2>🗂 Database snapshots</h2>
     <p>Database snapshots in ND_BACKUP_DIR (pictures and uploads are not included; use the Full Backup for those).</p>

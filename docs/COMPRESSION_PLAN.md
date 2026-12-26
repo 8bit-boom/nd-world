@@ -495,3 +495,6 @@ Pass 1 replaces these numbers with real ones.
   even one without a settings row, keeps AVIF. The offer's answer is remembered in `lossless_offer.done` beside the database. Studio's PNGs could not be checked.
 * **Pass 8** never writes over a file that already has the new name. A stop while converting is cleared by the next conversion; after an undo the converted files
   are deleted only when nothing current names them.
+* **Pass 9**: re-zipping for the Full Backup restore does not work above 8 GB or 20,000 files (that restore's limits), so the documented way back is to unpack
+  into `restore_staging/` in the data folder and restart.
+

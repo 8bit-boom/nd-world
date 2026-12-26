@@ -1205,6 +1205,8 @@ async fn a_backup_divided_over_two_places_comes_back_whole_and_overwrites_nothin
     assert!(in_b.contains(&"uploads/audio/theme.MP3".to_string()) && !in_b.contains(&"uploads/portraits/alva.png".to_string()), "{in_b:?}");
     assert!(in_a.contains(&"world.db".to_string()) && in_b.contains(&"world.db".to_string()));
     assert_eq!(in_a.iter().filter(|f| in_b.contains(f)).collect::<Vec<_>>(), [&"world.db".to_string()], "no file is sent twice");
+    let left: Vec<_> = std::fs::read_dir(data.join("auto_backup/stage")).unwrap().flatten().map(|e| e.file_name().to_string_lossy().to_string()).filter(|n| n.starts_with("files") || n == "worlds").collect();
+    assert!(left.is_empty(), "staged files are removed after a run: {left:?}");
 
     // the server is lost
     std::fs::remove_dir_all(data.join("uploads")).unwrap();

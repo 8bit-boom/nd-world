@@ -35,6 +35,7 @@ pub mod tiles;
 pub mod share;
 pub mod space;
 pub mod compress;
+pub mod cold_archive;
 pub mod originals;
 pub mod devtools;
 pub mod charsheets;
@@ -415,6 +416,9 @@ async fn handle_inner(State(app): State<App>, req: Request<Body>) -> Response {
     }
     if req.method() == axum::http::Method::POST && req.uri().path() == "/settings/lossless-offer" {
         return settings::lossless_offer(app.cfg.clone(), req).await;
+    }
+    if cold_archive::handles(req.method(), req.uri().path()) {
+        return cold_archive::serve(app.cfg.clone(), req).await;
     }
     if originals::handles(req.method(), req.uri().path()) {
         return originals::serve(app.cfg.clone(), req).await;

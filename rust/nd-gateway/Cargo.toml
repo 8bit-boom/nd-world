@@ -61,7 +61,7 @@ ttf-parser = { version = "0.25", default-features = false, features = ["std", "g
 webp = { version = "0.3", default-features = false }
 # archive import (archive_import/): names of zip entries written without the UTF-8 flag (CP866 / CP1251), and 7z read-only (LZMA/LZMA2/BCJ/Delta; always opened with a memory limit)
 encoding_rs = "0.8"
-sevenz-rust2 = { version = "0.28", default-features = false }
+sevenz-rust2 = { version = "0.28", default-features = false, features = ["compress", "aes256"] }   # also writes the cold-storage archive (cold_archive)
 
 # RAR reader (read-only: no writer, no encryption, no recovery, no threads, no CJK name detection)
 rars = { version = "=0.13.5", default-features = false, optional = true }
