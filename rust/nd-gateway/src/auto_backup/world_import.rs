@@ -654,6 +654,9 @@ pub fn import(cfg: &Config, unpacked: &Path, old_world: i64, date: &str, missing
         match move_files(&note) {
             Ok(()) => {
                 let _ = std::fs::remove_file(path);
+                if manifest["previews_left_out"].as_u64().unwrap_or(0) > 0 {
+                    crate::imaging::thumbnail_missing(cfg, note.moves.iter().map(|(_, to)| to.clone()).filter(|to| to.starts_with(&uploads)).collect());
+                }
             }
             Err(e) => {
                 eprintln!("nd-gateway: the restored world \"{}\" lacks files until the next start: {e}", note.slug);

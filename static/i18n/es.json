@@ -461,7 +461,6 @@
  "Previews the app can make again": "Vistas previas que la app puede recrear",
  "Documents and text": "Documentos y texto",
  "Other files": "Otros archivos",
- "Small previews, made from the pictures.": "Vistas pequeñas hechas a partir de las imágenes.",
  "JPEG pictures, packed byte for byte": "Imágenes JPEG empaquetadas byte a byte",
  "Not available in this version.": "No disponible en esta versión.",
  "PNG pictures as lossless WebP": "Imágenes PNG como WebP sin pérdida",
@@ -479,5 +478,16 @@
  "No reference found": "Sin referencias encontradas",
  "This can be wrong; nothing is deleted here.": "Puede estar equivocado; aquí no se elimina nada.",
  "Recordings and session media are not checked.": "No se revisan las grabaciones ni los medios de sesión.",
- "Every file is referred to somewhere.": "Todos los archivos están referenciados en algún sitio."
+ "Every file is referred to somewhere.": "Todos los archivos están referenciados en algún sitio.",
+ "Each world on its own, to this destination": "Cada mundo por separado, en este destino",
+ "As set under Schedule and retention": "Como indique Programación y retención",
+ "Yes": "Sí",
+ "No": "No",
+ "One world alone cannot be restored from here; the whole server can.": "Desde aquí no se puede restaurar un solo mundo; el servidor entero sí.",
+ "Smallest size": "Tamaño mínimo",
+ "Same quality, nothing extra is deleted. Slower, and uses more upload and download when old backups are cleaned up.": "Misma calidad, no se elimina nada de más. Es más lento y usa más subida y descarga al limpiar copias antiguas.",
+ "Leave out previews that can be made again": "Omitir vistas previas que se pueden recrear",
+ "Same quality, nothing is deleted. Small previews are made again after a restore.": "Misma calidad, no se elimina nada. Las vistas previas se vuelven a crear tras restaurar.",
+ "Free there:": "Libre allí:",
+ "Can be left out of automatic backups (on by default).": "Se pueden omitir en las copias automáticas (activado por defecto)."
 }

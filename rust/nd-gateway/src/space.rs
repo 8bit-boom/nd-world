@@ -135,7 +135,7 @@ fn overview(cfg: &Config) -> Value {
         // estimates from the measurements of docs/COMPRESSION_PLAN.md section 2
         "estimate": {"jpeg": bytes("jpeg") * 22 / 100, "png": bytes("png") * 34 / 100, "preview": bytes("preview"), "wav_files": files.iter().filter(|f| f.rel.extension().is_some_and(|e| e.eq_ignore_ascii_case("wav"))).map(|f| f.size).sum::<u64>()},
         "not_in_backups": {"pre_upgrade": folder_size(&data.join("pre-upgrade")), "map_tiles": folder_size(&data.join("map_tiles"))},
-        "choices": stage::estimate(cfg),
+        "choices": stage::estimate(cfg, settings::load(cfg).map(|s| s.skip_previews).unwrap_or(true)),
     })
 }
 

@@ -148,6 +148,16 @@
       </div>
       <p id="ab-estimate" class="ab-dim" hidden><span>This choice holds now, before compression:</span> <span id="ab-estimate-size" translate="no"></span></p>
       <p id="ab-content-changed" class="ab-warn" hidden>Backups made before this change are kept as they are, and still take space there.</p>
+      <label><span>Each world on its own, to this destination</span>
+        <select name="worlds" id="ab-worlds">
+          <option value="">As set under Schedule and retention</option>
+          <option value="yes">Yes</option>
+          <option value="no">No</option>
+        </select>
+      </label>
+      <p id="ab-worlds-off" class="ab-dim" hidden>One world alone cannot be restored from here; the whole server can.</p>
+      <label class="ab-check"><input type="checkbox" name="tight" aria-describedby="ab-tight-hint"> <span>Smallest size</span></label>
+      <p id="ab-tight-hint" class="ab-dim">Same quality, nothing extra is deleted. Slower, and uses more upload and download when old backups are cleaned up.</p>
       <label class="ab-check"><input type="checkbox" name="encrypted" checked> <span>Encrypt (recommended)</span></label>
       <p id="ab-plain-warning" class="ab-warn" hidden>Not encrypted: anyone who can read the destination can read every world, the accounts and the server's settings.</p>
       <details>
@@ -179,6 +189,8 @@
       <p id="ab-keep-hint" class="ab-warn">Backups older than this are deleted from the destination. This cannot be undone.</p>
       <label><span>Check the backups every (days, 0 = never)</span> <input type="number" name="check_days" min="0" max="365"></label>
       <label class="ab-check"><input type="checkbox" name="worlds"> <span>Also back up each world on its own</span></label>
+      <label class="ab-check"><input type="checkbox" name="skip_previews" aria-describedby="ab-previews-hint"> <span>Leave out previews that can be made again</span></label>
+      <p id="ab-previews-hint" class="ab-dim">Same quality, nothing is deleted. Small previews are made again after a restore.</p>
       <div><button type="submit" class="btn-primary">Save schedule</button></div>
       <p id="ab-settings-message" role="status" aria-live="polite"></p>
     </form>

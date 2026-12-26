@@ -131,7 +131,7 @@ fn status(cfg: &Config, confirm_name: &str, server: &BTreeSet<String>) -> Result
             // a copy on the machine nd-world runs on is lost with it (a hint: see discover::server_hosts)
             let at = d.options.get("host").or_else(|| d.options.get("url")).map(|a| discover::host_of(a));
             json!({"same_machine": at.is_some_and(|a| server.contains(&a)), "id": d.id, "name": d.name, "kind": d.kind, "path": d.path, "encrypted": d.encrypted, "own_passphrase": d.own_passphrase.is_some(),
-                "enabled": d.enabled, "content": content::Content::parse(&d.content).unwrap_or_default().key(), "fields": d.options, "secrets_saved": secrets, "last": state.destinations.get(&d.id)})
+                "enabled": d.enabled, "content": content::Content::parse(&d.content).unwrap_or_default().key(), "worlds": d.worlds, "tight": d.tight, "fields": d.options, "secrets_saved": secrets, "last": state.destinations.get(&d.id)})
         })
         .collect();
     let kinds: Vec<Value> = settings::KINDS
@@ -144,7 +144,7 @@ fn status(cfg: &Config, confirm_name: &str, server: &BTreeSet<String>) -> Result
         "tools": {"restic": engine::tool("restic").is_some(), "rclone": engine::tool("rclone").is_some()},
         "passphrase": {"exists": s.passphrase.is_some(), "confirmed": s.confirmed, "value": if s.confirmed { None } else { s.passphrase.clone() }},
         "schedule": {"mode": s.schedule.mode, "hour": s.schedule.hour, "weekday": s.schedule.weekday},
-        "keep": s.keep, "check_days": s.check_days, "worlds": s.worlds,
+        "keep": s.keep, "check_days": s.check_days, "worlds": s.worlds, "skip_previews": s.skip_previews,
         "destinations": destinations, "kinds": kinds,
         "job": job::current(cfg), "last_job": job::last_job(cfg),
         "restore_waiting": settings::data_dir(cfg).join("restore_staging").join("world.db").exists(),
@@ -175,6 +175,9 @@ fn save_schedule(cfg: &Config, input: &Value) -> Result<(), String> {
         }
         if let Some(v) = input.get("worlds").and_then(Value::as_bool) {
             s.worlds = v;
+        }
+        if let Some(v) = input.get("skip_previews").and_then(Value::as_bool) {
+            s.skip_previews = v;
         }
         Ok(())
     })
@@ -306,7 +309,11 @@ fn test_destination(cfg: &Config, id: &str) -> Result<Value, String> {
     } else {
         "The connection works. No backups there yet: the first run makes the repository"
     };
-    Ok(json!({"ok": there || !dest.initialized, "repository": there, "message": message}))
+    let free = repo.free_space();
+    let content = content::Content::parse(&dest.content).unwrap_or_default();
+    let warning = free.and_then(|free| job::room_warning(cfg, &repo, content, s.skip_previews, free));
+    let warning = warning.filter(|_| !there);
+    Ok(json!({"ok": there || !dest.initialized, "repository": there, "message": message, "free_bytes": free, "warning": warning}))
 }
 
 fn start_restore(cfg: &Arc<Config>, id: String, input: &Value, confirm_name: &str) -> Response<Body> {
@@ -358,7 +365,7 @@ fn answer(cfg: &Arc<Config>, route: Route, input: Value, confirm_name: String, s
             Ok(json!({"ok": true}))
         })),
         Route::Save => done(save_destination(cfg, &object)),
-        Route::Estimate => done(Ok(stage::estimate(cfg))),
+        Route::Estimate => done(settings::load(cfg).map(|s| stage::estimate(cfg, s.skip_previews))),
         Route::Delete(id) => done(delete_destination(cfg, &id)),
         Route::Test(id) => done(test_destination(cfg, &id)),
         Route::Run => {

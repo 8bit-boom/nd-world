@@ -292,6 +292,7 @@ pub fn apply_staged(cfg: &Config) {
         }
         prune_pre_restore(dir, db_path.file_name().and_then(|n| n.to_str()).unwrap_or("world.db"), 3);
     }
+    forget_stale_previews(&staging, &dir.join("uploads"));
     let mut restore_errors = Vec::new();
     for sub in ["uploads", "maps"] {
         if let Err(error) = merge_dir(&staging.join(sub), &dir.join(sub)) {
@@ -313,6 +314,29 @@ pub fn apply_staged(cfg: &Config) {
         return;
     }
     eprintln!("nd-gateway: Full Backup restore applied.");
+}
+
+/// A backup that does without previews (they are made again): where it puts back a picture that differs from the one here, the preview of the one here would
+/// show the wrong picture. It is removed, so that a new one is made. Previews the backup brings itself are left to the merge.
+fn forget_stale_previews(staging: &Path, live: &Path) {
+    let manifest: serde_json::Value = std::fs::read(staging.join("manifest.json")).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
+    if manifest["previews_left_out"].as_u64().unwrap_or(0) == 0 {
+        return;
+    }
+    let staged = staging.join("uploads");
+    for (rel, size) in crate::auto_backup::content::files(&staged, false) {
+        let here = live.join(&rel);
+        let same = std::fs::metadata(&here).map(|m| m.len() == size && std::fs::read(&here).ok() == std::fs::read(staged.join(&rel)).ok());
+        // nothing there: nothing to be stale
+        if !matches!(same, Ok(false)) {
+            continue;
+        }
+        for preview in crate::imaging::with_derived(&rel).into_iter().skip(1) {
+            if preview != rel && !staged.join(&preview).exists() {
+                let _ = std::fs::remove_file(live.join(preview));
+            }
+        }
+    }
 }
 
 /// Keep the newest `keep` `<db name>.pre-restore-<stamp>` safety copies (with their -wal/-shm files) and delete the rest.

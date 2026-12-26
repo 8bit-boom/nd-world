@@ -461,7 +461,6 @@
  "Previews the app can make again": "应用可以重新生成的预览图",
  "Documents and text": "文档和文本",
  "Other files": "其他文件",
- "Small previews, made from the pictures.": "由图片生成的小预览图。",
  "JPEG pictures, packed byte for byte": "按字节无损打包的 JPEG 图片",
  "Not available in this version.": "此版本不提供。",
  "PNG pictures as lossless WebP": "PNG 转为无损 WebP",
@@ -479,5 +478,16 @@
  "No reference found": "未找到引用",
  "This can be wrong; nothing is deleted here.": "结果可能有误；此处不会删除任何内容。",
  "Recordings and session media are not checked.": "不检查录音和团务媒体。",
- "Every file is referred to somewhere.": "每个文件都有引用。"
+ "Every file is referred to somewhere.": "每个文件都有引用。",
+ "Each world on its own, to this destination": "各世界单独备份到此目标",
+ "As set under Schedule and retention": "按“计划与保留”中的设置",
+ "Yes": "是",
+ "No": "否",
+ "One world alone cannot be restored from here; the whole server can.": "无法从这里单独恢复某个世界；可以恢复整个服务器。",
+ "Smallest size": "最小体积",
+ "Same quality, nothing extra is deleted. Slower, and uses more upload and download when old backups are cleaned up.": "画质不变，不会额外删除任何内容。速度较慢，清理旧备份时上传和下载量更大。",
+ "Leave out previews that can be made again": "不备份可重新生成的预览图",
+ "Same quality, nothing is deleted. Small previews are made again after a restore.": "画质不变，不会删除任何内容。恢复后会重新生成小预览图。",
+ "Free there:": "目标可用空间：",
+ "Can be left out of automatic backups (on by default).": "可不纳入自动备份（默认开启）。"
 }

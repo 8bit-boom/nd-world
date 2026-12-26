@@ -98,6 +98,10 @@ pub struct Destination {
     /// `content::Content::key`; empty (saved before the choice) is everything
     #[serde(default)]
     pub content: String,
+    /// back each world up on its own to this destination too; None follows `Settings::worlds`
+    pub worlds: Option<bool>,
+    /// "Smallest size": restic's strongest compression, and no unused data is left behind at clean-up
+    pub tight: bool,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
@@ -112,11 +116,13 @@ pub struct Settings {
     pub check_days: u32,
     /// back each world up on its own too
     pub worlds: bool,
+    /// leave out the previews the app can make again from the pictures (a config saved before the choice leaves them out too)
+    pub skip_previews: bool,
 }
 
 impl Default for Settings {
     fn default() -> Self {
-        Settings { passphrase: None, confirmed: false, destinations: vec![], schedule: Schedule::default(), keep: Keep::default(), check_days: 7, worlds: true }
+        Settings { passphrase: None, confirmed: false, destinations: vec![], schedule: Schedule::default(), keep: Keep::default(), check_days: 7, worlds: true, skip_previews: true }
     }
 }
 
@@ -159,6 +165,8 @@ pub struct RunState {
     pub degraded: bool,
     /// snapshots under this server's name that it did not make: nothing is removed there
     pub shared_identity: bool,
+    /// free space at the destination at that run, where it says
+    pub free_bytes: Option<u64>,
     /// what that run sent (`Content::key`) and how much it left out
     pub content: String,
     pub omitted_files: u64,
@@ -562,6 +570,12 @@ pub fn check_destination(cfg: &Config, input: &Map<String, Value>, previous: Opt
         },
         path,
         options,
+        // null: follow the Schedule's switch; left out of the request: as it was
+        worlds: match input.get("worlds") {
+            Some(v) => v.as_bool(),
+            None => previous.and_then(|(d, _)| d.worlds),
+        },
+        tight: input.get("tight").and_then(Value::as_bool).unwrap_or_else(|| previous.is_some_and(|(d, _)| d.tight)),
     };
     Ok(Checked { destination, section: (kind_id != "local").then_some(section), host_key })
 }
@@ -594,6 +608,15 @@ pub fn remove_conf(cfg: &Config, id: &str) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_config_saved_before_the_new_choices_behaves_as_before_but_for_the_previews() {
+        let old = r#"{"keep":{"daily":3,"weekly":0,"monthly":0},"worlds":false,"destinations":[{"id":"ab","name":"disk","kind":"local","path":"/x","enabled":true}]}"#;
+        let s: Settings = serde_json::from_str(old).unwrap();
+        assert!(s.skip_previews && !s.worlds);
+        assert_eq!((s.destinations[0].worlds, s.destinations[0].tight, s.destinations[0].content.as_str()), (None, false, ""));
+        assert_eq!(s.keep.daily, 3);
+    }
 
     #[test]
     fn pasted_sections_cannot_run_programs_or_read_server_files() {

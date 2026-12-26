@@ -411,9 +411,26 @@ fn queue_thumbnail(src: &Path) {
     });
 }
 
+/// Makes the thumbnails that are lacking for these pictures (a restore from a backup that did without them), on a thread of its own.
+pub fn thumbnail_missing(cfg: &crate::config::Config, pictures: Vec<PathBuf>) {
+    let cfg = cfg.clone();
+    std::thread::spawn(move || {
+        for src in pictures {
+            let stem = src.file_stem().and_then(|s| s.to_str()).unwrap_or("");
+            let picture = CONVERTIBLE.contains(&suffix_lower(&src).as_str()) && !stem.ends_with("_thumb") && !stem.ends_with("_display");
+            if picture && !["_thumb.avif", "_thumb.webp"].iter().any(|s| src.with_file_name(format!("{stem}{s}")).is_file()) {
+                let _ = make_thumbnail_with(&cfg, &src);
+            }
+        }
+    });
+}
+
 /// `make_thumbnail(path)` in the Settings preview format (AVIF unless WebP is chosen)
 fn make_thumbnail(src: &Path) -> Option<()> {
-    let cfg = THUMB_CFG.get()?;
+    make_thumbnail_with(THUMB_CFG.get()?, src)
+}
+
+fn make_thumbnail_with(cfg: &crate::config::Config, src: &Path) -> Option<()> {
     let db = crate::writes::open(cfg)?;
     let preview: Option<String> = db.query_row("SELECT preview_format FROM app_settings ORDER BY id LIMIT 1", [], |r| r.get(0)).ok().flatten();
     let (pil, suffix, q) = match preview.as_deref() {

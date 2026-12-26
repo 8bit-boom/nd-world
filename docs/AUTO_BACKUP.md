@@ -113,6 +113,19 @@ Files are judged by their ending, in any case. It applies to the whole-server an
   copied. Files it does not have stay missing and are counted. A full restore onto a new server from a reduced backup therefore lacks those files.
 * An **import file** made from a partial backup holds the pictures that are on this server. For the others, importing keeps the picture an entry already has.
 
+## Smaller backups without loss
+* **Leave out previews that can be made again** (under *Schedule and retention*, on by default): the grid thumbnails (`_thumb`) and the 2,560 px copies
+  (`_display`) that the app makes from a picture stay on the server but are not sent. Same quality, nothing is deleted. A file only counts as a preview when it
+  is AVIF or WebP, no larger than such a preview is, and the picture it comes from is beside it. After a restore the thumbnails are made again (at start, or for
+  a new world right after it is made); the large copies when a picture is first opened. A backup without them is not "partial".
+  The first run after this changed reads the uploads again; only what is new is uploaded.
+* **Each world on its own, to this destination** (per destination): follow the switch under *Schedule and retention*, yes, or no. With "no", one world alone
+  cannot be restored from there; the whole server can. World snapshots made earlier stay.
+* **Smallest size** (per destination, off): restic's `--compression max`, and `--max-unused 0` when old snapshots are removed, so no unused data stays behind.
+  Same quality, nothing extra is deleted; slower, and more upload and download at clean-up. Data already stored keeps the compression it was stored with.
+* **Free space** is shown where the service says it (`rclone about`). A destination that holds nothing yet and has less free than the choice holds now gets a
+  warning; the backup still runs, as compression may make it fit.
+
 ## Restoring
 **Show backups** on a destination, then:
 * **Restore the whole server:** type the shown name. The snapshot is downloaded and checked, then applied at the next restart, like a Full Backup restore

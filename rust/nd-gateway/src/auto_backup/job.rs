@@ -123,6 +123,12 @@ struct Totals {
     /// files a partial backup leaves out
     omitted_files: u64,
     omitted_bytes: u64,
+    /// "Smallest size"
+    tight: bool,
+    free: Option<u64>,
+    /// the destination is new and looks too small
+    room: String,
+    worlds: u32,
 }
 
 fn backup_one(cfg: &Config, repo: &Repo, host: &str, tag: &str, excludes: &[String], paths: &[PathBuf], world: bool, totals: &mut Totals) -> Result<(), String> {
@@ -131,10 +137,7 @@ fn backup_one(cfg: &Config, repo: &Repo, host: &str, tag: &str, excludes: &[Stri
         // a staged copy (another disk) is new each time: size and time say whether it changed
         args.push("--ignore-inode".into());
     }
-    // text is all such a backup holds, and it packs better with more effort (media does not)
-    if totals.content == Content::Data {
-        args.extend(["--compression", "max"].map(String::from));
-    }
+    args.extend(compression_args(totals.content, totals.tight).iter().map(|a| a.to_string()));
     for e in excludes {
         args.push("--exclude".into());
         args.push(e.clone());
@@ -171,7 +174,25 @@ fn shares_name(cfg: &Config, repo: &Repo, host: &str) -> Result<bool, String> {
     Ok(rows.iter().any(|r| r["id"].as_str().is_some_and(|id| !written.contains(id))))
 }
 
-fn retention(repo: &Repo, host: &str, keep: &settings::Keep) -> Result<(), String> {
+/// Text is all a "Database and text only" backup holds, and it packs better with more effort (media does not). "Smallest size" asks for the same anywhere.
+fn compression_args(content: Content, tight: bool) -> &'static [&'static str] {
+    if content == Content::Data || tight {
+        &["--compression", "max"]
+    } else {
+        &[]
+    }
+}
+
+/// What "Smallest size" adds to removing old snapshots: what is rewritten is packed hard, and no unused data is left in the repository.
+fn prune_args(tight: bool) -> &'static [&'static str] {
+    if tight {
+        &["--compression", "max", "--max-unused", "0"]
+    } else {
+        &[]
+    }
+}
+
+fn retention(repo: &Repo, host: &str, keep: &settings::Keep, tight: bool) -> Result<(), String> {
     if keep.daily + keep.weekly + keep.monthly == 0 {
         return Ok(());
     }
@@ -182,7 +203,16 @@ fn retention(repo: &Repo, host: &str, keep: &settings::Keep) -> Result<(), Strin
             args.extend([flag, v.as_str()]);
         }
     }
+    args.extend(prune_args(tight));
     repo.ok(&args, true).map(|_| ())
+}
+
+/// A warning when a destination that holds nothing yet has less free space than the choice holds now. Nothing is stopped: it may still fit.
+pub fn room_warning(cfg: &Config, repo: &Repo, content: Content, skip_previews: bool, free: u64) -> Option<String> {
+    let need = stage::estimate(cfg, skip_previews)[content.key()].as_u64()?;
+    // 10: there is no repository there yet
+    let empty = || repo.raw(&["snapshots", "--json", "--no-lock"], false, None).is_ok_and(|o| o.code == 10 || (o.code == 0 && o.stdout.trim() == "[]"));
+    (free < need && empty()).then(|| format!("The destination has {} MB free and this choice holds {} MB now: it may not fit", free / (1024 * 1024), crate::disk::mb(need)))
 }
 
 struct Staged {
@@ -202,16 +232,22 @@ fn destination_run(cfg: &Config, s: &Settings, dest: &Destination, staged: &Stag
     slot.step("Backing up everything", &dest.name);
     let host = &staged.host;
     let content = totals.content;
-    let chosen = staged.full.chosen(cfg, content)?;
+    totals.free = repo.free_space();
+    if let Some(free) = totals.free {
+        totals.room = room_warning(cfg, &repo, content, s.skip_previews, free).unwrap_or_default();
+    }
+    let chosen = staged.full.chosen(cfg, content, s.skip_previews)?;
     totals.omitted_files = chosen.omitted.len() as u64;
     totals.omitted_bytes = chosen.omitted.values().sum();
     backup_one(cfg, &repo, host, &content.tag("full"), &stage::excludes(cfg), &chosen.paths, false, totals)?;
     // one world's trouble does not stop the others
-    let mut failed = staged.failed.clone();
-    for w in &staged.worlds {
+    let wanted = dest.worlds.unwrap_or(s.worlds);
+    let mut failed = if wanted { staged.failed.clone() } else { vec![] };
+    for w in staged.worlds.iter().filter(|_| wanted) {
+        totals.worlds += 1;
         slot.step("Backing up each world", &dest.name);
         let tag = format!("world-{}-{}", w.id, w.slug.chars().filter(|c| c.is_ascii_alphanumeric() || *c == '-').take(60).collect::<String>());
-        let done = stage::world_for(cfg, w, content).and_then(|dir| backup_one(cfg, &repo, host, &content.tag(&tag), &[], std::slice::from_ref(&dir), true, totals));
+        let done = stage::world_for(cfg, w, content, s.skip_previews).and_then(|dir| backup_one(cfg, &repo, host, &content.tag(&tag), &[], std::slice::from_ref(&dir), true, totals));
         if let Err(e) = done {
             failed.push(format!("World \"{}\": {e}", w.name));
         }
@@ -222,7 +258,7 @@ fn destination_run(cfg: &Config, s: &Settings, dest: &Destination, staged: &Stag
     } else if !totals.degraded {
         // while a snapshot is missing files, the older ones are all there is of them
         slot.step("Removing old snapshots", &dest.name);
-        retention(&repo, host, &s.keep)?;
+        retention(&repo, host, &s.keep, totals.tight)?;
     }
     let last = settings::load_state(cfg).destinations.get(&dest.id).cloned().unwrap_or_default();
     let due = s.check_days > 0 && now_secs() as i64 - last.check_at >= i64::from(s.check_days) * 86400;
@@ -248,14 +284,15 @@ fn destination_run(cfg: &Config, s: &Settings, dest: &Destination, staged: &Stag
     }
 }
 
-fn record(cfg: &Config, id: &str, result: &Result<(), String>, totals: &Totals, worlds: u32) {
+fn record(cfg: &Config, id: &str, result: &Result<(), String>, totals: &Totals) {
     let now = now_secs() as i64;
     settings::update_state(cfg, |st| {
         let r: &mut RunState = st.destinations.entry(id.to_string()).or_default();
         r.at = now;
         r.ok = result.is_ok();
         r.error = result.as_ref().err().cloned().unwrap_or_default();
-        r.warning = totals.warning.clone();
+        r.warning = [totals.warning.as_str(), totals.room.as_str()].into_iter().filter(|w| !w.is_empty()).collect::<Vec<_>>().join(" ");
+        r.free_bytes = totals.free;
         r.degraded = totals.degraded;
         r.shared_identity = totals.shared;
         r.content = totals.content.key().into();
@@ -263,7 +300,7 @@ fn record(cfg: &Config, id: &str, result: &Result<(), String>, totals: &Totals, 
         r.omitted_bytes = totals.omitted_bytes;
         r.added_bytes = totals.added;
         r.processed_bytes = totals.processed;
-        r.worlds = worlds;
+        r.worlds = totals.worlds;
         if result.is_ok() {
             r.failures = 0;
             if !totals.degraded {
@@ -288,7 +325,7 @@ pub fn run(cfg: &Config, slot: &Slot, only: Option<&str>) -> Result<Value, Strin
     slot.step("Preparing the copy of the database", "");
     let staged = stage::full(cfg).and_then(|full| {
         // the whole server is backed up whatever happens to the world copies
-        let (worlds, failed) = if !s.worlds {
+        let (worlds, failed) = if !chosen.iter().any(|d| d.worlds.unwrap_or(s.worlds)) {
             (vec![], vec![])
         } else {
             stage::worlds(cfg, &full.snapshot).unwrap_or_else(|e| (vec![], vec![e]))
@@ -298,13 +335,13 @@ pub fn run(cfg: &Config, slot: &Slot, only: Option<&str>) -> Result<Value, Strin
     let mut report = vec![];
     let mut failed = vec![];
     for dest in &chosen {
-        let mut totals = Totals { content: Content::parse(&dest.content).unwrap_or_default(), ..Totals::default() };
+        let mut totals = Totals { content: Content::parse(&dest.content).unwrap_or_default(), tight: dest.tight, ..Totals::default() };
         let result = match &staged {
             Ok(staged) => destination_run(cfg, &s, dest, staged, slot, &mut totals),
             Err(e) => Err(e.clone()),
         };
-        let worlds = staged.as_ref().map_or(0, |s| s.worlds.len() as u32);
-        record(cfg, &dest.id, &result, &totals, worlds);
+        let worlds = totals.worlds;
+        record(cfg, &dest.id, &result, &totals);
         if let Err(e) = &result {
             eprintln!("nd-gateway: automatic backup to \"{}\" failed: {e}", dest.name);
             failed.push(format!("{}: {e}", dest.name));
@@ -404,6 +441,15 @@ pub fn warning(cfg: &Config) -> Option<String> {
 mod tests {
     use super::*;
     use settings::Schedule;
+
+    #[test]
+    fn smallest_size_asks_restic_for_more_effort_and_no_leftovers() {
+        assert_eq!(compression_args(Content::All, false), [""; 0]);
+        assert_eq!(compression_args(Content::NoAv, true), ["--compression", "max"]);
+        assert_eq!(compression_args(Content::Data, false), ["--compression", "max"]);
+        assert_eq!(prune_args(false), [""; 0]);
+        assert_eq!(prune_args(true), ["--compression", "max", "--max-unused", "0"]);
+    }
 
     #[test]
     fn daily_and_weekly_slots() {

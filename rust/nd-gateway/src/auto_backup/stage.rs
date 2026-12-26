@@ -100,27 +100,40 @@ pub fn full(cfg: &Config) -> Result<Full, String> {
 
 impl Full {
     /// The manifest of the next snapshot (every choice shares the database copy, so it is written just before each).
-    pub fn write_manifest(&self, cfg: &Config, content: Content, omitted: &Omitted, roots: &[(&str, PathBuf)]) -> Result<(), String> {
+    pub fn write_manifest(&self, cfg: &Config, content: Content, omitted: &Omitted, previews: usize, roots: &[(&str, PathBuf)]) -> Result<(), String> {
         let where_: Map<String, Value> = roots.iter().map(|(name, from)| (name.to_string(), json!(from.to_string_lossy()))).collect();
         let mut manifest = json!({"app": "nd-world", "kind": "full", "format": 1, "tables": self.tables, "roots": where_});
         content::manifest_fields(&mut manifest, content, omitted);
+        content::note_previews(&mut manifest, previews);
         std::fs::write(full_dir(cfg).join("manifest.json"), format!("{manifest:#}\n")).map_err(|e| e.to_string())
     }
 
-    /// The paths to back up for `content`. A reduced choice gets folders of its own that hold only its files.
-    pub fn chosen(&self, cfg: &Config, content: Content) -> Result<Chosen, String> {
+    /// The paths to back up for `content`. A reduced choice, or leaving previews out, gets folders of its own that hold only the files that are sent.
+    pub fn chosen(&self, cfg: &Config, content: Content, skip_previews: bool) -> Result<Chosen, String> {
         let mut omitted = Omitted::new();
         let mut roots = self.roots.clone();
-        if content != Content::All {
+        let mut previews = BTreeSet::new();
+        if let Some((_, from)) = roots.iter().find(|(name, _)| *name == "uploads").filter(|_| skip_previews) {
+            // with everything chosen and no hard links to filter, the previews go along rather than every upload being copied
+            if content != Content::All || from.starts_with(files_dir(cfg)) {
+                previews = content::previews(from, &content::files(from, true));
+            }
+        }
+        if content != Content::All || !previews.is_empty() {
             let base_dir = base(cfg).join("stage").join(format!("files-{}", content.key()));
             let _ = std::fs::remove_dir_all(&base_dir);
             for (name, from) in &mut roots {
+                let none = BTreeSet::new();
+                let skip = if *name == "uploads" { &previews } else { &none };
+                if content == Content::All && skip.is_empty() {
+                    continue;
+                }
                 let to = base_dir.join(*name);
-                content::filtered_tree(content, name, from, &to, &mut omitted).map_err(|e| format!("The files for a partial backup could not be staged: {e}"))?;
+                content::filtered_tree(content, name, from, &to, skip, &mut omitted).map_err(|e| format!("The files for a partial backup could not be staged: {e}"))?;
                 *from = to;
             }
         }
-        self.write_manifest(cfg, content, &omitted, &roots)?;
+        self.write_manifest(cfg, content, &omitted, previews.len(), &roots)?;
         let mut paths = vec![full_dir(cfg)];
         paths.extend(roots.into_iter().map(|(_, from)| from));
         Ok(Chosen { paths, omitted })
@@ -128,8 +141,10 @@ impl Full {
 }
 
 /// The world's folder as `content` sends it: the database, the map files, and those of its files the choice keeps.
-pub fn world_for(cfg: &Config, world: &World, content: Content) -> Result<PathBuf, String> {
-    if content == Content::All {
+pub fn world_for(cfg: &Config, world: &World, content: Content, skip_previews: bool) -> Result<PathBuf, String> {
+    let uploads = world.dir.join("uploads");
+    let previews = if skip_previews { content::previews(&uploads, &content::files(&uploads, true)) } else { BTreeSet::new() };
+    if content == Content::All && previews.is_empty() {
         return Ok(world.dir.clone());
     }
     // still below stage/worlds/, which is how a restore knows a world
@@ -141,23 +156,27 @@ pub fn world_for(cfg: &Config, world: &World, content: Content) -> Result<PathBu
     for name in ["uploads", "maps", "cartographer"] {
         let from = world.dir.join(name);
         if from.is_dir() {
-            content::filtered_tree(content, name, &from, &dir.join(name), &mut omitted).map_err(fail)?;
+            let none = BTreeSet::new();
+            content::filtered_tree(content, name, &from, &dir.join(name), if name == "uploads" { &previews } else { &none }, &mut omitted).map_err(fail)?;
         }
     }
     place(&world.dir.join("world.db"), &dir.join("world.db")).map_err(fail)?;
     let mut manifest: Value = std::fs::read(world.dir.join("manifest.json")).ok().and_then(|b| serde_json::from_slice(&b).ok()).ok_or("The world's copy has no manifest")?;
     content::manifest_fields(&mut manifest, content, &omitted);
+    content::note_previews(&mut manifest, previews.len());
     std::fs::write(dir.join("manifest.json"), format!("{manifest:#}\n")).map_err(fail)?;
     Ok(dir)
 }
 
 /// What each choice holds now, in bytes before compression: the database and the files it would send.
-pub fn estimate(cfg: &Config) -> Value {
+pub fn estimate(cfg: &Config, skip_previews: bool) -> Value {
     let database = std::fs::metadata(&cfg.db_path).map_or(0, |m| m.len());
     let choices = [Content::All, Content::NoAv, Content::Data];
     let mut sum = [database; 3];
     for (name, root) in roots(cfg) {
-        for (rel, size) in content::files(&root, name == "uploads") {
+        let list = content::files(&root, name == "uploads");
+        let previews = if skip_previews && name == "uploads" { content::previews(&root, &list) } else { BTreeSet::new() };
+        for (rel, size) in list.into_iter().filter(|(rel, _)| !previews.contains(rel)) {
             for (total, c) in sum.iter_mut().zip(choices) {
                 if c.keeps(name, &rel, size) {
                     *total += size;
@@ -595,7 +614,7 @@ pub fn worlds(cfg: &Config, snapshot: &Path) -> Result<(Vec<World>, Vec<String>)
 pub fn clean(cfg: &Config) {
     let _ = std::fs::remove_dir_all(worlds_dir(cfg));
     let _ = std::fs::remove_dir_all(files_dir(cfg));
-    for c in [Content::NoAv, Content::Data] {
+    for c in [Content::All, Content::NoAv, Content::Data] {
         let _ = std::fs::remove_dir_all(base(cfg).join("stage").join(format!("files-{}", c.key())));
     }
     let _ = std::fs::remove_file(full_dir(cfg).join("world.db"));

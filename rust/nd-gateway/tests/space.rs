@@ -171,4 +171,7 @@ async fn every_lossy_or_deleting_control_says_so_beside_it() {
     let backups = page(&t, "/export/auto-backup").await;
     assert_eq!(backups.matches("aria-describedby=\"ab-keep-hint\"").count(), 3);
     assert!(element(&backups, "ab-keep-hint").contains("Backups older than this are deleted from the destination. This cannot be undone."));
+    assert!(backups.contains("aria-describedby=\"ab-previews-hint\"") && element(&backups, "ab-previews-hint").contains("Same quality, nothing is deleted."));
+    assert!(backups.contains("aria-describedby=\"ab-tight-hint\"") && element(&backups, "ab-tight-hint").contains("Same quality, nothing extra is deleted."));
+    assert!(element(&backups, "ab-worlds-off").contains("One world alone cannot be restored from here; the whole server can."));
 }

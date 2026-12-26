@@ -153,7 +153,7 @@ pub fn stage_full(cfg: &Config, slot: &Slot, destination: &str, snapshot: &str) 
         let omitted = content::omitted_of(&manifest);
         let content = manifest["content"].as_str().unwrap_or("all");
         let missing = missing_here(cfg, &omitted);
-        let shown = json!({"app": "nd-world", "created_at": snap.time, "tables": manifest["tables"], "content": content, "omitted": omitted.len(), "missing": missing});
+        let shown = json!({"app": "nd-world", "created_at": snap.time, "tables": manifest["tables"], "content": content, "omitted": omitted.len(), "missing": missing, "previews_left_out": manifest["previews_left_out"]});
         std::fs::write(partial.join("manifest.json"), shown.to_string()).map_err(|e| e.to_string())?;
         publish(&partial, &staging)?;
         Ok(json!({"staged": true, "worlds": worlds, "created_at": snap.time, "content": content, "omitted": omitted.len(), "missing": missing}))

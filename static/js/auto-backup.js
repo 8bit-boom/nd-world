@@ -38,6 +38,7 @@
       out.push(["", last.error, true]);
       if (last.last_success) out.push(["Last successful backup:", new Date(last.last_success * 1000).toLocaleString(), false]);
     }
+    if (typeof last.free_bytes === "number") out.push(["Free there:", sizeText(last.free_bytes), false]);
     if (last.warning) out.push(["Warning:", last.warning, true]);
     if (last.check_error) out.push(["The integrity check failed:", last.check_error, true]);
     else if (last.check_at) out.push(["Last integrity check passed:", new Date(last.check_at * 1000).toLocaleDateString(), false]);
@@ -207,6 +208,11 @@
       $("ab-content-changed").hidden = !editing || editing.content === chosen;
     }
     $("ab-content").addEventListener("change", content);
+    function worlds() {
+      const chosen = $("ab-worlds").value;
+      $("ab-worlds-off").hidden = !(chosen === "no" || (chosen === "" && data && !data.worlds));
+    }
+    $("ab-worlds").addEventListener("change", worlds);
 
     function edit(d) {
       editing = d;
@@ -221,7 +227,10 @@
         form.elements.encrypted.checked = d.encrypted;
         form.elements.enabled.checked = d.enabled;
         form.elements.content.value = d.content;
+        form.elements.worlds.value = d.worlds === true ? "yes" : d.worlds === false ? "no" : "";
+        form.elements.tight.checked = d.tight;
       }
+      worlds();
       $("ab-plain-warning").hidden = form.elements.encrypted.checked;
       content();
       fields();
@@ -234,7 +243,7 @@
       ev.preventDefault();
       const body = {
         id: editing ? editing.id : "", kind: $("ab-kind").value, name: form.elements.name.value, path: form.elements.path.value,
-        content: form.elements.content.value, encrypted: form.elements.encrypted.checked, enabled: form.elements.enabled.checked, passphrase: form.elements.passphrase.value, fields: {},
+        content: form.elements.content.value, worlds: form.elements.worlds.value === "" ? null : form.elements.worlds.value === "yes", tight: form.elements.tight.checked, encrypted: form.elements.encrypted.checked, enabled: form.elements.enabled.checked, passphrase: form.elements.passphrase.value, fields: {},
       };
       form.querySelectorAll("#ab-fields [name]").forEach(function (i) { body.fields[i.name.slice(6)] = i.value; });
       say("ab-form-message", "Saving");
@@ -268,6 +277,10 @@
           note.textContent = "Testing";
           call("/destinations/" + d.id + "/test", {}).then(function (j) {
             note.textContent = j.message;
+            if (typeof j.free_bytes === "number") {
+              note.appendChild(line("Free there:", sizeText(j.free_bytes)));
+              if (j.warning) note.appendChild(line("Warning:", j.warning, true));
+            }
             if (!j.ok) note.className = "ab-warn ab-test";
           }).catch(function (e) { note.textContent = e.message; note.className = "ab-warn ab-test"; });
         }));
@@ -396,6 +409,7 @@
       f.monthly.value = data.keep.monthly;
       f.check_days.value = data.check_days;
       f.worlds.checked = data.worlds;
+      f.skip_previews.checked = data.skip_previews;
     }
     function render() {
       $("ab-tools").hidden = data.tools.restic && data.tools.rclone;
@@ -452,7 +466,7 @@
       call("/settings", {
         schedule: { mode: f.mode.value, hour: f.hour.value, weekday: f.weekday.value },
         keep: { daily: f.daily.value, weekly: f.weekly.value, monthly: f.monthly.value },
-        check_days: f.check_days.value, worlds: f.worlds.checked,
+        check_days: f.check_days.value, worlds: f.worlds.checked, skip_previews: f.skip_previews.checked,
       }).then(function () { say("ab-settings-message", "Saved."); return load(); })
         .catch(function (e) { say("ab-settings-message", e.message, true); });
     });

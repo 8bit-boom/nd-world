@@ -265,6 +265,15 @@ impl<'a> Repo<'a> {
         self.explain(out)
     }
 
+    /// Free space at the destination. None when it cannot be told (not every service says).
+    pub fn free_space(&self) -> Option<u64> {
+        let Some(rclone) = &self.rclone else { return crate::disk::free_bytes(crate::disk::existing_dir(std::path::Path::new(&self.path))) };
+        let mut c = command(self.cfg, rclone).ok()?;
+        c.env("RCLONE_CONFIG", &self.conf).args(["about", "--json", "--retries", "1", "--low-level-retries", "1", "--contimeout", "15s", "--timeout", "20s"]).arg(format!("nd:{}", self.path));
+        let out = run(c, None, Duration::from_secs(30), None).ok().filter(|o| o.code == 0)?;
+        serde_json::from_str::<Value>(out.stdout.trim()).ok()?["free"].as_u64()
+    }
+
     /// Makes the folder if it can (which also proves the address and the sign-in) and says whether a repository is there.
     pub fn probe(&self) -> Result<bool, String> {
         match &self.rclone {

@@ -1023,3 +1023,153 @@ async fn restoring_a_partial_backup_takes_nothing_away() {
     let restored: String = db(&t).query_row("SELECT file_url FROM video_clips WHERE world_id = 1", [], |r| r.get(0)).unwrap();
     assert_eq!(restored, "/uploads/video/intro.mp4", "the reference stays as it was");
 }
+
+/// A real picture of this width, the same every time.
+fn picture(path: &Path, width: u32, shade: u8) {
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    let img = image::RgbImage::from_fn(width, width / 2, |x, y| image::Rgb([(x % 251) as u8, (y % 241) as u8, shade]));
+    image::DynamicImage::ImageRgb8(img).save(path).unwrap();
+}
+
+/// Every file below uploads/ and maps/, with its content and time.
+fn live_tree(dir: &Path) -> Vec<(PathBuf, Vec<u8>, std::time::SystemTime)> {
+    let mut out: Vec<_> = ["uploads", "maps"].iter().flat_map(|r| walk(&dir.join(r))).map(|p| (p.clone(), std::fs::read(&p).unwrap(), std::fs::metadata(&p).unwrap().modified().unwrap())).collect();
+    out.sort();
+    out
+}
+
+#[tokio::test]
+async fn previews_stay_behind_and_are_made_again() {
+    if !tools() {
+        return;
+    }
+    let t = start("ab_previews.db").await;
+    seed(&t);
+    let data = t.dir.path().to_path_buf();
+    let up = data.join("uploads/portraits");
+    picture(&up.join("alva.png"), 900, 1);
+    picture(&up.join("alva_thumb.avif"), 440, 1);
+    picture(&up.join("alva_display.webp"), 900, 1);
+    // these only look like previews: nothing they could be made from, or too large to be one
+    picture(&up.join("lost_thumb.webp"), 100, 2);
+    picture(&up.join("own.png"), 900, 3);
+    picture(&up.join("own_thumb.webp"), 900, 4);
+    db(&t)
+        .execute_batch("UPDATE entities SET image_url = '/uploads/portraits/alva.png' WHERE id = 101; UPDATE entities SET body = '/uploads/portraits/lost_thumb.webp /uploads/portraits/own_thumb.webp /uploads/portraits/own.png' WHERE id = 102;")
+        .unwrap();
+    let secret = passphrase(&t).await;
+    let away = tempfile::tempdir().unwrap();
+    let repo = away.path().join("repo");
+    let id = destination(&t, "local", repo.to_str().unwrap(), json!({})).await;
+    assert_eq!(get(&t, API).await.1["skip_previews"], true);
+
+    let before = live_tree(&data);
+    let (_, with) = get(&t, &format!("{API}/estimate")).await;
+    assert_eq!(run(&t).await["ok"], true);
+    assert_eq!(live_tree(&data), before, "a backup changes no file of the server");
+    let kept = ["uploads/portraits/alva.png", "uploads/portraits/lost_thumb.webp", "uploads/portraits/own.png", "uploads/portraits/own_thumb.webp"];
+    let left = ["uploads/portraits/alva_thumb.avif", "uploads/portraits/alva_display.webp"];
+    let list = snapshots(&t, &id).await;
+    for snap in list.iter().filter(|s| s["kind"] == "full" || s["world"]["id"] == 1) {
+        let has = listed(&repo, &secret, snap["id"].as_str().unwrap());
+        assert!(kept.iter().all(|f| has.contains(&f.to_string())), "{has:?}");
+        assert!(!left.iter().any(|f| has.contains(&f.to_string())), "{has:?}");
+        assert_eq!(snap["content"], "all", "leaving previews out does not make it partial");
+    }
+    let preview_bytes: u64 = left.iter().map(|f| std::fs::metadata(data.join(f)).unwrap().len()).sum();
+
+    // switched off: they go along
+    ok(&t, &format!("{API}/settings"), json!({"skip_previews": false})).await;
+    let (_, without) = get(&t, &format!("{API}/estimate")).await;
+    assert_eq!(without["all"].as_u64().unwrap() - with["all"].as_u64().unwrap(), preview_bytes);
+    tokio::time::sleep(Duration::from_millis(1100)).await;
+    assert_eq!(run(&t).await["ok"], true);
+    let newest = snapshots(&t, &id).await.into_iter().find(|s| s["kind"] == "full").unwrap();
+    let has = listed(&repo, &secret, newest["id"].as_str().unwrap());
+    assert!(left.iter().all(|f| has.contains(&f.to_string())), "{has:?}");
+
+    // a world from the backup without previews: its pictures get new thumbnails
+    let world = list.iter().find(|s| s["kind"] == "world" && s["world"]["id"] == 1).unwrap()["id"].clone();
+    ok(&t, &format!("{API}/destinations/{id}/restore"), json!({"snapshot": world, "action": "world_import"})).await;
+    let done = finished(&t).await;
+    assert_eq!(done["ok"], true, "{done}");
+    let image: String = db(&t).query_row("SELECT image_url FROM entities WHERE world_id = ?1 AND name = 'Alva'", [done["result"]["world"]["id"].as_i64().unwrap()], |r| r.get(0)).unwrap();
+    let copy = data.join(image.trim_start_matches('/'));
+    let thumb = copy.with_file_name(format!("{}_thumb.avif", copy.file_stem().unwrap().to_str().unwrap()));
+    assert_ne!(copy, up.join("alva.png"));
+    let deadline = Instant::now() + Duration::from_secs(60);
+    while !thumb.is_file() {
+        assert!(Instant::now() < deadline, "no thumbnail for {image}");
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+
+    // the whole server, over a picture that has changed since: its old previews would show the new one, so they go
+    let full = list.iter().find(|s| s["kind"] == "full").unwrap()["id"].clone();
+    let original = std::fs::read(up.join("alva.png")).unwrap();
+    picture(&up.join("alva.png"), 900, 200);
+    picture(&up.join("alva_thumb.avif"), 440, 200);
+    let own_thumb = std::fs::read(up.join("own_thumb.webp")).unwrap();
+    let confirm = get(&t, API).await.1["confirm_name"].as_str().unwrap().to_string();
+    ok(&t, &format!("{API}/destinations/{id}/restore"), json!({"snapshot": full, "action": "full", "confirm": confirm})).await;
+    assert_eq!(finished(&t).await["ok"], true);
+    nd_gateway::restore::apply_staged(&t.cfg);
+    assert_eq!(std::fs::read(up.join("alva.png")).unwrap(), original);
+    assert!(!up.join("alva_thumb.avif").exists() && !up.join("alva_display.webp").exists(), "stale previews");
+    assert_eq!(std::fs::read(up.join("own_thumb.webp")).unwrap(), own_thumb);
+}
+
+#[tokio::test]
+async fn each_destination_chooses_the_world_copies_and_the_smallest_size() {
+    if !tools() {
+        return;
+    }
+    let t = start("ab_per_dest.db").await;
+    seed(&t);
+    let secret = passphrase(&t).await;
+    keep_one(&t).await;
+    let away = tempfile::tempdir().unwrap();
+    let (first, second) = (away.path().join("one"), away.path().join("two"));
+    let one = destination(&t, "local", first.to_str().unwrap(), json!({})).await;
+    let two = destination(&t, "local", second.to_str().unwrap(), json!({})).await;
+    let save = |id: &str, repo: &Path, more: Value| {
+        let mut body = json!({"id": id, "kind": "local", "name": "d", "path": repo.to_str().unwrap(), "encrypted": true, "enabled": true, "fields": {}});
+        body.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
+        body
+    };
+    assert_eq!(run(&t).await["ok"], true);
+    let worlds = |list: &[Value]| list.iter().filter(|s| s["kind"] == "world").map(|s| s["id"].clone()).collect::<Vec<_>>();
+    let before = worlds(&snapshots(&t, &one).await);
+    assert_eq!(before.len(), 2);
+
+    ok(&t, &format!("{API}/destinations"), save(&one, &first, json!({"worlds": false, "tight": true}))).await;
+    // a change that says nothing about them keeps them
+    ok(&t, &format!("{API}/destinations"), save(&one, &first, json!({}))).await;
+    let d = get(&t, API).await.1["destinations"][0].clone();
+    assert_eq!((d["worlds"].clone(), d["tight"].clone()), (json!(false), json!(true)));
+    write(t.dir.path(), "uploads/portraits/new.png", &noise(9, 200_000));
+    db(&t).execute("UPDATE entities SET image_url = 'uploads/portraits/new.png', body = 'changed' WHERE id = 102", []).unwrap();
+    tokio::time::sleep(Duration::from_millis(1100)).await;
+    let done = run(&t).await;
+    assert_eq!(done["ok"], true, "{done}");
+    let report = done["result"]["destinations"].as_array().unwrap().clone();
+    assert_eq!((report[0]["worlds"].as_u64(), report[1]["worlds"].as_u64()), (Some(0), Some(2)), "{done}");
+    assert_eq!(worlds(&snapshots(&t, &one).await), before, "the old world snapshots stay");
+    assert!(worlds(&snapshots(&t, &two).await).iter().all(|id| !before.contains(id)));
+    restic(&first, &secret, &["check"]);
+    assert!(get(&t, API).await.1["destinations"][0]["last"]["free_bytes"].as_u64().unwrap() > 0);
+
+    // null: follow the switch of the schedule again
+    ok(&t, &format!("{API}/destinations"), save(&one, &first, json!({"worlds": null}))).await;
+    assert!(get(&t, API).await.1["destinations"][0]["worlds"].is_null());
+    let v = ok(&t, &format!("{API}/destinations/{two}/test"), json!({})).await;
+    assert!(v["free_bytes"].as_u64().unwrap() > 0 && v["warning"].is_null(), "{v}");
+
+    // a destination with nothing there yet and too little room says so, and is not stopped
+    let three = destination(&t, "local", away.path().join("three").to_str().unwrap(), json!({})).await;
+    let huge = std::fs::File::create(t.dir.path().join("uploads/huge.bin")).unwrap();
+    huge.set_len(v["free_bytes"].as_u64().unwrap() * 2).unwrap();
+    let v = ok(&t, &format!("{API}/destinations/{three}/test"), json!({})).await;
+    assert_eq!(v["ok"], true, "{v}");
+    assert!(v["warning"].as_str().unwrap().contains("may not fit"), "{v}");
+    std::fs::remove_file(t.dir.path().join("uploads/huge.bin")).unwrap();
+}

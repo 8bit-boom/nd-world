@@ -461,7 +461,6 @@
  "Previews the app can make again": "アプリが作り直せるプレビュー",
  "Documents and text": "文書とテキスト",
  "Other files": "その他のファイル",
- "Small previews, made from the pictures.": "画像から作る小さなプレビューです。",
  "JPEG pictures, packed byte for byte": "バイト単位で可逆圧縮した JPEG",
  "Not available in this version.": "このバージョンでは使えません。",
  "PNG pictures as lossless WebP": "PNG を可逆 WebP に",
@@ -479,5 +478,16 @@
  "No reference found": "参照が見つかりません",
  "This can be wrong; nothing is deleted here.": "誤っている可能性があります。ここでは何も削除しません。",
  "Recordings and session media are not checked.": "録音とセッションのメディアは調べません。",
- "Every file is referred to somewhere.": "すべてのファイルがどこかで参照されています。"
+ "Every file is referred to somewhere.": "すべてのファイルがどこかで参照されています。",
+ "Each world on its own, to this destination": "この保存先への各ワールド単独バックアップ",
+ "As set under Schedule and retention": "「スケジュールと保持」の設定に従う",
+ "Yes": "はい",
+ "No": "いいえ",
+ "One world alone cannot be restored from here; the whole server can.": "ここからはワールド単独の復元はできません。サーバー全体は復元できます。",
+ "Smallest size": "最小サイズ",
+ "Same quality, nothing extra is deleted. Slower, and uses more upload and download when old backups are cleaned up.": "品質はそのままで、余分な削除はありません。遅くなり、古いバックアップの整理時に送受信量が増えます。",
+ "Leave out previews that can be made again": "作り直せるプレビューは含めない",
+ "Same quality, nothing is deleted. Small previews are made again after a restore.": "品質はそのままで、何も削除しません。復元後に小さなプレビューを作り直します。",
+ "Free there:": "保存先の空き：",
+ "Can be left out of automatic backups (on by default).": "自動バックアップから除外できます（初期設定でオン）。"
 }

@@ -14,6 +14,7 @@ list is dominated by invalid/test-only probes and the explicit exceptions above,
 
 ## Smaller backups and files (2026-12-26, branch `claude/github-repos-review-nett3f`; docs/COMPRESSION_PLAN.md)
 - [x] Pass 1: "What takes space" on Export & Backup (`src/space.rs`, `static/js/space.js`, `tests/space.rs`) and a warning beside every control that lowers quality or deletes.
+- [x] Pass 2: previews left out of backups, per destination "each world" and "Smallest size", free space shown (`auto_backup/`, `tests/auto_backup.rs`).
 - [ ] Passes 4, 7 and 9b wait for the sizes the owner sees there.
 
 ## Automatic backups (2026-12-25, branch `claude/github-repos-review-nett3f`; docs/AUTO_BACKUP.md, docs/AUTO_BACKUP_PLAN.md)

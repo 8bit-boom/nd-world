@@ -868,7 +868,6 @@
  "Previews the app can make again": "Миниатюры, которые приложение может создать заново",
  "Documents and text": "Документы и текст",
  "Other files": "Прочие файлы",
- "Small previews, made from the pictures.": "Маленькие копии, сделанные из изображений.",
  "JPEG pictures, packed byte for byte": "Изображения JPEG, упакованные байт в байт",
  "Not available in this version.": "Недоступно в этой версии.",
  "PNG pictures as lossless WebP": "PNG в формате WebP без потерь",
@@ -886,5 +885,16 @@
  "No reference found": "Ссылки не найдены",
  "This can be wrong; nothing is deleted here.": "Это может быть ошибкой; здесь ничего не удаляется.",
  "Recordings and session media are not checked.": "Записи и файлы сессий не проверяются.",
- "Every file is referred to somewhere.": "На каждый файл есть ссылка."
+ "Every file is referred to somewhere.": "На каждый файл есть ссылка.",
+ "Each world on its own, to this destination": "Каждый мир отдельно — в это хранилище",
+ "As set under Schedule and retention": "Как указано в расписании и хранении",
+ "Yes": "Да",
+ "No": "Нет",
+ "One world alone cannot be restored from here; the whole server can.": "Отдельный мир отсюда восстановить нельзя; весь сервер — можно.",
+ "Smallest size": "Минимальный размер",
+ "Same quality, nothing extra is deleted. Slower, and uses more upload and download when old backups are cleaned up.": "Качество то же, ничего лишнего не удаляется. Медленнее, и при очистке старых копий больше загрузки и скачивания.",
+ "Leave out previews that can be made again": "Не копировать миниатюры, которые можно создать заново",
+ "Same quality, nothing is deleted. Small previews are made again after a restore.": "Качество то же, ничего не удаляется. После восстановления миниатюры создаются заново.",
+ "Free there:": "Свободно там:",
+ "Can be left out of automatic backups (on by default).": "Можно не включать в автоматические копии (включено по умолчанию)."
 }

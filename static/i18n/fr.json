@@ -461,7 +461,6 @@
  "Previews the app can make again": "Aperçus que l’application peut recréer",
  "Documents and text": "Documents et texte",
  "Other files": "Autres fichiers",
- "Small previews, made from the pictures.": "Petits aperçus faits à partir des images.",
  "JPEG pictures, packed byte for byte": "Images JPEG compactées à l’octet près",
  "Not available in this version.": "Indisponible dans cette version.",
  "PNG pictures as lossless WebP": "Images PNG en WebP sans perte",
@@ -479,5 +478,16 @@
  "No reference found": "Aucune référence trouvée",
  "This can be wrong; nothing is deleted here.": "Cela peut être faux ; rien n’est supprimé ici.",
  "Recordings and session media are not checked.": "Les enregistrements et médias de séance ne sont pas vérifiés.",
- "Every file is referred to somewhere.": "Chaque fichier est référencé quelque part."
+ "Every file is referred to somewhere.": "Chaque fichier est référencé quelque part.",
+ "Each world on its own, to this destination": "Chaque monde séparément, vers cette destination",
+ "As set under Schedule and retention": "Comme dans Planification et rétention",
+ "Yes": "Oui",
+ "No": "Non",
+ "One world alone cannot be restored from here; the whole server can.": "Impossible de restaurer un seul monde d’ici ; le serveur entier, oui.",
+ "Smallest size": "Taille minimale",
+ "Same quality, nothing extra is deleted. Slower, and uses more upload and download when old backups are cleaned up.": "Même qualité, rien de plus n’est supprimé. Plus lent, avec davantage de transferts lors du nettoyage des anciennes sauvegardes.",
+ "Leave out previews that can be made again": "Ne pas inclure les aperçus recréables",
+ "Same quality, nothing is deleted. Small previews are made again after a restore.": "Même qualité, rien n’est supprimé. Les petits aperçus sont recréés après une restauration.",
+ "Free there:": "Libre là-bas :",
+ "Can be left out of automatic backups (on by default).": "Peuvent être exclus des sauvegardes automatiques (activé par défaut)."
 }

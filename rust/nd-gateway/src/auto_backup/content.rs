@@ -89,6 +89,13 @@ pub fn manifest_fields(manifest: &mut Value, content: Content, omitted: &Omitted
     manifest["omitted"] = json!(omitted);
 }
 
+/// Notes how many previews a snapshot does without.
+pub fn note_previews(manifest: &mut Value, count: usize) {
+    if count > 0 {
+        manifest["previews_left_out"] = json!(count);
+    }
+}
+
 pub fn omitted_of(manifest: &Value) -> Omitted {
     manifest["omitted"].as_object().map(|o| o.iter().map(|(k, v)| (k.clone(), v.as_u64().unwrap_or(0))).collect()).unwrap_or_default()
 }
@@ -179,10 +186,14 @@ pub fn files(dir: &Path, skip_work: bool) -> Vec<(PathBuf, u64)> {
 }
 
 /// Makes `to` hold the files of `from` (the folder `root`) that such a destination receives: hard links, or copies with the same time where a link cannot be
-/// made. What is left out is noted.
-pub fn filtered_tree(content: Content, root: &str, from: &Path, to: &Path, omitted: &mut Omitted) -> std::io::Result<()> {
+/// made. What the choice leaves out is noted. The files of `previews` (see `previews`) are left out without a note: they are made again, so their lack does not
+/// make a backup partial.
+pub fn filtered_tree(content: Content, root: &str, from: &Path, to: &Path, previews: &BTreeSet<PathBuf>, omitted: &mut Omitted) -> std::io::Result<()> {
     crate::auto_backup::settings::make_dir(to)?;
     for (rel, size) in files(from, root == "uploads") {
+        if previews.contains(&rel) {
+            continue;
+        }
         if !content.keeps(root, &rel, size) {
             if let Some(rel) = rel.to_str() {
                 omitted.insert(format!("{root}/{rel}"), size);

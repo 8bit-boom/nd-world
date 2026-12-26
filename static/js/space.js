@@ -17,7 +17,7 @@
   /* what could be saved: [what it is, size, what this version does about it] */
   function savings(estimate) {
     const out = [];
-    if (estimate.preview) out.push(["Previews the app can make again", sizeText(estimate.preview), "Small previews, made from the pictures."]);
+    if (estimate.preview) out.push(["Previews the app can make again", sizeText(estimate.preview), "Can be left out of automatic backups (on by default)."]);
     if (estimate.jpeg) out.push(["JPEG pictures, packed byte for byte", sizeText(estimate.jpeg), "Not available in this version."]);
     if (estimate.png) out.push(["PNG pictures as lossless WebP", sizeText(estimate.png), "Pictures already here are not converted by this version."]);
     if (estimate.wav_files) out.push(["WAV sound files", sizeText(estimate.wav_files), "Could be stored as FLAC. Not available in this version; no figure is promised."]);
