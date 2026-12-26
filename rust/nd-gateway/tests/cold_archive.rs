@@ -165,6 +165,8 @@ async fn parts_open_with_7z_and_a_damaged_one_is_reported() {
 
     assert_eq!(call(&t, "POST", "/api/cold-archive/delete", Some(json!({}))).await.0, StatusCode::OK);
     assert!(!home.exists() && t.dir.path().join("uploads/video/intro.mp4").is_file());
+    let (_, backups) = call(&t, "GET", "/api/auto-backup", None).await;
+    assert_ne!(backups["last_job"]["ok"], false, "deleting is not reported as a failed job: {backups}");
 }
 
 #[tokio::test]

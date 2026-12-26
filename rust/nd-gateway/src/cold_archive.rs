@@ -383,7 +383,9 @@ pub async fn serve(cfg: Arc<Config>, req: Request<Body>) -> Response<Body> {
         },
         Route::Delete => {
             // the job slot: nothing is being made or read while it goes
-            let Some(_slot) = job::Slot::take(&cfg, "cold_archive_delete") else { return refuse(StatusCode::CONFLICT, "A backup or restore is already running") };
+            // ("settings" is the kind the Automatic backups page does not report)
+            let Some(mut slot) = job::Slot::take(&cfg, "settings") else { return refuse(StatusCode::CONFLICT, "A backup or restore is already running") };
+            slot.finish(Ok(Value::Null));
             match std::fs::remove_dir_all(current(&cfg)) {
                 Ok(()) => reply(StatusCode::OK, &json!({"ok": true})),
                 Err(e) if e.kind() == std::io::ErrorKind::NotFound => reply(StatusCode::OK, &json!({"ok": true})),
