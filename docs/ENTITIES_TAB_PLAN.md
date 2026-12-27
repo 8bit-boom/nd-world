@@ -1,6 +1,6 @@
 # Plan: the "Entities" tab of the World Workbench
 
-Status: **passes 1, 2 and 3 done (2026-12-27); pass 4 not started.** Written against `166b9d4f`. Items are `ET-nn`; tick them here and in `docs/FORK_STATUS.md` as they land.
+Status: **passes 1 to 4 done (2026-12-27); tested against a scripted Studio only.** Written against `166b9d4f`. Items are `ET-nn`; tick them here and in `docs/FORK_STATUS.md` as they land.
 
 The owner asked for an "Entities" tab in the Workbench where new entities are created, specialised in this, with the help of AI (questions, recommendations, other).
 
@@ -413,14 +413,24 @@ Tests: Rust: schema, plain and lines answers; prose instead of questions; duplic
 
 ### Pass 4: recommendations
 
-- **ET-30** Kind, names, connections, hooks, gaps.
-- **ET-31** Duplicates card with **Put this into it instead**: opens the existing Put sheet for that entity with the draft's fields; the draft stays until deleted.
-- **ET-32** Contradictions.
-- **ET-33** Phone polish, `WORKBENCH_REAL_MODEL_CHECKLIST.md` rows, final docs.
+- [x] **ET-30** Kind, names, connections, hooks, gaps.
+- [x] **ET-31** Duplicates card with **Put this into it instead**: opens the existing Put sheet for that entity with the draft's fields; the draft stays until deleted.
+- [x] **ET-32** Contradictions.
+- [x] **ET-33** Phone polish, `WORKBENCH_REAL_MODEL_CHECKLIST.md` rows, final docs.
 
 Accept when: every card works alone; no connection to an entity that does not exist; no contradiction without a real quote; the screen is useful without AI.
 
 Tests: Rust: invented and repeated numbers dropped; lines form; a name already in the world or in the other script; hidden or deleted candidates; quote not in the source dropped; one failed request does not lose the others. Browser: the whole path from idea to created entity at both widths in English and Russian, counting **one** new entity at the end.
+
+**Done 2026-12-27.** Tests: `tests/workbench_entity_steps.rs`, `entity_ideas.rs` unit tests, the idea prompts in `tests/prompt_sizes.rs`, `tests/browser/wb_entities.test.js`. Tested against a scripted Studio only; no real model has given ideas with these prompts, and no real phone has been used. Where the build differs from this plan:
+
+- The server side is `world_workbench/entity_ideas.rs`, the page side `static/js/workbench-entities-ideas.js`; the cards' buttons post to `POST …/entity-drafts/{did}/idea`.
+- The model is asked for the kind only when none is chosen and the idea's words point to none. Names of entities the idea mentions are left out of that word guess ("pays the Iron Guild" is not a guild), for Questions and Write too.
+- Connections are asked for as plain `number | relation | why` lines (JSON is also read), with no schema.
+- A hook that names an entity hidden from players can only go to the GM note.
+- Write or ✨ on a field stops a running ideas or check step instead of waiting for it.
+- After **Skip questions** on a draft with no idea and no text, the ideas are not asked for by themselves.
+- In **Put this into it instead** one part of the draft is put at a time (description, summary, tags, other names, the name as another name, GM note, one template field), with the Put sheet's own preview and Undo. The GM note can only go to a GM note. The Put sheet's own words are English only.
 
 ### After pass 4
 

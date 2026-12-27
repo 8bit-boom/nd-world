@@ -93,3 +93,18 @@ On the theme page with each local model (9B, 27B, 35B; low quants too). Note for
 5. **Draw my own emblem**: the drawing is recognisable, centred and not cut off; a refusal leaves the old emblem.
 6. **Stop** during a slow run: no draft changes.
 7. In a Workbench chat, paste the theme page's prompt and ask for a theme: the answer imports with **Preview as theme** and few or no notes.
+
+## Entities tab (docs/ENTITIES_TAB_PLAN.md)
+
+On a restored copy, with Qwen 3.5 9B, the low-quant 27B and Inkling 2 Mini, in English and Russian, five kinds each. Note for each whether it passed.
+
+1. **Ask me questions first**: the options fit the idea and are not the general set.
+2. **Write it now**: name, summary and description land in their fields; the secret is in the GM note only; the headings follow the kind.
+3. ✨ on a field with text: a suggestion appears and the text stays.
+4. **Ideas for it**, Kind: with "Let the AI choose", a sensible kind or none.
+5. Names: in the voice of the world's names, none that already exists.
+6. Connections: every one makes sense; **Add** puts it into the form.
+7. Hooks: usable, no hidden entity in a hook offered for the description.
+8. **Check against the sources** on a description that contradicts an entry: the contradiction is found with a real quote; a consistent one reports none.
+9. The time each step takes on your machine.
+10. On a real phone: the whole path from idea to Create with the keyboard up.

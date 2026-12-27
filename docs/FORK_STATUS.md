@@ -20,8 +20,9 @@ list is dominated by invalid/test-only probes and the explicit exceptions above,
 ## Entities tab (2026-12-27, branch `claude/github-repos-review-nett3f`; docs/ENTITIES_TAB_PLAN.md)
 - [x] Pass 1 (ET-01 .. ET-07): a Workbench tab that makes one entity by hand, with server-kept drafts, preview, one Create (hidden from players), Undo. Fixes the `?source=` / `?ask=` links that did nothing. No AI yet.
 - [x] Pass 2 (ET-10 .. ET-14): "Write it now", ✨ help per field, suggestions with Undo, Stop, Continue writing, settings. Tested against a scripted Studio only.
-- [ ] Passes 3 and 4 (questions, recommendations).
 - [x] Pass 3 (ET-20 .. ET-22): a Questions step with clickable cards for every kind (built-in sets when the model's answer is unusable), several answers, skip, two more rounds; answers are facts for the writing. Scripted Studio only, not tested with a real model.
+- [x] Pass 4 (ET-30 .. ET-33): an "Ideas for it" step: kind, names, connections, hooks, gaps, "Already in the world?" with Put this into it instead, and a contradiction check by button. Nothing is applied without a press. Scripted Studio only; not tested with a real model or a real phone.
+- [ ] Owner: a check with real models on a restored copy (`WORKBENCH_REAL_MODEL_CHECKLIST.md`, "Entities tab").
 
 ## Hint button (2026-12-27, branch `claude/github-repos-review-nett3f`)
 - [x] "?" (Hint) in the top bar, the cockpit, sign in, join, shared character and printed handout: a panel saying what the page is for and what can be done on it. Texts (English, Russian) in `static/hints/*.json`, keyed by path; `static/js/nd-hint.js`. A new page fails `rust/nd-gateway/tests/hints.rs` until it has an entry. When a page's controls change, change its entry. No button on the TV screens.
