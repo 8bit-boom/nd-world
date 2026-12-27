@@ -1313,13 +1313,13 @@ async fn each_destination_can_have_its_own_schedule_and_retention() {
     assert!(nd_gateway::auto_backup::job::tick(&std::sync::Arc::new(t.cfg.clone()), now + 2 * 86400));
     assert_eq!(finished(&t).await["ok"], true);
     assert_eq!(snapshots(&t, &a).await.len(), 1);
-    assert_eq!(snapshots(&t, &b).await.len(), 0, "its own schedule is off");
+    assert!(!two.join("config").exists(), "its own schedule is off: nothing was made there");
 
-    // twice to each by hand: one keeps both, the other only the newest of the day
+    // twice to each by hand, all on one day: the shared numbers keep the newest and the oldest, "1 daily" only the newest
     for _ in 0..2 {
         tokio::time::sleep(Duration::from_millis(1100)).await;
         assert_eq!(run(&t).await["ok"], true);
     }
-    assert_eq!(snapshots(&t, &a).await.len(), 3);
+    assert_eq!(snapshots(&t, &a).await.len(), 2);
     assert_eq!(snapshots(&t, &b).await.len(), 1);
 }
