@@ -21,7 +21,7 @@ pub struct Field {
 
 impl Field {
     /// The value of this field as one line of text, or "" when it is empty. A list becomes indented items.
-    fn value_text(&self, v: &Value) -> String {
+    pub(crate) fn value_text(&self, v: &Value) -> String {
         match &self.ftype as &str {
             "list" => {
                 let items = match v {

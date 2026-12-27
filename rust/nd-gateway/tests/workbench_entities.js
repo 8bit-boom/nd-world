@@ -1,0 +1,157 @@
+// The Entities tab's pure logic (static/js/workbench-entities.js): the save queue, conflicts with another device, what is missing, the unsaved copy.
+'use strict';
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const E = require('../../../static/js/workbench-entities.js');
+
+// a queue with hand-driven timers and a server that answers when told to
+function rig(draft) {
+  const timers = [];
+  const sent = [];
+  const queue = E.createQueue(draft || { fields: {} }, {
+    timers: { set: (fn, ms) => { const t = { fn, ms, on: true }; timers.push(t); return t; }, clear: (t) => { t.on = false; } },
+    send: (body) => new Promise((resolve) => sent.push({ body, resolve })),
+  });
+  const fire = () => { const t = timers.filter((x) => x.on).pop(); if (!t) return null; t.on = false; t.fn(); return t.ms; };
+  const settle = () => new Promise((r) => setImmediate(r));
+  const ok = (saved, extra) => Object.assign({ ok: true, saved, conflicts: {}, errors: {} }, extra || {});
+  return { queue, sent, fire, settle, ok, waiting: () => timers.filter((x) => x.on).map((x) => x.ms) };
+}
+
+test('typing is saved after a pause, one request at a time, and what was typed meanwhile is not lost', async () => {
+  const r = rig();
+  r.queue.set('name', 'M');
+  r.queue.set('name', 'Mara');
+  assert.deepEqual(r.waiting(), [800]);
+  r.fire();
+  await r.settle();
+  assert.equal(r.sent.length, 1);
+  assert.deepEqual(r.sent[0].body, { set: { name: { v: 'Mara', rev: 0 } } });
+  r.queue.set('name', 'Mara Voss');
+  r.queue.set('summary', 'A smith');
+  r.fire();
+  await r.settle();
+  assert.equal(r.sent.length, 1, 'no second request while the first is on its way');
+  r.sent[0].resolve(r.ok({ name: 1 }));
+  await r.settle();
+  assert.equal(r.queue.status(), 'waiting');
+  r.fire();
+  await r.settle();
+  assert.deepEqual(r.sent[1].body.set, { name: { v: 'Mara Voss', rev: 1 }, summary: { v: 'A smith', rev: 0 } });
+  r.sent[1].resolve(r.ok({ name: 2, summary: 1 }));
+  await r.settle();
+  assert.equal(r.queue.status(), 'saved');
+  assert.equal(r.queue.unsaved(), false);
+  assert.deepEqual(r.queue.revs(), { name: 2, summary: 1 });
+});
+
+test('a failed save is tried again, later each time', async () => {
+  const r = rig();
+  r.queue.set('name', 'Ilse');
+  r.fire();
+  await r.settle();
+  r.sent[0].resolve(null);
+  await r.settle();
+  assert.equal(r.queue.status(), 'retry');
+  assert.equal(r.fire(), 2000);
+  await r.settle();
+  r.sent[1].resolve({ ok: false });
+  await r.settle();
+  assert.equal(r.fire(), 4000);
+  await r.settle();
+  assert.deepEqual(r.sent[2].body.set.name, { v: 'Ilse', rev: 0 });
+  r.sent[2].resolve(r.ok({ name: 1 }));
+  await r.settle();
+  assert.equal(r.queue.status(), 'saved');
+});
+
+test('a draft that is gone or already made stops the queue', async () => {
+  const r = rig();
+  r.queue.set('name', 'x');
+  r.fire();
+  await r.settle();
+  r.sent[0].resolve({ ok: false, fatal: true, detail: 'Gone' });
+  await r.settle();
+  assert.equal(r.queue.status(), 'stopped');
+  assert.equal(r.queue.stoppedWhy(), 'Gone');
+  assert.deepEqual(r.waiting(), []);
+});
+
+test('flush saves now and says whether everything is on the server', async () => {
+  const r = rig();
+  r.queue.set('name', 'x');
+  r.queue.setStep('form');
+  const done = r.queue.flush();
+  await r.settle();
+  assert.equal(r.sent[0].body.step, 'form');
+  r.sent[0].resolve(r.ok({ name: 1 }));
+  assert.equal(await done, true);
+  r.queue.set('name', 'y');
+  const not = r.queue.flush();
+  await r.settle();
+  r.sent[1].resolve(null);
+  assert.equal(await not, false);
+});
+
+test('a field changed elsewhere waits for a choice; the others are saved', async () => {
+  const draft = { fields: { summary: { v: 'old', rev: 1 }, tags: { v: '', rev: 0 } } };
+  for (const choice of ['keepMine', 'takeTheirs']) {
+    const r = rig(draft);
+    r.queue.set('summary', 'mine');
+    r.queue.set('tags', 'a');
+    r.fire();
+    await r.settle();
+    r.sent[0].resolve(r.ok({ tags: 1 }, { conflicts: { summary: { v: 'theirs', rev: 3 } } }));
+    await r.settle();
+    assert.equal(r.queue.status(), 'conflict');
+    assert.equal(r.queue.value('summary'), 'mine');
+    assert.deepEqual(r.waiting(), [], 'a conflict is not sent again by itself');
+    r.queue[choice]('summary');
+    if (choice === 'keepMine') {
+      r.fire();
+      await r.settle();
+      assert.deepEqual(r.sent[1].body.set, { summary: { v: 'mine', rev: 3 } });
+    } else {
+      assert.equal(r.queue.value('summary'), 'theirs');
+      assert.equal(r.queue.unsaved(), false);
+    }
+  }
+});
+
+test('a draft read again brings in only what has nothing unsaved here', () => {
+  const r = rig({ fields: { name: { v: 'a', rev: 1 }, summary: { v: 's', rev: 1 } }, idea: '' });
+  r.queue.set('name', 'typed here');
+  const changed = r.queue.merge({ fields: { name: { v: 'there', rev: 2 }, summary: { v: 'there too', rev: 2 } }, idea: 'new idea' });
+  assert.deepEqual(changed, ['summary', 'idea']);
+  assert.equal(r.queue.value('name'), 'typed here');
+  assert.equal(r.queue.revs().name, 1, 'so the save still finds the conflict');
+});
+
+test('name and kind are what is missing', () => {
+  assert.deepEqual(E.missing({}), ['name', 'kind']);
+  assert.deepEqual(E.missing({ name: '  ', kind: 'character' }), ['name']);
+  assert.deepEqual(E.missing({ name: 'A', kind: 'item' }), []);
+});
+
+test('unsaved text is kept in the browser and offered only when the server differs', async () => {
+  const mem = new Map();
+  const storage = { getItem: (k) => (mem.has(k) ? mem.get(k) : null), setItem: (k, v) => mem.set(k, v), removeItem: (k) => mem.delete(k) };
+  const r = rig();
+  r.queue.set('body', 'typed, then the tab closed');
+  r.queue.setIdea('an idea');
+  E.writeCopy(storage, 'k', r.queue.copy());
+  const copy = E.readCopy(storage, 'k');
+  assert.deepEqual(E.restorable(copy, { fields: {}, idea: '' }), { set: { body: 'typed, then the tab closed' }, idea: 'an idea' });
+  assert.equal(E.restorable(copy, { fields: { body: { v: 'typed, then the tab closed', rev: 1 } }, idea: 'an idea' }), null);
+  // once saved, nothing is left behind
+  r.fire();
+  await r.settle();
+  r.sent[0].resolve(r.ok({ body: 1 }));
+  await r.settle();
+  E.writeCopy(storage, 'k', r.queue.copy());
+  assert.equal(mem.has('k'), false);
+  // a browser with no storage, or a broken copy, is no error
+  E.writeCopy({ setItem: () => { throw new Error('full'); }, removeItem: () => {} }, 'k', { set: { a: 1 } });
+  mem.set('k', '{not json');
+  assert.equal(E.readCopy(storage, 'k'), null);
+});

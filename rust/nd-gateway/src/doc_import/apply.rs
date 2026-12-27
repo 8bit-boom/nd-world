@@ -128,6 +128,21 @@ fn text_of_value(v: &Value) -> String {
 /// Custom fields of a structured entry against the kind's template: (template id, values by field id, the ones that match no field as (label, text)).
 /// A key matches a field by id or by label, ignoring case; list fields are left to the leftovers (a text cell cannot fill a list of items).
 pub(crate) fn match_fields(db: &Connection, wid: i64, kind: &str, slug: &str, fields: &serde_json::Map<String, Value>) -> (Option<i64>, serde_json::Map<String, Value>, Vec<(String, String)>) {
+    match_fields_in(db, wid, kind, slug, None, fields)
+}
+
+/// Whether this world can use the template (a built-in one or its own)
+pub(crate) fn template_of_world(db: &Connection, wid: i64, id: i64) -> bool {
+    db.query_row("SELECT 1 FROM entity_templates WHERE id=?1 AND (world_id IS NULL OR world_id=?2)", params![id, wid], |_| Ok(())).is_ok()
+}
+
+/// The id of the template `match_fields` picks for a kind when nothing else is said
+pub(crate) fn default_template(db: &Connection, wid: i64, kind: &str) -> Option<i64> {
+    template_for(db, wid, kind).map(|t| t.0)
+}
+
+/// `match_fields` against exactly the template `template_id`, when one is given
+pub(crate) fn match_fields_in(db: &Connection, wid: i64, kind: &str, slug: &str, template_id: Option<i64>, fields: &serde_json::Map<String, Value>) -> (Option<i64>, serde_json::Map<String, Value>, Vec<(String, String)>) {
     let mut values = serde_json::Map::new();
     let mut left: Vec<(String, String)> = Vec::new();
     // the template the entry had where it came from, when this world has one of that slug; else the kind's own
@@ -140,7 +155,8 @@ pub(crate) fn match_fields(db: &Connection, wid: i64, kind: &str, slug: &str, fi
             .flatten()
             .map(|(id, blob)| (id, crate::entity_fields::parse_fields(&blob)))
     };
-    let tpl = if fields.is_empty() { None } else { by_slug.or_else(|| template_for(db, wid, kind)) };
+    let by_id = template_id.filter(|t| template_of_world(db, wid, *t)).map(|t| (t, crate::entity_fields::template_fields(db, t)));
+    let tpl = if fields.is_empty() { None } else { by_id.or(by_slug).or_else(|| template_for(db, wid, kind)) };
     for (k, v) in fields {
         let text = text_of_value(v);
         if text.is_empty() {

@@ -239,6 +239,13 @@ Added functions: `d(sides)`, `roll("4d6kh3")` (a map with `total` and `detail`),
   and `…/apply-many` (a report per id). The page (`workbench-review.js` on `workbench-drafts.js`) groups drafts by kind, shows duplicate badges with
   "Merge into #id instead" / "Keep as new", a diff for updates, an edit form, and a bar that applies or discards the ticked ones and says which failed and why.
 
+## The Entities tab (docs/ENTITIES_TAB_PLAN.md, pass 1)
+
+Workbench → **Entities** makes one entity at a time, filled in by hand (the AI steps are later passes; no tool or model is involved yet). A draft is kept on the server
+(table `ai_entity_drafts`, routes `/api/ai/projects/{pid}/entity-drafts…`) and saved while typing, each field with its own revision, so two devices cannot silently overwrite
+each other. **Create** goes through the same staged change as other drafts (`world_workbench/drafts.rs`): the entity is hidden from players unless the box is ticked, the GM
+note becomes a hidden note on it, and **Undo** removes it and opens the draft again. Links: `/workbench?new=1#entities` and `?idea=…` start a draft. Deleting a draft cannot be undone.
+
 ## A theme in an answer: the `nd-theme` block (TH-14)
 
 An answer with a closed block fenced ```` ```nd-theme ```` (the format the theme page's chat prompt asks for, `docs/WORLD_THEMES.md`) gets **Preview as theme**

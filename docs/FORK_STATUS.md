@@ -12,6 +12,10 @@ pipeline. Python also remains temporarily as the parity-test oracle until the se
 The latest full gateway census recorded 781 gateway-only routes, 414 mixed routes and 145 Python-only routes; the Python-only
 list is dominated by invalid/test-only probes and the explicit exceptions above, rather than a remaining general port backlog.
 
+## Entities tab (2026-12-27, branch `claude/github-repos-review-nett3f`; docs/ENTITIES_TAB_PLAN.md)
+- [x] Pass 1 (ET-01 .. ET-07): a Workbench tab that makes one entity by hand, with server-kept drafts, preview, one Create (hidden from players), Undo. Fixes the `?source=` / `?ask=` links that did nothing. No AI yet.
+- [ ] Passes 2 to 4 (AI writing and field help, questions, recommendations).
+
 ## Hint button (2026-12-27, branch `claude/github-repos-review-nett3f`)
 - [x] "?" (Hint) in the top bar, the cockpit, sign in, join, shared character and printed handout: a panel saying what the page is for and what can be done on it. Texts (English, Russian) in `static/hints/*.json`, keyed by path; `static/js/nd-hint.js`. A new page fails `rust/nd-gateway/tests/hints.rs` until it has an entry. When a page's controls change, change its entry. No button on the TV screens.
 

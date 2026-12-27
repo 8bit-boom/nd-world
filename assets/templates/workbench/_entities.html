@@ -1,0 +1,123 @@
+{# The Entities tab (docs/ENTITIES_TAB_PLAN.md): one tab that makes one entity. static/js/workbench-entities-ui.js fills it. #}
+<div id="wb-ent" class="wb-ent" data-wb-section="entities" style="display:none">
+  <div id="wb-ent-start">
+    <button type="button" class="save-chat-btn wb-ent-primary" id="wb-ent-new">New entity</button>
+    <p class="wb-ent-msg" id="wb-ent-start-msg" role="status"></p>
+    <h3>In progress</h3>
+    <ul class="wb-ent-rows" id="wb-ent-list"></ul>
+    <h3>Made here</h3>
+    <ul class="wb-ent-rows" id="wb-ent-made"></ul>
+  </div>
+
+  <div id="wb-ent-editor" hidden>
+    <div class="wb-ent-top">
+      <button type="button" class="new-chat-btn" id="wb-ent-back">← All drafts</button>
+      <span class="wb-ent-saved" id="wb-ent-saved" role="status" aria-live="polite"></span>
+    </div>
+    <div class="wb-ent-notice" id="wb-ent-restore" hidden>
+      <span>Text from this device was not saved:</span>
+      <button type="button" class="new-chat-btn" id="wb-ent-restore-yes">Restore</button>
+      <button type="button" class="new-chat-btn" id="wb-ent-restore-no">Discard</button>
+    </div>
+
+    <div id="wb-ent-work">
+      <div class="wb-ent-steps" role="group" aria-label="Steps">
+        <button type="button" class="new-chat-btn" data-ent-step="idea">Idea</button>
+        <button type="button" class="new-chat-btn" data-ent-step="form">Form</button>
+        <button type="button" class="new-chat-btn" data-ent-step="preview">Preview</button>
+      </div>
+
+      <section id="wb-ent-idea" aria-label="Idea">
+        <div class="wb-ent-field" data-field="idea">
+          <label for="wb-ent-idea-box">What do you want to make? A few words are enough.</label>
+          <textarea id="wb-ent-idea-box" class="wb-input" rows="4" maxlength="4000"></textarea>
+          <button type="button" class="new-chat-btn" id="wb-ent-mic" aria-label="Dictate the idea">🎤</button>
+        </div>
+        <div class="wb-ent-field">
+          <label for="wb-ent-idea-kind">Kind</label>
+          <select id="wb-ent-idea-kind" class="wb-input"></select>
+        </div>
+        <button type="button" class="save-chat-btn wb-ent-primary" id="wb-ent-by-hand">Fill in by hand</button>
+      </section>
+
+      <div class="wb-ent-columns" id="wb-ent-columns">
+        <section id="wb-ent-form" aria-label="Form">
+          <div class="wb-ent-field" data-field="name">
+            <label for="wb-ent-name">Name *</label>
+            <input type="text" id="wb-ent-name" class="wb-input" maxlength="120" autocomplete="off">
+          </div>
+          <div class="wb-ent-field" data-field="kind">
+            <label for="wb-ent-kind">Kind *</label>
+            <select id="wb-ent-kind" class="wb-input"></select>
+          </div>
+          <div class="wb-ent-field" data-field="subtype">
+            <label for="wb-ent-subtype">Subtype</label>
+            <span id="wb-ent-subtype-slot"></span>
+          </div>
+          <div class="wb-ent-field" data-field="aliases">
+            <label for="wb-ent-aliases">Other names</label>
+            <input type="text" id="wb-ent-aliases" class="wb-input" maxlength="800" placeholder="Separated by commas" autocomplete="off">
+          </div>
+          <div class="wb-ent-field" data-field="summary">
+            <label for="wb-ent-summary">Summary</label>
+            <input type="text" id="wb-ent-summary" class="wb-input" maxlength="500" autocomplete="off">
+          </div>
+          <div class="wb-ent-field" data-field="body">
+            <label for="wb-ent-body">Description</label>
+            <textarea id="wb-ent-body" class="wb-input" rows="10" maxlength="60000" data-fmt data-fmt-gmonly></textarea>
+          </div>
+          <div class="wb-ent-field" data-field="tags">
+            <label for="wb-ent-tags">Tags</label>
+            <input type="text" id="wb-ent-tags" class="wb-input" maxlength="600" placeholder="Separated by commas" autocomplete="off">
+          </div>
+          <div class="wb-ent-field" data-field="template_id" id="wb-ent-template-box">
+            <label for="wb-ent-template">Template</label>
+            <select id="wb-ent-template" class="wb-input"></select>
+          </div>
+          <div class="wb-ent-field" data-field="fields" id="wb-ent-fields"></div>
+          <div class="wb-ent-field" data-field="relations">
+            <label for="wb-ent-search">Connections</label>
+            <ul class="wb-ent-rows" id="wb-ent-relations"></ul>
+            <input type="search" id="wb-ent-search" class="wb-input" placeholder="Find an entity to connect…" autocomplete="off">
+            <div class="wb-ent-found" id="wb-ent-found"></div>
+          </div>
+          <div class="wb-ent-field" data-field="gm_note">
+            <label for="wb-ent-gm-note">GM note</label>
+            <p class="wb-sub">Only you see this. Saved as a hidden note on the entity.</p>
+            <textarea id="wb-ent-gm-note" class="wb-input" rows="4" maxlength="60000"></textarea>
+          </div>
+          <div class="wb-ent-field" data-field="folder">
+            <label for="wb-ent-folder">Folder</label>
+            <input type="text" id="wb-ent-folder" class="wb-input" maxlength="256" list="wb-ent-folders" autocomplete="off">
+            <datalist id="wb-ent-folders"></datalist>
+          </div>
+          <div class="wb-ent-field" data-field="visible">
+            <label class="wb-ent-check"><input type="checkbox" id="wb-ent-visible"> Visible to players</label>
+          </div>
+          <ul class="wb-ent-warnings" id="wb-ent-warnings"></ul>
+        </section>
+
+        <section id="wb-ent-preview" aria-label="Preview">
+          <label class="wb-ent-check"><input type="checkbox" id="wb-ent-as-player"> As a player</label>
+          <div class="wb-ent-pv" id="wb-ent-pv"></div>
+        </section>
+      </div>
+
+      <div class="wb-ent-bar" id="wb-ent-bar">
+        <div class="wb-ent-ask" id="wb-ent-ask" role="alert" hidden></div>
+        <button type="button" class="save-chat-btn wb-ent-primary" id="wb-ent-create">Create</button>
+        <span class="wb-ent-line" id="wb-ent-line" role="status"></span>
+      </div>
+    </div>
+
+    <div id="wb-ent-done" class="wb-ent-notice" hidden>
+      <p id="wb-ent-done-text" role="status"></p>
+      <div class="wb-ent-actions">
+        <a class="save-chat-btn wb-ent-primary" id="wb-ent-open">Open</a>
+        <button type="button" class="new-chat-btn" id="wb-ent-another">Make another</button>
+        <button type="button" class="new-chat-btn" id="wb-ent-undo">Undo</button>
+      </div>
+      <p class="wb-ent-warn">⚠ Undo deletes the new entity. It works until something is changed or linked to it.</p>
+    </div>
+  </div>
+</div>

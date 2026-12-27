@@ -597,6 +597,27 @@ pub(crate) fn ensure_world_workbench(db: &rusqlite::Connection) -> Result<bool, 
         );
         CREATE UNIQUE INDEX IF NOT EXISTS ux_ai_project_changes_operation ON ai_project_changes(project_id, operation_id) WHERE operation_id <> '';
         CREATE INDEX IF NOT EXISTS ix_ai_project_changes_project ON ai_project_changes(project_id, status, id);
+        CREATE TABLE IF NOT EXISTS ai_entity_drafts (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            world_id INTEGER NOT NULL,
+            project_id INTEGER NOT NULL,
+            created_by INTEGER NOT NULL DEFAULT 0,
+            status TEXT NOT NULL DEFAULT 'open',
+            step TEXT NOT NULL DEFAULT 'idea',
+            idea TEXT NOT NULL DEFAULT '',
+            fields_json TEXT NOT NULL DEFAULT '{}',
+            ask_json TEXT NOT NULL DEFAULT '{}',
+            ideas_json TEXT NOT NULL DEFAULT '{}',
+            offers_json TEXT NOT NULL DEFAULT '{}',
+            undo_json TEXT NOT NULL DEFAULT '{}',
+            run_json TEXT NOT NULL DEFAULT '{}',
+            change_id INTEGER NOT NULL DEFAULT 0,
+            entity_id INTEGER NOT NULL DEFAULT 0,
+            creates INTEGER NOT NULL DEFAULT 0,
+            created_at INTEGER NOT NULL DEFAULT 0,
+            updated_at INTEGER NOT NULL DEFAULT 0
+        );
+        CREATE INDEX IF NOT EXISTS ix_ai_entity_drafts_project ON ai_entity_drafts(project_id, status, updated_at);
         CREATE TABLE IF NOT EXISTS ai_project_jobs (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
             world_id INTEGER NOT NULL,

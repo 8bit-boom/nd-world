@@ -1,6 +1,6 @@
 # Plan: the "Entities" tab of the World Workbench
 
-Status: **plan only, nothing built.** Written against `166b9d4f`. Items are `ET-nn`; tick them here and in `docs/FORK_STATUS.md` as they land.
+Status: **pass 1 done (2026-12-27); passes 2 to 4 not started.** Written against `166b9d4f`. Items are `ET-nn`; tick them here and in `docs/FORK_STATUS.md` as they land.
 
 The owner asked for an "Entities" tab in the Workbench where new entities are created, specialised in this, with the help of AI (questions, recommendations, other).
 
@@ -339,13 +339,13 @@ ran**. Run the existing `workbench_*` tests, `hints` and `i18n` at the end of ev
 
 ### Pass 1: a form that makes one entity, no AI
 
-- **ET-01** Fix `workbench.js` (1.3): close `deleteWorkbenchProject` with `await wbLoadProjects()`, move the two functions and the chain to the top level.
-- **ET-02** Table, list, create, read, save, delete routes.
-- **ET-03** `drafts.rs`: `gm_note`, `note_ids`, relation by id.
-- **ET-04** Create, Undo back to `open`, duplicates.
-- **ET-05** Preview route: the entity page's own functions (`md::render_md`, autolink, the player filter), not a copy.
-- **ET-06** Tab, form, connections picker, save queue, preview, create bar, list, delete with its warning.
-- **ET-07** Hint, translations, entry button, docs.
+- [x] **ET-01** Fix `workbench.js` (1.3): close `deleteWorkbenchProject` with `await wbLoadProjects()`, move the two functions and the chain to the top level.
+- [x] **ET-02** Table, list, create, read, save, delete routes.
+- [x] **ET-03** `drafts.rs`: `gm_note`, `note_ids`, relation by id.
+- [x] **ET-04** Create, Undo back to `open`, duplicates.
+- [x] **ET-05** Preview route: the entity page's own functions (`md::render_md`, autolink, the player filter), not a copy.
+- [x] **ET-06** Tab, form, connections picker, save queue, preview, create bar, list, delete with its warning.
+- [x] **ET-07** Hint, translations, entry button, docs.
 
 Accept when: with no AI configured an entity with **every** field is made and each value is in its own column, template field, relation or note; it is hidden; two simultaneous Create requests make one entity; Undo removes it and the draft is open again; a reload keeps everything.
 
@@ -354,6 +354,15 @@ Tests:
   `entity_notes` row with a GM note and none without; double and parallel create; `auto_apply` on still gives a hidden entity; duplicate 409 and `allow_duplicate`; undo allowed, and refused after an edit of the entity or note; create, undo, create again gives a new entity; deleting a project removes its drafts; the preview as a player holds no GM text.
 - Node `tests/workbench_entities.js`: save queue (one request at a time, a failed save is retried, typing during a save is not lost), conflicts, missing fields, unsaved copy. `tests/workbench_page.js` (new): `wbAddSourceFromUrl` and `wbAskFromUrl` are top-level and called on load.
 - Browser `wb_entities.test.js` (1280 and 390 px, light and dark): fill in, preview, create, open; `?source=entity:…` pins a source; no page overflow; targets at least 44 px; the create bar does not cover a focused field at 390 × 420 (keyboard open).
+
+**Done 2026-12-27.** Tests: `rust/nd-gateway/tests/workbench_entity_drafts.rs`, `tests/workbench_entities.js`, `tests/workbench_page.js`, `tests/browser/wb_entities.test.js`. Where the build differs from this plan:
+
+- No `entity_steps.rs` yet (no AI step exists); the list route has no `ai` / `settings` (pass 2).
+- `apply_change_by` gained a sibling `apply_change_as(…, auto)`: the tab passes `false`, so the GM's "Visible to players" box wins over the project's auto-apply.
+- `drafts::match_fields_in` takes the chosen template id.
+- The preview leaves the other names out for players, as the entity page never prints them.
+- The entity list button says "New in Workbench" ("New with AI" would be wrong until the AI passes).
+- "Put this into it instead" on a duplicate is pass 4 (ET-31).
 
 ### Pass 2: AI steps, writing, field help
 

@@ -837,6 +837,7 @@ function showProjectWorkbenchPanel(name) {
     button.setAttribute('aria-selected', button.dataset.wbPanel === name ? 'true' : 'false');
     button.style.outline = button.dataset.wbPanel === name ? '1px solid var(--neon)' : '';
   });
+  if (name === 'entities' && window.wbEntities) window.wbEntities.shown();
 }
 
 

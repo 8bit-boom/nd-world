@@ -22,7 +22,7 @@ pub(crate) const MAX_FOLDER: usize = 256;
 /// The kind used when a draft names none and the project sets no default
 pub(crate) const FALLBACK_KIND: &str = "character";
 /// Keys a draft may carry; anything else is reported, not silently dropped
-const KNOWN_KEYS: [&str; 17] = ["name", "kind", "subtype", "summary", "body", "tags", "aliases", "folder", "visible_to_players", "relations", "template_id", "template", "fields", "secrets", "replace_lists", "allow_duplicate", "title"];
+const KNOWN_KEYS: [&str; 18] = ["gm_note", "name", "kind", "subtype", "summary", "body", "tags", "aliases", "folder", "visible_to_players", "relations", "template_id", "template", "fields", "secrets", "replace_lists", "allow_duplicate", "title"];
 
 /// The kind a draft gets when it names none: the project's `default_kind` setting when it is one of this world's kinds, else `character`.
 pub(crate) fn default_kind(db: &Connection, wid: i64, pid: i64) -> String {
@@ -175,8 +175,13 @@ pub(crate) fn normalize_entity(db: &Connection, wid: i64, pid: i64, raw: &Map<St
         Some(Value::Null) | None => {}
         Some(_) => warn.push("The visibility setting was not understood, so the draft is GM-only.".into()),
     }
+    // a GM-only note saved with the new entity (`secrets` stays a [gmonly] block in the body)
+    let gm_note = proposal::clean_body(s("gm_note"), MAX_BODY).trim().to_string();
+    if !gm_note.is_empty() {
+        out.insert("gm_note".into(), json!(gm_note));
+    }
     // relations
-    let rels = proposal::relations_of(raw.get("relations"));
+    let rels = relations_with_ids(raw.get("relations"));
     if rels.len() > MAX_RELATIONS {
         warn.push(format!("Only the first {MAX_RELATIONS} relations were kept."));
     }
@@ -193,7 +198,7 @@ pub(crate) fn normalize_entity(db: &Connection, wid: i64, pid: i64, raw: &Map<St
         out.insert("template".into(), json!(proposal::one_line(&slug, 64)));
     }
     if let Some(f) = raw.get("fields").and_then(Value::as_object).filter(|f| !f.is_empty()) {
-        let (_, _, left) = di_apply::match_fields(db, wid, &kind, &slug, f);
+        let (_, _, left) = di_apply::match_fields_in(db, wid, &kind, &slug, out.get("template_id").and_then(Value::as_i64), f);
         for (label, _) in &left {
             warn.push(format!("Field “{}” is not in this kind's template; its text goes into the body under “Imported fields”.", proposal::one_line(label, 60)));
         }
@@ -215,6 +220,21 @@ pub(crate) fn normalize_entity(db: &Connection, wid: i64, pid: i64, raw: &Map<St
         checks.insert("lore".into(), lore);
     }
     (out, Value::Object(checks))
+}
+
+/// `relations_of`, keeping the id of an entry that names its target by id (`to_id`)
+fn relations_with_ids(raw: Option<&Value>) -> Vec<Value> {
+    let Some(Value::Array(items)) = raw else { return proposal::relations_of(raw) };
+    items.iter().filter_map(|item| {
+        match item.get("to_id").and_then(Value::as_i64).filter(|id| *id > 0) {
+            Some(id) => {
+                let word = |k: &str| proposal::one_line(item.get(k).and_then(Value::as_str).unwrap_or(""), 120);
+                let to = word("to");
+                Some(json!({"to_id": id, "to": if to.is_empty() { id.to_string() } else { to }, "type": word("type")}))
+            }
+            None => proposal::relations_of(Some(&Value::Array(vec![item.clone()]))).into_iter().next(),
+        }
+    }).collect()
 }
 
 fn project_name(db: &Connection, wid: i64, pid: i64) -> String {
@@ -240,7 +260,10 @@ fn resolve(existing: &[dupes::Existing], to: &str) -> Option<i64> {
 pub(crate) struct Created {
     pub id: i64,
     pub updated_at: String,
+    /// the note about connections that matched nothing
     pub note_id: Option<i64>,
+    /// every note Apply wrote with its text (the GM note and the one above): an undo is refused once one differs
+    pub notes: Vec<(i64, String)>,
     pub relations: Vec<i64>,
     pub unresolved: Vec<String>,
 }
@@ -258,11 +281,13 @@ pub(crate) fn apply_create(db: &Connection, wid: i64, pid: i64, cid: i64, user_i
     let txt = |k: &str| clean.get(k).and_then(Value::as_str).unwrap_or("").to_string();
     let mut body = txt("body");
     let slug = txt("template");
+    // a draft that names a template uses exactly that one (when this world has it)
+    let chosen = clean.get("template_id").and_then(Value::as_i64).filter(|t| di_apply::template_of_world(db, wid, *t));
     let (template_id, values, left) = match clean.get("fields").and_then(Value::as_object) {
-        Some(f) if !f.is_empty() => di_apply::match_fields(db, wid, &kind, &slug, f),
+        Some(f) if !f.is_empty() => di_apply::match_fields_in(db, wid, &kind, &slug, chosen, f),
         _ => (None, Map::new(), vec![]),
     };
-    let template_id = clean.get("template_id").and_then(Value::as_i64).or(template_id);
+    let template_id = chosen.or(template_id);
     let table = di_apply::fields_table(&left);
     if !table.is_empty() {
         body = if body.trim().is_empty() { table } else { format!("{}\n\n{table}", body.trim_end()) };
@@ -297,7 +322,8 @@ pub(crate) fn apply_create(db: &Connection, wid: i64, pid: i64, cid: i64, user_i
         for r in clean.get("relations").and_then(Value::as_array).cloned().unwrap_or_default() {
             let to = r.get("to").and_then(Value::as_str).unwrap_or("");
             let ty = r.get("type").and_then(Value::as_str).unwrap_or("");
-            match resolve(&existing, to) {
+            let by_id = r.get("to_id").and_then(Value::as_i64).filter(|id| existing.iter().any(|e| e.id == *id));
+            match by_id.or_else(|| resolve(&existing, to)) {
                 Some(t) if t != id => {
                     let relation = if ty.is_empty() { "related to".to_string() } else { ty.to_string() };
                     if let Some(rid) = crate::orm::insert(db, "entity_relations", &[("world_id", Sql::Integer(wid)), ("source_id", Sql::Integer(id)), ("target_id", Sql::Integer(t)), ("relation", Sql::Text(relation))]) {
@@ -314,8 +340,18 @@ pub(crate) fn apply_create(db: &Connection, wid: i64, pid: i64, cid: i64, user_i
         } else {
             di_apply::add_note(db, id, user_id, &format!("These connections matched nothing in the world: {}.", unresolved.join("; ")))
         };
+        let mut notes = Vec::new();
+        if let Some(n) = note_id {
+            notes.push(n);
+        }
+        let gm_note = txt("gm_note");
+        if !gm_note.is_empty() {
+            // the GM's own note: a note that cannot be written fails the whole create
+            notes.push(di_apply::add_note(db, id, user_id, &gm_note)?);
+        }
+        let notes: Vec<(i64, String)> = notes.into_iter().map(|n| (n, db.query_row("SELECT content FROM entity_notes WHERE id=?1", params![n], |r| r.get::<_, String>(0)).unwrap_or_default())).collect();
         let updated_at: String = db.query_row("SELECT COALESCE(updated_at,'') FROM entities WHERE id=?1", params![id], |r| r.get(0)).unwrap_or_default();
-        Some(Created { id, updated_at, note_id, relations: made, unresolved })
+        Some(Created { id, updated_at, note_id, notes, relations: made, unresolved })
     })();
     match done {
         Some(c) if db.execute_batch("COMMIT").is_ok() => Ok(c),
@@ -435,10 +471,15 @@ pub(crate) fn undo_blockers(db: &Connection, id: i64, applied: &Value) -> Vec<St
     if revs > 1 {
         why.push("it has more than the one revision Apply made".into());
     }
-    let our_note = applied.get("note_id").and_then(Value::as_i64).unwrap_or(0);
-    let notes: Vec<i64> = db.prepare("SELECT id FROM entity_notes WHERE entity_id=?1").and_then(|mut s| s.query_map(params![id], |r| r.get(0)).map(|it| it.flatten().collect())).unwrap_or_default();
-    if notes.iter().any(|n| *n != our_note) {
+    // `note_id` is what drafts applied before `note_ids` existed recorded
+    let mut ours_notes: Vec<i64> = applied.get("note_ids").and_then(Value::as_array).map(|a| a.iter().filter_map(Value::as_i64).collect()).unwrap_or_default();
+    ours_notes.extend(applied.get("note_id").and_then(Value::as_i64));
+    let notes: Vec<(i64, String, bool)> = db.prepare("SELECT id, content, COALESCE(visible_to_players,0) FROM entity_notes WHERE entity_id=?1").and_then(|mut s| s.query_map(params![id], |r| Ok((r.get(0)?, r.get(1)?, r.get::<_, i64>(2)? != 0))).map(|it| it.flatten().collect())).unwrap_or_default();
+    if notes.iter().any(|n| !ours_notes.contains(&n.0)) {
         why.push("a note was added to it".into());
+    }
+    if notes.iter().any(|(nid, text, shown)| ours_notes.contains(nid) && (*shown || applied.get("note_texts").and_then(|t| t.get(nid.to_string())).and_then(Value::as_str).is_some_and(|was| was != text))) {
+        why.push("its note was changed".into());
     }
     let ours: Vec<i64> = applied.get("relations").and_then(Value::as_array).map(|a| a.iter().filter_map(Value::as_i64).collect()).unwrap_or_default();
     let rels: Vec<i64> = db.prepare("SELECT id FROM entity_relations WHERE source_id=?1 OR target_id=?1").and_then(|mut s| s.query_map(params![id], |r| r.get(0)).map(|it| it.flatten().collect())).unwrap_or_default();

@@ -484,3 +484,73 @@ div.wb-dr-warn{font-size:.76rem;color:var(--text-dim);border:0;margin:.15rem 0}
 .wb-put-bad{color:var(--danger,#f85149)}
 .wb-put-card{align-self:stretch}
 @media (max-width:760px){.wb-put-pickl{min-height:44px}.wb-put-actions .wb-paste-btn,.wb-put-bulkbar .wb-paste-btn{flex:1 1 auto}}
+
+/* ── the Entities tab (docs/ENTITIES_TAB_PLAN.md) ── */
+.wb-ent{margin-top:.75rem;min-width:0;--wb-ent-tap:44px}
+.wb-ent [hidden]{display:none!important}
+.wb-ent h3{font-size:.8rem;text-transform:uppercase;letter-spacing:.06em;color:var(--text-dim);margin:1rem 0 .4rem}
+.wb-ent .new-chat-btn,.wb-ent .save-chat-btn{min-height:var(--wb-ent-tap);box-sizing:border-box;display:inline-flex;align-items:center;justify-content:center;margin:0;text-decoration:none}
+.wb-ent .new-chat-btn[aria-selected="true"]{font-weight:600}
+.wb-ent-rows{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:.4rem}
+.wb-ent-row{display:flex;flex-wrap:wrap;align-items:center;gap:.4rem .6rem;min-width:0}
+.wb-ent-open-row.new-chat-btn{flex:1 1 16rem;min-width:0;flex-direction:column;align-items:flex-start;text-align:left;overflow-wrap:anywhere}
+.wb-ent-what{flex:1 1 12rem;min-width:0;display:flex;flex-direction:column;overflow-wrap:anywhere}
+.wb-ent-warn{font-size:.76rem;color:var(--text-dim)}
+.wb-ent-row>.wb-ent-warn{flex-basis:100%}
+.wb-ent-msg:empty{display:none}
+.wb-ent-top{display:flex;gap:.6rem;align-items:center;justify-content:space-between;flex-wrap:wrap;margin-bottom:.5rem}
+.wb-ent-saved{font-size:.8rem;color:var(--text-dim)}
+.wb-ent-saved.wb-ent-bad{color:var(--warn,#e8a33d)}
+.wb-ent-notice{border:1px solid var(--neon);border-radius:8px;padding:.6rem .7rem;margin-bottom:.6rem;display:flex;flex-wrap:wrap;gap:.5rem;align-items:center}
+#wb-ent-done{display:block}
+.wb-ent-actions{display:flex;flex-wrap:wrap;gap:.5rem;margin:.4rem 0}
+.wb-ent-steps{display:flex;gap:.35rem;flex-wrap:wrap;margin-bottom:.7rem}
+.wb-ent-columns{display:grid;grid-template-columns:minmax(0,1fr);gap:1rem;align-items:start}
+.wb-ent-columns[data-show="form"]>#wb-ent-preview,.wb-ent-columns[data-show="preview"]>#wb-ent-form{display:none}
+.wb-ent-field{margin-bottom:.7rem;min-width:0}
+.wb-ent-field>label,.wb-ent-tfield>label{display:block;font-size:.8rem;color:var(--text-dim);margin-bottom:.2rem}
+.wb-ent-field>.wb-sub{margin:0 0 .25rem}
+.wb-ent .wb-input{margin:0;min-height:var(--wb-ent-tap);min-width:0;max-width:100%}
+.wb-ent textarea.wb-input{resize:vertical}
+.wb-ent input,.wb-ent textarea,.wb-ent select{scroll-margin:5rem 0 9rem}
+.wb-ent-field>.new-chat-btn{margin-top:.35rem}
+.wb-ent-tfield{margin-bottom:.5rem}
+.wb-ent-check{display:flex!important;align-items:center;gap:.5rem;min-height:var(--wb-ent-tap);cursor:pointer;color:var(--text)!important;font-size:.85rem}
+.wb-ent-check input{width:1.25rem;height:1.25rem;flex:none}
+.wb-ent-rel .wb-ent-relname{flex:1 1 8rem;min-width:0;overflow-wrap:anywhere;color:var(--neon-text,var(--neon))}
+.wb-ent-rel .wb-input{flex:2 1 10rem;width:auto}
+.wb-ent-found{display:flex;flex-direction:column;gap:.3rem;margin-top:.3rem}
+.wb-ent-found .new-chat-btn{justify-content:flex-start;text-align:left;overflow-wrap:anywhere}
+.wb-ent-issue{margin-top:.3rem;font-size:.8rem;color:var(--warn,#e8a33d);display:flex;flex-wrap:wrap;gap:.4rem;align-items:center}
+.wb-ent-issue blockquote{flex-basis:100%;margin:0;padding-left:.5rem;border-left:2px solid var(--border);color:var(--text-dim);white-space:pre-wrap;overflow-wrap:anywhere;max-height:8rem;overflow:auto}
+.wb-ent-warnings{list-style:none;margin:0;padding:0;font-size:.8rem;color:var(--warn,#e8a33d)}
+.wb-ent-pv{border:1px solid var(--border);border-radius:8px;background:var(--bg);padding:.8rem;overflow-wrap:anywhere;min-width:0}
+.wb-ent-pv h2{font-size:1.2rem;color:var(--text);letter-spacing:normal;margin:.2rem 0 .4rem}
+.wb-ent-pv h3{margin-top:.8rem}
+.wb-ent-pv .prose{padding:.6rem .7rem;margin:.6rem 0;overflow-x:auto}
+.wb-ent-pv img{max-width:100%;height:auto}
+.wb-ent-pv-aka{font-size:.82rem;color:var(--text-dim);margin:.4rem 0}
+.wb-ent-pv-fields{display:grid;grid-template-columns:repeat(auto-fit,minmax(9rem,1fr));gap:.4rem;margin:.6rem 0}
+.wb-ent-pv-fields dt{font-size:.72rem;text-transform:uppercase;color:var(--text-dim)}
+.wb-ent-pv-fields dd{margin:0}
+.wb-ent-pv-links{margin:.3rem 0;padding-left:1.1rem}
+.wb-ent-pv-gm{margin-top:.8rem;border:1px dashed var(--neon);border-radius:6px;padding:.5rem .7rem}
+.wb-ent-note{font-size:.8rem;color:var(--warn,#e8a33d)}
+.wb-ent-bar{position:sticky;bottom:0;z-index:3;background:var(--bg2);border-top:1px solid var(--border);padding:.5rem 0;display:flex;flex-wrap:wrap;gap:.4rem .8rem;align-items:center}
+.wb-ent-line{flex:1 1 8rem;font-size:.82rem;color:var(--text-dim);min-width:0}
+.wb-ent-ask{flex-basis:100%;border:1px solid var(--neon);border-radius:8px;padding:.5rem .7rem}
+.wb-ent-ask p{margin:.2rem 0}
+@media (min-width:901px){
+  .wb-ent-columns[data-show]{grid-template-columns:minmax(0,1.15fr) minmax(0,.85fr)}
+  .wb-ent-columns[data-show]>#wb-ent-form,.wb-ent-columns[data-show]>#wb-ent-preview{display:block}
+  #wb-ent-preview{position:sticky;top:4rem;max-height:calc(100vh - 12rem);overflow:auto}
+}
+@media (max-width:760px){.wb-ent input:not([type=checkbox]),.wb-ent textarea,.wb-ent select{font-size:16px!important;min-height:var(--wb-ent-tap)!important;box-sizing:border-box}.wb-ent .fmt-toolbar button,.wb-ent .fmt-toolbar input,.wb-ent .fmt-toolbar select{min-height:var(--wb-ent-tap)!important;min-width:var(--wb-ent-tap)}}
+.wb-ent .fmt-color-group{flex-wrap:wrap;min-width:0;max-width:100%}
+/* a short window (a phone with its keyboard up): nothing is pinned over the field being typed in */
+@media (max-height:520px){.wb-ent-bar{position:static}.wb-main #project-workbench-tabs{position:static}}
+.wb-ent .wb-ent-primary{background:var(--neon);border:1px solid var(--neon);color:var(--on-neon,#000);font-weight:600}
+.wb-ent .wb-ent-primary:disabled{opacity:.6}
+.wb-ent .wb-ent-open-row .wb-sub{margin:0}
+/* the floating buttons in the bottom corners of a phone screen stay clear of the create bar */
+@media (max-width:760px){.wb-ent-bar{padding-left:2rem;padding-right:2rem}}

@@ -24,6 +24,7 @@
     <a href="{{ '/entity-templates'|wq }}" style="background:var(--bg3);border:1px solid var(--border);color:var(--text-dim);padding:.4rem .85rem;font-size:.8rem;border-radius:3px;text-decoration:none;display:inline-flex;align-items:center">🗒 Field Templates</a>
     {% if request.state.user and request.state.user.is_gm %}<button type="button" data-doc-import id="nd-di-open" title="Let the AI read a .md, .txt, .docx or .pdf file and propose entities (nothing is added until you review it)" style="background:var(--bg3);border:1px solid var(--border);color:var(--text-dim);padding:.4rem .85rem;font-size:.8rem;border-radius:3px;cursor:pointer;display:inline-flex;align-items:center">📄 Import from document…</button><button type="button" data-archive-import id="nd-ai-open" title="Drop a .zip or .7z: nd-world lists what is inside, you choose what to import, and the AI reads the documents (nothing is added until you review it)" style="background:var(--bg3);border:1px solid var(--border);color:var(--text-dim);padding:.4rem .85rem;font-size:.8rem;border-radius:3px;cursor:pointer;display:inline-flex;align-items:center">📦 Import from archive…</button>{% endif %}
     <a href="{{ ('/new?kind=' + kind + ('&folder=' + active_folder|urlencode if active_folder else ''))|wq }}" class="btn-new">+ New {{ kind }}</a>
+    {% if request.state.user and request.state.user.is_gm %}<a href="{{ '/workbench?new=1'|wq }}#entities" class="btn-new" title="Make one entity field by field in the World Workbench">New in Workbench</a>{% endif %}
   </div>
 </div>
 

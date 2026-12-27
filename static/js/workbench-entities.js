@@ -1,0 +1,180 @@
+"use strict";
+// The Entities tab (docs/ENTITIES_TAB_PLAN.md): the pure logic. A draft lives on the server, every field with its own revision; this file holds the save queue
+// (one request at a time, a failed save is retried, typing during a save is kept), the conflicts with another device, what is still missing, and the copy of
+// unsaved text kept in this browser. The drawing is in workbench-entities-ui.js. Shared with the node tests.
+(function (root) {
+  const SAVE_DELAY = 800, RETRY = [2000, 4000, 8000, 15000];
+
+  const same = (a, b) => JSON.stringify(a === undefined ? null : a) === JSON.stringify(b === undefined ? null : b);
+  const empty = (v) => v == null || (typeof v === "string" && !v.trim());
+
+  // what a draft must have before it can be made
+  function missing(values) {
+    return ["name", "kind"].filter((k) => empty((values || {})[k]));
+  }
+
+  // The copy of unsaved text: { set: {field: value}, idea? }. `storage` is localStorage (or nothing, in a private window).
+  function readCopy(storage, key) {
+    try { const c = JSON.parse(storage.getItem(key) || "null"); return c && typeof c === "object" ? c : null; } catch (e) { return null; }
+  }
+  function writeCopy(storage, key, copy) {
+    try {
+      if (!copy || (!Object.keys(copy.set || {}).length && copy.idea == null)) storage.removeItem(key);
+      else storage.setItem(key, JSON.stringify(copy));
+    } catch (e) { /* full or private: the server copy is what counts */ }
+  }
+  // what of a kept copy is worth offering back: only what differs from the draft as the server has it
+  function restorable(copy, draft) {
+    const set = {};
+    Object.keys((copy && copy.set) || {}).forEach((k) => {
+      const f = (draft.fields || {})[k];
+      const now = f ? f.v : null;
+      if (!same(copy.set[k], now) && !(empty(copy.set[k]) && empty(now))) set[k] = copy.set[k];
+    });
+    const out = { set };
+    if (copy && typeof copy.idea === "string" && copy.idea !== (draft.idea || "")) out.idea = copy.idea;
+    return Object.keys(set).length || out.idea != null ? out : null;
+  }
+
+  // The save queue of one draft.
+  // opts: { send(body) -> Promise<{ok, fatal?, saved, conflicts, errors, checks, detail}>, changed(), saved(answer), timers?: {set, clear}, delay? }
+  function createQueue(draft, opts) {
+    const timers = opts.timers || { set: (fn, ms) => setTimeout(fn, ms), clear: (t) => clearTimeout(t) };
+    const delay = opts.delay == null ? SAVE_DELAY : opts.delay;
+    const values = {}, revs = {}, dirty = new Set(), conflicts = {}, errors = {};
+    let idea = draft.idea || "", step = draft.step || "idea", ideaDirty = false, stepDirty = false;
+    let timer = null, flying = null, failures = 0, stopped = "";
+    const q = {};
+
+    Object.keys(draft.fields || {}).forEach((k) => { values[k] = draft.fields[k].v; revs[k] = draft.fields[k].rev; });
+
+    const unsaved = () => dirty.size > 0 || ideaDirty || stepDirty;
+    // fields waiting for the GM to choose a side are not sent
+    const sendable = () => Array.from(dirty).filter((k) => !conflicts[k]);
+    const due = () => sendable().length > 0 || ideaDirty || stepDirty;
+
+    function status() {
+      if (stopped) return "stopped";
+      if (failures) return "retry";
+      if (flying) return "saving";
+      if (Object.keys(conflicts).length) return "conflict";
+      if (Object.keys(errors).length) return "refused";
+      return unsaved() ? "waiting" : "saved";
+    }
+    const tell = () => { if (opts.changed) opts.changed(); };
+
+    function schedule(ms) {
+      if (timer != null) timers.clear(timer);
+      timer = timers.set(() => { timer = null; run(); }, ms);
+    }
+
+    function run() {
+      if (flying) return flying;
+      if (stopped || !due()) return Promise.resolve();
+      if (timer != null) { timers.clear(timer); timer = null; }
+      const set = {}, sent = {};
+      sendable().forEach((k) => { set[k] = { v: values[k], rev: revs[k] || 0 }; sent[k] = values[k]; });
+      const body = { set };
+      const sentIdea = ideaDirty ? idea : null, sentStep = stepDirty ? step : null;
+      if (sentIdea != null) body.idea = sentIdea;
+      if (sentStep != null) body.step = sentStep;
+      let failed = false;
+      flying = Promise.resolve().then(() => opts.send(body)).catch(() => null).then((r) => {
+        if (!r || !r.ok) {
+          if (r && r.fatal) stopped = r.detail || "This draft can no longer be saved.";
+          failed = true;
+          return;
+        }
+        failures = 0;
+        Object.keys(r.saved || {}).forEach((k) => {
+          revs[k] = r.saved[k];
+          delete errors[k];
+          if (same(values[k], sent[k])) dirty.delete(k); // typed on while it was on its way: still to be saved
+        });
+        Object.keys(r.conflicts || {}).forEach((k) => { conflicts[k] = r.conflicts[k]; });
+        Object.keys(r.errors || {}).forEach((k) => { errors[k] = r.errors[k]; if (same(values[k], sent[k])) dirty.delete(k); });
+        if (sentIdea != null && idea === sentIdea) ideaDirty = false;
+        if (sentStep != null && step === sentStep) stepDirty = false;
+        if (opts.saved) opts.saved(r);
+      }).then(() => {
+        flying = null;
+        if (stopped) { /* nothing more is sent */ }
+        else if (failed) { failures += 1; schedule(RETRY[Math.min(failures, RETRY.length) - 1]); }
+        else if (due()) schedule(delay);
+        tell();
+      });
+      tell();
+      return flying;
+    }
+
+    q.values = () => values;
+    q.value = (k) => values[k];
+    q.idea = () => idea;
+    q.step = () => step;
+    q.revs = () => Object.assign({}, revs);
+    q.conflicts = () => conflicts;
+    q.errors = () => errors;
+    q.status = status;
+    q.stoppedWhy = () => stopped;
+    q.unsaved = unsaved;
+    q.copy = () => {
+      const set = {};
+      dirty.forEach((k) => { set[k] = values[k]; });
+      return ideaDirty ? { set, idea } : { set };
+    };
+    q.set = (k, v) => {
+      if (same(values[k], v) || (values[k] === undefined && v === "")) return;
+      values[k] = v;
+      delete errors[k];
+      dirty.add(k);
+      schedule(delay);
+      tell();
+    };
+    q.setIdea = (text) => { if (text === idea) return; idea = text; ideaDirty = true; schedule(delay); tell(); };
+    q.setStep = (s) => { if (s === step) return; step = s; stepDirty = true; schedule(delay); tell(); };
+    // save now (leaving a field, before Create); resolves when nothing more can be sent
+    q.flush = async () => {
+      for (let i = 0; i < 4; i++) {
+        if (flying) { await flying; continue; }
+        if (!due() || stopped) break;
+        await run();
+        if (failures) break;
+      }
+      return !unsaved();
+    };
+    q.keepMine = (k) => {
+      if (!conflicts[k]) return;
+      revs[k] = conflicts[k].rev;
+      delete conflicts[k];
+      dirty.add(k);
+      schedule(0);
+      tell();
+    };
+    q.takeTheirs = (k) => {
+      if (!conflicts[k]) return;
+      values[k] = conflicts[k].v;
+      revs[k] = conflicts[k].rev;
+      delete conflicts[k];
+      dirty.delete(k);
+      tell();
+    };
+    // the draft was read again (the tab came back): take what changed elsewhere in the fields that have nothing unsaved. Returns the fields that changed.
+    q.merge = (fresh) => {
+      const changed = [];
+      Object.keys(fresh.fields || {}).forEach((k) => {
+        const f = fresh.fields[k];
+        if (dirty.has(k) || conflicts[k] || f.rev === revs[k]) return;
+        revs[k] = f.rev;
+        if (!same(values[k], f.v)) { values[k] = f.v; changed.push(k); }
+      });
+      if (!ideaDirty && (fresh.idea || "") !== idea) { idea = fresh.idea || ""; changed.push("idea"); }
+      return changed;
+    };
+    q.stop = () => { if (timer != null) timers.clear(timer); timer = null; stopped = stopped || "closed"; };
+    return q;
+  }
+
+  const api = { SAVE_DELAY, RETRY, missing, readCopy, writeCopy, restorable, createQueue };
+  if (typeof module !== "undefined" && module.exports) module.exports = api;
+  root.wbEnt = api;
+})(typeof window !== "undefined" ? window : globalThis);

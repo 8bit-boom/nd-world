@@ -67,6 +67,7 @@ function wbSelect(id) {
   loadProjectMedia(id);
   loadProjectSchedule(id);
   loadProjectReports(id);
+  if (window.wbEntities) window.wbEntities.load(id);
   if (typeof wbChatLoad === 'function') wbChatLoad(id, Number(new URLSearchParams(location.search).get('chat')) || 0);
   const hash = (location.hash || '').replace('#', '');
   showProjectWorkbenchPanel(document.querySelector('[data-wb-section="' + hash + '"]') ? hash : 'chat');
@@ -205,7 +206,10 @@ async function deleteWorkbenchProject() {
   _wbProject = null;
   try { localStorage.removeItem('wb-project'); } catch (_) {}
   history.replaceState(null, '', location.pathname);
-  await // ?source=entity:12 (from "World Workbench" buttons on pages): pin that page as a source of the project in use, then open the Sources tab
+  await wbLoadProjects();
+}
+
+// ?source=entity:12 (from "World Workbench" buttons on pages): pin that page as a source of the project in use, then open the Sources tab
 async function wbAddSourceFromUrl() {
   const params = new URLSearchParams(location.search);
   const src = params.get('source');
@@ -215,8 +219,9 @@ async function wbAddSourceFromUrl() {
     await fetch('/api/ai/projects/' + _wbProject.id + '/sources', { method: 'POST', headers: { 'Content-Type': 'application/json' }, credentials: 'same-origin',
       body: JSON.stringify({ kind: parts[0], ref: parts[1], pinned: true }) }).catch(() => {});
     await loadProjectSources(_wbProject.id);
-    showProjectWorkbenchPanel('sources');
   }
+  // party:…, map:suggest, fact:suggest pin nothing (no such source kind), but still land on Sources
+  showProjectWorkbenchPanel('sources');
   params.delete('source');
   const q = params.toString();
   history.replaceState(null, '', location.pathname + (q ? '?' + q : '') + location.hash);
@@ -235,7 +240,17 @@ function wbAskFromUrl() {
   history.replaceState(null, '', location.pathname + (q ? '?' + q : '') + '#agent');
 }
 
-wbLoadProjects().then(wbAddSourceFromUrl).then(wbAskFromUrl);
+// ?new=1 (the entity list's button) and ?idea=…: a new draft in the Entities tab
+async function wbEntitiesFromUrl() {
+  const params = new URLSearchParams(location.search);
+  const idea = params.get('idea');
+  if ((!idea && !params.get('new')) || !_wbProject || !window.wbEntities) return;
+  params.delete('new');
+  params.delete('idea');
+  const q = params.toString();
+  history.replaceState(null, '', location.pathname + (q ? '?' + q : '') + '#entities');
+  showProjectWorkbenchPanel('entities');
+  await window.wbEntities.newDraft({ idea });
 }
 
-wbLoadProjects();
+wbLoadProjects().then(wbAddSourceFromUrl).then(wbAskFromUrl).then(wbEntitiesFromUrl);

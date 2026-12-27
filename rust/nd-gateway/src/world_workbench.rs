@@ -34,6 +34,7 @@ pub(crate) mod priority;
 pub(crate) mod create_ctx;
 pub(crate) mod gen;
 pub(crate) mod drafts;
+mod entity_draft;
 pub(crate) mod ask;
 pub(crate) mod docs;
 mod chart;
@@ -134,6 +135,13 @@ enum Route {
     TurnMixTakes(i64, i64),
     TurnRegenerate(i64, i64, i64),
     PendingAsks,
+    EntityDrafts(i64),
+    EntityDraftNew(i64),
+    EntityDraft(i64, i64),
+    EntityDraftSave(i64, i64),
+    EntityDraftPreview(i64, i64),
+    EntityDraftCreate(i64, i64),
+    EntityDraftDelete(i64, i64),
 }
 
 fn num(s: &str) -> Option<i64> {
@@ -150,6 +158,13 @@ fn parse_route(method: &Method, path: &str) -> Option<Route> {
     let rest = path.strip_prefix("/api/ai/projects/")?;
     let parts: Vec<&str> = rest.split('/').collect();
     match (method.as_str(), parts.as_slice()) {
+        ("GET", [pid, "entity-drafts"]) => Some(Route::EntityDrafts(num(pid)?)),
+        ("POST", [pid, "entity-drafts"]) => Some(Route::EntityDraftNew(num(pid)?)),
+        ("GET", [pid, "entity-drafts", did]) => Some(Route::EntityDraft(num(pid)?, num(did)?)),
+        ("POST", [pid, "entity-drafts", did]) => Some(Route::EntityDraftSave(num(pid)?, num(did)?)),
+        ("POST", [pid, "entity-drafts", did, "preview"]) => Some(Route::EntityDraftPreview(num(pid)?, num(did)?)),
+        ("POST", [pid, "entity-drafts", did, "create"]) => Some(Route::EntityDraftCreate(num(pid)?, num(did)?)),
+        ("POST", [pid, "entity-drafts", did, "delete"]) => Some(Route::EntityDraftDelete(num(pid)?, num(did)?)),
         ("GET", [pid, "think-levels"]) => Some(Route::ThinkLevels(num(pid)?)),
         ("GET" | "POST", [pid, "wb-settings"]) => Some(Route::WbSettings(num(pid)?)),
         ("POST", [pid, "duplicate"]) => Some(Route::Duplicate(num(pid)?)),
@@ -887,6 +902,12 @@ pub(crate) fn apply_change_response(db: &Connection, wid: i64, pid: i64, cid: i6
 
 /// `apply_change_response` for a known GM (the author of the notes the apply writes)
 pub(crate) fn apply_change_by(db: &Connection, wid: i64, pid: i64, cid: i64, user_id: i64) -> Response<Body> {
+    let auto = write_policy(db, wid, pid) == "auto_apply";
+    apply_change_as(db, wid, pid, cid, user_id, auto)
+}
+
+/// `auto` false: a GM chose what this change says about visibility (the Entities tab's own box), so the project's auto-apply does not override it
+fn apply_change_as(db: &Connection, wid: i64, pid: i64, cid: i64, user_id: i64, auto: bool) -> Response<Body> {
     if !project_exists(&db, wid, pid) {
         return detail(StatusCode::NOT_FOUND, "No such project in this world");
     }
@@ -905,7 +926,6 @@ pub(crate) fn apply_change_by(db: &Connection, wid: i64, pid: i64, cid: i64, use
     let now = now_secs();
     let now_text = crate::orm::now_stamp();
     // (WB-02) a row the Workbench creates is GM-only unless the draft says `true` as a real boolean AND the project does not auto-apply
-    let auto = write_policy(db, wid, pid) == "auto_apply";
     // (WB-05) what Apply wrote, kept with the change so an undo can tell whether anything happened to it since
     let mut applied_info = Value::Null;
     let apply_result: Result<(), String> = match (kind, action) {
@@ -915,7 +935,13 @@ pub(crate) fn apply_change_by(db: &Connection, wid: i64, pid: i64, cid: i64, use
             }
             let visible = created_visible(&payload, auto);
             match drafts::apply_create(db, wid, pid, cid, user_id, change["title"].as_str().unwrap_or(""), &payload, visible) {
-                Ok(c) => { result_ref = c.id.to_string(); applied_info = json!({"updated_at": c.updated_at, "note_id": c.note_id, "relations": c.relations}); Ok(()) }
+                Ok(c) => {
+                    result_ref = c.id.to_string();
+                    let note_ids: Vec<i64> = c.notes.iter().map(|n| n.0).collect();
+                    let note_texts: Map<String, Value> = c.notes.into_iter().map(|(id, text)| (id.to_string(), json!(text))).collect();
+                    applied_info = json!({"updated_at": c.updated_at, "note_id": c.note_id, "note_ids": note_ids, "note_texts": note_texts, "relations": c.relations});
+                    Ok(())
+                }
                 Err(e) if e.starts_with("Unknown entity kind") => return detail(StatusCode::BAD_REQUEST, &e),
                 Err(e) => Err(e),
             }
@@ -2397,7 +2423,7 @@ pub async fn serve(cfg: Arc<Config>, req: Request<Body>) -> Option<Response<Body
     let route = parse_route(&method, uri.path())?;
     // a chat turn carries what was attached to the question (transcripts and documents as text)
     // (WB-46) a saved chat is bigger than 64 KB long before it is too long: the page saves the whole chat (the old limit refused it as "Request body is too large")
-    let limit = if matches!(route, Route::SaveChat(_)) { 8 * 1024 * 1024 } else if matches!(route, Route::TurnStart(_) | Route::FileCreate(_) | Route::RunTool(..)) { 2 * 1024 * 1024 } else { 64 * 1024 };
+    let limit = if matches!(route, Route::SaveChat(_)) { 8 * 1024 * 1024 } else if matches!(route, Route::EntityDraftSave(..)) { 512 * 1024 } else if matches!(route, Route::TurnStart(_) | Route::FileCreate(_) | Route::RunTool(..)) { 2 * 1024 * 1024 } else { 64 * 1024 };
     let body = if method == Method::POST {
         match axum::body::to_bytes(req.into_body(), limit).await {
             Ok(b) => b,
@@ -2477,6 +2503,16 @@ fn blocking(
 
     match route {
         Route::PendingAsks => reply(StatusCode::OK, &pending_asks(&db, wid)),
+        Route::EntityDrafts(pid) | Route::EntityDraftNew(pid) | Route::EntityDraft(pid, _) | Route::EntityDraftSave(pid, _) | Route::EntityDraftPreview(pid, _) | Route::EntityDraftCreate(pid, _) | Route::EntityDraftDelete(pid, _) if !project_exists(&db, wid, pid) => {
+            detail(StatusCode::NOT_FOUND, "No such project in this world")
+        }
+        Route::EntityDrafts(pid) => entity_draft::list(&db, wid, pid),
+        Route::EntityDraftNew(pid) => entity_draft::create_draft(&db, wid, pid, actor.user_id, &input),
+        Route::EntityDraft(pid, did) => entity_draft::read(&db, wid, pid, did),
+        Route::EntityDraftSave(pid, did) => entity_draft::save(&db, wid, pid, did, &input),
+        Route::EntityDraftPreview(pid, did) => entity_draft::preview(&db, wid, pid, did, &input),
+        Route::EntityDraftCreate(pid, did) => entity_draft::create(&db, wid, pid, did, actor.user_id, &input),
+        Route::EntityDraftDelete(pid, did) => entity_draft::delete(&db, wid, pid, did),
         Route::PlayerEvidencePreview(pid) => {
             if !project_exists(&db, wid, pid) {
                 return detail(StatusCode::NOT_FOUND, "No such project in this world");
