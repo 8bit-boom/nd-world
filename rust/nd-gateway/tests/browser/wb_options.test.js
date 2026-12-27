@@ -61,10 +61,6 @@ for (const look of W.LOOKS) {
     await page.click('#wb-chat-send');
     await page.waitForSelector('.wb-ask:not(.wb-ask-done)', { timeout: 20000 });
     assert.deepEqual(await snapshot(page), SET, 'after sending');
-    // the request carried them
-    const first = JSON.stringify(studio.requests[0]);
-    assert.match(first, /PASTE-READY ENTITY TEXT/);
-    assert.match(first, /3000/, 'the length target reached the prompt');
     // 2. answering the card: nothing resets
     studio.push({ match: 'My answers to your questions', reply: 'Done, a wolf.' });
     await page.locator('.wb-ask input[type=radio][value="Tier 2"]').check();
@@ -72,6 +68,10 @@ for (const look of W.LOOKS) {
     await page.locator('#wb-chat-log', { hasText: 'Done, a wolf.' }).waitFor({ timeout: 20000 });
     await page.waitForSelector('#wb-chat-send:not([disabled])');
     assert.deepEqual(await snapshot(page), SET, 'after answering the card');
+    // the request that writes carries them (the first request only asked the questions)
+    const written = JSON.stringify(studio.requests.find((r) => JSON.stringify(r).includes('My answers to your questions')));
+    assert.match(written, /PASTE-READY ENTITY TEXT/);
+    assert.match(written, /3000/, 'the length target reached the prompt');
     // 3. regenerate
     studio.push({ match: 'Build me', reply: 'Another wolf.' });
     await page.getByRole('button', { name: /Regenerate/ }).last().click();

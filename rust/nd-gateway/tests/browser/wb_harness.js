@@ -33,7 +33,9 @@ const LOOKS = [
 //   repeat  keep the entry after it answered
 // An empty queue answers `fallback` (default "OK."). Every request is recorded in `requests` (parsed JSON bodies).
 // The chat route reads an SSE stream when `stream` is true; the stats and agent routes read plain JSON; both come from the same queue.
-async function startChatStudio(initial) {
+// `model` is the id the fake Studio says it has loaded (default MODEL).
+async function startChatStudio(initial, model) {
+  const id = model || MODEL;
   const requests = [];
   let queue = (initial || []).slice();
   let fallback = 'OK.';
@@ -44,8 +46,8 @@ async function startChatStudio(initial) {
       const raw = Buffer.concat(chunks).toString('utf8');
       const json = (status, obj) => { res.writeHead(status, { 'content-type': 'application/json' }); res.end(JSON.stringify(obj)); };
       const u = req.url.split('?')[0];
-      if (req.method === 'GET' && u.endsWith('/models')) return json(200, { data: [{ id: MODEL }] });
-      if (u.endsWith('/api/inference/status')) return json(200, { is_vision: false, active_model: MODEL });
+      if (req.method === 'GET' && u.endsWith('/models')) return json(200, { data: [{ id }] });
+      if (u.endsWith('/api/inference/status')) return json(200, { is_vision: false, active_model: id });
       if (!u.endsWith('/chat/completions')) return json(404, { detail: 'no' });
       let body = {};
       try { body = JSON.parse(raw); } catch (e) { /* recorded as {} */ }
@@ -71,7 +73,7 @@ async function startChatStudio(initial) {
   await new Promise((r) => server.listen(0, '127.0.0.1', r));
   const url = 'http://127.0.0.1:' + server.address().port;
   return {
-    url, requests,
+    url, requests, model: id,
     push: (...entries) => { queue.push(...entries); },
     reset: () => { queue = []; requests.length = 0; },
     setFallback: (t) => { fallback = t; },
@@ -87,8 +89,8 @@ async function startWorld(studio) {
   const db = () => new DatabaseSync(path.join(gw.dir, 'world.db'));
   const d = db();
   try {
-    const n = d.prepare("UPDATE app_settings SET llm_url = ?, llm_api_key = 'k', llm_model = ?").run(studio.url, MODEL).changes;
-    if (!n) d.prepare("INSERT INTO app_settings (llm_url, llm_api_key, llm_model) VALUES (?, 'k', ?)").run(studio.url, MODEL);
+    const n = d.prepare("UPDATE app_settings SET llm_url = ?, llm_api_key = 'k', llm_model = ?").run(studio.url, studio.model).changes;
+    if (!n) d.prepare("INSERT INTO app_settings (llm_url, llm_api_key, llm_model) VALUES (?, 'k', ?)").run(studio.url, studio.model);
   } finally { d.close(); }
   return Object.assign(gw, { db });
 }

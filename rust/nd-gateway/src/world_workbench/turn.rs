@@ -936,6 +936,26 @@ async fn turn_body(cfg: &Config, db: &Db, wid: i64, pid: i64, req: &Req, p: &mut
         p.diag.push(said);
     }
     let material = if cites.is_empty() { "(nothing in the sources matched this question)".to_string() } else { passages(&db.c(), wid, &cites) };
+    // "Ask me first": the card comes before anything is written, and never depends on how the model reads the chat prompt (ask_first.rs)
+    if super::ask_first::applies(req.ask_first, req.confirm, req.regen_slot, asks_used(&req.messages)) && req.ask_mode != "never" && req.asks_left > 0 {
+        p.note = "Thinking of questions…".into();
+        p.phase = "thinking".into();
+        sync(p, true)?;
+        let (prefs, kind, seen) = {
+            let g = db.c();
+            let kind = if !req.create_kind.is_empty() { req.create_kind.clone() } else if !req.paste_kind.is_empty() { req.paste_kind.clone() } else { super::create_ctx::kind_hint_of(&g, wid, &req.question).unwrap_or_default() };
+            (super::settings::project_prefs(&g, wid, pid), kind, earlier_asks(&g, p.cid).into_iter().map(|e| e.0).collect::<Vec<_>>())
+        };
+        let brief = super::ask_first::Brief { question: &req.question, messages: &req.messages, material: if cites.is_empty() { "" } else { &material }, prefs: &prefs, kind: &kind, tier: caps.tier, russian: super::tune::is_russian(&req.question) };
+        let temperature = req.sampling.get("temperature").and_then(Value::as_f64).unwrap_or(0.7);
+        let found = match own_model(cfg, db).await { Some((b, m)) => super::ask_first::model_questions(&b, &m, &brief, temperature).await, None => None };
+        sync(p, true)?;
+        if let Some((preface, ask, general)) = { let g = db.c(); super::ask_first::card(&g, wid, &brief, found.as_ref(), &seen) } {
+            if general { p.diag.push("The model gave no usable questions, so the built-in ones are shown.".into()); }
+            park_ask(db, wid, pid, req, p, &preface, &ask)?;
+            return Ok(());
+        }
+    }
     let (mut system, mut contract) = page_text(req);
     let mut variant_line = String::new();
     if req.regen_slot > 0 {
@@ -1950,7 +1970,9 @@ fn begin(cfg: &Config, db: &Connection, wid: i64, pid: i64, input: &Map<String, 
         db.execute("INSERT INTO ai_chat_turns (world_id, project_id, chat_id, client_key, status, phase, note, think, created_at, updated_at, sampling_json, parent_id, kind) VALUES (?1,?2,?3,?4,'running','sources','Looking through the sources…',?5,?6,?6,?7,?8,?9)", params![wid, pid, chat_id.unwrap_or(0), key, level, now, sampling_json, a.parent_id, kind]).map_err(|_| (StatusCode::INTERNAL_SERVER_ERROR, "Could not start the turn"))?;
         let tid = db.last_insert_rowid();
         let history = msgs.clone();
-        let asks_left = (ask_cfg.max_asks - asks_used(&history)).max(0);
+        // "Ask me first" is the GM's own choice for this message: it asks even where the project says never or assume, or has no rounds left
+        let ticked = base.is_none() && flag("ask_first");
+        let asks_left = (ask_cfg.max_asks - asks_used(&history)).max(i64::from(ticked));
         let cid = if a.no_chat {
             // a rewrite of one variant: the chat is only read, for the history this answer needs
             chat_id.unwrap_or(0)
@@ -1992,7 +2014,7 @@ fn begin(cfg: &Config, db: &Connection, wid: i64, pid: i64, input: &Map<String, 
         } else {
             // (OD-3) ✨ Create answers at once and lists what it assumed, unless "Ask me first" (or the project asks before creating) was chosen
             let creating = create_flag.unwrap_or_else(|| !other && (ask_cfg.mode == "creation" || asks_to_create));
-            let mode = if creating && !flag("ask_first") && ask_cfg.mode == "when_needed" && variants <= 1 { "assume".to_string() } else { ask_cfg.mode.clone() };
+            let mode = if creating && !ticked && ask_cfg.mode == "when_needed" && variants <= 1 { "assume".to_string() } else if ticked && matches!(ask_cfg.mode.as_str(), "never" | "assume") { "when_needed".to_string() } else { ask_cfg.mode.clone() };
             Req { messages: history, question: text.clone(), level: level.clone(), tier, native: flag("native") || crate::ai::backend(db).is_some_and(|b| crate::model_profile::active(&b.per_model, &b.model).is_some_and(|p| p.native_reasoning())), extra_passes: flag("extra_passes"), length_cap: false, preserve: flag("preserve"), deep: flag("deep"), window, template, add_files: flag("add_files_to_sources") || flag("add_to_project"), script_followup, sampling, sampling_line,
             ask_mode: mode, asks_left, ask_first: flag("ask_first"), paste_ready: output == Output::EntityText,
             paste_format: input.get("paste_format").and_then(Value::as_str).filter(|f| super::paste::FORMATS.contains(f)).unwrap_or(super::paste::FORMAT_STRUCTURED).to_string(),

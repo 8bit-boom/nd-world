@@ -44,8 +44,11 @@ fn studio_router(s: Studio) -> axum::Router {
                 let label = system.split("PASSAGES:").nth(1).and_then(|p| p.find("[S").map(|i| p[i..].split(']').next().unwrap_or("[S1").to_string())).unwrap_or("[S1".into());
                 (vec![format!("- The north gate is taxed {label}].")], 0)
             } else if common::prompt_of(&v).contains("THINKING phase") { (vec!["1. The Iron Guild rules the gate [S1].".to_string()], 0) } else { let next = s.queue.lock().unwrap().pop_front(); next.unwrap_or_else(|| s.pieces.lock().unwrap().clone()) };
-            // a request that is not streamed (the repair of a broken question block) is answered as plain JSON
+            // a request that is not streamed (the repair of a broken question block, the "Ask me first" questions) is answered as plain JSON
             if !v["stream"].as_bool().unwrap_or(false) {
+                if let Some(thought) = pieces.concat().strip_prefix("REASONING:") {
+                    return json_reply(200, json!({"choices": [{"message": {"content": "", "reasoning_content": thought}, "finish_reason": "stop"}]}));
+                }
                 return json_reply(200, json!({"choices": [{"message": {"content": pieces.concat()}}]}));
             }
             let (tx, rx) = tokio::sync::mpsc::channel::<Result<Bytes, Infallible>>(1);
@@ -221,15 +224,95 @@ async fn the_ask_text_follows_the_project_setting() {
     assert!(last_system(&r).contains("Do not ask the GM questions"));
 }
 
+// ── "Ask me first": a card whatever the model does (Qwen3.8 27B answered straight away) ─────────────────────────────────────
+
+const QWEN38: &str = "unsloth/Qwen3.8-27B-GGUF";
+const DIRECT: &str = "The north gate belongs to the Iron Guild, and has for thirty years.";
+const GOOD: &str = "{\"questions\": [{\"question\": \"Which side of the gate matters?\", \"options\": [{\"label\": \"Its tax\", \"description\": \"\"}, {\"label\": \"Its guard\", \"description\": \"\"}]}]}";
+
+async fn qwen(name: &str) -> Rig {
+    let r = rig(name, vec![DIRECT], 0).await;
+    r.db().execute("UPDATE app_settings SET llm_model=?1", [QWEN38]).unwrap();
+    r
+}
+
+fn requests(r: &Rig) -> Vec<Value> {
+    r.s.seen.lock().unwrap().clone()
+}
+
 #[tokio::test]
-async fn ask_me_first_adds_its_line() {
-    let r = rig("ask_first", vec!["Fine."], 0).await;
-    let (_, v) = r.ask(json!({"ask_first": true})).await;
-    r.finished(v["turn_id"].as_i64().unwrap()).await;
-    assert!(last_system(&r).contains("The GM wants you to ask your clarifying questions first, before answering."));
+async fn ask_me_first_asks_in_a_request_of_its_own() {
+    let r = qwen("first_own").await;
+    r.queue(GOOD);
+    let (tid, _, v) = r.asked(json!({"ask_first": true, "think": "high"})).await;
+    assert_eq!(v["status"], "waiting", "{v}");
+    assert_eq!(v["message"]["content"], "Before I write, a few questions:");
+    assert_eq!(v["ask"]["questions"][0]["question"], "Which side of the gate matters?");
+    let seen = requests(&r);
+    assert_eq!(seen.len(), 1, "one small request, no answer written first");
+    let body = &seen[0];
+    assert_eq!(body["model"], QWEN38);
+    assert!(body["response_format"].is_object(), "{body}");
+    assert_eq!(body["chat_template_kwargs"]["enable_thinking"], false, "{body}");
+    let text = common::prompt_of(body);
+    assert!(text.contains("Who rules the north gate?") && text.contains("The Iron Guild rules the north gate"), "the request and what the world says: {text}");
+    // the answer is written once the card is answered, and it is not asked again
+    let (st, a) = r.answer(tid, json!({"answers": [{"id": v["ask"]["questions"][0]["id"], "choices": ["Its tax"]}]})).await;
+    assert_eq!(st, 200, "{a}");
+    let done = r.finished(a["turn_id"].as_i64().unwrap()).await;
+    assert_eq!(done["status"], "done", "{done}");
+    assert_eq!(done["message"]["content"], DIRECT);
+    // asking the answer again, with the box still ticked, writes it again: no second card
+    let (st, a) = r.call("POST", "/api/ai/projects/11/turns", Some(json!({"chat_id": a["chat_id"], "regenerate": true, "ask_first": true, "think": "off", "tier": "off", "system_template": "GM"}))).await;
+    assert_eq!(st, 200, "{a}");
+    let done = r.finished(a["turn_id"].as_i64().unwrap()).await;
+    assert_eq!(done["status"], "done", "{done}");
+}
+
+#[tokio::test]
+async fn ask_me_first_has_a_card_even_when_the_model_gives_none() {
+    for (name, first, second) in [
+        ("direct", DIRECT, DIRECT),
+        ("thought_only", "REASONING:```nd-ask\n{\"questions\":[]}\n```", "REASONING:Q: never shown"),
+        ("malformed", "{\"questions\": [{\"question\": \"Which", "```nd-ask\n{oops\n```"),
+        ("empty", "", ""),
+    ] {
+        let r = qwen(&format!("first_{name}")).await;
+        r.queue(first);
+        r.queue(second);
+        let (_, _, v) = r.asked(json!({"ask_first": true})).await;
+        assert_eq!(v["status"], "waiting", "{name}: {v}");
+        assert_eq!(v["message"]["content"], "The AI's own questions could not be used, so these are general ones:", "{name}");
+        let q = v["ask"]["questions"].as_array().unwrap();
+        assert_eq!(q.len(), 3, "{name}: {v}");
+        assert!(q.iter().all(|q| q["options"].as_array().unwrap().len() == 4 && !q["id"].as_str().unwrap().is_empty()), "{name}: {v}");
+        assert!(!v.to_string().contains("Iron Guild, and has"), "{name}: nothing is answered before the card");
+    }
+}
+
+#[tokio::test]
+async fn questions_written_as_lines_are_read() {
+    let r = qwen("first_lines").await;
+    r.queue("Sure! I'd like to know a few things.");
+    r.queue("Q: Whose side is the gate on?\n* The Guild\n- The city");
+    let (_, _, v) = r.asked(json!({"ask_first": true, "text": "Расскажи о воротах"})).await;
+    assert_eq!(v["status"], "waiting", "{v}");
+    assert_eq!(v["ask"]["questions"][0]["question"], "Whose side is the gate on?");
+    assert_eq!(v["message"]["content"], "Сначала несколько вопросов:");
+}
+
+#[tokio::test]
+async fn ask_me_first_wins_over_a_project_that_does_not_ask_and_applies_once() {
+    let r = qwen("first_never").await;
+    for settings in [json!({"ask_mode": "never"}), json!({"ask_mode": "assume"}), json!({"ask_mode": "when_needed", "max_asks": 0})] {
+        set(&r, settings.clone()).await;
+        r.queue(GOOD);
+        let (_, _, v) = r.asked(json!({"ask_first": true})).await;
+        assert_eq!(v["status"], "waiting", "{settings}: {v}");
+    }
     let (_, v) = r.ask(json!({})).await;
-    r.finished(v["turn_id"].as_i64().unwrap()).await;
-    assert!(!last_system(&r).contains("clarifying questions first"), "it applies to one message only");
+    let done = r.finished(v["turn_id"].as_i64().unwrap()).await;
+    assert_eq!(done["status"], "done", "it applies to one message only: {done}");
 }
 
 #[tokio::test]

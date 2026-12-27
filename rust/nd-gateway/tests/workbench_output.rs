@@ -142,8 +142,10 @@ async fn the_texts_of_each_output() {
     for (name, extra, want) in [
         ("answer", json!({}), vec!["ASKING THE GM", "OPTIONS AS VARIANTS"]),
         ("entity text", json!({"paste_ready": true}), vec!["PASTE-READY ENTITY TEXT", "DESCRIPTION FORMAT", "HOW MUCH TO ADD", "LENGTH:", "ASKING THE GM", "OPTIONS AS VARIANTS", "ask the questions first and write the blocks after", "every variant holds its own"]),
-        ("draft", json!({"create": true, "ask_first": true}), vec!["HOW MUCH TO ADD", "LENGTH:", "MAKING ENTITIES", "CREATION BRIEF", "ASKING THE GM", "OPTIONS AS VARIANTS"]),
+        ("draft", json!({"create": true}), vec!["HOW MUCH TO ADD", "LENGTH:", "MAKING ENTITIES", "CREATION BRIEF", "ASKING THE GM", "OPTIONS AS VARIANTS"]),
     ] {
+        // a project that asks before creating: the prompt of a draft turn carries the rules for asking
+        r.ask_mode(if name == "draft" { "creation" } else { "when_needed" }).await;
         let mut e = extra.clone();
         e["light"] = json!("off");
         e["length_words"] = json!(100);
