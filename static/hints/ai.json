@@ -78,6 +78,7 @@
         {"title": {"en": "Projects and chat", "ru": "Проекты и чат"}, "items": [
           {"en": "Make a project, then ask. Answers cite their sources. Enter sends, Esc stops.", "ru": "Создайте проект и спрашивайте. Ответы ссылаются на источники. Enter, Esc."},
           {"en": "Effort, Deep read, Create and variants change how it answers.", "ru": "«Effort», «Deep read», «Create» и варианты меняют стиль ответа."},
+          {"en": "“Sampling & scripts” names the model and its profile; “Model profile” picks another. Code blocks can be copied.", "ru": "«Sampling & scripts» называет модель и её профиль; «Model profile» выбирает другой. Блоки кода можно копировать."},
           {"en": "Attach files or dictate with Alt+M. Chats can be renamed, searched and downloaded.", "ru": "Прикладывайте файлы, диктуйте (Alt+M), переименовывайте и скачивайте чаты."},
           {"warn": true, "en": "Delete chat removes it. Compact now replaces older messages with a summary, which can be undone.", "ru": "«Delete chat» удаляет чат. «Compact now» заменяет старое сводкой, это можно отменить."}
         ]},

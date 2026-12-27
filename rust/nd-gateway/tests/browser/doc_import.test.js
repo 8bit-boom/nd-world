@@ -86,7 +86,8 @@ for (const look of W.LOOKS) {
     // progress
     await page.click('#nd-di-go');
     await page.waitForSelector('.nd-di-bar');
-    assert.match(await page.locator('#nd-di-body').innerText(), /Part \d of 2/);
+    // the bar is up before the documents are split, so wait for the count of parts
+    await page.waitForFunction(() => /Part \d of 2/.test(document.getElementById('nd-di-body').innerText), null, { timeout: 10000 });
     await W.shot(page, 'docimport-' + look.name + '-3-progress');
     await clean(page, look.name + ' progress');
 

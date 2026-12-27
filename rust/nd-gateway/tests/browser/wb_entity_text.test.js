@@ -53,7 +53,7 @@ for (const look of W.LOOKS) {
     // the request carried the structured skeleton for a location
     // the rules of the answer are in the last message
     const sys = (studio.requests[0].messages || []).at(-1).content;
-    assert.match(sys, /## Overview/);
+    assert.match(sys, /## Situation/);
     assert.match(sys, /markdown/i);
     const desc = page.locator('.wb-paste[data-field=description]');
     await desc.locator('.wb-paste-preview').waitFor({ state: 'visible', timeout: 10000 });
