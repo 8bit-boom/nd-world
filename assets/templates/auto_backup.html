@@ -172,6 +172,32 @@
         <label><span>Passphrase of those backups</span> <input type="password" name="passphrase" autocomplete="new-password"></label>
       </details>
       <label class="ab-check"><input type="checkbox" name="enabled" checked> <span>Include in scheduled backups</span></label>
+      <label><span>When it is backed up</span>
+        <select name="own_mode" id="ab-own-mode">
+          <option value="">As set under Schedule and retention</option>
+          <option value="off">Off</option>
+          <option value="daily">Every day</option>
+          <option value="weekly">Every week</option>
+        </select>
+      </label>
+      <label id="ab-own-hour" hidden><span>Hour (server time, 0-23)</span> <input type="number" name="own_hour" min="0" max="23" value="3"></label>
+      <label id="ab-own-day" hidden><span>Day of the week</span>
+        <select name="own_weekday"><option value="0">Monday</option><option value="1">Tuesday</option><option value="2">Wednesday</option><option value="3">Thursday</option><option value="4">Friday</option><option value="5">Saturday</option><option value="6">Sunday</option></select>
+      </label>
+      <label><span>Which old backups stay here</span>
+        <select name="own_keep" id="ab-own-keep">
+          <option value="">As set under Schedule and retention</option>
+          <option value="own">Its own numbers</option>
+        </select>
+      </label>
+      <div id="ab-own-numbers" hidden>
+        <label><span>Keep daily backups</span> <input type="number" name="own_daily" min="0" max="3650" aria-describedby="ab-own-keep-hint"></label>
+        <label><span>Keep weekly backups</span> <input type="number" name="own_weekly" min="0" max="520" aria-describedby="ab-own-keep-hint"></label>
+        <label><span>Keep monthly backups</span> <input type="number" name="own_monthly" min="0" max="600" aria-describedby="ab-own-keep-hint"></label>
+        <p id="ab-own-keep-hint" class="ab-warn">Backups older than this are deleted from the destination. This cannot be undone.</p>
+        <p class="ab-dim">Zero in all three keeps every backup.</p>
+        <p class="ab-dim">Destinations that use the same folder share their backups: the most generous numbers count there.</p>
+      </div>
       <div>
         <button type="submit" class="btn-primary">Save destination</button>
         <button type="button" id="ab-cancel" class="btn-secondary" hidden>Cancel</button>
@@ -182,6 +208,7 @@
 
   <section class="export-option">
     <h2>Schedule and retention</h2>
+    <p class="ab-dim">Used by every destination that has no schedule or retention of its own.</p>
     <form id="ab-settings" class="ab-form">
       <label><span>Back up</span>
         <select name="mode"><option value="off">Off</option><option value="daily">Every day</option><option value="weekly">Every week</option></select>

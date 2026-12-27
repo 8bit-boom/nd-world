@@ -51,3 +51,10 @@ test('the two halves together cover every file', () => {
   assert.deepEqual(core.covered(['av', 'data']), { complete: false, picturesMissing: true });
   assert.equal(core.partial('av'), 'Only video, audio and recordings, with the database.');
 });
+
+test('a destination says what it does differently from the shared settings', () => {
+  assert.deepEqual(core.ownRules({ schedule: null, keep: null }), []);
+  assert.deepEqual(core.ownRules({ schedule: { mode: 'weekly', hour: 4, weekday: 6 }, keep: { daily: 1, weekly: 2, monthly: 0 } }),
+    [['Own schedule: every week', '04:00'], ['Sunday', ''], ['Own retention (daily / weekly / monthly):', '1 / 2 / 0']]);
+  assert.deepEqual(core.ownRules({ schedule: { mode: 'off', hour: 3, weekday: 0 } }), [['Own schedule: off', '']]);
+});

@@ -131,7 +131,7 @@ fn status(cfg: &Config, confirm_name: &str, server: &BTreeSet<String>) -> Result
             // a copy on the machine nd-world runs on is lost with it (a hint: see discover::server_hosts)
             let at = d.options.get("host").or_else(|| d.options.get("url")).map(|a| discover::host_of(a));
             json!({"same_machine": at.is_some_and(|a| server.contains(&a)), "id": d.id, "name": d.name, "kind": d.kind, "path": d.path, "encrypted": d.encrypted, "own_passphrase": d.own_passphrase.is_some(),
-                "enabled": d.enabled, "content": content::Content::parse(&d.content).unwrap_or_default().key(), "worlds": d.worlds, "tight": d.tight, "fields": d.options, "secrets_saved": secrets, "last": state.destinations.get(&d.id)})
+                "enabled": d.enabled, "content": content::Content::parse(&d.content).unwrap_or_default().key(), "worlds": d.worlds, "tight": d.tight, "schedule": d.schedule.as_ref().map(|s| json!({"mode": s.mode, "hour": s.hour, "weekday": s.weekday})), "keep": d.keep, "fields": d.options, "secrets_saved": secrets, "last": state.destinations.get(&d.id)})
         })
         .collect();
     let kinds: Vec<Value> = settings::KINDS
@@ -152,23 +152,34 @@ fn status(cfg: &Config, confirm_name: &str, server: &BTreeSet<String>) -> Result
     }))
 }
 
+fn number(v: &Value, label: &str, max: u64) -> Result<u32, String> {
+    v.as_u64().or_else(|| v.as_str().and_then(|s| s.parse().ok())).filter(|n| *n <= max).map(|n| n as u32).ok_or(format!("{label}: a number from 0 to {max}"))
+}
+
+/// A schedule as the page sends it. One that did not change keeps its starting moment.
+fn schedule_of(sc: &Value, previous: Option<&settings::Schedule>) -> Result<settings::Schedule, String> {
+    let mode = sc["mode"].as_str().unwrap_or("off");
+    if !matches!(mode, "off" | "daily" | "weekly") {
+        return Err("The schedule is off, daily or weekly".into());
+    }
+    let (hour, weekday) = (number(&sc["hour"], "Hour", 23)?, number(&sc["weekday"], "Day", 6).unwrap_or(0));
+    Ok(match previous {
+        Some(p) if (p.mode.as_str(), p.hour, p.weekday) == (mode, hour, weekday) => p.clone(),
+        _ => settings::Schedule { mode: mode.into(), hour, weekday, since: crate::util::now_secs() as i64 },
+    })
+}
+
+fn keep_of(k: &Value) -> Result<settings::Keep, String> {
+    Ok(settings::Keep { daily: number(&k["daily"], "Daily", 3650)?, weekly: number(&k["weekly"], "Weekly", 520)?, monthly: number(&k["monthly"], "Monthly", 600)? })
+}
+
 fn save_schedule(cfg: &Config, input: &Value) -> Result<(), String> {
-    let number = |v: &Value, label: &str, max: u64| -> Result<u32, String> {
-        v.as_u64().or_else(|| v.as_str().and_then(|s| s.parse().ok())).filter(|n| *n <= max).map(|n| n as u32).ok_or(format!("{label}: a number from 0 to {max}"))
-    };
     settings::update(cfg, |s: &mut Settings| {
         if let Some(sc) = input.get("schedule") {
-            let mode = sc["mode"].as_str().unwrap_or("off");
-            if !matches!(mode, "off" | "daily" | "weekly") {
-                return Err("The schedule is off, daily or weekly".into());
-            }
-            let (hour, weekday) = (number(&sc["hour"], "Hour", 23)?, number(&sc["weekday"], "Day", 6).unwrap_or(0));
-            if (s.schedule.mode.as_str(), s.schedule.hour, s.schedule.weekday) != (mode, hour, weekday) {
-                s.schedule = settings::Schedule { mode: mode.into(), hour, weekday, since: crate::util::now_secs() as i64 };
-            }
+            s.schedule = schedule_of(sc, Some(&s.schedule))?;
         }
         if let Some(k) = input.get("keep") {
-            s.keep = settings::Keep { daily: number(&k["daily"], "Daily", 3650)?, weekly: number(&k["weekly"], "Weekly", 520)?, monthly: number(&k["monthly"], "Monthly", 600)? };
+            s.keep = keep_of(k)?;
         }
         if let Some(v) = input.get("check_days") {
             s.check_days = number(v, "Check interval", 365)?;
@@ -256,7 +267,14 @@ fn save_destination(cfg: &Config, input: &Map<String, Value>) -> Result<Value, S
     let previous = if id.is_empty() { None } else { Some(s.destination(id).ok_or("That destination is not there")?.clone()) };
     let conf = previous.as_ref().and_then(|d| std::fs::read_to_string(settings::conf_path(cfg, &d.id)).ok()).map(|t| settings::conf_values(&t)).unwrap_or_default();
     let checked = settings::check_destination(cfg, input, previous.as_ref().map(|d| (d, &conf)), &|p| engine::obscure(cfg, p))?;
-    let destination = checked.destination;
+    let mut destination = checked.destination;
+    // null: as the shared settings say; not sent: as it was
+    if let Some(v) = input.get("schedule") {
+        destination.schedule = if v.is_null() { None } else { Some(schedule_of(v, destination.schedule.as_ref())?) };
+    }
+    if let Some(v) = input.get("keep") {
+        destination.keep = if v.is_null() { None } else { Some(keep_of(v)?) };
+    }
     s.passphrase_for(&destination)?;
     if let Some(mut section) = checked.section {
         section.remove("known_hosts_file");
@@ -371,7 +389,7 @@ fn answer(cfg: &Arc<Config>, route: Route, input: Value, confirm_name: String, s
         Route::Test(id) => done(test_destination(cfg, &id)),
         Route::Run => {
             let only = input["destination"].as_str().filter(|s| !s.is_empty()).map(str::to_string);
-            if job::start(cfg, "backup", move |cfg, slot| job::run(cfg, slot, only.as_deref())) {
+            if job::start(cfg, "backup", move |cfg, slot| job::run(cfg, slot, only.as_ref().map(std::slice::from_ref))) {
                 reply(StatusCode::ACCEPTED, &json!({"ok": true}))
             } else {
                 refuse(StatusCode::CONFLICT, "A backup or restore is already running")

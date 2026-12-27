@@ -258,7 +258,7 @@ fn destination_run(cfg: &Config, s: &Settings, dest: &Destination, staged: &Stag
     } else if !totals.degraded {
         // while a snapshot is missing files, the older ones are all there is of them
         slot.step("Removing old snapshots", &dest.name);
-        retention(&repo, host, &s.keep, totals.tight)?;
+        retention(&repo, host, &s.keep_for(dest), totals.tight)?;
     }
     let last = settings::load_state(cfg).destinations.get(&dest.id).cloned().unwrap_or_default();
     let due = s.check_days > 0 && now_secs() as i64 - last.check_at >= i64::from(s.check_days) * 86400;
@@ -313,10 +313,10 @@ fn record(cfg: &Config, id: &str, result: &Result<(), String>, totals: &Totals) 
 }
 
 /// Backs up to every enabled destination (or only `only`). One destination failing does not stop the others.
-pub fn run(cfg: &Config, slot: &Slot, only: Option<&str>) -> Result<Value, String> {
+pub fn run(cfg: &Config, slot: &Slot, only: Option<&[String]>) -> Result<Value, String> {
     let s = settings::load(cfg)?;
     let chosen: Vec<Destination> = s.destinations.iter().filter(|d| match only {
-        Some(id) => d.id == id,
+        Some(ids) => ids.contains(&d.id),
         None => d.enabled,
     }).cloned().collect();
     if chosen.is_empty() {
@@ -410,15 +410,37 @@ pub fn due(schedule: &settings::Schedule, last_scheduled: i64, now: i64) -> bool
     last_slot(schedule, now).is_some_and(|slot| slot > last_scheduled.max(schedule.since))
 }
 
-/// One look at the schedule; starts a run when one is due.
+/// The destinations a run is due for. Those without a schedule of their own share one: it is answered for all of them together.
+pub fn due_destinations(s: &Settings, state: &settings::State, now: i64) -> Vec<String> {
+    s.destinations
+        .iter()
+        .filter(|d| d.enabled)
+        .filter(|d| match &d.schedule {
+            Some(own) => due(own, state.destinations.get(&d.id).map_or(0, |r| r.last_scheduled), now),
+            None => due(&s.schedule, state.last_scheduled, now),
+        })
+        .map(|d| d.id.clone())
+        .collect()
+}
+
+/// One look at the schedules; starts a run of the destinations that are due.
 pub fn tick(cfg: &Arc<Config>, now: i64) -> bool {
     let Ok(s) = settings::load(cfg) else { return false };
-    if !s.destinations.iter().any(|d| d.enabled) || !due(&s.schedule, settings::load_state(cfg).last_scheduled, now) {
+    let ids = due_destinations(&s, &settings::load_state(cfg), now);
+    if ids.is_empty() {
         return false;
     }
-    let started = start(cfg, "backup", |cfg, slot| run(cfg, slot, None));
+    let chosen = ids.clone();
+    let started = start(cfg, "backup", move |cfg, slot| run(cfg, slot, Some(&chosen)));
     if started {
-        settings::update_state(cfg, |st| st.last_scheduled = now);
+        settings::update_state(cfg, |st| {
+            for d in s.destinations.iter().filter(|d| ids.contains(&d.id)) {
+                match d.schedule {
+                    Some(_) => st.destinations.entry(d.id.clone()).or_default().last_scheduled = now,
+                    None => st.last_scheduled = now,
+                }
+            }
+        });
     }
     started
 }
@@ -474,5 +496,38 @@ mod tests {
         assert!(w <= now && now - w < 8 * 86400);
         assert_eq!(last_slot(&weekly, w + 3 * 86400), Some(w));
         assert_eq!(last_slot(&Schedule::default(), now), None);
+    }
+
+    #[test]
+    fn a_destination_with_its_own_schedule_is_due_by_it_alone() {
+        let now = 1_800_000_000;
+        let daily = Schedule { mode: "daily".into(), hour: 3, weekday: 0, since: 0 };
+        let dest = |id: &str, enabled: bool, schedule: Option<Schedule>| Destination { id: id.into(), enabled, schedule, ..Destination::default() };
+        let off = Schedule { mode: "off".into(), ..daily.clone() };
+        let mut s = Settings { schedule: daily.clone(), destinations: vec![dest("shared", true, None), dest("own", true, Some(daily.clone())), dest("never", true, Some(off.clone())), dest("out", false, Some(daily.clone()))], ..Settings::default() };
+        let mut state = settings::State::default();
+        assert_eq!(due_destinations(&s, &state, now), ["shared", "own"]);
+        // the shared schedule was answered, the own one was not
+        state.last_scheduled = now;
+        assert_eq!(due_destinations(&s, &state, now), ["own"]);
+        state.destinations.entry("own".into()).or_default().last_scheduled = now;
+        assert!(due_destinations(&s, &state, now).is_empty());
+        // its own schedule runs even when the shared one is off
+        s.schedule = off;
+        state.destinations.clear();
+        assert_eq!(due_destinations(&s, &state, now), ["own"]);
+    }
+
+    #[test]
+    fn retention_is_the_destinations_own_and_the_most_generous_in_a_shared_folder() {
+        let keep = |daily, weekly, monthly| settings::Keep { daily, weekly, monthly };
+        let dest = |id: &str, path: &str, k: Option<settings::Keep>| Destination { id: id.into(), kind: "local".into(), path: path.into(), keep: k, ..Destination::default() };
+        let mut s = Settings { keep: keep(7, 4, 6), destinations: vec![dest("a", "/one", Some(keep(1, 0, 0))), dest("b", "/two", None)], ..Settings::default() };
+        assert_eq!(s.keep_for(&s.destinations[0].clone()), keep(1, 0, 0));
+        assert_eq!(s.keep_for(&s.destinations[1].clone()), keep(7, 4, 6));
+        s.destinations.push(dest("c", "/one/", Some(keep(0, 9, 0))));
+        assert_eq!(s.keep_for(&s.destinations[0].clone()), keep(1, 9, 0));
+        s.destinations.push(dest("d", "/one", Some(keep(0, 0, 0))));
+        assert_eq!(s.keep_for(&s.destinations[0].clone()), keep(0, 0, 0), "one of them keeps everything");
     }
 }

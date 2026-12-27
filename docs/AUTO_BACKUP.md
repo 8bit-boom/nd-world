@@ -122,6 +122,9 @@ Files are judged by their ending, in any case. It applies to the whole-server an
   is AVIF or WebP, no larger than such a preview is, and the picture it comes from is beside it. After a restore the thumbnails are made again (at start, or for
   a new world right after it is made); the large copies when a picture is first opened. A backup without them is not "partial".
   The first run after this changed reads the uploads again; only what is new is uploaded.
+* **When it is backed up** and **Which old backups stay here** (per destination): follow *Schedule and retention*, or have their own. A destination set to
+  *Off* is never backed up by the schedule ("Back up now" still sends to it), and one without "Include in scheduled backups" stays out whatever its schedule.
+  Destinations due at the same hour share one run. Two destinations that use one folder share a repository, so the most generous of their numbers counts there.
 * **Each world on its own, to this destination** (per destination): follow the switch under *Schedule and retention*, yes, or no. With "no", one world alone
   cannot be restored from there; the whole server can. World snapshots made earlier stay.
 * **Smallest size** (per destination, off): restic's `--compression max`, and `--max-unused 0` when old snapshots are removed, so no unused data stays behind.

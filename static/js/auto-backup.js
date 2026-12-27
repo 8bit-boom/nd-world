@@ -51,6 +51,21 @@
     return out;
   }
 
+  const DAYS = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"];
+  /* what a destination does differently from the shared schedule and retention: [label, data] */
+  function ownRules(d) {
+    const out = [];
+    const s = d.schedule;
+    if (s) {
+      const hour = String(s.hour).padStart(2, "0") + ":00";
+      if (s.mode === "daily") out.push(["Own schedule: every day", hour]);
+      else if (s.mode === "weekly") out.push(["Own schedule: every week", hour], [DAYS[s.weekday] || DAYS[0], ""]);
+      else out.push(["Own schedule: off", ""]);
+    }
+    if (d.keep) out.push(["Own retention (daily / weekly / monthly):", d.keep.daily + " / " + d.keep.weekly + " / " + d.keep.monthly]);
+    return out;
+  }
+
   function start() {
     const $ = function (id) { return document.getElementById(id); };
     const form = $("ab-form");
@@ -219,6 +234,23 @@
       $("ab-worlds-off").hidden = !(chosen === "no" || (chosen === "" && data && !data.worlds));
     }
     $("ab-worlds").addEventListener("change", worlds);
+    function own() {
+      const mode = $("ab-own-mode").value;
+      $("ab-own-hour").hidden = mode !== "daily" && mode !== "weekly";
+      $("ab-own-day").hidden = mode !== "weekly";
+      $("ab-own-numbers").hidden = $("ab-own-keep").value !== "own";
+    }
+    $("ab-own-mode").addEventListener("change", own);
+    $("ab-own-keep").addEventListener("change", function () {
+      // start from the shared numbers, so that nothing is removed by an empty field
+      if (data && $("ab-own-keep").value === "own" && !(editing && editing.keep)) fillKeep(data.keep);
+      own();
+    });
+    function fillKeep(keep) {
+      form.elements.own_daily.value = keep.daily;
+      form.elements.own_weekly.value = keep.weekly;
+      form.elements.own_monthly.value = keep.monthly;
+    }
 
     function edit(d) {
       editing = d;
@@ -235,7 +267,17 @@
         form.elements.content.value = d.content;
         form.elements.worlds.value = d.worlds === true ? "yes" : d.worlds === false ? "no" : "";
         form.elements.tight.checked = d.tight;
+        if (d.schedule) {
+          form.elements.own_mode.value = d.schedule.mode;
+          form.elements.own_hour.value = d.schedule.hour;
+          form.elements.own_weekday.value = d.schedule.weekday;
+        }
+        if (d.keep) {
+          form.elements.own_keep.value = "own";
+          fillKeep(d.keep);
+        }
       }
+      own();
       worlds();
       $("ab-plain-warning").hidden = form.elements.encrypted.checked;
       content();
@@ -251,6 +293,9 @@
         id: editing ? editing.id : "", kind: $("ab-kind").value, name: form.elements.name.value, path: form.elements.path.value,
         content: form.elements.content.value, worlds: form.elements.worlds.value === "" ? null : form.elements.worlds.value === "yes", tight: form.elements.tight.checked, encrypted: form.elements.encrypted.checked, enabled: form.elements.enabled.checked, passphrase: form.elements.passphrase.value, fields: {},
       };
+      const e = form.elements;
+      body.schedule = e.own_mode.value === "" ? null : { mode: e.own_mode.value, hour: e.own_hour.value, weekday: e.own_weekday.value };
+      body.keep = e.own_keep.value === "" ? null : { daily: e.own_daily.value, weekly: e.own_weekly.value, monthly: e.own_monthly.value };
       form.querySelectorAll("#ab-fields [name]").forEach(function (i) { body.fields[i.name.slice(6)] = i.value; });
       say("ab-form-message", "Saving");
       call("/destinations", body).then(function () {
@@ -275,6 +320,7 @@
         if (d.same_machine) li.appendChild(line("On the machine nd-world runs on: this copy is lost with it.", "", true));
         if (d.content !== "all") li.appendChild(line(partial(d.content), "", true));
         if (!d.enabled) li.appendChild(line("Not part of scheduled backups", ""));
+        ownRules(d).forEach(function (row) { li.appendChild(line(row[0], row[1])); });
         lastRun(d.last).forEach(function (row) { li.appendChild(line(row[0], row[1], row[2])); });
         const note = el("p", "", "ab-dim ab-test");
         note.setAttribute("role", "status");
@@ -435,7 +481,7 @@
         result(data.last_job);
       }
       $("ab-restore-waiting").hidden = !data.restore_waiting;
-      const scheduled = data.destinations.filter(function (d) { return d.enabled; });
+      const scheduled = data.destinations.filter(function (d) { return d.enabled && !(d.schedule && d.schedule.mode === "off"); });
       const gaps = covered(scheduled.map(function (d) { return d.content; }));
       $("ab-no-complete").hidden = !scheduled.length || gaps.complete;
       $("ab-av-alone").hidden = !covered(data.destinations.map(function (d) { return d.content; })).picturesMissing;
@@ -486,7 +532,7 @@
     load();
   }
 
-  const api = { covered: covered, sizeText: sizeText, lastRun: lastRun, partial: partial };
+  const api = { ownRules: ownRules, covered: covered, sizeText: sizeText, lastRun: lastRun, partial: partial };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   if (typeof document !== "undefined") {
     if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", start);

@@ -1283,3 +1283,43 @@ async fn uploaded_model_files_are_never_sent_and_stay_on_the_server() {
         assert_eq!(live_tree(&data), before, "the model files stay on the server");
     }
 }
+
+#[tokio::test]
+async fn each_destination_can_have_its_own_schedule_and_retention() {
+    if !tools() {
+        return;
+    }
+    let t = start("ab_own.db").await;
+    seed(&t);
+    passphrase(&t).await;
+    let away = tempfile::tempdir().unwrap();
+    let (one, two) = (away.path().join("one"), away.path().join("two"));
+    let save = |repo: &Path, id: &str, schedule: Value, keep: Value| json!({"id": id, "kind": "local", "name": "d", "path": repo.to_str().unwrap(), "encrypted": true, "enabled": true, "fields": {}, "schedule": schedule, "keep": keep});
+    let off = json!({"mode": "off", "hour": 3, "weekday": 0});
+    let a = ok(&t, &format!("{API}/destinations"), save(&one, "", Value::Null, Value::Null)).await["id"].as_str().unwrap().to_string();
+    let b = ok(&t, &format!("{API}/destinations"), save(&two, "", off.clone(), json!({"daily": "1", "weekly": 0, "monthly": 0}))).await["id"].as_str().unwrap().to_string();
+    ok(&t, &format!("{API}/settings"), json!({"schedule": {"mode": "daily", "hour": 3}, "worlds": false})).await;
+    let (_, v) = get(&t, API).await;
+    assert_eq!(v["destinations"][0]["schedule"], Value::Null);
+    assert_eq!(v["destinations"][1]["schedule"], off);
+    assert_eq!(v["destinations"][1]["keep"], json!({"daily": 1, "weekly": 0, "monthly": 0}));
+    // not sent: as it was
+    set_content(&t, &b, &two, "all").await;
+    assert_eq!(get(&t, API).await.1["destinations"][1]["schedule"], off);
+    let bad = post(&t, &format!("{API}/destinations"), save(&two, &b, json!({"mode": "hourly", "hour": 1}), Value::Null)).await;
+    assert_eq!(bad.0, StatusCode::BAD_REQUEST, "{}", bad.1);
+
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs() as i64;
+    assert!(nd_gateway::auto_backup::job::tick(&std::sync::Arc::new(t.cfg.clone()), now + 2 * 86400));
+    assert_eq!(finished(&t).await["ok"], true);
+    assert_eq!(snapshots(&t, &a).await.len(), 1);
+    assert_eq!(snapshots(&t, &b).await.len(), 0, "its own schedule is off");
+
+    // twice to each by hand: one keeps both, the other only the newest of the day
+    for _ in 0..2 {
+        tokio::time::sleep(Duration::from_millis(1100)).await;
+        assert_eq!(run(&t).await["ok"], true);
+    }
+    assert_eq!(snapshots(&t, &a).await.len(), 3);
+    assert_eq!(snapshots(&t, &b).await.len(), 1);
+}

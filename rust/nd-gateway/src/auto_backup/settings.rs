@@ -65,7 +65,7 @@ impl Default for Schedule {
     }
 }
 
-#[derive(Serialize, Deserialize, Clone, Debug)]
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 #[serde(default)]
 pub struct Keep {
     pub daily: u32,
@@ -102,6 +102,10 @@ pub struct Destination {
     pub worlds: Option<bool>,
     /// "Smallest size": restic's strongest compression, and no unused data is left behind at clean-up
     pub tight: bool,
+    /// when this destination is backed up on its own; None follows `Settings::schedule`
+    pub schedule: Option<Schedule>,
+    /// which old backups stay here; None follows `Settings::keep`
+    pub keep: Option<Keep>,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
@@ -127,6 +131,19 @@ impl Default for Settings {
 }
 
 impl Settings {
+    /// Which old backups are kept at `dest`. Destinations that point at one place share a repository, and removing by one's rule would remove the other's
+    /// backups: the most generous of their rules counts there. All zeros keeps everything.
+    pub fn keep_for(&self, dest: &Destination) -> Keep {
+        let own = |d: &Destination| d.keep.clone().unwrap_or_else(|| self.keep.clone());
+        let mut out = own(dest);
+        for other in self.destinations.iter().filter(|d| d.id != dest.id && d.kind == dest.kind && d.path.trim_end_matches('/') == dest.path.trim_end_matches('/') && d.options == dest.options) {
+            let k = own(other);
+            let all = |k: &Keep| k.daily + k.weekly + k.monthly == 0;
+            out = if all(&out) || all(&k) { Keep { daily: 0, weekly: 0, monthly: 0 } } else { Keep { daily: out.daily.max(k.daily), weekly: out.weekly.max(k.weekly), monthly: out.monthly.max(k.monthly) } };
+        }
+        out
+    }
+
     pub fn destination(&self, id: &str) -> Option<&Destination> {
         self.destinations.iter().find(|d| d.id == id)
     }
@@ -149,6 +166,8 @@ impl Settings {
 #[derive(Serialize, Deserialize, Clone, Debug, Default)]
 #[serde(default)]
 pub struct RunState {
+    /// when the schedule of its own last started a run here
+    pub last_scheduled: i64,
     pub at: i64,
     pub ok: bool,
     pub error: String,
@@ -576,6 +595,9 @@ pub fn check_destination(cfg: &Config, input: &Map<String, Value>, previous: Opt
             None => previous.and_then(|(d, _)| d.worlds),
         },
         tight: input.get("tight").and_then(Value::as_bool).unwrap_or_else(|| previous.is_some_and(|(d, _)| d.tight)),
+        // read by `save_destination`; what is not sent stays
+        schedule: previous.and_then(|(d, _)| d.schedule.clone()),
+        keep: previous.and_then(|(d, _)| d.keep.clone()),
     };
     Ok(Checked { destination, section: (kind_id != "local").then_some(section), host_key })
 }
