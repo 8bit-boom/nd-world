@@ -4,7 +4,7 @@
 //! stopped meanwhile is dropped. The words and readers are in `entity_steps.rs`.
 use super::entity_draft::{self, Draft};
 use super::entity_steps::{self as steps, Style};
-use super::{agent, drafts, entity_ask, light, prose};
+use super::{agent, drafts, entity_ask, entity_ideas, light, prose};
 use crate::ai::Backend;
 use crate::config::Config;
 use axum::body::Body;
@@ -121,17 +121,17 @@ pub(super) fn stop(cfg: &Config, db: &Connection, wid: i64, pid: i64, did: i64) 
 // ── starting a step ─────────────────────────────────────────────────────────────────────────────────────────────────────
 
 #[derive(Clone)]
-struct Request {
-    wid: i64,
-    pid: i64,
-    did: i64,
-    jid: i64,
-    step: String,
-    field: String,
-    how: String,
-    wish: String,
+pub(super) struct Request {
+    pub wid: i64,
+    pub pid: i64,
+    pub did: i64,
+    pub jid: i64,
+    pub step: String,
+    pub field: String,
+    pub how: String,
+    pub wish: String,
     /// the page's language line
-    lang: String,
+    pub lang: String,
 }
 
 /// Why this request cannot run on this draft
@@ -143,6 +143,8 @@ fn refuse(db: &Connection, wid: i64, d: &Draft, step: &str, field: &str, how: &s
         }
         "write" if how.is_empty() => ["name", "summary", "body"].iter().all(|k| d.text(k).trim().is_empty()).then_some("Write a few words about what you want to make first").filter(|_| d.idea.trim().is_empty() && entity_ask::answered_text(d).is_none()),
         "questions" => entity_ask::refuse(d, how),
+        "ideas" => entity_ideas::refuse(d, how),
+        "check" => ["name", "summary", "body"].iter().all(|k| d.text(k).trim().is_empty()).then_some("There is no text to check yet"),
         "field" => {
             if !steps::HOWS.contains(&how) {
                 return Some("how must be suggest, improve, shorter, longer or fix");
@@ -154,7 +156,7 @@ fn refuse(db: &Connection, wid: i64, d: &Draft, step: &str, field: &str, how: &s
     }
 }
 
-/// `POST …/entity-drafts/{did}/run` `{step: questions|write|field, field?, how?, wish?, keep?}`: 202 and the draft; 409 while a step runs; 503 without an AI
+/// `POST …/entity-drafts/{did}/run` `{step: questions|ideas|write|field|check, field?, how?, wish?, keep?}`: 202 and the draft; 409 while a step runs; 503 without an AI
 pub(super) fn start(cfg: &Config, db: &Connection, wid: i64, pid: i64, did: i64, input: &Map<String, Value>, lang: String) -> Response<Body> {
     let text = |k: &str| input.get(k).and_then(Value::as_str).unwrap_or("").to_string();
     let (step, field, how, wish) = (text("step"), text("field"), text("how"), text("wish"));
@@ -174,6 +176,11 @@ pub(super) fn start(cfg: &Config, db: &Connection, wid: i64, pid: i64, did: i64,
         let mut d = entity_draft::fetch(db, wid, pid, did).ok_or((StatusCode::NOT_FOUND, "No such draft in this project"))?;
         if d.status != "open" {
             return Err((StatusCode::CONFLICT, "This draft has already made its entity"));
+        }
+        // suggestions and checks are optional: writing does not wait for them
+        if running(db, &d) && matches!(step.as_str(), "write" | "field") && matches!(d.run.get("step").and_then(Value::as_str), Some("ideas" | "check")) {
+            cancel(db, &d);
+            d = entity_draft::fetch(db, wid, pid, did).ok_or((StatusCode::NOT_FOUND, "No such draft in this project"))?;
         }
         if running(db, &d) {
             return Err((StatusCode::CONFLICT, "A step is already running: wait for it, or stop it"));
@@ -222,7 +229,7 @@ fn spawn(cfg: Config, q: Request) {
 // ── writing what came back ──────────────────────────────────────────────────────────────────────────────────────────────
 
 /// One transaction on the draft, only while this job is still the one it waits for. False: the result is dropped.
-fn commit(cfg: &Config, q: &Request, change: impl FnOnce(&Connection, &mut Draft)) -> bool {
+pub(super) fn commit(cfg: &Config, q: &Request, change: impl FnOnce(&Connection, &mut Draft)) -> bool {
     let Some(db) = super::writes::open(cfg) else { return false };
     if db.execute_batch("BEGIN IMMEDIATE").is_err() {
         return false;
@@ -234,8 +241,8 @@ fn commit(cfg: &Config, q: &Request, change: impl FnOnce(&Connection, &mut Draft
     };
     change(&db, &mut d);
     let ok = db.execute(
-        "UPDATE ai_entity_drafts SET fields_json=?1, offers_json=?2, undo_json=?3, run_json=?4, updated_at=?5, ask_json=?7 WHERE id=?6",
-        params![Value::Object(d.fields).to_string(), Value::Object(d.offers).to_string(), Value::Object(d.undo).to_string(), Value::Object(d.run).to_string(), super::now_secs(), q.did, Value::Object(d.ask).to_string()],
+        "UPDATE ai_entity_drafts SET fields_json=?1, offers_json=?2, undo_json=?3, run_json=?4, updated_at=?5, ask_json=?7, ideas_json=?8 WHERE id=?6",
+        params![Value::Object(d.fields).to_string(), Value::Object(d.offers).to_string(), Value::Object(d.undo).to_string(), Value::Object(d.run).to_string(), super::now_secs(), q.did, Value::Object(d.ask).to_string(), Value::Object(d.ideas).to_string()],
     ).is_ok() && db.execute_batch("COMMIT").is_ok();
     if !ok {
         let _ = db.execute_batch("ROLLBACK");
@@ -322,7 +329,7 @@ pub(super) fn yield_to_gm(key: &str, ai: Value, gm: Value, offers: &mut Map<Stri
     }
 }
 
-fn finish(db: &Connection, q: &Request, d: &mut Draft, cut: bool, cut_in: &str, note: &str) {
+pub(super) fn finish(db: &Connection, q: &Request, d: &mut Draft, cut: bool, cut_in: &str, note: &str) {
     d.run.insert("state".into(), json!("done"));
     d.run.insert("cut".into(), json!(cut));
     d.run.insert("cut_in".into(), json!(cut_in));
@@ -330,7 +337,7 @@ fn finish(db: &Connection, q: &Request, d: &mut Draft, cut: bool, cut_in: &str, 
     agent::job_finish(db, q.jid, "completed", &json!({"draft": q.did}), "");
 }
 
-fn fail(cfg: &Config, q: &Request, why: &str) {
+pub(super) fn fail(cfg: &Config, q: &Request, why: &str) {
     let why = crate::doc_import::proposal::one_line(why, 400);
     commit(cfg, q, |db, d| {
         d.run.insert("state".into(), json!("failed"));
@@ -341,20 +348,20 @@ fn fail(cfg: &Config, q: &Request, why: &str) {
 
 // ── the job ─────────────────────────────────────────────────────────────────────────────────────────────────────────────
 
-struct Model {
-    backend: Backend,
-    name: String,
-    tier: light::Tier,
-    wide: bool,
-    window: i64,
+pub(super) struct Model {
+    pub backend: Backend,
+    pub name: String,
+    pub tier: light::Tier,
+    pub wide: bool,
+    pub window: i64,
 }
 
-fn wanted(cfg: &Config, jid: i64) -> bool {
+pub(super) fn wanted(cfg: &Config, jid: i64) -> bool {
     super::writes::open(cfg).is_some_and(|db| agent::job_status(&db, jid) == "running")
 }
 
 /// A plain text answer and whether the length limit cut it. An answer of nothing (or of thought only) is asked for again, three tries in all.
-async fn ask_text(cfg: &Config, q: &Request, m: &Model, system: &str, user: &str, temperature: f64, budget: i64) -> Result<(String, bool, bool), String> {
+pub(super) async fn ask_text(cfg: &Config, q: &Request, m: &Model, system: &str, user: &str, temperature: f64, budget: i64) -> Result<(String, bool, bool), String> {
     let mut extra = Map::new();
     extra.insert("temperature".into(), json!(temperature));
     extra.insert("num_predict".into(), json!(budget));
@@ -413,13 +420,15 @@ async fn run(cfg: Config, q: Request) {
     };
     match (q.step.as_str(), q.how.as_str()) {
         ("questions", _) => questions(&cfg, &q, Some(&model)).await,
+        ("ideas", _) => entity_ideas::ideas(&cfg, &q, &model).await,
+        ("check", _) => entity_ideas::check(&cfg, &q, &model).await,
         ("write", "continue") => continue_writing(&cfg, &q, &model).await,
         ("write", _) => write(&cfg, &q, &model).await,
         _ => field(&cfg, &q, &model).await,
     }
 }
 
-fn draft_and_style(cfg: &Config, q: &Request) -> Option<(crate::writes::Pooled, Draft, Style)> {
+pub(super) fn draft_and_style(cfg: &Config, q: &Request) -> Option<(crate::writes::Pooled, Draft, Style)> {
     let db = super::writes::open(cfg)?;
     let d = entity_draft::fetch(&db, q.wid, q.pid, q.did)?;
     let style = steps::style(&db, q.wid, q.pid, &q.lang);
@@ -427,12 +436,12 @@ fn draft_and_style(cfg: &Config, q: &Request) -> Option<(crate::writes::Pooled, 
 }
 
 /// The kind the entry is written as: the chosen one, else the one the idea's words suggest
-fn kind_of(db: &Connection, wid: i64, d: &Draft) -> String {
+pub(super) fn kind_of(db: &Connection, wid: i64, d: &Draft) -> String {
     let chosen = d.text("kind");
     if !chosen.is_empty() {
         return chosen;
     }
-    super::create_ctx::kind_hint_of(db, wid, &d.idea).unwrap_or_default()
+    super::entity_ideas::word_kind(db, wid, &d.idea).unwrap_or_default()
 }
 
 /// Step "questions" (4.1): the model's questions, or the built-in ones; it never fails for what the model said
@@ -745,7 +754,7 @@ mod tests {
         let db = Connection::open_in_memory().unwrap();
         db.execute_batch("CREATE TABLE ai_entity_drafts (id INTEGER PRIMARY KEY, world_id INTEGER, project_id INTEGER, status TEXT DEFAULT 'open', step TEXT DEFAULT 'form', idea TEXT DEFAULT '',
                 fields_json TEXT DEFAULT '{}', change_id INTEGER DEFAULT 0, entity_id INTEGER DEFAULT 0, creates INTEGER DEFAULT 0, updated_at INTEGER DEFAULT 0,
-                offers_json TEXT DEFAULT '{}', undo_json TEXT DEFAULT '{}', run_json TEXT DEFAULT '{}', ask_json TEXT DEFAULT '{}');
+                offers_json TEXT DEFAULT '{}', undo_json TEXT DEFAULT '{}', run_json TEXT DEFAULT '{}', ask_json TEXT DEFAULT '{}', ideas_json TEXT DEFAULT '{}');
             CREATE TABLE ai_project_jobs (id INTEGER PRIMARY KEY, status TEXT, error TEXT DEFAULT '');
             INSERT INTO ai_project_jobs (id, status) VALUES (6, 'running');
             INSERT INTO ai_entity_drafts (id, world_id, project_id, run_json) VALUES (1, 1, 11, '{\"job_id\":6,\"state\":\"running\"}');").unwrap();

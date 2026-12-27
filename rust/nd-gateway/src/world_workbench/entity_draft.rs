@@ -37,6 +37,8 @@ pub(super) struct Draft {
     pub run: Map<String, Value>,
     /// the questions, their answers and how often others were asked for (see `entity_ask`)
     pub ask: Map<String, Value>,
+    /// what the Ideas step found and what the GM set aside (see `entity_ideas`)
+    pub ideas: Map<String, Value>,
     pub change_id: i64,
     pub entity_id: i64,
     pub creates: i64,
@@ -55,7 +57,7 @@ impl Draft {
     }
 }
 
-const COLUMNS: &str = "id, status, step, idea, fields_json, change_id, entity_id, creates, updated_at, offers_json, undo_json, run_json, ask_json";
+const COLUMNS: &str = "id, status, step, idea, fields_json, change_id, entity_id, creates, updated_at, offers_json, undo_json, run_json, ask_json, ideas_json";
 
 fn object_at(r: &rusqlite::Row, i: usize) -> rusqlite::Result<Map<String, Value>> {
     Ok(serde_json::from_str::<Value>(&r.get::<_, String>(i)?).ok().and_then(|v| v.as_object().cloned()).unwrap_or_default())
@@ -72,6 +74,7 @@ fn row_of(r: &rusqlite::Row) -> rusqlite::Result<Draft> {
         undo: object_at(r, 10)?,
         run: object_at(r, 11)?,
         ask: object_at(r, 12)?,
+        ideas: object_at(r, 13)?,
         change_id: r.get(5)?,
         entity_id: r.get(6)?,
         creates: r.get(7)?,
@@ -231,7 +234,7 @@ fn draft_json(cfg: &Config, db: &Connection, wid: i64, pid: i64, d: &Draft) -> V
         name.map(|n| json!({"id": d.entity_id, "name": n, "url": format!("/entity/{}", d.entity_id)}))
     }).flatten();
     json!({"id": d.id, "status": d.status, "step": d.step, "idea": d.idea, "fields": d.fields, "change_id": d.change_id, "entity": entity, "updated_at": d.updated_at,
-           "offers": d.offers, "undo": d.undo.keys().collect::<Vec<_>>(), "run": entity_run::run_view(cfg, db, d, &job), "ask": super::entity_ask::view(d),
+           "offers": d.offers, "undo": d.undo.keys().collect::<Vec<_>>(), "run": entity_run::run_view(cfg, db, d, &job), "ask": super::entity_ask::view(d), "ideas": super::entity_ideas::view(db, wid, pid, d),
            "checks": checks(db, wid, pid, d)})
 }
 
@@ -584,7 +587,9 @@ pub(super) fn create(cfg: &Config, db: &Connection, wid: i64, pid: i64, did: i64
     let (payload, _) = payload_of(db, wid, &d);
     if input.get("allow_duplicate").and_then(Value::as_bool) != Some(true) {
         let hits = drafts::dupes(db, wid, pid, &payload, 0);
-        if let Some(sure) = drafts::sure_duplicate(&hits) {
+        // one the GM called a different entity is not asked about again
+        let asked: Vec<Value> = hits.iter().filter(|h| !super::entity_ideas::dismissed(&d, &format!("dup:{}", h["id"]))).cloned().collect();
+        if let Some(sure) = drafts::sure_duplicate(&asked) {
             return super::reply(StatusCode::CONFLICT, &json!({"ok": false, "duplicate": sure, "duplicates": hits, "detail": format!("There is already a {}.", sure["name"].as_str().unwrap_or("entity with this name"))}));
         }
     }

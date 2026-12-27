@@ -413,7 +413,7 @@ async fn help_with_one_field() {
     assert_eq!(v(&d, "tags"), "smuggler, bees", "{d}");
 
     for bad in [json!({"step": "field", "field": "folder", "how": "suggest"}), json!({"step": "field", "field": "name", "how": "destroy"}), json!({"step": "field", "field": "summary", "how": "fix"}),
-                json!({"step": "ideas"}), json!({"step": "write", "wish": "w".repeat(501)})] {
+                json!({"step": "ideas", "how": "everything"}), json!({"step": "write", "wish": "w".repeat(501)})] {
         assert_eq!(r.run(did, bad.clone()).await.0, 400, "{bad}");
     }
     let empty = r.new_draft("").await;
@@ -475,7 +475,7 @@ async fn the_new_routes_are_for_the_gm_of_this_world_only() {
     let player = common::login(&r.t, "p@example.test", "pw-p@example.test").await;
     let assistant = common::login(&r.t, "a@example.test", "pw-a@example.test").await;
     let did = r.new_draft("an idea").await;
-    for (route, body) in [("run", json!({"step": "write"})), ("stop", json!({})), ("offer", json!({"field": "name", "action": "use"}))] {
+    for (route, body) in [("run", json!({"step": "write"})), ("stop", json!({})), ("offer", json!({"field": "name", "action": "use"})), ("idea", json!({"action": "kind"}))] {
         for cookie in ["", player.as_str(), assistant.as_str()] {
             let (st, v1) = r.as_(cookie, "POST", &format!("{P}/{did}/{route}"), Some(body.clone())).await;
             assert!(st == 401 || st == 403, "{route}: {st} {v1}");
@@ -751,4 +751,216 @@ async fn other_questions_replace_the_open_ones_twice_at_most() {
     let last = third.last().unwrap();
     let (st, v1) = r.answer(did, json!({"seq": d["ask"]["seq"], "answers": [{"id": last["id"], "choices": [last["options"][1]["label"]]}]})).await;
     assert_eq!(st, 200, "{v1}");
+}
+
+// ── pass 4: ideas ───────────────────────────────────────────────────────────────────────────────────────────────────────
+
+const NAMES: &str = r#"{"items": ["Ilse Marr", "Iron Guild", "Ирон Гуилд", "Rook Tamsin", "Ilse Marr"]}"#;
+const LINKS: &str = "1 | works for | pays the guild to look away\n9 | knows | made up\n1 | owes | a second time";
+const HOOKS: &str = "Here are three:\n1. A crate of honey goes missing at the gate.\n2. The Night Office asks who keeps the ledger.\n3. Somebody is following her home.";
+const BODY_SO_FAR: &str = "A public line.\n\n[gmonly]\nBURIEDPLOT\n[/gmonly]";
+
+/// An entity players cannot see
+fn hidden(r: &Rig) {
+    r.db().execute("INSERT INTO entities (id, world_id, kind, name, summary, body, visible_to_players, created_at, updated_at) VALUES (902, 1, 'organization', 'Night Office', 'HIDDENSUMMARY of the spies', 'x', 0, '2026-12-01 10:00:00', '2026-12-01 10:00:00')", []).unwrap();
+}
+
+impl Rig {
+    async fn idea(&self, did: i64, body: Value) -> (u16, Value) {
+        self.call("POST", &format!("{P}/{did}/idea"), Some(body)).await
+    }
+    /// As the page does: with the revision of the field it changes
+    async fn use_idea(&self, did: i64, mut body: Value, field: &str) -> (u16, Value) {
+        body["rev"] = json!(self.draft(did).await["fields"][field]["rev"].as_i64().unwrap_or(0));
+        self.idea(did, body).await
+    }
+    async fn small(&self) {
+        assert_eq!(self.call("POST", "/api/ai/projects/11/wb-settings", Some(json!({"composer": {"light": "on"}}))).await.0, 200);
+    }
+}
+
+#[tokio::test]
+async fn ideas_offer_only_what_is_real_and_change_nothing() {
+    let r = rig("ideas_small", vec![json!(NAMES), json!(LINKS), json!(HOOKS)]).await;
+    r.small().await;
+    hidden(&r);
+    let did = r.new_draft("a smuggler who pays the Iron Guild").await;
+    r.set(did, json!({"kind": "character", "body": BODY_SO_FAR, "gm_note": "SECRETNOTE"})).await;
+    let before = r.draft(did).await["fields"].clone();
+    let d = r.step(did, json!({"step": "ideas"})).await;
+    assert_eq!((d["run"]["state"].as_str(), d["run"]["note"].as_str()), (Some("done"), Some("")), "{d}");
+    assert_eq!(d["fields"], before, "nothing is applied by itself");
+    assert_eq!(r.requests().len(), 3, "a small model: names, connections, hooks, one request each");
+    let names: Vec<&str> = d["ideas"]["names"].as_array().unwrap().iter().map(|n| n["name"].as_str().unwrap()).collect();
+    assert_eq!(names, ["Ilse Marr", "Rook Tamsin"], "a name of the world, also in the other script, is not offered: {d}");
+    assert_eq!(d["ideas"]["links"], json!([{"to_id": 901, "to": "Iron Guild", "kind": "organization", "type": "works for", "why": "pays the guild to look away"}]), "a number not on the list is dropped, a repeat too");
+    let hooks = d["ideas"]["hooks"].as_array().unwrap();
+    assert_eq!(hooks.len(), 3, "{d}");
+    assert_eq!((hooks[0]["private"].as_bool(), hooks[1]["private"].as_bool()), (Some(false), Some(true)), "a hook naming a hidden entity is marked: {d}");
+    assert_eq!(d["ideas"]["kind"], Value::Null, "the kind is chosen and the words suggest none");
+    for i in 0..3 {
+        let sent = r.sent(i);
+        assert!(!sent.contains("SECRETNOTE") && !sent.contains("BURIEDPLOT"), "no secret is sent: {sent}");
+        assert!(sent.trim_end().ends_with("Write it in English."), "{sent}");
+    }
+    // "More names" asks for others and keeps the rest
+    r.push(json!(r#"{"items": ["Ilse Marr", "Bram Okes"]}"#));
+    let d = r.step(did, json!({"step": "ideas", "how": "names"})).await;
+    assert_eq!(d["ideas"]["names"], json!([{"i": 0, "name": "Bram Okes"}]), "{d}");
+    assert!(r.sent(3).contains("NOT THESE") && r.sent(3).contains("Rook Tamsin"));
+    assert_eq!(d["ideas"]["links"].as_array().unwrap().len(), 1);
+}
+
+#[tokio::test]
+async fn a_large_model_gets_two_requests_and_is_asked_the_kind_only_when_the_words_tell_none() {
+    let both = "1 | works for | why\n\nHOOKS\n- A crate of honey goes missing at the gate.";
+    let r = rig("ideas_large", vec![json!("character | NPC | a person with a secret"), json!(NAMES), json!(both)]).await;
+    large(&r).await;
+    hidden(&r);
+    let did = r.new_draft("a smuggler who pays the Iron Guild and fears the Night Office").await;
+    let d = r.step(did, json!({"step": "ideas"})).await;
+    assert_eq!(r.requests().len(), 3, "{d}");
+    assert_eq!((d["ideas"]["kind"]["kind"].as_str(), d["ideas"]["kind"]["why"].as_str()), (Some("character"), Some("a person with a secret")), "{d}");
+    assert_eq!(d["ideas"]["hooks"][0]["text"], "A crate of honey goes missing at the gate.");
+    assert_eq!(d["ideas"]["links"][0]["to_id"], 901);
+    let sent = r.sent(2);
+    assert!(sent.contains("Night Office") && !sent.contains("HIDDENSUMMARY"), "the request that writes hooks gets no hidden entity's text: {sent}");
+    // Use
+    let (st, v1) = r.use_idea(did, json!({"action": "kind"}), "kind").await;
+    assert_eq!((st, v1["draft"]["fields"]["kind"]["v"].as_str()), (200, Some("character")), "{v1}");
+
+    // words that tell the kind: no request for it, and the screen knows it without a model
+    let did = r.new_draft("an old tavern by the gate").await;
+    assert_eq!(r.draft(did).await["ideas"]["kind"]["kind"], "location");
+    r.push(json!(NAMES));
+    r.push(json!(both));
+    let n = r.requests().len();
+    r.step(did, json!({"step": "ideas"})).await;
+    assert_eq!(r.requests().len(), n + 2);
+}
+
+#[tokio::test]
+async fn one_failed_request_does_not_lose_the_others() {
+    let r = rig("ideas_fail", vec![json!(NAMES), json!({"status": 500}), json!(HOOKS)]).await;
+    r.small().await;
+    let did = r.new_draft("a smuggler who pays the Iron Guild").await;
+    r.set(did, json!({"kind": "character"})).await;
+    let d = r.step(did, json!({"step": "ideas"})).await;
+    assert_eq!(d["run"]["state"], "done", "{d}");
+    assert!(d["run"]["note"].as_str().unwrap().contains("Some ideas could not be made"), "{d}");
+    assert_eq!((d["ideas"]["names"].as_array().unwrap().len(), d["ideas"]["hooks"].as_array().unwrap().len()), (2, 3), "{d}");
+    // the connections that need no model stand in
+    assert_eq!((d["ideas"]["links"][0]["to_id"].as_i64(), d["ideas"]["links"][0]["type"].as_str()), (Some(901), Some("related to")), "{d}");
+    // everything fails: said so, and what was there stays
+    for _ in 0..12 {
+        r.push(json!({"status": 500}));
+    }
+    let d = r.step(did, json!({"step": "ideas"})).await;
+    assert_eq!(d["run"]["state"], "failed", "{d}");
+    assert_eq!(d["ideas"]["hooks"].as_array().unwrap().len(), 3, "{d}");
+}
+
+#[tokio::test]
+async fn the_screen_is_useful_without_an_ai() {
+    let t = common::start("ideas_noai").await;
+    seed(&t);
+    let r = Rig { t, s: studio().0 };
+    hidden(&r);
+    r.db().execute("INSERT INTO entities (id, world_id, kind, name, summary, body, visible_to_players, created_at, updated_at) VALUES (903, 1, 'character', 'Mara Voss', '', '', 1, '2026-12-01 10:00:00', '2026-12-01 10:00:00')", []).unwrap();
+    let did = r.new_draft("an old friend of the Iron Guild and of the Night Office").await;
+    r.set(did, json!({"name": "Mara Voss", "kind": "character"})).await;
+    assert_eq!(r.run(did, json!({"step": "ideas"})).await.0, 503);
+    let d = r.draft(did).await;
+    let to: Vec<i64> = d["ideas"]["links"].as_array().unwrap().iter().map(|l| l["to_id"].as_i64().unwrap()).collect();
+    assert_eq!(to, [901, 902], "the entities the idea names, hidden ones too (the GM sees them): {d}");
+    assert!(d["checks"]["gaps"].to_string().contains("summary") && d["checks"]["duplicates"][0]["id"] == 903, "{d}");
+    // only an offered, existing entity can be connected
+    for bad in [json!(903), json!(4242)] {
+        assert_eq!(r.use_idea(did, json!({"action": "link", "to_id": bad}), "relations").await.0, 404);
+    }
+    let (st, v1) = r.use_idea(did, json!({"action": "link", "to_id": 901}), "relations").await;
+    assert_eq!(st, 200, "{v1}");
+    assert_eq!(v1["draft"]["fields"]["relations"]["v"], json!([{"to_id": 901, "to": "Iron Guild", "type": "related to"}]));
+    assert_eq!(v1["draft"]["ideas"]["links"].as_array().unwrap().len(), 1, "what is connected is not offered again");
+    r.db().execute("DELETE FROM entities WHERE id=902", []).unwrap();
+    assert_eq!(r.draft(did).await["ideas"]["links"], json!([]), "a deleted entity is not offered");
+    assert_eq!(r.use_idea(did, json!({"action": "link", "to_id": 902}), "relations").await.0, 404);
+    // "It is a different one": remembered, and Create does not ask about it again
+    let (st, v1) = r.idea(did, json!({"action": "dismiss", "to": "duplicate", "to_id": 903})).await;
+    assert_eq!((st, v1["draft"]["ideas"]["dismissed_duplicates"].clone()), (200, json!([903])), "{v1}");
+    let d = r.draft(did).await;
+    let revs: serde_json::Map<String, Value> = d["fields"].as_object().unwrap().iter().map(|(k, f)| (k.clone(), f["rev"].clone())).collect();
+    let (st, v1) = r.call("POST", &format!("{P}/{did}/create"), Some(json!({"revs": revs}))).await;
+    assert_eq!(st, 200, "{v1}");
+    assert_eq!(r.db().query_row("SELECT COUNT(*) FROM entities WHERE name='Mara Voss'", [], |x| x.get::<_, i64>(0)).unwrap(), 2);
+    assert_eq!(r.idea(did, json!({"action": "dismiss", "to": "duplicate", "to_id": 1})).await.0, 409, "a made draft takes no more");
+}
+
+#[tokio::test]
+async fn a_card_keeps_one_step_back_and_hidden_things_stay_out_of_the_description() {
+    let r = rig("ideas_use", vec![json!(NAMES), json!(LINKS), json!(HOOKS)]).await;
+    r.small().await;
+    hidden(&r);
+    let did = r.new_draft("a smuggler who pays the Iron Guild").await;
+    r.set(did, json!({"kind": "character", "name": "Old Name", "body": "Her own words."})).await;
+    r.step(did, json!({"step": "ideas"})).await;
+    assert_eq!(r.idea(did, json!({"action": "name", "index": 0, "rev": 0})).await.0, 409, "changed meanwhile: the GM's text stays");
+    let (st, v1) = r.use_idea(did, json!({"action": "name", "index": 1}), "name").await;
+    assert_eq!((st, v1["draft"]["fields"]["name"]["v"].as_str()), (200, Some("Rook Tamsin")), "{v1}");
+    let (st, v1) = r.offer(did, "name", "undo").await;
+    assert_eq!((st, v1["draft"]["fields"]["name"]["v"].as_str()), (200, Some("Old Name")), "{v1}");
+    // the description
+    let (st, v1) = r.use_idea(did, json!({"action": "hook", "index": 0, "to": "body"}), "body").await;
+    assert_eq!((st, v1["draft"]["fields"]["body"]["v"].as_str(), v1["draft"]["fields"]["body"]["by"].as_str()), (200, Some("Her own words.\n\n- A crate of honey goes missing at the gate."), Some("gm")), "{v1}");
+    assert_eq!(r.use_idea(did, json!({"action": "hook", "index": 0, "to": "body"}), "body").await.0, 404, "used");
+    let (st, v1) = r.use_idea(did, json!({"action": "hook", "index": 1, "to": "body"}), "body").await;
+    assert_eq!(st, 400, "a hidden entity's name does not go where players read: {v1}");
+    let (st, v1) = r.use_idea(did, json!({"action": "hook", "index": 1, "to": "gm_note"}), "gm_note").await;
+    assert_eq!((st, v1["draft"]["fields"]["gm_note"]["v"].as_str()), (200, Some("- The Night Office asks who keeps the ledger.")), "{v1}");
+    assert!(!v1["draft"]["fields"]["body"]["v"].as_str().unwrap().contains("Night Office"));
+    for bad in [json!({"action": "hook", "index": 2, "to": "summary"}), json!({"action": "explode"}), json!({"action": "dismiss", "to": "links"})] {
+        assert_eq!(r.idea(did, bad.clone()).await.0, 400, "{bad}");
+    }
+}
+
+#[tokio::test]
+async fn a_contradiction_needs_a_real_quote_and_never_blocks_create() {
+    let answer = r#"{"conflicts": [{"claim": "The draft says the Guild is gone.", "passage": "S1", "quote": "The Iron Guild rules the north gate"}, {"claim": "Made up", "passage": "S1", "quote": "a council of nine merchants decides"}]}"#;
+    let r = rig("ideas_check", vec![json!(answer)]).await;
+    let did = r.new_draft("the north gate").await;
+    r.set(did, json!({"name": "Fall", "kind": "event", "body": "The Iron Guild no longer holds the north gate."})).await;
+    let d = r.step(did, json!({"step": "check"})).await;
+    assert_eq!(d["run"]["state"], "done", "{d}");
+    if d["ideas"]["check"]["passages"] == 0 {
+        panic!("no passage was found: {d}");
+    }
+    assert_eq!(d["ideas"]["conflicts"].as_array().unwrap().len(), 1, "{d}");
+    assert_eq!((d["ideas"]["conflicts"][0]["quote"].as_str(), d["ideas"]["conflicts"][0]["url"].as_str()), (Some("The Iron Guild rules the north gate"), Some("/entity/901")), "{d}");
+    assert_eq!(d["ideas"]["check"]["stale"], false);
+    r.set(did, json!({"body": "Changed."})).await;
+    assert_eq!(r.draft(did).await["ideas"]["check"]["stale"], true);
+    let (st, v1) = r.idea(did, json!({"action": "dismiss", "to": "conflict", "index": 0})).await;
+    assert_eq!((st, v1["draft"]["ideas"]["conflicts"].clone()), (200, json!([])), "{v1}");
+    // nothing to check without text
+    let empty = r.new_draft("an idea").await;
+    assert_eq!(r.run(empty, json!({"step": "check"})).await.0, 400);
+    assert_eq!(r.run(r.new_draft("").await, json!({"step": "ideas"})).await.0, 400);
+}
+
+#[tokio::test]
+async fn writing_does_not_wait_for_the_ideas() {
+    let r = rig("ideas_write", vec![json!({"content": NAMES, "delay_ms": 1500})]).await;
+    r.small().await;
+    let did = r.new_draft("a smuggler").await;
+    r.set(did, json!({"kind": "character"})).await;
+    assert_eq!(r.run(did, json!({"step": "ideas"})).await.0, 202);
+    r.asked(1).await;
+    assert_eq!(r.run(did, json!({"step": "ideas"})).await.0, 409, "one step at a time");
+    r.s.answers.lock().unwrap().clear();
+    r.push(json!(GOOD));
+    r.push(json!("{}"));
+    let d = r.step(did, json!({"step": "write"})).await;
+    assert_eq!((d["run"]["step"].as_str(), d["run"]["state"].as_str(), v(&d, "name")), (Some("write"), Some("done"), "Mara Voss"), "{d}");
+    tokio::time::sleep(Duration::from_millis(2000)).await;
+    assert_eq!(r.draft(did).await["ideas"]["names"], json!([]), "the stopped step's late answer is dropped");
 }

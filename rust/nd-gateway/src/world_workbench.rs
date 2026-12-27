@@ -39,6 +39,7 @@ mod entity_ask;
 mod entity_draft;
 mod entity_run;
 mod entity_steps;
+mod entity_ideas;
 pub(crate) mod ask;
 mod ask_first;
 pub(crate) mod docs;
@@ -151,6 +152,7 @@ enum Route {
     EntityDraftStop(i64, i64),
     EntityDraftOffer(i64, i64),
     EntityDraftAnswers(i64, i64),
+    EntityDraftIdea(i64, i64),
 }
 
 fn num(s: &str) -> Option<i64> {
@@ -178,6 +180,7 @@ fn parse_route(method: &Method, path: &str) -> Option<Route> {
         ("POST", [pid, "entity-drafts", did, "stop"]) => Some(Route::EntityDraftStop(num(pid)?, num(did)?)),
         ("POST", [pid, "entity-drafts", did, "offer"]) => Some(Route::EntityDraftOffer(num(pid)?, num(did)?)),
         ("POST", [pid, "entity-drafts", did, "answers"]) => Some(Route::EntityDraftAnswers(num(pid)?, num(did)?)),
+        ("POST", [pid, "entity-drafts", did, "idea"]) => Some(Route::EntityDraftIdea(num(pid)?, num(did)?)),
         ("GET", [pid, "think-levels"]) => Some(Route::ThinkLevels(num(pid)?)),
         ("GET" | "POST", [pid, "wb-settings"]) => Some(Route::WbSettings(num(pid)?)),
         ("POST", [pid, "duplicate"]) => Some(Route::Duplicate(num(pid)?)),
@@ -2528,7 +2531,7 @@ fn blocking(
 
     match route {
         Route::PendingAsks => reply(StatusCode::OK, &pending_asks(&db, wid)),
-        Route::EntityDrafts(pid) | Route::EntityDraftNew(pid) | Route::EntityDraft(pid, _) | Route::EntityDraftSave(pid, _) | Route::EntityDraftPreview(pid, _) | Route::EntityDraftCreate(pid, _) | Route::EntityDraftDelete(pid, _) | Route::EntityDraftRun(pid, _) | Route::EntityDraftStop(pid, _) | Route::EntityDraftOffer(pid, _) | Route::EntityDraftAnswers(pid, _) if !project_exists(&db, wid, pid) => {
+        Route::EntityDrafts(pid) | Route::EntityDraftNew(pid) | Route::EntityDraft(pid, _) | Route::EntityDraftSave(pid, _) | Route::EntityDraftPreview(pid, _) | Route::EntityDraftCreate(pid, _) | Route::EntityDraftDelete(pid, _) | Route::EntityDraftRun(pid, _) | Route::EntityDraftStop(pid, _) | Route::EntityDraftOffer(pid, _) | Route::EntityDraftAnswers(pid, _) | Route::EntityDraftIdea(pid, _) if !project_exists(&db, wid, pid) => {
             detail(StatusCode::NOT_FOUND, "No such project in this world")
         }
         Route::EntityDrafts(pid) => entity_draft::list(&db, wid, pid),
@@ -2538,6 +2541,7 @@ fn blocking(
         Route::EntityDraftStop(pid, did) => entity_run::stop(cfg, &db, wid, pid, did),
         Route::EntityDraftOffer(pid, did) => entity_run::offer(cfg, &db, wid, pid, did, &input),
         Route::EntityDraftAnswers(pid, did) => entity_ask::answers(cfg, &db, wid, pid, did, &input),
+        Route::EntityDraftIdea(pid, did) => entity_ideas::act(cfg, &db, wid, pid, did, &input),
         Route::EntityDraftSave(pid, did) => entity_draft::save(&db, wid, pid, did, &input),
         Route::EntityDraftPreview(pid, did) => entity_draft::preview(&db, wid, pid, did, &input),
         Route::EntityDraftCreate(pid, did) => entity_draft::create(cfg, &db, wid, pid, did, actor.user_id, &input),

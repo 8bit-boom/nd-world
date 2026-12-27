@@ -105,7 +105,7 @@ pub(super) fn restore_parts(text: &str, kept: &[String]) -> (String, bool) {
 }
 
 /// The GM's filled fields, as lines the model keeps to
-fn facts(db: &Connection, wid: i64, d: &Draft, kind: &str, skip: &str, with_note: bool, per_body: usize) -> String {
+pub(super) fn facts(db: &Connection, wid: i64, d: &Draft, kind: &str, skip: &str, with_note: bool, per_body: usize) -> String {
     let mut out = String::new();
     for (key, label) in [("name", "name"), ("subtype", "subtype"), ("aliases", "other names"), ("summary", "summary"), ("tags", "tags"), ("body", "description"), ("gm_note", "secrets")] {
         if key == skip || (key == "gm_note" && !with_note) {
