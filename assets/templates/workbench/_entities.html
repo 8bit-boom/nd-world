@@ -27,6 +27,13 @@
         <button type="button" class="new-chat-btn" data-ent-step="preview">Preview</button>
       </div>
 
+      <div class="wb-ent-run" id="wb-ent-run" hidden>
+        <span id="wb-ent-run-text" role="status"></span>
+        <span class="wb-ent-run-time" id="wb-ent-run-time" aria-hidden="true"></span>
+        <span class="wb-ent-run-note" id="wb-ent-run-note"></span>
+        <span class="wb-ent-run-buttons" id="wb-ent-run-buttons"></span>
+      </div>
+
       <section id="wb-ent-idea" aria-label="Idea">
         <div class="wb-ent-field" data-field="idea">
           <label for="wb-ent-idea-box">What do you want to make? A few words are enough.</label>
@@ -37,11 +44,45 @@
           <label for="wb-ent-idea-kind">Kind</label>
           <select id="wb-ent-idea-kind" class="wb-input"></select>
         </div>
-        <button type="button" class="save-chat-btn wb-ent-primary" id="wb-ent-by-hand">Fill in by hand</button>
+        <details class="wb-ent-settings">
+          <summary id="wb-ent-settings-line">Settings</summary>
+          <div class="wb-ent-field">
+            <label for="wb-ent-set-creativity">Creativity</label>
+            <select id="wb-ent-set-creativity" class="wb-input" data-ent-setting="creativity">
+              <option value="lore">Stick to the lore</option>
+              <option value="gaps">Fill small gaps</option>
+              <option value="inventive">Be inventive</option>
+              <option value="wild">Go wild</option>
+            </select>
+          </div>
+          <div class="wb-ent-field">
+            <label for="wb-ent-set-words">Description length</label>
+            <select id="wb-ent-set-words" class="wb-input" data-ent-setting="words">
+              <option value="120">Short, about 120 words</option>
+              <option value="300">Normal, about 300 words</option>
+              <option value="700">Long, about 700 words</option>
+              <option value="1500">Very long, about 1500 words</option>
+            </select>
+          </div>
+          <div class="wb-ent-field">
+            <label for="wb-ent-set-language">Language</label>
+            <select id="wb-ent-set-language" class="wb-input" data-ent-setting="language">
+              <option value="page">As the page</option>
+              <option value="en">English</option>
+              <option value="ru">Russian</option>
+            </select>
+          </div>
+        </details>
+        <div class="wb-ent-actions">
+          <button type="button" class="save-chat-btn wb-ent-primary" id="wb-ent-write">Write it now</button>
+          <button type="button" class="new-chat-btn" id="wb-ent-by-hand">Fill in by hand</button>
+        </div>
+        <p class="wb-ent-off" id="wb-ent-off" hidden><span id="wb-ent-off-why"></span> <a href="/settings?tab=system#llm-api-key">AI settings</a></p>
       </section>
 
       <div class="wb-ent-columns" id="wb-ent-columns">
         <section id="wb-ent-form" aria-label="Form">
+          <p class="wb-ent-off" id="wb-ent-off-form" hidden>AI help is off. Everything else here works without it.</p>
           <div class="wb-ent-field" data-field="name">
             <label for="wb-ent-name">Name *</label>
             <input type="text" id="wb-ent-name" class="wb-input" maxlength="120" autocomplete="off">

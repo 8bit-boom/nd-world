@@ -20,6 +20,8 @@
   let pid = 0, world = { kinds: [], templates: [], default_templates: {}, folders: [] };
   let draft = null, queue = null, ready = Promise.resolve();
   let previewTimer = null, previewSeq = 0, searchTimer = null, searchSeq = 0, opening = 0, wired = false;
+  // the AI's part of the tab (workbench-entities-ai.js)
+  let ai = null;
 
   const api = (path) => "/api/ai/projects/" + pid + path;
   async function call(method, path, body) {
@@ -90,6 +92,7 @@
   // the editor is closed: what is unsaved is sent on its way (and stays in this browser until the server has it)
   function leave() {
     clearTimeout(previewTimer);
+    if (ai) ai.leave();
     if (queue) { const q = queue; persist(q, copyKey()); q.flush().then(() => q.stop()); }
     queue = null; draft = null;
   }
@@ -126,10 +129,15 @@
       },
       changed: () => {
         if (!q) return;
-        if (queue === q) { persist(q, key); drawStatus(); drawIssues(); drawBar(); }
+        if (queue === q) { persist(q, key); drawStatus(); drawIssues(); drawBar(); ai.draw(); }
         else if (!draft || draft.id !== did) persist(q, key); // closed meanwhile: what the server has no longer needs its copy
       },
-      saved: (answer) => { if (queue === q) { if (answer.checks) draft.checks = answer.checks; drawWarnings(); schedulePreview(); } },
+      saved: (answer) => {
+        if (queue !== q) return;
+        if (answer.checks) draft.checks = answer.checks;
+        if (answer.offers) { draft.offers = answer.offers; draft.undo = answer.undo; }
+        drawWarnings(); ai.draw(); schedulePreview();
+      },
     });
     q.offer = store() ? E().restorable(E().readCopy(store(), key), d) : null; // text of this device the server never got
     $("wb-ent-restore").hidden = !q.offer;
@@ -138,6 +146,21 @@
     $("wb-ent-found").replaceChildren();
     fill();
     showStep(queue.step());
+    ai.open();
+  }
+
+  // the draft as the server has it now (a step wrote into it, a suggestion was used, another device saved): unsaved typing stays
+  function adopt(fresh) {
+    if (!draft || !queue || fresh.id !== draft.id) return;
+    if (fresh.status !== draft.status) { show(fresh); return; }
+    draft.checks = fresh.checks;
+    draft.offers = fresh.offers;
+    draft.undo = fresh.undo;
+    draft.run = fresh.run;
+    const changed = queue.merge(fresh);
+    if (changed.length) { fill(changed); schedulePreview(0); }
+    else drawWarnings();
+    ai.draw();
   }
 
   function persist(q, key) {
@@ -195,6 +218,7 @@
     const values = queue.value("fields") || {};
     (tpl ? tpl.fields : []).forEach((f, i) => {
       const wrap = el("div", "wb-ent-tfield");
+      wrap.dataset.field = "tf:" + f.id;
       const id = "wb-ent-tf-" + i;
       const label = own(el("label", "", f.label));
       wrap.appendChild(label);
@@ -280,6 +304,7 @@
     else if (want("subtype")) drawSubtype();
     if (want("kind") || want("template_id") || want("fields")) drawTemplate();
     if (want("relations")) drawRelations();
+    if (ai) ai.draw(true);
     const folders = $("wb-ent-folders");
     folders.replaceChildren(...world.folders.map((f) => { const o = el("option"); o.value = f; return o; }));
     drawStatus(); drawIssues(); drawBar(); drawWarnings();
@@ -440,6 +465,7 @@
   function wire() {
     if (wired) return;
     wired = true;
+    ai = root.wbEntAi({ $, t, el, btn, own, call, adopt, go, draft: () => draft, queue: () => queue, world: () => world, pid: () => pid, drawTemplate });
     $("wb-ent-new").onclick = () => newDraft();
     $("wb-ent-another").onclick = () => newDraft();
     $("wb-ent-back").onclick = () => { remember(0); showStart(); };
@@ -454,11 +480,11 @@
       queue.set("kind", e.target.value);
       const kind = kindOf(e.target.value), sub = String(queue.value("subtype") || "");
       if (sub && kind && kind.subtypes.length && !kind.subtypes.some((s) => s.toLowerCase() === sub.toLowerCase())) queue.set("subtype", "");
-      drawKinds(); drawSubtype(); drawTemplate();
+      drawKinds(); drawSubtype(); drawTemplate(); ai.draw(true);
     };
     $("wb-ent-kind").onchange = kindChanged;
     $("wb-ent-idea-kind").onchange = kindChanged;
-    $("wb-ent-template").onchange = (e) => { if (queue) { queue.set("template_id", Number(e.target.value)); drawTemplate(); } };
+    $("wb-ent-template").onchange = (e) => { if (queue) { queue.set("template_id", Number(e.target.value)); drawTemplate(); ai.draw(true); } };
     $("wb-ent-visible").onchange = (e) => { if (queue) queue.set("visible", e.target.checked); };
     $("wb-ent-as-player").onchange = () => schedulePreview(0);
     $("wb-ent-search").addEventListener("input", () => { clearTimeout(searchTimer); searchTimer = setTimeout(search, 250); });
@@ -491,10 +517,7 @@
     const fresh = r.data.draft;
     if (fresh.status !== draft.status) { show(fresh); return; }
     if (fresh.status === "created") { draft = fresh; drawDone(fresh); return; }
-    draft.checks = fresh.checks;
-    const changed = queue.merge(fresh);
-    if (changed.length) fill(changed);
-    else drawWarnings();
+    adopt(fresh);
     schedulePreview(0);
   }
 

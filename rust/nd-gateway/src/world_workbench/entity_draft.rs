@@ -4,7 +4,8 @@
 //! other silently and a reload loses nothing. **Create** builds the payload from the row (never from the request) and writes it through the same
 //! `stage_change` / apply path as every other Workbench write, under a fixed operation id, so a double click makes one entity and Undo works as usual.
 //! GM-only: the Workbench router refuses everyone else before it gets here, and has already checked that the project belongs to the world.
-use super::drafts;
+use super::{drafts, entity_run};
+use crate::config::Config;
 use crate::doc_import::{apply as di_apply, proposal};
 use axum::body::Body;
 use axum::http::{Response, StatusCode};
@@ -22,31 +23,41 @@ const STEPS: [&str; 5] = ["idea", "questions", "ideas", "form", "preview"];
 /// Most recently made entities listed under "Made here"
 const MADE_SHOWN: usize = 10;
 
-struct Draft {
-    id: i64,
-    status: String,
-    step: String,
-    idea: String,
-    fields: Map<String, Value>,
-    change_id: i64,
-    entity_id: i64,
-    creates: i64,
-    updated_at: i64,
+pub(super) struct Draft {
+    pub id: i64,
+    pub status: String,
+    pub step: String,
+    pub idea: String,
+    pub fields: Map<String, Value>,
+    /// suggestions not used yet: `{field: {options, cut, note}}`
+    pub offers: Map<String, Value>,
+    /// the value of a field before a suggestion was used: `{field: {v, by}}`
+    pub undo: Map<String, Value>,
+    /// the last AI step (see `entity_run`)
+    pub run: Map<String, Value>,
+    pub change_id: i64,
+    pub entity_id: i64,
+    pub creates: i64,
+    pub updated_at: i64,
 }
 
 impl Draft {
-    fn value(&self, key: &str) -> Value {
+    pub(super) fn value(&self, key: &str) -> Value {
         self.fields.get(key).and_then(|f| f.get("v")).cloned().unwrap_or(Value::Null)
     }
-    fn text(&self, key: &str) -> String {
+    pub(super) fn text(&self, key: &str) -> String {
         self.value(key).as_str().unwrap_or("").to_string()
     }
-    fn rev(&self, key: &str) -> i64 {
+    pub(super) fn rev(&self, key: &str) -> i64 {
         self.fields.get(key).and_then(|f| f.get("rev")).and_then(Value::as_i64).unwrap_or(0)
     }
 }
 
-const COLUMNS: &str = "id, status, step, idea, fields_json, change_id, entity_id, creates, updated_at";
+const COLUMNS: &str = "id, status, step, idea, fields_json, change_id, entity_id, creates, updated_at, offers_json, undo_json, run_json";
+
+fn object_at(r: &rusqlite::Row, i: usize) -> rusqlite::Result<Map<String, Value>> {
+    Ok(serde_json::from_str::<Value>(&r.get::<_, String>(i)?).ok().and_then(|v| v.as_object().cloned()).unwrap_or_default())
+}
 
 fn row_of(r: &rusqlite::Row) -> rusqlite::Result<Draft> {
     Ok(Draft {
@@ -54,7 +65,10 @@ fn row_of(r: &rusqlite::Row) -> rusqlite::Result<Draft> {
         status: r.get(1)?,
         step: r.get(2)?,
         idea: r.get(3)?,
-        fields: serde_json::from_str::<Value>(&r.get::<_, String>(4)?).ok().and_then(|v| v.as_object().cloned()).unwrap_or_default(),
+        fields: object_at(r, 4)?,
+        offers: object_at(r, 9)?,
+        undo: object_at(r, 10)?,
+        run: object_at(r, 11)?,
         change_id: r.get(5)?,
         entity_id: r.get(6)?,
         creates: r.get(7)?,
@@ -62,12 +76,12 @@ fn row_of(r: &rusqlite::Row) -> rusqlite::Result<Draft> {
     })
 }
 
-fn fetch(db: &Connection, wid: i64, pid: i64, did: i64) -> Option<Draft> {
+pub(super) fn fetch(db: &Connection, wid: i64, pid: i64, did: i64) -> Option<Draft> {
     db.query_row(&format!("SELECT {COLUMNS} FROM ai_entity_drafts WHERE id=?1 AND project_id=?2 AND world_id=?3"), params![did, pid, wid], row_of).optional().ok().flatten()
 }
 
 /// The draft as it really is: one whose entity was undone (here or in Drafts & Changes) is in progress again, ready to be created anew.
-fn load(db: &Connection, wid: i64, pid: i64, did: i64) -> Option<Draft> {
+pub(super) fn load(db: &Connection, wid: i64, pid: i64, did: i64) -> Option<Draft> {
     let d = fetch(db, wid, pid, did)?;
     if d.status != "created" {
         return Some(d);
@@ -80,7 +94,7 @@ fn load(db: &Connection, wid: i64, pid: i64, did: i64) -> Option<Draft> {
     fetch(db, wid, pid, did)
 }
 
-fn missing_draft() -> Response<Body> {
+pub(super) fn missing_draft() -> Response<Body> {
     super::detail(StatusCode::NOT_FOUND, "No such draft in this project")
 }
 
@@ -91,7 +105,7 @@ fn world_row(db: &Connection, wid: i64) -> Option<Map<String, Value>> {
 }
 
 /// `[{id, label, icon, subtypes}]`: the world's kinds, its own ones with their labels
-fn kinds(db: &Connection, wid: i64) -> Vec<Value> {
+pub(super) fn kinds(db: &Connection, wid: i64) -> Vec<Value> {
     let world = world_row(db, wid);
     let Some((ids, icons, subtypes)) = nd_render::app::effective_kind_tables(world.as_ref()) else { return vec![] };
     let customs: Vec<Value> = world.as_ref().and_then(|w| w.get("custom_kinds_json")).and_then(Value::as_str).and_then(|s| serde_json::from_str::<Vec<Value>>(s).ok()).unwrap_or_default();
@@ -121,7 +135,7 @@ fn folders(db: &Connection, wid: i64) -> Vec<String> {
 // ── the payload of a create, from the row alone ─────────────────────────────────────────────────────────────────────────
 
 /// The template the draft's fields are written with: the one chosen (when it fits the kind), none when the GM chose none, else the kind's own.
-fn template_of(db: &Connection, wid: i64, d: &Draft, kind: &str) -> Option<i64> {
+pub(super) fn template_of(db: &Connection, wid: i64, d: &Draft, kind: &str) -> Option<i64> {
     let fits = |t: i64| db.query_row("SELECT 1 FROM entity_templates WHERE id=?1 AND (world_id IS NULL OR world_id=?2) AND (COALESCE(kind,'')='' OR kind=?3)", params![t, wid, kind], |_| Ok(())).is_ok();
     match d.value("template_id").as_i64() {
         Some(0) => None,
@@ -206,17 +220,18 @@ fn checks(db: &Connection, wid: i64, pid: i64, d: &Draft) -> Value {
     json!({"missing": missing, "gaps": gaps, "warnings": warnings, "duplicates": duplicates, "sure_duplicate": sure, "gone_relations": gone_relations(db, wid, d)})
 }
 
-fn draft_json(db: &Connection, wid: i64, pid: i64, d: &Draft) -> Value {
+fn draft_json(cfg: &Config, db: &Connection, wid: i64, pid: i64, d: &Draft) -> Value {
     let entity = (d.entity_id > 0).then(|| {
         let name: Option<String> = db.query_row("SELECT name FROM entities WHERE id=?1 AND world_id=?2", params![d.entity_id, wid], |r| r.get(0)).optional().ok().flatten();
         name.map(|n| json!({"id": d.entity_id, "name": n, "url": format!("/entity/{}", d.entity_id)}))
     }).flatten();
     json!({"id": d.id, "status": d.status, "step": d.step, "idea": d.idea, "fields": d.fields, "change_id": d.change_id, "entity": entity, "updated_at": d.updated_at,
+           "offers": d.offers, "undo": d.undo.keys().collect::<Vec<_>>(), "run": entity_run::run_view(cfg, db, d),
            "checks": checks(db, wid, pid, d)})
 }
 
-fn answer(db: &Connection, wid: i64, pid: i64, d: &Draft) -> Response<Body> {
-    super::reply(StatusCode::OK, &json!({"ok": true, "draft": draft_json(db, wid, pid, d)}))
+pub(super) fn answer(cfg: &Config, db: &Connection, wid: i64, pid: i64, d: &Draft, status: StatusCode) -> Response<Body> {
+    super::reply(status, &json!({"ok": true, "draft": draft_json(cfg, db, wid, pid, d)}))
 }
 
 // ── routes ──────────────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -244,11 +259,12 @@ pub(super) fn list(db: &Connection, wid: i64, pid: i64) -> Response<Body> {
     }).collect();
     let kinds = kinds(db, wid);
     let defaults: Map<String, Value> = kinds.iter().filter_map(|k| k["id"].as_str()).filter_map(|k| di_apply::default_template(db, wid, k).map(|t| (k.to_string(), json!(t)))).collect();
-    super::reply(StatusCode::OK, &json!({"ok": true, "drafts": open, "made": made, "kinds": kinds, "templates": templates(db, wid), "default_templates": defaults, "folders": folders(db, wid)}))
+    super::reply(StatusCode::OK, &json!({"ok": true, "drafts": open, "made": made, "kinds": kinds, "templates": templates(db, wid), "default_templates": defaults, "folders": folders(db, wid),
+        "ai": entity_run::ai_state(db, wid, pid), "settings": super::settings::project_entity_tab(db, wid, pid)}))
 }
 
 /// `POST …/entity-drafts` `{idea?, kind?}`
-pub(super) fn create_draft(db: &Connection, wid: i64, pid: i64, user_id: i64, input: &Map<String, Value>) -> Response<Body> {
+pub(super) fn create_draft(cfg: &Config, db: &Connection, wid: i64, pid: i64, user_id: i64, input: &Map<String, Value>) -> Response<Body> {
     let idea = input.get("idea").and_then(Value::as_str).unwrap_or("");
     if idea.chars().count() > MAX_IDEA {
         return super::detail(StatusCode::BAD_REQUEST, "The idea is too long (at most 4,000 characters)");
@@ -268,15 +284,15 @@ pub(super) fn create_draft(db: &Connection, wid: i64, pid: i64, user_id: i64, in
         params![wid, pid, user_id, idea, Value::Object(fields).to_string(), now],
     );
     match ok.ok().and_then(|_| load(db, wid, pid, db.last_insert_rowid())) {
-        Some(d) => answer(db, wid, pid, &d),
+        Some(d) => answer(cfg, db, wid, pid, &d, StatusCode::OK),
         None => super::detail(StatusCode::INTERNAL_SERVER_ERROR, "Could not start the draft"),
     }
 }
 
 /// `GET …/entity-drafts/{did}`
-pub(super) fn read(db: &Connection, wid: i64, pid: i64, did: i64) -> Response<Body> {
+pub(super) fn read(cfg: &Config, db: &Connection, wid: i64, pid: i64, did: i64) -> Response<Body> {
     match load(db, wid, pid, did) {
-        Some(d) => answer(db, wid, pid, &d),
+        Some(d) => answer(cfg, db, wid, pid, &d, StatusCode::OK),
         None => missing_draft(),
     }
 }
@@ -290,7 +306,7 @@ fn short_text(v: &Value, max: usize) -> Result<Value, String> {
 }
 
 /// The value of one field as it is kept, or why it is refused. What was typed is kept as typed: it is cleaned once, at Create.
-fn accept(db: &Connection, wid: i64, key: &str, v: &Value) -> Result<Value, String> {
+pub(super) fn accept(db: &Connection, wid: i64, key: &str, v: &Value) -> Result<Value, String> {
     match key {
         "name" => short_text(v, drafts::MAX_NAME),
         "kind" => match v.as_str() {
@@ -360,6 +376,7 @@ pub(super) fn save(db: &Connection, wid: i64, pid: i64, did: i64, input: &Map<St
             return Some(Err("This draft has already made its entity"));
         }
         let mut fields = d.fields.clone();
+        let (mut offers, mut undo) = (d.offers.clone(), d.undo.clone());
         let (mut saved, mut conflicts, mut errors) = (Map::new(), Map::new(), Map::new());
         for (key, change) in input.get("set").and_then(Value::as_object).cloned().unwrap_or_default() {
             let value = match accept(db, wid, &key, change.get("v").unwrap_or(&Value::Null)) {
@@ -367,7 +384,11 @@ pub(super) fn save(db: &Connection, wid: i64, pid: i64, did: i64, input: &Map<St
                 Err(e) => { errors.insert(key, json!(e)); continue; }
             };
             let rev = d.rev(&key);
-            if change.get("rev").and_then(Value::as_i64).unwrap_or(0) != rev {
+            let seen = change.get("rev").and_then(Value::as_i64).unwrap_or(0);
+            // typed while an AI step wrote into the field this device still saw empty: what was typed stays, the AI's text becomes a suggestion
+            let over_ai = seen != rev && d.fields.get(&key).is_some_and(|f| f["by"] == "ai" && f["over"].as_i64() == Some(seen));
+            let value = if over_ai { entity_run::yield_to_gm(&key, d.value(&key), value, &mut offers) } else { value };
+            if seen != rev && !over_ai {
                 // the same text already there is a repeat of a save whose answer got lost, not a conflict
                 if d.value(&key) == value {
                     saved.insert(key, json!(rev));
@@ -376,19 +397,29 @@ pub(super) fn save(db: &Connection, wid: i64, pid: i64, did: i64, input: &Map<St
                 }
                 continue;
             }
-            fields.insert(key.clone(), json!({"v": value, "rev": rev + 1, "by": "gm"}));
+            let mut entry = json!({"v": value, "rev": rev + 1, "by": "gm"});
+            // the other template fields the AI filled keep their mark
+            if let Some(now) = value.as_object().filter(|_| key == "fields") {
+                entry["ai"] = Value::Array(entity_run::ai_ids(&d, now));
+            }
+            fields.insert(key.clone(), entry);
+            // one step back is for the suggestion just used, not for what was typed after it
+            undo.remove(&key);
             saved.insert(key, json!(rev + 1));
         }
         db.execute(
-            "UPDATE ai_entity_drafts SET fields_json=?1, step=?2, idea=?3, updated_at=?4 WHERE id=?5",
-            params![Value::Object(fields).to_string(), step.unwrap_or(&d.step), idea.unwrap_or(&d.idea), super::now_secs(), did],
+            "UPDATE ai_entity_drafts SET fields_json=?1, step=?2, idea=?3, updated_at=?4, offers_json=?5, undo_json=?6 WHERE id=?7",
+            params![Value::Object(fields).to_string(), step.unwrap_or(&d.step), idea.unwrap_or(&d.idea), super::now_secs(), Value::Object(offers).to_string(), Value::Object(undo).to_string(), did],
         ).ok()?;
         Some(Ok((saved, conflicts, errors)))
     })();
     match done {
         Some(Ok((saved, conflicts, errors))) if db.execute_batch("COMMIT").is_ok() => {
-            let checks = fetch(db, wid, pid, did).map(|d| checks(db, wid, pid, &d));
-            super::reply(StatusCode::OK, &json!({"ok": true, "saved": saved, "conflicts": conflicts, "errors": errors, "checks": checks}))
+            let now = fetch(db, wid, pid, did);
+            let checks = now.as_ref().map(|d| checks(db, wid, pid, d));
+            let offers = now.as_ref().map(|d| d.offers.clone());
+            let undo = now.map(|d| d.undo.keys().cloned().collect::<Vec<_>>());
+            super::reply(StatusCode::OK, &json!({"ok": true, "saved": saved, "conflicts": conflicts, "errors": errors, "checks": checks, "offers": offers, "undo": undo}))
         }
         other => {
             let _ = db.execute_batch("ROLLBACK");
@@ -402,6 +433,9 @@ pub(super) fn save(db: &Connection, wid: i64, pid: i64, did: i64, input: &Map<St
 
 /// `POST …/entity-drafts/{did}/delete`: the draft only; entities already made are not touched
 pub(super) fn delete(db: &Connection, wid: i64, pid: i64, did: i64) -> Response<Body> {
+    if let Some(d) = fetch(db, wid, pid, did) {
+        entity_run::cancel(db, &d);
+    }
     match db.execute("DELETE FROM ai_entity_drafts WHERE id=?1 AND project_id=?2 AND world_id=?3", params![did, pid, wid]) {
         Ok(1) => super::reply(StatusCode::OK, &json!({"ok": true})),
         Ok(_) => missing_draft(),
@@ -511,7 +545,7 @@ fn mark_created(db: &Connection, d: &mut Draft, cid: i64) -> bool {
 }
 
 /// `POST …/entity-drafts/{did}/create` `{revs, allow_duplicate?}`: exactly one entity, hidden from players unless the draft's own box says otherwise
-pub(super) fn create(db: &Connection, wid: i64, pid: i64, did: i64, user_id: i64, input: &Map<String, Value>) -> Response<Body> {
+pub(super) fn create(cfg: &Config, db: &Connection, wid: i64, pid: i64, did: i64, user_id: i64, input: &Map<String, Value>) -> Response<Body> {
     // one create at a time: the two requests of a double click run on their own connections
     static WRITING: std::sync::Mutex<()> = std::sync::Mutex::new(());
     let _writing = WRITING.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
@@ -521,7 +555,7 @@ pub(super) fn create(db: &Connection, wid: i64, pid: i64, did: i64, user_id: i64
     }
     let revs = input.get("revs").and_then(Value::as_object).cloned().unwrap_or_default();
     if d.fields.keys().any(|k| revs.get(k).and_then(Value::as_i64).unwrap_or(0) != d.rev(k)) {
-        return super::reply(StatusCode::CONFLICT, &json!({"ok": false, "changed": true, "detail": "The draft was changed on another device. Check it and press Create again.", "draft": draft_json(db, wid, pid, &d)}));
+        return super::reply(StatusCode::CONFLICT, &json!({"ok": false, "changed": true, "detail": "The draft was changed on another device. Check it and press Create again.", "draft": draft_json(cfg, db, wid, pid, &d)}));
     }
     let operation = format!("entities-tab-{did}-{}", d.creates);
     let staged = |db: &Connection| -> Option<(i64, String)> {
@@ -557,6 +591,8 @@ pub(super) fn create(db: &Connection, wid: i64, pid: i64, did: i64, user_id: i64
     // `false`: the visibility is the GM's own box, so auto-apply (which hides what the AI proposes) does not change it
     let (status, body) = super::response_json(super::apply_change_as(db, wid, pid, cid, user_id, false));
     if staged(db).is_some_and(|(_, s)| s == "applied") && mark_created(db, &mut d, cid) {
+        // an AI step still writing has nothing to write into any more
+        entity_run::cancel(db, &d);
         return made(&d, &entity_name(db, d.entity_id), false);
     }
     // nothing was written: the staged change goes, the draft stays, and the next try has its own operation id

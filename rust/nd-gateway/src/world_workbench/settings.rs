@@ -179,6 +179,34 @@ pub(crate) fn project_composer(db: &Connection, wid: i64, pid: i64) -> Value {
     load_raw(db, wid, pid).get("composer").filter(|c| c.is_object()).cloned().unwrap_or_else(|| json!({}))
 }
 
+/// (ET-11) The Entities tab's own options, apart from the composer's so the two never change each other
+const ENTITY_WORDS: [i64; 4] = [120, 300, 700, 1500];
+
+fn read_entity_tab(v: &Value) -> Result<Map<String, Value>, String> {
+    let Some(o) = v.as_object() else { return Err("entity_tab must be an object".into()) };
+    for (k, val) in o {
+        let ok = match k.as_str() {
+            "creativity" => val.as_str().is_some_and(|f| super::tune::LEVELS.contains(&f)),
+            "words" => val.as_i64().is_some_and(|n| ENTITY_WORDS.contains(&n)),
+            "language" => val.as_str().is_some_and(|f| ["page", "en", "ru"].contains(&f)),
+            "questions" => val.is_boolean(),
+            _ => return Err(format!("entity_tab.{k} is not an option")),
+        };
+        if !ok { return Err(format!("entity_tab.{k} has a value that is not one of its choices")); }
+    }
+    Ok(o.clone())
+}
+
+/// The saved options over the defaults: every key is there
+pub(crate) fn project_entity_tab(db: &Connection, wid: i64, pid: i64) -> Value {
+    let mut out = json!({"creativity": "gaps", "words": 300, "language": "page", "questions": true});
+    let saved = load_raw(db, wid, pid);
+    for (k, v) in saved.get("entity_tab").and_then(Value::as_object).cloned().unwrap_or_default() {
+        if read_entity_tab(&json!({k.clone(): v.clone()})).is_ok() { out[k] = v; }
+    }
+    out
+}
+
 /// Check and store the ask and variant keys of a settings POST into `saved`
 fn save_ask_keys(saved: &mut Value, input: &Map<String, Value>) -> Result<(), String> {
     if let Some(v) = input.get("prefs") {
@@ -191,6 +219,15 @@ fn save_ask_keys(saved: &mut Value, input: &Map<String, Value>) -> Result<(), St
             let mut cur = saved.get("composer").and_then(Value::as_object).cloned().unwrap_or_default();
             for (k, x) in new.as_object().cloned().unwrap_or_default() { cur.insert(k, x); }
             saved["composer"] = Value::Object(cur);
+        }
+    }
+    if let Some(v) = input.get("entity_tab") {
+        // a partial update, like the composer's; null goes back to the defaults
+        if v.is_null() { saved["entity_tab"] = json!({}); } else {
+            let new = read_entity_tab(v)?;
+            let mut cur = saved.get("entity_tab").and_then(Value::as_object).cloned().unwrap_or_default();
+            cur.extend(new);
+            saved["entity_tab"] = Value::Object(cur);
         }
     }
     if let Some(v) = input.get("auto_compact") {
@@ -360,7 +397,7 @@ pub(super) fn serve(db: &Connection, wid: i64, pid: i64, post: bool, query_think
     let off = b.as_ref().is_some_and(|b| crate::model_profile::is_off(&b.per_model, &b.model));
     reply(StatusCode::OK, &json!({
         "ok": true, "model": model,
-        "settings": {"sampling": project, "script_followup": project_followup(db, wid, pid), "ask_mode": ask.mode, "max_asks": ask.max_asks, "variants": ask.variants, "inline_variants": ask.inline, "auto_compact": compact.enabled, "compact_at": compact.at, "compact_keep": compact.keep, "prefs": project_prefs(db, wid, pid), "composer": project_composer(db, wid, pid)},
+        "settings": {"sampling": project, "script_followup": project_followup(db, wid, pid), "ask_mode": ask.mode, "max_asks": ask.max_asks, "variants": ask.variants, "inline_variants": ask.inline, "auto_compact": compact.enabled, "compact_at": compact.at, "compact_keep": compact.keep, "prefs": project_prefs(db, wid, pid), "composer": project_composer(db, wid, pid), "entity_tab": project_entity_tab(db, wid, pid)},
         "effective": eff, "line": line(&eff), "notices": b.as_ref().map(|b| notices(b, &model, think, &Map::new(), &project)).unwrap_or_default(),
         "profile": prof.map(|p| json!({"id": p.id, "name": p.name, "off": off})),
         "recommended": prof.map(|p| Value::Object(p.sampling_for(crate::model_profile::loaded_quant(&model).as_deref(), think).to_options())),

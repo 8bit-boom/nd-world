@@ -1,6 +1,6 @@
 # Plan: the "Entities" tab of the World Workbench
 
-Status: **pass 1 done (2026-12-27); passes 2 to 4 not started.** Written against `166b9d4f`. Items are `ET-nn`; tick them here and in `docs/FORK_STATUS.md` as they land.
+Status: **passes 1 and 2 done (2026-12-27); passes 3 and 4 not started.** Written against `166b9d4f`. Items are `ET-nn`; tick them here and in `docs/FORK_STATUS.md` as they land.
 
 The owner asked for an "Entities" tab in the Workbench where new entities are created, specialised in this, with the help of AI (questions, recommendations, other).
 
@@ -366,11 +366,11 @@ Tests:
 
 ### Pass 2: AI steps, writing, field help
 
-- **ET-10** Job runner: run, stop, one at a time, restart sweep, stale state corrected, chat first.
-- **ET-11** Settings that persist.
-- **ET-12** Write (4.3) with partial saving and Continue writing.
-- **ET-13** Field help (4.4), offers, Use / Add / Dismiss / Undo.
-- **ET-14** The states of 2.7 on the page.
+- [x] **ET-10** Job runner: run, stop, one at a time, restart sweep, stale state corrected, chat first.
+- [x] **ET-11** Settings that persist.
+- [x] **ET-12** Write (4.3) with partial saving and Continue writing.
+- [x] **ET-13** Field help (4.4), offers, Use / Add / Dismiss / Undo.
+- [x] **ET-14** The states of 2.7 on the page.
 
 Accept when: "Write it now" fills an empty form in the right fields; text typed by the GM is unchanged afterwards, also when typed while the step ran; every failure leaves the page usable; settings are the same after ten steps, a reload and another tab.
 
@@ -379,6 +379,17 @@ Tests:
   not in the public text. Also: stop; second run 409; result after delete or create is dropped; sweep; a filled field gets an offer; `[gmonly]` survives Improve; no AI 503.
 - `tests/prompt_sizes.rs`: add the tab's prompts with ceilings for Small and Compact.
 - Browser: reload during a slow step (`delayMs`) and see its result; Stop; failure and Try again; type while the AI writes.
+
+**Done 2026-12-27.** Tests: `tests/workbench_entity_steps.rs` (with its own scripted Studio), the tab's prompts in `tests/prompt_sizes.rs`, `tests/workbench_entities.js`, `tests/browser/wb_entities.test.js`. Tested against a scripted Studio only; no real model has written with these prompts. Where the build differs from this plan:
+
+- The job runner is its own file, `entity_run.rs`; `entity_steps.rs` holds the prompts and readers. The page's AI part is `static/js/workbench-entities-ai.js`.
+- `run` accepts `write` and `field` only; `questions`, `ideas` and `check` answer 400 until their passes. There is no "Ask me questions first" button; `settings.questions` is stored but has no control.
+- An empty Name or Summary takes the first of the model's options; the others are offered.
+- A save from a device that had not yet seen what the AI wrote into an empty field wins, and the AI's text becomes a suggestion (no "Changed on another device" for this).
+- Connections from "Write" are filled only when there are none, and only to entities of this world.
+- Folder has no ✨.
+- "Ready" means a model is configured and its address accepts a connection (1.5 s).
+- Server notes made of several sentences are not always translated.
 
 ### Pass 3: questions
 

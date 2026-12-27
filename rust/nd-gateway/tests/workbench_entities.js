@@ -155,3 +155,42 @@ test('unsaved text is kept in the browser and offered only when the server diffe
   mem.set('k', '{not json');
   assert.equal(E.readCopy(storage, 'k'), null);
 });
+
+test('the line over the form: what runs, why it failed, and nothing when there is nothing to say', () => {
+  assert.equal(E.runView({}), null);
+  assert.equal(E.runView(undefined), null);
+  assert.deepEqual(E.runView({ job_id: 1, state: 'running', step: 'write', seconds: 7 }), { kind: 'running', text: 'Writing the text…', seconds: 7, buttons: ['stop'] });
+  assert.equal(E.runView({ job_id: 1, state: 'running', step: 'write', phase: 'facts' }).text, 'Reading tags and fields…');
+  assert.equal(E.runView({ job_id: 1, state: 'running', step: 'field', waiting: true }).text, 'Waiting for the chat');
+  assert.deepEqual(E.runView({ job_id: 1, state: 'failed', error: 'The model gave an empty answer' }).buttons, ['retry', 'without']);
+  assert.deepEqual(E.runView({ job_id: 1, state: 'stopped' }).buttons, ['retry', 'close']);
+  assert.deepEqual(E.runView({ job_id: 1, state: 'done', cut: true }).buttons, ['continue', 'close']);
+  assert.equal(E.runView({ job_id: 1, state: 'done', cut: false, note: '' }), null);
+  assert.equal(E.runView({ job_id: 3, state: 'failed', error: 'x' }, 3), null, 'closed once, it stays closed');
+  assert.ok(E.runView({ job_id: 3, state: 'running', step: 'write' }, 3), 'a running step is always shown');
+});
+
+test('what the AI wrote carries its mark until it is edited, template fields one by one', () => {
+  const r = rig({ fields: { name: { v: 'Mara', rev: 1, by: 'ai' }, summary: { v: 'mine', rev: 1, by: 'gm' }, fields: { v: { title: 'Smith', age: '40' }, rev: 1, by: 'ai', ai: ['title'] } } });
+  assert.equal(r.queue.byAi('name'), true);
+  assert.equal(r.queue.byAi('summary'), false);
+  assert.equal(r.queue.byAi('tf:title'), true);
+  assert.equal(r.queue.byAi('tf:age'), false);
+  r.queue.set('fields', { title: 'Smith', age: '41' });
+  assert.equal(r.queue.byAi('tf:title'), true);
+  r.queue.set('fields', { title: 'Cooper', age: '41' });
+  assert.equal(r.queue.byAi('tf:title'), false);
+  r.queue.set('name', 'Mara Voss');
+  assert.equal(r.queue.byAi('name'), false);
+});
+
+test('a step that wrote meanwhile is taken in; typing and an older answer are not overwritten', () => {
+  const r = rig({ fields: { summary: { v: '', rev: 0 } } });
+  r.queue.set('name', 'Typed');
+  assert.deepEqual(r.queue.merge({ fields: { name: { v: 'AI name', rev: 1, by: 'ai' }, summary: { v: 'AI summary', rev: 1, by: 'ai' } } }), ['summary']);
+  assert.equal(r.queue.value('name'), 'Typed');
+  assert.equal(r.queue.value('summary'), 'AI summary');
+  assert.equal(r.queue.byAi('summary'), true);
+  assert.deepEqual(r.queue.merge({ fields: { summary: { v: '', rev: 0 } } }), [], 'an answer from before the step');
+  assert.equal(r.queue.value('summary'), 'AI summary');
+});

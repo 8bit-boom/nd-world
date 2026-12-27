@@ -608,7 +608,7 @@ async function loadProjectJobs(pid) {
     jobs.forEach((j) => {
       const was = window._wbJobStates[j.id];
       if (was && ['pending', 'generating', 'running'].includes(was) && !['pending', 'generating', 'running'].includes(j.status)) {
-        const what = j.playbook === 'create_batch' ? 'The batch' : j.playbook === 'long_text' ? 'The long text' : j.playbook === 'agent' ? 'The agent' : j.playbook === 'deep_audit' ? 'The deep audit' : j.playbook === 'media_read' ? 'The media read' : 'The ' + j.playbook.replace(/_/g, ' ') + ' playbook';
+        const what = j.playbook === 'entity_step' ? 'The Entities tab step' : j.playbook === 'create_batch' ? 'The batch' : j.playbook === 'long_text' ? 'The long text' : j.playbook === 'agent' ? 'The agent' : j.playbook === 'deep_audit' ? 'The deep audit' : j.playbook === 'media_read' ? 'The media read' : 'The ' + j.playbook.replace(/_/g, ' ') + ' playbook';
         wbToast(what + (['failed', 'error'].includes(j.status) ? ' failed.' : j.status === 'cancelled' ? ' was cancelled.' : ' finished.'), ['failed', 'error'].includes(j.status));
       }
       window._wbJobStates[j.id] = j.status;
@@ -634,7 +634,7 @@ async function loadProjectJobs(pid) {
       }
       if (job.playbook === 'create_batch' || job.playbook === 'long_text') {
         if (window.wbBatch && window.wbBatch.canContinue(job)) btn('Continue', async () => { await fetch('/api/ai/projects/' + pid + '/jobs/' + job.id + '/restart', { method: 'POST', credentials: 'same-origin' }); await loadProjectJobs(pid); });
-      } else if ((job.status === 'cancelled' || job.status === 'error') && job.playbook !== 'agent' && job.playbook !== 'deep_audit' && job.playbook !== 'media_read') {
+      } else if ((job.status === 'cancelled' || job.status === 'error') && !['agent', 'deep_audit', 'media_read', 'entity_step'].includes(job.playbook)) {
         btn('Restart', async () => { await fetch('/api/ai/projects/' + pid + '/jobs/' + job.id + '/restart', { method: 'POST', credentials: 'same-origin' }); await loadProjectJobs(pid); });
       }
       wrap.appendChild(row);

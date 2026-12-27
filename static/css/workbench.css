@@ -554,3 +554,24 @@ div.wb-dr-warn{font-size:.76rem;color:var(--text-dim);border:0;margin:.15rem 0}
 .wb-ent .wb-ent-open-row .wb-sub{margin:0}
 /* the floating buttons in the bottom corners of a phone screen stay clear of the create bar */
 @media (max-width:760px){.wb-ent-bar{padding-left:2rem;padding-right:2rem}}
+.wb-ent-head{display:flex;align-items:center;gap:.4rem;margin-bottom:.2rem;min-width:0}
+.wb-ent-head>label{flex:1 1 auto;min-width:0;font-size:.8rem;color:var(--text-dim);overflow-wrap:anywhere}
+.wb-ent .wb-ent-star.new-chat-btn{min-width:var(--wb-ent-tap);flex:none}
+.wb-ent-aimark{font-size:.68rem;border:1px solid var(--border);border-radius:4px;padding:0 .3rem;color:var(--text-dim);flex:none}
+.wb-ent-sheet,.wb-ent-offer{margin-top:.4rem;border:1px solid var(--border);border-radius:8px;padding:.45rem .6rem;min-width:0}
+.wb-ent-sheet .wb-ent-actions{margin-top:0}
+.wb-ent-sheet .wb-input{width:100%;box-sizing:border-box}
+.wb-ent-offer{border-color:var(--neon);display:flex;flex-wrap:wrap;gap:.4rem;align-items:center}
+.wb-ent-offer>strong,.wb-ent-offer>p,.wb-ent-option{flex-basis:100%;margin:0}
+.wb-ent-option{display:flex;flex-wrap:wrap;gap:.4rem;min-width:0}
+.wb-ent-option blockquote{flex-basis:100%;margin:0;padding-left:.5rem;border-left:2px solid var(--border);white-space:pre-wrap;overflow-wrap:anywhere;max-height:14rem;overflow:auto;font-size:.85rem}
+.wb-ent-run{border:1px solid var(--neon);border-radius:8px;padding:.5rem .7rem;margin-bottom:.6rem;display:flex;flex-wrap:wrap;gap:.4rem .7rem;align-items:center;min-width:0;overflow-wrap:anywhere}
+.wb-ent-run[data-kind="failed"]{border-color:var(--warn,#e8a33d)}
+.wb-ent-run-time,.wb-ent-run-note{font-size:.8rem;color:var(--text-dim)}
+.wb-ent-run-time:empty,.wb-ent-run-note:empty{display:none}
+.wb-ent-run-buttons{display:flex;flex-wrap:wrap;gap:.4rem;margin-left:auto}
+.wb-ent-settings{margin-bottom:.7rem}
+.wb-ent-settings>summary{min-height:var(--wb-ent-tap);display:flex;align-items:center;cursor:pointer;font-size:.82rem;color:var(--text-dim);overflow-wrap:anywhere}
+.wb-ent-off{font-size:.82rem;color:var(--warn,#e8a33d);margin:.3rem 0 .6rem}
+.wb-ent-off a{color:var(--neon-text,var(--neon))}
+.wb-ent .new-chat-btn:disabled,.wb-ent .save-chat-btn:disabled{opacity:.5;cursor:default}

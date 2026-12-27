@@ -13,6 +13,20 @@
     return ["name", "kind"].filter((k) => empty((values || {})[k]));
   }
 
+  // What the line over the form says about the last AI step: null when there is nothing to say. `run` is the draft's step as the server has it.
+  function runView(run, dismissed) {
+    if (!run || !run.state || (dismissed && run.job_id === dismissed && run.state !== "running")) return null;
+    if (run.state === "running") {
+      const text = run.waiting ? "Waiting for the chat" : run.step === "field" ? "Working on this field…" : run.phase === "facts" ? "Reading tags and fields…" : "Writing the text…";
+      return { kind: "running", text, seconds: run.seconds || 0, buttons: ["stop"] };
+    }
+    if (run.state === "failed") return { kind: "failed", text: run.error || "The step failed", buttons: ["retry", "without"] };
+    if (run.state === "stopped") return { kind: "stopped", text: "Stopped.", buttons: ["retry", "close"] };
+    const buttons = run.cut ? ["continue", "close"] : ["close"];
+    if (!run.cut && !run.note) return null;
+    return { kind: "done", text: run.cut ? "The text stops early." : "", note: run.note || "", buttons };
+  }
+
   // The copy of unsaved text: { set: {field: value}, idea? }. `storage` is localStorage (or nothing, in a private window).
   function readCopy(storage, key) {
     try { const c = JSON.parse(storage.getItem(key) || "null"); return c && typeof c === "object" ? c : null; } catch (e) { return null; }
@@ -41,12 +55,16 @@
   function createQueue(draft, opts) {
     const timers = opts.timers || { set: (fn, ms) => setTimeout(fn, ms), clear: (t) => clearTimeout(t) };
     const delay = opts.delay == null ? SAVE_DELAY : opts.delay;
-    const values = {}, revs = {}, dirty = new Set(), conflicts = {}, errors = {};
+    const values = {}, revs = {}, dirty = new Set(), conflicts = {}, errors = {}, byAi = new Set();
     let idea = draft.idea || "", step = draft.step || "idea", ideaDirty = false, stepDirty = false;
     let timer = null, flying = null, failures = 0, stopped = "";
     const q = {};
+    // which fields the AI wrote; for the template's fields, each one of them ("tf:<id>")
+    function noteAi(k, f) {
+      if (k === "fields") { Array.from(byAi).filter((x) => x.startsWith("tf:")).forEach((x) => byAi.delete(x)); (f.ai || []).forEach((id) => byAi.add("tf:" + id)); } else if (f.by === "ai") byAi.add(k); else byAi.delete(k);
+    }
 
-    Object.keys(draft.fields || {}).forEach((k) => { values[k] = draft.fields[k].v; revs[k] = draft.fields[k].rev; });
+    Object.keys(draft.fields || {}).forEach((k) => { values[k] = draft.fields[k].v; revs[k] = draft.fields[k].rev; noteAi(k, draft.fields[k]); });
 
     const unsaved = () => dirty.size > 0 || ideaDirty || stepDirty;
     // fields waiting for the GM to choose a side are not sent
@@ -124,7 +142,9 @@
     };
     q.set = (k, v) => {
       if (same(values[k], v) || (values[k] === undefined && v === "")) return;
+      if (k === "fields") Object.keys(v || {}).forEach((id) => { if (!same((values[k] || {})[id], v[id])) byAi.delete("tf:" + id); });
       values[k] = v;
+      byAi.delete(k);
       delete errors[k];
       dirty.add(k);
       schedule(delay);
@@ -154,6 +174,7 @@
       if (!conflicts[k]) return;
       values[k] = conflicts[k].v;
       revs[k] = conflicts[k].rev;
+      noteAi(k, conflicts[k]);
       delete conflicts[k];
       dirty.delete(k);
       tell();
@@ -163,18 +184,22 @@
       const changed = [];
       Object.keys(fresh.fields || {}).forEach((k) => {
         const f = fresh.fields[k];
-        if (dirty.has(k) || conflicts[k] || f.rev === revs[k]) return;
+        // an answer that was on its way while a newer save was acknowledged is older than what is here
+        if (dirty.has(k) || conflicts[k] || f.rev <= (revs[k] || 0)) return;
         revs[k] = f.rev;
+        noteAi(k, f);
         if (!same(values[k], f.v)) { values[k] = f.v; changed.push(k); }
       });
       if (!ideaDirty && (fresh.idea || "") !== idea) { idea = fresh.idea || ""; changed.push("idea"); }
       return changed;
     };
+    // filled by the AI and not edited since
+    q.byAi = (k) => byAi.has(k);
     q.stop = () => { if (timer != null) timers.clear(timer); timer = null; stopped = stopped || "closed"; };
     return q;
   }
 
-  const api = { SAVE_DELAY, RETRY, missing, readCopy, writeCopy, restorable, createQueue };
+  const api = { SAVE_DELAY, RETRY, missing, runView, readCopy, writeCopy, restorable, createQueue };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   root.wbEnt = api;
 })(typeof window !== "undefined" ? window : globalThis);

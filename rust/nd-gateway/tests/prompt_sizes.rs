@@ -175,6 +175,10 @@ fn print(rows: &[(Row, Option<usize>, Option<usize>)]) {
     }
 }
 
+const CEIL_ENT_WRITE: usize = 850;
+const CEIL_ENT_FIELD: usize = 680;
+const CEIL_ENT_NAME: usize = 650;
+const CEIL_ENT_FACTS: usize = 220;
 const CREATE: &str = "Create a new NPC who works at the north gate.";
 const PASTE: &str = "Write the entity text for the Iron Guild.";
 const RU: &str = "Опиши новую фракцию в гавани";
@@ -259,6 +263,40 @@ async fn agent_and_job_prompts_stay_within_their_ceilings() {
     for (row, ceiling, _) in &rows {
         let c = ceiling.unwrap();
         assert!(row.system + row.user <= c, "{}: {} tokens, ceiling {c}", row.path, row.system + row.user);
+    }
+}
+
+/// The Entities tab (docs/ENTITIES_TAB_PLAN.md, 4): one small job per request. A Small or Compact model gets the 250-token brief.
+#[tokio::test]
+async fn entities_tab_prompts_stay_within_their_ceilings() {
+    let r = rig("sizes_entities").await;
+    let db = rusqlite::Connection::open(&r.t.cfg.db_path).unwrap();
+    let mut rows: Vec<(Row, Option<usize>, Option<usize>)> = vec![];
+    let did = r.call("POST", "/api/ai/projects/11/entity-drafts", Some(json!({"idea": "a harbour pilot who owes the Iron Guild", "kind": "character"}))).await["draft"]["id"].as_i64().unwrap();
+    let base = format!("/api/ai/projects/11/entity-drafts/{did}");
+    r.call("POST", &base, Some(json!({"set": {"summary": {"v": "A pilot who knows every wreck.", "rev": 0}, "body": {"v": "She takes ships through the shoals. ".repeat(40), "rev": 0}}}))).await;
+    for (tier, light, limited) in [("Small", "on", true), ("Compact", "compact", true), ("Large", "off", false)] {
+        r.call("POST", "/api/ai/projects/11/wb-settings", Some(json!({"composer": {"light": light}}))).await;
+        for (path, body, n, ceiling) in [
+            ("Entity write", json!({"step": "write"}), 2, CEIL_ENT_WRITE),
+            ("Entity field: description", json!({"step": "field", "field": "body", "how": "improve"}), 1, CEIL_ENT_FIELD),
+            ("Entity field: name", json!({"step": "field", "field": "name", "how": "suggest"}), 1, CEIL_ENT_NAME),
+        ] {
+            let sent = r.job(&format!("{base}/run"), body, n).await;
+            let label: &'static str = Box::leak(format!("{path}, {tier}").into_boxed_str());
+            rows.push((row(label, &sent), limited.then_some(ceiling), None));
+            if n == 2 {
+                let label: &'static str = Box::leak(format!("Entity facts, {tier}").into_boxed_str());
+                rows.push((row(label, &sent[1..]), limited.then_some(CEIL_ENT_FACTS), None));
+            }
+            wait_for_jobs(&db).await;
+        }
+    }
+    print(&rows);
+    for (row, ceiling, _) in &rows {
+        if let Some(c) = ceiling {
+            assert!(row.system + row.user <= *c, "{}: {} tokens, ceiling {c}", row.path, row.system + row.user);
+        }
     }
 }
 

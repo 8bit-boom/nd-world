@@ -35,6 +35,8 @@ pub(crate) mod create_ctx;
 pub(crate) mod gen;
 pub(crate) mod drafts;
 mod entity_draft;
+mod entity_run;
+mod entity_steps;
 pub(crate) mod ask;
 pub(crate) mod docs;
 mod chart;
@@ -142,6 +144,9 @@ enum Route {
     EntityDraftPreview(i64, i64),
     EntityDraftCreate(i64, i64),
     EntityDraftDelete(i64, i64),
+    EntityDraftRun(i64, i64),
+    EntityDraftStop(i64, i64),
+    EntityDraftOffer(i64, i64),
 }
 
 fn num(s: &str) -> Option<i64> {
@@ -165,6 +170,9 @@ fn parse_route(method: &Method, path: &str) -> Option<Route> {
         ("POST", [pid, "entity-drafts", did, "preview"]) => Some(Route::EntityDraftPreview(num(pid)?, num(did)?)),
         ("POST", [pid, "entity-drafts", did, "create"]) => Some(Route::EntityDraftCreate(num(pid)?, num(did)?)),
         ("POST", [pid, "entity-drafts", did, "delete"]) => Some(Route::EntityDraftDelete(num(pid)?, num(did)?)),
+        ("POST", [pid, "entity-drafts", did, "run"]) => Some(Route::EntityDraftRun(num(pid)?, num(did)?)),
+        ("POST", [pid, "entity-drafts", did, "stop"]) => Some(Route::EntityDraftStop(num(pid)?, num(did)?)),
+        ("POST", [pid, "entity-drafts", did, "offer"]) => Some(Route::EntityDraftOffer(num(pid)?, num(did)?)),
         ("GET", [pid, "think-levels"]) => Some(Route::ThinkLevels(num(pid)?)),
         ("GET" | "POST", [pid, "wb-settings"]) => Some(Route::WbSettings(num(pid)?)),
         ("POST", [pid, "duplicate"]) => Some(Route::Duplicate(num(pid)?)),
@@ -1926,7 +1934,7 @@ fn list_jobs(db: &Connection, wid: i64, pid: i64) -> Value {
     let mut out = Vec::new();
     let mut st = match db.prepare(
         "SELECT id, playbook, status, plan_json, result_json, error, created_at, updated_at
-         FROM ai_project_jobs WHERE project_id=?1 AND world_id=?2 ORDER BY id DESC",
+         FROM ai_project_jobs WHERE project_id=?1 AND world_id=?2 AND (playbook<>'entity_step' OR status IN ('error','failed')) ORDER BY id DESC",
     ) {
         Ok(st) => st,
         Err(_) => return json!({"ok": true, "jobs": out}),
@@ -2503,15 +2511,18 @@ fn blocking(
 
     match route {
         Route::PendingAsks => reply(StatusCode::OK, &pending_asks(&db, wid)),
-        Route::EntityDrafts(pid) | Route::EntityDraftNew(pid) | Route::EntityDraft(pid, _) | Route::EntityDraftSave(pid, _) | Route::EntityDraftPreview(pid, _) | Route::EntityDraftCreate(pid, _) | Route::EntityDraftDelete(pid, _) if !project_exists(&db, wid, pid) => {
+        Route::EntityDrafts(pid) | Route::EntityDraftNew(pid) | Route::EntityDraft(pid, _) | Route::EntityDraftSave(pid, _) | Route::EntityDraftPreview(pid, _) | Route::EntityDraftCreate(pid, _) | Route::EntityDraftDelete(pid, _) | Route::EntityDraftRun(pid, _) | Route::EntityDraftStop(pid, _) | Route::EntityDraftOffer(pid, _) if !project_exists(&db, wid, pid) => {
             detail(StatusCode::NOT_FOUND, "No such project in this world")
         }
         Route::EntityDrafts(pid) => entity_draft::list(&db, wid, pid),
-        Route::EntityDraftNew(pid) => entity_draft::create_draft(&db, wid, pid, actor.user_id, &input),
-        Route::EntityDraft(pid, did) => entity_draft::read(&db, wid, pid, did),
+        Route::EntityDraftNew(pid) => entity_draft::create_draft(cfg, &db, wid, pid, actor.user_id, &input),
+        Route::EntityDraft(pid, did) => entity_draft::read(cfg, &db, wid, pid, did),
+        Route::EntityDraftRun(pid, did) => entity_run::start(cfg, &db, wid, pid, did, &input, crate::i18n::reply_language_line(headers)),
+        Route::EntityDraftStop(pid, did) => entity_run::stop(cfg, &db, wid, pid, did),
+        Route::EntityDraftOffer(pid, did) => entity_run::offer(cfg, &db, wid, pid, did, &input),
         Route::EntityDraftSave(pid, did) => entity_draft::save(&db, wid, pid, did, &input),
         Route::EntityDraftPreview(pid, did) => entity_draft::preview(&db, wid, pid, did, &input),
-        Route::EntityDraftCreate(pid, did) => entity_draft::create(&db, wid, pid, did, actor.user_id, &input),
+        Route::EntityDraftCreate(pid, did) => entity_draft::create(cfg, &db, wid, pid, did, actor.user_id, &input),
         Route::EntityDraftDelete(pid, did) => entity_draft::delete(&db, wid, pid, did),
         Route::PlayerEvidencePreview(pid) => {
             if !project_exists(&db, wid, pid) {

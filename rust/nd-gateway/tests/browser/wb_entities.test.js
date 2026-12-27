@@ -1,4 +1,4 @@
-// The Entities tab in a real browser (docs/ENTITIES_TAB_PLAN.md, pass 1), at desktop and phone width, light and dark, with no AI in use.
+// The Entities tab in a real browser (docs/ENTITIES_TAB_PLAN.md, passes 1 and 2), at desktop and phone width, light and dark, with a scripted model.
 // How to run: see wb_harness.js. Screenshots go to ND_SHOTS_DIR.
 'use strict';
 const test = require('node:test');
@@ -7,7 +7,7 @@ const W = require('./wb_harness.js');
 
 const pre = W.prerequisites();
 
-test('the Entities tab makes an entity by hand', { skip: pre.skip, timeout: 420000 }, async (t) => {
+test('the Entities tab makes an entity by hand', { skip: pre.skip, timeout: 600000 }, async (t) => {
   const studio = await W.startChatStudio([]);
   const gw = await W.startWorld(studio);
   const browser = await W.launch(pre.pw);
@@ -178,6 +178,170 @@ test('the Entities tab makes an entity by hand', { skip: pre.skip, timeout: 4200
       await page.context().close();
     });
   }
+
+  const WRITTEN = '# Sefa Orm ~\nSummary: A net mender who owes the harbour.\n\n## Looks\nSalt-white braids and a tarred apron.\n\nSecrets:\nShe drowned a tax man.';
+  const FACTS = JSON.stringify({ entities: [{ name: 'Sefa', kind: 'character', tags: ['harbour', 'debt'], relations: [{ to: 'The Harbour', type: 'mends nets at' }] }] });
+  const CUT = '# Old Bell ~\nSummary: A bell under the quay.\n\n## Overview\nIt rings before a wreck. Nobody has seen the rope that';
+  const state = (page) => page.evaluate(() => document.getElementById('wb-ent-run').dataset.kind || '');
+  const value = (page, id, part) => page.waitForFunction(([i, p]) => document.getElementById(i).value.includes(p), [id, part], { timeout: 20000 });
+
+  for (const look of W.LOOKS) {
+    await t.test('AI writes and helps: ' + look.name, async () => {
+      const phone = look.width < 600;
+      const page = await W.openLook(browser, gw, look);
+      const pid = await W.makeProject(page, gw.base, 'Writing ' + look.name);
+      studio.reset();
+      await page.goto('/workbench?project=' + pid + '#entities');
+      await page.click('#wb-ent-new');
+      await page.fill('#wb-ent-idea-box', 'a net mender with a secret');
+      await page.selectOption('#wb-ent-idea-kind', 'character');
+
+      // settings stay: after a change, a reload
+      await page.click('#wb-ent-settings-line');
+      await page.selectOption('#wb-ent-set-words', '120');
+      await page.waitForFunction(() => document.getElementById('wb-ent-settings-line').textContent.includes('120'));
+      if (phone) await targets(page, 'idea with settings');
+      await fits(page, 'idea with settings');
+      await W.shot(page, look.name + '-ai1-idea-settings');
+      await saved(page);
+      await page.reload();
+      await page.waitForSelector('#wb-ent-write:not([disabled])');
+      assert.equal(await page.inputValue('#wb-ent-set-words'), '120');
+
+      // Write it now, slowly: typed meanwhile, reloaded meanwhile
+      studio.push({ reply: WRITTEN.replace('~', look.name), delayMs: 4000 }, { reply: FACTS });
+      await page.click('#wb-ent-write');
+      await page.waitForSelector('#wb-ent-run[data-kind="running"]');
+      await page.fill('#wb-ent-summary', 'My own summary.');
+      await saved(page);
+      await fits(page, 'running');
+      if (phone) await targets(page, 'running');
+      await W.shot(page, look.name + '-ai2-running');
+      await page.reload();
+      await page.waitForSelector('#wb-ent-run[data-kind="running"]');
+      await value(page, 'wb-ent-name', 'Sefa Orm');
+      await value(page, 'wb-ent-tags', 'harbour');
+      await page.waitForFunction(() => document.getElementById('wb-ent-run').hidden);
+      assert.match(studio.requests[0].messages.map((m) => m.content).join('\n'), /about 120 words/);
+      assert.equal(await page.inputValue('#wb-ent-summary'), 'My own summary.');
+      assert.equal(await page.inputValue('#wb-ent-gm-note'), 'She drowned a tax man.');
+      assert.ok(!(await page.inputValue('#wb-ent-body')).includes('drowned'));
+      assert.equal(await page.inputValue('#wb-ent-relations input'), 'mends nets at');
+      assert.equal(await page.isVisible('.wb-ent-field[data-field="name"] .wb-ent-aimark'), true);
+      assert.equal(await page.isVisible('.wb-ent-field[data-field="summary"] .wb-ent-aimark'), false);
+      const offer = page.locator('.wb-ent-field[data-field="summary"] .wb-ent-offer');
+      assert.match(await offer.textContent(), /A net mender who owes the harbour/);
+      await offer.scrollIntoViewIfNeeded();
+      await fits(page, 'offer');
+      if (phone) await targets(page, 'offer');
+      await W.shot(page, look.name + '-ai3-suggestion');
+      await offer.locator('button:has-text("Use instead")').click();
+      await value(page, 'wb-ent-summary', 'owes the harbour');
+      await offer.locator('button:has-text("Undo")').click();
+      await value(page, 'wb-ent-summary', 'My own summary.');
+      // editing takes the mark off
+      await page.fill('#wb-ent-name', 'Sefa the Mender ' + look.name);
+      assert.equal(await page.isVisible('.wb-ent-field[data-field="name"] .wb-ent-aimark'), false);
+
+      // ✨ on the description: stopped, tried again, added below
+      const star = page.locator('.wb-ent-field[data-field="body"] .wb-ent-star');
+      await star.click();
+      const sheet = page.locator('.wb-ent-field[data-field="body"] .wb-ent-sheet');
+      await sheet.locator('input').fill('mention the tide');
+      await sheet.scrollIntoViewIfNeeded();
+      await fits(page, 'sheet');
+      if (phone) await targets(page, 'sheet');
+      await W.shot(page, look.name + '-ai4-field-help');
+      studio.push({ reply: 'too late', delayMs: 6000 });
+      await sheet.locator('button[data-how="longer"]').click();
+      await page.waitForSelector('#wb-ent-run[data-kind="running"]');
+      await page.click('#wb-ent-run button:has-text("Stop")');
+      await page.waitForSelector('#wb-ent-run[data-kind="stopped"]');
+      studio.reset();
+      studio.push({ reply: 'Salt-white braids, a tarred apron, and she reads the tide by smell.' });
+      await page.click('#wb-ent-run button:has-text("Try again")');
+      const bodyOffer = page.locator('.wb-ent-field[data-field="body"] .wb-ent-offer');
+      await bodyOffer.locator('button:has-text("Add below")').click();
+      await value(page, 'wb-ent-body', 'by smell');
+      assert.ok((await page.inputValue('#wb-ent-body')).includes('## Looks'));
+
+      // Name gives several to pick from
+      await page.locator('.wb-ent-field[data-field="name"] .wb-ent-star').click();
+      studio.push({ reply: JSON.stringify({ items: ['Brannoch Tide', 'Ysolde Netter'] }) });
+      await page.locator('.wb-ent-field[data-field="name"] button[data-how="suggest"]').click();
+      await page.waitForSelector('.wb-ent-field[data-field="name"] .wb-ent-option >> nth=1');
+      await page.locator('.wb-ent-field[data-field="name"] .wb-ent-offer').scrollIntoViewIfNeeded();
+      await W.shot(page, look.name + '-ai5-names');
+      await page.locator('.wb-ent-field[data-field="name"] .wb-ent-option:has-text("Ysolde Netter") button').click();
+      await value(page, 'wb-ent-name', 'Ysolde Netter');
+
+      // a failure: said plainly, the page still works, Try again
+      studio.push({ reply: { status: 500 } });
+      await page.locator('.wb-ent-field[data-field="tags"] .wb-ent-star').click();
+      await page.locator('.wb-ent-field[data-field="tags"] button[data-how="suggest"]').click();
+      await page.waitForSelector('#wb-ent-run[data-kind="failed"]');
+      assert.match(await page.textContent('#wb-ent-run'), /model server failed.*Try again.*Continue without AI/s);
+      await page.locator('#wb-ent-run').scrollIntoViewIfNeeded();
+      await fits(page, 'failed');
+      if (phone) await targets(page, 'failed');
+      await W.shot(page, look.name + '-ai6-failed');
+      await page.fill('#wb-ent-folder', 'Still usable');
+      await page.click('#wb-ent-run button:has-text("Continue without AI")');
+      assert.equal(await state(page), '');
+
+      // a cut answer, on an empty draft, and Continue writing
+      await saved(page);
+      await page.click('#wb-ent-back');
+      await page.click('#wb-ent-new');
+      await page.fill('#wb-ent-idea-box', 'a bell under the quay');
+      studio.reset();
+      studio.push({ choice: { message: { content: CUT.replace('~', look.name) }, finish_reason: 'length' } }, { reply: '{}' });
+      await page.click('#wb-ent-write');
+      await page.waitForSelector('#wb-ent-run[data-kind="done"] button:has-text("Continue writing")');
+      assert.ok((await page.inputValue('#wb-ent-body')).endsWith('before a wreck.'));
+      await page.locator('#wb-ent-run').scrollIntoViewIfNeeded();
+      await W.shot(page, look.name + '-ai7-cut');
+      studio.push({ reply: 'Nobody has seen its rope.' });
+      await page.click('#wb-ent-run button:has-text("Continue writing")');
+      await value(page, 'wb-ent-body', 'seen its rope');
+      await fits(page, 'continued');
+
+      // the settings are still the ones chosen
+      await page.reload();
+      await page.waitForSelector('#wb-ent-name', { state: 'visible' });
+      assert.equal(await page.inputValue('#wb-ent-set-words'), '120');
+
+      assert.deepEqual(page.__problems, []);
+      await page.context().close();
+    });
+  }
+
+  await t.test('with no model server the form still works and says why the AI is off', async () => {
+    const set = (url) => { const d = gw.db(); try { d.prepare('UPDATE app_settings SET llm_url = ?').run(url); } finally { d.close(); } };
+    set('http://127.0.0.1:1');
+    for (const look of W.LOOKS) {
+      const page = await W.openLook(browser, gw, look);
+      const pid = await W.makeProject(page, gw.base, 'Off ' + look.name);
+      await page.goto('/workbench?project=' + pid + '#entities');
+      await page.click('#wb-ent-new');
+      await page.waitForSelector('#wb-ent-off:not([hidden])');
+      assert.equal(await page.isDisabled('#wb-ent-write'), true);
+      assert.match(await page.getAttribute('#wb-ent-by-hand', 'class'), /wb-ent-primary/);
+      await fits(page, 'ai off');
+      await page.locator('#wb-ent-off').scrollIntoViewIfNeeded();
+      await W.shot(page, look.name + '-ai8-off');
+      await page.click('#wb-ent-by-hand');
+      assert.equal(await page.isVisible('#wb-ent-off-form'), true);
+      assert.equal(await page.locator('.wb-ent-star:visible').count(), 0);
+      await page.fill('#wb-ent-name', 'By Hand ' + look.name);
+      await page.selectOption('#wb-ent-kind', 'character');
+      await page.click('#wb-ent-create');
+      await page.waitForSelector('#wb-ent-done:not([hidden])');
+      assert.deepEqual(page.__problems, []);
+      await page.context().close();
+    }
+    set(studio.url);
+  });
 
   await t.test('links from other pages: ?source=, ?new=1, and the entity list button', async () => {
     const page = await W.openLook(browser, gw, W.LOOKS[0]);

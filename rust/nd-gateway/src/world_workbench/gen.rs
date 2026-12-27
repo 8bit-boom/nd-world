@@ -274,7 +274,7 @@ pub(crate) fn has_source_mark(s: &str) -> bool {
 }
 
 /// (SM-22) A name was asked for, and this is a whole sentence
-fn is_sentence(s: &str) -> bool {
+pub(super) fn is_sentence(s: &str) -> bool {
     has_source_mark(s) || s.ends_with(['.', '!', '?', '…', '。']) || s.split_whitespace().count() > MAX_NAME_WORDS
 }
 

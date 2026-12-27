@@ -1,0 +1,681 @@
+//! The AI steps of the Entities tab (docs/ENTITIES_TAB_PLAN.md, 3.3): one step at a time per draft, each a row in `ai_project_jobs` (playbook `entity_step`)
+//! on its own thread, so Stop, "waiting for the chat" and the restart sweep work as for every other job and no request waits for the model. What a step brings
+//! back is written in one transaction: an empty field is filled, a field with text only gets a suggestion, and a result for a draft that was deleted, made or
+//! stopped meanwhile is dropped. The words and readers are in `entity_steps.rs`.
+use super::entity_draft::{self, Draft};
+use super::entity_steps::{self as steps, Style};
+use super::{agent, drafts, light, prose};
+use crate::ai::Backend;
+use crate::config::Config;
+use axum::body::Body;
+use axum::http::{Response, StatusCode};
+use rusqlite::{params, Connection};
+use serde_json::{json, Map, Value};
+
+pub(crate) const PLAYBOOK: &str = "entity_step";
+const MAX_WISH: usize = 500;
+/// The tries a text request gets when the model says nothing
+const TRIES: usize = 3;
+const NOT_READY: &str = "The AI is not set up: choose a model in Settings first";
+
+// ── is there an AI ──────────────────────────────────────────────────────────────────────────────────────────────────────
+
+/// Does anything answer at the model server's address? A closed port is told at once, before the GM presses a button that cannot work.
+fn reachable(b: &Backend) -> bool {
+    use std::net::ToSocketAddrs;
+    let port = if b.scheme == "https" { 443 } else { 80 };
+    let with_port = if b.host.rsplit_once(':').is_some_and(|(_, p)| p.parse::<u16>().is_ok()) { b.host.clone() } else { format!("{}:{port}", b.host) };
+    with_port.to_socket_addrs().map(|mut a| a.any(|a| std::net::TcpStream::connect_timeout(&a, std::time::Duration::from_millis(1_500)).is_ok())).unwrap_or(false)
+}
+
+/// `{ready, reason, tier}` for the page
+pub(super) fn ai_state(db: &Connection, wid: i64, pid: i64) -> Value {
+    let Some(b) = crate::ai::backend(db) else { return json!({"ready": false, "reason": NOT_READY, "tier": ""}) };
+    let caps = light::caps_for(&b, &b.model, Some(&light::setting_of(db, wid, pid, None)), light::window_now(&b));
+    if !reachable(&b) {
+        return json!({"ready": false, "reason": "The model server does not answer. Start it, or check its address in Settings.", "tier": caps.tier.name()});
+    }
+    json!({"ready": true, "reason": "", "tier": caps.tier.name()})
+}
+
+// ── the state of a step ─────────────────────────────────────────────────────────────────────────────────────────────────
+
+fn job_id(d: &Draft) -> i64 {
+    d.run.get("job_id").and_then(Value::as_i64).unwrap_or(0)
+}
+
+/// The draft's step as it really is: one recorded as running whose job is no longer running has ended some other way, and is said so
+pub(super) fn run_view(cfg: &Config, db: &Connection, d: &Draft) -> Value {
+    let mut run = d.run.clone();
+    if run.is_empty() {
+        return json!({});
+    }
+    let jid = job_id(d);
+    if run.get("state").and_then(Value::as_str) == Some("running") {
+        match agent::job_status(db, jid).as_str() {
+            "running" => {
+                let started = run.get("started").and_then(Value::as_i64).unwrap_or(0);
+                run.insert("seconds".into(), json!((super::now_secs() - started).max(0)));
+                run.insert("waiting".into(), json!(super::priority::is_waiting(&cfg.db_path, jid)));
+            }
+            "cancelled" => {
+                run.insert("state".into(), json!("stopped"));
+            }
+            _ => {
+                let why: String = db.query_row("SELECT error FROM ai_project_jobs WHERE id=?1", params![jid], |r| r.get(0)).unwrap_or_default();
+                run.insert("state".into(), json!("failed"));
+                run.insert("error".into(), json!(if why.is_empty() { "Stopped by a server restart".to_string() } else { why }));
+            }
+        }
+    }
+    Value::Object(run)
+}
+
+fn running(db: &Connection, d: &Draft) -> bool {
+    d.run.get("state").and_then(Value::as_str) == Some("running") && agent::job_status(db, job_id(d)) == "running"
+}
+
+/// Stop the draft's step, if one runs: its job is cancelled, so the call ends and nothing it brings is written
+pub(super) fn cancel(db: &Connection, d: &Draft) {
+    if d.run.get("state").and_then(Value::as_str) != Some("running") {
+        return;
+    }
+    let _ = db.execute("UPDATE ai_project_jobs SET status='cancelled', updated_at=?1 WHERE id=?2 AND status='running' AND playbook=?3", params![super::now_secs(), job_id(d), PLAYBOOK]);
+    let mut run = d.run.clone();
+    run.insert("state".into(), json!("stopped"));
+    let _ = db.execute("UPDATE ai_entity_drafts SET run_json=?1 WHERE id=?2", params![Value::Object(run).to_string(), d.id]);
+}
+
+/// `POST …/entity-drafts/{did}/stop`
+pub(super) fn stop(cfg: &Config, db: &Connection, wid: i64, pid: i64, did: i64) -> Response<Body> {
+    let Some(d) = entity_draft::load(db, wid, pid, did) else { return entity_draft::missing_draft() };
+    cancel(db, &d);
+    match entity_draft::fetch(db, wid, pid, did) {
+        Some(d) => entity_draft::answer(cfg, db, wid, pid, &d, StatusCode::OK),
+        None => entity_draft::missing_draft(),
+    }
+}
+
+// ── starting a step ─────────────────────────────────────────────────────────────────────────────────────────────────────
+
+#[derive(Clone)]
+struct Request {
+    wid: i64,
+    pid: i64,
+    did: i64,
+    jid: i64,
+    step: String,
+    field: String,
+    how: String,
+    wish: String,
+    /// the page's language line
+    lang: String,
+}
+
+/// Why this request cannot run on this draft
+fn refuse(db: &Connection, wid: i64, d: &Draft, step: &str, field: &str, how: &str) -> Option<&'static str> {
+    match step {
+        "write" if how == "continue" => {
+            let at = d.run.get("cut_in").and_then(Value::as_str).unwrap_or("body");
+            d.text(at).trim().is_empty().then_some("There is no text to continue")
+        }
+        "write" if how.is_empty() => ["name", "summary", "body"].iter().all(|k| d.text(k).trim().is_empty()).then_some("Write a few words about what you want to make first").filter(|_| d.idea.trim().is_empty()),
+        "field" => {
+            if !steps::HOWS.contains(&how) {
+                return Some("how must be suggest, improve, shorter, longer or fix");
+            }
+            let Some(t) = steps::target(db, wid, d, field) else { return Some("There is no AI help for this field") };
+            (how != "suggest" && steps::current(d, &t.key).trim().is_empty()).then_some("The field is empty: there is nothing to change yet")
+        }
+        _ => Some("This step is not available"),
+    }
+}
+
+/// `POST …/entity-drafts/{did}/run` `{step: write|field, field?, how?, wish?}`: 202 and the draft; 409 while a step runs; 503 without an AI
+pub(super) fn start(cfg: &Config, db: &Connection, wid: i64, pid: i64, did: i64, input: &Map<String, Value>, lang: String) -> Response<Body> {
+    let text = |k: &str| input.get(k).and_then(Value::as_str).unwrap_or("").to_string();
+    let (step, field, how, wish) = (text("step"), text("field"), text("how"), text("wish"));
+    if wish.chars().count() > MAX_WISH {
+        return super::detail(StatusCode::BAD_REQUEST, "The wish is too long (at most 500 characters)");
+    }
+    if entity_draft::load(db, wid, pid, did).is_none() {
+        return entity_draft::missing_draft();
+    }
+    if crate::ai::backend(db).is_none() {
+        return super::detail(StatusCode::SERVICE_UNAVAILABLE, NOT_READY);
+    }
+    if db.execute_batch("BEGIN IMMEDIATE").is_err() {
+        return super::detail(StatusCode::SERVICE_UNAVAILABLE, "The database is busy; try again");
+    }
+    let started = (|| -> Result<i64, (StatusCode, &'static str)> {
+        let d = entity_draft::fetch(db, wid, pid, did).ok_or((StatusCode::NOT_FOUND, "No such draft in this project"))?;
+        if d.status != "open" {
+            return Err((StatusCode::CONFLICT, "This draft has already made its entity"));
+        }
+        if running(db, &d) {
+            return Err((StatusCode::CONFLICT, "A step is already running: wait for it, or stop it"));
+        }
+        if let Some(why) = refuse(db, wid, &d, &step, &field, &how) {
+            return Err((StatusCode::BAD_REQUEST, why));
+        }
+        let failed = (StatusCode::INTERNAL_SERVER_ERROR, "Could not start the step");
+        let jid = agent::insert_job(db, wid, pid, PLAYBOOK, &json!([{"step": step, "detail": "Entities tab"}]), &json!({"draft": did, "goal": d.text("name")})).ok_or(failed)?;
+        let mut run = json!({"job_id": jid, "step": step, "field": field, "how": how, "wish": wish, "state": "running", "phase": "text", "started": super::now_secs()});
+        if how == "continue" {
+            run["cut_in"] = d.run.get("cut_in").cloned().unwrap_or(json!("body"));
+        }
+        db.execute("UPDATE ai_entity_drafts SET run_json=?1, updated_at=?2 WHERE id=?3", params![run.to_string(), super::now_secs(), did]).map_err(|_| failed)?;
+        Ok(jid)
+    })();
+    let jid = match started {
+        Ok(jid) if db.execute_batch("COMMIT").is_ok() => jid,
+        other => {
+            let _ = db.execute_batch("ROLLBACK");
+            let (status, why) = other.err().unwrap_or((StatusCode::INTERNAL_SERVER_ERROR, "Could not start the step"));
+            return super::detail(status, why);
+        }
+    };
+    spawn(cfg.clone(), Request { wid, pid, did, jid, step, field, how, wish, lang });
+    match entity_draft::fetch(db, wid, pid, did) {
+        Some(d) => entity_draft::answer(cfg, db, wid, pid, &d, StatusCode::ACCEPTED),
+        None => entity_draft::missing_draft(),
+    }
+}
+
+/// The job runs on its own thread with its own runtime, as the batch does: it must not depend on the request that started it
+fn spawn(cfg: Config, q: Request) {
+    std::thread::spawn(move || {
+        if let Ok(rt) = tokio::runtime::Builder::new_current_thread().enable_all().build() {
+            rt.block_on(async move { crate::ai::call::in_job(agent::still_running(&cfg, q.jid), run(cfg, q)).await });
+        }
+    });
+}
+
+// ── writing what came back ──────────────────────────────────────────────────────────────────────────────────────────────
+
+/// One transaction on the draft, only while this job is still the one it waits for. False: the result is dropped.
+fn commit(cfg: &Config, q: &Request, change: impl FnOnce(&Connection, &mut Draft)) -> bool {
+    let Some(db) = super::writes::open(cfg) else { return false };
+    if db.execute_batch("BEGIN IMMEDIATE").is_err() {
+        return false;
+    }
+    let mine = entity_draft::fetch(&db, q.wid, q.pid, q.did).filter(|d| d.status == "open" && job_id(d) == q.jid && agent::job_status(&db, q.jid) == "running");
+    let Some(mut d) = mine else {
+        let _ = db.execute_batch("ROLLBACK");
+        return false;
+    };
+    change(&db, &mut d);
+    let ok = db.execute(
+        "UPDATE ai_entity_drafts SET fields_json=?1, offers_json=?2, undo_json=?3, run_json=?4, updated_at=?5 WHERE id=?6",
+        params![Value::Object(d.fields).to_string(), Value::Object(d.offers).to_string(), Value::Object(d.undo).to_string(), Value::Object(d.run).to_string(), super::now_secs(), q.did],
+    ).is_ok() && db.execute_batch("COMMIT").is_ok();
+    if !ok {
+        let _ = db.execute_batch("ROLLBACK");
+    }
+    ok
+}
+
+/// A value the AI wrote into a field. `over`: the revision the GM's devices saw before any AI text, so a save from there still wins.
+fn set_by_ai(d: &mut Draft, key: &str, value: Value) {
+    let rev = d.rev(key);
+    let over = d.fields.get(key).filter(|f| f["by"] == "ai").and_then(|f| f["over"].as_i64()).unwrap_or(rev);
+    d.fields.insert(key.to_string(), json!({"v": value, "rev": rev + 1, "by": "ai", "over": over}));
+}
+
+fn set_template_value(d: &mut Draft, id: &str, value: Value) {
+    let mut all = d.value("fields").as_object().cloned().unwrap_or_default();
+    all.insert(id.to_string(), value);
+    let mut ids = ai_ids(d, &all);
+    ids.retain(|x| x.as_str() != Some(id));
+    ids.push(json!(id));
+    set_by_ai(d, "fields", Value::Object(all));
+    d.fields["fields"]["ai"] = Value::Array(ids);
+}
+
+/// The template fields the AI filled that still hold what it wrote, once the values become `now`
+pub(super) fn ai_ids(d: &Draft, now: &Map<String, Value>) -> Vec<Value> {
+    let old = d.value("fields");
+    d.fields.get("fields").and_then(|f| f["ai"].as_array()).cloned().unwrap_or_default().into_iter()
+        .filter(|id| id.as_str().is_some_and(|id| now.get(id) == old.get(id))).collect()
+}
+
+fn offer_of(options: Vec<Value>, cut: bool, note: &str) -> Value {
+    json!({"options": options, "cut": cut, "note": note})
+}
+
+/// The rule of 3.3: an empty field is filled; a field with text gets a suggestion and is not touched
+fn fill_or_offer(d: &mut Draft, key: &str, value: Value, cut: bool, note: &str) {
+    let now = match key.strip_prefix("tf:") {
+        Some(id) => d.value("fields").get(id).cloned().unwrap_or(Value::Null),
+        None => d.value(key),
+    };
+    if steps::is_empty(&value) || now == value {
+        return;
+    }
+    if !steps::is_empty(&now) {
+        d.offers.insert(key.to_string(), offer_of(vec![value], cut, note));
+        return;
+    }
+    d.offers.remove(key);
+    match key.strip_prefix("tf:") {
+        Some(id) => set_template_value(d, id, value),
+        None => set_by_ai(d, key, value),
+    }
+}
+
+/// The GM saved a field from a device that had not yet seen what the AI wrote into it: what was typed stays, the AI's text is kept as a suggestion (template
+/// values and connections are joined, the GM's first)
+pub(super) fn yield_to_gm(key: &str, ai: Value, gm: Value, offers: &mut Map<String, Value>) -> Value {
+    match (ai, gm) {
+        (Value::Object(mut a), Value::Object(g)) => {
+            for (k, v) in g {
+                if !steps::is_empty(&v) {
+                    if let Some(old) = a.insert(k.clone(), v.clone()).filter(|old| *old != v && !steps::is_empty(old)) {
+                        offers.insert(format!("tf:{k}"), offer_of(vec![old], false, ""));
+                    }
+                }
+            }
+            Value::Object(a)
+        }
+        (Value::Array(a), Value::Array(mut g)) => {
+            for r in a {
+                if g.len() < drafts::MAX_RELATIONS && !g.iter().any(|x| x["to_id"] == r["to_id"]) {
+                    g.push(r);
+                }
+            }
+            Value::Array(g)
+        }
+        (ai, gm) => {
+            if !steps::is_empty(&ai) && ai != gm && ai.is_string() && key != "kind" {
+                offers.insert(key.to_string(), offer_of(vec![ai], false, ""));
+            }
+            gm
+        }
+    }
+}
+
+fn finish(db: &Connection, q: &Request, d: &mut Draft, cut: bool, cut_in: &str, note: &str) {
+    d.run.insert("state".into(), json!("done"));
+    d.run.insert("cut".into(), json!(cut));
+    d.run.insert("cut_in".into(), json!(cut_in));
+    d.run.insert("note".into(), json!(note));
+    agent::job_finish(db, q.jid, "completed", &json!({"draft": q.did}), "");
+}
+
+fn fail(cfg: &Config, q: &Request, why: &str) {
+    let why = crate::doc_import::proposal::one_line(why, 400);
+    commit(cfg, q, |db, d| {
+        d.run.insert("state".into(), json!("failed"));
+        d.run.insert("error".into(), json!(why));
+        agent::job_finish(db, q.jid, "failed", &json!({"draft": q.did}), &why);
+    });
+}
+
+// ── the job ─────────────────────────────────────────────────────────────────────────────────────────────────────────────
+
+struct Model {
+    backend: Backend,
+    name: String,
+    tier: light::Tier,
+    wide: bool,
+    window: i64,
+}
+
+fn wanted(cfg: &Config, jid: i64) -> bool {
+    super::writes::open(cfg).is_some_and(|db| agent::job_status(&db, jid) == "running")
+}
+
+/// A plain text answer and whether the length limit cut it. An answer of nothing (or of thought only) is asked for again, three tries in all.
+async fn ask_text(cfg: &Config, q: &Request, m: &Model, system: &str, user: &str, temperature: f64, budget: i64) -> Result<(String, bool, bool), String> {
+    let mut extra = Map::new();
+    extra.insert("temperature".into(), json!(temperature));
+    extra.insert("num_predict".into(), json!(budget));
+    extra.insert("_tier".into(), json!(m.tier.name()));
+    let mut thought = false;
+    for _ in 0..TRIES {
+        if !wanted(cfg, q.jid) {
+            break;
+        }
+        let out = crate::ai::chat_detail_unlooped(&m.backend, &m.name, system, &[json!({"role": "user", "content": user})], false, &extra, None).await;
+        if out.status == 0 || out.status >= 400 {
+            return Err(format!("The model server failed: {}", out.error));
+        }
+        thought = !out.reasoning.trim().is_empty() || !out.content.trim().is_empty();
+        let mut text = out.text.trim().to_string();
+        if text.is_empty() {
+            continue;
+        }
+        let mut looped = false;
+        if let Some(keep) = light::repeating_tail(&text) {
+            text.truncate(keep);
+            looped = true;
+        }
+        let cut = out.finish == "length" && !looped;
+        if cut {
+            text = steps::keep_complete(&text);
+        }
+        return Ok((text, cut, looped));
+    }
+    Err(if thought { "The model only thought about it and wrote no answer. Turn thinking off for this model, or try again.".into() } else { "The model gave an empty answer".into() })
+}
+
+const LOOPED: &str = "The model started repeating itself; the repeat was cut.";
+
+async fn run(cfg: Config, q: Request) {
+    if !agent::after_chat(&cfg, q.jid).await {
+        return;
+    }
+    let (backend, asked) = {
+        let Some(db) = super::writes::open(&cfg) else { return };
+        (crate::ai::backend(&db), crate::ai::import_model_choice(&cfg, ""))
+    };
+    let Some(backend) = backend else { return fail(&cfg, &q, NOT_READY) };
+    let name = crate::ai::resolve_model(&backend, &asked).await.0;
+    super::refresh_levels(&backend, &name).await;
+    let model = {
+        let Some(db) = super::writes::open(&cfg) else { return };
+        let setting = light::setting_of(&db, q.wid, q.pid, None);
+        let window = light::window_now(&backend);
+        let tier = light::caps_for(&backend, &name, Some(&setting), window).tier;
+        let wide = light::wide(&backend, &name, Some(&setting), window);
+        Model { backend, name, tier, wide, window }
+    };
+    match (q.step.as_str(), q.how.as_str()) {
+        ("write", "continue") => continue_writing(&cfg, &q, &model).await,
+        ("write", _) => write(&cfg, &q, &model).await,
+        _ => field(&cfg, &q, &model).await,
+    }
+}
+
+fn draft_and_style(cfg: &Config, q: &Request) -> Option<(crate::writes::Pooled, Draft, Style)> {
+    let db = super::writes::open(cfg)?;
+    let d = entity_draft::fetch(&db, q.wid, q.pid, q.did)?;
+    let style = steps::style(&db, q.wid, q.pid, &q.lang);
+    Some((db, d, style))
+}
+
+/// The kind the entry is written as: the chosen one, else the one the idea's words suggest
+fn kind_of(db: &Connection, wid: i64, d: &Draft) -> String {
+    let chosen = d.text("kind");
+    if !chosen.is_empty() {
+        return chosen;
+    }
+    super::create_ctx::kind_hint_of(db, wid, &d.idea).unwrap_or_default()
+}
+
+/// Step "write" (4.3): the text first, saved as soon as it is there; then one request that reads tags, connections and the template's fields out of it
+async fn write(cfg: &Config, q: &Request, m: &Model) {
+    let (user, temperature, budget, kind) = {
+        let Some((db, d, style)) = draft_and_style(cfg, q) else { return };
+        let kind = kind_of(&db, q.wid, &d);
+        let query = format!("{} {}", d.idea, d.text("name"));
+        let world = steps::brief(&db, q.wid, q.pid, &kind, &query, m.tier, m.wide, m.window);
+        (steps::write_request(&db, q.wid, &d, &kind, &world, &style), steps::temperature(&style), steps::write_budget(&style), kind)
+    };
+    let (text, cut, looped) = match ask_text(cfg, q, m, steps::write_system(), &user, temperature, budget).await {
+        Ok(x) => x,
+        Err(why) => return fail(cfg, q, &why),
+    };
+    let Some(written) = steps::read_written(&text) else { return fail(cfg, q, "The model's answer held no text for an entry") };
+    let note = if looped { LOOPED } else { "" };
+    let tags = written.tags.join(", ");
+    let cut_in = if written.secrets.is_empty() { "body" } else { "gm_note" };
+    let saved = commit(cfg, q, |_, d| {
+        d.offers.clear();
+        fill_or_offer(d, "kind", json!(if d.text("kind").is_empty() { kind.clone() } else { String::new() }), false, "");
+        for (key, value) in [("name", &written.name), ("summary", &written.summary), ("body", &written.body), ("gm_note", &written.secrets), ("tags", &tags)] {
+            fill_or_offer(d, key, json!(value), cut && key == cut_in, "");
+        }
+        d.run.insert("phase".into(), json!("facts"));
+        d.run.insert("cut".into(), json!(cut));
+        d.run.insert("cut_in".into(), json!(cut_in));
+    });
+    if !saved {
+        return;
+    }
+    // the facts
+    let (kinds, labels) = {
+        let Some((db, d, _)) = draft_and_style(cfg, q) else { return };
+        let chosen = d.text("kind");
+        let kinds = if chosen.is_empty() { super::gen::world_kinds(&db, q.wid, &[]) } else { vec![chosen.clone()] };
+        let labels: Vec<String> = entity_draft::template_of(&db, q.wid, &d, &chosen).map(|t| crate::entity_fields::template_fields(&db, t).into_iter().filter(|f| f.ftype != "list").map(|f| f.label).take(24).collect()).unwrap_or_default();
+        (kinds, labels)
+    };
+    let found = if wanted(cfg, q.jid) { prose::extract(&m.backend, &m.name, m.tier.name(), &kinds, &labels, std::slice::from_ref(&written.entry)).await } else { None };
+    commit(cfg, q, |db, d| {
+        let mut notes: Vec<String> = if note.is_empty() { vec![] } else { vec![note.to_string()] };
+        match found.as_deref().and_then(|f| prose::found_for(f, &written.entry, 0)) {
+            Some(found) => notes.extend(apply_facts(db, q.wid, d, &written, found)),
+            None => notes.push("Tags and fields were not filled.".into()),
+        }
+        finish(db, q, d, cut, cut_in, &notes.join(" "));
+    });
+}
+
+/// What the extraction read, into the empty fields. Returns the notes for the GM.
+fn apply_facts(db: &Connection, wid: i64, d: &mut Draft, written: &steps::Written, found: &Map<String, Value>) -> Vec<String> {
+    let mut notes = Vec::new();
+    let (facts, check) = prose::draft(&written.entry, Some(found), "");
+    let text = |k: &str| facts.get(k).and_then(Value::as_str).unwrap_or("").to_string();
+    // a secret the extraction found in the public text leaves it, where the text is still the AI's own
+    for (key, was, now) in [("body", &written.body, text("body")), ("summary", &written.summary, text("summary")), ("gm_note", &written.secrets, text("secrets"))] {
+        if *was == now {
+            continue;
+        }
+        let untouched = d.fields.get(key).is_some_and(|f| f["by"] == "ai") && d.text(key) == *was;
+        if untouched {
+            set_by_ai(d, key, json!(now));
+        } else {
+            fill_or_offer(d, key, json!(now), false, "");
+        }
+    }
+    if check {
+        notes.push("Check the public text: the model named a secret that could not be found in it.".to_string());
+    }
+    if d.text("kind").is_empty() {
+        if let Some(k) = found.get("kind").and_then(Value::as_str).and_then(|k| super::normalize_entity_kind(db, wid, k)) {
+            fill_or_offer(d, "kind", json!(k), false, "");
+        }
+    }
+    let kind = d.text("kind");
+    if let Some(sub) = found.get("subtype").and_then(Value::as_str).and_then(|s| steps::subtype_of(&steps::subtypes_of(db, wid, &kind), s)) {
+        fill_or_offer(d, "subtype", json!(sub), false, "");
+    }
+    let tags: Vec<String> = facts.get("tags").and_then(Value::as_array).into_iter().flatten().filter_map(|t| t.as_str().map(str::to_string)).collect();
+    if !tags.is_empty() {
+        fill_or_offer(d, "tags", json!(tags.join(", ")), false, "");
+    }
+    if steps::is_empty(&d.value("relations")) {
+        let links = steps::relations_of(db, wid, facts.get("relations").unwrap_or(&Value::Null));
+        if !links.is_empty() {
+            set_by_ai(d, "relations", json!(links));
+        }
+    }
+    if let Some(f) = facts.get("fields").and_then(Value::as_object) {
+        let (values, left) = steps::template_values(db, entity_draft::template_of(db, wid, d, &kind), f);
+        for (id, v) in values {
+            fill_or_offer(d, &format!("tf:{id}"), v, false, "");
+        }
+        if !left.is_empty() {
+            notes.push(format!("Left out: {}.", left.join(", ")));
+        }
+    }
+    notes
+}
+
+/// "Continue writing": the last part of the cut text goes out, what comes back is added to it (with one step back)
+async fn continue_writing(cfg: &Config, q: &Request, m: &Model) {
+    let (at, user, temperature, budget) = {
+        let Some((_, d, style)) = draft_and_style(cfg, q) else { return };
+        let at = if d.run.get("cut_in").and_then(Value::as_str) == Some("gm_note") { "gm_note" } else { "body" };
+        (at, steps::continue_request(&d.text(at), &style), steps::temperature(&style), steps::write_budget(&style))
+    };
+    let (text, cut, looped) = match ask_text(cfg, q, m, steps::write_system(), &user, temperature, budget).await {
+        Ok(x) => x,
+        Err(why) => return fail(cfg, q, &why),
+    };
+    // a model that opens with its Secrets part is heard: those lines do not join the public text
+    let Some(entry) = prose::parse(&format!("# x\n{text}")).into_iter().next() else { return fail(cfg, q, "The model added nothing") };
+    let (more, secret) = if at == "body" { (entry.body, entry.secrets) } else { (text.trim().to_string(), String::new()) };
+    if more.is_empty() && secret.is_empty() {
+        return fail(cfg, q, "The model added nothing");
+    }
+    commit(cfg, q, |db, d| {
+        let old = d.text(at);
+        if !more.is_empty() {
+            let joint = if old.trim_end().ends_with(['.', '!', '?', '…']) { "\n\n" } else { " " };
+            let whole: String = format!("{}{joint}{more}", old.trim_end()).chars().take(drafts::MAX_BODY).collect();
+            d.undo.insert(at.to_string(), json!({"v": old, "by": d.fields.get(at).map(|f| f["by"].clone()).unwrap_or(json!("gm"))}));
+            set_by_ai(d, at, json!(whole));
+        }
+        if !secret.is_empty() {
+            fill_or_offer(d, "gm_note", json!(secret), false, "");
+        }
+        finish(db, q, d, cut, at, if looped { LOOPED } else { "" });
+    });
+}
+
+/// Step "field" (4.4): one field, on the GM's wish
+async fn field(cfg: &Config, q: &Request, m: &Model) {
+    let (target, user, before, kind, temperature, budget) = {
+        let Some((db, d, style)) = draft_and_style(cfg, q) else { return };
+        let Some(target) = steps::target(&db, q.wid, &d, &q.field) else { return fail(cfg, q, "There is no AI help for this field") };
+        let kind = kind_of(&db, q.wid, &d);
+        let query = format!("{} {}", d.idea, d.text("name"));
+        let world = steps::brief(&db, q.wid, q.pid, &kind, &query, m.tier, m.wide, m.window);
+        let before = steps::current(&d, &q.field);
+        let user = steps::field_request(&db, q.wid, &d, &target, &q.how, &q.wish, &world, &style);
+        let budget = steps::field_budget(&target, &q.how, &before, &style);
+        (target, user, before, kind, steps::temperature(&style), budget)
+    };
+    let answered: Result<(Vec<Value>, bool, String), String> = if target.several() {
+        match super::gen::items(&m.backend, &m.name, steps::FIELD_SYSTEM, &user, temperature).await {
+            Ok(list) => match super::writes::open(cfg) {
+                Some(db) => {
+                    let options = steps::read_options(&db, q.wid, q.pid, &target, &kind, list);
+                    if options.is_empty() { Err("The model gave no usable suggestion".into()) } else { Ok((options.into_iter().map(Value::String).collect(), false, String::new())) }
+                }
+                None => return,
+            },
+            Err(e) => Err(e),
+        }
+    } else {
+        match ask_text(cfg, q, m, steps::FIELD_SYSTEM, &user, temperature, budget).await {
+            Ok((text, cut, looped)) => steps::read_field(&target, &q.how, &before, &text).map(|(v, note)| (vec![json!(v)], cut, if looped { LOOPED.to_string() } else { note })),
+            Err(e) => Err(e),
+        }
+    };
+    let (mut options, cut, note) = match answered {
+        Ok(x) => x,
+        Err(why) => return fail(cfg, q, &why),
+    };
+    commit(cfg, q, |db, d| {
+        let empty = steps::current(d, &target.key).trim().is_empty();
+        d.offers.remove(&target.key);
+        if empty {
+            let first = options.remove(0);
+            fill_or_offer(d, &target.key, first, cut, &note);
+        }
+        options.retain(|o| o.as_str() != Some(steps::current(d, &target.key).as_str()));
+        if !options.is_empty() {
+            d.offers.insert(target.key.clone(), offer_of(options, cut, &note));
+        }
+        finish(db, q, d, false, "body", &note);
+    });
+}
+
+// ── using a suggestion ──────────────────────────────────────────────────────────────────────────────────────────────────
+
+/// `POST …/entity-drafts/{did}/offer` `{field, action: use|add|dismiss|undo, index?, rev}`
+pub(super) fn offer(cfg: &Config, db: &Connection, wid: i64, pid: i64, did: i64, input: &Map<String, Value>) -> Response<Body> {
+    let field = input.get("field").and_then(Value::as_str).unwrap_or("").to_string();
+    let action = input.get("action").and_then(Value::as_str).unwrap_or("").to_string();
+    let index = input.get("index").and_then(Value::as_u64).unwrap_or(0) as usize;
+    let seen = input.get("rev").and_then(Value::as_i64).unwrap_or(0);
+    if entity_draft::load(db, wid, pid, did).is_none() {
+        return entity_draft::missing_draft();
+    }
+    if db.execute_batch("BEGIN IMMEDIATE").is_err() {
+        return super::detail(StatusCode::SERVICE_UNAVAILABLE, "The database is busy; try again");
+    }
+    let done = (|| -> Result<(), (StatusCode, String)> {
+        let no = |s: StatusCode, w: &str| (s, w.to_string());
+        let mut d = entity_draft::fetch(db, wid, pid, did).ok_or_else(|| no(StatusCode::NOT_FOUND, "No such draft in this project"))?;
+        if d.status != "open" {
+            return Err(no(StatusCode::CONFLICT, "This draft has already made its entity"));
+        }
+        let template = field.strip_prefix("tf:").map(str::to_string);
+        let key = if template.is_some() { "fields".to_string() } else { field.clone() };
+        if action == "dismiss" {
+            d.offers.remove(&field).ok_or_else(|| no(StatusCode::NOT_FOUND, "That suggestion is gone"))?;
+        } else {
+            if seen != d.rev(&key) {
+                return Err(no(StatusCode::CONFLICT, "The field was changed meanwhile: look again"));
+            }
+            let now = match &template {
+                Some(id) => d.value("fields").get(id).cloned().unwrap_or_else(|| json!("")),
+                None => d.value(&key),
+            };
+            let by = d.fields.get(&key).map(|f| f["by"].clone()).unwrap_or_else(|| json!("gm"));
+            let (value, by_now) = match action.as_str() {
+                "use" | "add" => {
+                    let chosen = d.offers.get(&field).and_then(|o| o["options"].get(index)).cloned().ok_or_else(|| no(StatusCode::NOT_FOUND, "That suggestion is gone"))?;
+                    let value = if action == "add" {
+                        if !matches!(key.as_str(), "body" | "gm_note") {
+                            return Err(no(StatusCode::BAD_REQUEST, "Only the description and the GM note can be added to"));
+                        }
+                        let old = d.text(&key);
+                        let add = chosen.as_str().unwrap_or("");
+                        json!(if old.trim().is_empty() { add.to_string() } else { format!("{}\n\n{add}", old.trim_end()) })
+                    } else {
+                        chosen
+                    };
+                    d.undo.insert(field.clone(), json!({"v": now, "by": by}));
+                    d.offers.remove(&field);
+                    (value, json!("ai"))
+                }
+                "undo" => {
+                    let back = d.undo.remove(&field).ok_or_else(|| no(StatusCode::NOT_FOUND, "There is nothing to undo"))?;
+                    (back["v"].clone(), back["by"].clone())
+                }
+                _ => return Err(no(StatusCode::BAD_REQUEST, "action must be use, add, dismiss or undo")),
+            };
+            let value = match &template {
+                Some(id) => {
+                    let mut all = d.value("fields").as_object().cloned().unwrap_or_default();
+                    all.insert(id.clone(), value);
+                    Value::Object(all)
+                }
+                None => value,
+            };
+            // an undone empty kind or text is kept as it was; anything else is held to the field's own limits
+            let value = if value.is_null() { value } else { entity_draft::accept(db, wid, &key, &value).map_err(|e| (StatusCode::BAD_REQUEST, e))? };
+            let rev = d.rev(&key);
+            let mut entry = json!({"v": value, "rev": rev + 1, "by": by_now});
+            if let Some(id) = &template {
+                let mut ids = ai_ids(&d, value.as_object().unwrap_or(&Map::new()));
+                if action == "use" {
+                    ids.push(json!(id));
+                }
+                entry["ai"] = Value::Array(ids);
+            }
+            d.fields.insert(key, entry);
+        }
+        db.execute("UPDATE ai_entity_drafts SET fields_json=?1, offers_json=?2, undo_json=?3, updated_at=?4 WHERE id=?5",
+            params![Value::Object(d.fields).to_string(), Value::Object(d.offers).to_string(), Value::Object(d.undo).to_string(), super::now_secs(), did])
+            .map_err(|_| no(StatusCode::INTERNAL_SERVER_ERROR, "Could not save the draft"))?;
+        Ok(())
+    })();
+    if let Err((status, why)) = done {
+        let _ = db.execute_batch("ROLLBACK");
+        return super::detail(status, &why);
+    }
+    if db.execute_batch("COMMIT").is_err() {
+        let _ = db.execute_batch("ROLLBACK");
+        return super::detail(StatusCode::INTERNAL_SERVER_ERROR, "Could not save the draft");
+    }
+    match entity_draft::fetch(db, wid, pid, did) {
+        Some(d) => entity_draft::answer(cfg, db, wid, pid, &d, StatusCode::OK),
+        None => entity_draft::missing_draft(),
+    }
+}

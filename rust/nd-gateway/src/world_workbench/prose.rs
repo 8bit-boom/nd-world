@@ -270,6 +270,15 @@ fn entry(name: String, lines: &[&str]) -> Entry {
     e
 }
 
+/// Does the text name its entry: a `# Name` line at the top, or a name line with a summary under it? A layout's own heading ("## Overview") is no name.
+pub(super) fn named(text: &str) -> bool {
+    let lines = prose_lines(text);
+    if lines.iter().find(|l| !l.trim().is_empty()).is_some_and(|l| l.trim_start().starts_with("# ") && heading(l).is_some()) {
+        return true;
+    }
+    starts(&lines).first().is_some_and(|(at, _)| entry_soon(&lines, *at))
+}
+
 /// The entries a prose answer holds; empty when it holds none (a question, a plain reply)
 pub(super) fn parse(text: &str) -> Vec<Entry> {
     let lines = prose_lines(text);
