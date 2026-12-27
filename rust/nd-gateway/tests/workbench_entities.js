@@ -249,3 +249,19 @@ test('"Ask others" keeps what the GM picked, not what was only preselected', () 
   const got = E.picks(values, { a: true }, { items: [{ id: 'c', choices: ['sent'], other: '' }] });
   assert.deepEqual(got, [values[0], { id: 'c', choices: ['sent'], other: '' }]);
 });
+
+test('a warning of an edit is a sentence with its parts', () => {
+  assert.deepEqual(E.warningLine({ code: 'links', n: 2, list: ['/entity/1', 'Iron Guild'] }).vars.list, '/entity/1, Iron Guild');
+  assert.equal(E.warningLine({ code: 'headings', n: 9, list: ['A'] }).vars.list, 'A …');
+  assert.equal(E.warningLine({ code: 'hidden', n: 1 }).text, 'This would drop GM-only or hidden blocks: {n}.');
+  assert.equal(E.warningLine({ code: 'something new' }).text, 'Check this change.');
+});
+
+test('the review ticks only what drops and reveals nothing, and sends only what is ticked', () => {
+  const item = (key, extra) => Object.assign({ key, mode: 'replace', hash: 'h-' + key, warnings: [], leak: false, conflict: false, blocked: null }, extra);
+  const items = [item('summary'), item('body', { warnings: [{ code: 'links' }] }), item('tags', { conflict: true }), item('name', { blocked: 'Too long' }), item('folder', { leak: true })];
+  assert.deepEqual(items.map(E.startsPicked), [true, false, false, false, false]);
+  const sent = E.savePayload(items, { summary: true, tags: true, name: true, folder: true }, { folder: true, body: true });
+  assert.deepEqual(sent, { fields: { summary: { mode: 'replace', hash: 'h-summary' }, folder: { mode: 'replace', hash: 'h-folder' } }, reveal: ['folder'] });
+  assert.deepEqual(E.savePayload(items, {}, {}), { fields: {}, reveal: [] });
+});

@@ -257,7 +257,12 @@
         if (!r.ok) { local = t(r.data.detail || "Could not save the settings"); draw(); }
       };
     });
-    $("wb-ent-write").onclick = () => { ui.go("form"); start({ step: "write" }); };
+    $("wb-ent-write").onclick = () => {
+      ui.go("form");
+      // on an entity that exists only the description is rewritten, as a suggestion under it
+      if (ui.draft().target_id) start({ step: "field", field: "body", how: value("body").trim() ? "improve" : "suggest" });
+      else start({ step: "write" });
+    };
 
     return {
       draw, start, ready, running, busy,

@@ -1,7 +1,15 @@
-{# The Entities tab (docs/ENTITIES_TAB_PLAN.md): one tab that makes one entity. static/js/workbench-entities-ui.js fills it. #}
+{# The Entities tab (docs/ENTITIES_TAB_PLAN.md): one tab that makes one entity, or edits one that exists (workbench-entities-edit.js). static/js/workbench-entities-ui.js fills it. #}
 <div id="wb-ent" class="wb-ent" data-wb-section="entities" style="display:none">
   <div id="wb-ent-start">
-    <button type="button" class="save-chat-btn wb-ent-primary" id="wb-ent-new">New entity</button>
+    <div class="wb-ent-actions">
+      <button type="button" class="save-chat-btn wb-ent-primary" id="wb-ent-new">New entity</button>
+      <button type="button" class="new-chat-btn" id="wb-ent-edit" aria-expanded="false" aria-controls="wb-ent-pick">Edit an existing entity</button>
+    </div>
+    <div id="wb-ent-pick" class="wb-ent-field" hidden>
+      <label for="wb-ent-pick-search">Which entity do you want to edit?</label>
+      <input type="search" id="wb-ent-pick-search" class="wb-input" placeholder="Search all entities…" autocomplete="off">
+      <div class="wb-ent-found" id="wb-ent-pick-found"></div>
+    </div>
     <p class="wb-ent-msg" id="wb-ent-start-msg" role="status"></p>
     <h3>In progress</h3>
     <ul class="wb-ent-rows" id="wb-ent-list"></ul>
@@ -18,6 +26,15 @@
       <span>Text from this device was not saved:</span>
       <button type="button" class="new-chat-btn" id="wb-ent-restore-yes">Restore</button>
       <button type="button" class="new-chat-btn" id="wb-ent-restore-no">Discard</button>
+    </div>
+
+    <div id="wb-ent-editing" class="wb-ent-editing" hidden>
+      <span id="wb-ent-editing-text"></span>
+      <a class="new-chat-btn" id="wb-ent-editing-open" target="_blank" rel="noopener">Open it</a>
+    </div>
+    <div id="wb-ent-savedbox" class="wb-ent-notice" hidden>
+      <span id="wb-ent-savedbox-text" role="status"></span>
+      <button type="button" class="new-chat-btn" id="wb-ent-unsave">Undo</button>
     </div>
 
     <div id="wb-ent-work">
@@ -38,11 +55,11 @@
 
       <section id="wb-ent-idea" aria-label="Idea">
         <div class="wb-ent-field" data-field="idea">
-          <label for="wb-ent-idea-box">What do you want to make? A few words are enough.</label>
+          <label for="wb-ent-idea-box" id="wb-ent-idea-label">What do you want to make? A few words are enough.</label>
           <textarea id="wb-ent-idea-box" class="wb-input" rows="4" maxlength="4000"></textarea>
           <button type="button" class="new-chat-btn" id="wb-ent-mic" aria-label="Dictate the idea">🎤</button>
         </div>
-        <div class="wb-ent-field">
+        <div class="wb-ent-field" id="wb-ent-idea-kind-box">
           <label for="wb-ent-idea-kind">Kind</label>
           <select id="wb-ent-idea-kind" class="wb-input"></select>
         </div>
@@ -115,6 +132,7 @@
       <div class="wb-ent-columns" id="wb-ent-columns">
         <section id="wb-ent-form" aria-label="Form">
           <p class="wb-ent-off" id="wb-ent-off-form" hidden>AI help is off. Everything else here works without it.</p>
+          <p class="wb-sub" id="wb-ent-fixed" hidden>Kind, template and who can see it are changed on the entity page.</p>
           <div class="wb-ent-field" data-field="name">
             <label for="wb-ent-name">Name *</label>
             <input type="text" id="wb-ent-name" class="wb-input" maxlength="120" autocomplete="off">
@@ -150,6 +168,7 @@
           <div class="wb-ent-field" data-field="fields" id="wb-ent-fields"></div>
           <div class="wb-ent-field" data-field="relations">
             <label for="wb-ent-search">Connections</label>
+            <ul class="wb-ent-have" id="wb-ent-have" hidden></ul>
             <ul class="wb-ent-rows" id="wb-ent-relations"></ul>
             <input type="search" id="wb-ent-search" class="wb-input" placeholder="Find an entity to connect…" autocomplete="off">
             <div class="wb-ent-found" id="wb-ent-found"></div>
@@ -157,6 +176,7 @@
           <div class="wb-ent-field" data-field="gm_note">
             <label for="wb-ent-gm-note">GM note</label>
             <p class="wb-sub">Only you see this. Saved as a hidden note on the entity.</p>
+            <p class="wb-sub" id="wb-ent-gm-which" hidden></p>
             <textarea id="wb-ent-gm-note" class="wb-input" rows="4" maxlength="60000"></textarea>
           </div>
           <div class="wb-ent-field" data-field="folder">
@@ -175,6 +195,8 @@
           <div class="wb-ent-pv" id="wb-ent-pv"></div>
         </section>
       </div>
+
+      <section id="wb-ent-review" aria-label="Review changes" hidden></section>
 
       <div class="wb-ent-bar" id="wb-ent-bar">
         <div class="wb-ent-ask" id="wb-ent-ask" role="alert" hidden></div>

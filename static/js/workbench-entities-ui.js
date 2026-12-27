@@ -26,6 +26,9 @@
   let questions = null;
   // the Ideas step (workbench-entities-ideas.js)
   let ideas = null;
+  // editing an entity that exists (workbench-entities-edit.js)
+  let editor = null;
+  const editing = () => !!(draft && draft.target_id);
 
   const api = (path) => "/api/ai/projects/" + pid + path;
   async function call(method, path, body) {
@@ -56,11 +59,13 @@
     list.replaceChildren();
     drafts.forEach((d) => {
       const li = el("li", "wb-ent-row");
-      const name = d.name || d.idea;
+      const edit = !!d.target_id;
+      const name = edit ? d.target_name || d.name : d.name || d.idea;
       const open = btn("", () => openDraft(d.id), "new-chat-btn wb-ent-open-row");
       const title = el("strong", "", name || t("Untitled draft"));
       if (name) own(title);
-      const meta = el("span", "wb-sub", [kindLabel(d.kind), t({ idea: "Idea", questions: "Questions", ideas: "Ideas for it", form: "Form", preview: "Preview" }[d.step] || "Form"), new Date(d.updated_at * 1000).toLocaleString()].filter(Boolean).join(" · "));
+      const state = !edit ? "" : d.pending ? t("Changes waiting: {n}", { n: d.pending }) : d.saved ? t("Saved") : t("No changes yet");
+      const meta = el("span", "wb-sub", [edit ? t("Editing") : "", state, kindLabel(d.kind), t({ idea: "Idea", questions: "Questions", ideas: "Ideas for it", form: "Form", preview: "Preview" }[d.step] || "Form"), new Date(d.updated_at * 1000).toLocaleString()].filter(Boolean).join(" · "));
       open.append(title, meta);
       const del = btn("Delete", async () => {
         if (!root.confirm(t("Delete the draft “{name}”? This cannot be undone.", { name: name || t("Untitled draft") }))) return;
@@ -69,7 +74,7 @@
         if (remembered() === d.id) remember(0);
         loadList();
       }, "new-chat-btn wb-ent-del");
-      li.append(open, del, el("span", "wb-ent-warn", t("⚠ Deleting a draft cannot be undone. Entities already made are not touched.")));
+      li.append(open, del, el("span", "wb-ent-warn", t(edit ? "⚠ Deleting this draft cannot be undone. The entity itself is not touched." : "⚠ Deleting a draft cannot be undone. Entities already made are not touched.")));
       list.appendChild(li);
     });
     if (!drafts.length) list.appendChild(el("li", "wb-sub", t("Nothing in progress.")));
@@ -97,6 +102,7 @@
   function leave() {
     clearTimeout(previewTimer);
     if (ai) ai.leave();
+    if (editor) editor.leave();
     if (queue) { const q = queue; persist(q, copyKey()); q.flush().then(() => q.stop()); }
     queue = null; draft = null;
   }
@@ -140,6 +146,7 @@
         if (queue !== q) return;
         if (answer.checks) draft.checks = answer.checks;
         if (answer.offers) { draft.offers = answer.offers; draft.undo = answer.undo; }
+        if (answer.edit) { draft.edit = answer.edit; editor.draw(); drawIssues(); drawBar(); }
         drawWarnings(); ai.draw(); schedulePreview();
       },
     });
@@ -151,6 +158,7 @@
     fill();
     questions.open();
     ideas.open();
+    editor.open();
     ai.open();
     showStep(queue.step());
   }
@@ -165,9 +173,12 @@
     draft.run = fresh.run;
     draft.ask = fresh.ask;
     draft.ideas = fresh.ideas;
+    draft.edit = fresh.edit;
     const changed = queue.merge(fresh);
     if (changed.length) { fill(changed); schedulePreview(0); }
     else drawWarnings();
+    editor.draw();
+    drawIssues(); drawBar();
     ai.draw();
   }
 
@@ -199,7 +210,9 @@
     if (subs.length) {
       input = el("select", "wb-input");
       const known = subs.find((s) => s.toLowerCase() === value.toLowerCase());
-      options(input, [["", "—"]].concat(subs.map((s) => [s, s])), known || "");
+      // a subtype the entity already has stays visible, listed or not
+      const extra = editing() && value && !known ? [[value, value, true]] : [];
+      options(input, [["", "—"]].concat(subs.map((s) => [s, s]), extra), known || (extra.length ? value : ""));
     } else {
       input = el("input", "wb-input");
       input.type = "text"; input.maxLength = 64; input.value = value;
@@ -312,6 +325,7 @@
     else if (want("subtype")) drawSubtype();
     if (want("kind") || want("template_id") || want("fields")) drawTemplate();
     if (want("relations")) drawRelations();
+    if (editor) editor.draw();
     if (ai) ai.draw(true);
     const folders = $("wb-ent-folders");
     folders.replaceChildren(...world.folders.map((f) => { const o = el("option"); o.value = f; return o; }));
@@ -343,6 +357,7 @@
       const box = at(k);
       if (box) box.appendChild(el("div", "wb-ent-issue", t(queue.errors()[k])));
     });
+    if (editor) editor.issues();
   }
   function drawWarnings() {
     const list = $("wb-ent-warnings");
@@ -352,6 +367,7 @@
   }
   function drawBar() {
     if (!queue) return;
+    if (editing()) { editor.bar(); return; }
     const v = queue.values();
     const need = E().missing(v);
     let line;
@@ -379,6 +395,7 @@
     $("wb-ent-columns").hidden = !form;
     $("wb-ent-columns").dataset.show = s;
     $("wb-ent-bar").hidden = !form;
+    if (editor) editor.close();
     if (form) schedulePreview(0);
     if (s === "ideas" && ideas) { ideas.draw(); ideas.refresh(); }
   }
@@ -418,6 +435,7 @@
   }
   async function create(allowDuplicate) {
     if (!queue) return;
+    if (editing()) { editor.review(); return; }
     const need = E().missing(queue.values());
     $("wb-ent-ask").hidden = true;
     if (need.length) { jumpTo(need[0]); return; }
@@ -490,8 +508,9 @@
     if (wired) return;
     wired = true;
     ai = root.wbEntAi({ $, t, el, btn, own, call, adopt, go, draft: () => draft, queue: () => queue, world: () => world, pid: () => pid, drawTemplate, drawQuestions: () => questions.draw(), drawIdeas: () => ideas.draw() });
+    editor = root.wbEntEdit({ $, t, el, btn, own, call, adopt, go, openDraft, showStep, jumpTo, draft: () => draft, queue: () => queue, world: () => world, pid: () => pid, ai });
     ideas = root.wbEntIdeas({ $, t, el, btn, own, call, adopt, go, openField, draft: () => draft, queue: () => queue, world: () => world, pid: () => pid, template: templateNow, ai });
-    questions = root.wbEntAsk({ $, t, el, btn, own, call, adopt, go, draft: () => draft, queue: () => queue, pid: () => pid, ai, answered: () => { ideas.suggestOnce(); go("ideas"); } });
+    questions = root.wbEntAsk({ $, t, el, btn, own, call, adopt, go, draft: () => draft, queue: () => queue, pid: () => pid, ai, answered: () => { if (editing()) { go("idea"); return; } ideas.suggestOnce(); go("ideas"); } });
     $("wb-ent-new").onclick = () => newDraft();
     $("wb-ent-another").onclick = () => newDraft();
     $("wb-ent-back").onclick = () => { remember(0); showStart(); };

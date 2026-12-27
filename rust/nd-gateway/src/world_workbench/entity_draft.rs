@@ -303,7 +303,7 @@ pub(super) fn create_draft(cfg: &Config, db: &Connection, wid: i64, pid: i64, us
         let Some(k) = super::normalize_entity_kind(db, wid, k) else { return super::detail(StatusCode::BAD_REQUEST, "Unknown entity kind for this world") };
         fields.insert("kind".into(), json!({"v": k, "rev": 1, "by": "gm"}));
     }
-    let open: i64 = db.query_row("SELECT COUNT(*) FROM ai_entity_drafts WHERE project_id=?1 AND world_id=?2 AND status='open'", params![pid, wid], |r| r.get(0)).unwrap_or(0);
+    let open: i64 = db.query_row("SELECT COUNT(*) FROM ai_entity_drafts WHERE project_id=?1 AND world_id=?2 AND status='open' AND target_id=0", params![pid, wid], |r| r.get(0)).unwrap_or(0);
     if open >= MAX_OPEN {
         return super::detail(StatusCode::CONFLICT, "This project already has 50 drafts in progress. Delete one you no longer need; nothing is deleted by itself.");
     }
@@ -452,8 +452,9 @@ pub(super) fn save(db: &Connection, wid: i64, pid: i64, did: i64, input: &Map<St
             let now = fetch(db, wid, pid, did);
             let checks = now.as_ref().map(|d| checks(db, wid, pid, d));
             let offers = now.as_ref().map(|d| d.offers.clone());
+            let edit = now.as_ref().filter(|d| d.target > 0).map(|d| super::entity_edit::view(db, wid, d));
             let undo = now.map(|d| d.undo.keys().cloned().collect::<Vec<_>>());
-            super::reply(StatusCode::OK, &json!({"ok": true, "saved": saved, "conflicts": conflicts, "errors": errors, "checks": checks, "offers": offers, "undo": undo}))
+            super::reply(StatusCode::OK, &json!({"ok": true, "saved": saved, "conflicts": conflicts, "errors": errors, "checks": checks, "offers": offers, "undo": undo, "edit": edit}))
         }
         other => {
             let _ = db.execute_batch("ROLLBACK");
@@ -534,7 +535,10 @@ fn preview_html(db: &Connection, wid: i64, d: &Draft, as_player: bool) -> Option
     if !rows.is_empty() {
         h.push_str(&format!("<dl class=\"wb-ent-pv-fields\">{rows}</dl>"));
     }
-    let links: String = d.value("relations").as_array().cloned().unwrap_or_default().iter().filter_map(|r| {
+    // an entity being edited shows what it is connected to already, then the new connections
+    let mut all: Vec<Value> = if d.target > 0 { super::entity_edit::connections(db, wid, d.target).into_iter().filter(|r| r["out"] == json!(true)).collect() } else { vec![] };
+    all.extend(d.value("relations").as_array().cloned().unwrap_or_default());
+    let links: String = all.iter().filter_map(|r| {
         let id = r["to_id"].as_i64().unwrap_or(0);
         let target: Option<(String, bool)> = db.query_row("SELECT name, COALESCE(visible_to_players,1) FROM entities WHERE id=?1 AND world_id=?2", params![id, wid], |x| Ok((x.get(0)?, x.get::<_, i64>(1)? != 0))).optional().ok().flatten();
         let relation = r["type"].as_str().filter(|t| !t.trim().is_empty()).unwrap_or("related to");

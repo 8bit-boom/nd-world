@@ -22,6 +22,7 @@ list is dominated by invalid/test-only probes and the explicit exceptions above,
 - [x] Pass 2 (ET-10 .. ET-14): "Write it now", ✨ help per field, suggestions with Undo, Stop, Continue writing, settings. Tested against a scripted Studio only.
 - [x] Pass 3 (ET-20 .. ET-22): a Questions step with clickable cards for every kind (built-in sets when the model's answer is unusable), several answers, skip, two more rounds; answers are facts for the writing. Scripted Studio only, not tested with a real model.
 - [x] Pass 4 (ET-30 .. ET-33): an "Ideas for it" step: kind, names, connections, hooks, gaps, "Already in the world?" with Put this into it instead, and a contradiction check by button. Nothing is applied without a press. Scripted Studio only; not tested with a real model or a real phone.
+- [x] Pass 5 (ET-40): the tab also edits an entity that exists: search any kind, the same AI help, a review of current and resulting text with what a replacement would drop, pick fields, Save, Undo. Scripted Studio only; not tested with a real model or a real phone.
 - [ ] Owner: a check with real models on a restored copy (`WORKBENCH_REAL_MODEL_CHECKLIST.md`, "Entities tab").
 
 ## Hint button (2026-12-27, branch `claude/github-repos-review-nett3f`)

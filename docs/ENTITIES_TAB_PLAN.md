@@ -436,6 +436,17 @@ Tests: Rust: invented and repeated numbers dropped; lines form; a name already i
 
 A check with real models on a restored copy: Qwen 3.5 9B and the low-quant 27B, English and Russian, five kinds each. Nothing in the Workbench has been confirmed with a real model yet (`FORK_STATUS.md`), so until the owner has done this, the docs must say "tested against a scripted Studio only".
 
+### Pass 5: editing an entity that exists (ET-40)
+
+The start of the tab offers **New entity** or **Edit an existing entity** (a search over every entity). Code: `world_workbench/entity_edit.rs`, `static/js/workbench-entities-edit.js`; tests `tests/workbench_entity_edit.rs`, `tests/browser/wb_entity_edit.test.js`.
+
+- **The draft.** A row of `ai_entity_drafts` with `target_id` and `edit_json` (the text it started from, and its saves). Its fields are the entity's own text, so questions, ✨ help and ideas work unchanged. One open draft per entity and project; at most 100 per project, apart from the 50 new ones.
+- **Editable:** name, other names, summary, description, tags, subtype, folder, template fields (not list fields), the newest GM note, and new connections. Existing connections are shown, never removed. Kind, template and visibility are changed on the entity page only. An emptied field is never saved.
+- **AI.** The idea box asks what to change. **Rewrite the description** runs the description's field help (a suggestion); `write` is refused. Hidden blocks (`[gmonly]`, `[for=]`, `[reveal=]`) and the GM note are not sent, except the note to its own field help.
+- **Review** (`POST …/review`): per changed field the current and the resulting text (Replace, Add after, Add before, Add as a section), with warnings for dropped hidden blocks, links, headings, mentions, list items or much of the text, a rename, and GM-only text or hidden names becoming readable. A field with a warning starts unticked; GM-only text needs a second tick.
+- **Save** (`POST …/apply`): composed again from the entity as it is now; refused when it differs from what was reviewed, when the field was changed elsewhere (Keep my text / Take theirs), or when it would be cut to fit. One transaction through the usual change rows, so Drafts & Changes lists it. It never creates an entity.
+- **Undo** (`POST …/unsave`): the last save, only while the entity still reads what it wrote.
+
 ## 7. Optional extras (not in the core)
 
 | | Extra | Note |

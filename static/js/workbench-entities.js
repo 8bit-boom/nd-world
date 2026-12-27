@@ -215,7 +215,37 @@
     return q;
   }
 
-  const api = { SAVE_DELAY, RETRY, missing, runView, askState, picks, readCopy, writeCopy, restorable, createQueue };
+  // ── editing an entity that exists ──
+  const WARNINGS = {
+    hidden: "This would drop GM-only or hidden blocks: {n}.",
+    links: "This would drop links: {list}",
+    headings: "This would drop headings: {list}",
+    mentions: "This would no longer mention: {list}",
+    shorter: "Most of the text would go. Words now and after: {old} and {new}.",
+    wording: "Much of the old wording would be replaced.",
+    removed: "This would remove: {list}",
+    rename: "Links written with the old name “{name}” stop working. Add it to Other names to keep them.",
+    taken: "Another entity is already called “{name}”.",
+    leak: "This puts GM-only text where players can read it.",
+    hidden_name: "Players can see this entity, and this names what they cannot: {list}",
+  };
+  // one warning of the server as { text, vars } for the translator
+  function warningLine(w) {
+    const list = w.list || [];
+    const vars = { n: w.n, old: w.old, new: w.new, name: w.name, list: list.join(", ") + (w.n > list.length ? " …" : "") };
+    return { text: WARNINGS[w.code] || "Check this change.", vars };
+  }
+  const savable = (i) => !i.blocked && !i.conflict;
+  // ticked when the review opens: only a change that drops and reveals nothing
+  const startsPicked = (i) => savable(i) && !i.leak && !(i.warnings || []).length;
+  // what "Save" sends: only the ticked fields, each with the hash of the text the GM was shown
+  function savePayload(items, picked, reveal) {
+    const fields = {};
+    (items || []).forEach((i) => { if (picked[i.key] && savable(i)) fields[i.key] = { mode: i.mode, hash: i.hash }; });
+    return { fields, reveal: Object.keys(fields).filter((k) => reveal && reveal[k]) };
+  }
+
+  const api = { warningLine, startsPicked, savable, savePayload, SAVE_DELAY, RETRY, missing, runView, askState, picks, readCopy, writeCopy, restorable, createQueue };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   root.wbEnt = api;
 })(typeof window !== "undefined" ? window : globalThis);

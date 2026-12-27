@@ -153,7 +153,8 @@
           const item = el("div", "wb-ent-dup");
           item.appendChild(own(el("p", "wb-ent-pick", e.name + " · " + kindName(e.kind))));
           const put = btn("Put this into it instead", () => putSheet({ id: e.id, name: e.name, kind: e.kind }), "new-chat-btn wb-ent-putinto");
-          item.appendChild(row(openLink("/entity/" + e.id, "Open it"), put, btn("It is a different one", () => { if (putFor === e.id) { putFor = 0; $("wb-ent-put").replaceChildren(); } act({ action: "dismiss", to: "duplicate", to_id: e.id }); })));
+          // an entity being edited is not poured into another one from here
+          item.appendChild(row(openLink("/entity/" + e.id, "Open it"), ...(d().target_id ? [] : [put]), btn("It is a different one", () => { if (putFor === e.id) { putFor = 0; $("wb-ent-put").replaceChildren(); } act({ action: "dismiss", to: "duplicate", to_id: e.id }); })));
           box.appendChild(item);
         });
         waiting.forEach((e) => box.appendChild(own(el("p", "wb-sub", t("Waiting in Drafts & Changes: {name}", { name: e.name })))));

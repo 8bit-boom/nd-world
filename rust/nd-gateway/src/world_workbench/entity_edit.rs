@@ -25,6 +25,8 @@ const MAX_FOLDER: usize = 256;
 const MAX_LIST_CHARS: usize = 500;
 /// A field value over this is never offered for saving here
 const HUGE: usize = 4_000_000;
+/// Edit drafts one project keeps (they do not count against the limit of new ones)
+const MAX_EDITS: i64 = 100;
 /// Saves a draft remembers for Undo
 const MAX_SAVES: usize = 20;
 
@@ -133,6 +135,10 @@ pub(super) fn open(cfg: &Config, db: &Connection, wid: i64, pid: i64, user_id: i
     let did = match have {
         Some(did) => did,
         None => {
+            let edits: i64 = db.query_row("SELECT COUNT(*) FROM ai_entity_drafts WHERE project_id=?1 AND world_id=?2 AND status='open' AND target_id>0", params![pid, wid], |r| r.get(0)).unwrap_or(0);
+            if edits >= MAX_EDITS {
+                return super::detail(StatusCode::CONFLICT, "This project already has many entities open for editing. Delete drafts you no longer need; nothing is deleted by itself.");
+            }
             let mut fields = Map::new();
             let mut base = now.values.clone();
             base.insert("kind".into(), json!(now.kind));
