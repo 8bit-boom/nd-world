@@ -238,7 +238,7 @@ async fn a_created_entity_has_aliases_relations_fields_a_revision_and_a_gm_note(
     assert_eq!(any, 1);
     let (note, note_vis): (String, i64) = db.query_row("SELECT content, visible_to_players FROM entity_notes WHERE entity_id=?1", [id], |r| Ok((r.get(0)?, r.get(1)?))).unwrap();
     assert_eq!(note_vis, 0, "the note is GM-only");
-    assert!(note.contains("Made in the World Workbench") && note.contains("Harbor project") && note.contains("Nobody Known"), "{note}");
+    assert!(!note.contains("World Workbench") && note.contains("Nobody Known"), "{note}");
 }
 
 #[tokio::test]

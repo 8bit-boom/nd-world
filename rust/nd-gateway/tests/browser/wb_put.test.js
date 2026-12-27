@@ -79,26 +79,26 @@ for (const look of W.LOOKS) {
     await desc.locator('.wb-paste-status', { hasText: 'Undone' }).waitFor({ timeout: 20000 });
     assert.equal(row(eid).body, 'The barracks house the guard.');
 
-    // bulk: tick both blocks, create each as a new entity, one report, Undo all
+    // bulk: tick both blocks, a summary and a description make one new entity, one report, Undo all
     await page.locator('.wb-put-pick').first().check();
     await page.locator('.wb-put-pick').nth(1).check();
     await page.locator('.wb-put-bulkbar', { hasText: '2 selected' }).waitFor();
     await page.locator('.wb-put-all').click();
     const names = page.locator('.wb-put-bulk input[type=text]');
     await names.nth(0).fill('Bulk one ' + look.name);
-    await names.nth(1).fill('Bulk two ' + look.name);
+    assert.equal(await names.count(), 1);
     await W.shot(page, 'wb43-bulk-' + look.name);
     await page.locator('.wb-put-bulk .wb-put-main').click();
     await page.locator('.wb-put-report').waitFor({ timeout: 20000 });
-    assert.match(await page.locator('.wb-put-reportline').first().innerText(), /Wrote 2/);
+    assert.match(await page.locator('.wb-put-reportline').first().innerText(), /Wrote 1/);
     const d = gw.db();
-    const made = d.prepare("SELECT visible_to_players FROM entities WHERE name IN (?, ?)").all('Bulk one ' + look.name, 'Bulk two ' + look.name);
+    const made = d.prepare("SELECT visible_to_players FROM entities WHERE name = ?").all('Bulk one ' + look.name);
     d.close();
-    assert.equal(made.length, 2);
+    assert.equal(made.length, 1);
     assert.ok(made.every((m) => m.visible_to_players === 0), 'created entities are GM only');
     await W.shot(page, 'wb43-report-' + look.name);
     await page.locator('.wb-put-undoall').click();
-    await page.locator('.wb-put-report', { hasText: 'Undid 2 writes' }).waitFor({ timeout: 20000 });
+    await page.locator('.wb-put-report', { hasText: /Undid 1 write/ }).waitFor({ timeout: 20000 });
     const d2 = gw.db();
     assert.equal(d2.prepare("SELECT COUNT(*) AS n FROM entities WHERE name LIKE ?").get('Bulk % ' + look.name).n, 0, 'Undo all removed them');
     d2.close();

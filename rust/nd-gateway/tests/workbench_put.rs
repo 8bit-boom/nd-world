@@ -296,3 +296,25 @@ async fn every_put_route_is_for_the_gm_only() {
     }
     assert_eq!(r.col(501, "summary"), "A drill yard", "nothing was written");
 }
+
+#[tokio::test]
+async fn a_search_finds_any_entity_and_a_combined_create_makes_one_without_a_note() {
+    let r = rig("put_search_create").await;
+    let db = r.db();
+    for i in 0..30 {
+        db.execute("INSERT INTO entities (id, world_id, kind, name, summary, body, visible_to_players) VALUES (?1, 1, 'location', ?2, '', '', 1)", rusqlite::params![600 + i, format!("Village {i:02}")]).unwrap();
+    }
+    let (_, all) = r.call("GET", "/api/ai/projects/11/put/entities?q=", None).await;
+    assert_eq!(all["entities"].as_array().unwrap().len(), 12, "a short list before anything is typed");
+    let (_, found) = r.call("GET", "/api/ai/projects/11/put/entities?q=village", None).await;
+    assert_eq!(found["entities"].as_array().unwrap().len(), 30, "a search shows them all");
+
+    let items = json!([{"create": {"name": "Skardheim", "kind": "location", "summary": "The court town.", "body": "Snow-built.", "tags": ""}, "target": "gm_note", "text": "", "op_id": "c-0"}]);
+    let (st, v) = r.call("POST", "/api/ai/projects/11/put/bulk", Some(json!({"items": items, "group": "c"}))).await;
+    assert_eq!(st, 200, "{v}");
+    let (n, id): (i64, i64) = db.query_row("SELECT COUNT(*), MAX(id) FROM entities WHERE name='Skardheim'", [], |x| Ok((x.get(0)?, x.get(1)?))).unwrap();
+    assert_eq!(n, 1, "{v}");
+    assert_eq!((r.col(id, "summary"), r.body(id)), ("The court town.".to_string(), "Snow-built.".to_string()));
+    let notes: i64 = db.query_row("SELECT COUNT(*) FROM entity_notes WHERE entity_id=?1", [id], |x| x.get(0)).unwrap();
+    assert_eq!(notes, 0, "no note about where it came from");
+}

@@ -27,6 +27,40 @@
     return f.startsWith("field:") ? f : "description";
   }
 
+  // blocks of an answer that are about one entity: a second name, summary or description starts the next entity
+  function groupBlocks(items) {
+    const groups = [];
+    let cur = null;
+    const one = (f) => (f === "body" ? "description" : f);
+    (items || []).forEach((it) => {
+      const f = one(String(it.field || "").toLowerCase());
+      const single = f === "name" || f === "summary" || f === "description";
+      if (!cur || (single && cur.has[f])) { cur = { items: [], has: {} }; groups.push(cur); }
+      if (single) cur.has[f] = true;
+      cur.items.push(it);
+    });
+    return groups.map((g) => g.items);
+  }
+
+  // one new entity from a group: its name, summary, tags, the description (template fields go after it under their names) and the GM note
+  function entityOf(items) {
+    const out = { name: "", summary: "", body: "", tags: "", note: "" };
+    const add = (k, text) => { out[k] = out[k] ? out[k] + "\n\n" + text : text; };
+    (items || []).forEach((it) => {
+      const text = String(it.text || "").trim();
+      if (!text) return;
+      const f = String(it.field || "").toLowerCase();
+      if (f === "name") out.name = text.split("\n")[0].trim();
+      else if (f === "summary") add("summary", text);
+      else if (f === "tags") out.tags = out.tags ? out.tags + ", " + text : text;
+      else if (f === "notes" || f === "gm_note" || f === "gm_notes") add("note", text);
+      else if (f.startsWith("field:")) add("body", "**" + (it.label || f.slice(6)) + ":** " + text);
+      else add("body", text);
+    });
+    if (!out.name) { const m = /^#+\s+(.+)$/m.exec(out.body); if (m) out.name = m[1].trim(); }
+    return out;
+  }
+
   // which modes make sense for a target (the server refuses the others with words)
   function modesFor(target) {
     const t = String(target || "");
@@ -152,7 +186,7 @@
     return "+" + p.added + " / −" + p.removed + " characters.";
   }
 
-  const api = { MODES, BASE_TARGETS, targetFor, modesFor, policyOf, primaryAction, POLICY_LABELS, WRITE_POLICY_FOR, detectIntent, badgeOf, rowLabel, pickOne, bulkLine, itemLine, undoOrder, undoLine, diffRows, sizeLine };
+  const api = { groupBlocks, entityOf, MODES, BASE_TARGETS, targetFor, modesFor, policyOf, primaryAction, POLICY_LABELS, WRITE_POLICY_FOR, detectIntent, badgeOf, rowLabel, pickOne, bulkLine, itemLine, undoOrder, undoLine, diffRows, sizeLine };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   root.wbPut = api;
 })(typeof window !== "undefined" ? window : globalThis);

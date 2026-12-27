@@ -308,11 +308,12 @@ pub(crate) fn apply_create(db: &Connection, wid: i64, pid: i64, cid: i64, user_i
                 None => unresolved.push(if ty.is_empty() { to.to_string() } else { format!("{to} ({ty})") }),
             }
         }
-        let mut note = format!("Made in the World Workbench, project “{}”, change #{cid} ({}). Check it before showing it to players.", project_name(db, wid, pid), proposal::one_line(title, 80));
-        if !unresolved.is_empty() {
-            note.push_str(&format!(" These connections matched nothing in the world: {}.", unresolved.join("; ")));
-        }
-        let note_id = di_apply::add_note(db, id, user_id, &note);
+        // no note about where it came from (the first revision says it): only what the GM would otherwise lose
+        let note_id = if unresolved.is_empty() {
+            None
+        } else {
+            di_apply::add_note(db, id, user_id, &format!("These connections matched nothing in the world: {}.", unresolved.join("; ")))
+        };
         let updated_at: String = db.query_row("SELECT COALESCE(updated_at,'') FROM entities WHERE id=?1", params![id], |r| r.get(0)).unwrap_or_default();
         Some(Created { id, updated_at, note_id, relations: made, unresolved })
     })();

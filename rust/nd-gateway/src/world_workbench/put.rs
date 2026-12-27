@@ -23,6 +23,8 @@ pub(crate) const MODES: [&str; 5] = ["replace", "after", "before", "section", "f
 pub(crate) const SECTION_HEADING: &str = "From the World Workbench";
 pub(crate) const MAX_BULK: usize = 24;
 pub(crate) const PICKER_LIMIT: usize = 12;
+/// how many a search by name shows: any entity of the world can be found
+pub(crate) const SEARCH_LIMIT: usize = 50;
 /// entities shown first because a Put went into them lately
 pub(crate) const RECENT_PUTS: usize = 5;
 /// the shortest entity name that counts as "named in the text"
@@ -459,7 +461,7 @@ pub(crate) fn entities(db: &Connection, wid: i64, pid: i64, q: &str, chat_id: i6
         out.push((rank, json!({"id": id, "kind": kind, "name": name, "summary": summary.chars().take(140).collect::<String>(), "about": is_about, "recent": is_recent, "named": named, "exact": exact})));
     }
     out.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| a.1["name"].as_str().unwrap_or("").to_lowercase().cmp(&b.1["name"].as_str().unwrap_or("").to_lowercase())));
-    json!({"ok": true, "entities": out.into_iter().take(PICKER_LIMIT).map(|x| x.1).collect::<Vec<_>>(), "about": about})
+    json!({"ok": true, "entities": out.into_iter().take(if ql.is_empty() { PICKER_LIMIT } else { SEARCH_LIMIT }).map(|x| x.1).collect::<Vec<_>>(), "about": about})
 }
 
 /// The template fields (id, label) of an entity that text can be put into

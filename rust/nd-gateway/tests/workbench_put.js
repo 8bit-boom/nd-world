@@ -84,3 +84,15 @@ test("a diff becomes rows and a size line", () => {
   assert.equal(p.sizeLine({ changed: false }), "No change: the entity already has this.");
   assert.match(p.sizeLine({ changed: true, added_note: true, added: 30 }), /new GM note of 30/);
 });
+
+test("name, summary and description of one entity are one new entity", () => {
+  const items = [{ field: "name", text: "Skardheim" }, { field: "summary", text: "The court town." }, { field: "description", text: "Snow-built." }, { field: "gm_note", text: "Secret." },
+    { field: "name", text: "Erubos" }, { field: "description", text: "Another." }];
+  const groups = p.groupBlocks(items);
+  assert.equal(groups.length, 2);
+  assert.deepEqual(p.entityOf(groups[0]), { name: "Skardheim", summary: "The court town.", body: "Snow-built.", tags: "", note: "Secret." });
+  assert.equal(p.entityOf(groups[1]).name, "Erubos");
+  // two descriptions are two entities; a heading names one that has no name block
+  assert.equal(p.groupBlocks([{ field: "description", text: "a" }, { field: "body", text: "b" }]).length, 2);
+  assert.equal(p.entityOf([{ field: "description", text: "## Skardheim\ntext" }]).name, "Skardheim");
+});

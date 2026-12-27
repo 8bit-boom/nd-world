@@ -122,15 +122,13 @@
   }
 
   // ── the picker inside a block's "Put into…" panel ──
-  function createPayload(all) {
+  // the new entity the block belongs to, when the answer holds more than one
+  function createPayload(all, field, text) {
+    const groups = P().groupBlocks((all || []).filter((b) => b.text));
+    const mine = groups.find((g) => g.some((b) => b.field === field && b.text === text)) || groups[0] || [];
+    const e = P().entityOf(mine);
     const out = {};
-    (all || []).forEach((b) => {
-      if (!b.text || b.field === root.wbPaste.NOTES) return;
-      if (b.field === "name") out.name = b.text.split("\n")[0].trim();
-      else if (b.field === "summary") out.summary = b.text;
-      else if (b.field === "tags") out.tags = b.text;
-      else if (b.field === "description" || b.field === "body") out.body = b.text;
-    });
+    ["name", "summary", "body", "tags"].forEach((k) => { if (e[k]) out[k] = e[k]; });
     return out;
   }
   function panel(block, all, field) {
@@ -150,13 +148,13 @@
     const newForm = () => {
       list.hidden = true; search.hidden = true; stage.replaceChildren();
       const f = el("div", "wb-paste-newname");
-      const name = el("input", "wb-input"); name.type = "text"; name.placeholder = "Name of the new entity"; name.setAttribute("aria-label", "Name of the new entity"); name.value = createPayload(all).name || "";
+      const name = el("input", "wb-input"); name.type = "text"; name.placeholder = "Name of the new entity"; name.setAttribute("aria-label", "Name of the new entity"); name.value = createPayload(all, field, text).name || "";
       const kind = el("select", "wb-input"); kind.setAttribute("aria-label", "Kind of the new entity");
       (ctx.kinds() || KINDS).forEach((k) => { const o = el("option", "", k); o.value = k; kind.appendChild(o); });
       const go = btn("Preview", "wb-paste-btn", () => {
         const n = name.value.trim(); if (!n) { name.focus(); return; }
         f.remove();
-        const payload = createPayload(all); payload.name = n; payload.kind = kind.value; if (!payload.body && !payload.summary && !payload.tags) payload.body = text;
+        const payload = createPayload(all, field, text); payload.name = n; payload.kind = kind.value; if (!payload.body && !payload.summary && !payload.tags) payload.body = text;
         flow(stage, { create: Object.assign({ target: "description" }, payload), text: payload.body || "", onBack: () => { showList(); }, autoWrite: policy() === "auto" });
       });
       f.append(name, kind, go); stage.appendChild(f); name.focus();
@@ -192,8 +190,8 @@
       if (!blocks.length || msg.querySelector(".wb-put-bulkbar")) return;
       const bar = el("div", "wb-put-bulkbar"); bar.hidden = true;
       const count = el("span", "wb-put-count");
-      const each = btn("Put each into its entity…", "wb-paste-btn wb-put-each");
-      const all = btn("Create all as new entities…", "wb-paste-btn wb-put-all");
+      const each = btn("Put into entities…", "wb-paste-btn wb-put-each");
+      const all = btn("Create new entities…", "wb-paste-btn wb-put-all");
       const clear = btn("Clear", "wb-paste-btn", () => { blocks.forEach((b) => { b.querySelector(".wb-put-pick").checked = false; }); sync(); });
       const host = el("div", "wb-put-bulkhost");
       bar.append(count, each, all, clear);
@@ -234,64 +232,95 @@
     ctx.refreshChanges();
   }
 
-  async function entityChoices(text) {
-    const r = await ctx.json("GET", api("entities?chat_id=" + (ctx.chatId() || 0) + "&hint=" + encodeURIComponent(text.slice(0, 1500))));
+  async function entityChoices(q, hint) {
+    const r = await ctx.json("GET", api("entities?q=" + encodeURIComponent(q) + "&chat_id=" + (ctx.chatId() || 0) + "&hint=" + encodeURIComponent(hint.slice(0, 1500))));
     return (r.ok && r.data.entities) || [];
+  }
+  const snippet = (it) => it.label + ": " + it.text.replace(/\s+/g, " ").slice(0, 70);
+
+  // a search box over every entity of the world and the list it fills
+  async function entityPicker(label, hint, wanted) {
+    const search = el("input", "wb-input wb-put-search"); search.type = "search"; search.placeholder = "Search all entities…"; search.setAttribute("aria-label", "Search all entities for " + label);
+    const sel = el("select", "wb-input"); sel.setAttribute("aria-label", "Entity for " + label);
+    let seq = 0, timer = null;
+    const fill = async () => {
+      const mine = ++seq;
+      const q = search.value.trim();
+      const choices = await entityChoices(q, hint);
+      if (mine !== seq) return;
+      const kept = sel.value ? sel.selectedOptions[0] : null;
+      sel.replaceChildren();
+      const none = el("option", "", choices.length || !q ? "— choose an entity —" : "No entity found"); none.value = ""; sel.appendChild(none);
+      choices.forEach((e) => { const o = el("option", "", P().rowLabel(e) + (P().badgeOf(e) ? " (" + P().badgeOf(e) + ")" : "")); o.value = String(e.id); o.dataset.name = e.name; sel.appendChild(o); });
+      // a search shows its best match chosen; emptying it keeps what was chosen
+      const first = q ? choices[0] : choices.find((e) => wanted && e.name.toLowerCase() === wanted.toLowerCase()) || (wanted ? null : choices.find((e) => e.named || e.about));
+      if (first) sel.value = String(first.id);
+      else if (!q && kept) { if (!choices.some((e) => String(e.id) === kept.value)) sel.appendChild(kept); sel.value = kept.value; }
+    };
+    search.oninput = () => { clearTimeout(timer); timer = setTimeout(fill, 200); };
+    await fill();
+    return { search, sel };
   }
 
   async function bulkEach(host, items) {
     host.replaceChildren(el("div", "wb-sub", "Finding the entities…"));
     const t = el("div", "wb-put-bulk");
-    t.appendChild(el("div", "wb-put-title", "Put each ticked block into its entity"));
+    t.appendChild(el("div", "wb-put-title", "Put the ticked blocks into entities"));
     const rows = [];
-    for (const it of items) {
-      const choices = await entityChoices(it.text);
+    for (const group of P().groupBlocks(items)) {
+      // a name says which entity is meant; it is not text to write
+      const texts = group.filter((it) => it.field !== "name");
+      if (!texts.length) continue;
+      const name = P().entityOf(group.filter((it) => it.field === "name")).name;
       const row = el("div", "wb-put-bulkrow");
-      row.appendChild(el("div", "wb-put-bulklabel", it.label + ": " + it.text.replace(/\s+/g, " ").slice(0, 70)));
-      const sel = el("select", "wb-input"); sel.setAttribute("aria-label", "Entity for " + it.label);
-      const none = el("option", "", "— choose an entity —"); none.value = ""; sel.appendChild(none);
-      choices.forEach((e) => { const o = el("option", "", P().rowLabel(e) + (P().badgeOf(e) ? " (" + P().badgeOf(e) + ")" : "")); o.value = String(e.id); o.dataset.name = e.name; sel.appendChild(o); });
-      const first = choices.find((e) => e.named || e.about) || null; if (first) sel.value = String(first.id);
-      const target = P().targetFor(it.field);
-      const mode = el("select", "wb-input"); mode.setAttribute("aria-label", "How to put " + it.label);
-      P().modesFor(target).forEach((m) => { const o = el("option", "", m.label); o.value = m.id; mode.appendChild(o); });
-      row.append(sel, mode); t.appendChild(row);
-      rows.push({ it, sel, mode, target });
+      if (name) row.appendChild(el("strong", "wb-put-bulklabel", name));
+      const picker = await entityPicker(name || texts[0].label, group.map((it) => it.text).join("\n"), name);
+      row.append(picker.search, picker.sel);
+      texts.forEach((it) => {
+        const target = P().targetFor(it.field);
+        const mode = el("select", "wb-input"); mode.setAttribute("aria-label", "How to put " + it.label);
+        P().modesFor(target).forEach((m) => { const o = el("option", "", m.label); o.value = m.id; mode.appendChild(o); });
+        row.append(el("div", "wb-put-bulklabel", snippet(it)), mode);
+        rows.push({ it, sel: picker.sel, mode, target });
+      });
+      t.appendChild(row);
     }
+    if (!rows.length) { host.replaceChildren(el("div", "wb-sub", "Tick a summary, description or other text to put into an entity.")); return; }
+    const status = el("div", "wb-paste-status"); status.setAttribute("role", "status");
     const go = btn("Write them", "wb-paste-btn wb-put-main", async () => {
       const picked = rows.filter((r) => r.sel.value);
       if (!picked.length) { status.textContent = "Choose an entity for at least one block."; return; }
       go.disabled = true; status.textContent = "Writing…";
       const group = uid();
+      const names = picked.map((r) => r.sel.selectedOptions[0].dataset.name || "");
       const rep = await ctx.json("POST", api("bulk"), { group, items: picked.map((r, i) => ({ entity_id: +r.sel.value, target: r.target, mode: r.mode.value, text: r.it.text, op_id: group + "-" + i })) });
       if (!rep.ok) { status.textContent = (rep.data && rep.data.detail) || "Could not write."; go.disabled = false; return; }
-      reportView(host, rep.data, picked.map((r) => (r.sel.selectedOptions[0] || {}).dataset ? r.sel.selectedOptions[0].dataset.name : ""));
+      reportView(host, rep.data, names);
     });
-    const status = el("div", "wb-paste-status"); status.setAttribute("role", "status");
     t.append(go, status);
     host.replaceChildren(t);
   }
 
   function bulkCreate(host, items) {
     const t = el("div", "wb-put-bulk");
-    t.appendChild(el("div", "wb-put-title", "Create a new entity from each ticked block"));
-    const rows = items.map((it) => {
+    t.appendChild(el("div", "wb-put-title", "Create new entities from the ticked blocks"));
+    const rows = P().groupBlocks(items).map((group) => {
+      const e = P().entityOf(group);
       const row = el("div", "wb-put-bulkrow");
-      row.appendChild(el("div", "wb-put-bulklabel", it.label + ": " + it.text.replace(/\s+/g, " ").slice(0, 70)));
-      const name = el("input", "wb-input"); name.type = "text"; name.placeholder = "Name"; name.setAttribute("aria-label", "Name for " + it.label);
-      const m = /^#+\s+(.+)$/m.exec(it.text); name.value = it.field === "name" ? it.text.split("\n")[0].trim() : (m ? m[1].trim() : "");
-      const kind = el("select", "wb-input"); kind.setAttribute("aria-label", "Kind for " + it.label);
+      group.forEach((it) => row.appendChild(el("div", "wb-put-bulklabel", snippet(it))));
+      const name = el("input", "wb-input"); name.type = "text"; name.placeholder = "Name"; name.setAttribute("aria-label", "Name of the new entity"); name.value = e.name;
+      const kind = el("select", "wb-input"); kind.setAttribute("aria-label", "Kind of the new entity");
       (ctx.kinds() || KINDS).forEach((k) => { const o = el("option", "", k); o.value = k; kind.appendChild(o); });
       row.append(name, kind); t.appendChild(row);
-      return { it, name, kind };
+      return { e, name, kind };
     });
     const status = el("div", "wb-paste-status"); status.setAttribute("role", "status");
-    const go = btn("Create all", "wb-paste-btn wb-put-main", async () => {
+    const go = btn("Create", "wb-paste-btn wb-put-main", async () => {
       const bad = rows.find((r) => !r.name.value.trim());
       if (bad) { status.textContent = "Every new entity needs a name."; bad.name.focus(); return; }
       go.disabled = true; status.textContent = "Creating…";
       const group = uid();
-      const rep = await ctx.json("POST", api("bulk"), { group, items: rows.map((r, i) => ({ create: { name: r.name.value.trim(), kind: r.kind.value }, target: P().targetFor(r.it.field) === "summary" ? "summary" : "description", text: r.it.text, op_id: group + "-" + i })) });
+      const rep = await ctx.json("POST", api("bulk"), { group, items: rows.map((r, i) => ({ create: { name: r.name.value.trim(), kind: r.kind.value, summary: r.e.summary, body: r.e.body, tags: r.e.tags }, target: "gm_note", text: r.e.note, op_id: group + "-" + i })) });
       if (!rep.ok) { status.textContent = (rep.data && rep.data.detail) || "Could not create."; go.disabled = false; return; }
       reportView(host, rep.data, rows.map((r) => r.name.value.trim()));
     });
