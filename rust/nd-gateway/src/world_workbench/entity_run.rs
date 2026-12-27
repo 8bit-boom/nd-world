@@ -44,15 +44,37 @@ fn job_id(d: &Draft) -> i64 {
     d.run.get("job_id").and_then(Value::as_i64).unwrap_or(0)
 }
 
+/// The step's job status together with the draft that goes with it. The draft was read a moment before the job is, and a step may end in between: then the
+/// job no longer runs while that row still says "running". A step's end writes both at once, so the row is read again after a job that is not running; only
+/// if it still says "running" has the job ended without its draft (a restart, a removed row). The status is read once and handed on to `run_view`: read a
+/// second time, it could again be newer than the row.
+pub(super) fn settle(db: &Connection, wid: i64, pid: i64, d: &Draft) -> (Option<Draft>, String) {
+    if d.run.get("state").and_then(Value::as_str) != Some("running") {
+        return (None, String::new());
+    }
+    let status = agent::job_status(db, job_id(d));
+    if status == "running" {
+        return (None, status);
+    }
+    match entity_draft::fetch(db, wid, pid, d.id) {
+        // another step was started meanwhile: its own job answers for it
+        Some(now) if job_id(&now) != job_id(d) => {
+            let status = agent::job_status(db, job_id(&now));
+            (Some(now), status)
+        }
+        now => (now, status),
+    }
+}
+
 /// The draft's step as it really is: one recorded as running whose job is no longer running has ended some other way, and is said so
-pub(super) fn run_view(cfg: &Config, db: &Connection, d: &Draft) -> Value {
+pub(super) fn run_view(cfg: &Config, db: &Connection, d: &Draft, job: &str) -> Value {
     let mut run = d.run.clone();
     if run.is_empty() {
         return json!({});
     }
     let jid = job_id(d);
     if run.get("state").and_then(Value::as_str) == Some("running") {
-        match agent::job_status(db, jid).as_str() {
+        match job {
             "running" => {
                 let started = run.get("started").and_then(Value::as_i64).unwrap_or(0);
                 run.insert("seconds".into(), json!((super::now_secs() - started).max(0)));
@@ -677,5 +699,34 @@ pub(super) fn offer(cfg: &Config, db: &Connection, wid: i64, pid: i64, did: i64,
     match entity_draft::fetch(db, wid, pid, did) {
         Some(d) => entity_draft::answer(cfg, db, wid, pid, &d, StatusCode::OK),
         None => entity_draft::missing_draft(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A step that ends between the reading of the draft and of its job is not a step that was cut off by a restart
+    #[test]
+    fn a_step_that_ends_while_the_draft_is_read_is_not_called_interrupted() {
+        let db = Connection::open_in_memory().unwrap();
+        db.execute_batch("CREATE TABLE ai_entity_drafts (id INTEGER PRIMARY KEY, world_id INTEGER, project_id INTEGER, status TEXT DEFAULT 'open', step TEXT DEFAULT 'form', idea TEXT DEFAULT '',
+                fields_json TEXT DEFAULT '{}', change_id INTEGER DEFAULT 0, entity_id INTEGER DEFAULT 0, creates INTEGER DEFAULT 0, updated_at INTEGER DEFAULT 0,
+                offers_json TEXT DEFAULT '{}', undo_json TEXT DEFAULT '{}', run_json TEXT DEFAULT '{}', ask_json TEXT DEFAULT '{}');
+            CREATE TABLE ai_project_jobs (id INTEGER PRIMARY KEY, status TEXT, error TEXT DEFAULT '');
+            INSERT INTO ai_project_jobs (id, status) VALUES (6, 'running');
+            INSERT INTO ai_entity_drafts (id, world_id, project_id, run_json) VALUES (1, 1, 11, '{\"job_id\":6,\"state\":\"running\"}');").unwrap();
+        let before = entity_draft::fetch(&db, 1, 11, 1).unwrap();
+        assert!(settle(&db, 1, 11, &before).0.is_none(), "still running");
+        // the step ends now: draft and job together, as `finish` writes them
+        db.execute_batch("UPDATE ai_entity_drafts SET fields_json='{\"name\":{\"v\":\"Mara\",\"rev\":1}}', run_json='{\"job_id\":6,\"state\":\"done\"}' WHERE id=1;
+            UPDATE ai_project_jobs SET status='completed' WHERE id=6;").unwrap();
+        let (now, _) = settle(&db, 1, 11, &before);
+        let now = now.expect("read again");
+        assert_eq!((now.run["state"].as_str(), now.text("name").as_str()), (Some("done"), "Mara"));
+        // a job that ended without its draft keeps its "running" row, which `run_view` calls interrupted
+        db.execute_batch("UPDATE ai_entity_drafts SET run_json='{\"job_id\":6,\"state\":\"running\"}' WHERE id=1").unwrap();
+        let (orphan, status) = settle(&db, 1, 11, &before);
+        assert_eq!((orphan.unwrap().run["state"].as_str(), status.as_str()), (Some("running"), "completed"));
     }
 }

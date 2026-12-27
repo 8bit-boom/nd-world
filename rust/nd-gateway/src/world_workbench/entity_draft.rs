@@ -221,12 +221,14 @@ fn checks(db: &Connection, wid: i64, pid: i64, d: &Draft) -> Value {
 }
 
 fn draft_json(cfg: &Config, db: &Connection, wid: i64, pid: i64, d: &Draft) -> Value {
+    let (newer, job) = entity_run::settle(db, wid, pid, d);
+    let d = newer.as_ref().unwrap_or(d);
     let entity = (d.entity_id > 0).then(|| {
         let name: Option<String> = db.query_row("SELECT name FROM entities WHERE id=?1 AND world_id=?2", params![d.entity_id, wid], |r| r.get(0)).optional().ok().flatten();
         name.map(|n| json!({"id": d.entity_id, "name": n, "url": format!("/entity/{}", d.entity_id)}))
     }).flatten();
     json!({"id": d.id, "status": d.status, "step": d.step, "idea": d.idea, "fields": d.fields, "change_id": d.change_id, "entity": entity, "updated_at": d.updated_at,
-           "offers": d.offers, "undo": d.undo.keys().collect::<Vec<_>>(), "run": entity_run::run_view(cfg, db, d),
+           "offers": d.offers, "undo": d.undo.keys().collect::<Vec<_>>(), "run": entity_run::run_view(cfg, db, d, &job),
            "checks": checks(db, wid, pid, d)})
 }
 
