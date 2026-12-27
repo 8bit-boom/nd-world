@@ -318,3 +318,38 @@ async fn a_search_finds_any_entity_and_a_combined_create_makes_one_without_a_not
     let notes: i64 = db.query_row("SELECT COUNT(*) FROM entity_notes WHERE entity_id=?1", [id], |x| x.get(0)).unwrap();
     assert_eq!(notes, 0, "no note about where it came from");
 }
+
+#[tokio::test]
+async fn an_existing_entity_can_be_renamed_get_other_names_and_have_a_note_replaced_and_undone() {
+    let r = rig("put_names_notes").await;
+    let undo = |cid: i64| format!("/api/ai/projects/11/changes/{cid}/undo");
+    let cid = |v: &Value| v["change_id"].as_i64().unwrap();
+
+    let (st, named) = r.put(json!({"entity_id": 501, "target": "name", "mode": "replace", "text": "The Keep", "op_id": "n1"})).await;
+    assert_eq!(st, 200, "{named}");
+    assert_eq!(r.col(501, "name"), "The Keep");
+    assert_eq!(r.body(501), "The Barracks house the guard.", "the name is not written into the text");
+    assert_eq!(r.put(json!({"entity_id": 501, "target": "name", "mode": "after", "text": "X", "op_id": "n2"})).await.0, 400);
+    assert_eq!(r.call("POST", &undo(cid(&named)), Some(json!({}))).await.0, 200);
+    assert_eq!(r.col(501, "name"), "Barracks");
+
+    let (st, other) = r.put(json!({"entity_id": 501, "target": "aliases", "text": "Guardhouse, The Yard", "op_id": "a1"})).await;
+    assert_eq!(st, 200, "{other}");
+    assert_eq!(r.col(501, "aliases"), "Guardhouse, The Yard");
+    r.put(json!({"entity_id": 501, "target": "aliases", "text": "Keep", "op_id": "a2"})).await;
+    assert_eq!(r.col(501, "aliases"), "Guardhouse, The Yard, Keep", "added unless replace is asked for");
+
+    let note = |r: &Rig| -> Vec<String> {
+        let db = r.db();
+        let mut st = db.prepare("SELECT content FROM entity_notes WHERE entity_id=501 ORDER BY id").unwrap();
+        st.query_map([], |x| x.get(0)).unwrap().map(|x| x.unwrap()).collect()
+    };
+    r.put(json!({"entity_id": 501, "target": "gm_note", "text": "first", "op_id": "g1"})).await;
+    r.put(json!({"entity_id": 501, "target": "gm_note", "text": "second", "op_id": "g2"})).await;
+    assert_eq!(note(&r), ["first", "second"]);
+    let (st, replaced) = r.put(json!({"entity_id": 501, "target": "gm_note", "mode": "replace", "text": "third", "op_id": "g3"})).await;
+    assert_eq!(st, 200, "{replaced}");
+    assert_eq!(note(&r), ["first", "third"]);
+    assert_eq!(r.call("POST", &undo(cid(&replaced)), Some(json!({}))).await.0, 200);
+    assert_eq!(note(&r), ["first", "second"]);
+}

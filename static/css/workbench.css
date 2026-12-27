@@ -473,6 +473,7 @@ div.wb-dr-warn{font-size:.76rem;color:var(--text-dim);border:0;margin:.15rem 0}
 .wb-put-badge{display:inline-block;margin-left:.5rem;font-size:.7rem;color:var(--neon-text,var(--neon));border:1px solid currentColor;border-radius:999px;padding:0 .4rem}
 .wb-put-sum{display:block;font-size:.74rem;color:var(--text-dim);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .wb-put-policy{margin-bottom:.3rem}
+.wb-put-fields{font-size:.8rem;overflow-wrap:anywhere;margin:.15rem 0}
 .wb-put-pickl{font-size:.76rem;display:inline-flex;align-items:center;gap:.25rem;min-height:32px}
 .wb-put-bulkbar{margin-top:.4rem;padding:.35rem .5rem;border:1px dashed var(--border);border-radius:6px}
 .wb-put-bulk,.wb-put-report,.wb-put-card{border:1px solid var(--border);border-radius:8px;padding:.5rem .6rem;margin:.4rem 0;background:var(--bg2,var(--bg))}

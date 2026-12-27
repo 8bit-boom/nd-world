@@ -103,6 +103,23 @@ for (const look of W.LOOKS) {
     assert.equal(d2.prepare("SELECT COUNT(*) AS n FROM entities WHERE name LIKE ?").get('Bulk % ' + look.name).n, 0, 'Undo all removed them');
     d2.close();
 
+    // both blocks into one existing entity: one search box over every entity, one choice for the two, a mode each
+    await page.locator('.wb-put-each').click();
+    const box = page.locator('.wb-put-bulk');
+    await box.locator('.wb-put-search').fill(name);
+    // the search chooses its best match
+    await page.waitForFunction(() => { const s = document.querySelector('.wb-put-bulk select'); return s && s.value; }, null, { timeout: 20000 });
+    assert.match(await box.locator('select').first().locator('option:checked').innerText(), /Barracks/);
+    assert.equal(await box.locator('.wb-put-search').count(), 1);
+    assert.equal(await box.locator('select').count(), 3);
+    await box.locator('.wb-put-main').click();
+    await page.locator('.wb-put-report').waitFor({ timeout: 20000 });
+    assert.match(await page.locator('.wb-put-reportline').first().innerText(), /Wrote 2/);
+    assert.equal(row(eid).body, 'The cellars hold the armoury.');
+    await page.locator('.wb-put-undoall').click();
+    await page.locator('.wb-put-report', { hasText: 'Undid 2 writes' }).waitFor({ timeout: 20000 });
+    assert.equal(row(eid).body, 'The barracks house the guard.');
+
     // the composer shortcut: a confirm card, nothing written until the GM confirms
     await page.fill('#wb-chat-input', 'put this into ' + name);
     await page.click('#wb-chat-send');

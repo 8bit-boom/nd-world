@@ -3324,7 +3324,13 @@ fn blocking(
                 let now: Option<String> = db.query_row("SELECT content FROM entity_notes WHERE id=?1", params![nid], |r| r.get(0)).optional().ok().flatten();
                 match now {
                     Some(t) if t != written && input.get("force").and_then(Value::as_bool) != Some(true) => return reply(StatusCode::CONFLICT, &json!({"ok": false, "detail": "The note was edited after it was added; undoing it would lose those edits. Send force to undo anyway."})),
-                    _ => { let _ = db.execute("DELETE FROM entity_notes WHERE id=?1", params![nid]); }
+                    _ => {
+                        // a replaced note gets its old text back; an added one is removed
+                        let _ = match applied["before"].as_str() {
+                            Some(old) => db.execute("UPDATE entity_notes SET content=?1 WHERE id=?2", params![old, nid]),
+                            None => db.execute("DELETE FROM entity_notes WHERE id=?1", params![nid]),
+                        };
+                    }
                 }
                 let _ = db.execute("UPDATE ai_project_changes SET status='undone', updated_at=?1 WHERE id=?2", params![now_secs(), cid]);
                 return reply(StatusCode::OK, &list_changes(&db, wid, pid));

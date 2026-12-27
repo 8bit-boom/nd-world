@@ -22,6 +22,11 @@
     box.appendChild(head);
     (p.warnings || []).forEach((w) => box.appendChild(el("div", "wb-put-warn", "⚠ " + w)));
     if (p.dupes && p.dupes.length) box.appendChild(el("div", "wb-put-warn", "⚠ Looks like an entity the world already has: " + p.dupes.slice(0, 3).map((d) => d.name || d.title || "").filter(Boolean).join(", ") + ". Consider putting the text into it instead."));
+    if (p.create) {
+      box.appendChild(el("div", "wb-put-fields", "Name: " + p.entity.name));
+      box.appendChild(el("div", "wb-put-fields", "Summary: " + (p.entity.summary || "(empty)")));
+      box.appendChild(el("div", "wb-put-fields", "Description:"));
+    }
     const pre = el("div", "wb-put-diff"); pre.setAttribute("role", "group"); pre.setAttribute("aria-label", "What will change");
     P().diffRows(p.lines).forEach((r) => {
       const d = el("div", "wb-put-line wb-put-" + r.kind);
@@ -39,7 +44,7 @@
     const who = opts.entity ? opts.entity.name + " (" + (opts.entity.kind || "") + ")" : "a new entity";
     wrap.appendChild(el("div", "wb-put-title", opts.create ? "Create “" + opts.create.name + "” (" + opts.create.kind + ")" : "Put into " + who));
     const status = el("div", "wb-paste-status"); status.setAttribute("role", "status");
-    let target = opts.target || "description", mode = opts.mode || (opts.create ? "replace" : "replace"), preview = null, op = uid(), busy = false, written = false;
+    let target = opts.target || "description", mode = opts.mode || P().defaultMode(target), preview = null, op = uid(), busy = false, written = false;
     const row = el("div", "wb-put-controls");
     const tSel = el("select", "wb-input wb-put-target"); tSel.setAttribute("aria-label", "Where to put it");
     const mSel = el("select", "wb-input wb-put-mode"); mSel.setAttribute("aria-label", "How to put it");
@@ -112,7 +117,7 @@
     }
     stageB.onclick = () => go(true);
     writeB.onclick = () => go(false);
-    tSel.onchange = () => { target = tSel.value; fillModes(); op = uid(); refresh(); };
+    tSel.onchange = () => { target = tSel.value; mode = P().defaultMode(target); fillModes(); op = uid(); refresh(); };
     mSel.onchange = () => { mode = mSel.value; op = uid(); refresh(); };
     wrap.append(row, box, actions, status);
     if (opts.onBack) { const back = btn("← Choose another entity", "wb-paste-btn wb-put-back", opts.onBack); wrap.insertBefore(back, wrap.firstChild.nextSibling); }
@@ -154,7 +159,7 @@
       const go = btn("Preview", "wb-paste-btn", () => {
         const n = name.value.trim(); if (!n) { name.focus(); return; }
         f.remove();
-        const payload = createPayload(all, field, text); payload.name = n; payload.kind = kind.value; if (!payload.body && !payload.summary && !payload.tags) payload.body = text;
+        const payload = createPayload(all, field, text); payload.name = n; payload.kind = kind.value; if (field !== "name" && !payload.body && !payload.summary && !payload.tags) payload.body = text;
         flow(stage, { create: Object.assign({ target: "description" }, payload), text: payload.body || "", onBack: () => { showList(); }, autoWrite: policy() === "auto" });
       });
       f.append(name, kind, go); stage.appendChild(f); name.focus();
@@ -268,32 +273,35 @@
     t.appendChild(el("div", "wb-put-title", "Put the ticked blocks into entities"));
     const rows = [];
     for (const group of P().groupBlocks(items)) {
-      // a name says which entity is meant; it is not text to write
-      const texts = group.filter((it) => it.field !== "name");
-      if (!texts.length) continue;
       const name = P().entityOf(group.filter((it) => it.field === "name")).name;
       const row = el("div", "wb-put-bulkrow");
       if (name) row.appendChild(el("strong", "wb-put-bulklabel", name));
-      const picker = await entityPicker(name || texts[0].label, group.map((it) => it.text).join("\n"), name);
+      const picker = await entityPicker(name || group[0].label, group.map((it) => it.text).join("\n"), name);
       row.append(picker.search, picker.sel);
-      texts.forEach((it) => {
-        const target = P().targetFor(it.field);
+      group.forEach((it) => {
         const mode = el("select", "wb-input"); mode.setAttribute("aria-label", "How to put " + it.label);
-        P().modesFor(target).forEach((m) => { const o = el("option", "", m.label); o.value = m.id; mode.appendChild(o); });
+        const add = (value, label) => { const o = el("option", "", label); o.value = value; mode.appendChild(o); };
+        if (it.field === "name") {
+          // a name is not changed unless that is asked for
+          add("", "Keep the current name"); add("name replace", "Rename"); add("aliases after", "Add as another name");
+        } else {
+          const target = P().targetFor(it.field);
+          P().modesFor(target).forEach((m) => add(target + " " + m.id, m.label));
+          mode.value = target + " " + P().defaultMode(target);
+        }
         row.append(el("div", "wb-put-bulklabel", snippet(it)), mode);
-        rows.push({ it, sel: picker.sel, mode, target });
+        rows.push({ it, sel: picker.sel, mode });
       });
       t.appendChild(row);
     }
-    if (!rows.length) { host.replaceChildren(el("div", "wb-sub", "Tick a summary, description or other text to put into an entity.")); return; }
     const status = el("div", "wb-paste-status"); status.setAttribute("role", "status");
     const go = btn("Write them", "wb-paste-btn wb-put-main", async () => {
-      const picked = rows.filter((r) => r.sel.value);
-      if (!picked.length) { status.textContent = "Choose an entity for at least one block."; return; }
+      const picked = rows.filter((r) => r.sel.value && r.mode.value);
+      if (!picked.length) { status.textContent = "Choose an entity and what to do for at least one block."; return; }
       go.disabled = true; status.textContent = "Writing…";
       const group = uid();
       const names = picked.map((r) => r.sel.selectedOptions[0].dataset.name || "");
-      const rep = await ctx.json("POST", api("bulk"), { group, items: picked.map((r, i) => ({ entity_id: +r.sel.value, target: r.target, mode: r.mode.value, text: r.it.text, op_id: group + "-" + i })) });
+      const rep = await ctx.json("POST", api("bulk"), { group, items: picked.map((r, i) => { const [target, mode] = r.mode.value.split(" "); return { entity_id: +r.sel.value, target, mode, text: r.it.text, op_id: group + "-" + i }; }) });
       if (!rep.ok) { status.textContent = (rep.data && rep.data.detail) || "Could not write."; go.disabled = false; return; }
       reportView(host, rep.data, names);
     });

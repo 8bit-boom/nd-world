@@ -11,6 +11,8 @@
     { id: "fill", label: "Fill only if empty" },
   ];
   const BASE_TARGETS = [
+    { id: "name", label: "Name", oneLine: true },
+    { id: "aliases", label: "Other names", list: true },
     { id: "summary", label: "Summary", oneLine: true },
     { id: "description", label: "Description" },
     { id: "tags", label: "Tags", list: true },
@@ -20,6 +22,8 @@
   // the target a block of the answer belongs to (an nd-text block's field name); template fields are offered by the entity (field:<id>)
   function targetFor(field) {
     const f = String(field || "").toLowerCase();
+    if (f === "name") return "name";
+    if (f === "aliases" || f === "other_names") return "aliases";
     if (f === "summary") return "summary";
     if (f === "description" || f === "body" || f === "text" || f === "") return "description";
     if (f === "tags") return "tags";
@@ -64,12 +68,17 @@
   // which modes make sense for a target (the server refuses the others with words)
   function modesFor(target) {
     const t = String(target || "");
-    if (t === "gm_note") return MODES.filter((m) => m.id === "after" || m.id === "fill");
+    if (t === "name") return [{ id: "replace", label: "Rename" }];
+    if (t === "gm_note") return [{ id: "after", label: "Add a new note" }, { id: "replace", label: "Replace the newest GM note" }, MODES.find((m) => m.id === "fill")];
+    if (t === "aliases") return [{ id: "after", label: "Add" }, { id: "replace", label: "Replace" }];
     if (t === "summary" || t === "tags") return MODES.filter((m) => m.id !== "section");
     return MODES;
   }
 
   // "ask each time" (the default), "Apply-now buttons" or "auto-apply drafts" from the project's write policy
+  // the mode chosen before the GM picks one: nothing is replaced unasked where adding is the usual thing
+  function defaultMode(target) { return target === "gm_note" || target === "aliases" ? "after" : "replace"; }
+
   function policyOf(writePolicy) {
     if (writePolicy === "auto_apply") return "auto";
     if (writePolicy === "draft_on_approval") return "apply_buttons";
@@ -186,7 +195,7 @@
     return "+" + p.added + " / −" + p.removed + " characters.";
   }
 
-  const api = { groupBlocks, entityOf, MODES, BASE_TARGETS, targetFor, modesFor, policyOf, primaryAction, POLICY_LABELS, WRITE_POLICY_FOR, detectIntent, badgeOf, rowLabel, pickOne, bulkLine, itemLine, undoOrder, undoLine, diffRows, sizeLine };
+  const api = { defaultMode, groupBlocks, entityOf, MODES, BASE_TARGETS, targetFor, modesFor, policyOf, primaryAction, POLICY_LABELS, WRITE_POLICY_FOR, detectIntent, badgeOf, rowLabel, pickOne, bulkLine, itemLine, undoOrder, undoLine, diffRows, sizeLine };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   root.wbPut = api;
 })(typeof window !== "undefined" ? window : globalThis);

@@ -7,7 +7,7 @@ test("the five modes and which ones each target allows", () => {
   assert.equal(p.MODES[3].label, "Add as new ## section");
   assert.ok(!p.modesFor("summary").some((m) => m.id === "section"));
   assert.ok(!p.modesFor("tags").some((m) => m.id === "section"));
-  assert.deepEqual(p.modesFor("gm_note").map((m) => m.id), ["after", "fill"]);
+  assert.deepEqual(p.modesFor("gm_note").map((m) => m.id), ["after", "replace", "fill"]);
   assert.equal(p.modesFor("description").length, 5);
   assert.equal(p.modesFor("field:history").length, 5);
 });
@@ -95,4 +95,14 @@ test("name, summary and description of one entity are one new entity", () => {
   // two descriptions are two entities; a heading names one that has no name block
   assert.equal(p.groupBlocks([{ field: "description", text: "a" }, { field: "body", text: "b" }]).length, 2);
   assert.equal(p.entityOf([{ field: "description", text: "## Skardheim\ntext" }]).name, "Skardheim");
+});
+
+test("name and other names have their own targets, and nothing is replaced unasked", () => {
+  assert.equal(p.targetFor("name"), "name");
+  assert.deepEqual(p.modesFor("name").map((m) => m.id), ["replace"]);
+  assert.deepEqual(p.modesFor("aliases").map((m) => m.id), ["after", "replace"]);
+  assert.deepEqual(p.modesFor("gm_note").map((m) => m.id), ["after", "replace", "fill"]);
+  assert.equal(p.defaultMode("gm_note"), "after");
+  assert.equal(p.defaultMode("aliases"), "after");
+  assert.equal(p.defaultMode("summary"), "replace");
 });

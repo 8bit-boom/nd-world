@@ -34,6 +34,9 @@ type Failure = (StatusCode, String);
 
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) enum Target {
+    Name,
+    /// the other names an entity is found by
+    Aliases,
     Summary,
     Description,
     Tags,
@@ -44,6 +47,8 @@ pub(crate) enum Target {
 impl Target {
     pub(crate) fn parse(s: &str) -> Option<Target> {
         match s {
+            "name" => Some(Target::Name),
+            "aliases" | "other_names" => Some(Target::Aliases),
             "summary" => Some(Target::Summary),
             "description" | "body" => Some(Target::Description),
             "tags" => Some(Target::Tags),
@@ -53,6 +58,8 @@ impl Target {
     }
     pub(crate) fn key(&self) -> String {
         match self {
+            Target::Name => "name".into(),
+            Target::Aliases => "aliases".into(),
             Target::Summary => "summary".into(),
             Target::Description => "description".into(),
             Target::Tags => "tags".into(),
@@ -95,8 +102,13 @@ pub(crate) fn compose_text(current: &str, mode: &str, text: &str, one_line: bool
 
 /// The final tags (one comma-separated string) of putting `text` (a list) into `current`
 pub(crate) fn compose_tags(current: &str, mode: &str, text: &str) -> Result<String, String> {
-    let given = drafts::list_of(Some(&Value::String(text.to_string())), drafts::MAX_TAGS, drafts::MAX_TAG_LEN);
-    if given.is_empty() { return Err("There are no tags in the text".into()); }
+    compose_list(current, mode, text, drafts::MAX_TAGS, drafts::MAX_TAG_LEN)
+}
+
+/// The same for any list kept as one comma-separated string (tags, other names)
+fn compose_list(current: &str, mode: &str, text: &str, max: usize, each: usize) -> Result<String, String> {
+    let given = drafts::list_of(Some(&Value::String(text.to_string())), max, each);
+    if given.is_empty() { return Err("There is nothing to list in the text".into()); }
     match mode {
         "replace" => Ok(drafts::united("", &given, true, 500)),
         "after" => Ok(drafts::united(current, &given, false, 500)),
@@ -122,14 +134,15 @@ struct Entity {
     summary: String,
     body: String,
     tags: String,
+    aliases: String,
     template_id: i64,
     fields: Map<String, Value>,
 }
 
 fn load_entity(db: &Connection, wid: i64, id: i64) -> Option<Entity> {
-    db.query_row("SELECT id, kind, name, COALESCE(summary,''), COALESCE(body,''), COALESCE(tags,''), COALESCE(template_id,0), COALESCE(custom_fields_json,'{}') FROM entities WHERE id=?1 AND world_id=?2", params![id, wid], |r| {
+    db.query_row("SELECT id, kind, name, COALESCE(summary,''), COALESCE(body,''), COALESCE(tags,''), COALESCE(template_id,0), COALESCE(custom_fields_json,'{}'), COALESCE(aliases,'') FROM entities WHERE id=?1 AND world_id=?2", params![id, wid], |r| {
         let cf: String = r.get(7)?;
-        Ok(Entity { id: r.get(0)?, kind: r.get(1)?, name: r.get(2)?, summary: r.get(3)?, body: r.get(4)?, tags: r.get(5)?, template_id: r.get(6)?, fields: serde_json::from_str::<Value>(&cf).ok().and_then(|v| v.as_object().cloned()).unwrap_or_default() })
+        Ok(Entity { id: r.get(0)?, kind: r.get(1)?, name: r.get(2)?, summary: r.get(3)?, body: r.get(4)?, tags: r.get(5)?, template_id: r.get(6)?, aliases: r.get(8)?, fields: serde_json::from_str::<Value>(&cf).ok().and_then(|v| v.as_object().cloned()).unwrap_or_default() })
     }).optional().ok().flatten()
 }
 
@@ -144,6 +157,8 @@ fn field_label(db: &Connection, e: &Entity, id: &str) -> Result<String, Failure>
 
 fn label_of(db: &Connection, e: &Entity, t: &Target) -> Result<String, Failure> {
     Ok(match t {
+        Target::Name => "Name".into(),
+        Target::Aliases => "Other names".into(),
         Target::Summary => "Summary".into(),
         Target::Description => "Description".into(),
         Target::Tags => "Tags".into(),
@@ -154,6 +169,8 @@ fn label_of(db: &Connection, e: &Entity, t: &Target) -> Result<String, Failure> 
 
 fn current_of(db: &Connection, e: &Entity, t: &Target) -> String {
     match t {
+        Target::Name => e.name.clone(),
+        Target::Aliases => e.aliases.clone(),
         Target::Summary => e.summary.clone(),
         Target::Description => e.body.clone(),
         Target::Tags => e.tags.clone(),
@@ -169,6 +186,21 @@ fn final_of(db: &Connection, e: &Entity, t: &Target, mode: &str, text: &str, hea
     let cur = current_of(db, e, t);
     let mut warn = Vec::new();
     let after = match t {
+        Target::Name => {
+            if mode != "replace" {
+                return Err(bad("A name can only be replaced: to keep it and add this one, use “Other names”".into()));
+            }
+            let name = proposal::one_line(text.trim().trim_start_matches('#'), drafts::MAX_NAME);
+            if name.is_empty() {
+                return Err(bad("There is no name in the text".into()));
+            }
+            let taken: bool = db.query_row("SELECT 1 FROM entities WHERE lower(name)=lower(?1) AND id<>?2 AND world_id=(SELECT world_id FROM entities WHERE id=?2)", params![name, e.id], |_| Ok(true)).unwrap_or(false);
+            if taken {
+                warn.push(format!("Another entity is already called “{name}”."));
+            }
+            name
+        }
+        Target::Aliases => compose_list(&cur, mode, text, drafts::MAX_ALIASES, drafts::MAX_ALIAS_LEN).map_err(bad)?,
         Target::Tags => compose_tags(&cur, mode, text).map_err(bad)?,
         Target::Summary => {
             let a = compose_text(&cur, mode, text, true, heading).map_err(bad)?;
@@ -202,6 +234,12 @@ struct Plan {
     before: String,
     after: String,
     warn: Vec<String>,
+    /// the GM note that "replace" rewrites
+    replaced_note: Option<i64>,
+}
+
+fn newest_gm_note(db: &Connection, entity: i64) -> Option<(i64, String)> {
+    db.query_row("SELECT id, content FROM entity_notes WHERE entity_id=?1 AND visible_to_players=0 ORDER BY id DESC LIMIT 1", params![entity], |r| Ok((r.get(0)?, r.get(1)?))).optional().ok().flatten()
 }
 
 fn s_of<'a>(input: &'a Value, k: &str) -> &'a str { input.get(k).and_then(Value::as_str).unwrap_or("") }
@@ -211,16 +249,24 @@ fn plan_of(db: &Connection, wid: i64, input: &Value) -> Result<Plan, Failure> {
     let entity = load_entity(db, wid, id).ok_or((StatusCode::NOT_FOUND, "No such entity in this world".to_string()))?;
     let target = Target::parse(s_of(input, "target")).ok_or((StatusCode::BAD_REQUEST, "target must be summary, description, tags, gm_note or field:<id>".to_string()))?;
     let mode = s_of(input, "mode");
-    let mode = if mode.is_empty() { "replace" } else { mode };
+    // nothing is replaced unasked where adding is the usual thing
+    let mode = if !mode.is_empty() { mode } else if matches!(target, Target::GmNote | Target::Aliases) { "after" } else { "replace" };
     if !MODES.contains(&mode) { return Err((StatusCode::BAD_REQUEST, format!("Unknown mode “{mode}”: use replace, after, before, section or fill"))); }
     let label = label_of(db, &entity, &target)?;
-    let before = current_of(db, &entity, &target);
-    let (after, warn) = final_of(db, &entity, &target, mode, s_of(input, "text"), s_of(input, "heading"))?;
-    Ok(Plan { entity, target, label, mode: mode.to_string(), before, after, warn })
+    let (after, mut warn) = final_of(db, &entity, &target, mode, s_of(input, "text"), s_of(input, "heading"))?;
+    let replaced_note = if target == Target::GmNote && mode == "replace" { newest_gm_note(db, entity.id) } else { None };
+    let before = match &replaced_note {
+        Some((_, text)) => {
+            warn.push("This replaces the newest GM note; the other notes stay.".into());
+            text.clone()
+        }
+        None => current_of(db, &entity, &target),
+    };
+    Ok(Plan { entity, target, label, mode: mode.to_string(), before, after, warn, replaced_note: replaced_note.map(|n| n.0) })
 }
 
 fn plan_json(p: &Plan) -> Value {
-    let note = p.target == Target::GmNote;
+    let note = p.target == Target::GmNote && p.replaced_note.is_none();
     // a GM note is added: the diff shows the note that would be added
     let (b, a) = if note { (String::new(), if p.after == p.before { String::new() } else { p.after.clone() }) } else { (p.before.clone(), p.after.clone()) };
     let (lines, added, removed, cut) = diff_of(&b, &a);
@@ -249,13 +295,15 @@ fn create_fields(db: &Connection, wid: i64, input: &Value) -> Result<Map<String,
     let text = s_of(input, "text").trim();
     if !text.is_empty() {
         match target {
+            Target::Name => {}
+            Target::Aliases => { out.insert("aliases".into(), json!(text)); }
             Target::Summary => { out.insert("summary".into(), json!(text)); }
             Target::Tags => { out.insert("tags".into(), json!(text)); }
             Target::GmNote => { out.insert("secrets".into(), json!(text)); }
             _ => { out.insert("body".into(), json!(text)); }
         }
     }
-    for k in ["summary", "body", "tags", "subtype"] {
+    for k in ["summary", "body", "tags", "aliases", "subtype"] {
         if let Some(v) = c.get(k).filter(|v| v.as_str().is_some_and(|s| !s.trim().is_empty())) { out.insert(k.into(), v.clone()); }
     }
     Ok(out)
@@ -298,11 +346,21 @@ fn stage_and_apply(db: &Connection, wid: i64, pid: i64, user_id: i64, apply_now:
     }
 }
 
-fn write_note(db: &Connection, wid: i64, pid: i64, user_id: i64, operation: &str, title: &str, e: &Entity, text: &str, meta: Value) -> Result<(i64, String), Failure> {
+fn write_note(db: &Connection, wid: i64, pid: i64, user_id: i64, operation: &str, title: &str, e: &Entity, text: &str, replaced: Option<(i64, &str)>, meta: Value) -> Result<(i64, String), Failure> {
     // a note has no draft form: the change row is the record (applied at once), and Undo deletes the note while nobody has touched it
     let now = super::now_secs();
-    let id = crate::doc_import::apply::add_note(db, e.id, user_id, text).ok_or((StatusCode::INTERNAL_SERVER_ERROR, "Could not add the note".to_string()))?;
-    let checks = json!({"put": meta, "applied": {"note_id": id}});
+    let failed = || (StatusCode::INTERNAL_SERVER_ERROR, "Could not write the note".to_string());
+    let (id, applied) = match replaced {
+        Some((id, old)) => {
+            db.execute("UPDATE entity_notes SET content=?1 WHERE id=?2 AND entity_id=?3", params![text, id, e.id]).map_err(|_| failed())?;
+            (id, json!({"note_id": id, "before": old}))
+        }
+        None => {
+            let id = crate::doc_import::apply::add_note(db, e.id, user_id, text).ok_or_else(failed)?;
+            (id, json!({"note_id": id}))
+        }
+    };
+    let checks = json!({"put": meta, "applied": applied});
     db.execute("INSERT INTO ai_project_changes (world_id, project_id, operation_id, kind, action, ref, title, payload_json, before_json, result_ref, status, created_at, updated_at, checks_json) VALUES (?1,?2,?3,'gm_note','create',?4,?5,?6,'{}',?7,'applied',?8,?8,?9)",
         params![wid, pid, operation, e.id.to_string(), title, json!({"text": text}).to_string(), id.to_string(), now, checks.to_string()]).map_err(|_| (StatusCode::CONFLICT, "That operation id is already used".to_string()))?;
     Ok((db.last_insert_rowid(), id.to_string()))
@@ -355,10 +413,12 @@ pub(crate) fn apply_one(db: &Connection, wid: i64, pid: i64, user_id: i64, input
     let reference = p.entity.id.to_string();
     let meta = meta_of(&p.mode, &p.target.key());
     let written = match &p.target {
+        Target::Name => stage_and_apply(db, wid, pid, user_id, !stage_only, &operation, &title, "entity", "update", &reference, json!({"name": p.after}), meta),
+        Target::Aliases => stage_and_apply(db, wid, pid, user_id, !stage_only, &operation, &title, "entity", "update", &reference, json!({"aliases": p.after.split(", ").filter(|a| !a.is_empty()).collect::<Vec<_>>(), "replace_lists": true}), meta),
         Target::Summary => stage_and_apply(db, wid, pid, user_id, !stage_only, &operation, &title, "entity", "update", &reference, json!({"summary": p.after}), meta),
         Target::Description => stage_and_apply(db, wid, pid, user_id, !stage_only, &operation, &title, "entity", "update", &reference, json!({"body": p.after}), meta),
         Target::Tags => stage_and_apply(db, wid, pid, user_id, !stage_only, &operation, &title, "entity", "update", &reference, json!({"tags": p.after.split(", ").collect::<Vec<_>>(), "replace_lists": true}), meta),
-        Target::GmNote => write_note(db, wid, pid, user_id, &operation, &title, &p.entity, &p.after, meta),
+        Target::GmNote => write_note(db, wid, pid, user_id, &operation, &title, &p.entity, &p.after, p.replaced_note.map(|id| (id, p.before.as_str())), meta),
         Target::Field(f) => {
             let mut cf = p.entity.fields.clone();
             cf.insert(f.clone(), json!(p.after));
