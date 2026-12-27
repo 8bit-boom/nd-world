@@ -24,7 +24,7 @@ pub(crate) async fn ready(cfg: &Config, db: &rusqlite::Connection) -> Result<(Ba
 
 /// (LM-17) Whether this request's model takes the wide brief, and the window it was judged by
 fn brief_size(db: &rusqlite::Connection, wid: i64, pid: i64, input: &Map<String, Value>) -> (bool, i64) {
-    let Some(b) = crate::ai::backend(db) else { return (false, crate::long_io::known_window()) };
+    let Some(b) = super::settings::backend_for(db, wid, pid) else { return (false, crate::long_io::known_window()) };
     let window = super::light::window_now(&b);
     let setting = super::light::setting_of(db, wid, pid, input.get("light").and_then(Value::as_str));
     (super::light::wide(&b, &b.model, Some(&setting), window), window)

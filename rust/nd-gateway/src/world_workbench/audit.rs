@@ -437,8 +437,8 @@ fn cost(w: &World, pieces: usize, passes: usize, thinking: bool) -> (usize, f64)
 }
 
 /// `POST …/audit/deep/estimate`: how many pieces the world is for this model, and what a quick and a full run would take. No model call.
-pub(super) fn estimate(db: &Connection, wid: i64, think: &super::Think) -> Value {
-    let backend = crate::ai::backend(db);
+pub(super) fn estimate(db: &Connection, wid: i64, pid: i64, think: &super::Think) -> Value {
+    let backend = super::settings::backend_for(db, wid, pid);
     let model = backend.as_ref().map_or(String::new(), |b| b.model.clone());
     if let (Some(b), Ok(h)) = (&backend, tokio::runtime::Handle::try_current()) {
         h.block_on(super::refresh_levels(b, &model));
@@ -474,7 +474,7 @@ fn severity_rank(v: &Value) -> i32 {
 async fn run(cfg: Config, wid: i64, pid: i64, jid: i64, lang: String, think: super::Think, full: bool) {
     let backend = {
         let Some(db) = writes::open(&cfg) else { return };
-        crate::ai::backend(&db)
+        super::settings::backend_for(&db, wid, pid)
     };
     let mut model = String::new();
     if let Some(b) = &backend {

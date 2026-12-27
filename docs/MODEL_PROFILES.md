@@ -10,7 +10,11 @@ The facts were re-read from the primary Hugging Face and Unsloth pages on 2026-1
 
 ## How a profile is used
 
-* **Matching.** The model name is lower-cased, its folder (`unsloth/`, `C:\models\`) removed, and tested: `Inkling-2-Mini-GGUF:UD-Q4_K_XL`, `Inkling_2_Mini`,
+* **Which model counts.** The one Studio has loaded (`/api/inference/status`, asked at most every 30 s), not the name in Settings. The Workbench's
+  "Sampling & scripts" panel names it, names its profile or says there is none, and lets the GM pick a profile by hand for the project
+  ("Automatic" is the default); that choice is saved with the project and sent with its requests.
+* **Matching.** The model name is lower-cased and tested, first without its folder (`unsloth/`, `C:\models\`), then with it (a download folder may be the
+  only part that names the model); `Qwen3_8` reads as `Qwen3.8`: `Inkling-2-Mini-GGUF:UD-Q4_K_XL`, `Inkling_2_Mini`,
   `inkling2mini` match Inkling 2 Mini; `Inkling-2-Small`, `Inkling-2`, `mini-inkling` do not. Qwen3.8 needs the literal `qwen3.8` (so `Qwen3-8B` does not match).
 * **Sampling order, strongest first:**
   1. this request's own options / a one-off override;

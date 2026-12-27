@@ -12,6 +12,8 @@ struct Rig {
     cfg: nd_gateway::Config,
     _dir: tempfile::TempDir,
     seen: Arc<Mutex<Vec<Value>>>,
+    /// the model Studio says it holds
+    loaded: Arc<Mutex<String>>,
 }
 
 /// A gateway on a temp DB with one project (id 11) and a mock model that answers each request with the next scripted (delay in ms, reply text).
@@ -19,14 +21,20 @@ async fn rig(name: &str, replies: Vec<(u64, String)>) -> Rig {
     let queue = Arc::new(Mutex::new(std::collections::VecDeque::from(replies)));
     let seen: Arc<Mutex<Vec<Value>>> = Arc::new(Mutex::new(vec![]));
     let (q2, s2) = (queue.clone(), seen.clone());
+    let loaded = Arc::new(Mutex::new("unsloth/Inkling-2-Mini-GGUF".to_string()));
+    let l2 = loaded.clone();
     let mock = axum::Router::new().fallback(axum::routing::any(move |req: axum::extract::Request| {
-        let (q, s) = (q2.clone(), s2.clone());
+        let (q, s, l) = (q2.clone(), s2.clone(), l2.clone());
         async move {
             if req.uri().path().ends_with("/models") {
                 return axum::response::Response::builder().header("content-type", "application/json").body(axum::body::Body::from(json!({"data": [{"id": "test-model"}]}).to_string())).unwrap();
             }
             if req.uri().path() == "/api/inference/status" {
                 // what Unsloth Studio reports for the loaded model (its Effort slider)
+                let holds = l.lock().unwrap().clone();
+                if !holds.contains("Inkling") {
+                    return axum::response::Response::builder().header("content-type", "application/json").body(axum::body::Body::from(json!({"active_model": holds}).to_string())).unwrap();
+                }
                 return axum::response::Response::builder().header("content-type", "application/json").body(axum::body::Body::from(json!({"active_model": "unsloth/Inkling-2-Mini-GGUF", "supports_reasoning": true,
                     "reasoning_style": "enable_thinking_effort", "context_length": 65536, "reasoning_effort_levels": ["minimal", "low", "medium", "high", "xhigh"]}).to_string())).unwrap();
             }
@@ -50,7 +58,7 @@ async fn rig(name: &str, replies: Vec<(u64, String)>) -> Rig {
         db.execute("INSERT INTO app_settings (llm_url, llm_api_key, llm_model) VALUES (?1, 'k', 'test-model')", [&url]).unwrap();
     }
     drop(db);
-    Rig { app, gm, cfg, _dir: dir, seen }
+    Rig { app, gm, cfg, _dir: dir, seen, loaded }
 }
 
 impl Rig {
@@ -555,6 +563,7 @@ async fn project_chats_are_kept_listed_updated_and_deleted() {
 async fn the_think_levels_really_change_the_work_done() {
     let finish = || (0, json!({"action": "finish", "args": {"answer": "done"}}).to_string());
     let r = rig("think", (0..12).map(|_| finish()).collect()).await;
+    *r.loaded.lock().unwrap() = "test-model".into();
     let run = |goal: &'static str, extra: Value| {
         let r = &r;
         async move {
@@ -615,11 +624,13 @@ async fn a_model_with_its_own_thinking_levels_gets_exactly_those() {
     let finish = || (0, json!({"action": "finish", "args": {"answer": "done"}}).to_string());
     let r = rig("levels", (0..12).map(|_| finish()).collect()).await;
     // the usual four until the model says otherwise
+    *r.loaded.lock().unwrap() = "test-model".into();
     let (s, b) = r.call("GET", "/api/ai/projects/11/think-levels", Value::Null).await;
     assert_eq!((s, b["levels"].clone()), (StatusCode::OK, json!(["off", "low", "medium", "high"])), "{b}");
 
     // Qwen3.8 is known: low / medium / high / xhigh (its template's own list; Qwen raises on any other) without any setting
     r.db().execute("UPDATE app_settings SET llm_model = 'qwen3.8-27b-turbo'", []).unwrap();
+    *r.loaded.lock().unwrap() = "qwen3.8-27b-turbo".into();
     let (_, b) = r.call("GET", "/api/ai/projects/11/think-levels", Value::Null).await;
     assert_eq!(b["levels"], json!(["off", "low", "medium", "high", "xhigh"]), "{b}");
     r.db().execute("UPDATE app_settings SET llm_model = 'test-model'", []).unwrap();
@@ -755,7 +766,8 @@ async fn the_effort_levels_are_the_ones_studio_reports_for_the_loaded_model() {
     let (_, b) = r.call("GET", "/api/ai/context-info", Value::Null).await;
     assert_eq!((b["studio_window"].as_i64(), b["baseline"].as_i64()), (Some(65536), Some(65536)), "{b}");
     assert!(b["ceiling"].as_i64().unwrap() >= 65536, "{b}");
-    // a model Studio did not report on keeps the usual four
+    // another model in Studio: its own levels count, and an unknown one keeps the usual four
+    *r.loaded.lock().unwrap() = "some-other-model".into();
     r.db().execute("UPDATE app_settings SET llm_model = 'some-other-model'", []).unwrap();
     let (_, b) = r.call("GET", "/api/ai/projects/11/think-levels", Value::Null).await;
     assert_eq!((b["levels"].clone(), b["native"].clone()), (json!(["off", "low", "medium", "high"]), json!(false)), "{b}");

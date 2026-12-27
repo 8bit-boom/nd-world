@@ -30,7 +30,7 @@ fn reachable(b: &Backend) -> bool {
 
 /// `{ready, reason, tier}` for the page
 pub(super) fn ai_state(db: &Connection, wid: i64, pid: i64) -> Value {
-    let Some(b) = crate::ai::backend(db) else { return json!({"ready": false, "reason": NOT_READY, "tier": ""}) };
+    let Some(b) = super::settings::backend_for(db, wid, pid) else { return json!({"ready": false, "reason": NOT_READY, "tier": ""}) };
     let caps = light::caps_for(&b, &b.model, Some(&light::setting_of(db, wid, pid, None)), light::window_now(&b));
     if !reachable(&b) {
         return json!({"ready": false, "reason": "The model server does not answer. Start it, or check its address in Settings.", "tier": caps.tier.name()});
@@ -395,7 +395,7 @@ async fn run(cfg: Config, q: Request) {
     }
     let (backend, asked) = {
         let Some(db) = super::writes::open(&cfg) else { return };
-        (crate::ai::backend(&db), crate::ai::import_model_choice(&cfg, ""))
+        (super::settings::backend_for(&db, q.wid, q.pid), crate::ai::import_model_choice(&cfg, ""))
     };
     let Some(backend) = backend else {
         // the questions have a built-in set, so they never end without a card
@@ -679,7 +679,9 @@ pub(super) fn offer(cfg: &Config, db: &Connection, wid: i64, pid: i64, did: i64,
                         }
                         let old = d.text(&key);
                         let add = chosen.as_str().unwrap_or("");
-                        json!(if old.trim().is_empty() { add.to_string() } else { format!("{}\n\n{add}", old.trim_end()) })
+                        // below text that is already there, a second "# Name" title would only break it up
+                        let under = add.strip_prefix("# ").and_then(|t| t.split_once('\n')).map_or(add, |(_, rest)| rest.trim_start());
+                        json!(if old.trim().is_empty() { add.to_string() } else { format!("{}\n\n{under}", old.trim_end()) })
                     } else {
                         chosen
                     };

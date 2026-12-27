@@ -443,11 +443,58 @@ pub const PROFILES: &[Profile] = &[
     },
 ];
 
-/// The profile for a model name as Studio / the settings spell it, if any
+/// The profile for a model name as Studio / the settings spell it, if any. The file's own name is read first, then the whole id (a download folder such as
+/// `models--unsloth--Qwen3.8-27B-GGUF/snapshots/1a2b/model.gguf` names the model only there). `_` for the dot of a version (`Qwen3_8-27B`) reads the same.
 pub fn for_model(model: &str) -> Option<&'static Profile> {
     let n = base_name(model);
     if n.is_empty() { return None; }
-    PROFILES.iter().find(|p| (p.matches)(&n))
+    let whole = model.trim().to_lowercase().replace('\\', "/");
+    [n, whole].iter().map(|s| dotted(s)).find_map(|s| PROFILES.iter().find(|p| (p.matches)(&s)))
+}
+
+/// `qwen3_8` / `qwen-3.8` / `qwen 3.8` as `qwen3.8`, for the Qwen versions that have profiles; `Qwen3-8B` (another, small model) stays as it is
+fn dotted(name: &str) -> String {
+    static RE: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
+    let re = RE.get_or_init(|| regex::Regex::new(r"qwen[-_ .]?3[_.]([5-8])([^0-9a-z]|_|$)").expect("a fixed pattern"));
+    re.replace_all(name, "qwen3.$1$2").replace("qwen-4", "qwen4").replace("qwen_4", "qwen4")
+}
+
+/// The profile with this id (the ones the Workbench selector offers)
+pub fn by_id(id: &str) -> Option<&'static Profile> {
+    PROFILES.iter().find(|p| p.id == id)
+}
+
+/// Every profile, for the selector: (id, name)
+pub fn all() -> Vec<(&'static str, &'static str)> {
+    PROFILES.iter().map(|p| (p.id, p.name)).collect()
+}
+
+// ── what Studio really has loaded ────────────────────────────────────────────
+
+/// (asked name, the model Studio said was loaded when it was last asked about that name): requests name the model set in Settings, Studio answers with the
+/// one it holds, and the profile must be that one's
+static LOADED: std::sync::Mutex<Vec<(String, String)>> = std::sync::Mutex::new(Vec::new());
+
+/// Remember what `/api/inference/status` answered when asked about `asked` (world_workbench::refresh_levels)
+pub(crate) fn note_loaded(asked: &str, loaded: &str) {
+    if asked.is_empty() || loaded.is_empty() { return; }
+    if let Ok(mut l) = LOADED.lock() {
+        l.retain(|e| e.0 != asked);
+        l.push((asked.to_string(), loaded.to_string()));
+    }
+}
+
+/// The model that answers a request naming `model`: what Studio last said was loaded, else the name itself
+pub fn detected(model: &str) -> String {
+    LOADED.lock().ok().and_then(|l| l.iter().find(|e| e.0 == model).map(|e| e.1.clone())).unwrap_or_else(|| model.to_string())
+}
+
+/// The reserved entry of a project's own choice of profile in `per_model` (the Workbench selector; `settings::backend_for`)
+pub const FORCED_KEY: &str = "__project_profile__";
+
+/// The profile the project chose by hand, if it chose one
+pub fn forced(per_model: &Map<String, Value>) -> Option<&'static Profile> {
+    per_model.get(FORCED_KEY).and_then(|m| m.get("profile")).and_then(Value::as_str).and_then(by_id)
 }
 
 impl Profile {
@@ -502,14 +549,15 @@ pub(crate) fn keeps_reasoning(per_model: &Map<String, Value>, model: &str) -> bo
 
 /// The profile in force for a model (None when none matches or the user switched it off)
 pub fn active(per_model: &Map<String, Value>, model: &str) -> Option<&'static Profile> {
+    if let Some(p) = forced(per_model) { return Some(p); }
     if is_off(per_model, model) { return None; }
-    for_model(model)
+    for_model(&detected(model))
 }
 
 /// The model's opt-in "use no-thinking (effort none) for short steps" switch (off unless the override entry says `"short_none": true`); only meaningful for a profile whose template has `none`
 pub fn short_none(per_model: &Map<String, Value>, model: &str) -> bool {
     per_model.get(model).and_then(|m| m.get("short_none")).and_then(Value::as_bool).unwrap_or(false)
-        && for_model(model).is_some_and(|p| p.none_supported)
+        && forced(per_model).or_else(|| for_model(&detected(model))).is_some_and(|p| p.none_supported)
 }
 
 /// Where each sampling value comes from
@@ -527,7 +575,7 @@ pub const SAMPLING_KEYS: [&str; 5] = ["temperature", "top_p", "top_k", "min_p", 
 /// The quant of `model` as it runs: Studio's `gguf_variant` when it has reported one (`world_workbench::refresh_levels`), else what the name says
 pub fn loaded_quant(model: &str) -> Option<String> {
     let variant = crate::world_workbench::model_facts(model).and_then(|f| f.variant).unwrap_or_default();
-    quant_tag(&format!("{model}:{variant}"))
+    quant_tag(&format!("{}:{variant}", detected(model)))
 }
 
 /// Each sampling key's value and the layer it came from. Strongest first: the request's own and the Workbench project's (`explicit`) > the active profile >
@@ -1083,5 +1131,43 @@ mod tests {
         let (without, with) = (estimate(&l, 16.0, Some(24), 8, None), estimate(&l, 16.0, Some(24), 8, Some(1.0)));
         assert!((without["headroom_gb"].as_f64().unwrap() - with["headroom_gb"].as_f64().unwrap() - 1.0).abs() < 0.05, "{without} {with}");
         assert_eq!((with["kv_gb"].as_f64(), with["reserve_gb"].as_f64(), without["reserve_gb"].as_f64()), (Some(1.0), Some(2.0), Some(3.0)));
+    }
+}
+
+#[cfg(test)]
+mod detection_tests {
+    use super::*;
+
+    #[test]
+    fn real_studio_ids_and_file_names_are_recognised() {
+        for name in [
+            "unsloth/Qwen3.8-27B-GGUF", "Qwen/Qwen3.8-27B", "Qwen3.8-27B-UD-Q4_K_XL.gguf", "qwen3.8-27b", "Qwen3_8-27B-Q4_K_M.gguf", "Qwen-3.8-27B-Instruct-GGUF",
+            "models--unsloth--Qwen3.8-27B-GGUF/snapshots/1a2b3c/model.gguf", "C:\\models\\Qwen3.8-27B-GGUF\\model-00001-of-00002.gguf",
+        ] {
+            assert_eq!(for_model(name).map(|p| p.id), Some("qwen3.8"), "{name}");
+        }
+        assert_eq!(for_model("unsloth/Inkling-2-Mini-GGUF").map(|p| p.name), for_model("Inkling_2_Mini-UD-IQ3_XXS.gguf").map(|p| p.name));
+        assert!(for_model("unsloth/Inkling-2-Mini-GGUF").is_some());
+        assert_eq!(for_model("Qwen3_6-35B-A3B-UD-Q4_K_XL.gguf").map(|p| p.id), for_model("unsloth/Qwen3.6-35B-A3B-GGUF").map(|p| p.id));
+        for name in ["unsloth/Qwen3-8B-GGUF", "Qwen3-32B-Q4_K_M.gguf", "Qwen3_8B", "gemma-3-27b-it", ""] {
+            assert!(for_model(name).is_none(), "{name}");
+        }
+    }
+
+    #[test]
+    fn the_loaded_model_and_a_hand_picked_profile_win_over_the_configured_name() {
+        let none = Map::new();
+        note_loaded("detect-test-configured", "unsloth/Qwen3.8-27B-GGUF");
+        assert_eq!(detected("detect-test-configured"), "unsloth/Qwen3.8-27B-GGUF");
+        assert_eq!(detected("detect-test-unasked"), "detect-test-unasked");
+        assert_eq!(active(&none, "detect-test-configured").map(|p| p.id), Some("qwen3.8"));
+        let mut per = Map::new();
+        per.insert(FORCED_KEY.into(), json!({"profile": all()[0].0}));
+        assert_eq!(active(&per, "detect-test-configured").map(|p| p.id), Some(all()[0].0));
+        // a hand-picked profile also applies to a model that has none, and an unknown id is ignored
+        assert!(active(&per, "gemma-3-4b").is_some());
+        per.insert(FORCED_KEY.into(), json!({"profile": "nope"}));
+        assert!(active(&per, "gemma-3-4b").is_none());
+        assert!(all().iter().all(|(id, name)| by_id(id).is_some_and(|p| p.name == *name)));
     }
 }

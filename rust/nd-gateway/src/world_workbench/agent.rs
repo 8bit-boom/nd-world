@@ -93,7 +93,7 @@ fn caps_of(backend: Option<&crate::ai::Backend>, model: &str, think: &super::Thi
 
 /// Start the agent: the job row, then the loop in the background. Returns the job id.
 pub(super) fn start_agent(cfg: &Config, db: &Connection, wid: i64, pid: i64, goal: &str, max_steps: Option<i64>, lang: String, think: super::Think) -> Option<i64> {
-    let backend = crate::ai::backend(db);
+    let backend = super::settings::backend_for(db, wid, pid);
     let total = steps_for(&caps_of(backend.as_ref(), backend.as_ref().map_or("", |b| b.model.as_str()), &think), &think, max_steps);
     let jid = insert_job(db, wid, pid, "agent", &json!([{"step":"goal","detail":clean(goal,300)}]), &json!({"goal":clean(goal,500),"done":0,"total":total,"think":think.label(),"log":[]}))?;
     let (cfg, goal) = (cfg.clone(), goal.to_string());
@@ -342,7 +342,7 @@ async fn run_agent(cfg: Config, wid: i64, pid: i64, jid: i64, goal: String, aske
 
     let setup = {
         let Some(db) = writes::open(&cfg) else { return };
-        let b = crate::ai::backend(&db);
+        let b = super::settings::backend_for(&db, wid, pid);
         let notes: String = db.query_row("SELECT COALESCE(notes,'') FROM ai_projects WHERE id=?1 AND world_id=?2", params![pid, wid], |r| r.get(0)).unwrap_or_default();
         (b, notes, super::settings::project_ask(&db, wid, pid))
     };

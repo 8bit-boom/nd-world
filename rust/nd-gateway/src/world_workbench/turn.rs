@@ -448,6 +448,8 @@ fn put_message(db: &Connection, cid: i64, tid: i64, msg: Option<Value>) -> bool 
 
 struct Progress {
     tid: i64,
+    /// the project's chosen model profile ("" = automatic), carried on every streamed request
+    profile: String,
     cid: i64,
     level: String,
     sampling_line: String,
@@ -488,6 +490,9 @@ struct Progress {
 
 impl Progress {
     fn mark(&self, body: &mut Map<String, Value>) {
+        if !self.profile.is_empty() {
+            body.insert("profile".into(), json!(self.profile));
+        }
         if !self.tier.is_empty() {
             body.insert("tier".into(), json!(self.tier));
         }
@@ -684,7 +689,9 @@ async fn collect(cfg: &Config, db: &Db, mut body: Map<String, Value>, p: &mut Pr
 
 /// The text of one streamed pass, and whether it was cut for repeating itself (leaving the loop closes the stream)
 async fn collect_once(cfg: &Config, db: &Db, body: &Map<String, Value>, p: &mut Progress) -> Result<(String, bool), String> {
-    let mut rx = crate::ai::turn_stream(cfg, &db.c(), body).ok_or_else(|| NO_MODEL.to_string())?;
+    let mut body = body.clone();
+    p.mark(&mut body);
+    let mut rx = crate::ai::turn_stream(cfg, &db.c(), &body).ok_or_else(|| NO_MODEL.to_string())?;
     let (mut out, mut checked) = (String::new(), 0usize);
     while let Some(line) = rx.recv().await {
         match parse_event(&line) {
@@ -715,7 +722,7 @@ async fn collect_once(cfg: &Config, db: &Db, body: &Map<String, Value>, p: &mut 
 async fn run_turn(cfg: Config, wid: i64, pid: i64, tid: i64, cid: i64, req: Req) {
     let Some(conn) = crate::writes::open(&cfg) else { return };
     let db = Db(Mutex::new(conn));
-    let mut p = Progress { tid, cid, level: req.level.clone(), sampling_line: req.sampling_line.clone(), sampling: req.sampling.clone(), started: Instant::now(), text: String::new(), notes: String::new(), note: String::new(), phase: "sources".into(), cites: vec![], dirty: true, cites_dirty: false, last_row: Instant::now(), last_chat: None, ask: None, variants: vec![], variant_at: 1, variants_dirty: false, silent: req.regen_slot > 0, diag: vec![], tier_note: String::new(), tier: "", answer_only: req.length_cap, speed: None, rules: String::new(), two_step: false, take_draft: None };
+    let mut p = Progress { tid, cid, profile: super::settings::project_profile(&db.c(), wid, pid), level: req.level.clone(), sampling_line: req.sampling_line.clone(), sampling: req.sampling.clone(), started: Instant::now(), text: String::new(), notes: String::new(), note: String::new(), phase: "sources".into(), cites: vec![], dirty: true, cites_dirty: false, last_row: Instant::now(), last_chat: None, ask: None, variants: vec![], variant_at: 1, variants_dirty: false, silent: req.regen_slot > 0, diag: vec![], tier_note: String::new(), tier: "", answer_only: req.length_cap, speed: None, rules: String::new(), two_step: false, take_draft: None };
     let result = turn_body(&cfg, &db, wid, pid, &req, &mut p).await;
     match result {
         // one tab was rewritten: it replaces its slot in the turn it came from, and this turn leaves no message
@@ -816,7 +823,7 @@ async fn auto_compact(db: &Db, wid: i64, pid: i64, req: &Req, p: &mut Progress, 
     p.note = "Compacting earlier messages…".into();
     p.phase = "compacting".into();
     if !p.flush(&db.c(), true) { return Err("gone".into()); }
-    let backend = crate::ai::backend(&db.c());
+    let backend = super::settings::backend_for(&db.c(), wid, pid);
     let target = (pl.history_tokens * c::SUMMARY_SHARE_PCT / 100).clamp(300, 3000);
     let made = c::write_summary(backend, req.messages.clone(), idxs.clone(), pl.window, pl.history_tokens).await;
     let (text, fallback) = match made {
@@ -858,13 +865,13 @@ async fn turn_body(cfg: &Config, db: &Db, wid: i64, pid: i64, req: &Req, p: &mut
     p.note = if p.note.starts_with("Compacted") { format!("{} Looking through the sources…", p.note) } else { "Looking through the sources…".into() };
     sync(p, true)?;
     // the model's tier (light.rs): small and compact models get much shorter instructions and fewer passages
-    let backend = crate::ai::backend(&db.c());
+    let backend = super::settings::backend_for(&db.c(), wid, pid);
     let model = backend.as_ref().map(|b| b.model.clone()).unwrap_or_default();
     if let Some(b) = &backend {
         super::refresh_levels(b, &model).await; // Studio's quant and levels for this model (re-asked at most every 30 s)
     }
     let variant = super::model_facts(&model).and_then(|f| f.variant);
-    let caps = super::light::caps(Some(&req.light), &model, variant.as_deref(), req.window, backend.as_ref().and_then(|b| crate::model_profile::active(&b.per_model, &model)));
+    let caps = super::light::caps(Some(&req.light), &crate::model_profile::detected(&model), variant.as_deref(), req.window, backend.as_ref().and_then(|b| crate::model_profile::active(&b.per_model, &model)));
     p.tier_note = format!("{} model: {}", caps.tier.name(), caps.reason);
     p.tier = caps.tier.name();
     // the passages for this question (and the one before it: a follow-up like "and his brother?" has no names); what was attached counts too
@@ -948,7 +955,7 @@ async fn turn_body(cfg: &Config, db: &Db, wid: i64, pid: i64, req: &Req, p: &mut
         };
         let brief = super::ask_first::Brief { question: &req.question, messages: &req.messages, material: if cites.is_empty() { "" } else { &material }, prefs: &prefs, kind: &kind, tier: caps.tier, russian: super::tune::is_russian(&req.question) };
         let temperature = req.sampling.get("temperature").and_then(Value::as_f64).unwrap_or(0.7);
-        let found = match own_model(cfg, db).await { Some((b, m)) => super::ask_first::model_questions(&b, &m, &brief, temperature).await, None => None };
+        let found = match own_model(cfg, db, &p.profile).await { Some((b, m)) => super::ask_first::model_questions(&b, &m, &brief, temperature).await, None => None };
         sync(p, true)?;
         if let Some((preface, ask, general)) = { let g = db.c(); super::ask_first::card(&g, wid, &brief, found.as_ref(), &seen) } {
             if general { p.diag.push("The model gave no usable questions, so the built-in ones are shown.".into()); }
@@ -1190,7 +1197,7 @@ async fn turn_body(cfg: &Config, db: &Db, wid: i64, pid: i64, req: &Req, p: &mut
             p.note = "Repairing the questions…".into();
             p.dirty = true;
             sync(p, true)?;
-            let backend = if off { None } else { crate::ai::backend(&db.c()) };
+            let backend = if off { None } else { super::settings::backend_for(&db.c(), wid, pid) };
             let fixed = if off { None } else { repair_ask(backend, &raw_block).await };
             p.diag.push(format!("The question block could not be read ({}); {}", super::ask::why_unreadable(&raw_block), if fixed.is_some() { "one repair request fixed it" } else if off { "questions are off, so it was shown as a list" } else { "the repair request failed too, so it was shown as a list" }));
             p.text = match fixed {
@@ -1403,8 +1410,11 @@ async fn turn_body(cfg: &Config, db: &Db, wid: i64, pid: i64, req: &Req, p: &mut
 }
 
 /// The chat's model, for the small requests a turn makes about its own answer
-async fn own_model(cfg: &Config, db: &Db) -> Option<(crate::ai::Backend, String)> {
-    let backend = crate::ai::backend(&db.c())?;
+async fn own_model(cfg: &Config, db: &Db, profile: &str) -> Option<(crate::ai::Backend, String)> {
+    let mut backend = crate::ai::backend(&db.c())?;
+    if !profile.is_empty() {
+        backend.per_model.insert(crate::model_profile::FORCED_KEY.into(), json!({"profile": profile}));
+    }
     let asked = crate::ai::surface_default(cfg, "chat").unwrap_or_default();
     let model = crate::ai::resolve_model(&backend, &asked).await.0;
     Some((backend, model))
@@ -1420,7 +1430,7 @@ async fn repair_blocks(cfg: &Config, db: &Db, wid: i64, p: &mut Progress, from: 
         p.dirty = true;
         if !p.flush(&db.c(), true) { return Err("gone".into()); }
         let kinds = super::gen::world_kinds(&db.c(), wid, &[]);
-        let model = own_model(cfg, db).await;
+        let model = own_model(cfg, db, &p.profile).await;
         // from the last block to the first, so that the earlier ones stay where they are
         let skip = broken.len().saturating_sub(super::blocks::MAX_REPAIRS);
         for b in broken.iter().skip(skip).rev() {
@@ -1463,7 +1473,7 @@ async fn prose_drafts(cfg: &Config, db: &Db, wid: i64, req: &Req, p: &mut Progre
         let labels = if hint.is_empty() { vec![] } else { super::create_ctx::field_labels(&g, wid, &hint) };
         (super::gen::world_kinds(&g, wid, &[]), hint, labels)
     };
-    let found = match own_model(cfg, db).await {
+    let found = match own_model(cfg, db, &p.profile).await {
         Some((backend, model)) => super::prose::extract(&backend, &model, p.tier, &kinds, &labels, &entries).await,
         None => None,
     };
@@ -1849,7 +1859,7 @@ fn begin(cfg: &Config, db: &Connection, wid: i64, pid: i64, input: &Map<String, 
     let base = a.req.clone();
     let level = if let Some(b) = &base { b.level.clone() } else { let l = clean(input.get("think").and_then(Value::as_str).unwrap_or("off"), 24); if l.is_empty() || l.eq_ignore_ascii_case("none") { "off".to_string() } else { l } }; // `none` is Off, never a level
     // a level saved for another model runs as this model's nearest one (higher on a tie); a list nobody stated ("default") is only a guess, so it changes nothing
-    let level = match crate::ai::backend(db) {
+    let level = match super::settings::backend_for(db, wid, pid) {
         Some(b) if base.is_none() && level != "off" => {
             let (levels, source) = super::model_levels_from(&b, &b.model);
             match super::Think::level(&level, &levels) { Some(t) if source != "default" && t.on => t.effort, _ => level }
@@ -1938,7 +1948,7 @@ fn begin(cfg: &Config, db: &Connection, wid: i64, pid: i64, input: &Map<String, 
         let mut one_off = Map::new();
         one_off.insert("sampling".into(), prior_sampling.clone().unwrap_or(Value::Null));
         let sampling = super::settings::explicit(db, wid, pid, &one_off);
-        let effective = match crate::ai::backend(db) {
+        let effective = match super::settings::backend_for(db, wid, pid) {
             Some(b) if base.is_none() => {
                 let project = super::settings::project_sampling(db, wid, pid);
                 let one = super::settings::validate(prior_sampling.as_ref().unwrap_or(&Value::Null)).unwrap_or_default();
@@ -2015,7 +2025,7 @@ fn begin(cfg: &Config, db: &Connection, wid: i64, pid: i64, input: &Map<String, 
             // (OD-3) ✨ Create answers at once and lists what it assumed, unless "Ask me first" (or the project asks before creating) was chosen
             let creating = create_flag.unwrap_or_else(|| !other && (ask_cfg.mode == "creation" || asks_to_create));
             let mode = if creating && !ticked && ask_cfg.mode == "when_needed" && variants <= 1 { "assume".to_string() } else if ticked && matches!(ask_cfg.mode.as_str(), "never" | "assume") { "when_needed".to_string() } else { ask_cfg.mode.clone() };
-            Req { messages: history, question: text.clone(), level: level.clone(), tier, native: flag("native") || crate::ai::backend(db).is_some_and(|b| crate::model_profile::active(&b.per_model, &b.model).is_some_and(|p| p.native_reasoning())), extra_passes: flag("extra_passes"), length_cap: false, preserve: flag("preserve"), deep: flag("deep"), window, template, add_files: flag("add_files_to_sources") || flag("add_to_project"), script_followup, sampling, sampling_line,
+            Req { messages: history, question: text.clone(), level: level.clone(), tier, native: flag("native") || super::settings::backend_for(db, wid, pid).is_some_and(|b| crate::model_profile::active(&b.per_model, &b.model).is_some_and(|p| p.native_reasoning())), extra_passes: flag("extra_passes"), length_cap: false, preserve: flag("preserve"), deep: flag("deep"), window, template, add_files: flag("add_files_to_sources") || flag("add_to_project"), script_followup, sampling, sampling_line,
             ask_mode: mode, asks_left, ask_first: flag("ask_first"), paste_ready: output == Output::EntityText,
             paste_format: input.get("paste_format").and_then(Value::as_str).filter(|f| super::paste::FORMATS.contains(f)).unwrap_or(super::paste::FORMAT_STRUCTURED).to_string(),
             paste_kind: clean(input.get("paste_kind").and_then(Value::as_str).unwrap_or(""), 40).to_lowercase(),
@@ -2033,7 +2043,7 @@ fn begin(cfg: &Config, db: &Connection, wid: i64, pid: i64, input: &Map<String, 
                 }
             }
             if req.length_words > 0 && !req.sampling.contains_key("num_predict") {
-                let tier = crate::ai::backend(db).map_or(super::light::Tier::Large, |b| super::light::caps_for(&b, &b.model, Some(&req.light), req.window).tier);
+                let tier = super::settings::backend_for(db, wid, pid).map_or(super::light::Tier::Large, |b| super::light::caps_for(&b, &b.model, Some(&req.light), req.window).tier);
                 let est = super::tune::estimate(req.length_words, super::tune::is_russian(&req.question), req.window, 0, &req.level, tier);
                 req.sampling.insert("num_predict".into(), json!(est.answer_tokens));
                 req.length_cap = true;

@@ -302,6 +302,21 @@ fn merged(one_off: &Map<String, Value>, project: &Map<String, Value>) -> Map<Str
     m
 }
 
+/// The project's own model profile ("" = automatic): the Workbench selector
+pub(crate) fn project_profile(db: &Connection, wid: i64, pid: i64) -> String {
+    load_raw(db, wid, pid).get("profile").and_then(Value::as_str).filter(|p| crate::model_profile::by_id(p).is_some()).unwrap_or("").to_string()
+}
+
+/// The backend as this project's requests use it: with its chosen profile, when it chose one
+pub(crate) fn backend_for(db: &Connection, wid: i64, pid: i64) -> Option<crate::ai::Backend> {
+    let mut b = crate::ai::backend(db)?;
+    let id = project_profile(db, wid, pid);
+    if !id.is_empty() {
+        b.per_model.insert(crate::model_profile::FORCED_KEY.into(), json!({"profile": id}));
+    }
+    Some(b)
+}
+
 /// Plain-words notices about values that lose to a stronger layer: a Settings value the profile replaces ("switch the profile off to use this"), and a profile
 /// recommendation this project's own value replaces
 pub(crate) fn notices(b: &crate::ai::Backend, model: &str, think: bool, one_off: &Map<String, Value>, project: &Map<String, Value>) -> Vec<Value> {
@@ -343,8 +358,10 @@ pub(super) fn serve(db: &Connection, wid: i64, pid: i64, post: bool, query_think
     if !project_exists(db, wid, pid) {
         return detail(StatusCode::NOT_FOUND, "No such project in this world");
     }
-    let b = crate::ai::backend(db);
+    let mut b = backend_for(db, wid, pid);
     let model = b.as_ref().map(|b| b.model.clone()).unwrap_or_default();
+    // what Studio really holds: its name is what the panel shows and what picks the profile
+    let loaded = crate::model_profile::detected(&model);
     if post {
         let mut saved = load_raw(db, wid, pid);
         let think = input.get("think").and_then(Value::as_bool).unwrap_or(false);
@@ -353,9 +370,9 @@ pub(super) fn serve(db: &Connection, wid: i64, pid: i64, post: bool, query_think
             // "Use recommended": while the profile is on it already beats Settings, so the project's own values for the profile's keys are cleared and the profile's
             // apply live (and follow the thinking state); with the profile switched off the recommendation is stored as the project's own values
             "recommended" => {
-                let prof = b.as_ref().and_then(|b| crate::model_profile::for_model(&b.model));
-                let Some(p) = prof else { return detail(StatusCode::UNPROCESSABLE_ENTITY, &format!("There is no recommendation for {}", if model.is_empty() { "this model" } else { &model })) };
-                let off = b.as_ref().is_some_and(|b| crate::model_profile::is_off(&b.per_model, &b.model));
+                let prof = b.as_ref().and_then(|b| crate::model_profile::forced(&b.per_model)).or_else(|| crate::model_profile::for_model(&loaded));
+                let Some(p) = prof else { return detail(StatusCode::UNPROCESSABLE_ENTITY, &format!("There is no recommendation for {}", if loaded.is_empty() { "this model" } else { &loaded })) };
+                let off = b.as_ref().is_some_and(|b| crate::model_profile::forced(&b.per_model).is_none() && crate::model_profile::is_off(&b.per_model, &b.model));
                 let quant = crate::model_profile::loaded_quant(&model);
                 if off {
                     let mut m = saved.get("sampling").and_then(Value::as_object).cloned().unwrap_or_default();
@@ -374,6 +391,13 @@ pub(super) fn serve(db: &Connection, wid: i64, pid: i64, post: bool, query_think
                 Err(e) => return detail(StatusCode::UNPROCESSABLE_ENTITY, &e),
             }
         }
+        if let Some(v) = input.get("profile") {
+            match v.as_str() {
+                Some("" | "auto") => { if let Some(o) = saved.as_object_mut() { o.remove("profile"); } }
+                Some(id) if crate::model_profile::by_id(id).is_some() => saved["profile"] = json!(id),
+                _ => return detail(StatusCode::UNPROCESSABLE_ENTITY, "There is no such model profile"),
+            }
+        }
         if let Some(v) = input.get("script_followup") {
             match v.as_bool() {
                 Some(f) => saved["script_followup"] = json!(f),
@@ -388,15 +412,19 @@ pub(super) fn serve(db: &Connection, wid: i64, pid: i64, post: bool, query_think
             return detail(StatusCode::INTERNAL_SERVER_ERROR, "Could not save the settings");
         }
     }
+    b = backend_for(db, wid, pid);
     let think = if post { input.get("think").and_then(Value::as_bool).unwrap_or(false) } else { query_think };
     let project = project_sampling(db, wid, pid);
     let ask = project_ask(db, wid, pid);
     let compact = project_compact(db, wid, pid);
     let eff = b.as_ref().map(|b| effective(b, &model, think, &Map::new(), &project)).unwrap_or_default();
-    let prof = b.as_ref().and_then(|b| crate::model_profile::for_model(&b.model));
-    let off = b.as_ref().is_some_and(|b| crate::model_profile::is_off(&b.per_model, &b.model));
+    let chosen = project_profile(db, wid, pid);
+    let auto = crate::model_profile::for_model(&loaded);
+    let prof = crate::model_profile::by_id(&chosen).or(auto);
+    let off = chosen.is_empty() && b.as_ref().is_some_and(|b| crate::model_profile::is_off(&b.per_model, &b.model));
     reply(StatusCode::OK, &json!({
-        "ok": true, "model": model,
+        "ok": true, "model": model, "detected": loaded, "automatic": auto.map(|p| p.name), "choice": if chosen.is_empty() { "auto" } else { &chosen },
+        "profiles": crate::model_profile::all().into_iter().map(|(id, name)| json!({"id": id, "name": name})).collect::<Vec<_>>(),
         "settings": {"sampling": project, "script_followup": project_followup(db, wid, pid), "ask_mode": ask.mode, "max_asks": ask.max_asks, "variants": ask.variants, "inline_variants": ask.inline, "auto_compact": compact.enabled, "compact_at": compact.at, "compact_keep": compact.keep, "prefs": project_prefs(db, wid, pid), "composer": project_composer(db, wid, pid), "entity_tab": project_entity_tab(db, wid, pid)},
         "effective": eff, "line": line(&eff), "notices": b.as_ref().map(|b| notices(b, &model, think, &Map::new(), &project)).unwrap_or_default(),
         "profile": prof.map(|p| json!({"id": p.id, "name": p.name, "off": off})),

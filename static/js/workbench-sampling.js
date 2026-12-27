@@ -59,7 +59,28 @@
     return (notices || []).map((n) => n.message || ((LABEL[n.key] || n.key) + " " + n.value + " (" + (SOURCES[n.source] || n.source) + ") is replaced by " + (SOURCES[n.by] || n.by) + " (" + n.by_value + ")"));
   }
 
-  const api = { FIELDS, payload, problem, rows, summary, noticeLines };
+  // short enough for a narrow box; the full source is in the box's tooltip
+  const SHORT = { request: "request", project: "project", model: "override", global: "Settings", profile: "profile" };
+  function placeholder(e) {
+    return e && e.value != null ? String(e.value) + " · " + (SHORT[e.source] || e.source) : "default";
+  }
+
+  // which model is loaded and which profile that gives, as one or two plain sentences
+  function modelLine(d) {
+    const name = d.detected || d.model;
+    if (!name) return "No AI model is set up (Settings → System).";
+    const loaded = "Model: " + name + (d.model && d.model !== name ? " (loaded in Studio; Settings names " + d.model + ")" : "") + ". ";
+    if (d.choice && d.choice !== "auto") return loaded + "Profile chosen by hand: " + (d.profile ? d.profile.name : d.choice) + "." + (d.automatic ? "" : " There is no automatic profile for this model.");
+    if (d.profile) return loaded + "Profile: " + d.profile.name + (d.profile.off ? " (switched off in Settings)" : "") + ".";
+    return loaded + "There is no profile for this model: values come from your Settings and the model's own defaults. Choose one below to use it anyway.";
+  }
+
+  function head(d) {
+    if (d.profile) return "Profile: " + d.profile.name + (d.profile.off ? " (off)" : "") + ". ";
+    return d.detected || d.model ? "No profile for " + (d.detected || d.model) + ". " : "";
+  }
+
+  const api = { FIELDS, payload, problem, rows, summary, noticeLines, placeholder, modelLine, head };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   root.wbSampling = api;
 
@@ -77,7 +98,8 @@
       const inp = $("wb-s-" + f.key); if (!inp) return;
       inp.value = s.sampling && s.sampling[f.key] != null ? s.sampling[f.key] : "";
       const e = d.effective && d.effective[f.key];
-      inp.placeholder = e && e.value != null ? String(e.value) + " (" + (SOURCES[e.source] || e.source) + ")" : "model default";
+      inp.placeholder = placeholder(e);
+      inp.title = e && e.value != null ? "In use: " + e.value + " (" + (SOURCES[e.source] || e.source) + ")" : "The model's own default";
     });
     if ($("wb-script-followup")) $("wb-script-followup").checked = s.script_followup !== false;
     // the same store also keeps how far the AI may ask and how many answers it may offer (ask_mode, max_asks, variants, inline_variants)
@@ -88,7 +110,16 @@
     if ($("wb-variants-count")) $("wb-variants-count").value = s.variants == null ? "" : s.variants;
     if ($("wb-inline-variants")) $("wb-inline-variants").checked = s.inline_variants !== false;
     if ($("wb-auto-compact")) { $("wb-auto-compact").checked = s.auto_compact !== false; $("wb-compact-at").value = s.compact_at == null ? "" : s.compact_at; $("wb-compact-keep").value = s.compact_keep == null ? "" : s.compact_keep; }
-    $("wb-s-sum").textContent = (d.profile ? "Profile: " + d.profile.name + (d.profile.off ? " (off)" : "") + ". " : "") + "In use: " + summary(d.effective);
+    $("wb-s-sum").textContent = head(d) + "In use: " + summary(d.effective);
+    if ($("wb-s-model")) $("wb-s-model").textContent = modelLine(d);
+    const sel = $("wb-s-profile");
+    if (sel && d.profiles) {
+      sel.textContent = "";
+      const add = (value, text) => { const o = document.createElement("option"); o.value = value; o.textContent = text; sel.appendChild(o); };
+      add("auto", "Automatic (" + (d.automatic || "no profile for this model") + ")");
+      d.profiles.forEach((p) => add(p.id, p.name));
+      sel.value = d.choice || "auto";
+    }
     if ($("wb-s-notes")) $("wb-s-notes").textContent = noticeLines(d.notices).join("\n");
     $("wb-s-rec").style.display = d.recommended ? "" : "none";
     $("wb-s-rec").textContent = d.profile ? (d.profile.off ? "Use recommended for " + d.profile.name + " (stores its values here)" : "Use the profile's values for " + d.profile.name) : "Use recommended";
@@ -121,6 +152,7 @@
     $("wb-s-save").addEventListener("click", () => save());
     $("wb-s-rec").addEventListener("click", () => save({ action: "recommended" }));
     $("wb-s-reset").addEventListener("click", () => save({ action: "reset" }));
+    if ($("wb-s-profile")) $("wb-s-profile").addEventListener("change", (e) => save({ profile: e.target.value }));
     if ($("wb-script-followup")) $("wb-script-followup").addEventListener("change", async (e) => {
       try { await call("POST", { script_followup: e.target.checked }); } catch (err) { $("wb-s-msg").textContent = "⚠ " + err.message; e.target.checked = !e.target.checked; }
     });

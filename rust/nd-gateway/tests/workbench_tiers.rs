@@ -82,11 +82,12 @@ async fn a_four_bit_file_keeps_the_full_instructions_unless_switched() {
     assert!(!full(&sent) && v["message"]["model_tier"] == "compact model: chosen by hand", "{v}");
 }
 
+// The owner: "it also should try to identify the LLM model": the file Studio holds counts, not the name left in Settings
 #[tokio::test]
-async fn a_status_for_another_model_is_ignored() {
+async fn the_model_studio_holds_counts_not_the_name_in_settings() {
     let (v, sent) = turn("tier_other", "other/Qwen3.8-27B-GGUF", "unsloth/Llama-70B-GGUF", "UD-IQ2_M", "auto").await;
-    assert!(full(&sent), "{}", system(&sent));
-    assert_eq!(v["message"]["model_tier"], "large model: 27B", "{v}");
+    assert!(!full(&sent), "{}", system(&sent));
+    assert_eq!(v["message"]["model_tier"], "compact model: 70B, IQ2_M is below IQ3_S", "{v}");
 }
 
 #[tokio::test]

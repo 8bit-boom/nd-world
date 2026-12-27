@@ -307,7 +307,7 @@ async fn text_the_gm_typed_stays_also_when_typed_while_the_step_ran() {
     // add below, use, undo, dismiss
     let (st, x) = r.offer(did, "body", "add").await;
     assert_eq!(st, 200, "{x}");
-    assert!(v(&x["draft"], "body").starts_with("My own description.\n\n## Looks"), "{x}");
+    assert!(v(&x["draft"], "body").starts_with("My own description.\n\n## Looks"), "no second title below the GM's text: {x}");
     assert_eq!(x["draft"]["offers"].get("body"), None);
     let (_, x) = r.offer(did, "body", "undo").await;
     assert_eq!(v(&x["draft"], "body"), "My own description.");

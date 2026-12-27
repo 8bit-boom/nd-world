@@ -346,7 +346,7 @@ pub(crate) fn start(cfg: &Config, db: &Connection, wid: i64, pid: i64, input: &M
     // the tier decides the size of a section and how much of the earlier text goes on: it is settled here and kept with the job
     let mut p = p;
     let light = super::light::setting_of(db, wid, pid, input.get("light").and_then(Value::as_str));
-    let tier = crate::ai::backend(db).map_or(super::light::Tier::Large, |b| {
+    let tier = super::settings::backend_for(db, wid, pid).map_or(super::light::Tier::Large, |b| {
         if let Ok(h) = tokio::runtime::Handle::try_current() { h.block_on(super::refresh_levels(&b, &b.model)); }
         super::light::caps_for(&b, &b.model, Some(&light), window_of(&b)).tier
     });
@@ -476,7 +476,7 @@ async fn write_section(backend: &crate::ai::Backend, model: &str, messages: &[Va
 async fn run(cfg: Config, wid: i64, pid: i64, jid: i64, p: Params, mut st: State) {
     let (backend, asked) = {
         let Some(db) = writes::open(&cfg) else { return };
-        (crate::ai::backend(&db), crate::ai::import_model_choice(&cfg, ""))
+        (super::settings::backend_for(&db, wid, pid), crate::ai::import_model_choice(&cfg, ""))
     };
     let Some(backend) = backend else {
         if let Some(db) = writes::open(&cfg) { agent::job_finish(&db, jid, "failed", &result_of(&p, &st), "The AI is not set up: choose a model in Settings first"); }

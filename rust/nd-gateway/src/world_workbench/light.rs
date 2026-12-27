@@ -137,7 +137,7 @@ pub(crate) fn window_now(b: &crate::ai::Backend) -> i64 {
 
 pub(crate) fn caps_for(b: &crate::ai::Backend, model: &str, setting: Option<&str>, window: i64) -> Caps {
     let variant = super::model_facts(model).and_then(|f| f.variant);
-    caps(setting, model, variant.as_deref(), window, crate::model_profile::active(&b.per_model, model))
+    caps(setting, &crate::model_profile::detected(model), variant.as_deref(), window, crate::model_profile::active(&b.per_model, model))
 }
 
 const FILES: &str = "\n\nFILES: to make a file write ```nd-file pdf Name\n<content>\n``` (formats: pdf, docx, md, html, csv, xlsx, txt, json). Put the whole file inside the block.";

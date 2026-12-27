@@ -17,7 +17,7 @@ fn num(uri: &Uri, k: &str) -> Option<f64> {
 
 /// The profile view for `model` given what the settings hold (`b`). `fit` is what the chat memory panel has typed in for the estimate: (n_cpu_moe, gpu_layers, context, KV type, vision on)
 pub fn view(b: &Backend, model: &str, vram_gb: f64, n_moe_layers: Option<i64>, fit: &Fit, think: bool) -> Value {
-    let Some(p) = mp::for_model(model) else { return json!({"ok": true, "model": model, "profile": null, "measured": measured(model)}) };
+    let Some(p) = mp::for_model(&mp::detected(model)) else { return json!({"ok": true, "model": model, "profile": null, "measured": measured(model)}) };
     let off = mp::is_off(&b.per_model, model);
     let eff: Map<String, Value> = mp::resolve(&b.options, &b.per_model, model, think, &Map::new()).into_iter().map(|(k, v, l)| (k.to_string(), json!({"value": v, "source": l.name()}))).collect();
     // a Settings value (the model's own override or the global one) that the profile now replaces: say so plainly
@@ -94,7 +94,7 @@ pub fn get(b: &Backend, uri: &Uri) -> Option<Response<Body>> {
 pub fn post(cfg: &crate::Config, b: &Backend, obj: &Map<String, Value>) -> Option<Response<Body>> {
     let model = obj.get("model").and_then(Value::as_str).map(str::trim).filter(|m| !m.is_empty() && m.len() <= 300).map(String::from).unwrap_or_else(|| b.model.clone());
     let action = obj.get("action").and_then(Value::as_str).unwrap_or("");
-    let Some(p) = mp::for_model(&model) else { return bad(&format!("There is no profile for {model}")) };
+    let Some(p) = mp::for_model(&mp::detected(&model)) else { return bad(&format!("There is no profile for {model}")) };
     if !matches!(action, "recommended" | "reset" | "off" | "on" | "short_none_on" | "short_none_off") { return bad("action must be recommended, reset, off, on, short_none_on or short_none_off"); }
     if action == "short_none_on" && !p.none_supported { return bad(&format!("{} has no effort none to switch on", p.name)); }
     let db = crate::writes::open(cfg)?;

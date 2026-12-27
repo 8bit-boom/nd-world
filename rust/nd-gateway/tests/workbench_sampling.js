@@ -48,3 +48,19 @@ test("the panel has a field for every setting it saves, presence penalty include
   assert.equal(s.problem({ presence_penalty: "-1.5" }), "");
   assert.match(s.problem({ presence_penalty: "3" }), /Presence penalty must be between -2 and 2/);
 });
+
+test("the panel says which model is loaded and which profile that gives", () => {
+  const auto = { model: "unsloth/Inkling-2-Mini-GGUF", detected: "unsloth/Qwen3.8-27B-GGUF", choice: "auto", profile: { name: "Qwen3.8" }, automatic: "Qwen3.8" };
+  assert.equal(s.modelLine(auto), "Model: unsloth/Qwen3.8-27B-GGUF (loaded in Studio; Settings names unsloth/Inkling-2-Mini-GGUF). Profile: Qwen3.8.");
+  const none = { model: "gemma", detected: "gemma", choice: "auto", profile: null, automatic: null };
+  assert.match(s.modelLine(none), /There is no profile for this model/);
+  assert.equal(s.head(none), "No profile for gemma. ");
+  assert.match(s.modelLine({ model: "gemma", detected: "gemma", choice: "qwen4-35b", profile: { name: "Qwen4 35B" }, automatic: null }), /chosen by hand: Qwen4 35B\. There is no automatic profile/);
+  assert.match(s.modelLine({}), /No AI model is set up/);
+});
+
+test("the placeholder of a sampling box is short enough to read", () => {
+  assert.equal(s.placeholder({ value: 0.95, source: "profile" }), "0.95 · profile");
+  assert.equal(s.placeholder({ value: 40, source: "global" }), "40 · Settings");
+  assert.equal(s.placeholder(undefined), "default");
+});

@@ -271,7 +271,7 @@ fn status_of(cfg: &Config, jid: i64) -> String {
 async fn run(cfg: Config, wid: i64, pid: i64, jid: i64, p: Params, resumed: Vec<Value>) {
     let setup = {
         let Some(db) = writes::open(&cfg) else { return };
-        let b = crate::ai::backend(&db);
+        let b = super::settings::backend_for(&db, wid, pid);
         let asked = crate::ai::import_model_choice(&cfg, "");
         (b, asked, super::gen::world_kinds(&db, wid, &[p.kind.clone()].into_iter().filter(|k| !k.is_empty()).collect::<Vec<_>>()))
     };

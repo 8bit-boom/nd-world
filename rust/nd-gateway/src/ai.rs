@@ -1028,6 +1028,8 @@ fn run_channel(job: Job, speeds: bool) -> tokio::sync::mpsc::Receiver<String> {
             }
             None => resolve_model(&backend, &requested).await,
         };
+        // the profile is that of the model Studio holds (asked at most every 30 s; no answer keeps what was known)
+        crate::world_workbench::refresh_levels(&backend, &model).await;
         if let Some(n) = note {
             let _ = tx.send(sse(&json!({"note": n}))).await;
         }
@@ -1285,7 +1287,11 @@ fn job_from(cfg: &Config, db: &rusqlite::Connection, is_gm: bool, b: &Map<String
     if !is_gm && system.chars().count() > PLAYER_SYSTEM_MAX_CHARS {
         system = system.chars().take(PLAYER_SYSTEM_MAX_CHARS).collect();
     }
-    let backend = backend(db)?;
+    let mut backend = backend(db)?;
+    // the Workbench project's own choice of model profile (turn.rs puts it on the body)
+    if let Some(id) = b.get("profile").and_then(Value::as_str).filter(|id| is_gm && crate::model_profile::by_id(id).is_some()) {
+        backend.per_model.insert(crate::model_profile::FORCED_KEY.into(), json!({"profile": id}));
+    }
     let mut extra = options;
     // `effort`: this request's thinking level (low / medium / high / off / "default" for the Settings one)
     if let Some(Value::String(e)) = b.get("effort") {

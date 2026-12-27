@@ -656,7 +656,11 @@ impl Default for Think {
 
 /// The levels of the model the Workbench talks to.
 pub(crate) fn current_levels(db: &Connection) -> Vec<String> {
-    match crate::ai::backend(db) {
+    levels_of(crate::ai::backend(db))
+}
+
+fn levels_of(backend: Option<crate::ai::Backend>) -> Vec<String> {
+    match backend {
         Some(b) => model_levels(&b, &b.model),
         None => DEFAULT_LEVELS.iter().map(|s| s.to_string()).collect(),
     }
@@ -736,7 +740,15 @@ pub(crate) async fn refresh_levels(b: &crate::ai::Backend, model: &str) {
     }
     let stamp = |facts: ModelFacts| { if let Ok(mut c) = STUDIO_FACTS.lock() { c.retain(|e| e.0 != model); c.push((model.to_string(), facts, std::time::Instant::now())); } };
     let answer = tokio::time::timeout(std::time::Duration::from_secs(5), crate::ai::studio_get(b, "/api/inference/status")).await;
-    let facts = match answer { Ok(Ok(st)) => facts_from_status(&st, model), _ => None };
+    // whatever name was asked about, Studio answers with the model it holds: its profile, quant and levels are the ones that count (model_profile::detected)
+    let facts = match answer {
+        Ok(Ok(st)) => {
+            let loaded = st.get("active_model").and_then(Value::as_str).map(str::trim).unwrap_or("").to_string();
+            crate::model_profile::note_loaded(model, &loaded);
+            facts_from_status(&st, if loaded.is_empty() { model } else { &loaded })
+        }
+        _ => None,
+    };
     let Some(facts) = facts else { stamp(model_facts(model).unwrap_or_default()); return };
     if let Some(w) = facts.context { crate::ai::set_studio_window(w); }
     stamp(facts);
@@ -841,7 +853,7 @@ impl Think {
     }
     /// The job's level and preserve flag: what the request says (`think`, `preserve_thinking`), else the project's defaults.
     pub(crate) fn for_project(db: &Connection, wid: i64, pid: i64, input: &Map<String, Value>) -> Think {
-        let levels = current_levels(db);
+        let levels = levels_of(settings::backend_for(db, wid, pid));
         let raw: String = db.query_row("SELECT COALESCE(instructions_json,'{}') FROM ai_projects WHERE id=?1 AND world_id=?2", params![pid, wid], |r| r.get(0)).unwrap_or_default();
         let ins: Value = serde_json::from_str(&raw).unwrap_or(json!({}));
         let mut t = Think::asked(input.get("think"), &levels).or_else(|| Think::asked(ins.get("think"), &levels)).unwrap_or_default();
@@ -2918,7 +2930,7 @@ fn blocking(
                 let m = b.model.clone();
                 h.block_on(refresh_levels(&b, &m)); // this runs on a blocking thread: Studio's own Effort list for the loaded model
             }
-            reply(StatusCode::OK, &levels_report(&db))
+            reply(StatusCode::OK, &report_of(settings::backend_for(&db, wid, pid)))
         }
         Route::DeepAudit(pid) => {
             if !project_exists(&db, wid, pid) {
@@ -2936,7 +2948,7 @@ fn blocking(
             if !project_exists(&db, wid, pid) {
                 return detail(StatusCode::NOT_FOUND, "No such project in this world");
             }
-            reply(StatusCode::OK, &audit::estimate(&db, wid, &Think::for_project(&db, wid, pid, &input)))
+            reply(StatusCode::OK, &audit::estimate(&db, wid, pid, &Think::for_project(&db, wid, pid, &input)))
         }
         Route::MediaCoverage(pid) => {
             if !project_exists(&db, wid, pid) {
@@ -4290,7 +4302,11 @@ pub(crate) fn native_thinking(b: &crate::ai::Backend, model: &str) -> bool {
 /// What the effort controls need to know about the model the app talks to: its levels (Off first), where they came from, whether the model reasons natively,
 /// and what the Off entry really sends (Inkling has no off switch: Off is its lowest level, `none` only with the experimental switch).
 pub(crate) fn levels_report(db: &Connection) -> Value {
-    let Some(b) = crate::ai::backend(db) else {
+    report_of(crate::ai::backend(db))
+}
+
+fn report_of(backend: Option<crate::ai::Backend>) -> Value {
+    let Some(b) = backend else {
         return json!({"ok": true, "levels": DEFAULT_LEVELS, "model": "", "native": false, "source": "default", "off_sends": Value::Null});
     };
     let (levels, source) = model_levels_from(&b, &b.model);

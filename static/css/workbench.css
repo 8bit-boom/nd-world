@@ -584,3 +584,9 @@ div.wb-dr-warn{font-size:.76rem;color:var(--text-dim);border:0;margin:.15rem 0}
 .wb-ent .wb-ask-opt{flex-wrap:wrap}
 .wb-ent .wb-ask-kind{white-space:nowrap}
 #wb-ent-q-error{color:#e0706d;font-size:.82rem;margin:.4rem 0 0;overflow-wrap:anywhere}
+
+/* the model line and the profile selector of the Sampling panel */
+.wb-s-model{margin:.3rem 0;overflow-wrap:anywhere}
+.wb-s-prof{display:flex;flex-direction:column;gap:.2rem;font-size:.75rem;color:var(--text-dim);max-width:24rem;margin-bottom:.5rem}
+.wb-s-prof select{width:100%;box-sizing:border-box;min-height:2.75rem}
+.wb-sampling summary{overflow-wrap:anywhere}

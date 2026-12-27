@@ -314,7 +314,7 @@ pub(crate) fn summarise_route(db: &Connection, wid: i64, pid: i64, cid: i64, inp
         return super::reply(StatusCode::OK, &json!({"ok": true, "compacted": 0, "note": "There is nothing to compact yet: the newest messages, starred ones and open questions stay as they are."}));
     };
     let Ok(handle) = tokio::runtime::Handle::try_current() else { return super::detail(StatusCode::INTERNAL_SERVER_ERROR, "The server could not start the request") };
-    let made = handle.block_on(write_summary(crate::ai::backend(db), msgs.clone(), idxs.clone(), window, budget));
+    let made = handle.block_on(write_summary(super::settings::backend_for(db, wid, pid), msgs.clone(), idxs.clone(), window, budget));
     let (text, fallback, why) = match made {
         Ok(t) => (t, false, String::new()),
         Err(e) => (fallback_text(&msgs, &idxs, (budget * SUMMARY_SHARE_PCT / 100).clamp(300, 3000)), true, clean(&e, 300)),
