@@ -572,9 +572,14 @@ pub fn kind_list(pages: &Pages, cfg: &Config, uri: &Uri, headers: &HeaderMap) ->
     let stat_kind = matches!(kind.as_str(), "item" | "feat" | "creature" | "character");
     let char_feat_folder = kind == "feat"
         && folder.as_deref().map_or(false, |f| !f.is_empty() && ["Race Feats", "Common Feats", "Profession Feats"].iter().any(|r| f == *r || f.starts_with(&format!("{r}/"))));
+    if view.is_empty() {
+        view = if folder.is_some() { "table".into() } else { "grid".into() };
+    }
+    // a table is drawn inside a folder, and on a kind's root page when asked for (all of the kind's entities)
+    let tabled = folder.is_some() || view == "table";
     let mut entity_stats = Map::new();
     let mut table_cols: Vec<String> = vec![];
-    if folder.is_some() {
+    if tabled {
         let mut freq: Vec<(String, i64)> = vec![];
         static RANK: std::sync::OnceLock<fancy_regex::Regex> = std::sync::OnceLock::new();
         let rank_re = RANK.get_or_init(|| fancy_regex::Regex::new(r"(?i)\b(rank\s+(\d+)|edge|origin)\b").unwrap());
@@ -623,12 +628,9 @@ pub fn kind_list(pages: &Pages, cfg: &Config, uri: &Uri, headers: &HeaderMap) ->
             table_cols = cols.into_iter().take(8).map(|(k, _)| k).collect();
         }
     }
-    if view.is_empty() {
-        view = if folder.is_some() { "table".into() } else { "grid".into() };
-    }
     let (mut table_page, mut table_total) = (1i64, 1i64);
     let mut table_page_entities: Vec<Value> = entities.iter().cloned().map(Value::Object).collect();
-    if folder.is_some() && !is_parent && view == "table" {
+    if !is_parent && view == "table" {
         table_total = std::cmp::max(1, (entities.len() as i64 + 49) / 50);
         table_page = page.max(1).min(table_total);
         let s = ((table_page - 1) * 50) as usize;

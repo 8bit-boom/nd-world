@@ -9,17 +9,15 @@
       <input name="q" placeholder="Filter…" value="{{ q }}"/>
       {% if active_folder is not none %}<input type="hidden" name="folder" value="{{ active_folder }}"/>{% endif %}
       <input type="hidden" name="w" value="{{ world.slug if world else '' }}"/>
+      {% if view != ('grid' if active_folder is none else 'table') %}<input type="hidden" name="view" value="{{ view }}"/>{% endif %}
       <button type="submit" aria-label="Filter">⌕</button>
     </form>
     {% if folders %}<span class="fn-switch" title="How the folders are shown">{{ pl_bar("folders") }}</span>{% endif %}
-    {% if active_folder is not none %}
+    {% set vq = '?' + ('folder=' + active_folder|urlencode + '&' if active_folder is not none else '') + ('q=' + q|urlencode + '&' if q else '') %}
     <div class="view-toggle">
-      <a href="{{ ('?' + ('folder=' + active_folder|urlencode + '&' if active_folder is not none else '') + ('q=' + q + '&' if q else '') + 'view=grid')|wq }}"
-         class="view-btn {% if view == 'grid' %}active{% endif %}" title="Card view">⊞</a>
-      <a href="{{ ('?' + ('folder=' + active_folder|urlencode + '&' if active_folder is not none else '') + ('q=' + q + '&' if q else '') + 'view=table')|wq }}"
-         class="view-btn {% if view == 'table' %}active{% endif %}" title="Table view">≡</a>
+      <a href="{{ (vq + 'view=grid')|wq }}" class="view-btn {% if view == 'grid' %}active{% endif %}" title="Card view">⊞</a>
+      <a href="{{ (vq + 'view=table')|wq }}" class="view-btn {% if view == 'table' %}active{% endif %}" title="Table view">≡</a>
     </div>
-    {% endif %}
     <a href="/kind/{{ kind }}/download.zip" style="background:var(--bg3);border:1px solid var(--border);color:var(--text-dim);padding:.4rem .85rem;font-size:.8rem;border-radius:3px;text-decoration:none;display:inline-flex;align-items:center">⬇ Download all as .md</a>
     <a href="{{ '/entity-templates'|wq }}" style="background:var(--bg3);border:1px solid var(--border);color:var(--text-dim);padding:.4rem .85rem;font-size:.8rem;border-radius:3px;text-decoration:none;display:inline-flex;align-items:center">🗒 Field Templates</a>
     {% if request.state.user and request.state.user.is_gm %}<button type="button" data-doc-import id="nd-di-open" title="Let the AI read a .md, .txt, .docx or .pdf file and propose entities (nothing is added until you review it)" style="background:var(--bg3);border:1px solid var(--border);color:var(--text-dim);padding:.4rem .85rem;font-size:.8rem;border-radius:3px;cursor:pointer;display:inline-flex;align-items:center">📄 Import from document…</button><button type="button" data-archive-import id="nd-ai-open" title="Drop a .zip or .7z: nd-world lists what is inside, you choose what to import, and the AI reads the documents (nothing is added until you review it)" style="background:var(--bg3);border:1px solid var(--border);color:var(--text-dim);padding:.4rem .85rem;font-size:.8rem;border-radius:3px;cursor:pointer;display:inline-flex;align-items:center">📦 Import from archive…</button>{% endif %}
@@ -139,8 +137,8 @@
     {# Subfolder cards — JS fills this when inside a folder that has children #}
     <div id="subfolder-strip" class="subfolder-strip"></div>
 
-    {% if active_folder is none and folders %}
-    {# Root view: JS renders top-level folder cards #}
+    {% if active_folder is none and folders and view != 'table' %}
+    {# Root card view: JS renders top-level folder cards #}
     <div id="root-folders" class="root-folders-grid"></div>
     {% if grouped.get('') %}
     <div class="folder-section-label">📄 Unfiled</div>
@@ -234,10 +232,10 @@
     {% endfor %}
 
     {% else %}
-    {# ── Single table (leaf folder), paginated ── #}
+    {# ── Single table (a leaf folder, or the whole kind), paginated ── #}
     {{ render_table(table_page_entities) }}
     {% if table_total_pages > 1 %}
-    {% set qs_prefix = '?' + ('folder=' + active_folder|urlencode + '&' if active_folder is not none else '') + ('q=' + q + '&' if q else '') + 'view=table&page=' %}
+    {% set qs_prefix = '?' + ('folder=' + active_folder|urlencode + '&' if active_folder is not none else '') + ('q=' + q|urlencode + '&' if q else '') + 'view=table&page=' %}
     <div class="pagination">
       {% if table_page > 1 %}
       <a href="{{ (qs_prefix + (table_page - 1)|string)|wq }}" class="page-link">&larr; Prev</a>
