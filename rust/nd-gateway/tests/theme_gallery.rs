@@ -80,7 +80,7 @@ async fn previewing_and_downloading_a_look_is_for_the_gm_and_the_owner() {
     }
     assert!(page.contains("Gaslight") && page.contains("id=\"theme-draft\""));
     let (_, _, editor) = common::send(&t.app, "GET", "/worlds/1/theme/editor.json", &t.gm, None, &[]).await;
-    assert_eq!(serde_json::from_str::<Value>(&editor).unwrap()["choices"]["gallery"].as_array().unwrap().len(), 9);
+    assert_eq!(serde_json::from_str::<Value>(&editor).unwrap()["choices"]["gallery"].as_array().unwrap().len(), 10);
     for who in ["assistant", "player"] {
         let cookie = common::login(&t, &format!("{who}@x.test"), &format!("pw-{who}@x.test")).await;
         assert_eq!(common::send(&t.app, "GET", "/worlds/1/theme/gallery/neon-rain.json", &cookie, None, &[]).await.0, StatusCode::FORBIDDEN, "{who}");
@@ -97,4 +97,22 @@ async fn previewing_and_downloading_a_look_is_for_the_gm_and_the_owner() {
     assert_ne!(s, StatusCode::OK, "{b}");
     let (s, _, _) = common::send_form(&t.app, "/worlds/1/theme/draft/gallery", &t.gm, "look=../../etc/passwd").await;
     assert_eq!(s, StatusCode::NOT_FOUND);
+}
+
+/// "Пепел и Сталь": the owner's world of expeditions into the Anomaly. Its pictures, its two moods, and the movement: current in the roots, predators, a train.
+#[test]
+fn ash_and_steel_has_its_scene_its_moods_and_its_movement() {
+    let look: Value = serde_json::from_slice(&read_look("ash-and-steel")).unwrap();
+    assert_eq!(look["name"], "Пепел и Сталь");
+    let layers = look["hero"]["emblem"]["layers"].as_array().unwrap();
+    assert_eq!(layers.len(), 4);
+    assert_eq!((layers[1]["animate"]["name"].as_str(), layers[2]["animate"]["name"].as_str()), (Some("fade"), Some("drift")));
+    let train = layers[3]["frames"].as_array().unwrap();
+    assert!(train.iter().filter(|f| *f == "train_none").count() > train.len() / 2, "the train is only now and then there");
+    let labels: Vec<&str> = look["moods"].as_object().unwrap().values().filter_map(|m| m["label"].as_str()).collect();
+    assert_eq!(labels, ["Выброс", "Пепелопад"]);
+    for (name, asset) in look["assets"].as_object().unwrap() {
+        let svg = asset["svg"].as_str().unwrap_or_else(|| panic!("{name} is not a drawing"));
+        assert!(!svg.contains("<image") && !svg.contains("<text") && !svg.contains("href"), "{name}: drawn here, nothing borrowed");
+    }
 }

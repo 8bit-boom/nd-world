@@ -6,7 +6,8 @@ use crate::Config;
 use serde_json::{json, Value};
 
 /// (file name without `.json`, one sentence about the look).
-pub const LOOKS: [(&str, &str); 9] = [
+pub const LOOKS: [(&str, &str); 10] = [
+    ("ash-and-steel", "A rift over a city the jungle took: rooftop paths, current in the roots, frames of battered armour plate."),
     ("chronicles-of-the-worm", "An eyeless worm of empty sockets and many mouths, turning in the dark, with a mood for when it wakes."),
     ("neon-and-dragons", "Two neon dragons chasing through rain, scales behind them."),
     ("game-of-gods", "A turning wheel of pantheons, with a mood for each realm."),

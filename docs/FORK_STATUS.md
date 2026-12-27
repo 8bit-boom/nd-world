@@ -12,6 +12,11 @@ pipeline. Python also remains temporarily as the parity-test oracle until the se
 The latest full gateway census recorded 781 gateway-only routes, 414 mixed routes and 145 Python-only routes; the Python-only
 list is dominated by invalid/test-only probes and the explicit exceptions above, rather than a remaining general port backlog.
 
+## Owner requests, later on 2026-12-27 (branch `claude/github-repos-review-nett3f`)
+- [x] One readable layout for AI-written entity descriptions; code blocks wrap and copy; an image prompt makes no entity draft; "Ask me first" always shows a card.
+- [x] Model profiles follow the model Studio has loaded, with a selector. Not tried against a real Studio.
+- [x] Ready-made look "Пепел и Сталь" (`assets/themes/ash-and-steel.json`), all drawn here.
+
 ## Entities tab (2026-12-27, branch `claude/github-repos-review-nett3f`; docs/ENTITIES_TAB_PLAN.md)
 - [x] Pass 1 (ET-01 .. ET-07): a Workbench tab that makes one entity by hand, with server-kept drafts, preview, one Create (hidden from players), Undo. Fixes the `?source=` / `?ask=` links that did nothing. No AI yet.
 - [x] Pass 2 (ET-10 .. ET-14): "Write it now", ✨ help per field, suggestions with Undo, Stop, Continue writing, settings. Tested against a scripted Studio only.
