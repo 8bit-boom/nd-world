@@ -1,0 +1,120 @@
+{
+  "pages": [
+    {
+      "id": "characters",
+      "paths": ["/characters"],
+      "templates": ["characters/list.html"],
+      "title": {"en": "Player characters", "ru": "Персонажи игроков"},
+      "about": {"en": "The character sheets of this world.", "ru": "Листы персонажей этого мира."},
+      "items": [
+        {"en": "Search by name, class, race or player and choose how to sort.", "ru": "Ищите по имени, классу, расе или игроку и выбирайте сортировку."},
+        {"en": "New Character and Create with AI start a sheet, if your limit allows.", "ru": "«New Character» и «Create with AI» создают лист, если позволяет лимит."},
+        {"en": "The Cockpit button opens the live table dashboard.", "ru": "Кнопка «Cockpit» открывает панель игрового стола."},
+        {"en": "Systems & Templates manages the sheet templates.", "ru": "«Systems & Templates» — шаблоны листов."}
+      ]
+    },
+    {
+      "id": "character",
+      "paths": ["/characters/:id"],
+      "templates": ["characters/sheet.html", "characters/custom_sheet.html"],
+      "title": {"en": "Character sheet", "ru": "Лист персонажа"},
+      "about": {"en": "One character: stats, resources, gear, story and dice.", "ru": "Один персонаж: характеристики, ресурсы, снаряжение, история и кости."},
+      "items": [
+        {"en": "The buttons Overview, Feats & gear, Story, Dice and All switch the parts of the sheet.", "ru": "Кнопки «Overview», «Feats & gear», «Story», «Dice», «All» переключают части листа."},
+        {"en": "Tap a stat to roll it. The plus and minus buttons change HP, Shock, PP and MP; conditions toggle on and off.", "ru": "Нажмите на характеристику для броска. Плюс и минус меняют ресурсы, состояния включаются нажатием."},
+        {"en": "XP and Advance raise the character; Use abilities spends what a feat costs.", "ru": "«XP» и «Advance» развивают персонажа; «Use abilities» тратит стоимость умения."},
+        {"en": "The hub tabs show cockpit, party, quests, notes, schedule, handouts and more.", "ru": "Вкладки хаба: кокпит, группа, задания, заметки, расписание, раздатки и другое."},
+        {"en": "Export & more saves the character as NDC, Foundry, JSON, Markdown or PDF, where offered.", "ru": "«Export & more» сохраняет персонажа в NDC, Foundry, JSON, Markdown или PDF."},
+        {"en": "A sheet of another game system shows its own fields; press Save to keep changes.", "ru": "Лист другой системы показывает свои поля; сохраняйте кнопкой «Save»."},
+        {"en": "Analyze this character asks the AI for advice; it changes nothing.", "ru": "«Analyze this character» спрашивает совет у ИИ и ничего не меняет."},
+        {"warn": true, "en": "Removing a feat or an item, and Delete on the character, cannot be undone.", "ru": "Удаление умения, предмета или самого персонажа необратимо."},
+        {"who": "gm", "warn": true, "en": "Retire to NPC deletes the sheet and creates a lore entry from it. This cannot be undone.", "ru": "«Retire to NPC» удаляет лист и делает из него запись. Это необратимо."},
+        {"who": "gm", "en": "Set the owning player under Owning player.", "ru": "Владельца задаёт поле «Owning player»."},
+        {"warn": true, "en": "A shared read-only link lets anyone who has it see the name, stats, feats and gear.", "ru": "Ссылка для чтения показывает имя, характеристики, умения и снаряжение любому, у кого она есть."}
+      ]
+    },
+    {
+      "id": "character-edit",
+      "paths": ["/characters/:id/edit"],
+      "templates": ["characters/form.html"],
+      "title": {"en": "Edit character", "ru": "Редактирование персонажа"},
+      "about": {"en": "Changes every part of a character sheet.", "ru": "Изменение всех частей листа персонажа."},
+      "items": [
+        {"en": "Edit identity, portrait, stats, resources, feats, equipment, cyberware, currency, backstory and notes.", "ru": "Редактируйте личность, портрет, характеристики, ресурсы, умения, снаряжение, деньги и заметки."},
+        {"en": "The N&D Defaults buttons reset stats or currency after asking.", "ru": "Кнопки значений по умолчанию сбрасывают характеристики или валюту после вопроса."},
+        {"en": "Press Save Changes to keep your edits.", "ru": "«Save Changes» сохраняет изменения."},
+        {"warn": true, "en": "The crosses remove rows, and the change is kept when you save.", "ru": "Крестики удаляют строки; после сохранения это не вернуть."},
+        {"warn": true, "en": "An uploaded portrait may be saved at lower quality, depending on the image setting in Settings.", "ru": "Портрет может сохраниться с потерей качества — зависит от настроек."}
+      ]
+    },
+    {
+      "id": "character-new",
+      "paths": ["/characters/new"],
+      "templates": ["characters/wizard.html"],
+      "title": {"en": "New character", "ru": "Новый персонаж"},
+      "about": {"en": "A step by step creator, or a blank sheet for another game system.", "ru": "Пошаговое создание или пустой лист другой системы."},
+      "items": [
+        {"en": "Go through name, race, profession, stats, feats and equipment with Next and Previous.", "ru": "Имя, раса, профессия, характеристики, умения и снаряжение: кнопки «Next» и «Previous»."},
+        {"en": "A sheet of another game system shows its own fields; press Save.", "ru": "Лист другой системы показывает свои поля; нажмите «Save»."},
+        {"en": "Create Character saves it; Cancel leaves without saving.", "ru": "«Create Character» сохраняет; «Cancel» выходит без сохранения."}
+      ]
+    },
+    {
+      "id": "character-ai",
+      "paths": ["/characters/ai-new"],
+      "templates": ["characters/ai_new.html"],
+      "title": {"en": "Create a character with AI", "ru": "Персонаж с помощью ИИ"},
+      "about": {"en": "The AI builds a sheet from your description or from a sheet of another system.", "ru": "ИИ строит лист по описанию или по листу из другой системы."},
+      "items": [
+        {"en": "Describe the character, or attach a PDF, HTML, text, JSON or picture of a sheet.", "ru": "Опишите персонажа или приложите лист: PDF, HTML, текст, JSON или картинку."},
+        {"en": "Choose the game system, Thinking and World lore, then press Generate my character.", "ru": "Выберите систему, «Thinking», «World lore» и нажмите «Generate my character»."},
+        {"en": "Check the draft and press Create this character. Nothing is saved before that; Start over drops it.", "ru": "Проверьте черновик и нажмите «Create this character». До этого ничего не сохраняется."}
+      ]
+    },
+    {
+      "id": "sheet-templates",
+      "paths": ["/characters/templates"],
+      "templates": ["characters/templates_list.html"],
+      "title": {"en": "Sheet templates", "ru": "Шаблоны листов"},
+      "about": {"en": "Templates add fields to the standard sheet or replace it with another game system.", "ru": "Шаблоны добавляют поля к листу или заменяют его другой системой."},
+      "items": [
+        {"en": "New Template and Draft with AI make templates; Create Character uses one; Edit changes it.", "ru": "«New Template» и «Draft with AI» создают шаблоны, «Create Character» использует, «Edit» изменяет."},
+        {"warn": true, "en": "Delete removes a template that is not built in.", "ru": "«Delete» удаляет свой шаблон."}
+      ]
+    },
+    {
+      "id": "sheet-template-form",
+      "paths": ["/characters/templates/new", "/characters/templates/:id/edit"],
+      "templates": ["characters/template_form.html"],
+      "title": {"en": "Sheet template editor", "ru": "Редактор шаблона листа"},
+      "about": {"en": "Defines the fields and rules of a character sheet.", "ru": "Поля и правила листа персонажа."},
+      "items": [
+        {"en": "Choose whether it extends the N&D sheet or is a fully custom system, then add fields.", "ru": "Выберите: дополняет лист N&D или это своя система, затем добавьте поля."},
+        {"en": "System integration sets conditions, rest rules, sheet pages and a rules text the AI reads.", "ru": "«System integration» задаёт состояния, отдых, страницы листа и текст правил для ИИ."},
+        {"en": "Save Template keeps it.", "ru": "«Save Template» сохраняет."},
+        {"warn": true, "en": "Removing a field or a rule takes effect when you save. Delete removes the template.", "ru": "Удалённое поле пропадёт после сохранения. «Delete» удаляет шаблон."}
+      ]
+    },
+    {
+      "id": "sheet-template-ai",
+      "paths": ["/characters/templates/ai-new"],
+      "templates": ["characters/template_ai.html"],
+      "title": {"en": "Draft a sheet template with AI", "ru": "Шаблон листа с помощью ИИ"},
+      "about": {"en": "The AI reads a rulebook and proposes a sheet template.", "ru": "ИИ читает книгу правил и предлагает шаблон листа."},
+      "items": [
+        {"en": "Upload a rulebook, paste the rules, or use this world's rules, then press Draft the template.", "ru": "Загрузите книгу, вставьте правила или возьмите правила мира, затем «Draft the template»."},
+        {"en": "Review the fields and rules digest, then press Create this template. Nothing is saved before that.", "ru": "Проверьте поля и выжимку правил, затем «Create this template». До этого ничего не сохраняется."}
+      ]
+    },
+    {
+      "id": "share",
+      "paths": ["/share/:token"],
+      "templates": ["characters/share.html"],
+      "title": {"en": "Shared character", "ru": "Персонаж по ссылке"},
+      "about": {"en": "A read-only view of a character that its player shared.", "ru": "Просмотр персонажа по ссылке от игрока, только чтение."},
+      "items": [
+        {"en": "It shows the sheet as it is now. Nothing here can be changed.", "ru": "Показывается текущее состояние листа. Изменить ничего нельзя."}
+      ]
+    }
+  ]
+}

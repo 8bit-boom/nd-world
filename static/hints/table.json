@@ -1,0 +1,344 @@
+{
+  "pages": [
+    {
+      "id": "sessions",
+      "paths": ["/sessions"],
+      "templates": ["sessions/list.html"],
+      "title": {"en": "Sessions", "ru": "Сессии"},
+      "about": {"en": "The record of game sessions.", "ru": "Журнал игровых сессий."},
+      "items": [
+        {"en": "Open a session to write it up. New Session starts one.", "ru": "Откройте сессию, чтобы описать её. «New Session» создаёт новую."},
+        {"who": "gm", "en": "Campaign Room pins what the campaign needs.", "ru": "«Campaign Room» собирает нужное для кампании."}
+      ]
+    },
+    {
+      "id": "session",
+      "paths": ["/sessions/:id", "/sessions/new"],
+      "templates": ["sessions/detail.html"],
+      "title": {"en": "Session", "ru": "Сессия"},
+      "about": {"en": "The write-up of one game session and its tools.", "ru": "Отчёт об одной игровой сессии и инструменты."},
+      "items": [
+        {"en": "Set the title, number, date, party and summary, then press Save.", "ru": "Укажите название, номер, дату, группу и сводку, затем «Save»."},
+        {"en": "AI buttons expand, condense or retell the summary. A recording can be transcribed and turned into a recap draft.", "ru": "Кнопки ИИ расширяют, сжимают и пересказывают сводку. Запись можно расшифровать в черновик."},
+        {"warn": true, "en": "Replace summary overwrites what you wrote with the AI draft.", "ru": "«Replace summary» заменяет ваш текст черновиком ИИ."},
+        {"warn": true, "en": "Audio used to make a recap is not kept. Save it in the Audio library if you want it.", "ru": "Аудио для пересказа не сохраняется. Нужное сохраните в библиотеке «Audio»."},
+        {"en": "The Player recap box holds what players read after you press Save & Publish to players.", "ru": "«Player recap» — то, что прочтут игроки после «Save & Publish to players»."},
+        {"en": "Session media: add pictures, video and audio; players see only what you tick.", "ru": "«Session media»: картинки, видео, звук; игроки видят только отмеченное."},
+        {"warn": true, "en": "Added pictures and videos may be converted, which can lower their quality.", "ru": "Добавленные картинки и видео могут конвертироваться с потерей качества."},
+        {"en": "Live recording transcribes in chunks; Mark and notes save moments.", "ru": "Живая запись расшифровывается частями; «Mark» и заметки отмечают моменты."},
+        {"warn": true, "en": "Clear transcript throws away the recorded text.", "ru": "«Clear transcript» удаляет расшифрованный текст."},
+        {"en": "Facts, Prep Checklist, Loot, XP and linked combats belong to this session.", "ru": "Факты, чек-лист, добыча, опыт и бои относятся к этой сессии."},
+        {"warn": true, "en": "Delete removes the session for good.", "ru": "«Delete» удаляет сессию безвозвратно."}
+      ]
+    },
+    {
+      "id": "session-log",
+      "paths": ["/session-log"],
+      "templates": ["sessions/player_list.html"],
+      "title": {"en": "Session log", "ru": "Журнал сессий"},
+      "about": {"en": "Recaps of past sessions for players.", "ru": "Пересказы прошлых сессий для игроков."},
+      "items": [
+        {"en": "Press a session to read its recap. Marks show published recaps, recordings, audio and pictures.", "ru": "Нажмите на сессию, чтобы прочесть пересказ. Значки показывают записи, звук и картинки."}
+      ]
+    },
+    {
+      "id": "session-log-detail",
+      "paths": ["/session-log/:id"],
+      "templates": ["sessions/player_detail.html"],
+      "title": {"en": "Session recap", "ru": "Пересказ сессии"},
+      "about": {"en": "What happened in one session, as the party knows it.", "ru": "Что случилось на сессии с точки зрения группы."},
+      "items": [
+        {"en": "Read the recap and listen to or watch the session media.", "ru": "Читайте пересказ, слушайте и смотрите медиа сессии."},
+        {"en": "If no recap is published it is written from logged facts, with Thinking available.", "ru": "Если пересказ не опубликован, он пишется по фактам; можно включить «Thinking»."},
+        {"who": "gm", "en": "Choose the model, lore and length settings, or press Regenerate to make a new recap.", "ru": "Модель, лор и длину выбираете вы; «Regenerate» делает новый пересказ."}
+      ]
+    },
+    {
+      "id": "quests",
+      "paths": ["/quests"],
+      "templates": ["quests/list.html"],
+      "title": {"en": "Quests", "ru": "Задания"},
+      "about": {"en": "The quest board.", "ru": "Доска заданий."},
+      "items": [
+        {"en": "Search and filter by category and party, and change the view.", "ru": "Ищите, фильтруйте по категории и группе, меняйте вид."},
+        {"en": "If you can create quests, New Quest adds one.", "ru": "Если вам разрешено, «New Quest» добавит задание."},
+        {"en": "AI sync from session, where shown, drafts changes; you review them before Apply selected.", "ru": "«AI sync from session» предлагает изменения; вы проверяете их перед «Apply selected»."}
+      ]
+    },
+    {
+      "id": "quest",
+      "paths": ["/quests/:id", "/quests/new"],
+      "templates": ["quests/detail.html"],
+      "title": {"en": "Quest", "ru": "Задание"},
+      "about": {"en": "One quest and its sub-quests.", "ru": "Одно задание и подзадания."},
+      "items": [
+        {"en": "If you can edit it, set status, category, party, parent quest, text and linked entries, then Save Quest.", "ru": "Если можно редактировать: статус, категория, группа, родитель, текст и связи, затем «Save Quest»."},
+        {"en": "Sub-quests and the parent quest are linked.", "ru": "Подзадания и родительское задание связаны ссылками."},
+        {"warn": true, "en": "Delete removes the quest for good.", "ru": "«Delete» удаляет задание безвозвратно."}
+      ]
+    },
+    {
+      "id": "facts",
+      "paths": ["/facts"],
+      "templates": ["facts/list.html"],
+      "title": {"en": "Facts", "ru": "Факты"},
+      "about": {"en": "Short facts about what happened, grouped by session.", "ru": "Короткие факты о событиях по сессиям."},
+      "items": [
+        {"en": "Write a recap and press Parse with AI; review the rows and press Confirm & Save.", "ru": "Напишите пересказ, нажмите «Parse with AI», проверьте строки и «Confirm & Save»."},
+        {"en": "Add a fact directly, and tick Visible to players to share it.", "ru": "Добавьте факт вручную; галочка «Visible to players» открывает его игрокам."},
+        {"en": "Search facts and tags, or open and close session groups.", "ru": "Ищите по тексту и тегам, раскрывайте группы."},
+        {"en": "Turn facts into a folk tale or song, and keep it with Save as world lore.", "ru": "Факты можно превратить в сказание или песню и сохранить как лор."},
+        {"warn": true, "en": "Delete removes a fact for good.", "ru": "«Delete» удаляет факт безвозвратно."}
+      ]
+    },
+    {
+      "id": "chronicler",
+      "paths": ["/chronicler"],
+      "templates": ["chronicler.html"],
+      "title": {"en": "Chronicler", "ru": "Летописец"},
+      "about": {"en": "Ask what has happened so far. Answers use only facts and lore you may see.", "ru": "Спросите, что уже произошло. Ответы опираются на доступные вам факты и лор."},
+      "items": [
+        {"en": "Type a question and press Ask.", "ru": "Напишите вопрос и нажмите «Ask»."},
+        {"who": "gm", "en": "Choose the model and thinking under the settings line.", "ru": "Модель и размышление выбираются в настройках над чатом."}
+      ]
+    },
+    {
+      "id": "calendar",
+      "paths": ["/calendar"],
+      "templates": ["calendar/month.html"],
+      "title": {"en": "Calendar", "ru": "Календарь"},
+      "about": {"en": "The calendar of the game world, month by month.", "ru": "Календарь игрового мира по месяцам."},
+      "items": [
+        {"en": "Move by month, year or decade, jump to a date, or find the previous or next event.", "ru": "Листайте месяцы, годы и десятилетия, переходите к дате или событию."},
+        {"en": "Arrow keys change month, the slash key searches events.", "ru": "Стрелки листают месяцы, клавиша косой черты ищет события."},
+        {"en": "Open a day to see its events and icons. Agenda and Year view give overviews.", "ru": "Откройте день, чтобы увидеть события. «Agenda» и «Year view» дают обзор."},
+        {"en": "If you may, add events and icons to a day.", "ru": "Если разрешено, добавляйте на день события и значки."},
+        {"warn": true, "en": "Removing an event or an icon deletes it.", "ru": "Удаление события или значка необратимо."},
+        {"who": "edit", "en": "Advance Days and Set as Today move the current date of the world; Configure changes the calendar.", "ru": "«Advance Days» и «Set as Today» меняют текущую дату мира; «Configure» — сам календарь."},
+        {"en": "The Plan sessions button leads to real game nights.", "ru": "«Plan sessions» ведёт к расписанию реальных встреч."}
+      ]
+    },
+    {
+      "id": "calendar-agenda",
+      "paths": ["/calendar/agenda"],
+      "templates": ["calendar/agenda.html"],
+      "title": {"en": "Calendar agenda", "ru": "Повестка календаря"},
+      "about": {"en": "Every day that has an event or icon.", "ru": "Все дни с событиями и значками."},
+      "items": [
+        {"en": "Filter by title, note or link, and press a date to open its month.", "ru": "Фильтруйте по названию, заметке или ссылке; нажмите дату, чтобы открыть месяц."}
+      ]
+    },
+    {
+      "id": "calendar-year",
+      "paths": ["/calendar/year"],
+      "templates": ["calendar/year.html"],
+      "title": {"en": "Year view", "ru": "Обзор года"},
+      "about": {"en": "All months of one year, with busy days lit.", "ru": "Все месяцы года, дни с событиями подсвечены."},
+      "items": [
+        {"en": "Click a month or a day to open it. Arrows change the year, T returns to this year.", "ru": "Нажмите месяц или день. Стрелки меняют год, T возвращает к текущему."}
+      ]
+    },
+    {
+      "id": "calendar-config",
+      "paths": ["/calendar/config"],
+      "templates": ["calendar/config.html"],
+      "title": {"en": "Calendar settings", "ru": "Настройка календаря"},
+      "about": {"en": "Defines the era, months, weekdays, holidays and moons.", "ru": "Эра, месяцы, дни недели, праздники и луны."},
+      "items": [
+        {"en": "Start from a preset or ask the AI to draft a calendar; nothing changes until you press Save.", "ru": "Возьмите заготовку или черновик ИИ; без «Save» ничего не меняется."},
+        {"en": "Add months, holidays and moons, and set the current day.", "ru": "Добавляйте месяцы, праздники, луны и задайте текущий день."},
+        {"warn": true, "en": "Changing months or lengths changes where dates fall.", "ru": "Изменение месяцев или их длины сдвигает даты."}
+      ]
+    },
+    {
+      "id": "schedule",
+      "paths": ["/schedule"],
+      "templates": ["schedule/index.html"],
+      "title": {"en": "Session schedule", "ru": "Расписание встреч"},
+      "about": {"en": "Plans real game nights: propose times and vote.", "ru": "Планирование встреч: предложите время и голосуйте."},
+      "items": [
+        {"en": "Plan or suggest a session, add times that could work, then press Create.", "ru": "«Plan or suggest a session»: добавьте варианты времени и нажмите «Create»."},
+        {"en": "Answer Yes, Maybe or No on each time.", "ru": "Отвечайте «Yes», «Maybe» или «No» на каждое время."},
+        {"en": "Calendar file downloads confirmed sessions for your own calendar app.", "ru": "«Calendar file» скачивает подтверждённые встречи для вашего календаря."},
+        {"who": "edit", "en": "Pick the confirmed time of a poll.", "ru": "Выберите окончательное время опроса."},
+        {"warn": true, "en": "Removing a time also removes its answers. Delete removes a plan and every answer on it.", "ru": "Удаление времени убирает и ответы. «Delete» удаляет план со всеми ответами."}
+      ]
+    },
+    {
+      "id": "parties",
+      "paths": ["/parties"],
+      "templates": ["parties/list.html"],
+      "title": {"en": "Parties", "ru": "Группы"},
+      "about": {"en": "The adventuring parties of this world.", "ru": "Отряды этого мира."},
+      "items": [
+        {"en": "Open a party, or name a new one and press New Party if you may.", "ru": "Откройте отряд или задайте имя и нажмите «New Party»."}
+      ]
+    },
+    {
+      "id": "party",
+      "paths": ["/parties/:id"],
+      "templates": ["parties/detail.html"],
+      "title": {"en": "Party", "ru": "Отряд"},
+      "about": {"en": "Members, shared loot, goals and notes of a party.", "ru": "Участники, общая добыча, цели и заметки отряда."},
+      "items": [
+        {"en": "Member vitals update live. Float keeps them in a small window.", "ru": "Показатели участников обновляются сами. «Float» держит их в маленьком окне."},
+        {"en": "Summary and Roster give printable views.", "ru": "«Summary» и «Roster» — страницы для печати."},
+        {"en": "If you may edit, change members, goals, notes and shared loot.", "ru": "Если разрешено, меняйте состав, цели, заметки и добычу."},
+        {"warn": true, "en": "Removing loot deletes it. Delete Party removes the party for good.", "ru": "Удаление добычи необратимо. «Delete Party» удаляет отряд насовсем."},
+        {"en": "Rest or Long Rest restores every member by their own rules; Undo Rest takes it back.", "ru": "«Rest» или «Long Rest» восстанавливает всех по их правилам; «Undo Rest» отменяет."},
+        {"en": "Launch Combat starts a fight with the party.", "ru": "«Launch Combat» начинает бой с отрядом."},
+        {"who": "gm", "en": "AI Party Insights suggests bonds and hooks and writes nothing by itself.", "ru": "«AI Party Insights» подсказывает связи и зацепки, сам ничего не записывая."}
+      ]
+    },
+    {
+      "id": "party-roster",
+      "paths": ["/parties/:id/roster"],
+      "templates": ["parties/roster.html"],
+      "title": {"en": "Party roster", "ru": "Состав отряда"},
+      "about": {"en": "Members side by side.", "ru": "Участники рядом друг с другом."},
+      "items": [
+        {"en": "Press Print for paper.", "ru": "«Print» печатает."},
+        {"who": "gm", "en": "Export all saves every member as an NDC file.", "ru": "«Export all» сохраняет всех участников в файл NDC."}
+      ]
+    },
+    {
+      "id": "party-summary",
+      "paths": ["/parties/:id/summary"],
+      "templates": ["parties/summary.html"],
+      "title": {"en": "Party summary", "ru": "Сводка отряда"},
+      "about": {"en": "A one-page card of the party.", "ru": "Карточка отряда на одну страницу."},
+      "items": [
+        {"en": "Press Print, or Party to go back.", "ru": "«Print» печатает, «Party» возвращает."}
+      ]
+    },
+    {
+      "id": "groups",
+      "paths": ["/groups"],
+      "templates": ["groups.html"],
+      "title": {"en": "Player groups", "ru": "Группы игроков"},
+      "about": {"en": "Several tables can play the same world, each with its own sessions and characters.", "ru": "Несколько столов в одном мире, у каждого свои сессии и персонажи."},
+      "items": [
+        {"en": "Add, rename and fill groups, and move older content into a group.", "ru": "Добавляйте и переименовывайте группы, назначайте игроков, переносите старое."},
+        {"warn": true, "en": "Delete a group chooses where its content goes; entries limited to it become GM only.", "ru": "При удалении группы вы решаете судьбу её материалов; записи только для неё становятся скрытыми."},
+        {"warn": true, "en": "Move changes which table owns the content.", "ru": "«Move» меняет, какому столу принадлежат материалы."}
+      ]
+    },
+    {
+      "id": "combat-list",
+      "paths": ["/combat"],
+      "templates": ["combat/list.html"],
+      "title": {"en": "Combat tracker", "ru": "Трекер боя"},
+      "about": {"en": "Encounters and encounter templates.", "ru": "Бои и шаблоны боёв."},
+      "items": [
+        {"en": "Name an encounter, pick the rules and press New Encounter.", "ru": "Задайте имя, выберите правила и нажмите «New Encounter»."},
+        {"en": "Run starts a fight from a saved template with the whole party.", "ru": "«Run» начинает бой по шаблону со всем отрядом."},
+        {"warn": true, "en": "The bin button deletes a template.", "ru": "Кнопка с корзиной удаляет шаблон."}
+      ]
+    },
+    {
+      "id": "combat",
+      "paths": ["/combat/:id"],
+      "templates": ["combat/detail.html", "combat/player.html"],
+      "title": {"en": "Combat", "ru": "Бой"},
+      "about": {"en": "Turn order, health and conditions of one fight.", "ru": "Порядок ходов, здоровье и состояния одного боя."},
+      "items": [
+        {"who": "player", "en": "You see the parts of the fight that the GM shows you.", "ru": "Вы видите то, что открывает мастер."},
+        {"who": "gm", "en": "Next turn and Prev move the turn (N and P or arrows). Undo and Redo use Ctrl+Z and Ctrl+Shift+Z.", "ru": "«Next turn» и «Prev» двигают ход (N, P, стрелки). Отмена — Ctrl+Z."},
+        {"who": "gm", "en": "Add Combatant brings in characters, creatures or manual entries, with damage, healing and conditions.", "ru": "«Add Combatant» добавляет персонажей и существ; задавайте урон, лечение и состояния."},
+        {"who": "gm", "warn": true, "en": "Sync to sheets overwrites HP, Shock, conditions and resources on the character sheets.", "ru": "«Sync to sheets» перезаписывает показатели в листах персонажей."},
+        {"who": "gm", "en": "End encounter notes how it went as a fact; Reopen continues it. Save as template keeps the enemies.", "ru": "«End encounter» записывает итог фактом; «Reopen» продолжает; есть сохранение шаблоном."},
+        {"who": "gm", "warn": true, "en": "Delete Encounter removes the fight for good, and the cross removes a combatant.", "ru": "«Delete Encounter» удаляет бой насовсем, крестик убирает участника."}
+      ]
+    },
+    {
+      "id": "dice",
+      "paths": ["/dice"],
+      "templates": ["dice.html"],
+      "title": {"en": "Dice", "ru": "Кости"},
+      "about": {"en": "Rolls dice; the log is shared by the whole table.", "ru": "Броски костей с общим журналом стола."},
+      "items": [
+        {"en": "Press a die, set the number and modifier, or type a formula and press Roll.", "ru": "Нажмите кость, задайте число и модификатор или введите формулу и «Roll»."},
+        {"en": "Throw rolls dice on the table surface; Clear table removes them.", "ru": "«Throw» бросает кости на стол; «Clear table» убирает их."},
+        {"en": "Save formula keeps a one-tap button on this browser.", "ru": "Можно сохранить формулу кнопкой в этом браузере."},
+        {"en": "Float keeps the dice tray open while you browse.", "ru": "«Float» оставляет кости открытыми при переходах."}
+      ]
+    },
+    {
+      "id": "tables",
+      "paths": ["/tables"],
+      "templates": ["tables/list.html"],
+      "title": {"en": "Random tables", "ru": "Случайные таблицы"},
+      "about": {"en": "Tables to roll on for encounters, loot and more.", "ru": "Таблицы бросков: встречи, добыча и прочее."},
+      "items": [
+        {"en": "Press Roll on a table; results collect in the list.", "ru": "Нажмите «Roll» у таблицы; результаты собираются в список."},
+        {"en": "If you may, New Table, AI Table and Import add tables, and Export saves them.", "ru": "Если разрешено: «New Table», «AI Table», «Import» добавляют таблицы, «Export» сохраняет."}
+      ]
+    },
+    {
+      "id": "table-form",
+      "paths": ["/tables/new", "/tables/:id/edit"],
+      "templates": ["tables/form.html"],
+      "title": {"en": "Table editor", "ru": "Редактор таблицы"},
+      "about": {"en": "Edits a random table and its entries.", "ru": "Изменение случайной таблицы и её строк."},
+      "items": [
+        {"en": "Set name, category and description, add entries with weights, and press Save Table.", "ru": "Имя, категория, описание, строки с весами и «Save Table»."},
+        {"en": "AI assist can generate entries.", "ru": "ИИ может сгенерировать строки."},
+        {"warn": true, "en": "Delete removes a table that is not built in.", "ru": "«Delete» удаляет свою таблицу."}
+      ]
+    },
+    {
+      "id": "cockpit",
+      "paths": ["/cockpit", "/player-cockpit"],
+      "templates": ["cockpit.html"],
+      "title": {"en": "Cockpit", "ru": "Кокпит"},
+      "about": {"en": "Live windows for play: map, dice, party, quests, notes and more.", "ru": "Живые окна для игры: карта, кости, отряд, задания, заметки и другое."},
+      "items": [
+        {"en": "Add panel (Alt+N) opens a window; Layouts (Alt+L) has scenes and saved layouts.", "ru": "«Add panel» (Alt+N) открывает окно; «Layouts» (Alt+L) — сцены и раскладки."},
+        {"en": "Ctrl+K finds anything, and the keyboard button lists the shortcuts.", "ru": "Ctrl+K ищет всё, кнопка с клавиатурой показывает горячие клавиши."},
+        {"en": "The lock keeps windows from being moved or closed by accident.", "ru": "Замок защищает окна от случайного перемещения и закрытия."},
+        {"warn": true, "en": "Reset to the default windows replaces your current arrangement.", "ru": "«Reset to the default windows» заменяет вашу раскладку."},
+        {"who": "gm", "en": "Find AI looks for entries and notes about a topic.", "ru": "«Find AI» ищет записи и заметки по теме."}
+      ]
+    },
+    {
+      "id": "campaign",
+      "paths": ["/campaign", "/sessions/:id/room"],
+      "templates": ["campaign_room.html"],
+      "title": {"en": "Campaign Room", "ru": "Комната кампании"},
+      "about": {"en": "Pins everything a campaign needs on one page.", "ru": "Всё нужное кампании на одной странице."},
+      "items": [
+        {"en": "Pick a campaign and layout, then use Add anything to pin entries, maps, fights, pages, audio and video.", "ru": "Выберите кампанию и вид, закрепляйте записи, карты, бои, страницы, звук и видео."},
+        {"en": "Note adds a loose card, Link adds a shortcut, More selects, exports, prints and folds sections.", "ru": "«Note» — карточка, «Link» — ссылка, «More» — выбор, экспорт, печать, свёртка."},
+        {"en": "Tonight holds prep tasks, open quests and the play log.", "ru": "«Tonight» хранит подготовку, задания и журнал игры."},
+        {"warn": true, "en": "The menu beside the campaign name can delete a campaign.", "ru": "Меню рядом с кампанией позволяет удалить кампанию."}
+      ]
+    },
+    {
+      "id": "private-notes",
+      "paths": ["/worlds/:id/notes/:uid"],
+      "templates": ["private_notes.html"],
+      "title": {"en": "Private notes", "ru": "Личные заметки"},
+      "about": {"en": "Notes that only the GM and one player can see.", "ru": "Заметки, видимые только мастеру и одному игроку."},
+      "items": [
+        {"en": "Search the notes, or jump to one from Contents.", "ru": "Ищите по заметкам или переходите из оглавления."},
+        {"who": "gm", "en": "Add Note writes a new one for this player.", "ru": "«Add Note» добавляет новую заметку этому игроку."},
+        {"who": "gm", "warn": true, "en": "Delete removes a note for good.", "ru": "«Delete» удаляет заметку безвозвратно."}
+      ]
+    },
+    {
+      "id": "direct-interactions",
+      "paths": ["/direct-interactions"],
+      "templates": ["direct_interactions.html"],
+      "title": {"en": "Direct interactions", "ru": "Личные действия"},
+      "about": {"en": "Whispers, secret rolls and trades between players and the GM.", "ru": "Шёпот, тайные броски и обмен между игроками и мастером."},
+      "items": [
+        {"en": "Set your Presence to Online, Away or Offline.", "ru": "Отметьте присутствие: «Online», «Away» или «Offline»."},
+        {"en": "Send a whisper; tick Queue if GM is absent to leave it for later.", "ru": "Отправьте шёпот; «Queue if GM is absent» оставит его до появления мастера."},
+        {"en": "Secret roll rolls dice privately; leave the target empty for the GM.", "ru": "«Secret roll» бросает тайно; пустое поле адресата — мастеру."},
+        {"en": "A trade asks for party, user and character numbers and the item lists as JSON text.", "ru": "Обмен требует номера отряда, игрока и персонажей и списки предметов в JSON."},
+        {"en": "The Interactions list shows what was sent and received.", "ru": "Список «Interactions» показывает отправленное и полученное."},
+        {"who": "edit", "en": "The GM queue holds what waits for the GM.", "ru": "«GM queue» — то, что ждёт мастера."}
+      ]
+    }
+  ]
+}

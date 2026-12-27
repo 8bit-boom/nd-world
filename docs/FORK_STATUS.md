@@ -12,6 +12,9 @@ pipeline. Python also remains temporarily as the parity-test oracle until the se
 The latest full gateway census recorded 781 gateway-only routes, 414 mixed routes and 145 Python-only routes; the Python-only
 list is dominated by invalid/test-only probes and the explicit exceptions above, rather than a remaining general port backlog.
 
+## Hint button (2026-12-27, branch `claude/github-repos-review-nett3f`)
+- [x] "?" (Hint) in the top bar, the cockpit, sign in, join, shared character and printed handout: a panel saying what the page is for and what can be done on it. Texts (English, Russian) in `static/hints/*.json`, keyed by path; `static/js/nd-hint.js`. A new page fails `rust/nd-gateway/tests/hints.rs` until it has an entry. When a page's controls change, change its entry. No button on the TV screens.
+
 ## Smaller backups and files (2026-12-26, branch `claude/github-repos-review-nett3f`; docs/COMPRESSION_PLAN.md)
 - [x] Pass 1: "What takes space" on Export & Backup (`src/space.rs`, `static/js/space.js`, `tests/space.rs`) and a warning beside every control that lowers quality or deletes.
 - [x] Pass 2: previews left out of backups, per destination "each world" and "Smallest size", free space shown (`auto_backup/`, `tests/auto_backup.rs`).

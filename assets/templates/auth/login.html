@@ -18,6 +18,9 @@
     .auth-error { color:var(--neon2-ink, var(--neon2)); font-size:.82rem; margin-bottom:.9rem; }
     .auth-submit { width:100%; margin-top:.4rem; }
   </style>
+  <link rel="stylesheet" href="/static/nd-hint.css?v={{ asset_v('nd-hint.css') }}"/>
+  <script src="/static/js/nd-modal.js?v={{ asset_v('js/nd-modal.js') }}" defer></script>
+  <script src="/static/js/nd-hint.js?v={{ asset_v('js/nd-hint.js') }}" defer></script>
 </head>
 <body>
   <div class="auth-wrap">
@@ -36,5 +39,6 @@
       <button type="submit" class="btn-primary auth-submit">Sign In</button>
     </form>
   </div>
+  <button type="button" class="nd-hint-btn nd-hint-corner" data-nd-hint-open aria-label="Hint" aria-haspopup="dialog" title="Hint">?</button>
 </body>
 </html>

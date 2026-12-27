@@ -21,6 +21,7 @@
     </div>
     <div id="ck-head-actions">
       <button type="button" class="ck-btn" id="ck-site-btn" aria-pressed="false" aria-label="Show or hide the site menu" title="Show / hide the site menu (Entities, Tools, Settings…) above the cockpit">☰</button>
+      <button type="button" class="ck-btn" data-nd-hint-open id="ck-hint-btn" aria-label="Hint" aria-haspopup="dialog" title="Hint">?</button>
       <button type="button" class="ck-btn" id="ck-mode-btn" title="Laptop or desktop layout" aria-label="Switch between the laptop and the desktop layout">💻</button>
       <button type="button" class="ck-btn" id="ck-windows-btn" title="All open windows (Alt+W)" aria-label="All open windows" aria-haspopup="true">🗂<span class="ck-bl"> Windows</span></button>
       <button type="button" class="ck-btn" id="ck-layouts-btn" title="Scenes, saved layouts, auto-arrange (Alt+L)" aria-label="Layouts" aria-haspopup="menu" aria-expanded="false">🧩<span class="ck-bl"> Layouts</span></button>
@@ -72,6 +73,7 @@
     <span id="ck-m-world"></span>
     <div id="ck-m-actions">
       <a class="ck-mbtn" id="ck-m-exit" href="{{ (exit_href or '/')|wq }}" title="Close the cockpit" aria-label="Close the cockpit">✕</a>
+      <button type="button" class="ck-mbtn" data-nd-hint-open id="ck-m-hint" aria-label="Hint" aria-haspopup="dialog" title="Hint">?</button>
       <button type="button" class="ck-mbtn" id="ck-m-add" title="Add a panel">＋</button>
     </div>
   </div>
@@ -142,7 +144,7 @@ body:has(#ck-wrap) > footer { display: none; }
 }
 #ck-title { color: var(--neon-ink, var(--neon)); font-weight: bold; font-size: 1rem; }
 /* Inside a character's Cockpit tab (an ?embed=1 iframe) there is nowhere to "exit" to. */
-body.nd-embed #ck-exit, body.nd-embed #ck-m-exit { display: none !important; }
+body.nd-embed #ck-exit, body.nd-embed #ck-m-exit, body.nd-embed #ck-hint-btn, body.nd-embed #ck-m-hint { display: none !important; }
 #ck-m-exit { display: inline-flex; align-items: center; justify-content: center; text-decoration: none; margin-right: .4rem; }
 #ck-world { color: var(--text-dim); font-size: .82rem; }
 #ck-head-actions { margin-left: auto; display: flex; gap: .4rem; align-items: center; flex-wrap: wrap; }

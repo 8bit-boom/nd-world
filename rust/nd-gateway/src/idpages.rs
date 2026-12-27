@@ -41,6 +41,11 @@ const ROUTES: &[(&str, &str, Handler)] = &[
     ("/characters/", "/edit", character_edit),
 ];
 
+/// The (before, after) of every id page, for the test that each page has a Hint entry (tests/hints.rs)
+pub fn route_shapes() -> impl Iterator<Item = (&'static str, &'static str)> {
+    ROUTES.iter().map(|(pre, post, _)| (*pre, *post))
+}
+
 /// The handler for a path like `/tables/12/edit`, and the id (digits only, as FastAPI's int converter reads them here)
 pub fn route(path: &str) -> Option<(Handler, i64)> {
     for (pre, post, h) in ROUTES {

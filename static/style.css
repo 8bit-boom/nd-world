@@ -1638,7 +1638,7 @@ input[type="file"]:hover { border-color: var(--neon); }
   /* Topbar: CSS Grid — logo, world, search and touch controls */
   .topbar {
     display: grid !important;
-    grid-template-columns: auto minmax(0, 90px) minmax(0, 1fr) auto auto;
+    grid-template-columns: auto minmax(0, 90px) minmax(0, 1fr) auto auto auto;
     align-items: center;
     gap: .4rem;
     padding: .4rem .6rem;
@@ -1652,6 +1652,7 @@ input[type="file"]:hover { border-color: var(--neon); }
   .search-form { min-width: 0; max-width: none; width: 100%; }
   .search-form input { min-width: 0; }
   .nav-palette-launcher { min-height: 44px; justify-self: end; }
+  .topbar .nav-hint { min-height: 44px; justify-self: end; }
   /* Hamburger sits in the last grid column — never overlaps search */
   .nav-hamburger { display: block !important; margin: 0 !important; justify-self: end; }
 
@@ -1793,6 +1794,11 @@ input[type="file"]:hover { border-color: var(--neon); }
   /* Search form full width */
   .search-full-form { flex-direction: column; }
   .search-full-form input, .search-full-form select { width: 100%; }
+}
+/* Phones: the Hint button is one more thing in the top row, so its neighbours give up some width and the search box keeps its own. */
+@media (max-width: 480px) {
+  .topbar { grid-template-columns: auto minmax(0, 64px) minmax(0, 1fr) auto auto auto; gap: .25rem; padding: .4rem; }
+  .topbar .nav-palette-launcher, .topbar .nav-hint { min-width: 36px; padding-left: 0; padding-right: 0; }
 }
 
 /* ── Small phones (≤480px) ── */

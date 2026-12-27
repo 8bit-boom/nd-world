@@ -1,0 +1,95 @@
+{
+  "pages": [
+    {
+      "id": "images",
+      "paths": ["/images"],
+      "templates": ["gallery_index.html"],
+      "title": {"en": "Images", "ru": "Картинки"},
+      "about": {"en": "Every picture used in this world, and albums.", "ru": "Все картинки мира и альбомы."},
+      "items": [
+        {"who": "edit", "en": "Tick pictures and add them to an album, or create one with Create Album.", "ru": "Отмечайте картинки и добавляйте в альбом, или «Create Album»."},
+        {"who": "edit", "en": "Send to players shows a picture to them.", "ru": "«Send to players» показывает картинку игрокам."},
+        {"en": "The magnifier opens a picture full size.", "ru": "Лупа открывает картинку в полный размер."},
+        {"who": "edit", "en": "Rename pictures, use AI rename, or show them on the second screen.", "ru": "Переименовывайте, используйте «AI rename», выводите на второй экран."},
+        {"who": "edit", "warn": true, "en": "Uploaded pictures may be saved at lower quality, depending on the image setting in Settings.", "ru": "Загруженные картинки могут сохраняться с потерей качества — зависит от настройки."},
+        {"who": "edit", "warn": true, "en": "Delete selected removes the files for good. Pictures still used by an entry are kept.", "ru": "«Delete selected» удаляет файлы навсегда; используемые записями остаются."}
+      ]
+    },
+    {
+      "id": "album",
+      "paths": ["/images/albums/:id"],
+      "templates": ["gallery_album.html"],
+      "title": {"en": "Album", "ru": "Альбом"},
+      "about": {"en": "Pictures of one album and its sub-albums.", "ru": "Картинки альбома и вложенных альбомов."},
+      "items": [
+        {"who": "edit", "en": "Drop, paste or choose files to upload, and make sub-albums. Rename and Move manage the album.", "ru": "Перетаскивайте, вставляйте или выбирайте файлы; вложенные альбомы, переименование, перенос."},
+        {"who": "edit", "warn": true, "en": "Uploaded pictures may be saved at lower quality, depending on the image setting in Settings.", "ru": "Загруженные картинки могут сохраняться с потерей качества — зависит от настройки."},
+        {"who": "edit", "en": "Remove from album keeps the files.", "ru": "«Remove from album» оставляет файлы."},
+        {"who": "edit", "warn": true, "en": "Delete image permanently removes the file. Delete Album also deletes sub-albums, not the pictures.", "ru": "Удаление картинки необратимо. «Delete Album» убирает и вложенные альбомы, но не картинки."}
+      ]
+    },
+    {
+      "id": "audio",
+      "paths": ["/audio", "/audio/albums/:id"],
+      "templates": ["audio_library.html"],
+      "title": {"en": "Audio library", "ru": "Аудиотека"},
+      "about": {"en": "Sound, music and voice clips in albums.", "ru": "Звуки, музыка и голоса по альбомам."},
+      "items": [
+        {"en": "Play clips, loop them or pop one out into a mini player.", "ru": "Слушайте, зацикливайте или выносите в мини-плеер."},
+        {"who": "edit", "en": "Upload clips, make albums, set visibility, attach clips to entries and get AI transcripts.", "ru": "Загружайте клипы, делайте альбомы, задавайте видимость, привязывайте к записям, расшифровывайте."},
+        {"who": "edit", "en": "Play for players starts a clip on every player's page.", "ru": "«Play for players» включает клип у всех игроков."},
+        {"who": "gm", "en": "Generate speech and Make audio with Studio create clips with AI, hidden from players at first.", "ru": "«Generate speech» и «Make audio with Studio» создают клипы ИИ, сперва скрытые от игроков."},
+        {"who": "gm", "warn": true, "en": "Speech made with AI is saved as compressed audio, so it is not lossless.", "ru": "Речь от ИИ сохраняется сжатой, с потерями качества."},
+        {"who": "edit", "warn": true, "en": "Delete removes a clip for good; Delete Album also deletes every clip and sub-album in it.", "ru": "«Delete» удаляет клип насовсем; «Delete Album» — и всё внутри."}
+      ]
+    },
+    {
+      "id": "video",
+      "paths": ["/video", "/video/albums/:id"],
+      "templates": ["video_library.html"],
+      "title": {"en": "Video library", "ru": "Видеотека"},
+      "about": {"en": "Cutscenes and video messages in albums.", "ru": "Видеоролики и сообщения по альбомам."},
+      "items": [
+        {"en": "Play clips and read their transcripts.", "ru": "Смотрите ролики и читайте расшифровки."},
+        {"who": "edit", "en": "Upload, make albums, set visibility, attach clips to entries, or generate one with AI.", "ru": "Загружайте, создавайте альбомы, задавайте видимость, привязывайте или генерируйте с ИИ."},
+        {"who": "edit", "warn": true, "en": "A video the browser cannot play is converted; that can lower quality and the uploaded file is deleted.", "ru": "Неподдерживаемое видео конвертируется: качество может упасть, оригинал удаляется."},
+        {"who": "edit", "warn": true, "en": "Converting new uploads to the AV codec, if switched on, lowers quality and deletes the uploaded file.", "ru": "Конвертация новых видео в AV, если включена, снижает качество и удаляет оригинал."},
+        {"who": "edit", "warn": true, "en": "Delete removes a clip for good; Delete Album also deletes every clip and sub-album in it.", "ru": "«Delete» удаляет ролик насовсем; «Delete Album» — и всё внутри."}
+      ]
+    },
+    {
+      "id": "media-rename",
+      "paths": ["/media-rename"],
+      "templates": ["media_rename/index.html"],
+      "title": {"en": "AI rename", "ru": "Переименование с ИИ"},
+      "about": {"en": "The AI proposes better names for audio, video and pictures; you approve them.", "ru": "ИИ предлагает названия для звука, видео и картинок, вы подтверждаете."},
+      "items": [
+        {"en": "Select items, choose a style and Suggest names, or run it in the background.", "ru": "Выберите файлы и стиль, нажмите «Suggest names» или запустите в фоне."},
+        {"en": "Review, edit and tick the names, then Apply ticked renames. Recent renames can be undone.", "ru": "Проверьте и отметьте названия, «Apply ticked renames». Переименования можно отменить."},
+        {"warn": true, "en": "Names of clips players can see are shown to them, so watch for spoilers.", "ru": "Названия видимых игрокам файлов они увидят — не выдайте тайны."}
+      ]
+    },
+    {
+      "id": "image-gen",
+      "paths": ["/image-gen"],
+      "templates": ["image_gen_player.html"],
+      "title": {"en": "Create art", "ru": "Создание картинок"},
+      "about": {"en": "Make pictures for your character. They are private to you and the GM.", "ru": "Картинки для вашего персонажа. Их видите только вы и мастер."},
+      "items": [
+        {"en": "Describe the picture, add things to avoid if you like, and press Generate.", "ru": "Опишите картинку, при желании что исключить, и нажмите «Generate»."},
+        {"en": "Finished pictures can be used for your character.", "ru": "Готовую картинку можно назначить персонажу."},
+        {"warn": true, "en": "Delete removes a generated picture.", "ru": "«Delete» удаляет сгенерированную картинку."}
+      ]
+    },
+    {
+      "id": "image-studio",
+      "paths": ["/imagestudio"],
+      "templates": ["imagestudio.html"],
+      "title": {"en": "Image Studio", "ru": "Студия картинок"},
+      "about": {"en": "Embeds an external image generator when one is configured.", "ru": "Встроенный внешний генератор картинок, если настроен."},
+      "items": [
+        {"en": "Without a configured address the page shows how to set one up, and links to AI and Image Gen.", "ru": "Без адреса страница объясняет настройку и ведёт к вкладке генерации."}
+      ]
+    }
+  ]
+}

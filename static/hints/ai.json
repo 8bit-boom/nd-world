@@ -1,0 +1,176 @@
+{
+  "pages": [
+    {
+      "id": "ai-chat",
+      "paths": ["/ai"],
+      "templates": ["ai_chat.html"],
+      "title": {"en": "AI Chat", "ru": "Чат с ИИ"},
+      "about": {"en": "Chat, image generation and model tools.", "ru": "Чат, генерация картинок и управление моделями."},
+      "sections": [
+        {"title": {"en": "Chat", "ru": "Чат"}, "open": "#tab-chat.active", "items": [
+          {"en": "Ask about your world. Enter sends, Shift+Enter makes a new line, Esc stops.", "ru": "Спрашивайте о мире. Enter — отправить, Shift+Enter — новая строка, Esc — стоп."},
+          {"en": "Attach files, dictate with Alt+M, or send as a background job.", "ru": "Прикладывайте файлы, диктуйте (Alt+M), отправляйте в фон."},
+          {"en": "RAG shows which lore is used; pin items to include them every time.", "ru": "«RAG» показывает используемый лор; закрепите нужное."},
+          {"en": "Projects, history, presets and quick prompts are in the side panel.", "ru": "Проекты, история, пресеты и быстрые запросы — в боковой панели."},
+          {"en": "Compact chat summarizes old turns to free room.", "ru": "«Compact chat» сворачивает старые реплики в сводку."},
+          {"warn": true, "en": "Compacting and Clear chat drop earlier messages; Delete removes a preset.", "ru": "Сжатие и «Clear chat» убирают прежние сообщения; «Delete» удаляет пресет."}
+        ]},
+        {"title": {"en": "Image Gen", "ru": "Генерация картинок"}, "open": "#tab-image.active", "items": [
+          {"en": "Write a prompt, or build one from an entry or world lore, pick a model and size, then Generate.", "ru": "Напишите запрос или соберите из записи, выберите модель и размер, «Generate»."},
+          {"en": "Generate in Background keeps running if you close the tab.", "ru": "«Generate in Background» продолжает работу после закрытия вкладки."},
+          {"en": "Save templates and presets, and star pictures you like.", "ru": "Сохраняйте шаблоны и пресеты, отмечайте звёздочкой лучшее."},
+          {"en": "Some settings are ignored by some back ends; the page says which.", "ru": "Часть настроек некоторые движки игнорируют — страница подскажет."},
+          {"warn": true, "en": "Clear all removes the generated history.", "ru": "«Clear all» стирает историю генераций."}
+        ]},
+        {"title": {"en": "Models", "ru": "Модели"}, "open": "#tab-models.active", "items": [
+          {"en": "See the models, choose the defaults for chat, images, recaps and import, and download more.", "ru": "Модели, выбор по умолчанию для задач и загрузка новых."},
+          {"warn": true, "en": "Downloads and uploads can be large; unloading a model stops what it is doing.", "ru": "Загрузки бывают большими; выгрузка модели прерывает её работу."}
+        ]},
+        {"title": {"en": "Speech", "ru": "Речь"}, "open": "#tab-speech.active", "items": [
+          {"en": "Check speech to text with a file or the microphone; the file is not saved.", "ru": "Проверьте распознавание речи файлом или микрофоном; файл не сохраняется."},
+          {"en": "Recap instructions steer every session recap.", "ru": "«Recap instructions» влияют на все пересказы сессий."}
+        ]},
+        {"title": {"en": "Starred", "ru": "Избранное"}, "open": "#tab-starred.active", "items": [
+          {"en": "Images you starred.", "ru": "Отмеченные звёздочкой картинки."},
+          {"warn": true, "en": "Clear all removes the stars list.", "ru": "«Clear all» очищает избранное."}
+        ]}
+      ]
+    },
+    {
+      "id": "ai-chat-player",
+      "paths": ["/ai-chat"],
+      "templates": ["ai_chat_player.html"],
+      "title": {"en": "AI Chat", "ru": "Чат с ИИ"},
+      "about": {"en": "A general assistant for questions about this world.", "ru": "Помощник для вопросов об этом мире."},
+      "items": [
+        {"en": "Type a question; Enter sends it.", "ru": "Напишите вопрос, Enter отправляет."}
+      ]
+    },
+    {
+      "id": "npc-talk",
+      "paths": ["/npc-talk"],
+      "templates": ["npc_talk.html"],
+      "title": {"en": "Talk to NPCs", "ru": "Разговор с персонажами"},
+      "about": {"en": "Chat with a character who answers in their own voice.", "ru": "Беседа с персонажем, который отвечает в своём образе."},
+      "items": [
+        {"en": "Choose someone from the list and write; each conversation is saved for you.", "ru": "Выберите собеседника и пишите; беседы сохраняются."},
+        {"en": "You can download the talk as Markdown.", "ru": "Разговор можно скачать в Markdown."},
+        {"warn": true, "en": "Restart forgets the whole conversation with that character.", "ru": "«Restart» стирает всю беседу с этим персонажем."},
+        {"who": "gm", "en": "Thinking, world lore and the model can be chosen.", "ru": "Можно включать размышление, лор и выбирать модель."}
+      ]
+    },
+    {
+      "id": "workbench",
+      "paths": ["/workbench"],
+      "templates": ["workbench.html"],
+      "title": {"en": "World Workbench", "ru": "Мастерская мира"},
+      "about": {"en": "The AI works with sources you choose; nothing changes until you apply it.", "ru": "ИИ работает с выбранными источниками; без вашего согласия ничего не меняется."},
+      "sections": [
+        {"title": {"en": "Projects and chat", "ru": "Проекты и чат"}, "items": [
+          {"en": "Make a project, then ask. Answers cite their sources. Enter sends, Esc stops.", "ru": "Создайте проект и спрашивайте. Ответы ссылаются на источники. Enter, Esc."},
+          {"en": "Effort, Deep read, Create and variants change how it answers.", "ru": "«Effort», «Deep read», «Create» и варианты меняют стиль ответа."},
+          {"en": "Attach files or dictate with Alt+M. Chats can be renamed, searched and downloaded.", "ru": "Прикладывайте файлы, диктуйте (Alt+M), переименовывайте и скачивайте чаты."},
+          {"warn": true, "en": "Delete chat removes it. Compact now replaces older messages with a summary, which can be undone.", "ru": "«Delete chat» удаляет чат. «Compact now» заменяет старое сводкой, это можно отменить."}
+        ]},
+        {"title": {"en": "Sources and Agent", "ru": "Источники и агент"}, "items": [
+          {"en": "Sources chooses what the AI may read; pin or add items and retrieve evidence.", "ru": "«Sources» — что ИИ может читать; закрепляйте и добавляйте источники."},
+          {"en": "Agent follows a goal and stages drafts for you to review.", "ru": "«Agent» выполняет цель и готовит черновики на проверку."},
+          {"warn": true, "en": "Auto-apply writes drafts into the world at once; undo stays available.", "ru": "«Auto-apply» сразу пишет черновики в мир; отмена доступна."}
+        ]},
+        {"title": {"en": "Plan, drafts, reports and audit", "ru": "План, черновики, отчёты и аудит"}, "items": [
+          {"en": "Plan and Jobs runs ready playbooks; Drafts and Changes holds what waits for your approval.", "ru": "«Plan & Jobs» запускает сценарии; «Drafts & Changes» ждёт вашего решения."},
+          {"en": "Reports keeps results, Audit checks continuity without changing anything.", "ru": "«Reports» хранит результаты, «Audit» проверяет связность без изменений."},
+          {"en": "Project settings can be saved or duplicated.", "ru": "Настройки проекта можно сохранить или скопировать."},
+          {"warn": true, "en": "Delete project removes it.", "ru": "«Delete project» удаляет проект."}
+        ]}
+      ]
+    },
+    {
+      "id": "background-jobs",
+      "paths": ["/background-jobs"],
+      "templates": ["background_jobs.html"],
+      "title": {"en": "Background jobs", "ru": "Фоновые задачи"},
+      "about": {"en": "Long work that keeps running after you close a page.", "ru": "Долгие задачи, идущие после закрытия страницы."},
+      "items": [
+        {"en": "Filter by purpose and status, read results, cancel, resume or retry.", "ru": "Фильтруйте, читайте результаты, отменяйте, продолжайте, повторяйте."},
+        {"en": "Some tasks live in server memory and are cleared by a restart.", "ru": "Часть задач живёт в памяти сервера и пропадает при перезапуске."},
+        {"warn": true, "en": "Delete removes a job and its result from the list.", "ru": "«Delete» убирает задачу и результат из списка."}
+      ]
+    },
+    {
+      "id": "studio",
+      "paths": ["/studio"],
+      "templates": ["studio_console.html"],
+      "title": {"en": "Studio Console", "ru": "Консоль Studio"},
+      "about": {"en": "Embeds the Unsloth Studio interface.", "ru": "Встроенный интерфейс Unsloth Studio."},
+      "items": [
+        {"en": "If the frame stays blank, open Studio directly and sign in once.", "ru": "Если окно пустое, откройте Studio напрямую и войдите."},
+        {"en": "Set the address under Settings, System.", "ru": "Адрес задаётся в настройках, вкладка «System»."}
+      ]
+    },
+    {
+      "id": "code-assist",
+      "paths": ["/tools/code-assist"],
+      "templates": ["code_assist.html"],
+      "title": {"en": "Code Assist", "ru": "Помощник по коду"},
+      "about": {"en": "Drafts a change to a source file and shows the difference. It writes nothing.", "ru": "Черновик правки файла с показом различий. Ничего не записывает."},
+      "items": [
+        {"en": "Choose a file, describe the change, press Generate preview, then copy or download the result.", "ru": "Выберите файл, опишите правку, «Generate preview», скопируйте или скачайте."}
+      ]
+    },
+    {
+      "id": "content-editor",
+      "paths": ["/editor"],
+      "templates": ["editor_embed.html"],
+      "title": {"en": "Content editor", "ru": "Редактор контента"},
+      "about": {"en": "Embeds the desktop content editor if one is configured.", "ru": "Встроенный настольный редактор, если настроен."},
+      "items": [
+        {"en": "Otherwise the page explains how to set it up.", "ru": "Иначе страница объясняет, как его настроить."}
+      ]
+    },
+    {
+      "id": "android-app",
+      "paths": ["/androidapp"],
+      "templates": ["androidapp.html"],
+      "title": {"en": "Android app", "ru": "Приложение Android"},
+      "about": {"en": "Embeds a browser view of the Android app if one is configured.", "ru": "Приложение Android в браузере, если настроено."},
+      "items": [
+        {"en": "Otherwise the page explains how to set it up.", "ru": "Иначе страница объясняет настройку."}
+      ]
+    },
+    {
+      "id": "lore-forge",
+      "paths": ["/lore-forge"],
+      "templates": ["lore_forge.html"],
+      "title": {"en": "Lore Forge", "ru": "Кузница лора"},
+      "about": {"en": "Trains a small model on this world's text.", "ru": "Обучение маленькой модели на тексте мира."},
+      "items": [
+        {"en": "Install the trainer, set up its environment, choose a base model and press Start training.", "ru": "Установите тренер, окружение, выберите модель и «Start training»."},
+        {"en": "The training text includes GM secrets, so keep the model private.", "ru": "В обучающий текст входят секреты мастера — не делитесь моделью."},
+        {"warn": true, "en": "Uninstall deletes the trainer, its environment and every run folder.", "ru": "«Uninstall» удаляет тренер, окружение и все запуски."}
+      ]
+    },
+    {
+      "id": "dreamlands",
+      "paths": ["/dreamlands"],
+      "templates": ["dreamlands.html", "feature_disabled.html"],
+      "title": {"en": "Atlas of Dreams", "ru": "Атлас снов"},
+      "about": {"en": "A catalogue of Dreamlands places. If it is switched off the page says so.", "ru": "Каталог мест Страны снов. Если выключен, страница сообщит."},
+      "items": [
+        {"en": "Jump to a region and open a record. The map board button opens the board.", "ru": "Переходите по регионам и открывайте записи; кнопка открывает доску-карту."},
+        {"who": "gm", "en": "Turn the extra on in Settings, under Options or System.", "ru": "Дополнение включается в настройках."}
+      ]
+    },
+    {
+      "id": "king-in-yellow",
+      "paths": ["/king-in-yellow"],
+      "templates": ["king_in_yellow.html"],
+      "title": {"en": "The King in Yellow", "ru": "Король в жёлтом"},
+      "about": {"en": "Makes the AI write a new performance of the play.", "ru": "ИИ пишет новое представление пьесы."},
+      "items": [
+        {"en": "Press Draw the Curtain, then download it, save it as a world note or add it to the library.", "ru": "«Draw the Curtain», затем скачать, сохранить заметкой или в библиотеку."},
+        {"warn": true, "en": "The cross removes a saved play from the library.", "ru": "Крестик убирает пьесу из библиотеки."}
+      ]
+    }
+  ]
+}

@@ -1,0 +1,138 @@
+{
+  "pages": [
+    {
+      "id": "maps",
+      "paths": ["/maps"],
+      "templates": ["maps.html"],
+      "title": {"en": "Maps", "ru": "Карты"},
+      "about": {"en": "All maps and schematics, in folders.", "ru": "Все карты и схемы по папкам."},
+      "items": [
+        {"en": "Open a map, or browse the folders.", "ru": "Откройте карту или папку."},
+        {"who": "edit", "en": "New Map, New Schematic and Import Universal VTT add maps; Replace image, Rename and Move manage them.", "ru": "«New Map», «New Schematic», «Import Universal VTT» добавляют; есть замена картинки, переименование и перенос."},
+        {"who": "edit", "warn": true, "en": "Replace image puts a new picture in place of the old one.", "ru": "«Replace image» ставит новую картинку вместо старой."},
+        {"who": "edit", "warn": true, "en": "Delete removes a map or schematic for good.", "ru": "«Delete» удаляет карту или схему безвозвратно."},
+        {"who": "gm", "en": "Map Maker paints new maps.", "ru": "«Map Maker» рисует новые карты."}
+      ]
+    },
+    {
+      "id": "map-new",
+      "paths": ["/maps/new"],
+      "templates": ["map_form.html"],
+      "title": {"en": "New map", "ru": "Новая карта"},
+      "about": {"en": "Creates an image map.", "ru": "Создание карты по картинке."},
+      "items": [
+        {"en": "Give a name, folder and size, add a picture, pick one from the Gallery, or generate one with AI.", "ru": "Имя, папка, размер; картинка из файла, галереи или ИИ."},
+        {"en": "Create Map saves it.", "ru": "«Create Map» сохраняет."}
+      ]
+    },
+    {
+      "id": "map-view",
+      "paths": ["/maps/:slug"],
+      "templates": ["map_viewer.html"],
+      "title": {"en": "Map", "ru": "Карта"},
+      "about": {"en": "An image map with pins and regions.", "ru": "Карта-картинка с метками и областями."},
+      "items": [
+        {"en": "Pan and zoom, find a pin by name, and switch pins on or off.", "ru": "Двигайте и масштабируйте, ищите метки, включайте и выключайте их."},
+        {"who": "edit", "en": "Press Edit to add markers, regions and party pins, move or delete them, then Save.", "ru": "«Edit» позволяет добавлять метки, области и отряды, двигать и удалять, затем «Save»."},
+        {"who": "edit", "en": "The AI button proposes markers that you review before they are placed.", "ru": "Кнопка ИИ предлагает метки, вы проверяете их перед добавлением."},
+        {"who": "edit", "warn": true, "en": "Delete in edit mode removes markers.", "ru": "«Delete» в режиме правки удаляет метки."}
+      ]
+    },
+    {
+      "id": "schematic-new",
+      "paths": ["/maps/schematic/new"],
+      "templates": ["schematic_form.html"],
+      "title": {"en": "New schematic", "ru": "Новая схема"},
+      "about": {"en": "Creates a drawing canvas for a tactical map.", "ru": "Холст для тактической карты."},
+      "items": [
+        {"en": "Give a name, size and background, then press Create Schematic.", "ru": "Имя, размер, фон и «Create Schematic»."}
+      ]
+    },
+    {
+      "id": "schematic",
+      "paths": ["/maps/schematic/:slug"],
+      "templates": ["schematic.html"],
+      "title": {"en": "Schematic editor", "ru": "Редактор схемы"},
+      "about": {"en": "Draws a tactical map and runs it at the table.", "ru": "Рисование тактической карты и игра на ней."},
+      "items": [
+        {"en": "Draw shapes, text, pins, tokens, walls, lights and rooms; Save keeps the work.", "ru": "Рисуйте фигуры, текст, метки, фишки, стены, свет и комнаты; «Save» сохраняет."},
+        {"en": "Undo and Redo are Ctrl+Z and Ctrl+Y. Rooms paints floor and walls appear around it.", "ru": "Отмена Ctrl+Z, повтор Ctrl+Y. Инструмент комнат сам строит стены."},
+        {"en": "AI Build adds elements from a description; Events make the map react to players.", "ru": "«AI Build» строит по описанию; «Events» делают карту отзывчивой."},
+        {"en": "Live View and Table screen show the map to players.", "ru": "«Live View» и «Table screen» показывают карту игрокам."},
+        {"warn": true, "en": "Clear, Replace everything in AI Build, and deleting elements remove them from the drawing.", "ru": "«Clear», замена всего в «AI Build» и удаление стирают элементы."},
+        {"en": "Export as SVG, PNG, Universal VTT or a Foundry scene.", "ru": "Экспорт в SVG, PNG, Universal VTT или сцену Foundry."}
+      ]
+    },
+    {
+      "id": "schematic-view",
+      "paths": ["/maps/schematic/:slug/view"],
+      "templates": ["schematic_view.html"],
+      "title": {"en": "Live map", "ru": "Живая карта"},
+      "about": {"en": "The map as players see it during play.", "ru": "Карта, какой её видят игроки во время игры."},
+      "items": [
+        {"en": "Zoom and fit the map; move your own token and act on objects when the GM allows it.", "ru": "Масштабируйте карту, двигайте свою фишку и действуйте с объектами, если разрешено."},
+        {"en": "Drop item puts an item on the map; Private opens whispers, trades and secret rolls.", "ru": "«Drop item» кладёт предмет; «Private» — шёпот, обмен и тайные броски."},
+        {"en": "Float keeps the map in a small window.", "ru": "«Float» держит карту в маленьком окне."},
+        {"warn": true, "en": "Breaking a door or container changes the map for everyone.", "ru": "Взлом двери или контейнера меняет карту для всех."}
+      ]
+    },
+    {
+      "id": "cartographer",
+      "paths": ["/cartographer"],
+      "templates": ["cartographer.html"],
+      "title": {"en": "Map Maker", "ru": "Конструктор карт"},
+      "about": {"en": "Paints battle maps and worlds, then turns them into playable scenes.", "ru": "Рисование боевых карт и миров и превращение их в игровые сцены."},
+      "items": [
+        {"en": "Build paints or copies a map, Prepare makes playable floors, Run opens the live scene.", "ru": "«Build» рисует или копирует, «Prepare» делает этажи, «Run» открывает игру."},
+        {"en": "The panels link entries to places in the map.", "ru": "Можно привязывать записи к местам на карте."},
+        {"warn": true, "en": "Republishing a project can replace hand-made elements of a schematic, including tokens.", "ru": "Повторная публикация может заменить ручные элементы схемы, включая фишки."},
+        {"warn": true, "en": "Refreshing artwork replaces the picture of the playable copy.", "ru": "Обновление картинки заменяет изображение игровой копии."}
+      ]
+    },
+    {
+      "id": "boards",
+      "paths": ["/boards"],
+      "templates": ["boards.html"],
+      "title": {"en": "Investigation boards", "ru": "Доски расследований"},
+      "about": {"en": "Boards of cards and links for mysteries and factions.", "ru": "Доски карточек и связей для загадок и фракций."},
+      "items": [
+        {"en": "Open a board, or make one with New Board.", "ru": "Откройте доску или создайте «New Board»."},
+        {"who": "edit", "en": "Generate Faction Board, Dreamlands Map and AI Investigation Board build boards for you.", "ru": "Кнопки генерации собирают доски фракций, карту или расследование с ИИ."}
+      ]
+    },
+    {
+      "id": "board-new",
+      "paths": ["/boards/new"],
+      "templates": ["board_new.html"],
+      "title": {"en": "New board", "ru": "Новая доска"},
+      "about": {"en": "Creates an investigation board.", "ru": "Создание доски расследования."},
+      "items": [
+        {"en": "Give a name, description and background, then press Create Board.", "ru": "Имя, описание, фон и «Create Board»."}
+      ]
+    },
+    {
+      "id": "board",
+      "paths": ["/boards/:slug"],
+      "templates": ["board.html"],
+      "title": {"en": "Board", "ru": "Доска"},
+      "about": {"en": "Cards joined by labelled lines.", "ru": "Карточки, соединённые подписанными линиями."},
+      "items": [
+        {"who": "edit", "en": "Add cards, drag them, double-click to edit; Connect (W) draws a line; Group frames a selection.", "ru": "Добавляйте и двигайте карточки, двойной щелчок — правка; «Connect» (W) соединяет; группы."},
+        {"en": "Search, tags, Fit, the minimap and Present help to read the board.", "ru": "Поиск, теги, «Fit», миникарта и «Present» помогают читать доску."},
+        {"who": "edit", "en": "Save keeps your work.", "ru": "«Save» сохраняет."},
+        {"en": "Notes shows the cards as text, and Export makes an HTML file.", "ru": "«Notes» — текстом, «Export» — файл HTML."},
+        {"who": "edit", "warn": true, "en": "Clear removes all cards and links, and Delete removes the board.", "ru": "«Clear» убирает все карточки и связи, «Delete» удаляет доску."}
+      ]
+    },
+    {
+      "id": "board-notes",
+      "paths": ["/boards/:slug/notes"],
+      "templates": ["board_notes.html"],
+      "title": {"en": "Board notes", "ru": "Заметки доски"},
+      "about": {"en": "The notes of a board as a list or reader.", "ru": "Заметки доски списком или для чтения."},
+      "items": [
+        {"en": "Switch the view, and follow the arrow to the entry a note is about.", "ru": "Меняйте вид; стрелка ведёт к связанной записи."}
+      ]
+    }
+  ]
+}

@@ -23,6 +23,9 @@ ul { list-style:none; } li { padding:.2rem 0; border-bottom:1px solid var(--line
 .tag { display:inline-block; border:1px solid var(--neon); color:var(--neon-ink, var(--neon)); border-radius:99px; padding:.1rem .6rem; font-size:.8rem; margin:0 .3rem .3rem 0; }
 .dim { color:var(--dim); } footer { color:var(--dim); font-size:.75rem; text-align:center; margin-top:1rem; }
 </style>
+  <link rel="stylesheet" href="/static/nd-hint.css?v={{ asset_v('nd-hint.css') }}"/>
+  <script src="/static/js/nd-modal.js?v={{ asset_v('js/nd-modal.js') }}" defer></script>
+  <script src="/static/js/nd-hint.js?v={{ asset_v('js/nd-hint.js') }}" defer></script>
 </head>
 <body>
 <main>
@@ -36,5 +39,6 @@ ul { list-style:none; } li { padding:.2rem 0; border-bottom:1px solid var(--line
   {% if v.gear %}<section><h2>Gear</h2><ul>{% for g in v.gear %}<li>{{ g.name }}{% if g.qty and g.qty != 1 %} <span class="dim">×{{ g.qty }}</span>{% endif %}{% if g.equipped %} <span class="dim">· equipped</span>{% endif %}</li>{% endfor %}</ul></section>{% endif %}
   <footer>A read-only view shared by the player. It shows the sheet as it is right now.</footer>
 </main>
+  <button type="button" class="nd-hint-btn nd-hint-corner" data-nd-hint-open aria-label="Hint" aria-haspopup="dialog" title="Hint">?</button>
 </body>
 </html>

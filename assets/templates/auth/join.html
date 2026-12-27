@@ -21,6 +21,9 @@
     .auth-toggle { text-align:center; font-size:.8rem; color:var(--text-dim); margin-top:1rem; }
     .auth-toggle a { cursor:pointer; }
   </style>
+  <link rel="stylesheet" href="/static/nd-hint.css?v={{ asset_v('nd-hint.css') }}"/>
+  <script src="/static/js/nd-modal.js?v={{ asset_v('js/nd-modal.js') }}" defer></script>
+  <script src="/static/js/nd-hint.js?v={{ asset_v('js/nd-hint.js') }}" defer></script>
 </head>
 <body>
   <div class="auth-wrap">
@@ -68,5 +71,6 @@
       toggle.textContent = isSignup ? 'New here? Create an account instead' : 'Log in instead';
     }
   </script>
+  <button type="button" class="nd-hint-btn nd-hint-corner" data-nd-hint-open aria-label="Hint" aria-haspopup="dialog" title="Hint">?</button>
 </body>
 </html>

@@ -1,0 +1,221 @@
+{
+  "pages": [
+    {
+      "id": "import",
+      "paths": ["/import"],
+      "templates": ["import.html"],
+      "title": {"en": "Import", "ru": "Импорт"},
+      "about": {"en": "Brings content into the world from files, photos or pasted text.", "ru": "Загрузка материалов из файлов, фото или текста."},
+      "items": [
+        {"en": "Paste or choose JSON, press Analyze, then Import.", "ru": "Вставьте или выберите JSON, «Analyze», затем «Import»."},
+        {"en": "Archives, photos, documents and Markdown catalogues are read into drafts you review first.", "ru": "Архивы, фото, документы и каталоги сначала превращаются в черновики для проверки."},
+        {"en": "Bulk Image Import matches files to entries by name; review the matches before importing.", "ru": "Массовый импорт картинок подбирает записи по имени; проверьте перед импортом."},
+        {"warn": true, "en": "Convert All Images to AVIF, WebP or JPG lowers quality. Undo works until you remove the originals.", "ru": "Конвертация картинок снижает качество. Отмена возможна, пока не удалены оригиналы."},
+        {"warn": true, "en": "Remove originals deletes the old files for good.", "ru": "«Remove originals» безвозвратно удаляет оригиналы."}
+      ]
+    },
+    {
+      "id": "export",
+      "paths": ["/export"],
+      "templates": ["export_hub.html"],
+      "title": {"en": "Export and backup", "ru": "Экспорт и резервные копии"},
+      "about": {"en": "Downloads, backups and restores.", "ru": "Выгрузки, копии и восстановление."},
+      "items": [
+        {"who": "gm", "en": "Download Full Backup saves everything.", "ru": "«Download Full Backup» сохраняет всё."},
+        {"en": "Set up automatic backups schedules copies.", "ru": "«Set up automatic backups» настраивает копии по расписанию."},
+        {"en": "Export entries as a vault, bundle, tables or campaign book; choose the player copy for players.", "ru": "Экспорт записей архивом, таблицами или книгой; игрокам — «Player copy»."},
+        {"en": "Also World Book, rules and notes, training data, Foundry and World JSON.", "ru": "Ещё: книга мира, правила и заметки, обучающие данные, Foundry, JSON."},
+        {"who": "gm", "en": "What takes space counts files and finds duplicates; cold storage makes an archive to keep elsewhere.", "ru": "«What takes space» считает файлы; есть архив для холодного хранения."},
+        {"who": "gm", "warn": true, "en": "Restore from Full Backup replaces every world at the next restart.", "ru": "«Restore» заменяет все миры при следующем перезапуске."},
+        {"warn": true, "en": "A GM copy, the World Book and training data contain secrets.", "ru": "Копия мастера, книга мира и обучающие данные содержат секреты."},
+        {"warn": true, "en": "Import World JSON updates matching entries with the file's text.", "ru": "Импорт JSON перезаписывает совпадающие записи."}
+      ]
+    },
+    {
+      "id": "auto-backup",
+      "paths": ["/export/auto-backup"],
+      "templates": ["auto_backup.html"],
+      "title": {"en": "Automatic backups", "ru": "Автоматические копии"},
+      "about": {"en": "Scheduled encrypted copies to a disk, a PC or NAS, or a cloud.", "ru": "Расписание шифрованных копий на диск, ПК, NAS или в облако."},
+      "items": [
+        {"en": "Make a passphrase and keep a copy elsewhere; without it backups cannot be restored.", "ru": "Создайте парольную фразу и сохраните её: без неё копии не восстановить."},
+        {"en": "Add destinations, choose what each receives, and set schedule and retention, shared or per destination.", "ru": "Добавьте назначения, что они получают, расписание и хранение, общее или своё."},
+        {"en": "Back up now runs at once; Test connection checks a destination.", "ru": "«Back up now» копирует сразу; «Test connection» проверяет."},
+        {"warn": true, "en": "Old backups past the keep numbers are deleted from the destination. This cannot be undone.", "ru": "Копии сверх лимита удаляются из назначения безвозвратно."},
+        {"warn": true, "en": "Some choices leave files out; the page lists what is not backed up.", "ru": "Часть вариантов пропускает файлы; страница перечисляет, что не копируется."},
+        {"warn": true, "en": "Restoring the whole server replaces every world at the next restart.", "ru": "Восстановление сервера заменяет все миры при перезапуске."}
+      ]
+    },
+    {
+      "id": "export-split",
+      "paths": ["/worlds/:id/export/split"],
+      "templates": ["world_export_split.html"],
+      "title": {"en": "Export in parts", "ru": "Экспорт по частям"},
+      "about": {"en": "Downloads the world's content as separate JSON files.", "ru": "Выгрузка мира отдельными JSON-файлами."},
+      "items": [
+        {"en": "Press a file to download it. Each one can be imported on its own on the Import page.", "ru": "Нажмите на файл, чтобы скачать; каждый импортируется отдельно."}
+      ]
+    },
+    {
+      "id": "bulk-edit",
+      "paths": ["/tools/bulk-edit"],
+      "templates": ["bulk_edit.html"],
+      "title": {"en": "Find and replace", "ru": "Найти и заменить"},
+      "about": {"en": "Replaces text across entries and characters, with AI help for the wording.", "ru": "Замена текста в записях и персонажах; ИИ помогает сформулировать."},
+      "items": [
+        {"en": "Describe the change or type Find and Replace with, then Search and pick the matches.", "ru": "Опишите правку или заполните поля, «Search», выберите совпадения."},
+        {"warn": true, "en": "Apply selected changes the texts and cannot be undone from here.", "ru": "«Apply selected» меняет тексты, отменить отсюда нельзя."}
+      ]
+    },
+    {
+      "id": "system",
+      "paths": ["/system"],
+      "templates": ["system_monitor.html"],
+      "title": {"en": "System monitor", "ru": "Монитор системы"},
+      "about": {"en": "Live readings of the server: GPU, CPU, memory and fans.", "ru": "Живые показания сервера: GPU, CPU, память, вентиляторы."},
+      "items": [
+        {"en": "Choose how often to refresh, set fan control, and run the speed test when nobody is playing.", "ru": "Частота обновления, управление вентиляторами, тест скорости вне игры."},
+        {"warn": true, "en": "A power limit or fan setting changes how the hardware runs.", "ru": "Лимит мощности и вентиляторы меняют работу железа."}
+      ]
+    },
+    {
+      "id": "settings",
+      "paths": ["/settings"],
+      "templates": ["settings.html"],
+      "title": {"en": "Settings", "ru": "Настройки"},
+      "about": {"en": "Settings of this server and world, in five tabs.", "ru": "Настройки сервера и мира, пять вкладок."},
+      "items": [
+        {"en": "Press the slash key to find a setting.", "ru": "Клавиша косой черты ищет настройку."}
+      ],
+      "sections": [
+        {"title": {"en": "Options", "ru": "Опции"}, "open": "#tab-options.active", "items": [
+          {"en": "Image uploads, hover preview, UI scale, and more.", "ru": "Загрузка картинок, всплывающие подсказки, масштаб и прочее."},
+          {"warn": true, "en": "AVIF or WebP saves new pictures at reduced quality and deletes the uploaded file.", "ru": "AVIF и WebP сохраняют новые картинки с потерями и удаляют оригинал."}
+        ]},
+        {"title": {"en": "Visibility", "ru": "Видимость"}, "open": "#tab-visibility.active", "items": [
+          {"en": "Tick many entries and set who can see them at once.", "ru": "Отметьте записи и задайте видимость разом."}
+        ]},
+        {"title": {"en": "System", "ru": "Система"}, "open": "#tab-system.active", "items": [
+          {"en": "Server resources, AI keys and addresses, microphone, speech, upload limits, generation settings and extras.", "ru": "Ресурсы, ключи и адреса ИИ, микрофон, речь, лимиты загрузки, генерация, дополнения."},
+          {"en": "Press Save in each part to keep its changes.", "ru": "Сохраняйте каждый раздел своей кнопкой «Save»."},
+          {"warn": true, "en": "Loading a model or updating Studio interrupts what it is doing.", "ru": "Загрузка модели и обновление Studio прерывают текущую работу."},
+          {"warn": true, "en": "Removing a saved key or a model override cannot be undone.", "ru": "Удаление ключа или настроек модели необратимо."}
+        ]},
+        {"title": {"en": "Navigation", "ru": "Навигация"}, "open": "#tab-navigation.active", "items": [
+          {"en": "Group tabs into menus and set what players and assistants may see or edit.", "ru": "Группируйте вкладки в меню и задавайте права игроков и помощников."},
+          {"warn": true, "en": "Setting None hides a page and blocks it for that role.", "ru": "«None» скрывает страницу и закрывает доступ для роли."}
+        ]},
+        {"title": {"en": "Diagnostics", "ru": "Диагностика"}, "open": "#tab-diagnostics.active", "items": [
+          {"en": "Watchdog status, recent events and captured dumps.", "ru": "Состояние сторожа, события и снятые дампы."}
+        ]}
+      ]
+    },
+    {
+      "id": "worlds",
+      "paths": ["/worlds"],
+      "templates": ["worlds.html"],
+      "title": {"en": "Worlds", "ru": "Миры"},
+      "about": {"en": "Your worlds.", "ru": "Ваши миры."},
+      "items": [
+        {"en": "Switch opens a world, the pencil edits it, Export & Backup backs it up, New World creates one.", "ru": "«Switch» открывает мир, карандаш изменяет, есть экспорт и создание нового."},
+        {"warn": true, "en": "Delete removes a world and all its entries.", "ru": "«Delete» удаляет мир и все его записи."}
+      ]
+    },
+    {
+      "id": "world-edit",
+      "paths": ["/worlds/:id/edit", "/worlds/:id/reset-password"],
+      "templates": ["world_edit.html"],
+      "title": {"en": "World settings", "ru": "Настройки мира"},
+      "about": {"en": "Name, look, player rights, members and invites of a world.", "ru": "Название, вид, права игроков, участники и приглашения."},
+      "items": [
+        {"en": "Set the name, colours, font and what players may do, then Save changes.", "ru": "Название, цвета, шрифт, права игроков и «Save changes»."},
+        {"en": "Links lead to rules, home page, kinds and theme.", "ru": "Отсюда ведут ссылки на правила, главную, виды и тему."},
+        {"en": "Create Invite Link lets players join; Revoke stops a link.", "ru": "«Create Invite Link» приглашает игроков, «Revoke» отключает ссылку."},
+        {"en": "AI instruction files steer every AI answer in this world.", "ru": "Файлы инструкций ИИ влияют на все ответы в этом мире."},
+        {"warn": true, "en": "Reset password makes a new temporary one and stops the old one.", "ru": "«Reset password» даёт временный пароль, старый перестаёт работать."},
+        {"warn": true, "en": "Clearing two-step auth, removing a member and deleting an instruction file cannot be undone.", "ru": "Снятие двухфакторной защиты, удаление участника или файла необратимы."}
+      ]
+    },
+    {
+      "id": "theme",
+      "paths": ["/worlds/:id/theme"],
+      "templates": ["theme_edit.html"],
+      "title": {"en": "Visual theme", "ru": "Оформление"},
+      "about": {"en": "Changes the look of the world.", "ru": "Изменение внешнего вида мира."},
+      "items": [
+        {"en": "Every preset, import or AI look becomes a draft only you see; preview, then Apply or Discard.", "ru": "Любой вариант сначала черновик, видимый только вам: «Apply» или «Discard»."},
+        {"en": "Export the live theme or revert to an earlier look.", "ru": "Тему можно скачать или вернуть прежнюю."},
+        {"warn": true, "en": "Clear theme removes it for everyone at once.", "ru": "«Clear theme» сразу убирает оформление у всех."}
+      ]
+    },
+    {
+      "id": "home-edit",
+      "paths": ["/worlds/:id/home/edit"],
+      "templates": ["home_edit.html"],
+      "title": {"en": "Edit home page", "ru": "Правка главной"},
+      "about": {"en": "Welcome text, background, tiles and quick links of the home page.", "ru": "Приветствие, фон, плитки и ссылки главной страницы."},
+      "items": [
+        {"en": "Fill the title and welcome text, choose tiles and link sections, then Save.", "ru": "Заголовок, приветствие, плитки, разделы ссылок и «Save»."},
+        {"warn": true, "en": "An uploaded background may be saved at lower quality, depending on the image setting.", "ru": "Фон может сохраниться с потерей качества — зависит от настроек."},
+        {"en": "Session, quest and board links only work for the GM.", "ru": "Ссылки на сессии, задания и доски доступны только мастеру."},
+        {"warn": true, "en": "Removing a section also removes its links, and Remove current background drops the picture.", "ru": "Удаление раздела убирает ссылки; можно убрать фоновую картинку."}
+      ]
+    },
+    {
+      "id": "account",
+      "paths": ["/account"],
+      "templates": ["account.html"],
+      "title": {"en": "My account", "ru": "Мой аккаунт"},
+      "about": {"en": "Your name, layouts, password, sign-in security and tokens.", "ru": "Имя, вид страниц, пароль, защита входа и токены."},
+      "items": [
+        {"en": "Change your display name and pick layout presets.", "ru": "Меняйте имя и выбирайте готовые раскладки."},
+        {"en": "Change password logs you out elsewhere.", "ru": "Смена пароля выходит из всех других сеансов."},
+        {"en": "Enable two-step authentication, and keep the backup codes.", "ru": "Включите двухфакторную защиту и сохраните резервные коды."},
+        {"en": "MCP tokens connect another AI app to the world; each is shown once.", "ru": "Токены MCP подключают внешнее приложение; показываются один раз."},
+        {"warn": true, "en": "Reset every layout, Disable and Revoke cannot be undone.", "ru": "Сброс раскладок, отключение защиты и отзыв токена необратимы."}
+      ]
+    },
+    {
+      "id": "two-step-setup",
+      "paths": ["/account/2fa/setup"],
+      "templates": ["account_2fa_setup.html"],
+      "title": {"en": "Two-step setup", "ru": "Настройка двухфакторной защиты"},
+      "about": {"en": "Adds a code from an authenticator app to your sign-in.", "ru": "Код из приложения-аутентификатора при входе."},
+      "items": [
+        {"en": "Scan the code or enter the key, type the code from the app, and press Confirm and enable.", "ru": "Отсканируйте код или введите ключ, впишите код из приложения и «Confirm and enable»."}
+      ]
+    },
+    {
+      "id": "login",
+      "paths": ["/login"],
+      "templates": ["auth/login.html"],
+      "title": {"en": "Sign in", "ru": "Вход"},
+      "about": {"en": "Sign in to N&D World.", "ru": "Вход в N&D World."},
+      "items": [
+        {"en": "Enter your email and password and press Sign In.", "ru": "Введите почту и пароль и нажмите «Sign In»."},
+        {"en": "A new player joins with an invite link from the GM.", "ru": "Новый игрок присоединяется по приглашению мастера."}
+      ]
+    },
+    {
+      "id": "login-2fa",
+      "paths": ["/login/2fa"],
+      "templates": ["auth/login_2fa.html"],
+      "title": {"en": "Two-step check", "ru": "Проверка входа"},
+      "about": {"en": "A second step after the password.", "ru": "Второй шаг после пароля."},
+      "items": [
+        {"en": "Enter the code from your authenticator app or a backup code, then press Verify.", "ru": "Введите код из приложения или резервный и нажмите «Verify»."},
+        {"en": "Trust this device skips the code here for a month.", "ru": "«Trust this device» на месяц отключает запрос кода на этом устройстве."}
+      ]
+    },
+    {
+      "id": "join",
+      "paths": ["/join/:code"],
+      "templates": ["auth/join.html"],
+      "title": {"en": "Join a world", "ru": "Присоединиться к миру"},
+      "about": {"en": "Accepts an invite to a world.", "ru": "Приглашение в мир."},
+      "items": [
+        {"en": "Enter a name, email and password to make an account, or log in if you have one.", "ru": "Имя, почта и пароль для нового аккаунта, или войдите в существующий."}
+      ]
+    }
+  ]
+}

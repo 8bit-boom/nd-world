@@ -1,0 +1,280 @@
+{
+  "pages": [
+    {
+      "id": "home",
+      "paths": ["/"],
+      "templates": ["index.html", "index_player.html"],
+      "title": {"en": "Home", "ru": "Главная"},
+      "about": {"en": "The start page of the current world.", "ru": "Стартовая страница текущего мира."},
+      "items": [
+        {"en": "The world name button in the top bar switches between your worlds.", "ru": "Кнопка с названием мира вверху переключает миры."},
+        {"who": "edit", "en": "The layout buttons at the top offer Classic, Session night, Focus and My widgets.", "ru": "Кнопки вида вверху: «Classic», «Session night», «Focus» и «My widgets»."},
+        {"who": "edit", "en": "In My widgets, the Arrange button moves or hides the blocks of the page.", "ru": "В режиме «My widgets» кнопка «Arrange» переставляет или скрывает блоки."},
+        {"who": "edit", "en": "Tiles count the entries of each kind and open their lists.", "ru": "Плитки считают записи каждого вида и открывают списки."},
+        {"who": "gm", "en": "Drag a tab from the top bar onto the tiles to pin your own, or hide a tile with its cross.", "ru": "Перетащите вкладку на плитки, чтобы закрепить свою; крестик скрывает плитку."},
+        {"who": "gm", "en": "Drag a tab from the top bar to Quick Links, or press Customize this page to edit the welcome text and links.", "ru": "Перетащите вкладку в «Quick Links» или нажмите «Customize this page», чтобы изменить приветствие и ссылки."},
+        {"who": "edit", "en": "World Summary: Generate or Regenerate asks the AI for an overview. Options pick the model and what it reads.", "ru": "«World Summary»: «Generate» и «Regenerate» просят ИИ написать обзор. Модель и источники выбираются в настройках."},
+        {"who": "edit", "warn": true, "en": "The Clear button of the World Summary deletes the saved summary from the server.", "ru": "Кнопка «Clear» у «World Summary» удаляет сохранённый обзор с сервера."},
+        {"who": "edit", "en": "Maps, recently updated entries, the most referenced ones, tags and recent tools link straight to them.", "ru": "Карты, недавние и самые упоминаемые записи, теги и инструменты открываются отсюда."},
+        {"who": "player", "en": "What do I do now and Start here lead to the setting introduction, the rules and character creation.", "ru": "«What do I do now?» и «Start here» ведут к введению в сеттинг, правилам и созданию персонажа."},
+        {"who": "player", "en": "Your characters, At the table, Latest from the table and From your GM show what concerns you.", "ru": "«Your characters», «At the table», «Latest from the table» и «From your GM» — то, что касается вас."}
+      ]
+    },
+    {
+      "id": "search",
+      "paths": ["/search"],
+      "templates": ["search.html"],
+      "title": {"en": "Search", "ru": "Поиск"},
+      "about": {"en": "Looks through the world you have open.", "ru": "Поиск по открытому миру."},
+      "items": [
+        {"en": "Type words, choose a kind in the filter if you like, and press Search.", "ru": "Введите слова, при желании выберите вид и нажмите «Search»."},
+        {"en": "Results are grouped. Open one by pressing its name, and use Prev and Next for more.", "ru": "Результаты сгруппированы. Откройте запись по названию, листайте кнопками «Prev» и «Next»."},
+        {"en": "The search box in the top bar brings you here, and the quick actions button (Ctrl+K) jumps to pages.", "ru": "Поле поиска вверху ведёт сюда, а кнопка быстрых действий (Ctrl+K) открывает страницы."}
+      ]
+    },
+    {
+      "id": "entity-list",
+      "paths": ["/kind/:kind"],
+      "templates": ["entities/list.html"],
+      "title": {"en": "List of entries", "ru": "Список записей"},
+      "about": {"en": "All entries of one kind, such as characters or locations, in folders.", "ru": "Все записи одного вида (персонажи, места и так далее) по папкам."},
+      "items": [
+        {"en": "Filter the list by name, open folders, and switch between Card view and Table view inside a folder.", "ru": "Фильтруйте по названию, открывайте папки, переключайте в папке карточки и таблицу."},
+        {"en": "Download all as .md saves the entries as Markdown.", "ru": "«Download all as .md» сохраняет записи в Markdown."},
+        {"who": "edit", "en": "The New button adds an entry. Field Templates defines extra fields for a kind.", "ru": "Кнопка «New» добавляет запись. «Field Templates» задаёт дополнительные поля вида."},
+        {"who": "gm", "en": "Import from document and Import from archive let the AI propose entries. Nothing is added until you review it.", "ru": "«Import from document…» и «Import from archive…»: ИИ предлагает записи; ничего не добавится без вашей проверки."},
+        {"en": "Tick entries to download or export them.", "ru": "Отметьте записи, чтобы скачать или экспортировать их."},
+        {"who": "edit", "en": "Ticked entries can also get a visibility, a folder, tags, or AI auto-tags.", "ru": "Отмеченным записям можно задать видимость, папку, теги или ИИ-теги."},
+        {"who": "edit", "warn": true, "en": "Delete Selected removes the ticked entries for good.", "ru": "«Delete Selected» удаляет отмеченные записи безвозвратно."},
+        {"who": "edit", "warn": true, "en": "Removing a folder keeps its entries, which become Unfiled. Auto-tag can replace the tags they had.", "ru": "Удаление папки оставляет записи без папки. «Auto-tag» может заменить прежние теги."}
+      ]
+    },
+    {
+      "id": "entity",
+      "paths": ["/entity/:id"],
+      "templates": ["entities/detail.html"],
+      "title": {"en": "Entry", "ru": "Запись"},
+      "about": {"en": "One entry of the world with its text, notes, connections and media.", "ru": "Одна запись мира: текст, заметки, связи и медиа."},
+      "items": [
+        {"en": "The contents list and the Search this page box (Ctrl+F) help in long texts.", "ru": "Оглавление и поиск по странице (Ctrl+F) помогают в длинных текстах."},
+        {"who": "edit", "en": "Edit changes the entry and Duplicate makes a copy.", "ru": "«Edit» изменяет запись, «Duplicate…» делает копию."},
+        {"who": "edit", "warn": true, "en": "Delete removes the entry for good.", "ru": "«Delete» удаляет запись безвозвратно."},
+        {"who": "gm", "en": "As players shows what players see. Show and Text put the entry on the second screen.", "ru": "«As players» показывает вид игрока. «Show» и «Text» выводят запись на второй экран."},
+        {"who": "gm", "en": "History lists earlier versions that you can restore. AI stats and Translate with AI ask the AI.", "ru": "«History» хранит прежние версии, их можно вернуть. «AI stats» и «Translate with AI» обращаются к ИИ."},
+        {"who": "edit", "en": "Notes can be added, edited, hidden from players, imported from a file, or written with AI assist.", "ru": "Заметки можно добавлять, менять, скрывать от игроков, загружать из файла или писать с помощью ИИ."},
+        {"who": "edit", "warn": true, "en": "The Delete button on a note removes it for good.", "ru": "Кнопка «Delete» у заметки удаляет её безвозвратно."},
+        {"who": "edit", "en": "Connections link entries to each other: Add connection creates one, the cross removes it.", "ru": "«Connections» связывает записи: «Add connection» добавляет связь, крестик убирает."},
+        {"who": "edit", "en": "Media: drop or paste pictures, sound and video, or pick them from the world. Players see only what you allow.", "ru": "«Media»: перетащите или вставьте картинки, звук, видео. Игроки видят только разрешённое."},
+        {"who": "edit", "warn": true, "en": "Moving media from the text takes it out of the text. The cross removes it from the entry, not the library.", "ru": "Перенос медиа из текста убирает его из текста. Крестик снимает с записи, файл остаётся в библиотеке."},
+        {"who": "edit", "warn": true, "en": "New pictures may be saved at lower quality, depending on the image setting in Settings.", "ru": "Новые картинки могут сохраняться с потерей качества — зависит от настройки в «Settings»."},
+        {"who": "gm", "en": "The stats tab is only for you. Fill from the text uses AI; nothing is kept until you press Save stats.", "ru": "Вкладка характеристик только для вас. Заполнение из текста (ИИ) сохраняется лишь кнопкой «Save stats»."},
+        {"en": "Talk with it or Ask AI may be offered: ask questions, attach files or dictate.", "ru": "Может быть кнопка разговора или «Ask AI»: задавайте вопросы, прикладывайте файлы, диктуйте."}
+      ]
+    },
+    {
+      "id": "entity-form",
+      "paths": ["/new", "/entity/:id/edit"],
+      "templates": ["entities/form.html"],
+      "title": {"en": "Entry editor", "ru": "Редактор записи"},
+      "about": {"en": "Creates a new entry or changes an existing one.", "ru": "Создание новой записи или изменение существующей."},
+      "items": [
+        {"en": "Fill in the type, name, summary, picture, folder, tags, attributes and the notes text.", "ru": "Заполните тип, имя, краткое описание, картинку, папку, теги, атрибуты и текст."},
+        {"en": "Draft with AI (new entries) and Generate with AI write text for you; you are asked before anything is replaced.", "ru": "«Draft with AI» и «Generate with AI» пишут текст; перед заменой спросят."},
+        {"en": "Visibility chooses who sees it. Text in a gmonly block is hidden from players.", "ru": "«Visibility» задаёт, кто видит запись. Блок gmonly скрыт от игроков."},
+        {"en": "Save, Save & Return or Save & Add Another store it. Cancel leaves without saving.", "ru": "«Save», «Save & Return» и «Save & Add Another» сохраняют. «Cancel» выходит без сохранения."},
+        {"who": "gm", "en": "History lets you go back to an earlier version.", "ru": "«History» позволяет вернуться к прежней версии."},
+        {"warn": true, "en": "Remove current image takes the picture off the entry when you save.", "ru": "«Remove current image» уберёт картинку с записи при сохранении."},
+        {"warn": true, "en": "Uploaded pictures may be saved at lower quality, depending on the image setting in Settings.", "ru": "Загруженные картинки могут сохраняться с потерей качества — зависит от настроек."}
+      ]
+    },
+    {
+      "id": "entity-templates",
+      "paths": ["/entity-templates"],
+      "templates": ["entity_templates_list.html"],
+      "title": {"en": "Field templates", "ru": "Шаблоны полей"},
+      "about": {"en": "Sets of extra fields that entries can use.", "ru": "Наборы дополнительных полей для записей."},
+      "items": [
+        {"who": "edit", "en": "New Template creates one, New Entity starts an entry with it, Edit changes it.", "ru": "«New Template» создаёт шаблон, «New Entity» — запись по нему, «Edit» изменяет."},
+        {"who": "edit", "warn": true, "en": "Delete removes a template that is not built in. Entries keep their values but lose the template link.", "ru": "«Delete» удаляет свой шаблон. Значения в записях остаются, но связь с шаблоном пропадает."}
+      ]
+    },
+    {
+      "id": "entity-template-form",
+      "paths": ["/entity-templates/new", "/entity-templates/:id/edit"],
+      "templates": ["entity_template_form.html"],
+      "title": {"en": "Field template editor", "ru": "Редактор шаблона полей"},
+      "about": {"en": "Defines the fields of a template and the kind it applies to.", "ru": "Задаёт поля шаблона и вид записей, к которому он относится."},
+      "items": [
+        {"en": "Name the template, choose Applies to kind, and use Add Field. Fields can have options or sub-fields.", "ru": "Назовите шаблон, выберите вид и жмите «Add Field». У полей бывают варианты и подполя."},
+        {"en": "Save stores the template.", "ru": "«Save» сохраняет шаблон."},
+        {"warn": true, "en": "The cross removes a field, and Delete template removes the whole template.", "ru": "Крестик удаляет поле, «Delete template» — весь шаблон."}
+      ]
+    },
+    {
+      "id": "kinds",
+      "paths": ["/worlds/:id/kinds/edit"],
+      "templates": ["kinds_edit.html"],
+      "title": {"en": "Kinds of entries", "ru": "Виды записей"},
+      "about": {"en": "Adds and orders the kinds of entries of this world.", "ru": "Добавление и порядок видов записей этого мира."},
+      "items": [
+        {"en": "Add a custom kind with a label, an icon and subtype suggestions.", "ru": "Добавьте свой вид: название, значок и подсказки подтипов."},
+        {"en": "The arrows change the order. Save keeps the changes.", "ru": "Стрелки меняют порядок. «Save» сохраняет."},
+        {"warn": true, "en": "A custom kind can be removed only when no entry uses it.", "ru": "Свой вид можно удалить, только если им не пользуется ни одна запись."}
+      ]
+    },
+    {
+      "id": "rules",
+      "paths": ["/rules"],
+      "templates": ["rules.html"],
+      "title": {"en": "Rules", "ru": "Правила"},
+      "about": {"en": "The rules of this world in one place.", "ru": "Правила этого мира в одном месте."},
+      "items": [
+        {"en": "Search with the box (Ctrl+F). Enter goes to the next match, Shift+Enter to the previous one.", "ru": "Поиск по полю (Ctrl+F): Enter — следующее совпадение, Shift+Enter — предыдущее."},
+        {"en": "Use Contents and the tabs to move around, and Download .md to save the text.", "ru": "Переходите по «Contents» и вкладкам; «Download .md» сохраняет текст."},
+        {"en": "Stat blocks have a Copy button.", "ru": "У блоков характеристик есть кнопка «Copy»."},
+        {"who": "gm", "en": "Edit Rules changes the text, and World Workbench opens the rules as a source.", "ru": "«Edit Rules» изменяет текст, «World Workbench» открывает правила как источник."}
+      ]
+    },
+    {
+      "id": "rules-edit",
+      "paths": ["/worlds/:id/rules/edit"],
+      "templates": ["rules_edit.html"],
+      "title": {"en": "Edit rules", "ru": "Редактирование правил"},
+      "about": {"en": "Writes the rules of this world in Markdown, with an optional overlay file.", "ru": "Правила мира в Markdown и необязательный файл настроек."},
+      "items": [
+        {"en": "Edit the text. Leaving it blank uses the default Core Rules. AI assist can help.", "ru": "Редактируйте текст. Пустое поле означает базовые правила. Есть помощь ИИ."},
+        {"en": "The overlay box controls tabs and sections; Auto-build tabs from headings fills it in.", "ru": "Поле overlay задаёт вкладки и разделы; кнопка сборки вкладок по заголовкам заполнит его."},
+        {"en": "Blocks marked gm are removed for players.", "ru": "Блоки с пометкой gm скрыты от игроков."},
+        {"en": "Save applies the changes, Cancel drops them.", "ru": "«Save» применяет изменения, «Cancel» отменяет."},
+        {"warn": true, "en": "Upload & Replace swaps in the rules from a JSON file and overwrites the current ones.", "ru": "«Upload & Replace» заменяет правила содержимым JSON-файла."}
+      ]
+    },
+    {
+      "id": "handouts",
+      "paths": ["/handouts"],
+      "templates": ["handouts_gallery.html"],
+      "title": {"en": "Handouts", "ru": "Раздатки"},
+      "about": {"en": "Picks entries to print as handouts.", "ru": "Выбор записей для печати раздаток."},
+      "items": [
+        {"who": "gm", "en": "Filter by kind, tick entries or use Select All, then press Print Selected.", "ru": "Отфильтруйте по виду, отметьте записи или нажмите «Select All», затем «Print Selected»."},
+        {"who": "gm", "en": "Clear unticks everything.", "ru": "«Clear» снимает все отметки."}
+      ]
+    },
+    {
+      "id": "handout-print",
+      "paths": ["/handout/:id"],
+      "templates": ["handout.html"],
+      "title": {"en": "Printable handout", "ru": "Раздатка для печати"},
+      "about": {"en": "A clean page made for paper or PDF.", "ru": "Чистая страница для бумаги или PDF."},
+      "items": [
+        {"en": "Press Print or Save PDF. Back returns to where you were.", "ru": "Нажмите «Print / Save PDF». «Back» возвращает назад."}
+      ]
+    },
+    {
+      "id": "pages",
+      "paths": ["/pages", "/pages/albums/:id"],
+      "templates": ["pages_library.html"],
+      "title": {"en": "Pages", "ru": "Страницы"},
+      "about": {"en": "Standalone pages such as handouts, calendars and styled documents, in albums.", "ru": "Отдельные страницы (раздатки, календари, документы) по альбомам."},
+      "items": [
+        {"en": "Open shows a page, Download saves it.", "ru": "«Open» открывает страницу, «Download» сохраняет."},
+        {"en": "A page marked as a character sheet template offers New sheet from this.", "ru": "У шаблона листа персонажа есть «New sheet from this»."},
+        {"who": "edit", "en": "Upload pages, make albums and set who can see each page. A big file is sent in parts.", "ru": "Загружайте страницы, создавайте альбомы и задавайте видимость. Большой файл идёт частями."},
+        {"who": "edit", "en": "Edit renames a page, moves it, or marks it as sheet template or setting introduction.", "ru": "«Edit» переименовывает, перемещает, помечает шаблоном листа или введением в сеттинг."},
+        {"who": "edit", "warn": true, "en": "Delete removes a page for good. Delete Album also deletes every sub-album and page inside it.", "ru": "«Delete» удаляет страницу насовсем. «Delete Album» удаляет и все вложенные альбомы и страницы."}
+      ]
+    },
+    {
+      "id": "page-view",
+      "paths": ["/pages/:id"],
+      "templates": ["page_viewer.html"],
+      "title": {"en": "Page", "ru": "Страница"},
+      "about": {"en": "Shows one uploaded page.", "ru": "Показывает одну загруженную страницу."},
+      "items": [
+        {"en": "Use Open in new tab for the full window, or Download to keep a copy.", "ru": "«Open in new tab» открывает на весь экран, «Download» сохраняет копию."}
+      ]
+    },
+    {
+      "id": "sheets",
+      "paths": ["/pages/sheets"],
+      "templates": ["character_sheets_list.html"],
+      "title": {"en": "Character sheets", "ru": "Листы персонажей"},
+      "about": {"en": "Fillable copies of the GM's sheet templates.", "ru": "Заполняемые копии шаблонов листов от мастера."},
+      "items": [
+        {"en": "Start a new sheet on the Pages page with New sheet from this. Open continues one, Download saves it.", "ru": "Новый лист — кнопкой «New sheet from this» на странице «Pages». «Open» открывает, «Download» сохраняет."},
+        {"who": "gm", "en": "You see every player's sheets, grouped by player.", "ru": "Вы видите листы всех игроков, по игрокам."},
+        {"warn": true, "en": "Delete removes a sheet for good.", "ru": "«Delete» удаляет лист безвозвратно."}
+      ]
+    },
+    {
+      "id": "sheet-doc",
+      "paths": ["/pages/sheets/:id"],
+      "templates": ["character_sheet_edit.html"],
+      "title": {"en": "Character sheet", "ru": "Лист персонажа"},
+      "about": {"en": "A filled copy of a sheet template. Changes save automatically as you type.", "ru": "Заполняемый лист по шаблону. Изменения сохраняются сами."},
+      "items": [
+        {"en": "Name the sheet, link it to one of your characters, and press Save details.", "ru": "Назовите лист, привяжите к персонажу и нажмите «Save details»."},
+        {"en": "Download keeps a copy.", "ru": "«Download» сохраняет копию."},
+        {"warn": true, "en": "Delete removes the sheet for good.", "ru": "«Delete» удаляет лист безвозвратно."}
+      ]
+    },
+    {
+      "id": "races",
+      "paths": ["/races"],
+      "templates": ["races.html"],
+      "title": {"en": "Races", "ru": "Расы"},
+      "about": {"en": "The races of this world by tier.", "ru": "Расы этого мира по уровням."},
+      "items": [
+        {"en": "Switch between the Standard, Advanced and Exceptional tabs and open a card to read it.", "ru": "Переключайте вкладки уровней и открывайте карточки."},
+        {"who": "edit", "en": "New Race creates one, and Add built-in races copies the ready-made ones.", "ru": "«New Race» создаёт расу, «Add built-in races» добавляет готовые."},
+        {"who": "edit", "warn": true, "en": "The cross on a card removes that race from the world.", "ru": "Крестик на карточке удаляет расу из мира."}
+      ]
+    },
+    {
+      "id": "professions",
+      "paths": ["/professions"],
+      "templates": ["professions.html"],
+      "title": {"en": "Professions", "ru": "Профессии"},
+      "about": {"en": "The professions of this world by tier.", "ru": "Профессии этого мира по уровням."},
+      "items": [
+        {"en": "Switch between the Standard, Advanced and Exceptional tabs and open a card to read it.", "ru": "Переключайте вкладки уровней и открывайте карточки."},
+        {"who": "edit", "en": "New Profession creates one, and Add built-in professions copies the ready-made ones.", "ru": "«New Profession» создаёт профессию, «Add built-in professions» добавляет готовые."},
+        {"who": "edit", "warn": true, "en": "The cross on a card removes that profession from the world.", "ru": "Крестик на карточке удаляет профессию из мира."}
+      ]
+    },
+    {
+      "id": "race-new",
+      "paths": ["/races/new"],
+      "templates": ["race_new.html"],
+      "title": {"en": "New race", "ru": "Новая раса"},
+      "about": {"en": "Creates a race.", "ru": "Создание расы."},
+      "items": [
+        {"en": "Give a name and tier, add a picture, a short summary and a Markdown description. AI assist can draft it.", "ru": "Имя, уровень, картинка, краткое и полное описание. Можно взять черновик у ИИ."},
+        {"warn": true, "en": "An uploaded picture may be saved at lower quality, depending on the image setting in Settings.", "ru": "Картинка может сохраниться с потерей качества — зависит от настроек."},
+        {"en": "Create Race saves it, Cancel leaves.", "ru": "«Create Race» сохраняет, «Cancel» выходит."}
+      ]
+    },
+    {
+      "id": "profession-new",
+      "paths": ["/professions/new"],
+      "templates": ["profession_new.html"],
+      "title": {"en": "New profession", "ru": "Новая профессия"},
+      "about": {"en": "Creates a profession.", "ru": "Создание профессии."},
+      "items": [
+        {"en": "Give a name and tier, add a picture, a short summary and a Markdown description. AI assist can draft it.", "ru": "Имя, уровень, картинка, краткое и полное описание. Можно взять черновик у ИИ."},
+        {"warn": true, "en": "An uploaded picture may be saved at lower quality, depending on the image setting in Settings.", "ru": "Картинка может сохраниться с потерей качества — зависит от настроек."},
+        {"en": "Create Profession saves it, Cancel leaves.", "ru": "«Create Profession» сохраняет, «Cancel» выходит."}
+      ]
+    },
+    {
+      "id": "fallback",
+      "paths": [],
+      "templates": [],
+      "title": {"en": "This page", "ru": "Эта страница"},
+      "about": {"en": "There is no special hint for this page yet.", "ru": "Для этой страницы пока нет отдельной подсказки."},
+      "items": [
+        {"en": "Use the menu at the top to move around, the search box to find things, and Ctrl+K for quick actions.", "ru": "Переходите по меню вверху, ищите в поле поиска, Ctrl+K — быстрые действия."}
+      ]
+    }
+  ]
+}
